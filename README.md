@@ -6,7 +6,6 @@ a battery charger.
 
 | Folder | What | State |
 |---|---|---|
-| [`test-firmware/`](test-firmware/) | Checks every part of a new board; can be updated over Ethernet | builds; **not yet run on a board** |
 | [`firmware/`](firmware/) | The real timer firmware | not started |
 
 The real firmware will be built on
@@ -17,7 +16,8 @@ board: its default pins drive the 2.4 GHz amplifier.
 
 ## Licence
 
-[CC BY-NC-SA 4.0](LICENSE), the licence of FPVGate C5MK, whose 5.8 GHz receive
-code the test firmware reuses (`test-firmware/src/rf5800/`, copyright Louis
-Hitchcock, copied unchanged from commit `a42d261` of the fork).
+[CC BY-NC-SA 4.0](LICENSE), the licence of FPVGate C5MK, whose code the timer
+firmware is built on (copyright Louis Hitchcock; the fork at commit `a42d261`).
+The board test firmware that used to be here is in this repository's history,
+commit [`2b05d58`](https://github.com/liltaket/c5-laptimer/tree/2b05d58/test-firmware).
 Non-commercial use only. The board design is not part of this repository.
