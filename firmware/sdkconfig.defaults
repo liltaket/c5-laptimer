@@ -1,0 +1,69 @@
+# FPVGate C5MK firmware. See "Build environment" in docs/RADIO_INTERNALS.md.
+
+# The dump trigger (adctrig) and force_rx_gain live in librftest.a, which is
+# only linked with the RF certification test option.
+CONFIG_ESP_PHY_ENABLE_CERT_TEST=y
+# The PLL-tracking timer would race the scanner's direct retunes.
+CONFIG_ESP_PHY_DEBUG=y
+CONFIG_ESP_PHY_DISABLE_PLL_TRACK=y
+
+# Keep static data out of the dump bank (0x40820000 up): no IRAM copies of
+# the Wi-Fi/PHY hot paths, no AMPDU buffers, no power management.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_EXTRA_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=n
+CONFIG_ESP_PHY_IRAM_OPT=n
+CONFIG_ESP_WIFI_AMPDU_TX_ENABLED=n
+CONFIG_ESP_WIFI_AMPDU_RX_ENABLED=n
+CONFIG_PM_ENABLE=n
+
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# WARN also silences adctrig's phy_printf (it logs at INFO).
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+# The bootloader also prints to native USB, about 3 KB at INFO. On Linux
+# opening the port resets the C5 and RH reads nothing for 2 s, so that is
+# held unread; at WARN only the ROM's few lines remain (link.cpp).
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+# The scan task only yields every 50 cycles.
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+
+# No IDF console. UART0's pins are the charger's SDA (GPIO11) and the buzzer
+# (GPIO12) on the C5 lap timer board. Native USB carries the fork's framed
+# console; log messages go to a ring buffer shown at http://<board>/log.
+CONFIG_ESP_CONSOLE_NONE=y
+
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# The radio code only uses the Wi-Fi driver to run the 5 GHz receiver; it
+# receives no Wi-Fi traffic. Fewer buffers leave room for Ethernet: with the
+# defaults esp_wifi_init ran out of memory after the network was up.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_RX_MGMT_BUF_NUM_DEF=2
+CONFIG_ESP_WIFI_MGMT_SBUF_NUM=8
+
+# Ethernet: W5500 on SPI2 (src/eth.cpp).
+CONFIG_ETH_ENABLED=y
+CONFIG_ETH_USE_SPI_ETHERNET=y
+CONFIG_ETH_SPI_ETHERNET_W5500=y
+# The default 2304 overflowed when DHCP finished during radio start-up
+# (test firmware, December 2026).
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+# Browsers with cookies send longer headers than the default 512 (431 errors).
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+# Driver code in flash, to leave room under the dump bank.
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+CONFIG_SPI_MASTER_ISR_IN_IRAM=n
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
+
+# Two app slots for updates over Ethernet. A new image runs on trial and the
+# bootloader goes back to the old one unless it confirms itself: eth.cpp does
+# once the board has an address and its web server is up; node.cpp restarts
+# an unconfirmed image after 60 s.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

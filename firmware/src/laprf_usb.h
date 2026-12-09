@@ -1,0 +1,184 @@
+#ifndef MULTIPILOT_LAPRF_USB_H
+#define MULTIPILOT_LAPRF_USB_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace laprf {
+
+constexpr unsigned kSeats = 8;
+constexpr size_t kMaxFrameSize = 512;
+constexpr uint64_t kFrameTimeoutUs = 100000;
+constexpr size_t kStoredConfigurationSize = 102;
+constexpr uint16_t kNeutralGain = 59;
+// A pass ends when the signal falls this far below the threshold, in wire
+// units (64 per dB with the default map). Bigger rides out the dips of a
+// fading signal (indoors) without ending the pass early.
+constexpr uint16_t kDefaultExitDrop = 160;   // 2.5 dB
+constexpr uint16_t kMinExitDrop = 16, kMaxExitDrop = 2048;
+
+class Port {
+public:
+    virtual ~Port() {}
+    // The implementation should write the whole packet or return false. The
+    // core never retries a failed write, so event sequence numbers stay clear.
+    virtual bool write(const uint8_t* data, size_t size) = 0;
+    // Frequencies are in MHz. A disabled slot is passed as zero.
+    virtual void frequencies(const uint16_t* mhz) = 0;
+    // Each seat's LapRF gain (0-89, kNeutralGain = the scanner's default
+    // receive gain), at start and whenever one changes. The port sets the
+    // radio's real receive gain from it.
+    virtual void gains(const uint16_t* gain) { (void)gain; }
+    // Optional store for the pass-end drop (exitDrop()).
+    virtual bool loadExitDrop(uint16_t* wire) {
+        (void)wire;
+        return false;
+    }
+    virtual bool saveExitDrop(uint16_t wire) {
+        (void)wire;
+        return false;
+    }
+    // Optional persistent settings store. Implementations must report false
+    // when the stored blob is missing, has a different size, or cannot be
+    // read/written. Existing ports remain valid without storage support.
+    virtual bool loadConfiguration(uint8_t* data, size_t size) {
+        (void)data;
+        (void)size;
+        return false;
+    }
+    virtual bool saveConfiguration(const uint8_t* data, size_t size) {
+        (void)data;
+        (void)size;
+        return false;
+    }
+};
+
+struct Counters {
+    uint32_t validPackets = 0;
+    uint32_t badPackets = 0;
+    uint32_t writeDrops = 0;
+    uint32_t rxFrames = 0;
+    uint32_t txFrames = 0;
+    uint32_t timeouts = 0;
+};
+
+// CRC-16/ARC, reflected polynomial 0xA001, init 0, xorout 0.
+uint16_t crc16Arc(const uint8_t* data, size_t size);
+
+// Stable decoder IDs use the low four MAC bytes in network order. The mask
+// keeps bytes that can resemble legacy DA09 field tags out of the ID.
+uint32_t decoderIdFromMac(const uint8_t mac[6]);
+
+// Read-only view of one receiver slot, for a local display.
+struct SeatInfo {
+    bool enabled;
+    uint8_t band, channel;
+    uint16_t frequency, gain;
+    float threshold;
+    uint16_t rssi;
+    uint32_t passCount;
+};
+
+class Core {
+public:
+    explicit Core(Port& port) : port_(port) {}
+
+    // Called for every reported passage (after the minimum lap check), with
+    // the peak's monotonic time. For local displays; may stay null.
+    void (*onPass)(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak) = nullptr;
+    SeatInfo seatInfo(unsigned slot0Based) const;
+    uint32_t minimumLapMs() const { return minimumLapMs_; }
+    uint16_t exitDrop() const { return exitDrop_; }
+    // kMinExitDrop..kMaxExitDrop; false (and no change) outside. persist
+    // also saves it through the port.
+    bool setExitDrop(uint16_t wire, bool persist);
+    // Handles one complete escaped frame from a local source (a web page)
+    // exactly as if it had arrived on the port, without disturbing a frame
+    // the port's client is part way through. Replies go to the port.
+    void injectFrame(const uint8_t* frame, size_t size, uint64_t nowUs);
+
+    // Call after the scanner/node core is booted. nowUs is monotonic time.
+    // A nonzero supported startup frequency selects slot 1 and disables the
+    // remaining slots. Its optional threshold uses wire units (0..4096).
+    // Zero frequency preserves the generic Raceband defaults.
+    void begin(uint64_t nowUs, bool radioReady = true, uint16_t startupFrequency = 0,
+               uint16_t startupThreshold = 3200, bool liveTimeMode = false);
+    void feed(uint8_t byte, uint64_t nowUs);
+    void tick(uint64_t nowUs);
+    void sample(uint8_t slot0Based, uint16_t rssi0to1023, uint64_t sampleUs);
+    void setDecoderId(uint32_t decoderId) { decoderId_ = decoderId; }
+    Counters counters() const { return counters_; }
+
+private:
+    struct Seat {
+        bool enabled = true;
+        bool crossing = false;
+        bool armed = true;
+        bool sampled = false;
+        uint8_t band = 2;       // FREBAL: Raceband
+        uint8_t channel = 1;
+        uint16_t gain = kNeutralGain;   // the radio's receive gain, through Port::gains
+        uint16_t frequency = 5658;
+        float threshold = 3200.0f;  // 800 raw scanner units in 4x wire units
+        uint16_t rssi = 0;
+        uint16_t peak = 0;
+        uint64_t sampleUs = 0;
+        uint64_t crossingPeakFirstUs = 0;
+        uint64_t crossingPeakLastUs = 0;
+        uint64_t lastPassMonoUs = 0;
+        bool hasLastPass = false;
+        uint32_t passCount = 0;
+        uint64_t rssiSum = 0;
+        uint64_t rssiSamples = 0;
+        uint16_t rssiMinimum = 0;
+        uint16_t rssiMaximum = 0;
+    };
+
+    Port& port_;
+    Seat seats_[kSeats];
+    Counters counters_;
+    uint8_t input_[kMaxFrameSize] = {};
+    size_t inputSize_ = 0;
+    uint16_t expectedSize_ = 0;
+    bool escapePending_ = false;
+    uint8_t raceState_ = 0;
+    bool radioReady_ = true;
+    bool timeSet_ = false;
+    bool rssiStreaming_ = false;
+    bool liveTimeMode_ = false;
+    uint32_t decoderId_ = 0;
+    uint32_t sequence_ = 0;
+    uint16_t statusIntervalMs_ = 1000;
+    uint32_t rssiIntervalMs_ = 1000;
+    uint32_t minimumLapMs_ = 1000;
+    uint16_t exitDrop_ = kDefaultExitDrop;
+    uint64_t lastByteUs_ = 0;
+    uint64_t settleStartUs_ = 0;
+    uint64_t nextStatusUs_ = 0;
+    uint64_t nextRssiUs_ = 0;
+    uint64_t rtcAnchorMonoUs_ = 0;
+    uint64_t rtcAnchorEpochUs_ = 0;
+
+    void resetParser();
+    void rejectPacket(bool timeout = false);
+    void acceptFrame(uint64_t nowUs);
+    bool handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint64_t nowUs);
+    bool sendFrame(uint16_t type, const uint8_t* payload, size_t size);
+    bool sendRfSetupReadback(uint8_t slot0Based);
+    void sendRejectedRfSetupReadbacks(const uint8_t* payload, size_t size);
+    bool sendStatus();
+    bool sendRssi(uint8_t seat);
+    bool sendPassing(uint8_t seat, uint64_t peakMonoUs, uint16_t peak);
+    uint64_t protocolTimeUs(uint64_t monoUs) const;
+    void settleAll(uint64_t nowUs);
+    void sendGains();
+    void stopCrossings(bool rearm);
+    void frequencyList(uint16_t* out) const;
+    bool restoreConfiguration();
+    bool persistConfiguration(const Seat* seats, uint16_t statusIntervalMs,
+                              uint32_t minimumLapMs) const;
+};
+
+}  // namespace laprf
+
+#endif

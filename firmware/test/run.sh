@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# PC tests for the portable parts of the firmware (meter, filter, framing),
+# the RF-node link protocol and the LapRF endpoint. The fork's S3 host library
+# and browser timer tests are not part of this board's firmware.
+# No hardware needed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .pio/test
+FLAGS="-std=c++14 -O1 -Wall -Wextra -I src"
+g++ $FLAGS src/meter.cpp src/frame.cpp test/test_mp.cpp -o .pio/test/test_mp.exe
+g++ $FLAGS src/meter.cpp src/node_core.cpp test/test_node.cpp -o .pio/test/test_node.exe
+g++ $FLAGS src/rh_usb.cpp test/test_rh_usb.cpp -o .pio/test/test_rh_usb.exe
+g++ $FLAGS -I test/stubs src/link.cpp src/frame.cpp src/rh_usb.cpp test/test_link.cpp -o .pio/test/test_link.exe
+g++ $FLAGS src/laprf_usb.cpp test/test_laprf_usb.cpp -o .pio/test/test_laprf_usb.exe
+./.pio/test/test_mp.exe
+./.pio/test/test_node.exe
+./.pio/test/test_rh_usb.exe
+./.pio/test/test_link.exe
+./.pio/test/test_laprf_usb.exe
