@@ -13,17 +13,17 @@ unchanged.** Found by reading its source at commit `a42d261` against the
 | nothing drives GPIO4 and GPIO5 low | amplifier control | drive both low first thing at boot |
 | no charger code | BQ25895 with unprotected cells | set the charge limits and cut off at low voltage |
 
-The test firmware's [`power.cpp`](../test-firmware/src/power.cpp) and
-[`sx1281.cpp`](../test-firmware/src/sx1281.cpp) are starting points for the last
+The board test firmware's [`power.cpp`](https://github.com/liltaket/c5-laptimer/blob/2b05d58/test-firmware/src/power.cpp) and
+[`sx1281.cpp`](https://github.com/liltaket/c5-laptimer/blob/2b05d58/test-firmware/src/sx1281.cpp) (removed; links to commit `2b05d58`) are starting points for the last
 two.
 
 ## Keeping the Ethernet update
 
 The test firmware takes new firmware over Ethernet (`POST /update`, see
-[`ota.cpp`](../test-firmware/src/ota.cpp)). For the timer firmware to keep that,
+[`ota.cpp`](https://github.com/liltaket/c5-laptimer/blob/2b05d58/test-firmware/src/ota.cpp)). For the timer firmware to keep that,
 it needs the same three things:
 
-- the two-slot [`partitions.csv`](../test-firmware/partitions.csv), and
+- the two-slot [`partitions.csv`](https://github.com/liltaket/c5-laptimer/blob/2b05d58/test-firmware/partitions.csv), and
   `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`;
 - the `/update` handlers, or the timer's own equivalent;
 - a call to `esp_ota_mark_app_valid_cancel_rollback()` once it works (the test
