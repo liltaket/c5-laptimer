@@ -1,0 +1,394 @@
+// W5500 Ethernet, the status page, the log and firmware update over HTTP.
+// From the board test firmware (test-firmware/src/eth.cpp and ota.cpp).
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "board.h"
+#include "c5lt.h"
+#include "driver/spi_master.h"
+#include "esp_app_desc.h"
+#include "esp_eth.h"
+#include "esp_heap_caps.h"
+#include "esp_event.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "node.h"
+
+namespace eth {
+namespace {
+
+const char* kTag = "eth";
+constexpr int kSpiMhz = 20;
+
+esp_eth_handle_t driver;
+esp_netif_t* netif;
+esp_eth_netif_glue_handle_t glue;
+volatile bool linkUp, haveIp, serverUp;
+volatile bool switching;   // netif being swapped: the link drop is ours
+bool direct;               // cable straight to a computer: we are the DHCP server
+constexpr int64_t kNoDhcpUs = 15000000;   // link up this long without an address: direct mode
+volatile int linkDrops;
+esp_netif_ip_info_t ip;
+
+void onEthEvent(void*, esp_event_base_t, int32_t id, void*) {
+    if (id == ETHERNET_EVENT_CONNECTED) linkUp = true;
+    if (id == ETHERNET_EVENT_DISCONNECTED) {
+        linkUp = false;
+        haveIp = false;
+        if (!switching) linkDrops = linkDrops + 1;
+    }
+}
+
+// Runs in the sys_evt task, whose stack is small: only store the address.
+void onGotIp(void*, esp_event_base_t, int32_t, void* data) {
+    ip = ((ip_event_got_ip_t*)data)->ip_info;
+    haveIp = true;
+}
+
+// Direct cable to a computer (no router, so no DHCP answer): the timer takes
+// 192.168.4.1 and gives the computer an address. It offers no gateway and no
+// DNS, so the computer keeps using Wi-Fi for the internet, and short leases,
+// so a network whose DHCP server was only slow recovers within minutes.
+void makeNetif(bool server) {
+    esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_ETH();
+    static esp_netif_ip_info_t directIp;
+    if (server) {
+        directIp.ip.addr = ESP_IP4TOADDR(192, 168, 4, 1);
+        directIp.gw.addr = ESP_IP4TOADDR(192, 168, 4, 1);
+        directIp.netmask.addr = ESP_IP4TOADDR(255, 255, 255, 0);
+        base.flags = (esp_netif_flags_t)(ESP_NETIF_DHCP_SERVER | ESP_NETIF_FLAG_AUTOUP);
+        base.ip_info = &directIp;
+        base.get_ip_event = 0;
+        base.lost_ip_event = 0;
+    }
+    esp_netif_config_t cfg = {};
+    cfg.base = &base;
+    cfg.stack = ESP_NETIF_NETSTACK_DEFAULT_ETH;
+    netif = esp_netif_new(&cfg);
+    static char host[netname::kMaxName + 1];
+    netname::get(host);
+    esp_netif_set_hostname(netif, host);   // shown by the router's DHCP list
+    glue = esp_eth_new_netif_glue(driver);
+    esp_netif_attach(netif, glue);
+    if (server) {
+        uint8_t noRouter = 0;   // dhcps_offer_t: no router option
+        esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_ROUTER_SOLICITATION_ADDRESS, &noRouter,
+                               sizeof noRouter);
+        uint32_t leaseMinutes = 2;
+        esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_IP_ADDRESS_LEASE_TIME, &leaseMinutes,
+                               sizeof leaseMinutes);
+    }
+}
+
+void setDirect(bool on) {
+    switching = true;
+    esp_eth_stop(driver);
+    esp_eth_del_netif_glue(glue);
+    esp_netif_destroy(netif);
+    makeNetif(on);
+    direct = on;
+    if (on) {
+        ip.ip.addr = ESP_IP4TOADDR(192, 168, 4, 1);
+        ip.netmask.addr = ESP_IP4TOADDR(255, 255, 255, 0);
+        ip.gw.addr = 0;
+    }
+    esp_eth_start(driver);
+    switching = false;
+    ESP_LOGW(kTag, "%s", on ? "no DHCP answer: direct cable mode, timer at 192.168.4.1, computer gets 192.168.4.2"
+                      : "link lost: back to DHCP");
+}
+
+// Logs address changes and keeps a newly uploaded image once it is online
+// (nodelink::confirmImage; it does nothing once confirmed).
+void watchTask(void*) {
+    uint32_t shown = 0;
+    int drops = 0;
+    bool good = false;
+    int64_t linkSince = 0, downSince = 0, switchedAt = 0;
+    for (;;) {
+        int64_t now = esp_timer_get_time();
+        if (!linkUp) {
+            linkSince = 0;
+            if (!downSince) downSince = now;
+            // Cable unplugged (not just our own restart of the link): try DHCP again.
+            if (direct && now - downSince > 3000000 && now - switchedAt > 10000000) {
+                setDirect(false);
+                switchedAt = now;
+            }
+        } else {
+            downSince = 0;
+            if (!linkSince) linkSince = now;
+        }
+        if (direct && linkUp) haveIp = true;   // static address, no IP event
+        if (!direct && linkUp && !haveIp && linkSince && now - linkSince > kNoDhcpUs) {
+            setDirect(true);
+            switchedAt = esp_timer_get_time();
+            linkSince = 0;
+        }
+        if (haveIp && serverUp) {
+            if (ip.ip.addr != shown) {
+                shown = ip.ip.addr;
+                netname::setAddress(ip.ip.addr);
+                ESP_LOGW(kTag, "address " IPSTR ", LapRF on TCP %d", IP2STR(&ip.ip), laprftcp::kPort);
+            }
+            if (!c5lt::safeMode()) {
+                nodelink::confirmImage();
+                if (esp_timer_get_time() > 90000000LL && !good) {
+                    good = true;
+                    c5lt::markGood();
+                    ESP_LOGW(kTag, "running fine for 90 s, free memory %u (lowest %u)",
+                             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+                }
+            }
+        }
+        if (!haveIp) shown = 0;
+        if (linkDrops != drops) {
+            drops = linkDrops;
+            ESP_LOGW(kTag, "link lost (%d times since boot)", drops);
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
+// ---- HTTP ----
+
+esp_err_t sendText(httpd_req_t* req, const char* text, size_t n, bool refresh) {
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    if (refresh) httpd_resp_set_hdr(req, "Refresh", "2");
+    return httpd_resp_send(req, text, n);
+}
+
+esp_err_t statusPage(httpd_req_t* req) {
+    constexpr size_t kCap = 3072;
+    char* text = (char*)malloc(kCap);
+    if (!text) return httpd_resp_send_500(req);
+    size_t n = 0;
+    auto add = [&](const char* fmt, auto... args) {
+        if (n < kCap) {
+            int w = snprintf(text + n, kCap - n, fmt, args...);
+            if (w > 0) n += (size_t)w < kCap - n ? (size_t)w : kCap - n - 1;
+        }
+    };
+    const esp_app_desc_t* d = esp_app_get_description();
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    add("C5 lap timer\n\nfirmware: %s %s, built %s %s, running from %s\n", d->project_name, d->version, d->date,
+        d->time, running ? running->label : "?");
+    add("up %lld s (last reset: %s), free memory %u bytes (lowest %u, largest block %u)\n\n",
+        (long long)(esp_timer_get_time() / 1000000), c5lt::resetReason(),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    n += describe(text + n, kCap - n);
+    if (c5lt::safeMode()) {
+        add("\nSAFE MODE: the previous start failed, so only Ethernet and this web server run.\n"
+            "See /log for what happened; upload firmware at /update.\n");
+        esp_err_t sent = sendText(req, text, n, false);
+        free(text);
+        return sent;
+    }
+    n += laprftcp::describe(text + n, kCap - n);
+    n += power::describe(text + n, kCap - n);
+    n += gps::describe(text + n, kCap - n);
+    if (n < kCap) {
+        add("\nRadio: ");
+        nodelink::describe(text + n, kCap - n);
+        n += strlen(text + n);
+    }
+#if C5MK_WEBUI
+    add("\nweb GUI: /   log: /log   firmware update: /update\n");
+#else
+    add("\nlog: /log   firmware update: /update\n");
+#endif
+    esp_err_t sent = sendText(req, text, n, true);
+    free(text);
+    return sent;
+}
+
+esp_err_t logPage(httpd_req_t* req) {
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    char chunk[512];
+    size_t from = 0, n;
+    while ((n = c5lt::logRead(from, chunk, sizeof chunk)) > 0) {
+        if (httpd_resp_send_chunk(req, chunk, n) != ESP_OK) return ESP_FAIL;
+        from += n;
+    }
+    return httpd_resp_send_chunk(req, nullptr, 0);
+}
+
+// Firmware update: POST the firmware.bin to /update (as in the test firmware).
+constexpr size_t kChunk = 4096;
+constexpr int kMaxTimeouts = 5;
+
+const char kUpdatePage[] =
+    "<!doctype html><meta charset=utf-8><title>C5 lap timer update</title>"
+    "<h1>Firmware update</h1>"
+    "<p>Pick <code>firmware.bin</code> (not the .elf). The board restarts when done."
+    "<p><input type=file id=f accept=.bin> <button onclick=go()>Upload</button>"
+    "<pre id=o></pre><script>"
+    "async function go(){const f=document.getElementById('f').files[0],o=document.getElementById('o');"
+    "if(!f)return;o.textContent='uploading '+f.size+' bytes...';"
+    "try{const r=await fetch('/update',{method:'POST',body:f});o.textContent=await r.text();}"
+    "catch(e){o.textContent='failed: '+e;}}"
+    "</script>";
+
+esp_err_t reply(httpd_req_t* req, const char* status, const char* text) {
+    ESP_LOGW(kTag, "update: %s", text);
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_sendstr(req, text);
+}
+
+void restart(void*) { esp_restart(); }
+
+esp_err_t updatePage(httpd_req_t* req) {
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    return httpd_resp_send(req, kUpdatePage, sizeof kUpdatePage - 1);
+}
+
+esp_err_t upload(httpd_req_t* req) {
+    const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
+    if (!slot) return reply(req, "500 Internal Server Error", "no second app slot\n");
+    size_t total = req->content_len;
+    if (total == 0) return reply(req, "400 Bad Request", "empty upload\n");
+    if (total > slot->size) return reply(req, "413 Payload Too Large", "image larger than the app slot\n");
+    ESP_LOGW(kTag, "update: receiving %u bytes into %s", (unsigned)total, slot->label);
+    char* buf = (char*)malloc(kChunk);
+    if (!buf) return reply(req, "500 Internal Server Error", "out of memory\n");
+    esp_ota_handle_t ota = 0;
+    if (esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) != ESP_OK) {
+        free(buf);
+        return reply(req, "500 Internal Server Error", "could not start the update\n");
+    }
+    size_t left = total;
+    int timeouts = 0;
+    const char* problem = nullptr;
+    while (left && !problem) {
+        int n = httpd_req_recv(req, buf, left < kChunk ? left : kChunk);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts <= kMaxTimeouts) continue;
+        if (n <= 0) {
+            problem = "upload interrupted\n";
+        } else if (esp_ota_write(ota, buf, n) != ESP_OK) {
+            problem = left == total ? "not an ESP32 app image (send firmware.bin)\n" : "flash write failed\n";
+        } else {
+            left -= n;
+        }
+    }
+    free(buf);
+    if (problem) {
+        esp_ota_abort(ota);
+        return reply(req, "400 Bad Request", problem);
+    }
+    if (esp_ota_end(ota) != ESP_OK)
+        return reply(req, "400 Bad Request", "image check failed (wrong chip or damaged file)\n");
+    if (esp_ota_set_boot_partition(slot) != ESP_OK)
+        return reply(req, "500 Internal Server Error", "could not select the new image\n");
+    esp_app_desc_t desc = {};
+    esp_ota_get_partition_description(slot, &desc);
+    char text[160];
+    snprintf(text, sizeof text,
+             "OK: %s %s (%s %s) written to %s, restarting. It is kept only if it gets back on the network.\n",
+             desc.project_name, desc.version, desc.date, desc.time, slot->label);
+    esp_err_t sent = reply(req, "200 OK", text);
+    static esp_timer_handle_t timer;
+    esp_timer_create_args_t args = {};
+    args.callback = restart;
+    args.name = "ota_restart";
+    if (!timer) esp_timer_create(&args, &timer);
+    esp_timer_start_once(timer, 1000 * 1000);
+    return sent;
+}
+
+void addPage(httpd_handle_t server, const char* uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*)) {
+    httpd_uri_t u = {};
+    u.uri = uri;
+    u.method = method;
+    u.handler = handler;
+    httpd_register_uri_handler(server, &u);
+}
+
+}  // namespace
+
+void begin() {
+    esp_netif_init();
+    esp_event_loop_create_default();
+    static spi_device_interface_config_t dev = {};
+    dev.mode = 0;
+    dev.clock_speed_hz = kSpiMhz * 1000 * 1000;
+    dev.spics_io_num = board::kEthCs;
+    dev.queue_size = 20;
+    eth_w5500_config_t w5500 = ETH_W5500_DEFAULT_CONFIG(SPI2_HOST, &dev);
+    w5500.int_gpio_num = board::kEthInt;
+    eth_mac_config_t macCfg = ETH_MAC_DEFAULT_CONFIG();
+    eth_phy_config_t phyCfg = ETH_PHY_DEFAULT_CONFIG();
+    phyCfg.reset_gpio_num = board::kEthRst;
+    esp_eth_mac_t* mac = esp_eth_mac_new_w5500(&w5500, &macCfg);
+    esp_eth_phy_t* phy = esp_eth_phy_new_w5500(&phyCfg);
+    esp_eth_config_t cfg = ETH_DEFAULT_CONFIG(mac, phy);
+    if (!mac || !phy || esp_eth_driver_install(&cfg, &driver) != ESP_OK) {
+        ESP_LOGE(kTag, "W5500 does not answer on SPI");
+        driver = nullptr;
+        return;
+    }
+    uint8_t address[6];
+    esp_read_mac(address, ESP_MAC_ETH);
+    esp_eth_ioctl(driver, ETH_CMD_S_MAC_ADDR, address);
+    makeNetif(false);
+    esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, onEthEvent, nullptr);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, onGotIp, nullptr);
+    if (esp_eth_start(driver) != ESP_OK) {
+        ESP_LOGE(kTag, "Ethernet start failed");
+        driver = nullptr;
+        return;
+    }
+    httpd_handle_t server = nullptr;
+    httpd_config_t http = HTTPD_DEFAULT_CONFIG();
+    http.stack_size = 5120;
+    http.max_open_sockets = 3;
+    http.backlog_conn = 2;
+    http.lru_purge_enable = true;
+    http.recv_wait_timeout = 10;
+    http.task_priority = c5lt::kTaskPriority;
+    http.max_uri_handlers = 16;
+    if (httpd_start(&server, &http) == ESP_OK) {
+        addPage(server, "/status", HTTP_GET, statusPage);
+        addPage(server, "/log", HTTP_GET, logPage);
+        addPage(server, "/update", HTTP_GET, updatePage);
+        addPage(server, "/update", HTTP_POST, upload);
+#if C5MK_WEBUI
+        webui::begin(server);
+#endif
+        serverUp = true;
+    }
+    xTaskCreate(watchTask, "eth_watch", 3072, nullptr, c5lt::kTaskPriority, nullptr);
+}
+
+bool online() { return haveIp; }
+
+size_t describe(char* out, size_t cap) {
+    if (!cap) return 0;
+    int n;
+    if (!driver) {
+        n = snprintf(out, cap, "Ethernet: not running (see /log)\n");
+    } else if (!linkUp) {
+        n = snprintf(out, cap, "Ethernet: no link\n");
+    } else {
+        eth_speed_t speed = ETH_SPEED_10M;
+        esp_eth_ioctl(driver, ETH_CMD_G_SPEED, &speed);
+        char host[netname::kMaxName + 1];
+        netname::get(host);
+        n = snprintf(out, cap, "Ethernet: %s Mbit, address " IPSTR " (%s.local)%s, link lost %d times\n",
+                     speed == ETH_SPEED_100M ? "100" : "10", IP2STR(&ip.ip), host,
+                     direct ? " (direct cable: this timer gives the computer an address)" : "", linkDrops);
+    }
+    return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+}
+
+}  // namespace eth

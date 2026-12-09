@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C5 Lap Timer</title>
+<style>
+:root{--bg:#0f1216;--card:#181d24;--line:#2a313b;--text:#e8edf3;--dim:#8b96a5;--accent:#3d8bfd;--ok:#2fbf71;--warn:#f0b429;--bad:#e5484d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;padding:.8rem 1rem;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+header h1{font-size:1.15rem;margin:0 .5rem 0 0}
+.chip{font-size:.8rem;padding:.2rem .55rem;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.chip.ok{color:var(--ok);border-color:#1f5f3d}.chip.warn{color:var(--warn);border-color:#6b5414}.chip.bad{color:var(--bad);border-color:#6d2428}
+nav{display:flex;gap:.3rem;margin-left:auto}
+nav button{background:none;border:1px solid var(--line);color:var(--dim);padding:.35rem .8rem;border-radius:8px;cursor:pointer;font:inherit}
+nav button.on{color:var(--text);border-color:var(--accent);background:#1b2a40}
+main{padding:1rem;max-width:1100px;margin:0 auto}
+section{display:none}section.on{display:block}
+h2{font-size:1rem;color:var(--dim);font-weight:600;margin:1.2rem 0 .6rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:.8rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.8rem 1rem;transition:box-shadow .2s}
+.card.flash{box-shadow:0 0 0 3px var(--pc,var(--accent))}
+.pilot-head{display:flex;justify-content:space-between;align-items:baseline}
+.pilot-head b{font-size:1.05rem}.dot{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin-right:.4rem}
+.freq{color:var(--dim);font-size:.85rem}
+.bar{position:relative;height:22px;background:#0b0e12;border-radius:6px;margin:.6rem 0 .3rem;overflow:hidden}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);transition:width .15s}
+.bar i.over{background:var(--ok)}
+.bar s{position:absolute;top:0;bottom:0;width:2px;background:var(--warn)}
+.rssi{display:flex;justify-content:space-between;font-size:.8rem;color:var(--dim)}
+.stats{display:flex;justify-content:space-between;margin-top:.5rem}
+.stats div{text-align:center}.stats span{display:block;font-size:.75rem;color:var(--dim)}.stats b{font-size:1.2rem;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:600;font-size:.8rem}
+td.num{font-variant-numeric:tabular-nums}
+.best{color:var(--ok);font-weight:600}
+input,select{background:#0b0e12;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:.35rem .45rem;font:inherit}
+input[type=number]{width:6rem}input[type=color]{padding:0;width:2.4rem;height:2rem;border:none;background:none}
+input[type=range]{width:12rem;vertical-align:middle}input.name{width:8rem}
+button.act{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:.45rem .9rem;font:inherit;cursor:pointer}
+button.act.sec{background:#2a313b}button.act.go{background:var(--ok)}button.act.stop{background:var(--bad)}button.act:disabled{opacity:.5}
+.row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:.5rem 0}
+.hint{color:var(--dim);font-size:.85rem}
+.msg{min-height:1.3rem;font-size:.9rem}.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+.empty{color:var(--dim);padding:1rem 0}
+.dirty td{background:#1b2a40}
+footer{color:var(--dim);font-size:.8rem;padding:1.5rem 1rem;text-align:center}
+footer a{color:var(--dim)}
+.pc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:.5rem}
+.pc-grid label{display:flex;align-items:center;gap:.4rem}
+.racebar{display:flex;flex-wrap:wrap;align-items:center;gap:1rem;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.8rem 1rem}
+.clock{font-size:2.6rem;font-weight:700;font-variant-numeric:tabular-nums;min-width:9rem}
+.clock.count{color:var(--warn)}.clock.run{color:var(--ok)}
+.board td.pos{font-weight:700;font-size:1.1rem;width:2rem}
+.board td.big{font-size:1.1rem;font-weight:600}
+@media(max-width:600px){nav{margin-left:0;width:100%}nav button{flex:1}.hide-s{display:none}.clock{font-size:2rem}}
+</style>
+</head>
+<body>
+<header>
+  <h1>C5 Lap Timer</h1>
+  <span class="chip" id="c-lt">LiveTime: …</span>
+  <span class="chip" id="c-gps">GPS: …</span>
+  <span class="chip" id="c-pwr">Power: …</span>
+  <span class="chip" id="c-up">…</span>
+  <nav>
+    <button data-tab="race" class="on">Race</button>
+    <button data-tab="live">Signal</button>
+    <button data-tab="chan">Pilots</button>
+    <button data-tab="leds">LEDs &amp; sound</button>
+  </nav>
+</header>
+<main>
+<section id="race" class="on">
+  <div class="racebar">
+    <div class="clock" id="clock">0:00.0</div>
+    <button class="act go" id="start">Start race</button>
+    <button class="act stop" id="stop" disabled>Stop</button>
+    <label class="hint">Length <select id="len"><option value="0">no limit</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label>
+    <label class="hint"><input type="checkbox" id="callouts" checked> Callouts</label>
+    <label class="hint"><input type="checkbox" id="holeshot" checked> First pass is the start (holeshot)</label>
+  </div>
+  <h2 id="racetitle">Leaderboard</h2>
+  <table class="board"><thead><tr><th>#</th><th>Pilot</th><th>Laps</th><th>Last</th><th>Best</th><th class="hide-s">Total</th></tr></thead><tbody id="board"></tbody></table>
+  <div class="empty" id="noboard">Practice: every pass shows here. Press <b>Start race</b> for a countdown and a race; passes before the start then don't count.</div>
+  <div class="row" style="justify-content:space-between"><h2>Passes</h2><button class="act sec" id="clear">Clear</button></div>
+  <table><thead><tr><th>Pilot</th><th>Lap</th><th>Time</th><th class="hide-s">Race time</th></tr></thead><tbody id="passes"></tbody></table>
+  <div class="empty" id="nopasses">No passes yet. Fly through the gate.</div>
+</section>
+
+<section id="live">
+  <h2>Signal per pilot</h2>
+  <p class="hint">The bar is the signal the timer receives now; the yellow mark is the threshold. A pass counts when the signal goes above the mark and back down. Change thresholds under <b>Pilots</b>.</p>
+  <div class="grid" id="pilots"></div>
+</section>
+
+<section id="chan">
+  <h2>Pilots, channels and thresholds</h2>
+  <p class="hint">Turn on one row per pilot and pick the pilot's video channel. A pass starts when the signal rises above the threshold: set it a little below the signal with the quad close to the gate, and well above the level with no quad (see <b>Signal</b>). <b>Gain</b> is the receiver's sensitivity for that pilot (59 is the default; lower it if the signal stays high all over the room). <b>Apply</b> changes a row at once; <b>Save to board</b> keeps channels and thresholds after a restart. Names are kept in this browser. When LiveTime is connected, it sets channels and thresholds too.</p>
+  <table>
+    <thead><tr><th>#</th><th>Name</th><th>On</th><th>Channel</th><th>MHz</th><th>Threshold</th><th>Gain</th><th class="hide-s">Signal</th><th></th></tr></thead>
+    <tbody id="slots"></tbody>
+  </table>
+  <div class="row"><button class="act" id="save">Save to board</button><span class="msg" id="chanmsg"></span></div>
+  <h2>Timer name</h2>
+  <div class="card">
+    <div class="row"><label>Name <input id="tname" maxlength="32" pattern="[a-z0-9-]+" style="width:8rem"></label><span class="hint">.local</span><button class="act sec" id="tnameset">Apply</button><span class="msg" id="tnamemsg"></span></div>
+    <p class="hint">Open this page at <b>http://<span id="tnamelink">…</span>.local</b> instead of its address. Letters, digits and -. Give each timer on the network its own name. Saved on the board at once.</p>
+  </div>
+  <h2>Pass end</h2>
+  <div class="card">
+    <div class="row"><label>A pass ends when the signal falls <input type="number" id="drop" min="16" max="2048" step="16"> below the threshold</label><span class="hint" id="dropdb"></span><button class="act sec" id="dropset">Apply</button><span class="msg" id="dropmsg"></span></div>
+    <p class="hint">The time of a pass is its highest signal between the start and the end. If the signal dips on the way through (common indoors), a small value ends the pass at the dip and misses the real peak; raise it until each fly-through gives one clean pass. 64 ≈ 1&nbsp;dB. All pilots; saved on the board at once.</p>
+  </div>
+</section>
+
+<section id="leds">
+  <h2>Timer LEDs</h2>
+  <div class="card">
+    <div class="row"><label>Brightness <input type="range" min="0" max="100" id="l-br"></label><span id="l-brv" class="hint"></span></div>
+    <div class="row"><label>Idle colour <input type="color" id="l-idle"></label></div>
+    <div class="row"><label>Flash on a pass <input type="number" min="50" max="3000" step="50" id="l-flash"> ms</label></div>
+    <div class="row"><label><input type="checkbox" id="l-beep"> Beep on the timer on a pass</label></div>
+    <h2>Pilot colours (the LEDs flash this colour on the pilot's pass)</h2>
+    <div class="pc-grid" id="l-pilots"></div>
+    <div class="row" style="margin-top:1rem"><button class="act" id="l-save">Save LEDs</button><button class="act sec" id="l-test">Test flash</button><span class="msg" id="ledmsg"></span></div>
+    <p class="hint">The LEDs light red if the 5.8&nbsp;GHz receiver did not start.</p>
+  </div>
+  <h2>Callouts (spoken by this browser)</h2>
+  <div class="card">
+    <div class="row"><label>Voice <select id="voice"></select></label><label>Speed <input type="range" min="0.7" max="1.8" step="0.1" id="rate"></label><button class="act sec" id="say">Test</button></div>
+    <div class="row"><label><input type="checkbox" id="saytime" checked> Say the lap time</label><label><input type="checkbox" id="saycount" checked> Countdown beeps</label></div>
+  </div>
+</section>
+</main>
+<footer><a href="/status">Status</a> · <a href="/log">Log</a> · <a href="/update">Firmware update</a> · LapRF for LiveTime on TCP port 5403</footer>
+
+<script>
+"use strict";
+const BANDS = {
+  R: [5658,5695,5732,5769,5806,5843,5880,5917],
+  F: [5740,5760,5780,5800,5820,5840,5860,5880],
+  E: [5705,5685,5665,5645,5885,5905,null,null],
+  B: [5733,5752,5771,5790,5809,5828,5847,5866],
+  A: [5865,5845,5825,5805,5785,5765,5745,5725],
+  L: [5362,5399,5436,5473,5510,5547,5584,5621],
+};
+const LAPRF_BAND = ["", "F", "R", "E", "B", "A", "L"];
+const $ = id => document.getElementById(id);
+const store = {get: (k, d) => { try { const v = JSON.parse(localStorage.getItem("c5lt." + k)); return v === null ? d : v; } catch (e) { return d; } },
+               set: (k, v) => { try { localStorage.setItem("c5lt." + k, JSON.stringify(v)); } catch (e) {} }};
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let ledColours = [], dirty = new Set(), ledsLoaded = false;
+let names = store.get("names", ["", "", "", "", "", "", "", ""]);
+const pilotName = i => names[i] || "Pilot " + (i + 1);
+const colour = i => ledColours[i] || "#3d8bfd";
+
+// Board clock (ms since the timer started): performance.now() + offset.
+let offset = null;
+const boardNow = () => offset === null ? 0 : performance.now() + offset;
+
+// Every pass seen since the page opened, by id (the board keeps only the last 40).
+const passes = new Map();
+
+// ---- speech and sound ----
+let voices = [];
+function loadVoices() {
+  voices = speechSynthesis.getVoices();
+  const sel = $("voice"), want = store.get("voice", "");
+  sel.innerHTML = voices.map((v, i) => `<option value="${i}" ${v.name === want ? "selected" : ""}>${esc(v.name)} (${v.lang})</option>`).join("");
+  if (!want) { const en = voices.findIndex(v => /^en/.test(v.lang)); if (en >= 0) sel.value = en; }
+}
+const canSpeak = "speechSynthesis" in window;
+if (canSpeak) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+$("voice").addEventListener("change", e => store.set("voice", voices[e.target.value] ? voices[e.target.value].name : ""));
+$("rate").value = store.get("rate", 1.2);
+$("rate").addEventListener("change", e => store.set("rate", +e.target.value));
+for (const id of ["callouts", "holeshot", "saytime", "saycount"]) {
+  $(id).checked = store.get(id, $(id).checked);
+  $(id).addEventListener("change", e => store.set(id, e.target.checked));
+}
+function say(text) {
+  if (!canSpeak) return;
+  const u = new SpeechSynthesisUtterance(text);
+  const v = voices[$("voice").value]; if (v) u.voice = v;
+  u.rate = +$("rate").value;
+  speechSynthesis.speak(u);
+}
+$("say").addEventListener("click", () => say(`${pilotName(0)}, 14.2`));
+let audio = null;
+function beep(freq, ms) {
+  if (!$("saycount").checked) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
+    g.gain.setValueAtTime(0.3, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + ms / 1000);
+    o.start(); o.stop(audio.currentTime + ms / 1000);
+  } catch (e) {}
+}
+const speakTime = ms => (ms / 1000).toFixed(1);
+
+// ---- race ----
+let race = store.get("race", {phase: "idle", start: 0, len: 0});   // phase: idle | count | run | done
+$("len").value = store.get("len", 0);
+$("len").addEventListener("change", e => store.set("len", +e.target.value));
+let countTimers = [];
+const announced = new Set();
+function setRace(r) { race = r; store.set("race", r); updateButtons(); }
+function updateButtons() {
+  $("start").disabled = race.phase === "count" || race.phase === "run";
+  $("stop").disabled = !(race.phase === "count" || race.phase === "run");
+}
+$("start").addEventListener("click", () => {
+  if (offset === null) return;
+  if (canSpeak) speechSynthesis.cancel();
+  beep(1, 1);   // unlock audio on this click
+  const steps = 3;
+  setRace({phase: "count", start: boardNow() + (steps + 1) * 1000, len: +$("len").value});
+  if ($("callouts").checked) say("Arm your quads");
+  for (let i = 1; i <= steps; i++) countTimers.push(setTimeout(() => beep(660, 180), i * 1000));
+  countTimers.push(setTimeout(() => { beep(990, 600); if (race.phase === "count") setRace({...race, phase: "run"}); }, (steps + 1) * 1000));
+});
+$("stop").addEventListener("click", () => stopRace("Race stopped"));
+function stopRace(text) {
+  countTimers.forEach(clearTimeout); countTimers = [];
+  if (race.phase === "count") { setRace({...race, phase: "idle"}); return; }
+  setRace({...race, phase: "done", end: boardNow()});
+  if ($("callouts").checked) say(text);
+}
+$("clear").addEventListener("click", async () => {
+  passes.clear();
+  if (race.phase !== "run" && race.phase !== "count") setRace({phase: "idle", start: 0, len: race.len});
+  try { await post("/api/laps/clear"); } catch (e) {}
+  renderRace();
+});
+
+function fmtClock(ms) {
+  ms = Math.max(0, ms);
+  const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000;
+  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+}
+function tickClock() {
+  const c = $("clock");
+  if (race.phase === "count") {
+    const left = race.start - boardNow();
+    c.textContent = left > 0 ? Math.ceil(left / 1000) : "GO"; c.className = "clock count";
+  } else if (race.phase === "run") {
+    const t = boardNow() - race.start;
+    if (race.len && t >= race.len * 1000) stopRace("Race over");
+    else { c.textContent = race.len ? fmtClock(race.len * 1000 - t) : fmtClock(t); c.className = "clock run"; }
+  } else if (race.phase === "done") {
+    c.textContent = fmtClock((race.end || race.start) - race.start); c.className = "clock";
+  } else { c.textContent = "0:00.0"; c.className = "clock"; }
+  requestAnimationFrame(tickClock);
+}
+
+// Laps per pilot: of the race (running or finished), or of every pass seen (practice).
+function raceLaps() {
+  const per = {};
+  const inRace = race.phase === "run" || race.phase === "done";
+  const sorted = [...passes.values()].sort((a, b) => a.at - b.at);
+  for (const p of sorted) {
+    if (inRace && (p.at < race.start || (race.phase === "done" && p.at > race.end))) continue;
+    const r = per[p.s] = per[p.s] || {slot: p.s, passes: [], laps: []};
+    const prev = r.passes.length ? r.passes[r.passes.length - 1].at : (inRace && !$("holeshot").checked ? race.start : null);
+    r.passes.push(p);
+    p.lapMs = prev !== null ? p.at - prev : 0;
+    if (prev !== null) r.laps.push(p.lapMs);
+    p.lapNo = prev !== null ? r.laps.length : 0;
+  }
+  return Object.values(per);
+}
+function renderRace() {
+  const rows = raceLaps();
+  const inRace = race.phase === "run" || race.phase === "done";
+  $("racetitle").textContent = race.phase === "run" ? "Leaderboard: racing" : race.phase === "done" ? "Leaderboard: race finished" : "Leaderboard: practice";
+  for (const r of rows) {
+    r.best = r.laps.length ? Math.min(...r.laps) : 0;
+    r.last = r.laps.length ? r.laps[r.laps.length - 1] : 0;
+    r.end = r.passes[r.passes.length - 1].at;
+    r.total = inRace ? r.end - race.start : r.laps.reduce((a, l) => a + l, 0);
+  }
+  rows.sort((a, b) => b.laps.length - a.laps.length || a.end - b.end);
+  $("noboard").style.display = rows.length ? "none" : "";
+  $("board").innerHTML = rows.map((r, i) => `<tr><td class="pos">${i + 1}</td>
+    <td class="big"><span class="dot" style="background:${colour(r.slot - 1)}"></span>${esc(pilotName(r.slot - 1))}</td>
+    <td class="num big">${r.laps.length}</td><td class="num">${r.last ? (r.last / 1000).toFixed(2) : "–"}</td>
+    <td class="num best">${r.best ? (r.best / 1000).toFixed(2) : "–"}</td><td class="num hide-s">${r.total ? fmtClock(r.total) : "–"}</td></tr>`).join("");
+
+  const list = rows.flatMap(r => r.passes).sort((a, b) => b.at - a.at).slice(0, 60);
+  $("nopasses").style.display = list.length ? "none" : "";
+  const bestOf = Object.fromEntries(rows.map(r => [r.slot, r.best]));
+  $("passes").innerHTML = list.map(p => `<tr><td><span class="dot" style="background:${colour(p.s - 1)}"></span>${esc(pilotName(p.s - 1))}</td>
+    <td class="num">${p.lapNo ? "Lap " + p.lapNo : "Start"}</td>
+    <td class="num ${p.lapMs && p.lapMs === bestOf[p.s] ? "best" : ""}">${p.lapMs ? (p.lapMs / 1000).toFixed(3) + " s" : "–"}</td>
+    <td class="num hide-s">${inRace ? fmtClock(p.at - race.start) : ""}</td></tr>`).join("");
+
+  // Callouts: new passes of a running race, oldest first.
+  for (const p of list.slice().reverse()) {
+    if (announced.has(p.id)) continue;
+    announced.add(p.id);
+    if (race.phase !== "run" || !$("callouts").checked || boardNow() - p.at > 5000) continue;
+    if (!p.lapNo) say(`${pilotName(p.s - 1)}, holeshot`);
+    else say($("saytime").checked ? `${pilotName(p.s - 1)}, ${speakTime(p.lapMs)}` : pilotName(p.s - 1));
+  }
+}
+
+// ---- helpers ----
+function chanName(s) {
+  const b = LAPRF_BAND[s.b];
+  if (b && s.c >= 1 && s.c <= 8 && BANDS[b][s.c - 1] === s.f) return b + s.c;
+  for (const [band, list] of Object.entries(BANDS)) { const i = list.indexOf(s.f); if (i >= 0) return band + (i + 1); }
+  return "";
+}
+function fmtUp(s) { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `up ${h} h ${m} min` : `up ${m} min ${s % 60} s`; }
+function chip(el, text, cls) { el.textContent = text; el.className = "chip " + (cls || ""); }
+async function post(url, data) {
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/x-www-form-urlencoded"},
+                              body: new URLSearchParams(data || {}).toString()});
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  if (!r.ok || j.ok === false) throw new Error(j.error || r.statusText);
+  return j;
+}
+function note(el, text, ok) { el.textContent = text; el.className = "msg " + (ok ? "ok" : "bad"); if (ok) setTimeout(() => { if (el.textContent === text) el.textContent = ""; }, 3000); }
+
+// ---- header ----
+function renderHeader(st) {
+  const m = /client (\S+)/.exec(st.laprf);
+  const lt = m && m[1] !== "none";
+  chip($("c-lt"), lt ? "LiveTime: " + m[1] : "LiveTime: not connected", lt ? "ok" : "");
+  const g = /GPS: ([^,]+), (\d+) satellites used, (\d+) in view/.exec(st.gps);
+  if (g) chip($("c-gps"), `GPS: ${g[1]}, ${g[2]}/${g[3]} sats`, g[1] === "no fix" ? "warn" : "ok");
+  else chip($("c-gps"), "GPS: no data", "bad");
+  const p = /PoE ([\d.]+) V/.exec(st.power);
+  const v = p ? parseFloat(p[1]) : 0;
+  chip($("c-pwr"), v > 30 ? `PoE ${v.toFixed(1)} V` : "USB power", v > 30 ? "ok" : "");
+  chip($("c-up"), fmtUp(st.up));
+}
+
+// ---- signal ----
+function renderPilots(st) {
+  const box = $("pilots");
+  const on = st.slots.map((s, i) => ({...s, i})).filter(s => s.on);
+  if (!on.length) { box.innerHTML = '<div class="empty">No pilot is on. Turn one on under Pilots.</div>'; box.dataset.key = ""; return; }
+  if (box.dataset.key !== on.map(s => s.i).join()) {
+    box.dataset.key = on.map(s => s.i).join();
+    box.innerHTML = on.map(s => `<div class="card" id="p${s.i}"><div class="pilot-head"><b><span class="dot"></span><span class="nm"></span></b><span class="freq"></span></div>
+      <div class="bar"><i></i><s></s></div><div class="rssi"><span class="r"></span><span class="t"></span></div>
+      <div class="stats"><div><span>Passes</span><b class="n"></b></div><div><span>Best lap</span><b class="best"></b></div></div></div>`).join("");
+  }
+  for (const s of on) {
+    const c = $("p" + s.i);
+    c.style.setProperty("--pc", colour(s.i));
+    c.querySelector(".dot").style.background = colour(s.i);
+    c.querySelector(".nm").textContent = pilotName(s.i);
+    c.querySelector(".freq").textContent = `${chanName(s)} ${s.f} MHz`;
+    const pct = v => Math.max(0, Math.min(100, v / 4096 * 100));
+    const bar = c.querySelector(".bar i");
+    bar.style.width = pct(s.r) + "%";
+    bar.className = s.r >= s.t ? "over" : "";
+    c.querySelector(".bar s").style.left = pct(s.t) + "%";
+    c.querySelector(".r").textContent = "signal " + s.r;
+    c.querySelector(".t").textContent = "threshold " + s.t;
+    c.querySelector(".n").textContent = s.n;
+    c.querySelector(".best").textContent = s.best ? (s.best / 1000).toFixed(2) : "–";
+  }
+}
+function takePasses(st) {
+  for (const l of st.laps) {
+    if (passes.has(l.id)) continue;
+    passes.set(l.id, {id: l.id, s: l.s, at: l.at});
+    const c = $("p" + (l.s - 1));
+    if (c) { c.classList.add("flash"); setTimeout(() => c.classList.remove("flash"), 600); }
+  }
+}
+
+// ---- pilots / channels ----
+function channelOptions(f) {
+  let o = '<option value="">custom</option>';
+  for (const [b, list] of Object.entries(BANDS))
+    list.forEach((mhz, i) => { if (mhz && mhz >= 5180 && mhz <= 5917) o += `<option value="${mhz}" ${mhz === f ? "selected" : ""}>${b}${i + 1} (${mhz})</option>`; });
+  return o;
+}
+const hasOption = (sel, v) => [...sel.options].some(o => +o.value === v);
+function renderSlots(st) {
+  const body = $("slots");
+  if (!body.childElementCount) {
+    body.innerHTML = st.slots.map((s, i) => `<tr id="s${i}"><td>${i + 1}</td>
+      <td><input class="name" maxlength="20" placeholder="Pilot ${i + 1}" value="${esc(names[i])}"></td>
+      <td><input type="checkbox" class="on" ${s.on ? "checked" : ""}></td>
+      <td><select class="ch">${channelOptions(s.f)}</select></td>
+      <td><input type="number" class="f" min="5180" max="5917" value="${s.f || 5800}"></td>
+      <td><input type="number" class="t" min="0" max="4096" step="10" value="${s.t}"></td>
+      <td><input type="number" class="g" min="0" max="89" step="1" value="${s.g}"></td>
+      <td class="num hide-s sig"></td>
+      <td><button class="act sec ap">Apply</button></td></tr>`).join("");
+    st.slots.forEach((s, i) => {
+      const row = $("s" + i), mark = () => { dirty.add(i); row.classList.add("dirty"); };
+      row.querySelectorAll(".on,.ch,.f,.t,.g").forEach(el => el.addEventListener("input", mark));
+      row.querySelector(".name").addEventListener("input", e => { names[i] = e.target.value.trim(); store.set("names", names); });
+      row.querySelector(".ch").addEventListener("change", e => { if (e.target.value) row.querySelector(".f").value = e.target.value; });
+      row.querySelector(".f").addEventListener("input", e => { const v = +e.target.value, ch = row.querySelector(".ch"); ch.value = hasOption(ch, v) ? String(v) : ""; });
+      row.querySelector(".ap").addEventListener("click", () => applySlot(i));
+    });
+  }
+  st.slots.forEach((s, i) => {
+    const row = $("s" + i);
+    row.querySelector(".sig").textContent = s.on ? s.r : "–";
+    if (!dirty.has(i)) {
+      row.querySelector(".on").checked = !!s.on;
+      row.querySelector(".t").value = s.t;
+      row.querySelector(".g").value = s.g;
+      if (s.f) { row.querySelector(".f").value = s.f; const ch = row.querySelector(".ch"); ch.value = hasOption(ch, s.f) ? String(s.f) : ""; }
+    }
+  });
+}
+async function applySlot(i) {
+  const row = $("s" + i);
+  const data = {slot: i + 1, on: row.querySelector(".on").checked ? 1 : 0, f: row.querySelector(".f").value, t: row.querySelector(".t").value, g: row.querySelector(".g").value};
+  try {
+    await post("/api/slot", data);
+    dirty.delete(i); row.classList.remove("dirty");
+    note($("chanmsg"), `${pilotName(i)} updated. Save to board to keep it after a restart.`, true);
+  } catch (e) { note($("chanmsg"), `${pilotName(i)}: ${e.message}`, false); }
+}
+$("save").addEventListener("click", async () => {
+  try { await post("/api/save"); note($("chanmsg"), "Saved on the board.", true); }
+  catch (e) { note($("chanmsg"), "Save failed: " + e.message, false); }
+});
+
+// ---- timer name ----
+let nameDirty = false;
+$("tname").addEventListener("input", () => { nameDirty = true; });
+function renderName(st) {
+  if (st.name === undefined) return;
+  $("tnamelink").textContent = st.name;
+  if (!nameDirty && document.activeElement !== $("tname")) $("tname").value = st.name;
+}
+$("tnameset").addEventListener("click", async () => {
+  try { await post("/api/name", {name: $("tname").value.trim().toLowerCase()}); nameDirty = false; note($("tnamemsg"), "Saved.", true); }
+  catch (e) { note($("tnamemsg"), e.message, false); }
+});
+
+// ---- pass end ----
+let dropDirty = false;
+const showDropDb = () => { $("dropdb").textContent = `≈ ${(+$("drop").value / 64).toFixed(1)} dB`; };
+$("drop").addEventListener("input", () => { dropDirty = true; showDropDb(); });
+function renderDrop(st) {
+  if (dropDirty || st.drop === undefined || document.activeElement === $("drop")) return;
+  $("drop").value = st.drop; showDropDb();
+}
+$("dropset").addEventListener("click", async () => {
+  try { await post("/api/passend", {drop: $("drop").value}); dropDirty = false; note($("dropmsg"), "Saved.", true); }
+  catch (e) { note($("dropmsg"), e.message, false); }
+});
+
+// ---- LEDs ----
+function renderLeds(l) {
+  ledColours = l.pilot;
+  if (ledsLoaded) return;
+  ledsLoaded = true;
+  $("l-br").value = l.brightness; $("l-brv").textContent = l.brightness + " %";
+  $("l-idle").value = l.idle; $("l-flash").value = l.flashMs; $("l-beep").checked = l.beep;
+  $("l-pilots").innerHTML = l.pilot.map((c, i) => `<label><input type="color" id="lp${i}" value="${c}">${i + 1}</label>`).join("");
+}
+$("l-br").addEventListener("input", e => $("l-brv").textContent = e.target.value + " %");
+$("l-save").addEventListener("click", async () => {
+  const d = {brightness: $("l-br").value, idle: $("l-idle").value, flashMs: $("l-flash").value, beep: $("l-beep").checked ? 1 : 0};
+  for (let i = 0; i < 8; i++) d["p" + (i + 1)] = $("lp" + i).value;
+  try { await post("/api/leds", d); note($("ledmsg"), "Saved.", true); ledsLoaded = false; }
+  catch (e) { note($("ledmsg"), "Failed: " + e.message, false); }
+});
+$("l-test").addEventListener("click", () => post("/api/leds/test").catch(() => {}));
+
+// ---- tabs and polling ----
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === b.dataset.tab));
+}));
+let failures = 0, lastUp = null;
+async function poll() {
+  const sent = performance.now();
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    const st = await r.json();
+    const got = performance.now();
+    if (lastUp !== null && st.up < lastUp) {   // the timer restarted: its clock and pass ids start again
+      passes.clear(); announced.clear(); offset = null;
+      if (race.phase !== "idle") setRace({phase: "idle", start: 0, len: race.len});
+    }
+    if (lastUp === null && race.phase !== "idle" && st.now < race.start - 10000) setRace({phase: "idle", start: 0, len: race.len});
+    lastUp = st.up;
+    const o = st.now - (sent + got) / 2;
+    offset = offset === null ? o : offset * 0.9 + o * 0.1;
+    failures = 0;
+    renderLeds(st.leds);
+    renderHeader(st);
+    takePasses(st);
+    renderPilots(st);
+    renderSlots(st);
+    renderDrop(st);
+    renderName(st);
+    renderRace();
+  } catch (e) {
+    if (++failures > 2) chip($("c-up"), "timer not answering", "bad");
+  }
+  setTimeout(poll, 250);
+}
+// A race saved by an earlier visit is only valid while the timer keeps running; poll() checks.
+if (race.phase === "count") setRace({...race, phase: "idle"});
+updateButtons();
+requestAnimationFrame(tickClock);
+poll();
+</script>
+</body>
+</html>
