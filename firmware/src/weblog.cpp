@@ -1,0 +1,128 @@
+// Log ring buffer: the board has no console on PoE, so ESP_LOGx output is
+// kept here and served at /log (eth.cpp). The ring lives in LP SRAM
+// (RTC_NOINIT), so it costs no heap and survives a crash or a restart: the
+// log of the run before, including a failed firmware update, can still be read.
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "c5lt.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+
+namespace c5lt {
+namespace {
+
+constexpr size_t kSize = 6144;
+constexpr uint32_t kMagic = 0xC51A6001;
+
+struct Ring {
+    uint32_t magic;
+    uint32_t head;      // next write position
+    uint32_t wrapped;
+    uint32_t boots;
+    char text[kSize];
+    uint32_t pending;   // set at boot, cleared once the run is good (markGood)
+};
+RTC_NOINIT_ATTR Ring ring;
+portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+bool safe = false;
+vprintf_like_t previous = nullptr;   // the console (if one is configured)
+
+void put(const char* s, size_t len) {
+    portENTER_CRITICAL(&lock);
+    for (size_t i = 0; i < len; ++i) {
+        ring.text[ring.head++] = s[i];
+        if (ring.head >= kSize) {
+            ring.head = 0;
+            ring.wrapped = 1;
+        }
+    }
+    portEXIT_CRITICAL(&lock);
+}
+
+int capture(const char* fmt, va_list ap) {
+    if (previous) {
+        va_list copy;
+        va_copy(copy, ap);
+        previous(fmt, copy);
+        va_end(copy);
+    }
+    char line[200];
+    int n = vsnprintf(line, sizeof line, fmt, ap);
+    if (n > 0) put(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+    return n;
+}
+
+const char* resetName(esp_reset_reason_t r) {
+    switch (r) {
+        case ESP_RST_POWERON: return "power on";
+        case ESP_RST_SW: return "restart";
+        case ESP_RST_PANIC: return "CRASH (panic)";
+        case ESP_RST_INT_WDT: return "CRASH (interrupt watchdog)";
+        case ESP_RST_TASK_WDT: return "CRASH (task watchdog)";
+        case ESP_RST_WDT: return "CRASH (watchdog)";
+        case ESP_RST_BROWNOUT: return "brownout";
+        case ESP_RST_DEEPSLEEP: return "deep sleep";
+        default: return "other";
+    }
+}
+
+}  // namespace
+
+void logBegin() {
+    esp_reset_reason_t why = esp_reset_reason();
+    if (why == ESP_RST_POWERON || ring.magic != kMagic || ring.head >= kSize) {
+        memset(&ring, 0, sizeof ring);
+        ring.magic = kMagic;
+    }
+    // The previous run started but never reached markGood: it crashed or
+    // could not get online. Start only the network then, so /log can be read.
+    safe = ring.pending != 0;
+    ring.pending = safe ? 0 : 1;
+    ring.boots++;
+    char line[120];
+    int n = snprintf(line, sizeof line, "\n===== boot %lu: reset reason %d, %s =====\n", (unsigned long)ring.boots,
+                     (int)why, resetName(why));
+    if (n > 0) put(line, (size_t)n);
+    if (safe) put("SAFE MODE: the previous start failed (see above); only Ethernet and the web server run.\n", 88);
+    previous = esp_log_set_vprintf(capture);
+}
+
+bool safeMode() { return safe; }
+void markGood() { ring.pending = 0; }
+
+const char* resetReason() { return resetName(esp_reset_reason()); }
+
+size_t logRead(size_t from, char* out, size_t cap) {
+    size_t n = 0;
+    portENTER_CRITICAL(&lock);
+    size_t start = ring.wrapped ? ring.head : 0;
+    size_t count = ring.wrapped ? kSize : ring.head;
+    while (from + n < count && n < cap) {
+        out[n] = ring.text[(start + from + n) % kSize];
+        ++n;
+    }
+    portEXIT_CRITICAL(&lock);
+    return n;
+}
+
+size_t logText(char* out, size_t cap) {
+    if (!cap) return 0;
+    size_t n = 0;
+    portENTER_CRITICAL(&lock);
+    size_t start = ring.wrapped ? ring.head : 0;
+    size_t count = ring.wrapped ? kSize : ring.head;
+    if (count > cap - 1) {
+        start = (start + count - (cap - 1)) % kSize;
+        count = cap - 1;
+    }
+    for (size_t i = 0; i < count; ++i) out[n++] = ring.text[(start + i) % kSize];
+    portEXIT_CRITICAL(&lock);
+    out[n] = 0;
+    return n;
+}
+
+}  // namespace c5lt
