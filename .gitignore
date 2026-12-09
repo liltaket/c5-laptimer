@@ -1,6 +1,5 @@
 .pio/
 build-host/
 sdkconfig
-sdkconfig.c5laptimer_test
 managed_components/
 __pycache__/

@@ -18,8 +18,8 @@ and the RotorHazard USB node) is removed; see
 - **Never connect USB to a computer while PoE is plugged in.** The PoE input is
   not isolated from board ground.
 - **The battery cells have no protection board.** The firmware sets the charge
-  limits and cuts off at low voltage in every mode, but check the cells first
-  (see [the board test firmware](../test-firmware/README.md)).
+  limits and cuts off at low voltage in every mode, but check polarity, and
+  that both cells are at the same voltage, before fitting them.
 
 ## Build
 
@@ -47,7 +47,7 @@ does not accept a flash, pull GPIO28 low while pressing reset.
 
 The first flash has to be over USB: it writes the bootloader and the partition
 table with the two app slots that updates over Ethernet need. A board already
-running the [board test firmware](../test-firmware/) has the same partition
+running the board test firmware (commit `2b05d58`) has the same partition
 table and can take this firmware over Ethernet instead.
 
 Without PlatformIO, flash the files of a build (`.pio/build/c5laptimer/`)
