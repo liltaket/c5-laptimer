@@ -1,5 +1,5 @@
 // W5500 Ethernet, the status page, the log and firmware update over HTTP.
-// From the board test firmware (test-firmware/src/eth.cpp and ota.cpp).
+// From the board test firmware (test-firmware/src/eth.cpp and ota.cpp at commit 2b05d58).
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>

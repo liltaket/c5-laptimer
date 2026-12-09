@@ -1,5 +1,5 @@
 // BQ25895 charger and PoE input sense. From the board test firmware
-// (test-firmware/src/power.cpp): the cells have no protection board, so the
+// (test-firmware/src/power.cpp at commit 2b05d58): the cells have no protection board, so the
 // firmware sets the charge limits and disconnects the battery when it runs low
 // (power_logic.h, with the readings as data). poll() runs every 2 s in the
 // peripheral task (periph.cpp).

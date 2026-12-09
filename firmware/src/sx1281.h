@@ -4,7 +4,7 @@
 //
 // No ESP-IDF in this file: the PC tests drive this exact code
 // (test/test_lora.cpp). From the board test firmware
-// (test-firmware/src/sx1281.cpp), with a receive poll for a task that must
+// (test-firmware/src/sx1281.cpp at commit 2b05d58), with a receive poll for a task that must
 // not wait, and a power request outside the limits refused instead of
 // clamped.
 //

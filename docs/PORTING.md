@@ -13,24 +13,24 @@ unchanged.** Found by reading its source at commit `a42d261` against the
 | nothing drives GPIO4 and GPIO5 low | amplifier control | drive both low first thing at boot | `c5lt::safePins()` (`board_init.cpp`) |
 | no charger code | BQ25895 with unprotected cells | set the charge limits and cut off at low voltage | `power.cpp`, in every mode |
 
-The test firmware's [`power.cpp`](../test-firmware/src/power.cpp) and
-[`sx1281.cpp`](../test-firmware/src/sx1281.cpp) were the starting points for
-the last two.
+The board test firmware's [`power.cpp`](https://github.com/liltaket/c5-laptimer/blob/2b05d58/test-firmware/src/power.cpp) and
+[`sx1281.cpp`](https://github.com/liltaket/c5-laptimer/blob/2b05d58/test-firmware/src/sx1281.cpp) (removed; the links go to commit `2b05d58`)
+were the starting points for the last two.
 
 `firmware/` also leaves out the fork's USB console with its research
 commands, the RotorHazard USB node and LapRF over USB: LapRF goes over TCP.
 
 ## Keeping the Ethernet update
 
-The test firmware takes new firmware over Ethernet (`POST /update`, see
-[`ota.cpp`](../test-firmware/src/ota.cpp)). For the timer firmware to keep
+The board test firmware took new firmware over Ethernet (`POST /update`, see
+[`ota.cpp`](https://github.com/liltaket/c5-laptimer/blob/2b05d58/test-firmware/src/ota.cpp)). For the timer firmware to keep
 that, it needs the same three things, which `firmware/` has:
 
-- the two-slot [`partitions.csv`](../test-firmware/partitions.csv), and
+- the two-slot [`partitions.csv`](https://github.com/liltaket/c5-laptimer/blob/2b05d58/test-firmware/partitions.csv), and
   `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`;
 - the `/update` handlers, or the timer's own equivalent (`firmware/src/eth.cpp`);
 - a call to `esp_ota_mark_app_valid_cancel_rollback()` once it works (the test
-  firmware calls it when it has a network address and its web server is up;
+  firmware called it when it has a network address and its web server is up;
   the timer does the same, see `firmware/src/boot_policy.h`).
 
 Without the last one, a timer firmware sent over Ethernet runs once and the

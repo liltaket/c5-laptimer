@@ -1,5 +1,5 @@
-# PC tests of the timer firmware and the board test firmware (no hardware,
-# ESP-IDF or PlatformIO needed), and the timer firmware's own build, which
+# PC tests of the timer firmware (no hardware, ESP-IDF or PlatformIO
+# needed), and the timer firmware's build, which
 # also checks that static data stays clear of the I/Q dump bank
 # (firmware/check_sram.py).
 name: CI
@@ -19,8 +19,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Timer firmware PC tests
         run: bash firmware/test/run.sh
-      - name: Board test firmware PC tests
-        run: sh test-firmware/test/run.sh
 
   firmware-build:
     runs-on: ubuntu-latest
