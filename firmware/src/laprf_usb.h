@@ -22,6 +22,8 @@ public:
     virtual ~Port() {}
     // The implementation should write the whole packet or return false. The
     // core never retries a failed write, so event sequence numbers stay clear.
+    // A transport may still hold passing records back for a client that
+    // reconnects and deliver them once, numbers unchanged (laprf_outbox.h).
     virtual bool write(const uint8_t* data, size_t size) = 0;
     // Frequencies are in MHz. A disabled slot is passed as zero.
     virtual void frequencies(const uint16_t* mhz) = 0;

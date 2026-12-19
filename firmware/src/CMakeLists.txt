@@ -4,7 +4,7 @@ if(C5MK_LAPRF_USB)
 endif()
 # C5 lap timer board: Ethernet, LapRF over TCP, charger, log.
 if(C5MK_BOARD_C5LAPTIMER)
-    list(APPEND C5MK_SOURCES "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp" "eth.cpp" "netname.cpp" "laprf_tcp.cpp" "power.cpp" "gps.cpp")
+    list(APPEND C5MK_SOURCES "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp" "eth.cpp" "netname.cpp" "laprf_tcp.cpp" "laprf_outbox.cpp" "power.cpp" "gps.cpp")
     if(C5MK_LEDS)
         list(APPEND C5MK_SOURCES "leds.cpp")
     endif()

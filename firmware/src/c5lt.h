@@ -56,7 +56,8 @@ void setAddress(uint32_t ipNetworkOrder);   // from eth: the current address
 namespace laprftcp {
 constexpr int kPort = 5403;   // ImmersionRC LapRF 8-Way
 void begin();
-// LapRF core output. Whole packet or false; never blocks more than ~20 ms.
+// LapRF core output, from the scan task: queues the whole packet or returns
+// false (no client, or it is not keeping up). Never waits.
 bool write(const uint8_t* data, size_t size);
 // Called from the scan task: hands received bytes to the LapRF core there.
 void drain(void (*feed)(uint8_t byte));
