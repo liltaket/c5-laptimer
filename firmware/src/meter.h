@@ -41,6 +41,10 @@ struct MeterResult {
 
 class BandMeter {
 public:
+    // lpRam: keep the tables in the slower LP SRAM when it has room (on the
+    // board; ignored on the PC), for meters off the scan's hot path. That
+    // leaves the main SRAM, the only DMA-capable heap, to Ethernet.
+    explicit BandMeter(bool lpRam = false) : lpRam_(lpRam) {}
     ~BandMeter();
     // n: samples per dump, a multiple of kBlock. offsetHz: how far the
     // pilot sits above the LO. Rebuilds the tables; false on bad args or
@@ -66,6 +70,9 @@ private:
     int32_t* blkSum_ = nullptr;   // power(): per block (re, im) before DC removal
     bool periodic_ = false;       // every block has the same tab_ entries
 
+    bool lpRam_;
+
+    void* allocate(size_t size) const;
     float powerPeriodic(const uint32_t* words) const;
     float scale_ = 1;          // power normalisation
 };

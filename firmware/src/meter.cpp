@@ -5,6 +5,7 @@
 
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"   // power() runs from IRAM: no flash-cache stalls
+#include "esp_heap_caps.h"
 #else
 #define IRAM_ATTR
 #endif
@@ -36,6 +37,13 @@ void coefficient(int i, double fbb, const float* win, int16_t* re, int16_t* im) 
 
 }  // namespace
 
+void* BandMeter::allocate(size_t size) const {
+#ifdef ESP_PLATFORM
+    if (lpRam_) return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
+#endif
+    return malloc(size);
+}
+
 bool BandMeter::configure(int n, int offsetHz) {
     if (n < kMinSamples || n > kMaxSamples || n % kBlock) return false;
     if (offsetHz <= -kSampleRateHz / 2 || offsetHz >= kSampleRateHz / 2) return false;
@@ -64,9 +72,9 @@ bool BandMeter::configure(int n, int offsetHz) {
     }
     int pairs = periodic ? kBlock : n;
     int weighted = periodic ? 1 : blocks;
-    int16_t* tab = (int16_t*)malloc(sizeof(int16_t) * 2 * pairs);
-    int32_t* blkW = (int32_t*)malloc(sizeof(int32_t) * 2 * weighted);
-    int32_t* blkSum = (int32_t*)malloc(sizeof(int32_t) * 2 * blocks);
+    int16_t* tab = (int16_t*)allocate(sizeof(int16_t) * 2 * pairs);
+    int32_t* blkW = (int32_t*)allocate(sizeof(int32_t) * 2 * weighted);
+    int32_t* blkSum = (int32_t*)allocate(sizeof(int32_t) * 2 * blocks);
     if (!tab || !blkW || !blkSum) {
         free(tab);
         free(blkW);
