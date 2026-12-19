@@ -1,0 +1,22 @@
+# PC tests of the timer firmware and the board test firmware. No hardware,
+# ESP-IDF or PlatformIO needed. The firmware build itself is not run here:
+# it downloads the whole ESP32-C5 toolchain and framework.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Timer firmware PC tests
+        run: bash firmware/test/run.sh
+      - name: Board test firmware PC tests
+        run: sh test-firmware/test/run.sh
