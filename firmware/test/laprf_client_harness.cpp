@@ -105,8 +105,8 @@ int main(int argc, char** argv) {
             if (input >> extra) valid = false;
             if (valid) core.setDecoderId(laprf::decoderIdFromMac(mac));
         } else if (operation == "decoder") {
-            unsigned id = 0;
-            valid = static_cast<bool>(input >> id) && id <= 0xffffffffUL;
+            unsigned long long id = 0;
+            valid = static_cast<bool>(input >> id) && id <= 0xffffffffULL;
             if (valid) core.setDecoderId(static_cast<uint32_t>(id));
         } else {
             valid = false;

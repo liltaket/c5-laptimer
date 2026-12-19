@@ -1,9 +1,11 @@
 """Interoperate with the unchanged RotorHazard LapRF protocol client.
 
 Set LAPRF_REFERENCE to the third-party LapRF-Interface checkout (or directly
-to its custom_plugins/interface_laprf directory). The test compiles the real
-portable firmware endpoint and uses the external client for packet encoding,
-unescaping, CRC validation, and response decoding. No device is opened.
+to its custom_plugins/interface_laprf directory). The test runs the real
+portable firmware endpoint (test/laprf_client_harness.cpp; test/run.sh
+passes its build in LAPRF_HARNESS) and uses the external client for packet
+encoding, unescaping, CRC validation, and response decoding. No device is
+opened.
 """
 import importlib
 import os
@@ -16,6 +18,20 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def harness_executable(directory):
+    """The endpoint harness: the one test/run.sh built, else built here."""
+    built = os.environ.get("LAPRF_HARNESS")
+    if built:
+        return Path(built)
+    executable = Path(directory) / "laprf_client_harness"
+    subprocess.run([
+        os.environ.get("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+        "-I", str(ROOT / "src"), str(ROOT / "src/laprf_usb.cpp"),
+        str(ROOT / "test/laprf_client_harness.cpp"), "-o", str(executable),
+    ], check=True)
+    return executable
 
 
 def reference_module():
@@ -75,12 +91,7 @@ class LapRFClientInteropTest(unittest.TestCase):
     def setUpClass(cls):
         cls.laprf = reference_module()
         cls.tempdir = tempfile.TemporaryDirectory(prefix="laprf-client-harness-")
-        cls.executable = Path(cls.tempdir.name) / "laprf_client_harness"
-        subprocess.run([
-            os.environ.get("CXX", "g++"), "-std=c++14", "-O2", "-Wall", "-Wextra",
-            "-I", str(ROOT / "src"), str(ROOT / "src/laprf_usb.cpp"),
-            str(ROOT / "test/laprf_client_harness.cpp"), "-o", str(cls.executable),
-        ], check=True)
+        cls.executable = harness_executable(cls.tempdir.name)
 
     @classmethod
     def tearDownClass(cls):

@@ -1,0 +1,42 @@
+# PC tests
+
+```sh
+bash test/run.sh
+```
+
+Builds each test with the firmware sources it covers, with `-Wall -Wextra
+-Werror` and the address and undefined-behaviour sanitizers, and runs it.
+Needs `g++` (or `CXX`) and `python3`; no board, ESP-IDF or PlatformIO. CI runs
+it on every push.
+
+| Test | Covers |
+|---|---|
+| `test_meter.cpp` | band-power meter and pilot filter (`meter.cpp`) |
+| `test_scan_core.cpp` | the scan over the LapRF seats (`scan_core.cpp`) |
+| `test_laprf_usb.cpp` | the LapRF endpoint (`laprf_usb.cpp`) |
+| `test_laprf_outbox.cpp` | LapRF output queue and passing resend (`laprf_outbox.cpp`) |
+| `test_boot_policy.cpp` | keeping a new image, safe mode, restarts (`boot_policy.cpp`) |
+| `test_direct_dhcp.cpp` | direct-cable DHCP mode (`direct_dhcp.cpp`) |
+| `test_mdns.cpp` | mDNS queries and answers for the timer's name (`mdns.cpp`) |
+| `test_lora.cpp` | SX1281 driver against a simulated chip, LoRa packet header (`sx1281.cpp`, `lora_packet.cpp`) |
+| `test_gps.cpp` | NMEA parsing and the timer clock against the time pulse (`gps_nmea.cpp`) |
+| `test_power.cpp` | charger readings and the low-battery cut-off (`power_logic.cpp`) |
+| `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |
+| `test_hw.cpp` | the `/api/hw` JSON and test requests (`hw_json.cpp`) |
+
+## Against third-party LapRF clients
+
+`test_laprf_client.py` and `test_laprf_public_clients.py` drive the LapRF
+endpoint through `laprf_client_harness.cpp` (built by `run.sh`) with the
+unchanged code of real LapRF clients. They are skipped unless the sources
+are given:
+
+| Variable | What |
+|---|---|
+| `LAPRF_REFERENCE` | a checkout of RotorHazard's LapRF-Interface plugin (or its `custom_plugins/interface_laprf` folder) |
+| `LAPRF_CSHARP_REFERENCE` | a checkout of ImmersionRC's C# LapRF client (`Shared/LapRFProtocol.cs`, `CRCCalc.cs`, `PassingRecord.cs`) |
+| `LAPRF_TRACKSIDE_REFERENCE` | a checkout of FPVTrackside (`Timing/ImmersionRC/...`, the same three files) |
+| `LAPRF_DOTNET` | `dotnet` with the .NET 8 SDK, if not on `PATH` |
+
+The first needs only `LAPRF_REFERENCE`; the second needs all of them.
+`public_laprf_client/` is the small C# adapter compiled with those files.
