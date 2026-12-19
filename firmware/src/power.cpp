@@ -1,39 +1,40 @@
 // BQ25895 charger and PoE input sense. From the board test firmware
 // (test-firmware/src/power.cpp): the cells have no protection board, so the
-// firmware sets the charge limits and disconnects the battery when it runs low.
+// firmware sets the charge limits and disconnects the battery when it runs low
+// (power_logic.h, with the readings as data). poll() runs every 2 s in the
+// peripheral task (periph.cpp).
+#include "power.h"
+
 #include <stdio.h>
 
 #include "board.h"
-#include "c5lt.h"
 #include "driver/i2c_master.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "freertos/task.h"
+#include "power_logic.h"
 
 namespace power {
 namespace {
 
 const char* kTag = "power";
 constexpr uint8_t kAddress = 0x6A;
-constexpr float kPoePresentVolts = 30.0f;
-constexpr int kCutoffMv = 3300;   // ten readings in a row below this on battery: ship mode
 
 i2c_master_dev_handle_t charger;
 adc_oneshot_unit_handle_t adc;
 adc_cali_handle_t cali;
-SemaphoreHandle_t lock;   // one I2C conversation at a time (guard task, status page)
+SemaphoreHandle_t lock;   // the last reading: peripheral task and web server
 
-// Last reading, for the status page.
+// Last reading, for the status page and /api/hw.
 struct Reading {
     bool valid = false;
-    int batteryMv = 0, systemMv = 0, busMv = 0, chargeMa = 0;
-    uint8_t status = 0, faults = 0;
+    powerlogic::Registers regs;
+    int poeMv = -1;   // -1: the sense does not work
 } last;
+powerlogic::LowBatteryGuard guard;
 
 bool read(uint8_t reg, uint8_t* value) {
     return charger && i2c_master_transmit_receive(charger, &reg, 1, value, 1, 50) == ESP_OK;
@@ -56,54 +57,32 @@ void startAdc() { update(0x02, 0x40, 0x40); }
 // No I2C watchdog, 1024 mA charge current, 500 mA input limit unless PoE
 // is there (USB from a computer shares the charger's input). Re-applied
 // because plugging in power resets some of them.
-void applyLimits() {
+void applyLimits(int poeMv) {
     update(0x07, 0x30, 0x00);
     update(0x04, 0x7F, 1024 / 64);
-    int inputMa = poeVolts() > kPoePresentVolts ? 1300 : 500;
+    int inputMa = poeMv >= powerlogic::kPoePresentMv ? 1300 : 500;
     update(0x00, 0x3F, (uint8_t)((inputMa - 100) / 50));
     startAdc();
 }
 
-// Reads the latest ADC results. All of them at zero means no conversion has
-// finished yet. (On PoE the system voltage alone reads 0 on this board: seen
-// in the test firmware too. Not understood yet; shown as read.)
-bool measure(Reading& r) {
-    uint8_t b, s, u, c;
-    if (!read(0x0B, &r.status) || !read(0x0C, &r.faults) || !read(0x0E, &b) || !read(0x0F, &s) ||
-        !read(0x11, &u) || !read(0x12, &c))
-        return false;
-    if ((b & 0x7F) == 0 && (s & 0x7F) == 0 && (u & 0x7F) == 0) return false;
-    r.batteryMv = 2304 + 20 * (b & 0x7F);
-    r.systemMv = 2304 + 20 * (s & 0x7F);
-    r.busMv = 2600 + 100 * (u & 0x7F);
-    r.chargeMa = 50 * (c & 0x7F);
-    r.valid = true;
-    return true;
+// The latest ADC results; false before the first conversion. (On PoE the
+// system voltage alone reads 0 on this board: seen in the test firmware too.
+// Not understood yet; shown as read.)
+bool measure(powerlogic::Registers& r) {
+    return read(0x0B, &r.status) && read(0x0C, &r.faults) && read(0x0E, &r.bat) && read(0x0F, &r.sys) &&
+           read(0x11, &r.bus) && read(0x12, &r.charge) && powerlogic::converted(r);
 }
 
-void guardTask(void*) {
-    int low = 0;
-    for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(2000));
-        Reading r;
-        xSemaphoreTake(lock, portMAX_DELAY);
-        applyLimits();
-        bool ok = measure(r);
-        if (ok) last = r;
-        xSemaphoreGive(lock);
-        if (!ok) continue;
-        int source = r.status >> 5;
-        bool onBattery = source == 0 || source == 7;
-        // Under 2.5 V: no battery fitted.
-        if (!onBattery || r.batteryMv >= kCutoffMv || r.batteryMv < 2500) {
-            low = 0;
-        } else if (++low >= 10) {
-            ESP_LOGE(kTag, "battery at %d mV: disconnecting it (ship mode). Plug in power to wake.", r.batteryMv);
-            xSemaphoreTake(lock, portMAX_DELAY);
-            update(0x09, 0x20, 0x20);   // BATFET off
-            xSemaphoreGive(lock);
-        }
-    }
+int poeMillivolts() {
+    float v = poeVolts();
+    return v < 0 ? -1 : (int)(v * 1000.0f + 0.5f);
+}
+
+Reading copy() {
+    xSemaphoreTake(lock, portMAX_DELAY);
+    Reading r = last;
+    xSemaphoreGive(lock);
+    return r;
 }
 
 }  // namespace
@@ -122,8 +101,46 @@ float poeVolts() {
     return n ? (float)sum / n / 1000.0f * board::kVinDivider : -1.0f;
 }
 
+void poll() {
+    if (!lock) return;
+    int poe = poeMillivolts();
+    applyLimits(poe);
+    powerlogic::Registers r;
+    bool ok = measure(r);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    last.poeMv = poe;
+    last.valid = ok;
+    if (ok) last.regs = r;
+    xSemaphoreGive(lock);
+    if (!ok) return;
+    int mv = powerlogic::batteryMv(r.bat);
+    if (guard.sample(powerlogic::onBattery(r.status), mv)) {
+        ESP_LOGE(kTag, "battery at %d mV: disconnecting it (ship mode). Plug in power to wake.", mv);
+        update(0x09, 0x20, 0x20);   // BATFET off
+    }
+}
+
+void snapshot(hw::Power& out) {
+    if (!lock) {
+        out = hw::Power();
+        return;
+    }
+    Reading r = copy();
+    powerlogic::describe(r.valid ? &r.regs : nullptr, r.poeMv, out);
+}
+
+bool lowBattery() {
+    hw::Power p;
+    snapshot(p);
+    return p.low;
+}
+
 void begin() {
     lock = xSemaphoreCreateMutex();
+    if (!lock) {
+        ESP_LOGE(kTag, "no memory: charger limits and battery guard NOT running");
+        return;
+    }
     adc_oneshot_unit_init_cfg_t unit = {};
     unit.unit_id = ADC_UNIT_1;
     if (adc_oneshot_new_unit(&unit, &adc) == ESP_OK) {
@@ -162,27 +179,29 @@ void begin() {
     if (i2c_master_bus_add_device(handle, &dev, &charger) != ESP_OK) charger = nullptr;
     uint8_t id = 0;
     if (!read(0x14, &id) || ((id >> 3) & 7) != 7) ESP_LOGE(kTag, "BQ25895 not found (REG14 0x%02X)", id);
-    applyLimits();
-    xTaskCreate(guardTask, "battery", 3072, nullptr, c5lt::kTaskPriority, nullptr);
+    // Limits now, not at the first poll: the cells may be charging already.
+    applyLimits(poeMillivolts());
 }
 
 size_t describe(char* out, size_t cap) {
     if (!cap) return 0;
     static const char* const kSource[] = {"none", "USB", "USB CDP", "charger", "HV", "unknown", "adapter", "battery boost"};
     static const char* const kCharge[] = {"not charging", "pre-charge", "charging", "full"};
-    Reading r = last;
-    float poe = poeVolts();
+    Reading r = lock ? copy() : Reading();
+    float poe = r.poeMv / 1000.0f;
     int n;
-    if (!r.valid) {
+    if (!lock) {
+        n = snprintf(out, cap, "Power: not running (see /log)\n");
+    } else if (!r.valid) {
         n = snprintf(out, cap, "Power: PoE %.1f V, charger: no reading yet\n", poe);
     } else {
-        // With no battery the BAT pin sits near the charge voltage at 0 mA.
-        bool noBattery = r.batteryMv < 2500 || (r.chargeMa == 0 && r.batteryMv >= 4000);
+        const powerlogic::Registers& g = r.regs;
+        bool battery = powerlogic::batteryPresent(g);
         n = snprintf(out, cap,
                      "Power: PoE %.1f V; charger input %d mV (%s), system %d mV, battery %d mV%s, %s %d mA, faults 0x%02X\n",
-                     poe, r.busMv, kSource[r.status >> 5], r.systemMv, r.batteryMv,
-                     noBattery ? " (no battery fitted, or full)" : "", kCharge[(r.status >> 3) & 3], r.chargeMa,
-                     r.faults);
+                     poe, powerlogic::busMv(g.bus), kSource[g.status >> 5], powerlogic::systemMv(g.sys),
+                     powerlogic::batteryMv(g.bat), battery ? "" : " (no battery fitted, or full)",
+                     kCharge[(g.status >> 3) & 3], powerlogic::chargeMa(g.charge), g.faults);
     }
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
