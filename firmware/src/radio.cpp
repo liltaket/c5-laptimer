@@ -30,7 +30,6 @@ void phy_restart_cal(void);
 void phy_i2c_sdm_en(uint8_t is5g);
 void phy_ckgen_5g_cal(uint32_t mhz);
 void phy_freq_mem_change_5g_(void* sdm);
-uint8_t phy_i2c_readReg(uint8_t block, uint8_t host, uint8_t reg);
 // librftest
 void force_rx_gain(int enable, int index, int bt);
 
@@ -50,7 +49,6 @@ constexpr int kParamTrim = 30;              // the int16 it forwards as the thir
 constexpr int kBandSetupMhz = 5180;
 constexpr int kParamMhz = 714;              // uint16 phy_set_rfpll_freq stores the MHz in
 constexpr int kParam5g = 42;                // the 5G-band flag
-constexpr uint8_t kI2cPll = 0x63;           // RF PLL internal I2C block
 }  // namespace
 
 bool begin(int bwMode) {
@@ -118,10 +116,6 @@ void hopNoWait(int mhz, uint32_t* stageUs, int skip) {
     if ((is5g || mhz > 2482) && !(skip & 2)) phy_freq_mem_change_5g_(sdm);
     mark(4);
 }
-
-uint8_t pllReg(int reg) { return phy_i2c_readReg(kI2cPll, 1, (uint8_t)reg); }
-
-void fullTune(int mhz, int bwMode) { phy_set_chanfreq((uint32_t)mhz, (uint8_t)(bwMode ? 1 : 0)); }
 
 // Third argument 0: the direct register write, no Bluetooth path, no delay.
 // Rewriting the force while it already holds disturbs the receiver (spikes

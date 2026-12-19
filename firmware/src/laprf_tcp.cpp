@@ -9,7 +9,6 @@
 // stall the RF measurements; it is dropped instead.
 #include <errno.h>
 #include <stdio.h>
-#include <string.h>
 
 #include <new>
 
