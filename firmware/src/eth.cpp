@@ -32,7 +32,7 @@ namespace eth {
 namespace {
 
 const char* kTag = "eth";
-constexpr int kSpiMhz = 20;
+constexpr int kSpiMhz = 40;
 
 esp_eth_handle_t driver;
 esp_netif_t* netif;
