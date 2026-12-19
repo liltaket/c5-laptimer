@@ -1,6 +1,5 @@
 #include "node.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +13,6 @@
 #include "link.h"
 #include "mbedtls/sha256.h"
 #include "nvs.h"
-#include "rh_usb.h"
 
 #ifndef C5MK_LAPRF_USB
 #define C5MK_LAPRF_USB 0
@@ -69,9 +67,8 @@ constexpr int64_t kViewEveryUs = 20000;
 // (boot_policy.h).
 constexpr int64_t kTrialUs = 60000000;
 #endif
-bool rhActive = false;
 bool laprfActive = false;
-bool usbOwnsRadio() { return rhActive || laprfActive; }
+bool usbOwnsRadio() { return laprfActive; }
 
 struct UartIo : node::Io {
     bool echo = false;
@@ -156,17 +153,6 @@ UartIo io;
 OtaUpdate ota;
 node::Core* core = nullptr;
 
-struct RhPort : rhusb::Port {
-    void write(const uint8_t* data, size_t size) override { hostlink::sendRaw(data, size); }
-    void frequencies(const uint16_t* mhz) override {
-        char payload[64];
-        size_t used = (size_t)snprintf(payload, sizeof payload, "P");
-        for (unsigned i = 0; i < rhusb::kSeats; ++i)
-            used += (size_t)snprintf(payload + used, sizeof payload - used, ",%u", mhz[i]);
-        core->handle(payload, (uint32_t)esp_timer_get_time());
-    }
-} rhPort;
-rhusb::Core rh(rhPort);
 #if C5MK_LAPRF_USB
 struct LaprfPort : laprf::Port {
     bool write(const uint8_t* data, size_t size) override {
@@ -177,7 +163,13 @@ struct LaprfPort : laprf::Port {
         return hostlink::sendRaw(data, size, 0);
 #endif
     }
-    void frequencies(const uint16_t* mhz) override { rhPort.frequencies(mhz); }
+    void frequencies(const uint16_t* mhz) override {
+        char payload[64];
+        size_t used = (size_t)snprintf(payload, sizeof payload, "P");
+        for (unsigned i = 0; i < laprf::kSeats; ++i)
+            used += (size_t)snprintf(payload + used, sizeof payload - used, ",%u", mhz[i]);
+        core->handle(payload, (uint32_t)esp_timer_get_time());
+    }
     // One LapRF gain step is one receive gain index; the neutral gain is
     // the index this build boots with (kLaprfBaseGain).
     void gains(const uint16_t* gain) override {
@@ -258,31 +250,6 @@ int64_t lastView = 0;
 uint16_t viewSeq = 0;
 
 uint32_t nowUs() { return (uint32_t)esp_timer_get_time(); }
-void rhSample(unsigned slot, uint16_t value, uint32_t sampleUs);
-
-// RH's USB session ends only when the console asks: RH starts polling only
-// once a browser connects, so silence from it says nothing.
-void releaseRh() {
-    rh.end();
-    core->handle("F,0", nowUs());
-    rhActive = false;
-    core->onScanSample = nullptr;
-    isActive = false;
-    viewCount = 0;
-    hostlink::setBinaryMode(false);
-}
-
-// While RH has USB, a whole console command line (the dashboard's "status"
-// or "scan on", mp.py, a person) takes it back. RH's binary traffic can't
-// form one: only printable text, ended by '\n', starting with a known word.
-bool consoleCommand(const char* line) {
-    static const char* const kWords[] = {"help", "status", "regs", "scan", "node", "pilots", "gain", "timer"};
-    for (const char* word : kWords) {
-        size_t n = strlen(word);
-        if (!strncmp(line, word, n) && (line[n] == 0 || line[n] == ' ')) return true;
-    }
-    return false;
-}
 
 bool usbByte(uint8_t byte) {
 #if C5MK_LAPRF_TCP
@@ -297,50 +264,9 @@ bool usbByte(uint8_t byte) {
     if (laprfCore.counters().validPackets) confirmImage();
     return true;
 #else
-    uint32_t nowMs = (uint32_t)(esp_timer_get_time() / 1000);
-    if (!rhActive) {
-        // Do not steal an active S3's radio. Only the RH revision probe claims USB.
-        if (byte != rhusb::READ_REVISION_CODE || isActive || core->state() == node::State::ErrRf) return false;
-        rhActive = true;
-        isActive = true;
-        core->onScanSample = rhSample;
-        rh.begin(nowMs);
-        hostlink::setBinaryMode(true);
-        confirmImage();
-    }
-    static char text[32];
-    static size_t textLen = 0;
-    if (byte == '\n') {
-        text[textLen] = 0;
-        // RH's single-byte reads can be printable (':', '"', '#', digits) and sit
-        // just before the command: it starts at a known word not after a letter.
-        const char* command = nullptr;
-        for (size_t i = 0; textLen < sizeof text - 1 && i < textLen && !command; ++i)
-            if ((i == 0 || !isalpha((unsigned char)text[i - 1])) && consoleCommand(text + i)) command = text + i;
-        textLen = 0;
-        if (command) {
-            releaseRh();
-            hostlink::pushLine(command);   // and run it
-            return true;
-        }
-    } else if (byte < 0x20 || byte >= 0x7F) {
-        textLen = 0;                    // RH's binary bytes: a command line starts after them
-    } else if (textLen < sizeof text - 1) {
-        text[textLen++] = (char)byte;
-    } else {
-        textLen = sizeof text - 1;      // too long: not a command until the next '\n'
-    }
-    rh.feed(byte, nowMs);
-    return true;
+    (void)byte;
+    return false;
 #endif
-}
-
-void rhSample(unsigned slot, uint16_t value, uint32_t sampleUs) {
-    if (!rhActive) return;
-    // Extend the scan's 32-bit microsecond timestamp before converting to milliseconds.
-    uint64_t now = (uint64_t)esp_timer_get_time();
-    uint32_t age = (uint32_t)now - sampleUs;
-    rh.sample(slot, value, (uint32_t)((now - age) / 1000));
 }
 
 int loadGain() {
@@ -438,7 +364,6 @@ void begin(node::RadioPort* radio, bool radioOk) {
     char* plus = strchr(version, '+');
     if (plus) *plus++ = 0;
     core->setIdentity(version, plus ? plus : "?");
-    rh.setIdentity(version, plus ? plus : "ESP32-C5");
     hostlink::setByteHandler(usbByte);
     esp_ota_img_states_t state;
     onTrial = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
@@ -585,24 +510,13 @@ void console(char* args) {
         float a = strtof(rest, nullptr);
         if (a > 0 && a <= 1) core->setAlpha(a);
         hostlink::say("node alpha %.2f\n", a);
-    } else if (!strcmp(sub, "reject")) {
-        // RH over USB: crossings that start with a jump off the floor (see rhusb::Reject).
-        rhusb::Reject r = rh.reject();
-        char* v = rest ? strtok(rest, " ") : nullptr;
-        if (v) r.riseMs = (uint16_t)atoi(v);
-        if (v && (v = strtok(nullptr, " "))) r.holdMs = (uint16_t)atoi(v);
-        if (v && (v = strtok(nullptr, " "))) r.quietMs = (uint16_t)atoi(v);
-        if (v && (v = strtok(nullptr, " "))) r.margin = (uint8_t)atoi(v);
-        rh.setReject(r);
-        hostlink::say("node reject: rise %u ms, hold %u ms, quiet %u ms, margin %u%s\n", r.riseMs, r.holdMs,
-                      r.quietMs, r.margin, r.riseMs ? "" : " (off)");
     } else if (!strcmp(sub, "cmd") && rest) {
         // Commands as if from the S3 (unframed payloads, ';' between them,
         // handled back to back like F then G on the UART), for bench tests.
         isActive = true;
         for (char* p = strtok(rest, ";"); p; p = strtok(nullptr, ";")) core->handle(p, nowUs());
     } else {
-        hostlink::say("node [on|off|echo on|off|map <dBlo> <dBhi>|alpha A|reject [rise hold quiet margin]|cmd <F,MHz|G,n|Q>]\n");
+        hostlink::say("node [on|off|echo on|off|map <dBlo> <dBhi>|alpha A|cmd <F,MHz|G,n|Q>]\n");
     }
 }
 
