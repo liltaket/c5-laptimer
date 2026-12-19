@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
-from test_laprf_client import FirmwareHarness, ROOT, reference_module
+from test_laprf_client import FirmwareHarness, ROOT, harness_executable, reference_module
 
 
 class PublicClientsTest(unittest.TestCase):
@@ -59,12 +59,7 @@ class PublicClientsTest(unittest.TestCase):
             fixtures = json.loads(subprocess.check_output(
                 [cls.dotnet, str(dll)], env=cls.env, text=True))
             cls.clients[name] = (dll, fixtures)
-        cls.endpoint_executable = cls.work / "endpoint"
-        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++14", "-O2",
-                        "-Wall", "-Wextra", "-I", str(ROOT / "src"),
-                        str(ROOT / "src/laprf_usb.cpp"),
-                        str(ROOT / "test/laprf_client_harness.cpp"),
-                        "-o", str(cls.endpoint_executable)], check=True)
+        cls.endpoint_executable = harness_executable(cls.work)
 
     def endpoint(self, live):
         # FirmwareHarness has no options; start the same line protocol with
