@@ -62,8 +62,8 @@ CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
 
 # Two app slots for updates over Ethernet. A new image runs on trial and the
 # bootloader goes back to the old one unless it confirms itself: eth.cpp does
-# once the board has an address and its web server is up; node.cpp restarts
-# an unconfirmed image after 60 s.
+# once the board has an address and its web server is up, and restarts an
+# unconfirmed image after 3 minutes (src/boot_policy.h).
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

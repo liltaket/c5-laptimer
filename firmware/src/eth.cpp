@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "boot_policy.h"
 #include "c5lt.h"
 #include "driver/spi_master.h"
 #include "esp_app_desc.h"
@@ -36,10 +37,19 @@ volatile bool switching;   // netif being swapped: the link drop is ours
 bool direct;               // cable straight to a computer: we are the DHCP server
 constexpr int64_t kNoDhcpUs = 15000000;   // link up this long without an address: direct mode
 volatile int linkDrops;
+volatile bool updating;   // an upload is being received
+// Milliseconds from boot to the last link up and the last address (32 bit:
+// written in the event task, read in the watch task).
+volatile uint32_t linkUpMs, gotIpMs;
 esp_netif_ip_info_t ip;
 
+uint32_t sinceBootMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
+
 void onEthEvent(void*, esp_event_base_t, int32_t id, void*) {
-    if (id == ETHERNET_EVENT_CONNECTED) linkUp = true;
+    if (id == ETHERNET_EVENT_CONNECTED) {
+        linkUpMs = sinceBootMs();
+        linkUp = true;
+    }
     if (id == ETHERNET_EVENT_DISCONNECTED) {
         linkUp = false;
         haveIp = false;
@@ -50,6 +60,7 @@ void onEthEvent(void*, esp_event_base_t, int32_t id, void*) {
 // Runs in the sys_evt task, whose stack is small: only store the address.
 void onGotIp(void*, esp_event_base_t, int32_t, void* data) {
     ip = ((ip_event_got_ip_t*)data)->ip_info;
+    gotIpMs = sinceBootMs();
     haveIp = true;
 }
 
@@ -106,16 +117,58 @@ void setDirect(bool on) {
                       : "link lost: back to DHCP");
 }
 
-// Logs address changes and keeps a newly uploaded image once it is online
-// (nodelink::confirmImage; it does nothing once confirmed).
+bool imageOnTrial() {
+    esp_ota_img_states_t state;
+    return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+           state == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+// Carries out the boot policy (boot_policy.h): keeps a new image, marks the
+// start good, or restarts.
+void bootStep(const bootpolicy::Inputs& in, bool& good) {
+    const bootpolicy::Decision d = bootpolicy::decide(in);
+    const long long s = (long long)(in.nowUs / 1000000);
+    if (d.confirm) {
+        esp_ota_mark_app_valid_cancel_rollback();
+        nodelink::confirmImage();   // its own flag, for the status line
+        ESP_LOGW(kTag, "new firmware online %lld s after boot: kept", s);
+    }
+    if (d.markGood && !good) {
+        good = true;
+        c5lt::markGood();
+        ESP_LOGW(kTag, "running fine for %lld s, free memory %u (lowest %u)", s,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+    }
+    if (d.restart == bootpolicy::Restart::Rollback) {
+        ESP_LOGE(kTag, "new firmware not online %lld s after boot: back to the previous one", s);
+        c5lt::markGood();   // that one last ran normally: start it normally
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+        esp_restart();      // there is no previous one: try this one again
+    } else if (d.restart == bootpolicy::Restart::Normal) {
+        ESP_LOGW(kTag, "safe mode: online for %lld min, restarting into normal mode",
+                 (long long)(bootpolicy::kSafeRetryUs / 60000000));
+        c5lt::markGood();
+        esp_restart();
+    }
+}
+
+// Logs link and address changes (with the time from boot, to see where a
+// slow start goes) and runs the boot policy.
 void watchTask(void*) {
     uint32_t shown = 0;
     int drops = 0;
-    bool good = false;
-    int64_t linkSince = 0, downSince = 0, switchedAt = 0;
+    bool good = false, wasLinked = false;
+    bool onTrial = imageOnTrial();
+    int64_t linkSince = 0, downSince = 0, switchedAt = 0, firstLink = 0, onlineSince = 0;
     for (;;) {
         int64_t now = esp_timer_get_time();
-        if (!linkUp) {
+        if (linkUp && !wasLinked) ESP_LOGW(kTag, "link up %lu ms after boot", (unsigned long)linkUpMs);
+        wasLinked = linkUp;
+        if (linkUp && !firstLink) firstLink = now;
+        if (!driver) {
+            // No Ethernet: nothing to watch but the boot policy.
+        } else if (!linkUp) {
             linkSince = 0;
             if (!downSince) downSince = now;
             // Cable unplugged (not just our own restart of the link): try DHCP again.
@@ -133,24 +186,25 @@ void watchTask(void*) {
             switchedAt = esp_timer_get_time();
             linkSince = 0;
         }
-        if (haveIp && serverUp) {
-            if (ip.ip.addr != shown) {
-                shown = ip.ip.addr;
-                netname::setAddress(ip.ip.addr);
-                ESP_LOGW(kTag, "address " IPSTR ", LapRF on TCP %d", IP2STR(&ip.ip), laprftcp::kPort);
-            }
-            if (!c5lt::safeMode()) {
-                nodelink::confirmImage();
-                if (esp_timer_get_time() > 90000000LL && !good) {
-                    good = true;
-                    c5lt::markGood();
-                    ESP_LOGW(kTag, "running fine for 90 s, free memory %u (lowest %u)",
-                             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
-                             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
-                }
-            }
+        const bool online = haveIp && serverUp;
+        if (online && ip.ip.addr != shown) {
+            shown = ip.ip.addr;
+            netname::setAddress(ip.ip.addr);
+            uint32_t at = direct ? sinceBootMs() : gotIpMs;
+            ESP_LOGW(kTag, "address " IPSTR " %lu ms after boot (%ld ms after link up), LapRF on TCP %d",
+                     IP2STR(&ip.ip), (unsigned long)at, (long)(at - linkUpMs), laprftcp::kPort);
         }
         if (!haveIp) shown = 0;
+        onlineSince = online ? (onlineSince ? onlineSince : now) : 0;
+        if (onTrial) onTrial = imageOnTrial();   // the USB console can keep it too
+        bootpolicy::Inputs in;
+        in.nowUs = now;
+        in.safeMode = c5lt::safeMode();
+        in.onTrial = onTrial;
+        in.updating = updating;
+        in.firstLinkUs = firstLink;
+        in.onlineSinceUs = onlineSince;
+        bootStep(in, good);
         if (linkDrops != drops) {
             drops = linkDrops;
             ESP_LOGW(kTag, "link lost (%d times since boot)", drops);
@@ -247,7 +301,11 @@ esp_err_t reply(httpd_req_t* req, const char* status, const char* text) {
     return httpd_resp_sendstr(req, text);
 }
 
-void restart(void*) { esp_restart(); }
+// A restart on purpose, not a failed start: the next start is a normal one.
+void restart(void*) {
+    c5lt::markGood();
+    esp_restart();
+}
 
 esp_err_t updatePage(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
@@ -255,6 +313,10 @@ esp_err_t updatePage(httpd_req_t* req) {
 }
 
 esp_err_t upload(httpd_req_t* req) {
+    struct Busy {   // no automatic restart while an upload comes in
+        Busy() { updating = true; }
+        ~Busy() { updating = false; }
+    } busy;
     const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
     if (!slot) return reply(req, "500 Internal Server Error", "no second app slot\n");
     size_t total = req->content_len;
@@ -315,9 +377,7 @@ void addPage(httpd_handle_t server, const char* uri, httpd_method_t method, esp_
     httpd_register_uri_handler(server, &u);
 }
 
-}  // namespace
-
-void begin() {
+void start() {
     esp_netif_init();
     esp_event_loop_create_default();
     static spi_device_interface_config_t dev = {};
@@ -368,6 +428,13 @@ void begin() {
 #endif
         serverUp = true;
     }
+}
+
+}  // namespace
+
+void begin() {
+    start();
+    // Also without Ethernet: the boot policy (a new image's trial) runs there.
     xTaskCreate(watchTask, "eth_watch", 3072, nullptr, c5lt::kTaskPriority, nullptr);
 }
 

@@ -26,7 +26,9 @@ void spiBus();
 void logBegin();
 const char* resetReason();
 bool safeMode();   // the previous start failed: network and web server only
-void markGood();   // this run is fine (online for a while)
+// This run is fine (online for a while), or ends on purpose (an update, a
+// planned restart): the next start is a normal one, not safe mode.
+void markGood();
 size_t logRead(size_t from, char* out, size_t cap);  // from the oldest byte
 size_t logText(char* out, size_t cap);
 
