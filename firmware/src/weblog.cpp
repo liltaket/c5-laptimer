@@ -31,8 +31,7 @@ portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 bool safe = false;
 vprintf_like_t previous = nullptr;   // the console (if one is configured)
 
-void put(const char* s, size_t len) {
-    portENTER_CRITICAL(&lock);
+void putUnlocked(const char* s, size_t len) {
     for (size_t i = 0; i < len; ++i) {
         ring.text[ring.head++] = s[i];
         if (ring.head >= kSize) {
@@ -40,6 +39,11 @@ void put(const char* s, size_t len) {
             ring.wrapped = 1;
         }
     }
+}
+
+void put(const char* s, size_t len) {
+    portENTER_CRITICAL(&lock);
+    putUnlocked(s, len);
     portEXIT_CRITICAL(&lock);
 }
 
@@ -93,6 +97,12 @@ void logBegin() {
         put(kSafe, sizeof kSafe - 1);
     }
     previous = esp_log_set_vprintf(capture);
+}
+
+// The panic handler runs with interrupts off and may have stopped the
+// system inside put(): no lock here.
+void logPanic(const char* s) {
+    if (ring.magic == kMagic && ring.head < kSize) putUnlocked(s, strlen(s));
 }
 
 bool safeMode() { return safe; }
