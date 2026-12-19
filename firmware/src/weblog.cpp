@@ -123,20 +123,4 @@ size_t logRead(size_t from, char* out, size_t cap) {
     return n;
 }
 
-size_t logText(char* out, size_t cap) {
-    if (!cap) return 0;
-    size_t n = 0;
-    portENTER_CRITICAL(&lock);
-    size_t start = ring.wrapped ? ring.head : 0;
-    size_t count = ring.wrapped ? kSize : ring.head;
-    if (count > cap - 1) {
-        start = (start + count - (cap - 1)) % kSize;
-        count = cap - 1;
-    }
-    for (size_t i = 0; i < count; ++i) out[n++] = ring.text[(start + i) % kSize];
-    portEXIT_CRITICAL(&lock);
-    out[n] = 0;
-    return n;
-}
-
 }  // namespace c5lt
