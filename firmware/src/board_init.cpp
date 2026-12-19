@@ -16,8 +16,8 @@ void safePins() {
     out.mode = GPIO_MODE_OUTPUT;
     gpio_set_level((gpio_num_t)board::kLoraTxen, 0);
     gpio_set_level((gpio_num_t)board::kLoraRxen, 0);
-    // SX1281 chip select high: it stays off the shared SPI bus. The timer
-    // does not use the LoRa radio yet.
+    // SX1281 chip select high: it stays off the shared SPI bus until
+    // lora::begin() takes the chip over.
     gpio_set_level((gpio_num_t)board::kLoraNss, 1);
     gpio_config(&out);
     gpio_set_level((gpio_num_t)board::kLoraTxen, 0);
