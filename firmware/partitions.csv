@@ -1,6 +1,7 @@
-# Two app slots, so the S3 can send a new image over the link while the
-# current one runs (docs/LINK_PROTOCOL.md, "Firmware update"). nvs keeps the
-# offset and size of the single-app layout, so the saved gain survives.
+# Two app slots, so new firmware can be uploaded over Ethernet while the
+# current one runs (POST /update, src/eth.cpp). The same table as the board
+# test firmware's, so either can update to the other. An update cannot
+# change it: only a USB flash writes the partition table.
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000
 otadata,  data, ota,     0xf000,   0x2000

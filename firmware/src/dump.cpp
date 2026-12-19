@@ -1,6 +1,7 @@
 // I/Q dump engine. Register facts from our own disassembly of Espressif's
 // Apache-2.0 librftest.a (adctrig, in mac_common.o); see
-// docs/RADIO_INTERNALS.md and docs/PROVENANCE.md.
+// docs/RADIO_INTERNALS.md and docs/PROVENANCE.md of
+// liltaket/esp32-c5-laprf-timer (commit a42d261).
 #include "dump.h"
 
 #include "esp_cpu.h"

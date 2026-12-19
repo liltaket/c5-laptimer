@@ -1,5 +1,124 @@
 # Timer firmware
 
-Not started. It will be built on
-[liltaket/esp32-c5-laprf-timer](https://github.com/liltaket/esp32-c5-laprf-timer).
-See [../docs/PORTING.md](../docs/PORTING.md) for what has to change first.
+The lap timer itself. It scans up to eight pilots' 5.8 GHz video channels and
+reports laps to LiveTime as an ImmersionRC LapRF 8-Way over Ethernet (TCP port
+5403). The timer also serves a web GUI for the seats, laps, LEDs and its
+network name.
+
+It is built on
+[liltaket/esp32-c5-laprf-timer](https://github.com/liltaket/esp32-c5-laprf-timer)
+(commit `a42d261`), a fork of
+[FPVGate C5MK](https://github.com/LouisHitchcock/FPVGateC5MK). What that
+firmware does that this board cannot (the FPVGate UART link, the USB console
+and the RotorHazard USB node) is removed; see
+[docs/PORTING.md](../docs/PORTING.md).
+
+## Before you power it
+
+- **Never connect USB to a computer while PoE is plugged in.** The PoE input is
+  not isolated from board ground.
+- **The battery cells have no protection board.** The firmware sets the charge
+  limits and cuts off at low voltage in every mode, but check the cells first
+  (see [the board test firmware](../test-firmware/README.md)).
+
+## Build
+
+```sh
+cd firmware
+pip install -r requirements-build.txt   # PlatformIO Core 6.1.18
+pio run
+```
+
+The first build downloads ESP-IDF 5.5.1 and the ESP32-C5 toolchain. The build
+fails if static data reaches the SRAM bank the radio's I/Q dumps are written
+to (`check_sram.py`). After changing `sdkconfig.defaults`, delete the
+generated `sdkconfig.c5laptimer` so the new settings apply.
+
+## First flash, over USB
+
+With **PoE unplugged**:
+
+```sh
+pio run -t upload
+```
+
+Pick the port with `--upload-port` if several are connected. If the board
+does not accept a flash, pull GPIO28 low while pressing reset.
+
+The first flash has to be over USB: it writes the bootloader and the partition
+table with the two app slots that updates over Ethernet need. A board already
+running the [board test firmware](../test-firmware/) has the same partition
+table and can take this firmware over Ethernet instead.
+
+Without PlatformIO, flash the files of a build (`.pio/build/c5laptimer/`)
+with esptool:
+
+```sh
+esptool.py --chip esp32c5 write_flash 0x2000 bootloader.bin 0x8000 partitions.bin \
+    0xf000 ota_data_initial.bin 0x20000 firmware.bin
+```
+
+## Update over Ethernet
+
+Also on PoE, with USB unplugged:
+
+```sh
+pio run
+./eth-upload.sh <address>          # sends .pio/build/c5laptimer/firmware.bin
+# or
+curl --data-binary @.pio/build/c5laptimer/firmware.bin http://<address>/update
+```
+
+or open `http://<address>/update` in a browser and pick `firmware.bin` (not
+the `.elf`). The timer writes the image to its other app slot, checks it and
+restarts into it. A new image runs on trial: it is kept once it has an
+address and its web server is up again. If it is not online within 3 minutes
+of booting (or 2 minutes after the link first came up, whichever is later), or
+crashes before, the timer goes back to the previous image
+([`src/boot_policy.h`](src/boot_policy.h)).
+
+## On the network
+
+The timer asks for an address over DHCP and answers to `<name>.local` (mDNS),
+`001.local` until a name is set in the web GUI. On a cable straight to a
+computer, with no DHCP answer within 15 seconds, it takes 192.168.4.1 and gives
+the computer an address; it stops as soon as another DHCP server answers
+([`src/direct_dhcp.h`](src/direct_dhcp.h)).
+
+| Where | What |
+|---|---|
+| `http://<address>/` | web GUI |
+| `http://<address>/status` | firmware, network, LapRF client, battery, GPS and scan state |
+| `http://<address>/log` | the log of this run and the ones before, crashes included |
+| `http://<address>/update` | firmware update |
+| TCP port 5403 | LapRF, one client at a time (LiveTime) |
+
+If a run ends unplanned (a crash, a watchdog) before the timer has been
+online at 90 seconds after boot, the next start is **safe mode**: only
+Ethernet, the battery guard and the web server run, so `/log` can be read and
+a fix uploaded. After 10 minutes online in safe mode the timer tries a normal
+start again.
+
+## Code
+
+| File | What |
+|---|---|
+| `src/main.cpp` | boot order, radio start-up check, the scan loop |
+| `src/radio.cpp`, `src/dump.cpp`, `src/meter.cpp` | the 5.8 GHz receiver, from FPVGate C5MK |
+| `src/scan_core.cpp` | the scan over the seats: retune, dump, filter, RSSI |
+| `src/timing.cpp` | scan -> LapRF core -> LapRF over TCP, web GUI and LEDs |
+| `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |
+| `src/laprf_tcp.cpp`, `src/laprf_outbox.cpp` | LapRF over TCP and its output queue |
+| `src/eth.cpp`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet, status, log and update pages, network name |
+| `src/webui.cpp`, `src/webui.html` | the web GUI |
+| `src/weblog.cpp`, `src/crashlog.cpp`, `src/spi_diag.cpp`, `src/boot_policy.cpp` | log, crash report, safe mode and update trial |
+| `src/power.cpp`, `src/gps.cpp`, `src/leds.cpp`, `src/board_init.cpp` | charger and battery guard, GPS, LEDs and buzzer, pins and SPI |
+
+Task priorities and how the scan shares the CPU are described in
+[`src/c5lt.h`](src/c5lt.h). The PC tests are in [`test/`](test/README.md).
+
+## Licence
+
+The receiver code (`radio.cpp`, `dump.cpp`, `meter.cpp`) and the scan derived
+from FPVGate C5MK are CC BY-NC-SA 4.0, copyright Louis Hitchcock; see the
+[repository README](../README.md).

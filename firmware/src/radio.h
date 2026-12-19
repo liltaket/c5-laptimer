@@ -20,7 +20,8 @@ void rxOn();
 // PLL-only retune, integer MHz.
 void hop(int mhz);
 // The same libphy steps as hop() without its fixed 300 us wait at the end;
-// the PLL is already settled when it returns (docs/RF_RESEARCH.md).
+// the PLL is already settled when it returns (docs/RF_RESEARCH.md of
+// liltaket/esp32-c5-laprf-timer).
 // stageUs, if given, gets the time of each of its 5 steps. skip bit 0
 // leaves out the 5G clock update, bit 1 the frequency-memory update.
 void hopNoWait(int mhz, uint32_t* stageUs = nullptr, int skip = 0);
