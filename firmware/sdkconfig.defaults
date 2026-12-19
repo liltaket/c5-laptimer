@@ -29,6 +29,10 @@ CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 # The scan task only yields every 50 cycles.
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+# The scan loop runs in the main task (app_main, src/main.cpp), so its stack
+# is the scan task's. A separate scan task left the main task's stack
+# unfreed: the idle task that frees it rarely runs.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
 # No IDF console. UART0's pins are the charger's SDA (GPIO11) and the buzzer
 # (GPIO12) on the C5 lap timer board. Native USB carries the fork's framed
