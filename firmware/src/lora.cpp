@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "c5lt.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
@@ -243,8 +244,14 @@ TxTest txTest() {
             uint8_t pkt[sx::kMaxPayload];
             size_t n = lorapkt::encode(lorapkt::kTypeTest, txSeq++, (const uint8_t*)kBody, sizeof kBody - 1, pkt, sizeof pkt);
             sx::TxResult tx;
+            // The web server that calls this runs below the scan; above it for
+            // the packet, so the amplifier goes off right after TxDone instead
+            // of waiting for the scan to lend the CPU.
+            UBaseType_t prio = uxTaskPriorityGet(nullptr);
+            vTaskPrioritySet(nullptr, c5lt::kScanPriority + 1);
             radio.arm();
             bool ok = radio.transmit(pkt, n, kTestDbm, tx);
+            vTaskPrioritySet(nullptr, prio);
             r.sent += ok;
             r.txDone += tx.txDone;
             if (!ok) {
