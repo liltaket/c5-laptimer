@@ -768,6 +768,16 @@ void decoderIdFromMacTests() {
     CHECK(laprf::decoderIdFromMac(boardMac) == 0xBE8E24D8U);
 }
 
+void receiveGainTests() {
+    // One LapRF step is one receive gain index; neutral is the base index.
+    CHECK(laprf::receiveGain(laprf::kNeutralGain, 30, 89) == 30);
+    CHECK(laprf::receiveGain(laprf::kNeutralGain + 5, 30, 89) == 35);
+    CHECK(laprf::receiveGain(laprf::kNeutralGain - 30, 30, 89) == 0);
+    CHECK(laprf::receiveGain(0, 30, 89) == 0);           // clamped low
+    CHECK(laprf::receiveGain(89, 30, 50) == 50);         // clamped to the radio's maximum
+    CHECK(laprf::receiveGain(65535, 30, 89) == 89);
+}
+
 void rejectedRfSetupReadbackTests() {
     // Generic mode uses the same readback shape after a CRC-valid rejection.
     Port genericPort;
@@ -1722,6 +1732,7 @@ int main() {
     invalidStoredConfigurationFallbackTests();
     saveValidationAndFailureTests();
     decoderIdFromMacTests();
+    receiveGainTests();
     rejectedRfSetupReadbackTests();
     crcAndFramingTests();
     queryAndAtomicConfigTests();

@@ -71,6 +71,10 @@ uint16_t crc16Arc(const uint8_t* data, size_t size);
 // keeps bytes that can resemble legacy DA09 field tags out of the ID.
 uint32_t decoderIdFromMac(const uint8_t mac[6]);
 
+// The radio's receive gain index for a seat's LapRF gain: one LapRF step is
+// one index, and kNeutralGain is neutralIndex. Clamped to 0..maxIndex.
+int receiveGain(uint16_t laprfGain, int neutralIndex, int maxIndex);
+
 // Read-only view of one receiver slot, for a local display.
 struct SeatInfo {
     bool enabled;

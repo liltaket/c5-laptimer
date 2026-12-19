@@ -2,7 +2,7 @@
 //
 // One client at a time; a new connection replaces the old one. Only this
 // task touches the sockets. Received bytes go through a stream buffer to the
-// scan task, which feeds the LapRF core (nodelink::step), so the core is only
+// scan task, which feeds the LapRF core (timing::step), so the core is only
 // ever touched from that task. The core's output goes the other way through
 // an Outbox (laprf_outbox.h): the scan task queues frames without waiting
 // and this task sends them, so a slow or vanished scoring computer cannot

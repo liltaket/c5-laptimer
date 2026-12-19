@@ -1,4 +1,4 @@
-// PC tests: meter, filter, framing.
+// PC tests: the band-power meter and the per-pilot filter.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,7 +7,6 @@
 #include <random>
 #include <vector>
 
-#include "frame.h"
 #include "meter.h"
 
 static int checks = 0, fails = 0;
@@ -53,19 +52,6 @@ static float measure(const mp::BandMeter& m, const std::vector<uint32_t>& w, int
 }
 
 int main() {
-    // CRC-16/X-25 check value.
-    const char* s = "123456789";
-    CHECK(mp::crc16x25((const uint8_t*)s, 9) == 0x906E);
-
-    // Frame layout.
-    uint8_t f[32];
-    size_t n = mp::frameEncode('T', "hi", 2, f, sizeof f);
-    CHECK(n == 9);
-    CHECK(f[0] == 0xA5 && f[1] == 0x5A && f[2] == 'T' && f[3] == 2 && f[4] == 0 && f[5] == 'h' && f[6] == 'i');
-    uint16_t crc = mp::crc16x25(f + 2, 5);
-    CHECK(f[7] == (crc & 0xFF) && f[8] == (crc >> 8));
-    CHECK(mp::frameEncode('T', "hi", 2, f, 8) == 0);
-
     // Word decoding.
     uint32_t w = pack(-512, 511, 30);
     CHECK(mp::wordI(w) == -512 && mp::wordQ(w) == 511 && mp::wordGain(w) == 30);

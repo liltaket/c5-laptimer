@@ -1,0 +1,137 @@
+#include "timing.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "c5lt.h"
+#include "dump.h"
+#include "esp_mac.h"
+#include "esp_timer.h"
+#include "laprf_usb.h"
+#include "leds.h"
+#include "nvs.h"
+
+namespace timing {
+namespace {
+
+// Seat 1 on 5800 MHz at this threshold (wire units), the others off, and
+// LiveTime's conventions, until LiveTime or the web GUI says otherwise.
+constexpr uint16_t kStartupMhz = 5800;
+constexpr uint16_t kStartupThreshold = 2300;
+constexpr bool kLiveTimeMode = true;
+
+scan::Core* scanner = nullptr;
+
+struct LaprfPort : laprf::Port {
+    // Never waits: a disconnected or slow scoring computer must not stall
+    // the scan (laprf_outbox.h).
+    bool write(const uint8_t* data, size_t size) override { return laprftcp::write(data, size); }
+    void frequencies(const uint16_t* mhz) override { scanner->setFrequencies(mhz); }
+    void gains(const uint16_t* gain) override {
+        for (unsigned i = 0; i < laprf::kSeats; ++i)
+            scanner->setSlotGain((int)i, laprf::receiveGain(gain[i], scan::kDefaultGain, scanner->gainMax()));
+    }
+    bool loadExitDrop(uint16_t* wire) override {
+        nvs_handle_t handle;
+        if (nvs_open("laprf", NVS_READONLY, &handle) != ESP_OK) return false;
+        bool ok = nvs_get_u16(handle, "exitdrop", wire) == ESP_OK;
+        nvs_close(handle);
+        return ok;
+    }
+    bool saveExitDrop(uint16_t wire) override {
+        nvs_handle_t handle;
+        if (nvs_open("laprf", NVS_READWRITE, &handle) != ESP_OK) return false;
+        esp_err_t result = nvs_set_u16(handle, "exitdrop", wire);
+        if (result == ESP_OK) result = nvs_commit(handle);
+        nvs_close(handle);
+        return result == ESP_OK;
+    }
+    bool loadConfiguration(uint8_t* data, size_t size) override {
+        if (size != laprf::kStoredConfigurationSize) return false;
+        nvs_handle_t handle;
+        if (nvs_open("laprf", NVS_READONLY, &handle) != ESP_OK) return false;
+        size_t storedSize = 0;
+        bool ok = nvs_get_blob(handle, "cfg1", nullptr, &storedSize) == ESP_OK &&
+                  storedSize == size;
+        if (ok) {
+            size_t readSize = size;
+            ok = nvs_get_blob(handle, "cfg1", data, &readSize) == ESP_OK &&
+                 readSize == size;
+        }
+        nvs_close(handle);
+        return ok;
+    }
+    bool saveConfiguration(const uint8_t* data, size_t size) override {
+        if (size != laprf::kStoredConfigurationSize) return false;
+        nvs_handle_t handle;
+        if (nvs_open("laprf", NVS_READWRITE, &handle) != ESP_OK) return false;
+
+        size_t storedSize = 0;
+        if (nvs_get_blob(handle, "cfg1", nullptr, &storedSize) == ESP_OK &&
+            storedSize == size) {
+            uint8_t stored[laprf::kStoredConfigurationSize];
+            size_t readSize = sizeof stored;
+            if (nvs_get_blob(handle, "cfg1", stored, &readSize) == ESP_OK &&
+                readSize == size && memcmp(stored, data, size) == 0) {
+                nvs_close(handle);
+                return true;
+            }
+        }
+
+        esp_err_t result = nvs_set_blob(handle, "cfg1", data, size);
+        if (result == ESP_OK) result = nvs_commit(handle);
+        nvs_close(handle);
+        return result == ESP_OK;
+    }
+} laprfPort;
+laprf::Core laprfCore(laprfPort);
+
+// The scan's 32-bit microsecond time, extended to the 64-bit clock.
+void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
+    const uint64_t now = (uint64_t)esp_timer_get_time();
+    const uint32_t age = (uint32_t)now - sampleUs;
+    laprfCore.sample((uint8_t)slot, rssi, now - age);
+}
+
+void feed(uint8_t byte) { laprfCore.feed(byte, (uint64_t)esp_timer_get_time()); }
+
+}  // namespace
+
+void begin(scan::RadioPort& radio, bool radioOk) {
+    static scan::Core core(radio, scan::kDefaultGain, radioOk);
+    scanner = &core;
+    core.onSample = onSample;
+    uint8_t mac[6] = {};
+    esp_efuse_mac_get_default(mac);
+    laprfCore.setDecoderId(laprf::decoderIdFromMac(mac));
+    laprfCore.onPass = webui::pass;
+    leds::setRadioFault(!radioOk);
+    laprfCore.onRaceState = leds::raceState;
+    laprfCore.begin((uint64_t)esp_timer_get_time(), radioOk, kStartupMhz, kStartupThreshold, kLiveTimeMode);
+}
+
+void step() {
+    scanner->cycle((uint32_t)esp_timer_get_time());
+    laprftcp::drain(feed);
+    webui::drain(laprfCore, (uint64_t)esp_timer_get_time());
+    webui::publish(laprfCore, (uint64_t)esp_timer_get_time());
+    laprfCore.tick((uint64_t)esp_timer_get_time());
+}
+
+uint32_t sampleCount() { return scanner ? scanner->samples : 0; }
+
+size_t describe(char* out, size_t cap) {
+    if (!cap || !scanner) return 0;
+    const dump::Stats& d = dump::stats();
+    int n = snprintf(out, cap,
+                     "scan %s, MHz %u %u %u %u %u %u %u %u: %lu cycles, %lu samples, %lu failed dumps "
+                     "(%lu timeouts, %lu incomplete)\n",
+                     scan::stateName(scanner->state()), scanner->frequency(0), scanner->frequency(1),
+                     scanner->frequency(2), scanner->frequency(3), scanner->frequency(4), scanner->frequency(5),
+                     scanner->frequency(6), scanner->frequency(7), (unsigned long)scanner->cycles,
+                     (unsigned long)scanner->samples, (unsigned long)scanner->failedDumps,
+                     (unsigned long)d.timeouts, (unsigned long)d.incomplete);
+    return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+}
+
+}  // namespace timing

@@ -1,4 +1,4 @@
-set(C5MK_SOURCES "main.cpp" "dump.cpp" "radio.cpp" "meter.cpp" "frame.cpp" "link.cpp" "node.cpp" "node_core.cpp")
+set(C5MK_SOURCES "main.cpp" "dump.cpp" "radio.cpp" "meter.cpp" "scan_core.cpp" "timing.cpp")
 if(C5MK_LAPRF_USB)
     list(APPEND C5MK_SOURCES "laprf_usb.cpp")
 endif()
@@ -18,8 +18,8 @@ endif()
 idf_component_register(
     SRCS ${C5MK_SOURCES}
     INCLUDE_DIRS "."
-    PRIV_REQUIRES esp_wifi esp_phy nvs_flash esp_event esp_timer heap esp_driver_usb_serial_jtag esp_driver_uart
-                  app_update esp_app_format mbedtls esp_driver_gpio ${C5MK_BOARD_REQUIRES})
+    PRIV_REQUIRES esp_wifi esp_phy nvs_flash esp_event esp_timer heap esp_driver_uart
+                  app_update esp_app_format esp_driver_gpio ${C5MK_BOARD_REQUIRES})
 
 # The web GUI page is gzipped into webui_page.h by tools/webui_header.py
 # (a PlatformIO pre script) and served by webui.cpp.
