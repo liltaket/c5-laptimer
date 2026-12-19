@@ -4,7 +4,7 @@ if(C5MK_LAPRF_USB)
 endif()
 # C5 lap timer board: Ethernet, LapRF over TCP, charger, log.
 if(C5MK_BOARD_C5LAPTIMER)
-    list(APPEND C5MK_SOURCES "board_init.cpp" "boot_policy.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp" "eth.cpp" "netname.cpp" "laprf_tcp.cpp" "power.cpp" "gps.cpp")
+    list(APPEND C5MK_SOURCES "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp" "eth.cpp" "netname.cpp" "laprf_tcp.cpp" "power.cpp" "gps.cpp")
     if(C5MK_LEDS)
         list(APPEND C5MK_SOURCES "leds.cpp")
     endif()
@@ -38,8 +38,10 @@ if(DEFINED C5MK_LAPRF_STARTUP_THRESHOLD)
 endif()
 if(C5MK_BOARD_C5LAPTIMER)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE C5MK_BOARD_C5LAPTIMER=1)
-    # spi_diag.cpp: log why a W5500 transfer failed.
-    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_device_polling_transmit")
+    # spi_diag.cpp: log why a W5500 transfer failed. crashlog.cpp: why the
+    # last run crashed.
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_device_polling_transmit"
+                          "-Wl,--wrap=esp_panic_handler")
 endif()
 if(C5MK_BOARD_C5LAPTIMER)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE C5MK_LEDS=$<BOOL:${C5MK_LEDS}> C5MK_WEBUI=$<BOOL:${C5MK_WEBUI}>)

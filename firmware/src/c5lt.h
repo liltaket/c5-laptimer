@@ -30,6 +30,7 @@ bool safeMode();   // the previous start failed: network and web server only
 // planned restart): the next start is a normal one, not safe mode.
 void markGood();
 size_t logRead(size_t from, char* out, size_t cap);  // from the oldest byte
+void logPanic(const char* text);   // from the panic handler only (crashlog.cpp)
 size_t logText(char* out, size_t cap);
 
 }  // namespace c5lt
