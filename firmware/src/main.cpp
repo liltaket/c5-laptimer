@@ -34,6 +34,7 @@
 #endif
 #ifdef C5MK_BOARD_C5LAPTIMER
 #include "c5lt.h"
+#include "periph.h"   // peripherals
 #ifdef C5MK_EXTERNAL_ANTENNA
 #error "C5MK_EXTERNAL_ANTENNA drives GPIO26, the SX1281 reset on the C5 lap timer board"
 #endif
@@ -858,6 +859,7 @@ extern "C" void app_main(void) {
     // The cells have no protection board: the charge limits and the
     // low-battery cut-off run in every mode, safe mode included.
     power::begin();
+    periph::start();   // peripherals: polls what has begun, safe mode too
     heap("charger");
     if (c5lt::safeMode()) {
         c5lt::spiBus();
