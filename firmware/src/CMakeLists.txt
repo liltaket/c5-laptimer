@@ -1,4 +1,4 @@
-set(C5MK_SOURCES "main.cpp" "dump.cpp" "radio.cpp" "meter.cpp" "frame.cpp" "link.cpp" "node.cpp" "node_core.cpp" "rh_usb.cpp")
+set(C5MK_SOURCES "main.cpp" "dump.cpp" "radio.cpp" "meter.cpp" "frame.cpp" "link.cpp" "node.cpp" "node_core.cpp")
 if(C5MK_LAPRF_USB)
     list(APPEND C5MK_SOURCES "laprf_usb.cpp")
 endif()

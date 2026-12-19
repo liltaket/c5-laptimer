@@ -816,7 +816,6 @@ void scanTask(void*) {
     for (;;) {
         // In node mode a pass can be a whole ~1 ms scan cycle; the USB
         // console still answers within ~16 ms.
-        // Native RH requests need a prompt reply for its round-trip clock correction.
         bool consoleDue = nodelink::binaryUsbActive() || !nodelink::active() || (++passes & 15) == 0;
         if (const char* l = consoleDue ? hostlink::pollLine() : nullptr) {
             static char copy[160];
