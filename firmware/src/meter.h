@@ -10,6 +10,7 @@
 #ifndef MP_METER_H
 #define MP_METER_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace mp {
@@ -51,11 +52,17 @@ public:
     // clip and gain reports: the FPVGate scan's hot path. Returns dB.
     float power(const uint32_t* words) const;
     int samples() const { return n_; }
+    // The tables' heap use, bytes.
+    size_t heapBytes() const;
 
 private:
     int n_ = 0;
-    int16_t* tab_ = nullptr;   // n pairs (re, im), Q14: window x mixer
-    int32_t* blkW_ = nullptr;  // per block, the sum of tab_ (re, im), for DC removal
+    // Window x mixer, (re, im) pairs in Q14: one per sample, or only the
+    // first block's when periodic_.
+    int16_t* tab_ = nullptr;
+    // The sum of each block's tab_ entries (re, im), for DC removal: one
+    // pair per block, or one in all when periodic_.
+    int32_t* blkW_ = nullptr;
     int32_t* blkSum_ = nullptr;   // power(): per block (re, im) before DC removal
     bool periodic_ = false;       // every block has the same tab_ entries
 

@@ -19,19 +19,27 @@ BandMeter::~BandMeter() {
     free(blkSum_);
 }
 
+namespace {
+
+// Window x mixer coefficient of sample i, Q14. The pilot is at baseband
+// frequency fbb; multiplying by exp(-j 2 pi fbb i / fs) brings it to 0 Hz.
+// The phase is reduced to one cycle in double precision so long dumps don't
+// drift.
+void coefficient(int i, double fbb, const float* win, int16_t* re, int16_t* im) {
+    double cyc = -fbb * i / kSampleRateHz;
+    cyc -= floor(cyc);
+    float ph = (float)(2 * 3.141592653589793 * cyc);
+    float w = win[i % kBlock];
+    *re = (int16_t)lrintf(16384.0f * w * cosf(ph));
+    *im = (int16_t)lrintf(16384.0f * w * sinf(ph));
+}
+
+}  // namespace
+
 bool BandMeter::configure(int n, int offsetHz) {
     if (n < kMinSamples || n > kMaxSamples || n % kBlock) return false;
     if (offsetHz <= -kSampleRateHz / 2 || offsetHz >= kSampleRateHz / 2) return false;
     int blocks = n / kBlock;
-    int16_t* tab = (int16_t*)malloc(sizeof(int16_t) * 2 * n);
-    int32_t* blkW = (int32_t*)malloc(sizeof(int32_t) * 2 * blocks);
-    int32_t* blkSum = (int32_t*)malloc(sizeof(int32_t) * 2 * blocks);
-    if (!tab || !blkW || !blkSum) {
-        free(tab);
-        free(blkW);
-        free(blkSum);
-        return false;
-    }
 
     // Hann window offset by half a sample, so none of the L samples gets a
     // zero weight. Its sum is L/2.
@@ -41,24 +49,37 @@ bool BandMeter::configure(int n, int offsetHz) {
         win[k] = 0.5f - 0.5f * cosf(2 * kPi * (k + 0.5f) / kBlock);
         winSum += win[k];
     }
-
-    // The pilot is at baseband frequency fbb; multiply by exp(-j 2 pi fbb n / fs)
-    // to bring it to 0 Hz. The phase is reduced to one cycle in double
-    // precision so long dumps don't drift.
     double fbb = (double)kSpectrumSign * offsetHz;
-    for (int b = 0; b < blocks; ++b) {
+
+    // At 10 MHz offset and 80 MS/s the mixer repeats every 8 samples, one
+    // block: every block then uses the same coefficients, and only the first
+    // block's are kept (32 bytes instead of 4 per sample).
+    int16_t first[2 * kBlock];
+    for (int k = 0; k < kBlock; ++k) coefficient(k, fbb, win, &first[2 * k], &first[2 * k + 1]);
+    bool periodic = true;
+    for (int i = kBlock; i < n && periodic; ++i) {
+        int16_t re, im;
+        coefficient(i, fbb, win, &re, &im);
+        periodic = re == first[2 * (i % kBlock)] && im == first[2 * (i % kBlock) + 1];
+    }
+    int pairs = periodic ? kBlock : n;
+    int weighted = periodic ? 1 : blocks;
+    int16_t* tab = (int16_t*)malloc(sizeof(int16_t) * 2 * pairs);
+    int32_t* blkW = (int32_t*)malloc(sizeof(int32_t) * 2 * weighted);
+    int32_t* blkSum = (int32_t*)malloc(sizeof(int32_t) * 2 * blocks);
+    if (!tab || !blkW || !blkSum) {
+        free(tab);
+        free(blkW);
+        free(blkSum);
+        return false;
+    }
+    for (int b = 0; b < weighted; ++b) {
         int32_t sre = 0, sim = 0;
         for (int k = 0; k < kBlock; ++k) {
             int i = b * kBlock + k;
-            double cyc = -fbb * i / kSampleRateHz;
-            cyc -= floor(cyc);
-            float ph = (float)(2 * 3.141592653589793 * cyc);
-            int16_t re = (int16_t)lrintf(16384.0f * win[k] * cosf(ph));
-            int16_t im = (int16_t)lrintf(16384.0f * win[k] * sinf(ph));
-            tab[2 * i] = re;
-            tab[2 * i + 1] = im;
-            sre += re;
-            sim += im;
+            coefficient(i, fbb, win, &tab[2 * i], &tab[2 * i + 1]);
+            sre += tab[2 * i];
+            sim += tab[2 * i + 1];
         }
         blkW[2 * b] = sre;
         blkW[2 * b + 1] = sim;
@@ -71,10 +92,7 @@ bool BandMeter::configure(int n, int offsetHz) {
     blkW_ = blkW;
     blkSum_ = blkSum;
     n_ = n;
-    // At 10 MHz offset and 80 MS/s the mixer repeats every 8 samples, one
-    // block: every block then uses the same coefficients.
-    periodic_ = true;
-    for (int i = 2 * kBlock; i < 2 * n && periodic_; ++i) periodic_ = tab[i] == tab[i % (2 * kBlock)];
+    periodic_ = periodic;
     // Blocks are shifted right by 4 before squaring (headroom), so the
     // power is in units of (2^14 / 2^4)^2 per LSB^2 per unit window sum.
     float unit = 16384.0f / 16.0f * winSum;
@@ -82,12 +100,19 @@ bool BandMeter::configure(int n, int offsetHz) {
     return true;
 }
 
+size_t BandMeter::heapBytes() const {
+    if (!n_) return 0;
+    int blocks = n_ / kBlock;
+    int pairs = periodic_ ? kBlock : n_;
+    int weighted = periodic_ ? 1 : blocks;
+    return sizeof(int16_t) * 2 * pairs + sizeof(int32_t) * 2 * (weighted + blocks);
+}
+
 void BandMeter::measure(const volatile uint32_t* words, int expectGain, MeterResult& out) const {
     const int blocks = n_ / kBlock;
     int32_t sumI = 0, sumQ = 0;
     int clips = 0, gainBad = 0;
     int64_t power = 0;
-    const int16_t* t = tab_;
     const uint32_t g = (uint32_t)expectGain;
 
     // First pass: DC (needs the whole dump), clip and gain checks.
@@ -108,6 +133,8 @@ void BandMeter::measure(const volatile uint32_t* words, int expectGain, MeterRes
     for (int b = 0; b < blocks; ++b) {
         int32_t re = 0, im = 0;
         const volatile uint32_t* p = words + b * kBlock;
+        const int16_t* t = periodic_ ? tab_ : tab_ + 2 * kBlock * b;
+        const int32_t* bw = periodic_ ? blkW_ : blkW_ + 2 * b;
         for (int k = 0; k < kBlock; ++k) {
             uint32_t w = p[k];
             int32_t vi = wordI(w), vq = wordQ(w);
@@ -116,7 +143,7 @@ void BandMeter::measure(const volatile uint32_t* words, int expectGain, MeterRes
             re += vi * cr - vq * ci;
             im += vi * ci + vq * cr;
         }
-        int32_t wr = blkW_[2 * b], wi = blkW_[2 * b + 1];
+        int32_t wr = bw[0], wi = bw[1];
         int32_t dre = (int32_t)(((int64_t)mI * wr - (int64_t)mQ * wi) >> 8);
         int32_t dim = (int32_t)(((int64_t)mI * wi + (int64_t)mQ * wr) >> 8);
         re = (re - dre) >> 4;

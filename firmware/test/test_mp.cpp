@@ -154,6 +154,21 @@ int main() {
         CHECK(cases == 36 && mismatch == 0);
     }
 
+    // At the 10 MHz offset only one block of coefficients is kept: the
+    // scanner's n=2048 meter needs 2 KB of heap, not 12 KB. Other offsets
+    // keep the full tables.
+    {
+        mp::BandMeter m;
+        CHECK(m.heapBytes() == 0);
+        CHECK(m.configure(2048, 10000000));
+        printf("n=2048 tables: %u bytes at 10 MHz\n", (unsigned)m.heapBytes());
+        CHECK(m.heapBytes() == 32 + 8 + 2048);
+        CHECK(m.configure(256, 10000000));
+        CHECK(m.heapBytes() == 32 + 8 + 256);
+        CHECK(m.configure(2048, 7000000));
+        CHECK(m.heapBytes() == 8192 + 2048 + 2048);
+    }
+
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
