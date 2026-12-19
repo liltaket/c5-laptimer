@@ -308,11 +308,7 @@ esp_err_t statusPage(httpd_req_t* req) {
     n += gps::describe(text + n, kCap - n);
     add("\n");
     n += timing::describe(text + n, kCap - n);
-#if C5MK_WEBUI
     add("\nweb GUI: /   log: /log   firmware update: /update\n");
-#else
-    add("\nlog: /log   firmware update: /update\n");
-#endif
     esp_err_t sent = sendText(req, text, n, true);
     free(text);
     return sent;
@@ -474,9 +470,7 @@ void start() {
         addPage(server, "/log", HTTP_GET, logPage);
         addPage(server, "/update", HTTP_GET, updatePage);
         addPage(server, "/update", HTTP_POST, upload);
-#if C5MK_WEBUI
         webui::begin(server);
-#endif
         serverUp = true;
     }
 }
