@@ -1,12 +1,15 @@
 // W5500 Ethernet, the status page, the log and firmware update over HTTP.
 // From the board test firmware (test-firmware/src/eth.cpp and ota.cpp).
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "board.h"
 #include "boot_policy.h"
 #include "c5lt.h"
+#include "direct_dhcp.h"
 #include "driver/spi_master.h"
 #include "esp_app_desc.h"
 #include "esp_eth.h"
@@ -15,12 +18,14 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_random.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 #include "node.h"
 
 namespace eth {
@@ -35,7 +40,9 @@ esp_eth_netif_glue_handle_t glue;
 volatile bool linkUp, haveIp, serverUp;
 volatile bool switching;   // netif being swapped: the link drop is ours
 bool direct;               // cable straight to a computer: we are the DHCP server
-constexpr int64_t kNoDhcpUs = 15000000;   // link up this long without an address: direct mode
+directdhcp::Mode dhcpMode;   // when to be that (direct_dhcp.h)
+int probeSock = -1;          // while direct: asks for an address itself (direct_dhcp.h)
+uint8_t* probeBuf;
 volatile int linkDrops;
 volatile bool updating;   // an upload is being received
 // Milliseconds from boot to the last link up and the last address (32 bit:
@@ -66,8 +73,8 @@ void onGotIp(void*, esp_event_base_t, int32_t, void* data) {
 
 // Direct cable to a computer (no router, so no DHCP answer): the timer takes
 // 192.168.4.1 and gives the computer an address. It offers no gateway and no
-// DNS, so the computer keeps using Wi-Fi for the internet, and short leases,
-// so a network whose DHCP server was only slow recovers within minutes.
+// DNS, so the computer keeps using Wi-Fi for the internet, and short leases.
+// It stops as soon as another DHCP server is heard (direct_dhcp.h).
 void makeNetif(bool server) {
     esp_netif_inherent_config_t base = ESP_NETIF_INHERENT_DEFAULT_ETH();
     static esp_netif_ip_info_t directIp;
@@ -113,8 +120,74 @@ void setDirect(bool on) {
     }
     esp_eth_start(driver);
     switching = false;
-    ESP_LOGW(kTag, "%s", on ? "no DHCP answer: direct cable mode, timer at 192.168.4.1, computer gets 192.168.4.2"
-                      : "link lost: back to DHCP");
+}
+
+// The probe of direct_dhcp.h: port 68 is free while the timer serves (its
+// DHCP client is off then). Its buffer comes from the heap only then.
+void probeOpen() {
+    probeBuf = (uint8_t*)malloc(directdhcp::kDiscoverSize);
+    probeSock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in at = {};
+    at.sin_family = AF_INET;
+    at.sin_port = htons(68);
+    at.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (!probeBuf || probeSock < 0 || bind(probeSock, (sockaddr*)&at, sizeof at) != 0) {
+        // Without the probe the timer could serve on a real network: stop.
+        ESP_LOGE(kTag, "DHCP probe failed (errno %d): not serving addresses", errno);
+        dhcpMode.otherServer();
+    }
+}
+
+void probeClose() {
+    if (probeSock >= 0) close(probeSock);
+    probeSock = -1;
+    free(probeBuf);
+    probeBuf = nullptr;
+}
+
+void probeSend() {
+    if (probeSock < 0 || !probeBuf) return;
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_ETH);
+    size_t n = directdhcp::buildDiscover(probeBuf, directdhcp::kDiscoverSize, mac, esp_random());
+    sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(67);
+    to.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    sendto(probeSock, probeBuf, n, 0, (sockaddr*)&to, sizeof to);
+}
+
+// Any reply from another DHCP server since the last call.
+bool probeHeardOther() {
+    if (probeSock < 0 || !probeBuf) return false;
+    static const uint8_t kOurs[4] = {192, 168, 4, 1};
+    int n;
+    while ((n = recv(probeSock, probeBuf, directdhcp::kDiscoverSize, MSG_DONTWAIT)) > 0)
+        if (directdhcp::fromOtherServer(probeBuf, (size_t)n, kOurs)) return true;
+    return false;
+}
+
+void dhcpStep(int64_t now) {
+    if (direct && probeHeardOther()) dhcpMode.otherServer();
+    switch (dhcpMode.step(now, linkUp, haveIp && !direct)) {
+        case directdhcp::Action::EnterDirect:
+            setDirect(true);
+            probeOpen();
+            ESP_LOGW(kTag, "no DHCP answer: direct cable mode, timer at 192.168.4.1, computer gets 192.168.4.2");
+            break;
+        case directdhcp::Action::LeaveDirect:
+            probeClose();
+            setDirect(false);
+            ESP_LOGW(kTag, "%s", dhcpMode.otherServerSeen() ? "another DHCP server answered: leaving direct cable mode"
+                                                            : "link lost: back to DHCP");
+            break;
+        case directdhcp::Action::Probe:
+            probeSend();
+            break;
+        case directdhcp::Action::None:
+            break;
+    }
+    if (direct && linkUp) haveIp = true;   // static address, no IP event
 }
 
 bool imageOnTrial() {
@@ -160,32 +233,13 @@ void watchTask(void*) {
     int drops = 0;
     bool good = false, wasLinked = false;
     bool onTrial = imageOnTrial();
-    int64_t linkSince = 0, downSince = 0, switchedAt = 0, firstLink = 0, onlineSince = 0;
+    int64_t firstLink = 0, onlineSince = 0;
     for (;;) {
         int64_t now = esp_timer_get_time();
         if (linkUp && !wasLinked) ESP_LOGW(kTag, "link up %lu ms after boot", (unsigned long)linkUpMs);
         wasLinked = linkUp;
         if (linkUp && !firstLink) firstLink = now;
-        if (!driver) {
-            // No Ethernet: nothing to watch but the boot policy.
-        } else if (!linkUp) {
-            linkSince = 0;
-            if (!downSince) downSince = now;
-            // Cable unplugged (not just our own restart of the link): try DHCP again.
-            if (direct && now - downSince > 3000000 && now - switchedAt > 10000000) {
-                setDirect(false);
-                switchedAt = now;
-            }
-        } else {
-            downSince = 0;
-            if (!linkSince) linkSince = now;
-        }
-        if (direct && linkUp) haveIp = true;   // static address, no IP event
-        if (!direct && linkUp && !haveIp && linkSince && now - linkSince > kNoDhcpUs) {
-            setDirect(true);
-            switchedAt = esp_timer_get_time();
-            linkSince = 0;
-        }
+        if (driver) dhcpStep(now);   // without Ethernet only the boot policy runs
         const bool online = haveIp && serverUp;
         if (online && ip.ip.addr != shown) {
             shown = ip.ip.addr;
