@@ -1,0 +1,214 @@
+#include "hw_json.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace hw {
+namespace {
+
+class Writer {
+public:
+    Writer(char* out, size_t cap) : out_(out), cap_(cap) {
+        if (cap_) out_[0] = 0;
+    }
+    void raw(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+        if (!ok_) return;
+        va_list args;
+        va_start(args, fmt);
+        int w = vsnprintf(out_ + n_, cap_ - n_, fmt, args);
+        va_end(args);
+        if (w < 0 || (size_t)w >= cap_ - n_) {
+            ok_ = false;
+            return;
+        }
+        n_ += (size_t)w;
+    }
+    void key(const char* k) { raw("%s\"%s\":", first_ ? "" : ",", k), first_ = false; }
+    void open(const char* k) {
+        if (k) key(k);
+        raw("{");
+        first_ = true;
+    }
+    void close() {
+        raw("}");
+        first_ = false;
+    }
+    void boolean(const char* k, bool v) { key(k), raw("%s", v ? "true" : "false"); }
+    void num(const char* k, long long v) { key(k), raw("%lld", v); }
+    void num(const char* k, const Opt<int>& v) {
+        if (v.known) num(k, v.value);
+        else key(k), raw("null");
+    }
+    void num(const char* k, const Opt<uint32_t>& v) {
+        if (v.known) num(k, (long long)v.value);
+        else key(k), raw("null");
+    }
+    void real(const char* k, const Opt<float>& v, int decimals) {
+        key(k);
+        if (v.known) raw("%.*f", decimals, (double)v.value);
+        else raw("null");
+    }
+    // Empty or null: JSON null.
+    void str(const char* k, const char* v) {
+        key(k);
+        if (!v || !*v) return raw("null");
+        raw("\"");
+        for (const char* p = v; *p && ok_; ++p) {
+            unsigned char c = (unsigned char)*p;
+            if (c == '"' || c == '\\') raw("\\%c", c);
+            else if (c < 0x20) raw("\\u%04x", c);
+            else raw("%c", c);
+        }
+        raw("\"");
+    }
+    size_t done() const { return ok_ ? n_ : 0; }
+    void comma() { first_ = false; }
+
+private:
+    char* out_;
+    size_t cap_, n_ = 0;
+    bool ok_ = true, first_ = true;
+};
+
+const char* chargeName(Charge c) {
+    switch (c) {
+        case Charge::None: return "none";
+        case Charge::Pre: return "pre";
+        case Charge::Fast: return "fast";
+        case Charge::Done: return "done";
+        default: return nullptr;
+    }
+}
+
+const char* sourceName(Source s) {
+    switch (s) {
+        case Source::Poe: return "poe";
+        case Source::Usb: return "usb";
+        case Source::Battery: return "battery";
+        default: return nullptr;
+    }
+}
+
+}  // namespace
+
+size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
+    if (!cap) return 0;
+    Writer w(out, cap);
+    switch (part) {
+        case 0: {
+            const Power& p = s.power;
+            w.raw("{");
+            w.open("power");
+            w.num("poe_mv", p.poeMv);
+            w.num("vbus_mv", p.vbusMv);
+            w.num("sys_mv", p.sysMv);
+            w.num("bat_mv", p.batMv);
+            w.num("bat_pct", p.batPct);
+            w.str("charge", chargeName(p.charge));
+            w.str("source", sourceName(p.source));
+            w.num("faults", p.faults);
+            w.boolean("low", p.low);
+            w.close();
+            break;
+        }
+        case 1: {
+            const Gps& g = s.gps;
+            w.comma();
+            w.open("gps");
+            w.boolean("fix", g.fix);
+            w.num("sats", g.sats);
+            w.num("in_view", g.inView);
+            w.str("utc", g.utc);
+            w.num("pps", (long long)g.pps);
+            w.num("pps_age_ms", g.ppsAgeMs);
+            w.real("ppm", g.ppm, 2);
+            w.num("nmea_age_ms", g.nmeaAgeMs);
+            w.close();
+            break;
+        }
+        case 2: {
+            const Lora& l = s.lora;
+            w.comma();
+            w.open("lora");
+            w.boolean("present", l.present);
+            w.str("state", l.state);
+            w.num("freq_mhz", l.freqMhz);
+            w.real("noise_dbm", l.noiseDbm, 1);
+            w.num("rx_packets", (long long)l.rxPackets);
+            w.real("last_rssi_dbm", l.lastRssiDbm, 1);
+            w.boolean("tx_enabled", l.txEnabled);
+            w.str("error", l.error);
+            w.close();
+            break;
+        }
+        case 3: {
+            const Eth& e = s.eth;
+            w.comma();
+            w.open("eth");
+            w.num("speed", e.speed);
+            w.str("ip", e.ip);
+            w.str("name", e.name);
+            w.boolean("direct", e.direct);
+            w.num("link_drops", e.linkDrops);
+            w.close();
+            break;
+        }
+        case 4: {
+            const Sys& y = s.sys;
+            w.comma();
+            w.open("sys");
+            w.num("up_s", (long long)y.upS);
+            w.num("heap", (long long)y.heap);
+            w.num("heap_min", (long long)y.heapMin);
+            w.num("heap_dma_largest", (long long)y.heapDmaLargest);
+            w.str("fw", y.fw);
+            w.str("built", y.built);
+            w.str("slot", y.slot);
+            w.str("reset", y.reset);
+            w.num("scan_per_s", y.scanPerS);
+            w.close();
+            w.raw("}");
+            break;
+        }
+        default:
+            return 0;
+    }
+    return w.done();
+}
+
+Test parseTest(const char* body, size_t size) {
+    // Exactly one member, "what", with a string value; spaces allowed.
+    char buf[64];
+    if (!body || size >= sizeof buf || memchr(body, 0, size)) return Test::Invalid;
+    memcpy(buf, body, size);
+    buf[size] = 0;
+    const char* p = buf;
+    auto space = [&] {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    };
+    auto take = [&](const char* s) {
+        size_t n = strlen(s);
+        if (strncmp(p, s, n)) return false;
+        p += n;
+        return true;
+    };
+    space();
+    if (!take("{")) return Test::Invalid;
+    space();
+    if (!take("\"what\"")) return Test::Invalid;
+    space();
+    if (!take(":")) return Test::Invalid;
+    space();
+    Test t;
+    if (take("\"buzzer\"")) t = Test::Buzzer;
+    else if (take("\"leds\"")) t = Test::Leds;
+    else if (take("\"lora_tx\"")) t = Test::LoraTx;
+    else return Test::Invalid;
+    space();
+    if (!take("}")) return Test::Invalid;
+    space();
+    return *p ? Test::Invalid : t;
+}
+
+}  // namespace hw

@@ -1,0 +1,90 @@
+// The board's peripherals as one snapshot, and its JSON for GET /api/hw
+// (hwapi.cpp). Each module fills its part (power, gps, lora); the formatter
+// writes the reply in parts, so the HTTP handler can send it in chunks from a
+// small buffer. A value the board does not know is null in the JSON.
+//
+// No ESP-IDF here: test/test_hw.cpp.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace hw {
+
+template <typename T>
+struct Opt {
+    bool known = false;
+    T value = T();
+    void set(T v) {
+        known = true;
+        value = v;
+    }
+};
+
+enum class Charge : uint8_t { Unknown, None, Pre, Fast, Done };
+enum class Source : uint8_t { Unknown, Poe, Usb, Battery };
+
+struct Power {
+    Opt<int> poeMv, vbusMv, sysMv, batMv, batPct, faults;
+    Charge charge = Charge::Unknown;
+    Source source = Source::Unknown;
+    bool low = false;   // on battery and under the warning level
+};
+
+struct Gps {
+    bool fix = false;
+    int sats = 0;      // used in the fix (GGA)
+    int inView = 0;    // in view, all systems (GSV)
+    char utc[21] = {};   // "2026-12-19T20:11:55Z"; empty: unknown
+    uint32_t pps = 0;
+    Opt<uint32_t> ppsAgeMs, nmeaAgeMs;
+    Opt<float> ppm;    // the timer clock against the time pulse; + is fast
+};
+
+struct Lora {
+    bool present = false;      // the chip answered
+    const char* state = "off";   // off, rx, tx, error
+    int freqMhz = 0;
+    Opt<float> noiseDbm, lastRssiDbm;
+    uint32_t rxPackets = 0;
+    bool txEnabled = false;    // this build allows the transmit test
+    const char* error = nullptr;
+};
+
+struct Eth {
+    Opt<int> speed;   // Mbit/s, while the link is up
+    char ip[16] = {};
+    char name[33] = {};
+    bool direct = false;
+    int linkDrops = 0;
+};
+
+struct Sys {
+    uint32_t upS = 0, heap = 0, heapMin = 0, heapDmaLargest = 0;
+    char fw[33] = {};
+    char built[34] = {};
+    char slot[17] = {};
+    const char* reset = nullptr;
+    Opt<uint32_t> scanPerS;
+};
+
+struct Snapshot {
+    Power power;
+    Gps gps;
+    Lora lora;
+    Eth eth;
+    Sys sys;
+};
+
+// The reply is kParts parts in order; part 0 opens the object, the last
+// closes it. Returns the part's length, or 0 if it does not fit in cap (no
+// part is ever sent cut short) or part is out of range. kPartCap always fits.
+constexpr int kParts = 5;
+constexpr size_t kPartCap = 384;
+size_t formatPart(const Snapshot& s, int part, char* out, size_t cap);
+
+enum class Test : uint8_t { Invalid, Buzzer, Leds, LoraTx };
+// The body of POST /api/hw/test: {"what":"buzzer"|"leds"|"lora_tx"}.
+Test parseTest(const char* body, size_t size);
+
+}  // namespace hw

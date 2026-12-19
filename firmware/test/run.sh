@@ -17,6 +17,9 @@ g++ $FLAGS src/laprf_usb.cpp test/test_laprf_usb.cpp -o .pio/test/test_laprf_usb
 g++ $FLAGS src/boot_policy.cpp test/test_boot_policy.cpp -o .pio/test/test_boot_policy.exe
 g++ $FLAGS src/direct_dhcp.cpp test/test_direct_dhcp.cpp -o .pio/test/test_direct_dhcp.exe
 g++ $FLAGS src/laprf_usb.cpp src/laprf_outbox.cpp test/test_laprf_outbox.cpp -o .pio/test/test_laprf_outbox.exe
+# Board peripherals (LoRa, GPS, power, LEDs, /api/hw):
+PFLAGS="$FLAGS -Werror -fsanitize=address,undefined"
+g++ $PFLAGS src/hw_json.cpp test/test_hw.cpp -o .pio/test/test_hw.exe
 ./.pio/test/test_mp.exe
 ./.pio/test/test_node.exe
 ./.pio/test/test_rh_usb.exe
@@ -25,3 +28,4 @@ g++ $FLAGS src/laprf_usb.cpp src/laprf_outbox.cpp test/test_laprf_outbox.cpp -o 
 ./.pio/test/test_boot_policy.exe
 ./.pio/test/test_direct_dhcp.exe
 ./.pio/test/test_laprf_outbox.exe
+./.pio/test/test_hw.exe
