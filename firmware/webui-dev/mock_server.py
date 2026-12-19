@@ -50,10 +50,11 @@ class Pilot:
 
 
 class Board:
-    def __init__(self, seed, hw):
+    def __init__(self, seed, hw, no_client=False):
         self.rng = random.Random(seed)
         self.lock = threading.Lock()
         self.hw = hw
+        self.no_client = no_client
         self.boot()
 
     def boot(self):
@@ -128,7 +129,7 @@ class Board:
     def state(self):
         self.advance()
         now = self.now_ms()
-        client = "192.168.1.50"
+        client = "none" if self.no_client else "192.168.1.50"
         return {
             "up": now // 1000, "now": now, "ready": True, "minLap": self.min_lap, "drop": self.drop, "name": self.name,
             "eth": f"Ethernet: 100 Mbit, address 192.168.1.244 ({self.name}.local), link lost 0 times",
@@ -348,9 +349,10 @@ def main():
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--no-hw", action="store_true", help="answer 404 on /api/hw, like older firmware")
+    ap.add_argument("--no-client", action="store_true", help="report no LiveTime client connected")
     ap.add_argument("--seed", type=int, default=5)
     args = ap.parse_args()
-    Handler.board = Board(args.seed, not args.no_hw)
+    Handler.board = Board(args.seed, not args.no_hw, args.no_client)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"mock timer on http://{args.host}:{args.port}/ (Ctrl-C stops it)")
