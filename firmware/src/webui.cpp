@@ -21,6 +21,7 @@
 
 #include "webui_page.h"
 
+
 namespace webui {
 namespace {
 
@@ -162,7 +163,16 @@ bool colourField(const char* form, const char* key, uint8_t rgb[3]) {
 
 // ---- pages ----
 
+// The page changes only with the firmware: the browser revalidates it with
+// its ETag (a hash of the page) and gets a 304 instead of the page again.
 esp_err_t page(httpd_req_t* req) {
+    char tag[sizeof kWebuiPageEtag];
+    httpd_resp_set_hdr(req, "ETag", kWebuiPageEtag);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    if (httpd_req_get_hdr_value_str(req, "If-None-Match", tag, sizeof tag) == ESP_OK && !strcmp(tag, kWebuiPageEtag)) {
+        httpd_resp_set_status(req, "304 Not Modified");
+        return httpd_resp_send(req, nullptr, 0);
+    }
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     return httpd_resp_send(req, reinterpret_cast<const char*>(kWebuiPage), kWebuiPageSize);
@@ -394,7 +404,7 @@ void begin(httpd_handle_t server) {
     addPage(server, "/api/name", HTTP_POST, setName);
     addPage(server, "/api/leds", HTTP_POST, setLeds);
     addPage(server, "/api/leds/test", HTTP_POST, testLeds);
-    hwapi::registerHandlers(server);
+    hwapi::registerHandlers(server);   // eth.cpp's max_uri_handlers must leave room
 }
 
 // ---- scan task side ----
