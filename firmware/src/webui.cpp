@@ -4,6 +4,7 @@
 // scan task publishes a snapshot ten times a second (publish), and settings
 // from the page go into a queue as ordinary LapRF frames that the scan task
 // hands to the core (drain). LiveTime then sees the same configuration.
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -164,16 +165,54 @@ esp_err_t page(httpd_req_t* req) {
     return httpd_resp_send(req, reinterpret_cast<const char*>(kWebuiPage), kWebuiPageSize);
 }
 
+// A reply sent in chunks from a small buffer on the handler's stack, so a
+// poll needs no heap block of the reply's size.
+class Chunks {
+public:
+    explicit Chunks(httpd_req_t* req) : req_(req) {}
+    void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+        va_list args;
+        va_start(args, fmt);
+        int w = vsnprintf(buf_ + n_, sizeof buf_ - n_, fmt, args);
+        va_end(args);
+        if (w >= 0 && (size_t)w >= sizeof buf_ - n_) {
+            flush();
+            va_start(args, fmt);
+            w = vsnprintf(buf_, sizeof buf_, fmt, args);
+            va_end(args);
+        }
+        if (w < 0 || (size_t)w >= sizeof buf_ - n_) {
+            ok_ = false;   // one item longer than the buffer: never sent cut short
+            return;
+        }
+        n_ += (size_t)w;
+    }
+    // Room for `size` bytes, written straight into the buffer at write();
+    // nullptr if it can never fit.
+    char* reserve(size_t size) {
+        if (size > sizeof buf_) return nullptr;
+        if (size > sizeof buf_ - n_) flush();
+        return buf_ + n_;
+    }
+    void wrote(size_t size) { n_ += size; }
+    esp_err_t finish() {
+        flush();
+        if (!ok_) return ESP_FAIL;   // the server closes the connection: the page sees an error
+        return httpd_resp_send_chunk(req_, nullptr, 0);
+    }
+
+private:
+    void flush() {
+        if (n_ && ok_ && httpd_resp_send_chunk(req_, buf_, n_) != ESP_OK) ok_ = false;
+        n_ = 0;
+    }
+    httpd_req_t* req_;
+    char buf_[512];
+    size_t n_ = 0;
+    bool ok_ = true;
+};
+
 esp_err_t state(httpd_req_t* req) {
-    constexpr size_t kCap = 4608;
-    char* out = (char*)malloc(kCap);
-    if (!out) return httpd_resp_send_500(req);
-    size_t n = 0;
-    auto add = [&](const char* fmt, auto... args) {
-        if (n >= kCap) return;
-        int w = snprintf(out + n, kCap - n, fmt, args...);
-        if (w > 0) n += (size_t)w < kCap - n ? (size_t)w : kCap - n - 1;
-    };
     laprf::SeatInfo s[kSlots];
     uint32_t minLap, best[kSlots];
     uint16_t drop;
@@ -186,31 +225,39 @@ esp_err_t state(httpd_req_t* req) {
     have = published;
     portEXIT_CRITICAL(&lock);
 
-    char line[220];
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    Chunks out(req);
     int64_t nowUs = esp_timer_get_time();
     char host[netname::kMaxName + 1];
     netname::get(host);   // a-z, 0-9 and '-' only: safe in JSON
-    add("{\"up\":%lld,\"now\":%lld,\"ready\":%s,\"minLap\":%lu,\"drop\":%u,\"name\":\"%s\",",
-        (long long)(nowUs / 1000000), (long long)(nowUs / 1000), have ? "true" : "false", (unsigned long)minLap,
-        (unsigned)drop, host);
-    // One-line summaries of the board's parts, from their status texts.
+    out.add("{\"up\":%lld,\"now\":%lld,\"ready\":%s,\"minLap\":%lu,\"drop\":%u,\"name\":\"%s\",",
+            (long long)(nowUs / 1000000), (long long)(nowUs / 1000), have ? "true" : "false",
+            (unsigned long)minLap, (unsigned)drop, host);
+    // One-line summaries of the board's parts, from their status texts (at
+    // most kLine - 1 characters each).
+    constexpr size_t kLine = 220;
     auto text = [&](const char* key, size_t (*describe)(char*, size_t)) {
-        size_t m = describe(line, sizeof line);
-        while (m && (line[m - 1] == '\n' || line[m - 1] == ' ')) line[--m] = 0;
-        for (char* p = line; *p; ++p)
-            if (*p == '"' || *p == '\\' || *p == '\n') *p = ' ';
-        add("\"%s\":\"%s\",", key, line);
+        out.add("\"%s\":\"", key);
+        char* line = out.reserve(kLine);
+        size_t m = line ? describe(line, kLine) : 0;
+        while (m && (line[m - 1] == '\n' || line[m - 1] == ' ')) --m;
+        for (size_t i = 0; i < m; ++i)
+            if (line[i] == '"' || line[i] == '\\' || line[i] == '\n') line[i] = ' ';
+        out.wrote(m);
+        out.add("\",");
     };
     text("eth", eth::describe);
     text("laprf", laprftcp::describe);
     text("power", power::describe);
     text("gps", gps::describe);
-    add("\"slots\":[");
+    out.add("\"slots\":[");
     for (unsigned i = 0; i < kSlots; ++i)
-        add("%s{\"on\":%d,\"f\":%u,\"b\":%u,\"c\":%u,\"t\":%.0f,\"g\":%u,\"r\":%u,\"n\":%lu,\"best\":%lu}",
-            i ? "," : "", s[i].enabled ? 1 : 0, s[i].frequency, s[i].band, s[i].channel, (double)s[i].threshold,
-            s[i].gain, s[i].rssi, (unsigned long)s[i].passCount, (unsigned long)best[i]);
-    add("],\"laps\":[");
+        out.add("%s{\"on\":%d,\"f\":%u,\"b\":%u,\"c\":%u,\"t\":%.0f,\"g\":%u,\"r\":%u,\"n\":%lu,\"best\":%lu}",
+                i ? "," : "", s[i].enabled ? 1 : 0, s[i].frequency, s[i].band, s[i].channel,
+                (double)s[i].threshold, s[i].gain, s[i].rssi, (unsigned long)s[i].passCount,
+                (unsigned long)best[i]);
+    out.add("],\"laps\":[");
     Lap recent[kLapsShown];
     int count = 0;
     portENTER_CRITICAL(&lock);
@@ -223,17 +270,15 @@ esp_err_t state(httpd_req_t* req) {
     }
     portEXIT_CRITICAL(&lock);
     for (int i = 0; i < count; ++i)
-        add("%s{\"id\":%lu,\"s\":%u,\"at\":%lu,\"lap\":%lu}", i ? "," : "", (unsigned long)recent[i].id,
-            recent[i].slot + 1, (unsigned long)recent[i].atMs, (unsigned long)recent[i].lapMs);
+        out.add("%s{\"id\":%lu,\"s\":%u,\"at\":%lu,\"lap\":%lu}", i ? "," : "", (unsigned long)recent[i].id,
+                recent[i].slot + 1, (unsigned long)recent[i].atMs, (unsigned long)recent[i].lapMs);
     leds::Settings l = leds::get();
-    add("],\"leds\":{\"brightness\":%u,\"idle\":\"#%02x%02x%02x\",\"flashMs\":%u,\"beep\":%s,\"pilot\":[",
-        l.brightness, l.idle[0], l.idle[1], l.idle[2], l.flashMs, l.beep ? "true" : "false");
+    out.add("],\"leds\":{\"brightness\":%u,\"idle\":\"#%02x%02x%02x\",\"flashMs\":%u,\"beep\":%s,\"pilot\":[",
+            l.brightness, l.idle[0], l.idle[1], l.idle[2], l.flashMs, l.beep ? "true" : "false");
     for (int i = 0; i < leds::kPilots; ++i)
-        add("%s\"#%02x%02x%02x\"", i ? "," : "", l.pilot[i][0], l.pilot[i][1], l.pilot[i][2]);
-    add("]}}");
-    esp_err_t sent = n >= kCap - 1 ? httpd_resp_send_500(req) : sendJson(req, out, n);
-    free(out);
-    return sent;
+        out.add("%s\"#%02x%02x%02x\"", i ? "," : "", l.pilot[i][0], l.pilot[i][1], l.pilot[i][2]);
+    out.add("]}}");
+    return out.finish();
 }
 
 // slot=1..8&on=0|1&f=MHz&t=threshold[&g=gain 0..89]
