@@ -54,6 +54,15 @@ CONFIG_ESP_WIFI_MGMT_SBUF_NUM=8
 CONFIG_ETH_ENABLED=y
 CONFIG_ETH_USE_SPI_ETHERNET=y
 CONFIG_ETH_SPI_ETHERNET_W5500=y
+# Each TCP connection (up to three web, one LapRF) can hold this much unsent
+# and unread data in heap buffers; with the defaults (5760 each) a loading
+# web GUI could take all the free heap. Two segments each (lwIP's minimum)
+# still fill a LAN with a millisecond round trip.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2880
+CONFIG_LWIP_TCP_WND_DEFAULT=2880
+# Nothing uses IPv6: LiveTime connects over IPv4 and the name responder
+# (netname.cpp) only answers A records.
+CONFIG_LWIP_IPV6=n
 # The default 2304 overflowed when DHCP finished during radio start-up
 # (test firmware, December 2026).
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
