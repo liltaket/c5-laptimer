@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gps.h"
+#include "lora.h"
 #include "power.h"
 
 namespace periph {
@@ -19,6 +20,7 @@ void task(void*) {
     for (;;) {
         int64_t now = esp_timer_get_time();
         gps::poll(now);
+        lora::poll(now);
         if (now >= nextPower) {
             nextPower = now + kPowerEveryUs;
             power::poll();

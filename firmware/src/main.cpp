@@ -34,6 +34,7 @@
 #endif
 #ifdef C5MK_BOARD_C5LAPTIMER
 #include "c5lt.h"
+#include "lora.h"     // peripherals
 #include "periph.h"   // peripherals
 #ifdef C5MK_EXTERNAL_ANTENNA
 #error "C5MK_EXTERNAL_ANTENNA drives GPIO26, the SX1281 reset on the C5 lap timer board"
@@ -873,6 +874,7 @@ extern "C" void app_main(void) {
 #endif
     c5lt::spiBus();
     gps::begin();
+    lora::begin();     // peripherals: SX1281 receiving
     heap("gps");
     netname::begin();
     eth::begin();
