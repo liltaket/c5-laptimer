@@ -32,6 +32,11 @@ CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 # it lends the CPU to lower tasks at a fixed pace (src/c5lt.h, task
 # priorities).
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+# The scan loop feeds the task watchdog each time it lends the CPU. The
+# battery cut-off, the image rollback and safe-mode recovery run below the
+# scan, so a scan loop stuck for 5 s restarts the board instead of starving
+# them (the crash log at /log says so).
+CONFIG_ESP_TASK_WDT_PANIC=y
 # The scan loop runs in the main task (app_main, src/main.cpp), so its stack
 # is the scan task's. A separate scan task left the main task's stack
 # unfreed: the idle task that frees it rarely runs.
