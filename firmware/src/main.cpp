@@ -10,6 +10,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -115,6 +116,7 @@ void lendIfDue(int64_t& sliceStartUs) {
     // Back here once none of them is ready, or endLend has run.
     esp_timer_stop(lendTimer);   // fails harmlessly if it has fired
     vTaskPrioritySet(nullptr, c5lt::kScanPriority);
+    esp_task_wdt_reset();   // the loop is alive and the tasks below it have had their turn
     sliceStartUs = esp_timer_get_time();
 }
 
@@ -166,6 +168,7 @@ extern "C" void app_main(void) {
     const bool radioOk = bringUp();
     timing::begin(scanRadio, radioOk);
     heap("radio");
+    ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));   // fed in lendIfDue (sdkconfig.defaults)
     int64_t sliceStartUs = esp_timer_get_time();
     for (;;) {
         timing::step();
