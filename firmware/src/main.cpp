@@ -27,6 +27,7 @@
 #include "meter.h"
 #include "node.h"
 #include "radio.h"
+#include "sdkconfig.h"
 
 #ifdef C5MK_EXTERNAL_ANTENNA
 #include "driver/gpio.h"
@@ -888,5 +889,11 @@ extern "C" void app_main(void) {
 #ifdef C5MK_BOARD_C5LAPTIMER
     heap("hostlink");
 #endif
-    if (xTaskCreate(scanTask, "scan", 8192, nullptr, 10, nullptr) != pdPASS) ESP_LOGE("boot", "scan task: no memory");
+    // The scan loop runs on in this, the main task (why: sdkconfig.defaults,
+    // CONFIG_ESP_MAIN_TASK_STACK_SIZE), at the scan priority.
+    static_assert(CONFIG_ESP_MAIN_TASK_STACK_SIZE >= 8192,
+                  "the scan loop needs an 8 KB main task stack: delete the stale sdkconfig.<env> so "
+                  "sdkconfig.defaults applies");
+    vTaskPrioritySet(nullptr, 10);
+    scanTask(nullptr);
 }
