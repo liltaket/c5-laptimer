@@ -1,6 +1,7 @@
-# PC tests of the timer firmware and the board test firmware. No hardware,
-# ESP-IDF or PlatformIO needed. The firmware build itself is not run here:
-# it downloads the whole ESP32-C5 toolchain and framework.
+# PC tests of the timer firmware and the board test firmware (no hardware,
+# ESP-IDF or PlatformIO needed), and the timer firmware's own build, which
+# also checks that static data stays clear of the I/Q dump bank
+# (firmware/check_sram.py).
 name: CI
 
 on:
@@ -20,3 +21,29 @@ jobs:
         run: bash firmware/test/run.sh
       - name: Board test firmware PC tests
         run: sh test-firmware/test/run.sh
+
+  firmware-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: firmware/requirements-build.txt
+      # The ESP32-C5 toolchain and ESP-IDF (about 1 GB), fixed by the
+      # platform pin in platformio.ini.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini', 'firmware/requirements-build.txt') }}
+      - uses: actions/cache@v4
+        with:
+          path: firmware/.pio
+          key: pio-build-${{ runner.os }}-${{ hashFiles('firmware/**') }}
+          restore-keys: pio-build-${{ runner.os }}-
+      - name: Install PlatformIO
+        run: pip install -r firmware/requirements-build.txt
+      - name: Build the timer firmware
+        working-directory: firmware
+        run: pio run
