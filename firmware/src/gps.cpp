@@ -131,7 +131,9 @@ void begin() {
     c.stop_bits = UART_STOP_BITS_1;
     c.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
     c.source_clk = UART_SCLK_DEFAULT;
-    if (uart_driver_install(kUart, 1024, 0, 0, nullptr, 0) != ESP_OK) {
+    // 9600 baud is under 200 bytes between two reads (readTask waits at most
+    // 200 ms): 512 holds that twice over, plus the 128-byte FIFO.
+    if (uart_driver_install(kUart, 512, 0, 0, nullptr, 0) != ESP_OK) {
         ESP_LOGE(kTag, "UART1 failed");
         return;
     }
