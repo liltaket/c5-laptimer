@@ -1,0 +1,112 @@
+// The board's boot policy (src/boot_policy.cpp): trial of a new image, good
+// start, and the restart out of safe mode.
+#include "boot_policy.h"
+
+#include <stdio.h>
+
+static int checks = 0, fails = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+using bootpolicy::Decision;
+using bootpolicy::Inputs;
+using bootpolicy::Restart;
+
+static constexpr int64_t kS = 1000000;
+
+static Inputs at(int64_t nowS) {
+    Inputs in;
+    in.nowUs = nowS * kS;
+    return in;
+}
+
+static void normalStart() {
+    Inputs in = at(10);
+    CHECK(!bootpolicy::decide(in).markGood);
+    in.onlineSinceUs = 5 * kS;
+    Decision d = bootpolicy::decide(in);
+    CHECK(!d.confirm);    // not on trial: nothing to keep
+    CHECK(!d.markGood);   // too early
+    CHECK(d.restart == Restart::None);
+    in.nowUs = 90 * kS;
+    CHECK(bootpolicy::decide(in).markGood);
+    // Offline at 90 s: not good yet.
+    in.onlineSinceUs = 0;
+    CHECK(!bootpolicy::decide(in).markGood);
+    // Normal mode never restarts by itself, online or not.
+    in.nowUs = 3600 * kS;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+}
+
+static void trial() {
+    // Online after 76 s (as a real network took): kept, no rollback.
+    Inputs in = at(76);
+    in.onTrial = true;
+    in.firstLinkUs = 61 * kS;
+    in.onlineSinceUs = 76 * kS;
+    Decision d = bootpolicy::decide(in);
+    CHECK(d.confirm);
+    CHECK(d.restart == Restart::None);
+    // The old 60 s limit is gone: offline at 61 s is still on trial.
+    in = at(61);
+    in.onTrial = true;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+    // Never online, no link at all: back after 3 minutes.
+    in = at(179);
+    in.onTrial = true;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+    in.nowUs = bootpolicy::kTrialUs;
+    CHECK(bootpolicy::decide(in).restart == Restart::Rollback);
+    // A link that came up late gets two minutes from then.
+    in.firstLinkUs = 170 * kS;
+    in.nowUs = 289 * kS;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+    in.nowUs = 290 * kS;
+    CHECK(bootpolicy::decide(in).restart == Restart::Rollback);
+    // Not while an upload comes in.
+    in.updating = true;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+    // Already kept (by the USB console, say): no rollback.
+    in.updating = false;
+    in.onTrial = false;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+}
+
+static void safeMode() {
+    Inputs in = at(30);
+    in.safeMode = true;
+    in.onlineSinceUs = 20 * kS;
+    Decision d = bootpolicy::decide(in);
+    CHECK(!d.markGood);   // safe mode says nothing about the timer
+    CHECK(d.restart == Restart::None);
+    // Online ten minutes: one restart into normal mode.
+    in.nowUs = in.onlineSinceUs + bootpolicy::kSafeRetryUs - 1;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+    in.nowUs = in.onlineSinceUs + bootpolicy::kSafeRetryUs;
+    CHECK(bootpolicy::decide(in).restart == Restart::Normal);
+    // Not during an upload.
+    in.updating = true;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+    in.updating = false;
+    // Offline: stays (only an online board is worth leaving safe mode for).
+    in.onlineSinceUs = 0;
+    in.nowUs = 3600 * kS;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+    // A new image is not kept in safe mode; it gets the normal trial.
+    in = at(100);
+    in.safeMode = true;
+    in.onTrial = true;
+    in.onlineSinceUs = 10 * kS;
+    d = bootpolicy::decide(in);
+    CHECK(!d.confirm);
+    CHECK(d.restart == Restart::None);
+    in.nowUs = bootpolicy::kTrialUs;
+    CHECK(bootpolicy::decide(in).restart == Restart::Rollback);
+}
+
+int main() {
+    normalStart();
+    trial();
+    safeMode();
+    printf("boot policy: %d checks, %d failures\n", checks, fails);
+    return fails ? 1 : 0;
+}

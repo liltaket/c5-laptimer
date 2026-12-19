@@ -60,9 +60,13 @@ constexpr uart_port_t kUart = UART_NUM_1;
 constexpr int kBaud = 921600;
 constexpr int kViewSlots = 8;
 constexpr int64_t kViewEveryUs = 20000;
+#ifndef C5MK_BOARD_C5LAPTIMER
 // A new image that hasn't heard the S3 (or the USB console) this long after
-// booting restarts, and the bootloader goes back to the previous one.
+// booting restarts, and the bootloader goes back to the previous one. The C5
+// lap timer board keeps or drops a new image by its network instead
+// (boot_policy.h).
 constexpr int64_t kTrialUs = 60000000;
+#endif
 bool rhActive = false;
 bool laprfActive = false;
 bool usbOwnsRadio() { return rhActive || laprfActive; }
@@ -497,7 +501,9 @@ void confirmImage() {
 }
 
 void step() {
+#ifndef C5MK_BOARD_C5LAPTIMER
     if (onTrial && esp_timer_get_time() >= kTrialUs) esp_restart();   // back to the previous image
+#endif
     core->step(nowUs());
 #if C5MK_LAPRF_USB
 #if C5MK_LAPRF_TCP
