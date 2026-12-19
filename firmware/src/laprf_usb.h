@@ -88,6 +88,9 @@ public:
     // Called for every reported passage (after the minimum lap check), with
     // the peak's monotonic time. For local displays; may stay null.
     void (*onPass)(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak) = nullptr;
+    // Called whenever a client sets the race state (0 stopped, 1-2 running),
+    // for local signals. May stay null.
+    void (*onRaceState)(uint8_t state) = nullptr;
     SeatInfo seatInfo(unsigned slot0Based) const;
     uint32_t minimumLapMs() const { return minimumLapMs_; }
     uint16_t exitDrop() const { return exitDrop_; }

@@ -1,0 +1,145 @@
+#include "signals.h"
+
+#include <string.h>
+
+namespace sig {
+namespace {
+
+constexpr uint16_t kLow = 2000, kMid = 2700, kHigh = 3400;   // the buzzer is loudest near 2.7 kHz
+constexpr uint32_t kFast = 20;     // ms between frames while something moves
+constexpr uint32_t kIdle = 500;
+
+struct Step {
+    uint32_t atMs, ms;
+    uint16_t hz;
+};
+
+const Step kTestTones[] = {{0, 200, kLow}, {300, 200, kMid}, {600, 200, kHigh}};
+// Three short beeps, then a long high one as the lights turn green.
+const Step kStartTones[] = {{0, 150, kMid}, {500, 150, kMid}, {1000, 150, kMid}, {1500, 500, kHigh}};
+const Step kStopTones[] = {{0, 400, kLow}};
+const Step kReadyTones[] = {{0, 100, kMid}, {150, 150, kHigh}};
+const Step kPassTones[] = {{0, kPassBeepMs, kMid}};
+
+template <size_t N>
+uint16_t toneAt(const Step (&steps)[N], uint32_t t) {
+    for (const Step& s : steps)
+        if (t >= s.atMs && t < s.atMs + s.ms) return s.hz;
+    return 0;
+}
+
+void put(Frame& f, int i, const uint8_t rgb[3], int level) {
+    f.grb[3 * i] = (uint8_t)(rgb[1] * level / 255);
+    f.grb[3 * i + 1] = (uint8_t)(rgb[0] * level / 255);
+    f.grb[3 * i + 2] = (uint8_t)(rgb[2] * level / 255);
+}
+
+void fill(Frame& f, const uint8_t rgb[3], int level) {
+    for (int i = 0; i < kLeds; ++i) put(f, i, rgb, level);
+}
+
+void wheel(int pos, uint8_t rgb[3]) {   // pos 0..255: red -> green -> blue -> red
+    pos &= 255;
+    if (pos < 85) rgb[0] = (uint8_t)(255 - pos * 3), rgb[1] = (uint8_t)(pos * 3), rgb[2] = 0;
+    else if (pos < 170) pos -= 85, rgb[0] = 0, rgb[1] = (uint8_t)(255 - pos * 3), rgb[2] = (uint8_t)(pos * 3);
+    else pos -= 170, rgb[0] = (uint8_t)(pos * 3), rgb[1] = 0, rgb[2] = (uint8_t)(255 - pos * 3);
+}
+
+const uint8_t kRed[3] = {255, 0, 0}, kGreen[3] = {0, 255, 0}, kAmber[3] = {255, 120, 0},
+              kWhite[3] = {255, 255, 255};
+
+}  // namespace
+
+Error topError(const Status& s) {
+    if (s.lowBattery) return Error::LowBattery;
+    if (s.radioFault) return Error::RadioFault;
+    if (s.offline) return Error::Offline;
+    return Error::None;
+}
+
+void Player::boot(uint32_t nowMs) { boot_.start(nowMs); }
+void Player::ready(uint32_t nowMs) { ready_.start(nowMs); }
+void Player::pass(uint8_t slot, uint32_t nowMs) {
+    passSlot_ = slot;
+    pass_.start(nowMs);
+}
+void Player::raceState(uint8_t state, uint32_t nowMs) {
+    if (state) {
+        stop_.on = false;
+        start_.start(nowMs);
+    } else if (race_) {
+        start_.on = false;
+        stop_.start(nowMs);
+    }
+    race_ = state;
+}
+void Player::selfTestBuzzer(uint32_t nowMs) { testTones_.start(nowMs); }
+void Player::selfTestLeds(uint32_t nowMs) { testChase_.start(nowMs); }
+
+uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, Frame& out) const {
+    out = Frame();
+    int pct = look.brightness > 100 ? 100 : look.brightness;
+    int level = kMaxLevel * pct / 100;
+    bool moving = false;
+
+    // LEDs
+    if (testChase_.active(nowMs, kTestChaseMs)) {
+        uint32_t step = (nowMs - testChase_.startMs) / 50;
+        uint8_t rgb[3];
+        wheel((int)(step * 256 / (2 * kLeds)), rgb);
+        put(out, (int)(step % kLeds), rgb, level);
+        moving = true;
+    } else if (start_.active(nowMs, kStartMs)) {
+        // A start light: a third of the ring red per beep, then all green.
+        uint32_t t = nowMs - start_.startMs;
+        if (t >= 1500) fill(out, kGreen, level);
+        else
+            for (int i = 0; i < kLeds * (int)(t / 500 + 1) / 3; ++i) put(out, i, kRed, level);
+        moving = true;
+    } else if (stop_.active(nowMs, kStopMs)) {
+        fill(out, kWhite, level);
+        moving = true;
+    } else if (pass_.active(nowMs, look.flashMs)) {
+        const uint8_t* c = look.pilot && passSlot_ < look.pilots ? look.pilot[passSlot_]
+                           : look.pilot && look.pilots ? look.pilot[0] : kWhite;
+        fill(out, c, level);
+        moving = true;
+    } else if (boot_.active(nowMs, kBootMs)) {
+        for (int i = 0; i <= (int)((nowMs - boot_.startMs) / 40) && i < kLeds; ++i) put(out, i, kWhite, level);
+        moving = true;
+    } else {
+        switch (topError(status)) {
+            case Error::LowBattery: {   // two short red blinks a second
+                uint32_t t = nowMs % 1000;
+                if (t < 120 || (t >= 240 && t < 360)) fill(out, kRed, level);
+                moving = true;
+                break;
+            }
+            case Error::RadioFault:
+                fill(out, kRed, level);
+                break;
+            case Error::Offline:   // one second amber, one off
+                if (nowMs % 2000 < 1000) fill(out, kAmber, level);
+                moving = true;
+                break;
+            case Error::None:
+                fill(out, look.idle, level);
+                break;
+        }
+    }
+
+    // Buzzer
+    if (testTones_.active(nowMs, kTestTonesMs)) {
+        out.toneHz = toneAt(kTestTones, nowMs - testTones_.startMs);
+        moving = true;
+    } else if (look.beep) {
+        if (start_.active(nowMs, kStartMs)) out.toneHz = toneAt(kStartTones, nowMs - start_.startMs);
+        else if (stop_.active(nowMs, kStopMs)) out.toneHz = toneAt(kStopTones, nowMs - stop_.startMs);
+        else if (ready_.active(nowMs, kReadyMs)) out.toneHz = toneAt(kReadyTones, nowMs - ready_.startMs);
+        else if (pass_.active(nowMs, kPassBeepMs)) out.toneHz = toneAt(kPassTones, nowMs - pass_.startMs);
+        moving |= ready_.active(nowMs, kReadyMs) || pass_.active(nowMs, kPassBeepMs);
+    }
+    return moving ? kFast : kIdle;
+}
+
+}  // namespace sig
