@@ -6,7 +6,7 @@
 // of kBlock samples (each block is one windowed DFT bin centred on the
 // pilot, about 10 MHz wide at 80 MS/s), and average |block|^2. Normalised so
 // an in-band tone of amplitude A reads A^2 (LSB^2). See
-// docs/RADIO_INTERNALS.md.
+// docs/RADIO_INTERNALS.md of liltaket/esp32-c5-laprf-timer (commit a42d261).
 #ifndef MP_METER_H
 #define MP_METER_H
 
@@ -16,9 +16,8 @@
 namespace mp {
 
 // With the sample layout below, RF above the LO comes out at NEGATIVE
-// baseband frequency (measured, docs/RADIO_INTERNALS.md). Everything that maps
-// an RF offset to a baseband frequency uses this one constant: the meter,
-// the capture analysis in tools/mp.py and the web page.
+// baseband frequency (measured, RADIO_INTERNALS.md). Everything here that
+// maps an RF offset to a baseband frequency uses this one constant.
 constexpr int kSpectrumSign = -1;
 
 constexpr int kSampleRateHz = 80000000;   // dump rate code 0

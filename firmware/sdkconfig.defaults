@@ -1,4 +1,6 @@
-# FPVGate C5MK firmware. See "Build environment" in docs/RADIO_INTERNALS.md.
+# C5 lap timer firmware. The radio settings come from FPVGate C5MK by way of
+# liltaket/esp32-c5-laprf-timer ("Build environment" in its
+# docs/RADIO_INTERNALS.md).
 
 # The dump trigger (adctrig) and force_rx_gain live in librftest.a, which is
 # only linked with the RF certification test option.
@@ -23,9 +25,8 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 # WARN also silences adctrig's phy_printf (it logs at INFO).
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
-# The bootloader also prints to native USB, about 3 KB at INFO. On Linux
-# opening the port resets the C5 and RH reads nothing for 2 s, so that is
-# held unread; at WARN only the ROM's few lines remain (link.cpp).
+# The bootloader prints to native USB, about 3 KB at INFO; at WARN only the
+# ROM's few lines remain. Nothing on this board reads them.
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 # The idle task only runs when nothing else is ready: the scan never blocks,
 # it lends the CPU to lower tasks at a fixed pace (src/c5lt.h, task
@@ -36,9 +37,9 @@ CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
 # unfreed: the idle task that frees it rarely runs.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
-# No IDF console. UART0's pins are the charger's SDA (GPIO11) and the buzzer
-# (GPIO12) on the C5 lap timer board. Native USB carries the fork's framed
-# console; log messages go to a ring buffer shown at http://<board>/log.
+# No IDF console: UART0's pins are the charger's SDA (GPIO11) and the buzzer
+# (GPIO12). Native USB is only used to flash. Log messages go to a ring
+# buffer shown at http://<board>/log (src/weblog.cpp).
 CONFIG_ESP_CONSOLE_NONE=y
 
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

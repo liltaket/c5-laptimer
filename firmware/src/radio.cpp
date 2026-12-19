@@ -1,5 +1,7 @@
 // Function names and arguments from our own disassembly of Espressif's
-// Apache-2.0 libphy.a / librftest.a (esp32c5); see docs/PROVENANCE.md.
+// Apache-2.0 libphy.a / librftest.a (esp32c5); see docs/PROVENANCE.md of
+// liltaket/esp32-c5-laprf-timer (commit a42d261), and its docs/RF_RESEARCH.md for
+// the measurements below.
 #include "radio.h"
 
 #include <string.h>
@@ -123,7 +125,7 @@ void fullTune(int mhz, int bwMode) { phy_set_chanfreq((uint32_t)mhz, (uint8_t)(b
 
 // Third argument 0: the direct register write, no Bluetooth path, no delay.
 // Rewriting the force while it already holds disturbs the receiver (spikes
-// after hops, the level wandering on a steady carrier; docs/RF_RESEARCH.md),
+// after hops, the level wandering on a steady carrier; RF_RESEARCH.md),
 // so the write happens only when the register says the lock is off or on
 // another index.
 void forceGain(int index) {
