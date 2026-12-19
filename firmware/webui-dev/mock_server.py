@@ -155,7 +155,7 @@ class Board:
                      "rx_packets": 0, "last_rssi_dbm": None, "tx_enabled": True, "error": None},
             "eth": {"speed": 100, "ip": "192.168.1.244", "name": self.name, "direct": False, "link_drops": 0},
             "sys": {"up_s": up, "heap": 28340 + self.rng.randint(-600, 600), "heap_min": 19664, "heap_dma_largest": 21504,
-                    "fw": "1.2.3-laprf.eth.2", "built": "Dec 19 2026 20:11:55", "slot": "ota_1", "reset": "restart",
+                    "fw": "1.2.3-laprf.eth.2", "built": "Dec 19 2026 20:11:55", "image": "9f3a61c0", "slot": "ota_1", "reset": "restart",
                     "scan_per_s": 1000},
         }
 
