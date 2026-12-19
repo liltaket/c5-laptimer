@@ -1,0 +1,48 @@
+// The header in front of every LoRa packet the timer sends or accepts. Today
+// only the hardware test uses it; later a handset will use the same link to
+// start and stop races and read the timer's state, so the header carries a
+// version and a type from the start. The radio adds and checks the CRC.
+//
+//   0  kMagic
+//   1  kVersion
+//   2  type (Type)
+//   3  sequence, low byte first (2 bytes)
+//   5  payload length
+//   6  payload, at most kMaxBody bytes
+//
+// No ESP-IDF here: test/test_lora.cpp.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "sx1281.h"
+
+namespace lorapkt {
+
+constexpr uint8_t kMagic = 0xC5;
+constexpr uint8_t kVersion = 1;
+constexpr size_t kHeader = 6;
+constexpr size_t kMaxBody = sx::kMaxPayload - kHeader;
+
+// Numbers are kept once given out. Commands from a handset will get their
+// own range when they exist; nothing handles them yet.
+enum Type : uint8_t {
+    kTypeTest = 0x01,   // POST /api/hw/test {"what":"lora_tx"}
+};
+
+struct Packet {
+    uint8_t type = 0;
+    uint16_t seq = 0;
+    uint8_t len = 0;
+    uint8_t body[kMaxBody] = {};
+};
+
+// Writes header and body into out (at least kHeader + len bytes); returns the
+// size, or 0 if len is over kMaxBody.
+size_t encode(uint8_t type, uint16_t seq, const uint8_t* body, size_t len, uint8_t* out, size_t cap);
+// False for anything not in this format (another LoRa user on 2440 MHz,
+// another version, a length that does not match).
+bool decode(const uint8_t* data, size_t size, Packet& out);
+
+}  // namespace lorapkt
