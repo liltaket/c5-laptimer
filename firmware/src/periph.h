@@ -1,5 +1,5 @@
 // One task for the board's slow peripherals (periph.cpp), instead of a task
-// and stack each: the charger.
+// and stack each: GPS and the charger.
 #pragma once
 
 namespace periph {
