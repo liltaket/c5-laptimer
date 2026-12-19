@@ -18,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "laprf_usb.h"
+#include "timing.h"
 
 #include "webui_page.h"
 
@@ -243,9 +244,12 @@ esp_err_t state(httpd_req_t* req) {
     int64_t nowUs = esp_timer_get_time();
     char host[netname::kMaxName + 1];
     netname::get(host);   // a-z, 0-9 and '-' only: safe in JSON
-    out.add("{\"up\":%lld,\"now\":%lld,\"ready\":%s,\"minLap\":%lu,\"drop\":%u,\"name\":\"%s\",",
-            (long long)(nowUs / 1000000), (long long)(nowUs / 1000), have ? "true" : "false",
-            (unsigned long)minLap, (unsigned)drop, host);
+    // ready: the scan task has published at least once; scan: whether the
+    // receiver is actually scanning, so a radio fault never looks live.
+    out.add("{\"up\":%lld,\"now\":%lld,\"ready\":%s,\"scan\":\"%s\",\"scanning\":%s,\"minLap\":%lu,\"drop\":%u,"
+            "\"name\":\"%s\",",
+            (long long)(nowUs / 1000000), (long long)(nowUs / 1000), have ? "true" : "false", timing::scanStateName(),
+            timing::scanning() ? "true" : "false", (unsigned long)minLap, (unsigned)drop, host);
     // One-line summaries of the board's parts, from their status texts (at
     // most kLine - 1 characters each).
     constexpr size_t kLine = 220;

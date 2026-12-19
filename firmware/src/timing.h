@@ -17,6 +17,11 @@ void begin(scan::RadioPort& radio, bool radioOk);
 void step();
 // RSSI samples taken since boot, all seats (for /api/hw).
 uint32_t sampleCount();
+// The scan's state for the web GUI: true while it is scanning.
+bool scanning();
+// Its name ("scanning", "RADIO FAULT", "idle (no frequency)", or "starting"
+// before the scan exists). A fixed text: safe in JSON.
+const char* scanStateName();
 // For the status page.
 size_t describe(char* out, size_t cap);
 

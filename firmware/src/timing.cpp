@@ -119,6 +119,8 @@ void step() {
 }
 
 uint32_t sampleCount() { return scanner ? scanner->samples : 0; }
+bool scanning() { return scanner && scanner->state() == scan::State::Scan; }
+const char* scanStateName() { return scanner ? scan::stateName(scanner->state()) : "starting"; }
 
 size_t describe(char* out, size_t cap) {
     if (!cap || !scanner) return 0;
