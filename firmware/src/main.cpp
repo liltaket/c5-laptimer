@@ -852,6 +852,10 @@ extern "C" void app_main(void) {
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     };
     heap("start");
+    // The cells have no protection board: the charge limits and the
+    // low-battery cut-off run in every mode, safe mode included.
+    power::begin();
+    heap("charger");
     if (c5lt::safeMode()) {
         c5lt::spiBus();
         netname::begin();
@@ -863,8 +867,6 @@ extern "C" void app_main(void) {
     leds::begin();
 #endif
     c5lt::spiBus();
-    power::begin();
-    heap("charger");
     gps::begin();
     heap("gps");
     netname::begin();
