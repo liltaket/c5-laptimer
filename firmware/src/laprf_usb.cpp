@@ -848,6 +848,7 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
             requestedState = value[0];
         }
         if (requestedState >= 0) raceState_ = (uint8_t)requestedState;
+        if (requestedState >= 0 && onRaceState) onRaceState(raceState_);
         if (query) {
             Writer out;
             if (!out.add8(0x20, raceState_)) return false;

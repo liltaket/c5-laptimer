@@ -1,6 +1,10 @@
-// The 17 WS2812B LEDs (RMT, GPIO3) and the buzzer (LEDC, GPIO12): idle colour,
-// a flash in the pilot's colour on each pass, an optional beep. Settings come
-// from the web page and are kept in NVS ("c5ui"/"leds").
+// The 17 WS2812B LEDs (RMT, GPIO3) and the buzzer (LEDC, GPIO12). What they
+// show (idle colour, pass flash, race start and stop, errors, self-test) is
+// decided in signals.cpp; this task sends it out. Settings come from the web
+// page and are kept in NVS ("c5ui"/"leds").
+#include "leds.h"
+
+#include <new>
 #include <string.h>
 
 #include "board.h"
@@ -8,6 +12,7 @@
 #include "driver/ledc.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -15,39 +20,51 @@
 #include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "power.h"
+#include "signals.h"
 
 namespace leds {
 namespace {
 
 const char* kTag = "leds";
-// Full brightness on the page = this level of 255: about 200 mA for all LEDs
-// white, safe on USB too (the test firmware's limit).
-constexpr int kMaxLevel = 48;
 constexpr uint8_t kVersion = 1;
+static_assert(board::kLedCount == sig::kLeds, "signals.h draws for this many LEDs");
+
+// Queue entries: a pass slot (0-7), or one of these.
+enum : uint8_t {
+    kRace = 0xE0,   // | state (0-2)
+    kTestTones = 0xF0,
+    kTestChase = 0xF1,
+    kFlash = 0xFF,   // test(): a pass flash in the first pilot's colour
+};
 
 rmt_channel_handle_t channel;
 rmt_encoder_handle_t encoder;
-uint8_t pixels[3 * board::kLedCount];   // GRB
-QueueHandle_t events;                     // slot of each pass; 0xFF = test flash
+QueueHandle_t events;
 Settings current;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 volatile bool radioFault = false;
 bool beepReady = false;
 
-void show(const uint8_t rgb[3], int percent) {
-    int scale = kMaxLevel * percent / 100;
-    for (int i = 0; i < board::kLedCount; ++i) {
-        pixels[3 * i] = (uint8_t)(rgb[1] * scale / 255);
-        pixels[3 * i + 1] = (uint8_t)(rgb[0] * scale / 255);
-        pixels[3 * i + 2] = (uint8_t)(rgb[2] * scale / 255);
-    }
+// In LP RAM when it has room: the RMT encoder reads the pixels with the CPU,
+// not DMA.
+struct State {
+    sig::Player player;
+    sig::Frame frame;
+    uint8_t pixels[3 * sig::kLeds];   // as last sent
+    uint16_t toneHz;
+};
+State* st;
+
+void send() {
     rmt_transmit_config_t cfg = {};
-    if (rmt_transmit(channel, encoder, pixels, sizeof pixels, &cfg) == ESP_OK) rmt_tx_wait_all_done(channel, 50);
+    if (rmt_transmit(channel, encoder, st->pixels, sizeof st->pixels, &cfg) == ESP_OK) rmt_tx_wait_all_done(channel, 50);
 }
 
-void tone(bool on) {
+void tone(uint16_t hz) {
     if (!beepReady) return;
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, on ? 512 : 0);
+    if (hz) ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, hz);
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, hz ? 512 : 0);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
@@ -58,21 +75,57 @@ Settings snapshot() {
     return s;
 }
 
+uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+void handle(uint8_t e, uint32_t now) {
+    if (e < kPilots) st->player.pass(e, now);
+    else if (e == kFlash) st->player.pass(0, now);
+    else if (e == kTestTones) st->player.selfTestBuzzer(now);
+    else if (e == kTestChase) st->player.selfTestLeds(now);
+    else if ((e & 0xF0) == kRace) st->player.raceState(e & 0x0F, now);
+}
+
 void task(void*) {
-    static const uint8_t kRed[3] = {255, 0, 0};
+    bool wasOnline = false;
+    uint32_t sentMs = 0;
+    st->player.boot(nowMs());
     for (;;) {
         Settings s = snapshot();
-        show(radioFault ? kRed : s.idle, s.brightness);
-        uint8_t slot;
-        if (xQueueReceive(events, &slot, pdMS_TO_TICKS(500)) != pdTRUE) continue;
-        s = snapshot();
-        const uint8_t* colour = slot < kPilots ? s.pilot[slot] : s.pilot[0];
-        show(colour, s.brightness);
-        if (s.beep) tone(true);
-        vTaskDelay(pdMS_TO_TICKS(s.beep ? 120 : s.flashMs));
-        tone(false);
-        if (s.beep && s.flashMs > 120) vTaskDelay(pdMS_TO_TICKS(s.flashMs - 120));
+        sig::Look look;
+        look.brightness = s.brightness;
+        memcpy(look.idle, s.idle, sizeof look.idle);
+        look.pilot = s.pilot;
+        look.pilots = kPilots;
+        look.flashMs = s.flashMs;
+        look.beep = s.beep;
+        sig::Status status;
+        bool online = eth::online();
+        status.offline = !online;
+        status.radioFault = radioFault;
+        status.lowBattery = power::lowBattery();
+        uint32_t now = nowMs();
+        if (online && !wasOnline) st->player.ready(now);   // each time the network comes (back)
+        wasOnline = online;
+
+        uint32_t waitMs = st->player.render(now, look, status, st->frame);
+        // Sent on a change, and once a second in case a glitch on the
+        // data line left a wrong colour.
+        if (memcmp(st->frame.grb, st->pixels, sizeof st->pixels) || now - sentMs >= 1000) {
+            memcpy(st->pixels, st->frame.grb, sizeof st->pixels);
+            send();
+            sentMs = now;
+        }
+        if (st->frame.toneHz != st->toneHz) {
+            st->toneHz = st->frame.toneHz;
+            tone(st->toneHz);
+        }
+        uint8_t e;
+        if (xQueueReceive(events, &e, pdMS_TO_TICKS(waitMs)) == pdTRUE) handle(e, nowMs());
     }
+}
+
+void post(uint8_t e) {
+    if (events) xQueueSend(events, &e, 0);
 }
 
 void defaults(Settings& s) {
@@ -95,6 +148,12 @@ struct Stored {
 }  // namespace
 
 void begin() {
+    void* mem = heap_caps_calloc_prefer(1, sizeof(State), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
+    if (!mem) {
+        ESP_LOGE(kTag, "no memory for the LEDs");
+        return;
+    }
+    st = new (mem) State();
     defaults(current);
     nvs_handle_t h;
     if (nvs_flash_init() == ESP_OK && nvs_open("c5ui", NVS_READONLY, &h) == ESP_OK) {
@@ -142,15 +201,26 @@ void begin() {
     ch.duty = 0;
     beepReady = ledc_timer_config(&timer) == ESP_OK && ledc_channel_config(&ch) == ESP_OK;
 
-    events = xQueueCreate(4, 1);
-    xTaskCreate(task, "leds", 2560, nullptr, c5lt::kTaskPriority, nullptr);
+    events = xQueueCreate(8, 1);
+    if (!events || xTaskCreate(task, "leds", 2560, nullptr, c5lt::kTaskPriority, nullptr) != pdPASS) {
+        ESP_LOGE(kTag, "no memory for the LED task");
+        events = nullptr;
+    }
 }
 
 void pass(uint8_t slot0Based) {
-    if (events) xQueueSend(events, &slot0Based, 0);
+    if (slot0Based < kPilots) post(slot0Based);
 }
 
-void test() { pass(0xFF); }
+void test() { post(kFlash); }
+
+void raceState(uint8_t state) {
+    if (state <= 2) post((uint8_t)(kRace | state));
+}
+
+void selfTestBuzzer() { post(kTestTones); }
+
+void selfTestLeds() { post(kTestChase); }
 
 void setRadioFault(bool fault) { radioFault = fault; }
 

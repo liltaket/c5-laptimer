@@ -22,6 +22,7 @@ PFLAGS="$FLAGS -Werror -fsanitize=address,undefined"
 g++ $PFLAGS src/sx1281.cpp src/lora_packet.cpp test/test_lora.cpp -o .pio/test/test_lora.exe
 g++ $PFLAGS src/gps_nmea.cpp test/test_gps.cpp -o .pio/test/test_gps.exe
 g++ $PFLAGS src/power_logic.cpp test/test_power.cpp -o .pio/test/test_power.exe
+g++ $PFLAGS src/signals.cpp test/test_signals.cpp -o .pio/test/test_signals.exe
 g++ $PFLAGS src/hw_json.cpp test/test_hw.cpp -o .pio/test/test_hw.exe
 ./.pio/test/test_mp.exe
 ./.pio/test/test_node.exe
@@ -34,4 +35,5 @@ g++ $PFLAGS src/hw_json.cpp test/test_hw.cpp -o .pio/test/test_hw.exe
 ./.pio/test/test_lora.exe
 ./.pio/test/test_gps.exe
 ./.pio/test/test_power.exe
+./.pio/test/test_signals.exe
 ./.pio/test/test_hw.exe

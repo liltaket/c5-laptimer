@@ -41,6 +41,7 @@ constexpr int kLaprfBaseGain = 30;
 #endif
 #if C5MK_LAPRF_TCP
 #include "c5lt.h"
+#include "leds.h"
 #endif
 
 // The link UART. Its own pins, so no boot or debug text ever reaches the S3.
@@ -466,6 +467,7 @@ void begin(node::RadioPort* radio, bool radioOk) {
 #endif
 #if C5MK_LEDS
     leds::setRadioFault(!radioOk);
+    laprfCore.onRaceState = leds::raceState;
 #endif
 #endif
     laprfCore.begin((uint64_t)esp_timer_get_time(), radioOk, C5MK_LAPRF_STARTUP_MHZ,
