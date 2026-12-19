@@ -89,6 +89,7 @@ the computer an address; it stops as soon as another DHCP server answers
 |---|---|
 | `http://<address>/` | web GUI |
 | `http://<address>/status` | firmware, network, LapRF client, battery, GPS and scan state |
+| `http://<address>/api/hw` | the board's peripherals as JSON (the web GUI's System view) |
 | `http://<address>/log` | the log of this run and the ones before, crashes included |
 | `http://<address>/update` | firmware update |
 | TCP port 5403 | LapRF, one client at a time (LiveTime) |
@@ -110,9 +111,15 @@ start again.
 | `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |
 | `src/laprf_tcp.cpp`, `src/laprf_outbox.cpp` | LapRF over TCP and its output queue |
 | `src/eth.cpp`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet, status, log and update pages, network name |
-| `src/webui.cpp`, `src/webui.html` | the web GUI |
+| `src/webui.cpp`, `src/webui.html` | the web GUI (`webui-dev/mock_server.py` serves it without a board) |
 | `src/weblog.cpp`, `src/crashlog.cpp`, `src/spi_diag.cpp`, `src/boot_policy.cpp` | log, crash report, safe mode and update trial |
-| `src/power.cpp`, `src/gps.cpp`, `src/leds.cpp`, `src/board_init.cpp` | charger and battery guard, GPS, LEDs and buzzer, pins and SPI |
+| `src/periph.cpp` | one task for the slow peripherals: GPS, LoRa, charger |
+| `src/power.cpp`, `src/power_logic.cpp` | charger and battery guard |
+| `src/gps.cpp`, `src/gps_nmea.cpp` | GPS and its time pulse |
+| `src/lora.cpp`, `src/sx1281.cpp`, `src/lora_packet.cpp` | the 2.4 GHz LoRa radio: receiving, a guarded transmit test |
+| `src/leds.cpp`, `src/signals.cpp` | LEDs and buzzer, and what they show |
+| `src/hwapi.cpp`, `src/hw_json.cpp` | `/api/hw` |
+| `src/board_init.cpp` | safe pin states and the shared SPI bus |
 
 Task priorities and how the scan shares the CPU are described in
 [`src/c5lt.h`](src/c5lt.h). The PC tests are in [`test/`](test/README.md).

@@ -32,9 +32,11 @@ namespace c5lt {
 // - kLaprfPriority: the LapRF TCP task. It only moves LapRF traffic, which
 //   the protocol keeps small, and waits in select() in between.
 // Below the scan:
-// - kTaskPriority: board tasks that sleep almost all the time (battery
-//   guard, GPS, LEDs, Ethernet watch). Above the web tasks, so a busy page
-//   cannot hold them off for longer than one lend.
+// - kTaskPriority: board tasks that sleep almost all the time (the
+//   peripheral task with GPS, LoRa and the battery guard, the LEDs, the
+//   Ethernet watch). Above the web tasks, so a busy page cannot hold them
+//   off for longer than one lend. Nothing in them needs a reply from the
+//   chip faster than one slice (10 ms): the SX1281's waits are 50 ms and up.
 // - kWebPriority: the web server and the mDNS responder.
 constexpr int kScanPriority = 10;
 constexpr int kLaprfPriority = kScanPriority + 1;
