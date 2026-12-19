@@ -63,6 +63,7 @@ struct Sys {
     uint32_t upS = 0, heap = 0, heapMin = 0, heapDmaLargest = 0;
     char fw[33] = {};
     char built[34] = {};
+    char image[9] = {};    // first 8 hex digits of the image's ELF SHA-256: unique per build
     char slot[17] = {};
     const char* reset = nullptr;
     Opt<uint32_t> scanPerS;

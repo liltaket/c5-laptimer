@@ -914,7 +914,7 @@ const HW = {
          ["Noise floor", "noise_dbm", d => d.toFixed(1) + " dBm"], ["Packets received", "rx_packets"], ["Last packet", "last_rssi_dbm", d => d.toFixed(1) + " dBm"],
          ["Transmit test", "tx_enabled", b => b ? "allowed" : "not in this build"], ["Error", "error", String, () => "bad", "none"]],
   sys: [["Uptime", "up_s", fmtDur], ["Free heap", "heap", kb], ["Lowest free heap", "heap_min", kb], ["Largest DMA block", "heap_dma_largest", kb],
-        ["Firmware", "fw"], ["Built", "built"], ["Running slot", "slot"], ["Last reset", "reset"], ["Signal readings", "scan_per_s", n => n + " /s"]],
+        ["Firmware", "fw"], ["Built", "built"], ["Image", "image"], ["Running slot", "slot"], ["Last reset", "reset"], ["Signal readings", "scan_per_s", n => n + " /s"]],
 };
 function renderHw() {
   const box = $("hw"), msg = $("hwmsg");

@@ -75,6 +75,7 @@ void collect(hw::Snapshot& s) {
     const esp_app_desc_t* d = esp_app_get_description();
     snprintf(s.sys.fw, sizeof s.sys.fw, "%s", d->version);
     snprintf(s.sys.built, sizeof s.sys.built, "%s %s", d->date, d->time);
+    esp_app_get_elf_sha256(s.sys.image, sizeof s.sys.image);
     const esp_partition_t* running = esp_ota_get_running_partition();
     if (running) snprintf(s.sys.slot, sizeof s.sys.slot, "%s", running->label);
     s.sys.reset = c5lt::resetReason();

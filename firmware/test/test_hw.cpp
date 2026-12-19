@@ -43,6 +43,7 @@ static void allKnown() {
     s.sys.heapDmaLargest = 21504;
     strcpy(s.sys.fw, "1.2.3-laprf.eth.2");
     strcpy(s.sys.built, "Dec 19 2026 20:11:55");
+    strcpy(s.sys.image, "9f3a61c0");
     strcpy(s.sys.slot, "ota_1");
     s.sys.reset = "restart";
     s.sys.scanPerS.set(1000);
@@ -55,7 +56,7 @@ static void allKnown() {
         "\"last_rssi_dbm\":null,\"tx_enabled\":true,\"error\":null},"
         "\"eth\":{\"speed\":100,\"ip\":\"192.168.1.244\",\"name\":\"001\",\"direct\":false,\"link_drops\":0},"
         "\"sys\":{\"up_s\":227,\"heap\":28340,\"heap_min\":19664,\"heap_dma_largest\":21504,"
-        "\"fw\":\"1.2.3-laprf.eth.2\",\"built\":\"Dec 19 2026 20:11:55\",\"slot\":\"ota_1\",\"reset\":\"restart\","
+        "\"fw\":\"1.2.3-laprf.eth.2\",\"built\":\"Dec 19 2026 20:11:55\",\"image\":\"9f3a61c0\",\"slot\":\"ota_1\",\"reset\":\"restart\","
         "\"scan_per_s\":1000}}";
     std::string got = json(s);
     CHECK(got == expected);
@@ -125,6 +126,7 @@ static void escapingAndLimits() {
     big.sys.upS = big.sys.heap = big.sys.heapMin = big.sys.heapDmaLargest = 4294967295u;
     memset(big.sys.fw, '"', sizeof big.sys.fw - 1);
     memset(big.sys.built, '"', sizeof big.sys.built - 1);
+    memset(big.sys.image, '"', sizeof big.sys.image - 1);
     memset(big.sys.slot, '"', sizeof big.sys.slot - 1);
     big.sys.reset = "deep sleep wake-up";
     big.sys.scanPerS.set(4294967295u);

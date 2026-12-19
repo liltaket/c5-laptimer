@@ -164,6 +164,7 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
             w.num("heap_dma_largest", (long long)y.heapDmaLargest);
             w.str("fw", y.fw);
             w.str("built", y.built);
+            w.str("image", y.image);
             w.str("slot", y.slot);
             w.str("reset", y.reset);
             w.num("scan_per_s", y.scanPerS);

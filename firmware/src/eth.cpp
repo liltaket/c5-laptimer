@@ -287,8 +287,10 @@ esp_err_t statusPage(httpd_req_t* req) {
     };
     const esp_app_desc_t* d = esp_app_get_description();
     const esp_partition_t* running = esp_ota_get_running_partition();
-    add("C5 lap timer\n\nfirmware: %s %s, built %s %s, running from %s%s\n", d->project_name, d->version, d->date,
-        d->time, running ? running->label : "?", imageOnTrial() ? " (on trial)" : "");
+    char image[9];
+    esp_app_get_elf_sha256(image, sizeof image);
+    add("C5 lap timer\n\nfirmware: %s %s, built %s %s, image %s, running from %s%s\n", d->project_name, d->version,
+        d->date, d->time, image, running ? running->label : "?", imageOnTrial() ? " (on trial)" : "");
     add("up %lld s (last reset: %s), free memory %u bytes (lowest %u, largest block %u)\n\n",
         (long long)(esp_timer_get_time() / 1000000), c5lt::resetReason(),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
@@ -401,10 +403,12 @@ esp_err_t upload(httpd_req_t* req) {
         return reply(req, "500 Internal Server Error", "could not select the new image\n");
     esp_app_desc_t desc = {};
     esp_ota_get_partition_description(slot, &desc);
-    char text[160];
+    char text[176];
     snprintf(text, sizeof text,
-             "OK: %s %s (%s %s) written to %s, restarting. It is kept only if it gets back on the network.\n",
-             desc.project_name, desc.version, desc.date, desc.time, slot->label);
+             "OK: %s %s (%s %s, image %02x%02x%02x%02x) written to %s, restarting. It is kept only if it gets back on "
+             "the network.\n",
+             desc.project_name, desc.version, desc.date, desc.time, desc.app_elf_sha256[0], desc.app_elf_sha256[1],
+             desc.app_elf_sha256[2], desc.app_elf_sha256[3], slot->label);
     esp_err_t sent = reply(req, "200 OK", text);
     static esp_timer_handle_t timer;
     esp_timer_create_args_t args = {};
