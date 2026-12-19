@@ -614,7 +614,9 @@ function linkState() {
 }
 function tick() {
   const ls = linkState(), age = performance.now() - lastOk, banner = $("banner");
-  document.body.dataset.link = ls === "live" && lastState && !lastState.ready ? "wait" : ls;
+  // Older firmware has no "scanning" field: fall back to "ready".
+  const rxDown = lastState && (lastState.scanning === false || !lastState.ready);
+  document.body.dataset.link = ls === "live" && rxDown ? "wait" : ls;
   setCell("h-link", {live: "live", stale: "stale", offline: "offline", wait: "connecting"}[ls],
           {live: "ok", stale: "warn", offline: "bad", wait: "off"}[ls], lastError);
   let text = "", kind = "bad";
@@ -627,6 +629,7 @@ function tick() {
   else if (ls === "stale") { text = `No fresh data for ${ago(age)}. The values below are the last received.`; kind = "warn"; }
   else if (ls === "offline") text = everOk ? `Timer not answering (${lastError || "no reply"}) for ${ago(age)}. Nothing below is live.` : `Timer not answering (${lastError || "no reply"}). Check the cable and the address.`;
   else if (lastState && !lastState.ready) { text = "The receiver has not started: signal values are not live."; kind = "warn"; }
+  else if (lastState && lastState.scanning === false) text = `5.8 GHz receiver: ${lastState.scan}. Signal values and laps are not live; see the log.`;
   banner.hidden = !text;
   if (banner.textContent !== text) banner.textContent = text;
   banner.dataset.kind = kind;
@@ -909,7 +912,7 @@ const HW = {
           ["Charger faults", "faults", f => f ? "0x" + f.toString(16).toUpperCase().padStart(2, "0") : "none", f => f ? "bad" : ""], ["Battery low", "low", yesNo, b => b ? "bad" : ""]],
   gps: [["Fix", "fix", yesNo, f => f ? "ok" : "warn"], ["Satellites used", "sats"], ["In view", "in_view"], ["UTC", "utc"], ["Time pulses", "pps"],
         ["Last pulse", "pps_age_ms", msAgo], ["Clock error", "ppm", p => (p >= 0 ? "+" : "") + p.toFixed(2) + " ppm"], ["Last data", "nmea_age_ms", msAgo, a => a > 3000 ? "bad" : ""]],
-  eth: [["Link", "speed", s => s ? s + " Mbit" : "no link"], ["Address", "ip"], ["Name", "name", n => n + ".local"], ["Direct cable", "direct", yesNo], ["Link drops", "link_drops", String, d => d ? "warn" : ""]],
+  eth: [["Link", "speed", s => s ? s + " Mbit" : "no link", null, "no link"], ["Address", "ip"], ["Name", "name", n => n + ".local"], ["Direct cable", "direct", yesNo], ["Link drops", "link_drops", String, d => d ? "warn" : ""]],
   lora: [["Radio", "present", p => p ? "found" : "not found", p => p ? "" : "bad"], ["State", "state"], ["Frequency", "freq_mhz", f => f + " MHz"],
          ["Noise floor", "noise_dbm", d => d.toFixed(1) + " dBm"], ["Packets received", "rx_packets"], ["Last packet", "last_rssi_dbm", d => d.toFixed(1) + " dBm"],
          ["Transmit test", "tx_enabled", b => b ? "allowed" : "not in this build"], ["Error", "error", String, () => "bad", "none"]],
@@ -960,8 +963,11 @@ async function hwTest(what, label) {
   note(msg, label + "…", null);
   try {
     const r = await fetch("/api/hw/test", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({what})});
-    if (!r.ok) throw new Error((await r.text()).trim() || "HTTP " + r.status);
-    const j = await r.json();
+    const t = await r.text();
+    let j = null;
+    try { j = JSON.parse(t); } catch (_) { /* not JSON: show the text */ }
+    if (!r.ok) throw new Error((j && j.error) || t.trim() || "HTTP " + r.status);
+    if (!j) throw new Error("the timer sent no JSON");
     if (j.ok !== true) throw new Error(j.error || "the timer did not confirm");
     return j;
   } catch (e) { note(msg, `${label} failed: ${e.message}`, false); return null; }

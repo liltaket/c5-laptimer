@@ -11,6 +11,10 @@ Then open http://localhost:8080/. To test the page's offline handling:
 
     curl -X POST 'http://localhost:8080/mock/offline?s=10'
 
+and a 5.8 GHz receiver fault (back with ?state=scanning):
+
+    curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
+
 The API shapes follow src/webui.cpp and src/eth.cpp; when those change,
 change this file too.
 """
@@ -55,6 +59,7 @@ class Board:
         self.lock = threading.Lock()
         self.hw = hw
         self.no_client = no_client
+        self.scan_state = "scanning"
         self.boot()
 
     def boot(self):
@@ -131,7 +136,7 @@ class Board:
         now = self.now_ms()
         client = "none" if self.no_client else "192.168.1.50"
         return {
-            "up": now // 1000, "now": now, "ready": True, "minLap": self.min_lap, "drop": self.drop, "name": self.name,
+            "up": now // 1000, "now": now, "ready": True, "scan": self.scan_state, "scanning": self.scan_state == "scanning", "minLap": self.min_lap, "drop": self.drop, "name": self.name,
             "eth": f"Ethernet: 100 Mbit, address 192.168.1.244 ({self.name}.local), link lost 0 times",
             "laprf": f"LapRF TCP 5403: client {client}, 1 connections, 5120 bytes in, 88231 bytes out, 0 dropped "
                      "(0 output overflows); passings: 0 waiting, 0 resent, 0 expired; stack free 1180 B",
@@ -236,6 +241,9 @@ class Handler(BaseHTTPRequestHandler):
             secs = float(parse_qs(url.query).get("s", ["10"])[0])
             b.offline_until = time.monotonic() + secs
             return self.send(200, f"offline for {secs} s\n", "text/plain")
+        if path == "/mock/scan":
+            b.scan_state = parse_qs(url.query).get("state", ["scanning"])[0]
+            return self.send(200, f"scan {b.scan_state}\n", "text/plain")
         if b.offline():
             return self.stall()
         with b.lock:
