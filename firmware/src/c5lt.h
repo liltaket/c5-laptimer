@@ -7,6 +7,7 @@
 
 #include "esp_http_server.h"
 #include "laprf_usb.h"
+#include "mdns.h"
 
 namespace c5lt {
 
@@ -73,7 +74,7 @@ size_t describe(char* out, size_t cap);
 
 // The timer's network name: <name>.local over mDNS, and the DHCP hostname.
 namespace netname {
-constexpr size_t kMaxName = 32;
+constexpr size_t kMaxName = mdns::kMaxName;
 void begin();                 // before eth::begin: loads the name, starts the responder
 void get(char* out);          // kMaxName + 1 bytes
 // 1-32 of a-z, 0-9 and '-', not starting or ending with '-'. Upper case is
