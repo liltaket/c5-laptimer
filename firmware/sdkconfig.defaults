@@ -27,7 +27,9 @@ CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 # opening the port resets the C5 and RH reads nothing for 2 s, so that is
 # held unread; at WARN only the ROM's few lines remain (link.cpp).
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
-# The scan task only yields every 50 cycles.
+# The idle task only runs when nothing else is ready: the scan never blocks,
+# it lends the CPU to lower tasks at a fixed pace (src/c5lt.h, task
+# priorities).
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
 # The scan loop runs in the main task (app_main, src/main.cpp), so its stack
 # is the scan task's. A separate scan task left the main task's stack

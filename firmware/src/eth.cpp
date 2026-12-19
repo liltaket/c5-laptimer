@@ -463,7 +463,7 @@ void start() {
     http.backlog_conn = 2;
     http.lru_purge_enable = true;
     http.recv_wait_timeout = 10;
-    http.task_priority = c5lt::kTaskPriority;
+    http.task_priority = c5lt::kWebPriority;
     http.max_uri_handlers = 16;
     if (httpd_start(&server, &http) == ESP_OK) {
         addPage(server, "/status", HTTP_GET, statusPage);
