@@ -17,12 +17,10 @@
 #include "freertos/task.h"
 #include "gps.h"
 #include "hw_json.h"
+#include "leds.h"
 #include "lora.h"
 #include "power.h"
 #include "timing.h"
-#if C5MK_LEDS
-#include "leds.h"
-#endif
 
 namespace hwapi {
 namespace {
@@ -121,13 +119,9 @@ esp_err_t postTest(httpd_req_t* req) {
     switch (what) {
         case hw::Test::Buzzer:
         case hw::Test::Leds:
-#if C5MK_LEDS
             if (what == hw::Test::Buzzer) leds::selfTestBuzzer();
             else leds::selfTestLeds();
             return reply(req, "200 OK", "{\"ok\":true}");
-#else
-            return reply(req, "500 Internal Server Error", "{\"ok\":false,\"error\":\"no LEDs in this build\"}");
-#endif
         case hw::Test::LoraTx: {
             lora::TxTest t = lora::txTest();
             if (t.ok) {

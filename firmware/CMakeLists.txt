@@ -1,17 +1,8 @@
-# FPVGate C5MK firmware: an ESP-IDF project (PlatformIO framework = espidf).
+# C5 lap timer firmware: an ESP-IDF project (PlatformIO framework = espidf).
 cmake_minimum_required(VERSION 3.16)
 
-# The board (platformio.ini board_build.cmake_extra_args) goes into the
-# image's version, "<version>+<board>", so an image says which board it is
-# for: the S3 checks it before sending one over the link, as the boards'
-# link pins differ.
-if(NOT DEFINED NODE_BOARD)
-    set(NODE_BOARD c5zero)
-endif()
-if(NOT DEFINED C5MK_VERSION)
-    set(C5MK_VERSION 1.2.3)
-endif()
-set(PROJECT_VER "${C5MK_VERSION}+${NODE_BOARD}")
+# Shown on the status page and in the update reply.
+set(PROJECT_VER "1.2.3-laprf.eth.2+c5laptimer")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(fpvgate_c5mk)
+project(c5laptimer)

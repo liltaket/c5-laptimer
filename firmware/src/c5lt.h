@@ -1,5 +1,5 @@
-// C5 lap timer board: what the fork's Waveshare C5-Zero firmware lacks.
-// Built only with C5MK_BOARD_C5LAPTIMER (platformio.ini).
+// The C5 lap timer board's modules: the interfaces main.cpp, timing.cpp and
+// the web pages use.
 #pragma once
 
 #include <stddef.h>
