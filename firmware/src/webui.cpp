@@ -21,7 +21,6 @@
 
 #include "webui_page.h"
 
-
 namespace webui {
 namespace {
 

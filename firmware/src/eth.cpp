@@ -420,7 +420,7 @@ void addPage(httpd_handle_t server, const char* uri, httpd_method_t method, esp_
     u.uri = uri;
     u.method = method;
     u.handler = handler;
-    httpd_register_uri_handler(server, &u);
+    if (httpd_register_uri_handler(server, &u) != ESP_OK) ESP_LOGE(kTag, "cannot register %s", uri);
 }
 
 void start() {
@@ -463,7 +463,9 @@ void start() {
     http.lru_purge_enable = true;
     http.recv_wait_timeout = 10;
     http.task_priority = c5lt::kWebPriority;
-    http.max_uri_handlers = 16;
+    // Four here, and the web GUI's and /api/hw's (webui.cpp, hwapi.cpp),
+    // with room to spare: a handler that does not fit is missing (logged).
+    http.max_uri_handlers = 20;
     if (httpd_start(&server, &http) == ESP_OK) {
         addPage(server, "/status", HTTP_GET, statusPage);
         addPage(server, "/log", HTTP_GET, logPage);

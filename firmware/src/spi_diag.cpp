@@ -1,7 +1,8 @@
 // C5 lap timer board: why SPI transfers to the W5500 fail. The Ethernet
 // driver logs only "spi transmit failed", without the error. The link wraps
 // spi_device_polling_transmit() (-Wl,--wrap, src/CMakeLists.txt) for every
-// caller; on this board that is the W5500 alone (the SX1281 is not used). A
+// caller; on this board that is the W5500 alone (lora.cpp reaches the SX1281
+// through spi_device_transmit, which this does not wrap). A
 // failure goes to the log (/log, kept across a crash) with the error and the
 // DMA-capable memory left at that moment: no more than one line every 10 s,
 // with the count of those not shown.
