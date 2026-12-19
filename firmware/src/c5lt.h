@@ -10,10 +10,40 @@
 
 namespace c5lt {
 
-// The fork's scan task (priority 10) never blocks while the LapRF endpoint
-// owns the radio: it paces itself with busy waits. Board tasks must run above
-// it or they never get the CPU. They sleep almost all the time.
-constexpr int kTaskPriority = 12;
+// ---- Task priorities (one CPU core) ----
+//
+// The scan (the main task, main.cpp) never blocks: it retunes and dumps back
+// to back, so a task below it runs only when the scan steps aside. It does
+// that between two cycles, once per kScanSliceUs: it drops to kLendPriority,
+// so whatever is ready above that runs at once, and an esp_timer puts it
+// back after kLendUs at the latest. With nothing ready below it the scan
+// carries straight on. Web and status work so costs the scan at most kLendUs
+// in every kScanSliceUs (about 9%), and nothing while there is none. With
+// the web server above the scan, three browsers polling at 4 Hz slowed the
+// scan by about 18% (measured on the board).
+//
+// Above the scan, never starved:
+// - ESP-IDF's own tasks: Wi-Fi (23), esp_timer (22), events (20), lwIP's
+//   tcpip (18) and the W5500 receive task (15), which empties the chip's
+//   receive buffer on its interrupt, so frames keep coming in whatever the
+//   scan does. Their work follows the network traffic; the web pages' share
+//   of it is paced by the web server, which only runs when the scan lends.
+// - kLaprfPriority: the LapRF TCP task. It only moves LapRF traffic, which
+//   the protocol keeps small, and waits in select() in between.
+// Below the scan:
+// - kTaskPriority: board tasks that sleep almost all the time (battery
+//   guard, GPS, LEDs, Ethernet watch). Above the web tasks, so a busy page
+//   cannot hold them off for longer than one lend.
+// - kWebPriority: the web server and the mDNS responder.
+constexpr int kScanPriority = 10;
+constexpr int kLaprfPriority = kScanPriority + 1;
+constexpr int kTaskPriority = 6;
+constexpr int kWebPriority = 5;
+constexpr int kLendPriority = 1;   // above only the idle task
+constexpr int64_t kScanSliceUs = 10000;
+constexpr int64_t kLendUs = 1000;
+static_assert(kTaskPriority < kScanPriority && kWebPriority < kTaskPriority && kLendPriority < kWebPriority,
+              "the scan lends the CPU to the board and web tasks");
 
 // First thing at boot: the 2.4 GHz amplifier off, the LoRa chip deselected.
 // See docs/PORTING.md: the fork's link UART used these pins.

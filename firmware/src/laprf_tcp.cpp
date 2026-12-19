@@ -175,7 +175,7 @@ void begin() {
     }
     rx = xStreamBufferCreateStatic(kRxBytes, 1, m->rxBytes, &m->rxControl);
     outbox = new (&m->outbox) Outbox();
-    xTaskCreate(serverTask, "laprf_tcp", kStackBytes, nullptr, 11, nullptr);
+    xTaskCreate(serverTask, "laprf_tcp", kStackBytes, nullptr, c5lt::kLaprfPriority, nullptr);
 }
 
 bool write(const uint8_t* data, size_t size) {

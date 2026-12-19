@@ -222,7 +222,7 @@ void begin() {
         nvs_close(h);
     }
     if (!valid(name)) strcpy(name, kDefault);
-    xTaskCreate(task, "mdns", 3072, nullptr, c5lt::kTaskPriority, nullptr);
+    xTaskCreate(task, "mdns", 3072, nullptr, c5lt::kWebPriority, nullptr);
 }
 
 void get(char* out) { copyName(out); }
