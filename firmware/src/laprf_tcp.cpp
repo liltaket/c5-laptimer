@@ -1,34 +1,77 @@
 // LapRF over TCP, like the ImmersionRC LapRF 8-Way's Ethernet port (5403).
 //
-// One client at a time; a new connection replaces the old one. Received bytes
-// go through a stream buffer to the scan task, which feeds the LapRF core
-// (nodelink::step), so the core is only ever touched from that task. Output
-// is written from the scan task with a short send timeout: a slow or vanished
-// scoring computer must not stall the RF measurements.
+// One client at a time; a new connection replaces the old one. Only this
+// task touches the sockets. Received bytes go through a stream buffer to the
+// scan task, which feeds the LapRF core (nodelink::step), so the core is only
+// ever touched from that task. The core's output goes the other way through
+// an Outbox (laprf_outbox.h): the scan task queues frames without waiting
+// and this task sends them, so a slow or vanished scoring computer cannot
+// stall the RF measurements; it is dropped instead.
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include <new>
 
 #include "c5lt.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
+#include "laprf_outbox.h"
 #include "lwip/sockets.h"
 
 namespace laprftcp {
 namespace {
 
 const char* kTag = "laprf";
-StreamBufferHandle_t rx;
-volatile int client = -1;
-char clientName[24] = "none";
-volatile uint32_t connections = 0, bytesIn = 0, bytesOut = 0, sendFailures = 0;
+// Received bytes waiting for the scan task, which empties the buffer about
+// every millisecond. The task only reads from the socket what fits, so a
+// full buffer slows the sender down (TCP flow control) and loses nothing.
+constexpr size_t kRxBytes = 512;
+constexpr int kStackBytes = 4096;
+// How often the task looks for queued output while a client is connected.
+constexpr int kPollUs = 5000;
+// Output waiting this long without the socket taking any: the peer is gone.
+constexpr int64_t kStallUs = 3000000;
 
-void closeClient(int fd) {
-    if (fd < 0) return;
-    if (client == fd) client = -1;
-    shutdown(fd, SHUT_RDWR);
-    close(fd);
+StreamBufferHandle_t rx;
+Outbox* outbox;
+int client = -1;   // this task only
+// Set by this task when a new client connects, cleared by drain() once the
+// old client's bytes are gone. This task writes nothing to rx meanwhile.
+volatile bool rxFlush = false;
+volatile bool connected = false;
+char clientName[24] = "none";
+volatile uint32_t connections = 0, bytesIn = 0, bytesOut = 0, dropped = 0;
+volatile uint32_t stackFree = 0;   // the task's lowest free stack, bytes
+
+struct Socket {
+    int fd;
+    int64_t lastProgressUs;
+};
+
+int sendSome(void* context, const uint8_t* data, size_t size) {
+    Socket* s = (Socket*)context;
+    int n = send(s->fd, data, size, MSG_DONTWAIT);
+    if (n > 0) {
+        bytesOut = bytesOut + n;
+        s->lastProgressUs = esp_timer_get_time();
+        return n;
+    }
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
+    return -1;
+}
+
+void closeClient(const char* why) {
+    ESP_LOGW(kTag, "%s: %s", clientName, why);
+    outbox->close();
+    connected = false;
+    shutdown(client, SHUT_RDWR);
+    close(client);
+    client = -1;
 }
 
 void serverTask(void*) {
@@ -44,101 +87,120 @@ void serverTask(void*) {
         vTaskDelete(nullptr);
         return;
     }
-    // Waits for a connection and, while one is open, for its data. A second
-    // connection replaces the first.
+    Socket out = {-1, 0};
+    bool waitWritable = false;
     for (;;) {
-        fd_set fds;
-        FD_ZERO(&fds);
-        FD_SET(listener, &fds);
-        int current = client;
+        fd_set readable, writable;
+        FD_ZERO(&readable);
+        FD_ZERO(&writable);
+        FD_SET(listener, &readable);
         int top = listener;
-        if (current >= 0) {
-            FD_SET(current, &fds);
-            if (current > top) top = current;
+        if (client >= 0) {
+            if (!rxFlush && xStreamBufferSpacesAvailable(rx) > 0) FD_SET(client, &readable);
+            if (waitWritable) FD_SET(client, &writable);
+            if (client > top) top = client;
         }
-        if (select(top + 1, &fds, nullptr, nullptr, nullptr) <= 0) continue;
-        if (FD_ISSET(listener, &fds)) {
+        timeval wait = {0, client >= 0 ? kPollUs : 500000};
+        int ready = select(top + 1, &readable, &writable, nullptr, &wait);
+        if (ready < 0) {
+            ESP_LOGW(kTag, "select failed (errno %d)", errno);
+            vTaskDelay(pdMS_TO_TICKS(100));   // never spin above the scan task
+            continue;
+        }
+        int64_t now = esp_timer_get_time();
+        if (ready > 0 && FD_ISSET(listener, &readable)) {
             sockaddr_in peer = {};
             socklen_t len = sizeof peer;
             int fd = accept(listener, (sockaddr*)&peer, &len);
             if (fd >= 0) {
                 setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
                 setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
-                timeval timeout = {0, 20000};   // 20 ms
-                setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
-                if (current >= 0) {
-                    ESP_LOGW(kTag, "%s replaced by a new connection", clientName);
-                    closeClient(current);
-                }
+                if (client >= 0) closeClient("replaced by a new connection");
                 inet_ntoa_r(peer.sin_addr, clientName, sizeof clientName);
-                xStreamBufferReset(rx);
+                rxFlush = true;
+                outbox->open(now);
                 client = fd;
+                out = {fd, now};
+                waitWritable = false;
+                connected = true;
                 connections = connections + 1;
                 ESP_LOGW(kTag, "connected: %s", clientName);
-                current = fd;
             }
+            continue;   // the other sets refer to the old client
         }
-        if (current >= 0 && FD_ISSET(current, &fds)) {
-            uint8_t buf[256];
-            int n = recv(current, buf, sizeof buf, 0);
+        if (client >= 0 && ready > 0 && FD_ISSET(client, &readable)) {
+            uint8_t buf[128];
+            size_t space = xStreamBufferSpacesAvailable(rx);
+            int n = recv(client, buf, space < sizeof buf ? space : sizeof buf, 0);
             if (n <= 0) {
-                ESP_LOGW(kTag, "disconnected: %s", clientName);
-                closeClient(current);
+                closeClient("disconnected");
                 continue;
             }
             bytesIn = bytesIn + n;
-            // The scan task empties this about every millisecond; if it ever
-            // fills, waiting here just slows the sender down (TCP flow control).
-            size_t done = 0;
-            while (done < (size_t)n) done += xStreamBufferSend(rx, buf + done, n - done, pdMS_TO_TICKS(100));
+            xStreamBufferSend(rx, buf, n, 0);   // fits: only this task writes
         }
+        if (client >= 0) {
+            Outbox::Result r = outbox->pump(sendSome, &out);
+            waitWritable = r == Outbox::Result::Blocked;
+            if (r == Outbox::Result::Idle) out.lastProgressUs = now;
+            const char* why = r == Outbox::Result::Failed     ? "send failed, closing"
+                              : r == Outbox::Result::Overflow ? "not keeping up with the output, closing"
+                              : waitWritable && now - out.lastProgressUs > kStallUs ? "not reading, closing"
+                                                                                    : nullptr;
+            if (why) {
+                dropped = dropped + 1;
+                closeClient(why);
+            }
+        } else {
+            outbox->expire(now);
+        }
+        stackFree = uxTaskGetStackHighWaterMark(nullptr);
     }
 }
 
 }  // namespace
 
 void begin() {
-    rx = xStreamBufferCreate(2048, 1);
-    xTaskCreate(serverTask, "laprf_tcp", 4096, nullptr, 11, nullptr);
+    void* memory = calloc(1, sizeof(Outbox));
+    rx = xStreamBufferCreate(kRxBytes, 1);
+    if (!memory || !rx) {
+        ESP_LOGE(kTag, "no memory for LapRF TCP");
+        free(memory);
+        return;
+    }
+    outbox = new (memory) Outbox();
+    xTaskCreate(serverTask, "laprf_tcp", kStackBytes, nullptr, 11, nullptr);
 }
 
 bool write(const uint8_t* data, size_t size) {
-    int fd = client;
-    if (fd < 0) return false;
-    size_t done = 0;
-    while (done < size) {
-        int n = send(fd, data + done, size - done, 0);
-        if (n <= 0) break;
-        done += n;
-    }
-    if (done == size) {
-        bytesOut = bytesOut + size;
-        return true;
-    }
-    sendFailures = sendFailures + 1;
-    // A packet cut in half would corrupt the stream: drop the connection.
-    // The scoring software reconnects.
-    if (done) {
-        ESP_LOGW(kTag, "send stalled mid-packet, closing %s", clientName);
-        closeClient(fd);
-    }
-    return false;
+    return outbox && outbox->push(data, size, (uint64_t)esp_timer_get_time());
 }
 
 void drain(void (*feed)(uint8_t byte)) {
     if (!rx) return;
     uint8_t buf[64];
     size_t n;
+    if (rxFlush) {
+        // A new client: what the old one sent is not for it.
+        while (xStreamBufferReceive(rx, buf, sizeof buf, 0) > 0) {
+        }
+        rxFlush = false;
+        return;
+    }
     while ((n = xStreamBufferReceive(rx, buf, sizeof buf, 0)) > 0)
         for (size_t i = 0; i < n; ++i) feed(buf[i]);
 }
 
 size_t describe(char* out, size_t cap) {
     if (!cap) return 0;
+    Outbox::Stats s = outbox ? outbox->stats() : Outbox::Stats{};
     int n = snprintf(out, cap,
-                     "LapRF TCP %d: client %s, %lu connections, %lu bytes in, %lu bytes out, %lu send failures\n",
-                     kPort, client >= 0 ? clientName : "none", (unsigned long)connections, (unsigned long)bytesIn,
-                     (unsigned long)bytesOut, (unsigned long)sendFailures);
+                     "LapRF TCP %d: client %s, %lu connections, %lu bytes in, %lu bytes out, %lu dropped "
+                     "(%lu output overflows); passings: %lu waiting, %lu resent, %lu expired; stack free %lu B\n",
+                     kPort, connected ? clientName : "none", (unsigned long)connections, (unsigned long)bytesIn,
+                     (unsigned long)bytesOut, (unsigned long)dropped, (unsigned long)s.overflows,
+                     (unsigned long)s.pending, (unsigned long)s.resent, (unsigned long)s.expired,
+                     (unsigned long)stackFree);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
 
