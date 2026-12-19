@@ -44,20 +44,24 @@ constexpr int kTestDbm = -18;
 static_assert(kTestDbm == sx::kMinTxDbm && sx::txPowerAllowed(kTestDbm), "the test sends at the lowest power");
 static_assert(sx::kFrequencyHz == (uint32_t)kFreqMhz * 1000000u, "one frequency");
 constexpr size_t kXfer = 3 + sx::kMaxPayload;   // the longest transfer (ReadBuffer)
+// The receive half starts on a word boundary too: the SPI driver copies an
+// unaligned receive buffer through a DMA buffer it allocates on every
+// transfer, out of the DMA memory Ethernet needs.
+constexpr size_t kRxOffset = (kXfer + 3) & ~(size_t)3;
 
 class EspHal : public sx::Hal {
 public:
     spi_device_handle_t spi = nullptr;
-    uint8_t* buf = nullptr;   // 2 x kXfer, DMA-capable, word aligned
+    uint8_t* buf = nullptr;   // transmit half, then receive half at kRxOffset; DMA-capable, word aligned
     bool transfer(const uint8_t* tx, uint8_t* rx, size_t n) override {
         if (!spi || !buf || n > kXfer) return false;
         memcpy(buf, tx, n);
         spi_transaction_t t = {};
         t.length = 8 * n;
         t.tx_buffer = buf;
-        t.rx_buffer = rx ? buf + kXfer : nullptr;
+        t.rx_buffer = rx ? buf + kRxOffset : nullptr;
         if (spi_device_transmit(spi, &t) != ESP_OK) return false;
-        if (rx) memcpy(rx, buf + kXfer, n);
+        if (rx) memcpy(rx, buf + kRxOffset, n);
         return true;
     }
     bool busy() override { return gpio_get_level((gpio_num_t)board::kLoraBusy); }
@@ -157,7 +161,7 @@ void measureNoise() {
 
 void begin() {
     lock = xSemaphoreCreateMutex();
-    hal.buf = (uint8_t*)heap_caps_aligned_alloc(4, 2 * kXfer, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    hal.buf = (uint8_t*)heap_caps_aligned_alloc(4, kRxOffset + kXfer, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!lock || !hal.buf) {
         ESP_LOGE(kTag, "no memory: LoRa off");
         return;
