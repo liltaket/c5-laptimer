@@ -19,6 +19,7 @@
 #include "hw_json.h"
 #include "lora.h"
 #include "power.h"
+#include "timing.h"
 #if C5MK_LEDS
 #include "leds.h"
 #endif
@@ -33,14 +34,14 @@ const char* kTag = "hwapi";
 bool scanRate(uint32_t* perS) {
     static uint32_t lastCount;
     static int64_t lastUs;
-    uint32_t count = nodelink::sampleCount();
+    uint32_t count = timing::sampleCount();
     int64_t now = esp_timer_get_time();
     int64_t dt = now - lastUs;
     if (!lastUs || dt < 200000 || dt > 30000000) {
         lastCount = count;
         lastUs = now;
         vTaskDelay(pdMS_TO_TICKS(200));
-        count = nodelink::sampleCount();
+        count = timing::sampleCount();
         now = esp_timer_get_time();
         dt = now - lastUs;
     }

@@ -1,0 +1,23 @@
+// The timing chain, all in the scan task: scan core (scan_core.h) -> LapRF
+// core (laprf_usb.h) -> LapRF over TCP (laprf_tcp.cpp), the web GUI and the
+// LEDs. LiveTime and the web GUI configure the seats through the LapRF core,
+// which retunes the scan.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "scan_core.h"
+
+namespace timing {
+
+// After the radio is up (radioOk false: it is not).
+void begin(scan::RadioPort& radio, bool radioOk);
+// One scan cycle, then LapRF input, the web GUI and LapRF timers.
+void step();
+// RSSI samples taken since boot, all seats (for /api/hw).
+uint32_t sampleCount();
+// For the status page.
+size_t describe(char* out, size_t cap);
+
+}  // namespace timing

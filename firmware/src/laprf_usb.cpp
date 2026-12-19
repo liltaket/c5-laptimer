@@ -146,6 +146,11 @@ uint32_t decoderIdFromMac(const uint8_t mac[6]) {
     return suffix | 0x00800080U;
 }
 
+int receiveGain(uint16_t laprfGain, int neutralIndex, int maxIndex) {
+    const int index = neutralIndex + ((int)laprfGain - (int)kNeutralGain);
+    return index < 0 ? 0 : index > maxIndex ? maxIndex : index;
+}
+
 void Core::begin(uint64_t nowUs, bool radioReady, uint16_t startupFrequency,
                  uint16_t startupThreshold, bool liveTimeMode) {
     for (unsigned i = 0; i < kSeats; ++i) {

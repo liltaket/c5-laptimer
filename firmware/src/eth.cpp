@@ -27,7 +27,7 @@
 #include "freertos/task.h"
 #include "hwapi.h"
 #include "lwip/sockets.h"
-#include "node.h"
+#include "timing.h"
 
 namespace eth {
 namespace {
@@ -204,7 +204,6 @@ void bootStep(const bootpolicy::Inputs& in, bool& good) {
     const long long s = (long long)(in.nowUs / 1000000);
     if (d.confirm) {
         esp_ota_mark_app_valid_cancel_rollback();
-        nodelink::confirmImage();   // its own flag, for the status line
         ESP_LOGW(kTag, "new firmware online %lld s after boot: kept", s);
     }
     if (d.markGood && !good) {
@@ -251,7 +250,7 @@ void watchTask(void*) {
         }
         if (!haveIp) shown = 0;
         onlineSince = online ? (onlineSince ? onlineSince : now) : 0;
-        if (onTrial) onTrial = imageOnTrial();   // the USB console can keep it too
+        if (onTrial) onTrial = imageOnTrial();
         bootpolicy::Inputs in;
         in.nowUs = now;
         in.safeMode = c5lt::safeMode();
@@ -289,8 +288,8 @@ esp_err_t statusPage(httpd_req_t* req) {
     };
     const esp_app_desc_t* d = esp_app_get_description();
     const esp_partition_t* running = esp_ota_get_running_partition();
-    add("C5 lap timer\n\nfirmware: %s %s, built %s %s, running from %s\n", d->project_name, d->version, d->date,
-        d->time, running ? running->label : "?");
+    add("C5 lap timer\n\nfirmware: %s %s, built %s %s, running from %s%s\n", d->project_name, d->version, d->date,
+        d->time, running ? running->label : "?", imageOnTrial() ? " (on trial)" : "");
     add("up %lld s (last reset: %s), free memory %u bytes (lowest %u, largest block %u)\n\n",
         (long long)(esp_timer_get_time() / 1000000), c5lt::resetReason(),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
@@ -307,11 +306,8 @@ esp_err_t statusPage(httpd_req_t* req) {
     n += laprftcp::describe(text + n, kCap - n);
     n += power::describe(text + n, kCap - n);
     n += gps::describe(text + n, kCap - n);
-    if (n < kCap) {
-        add("\nRadio: ");
-        nodelink::describe(text + n, kCap - n);
-        n += strlen(text + n);
-    }
+    add("\n");
+    n += timing::describe(text + n, kCap - n);
 #if C5MK_WEBUI
     add("\nweb GUI: /   log: /log   firmware update: /update\n");
 #else

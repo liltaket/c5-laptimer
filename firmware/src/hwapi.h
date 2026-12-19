@@ -15,6 +15,3 @@ namespace eth {
 // False while there is no link (speed 0); the address is 0 until there is one.
 bool linkInfo(int* speedMbit, uint32_t* ipv4NetworkOrder, bool* direct, int* drops);
 }  // namespace eth
-namespace nodelink {
-uint32_t sampleCount();   // RSSI samples taken since boot, all pilots
-}  // namespace nodelink
