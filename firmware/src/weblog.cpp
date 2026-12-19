@@ -87,7 +87,11 @@ void logBegin() {
     int n = snprintf(line, sizeof line, "\n===== boot %lu: reset reason %d, %s =====\n", (unsigned long)ring.boots,
                      (int)why, resetName(why));
     if (n > 0) put(line, (size_t)n);
-    if (safe) put("SAFE MODE: the previous start failed (see above); only Ethernet and the web server run.\n", 88);
+    if (safe) {
+        static const char kSafe[] =
+            "SAFE MODE: the previous start failed (see above); only Ethernet, the battery guard and the web server run.\n";
+        put(kSafe, sizeof kSafe - 1);
+    }
     previous = esp_log_set_vprintf(capture);
 }
 

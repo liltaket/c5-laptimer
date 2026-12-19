@@ -188,7 +188,8 @@ esp_err_t statusPage(httpd_req_t* req) {
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     n += describe(text + n, kCap - n);
     if (c5lt::safeMode()) {
-        add("\nSAFE MODE: the previous start failed, so only Ethernet and this web server run.\n"
+        n += power::describe(text + n, kCap - n);
+        add("\nSAFE MODE: the previous start failed, so only Ethernet, the battery guard and this web server run.\n"
             "See /log for what happened; upload firmware at /update.\n");
         esp_err_t sent = sendText(req, text, n, false);
         free(text);
