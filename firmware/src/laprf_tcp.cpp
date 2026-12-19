@@ -9,12 +9,12 @@
 // stall the RF measurements; it is dropped instead.
 #include <errno.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <new>
 
 #include "c5lt.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -161,14 +161,20 @@ void serverTask(void*) {
 }  // namespace
 
 void begin() {
-    void* memory = calloc(1, sizeof(Outbox));
-    rx = xStreamBufferCreate(kRxBytes, 1);
-    if (!memory || !rx) {
+    // Both buffers in LP RAM when it has room: they never feed DMA, and the
+    // main SRAM's DMA-capable heap is what Ethernet runs short of.
+    struct Memory {
+        Outbox outbox;
+        StaticStreamBuffer_t rxControl;
+        uint8_t rxBytes[kRxBytes + 1];
+    };
+    Memory* m = (Memory*)heap_caps_calloc_prefer(1, sizeof(Memory), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
+    if (!m) {
         ESP_LOGE(kTag, "no memory for LapRF TCP");
-        free(memory);
         return;
     }
-    outbox = new (memory) Outbox();
+    rx = xStreamBufferCreateStatic(kRxBytes, 1, m->rxBytes, &m->rxControl);
+    outbox = new (&m->outbox) Outbox();
     xTaskCreate(serverTask, "laprf_tcp", kStackBytes, nullptr, 11, nullptr);
 }
 

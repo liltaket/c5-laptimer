@@ -71,7 +71,9 @@ struct Settings {
 };
 
 Settings cfg;
-mp::BandMeter meter;
+// Console, boot check and the slower scans: tables in LP RAM. The fast scan's
+// meter stays in main SRAM.
+mp::BandMeter meter(true);
 mp::BandMeter nodeScanMeter;
 mp::PilotFilter filt[kMaxPilots];
 bool settingsChanged = true;

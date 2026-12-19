@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "c5lt.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -26,6 +27,7 @@ const char* kTag = "webui";
 constexpr unsigned kSlots = laprf::kSeats;
 constexpr int kLaps = 64;
 constexpr int kLapsShown = 40;
+constexpr unsigned kCommands = 4;   // settings from the page waiting for the scan task
 
 struct Lap {
     uint32_t id;
@@ -44,7 +46,7 @@ laprf::SeatInfo seats[kSlots];
 uint32_t minimumLapMs = 0;
 uint16_t exitDrop = 0;
 bool published = false;
-Lap* laps;               // ring, on the heap
+Lap* laps;               // ring, in begin()'s memory
 uint32_t nextLapId = 1;
 uint64_t lastPassUs[kSlots];
 uint32_t bestLapMs[kSlots];
@@ -368,8 +370,20 @@ void addPage(httpd_handle_t server, const char* uri, httpd_method_t method, esp_
 }  // namespace
 
 void begin(httpd_handle_t server) {
-    laps = (Lap*)calloc(kLaps, sizeof(Lap));
-    commands = xQueueCreate(4, sizeof(Command));
+    // In LP RAM when it has room: none of this feeds DMA, and the main
+    // SRAM's DMA-capable heap is what Ethernet runs short of.
+    struct Memory {
+        Lap laps[kLaps];
+        StaticQueue_t queue;
+        uint8_t commands[kCommands * sizeof(Command)];
+    };
+    Memory* m = (Memory*)heap_caps_calloc_prefer(1, sizeof(Memory), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
+    if (m) {
+        laps = m->laps;
+        commands = xQueueCreateStatic(kCommands, sizeof(Command), m->commands, &m->queue);
+    } else {
+        ESP_LOGE(kTag, "no memory for laps and settings");
+    }
     addPage(server, "/", HTTP_GET, page);
     addPage(server, "/api/state", HTTP_GET, state);
     addPage(server, "/api/slot", HTTP_POST, setSlot);
