@@ -109,9 +109,12 @@ esp_err_t postTest(httpd_req_t* req) {
     char body[64];
     size_t total = req->content_len, got = 0;
     if (total >= sizeof body) return reply(req, "400 Bad Request", "{\"ok\":false,\"error\":\"bad request\"}");
+    // A client that stops sending gives up the web server after a few
+    // receive timeouts instead of holding its only task for good.
+    int timeouts = 0;
     while (got < total) {
         int n = httpd_req_recv(req, body + got, total - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts <= 3) continue;
         if (n <= 0) return ESP_FAIL;
         got += (size_t)n;
     }
