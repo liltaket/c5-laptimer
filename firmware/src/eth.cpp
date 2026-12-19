@@ -25,6 +25,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hwapi.h"
 #include "lwip/sockets.h"
 #include "node.h"
 
@@ -493,6 +494,18 @@ void begin() {
 }
 
 bool online() { return haveIp; }
+
+bool linkInfo(int* speedMbit, uint32_t* ipv4NetworkOrder, bool* directCable, int* drops) {
+    *directCable = direct;
+    *drops = linkDrops;
+    *ipv4NetworkOrder = haveIp ? ip.ip.addr : 0;
+    *speedMbit = 0;
+    if (!driver || !linkUp) return false;
+    eth_speed_t speed = ETH_SPEED_10M;
+    esp_eth_ioctl(driver, ETH_CMD_G_SPEED, &speed);
+    *speedMbit = speed == ETH_SPEED_100M ? 100 : 10;
+    return true;
+}
 
 size_t describe(char* out, size_t cap) {
     if (!cap) return 0;
