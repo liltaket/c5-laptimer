@@ -41,6 +41,7 @@ constexpr int kLaprfBaseGain = 30;
 #endif
 #if C5MK_LAPRF_TCP
 #include "c5lt.h"
+#include "hwapi.h"
 #include "leds.h"
 #endif
 
@@ -530,6 +531,8 @@ void step() {
 }
 
 bool active() { return isActive; }
+
+uint32_t sampleCount() { return core ? core->samples : 0; }
 bool binaryUsbActive() { return usbOwnsRadio(); }
 
 void deactivate() {

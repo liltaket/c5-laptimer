@@ -14,6 +14,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "hwapi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "laprf_usb.h"
@@ -393,6 +394,7 @@ void begin(httpd_handle_t server) {
     addPage(server, "/api/name", HTTP_POST, setName);
     addPage(server, "/api/leds", HTTP_POST, setLeds);
     addPage(server, "/api/leds/test", HTTP_POST, testLeds);
+    hwapi::registerHandlers(server);
 }
 
 // ---- scan task side ----
