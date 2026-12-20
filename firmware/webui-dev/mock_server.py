@@ -7,9 +7,10 @@ pilots lapping, live signal, passes found like the firmware does), /api/cmd,
 as the base station does instead: the gate link and /api/station, no timer
 settings. Standard library only:
 
-    python3 -I firmware/webui-dev/mock_server.py [--port 8080] [--no-hw] [--gate]
+    python3 -I firmware/webui-dev/mock_server.py [--port 8080] [--no-hw] [--gate] [--live]
 
-Then open http://localhost:8080/. To test the page's offline handling:
+Then open http://localhost:8080/. With --live the page reloads itself when
+web/index.html changes on disk, for a preview beside the editor. To test the page's offline handling:
 
     curl -X POST 'http://localhost:8080/mock/offline?s=10'
 
@@ -34,6 +35,10 @@ PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web
 SEATS = 8
 SCAN_MS = 20          # simulation step
 MIN_LAP_MS = 3000
+# --live: the page asks for the file's version and reloads when it changes.
+LIVE_RELOAD = b"""<script>{let v=null;setInterval(async()=>{try{const t=await (await fetch("/mock/page-version",{cache:"no-store"})).text();
+if(v!==null&&t!==v)location.reload();v=t}catch(e){}},700)}</script>
+"""
 BOOT_S = 227          # the board has been up this long when the mock starts
 
 
@@ -194,6 +199,7 @@ def colour(v):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     board: Board = None
+    live = False
 
     def log_message(self, fmt, *args):
         if not self.path.startswith("/api/state") and not self.path.startswith("/api/hw "):
@@ -235,7 +241,12 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         if path == "/":
             with open(PAGE, "rb") as f:
-                self.send(200, f.read(), "text/html; charset=utf-8")
+                page = f.read()
+            if self.live:
+                page = page.replace(b"</body>", LIVE_RELOAD + b"</body>", 1)
+            self.send(200, page, "text/html; charset=utf-8")
+        elif path == "/mock/page-version" and self.live:
+            self.send(200, str(os.stat(PAGE).st_mtime_ns), "text/plain; charset=utf-8")
         elif path == "/api/state":
             if b.offline():
                 return self.stall()
@@ -398,8 +409,10 @@ def main():
     ap.add_argument("--no-hw", action="store_true", help="answer 404 on /api/hw, like older firmware")
     ap.add_argument("--gate", action="store_true", help="answer as the base station does, over the gate link")
     ap.add_argument("--seed", type=int, default=5)
+    ap.add_argument("--live", action="store_true", help="reload the page when web/index.html changes")
     args = ap.parse_args()
     Handler.board = Board(args.seed, not args.no_hw, args.gate)
+    Handler.live = args.live
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{args.port}/ (Ctrl-C stops it)")
