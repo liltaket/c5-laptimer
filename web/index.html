@@ -780,16 +780,29 @@ const NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Deranged|Fred
 // Apple's older, robotic voices: offered, but never the default.
 const ROBOTIC = /^(Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley)\b/;
 const voiceKey = v => v.voiceURI || v.name;
-// Higher is better: one that works without internet (there is none at the field), English, Apple's premium voices.
-const voiceScore = v => (v.localService ? 100 : 0) + (/^en/i.test(v.lang) ? 30 : 0) + (/premium/i.test(voiceKey(v) + v.name) ? 20 : /enhanced/i.test(voiceKey(v) + v.name) ? 12 : 0)
-  + (v.default ? 5 : 0) - (ROBOTIC.test(v.name) ? 40 : 0);
-// The English and Swedish voices worth offering, best first.
+// How natural a voice sounds: 3 Apple's Premium and Microsoft's Natural voices, 2 Apple's Enhanced and
+// Google's, 1 the basic ones a device comes with, 0 robotic. Browsers cannot use Siri's voices.
+const voiceTier = v => { const id = `${voiceKey(v)} ${v.name}`;
+  return ROBOTIC.test(v.name) ? 0 : /premium|natural|neural/i.test(id) ? 3 : /enhanced|^google/i.test(id) ? 2 : 1; };
+// Higher is better: natural first, then one that works without internet (there is none at the field), English.
+const voiceScore = v => voiceTier(v) * 100 + (v.localService ? 50 : 0) + (/^en/i.test(v.lang) ? 20 : 0) + (v.default ? 5 : 0);
+// The voices worth offering, best first: the natural English and Swedish ones,
+// or only the best basic ones when this device has nothing better.
 function listVoices() {
   const seen = new Set();
-  return (canSpeak ? speechSynthesis.getVoices() : [])
+  const all = (canSpeak ? speechSynthesis.getVoices() : [])
     .filter(v => /^(en|sv)/i.test(v.lang) && !NOVELTY.test(v.name) && !seen.has(voiceKey(v)) && seen.add(voiceKey(v)))
     .sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
+  const good = all.filter(v => voiceTier(v) >= 2);
+  return good.length ? good.slice(0, 6) : all.slice(0, 2);
 }
+// Where this device keeps its better voices.
+const VOICE_HELP = /iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)
+  ? "Settings → Accessibility → Spoken Content → Voices → English: download Ava, Zoe or Evan (Premium), then reload this page."
+  : /Macintosh/.test(navigator.userAgent) ? "System Settings → Accessibility → Spoken Content → System voice → Manage Voices: download Ava, Zoe or Evan (Premium), then reload this page."
+  : /Android/.test(navigator.userAgent) ? "Settings → Text-to-speech → Google: install the English voice data, then reload this page."
+  : /Windows/.test(navigator.userAgent) ? "Open this page in Microsoft Edge, whose Natural voices sound human (they need the internet)."
+  : "Install a better English voice for this system, then reload this page.";
 let voices = [];
 function loadVoices() { voices = listVoices(); if (view === "settings" && $("voice")) renderVoices(); }
 // The chosen voice (saved by voiceURI; older pages saved the name), or the best one.
@@ -872,7 +885,7 @@ function renderSettings() {
     <section class="sec" id="s-callouts"><h2>Callouts</h2><p>${canSpeak ? "This browser says each pilot's name and lap time as they pass. Keep the page open on the device with the speaker." : "This browser cannot speak, so callouts stay silent here."}</p>
       ${srow("Call out passes", null, sw(c.on, 'data-call="on"', "Call out passes"))}
       ${srow("Say the lap time", "Off: only the name.", sw(c.time, 'data-call="time"', "Say the lap time"))}
-      ${srow("Voice", null, `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`)}
+      ${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</section>
     ${direct() ? timerSections() : `
     <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
@@ -918,6 +931,7 @@ function renderVoices() {
   const cur = voice();
   s.innerHTML = !voices.length ? `<option value="">No voices yet</option>` : voices.map(v =>
     `<option value="${esc(voiceKey(v))}" ${v === cur ? "selected" : ""}>${esc(v.name)} · ${esc(langName(v.lang))}${v.localService ? "" : " · needs internet"}</option>`).join("");
+  const n = $("voicenote"); if (n) n.textContent = !voices.length ? "" : voiceTier(voices[0]) >= 2 ? "" : `This device only has basic, robotic voices. For a natural one: ${VOICE_HELP}`;
 }
 function renderWifi() {
   if (!$("wifiseg")) return;
