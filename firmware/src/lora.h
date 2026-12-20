@@ -15,10 +15,9 @@
 
 namespace lora {
 constexpr int kFreqMhz = 2440;
-void begin();               // after c5lt::spiBus(); the chip starts in poll()
-// Periph task. A received packet wakes the task that calls this with a task
-// notification.
-void poll(int64_t nowUs);
+// After eth::begin() (main.cpp says why): starts the LoRa task, which brings
+// the chip up and serves it.
+void begin();
 // A pass for the base station, from the scan task (laprf::Core::onPass):
 // never blocks.
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);

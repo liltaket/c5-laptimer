@@ -11,14 +11,17 @@
 //
 // The SPI bus is the W5500's too: each transfer is a few bytes at 8 MHz and
 // takes the bus on its own (spi_device_transmit), so Ethernet never waits
-// long. The chip is served from the peripheral task, which DIO1 (RxDone)
-// wakes, and every 100 ms. Transfers use one small DMA-capable buffer
-// allocated once.
+// long. The chip is served from its own task, which DIO1 (RxDone) wakes, and
+// every 100 ms: in the peripheral task the charger and the noise readings
+// held a poll up for 100 ms and more every 2 s. Transfers use one small
+// DMA-capable buffer allocated once.
 //
 // A received packet is read, and a base station's poll answered, with the
-// peripheral task above the scan for those few milliseconds (as the transmit
-// test does): through the scan's 1 ms lends every 10 ms the reply took over
-// 100 ms, and the radio heard nothing until it was back receiving.
+// task above the scan for those few milliseconds (as the transmit test
+// does): through the scan's 1 ms lends every 10 ms the reply took over
+// 100 ms, and the radio heard nothing until it was back receiving. Nothing
+// else in the task waits on the scan: the noise floor is one reading at a
+// time, on a wake without a packet.
 #include "lora.h"
 
 #include <string.h>
@@ -45,7 +48,7 @@ namespace lora {
 namespace {
 
 const char* kTag = "lora";
-constexpr int64_t kNoiseEveryUs = 2 * 1000000;
+constexpr int64_t kNoiseEveryUs = 500000;   // one reading; the floor is the mean of kNoiseReadings
 constexpr int64_t kRetryUs = 60 * 1000000;
 constexpr int kNoiseReadings = 4;
 constexpr int kTestPackets = 5;
@@ -87,9 +90,11 @@ public:
 
 EspHal hal;
 sx::Radio radio(hal);
-SemaphoreHandle_t lock;   // the radio: peripheral task and the transmit test
+constexpr TickType_t kTick = pdMS_TO_TICKS(100);   // the task's wake without a packet
+
+SemaphoreHandle_t lock;   // the radio: the LoRa task and the transmit test
 volatile bool rxDone;     // DIO1 rose
-TaskHandle_t waiter;      // the peripheral task, woken by DIO1
+TaskHandle_t waiter;      // the LoRa task, woken by DIO1
 
 // Shown by /api/hw; written under lock.
 struct Shown {
@@ -112,6 +117,8 @@ volatile uint8_t race = gate::kRaceStopped;
 volatile uint32_t raceStartMs;
 esp_timer_handle_t startTimer;
 int64_t nextStartUs, nextNoiseUs;
+float noiseSum;
+int noiseCount;
 uint16_t txSeq;
 
 void IRAM_ATTR onDio1(void*) {
@@ -224,6 +231,8 @@ void start(int64_t nowUs) {
     shown.state = "rx";
     shown.error = nullptr;
     nextNoiseUs = nowUs;
+    noiseSum = 0;
+    noiseCount = 0;
 }
 
 // A poll for this timer: its command carried out once, and the reply sent.
@@ -278,15 +287,46 @@ void receive() {
 }
 
 void measureNoise() {
-    float sum = 0;
-    for (int i = 0; i < kNoiseReadings; ++i) {
-        float v;
-        if (!radio.rssi(&v)) return failed("SX1281 RSSI");
-        sum += v;
-        if (i + 1 < kNoiseReadings) vTaskDelay(1);
-    }
-    shown.noise = sum / kNoiseReadings;
+    float v;
+    if (!radio.rssi(&v)) return failed("SX1281 RSSI");
+    noiseSum += v;
+    if (++noiseCount < kNoiseReadings) return;
+    shown.noise = noiseSum / kNoiseReadings;
     shown.haveNoise = true;
+    noiseSum = 0;
+    noiseCount = 0;
+}
+
+void poll(int64_t nowUs) {
+    if (xSemaphoreTake(lock, 0) != pdTRUE) return;   // a transmit test is running
+    if (!radio.ready()) {
+        if (nowUs >= nextStartUs) start(nowUs);
+    } else {
+        bool heard = rxDone || hal.dio1();
+        if (heard) {
+            rxDone = false;
+            // Above the scan while a packet is read and answered (top of file).
+            UBaseType_t prio = uxTaskPriorityGet(nullptr);
+            vTaskPrioritySet(nullptr, c5lt::kScanPriority + 1);
+            receive();
+            vTaskPrioritySet(nullptr, prio);
+        }
+        // Not right after a packet: readings then came out several dB above
+        // the floor.
+        if (!heard && radio.ready() && nowUs >= nextNoiseUs) {
+            nextNoiseUs = nowUs + kNoiseEveryUs;
+            measureNoise();
+        }
+    }
+    xSemaphoreGive(lock);
+}
+
+// The LoRa task: the radio served on a packet and every kTick.
+void task(void*) {
+    for (;;) {
+        poll(esp_timer_get_time());
+        ulTaskNotifyTake(pdTRUE, kTick);
+    }
 }
 
 }  // namespace
@@ -321,31 +361,15 @@ void begin() {
         hal.spi = nullptr;
         shown.state = "error";
         shown.error = "SPI device failed";
+        return;
+    }
+    if (xTaskCreate(task, "lora", 4096, nullptr, c5lt::kTaskPriority, &waiter) != pdPASS) {
+        ESP_LOGE(kTag, "no memory for the LoRa task: LoRa off");
+        shown.state = "error";
+        shown.error = "no memory";
     }
 }
 
-void poll(int64_t nowUs) {
-    if (!lock || !hal.spi) return;
-    if (!waiter) waiter = xTaskGetCurrentTaskHandle();
-    if (xSemaphoreTake(lock, 0) != pdTRUE) return;   // a transmit test is running
-    if (!radio.ready()) {
-        if (nowUs >= nextStartUs) start(nowUs);
-    } else {
-        if (rxDone || hal.dio1()) {
-            rxDone = false;
-            // Above the scan while a packet is read and answered (top of file).
-            UBaseType_t prio = uxTaskPriorityGet(nullptr);
-            vTaskPrioritySet(nullptr, c5lt::kScanPriority + 1);
-            receive();
-            vTaskPrioritySet(nullptr, prio);
-        }
-        if (radio.ready() && nowUs >= nextNoiseUs) {
-            nextNoiseUs = nowUs + kNoiseEveryUs;
-            measureNoise();
-        }
-    }
-    xSemaphoreGive(lock);
-}
 
 void snapshot(hw::Lora& out) {
     out = hw::Lora();

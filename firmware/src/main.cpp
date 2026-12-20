@@ -147,10 +147,13 @@ extern "C" void app_main(void) {
     leds::begin();
     c5lt::spiBus();
     gps::begin();
-    lora::begin();     // peripherals: SX1281 receiving
     heap("gps");
     netname::begin();
     eth::begin();
+    // After Ethernet: the LoRa task starts the SX1281 at once, and started
+    // while the W5500 was being set up on the same bus it sometimes got no
+    // answer, or BUSY stayed high.
+    lora::begin();
     heap("ethernet");
     laprftcp::begin();
     heap("laprf tcp");

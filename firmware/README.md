@@ -113,7 +113,7 @@ start again.
 | `src/eth.cpp`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet, status, log and update pages, network name |
 | `src/webui.cpp`, `src/webui.html` | the web GUI (`webui-dev/mock_server.py` serves it without a board) |
 | `src/weblog.cpp`, `src/crashlog.cpp`, `src/spi_diag.cpp`, `src/boot_policy.cpp` | log, crash report, safe mode and update trial |
-| `src/periph.cpp` | one task for the slow peripherals: GPS, LoRa, charger |
+| `src/periph.cpp` | one task for the slow peripherals: GPS, charger |
 | `src/power.cpp`, `src/power_logic.cpp` | charger and battery guard |
 | `src/gps.cpp`, `src/gps_nmea.cpp` | GPS and its time pulse |
 | `src/lora.cpp`, `src/sx1281.cpp`, `src/lora_packet.cpp` | the 2.4 GHz LoRa radio: receiving, a guarded transmit test |

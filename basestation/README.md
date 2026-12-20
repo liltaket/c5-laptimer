@@ -37,7 +37,7 @@ worse than none. After a seat change the base station reads the seats back;
 the timer answers that only once its scan has applied the change.
 
 Measured on the bench at about -65 dBm: an answer comes about 40 ms after
-the poll, and 1 to 2 % of polls go unanswered (they are sent again).
+the poll, and 1 to 3 % of polls go unanswered (they are sent again).
 
 The formats are in [`firmware/src/gate_link.h`](../firmware/src/gate_link.h)
 (shared by both ends), the base station's side and its JSON API in

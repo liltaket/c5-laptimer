@@ -12,17 +12,20 @@ void safePins() {
     // AT2401C TXEN/RXEN low: amplifier off. A floating or high pin could
     // switch its transmit path on (docs/PORTING.md).
     gpio_config_t out = {};
-    out.pin_bit_mask = (1ULL << board::kLoraTxen) | (1ULL << board::kLoraRxen) | (1ULL << board::kLoraNss);
+    out.pin_bit_mask = (1ULL << board::kLoraTxen) | (1ULL << board::kLoraRxen) | (1ULL << board::kLoraNss) |
+                       (1ULL << board::kEthCs);
     out.mode = GPIO_MODE_OUTPUT;
     gpio_set_level((gpio_num_t)board::kLoraTxen, 0);
     gpio_set_level((gpio_num_t)board::kLoraRxen, 0);
-    // SX1281 chip select high: it stays off the shared SPI bus until
-    // lora::begin() takes the chip over.
+    // Both chip selects high: each chip stays off the shared SPI bus until
+    // its driver takes it over.
     gpio_set_level((gpio_num_t)board::kLoraNss, 1);
+    gpio_set_level((gpio_num_t)board::kEthCs, 1);
     gpio_config(&out);
     gpio_set_level((gpio_num_t)board::kLoraTxen, 0);
     gpio_set_level((gpio_num_t)board::kLoraRxen, 0);
     gpio_set_level((gpio_num_t)board::kLoraNss, 1);
+    gpio_set_level((gpio_num_t)board::kEthCs, 1);
 }
 
 void spiBus() {
