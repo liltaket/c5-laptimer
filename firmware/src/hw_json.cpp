@@ -44,6 +44,10 @@ public:
         if (v.known) num(k, (long long)v.value);
         else key(k), raw("null");
     }
+    void boolean(const char* k, const Opt<bool>& v) {
+        if (v.known) boolean(k, v.value);
+        else key(k), raw("null");
+    }
     void real(const char* k, const Opt<float>& v, int decimals) {
         key(k);
         if (v.known) raw("%.*f", decimals, (double)v.value);
@@ -111,6 +115,32 @@ const char* setupName(GpsSetup s) {
     }
 }
 
+GpsBrief brief(const Gps& g) {
+    GpsBrief b;
+    if (g.setup == GpsSetup::Unknown) return b;
+    b.fix = g.fix;
+    b.sats.set(g.sats);
+    b.inView = g.inView;
+    bool heard = g.nmeaAgeMs.known && g.nmeaAgeMs.value <= kGpsSilentMs;
+    if (heard) b.receiver = g.setup == GpsSetup::Pending ? GpsReceiver::Setup : GpsReceiver::Ok;
+    else if (g.setup == GpsSetup::NoData || g.nmeaAgeMs.known) b.receiver = GpsReceiver::Silent;
+    else b.receiver = GpsReceiver::Setup;
+    return b;
+}
+
+size_t formatGps(const GpsBrief& g, char* out, size_t cap) {
+    static const char* const kReceiver[] = {nullptr, "ok", "setup", "silent"};
+    if (!cap) return 0;
+    Writer w(out, cap);
+    w.open(nullptr);
+    w.boolean("fix", g.fix);
+    w.num("sats", g.sats);
+    w.num("in_view", g.inView);
+    w.str("receiver", kReceiver[(int)g.receiver]);
+    w.close();
+    return w.done();
+}
+
 size_t formatPower(const Power& p, char* out, size_t cap) {
     if (!cap) return 0;
     Writer w(out, cap);
@@ -118,6 +148,7 @@ size_t formatPower(const Power& p, char* out, size_t cap) {
     w.num("poe_mv", p.poeMv);
     w.num("vbus_mv", p.vbusMv);
     w.num("sys_mv", p.sysMv);
+    w.boolean("battery", p.battery);
     w.num("bat_mv", p.batMv);
     w.num("bat_pct", p.batPct);
     w.str("charge", chargeName(p.charge));
@@ -126,6 +157,9 @@ size_t formatPower(const Power& p, char* out, size_t cap) {
     w.num("faults", p.faults);
     w.boolean("low", p.low);
     w.boolean("turning_off", p.turningOff);
+    w.real("temp_c", p.tempC, 1);
+    w.boolean("cold", p.cold);
+    w.real("ts_pct", p.tsPct, 1);
     w.open("settings");
     w.boolean("charge", p.settings.charge);
     w.num("max_ma", p.settings.maxMa);

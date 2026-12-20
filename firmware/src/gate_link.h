@@ -20,8 +20,8 @@
 //                then each seat's 5.8 GHz signal level / 16 (8 x 1),
 //                then seatsSum of the seats (0 while unknown), then the
 //                poll's SNR (int8, quarter dB) and the polls heard (low
-//                byte), then the power (below); older timers stop before
-//                any of these
+//                byte), then the power and the GPS (below); older timers
+//                stop before any of these
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeIdle:   nothing more
@@ -30,7 +30,12 @@
 // source and 2-4 charge state (hw::Source, hw::Charge), 5 low, 6 turning
 // off, 7 charging allowed, then the charge current / 50 mA and the charger's
 // faults (both 0 while the charge state is unknown), then the settings:
-// max charge current / 64 mA, (full voltage - 3840) / 16 mV.
+// max charge current / 64 mA, (full voltage - 3840) / 16 mV, then the
+// timer's temperature (int8 C, -128 unknown), then bit 0 cold and bits 1-2
+// battery fitted (0 unknown, 1 no, 2 yes).
+// The GPS after it: bits 0-4 satellites used (to 31), 5 fix, 6-7 receiver
+// (hw::GpsReceiver; satellites unknown with it), then satellites in view (to
+// 254, 255 unknown).
 //
 // With nothing else to send the timer answers kTypeIdle, two thirds of a
 // status's time on the air, and the status only every kStatusEvery replies,
@@ -61,7 +66,7 @@ constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 34;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 38;   // a status, on the air
 
 enum Cmd : uint8_t {
     kCmdNone = 0,
@@ -111,6 +116,7 @@ struct State {
     bool slotsCurrent = false;
     Slot slots[kSeats];
     hw::Power power;
+    hw::GpsBrief gps;
 };
 
 struct Reply {
@@ -127,8 +133,9 @@ struct Reply {
     bool havePollLink = false;      // the two below; not from an older timer
     int8_t pollSnrQ = 0;
     uint8_t pollsHeard = 0;
-    bool havePower = false;         // not from an older timer
+    bool havePower = false;         // power and GPS; not from an older timer
     hw::Power power;                // what the status carries; mains voltages unknown
+    hw::GpsBrief gps;
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];

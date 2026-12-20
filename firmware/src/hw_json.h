@@ -34,10 +34,14 @@ struct PowerSettings {
 
 struct Power {
     Opt<int> poeMv, vbusMv, sysMv, batMv, batPct, chargeMa, faults;
+    Opt<bool> battery;   // fitted; unknown on outside power when it may be full or missing
     Charge charge = Charge::Unknown;
     Source source = Source::Unknown;
     bool low = false;   // on battery and under the warning level
     bool turningOff = false;   // asked to turn off: the battery is disconnected in 10-15 s
+    Opt<float> tempC;    // the timer's own temperature (the chip's sensor)
+    bool cold = false;   // charging held off because the timer is too cold
+    Opt<float> tsPct;    // the charger's TS pin, % of REGN: its thermistor input
     PowerSettings settings;
 };
 // Power as one JSON object, the same in /api/hw, and in /api/state of the
@@ -73,6 +77,23 @@ struct Gps {
     uint32_t baud = 0;           // the UART's rate; 0 while the GPS is not running
     GpsSetup setup = GpsSetup::Unknown;
 };
+
+// The GPS in short, for /api/state on the timer and over the gate link.
+enum class GpsReceiver : uint8_t { Unknown, Ok, Setup, Silent };
+constexpr uint32_t kGpsSilentMs = 3000;   // no NMEA for longer: silent
+struct GpsBrief {
+    bool fix = false;
+    Opt<int> sats, inView;   // used in the fix, in view
+    GpsReceiver receiver = GpsReceiver::Unknown;   // Unknown: the GPS is not running
+};
+// Ok: NMEA within kGpsSilentMs, set up (or it refused a setting, which
+// leaves it working). Setup: being set up, or nothing heard yet since the
+// start. Silent: heard before but not for kGpsSilentMs, or never at either
+// baud rate.
+GpsBrief brief(const Gps& g);
+// {"fix":,"sats":,"in_view":,"receiver":"ok"|"setup"|"silent"|null}; its
+// length, 0 if it does not fit.
+size_t formatGps(const GpsBrief& g, char* out, size_t cap);
 
 struct Lora {
     bool present = false;      // the chip answered

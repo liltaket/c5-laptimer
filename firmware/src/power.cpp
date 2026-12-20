@@ -12,6 +12,8 @@
 
 #include "board.h"
 #include "driver/i2c_master.h"
+#include "driver/temperature_sensor.h"
+#include "esp_attr.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
@@ -42,6 +44,15 @@ hw::PowerSettings settings;   // in force; saved by poll() when unsaved
 bool unsaved = false;
 bool offAsked = false;        // turnOff(): poll() starts ship mode
 bool batfetOff = false;       // REG09 BATFET_DIS as last read
+temperature_sensor_handle_t thermometer;
+hw::Opt<float> tempC;         // the last reading
+powerlogic::ColdGuard coldGuard;
+bool cold = false;
+
+// Whether a battery was seen fitted, kept over restarts (an update) but not
+// over power loss: a full battery on outside power looks like none.
+constexpr uint32_t kSeenMagic = 0xBA77E21E;
+RTC_NOINIT_ATTR uint32_t batterySeen;
 
 // Last reading, for the status page and /api/hw.
 struct Reading {
@@ -72,11 +83,11 @@ void startAdc() { update(0x02, 0x40, 0x40); }
 // No I2C watchdog, the charge settings, 500 mA input limit unless PoE is
 // there (USB from a computer shares the charger's input). Re-applied because
 // plugging in power resets some of them.
-void applyLimits(int poeMv, const hw::PowerSettings& s) {
+void applyLimits(int poeMv, const hw::PowerSettings& s, bool tooCold) {
     update(0x07, 0x30, 0x00);
     update(0x04, 0x7F, powerlogic::chargeCode(s));
     update(0x06, 0xFC, powerlogic::fullCode(s));
-    update(0x03, 0x10, s.charge ? 0x10 : 0x00);   // CHG_CONFIG
+    update(0x03, 0x10, s.charge && !tooCold ? 0x10 : 0x00);   // CHG_CONFIG
     int inputMa = poeMv >= powerlogic::kPoePresentMv ? 1300 : 500;
     update(0x00, 0x3F, (uint8_t)((inputMa - 100) / 50));
     startAdc();
@@ -87,7 +98,7 @@ void applyLimits(int poeMv, const hw::PowerSettings& s) {
 // Not understood yet; shown as read.)
 bool measure(powerlogic::Registers& r) {
     return read(0x0B, &r.status) && read(0x0C, &r.faults) && read(0x0E, &r.bat) && read(0x0F, &r.sys) &&
-           read(0x11, &r.bus) && read(0x12, &r.charge) && powerlogic::converted(r);
+           read(0x10, &r.ts) && read(0x11, &r.bus) && read(0x12, &r.charge) && powerlogic::converted(r);
 }
 
 int poeMillivolts() {
@@ -148,7 +159,12 @@ void poll() {
     bool toSave = unsaved, off = offAsked;
     offAsked = false;
     xSemaphoreGive(lock);
-    applyLimits(poe, s);
+    hw::Opt<float> t;
+    float celsius = 0;
+    if (thermometer && temperature_sensor_get_celsius(thermometer, &celsius) == ESP_OK) t.set(celsius);
+    bool tooCold = coldGuard.sample(t);
+    if (tooCold != cold) ESP_LOGW(kTag, "timer at %.1f C: charging %s", (double)celsius, tooCold ? "held off (cold)" : "allowed again");
+    applyLimits(poe, s, tooCold);
     if (toSave) {
         if (save(s)) {
             ESP_LOGW(kTag, "charging %s, %u mA, to %u mV: saved", s.charge ? "on" : "off", s.maxMa, s.fullMv);
@@ -180,11 +196,18 @@ void poll() {
             ESP_LOGE(kTag, "turn-off refused: %s", onBattery ? "the charger did not take it" : "not on battery");
         }
     }
+    if (ok) {
+        powerlogic::Battery b = powerlogic::battery(r);
+        if (b == powerlogic::Battery::Fitted) batterySeen = kSeenMagic;
+        if (b == powerlogic::Battery::Missing) batterySeen = 0;
+    }
     xSemaphoreTake(lock, portMAX_DELAY);
     last.poeMv = poe;
     last.valid = ok;
     if (ok) last.regs = r;
     batfetOff = fetOff;
+    tempC = t;
+    cold = tooCold;
     xSemaphoreGive(lock);
     if (!ok) return;
     int mv = powerlogic::batteryMv(r.bat);
@@ -228,12 +251,16 @@ void snapshot(hw::Power& out) {
         out = hw::Power();
         return;
     }
+    powerlogic::Context c;
     xSemaphoreTake(lock, portMAX_DELAY);
     Reading r = last;
-    hw::PowerSettings s = settings;
-    bool off = offAsked || batfetOff;
+    c.settings = settings;
+    c.turningOff = offAsked || batfetOff;
+    c.tempC = tempC;
+    c.cold = cold;
+    c.batterySeen = batterySeen == kSeenMagic;
     xSemaphoreGive(lock);
-    powerlogic::describe(r.valid ? &r.regs : nullptr, r.poeMv, s, off, out);
+    powerlogic::describe(r.valid ? &r.regs : nullptr, r.poeMv, c, out);
 }
 
 bool lowBattery() {
@@ -287,8 +314,15 @@ void begin() {
     if (i2c_master_bus_add_device(handle, &dev, &charger) != ESP_OK) charger = nullptr;
     uint8_t id = 0;
     if (!read(0x14, &id) || ((id >> 3) & 7) != 7) ESP_LOGE(kTag, "BQ25895 not found (REG14 0x%02X)", id);
+    // The chip's own thermometer, for the cold guard (-10 to 80 C).
+    temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+    if (temperature_sensor_install(&tc, &thermometer) != ESP_OK || temperature_sensor_enable(thermometer) != ESP_OK) {
+        thermometer = nullptr;
+        ESP_LOGE(kTag, "no temperature sensor: charging is NOT held off in the cold");
+    }
     // Limits now, not at the first poll: the cells may be charging already.
-    applyLimits(poeMillivolts(), settings);
+    // Not charging until the first temperature reading.
+    applyLimits(poeMillivolts(), settings, thermometer != nullptr);
 }
 
 size_t describe(char* out, size_t cap) {
@@ -304,12 +338,13 @@ size_t describe(char* out, size_t cap) {
         n = snprintf(out, cap, "Power: PoE %.1f V, charger: no reading yet\n", poe);
     } else {
         const powerlogic::Registers& g = r.regs;
-        bool battery = powerlogic::batteryPresent(g);
+        static const char* const kBattery[] = {" (full, or no battery fitted)", " (no battery fitted)", ""};
         n = snprintf(out, cap,
-                     "Power: PoE %.1f V; charger input %d mV (%s), system %d mV, battery %d mV%s, %s %d mA, faults 0x%02X\n",
+                     "Power: PoE %.1f V; charger input %d mV (%s), system %d mV, battery %d mV%s, %s %d mA, faults 0x%02X, "
+                     "TS %.1f %%\n",
                      poe, powerlogic::busMv(g.bus), kSource[g.status >> 5], powerlogic::systemMv(g.sys),
-                     powerlogic::batteryMv(g.bat), battery ? "" : " (no battery fitted, or full)",
-                     kCharge[(g.status >> 3) & 3], powerlogic::chargeMa(g.charge), g.faults);
+                     powerlogic::batteryMv(g.bat), kBattery[(int)powerlogic::battery(g)], kCharge[(g.status >> 3) & 3],
+                     powerlogic::chargeMa(g.charge), g.faults, (double)powerlogic::tsPct(g.ts));
     }
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }

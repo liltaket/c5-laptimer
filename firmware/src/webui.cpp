@@ -24,6 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "gate_link.h"
+#include "gps.h"
 #include "laprf_usb.h"
 #include "power.h"
 #include "power_logic.h"
@@ -234,6 +235,13 @@ esp_err_t state(httpd_req_t* req) {
         out.add("\"power\":");
         char* at = out.reserve(hw::kPartCap);
         size_t n = at ? hw::formatPower(p, at, hw::kPartCap) : 0;
+        if (n) out.wrote(n);
+        else out.add("null");
+        hw::Gps g;
+        gps::snapshot(g);
+        out.add(",\"gps\":");
+        at = out.reserve(hw::kPartCap);
+        n = at ? hw::formatGps(hw::brief(g), at, hw::kPartCap) : 0;
         if (n) out.wrote(n);
         else out.add("null");
         out.add(",");

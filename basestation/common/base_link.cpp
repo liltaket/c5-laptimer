@@ -27,9 +27,9 @@ struct Json {
         }
         n += (size_t)m;
     }
-    void power(const hw::Power& p) {
-        if (full) return;
-        size_t m = hw::formatPower(p, out + n, cap - n);
+    void power(const hw::Power& p) { written(full ? 0 : hw::formatPower(p, out + n, cap - n)); }
+    void gps(const hw::GpsBrief& g) { written(full ? 0 : hw::formatGps(g, out + n, cap - n)); }
+    void written(size_t m) {
         if (!m) full = true;
         n += m;
     }
@@ -274,6 +274,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveLevels_ = r.haveLevels;
         havePower_ = r.havePower;
         power_ = r.power;
+        gps_ = r.gps;
         memcpy(levels_, r.levels, sizeof levels_);
         // The seats changed at the timer, or a read of them was given up
         // (the timer answers one only once its scan runs the seats): read
@@ -434,6 +435,9 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         // The last the timer said, also once the link is down.
         j.add("\"power\":");
         if (haveStatus_ && havePower_) j.power(power_);
+        else j.add("null");
+        j.add(",\"gps\":");
+        if (haveStatus_ && havePower_) j.gps(gps_);
         else j.add("null");
         j.add(",");
         if (haveStatus_ && haveLevels_) {

@@ -9,8 +9,9 @@ namespace {
 
 constexpr size_t kCommon = 6;
 constexpr size_t kPassBytes = 9;
-constexpr size_t kPowerBytes = 6;
-constexpr size_t kStatusBody = kCommon + 11 + kSeats + 3 + kPowerBytes;
+constexpr size_t kPowerBytes = 8;
+constexpr size_t kGpsBytes = 2;
+constexpr size_t kStatusBody = kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
 constexpr size_t kPollLinkStatusBytes = kCommon + 11 + kSeats + 3;    // before the power
 constexpr size_t kSumStatusBytes = kCommon + 11 + kSeats + 1;   // before the poll's SNR and count
@@ -55,11 +56,20 @@ void writePower(Out& o, const hw::Power& p) {
     o.u8(read && p.faults.known ? clampU8(p.faults.value) : 0);
     o.u8(clampU8(p.settings.maxMa / 64));
     o.u8(clampU8((p.settings.fullMv - 3840) / 16));
+    float t = p.tempC.known ? p.tempC.value : -128.0f;
+    o.u8((uint8_t)(int8_t)(t <= -127.5f ? -128 : t >= 127.0f ? 127 : (int)(t < 0 ? t - 0.5f : t + 0.5f)));
+    o.u8((uint8_t)((p.cold ? 1 : 0) | (p.battery.known ? (p.battery.value ? 4 : 2) : 0)));
 }
 
 void readPower(In& i, hw::Power& p) {
     p = hw::Power();
     uint8_t bat = i.u8(), flags = i.u8(), charge = i.u8(), faults = i.u8(), maxMa = i.u8(), full = i.u8();
+    int8_t temp = (int8_t)i.u8();
+    uint8_t more = i.u8();
+    if (temp != -128) p.tempC.set(temp);
+    p.cold = more & 1;
+    if ((more >> 1 & 3) == 1) p.battery.set(false);
+    if ((more >> 1 & 3) == 2) p.battery.set(true);
     if (bat) {
         p.batMv.set(bat * 20);
         p.batPct.set(powerlogic::percent(bat * 20));
@@ -76,6 +86,21 @@ void readPower(In& i, hw::Power& p) {
     }
     p.settings.maxMa = (uint16_t)(maxMa * 64);
     p.settings.fullMv = (uint16_t)(3840 + full * 16);
+}
+
+void writeGps(Out& o, const hw::GpsBrief& g) {
+    int sats = g.sats.known ? (g.sats.value > 31 ? 31 : g.sats.value < 0 ? 0 : g.sats.value) : 0;
+    o.u8((uint8_t)(sats | (g.fix ? 0x20 : 0) | (uint8_t)g.receiver << 6));
+    o.u8(g.inView.known ? (uint8_t)(g.inView.value > 254 ? 254 : g.inView.value < 0 ? 0 : g.inView.value) : 255);
+}
+
+void readGps(In& i, hw::GpsBrief& g) {
+    g = hw::GpsBrief();
+    uint8_t a = i.u8(), v = i.u8();
+    g.receiver = (hw::GpsReceiver)(a >> 6);
+    g.fix = a & 0x20;
+    if (g.receiver != hw::GpsReceiver::Unknown) g.sats.set(a & 0x1F);
+    if (v != 255) g.inView.set(v);
 }
 
 }  // namespace
@@ -135,7 +160,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.pollsHeard = i.u8();
         }
         out.havePower = in.len == kStatusBody;
-        if (out.havePower) readPower(i, out.power);
+        if (out.havePower) readPower(i, out.power), readGps(i, out.gps);
         return true;
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
@@ -289,6 +314,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)s.pollSnrQ);
         o.u8(s.pollsHeard);
         writePower(o, s.power);
+        writeGps(o, s.gps);
     } else {
         type = lorapkt::kTypeGateIdle;
     }

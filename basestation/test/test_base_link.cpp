@@ -367,18 +367,28 @@ static void testPower() {
     hw::Power& p = t.state.power;
     p.poeMv.set(46000);   // not carried over the link
     p.batMv.set(3850);
+    p.battery.set(true);
+    p.tempC.set(21.4f);
+    p.tsPct.set(48.9f);   // not carried over the link
     p.source = hw::Source::Poe;
     p.charge = hw::Charge::Fast;
     p.chargeMa.set(1000);
     p.faults.set(0);
+    t.state.gps.receiver = hw::GpsReceiver::Ok;
+    t.state.gps.sats.set(9);
+    t.state.gps.inView.set(12);
+    t.state.gps.fix = true;
+    CHECK(has(a.api("GET", "/api/state", ""), "\"timer\":null"));
     // Turning off is refused before the timer's power is known.
     CHECK(has(a.api("POST", "/api/cmd", "cmd=poweroff"), "\"ok\":false"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=power&charge=0"), "need charge, max_ma and full_mv"));
     a.run(3000);
     std::string s = a.api("GET", "/api/state", "");
-    CHECK(has(s, "\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"bat_mv\":3860,\"bat_pct\":"));
+    CHECK(has(s, "\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"battery\":true,\"bat_mv\":3860,\"bat_pct\":"));
     CHECK(has(s, "\"charge\":\"fast\",\"charge_ma\":1000,\"source\":\"poe\",\"faults\":0,\"low\":false,"
-                 "\"turning_off\":false,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}}"));
+                 "\"turning_off\":false,\"temp_c\":21.0,\"cold\":false,\"ts_pct\":null,"
+                 "\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
+                 "\"gps\":{\"fix\":true,\"sats\":9,\"in_view\":12,\"receiver\":\"ok\"},"));
 
     // Charging settings: what is left out stays, steps round down, too much is refused.
     CHECK(has(a.api("POST", "/api/cmd", "cmd=power&max_ma=2048"), "max_ma must be 256-1024, full_mv 4000-4208"));

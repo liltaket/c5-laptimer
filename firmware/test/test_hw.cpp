@@ -50,9 +50,9 @@ static void allKnown() {
     s.sys.reset = "restart";
     s.sys.scanPerS.set(1000);
     const char* expected =
-        "{\"power\":{\"poe_mv\":46100,\"vbus_mv\":5200,\"sys_mv\":2304,\"bat_mv\":null,\"bat_pct\":null,"
+        "{\"power\":{\"poe_mv\":46100,\"vbus_mv\":5200,\"sys_mv\":2304,\"battery\":null,\"bat_mv\":null,\"bat_pct\":null,"
         "\"charge\":\"none\",\"charge_ma\":null,\"source\":\"poe\",\"faults\":0,\"low\":false,\"turning_off\":false,"
-        "\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
+        "\"temp_c\":null,\"cold\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
         "\"gps\":{\"fix\":false,\"sats\":0,\"in_view\":null,"
         "\"in_view_by\":{\"gps\":null,\"gal\":null,\"bds\":null,\"qzss\":null,\"glo\":null},"
         "\"utc\":null,\"pps\":0,\"pps_age_ms\":null,\"ppm\":null,\"nmea_age_ms\":100,\"bad_sentences\":0,"
@@ -86,6 +86,10 @@ static void allKnown() {
     s.power.chargeMa.set(950);
     s.power.turningOff = true;
     s.power.settings = {false, 512, 4096};
+    s.power.battery.set(true);
+    s.power.tempC.set(4.25f);
+    s.power.cold = true;
+    s.power.tsPct.set(48.9f);
     s.lora.lastRssiDbm.set(-90.25f);
     s.lora.error = "BUSY stuck high";
     got = json(s);
@@ -95,7 +99,8 @@ static void allKnown() {
     CHECK(got.find("\"bad_sentences\":3,\"baud\":38400,\"setup\":\"no_answer\"}") != std::string::npos);
     CHECK(got.find("\"bat_mv\":3844,\"bat_pct\":50,\"charge\":\"fast\"") != std::string::npos);
     CHECK(got.find("\"charge_ma\":950,") != std::string::npos);
-    CHECK(got.find("\"low\":true,\"turning_off\":true,\"settings\":{\"charge\":false,\"max_ma\":512,\"full_mv\":4096}}") !=
+    CHECK(got.find("\"battery\":true,\"bat_mv\":3844,") != std::string::npos);
+    CHECK(got.find("\"low\":true,\"turning_off\":true,\"temp_c\":4.2,\"cold\":true,\"ts_pct\":48.9,\"settings\":{\"charge\":false,\"max_ma\":512,\"full_mv\":4096}}") !=
           std::string::npos);
     CHECK(got.find("\"last_rssi_dbm\":-90.2,") != std::string::npos ||
           got.find("\"last_rssi_dbm\":-90.3,") != std::string::npos);
@@ -105,9 +110,9 @@ static void allKnown() {
 static void nothingKnown() {
     hw::Snapshot s;   // as at boot, safe mode, or with parts missing
     std::string got = json(s);
-    CHECK(got.find("\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"bat_mv\":null,\"bat_pct\":null,"
+    CHECK(got.find("\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"battery\":null,\"bat_mv\":null,\"bat_pct\":null,"
                    "\"charge\":null,\"charge_ma\":null,\"source\":null,\"faults\":null,\"low\":false,"
-                   "\"turning_off\":false,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}}") !=
+                   "\"turning_off\":false,\"temp_c\":null,\"cold\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}}") !=
           std::string::npos);
     CHECK(got.find("\"lora\":{\"present\":false,\"state\":\"off\",\"freq_mhz\":0,\"noise_dbm\":null") !=
           std::string::npos);
@@ -115,6 +120,36 @@ static void nothingKnown() {
     CHECK(got.find("\"in_view\":null,") != std::string::npos);
     CHECK(got.find("\"bad_sentences\":0,\"baud\":0,\"setup\":null}") != std::string::npos);
     CHECK(got.find("\"reset\":null,\"scan_per_s\":null}}") != std::string::npos);
+}
+
+static std::string gpsJson(const hw::Gps& g) {
+    char out[128];
+    size_t n = hw::formatGps(hw::brief(g), out, sizeof out);
+    return std::string(out, n);
+}
+
+static void gpsBrief() {
+    hw::Gps g;   // not running
+    CHECK(gpsJson(g) == "{\"fix\":false,\"sats\":null,\"in_view\":null,\"receiver\":null}");
+    g.setup = hw::GpsSetup::Pending;   // just started: nothing heard yet
+    CHECK(gpsJson(g) == "{\"fix\":false,\"sats\":0,\"in_view\":null,\"receiver\":\"setup\"}");
+    g.nmeaAgeMs.set(200);
+    CHECK(gpsJson(g) == "{\"fix\":false,\"sats\":0,\"in_view\":null,\"receiver\":\"setup\"}");
+    g.setup = hw::GpsSetup::Ok;
+    g.inView.set(12);
+    CHECK(gpsJson(g) == "{\"fix\":false,\"sats\":0,\"in_view\":12,\"receiver\":\"ok\"}");
+    g.fix = true;
+    g.sats = 9;
+    CHECK(gpsJson(g) == "{\"fix\":true,\"sats\":9,\"in_view\":12,\"receiver\":\"ok\"}");
+    g.setup = hw::GpsSetup::Rejected;   // still sends: works
+    CHECK(hw::brief(g).receiver == hw::GpsReceiver::Ok);
+    g.nmeaAgeMs.set(hw::kGpsSilentMs + 1);
+    CHECK(hw::brief(g).receiver == hw::GpsReceiver::Silent);
+    g.setup = hw::GpsSetup::Pending;   // went quiet and is set up again: still silent
+    CHECK(hw::brief(g).receiver == hw::GpsReceiver::Silent);
+    g.nmeaAgeMs = hw::Opt<uint32_t>();
+    g.setup = hw::GpsSetup::NoData;    // never heard at either baud rate
+    CHECK(hw::brief(g).receiver == hw::GpsReceiver::Silent);
 }
 
 static void escapingAndLimits() {
@@ -128,6 +163,9 @@ static void escapingAndLimits() {
     big.power.poeMv.set(-2147483647), big.power.vbusMv.set(-2147483647), big.power.sysMv.set(-2147483647);
     big.power.batMv.set(-2147483647), big.power.batPct.set(-2147483647), big.power.faults.set(-2147483647);
     big.power.chargeMa.set(-2147483647);
+    big.power.battery.set(false);
+    big.power.tempC.set(-99999.9f), big.power.tsPct.set(-99999.9f);
+    big.power.cold = big.power.turningOff = big.power.low = true;
     big.power.settings = {false, 65535, 65535};
     big.power.charge = hw::Charge::Done;
     big.power.source = hw::Source::Battery;
@@ -194,6 +232,7 @@ static void testRequests() {
 int main() {
     allKnown();
     nothingKnown();
+    gpsBrief();
     escapingAndLimits();
     testRequests();
     printf("test_hw: %d checks, %d failed\n", checks, fails);

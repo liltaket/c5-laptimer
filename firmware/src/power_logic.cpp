@@ -7,11 +7,13 @@ hw::Charge charge(uint8_t reg0b) {
     return kStates[(reg0b >> 3) & 3];
 }
 
-bool batteryPresent(const Registers& r) {
+Battery battery(const Registers& r) {
     int mv = batteryMv(r.bat);
-    if (mv < kNoBatteryMv) return false;
-    if (onBattery(r.status)) return true;   // running from it
-    return !(chargeMa(r.charge) == 0 && mv >= 4000);
+    if (mv < kNoBatteryMv) return Battery::Missing;
+    if (onBattery(r.status) || mv < kSurelyFittedMv) return Battery::Fitted;   // running from it, or not full
+    hw::Charge c = charge(r.status);
+    if ((c == hw::Charge::Pre || c == hw::Charge::Fast) && chargeMa(r.charge) >= kFittedChargeMa) return Battery::Fitted;
+    return Battery::Unsure;
 }
 
 int percent(int mv) {
@@ -42,29 +44,35 @@ hw::PowerSettings stepped(const hw::PowerSettings& s) {
     return out;
 }
 
-void describe(const Registers* r, int poeMv, const hw::PowerSettings& settings, bool turningOff, hw::Power& out) {
+void describe(const Registers* r, int poeMv, const Context& c, hw::Power& out) {
     out = hw::Power();
-    out.settings = settings;
-    out.turningOff = turningOff;
+    out.settings = c.settings;
+    out.turningOff = c.turningOff;
+    out.tempC = c.tempC;
+    out.cold = c.cold;
     if (poeMv >= 0) out.poeMv.set(poeMv);
     bool poe = poeMv >= kPoePresentMv;
     if (poe) out.source = hw::Source::Poe;
     if (!r) return;
-    bool battery = onBattery(r->status);
-    if (!battery) out.vbusMv.set(busMv(r->bus));
+    bool onBat = onBattery(r->status);
+    if (!onBat) out.vbusMv.set(busMv(r->bus));
     out.sysMv.set(systemMv(r->sys));
     out.charge = charge(r->status);
     out.chargeMa.set(chargeMa(r->charge));
     out.faults.set(r->faults);
-    bool present = batteryPresent(*r);
+    out.tsPct.set(tsPct(r->ts));
+    Battery b = battery(*r);
+    bool present = b == Battery::Fitted || (b == Battery::Unsure && c.batterySeen);
+    if (b == Battery::Missing) out.battery.set(false);
+    else if (present) out.battery.set(true);
     if (present) {
         int mv = batteryMv(r->bat);
         out.batMv.set(mv);
         out.batPct.set(percent(mv));
-        out.low = battery && mv < kLowWarnMv;
+        out.low = onBat && mv < kLowWarnMv;
     }
     if (!poe) {
-        if (!battery) out.source = hw::Source::Usb;
+        if (!onBat) out.source = hw::Source::Usb;
         else if (present) out.source = hw::Source::Battery;
     }
 }

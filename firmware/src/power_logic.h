@@ -35,12 +35,24 @@ hw::PowerSettings stepped(const hw::PowerSettings& s);
 inline uint8_t chargeCode(const hw::PowerSettings& s) { return (uint8_t)(s.charge ? s.maxMa / 64 : 0); }   // REG04[6:0]
 inline uint8_t fullCode(const hw::PowerSettings& s) { return (uint8_t)(((s.fullMv - 3840) / 16) << 2); }    // REG06[7:2]
 
+// Charging stops while the timer's own temperature is under kColdStopC and
+// starts again over kColdResumeC. Lithium cells must not be charged below
+// 0 C, and it is not known whether the board has a thermistor at the cells.
+// The chip runs warmer than the cells, so a cold chip means colder cells.
+constexpr float kColdStopC = 5.0f, kColdResumeC = 8.0f;
+// A battery is surely fitted when it takes at least this much charge
+// current, or reads under kSurelyFittedMv (an empty input sits at the
+// charge voltage, at least kMinFullMv).
+constexpr int kFittedChargeMa = 100;
+constexpr int kSurelyFittedMv = 3900;
+
 // The ADC and status registers, read together.
 struct Registers {
     uint8_t status = 0;   // REG0B
     uint8_t faults = 0;   // REG0C
     uint8_t bat = 0;      // REG0E
     uint8_t sys = 0;      // REG0F
+    uint8_t ts = 0;       // REG10
     uint8_t bus = 0;      // REG11
     uint8_t charge = 0;   // REG12
 };
@@ -49,6 +61,7 @@ inline int batteryMv(uint8_t reg0e) { return 2304 + 20 * (reg0e & 0x7F); }
 inline int systemMv(uint8_t reg0f) { return 2304 + 20 * (reg0f & 0x7F); }
 inline int busMv(uint8_t reg11) { return 2600 + 100 * (reg11 & 0x7F); }
 inline int chargeMa(uint8_t reg12) { return 50 * (reg12 & 0x7F); }
+inline float tsPct(uint8_t reg10) { return 21.0f + 0.465f * (reg10 & 0x7F); }
 // All ADC results zero: no conversion has finished yet.
 inline bool converted(const Registers& r) { return (r.bat & 0x7F) || (r.sys & 0x7F) || (r.bus & 0x7F); }
 // VBUS_STAT: no input (0) or the charger boosting the battery out (7).
@@ -58,13 +71,36 @@ inline bool onBattery(uint8_t reg0b) {
 }
 hw::Charge charge(uint8_t reg0b);
 // With no battery the BAT pin sits near the charge voltage at 0 mA, so on
-// outside power a full battery and none look the same: both count as none.
-bool batteryPresent(const Registers& r);
+// outside power a full battery and none look the same: Unsure. The caller
+// remembers whether it has seen one (Fitted) since.
+enum class Battery : uint8_t { Unsure, Missing, Fitted };
+Battery battery(const Registers& r);
 // Rough state of charge of one Li-ion cell at rest, 0-100.
 int percent(int mv);
 
+// What the charger's registers do not hold.
+struct Context {
+    hw::PowerSettings settings;
+    bool turningOff = false;
+    bool batterySeen = false;   // Fitted in a reading since, and none Missing
+    hw::Opt<float> tempC;
+    bool cold = false;
+};
 // r null: no charger reading. poeMv < 0: the PoE sense is not working.
-void describe(const Registers* r, int poeMv, const hw::PowerSettings& settings, bool turningOff, hw::Power& out);
+void describe(const Registers* r, int poeMv, const Context& c, hw::Power& out);
+
+// Holds charging off while the timer is cold. An unknown temperature leaves
+// it as it was.
+class ColdGuard {
+public:
+    bool sample(const hw::Opt<float>& tempC) {
+        if (tempC.known) cold_ = cold_ ? tempC.value < kColdResumeC : tempC.value < kColdStopC;
+        return cold_;
+    }
+
+private:
+    bool cold_ = false;
+};
 
 // The cut-off: true once kCutoffReadings readings in a row were under
 // kCutoffMv while running from the battery.

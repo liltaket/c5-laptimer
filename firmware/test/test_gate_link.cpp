@@ -99,7 +99,7 @@ static void testRoundTrip() {
     size_t n = st.reply(q, state, 9, buf, sizeof buf);
     lorapkt::Packet pkt;
     CHECK(lorapkt::decode(buf, n, pkt));
-    pkt.len -= 6;
+    pkt.len -= 10;
     CHECK(decodeReply(pkt, r) && r.havePollLink && r.pollsHeard == 201 && !r.havePower);
     pkt.len -= 2;
     CHECK(decodeReply(pkt, r) && r.seatsSum == seatsSum(state.slots) && !r.havePollLink);
@@ -211,6 +211,14 @@ static void testSlots() {
     CHECK(answer(st, p, s).type == lorapkt::kTypeGatePasses);
 }
 
+// Answers until the timer sends its status.
+static Reply nextStatus(Station& st, const State& state) {
+    Reply r;
+    for (unsigned i = 0; i <= kStatusEvery; ++i)
+        if ((r = answer(st, poll(5, 0, 0, kCmdNone), state)).type == lorapkt::kTypeGateStatus) break;
+    return r;
+}
+
 static void testPower() {
     // The battery as the status carries it.
     Station st(kDefaultNet, 5);
@@ -227,6 +235,10 @@ static void testPower() {
     p.low = false;
     p.turningOff = true;
     p.settings = {false, 512, 4096};
+    p.battery.set(true);
+    p.tempC.set(-3.6f);
+    p.cold = true;
+    p.tsPct.set(50.0f);
     Reply r = answer(st, poll(5, 0, 0, kCmdNone), state);
     CHECK(r.type == lorapkt::kTypeGateStatus && r.havePower);
     const hw::Power& q = r.power;
@@ -235,6 +247,7 @@ static void testPower() {
     CHECK(q.source == hw::Source::Battery && q.charge == hw::Charge::None && !q.low && q.turningOff);
     CHECK(q.chargeMa.value == 0 && q.faults.value == 0x40);
     CHECK(!q.settings.charge && q.settings.maxMa == 512 && q.settings.fullMv == 4096);
+    CHECK(q.battery.known && q.battery.value && q.tempC.value == -4.0f && q.cold && !q.tsPct.known);
     // Charging on USB, low, a current over what a byte holds.
     p.source = hw::Source::Usb;
     p.charge = hw::Charge::Fast;
@@ -242,10 +255,20 @@ static void testPower() {
     p.low = true;
     p.turningOff = false;
     p.settings = {true, 1024, 4208};
-    for (unsigned i = 0; i <= kStatusEvery; ++i) r = answer(st, poll(5, 0, 0, kCmdNone), state);
+    r = nextStatus(st, state);
     CHECK(r.type == lorapkt::kTypeGateStatus && r.power.source == hw::Source::Usb);
     CHECK(r.power.charge == hw::Charge::Fast && r.power.chargeMa.value == 255 * 50 && r.power.low);
     CHECK(!r.power.turningOff && r.power.settings.charge && r.power.settings.maxMa == 1024 && r.power.settings.fullMv == 4208);
+    // A battery not fitted, a hot timer; then neither known.
+    p.battery.set(false);
+    p.tempC.set(200.0f);
+    p.cold = false;
+    r = nextStatus(st, state);
+    CHECK(r.power.battery.known && !r.power.battery.value && r.power.tempC.value == 127.0f && !r.power.cold);
+    p.battery = hw::Opt<bool>();
+    p.tempC = hw::Opt<float>();
+    r = nextStatus(st, state);
+    CHECK(!r.power.battery.known && !r.power.tempC.known);
 
     // The power command, both ways, and refused out of range.
     Poll c = poll(5, 0, 3, kCmdPower);
@@ -273,6 +296,25 @@ static void testPower() {
     d.argLen = kPowerArgs;
     d.cmd = kCmdSetSlot;
     CHECK(!powerArgs(d, got));
+}
+
+static void testGps() {
+    Station st(kDefaultNet, 6);
+    State state;
+    Reply r = nextStatus(st, state);   // not running
+    CHECK(r.havePower && r.gps.receiver == hw::GpsReceiver::Unknown && !r.gps.sats.known && !r.gps.inView.known);
+    state.gps.receiver = hw::GpsReceiver::Ok;
+    state.gps.fix = true;
+    state.gps.sats.set(40);     // more than five bits hold
+    state.gps.inView.set(300);
+    r = nextStatus(st, state);
+    CHECK(r.gps.receiver == hw::GpsReceiver::Ok && r.gps.fix && r.gps.sats.value == 31 && r.gps.inView.value == 254);
+    state.gps.receiver = hw::GpsReceiver::Silent;
+    state.gps.fix = false;
+    state.gps.sats.set(0);
+    state.gps.inView = hw::Opt<int>();
+    r = nextStatus(st, state);
+    CHECK(r.gps.receiver == hw::GpsReceiver::Silent && !r.gps.fix && r.gps.sats.value == 0 && !r.gps.inView.known);
 }
 
 static void testRefused() {
@@ -328,6 +370,7 @@ int main() {
     testCommandsOnce();
     testSlots();
     testPower();
+    testGps();
     testRefused();
     printf("test_gate_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

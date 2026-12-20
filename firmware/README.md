@@ -94,9 +94,14 @@ the computer an address; it stops as soon as another DHCP server answers
 | `http://<address>/update` | firmware update |
 | TCP port 5403 | LapRF, one client at a time (LiveTime) |
 
-The battery shows as `timer.power` in `/api/state`, the same on the timer and
-on a base station over LoRa (there without the PoE, input and system
-voltages). `POST /api/cmd` controls it on both:
+The battery shows as `timer.power` in `/api/state`, and the GPS in short as
+`timer.gps`, the same on the timer and on a base station over LoRa (there
+without the PoE, input and system voltages and the TS pin). A full battery
+on outside power looks like none to the charger. `battery` is then null
+until one has been seen since the timer last lost power. Charging stops
+while the timer's own temperature is below 5 C and starts again above 8 C
+(`cold`). The cells must not be charged below 0 C, and the chip runs warmer
+than they do. `POST /api/cmd` controls the battery on both:
 
 - `cmd=power&charge=0|1&max_ma=256-1024&full_mv=4000-4208` sets charging,
   with what is left out unchanged, and is saved. The current never goes above

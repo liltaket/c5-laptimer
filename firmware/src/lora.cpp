@@ -42,6 +42,7 @@
 #include "freertos/task.h"
 #include "gate_link.h"
 #include "lora_packet.h"
+#include "gps.h"
 #include "power.h"
 #include "race.h"
 #include "sx1281.h"
@@ -180,6 +181,9 @@ gate::State gateState(const sx::Packet& poll) {
     s.pollSnrQ = (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
     s.pollsHeard = (uint8_t)shown.gatePolls;
     power::snapshot(s.power);
+    hw::Gps g;
+    gps::snapshot(g);
+    s.gps = hw::brief(g);
     laprf::SeatInfo seats[laprf::kSeats];
     static_assert(laprf::kSeats == gate::kSeats, "one seat count");
     bool current = false;

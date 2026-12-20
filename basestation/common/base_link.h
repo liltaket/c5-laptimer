@@ -12,9 +12,9 @@
 //                             cmd=poweroff (only while the timer runs on
 //                             its battery)
 //
-// timer.power is hw::formatPower's object (firmware/src/hw_json.h), as the
-// timer last reported it; over the link its PoE, input and system voltages
-// are null.
+// timer.power and timer.gps are hw::formatPower's and hw::formatGps's
+// objects (firmware/src/hw_json.h), as the timer last reported them; over
+// the link the PoE, input and system voltages and the TS pin are null.
 //
 // The timer answers the same two itself (firmware/src/webui.cpp); the shape
 // is in the page's header comment (web/index.html). Passes keep the timer's
@@ -143,6 +143,7 @@ private:
     uint32_t offset_ = 0, offsetAtMs_ = 0;   // this clock minus the timer's
     bool haveStatus_ = false, haveLevels_ = false, havePower_ = false;
     hw::Power power_;
+    hw::GpsBrief gps_;
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received

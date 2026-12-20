@@ -8,7 +8,7 @@ static int checks = 0, fails = 0;
 
 using powerlogic::Registers;
 
-static const hw::PowerSettings kSet;
+static const powerlogic::Context kSet;
 
 static uint8_t batCode(int mv) { return (uint8_t)((mv - 2304) / 20); }
 
@@ -39,11 +39,11 @@ static void percentCurve() {
 
 static void describe() {
     hw::Power p;
-    powerlogic::describe(nullptr, -1, hw::PowerSettings(), false, p);   // nothing known
+    powerlogic::describe(nullptr, -1, powerlogic::Context(), p);   // nothing known
     CHECK(!p.poeMv.known && !p.vbusMv.known && !p.batMv.known && !p.faults.known);
     CHECK(p.source == hw::Source::Unknown && p.charge == hw::Charge::Unknown && !p.low);
 
-    powerlogic::describe(nullptr, 46100, kSet, false, p);
+    powerlogic::describe(nullptr, 46100, kSet, p);
     CHECK(p.poeMv.value == 46100 && p.source == hw::Source::Poe);
 
     // The board today: PoE, VBUS from it, no battery (BAT near the charge voltage at 0 mA).
@@ -53,7 +53,7 @@ static void describe() {
     r.bat = batCode(4204);
     r.sys = 0;
     r.charge = 0;
-    powerlogic::describe(&r, 46100, kSet, false, p);
+    powerlogic::describe(&r, 46100, kSet, p);
     CHECK(p.source == hw::Source::Poe && p.vbusMv.value == 5200 && p.sysMv.value == 2304);
     CHECK(!p.batMv.known && !p.batPct.known && !p.low && p.charge == hw::Charge::Done && p.faults.value == 0);
 
@@ -61,7 +61,7 @@ static void describe() {
     r.status = 0x20 | 0x10;
     r.bat = batCode(3844);
     r.charge = 20;
-    powerlogic::describe(&r, 900, kSet, false, p);
+    powerlogic::describe(&r, 900, kSet, p);
     CHECK(p.source == hw::Source::Usb && p.batMv.value == 3844 && p.batPct.known && !p.low);
     CHECK(p.charge == hw::Charge::Fast && p.chargeMa.value == 1000);
 
@@ -70,16 +70,16 @@ static void describe() {
     r.bat = batCode(3404);
     r.charge = 0;
     r.faults = 0x40;
-    powerlogic::describe(&r, 300, kSet, false, p);
+    powerlogic::describe(&r, 300, kSet, p);
     CHECK(p.source == hw::Source::Battery && !p.vbusMv.known && p.batMv.value == 3404 && p.low);
     CHECK(p.batPct.value == 3 && p.faults.value == 0x40);
     // On battery above the warning level: not low.
     r.bat = batCode(3704);
-    powerlogic::describe(&r, 300, kSet, false, p);
+    powerlogic::describe(&r, 300, kSet, p);
     CHECK(!p.low && p.batPct.value == 21);
     // No input and BAT under 2.5 V: no battery, source unknown.
     r.bat = 0;
-    powerlogic::describe(&r, -1, kSet, false, p);
+    powerlogic::describe(&r, -1, kSet, p);
     CHECK(!p.batMv.known && p.source == hw::Source::Unknown);
 }
 
@@ -100,11 +100,70 @@ static void settings() {
     s = powerlogic::stepped({false, 256, 4000});
     CHECK(s.maxMa == 256 && s.fullMv == 4000 && powerlogic::chargeCode(s) == 0 && powerlogic::fullCode(s) == (10 << 2));
 
-    // The settings and the turn-off are reported as given, also with no reading.
+    // The settings, the turn-off and the temperature are reported as given,
+    // also with no reading.
     hw::Power p;
-    powerlogic::describe(nullptr, -1, {false, 512, 4096}, true, p);
+    powerlogic::Context c;
+    c.settings = {false, 512, 4096};
+    c.turningOff = true;
+    c.tempC.set(3.5f);
+    c.cold = true;
+    powerlogic::describe(nullptr, -1, c, p);
     CHECK(!p.settings.charge && p.settings.maxMa == 512 && p.settings.fullMv == 4096 && p.turningOff);
-    CHECK(!p.chargeMa.known);
+    CHECK(p.tempC.value == 3.5f && p.cold && !p.chargeMa.known && !p.battery.known && !p.tsPct.known);
+}
+
+// A full battery on outside power looks like none: shown once seen.
+static void fullOrMissing() {
+    Registers r;
+    r.status = 0x20 | 0x18;   // input present, charge done
+    r.bus = 0x80 | 26;
+    r.bat = batCode(4184);
+    r.charge = 0;
+    r.ts = 60;
+    CHECK(powerlogic::battery(r) == powerlogic::Battery::Unsure);
+    hw::Power p;
+    powerlogic::Context c;
+    powerlogic::describe(&r, 46100, c, p);
+    CHECK(!p.battery.known && !p.batMv.known && p.tsPct.known && p.tsPct.value > 48.8f && p.tsPct.value < 48.95f);
+    c.batterySeen = true;
+    powerlogic::describe(&r, 46100, c, p);
+    CHECK(p.battery.value && p.batMv.value == 4184 && p.batPct.known && p.source == hw::Source::Poe);
+    // Taking current, or not full: surely fitted. Charging a little: not sure.
+    r.status = 0x20 | 0x10;   // fast charge
+    r.charge = 1;             // 50 mA
+    CHECK(powerlogic::battery(r) == powerlogic::Battery::Unsure);
+    r.charge = 2;             // 100 mA
+    CHECK(powerlogic::battery(r) == powerlogic::Battery::Fitted);
+    r.charge = 0;
+    r.bat = batCode(3884);
+    CHECK(powerlogic::battery(r) == powerlogic::Battery::Fitted);
+    // Running from it.
+    r.status = 0x00;
+    r.bat = batCode(4184);
+    CHECK(powerlogic::battery(r) == powerlogic::Battery::Fitted);
+    // Under 2.5 V: none, whatever was seen.
+    r.bat = 0;
+    CHECK(powerlogic::battery(r) == powerlogic::Battery::Missing);
+    powerlogic::describe(&r, 0, c, p);
+    CHECK(p.battery.known && !p.battery.value && !p.batMv.known);
+}
+
+static void coldGuard() {
+    powerlogic::ColdGuard g;
+    hw::Opt<float> t;
+    CHECK(!g.sample(t));   // unknown: as it was
+    t.set(5.0f);
+    CHECK(!g.sample(t));
+    t.set(4.9f);
+    CHECK(g.sample(t));
+    t.set(7.9f);
+    CHECK(g.sample(t));    // held until over the resume level
+    CHECK(g.sample(hw::Opt<float>()));
+    t.set(8.0f);
+    CHECK(!g.sample(t));
+    t.set(-10.0f);
+    CHECK(g.sample(t));
 }
 
 static void guard() {
@@ -131,6 +190,8 @@ int main() {
     percentCurve();
     describe();
     settings();
+    fullOrMissing();
+    coldGuard();
     guard();
     printf("test_power: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

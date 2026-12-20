@@ -7,7 +7,7 @@ idf_component_register(
          "hwapi.cpp" "signals.cpp" "race.cpp"
     INCLUDE_DIRS "."
     PRIV_REQUIRES esp_wifi esp_phy nvs_flash esp_event esp_timer heap app_update esp_app_format
-                  esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_rmt
+                  esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_tsens esp_driver_uart esp_driver_rmt
                   esp_driver_ledc esp_adc esp_eth esp_netif esp_http_server lwip)
 
 # The web GUI page is gzipped into webui_page.h by tools/webui_header.py
