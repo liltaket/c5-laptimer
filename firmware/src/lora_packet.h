@@ -1,7 +1,6 @@
-// The header in front of every LoRa packet the timer sends or accepts. Today
-// only the hardware test uses it; later a handset will use the same link to
-// start and stop races and read the timer's state, so the header carries a
-// version and a type from the start. The radio adds and checks the CRC.
+// The header in front of every LoRa packet the timer sends or accepts: the
+// hardware test and the gate link to a base station (gate_link.h). The radio
+// adds and checks the CRC.
 //
 //   0  kMagic
 //   1  kVersion
@@ -25,10 +24,13 @@ constexpr uint8_t kVersion = 1;
 constexpr size_t kHeader = 6;
 constexpr size_t kMaxBody = sx::kMaxPayload - kHeader;
 
-// Numbers are kept once given out. Commands from a handset will get their
-// own range when they exist; nothing handles them yet.
+// Numbers are kept once given out.
 enum Type : uint8_t {
-    kTypeTest = 0x01,   // POST /api/hw/test {"what":"lora_tx"}
+    kTypeTest = 0x01,         // POST /api/hw/test {"what":"lora_tx"}
+    kTypeGatePoll = 0x10,     // base station -> timer (gate_link.h)
+    kTypeGateStatus = 0x11,   // timer -> base station
+    kTypeGatePasses = 0x12,
+    kTypeGateSlots = 0x13,
 };
 
 struct Packet {

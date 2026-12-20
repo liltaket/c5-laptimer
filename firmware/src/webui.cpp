@@ -297,6 +297,17 @@ esp_err_t state(httpd_req_t* req) {
     return out.finish();
 }
 
+// Seat 1-8; a checked frequency and threshold, gain -1 unchanged.
+bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
+    Writer w;
+    // Band and channel 0: an explicit custom frequency (laprf_usb.cpp).
+    bool ok = w.add8(1, (uint8_t)slot) && w.add16(0x20, (uint16_t)on) && w.add16(0x21, 0) && w.add16(0x22, 0) &&
+              w.addFloat(0x23, (float)t) && (g < 0 || w.add16(0x24, (uint16_t)g)) &&
+              w.add16(0x25, (uint16_t)(on ? f : (f >= 5180 && f <= 5917 ? f : 0))) && w.queue(0xDA02);
+    ESP_LOGW(kTag, "slot %u: %s %u MHz threshold %u%s", slot, on ? "on" : "off", f, t, ok ? "" : " (not queued)");
+    return ok;
+}
+
 // slot=1..8&on=0|1&f=MHz&t=threshold[&g=gain 0..89]
 esp_err_t setSlot(httpd_req_t* req) {
     char form[160];
@@ -309,22 +320,18 @@ esp_err_t setSlot(httpd_req_t* req) {
     if (slot < 1 || slot > (long)kSlots || on < 0 || on > 1 || t < 0 || t > 4096)
         return replyOk(req, false, "value out of range");
     if (on && (f < 5180 || f > 5917)) return replyOk(req, false, "frequency must be 5180-5917 MHz");
-    Writer w;
-    // Band and channel 0: an explicit custom frequency (laprf_usb.cpp).
-    bool ok = w.add8(1, (uint8_t)slot) && w.add16(0x20, (uint16_t)on) && w.add16(0x21, 0) && w.add16(0x22, 0) &&
-              w.addFloat(0x23, (float)t) && (g < 0 || w.add16(0x24, (uint16_t)g)) &&
-              w.add16(0x25, (uint16_t)(on ? f : (f >= 5180 && f <= 5917 ? f : 0))) && w.queue(0xDA02);
-    ESP_LOGW(kTag, "slot %ld: %s %ld MHz threshold %ld%s", slot, on ? "on" : "off", f, t, ok ? "" : " (not queued)");
-    return replyOk(req, ok, "busy, try again");
+    return replyOk(req, slotFrame((unsigned)slot, on, (uint16_t)f, (uint16_t)t, (int)g), "busy, try again");
 }
 
 // Saves the RF settings like LiveTime's Save (settings record, tag 0x25 = 1).
-esp_err_t save(httpd_req_t* req) {
+bool saveFrame() {
     Writer w;
     bool ok = w.add8(0x25, 1) && w.queue(0xDA07);
     ESP_LOGW(kTag, "save requested");
-    return replyOk(req, ok, "busy, try again");
+    return ok;
 }
+
+esp_err_t save(httpd_req_t* req) { return replyOk(req, saveFrame(), "busy, try again"); }
 
 // drop=wire units: a pass ends this far below the threshold. Saved at once.
 esp_err_t setPassEnd(httpd_req_t* req) {
@@ -442,6 +449,18 @@ void drain(laprf::Core& core, uint64_t nowUs) {
         memset(bestLapMs, 0, sizeof bestLapMs);
         portEXIT_CRITICAL(&lock);
     }
+}
+
+bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats]) {
+    portENTER_CRITICAL(&lock);
+    memcpy(out, seats, sizeof seats);
+    bool have = published;
+    portEXIT_CRITICAL(&lock);
+    return have;
+}
+
+bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain) {
+    return seat0Based < kSlots && slotFrame(seat0Based + 1, on, mhz, threshold, gain) && saveFrame();
 }
 
 void pass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {

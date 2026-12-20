@@ -1,0 +1,194 @@
+#include "gate_link.h"
+
+#include <string.h>
+
+namespace gate {
+namespace {
+
+constexpr size_t kCommon = 6;
+constexpr size_t kPassBytes = 9;
+constexpr size_t kStatusBytes = kCommon + 11;
+constexpr size_t kSlotBytes = 4;
+static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
+static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
+static_assert(kStatusBytes <= lorapkt::kMaxBody, "status fits one packet");
+static_assert(kSeats % kSlotsPerReply == 0, "whole slot pages");
+
+struct Out {
+    uint8_t* p;
+    size_t n = 0;
+    void u8(uint8_t v) { p[n++] = v; }
+    void u16(uint16_t v) { u8((uint8_t)v), u8((uint8_t)(v >> 8)); }
+    void u32(uint32_t v) { u16((uint16_t)v), u16((uint16_t)(v >> 16)); }
+};
+
+struct In {
+    const uint8_t* p;
+    size_t n = 0;
+    uint8_t u8() { return p[n++]; }
+    uint16_t u16() {
+        uint16_t lo = u8();
+        return (uint16_t)(lo | (u8() << 8));
+    }
+    uint32_t u32() {
+        uint32_t lo = u16();
+        return lo | ((uint32_t)u16() << 16);
+    }
+};
+
+}  // namespace
+
+size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap) {
+    if (p.argLen > kMaxArgs) return 0;
+    uint8_t body[lorapkt::kMaxBody];
+    Out o{body};
+    o.u16(p.net);
+    o.u16(p.boot);
+    o.u16(p.ack);
+    o.u8(p.cmdSeq);
+    o.u8(p.cmd);
+    memcpy(body + o.n, p.args, p.argLen);
+    return lorapkt::encode(lorapkt::kTypeGatePoll, seq, body, o.n + p.argLen, out, cap);
+}
+
+bool decodePoll(const lorapkt::Packet& in, Poll& out) {
+    if (in.type != lorapkt::kTypeGatePoll || in.len < 8) return false;
+    In i{in.body};
+    out = Poll();
+    out.net = i.u16();
+    out.boot = i.u16();
+    out.ack = i.u16();
+    out.cmdSeq = i.u8();
+    out.cmd = i.u8();
+    out.argLen = (uint8_t)(in.len - 8);
+    memcpy(out.args, in.body + 8, out.argLen);
+    return out.net != 0;
+}
+
+bool decodeReply(const lorapkt::Packet& in, Reply& out) {
+    out = Reply();
+    if (in.len < kCommon) return false;
+    In i{in.body};
+    out.type = in.type;
+    out.net = i.u16();
+    out.boot = i.u16();
+    out.cmdAck = i.u8();
+    out.race = i.u8();
+    switch (in.type) {
+    case lorapkt::kTypeGateStatus:
+        if (in.len != kStatusBytes) return false;
+        out.nowMs = i.u32();
+        out.raceStartMs = i.u32();
+        out.seatsOn = i.u8();
+        out.pollRssi = (int8_t)i.u8();
+        out.waiting = i.u8();
+        return true;
+    case lorapkt::kTypeGatePasses:
+        out.count = i.u8();
+        if (out.count > kPassesPerReply || in.len != kCommon + 1 + out.count * kPassBytes) return false;
+        for (unsigned k = 0; k < out.count; ++k) {
+            Pass& p = out.passes[k];
+            p.id = i.u16();
+            p.seat = i.u8();
+            p.ms = i.u32();
+            p.peak = i.u16();
+        }
+        return true;
+    case lorapkt::kTypeGateSlots:
+        if (in.len != kCommon + 1 + kSlotsPerReply * kSlotBytes) return false;
+        out.first = i.u8();
+        if (out.first % kSlotsPerReply || out.first >= kSeats) return false;
+        for (unsigned k = 0; k < kSlotsPerReply; ++k) {
+            uint16_t f = i.u16();
+            out.slots[k].on = f & 0x8000;
+            out.slots[k].mhz = f & 0x7FFF;
+            out.slots[k].threshold = i.u16();
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool setSlotArgs(const Poll& p, SetSlot& out) {
+    if (p.cmd != kCmdSetSlot || p.argLen != 7) return false;
+    In i{p.args};
+    out.seat = i.u8();
+    out.on = i.u8() != 0;
+    out.mhz = i.u16();
+    out.threshold = i.u16();
+    uint8_t g = i.u8();
+    out.gain = g == 255 ? -1 : g;
+    if (out.seat >= kSeats || out.threshold > 4096 || (out.gain > 89)) return false;
+    return !out.on || (out.mhz >= 5180 && out.mhz <= 5917);
+}
+
+bool raceStartDelay(const Poll& p, uint16_t* ms) {
+    if (p.cmd != kCmdRaceStart || p.argLen != 2) return false;
+    *ms = (uint16_t)(p.args[0] | (p.args[1] << 8));
+    return true;
+}
+
+void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
+    if (waiting() == kKept) {
+        ++first_;
+        ++dropped_;
+    }
+    Pass& p = kept_[next_ % kKept];
+    p.id = next_++;
+    p.seat = seat;
+    p.ms = ms;
+    p.peak = peak;
+}
+
+bool Station::accept(const Poll& p) {
+    if (p.boot == boot_) {
+        // The ack confirms every pass up to it; one outside the passes held
+        // (from before a drop, or garbage) confirms nothing.
+        uint16_t confirmed = (uint16_t)(p.ack + 1 - first_);
+        if (confirmed <= waiting()) first_ = (uint16_t)(first_ + confirmed);
+    }
+    return p.cmd != kCmdNone && p.cmdSeq != 0 && p.cmdSeq != cmdAck_;
+}
+
+size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap) const {
+    uint8_t body[lorapkt::kMaxBody];
+    Out o{body};
+    o.u16(net_);
+    o.u16(boot_);
+    o.u8(cmdAck_);
+    o.u8(s.race);
+    uint8_t type;
+    uint8_t first = 0;
+    if (p.cmd == kCmdGetSlots && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
+        (first = p.args[0]) < kSeats) {
+        type = lorapkt::kTypeGateSlots;
+        o.u8(first);
+        for (unsigned k = 0; k < kSlotsPerReply; ++k) {
+            const Slot& sl = s.slots[first + k];
+            o.u16((uint16_t)((sl.mhz & 0x7FFF) | (sl.on ? 0x8000 : 0)));
+            o.u16(sl.threshold);
+        }
+    } else if (waiting()) {
+        type = lorapkt::kTypeGatePasses;
+        unsigned n = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
+        o.u8((uint8_t)n);
+        for (unsigned k = 0; k < n; ++k) {
+            const Pass& ps = kept_[(uint16_t)(first_ + k) % kKept];
+            o.u16(ps.id);
+            o.u8(ps.seat);
+            o.u32(ps.ms);
+            o.u16(ps.peak);
+        }
+    } else {
+        type = lorapkt::kTypeGateStatus;
+        o.u32(s.nowMs);
+        o.u32(s.raceStartMs);
+        o.u8(s.seatsOn);
+        o.u8((uint8_t)s.pollRssi);
+        o.u8((uint8_t)waiting());
+    }
+    return lorapkt::encode(type, seq, body, o.n, out, cap);
+}
+
+}  // namespace gate

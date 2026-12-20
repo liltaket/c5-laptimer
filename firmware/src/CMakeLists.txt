@@ -3,7 +3,7 @@ idf_component_register(
          "laprf_usb.cpp" "laprf_outbox.cpp" "laprf_tcp.cpp" "webui.cpp"
          "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp"
          "eth.cpp" "netname.cpp" "mdns.cpp" "power.cpp" "gps.cpp" "leds.cpp"
-         "periph.cpp" "power_logic.cpp" "gps_nmea.cpp" "sx1281.cpp" "lora_packet.cpp" "lora.cpp" "hw_json.cpp"
+         "periph.cpp" "power_logic.cpp" "gps_nmea.cpp" "sx1281.cpp" "lora_packet.cpp" "gate_link.cpp" "lora.cpp" "hw_json.cpp"
          "hwapi.cpp" "signals.cpp"
     INCLUDE_DIRS "."
     PRIV_REQUIRES esp_wifi esp_phy nvs_flash esp_event esp_timer heap app_update esp_app_format

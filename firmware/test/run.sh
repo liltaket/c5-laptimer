@@ -18,7 +18,7 @@ build() {
 }
 
 tests=(test_meter test_scan_core test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
-       test_lora test_gps test_power test_signals test_hw)
+       test_lora test_gate_link test_gps test_power test_signals test_hw)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
 build test_laprf_usb laprf_usb.cpp
@@ -27,6 +27,7 @@ build test_boot_policy boot_policy.cpp
 build test_direct_dhcp direct_dhcp.cpp
 build test_mdns mdns.cpp
 build test_lora sx1281.cpp lora_packet.cpp
+build test_gate_link lora_packet.cpp gate_link.cpp
 build test_gps gps_nmea.cpp
 build test_power power_logic.cpp
 build test_signals signals.cpp

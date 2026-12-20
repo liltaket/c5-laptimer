@@ -9,6 +9,7 @@
 #include "esp_timer.h"
 #include "laprf_usb.h"
 #include "leds.h"
+#include "lora.h"
 #include "nvs.h"
 
 namespace timing {
@@ -93,6 +94,11 @@ void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
     laprfCore.sample((uint8_t)slot, rssi, now - age);
 }
 
+void onPass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
+    webui::pass(slot, peakMonoUs, peak);
+    lora::pass(slot, peakMonoUs, peak);
+}
+
 void feed(uint8_t byte) { laprfCore.feed(byte, (uint64_t)esp_timer_get_time()); }
 
 }  // namespace
@@ -104,7 +110,7 @@ void begin(scan::RadioPort& radio, bool radioOk) {
     uint8_t mac[6] = {};
     esp_efuse_mac_get_default(mac);
     laprfCore.setDecoderId(laprf::decoderIdFromMac(mac));
-    laprfCore.onPass = webui::pass;
+    laprfCore.onPass = onPass;
     leds::setRadioFault(!radioOk);
     laprfCore.onRaceState = leds::raceState;
     laprfCore.begin((uint64_t)esp_timer_get_time(), radioOk, kStartupMhz, kStartupThreshold, kLiveTimeMode);

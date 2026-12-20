@@ -1,0 +1,146 @@
+// The wireless gate link between the timer and a base station, over the
+// LoRa packet header (lora_packet.h). The base station asks, the timer
+// answers: the timer transmits only in reply to a poll addressed to its
+// network, so the two never talk at once and the timer's share of 2.4 GHz
+// stays small next to the pilots' own radio links.
+//
+// Poll (base -> timer), type kTypePoll:
+//   0 net (2)  1-65535; both sides must use the same
+//   2 boot (2) the timer boot the base last heard (0: none yet)
+//   4 ack (2)  the newest pass id the base holds from that boot
+//   6 cmdSeq   1-255; a new value is a new command, the same one a resend
+//   7 cmd      Cmd, then its arguments
+//
+// Every reply (timer -> base) starts with:
+//   0 net (2), 2 boot (2), 4 cmdAck (the last cmdSeq carried out), 5 race
+// and goes on with:
+//   kTypeStatus: nowMs (4), raceStartMs (4), seats on (bit per seat),
+//                poll RSSI (int8 dBm), passes waiting
+//   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
+//   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
+//
+// Times are the timer's milliseconds since boot. Passes are numbered from 1
+// in each boot (boot is a random nonzero number per start); the timer sends
+// the oldest ones newer than the poll's ack until the base has them all.
+//
+// No authentication yet: anyone who speaks this on the network id can start
+// a race. No ESP-IDF here: test/test_gate_link.cpp; the base station
+// (basestation/) builds this file too.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "lora_packet.h"
+
+namespace gate {
+
+constexpr uint16_t kDefaultNet = 0xC5A7;
+constexpr unsigned kSeats = 8;
+constexpr unsigned kPassesPerReply = 2;
+constexpr unsigned kSlotsPerReply = 4;
+constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
+
+enum Cmd : uint8_t {
+    kCmdNone = 0,
+    kCmdRaceStart = 1,   // delay ms (2): the race starts that long after the command
+    kCmdRaceStop = 2,
+    kCmdSetSlot = 3,     // seat 0-7, on, MHz (2), threshold (2), gain (0-89, 255 unchanged); saved
+    kCmdGetSlots = 4,    // first seat (0 or 4): the reply is kTypeSlots
+};
+
+enum Race : uint8_t { kRaceStopped = 0, kRaceStaging = 1, kRaceRunning = 2 };
+
+struct Poll {
+    uint16_t net = 0, boot = 0, ack = 0;
+    uint8_t cmdSeq = 0, cmd = kCmdNone;
+    uint8_t argLen = 0;
+    uint8_t args[kMaxArgs] = {};
+};
+
+struct Pass {
+    uint16_t id = 0;
+    uint8_t seat = 0;
+    uint32_t ms = 0;
+    uint16_t peak = 0;
+};
+
+struct Slot {
+    bool on = false;
+    uint16_t mhz = 0, threshold = 0;
+};
+
+// What the timer reports; filled by the caller for each reply.
+struct State {
+    uint32_t nowMs = 0, raceStartMs = 0;
+    uint8_t race = kRaceStopped;
+    uint8_t seatsOn = 0;
+    int8_t pollRssi = 0;
+    Slot slots[kSeats];
+};
+
+struct Reply {
+    uint8_t type = 0;
+    uint16_t net = 0, boot = 0;
+    uint8_t cmdAck = 0, race = 0;
+    // kTypeStatus
+    uint32_t nowMs = 0, raceStartMs = 0;
+    uint8_t seatsOn = 0, waiting = 0;
+    int8_t pollRssi = 0;
+    // kTypePasses
+    uint8_t count = 0;
+    Pass passes[kPassesPerReply];
+    // kTypeSlots
+    uint8_t first = 0;
+    Slot slots[kSlotsPerReply];
+};
+
+// Base station side. Returns the packet size, 0 if args do not fit.
+size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap);
+// False for a packet that is not a reply of this format.
+bool decodeReply(const lorapkt::Packet& in, Reply& out);
+// Timer side.
+bool decodePoll(const lorapkt::Packet& in, Poll& out);
+
+struct SetSlot {
+    uint8_t seat;
+    bool on;
+    uint16_t mhz, threshold;
+    int gain;   // -1: unchanged
+};
+// The arguments of kCmdSetSlot; false if out of range.
+bool setSlotArgs(const Poll& p, SetSlot& out);
+bool raceStartDelay(const Poll& p, uint16_t* ms);
+
+// The timer's end of the link: the passes not yet confirmed and the last
+// command carried out. Not thread-safe: the caller serialises it.
+class Station {
+public:
+    static constexpr unsigned kKept = 32;   // passes held while the base is away
+
+    Station(uint16_t net, uint16_t boot) : net_(net), boot_(boot ? boot : 1) {}
+    uint16_t net() const { return net_; }
+    uint16_t boot() const { return boot_; }
+
+    // A pass from the timing chain. When kKept passes wait, the oldest goes.
+    void addPass(uint8_t seat, uint32_t ms, uint16_t peak);
+    // A poll for this network: takes its ack. True if its command is new
+    // and must be carried out now (then call done(), even if it failed).
+    bool accept(const Poll& p);
+    void done(const Poll& p) { cmdAck_ = p.cmdSeq; }
+    // The reply to p: slots if asked for, else waiting passes, else status.
+    size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap) const;
+
+    unsigned waiting() const { return (unsigned)(next_ - first_); }
+    uint32_t dropped() const { return dropped_; }
+
+private:
+    uint16_t net_, boot_;
+    uint8_t cmdAck_ = 0;
+    uint16_t next_ = 1;    // id of the next pass
+    uint16_t first_ = 1;   // oldest id not yet confirmed
+    uint32_t dropped_ = 0;
+    Pass kept_[kKept];
+};
+
+}  // namespace gate

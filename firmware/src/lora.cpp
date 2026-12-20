@@ -1,7 +1,8 @@
 // The SX1281 on the shared SPI bus (CS GPIO23, BUSY 24, DIO1 25, RESET 26)
 // behind the AT2401C front end (TXEN GPIO4, RXEN GPIO5). sx1281.cpp holds
 // the driver and the transmit limits; this file gives it the pins and the
-// bus, keeps it receiving, and measures the noise floor.
+// bus, keeps it receiving, measures the noise floor, and answers a base
+// station's polls (gate_link.h): passes, race start and stop, seat settings.
 //
 // Receive: LoRa at 2440 MHz, SF7, 812 kHz, CR 4/5, explicit header, CRC on:
 // the board test firmware's settings, so a second board running it can send
@@ -10,9 +11,13 @@
 //
 // The SPI bus is the W5500's too: each transfer is a few bytes at 8 MHz and
 // takes the bus on its own (spi_device_transmit), so Ethernet never waits
-// long. The chip is polled from the peripheral task every 100 ms; DIO1
-// (RxDone) only sets a flag. Transfers use one small DMA-capable buffer
+// long. The chip is served from the peripheral task, which DIO1 (RxDone)
+// wakes, and every 100 ms. Transfers use one small DMA-capable buffer
 // allocated once.
+//
+// A reply to the base station is sent from the peripheral task too, below
+// the scan: it costs the scan nothing, and the amplifier may stay on a few
+// milliseconds past the packet until the scan lends the CPU again.
 #include "lora.h"
 
 #include <string.h>
@@ -23,12 +28,15 @@
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_rom_gpio.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "gate_link.h"
+#include "leds.h"
 #include "lora_packet.h"
 #include "sx1281.h"
 
@@ -42,6 +50,8 @@ constexpr int kNoiseReadings = 4;
 constexpr int kTestPackets = 5;
 constexpr int kTestDbm = -18;
 static_assert(kTestDbm == sx::kMinTxDbm && sx::txPowerAllowed(kTestDbm), "the test sends at the lowest power");
+constexpr int kLinkDbm = sx::kMaxTxDbm;   // replies to the base station
+static_assert(sx::txPowerAllowed(kLinkDbm), "inside the driver's limits");
 static_assert(sx::kFrequencyHz == (uint32_t)kFreqMhz * 1000000u, "one frequency");
 constexpr size_t kXfer = 3 + sx::kMaxPayload;   // the longest transfer (ReadBuffer)
 // The receive half starts on a word boundary too: the SPI driver copies an
@@ -78,6 +88,7 @@ EspHal hal;
 sx::Radio radio(hal);
 SemaphoreHandle_t lock;   // the radio: peripheral task and the transmit test
 volatile bool rxDone;     // DIO1 rose
+TaskHandle_t waiter;      // the peripheral task, woken by DIO1
 
 // Shown by /api/hw; written under lock.
 struct Shown {
@@ -89,11 +100,93 @@ struct Shown {
     uint32_t packets = 0, ours = 0;
     float lastRssi = 0;
     bool haveRssi = false;
+    uint32_t gatePolls = 0;
 } shown;
+
+// The gate link. Passes come from the scan task, so the station is guarded
+// by a short critical section; the race state by its own writers' order.
+portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
+gate::Station* station;
+volatile uint8_t race = gate::kRaceStopped;
+volatile uint32_t raceStartMs;
+esp_timer_handle_t startTimer;
 int64_t nextStartUs, nextNoiseUs;
 uint16_t txSeq;
 
-void onDio1(void*) { rxDone = true; }
+void IRAM_ATTR onDio1(void*) {
+    rxDone = true;
+    BaseType_t woken = pdFALSE;
+    if (waiter) vTaskNotifyGiveFromISR(waiter, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+// The start signal at the start time, not at the next poll.
+void onRaceStart(void*) {
+    race = gate::kRaceRunning;
+    leds::raceState(1);
+}
+
+void raceStart(uint16_t delayMs) {
+    esp_timer_stop(startTimer);   // fails harmlessly if it is not running
+    raceStartMs = nowMs() + delayMs;
+    race = gate::kRaceStaging;
+    if (!delayMs || esp_timer_start_once(startTimer, delayMs * 1000ULL) != ESP_OK) onRaceStart(nullptr);
+    ESP_LOGW(kTag, "gate: race starts in %u ms", delayMs);
+}
+
+void raceStop() {
+    esp_timer_stop(startTimer);
+    race = gate::kRaceStopped;
+    leds::raceState(0);
+    ESP_LOGW(kTag, "gate: race stopped");
+}
+
+void execute(const gate::Poll& q) {
+    switch (q.cmd) {
+    case gate::kCmdRaceStart: {
+        uint16_t delay;
+        if (gate::raceStartDelay(q, &delay)) raceStart(delay);
+        else ESP_LOGW(kTag, "gate: bad race start");
+        break;
+    }
+    case gate::kCmdRaceStop:
+        raceStop();
+        break;
+    case gate::kCmdSetSlot: {
+        gate::SetSlot a;
+        if (!gate::setSlotArgs(q, a)) {
+            ESP_LOGW(kTag, "gate: bad seat setting");
+        } else if (!webui::queueSlot(a.seat, a.on, a.mhz, a.threshold, a.gain)) {
+            ESP_LOGW(kTag, "gate: seat %u not set (busy)", a.seat + 1);
+        }
+        break;
+    }
+    default:   // kCmdGetSlots is answered by the reply
+        break;
+    }
+}
+
+[[maybe_unused]] gate::State gateState(float pollRssi) {   // unused in a build that cannot transmit
+    gate::State s;
+    s.nowMs = nowMs();
+    s.raceStartMs = raceStartMs;
+    s.race = race;
+    s.pollRssi = (int8_t)(pollRssi < -128 ? -128 : pollRssi > 0 ? 0 : pollRssi);
+    laprf::SeatInfo seats[laprf::kSeats];
+    static_assert(laprf::kSeats == gate::kSeats, "one seat count");
+    if (webui::seatSnapshot(seats)) {
+        for (unsigned i = 0; i < gate::kSeats; ++i) {
+            s.slots[i].on = seats[i].enabled;
+            s.slots[i].mhz = seats[i].frequency;
+            float t = seats[i].threshold;
+            s.slots[i].threshold = (uint16_t)(t < 0 ? 0 : t > 4096 ? 4096 : t);
+            if (seats[i].enabled) s.seatsOn |= (uint8_t)(1u << i);
+        }
+    }
+    return s;
+}
 
 // GPIO4 and GPIO5 are JTAG pins after reset, so the pad is switched to plain
 // GPIO. The level is set first so an output never starts high.
@@ -131,6 +224,39 @@ void start(int64_t nowUs) {
     nextNoiseUs = nowUs;
 }
 
+// A poll for this timer: its command carried out once, and the reply sent.
+// True if it was one.
+bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
+    gate::Poll q;
+    if (!station || !gate::decodePoll(d, q) || q.net != station->net()) return false;
+    if (!shown.gatePolls++) ESP_LOGW(kTag, "gate: base station heard at %.0f dBm", p.rssiDbm);
+    portENTER_CRITICAL(&stationLock);
+    bool fresh = station->accept(q);
+    portEXIT_CRITICAL(&stationLock);
+    if (fresh) {
+        execute(q);
+        portENTER_CRITICAL(&stationLock);
+        station->done(q);
+        portEXIT_CRITICAL(&stationLock);
+    }
+#if C5LT_LORA_TX
+    gate::State s = gateState(p.rssiDbm);
+    uint8_t out[sx::kMaxPayload];
+    portENTER_CRITICAL(&stationLock);
+    size_t n = station->reply(q, s, txSeq++, out, sizeof out);
+    portEXIT_CRITICAL(&stationLock);
+    sx::TxResult tx;
+    radio.arm();
+    if (!n || !radio.transmit(out, n, kLinkDbm, tx)) {
+        failed("SX1281 transmit");
+    } else if (!radio.startReceive(true)) {
+        failed("SX1281 receive");
+    }
+    rxDone = false;
+#endif
+    return true;
+}
+
 void receive() {
     for (int i = 0; i < 4; ++i) {   // a few at most per poll
         sx::Packet p;
@@ -141,7 +267,9 @@ void receive() {
         shown.lastRssi = p.rssiDbm;
         shown.haveRssi = true;
         lorapkt::Packet d;
-        if (lorapkt::decode(p.data, p.len, d)) ++shown.ours;   // nothing acts on them yet
+        if (!lorapkt::decode(p.data, p.len, d)) continue;
+        ++shown.ours;
+        if (answer(p, d)) return;   // receiving again after the reply
     }
 }
 
@@ -161,6 +289,12 @@ void measureNoise() {
 
 void begin() {
     lock = xSemaphoreCreateMutex();
+    static gate::Station st(gate::kDefaultNet, (uint16_t)(esp_random() | 1));
+    esp_timer_create_args_t start = {};
+    start.callback = onRaceStart;
+    start.name = "race start";
+    if (esp_timer_create(&start, &startTimer) == ESP_OK) station = &st;
+    else ESP_LOGE(kTag, "no race start timer: gate link off");
     hal.buf = (uint8_t*)heap_caps_aligned_alloc(4, kRxOffset + kXfer, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!lock || !hal.buf) {
         ESP_LOGE(kTag, "no memory: LoRa off");
@@ -188,6 +322,7 @@ void begin() {
 
 void poll(int64_t nowUs) {
     if (!lock || !hal.spi) return;
+    if (!waiter) waiter = xTaskGetCurrentTaskHandle();
     if (xSemaphoreTake(lock, 0) != pdTRUE) return;   // a transmit test is running
     if (!radio.ready()) {
         if (nowUs >= nextStartUs) start(nowUs);
@@ -220,6 +355,7 @@ void snapshot(hw::Lora& out) {
     if (shown.haveNoise) out.noiseDbm.set(shown.noise);
     out.rxPackets = shown.packets;
     if (shown.haveRssi) out.lastRssiDbm.set(shown.lastRssi);
+    out.gatePolls = shown.gatePolls;
     xSemaphoreGive(lock);
 }
 
@@ -276,6 +412,13 @@ TxTest txTest() {
     xSemaphoreGive(lock);
     return r;
 #endif
+}
+
+void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak) {
+    if (!station) return;
+    portENTER_CRITICAL(&stationLock);
+    station->addPass(slot0Based, (uint32_t)(peakMonoUs / 1000), peak);
+    portEXIT_CRITICAL(&stationLock);
 }
 
 }  // namespace lora

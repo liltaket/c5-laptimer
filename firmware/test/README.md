@@ -19,6 +19,7 @@ it on every push.
 | `test_direct_dhcp.cpp` | direct-cable DHCP mode (`direct_dhcp.cpp`) |
 | `test_mdns.cpp` | mDNS queries and answers for the timer's name (`mdns.cpp`) |
 | `test_lora.cpp` | SX1281 driver against a simulated chip, LoRa packet header (`sx1281.cpp`, `lora_packet.cpp`) |
+| `test_gate_link.cpp` | the gate link: polls, pass acks and resends, commands once (`gate_link.cpp`) |
 | `test_gps.cpp` | NMEA parsing and the timer clock against the time pulse (`gps_nmea.cpp`) |
 | `test_power.cpp` | charger readings and the low-battery cut-off (`power_logic.cpp`) |
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |

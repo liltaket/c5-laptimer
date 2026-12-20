@@ -1,0 +1,197 @@
+// The gate link (src/gate_link.cpp): polls and replies through the LoRa
+// header, pass delivery with acks and resends, command dedup, and what is
+// refused.
+#include <stdio.h>
+#include <string.h>
+
+#include "gate_link.h"
+
+static int checks = 0, fails = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+using namespace gate;
+
+// One poll from the base through the air to the timer.
+static Poll overAir(const Poll& p) {
+    uint8_t buf[sx::kMaxPayload];
+    size_t n = encodePoll(p, 7, buf, sizeof buf);
+    CHECK(n > 0);
+    lorapkt::Packet pkt;
+    CHECK(lorapkt::decode(buf, n, pkt));
+    Poll got;
+    CHECK(decodePoll(pkt, got));
+    return got;
+}
+
+// The timer's reply to p, decoded as the base sees it.
+static Reply answer(Station& st, const Poll& p, const State& s = State()) {
+    uint8_t buf[sx::kMaxPayload];
+    size_t n = st.reply(p, s, 9, buf, sizeof buf);
+    CHECK(n > 0 && n <= sx::kMaxPayload);
+    lorapkt::Packet pkt;
+    CHECK(lorapkt::decode(buf, n, pkt));
+    Reply r;
+    CHECK(decodeReply(pkt, r));
+    return r;
+}
+
+static Poll poll(uint16_t boot, uint16_t ack, uint8_t cmdSeq = 0, uint8_t cmd = kCmdNone) {
+    Poll p;
+    p.net = kDefaultNet;
+    p.boot = boot;
+    p.ack = ack;
+    p.cmdSeq = cmdSeq;
+    p.cmd = cmd;
+    return p;
+}
+
+static void testRoundTrip() {
+    Poll p = poll(0x1234, 0xBEEF, 5, kCmdSetSlot);
+    const uint8_t args[] = {3, 1, 0x98, 0x16, 0xF4, 0x01, 255};   // seat 3, 5784 MHz, 500, gain unchanged
+    memcpy(p.args, args, sizeof args);
+    p.argLen = sizeof args;
+    Poll q = overAir(p);
+    CHECK(q.net == kDefaultNet && q.boot == 0x1234 && q.ack == 0xBEEF && q.cmdSeq == 5 && q.cmd == kCmdSetSlot);
+    SetSlot s;
+    CHECK(setSlotArgs(q, s));
+    CHECK(s.seat == 3 && s.on && s.mhz == 5784 && s.threshold == 500 && s.gain == -1);
+
+    Station st(kDefaultNet, 77);
+    State state;
+    state.nowMs = 123456789;
+    state.raceStartMs = 120000000;
+    state.race = kRaceRunning;
+    state.seatsOn = 0x0B;
+    state.pollRssi = -97;
+    Reply r = answer(st, q, state);
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.net == kDefaultNet && r.boot == 77);
+    CHECK(r.nowMs == 123456789 && r.raceStartMs == 120000000 && r.race == kRaceRunning);
+    CHECK(r.seatsOn == 0x0B && r.pollRssi == -97 && r.waiting == 0);
+}
+
+static void testPassesAckAndResend() {
+    Station st(kDefaultNet, 42);
+    st.addPass(0, 1000, 900);
+    st.addPass(3, 2000, 950);
+    st.addPass(6, 3000, 1000);
+    // The base has never heard this boot: oldest passes first, two a reply.
+    Reply r = answer(st, poll(0, 0));
+    CHECK(r.type == lorapkt::kTypeGatePasses && r.count == 2);
+    CHECK(r.passes[0].id == 1 && r.passes[0].seat == 0 && r.passes[0].ms == 1000 && r.passes[0].peak == 900);
+    CHECK(r.passes[1].id == 2 && r.passes[1].seat == 3);
+    st.accept(poll(0, 2));   // an ack for another boot confirms nothing
+    CHECK(st.waiting() == 3);
+    // The reply was lost: the same ack brings the same passes again.
+    st.accept(poll(42, 0));
+    CHECK(answer(st, poll(42, 0)).passes[0].id == 1);
+    st.accept(poll(42, 2));
+    CHECK(st.waiting() == 1);
+    r = answer(st, poll(42, 2));
+    CHECK(r.count == 1 && r.passes[0].id == 3 && r.passes[0].seat == 6);
+    st.accept(poll(42, 3));
+    CHECK(st.waiting() == 0);
+    CHECK(answer(st, poll(42, 3)).type == lorapkt::kTypeGateStatus);
+    // An ack from before the passes held, or from the future, changes nothing.
+    st.addPass(1, 4000, 800);
+    st.accept(poll(42, 1));
+    CHECK(st.waiting() == 1);
+    st.accept(poll(42, 9));
+    CHECK(st.waiting() == 1);
+}
+
+static void testOverflowDropsOldest() {
+    Station st(kDefaultNet, 1);
+    for (unsigned i = 0; i < Station::kKept + 3; ++i) st.addPass(0, i, 0);
+    CHECK(st.waiting() == Station::kKept && st.dropped() == 3);
+    CHECK(answer(st, poll(1, 0)).passes[0].id == 4);
+    st.accept(poll(1, Station::kKept + 3));
+    CHECK(st.waiting() == 0);
+}
+
+static void testCommandsOnce() {
+    Station st(kDefaultNet, 5);
+    CHECK(!st.accept(poll(5, 0, 0, kCmdNone)));
+    Poll start = poll(5, 0, 1, kCmdRaceStart);
+    start.args[0] = 0xB8, start.args[1] = 0x0B;   // 3000 ms
+    start.argLen = 2;
+    uint16_t delay = 0;
+    CHECK(raceStartDelay(start, &delay) && delay == 3000);
+    CHECK(st.accept(start));
+    st.done(start);
+    CHECK(answer(st, start).cmdAck == 1);
+    CHECK(!st.accept(start));                          // a resend is not carried out twice
+    CHECK(st.accept(poll(5, 0, 2, kCmdRaceStop)));     // the next one is
+    CHECK(!st.accept(poll(5, 0, 0, kCmdRaceStop)));    // sequence 0 never is
+}
+
+static void testSlots() {
+    Station st(kDefaultNet, 5);
+    st.addPass(0, 1, 1);   // a slot request is answered before passes
+    State s;
+    for (unsigned i = 0; i < kSeats; ++i) s.slots[i] = {i % 2 == 0, (uint16_t)(5658 + i), (uint16_t)(1000 + i)};
+    Poll p = poll(5, 0, 3, kCmdGetSlots);
+    p.args[0] = 4;
+    p.argLen = 1;
+    Reply r = answer(st, p, s);
+    CHECK(r.type == lorapkt::kTypeGateSlots && r.first == 4);
+    CHECK(r.slots[0].on && r.slots[0].mhz == 5662 && r.slots[0].threshold == 1004);
+    CHECK(!r.slots[1].on && r.slots[3].mhz == 5665);
+    p.args[0] = 2;   // not a page start: passes instead
+    CHECK(answer(st, p, s).type == lorapkt::kTypeGatePasses);
+}
+
+static void testRefused() {
+    Poll p = poll(1, 0, 1, kCmdSetSlot);
+    const uint8_t badMhz[] = {0, 1, 0x10, 0x27, 0, 0, 255};   // 10000 MHz
+    memcpy(p.args, badMhz, sizeof badMhz);
+    p.argLen = sizeof badMhz;
+    SetSlot s;
+    CHECK(!setSlotArgs(p, s));
+    p.args[1] = 0;   // off: the frequency does not matter
+    CHECK(setSlotArgs(p, s) && !s.on);
+    p.args[0] = 8;   // no ninth seat
+    CHECK(!setSlotArgs(p, s));
+    p.args[0] = 0, p.args[6] = 90;   // gain over 89
+    CHECK(!setSlotArgs(p, s));
+    p.argLen = 6;
+    CHECK(!setSlotArgs(p, s));
+
+    p.argLen = kMaxArgs + 1;
+    uint8_t buf[sx::kMaxPayload];
+    CHECK(encodePoll(p, 0, buf, sizeof buf) == 0);
+    p.argLen = kMaxArgs;
+    CHECK(encodePoll(p, 0, buf, sizeof buf) == sx::kMaxPayload);
+
+    // A packet of another type, a short one, or network 0 is not a poll.
+    lorapkt::Packet pkt;
+    pkt.type = lorapkt::kTypeTest;
+    pkt.len = 8;
+    Poll q;
+    CHECK(!decodePoll(pkt, q));
+    pkt.type = lorapkt::kTypeGatePoll;
+    CHECK(!decodePoll(pkt, q));   // net 0
+    pkt.len = 7;
+    pkt.body[0] = 1;
+    CHECK(!decodePoll(pkt, q));
+    // A reply whose length does not match its type is refused.
+    Reply r;
+    pkt.type = lorapkt::kTypeGatePasses;
+    pkt.len = 7;
+    pkt.body[6] = 1;   // says one pass, has none
+    CHECK(!decodeReply(pkt, r));
+    pkt.type = lorapkt::kTypeGateStatus;
+    CHECK(!decodeReply(pkt, r));
+    pkt.type = lorapkt::kTypeGatePoll;
+    CHECK(!decodeReply(pkt, r));
+}
+
+int main() {
+    testRoundTrip();
+    testPassesAckAndResend();
+    testOverflowDropsOldest();
+    testCommandsOnce();
+    testSlots();
+    testRefused();
+    printf("test_gate_link: %d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

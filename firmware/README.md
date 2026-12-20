@@ -117,6 +117,7 @@ start again.
 | `src/power.cpp`, `src/power_logic.cpp` | charger and battery guard |
 | `src/gps.cpp`, `src/gps_nmea.cpp` | GPS and its time pulse |
 | `src/lora.cpp`, `src/sx1281.cpp`, `src/lora_packet.cpp` | the 2.4 GHz LoRa radio: receiving, a guarded transmit test |
+| `src/gate_link.cpp` | the wireless gate link to a base station ([`../basestation/`](../basestation/README.md)) |
 | `src/leds.cpp`, `src/signals.cpp` | LEDs and buzzer, and what they show |
 | `src/hwapi.cpp`, `src/hw_json.cpp` | `/api/hw` |
 | `src/board_init.cpp` | safe pin states and the shared SPI bus |

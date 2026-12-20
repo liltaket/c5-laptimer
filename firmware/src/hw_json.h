@@ -47,6 +47,7 @@ struct Lora {
     int freqMhz = 0;
     Opt<float> noiseDbm, lastRssiDbm;
     uint32_t rxPackets = 0;
+    uint32_t gatePolls = 0;    // base station polls answered (gate_link.h)
     bool txEnabled = false;    // this build allows the transmit test
     const char* error = nullptr;
 };

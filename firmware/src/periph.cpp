@@ -13,6 +13,7 @@ namespace periph {
 namespace {
 
 constexpr int64_t kPowerEveryUs = 2 * 1000000;
+// At least this often; a LoRa packet wakes the task at once (lora::poll).
 constexpr TickType_t kTick = pdMS_TO_TICKS(100);   // GPS: 9600 baud is under 100 bytes per tick
 
 void task(void*) {
@@ -25,14 +26,14 @@ void task(void*) {
             nextPower = now + kPowerEveryUs;
             power::poll();
         }
-        vTaskDelay(kTick);
+        ulTaskNotifyTake(pdTRUE, kTick);
     }
 }
 
 }  // namespace
 
 void start() {
-    if (xTaskCreate(task, "periph", 3072, nullptr, c5lt::kTaskPriority, nullptr) != pdPASS)
+    if (xTaskCreate(task, "periph", 4096, nullptr, c5lt::kTaskPriority, nullptr) != pdPASS)
         ESP_LOGE("periph", "no memory for the peripheral task: battery guard NOT running");
 }
 

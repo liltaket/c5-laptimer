@@ -157,7 +157,7 @@ class Board:
             "gps": {"fix": False, "sats": 0, "in_view": 7, "utc": None, "pps": 0, "pps_age_ms": None, "ppm": None,
                     "nmea_age_ms": self.rng.randint(20, 900)},
             "lora": {"present": True, "state": "rx", "freq_mhz": 2440, "noise_dbm": round(-105.5 + self.rng.uniform(-1, 1), 1),
-                     "rx_packets": 0, "last_rssi_dbm": None, "tx_enabled": True, "error": None},
+                     "rx_packets": 0, "last_rssi_dbm": None, "gate_polls": 0, "tx_enabled": True, "error": None},
             "eth": {"speed": 100, "ip": "192.168.1.244", "name": self.name, "direct": False, "link_drops": 0},
             "sys": {"up_s": up, "heap": 28340 + self.rng.randint(-600, 600), "heap_min": 19664, "heap_dma_largest": 21504,
                     "fw": "1.2.3-laprf.eth.2", "built": "Dec 19 2026 20:11:55", "image": "9f3a61c0", "slot": "ota_1", "reset": "restart",
