@@ -96,6 +96,8 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.pollsHeard = i.u8();
         }
         return true;
+    case lorapkt::kTypeGateIdle:
+        return in.len == kCommon;
     case lorapkt::kTypeGatePasses:
         out.count = i.u8();
         if (out.count > kPassesPerReply || in.len != kCommon + 1 + out.count * kPassBytes) return false;
@@ -179,7 +181,7 @@ bool Station::accept(const Poll& p) {
     return p.cmd != kCmdNone && p.cmdSeq != 0 && p.cmdSeq != cmdAck_;
 }
 
-size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap) const {
+size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap) {
     uint8_t body[lorapkt::kMaxBody];
     Out o{body};
     o.u16(net_);
@@ -188,6 +190,14 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     o.u8(s.race);
     uint8_t type;
     uint8_t first = 0;
+    uint8_t sum = s.slotsCurrent ? seatsSum(s.slots) : 0;
+    Said now;
+    now.race = s.race;
+    now.seatsOn = s.seatsOn;
+    now.seatsSum = sum;
+    now.raceStartMs = s.raceStartMs;
+    if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
+    said_ = now;
     if (p.cmd == kCmdGetSlots && s.slotsCurrent && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
         (first = p.args[0]) < kSeats) {
         type = lorapkt::kTypeGateSlots;
@@ -208,7 +218,9 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
             o.u32(ps.ms);
             o.u16(ps.peak);
         }
-    } else {
+    } else if (statusLeft_ || ++sinceStatus_ >= kStatusEvery) {
+        if (statusLeft_) --statusLeft_;
+        sinceStatus_ = 0;
         type = lorapkt::kTypeGateStatus;
         o.u32(s.nowMs);
         o.u32(s.raceStartMs);
@@ -216,9 +228,11 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)s.pollRssi);
         o.u8((uint8_t)waiting());
         for (unsigned k = 0; k < kSeats; ++k) o.u8((uint8_t)(s.levels[k] > 4095 ? 255 : s.levels[k] >> 4));
-        o.u8(s.slotsCurrent ? seatsSum(s.slots) : 0);
+        o.u8(sum);
         o.u8((uint8_t)s.pollSnrQ);
         o.u8(s.pollsHeard);
+    } else {
+        type = lorapkt::kTypeGateIdle;
     }
     return lorapkt::encode(type, seq, body, o.n, out, cap);
 }

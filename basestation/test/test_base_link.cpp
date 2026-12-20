@@ -68,6 +68,7 @@ struct Air {
     uint32_t now = 1000;
     bool loseUp = false, loseDown = false;
     unsigned loseUpEvery = 0, loseDownEvery = 0, polls = 0, replies = 0;   // every Nth poll or reply lost
+    uint64_t baseAirUs = 0, timerAirUs = 0;   // each end's time on the air
     // The protocol tests run at the fastest modulation, so their times stay
     // short; testDefaultModulation runs the one the link uses.
     explicit Air(Timer* t, air::Modulation m = kFast) : timer(t) { link.setModulation(m); }
@@ -80,8 +81,10 @@ struct Air {
             size_t n = link.poll(now, poll, sizeof poll);
             if (!n) continue;
             link.sendDone(true);
+            baseAirUs += air::airtimeUs(link.modulation(), n);
             if (loseUp || (loseUpEvery && ++polls % loseUpEvery == 0)) continue;
             size_t m = timer->answer(poll, n, reply);
+            if (m) timerAirUs += air::airtimeUs(link.modulation(), m);
             if (!m || loseDown || (loseDownEvery && ++replies % loseDownEvery == 0)) continue;
             link.received(reply, m, -70, 9.5f, now);
         }
@@ -294,15 +297,24 @@ static void testLossEachWay() {
 static void testDefaultModulation() {
     Timer t(10);
     Air a(&t, air::kModulation);
-    t.station.addPass(2, 100, 0);
-    a.run(60000);
-    uint32_t replyMs = air::airtimeUs(air::kModulation, sx::kMaxPayload) / 1000;
-    CHECK(a.link.pollEveryMs() >= 10 * replyMs);
-    // Here replies come at once; on the air each quick poll's reply cycle
-    // also holds the poll and the reply, which brings it to ten replies' time.
-    long polls = number(a.api("GET", "/api/state", ""), "\"polls\":");
-    CHECK(polls > 20 && polls <= (long)(60000 / a.link.pollEveryMs()) + 3);
-    CHECK(a.link.linkUp(a.now) && a.link.passCount() == 1);
+    a.run(1000);
+    // A pass every 3 s and every tenth reply lost: neither end is on the air
+    // more than a tenth of the time, and an idle poll comes about every
+    // ten idle replies' time, sooner than a full status would allow.
+    a.loseDownEvery = 10;
+    uint64_t base0 = a.baseAirUs, timer0 = a.timerAirUs;
+    long polls0 = number(a.api("GET", "/api/state", ""), "\"polls\":");
+    for (int i = 0; i < 20; ++i) {
+        t.station.addPass((uint8_t)(i % 8), 100 + i, 0);
+        a.run(3000);
+    }
+    CHECK(a.timerAirUs - timer0 <= 60000 * 1000 / 10 && a.baseAirUs - base0 <= 60000 * 1000 / 10);
+    long polls = number(a.api("GET", "/api/state", ""), "\"polls\":") - polls0;
+    uint32_t idleMs = 10 * (air::airtimeUs(air::kModulation, lorapkt::kHeader + 8) / 1000 + 1);
+    uint32_t statusMs = 10 * (air::airtimeUs(air::kModulation, sx::kMaxPayload) / 1000 + 1);
+    CHECK(polls > (long)(60000 / statusMs) * 5 / 4 && polls <= (long)(60000 / idleMs) + 1);
+    CHECK(a.link.linkUp(a.now) && a.link.passCount() == 20);
+    CHECK(a.link.pollEveryMs() < a.link.slowestPollMs());
     // With every other reply lost a start still gets through before it expires.
     a.loseDownEvery = 2;
     CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000"), "\"ok\":true"));

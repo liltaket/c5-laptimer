@@ -22,8 +22,9 @@ struct Modulation {
 };
 
 constexpr uint8_t kPreambleSymbols = 12;
-// SF10 at 406 kHz: a reply of kMaxPayload bytes takes 175 ms, so the base
-// station polls every 1.75 s. Measured through two walls with both ends
+// SF10 at 406 kHz: a poll and a short reply take about 100 ms each, so the
+// base station polls about once a second (1.75 s after a full-size reply or
+// a lost one). Measured through two walls with both ends
 // turned down (timer -18 dBm, modem -10 dBm): SF7 at 812 kHz lost 17% of the
 // replies at 2.6 dB above its SNR limit, SF10 at 406 kHz none at 12.7 dB.
 // SF9 at 203 kHz gave the same margin with a slower poll.

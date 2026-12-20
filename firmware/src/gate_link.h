@@ -17,9 +17,18 @@
 //   kTypeStatus: nowMs (4), raceStartMs (4), seats on (bit per seat),
 //                poll RSSI (int8 dBm), passes waiting, then each seat's
 //                5.8 GHz signal level / 16 (8 x 1), then seatsSum of the
-//                seats (0 while unknown); older timers stop before either
+//                seats (0 while unknown), then the poll's SNR (int8,
+//                quarter dB) and the polls heard (low byte); older timers
+//                stop before any of these
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
+//   kTypeIdle:   nothing more
+//
+// With nothing else to send the timer answers kTypeIdle, half a status's
+// time on the air, and the status only every kStatusEvery replies, or the
+// next two after the race, its start or the seats changed. Short replies
+// let the base station poll more often within the timer's share of the air,
+// so a pass waits less for the next poll.
 //
 // Times are the timer's milliseconds since boot. Passes are numbered from 1
 // in each boot (boot is a random nonzero number per start); the timer sends
@@ -41,6 +50,7 @@ constexpr uint16_t kDefaultNet = 0xC5A7;
 constexpr unsigned kSeats = 8;
 constexpr unsigned kPassesPerReply = 3;
 constexpr unsigned kSlotsPerReply = 4;
+constexpr unsigned kStatusEvery = 4;
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 
 enum Cmd : uint8_t {
@@ -146,8 +156,8 @@ public:
     bool accept(const Poll& p);
     void done(const Poll& p) { cmdAck_ = p.cmdSeq; }
     // The reply to p: slots if asked for and current, else waiting passes,
-    // else status.
-    size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap) const;
+    // else status when due, else idle.
+    size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap);
 
     unsigned waiting() const { return (unsigned)(next_ - first_); }
     uint32_t dropped() const { return dropped_; }
@@ -159,6 +169,15 @@ private:
     uint16_t first_ = 1;   // oldest id not yet confirmed
     uint32_t dropped_ = 0;
     Pass kept_[kKept];
+    // What the last status said that the base acts on, and when it is due.
+    struct Said {
+        uint8_t race = 0xFF, seatsOn = 0, seatsSum = 0;
+        uint32_t raceStartMs = 0;
+        bool operator!=(const Said& o) const {
+            return race != o.race || seatsOn != o.seatsOn || seatsSum != o.seatsSum || raceStartMs != o.raceStartMs;
+        }
+    } said_;
+    unsigned statusLeft_ = 0, sinceStatus_ = 0;
 };
 
 }  // namespace gate

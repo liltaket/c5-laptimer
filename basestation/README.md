@@ -26,14 +26,17 @@ this receiver. The timer answers at -4 dBm into its front end, about
 
 ## How the link works
 
-The base station polls the timer every 1.75 s; the timer transmits only to
-answer a poll for its network id, so the two never talk at once. A slow,
-narrow modulation (`firmware/src/lora_air.h`) buys range: passes carry the
-timer's own times, so the slower polls only delay them on the page. The
-timer's answers stay within a tenth of the time on the air.
+The base station polls the timer about once a second; the timer transmits
+only to answer a poll for its network id, so the two never talk at once. A
+slow, narrow modulation (`firmware/src/lora_air.h`) buys range: passes carry
+the timer's own times, so the slower polls only delay them on the page. Each
+end stays within a tenth of the time on the air: the next poll waits ten
+times the longer of the last poll and its answer.
 Each answer carries the timer's race state and, by priority, the seat
 settings that were asked for, up to three passes not yet confirmed, or its
-status (clock, race start, seats on, the poll's signal level). The next poll
+status (clock, race start, seats on, the poll's signal level). With nothing
+new the answer is a short one, and the status comes every fourth time or
+right after it changed, so the polls come about twice as often. The next poll
 confirms the passes it got; lost answers are asked for again, and a pass is
 never counted twice. Commands (race start and stop, seat settings) ride in
 the polls with a sequence number and are carried out once; one the timer has

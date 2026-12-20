@@ -31,6 +31,7 @@ enum Type : uint8_t {
     kTypeGateStatus = 0x11,   // timer -> base station
     kTypeGatePasses = 0x12,
     kTypeGateSlots = 0x13,
+    kTypeGateIdle = 0x14,
 };
 
 struct Packet {

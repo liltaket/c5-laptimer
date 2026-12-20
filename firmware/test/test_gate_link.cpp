@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <string>
+
 #include "gate_link.h"
 
 static int checks = 0, fails = 0;
@@ -131,6 +133,30 @@ static void testPassesAckAndResend() {
     CHECK(st.waiting() == 1);
 }
 
+// With nothing waiting the timer answers short, and the status every
+// kStatusEvery replies, or twice after something in it the base acts on.
+static void testIdleAndStatus() {
+    Station st(kDefaultNet, 5);
+    State s;
+    s.nowMs = 1000;
+    std::string seen;
+    for (int i = 0; i < 10; ++i, s.nowMs += 500) seen += answer(st, poll(5, 0), s).type == lorapkt::kTypeGateIdle ? 'I' : 'S';
+    CHECK(seen == "SSIIISIIIS");
+    uint8_t buf[sx::kMaxPayload];
+    CHECK(st.reply(poll(5, 0), s, 9, buf, sizeof buf) == lorapkt::kHeader + 6);   // an idle reply: the common part only
+    s.race = kRaceRunning;
+    s.raceStartMs = 6000;
+    seen.clear();
+    for (int i = 0; i < 4; ++i) seen += answer(st, poll(5, 0), s).type == lorapkt::kTypeGateIdle ? 'I' : 'S';
+    CHECK(seen == "SSII");
+    // Levels and the clock alone do not hurry it.
+    s.levels[2] = 3000;
+    CHECK(answer(st, poll(5, 0), s).type == lorapkt::kTypeGateIdle);
+    // A pass goes before both.
+    st.addPass(1, 7000, 900);
+    CHECK(answer(st, poll(5, 0), s).type == lorapkt::kTypeGatePasses);
+}
+
 static void testOverflowDropsOldest() {
     Station st(kDefaultNet, 1);
     for (unsigned i = 0; i < Station::kKept + 3; ++i) st.addPass(0, i, 0);
@@ -222,6 +248,7 @@ static void testRefused() {
 int main() {
     testRoundTrip();
     testPassesAckAndResend();
+    testIdleAndStatus();
     testOverflowDropsOldest();
     testCommandsOnce();
     testSlots();

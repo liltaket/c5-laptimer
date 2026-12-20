@@ -79,16 +79,15 @@ void Link::setModem(const char* info) {
     modem_[i] = 0;
 }
 
+uint32_t Link::airMs(size_t bytes) const { return air::airtimeUs(mod_, bytes) / 1000 + 1; }
+
 void Link::setModulation(const air::Modulation& m) {
     mod_ = m;
-    uint32_t poll = air::airtimeUs(m, sx::kMaxPayload) / 1000 + 1;
-    uint32_t reply = air::airtimeUs(m, sx::kMaxPayload) / 1000 + 1;
-    pollEveryMs_ = 10 * reply > kPollEveryMs ? 10 * reply : kPollEveryMs;
-    // From one reply to the next poll: the poll and the next reply on the
-    // air, and nine replies' time off it.
-    quickGapMs_ = 9 * reply > poll + kQuickGapMs ? 9 * reply - poll : kQuickGapMs;
-    replyWaitMs_ = poll + reply + kReplyTurnMs;
-    linkLostMs_ = 4 * pollEveryMs_ > kLinkLostMs ? 4 * pollEveryMs_ : kLinkLostMs;
+    maxAirMs_ = airMs(sx::kMaxPayload);
+    slowestMs_ = kDutyShare * maxAirMs_ > kPollEveryMs ? kDutyShare * maxAirMs_ : kPollEveryMs;
+    dutyMs_ = kDutyShare * maxAirMs_;
+    replyWaitMs_ = 2 * maxAirMs_ + kReplyTurnMs;
+    linkLostMs_ = 4 * slowestMs_ > kLinkLostMs ? 4 * slowestMs_ : kLinkLostMs;
 }
 
 void Link::countDirections(const gate::Reply& r) {
@@ -113,6 +112,7 @@ void Link::countDirections(const gate::Reply& r) {
 void Link::lostPoll() {
     awaiting_ = false;
     quick_ = false;
+    dutyMs_ = kDutyShare * maxAirMs_;   // a reply may have gone out, of any size
     ++lost_;
     lossBits_ = (lossBits_ << 1) | 1;
     if (lossSeen_ < 32) ++lossSeen_;
@@ -141,9 +141,10 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         cmdError_ = "the timer did not confirm a command";
         popCommand();
     }
-    uint32_t gap = quick_ ? quickGapMs_ : pollEveryMs_;
-    uint32_t since = quick_ ? lastReplyMs_ : sentMs_;
-    if (polls_ && nowMs - since < gap) return 0;
+    if (polls_) {
+        if (nowMs - sentMs_ < dutyMs_) return 0;
+        if (quick_ ? nowMs - lastReplyMs_ < kQuickGapMs : nowMs - sentMs_ < kPollEveryMs) return 0;
+    }
 
     gate::Poll p;
     p.net = net_;
@@ -167,6 +168,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     awaiting_ = true;
     quick_ = false;
     sentMs_ = nowMs;
+    pollAirMs_ = airMs(n);
     ++polls_;
     return n;
 }
@@ -197,6 +199,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     awaiting_ = false;
     ++replies_;
     lastReplyMs_ = nowMs;
+    uint32_t longer = airMs(n) > pollAirMs_ ? airMs(n) : pollAirMs_;
+    dutyMs_ = kDutyShare * longer;
     rttMs_ = nowMs - sentMs_;
     if (rttMs_ > rttMaxMs_) rttMaxMs_ = rttMs_;
     rssi_ = rssi;
@@ -267,6 +271,9 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
             lastId_ = r.passes[i].id;
         }
         quick_ = true;   // maybe more
+        break;
+    case lorapkt::kTypeGateIdle:
+        waiting_ = 0;   // the timer sends passes before this
         break;
     case lorapkt::kTypeGateSlots:
         for (unsigned i = 0; i < gate::kSlotsPerReply; ++i) slots_[r.first + i] = r.slots[i];
@@ -368,7 +375,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f},", rssi_, (double)snr_);
     else j.add("\"rssi\":null,\"snr\":null},");
     j.add("\"sf\":%u,\"bw_khz\":%lu,\"snr_floor\":%.1f,\"poll_ms\":%lu,", mod_.sf,
-          (unsigned long)(mod_.bwHz / 1000), (double)air::snrLimitDb(mod_.sf), (unsigned long)pollEveryMs_);
+          (unsigned long)(mod_.bwHz / 1000), (double)air::snrLimitDb(mod_.sf), (unsigned long)pollEveryMs());
     j.add("\"modem\":\"%s\"},", modem_);
 
     if (boot_) {

@@ -22,12 +22,15 @@
 
 namespace base {
 
-// Polls go out at most every kPollEveryMs, and further apart when a reply
-// takes longer on the air: the timer's replies may take a tenth of the time
-// (lora_air.h). When more is waiting at the timer the next poll goes as soon
-// as that tenth allows, kQuickGapMs at the least.
+// Polls go out at most every kPollEveryMs, and further apart when the
+// packets take longer on the air: each end may transmit a tenth of the time
+// (lora_air.h), so the next poll waits ten times the longer of the last poll
+// and its reply, as long as the longest reply if it was lost. When more is
+// waiting at the timer the next poll goes as soon as that allows, kQuickGapMs
+// after the reply at the least.
 constexpr uint32_t kPollEveryMs = 200;
 constexpr uint32_t kQuickGapMs = 10;
+constexpr uint32_t kDutyShare = 10;      // a packet's airtime times this: the least from one poll to the next
 constexpr uint32_t kReplyTurnMs = 100;   // a reply's wait past both packets' airtime: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer
@@ -49,7 +52,9 @@ public:
     // The link's modulation, which the poll timing follows.
     void setModulation(const air::Modulation& m);
     const air::Modulation& modulation() const { return mod_; }
-    uint32_t pollEveryMs() const { return pollEveryMs_; }
+    // From one poll to the next now, and at the most (after a lost reply).
+    uint32_t pollEveryMs() const { return dutyMs_ > kPollEveryMs ? dutyMs_ : kPollEveryMs; }
+    uint32_t slowestPollMs() const { return slowestMs_; }
 
     // The poll to transmit now (its size), or 0.
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
@@ -104,12 +109,14 @@ private:
     bool slotsAsked() const;   // a seat read or change still queued
     void lostPoll();
     void countDirections(const gate::Reply& r);
+    uint32_t airMs(size_t bytes) const;   // a packet on the air, rounded up
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     uint16_t net_;
     air::Modulation mod_;
-    uint32_t pollEveryMs_ = 0, quickGapMs_ = 0, replyWaitMs_ = 0, linkLostMs_ = 0;
+    uint32_t maxAirMs_ = 0, slowestMs_ = 0, replyWaitMs_ = 0, linkLostMs_ = 0;
+    uint32_t pollAirMs_ = 0, dutyMs_ = 0;   // the last poll's airtime; the least time to the next
     // the timer
     uint16_t boot_ = 0;
     uint16_t lastId_ = 0;   // newest pass id held from boot_
