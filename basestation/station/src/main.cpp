@@ -26,6 +26,7 @@
 #include "modem_frame.h"
 #include "page.h"
 #include "laprf_gate.h"
+#include "usb_guard.h"
 #include "usb_net.h"
 #include "wifi_policy.h"
 
@@ -172,16 +173,17 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         wifiMode = m;
         prefs.putUChar("wifi", (uint8_t)m);
     }
-    char net[128], laprf[160];
+    char net[128], repairs[96], laprf[160];
     usbNet::describe(net, sizeof net);
+    usbGuard::describe(repairs, sizeof repairs);
     laprfGate::describe(laprf, sizeof laprf);
     int n = snprintf(out, cap,
                      "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
-                     "\"usb\":%s,\"usb_net\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
+                     "\"usb\":%s,\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
                      "\"confirmed\":%s}}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
-                     (bool)USB ? "true" : "false", net, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
+                     (bool)USB ? "true" : "false", net, repairs, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
                      modemConfigured ? "true" : "false");
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
     return 200;
@@ -281,6 +283,7 @@ void setup() {
 }
 
 void loop() {
+    usbGuard::poll(millis());
     if (passthrough) {
         bridge();
         web.handleClient();

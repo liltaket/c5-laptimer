@@ -58,9 +58,11 @@ can start races and change the timer's seats.
   tried on an iPad). Plug it in and open <http://192.168.7.1>. Its DHCP server gives
   the computer 192.168.7.2 and up with no router and no DNS server, so the
   computer keeps using its own internet connection. Tested on macOS: one
-  page polling four times a second answers within 60 ms; under heavy
-  parallel load (five clients at once) the adapter can stop sending for a
-  few seconds, and the page then shows the base station as offline.
+  page polling four times a second answers within 60 ms. Under heavy
+  parallel load (five clients and the serial port at once) the USB
+  controller's driver can still stop sending now and then; the base station
+  then restarts by itself (a few seconds offline) and counts it under
+  `usb_repairs` in `/api/station`.
 - **In LiveTime or another LapRF program:** the base station answers as a
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the
