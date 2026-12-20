@@ -169,7 +169,7 @@ void execute(const gate::Poll& q) {
     }
 }
 
-[[maybe_unused]] gate::State gateState(float pollRssi) {   // unused in a build that cannot transmit
+gate::State gateState(float pollRssi) {
     gate::State s;
     s.nowMs = nowMs();
     s.raceStartMs = raceStartMs;
@@ -177,7 +177,8 @@ void execute(const gate::Poll& q) {
     s.pollRssi = (int8_t)(pollRssi < -128 ? -128 : pollRssi > 0 ? 0 : pollRssi);
     laprf::SeatInfo seats[laprf::kSeats];
     static_assert(laprf::kSeats == gate::kSeats, "one seat count");
-    if (webui::seatSnapshot(seats)) {
+    s.slotsCurrent = webui::seatSnapshot(seats);
+    if (s.slotsCurrent) {
         for (unsigned i = 0; i < gate::kSeats; ++i) {
             s.slots[i].on = seats[i].enabled;
             s.slots[i].mhz = seats[i].frequency;
@@ -234,14 +235,16 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     portENTER_CRITICAL(&stationLock);
     bool fresh = station->accept(q);
     portEXIT_CRITICAL(&stationLock);
-    if (fresh) {
-        execute(q);
+    if (fresh) execute(q);
+    gate::State s = gateState(p.rssiDbm);
+    // A seat request waits until the scan has applied the changes queued
+    // before it: not done yet, so the base sends it again.
+    if (fresh && (q.cmd != gate::kCmdGetSlots || s.slotsCurrent)) {
         portENTER_CRITICAL(&stationLock);
         station->done(q);
         portEXIT_CRITICAL(&stationLock);
     }
 #if C5LT_LORA_TX
-    gate::State s = gateState(p.rssiDbm);
     uint8_t out[sx::kMaxPayload];
     portENTER_CRITICAL(&stationLock);
     size_t n = station->reply(q, s, txSeq++, out, sizeof out);

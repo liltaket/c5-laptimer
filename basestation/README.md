@@ -33,7 +33,8 @@ confirms the passes it got; lost answers are asked for again, and a pass is
 never counted twice. Commands (race start and stop, seat settings) ride in
 the polls with a sequence number and are carried out once; one the timer has
 not confirmed within 5 s is given up and reported, as a late race start is
-worse than none.
+worse than none. After a seat change the base station reads the seats back;
+the timer answers that only once its scan has applied the change.
 
 The formats are in [`firmware/src/gate_link.h`](../firmware/src/gate_link.h)
 (shared by both ends), the base station's side and its JSON API in

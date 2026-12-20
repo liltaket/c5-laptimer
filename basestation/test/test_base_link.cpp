@@ -11,22 +11,32 @@
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-// The timer as lora.cpp runs it: commands carried out, a reply per poll.
+// The timer as lora.cpp runs it: commands carried out, a reply per poll. A
+// seat change reaches the seats a while later, when the scan applies it.
 struct Timer {
+    static constexpr uint32_t kApplyMs = 150;
     gate::Station station;
     gate::State state;
     int starts = 0, stops = 0, slotSets = 0;
     uint16_t lastDelay = 0;
     gate::SetSlot lastSlot = {};
+    uint32_t applyAtMs = 0;
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
+        state.slotsCurrent = true;
+    }
+    void tick() {
+        if (state.slotsCurrent || state.nowMs < applyAtMs) return;
+        state.slots[lastSlot.seat] = {lastSlot.on, lastSlot.mhz, lastSlot.threshold};
+        state.slotsCurrent = true;
     }
     size_t answer(const uint8_t* data, size_t n, uint8_t* out) {
         lorapkt::Packet pkt;
         gate::Poll q;
         if (!lorapkt::decode(data, n, pkt) || !gate::decodePoll(pkt, q) || q.net != station.net()) return 0;
-        if (station.accept(q)) {
+        bool fresh = station.accept(q);
+        if (fresh) {
             uint16_t d;
             gate::SetSlot s;
             if (gate::raceStartDelay(q, &d)) ++starts, lastDelay = d, state.race = gate::kRaceRunning,
@@ -35,10 +45,11 @@ struct Timer {
             if (gate::setSlotArgs(q, s)) {
                 ++slotSets;
                 lastSlot = s;
-                state.slots[s.seat] = {s.on, s.mhz, s.threshold};
+                state.slotsCurrent = false;
+                applyAtMs = state.nowMs + kApplyMs;
             }
-            station.done(q);
         }
+        if (fresh && (q.cmd != gate::kCmdGetSlots || state.slotsCurrent)) station.done(q);
         state.pollRssi = -80;
         return station.reply(q, state, 1, out, sx::kMaxPayload);
     }
@@ -54,6 +65,7 @@ struct Air {
     void run(uint32_t ms) {
         for (uint32_t end = now + ms; now < end; ++now) {
             timer->state.nowMs = now + 50000;   // the timer's clock runs on its own
+            timer->tick();
             uint8_t poll[sx::kMaxPayload], reply[sx::kMaxPayload];
             size_t n = link.poll(now, poll, sizeof poll);
             if (!n || loseUp) continue;
@@ -136,7 +148,7 @@ static void testCommandsOnceWithLoss() {
     a.run(500);
     CHECK(t.slotSets == 1 && t.lastSlot.seat == 5 && t.lastSlot.mhz == 5880 && t.lastSlot.gain == 40);
     s = a.api("GET", "/api/state", "");
-    CHECK(has(s, "{\"on\":true,\"mhz\":5880,\"t\":1200}"));   // read back from the timer
+    CHECK(has(s, "{\"on\":true,\"mhz\":5880,\"t\":1200}"));   // read back once the timer applied it
 }
 
 static void testCommandExpires() {

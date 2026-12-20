@@ -126,7 +126,7 @@ void publish(const laprf::Core& core, uint64_t nowUs);
 void drain(laprf::Core& core, uint64_t nowUs);
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
 // Any task. The seats as the scan task last published them; false before it
-// has.
+// has, or while a setting queued since then is not in them yet.
 bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats]);
 // Any task. A seat change and then a save, queued for the scan task like the
 // page's POST /api/slot and /api/save. Arguments as /api/slot (seat 0-7,

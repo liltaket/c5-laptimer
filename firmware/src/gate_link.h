@@ -76,6 +76,9 @@ struct State {
     uint8_t race = kRaceStopped;
     uint8_t seatsOn = 0;
     int8_t pollRssi = 0;
+    // False while the seats are unknown or a change to them is not applied
+    // yet: a seat request is then left unanswered, and the base asks again.
+    bool slotsCurrent = false;
     Slot slots[kSeats];
 };
 
@@ -128,7 +131,8 @@ public:
     // and must be carried out now (then call done(), even if it failed).
     bool accept(const Poll& p);
     void done(const Poll& p) { cmdAck_ = p.cmdSeq; }
-    // The reply to p: slots if asked for, else waiting passes, else status.
+    // The reply to p: slots if asked for and current, else waiting passes,
+    // else status.
     size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap) const;
 
     unsigned waiting() const { return (unsigned)(next_ - first_); }

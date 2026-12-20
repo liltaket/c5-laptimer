@@ -5,6 +5,8 @@
 // from the page go into a queue as ordinary LapRF frames that the scan task
 // hands to the core (drain). LiveTime then sees the same configuration.
 #include <stdarg.h>
+
+#include <atomic>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +50,11 @@ laprf::SeatInfo seats[kSlots];
 uint32_t minimumLapMs = 0;
 uint16_t exitDrop = 0;
 bool published = false;
+// Frames queued for the scan task, handed to the core, and shown in the
+// snapshot: the seats are current when the last equals the first.
+std::atomic<uint32_t> framesQueued{0};
+uint32_t framesDrained = 0;   // scan task
+uint32_t framesShown = 0;     // under lock
 Lap* laps;               // ring, in begin()'s memory
 uint32_t nextLapId = 1;
 uint64_t lastPassUs[kSlots];
@@ -105,7 +112,9 @@ struct Writer {
             }
         }
         c.bytes[c.size++] = raw[total - 1];
-        return commands && xQueueSend(commands, &c, pdMS_TO_TICKS(100)) == pdTRUE;
+        if (!commands || xQueueSend(commands, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+        ++framesQueued;
+        return true;
     }
 };
 
@@ -421,7 +430,8 @@ void begin(httpd_handle_t server) {
 
 void publish(const laprf::Core& core, uint64_t nowUs) {
     static uint64_t next = 0;
-    if (nowUs < next) return;
+    bool changed = framesDrained != framesShown;   // read by the scan task only, which writes both
+    if (nowUs < next && !changed) return;
     next = nowUs + 100000;
     laprf::SeatInfo s[kSlots];
     for (unsigned i = 0; i < kSlots; ++i) s[i] = core.seatInfo(i);
@@ -430,12 +440,16 @@ void publish(const laprf::Core& core, uint64_t nowUs) {
     minimumLapMs = core.minimumLapMs();
     exitDrop = core.exitDrop();
     published = true;
+    framesShown = framesDrained;
     portEXIT_CRITICAL(&lock);
 }
 
 void drain(laprf::Core& core, uint64_t nowUs) {
     Command c;
-    while (commands && xQueueReceive(commands, &c, 0) == pdTRUE) core.injectFrame(c.bytes, c.size, nowUs);
+    while (commands && xQueueReceive(commands, &c, 0) == pdTRUE) {
+        core.injectFrame(c.bytes, c.size, nowUs);
+        ++framesDrained;
+    }
     int drop = exitDropRequest;
     if (drop >= 0) {
         exitDropRequest = -1;
@@ -454,9 +468,9 @@ void drain(laprf::Core& core, uint64_t nowUs) {
 bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats]) {
     portENTER_CRITICAL(&lock);
     memcpy(out, seats, sizeof seats);
-    bool have = published;
+    bool current = published && framesShown == framesQueued.load();
     portEXIT_CRITICAL(&lock);
-    return have;
+    return current;
 }
 
 bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain) {

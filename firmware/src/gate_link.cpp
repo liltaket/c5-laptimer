@@ -160,7 +160,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     o.u8(s.race);
     uint8_t type;
     uint8_t first = 0;
-    if (p.cmd == kCmdGetSlots && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
+    if (p.cmd == kCmdGetSlots && s.slotsCurrent && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
         (first = p.args[0]) < kSeats) {
         type = lorapkt::kTypeGateSlots;
         o.u8(first);

@@ -132,6 +132,8 @@ static void testSlots() {
     Poll p = poll(5, 0, 3, kCmdGetSlots);
     p.args[0] = 4;
     p.argLen = 1;
+    CHECK(answer(st, p, s).type == lorapkt::kTypeGatePasses);   // seats not current: no slots
+    s.slotsCurrent = true;
     Reply r = answer(st, p, s);
     CHECK(r.type == lorapkt::kTypeGateSlots && r.first == 4);
     CHECK(r.slots[0].on && r.slots[0].mhz == 5662 && r.slots[0].threshold == 1004);
