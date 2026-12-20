@@ -68,7 +68,7 @@ def handler(station):
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.path in ("/", "/index.html"):
+            if self.path.split("?", 1)[0] in ("/", "/index.html"):   # the page takes ?mode=race
                 with open(PAGE, "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             if self.path.startswith("/api/"):
