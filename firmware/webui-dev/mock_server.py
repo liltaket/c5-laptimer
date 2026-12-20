@@ -15,9 +15,15 @@ web/index.html changes on disk, for a preview beside the editor. To test the pag
 
     curl -X POST 'http://localhost:8080/mock/offline?s=10'
 
-and a 5.8 GHz receiver fault (back with ?state=scanning):
+a 5.8 GHz receiver fault (back with ?state=scanning):
 
     curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
+
+and the timer's power: source poe, usb or battery, the battery voltage, or
+no battery fitted (the timer starts on PoE, charging):
+
+    curl -X POST 'http://localhost:8080/mock/power?source=battery&mv=3450'
+    curl -X POST 'http://localhost:8080/mock/power?battery=0'
 
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
@@ -71,6 +77,13 @@ class Board:
         self.wifi = "auto"
         self.polls = 0
         self.scan_state = "scanning"
+        # The timer's charger and battery (src/power.cpp), kept across restarts.
+        self.source = "poe"
+        self.battery = True
+        self.bat_mv = 3860.0
+        self.power_at = time.monotonic()
+        self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
+        self.off_at = None   # when a power-off goes dark
         self.boot()
 
     def boot(self):
@@ -141,6 +154,36 @@ class Board:
     def offline(self):
         return time.monotonic() < self.offline_until
 
+    def power(self):
+        """timer.power, as hw::formatPower writes it; over the gate link without the rails."""
+        t = time.monotonic()
+        dt, self.power_at = t - self.power_at, t
+        if self.off_at is not None and t >= self.off_at:   # dark until outside power comes back
+            self.off_at, self.offline_until = None, float("inf")
+        ps, outside = self.psettings, self.source != "battery"
+        charge, charge_ma = "none", 0
+        if self.battery and outside and ps["charge"]:
+            if self.bat_mv >= ps["full_mv"] - 8:
+                charge = "done"
+            else:
+                charge = "pre" if self.bat_mv < 3000 else "fast"
+                charge_ma = ps["max_ma"] if charge == "fast" else 128
+                self.bat_mv = min(ps["full_mv"], self.bat_mv + dt * charge_ma / 1024 * 2.0)
+        elif self.battery and not outside:
+            self.bat_mv = max(3300.0, self.bat_mv - dt * 1.5)
+        # On outside power a full battery reads the same as none.
+        mv = round(self.bat_mv) if self.battery and charge != "done" else None
+        if mv is not None and self.gate:
+            mv = mv // 20 * 20
+        out = {"poe_mv": 46100 + self.rng.randint(-80, 80) if self.source == "poe" else 0,
+               "vbus_mv": 5200 if self.source == "usb" else 0, "sys_mv": round(self.bat_mv) if not outside else 3700,
+               "bat_mv": mv, "bat_pct": None if mv is None else max(0, min(100, round((mv - 3300) / 9))),
+               "charge": charge, "charge_ma": charge_ma, "source": self.source, "faults": 0,
+               "low": not outside and self.bat_mv < 3500, "turning_off": self.off_at is not None, "settings": dict(ps)}
+        if self.gate:
+            out.update(poe_mv=None, vbus_mv=None, sys_mv=None)
+        return out
+
     def state(self, since):
         self.advance()
         now = self.now_ms()
@@ -148,7 +191,7 @@ class Board:
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
         out = {"via": "gate" if self.gate else "timer", "run": self.run, "link": None,
                "timer": {"boot": self.run, "race": self.race, "now": now, "start": self.start_ms, "seats": seats,
-                         "levels": [s["r"] if s["on"] else 0 for s in self.slots]},
+                         "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power()},
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
                "cmd": {"pending": 0, "failed": 0, "error": None}}
         if self.gate:
@@ -179,8 +222,7 @@ class Board:
     def hw_report(self):
         up = self.now_ms() // 1000
         return {
-            "power": {"poe_mv": 46100 + self.rng.randint(-80, 80), "vbus_mv": 5200, "sys_mv": 2304, "bat_mv": None,
-                      "bat_pct": None, "charge": "none", "source": "poe", "faults": 0, "low": False},
+            "power": self.power(),
             "gps": {"fix": False, "sats": 0, "in_view": 7,
                     "in_view_by": {"gps": 4, "gal": 2, "bds": 1, "qzss": 0, "glo": None}, "utc": None, "pps": 0,
                     "pps_age_ms": None, "ppm": None, "nmea_age_ms": self.rng.randint(20, 900), "bad_sentences": 0,
@@ -289,6 +331,18 @@ class Handler(BaseHTTPRequestHandler):
             secs = float(parse_qs(url.query).get("s", ["10"])[0])
             b.offline_until = time.monotonic() + secs
             return self.send(200, f"offline for {secs} s\n", "text/plain")
+        if path == "/mock/power":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                if q.get("source") in ("poe", "usb", "battery"):
+                    b.source = q["source"]
+                    if b.source != "battery" and b.offline_until == float("inf"):
+                        b.offline_until = time.monotonic() + 3   # outside power turns it on again
+                if "mv" in q:
+                    b.bat_mv = float(q["mv"])
+                if "battery" in q:
+                    b.battery = q["battery"] != "0"
+            return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")
         if path == "/mock/scan":
             b.scan_state = parse_qs(url.query).get("state", ["scanning"])[0]
             return self.send(200, f"scan {b.scan_state}\n", "text/plain")
@@ -367,6 +421,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.ok()
         if what == "stop":
             b.race = 0
+            return self.ok()
+        if what == "power":   # what is left out stays; 64 mA and 16 mV steps, rounded down
+            ps = dict(b.psettings)
+            try:
+                if "charge" in f:
+                    ps["charge"] = int(f["charge"]) != 0
+                if "max_ma" in f:
+                    ps["max_ma"] = int(f["max_ma"])
+                if "full_mv" in f:
+                    ps["full_mv"] = int(f["full_mv"])
+            except ValueError:
+                return self.ok(False, "max_ma must be 256-1024, full_mv 4000-4208")
+            if not (256 <= ps["max_ma"] <= 1024 and 4000 <= ps["full_mv"] <= 4208):
+                return self.ok(False, "max_ma must be 256-1024, full_mv 4000-4208")
+            ps["max_ma"] = ps["max_ma"] // 64 * 64
+            ps["full_mv"] = 4000 + (ps["full_mv"] - 4000) // 16 * 16
+            b.psettings = ps
+            return self.ok()
+        if what == "poweroff":
+            if b.source != "battery":
+                return self.ok(False, "not on battery")
+            b.off_at = time.monotonic() + 12
             return self.ok()
         if what != "slot":
             return self.ok(False, "unknown cmd" if what else "need cmd")

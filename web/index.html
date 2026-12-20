@@ -22,12 +22,21 @@
                  noise floor in dBm, mean and highest per half second, or null},
           timer: {boot, race (0 stopped, 1 waiting for the start, 2 running),
                   now, start (ms on the timer's clock), seats (bit per seat on),
-                  levels: each seat's signal now (LapRF units, 64 per dB) or null},
+                  levels: each seat's signal now (LapRF units, 64 per dB) or null,
+                  power: the timer's charger and battery, or null:
+                    {poe_mv, vbus_mv, sys_mv (null over the gate link), bat_mv,
+                     bat_pct (null with no battery, or a full one on outside power),
+                     charge: "none" | "pre" | "fast" | "done", charge_ma,
+                     source: "poe" | "usb" | "battery", faults (0 fine),
+                     low (on battery below 3.5 V), turning_off,
+                     settings: {charge, max_ma, full_mv}}},
           slots: [{on, mhz, t}] or null, cmd: {pending, failed, error},
           passes: [{n, boot, id, seat, ms, peak}] numbered above N, next}
          A new run starts the numbers again: ask from 0.
     POST /api/cmd   cmd=start&delay=ms | cmd=stop |
-                    cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89]
+                    cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89] |
+                    cmd=power[&charge=0|1][&max_ma=256-1024][&full_mv=4000-4208] |
+                    cmd=poweroff (only on battery)
   Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
   /api/passend, /api/leds, /api/leds/test and /update. Only the base station:
   GET and POST /api/station (its Wi-Fi).
@@ -280,6 +289,18 @@ input[type=file]{font-size:13px;color:var(--ink-2)}
 input[type=color]{width:40px;height:30px;border:1px solid var(--line);border-radius:7px;background:none;padding:2px;cursor:pointer}
 input[type=range]{accent-color:var(--ink);width:170px}
 .links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}
+/* the timer's battery */
+.hbat{gap:6px;font-size:13px}
+.hbat .batt{color:var(--ink)}
+.hbat.low,.hbat.low .batt,.bbig.low,.bbig.low .batt{color:var(--stop)}
+.banner.bad{border-color:color-mix(in srgb,var(--stop) 45%,var(--line))}
+.bstat{display:flex;align-items:center;gap:28px;flex-wrap:wrap;padding:16px 18px;border:1px solid var(--line);border-radius:14px;margin-bottom:6px}
+.bbig{display:flex;align-items:center;gap:14px}
+.bbig b{display:block;font-size:26px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
+.bbig small{display:block;font-size:13px;color:var(--ink-3)}
+.bkv{display:grid;grid-template-columns:auto auto;gap:4px 16px;margin:0;font-size:14px}
+.bkv dt{color:var(--ink-3)} .bkv dd{margin:0} .bkv dd.bad{color:var(--stop)}
+.seg button[disabled],.sw[disabled]{opacity:.45;cursor:default}
 .links a{color:var(--ink)}
 /* touch screens (iPad, iPhone; the script sets .touch): fingers need about 44 px, iOS zooms into inputs under 16 px */
 html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
@@ -335,6 +356,7 @@ button,a,input,select,.row{touch-action:manipulation}
     </a>
     <div class="seg" id="modeseg" role="group" aria-label="Mode"><i></i><button data-mode="practice">Practice</button><button data-mode="race">Race</button></div>
     <span class="sp"></span>
+    <a class="hbtn hbat" id="hbat" href="#settings" hidden></a>
     <button class="hbtn" id="live" aria-expanded="false" aria-controls="pop"><span id="liveicon" style="display:flex"><b class="wait"></b></span><span class="lbl" id="livetxt">Connecting</span></button>
     <a class="hbtn" id="siglink" href="#signal"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 9h2l2-5 3 9 2-6 1.5 2h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="lbl">Signal</span></a>
     <a class="hbtn" id="setlink" href="#settings"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h7M12 4h2M2 12h2M7 12h7M9.5 2v4M4.5 10v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg><span class="lbl">Settings</span></a>
@@ -413,7 +435,7 @@ async function refresh() {
     if (prevRace !== -1 && prevRace !== rs) { tone(rs ? 520 : 440, 200); renderPanel(); }
     prevRace = rs;
   } catch (e) { reachable = false; }
-  renderLink();
+  renderLink(); renderBattery();
 }
 
 // ---------- numbers ----------
@@ -651,7 +673,7 @@ function renderLink() {
     $("liveicon").innerHTML = `<b class="${st.scanning ? "" : "down"}"></b>`;
     $("livetxt").textContent = st.scanning ? "Timer" : "Receiver fault";
     rows = [["Connection", "Straight to the timer"], ["5.8 GHz receiver", st.scanning ? "Scanning" : `Not scanning (${esc(st.scan)})`],
-      ["Timer", `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}`]];
+      ["Timer", `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}`], ["Battery", battText(power())]];
   } else {
     const q = linkQuality(L);
     $("liveicon").innerHTML = L.up ? dirsIcon(q) : barsIcon(0);
@@ -667,13 +689,17 @@ function renderLink() {
       ["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"],
       ["Polls answered", `${L.replies} of ${L.polls}`],
       ["Timer", st.timer ? `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
+      ["Timer battery", battText(power())],
       ["Commands", st.cmd.pending ? `${st.cmd.pending} waiting` : st.cmd.error ? esc(st.cmd.error) : "none waiting"],
       ["Modem", esc(L.modem || "not heard yet")]];
   }
   $("pop").innerHTML = head + rows.map(([k, v]) => `<div><span>${k}</span><span>${v}</span></div>`).join("");
   if (view === "settings" && $("linkinfo")) $("linkinfo").innerHTML = $("pop").innerHTML;
   const b = $("banner");
-  if (b) b.innerHTML = !st || online() && (!direct() || st.scanning) ? ""
+  const pw = power();
+  if (b) b.innerHTML = pw?.turning_off && reachable ? `<div class="banner"><b>The timer is turning off.</b> It goes dark in 10–15 s; plugging in power turns it on again.</div>`
+    : pw?.low && online() ? `<div class="banner bad"><b>The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}.</b> It turns itself off at 3.3 V: plug in power soon.</div>`
+    : !st || online() && (!direct() || st.scanning) ? ""
     : !reachable ? `<div class="banner"><b>${server()[0].toUpperCase()}${server().slice(1)} does not answer.</b> Check its cable or Wi-Fi.</div>`
     : direct() ? `<div class="banner"><b>The 5.8 GHz receiver is not scanning (${esc(st.scan)}).</b> No passes are timed until it is. See the log under Settings → System.</div>`
     : `<div class="banner"><b>The timer does not answer over the gate link.</b> Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.</div>`;
@@ -846,6 +872,73 @@ function announce(list) {
   }
 }
 
+// ---------- the timer's battery (timer.power: the same on the timer and over the gate link) ----------
+const power = () => st?.timer?.power || null;
+const CHARGE = {none: "Not charging", pre: "Pre-charging", fast: "Charging", done: "Charged"};
+const CURRENTS = [512, 768, 1024], FULLS = [[4096, "4.10 V"], [4208, "4.20 V"]];
+let pwSent = null;   // {key: value, at}: settings sent and not reported back yet (over LoRa it takes a couple of seconds)
+let pwGoto = false;  // the header's battery was tapped: show the Battery section
+const volt2 = mv => (mv / 1000).toFixed(2) + " V";
+// What the timer reports, with what this page has just sent on top until the timer reports it too.
+function pwSettings() {
+  const p = power(); if (!p?.settings) return null;
+  if (pwSent && (performance.now() - pwSent.at > 8000 || Object.entries(pwSent.v).every(([k, v]) => p.settings[k] === v))) pwSent = null;
+  return {...p.settings, ...(pwSent?.v || {})};
+}
+function battIcon(pct, charging, big) {
+  const w = big ? 36 : 24, h = big ? 18 : 13, r = big ? 4 : 3, body = w - 4, fill = Math.max(1.5, (body - 4.4) * Math.min(100, pct) / 100);
+  return `<svg class="batt" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect x=".75" y=".75" width="${body - 1.5}" height="${h - 1.5}" rx="${r}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/>`
+    + `<rect x="${body + .6}" y="${h * .32}" width="1.8" height="${h * .36}" rx=".9" fill="currentColor" fill-opacity=".45"/><rect x="2.6" y="2.6" width="${fill}" height="${h - 5.2}" rx="${r - 1.4}" fill="currentColor"/>`
+    + (charging ? `<path d="M${body / 2 + 1.2} 1.6 ${body / 2 - 3} ${h / 2 + .6}h3l-.9 ${h / 2 - 2.4}L${body / 2 + 3.4} ${h / 2 - .6}h-3z" fill="var(--bg)"/>` : "") + `</svg>`;
+}
+// A short line about the battery, for the status panel.
+function battText(p) {
+  if (!p) return "not reported";
+  const lvl = p.bat_pct != null ? `${p.bat_pct} %${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}` : p.charge === "done" ? "full" : "no battery";
+  return `${lvl} · ${p.source === "battery" ? "on battery" : (CHARGE[p.charge] || "on " + (SOURCE[p.source] || "outside power")).toLowerCase()}`;
+}
+function renderBattery() {
+  const p = power(), hb = $("hbat");
+  if (hb) {
+    const show = p && (p.bat_pct != null || p.charge === "done");
+    hb.hidden = !show;
+    if (show) {
+      const pct = p.bat_pct ?? 100, charging = p.charge === "pre" || p.charge === "fast";
+      hb.className = `hbtn hbat${p.low ? " low" : ""}`;
+      hb.title = `Timer battery: ${battText(p)}`;
+      hb.innerHTML = `${battIcon(pct, charging)}<span class="t">${p.bat_pct != null ? p.bat_pct + "%" : "Full"}</span>`;
+    }
+  }
+  if (view !== "settings" || !$("bstat")) return;
+  const ps = pwSettings(), live = online() && !!p;
+  $("bstat").innerHTML = !p ? `<p class="faint">${!st ? "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
+    : `<div class="bbig ${p.low ? "low" : ""}">${battIcon(p.bat_pct ?? (p.charge === "done" ? 100 : 0), p.charge === "pre" || p.charge === "fast", true)}
+        <span><b class="t">${p.bat_pct != null ? p.bat_pct + " %" : p.charge === "done" ? "Full" : "No battery"}</b><small class="t">${p.bat_mv != null ? volt2(p.bat_mv) : p.charge === "done" ? "reads as full on outside power" : "or full: on outside power the two look the same"}</small></span></div>
+      <dl class="bkv"><dt>Power</dt><dd>${p.source === "battery" ? "on battery" : p.source ? `on ${SOURCE[p.source] || p.source}` : "unknown"}</dd>
+        <dt>Charger</dt><dd class="t">${CHARGE[p.charge] || "unknown"}${p.charge_ma ? `, ${p.charge_ma} mA` : ""}</dd>
+        ${p.faults ? `<dt>Charger faults</dt><dd class="bad t">0x${p.faults.toString(16).toUpperCase().padStart(2, "0")}</dd>` : ""}
+        ${p.poe_mv != null ? `<dt>Rails</dt><dd class="t">PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}, system ${volts(p.sys_mv)}</dd>` : ""}</dl>`;
+  const chg = document.querySelector("[data-pwr=charge]");
+  if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.disabled = !live; }
+  document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live);
+  // A value none of the buttons has (set by another page or an older one) leaves both unpressed.
+  const knob = (id, sel) => { if (document.querySelector(`#${id} ${sel}`)) return placeKnob(id, sel);
+    $(id).querySelector("i").style.width = "0px"; $(id).querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", "false")); };
+  if (ps) { knob("maseg", `[data-ma="${ps.max_ma}"]`); knob("fullseg", `[data-full="${ps.full_mv}"]`); }
+  $("manote").textContent = ps && !CURRENTS.includes(ps.max_ma) ? `Now ${ps.max_ma} mA, set elsewhere.` : "Lower is gentler on the cells.";
+  $("fullnote").textContent = ps && !FULLS.some(([v]) => v === ps.full_mv) ? `Now ${volt2(ps.full_mv)}, set elsewhere.` : "4.10 V gives a little less time per charge and a longer battery life.";
+  $("pwsending").textContent = pwSent ? (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : "";
+  const off = document.querySelector("[data-act=poweroff]"), onBatt = live && p.source === "battery" && !p.turning_off;
+  if (off) off.disabled = !onBatt;
+  $("offnote").textContent = p?.turning_off ? "Turning off: the timer goes dark in 10–15 s." : p?.source === "battery" ? "Plugging in power turns it on again." : "Only on battery: with power plugged in the timer stays on.";
+  if (!onBatt) $("offconfirm").hidden = true;
+}
+async function setPower(v) {
+  pwSent = {v, at: performance.now()}; renderBattery();
+  try { await command("cmd=power&" + new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]))); }
+  catch (e) { pwSent = null; renderBattery(); }
+}
+
 // ---------- settings ----------
 let draft = null;   // the seats being edited: [{on, mhz, t}]
 let tmr = null, tmrBusy = false;   // GET /api/timer (the timer's own page)
@@ -853,7 +946,7 @@ let stn = null, stnBusy = false;   // GET /api/station (the base station)
 const srow = (title, note, ctl, id = "") => `<div class="srow"><span><b>${title}</b>${note != null ? `<small ${id ? `id="${id}"` : ""}>${note}</small>` : ""}</span>${ctl}</div>`;
 const sw = (on, attrs, what) => `<button class="sw" role="switch" aria-checked="${!!on}" aria-label="${what}" ${attrs}></button>`;
 function sections() {
-  return [["channels", "Channels"], ["start", "Race start"], ["callouts", "Callouts"],
+  return [["channels", "Channels"], ["start", "Race start"], ["callouts", "Callouts"], ["battery", "Battery"],
     ...(direct() ? [["timer", "Timer"], ["leds", "LEDs and sound"], ["system", "System"]] : [["wifi", "Wi-Fi"], ["link", "Gate link"]])];
 }
 function renderSettings() {
@@ -887,12 +980,22 @@ function renderSettings() {
       ${srow("Say the lap time", "Off: only the name.", sw(c.time, 'data-call="time"', "Say the lap time"))}
       ${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</section>
+    <section class="sec" id="s-battery"><h2>Battery</h2><p>The timer's own battery. Its settings are saved on the timer${direct() ? "" : " and go over the gate link, so a change shows here a couple of seconds later"}.</p>
+      <div class="bstat" id="bstat"></div>
+      ${srow("Charging", "Off: the battery is left as it is while outside power runs the timer.", sw(false, 'data-pwr="charge"', "Charging"))}
+      ${srow("Charge current", "", `<div class="seg sm" id="maseg" role="group" aria-label="Charge current"><i></i>${CURRENTS.map(m => `<button data-ma="${m}">${m} mA</button>`).join("")}</div>`, "manote")}
+      ${srow("Charge to", "", `<div class="seg sm" id="fullseg" role="group" aria-label="Charge to"><i></i>${FULLS.map(([v, t]) => `<button data-full="${v}">${t}</button>`).join("")}</div>`, "fullnote")}
+      <p class="note" id="pwsending" role="status"></p>
+      ${srow("Turn off the timer", "", `<button class="btn danger" data-act="poweroff">Turn off…</button>`, "offnote")}
+      <div class="confirm" id="offconfirm" hidden><p><b>Turn the timer off?</b> It goes dark in 10–15 s. Plugging in power turns it on again: nothing on this page can.</p>
+        <div class="btns"><button class="btn danger" data-act="poweroffyes">Turn off</button><button class="btn" data-act="poweroffno">Cancel</button></div></div></section>
     ${direct() ? timerSections() : `
     <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
       ${srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote")}</section>
     <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>`}
   </div></div>`;
-  renderLink(); renderWifi(); renderVoices(); renderHw();
+  renderLink(); renderWifi(); renderVoices(); renderHw(); renderBattery();
+  if (pwGoto) { pwGoto = false; $("s-battery")?.scrollIntoView(); }
 }
 function timerSections() {
   const l = tmr?.leds;
@@ -1102,6 +1205,9 @@ document.addEventListener("click", e => {
     else if (a === "discard") { draft = null; renderSettings(); }
     else if (a === "savech") saveChannels().catch(() => {});
     else if (a === "saytest") say(`${prefs.names[0]}, ${spoken(12340)}`);
+    else if (a === "poweroff") { $("offconfirm").hidden = false; }
+    else if (a === "poweroffno") { $("offconfirm").hidden = true; }
+    else if (a === "poweroffyes") { $("offconfirm").hidden = true; command("cmd=poweroff").then(() => toast("The timer turns off in 10–15 s")).catch(() => {}); }
     else if (a === "savename") saveTimer("name");
     else if (a === "savedrop") saveTimer("drop");
     else if (a === "saveleds") saveTimer("leds");
@@ -1112,6 +1218,10 @@ document.addEventListener("click", e => {
     else if (a === "upload") upload();
     return;
   }
+  if (d("#hbat")) { pwGoto = true; if (view === "settings") { pwGoto = false; $("s-battery")?.scrollIntoView({behavior: "smooth"}); } return; }
+  if ((el = d("[data-pwr]"))) { if (!el.disabled) setPower({charge: el.getAttribute("aria-checked") !== "true"}); return; }
+  if ((el = d("[data-ma]"))) { if (!el.disabled) setPower({max_ma: +el.dataset.ma}); return; }
+  if ((el = d("[data-full]"))) { if (!el.disabled) setPower({full_mv: +el.dataset.full}); return; }
   if ((el = d("[data-goto]"))) { $(`s-${el.dataset.goto}`)?.scrollIntoView({behavior: "smooth"}); return; }
   if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
   if ((el = d("[data-call]"))) { const k = el.dataset.call; prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
