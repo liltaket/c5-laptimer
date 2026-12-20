@@ -160,6 +160,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     awaiting_ = false;
     ++replies_;
     lastReplyMs_ = nowMs;
+    rttMs_ = nowMs - sentMs_;
+    if (rttMs_ > rttMaxMs_) rttMaxMs_ = rttMs_;
     rssi_ = rssi;
     snr_ = snr;
 
@@ -282,8 +284,9 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
           (unsigned long)polls_, (unsigned long)replies_, (unsigned long)lost_,
           lossSeen_ ? lostRecent * 100 / lossSeen_ : 0, (unsigned long)sendFails_, (unsigned long)foreign_,
           (unsigned long)gaps_);
-    if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f,", rssi_, (double)snr_);
-    else j.add("\"rssi\":null,\"snr\":null,");
+    if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f,\"rtt_ms\":%lu,\"rtt_max_ms\":%lu,", rssi_, (double)snr_,
+                        (unsigned long)rttMs_, (unsigned long)rttMaxMs_);
+    else j.add("\"rssi\":null,\"snr\":null,\"rtt_ms\":null,\"rtt_max_ms\":null,");
     if (haveStatus_) j.add("\"up_rssi\":%d,", upRssi_);
     else j.add("\"up_rssi\":null,");
     j.add("\"modem\":\"%s\"},", modem_);

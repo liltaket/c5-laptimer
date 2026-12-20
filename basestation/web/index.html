@@ -523,9 +523,25 @@ function renderSettings() {
     <section class="sec"><h2>Race start</h2><p>The timer beeps the start a random time after Start race.</p>
       <div class="srow"><span><b>Earliest start</b></span><span class="inp"><input type="number" min="0" max="30" step="1" value="${prefs.race.delayMin}" data-delay="delayMin"><em>s</em></span></div>
       <div class="srow"><span><b>Latest start</b></span><span class="inp"><input type="number" min="0" max="30" step="1" value="${prefs.race.delayMax}" data-delay="delayMax"><em>s</em></span></div></section>
+    <section class="sec"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
+      <div class="srow"><span><b>Wi-Fi network</b><small id="wifinote"></small></span>
+        <div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div></div></section>
     <section class="sec"><h2>Gate link</h2><p>The base station asks the timer five times a second over LoRa at 2440 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>
   </div></div>`;
-  renderLink();
+  renderLink(); renderWifi();
+}
+let stn = null;   // GET /api/station
+function renderWifi() {
+  if (!$("wifiseg")) return;
+  if (!stn) { $("wifinote").textContent = "Asking the base station…"; return; }
+  const w = stn.wifi;
+  placeKnob("wifiseg", `[data-wifi="${w.mode}"]`);
+  $("wifinote").textContent = (w.on ? `On: ${w.ssid}, password c5laptimer, open http://${w.ip}. ${w.clients} connected.` : `Off.`) +
+    ({auto: " Auto: on when no computer has the USB port.", on: " Always on, also next to a computer.", off: " The base station is then reachable over USB only."}[w.mode]);
+}
+async function loadStation(body) {
+  try { stn = await api("/api/station", body); } catch (e) { toast(e.message); }
+  renderWifi();
 }
 async function saveChannels() {
   const jobs = draft.map((d, i) => ({d, i})).filter(({d, i}) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz || d.t !== st.slots[i].t);
@@ -543,7 +559,7 @@ function placeKnob(id, sel) { const seg = $(id), on = seg?.querySelector(sel); i
 function render() {
   $("modeseg").style.visibility = view === "timing" ? "" : "hidden";
   $("setlink").setAttribute("aria-current", view === "settings" ? "page" : "false");
-  if (view === "timing") renderTiming(); else { draft = null; renderSettings(); }
+  if (view === "timing") renderTiming(); else { draft = null; renderSettings(); loadStation(); }
 }
 function setMode(m) {
   if (m === mode) return;
@@ -567,6 +583,7 @@ document.addEventListener("click", e => {
     else if (a === "savech") saveChannels().catch(() => {});
     return;
   }
+  if ((el = d("[data-wifi]"))) { loadStation(`wifi=${el.dataset.wifi}`); return; }
   if ((el = d("[data-rank]"))) { rankBy = el.dataset.rank; renderTiming(); return; }
   if ((el = d("[data-fmt]"))) { prefs.race.format = el.dataset.fmt; savePrefs(); renderTiming(); return; }
   if ((el = d("[data-rstep]"))) { const r = prefs.race, k = r.format === "laps" ? "laps" : "mins"; r[k] = Math.min(r.format === "laps" ? 50 : 30, Math.max(1, r[k] + +el.dataset.d)); savePrefs(); renderTiming(); return; }

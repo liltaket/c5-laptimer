@@ -36,6 +36,9 @@ not confirmed within 5 s is given up and reported, as a late race start is
 worse than none. After a seat change the base station reads the seats back;
 the timer answers that only once its scan has applied the change.
 
+Measured on the bench at about -65 dBm: an answer comes about 40 ms after
+the poll, and 1 to 2 % of polls go unanswered (they are sent again).
+
 The formats are in [`firmware/src/gate_link.h`](../firmware/src/gate_link.h)
 (shared by both ends), the base station's side and its JSON API in
 [`common/base_link.h`](common/base_link.h), and the UART frames to the modem
@@ -46,11 +49,17 @@ can start races and change the timer's seats.
 
 ## Using it
 
-- **Wi-Fi:** join `C5-Gate-XXXX` (password `c5laptimer`, only there to stop
-  accidental joins) and open <http://192.168.4.1>.
-- **A computer on USB:** `python3 host/gate_bridge.py` serves the page at
-  <http://127.0.0.1:8080> (needs pyserial; `--port` if more than one USB
-  serial port is present).
+- **On a computer:** plug the base station into a USB port and run
+  `python3 host/gate_bridge.py`, which serves the page at
+  <http://127.0.0.1:8080> over the USB serial port (needs pyserial; `--port`
+  if more than one USB serial port is present). No Wi-Fi is involved.
+- **On a charger or power bank:** the base station opens its own Wi-Fi
+  network, `C5-Gate-XXXX` (password `c5laptimer`, only there to stop
+  accidental joins). Any phone or tablet then opens <http://192.168.4.1>.
+
+Settings → Base station Wi-Fi chooses when the network is on: Auto (the
+default: off while a computer has the USB port, on 3 s after none has),
+Always, or Off (USB only). The choice is kept in the base station.
 
 The page keeps pilot names, colours and lap rules in the browser; the seats
 (on, frequency, trigger level) are the timer's own and are set over the link.
@@ -59,7 +68,7 @@ Lap times come from the timer's clock, not from when packets arrive.
 ## Building and flashing
 
 ```sh
-bash test/run.sh                    # PC tests: link logic against the timer's code, UART frames
+bash test/run.sh                    # PC tests: link logic against the timer's code, UART frames, Wi-Fi policy
 cd station && pio run               # ESP32-S3
 cd modem && pio run                 # ESP8285
 ```

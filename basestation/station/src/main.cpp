@@ -1,6 +1,8 @@
 // The base station on an ESP32-S3: polls the timer over the LoRa modem
 // (UART1, RX GPIO4, TX GPIO5), and serves the web page and its API
-// (common/base_link.h) on its own Wi-Fi network and over USB.
+// (common/base_link.h) on its own Wi-Fi network and over USB. When the Wi-Fi
+// is on: common/wifi_policy.h. GET /api/station shows it and the USB state;
+// POST /api/station wifi=auto|on|off changes it (kept across restarts).
 //
 // USB: one request per line, "GET /api/state?since=N" or
 // "POST /api/cmd cmd=start&delay=3000"; the answer is one line,
@@ -11,14 +13,17 @@
 // modem's UART until the next reset, at whatever baud rate the computer
 // sets: esptool then flashes the modem board through it (../README.md).
 #include <Arduino.h>
+#include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
 
 #include "USB.h"
+#include "esp_mac.h"
 
 #include "base_link.h"
 #include "modem_frame.h"
 #include "page.h"
+#include "wifi_policy.h"
 
 namespace {
 
@@ -39,6 +44,11 @@ bool modemHeard = false;
 uint32_t helloAt = 0;
 bool wasUp = false;
 bool passthrough = false;
+Preferences prefs;
+base::WifiMode wifiMode = base::WifiMode::Auto;
+bool wifiOn = false;
+char ssid[24];
+uint32_t computerSeenMs = 0;   // last time a computer had the USB port
 volatile uint32_t wantedBaud = modem::kBaud;
 uint32_t currentBaud = modem::kBaud;
 
@@ -111,10 +121,55 @@ String form() {
     return f;
 }
 
+// The Wi-Fi network up or down as the mode and the USB port say.
+void applyWifi(uint32_t now) {
+    if ((bool)USB) computerSeenMs = now;
+    bool want = base::wifiWanted(wifiMode, (bool)USB ? 0 : now - computerSeenMs);
+    if (want == wifiOn) return;
+    wifiOn = want;
+    if (want) {
+        WiFi.mode(WIFI_AP);
+        WiFi.softAP(ssid, kWifiPassword);
+        Serial.printf("# Wi-Fi %s on at %s\n", ssid, WiFi.softAPIP().toString().c_str());
+    } else {
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_OFF);
+        Serial.printf("# Wi-Fi off\n");
+    }
+}
+
+// /api/station: GET the state, POST wifi=auto|on|off.
+int stationApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
+    if (!strcmp(method, "POST")) {
+        char mode[8];
+        base::WifiMode m;
+        if (!base::formText(form, "wifi", mode, sizeof mode) || !base::parseWifiMode(mode, &m)) {
+            *len = snprintf(out, cap, "{\"ok\":false,\"error\":\"wifi must be auto, on or off\"}");
+            return 400;
+        }
+        wifiMode = m;
+        prefs.putUChar("wifi", (uint8_t)m);
+    }
+    int n = snprintf(out, cap,
+                     "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
+                     "\"usb\":%s}",
+                     base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
+                     wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
+                     (bool)USB ? "true" : "false");
+    *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+    return 200;
+}
+
+// Both APIs, from Wi-Fi or USB.
+int api(const char* method, const char* path, const char* form, size_t* len) {
+    if (!strcmp(path, "/api/station")) return stationApi(method, form, answer, sizeof answer, len);
+    return station.api(method, path, form, millis(), answer, sizeof answer, len);
+}
+
 void serveApi() {
     size_t len;
     const char* method = web.method() == HTTP_POST ? "POST" : "GET";
-    int status = station.api(method, web.uri().c_str(), form().c_str(), millis(), answer, sizeof answer, &len);
+    int status = api(method, web.uri().c_str(), form().c_str(), &len);
     web.sendHeader("Cache-Control", "no-store");
     web.send(status, "application/json", String(answer).substring(0, len));
 }
@@ -140,7 +195,7 @@ void usbRequest(char* line) {
     char* query = strchr(path, '?');
     if (query) *query++ = 0;
     size_t len;
-    int status = station.api(method, path, body ? body : (query ? query : ""), millis(), answer, sizeof answer, &len);
+    int status = api(method, path, body ? body : (query ? query : ""), &len);
     Serial.printf("@%d ", status);
     Serial.write((const uint8_t*)answer, len);
     Serial.write('\n');
@@ -176,19 +231,23 @@ void setup() {
     Serial1.begin(modem::kBaud, SERIAL_8N1, kModemRx, kModemTx);
 
     uint8_t mac[6];
-    WiFi.macAddress(mac);
-    char ssid[24];
+    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
     snprintf(ssid, sizeof ssid, "C5-Gate-%02X%02X", mac[4], mac[5]);
-    WiFi.mode(WIFI_AP);
-    WiFi.softAP(ssid, kWifiPassword);
+    prefs.begin("gate");
+    uint8_t stored = prefs.getUChar("wifi", (uint8_t)base::WifiMode::Auto);
+    wifiMode = stored <= (uint8_t)base::WifiMode::Off ? (base::WifiMode)stored : base::WifiMode::Auto;
+    // The network stack, which the web server needs whether or not the Wi-Fi
+    // is on (WiFi.mode() starts it only when it turns the Wi-Fi on).
+    Network.begin();
     const char* headers[] = {"If-None-Match"};
     web.collectHeaders(headers, 1);
     web.on("/", HTTP_GET, servePage);
     web.on("/api/state", HTTP_GET, serveApi);
     web.on("/api/cmd", HTTP_POST, serveApi);
+    web.on("/api/station", serveApi);
     web.onNotFound(serveApi);   // the API's own 404
     web.begin();
-    Serial.printf("# base station: Wi-Fi %s at %s\n", ssid, WiFi.softAPIP().toString().c_str());
+    Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
 }
 
 void loop() {
@@ -212,6 +271,7 @@ void loop() {
         Serial.printf("# timer %s (boot %u)\n", up ? "connected" : "lost", station.boot());
     }
     fromUsb();
+    applyWifi(now);
     web.handleClient();
     delay(1);
 }

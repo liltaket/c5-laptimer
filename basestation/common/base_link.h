@@ -21,7 +21,7 @@
 namespace base {
 
 constexpr uint32_t kPollEveryMs = 200;
-constexpr uint32_t kReplyWaitMs = 120;   // a reply comes in tens of ms
+constexpr uint32_t kReplyWaitMs = 120;   // a reply comes in about 40 ms
 constexpr uint32_t kQuickGapMs = 10;     // the next poll when more is waiting
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kLinkLostMs = 2000;
@@ -89,6 +89,7 @@ private:
     // the link
     bool awaiting_ = false, quick_ = false;
     uint32_t sentMs_ = 0, lastReplyMs_ = 0;
+    uint32_t rttMs_ = 0, rttMaxMs_ = 0;   // poll to reply, the last and the longest
     uint32_t polls_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0;
     uint32_t lossBits_ = 0;
     unsigned lossSeen_ = 0;
