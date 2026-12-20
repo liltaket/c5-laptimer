@@ -879,7 +879,7 @@ const HW = {
         ["Last pulse", "pps_age_ms", msAgo], ["Clock error", "ppm", p => (p >= 0 ? "+" : "") + p.toFixed(2) + " ppm"], ["Last data", "nmea_age_ms", msAgo, a => a > 3000 ? "bad" : ""]]],
   eth: ["Ethernet", [["Link", "speed", s => s ? s + " Mbit" : "no link", null, "no link"], ["Address", "ip"], ["Name", "name", n => n + ".local"], ["Direct cable", "direct", yesNo], ["Link drops", "link_drops", String, d => d ? "warn" : ""]]],
   lora: ["LoRa 2.4 GHz", [["Radio", "present", p => p ? "found" : "not found", p => p ? "" : "bad"], ["State", "state"], ["Frequency", "freq_mhz", f => f + " MHz"],
-         ["Noise floor", "noise_dbm", d => d.toFixed(1) + " dBm"], ["Packets received", "rx_packets"], ["Last packet", "last_rssi_dbm", d => d.toFixed(1) + " dBm"],
+         ["Noise floor", "noise_dbm", d => d.toFixed(1) + " dBm"], ["Packets received", "rx_packets"], ["Packets garbled", "bad_packets"], ["Last packet", "last_rssi_dbm", d => d.toFixed(1) + " dBm"], ["Last packet SNR", "last_snr_db", d => d.toFixed(1) + " dB"],
          ["Base station polls", "gate_polls"], ["Transmit test", "tx_enabled", b => b ? "allowed" : "not in this build"], ["Error", "error", String, () => "bad", "none"]]],
   sys: ["Firmware and memory", [["Uptime", "up_s", fmtDur], ["Free heap", "heap", kb], ["Lowest free heap", "heap_min", kb], ["Largest DMA block", "heap_dma_largest", kb],
         ["Firmware", "fw"], ["Built", "built"], ["Image", "image"], ["Running slot", "slot"], ["Last reset", "reset"], ["Signal readings", "scan_per_s", n => n + " /s"]]],

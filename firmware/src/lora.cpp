@@ -103,7 +103,7 @@ struct Shown {
     float noise = 0;
     bool haveNoise = false;
     uint32_t packets = 0, ours = 0;
-    float lastRssi = 0;
+    float lastRssi = 0, lastSnr = 0;
     bool haveRssi = false;
     uint32_t gatePolls = 0;
 } shown;
@@ -255,6 +255,7 @@ void receive() {
         if (!got) return;
         ++shown.packets;
         shown.lastRssi = p.rssiDbm;
+        shown.lastSnr = p.snrDb;
         shown.haveRssi = true;
         lorapkt::Packet d;
         if (!lorapkt::decode(p.data, p.len, d)) continue;
@@ -359,7 +360,8 @@ void snapshot(hw::Lora& out) {
     out.error = shown.error;
     if (shown.haveNoise) out.noiseDbm.set(shown.noise);
     out.rxPackets = shown.packets;
-    if (shown.haveRssi) out.lastRssiDbm.set(shown.lastRssi);
+    out.badPackets = radio.badPackets();
+    if (shown.haveRssi) out.lastRssiDbm.set(shown.lastRssi), out.lastSnrDb.set(shown.lastSnr);
     out.gatePolls = shown.gatePolls;
     xSemaphoreGive(lock);
 }

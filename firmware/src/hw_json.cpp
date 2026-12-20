@@ -136,7 +136,9 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
             w.num("freq_mhz", l.freqMhz);
             w.real("noise_dbm", l.noiseDbm, 1);
             w.num("rx_packets", (long long)l.rxPackets);
+            w.num("bad_packets", (long long)l.badPackets);
             w.real("last_rssi_dbm", l.lastRssiDbm, 1);
+            w.real("last_snr_db", l.lastSnrDb, 1);
             w.num("gate_polls", (long long)l.gatePolls);
             w.boolean("tx_enabled", l.txEnabled);
             w.str("error", l.error);

@@ -309,8 +309,9 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     j.add("{\"via\":\"gate\",\"run\":%lu,\"link\":{\"up\":%s,", (unsigned long)run_, up ? "true" : "false");
     if (replies_) j.add("\"age\":%lu,", (unsigned long)(nowMs - lastReplyMs_));
     else j.add("\"age\":null,");
-    j.add("\"polls\":%lu,\"replies\":%lu,\"lost\":%lu,\"loss\":%u,\"send_fails\":%lu,\"foreign\":%lu,\"gaps\":%lu,",
-          (unsigned long)polls_, (unsigned long)replies_, (unsigned long)lost_,
+    j.add("\"polls\":%lu,\"sent\":%lu,\"replies\":%lu,\"lost\":%lu,\"loss\":%u,\"send_fails\":%lu,"
+          "\"foreign\":%lu,\"gaps\":%lu,",
+          (unsigned long)polls_, (unsigned long)sent_, (unsigned long)replies_, (unsigned long)lost_,
           lossSeen_ ? lostRecent * 100 / lossSeen_ : 0, (unsigned long)sendFails_, (unsigned long)foreign_,
           (unsigned long)gaps_);
     if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f,\"rtt_ms\":%lu,\"rtt_max_ms\":%lu,", rssi_, (double)snr_,

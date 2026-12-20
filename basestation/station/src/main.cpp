@@ -93,7 +93,7 @@ void fromModem() {
             if (n > 2) station.received(d + 2, n - 2, (int8_t)d[0], (int8_t)d[1] / 4.0f, millis());
             break;
         case modem::kTxDone:
-            if (n == 1 && !d[0]) station.sendFailed();
+            if (n == 1) station.sendDone(d[0] != 0);
             break;
         case modem::kInfo: {
             char text[modem::kMaxData + 1];

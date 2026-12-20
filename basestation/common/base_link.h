@@ -45,8 +45,12 @@ public:
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
     // A packet the modem heard, with its RSSI (dBm) and SNR (dB).
     void received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs);
-    // The modem said the poll could not be sent.
-    void sendFailed() { awaiting_ = false; ++sendFails_; }
+    // The modem's word on the last poll: sent, or it could not be.
+    void sendDone(bool ok) {
+        if (ok) return void(++sent_);
+        awaiting_ = false;
+        ++sendFails_;
+    }
     void setModem(const char* info);
     // A random number for this start of the base station: pass numbers start
     // again with it, so a page that sees a new one asks for them from 0.
@@ -108,7 +112,7 @@ private:
     bool awaiting_ = false, quick_ = false;
     uint32_t sentMs_ = 0, lastReplyMs_ = 0;
     uint32_t rttMs_ = 0, rttMaxMs_ = 0;   // poll to reply, the last and the longest
-    uint32_t polls_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0;
+    uint32_t polls_ = 0, sent_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0;
     uint32_t lossBits_ = 0;
     unsigned lossSeen_ = 0;
     int rssi_ = 0, upRssi_ = 0;
