@@ -43,7 +43,7 @@ struct Packet {
 // Writes header and body into out (at least kHeader + len bytes); returns the
 // size, or 0 if len is over kMaxBody.
 size_t encode(uint8_t type, uint16_t seq, const uint8_t* body, size_t len, uint8_t* out, size_t cap);
-// False for anything not in this format (another LoRa user on 2440 MHz,
+// False for anything not in this format (another LoRa user on our frequency,
 // another version, a length that does not match).
 bool decode(const uint8_t* data, size_t size, Packet& out);
 

@@ -4,10 +4,10 @@
 // bus, keeps it receiving, measures the noise floor, and answers a base
 // station's polls (gate_link.h): passes, race start and stop, seat settings.
 //
-// Receive: LoRa at 2440 MHz, SF7, 812 kHz, CR 4/5, explicit header, CRC on:
-// the board test firmware's settings, so a second board running it can send
-// packets for this one to count. SF7 at the widest bandwidth keeps a packet
-// a few milliseconds long.
+// Receive: LoRa at 2479 MHz (sx1281.h), SF7, 812 kHz, CR 4/5, explicit
+// header, CRC on: the board test firmware's settings but for its 2440 MHz,
+// so a second board running it is heard only once moved to 2479 MHz. SF7 at
+// the widest bandwidth keeps a packet a few milliseconds long.
 //
 // The SPI bus is the W5500's too: each transfer is a few bytes at 8 MHz and
 // takes the bus on its own (spi_device_transmit), so Ethernet never waits

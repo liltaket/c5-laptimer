@@ -1,6 +1,9 @@
 // Minimal SX1281 LoRa driver for a board where the chip feeds an AT2401C
-// front end. The front end takes at most +5 dBm on its input and the SX1281
-// can put out +13 dBm, so every transmit goes through the limits here.
+// front end. The front end takes at most +5 dBm on its input (absolute
+// maximum, datasheet DS-AT2401C V2.0) and the SX1281 can put out +13 dBm, so
+// every transmit goes through the limits here. With its 22 dB of gain,
+// -4 dBm in gives about +18 dBm out: under the 20 dBm EIRP that 2.4 GHz
+// allows in Europe with a small antenna, and 9 dB under the input limit.
 //
 // No ESP-IDF in this file: the PC tests drive this exact code
 // (test/test_lora.cpp). From the board test firmware
@@ -22,10 +25,14 @@
 namespace sx {
 
 constexpr int kMinTxDbm = -18;      // lowest the SX1281 can do
-constexpr int kMaxTxDbm = -10;      // 15 dB under the front end's +5 dBm limit
-static_assert(kMaxTxDbm <= -10, "keep at least 15 dB margin to the front end's input limit");
+constexpr int kMaxTxDbm = -4;       // 9 dB under the front end's +5 dBm limit
+static_assert(kMaxTxDbm <= -4, "keep at least 9 dB margin to the front end's input limit");
 
-constexpr uint32_t kFrequencyHz = 2440000000u;
+// Above Wi-Fi channel 11 (2472 MHz with a 40 MHz channel), where Wi-Fi in
+// Europe seldom is: at 2440 MHz, under three access points on channel 7,
+// about one poll in five was lost; here none in 600. The base station's
+// modem gets it from here too.
+constexpr uint32_t kFrequencyHz = 2479000000u;
 constexpr size_t kMaxPayload = 32;
 
 // The power transmit() accepts; anything else is refused, not clamped.

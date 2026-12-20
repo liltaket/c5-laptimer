@@ -94,7 +94,7 @@ struct FakeChip : sx::Hal {
 static const uint8_t kHello[] = "hello";
 
 static void transmitLimits() {
-    for (int asked : {-18, -14, -10}) {
+    for (int asked : {-18, -10, -4}) {
         FakeChip chip;
         sx::Radio radio(chip);
         CHECK(radio.begin());
@@ -108,8 +108,8 @@ static void transmitLimits() {
         CHECK(chip.txStarts == 1);
         CHECK(chip.count(0xD1) == 0 && chip.count(0xD2) == 0 && chip.count(0x98) == 0);
     }
-    // Outside -18..-10 dBm: refused, not clamped. Nothing reaches the chip.
-    for (int asked : {-127, -40, -19, -9, 0, 5, 13, 127}) {
+    // Outside -18..-4 dBm: refused, not clamped. Nothing reaches the chip.
+    for (int asked : {-127, -40, -19, -3, 0, 5, 13, 127}) {
         FakeChip chip;
         sx::Radio radio(chip);
         CHECK(radio.begin());
@@ -120,8 +120,8 @@ static void transmitLimits() {
         CHECK(chip.log.size() == before && !chip.txenSeen && chip.txStarts == 0);
         CHECK(!strcmp(radio.error(), "transmit power outside the limits"));
     }
-    CHECK(sx::txPowerAllowed(-18) && sx::txPowerAllowed(-10));
-    CHECK(!sx::txPowerAllowed(-19) && !sx::txPowerAllowed(-9));
+    CHECK(sx::txPowerAllowed(-18) && sx::txPowerAllowed(-4));
+    CHECK(!sx::txPowerAllowed(-19) && !sx::txPowerAllowed(-3));
 }
 
 static void nothingTransmitsUnasked() {

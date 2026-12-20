@@ -5,9 +5,13 @@
 //   length and data
 //
 // Base -> modem: kTx (a LoRa packet to send), kHello (the modem answers with
-// kInfo), kBootloader (reboot into the ESP8285 ROM loader, to flash it).
+// kInfo), kConfig (Radio: the modem starts its radio with it and answers
+// kConfigured), kBootloader (reboot into the ESP8285 ROM loader, to flash it).
 // Modem -> base: kRx (RSSI dBm int8, SNR in quarter dB int8, the packet),
-// kTxDone (1 sent, 0 failed), kInfo (a short text: version and radio state).
+// kTxDone (1 sent, 0 failed), kInfo (a short text: version and radio state),
+// kConfigured (the Radio it now runs, or nothing if it refused the config).
+// A modem sends kInfo when it starts, and again after kConfig. Its radio
+// stays off until kConfig, and its kInfo text then ends in kRadioOff.
 //
 // The modem's boot messages and any noise between frames are skipped: a frame
 // comes in one burst, so a pause of kGapMs inside one starts the search for
@@ -29,11 +33,29 @@ constexpr uint32_t kBaud = 420000;   // what the receiver's ExpressLRS used; its
 enum Type : uint8_t {
     kTx = 0x01,
     kHello = 0x02,
+    kConfig = 0x03,
     kBootloader = 0x7F,
     kRx = 0x81,
     kTxDone = 0x82,
     kInfo = 0x83,
+    kConfigured = 0x84,
 };
+
+// The modem's radio: the LoRa settings are fixed (modem/src/main.cpp), the
+// frequency and the SX1280's own output power come from the base station.
+// The power is in the steps the receiver's ExpressLRS used, -10 to +1 dBm
+// into its amplifier for 10 to 100 mW out.
+constexpr int kMinTxDbm = -10, kMaxTxDbm = 1;
+constexpr char kRadioOff[] = "radio off";
+constexpr uint32_t kMinKhz = 2400500, kMaxKhz = 2483000;   // inside the band at 812.5 kHz wide
+struct Radio {
+    uint32_t khz = 0;
+    int8_t dbm = 0;
+};
+constexpr size_t kRadioBytes = 5;
+size_t encodeRadio(const Radio& r, uint8_t* out);   // kRadioBytes
+// False if n is wrong or a value is outside the limits above.
+bool decodeRadio(const uint8_t* data, size_t n, Radio* out);
 
 uint8_t crc8(const uint8_t* data, size_t n, uint8_t crc = 0);
 // The whole frame into out; 0 if n is over kMaxData or cap is too small.

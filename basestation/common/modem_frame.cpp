@@ -22,6 +22,22 @@ size_t encode(uint8_t type, const uint8_t* data, size_t n, uint8_t* out, size_t 
     return n + 4;
 }
 
+size_t encodeRadio(const Radio& r, uint8_t* out) {
+    for (int i = 0; i < 4; ++i) out[i] = (uint8_t)(r.khz >> (8 * i));
+    out[4] = (uint8_t)r.dbm;
+    return kRadioBytes;
+}
+
+bool decodeRadio(const uint8_t* data, size_t n, Radio* out) {
+    if (n != kRadioBytes) return false;
+    Radio r;
+    for (int i = 0; i < 4; ++i) r.khz |= (uint32_t)data[i] << (8 * i);
+    r.dbm = (int8_t)data[4];
+    if (r.khz < kMinKhz || r.khz > kMaxKhz || r.dbm < kMinTxDbm || r.dbm > kMaxTxDbm) return false;
+    *out = r;
+    return true;
+}
+
 bool Parser::feed(uint8_t b, uint32_t nowMs) {
     if (state_ != kWaitSync && nowMs - lastMs_ > kGapMs) {
         ++bad_;

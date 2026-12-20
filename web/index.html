@@ -780,7 +780,7 @@ function renderSettings() {
     ${direct() ? timerSections() : `
     <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
       ${srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote")}</section>
-    <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer five times a second over LoRa at 2440 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>`}
+    <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer five times a second over LoRa at 2479 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>`}
   </div></div>`;
   renderLink(); renderWifi(); renderVoices(); renderHw();
 }

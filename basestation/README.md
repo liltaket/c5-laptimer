@@ -17,10 +17,12 @@ first test had the timer's antenna inside a metal enclosure.
 | BETAFPV 2.4 GHz Nano receiver (ESP8285, SX1280 with amplifier) | the LoRa modem (`modem/`), on the S3's GPIO4 (RX) and GPIO5 (TX), 420000 baud |
 
 The modem uses the same LoRa settings as the timer (`firmware/src/sx1281.cpp`):
-2440 MHz, SF7, 812.5 kHz, CR 4/5, 12 symbol preamble, explicit header, CRC
-on. It transmits at -10 dBm out of the SX1280, the lowest step ExpressLRS
-used on this receiver. The timer answers at -10 dBm into its front end, the
-most its driver allows (`sx1281.h`).
+SF7, 812.5 kHz, CR 4/5, 12 symbol preamble, explicit header, CRC on, at
+2479 MHz, above the Wi-Fi channels most access points use
+(`firmware/src/sx1281.h`). The base station sends it the frequency and its
+power when it starts: -3 dBm out of the SX1280, ExpressLRS's 50 mW step on
+this receiver. The timer answers at -4 dBm into its front end, about
++18 dBm out, the most its driver allows (`sx1281.h`).
 
 ## How the link works
 
@@ -109,6 +111,11 @@ esptool and restarts the base station. The first time, while the receiver
 still runs ExpressLRS, the command must reach it in its first two minutes
 after power-up (before ExpressLRS starts its Wi-Fi): power the base station
 up and run the script at once.
+
+The base station gives the modem its frequency and power, so flash the two
+together: a modem older than `c5-gate-modem 2` ignores them and stays on
+the old 2440 MHz. `GET /api/station` shows under `radio` whether the modem
+confirmed its settings.
 
 ### Putting ExpressLRS back
 

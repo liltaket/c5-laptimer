@@ -171,7 +171,7 @@ class Board:
                       "bat_pct": None, "charge": "none", "source": "poe", "faults": 0, "low": False},
             "gps": {"fix": False, "sats": 0, "in_view": 7, "utc": None, "pps": 0, "pps_age_ms": None, "ppm": None,
                     "nmea_age_ms": self.rng.randint(20, 900)},
-            "lora": {"present": True, "state": "rx", "freq_mhz": 2440, "noise_dbm": round(-105.5 + self.rng.uniform(-1, 1), 1),
+            "lora": {"present": True, "state": "rx", "freq_mhz": 2479, "noise_dbm": round(-105.5 + self.rng.uniform(-1, 1), 1),
                      "rx_packets": 0, "bad_packets": 0, "last_rssi_dbm": None, "last_snr_db": None, "gate_polls": 0, "tx_enabled": True, "error": None},
             "eth": {"speed": 100, "ip": "192.168.1.244", "name": self.name, "direct": False, "link_drops": 0},
             "sys": {"up_s": up, "heap": 28340 + self.rng.randint(-600, 600), "heap_min": 19664, "heap_dma_largest": 21504,

@@ -58,6 +58,20 @@ int main() {
     unsigned before = p.badFrames();
     CHECK(feedAll(p, tooLong, sizeof tooLong) == 0 && p.badFrames() == before + 1);
 
+    // The radio settings the base station sends, and the limits the modem keeps.
+    uint8_t cfg[modem::kRadioBytes];
+    modem::Radio r;
+    CHECK(modem::encodeRadio({2479000, -3}, cfg) == modem::kRadioBytes);
+    CHECK(modem::decodeRadio(cfg, sizeof cfg, &r) && r.khz == 2479000 && r.dbm == -3);
+    CHECK(!modem::decodeRadio(cfg, sizeof cfg - 1, &r));
+    modem::encodeRadio({2479000, 2}, cfg);   // over the receiver's 100 mW step
+    CHECK(!modem::decodeRadio(cfg, sizeof cfg, &r));
+    modem::encodeRadio({2479000, -11}, cfg);
+    CHECK(!modem::decodeRadio(cfg, sizeof cfg, &r));
+    modem::encodeRadio({2483500, 0}, cfg);   // half of it outside the band
+    CHECK(!modem::decodeRadio(cfg, sizeof cfg, &r));
+    CHECK(r.khz == 2479000 && r.dbm == -3);   // a refused one leaves out alone
+
     printf("test_modem_frame: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

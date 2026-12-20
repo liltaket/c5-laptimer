@@ -2,8 +2,9 @@
 // (ESP8285 + SX1280 with a PA/LNA). It only moves packets: frames from the
 // base station's UART (common/modem_frame.h) go out on the air, packets
 // heard go back up. The radio settings are the timer's (firmware/src/
-// sx1281.cpp): 2440 MHz, SF7, 812.5 kHz, CR 4/5, 12 symbol preamble,
-// explicit header, CRC on, the default sync word.
+// sx1281.cpp): SF7, 812.5 kHz, CR 4/5, 12 symbol preamble, explicit header,
+// CRC on, the default sync word. The frequency and the power come from the
+// base station (modem_frame.h: kConfig); the radio stays off until then.
 //
 // It also obeys ExpressLRS's bootloader command (the CRSF frame
 // EC 04 32 62 6C 0A), so the board can be flashed through the base station
@@ -19,15 +20,14 @@ namespace {
 constexpr int kNss = 15, kDio1 = 4, kReset = 2, kBusy = 5;
 constexpr int kRxEn = 9, kTxEn = 10;
 constexpr int kLed = 16;
-// The SX1280's own output. The board's amplifier follows; ExpressLRS ran
-// this chip at -10 dBm for its lowest power step.
-constexpr int kTxDbm = -10;
-constexpr char kVersion[] = "c5-gate-modem 1";
+constexpr char kVersion[] = "c5-gate-modem 2";
 
 SX1280 radio = new Module(kNss, kDio1, kReset, kBusy);
 modem::Parser parser;
 volatile bool dio1Flag = false;
 int radioState = RADIOLIB_ERR_UNKNOWN;
+modem::Radio config;
+bool configured = false;
 uint32_t ledOffAt = 0;
 
 IRAM_ATTR void onDio1() { dio1Flag = true; }
@@ -39,8 +39,10 @@ void send(uint8_t type, const uint8_t* data, size_t n) {
 }
 
 void info() {
-    char text[48];
-    int n = snprintf(text, sizeof text, "%s radio %d", kVersion, radioState);
+    char text[modem::kMaxData];
+    int n = configured ? snprintf(text, sizeof text, "%s radio %d, %lu kHz, %d dBm", kVersion, radioState,
+                                  (unsigned long)config.khz, config.dbm)
+                       : snprintf(text, sizeof text, "%s %s", kVersion, modem::kRadioOff);
     send(modem::kInfo, (const uint8_t*)text, n > 0 ? (size_t)n : 0);
 }
 
@@ -50,7 +52,7 @@ void blink() {
 }
 
 void startRadio() {
-    radioState = radio.begin(2440.0, 812.5, 7, 5, RADIOLIB_SX128X_SYNC_WORD_PRIVATE, kTxDbm, 12);
+    radioState = radio.begin(config.khz / 1000.0f, 812.5, 7, 5, RADIOLIB_SX128X_SYNC_WORD_PRIVATE, config.dbm, 12);
     if (radioState == RADIOLIB_ERR_NONE) {
         radio.setRfSwitchPins(kRxEn, kTxEn);
         radio.setDio1Action(onDio1);
@@ -80,6 +82,24 @@ void received() {
         blink();
     }
     radio.startReceive();
+}
+
+// The base station's radio settings: the radio (re)started with them, and
+// the settings it runs answered, or nothing if they were refused.
+void configure(const uint8_t* data, size_t n) {
+    modem::Radio r;
+    if (!modem::decodeRadio(data, n, &r)) {
+        send(modem::kConfigured, nullptr, 0);
+        return;
+    }
+    config = r;
+    configured = true;
+    dio1Flag = false;
+    startRadio();
+    uint8_t out[modem::kRadioBytes];
+    if (radioState == RADIOLIB_ERR_NONE) send(modem::kConfigured, out, modem::encodeRadio(config, out));
+    else send(modem::kConfigured, nullptr, 0);
+    info();
 }
 
 // ExpressLRS's "reboot into the bootloader" CRSF frame, in the raw bytes.
@@ -120,6 +140,9 @@ void loop() {
         case modem::kHello:
             info();
             break;
+        case modem::kConfig:
+            configure(parser.data(), parser.size());
+            break;
         case modem::kBootloader:
             rebootToLoader();
             break;
@@ -135,7 +158,7 @@ void loop() {
         digitalWrite(kLed, LOW);
         ledOffAt = 0;
     }
-    if (radioState != RADIOLIB_ERR_NONE) {
+    if (configured && radioState != RADIOLIB_ERR_NONE) {
         static uint32_t retryAt = 0;
         if ((int32_t)(millis() - retryAt) >= 0) {
             retryAt = millis() + 5000;

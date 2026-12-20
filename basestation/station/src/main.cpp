@@ -36,6 +36,10 @@ constexpr int kModemRx = 4, kModemTx = 5;
 // this network can start races and change the timer's seats.
 constexpr char kWifiPassword[] = "c5laptimer";
 constexpr uint32_t kHelloEveryMs = 5000;
+// The modem's radio: the timer's frequency (sx1281.h), and the SX1280's own
+// output into the receiver's amplifier (modem_frame.h for the steps).
+constexpr modem::Radio kModemRadio = {sx::kFrequencyHz / 1000, -3};
+static_assert(kModemRadio.dbm >= modem::kMinTxDbm && kModemRadio.dbm <= modem::kMaxTxDbm, "a step the modem takes");
 constexpr size_t kAnswer = 8192;
 
 base::Link station;
@@ -45,6 +49,7 @@ char answer[kAnswer];
 char usbLine[256];
 size_t usbLen = 0;
 bool modemHeard = false;
+bool modemConfigured = false;   // it answered kModemRadio
 uint32_t helloAt = 0;
 bool wasUp = false;
 bool passthrough = false;
@@ -102,6 +107,20 @@ void fromModem() {
             station.setModem(text);
             modemHeard = true;
             Serial.printf("# modem: %s\n", text);
+            // A modem that has just started waits for its radio settings.
+            size_t off = strlen(modem::kRadioOff);
+            if (n >= off && !memcmp(text + n - off, modem::kRadioOff, off)) {
+                modemConfigured = false;
+                uint8_t cfg[modem::kRadioBytes];
+                sendModem(modem::kConfig, cfg, modem::encodeRadio(kModemRadio, cfg));
+            }
+            break;
+        }
+        case modem::kConfigured: {
+            modem::Radio r;
+            modemConfigured = modem::decodeRadio(d, n, &r) && r.khz == kModemRadio.khz && r.dbm == kModemRadio.dbm;
+            if (modemConfigured) Serial.printf("# modem radio at %lu kHz, %d dBm\n", (unsigned long)r.khz, r.dbm);
+            else Serial.printf("# modem refused its radio settings\n");
             break;
         }
         default:
@@ -159,10 +178,12 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
     laprfGate::describe(laprf, sizeof laprf);
     int n = snprintf(out, cap,
                      "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
-                     "\"usb\":%s,\"usb_net\":%s,\"laprf\":%s}",
+                     "\"usb\":%s,\"usb_net\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
+                     "\"confirmed\":%s}}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
-                     (bool)USB ? "true" : "false", net, laprf);
+                     (bool)USB ? "true" : "false", net, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
+                     modemConfigured ? "true" : "false");
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
     return 200;
 }

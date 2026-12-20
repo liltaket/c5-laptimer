@@ -31,7 +31,7 @@ static void allKnown() {
     s.gps.nmeaAgeMs.set(100);
     s.lora.present = true;
     s.lora.state = "rx";
-    s.lora.freqMhz = 2440;
+    s.lora.freqMhz = 2479;
     s.lora.noiseDbm.set(-105.5f);
     s.lora.txEnabled = true;
     s.eth.speed.set(100);
@@ -52,7 +52,7 @@ static void allKnown() {
         "\"charge\":\"none\",\"source\":\"poe\",\"faults\":0,\"low\":false},"
         "\"gps\":{\"fix\":false,\"sats\":0,\"in_view\":0,\"utc\":null,\"pps\":0,\"pps_age_ms\":null,\"ppm\":null,"
         "\"nmea_age_ms\":100},"
-        "\"lora\":{\"present\":true,\"state\":\"rx\",\"freq_mhz\":2440,\"noise_dbm\":-105.5,\"rx_packets\":0,"
+        "\"lora\":{\"present\":true,\"state\":\"rx\",\"freq_mhz\":2479,\"noise_dbm\":-105.5,\"rx_packets\":0,"
         "\"bad_packets\":0,\"last_rssi_dbm\":null,\"last_snr_db\":null,\"gate_polls\":0,\"tx_enabled\":true,\"error\":null},"
         "\"eth\":{\"speed\":100,\"ip\":\"192.168.1.244\",\"name\":\"001\",\"direct\":false,\"link_drops\":0},"
         "\"sys\":{\"up_s\":227,\"heap\":28340,\"heap_min\":19664,\"heap_dma_largest\":21504,"
