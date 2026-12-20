@@ -263,12 +263,6 @@ void snapshot(hw::Power& out) {
     powerlogic::describe(r.valid ? &r.regs : nullptr, r.poeMv, c, out);
 }
 
-bool lowBattery() {
-    hw::Power p;
-    snapshot(p);
-    return p.low;
-}
-
 void begin() {
     settings = load();   // before the lock exists: nothing else runs yet
     lock = xSemaphoreCreateMutex();

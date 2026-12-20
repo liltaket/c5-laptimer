@@ -17,7 +17,6 @@ bool setSettings(const hw::PowerSettings& s);
 // Turns the timer off within about 17 s (ship mode); false if it is not
 // running from its battery. Plugging in power turns it on again.
 bool turnOff();
-bool lowBattery();
 float poeVolts();
 size_t describe(char* out, size_t cap);
 }  // namespace power
