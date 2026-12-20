@@ -35,8 +35,9 @@ namespace c5lt {
 // - kTaskPriority: board tasks that sleep almost all the time (the
 //   peripheral task with GPS, LoRa and the battery guard, the LEDs, the
 //   Ethernet watch). Above the web tasks, so a busy page cannot hold them
-//   off for longer than one lend. Nothing in them needs a reply from the
-//   chip faster than one slice (10 ms): the SX1281's waits are 50 ms and up.
+//   off for longer than one lend. Only the LoRa reply to a base station
+//   cannot wait for the lends: lora.cpp lifts the peripheral task above the
+//   scan for the few milliseconds it takes.
 // - kWebPriority: the web server and the mDNS responder.
 constexpr int kScanPriority = 10;
 constexpr int kLaprfPriority = kScanPriority + 1;

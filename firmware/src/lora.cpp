@@ -15,9 +15,10 @@
 // wakes, and every 100 ms. Transfers use one small DMA-capable buffer
 // allocated once.
 //
-// A reply to the base station is sent from the peripheral task too, below
-// the scan: it costs the scan nothing, and the amplifier may stay on a few
-// milliseconds past the packet until the scan lends the CPU again.
+// A received packet is read, and a base station's poll answered, with the
+// peripheral task above the scan for those few milliseconds (as the transmit
+// test does): through the scan's 1 ms lends every 10 ms the reply took over
+// 100 ms, and the radio heard nothing until it was back receiving.
 #include "lora.h"
 
 #include <string.h>
@@ -329,7 +330,11 @@ void poll(int64_t nowUs) {
     } else {
         if (rxDone || hal.dio1()) {
             rxDone = false;
+            // Above the scan while a packet is read and answered (top of file).
+            UBaseType_t prio = uxTaskPriorityGet(nullptr);
+            vTaskPrioritySet(nullptr, c5lt::kScanPriority + 1);
             receive();
+            vTaskPrioritySet(nullptr, prio);
         }
         if (radio.ready() && nowUs >= nextNoiseUs) {
             nextNoiseUs = nowUs + kNoiseEveryUs;
