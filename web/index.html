@@ -31,7 +31,8 @@
                      charge: "none" | "pre" | "fast" | "done", charge_ma,
                      source: "poe" | "usb" | "battery", faults (0 fine),
                      low (on battery below 3.5 V), turning_off, temp_c (the timer's
-                     own temperature), cold (charging held off below 5 C until 8 C),
+                     chip, 25-30 C above the room), cold (charging held off: the
+                     chip is too cold, limits in src/power_logic.h),
                      ts_pct (the charger's thermistor pin, null over the gate link),
                      settings: {charge, max_ma, full_mv}},
                   gps: the timer's GPS, or null: {fix, sats, in_view,
@@ -1240,7 +1241,7 @@ function renderBattery() {
           : p.battery === false ? "none fitted" : "on outside power the two look the same until the timer sees a battery charge or run"}</small></span></div>
       <dl class="bkv"><dt>Power</dt><dd>${p.source === "battery" ? "on battery" : p.source ? `on ${SOURCE[p.source] || p.source}` : "unknown"}</dd>
         <dt>Charger</dt><dd class="t">${CHARGE[p.charge] || "unknown"}${p.charge_ma ? `, ${p.charge_ma} mA` : ""}</dd>
-        ${p.temp_c != null ? `<dt>Temperature</dt><dd class="t ${p.cold ? "warn" : ""}">${p.temp_c.toFixed(1)} °C${p.cold ? ", charging paused: cold. It resumes above 8 °C" : ""}</dd>` : ""}
+        ${p.temp_c != null ? `<dt>Timer temperature</dt><dd class="t ${p.cold ? "warn" : ""}">${p.temp_c.toFixed(1)} °C${p.cold ? ", charging paused: cold. It resumes when the timer warms up" : ""}</dd>` : ""}
         ${p.faults ? `<dt>Charger faults</dt><dd class="bad t">0x${p.faults.toString(16).toUpperCase().padStart(2, "0")}</dd>` : ""}
         ${p.poe_mv != null ? `<dt>Rails</dt><dd class="t">PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}, system ${volts(p.sys_mv)}</dd>` : ""}</dl>`;
   const chg = document.querySelector("[data-pwr=charge]");
@@ -1419,7 +1420,7 @@ const bySystem = o => Object.entries(o).filter(([, n]) => n !== null).map(([k, n
 const HW = {
   power: ["Power", [["Source", "source", s => SOURCE[s] || s], ["PoE", "poe_mv", volts], ["Charger input", "vbus_mv", volts], ["System rail", "sys_mv", volts],
           ["Battery fitted", "battery", yesNo, null, "full, or not fitted: they look the same"], ["Battery", "bat_mv", volts], ["Battery charge", "bat_pct", p => p + " %"], ["Charging", "charge"],
-          ["Temperature", "temp_c", c => c.toFixed(1) + " °C"], ["Charging paused: cold", "cold", yesNo, b => b ? "warn" : ""], ["Thermistor pin", "ts_pct", t => t.toFixed(1) + " %"],
+          ["Timer temperature", "temp_c", c => c.toFixed(1) + " °C"], ["Charging paused: cold", "cold", yesNo, b => b ? "warn" : ""], ["Thermistor pin", "ts_pct", t => t.toFixed(1) + " %"],
           ["Charger faults", "faults", f => f ? "0x" + f.toString(16).toUpperCase().padStart(2, "0") : "none", f => f ? "bad" : ""], ["Battery low", "low", yesNo, b => b ? "bad" : ""]]],
   gps: ["GPS", [["Fix", "fix", yesNo, f => f ? "ok" : "warn"], ["Satellites used", "sats"], ["In view", "in_view"], ["In view by system", "in_view_by", bySystem], ["UTC", "utc"], ["Time pulses", "pps"],
         ["Last pulse", "pps_age_ms", msAgo], ["Clock error", "ppm", p => (p >= 0 ? "+" : "") + p.toFixed(2) + " ppm"], ["Last data", "nmea_age_ms", msAgo, a => a > 3000 ? "bad" : ""],

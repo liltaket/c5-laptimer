@@ -21,13 +21,14 @@ a 5.8 GHz receiver fault (back with ?state=scanning):
 
 and the timer's power: source poe, usb or battery, the battery voltage, no
 battery fitted, a full one not seen since power came on (battery null), or
-the timer's temperature (charging held off below 5 C, again above 8 C).
+the timer's chip temperature (charging held off below 25 C, again above
+28 C, as src/power_logic.h; the chip runs 25-30 C above the room).
 The timer starts on PoE, charging:
 
     curl -X POST 'http://localhost:8080/mock/power?source=battery&mv=3450'
     curl -X POST 'http://localhost:8080/mock/power?battery=0'
     curl -X POST 'http://localhost:8080/mock/power?mv=4208&seen=0'
-    curl -X POST 'http://localhost:8080/mock/power?temp=2'
+    curl -X POST 'http://localhost:8080/mock/power?temp=20'
 
 and the timer's GPS (searching at first, a fix after a minute):
 
@@ -90,7 +91,7 @@ class Board:
         self.battery = True
         self.bat_mv = 3860.0
         self.seen = True   # a battery seen fitted since the timer last lost power
-        self.temp_c, self.cold = 21.0, False
+        self.temp_c, self.cold = 50.0, False   # the chip, warmer than the room
         self.power_at = time.monotonic()
         self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
         self.off_at = None   # when a power-off goes dark
@@ -182,7 +183,7 @@ class Board:
             self.off_at, self.offline_until = None, float("inf")
         ps, outside = self.psettings, self.source != "battery"
         charge, charge_ma = "none", 0
-        self.cold = self.temp_c < 5 or (self.cold and self.temp_c <= 8)
+        self.cold = self.temp_c < 25 or (self.cold and self.temp_c < 28)
         if self.battery and outside and ps["charge"] and not self.cold:
             if self.bat_mv >= ps["full_mv"] - 8:
                 charge = "done"
