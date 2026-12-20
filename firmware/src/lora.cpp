@@ -116,6 +116,7 @@ int64_t nextStartUs, nextNoiseUs;
 float noiseSum;
 int noiseCount;
 uint16_t txSeq;
+air::Budget txBudget;   // this timer's time on the air: replies and pushes
 
 void IRAM_ATTR onDio1(void*) {
     rxDone = true;
@@ -215,6 +216,21 @@ void start(int64_t nowUs) {
     noiseCount = 0;
 }
 
+#if C5LT_LORA_TX
+// One packet to the base station, then receiving again.
+void send(const uint8_t* out, size_t n) {
+    sx::TxResult tx;
+    radio.arm();
+    if (!n || !radio.transmit(out, n, kLinkDbm, tx)) {
+        failed("SX1281 transmit");
+    } else {
+        txBudget.spend(nowMs(), air::airtimeUs(radio.modulation(), n));
+        if (!radio.startReceive(true)) failed("SX1281 receive");
+    }
+    rxDone = false;
+}
+#endif
+
 // A poll for this timer: its command carried out once, and the reply sent.
 // True if it was one.
 bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
@@ -222,6 +238,7 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     if (!station || !gate::decodePoll(d, q) || q.net != station->net()) return false;
     if (!shown.gatePolls++) ESP_LOGW(kTag, "gate: base station heard at %.0f dBm", p.rssiDbm);
     portENTER_CRITICAL(&stationLock);
+    station->polled(nowMs());
     bool fresh = station->accept(q);
     portEXIT_CRITICAL(&stationLock);
     if (fresh) execute(q);
@@ -238,17 +255,31 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     portENTER_CRITICAL(&stationLock);
     size_t n = station->reply(q, s, txSeq++, out, sizeof out);
     portEXIT_CRITICAL(&stationLock);
-    sx::TxResult tx;
-    radio.arm();
-    if (!n || !radio.transmit(out, n, kLinkDbm, tx)) {
-        failed("SX1281 transmit");
-    } else if (!radio.startReceive(true)) {
-        failed("SX1281 receive");
-    }
-    rxDone = false;
+    send(out, n);
 #endif
     return true;
 }
+
+#if C5LT_LORA_TX
+// Passes not sent yet go out at once when the air allows (gate_link.h).
+void pushPasses() {
+    uint32_t now = nowMs();
+    portENTER_CRITICAL(&stationLock);
+    size_t bytes = station->pushBytes();
+    portEXIT_CRITICAL(&stationLock);
+    if (!bytes) return;
+    uint32_t airUs = air::airtimeUs(radio.modulation(), bytes);
+    if (!txBudget.afford(now, airUs)) return;   // they go with the next reply
+    uint8_t race;
+    uint32_t start;
+    race::snapshot(&race, &start);
+    uint8_t out[sx::kMaxPayload];
+    portENTER_CRITICAL(&stationLock);
+    size_t n = station->pushFits(now, airUs / 1000 + 1) ? station->push(race, txSeq++, out, sizeof out) : 0;
+    portEXIT_CRITICAL(&stationLock);
+    if (n) send(out, n);
+}
+#endif
 
 void receive() {
     for (int i = 0; i < 4; ++i) {   // a few at most per poll
@@ -292,6 +323,9 @@ void poll(int64_t nowUs) {
             receive();
             vTaskPrioritySet(nullptr, prio);
         }
+#if C5LT_LORA_TX
+        if (radio.ready() && !rxDone) pushPasses();
+#endif
         // Not right after a packet: readings then came out several dB above
         // the floor.
         if (!heard && radio.ready() && nowUs >= nextNoiseUs) {
@@ -429,6 +463,7 @@ void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak) {
     portENTER_CRITICAL(&stationLock);
     station->addPass(slot0Based, (uint32_t)(peakMonoUs / 1000), peak);
     portEXIT_CRITICAL(&stationLock);
+    if (waiter) xTaskNotifyGive(waiter);   // pushed from the LoRa task
 }
 
 }  // namespace lora

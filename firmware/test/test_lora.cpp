@@ -285,7 +285,23 @@ static void modulation() {
     CHECK(chip.regs[0x925] == 0x32);
 }
 
+// A tenth of the time on the air, with a bucket for bursts.
+static void budget() {
+    air::Budget b;
+    CHECK(b.afford(0, air::kBudgetUs) && !b.afford(0, air::kBudgetUs + 1));
+    b.spend(1000, 600000);
+    CHECK(b.leftUs(1000) == 400000 && b.leftUs(2000) == 500000);   // 1 s refills 100 ms
+    b.spend(2000, 900000);                                          // a reply that had to go
+    CHECK(b.leftUs(2000) == -400000 && !b.afford(5000, 1));
+    CHECK(b.leftUs(2000 + 14000) == air::kBudgetUs);                // full again, no more
+    b.spend(20000, 3000000);
+    CHECK(b.leftUs(20000) == -air::kBudgetUs);                      // debt is capped
+    b.spend(0xFFFFFF00u, 0);                                        // the millisecond clock wraps
+    CHECK(b.leftUs(0x100) == air::kBudgetUs);
+}
+
 int main() {
+    budget();
     airtime();
     modulation();
     transmitLimits();

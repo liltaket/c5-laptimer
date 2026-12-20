@@ -20,25 +20,29 @@ The modem uses the same LoRa settings as the timer (`firmware/src/sx1281.cpp`):
 SF10, 406.25 kHz, CR 4/5, 12 symbol preamble, explicit header, CRC on, at
 2479 MHz, above the Wi-Fi channels most access points use
 (`firmware/src/sx1281.h`). The base station sends it the frequency and its
-power when it starts: -3 dBm out of the SX1280, ExpressLRS's 50 mW step on
-this receiver. The timer answers at -4 dBm into its front end, about
+power when it starts: +1 dBm out of the SX1280, ExpressLRS's 100 mW step on
+this receiver, its highest. The timer answers at -4 dBm into its front end, about
 +18 dBm out, the most its driver allows (`sx1281.h`).
 
 ## How the link works
 
-The base station polls the timer about once a second; the timer transmits
-only to answer a poll for its network id, so the two never talk at once. A
-slow, narrow modulation (`firmware/src/lora_air.h`) buys range: passes carry
-the timer's own times, so the slower polls only delay them on the page. Each
-end stays within a tenth of the time on the air: the next poll waits ten
-times the longer of the last poll and its answer.
+A slow, narrow modulation (`firmware/src/lora_air.h`) buys range, and the
+link is built so that it still feels immediate:
+
+- A pass does not wait for a poll: the timer sends it as soon as it is made
+  (a push), when no poll is due. Passes carry the timer's own times.
+- A command (race start and stop, seat settings) goes out at once in a poll.
+- With nothing happening the base station polls about every 1.6 s, and the
+  timer answers with a short packet; its status comes every fourth time or
+  right after it changed.
+- Each end stays within a tenth of the time on the air, counted over 10 s
+  (`air::Budget`), so quiet time leaves room for a burst.
+
 Each answer carries the timer's race state and, by priority, the seat
-settings that were asked for, up to three passes not yet confirmed, or its
-status (clock, race start, seats on, the poll's signal level). With nothing
-new the answer is a short one, and the status comes every fourth time or
-right after it changed, so the polls come about twice as often. The next poll
-confirms the passes it got; lost answers are asked for again, and a pass is
-never counted twice. Commands (race start and stop, seat settings) ride in
+settings that were asked for, up to three passes not yet confirmed, its
+status (clock, race start, seats on, the poll's signal level), or nothing
+more. The next poll confirms the passes it got; lost answers are asked for
+again, and a pass is never counted twice. Commands (race start and stop, seat settings) ride in
 the polls with a sequence number and are carried out once; one the timer has
 not confirmed within 5 s is given up and reported, as a late race start is
 worse than none. After a seat change the base station reads the seats back;

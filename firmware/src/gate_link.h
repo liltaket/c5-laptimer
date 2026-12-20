@@ -1,8 +1,8 @@
 // The wireless gate link between the timer and a base station, over the
 // LoRa packet header (lora_packet.h). The base station asks, the timer
-// answers: the timer transmits only in reply to a poll addressed to its
-// network, so the two never talk at once and the timer's share of 2.4 GHz
-// stays small next to the pilots' own radio links.
+// answers; the timer also pushes a new pass on its own, timed clear of the
+// next poll. Each end keeps to a tenth of the air (lora_air.h), small next to
+// the pilots' own radio links.
 //
 // Poll (base -> timer), type kTypePoll:
 //   0 net (2)  1-65535; both sides must use the same
@@ -23,6 +23,11 @@
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeIdle:   nothing more
+//
+// kTypePush is a kTypePasses the timer sends without a poll, as soon as a
+// pass is made, when its share of the air allows and no poll is due; the
+// base confirms it with the next poll's ack like any other. A push the base
+// missed goes again in the replies.
 //
 // With nothing else to send the timer answers kTypeIdle, half a status's
 // time on the air, and the status only every kStatusEvery replies, or the
@@ -51,7 +56,10 @@ constexpr unsigned kSeats = 8;
 constexpr unsigned kPassesPerReply = 3;
 constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
+constexpr uint32_t kPushGuardMs = 100;    // a push ends this long before the next poll is due
+constexpr uint32_t kPushQuietMs = 10000;  // no poll for this long: no base station to push to
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
+constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
 
 enum Cmd : uint8_t {
     kCmdNone = 0,
@@ -159,6 +167,15 @@ public:
     // else status when due, else idle.
     size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap);
 
+    // A poll heard at nowMs, for when the next one is due.
+    void polled(uint32_t nowMs);
+    // Passes not pushed yet, the size of the push that would carry them (0
+    // if none), and whether a push of airMs now keeps clear of the next poll.
+    size_t pushBytes() const;
+    bool pushFits(uint32_t nowMs, uint32_t airMs) const;
+    // The push packet, with the race state now; its passes count as pushed.
+    size_t push(uint8_t race, uint16_t seq, uint8_t* out, size_t cap);
+
     unsigned waiting() const { return (unsigned)(next_ - first_); }
     uint32_t dropped() const { return dropped_; }
 
@@ -178,6 +195,10 @@ private:
         }
     } said_;
     unsigned statusLeft_ = 0, sinceStatus_ = 0;
+    uint16_t pushed_ = 0;   // the newest pass id pushed
+    bool polled_ = false;
+    uint32_t lastPollMs_ = 0, pollGapMs_ = 0;
+    unsigned unpushed() const;
 };
 
 }  // namespace gate

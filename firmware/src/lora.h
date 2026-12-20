@@ -1,6 +1,6 @@
 // The SX1281 2.4 GHz LoRa radio on the shared SPI bus (lora.cpp). It
-// receives all the time and transmits only to answer a base station's poll
-// (gate_link.h) and for the test asked for with POST /api/hw/test
+// receives all the time and transmits only to answer a base station's poll,
+// to push a pass to a base station it has heard (gate_link.h), and for the test asked for with POST /api/hw/test
 // {"what":"lora_tx"}. Driver and transmit limits: sx1281.h; packet header:
 // lora_packet.h.
 #pragma once

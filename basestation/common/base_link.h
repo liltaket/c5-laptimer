@@ -22,15 +22,17 @@
 
 namespace base {
 
-// Polls go out at most every kPollEveryMs, and further apart when the
-// packets take longer on the air: each end may transmit a tenth of the time
-// (lora_air.h), so the next poll waits ten times the longer of the last poll
-// and its reply, as long as the longest reply if it was lost. When more is
-// waiting at the timer the next poll goes as soon as that allows, kQuickGapMs
-// after the reply at the least.
+// Each end may transmit a tenth of the time (air::Budget). The base station
+// keeps its own budget and a copy of the timer's, from the packets it hears
+// (the longest reply for one it missed). A command, or more waiting at the
+// timer, goes at once, kQuickGapMs after the last reply at the least, while
+// the timer can still afford the longest reply. Otherwise polls go every
+// kIdleShare idle polls' airtime (kPollEveryMs at the least), and only while
+// the timer keeps kIdleReserve longest replies in hand for its pushes.
 constexpr uint32_t kPollEveryMs = 200;
 constexpr uint32_t kQuickGapMs = 10;
-constexpr uint32_t kDutyShare = 10;      // a packet's airtime times this: the least from one poll to the next
+constexpr uint32_t kIdleShare = 15;
+constexpr uint32_t kIdleReserve = 3;
 constexpr uint32_t kReplyTurnMs = 100;   // a reply's wait past both packets' airtime: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer
@@ -52,9 +54,8 @@ public:
     // The link's modulation, which the poll timing follows.
     void setModulation(const air::Modulation& m);
     const air::Modulation& modulation() const { return mod_; }
-    // From one poll to the next now, and at the most (after a lost reply).
-    uint32_t pollEveryMs() const { return dutyMs_ > kPollEveryMs ? dutyMs_ : kPollEveryMs; }
-    uint32_t slowestPollMs() const { return slowestMs_; }
+    // From one idle poll to the next.
+    uint32_t pollEveryMs() const { return idleMs_; }
 
     // The poll to transmit now (its size), or 0.
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
@@ -107,16 +108,18 @@ private:
     void store(const gate::Pass& p);
     void popCommand();
     bool slotsAsked() const;   // a seat read or change still queued
-    void lostPoll();
+    void lostPoll(uint32_t nowMs);
+    // False if a push skipped passes not held yet (they are not stored).
+    bool storePasses(const gate::Reply& r, bool inOrder);
     void countDirections(const gate::Reply& r);
-    uint32_t airMs(size_t bytes) const;   // a packet on the air, rounded up
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     uint16_t net_;
     air::Modulation mod_;
-    uint32_t maxAirMs_ = 0, slowestMs_ = 0, replyWaitMs_ = 0, linkLostMs_ = 0;
-    uint32_t pollAirMs_ = 0, dutyMs_ = 0;   // the last poll's airtime; the least time to the next
+    uint32_t maxAirUs_ = 0, idleMs_ = 0, replyWaitMs_ = 0, linkLostMs_ = 0;
+    air::Budget own_, timer_;   // this end's time on the air, and the timer's as heard
+    uint32_t pushes_ = 0;       // passes the timer sent without a poll
     // the timer
     uint16_t boot_ = 0;
     uint16_t lastId_ = 0;   // newest pass id held from boot_

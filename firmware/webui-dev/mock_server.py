@@ -152,7 +152,7 @@ class Board:
                            "to_timer": {"loss": self.rng.choice((0, 0, 4, 9)), "rssi": rssi - 8, "snr": 3.5},
                            "from_timer": {"loss": self.rng.choice((0, 0, 1)), "rssi": rssi, "snr": 9},
                            "sf": 10, "bw_khz": 406, "snr_floor": -15.0, "poll_ms": 1750,
-                           "modem": "c5-gate-modem 3 radio 0, 2479000 kHz, SF10 406 kHz wide, -3 dBm"}
+                           "modem": "c5-gate-modem 3 radio 0, 2479000 kHz, SF10 406 kHz wide, 1 dBm"}
         else:
             out["scan"] = self.scan_state
             out["scanning"] = self.scan_state == "scanning"

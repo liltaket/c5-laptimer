@@ -24,6 +24,7 @@ struct Timer {
     gate::SetSlot lastSlot = {};
     uint32_t applyAtMs = 0;
     uint8_t heard = 0;   // polls for it, as lora.cpp counts them
+    air::Budget budget;  // its time on the air, as lora.cpp keeps it
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
@@ -39,6 +40,7 @@ struct Timer {
         gate::Poll q;
         if (!lorapkt::decode(data, n, pkt) || !gate::decodePoll(pkt, q) || q.net != station.net()) return 0;
         state.pollsHeard = ++heard;
+        station.polled(state.nowMs);
         state.pollSnrQ = 6;   // 1.5 dB
         bool fresh = station.accept(q);
         if (fresh) {
@@ -69,6 +71,7 @@ struct Air {
     bool loseUp = false, loseDown = false;
     unsigned loseUpEvery = 0, loseDownEvery = 0, polls = 0, replies = 0;   // every Nth poll or reply lost
     uint64_t baseAirUs = 0, timerAirUs = 0;   // each end's time on the air
+    unsigned pushed = 0;
     // The protocol tests run at the fastest modulation, so their times stay
     // short; testDefaultModulation runs the one the link uses.
     explicit Air(Timer* t, air::Modulation m = kFast) : timer(t) { link.setModulation(m); }
@@ -78,16 +81,35 @@ struct Air {
             timer->state.nowMs = now + 50000;   // the timer's clock runs on its own
             timer->tick();
             uint8_t poll[sx::kMaxPayload], reply[sx::kMaxPayload];
+            push();
             size_t n = link.poll(now, poll, sizeof poll);
             if (!n) continue;
             link.sendDone(true);
             baseAirUs += air::airtimeUs(link.modulation(), n);
             if (loseUp || (loseUpEvery && ++polls % loseUpEvery == 0)) continue;
             size_t m = timer->answer(poll, n, reply);
-            if (m) timerAirUs += air::airtimeUs(link.modulation(), m);
-            if (!m || loseDown || (loseDownEvery && ++replies % loseDownEvery == 0)) continue;
+            if (m) timerSent(m);
+            if (!m || lostDown()) continue;
             link.received(reply, m, -70, 9.5f, now);
         }
+    }
+    bool lostDown() { return loseDown || (loseDownEvery && ++replies % loseDownEvery == 0); }
+    void timerSent(size_t m) {
+        uint32_t a = air::airtimeUs(link.modulation(), m);
+        timerAirUs += a;
+        timer->budget.spend(timer->state.nowMs, a);
+    }
+    // The timer's pushes, as lora.cpp decides them.
+    void push() {
+        size_t bytes = timer->station.pushBytes();
+        if (!bytes) return;
+        uint32_t a = air::airtimeUs(link.modulation(), bytes), t = timer->state.nowMs;
+        if (!timer->budget.afford(t, a) || !timer->station.pushFits(t, a / 1000 + 1)) return;
+        uint8_t out[sx::kMaxPayload];
+        size_t m = timer->station.push(timer->state.race, 1, out, sizeof out);
+        timerSent(m);
+        ++pushed;
+        if (!lostDown()) link.received(out, m, -70, 9.5f, now);
     }
     std::string api(const char* method, const char* path, const char* form, int* status = nullptr) {
         char out[8192];
@@ -294,32 +316,47 @@ static void testLossEachWay() {
 
 // A slower modulation polls further apart, so the timer's replies stay
 // within a tenth of the time, and the link still works.
+// The air time each end may use in ms of running: a tenth, and the bucket.
+static uint64_t allowedUs(uint32_t ms) { return (uint64_t)ms * 1000 / air::kShare + air::kBudgetUs; }
+
 static void testDefaultModulation() {
     Timer t(10);
     Air a(&t, air::kModulation);
-    a.run(1000);
-    // A pass every 3 s and every tenth reply lost: neither end is on the air
-    // more than a tenth of the time, and an idle poll comes about every
-    // ten idle replies' time, sooner than a full status would allow.
+    a.run(3000);
+    uint32_t passAirMs = air::airtimeUs(air::kModulation, lorapkt::kHeader + 16) / 1000 + 1;
+    // A pass reaches the base station as soon as it is on the air, not at
+    // the next poll.
+    for (int i = 0; i < 5; ++i) {
+        uint32_t before = a.link.passCount();
+        t.station.addPass((uint8_t)i, 100 + i, 0);
+        uint32_t start = a.now;
+        while (a.link.passCount() == before && a.now - start < 5000) a.run(1);
+        CHECK(a.now - start <= passAirMs + 2 * gate::kPushGuardMs + 300);
+        a.run(2000 + 300 * i);
+    }
+    CHECK(a.pushed >= 4);
+    // A command goes at once: carried out within a poll and a reply.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000"), "\"ok\":true"));
+    uint32_t start = a.now;
+    while (!t.starts && a.now - start < 5000) a.run(1);
+    CHECK(t.starts == 1 && a.now - start <= 20);   // the simulated air delivers at once
+    // Racing: a pass every 1.5 s for a minute, every tenth packet lost. Each
+    // end stays within its share of the air, and every pass arrives.
     a.loseDownEvery = 10;
     uint64_t base0 = a.baseAirUs, timer0 = a.timerAirUs;
-    long polls0 = number(a.api("GET", "/api/state", ""), "\"polls\":");
-    for (int i = 0; i < 20; ++i) {
-        t.station.addPass((uint8_t)(i % 8), 100 + i, 0);
-        a.run(3000);
+    for (int i = 0; i < 40; ++i) {
+        t.station.addPass((uint8_t)(i % 8), 20000 + i, 0);
+        a.run(1500);
     }
-    CHECK(a.timerAirUs - timer0 <= 60000 * 1000 / 10 && a.baseAirUs - base0 <= 60000 * 1000 / 10);
+    a.loseDownEvery = 0;
+    a.run(10000);
+    CHECK(a.timerAirUs - timer0 <= allowedUs(70000) && a.baseAirUs - base0 <= allowedUs(70000));
+    CHECK(a.link.linkUp(a.now) && a.link.passCount() == 45 && t.station.waiting() == 0);
+    // Idle, polls go every kIdleShare idle polls' airtime.
+    long polls0 = number(a.api("GET", "/api/state", ""), "\"polls\":");
+    a.run(30000);
     long polls = number(a.api("GET", "/api/state", ""), "\"polls\":") - polls0;
-    uint32_t idleMs = 10 * (air::airtimeUs(air::kModulation, lorapkt::kHeader + 8) / 1000 + 1);
-    uint32_t statusMs = 10 * (air::airtimeUs(air::kModulation, sx::kMaxPayload) / 1000 + 1);
-    CHECK(polls > (long)(60000 / statusMs) * 5 / 4 && polls <= (long)(60000 / idleMs) + 1);
-    CHECK(a.link.linkUp(a.now) && a.link.passCount() == 20);
-    CHECK(a.link.pollEveryMs() < a.link.slowestPollMs());
-    // With every other reply lost a start still gets through before it expires.
-    a.loseDownEvery = 2;
-    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000"), "\"ok\":true"));
-    a.run(base::kCmdExpireMs);
-    CHECK(t.starts == 1 && a.link.pendingCommands() == 0);
+    CHECK(polls >= (long)(30000 / a.link.pollEveryMs()) - 2 && polls <= (long)(30000 / a.link.pollEveryMs()) + 1);
 }
 
 int main() {

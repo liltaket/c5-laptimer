@@ -23,4 +23,18 @@ uint32_t airtimeUs(const Modulation& m, size_t bytes) {
 
 float snrLimitDb(uint8_t sf) { return -2.5f * (sf - 4); }
 
+int32_t Budget::leftUs(uint32_t nowMs) const {
+    if (!started_) return leftUs_;
+    uint32_t ms = nowMs - atMs_;
+    int64_t v = (int64_t)leftUs_ + (int64_t)ms * 1000 / kShare;
+    return v > kBudgetUs ? kBudgetUs : (int32_t)v;
+}
+
+void Budget::spend(uint32_t nowMs, uint32_t airUs) {
+    int64_t v = (int64_t)leftUs(nowMs) - airUs;
+    leftUs_ = v < -kBudgetUs ? -kBudgetUs : (int32_t)v;
+    atMs_ = nowMs;
+    started_ = true;
+}
+
 }  // namespace air
