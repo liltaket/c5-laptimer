@@ -20,7 +20,7 @@ struct Timer {
     static constexpr uint32_t kApplyMs = 150;
     gate::Station station;
     gate::State state;
-    int starts = 0, stops = 0, slotSets = 0;
+    int starts = 0, stops = 0, slotSets = 0, powerSets = 0, turnOffs = 0;
     uint16_t lastDelay = 0;
     gate::SetSlot lastSlot = {};
     uint32_t applyAtMs = 0;
@@ -48,6 +48,10 @@ struct Timer {
             if (gate::raceStartDelay(q, &d)) ++starts, lastDelay = d, state.race = gate::kRaceRunning,
                                              state.raceStartMs = state.nowMs + d;
             if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped;
+            hw::PowerSettings ps;
+            if (gate::powerArgs(q, ps)) ++powerSets, state.power.settings = ps;
+            if (q.cmd == gate::kCmdPowerOff && state.power.source == hw::Source::Battery)
+                ++turnOffs, state.power.turningOff = true;
             if (gate::setSlotArgs(q, s)) {
                 ++slotSets;
                 lastSlot = s;
@@ -298,7 +302,7 @@ static void testSeatsAndClock() {
     CHECK(s && s[0].on && s[0].mhz == 5658 && s[0].threshold == 1000 && !s[1].on);
     // The timer runs 50 s ahead here; its status takes a turn and its
     // airtime to arrive.
-    uint32_t flight = Air::kTurnMs + a.airMs(lorapkt::kHeader + 28);
+    uint32_t flight = Air::kTurnMs + a.airMs(gate::kStatusBytes);
     CHECK(a.link.toLocalMs(51000, &local) && local >= 1000 && local <= 1000 + flight);
     uint32_t first = local;
     a.run(25000);   // replies as quick as ever: the offset stays within its creep
@@ -354,6 +358,52 @@ static void testNoise() {
     CHECK(has(a.api("GET", "/api/state", ""), "\"snr\":9.5,\"noise\":-104,\"noise_peak\":-96}"));
     a.run(base::kNoiseStaleMs);
     CHECK(has(a.api("GET", "/api/state", ""), "\"noise\":null,\"noise_peak\":null}"));
+}
+
+// The timer's battery shows on the page, and its charging is set from it.
+static void testPower() {
+    Timer t(15);
+    Air a(&t, air::kModulation);
+    hw::Power& p = t.state.power;
+    p.poeMv.set(46000);   // not carried over the link
+    p.batMv.set(3850);
+    p.source = hw::Source::Poe;
+    p.charge = hw::Charge::Fast;
+    p.chargeMa.set(1000);
+    p.faults.set(0);
+    // Turning off is refused before the timer's power is known.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=poweroff"), "\"ok\":false"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=power&charge=0"), "need charge, max_ma and full_mv"));
+    a.run(3000);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"bat_mv\":3860,\"bat_pct\":"));
+    CHECK(has(s, "\"charge\":\"fast\",\"charge_ma\":1000,\"source\":\"poe\",\"faults\":0,\"low\":false,"
+                 "\"turning_off\":false,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}}"));
+
+    // Charging settings: what is left out stays, steps round down, too much is refused.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=power&max_ma=2048"), "max_ma must be 256-1024, full_mv 4000-4208"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=power&full_mv=4300"), "\"ok\":false"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=power&max_ma=500&full_mv=4100"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(t.powerSets == 1 && p.settings.charge && p.settings.maxMa == 448 && p.settings.fullMv == 4096);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"settings\":{\"charge\":true,\"max_ma\":448,\"full_mv\":4096}"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=power&charge=0"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(t.powerSets == 2 && !p.settings.charge && p.settings.maxMa == 448);
+
+    // Turning off: refused on outside power, carried out on battery.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=poweroff"), "not on battery"));
+    p.source = hw::Source::Battery;
+    p.charge = hw::Charge::None;
+    a.run(2000);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=poweroff"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(t.turnOffs == 1 && has(a.api("GET", "/api/state", ""), "\"source\":\"battery\",\"faults\":0,\"low\":false,\"turning_off\":true"));
+    // The last word stays on the page once the timer is gone.
+    a.loseDown = true;
+    a.run(20000);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"up\":false") && has(s, "\"turning_off\":true"));
 }
 
 // The link at the modulation it uses, with packets that take their time.
@@ -464,6 +514,7 @@ int main() {
     testStartBurst();
     testBlackout();
     testStartBeforeSeatReads();
+    testPower();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

@@ -55,9 +55,10 @@ link is built so that it still feels immediate:
 
 Each answer carries the timer's race state and, by priority, the seat
 settings that were asked for, up to five passes not yet confirmed, its
-status (clock, race start, seats on, the poll's signal level), or nothing
-more. The next poll confirms the passes it got; lost answers are asked for
-again, and a pass is never counted twice. Commands (race start and stop, seat settings) ride in
+status (clock, race start, seats on, the poll's signal level, the battery),
+or nothing more. The next poll confirms the passes it got; lost answers are asked for
+again, and a pass is never counted twice. Commands (race start and stop, seat
+settings, charging, turning off) ride in
 the polls with a sequence number and are carried out once; one the timer has
 not confirmed within 5 s is given up and reported, as a late race start is
 worse than none. After a seat change the base station reads the seats back;

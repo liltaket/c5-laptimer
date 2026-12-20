@@ -8,6 +8,8 @@ static int checks = 0, fails = 0;
 
 using powerlogic::Registers;
 
+static const hw::PowerSettings kSet;
+
 static uint8_t batCode(int mv) { return (uint8_t)((mv - 2304) / 20); }
 
 static void registers() {
@@ -37,11 +39,11 @@ static void percentCurve() {
 
 static void describe() {
     hw::Power p;
-    powerlogic::describe(nullptr, -1, p);   // nothing known
+    powerlogic::describe(nullptr, -1, hw::PowerSettings(), false, p);   // nothing known
     CHECK(!p.poeMv.known && !p.vbusMv.known && !p.batMv.known && !p.faults.known);
     CHECK(p.source == hw::Source::Unknown && p.charge == hw::Charge::Unknown && !p.low);
 
-    powerlogic::describe(nullptr, 46100, p);
+    powerlogic::describe(nullptr, 46100, kSet, false, p);
     CHECK(p.poeMv.value == 46100 && p.source == hw::Source::Poe);
 
     // The board today: PoE, VBUS from it, no battery (BAT near the charge voltage at 0 mA).
@@ -51,7 +53,7 @@ static void describe() {
     r.bat = batCode(4204);
     r.sys = 0;
     r.charge = 0;
-    powerlogic::describe(&r, 46100, p);
+    powerlogic::describe(&r, 46100, kSet, false, p);
     CHECK(p.source == hw::Source::Poe && p.vbusMv.value == 5200 && p.sysMv.value == 2304);
     CHECK(!p.batMv.known && !p.batPct.known && !p.low && p.charge == hw::Charge::Done && p.faults.value == 0);
 
@@ -59,26 +61,50 @@ static void describe() {
     r.status = 0x20 | 0x10;
     r.bat = batCode(3844);
     r.charge = 20;
-    powerlogic::describe(&r, 900, p);
+    powerlogic::describe(&r, 900, kSet, false, p);
     CHECK(p.source == hw::Source::Usb && p.batMv.value == 3844 && p.batPct.known && !p.low);
-    CHECK(p.charge == hw::Charge::Fast);
+    CHECK(p.charge == hw::Charge::Fast && p.chargeMa.value == 1000);
 
     // On battery, low.
     r.status = 0x00;
     r.bat = batCode(3404);
     r.charge = 0;
     r.faults = 0x40;
-    powerlogic::describe(&r, 300, p);
+    powerlogic::describe(&r, 300, kSet, false, p);
     CHECK(p.source == hw::Source::Battery && !p.vbusMv.known && p.batMv.value == 3404 && p.low);
     CHECK(p.batPct.value == 3 && p.faults.value == 0x40);
     // On battery above the warning level: not low.
     r.bat = batCode(3704);
-    powerlogic::describe(&r, 300, p);
+    powerlogic::describe(&r, 300, kSet, false, p);
     CHECK(!p.low && p.batPct.value == 21);
     // No input and BAT under 2.5 V: no battery, source unknown.
     r.bat = 0;
-    powerlogic::describe(&r, -1, p);
+    powerlogic::describe(&r, -1, kSet, false, p);
     CHECK(!p.batMv.known && p.source == hw::Source::Unknown);
+}
+
+static void settings() {
+    hw::PowerSettings s;
+    CHECK(powerlogic::valid(s) && powerlogic::chargeCode(s) == 16 && powerlogic::fullCode(s) == (23 << 2));
+    s = {true, 255, 4208};
+    CHECK(!powerlogic::valid(s));
+    s = {true, 1025, 4208};
+    CHECK(!powerlogic::valid(s));
+    s = {true, 1024, 3999};
+    CHECK(!powerlogic::valid(s));
+    s = {true, 1024, 4209};
+    CHECK(!powerlogic::valid(s));
+    s = powerlogic::stepped({true, 1000, 4100});
+    CHECK(s.maxMa == 960 && s.fullMv == 4096 && powerlogic::valid(s));
+    CHECK(powerlogic::chargeCode(s) == 15 && powerlogic::fullCode(s) == (16 << 2));
+    s = powerlogic::stepped({false, 256, 4000});
+    CHECK(s.maxMa == 256 && s.fullMv == 4000 && powerlogic::chargeCode(s) == 0 && powerlogic::fullCode(s) == (10 << 2));
+
+    // The settings and the turn-off are reported as given, also with no reading.
+    hw::Power p;
+    powerlogic::describe(nullptr, -1, {false, 512, 4096}, true, p);
+    CHECK(!p.settings.charge && p.settings.maxMa == 512 && p.settings.fullMv == 4096 && p.turningOff);
+    CHECK(!p.chargeMa.known);
 }
 
 static void guard() {
@@ -104,6 +130,7 @@ int main() {
     registers();
     percentCurve();
     describe();
+    settings();
     guard();
     printf("test_power: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

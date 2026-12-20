@@ -24,12 +24,25 @@ struct Opt {
 enum class Charge : uint8_t { Unknown, None, Pre, Fast, Done };
 enum class Source : uint8_t { Unknown, Poe, Usb, Battery };
 
+// How the battery is charged, set from the page or the base station and
+// saved (power_logic.h has the limits).
+struct PowerSettings {
+    bool charge = true;        // false: never charge
+    uint16_t maxMa = 1024;     // fast charge current
+    uint16_t fullMv = 4208;    // the voltage charging stops at
+};
+
 struct Power {
-    Opt<int> poeMv, vbusMv, sysMv, batMv, batPct, faults;
+    Opt<int> poeMv, vbusMv, sysMv, batMv, batPct, chargeMa, faults;
     Charge charge = Charge::Unknown;
     Source source = Source::Unknown;
     bool low = false;   // on battery and under the warning level
+    bool turningOff = false;   // asked to turn off: the battery is disconnected in 10-15 s
+    PowerSettings settings;
 };
+// Power as one JSON object, the same in /api/hw, and in /api/state of the
+// timer and the base station. Returns its length, 0 if it does not fit.
+size_t formatPower(const Power& p, char* out, size_t cap);
 
 // The satellite systems the GPS reports in view, in the order of
 // Gps::inViewBy and the JSON. GPS includes SBAS (both use its talker ID).

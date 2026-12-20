@@ -20,10 +20,17 @@
 //                then each seat's 5.8 GHz signal level / 16 (8 x 1),
 //                then seatsSum of the seats (0 while unknown), then the
 //                poll's SNR (int8, quarter dB) and the polls heard (low
-//                byte); older timers stop before any of these
+//                byte), then the power (below); older timers stop before
+//                any of these
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeIdle:   nothing more
+//
+// The power in a status: battery mV / 20 (0: none known), then bits 0-1
+// source and 2-4 charge state (hw::Source, hw::Charge), 5 low, 6 turning
+// off, 7 charging allowed, then the charge current / 50 mA and the charger's
+// faults (both 0 while the charge state is unknown), then the settings:
+// max charge current / 64 mA, (full voltage - 3840) / 16 mV.
 //
 // With nothing else to send the timer answers kTypeIdle, two thirds of a
 // status's time on the air, and the status only every kStatusEvery replies,
@@ -42,6 +49,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "hw_json.h"
 #include "lora_packet.h"
 
 namespace gate {
@@ -53,6 +61,7 @@ constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 34;   // a status, on the air
 
 enum Cmd : uint8_t {
     kCmdNone = 0,
@@ -60,6 +69,8 @@ enum Cmd : uint8_t {
     kCmdRaceStop = 2,
     kCmdSetSlot = 3,     // seat 0-7, on, MHz (2), threshold (2), gain (0-89, 255 unchanged); saved
     kCmdGetSlots = 4,    // first seat (0 or 4): the reply is kTypeSlots
+    kCmdPower = 5,       // charge allowed (0/1), max mA (2), full mV (2); saved
+    kCmdPowerOff = 6,    // turn off, if on battery (power.h)
 };
 
 enum Race : uint8_t { kRaceStopped = 0, kRaceStaging = 1, kRaceRunning = 2 };
@@ -99,6 +110,7 @@ struct State {
     // yet: a seat request is then left unanswered, and the base asks again.
     bool slotsCurrent = false;
     Slot slots[kSeats];
+    hw::Power power;
 };
 
 struct Reply {
@@ -115,6 +127,8 @@ struct Reply {
     bool havePollLink = false;      // the two below; not from an older timer
     int8_t pollSnrQ = 0;
     uint8_t pollsHeard = 0;
+    bool havePower = false;         // not from an older timer
+    hw::Power power;                // what the status carries; mains voltages unknown
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];
@@ -139,6 +153,10 @@ struct SetSlot {
 // The arguments of kCmdSetSlot; false if out of range.
 bool setSlotArgs(const Poll& p, SetSlot& out);
 bool raceStartDelay(const Poll& p, uint16_t* ms);
+constexpr size_t kPowerArgs = 5;
+void powerArgs(const hw::PowerSettings& s, uint8_t (&out)[kPowerArgs]);
+// The arguments of kCmdPower; false if out of range (powerlogic::valid).
+bool powerArgs(const Poll& p, hw::PowerSettings& out);
 
 // The timer's end of the link: the passes not yet confirmed and the last
 // command carried out. Not thread-safe: the caller serialises it.

@@ -7,7 +7,14 @@
 //   GET  /api/state?since=N   link, timer, seats, and the passes numbered
 //                             above N (at most kPassesPerAnswer)
 //   POST /api/cmd             cmd=start&delay=ms | cmd=stop |
-//                             cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89]
+//                             cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89] |
+//                             cmd=power[&charge=0|1][&max_ma=][&full_mv=] |
+//                             cmd=poweroff (only while the timer runs on
+//                             its battery)
+//
+// timer.power is hw::formatPower's object (firmware/src/hw_json.h), as the
+// timer last reported it; over the link its PoE, input and system voltages
+// are null.
 //
 // The timer answers the same two itself (firmware/src/webui.cpp); the shape
 // is in the page's header comment (web/index.html). Passes keep the timer's
@@ -134,7 +141,8 @@ private:
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
     bool haveOffset_ = false;
     uint32_t offset_ = 0, offsetAtMs_ = 0;   // this clock minus the timer's
-    bool haveStatus_ = false, haveLevels_ = false;
+    bool haveStatus_ = false, haveLevels_ = false, havePower_ = false;
+    hw::Power power_;
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received

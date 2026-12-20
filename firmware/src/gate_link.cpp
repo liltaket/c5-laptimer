@@ -2,19 +2,24 @@
 
 #include <string.h>
 
+#include "power_logic.h"
+
 namespace gate {
 namespace {
 
 constexpr size_t kCommon = 6;
 constexpr size_t kPassBytes = 9;
-constexpr size_t kStatusBytes = kCommon + 11 + kSeats + 3;
+constexpr size_t kPowerBytes = 6;
+constexpr size_t kStatusBody = kCommon + 11 + kSeats + 3 + kPowerBytes;
+static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
+constexpr size_t kPollLinkStatusBytes = kCommon + 11 + kSeats + 3;    // before the power
 constexpr size_t kSumStatusBytes = kCommon + 11 + kSeats + 1;   // before the poll's SNR and count
 constexpr size_t kLevelsStatusBytes = kCommon + 11 + kSeats;    // before seatsSum
 constexpr size_t kOldStatusBytes = kCommon + 11;               // before the levels
 constexpr size_t kSlotBytes = 4;
 static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
 static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
-static_assert(kStatusBytes <= lorapkt::kMaxBody, "status fits one packet");
+static_assert(kStatusBody <= lorapkt::kMaxBody, "status fits one packet");
 static_assert(kSeats % kSlotsPerReply == 0, "whole slot pages");
 
 struct Out {
@@ -38,6 +43,40 @@ struct In {
         return lo | ((uint32_t)u16() << 16);
     }
 };
+
+uint8_t clampU8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+
+void writePower(Out& o, const hw::Power& p) {
+    o.u8(p.batMv.known ? clampU8((p.batMv.value + 10) / 20) : 0);
+    o.u8((uint8_t)((uint8_t)p.source | (uint8_t)p.charge << 2 | (p.low ? 0x20 : 0) | (p.turningOff ? 0x40 : 0) |
+                   (p.settings.charge ? 0x80 : 0)));
+    bool read = p.charge != hw::Charge::Unknown;
+    o.u8(read && p.chargeMa.known ? clampU8((p.chargeMa.value + 25) / 50) : 0);
+    o.u8(read && p.faults.known ? clampU8(p.faults.value) : 0);
+    o.u8(clampU8(p.settings.maxMa / 64));
+    o.u8(clampU8((p.settings.fullMv - 3840) / 16));
+}
+
+void readPower(In& i, hw::Power& p) {
+    p = hw::Power();
+    uint8_t bat = i.u8(), flags = i.u8(), charge = i.u8(), faults = i.u8(), maxMa = i.u8(), full = i.u8();
+    if (bat) {
+        p.batMv.set(bat * 20);
+        p.batPct.set(powerlogic::percent(bat * 20));
+    }
+    p.source = (hw::Source)(flags & 3);
+    uint8_t state = (flags >> 2) & 7;
+    p.charge = state <= (uint8_t)hw::Charge::Done ? (hw::Charge)state : hw::Charge::Unknown;
+    p.low = flags & 0x20;
+    p.turningOff = flags & 0x40;
+    p.settings.charge = flags & 0x80;
+    if (p.charge != hw::Charge::Unknown) {
+        p.chargeMa.set(charge * 50);
+        p.faults.set(faults);
+    }
+    p.settings.maxMa = (uint16_t)(maxMa * 64);
+    p.settings.fullMv = (uint16_t)(3840 + full * 16);
+}
 
 }  // namespace
 
@@ -79,8 +118,8 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     out.race = i.u8();
     switch (in.type) {
     case lorapkt::kTypeGateStatus:
-        if (in.len != kStatusBytes && in.len != kSumStatusBytes && in.len != kLevelsStatusBytes &&
-            in.len != kOldStatusBytes)
+        if (in.len != kStatusBody && in.len != kPollLinkStatusBytes && in.len != kSumStatusBytes &&
+            in.len != kLevelsStatusBytes && in.len != kOldStatusBytes)
             return false;
         out.nowMs = i.u32();
         out.raceStartMs = i.u32();
@@ -90,11 +129,13 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         out.haveLevels = in.len >= kLevelsStatusBytes;
         for (unsigned k = 0; out.haveLevels && k < kSeats; ++k) out.levels[k] = (uint16_t)(i.u8() << 4);
         if (in.len >= kSumStatusBytes) out.seatsSum = i.u8();
-        out.havePollLink = in.len == kStatusBytes;
+        out.havePollLink = in.len >= kPollLinkStatusBytes;
         if (out.havePollLink) {
             out.pollSnrQ = (int8_t)i.u8();
             out.pollsHeard = i.u8();
         }
+        out.havePower = in.len == kStatusBody;
+        if (out.havePower) readPower(i, out.power);
         return true;
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
@@ -151,6 +192,22 @@ bool setSlotArgs(const Poll& p, SetSlot& out) {
     out.gain = g == 255 ? -1 : g;
     if (out.seat >= kSeats || out.threshold > 4096 || (out.gain > 89)) return false;
     return !out.on || (out.mhz >= 5180 && out.mhz <= 5917);
+}
+
+void powerArgs(const hw::PowerSettings& s, uint8_t (&out)[kPowerArgs]) {
+    Out o{out};
+    o.u8(s.charge ? 1 : 0);
+    o.u16(s.maxMa);
+    o.u16(s.fullMv);
+}
+
+bool powerArgs(const Poll& p, hw::PowerSettings& out) {
+    if (p.cmd != kCmdPower || p.argLen != kPowerArgs || p.args[0] > 1) return false;
+    In i{p.args};
+    out.charge = i.u8() != 0;
+    out.maxMa = i.u16();
+    out.fullMv = i.u16();
+    return powerlogic::valid(out);
 }
 
 bool raceStartDelay(const Poll& p, uint16_t* ms) {
@@ -231,6 +288,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8(sum);
         o.u8((uint8_t)s.pollSnrQ);
         o.u8(s.pollsHeard);
+        writePower(o, s.power);
     } else {
         type = lorapkt::kTypeGateIdle;
     }

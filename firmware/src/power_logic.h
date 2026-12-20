@@ -18,6 +18,23 @@ constexpr int kCutoffMv = 3300;      // kCutoffReadings in a row below this on b
 constexpr int kCutoffReadings = 10;
 constexpr int kLowWarnMv = 3500;     // on battery below this: the low-battery warning
 
+// The charge settings one may choose (hw::PowerSettings). Never more current
+// than the board has always charged with: the cells have no protection
+// board, and their size is not known here. A lower full voltage charges the
+// cells less far and makes them last longer.
+constexpr int kMinChargeMa = 256, kMaxChargeMa = 1024;   // REG04 steps of 64 mA
+constexpr int kMinFullMv = 4000, kMaxFullMv = 4208;      // REG06 steps of 16 mV from 3840
+static_assert(kMaxChargeMa == hw::PowerSettings().maxMa && kMaxFullMv == hw::PowerSettings().fullMv,
+              "the defaults are the limits");
+bool valid(const hw::PowerSettings& s);
+constexpr char kSettingsRange[] = "max_ma must be 256-1024, full_mv 4000-4208";
+static_assert(kMinChargeMa == 256 && kMaxChargeMa == 1024 && kMinFullMv == 4000 && kMaxFullMv == 4208,
+              "kSettingsRange says the limits");
+// The settings rounded down to the charger's steps; valid() still applies.
+hw::PowerSettings stepped(const hw::PowerSettings& s);
+inline uint8_t chargeCode(const hw::PowerSettings& s) { return (uint8_t)(s.charge ? s.maxMa / 64 : 0); }   // REG04[6:0]
+inline uint8_t fullCode(const hw::PowerSettings& s) { return (uint8_t)(((s.fullMv - 3840) / 16) << 2); }    // REG06[7:2]
+
 // The ADC and status registers, read together.
 struct Registers {
     uint8_t status = 0;   // REG0B
@@ -47,7 +64,7 @@ bool batteryPresent(const Registers& r);
 int percent(int mv);
 
 // r null: no charger reading. poeMv < 0: the PoE sense is not working.
-void describe(const Registers* r, int poeMv, hw::Power& out);
+void describe(const Registers* r, int poeMv, const hw::PowerSettings& settings, bool turningOff, hw::Power& out);
 
 // The cut-off: true once kCutoffReadings readings in a row were under
 // kCutoffMv while running from the battery.

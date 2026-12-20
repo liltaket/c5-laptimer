@@ -51,7 +51,8 @@ static void allKnown() {
     s.sys.scanPerS.set(1000);
     const char* expected =
         "{\"power\":{\"poe_mv\":46100,\"vbus_mv\":5200,\"sys_mv\":2304,\"bat_mv\":null,\"bat_pct\":null,"
-        "\"charge\":\"none\",\"source\":\"poe\",\"faults\":0,\"low\":false},"
+        "\"charge\":\"none\",\"charge_ma\":null,\"source\":\"poe\",\"faults\":0,\"low\":false,\"turning_off\":false,"
+        "\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
         "\"gps\":{\"fix\":false,\"sats\":0,\"in_view\":null,"
         "\"in_view_by\":{\"gps\":null,\"gal\":null,\"bds\":null,\"qzss\":null,\"glo\":null},"
         "\"utc\":null,\"pps\":0,\"pps_age_ms\":null,\"ppm\":null,\"nmea_age_ms\":100,\"bad_sentences\":0,"
@@ -82,6 +83,9 @@ static void allKnown() {
     s.power.batPct.set(50);
     s.power.charge = hw::Charge::Fast;
     s.power.low = true;
+    s.power.chargeMa.set(950);
+    s.power.turningOff = true;
+    s.power.settings = {false, 512, 4096};
     s.lora.lastRssiDbm.set(-90.25f);
     s.lora.error = "BUSY stuck high";
     got = json(s);
@@ -90,7 +94,9 @@ static void allKnown() {
                    "\"utc\":\"2026-12-19T20:11:55Z\",\"pps\":300,\"pps_age_ms\":250,\"ppm\":-4.99,") != std::string::npos);
     CHECK(got.find("\"bad_sentences\":3,\"baud\":38400,\"setup\":\"no_answer\"}") != std::string::npos);
     CHECK(got.find("\"bat_mv\":3844,\"bat_pct\":50,\"charge\":\"fast\"") != std::string::npos);
-    CHECK(got.find("\"low\":true") != std::string::npos);
+    CHECK(got.find("\"charge_ma\":950,") != std::string::npos);
+    CHECK(got.find("\"low\":true,\"turning_off\":true,\"settings\":{\"charge\":false,\"max_ma\":512,\"full_mv\":4096}}") !=
+          std::string::npos);
     CHECK(got.find("\"last_rssi_dbm\":-90.2,") != std::string::npos ||
           got.find("\"last_rssi_dbm\":-90.3,") != std::string::npos);
     CHECK(got.find("\"error\":\"BUSY stuck high\"") != std::string::npos);
@@ -100,7 +106,9 @@ static void nothingKnown() {
     hw::Snapshot s;   // as at boot, safe mode, or with parts missing
     std::string got = json(s);
     CHECK(got.find("\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"bat_mv\":null,\"bat_pct\":null,"
-                   "\"charge\":null,\"source\":null,\"faults\":null,\"low\":false}") != std::string::npos);
+                   "\"charge\":null,\"charge_ma\":null,\"source\":null,\"faults\":null,\"low\":false,"
+                   "\"turning_off\":false,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}}") !=
+          std::string::npos);
     CHECK(got.find("\"lora\":{\"present\":false,\"state\":\"off\",\"freq_mhz\":0,\"noise_dbm\":null") !=
           std::string::npos);
     CHECK(got.find("\"eth\":{\"speed\":null,\"ip\":null,\"name\":null,") != std::string::npos);
@@ -119,6 +127,8 @@ static void escapingAndLimits() {
     hw::Snapshot big;
     big.power.poeMv.set(-2147483647), big.power.vbusMv.set(-2147483647), big.power.sysMv.set(-2147483647);
     big.power.batMv.set(-2147483647), big.power.batPct.set(-2147483647), big.power.faults.set(-2147483647);
+    big.power.chargeMa.set(-2147483647);
+    big.power.settings = {false, 65535, 65535};
     big.power.charge = hw::Charge::Done;
     big.power.source = hw::Source::Battery;
     big.gps.sats = -2147483647;

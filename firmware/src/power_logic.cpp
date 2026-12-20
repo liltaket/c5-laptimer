@@ -31,8 +31,21 @@ int percent(int mv) {
     return 100;
 }
 
-void describe(const Registers* r, int poeMv, hw::Power& out) {
+bool valid(const hw::PowerSettings& s) {
+    return s.maxMa >= kMinChargeMa && s.maxMa <= kMaxChargeMa && s.fullMv >= kMinFullMv && s.fullMv <= kMaxFullMv;
+}
+
+hw::PowerSettings stepped(const hw::PowerSettings& s) {
+    hw::PowerSettings out = s;
+    out.maxMa = (uint16_t)(s.maxMa / 64 * 64);
+    if (s.fullMv >= 3840) out.fullMv = (uint16_t)(3840 + (s.fullMv - 3840) / 16 * 16);
+    return out;
+}
+
+void describe(const Registers* r, int poeMv, const hw::PowerSettings& settings, bool turningOff, hw::Power& out) {
     out = hw::Power();
+    out.settings = settings;
+    out.turningOff = turningOff;
     if (poeMv >= 0) out.poeMv.set(poeMv);
     bool poe = poeMv >= kPoePresentMv;
     if (poe) out.source = hw::Source::Poe;
@@ -41,6 +54,7 @@ void describe(const Registers* r, int poeMv, hw::Power& out) {
     if (!battery) out.vbusMv.set(busMv(r->bus));
     out.sysMv.set(systemMv(r->sys));
     out.charge = charge(r->status);
+    out.chargeMa.set(chargeMa(r->charge));
     out.faults.set(r->faults);
     bool present = batteryPresent(*r);
     if (present) {

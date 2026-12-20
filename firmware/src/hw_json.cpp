@@ -64,6 +64,12 @@ public:
     }
     size_t done() const { return ok_ ? n_ : 0; }
     void comma() { first_ = false; }
+    size_t size() const { return n_; }
+    // n bytes written at out + size() by someone else.
+    void skip(size_t n) {
+        n_ += n;
+        first_ = false;
+    }
 
 private:
     char* out_;
@@ -105,24 +111,40 @@ const char* setupName(GpsSetup s) {
     }
 }
 
+size_t formatPower(const Power& p, char* out, size_t cap) {
+    if (!cap) return 0;
+    Writer w(out, cap);
+    w.open(nullptr);
+    w.num("poe_mv", p.poeMv);
+    w.num("vbus_mv", p.vbusMv);
+    w.num("sys_mv", p.sysMv);
+    w.num("bat_mv", p.batMv);
+    w.num("bat_pct", p.batPct);
+    w.str("charge", chargeName(p.charge));
+    w.num("charge_ma", p.chargeMa);
+    w.str("source", sourceName(p.source));
+    w.num("faults", p.faults);
+    w.boolean("low", p.low);
+    w.boolean("turning_off", p.turningOff);
+    w.open("settings");
+    w.boolean("charge", p.settings.charge);
+    w.num("max_ma", p.settings.maxMa);
+    w.num("full_mv", p.settings.fullMv);
+    w.close();
+    w.close();
+    return w.done();
+}
+
 size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
     if (!cap) return 0;
     Writer w(out, cap);
     switch (part) {
         case 0: {
-            const Power& p = s.power;
             w.raw("{");
-            w.open("power");
-            w.num("poe_mv", p.poeMv);
-            w.num("vbus_mv", p.vbusMv);
-            w.num("sys_mv", p.sysMv);
-            w.num("bat_mv", p.batMv);
-            w.num("bat_pct", p.batPct);
-            w.str("charge", chargeName(p.charge));
-            w.str("source", sourceName(p.source));
-            w.num("faults", p.faults);
-            w.boolean("low", p.low);
-            w.close();
+            w.key("power");
+            size_t n = formatPower(s.power, out + w.size(), cap - w.size());
+            if (!n) return 0;
+            w.skip(n);
             break;
         }
         case 1: {

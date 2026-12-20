@@ -7,6 +7,7 @@
 #include <string>
 
 #include "gate_link.h"
+#include "power_logic.h"
 
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -76,6 +77,10 @@ static void testRoundTrip() {
     CHECK(r.haveLevels && r.levels[0] == 992 && r.levels[1] == 0 && r.levels[7] == 4080);   // to 16 units
     CHECK(r.seatsSum == 0);   // seats not known yet
     CHECK(r.havePollLink && r.pollSnrQ == -10 && r.pollsHeard == 201);
+    // No charger reading: the power is unknown but its settings go along.
+    CHECK(r.havePower && !r.power.batMv.known && r.power.source == hw::Source::Unknown);
+    CHECK(r.power.charge == hw::Charge::Unknown && !r.power.chargeMa.known && !r.power.faults.known);
+    CHECK(r.power.settings.charge && r.power.settings.maxMa == 1024 && r.power.settings.fullMv == 4208);
 
     // Known seats carry their checksum; any change to a seat changes it.
     state.slotsCurrent = true;
@@ -94,6 +99,8 @@ static void testRoundTrip() {
     size_t n = st.reply(q, state, 9, buf, sizeof buf);
     lorapkt::Packet pkt;
     CHECK(lorapkt::decode(buf, n, pkt));
+    pkt.len -= 6;
+    CHECK(decodeReply(pkt, r) && r.havePollLink && r.pollsHeard == 201 && !r.havePower);
     pkt.len -= 2;
     CHECK(decodeReply(pkt, r) && r.seatsSum == seatsSum(state.slots) && !r.havePollLink);
     pkt.len -= 1;
@@ -204,6 +211,70 @@ static void testSlots() {
     CHECK(answer(st, p, s).type == lorapkt::kTypeGatePasses);
 }
 
+static void testPower() {
+    // The battery as the status carries it.
+    Station st(kDefaultNet, 5);
+    State state;
+    hw::Power& p = state.power;
+    p.poeMv.set(300);
+    p.sysMv.set(3700);
+    p.batMv.set(3711);
+    p.batPct.set(22);
+    p.source = hw::Source::Battery;
+    p.charge = hw::Charge::None;
+    p.chargeMa.set(0);
+    p.faults.set(0x40);
+    p.low = false;
+    p.turningOff = true;
+    p.settings = {false, 512, 4096};
+    Reply r = answer(st, poll(5, 0, 0, kCmdNone), state);
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.havePower);
+    const hw::Power& q = r.power;
+    CHECK(q.batMv.value == 3720 && q.batPct.value == powerlogic::percent(3720));   // to 20 mV
+    CHECK(!q.poeMv.known && !q.sysMv.known && !q.vbusMv.known);                  // not carried
+    CHECK(q.source == hw::Source::Battery && q.charge == hw::Charge::None && !q.low && q.turningOff);
+    CHECK(q.chargeMa.value == 0 && q.faults.value == 0x40);
+    CHECK(!q.settings.charge && q.settings.maxMa == 512 && q.settings.fullMv == 4096);
+    // Charging on USB, low, a current over what a byte holds.
+    p.source = hw::Source::Usb;
+    p.charge = hw::Charge::Fast;
+    p.chargeMa.set(20000);
+    p.low = true;
+    p.turningOff = false;
+    p.settings = {true, 1024, 4208};
+    for (unsigned i = 0; i <= kStatusEvery; ++i) r = answer(st, poll(5, 0, 0, kCmdNone), state);
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.power.source == hw::Source::Usb);
+    CHECK(r.power.charge == hw::Charge::Fast && r.power.chargeMa.value == 255 * 50 && r.power.low);
+    CHECK(!r.power.turningOff && r.power.settings.charge && r.power.settings.maxMa == 1024 && r.power.settings.fullMv == 4208);
+
+    // The power command, both ways, and refused out of range.
+    Poll c = poll(5, 0, 3, kCmdPower);
+    uint8_t args[kPowerArgs];
+    powerArgs(hw::PowerSettings{false, 768, 4096}, args);
+    memcpy(c.args, args, sizeof args);
+    c.argLen = sizeof args;
+    hw::PowerSettings got;
+    Poll d = overAir(c);
+    CHECK(powerArgs(d, got) && !got.charge && got.maxMa == 768 && got.fullMv == 4096);
+    powerArgs(hw::PowerSettings{true, 2048, 4208}, args);   // more current than the cells may take
+    memcpy(d.args, args, sizeof args);
+    CHECK(!powerArgs(d, got));
+    powerArgs(hw::PowerSettings{true, 1024, 4400}, args);
+    memcpy(d.args, args, sizeof args);
+    CHECK(!powerArgs(d, got));
+    powerArgs(hw::PowerSettings{true, 1024, 4208}, args);
+    memcpy(d.args, args, sizeof args);
+    d.args[0] = 2;
+    CHECK(!powerArgs(d, got));
+    d.args[0] = 1;
+    CHECK(powerArgs(d, got));
+    d.argLen = 4;
+    CHECK(!powerArgs(d, got));
+    d.argLen = kPowerArgs;
+    d.cmd = kCmdSetSlot;
+    CHECK(!powerArgs(d, got));
+}
+
 static void testRefused() {
     Poll p = poll(1, 0, 1, kCmdSetSlot);
     const uint8_t badMhz[] = {0, 1, 0x10, 0x27, 0, 0, 255};   // 10000 MHz
@@ -256,6 +327,7 @@ int main() {
     testOverflowDropsOldest();
     testCommandsOnce();
     testSlots();
+    testPower();
     testRefused();
     printf("test_gate_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

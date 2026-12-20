@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../firmware/src/power_logic.h"
+
 namespace base {
 namespace {
 
@@ -24,6 +26,12 @@ struct Json {
             return;
         }
         n += (size_t)m;
+    }
+    void power(const hw::Power& p) {
+        if (full) return;
+        size_t m = hw::formatPower(p, out + n, cap - n);
+        if (!m) full = true;
+        n += m;
     }
 };
 
@@ -223,6 +231,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         slotPages_ = 0;
         haveStatus_ = false;
         haveLevels_ = false;
+        havePower_ = false;
         haveOffset_ = false;
         haveHeard_ = false;
         haveUpSnr_ = false;
@@ -263,6 +272,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         waiting_ = r.waiting;
         haveStatus_ = true;
         haveLevels_ = r.haveLevels;
+        havePower_ = r.havePower;
+        power_ = r.power;
         memcpy(levels_, r.levels, sizeof levels_);
         // The seats changed at the timer, or a read of them was given up
         // (the timer answers one only once its scan runs the seats): read
@@ -321,7 +332,7 @@ int Link::api(const char* method, const char* path, const char* form, uint32_t n
 }
 
 int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) {
-    char name[8];
+    char name[12];
     if (!formText(form, "cmd", name, sizeof name)) return error("need cmd", out, cap, len);
     bool ok;
     if (!strcmp(name, "start")) {
@@ -345,6 +356,26 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         uint8_t a[7] = {(uint8_t)seat, (uint8_t)on, (uint8_t)mhz, (uint8_t)(mhz >> 8),
                         (uint8_t)t,    (uint8_t)(t >> 8), (uint8_t)g};
         ok = command(gate::kCmdSetSlot, a, sizeof a, nowMs);
+    } else if (!strcmp(name, "power")) {
+        // What is left out stays as the timer last said.
+        long charge, maxMa, fullMv;
+        bool c = formInt(form, "charge", &charge), m = formInt(form, "max_ma", &maxMa),
+             f = formInt(form, "full_mv", &fullMv);
+        bool known = haveStatus_ && havePower_;
+        if (!known && !(c && m && f)) return error("need charge, max_ma and full_mv", out, cap, len);
+        hw::PowerSettings ps = known ? power_.settings : hw::PowerSettings();
+        if (c) ps.charge = charge != 0;
+        if (m) ps.maxMa = (uint16_t)(maxMa < 0 ? 0 : maxMa > 65535 ? 65535 : maxMa);
+        if (f) ps.fullMv = (uint16_t)(fullMv < 0 ? 0 : fullMv > 65535 ? 65535 : fullMv);
+        ps = powerlogic::stepped(ps);
+        if (!powerlogic::valid(ps)) return error(powerlogic::kSettingsRange, out, cap, len);
+        uint8_t a[gate::kPowerArgs];
+        gate::powerArgs(ps, a);
+        ok = command(gate::kCmdPower, a, sizeof a, nowMs);
+    } else if (!strcmp(name, "poweroff")) {
+        if (!haveStatus_ || !havePower_ || power_.source != hw::Source::Battery)
+            return error("not on battery", out, cap, len);
+        ok = command(gate::kCmdPowerOff, nullptr, 0, nowMs);
     } else {
         return error("unknown cmd", out, cap, len);
     }
@@ -400,6 +431,11 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
                   (unsigned long)raceStartMs_, seatsOn_);
         else
             j.add("\"now\":null,\"start\":null,\"seats\":null,");
+        // The last the timer said, also once the link is down.
+        j.add("\"power\":");
+        if (haveStatus_ && havePower_) j.power(power_);
+        else j.add("null");
+        j.add(",");
         if (haveStatus_ && haveLevels_) {
             j.add("\"levels\":[");
             for (unsigned i = 0; i < gate::kSeats; ++i) j.add("%s%u", i ? "," : "", levels_[i]);

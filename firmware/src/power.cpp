@@ -2,7 +2,10 @@
 // (test-firmware/src/power.cpp at commit 2b05d58): the cells have no protection board, so the
 // firmware sets the charge limits and disconnects the battery when it runs low
 // (power_logic.h, with the readings as data). poll() runs every 2 s in the
-// peripheral task (periph.cpp).
+// peripheral task (periph.cpp), and makes every change to the charger: the
+// charge settings saved from the page or the base station, and turning off.
+// Turning off is the same ship mode as the cut-off, after the charger's delay
+// of 10-15 s so the answer still goes out; plugging in power turns it on.
 #include "power.h"
 
 #include <stdio.h>
@@ -15,6 +18,8 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "power_logic.h"
 
 namespace power {
@@ -26,7 +31,17 @@ constexpr uint8_t kAddress = 0x6A;
 i2c_master_dev_handle_t charger;
 adc_oneshot_unit_handle_t adc;
 adc_cali_handle_t cali;
-SemaphoreHandle_t lock;   // the last reading: peripheral task and web server
+SemaphoreHandle_t lock;   // the last reading and the settings: peripheral task, web server and LoRa
+
+constexpr uint8_t kStoredVersion = 1;
+struct Stored {
+    uint8_t version;
+    hw::PowerSettings settings;
+};
+hw::PowerSettings settings;   // in force; saved by poll() when unsaved
+bool unsaved = false;
+bool offAsked = false;        // turnOff(): poll() starts ship mode
+bool batfetOff = false;       // REG09 BATFET_DIS as last read
 
 // Last reading, for the status page and /api/hw.
 struct Reading {
@@ -54,12 +69,14 @@ bool update(uint8_t reg, uint8_t mask, uint8_t bits) {
 // battery fitted (test firmware, December 2026).
 void startAdc() { update(0x02, 0x40, 0x40); }
 
-// No I2C watchdog, 1024 mA charge current, 500 mA input limit unless PoE
-// is there (USB from a computer shares the charger's input). Re-applied
-// because plugging in power resets some of them.
-void applyLimits(int poeMv) {
+// No I2C watchdog, the charge settings, 500 mA input limit unless PoE is
+// there (USB from a computer shares the charger's input). Re-applied because
+// plugging in power resets some of them.
+void applyLimits(int poeMv, const hw::PowerSettings& s) {
     update(0x07, 0x30, 0x00);
-    update(0x04, 0x7F, 1024 / 64);
+    update(0x04, 0x7F, powerlogic::chargeCode(s));
+    update(0x06, 0xFC, powerlogic::fullCode(s));
+    update(0x03, 0x10, s.charge ? 0x10 : 0x00);   // CHG_CONFIG
     int inputMa = poeMv >= powerlogic::kPoePresentMv ? 1300 : 500;
     update(0x00, 0x3F, (uint8_t)((inputMa - 100) / 50));
     startAdc();
@@ -85,6 +102,28 @@ Reading copy() {
     return r;
 }
 
+hw::PowerSettings load() {
+    hw::PowerSettings s;
+    nvs_handle_t h;
+    if (nvs_flash_init() != ESP_OK || nvs_open("c5ui", NVS_READONLY, &h) != ESP_OK) return s;
+    Stored stored;
+    size_t size = sizeof stored;
+    if (nvs_get_blob(h, "power", &stored, &size) == ESP_OK && size == sizeof stored && stored.version == kStoredVersion &&
+        powerlogic::valid(stored.settings))
+        s = stored.settings;
+    nvs_close(h);
+    return s;
+}
+
+bool save(const hw::PowerSettings& s) {
+    nvs_handle_t h;
+    if (nvs_open("c5ui", NVS_READWRITE, &h) != ESP_OK) return false;
+    Stored stored = {kStoredVersion, s};
+    bool ok = nvs_set_blob(h, "power", &stored, sizeof stored) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
 }  // namespace
 
 float poeVolts() {
@@ -104,20 +143,84 @@ float poeVolts() {
 void poll() {
     if (!lock) return;
     int poe = poeMillivolts();
-    applyLimits(poe);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    hw::PowerSettings s = settings;
+    bool toSave = unsaved, off = offAsked;
+    offAsked = false;
+    xSemaphoreGive(lock);
+    applyLimits(poe, s);
+    if (toSave) {
+        if (save(s)) {
+            ESP_LOGW(kTag, "charging %s, %u mA, to %u mV: saved", s.charge ? "on" : "off", s.maxMa, s.fullMv);
+            xSemaphoreTake(lock, portMAX_DELAY);
+            if (settings.charge == s.charge && settings.maxMa == s.maxMa && settings.fullMv == s.fullMv) unsaved = false;
+            xSemaphoreGive(lock);
+        } else {
+            ESP_LOGE(kTag, "charge settings in force but NOT saved; trying again");
+        }
+    }
     powerlogic::Registers r;
     bool ok = measure(r);
+    uint8_t reg09 = 0;
+    bool haveReg09 = read(0x09, &reg09);
+    bool onBattery = ok && powerlogic::onBattery(r.status);
+    bool fetOff = haveReg09 && (reg09 & 0x20);
+    // On outside power the battery belongs connected: a turn-off asked for
+    // just before power came back would otherwise leave it cut off, never
+    // charged, until power is plugged in again.
+    if (ok && !onBattery && fetOff && update(0x09, 0x20, 0x00)) {
+        ESP_LOGW(kTag, "outside power: battery connected again");
+        fetOff = false;
+    }
+    if (off) {
+        if (onBattery && update(0x09, 0x28, 0x28)) {   // BATFET_DLY, BATFET_DIS
+            ESP_LOGW(kTag, "turning off in 10-15 s (ship mode). Plug in power to turn on.");
+            fetOff = true;
+        } else {
+            ESP_LOGE(kTag, "turn-off refused: %s", onBattery ? "the charger did not take it" : "not on battery");
+        }
+    }
     xSemaphoreTake(lock, portMAX_DELAY);
     last.poeMv = poe;
     last.valid = ok;
     if (ok) last.regs = r;
+    batfetOff = fetOff;
     xSemaphoreGive(lock);
     if (!ok) return;
     int mv = powerlogic::batteryMv(r.bat);
-    if (guard.sample(powerlogic::onBattery(r.status), mv)) {
+    if (guard.sample(onBattery, mv)) {
         ESP_LOGE(kTag, "battery at %d mV: disconnecting it (ship mode). Plug in power to wake.", mv);
-        update(0x09, 0x20, 0x20);   // BATFET off
+        update(0x09, 0x28, 0x20);   // BATFET off at once
     }
+}
+
+hw::PowerSettings getSettings() {
+    if (!lock) return hw::PowerSettings();
+    xSemaphoreTake(lock, portMAX_DELAY);
+    hw::PowerSettings s = settings;
+    xSemaphoreGive(lock);
+    return s;
+}
+
+bool setSettings(const hw::PowerSettings& asked) {
+    hw::PowerSettings s = powerlogic::stepped(asked);
+    if (!lock || !powerlogic::valid(s)) return false;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    settings = s;
+    unsaved = true;
+    xSemaphoreGive(lock);
+    return true;
+}
+
+bool turnOff() {
+    if (!lock) return false;
+    hw::Power p;
+    snapshot(p);
+    if (p.source != hw::Source::Battery) return false;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    offAsked = true;
+    xSemaphoreGive(lock);
+    return true;
 }
 
 void snapshot(hw::Power& out) {
@@ -125,8 +228,12 @@ void snapshot(hw::Power& out) {
         out = hw::Power();
         return;
     }
-    Reading r = copy();
-    powerlogic::describe(r.valid ? &r.regs : nullptr, r.poeMv, out);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    Reading r = last;
+    hw::PowerSettings s = settings;
+    bool off = offAsked || batfetOff;
+    xSemaphoreGive(lock);
+    powerlogic::describe(r.valid ? &r.regs : nullptr, r.poeMv, s, off, out);
 }
 
 bool lowBattery() {
@@ -136,6 +243,7 @@ bool lowBattery() {
 }
 
 void begin() {
+    settings = load();   // before the lock exists: nothing else runs yet
     lock = xSemaphoreCreateMutex();
     if (!lock) {
         ESP_LOGE(kTag, "no memory: charger limits and battery guard NOT running");
@@ -180,7 +288,7 @@ void begin() {
     uint8_t id = 0;
     if (!read(0x14, &id) || ((id >> 3) & 7) != 7) ESP_LOGE(kTag, "BQ25895 not found (REG14 0x%02X)", id);
     // Limits now, not at the first poll: the cells may be charging already.
-    applyLimits(poeMillivolts());
+    applyLimits(poeMillivolts(), settings);
 }
 
 size_t describe(char* out, size_t cap) {

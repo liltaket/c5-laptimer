@@ -42,6 +42,7 @@
 #include "freertos/task.h"
 #include "gate_link.h"
 #include "lora_packet.h"
+#include "power.h"
 #include "race.h"
 #include "sx1281.h"
 
@@ -155,6 +156,15 @@ bool execute(const gate::Poll& q) {
         }
         break;
     }
+    case gate::kCmdPower: {
+        hw::PowerSettings ps;
+        if (!gate::powerArgs(q, ps) || !power::setSettings(ps)) ESP_LOGW(kTag, "gate: bad charge settings");
+        break;
+    }
+    case gate::kCmdPowerOff:
+        // Refused on outside power; the status shows whether it took.
+        if (!power::turnOff()) ESP_LOGW(kTag, "gate: turn-off refused, not on battery");
+        break;
     default:   // kCmdGetSlots is answered by the reply
         break;
     }
@@ -169,6 +179,7 @@ gate::State gateState(const sx::Packet& poll) {
     float q = poll.snrDb * 4;
     s.pollSnrQ = (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
     s.pollsHeard = (uint8_t)shown.gatePolls;
+    power::snapshot(s.power);
     laprf::SeatInfo seats[laprf::kSeats];
     static_assert(laprf::kSeats == gate::kSeats, "one seat count");
     bool current = false;

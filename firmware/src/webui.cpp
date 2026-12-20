@@ -25,6 +25,8 @@
 #include "freertos/queue.h"
 #include "gate_link.h"
 #include "laprf_usb.h"
+#include "power.h"
+#include "power_logic.h"
 #include "race.h"
 #include "timing.h"
 
@@ -226,6 +228,16 @@ esp_err_t state(httpd_req_t* req) {
             timing::scanStateName(), timing::scanning() ? "true" : "false");
     out.add("\"timer\":{\"boot\":%u,\"race\":%u,\"now\":%lu,\"start\":%lu,", boot, raceState,
             (unsigned long)(esp_timer_get_time() / 1000), (unsigned long)startMs);
+    {
+        hw::Power p;
+        power::snapshot(p);
+        out.add("\"power\":");
+        char* at = out.reserve(hw::kPartCap);
+        size_t n = at ? hw::formatPower(p, at, hw::kPartCap) : 0;
+        if (n) out.wrote(n);
+        else out.add("null");
+        out.add(",");
+    }
     if (have) {
         out.add("\"seats\":%u,\"levels\":[", on);
         for (unsigned i = 0; i < kSlots; ++i) out.add("%s%u", i ? "," : "", s[i].rssi);
@@ -291,9 +303,11 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
 
 // POST /api/cmd: cmd=start&delay=ms | cmd=stop |
 // cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89], checked as a base station's
-// seat command is (gate::setSlotArgs).
+// seat command is (gate::setSlotArgs) | cmd=power[&charge=0|1][&max_ma=]
+// [&full_mv=], what is left out unchanged | cmd=poweroff, on battery only.
+
 esp_err_t cmd(httpd_req_t* req) {
-    char form[160], name[8];
+    char form[160], name[12];
     if (!body(req, form, sizeof form) || httpd_query_key_value(form, "cmd", name, sizeof name) != ESP_OK)
         return replyOk(req, false, "need cmd");
     if (!strcmp(name, "start")) {
@@ -306,6 +320,15 @@ esp_err_t cmd(httpd_req_t* req) {
         race::stop();
         return replyOk(req, true, "");
     }
+    if (!strcmp(name, "power")) {
+        hw::PowerSettings ps = power::getSettings();
+        long v;
+        if (intField(form, "charge", &v)) ps.charge = v != 0;
+        if (intField(form, "max_ma", &v)) ps.maxMa = (uint16_t)(v < 0 ? 0 : v > 65535 ? 65535 : v);
+        if (intField(form, "full_mv", &v)) ps.fullMv = (uint16_t)(v < 0 ? 0 : v > 65535 ? 65535 : v);
+        return replyOk(req, power::setSettings(ps), powerlogic::kSettingsRange);
+    }
+    if (!strcmp(name, "poweroff")) return replyOk(req, power::turnOff(), "not on battery");
     if (strcmp(name, "slot")) return replyOk(req, false, "unknown cmd");
     long seat, on, mhz, t, g = 255;
     if (!intField(form, "seat", &seat) || !intField(form, "on", &on) || !intField(form, "mhz", &mhz) ||

@@ -94,6 +94,17 @@ the computer an address; it stops as soon as another DHCP server answers
 | `http://<address>/update` | firmware update |
 | TCP port 5403 | LapRF, one client at a time (LiveTime) |
 
+The battery shows as `timer.power` in `/api/state`, the same on the timer and
+on a base station over LoRa (there without the PoE, input and system
+voltages). `POST /api/cmd` controls it on both:
+
+- `cmd=power&charge=0|1&max_ma=256-1024&full_mv=4000-4208` sets charging,
+  with what is left out unchanged, and is saved. The current never goes above
+  the 1024 mA the board has always charged with. A lower full voltage makes
+  the cells last longer.
+- `cmd=poweroff`, while the timer runs on its battery, turns it off after
+  10-15 s. Plugging in power turns it on again.
+
 If a run ends unplanned (a crash, a watchdog) before the timer has been
 online at 90 seconds after boot, the next start is **safe mode**: only
 Ethernet, the battery guard and the web server run, so `/log` can be read and
