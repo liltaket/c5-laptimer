@@ -115,7 +115,7 @@ start again.
 | `src/weblog.cpp`, `src/crashlog.cpp`, `src/spi_diag.cpp`, `src/boot_policy.cpp` | log, crash report, safe mode and update trial |
 | `src/periph.cpp` | one task for the slow peripherals: GPS, charger |
 | `src/power.cpp`, `src/power_logic.cpp` | charger and battery guard |
-| `src/gps.cpp`, `src/gps_nmea.cpp` | GPS and its time pulse |
+| `src/gps.cpp`, `src/gps_nmea.cpp`, `src/gps_ubx.cpp` | GPS and its time pulse, and the receiver's setup at start |
 | `src/lora.cpp`, `src/sx1281.cpp`, `src/lora_packet.cpp` | the 2.4 GHz LoRa radio: receiving, a guarded transmit test |
 | `src/gate_link.cpp` | the wireless gate link to a base station ([`../basestation/`](../basestation/README.md)) |
 | `src/leds.cpp`, `src/signals.cpp` | LEDs and buzzer, and what they show |

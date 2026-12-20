@@ -888,13 +888,18 @@ const kb = b => (b / 1024).toFixed(1) + " KB";
 const yesNo = b => b ? "yes" : "no";
 const fmtDur = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`; };
 const SOURCE = {poe: "PoE", usb: "USB", battery: "Battery"};
+const GNSS = {gps: "GPS", gal: "Galileo", bds: "BeiDou", qzss: "QZSS", glo: "GLONASS"};
+const GPS_SETUP = {pending: "in progress", ok: "configured", rejected: "refused by the receiver", no_answer: "no answer", no_data: "no data"};
+const bySystem = o => Object.entries(o).filter(([, n]) => n !== null).map(([k, n]) => `${GNSS[k] || k} ${n}`).join(", ") || "unknown";
 // [label, field, format, class, text for null]
 const HW = {
   power: ["Power", [["Source", "source", s => SOURCE[s] || s], ["PoE", "poe_mv", volts], ["Charger input", "vbus_mv", volts], ["System rail", "sys_mv", volts],
           ["Battery", "bat_mv", volts], ["Battery charge", "bat_pct", p => p + " %"], ["Charging", "charge"],
           ["Charger faults", "faults", f => f ? "0x" + f.toString(16).toUpperCase().padStart(2, "0") : "none", f => f ? "bad" : ""], ["Battery low", "low", yesNo, b => b ? "bad" : ""]]],
-  gps: ["GPS", [["Fix", "fix", yesNo, f => f ? "ok" : "warn"], ["Satellites used", "sats"], ["In view", "in_view"], ["UTC", "utc"], ["Time pulses", "pps"],
-        ["Last pulse", "pps_age_ms", msAgo], ["Clock error", "ppm", p => (p >= 0 ? "+" : "") + p.toFixed(2) + " ppm"], ["Last data", "nmea_age_ms", msAgo, a => a > 3000 ? "bad" : ""]]],
+  gps: ["GPS", [["Fix", "fix", yesNo, f => f ? "ok" : "warn"], ["Satellites used", "sats"], ["In view", "in_view"], ["In view by system", "in_view_by", bySystem], ["UTC", "utc"], ["Time pulses", "pps"],
+        ["Last pulse", "pps_age_ms", msAgo], ["Clock error", "ppm", p => (p >= 0 ? "+" : "") + p.toFixed(2) + " ppm"], ["Last data", "nmea_age_ms", msAgo, a => a > 3000 ? "bad" : ""],
+        ["Receiver setup", "setup", s => GPS_SETUP[s] || s, s => s === "ok" ? "ok" : s === "pending" ? "warn" : "bad"], ["Link", "baud", b => b ? b + " baud" : "off"],
+        ["Bad sentences", "bad_sentences", String, n => n ? "warn" : ""]]],
   eth: ["Ethernet", [["Link", "speed", s => s ? s + " Mbit" : "no link", null, "no link"], ["Address", "ip"], ["Name", "name", n => n + ".local"], ["Direct cable", "direct", yesNo], ["Link drops", "link_drops", String, d => d ? "warn" : ""]]],
   lora: ["LoRa 2.4 GHz", [["Radio", "present", p => p ? "found" : "not found", p => p ? "" : "bad"], ["State", "state"], ["Frequency", "freq_mhz", f => f + " MHz"],
          ["Noise floor", "noise_dbm", d => d.toFixed(1) + " dBm"], ["Packets received", "rx_packets"], ["Packets garbled", "bad_packets"], ["Last packet", "last_rssi_dbm", d => d.toFixed(1) + " dBm"], ["Last packet SNR", "last_snr_db", d => d.toFixed(1) + " dB"],

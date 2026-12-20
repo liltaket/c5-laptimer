@@ -12,7 +12,7 @@ namespace periph {
 namespace {
 
 constexpr int64_t kPowerEveryUs = 2 * 1000000;
-constexpr TickType_t kTick = pdMS_TO_TICKS(100);   // GPS: 9600 baud is under 100 bytes per tick
+constexpr TickType_t kTick = pdMS_TO_TICKS(100);   // GPS: under 400 bytes per tick at 38400 baud
 
 void task(void*) {
     int64_t nextPower = 0;

@@ -29,6 +29,8 @@ static void allKnown() {
     s.power.source = hw::Source::Poe;
     s.power.faults.set(0);
     s.gps.nmeaAgeMs.set(100);
+    s.gps.baud = 38400;
+    s.gps.setup = hw::GpsSetup::Pending;
     s.lora.present = true;
     s.lora.state = "rx";
     s.lora.freqMhz = 2479;
@@ -50,8 +52,10 @@ static void allKnown() {
     const char* expected =
         "{\"power\":{\"poe_mv\":46100,\"vbus_mv\":5200,\"sys_mv\":2304,\"bat_mv\":null,\"bat_pct\":null,"
         "\"charge\":\"none\",\"source\":\"poe\",\"faults\":0,\"low\":false},"
-        "\"gps\":{\"fix\":false,\"sats\":0,\"in_view\":0,\"utc\":null,\"pps\":0,\"pps_age_ms\":null,\"ppm\":null,"
-        "\"nmea_age_ms\":100},"
+        "\"gps\":{\"fix\":false,\"sats\":0,\"in_view\":null,"
+        "\"in_view_by\":{\"gps\":null,\"gal\":null,\"bds\":null,\"qzss\":null,\"glo\":null},"
+        "\"utc\":null,\"pps\":0,\"pps_age_ms\":null,\"ppm\":null,\"nmea_age_ms\":100,\"bad_sentences\":0,"
+        "\"baud\":38400,\"setup\":\"pending\"},"
         "\"lora\":{\"present\":true,\"state\":\"rx\",\"freq_mhz\":2479,\"noise_dbm\":-105.5,\"rx_packets\":0,"
         "\"bad_packets\":0,\"last_rssi_dbm\":null,\"last_snr_db\":null,\"gate_polls\":0,\"tx_enabled\":true,\"error\":null},"
         "\"eth\":{\"speed\":100,\"ip\":\"192.168.1.244\",\"name\":\"001\",\"direct\":false,\"link_drops\":0},"
@@ -65,7 +69,11 @@ static void allKnown() {
     // With a fix and a battery.
     s.gps.fix = true;
     s.gps.sats = 9;
-    s.gps.inView = 21;
+    s.gps.inView.set(21);
+    s.gps.inViewBy[hw::kGps].set(9);
+    s.gps.inViewBy[hw::kGlonass].set(12);
+    s.gps.badSentences = 3;
+    s.gps.setup = hw::GpsSetup::NoAnswer;
     strcpy(s.gps.utc, "2026-12-19T20:11:55Z");
     s.gps.pps = 300;
     s.gps.ppsAgeMs.set(250);
@@ -77,8 +85,10 @@ static void allKnown() {
     s.lora.lastRssiDbm.set(-90.25f);
     s.lora.error = "BUSY stuck high";
     got = json(s);
-    CHECK(got.find("\"gps\":{\"fix\":true,\"sats\":9,\"in_view\":21,\"utc\":\"2026-12-19T20:11:55Z\",\"pps\":300,"
-                   "\"pps_age_ms\":250,\"ppm\":-4.99,") != std::string::npos);
+    CHECK(got.find("\"gps\":{\"fix\":true,\"sats\":9,\"in_view\":21,"
+                   "\"in_view_by\":{\"gps\":9,\"gal\":null,\"bds\":null,\"qzss\":null,\"glo\":12},"
+                   "\"utc\":\"2026-12-19T20:11:55Z\",\"pps\":300,\"pps_age_ms\":250,\"ppm\":-4.99,") != std::string::npos);
+    CHECK(got.find("\"bad_sentences\":3,\"baud\":38400,\"setup\":\"no_answer\"}") != std::string::npos);
     CHECK(got.find("\"bat_mv\":3844,\"bat_pct\":50,\"charge\":\"fast\"") != std::string::npos);
     CHECK(got.find("\"low\":true") != std::string::npos);
     CHECK(got.find("\"last_rssi_dbm\":-90.2,") != std::string::npos ||
@@ -94,6 +104,8 @@ static void nothingKnown() {
     CHECK(got.find("\"lora\":{\"present\":false,\"state\":\"off\",\"freq_mhz\":0,\"noise_dbm\":null") !=
           std::string::npos);
     CHECK(got.find("\"eth\":{\"speed\":null,\"ip\":null,\"name\":null,") != std::string::npos);
+    CHECK(got.find("\"in_view\":null,") != std::string::npos);
+    CHECK(got.find("\"bad_sentences\":0,\"baud\":0,\"setup\":null}") != std::string::npos);
     CHECK(got.find("\"reset\":null,\"scan_per_s\":null}}") != std::string::npos);
 }
 
@@ -109,7 +121,11 @@ static void escapingAndLimits() {
     big.power.batMv.set(-2147483647), big.power.batPct.set(-2147483647), big.power.faults.set(-2147483647);
     big.power.charge = hw::Charge::Done;
     big.power.source = hw::Source::Battery;
-    big.gps.sats = big.gps.inView = -2147483647;
+    big.gps.sats = -2147483647;
+    big.gps.inView.set(-2147483647);
+    for (auto& v : big.gps.inViewBy) v.set(-2147483647);
+    big.gps.badSentences = big.gps.baud = 4294967295u;
+    big.gps.setup = hw::GpsSetup::NoAnswer;
     memset(big.gps.utc, '"', sizeof big.gps.utc - 1);
     big.gps.pps = 4294967295u;
     big.gps.ppsAgeMs.set(4294967295u), big.gps.nmeaAgeMs.set(4294967295u);

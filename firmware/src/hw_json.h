@@ -31,14 +31,34 @@ struct Power {
     bool low = false;   // on battery and under the warning level
 };
 
+// The satellite systems the GPS reports in view, in the order of
+// Gps::inViewBy and the JSON. GPS includes SBAS (both use its talker ID).
+enum Gnss : uint8_t { kGps, kGalileo, kBeidou, kQzss, kGlonass, kGnssCount };
+extern const char* const kGnssNames[kGnssCount];   // "gps", "gal", "bds", "qzss", "glo"
+
+// How the GPS took the timer's configuration (gps_ubx.h, Setup).
+enum class GpsSetup : uint8_t {
+    Unknown,    // the GPS is not running
+    Pending,    // finding its baud rate or configuring it
+    Ok,         // the receiver acknowledged every message
+    Rejected,   // it refused one (UBX-ACK-NAK)
+    NoAnswer,   // it did not acknowledge, or kept its baud rate
+    NoData,     // no NMEA at either baud rate
+};
+const char* setupName(GpsSetup s);   // the JSON's names; nullptr for Unknown
+
 struct Gps {
     bool fix = false;
-    int sats = 0;      // used in the fix (GGA)
-    int inView = 0;    // in view, all systems (GSV)
+    int sats = 0;          // used in the fix: GSA, or GGA (which stops at 12) without GSA
+    Opt<int> inView;       // in view, all systems (GSV); unknown for a second without GSV
+    Opt<int> inViewBy[kGnssCount];   // the same per system; unknown when it sent no GSV
     char utc[21] = {};   // "2026-12-19T20:11:55Z"; empty: unknown
     uint32_t pps = 0;
     Opt<uint32_t> ppsAgeMs, nmeaAgeMs;
     Opt<float> ppm;    // the timer clock against the time pulse; + is fast
+    uint32_t badSentences = 0;   // since the UART last changed rate: a link that drops bytes
+    uint32_t baud = 0;           // the UART's rate; 0 while the GPS is not running
+    GpsSetup setup = GpsSetup::Unknown;
 };
 
 struct Lora {

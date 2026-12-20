@@ -1,6 +1,7 @@
 // The GPS receiver's NMEA sentences and time pulse, as data: fix, satellites,
 // UTC, and the timer clock against the pulse. gps.cpp feeds it bytes from the
-// UART and pulse times from the interrupt.
+// UART and pulse times from the interrupt. UBX frames between the sentences
+// (gps_ubx.h) are read for their acknowledgements.
 //
 // No ESP-IDF here: test/test_gps.cpp.
 #pragma once
@@ -8,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "gps_ubx.h"
 #include "hw_json.h"
 
 namespace nmea {
@@ -34,8 +36,19 @@ struct Rmc {
 };
 bool parseRmc(const char* line, Rmc& out);
 
-// $xxGSV,total,number,inView,...
-bool parseGsv(const char* line, int* number, int* inView);
+// $xxGSA,mode,fix,12 x satellite,PDOP,HDOP,VDOP[,system]: one per system.
+bool parseGsa(const char* line, int* used);
+
+// $xxGSV,total,number,inView,4 x (satellite,elevation,azimuth,C/N0)[,signal].
+// One set per system and signal; signal 0 lists satellites in view but not
+// tracked (interface description UBX-21035062, 2.7.15).
+struct Gsv {
+    int system = -1;   // hw::Gnss from the talker ID; -1: another
+    int number = 0;
+    int inView = 0;
+    int signal = -1;   // -1: no signal field (NMEA before 4.10)
+};
+bool parseGsv(const char* line, Gsv& out);
 
 // The timer's microsecond clock (esp_timer) against the time pulse. Each
 // pulse starts a UTC second; the RMC that follows names it.
@@ -73,22 +86,36 @@ public:
     // A pulse seen by the interrupt: total count and the latest edge.
     void pulses(uint32_t count, int64_t lastUs);
     void snapshot(int64_t nowUs, hw::Gps& out) const;
+    // The UART changed rate: what it was reading is garbage, not a bad link.
+    void rateChanged();
     const PpsClock& clock() const { return clock_; }
     uint32_t sentences() const { return sentences_; }
-    uint32_t bad() const { return bad_; }
+    const ubx::Acks& acks() const { return acks_; }
 
 private:
     void line(const char* text, int64_t nowUs);
+    void ubxFrame();
+
+    // What one fix cycle (RMC to RMC) reported: published at its end.
+    struct Cycle {
+        bool gsa = false;
+        int used = 0;
+        bool gsv[hw::kGnssCount] = {};
+        int untracked[hw::kGnssCount] = {}, tracked[hw::kGnssCount] = {};
+    };
 
     char line_[100] = {};
     size_t len_ = 0;
-    bool overlong_ = false;
+    bool overlong_ = false, inUbx_ = false;
+    ubx::Reader ubx_;
+    ubx::Acks acks_;
     uint32_t sentences_ = 0, bad_ = 0, pulses_ = 0;
     int64_t lastSentenceUs_ = 0, lastPulseUs_ = 0;
     Gga gga_;
     Rmc rmc_;
-    int gsvSum_ = 0, inView_ = 0;
+    Cycle cycle_;
     bool seenRmc_ = false;
+    hw::Opt<int> used_, inView_, inViewBy_[hw::kGnssCount];   // the last whole cycle's
     PpsClock clock_;
 };
 

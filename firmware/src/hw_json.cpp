@@ -92,6 +92,19 @@ const char* sourceName(Source s) {
 
 }  // namespace
 
+const char* const kGnssNames[kGnssCount] = {"gps", "gal", "bds", "qzss", "glo"};
+
+const char* setupName(GpsSetup s) {
+    switch (s) {
+        case GpsSetup::Pending: return "pending";
+        case GpsSetup::Ok: return "ok";
+        case GpsSetup::Rejected: return "rejected";
+        case GpsSetup::NoAnswer: return "no_answer";
+        case GpsSetup::NoData: return "no_data";
+        default: return nullptr;
+    }
+}
+
 size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
     if (!cap) return 0;
     Writer w(out, cap);
@@ -119,11 +132,17 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
             w.boolean("fix", g.fix);
             w.num("sats", g.sats);
             w.num("in_view", g.inView);
+            w.open("in_view_by");
+            for (int i = 0; i < kGnssCount; ++i) w.num(kGnssNames[i], g.inViewBy[i]);
+            w.close();
             w.str("utc", g.utc);
             w.num("pps", (long long)g.pps);
             w.num("pps_age_ms", g.ppsAgeMs);
             w.real("ppm", g.ppm, 2);
             w.num("nmea_age_ms", g.nmeaAgeMs);
+            w.num("bad_sentences", (long long)g.badSentences);
+            w.num("baud", (long long)g.baud);
+            w.str("setup", setupName(g.setup));
             w.close();
             break;
         }

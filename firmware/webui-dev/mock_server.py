@@ -173,8 +173,10 @@ class Board:
         return {
             "power": {"poe_mv": 46100 + self.rng.randint(-80, 80), "vbus_mv": 5200, "sys_mv": 2304, "bat_mv": None,
                       "bat_pct": None, "charge": "none", "source": "poe", "faults": 0, "low": False},
-            "gps": {"fix": False, "sats": 0, "in_view": 7, "utc": None, "pps": 0, "pps_age_ms": None, "ppm": None,
-                    "nmea_age_ms": self.rng.randint(20, 900)},
+            "gps": {"fix": False, "sats": 0, "in_view": 7,
+                    "in_view_by": {"gps": 4, "gal": 2, "bds": 1, "qzss": 0, "glo": None}, "utc": None, "pps": 0,
+                    "pps_age_ms": None, "ppm": None, "nmea_age_ms": self.rng.randint(20, 900), "bad_sentences": 0,
+                    "baud": 38400, "setup": "ok"},
             "lora": {"present": True, "state": "rx", "freq_mhz": 2479, "noise_dbm": round(-105.5 + self.rng.uniform(-1, 1), 1),
                      "rx_packets": 0, "bad_packets": 0, "last_rssi_dbm": None, "last_snr_db": None, "gate_polls": 0, "tx_enabled": True, "error": None},
             "eth": {"speed": 100, "ip": "192.168.1.244", "name": self.name, "direct": False, "link_drops": 0},

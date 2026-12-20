@@ -28,7 +28,7 @@ build test_direct_dhcp direct_dhcp.cpp
 build test_mdns mdns.cpp
 build test_lora sx1281.cpp lora_air.cpp lora_packet.cpp
 build test_gate_link lora_packet.cpp gate_link.cpp
-build test_gps gps_nmea.cpp
+build test_gps gps_nmea.cpp gps_ubx.cpp
 build test_power power_logic.cpp
 build test_signals signals.cpp
 build test_hw hw_json.cpp

@@ -21,6 +21,17 @@ bool is(const char* line, const char* type) { return strlen(line) > 6 && !strncm
 // An empty or missing field.
 bool empty(const char* f) { return !f || *f == ',' || *f == '*' || !*f; }
 
+// The system a talker ID names (interface description UBX-21035062, 2.5.1).
+int systemOf(const char* line) {
+    static const struct {
+        char id[3];
+        int system;
+    } kTalkers[] = {{"GP", hw::kGps}, {"GA", hw::kGalileo}, {"GB", hw::kBeidou}, {"GQ", hw::kQzss}, {"GL", hw::kGlonass}};
+    for (const auto& t : kTalkers)
+        if (line[1] == t.id[0] && line[2] == t.id[1]) return t.system;
+    return -1;
+}
+
 }  // namespace
 
 bool checksumOk(const char* line) {
@@ -89,13 +100,31 @@ bool parseRmc(const char* line, Rmc& out) {
     return true;
 }
 
-bool parseGsv(const char* line, int* number, int* inView) {
+bool parseGsa(const char* line, int* used) {
+    if (!is(line, "GSA") || !field(line, 15)) return false;
+    int n = 0;
+    for (int i = 3; i <= 14; ++i) n += !empty(field(line, i));
+    *used = n;
+    return true;
+}
+
+bool parseGsv(const char* line, Gsv& out) {
     if (!is(line, "GSV")) return false;
     const char* num = field(line, 2);
     const char* view = field(line, 3);
     if (empty(num) || empty(view)) return false;
-    *number = atoi(num);
-    *inView = atoi(view);
+    int fields = 0;   // after the name
+    for (const char* p = line; *p && *p != '*'; ++p) fields += *p == ',';
+    Gsv g;
+    g.system = systemOf(line);
+    g.number = atoi(num);
+    g.inView = atoi(view);
+    // Three counts, four fields a satellite, and the signal if one is left.
+    if ((fields - 3) % 4 == 1) {
+        const char* sig = field(line, fields);
+        if (!empty(sig)) g.signal = (int)strtol(sig, nullptr, 16);
+    }
+    out = g;
     return true;
 }
 
@@ -164,7 +193,26 @@ bool PpsClock::toUtcUs(int64_t timerUs, int64_t* utcUs) const {
 
 void Receiver::feed(const uint8_t* data, size_t n, int64_t nowUs) {
     for (size_t i = 0; i < n; ++i) {
-        char c = (char)data[i];
+        uint8_t b = data[i];
+        if (inUbx_) {
+            ubx::Reader::Got got = ubx_.push(b);
+            if (got == ubx::Reader::Got::More) continue;
+            inUbx_ = false;
+            if (got == ubx::Reader::Got::Frame) {
+                ubxFrame();
+                continue;
+            }
+            ++bad_;
+            if (b != '$') continue;   // else it starts the next sentence
+        } else if (b == ubx::kSync1) {
+            if (len_ || overlong_) ++bad_;   // a sentence cut off by the frame
+            len_ = 0;
+            overlong_ = false;
+            ubx_.start();
+            inUbx_ = true;
+            continue;
+        }
+        char c = (char)b;
         if (c == '$') {
             if (len_ || overlong_) ++bad_;   // a sentence cut off by the next
             len_ = 0;
@@ -198,11 +246,23 @@ void Receiver::line(const char* text, int64_t nowUs) {
     lastSentenceUs_ = nowUs;
     Rmc rmc;
     Gga gga;
-    int number, view;
+    Gsv gsv;
+    int used;
     if (parseRmc(text, rmc)) {
-        // A fix cycle starts with RMC: the GSV sum of the last one is complete.
-        if (seenRmc_) inView_ = gsvSum_;
-        gsvSum_ = 0;
+        // A fix cycle starts with RMC: the one before is complete. A count
+        // its sentences did not bring is unknown, not 0.
+        if (seenRmc_) {
+            used_ = hw::Opt<int>();
+            if (cycle_.gsa) used_.set(cycle_.used);
+            inView_ = hw::Opt<int>();
+            for (int s = 0; s < hw::kGnssCount; ++s) {
+                inViewBy_[s] = hw::Opt<int>();
+                if (!cycle_.gsv[s]) continue;
+                inViewBy_[s].set(cycle_.untracked[s] + cycle_.tracked[s]);
+                inView_.set((inView_.known ? inView_.value : 0) + inViewBy_[s].value);
+            }
+        }
+        cycle_ = Cycle();
         seenRmc_ = true;
         rmc_ = rmc;
         clock_.setFix(rmc.valid && gga_.quality > 0);
@@ -210,9 +270,33 @@ void Receiver::line(const char* text, int64_t nowUs) {
     } else if (parseGga(text, gga)) {
         gga_ = gga;
         clock_.setFix(rmc_.valid && gga.quality > 0);
-    } else if (parseGsv(text, &number, &view)) {
-        if (number == 1) gsvSum_ += view;   // each system's first message
+    } else if (parseGsa(text, &used)) {
+        cycle_.gsa = true;
+        cycle_.used += used;
+    } else if (parseGsv(text, gsv)) {
+        // A set's first message has its count. Each tracked signal lists the
+        // same satellites; signal 0 the ones in view but not tracked.
+        int s = gsv.system;
+        if (gsv.number != 1 || s < 0) return;
+        cycle_.gsv[s] = true;
+        if (gsv.signal == 0) cycle_.untracked[s] += gsv.inView;
+        else if (gsv.inView > cycle_.tracked[s]) cycle_.tracked[s] = gsv.inView;
     }
+}
+
+void Receiver::ubxFrame() {
+    uint8_t id = ubx_.id();
+    if (ubx_.cls() != ubx::kClassAck || ubx_.length() != 2 || (id != ubx::kIdAck && id != ubx::kIdNak)) return;
+    ++acks_.count;
+    acks_.cls = ubx_.payload()[0];
+    acks_.id = ubx_.payload()[1];
+    acks_.ack = id == ubx::kIdAck;
+}
+
+void Receiver::rateChanged() {
+    len_ = 0;
+    overlong_ = inUbx_ = false;
+    bad_ = 0;
 }
 
 void Receiver::pulses(uint32_t count, int64_t lastUs) {
@@ -225,8 +309,10 @@ void Receiver::pulses(uint32_t count, int64_t lastUs) {
 void Receiver::snapshot(int64_t nowUs, hw::Gps& out) const {
     out = hw::Gps();
     out.fix = gga_.quality > 0 && rmc_.valid;
-    out.sats = gga_.used;
+    out.sats = used_.known ? used_.value : gga_.used;
     out.inView = inView_;
+    for (int s = 0; s < hw::kGnssCount; ++s) out.inViewBy[s] = inViewBy_[s];
+    out.badSentences = bad_;
     if (rmc_.haveTime && rmc_.haveDate)
         snprintf(out.utc, sizeof out.utc, "%04u-%02u-%02uT%02u:%02u:%02uZ", (unsigned)rmc_.year % 10000u,
                  (unsigned)rmc_.month % 100u, (unsigned)rmc_.day % 100u, (unsigned)rmc_.hour % 100u,
