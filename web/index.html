@@ -539,6 +539,26 @@ button,a,input,select,.row{touch-action:manipulation}
 <script>
 {
 const $ = id => document.getElementById(id);
+// Put new HTML into an element, changing only the text and attributes that differ: a panel that
+// updates several times a second then keeps its nodes, its scroll position and the tap under a finger.
+function morph(el, html) {
+  const t = document.createElement("template"); t.innerHTML = html;
+  (function sync(a, b) {
+    const an = [...a.childNodes], bn = [...b.childNodes];
+    bn.forEach((y, i) => {
+      const x = an[i];
+      if (!x) a.appendChild(y.cloneNode(true));
+      else if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) a.replaceChild(y.cloneNode(true), x);
+      else if (x.nodeType === 3) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; }
+      else if (x.nodeType === 1) {
+        for (const {name, value} of [...y.attributes]) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+        for (const {name} of [...x.attributes]) if (!y.hasAttribute(name)) x.removeAttribute(name);
+        sync(x, y);
+      }
+    });
+    for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
+  })(el, t.content);
+}
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 // ---------- what this page keeps in the browser ----------
@@ -988,6 +1008,15 @@ function timerSection() {
     <dt>Battery</dt><dd>${battShown(p) ? battMini(p) : ""}<span>${battShown(p) ? battText(p).replace(/^[^·]*· /, "") : battText(p)}</span></dd>
     ${g?.receiver ? `<dt>GPS</dt><dd><span class="gp ${gs.cls}">${GPSI}</span><span>${gs.word}</span></dd>` : ""}</dl></section>`;
 }
+// Beside the sidebar the status panel opens up from the bottom, then keeps its top edge while it
+// stays open: a status line that grows or shrinks moves only its foot. On a phone it hangs from the top bar.
+function placePop() {
+  const p = $("pop"); p.style.top = p.style.bottom = p.style.maxHeight = "";
+  if (p.hidden || narrow.matches) return;
+  const top = Math.max(16, innerHeight - 16 - p.offsetHeight);
+  p.style.top = `${top}px`; p.style.bottom = "auto"; p.style.maxHeight = `${innerHeight - 16 - top}px`;
+}
+addEventListener("resize", placePop);
 function renderLink() {
   const L = st?.link, more = `<div class="more"><a href="#settings" data-sec="battery">Battery settings</a>${st && !direct() ? `<a href="#settings" data-sec="link">All link details</a>` : ""}</div>`;
   navSync();
@@ -1027,8 +1056,8 @@ function renderLink() {
       ["Commands", st.cmd.pending ? `${st.cmd.pending} waiting` : st.cmd.error ? esc(st.cmd.error) : "none waiting"],
       ["Modem", esc(L.modem || "not heard yet")]];
   }
-  $("pop").innerHTML = pop;
-  if (view === "settings" && $("linkinfo")) $("linkinfo").innerHTML = head + rows.map(([k, v]) => `<div><span>${k}</span><span>${v}</span></div>`).join("");
+  morph($("pop"), pop);
+  if (view === "settings" && $("linkinfo")) morph($("linkinfo"), head + rows.map(([k, v]) => `<div><span>${k}</span><span>${v}</span></div>`).join(""));
   const b = $("banner");
   const pw = power();
   if (b) b.innerHTML = pw?.turning_off && reachable ? `<div class="banner"><b>The timer is turning off.</b> It goes dark in 10–15 s; plugging in power turns it on again.</div>`
@@ -1595,7 +1624,7 @@ document.addEventListener("click", e => {
   }
   if ((el = d("[data-chon]"))) { const x = draft[+el.dataset.chon]; x.on = !x.on; renderSettings(); return; }
   if ((el = d("[data-color]"))) { const i = +el.dataset.color; prefs.colors[i] = COLORS[(COLORS.indexOf(prefs.colors[i]) + 1) % COLORS.length]; savePrefs(); renderSettings(); return; }
-  if (d("#live")) { const p = $("pop"); p.hidden = !p.hidden; $("live").setAttribute("aria-expanded", !p.hidden); return; }
+  if (d("#live")) { const p = $("pop"); p.hidden = !p.hidden; $("live").setAttribute("aria-expanded", !p.hidden); placePop(); return; }
   if (!d("#pop")) { $("pop").hidden = true; $("live").setAttribute("aria-expanded", "false"); }
 });
 document.addEventListener("keydown", e => {
