@@ -234,6 +234,7 @@ void watchTask(void*) {
     bool good = false, wasLinked = false;
     bool onTrial = imageOnTrial();
     int64_t firstLink = 0, onlineSince = 0;
+    uint32_t scans = timing::sampleCount();
     for (;;) {
         int64_t now = esp_timer_get_time();
         if (linkUp && !wasLinked) ESP_LOGW(kTag, "link up %lu ms after boot", (unsigned long)linkUpMs);
@@ -258,6 +259,9 @@ void watchTask(void*) {
         in.updating = updating;
         in.firstLinkUs = firstLink;
         in.onlineSinceUs = onlineSince;
+        const uint32_t nowScans = timing::sampleCount();
+        in.timing = nowScans != scans;
+        scans = nowScans;
         bootStep(in, good);
         if (linkDrops != drops) {
             drops = linkDrops;

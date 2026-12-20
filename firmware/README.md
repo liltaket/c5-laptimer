@@ -113,10 +113,11 @@ has no thermistor at the cells (its TS pin, `ts_pct`, reads a fixed level).
   10-15 s. Plugging in power turns it on again.
 
 If a run ends unplanned (a crash, a watchdog) before the timer has been
-online at 90 seconds after boot, the next start is **safe mode**: only
-Ethernet, the battery guard and the web server run, so `/log` can be read and
-a fix uploaded. After 10 minutes online in safe mode the timer tries a normal
-start again.
+online or timing for 90 seconds after boot, the next start is **safe mode**:
+only Ethernet, the battery guard and the web server run, so `/log` can be read
+and a fix uploaded. After 10 minutes online in safe mode the timer tries a
+normal start again, and after 10 minutes with no Ethernet link at all, since
+nobody can reach it then.
 
 ## Code
 

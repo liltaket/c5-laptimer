@@ -32,6 +32,14 @@ static void normalStart() {
     // Offline at 90 s: not good yet.
     in.onlineSinceUs = 0;
     CHECK(!bootpolicy::decide(in).markGood);
+    // Timing with no network (at the gate on its battery): good too.
+    in.timing = true;
+    in.nowUs = 89 * kS;
+    CHECK(!bootpolicy::decide(in).markGood);
+    in.nowUs = 90 * kS;
+    CHECK(bootpolicy::decide(in).markGood);
+    CHECK(!bootpolicy::decide(in).confirm);
+    in.timing = false;
     // Normal mode never restarts by itself, online or not.
     in.nowUs = 3600 * kS;
     CHECK(bootpolicy::decide(in).restart == Restart::None);
@@ -87,10 +95,22 @@ static void safeMode() {
     in.updating = true;
     CHECK(bootpolicy::decide(in).restart == Restart::None);
     in.updating = false;
-    // Offline: stays (only an online board is worth leaving safe mode for).
+    // Offline with a link: stays (it can be reached once the network is back).
     in.onlineSinceUs = 0;
+    in.firstLinkUs = 5 * kS;
     in.nowUs = 3600 * kS;
     CHECK(bootpolicy::decide(in).restart == Restart::None);
+    // No link at all (on its battery at the gate): nobody can reach it, so a
+    // normal start after ten minutes.
+    in.firstLinkUs = 0;
+    in.nowUs = bootpolicy::kSafeRetryUs - 1;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+    in.nowUs = bootpolicy::kSafeRetryUs;
+    CHECK(bootpolicy::decide(in).restart == Restart::Normal);
+    // Safe mode does no timing: a stray flag marks nothing good.
+    in.timing = true;
+    CHECK(!bootpolicy::decide(in).markGood);
+    in.timing = false;
     // A new image is not kept in safe mode; it gets the normal trial.
     in = at(100);
     in.safeMode = true;
