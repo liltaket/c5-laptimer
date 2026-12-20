@@ -53,6 +53,10 @@ bool cold = false;
 // over power loss: a full battery on outside power looks like none.
 constexpr uint32_t kSeenMagic = 0xBA77E21E;
 RTC_NOINIT_ATTR uint32_t batterySeen;
+// The cut-off's count of low readings, kept over restarts the same way
+// (the magic in the high bits, the count in the low byte).
+constexpr uint32_t kLowMagic = 0x10CB7E00;
+RTC_NOINIT_ATTR uint32_t lowReadings;
 
 // Last reading, for the status page and /api/hw.
 struct Reading {
@@ -211,7 +215,9 @@ void poll() {
     xSemaphoreGive(lock);
     if (!ok) return;
     int mv = powerlogic::batteryMv(r.bat);
-    if (guard.sample(onBattery, mv)) {
+    bool flat = guard.sample(onBattery, mv);
+    lowReadings = kLowMagic | (uint32_t)guard.count();
+    if (flat) {
         ESP_LOGE(kTag, "battery at %d mV: disconnecting it (ship mode). Plug in power to wake.", mv);
         update(0x09, 0x28, 0x20);   // BATFET off at once
     }
@@ -265,6 +271,7 @@ void snapshot(hw::Power& out) {
 
 void begin() {
     settings = load();   // before the lock exists: nothing else runs yet
+    if ((lowReadings & 0xFFFFFF00) == kLowMagic) guard = powerlogic::LowBatteryGuard((int)(lowReadings & 0xFF));
     lock = xSemaphoreCreateMutex();
     if (!lock) {
         ESP_LOGE(kTag, "no memory: charger limits and battery guard NOT running");

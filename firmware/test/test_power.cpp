@@ -188,6 +188,15 @@ static void guard() {
     for (int i = 0; i < 9; ++i) CHECK(!k.sample(true, 3200));
     CHECK(!k.sample(true, 2400));
     CHECK(!k.sample(true, 3200));
+
+    // Restarts in between: the count carries on where it was.
+    powerlogic::LowBatteryGuard run1;
+    for (int i = 0; i < 6; ++i) CHECK(!run1.sample(true, 3200));
+    powerlogic::LowBatteryGuard run2(run1.count());
+    for (int i = 0; i < 3; ++i) CHECK(!run2.sample(true, 3200));
+    CHECK(run2.sample(true, 3200));
+    CHECK(powerlogic::LowBatteryGuard(-5).count() == 0);   // a count from garbage stays in range
+    CHECK(powerlogic::LowBatteryGuard(1000).count() == powerlogic::kCutoffReadings);
 }
 
 int main() {

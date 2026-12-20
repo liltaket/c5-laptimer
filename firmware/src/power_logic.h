@@ -106,9 +106,13 @@ private:
 };
 
 // The cut-off: true once kCutoffReadings readings in a row were under
-// kCutoffMv while running from the battery.
+// kCutoffMv while running from the battery. A restart is no reading: the
+// caller keeps count() over restarts and gives it back, so a timer that
+// keeps restarting on a flat battery is still cut off.
 class LowBatteryGuard {
 public:
+    explicit LowBatteryGuard(int count = 0) : count_(count < 0 ? 0 : count > kCutoffReadings ? kCutoffReadings : count) {}
+    int count() const { return count_; }
     bool sample(bool onBattery, int mv) {
         if (!onBattery || mv >= kCutoffMv || mv < kNoBatteryMv) {
             count_ = 0;
