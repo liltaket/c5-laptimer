@@ -7,15 +7,31 @@ pilots lapping, live signal, passes found like the firmware does), /api/cmd,
 as the base station does instead: the gate link and /api/station, no timer
 settings. Standard library only:
 
-    python3 -I firmware/webui-dev/mock_server.py [--port 8080] [--no-hw] [--gate]
+    python3 -I firmware/webui-dev/mock_server.py [--port 8080] [--no-hw] [--gate] [--live]
 
-Then open http://localhost:8080/. To test the page's offline handling:
+Then open http://localhost:8080/. Pages in prototype/ open at /proto/<name>.html
+against the same fake API. With --live the page reloads itself when
+web/index.html changes on disk, for a preview beside the editor. To test the page's offline handling:
 
     curl -X POST 'http://localhost:8080/mock/offline?s=10'
 
-and a 5.8 GHz receiver fault (back with ?state=scanning):
+a 5.8 GHz receiver fault (back with ?state=scanning):
 
     curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
+
+and the timer's power: source poe, usb or battery, the battery voltage, no
+battery fitted, a full one not seen since power came on (battery null), or
+the timer's temperature (charging held off below 5 C, again above 8 C).
+The timer starts on PoE, charging:
+
+    curl -X POST 'http://localhost:8080/mock/power?source=battery&mv=3450'
+    curl -X POST 'http://localhost:8080/mock/power?battery=0'
+    curl -X POST 'http://localhost:8080/mock/power?mv=4208&seen=0'
+    curl -X POST 'http://localhost:8080/mock/power?temp=2'
+
+and the timer's GPS (searching at first, a fix after a minute):
+
+    curl -X POST 'http://localhost:8080/mock/gps?state=fix'      # or search, setup, silent
 
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
@@ -31,9 +47,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
+PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
 SEATS = 8
 SCAN_MS = 20          # simulation step
 MIN_LAP_MS = 3000
+# --live: the page asks for the file's version and reloads when it changes.
+LIVE_RELOAD = b"""<script>{let v=null;setInterval(async()=>{try{const t=await (await fetch("/mock/page-version",{cache:"no-store"})).text();
+if(v!==null&&t!==v)location.reload();v=t}catch(e){}},700)}</script>
+"""
 BOOT_S = 227          # the board has been up this long when the mock starts
 
 
@@ -64,6 +85,17 @@ class Board:
         self.wifi = "auto"
         self.polls = 0
         self.scan_state = "scanning"
+        # The timer's charger and battery (src/power.cpp), kept across restarts.
+        self.source = "poe"
+        self.battery = True
+        self.bat_mv = 3860.0
+        self.seen = True   # a battery seen fitted since the timer last lost power
+        self.temp_c, self.cold = 21.0, False
+        self.power_at = time.monotonic()
+        self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
+        self.off_at = None   # when a power-off goes dark
+        self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
+        self.gps_t0 = time.monotonic()
         self.boot()
 
     def boot(self):
@@ -134,6 +166,51 @@ class Board:
     def offline(self):
         return time.monotonic() < self.offline_until
 
+    def gps(self):
+        """timer.gps, as hw::formatGps writes it: {fix, sats, in_view, receiver}."""
+        state = self.gps_state or ("fix" if time.monotonic() - self.gps_t0 > 60 else "search")
+        if state == "silent":
+            return {"fix": False, "sats": None, "in_view": None, "receiver": "silent"}
+        fix = state == "fix"
+        return {"fix": fix, "sats": 9 if fix else 0, "in_view": 12 if fix else 7, "receiver": "setup" if state == "setup" else "ok"}
+
+    def power(self):
+        """timer.power, as hw::formatPower writes it; over the gate link without the rails."""
+        t = time.monotonic()
+        dt, self.power_at = t - self.power_at, t
+        if self.off_at is not None and t >= self.off_at:   # dark until outside power comes back
+            self.off_at, self.offline_until = None, float("inf")
+        ps, outside = self.psettings, self.source != "battery"
+        charge, charge_ma = "none", 0
+        self.cold = self.temp_c < 5 or (self.cold and self.temp_c <= 8)
+        if self.battery and outside and ps["charge"] and not self.cold:
+            if self.bat_mv >= ps["full_mv"] - 8:
+                charge = "done"
+            else:
+                charge = "pre" if self.bat_mv < 3000 else "fast"
+                charge_ma = ps["max_ma"] if charge == "fast" else 128
+                self.bat_mv = min(ps["full_mv"], self.bat_mv + dt * charge_ma / 1024 * 2.0)
+        elif self.battery and not outside:
+            self.bat_mv = max(3300.0, self.bat_mv - dt * 1.5)
+        # On outside power a full battery reads the same as none, unless one was seen since power came on.
+        unsure = self.battery and outside and self.bat_mv >= ps["full_mv"] - 8 and charge_ma == 0
+        if self.battery and (not unsure or charge_ma >= 100 or not outside):
+            self.seen = True
+        present = self.battery and (self.seen or not unsure)
+        mv = round(self.bat_mv) if present else None
+        if mv is not None and self.gate:
+            mv = mv // 20 * 20
+        out = {"poe_mv": 46100 + self.rng.randint(-80, 80) if self.source == "poe" else 0,
+               "vbus_mv": 5200 if self.source == "usb" else 0, "sys_mv": round(self.bat_mv) if not outside else 3700,
+               "battery": True if present else False if not self.battery else None, "bat_mv": mv, "bat_pct": None if mv is None else max(0, min(100, round((mv - 3300) / 9))),
+               "charge": charge, "charge_ma": charge_ma, "source": self.source, "faults": 0,
+               "low": not outside and self.bat_mv < 3500, "turning_off": self.off_at is not None,
+               "temp_c": round(self.temp_c + self.rng.uniform(-0.2, 0.2), 1), "cold": self.cold, "ts_pct": None,
+               "settings": dict(ps)}
+        if self.gate:
+            out.update(poe_mv=None, vbus_mv=None, sys_mv=None)
+        return out
+
     def state(self, since):
         self.advance()
         now = self.now_ms()
@@ -141,7 +218,7 @@ class Board:
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
         out = {"via": "gate" if self.gate else "timer", "run": self.run, "link": None,
                "timer": {"boot": self.run, "race": self.race, "now": now, "start": self.start_ms, "seats": seats,
-                         "levels": [s["r"] if s["on"] else 0 for s in self.slots]},
+                         "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps()},
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
                "cmd": {"pending": 0, "failed": 0, "error": None}}
         if self.gate:
@@ -150,9 +227,10 @@ class Board:
                            "loss": self.rng.choice((0, 0, 0, 1)), "rtt_ms": 36, "polls": self.polls,
                            "replies": self.polls - self.polls // 300,
                            "to_timer": {"loss": self.rng.choice((0, 0, 4, 9)), "rssi": rssi - 8, "snr": 3.5},
-                           "from_timer": {"loss": self.rng.choice((0, 0, 1)), "rssi": rssi, "snr": 9},
-                           "sf": 10, "bw_khz": 406, "snr_floor": -15.0, "poll_ms": 1750,
-                           "modem": "c5-gate-modem 3 radio 0, 2479000 kHz, SF10 406 kHz wide, 1 dBm"}
+                           "from_timer": {"loss": self.rng.choice((0, 0, 1)), "rssi": rssi, "snr": 9,
+                                          "noise": -105 + self.rng.randint(-1, 1), "noise_peak": -98 + self.rng.randint(-2, 2)},
+                           "sf": 10, "bw_khz": 406, "snr_floor": -15.0, "poll_ms": self.rng.randint(200, 350),
+                           "modem": "c5-gate-modem 5 radio 0, 2482000 kHz, SF10 406 kHz wide, -8 dBm"}
         else:
             out["scan"] = self.scan_state
             out["scanning"] = self.scan_state == "scanning"
@@ -171,13 +249,12 @@ class Board:
     def hw_report(self):
         up = self.now_ms() // 1000
         return {
-            "power": {"poe_mv": 46100 + self.rng.randint(-80, 80), "vbus_mv": 5200, "sys_mv": 2304, "bat_mv": None,
-                      "bat_pct": None, "charge": "none", "source": "poe", "faults": 0, "low": False},
+            "power": self.power(),
             "gps": {"fix": False, "sats": 0, "in_view": 7,
                     "in_view_by": {"gps": 4, "gal": 2, "bds": 1, "qzss": 0, "glo": None}, "utc": None, "pps": 0,
                     "pps_age_ms": None, "ppm": None, "nmea_age_ms": self.rng.randint(20, 900), "bad_sentences": 0,
                     "baud": 38400, "setup": "ok"},
-            "lora": {"present": True, "state": "rx", "freq_mhz": 2479, "noise_dbm": round(-105.5 + self.rng.uniform(-1, 1), 1),
+            "lora": {"present": True, "state": "rx", "freq_mhz": 2482, "noise_dbm": round(-105.5 + self.rng.uniform(-1, 1), 1),
                      "rx_packets": 0, "bad_packets": 0, "last_rssi_dbm": None, "last_snr_db": None, "gate_polls": 0, "tx_enabled": True, "error": None},
             "eth": {"speed": 100, "ip": "192.168.1.244", "name": self.name, "direct": False, "link_drops": 0},
             "sys": {"up_s": up, "heap": 28340 + self.rng.randint(-600, 600), "heap_min": 19664, "heap_dma_largest": 21504,
@@ -194,6 +271,7 @@ def colour(v):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     board: Board = None
+    live = False
 
     def log_message(self, fmt, *args):
         if not self.path.startswith("/api/state") and not self.path.startswith("/api/hw "):
@@ -233,9 +311,19 @@ class Handler(BaseHTTPRequestHandler):
         b = self.board
         url = urlparse(self.path)
         path = url.path
-        if path == "/":
-            with open(PAGE, "rb") as f:
-                self.send(200, f.read(), "text/html; charset=utf-8")
+        if path == "/" or path.startswith("/proto/"):
+            name = os.path.basename(path)
+            file = PAGE if path == "/" else os.path.join(PROTO, name)
+            if not name.endswith(".html") and path != "/" or not os.path.isfile(file):
+                return self.send(404, "no such page\n", "text/plain; charset=utf-8")
+            with open(file, "rb") as f:
+                page = f.read()
+            if self.live:
+                page = page.replace(b"</body>", LIVE_RELOAD + b"</body>", 1)
+            self.send(200, page, "text/html; charset=utf-8")
+        elif path == "/mock/page-version" and self.live:
+            files = [PAGE] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
+            self.send(200, str(max(os.stat(f).st_mtime_ns for f in files)), "text/plain; charset=utf-8")
         elif path == "/api/state":
             if b.offline():
                 return self.stall()
@@ -270,6 +358,26 @@ class Handler(BaseHTTPRequestHandler):
             secs = float(parse_qs(url.query).get("s", ["10"])[0])
             b.offline_until = time.monotonic() + secs
             return self.send(200, f"offline for {secs} s\n", "text/plain")
+        if path == "/mock/power":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                if q.get("source") in ("poe", "usb", "battery"):
+                    b.source = q["source"]
+                    if b.source != "battery" and b.offline_until == float("inf"):
+                        b.offline_until = time.monotonic() + 3   # outside power turns it on again
+                if "mv" in q:
+                    b.bat_mv = float(q["mv"])
+                if "battery" in q:
+                    b.battery = q["battery"] != "0"
+                if "seen" in q:
+                    b.seen = q["seen"] != "0"
+                if "temp" in q:
+                    b.temp_c = float(q["temp"])
+            return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")
+        if path == "/mock/gps":
+            state = parse_qs(url.query).get("state", [""])[0]
+            b.gps_state = state if state in ("fix", "search", "setup", "silent") else None
+            return self.send(200, f"gps {b.gps_state or 'automatic'}\n", "text/plain")
         if path == "/mock/scan":
             b.scan_state = parse_qs(url.query).get("state", ["scanning"])[0]
             return self.send(200, f"scan {b.scan_state}\n", "text/plain")
@@ -349,6 +457,28 @@ class Handler(BaseHTTPRequestHandler):
         if what == "stop":
             b.race = 0
             return self.ok()
+        if what == "power":   # what is left out stays; 64 mA and 16 mV steps, rounded down
+            ps = dict(b.psettings)
+            try:
+                if "charge" in f:
+                    ps["charge"] = int(f["charge"]) != 0
+                if "max_ma" in f:
+                    ps["max_ma"] = int(f["max_ma"])
+                if "full_mv" in f:
+                    ps["full_mv"] = int(f["full_mv"])
+            except ValueError:
+                return self.ok(False, "max_ma must be 256-1024, full_mv 4000-4208")
+            if not (256 <= ps["max_ma"] <= 1024 and 4000 <= ps["full_mv"] <= 4208):
+                return self.ok(False, "max_ma must be 256-1024, full_mv 4000-4208")
+            ps["max_ma"] = ps["max_ma"] // 64 * 64
+            ps["full_mv"] = 4000 + (ps["full_mv"] - 4000) // 16 * 16
+            b.psettings = ps
+            return self.ok()
+        if what == "poweroff":
+            if b.source != "battery":
+                return self.ok(False, "not on battery")
+            b.off_at = time.monotonic() + 12
+            return self.ok()
         if what != "slot":
             return self.ok(False, "unknown cmd" if what else "need cmd")
         try:
@@ -398,8 +528,10 @@ def main():
     ap.add_argument("--no-hw", action="store_true", help="answer 404 on /api/hw, like older firmware")
     ap.add_argument("--gate", action="store_true", help="answer as the base station does, over the gate link")
     ap.add_argument("--seed", type=int, default=5)
+    ap.add_argument("--live", action="store_true", help="reload the page when web/index.html changes")
     args = ap.parse_args()
     Handler.board = Board(args.seed, not args.no_hw, args.gate)
+    Handler.live = args.live
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{args.port}/ (Ctrl-C stops it)")
