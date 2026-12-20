@@ -35,6 +35,7 @@ enum : uint8_t {
     kRace = 0xE0,   // | state (0-2)
     kTestTones = 0xF0,
     kTestChase = 0xF1,
+    kWake = 0xFE,    // draw now: the lights mode changed
     kFlash = 0xFF,   // test(): a pass flash in the first pilot's colour
 };
 
@@ -44,6 +45,7 @@ QueueHandle_t events;
 Settings current;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 volatile bool radioFault = false;
+volatile sig::Lights lights = sig::Lights::All;
 bool beepReady = false;
 
 // In LP RAM when it has room: the RMT encoder reads the pixels with the CPU,
@@ -77,6 +79,20 @@ Settings snapshot() {
 
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+// The charge gauge: on outside power with a battery fitted (or charging).
+sig::Charge chargeShown(const hw::Power& p) {
+    if (p.source != hw::Source::Poe && p.source != hw::Source::Usb) return sig::Charge::None;
+    bool charging = p.charge == hw::Charge::Pre || p.charge == hw::Charge::Fast;
+    if (!charging && !(p.battery.known && p.battery.value)) return sig::Charge::None;
+    if (p.cold) return sig::Charge::Cold;
+    switch (p.charge) {
+        case hw::Charge::Pre: return sig::Charge::Pre;
+        case hw::Charge::Fast: return sig::Charge::Charging;
+        case hw::Charge::Done: return sig::Charge::Full;
+        default: return sig::Charge::Paused;
+    }
+}
+
 void handle(uint8_t e, uint32_t now) {
     if (e < kPilots) st->player.pass(e, now);
     else if (e == kFlash) st->player.pass(0, now);
@@ -102,7 +118,13 @@ void task(void*) {
         bool online = eth::online();
         status.offline = !online;
         status.radioFault = radioFault;
-        status.lowBattery = power::lowBattery();
+        hw::Power p;
+        power::snapshot(p);
+        status.lowBattery = p.low;
+        status.turningOff = p.turningOff;
+        status.charge = chargeShown(p);
+        status.batPct = p.batPct.known ? (int8_t)p.batPct.value : -1;
+        status.lights = lights;
         uint32_t now = nowMs();
         if (online && !wasOnline) st->player.ready(now);   // each time the network comes (back)
         wasOnline = online;
@@ -223,6 +245,11 @@ void selfTestBuzzer() { post(kTestTones); }
 void selfTestLeds() { post(kTestChase); }
 
 void setRadioFault(bool fault) { radioFault = fault; }
+
+void setLights(Lights l) {
+    lights = l;
+    post(kWake);
+}
 
 Settings get() { return snapshot(); }
 

@@ -1,5 +1,6 @@
 // What the LEDs and buzzer show (src/signals.cpp): priorities, the beep
-// setting, and the LED current limit.
+// setting, the charge gauge, the power-saving modes and the LED current
+// limit.
 #include <stdio.h>
 #include <string.h>
 
@@ -185,6 +186,112 @@ static void selfTest() {
     CHECK(positions == 2 * sig::kLeds);
 }
 
+static bool on(const sig::Frame& f, int i) { return f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2]; }
+
+static void chargeGauge() {
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    const int M = sig::kMaxLevel;
+    s.charge = sig::Charge::Charging;
+    s.batPct = 50;   // 9 of 17
+    CHECK(p.render(0, look(), s, f) == 20);   // the top LED pulses
+    int c[3];
+    rgb(f, 0, c);
+    CHECK(lit(f) == 9 && c[0] == 0 && c[1] == M && c[2] == 0);
+    rgb(f, 8, c);
+    CHECK(c[1] == M / 5);                     // pulse at its low
+    p.render(sig::kPulseMs / 2, look(), s, f);
+    rgb(f, 8, c);
+    CHECK(c[1] == M);                         // and its high
+    s.batPct = 0;
+    p.render(0, look(), s, f);
+    CHECK(lit(f) == 1);                       // never an empty ring
+    s.batPct = 100;
+    p.render(sig::kPulseMs / 2, look(), s, f);
+    CHECK(lit(f) == sig::kLeds);
+
+    s.charge = sig::Charge::Pre;
+    s.batPct = 5;
+    p.render(sig::kPulseMs / 2, look(), s, f);
+    rgb(f, 0, c);
+    CHECK(lit(f) == 1 && c[0] == M && c[1] == M * 120 / 255);   // amber
+
+    s.charge = sig::Charge::Full;
+    s.batPct = 97;
+    CHECK(p.render(0, look(), s, f) == 500);
+    CHECK(all(f, 0, M, 0));                   // full: the whole ring, steady
+
+    s.charge = sig::Charge::Paused;
+    s.batPct = 40;   // 7 of 17
+    CHECK(p.render(0, look(), s, f) == 500);
+    rgb(f, 0, c);
+    CHECK(lit(f) == 7 && c[0] == M && c[1] == M && c[2] == M);
+
+    s.charge = sig::Charge::Cold;
+    p.render(500, look(), s, f);
+    rgb(f, 0, c);
+    CHECK(lit(f) == 7 && c[0] == 0 && c[2] == M);
+    p.render(1500, look(), s, f);
+    CHECK(lit(f) == 6 && !on(f, 6));          // its top LED blinks
+
+    s.charge = sig::Charge::Charging;
+    s.batPct = -1;                            // percent unknown: the whole ring pulses
+    p.render(0, look(), s, f);
+    CHECK(all(f, 0, M / 5, 0));
+
+    s.offline = true;                         // an error shows over the gauge
+    p.render(100, look(), s, f);
+    CHECK(all(f, M, M * 120 / 255, 0));
+    s.offline = false;
+    p.pass(1, 10000);                         // and a pass
+    p.render(10010, look(), s, f);
+    CHECK(all(f, 0, M, 0) && lit(f) == sig::kLeds);
+}
+
+static void lightsModes() {
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    const int M = sig::kMaxLevel;
+    s.lights = sig::Lights::EventsOnly;
+    CHECK(p.render(1000, look(), s, f) == 500);
+    CHECK(lit(f) == 0);                       // no idle colour
+    s.charge = sig::Charge::Charging;
+    s.batPct = 50;
+    p.render(1000, look(), s, f);
+    CHECK(lit(f) == 0);                       // no gauge
+    p.pass(0, 2000);
+    p.render(2010, look(), s, f);
+    CHECK(all(f, M, 0, 0));                   // passes still flash
+    p.raceState(1, 3000);
+    p.render(4600, look(), s, f);
+    CHECK(all(f, 0, M, 0));                   // and the start light
+
+    s.lowBattery = true;                      // an error: a blip every kBlipEveryMs
+    p.render(10050, look(), s, f);
+    CHECK(all(f, M, 0, 0));
+    CHECK(p.render(11500, look(), s, f) == 500);
+    CHECK(lit(f) == 0);
+    CHECK(p.render(14800, look(), s, f) == 200);   // wakes for the next blip
+    CHECK(lit(f) == 0);
+
+    s.turningOff = true;                      // turning off shows in any mode but Off
+    p.render(20000, look(), s, f);
+    CHECK(all(f, M, 0, 0));
+    p.render(20500, look(), s, f);
+    CHECK(lit(f) == sig::kLeds - sig::kLeds / 2);
+
+    s.lights = sig::Lights::Off;
+    p.pass(0, 30000);
+    p.raceState(1, 30000);
+    CHECK(p.render(30010, look(false), s, f) == 500);   // (beeps would keep it moving)
+    CHECK(lit(f) == 0);
+    p.selfTestLeds(31000);                    // asked for: shown anyway
+    p.render(31000, look(), s, f);
+    CHECK(lit(f) == 1);
+}
+
 static void currentLimit() {
     // Whatever is shown, no LED channel goes over kMaxLevel.
     sig::Player p;
@@ -197,9 +304,12 @@ static void currentLimit() {
     p.raceState(1, 3000);
     p.raceState(0, 6000);
     p.selfTestLeds(8000);
-    for (int e = 0; e < 4; ++e) {
+    for (int e = 0; e < 32; ++e) {
         s.offline = e & 1;
         s.lowBattery = e & 2;
+        s.turningOff = e & 4;
+        s.charge = (sig::Charge)(e >> 3);
+        s.batPct = (int8_t)(e * 7 - 1);
         for (uint32_t t = 0; t < 12000; t += 7) {
             p.render(t, l, s, f);
             for (uint8_t v : f.grb) CHECK(v <= sig::kMaxLevel);
@@ -213,6 +323,8 @@ int main() {
     race();
     bootAndReady();
     selfTest();
+    chargeGauge();
+    lightsModes();
     currentLimit();
     printf("test_signals: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

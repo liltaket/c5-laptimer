@@ -46,7 +46,55 @@ void wheel(int pos, uint8_t rgb[3]) {   // pos 0..255: red -> green -> blue -> r
 }
 
 const uint8_t kRed[3] = {255, 0, 0}, kGreen[3] = {0, 255, 0}, kAmber[3] = {255, 120, 0},
-              kWhite[3] = {255, 255, 255};
+              kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255};
+
+// A triangle from a fifth of level up to level and back, over kPulseMs.
+int pulse(uint32_t nowMs, int level) {
+    uint32_t t = nowMs % kPulseMs, half = kPulseMs / 2;
+    uint32_t up = t < half ? t : kPulseMs - t;
+    return level / 5 + (int)((uint32_t)(level - level / 5) * up / half);
+}
+
+// The error pattern at phase t (ms); true if it moves.
+bool drawError(Frame& f, Error e, uint32_t t, int level) {
+    switch (e) {
+        case Error::LowBattery:   // two short red blinks a second
+            t %= 1000;
+            if (t < 120 || (t >= 240 && t < 360)) fill(f, kRed, level);
+            return true;
+        case Error::RadioFault:
+            fill(f, kRed, level);
+            return false;
+        case Error::Offline:   // one second amber, one off
+            if (t % 2000 < 1000) fill(f, kAmber, level);
+            return true;
+        case Error::None:
+            break;
+    }
+    return false;
+}
+
+// The charge gauge; true if it moves.
+bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level) {
+    const uint8_t* rgb = c == Charge::Pre ? kAmber : c == Charge::Cold ? kCyan : c == Charge::Paused ? kWhite : kGreen;
+    if (c == Charge::Full) pct = 100;
+    if (pct < 0) {   // percent unknown
+        fill(f, rgb, c == Charge::Full || c == Charge::Paused ? level : pulse(nowMs, level));
+        return c != Charge::Full && c != Charge::Paused;
+    }
+    int n = (pct * kLeds + 50) / 100;
+    n = n < 1 ? 1 : n > kLeds ? kLeds : n;
+    for (int i = 0; i < n; ++i) put(f, i, rgb, level);
+    if (c == Charge::Charging || c == Charge::Pre) {
+        put(f, n - 1, rgb, pulse(nowMs, level));
+        return true;
+    }
+    if (c == Charge::Cold) {   // the top LED blinks: waiting
+        if (nowMs % 2000 >= 1000) put(f, n - 1, rgb, 0);
+        return true;
+    }
+    return false;
+}
 
 }  // namespace
 
@@ -81,6 +129,7 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
     int pct = look.brightness > 100 ? 100 : look.brightness;
     int level = kMaxLevel * pct / 100;
     bool moving = false;
+    uint32_t wait = kIdle;
 
     // LEDs
     if (testChase_.active(nowMs, kTestChaseMs)) {
@@ -88,6 +137,12 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         uint8_t rgb[3];
         wheel((int)(step * 256 / (2 * kLeds)), rgb);
         put(out, (int)(step % kLeds), rgb, level);
+        moving = true;
+    } else if (status.lights == Lights::Off) {
+        // dark: the 5 V rail may be off
+    } else if (status.turningOff) {   // red, draining from the full ring each second
+        int n = kLeds - (int)(nowMs % 1000) * kLeds / 1000;
+        for (int i = 0; i < n; ++i) put(out, i, kRed, level);
         moving = true;
     } else if (start_.active(nowMs, kStartMs)) {
         // A start light: a third of the ring red per beep, then all green.
@@ -107,25 +162,19 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
     } else if (boot_.active(nowMs, kBootMs)) {
         for (int i = 0; i <= (int)((nowMs - boot_.startMs) / 40) && i < kLeds; ++i) put(out, i, kWhite, level);
         moving = true;
-    } else {
-        switch (topError(status)) {
-            case Error::LowBattery: {   // two short red blinks a second
-                uint32_t t = nowMs % 1000;
-                if (t < 120 || (t >= 240 && t < 360)) fill(out, kRed, level);
-                moving = true;
-                break;
-            }
-            case Error::RadioFault:
-                fill(out, kRed, level);
-                break;
-            case Error::Offline:   // one second amber, one off
-                if (nowMs % 2000 < 1000) fill(out, kAmber, level);
-                moving = true;
-                break;
-            case Error::None:
-                fill(out, look.idle, level);
-                break;
+    } else if (status.lights == Lights::EventsOnly) {
+        Error e = topError(status);
+        if (e != Error::None) {   // a short blip of the error, then dark
+            uint32_t t = nowMs % kBlipEveryMs;
+            if (t < kBlipMs) moving = true, drawError(out, e, t, level);
+            else if (kBlipEveryMs - t < wait) wait = kBlipEveryMs - t;
         }
+    } else if (topError(status) != Error::None) {
+        moving = drawError(out, topError(status), nowMs, level);
+    } else if (status.charge != Charge::None) {
+        moving = drawGauge(out, status.charge, status.batPct, nowMs, level);
+    } else {
+        fill(out, look.idle, level);
     }
 
     // Buzzer
@@ -139,7 +188,7 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         else if (pass_.active(nowMs, kPassBeepMs)) out.toneHz = toneAt(kPassTones, nowMs - pass_.startMs);
         moving |= ready_.active(nowMs, kReadyMs) || pass_.active(nowMs, kPassBeepMs);
     }
-    return moving ? kFast : kIdle;
+    return moving ? kFast : wait;
 }
 
 }  // namespace sig

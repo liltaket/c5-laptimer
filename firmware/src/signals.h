@@ -1,12 +1,18 @@
 // What the 17 LEDs and the buzzer show, as data: leds.cpp sends each frame to
 // the LEDs and sets the buzzer's tone. One thing at a time, by priority:
 //
-//   LEDs:   self-test chase > race start/stop > pass flash > boot sweep >
-//           error pattern > idle colour
+//   LEDs:   self-test chase > turning off > race start/stop > pass flash >
+//           boot sweep > error pattern > charge gauge > idle colour
 //   buzzer: self-test tones > race start/stop > ready chime > pass beep
 //
 // Errors, worst first: low battery (red double blink), the timing radio
 // failed (steady red), no network (slow amber blink).
+// The charge gauge, on outside power with a battery: the ring lit by the
+// battery's percent, its top LED pulsing while it charges. Green charging,
+// amber pre-charging (nearly empty), cyan held off because it is too cold,
+// white not charging, the whole ring green when full.
+// Power saving picks Lights: All, only the events (passes, race, turning
+// off, and a short error blip every kBlipEveryMs), or Off.
 // The beep setting silences everything but the self-test, which is asked
 // for. Every LED level is scaled to at most kMaxLevel (current limit).
 //
@@ -32,10 +38,17 @@ struct Look {
     bool beep = false;
 };
 
+enum class Lights : uint8_t { All, EventsOnly, Off };
+enum class Charge : uint8_t { None, Charging, Pre, Cold, Paused, Full };   // None: no gauge
+
 struct Status {
     bool lowBattery = false;
     bool radioFault = false;
     bool offline = false;
+    bool turningOff = false;
+    Charge charge = Charge::None;
+    int8_t batPct = -1;   // -1: unknown, then the whole ring pulses
+    Lights lights = Lights::All;
 };
 
 enum class Error : uint8_t { None, Offline, RadioFault, LowBattery };   // rising priority
@@ -81,5 +94,7 @@ constexpr uint32_t kStartMs = 2000;
 constexpr uint32_t kStopMs = 600;
 constexpr uint32_t kTestTonesMs = 800;
 constexpr uint32_t kTestChaseMs = 2 * kLeds * 50;
+constexpr uint32_t kBlipEveryMs = 5000, kBlipMs = 1000;
+constexpr uint32_t kPulseMs = 1500;   // the gauge's top LED, and an unknown percent
 
 }  // namespace sig
