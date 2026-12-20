@@ -48,7 +48,6 @@ WebServer web(80);
 char answer[kAnswer];
 char usbLine[256];
 size_t usbLen = 0;
-bool modemHeard = false;
 bool modemConfigured = false;   // it answered kModemRadio
 uint32_t helloAt = 0;
 bool wasUp = false;
@@ -105,11 +104,11 @@ void fromModem() {
             memcpy(text, d, n);
             text[n] = 0;
             station.setModem(text);
-            modemHeard = true;
             Serial.printf("# modem: %s\n", text);
-            // A modem that has just started waits for its radio settings.
+            // A modem that has just started waits for its radio settings; one
+            // that has not confirmed them (a frame lost) gets them again.
             size_t off = strlen(modem::kRadioOff);
-            if (n >= off && !memcmp(text + n - off, modem::kRadioOff, off)) {
+            if (!modemConfigured || (n >= off && !memcmp(text + n - off, modem::kRadioOff, off))) {
                 modemConfigured = false;
                 uint8_t cfg[modem::kRadioBytes];
                 sendModem(modem::kConfig, cfg, modem::encodeRadio(kModemRadio, cfg));
@@ -290,9 +289,9 @@ void loop() {
     uint32_t now = millis();
     fromModem();
     uint8_t pkt[sx::kMaxPayload];
-    size_t n = station.poll(now, pkt, sizeof pkt);
+    size_t n = modemConfigured ? station.poll(now, pkt, sizeof pkt) : 0;   // its radio is off until then
     if (n) sendModem(modem::kTx, pkt, n);
-    if (!modemHeard && now - helloAt >= kHelloEveryMs) {
+    if (!modemConfigured && now - helloAt >= kHelloEveryMs) {   // its kInfo brings the settings
         helloAt = now;
         sendModem(modem::kHello, nullptr, 0);
     }
