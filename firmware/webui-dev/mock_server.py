@@ -157,9 +157,10 @@ class Board:
                            "loss": self.rng.choice((0, 0, 0, 1)), "rtt_ms": 36, "polls": self.polls,
                            "replies": self.polls - self.polls // 300,
                            "to_timer": {"loss": self.rng.choice((0, 0, 4, 9)), "rssi": rssi - 8, "snr": 3.5},
-                           "from_timer": {"loss": self.rng.choice((0, 0, 1)), "rssi": rssi, "snr": 9},
+                           "from_timer": {"loss": self.rng.choice((0, 0, 1)), "rssi": rssi, "snr": 9,
+                                          "noise": -105 + self.rng.randint(-1, 1), "noise_peak": -98 + self.rng.randint(-2, 2)},
                            "sf": 10, "bw_khz": 406, "snr_floor": -15.0, "poll_ms": 1750,
-                           "modem": "c5-gate-modem 3 radio 0, 2479000 kHz, SF10 406 kHz wide, 1 dBm"}
+                           "modem": "c5-gate-modem 4 radio 0, 2482000 kHz, SF10 406 kHz wide, -8 dBm"}
         else:
             out["scan"] = self.scan_state
             out["scanning"] = self.scan_state == "scanning"
@@ -184,7 +185,7 @@ class Board:
                     "in_view_by": {"gps": 4, "gal": 2, "bds": 1, "qzss": 0, "glo": None}, "utc": None, "pps": 0,
                     "pps_age_ms": None, "ppm": None, "nmea_age_ms": self.rng.randint(20, 900), "bad_sentences": 0,
                     "baud": 38400, "setup": "ok"},
-            "lora": {"present": True, "state": "rx", "freq_mhz": 2479, "noise_dbm": round(-105.5 + self.rng.uniform(-1, 1), 1),
+            "lora": {"present": True, "state": "rx", "freq_mhz": 2482, "noise_dbm": round(-105.5 + self.rng.uniform(-1, 1), 1),
                      "rx_packets": 0, "bad_packets": 0, "last_rssi_dbm": None, "last_snr_db": None, "gate_polls": 0, "tx_enabled": True, "error": None},
             "eth": {"speed": 100, "ip": "192.168.1.244", "name": self.name, "direct": False, "link_drops": 0},
             "sys": {"up_s": up, "heap": 28340 + self.rng.randint(-600, 600), "heap_min": 19664, "heap_dma_largest": 21504,

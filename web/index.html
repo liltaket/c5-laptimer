@@ -17,7 +17,9 @@
   The API both answer:
     GET  /api/state?since=N
          {via: "timer" | "gate", run, link: the radio link (gate) or null:
-                {up, loss, to_timer and from_timer: {loss, rssi, snr}, snr_floor, ...},
+                {up, loss, to_timer and from_timer: {loss, rssi, snr}, snr_floor, ...;
+                 from_timer also has noise and noise_peak: the base station's
+                 noise floor in dBm, mean and highest per half second, or null},
           timer: {boot, race (0 stopped, 1 waiting for the start, 2 running),
                   now, start (ms on the timer's clock), seats (bit per seat on),
                   levels: each seat's signal now (LapRF units, 64 per dB) or null},
@@ -659,6 +661,7 @@ function renderLink() {
       ["Gate link", L.up ? `Up, last answer ${L.age} ms ago` : L.polls ? "No answer" : "Starting"],
       ["↑ To the timer", dirText(L.to_timer, dirQuality(L.to_timer, L.snr_floor))],
       ["↓ From the timer", dirText(L.from_timer, dirQuality(L.from_timer, L.snr_floor))],
+      ["Noise at base", L.from_timer?.noise != null ? `${L.from_timer.noise} dBm${L.from_timer.noise_peak != null ? ` (peaks ${L.from_timer.noise_peak})` : ""}` : "–"],
       ["Answers missing", `${L.loss} % of the last polls`],
       ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${(L.poll_ms / 1000).toFixed(1)} s` : "–"],
       ["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"],
@@ -874,7 +877,7 @@ function renderSettings() {
     ${direct() ? timerSections() : `
     <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
       ${srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote")}</section>
-    <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer over LoRa at 2479 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>`}
+    <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>`}
   </div></div>`;
   renderLink(); renderWifi(); renderVoices(); renderHw();
 }
