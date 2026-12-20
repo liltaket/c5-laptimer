@@ -51,7 +51,7 @@ can start races and change the timer's seats.
 
 - **On a computer:** plug the base station into a USB port and run
   `python3 host/gate_bridge.py`, which serves the page at
-  <http://127.0.0.1:8080> over the USB serial port (needs pyserial; `--port`
+  <http://localhost:8080> over the USB serial port (needs pyserial; `--port`
   if more than one USB serial port is present). No Wi-Fi is involved.
 - **On a charger or power bank:** the base station opens its own Wi-Fi
   network, `C5-Gate-XXXX` (password `c5laptimer`, only there to stop

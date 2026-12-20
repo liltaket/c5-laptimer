@@ -3,14 +3,17 @@
 
     python3 gate_bridge.py [--port /dev/cu.usbmodemXXXX] [--listen 127.0.0.1:8080]
 
-then open http://127.0.0.1:8080. The page's API calls go to the base station
-as one line each over USB (station/src/main.cpp); its answers come back as
-they are. Needs pyserial. Without --port it takes the only USB modem port.
+then open http://localhost:8080. By default it listens on both loopback
+addresses, as a browser may try either for localhost. The page's API calls
+go to the base station as one line each over USB (station/src/main.cpp); its
+answers come back as they are. Needs pyserial. Without --port it takes the
+only USB modem port.
 """
 import argparse
 import glob
 import http.server
 import os
+import socket
 import sys
 import threading
 import time
@@ -88,10 +91,14 @@ def handler(station):
     return Handler
 
 
+class IPv6Server(http.server.ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", help="the base station's USB serial port")
-    ap.add_argument("--listen", default="127.0.0.1:8080", help="address:port to serve the page on")
+    ap.add_argument("--listen", help="address:port to serve the page on (default: localhost:8080)")
     args = ap.parse_args()
     port = args.port
     if not port:
@@ -99,10 +106,20 @@ def main():
         if len(ports) != 1:
             sys.exit(f"give --port: found {ports or 'no USB modem ports'}")
         port = ports[0]
-    host, _, listen_port = args.listen.rpartition(":")
-    server = http.server.ThreadingHTTPServer((host or "127.0.0.1", int(listen_port)), handler(Station(port)))
-    print(f"base station on {port}: open http://{host or '127.0.0.1'}:{listen_port}", file=sys.stderr)
-    server.serve_forever()
+    serve = handler(Station(port))
+    if args.listen:
+        host, _, listen_port = args.listen.rpartition(":")
+        servers = [http.server.ThreadingHTTPServer((host or "127.0.0.1", int(listen_port)), serve)]
+        url = f"http://{host or '127.0.0.1'}:{listen_port}"
+    else:
+        servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 8080), serve)]
+        if socket.has_ipv6:
+            servers.append(IPv6Server(("::1", 8080), serve))
+        url = "http://localhost:8080"
+    print(f"base station on {port}: open {url}", file=sys.stderr)
+    for extra in servers[1:]:
+        threading.Thread(target=extra.serve_forever, daemon=True).start()
+    servers[0].serve_forever()
 
 
 if __name__ == "__main__":
