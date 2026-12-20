@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Serves the base station's page on this computer, from a base station on USB.
+
+    python3 gate_bridge.py [--port /dev/cu.usbmodemXXXX] [--listen 127.0.0.1:8080]
+
+then open http://127.0.0.1:8080. The page's API calls go to the base station
+as one line each over USB (station/src/main.cpp); its answers come back as
+they are. Needs pyserial. Without --port it takes the only USB modem port.
+"""
+import argparse
+import glob
+import http.server
+import os
+import sys
+import threading
+import time
+
+import serial
+
+PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "index.html")
+
+
+class Station:
+    """One request at a time over the USB serial port."""
+
+    def __init__(self, port):
+        self.port = port
+        self.lock = threading.Lock()
+        self.link = None
+
+    def _open(self):
+        if self.link is None:
+            self.link = serial.Serial(self.port, 115200, timeout=1.0)
+            time.sleep(0.2)
+            self.link.reset_input_buffer()
+        return self.link
+
+    def request(self, line):
+        with self.lock:
+            try:
+                link = self._open()
+                link.write(line.encode() + b"\n")
+                deadline = time.time() + 2.0
+                while time.time() < deadline:
+                    got = link.readline().decode(errors="replace").rstrip("\r\n")
+                    if got.startswith("@"):
+                        status, _, body = got[1:].partition(" ")
+                        return int(status), body
+                    if got.startswith("#"):
+                        print("station:", got[1:].strip(), file=sys.stderr)
+                return 504, '{"ok":false,"error":"the base station did not answer"}'
+            except (OSError, serial.SerialException) as e:
+                if self.link is not None:
+                    self.link.close()
+                self.link = None
+                return 502, '{"ok":false,"error":"base station: %s"}' % str(e).replace('"', "'")
+
+
+def handler(station):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _send(self, status, body, kind="application/json"):
+            data = body.encode() if isinstance(body, str) else body
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                with open(PAGE, "rb") as f:
+                    return self._send(200, f.read(), "text/html; charset=utf-8")
+            if self.path.startswith("/api/"):
+                return self._send(*station.request("GET " + self.path))
+            self._send(404, '{"ok":false,"error":"not found"}')
+
+        def do_POST(self):
+            size = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(size).decode(errors="replace") if size else ""
+            if "\n" in body or "\r" in body or " " in self.path:
+                return self._send(400, '{"ok":false,"error":"bad request"}')
+            self._send(*station.request(f"POST {self.path} {body}".rstrip()))
+
+        def log_message(self, fmt, *args):
+            pass
+
+    return Handler
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--port", help="the base station's USB serial port")
+    ap.add_argument("--listen", default="127.0.0.1:8080", help="address:port to serve the page on")
+    args = ap.parse_args()
+    port = args.port
+    if not port:
+        ports = sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/ttyACM*"))
+        if len(ports) != 1:
+            sys.exit(f"give --port: found {ports or 'no USB modem ports'}")
+        port = ports[0]
+    host, _, listen_port = args.listen.rpartition(":")
+    server = http.server.ThreadingHTTPServer((host or "127.0.0.1", int(listen_port)), handler(Station(port)))
+    print(f"base station on {port}: open http://{host or '127.0.0.1'}:{listen_port}", file=sys.stderr)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -7,6 +7,7 @@ a battery charger.
 | Folder | What | State |
 |---|---|---|
 | [`firmware/`](firmware/) | The timer: laps to LiveTime as a LapRF over Ethernet, web GUI; updated over Ethernet | runs on a board; **not yet timed with a quad** |
+| [`basestation/`](basestation/) | Wireless gate: a base station that controls the timer and collects its laps over LoRa, with its own web page | runs on hardware; **the radio link is not yet proven over the air** |
 
 The timer firmware is built on
 [liltaket/esp32-c5-laprf-timer](https://github.com/liltaket/esp32-c5-laprf-timer),

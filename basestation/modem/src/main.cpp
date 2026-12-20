@@ -1,0 +1,146 @@
+// LoRa modem for the base station, on a BETAFPV 2.4 GHz Nano receiver
+// (ESP8285 + SX1280 with a PA/LNA). It only moves packets: frames from the
+// base station's UART (common/modem_frame.h) go out on the air, packets
+// heard go back up. The radio settings are the timer's (firmware/src/
+// sx1281.cpp): 2440 MHz, SF7, 812.5 kHz, CR 4/5, 12 symbol preamble,
+// explicit header, CRC on, the default sync word.
+//
+// It also obeys ExpressLRS's bootloader command (the CRSF frame
+// EC 04 32 62 6C 0A), so the board can be flashed through the base station
+// exactly as it could with ExpressLRS on it.
+#include <Arduino.h>
+#include <RadioLib.h>
+
+#include "modem_frame.h"
+
+namespace {
+
+// The receiver's pins (its ExpressLRS hardware layout).
+constexpr int kNss = 15, kDio1 = 4, kReset = 2, kBusy = 5;
+constexpr int kRxEn = 9, kTxEn = 10;
+constexpr int kLed = 16;
+// The SX1280's own output. The board's amplifier follows; ExpressLRS ran
+// this chip at -10 dBm for its lowest power step.
+constexpr int kTxDbm = -10;
+constexpr char kVersion[] = "c5-gate-modem 1";
+
+SX1280 radio = new Module(kNss, kDio1, kReset, kBusy);
+modem::Parser parser;
+volatile bool dio1Flag = false;
+int radioState = RADIOLIB_ERR_UNKNOWN;
+uint32_t ledOffAt = 0;
+
+IRAM_ATTR void onDio1() { dio1Flag = true; }
+
+void send(uint8_t type, const uint8_t* data, size_t n) {
+    uint8_t frame[modem::kMaxFrame];
+    size_t len = modem::encode(type, data, n, frame, sizeof frame);
+    if (len) Serial.write(frame, len);
+}
+
+void info() {
+    char text[48];
+    int n = snprintf(text, sizeof text, "%s radio %d", kVersion, radioState);
+    send(modem::kInfo, (const uint8_t*)text, n > 0 ? (size_t)n : 0);
+}
+
+void blink() {
+    digitalWrite(kLed, HIGH);
+    ledOffAt = millis() + 30;
+}
+
+void startRadio() {
+    radioState = radio.begin(2440.0, 812.5, 7, 5, RADIOLIB_SX128X_SYNC_WORD_PRIVATE, kTxDbm, 12);
+    if (radioState == RADIOLIB_ERR_NONE) {
+        radio.setRfSwitchPins(kRxEn, kTxEn);
+        radio.setDio1Action(onDio1);
+        radioState = radio.startReceive();
+    }
+}
+
+void transmit(const uint8_t* data, size_t n) {
+    uint8_t ok = 0;
+    if (radioState == RADIOLIB_ERR_NONE && n && n <= RADIOLIB_SX128X_MAX_PACKET_LENGTH) {
+        ok = radio.transmit(data, n) == RADIOLIB_ERR_NONE;
+        blink();
+    }
+    dio1Flag = false;   // TxDone, not a packet
+    radio.startReceive();
+    send(modem::kTxDone, &ok, 1);
+}
+
+void received() {
+    uint8_t buf[2 + modem::kMaxData];
+    size_t n = radio.getPacketLength();
+    if (n && n <= modem::kMaxData - 2 && radio.readData(buf + 2, n) == RADIOLIB_ERR_NONE) {
+        float rssi = radio.getRSSI(), snr = radio.getSNR();
+        buf[0] = (uint8_t)(int8_t)(rssi < -128 ? -128 : rssi);
+        buf[1] = (uint8_t)(int8_t)(snr * 4);
+        send(modem::kRx, buf, n + 2);
+        blink();
+    }
+    radio.startReceive();
+}
+
+// ExpressLRS's "reboot into the bootloader" CRSF frame, in the raw bytes.
+bool bootloaderRequested(uint8_t b) {
+    static const uint8_t kBl[] = {0xEC, 0x04, 0x32, 0x62, 0x6C, 0x0A};
+    static size_t matched = 0;
+    matched = b == kBl[matched] ? matched + 1 : (b == kBl[0] ? 1 : 0);
+    if (matched < sizeof kBl) return false;
+    matched = 0;
+    return true;
+}
+
+void rebootToLoader() {
+    Serial.flush();
+    ESP.rebootIntoUartDownloadMode();
+}
+
+}  // namespace
+
+void setup() {
+    pinMode(kLed, OUTPUT);
+    digitalWrite(kLed, LOW);
+    Serial.setRxBufferSize(512);
+    Serial.begin(modem::kBaud);
+    startRadio();
+    info();
+}
+
+void loop() {
+    while (Serial.available()) {
+        uint8_t b = (uint8_t)Serial.read();
+        if (bootloaderRequested(b)) rebootToLoader();
+        if (!parser.feed(b, millis())) continue;
+        switch (parser.type()) {
+        case modem::kTx:
+            transmit(parser.data(), parser.size());
+            break;
+        case modem::kHello:
+            info();
+            break;
+        case modem::kBootloader:
+            rebootToLoader();
+            break;
+        default:
+            break;
+        }
+    }
+    if (dio1Flag) {
+        dio1Flag = false;
+        received();
+    }
+    if (ledOffAt && (int32_t)(millis() - ledOffAt) >= 0) {
+        digitalWrite(kLed, LOW);
+        ledOffAt = 0;
+    }
+    if (radioState != RADIOLIB_ERR_NONE) {
+        static uint32_t retryAt = 0;
+        if ((int32_t)(millis() - retryAt) >= 0) {
+            retryAt = millis() + 5000;
+            startRadio();
+            info();
+        }
+    }
+}

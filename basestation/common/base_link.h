@@ -1,0 +1,115 @@
+// The base station's end of the gate link (firmware/src/gate_link.h): when
+// to poll the timer, what a reply means, the passes collected, the commands
+// waiting for the timer to confirm them, and the JSON API the web page uses.
+// The same API answers over Wi-Fi and over USB (station/), so one page works
+// from the base station's own Wi-Fi and from a computer on its USB port.
+//
+//   GET  /api/state?since=N   link, timer, seats, and the passes numbered
+//                             above N (at most kPassesPerAnswer)
+//   POST /api/cmd             cmd=start&delay=ms | cmd=stop |
+//                             cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89]
+//
+// Passes keep the timer's boot and clock: a page works out laps from them.
+// No Arduino here: test/test_base_link.cpp.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "../../firmware/src/gate_link.h"   // the timer's end of the link, shared
+
+namespace base {
+
+constexpr uint32_t kPollEveryMs = 200;
+constexpr uint32_t kReplyWaitMs = 120;   // a reply comes in tens of ms
+constexpr uint32_t kQuickGapMs = 10;     // the next poll when more is waiting
+constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
+constexpr uint32_t kLinkLostMs = 2000;
+constexpr unsigned kPasses = 256;
+constexpr unsigned kPassesPerAnswer = 64;
+constexpr unsigned kCmds = 6;
+
+struct StoredPass {
+    uint32_t n;      // this base station's number for it, from 1
+    uint16_t boot;   // the timer boot it came from
+    gate::Pass pass;
+};
+
+class Link {
+public:
+    explicit Link(uint16_t net = gate::kDefaultNet) : net_(net) {}
+
+    // The poll to transmit now (its size), or 0.
+    size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
+    // A packet the modem heard, with its RSSI (dBm) and SNR (dB).
+    void received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs);
+    // The modem said the poll could not be sent.
+    void sendFailed() { awaiting_ = false; ++sendFails_; }
+    void setModem(const char* info);
+
+    // Queues a command for the timer; false if the queue is full.
+    bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs);
+
+    // One API request. form: the query (GET) or the form body (POST).
+    // Returns the HTTP status; the JSON body is in out (len bytes).
+    int api(const char* method, const char* path, const char* form, uint32_t nowMs, char* out, size_t cap,
+            size_t* len);
+
+    // For tests and logs.
+    bool linkUp(uint32_t nowMs) const { return replies_ && nowMs - lastReplyMs_ < kLinkLostMs; }
+    uint16_t boot() const { return boot_; }
+    uint8_t race() const { return race_; }
+    uint32_t passCount() const { return nextN_ - 1; }
+    const StoredPass* pass(uint32_t n) const;
+    unsigned pendingCommands() const { return cmdCount_; }
+    uint32_t failedCommands() const { return cmdFailed_; }
+
+private:
+    struct Cmd {
+        uint8_t cmd, seq, argLen;
+        uint8_t args[gate::kMaxArgs];
+        uint32_t queuedMs;
+    };
+
+    void store(const gate::Pass& p);
+    void popCommand();
+    void lostPoll();
+    int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
+    int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
+
+    uint16_t net_;
+    // the timer
+    uint16_t boot_ = 0;
+    uint16_t lastId_ = 0;   // newest pass id held from boot_
+    uint8_t race_ = 0, seatsOn_ = 0, waiting_ = 0;
+    uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
+    bool haveStatus_ = false;
+    gate::Slot slots_[gate::kSeats];
+    uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received
+    // the link
+    bool awaiting_ = false, quick_ = false;
+    uint32_t sentMs_ = 0, lastReplyMs_ = 0;
+    uint32_t polls_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0;
+    uint32_t lossBits_ = 0;
+    unsigned lossSeen_ = 0;
+    int rssi_ = 0, upRssi_ = 0;
+    float snr_ = 0;
+    uint16_t seq_ = 0;
+    char modem_[48] = "";
+    // commands, oldest first
+    Cmd cmds_[kCmds];
+    unsigned cmdCount_ = 0;
+    uint8_t nextSeq_ = 1;
+    uint32_t cmdFailed_ = 0;
+    const char* cmdError_ = nullptr;
+    // passes
+    StoredPass passes_[kPasses];
+    uint32_t nextN_ = 1;
+};
+
+// Form helpers (shared with the HTTP glue): the value of key in
+// "a=1&b=2", false if absent or not a whole number.
+bool formInt(const char* form, const char* key, long* out);
+bool formText(const char* form, const char* key, char* out, size_t cap);
+
+}  // namespace base

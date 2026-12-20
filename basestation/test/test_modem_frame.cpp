@@ -1,0 +1,63 @@
+// UART frames between the base station and its modem (common/modem_frame.cpp).
+#include <stdio.h>
+#include <string.h>
+
+#include "modem_frame.h"
+
+static int checks = 0, fails = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static uint32_t now = 0;
+
+// One burst of bytes, after a pause.
+static int feedAll(modem::Parser& p, const uint8_t* b, size_t n) {
+    now += 10;
+    int frames = 0;
+    for (size_t i = 0; i < n; ++i) frames += p.feed(b[i], now);
+    return frames;
+}
+
+int main() {
+    // The ExpressLRS bootloader frame's CRC (same polynomial) as a check value.
+    const uint8_t crsf[] = {0x32, 0x62, 0x6C};
+    CHECK(modem::crc8(crsf, sizeof crsf) == 0x0A);
+
+    uint8_t frame[modem::kMaxFrame];
+    const uint8_t data[] = {1, 2, modem::kSync, 4};
+    size_t n = modem::encode(modem::kTx, data, sizeof data, frame, sizeof frame);
+    CHECK(n == 8 && frame[0] == modem::kSync && frame[1] == modem::kTx && frame[2] == 4);
+
+    modem::Parser p;
+    // Boot noise with a sync byte in it first, then the frame.
+    const uint8_t noise[] = {0x00, 0x72, 0xA5, 0xFF, 0x13};
+    CHECK(feedAll(p, noise, sizeof noise) == 0);
+    CHECK(feedAll(p, frame, n) == 1);
+    // Without a pause the noise would have swallowed it.
+    modem::Parser q;
+    for (uint8_t b : noise) q.feed(b, now);
+    int got = 0;
+    for (size_t i = 0; i < n; ++i) got += q.feed(frame[i], now);
+    CHECK(got == 0);
+    CHECK(p.type() == modem::kTx && p.size() == 4 && !memcmp(p.data(), data, 4));
+
+    // A damaged frame is refused and the next good one taken.
+    uint8_t bad[modem::kMaxFrame];
+    memcpy(bad, frame, n);
+    bad[4] ^= 1;
+    CHECK(feedAll(p, bad, n) == 0 && p.badFrames() >= 1);
+    CHECK(feedAll(p, frame, n) == 1);
+
+    // Empty frames, and the size limit.
+    n = modem::encode(modem::kHello, nullptr, 0, frame, sizeof frame);
+    CHECK(n == 4 && feedAll(p, frame, n) == 1 && p.type() == modem::kHello && p.size() == 0);
+    uint8_t big[modem::kMaxData + 1] = {};
+    CHECK(modem::encode(modem::kTx, big, sizeof big, frame, sizeof frame) == 0);
+    CHECK(modem::encode(modem::kTx, big, modem::kMaxData, frame, sizeof frame) == modem::kMaxFrame);
+    CHECK(modem::encode(modem::kTx, big, 4, frame, 7) == 0);
+    const uint8_t tooLong[] = {modem::kSync, modem::kRx, modem::kMaxData + 1};
+    unsigned before = p.badFrames();
+    CHECK(feedAll(p, tooLong, sizeof tooLong) == 0 && p.badFrames() == before + 1);
+
+    printf("test_modem_frame: %d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

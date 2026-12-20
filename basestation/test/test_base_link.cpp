@@ -1,0 +1,220 @@
+// The base station's link logic (common/base_link.cpp) against the timer's
+// real end of the link (firmware/src/gate_link.cpp), over a simulated air
+// that can lose packets.
+#include <stdio.h>
+#include <string.h>
+
+#include <string>
+
+#include "base_link.h"
+
+static int checks = 0, fails = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+// The timer as lora.cpp runs it: commands carried out, a reply per poll.
+struct Timer {
+    gate::Station station;
+    gate::State state;
+    int starts = 0, stops = 0, slotSets = 0;
+    uint16_t lastDelay = 0;
+    gate::SetSlot lastSlot = {};
+    explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
+        for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
+        state.seatsOn = 1;
+    }
+    size_t answer(const uint8_t* data, size_t n, uint8_t* out) {
+        lorapkt::Packet pkt;
+        gate::Poll q;
+        if (!lorapkt::decode(data, n, pkt) || !gate::decodePoll(pkt, q) || q.net != station.net()) return 0;
+        if (station.accept(q)) {
+            uint16_t d;
+            gate::SetSlot s;
+            if (gate::raceStartDelay(q, &d)) ++starts, lastDelay = d, state.race = gate::kRaceRunning,
+                                             state.raceStartMs = state.nowMs + d;
+            if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped;
+            if (gate::setSlotArgs(q, s)) {
+                ++slotSets;
+                lastSlot = s;
+                state.slots[s.seat] = {s.on, s.mhz, s.threshold};
+            }
+            station.done(q);
+        }
+        state.pollRssi = -80;
+        return station.reply(q, state, 1, out, sx::kMaxPayload);
+    }
+};
+
+struct Air {
+    base::Link link;
+    Timer* timer;
+    uint32_t now = 1000;
+    bool loseUp = false, loseDown = false;
+    explicit Air(Timer* t) : timer(t) {}
+    // Runs the link for ms milliseconds, a step per millisecond.
+    void run(uint32_t ms) {
+        for (uint32_t end = now + ms; now < end; ++now) {
+            timer->state.nowMs = now + 50000;   // the timer's clock runs on its own
+            uint8_t poll[sx::kMaxPayload], reply[sx::kMaxPayload];
+            size_t n = link.poll(now, poll, sizeof poll);
+            if (!n || loseUp) continue;
+            size_t m = timer->answer(poll, n, reply);
+            if (m && !loseDown) link.received(reply, m, -70, 9.5f, now);
+        }
+    }
+    std::string api(const char* method, const char* path, const char* form, int* status = nullptr) {
+        char out[8192];
+        size_t len;
+        int s = link.api(method, path, form, now, out, sizeof out, &len);
+        if (status) *status = s;
+        return std::string(out, len);
+    }
+};
+
+static bool has(const std::string& s, const char* part) {
+    bool ok = s.find(part) != std::string::npos;
+    if (!ok) printf("  missing %s in %s\n", part, s.c_str());
+    return ok;
+}
+
+static void testConnectAndSlots() {
+    Timer t(4321);
+    Air a(&t);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"up\":false") && has(s, "\"timer\":null") && has(s, "\"slots\":null"));
+    a.run(1000);
+    CHECK(a.link.linkUp(a.now) && a.link.boot() == 4321);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"up\":true") && has(s, "\"boot\":4321") && has(s, "\"rssi\":-70") && has(s, "\"up_rssi\":-80"));
+    CHECK(has(s, "\"slots\":[{\"on\":true,\"mhz\":5658,\"t\":1000},{\"on\":false,\"mhz\":5695"));
+    CHECK(has(s, "\"seats\":1") && has(s, "\"loss\":0"));
+}
+
+static void testPassesArriveOnceInOrder() {
+    Timer t(7);
+    Air a(&t);
+    a.run(500);
+    for (int i = 0; i < 5; ++i) t.station.addPass((uint8_t)i, 60000 + 1000 * i, 900);
+    a.run(400);
+    CHECK(a.link.passCount() == 5);
+    CHECK(a.link.pass(1)->pass.seat == 0 && a.link.pass(5)->pass.ms == 64000 && a.link.pass(5)->boot == 7);
+    // Replies lost: the passes come when the link is back, once each.
+    a.loseDown = true;
+    t.station.addPass(2, 70000, 800);
+    t.station.addPass(3, 71000, 800);
+    a.run(1000);
+    CHECK(a.link.passCount() == 5 && !a.link.linkUp(a.now + 2000));
+    a.loseDown = false;
+    a.run(500);
+    CHECK(a.link.passCount() == 7 && a.link.pass(7)->pass.id == 7 && t.station.waiting() == 0);
+    std::string s = a.api("GET", "/api/state", "since=5");
+    CHECK(has(s, "\"passes\":[{\"n\":6,\"boot\":7,\"id\":6,\"seat\":2,\"ms\":70000,\"peak\":800},{\"n\":7,"));
+    CHECK(has(s, "\"next\":7}"));
+    s = a.api("GET", "/api/state", "since=7");
+    CHECK(has(s, "\"passes\":[],\"next\":7}"));
+}
+
+static void testCommandsOnceWithLoss() {
+    Timer t(9);
+    Air a(&t);
+    a.run(500);
+    int status;
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000", &status), "\"ok\":true") && status == 200);
+    // Every reply lost for a while: the start is sent again and again but
+    // carried out once.
+    a.loseDown = true;
+    a.run(600);
+    a.loseDown = false;
+    a.run(400);
+    CHECK(t.starts == 1 && t.lastDelay == 3000 && a.link.pendingCommands() == 0);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"race\":2") && has(s, "\"pending\":0"));
+    a.api("POST", "/api/cmd", "cmd=stop");
+    a.run(300);
+    CHECK(t.stops == 1 && a.link.race() == gate::kRaceStopped);
+
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=slot&seat=5&on=1&mhz=5880&t=1200&g=40"), "\"ok\":true"));
+    a.run(500);
+    CHECK(t.slotSets == 1 && t.lastSlot.seat == 5 && t.lastSlot.mhz == 5880 && t.lastSlot.gain == 40);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "{\"on\":true,\"mhz\":5880,\"t\":1200}"));   // read back from the timer
+}
+
+static void testCommandExpires() {
+    Timer t(11);
+    Air a(&t);
+    a.run(500);
+    a.loseUp = true;   // the timer hears nothing
+    a.api("POST", "/api/cmd", "cmd=start");
+    a.run(base::kCmdExpireMs + 500);
+    a.loseUp = false;
+    a.run(500);
+    CHECK(t.starts == 0 && a.link.failedCommands() == 1 && a.link.pendingCommands() == 0);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm a command\""));
+}
+
+static void testTimerRestart() {
+    Timer t1(100);
+    Air a(&t1);
+    a.run(300);
+    a.api("POST", "/api/cmd", "cmd=stop");
+    a.run(300);
+    t1.station.addPass(0, 1, 1);
+    a.run(300);
+    CHECK(a.link.passCount() == 1);
+    // A new boot: its pass 1 is a new pass, and its command numbers start
+    // again, so ours follow the timer's.
+    Timer t2(200);
+    a.timer = &t2;
+    t2.station.addPass(4, 2, 2);
+    a.run(500);
+    CHECK(a.link.boot() == 200 && a.link.passCount() == 2 && a.link.pass(2)->boot == 200);
+    a.api("POST", "/api/cmd", "cmd=stop");
+    a.run(300);
+    CHECK(t2.stops == 1);
+}
+
+static void testApiRefusals() {
+    Timer t(1);
+    Air a(&t);
+    int status;
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=slot&seat=8&on=1&mhz=5800&t=1", &status), "value out of range") &&
+          status == 400);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=slot&seat=0&on=1&mhz=2400&t=1"), "5180-5917"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=slot&seat=0&on=1&mhz=5800"), "need seat"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=70000"), "delay"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=fly"), "unknown cmd"));
+    CHECK(has(a.api("GET", "/api/cmd", ""), "no such API"));
+    for (unsigned i = 0; i < base::kCmds; ++i) a.api("POST", "/api/cmd", "cmd=stop");
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=stop"), "too many"));
+    long v;
+    CHECK(base::formInt("a=1&since=42", "since", &v) && v == 42);
+    CHECK(!base::formInt("xsince=4", "since", &v));
+    CHECK(!base::formInt("since=4x", "since", &v));
+}
+
+static void testManyPasses() {
+    Timer t(3);
+    Air a(&t);
+    a.run(300);
+    for (unsigned i = 0; i < 300; ++i) {
+        t.station.addPass((uint8_t)(i % 8), i * 10, 0);
+        a.run(30);
+    }
+    a.run(500);
+    CHECK(a.link.passCount() == 300 && !a.link.pass(1) && a.link.pass(300));
+    int status;
+    std::string s = a.api("GET", "/api/state", "since=0", &status);
+    CHECK(status == 200 && has(s, "{\"n\":45,") && has(s, "\"next\":108}"));   // the oldest kept, kPassesPerAnswer of them
+}
+
+int main() {
+    testConnectAndSlots();
+    testPassesArriveOnceInOrder();
+    testCommandsOnceWithLoss();
+    testCommandExpires();
+    testTimerRestart();
+    testApiRefusals();
+    testManyPasses();
+    printf("test_base_link: %d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}
