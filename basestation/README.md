@@ -3,7 +3,7 @@
 A base station that controls the timer and collects its passes over the
 timer's 2.4 GHz LoRa radio, so the timer can stand at the gate without a
 network cable. It serves a web page with a practice and a race view on its
-own Wi-Fi, and the same page on a computer through USB.
+own Wi-Fi, and the same page on a computer or tablet through USB.
 
 **State:** the firmware runs on the hardware below and the link logic is
 tested on a PC. The radio link has not yet carried passes over the air: the
@@ -49,7 +49,15 @@ can start races and change the timer's seats.
 
 ## Using it
 
-- **On a computer:** plug the base station into a USB port and run
+- **On a computer or tablet over USB:** the base station is also a USB
+  network adapter (CDC-NCM, built into macOS, Linux and Windows 11; not yet
+  tried on an iPad). Plug it in and open <http://192.168.7.1>. Its DHCP server gives
+  the computer 192.168.7.2 and up with no router and no DNS server, so the
+  computer keeps using its own internet connection. Tested on macOS: one
+  page polling four times a second answers within 60 ms; under heavy
+  parallel load (five clients at once) the adapter can stop sending for a
+  few seconds, and the page then shows the base station as offline.
+- **On a computer, over the USB serial port:** run
   `python3 host/gate_bridge.py`, which serves the page at
   <http://localhost:8080> over the USB serial port (needs pyserial; `--port`
   if more than one USB serial port is present). No Wi-Fi is involved.
