@@ -663,7 +663,7 @@ function renderLink() {
       ["↓ From the timer", dirText(L.from_timer, dirQuality(L.from_timer, L.snr_floor))],
       ["Noise at base", L.from_timer?.noise != null ? `${L.from_timer.noise} dBm${L.from_timer.noise_peak != null ? ` (peaks ${L.from_timer.noise_peak})` : ""}` : "–"],
       ["Answers missing", `${L.loss} % of the last polls`],
-      ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${(L.poll_ms / 1000).toFixed(1)} s` : "–"],
+      ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${L.poll_ms < 1000 ? `${L.poll_ms} ms` : `${(L.poll_ms / 1000).toFixed(1)} s`}` : "–"],
       ["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"],
       ["Polls answered", `${L.replies} of ${L.polls}`],
       ["Timer", st.timer ? `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
