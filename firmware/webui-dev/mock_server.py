@@ -9,7 +9,8 @@ settings. Standard library only:
 
     python3 -I firmware/webui-dev/mock_server.py [--port 8080] [--no-hw] [--gate] [--live]
 
-Then open http://localhost:8080/. With --live the page reloads itself when
+Then open http://localhost:8080/. Pages in prototype/ open at /proto/<name>.html
+against the same fake API. With --live the page reloads itself when
 web/index.html changes on disk, for a preview beside the editor. To test the page's offline handling:
 
     curl -X POST 'http://localhost:8080/mock/offline?s=10'
@@ -32,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
+PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
 SEATS = 8
 SCAN_MS = 20          # simulation step
 MIN_LAP_MS = 3000
@@ -239,14 +241,19 @@ class Handler(BaseHTTPRequestHandler):
         b = self.board
         url = urlparse(self.path)
         path = url.path
-        if path == "/":
-            with open(PAGE, "rb") as f:
+        if path == "/" or path.startswith("/proto/"):
+            name = os.path.basename(path)
+            file = PAGE if path == "/" else os.path.join(PROTO, name)
+            if not name.endswith(".html") and path != "/" or not os.path.isfile(file):
+                return self.send(404, "no such page\n", "text/plain; charset=utf-8")
+            with open(file, "rb") as f:
                 page = f.read()
             if self.live:
                 page = page.replace(b"</body>", LIVE_RELOAD + b"</body>", 1)
             self.send(200, page, "text/html; charset=utf-8")
         elif path == "/mock/page-version" and self.live:
-            self.send(200, str(os.stat(PAGE).st_mtime_ns), "text/plain; charset=utf-8")
+            files = [PAGE] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
+            self.send(200, str(max(os.stat(f).st_mtime_ns for f in files)), "text/plain; charset=utf-8")
         elif path == "/api/state":
             if b.offline():
                 return self.stall()
