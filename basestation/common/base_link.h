@@ -66,10 +66,19 @@ public:
     uint8_t race() const { return race_; }
     uint32_t passCount() const { return nextN_ - 1; }
     const StoredPass* pass(uint32_t n) const;
+    // The timer's seats once all have been read back, else null.
+    const gate::Slot* slots() const { return slotPages_ == kAllPages ? slots_ : nullptr; }
+    // A time on the timer's clock (a pass's ms) on this clock (nowMs), false
+    // before a status reply from this timer boot. The offset is the smallest
+    // seen, the reply that came quickest; it may creep up 1 ms per 10 s, as
+    // the two crystals drift apart.
+    bool toLocalMs(uint32_t timerMs, uint32_t* localMs) const;
     unsigned pendingCommands() const { return cmdCount_; }
     uint32_t failedCommands() const { return cmdFailed_; }
 
 private:
+    static constexpr uint8_t kAllPages = (1u << (gate::kSeats / gate::kSlotsPerReply)) - 1;
+    static constexpr uint32_t kOffsetCreepMs = 10000;
     struct Cmd {
         uint8_t cmd, seq, argLen;
         uint8_t args[gate::kMaxArgs];
@@ -88,6 +97,8 @@ private:
     uint16_t lastId_ = 0;   // newest pass id held from boot_
     uint8_t race_ = 0, seatsOn_ = 0, waiting_ = 0;
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
+    bool haveOffset_ = false;
+    uint32_t offset_ = 0, offsetAtMs_ = 0;   // this clock minus the timer's
     bool haveStatus_ = false, haveLevels_ = false;
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];

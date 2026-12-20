@@ -57,6 +57,14 @@ can start races and change the timer's seats.
   page polling four times a second answers within 60 ms; under heavy
   parallel load (five clients at once) the adapter can stop sending for a
   few seconds, and the page then shows the base station as offline.
+- **In LiveTime or another LapRF program:** the base station answers as a
+  LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
+  its Wi-Fi (one client at a time). Its passes are the timer's, with the
+  timer's own times; frequencies and trigger levels set there are sent to
+  the timer, and changes made from the base station's page reach the
+  program the next time it reads the seats. The live signal levels and
+  race start and stop are not passed on yet: the timer's own race state
+  stays on the page.
 - **On a computer, over the USB serial port:** run
   `python3 host/gate_bridge.py`, which serves the page at
   <http://localhost:8080> over the USB serial port (needs pyserial; `--port`

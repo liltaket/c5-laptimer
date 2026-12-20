@@ -1,7 +1,8 @@
 // The base station on an ESP32-S3: polls the timer over the LoRa modem
 // (UART1, RX GPIO4, TX GPIO5), and serves the web page and its API
 // (common/base_link.h) on its own Wi-Fi network, on a USB network adapter
-// (usb_net.h) and over the USB serial port. When the Wi-Fi is on:
+// (usb_net.h) and over the USB serial port, and answers LapRF clients on
+// TCP 5403 (laprf_gate.h). When the Wi-Fi is on:
 // common/wifi_policy.h. GET /api/station shows it and the USB state;
 // POST /api/station wifi=auto|on|off changes it (kept across restarts).
 //
@@ -24,6 +25,7 @@
 #include "base_link.h"
 #include "modem_frame.h"
 #include "page.h"
+#include "laprf_gate.h"
 #include "usb_net.h"
 #include "wifi_policy.h"
 
@@ -152,14 +154,15 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         wifiMode = m;
         prefs.putUChar("wifi", (uint8_t)m);
     }
-    char net[128];
+    char net[128], laprf[160];
     usbNet::describe(net, sizeof net);
+    laprfGate::describe(laprf, sizeof laprf);
     int n = snprintf(out, cap,
                      "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
-                     "\"usb\":%s,\"usb_net\":%s}",
+                     "\"usb\":%s,\"usb_net\":%s,\"laprf\":%s}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
-                     (bool)USB ? "true" : "false", net);
+                     (bool)USB ? "true" : "false", net, laprf);
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
     return 200;
 }
@@ -245,6 +248,7 @@ void setup() {
     // is on (WiFi.mode() starts it only when it turns the Wi-Fi on).
     Network.begin();
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
+    laprfGate::begin(station);
     const char* headers[] = {"If-None-Match"};
     web.collectHeaders(headers, 1);
     web.on("/", HTTP_GET, servePage);
@@ -276,6 +280,7 @@ void loop() {
         wasUp = up;
         Serial.printf("# timer %s (boot %u)\n", up ? "connected" : "lost", station.boot());
     }
+    laprfGate::loop(now);
     fromUsb();
     applyWifi(now);
     web.handleClient();

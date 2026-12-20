@@ -173,6 +173,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         slotPages_ = 0;
         haveStatus_ = false;
         haveLevels_ = false;
+        haveOffset_ = false;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         for (unsigned i = 0; i < cmdCount_; ++i) cmds_[i].seq = 0;
         uint8_t page = 0;
@@ -194,6 +195,14 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     case lorapkt::kTypeGateStatus:
         timerMs_ = r.nowMs;
         timerAtMs_ = nowMs;
+        if (!haveOffset_ || (int32_t)(nowMs - r.nowMs - offset_) < 0) {
+            offset_ = nowMs - r.nowMs;
+            offsetAtMs_ = nowMs;
+            haveOffset_ = true;
+        } else if (nowMs - offsetAtMs_ >= kOffsetCreepMs) {
+            ++offset_;
+            offsetAtMs_ = nowMs;
+        }
         raceStartMs_ = r.raceStartMs;
         seatsOn_ = r.seatsOn;
         upRssi_ = r.pollRssi;
@@ -219,6 +228,12 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         break;
     }
     if (cmdCount_) quick_ = true;
+}
+
+bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
+    if (!haveOffset_) return false;
+    *localMs = timerMs + offset_;
+    return true;
 }
 
 bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs) {
@@ -311,7 +326,6 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     } else {
         j.add("\"timer\":null,");
     }
-    constexpr uint8_t kAllPages = (1u << (gate::kSeats / gate::kSlotsPerReply)) - 1;
     if (slotPages_ == kAllPages) {
         j.add("\"slots\":[");
         for (unsigned i = 0; i < gate::kSeats; ++i)

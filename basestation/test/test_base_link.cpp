@@ -222,6 +222,26 @@ static void testManyPasses() {
     CHECK(status == 200 && has(s, "{\"n\":45,") && has(s, "\"next\":108}"));   // the oldest kept, kPassesPerAnswer of them
 }
 
+// What the base station's LapRF (station/src/laprf_gate.cpp) reads: the
+// seats once all are in, and pass times on its own clock.
+static void testSeatsAndClock() {
+    Timer t(4321);
+    Air a(&t);
+    uint32_t local = 0;
+    CHECK(!a.link.slots() && !a.link.toLocalMs(51000, &local));
+    a.run(1000);
+    const gate::Slot* s = a.link.slots();
+    CHECK(s && s[0].on && s[0].mhz == 5658 && s[0].threshold == 1000 && !s[1].on);
+    CHECK(a.link.toLocalMs(51000, &local) && local == 1000);   // the timer runs 50 s ahead here
+    a.run(25000);   // replies as quick as ever: the offset stays within its creep
+    CHECK(a.link.toLocalMs(51000, &local) && (local == 1000 || local == 1001));
+    Timer later(4322);   // a new timer boot: no offset until its status
+    a.timer = &later;
+    a.run(1);
+    a.run(1000);
+    CHECK(a.link.boot() == 4322 && a.link.toLocalMs(51000, &local) && local == 1000);
+}
+
 int main() {
     testConnectAndSlots();
     testPassesArriveOnceInOrder();
@@ -230,6 +250,7 @@ int main() {
     testTimerRestart();
     testApiRefusals();
     testManyPasses();
+    testSeatsAndClock();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
