@@ -111,7 +111,7 @@ start again.
 | `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |
 | `src/laprf_tcp.cpp`, `src/laprf_outbox.cpp` | LapRF over TCP and its output queue |
 | `src/eth.cpp`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet, status, log and update pages, network name |
-| `src/webui.cpp`, `src/webui.html` | the web GUI (`webui-dev/mock_server.py` serves it without a board) |
+| `src/webui.cpp`, `../web/index.html` | the web GUI, the same page the base station serves (`webui-dev/mock_server.py` serves it without a board) |
 | `src/weblog.cpp`, `src/crashlog.cpp`, `src/spi_diag.cpp`, `src/boot_policy.cpp` | log, crash report, safe mode and update trial |
 | `src/periph.cpp` | one task for the slow peripherals: GPS, charger |
 | `src/power.cpp`, `src/power_logic.cpp` | charger and battery guard |

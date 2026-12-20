@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C5 lap timer</title>
+<!--
+  The lap timer's page. The timer serves it itself (firmware/src/webui.cpp),
+  and so does the gate base station (basestation/station, over its Wi-Fi and
+  USB, and basestation/host/gate_bridge.py on a computer). No outside fonts or
+  scripts: there is no internet at the field.
+
+  The API both answer:
+    GET  /api/state?since=N
+         {via: "timer" | "gate", run, link: the radio link (gate) or null,
+          timer: {boot, race (0 stopped, 1 waiting for the start, 2 running),
+                  now, start (ms on the timer's clock), seats (bit per seat on),
+                  levels: each seat's signal now (LapRF units, 64 per dB) or null},
+          slots: [{on, mhz, t}] or null, cmd: {pending, failed, error},
+          passes: [{n, boot, id, seat, ms, peak}] numbered above N, next}
+         A new run starts the numbers again: ask from 0.
+    POST /api/cmd   cmd=start&delay=ms | cmd=stop |
+                    cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89]
+  Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
+  /api/passend, /api/leds, /api/leds/test and /update. Only the base station:
+  GET and POST /api/station (its Wi-Fi).
+-->
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#FFFFFF,#000000);
+  --raise:light-dark(#FAFAFA,#0A0A0B);
+  --ink:light-dark(#171717,#EDEDED);
+  --ink-2:light-dark(#4D4D4D,#A1A1A1);
+  --ink-3:light-dark(#8F8F8F,#6B6B6B);
+  --line:light-dark(#EBEBEB,#1F1F1F);
+  --line-2:light-dark(#F3F3F3,#151515);
+  --go:light-dark(#0F9D58,#2BC275);
+  --stop:light-dark(#E5332A,#FF4F45);
+  --fast:light-dark(#7C3AED,#A78BFA);
+  --pb:light-dark(#0F9D58,#2BC275);
+  --warn:light-dark(#B86E00,#E0A030);
+  --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);-webkit-font-smoothing:antialiased;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+.t{font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:6px}
+.page{max-width:1240px;margin:0 auto;padding:0 28px}
+.muted{color:var(--ink-2)} .faint{color:var(--ink-3)}
+.fast{color:var(--fast)} .pb{color:var(--pb)}
+
+/* header */
+header{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px);border-bottom:1px solid var(--line)}
+header .page{display:flex;align-items:center;gap:16px;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;text-decoration:none;color:inherit}
+.brand span{color:var(--ink-3);font-weight:500}
+.seg{display:inline-flex;position:relative;background:var(--line-2);border-radius:10px;padding:3px}
+.seg button{position:relative;z-index:1;padding:6px 14px;border-radius:7px;font-size:14px;font-weight:500;color:var(--ink-2);transition:color .2s;white-space:nowrap}
+.seg button[aria-pressed=true]{color:var(--ink)}
+.seg i{position:absolute;top:3px;bottom:3px;left:3px;border-radius:7px;background:var(--bg);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line);transition:transform .28s cubic-bezier(.3,.7,.2,1),width .28s}
+.seg.sm button{padding:4px 10px;font-size:13px}
+header .sp{flex:1}
+.hbtn{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2);padding:7px 10px;border-radius:8px;white-space:nowrap;text-decoration:none}
+.hbtn:hover,.hbtn[aria-current=page]{background:var(--line-2);color:var(--ink)}
+.hbtn b{display:block;width:7px;height:7px;border-radius:50%;background:var(--go);box-shadow:0 0 0 3px color-mix(in srgb,var(--go) 22%,transparent)}
+
+/* timing layout: leaderboard and a session panel */
+.timing{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:0 56px;padding:40px 0 96px}
+.side{position:sticky;top:100px;align-self:start;border-left:1px solid var(--line);padding-left:40px;display:flex;flex-direction:column;gap:40px}
+.lb-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+h1{font-size:30px;font-weight:600;letter-spacing:-.03em;line-height:1.1;margin:0}
+.lb-head p{margin:4px 0 0;color:var(--ink-2);font-size:14px}
+h2{font-size:15px;font-weight:600;letter-spacing:-.01em;margin:0 0 12px}
+h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
+
+/* leaderboard */
+.lb .cols,.lb .row{display:grid;align-items:center;column-gap:16px;padding:0 8px}
+.practice .cols,.practice .row{grid-template-columns:20px minmax(150px,2.2fr) repeat(5,minmax(56px,1fr))}
+.race .cols,.race .row{grid-template-columns:20px minmax(150px,2.2fr) repeat(6,minmax(56px,1fr))}
+.cols{height:36px;font-size:13px;color:var(--ink-3);border-bottom:1px solid var(--line)}
+.cols span:nth-child(n+3),.row .n{text-align:right}
+.cols span.on{color:var(--ink)}
+.row{height:56px;border-bottom:1px solid var(--line-2);cursor:pointer}
+.row:hover{background:var(--raise)}
+.pos{font-size:14px;color:var(--ink-3)}
+.who{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.who b{font-size:15px;font-weight:550;overflow:hidden;text-overflow:ellipsis}
+.who small{font-size:13px;color:var(--ink-3)}
+.cd{flex:none;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c)}
+.cd.big{width:14px;height:14px}
+.n{font-size:15px;white-space:nowrap}
+.n.fast{font-weight:600}
+.empty{color:var(--ink-3);font-size:14px;padding:16px 8px;margin:0}
+
+/* session panel */
+.state{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-3);height:20px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--go)}
+.clock{font-size:56px;font-weight:600;letter-spacing:-.045em;line-height:1;margin:6px 0 4px}
+.clock .ms{color:var(--ink-3)}
+.under{font-size:14px;color:var(--ink-2);min-height:21px}
+.kv{display:grid;grid-template-columns:1fr auto;gap:8px 12px;margin:18px 0 0;font-size:14px}
+.kv dt{color:var(--ink-2)} .kv dd{margin:0;text-align:right}
+.fields{margin-top:22px;border-top:1px solid var(--line)}
+.field{display:flex;align-items:center;justify-content:space-between;gap:12px;height:52px;border-bottom:1px solid var(--line-2);font-size:14px;color:var(--ink-2)}
+.step{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;height:32px;flex:none}
+.step button{width:30px;height:100%;font-size:15px;color:var(--ink-3)}
+.step button:hover{color:var(--ink)}
+.step span{min-width:52px;text-align:center;font-size:14px;color:var(--ink)}
+.sw{display:inline-flex;align-items:center;flex:none;width:34px;height:20px;border-radius:10px;background:var(--line);position:relative;transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .2s}
+.sw[aria-checked=true]{background:var(--ink)}
+.sw[aria-checked=true]::after{transform:translateX(14px);background:var(--bg)}
+.cta{height:44px;width:100%;border-radius:10px;font-size:15px;font-weight:550;display:inline-flex;align-items:center;justify-content:center;gap:10px;transition:transform .1s,background .2s;white-space:nowrap;margin-top:22px}
+.cta:active{transform:scale(.985)}
+.cta.go{background:var(--ink);color:var(--bg)}
+.cta.ghost{border:1px solid var(--line)}
+.cta.ghost:hover{background:var(--line-2)}
+.cta.hold{position:relative;overflow:hidden;border:1px solid color-mix(in srgb,var(--stop) 40%,var(--line));color:var(--stop);user-select:none;-webkit-user-select:none;touch-action:none}
+.cta.hold::before{content:"";position:absolute;inset:0;background:var(--stop);transform:scaleX(0);transform-origin:left;opacity:.12}
+.cta.hold.holding::before{transform:scaleX(1);transition:transform .7s linear}
+.feed{list-style:none;margin:0;padding:0}
+.feed li{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:10px;align-items:center;height:32px;font-size:13px;color:var(--ink-2)}
+.feed li span:last-child{color:var(--ink)}
+.feed li.none{display:block;color:var(--ink-3)}
+.winner{display:flex;align-items:center;gap:12px;margin:8px 0 4px}
+.winner b{font-size:30px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
+.winner .cd{width:12px;height:12px}
+
+/* countdown */
+
+/* pilot sheet */
+.x{margin-left:auto;width:40px;height:40px;border-radius:9px;display:grid;place-items:center;color:var(--ink-2)}
+.x:hover{background:var(--line-2)}
+
+/* settings */
+.settings{display:grid;grid-template-columns:200px minmax(0,1fr);gap:56px;padding:36px 0 140px}
+.snav{position:sticky;top:96px;align-self:start;display:flex;flex-direction:column;gap:2px}
+.snav button{text-align:left;padding:7px 10px;border-radius:8px;font-size:14px;color:var(--ink-2)}
+.snav button:hover{background:var(--line-2);color:var(--ink)}
+.snav button.on{color:var(--ink);font-weight:500;background:var(--line-2)}
+.scontent{max-width:820px}
+.scontent > p.lead{margin:6px 0 36px;color:var(--ink-2)}
+.sec{padding:32px 0;border-top:1px solid var(--line);scroll-margin-top:80px}
+.sec > h2{font-size:18px;margin-bottom:4px}
+.sec > p{margin:0 0 20px;color:var(--ink-2);font-size:14px;max-width:62ch}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center;padding:14px 0;border-top:1px solid var(--line-2)}
+.srow:first-of-type{border-top:0}
+.srow > span > b{display:block;font-weight:500;font-size:14px}
+.srow > span small{display:block;color:var(--ink-3);font-size:13px;margin-top:2px;max-width:56ch}
+.inp{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:9px;height:36px;background:var(--bg);overflow:hidden}
+.inp input,.inp select{border:0;background:none;height:100%;padding:0 10px;width:84px;font-size:15px;outline:0;text-align:right}
+.inp select{text-align:left;width:auto;padding-right:6px}
+.inp em{font-style:normal;color:var(--ink-3);font-size:13px;padding-right:10px}
+.inp:focus-within{border-color:var(--ink-3)}
+.btn{height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--line);font-size:13px;font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--line-2)}
+.btn.dark{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.danger{color:var(--stop)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+
+
+@keyframes up{from{opacity:0;transform:translate(-50%,10px)}}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:40;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;font-size:14px;animation:up .25s ease-out}
+
+
+@media (max-width:1000px){
+  .timing{grid-template-columns:1fr;gap:36px;padding-top:24px}
+  .side{position:static;border-left:0;padding-left:0;display:block}
+  .feedbox{display:none}
+  .settings{grid-template-columns:1fr;gap:0;padding-top:16px}
+  .snav{position:sticky;top:56px;z-index:5;flex-direction:row;overflow-x:auto;background:var(--bg);padding:8px 16px;border-bottom:1px solid var(--line);margin:0 -16px}
+  .snav button{flex:none}
+}
+@media (max-width:720px){
+  .page{padding:0 16px}
+  header .page{height:56px;gap:8px}
+  .brand .c5,.hbtn .lbl{display:none}
+  .clock{font-size:52px}
+  h1{font-size:24px}
+  .lb .cols{display:none}
+  .practice .row,.race .row{grid-template-columns:20px minmax(0,1fr) auto;grid-template-areas:"p w a" "p s s";height:auto;padding:12px 4px;row-gap:4px;column-gap:10px}
+  .row .pos{grid-area:p;align-self:start;margin-top:1px}
+  .row .who{grid-area:w}
+  .row .n{display:none}
+  .row .n.a{display:block;grid-area:a;font-weight:550}
+  .row .sub{display:flex!important;grid-area:s;gap:14px;font-size:13px;color:var(--ink-3);padding-left:18px}
+  .row .sub b{color:var(--ink-2);font-weight:500;margin-left:4px}
+  .row .sub b.fast{color:var(--fast)}
+  .srow{grid-template-columns:1fr;gap:10px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.pop{position:fixed;right:max(28px,calc((100vw - 1240px)/2 + 28px));top:60px;z-index:25;width:320px;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.12);padding:6px;font-size:13px}
+.pop div{display:flex;justify-content:space-between;gap:12px;padding:8px 10px}
+.pop div span:first-child{color:var(--ink-2)}
+.pop div span:last-child{text-align:right}
+.hbtn b.down{background:var(--stop);box-shadow:0 0 0 3px color-mix(in srgb,var(--stop) 22%,transparent)}
+.hbtn b.wait{background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 22%,transparent)}
+.banner{margin:24px 0 0;padding:12px 16px;border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));border-radius:10px;font-size:14px;color:var(--ink-2)}
+.banner b{color:var(--ink);font-weight:550}
+.cta[disabled],.btn[disabled]{opacity:.45;cursor:default}
+.chs{border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.chs-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.chs-head b{font-weight:500}
+.ch{display:grid;grid-template-columns:34px 22px minmax(90px,1fr) 190px 110px;gap:14px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line-2)}
+.ch:last-child{border-bottom:0}
+.ch.off > :not(:first-child){opacity:.45}
+.ch .swatch{width:18px;height:18px;border-radius:50%;background:var(--c);border:0;padding:0}
+.ch .inp{width:100%}
+.ch .inp input,.ch .inp select{width:100%;text-align:left}
+.ch.dirty{background:color-mix(in srgb,var(--warn) 7%,transparent)}
+@media (max-width:720px){.ch{grid-template-columns:34px 18px minmax(0,1fr);row-gap:8px}.ch .band,.ch .thr{grid-column:3}}
+/* link quality */
+.bars{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
+.bars i{width:3px;border-radius:1px;background:var(--line)}
+.bars i:nth-child(1){height:5px} .bars i:nth-child(2){height:8px} .bars i:nth-child(3){height:12px}
+.bars.q3 i,.bars.q2 i:nth-child(-n+2){background:var(--go)}
+.bars.q1 i:nth-child(1){background:var(--warn)}
+.pill{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:11px;font-size:12px;font-weight:550;white-space:nowrap}
+.pill.good{background:color-mix(in srgb,var(--go) 14%,transparent);color:var(--go)}
+.pill.check{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.pill.bad{background:color-mix(in srgb,var(--stop) 14%,transparent);color:var(--stop)}
+.pill.wait{background:var(--line-2);color:var(--ink-3)}
+.qual{display:flex;align-items:center;gap:12px;padding:10px;border-bottom:1px solid var(--line-2);margin-bottom:4px}
+.qual p{margin:0;font-size:13px;color:var(--ink-2)}
+/* signal view */
+.sig{padding:36px 0 120px}
+.sig-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:24px}
+.sig-head p{margin:4px 0 0;color:var(--ink-2);font-size:14px;max-width:72ch}
+.sigs{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}
+.sc{border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.sc-top{display:flex;align-items:center;gap:10px}
+.sc-top b{font-weight:550}
+.sc-top small{color:var(--ink-3);font-size:13px}
+.sc-top .pill{margin-left:auto}
+.meter{position:relative;height:14px;border-radius:7px;background:var(--line-2);margin:20px 0 6px}
+.meter .room{position:absolute;top:0;bottom:0;left:0;border-radius:7px;background:color-mix(in srgb,var(--ink-3) 22%,transparent)}
+.meter .lvl{position:absolute;top:3px;bottom:3px;left:0;border-radius:4px;background:var(--ink-3);transition:width .25s linear,background .2s}
+.meter .lvl.near{background:var(--warn)} .meter .lvl.pass{background:var(--go)}
+.meter .trig{position:absolute;top:-6px;bottom:-6px;width:2px;margin-left:-1px;background:var(--ink);border-radius:1px}
+.meter .pk{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--fast)}
+.sc-now{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--ink-3)}
+.sc-now b{color:var(--ink);font-weight:550}
+.sc-say{font-size:14px;color:var(--ink-2);margin:12px 0 0;min-height:42px}
+.sc-act{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}
+.sc canvas{display:block;width:100%;height:130px;margin-top:14px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--ink-3);margin-top:8px}
+.legend i{display:inline-block;width:12px;height:2px;vertical-align:middle;margin-right:6px;background:var(--c)}
+/* system */
+.hwgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.hwc{border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.hwc h3{color:var(--ink);font-size:14px;font-weight:550;margin:0 0 8px}
+.hwc dl{margin:0;display:grid;grid-template-columns:1fr auto;gap:5px 12px;font-size:13px}
+.hwc dt{color:var(--ink-2)} .hwc dd{margin:0;text-align:right}
+.hwc dd.bad{color:var(--stop)} .hwc dd.warn{color:var(--warn)} .hwc dd.ok{color:var(--go)} .hwc dd.unk{color:var(--ink-3)}
+.note{font-size:13px;color:var(--ink-2);margin:10px 0 0;white-space:pre-wrap}
+.note.bad{color:var(--stop)} .note.ok{color:var(--go)}
+.confirm{margin-top:12px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));border-radius:10px;font-size:14px}
+.confirm p{margin:0 0 10px}
+progress{width:220px;accent-color:var(--ink)}
+input[type=file]{font-size:13px;color:var(--ink-2)}
+input[type=color]{width:40px;height:30px;border:1px solid var(--line);border-radius:7px;background:none;padding:2px;cursor:pointer}
+input[type=range]{accent-color:var(--ink);width:170px}
+.links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}
+.links a{color:var(--ink)}
+</style>
+</head>
+<body>
+<header>
+  <div class="page">
+    <a class="brand" href="#">
+      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 5.5V11l3.6 2.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span style="color:inherit;font-weight:600" id="brandname">C5</span><span class="c5" id="brandsub">lap timer</span>
+    </a>
+    <div class="seg" id="modeseg" role="group" aria-label="Mode"><i></i><button data-mode="practice">Practice</button><button data-mode="race">Race</button></div>
+    <span class="sp"></span>
+    <button class="hbtn" id="live" aria-expanded="false" aria-controls="pop"><span id="liveicon" style="display:flex"><b class="wait"></b></span><span class="lbl" id="livetxt">Connecting</span></button>
+    <a class="hbtn" id="siglink" href="#signal"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 9h2l2-5 3 9 2-6 1.5 2h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="lbl">Signal</span></a>
+    <a class="hbtn" id="setlink" href="#settings"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h7M12 4h2M2 12h2M7 12h7M9.5 2v4M4.5 10v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg><span class="lbl">Settings</span></a>
+  </div>
+</header>
+<div class="pop" id="pop" hidden></div>
+<main class="page" id="main"></main>
+<div id="toast" class="toast" hidden></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// ---------- what this page keeps in the browser ----------
+const BANDS = {
+  R: [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917], F: [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880],
+  A: [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725], B: [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866],
+  E: [5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945], L: [5362, 5399, 5436, 5473, 5510, 5547, 5584, 5621],
+};
+const BAND_NAMES = {R: "Raceband", F: "Fatshark", A: "Boscam A", B: "Boscam B", E: "Boscam E", L: "Lowband"};
+const MIN_MHZ = 5180, MAX_MHZ = 5917;
+const COLORS = ["#E5484D", "#12A594", "#F76B15", "#F5A524", "#D6409F", "#0091FF", "#3E63DD", "#8E8E93"];
+const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return `${mhz}`; };
+const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), colors: COLORS.slice(), minLap: 4000, maxLap: 60000,
+                  race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0},
+                  sigMode: "simple", callouts: {on: true, time: true, voice: "", rate: 1.1}};
+let prefs;
+try { prefs = {...DEFAULTS, ...JSON.parse(localStorage.getItem("c5gate") || "{}")}; } catch (e) { prefs = {...DEFAULTS}; }
+const savePrefs = () => localStorage.setItem("c5gate", JSON.stringify(prefs));
+
+// ---------- from the timer or the base station ----------
+let st = null, gotAt = 0, reachable = true, next = 0, run = null, lastN = 0;
+const passes = [];                 // {n, boot, id, seat, ms, peak}, oldest first
+const direct = () => st?.via === "timer";             // the timer's own page, not over the gate link
+const server = () => !st ? "the page's server" : direct() ? "the timer" : "the base station";
+const online = () => reachable && !!st && (direct() || !!st.link?.up);   // the timer can be reached now
+const timerNow = () => st?.timer?.now != null ? st.timer.now + (performance.now() - gotAt) : 0;
+const boot = () => st?.timer?.boot || 0;
+const raceState = () => st?.timer?.race || 0;   // 0 stopped, 1 waiting for the start, 2 running
+let lastRace = null;               // {boot, t0, tEnd}: the race shown once it has stopped
+let prevRace = -1;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {cache: "no-store"} : {method: "POST", body, headers: {"Content-Type": "text/plain"}});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+async function command(body) {
+  for (let tries = 0; tries < 20; tries++) {
+    try { return await api("/api/cmd", body); }
+    catch (e) { if (!/too many|busy/.test(e.message)) { toast(e.message); throw e; } await new Promise(r => setTimeout(r, 300)); }
+  }
+  toast("Busy: try again in a moment"); throw new Error("busy");
+}
+async function refresh() {
+  try {
+    let s = await api(`/api/state?since=${next}`);
+    if (s.run !== run) {   // the server started again: its pass numbers start again too
+      const was = run;
+      run = s.run; lastN = 0;
+      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
+    }
+    reachable = true;
+    const fresh = s.passes.filter(p => p.n > lastN);
+    for (const p of fresh) { passes.push(p); lastN = p.n; }
+    if (passes.length > 2000) passes.splice(0, passes.length - 2000);
+    next = s.next; st = s; gotAt = performance.now();
+    if (online()) record();
+    if (fresh.length) { announce(fresh); onPasses(); }
+    const rs = raceState();
+    if (rs && st.timer.start != null) lastRace = {boot: boot(), t0: st.timer.start, tEnd: 0};
+    if (prevRace > 0 && rs === 0 && lastRace && !lastRace.tEnd) lastRace.tEnd = timerNow();
+    if (prevRace === 1 && rs === 2) tone(880, 700, .09);
+    if (prevRace !== -1 && prevRace !== rs) { tone(rs ? 520 : 440, 200); renderPanel(); }
+    prevRace = rs;
+  } catch (e) { reachable = false; }
+  renderLink();
+}
+
+// ---------- numbers ----------
+const sec = ms => ms ? (ms / 1000).toFixed(2) : "–";
+const sec1 = ms => (ms / 1000).toFixed(1);
+function clockParts(ms) { ms = Math.max(0, ms); const m = Math.floor(ms / 60000), s = Math.floor(ms % 60000 / 1000), d = Math.floor(ms % 1000 / 100); return [`${m}:${String(s).padStart(2, "0")}`, `.${d}`]; }
+const mmss = ms => clockParts(ms).join("");
+const best3Of = laps => { let b = 0; for (let i = 2; i < laps.length; i++) { const s = laps[i] + laps[i - 1] + laps[i - 2]; if (!b || s < b) b = s; } return b; };
+const avgOf = laps => laps.length ? laps.reduce((a, b) => a + b, 0) / laps.length : 0;
+const pilots = () => (st?.slots || []).map((s, seat) => ({seat, on: s.on, mhz: s.mhz, name: prefs.names[seat], c: prefs.colors[seat]})).filter(p => p.on);
+// Pass times of one seat in this timer boot, closer than the minimum lap to the one before dropped.
+function seatTimes(seat, from, to = Infinity) {
+  const out = [];
+  for (const p of passes) if (p.boot === boot() && p.seat === seat && p.ms >= from && p.ms <= to && (!out.length || p.ms - out.at(-1) >= prefs.minLap)) out.push(p.ms);
+  return out;
+}
+
+// ---------- session ----------
+let mode = new URLSearchParams(location.search).get("mode") === "race" ? "race" : "practice";
+let view = ({"#settings": "settings", "#signal": "signal"})[location.hash] || "timing";
+let rankBy = "best";
+const sessionFrom = () => prefs.session.boot === boot() ? prefs.session.from : 0;
+let ac;
+function tone(f, ms, vol = .07) {
+  try { ac = ac || new AudioContext(); const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f;
+    g.gain.setValueAtTime(vol, ac.currentTime); g.gain.exponentialRampToValueAtTime(.0001, ac.currentTime + ms / 1000);
+    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + ms / 1000); } catch (e) {}
+}
+function startRace() {
+  const r = prefs.race, delay = Math.round((r.delayMin + Math.random() * (r.delayMax - r.delayMin)) * 1000);
+  lastRace = null; command(`cmd=start&delay=${delay}`).then(() => toast("Start sent: the timer beeps the start")).catch(() => {});
+}
+const stopRace = () => command("cmd=stop").catch(() => {});
+
+function practiceView() {
+  const t = timerNow(), from = sessionFrom(); let fastest = 0, fastSeat = -1, total = 0, first = Infinity;
+  const rows = pilots().map(p => {
+    const at = seatTimes(p.seat, from);
+    if (at.length) first = Math.min(first, at[0]);
+    // A gap longer than the maximum lap time is a landing or a crash: it starts a new run.
+    const laps = at.slice(1).map((a, i) => a - at[i]).filter(l => l <= prefs.maxLap);
+    const best = laps.length ? Math.min(...laps) : 0;
+    if (best && (!fastest || best < fastest)) { fastest = best; fastSeat = p.seat; }
+    total += laps.length;
+    return {p, laps, n: laps.length, best, best3: best3Of(laps), avg: avgOf(laps), last: laps.at(-1) || 0};
+  });
+  const key = {best: r => r.best || 1e12, best3: r => r.best3 || 1e12, laps: r => -r.n}[rankBy];
+  rows.sort((a, b) => key(a) - key(b) || (a.best || 1e12) - (b.best || 1e12));
+  rows.forEach((r, i) => { r.pos = key(r) < 1e12 && (rankBy !== "laps" || r.n) ? i + 1 : 0; r.isFast = r.p.seat === fastSeat; });
+  return {rows, fastest, fastSeat, total, time: first < Infinity ? t - (from || first) : 0};
+}
+function raceView() {
+  const r = prefs.race, rs = raceState(), cur = lastRace && lastRace.boot === boot() ? lastRace : null;
+  const t0 = cur ? cur.t0 : 0, end = cur?.tEnd || timerNow(), live = rs === 2, pre = !cur || rs === 1;
+  const timeUp = r.format === "time" && end - t0 >= r.mins * 60000;
+  const rows = pilots().map(p => {
+    const at = pre ? [] : seatTimes(p.seat, t0, end);
+    const marks = r.holeshot ? at : [t0, ...at];
+    let laps = marks.slice(1).map((a, i) => a - marks[i]);
+    if (r.format === "laps") laps = laps.slice(0, r.laps);
+    const n = laps.length, done = r.format === "laps" ? n >= r.laps : timeUp && n > 0 && marks[n] - t0 >= r.mins * 60000;
+    return {p, laps, n, done, best3: best3Of(laps), avg: avgOf(laps), total: n ? marks[n] - t0 : 0, best: n ? Math.min(...laps) : 0, last: laps.at(-1) || 0};
+  });
+  rows.sort((a, b) => b.n - a.n || (a.total || 1e12) - (b.total || 1e12));
+  let fastest = 0; rows.forEach(x => { if (x.best && (!fastest || x.best < fastest)) fastest = x.best; });
+  const lead = rows[0] || {n: 0};
+  rows.forEach((x, i) => {
+    x.pos = x.n ? i + 1 : 0; x.isFast = x.best && x.best === fastest;
+    x.gap = !x.n ? "–" : i === 0 ? (x.done ? "Winner" : "Leader") : x.n < lead.n ? `+${lead.n - x.n} lap${lead.n - x.n > 1 ? "s" : ""}` : `+${((x.total - lead.total) / 1000).toFixed(2)}`;
+  });
+  return {rows, lead, timeUp, live, t0, end, cur};
+}
+function onPasses() {
+  if (view !== "timing") return;
+  if (mode === "race" && raceState() === 2) {
+    tone(1250, 70, .04);
+    const v = raceView();
+    if (v.rows.length && v.rows.every(r => r.done)) stopRace();   // everyone has finished
+  }
+  renderBoard(); renderFeed();
+}
+
+// ---------- timing view ----------
+function renderTiming() {
+  $("main").innerHTML = `<div id="banner"></div><div class="timing ${mode}">
+    <section>
+      <div class="lb-head"><div><h1>Leaderboard</h1><p id="lbsub"></p></div>${mode === "practice" ? `
+        <div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">Best 3</button><button data-rank="laps">Laps</button></div>` : ""}</div>
+      <div class="lb ${mode}"><div class="cols" id="cols"></div><div id="rows"></div></div>
+    </section>
+    <aside class="side"><div id="panel"></div><div class="feedbox"><h3>Latest passes</h3><ul class="feed" id="feed"></ul></div></aside></div>`;
+  rowEls.clear();
+  const ranked = {best: 4, best3: 6, laps: 2}[rankBy];
+  $("cols").innerHTML = (mode === "practice" ? ["", "Pilot", "Laps", "Last", "Best", "Average", "Best 3"] : ["", "Pilot", "Laps", "Last", "Best", "Average", "Total", "Gap"])
+    .map((h, i) => `<span class="${mode === "practice" && i === ranked ? "on" : ""}">${h}</span>`).join("");
+  $("lbsub").textContent = mode === "practice"
+    ? {best: "Practice, ranked by best lap", best3: "Practice, ranked by best three laps in a row", laps: "Practice, ranked by laps flown"}[rankBy]
+    : prefs.race.format === "laps" ? `Race, first to ${prefs.race.laps} lap${prefs.race.laps > 1 ? "s" : ""}` : `Race, ${prefs.race.mins} minutes`;
+  renderPanel(); renderBoard(); renderFeed(); renderLink();
+  placeKnob("modeseg", `[data-mode="${mode}"]`); if (mode === "practice") placeKnob("rankseg", `[data-rank="${rankBy}"]`);
+}
+const stepper = (attrs, val, what) => `<div class="step"><button ${attrs} data-d="-1" aria-label="Less ${what}">−</button><span class="t">${val}</span><button ${attrs} data-d="1" aria-label="More ${what}">+</button></div>`;
+function renderPanel() {
+  const P = $("panel"); if (!P || view !== "timing") return;
+  const r = prefs.race, rs = raceState(), linked = online();
+  if (mode === "practice") {
+    P.innerHTML = `<div class="state">Practice session</div><div class="clock t" id="p-time"></div>
+      <dl class="kv"><dt>Laps flown</dt><dd class="t" id="p-laps"></dd><dt>Fastest lap</dt><dd class="t" id="p-fast"></dd></dl>
+      <div class="fields">
+        <div class="field"><span>Minimum lap</span>${stepper('data-cstep="minLap"', `${sec1(prefs.minLap)} s`, "minimum lap")}</div>
+        <div class="field"><span>Maximum lap</span>${stepper('data-cstep="maxLap"', `${prefs.maxLap / 1000} s`, "maximum lap")}</div>
+      </div><button class="cta ghost" data-act="clear" ${linked ? "" : "disabled"}>New session</button>`;
+  } else if (rs === 0 && lastRace?.tEnd && lastRace.boot === boot()) {
+    const w = raceView().rows[0];
+    P.innerHTML = `<div class="state">Finished in ${mmss(lastRace.tEnd - lastRace.t0)}</div>
+      ${w && w.n ? `<div class="winner"><i class="cd" style="--c:${w.p.c}"></i><b>${esc(w.p.name)} wins</b></div><div class="under t">${w.n} lap${w.n > 1 ? "s" : ""} in ${mmss(w.total)}</div>`
+                 : `<div class="winner"><b>No laps timed</b></div><div class="under">Check the channels in Settings.</div>`}
+      <button class="cta go" data-act="new">New heat</button>`;
+  } else if (rs === 0) {
+    P.innerHTML = `<div class="state">${linked ? "Ready" : "The timer cannot be reached"}</div><div class="clock t" id="p-clock"></div><div class="under" id="p-under"></div>
+      <div class="fields">
+        <div class="field"><span>Ends after</span><div class="seg sm" id="fmtseg" role="group" aria-label="Race ends after"><i></i><button data-fmt="laps">Laps</button><button data-fmt="time">Time</button></div></div>
+        <div class="field"><span>${r.format === "laps" ? "Laps" : "Minutes"}</span>${stepper("data-rstep", r.format === "laps" ? r.laps : r.mins, r.format === "laps" ? "laps" : "minutes")}</div>
+        <div class="field"><span>Holeshot</span><button class="sw" role="switch" aria-checked="${r.holeshot}" aria-label="Holeshot: the first pass starts lap 1" data-act="holeshot"></button></div>
+      </div><button class="cta go" data-act="start" ${linked && pilots().length ? "" : "disabled"}>Start race</button>`;
+    placeKnob("fmtseg", `[data-fmt="${r.format}"]`);
+  } else {
+    P.innerHTML = `<div class="state">${rs === 1 ? "Waiting for the start tone" : `<span class="dot"></span>Running`}</div>
+      <div class="clock t" id="p-clock"></div><div class="under" id="p-under"></div>
+      ${rs === 1 ? `<button class="cta ghost" data-act="abort">Cancel start</button>` : `<button class="cta hold" data-hold="stop">Hold to stop</button>`}`;
+  }
+  tickPanel();
+}
+function tickPanel() {
+  if (view !== "timing") return;
+  if (mode === "practice") {
+    const v = practiceView(); if (!$("p-time")) return;
+    $("p-time").textContent = clockParts(v.time)[0]; $("p-laps").textContent = v.total;
+    $("p-fast").innerHTML = v.fastest ? `<span class="fast">${sec(v.fastest)}</span> <span class="faint">${esc(prefs.names[v.fastSeat])}</span>` : "–";
+    return;
+  }
+  const c = $("p-clock"); if (!c) return;
+  const r = prefs.race, rs = raceState(); let ms = 0, under = "";
+  if (rs === 2) {
+    const v = raceView(), el = timerNow() - v.t0;
+    if (r.format === "time") { ms = r.mins * 60000 - el; under = v.timeUp ? "Time is up. Pilots finish their lap." : "Time left"; }
+    else { ms = el; under = `Lap ${Math.min(r.laps, (v.lead.n || 0) + 1)} of ${r.laps}`; }
+  } else if (rs === 1) { ms = r.format === "time" ? r.mins * 60000 : 0; under = "Pilots ready"; }
+  else { ms = r.format === "time" ? r.mins * 60000 : 0; under = r.format === "laps" ? `First to ${r.laps} lap${r.laps > 1 ? "s" : ""}` : `${r.mins} minutes`; }
+  const [a, b] = clockParts(ms); c.innerHTML = `${a}<span class="ms">${b}</span>`; $("p-under").textContent = under;
+}
+const rowEls = new Map();
+const CELLS = {practice: ["laps", "last", "best", "avg", "best3"], race: ["laps", "last", "best", "avg", "total", "gap"]};
+function rowEl(p) {
+  let el = rowEls.get(p.seat); if (el) return el;
+  el = document.createElement("div"); el.className = "row"; el.dataset.seat = p.seat;
+  el.innerHTML = `<span class="pos t"></span><span class="who"><i class="cd" style="--c:${p.c}"></i><b>${esc(p.name)}</b><small class="t">${label(p.mhz)}</small></span>
+    ${CELLS[mode].map(k => `<span class="n t ${k === "last" ? "a" : ""}" data-k="${k}"></span>`).join("")}<span class="sub" hidden></span>`;
+  rowEls.set(p.seat, el); return el;
+}
+function renderBoard() {
+  const box = $("rows"); if (!box || view !== "timing") return;
+  if (!st?.slots) { box.innerHTML = `<p class="empty">${!reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link."}</p>`; box.dataset.order = ""; return; }
+  const v = mode === "practice" ? practiceView() : raceView();
+  if (!v.rows.length) { box.innerHTML = `<p class="empty">No channels are on. Turn some on in Settings.</p>`; box.dataset.order = ""; return; }
+  const first = new Map(); for (const [s, el] of rowEls) if (el.isConnected) first.set(s, el.getBoundingClientRect().top);
+  const order = v.rows.map(r => r.p.seat).join();
+  if (box.dataset.order !== order || !box.firstElementChild?.classList.contains("row")) { box.innerHTML = ""; v.rows.forEach(r => box.appendChild(rowEl(r.p))); box.dataset.order = order; }
+  for (const r of v.rows) {
+    const el = rowEl(r.p), set = (k, val) => { const c = el.querySelector(`[data-k=${k}]`); if (c && c.textContent !== String(val)) c.textContent = val; };
+    el.querySelector(".pos").textContent = r.pos || "–";
+    set("laps", mode === "race" && prefs.race.format === "laps" ? `${r.n}/${prefs.race.laps}` : r.n);
+    set("last", sec(r.last)); set("best", sec(r.best)); set("avg", sec(r.avg));
+    el.querySelector("[data-k=best]").classList.toggle("fast", !!r.isFast);
+    if (mode === "practice") set("best3", r.best3 ? sec(r.best3) : "–");
+    else { set("total", r.total ? mmss(r.total) : "–"); set("gap", r.gap); }
+    el.querySelector(".sub").innerHTML = (mode === "practice"
+      ? [["Laps", r.n], ["Best", sec(r.best), r.isFast ? "fast" : ""], ["Avg", sec(r.avg)]]
+      : [["Laps", prefs.race.format === "laps" ? `${r.n}/${prefs.race.laps}` : r.n], ["Best", sec(r.best), r.isFast ? "fast" : ""], ["Gap", r.gap]])
+      .map(([k, val, c]) => `<span>${k}<b class="t ${c || ""}">${val}</b></span>`).join("");
+  }
+  for (const [s, el] of rowEls) {   // rows slide to a new place when the order changes
+    const was = first.get(s); if (was === undefined) continue;
+    const dy = was - el.getBoundingClientRect().top;
+    if (Math.abs(dy) > 1) el.animate([{transform: `translateY(${dy}px)`}, {transform: "none"}], {duration: 400, easing: "cubic-bezier(.3,.7,.2,1)"});
+  }
+}
+function renderFeed() {
+  if (view !== "timing" || !$("feed")) return;
+  const v = mode === "race" ? raceView() : null, from = mode === "race" ? v.t0 : sessionFrom();
+  const on = new Set(pilots().map(p => p.seat));
+  const list = mode === "race" && (!v.cur || raceState() === 1) ? [] : passes.filter(x => x.boot === boot() && on.has(x.seat) && x.ms >= from && (mode !== "race" || !v.cur.tEnd || x.ms <= v.cur.tEnd)).slice(-5).reverse();
+  if (!list.length) { $("feed").innerHTML = `<li class="none">${mode === "race" ? "None yet" : "Fly through the gate to log a pass."}</li>`; return; }
+  $("feed").innerHTML = list.map(x => {
+    const prev = passes.filter(y => y.boot === x.boot && y.seat === x.seat && y.ms < x.ms && y.ms >= from).at(-1);
+    const what = prev ? (x.ms - prev.ms > prefs.maxLap && mode === "practice" ? "New run" : sec(x.ms - prev.ms)) : mode === "race" && prefs.race.holeshot ? "Holeshot" : mode === "race" ? sec(x.ms - v.t0) : "Start";
+    return `<li><i class="cd" style="--c:${prefs.colors[x.seat]}"></i><span>${esc(prefs.names[x.seat])}</span><span class="t">${what}</span></li>`;
+  }).join("");
+}
+
+// ---------- link status ----------
+// The gate link in words: answers that arrive, and how much signal is left.
+function linkQuality(L) {
+  if (!L?.up) return {q: 0, word: L?.polls ? "No link" : "Connecting", cls: L?.polls ? "bad" : "wait",
+    tip: L?.polls ? "The timer does not answer. Check that it is on and within range: it keeps the passes until the link is back." : "Waiting for the first answer from the timer."};
+  if (L.loss <= 3 && L.snr >= 6) return {q: 3, word: "Strong", cls: "good", tip: "Every answer arrives, with signal to spare."};
+  if (L.loss <= 15 && L.snr >= 0) return {q: 2, word: "Good", cls: "good", tip: "Passes and commands arrive within a fraction of a second."};
+  return {q: 1, word: "Weak", cls: "check", tip: "Answers go missing, so passes arrive late. Move the base station closer, or raise either antenna."};
+}
+const barsIcon = q => `<span class="bars q${q}" aria-hidden="true"><i></i><i></i><i></i></span>`;
+function renderLink() {
+  const L = st?.link;
+  $("brandname").textContent = !st ? "C5" : direct() ? "Timer" : "Gate";
+  $("brandsub").textContent = !st ? "lap timer" : direct() ? "C5 lap timer" : "C5 base station";
+  let rows, head = "";
+  if (!reachable || !st) {
+    $("liveicon").innerHTML = `<b class="${reachable ? "wait" : "down"}"></b>`;
+    $("livetxt").textContent = reachable ? "Connecting" : "Offline";
+    rows = [["Page server", reachable ? "Waiting" : "Not reachable"]];
+  } else if (direct()) {
+    $("liveicon").innerHTML = `<b class="${st.scanning ? "" : "down"}"></b>`;
+    $("livetxt").textContent = st.scanning ? "Timer" : "Receiver fault";
+    rows = [["Connection", "Straight to the timer"], ["5.8 GHz receiver", st.scanning ? "Scanning" : `Not scanning (${esc(st.scan)})`],
+      ["Timer", `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}`]];
+  } else {
+    const q = linkQuality(L);
+    $("liveicon").innerHTML = barsIcon(q.q);
+    $("livetxt").textContent = q.word;
+    head = `<div class="qual"><span class="pill ${q.cls}">${q.word}</span><p>${q.tip}</p></div>`;
+    rows = [
+      ["Gate link", L.up ? `Up, last answer ${L.age} ms ago` : L.polls ? "No answer" : "Starting"],
+      ["Answers missing", `${L.loss} % of the last polls`],
+      ["Signal at base", L.rssi != null ? `${L.rssi} dBm, ${L.snr} dB above the noise` : "–"],
+      ["Signal at timer", L.up_rssi != null ? `${L.up_rssi} dBm` : "–"],
+      ["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"],
+      ["Polls answered", `${L.replies} of ${L.polls}`],
+      ["Timer", st.timer ? `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
+      ["Commands", st.cmd.pending ? `${st.cmd.pending} waiting` : st.cmd.error ? esc(st.cmd.error) : "none waiting"],
+      ["Modem", esc(L.modem || "not heard yet")]];
+  }
+  $("pop").innerHTML = head + rows.map(([k, v]) => `<div><span>${k}</span><span>${v}</span></div>`).join("");
+  if (view === "settings" && $("linkinfo")) $("linkinfo").innerHTML = $("pop").innerHTML;
+  const b = $("banner");
+  if (b) b.innerHTML = !st || online() && (!direct() || st.scanning) ? ""
+    : !reachable ? `<div class="banner"><b>${server()[0].toUpperCase()}${server().slice(1)} does not answer.</b> Check its cable or Wi-Fi.</div>`
+    : direct() ? `<div class="banner"><b>The 5.8 GHz receiver is not scanning (${esc(st.scan)}).</b> No passes are timed until it is. See the log under Settings → System.</div>`
+    : `<div class="banner"><b>The timer does not answer over the gate link.</b> Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.</div>`;
+}
+
+// ---------- signal (5.8 GHz) ----------
+const DB = 64;                       // LapRF signal units per dB
+const HIST_MS = 30000;
+const hist = Array.from({length: 8}, () => []);   // [{at, v}] per seat, performance.now() times
+function record() {
+  const L = st?.timer?.levels; if (!L) return;
+  const at = performance.now();
+  L.forEach((v, i) => { const h = hist[i]; h.push({at, v}); while (h.length && at - h[0].at > HIST_MS) h.shift(); });
+}
+// The level with nothing flying through: the low tenth of the last 30 s.
+function roomLevel(i) {
+  const h = hist[i]; if (h.length < 20) return null;
+  const v = h.map(x => x.v).sort((a, b) => a - b); return v[Math.floor(v.length / 10)];
+}
+// The highest of this seat's last three passes in the last five minutes.
+function passPeak(i) {
+  const t = timerNow(), mine = passes.filter(p => p.boot === boot() && p.seat === i && t - p.ms < 300000).slice(-3);
+  return mine.length ? Math.max(...mine.map(p => p.peak)) : null;
+}
+const dB = x => `${(x / DB).toFixed(1)} dB`;
+// Is this trigger level good, and what to change if not.
+function verdict(i, t) {
+  const room = roomLevel(i), pk = passPeak(i);
+  if (room == null) return {cls: "wait", word: "Measuring", say: "Measuring the room level for a few seconds…"};
+  if (t - room < 2 * DB) { const fix = Math.round(room + 6 * DB);
+    return {cls: "bad", word: "Too low", fix, say: `The trigger is only ${dB(t - room)} above the room level, so the timer may count passes nobody flew. Raise it to about ${fix}.`}; }
+  if (pk == null) return {cls: "wait", word: "No pass yet", say: `${dB(t - room)} above the room level. Fly or carry the quad through the gate to check how passes look.`};
+  if (pk - room < 4 * DB) return {cls: "bad", word: "Faint", say: `Passes stand only ${dB(pk - room)} above the room level. Check the video transmitter's power and antenna, and that the channel matches the quad.`};
+  if (pk - t < 3 * DB) { const fix = Math.round(room + (pk - room) * 0.55);
+    return {cls: "check", word: "Weak passes", fix, say: `Passes peak only ${dB(pk - t)} above the trigger, so some may be missed. Lower it to about ${fix}.`}; }
+  return {cls: "good", word: "Good", say: `${dB(t - room)} above the room level, and passes peak ${dB(pk - t)} above the trigger.`};
+}
+const sigEdit = {};                  // seat -> trigger level being edited, not sent yet
+function renderSignal() {
+  const on = pilots();
+  $("main").innerHTML = `<div id="banner"></div><div class="sig">
+    <div class="sig-head"><div><h1>Signal</h1><p>Each channel's 5.8 GHz signal at the gate. A pass starts when it rises above the trigger level, so the trigger must sit clearly above the room level and clearly below a pass.</p></div>
+      <div class="seg sm" id="sigseg" role="group" aria-label="View"><i></i><button data-sig="simple">Simple</button><button data-sig="graph">Graph</button></div></div>
+    ${!st?.slots ? `<p class="empty">Waiting for the timer's channels.</p>` : !on.length ? `<p class="empty">No channels are on. Turn some on in Settings.</p>`
+      : `<div class="sigs">${on.map(p => `<div class="sc" data-sc="${p.seat}" style="--c:${p.c}">
+        <div class="sc-top"><i class="cd big" style="--c:${p.c}"></i><b>${esc(p.name)}</b><small class="t">${label(p.mhz)} · ${p.mhz} MHz</small><span class="pill wait" data-k="pill">…</span></div>
+        ${prefs.sigMode === "graph" ? `<canvas data-cv="${p.seat}" height="130"></canvas>
+          <div class="legend"><span><i style="--c:${p.c}"></i>Signal</span><span><i style="--c:var(--ink)"></i>Trigger</span><span><i style="--c:var(--ink-3)"></i>Room level</span><span><i style="--c:var(--fast)"></i>Passes</span></div>`
+        : `<div class="meter"><span class="room" data-k="room"></span><span class="lvl" data-k="lvl"></span><span class="pk" data-k="pk" hidden></span><span class="trig" data-k="trig"></span></div>`}
+        <div class="sc-now"><span data-k="now"></span><span data-k="room2"></span></div>
+        <p class="sc-say" data-k="say"></p>
+        <div class="sc-act"><span class="faint" style="font-size:13px">Trigger</span>${stepper(`data-tstep="${p.seat}"`, "", "trigger level, 1 dB a step")}<button class="btn" data-k="fix" data-fix="${p.seat}" hidden></button><button class="btn dark" data-tsend="${p.seat}" hidden>Send to timer</button></div>
+      </div>`).join("")}</div>`}</div>`;
+  placeKnob("sigseg", `[data-sig="${prefs.sigMode}"]`);
+  renderLink(); tickSignal();
+}
+function tickSignal() {
+  if (view !== "signal") return;
+  // The canvas needs plain colours, not light-dark(): let the browser resolve them.
+  const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), color = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
+  for (const el of document.querySelectorAll("[data-sc]")) {
+    const i = +el.dataset.sc, slot = st?.slots?.[i]; if (!slot) continue;
+    const t = sigEdit[i] ?? slot.t, h = hist[i], lvl = h.at(-1)?.v ?? 0, room = roomLevel(i), pk = passPeak(i), v = verdict(i, t);
+    const k = n => el.querySelector(`[data-k=${n}]`);
+    k("pill").className = `pill ${v.cls}`; k("pill").textContent = v.word;
+    k("say").textContent = v.say; el.querySelector(".step span").textContent = t;
+    k("room2").textContent = room != null ? `Room level ${room}` : "";
+    k("now").innerHTML = !h.length ? "No reading yet" : lvl >= t ? `<b>Passing</b> · ${dB(lvl - t)} above the trigger`
+      : lvl >= t - 3 * DB ? `<b>Close</b> · ${dB(t - lvl)} below the trigger` : `<b>Quiet</b> · ${dB(t - lvl)} below the trigger`;
+    const fix = k("fix"); fix.hidden = v.fix == null || v.fix === t; if (v.fix != null) { fix.textContent = `Use ${v.fix}`; fix.dataset.val = v.fix; }
+    el.querySelector("[data-tsend]").hidden = sigEdit[i] == null || sigEdit[i] === slot.t;
+    const pct = x => `${Math.max(0, Math.min(100, x / 4096 * 100))}%`;
+    if (k("lvl")) {
+      k("lvl").style.width = pct(lvl); k("lvl").className = `lvl ${lvl >= t ? "pass" : lvl >= t - 3 * DB ? "near" : ""}`;
+      k("trig").style.left = pct(t); k("room").style.width = room != null ? pct(room) : "0";
+      k("pk").hidden = pk == null; if (pk != null) k("pk").style.left = pct(pk);
+    }
+    const cv = el.querySelector("canvas"); if (!cv) continue;
+    const w = cv.clientWidth, hgt = cv.clientHeight, dpr = devicePixelRatio || 1;
+    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+    const now = performance.now(), vals = h.map(x => x.v).concat([t, pk ?? t, room ?? t]);
+    const lo = Math.max(0, Math.min(...vals) - 2 * DB), hi = Math.min(4096, Math.max(...vals) + 2 * DB);
+    const x = at => w - (now - at) / HIST_MS * w, y = val => hgt - 4 - (val - lo) / Math.max(1, hi - lo) * (hgt - 8);
+    g.lineWidth = 1; g.strokeStyle = color("--line"); g.beginPath(); g.moveTo(0, hgt - .5); g.lineTo(w, hgt - .5); g.stroke();
+    if (room != null) { g.strokeStyle = color("--ink-3"); g.setLineDash([2, 3]); g.beginPath(); g.moveTo(0, y(room)); g.lineTo(w, y(room)); g.stroke(); }
+    g.strokeStyle = color("--ink"); g.setLineDash([5, 4]); g.beginPath(); g.moveTo(0, y(t)); g.lineTo(w, y(t)); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = el.style.getPropertyValue("--c"); g.lineWidth = 1.8; g.lineJoin = "round"; g.beginPath();
+    h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v))); g.stroke();
+    g.fillStyle = color("--fast");
+    for (const p of passes) if (p.boot === boot() && p.seat === i) { const at = gotAt + (p.ms - st.timer.now); if (now - at < HIST_MS) { g.beginPath(); g.arc(x(at), y(p.peak), 3.5, 0, 7); g.fill(); } }
+  }
+}
+async function sendTrigger(i) {
+  const slot = st.slots[i], t = Math.max(0, Math.min(4096, Math.round(sigEdit[i])));
+  await command(`cmd=slot&seat=${i}&on=${slot.on ? 1 : 0}&mhz=${slot.mhz}&t=${t}`);
+  delete sigEdit[i]; toast(`Trigger ${t} sent to the timer`); tickSignal();
+}
+
+// ---------- callouts (spoken by this browser) ----------
+const canSpeak = "speechSynthesis" in window;
+let voices = [];
+function loadVoices() { voices = canSpeak ? speechSynthesis.getVoices() : []; if (view === "settings" && $("voice")) renderVoices(); }
+if (canSpeak) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+function say(text) {
+  if (!canSpeak) return;
+  const u = new SpeechSynthesisUtterance(text), c = prefs.callouts;
+  const v = voices.find(x => x.name === c.voice) || voices.find(x => /^en/.test(x.lang)); if (v) u.voice = v;
+  u.rate = c.rate; speechSynthesis.speak(u);
+}
+const spoken = ms => (ms / 1000).toFixed(1);
+// New passes: the pilot's name and lap, as the leaderboard counts it.
+function announce(list) {
+  const c = prefs.callouts; if (!c.on || !canSpeak) return;
+  const now = timerNow(), rs = raceState(), v = mode === "race" ? raceView() : null;
+  for (const p of list) {
+    if (p.boot !== boot() || now - p.ms > 5000 || !st?.slots?.[p.seat]?.on) continue;
+    const name = prefs.names[p.seat];
+    if (mode === "race") {
+      if (rs !== 2 || !v.cur || p.ms < v.t0) continue;
+      const at = seatTimes(p.seat, v.t0, p.ms);
+      if (at.at(-1) !== p.ms) continue;   // inside the minimum lap
+      const prev = at.length > 1 ? at.at(-2) : prefs.race.holeshot ? null : v.t0;
+      say(prev == null ? `${name}, holeshot` : c.time ? `${name}, ${spoken(p.ms - prev)}` : name);
+    } else {
+      const at = seatTimes(p.seat, sessionFrom(), p.ms);
+      if (at.at(-1) !== p.ms) continue;
+      const lap = at.length > 1 ? p.ms - at.at(-2) : 0;
+      say(c.time && lap && lap <= prefs.maxLap ? `${name}, ${spoken(lap)}` : name);
+    }
+  }
+}
+
+// ---------- settings ----------
+let draft = null;   // the seats being edited: [{on, mhz, t}]
+let tmr = null, tmrBusy = false;   // GET /api/timer (the timer's own page)
+let stn = null, stnBusy = false;   // GET /api/station (the base station)
+const srow = (title, note, ctl, id = "") => `<div class="srow"><span><b>${title}</b>${note != null ? `<small ${id ? `id="${id}"` : ""}>${note}</small>` : ""}</span>${ctl}</div>`;
+const sw = (on, attrs, what) => `<button class="sw" role="switch" aria-checked="${!!on}" aria-label="${what}" ${attrs}></button>`;
+function sections() {
+  return [["channels", "Channels"], ["start", "Race start"], ["callouts", "Callouts"],
+    ...(direct() ? [["timer", "Timer"], ["leds", "LEDs and sound"], ["system", "System"]] : [["wifi", "Wi-Fi"], ["link", "Gate link"]])];
+}
+function renderSettings() {
+  if (!draft && st?.slots) draft = st.slots.map(s => ({...s}));
+  if (st && direct() && !tmr && !tmrBusy) loadTimer();
+  if (st && !direct() && !stn && !stnBusy) loadStation();
+  const dirty = draft && st?.slots ? draft.map((d, i) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz || d.t !== st.slots[i].t) : [];
+  // The first band that has the frequency is the one shown (5880 MHz is R7 and F8).
+  const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x} MHz</option>`).join("")}</optgroup>`).join("")
+    + (label(mhz) === `${mhz}` && mhz ? `<option value="${mhz}" selected>${mhz} MHz</option>` : "");
+  const c = prefs.callouts, via = direct() ? "on the timer" : "on the timer over the gate link";
+  $("main").innerHTML = `<div class="settings"><nav class="snav" aria-label="Settings sections">${sections().map(([id, t]) => `<button data-goto="${id}">${t}</button>`).join("")}</nav><div class="scontent">
+    <h1>Settings</h1><p class="lead">${!st ? "Waiting for the timer…" : direct() ? "You are on the timer's own page. Channels and the timer's settings are saved on the timer; names, colours, lap rules and callouts stay in this browser."
+      : "You are on the base station's page. Channels are set on the timer over the gate link; names, colours, lap rules and callouts stay in this browser."}</p>
+    <section class="sec" id="s-channels"><h2>Channels</h2><p>One channel per pilot's video frequency, set ${via}. A pass starts when the signal rises above the trigger level: the Signal page shows whether it sits right.</p>
+      ${draft ? `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8 channels on</b>
+        <div class="btns"><button class="btn" data-act="discard" ${dirty.some(Boolean) ? "" : "disabled"}>Discard</button><button class="btn dark" data-act="savech" ${dirty.some(Boolean) ? "" : "disabled"}>Send to timer</button></div></div>
+        ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${dirty[i] ? "dirty" : ""}" style="--c:${prefs.colors[i]}">
+          ${sw(d.on, `data-chon="${i}"`, `Channel ${i + 1} on`)}
+          <button class="swatch" data-color="${i}" aria-label="Change colour"></button>
+          <span class="inp"><input value="${esc(prefs.names[i])}" data-name="${i}" aria-label="Pilot name ${i + 1}" maxlength="20"></span>
+          <span class="inp band"><select data-mhz="${i}" aria-label="Frequency ${i + 1}">${opts(d.mhz)}</select></span>
+          <span class="inp thr"><input type="number" min="0" max="4096" step="10" value="${d.t}" data-thr="${i}" aria-label="Trigger level ${i + 1}"></span></div>`).join("")}</div>`
+      : `<p class="empty">${!reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link."}</p>`}
+    </section>
+    <section class="sec" id="s-start"><h2>Race start</h2><p>The timer beeps the start a random time after Start race.</p>
+      ${srow("Earliest start", null, `<span class="inp"><input type="number" min="0" max="30" step="1" value="${prefs.race.delayMin}" data-delay="delayMin"><em>s</em></span>`)}
+      ${srow("Latest start", null, `<span class="inp"><input type="number" min="0" max="30" step="1" value="${prefs.race.delayMax}" data-delay="delayMax"><em>s</em></span>`)}</section>
+    <section class="sec" id="s-callouts"><h2>Callouts</h2><p>${canSpeak ? "This browser says each pilot's name and lap time as they pass. Keep the page open on the device with the speaker." : "This browser cannot speak, so callouts stay silent here."}</p>
+      ${srow("Call out passes", null, sw(c.on, 'data-call="on"', "Call out passes"))}
+      ${srow("Say the lap time", "Off: only the name.", sw(c.time, 'data-call="time"', "Say the lap time"))}
+      ${srow("Voice", null, `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`)}
+      ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</section>
+    ${direct() ? timerSections() : `
+    <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
+      ${srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote")}</section>
+    <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer five times a second over LoRa at 2440 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>`}
+  </div></div>`;
+  renderLink(); renderWifi(); renderVoices(); renderHw();
+}
+function timerSections() {
+  const l = tmr?.leds;
+  return `<section class="sec" id="s-timer"><h2>Timer</h2><p>Saved on the timer at once.</p>
+      ${!tmr ? `<p class="empty">Asking the timer…</p>` : `
+      ${srow("Network name", `The timer answers at <b class="t">${esc(tmr.name)}.local</b> on the network.`, `<span class="btns"><span class="inp"><input id="tname" value="${esc(tmr.name)}" maxlength="32" style="width:150px;text-align:left" aria-label="Network name"></span><button class="btn" data-act="savename">Save</button></span>`)}
+      ${srow("Pass end", "A pass ends when the signal falls this far below the trigger level. Larger counts a wobbling signal as one pass.", `<span class="btns">${stepper('data-dropstep', `${(tmr.drop / DB).toFixed(2)} dB`, "pass end")}<button class="btn" data-act="savedrop">Save</button></span>`)}
+      ${srow("Minimum lap on the timer", "Set by a LapRF program such as LiveTime. This page uses its own minimum lap.", `<span class="t">${sec1(tmr.min_lap_ms)} s</span>`)}`}</section>
+    <section class="sec" id="s-leds"><h2>LEDs and sound</h2><p>The timer flashes each pilot's colour from Channels above on their pass.</p>
+      ${!l ? `<p class="empty">Asking the timer…</p>` : `
+      ${srow("Brightness", null, `<span class="btns"><input type="range" min="0" max="100" value="${l.brightness}" id="lbr" aria-label="Brightness"><span class="t" id="lbrv" style="width:44px;text-align:right">${l.brightness} %</span></span>`)}
+      ${srow("Idle colour", null, `<input type="color" id="lidle" value="${l.idle}" aria-label="Idle colour">`)}
+      ${srow("Flash on a pass", null, `<span class="inp"><input type="number" min="50" max="3000" step="50" value="${l.flashMs}" id="lflash"><em>ms</em></span>`)}
+      ${srow("Beep on a pass", "The timer's own buzzer.", sw(l.beep, 'data-act="beep"', "Beep on a pass"))}
+      <div class="btns" style="margin-top:14px"><button class="btn dark" data-act="saveleds">Save LEDs</button><button class="btn" data-act="testleds">Test flash</button></div>`}</section>
+    <section class="sec" id="s-system"><h2>System</h2><p id="hwmsg">Loading the hardware report…</p>
+      <div class="hwgrid" id="hwgrid"></div>
+      <h3 style="margin-top:28px">Hardware tests</h3>
+      <div class="btns"><button class="btn" data-test="buzzer">Sound buzzer</button><button class="btn" data-test="leds">Flash LEDs</button><button class="btn" data-act="loraask" id="t-lora">LoRa transmit test…</button></div>
+      <div class="confirm" id="loraconfirm" hidden><p><b>Transmit 5 LoRa packets at 2.4 GHz, −18 dBm?</b> Only where 2.4 GHz transmissions are allowed.</p>
+        <div class="btns"><button class="btn dark" data-test="lora_tx">Transmit 5 packets</button><button class="btn" data-act="lorano">Cancel</button></div></div>
+      <p class="note" id="testmsg" role="status"></p>
+      <h3 style="margin-top:28px">Firmware update</h3>
+      <p class="note" style="margin:0 0 10px">Pick <b>firmware.bin</b> (not the .elf). The timer restarts when it is written and keeps the new firmware only if it gets back on the network. Running now: <b id="fwnow">unknown</b>.</p>
+      <div class="btns"><input type="file" id="fwfile" accept=".bin,application/octet-stream"><button class="btn dark" data-act="upload" id="fwgo">Upload and restart</button></div>
+      <div class="btns" id="fwprog" hidden style="margin-top:10px;align-items:center"><progress id="fwbar" max="1" value="0"></progress><span class="t" id="fwpct"></span></div>
+      <p class="note" id="fwmsg" role="status"></p>
+      <h3 style="margin-top:28px">Diagnostics</h3>
+      <div class="links"><a href="/status">Status page</a><a href="/log">Log</a><a href="/update">Plain update page</a></div>
+      <p class="note">LapRF for LiveTime on TCP port 5403.</p></section>`;
+}
+function renderVoices() {
+  const s = $("voice"); if (!s) return;
+  const list = voices.filter(v => /^en|^sv/.test(v.lang));
+  s.innerHTML = `<option value="">Default</option>` + list.map(v => `<option ${v.name === prefs.callouts.voice ? "selected" : ""}>${esc(v.name)}</option>`).join("");
+}
+function renderWifi() {
+  if (!$("wifiseg")) return;
+  if (!stn) { $("wifinote").textContent = stnBusy ? "Asking the base station…" : "The base station did not answer."; return; }
+  const w = stn.wifi;
+  placeKnob("wifiseg", `[data-wifi="${w.mode}"]`);
+  $("wifinote").textContent = (w.on ? `On: ${w.ssid}, password c5laptimer, open http://${w.ip}. ${w.clients} connected.` : `Off.`) +
+    ({auto: " Auto: on when no computer has the USB port.", on: " Always on, also next to a computer.", off: " The base station is then reachable over USB only."}[w.mode]);
+}
+async function loadStation(body) {
+  stnBusy = true;
+  try { stn = await api("/api/station", body); } catch (e) { toast(e.message); }
+  stnBusy = false; renderWifi();
+}
+async function loadTimer() {
+  tmrBusy = true;
+  try { tmr = await api("/api/timer"); } catch (e) { toast(`Timer settings: ${e.message}`); }
+  tmrBusy = false;
+  if (view === "settings" && direct()) { const y = scrollY; renderSettings(); scrollTo(0, y); }
+}
+// The timer's settings forms, sent like a form.
+const post = (path, data) => api(path, new URLSearchParams(data).toString());
+async function saveChannels() {
+  const jobs = draft.map((d, i) => ({d, i})).filter(({d, i}) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz || d.t !== st.slots[i].t);
+  for (const {d, i} of jobs) {
+    if (d.on && (d.mhz < MIN_MHZ || d.mhz > MAX_MHZ)) { toast(`Channel ${i + 1}: ${d.mhz} MHz is outside ${MIN_MHZ}-${MAX_MHZ}`); return; }
+    await command(`cmd=slot&seat=${i}&on=${d.on ? 1 : 0}&mhz=${d.mhz}&t=${Math.max(0, Math.min(4096, Math.round(d.t)))}`);
+  }
+  toast("Sent: the timer saves them"); draft = null;
+  setTimeout(() => { if (view === "settings") renderSettings(); }, 1500);
+}
+async function saveTimer(what) {
+  try {
+    if (what === "name") { await post("/api/name", {name: $("tname").value.trim().toLowerCase()}); tmr = null; toast("Name saved"); }
+    else if (what === "drop") { await post("/api/passend", {drop: tmr.drop}); toast("Pass end saved"); }
+    else {
+      const d = {brightness: $("lbr").value, idle: $("lidle").value, flashMs: $("lflash").value, beep: tmr.leds.beep ? 1 : 0};
+      prefs.colors.forEach((c, i) => d[`p${i + 1}`] = c);
+      await post("/api/leds", d); tmr = null; toast("LEDs saved");
+    }
+  } catch (e) { toast(e.message); }
+  if (!tmr) loadTimer();
+}
+
+// ---------- system (the timer's own page) ----------
+let hw = null, hwAt = 0, hwErr = "", hwT = 0, uploading = false, awaitingRestart = false;
+const volts = mv => (mv / 1000).toFixed(mv >= 10000 ? 1 : 2) + " V";
+const msAgo = ms => ms < 1000 ? ms + " ms ago" : (ms / 1000).toFixed(1) + " s ago";
+const kb = b => (b / 1024).toFixed(1) + " KB";
+const yesNo = b => b ? "yes" : "no";
+const fmtDur = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`; };
+const SOURCE = {poe: "PoE", usb: "USB", battery: "Battery"};
+// [label, field, format, class, text for null]
+const HW = {
+  power: ["Power", [["Source", "source", s => SOURCE[s] || s], ["PoE", "poe_mv", volts], ["Charger input", "vbus_mv", volts], ["System rail", "sys_mv", volts],
+          ["Battery", "bat_mv", volts], ["Battery charge", "bat_pct", p => p + " %"], ["Charging", "charge"],
+          ["Charger faults", "faults", f => f ? "0x" + f.toString(16).toUpperCase().padStart(2, "0") : "none", f => f ? "bad" : ""], ["Battery low", "low", yesNo, b => b ? "bad" : ""]]],
+  gps: ["GPS", [["Fix", "fix", yesNo, f => f ? "ok" : "warn"], ["Satellites used", "sats"], ["In view", "in_view"], ["UTC", "utc"], ["Time pulses", "pps"],
+        ["Last pulse", "pps_age_ms", msAgo], ["Clock error", "ppm", p => (p >= 0 ? "+" : "") + p.toFixed(2) + " ppm"], ["Last data", "nmea_age_ms", msAgo, a => a > 3000 ? "bad" : ""]]],
+  eth: ["Ethernet", [["Link", "speed", s => s ? s + " Mbit" : "no link", null, "no link"], ["Address", "ip"], ["Name", "name", n => n + ".local"], ["Direct cable", "direct", yesNo], ["Link drops", "link_drops", String, d => d ? "warn" : ""]]],
+  lora: ["LoRa 2.4 GHz", [["Radio", "present", p => p ? "found" : "not found", p => p ? "" : "bad"], ["State", "state"], ["Frequency", "freq_mhz", f => f + " MHz"],
+         ["Noise floor", "noise_dbm", d => d.toFixed(1) + " dBm"], ["Packets received", "rx_packets"], ["Last packet", "last_rssi_dbm", d => d.toFixed(1) + " dBm"],
+         ["Base station polls", "gate_polls"], ["Transmit test", "tx_enabled", b => b ? "allowed" : "not in this build"], ["Error", "error", String, () => "bad", "none"]]],
+  sys: ["Firmware and memory", [["Uptime", "up_s", fmtDur], ["Free heap", "heap", kb], ["Lowest free heap", "heap_min", kb], ["Largest DMA block", "heap_dma_largest", kb],
+        ["Firmware", "fw"], ["Built", "built"], ["Image", "image"], ["Running slot", "slot"], ["Last reset", "reset"], ["Signal readings", "scan_per_s", n => n + " /s"]]],
+};
+function renderHw() {
+  const box = $("hwgrid"); if (!box) return;
+  box.innerHTML = Object.entries(HW).map(([group, [title, rows]]) => {
+    const g = hw?.[group];
+    return `<div class="hwc"><h3>${title}</h3><dl>${rows.map(([lbl, key, fmt, cls, nullText]) => {
+      const v = g ? g[key] : null, known = v !== null && v !== undefined;
+      return `<dt>${lbl}</dt><dd class="${known ? (cls ? cls(v) : "") : "unk"}">${esc(known ? (fmt ? fmt(v) : String(v)) : (nullText || "unknown"))}</dd>`;
+    }).join("")}</dl></div>`;
+  }).join("");
+  const age = performance.now() - hwAt;
+  $("hwmsg").textContent = hwErr ? `The hardware report failed (${hwErr})${hw ? `; these values are ${Math.round(age / 1000)} s old` : ""}.` : hw ? "" : "Loading the hardware report…";
+  $("hwmsg").className = hwErr ? "note bad" : "";
+  box.style.opacity = hwErr || age > 5000 ? .55 : "";
+  $("fwnow").textContent = hw?.sys?.fw ? hw.sys.fw + (hw.sys.slot ? ` (${hw.sys.slot})` : "") : "unknown";
+  $("t-lora").disabled = hw?.lora?.tx_enabled !== true;
+}
+async function pollHw() {
+  clearTimeout(hwT);
+  if (view !== "settings" || !direct()) return;
+  if (!uploading && !document.hidden) {
+    try { hw = await api("/api/hw"); hwAt = performance.now(); hwErr = ""; } catch (e) { hwErr = e.message; }
+    renderHw();
+  }
+  hwT = setTimeout(pollHw, 2000);
+}
+async function hwTest(what) {
+  const msg = $("testmsg"), name = {buzzer: "Buzzer test", leds: "LED test", lora_tx: "LoRa transmit test"}[what];
+  msg.className = "note"; msg.textContent = `${name}…`; $("loraconfirm").hidden = true;
+  try {
+    const r = await fetch("/api/hw/test", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({what})});
+    const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) {}
+    if (!r.ok) throw new Error(j?.error || t.trim() || `HTTP ${r.status}`);
+    if (j?.ok !== true) throw new Error(j?.error || "the timer did not confirm");
+    msg.className = "note ok";
+    msg.textContent = what === "lora_tx" ? `LoRa transmit test: ${j.sent ?? "?"} packets sent, ${j.tx_done ?? "?"} confirmed done by the radio.`
+      : what === "buzzer" ? "Buzzer test sent. You should hear it now." : "LED test sent. The LEDs should flash now.";
+  } catch (e) { msg.className = "note bad"; msg.textContent = `${name} failed: ${e.message}`; }
+}
+async function upload() {
+  const f = $("fwfile").files[0], out = $("fwmsg"), say = (t, cls = "") => { out.textContent = t; out.className = `note ${cls}`; };
+  if (!f) return say("Pick firmware.bin first.", "bad");
+  if (raceState()) return say("Stop the race first: the timer restarts after an update.", "bad");
+  if (new Uint8Array(await f.slice(0, 1).arrayBuffer())[0] !== 0xE9) return say("This is not an ESP32 app image. Send firmware.bin, not the .elf or a partition file.", "bad");
+  uploading = true; $("fwgo").disabled = true; $("fwprog").hidden = false; $("fwbar").value = 0;
+  say(`Uploading ${(f.size / 1024).toFixed(0)} KB…`);
+  const x = new XMLHttpRequest();
+  x.open("POST", "/update");
+  x.setRequestHeader("Content-Type", "application/octet-stream");
+  x.upload.onprogress = e => { if (e.lengthComputable) { $("fwbar").value = e.loaded / e.total; $("fwpct").textContent = `${Math.round(e.loaded / e.total * 100)} %`; } };
+  const done = (ok, text) => {
+    uploading = false;
+    if (ok) { awaitingRestart = true; say(`${text.trim()}\nWaiting for the timer to come back…`); }
+    else { $("fwgo").disabled = false; $("fwprog").hidden = true; say(text, "bad"); }
+  };
+  x.onload = () => { const t = x.responseText || ""; x.status >= 200 && x.status < 300 && /^OK/.test(t) ? done(true, t) : done(false, `Update refused (HTTP ${x.status}): ${t.trim() || x.statusText}. The timer keeps its current firmware.`); };
+  x.onerror = () => done(false, "Upload failed: the connection dropped. Check the log before trying again.");
+  x.send(f);
+}
+// The timer started again after an update: a new run.
+function restarted() {
+  if (!awaitingRestart) return;
+  awaitingRestart = false; tmr = null; hw = null;
+  if (view === "settings") { renderSettings(); const m = $("fwmsg"); if (m) { m.textContent = "The timer is back after the update. Check the running firmware above."; m.className = "note ok"; } pollHw(); }
+}
+
+// ---------- shared ----------
+function toast(t) { const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, 2200); }
+function placeKnob(id, sel) { const seg = $(id), on = seg?.querySelector(sel); if (!on) return; const k = seg.querySelector("i"); k.style.width = `${on.offsetWidth}px`; k.style.transform = `translateX(${on.offsetLeft - 3}px)`; seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === on)); }
+const viewOf = () => ({"#settings": "settings", "#signal": "signal"})[location.hash] || "timing";   // as `view` starts
+function render() {
+  $("modeseg").style.visibility = view === "timing" ? "" : "hidden";
+  $("setlink").setAttribute("aria-current", view === "settings" ? "page" : "false");
+  $("siglink").setAttribute("aria-current", view === "signal" ? "page" : "false");
+  if (view === "timing") renderTiming();
+  else if (view === "signal") renderSignal();
+  else { draft = null; stn = null; tmr = null; renderSettings(); pollHw(); }
+}
+function setMode(m) {
+  if (m === mode) return;
+  mode = m; const u = new URL(location); u.searchParams.set("mode", mode); history.replaceState(null, "", u);
+  renderTiming();
+}
+addEventListener("hashchange", () => { view = viewOf(); scrollTo(0, 0); render(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollHw(); });
+document.addEventListener("click", e => {
+  const t = e.target, d = s => t.closest(s);
+  let el;
+  if ((el = d("[data-mode]"))) return setMode(el.dataset.mode);
+  if ((el = d("[data-act]"))) {
+    if (el.disabled) return;
+    const a = el.dataset.act;
+    if (a === "start") startRace();
+    else if (a === "abort") stopRace();
+    else if (a === "new") { lastRace = null; renderPanel(); renderBoard(); renderFeed(); }
+    else if (a === "clear") { prefs.session = {boot: boot(), from: timerNow()}; savePrefs(); renderTiming(); }
+    else if (a === "holeshot") { prefs.race.holeshot = !prefs.race.holeshot; savePrefs(); renderPanel(); }
+    else if (a === "discard") { draft = null; renderSettings(); }
+    else if (a === "savech") saveChannels().catch(() => {});
+    else if (a === "saytest") say(`${prefs.names[0]}, 12.3`);
+    else if (a === "savename") saveTimer("name");
+    else if (a === "savedrop") saveTimer("drop");
+    else if (a === "saveleds") saveTimer("leds");
+    else if (a === "beep") { tmr.leds.beep = !tmr.leds.beep; el.setAttribute("aria-checked", tmr.leds.beep); }
+    else if (a === "testleds") post("/api/leds/test", {}).catch(e => toast(e.message));
+    else if (a === "loraask") { $("loraconfirm").hidden = false; }
+    else if (a === "lorano") { $("loraconfirm").hidden = true; }
+    else if (a === "upload") upload();
+    return;
+  }
+  if ((el = d("[data-goto]"))) { $(`s-${el.dataset.goto}`)?.scrollIntoView({behavior: "smooth"}); return; }
+  if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
+  if ((el = d("[data-call]"))) { const k = el.dataset.call; prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
+  if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }
+  if ((el = d("[data-sig]"))) { prefs.sigMode = el.dataset.sig; savePrefs(); renderSignal(); return; }
+  if ((el = d("[data-tstep]"))) { const i = +el.dataset.tstep; sigEdit[i] = Math.max(0, Math.min(4096, (sigEdit[i] ?? st.slots[i].t) + DB * +el.dataset.d)); tickSignal(); return; }
+  if ((el = d("[data-tsend]"))) { sendTrigger(+el.dataset.tsend).catch(() => {}); return; }
+  if ((el = d("[data-fix]"))) { const i = +el.dataset.fix; sigEdit[i] = +el.dataset.val; sendTrigger(i).catch(() => {}); return; }
+  if ((el = d("[data-wifi]"))) { loadStation(`wifi=${el.dataset.wifi}`); return; }
+  if ((el = d("[data-rank]"))) { rankBy = el.dataset.rank; renderTiming(); return; }
+  if ((el = d("[data-fmt]"))) { prefs.race.format = el.dataset.fmt; savePrefs(); renderTiming(); return; }
+  if ((el = d("[data-rstep]"))) { const r = prefs.race, k = r.format === "laps" ? "laps" : "mins"; r[k] = Math.min(r.format === "laps" ? 50 : 30, Math.max(1, r[k] + +el.dataset.d)); savePrefs(); renderTiming(); return; }
+  if ((el = d("[data-cstep]"))) {
+    const k = el.dataset.cstep, [lo, hi, step] = k === "minLap" ? [1000, 60000, 500] : [10000, 600000, 10000];
+    prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); renderTiming(); return;
+  }
+  if ((el = d("[data-chon]"))) { const x = draft[+el.dataset.chon]; x.on = !x.on; renderSettings(); return; }
+  if ((el = d("[data-color]"))) { const i = +el.dataset.color; prefs.colors[i] = COLORS[(COLORS.indexOf(prefs.colors[i]) + 1) % COLORS.length]; savePrefs(); renderSettings(); return; }
+  if (d("#live")) { const p = $("pop"); p.hidden = !p.hidden; $("live").setAttribute("aria-expanded", !p.hidden); return; }
+  if (!d("#pop")) { $("pop").hidden = true; $("live").setAttribute("aria-expanded", "false"); }
+});
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.id === "lbr") $("lbrv").textContent = `${t.value} %`;
+  else if (t.id === "rate") { prefs.callouts.rate = +t.value; savePrefs(); }
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.name) { prefs.names[+t.dataset.name] = t.value.trim() || `Pilot ${+t.dataset.name + 1}`; savePrefs(); }
+  else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderSettings(); }
+  else if (t.dataset.thr) { const v = +t.value; if (Number.isFinite(v)) draft[+t.dataset.thr].t = v; renderSettings(); }
+  else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); }
+  else if (t.dataset.delay) {
+    const v = Math.max(0, Math.min(30, +t.value || 0)); prefs.race[t.dataset.delay] = v;
+    if (prefs.race.delayMax < prefs.race.delayMin) prefs.race[t.dataset.delay === "delayMin" ? "delayMax" : "delayMin"] = v;
+    savePrefs(); renderSettings();
+  }
+});
+let holdT = 0;
+document.addEventListener("pointerdown", e => { const h = e.target.closest("[data-hold]"); if (!h) return; h.classList.add("holding"); holdT = setTimeout(() => { h.classList.remove("holding"); stopRace(); }, 700); });
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { clearTimeout(holdT); document.querySelectorAll(".holding").forEach(h => h.classList.remove("holding")); }, true);
+new ResizeObserver(() => { if (view === "timing") placeKnob("modeseg", `[data-mode="${mode}"]`); if (view === "signal") placeKnob("sigseg", `[data-sig="${prefs.sigMode}"]`); }).observe($("main"));
+
+render();
+let lastSlots = "", lastVia = null;
+async function loop() {
+  if (!uploading) await refresh();
+  const slots = JSON.stringify(st?.slots || null);
+  if (slots !== lastSlots || (st?.via ?? null) !== lastVia) {
+    lastSlots = slots; lastVia = st?.via ?? null;
+    if (view === "timing") renderTiming(); else if (view === "signal") renderSignal(); else if (!draft || !st?.slots) { renderSettings(); pollHw(); }
+  }
+  tickSignal();
+  setTimeout(loop, 250);
+}
+loop();
+setInterval(() => { if (view === "timing") { tickPanel(); if (mode === "practice" || raceState()) renderBoard(); } }, 100);
+}
+</script>
+</body>
+</html>

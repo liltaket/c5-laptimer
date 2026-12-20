@@ -20,7 +20,7 @@ import time
 
 import serial
 
-PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "index.html")
+PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 
 
 class Station:

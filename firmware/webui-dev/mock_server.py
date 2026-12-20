@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Mock of the timer's web API, for working on src/webui.html without a board.
+"""Mock of the timer's web API, for working on web/index.html without a board.
 
 Serves the page and fakes /api/state (with a simulated practice session:
-pilots lapping, live signal, passes found like the firmware does), /api/hw,
-the settings POSTs and /update. Standard library only:
+pilots lapping, live signal, passes found like the firmware does), /api/cmd,
+/api/timer, /api/hw, the settings POSTs and /update. With --gate it answers
+as the base station does instead: the gate link and /api/station, no timer
+settings. Standard library only:
 
-    python3 -I firmware/webui-dev/mock_server.py [--port 8080] [--no-hw]
+    python3 -I firmware/webui-dev/mock_server.py [--port 8080] [--no-hw] [--gate]
 
 Then open http://localhost:8080/. To test the page's offline handling:
 
@@ -15,8 +17,8 @@ and a 5.8 GHz receiver fault (back with ?state=scanning):
 
     curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
 
-The API shapes follow src/webui.cpp and src/eth.cpp; when those change,
-change this file too.
+The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
+and basestation/common/base_link.cpp; when those change, change this file too.
 """
 import argparse
 import json
@@ -28,7 +30,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "webui.html")
+PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 SEATS = 8
 SCAN_MS = 20          # simulation step
 MIN_LAP_MS = 3000
@@ -54,11 +56,13 @@ class Pilot:
 
 
 class Board:
-    def __init__(self, seed, hw, no_client=False):
+    def __init__(self, seed, hw, gate=False):
         self.rng = random.Random(seed)
         self.lock = threading.Lock()
-        self.hw = hw
-        self.no_client = no_client
+        self.hw = hw and not gate
+        self.gate = gate
+        self.wifi = "auto"
+        self.polls = 0
         self.scan_state = "scanning"
         self.boot()
 
@@ -66,12 +70,14 @@ class Board:
         self.t0 = time.monotonic() - BOOT_S
         self.sim_ms = 0
         self.offline_until = 0.0
+        self.run = self.rng.randrange(1, 65536)
+        self.race = 0
+        self.start_ms = 0
         self.name = "001"
         self.drop = 256
         self.min_lap = MIN_LAP_MS
         freqs = [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917]
-        self.slots = [{"on": 0, "f": f, "b": 2, "c": i + 1, "t": 3200, "g": 59, "r": 0, "n": 0, "best": 0}
-                      for i, f in enumerate(freqs)]
+        self.slots = [{"on": 0, "f": f, "t": 3200, "r": 0} for f in freqs]
         self.pilots = {}
         for i, (lap, floor, peak) in {0: (12.5, 1850, 1900), 1: (13.8, 2050, 1700),
                                       3: (15.2, 1950, 1500), 6: (11.6, 2200, 1650)}.items():
@@ -80,7 +86,7 @@ class Board:
         self.slots[3]["t"] = 3300
         self.crossing = [None] * SEATS   # (peak, peak_ms) while above the threshold
         self.last_pass = [0] * SEATS
-        self.laps = []
+        self.passes = []
         self.next_id = 1
         self.leds = {"brightness": 60, "idle": "#203040", "flashMs": 400, "beep": True,
                      "pilot": ["#ff3b30", "#34c759", "#0a84ff", "#ffcc00", "#af52de", "#ff9500", "#5ac8fa", "#f2f2f2"]}
@@ -112,42 +118,51 @@ class Board:
                     self.crossing[i] = (r, self.sim_ms)
                 elif r < s["t"] - self.drop:
                     self.crossing[i] = None
-                    self.pass_(i, c[1])
+                    self.pass_(i, c[1], c[0])
+        if self.race == 1 and self.sim_ms >= self.start_ms:
+            self.race = 2
 
-    def pass_(self, i, at):
+    def pass_(self, i, at, peak):
         last = self.last_pass[i]
         if last and at - last < self.min_lap:
             return
-        lap = at - last if last else 0
         self.last_pass[i] = at
-        s = self.slots[i]
-        s["n"] += 1
-        if lap and (not s["best"] or lap < s["best"]):
-            s["best"] = lap
-        self.laps.append({"id": self.next_id, "s": i + 1, "at": at, "lap": lap})
+        self.passes.append({"n": self.next_id, "boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak})
         self.next_id += 1
-        self.laps = self.laps[-64:]
+        self.passes = self.passes[-64:]
 
     def offline(self):
         return time.monotonic() < self.offline_until
 
-    def state(self):
+    def state(self, since):
         self.advance()
         now = self.now_ms()
-        client = "none" if self.no_client else "192.168.1.50"
-        return {
-            "up": now // 1000, "now": now, "ready": True, "scan": self.scan_state, "scanning": self.scan_state == "scanning", "minLap": self.min_lap, "drop": self.drop, "name": self.name,
-            "eth": f"Ethernet: 100 Mbit, address 192.168.1.244 ({self.name}.local), link lost 0 times",
-            "laprf": f"LapRF TCP 5403: client {client}, 1 connections, 5120 bytes in, 88231 bytes out, 0 dropped "
-                     "(0 output overflows); passings: 0 waiting, 0 resent, 0 expired; stack free 1180 B",
-            "power": "Power: PoE 46.1 V; charger input 5200 mV (USB), system 2304 mV, battery 0 mV "
-                     "(no battery fitted, or full), not charging 0 mA, faults 0x00",
-            "gps": "GPS: no fix, 0 satellites used, 7 in view, UTC (no date) --:--:--; time pulses 0, "
-                   "none (normal without a fix); last data 0.1 s ago",
-            "slots": [dict(s) for s in self.slots],
-            "laps": list(reversed(self.laps[-40:])),
-            "leds": self.leds,
-        }
+        self.polls += 5
+        seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
+        out = {"via": "gate" if self.gate else "timer", "run": self.run, "link": None,
+               "timer": {"boot": self.run, "race": self.race, "now": now, "start": self.start_ms, "seats": seats,
+                         "levels": [s["r"] if s["on"] else 0 for s in self.slots]},
+               "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
+               "cmd": {"pending": 0, "failed": 0, "error": None}}
+        if self.gate:
+            rssi = -62 + self.rng.randint(-2, 2)
+            out["link"] = {"up": True, "age": self.rng.randint(20, 180), "rssi": rssi, "snr": 9, "up_rssi": rssi - 1,
+                           "loss": self.rng.choice((0, 0, 0, 1)), "rtt_ms": 36, "polls": self.polls,
+                           "replies": self.polls - self.polls // 300, "modem": "c5-gate modem 1"}
+        else:
+            out["scan"] = self.scan_state
+            out["scanning"] = self.scan_state == "scanning"
+        sent = [p for p in self.passes if p["n"] > since][:32]
+        out["passes"] = sent
+        out["next"] = sent[-1]["n"] if sent else min(since, self.next_id - 1)
+        return out
+
+    def timer_settings(self):
+        return {"name": self.name, "min_lap_ms": self.min_lap, "drop": self.drop, "leds": self.leds}
+
+    def station(self):
+        on = self.wifi == "on"
+        return {"wifi": {"mode": self.wifi, "on": on, "ssid": "C5-Gate", "ip": "192.168.4.1", "clients": 0}}
 
     def hw_report(self):
         up = self.now_ms() // 1000
@@ -210,15 +225,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         b = self.board
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         if path == "/":
             with open(PAGE, "rb") as f:
                 self.send(200, f.read(), "text/html; charset=utf-8")
         elif path == "/api/state":
             if b.offline():
                 return self.stall()
+            since = parse_qs(url.query).get("since", ["0"])[0]
             with b.lock:
-                self.send(200, json.dumps(b.state()))
+                self.send(200, json.dumps(b.state(int(since) if since.isdigit() else 0)))
+        elif path == "/api/timer" and not b.gate:
+            with b.lock:
+                self.send(200, json.dumps(b.timer_settings()))
+        elif path == "/api/station" and b.gate:
+            with b.lock:
+                self.send(200, json.dumps(b.station()))
         elif path == "/api/hw":
             if b.offline():
                 return self.stall()
@@ -247,36 +270,16 @@ class Handler(BaseHTTPRequestHandler):
         if b.offline():
             return self.stall()
         with b.lock:
-            if path == "/api/slot":
-                f = self.form()
-                try:
-                    slot, on, mhz, t = (int(f[k]) for k in ("slot", "on", "f", "t"))
-                except (KeyError, ValueError):
-                    return self.ok(False, "need slot, on, f and t")
-                g = int(f["g"]) if f.get("g", "").lstrip("-").isdigit() else -1
-                if "g" in f and f["g"] != "" and not 0 <= g <= 89:
-                    return self.ok(False, "gain must be 0-89")
-                if not (1 <= slot <= SEATS and on in (0, 1) and 0 <= t <= 4096):
-                    return self.ok(False, "value out of range")
-                if on and not 5180 <= mhz <= 5917:
-                    return self.ok(False, "frequency must be 5180-5917 MHz")
-                s = b.slots[slot - 1]
-                s.update(on=on, f=mhz, t=t, b=0, c=0)
-                if g >= 0:
-                    s["g"] = g
-                if on and slot - 1 not in b.pilots:
-                    b.pilots[slot - 1] = Pilot(b.rng, 14.0, 2000, 1600)
-                if not on:
-                    s["r"] = 0
-                return self.ok()
-            if path == "/api/save":
-                return self.ok()
-            if path == "/api/laps/clear":
-                b.laps.clear()
-                b.last_pass = [0] * SEATS
-                for s in b.slots:
-                    s["best"] = 0
-                return self.ok()
+            if path == "/api/cmd":
+                return self.cmd(self.form())
+            if path == "/api/station" and b.gate:
+                mode = self.form().get("wifi")
+                if mode not in ("auto", "on", "off"):
+                    return self.ok(False, "wifi must be auto, on or off")
+                b.wifi = mode
+                return self.send(200, json.dumps(b.station()))
+            if b.gate:
+                return self.send(404, "Nothing matches the given URI", "text/plain")
             if path == "/api/passend":
                 f = self.form()
                 try:
@@ -327,6 +330,35 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, "unknown test\n", "text/plain")
         self.send(404, "Nothing matches the given URI", "text/plain")
 
+    def cmd(self, f):
+        """POST /api/cmd, checked like gate::setSlotArgs."""
+        b = self.board
+        what = f.get("cmd")
+        if what == "start":
+            delay = int(f.get("delay", "0")) if f.get("delay", "0").isdigit() else -1
+            if not 0 <= delay <= 60000:
+                return self.ok(False, "delay must be 0-60000 ms")
+            b.race, b.start_ms = 1, b.now_ms() + delay
+            return self.ok()
+        if what == "stop":
+            b.race = 0
+            return self.ok()
+        if what != "slot":
+            return self.ok(False, "unknown cmd" if what else "need cmd")
+        try:
+            seat, on, mhz, t = (int(f[k]) for k in ("seat", "on", "mhz", "t"))
+        except (KeyError, ValueError):
+            return self.ok(False, "need seat, on, mhz and t")
+        if not (0 <= seat < SEATS and on in (0, 1) and 0 <= t <= 4096) or (on and not 5180 <= mhz <= 5917):
+            return self.ok(False, "value out of range")
+        s = b.slots[seat]
+        s.update(on=on, f=mhz, t=t)
+        if on and seat not in b.pilots:
+            b.pilots[seat] = Pilot(b.rng, 14.0, 2000, 1600)
+        if not on:
+            s["r"] = 0
+        return self.ok()
+
     def update(self):
         """Like eth.cpp: raw firmware.bin body, text reply, then a restart."""
         b = self.board
@@ -347,6 +379,7 @@ class Handler(BaseHTTPRequestHandler):
                        "It is kept only if it gets back on the network.\n", "text/plain; charset=utf-8")
         with b.lock:
             b.boot()
+            b.passes.clear()
             b.t0 = time.monotonic()   # uptime starts again
             b.sim_ms = 0
             b.offline_until = time.monotonic() + 6
@@ -357,13 +390,13 @@ def main():
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--no-hw", action="store_true", help="answer 404 on /api/hw, like older firmware")
-    ap.add_argument("--no-client", action="store_true", help="report no LiveTime client connected")
+    ap.add_argument("--gate", action="store_true", help="answer as the base station does, over the gate link")
     ap.add_argument("--seed", type=int, default=5)
     args = ap.parse_args()
-    Handler.board = Board(args.seed, not args.no_hw, args.no_client)
+    Handler.board = Board(args.seed, not args.no_hw, args.gate)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
-    print(f"mock timer on http://{args.host}:{args.port}/ (Ctrl-C stops it)")
+    print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{args.port}/ (Ctrl-C stops it)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

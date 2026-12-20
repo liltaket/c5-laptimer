@@ -61,6 +61,12 @@ Settings → Base station Wi-Fi chooses when the network is on: Auto (the
 default: off while a computer has the USB port, on 3 s after none has),
 Always, or Off (USB only). The choice is kept in the base station.
 
+The page is [`web/index.html`](../web/index.html), the same page the timer
+serves on its own Ethernet address: there it also shows the timer's own
+settings and hardware. Its Signal view shows each channel's 5.8 GHz level
+against its trigger level, and the link button in the header rates the gate
+link as strong, good, weak or no link.
+
 The page keeps pilot names, colours and lap rules in the browser; the seats
 (on, frequency, trigger level) are the timer's own and are set over the link.
 Lap times come from the timer's clock, not from when packets arrive.

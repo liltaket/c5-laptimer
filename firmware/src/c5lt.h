@@ -49,7 +49,7 @@ constexpr int64_t kLendUs = 1000;
 static_assert(kTaskPriority < kScanPriority && kWebPriority < kTaskPriority && kLendPriority < kWebPriority,
               "the scan lends the CPU to the board and web tasks");
 
-// First thing at boot: the 2.4 GHz amplifier off, the LoRa chip deselected.
+// First thing at boot: the 2.4 GHz amplifier off, both SPI chips deselected.
 // See docs/PORTING.md: the fork's link UART used these pins.
 void safePins();
 // SPI2 for the W5500, with the pad drive the board needs (test firmware).
@@ -59,6 +59,9 @@ void spiBus();
 // board has no console when it runs on PoE.
 void logBegin();
 const char* resetReason();
+// A random nonzero number for this start. Passes are numbered from 1 in each
+// start; the page and a base station tell the starts apart by it.
+uint16_t bootId();
 bool safeMode();   // the previous start failed: network and web server only
 // This run is fine (online for a while), or ends on purpose (an update, a
 // planned restart): the next start is a normal one, not safe mode.
@@ -126,11 +129,12 @@ void publish(const laprf::Core& core, uint64_t nowUs);
 void drain(laprf::Core& core, uint64_t nowUs);
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
 // Any task. The seats as the scan task last published them; false before it
-// has, or while a setting queued since then is not in them yet.
-bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats]);
-// Any task. A seat change and then a save, queued for the scan task like the
-// page's POST /api/slot and /api/save. Arguments as /api/slot (seat 0-7,
-// gain -1 unchanged); false if the queue stayed full.
+// has. *current is false while a setting queued since then is not in them
+// yet.
+bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current);
+// Any task. A seat change and then a save, queued for the scan task as the
+// page's POST /api/cmd cmd=slot is (seat 0-7, gain -1 unchanged); false if
+// the queue stayed full.
 bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain);
 }  // namespace webui
 

@@ -32,7 +32,6 @@
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_random.h"
 #include "esp_rom_gpio.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
@@ -40,8 +39,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "gate_link.h"
-#include "leds.h"
 #include "lora_packet.h"
+#include "race.h"
 #include "sx1281.h"
 
 namespace lora {
@@ -110,12 +109,9 @@ struct Shown {
 } shown;
 
 // The gate link. Passes come from the scan task, so the station is guarded
-// by a short critical section; the race state by its own writers' order.
+// by a short critical section.
 portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
-volatile uint8_t race = gate::kRaceStopped;
-volatile uint32_t raceStartMs;
-esp_timer_handle_t startTimer;
 int64_t nextStartUs, nextNoiseUs;
 float noiseSum;
 int noiseCount;
@@ -130,37 +126,16 @@ void IRAM_ATTR onDio1(void*) {
 
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-// The start signal at the start time, not at the next poll.
-void onRaceStart(void*) {
-    race = gate::kRaceRunning;
-    leds::raceState(1);
-}
-
-void raceStart(uint16_t delayMs) {
-    esp_timer_stop(startTimer);   // fails harmlessly if it is not running
-    raceStartMs = nowMs() + delayMs;
-    race = gate::kRaceStaging;
-    if (!delayMs || esp_timer_start_once(startTimer, delayMs * 1000ULL) != ESP_OK) onRaceStart(nullptr);
-    ESP_LOGW(kTag, "gate: race starts in %u ms", delayMs);
-}
-
-void raceStop() {
-    esp_timer_stop(startTimer);
-    race = gate::kRaceStopped;
-    leds::raceState(0);
-    ESP_LOGW(kTag, "gate: race stopped");
-}
-
 void execute(const gate::Poll& q) {
     switch (q.cmd) {
     case gate::kCmdRaceStart: {
         uint16_t delay;
-        if (gate::raceStartDelay(q, &delay)) raceStart(delay);
-        else ESP_LOGW(kTag, "gate: bad race start");
+        if (!gate::raceStartDelay(q, &delay)) ESP_LOGW(kTag, "gate: bad race start");
+        else race::start(delay);
         break;
     }
     case gate::kCmdRaceStop:
-        raceStop();
+        race::stop();
         break;
     case gate::kCmdSetSlot: {
         gate::SetSlot a;
@@ -179,14 +154,16 @@ void execute(const gate::Poll& q) {
 gate::State gateState(float pollRssi) {
     gate::State s;
     s.nowMs = nowMs();
-    s.raceStartMs = raceStartMs;
-    s.race = race;
+    race::snapshot(&s.race, &s.raceStartMs);
     s.pollRssi = (int8_t)(pollRssi < -128 ? -128 : pollRssi > 0 ? 0 : pollRssi);
     laprf::SeatInfo seats[laprf::kSeats];
     static_assert(laprf::kSeats == gate::kSeats, "one seat count");
-    s.slotsCurrent = webui::seatSnapshot(seats);
-    if (s.slotsCurrent) {
+    bool current = false;
+    bool have = webui::seatSnapshot(seats, &current);
+    s.slotsCurrent = have && current;
+    if (have) {
         for (unsigned i = 0; i < gate::kSeats; ++i) {
+            s.levels[i] = seats[i].rssi;
             s.slots[i].on = seats[i].enabled;
             s.slots[i].mhz = seats[i].frequency;
             float t = seats[i].threshold;
@@ -333,12 +310,8 @@ void task(void*) {
 
 void begin() {
     lock = xSemaphoreCreateMutex();
-    static gate::Station st(gate::kDefaultNet, (uint16_t)(esp_random() | 1));
-    esp_timer_create_args_t start = {};
-    start.callback = onRaceStart;
-    start.name = "race start";
-    if (esp_timer_create(&start, &startTimer) == ESP_OK) station = &st;
-    else ESP_LOGE(kTag, "no race start timer: gate link off");
+    static gate::Station st(gate::kDefaultNet, c5lt::bootId());
+    station = &st;
     hal.buf = (uint8_t*)heap_caps_aligned_alloc(4, kRxOffset + kXfer, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!lock || !hal.buf) {
         ESP_LOGE(kTag, "no memory: LoRa off");

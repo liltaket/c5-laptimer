@@ -1,5 +1,6 @@
-"""PlatformIO pre-build script: gzip src/webui.html into src/webui_page.h
-(kWebuiPage, which webui.cpp serves at /). See gzip_header.py."""
+"""PlatformIO pre-build script: gzip the web page (../web/index.html, shared
+with the base station) into src/webui_page.h (kWebuiPage, which webui.cpp
+serves at /). See gzip_header.py."""
 import os
 import sys
 
@@ -12,5 +13,5 @@ except NameError:
 sys.path.insert(0, os.path.join(project_dir, "tools"))
 from gzip_header import write_header  # noqa: E402
 
-write_header(os.path.join(project_dir, "src", "webui.html"), os.path.join(project_dir, "src", "webui_page.h"),
+write_header(os.path.join(project_dir, "..", "web", "index.html"), os.path.join(project_dir, "src", "webui_page.h"),
              "kWebuiPage")

@@ -7,6 +7,7 @@
 // measures the band power around it (scan_core.h). Receive only.
 #include "c5lt.h"
 #include "dump.h"
+#include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
@@ -17,6 +18,7 @@
 #include "lora.h"
 #include "meter.h"
 #include "periph.h"
+#include "race.h"
 #include "radio.h"
 #include "scan_core.h"
 #include "sdkconfig.h"
@@ -122,6 +124,11 @@ void lendIfDue(int64_t& sliceStartUs) {
 
 }  // namespace
 
+uint16_t c5lt::bootId() {
+    static const uint16_t id = (uint16_t)(esp_random() | 1);
+    return id;
+}
+
 extern "C" void app_main(void) {
     // Amplifier off before anything else; then the board's own parts, so the
     // board is reachable (status, log, update) even if the radio fails.
@@ -145,6 +152,7 @@ extern "C" void app_main(void) {
         return;
     }
     leds::begin();
+    race::begin();
     c5lt::spiBus();
     gps::begin();
     heap("gps");

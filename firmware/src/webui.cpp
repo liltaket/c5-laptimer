@@ -1,15 +1,19 @@
-// The web GUI's server side: state as JSON, settings and laps.
+// The web page's server side: the page (../../web/index.html, shared with the
+// base station) and its API on the timer itself. GET /api/state and POST
+// /api/cmd answer as the base station's do (the contract is in the page's
+// header comment), with "via":"timer"; GET /api/timer and the POSTs below
+// are the timer's own settings, which only a direct page shows.
 //
 // The LapRF core belongs to the scan task. The page never touches it: the
 // scan task publishes a snapshot ten times a second (publish), and settings
 // from the page go into a queue as ordinary LapRF frames that the scan task
 // hands to the core (drain). LiveTime then sees the same configuration.
 #include <stdarg.h>
-
-#include <atomic>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <atomic>
 
 #include "c5lt.h"
 #include "esp_heap_caps.h"
@@ -19,7 +23,9 @@
 #include "hwapi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "gate_link.h"
 #include "laprf_usb.h"
+#include "race.h"
 #include "timing.h"
 
 #include "webui_page.h"
@@ -29,15 +35,15 @@ namespace {
 
 const char* kTag = "webui";
 constexpr unsigned kSlots = laprf::kSeats;
-constexpr int kLaps = 64;
-constexpr int kLapsShown = 40;
+constexpr unsigned kPasses = 64;          // kept for the page
+constexpr unsigned kPassesPerAnswer = 32;
 constexpr unsigned kCommands = 4;   // settings from the page waiting for the scan task
 
-struct Lap {
-    uint32_t id;
+struct Pass {
+    uint32_t id;      // from 1 in each start (c5lt::bootId())
     uint8_t slot;
-    uint32_t atMs;    // board time of the pass
-    uint32_t lapMs;   // since the same pilot's previous pass; 0 = first pass
+    uint32_t atMs;    // the peak, in milliseconds since boot
+    uint16_t peak;
 };
 
 struct Command {
@@ -55,12 +61,9 @@ bool published = false;
 std::atomic<uint32_t> framesQueued{0};
 uint32_t framesDrained = 0;   // scan task
 uint32_t framesShown = 0;     // under lock
-Lap* laps;               // ring, in begin()'s memory
-uint32_t nextLapId = 1;
-uint64_t lastPassUs[kSlots];
-uint32_t bestLapMs[kSlots];
+Pass* passes;            // ring, in begin()'s memory
+uint32_t nextPassId = 1;
 QueueHandle_t commands;
-volatile bool clearRequested = false;
 volatile int exitDropRequest = -1;   // from the page, for the scan task
 
 // ---- LapRF frames from the page ----
@@ -234,71 +237,85 @@ private:
     bool ok_ = true;
 };
 
+// GET /api/state?since=N: the timer, its seats and the passes numbered above
+// N, as the base station answers (the page's header comment).
 esp_err_t state(httpd_req_t* req) {
+    char query[32], v[12];
+    long since = 0;
+    if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK &&
+        httpd_query_key_value(query, "since", v, sizeof v) == ESP_OK)
+        since = strtol(v, nullptr, 10);
     laprf::SeatInfo s[kSlots];
-    uint32_t minLap, best[kSlots];
-    uint16_t drop;
     bool have;
     portENTER_CRITICAL(&lock);
     memcpy(s, seats, sizeof s);
-    memcpy(best, bestLapMs, sizeof best);
-    minLap = minimumLapMs;
-    drop = exitDrop;
     have = published;
     portEXIT_CRITICAL(&lock);
+    uint8_t raceState;
+    uint32_t startMs;
+    race::snapshot(&raceState, &startMs);
+    uint8_t on = 0;
+    for (unsigned i = 0; i < kSlots; ++i)
+        if (s[i].enabled) on |= (uint8_t)(1u << i);
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     Chunks out(req);
-    int64_t nowUs = esp_timer_get_time();
-    char host[netname::kMaxName + 1];
-    netname::get(host);   // a-z, 0-9 and '-' only: safe in JSON
-    // ready: the scan task has published at least once; scan: whether the
-    // receiver is actually scanning, so a radio fault never looks live.
-    out.add("{\"up\":%lld,\"now\":%lld,\"ready\":%s,\"scan\":\"%s\",\"scanning\":%s,\"minLap\":%lu,\"drop\":%u,"
-            "\"name\":\"%s\",",
-            (long long)(nowUs / 1000000), (long long)(nowUs / 1000), have ? "true" : "false", timing::scanStateName(),
-            timing::scanning() ? "true" : "false", (unsigned long)minLap, (unsigned)drop, host);
-    // One-line summaries of the board's parts, from their status texts (at
-    // most kLine - 1 characters each).
-    constexpr size_t kLine = 220;
-    auto text = [&](const char* key, size_t (*describe)(char*, size_t)) {
-        out.add("\"%s\":\"", key);
-        char* line = out.reserve(kLine);
-        size_t m = line ? describe(line, kLine) : 0;
-        while (m && (line[m - 1] == '\n' || line[m - 1] == ' ')) --m;
-        for (size_t i = 0; i < m; ++i)
-            if (line[i] == '"' || line[i] == '\\' || line[i] == '\n') line[i] = ' ';
-        out.wrote(m);
-        out.add("\",");
-    };
-    text("eth", eth::describe);
-    text("laprf", laprftcp::describe);
-    text("power", power::describe);
-    text("gps", gps::describe);
-    out.add("\"slots\":[");
-    for (unsigned i = 0; i < kSlots; ++i)
-        out.add("%s{\"on\":%d,\"f\":%u,\"b\":%u,\"c\":%u,\"t\":%.0f,\"g\":%u,\"r\":%u,\"n\":%lu,\"best\":%lu}",
-                i ? "," : "", s[i].enabled ? 1 : 0, s[i].frequency, s[i].band, s[i].channel,
-                (double)s[i].threshold, s[i].gain, s[i].rssi, (unsigned long)s[i].passCount,
-                (unsigned long)best[i]);
-    out.add("],\"laps\":[");
-    Lap recent[kLapsShown];
-    int count = 0;
+    uint16_t boot = c5lt::bootId();
+    // scanning: whether the 5.8 GHz receiver really scans, so a fault never
+    // looks live.
+    out.add("{\"via\":\"timer\",\"run\":%u,\"link\":null,\"scan\":\"%s\",\"scanning\":%s,", boot,
+            timing::scanStateName(), timing::scanning() ? "true" : "false");
+    out.add("\"timer\":{\"boot\":%u,\"race\":%u,\"now\":%lu,\"start\":%lu,", boot, raceState,
+            (unsigned long)(esp_timer_get_time() / 1000), (unsigned long)startMs);
+    if (have) {
+        out.add("\"seats\":%u,\"levels\":[", on);
+        for (unsigned i = 0; i < kSlots; ++i) out.add("%s%u", i ? "," : "", s[i].rssi);
+        out.add("]},\"slots\":[");
+        for (unsigned i = 0; i < kSlots; ++i)
+            out.add("%s{\"on\":%s,\"mhz\":%u,\"t\":%.0f}", i ? "," : "", s[i].enabled ? "true" : "false",
+                    s[i].frequency, (double)s[i].threshold);
+        out.add("],");
+    } else {
+        out.add("\"seats\":null,\"levels\":null},\"slots\":null,");
+    }
+    out.add("\"cmd\":{\"pending\":0,\"failed\":0,\"error\":null},\"passes\":[");
+    Pass list[kPassesPerAnswer];
+    unsigned count = 0;
+    uint32_t last = since < 0 ? 0 : (uint32_t)since;
     portENTER_CRITICAL(&lock);
-    if (laps) {
-        for (uint32_t id = nextLapId; id-- > 1 && count < kLapsShown;) {
-            const Lap& l = laps[id % kLaps];
-            if (l.id != id) break;
-            recent[count++] = l;
-        }
+    if (passes) {
+        uint32_t first = last + 1, oldest = nextPassId > kPasses ? nextPassId - kPasses : 1;
+        if (first < oldest) first = oldest;
+        for (uint32_t id = first; id < nextPassId && count < kPassesPerAnswer; ++id) list[count++] = passes[id % kPasses];
+        if (count) last = list[count - 1].id;
+        else if (last >= nextPassId) last = nextPassId - 1;   // a page from an earlier start
     }
     portEXIT_CRITICAL(&lock);
-    for (int i = 0; i < count; ++i)
-        out.add("%s{\"id\":%lu,\"s\":%u,\"at\":%lu,\"lap\":%lu}", i ? "," : "", (unsigned long)recent[i].id,
-                recent[i].slot + 1, (unsigned long)recent[i].atMs, (unsigned long)recent[i].lapMs);
+    for (unsigned i = 0; i < count; ++i)
+        out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u}", i ? "," : "",
+                (unsigned long)list[i].id, boot, (unsigned long)list[i].id, list[i].slot, (unsigned long)list[i].atMs,
+                list[i].peak);
+    out.add("],\"next\":%lu}", (unsigned long)last);
+    return out.finish();
+}
+
+// GET /api/timer: the timer's own settings.
+esp_err_t timerSettings(httpd_req_t* req) {
+    uint32_t minLap;
+    uint16_t drop;
+    portENTER_CRITICAL(&lock);
+    minLap = minimumLapMs;
+    drop = exitDrop;
+    portEXIT_CRITICAL(&lock);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    Chunks out(req);
+    char host[netname::kMaxName + 1];
+    netname::get(host);   // a-z, 0-9 and '-' only: safe in JSON
+    out.add("{\"name\":\"%s\",\"min_lap_ms\":%lu,\"drop\":%u,", host, (unsigned long)minLap, (unsigned)drop);
     leds::Settings l = leds::get();
-    out.add("],\"leds\":{\"brightness\":%u,\"idle\":\"#%02x%02x%02x\",\"flashMs\":%u,\"beep\":%s,\"pilot\":[",
+    out.add("\"leds\":{\"brightness\":%u,\"idle\":\"#%02x%02x%02x\",\"flashMs\":%u,\"beep\":%s,\"pilot\":[",
             l.brightness, l.idle[0], l.idle[1], l.idle[2], l.flashMs, l.beep ? "true" : "false");
     for (int i = 0; i < leds::kPilots; ++i)
         out.add("%s\"#%02x%02x%02x\"", i ? "," : "", l.pilot[i][0], l.pilot[i][1], l.pilot[i][2]);
@@ -317,19 +334,40 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
     return ok;
 }
 
-// slot=1..8&on=0|1&f=MHz&t=threshold[&g=gain 0..89]
-esp_err_t setSlot(httpd_req_t* req) {
-    char form[160];
-    long slot, on, f, t, g = -1;
-    if (!body(req, form, sizeof form) || !intField(form, "slot", &slot) || !intField(form, "on", &on) ||
-        !intField(form, "f", &f) || !intField(form, "t", &t))
-        return replyOk(req, false, "need slot, on, f and t");
-    if (intField(form, "g", &g) && (g < 0 || g > 89)) return replyOk(req, false, "gain must be 0-89");
-    if (g < 0) g = -1;   // no gain given: unchanged
-    if (slot < 1 || slot > (long)kSlots || on < 0 || on > 1 || t < 0 || t > 4096)
-        return replyOk(req, false, "value out of range");
-    if (on && (f < 5180 || f > 5917)) return replyOk(req, false, "frequency must be 5180-5917 MHz");
-    return replyOk(req, slotFrame((unsigned)slot, on, (uint16_t)f, (uint16_t)t, (int)g), "busy, try again");
+// POST /api/cmd: cmd=start&delay=ms | cmd=stop |
+// cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89], checked as a base station's
+// seat command is (gate::setSlotArgs).
+esp_err_t cmd(httpd_req_t* req) {
+    char form[160], name[8];
+    if (!body(req, form, sizeof form) || httpd_query_key_value(form, "cmd", name, sizeof name) != ESP_OK)
+        return replyOk(req, false, "need cmd");
+    if (!strcmp(name, "start")) {
+        long delay = 0;
+        if (intField(form, "delay", &delay) && (delay < 0 || delay > 60000))
+            return replyOk(req, false, "delay must be 0-60000 ms");
+        return replyOk(req, race::start((uint16_t)delay), "the race start cannot be timed");
+    }
+    if (!strcmp(name, "stop")) {
+        race::stop();
+        return replyOk(req, true, "");
+    }
+    if (strcmp(name, "slot")) return replyOk(req, false, "unknown cmd");
+    long seat, on, mhz, t, g = 255;
+    if (!intField(form, "seat", &seat) || !intField(form, "on", &on) || !intField(form, "mhz", &mhz) ||
+        !intField(form, "t", &t))
+        return replyOk(req, false, "need seat, on, mhz and t");
+    intField(form, "g", &g);
+    gate::Poll q;
+    q.cmd = gate::kCmdSetSlot;
+    const uint8_t args[7] = {(uint8_t)seat, (uint8_t)on, (uint8_t)mhz, (uint8_t)(mhz >> 8),
+                             (uint8_t)t, (uint8_t)(t >> 8), (uint8_t)g};
+    memcpy(q.args, args, sizeof args);
+    q.argLen = sizeof args;
+    gate::SetSlot a;
+    bool inRange = seat >= 0 && seat < (long)kSlots && (on == 0 || on == 1) && mhz >= 0 && mhz <= 0xFFFF && t >= 0 &&
+                   t <= 0xFFFF && g >= 0 && g <= 255;
+    if (!inRange || !gate::setSlotArgs(q, a)) return replyOk(req, false, "value out of range");
+    return replyOk(req, queueSlot(a.seat, a.on, a.mhz, a.threshold, a.gain), "busy, try again");
 }
 
 // Saves the RF settings like LiveTime's Save (settings record, tag 0x25 = 1).
@@ -339,8 +377,6 @@ bool saveFrame() {
     ESP_LOGW(kTag, "save requested");
     return ok;
 }
-
-esp_err_t save(httpd_req_t* req) { return replyOk(req, saveFrame(), "busy, try again"); }
 
 // drop=wire units: a pass ends this far below the threshold. Saved at once.
 esp_err_t setPassEnd(httpd_req_t* req) {
@@ -359,11 +395,6 @@ esp_err_t setName(httpd_req_t* req) {
     if (!body(req, form, sizeof form) || httpd_query_key_value(form, "name", v, sizeof v) != ESP_OK)
         return replyOk(req, false, "need name (1-32 letters, digits or -)");
     return replyOk(req, netname::set(v), "use 1-32 letters, digits or -, not starting or ending with -");
-}
-
-esp_err_t clearLaps(httpd_req_t* req) {
-    clearRequested = true;
-    return replyOk(req, true, "");
 }
 
 // brightness=0..100&idle=#rrggbb&p1..p8=#rrggbb&flashMs=50..3000&beep=0|1
@@ -403,22 +434,21 @@ void begin(httpd_handle_t server) {
     // In LP RAM when it has room: none of this feeds DMA, and the main
     // SRAM's DMA-capable heap is what Ethernet runs short of.
     struct Memory {
-        Lap laps[kLaps];
+        Pass passes[kPasses];
         StaticQueue_t queue;
         uint8_t commands[kCommands * sizeof(Command)];
     };
     Memory* m = (Memory*)heap_caps_calloc_prefer(1, sizeof(Memory), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
     if (m) {
-        laps = m->laps;
+        passes = m->passes;
         commands = xQueueCreateStatic(kCommands, sizeof(Command), m->commands, &m->queue);
     } else {
-        ESP_LOGE(kTag, "no memory for laps and settings");
+        ESP_LOGE(kTag, "no memory for passes and settings");
     }
     addPage(server, "/", HTTP_GET, page);
     addPage(server, "/api/state", HTTP_GET, state);
-    addPage(server, "/api/slot", HTTP_POST, setSlot);
-    addPage(server, "/api/save", HTTP_POST, save);
-    addPage(server, "/api/laps/clear", HTTP_POST, clearLaps);
+    addPage(server, "/api/cmd", HTTP_POST, cmd);
+    addPage(server, "/api/timer", HTTP_GET, timerSettings);
     addPage(server, "/api/passend", HTTP_POST, setPassEnd);
     addPage(server, "/api/name", HTTP_POST, setName);
     addPage(server, "/api/leds", HTTP_POST, setLeds);
@@ -455,22 +485,15 @@ void drain(laprf::Core& core, uint64_t nowUs) {
         exitDropRequest = -1;
         if (!core.setExitDrop((uint16_t)drop, true)) ESP_LOGW(kTag, "pass end %d: not saved", drop);
     }
-    if (clearRequested) {
-        clearRequested = false;
-        portENTER_CRITICAL(&lock);
-        if (laps) memset(laps, 0, kLaps * sizeof(Lap));
-        memset(lastPassUs, 0, sizeof lastPassUs);
-        memset(bestLapMs, 0, sizeof bestLapMs);
-        portEXIT_CRITICAL(&lock);
-    }
 }
 
-bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats]) {
+bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current) {
     portENTER_CRITICAL(&lock);
     memcpy(out, seats, sizeof seats);
-    bool current = published && framesShown == framesQueued.load();
+    bool have = published;
+    *current = framesShown == framesQueued.load();
     portEXIT_CRITICAL(&lock);
-    return current;
+    return have;
 }
 
 bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain) {
@@ -478,18 +501,14 @@ bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, i
 }
 
 void pass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
-    (void)peak;
     if (slot >= kSlots) return;
     portENTER_CRITICAL(&lock);
-    uint32_t lapMs = lastPassUs[slot] ? (uint32_t)((peakMonoUs - lastPassUs[slot]) / 1000) : 0;
-    lastPassUs[slot] = peakMonoUs;
-    if (lapMs && (!bestLapMs[slot] || lapMs < bestLapMs[slot])) bestLapMs[slot] = lapMs;
-    if (laps) {
-        Lap& l = laps[nextLapId % kLaps];
-        l.id = nextLapId++;
-        l.slot = slot;
-        l.atMs = (uint32_t)(peakMonoUs / 1000);
-        l.lapMs = lapMs;
+    if (passes) {
+        Pass& p = passes[nextPassId % kPasses];
+        p.id = nextPassId++;
+        p.slot = slot;
+        p.atMs = (uint32_t)(peakMonoUs / 1000);
+        p.peak = peak;
     }
     portEXIT_CRITICAL(&lock);
     leds::pass(slot);
