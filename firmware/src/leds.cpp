@@ -40,6 +40,8 @@ enum : uint8_t {
     kRace = 0xE0,   // | state (0-2)
     kTestTones = 0xF0,
     kTestWalk = 0xF1,
+    kLab = 0xFC,     // the lab frame in labNext
+    kLabOff = 0xFD,
     kWake = 0xFE,    // draw now: the lights mode changed
     kFlash = 0xFF,   // test(): a pass flash in the first pilot's colour
 };
@@ -51,12 +53,14 @@ Settings current;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 volatile bool radioFault = false;
 volatile sig::Lights lights = sig::Lights::All;
+LabStatus labShown;   // under lock
 bool beepReady = false;
 
 // In LP RAM when it has room: the RMT encoder reads the pixels with the CPU,
 // not DMA.
 struct State {
     sig::Player player;
+    sig::Lab labNext;   // under lock: from lab() to the task
     sig::Frame frame;
     uint8_t pixels[3 * sig::kLeds];   // as last sent
     uint16_t toneHz;
@@ -104,11 +108,20 @@ void handle(uint8_t e, uint32_t now) {
     else if (e == kTestTones) st->player.selfTestBuzzer(now);
     else if (e == kTestWalk) st->player.selfTestLeds(now);
     else if ((e & 0xF0) == kRace) st->player.raceState(e & 0x0F, now);
+    else if (e == kLabOff) st->player.labOff();
+    else if (e == kLab) {
+        sig::Lab l;
+        portENTER_CRITICAL(&lock);
+        l = st->labNext;
+        portEXIT_CRITICAL(&lock);
+        st->player.lab(l, now);
+    }
 }
 
 void task(void*) {
     bool wasOnline = false, wasLinked = false;
     uint32_t sentMs = 0, linkedMs = 0;
+    bool hot = false;
     st->player.boot(nowMs());
     for (;;) {
         Settings s = snapshot();
@@ -133,6 +146,12 @@ void task(void*) {
         hw::Power p;
         power::snapshot(p);
         look.maxLevel = p.source == hw::Source::Poe ? sig::kMaxLevelPoe : sig::kMaxLevel;
+        look.budgetMa = p.source == hw::Source::Poe ? sig::kBudgetMaPoe : sig::kBudgetMa;
+        if (st->player.labOn(now) && p.tempC.known && p.tempC.value >= kLabHotC) {
+            ESP_LOGW(kTag, "lab ended: the timer is at %.0f C", p.tempC.value);
+            st->player.labOff();
+            hot = true;
+        }
         status.lowBattery = p.low;
         status.turningOff = p.turningOff;
         status.charge = chargeShown(p);
@@ -142,6 +161,18 @@ void task(void*) {
         wasOnline = online;
 
         uint32_t waitMs = st->player.render(now, look, status, st->frame);
+        LabStatus ls;
+        ls.on = st->player.labOn(now);
+        if (ls.on) hot = false;
+        ls.hot = hot;
+        ls.limited = st->frame.limited;
+        ls.estMa = sig::estimateMa(st->frame);
+        ls.budgetMa = look.budgetMa;
+        ls.leftS = st->player.labLeftMs(now) / 1000;
+        portENTER_CRITICAL(&lock);
+        ls.level = st->labNext.level;
+        labShown = ls;
+        portEXIT_CRITICAL(&lock);
         // Sent on a change, and once a second in case a glitch on the
         // data line left a wrong colour.
         if (memcmp(st->frame.grb, st->pixels, sizeof st->pixels) || now - sentMs >= 1000) {
@@ -261,6 +292,23 @@ void setRadioFault(bool fault) { radioFault = fault; }
 void setLights(Lights l) {
     lights = l;
     post(kWake);
+}
+
+void lab(const sig::Lab& l) {
+    if (!st) return;
+    portENTER_CRITICAL(&lock);
+    st->labNext = l;
+    portEXIT_CRITICAL(&lock);
+    post(kLab);
+}
+
+void labOff() { post(kLabOff); }
+
+LabStatus labStatus() {
+    portENTER_CRITICAL(&lock);
+    LabStatus s = labShown;
+    portEXIT_CRITICAL(&lock);
+    return s;
 }
 
 Settings get() { return snapshot(); }

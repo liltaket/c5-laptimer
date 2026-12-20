@@ -1,7 +1,7 @@
 // What the 17 LEDs and the buzzer show, as data: leds.cpp sends each frame to
 // the LEDs and sets the buzzer's tone. One thing at a time, by priority:
 //
-//   LEDs:   self-test walk > turning off > race start/stop > pass flash >
+//   LEDs:   lab > self-test walk > turning off > race start/stop > pass flash >
 //           boot sweep > error pattern > charge gauge > idle colour
 //   buzzer: self-test tones > race start/stop > ready chime > pass beep
 //
@@ -15,6 +15,9 @@
 // the whole ring green when full.
 // The LED self-test walks the LEDs in order, one a second, to tell which is
 // where: LED 0 red, every fifth green, the rest white, the ones done dim.
+// The lab (/ledlab) sets any colour per LED at any level, to find which LED
+// is where and which levels are right, until kLabMs after its last change.
+// Its frame is scaled down to keep the estimated current within budgetMa.
 // Power saving picks Lights: All, only the events (passes, race, turning
 // off, and a short error blip every kBlipEveryMs), or Off.
 // The beep setting silences everything but the self-test, which is asked
@@ -36,9 +39,22 @@ constexpr int kMaxLevel = 48;
 // PoE: about 500 mA. The PoE buck gives 2 A; the charger takes up to 1.3 A.
 constexpr int kMaxLevelPoe = 128;
 
+// The LEDs' current, estimated from a frame: about 20 mA per WS2812B channel
+// at 255 (the 200 mA above), and about 1 mA for each LED dark.
+constexpr int kChannelMa = 20, kIdleMa = 1;
+// The lab's limits. PoE: the 2 A buck less the charger's 1.3 A.
+constexpr int kBudgetMa = 250, kBudgetMaPoe = 700;
+constexpr uint32_t kLabMs = 10 * 60 * 1000;
+
+struct Lab {
+    uint8_t rgb[kLeds][3] = {};
+    uint8_t level = 0;   // of 255, for every LED
+};
+
 struct Look {
     uint8_t brightness = 100;   // percent of maxLevel
     uint8_t maxLevel = kMaxLevel;   // kMaxLevel or kMaxLevelPoe; never above kMaxLevelPoe
+    uint16_t budgetMa = kBudgetMa;  // the lab's current limit: kBudgetMa or kBudgetMaPoe
     uint8_t idle[3] = {0, 0, 255};
     const uint8_t (*pilot)[3] = nullptr;   // pilots colours, RGB
     int pilots = 0;
@@ -65,7 +81,9 @@ Error topError(const Status& s);
 struct Frame {
     uint8_t grb[3 * kLeds] = {};   // WS2812B order
     uint16_t toneHz = 0;           // 0: silent
+    bool limited = false;          // the lab's frame was scaled down to budgetMa
 };
+int estimateMa(const Frame& f);
 
 class Player {
 public:
@@ -78,6 +96,11 @@ public:
     void raceState(uint8_t state, uint32_t nowMs);
     void selfTestBuzzer(uint32_t nowMs);
     void selfTestLeds(uint32_t nowMs);
+    void lab(const Lab& l, uint32_t nowMs);
+    void labOff() { lab_.on = false; }
+    bool labOn(uint32_t nowMs) const { return lab_.active(nowMs, kLabMs); }
+    // ms of the lab left, 0 when it is off.
+    uint32_t labLeftMs(uint32_t nowMs) const { return labOn(nowMs) ? kLabMs - (nowMs - lab_.startMs) : 0; }
 
     // The frame for nowMs. Returns how long it stays valid, in ms.
     uint32_t render(uint32_t nowMs, const Look& look, const Status& status, Frame& out) const;
@@ -89,7 +112,8 @@ private:
         bool active(uint32_t nowMs, uint32_t lengthMs) const { return on && nowMs - startMs < lengthMs; }
         void start(uint32_t nowMs) { on = true, startMs = nowMs; }
     };
-    Shown boot_, ready_, pass_, start_, stop_, testTones_, testWalk_;
+    Shown boot_, ready_, pass_, start_, stop_, testTones_, testWalk_, lab_;
+    Lab labLook_;
     uint8_t passSlot_ = 0;
     uint8_t race_ = 0;
 };

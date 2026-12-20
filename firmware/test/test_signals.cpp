@@ -313,6 +313,49 @@ static void lightsModes() {
     CHECK(lit(f) == 1);
 }
 
+static void lab() {
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    s.offline = true;
+    sig::Lab l;
+    l.level = 100;
+    l.rgb[3][0] = 255;   // LED 3 red, LED 16 white
+    l.rgb[16][0] = l.rgb[16][1] = l.rgb[16][2] = 255;
+    CHECK(sig::estimateMa(sig::Frame()) == sig::kLeds * sig::kIdleMa);
+    p.lab(l, 1000);
+    p.pass(0, 1000);   // the lab shows over everything
+    p.render(1010, look(true, 30), s, f);   // and over the brightness setting
+    int c[3];
+    rgb(f, 3, c);
+    CHECK(lit(f) == 2 && c[0] == 100 && c[1] == 0 && c[2] == 0);
+    rgb(f, 16, c);
+    CHECK(c[0] == 100 && c[1] == 100 && c[2] == 100 && !f.limited);
+    CHECK(sig::estimateMa(f) == 400 * sig::kChannelMa / 255 + sig::kLeds);
+    CHECK(p.labOn(1010) && p.labLeftMs(1010) == sig::kLabMs - 10);
+
+    for (auto& led : l.rgb) led[0] = led[1] = led[2] = 255;   // all white at 255: about 1 A
+    l.level = 255;
+    p.lab(l, 2000);
+    p.render(2000, look(), s, f);
+    CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMa && sig::estimateMa(f) > sig::kBudgetMa - 10);
+    sig::Look poe = look();
+    poe.budgetMa = sig::kBudgetMaPoe;
+    p.render(2000, poe, s, f);
+    CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMaPoe && sig::estimateMa(f) > sig::kBudgetMaPoe - 10);
+    l.level = 20;   // within the budget: as asked
+    p.lab(l, 3000);
+    p.render(3000, look(), s, f);
+    CHECK(!f.limited && all(f, 20, 20, 20));
+
+    CHECK(!p.labOn(3000 + sig::kLabMs) && p.labLeftMs(3000 + sig::kLabMs) == 0);   // it ends by itself
+    p.render(4100 + sig::kLabMs, look(), s, f);
+    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // back to the offline blink
+    p.lab(l, 900000);
+    p.labOff();
+    CHECK(!p.labOn(900001));
+}
+
 static void currentLimit() {
     // Whatever is shown, no LED channel goes over kMaxLevel.
     sig::Player p;
@@ -354,6 +397,7 @@ int main() {
     selfTest();
     chargeGauge();
     lightsModes();
+    lab();
     currentLimit();
     printf("test_signals: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

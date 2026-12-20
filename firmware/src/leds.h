@@ -20,4 +20,17 @@ void selfTestLeds();
 // leaving Off. signals.h says what EventsOnly shows.
 using Lights = sig::Lights;
 void setLights(Lights l);
+
+// The lab (ledlab.cpp, signals.h): shown at once, from any task. It ends by
+// itself kLabMs after the last lab(), or when the timer reaches kLabHotC.
+constexpr float kLabHotC = 80;
+void lab(const sig::Lab& l);
+void labOff();
+struct LabStatus {
+    bool on = false, limited = false, hot = false;   // hot: ended for the heat
+    uint8_t level = 0;
+    int estMa = 0, budgetMa = 0;   // estMa: what is shown now, lab or not
+    uint32_t leftS = 0;
+};
+LabStatus labStatus();
 }  // namespace leds

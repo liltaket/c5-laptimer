@@ -93,6 +93,12 @@ bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level) {
 
 }  // namespace
 
+int estimateMa(const Frame& f) {
+    int sum = 0;
+    for (uint8_t v : f.grb) sum += v;
+    return sum * kChannelMa / 255 + kLeds * kIdleMa;
+}
+
 Error topError(const Status& s) {
     if (s.lowBattery) return Error::LowBattery;
     if (s.radioFault) return Error::RadioFault;
@@ -118,6 +124,10 @@ void Player::raceState(uint8_t state, uint32_t nowMs) {
 }
 void Player::selfTestBuzzer(uint32_t nowMs) { testTones_.start(nowMs); }
 void Player::selfTestLeds(uint32_t nowMs) { testWalk_.start(nowMs); }
+void Player::lab(const Lab& l, uint32_t nowMs) {
+    labLook_ = l;
+    lab_.start(nowMs);
+}
 
 uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, Frame& out) const {
     out = Frame();
@@ -128,7 +138,17 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
     uint32_t wait = kIdle;
 
     // LEDs
-    if (testWalk_.active(nowMs, kTestWalkMs)) {
+    if (lab_.active(nowMs, kLabMs)) {
+        for (int i = 0; i < kLeds; ++i) put(out, i, labLook_.rgb[i], labLook_.level);
+        int sum = 0;
+        for (uint8_t v : out.grb) sum += v;
+        int allowed = (look.budgetMa - kLeds * kIdleMa) * 255 / kChannelMa;
+        if (allowed < 0) allowed = 0;
+        if (sum > allowed) {
+            for (uint8_t& v : out.grb) v = (uint8_t)(v * allowed / sum);
+            out.limited = true;
+        }
+    } else if (testWalk_.active(nowMs, kTestWalkMs)) {
         int at = (int)((nowMs - testWalk_.startMs) / kTestStepMs);
         for (int i = 0; i <= at; ++i) {
             const uint8_t* rgb = i == 0 ? kRed : i % 5 == 0 ? kGreen : kWhite;

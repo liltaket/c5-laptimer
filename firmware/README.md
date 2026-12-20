@@ -138,6 +138,7 @@ start again.
 | `src/gate_link.cpp` | the wireless gate link to a base station ([`../basestation/`](../basestation/README.md)) |
 | `src/leds.cpp`, `src/signals.cpp` | LEDs and buzzer, and what they show |
 | `src/hwapi.cpp`, `src/hw_json.cpp` | `/api/hw` |
+| `src/ledlab.cpp` | `/ledlab`: light any LED at any level, with the estimated current and the temperature |
 | `src/board_init.cpp` | safe pin states and the shared SPI bus |
 
 Task priorities and how the scan shares the CPU are described in
