@@ -108,28 +108,32 @@ static void testPassesAckAndResend() {
     st.addPass(3, 2000, 950);
     st.addPass(6, 3000, 1000);
     st.addPass(7, 3500, 1000);
-    // The base has never heard this boot: oldest passes first, three a reply.
+    // The base has never heard this boot: oldest passes first, up to
+    // kPassesPerReply a reply.
+    static_assert(kPassesPerReply == 5, "the passes below");
+    st.addPass(4, 3600, 1000);
+    st.addPass(5, 3700, 1000);
     Reply r = answer(st, poll(0, 0));
-    CHECK(r.type == lorapkt::kTypeGatePasses && r.count == 3);
+    CHECK(r.type == lorapkt::kTypeGatePasses && r.count == 5 && r.passes[4].id == 5 && r.passes[4].seat == 4);
     CHECK(r.passes[0].id == 1 && r.passes[0].seat == 0 && r.passes[0].ms == 1000 && r.passes[0].peak == 900);
     CHECK(r.passes[1].id == 2 && r.passes[1].seat == 3);
     st.accept(poll(0, 2));   // an ack for another boot confirms nothing
-    CHECK(st.waiting() == 4);
+    CHECK(st.waiting() == 6);
     // The reply was lost: the same ack brings the same passes again.
     st.accept(poll(42, 0));
     CHECK(answer(st, poll(42, 0)).passes[0].id == 1);
-    st.accept(poll(42, 3));
+    st.accept(poll(42, 5));
     CHECK(st.waiting() == 1);
-    r = answer(st, poll(42, 3));
-    CHECK(r.count == 1 && r.passes[0].id == 4 && r.passes[0].seat == 7);
-    st.accept(poll(42, 4));
+    r = answer(st, poll(42, 5));
+    CHECK(r.count == 1 && r.passes[0].id == 6 && r.passes[0].seat == 5);
+    st.accept(poll(42, 6));
     CHECK(st.waiting() == 0);
-    CHECK(answer(st, poll(42, 4)).type == lorapkt::kTypeGateStatus);
+    CHECK(answer(st, poll(42, 6)).type == lorapkt::kTypeGateStatus);
     // An ack from before the passes held, or from the future, changes nothing.
     st.addPass(1, 4000, 800);
     st.accept(poll(42, 1));
     CHECK(st.waiting() == 1);
-    st.accept(poll(42, 9));
+    st.accept(poll(42, 11));
     CHECK(st.waiting() == 1);
 }
 
@@ -155,40 +159,6 @@ static void testIdleAndStatus() {
     // A pass goes before both.
     st.addPass(1, 7000, 900);
     CHECK(answer(st, poll(5, 0), s).type == lorapkt::kTypeGatePasses);
-}
-
-// Passes go out without a poll once a base station is heard, each once,
-// clear of the next poll, and not again in a reply.
-static void testPush() {
-    Station st(kDefaultNet, 8);
-    st.addPass(2, 1000, 900);
-    CHECK(st.pushBytes() == lorapkt::kHeader + 6 + 1 + 9);
-    CHECK(!st.pushFits(0, 100));   // no base station heard yet
-    st.polled(10000);
-    CHECK(st.pushFits(10000, 100));
-    st.polled(11000);              // polls a second apart
-    CHECK(st.pushFits(11200, 100) && !st.pushFits(11850, 100) && st.pushFits(13100, 100));
-    CHECK(!st.pushFits(11000 + kPushQuietMs + 1, 100));
-    uint8_t buf[sx::kMaxPayload];
-    size_t n = st.push(kRaceRunning, 3, buf, sizeof buf);
-    lorapkt::Packet pkt;
-    Reply r;
-    CHECK(n > 0 && lorapkt::decode(buf, n, pkt) && decodeReply(pkt, r));
-    CHECK(r.type == lorapkt::kTypeGatePush && r.race == kRaceRunning && r.count == 1 && r.passes[0].id == 1 &&
-          r.passes[0].seat == 2 && r.passes[0].ms == 1000);
-    CHECK(st.pushBytes() == 0 && st.push(0, 3, buf, sizeof buf) == 0 && st.waiting() == 1);
-    // Four more: three in a push, the fourth in the next.
-    for (int i = 0; i < 4; ++i) st.addPass(1, 2000 + i, 800);
-    CHECK(st.pushBytes() == lorapkt::kHeader + 6 + 1 + 3 * 9);
-    n = st.push(0, 4, buf, sizeof buf);
-    CHECK(lorapkt::decode(buf, n, pkt) && decodeReply(pkt, r) && r.count == 3 && r.passes[0].id == 2 && r.passes[2].id == 4);
-    // Pass 5 is sent in a reply before it is pushed: not pushed after.
-    st.accept(poll(8, 3));
-    Reply rep = answer(st, poll(8, 3));
-    CHECK(rep.type == lorapkt::kTypeGatePasses && rep.count == 2 && rep.passes[1].id == 5);
-    CHECK(st.pushBytes() == 0);
-    st.addPass(3, 3000, 700);
-    CHECK(st.pushBytes() == lorapkt::kHeader + 6 + 1 + 9);
 }
 
 static void testOverflowDropsOldest() {
@@ -283,7 +253,6 @@ int main() {
     testRoundTrip();
     testPassesAckAndResend();
     testIdleAndStatus();
-    testPush();
     testOverflowDropsOldest();
     testCommandsOnce();
     testSlots();

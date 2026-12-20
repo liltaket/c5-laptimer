@@ -1,6 +1,7 @@
 // The base station's link logic (common/base_link.cpp) against the timer's
-// real end of the link (firmware/src/gate_link.cpp), over a simulated air
-// that can lose packets.
+// real end of the link (firmware/src/gate_link.cpp), over a simulated air:
+// packets take their time on it, a radio that sends hears nothing, and
+// packets can be lost.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +25,6 @@ struct Timer {
     gate::SetSlot lastSlot = {};
     uint32_t applyAtMs = 0;
     uint8_t heard = 0;   // polls for it, as lora.cpp counts them
-    air::Budget budget;  // its time on the air, as lora.cpp keeps it
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
@@ -40,7 +40,6 @@ struct Timer {
         gate::Poll q;
         if (!lorapkt::decode(data, n, pkt) || !gate::decodePoll(pkt, q) || q.net != station.net()) return 0;
         state.pollsHeard = ++heard;
-        station.polled(state.nowMs);
         state.pollSnrQ = 6;   // 1.5 dB
         bool fresh = station.accept(q);
         if (fresh) {
@@ -65,52 +64,62 @@ struct Timer {
 constexpr air::Modulation kFast = {7, 812500};
 
 struct Air {
+    static constexpr uint32_t kTurnMs = 10;   // a poll's end to its reply's start: UARTs, the timer's work
+    struct Packet {
+        uint8_t data[sx::kMaxPayload];
+        size_t n = 0;
+        uint32_t start = 0, end = 0;
+        bool on = false, lost = false;
+    };
     base::Link link;
     Timer* timer;
     uint32_t now = 1000;
     bool loseUp = false, loseDown = false;
     unsigned loseUpEvery = 0, loseDownEvery = 0, polls = 0, replies = 0;   // every Nth poll or reply lost
-    uint64_t baseAirUs = 0, timerAirUs = 0;   // each end's time on the air
-    unsigned pushed = 0;
+    unsigned collisions = 0;
+    Packet poll, reply;
     // The protocol tests run at the fastest modulation, so their times stay
-    // short; testDefaultModulation runs the one the link uses.
+    // short; the tests of the link's timing run the one it uses.
     explicit Air(Timer* t, air::Modulation m = kFast) : timer(t) { link.setModulation(m); }
+    uint32_t airMs(size_t n) const { return air::airtimeUs(link.modulation(), n) / 1000 + 1; }
     // Runs the link for ms milliseconds, a step per millisecond.
     void run(uint32_t ms) {
         for (uint32_t end = now + ms; now < end; ++now) {
             timer->state.nowMs = now + 50000;   // the timer's clock runs on its own
             timer->tick();
-            uint8_t poll[sx::kMaxPayload], reply[sx::kMaxPayload];
-            push();
-            size_t n = link.poll(now, poll, sizeof poll);
-            if (!n) continue;
-            link.sendDone(true);
-            baseAirUs += air::airtimeUs(link.modulation(), n);
-            if (loseUp || (loseUpEvery && ++polls % loseUpEvery == 0)) continue;
-            size_t m = timer->answer(poll, n, reply);
-            if (m) timerSent(m);
-            if (!m || lostDown()) continue;
-            link.received(reply, m, -70, 9.5f, now);
+            if (poll.on && now >= poll.end) {
+                poll.on = false;
+                link.sendDone(true, now);
+                if (!poll.lost && !loseUp && !(loseUpEvery && ++polls % loseUpEvery == 0)) {
+                    size_t m = timer->answer(poll.data, poll.n, reply.data);
+                    if (m) {
+                        reply.n = m;
+                        reply.start = now + kTurnMs;
+                        reply.end = reply.start + airMs(m);
+                        reply.on = true;
+                        reply.lost = false;
+                    }
+                }
+            }
+            if (reply.on && now >= reply.end) {
+                reply.on = false;
+                if (!reply.lost && !lostDown()) link.received(reply.data, reply.n, -70, 9.5f, now);
+            }
+            if (!poll.on) {
+                size_t n = link.poll(now, poll.data, sizeof poll.data);
+                if (n) {
+                    poll.n = n;
+                    poll.start = now;
+                    poll.end = now + airMs(n);
+                    poll.on = true;
+                    // The timer is answering: neither hears the other.
+                    poll.lost = reply.on;
+                    if (reply.on) reply.lost = true, ++collisions;
+                }
+            }
         }
     }
     bool lostDown() { return loseDown || (loseDownEvery && ++replies % loseDownEvery == 0); }
-    void timerSent(size_t m) {
-        uint32_t a = air::airtimeUs(link.modulation(), m);
-        timerAirUs += a;
-        timer->budget.spend(timer->state.nowMs, a);
-    }
-    // The timer's pushes, as lora.cpp decides them.
-    void push() {
-        size_t bytes = timer->station.pushBytes();
-        if (!bytes) return;
-        uint32_t a = air::airtimeUs(link.modulation(), bytes), t = timer->state.nowMs;
-        if (!timer->budget.afford(t, a) || !timer->station.pushFits(t, a / 1000 + 1)) return;
-        uint8_t out[sx::kMaxPayload];
-        size_t m = timer->station.push(timer->state.race, 1, out, sizeof out);
-        timerSent(m);
-        ++pushed;
-        if (!lostDown()) link.received(out, m, -70, 9.5f, now);
-    }
     std::string api(const char* method, const char* path, const char* form, int* status = nullptr) {
         char out[8192];
         size_t len;
@@ -287,14 +296,18 @@ static void testSeatsAndClock() {
     a.run(1000);
     const gate::Slot* s = a.link.slots();
     CHECK(s && s[0].on && s[0].mhz == 5658 && s[0].threshold == 1000 && !s[1].on);
-    CHECK(a.link.toLocalMs(51000, &local) && local == 1000);   // the timer runs 50 s ahead here
+    // The timer runs 50 s ahead here; its status takes a turn and its
+    // airtime to arrive.
+    uint32_t flight = Air::kTurnMs + a.airMs(lorapkt::kHeader + 28);
+    CHECK(a.link.toLocalMs(51000, &local) && local >= 1000 && local <= 1000 + flight);
+    uint32_t first = local;
     a.run(25000);   // replies as quick as ever: the offset stays within its creep
-    CHECK(a.link.toLocalMs(51000, &local) && (local == 1000 || local == 1001));
+    CHECK(a.link.toLocalMs(51000, &local) && (local == first || local == first + 1));
     Timer later(4322);   // a new timer boot: no offset until its status
     a.timer = &later;
     a.run(1);
     a.run(1000);
-    CHECK(a.link.boot() == 4322 && a.link.toLocalMs(51000, &local) && local == 1000);
+    CHECK(a.link.boot() == 4322 && a.link.toLocalMs(51000, &local) && local >= 1000 && local <= 1000 + flight);
 }
 
 // A seat changed at the timer itself (its page, LapRF) reaches the base.
@@ -327,37 +340,7 @@ static void testLossEachWay() {
     long to = number(s, "\"to_timer\":{\"loss\":"), from = number(s, "\"from_timer\":{\"loss\":");
     CHECK(to >= 20 && to <= 30);
     CHECK(from >= 15 && from <= 25);
-    CHECK(has(s, "\"snr\":1.5}") && has(s, "\"sf\":7,\"bw_khz\":812,\"snr_floor\":-7.5,\"poll_ms\":200"));
-}
-
-// Pushes heard after one that was missed wait at the base station, and go
-// in as soon as a reply brings the missed one.
-static void testPushAfterMissed() {
-    Timer t(9);
-    Air a(&t);
-    a.run(1000);
-    uint8_t out[sx::kMaxPayload];
-    for (int i = 0; i < 5; ++i) {
-        t.station.addPass((uint8_t)i, 60000 + i, 0);
-        size_t m = t.station.push(0, 1, out, sizeof out);
-        if (i) a.link.received(out, m, -70, 9.5f, a.now);   // the first is lost
-    }
-    CHECK(a.link.passCount() == 0);
-    while (!a.link.passCount() && a.now < 5000) a.run(1);
-    CHECK(a.link.passCount() == 5 && a.link.pass(5)->pass.id == 5 && a.link.pass(4)->pass.seat == 3);
-}
-
-// A command goes at once even while the timer's share of the air is spent.
-static void testCommandWhileBusy() {
-    Timer t(9);
-    Air a(&t, air::kModulation);
-    a.run(3000);
-    for (int i = 0; i < 30; ++i) t.station.addPass((uint8_t)(i % 8), 70000 + i, 0);
-    a.run(4000);   // the passes take the timer's air
-    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000"), "\"ok\":true"));
-    uint32_t start = a.now;
-    while (!t.starts && a.now - start < 5000) a.run(1);
-    CHECK(t.starts == 1 && a.now - start <= 500);
+    CHECK(has(s, "\"snr\":1.5}") && has(s, "\"sf\":7,\"bw_khz\":812,\"snr_floor\":-7.5,\"poll_ms\":"));
 }
 
 // The modem's noise readings show with the replies, until they go stale.
@@ -373,49 +356,95 @@ static void testNoise() {
     CHECK(has(a.api("GET", "/api/state", ""), "\"noise\":null,\"noise_peak\":null}"));
 }
 
-// A slower modulation polls further apart, so the timer's replies stay
-// within their share of the time, and the link still works.
-// The air time each end may use in ms of running: its share, and the bucket.
-static uint64_t allowedUs(uint32_t ms) { return (uint64_t)ms * 1000 / air::kShare + air::kBudgetUs; }
+// The link at the modulation it uses, with packets that take their time.
+// The longest a pass or a command waits: the poll on the air and its reply,
+// the longest, then the next poll and the reply that carries the pass.
+static uint32_t cycleMs(const Air& a) {
+    return a.airMs(sx::kMaxPayload) + Air::kTurnMs + a.airMs(sx::kMaxPayload) + base::kPollGapMs;
+}
 
 static void testDefaultModulation() {
     Timer t(10);
     Air a(&t, air::kModulation);
     a.run(3000);
-    uint32_t passAirMs = air::airtimeUs(air::kModulation, lorapkt::kHeader + 16) / 1000 + 1;
-    // A pass reaches the base station as soon as it is on the air, not at
-    // the next poll.
-    for (int i = 0; i < 5; ++i) {
+    CHECK(a.link.linkUp(a.now) && a.collisions == 0);
+    // Idle, a poll and a short reply a cycle.
+    uint32_t idle = a.airMs(gate::kPollBytes) + Air::kTurnMs + a.airMs(lorapkt::kHeader + 6) + base::kPollGapMs;
+    CHECK(a.link.pollCycleMs() >= idle - 2 && a.link.pollCycleMs() <= idle + 60);
+    // A pass arrives within two cycles, whenever it is made.
+    uint32_t worst = 0;
+    for (int i = 0; i < 20; ++i) {
         uint32_t before = a.link.passCount();
-        t.station.addPass((uint8_t)i, 100 + i, 0);
+        t.station.addPass((uint8_t)(i % 8), 100 + i, 0);
         uint32_t start = a.now;
         while (a.link.passCount() == before && a.now - start < 5000) a.run(1);
-        CHECK(a.now - start <= passAirMs + 2 * gate::kPushGuardMs + 300);
-        a.run(2000 + 300 * i);
+        if (a.now - start > worst) worst = a.now - start;
+        a.run(37 + 53 * i % 400);
     }
-    CHECK(a.pushed >= 4);
-    // A command goes at once: carried out within a poll and a reply.
+    CHECK(worst <= 2 * cycleMs(a));
+    // So does a command.
     CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000"), "\"ok\":true"));
     uint32_t start = a.now;
     while (!t.starts && a.now - start < 5000) a.run(1);
-    CHECK(t.starts == 1 && a.now - start <= 20);   // the simulated air delivers at once
-    // Racing: a pass every 1.5 s for a minute, every tenth packet lost. Each
-    // end stays within its share of the air, and every pass arrives.
-    a.loseDownEvery = 10;
-    uint64_t base0 = a.baseAirUs, timer0 = a.timerAirUs;
-    for (int i = 0; i < 40; ++i) {
+    CHECK(t.starts == 1 && a.now - start <= 2 * cycleMs(a));
+    // Racing: two passes a second for a minute, every tenth packet lost each
+    // way. Every pass arrives, and none waits long.
+    a.loseUpEvery = a.loseDownEvery = 10;
+    uint32_t held = a.link.passCount();
+    for (int i = 0; i < 120; ++i) {
         t.station.addPass((uint8_t)(i % 8), 20000 + i, 0);
-        a.run(1500);
+        a.run(500);
+        if (t.station.waiting() > 3) break;
     }
-    a.loseDownEvery = 0;
-    a.run(10000);
-    CHECK(a.timerAirUs - timer0 <= allowedUs(70000) && a.baseAirUs - base0 <= allowedUs(70000));
-    CHECK(a.link.linkUp(a.now) && a.link.passCount() == 45 && t.station.waiting() == 0);
-    // Idle, polls go every kIdleShare idle polls' airtime.
-    long polls0 = number(a.api("GET", "/api/state", ""), "\"polls\":");
+    CHECK(t.station.waiting() <= 3);
+    a.loseUpEvery = a.loseDownEvery = 0;
+    a.run(2000);
+    CHECK(a.link.passCount() == held + 120 && t.station.waiting() == 0 && a.collisions == 0);
+}
+
+// Eight pilots across the line within 2 s: all in within a few cycles.
+static void testStartBurst() {
+    Timer t(12);
+    Air a(&t, air::kModulation);
+    a.run(3000);
+    static const uint32_t kAt[] = {0, 200, 350, 600, 900, 1200, 1600, 1950};
+    uint32_t start = a.now;
+    for (unsigned i = 0; i < 8; ++i) {
+        while (a.now - start < kAt[i]) a.run(1);
+        t.station.addPass((uint8_t)i, 30000 + kAt[i], 0);
+    }
+    uint32_t last = a.now;
+    while (a.link.passCount() < 8 && a.now - last < 5000) a.run(1);
+    CHECK(a.link.passCount() == 8 && a.now - last <= 2 * cycleMs(a));
+}
+
+// A minute without the link at two passes a second: none lost.
+static void testBlackout() {
+    Timer t(13);
+    Air a(&t, air::kModulation);
+    a.run(3000);
+    a.loseUp = true;
+    for (int i = 0; i < 120; ++i) {
+        t.station.addPass((uint8_t)(i % 8), 40000 + 500 * i, 0);
+        a.run(500);
+    }
+    a.loseUp = false;
     a.run(30000);
-    long polls = number(a.api("GET", "/api/state", ""), "\"polls\":") - polls0;
-    CHECK(polls >= (long)(30000 / a.link.pollEveryMs()) - 2 && polls <= (long)(30000 / a.link.pollEveryMs()) + 1);
+    CHECK(t.station.dropped() == 0 && a.link.passCount() == 120 && t.station.waiting() == 0);
+    CHECK(a.link.pass(120)->pass.id == 120 && a.link.pass(1)->pass.ms == 40000);
+}
+
+// A race start goes ahead of seat reads queued before it.
+static void testStartBeforeSeatReads() {
+    Timer t(14);
+    Air a(&t, air::kModulation);
+    a.run(3000);
+    a.api("POST", "/api/cmd", "cmd=slot&seat=1&on=1&mhz=5800&t=900");
+    a.api("POST", "/api/cmd", "cmd=slot&seat=2&on=1&mhz=5840&t=900");
+    a.api("POST", "/api/cmd", "cmd=start&delay=3000");
+    uint32_t start = a.now;
+    while (!t.starts && a.now - start < 5000) a.run(1);
+    CHECK(t.starts == 1 && t.slotSets <= 1 && a.now - start <= 3 * cycleMs(a));
 }
 
 int main() {
@@ -431,9 +460,10 @@ int main() {
     testSeatChangedAtTimer();
     testLossEachWay();
     testNoise();
-    testPushAfterMissed();
-    testCommandWhileBusy();
     testDefaultModulation();
+    testStartBurst();
+    testBlackout();
+    testStartBeforeSeatReads();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

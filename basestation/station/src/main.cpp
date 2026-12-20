@@ -42,6 +42,7 @@ constexpr uint32_t kHelloEveryMs = 5000;
 // -8 dBm, about +12 dBm out and 25 mW radiated, like the timer (lora_air.h).
 constexpr modem::Radio kModemRadio = {sx::kFrequencyHz / 1000,
                                       air::kMaxEirpDbm - air::kAntennaDbi - modem::kAmpGainDb, air::kModulation};
+static_assert(sx::kMaxPayload + 2 <= modem::kMaxData, "the longest packet fits a kRx frame");
 static_assert(kModemRadio.dbm >= modem::kMinTxDbm && kModemRadio.dbm <= modem::kMaxTxDbm, "a step the modem takes");
 constexpr size_t kAnswer = 8192;
 
@@ -100,7 +101,7 @@ void fromModem() {
             if (n > 2) station.received(d + 2, n - 2, (int8_t)d[0], (int8_t)d[1] / 4.0f, millis());
             break;
         case modem::kTxDone:
-            if (n == 1) station.sendDone(d[0] != 0);
+            if (n == 1) station.sendDone(d[0] != 0, millis());
             break;
         case modem::kNoise:
             if (n == 2) station.noise((int8_t)d[0], (int8_t)d[1], millis());

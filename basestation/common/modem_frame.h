@@ -11,7 +11,9 @@
 // kTxDone (1 sent, 0 failed), kInfo (a short text: version and radio state),
 // kConfigured (the Radio it now runs, or nothing if it refused the config),
 // kNoise (the receiver's noise over kNoiseWindowMs: mean and highest
-// reading, int8 dBm each; a window with a packet in it is not sent).
+// reading, int8 dBm each). The modem reads it right after each packet it
+// hears, when neither end sends, and otherwise every kNoiseEveryMs; a
+// window of those with a packet in it is not sent.
 // A modem sends kInfo when it starts, and again after kConfig. Its radio
 // stays off until kConfig, and its kInfo text then ends in kRadioOff.
 //
@@ -31,7 +33,7 @@ namespace modem {
 constexpr uint8_t kSync = 0xA5;
 constexpr size_t kMaxData = 64;
 constexpr size_t kMaxFrame = 4 + kMaxData;
-constexpr uint32_t kGapMs = 3;
+constexpr uint32_t kGapMs = 20;   // a frame takes under 2 ms; an interrupt on either end may stretch it
 constexpr uint32_t kBaud = 420000;   // what the receiver's ExpressLRS used; its bootloader command works at it
 
 enum Type : uint8_t {
@@ -46,6 +48,7 @@ enum Type : uint8_t {
     kNoise = 0x85,
 };
 constexpr uint32_t kNoiseWindowMs = 500, kNoiseEveryMs = 25;
+constexpr int kQuietReadings = 4;   // after each packet heard, 0.5 ms apart
 
 // The modem's radio, all from the base station: the frequency, the SX1280's
 // own output power and the LoRa modulation (firmware/src/lora_air.h). The

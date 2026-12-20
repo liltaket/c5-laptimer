@@ -21,9 +21,11 @@
 // does): through the scan's 1 ms lends every 10 ms the reply took over
 // 100 ms, and the radio heard nothing until it was back receiving. Nothing
 // else in the task waits on the scan: the noise floor is one reading at a
-// time, on a wake without a packet.
+// time, on a wake without a packet, or while a base station polls, just
+// after a reply, when the base waits for it to end before its next poll.
 #include "lora.h"
 
+#include <stdint.h>
 #include <string.h>
 
 #include "board.h"
@@ -50,10 +52,12 @@ const char* kTag = "lora";
 constexpr int64_t kNoiseEveryUs = 500000;   // one reading; the floor is the mean of kNoiseReadings
 constexpr int64_t kRetryUs = 60 * 1000000;
 constexpr int kNoiseReadings = 4;
+constexpr int64_t kPolledUs = 2000000;   // a base station answered this recently is polling
+constexpr uint32_t kNoiseSettleUs = 2000;
 constexpr int kTestPackets = 5;
 constexpr int kTestDbm = -18;
 static_assert(kTestDbm == sx::kMinTxDbm && sx::txPowerAllowed(kTestDbm), "the test sends at the lowest power");
-// Replies and pushes to the base station: -10 dBm, about +12 dBm out of the
+// Replies to the base station: -10 dBm, about +12 dBm out of the
 // front end and 25 mW radiated (lora_air.h).
 constexpr int kLinkDbm = air::kMaxEirpDbm - air::kAntennaDbi - sx::kFrontEndGainDb;
 static_assert(sx::txPowerAllowed(kLinkDbm), "inside the driver's limits");
@@ -114,11 +118,11 @@ struct Shown {
 // by a short critical section.
 portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
-int64_t nextStartUs, nextNoiseUs;
+int64_t nextStartUs, nextNoiseUs, lastAnswerUs = INT64_MIN / 2;
+bool answered;   // a poll was answered on this wake
 float noiseSum;
 int noiseCount;
 uint16_t txSeq;
-air::Budget txBudget;   // this timer's time on the air: replies and pushes
 
 void IRAM_ATTR onDio1(void*) {
     rxDone = true;
@@ -129,7 +133,8 @@ void IRAM_ATTR onDio1(void*) {
 
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-void execute(const gate::Poll& q) {
+// False if the command could not be carried out now (the base sends it again).
+bool execute(const gate::Poll& q) {
     switch (q.cmd) {
     case gate::kCmdRaceStart: {
         uint16_t delay;
@@ -145,13 +150,15 @@ void execute(const gate::Poll& q) {
         if (!gate::setSlotArgs(q, a)) {
             ESP_LOGW(kTag, "gate: bad seat setting");
         } else if (!webui::queueSlot(a.seat, a.on, a.mhz, a.threshold, a.gain)) {
-            ESP_LOGW(kTag, "gate: seat %u not set (busy)", a.seat + 1);
+            ESP_LOGW(kTag, "gate: seat %u not set yet (busy)", a.seat + 1);
+            return false;
         }
         break;
     }
     default:   // kCmdGetSlots is answered by the reply
         break;
     }
+    return true;
 }
 
 gate::State gateState(const sx::Packet& poll) {
@@ -226,7 +233,6 @@ void send(const uint8_t* out, size_t n) {
     if (!n || !radio.transmit(out, n, kLinkDbm, tx)) {
         failed("SX1281 transmit");
     } else {
-        txBudget.spend(nowMs(), air::airtimeUs(radio.modulation(), n));
         if (!radio.startReceive(true)) failed("SX1281 receive");
     }
     rxDone = false;
@@ -240,14 +246,14 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     if (!station || !gate::decodePoll(d, q) || q.net != station->net()) return false;
     if (!shown.gatePolls++) ESP_LOGW(kTag, "gate: base station heard at %.0f dBm", p.rssiDbm);
     portENTER_CRITICAL(&stationLock);
-    station->polled(nowMs());
     bool fresh = station->accept(q);
     portEXIT_CRITICAL(&stationLock);
-    if (fresh) execute(q);
+    bool carried = fresh && execute(q);
     gate::State s = gateState(p);
     // A seat request waits until the scan has applied the changes queued
-    // before it: not done yet, so the base sends it again.
-    if (fresh && (q.cmd != gate::kCmdGetSlots || s.slotsCurrent)) {
+    // before it, and a seat change until it can be queued: not done yet, so
+    // the base sends it again.
+    if (carried && (q.cmd != gate::kCmdGetSlots || s.slotsCurrent)) {
         portENTER_CRITICAL(&stationLock);
         station->done(q);
         portEXIT_CRITICAL(&stationLock);
@@ -259,29 +265,10 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     portEXIT_CRITICAL(&stationLock);
     send(out, n);
 #endif
+    lastAnswerUs = esp_timer_get_time();
+    answered = true;
     return true;
 }
-
-#if C5LT_LORA_TX
-// Passes not sent yet go out at once when the air allows (gate_link.h).
-void pushPasses() {
-    uint32_t now = nowMs();
-    portENTER_CRITICAL(&stationLock);
-    size_t bytes = station->pushBytes();
-    portEXIT_CRITICAL(&stationLock);
-    if (!bytes) return;
-    uint32_t airUs = air::airtimeUs(radio.modulation(), bytes);
-    if (!txBudget.afford(now, airUs)) return;   // they go with the next reply
-    uint8_t race;
-    uint32_t start;
-    race::snapshot(&race, &start);
-    uint8_t out[sx::kMaxPayload];
-    portENTER_CRITICAL(&stationLock);
-    size_t n = station->pushFits(now, airUs / 1000 + 1) ? station->push(race, txSeq++, out, sizeof out) : 0;
-    portEXIT_CRITICAL(&stationLock);
-    if (n) send(out, n);
-}
-#endif
 
 void receive() {
     for (int i = 0; i < 4; ++i) {   // a few at most per poll
@@ -322,18 +309,20 @@ void poll(int64_t nowUs) {
             // Above the scan while a packet is read and answered (top of file).
             UBaseType_t prio = uxTaskPriorityGet(nullptr);
             vTaskPrioritySet(nullptr, c5lt::kScanPriority + 1);
+            answered = false;
             receive();
             vTaskPrioritySet(nullptr, prio);
         }
-#if C5LT_LORA_TX
-        if (radio.ready() && !rxDone) pushPasses();
-#endif
-        // Not right after a packet: readings then came out several dB above
-        // the floor.
-        if (!heard && radio.ready() && nowUs >= nextNoiseUs) {
+        // Not right after a packet heard: readings then came out several dB
+        // above the floor. While a base station polls, the quiet moment is
+        // just after this timer's reply.
+        bool polled = nowUs - lastAnswerUs < kPolledUs;
+        if (radio.ready() && nowUs >= nextNoiseUs && (polled ? answered : !heard)) {
+            if (polled) esp_rom_delay_us(kNoiseSettleUs);
             nextNoiseUs = nowUs + kNoiseEveryUs;
             measureNoise();
         }
+        answered = false;
     }
     xSemaphoreGive(lock);
 }
@@ -465,7 +454,6 @@ void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak) {
     portENTER_CRITICAL(&stationLock);
     station->addPass(slot0Based, (uint32_t)(peakMonoUs / 1000), peak);
     portEXIT_CRITICAL(&stationLock);
-    if (waiter) xTaskNotifyGive(waiter);   // pushed from the LoRa task
 }
 
 }  // namespace lora

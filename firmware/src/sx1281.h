@@ -40,7 +40,7 @@ constexpr int kFrontEndGainDb = 22;   // the AT2401C's transmit gain
 // with the modem next to a laptop. 1.3 MHz from the band edge at 406 kHz
 // wide. The base station's modem gets it from here too.
 constexpr uint32_t kFrequencyHz = 2482000000u;
-constexpr size_t kMaxPayload = 40;
+constexpr size_t kMaxPayload = 62;   // what the base station's modem frame carries
 
 // The power transmit() accepts; anything else is refused, not clamped.
 constexpr bool txPowerAllowed(int dbm) { return dbm >= kMinTxDbm && dbm <= kMaxTxDbm; }

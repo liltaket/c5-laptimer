@@ -22,18 +22,14 @@
 
 namespace base {
 
-// Each end may transmit a fifth of the time (air::Budget). The base station
-// keeps its own budget and a copy of the timer's, from the packets it hears
-// (the longest reply for one it missed). A command goes at once, kQuickGapMs
-// after the last reply at the least; so do polls for passes waiting at the
-// timer, while it can still afford the longest reply. Otherwise polls go every
-// kIdleShare idle polls' airtime (kPollEveryMs at the least), and only while
-// the timer keeps kIdleReserve longest replies in hand for its pushes.
-constexpr uint32_t kPollEveryMs = 200;
-constexpr uint32_t kQuickGapMs = 10;
-constexpr uint32_t kIdleShare = 15;
-constexpr uint32_t kIdleReserve = 3;
-constexpr uint32_t kReplyTurnMs = 100;   // a reply's wait past both packets' airtime: UARTs, the timer's work
+// The base station polls again kPollGapMs after each reply, or after the
+// longest reply's airtime and kReplyTurnMs past the end of a poll that got
+// none: a cycle of a poll and a short reply, about a fifth of a second at
+// SF10. Neither end counts its time on the air (lora_air.h). While no timer
+// answers it polls every kSearchGapMs.
+constexpr uint32_t kPollGapMs = 10;
+constexpr uint32_t kSearchGapMs = 1000;
+constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer
 constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
@@ -55,17 +51,23 @@ public:
     // The link's modulation, which the poll timing follows.
     void setModulation(const air::Modulation& m);
     const air::Modulation& modulation() const { return mod_; }
-    // From one idle poll to the next.
-    uint32_t pollEveryMs() const { return idleMs_; }
+    // From the last poll to the one before.
+    uint32_t pollCycleMs() const { return cycleMs_; }
 
     // The poll to transmit now (its size), or 0.
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
     // A packet the modem heard, with its RSSI (dBm) and SNR (dB).
     void received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs);
     // The modem's word on the last poll: sent, or it could not be.
-    void sendDone(bool ok) {
-        if (ok) return void(++sent_);
+    void sendDone(bool ok, uint32_t nowMs) {
+        if (ok) {
+            ++sent_;
+            sentDone_ = true;
+            sentDoneMs_ = nowMs;
+            return;
+        }
         awaiting_ = false;
+        endMs_ = nowMs;
         ++sendFails_;
     }
     void setModem(const char* info);
@@ -117,24 +119,17 @@ private:
     void popCommand();
     bool slotsAsked() const;   // a seat read or change still queued
     void lostPoll(uint32_t nowMs);
-    // False if a push skipped passes not held yet (they are not stored).
-    bool storePasses(const gate::Reply& r, bool inOrder);
+    void storePasses(const gate::Reply& r);
     void countDirections(const gate::Reply& r);
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     uint16_t net_;
     air::Modulation mod_;
-    uint32_t maxAirUs_ = 0, idleMs_ = 0, replyWaitMs_ = 0, linkLostMs_ = 0;
-    air::Budget own_, timer_;   // this end's time on the air, and the timer's as heard
-    uint32_t pushes_ = 0;       // passes the timer sent without a poll
+    uint32_t replyWaitMs_ = 0, linkLostMs_ = 0;
     // the timer
     uint16_t boot_ = 0;
     uint16_t lastId_ = 0;   // newest pass id held from boot_
-    // Pushed passes that came before one missed, by id % kEarly (0: none).
-    static constexpr unsigned kEarly = 16;
-    gate::Pass early_[kEarly];
-    uint16_t earlyIds_[kEarly] = {};
     uint8_t race_ = 0, seatsOn_ = 0, waiting_ = 0;
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
     bool haveOffset_ = false;
@@ -144,8 +139,10 @@ private:
     gate::Slot slots_[gate::kSeats];
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received
     // the link
-    bool awaiting_ = false, quick_ = false;
-    uint32_t sentMs_ = 0, lastReplyMs_ = 0;
+    bool awaiting_ = false, sentDone_ = false;
+    uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
+    uint32_t endMs_ = 0;     // the last poll answered, given up or not sent
+    uint32_t cycleMs_ = 0;   // from the poll before the last to the last
     uint32_t rttMs_ = 0, rttMaxMs_ = 0;   // poll to reply, the last and the longest
     uint32_t polls_ = 0, sent_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0;
     uint32_t lossBits_ = 0;

@@ -11,7 +11,7 @@ static uint32_t now = 0;
 
 // One burst of bytes, after a pause.
 static int feedAll(modem::Parser& p, const uint8_t* b, size_t n) {
-    now += 10;
+    now += modem::kGapMs + 1;
     int frames = 0;
     for (size_t i = 0; i < n; ++i) frames += p.feed(b[i], now);
     return frames;

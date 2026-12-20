@@ -39,20 +39,22 @@ modem shows up there, and costs the timer's packets that much margin.
 A slow, narrow modulation (`firmware/src/lora_air.h`) buys range, and the
 link is built so that it still feels immediate:
 
-- A pass does not wait for a poll: the timer sends it as soon as it is made
-  (a push), when no poll is due. Passes carry the timer's own times.
-- A command (race start and stop, seat settings) goes out at once in a poll.
-- With nothing happening the base station polls about every 1.6 s, and the
-  timer answers with a short packet; its status comes every fourth time or
-  right after it changed.
-- Each end stays within a fifth of the time on the air (`air::Budget`), and
-  quiet time leaves room for a burst. That carries about a pass a second;
-  a command goes at once even when passes have used the timer's share.
-- A push missed is asked for again; the passes pushed after it wait at the
-  base station and go in as soon as it comes.
+- The base station polls without pause: the next poll goes 10 ms after an
+  answer, or once the answer is overdue. The timer only answers, so the two
+  never talk over each other.
+- A pass waits at most for one poll and its answer, about a third of a
+  second. Passes carry the timer's own times.
+- A command (race start and stop, seat settings) goes in the next poll; a
+  race start goes ahead of seat reads already waiting.
+- With nothing happening the timer answers with a short packet; its status
+  comes every fourth time or right after it changed. While it does not
+  answer at all the base station polls once a second.
+- Neither end counts its time on the air: Sweden sets no limit on it here.
+- The timer keeps the last 256 passes until the base station confirms them,
+  so a minute or more without the link loses none.
 
 Each answer carries the timer's race state and, by priority, the seat
-settings that were asked for, up to three passes not yet confirmed, its
+settings that were asked for, up to five passes not yet confirmed, its
 status (clock, race start, seats on, the poll's signal level), or nothing
 more. The next poll confirms the passes it got; lost answers are asked for
 again, and a pass is never counted twice. Commands (race start and stop, seat settings) ride in

@@ -5,8 +5,10 @@
 // lora_air.h): CR 4/5, explicit header, CRC on, the default sync word. The
 // frequency, the power and the spreading factor and bandwidth come from the
 // base station (modem_frame.h: kConfig); the radio stays off until then.
-// While it listens it reads the noise and reports it (kNoise), so the base
-// station can show what the computer next to it adds.
+// It reads the noise and reports it (kNoise), so the base station can show
+// what the computer next to it adds: right after each packet heard, as the
+// base station polls again only after a pause, or while nothing is sent.
+// A packet heard is handled before any frame from the base station.
 //
 // It also obeys ExpressLRS's bootloader command (the CRSF frame
 // EC 04 32 62 6C 0A), so the board can be flashed through the base station
@@ -22,7 +24,7 @@ namespace {
 constexpr int kNss = 15, kDio1 = 4, kReset = 2, kBusy = 5;
 constexpr int kRxEn = 9, kTxEn = 10;
 constexpr int kLed = 16;
-constexpr char kVersion[] = "c5-gate-modem 4";
+constexpr char kVersion[] = "c5-gate-modem 5";
 
 SX1280 radio = new Module(kNss, kDio1, kReset, kBusy);
 modem::Parser parser;
@@ -32,12 +34,22 @@ modem::Radio config;
 bool configured = false;
 uint32_t ledOffAt = 0;
 
-// One window of noise readings. A packet sent or heard in it, or heard in
-// the window after (it may have started in this one), and the window is not
-// sent.
-struct Noise {
+struct Readings {
     float sum = 0, peak = -128;
     int count = 0;
+    void add(float v) {
+        sum += v;
+        if (v > peak) peak = v;
+        ++count;
+    }
+};
+
+// One window of noise readings. The quiet ones, taken right after a packet
+// heard, always count. The periodic ones count only in a window with no
+// packet sent or heard in it, nor heard in the window after (it may have
+// started in this one).
+struct Noise {
+    Readings quiet, periodic;
     uint32_t startMs = 0, nextMs = 0;
     bool spoiled = false;   // a packet sent or heard in this window
     bool heard = false;     // a packet heard in this window
@@ -101,6 +113,11 @@ void received() {
         blink();
     }
     radio.startReceive();
+    // The timer is done and the base station waits before its next poll.
+    for (int i = 0; i < modem::kQuietReadings; ++i) {
+        delayMicroseconds(500);
+        noise.quiet.add(radio.getRSSI(false));
+    }
 }
 
 // The base station's radio settings: the radio (re)started with them, and
@@ -134,27 +151,34 @@ bool bootloaderRequested(uint8_t b) {
 
 int8_t toInt8(float dbm) { return (int8_t)(dbm < -128 ? -128 : dbm > 0 ? 0 : dbm - 0.5f); }
 
-// One reading every kNoiseEveryMs while the radio listens.
+void sendNoise(const Readings& r) {
+    uint8_t out[2] = {(uint8_t)toInt8(r.sum / r.count), (uint8_t)toInt8(r.peak)};
+    send(modem::kNoise, out, sizeof out);
+}
+
+// One periodic reading every kNoiseEveryMs while the radio listens, and a
+// report every kNoiseWindowMs: of the quiet readings if there are any, else
+// of the periodic ones of the window before if both windows were clean.
 void readNoise() {
     uint32_t now = millis();
     if (!configured || radioState != RADIOLIB_ERR_NONE || (int32_t)(now - noise.nextMs) < 0) return;
     noise.nextMs = now + modem::kNoiseEveryMs;
-    if (!noise.count) noise.startMs = now;
-    float v = radio.getRSSI(false);
-    noise.sum += v;
-    if (v > noise.peak) noise.peak = v;
-    ++noise.count;
+    if (!noise.periodic.count) noise.startMs = now;
+    noise.periodic.add(radio.getRSSI(false));
     if (now - noise.startMs < modem::kNoiseWindowMs) return;
-    if (noise.held && !noise.heard) {
-        uint8_t out[2] = {(uint8_t)noise.heldMean, (uint8_t)noise.heldPeak};
-        send(modem::kNoise, out, sizeof out);
+    if (noise.quiet.count) {
+        sendNoise(noise.quiet);
+        noise.held = false;
+    } else {
+        if (noise.held && !noise.heard) {
+            uint8_t out[2] = {(uint8_t)noise.heldMean, (uint8_t)noise.heldPeak};
+            send(modem::kNoise, out, sizeof out);
+        }
+        noise.held = !noise.spoiled;
+        noise.heldMean = toInt8(noise.periodic.sum / noise.periodic.count);
+        noise.heldPeak = toInt8(noise.periodic.peak);
     }
-    noise.held = !noise.spoiled;
-    noise.heldMean = toInt8(noise.sum / noise.count);
-    noise.heldPeak = toInt8(noise.peak);
-    noise.sum = 0;
-    noise.peak = -128;
-    noise.count = 0;
+    noise.quiet = noise.periodic = Readings();
     noise.spoiled = noise.heard = false;
 }
 
@@ -170,17 +194,25 @@ void setup() {
     digitalWrite(kLed, LOW);
     Serial.setRxBufferSize(512);
     Serial.begin(modem::kBaud);
-    startRadio();
     info();
 }
 
+// A packet heard, before it is overwritten by the next one sent.
+void takePacket() {
+    if (!dio1Flag) return;
+    dio1Flag = false;
+    received();
+}
+
 void loop() {
+    takePacket();
     while (Serial.available()) {
         uint8_t b = (uint8_t)Serial.read();
         if (bootloaderRequested(b)) rebootToLoader();
         if (!parser.feed(b, millis())) continue;
         switch (parser.type()) {
         case modem::kTx:
+            takePacket();
             transmit(parser.data(), parser.size());
             break;
         case modem::kHello:
@@ -196,10 +228,7 @@ void loop() {
             break;
         }
     }
-    if (dio1Flag) {
-        dio1Flag = false;
-        received();
-    }
+    takePacket();
     readNoise();
     if (ledOffAt && (int32_t)(millis() - ledOffAt) >= 0) {
         digitalWrite(kLed, LOW);

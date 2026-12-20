@@ -99,7 +99,6 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
     case lorapkt::kTypeGatePasses:
-    case lorapkt::kTypeGatePush:
         out.count = i.u8();
         if (out.count > kPassesPerReply || in.len != kCommon + 1 + out.count * kPassBytes) return false;
         for (unsigned k = 0; k < out.count; ++k) {
@@ -219,8 +218,6 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
             o.u32(ps.ms);
             o.u16(ps.peak);
         }
-        uint16_t last = (uint16_t)(first_ + n - 1);
-        if ((int16_t)(last - pushed_) > 0) pushed_ = last;   // sent: no push for these
     } else if (statusLeft_ || ++sinceStatus_ >= kStatusEvery) {
         if (statusLeft_) --statusLeft_;
         sinceStatus_ = 0;
@@ -229,7 +226,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u32(s.raceStartMs);
         o.u8(s.seatsOn);
         o.u8((uint8_t)s.pollRssi);
-        o.u8((uint8_t)waiting());
+        o.u8((uint8_t)(waiting() < 255 ? waiting() : 255));
         for (unsigned k = 0; k < kSeats; ++k) o.u8((uint8_t)(s.levels[k] > 4095 ? 255 : s.levels[k] >> 4));
         o.u8(sum);
         o.u8((uint8_t)s.pollSnrQ);
@@ -238,59 +235,6 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         type = lorapkt::kTypeGateIdle;
     }
     return lorapkt::encode(type, seq, body, o.n, out, cap);
-}
-
-void Station::polled(uint32_t nowMs) {
-    if (polled_) pollGapMs_ = nowMs - lastPollMs_;
-    lastPollMs_ = nowMs;
-    polled_ = true;
-}
-
-unsigned Station::unpushed() const {
-    int16_t ahead = (int16_t)(next_ - 1 - pushed_);   // pushed_ may be older than the passes held
-    unsigned n = ahead > 0 ? (unsigned)ahead : 0;
-    return n < waiting() ? n : waiting();
-}
-
-size_t Station::pushBytes() const {
-    unsigned n = unpushed();
-    if (!n) return 0;
-    if (n > kPassesPerReply) n = kPassesPerReply;
-    return lorapkt::kHeader + kCommon + 1 + n * kPassBytes;
-}
-
-bool Station::pushFits(uint32_t nowMs, uint32_t airMs) const {
-    if (!polled_) return false;   // no base station heard: nobody to push to
-    uint32_t since = nowMs - lastPollMs_;
-    if (since > kPushQuietMs) return false;
-    if (!pollGapMs_) return true;
-    // Done before the next poll is due, with room for its timing to vary, or
-    // the base station has gone quiet for two polls' time.
-    return since + airMs + kPushGuardMs <= pollGapMs_ || since >= 2 * pollGapMs_;
-}
-
-size_t Station::push(uint8_t race, uint16_t seq, uint8_t* out, size_t cap) {
-    unsigned n = unpushed();
-    if (!n) return 0;
-    if (n > kPassesPerReply) n = kPassesPerReply;
-    uint8_t body[lorapkt::kMaxBody];
-    Out o{body};
-    o.u16(net_);
-    o.u16(boot_);
-    o.u8(cmdAck_);
-    o.u8(race);
-    o.u8((uint8_t)n);
-    uint16_t from = (uint16_t)(next_ - unpushed());
-    for (unsigned k = 0; k < n; ++k) {
-        const Pass& ps = kept_[(uint16_t)(from + k) % kKept];
-        o.u16(ps.id);
-        o.u8(ps.seat);
-        o.u32(ps.ms);
-        o.u16(ps.peak);
-    }
-    size_t len = lorapkt::encode(lorapkt::kTypeGatePush, seq, body, o.n, out, cap);
-    if (len) pushed_ = (uint16_t)(from + n - 1);
-    return len;
 }
 
 }  // namespace gate
