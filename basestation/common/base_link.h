@@ -61,12 +61,16 @@ public:
     // From the last poll to the one before.
     uint32_t pollCycleMs() const { return cycleMs_; }
 
+    // Every call takes the caller's milliseconds; one older than a call
+    // before counts as that one's, as the caller may read its clock before
+    // handling what came in.
     // The poll to transmit now (its size), or 0.
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
     // A packet the modem heard, with its RSSI (dBm) and SNR (dB).
     void received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs);
     // The modem's word on the last poll: sent, or it could not be.
     void sendDone(bool ok, uint32_t nowMs) {
+        nowMs = latest(nowMs);
         if (ok) {
             ++sent_;
             sentDone_ = true;
@@ -80,6 +84,7 @@ public:
     void setModem(const char* info);
     // The modem's receiver noise (modem_frame.h: kNoise), dBm.
     void noise(int8_t meanDbm, int8_t peakDbm, uint32_t nowMs) {
+        nowMs = latest(nowMs);
         noiseDbm_ = meanDbm;
         noisePeakDbm_ = peakDbm;
         noiseAtMs_ = nowMs;
@@ -126,6 +131,12 @@ private:
     void popCommand();
     bool slotsAsked() const;   // a seat read or change still queued
     void lostPoll(uint32_t nowMs);
+    uint32_t latest(uint32_t nowMs) {
+        if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) latestMs_ = nowMs, haveLatest_ = true;
+        return latestMs_;
+    }
+    uint32_t latestMs_ = 0;
+    bool haveLatest_ = false;
     void storePasses(const gate::Reply& r);
     void countDirections(const gate::Reply& r);
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;

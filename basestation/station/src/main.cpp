@@ -296,8 +296,8 @@ void loop() {
         web.handleClient();
         return;
     }
-    uint32_t now = millis();
     fromModem();
+    uint32_t now = millis();   // after what came in: it may have queued commands
     uint8_t pkt[sx::kMaxPayload];
     size_t n = modemConfigured ? station.poll(now, pkt, sizeof pkt) : 0;   // its radio is off until then
     if (n) sendModem(modem::kTx, pkt, n);

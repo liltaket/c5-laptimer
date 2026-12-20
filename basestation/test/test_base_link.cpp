@@ -360,6 +360,27 @@ static void testNoise() {
     CHECK(has(a.api("GET", "/api/state", ""), "\"noise\":null,\"noise_peak\":null}"));
 }
 
+// The station reads its clock before it hands over what the modem said: a
+// command queued by an answer must not look 4 s too old to the next poll.
+static void testClockReadBefore() {
+    Timer t(16);
+    base::Link link;
+    link.setModulation(air::kModulation);
+    uint8_t out[sx::kMaxPayload], answer[sx::kMaxPayload];
+    uint32_t now = 5000;
+    size_t n = link.poll(now, out, sizeof out);
+    CHECK(n > 0);
+    link.sendDone(true, now + 100);
+    size_t m = t.answer(out, n, answer);   // the timer's first answer: the base asks for the seats
+    link.received(answer, m, -60, 8, now + 250);
+    CHECK(link.pendingCommands() == 2);
+    CHECK(link.poll(now + 249, out, sizeof out) == 0 && link.pendingCommands() == 2 && link.failedCommands() == 0);
+    n = link.poll(now + 250 + base::kPollGapMs, out, sizeof out);
+    lorapkt::Packet pkt;
+    gate::Poll q;
+    CHECK(n && lorapkt::decode(out, n, pkt) && gate::decodePoll(pkt, q) && q.cmd == gate::kCmdGetSlots);
+}
+
 // The timer's battery shows on the page, and its charging is set from it.
 static void testPower() {
     Timer t(15);
@@ -525,6 +546,7 @@ int main() {
     testBlackout();
     testStartBeforeSeatReads();
     testPower();
+    testClockReadBefore();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

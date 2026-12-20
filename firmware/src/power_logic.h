@@ -37,9 +37,12 @@ inline uint8_t fullCode(const hw::PowerSettings& s) { return (uint8_t)(((s.fullM
 
 // Charging stops while the timer's own temperature is under kColdStopC and
 // starts again over kColdResumeC. Lithium cells must not be charged below
-// 0 C, and it is not known whether the board has a thermistor at the cells.
-// The chip runs warmer than the cells, so a cold chip means colder cells.
-constexpr float kColdStopC = 5.0f, kColdResumeC = 8.0f;
+// 0 C, and the board's TS pin reads a fixed level (no thermistor at the
+// cells, as far as measured). The chip runs 25-30 C above the room
+// (measured indoors, scanning and charging), so these mean about 0 C
+// around the timer. A rough guard: a thermistor at the cells would be
+// better.
+constexpr float kColdStopC = 25.0f, kColdResumeC = 28.0f;
 // A battery is surely fitted when it takes at least this much charge
 // current, or reads under kSurelyFittedMv (an empty input sits at the
 // charge voltage, at least kMinFullMv).

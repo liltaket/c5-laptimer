@@ -133,6 +133,7 @@ void Link::popCommand() {
 }
 
 size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
+    nowMs = latest(nowMs);
     if (awaiting_) {
         // The reply's wait counts from the end of the poll, or twice as long
         // from its start if the modem has not said (a poll is never longer
@@ -205,6 +206,7 @@ const StoredPass* Link::pass(uint32_t n) const {
 }
 
 void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs) {
+    nowMs = latest(nowMs);
     lorapkt::Packet pkt;
     gate::Reply r;
     if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_) {
@@ -306,6 +308,7 @@ bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
 }
 
 bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs) {
+    nowMs = latest(nowMs);
     if (cmdCount_ == kCmds || n > gate::kMaxArgs) return false;
     // A race start or stop goes ahead of seat reads and changes not sent yet.
     unsigned at = cmdCount_;
@@ -326,6 +329,7 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs) {
 
 int Link::api(const char* method, const char* path, const char* form, uint32_t nowMs, char* out, size_t cap,
               size_t* len) {
+    nowMs = latest(nowMs);
     *len = 0;
     if (!strcmp(path, "/api/state") && !strcmp(method, "GET")) return state(form, nowMs, out, cap, len);
     if (!strcmp(path, "/api/cmd") && !strcmp(method, "POST")) return cmd(form, nowMs, out, cap, len);

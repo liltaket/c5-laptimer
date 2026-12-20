@@ -55,7 +55,12 @@ constexpr int64_t kNoiseEveryUs = 500000;   // one reading; the floor is the mea
 constexpr int64_t kRetryUs = 60 * 1000000;
 constexpr int kNoiseReadings = 4;
 constexpr int64_t kPolledUs = 2000000;   // a base station answered this recently is polling
-constexpr uint32_t kNoiseSettleUs = 2000;
+// While a base station polls, the channel is quiet only for about 20 ms
+// after this timer's reply (its kPollGapMs and the UARTs), then the next
+// poll is on the air. The reading is taken 1 ms after the reply, still
+// above the scan: at the task's own priority the scan held it until the
+// next poll was on the air (measured: -64 dBm, the poll, against -100).
+constexpr uint32_t kNoiseSettleUs = 1000;
 constexpr int kTestPackets = 5;
 constexpr int kTestDbm = -18;
 static_assert(kTestDbm == sx::kMinTxDbm && sx::txPowerAllowed(kTestDbm), "the test sends at the lowest power");
@@ -326,14 +331,17 @@ void poll(int64_t nowUs) {
             vTaskPrioritySet(nullptr, c5lt::kScanPriority + 1);
             answered = false;
             receive();
+            if (answered && radio.ready() && nowUs >= nextNoiseUs) {   // kNoiseSettleUs
+                esp_rom_delay_us(kNoiseSettleUs);
+                nextNoiseUs = nowUs + kNoiseEveryUs;
+                measureNoise();
+            }
             vTaskPrioritySet(nullptr, prio);
         }
         // Not right after a packet heard: readings then came out several dB
-        // above the floor. While a base station polls, the quiet moment is
-        // just after this timer's reply.
+        // above the floor. While a base station polls, only after the reply.
         bool polled = nowUs - lastAnswerUs < kPolledUs;
-        if (radio.ready() && nowUs >= nextNoiseUs && (polled ? answered : !heard)) {
-            if (polled) esp_rom_delay_us(kNoiseSettleUs);
+        if (radio.ready() && nowUs >= nextNoiseUs && !polled && !heard) {
             nextNoiseUs = nowUs + kNoiseEveryUs;
             measureNoise();
         }

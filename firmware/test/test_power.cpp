@@ -150,20 +150,25 @@ static void fullOrMissing() {
 }
 
 static void coldGuard() {
+    using powerlogic::kColdResumeC;
+    using powerlogic::kColdStopC;
     powerlogic::ColdGuard g;
     hw::Opt<float> t;
     CHECK(!g.sample(t));   // unknown: as it was
-    t.set(5.0f);
+    t.set(kColdStopC);
     CHECK(!g.sample(t));
-    t.set(4.9f);
+    t.set(kColdStopC - 0.1f);
     CHECK(g.sample(t));
-    t.set(7.9f);
+    t.set(kColdResumeC - 0.1f);
     CHECK(g.sample(t));    // held until over the resume level
     CHECK(g.sample(hw::Opt<float>()));
-    t.set(8.0f);
+    t.set(kColdResumeC);
     CHECK(!g.sample(t));
     t.set(-10.0f);
     CHECK(g.sample(t));
+    // Indoors the chip reads 47-52 C: never held off.
+    t.set(47.5f);
+    CHECK(!g.sample(t));
 }
 
 static void guard() {
