@@ -2,6 +2,8 @@
 // real end of the link (firmware/src/gate_link.cpp), over a simulated air
 // that can lose packets.
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <string.h>
 
 #include <string>
@@ -21,6 +23,7 @@ struct Timer {
     uint16_t lastDelay = 0;
     gate::SetSlot lastSlot = {};
     uint32_t applyAtMs = 0;
+    uint8_t heard = 0;   // polls for it, as lora.cpp counts them
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
@@ -35,6 +38,8 @@ struct Timer {
         lorapkt::Packet pkt;
         gate::Poll q;
         if (!lorapkt::decode(data, n, pkt) || !gate::decodePoll(pkt, q) || q.net != station.net()) return 0;
+        state.pollsHeard = ++heard;
+        state.pollSnrQ = 6;   // 1.5 dB
         bool fresh = station.accept(q);
         if (fresh) {
             uint16_t d;
@@ -55,12 +60,17 @@ struct Timer {
     }
 };
 
+constexpr air::Modulation kFast = {7, 812500};
+
 struct Air {
     base::Link link;
     Timer* timer;
     uint32_t now = 1000;
     bool loseUp = false, loseDown = false;
-    explicit Air(Timer* t) : timer(t) {}
+    unsigned loseUpEvery = 0, loseDownEvery = 0, polls = 0, replies = 0;   // every Nth poll or reply lost
+    // The protocol tests run at the fastest modulation, so their times stay
+    // short; testDefaultModulation runs the one the link uses.
+    explicit Air(Timer* t, air::Modulation m = kFast) : timer(t) { link.setModulation(m); }
     // Runs the link for ms milliseconds, a step per millisecond.
     void run(uint32_t ms) {
         for (uint32_t end = now + ms; now < end; ++now) {
@@ -68,9 +78,12 @@ struct Air {
             timer->tick();
             uint8_t poll[sx::kMaxPayload], reply[sx::kMaxPayload];
             size_t n = link.poll(now, poll, sizeof poll);
-            if (!n || loseUp) continue;
+            if (!n) continue;
+            link.sendDone(true);
+            if (loseUp || (loseUpEvery && ++polls % loseUpEvery == 0)) continue;
             size_t m = timer->answer(poll, n, reply);
-            if (m && !loseDown) link.received(reply, m, -70, 9.5f, now);
+            if (!m || loseDown || (loseDownEvery && ++replies % loseDownEvery == 0)) continue;
+            link.received(reply, m, -70, 9.5f, now);
         }
     }
     std::string api(const char* method, const char* path, const char* form, int* status = nullptr) {
@@ -98,7 +111,7 @@ static void testConnectAndSlots() {
     a.run(1000);
     CHECK(a.link.linkUp(a.now) && a.link.boot() == 4321);
     s = a.api("GET", "/api/state", "");
-    CHECK(has(s, "\"up\":true") && has(s, "\"boot\":4321") && has(s, "\"rssi\":-70") && has(s, "\"up_rssi\":-80"));
+    CHECK(has(s, "\"up\":true") && has(s, "\"boot\":4321") && has(s, "\"rssi\":-70") && has(s, "\"to_timer\":{\"loss\":0,\"rssi\":-80,\"snr\":1.5}"));
     CHECK(has(s, "\"slots\":[{\"on\":true,\"mhz\":5658,\"t\":1000},{\"on\":false,\"mhz\":5695"));
     CHECK(has(s, "\"seats\":1") && has(s, "\"loss\":0"));
     CHECK(has(s, "\"levels\":[2992,0,512,0,0,0,0,0]"));   // to 16 units
@@ -211,9 +224,10 @@ static void testManyPasses() {
     Timer t(3);
     Air a(&t);
     a.run(300);
+    // 20 a second: more than any race, within what the polls may carry.
     for (unsigned i = 0; i < 300; ++i) {
-        t.station.addPass((uint8_t)(i % 8), i * 10, 0);
-        a.run(30);
+        t.station.addPass((uint8_t)(i % 8), i * 50, 0);
+        a.run(50);
     }
     a.run(500);
     CHECK(a.link.passCount() == 300 && !a.link.pass(1) && a.link.pass(300));
@@ -255,6 +269,47 @@ static void testSeatChangedAtTimer() {
     CHECK(a.link.pendingCommands() == 0);   // read once, not again and again
 }
 
+static long number(const std::string& s, const char* key) {
+    size_t at = s.find(key);
+    return at == std::string::npos ? -999 : strtol(s.c_str() + at + strlen(key), nullptr, 10);
+}
+
+// Each way counted apart: polls the timer did not hear, replies that did
+// not come back.
+static void testLossEachWay() {
+    Timer t(9);
+    Air a(&t);
+    a.loseUpEvery = 4;     // a quarter of the polls
+    a.loseDownEvery = 5;   // a fifth of the replies
+    a.run(20000);
+    std::string s = a.api("GET", "/api/state", "");
+    long to = number(s, "\"to_timer\":{\"loss\":"), from = number(s, "\"from_timer\":{\"loss\":");
+    CHECK(to >= 20 && to <= 30);
+    CHECK(from >= 15 && from <= 25);
+    CHECK(has(s, "\"snr\":1.5}") && has(s, "\"sf\":7,\"bw_khz\":812,\"snr_floor\":-7.5,\"poll_ms\":200"));
+}
+
+// A slower modulation polls further apart, so the timer's replies stay
+// within a tenth of the time, and the link still works.
+static void testDefaultModulation() {
+    Timer t(10);
+    Air a(&t, air::kModulation);
+    t.station.addPass(2, 100, 0);
+    a.run(60000);
+    uint32_t replyMs = air::airtimeUs(air::kModulation, sx::kMaxPayload) / 1000;
+    CHECK(a.link.pollEveryMs() >= 10 * replyMs);
+    // Here replies come at once; on the air each quick poll's reply cycle
+    // also holds the poll and the reply, which brings it to ten replies' time.
+    long polls = number(a.api("GET", "/api/state", ""), "\"polls\":");
+    CHECK(polls > 20 && polls <= (long)(60000 / a.link.pollEveryMs()) + 3);
+    CHECK(a.link.linkUp(a.now) && a.link.passCount() == 1);
+    // With every other reply lost a start still gets through before it expires.
+    a.loseDownEvery = 2;
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000"), "\"ok\":true"));
+    a.run(base::kCmdExpireMs);
+    CHECK(t.starts == 1 && a.link.pendingCommands() == 0);
+}
+
 int main() {
     testConnectAndSlots();
     testPassesArriveOnceInOrder();
@@ -265,6 +320,8 @@ int main() {
     testManyPasses();
     testSeatsAndClock();
     testSeatChangedAtTimer();
+    testLossEachWay();
+    testDefaultModulation();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

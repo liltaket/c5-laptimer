@@ -26,7 +26,7 @@ build test_laprf_outbox laprf_usb.cpp laprf_outbox.cpp
 build test_boot_policy boot_policy.cpp
 build test_direct_dhcp direct_dhcp.cpp
 build test_mdns mdns.cpp
-build test_lora sx1281.cpp lora_packet.cpp
+build test_lora sx1281.cpp lora_air.cpp lora_packet.cpp
 build test_gate_link lora_packet.cpp gate_link.cpp
 build test_gps gps_nmea.cpp
 build test_power power_logic.cpp

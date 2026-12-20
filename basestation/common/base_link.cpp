@@ -79,6 +79,37 @@ void Link::setModem(const char* info) {
     modem_[i] = 0;
 }
 
+void Link::setModulation(const air::Modulation& m) {
+    mod_ = m;
+    uint32_t poll = air::airtimeUs(m, sx::kMaxPayload) / 1000 + 1;
+    uint32_t reply = air::airtimeUs(m, sx::kMaxPayload) / 1000 + 1;
+    pollEveryMs_ = 10 * reply > kPollEveryMs ? 10 * reply : kPollEveryMs;
+    // From one reply to the next poll: the poll and the next reply on the
+    // air, and nine replies' time off it.
+    quickGapMs_ = 9 * reply > poll + kQuickGapMs ? 9 * reply - poll : kQuickGapMs;
+    replyWaitMs_ = poll + reply + kReplyTurnMs;
+    linkLostMs_ = 4 * pollEveryMs_ > kLinkLostMs ? 4 * pollEveryMs_ : kLinkLostMs;
+}
+
+void Link::countDirections(const gate::Reply& r) {
+    if (!r.havePollLink) return;
+    if (haveHeard_) {
+        uint32_t sent = sent_ - sentAtStatus_, replies = replies_ - repliesAtStatus_;
+        uint32_t heard = (uint8_t)(r.pollsHeard - lastHeard_);
+        if (heard > sent) heard = sent;           // a poll the modem did not confirm
+        if (replies > heard) replies = heard;
+        dir_[dirNext_] = {(uint16_t)sent, (uint16_t)heard, (uint16_t)replies};
+        dirNext_ = (dirNext_ + 1) % kDirSamples;
+        if (dirCount_ < kDirSamples) ++dirCount_;
+    }
+    haveHeard_ = true;
+    lastHeard_ = r.pollsHeard;
+    sentAtStatus_ = sent_;
+    repliesAtStatus_ = replies_;
+    upSnr_ = r.pollSnrQ / 4.0f;
+    haveUpSnr_ = true;
+}
+
 void Link::lostPoll() {
     awaiting_ = false;
     quick_ = false;
@@ -100,7 +131,7 @@ void Link::popCommand() {
 
 size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     if (awaiting_) {
-        if (nowMs - sentMs_ < kReplyWaitMs) return 0;
+        if (nowMs - sentMs_ < replyWaitMs_) return 0;
         lostPoll();
     }
     // A command the timer has not confirmed in time is given up: carried
@@ -110,7 +141,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         cmdError_ = "the timer did not confirm a command";
         popCommand();
     }
-    uint32_t gap = quick_ ? kQuickGapMs : kPollEveryMs;
+    uint32_t gap = quick_ ? quickGapMs_ : pollEveryMs_;
     uint32_t since = quick_ ? lastReplyMs_ : sentMs_;
     if (polls_ && nowMs - since < gap) return 0;
 
@@ -180,6 +211,9 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveStatus_ = false;
         haveLevels_ = false;
         haveOffset_ = false;
+        haveHeard_ = false;
+        haveUpSnr_ = false;
+        dirCount_ = dirNext_ = 0;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         for (unsigned i = 0; i < cmdCount_; ++i) cmds_[i].seq = 0;
         uint8_t page = 0;
@@ -212,6 +246,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         raceStartMs_ = r.raceStartMs;
         seatsOn_ = r.seatsOn;
         upRssi_ = r.pollRssi;
+        countDirections(r);
         waiting_ = r.waiting;
         haveStatus_ = true;
         haveLevels_ = r.haveLevels;
@@ -317,8 +352,23 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f,\"rtt_ms\":%lu,\"rtt_max_ms\":%lu,", rssi_, (double)snr_,
                         (unsigned long)rttMs_, (unsigned long)rttMaxMs_);
     else j.add("\"rssi\":null,\"snr\":null,\"rtt_ms\":null,\"rtt_max_ms\":null,");
-    if (haveStatus_) j.add("\"up_rssi\":%d,", upRssi_);
-    else j.add("\"up_rssi\":null,");
+    // Each way: polls the timer missed, replies that never came back.
+    uint32_t sent = 0, heard = 0, back = 0;
+    for (unsigned i = 0; i < dirCount_; ++i) sent += dir_[i].sent, heard += dir_[i].heard, back += dir_[i].replies;
+    j.add("\"to_timer\":{");
+    if (sent) j.add("\"loss\":%lu,", (unsigned long)((sent - heard) * 100 / sent));
+    else j.add("\"loss\":null,");
+    if (haveStatus_) j.add("\"rssi\":%d,", upRssi_);
+    else j.add("\"rssi\":null,");
+    if (haveUpSnr_) j.add("\"snr\":%.1f},", (double)upSnr_);
+    else j.add("\"snr\":null},");
+    j.add("\"from_timer\":{");
+    if (heard) j.add("\"loss\":%lu,", (unsigned long)((heard - back) * 100 / heard));
+    else j.add("\"loss\":null,");
+    if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f},", rssi_, (double)snr_);
+    else j.add("\"rssi\":null,\"snr\":null},");
+    j.add("\"sf\":%u,\"bw_khz\":%lu,\"snr_floor\":%.1f,\"poll_ms\":%lu,", mod_.sf,
+          (unsigned long)(mod_.bwHz / 1000), (double)air::snrLimitDb(mod_.sf), (unsigned long)pollEveryMs_);
     j.add("\"modem\":\"%s\"},", modem_);
 
     if (boot_) {

@@ -22,6 +22,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "lora_air.h"
+
 namespace sx {
 
 constexpr int kMinTxDbm = -18;      // lowest the SX1281 can do
@@ -33,7 +35,7 @@ static_assert(kMaxTxDbm <= -4, "keep at least 9 dB margin to the front end's inp
 // about one poll in five was lost; here none in 600. The base station's
 // modem gets it from here too.
 constexpr uint32_t kFrequencyHz = 2479000000u;
-constexpr size_t kMaxPayload = 32;
+constexpr size_t kMaxPayload = 40;
 
 // The power transmit() accepts; anything else is refused, not clamped.
 constexpr bool txPowerAllowed(int dbm) { return dbm >= kMinTxDbm && dbm <= kMaxTxDbm; }
@@ -70,6 +72,10 @@ class Radio {
 public:
     explicit Radio(Hal& hal) : hal_(hal) {}
 
+    // The modulation (air::kModulation unless set), used from the next
+    // begin(), receive or transmit on. False, and unchanged, if invalid.
+    bool setModulation(const air::Modulation& m);
+    const air::Modulation& modulation() const { return modulation_; }
     // Reset, check the SPI link by writing and reading back a register, and
     // configure LoRa. Leaves the chip in standby with the front end off.
     bool begin();
@@ -104,6 +110,7 @@ private:
     bool inTransmit_ = false;
     bool ready_ = false;
     uint32_t badPackets_ = 0;
+    air::Modulation modulation_ = air::kModulation;
 
     bool fail(const char* why);
     bool waitBusy();

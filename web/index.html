@@ -12,7 +12,8 @@
 
   The API both answer:
     GET  /api/state?since=N
-         {via: "timer" | "gate", run, link: the radio link (gate) or null,
+         {via: "timer" | "gate", run, link: the radio link (gate) or null:
+                {up, loss, to_timer and from_timer: {loss, rssi, snr}, snr_floor, ...},
           timer: {boot, race (0 stopped, 1 waiting for the start, 2 running),
                   now, start (ms on the timer's clock), seats (bit per seat on),
                   levels: each seat's signal now (LapRF units, 64 per dB) or null},
@@ -198,7 +199,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .pop{position:fixed;right:max(28px,calc((100vw - 1240px)/2 + 28px));top:60px;z-index:25;width:320px;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.12);padding:6px;font-size:13px}
 .pop div{display:flex;justify-content:space-between;gap:12px;padding:8px 10px}
-.pop div span:first-child{color:var(--ink-2)}
+.pop div span:first-child{color:var(--ink-2);flex:none}
 .pop div span:last-child{text-align:right}
 .hbtn b.down{background:var(--stop);box-shadow:0 0 0 3px color-mix(in srgb,var(--stop) 22%,transparent)}
 .hbtn b.wait{background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 22%,transparent)}
@@ -222,6 +223,8 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .bars i:nth-child(1){height:5px} .bars i:nth-child(2){height:8px} .bars i:nth-child(3){height:12px}
 .bars.q3 i,.bars.q2 i:nth-child(-n+2){background:var(--go)}
 .bars.q1 i:nth-child(1){background:var(--warn)}
+.dirs{display:inline-flex;align-items:center;gap:7px}
+.dirs span{display:inline-flex;align-items:center;gap:2px;font-size:11px;line-height:1;color:var(--ink-3)}
 .pill{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:11px;font-size:12px;font-weight:550;white-space:nowrap}
 .pill.good{background:color-mix(in srgb,var(--go) 14%,transparent);color:var(--go)}
 .pill.check{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
@@ -560,15 +563,29 @@ function renderFeed() {
 }
 
 // ---------- link status ----------
-// The gate link in words: answers that arrive, and how much signal is left.
+// One way of the gate link: 3 bars when almost every packet arrives with
+// signal to spare above what the radio can still decode (snr_floor), 1 when
+// packets go missing or it is near that edge.
+function dirQuality(d, floor) {
+  if (!d || d.snr == null) return 0;
+  const margin = d.snr - floor, loss = d.loss ?? 0;
+  return loss <= 3 && margin >= 10 ? 3 : loss <= 15 && margin >= 5 ? 2 : 1;
+}
+// The gate link in words: the weaker way decides.
 function linkQuality(L) {
   if (!L?.up) return {q: 0, word: L?.polls ? "No link" : "Connecting", cls: L?.polls ? "bad" : "wait",
     tip: L?.polls ? "The timer does not answer. Check that it is on and within range: it keeps the passes until the link is back." : "Waiting for the first answer from the timer."};
-  if (L.loss <= 3 && L.snr >= 6) return {q: 3, word: "Strong", cls: "good", tip: "Every answer arrives, with signal to spare."};
-  if (L.loss <= 15 && L.snr >= 0) return {q: 2, word: "Good", cls: "good", tip: "Passes and commands arrive within a fraction of a second."};
-  return {q: 1, word: "Weak", cls: "check", tip: "Answers go missing, so passes arrive late. Move the base station closer, or raise either antenna."};
+  const to = dirQuality(L.to_timer, L.snr_floor), from = dirQuality(L.from_timer, L.snr_floor);
+  const q = Math.min(to || from, from || to);
+  if (q >= 3) return {q, to, from, word: "Strong", cls: "good", tip: "Every packet arrives both ways, with signal to spare."};
+  if (q == 2) return {q, to, from, word: "Good", cls: "good", tip: "Passes and commands arrive, now and then one poll later."};
+  return {q, to, from, word: "Weak", cls: "check", tip: `${to < from ? "The timer misses polls" : "Replies from the timer go missing"}, so passes and commands arrive late. Raise the antennas, or move the base station closer.`};
 }
 const barsIcon = q => `<span class="bars q${q}" aria-hidden="true"><i></i><i></i><i></i></span>`;
+// Both ways side by side: to the timer, and back from it.
+const dirsIcon = q => `<span class="dirs"><span title="Base station to timer">↑${barsIcon(q.to)}</span><span title="Timer to base station">↓${barsIcon(q.from)}</span></span>`;
+const dirText = (d, q) => !d || d.rssi == null ? "–"
+  : `${barsIcon(q)} ${d.loss != null ? `${d.loss} % lost, ` : ""}${d.rssi} dBm${d.snr != null ? `, SNR ${d.snr} dB` : ""}`;
 function renderLink() {
   const L = st?.link;
   $("brandname").textContent = !st ? "C5" : direct() ? "Timer" : "Gate";
@@ -585,14 +602,15 @@ function renderLink() {
       ["Timer", `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}`]];
   } else {
     const q = linkQuality(L);
-    $("liveicon").innerHTML = barsIcon(q.q);
+    $("liveicon").innerHTML = L.up ? dirsIcon(q) : barsIcon(0);
     $("livetxt").textContent = q.word;
     head = `<div class="qual"><span class="pill ${q.cls}">${q.word}</span><p>${q.tip}</p></div>`;
     rows = [
       ["Gate link", L.up ? `Up, last answer ${L.age} ms ago` : L.polls ? "No answer" : "Starting"],
+      ["↑ To the timer", dirText(L.to_timer, dirQuality(L.to_timer, L.snr_floor))],
+      ["↓ From the timer", dirText(L.from_timer, dirQuality(L.from_timer, L.snr_floor))],
       ["Answers missing", `${L.loss} % of the last polls`],
-      ["Signal at base", L.rssi != null ? `${L.rssi} dBm, ${L.snr} dB above the noise` : "–"],
-      ["Signal at timer", L.up_rssi != null ? `${L.up_rssi} dBm` : "–"],
+      ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${(L.poll_ms / 1000).toFixed(1)} s` : "–"],
       ["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"],
       ["Polls answered", `${L.replies} of ${L.polls}`],
       ["Timer", st.timer ? `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
@@ -780,7 +798,7 @@ function renderSettings() {
     ${direct() ? timerSections() : `
     <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
       ${srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote")}</section>
-    <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer five times a second over LoRa at 2479 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>`}
+    <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer over LoRa at 2479 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>`}
   </div></div>`;
   renderLink(); renderWifi(); renderVoices(); renderHw();
 }

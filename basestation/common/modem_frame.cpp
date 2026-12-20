@@ -25,6 +25,8 @@ size_t encode(uint8_t type, const uint8_t* data, size_t n, uint8_t* out, size_t 
 size_t encodeRadio(const Radio& r, uint8_t* out) {
     for (int i = 0; i < 4; ++i) out[i] = (uint8_t)(r.khz >> (8 * i));
     out[4] = (uint8_t)r.dbm;
+    out[5] = r.mod.sf;
+    for (int i = 0; i < 4; ++i) out[6 + i] = (uint8_t)(r.mod.bwHz >> (8 * i));
     return kRadioBytes;
 }
 
@@ -33,7 +35,11 @@ bool decodeRadio(const uint8_t* data, size_t n, Radio* out) {
     Radio r;
     for (int i = 0; i < 4; ++i) r.khz |= (uint32_t)data[i] << (8 * i);
     r.dbm = (int8_t)data[4];
-    if (r.khz < kMinKhz || r.khz > kMaxKhz || r.dbm < kMinTxDbm || r.dbm > kMaxTxDbm) return false;
+    r.mod.sf = data[5];
+    r.mod.bwHz = 0;
+    for (int i = 0; i < 4; ++i) r.mod.bwHz |= (uint32_t)data[6 + i] << (8 * i);
+    if (r.khz < kMinKhz || r.khz > kMaxKhz || r.dbm < kMinTxDbm || r.dbm > kMaxTxDbm || !air::valid(r.mod))
+        return false;
     *out = r;
     return true;
 }

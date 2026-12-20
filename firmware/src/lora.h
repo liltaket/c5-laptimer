@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "hw_json.h"
+#include "lora_air.h"
 
 #ifndef C5LT_LORA_TX
 #define C5LT_LORA_TX 1   // 0: a build that can never transmit

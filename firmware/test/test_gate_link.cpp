@@ -63,6 +63,8 @@ static void testRoundTrip() {
     state.race = kRaceRunning;
     state.seatsOn = 0x0B;
     state.pollRssi = -97;
+    state.pollSnrQ = -10;   // -2.5 dB
+    state.pollsHeard = 201;
     state.levels[0] = 1000;
     state.levels[7] = 4095;
     Reply r = answer(st, q, state);
@@ -71,6 +73,7 @@ static void testRoundTrip() {
     CHECK(r.seatsOn == 0x0B && r.pollRssi == -97 && r.waiting == 0);
     CHECK(r.haveLevels && r.levels[0] == 992 && r.levels[1] == 0 && r.levels[7] == 4080);   // to 16 units
     CHECK(r.seatsSum == 0);   // seats not known yet
+    CHECK(r.havePollLink && r.pollSnrQ == -10 && r.pollsHeard == 201);
 
     // Known seats carry their checksum; any change to a seat changes it.
     state.slotsCurrent = true;
@@ -83,12 +86,14 @@ static void testRoundTrip() {
     state.slots[7].on = true;
     CHECK(seatsSum(state.slots) != sum);
 
-    // Statuses from older timers still decode: without the checksum, and
-    // without the levels.
+    // Statuses from older timers still decode: without the poll's SNR and
+    // count, without the checksum, and without the levels.
     uint8_t buf[sx::kMaxPayload];
     size_t n = st.reply(q, state, 9, buf, sizeof buf);
     lorapkt::Packet pkt;
     CHECK(lorapkt::decode(buf, n, pkt));
+    pkt.len -= 2;
+    CHECK(decodeReply(pkt, r) && r.seatsSum == seatsSum(state.slots) && !r.havePollLink);
     pkt.len -= 1;
     CHECK(decodeReply(pkt, r) && r.haveLevels && r.levels[0] == 992 && r.seatsSum == 0);
     pkt.len -= kSeats;
@@ -100,23 +105,24 @@ static void testPassesAckAndResend() {
     st.addPass(0, 1000, 900);
     st.addPass(3, 2000, 950);
     st.addPass(6, 3000, 1000);
-    // The base has never heard this boot: oldest passes first, two a reply.
+    st.addPass(7, 3500, 1000);
+    // The base has never heard this boot: oldest passes first, three a reply.
     Reply r = answer(st, poll(0, 0));
-    CHECK(r.type == lorapkt::kTypeGatePasses && r.count == 2);
+    CHECK(r.type == lorapkt::kTypeGatePasses && r.count == 3);
     CHECK(r.passes[0].id == 1 && r.passes[0].seat == 0 && r.passes[0].ms == 1000 && r.passes[0].peak == 900);
     CHECK(r.passes[1].id == 2 && r.passes[1].seat == 3);
     st.accept(poll(0, 2));   // an ack for another boot confirms nothing
-    CHECK(st.waiting() == 3);
+    CHECK(st.waiting() == 4);
     // The reply was lost: the same ack brings the same passes again.
     st.accept(poll(42, 0));
     CHECK(answer(st, poll(42, 0)).passes[0].id == 1);
-    st.accept(poll(42, 2));
-    CHECK(st.waiting() == 1);
-    r = answer(st, poll(42, 2));
-    CHECK(r.count == 1 && r.passes[0].id == 3 && r.passes[0].seat == 6);
     st.accept(poll(42, 3));
+    CHECK(st.waiting() == 1);
+    r = answer(st, poll(42, 3));
+    CHECK(r.count == 1 && r.passes[0].id == 4 && r.passes[0].seat == 7);
+    st.accept(poll(42, 4));
     CHECK(st.waiting() == 0);
-    CHECK(answer(st, poll(42, 3)).type == lorapkt::kTypeGateStatus);
+    CHECK(answer(st, poll(42, 4)).type == lorapkt::kTypeGateStatus);
     // An ack from before the passes held, or from the future, changes nothing.
     st.addPass(1, 4000, 800);
     st.accept(poll(42, 1));

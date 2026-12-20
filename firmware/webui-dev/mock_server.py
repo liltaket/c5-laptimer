@@ -146,9 +146,13 @@ class Board:
                "cmd": {"pending": 0, "failed": 0, "error": None}}
         if self.gate:
             rssi = -62 + self.rng.randint(-2, 2)
-            out["link"] = {"up": True, "age": self.rng.randint(20, 180), "rssi": rssi, "snr": 9, "up_rssi": rssi - 1,
+            out["link"] = {"up": True, "age": self.rng.randint(20, 180), "rssi": rssi, "snr": 9,
                            "loss": self.rng.choice((0, 0, 0, 1)), "rtt_ms": 36, "polls": self.polls,
-                           "replies": self.polls - self.polls // 300, "modem": "c5-gate modem 1"}
+                           "replies": self.polls - self.polls // 300,
+                           "to_timer": {"loss": self.rng.choice((0, 0, 4, 9)), "rssi": rssi - 8, "snr": 3.5},
+                           "from_timer": {"loss": self.rng.choice((0, 0, 1)), "rssi": rssi, "snr": 9},
+                           "sf": 10, "bw_khz": 406, "snr_floor": -15.0, "poll_ms": 1750,
+                           "modem": "c5-gate-modem 3 radio 0, 2479000 kHz, SF10 406 kHz wide, -3 dBm"}
         else:
             out["scan"] = self.scan_state
             out["scanning"] = self.scan_state == "scanning"

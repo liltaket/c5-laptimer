@@ -22,11 +22,16 @@
 
 namespace base {
 
+// Polls go out at most every kPollEveryMs, and further apart when a reply
+// takes longer on the air: the timer's replies may take a tenth of the time
+// (lora_air.h). When more is waiting at the timer the next poll goes as soon
+// as that tenth allows, kQuickGapMs at the least.
 constexpr uint32_t kPollEveryMs = 200;
-constexpr uint32_t kReplyWaitMs = 120;   // a reply comes in about 40 ms
-constexpr uint32_t kQuickGapMs = 10;     // the next poll when more is waiting
+constexpr uint32_t kQuickGapMs = 10;
+constexpr uint32_t kReplyTurnMs = 100;   // a reply's wait past both packets' airtime: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
-constexpr uint32_t kLinkLostMs = 2000;
+constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer
+constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
 constexpr unsigned kPasses = 256;
 constexpr unsigned kPassesPerAnswer = 64;
 constexpr unsigned kCmds = 6;
@@ -39,7 +44,12 @@ struct StoredPass {
 
 class Link {
 public:
-    explicit Link(uint16_t net = gate::kDefaultNet) : net_(net) {}
+    explicit Link(uint16_t net = gate::kDefaultNet) : net_(net) { setModulation(air::kModulation); }
+
+    // The link's modulation, which the poll timing follows.
+    void setModulation(const air::Modulation& m);
+    const air::Modulation& modulation() const { return mod_; }
+    uint32_t pollEveryMs() const { return pollEveryMs_; }
 
     // The poll to transmit now (its size), or 0.
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
@@ -65,7 +75,7 @@ public:
             size_t* len);
 
     // For tests and logs.
-    bool linkUp(uint32_t nowMs) const { return replies_ && nowMs - lastReplyMs_ < kLinkLostMs; }
+    bool linkUp(uint32_t nowMs) const { return replies_ && nowMs - lastReplyMs_ < linkLostMs_; }
     uint16_t boot() const { return boot_; }
     uint8_t race() const { return race_; }
     uint32_t passCount() const { return nextN_ - 1; }
@@ -93,10 +103,13 @@ private:
     void popCommand();
     bool slotsAsked() const;   // a seat read or change still queued
     void lostPoll();
+    void countDirections(const gate::Reply& r);
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     uint16_t net_;
+    air::Modulation mod_;
+    uint32_t pollEveryMs_ = 0, quickGapMs_ = 0, replyWaitMs_ = 0, linkLostMs_ = 0;
     // the timer
     uint16_t boot_ = 0;
     uint16_t lastId_ = 0;   // newest pass id held from boot_
@@ -116,9 +129,20 @@ private:
     uint32_t lossBits_ = 0;
     unsigned lossSeen_ = 0;
     int rssi_ = 0, upRssi_ = 0;
-    float snr_ = 0;
+    float snr_ = 0, upSnr_ = 0;
+    bool haveUpSnr_ = false;
+    // Each way: per status, polls the modem sent, the timer heard, and
+    // replies that came back, since the status before.
+    struct DirSample {
+        uint16_t sent, heard, replies;
+    };
+    DirSample dir_[kDirSamples] = {};
+    unsigned dirCount_ = 0, dirNext_ = 0;
+    bool haveHeard_ = false;
+    uint8_t lastHeard_ = 0;
+    uint32_t sentAtStatus_ = 0, repliesAtStatus_ = 0;
     uint16_t seq_ = 0;
-    char modem_[48] = "";
+    char modem_[64] = "";
     // commands, oldest first
     Cmd cmds_[kCmds];
     unsigned cmdCount_ = 0;

@@ -42,10 +42,10 @@ constexpr uint16_t kRegSyncWordLsb = 0x0945;   // written and read back as the l
 constexpr uint8_t kStandbyRc = 0x00;
 constexpr uint8_t kRegulatorLdo = 0x00;        // DCC_SW is not connected on this board
 constexpr uint8_t kPacketLora = 0x01;
-constexpr uint8_t kSf7 = 0x70, kBw812 = 0x18, kCr45 = 0x01;
+constexpr uint8_t kCr45 = 0x01;
 constexpr uint8_t kRamp20us = 0xE0;
 constexpr uint8_t kTimeBase1ms = 0x02;
-constexpr uint16_t kTxTimeoutMs = 200;         // the chip stops transmitting by itself
+constexpr uint32_t kTxMarginMs = 50;           // past the airtime, the chip stops transmitting by itself
 constexpr uint32_t kBusyTimeoutMs = 50;
 
 }  // namespace
@@ -119,6 +119,19 @@ bool Radio::clearIrq() {
     return command(tx, sizeof tx);
 }
 
+// SetModulationParams' bandwidth codes, and register 0x925 after it, which
+// the datasheet (14.47) gives per spreading factor.
+uint8_t bandwidthCode(uint32_t hz) {
+    return hz == 1625000 ? 0x0A : hz == 812500 ? 0x18 : hz == 406250 ? 0x26 : 0x34;
+}
+uint8_t sfConfig(uint8_t sf) { return sf <= 6 ? 0x1E : sf <= 8 ? 0x37 : 0x32; }
+
+bool Radio::setModulation(const air::Modulation& m) {
+    if (!air::valid(m)) return fail("modulation not supported");
+    modulation_ = m;
+    return true;
+}
+
 bool Radio::configure(uint8_t payloadLen) {
     const uint8_t stdby[] = {kSetStandby, kStandbyRc};
     const uint8_t reg[] = {kSetRegulatorMode, kRegulatorLdo};
@@ -126,12 +139,14 @@ bool Radio::configure(uint8_t payloadLen) {
     uint32_t steps = (uint32_t)(((uint64_t)kFrequencyHz << 18) / 52000000u);
     const uint8_t freq[] = {kSetRfFrequency, (uint8_t)(steps >> 16), (uint8_t)(steps >> 8), (uint8_t)steps};
     const uint8_t base[] = {kSetBufferBaseAddress, 0x80, 0x00};
-    const uint8_t mod[] = {kSetModulationParams, kSf7, kBw812, kCr45};
-    // 12 preamble symbols, explicit header, CRC on, standard IQ.
+    const uint8_t mod[] = {kSetModulationParams, (uint8_t)(modulation_.sf << 4), bandwidthCode(modulation_.bwHz),
+                           kCr45};
+    // The preamble, explicit header, CRC on, standard IQ.
+    static_assert(air::kPreambleSymbols == 12, "the preamble code below is 12 symbols");
     const uint8_t pkt[] = {kSetPacketParams, 0x0C, 0x00, payloadLen, 0x20, 0x40, 0x00, 0x00};
     if (!command(stdby, sizeof stdby) || !command(reg, sizeof reg) || !command(type, sizeof type) ||
         !command(freq, sizeof freq) || !command(base, sizeof base) || !command(mod, sizeof mod) ||
-        !writeRegister(kRegSfConfig, 0x37))
+        !writeRegister(kRegSfConfig, sfConfig(modulation_.sf)))
         return false;
     uint8_t fec = 0;
     if (!readRegister(kRegFreqErrorCorrection, &fec) || !writeRegister(kRegFreqErrorCorrection, fec | 0x01))
@@ -270,7 +285,8 @@ bool Radio::transmit(const uint8_t* data, size_t n, int dbm, TxResult& result) {
     result.dbm = dbm;
     inTransmit_ = true;
     const uint8_t power[] = {kSetTxParams, (uint8_t)(result.dbm - kMinTxDbm), kRamp20us};
-    const uint8_t tx[] = {kSetTx, kTimeBase1ms, (uint8_t)(kTxTimeoutMs >> 8), (uint8_t)kTxTimeoutMs};
+    const uint32_t timeoutMs = air::airtimeUs(modulation_, n) / 1000 + kTxMarginMs;
+    const uint8_t tx[] = {kSetTx, kTimeBase1ms, (uint8_t)(timeoutMs >> 8), (uint8_t)timeoutMs};
     // Without a confirmed power setting the chip could use any power, so the
     // front end stays off and nothing is sent.
     bool ok = command(power, sizeof power) && statusOk();
@@ -289,7 +305,7 @@ bool Radio::transmit(const uint8_t* data, size_t n, int dbm, TxResult& result) {
                 result.ms = hal_.millis() - t0;
                 break;
             }
-            if ((flags & kIrqTimeout) || hal_.millis() - t0 > kTxTimeoutMs + 50u) {
+            if ((flags & kIrqTimeout) || hal_.millis() - t0 > timeoutMs + kTxMarginMs) {
                 ok = fail("no TxDone");
                 break;
             }

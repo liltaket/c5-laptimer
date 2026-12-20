@@ -39,7 +39,7 @@ namespace gate {
 
 constexpr uint16_t kDefaultNet = 0xC5A7;
 constexpr unsigned kSeats = 8;
-constexpr unsigned kPassesPerReply = 2;
+constexpr unsigned kPassesPerReply = 3;
 constexpr unsigned kSlotsPerReply = 4;
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 
@@ -81,6 +81,8 @@ struct State {
     uint8_t race = kRaceStopped;
     uint8_t seatsOn = 0;
     int8_t pollRssi = 0;
+    int8_t pollSnrQ = 0;     // the poll's SNR in quarter dB
+    uint8_t pollsHeard = 0;  // polls for this timer heard since it started, the low byte
     uint16_t levels[kSeats] = {};   // each seat's signal now, in LapRF units (0-4095)
     // False while the seats are unknown or a change to them is not applied
     // yet: a seat request is then left unanswered, and the base asks again.
@@ -99,6 +101,9 @@ struct Reply {
     bool haveLevels = false;
     uint16_t levels[kSeats] = {};   // to 16 units
     uint8_t seatsSum = 0;           // 0: unknown, or an older timer
+    bool havePollLink = false;      // the two below; not from an older timer
+    int8_t pollSnrQ = 0;
+    uint8_t pollsHeard = 0;
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];

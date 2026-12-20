@@ -61,8 +61,12 @@ int main() {
     // The radio settings the base station sends, and the limits the modem keeps.
     uint8_t cfg[modem::kRadioBytes];
     modem::Radio r;
-    CHECK(modem::encodeRadio({2479000, -3}, cfg) == modem::kRadioBytes);
-    CHECK(modem::decodeRadio(cfg, sizeof cfg, &r) && r.khz == 2479000 && r.dbm == -3);
+    CHECK(modem::encodeRadio({2479000, -3, {9, 406250}}, cfg) == modem::kRadioBytes);
+    CHECK(modem::decodeRadio(cfg, sizeof cfg, &r) && r.khz == 2479000 && r.dbm == -3 && r.mod.sf == 9 && r.mod.bwHz == 406250);
+    modem::encodeRadio({2479000, -3, {9, 400000}}, cfg);   // not an SX1280 bandwidth
+    CHECK(!modem::decodeRadio(cfg, sizeof cfg, &r));
+    modem::encodeRadio({2479000, -3, {13, 406250}}, cfg);
+    CHECK(!modem::decodeRadio(cfg, sizeof cfg, &r));
     CHECK(!modem::decodeRadio(cfg, sizeof cfg - 1, &r));
     modem::encodeRadio({2479000, 2}, cfg);   // over the receiver's 100 mW step
     CHECK(!modem::decodeRadio(cfg, sizeof cfg, &r));

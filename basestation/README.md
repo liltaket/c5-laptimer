@@ -17,7 +17,7 @@ first test had the timer's antenna inside a metal enclosure.
 | BETAFPV 2.4 GHz Nano receiver (ESP8285, SX1280 with amplifier) | the LoRa modem (`modem/`), on the S3's GPIO4 (RX) and GPIO5 (TX), 420000 baud |
 
 The modem uses the same LoRa settings as the timer (`firmware/src/sx1281.cpp`):
-SF7, 812.5 kHz, CR 4/5, 12 symbol preamble, explicit header, CRC on, at
+SF10, 406.25 kHz, CR 4/5, 12 symbol preamble, explicit header, CRC on, at
 2479 MHz, above the Wi-Fi channels most access points use
 (`firmware/src/sx1281.h`). The base station sends it the frequency and its
 power when it starts: -3 dBm out of the SX1280, ExpressLRS's 50 mW step on
@@ -26,10 +26,13 @@ this receiver. The timer answers at -4 dBm into its front end, about
 
 ## How the link works
 
-The base station polls the timer five times a second; the timer transmits
-only to answer a poll for its network id, so the two never talk at once.
+The base station polls the timer every 1.75 s; the timer transmits only to
+answer a poll for its network id, so the two never talk at once. A slow,
+narrow modulation (`firmware/src/lora_air.h`) buys range: passes carry the
+timer's own times, so the slower polls only delay them on the page. The
+timer's answers stay within a tenth of the time on the air.
 Each answer carries the timer's race state and, by priority, the seat
-settings that were asked for, up to two passes not yet confirmed, or its
+settings that were asked for, up to three passes not yet confirmed, or its
 status (clock, race start, seats on, the poll's signal level). The next poll
 confirms the passes it got; lost answers are asked for again, and a pass is
 never counted twice. Commands (race start and stop, seat settings) ride in
@@ -40,8 +43,10 @@ the timer answers that only once its scan has applied the change. The status
 also carries a checksum of all seats, so a change made at the timer itself
 (on its own page, or by a LapRF client there) is read within a poll or two.
 
-Measured on the bench at about -65 dBm: an answer comes about 40 ms after
-the poll, and 1 to 3 % of polls go unanswered (they are sent again).
+Measured through two walls with the timer on the ground and both ends
+turned down (timer -18 dBm, modem -10 dBm): at the earlier SF7, 812.5 kHz
+17 % of the answers were lost, at SF10, 406.25 kHz none, 12.7 dB above the
+lowest SNR it decodes. Lost answers are asked for again.
 
 The formats are in [`firmware/src/gate_link.h`](../firmware/src/gate_link.h)
 (shared by both ends), the base station's side and its JSON API in

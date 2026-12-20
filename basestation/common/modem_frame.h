@@ -22,6 +22,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../../firmware/src/lora_air.h"
+
 namespace modem {
 
 constexpr uint8_t kSync = 0xA5;
@@ -41,18 +43,19 @@ enum Type : uint8_t {
     kConfigured = 0x84,
 };
 
-// The modem's radio: the LoRa settings are fixed (modem/src/main.cpp), the
-// frequency and the SX1280's own output power come from the base station.
-// The power is in the steps the receiver's ExpressLRS used, -10 to +1 dBm
-// into its amplifier for 10 to 100 mW out.
+// The modem's radio, all from the base station: the frequency, the SX1280's
+// own output power and the LoRa modulation (firmware/src/lora_air.h). The
+// power is in the steps the receiver's ExpressLRS used, -10 to +1 dBm into
+// its amplifier for 10 to 100 mW out.
 constexpr int kMinTxDbm = -10, kMaxTxDbm = 1;
 constexpr char kRadioOff[] = "radio off";
 constexpr uint32_t kMinKhz = 2400500, kMaxKhz = 2483000;   // inside the band at 812.5 kHz wide
 struct Radio {
     uint32_t khz = 0;
     int8_t dbm = 0;
+    air::Modulation mod = air::kModulation;
 };
-constexpr size_t kRadioBytes = 5;
+constexpr size_t kRadioBytes = 10;
 size_t encodeRadio(const Radio& r, uint8_t* out);   // kRadioBytes
 // False if n is wrong or a value is outside the limits above.
 bool decodeRadio(const uint8_t* data, size_t n, Radio* out);

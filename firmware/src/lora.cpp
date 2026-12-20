@@ -4,10 +4,10 @@
 // bus, keeps it receiving, measures the noise floor, and answers a base
 // station's polls (gate_link.h): passes, race start and stop, seat settings.
 //
-// Receive: LoRa at 2479 MHz (sx1281.h), SF7, 812 kHz, CR 4/5, explicit
-// header, CRC on: the board test firmware's settings but for its 2440 MHz,
-// so a second board running it is heard only once moved to 2479 MHz. SF7 at
-// the widest bandwidth keeps a packet a few milliseconds long.
+// Receive: LoRa at 2479 MHz (sx1281.h) with the gate link's modulation
+// (lora_air.h), CR 4/5, explicit header, CRC on. The board test firmware
+// used 2440 MHz and SF7 at 812 kHz, so a second board running it is not
+// heard.
 //
 // The SPI bus is the W5500's too: each transfer is a few bytes at 8 MHz and
 // takes the bus on its own (spi_device_transmit), so Ethernet never waits
@@ -151,11 +151,14 @@ void execute(const gate::Poll& q) {
     }
 }
 
-gate::State gateState(float pollRssi) {
+gate::State gateState(const sx::Packet& poll) {
     gate::State s;
     s.nowMs = nowMs();
     race::snapshot(&s.race, &s.raceStartMs);
-    s.pollRssi = (int8_t)(pollRssi < -128 ? -128 : pollRssi > 0 ? 0 : pollRssi);
+    s.pollRssi = (int8_t)(poll.rssiDbm < -128 ? -128 : poll.rssiDbm > 0 ? 0 : poll.rssiDbm);
+    float q = poll.snrDb * 4;
+    s.pollSnrQ = (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
+    s.pollsHeard = (uint8_t)shown.gatePolls;
     laprf::SeatInfo seats[laprf::kSeats];
     static_assert(laprf::kSeats == gate::kSeats, "one seat count");
     bool current = false;
@@ -222,7 +225,7 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     bool fresh = station->accept(q);
     portEXIT_CRITICAL(&stationLock);
     if (fresh) execute(q);
-    gate::State s = gateState(p.rssiDbm);
+    gate::State s = gateState(p);
     // A seat request waits until the scan has applied the changes queued
     // before it: not done yet, so the base sends it again.
     if (fresh && (q.cmd != gate::kCmdGetSlots || s.slotsCurrent)) {

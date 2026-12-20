@@ -39,7 +39,7 @@ constexpr char kWifiPassword[] = "c5laptimer";
 constexpr uint32_t kHelloEveryMs = 5000;
 // The modem's radio: the timer's frequency (sx1281.h), and the SX1280's own
 // output into the receiver's amplifier (modem_frame.h for the steps).
-constexpr modem::Radio kModemRadio = {sx::kFrequencyHz / 1000, -3};
+constexpr modem::Radio kModemRadio = {sx::kFrequencyHz / 1000, -3, air::kModulation};
 static_assert(kModemRadio.dbm >= modem::kMinTxDbm && kModemRadio.dbm <= modem::kMaxTxDbm, "a step the modem takes");
 constexpr size_t kAnswer = 8192;
 
@@ -118,7 +118,8 @@ void fromModem() {
         }
         case modem::kConfigured: {
             modem::Radio r;
-            modemConfigured = modem::decodeRadio(d, n, &r) && r.khz == kModemRadio.khz && r.dbm == kModemRadio.dbm;
+            modemConfigured = modem::decodeRadio(d, n, &r) && r.khz == kModemRadio.khz && r.dbm == kModemRadio.dbm &&
+                              r.mod == kModemRadio.mod;
             if (modemConfigured) Serial.printf("# modem radio at %lu kHz, %d dBm\n", (unsigned long)r.khz, r.dbm);
             else Serial.printf("# modem refused its radio settings\n");
             break;

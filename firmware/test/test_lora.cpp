@@ -257,7 +257,37 @@ static void packetHeader() {
     CHECK(!lorapkt::decode((const uint8_t*)text, strlen(text), d));
 }
 
+// The time on air (datasheet 7.4.4.1), worked out by hand for these.
+static void airtime() {
+    // SF7, 812.5 kHz, 34 bytes: 12 + 4.25 + 8 + ceil(288 / 28) * 5 = 79.25 symbols of 157.54 us.
+    CHECK(air::airtimeUs({7, 812500}, 34) == 12485);
+    // SF9, 406.25 kHz, 14 bytes: 12 + 4.25 + 8 + ceil(120 / 36) * 5 = 44.25 symbols of 1260.3 us.
+    CHECK(air::airtimeUs({9, 406250}, 14) == 55769);
+    // SF5: 6.25 symbols of sync, no 8 extra bits: 12 + 6.25 + 8 + ceil(124 / 20) * 5 = 61.25 x 19.69 us.
+    CHECK(air::airtimeUs({5, 1625000}, 14) == 1206);
+    // SF12: symbols of 4 * (SF - 2) bits: 12 + 4.25 + 8 + ceil(236 / 40) * 5 = 54.25 x 20165 us.
+    CHECK(air::airtimeUs({12, 203125}, 30) == 1093947);
+    CHECK(air::airtimeUs({7, 500000}, 10) == 0 && !air::valid({4, 812500}) && !air::valid({13, 812500}));
+    CHECK(air::snrLimitDb(7) == -7.5f && air::snrLimitDb(12) == -20.0f);
+}
+
+// Another modulation reaches the chip with its own codes and SF register.
+static void modulation() {
+    FakeChip chip;
+    sx::Radio radio(chip);
+    CHECK(!radio.setModulation({7, 500000}) && radio.modulation() == air::kModulation);
+    CHECK(radio.setModulation({10, 406250}));
+    CHECK(radio.begin());
+    bool seen = false;
+    for (auto& c : chip.log)
+        if (c.size() == 4 && c[0] == 0x8B) seen = c[1] == 0xA0 && c[2] == 0x26 && c[3] == 0x01;
+    CHECK(seen);
+    CHECK(chip.regs[0x925] == 0x32);
+}
+
 int main() {
+    airtime();
+    modulation();
     transmitLimits();
     nothingTransmitsUnasked();
     faultsLeaveTheFrontEndOff();
