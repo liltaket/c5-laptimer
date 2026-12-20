@@ -25,6 +25,10 @@ no battery fitted (the timer starts on PoE, charging):
     curl -X POST 'http://localhost:8080/mock/power?source=battery&mv=3450'
     curl -X POST 'http://localhost:8080/mock/power?battery=0'
 
+and the timer's GPS (searching at first, a fix after a minute):
+
+    curl -X POST 'http://localhost:8080/mock/gps?state=fix'      # or search, setup, silent
+
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
 """
@@ -84,6 +88,8 @@ class Board:
         self.power_at = time.monotonic()
         self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
         self.off_at = None   # when a power-off goes dark
+        self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
+        self.gps_t0 = time.monotonic()
         self.boot()
 
     def boot(self):
@@ -154,6 +160,14 @@ class Board:
     def offline(self):
         return time.monotonic() < self.offline_until
 
+    def gps(self):
+        """timer.gps, as asked of the firmware: {fix, sats, in_view, receiver}."""
+        state = self.gps_state or ("fix" if time.monotonic() - self.gps_t0 > 60 else "search")
+        if state == "silent":
+            return {"fix": False, "sats": None, "in_view": None, "receiver": "silent"}
+        fix = state == "fix"
+        return {"fix": fix, "sats": 9 if fix else 0, "in_view": 12 if fix else 7, "receiver": "setup" if state == "setup" else "ok"}
+
     def power(self):
         """timer.power, as hw::formatPower writes it; over the gate link without the rails."""
         t = time.monotonic()
@@ -191,7 +205,7 @@ class Board:
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
         out = {"via": "gate" if self.gate else "timer", "run": self.run, "link": None,
                "timer": {"boot": self.run, "race": self.race, "now": now, "start": self.start_ms, "seats": seats,
-                         "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power()},
+                         "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps()},
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
                "cmd": {"pending": 0, "failed": 0, "error": None}}
         if self.gate:
@@ -343,6 +357,10 @@ class Handler(BaseHTTPRequestHandler):
                 if "battery" in q:
                     b.battery = q["battery"] != "0"
             return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")
+        if path == "/mock/gps":
+            state = parse_qs(url.query).get("state", [""])[0]
+            b.gps_state = state if state in ("fix", "search", "setup", "silent") else None
+            return self.send(200, f"gps {b.gps_state or 'automatic'}\n", "text/plain")
         if path == "/mock/scan":
             b.scan_state = parse_qs(url.query).get("state", ["scanning"])[0]
             return self.send(200, f"scan {b.scan_state}\n", "text/plain")
