@@ -104,7 +104,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .gp{display:inline-flex;color:var(--ink-3)}
 .gp.ok{color:var(--go)} .gp.warn{color:var(--warn)} .gp.bad{color:var(--stop)}
 .pw{display:inline-flex;align-items:center;gap:5px}
-.pw .batt{color:var(--ink)} .pw.low,.pw.low .batt{color:var(--stop)}
+.pw .batt{color:var(--ink)} .pw .batt.chg,.batt.chg{color:var(--go)} .pw.low,.pw.low .batt{color:var(--stop)}
 @media (min-width:721px) and (max-width:1099px){
   :root{--nav-w:76px}
   header{align-items:center;padding:14px 8px calc(14px + env(safe-area-inset-bottom))}
@@ -1220,7 +1220,7 @@ function pwSettings() {
 }
 function battIcon(pct, charging, big) {
   const w = big ? 36 : 24, h = big ? 18 : 13, r = big ? 4 : 3, body = w - 4, fill = Math.max(1.5, (body - 4.4) * Math.min(100, pct) / 100);
-  return `<svg class="batt" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect x=".75" y=".75" width="${body - 1.5}" height="${h - 1.5}" rx="${r}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/>`
+  return `<svg class="batt ${charging ? "chg" : ""}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect x=".75" y=".75" width="${body - 1.5}" height="${h - 1.5}" rx="${r}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/>`
     + `<rect x="${body + .6}" y="${h * .32}" width="1.8" height="${h * .36}" rx=".9" fill="currentColor" fill-opacity=".45"/><rect x="2.6" y="2.6" width="${fill}" height="${h - 5.2}" rx="${r - 1.4}" fill="currentColor"/>`
     + (charging ? `<path d="M${body / 2 + 1.2} 1.6 ${body / 2 - 3} ${h / 2 + .6}h3l-.9 ${h / 2 - 2.4}L${body / 2 + 3.4} ${h / 2 - .6}h-3z" fill="var(--bg)"/>` : "") + `</svg>`;
 }
