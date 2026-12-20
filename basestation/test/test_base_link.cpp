@@ -242,6 +242,19 @@ static void testSeatsAndClock() {
     CHECK(a.link.boot() == 4322 && a.link.toLocalMs(51000, &local) && local == 1000);
 }
 
+// A seat changed at the timer itself (its page, LapRF) reaches the base.
+static void testSeatChangedAtTimer() {
+    Timer t(4321);
+    Air a(&t);
+    a.run(1000);
+    CHECK(a.link.slots() && a.link.slots()[6].threshold == 1000);
+    t.state.slots[6] = {true, 5880, 2400};
+    a.run(2000);
+    const gate::Slot* s = a.link.slots();
+    CHECK(s && s[6].on && s[6].mhz == 5880 && s[6].threshold == 2400);
+    CHECK(a.link.pendingCommands() == 0);   // read once, not again and again
+}
+
 int main() {
     testConnectAndSlots();
     testPassesArriveOnceInOrder();
@@ -251,6 +264,7 @@ int main() {
     testApiRefusals();
     testManyPasses();
     testSeatsAndClock();
+    testSeatChangedAtTimer();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

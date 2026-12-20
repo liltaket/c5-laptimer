@@ -87,6 +87,7 @@ private:
 
     void store(const gate::Pass& p);
     void popCommand();
+    bool slotsAsked() const;   // a seat read or change still queued
     void lostPoll();
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);

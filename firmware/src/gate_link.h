@@ -16,7 +16,8 @@
 // and goes on with:
 //   kTypeStatus: nowMs (4), raceStartMs (4), seats on (bit per seat),
 //                poll RSSI (int8 dBm), passes waiting, then each seat's
-//                5.8 GHz signal level / 16 (8 x 1; older timers stop before)
+//                5.8 GHz signal level / 16 (8 x 1), then seatsSum of the
+//                seats (0 while unknown); older timers stop before either
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //
@@ -70,6 +71,9 @@ struct Slot {
     bool on = false;
     uint16_t mhz = 0, threshold = 0;
 };
+// A checksum of all seats, 1-255: a change made at the timer (its page,
+// LapRF) shows in the status, and the base reads the seats again.
+uint8_t seatsSum(const Slot (&slots)[kSeats]);
 
 // What the timer reports; filled by the caller for each reply.
 struct State {
@@ -94,6 +98,7 @@ struct Reply {
     int8_t pollRssi = 0;
     bool haveLevels = false;
     uint16_t levels[kSeats] = {};   // to 16 units
+    uint8_t seatsSum = 0;           // 0: unknown, or an older timer
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];

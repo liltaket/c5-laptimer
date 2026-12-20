@@ -34,7 +34,9 @@ never counted twice. Commands (race start and stop, seat settings) ride in
 the polls with a sequence number and are carried out once; one the timer has
 not confirmed within 5 s is given up and reported, as a late race start is
 worse than none. After a seat change the base station reads the seats back;
-the timer answers that only once its scan has applied the change.
+the timer answers that only once its scan has applied the change. The status
+also carries a checksum of all seats, so a change made at the timer itself
+(on its own page, or by a LapRF client there) is read within a poll or two.
 
 Measured on the bench at about -65 dBm: an answer comes about 40 ms after
 the poll, and 1 to 3 % of polls go unanswered (they are sent again).
@@ -61,10 +63,9 @@ can start races and change the timer's seats.
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the
   timer's own times; frequencies and trigger levels set there are sent to
-  the timer, and changes made from the base station's page reach the
-  program the next time it reads the seats. The live signal levels and
-  race start and stop are not passed on yet: the timer's own race state
-  stays on the page.
+  the timer, and changes made elsewhere reach the program the next time it
+  reads the seats. The live signal levels and race start and stop are not
+  passed on yet: the timer's own race state stays on the page.
 - **On a computer, over the USB serial port:** run
   `python3 host/gate_bridge.py`, which serves the page at
   <http://localhost:8080> over the USB serial port (needs pyserial; `--port`

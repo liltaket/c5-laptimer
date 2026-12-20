@@ -70,12 +70,27 @@ static void testRoundTrip() {
     CHECK(r.nowMs == 123456789 && r.raceStartMs == 120000000 && r.race == kRaceRunning);
     CHECK(r.seatsOn == 0x0B && r.pollRssi == -97 && r.waiting == 0);
     CHECK(r.haveLevels && r.levels[0] == 992 && r.levels[1] == 0 && r.levels[7] == 4080);   // to 16 units
+    CHECK(r.seatsSum == 0);   // seats not known yet
 
-    // A status from a timer without levels still decodes, without them.
+    // Known seats carry their checksum; any change to a seat changes it.
+    state.slotsCurrent = true;
+    for (unsigned i = 0; i < kSeats; ++i) state.slots[i] = {i < 4, (uint16_t)(5658 + 37 * i), 1000};
+    uint8_t sum = seatsSum(state.slots);
+    CHECK(sum != 0 && answer(st, q, state).seatsSum == sum);
+    state.slots[7].threshold = 1001;
+    CHECK(seatsSum(state.slots) != sum);
+    state.slots[7].threshold = 1000;
+    state.slots[7].on = true;
+    CHECK(seatsSum(state.slots) != sum);
+
+    // Statuses from older timers still decode: without the checksum, and
+    // without the levels.
     uint8_t buf[sx::kMaxPayload];
     size_t n = st.reply(q, state, 9, buf, sizeof buf);
     lorapkt::Packet pkt;
     CHECK(lorapkt::decode(buf, n, pkt));
+    pkt.len -= 1;
+    CHECK(decodeReply(pkt, r) && r.haveLevels && r.levels[0] == 992 && r.seatsSum == 0);
     pkt.len -= kSeats;
     CHECK(decodeReply(pkt, r) && !r.haveLevels && r.seatsOn == 0x0B && r.waiting == 0);
 }

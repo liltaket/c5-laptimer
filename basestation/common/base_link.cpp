@@ -87,6 +87,12 @@ void Link::lostPoll() {
     if (lossSeen_ < 32) ++lossSeen_;
 }
 
+bool Link::slotsAsked() const {
+    for (unsigned i = 0; i < cmdCount_; ++i)
+        if (cmds_[i].cmd == gate::kCmdGetSlots || cmds_[i].cmd == gate::kCmdSetSlot) return true;
+    return false;
+}
+
 void Link::popCommand() {
     for (unsigned i = 1; i < cmdCount_; ++i) cmds_[i - 1] = cmds_[i];
     --cmdCount_;
@@ -211,6 +217,11 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveLevels_ = r.haveLevels;
         memcpy(levels_, r.levels, sizeof levels_);
         quick_ = waiting_ > 0;
+        // The seats changed at the timer: read them again, once.
+        if (r.seatsSum && slotPages_ == kAllPages && r.seatsSum != gate::seatsSum(slots_) && !slotsAsked()) {
+            for (uint8_t page = 0; page < gate::kSeats; page += gate::kSlotsPerReply)
+                command(gate::kCmdGetSlots, &page, 1, nowMs);
+        }
         break;
     case lorapkt::kTypeGatePasses:
         for (unsigned i = 0; i < r.count; ++i) {

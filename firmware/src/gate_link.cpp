@@ -7,8 +7,9 @@ namespace {
 
 constexpr size_t kCommon = 6;
 constexpr size_t kPassBytes = 9;
-constexpr size_t kStatusBytes = kCommon + 11 + kSeats;
-constexpr size_t kOldStatusBytes = kCommon + 11;   // before the levels
+constexpr size_t kStatusBytes = kCommon + 11 + kSeats + 1;
+constexpr size_t kLevelsStatusBytes = kCommon + 11 + kSeats;   // before seatsSum
+constexpr size_t kOldStatusBytes = kCommon + 11;               // before the levels
 constexpr size_t kSlotBytes = 4;
 static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
 static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
@@ -77,14 +78,15 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     out.race = i.u8();
     switch (in.type) {
     case lorapkt::kTypeGateStatus:
-        if (in.len != kStatusBytes && in.len != kOldStatusBytes) return false;
+        if (in.len != kStatusBytes && in.len != kLevelsStatusBytes && in.len != kOldStatusBytes) return false;
         out.nowMs = i.u32();
         out.raceStartMs = i.u32();
         out.seatsOn = i.u8();
         out.pollRssi = (int8_t)i.u8();
         out.waiting = i.u8();
-        out.haveLevels = in.len == kStatusBytes;
+        out.haveLevels = in.len >= kLevelsStatusBytes;
         for (unsigned k = 0; out.haveLevels && k < kSeats; ++k) out.levels[k] = (uint16_t)(i.u8() << 4);
+        if (in.len == kStatusBytes) out.seatsSum = i.u8();
         return true;
     case lorapkt::kTypeGatePasses:
         out.count = i.u8();
@@ -111,6 +113,21 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     default:
         return false;
     }
+}
+
+uint8_t seatsSum(const Slot (&slots)[kSeats]) {
+    // CRC-8 (polynomial 0x07) over each seat as sent in kTypeSlots.
+    uint8_t c = 0;
+    auto add = [&c](uint8_t b) {
+        c ^= b;
+        for (int k = 0; k < 8; ++k) c = (uint8_t)(c & 0x80 ? (c << 1) ^ 0x07 : c << 1);
+    };
+    for (const Slot& sl : slots) {
+        uint16_t f = (uint16_t)((sl.mhz & 0x7FFF) | (sl.on ? 0x8000 : 0));
+        add((uint8_t)f), add((uint8_t)(f >> 8));
+        add((uint8_t)sl.threshold), add((uint8_t)(sl.threshold >> 8));
+    }
+    return c ? c : 1;
 }
 
 bool setSlotArgs(const Poll& p, SetSlot& out) {
@@ -191,6 +208,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)s.pollRssi);
         o.u8((uint8_t)waiting());
         for (unsigned k = 0; k < kSeats; ++k) o.u8((uint8_t)(s.levels[k] > 4095 ? 255 : s.levels[k] >> 4));
+        o.u8(s.slotsCurrent ? seatsSum(s.slots) : 0);
     }
     return lorapkt::encode(type, seq, body, o.n, out, cap);
 }
