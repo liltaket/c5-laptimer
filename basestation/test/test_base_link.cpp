@@ -142,6 +142,22 @@ static void testConnectAndSlots() {
     CHECK(has(s, "\"levels\":[2992,0,512,0,0,0,0,0]"));   // to 16 units
 }
 
+// A timer that has just started answers a seat read only once its scan
+// runs, which may be after the base has given the read up: it asks again.
+static void testSlotsReadAgain() {
+    Timer t(4321);
+    t.state.slotsCurrent = false;
+    t.lastSlot = {0, true, 5658, 1000, -1};
+    t.applyAtMs = 1000 + 50000 + base::kCmdExpireMs + 3000;
+    Air a(&t);
+    a.run(base::kCmdExpireMs + 1000);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"slots\":null") && a.link.failedCommands() > 0);
+    a.run(5000);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"slots\":[{\"on\":true,\"mhz\":5658,\"t\":1000}") && has(s, "\"error\":null"));
+}
+
 static void testPassesArriveOnceInOrder() {
     Timer t(7);
     Air a(&t);
@@ -314,9 +330,52 @@ static void testLossEachWay() {
     CHECK(has(s, "\"snr\":1.5}") && has(s, "\"sf\":7,\"bw_khz\":812,\"snr_floor\":-7.5,\"poll_ms\":200"));
 }
 
+// Pushes heard after one that was missed wait at the base station, and go
+// in as soon as a reply brings the missed one.
+static void testPushAfterMissed() {
+    Timer t(9);
+    Air a(&t);
+    a.run(1000);
+    uint8_t out[sx::kMaxPayload];
+    for (int i = 0; i < 5; ++i) {
+        t.station.addPass((uint8_t)i, 60000 + i, 0);
+        size_t m = t.station.push(0, 1, out, sizeof out);
+        if (i) a.link.received(out, m, -70, 9.5f, a.now);   // the first is lost
+    }
+    CHECK(a.link.passCount() == 0);
+    while (!a.link.passCount() && a.now < 5000) a.run(1);
+    CHECK(a.link.passCount() == 5 && a.link.pass(5)->pass.id == 5 && a.link.pass(4)->pass.seat == 3);
+}
+
+// A command goes at once even while the timer's share of the air is spent.
+static void testCommandWhileBusy() {
+    Timer t(9);
+    Air a(&t, air::kModulation);
+    a.run(3000);
+    for (int i = 0; i < 30; ++i) t.station.addPass((uint8_t)(i % 8), 70000 + i, 0);
+    a.run(4000);   // the passes take the timer's air
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000"), "\"ok\":true"));
+    uint32_t start = a.now;
+    while (!t.starts && a.now - start < 5000) a.run(1);
+    CHECK(t.starts == 1 && a.now - start <= 500);
+}
+
+// The modem's noise readings show with the replies, until they go stale.
+static void testNoise() {
+    Timer t(9);
+    Air a(&t);
+    a.run(1000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"snr\":9.5,\"noise\":null,\"noise_peak\":null}"));
+    a.link.noise(-104, -96, a.now);
+    a.run(1000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"snr\":9.5,\"noise\":-104,\"noise_peak\":-96}"));
+    a.run(base::kNoiseStaleMs);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"noise\":null,\"noise_peak\":null}"));
+}
+
 // A slower modulation polls further apart, so the timer's replies stay
-// within a tenth of the time, and the link still works.
-// The air time each end may use in ms of running: a tenth, and the bucket.
+// within their share of the time, and the link still works.
+// The air time each end may use in ms of running: its share, and the bucket.
 static uint64_t allowedUs(uint32_t ms) { return (uint64_t)ms * 1000 / air::kShare + air::kBudgetUs; }
 
 static void testDefaultModulation() {
@@ -361,6 +420,7 @@ static void testDefaultModulation() {
 
 int main() {
     testConnectAndSlots();
+    testSlotsReadAgain();
     testPassesArriveOnceInOrder();
     testCommandsOnceWithLoss();
     testCommandExpires();
@@ -370,6 +430,9 @@ int main() {
     testSeatsAndClock();
     testSeatChangedAtTimer();
     testLossEachWay();
+    testNoise();
+    testPushAfterMissed();
+    testCommandWhileBusy();
     testDefaultModulation();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

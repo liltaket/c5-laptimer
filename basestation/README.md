@@ -18,11 +18,21 @@ first test had the timer's antenna inside a metal enclosure.
 
 The modem uses the same LoRa settings as the timer (`firmware/src/sx1281.cpp`):
 SF10, 406.25 kHz, CR 4/5, 12 symbol preamble, explicit header, CRC on, at
-2479 MHz, above the Wi-Fi channels most access points use
-(`firmware/src/sx1281.h`). The base station sends it the frequency and its
-power when it starts: +1 dBm out of the SX1280, ExpressLRS's 100 mW step on
-this receiver, its highest. The timer answers at -4 dBm into its front end, about
-+18 dBm out, the most its driver allows (`sx1281.h`).
+2482 MHz, above the Wi-Fi channels most access points use and clear of
+Bluetooth's advertising channel at 2480 MHz (`firmware/src/sx1281.h`). The
+base station sends it the frequency and its power when it starts.
+
+Both ends radiate at most 25 mW e.i.r.p., what Sweden allows a
+fixed-frequency transmitter this narrow at 2.4 GHz (PTSFS 2025:1, 3 kap.
+186 §; `firmware/src/lora_air.h`), allowing 2 dBi for the antenna: the modem's
+SX1280 at -8 dBm, about +12 dBm out of the receiver's amplifier, and the
+timer's at -10 dBm into its front end, also about +12 dBm out. For a bigger
+antenna, set `air::kAntennaDbi` to its gain and both ends turn down to match.
+
+The modem also reports its receiver's noise every half second while it only
+listens; `/api/state` shows it as `link.from_timer.noise` (mean) and
+`noise_peak` (highest reading). A computer's USB 3 port or Wi-Fi next to the
+modem shows up there, and costs the timer's packets that much margin.
 
 ## How the link works
 
@@ -35,8 +45,11 @@ link is built so that it still feels immediate:
 - With nothing happening the base station polls about every 1.6 s, and the
   timer answers with a short packet; its status comes every fourth time or
   right after it changed.
-- Each end stays within a tenth of the time on the air, counted over 10 s
-  (`air::Budget`), so quiet time leaves room for a burst.
+- Each end stays within a fifth of the time on the air (`air::Budget`), and
+  quiet time leaves room for a burst. That carries about a pass a second;
+  a command goes at once even when passes have used the timer's share.
+- A push missed is asked for again; the passes pushed after it wait at the
+  base station and go in as soon as it comes.
 
 Each answer carries the timer's race state and, by priority, the seat
 settings that were asked for, up to three passes not yet confirmed, its
@@ -51,9 +64,9 @@ also carries a checksum of all seats, so a change made at the timer itself
 (on its own page, or by a LapRF client there) is read within a poll or two.
 
 Measured through two walls with the timer on the ground and both ends
-turned down (timer -18 dBm, modem -10 dBm): at the earlier SF7, 812.5 kHz
-17 % of the answers were lost, at SF10, 406.25 kHz none, 12.7 dB above the
-lowest SNR it decodes. Lost answers are asked for again.
+turned down further than now (timer -18 dBm, modem -10 dBm): at the earlier
+SF7, 812.5 kHz 17 % of the answers were lost, at SF10, 406.25 kHz none,
+12.7 dB above the lowest SNR it decodes. Lost answers are asked for again.
 
 The formats are in [`firmware/src/gate_link.h`](../firmware/src/gate_link.h)
 (shared by both ends), the base station's side and its JSON API in

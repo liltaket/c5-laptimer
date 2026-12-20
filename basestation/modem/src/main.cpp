@@ -5,6 +5,8 @@
 // lora_air.h): CR 4/5, explicit header, CRC on, the default sync word. The
 // frequency, the power and the spreading factor and bandwidth come from the
 // base station (modem_frame.h: kConfig); the radio stays off until then.
+// While it listens it reads the noise and reports it (kNoise), so the base
+// station can show what the computer next to it adds.
 //
 // It also obeys ExpressLRS's bootloader command (the CRSF frame
 // EC 04 32 62 6C 0A), so the board can be flashed through the base station
@@ -20,7 +22,7 @@ namespace {
 constexpr int kNss = 15, kDio1 = 4, kReset = 2, kBusy = 5;
 constexpr int kRxEn = 9, kTxEn = 10;
 constexpr int kLed = 16;
-constexpr char kVersion[] = "c5-gate-modem 3";
+constexpr char kVersion[] = "c5-gate-modem 4";
 
 SX1280 radio = new Module(kNss, kDio1, kReset, kBusy);
 modem::Parser parser;
@@ -29,6 +31,19 @@ int radioState = RADIOLIB_ERR_UNKNOWN;
 modem::Radio config;
 bool configured = false;
 uint32_t ledOffAt = 0;
+
+// One window of noise readings. A packet sent or heard in it, or heard in
+// the window after (it may have started in this one), and the window is not
+// sent.
+struct Noise {
+    float sum = 0, peak = -128;
+    int count = 0;
+    uint32_t startMs = 0, nextMs = 0;
+    bool spoiled = false;   // a packet sent or heard in this window
+    bool heard = false;     // a packet heard in this window
+    bool held = false;      // the last clean window, waiting for this one
+    int8_t heldMean = 0, heldPeak = 0;
+} noise;
 
 IRAM_ATTR void onDio1() { dio1Flag = true; }
 
@@ -69,11 +84,13 @@ void transmit(const uint8_t* data, size_t n) {
         blink();
     }
     dio1Flag = false;   // TxDone, not a packet
+    noise.spoiled = true;
     radio.startReceive();
     send(modem::kTxDone, &ok, 1);
 }
 
 void received() {
+    noise.spoiled = noise.heard = true;
     uint8_t buf[2 + modem::kMaxData];
     size_t n = radio.getPacketLength();
     if (n && n <= modem::kMaxData - 2 && radio.readData(buf + 2, n) == RADIOLIB_ERR_NONE) {
@@ -96,6 +113,7 @@ void configure(const uint8_t* data, size_t n) {
     }
     config = r;
     configured = true;
+    noise = Noise();
     dio1Flag = false;
     startRadio();
     uint8_t out[modem::kRadioBytes];
@@ -112,6 +130,32 @@ bool bootloaderRequested(uint8_t b) {
     if (matched < sizeof kBl) return false;
     matched = 0;
     return true;
+}
+
+int8_t toInt8(float dbm) { return (int8_t)(dbm < -128 ? -128 : dbm > 0 ? 0 : dbm - 0.5f); }
+
+// One reading every kNoiseEveryMs while the radio listens.
+void readNoise() {
+    uint32_t now = millis();
+    if (!configured || radioState != RADIOLIB_ERR_NONE || (int32_t)(now - noise.nextMs) < 0) return;
+    noise.nextMs = now + modem::kNoiseEveryMs;
+    if (!noise.count) noise.startMs = now;
+    float v = radio.getRSSI(false);
+    noise.sum += v;
+    if (v > noise.peak) noise.peak = v;
+    ++noise.count;
+    if (now - noise.startMs < modem::kNoiseWindowMs) return;
+    if (noise.held && !noise.heard) {
+        uint8_t out[2] = {(uint8_t)noise.heldMean, (uint8_t)noise.heldPeak};
+        send(modem::kNoise, out, sizeof out);
+    }
+    noise.held = !noise.spoiled;
+    noise.heldMean = toInt8(noise.sum / noise.count);
+    noise.heldPeak = toInt8(noise.peak);
+    noise.sum = 0;
+    noise.peak = -128;
+    noise.count = 0;
+    noise.spoiled = noise.heard = false;
 }
 
 void rebootToLoader() {
@@ -156,6 +200,7 @@ void loop() {
         dio1Flag = false;
         received();
     }
+    readNoise();
     if (ledOffAt && (int32_t)(millis() - ledOffAt) >= 0) {
         digitalWrite(kLed, LOW);
         ledOffAt = 0;

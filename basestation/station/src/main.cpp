@@ -38,9 +38,10 @@ constexpr int kModemRx = 4, kModemTx = 5;
 constexpr char kWifiPassword[] = "c5laptimer";
 constexpr uint32_t kHelloEveryMs = 5000;
 // The modem's radio: the timer's frequency (sx1281.h), and the SX1280's own
-// output into the receiver's amplifier (modem_frame.h for the steps): its
-// top step, 100 mW, about what the timer puts out.
-constexpr modem::Radio kModemRadio = {sx::kFrequencyHz / 1000, modem::kMaxTxDbm, air::kModulation};
+// output into the receiver's amplifier (modem_frame.h for the steps):
+// -8 dBm, about +12 dBm out and 25 mW radiated, like the timer (lora_air.h).
+constexpr modem::Radio kModemRadio = {sx::kFrequencyHz / 1000,
+                                      air::kMaxEirpDbm - air::kAntennaDbi - modem::kAmpGainDb, air::kModulation};
 static_assert(kModemRadio.dbm >= modem::kMinTxDbm && kModemRadio.dbm <= modem::kMaxTxDbm, "a step the modem takes");
 constexpr size_t kAnswer = 8192;
 
@@ -100,6 +101,9 @@ void fromModem() {
             break;
         case modem::kTxDone:
             if (n == 1) station.sendDone(d[0] != 0);
+            break;
+        case modem::kNoise:
+            if (n == 2) station.noise((int8_t)d[0], (int8_t)d[1], millis());
             break;
         case modem::kInfo: {
             char text[modem::kMaxData + 1];

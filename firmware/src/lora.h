@@ -15,7 +15,7 @@
 #endif
 
 namespace lora {
-constexpr int kFreqMhz = 2479;
+constexpr int kFreqMhz = 2482;
 // After eth::begin() (main.cpp says why): starts the LoRa task, which brings
 // the chip up and serves it.
 void begin();

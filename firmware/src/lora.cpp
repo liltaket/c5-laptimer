@@ -4,7 +4,7 @@
 // bus, keeps it receiving, measures the noise floor, and answers a base
 // station's polls (gate_link.h): passes, race start and stop, seat settings.
 //
-// Receive: LoRa at 2479 MHz (sx1281.h) with the gate link's modulation
+// Receive: LoRa at 2482 MHz (sx1281.h) with the gate link's modulation
 // (lora_air.h), CR 4/5, explicit header, CRC on. The board test firmware
 // used 2440 MHz and SF7 at 812 kHz, so a second board running it is not
 // heard.
@@ -53,7 +53,9 @@ constexpr int kNoiseReadings = 4;
 constexpr int kTestPackets = 5;
 constexpr int kTestDbm = -18;
 static_assert(kTestDbm == sx::kMinTxDbm && sx::txPowerAllowed(kTestDbm), "the test sends at the lowest power");
-constexpr int kLinkDbm = sx::kMaxTxDbm;   // replies to the base station
+// Replies and pushes to the base station: -10 dBm, about +12 dBm out of the
+// front end and 25 mW radiated (lora_air.h).
+constexpr int kLinkDbm = air::kMaxEirpDbm - air::kAntennaDbi - sx::kFrontEndGainDb;
 static_assert(sx::txPowerAllowed(kLinkDbm), "inside the driver's limits");
 static_assert(sx::kFrequencyHz == (uint32_t)kFreqMhz * 1000000u, "one frequency");
 constexpr size_t kXfer = 3 + sx::kMaxPayload;   // the longest transfer (ReadBuffer)

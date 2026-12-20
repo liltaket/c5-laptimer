@@ -1,9 +1,9 @@
 // Minimal SX1281 LoRa driver for a board where the chip feeds an AT2401C
 // front end. The front end takes at most +5 dBm on its input (absolute
 // maximum, datasheet DS-AT2401C V2.0) and the SX1281 can put out +13 dBm, so
-// every transmit goes through the limits here. With its 22 dB of gain,
-// -4 dBm in gives about +18 dBm out: under the 20 dBm EIRP that 2.4 GHz
-// allows in Europe with a small antenna, and 9 dB under the input limit.
+// every transmit goes through the limits here. kMaxTxDbm keeps the front
+// end 9 dB under its input limit; what the link may radiate is lower still
+// (lora_air.h: kMaxEirpDbm, used in lora.cpp).
 //
 // No ESP-IDF in this file: the PC tests drive this exact code
 // (test/test_lora.cpp). From the board test firmware
@@ -29,12 +29,17 @@ namespace sx {
 constexpr int kMinTxDbm = -18;      // lowest the SX1281 can do
 constexpr int kMaxTxDbm = -4;       // 9 dB under the front end's +5 dBm limit
 static_assert(kMaxTxDbm <= -4, "keep at least 9 dB margin to the front end's input limit");
+constexpr int kFrontEndGainDb = 22;   // the AT2401C's transmit gain
 
-// Above Wi-Fi channel 11 (2472 MHz with a 40 MHz channel), where Wi-Fi in
-// Europe seldom is: at 2440 MHz, under three access points on channel 7,
-// about one poll in five was lost; here none in 600. The base station's
-// modem gets it from here too.
-constexpr uint32_t kFrequencyHz = 2479000000u;
+// At the top of the band, where little else is: at 2440 MHz, under three
+// access points on channel 7, about one poll in five was lost; at 2479 MHz
+// none in 600. 2482 MHz is also clear of Bluetooth's advertising channel at
+// 2480 MHz, which every phone and computer near the base station uses, and
+// of ExpressLRS's highest channel (2479.4 MHz): the base station's noise
+// readings, median of the highest per half second, went from -98 to -104 dBm
+// with the modem next to a laptop. 1.3 MHz from the band edge at 406 kHz
+// wide. The base station's modem gets it from here too.
+constexpr uint32_t kFrequencyHz = 2482000000u;
 constexpr size_t kMaxPayload = 40;
 
 // The power transmit() accepts; anything else is refused, not clamped.

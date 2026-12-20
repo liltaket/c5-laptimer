@@ -85,7 +85,8 @@ void Link::setModulation(const air::Modulation& m) {
     uint32_t idle = kIdleShare * (air::airtimeUs(m, gate::kPollBytes) / 1000 + 1);
     idleMs_ = idle > kPollEveryMs ? idle : kPollEveryMs;
     replyWaitMs_ = 2 * (maxAirUs_ / 1000 + 1) + kReplyTurnMs;
-    // Polls may wait for the timer's budget too: up to ten longest replies.
+    // Polls may wait for the timer's budget too: as long as it takes to
+    // earn back the longest reply.
     uint32_t slowest = air::kShare * (maxAirUs_ / 1000 + 1);
     if (slowest < idleMs_) slowest = idleMs_;
     linkLostMs_ = 4 * slowest > kLinkLostMs ? 4 * slowest : kLinkLostMs;
@@ -145,7 +146,9 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     bool urgent = quick_ || cmdCount_;
     if (polls_) {
         if (urgent ? nowMs - lastReplyMs_ < kQuickGapMs : nowMs - sentMs_ < idleMs_) return 0;
-        if (timer_.leftUs(nowMs) < (int32_t)(maxAirUs_ * (urgent ? 1 : kIdleReserve))) return 0;
+        // A command goes even if the timer has to answer it out of its
+        // reserve: there are few, and each is waited for.
+        if (!cmdCount_ && timer_.leftUs(nowMs) < (int32_t)(maxAirUs_ * (urgent ? 1 : kIdleReserve))) return 0;
     }
 
     gate::Poll p;
@@ -179,19 +182,31 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
 }
 
 bool Link::storePasses(const gate::Reply& r, bool inOrder) {
+    bool whole = true;
     for (unsigned i = 0; i < r.count; ++i) {
-        int16_t ahead = (int16_t)(r.passes[i].id - lastId_);
+        const gate::Pass& p = r.passes[i];
+        int16_t ahead = (int16_t)(p.id - lastId_);
         if (ahead <= 0) continue;   // already held
         // A reply starts at the oldest pass not confirmed, so a gap in it is
         // passes the timer dropped while we were away. A push starts after
-        // the last one pushed: a gap there is a push missed, and its passes
-        // come in the replies.
-        if (ahead > 1 && inOrder) return false;
+        // the last one pushed: a gap there is a push missed. Its passes come
+        // in the replies, and the ones after it wait here until they do.
+        if (ahead > 1 && inOrder) {
+            whole = false;
+            if (ahead <= (int16_t)kEarly) early_[p.id % kEarly] = p, earlyIds_[p.id % kEarly] = p.id;
+            continue;
+        }
         if (ahead > 1) ++gaps_;
-        store(r.passes[i]);
-        lastId_ = r.passes[i].id;
+        store(p);
+        lastId_ = p.id;
+        // Passes that came ahead of this one.
+        for (uint16_t next = (uint16_t)(lastId_ + 1); next && earlyIds_[next % kEarly] == next; ++next) {
+            earlyIds_[next % kEarly] = 0;
+            store(early_[next % kEarly]);
+            lastId_ = next;
+        }
     }
-    return true;
+    return whole;
 }
 
 void Link::store(const gate::Pass& p) {
@@ -238,6 +253,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         // its last command number tells where ours go on.
         boot_ = r.boot;
         lastId_ = 0;
+        memset(earlyIds_, 0, sizeof earlyIds_);
         slotPages_ = 0;
         haveStatus_ = false;
         haveLevels_ = false;
@@ -283,10 +299,14 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveLevels_ = r.haveLevels;
         memcpy(levels_, r.levels, sizeof levels_);
         quick_ = waiting_ > 0;
-        // The seats changed at the timer: read them again, once.
-        if (r.seatsSum && slotPages_ == kAllPages && r.seatsSum != gate::seatsSum(slots_) && !slotsAsked()) {
+        // The seats changed at the timer, or a read of them was given up
+        // (the timer answers one only once its scan runs the seats): read
+        // them again, once.
+        if (!slotsAsked()) {
+            bool changed = r.seatsSum && slotPages_ == kAllPages && r.seatsSum != gate::seatsSum(slots_);
             for (uint8_t page = 0; page < gate::kSeats; page += gate::kSlotsPerReply)
-                command(gate::kCmdGetSlots, &page, 1, nowMs);
+                if (changed || !(slotPages_ & (1u << (page / gate::kSlotsPerReply))))
+                    command(gate::kCmdGetSlots, &page, 1, nowMs);
         }
         break;
     case lorapkt::kTypeGatePasses:
@@ -393,8 +413,12 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     j.add("\"from_timer\":{");
     if (heard) j.add("\"loss\":%lu,", (unsigned long)((heard - back) * 100 / heard));
     else j.add("\"loss\":null,");
-    if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f},", rssi_, (double)snr_);
-    else j.add("\"rssi\":null,\"snr\":null},");
+    if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f,", rssi_, (double)snr_);
+    else j.add("\"rssi\":null,\"snr\":null,");
+    // The base station's receiver: what the timer's packets compete with.
+    if (haveNoise_ && nowMs - noiseAtMs_ < kNoiseStaleMs)
+        j.add("\"noise\":%d,\"noise_peak\":%d},", noiseDbm_, noisePeakDbm_);
+    else j.add("\"noise\":null,\"noise_peak\":null},");
     j.add("\"sf\":%u,\"bw_khz\":%lu,\"snr_floor\":%.1f,\"poll_ms\":%lu,", mod_.sf,
           (unsigned long)(mod_.bwHz / 1000), (double)air::snrLimitDb(mod_.sf), (unsigned long)idleMs_);
     j.add("\"modem\":\"%s\"},", modem_);

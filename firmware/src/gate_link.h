@@ -1,8 +1,8 @@
 // The wireless gate link between the timer and a base station, over the
 // LoRa packet header (lora_packet.h). The base station asks, the timer
 // answers; the timer also pushes a new pass on its own, timed clear of the
-// next poll. Each end keeps to a tenth of the air (lora_air.h), small next to
-// the pilots' own radio links.
+// next poll. Each end keeps to a fifth of the air (lora_air.h), on a
+// frequency the pilots' own radio links do not use (sx1281.h).
 //
 // Poll (base -> timer), type kTypePoll:
 //   0 net (2)  1-65535; both sides must use the same

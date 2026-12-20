@@ -22,11 +22,11 @@
 
 namespace base {
 
-// Each end may transmit a tenth of the time (air::Budget). The base station
+// Each end may transmit a fifth of the time (air::Budget). The base station
 // keeps its own budget and a copy of the timer's, from the packets it hears
-// (the longest reply for one it missed). A command, or more waiting at the
-// timer, goes at once, kQuickGapMs after the last reply at the least, while
-// the timer can still afford the longest reply. Otherwise polls go every
+// (the longest reply for one it missed). A command goes at once, kQuickGapMs
+// after the last reply at the least; so do polls for passes waiting at the
+// timer, while it can still afford the longest reply. Otherwise polls go every
 // kIdleShare idle polls' airtime (kPollEveryMs at the least), and only while
 // the timer keeps kIdleReserve longest replies in hand for its pushes.
 constexpr uint32_t kPollEveryMs = 200;
@@ -40,6 +40,7 @@ constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counte
 constexpr unsigned kPasses = 256;
 constexpr unsigned kPassesPerAnswer = 64;
 constexpr unsigned kCmds = 6;
+constexpr uint32_t kNoiseStaleMs = 10000;   // the modem's last noise reading, shown this long
 
 struct StoredPass {
     uint32_t n;      // this base station's number for it, from 1
@@ -68,6 +69,13 @@ public:
         ++sendFails_;
     }
     void setModem(const char* info);
+    // The modem's receiver noise (modem_frame.h: kNoise), dBm.
+    void noise(int8_t meanDbm, int8_t peakDbm, uint32_t nowMs) {
+        noiseDbm_ = meanDbm;
+        noisePeakDbm_ = peakDbm;
+        noiseAtMs_ = nowMs;
+        haveNoise_ = true;
+    }
     // A random number for this start of the base station: pass numbers start
     // again with it, so a page that sees a new one asks for them from 0.
     void setRun(uint32_t run) { run_ = run; }
@@ -123,6 +131,10 @@ private:
     // the timer
     uint16_t boot_ = 0;
     uint16_t lastId_ = 0;   // newest pass id held from boot_
+    // Pushed passes that came before one missed, by id % kEarly (0: none).
+    static constexpr unsigned kEarly = 16;
+    gate::Pass early_[kEarly];
+    uint16_t earlyIds_[kEarly] = {};
     uint8_t race_ = 0, seatsOn_ = 0, waiting_ = 0;
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
     bool haveOffset_ = false;
@@ -141,6 +153,9 @@ private:
     int rssi_ = 0, upRssi_ = 0;
     float snr_ = 0, upSnr_ = 0;
     bool haveUpSnr_ = false;
+    int8_t noiseDbm_ = 0, noisePeakDbm_ = 0;
+    uint32_t noiseAtMs_ = 0;
+    bool haveNoise_ = false;
     // Each way: per status, polls the modem sent, the timer heard, and
     // replies that came back, since the status before.
     struct DirSample {

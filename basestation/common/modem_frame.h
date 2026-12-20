@@ -9,7 +9,9 @@
 // kConfigured), kBootloader (reboot into the ESP8285 ROM loader, to flash it).
 // Modem -> base: kRx (RSSI dBm int8, SNR in quarter dB int8, the packet),
 // kTxDone (1 sent, 0 failed), kInfo (a short text: version and radio state),
-// kConfigured (the Radio it now runs, or nothing if it refused the config).
+// kConfigured (the Radio it now runs, or nothing if it refused the config),
+// kNoise (the receiver's noise over kNoiseWindowMs: mean and highest
+// reading, int8 dBm each; a window with a packet in it is not sent).
 // A modem sends kInfo when it starts, and again after kConfig. Its radio
 // stays off until kConfig, and its kInfo text then ends in kRadioOff.
 //
@@ -41,13 +43,16 @@ enum Type : uint8_t {
     kTxDone = 0x82,
     kInfo = 0x83,
     kConfigured = 0x84,
+    kNoise = 0x85,
 };
+constexpr uint32_t kNoiseWindowMs = 500, kNoiseEveryMs = 25;
 
 // The modem's radio, all from the base station: the frequency, the SX1280's
 // own output power and the LoRa modulation (firmware/src/lora_air.h). The
 // power is in the steps the receiver's ExpressLRS used, -10 to +1 dBm into
-// its amplifier for 10 to 100 mW out.
+// its amplifier for 10 to 100 mW out: about kAmpGainDb of gain.
 constexpr int kMinTxDbm = -10, kMaxTxDbm = 1;
+constexpr int kAmpGainDb = 20;
 constexpr char kRadioOff[] = "radio off";
 constexpr uint32_t kMinKhz = 2400500, kMaxKhz = 2483000;   // inside the band at 812.5 kHz wide
 struct Radio {
