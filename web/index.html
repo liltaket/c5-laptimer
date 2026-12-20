@@ -722,16 +722,42 @@ async function sendTrigger(i) {
 
 // ---------- callouts (spoken by this browser) ----------
 const canSpeak = "speechSynthesis" in window;
+// Apple's joke and sound-effect voices, which also call themselves English.
+const NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Deranged|Fred|Good News|Hysterical|Jester|Junior|Kathy|Organ|Pipe Organ|Princess|Ralph|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/;
+// Apple's older, robotic voices: offered, but never the default.
+const ROBOTIC = /^(Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley)\b/;
+const voiceKey = v => v.voiceURI || v.name;
+// Higher is better: one that works without internet (there is none at the field), English, Apple's premium voices.
+const voiceScore = v => (v.localService ? 100 : 0) + (/^en/i.test(v.lang) ? 30 : 0) + (/premium/i.test(voiceKey(v) + v.name) ? 20 : /enhanced/i.test(voiceKey(v) + v.name) ? 12 : 0)
+  + (v.default ? 5 : 0) - (ROBOTIC.test(v.name) ? 40 : 0);
+// The English and Swedish voices worth offering, best first.
+function listVoices() {
+  const seen = new Set();
+  return (canSpeak ? speechSynthesis.getVoices() : [])
+    .filter(v => /^(en|sv)/i.test(v.lang) && !NOVELTY.test(v.name) && !seen.has(voiceKey(v)) && seen.add(voiceKey(v)))
+    .sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
+}
 let voices = [];
-function loadVoices() { voices = canSpeak ? speechSynthesis.getVoices() : []; if (view === "settings" && $("voice")) renderVoices(); }
-if (canSpeak) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+function loadVoices() { voices = listVoices(); if (view === "settings" && $("voice")) renderVoices(); }
+// The chosen voice (saved by voiceURI; older pages saved the name), or the best one.
+const voice = () => voices.find(v => voiceKey(v) === prefs.callouts.voice) || voices.find(v => v.name === prefs.callouts.voice) || voices[0];
+if (canSpeak) {
+  loadVoices(); speechSynthesis.addEventListener("voiceschanged", loadVoices);
+  // iPhone and iPad speak only once a tap has started speech: say nothing on the first tap or key.
+  const unlock = () => { removeEventListener("click", unlock, true); removeEventListener("keydown", unlock, true);
+    const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); };
+  addEventListener("click", unlock, true); addEventListener("keydown", unlock, true);
+}
 function say(text) {
   if (!canSpeak) return;
-  const u = new SpeechSynthesisUtterance(text), c = prefs.callouts;
-  const v = voices.find(x => x.name === c.voice) || voices.find(x => /^en/.test(x.lang)); if (v) u.voice = v;
-  u.rate = c.rate; speechSynthesis.speak(u);
+  const u = new SpeechSynthesisUtterance(text), v = voice();
+  if (v) { u.voice = v; u.lang = v.lang; }
+  u.rate = prefs.callouts.rate;
+  if (speechSynthesis.paused) speechSynthesis.resume();   // Chrome can leave the queue paused
+  speechSynthesis.speak(u);
 }
-const spoken = ms => (ms / 1000).toFixed(1);
+// A lap time as the voice reads it: Swedish voices want a decimal comma.
+const spoken = ms => { const s = (ms / 1000).toFixed(1); return /^sv/i.test(voice()?.lang || "") ? s.replace(".", ",") : s; };
 // New passes: the pilot's name and lap, as the leaderboard counts it.
 function announce(list) {
   const c = prefs.callouts; if (!c.on || !canSpeak) return;
@@ -832,10 +858,13 @@ function timerSections() {
       <div class="links"><a href="/status">Status page</a><a href="/log">Log</a><a href="/update">Plain update page</a></div>
       <p class="note">LapRF for LiveTime on TCP port 5403.</p></section>`;
 }
+const langName = (() => { try { const d = new Intl.DisplayNames(["en"], {type: "language"}); return l => d.of(l.replace("_", "-")); } catch (e) { return l => l; } })();
 function renderVoices() {
   const s = $("voice"); if (!s) return;
-  const list = voices.filter(v => /^en|^sv/.test(v.lang));
-  s.innerHTML = `<option value="">Default</option>` + list.map(v => `<option ${v.name === prefs.callouts.voice ? "selected" : ""}>${esc(v.name)}</option>`).join("");
+  if (!voices.length) voices = listVoices();   // some browsers fill the list without telling
+  const cur = voice();
+  s.innerHTML = !voices.length ? `<option value="">No voices yet</option>` : voices.map(v =>
+    `<option value="${esc(voiceKey(v))}" ${v === cur ? "selected" : ""}>${esc(v.name)} · ${esc(langName(v.lang))}${v.localService ? "" : " · needs internet"}</option>`).join("");
 }
 function renderWifi() {
   if (!$("wifiseg")) return;
@@ -1005,7 +1034,7 @@ document.addEventListener("click", e => {
     else if (a === "holeshot") { prefs.race.holeshot = !prefs.race.holeshot; savePrefs(); renderPanel(); }
     else if (a === "discard") { draft = null; renderSettings(); }
     else if (a === "savech") saveChannels().catch(() => {});
-    else if (a === "saytest") say(`${prefs.names[0]}, 12.3`);
+    else if (a === "saytest") say(`${prefs.names[0]}, ${spoken(12340)}`);
     else if (a === "savename") saveTimer("name");
     else if (a === "savedrop") saveTimer("drop");
     else if (a === "saveleds") saveTimer("leds");
@@ -1047,7 +1076,7 @@ document.addEventListener("change", e => {
   if (t.dataset.name) { prefs.names[+t.dataset.name] = t.value.trim() || `Pilot ${+t.dataset.name + 1}`; savePrefs(); }
   else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderSettings(); }
   else if (t.dataset.thr) { const v = +t.value; if (Number.isFinite(v)) draft[+t.dataset.thr].t = v; renderSettings(); }
-  else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); }
+  else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); speechSynthesis.cancel(); say(`${prefs.names[0]}, ${spoken(12340)}`); }
   else if (t.dataset.delay) {
     const v = Math.max(0, Math.min(30, +t.value || 0)); prefs.race[t.dataset.delay] = v;
     if (prefs.race.delayMax < prefs.race.delayMin) prefs.race[t.dataset.delay === "delayMin" ? "delayMax" : "delayMin"] = v;
