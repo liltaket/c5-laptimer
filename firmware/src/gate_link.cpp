@@ -7,7 +7,8 @@ namespace {
 
 constexpr size_t kCommon = 6;
 constexpr size_t kPassBytes = 9;
-constexpr size_t kStatusBytes = kCommon + 11;
+constexpr size_t kStatusBytes = kCommon + 11 + kSeats;
+constexpr size_t kOldStatusBytes = kCommon + 11;   // before the levels
 constexpr size_t kSlotBytes = 4;
 static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
 static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
@@ -76,12 +77,14 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     out.race = i.u8();
     switch (in.type) {
     case lorapkt::kTypeGateStatus:
-        if (in.len != kStatusBytes) return false;
+        if (in.len != kStatusBytes && in.len != kOldStatusBytes) return false;
         out.nowMs = i.u32();
         out.raceStartMs = i.u32();
         out.seatsOn = i.u8();
         out.pollRssi = (int8_t)i.u8();
         out.waiting = i.u8();
+        out.haveLevels = in.len == kStatusBytes;
+        for (unsigned k = 0; out.haveLevels && k < kSeats; ++k) out.levels[k] = (uint16_t)(i.u8() << 4);
         return true;
     case lorapkt::kTypeGatePasses:
         out.count = i.u8();
@@ -187,6 +190,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8(s.seatsOn);
         o.u8((uint8_t)s.pollRssi);
         o.u8((uint8_t)waiting());
+        for (unsigned k = 0; k < kSeats; ++k) o.u8((uint8_t)(s.levels[k] > 4095 ? 255 : s.levels[k] >> 4));
     }
     return lorapkt::encode(type, seq, body, o.n, out, cap);
 }

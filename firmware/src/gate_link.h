@@ -15,7 +15,8 @@
 //   0 net (2), 2 boot (2), 4 cmdAck (the last cmdSeq carried out), 5 race
 // and goes on with:
 //   kTypeStatus: nowMs (4), raceStartMs (4), seats on (bit per seat),
-//                poll RSSI (int8 dBm), passes waiting
+//                poll RSSI (int8 dBm), passes waiting, then each seat's
+//                5.8 GHz signal level / 16 (8 x 1; older timers stop before)
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //
@@ -76,6 +77,7 @@ struct State {
     uint8_t race = kRaceStopped;
     uint8_t seatsOn = 0;
     int8_t pollRssi = 0;
+    uint16_t levels[kSeats] = {};   // each seat's signal now, in LapRF units (0-4095)
     // False while the seats are unknown or a change to them is not applied
     // yet: a seat request is then left unanswered, and the base asks again.
     bool slotsCurrent = false;
@@ -90,6 +92,8 @@ struct Reply {
     uint32_t nowMs = 0, raceStartMs = 0;
     uint8_t seatsOn = 0, waiting = 0;
     int8_t pollRssi = 0;
+    bool haveLevels = false;
+    uint16_t levels[kSeats] = {};   // to 16 units
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];

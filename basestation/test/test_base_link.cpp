@@ -90,6 +90,8 @@ static bool has(const std::string& s, const char* part) {
 
 static void testConnectAndSlots() {
     Timer t(4321);
+    t.state.levels[0] = 3000;
+    t.state.levels[2] = 520;
     Air a(&t);
     std::string s = a.api("GET", "/api/state", "");
     CHECK(has(s, "\"up\":false") && has(s, "\"timer\":null") && has(s, "\"slots\":null"));
@@ -99,6 +101,7 @@ static void testConnectAndSlots() {
     CHECK(has(s, "\"up\":true") && has(s, "\"boot\":4321") && has(s, "\"rssi\":-70") && has(s, "\"up_rssi\":-80"));
     CHECK(has(s, "\"slots\":[{\"on\":true,\"mhz\":5658,\"t\":1000},{\"on\":false,\"mhz\":5695"));
     CHECK(has(s, "\"seats\":1") && has(s, "\"loss\":0"));
+    CHECK(has(s, "\"levels\":[2992,0,512,0,0,0,0,0]"));   // to 16 units
 }
 
 static void testPassesArriveOnceInOrder() {

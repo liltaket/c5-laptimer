@@ -224,6 +224,7 @@ void fromUsb() {
 }  // namespace
 
 void setup() {
+    station.setRun(esp_random());
     Serial.onEvent(onUsb);
     Serial.setRxBufferSize(32768);   // esptool sends 6 KB blocks in passthrough
     Serial.begin();

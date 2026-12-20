@@ -9,7 +9,9 @@
 //   POST /api/cmd             cmd=start&delay=ms | cmd=stop |
 //                             cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89]
 //
-// Passes keep the timer's boot and clock: a page works out laps from them.
+// The timer answers the same two itself (firmware/src/webui.cpp); the shape
+// is in the page's header comment (web/index.html). Passes keep the timer's
+// boot and clock: a page works out laps from them.
 // No Arduino here: test/test_base_link.cpp.
 #pragma once
 
@@ -46,6 +48,9 @@ public:
     // The modem said the poll could not be sent.
     void sendFailed() { awaiting_ = false; ++sendFails_; }
     void setModem(const char* info);
+    // A random number for this start of the base station: pass numbers start
+    // again with it, so a page that sees a new one asks for them from 0.
+    void setRun(uint32_t run) { run_ = run; }
 
     // Queues a command for the timer; false if the queue is full.
     bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs);
@@ -83,7 +88,8 @@ private:
     uint16_t lastId_ = 0;   // newest pass id held from boot_
     uint8_t race_ = 0, seatsOn_ = 0, waiting_ = 0;
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
-    bool haveStatus_ = false;
+    bool haveStatus_ = false, haveLevels_ = false;
+    uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received
     // the link
@@ -106,6 +112,7 @@ private:
     // passes
     StoredPass passes_[kPasses];
     uint32_t nextN_ = 1;
+    uint32_t run_ = 0;
 };
 
 // Form helpers (shared with the HTTP glue): the value of key in

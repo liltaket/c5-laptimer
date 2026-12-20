@@ -63,10 +63,21 @@ static void testRoundTrip() {
     state.race = kRaceRunning;
     state.seatsOn = 0x0B;
     state.pollRssi = -97;
+    state.levels[0] = 1000;
+    state.levels[7] = 4095;
     Reply r = answer(st, q, state);
     CHECK(r.type == lorapkt::kTypeGateStatus && r.net == kDefaultNet && r.boot == 77);
     CHECK(r.nowMs == 123456789 && r.raceStartMs == 120000000 && r.race == kRaceRunning);
     CHECK(r.seatsOn == 0x0B && r.pollRssi == -97 && r.waiting == 0);
+    CHECK(r.haveLevels && r.levels[0] == 992 && r.levels[1] == 0 && r.levels[7] == 4080);   // to 16 units
+
+    // A status from a timer without levels still decodes, without them.
+    uint8_t buf[sx::kMaxPayload];
+    size_t n = st.reply(q, state, 9, buf, sizeof buf);
+    lorapkt::Packet pkt;
+    CHECK(lorapkt::decode(buf, n, pkt));
+    pkt.len -= kSeats;
+    CHECK(decodeReply(pkt, r) && !r.haveLevels && r.seatsOn == 0x0B && r.waiting == 0);
 }
 
 static void testPassesAckAndResend() {

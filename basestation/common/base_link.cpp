@@ -172,6 +172,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         lastId_ = 0;
         slotPages_ = 0;
         haveStatus_ = false;
+        haveLevels_ = false;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         for (unsigned i = 0; i < cmdCount_; ++i) cmds_[i].seq = 0;
         uint8_t page = 0;
@@ -198,6 +199,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         upRssi_ = r.pollRssi;
         waiting_ = r.waiting;
         haveStatus_ = true;
+        haveLevels_ = r.haveLevels;
+        memcpy(levels_, r.levels, sizeof levels_);
         quick_ = waiting_ > 0;
         break;
     case lorapkt::kTypeGatePasses:
@@ -277,7 +280,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     bool up = linkUp(nowMs);
     unsigned lostRecent = 0;
     for (unsigned i = 0; i < lossSeen_; ++i) lostRecent += (lossBits_ >> i) & 1;
-    j.add("{\"link\":{\"up\":%s,", up ? "true" : "false");
+    j.add("{\"via\":\"gate\",\"run\":%lu,\"link\":{\"up\":%s,", (unsigned long)run_, up ? "true" : "false");
     if (replies_) j.add("\"age\":%lu,", (unsigned long)(nowMs - lastReplyMs_));
     else j.add("\"age\":null,");
     j.add("\"polls\":%lu,\"replies\":%lu,\"lost\":%lu,\"loss\":%u,\"send_fails\":%lu,\"foreign\":%lu,\"gaps\":%lu,",
@@ -294,10 +297,17 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     if (boot_) {
         j.add("\"timer\":{\"boot\":%u,\"race\":%u,", boot_, race_);
         if (haveStatus_)
-            j.add("\"now\":%lu,\"start\":%lu,\"seats\":%u},", (unsigned long)(timerMs_ + (nowMs - timerAtMs_)),
+            j.add("\"now\":%lu,\"start\":%lu,\"seats\":%u,", (unsigned long)(timerMs_ + (nowMs - timerAtMs_)),
                   (unsigned long)raceStartMs_, seatsOn_);
         else
-            j.add("\"now\":null,\"start\":null,\"seats\":null},");
+            j.add("\"now\":null,\"start\":null,\"seats\":null,");
+        if (haveStatus_ && haveLevels_) {
+            j.add("\"levels\":[");
+            for (unsigned i = 0; i < gate::kSeats; ++i) j.add("%s%u", i ? "," : "", levels_[i]);
+            j.add("]},");
+        } else {
+            j.add("\"levels\":null},");
+        }
     } else {
         j.add("\"timer\":null,");
     }
