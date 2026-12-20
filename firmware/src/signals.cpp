@@ -38,13 +38,6 @@ void fill(Frame& f, const uint8_t rgb[3], int level) {
     for (int i = 0; i < kLeds; ++i) put(f, i, rgb, level);
 }
 
-void wheel(int pos, uint8_t rgb[3]) {   // pos 0..255: red -> green -> blue -> red
-    pos &= 255;
-    if (pos < 85) rgb[0] = (uint8_t)(255 - pos * 3), rgb[1] = (uint8_t)(pos * 3), rgb[2] = 0;
-    else if (pos < 170) pos -= 85, rgb[0] = 0, rgb[1] = (uint8_t)(255 - pos * 3), rgb[2] = (uint8_t)(pos * 3);
-    else pos -= 170, rgb[0] = (uint8_t)(pos * 3), rgb[1] = 0, rgb[2] = (uint8_t)(255 - pos * 3);
-}
-
 const uint8_t kRed[3] = {255, 0, 0}, kGreen[3] = {0, 255, 0}, kAmber[3] = {255, 120, 0},
               kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255};
 
@@ -84,11 +77,13 @@ bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level) {
     }
     int n = (pct * kLeds + 50) / 100;
     n = n < 1 ? 1 : n > kLeds ? kLeds : n;
-    for (int i = 0; i < n; ++i) put(f, i, rgb, level);
-    if (c == Charge::Charging || c == Charge::Pre) {
-        put(f, n - 1, rgb, pulse(nowMs, level));
+    if (c == Charge::Charging || c == Charge::Pre) {   // fill up to n, then stay lit
+        uint32_t t = nowMs % kFillEveryMs;
+        int shown = t >= kFillMs ? n : 1 + (int)(t * (uint32_t)n / kFillMs);
+        for (int i = 0; i < shown; ++i) put(f, i, rgb, level);
         return true;
     }
+    for (int i = 0; i < n; ++i) put(f, i, rgb, level);
     if (c == Charge::Cold) {   // the top LED blinks: waiting
         if (nowMs % 2000 >= 1000) put(f, n - 1, rgb, 0);
         return true;
@@ -122,21 +117,23 @@ void Player::raceState(uint8_t state, uint32_t nowMs) {
     race_ = state;
 }
 void Player::selfTestBuzzer(uint32_t nowMs) { testTones_.start(nowMs); }
-void Player::selfTestLeds(uint32_t nowMs) { testChase_.start(nowMs); }
+void Player::selfTestLeds(uint32_t nowMs) { testWalk_.start(nowMs); }
 
 uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, Frame& out) const {
     out = Frame();
     int pct = look.brightness > 100 ? 100 : look.brightness;
-    int level = kMaxLevel * pct / 100;
+    int max = look.maxLevel > kMaxLevelPoe ? kMaxLevelPoe : look.maxLevel;
+    int level = max * pct / 100;
     bool moving = false;
     uint32_t wait = kIdle;
 
     // LEDs
-    if (testChase_.active(nowMs, kTestChaseMs)) {
-        uint32_t step = (nowMs - testChase_.startMs) / 50;
-        uint8_t rgb[3];
-        wheel((int)(step * 256 / (2 * kLeds)), rgb);
-        put(out, (int)(step % kLeds), rgb, level);
+    if (testWalk_.active(nowMs, kTestWalkMs)) {
+        int at = (int)((nowMs - testWalk_.startMs) / kTestStepMs);
+        for (int i = 0; i <= at; ++i) {
+            const uint8_t* rgb = i == 0 ? kRed : i % 5 == 0 ? kGreen : kWhite;
+            put(out, i, rgb, i == at ? level : level / 5);
+        }
         moving = true;
     } else if (status.lights == Lights::Off) {
         // dark: the 5 V rail may be off

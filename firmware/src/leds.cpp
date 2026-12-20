@@ -9,6 +9,7 @@
 
 #include "board.h"
 #include "c5lt.h"
+#include "direct_dhcp.h"
 #include "driver/ledc.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
@@ -18,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "hwapi.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "power.h"
@@ -28,13 +30,16 @@ namespace {
 
 const char* kTag = "leds";
 constexpr uint8_t kVersion = 1;
+// A cable in this long without an address is an error: longer than the timer
+// waits before it serves addresses itself on a direct cable.
+constexpr uint32_t kNoAddressMs = (uint32_t)(directdhcp::kNoDhcpUs / 1000) + 5000;
 static_assert(board::kLedCount == sig::kLeds, "signals.h draws for this many LEDs");
 
 // Queue entries: a pass slot (0-7), or one of these.
 enum : uint8_t {
     kRace = 0xE0,   // | state (0-2)
     kTestTones = 0xF0,
-    kTestChase = 0xF1,
+    kTestWalk = 0xF1,
     kWake = 0xFE,    // draw now: the lights mode changed
     kFlash = 0xFF,   // test(): a pass flash in the first pilot's colour
 };
@@ -97,13 +102,13 @@ void handle(uint8_t e, uint32_t now) {
     if (e < kPilots) st->player.pass(e, now);
     else if (e == kFlash) st->player.pass(0, now);
     else if (e == kTestTones) st->player.selfTestBuzzer(now);
-    else if (e == kTestChase) st->player.selfTestLeds(now);
+    else if (e == kTestWalk) st->player.selfTestLeds(now);
     else if ((e & 0xF0) == kRace) st->player.raceState(e & 0x0F, now);
 }
 
 void task(void*) {
-    bool wasOnline = false;
-    uint32_t sentMs = 0;
+    bool wasOnline = false, wasLinked = false;
+    uint32_t sentMs = 0, linkedMs = 0;
     st->player.boot(nowMs());
     for (;;) {
         Settings s = snapshot();
@@ -115,17 +120,24 @@ void task(void*) {
         look.flashMs = s.flashMs;
         look.beep = s.beep;
         sig::Status status;
+        uint32_t now = nowMs();
         bool online = eth::online();
-        status.offline = !online;
+        int speed, drops;
+        uint32_t ip;
+        bool direct;
+        bool linked = eth::linkInfo(&speed, &ip, &direct, &drops);
+        if (linked && !wasLinked) linkedMs = now;
+        wasLinked = linked;
+        status.offline = linked && !online && now - linkedMs >= kNoAddressMs;
         status.radioFault = radioFault;
         hw::Power p;
         power::snapshot(p);
+        look.maxLevel = p.source == hw::Source::Poe ? sig::kMaxLevelPoe : sig::kMaxLevel;
         status.lowBattery = p.low;
         status.turningOff = p.turningOff;
         status.charge = chargeShown(p);
         status.batPct = p.batPct.known ? (int8_t)p.batPct.value : -1;
         status.lights = lights;
-        uint32_t now = nowMs();
         if (online && !wasOnline) st->player.ready(now);   // each time the network comes (back)
         wasOnline = online;
 
@@ -155,7 +167,7 @@ void defaults(Settings& s) {
         {255, 0, 0}, {0, 255, 0}, {0, 80, 255}, {255, 200, 0},
         {255, 0, 255}, {0, 255, 255}, {255, 100, 0}, {255, 255, 255}};
     s = Settings();
-    s.brightness = 60;
+    s.brightness = 100;
     s.idle[0] = 0, s.idle[1] = 0, s.idle[2] = 255;
     memcpy(s.pilot, kPilotColours, sizeof s.pilot);
     s.flashMs = 400;
@@ -242,7 +254,7 @@ void raceState(uint8_t state) {
 
 void selfTestBuzzer() { post(kTestTones); }
 
-void selfTestLeds() { post(kTestChase); }
+void selfTestLeds() { post(kTestWalk); }
 
 void setRadioFault(bool fault) { radioFault = fault; }
 

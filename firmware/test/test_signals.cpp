@@ -48,6 +48,10 @@ static void idleAndErrors() {
     CHECK(all(f, 0, 0, sig::kMaxLevel) && f.toneHz == 0);
     p.render(1000, look(true, 50), ok, f);
     CHECK(all(f, 0, 0, sig::kMaxLevel / 2));
+    sig::Look poe = look();
+    poe.maxLevel = sig::kMaxLevelPoe;   // on PoE: brighter
+    p.render(1000, poe, ok, f);
+    CHECK(all(f, 0, 0, sig::kMaxLevelPoe));
     p.render(1000, look(true, 0), ok, f);
     CHECK(lit(f) == 0);
 
@@ -172,21 +176,35 @@ static void selfTest() {
     CHECK(f.toneHz == 0);
 
     p.raceState(1, 10000);
-    p.selfTestLeds(10000);   // the chase shows over the race lights
-    int positions = 0, prev = -1;
-    for (uint32_t t = 10000; t < 10000 + sig::kTestChaseMs; t += 50) {
-        p.render(t, look(), s, f);
-        CHECK(lit(f) == 1);
-        int at = -1;
-        for (int i = 0; i < sig::kLeds; ++i)
-            if (f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2]) at = i;
-        positions += at != prev;
-        prev = at;
+    p.selfTestLeds(10000);   // the walk shows over the race lights
+    const int M = sig::kMaxLevel;
+    for (int k = 0; k < sig::kLeds; ++k) {
+        p.render(10000 + (uint32_t)k * sig::kTestStepMs + 10, look(), s, f);
+        CHECK(lit(f) == k + 1);   // LEDs 0..k, k at full level, the rest dim
+        int c[3];
+        rgb(f, k, c);
+        if (k == 0) CHECK(c[0] == M && c[1] == 0 && c[2] == 0);
+        else if (k % 5 == 0) CHECK(c[0] == 0 && c[1] == M && c[2] == 0);
+        else CHECK(c[0] == M && c[1] == M && c[2] == M);
+        if (k) {
+            rgb(f, k - 1, c);
+            CHECK(c[0] <= M / 5 && c[1] <= M / 5 && c[2] <= M / 5);
+        }
     }
-    CHECK(positions == 2 * sig::kLeds);
+    p.render(10000 + sig::kTestWalkMs, look(), s, f);
+    CHECK(all(f, 0, 0, sig::kMaxLevel));   // then the idle colour again
 }
 
 static bool on(const sig::Frame& f, int i) { return f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2]; }
+// Every lit LED green at level.
+static bool all9(const sig::Frame& f, int level) {
+    for (int i = 0; i < sig::kLeds; ++i) {
+        int c[3];
+        rgb(f, i, c);
+        if (on(f, i) && (c[0] || c[1] != level || c[2])) return false;
+    }
+    return true;
+}
 
 static void chargeGauge() {
     sig::Player p;
@@ -195,25 +213,28 @@ static void chargeGauge() {
     const int M = sig::kMaxLevel;
     s.charge = sig::Charge::Charging;
     s.batPct = 50;   // 9 of 17
-    CHECK(p.render(0, look(), s, f) == 20);   // the top LED pulses
+    CHECK(p.render(0, look(), s, f) == 20);   // it fills up from the first LED
     int c[3];
     rgb(f, 0, c);
-    CHECK(lit(f) == 9 && c[0] == 0 && c[1] == M && c[2] == 0);
-    rgb(f, 8, c);
-    CHECK(c[1] == M / 5);                     // pulse at its low
-    p.render(sig::kPulseMs / 2, look(), s, f);
-    rgb(f, 8, c);
-    CHECK(c[1] == M);                         // and its high
+    CHECK(lit(f) == 1 && c[0] == 0 && c[1] == M && c[2] == 0);
+    p.render(sig::kFillMs / 2, look(), s, f);
+    CHECK(lit(f) == 5 && on(f, 4) && !on(f, 5));
+    for (uint32_t t = sig::kFillMs; t < sig::kFillEveryMs; t += 50) {
+        p.render(t, look(), s, f);            // then stays lit, all of it at full level
+        CHECK(lit(f) == 9 && all9(f, M));
+    }
+    p.render(sig::kFillEveryMs, look(), s, f);
+    CHECK(lit(f) == 1);                       // and fills again
     s.batPct = 0;
-    p.render(0, look(), s, f);
+    p.render(sig::kFillMs, look(), s, f);
     CHECK(lit(f) == 1);                       // never an empty ring
     s.batPct = 100;
-    p.render(sig::kPulseMs / 2, look(), s, f);
+    p.render(sig::kFillMs, look(), s, f);
     CHECK(lit(f) == sig::kLeds);
 
     s.charge = sig::Charge::Pre;
     s.batPct = 5;
-    p.render(sig::kPulseMs / 2, look(), s, f);
+    p.render(sig::kFillMs, look(), s, f);
     rgb(f, 0, c);
     CHECK(lit(f) == 1 && c[0] == M && c[1] == M * 120 / 255);   // amber
 
@@ -299,6 +320,10 @@ static void currentLimit() {
     sig::Frame f;
     sig::Look l = look(true, 255);   // out of range: treated as 100
     l.idle[0] = l.idle[1] = l.idle[2] = 255;
+    sig::Look poe = l;
+    poe.maxLevel = sig::kMaxLevelPoe;
+    sig::Look over = l;
+    over.maxLevel = 255;   // out of range: treated as kMaxLevelPoe
     p.boot(0);
     p.pass(0, 1000);
     p.raceState(1, 3000);
@@ -310,9 +335,13 @@ static void currentLimit() {
         s.turningOff = e & 4;
         s.charge = (sig::Charge)(e >> 3);
         s.batPct = (int8_t)(e * 7 - 1);
-        for (uint32_t t = 0; t < 12000; t += 7) {
+        for (uint32_t t = 0; t < 8000 + sig::kTestWalkMs + 1000; t += 13) {
             p.render(t, l, s, f);
             for (uint8_t v : f.grb) CHECK(v <= sig::kMaxLevel);
+            p.render(t, poe, s, f);
+            for (uint8_t v : f.grb) CHECK(v <= sig::kMaxLevelPoe);
+            p.render(t, over, s, f);
+            for (uint8_t v : f.grb) CHECK(v <= sig::kMaxLevelPoe);
         }
     }
 }

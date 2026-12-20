@@ -1,16 +1,20 @@
 // What the 17 LEDs and the buzzer show, as data: leds.cpp sends each frame to
 // the LEDs and sets the buzzer's tone. One thing at a time, by priority:
 //
-//   LEDs:   self-test chase > turning off > race start/stop > pass flash >
+//   LEDs:   self-test walk > turning off > race start/stop > pass flash >
 //           boot sweep > error pattern > charge gauge > idle colour
 //   buzzer: self-test tones > race start/stop > ready chime > pass beep
 //
 // Errors, worst first: low battery (red double blink), the timing radio
-// failed (steady red), no network (slow amber blink).
-// The charge gauge, on outside power with a battery: the ring lit by the
-// battery's percent, its top LED pulsing while it charges. Green charging,
-// amber pre-charging (nearly empty), cyan held off because it is too cold,
-// white not charging, the whole ring green when full.
+// failed (steady red), no network (slow amber blink): a cable is in but the
+// timer has no address. No cable is no error: a gate on LoRa runs without.
+// The charge gauge, on outside power with a battery: the ring lit up to the
+// battery's percent. While it charges it fills up to there, then stays lit
+// most of the time. Green charging, amber pre-charging (nearly empty), cyan
+// held off because it is too cold (its top LED blinks), white not charging,
+// the whole ring green when full.
+// The LED self-test walks the LEDs in order, one a second, to tell which is
+// where: LED 0 red, every fifth green, the rest white, the ones done dim.
 // Power saving picks Lights: All, only the events (passes, race, turning
 // off, and a short error blip every kBlipEveryMs), or Off.
 // The beep setting silences everything but the self-test, which is asked
@@ -25,12 +29,16 @@
 namespace sig {
 
 constexpr int kLeds = 17;
-// Full brightness = this level of 255: about 200 mA for all LEDs white,
-// safe on USB too (the board test firmware's limit).
+// Full brightness, as a level of 255, by where the 5 V comes from. All 17
+// white at 255 would be about 1 A.
+// USB and the battery: about 200 mA, the board test firmware's limit.
 constexpr int kMaxLevel = 48;
+// PoE: about 500 mA. The PoE buck gives 2 A; the charger takes up to 1.3 A.
+constexpr int kMaxLevelPoe = 128;
 
 struct Look {
-    uint8_t brightness = 60;   // percent of kMaxLevel
+    uint8_t brightness = 100;   // percent of maxLevel
+    uint8_t maxLevel = kMaxLevel;   // kMaxLevel or kMaxLevelPoe; never above kMaxLevelPoe
     uint8_t idle[3] = {0, 0, 255};
     const uint8_t (*pilot)[3] = nullptr;   // pilots colours, RGB
     int pilots = 0;
@@ -81,7 +89,7 @@ private:
         bool active(uint32_t nowMs, uint32_t lengthMs) const { return on && nowMs - startMs < lengthMs; }
         void start(uint32_t nowMs) { on = true, startMs = nowMs; }
     };
-    Shown boot_, ready_, pass_, start_, stop_, testTones_, testChase_;
+    Shown boot_, ready_, pass_, start_, stop_, testTones_, testWalk_;
     uint8_t passSlot_ = 0;
     uint8_t race_ = 0;
 };
@@ -93,8 +101,11 @@ constexpr uint32_t kPassBeepMs = 120;
 constexpr uint32_t kStartMs = 2000;
 constexpr uint32_t kStopMs = 600;
 constexpr uint32_t kTestTonesMs = 800;
-constexpr uint32_t kTestChaseMs = 2 * kLeds * 50;
+constexpr uint32_t kTestStepMs = 1000;
+constexpr uint32_t kTestWalkMs = kLeds * kTestStepMs;
 constexpr uint32_t kBlipEveryMs = 5000, kBlipMs = 1000;
-constexpr uint32_t kPulseMs = 1500;   // the gauge's top LED, and an unknown percent
+constexpr uint32_t kPulseMs = 1500;     // an unknown percent pulses
+constexpr uint32_t kFillMs = 1200;      // charging: filling up to the percent,
+constexpr uint32_t kFillEveryMs = 4000; // then lit until the next fill
 
 }  // namespace sig

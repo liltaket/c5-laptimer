@@ -10,7 +10,8 @@ namespace leds {
 // The LapRF race state, from the scan task (laprf::Core::onRaceState):
 // never blocks.
 void raceState(uint8_t state);
-// POST /api/hw/test: three tones whatever the beep setting; a colour chase.
+// POST /api/hw/test: three tones whatever the beep setting; a walk over the
+// LEDs in order (signals.h).
 void selfTestBuzzer();
 void selfTestLeds();
 // Set by power saving, from any task, also before begin() or without it
