@@ -24,14 +24,18 @@
                   now, start (ms on the timer's clock), seats (bit per seat on),
                   levels: each seat's signal now (LapRF units, 64 per dB) or null,
                   power: the timer's charger and battery, or null:
-                    {poe_mv, vbus_mv, sys_mv (null over the gate link), bat_mv,
-                     bat_pct (null with no battery, or a full one on outside power),
+                    {poe_mv, vbus_mv, sys_mv (null over the gate link),
+                     battery (true fitted, false none, null a full one on outside
+                       power not seen since the timer lost power: it looks like none),
+                     bat_mv, bat_pct (null unless battery is true),
                      charge: "none" | "pre" | "fast" | "done", charge_ma,
                      source: "poe" | "usb" | "battery", faults (0 fine),
-                     low (on battery below 3.5 V), turning_off,
+                     low (on battery below 3.5 V), turning_off, temp_c (the timer's
+                     own temperature), cold (charging held off below 5 C until 8 C),
+                     ts_pct (the charger's thermistor pin, null over the gate link),
                      settings: {charge, max_ma, full_mv}},
                   gps: the timer's GPS, or null: {fix, sats, in_view,
-                    receiver: "ok" | "setup" | "silent"} (asked of the firmware)},
+                    receiver: "ok" | "setup" | "silent" | null}},
           slots: [{on, mhz, t}] or null, cmd: {pending, failed, error},
           passes: [{n, boot, id, seat, ms, peak}] numbered above N, next}
          A new run starts the numbers again: ask from 0.
@@ -335,7 +339,7 @@ input[type=range]{accent-color:var(--ink);width:170px}
 .bbig b{display:block;font-size:26px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
 .bbig small{display:block;font-size:13px;color:var(--ink-3)}
 .bkv{display:grid;grid-template-columns:auto auto;gap:4px 16px;margin:0;font-size:14px}
-.bkv dt{color:var(--ink-3)} .bkv dd{margin:0} .bkv dd.bad{color:var(--stop)}
+.bkv dt{color:var(--ink-3)} .bkv dd{margin:0} .bkv dd.bad{color:var(--stop)} .bkv dd.warn{color:var(--warn)}
 .seg button[disabled],.sw[disabled]{opacity:.45;cursor:default}
 .links a{color:var(--ink)}
 /* touch screens (iPad, iPhone; the script sets .touch): fingers need about 44 px, iOS zooms into inputs under 16 px */
@@ -696,24 +700,24 @@ const dirText = (d, q) => !d || d.rssi == null ? "–"
 // The timer's GPS (timer.gps): green with a fix, amber while searching, red when the receiver is silent.
 const GPSI = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="4.6"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/><path d="M8 .9v2.2M8 12.9v2.2M.9 8h2.2M12.9 8h2.2"/></svg>`;
 function gpsState(g) {
-  if (!g) return {cls: "", word: "not reported"};
+  if (!g?.receiver) return {cls: "", word: "not reported"};
   if (g.receiver === "silent") return {cls: "bad", word: "receiver silent"};
   if (g.fix) return {cls: "ok", word: `fix, ${g.sats ?? "?"} satellites`};
   return {cls: "warn", word: g.receiver === "setup" ? "setting up" : `searching${g.in_view != null ? `, ${g.in_view} in view` : ""}`};
 }
 const charging = p => p.charge === "pre" || p.charge === "fast";
-const battShown = p => p && (p.bat_pct != null || p.charge === "done");   // with no battery there is nothing to show
-const battMini = p => `<span class="pw ${p.low ? "low" : ""}">${battIcon(p.bat_pct ?? 100, charging(p))}<span class="t">${p.bat_pct != null ? p.bat_pct + "%" : "Full"}</span></span>`;
+const battShown = p => p?.battery === true && p.bat_pct != null;   // none, or one the timer cannot tell from none: nothing to show
+const battMini = p => `<span class="pw ${p.low ? "low" : ""}">${battIcon(p.bat_pct, charging(p))}<span class="t">${p.bat_pct}%</span></span>`;
 // The icons left of the connection in the header: the timer's GPS and battery, when it reports them.
 function statusIcons() {
   const g = st?.timer?.gps, p = power(), gs = gpsState(g);
-  return (g ? `<span class="gp ${gs.cls}" title="GPS: ${gs.word}">${GPSI}</span>` : "") + (battShown(p) ? `<span title="Timer battery: ${battText(p)}">${battMini(p)}</span>` : "");
+  return (g?.receiver ? `<span class="gp ${gs.cls}" title="GPS: ${gs.word}">${GPSI}</span>` : "") + (battShown(p) ? `<span title="Timer battery: ${battText(p)}">${battMini(p)}</span>` : "");
 }
 function timerSection() {
   const g = st?.timer?.gps, p = power(), gs = gpsState(g);
   return `<section><h4>Timer<span>${st?.timer ? `${pilots().length} channels on` : "not heard yet"}</span></h4><dl>
     <dt>Battery</dt><dd>${battShown(p) ? battMini(p) : ""}<span>${battShown(p) ? battText(p).replace(/^[^·]*· /, "") : battText(p)}</span></dd>
-    ${g ? `<dt>GPS</dt><dd><span class="gp ${gs.cls}">${GPSI}</span><span>${gs.word}</span></dd>` : ""}</dl></section>`;
+    ${g?.receiver ? `<dt>GPS</dt><dd><span class="gp ${gs.cls}">${GPSI}</span><span>${gs.word}</span></dd>` : ""}</dl></section>`;
 }
 function renderLink() {
   const L = st?.link, more = `<div class="more"><a href="#settings" data-sec="battery">Battery settings</a>${st && !direct() ? `<a href="#settings" data-sec="link">All link details</a>` : ""}</div>`;
@@ -954,18 +958,21 @@ function battIcon(pct, charging, big) {
 // A short line about the battery, for the status panel.
 function battText(p) {
   if (!p) return "not reported";
-  const lvl = p.bat_pct != null ? `${p.bat_pct} %${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}` : p.charge === "done" ? "full" : "no battery";
-  return `${lvl} · ${p.source === "battery" ? "on battery" : (CHARGE[p.charge] || "on " + (SOURCE[p.source] || "outside power")).toLowerCase()}`;
+  const lvl = battShown(p) ? `${p.bat_pct} %${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}` : p.battery === false ? "no battery" : "full, or not fitted";
+  return `${lvl} · ${p.source === "battery" ? "on battery" : p.cold && p.battery !== false ? "charging paused: cold"
+    : (CHARGE[p.charge] || "on " + (SOURCE[p.source] || "outside power")).toLowerCase()}`;
 }
 function renderBattery() {
   const p = power();
   if (view !== "settings" || !$("bstat")) return;
   const ps = pwSettings(), live = online() && !!p;
   $("bstat").innerHTML = !p ? `<p class="faint">${!st ? "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
-    : `<div class="bbig ${p.low ? "low" : ""}">${battIcon(p.bat_pct ?? (p.charge === "done" ? 100 : 0), p.charge === "pre" || p.charge === "fast", true)}
-        <span><b class="t">${p.bat_pct != null ? p.bat_pct + " %" : p.charge === "done" ? "Full" : "No battery"}</b><small class="t">${p.bat_mv != null ? volt2(p.bat_mv) : p.charge === "done" ? "reads as full on outside power" : "or full: on outside power the two look the same"}</small></span></div>
+    : `<div class="bbig ${p.low ? "low" : ""}">${battIcon(battShown(p) ? p.bat_pct : p.battery === false ? 0 : 100, charging(p), true)}
+        <span><b class="t">${battShown(p) ? p.bat_pct + " %" : p.battery === false ? "No battery" : "Full, or not fitted"}</b><small class="t">${p.bat_mv != null ? volt2(p.bat_mv)
+          : p.battery === false ? "none fitted" : "on outside power the two look the same until the timer sees a battery charge or run"}</small></span></div>
       <dl class="bkv"><dt>Power</dt><dd>${p.source === "battery" ? "on battery" : p.source ? `on ${SOURCE[p.source] || p.source}` : "unknown"}</dd>
         <dt>Charger</dt><dd class="t">${CHARGE[p.charge] || "unknown"}${p.charge_ma ? `, ${p.charge_ma} mA` : ""}</dd>
+        ${p.temp_c != null ? `<dt>Temperature</dt><dd class="t ${p.cold ? "warn" : ""}">${p.temp_c.toFixed(1)} °C${p.cold ? ", charging paused: cold. It resumes above 8 °C" : ""}</dd>` : ""}
         ${p.faults ? `<dt>Charger faults</dt><dd class="bad t">0x${p.faults.toString(16).toUpperCase().padStart(2, "0")}</dd>` : ""}
         ${p.poe_mv != null ? `<dt>Rails</dt><dd class="t">PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}, system ${volts(p.sys_mv)}</dd>` : ""}</dl>`;
   const chg = document.querySelector("[data-pwr=charge]");
@@ -1143,7 +1150,8 @@ const bySystem = o => Object.entries(o).filter(([, n]) => n !== null).map(([k, n
 // [label, field, format, class, text for null]
 const HW = {
   power: ["Power", [["Source", "source", s => SOURCE[s] || s], ["PoE", "poe_mv", volts], ["Charger input", "vbus_mv", volts], ["System rail", "sys_mv", volts],
-          ["Battery", "bat_mv", volts], ["Battery charge", "bat_pct", p => p + " %"], ["Charging", "charge"],
+          ["Battery fitted", "battery", yesNo, null, "full, or not fitted: they look the same"], ["Battery", "bat_mv", volts], ["Battery charge", "bat_pct", p => p + " %"], ["Charging", "charge"],
+          ["Temperature", "temp_c", c => c.toFixed(1) + " °C"], ["Charging paused: cold", "cold", yesNo, b => b ? "warn" : ""], ["Thermistor pin", "ts_pct", t => t.toFixed(1) + " %"],
           ["Charger faults", "faults", f => f ? "0x" + f.toString(16).toUpperCase().padStart(2, "0") : "none", f => f ? "bad" : ""], ["Battery low", "low", yesNo, b => b ? "bad" : ""]]],
   gps: ["GPS", [["Fix", "fix", yesNo, f => f ? "ok" : "warn"], ["Satellites used", "sats"], ["In view", "in_view"], ["In view by system", "in_view_by", bySystem], ["UTC", "utc"], ["Time pulses", "pps"],
         ["Last pulse", "pps_age_ms", msAgo], ["Clock error", "ppm", p => (p >= 0 ? "+" : "") + p.toFixed(2) + " ppm"], ["Last data", "nmea_age_ms", msAgo, a => a > 3000 ? "bad" : ""],

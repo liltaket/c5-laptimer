@@ -19,11 +19,15 @@ a 5.8 GHz receiver fault (back with ?state=scanning):
 
     curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
 
-and the timer's power: source poe, usb or battery, the battery voltage, or
-no battery fitted (the timer starts on PoE, charging):
+and the timer's power: source poe, usb or battery, the battery voltage, no
+battery fitted, a full one not seen since power came on (battery null), or
+the timer's temperature (charging held off below 5 C, again above 8 C).
+The timer starts on PoE, charging:
 
     curl -X POST 'http://localhost:8080/mock/power?source=battery&mv=3450'
     curl -X POST 'http://localhost:8080/mock/power?battery=0'
+    curl -X POST 'http://localhost:8080/mock/power?mv=4208&seen=0'
+    curl -X POST 'http://localhost:8080/mock/power?temp=2'
 
 and the timer's GPS (searching at first, a fix after a minute):
 
@@ -85,6 +89,8 @@ class Board:
         self.source = "poe"
         self.battery = True
         self.bat_mv = 3860.0
+        self.seen = True   # a battery seen fitted since the timer last lost power
+        self.temp_c, self.cold = 21.0, False
         self.power_at = time.monotonic()
         self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
         self.off_at = None   # when a power-off goes dark
@@ -161,7 +167,7 @@ class Board:
         return time.monotonic() < self.offline_until
 
     def gps(self):
-        """timer.gps, as asked of the firmware: {fix, sats, in_view, receiver}."""
+        """timer.gps, as hw::formatGps writes it: {fix, sats, in_view, receiver}."""
         state = self.gps_state or ("fix" if time.monotonic() - self.gps_t0 > 60 else "search")
         if state == "silent":
             return {"fix": False, "sats": None, "in_view": None, "receiver": "silent"}
@@ -176,7 +182,8 @@ class Board:
             self.off_at, self.offline_until = None, float("inf")
         ps, outside = self.psettings, self.source != "battery"
         charge, charge_ma = "none", 0
-        if self.battery and outside and ps["charge"]:
+        self.cold = self.temp_c < 5 or (self.cold and self.temp_c <= 8)
+        if self.battery and outside and ps["charge"] and not self.cold:
             if self.bat_mv >= ps["full_mv"] - 8:
                 charge = "done"
             else:
@@ -185,15 +192,21 @@ class Board:
                 self.bat_mv = min(ps["full_mv"], self.bat_mv + dt * charge_ma / 1024 * 2.0)
         elif self.battery and not outside:
             self.bat_mv = max(3300.0, self.bat_mv - dt * 1.5)
-        # On outside power a full battery reads the same as none.
-        mv = round(self.bat_mv) if self.battery and charge != "done" else None
+        # On outside power a full battery reads the same as none, unless one was seen since power came on.
+        unsure = self.battery and outside and self.bat_mv >= ps["full_mv"] - 8 and charge_ma == 0
+        if self.battery and (not unsure or charge_ma >= 100 or not outside):
+            self.seen = True
+        present = self.battery and (self.seen or not unsure)
+        mv = round(self.bat_mv) if present else None
         if mv is not None and self.gate:
             mv = mv // 20 * 20
         out = {"poe_mv": 46100 + self.rng.randint(-80, 80) if self.source == "poe" else 0,
                "vbus_mv": 5200 if self.source == "usb" else 0, "sys_mv": round(self.bat_mv) if not outside else 3700,
-               "bat_mv": mv, "bat_pct": None if mv is None else max(0, min(100, round((mv - 3300) / 9))),
+               "battery": True if present else False if not self.battery else None, "bat_mv": mv, "bat_pct": None if mv is None else max(0, min(100, round((mv - 3300) / 9))),
                "charge": charge, "charge_ma": charge_ma, "source": self.source, "faults": 0,
-               "low": not outside and self.bat_mv < 3500, "turning_off": self.off_at is not None, "settings": dict(ps)}
+               "low": not outside and self.bat_mv < 3500, "turning_off": self.off_at is not None,
+               "temp_c": round(self.temp_c + self.rng.uniform(-0.2, 0.2), 1), "cold": self.cold, "ts_pct": None,
+               "settings": dict(ps)}
         if self.gate:
             out.update(poe_mv=None, vbus_mv=None, sys_mv=None)
         return out
@@ -356,6 +369,10 @@ class Handler(BaseHTTPRequestHandler):
                     b.bat_mv = float(q["mv"])
                 if "battery" in q:
                     b.battery = q["battery"] != "0"
+                if "seen" in q:
+                    b.seen = q["seen"] != "0"
+                if "temp" in q:
+                    b.temp_c = float(q["temp"])
             return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")
         if path == "/mock/gps":
             state = parse_qs(url.query).get("state", [""])[0]
