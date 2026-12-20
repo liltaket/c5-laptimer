@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "c5lt.h"
+#include "laprf_tcp.h"
 #include "dump.h"
 #include "esp_mac.h"
 #include "esp_timer.h"

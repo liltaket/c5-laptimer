@@ -75,6 +75,19 @@ uint32_t decoderIdFromMac(const uint8_t mac[6]);
 // one index, and kNeutralGain is neutralIndex. Clamped to 0..maxIndex.
 int receiveGain(uint16_t laprfGain, int neutralIndex, int maxIndex);
 
+// Escaped frames as a client sends them, for injectFrame(): the frame's
+// size, or 0 if out cannot hold it. encodeFrame adds the start, length, CRC
+// and end marks; liveTime also escapes 0x11 and 0x13, as LiveTime does.
+size_t encodeFrame(uint16_t type, const uint8_t* payload, size_t size, uint8_t* out, size_t cap,
+                   bool liveTime = false);
+// An RF setup for one seat (1-8) with an explicit frequency (band and
+// channel 0); gain negative leaves it unchanged. A frequency outside the
+// LapRF range on a disabled seat goes as 0.
+size_t rfSetupFrame(uint8_t slot1Based, bool enabled, uint16_t mhz, float threshold, int gain, uint8_t* out,
+                    size_t cap);
+// Saves the RF settings, like LiveTime's Save (settings record, tag 0x25).
+size_t saveFrame(uint8_t* out, size_t cap);
+
 // Read-only view of one receiver slot, for a local display.
 struct SeatInfo {
     bool enabled;
@@ -115,6 +128,10 @@ public:
     void feed(uint8_t byte, uint64_t nowUs);
     void tick(uint64_t nowUs);
     void sample(uint8_t slot0Based, uint16_t rssi0to1023, uint64_t sampleUs);
+    // A pass another timer found (one at the far end of a radio link), at the
+    // peak's monotonic time: reported as one sample() found would be, after
+    // the same minimum lap check. False if it was not reported.
+    bool reportPass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
     void setDecoderId(uint32_t decoderId) { decoderId_ = decoderId; }
     Counters counters() const { return counters_; }
 

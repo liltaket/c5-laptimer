@@ -6,6 +6,7 @@
 // 10 MHz below the seat's frequency (PLL only), takes one short I/Q dump and
 // measures the band power around it (scan_core.h). Receive only.
 #include "c5lt.h"
+#include "laprf_tcp.h"
 #include "dump.h"
 #include "esp_random.h"
 #include "esp_heap_caps.h"
@@ -163,7 +164,7 @@ extern "C" void app_main(void) {
     // answer, or BUSY stayed high.
     lora::begin();
     heap("ethernet");
-    laprftcp::begin();
+    laprftcp::begin(c5lt::kLaprfPriority);
     heap("laprf tcp");
     // The scan loop runs on in this, the main task (why: sdkconfig.defaults,
     // CONFIG_ESP_MAIN_TASK_STACK_SIZE), at the scan priority.

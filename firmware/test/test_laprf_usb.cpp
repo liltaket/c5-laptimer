@@ -1722,6 +1722,58 @@ static void exitDropTests() {
     CHECK(restored.exitDrop() == laprf::kDefaultExitDrop);
 }
 
+// Passes found at the far end of a link, and the frames a page or a base
+// station builds to change a seat.
+void remotePassAndFrameTests() {
+    Port port;
+    laprf::Core core(port);
+    core.setDecoderId(0xA1B2C3D4);
+    core.begin(0);
+    int local = 0;
+    static int* seen;
+    seen = &local;
+    core.onPass = [](uint8_t, uint64_t, uint16_t) { ++*seen; };
+    std::vector<Record> recs;
+
+    CHECK(core.reportPass(2, 5000000, 1234));
+    CHECK(countFrames(port, kPassing) == 1 && local == 1);
+    Decoded passing = lastFrame(port);
+    CHECK(passing.ok && records(passing.payload, &recs) && recs.size() == 6);
+    CHECK(recs[0].value[0] == 3 && value64(recs[1].value) == 5000000);
+    CHECK(value32(recs[3].value) == 1 && value16(recs[4].value) == 1234);
+    CHECK(!core.reportPass(2, 5500000, 1300));   // inside the 1 s minimum lap
+    CHECK(!core.reportPass(2, 4000000, 1300));   // older than the last
+    CHECK(core.reportPass(2, 6000000, 1300));
+    CHECK(core.reportPass(3, 6000000, 1300));    // seats are independent
+    CHECK(!core.reportPass(8, 9000000, 1300));
+    CHECK(countFrames(port, kPassing) == 3 && local == 3 && core.seatInfo(2).passCount == 2);
+
+    uint8_t buf[128];
+    size_t n = laprf::rfSetupFrame(4, true, 5843, 2600.0f, -1, buf, sizeof buf);
+    CHECK(n > 0);
+    Decoded setup = decode(std::vector<uint8_t>(buf, buf + n));
+    CHECK(setup.ok && setup.type == kRfSetup && records(setup.payload, &recs) && recs.size() == 6);
+    core.injectFrame(buf, n, 7000000);
+    laprf::SeatInfo seat = core.seatInfo(3);
+    CHECK(seat.enabled && seat.frequency == 5843 && seat.threshold == 2600.0f && seat.gain == laprf::kNeutralGain);
+    CHECK(port.slots[3] == 5843);
+    n = laprf::rfSetupFrame(4, false, 1000, 3000.0f, 40, buf, sizeof buf);
+    core.injectFrame(buf, n, 7100000);
+    seat = core.seatInfo(3);
+    CHECK(!seat.enabled && seat.gain == 40 && seat.threshold == 3000.0f && port.slots[3] == 0);
+    CHECK(laprf::rfSetupFrame(4, true, 5843, 2600.0f, -1, buf, 10) == 0);   // does not fit
+
+    n = laprf::saveFrame(buf, sizeof buf);
+    Decoded save = decode(std::vector<uint8_t>(buf, buf + n));
+    CHECK(save.ok && save.type == 0xDA07 && records(save.payload, &recs) && recs.size() == 1 && recs[0].tag == 0x25);
+
+    // A payload byte that needs escaping comes out escaped and decodes back.
+    const uint8_t payload[] = {0x5A, 0x11, 0x5C};
+    n = laprf::encodeFrame(0xDA0D, payload, sizeof payload, buf, sizeof buf, true);
+    Decoded esc = decode(std::vector<uint8_t>(buf, buf + n), true);
+    CHECK(esc.ok && esc.payload == std::vector<uint8_t>(payload, payload + 3));
+}
+
 int main() {
     exitDropTests();
     localDisplayTests();
@@ -1742,6 +1794,7 @@ int main() {
     passingTests();
     liveTimeCompatibilityTests();
     staleTickTests();
+    remotePassAndFrameTests();
     printf("test_laprf_usb: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

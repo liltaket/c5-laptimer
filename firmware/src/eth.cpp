@@ -8,6 +8,7 @@
 #include "board.h"
 #include "boot_policy.h"
 #include "c5lt.h"
+#include "laprf_tcp.h"
 #include "direct_dhcp.h"
 #include "driver/spi_master.h"
 #include "esp_app_desc.h"

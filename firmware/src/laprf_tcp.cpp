@@ -1,4 +1,4 @@
-// LapRF over TCP, like the ImmersionRC LapRF 8-Way's Ethernet port (5403).
+// LapRF over TCP (laprf_tcp.h).
 //
 // One client at a time; a new connection replaces the old one. Only this
 // task touches the sockets. Received bytes go through a stream buffer to the
@@ -12,7 +12,7 @@
 
 #include <new>
 
-#include "c5lt.h"
+#include "laprf_tcp.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -159,7 +159,7 @@ void serverTask(void*) {
 
 }  // namespace
 
-void begin() {
+void begin(int priority) {
     // Both buffers in LP RAM when it has room: they never feed DMA, and the
     // main SRAM's DMA-capable heap is what Ethernet runs short of.
     struct Memory {
@@ -174,7 +174,7 @@ void begin() {
     }
     rx = xStreamBufferCreateStatic(kRxBytes, 1, m->rxBytes, &m->rxControl);
     outbox = new (&m->outbox) Outbox();
-    xTaskCreate(serverTask, "laprf_tcp", kStackBytes, nullptr, c5lt::kLaprfPriority, nullptr);
+    xTaskCreate(serverTask, "laprf_tcp", kStackBytes, nullptr, priority, nullptr);
 }
 
 bool write(const uint8_t* data, size_t size) {

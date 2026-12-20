@@ -68,58 +68,16 @@ volatile int exitDropRequest = -1;   // from the page, for the scan task
 
 // ---- LapRF frames from the page ----
 
-struct Writer {
-    uint8_t raw[96];
-    size_t size = 7;   // SOR, length, CRC, type
-    bool add(uint8_t tag, const void* value, uint8_t length) {
-        if (size + 2 + length + 1 > sizeof raw) return false;
-        raw[size++] = tag;
-        raw[size++] = length;
-        memcpy(raw + size, value, length);
-        size += length;
-        return true;
-    }
-    bool add8(uint8_t tag, uint8_t v) { return add(tag, &v, 1); }
-    bool add16(uint8_t tag, uint16_t v) {
-        uint8_t b[2] = {(uint8_t)v, (uint8_t)(v >> 8)};
-        return add(tag, b, 2);
-    }
-    bool addFloat(uint8_t tag, float v) {
-        uint8_t b[4];
-        memcpy(b, &v, 4);   // little-endian IEEE 754, as LapRF
-        return add(tag, b, 4);
-    }
-    // Finishes the frame and queues it for the scan task.
-    bool queue(uint16_t type) {
-        raw[0] = 0x5A;
-        size_t total = size + 1;
-        raw[1] = (uint8_t)total;
-        raw[2] = (uint8_t)(total >> 8);
-        raw[3] = raw[4] = 0;
-        raw[5] = (uint8_t)type;
-        raw[6] = (uint8_t)(type >> 8);
-        raw[size] = 0x5B;
-        uint16_t crc = laprf::crc16Arc(raw, total);
-        raw[3] = (uint8_t)crc;
-        raw[4] = (uint8_t)(crc >> 8);
-        Command c = {};
-        c.bytes[c.size++] = raw[0];
-        for (size_t i = 1; i + 1 < total; ++i) {
-            uint8_t b = raw[i];
-            if (c.size + 2 >= sizeof c.bytes) return false;
-            if (b == 0x5A || b == 0x5B || b == 0x5C) {
-                c.bytes[c.size++] = 0x5C;
-                c.bytes[c.size++] = (uint8_t)(b + 0x40);
-            } else {
-                c.bytes[c.size++] = b;
-            }
-        }
-        c.bytes[c.size++] = raw[total - 1];
-        if (!commands || xQueueSend(commands, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
-        ++framesQueued;
-        return true;
-    }
-};
+// Queues one escaped frame (laprf::rfSetupFrame, saveFrame) for the scan task.
+bool queueFrame(const uint8_t* frame, size_t n) {
+    Command c = {};
+    if (!n || n > sizeof c.bytes) return false;
+    memcpy(c.bytes, frame, n);
+    c.size = (uint8_t)n;
+    if (!commands || xQueueSend(commands, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    ++framesQueued;
+    return true;
+}
 
 // ---- HTTP helpers ----
 
@@ -325,11 +283,8 @@ esp_err_t timerSettings(httpd_req_t* req) {
 
 // Seat 1-8; a checked frequency and threshold, gain -1 unchanged.
 bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
-    Writer w;
-    // Band and channel 0: an explicit custom frequency (laprf_usb.cpp).
-    bool ok = w.add8(1, (uint8_t)slot) && w.add16(0x20, (uint16_t)on) && w.add16(0x21, 0) && w.add16(0x22, 0) &&
-              w.addFloat(0x23, (float)t) && (g < 0 || w.add16(0x24, (uint16_t)g)) &&
-              w.add16(0x25, (uint16_t)(on ? f : (f >= 5180 && f <= 5917 ? f : 0))) && w.queue(0xDA02);
+    uint8_t frame[sizeof(Command::bytes)];
+    bool ok = queueFrame(frame, laprf::rfSetupFrame((uint8_t)slot, on, f, (float)t, g, frame, sizeof frame));
     ESP_LOGW(kTag, "slot %u: %s %u MHz threshold %u%s", slot, on ? "on" : "off", f, t, ok ? "" : " (not queued)");
     return ok;
 }
@@ -370,10 +325,10 @@ esp_err_t cmd(httpd_req_t* req) {
     return replyOk(req, queueSlot(a.seat, a.on, a.mhz, a.threshold, a.gain), "busy, try again");
 }
 
-// Saves the RF settings like LiveTime's Save (settings record, tag 0x25 = 1).
+// Saves the RF settings like LiveTime's Save.
 bool saveFrame() {
-    Writer w;
-    bool ok = w.add8(0x25, 1) && w.queue(0xDA07);
+    uint8_t frame[sizeof(Command::bytes)];
+    bool ok = queueFrame(frame, laprf::saveFrame(frame, sizeof frame));
     ESP_LOGW(kTag, "save requested");
     return ok;
 }

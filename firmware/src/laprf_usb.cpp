@@ -494,10 +494,9 @@ uint64_t Core::protocolTimeUs(uint64_t monoUs) const {
     return delta > rtcAnchorEpochUs_ ? 0 : rtcAnchorEpochUs_ - delta;
 }
 
-bool Core::sendFrame(uint16_t type, const uint8_t* payload, size_t size) {
-    if (size > kMaxFrameSize - 8) return false;
+size_t encodeFrame(uint16_t type, const uint8_t* payload, size_t size, uint8_t* out, size_t cap, bool liveTime) {
+    if (size > kMaxFrameSize - 8) return 0;
     uint8_t raw[kMaxFrameSize] = {};
-    uint8_t encoded[kMaxFrameSize * 2] = {};
     size_t rawSize = size + 8;
     raw[0] = kStart;
     put16(raw + 1, (uint16_t)rawSize);
@@ -508,19 +507,46 @@ bool Core::sendFrame(uint16_t type, const uint8_t* payload, size_t size) {
     uint16_t crc = crc16Arc(raw, rawSize);
     put16(raw + 3, crc);
 
-    size_t encodedSize = 0;
-    encoded[encodedSize++] = raw[0];
+    size_t n = 0;
+    if (cap < 2) return 0;
+    out[n++] = raw[0];
     for (size_t i = 1; i + 1 < rawSize; ++i) {
         uint8_t value = raw[i];
-        if (value == kStart || value == kEnd || value == kEscape ||
-            (liveTimeMode_ && (value == 0x11 || value == 0x13))) {
-            encoded[encodedSize++] = kEscape;
-            encoded[encodedSize++] = (uint8_t)(value + 0x40);
+        bool escape = value == kStart || value == kEnd || value == kEscape ||
+                      (liveTime && (value == 0x11 || value == 0x13));
+        if (n + (escape ? 2 : 1) + 1 > cap) return 0;
+        if (escape) {
+            out[n++] = kEscape;
+            out[n++] = (uint8_t)(value + 0x40);
         } else {
-            encoded[encodedSize++] = value;
+            out[n++] = value;
         }
     }
-    encoded[encodedSize++] = raw[rawSize - 1];
+    out[n++] = raw[rawSize - 1];
+    return n;
+}
+
+size_t rfSetupFrame(uint8_t slot1Based, bool enabled, uint16_t mhz, float threshold, int gain, uint8_t* out,
+                    size_t cap) {
+    Writer w;
+    // Band and channel 0: an explicit custom frequency (handlePacket).
+    if (!w.add8(1, slot1Based) || !w.add16(0x20, enabled ? 1 : 0) || !w.add16(0x21, 0) || !w.add16(0x22, 0) ||
+        !w.addFloat(0x23, threshold) || (gain >= 0 && !w.add16(0x24, (uint16_t)gain)) ||
+        !w.add16(0x25, enabled || clampFrequency(mhz) ? mhz : 0))
+        return 0;
+    return encodeFrame(kTypeRfSetup, w.bytes, w.size, out, cap);
+}
+
+size_t saveFrame(uint8_t* out, size_t cap) {
+    Writer w;
+    if (!w.add8(0x25, 1)) return 0;
+    return encodeFrame(kTypeSettings, w.bytes, w.size, out, cap);
+}
+
+bool Core::sendFrame(uint16_t type, const uint8_t* payload, size_t size) {
+    uint8_t encoded[kMaxFrameSize * 2];
+    size_t encodedSize = encodeFrame(type, payload, size, encoded, sizeof encoded, liveTimeMode_);
+    if (!encodedSize) return false;
     if (!port_.write(encoded, encodedSize)) {
         ++counters_.writeDrops;
         return false;
@@ -988,6 +1014,22 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
     return true;
 }
 
+bool Core::reportPass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak) {
+    if (slot0Based >= kSeats) return false;
+    Seat& seat = seats_[slot0Based];
+    uint64_t minLapUs = (uint64_t)minimumLapMs_ * 1000;
+    if (seat.hasLastPass &&
+        (peakMonoUs < seat.lastPassMonoUs || peakMonoUs - seat.lastPassMonoUs < minLapUs))
+        return false;
+    seat.lastPassMonoUs = peakMonoUs;
+    seat.hasLastPass = true;
+    ++seat.passCount;
+    ++sequence_;
+    sendPassing(slot0Based, peakMonoUs, peak);
+    if (onPass) onPass(slot0Based, peakMonoUs, peak);
+    return true;
+}
+
 void Core::sample(uint8_t slot0Based, uint16_t rssi0to1023, uint64_t sampleUs) {
     if (slot0Based >= kSeats || rssi0to1023 > 1023) return;
     Seat& seat = seats_[slot0Based];
@@ -1039,16 +1081,7 @@ void Core::sample(uint8_t slot0Based, uint16_t rssi0to1023, uint64_t sampleUs) {
                                   (seat.crossingPeakLastUs - seat.crossingPeakFirstUs) / 2;
             seat.crossing = false;
             seat.armed = true;
-            uint64_t minLapUs = (uint64_t)minimumLapMs_ * 1000;
-            if (!seat.hasLastPass || (peakMonoUs >= seat.lastPassMonoUs &&
-                                      peakMonoUs - seat.lastPassMonoUs >= minLapUs)) {
-                seat.lastPassMonoUs = peakMonoUs;
-                seat.hasLastPass = true;
-                ++seat.passCount;
-                ++sequence_;
-                sendPassing(slot0Based, peakMonoUs, seat.peak);
-                if (onPass) onPass(slot0Based, peakMonoUs, seat.peak);
-            }
+            reportPass(slot0Based, peakMonoUs, seat.peak);
             seat.peak = 0;
             return;
         }
