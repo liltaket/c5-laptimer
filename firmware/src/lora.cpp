@@ -161,7 +161,7 @@ bool execute(const gate::Poll& q) {
     case gate::kCmdRaceStart: {
         uint16_t delay;
         if (!gate::raceStartDelay(q, &delay)) ESP_LOGW(kTag, "gate: bad race start");
-        else race::start(delay);
+        else if (const char* why = race::start(delay)) ESP_LOGW(kTag, "gate: race start refused: %s", why);
         break;
     }
     case gate::kCmdRaceStop:

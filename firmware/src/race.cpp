@@ -1,69 +1,215 @@
 #include "race.h"
 
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "gate_link.h"
 #include "leds.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 
 namespace race {
 namespace {
 
 const char* kTag = "race";
+constexpr uint8_t kStoredVersion = 1;
+struct Stored {
+    uint8_t version;
+    racelogic::Format format;
+};
+
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-uint8_t state = gate::kRaceStopped;
-uint32_t startMs;
+racelogic::Session session;
+uint8_t lapRF = 0;
+bool unsaved = false;
 esp_timer_handle_t startTimer;
+
+uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+// What a step of the session did, outside the lock.
+void after(uint8_t events) {
+    if (events & racelogic::kEnded) {
+        leds::raceState(0);
+        ESP_LOGW(kTag, "round ended");
+    }
+    if (events & racelogic::kStarted) leds::raceState(1);
+}
 
 void onStart(void*) {
     portENTER_CRITICAL(&lock);
-    state = gate::kRaceRunning;
+    uint8_t e = session.step(nowMs(), 0, lapRF != 0);
     portEXIT_CRITICAL(&lock);
-    leds::raceState(1);
+    after(e);
+}
+
+// Times the start signal of a staged round.
+void armStart(uint32_t startMs) {
+    if (!startTimer) return;
+    esp_timer_stop(startTimer);   // fails harmlessly if it is not running
+    int32_t wait = (int32_t)(startMs - nowMs());
+    if (wait <= 0) onStart(nullptr);
+    else if (esp_timer_start_once(startTimer, (uint64_t)wait * 1000) != ESP_OK)
+        ESP_LOGE(kTag, "round start not timed: it starts at the next poll");
+}
+
+void save() {
+    portENTER_CRITICAL(&lock);
+    Stored s = {kStoredVersion, session.format()};
+    bool idle = session.state() == racelogic::State::Idle || session.state() == racelogic::State::Waiting;
+    bool toSave = unsaved && idle;   // a flash write stalls the scan: never during a round
+    portEXIT_CRITICAL(&lock);
+    if (!toSave) return;
+    nvs_handle_t h;
+    bool ok = nvs_open("c5ui", NVS_READWRITE, &h) == ESP_OK;
+    if (ok) {
+        ok = nvs_set_blob(h, "race", &s, sizeof s) == ESP_OK && nvs_commit(h) == ESP_OK;
+        nvs_close(h);
+    }
+    static bool failed = false;
+    if (!ok && !failed) ESP_LOGE(kTag, "race format in force, but not saved (tried again every poll)");
+    failed = !ok;
+    if (!ok) return;
+    portENTER_CRITICAL(&lock);
+    if (session.format() == s.format) unsaved = false;   // not changed meanwhile
+    portEXIT_CRITICAL(&lock);
 }
 
 }  // namespace
 
 bool begin() {
+    nvs_handle_t h;
+    if (nvs_flash_init() == ESP_OK && nvs_open("c5ui", NVS_READONLY, &h) == ESP_OK) {
+        Stored s;
+        size_t size = sizeof s;
+        esp_err_t e = nvs_get_blob(h, "race", &s, &size);
+        nvs_close(h);
+        if (e == ESP_OK && size == sizeof s && s.version == kStoredVersion && session.setFormat(s.format))
+            ESP_LOGI(kTag, "race format read");
+        else if (e != ESP_ERR_NVS_NOT_FOUND)
+            ESP_LOGE(kTag, "stored race format unreadable: the default applies");
+    }
     esp_timer_create_args_t a = {};
     a.callback = onStart;
     a.name = "race start";
     if (esp_timer_create(&a, &startTimer) == ESP_OK) return true;
-    ESP_LOGE(kTag, "no race start timer: races cannot start");
+    ESP_LOGE(kTag, "no race start timer: rounds start at the next poll");
     startTimer = nullptr;
     return false;
 }
 
-bool start(uint16_t delayMs) {
-    if (!startTimer) return false;
-    esp_timer_stop(startTimer);   // fails harmlessly if it is not running
+const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
+    uint32_t startMs = 0, random = esp_random();
+    const char* why = nullptr;
     portENTER_CRITICAL(&lock);
-    startMs = (uint32_t)(esp_timer_get_time() / 1000) + delayMs;
-    state = gate::kRaceStaging;
+    uint32_t delay = delayMs < 0 ? session.delayFor(random) : (uint32_t)delayMs;
+    if (lapRF) why = "a LapRF client (LiveTime) runs a race";
+    else if (!session.start(nowMs(), delay, final, finalLaps))
+        why = session.state() == racelogic::State::Staging || session.state() == racelogic::State::Running ||
+                      session.state() == racelogic::State::Finishing
+                  ? "a round is staged or runs"
+                  : "delay 0-60000 ms, final laps 1-50";
+    else startMs = session.current()->startMs;
     portEXIT_CRITICAL(&lock);
-    if (!delayMs) onStart(nullptr);
-    else if (esp_timer_start_once(startTimer, delayMs * 1000ULL) != ESP_OK) {
-        stop();
-        ESP_LOGE(kTag, "race start not timed");
-        return false;
-    }
-    ESP_LOGW(kTag, "race starts in %u ms", delayMs);
-    return true;
+    if (why) return why;
+    armStart(startMs);
+    ESP_LOGW(kTag, "%s starts in %lu ms", final ? "final" : "round", (unsigned long)(startMs - nowMs()));
+    return nullptr;
 }
 
 void stop() {
     if (startTimer) esp_timer_stop(startTimer);
     portENTER_CRITICAL(&lock);
-    state = gate::kRaceStopped;
+    bool ran = session.state() == racelogic::State::Running || session.state() == racelogic::State::Finishing;
+    session.stop(nowMs());
     portEXIT_CRITICAL(&lock);
-    leds::raceState(0);
+    if (ran) leds::raceState(0);
     ESP_LOGW(kTag, "race stopped");
 }
 
-void snapshot(uint8_t* s, uint32_t* ms) {
+bool clear() {
     portENTER_CRITICAL(&lock);
-    *s = state;
-    *ms = startMs;
+    bool ok = session.clear();
+    portEXIT_CRITICAL(&lock);
+    return ok;
+}
+
+bool setFormat(const racelogic::Format& f) {
+    portENTER_CRITICAL(&lock);
+    bool ok = session.setFormat(f);
+    if (ok) unsaved = true;
+    portEXIT_CRITICAL(&lock);
+    return ok;
+}
+
+racelogic::Format format() {
+    portENTER_CRITICAL(&lock);
+    racelogic::Format f = session.format();
+    portEXIT_CRITICAL(&lock);
+    return f;
+}
+
+void pass(uint8_t seat, uint64_t atUs) {
+    portENTER_CRITICAL(&lock);
+    uint8_t e = session.pass(seat, (uint32_t)(atUs / 1000));
+    portEXIT_CRITICAL(&lock);
+    after(e);
+}
+
+void poll() {
+    uint32_t r = esp_random();
+    portENTER_CRITICAL(&lock);
+    uint8_t e = session.step(nowMs(), r, lapRF != 0);
+    uint32_t startMs = (e & racelogic::kStaged) ? session.current()->startMs : 0;
+    portEXIT_CRITICAL(&lock);
+    after(e);
+    if (e & racelogic::kStaged) {
+        armStart(startMs);
+        ESP_LOGW(kTag, "next round staged");
+    }
+    save();
+}
+
+void setLapRFRace(uint8_t state) {
+    portENTER_CRITICAL(&lock);
+    lapRF = state;
+    portEXIT_CRITICAL(&lock);
+    leds::raceState(state);
+}
+
+uint8_t lapRFRace() {
+    portENTER_CRITICAL(&lock);
+    uint8_t s = lapRF;
+    portEXIT_CRITICAL(&lock);
+    return s;
+}
+
+bool active() {
+    portENTER_CRITICAL(&lock);
+    bool a = lapRF || session.state() != racelogic::State::Idle;
+    portEXIT_CRITICAL(&lock);
+    return a;
+}
+
+void snapshot(uint8_t* state, uint32_t* startMs) {
+    portENTER_CRITICAL(&lock);
+    racelogic::State s = session.state();
+    const racelogic::Round* r = session.current();
+    *startMs = r ? r->startMs : 0;
+    portEXIT_CRITICAL(&lock);
+    *state = s == racelogic::State::Staging                                          ? gate::kRaceStaging
+             : s == racelogic::State::Running || s == racelogic::State::Finishing ? gate::kRaceRunning
+                                                                                   : gate::kRaceStopped;
+}
+
+void view(View& out) {
+    portENTER_CRITICAL(&lock);
+    out.state = session.state();
+    out.format = session.format();
+    out.count = session.roundCount();
+    for (unsigned i = 0; i < out.count; ++i) out.rounds[i] = session.round(i);
+    out.nextMs = session.nextMs();
+    out.changes = session.changes();
     portEXIT_CRITICAL(&lock);
 }
 

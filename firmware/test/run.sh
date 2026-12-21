@@ -19,7 +19,7 @@ build() {
 
 tests=(test_meter test_scan_core test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
        test_lora test_gate_link test_gps test_power test_signals test_daylight test_hw test_eth_power test_rest
-       test_ota)
+       test_ota test_race)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
 build test_laprf_usb laprf_usb.cpp
@@ -36,6 +36,7 @@ build test_daylight daylight.cpp
 build test_hw hw_json.cpp
 build test_eth_power
 build test_rest
+build test_race
 # The update code against the ROM's inflater, here a copy of it (test/third_party/miniz).
 "$CXX" "${flags[@]}" -I test/third_party/miniz src/ota_manifest.cpp src/ota_proto.cpp src/ota_unpack.cpp \
     src/ota_device.cpp src/gate_link.cpp src/lora_packet.cpp src/lora_air.cpp src/power_logic.cpp \

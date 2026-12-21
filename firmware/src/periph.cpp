@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 #include "gps.h"
 #include "power.h"
+#include "race.h"
 #include "saving.h"
 
 namespace periph {
@@ -20,6 +21,7 @@ void task(void*) {
     for (;;) {
         int64_t now = esp_timer_get_time();
         gps::poll(now);
+        race::poll();
         if (now >= nextPower) {
             nextPower = now + kPowerEveryUs;
             power::poll();

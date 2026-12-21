@@ -325,9 +325,10 @@ esp_err_t cmd(httpd_req_t* req) {
         return replyOk(req, false, "need cmd");
     if (!strcmp(name, "start")) {
         long delay = 0;
-        if (intField(form, "delay", &delay) && (delay < 0 || delay > 60000))
+        if (intField(form, "delay", &delay) && (delay < 0 || delay > (long)racelogic::kMaxDelayMs))
             return replyOk(req, false, "delay must be 0-60000 ms");
-        return replyOk(req, race::start((uint16_t)delay), "the race start cannot be timed");
+        const char* why = race::start((int32_t)delay);
+        return replyOk(req, !why, why);
     }
     if (!strcmp(name, "stop")) {
         race::stop();
