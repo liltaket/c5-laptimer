@@ -30,6 +30,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 KEY_FILE = Path(os.environ.get("C5LT_OTA_KEY", Path.home() / ".config" / "c5-laptimer" / "ota-signing-key"))
 KEY_CPP = HERE.parent / "src" / "ota_key.cpp"
+# The images the build made last (tools/ota_build.py), by ELF id.
+IMAGE_CACHE = HERE.parent / ".pio" / "ota-images"
 
 MANIFEST_MAGIC = b"C5U1"
 PACKAGE_MAGIC = b"C5UP"
@@ -39,6 +41,10 @@ SIGNED_BYTES = 132
 MANIFEST_BYTES = SIGNED_BYTES + 64
 APP_DESC_MAGIC = 0xABCD5432
 SLOT_BYTES = 0x1E0000   # partitions.csv: ota_0, ota_1
+# The largest package the base station keeps: its package partition (spiffs
+# in its default partition table, 0x160000) less the header's sector
+# (basestation/station/src/ota_store.h).
+PACKAGE_ROOM = 0x160000 - 4096
 
 
 class Error(Exception):
@@ -127,6 +133,50 @@ def package(key, image, bases=()):
     if len(parts) > 255:
         raise Error("too many parts")
     return PACKAGE_MAGIC + bytes([PACKAGE_VERSION, len(parts), 0, 0]) + b"".join(parts)
+
+
+def package_fitting(key, image, bases=(), room=PACKAGE_ROOM):
+    """package() with the deltas from as many of the bases (newest first) as
+    fit the base station; Error if even the whole image alone does not."""
+    bases = list(bases)
+    while True:
+        data = package(key, image, bases)
+        if len(data) <= room or not bases:
+            break
+        bases.pop()   # the oldest delta out
+    if len(data) > room:
+        raise Error(f"{len(data)} bytes, more than the base station keeps ({room})")
+    return data
+
+
+def signed_by(data, pub):
+    """Whether every part's manifest is signed with the public key pub."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    key = Ed25519PublicKey.from_public_bytes(pub)
+    at = 8
+    for part in parse(data):
+        m = data[at:at + MANIFEST_BYTES]
+        try:
+            key.verify(m[SIGNED_BYTES:], m[:SIGNED_BYTES])
+        except InvalidSignature:
+            return False
+        at += MANIFEST_BYTES + part[2]
+    return True
+
+
+def whole_image(data):
+    """The new image a package carries, from its whole part, its hash checked."""
+    parts = parse(data)
+    kind, image_size, payload_size = parts[0][:3]
+    if kind != KIND_FULL:
+        raise Error("the package does not start with the whole image")
+    m = data[8:8 + MANIFEST_BYTES]
+    image = zlib.decompress(data[8 + MANIFEST_BYTES:8 + MANIFEST_BYTES + payload_size])
+    if len(image) != image_size or image_hash(image) != m[16:48]:
+        raise Error("the whole image does not match its manifest")
+    return image
 
 
 def parse(data):

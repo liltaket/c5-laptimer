@@ -19,9 +19,6 @@ import time
 Import("env")  # noqa: F821 (SCons)
 
 KEEP = 8
-# The base station's package partition (spiffs in its default partition
-# table, 0x160000) less the header's sector.
-PACKAGE_ROOM = 0x160000 - 4096
 
 project_dir = env.subst("$PROJECT_DIR")  # noqa: F821
 sys.path.insert(0, os.path.join(project_dir, "tools"))
@@ -53,7 +50,7 @@ def make_package(source, target, env):
         say(f"not made: {e}")
         return
 
-    cache = os.path.join(project_dir, ".pio", "ota-images")
+    cache = ota_package.IMAGE_CACHE
     os.makedirs(cache, exist_ok=True)
     mine = os.path.join(cache, elf_id.hex() + ".bin")
     with open(mine, "wb") as f:
@@ -71,13 +68,10 @@ def make_package(source, target, env):
             say("detools missing (requirements-build.txt): the whole image only")
         bases = []
     start = time.time()
-    while True:
-        data = ota_package.package(key, image, bases)
-        if len(data) <= PACKAGE_ROOM or not bases:
-            break
-        bases = bases[:-1]   # the oldest delta out
-    if len(data) > PACKAGE_ROOM:
-        say(f"not made: {len(data)} bytes, more than the base station keeps ({PACKAGE_ROOM})")
+    try:
+        data = ota_package.package_fitting(key, image, bases)
+    except ota_package.Error as e:
+        say(f"not made: {e}")
         return
     with open(out, "wb") as f:
         f.write(data)

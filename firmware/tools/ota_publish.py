@@ -1,26 +1,43 @@
 #!/usr/bin/env python3
-"""Publishes a signed update package where the base station's update page
-looks for new firmware: the branch firmware-updates of this repository, as
-latest.json and update.c5u, read through raw.githubusercontent.com (which,
-unlike release downloads, lets a page fetch them).
+"""Publishes the firmware where the base station's update page looks for new
+versions: the branch firmware-updates of this repository, read through
+raw.githubusercontent.com (which, unlike release downloads, lets a page
+fetch it).
 
-    ota_publish.py [update.c5u] [--notes TEXT]          # shows what it would publish
-    ota_publish.py [update.c5u] [--notes TEXT] --push   # publishes it
+    ota_publish.py [firmware.bin] --notes TEXT          # shows what it would publish
+    ota_publish.py [firmware.bin] --notes TEXT --push   # publishes it
+    ota_publish.py --check                              # reads it back as the page does
 
-The branch holds one commit, replaced on each publish, so old packages do not
-pile up in the repository. The package is the build's
-(.pio/build/c5laptimer/update.c5u), signed on this machine: the key never
-leaves it. latest.json:
+It signs a package of the build's image (.pio/build/c5laptimer/firmware.bin)
+on this machine (the key never leaves it), with deltas from the versions
+published before and from the images this machine built last
+(tools/ota_build.py), as many as the base station keeps. A timer on any of
+them gets only the changes.
+
+The branch holds one commit, replaced on each publish, so old packages do
+not pile up in the repository. Each package is named by its image's ELF id
+and the last KEEP stay, so a page that still has the previous latest.json
+from a cache finds the package it names:
+
+    latest.json
+    packages/<ELF id>.c5u
+
+latest.json:
 
     {"version": "...", "id": "<ELF id, hex>", "commit": "<git commit>",
-     "date": "<UTC>", "bytes": N, "notes": "...",
-     "parts": [{"kind": "full"|"delta", "from": "<ELF id>", "bytes": N}, ...]}
+     "date": "<UTC>", "notes": "...", "package": "packages/<id>.c5u",
+     "bytes": N, "parts": [{"kind": "full"|"delta", "from": "<ELF id>", "bytes": N}, ...],
+     "history": [{"version", "id", "commit", "date", "notes"}, ...]}   # newest first, this one too
+
+It publishes only a clean checkout whose commit is on the remote, so the
+commit it names is one anyone can look at.
 """
 import argparse
 import datetime
 import json
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,60 +45,176 @@ sys.path.insert(0, str(HERE))
 import ota_package  # noqa: E402
 
 BRANCH = "firmware-updates"
-DEFAULT_PACKAGE = HERE.parent / ".pio" / "build" / "c5laptimer" / "update.c5u"
+KEEP = 4
+HISTORY = 20
+DEFAULT_IMAGE = HERE.parent / ".pio" / "build" / "c5laptimer" / "firmware.bin"
+# Where the base station's page reads it (web/index.html: kPublished); the
+# page runs on the base station, another origin.
+RAW = "https://raw.githubusercontent.com/liltaket/c5-laptimer/" + BRANCH + "/"
+ORIGIN = "http://192.168.7.1"
 
 
 def git(*args, data=None):
-    return subprocess.run(["git", *args], cwd=HERE, input=data, capture_output=True, check=True).stdout
+    r = subprocess.run(["git", *args], cwd=HERE, input=data, capture_output=True)
+    if r.returncode:
+        sys.exit(f"git {' '.join(args[:2])}: {r.stderr.decode().strip()}")
+    return r.stdout
 
 
-def describe(data, notes):
-    parts = ota_package.parse(data)
-    kind, _, _, elf_id, _, version = parts[0]
-    if kind != ota_package.KIND_FULL:
-        raise ota_package.Error("the package does not start with the whole image")
-    commit = git("rev-parse", "--short=12", "HEAD").decode().strip()
-    if git("status", "--porcelain", "--untracked-files=no").strip():
-        commit += "-dirty"
-    return {
+def published(remote):
+    """(branch commit or None, latest.json or None, {ELF id hex: package bytes})."""
+    r = subprocess.run(["git", "fetch", "-q", remote, f"refs/heads/{BRANCH}"], cwd=HERE, capture_output=True)
+    if r.returncode:
+        if b"couldn't find remote ref" in r.stderr:
+            return None, None, {}
+        sys.exit(f"git fetch {remote} {BRANCH}: {r.stderr.decode().strip()}")
+    head = git("rev-parse", "FETCH_HEAD").decode().strip()
+    ref = head
+    latest = json.loads(git("show", f"{ref}:latest.json"))
+    packages = {}
+    for line in git("ls-tree", "--full-tree", f"{ref}:packages").decode().splitlines():
+        name = line.split("\t", 1)[1]
+        if name.endswith(".c5u"):
+            packages[name[:-4]] = git("show", f"{ref}:packages/{name}")
+    return head, latest, packages
+
+
+def local_images(skip_id):
+    """The images this machine built last, newest first."""
+    cache = ota_package.IMAGE_CACHE
+    if not cache.is_dir():
+        return []
+    paths = sorted(cache.glob("*.bin"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return [p.read_bytes() for p in paths if p.stem != skip_id]
+
+
+def describe(data, image, commit, notes, history):
+    elf_id, version = ota_package.app_info(image)
+    entry = {
         "version": version.decode(errors="replace"),
         "id": elf_id.hex(),
         "commit": commit,
         "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "bytes": len(data),
         "notes": notes,
-        "parts": [{"kind": "full" if p[0] == ota_package.KIND_FULL else "delta", "bytes": p[2],
-                   **({"from": p[4].hex()} if p[0] == ota_package.KIND_DELTA else {})} for p in parts],
     }
+    return {
+        **entry,
+        "package": f"packages/{elf_id.hex()}.c5u",
+        "bytes": len(data),
+        "parts": [{"kind": "full" if p[0] == ota_package.KIND_FULL else "delta", "bytes": p[2],
+                   **({"from": p[4].hex()} if p[0] == ota_package.KIND_DELTA else {})}
+                  for p in ota_package.parse(data)],
+        "history": [entry] + [h for h in history if h.get("id") != entry["id"]][:HISTORY - 1],
+    }
+
+
+def source_commit(allow_dirty):
+    commit = git("rev-parse", "HEAD").decode().strip()
+    if git("status", "--porcelain", "--untracked-files=no").strip():
+        if not allow_dirty:
+            sys.exit("the checkout has uncommitted changes: commit them (or --allow-dirty to publish anyway)")
+        return commit[:12] + "-dirty"
+    if not git("branch", "-r", "--contains", commit).strip():
+        sys.exit(f"commit {commit[:12]} is on no remote branch: push it first, so the commit published can be seen")
+    return commit[:12]
+
+
+def tree(entries):
+    """A git tree of (mode, kind, object, name), written to the object store."""
+    text = "".join(f"{m} {k} {o}\t{n}\n" for m, k, o, n in sorted(entries, key=lambda e: e[3]))
+    return git("mktree", data=text.encode()).decode().strip()
+
+
+def blob(data):
+    return git("hash-object", "-w", "--stdin", data=data).decode().strip()
+
+
+def publish(a):
+    image = Path(a.image).read_bytes()
+    elf_id = ota_package.app_info(image)[0].hex()
+    commit = source_commit(a.allow_dirty)
+    head, latest, packages = published(a.remote)
+    if latest and latest.get("id") == elf_id:
+        sys.exit(f"{elf_id} is already the latest published")
+    history = latest.get("history", []) if latest else []
+    order = [h["id"] for h in history if h.get("id") in packages]
+    order += [i for i in packages if i not in order]
+    bases = []
+    for i in order:
+        try:
+            bases.append(ota_package.whole_image(packages[i]))
+        except ota_package.Error as e:
+            print(f"note: packages/{i}.c5u left out of the deltas: {e}")
+    bases += local_images(elf_id)
+    try:
+        import detools  # noqa: F401 (needed for the deltas)
+    except ImportError:
+        print("note: detools missing (requirements-build.txt): the whole image only")
+        bases = []
+    data = ota_package.package_fitting(ota_package.load_private_key(), image, bases)
+    info = describe(data, image, commit, a.notes, history)
+    text = json.dumps(info, indent=1) + "\n"
+    print(text, end="")
+    ota_package.show(data)
+    kept = [i for i in order if i != elf_id][:KEEP - 1]
+    print(f"keeps {len(kept)} older package(s): {', '.join(kept) or 'none'}")
+    if not a.push:
+        print(f"not published: add --push to replace {BRANCH} on {a.remote}")
+        return
+    pkgs = [("100644", "blob", blob(data), f"{elf_id}.c5u")]
+    pkgs += [("100644", "blob", blob(packages[i]), f"{i}.c5u") for i in kept]
+    root = tree([("100644", "blob", blob(text.encode()), "latest.json"), ("040000", "tree", tree(pkgs), "packages")])
+    new = git("commit-tree", root, "-m", f"Firmware {info['version']} ({elf_id[:8]}) from {commit}").decode().strip()
+    lease = f"--force-with-lease=refs/heads/{BRANCH}:{head or ''}"
+    if subprocess.run(["git", "push", lease, a.remote, f"{new}:refs/heads/{BRANCH}"], cwd=HERE).returncode:
+        sys.exit("push failed: nothing published")
+    print(f"published to {BRANCH}. raw.githubusercontent.com may serve the old latest.json for about five"
+          " minutes; ota_publish.py --check reads it back")
+
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={"Origin": ORIGIN})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read(), r.headers.get("Access-Control-Allow-Origin")
+
+
+def check():
+    """Reads latest.json and its package as the page does, and checks them."""
+    body, cors = fetch(RAW + "latest.json")
+    latest = json.loads(body)
+    print(f"latest.json: {latest['version']} {latest['id']} from {latest['commit']}, {latest['date']}")
+    data, cors_pkg = fetch(RAW + latest["package"])
+    ota_package.show(data)
+    problems = []
+    if cors != "*" or cors_pkg != "*":
+        problems.append(f"the page may not read it (CORS: latest.json {cors}, package {cors_pkg})")
+    if len(data) != latest["bytes"]:
+        problems.append(f"the package is {len(data)} bytes, latest.json says {latest['bytes']}")
+    try:
+        if ota_package.app_info(ota_package.whole_image(data))[0].hex() != latest["id"]:
+            problems.append("the package carries another image than latest.json names")
+        if not ota_package.signed_by(data, ota_package.public_bytes(ota_package.load_private_key())):
+            problems.append("the package is not signed with this machine's key: the timer would refuse it")
+    except ota_package.Error as e:
+        problems.append(str(e))
+    if problems:
+        sys.exit("\n".join(problems))
+    print("good: the page can fetch it, and the timer takes it")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("package", nargs="?", default=DEFAULT_PACKAGE)
+    ap.add_argument("image", nargs="?", default=DEFAULT_IMAGE)
     ap.add_argument("--notes", default="", help="one line the update page shows")
     ap.add_argument("--remote", default="origin")
     ap.add_argument("--push", action="store_true", help="publish it (otherwise only show it)")
+    ap.add_argument("--allow-dirty", action="store_true", help="publish from a checkout with uncommitted changes")
+    ap.add_argument("--check", action="store_true", help="read the published firmware back as the page does")
     a = ap.parse_args()
-    data = Path(a.package).read_bytes()
     try:
-        latest = describe(data, a.notes)
+        check() if a.check else publish(a)
     except ota_package.Error as e:
-        sys.exit(f"{a.package}: {e}")
-    text = json.dumps(latest, indent=1) + "\n"
-    print(text, end="")
-    if latest["commit"].endswith("-dirty"):
-        print("note: built from a checkout with uncommitted changes")
-    if not a.push:
-        print(f"not published: add --push to replace {BRANCH} on {a.remote}")
-        return
-    blob_json = git("hash-object", "-w", "--stdin", data=text.encode()).decode().strip()
-    blob_pkg = git("hash-object", "-w", "--stdin", data=data).decode().strip()
-    tree = git("mktree", data=f"100644 blob {blob_json}\tlatest.json\n100644 blob {blob_pkg}\tupdate.c5u\n".encode())
-    tree = tree.decode().strip()
-    message = f"Firmware {latest['version']} ({latest['id'][:8]}) from {latest['commit']}"
-    commit = git("commit-tree", tree, "-m", message).decode().strip()
-    subprocess.run(["git", "push", "--force", a.remote, f"{commit}:refs/heads/{BRANCH}"], cwd=HERE, check=True)
-    print(f"published to {BRANCH}: the update page sees it within about five minutes")
+        sys.exit(f"ota_publish: {e}")
 
 
 if __name__ == "__main__":
