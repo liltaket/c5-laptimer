@@ -45,7 +45,6 @@ static void gauge() {
     const hw::PowerSettings s;   // 1024 mA, 4208 mV
     // The current is taken back out: charging reads high, a load low.
     CHECK(powerlogic::restMv(3900, 1000, 0) == 3800 && powerlogic::restMv(3800, 0, 200) == 3820);
-    CHECK(powerlogic::ledBatteryMa(0, 3800) == 0 && powerlogic::ledBatteryMa(250, 3700) == 375);
     // On battery: a dip (the LEDs flashing) does not show; the level falls only.
     BatteryGauge g;
     int first = g.sample(3810, hw::Charge::None, 0, 120, s, true);

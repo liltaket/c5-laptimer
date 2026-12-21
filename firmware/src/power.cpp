@@ -20,7 +20,6 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
-#include "leds.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "power_logic.h"
@@ -92,21 +91,41 @@ bool update(uint8_t reg, uint8_t mask, uint8_t bits) {
     return read(reg, &v) && write(reg, (uint8_t)((v & ~mask) | bits));
 }
 
-// Continuous ADC (CONV_RATE=1): one-shot conversions never finish with no
-// battery fitted (test firmware, December 2026).
-void startAdc() { update(0x02, 0x40, 0x40); }
+bool lastOnBattery = false;   // the last reading said so; poll() only
+bool oneShotStuck = false;    // a one-shot conversion did not finish: continuous from then on
+
+// On battery, one conversion per poll (CONV_START), read at the next poll
+// (it takes about 1 s): the charger's REGN and the TS divider stay off in
+// between (docs/hardware-review.md, item 5). Else continuous (CONV_RATE):
+// one-shot conversions never finish with no battery fitted (test firmware,
+// December 2026). One that has not finished by the next poll means
+// continuous for good, so the cut-off never reads stale values.
+void startAdc(bool onBattery) {
+    uint8_t reg02 = 0;
+    if (onBattery && !oneShotStuck && read(0x02, &reg02) && (reg02 & 0xC0) == 0x80) {
+        oneShotStuck = true;
+        ESP_LOGE(kTag, "battery reading did not finish within a poll: reading continuously");
+    }
+    if (onBattery && !oneShotStuck) update(0x02, 0xC0, 0x80);   // CONV_START, CONV_RATE 0
+    else update(0x02, 0x40, 0x40);
+}
 
 // No I2C watchdog, the charge settings, 500 mA input limit unless PoE is
-// there (USB from a computer shares the charger's input). Re-applied because
-// plugging in power resets some of them.
+// there (USB from a computer shares the charger's input), and on battery no
+// 5 V boost: it feeds only PMID, which nothing on this board uses
+// (docs/hardware-review.md, item 1). Re-applied because plugging in power
+// resets some of them.
 void applyLimits(int poeMv, const hw::PowerSettings& s, bool heldOff) {
+    const bool poe = poeMv >= powerlogic::kPoePresentMv;
+    const bool onBattery = lastOnBattery && !poe;
     update(0x07, 0x30, 0x00);
     update(0x04, 0x7F, powerlogic::chargeCode(s));
     update(0x06, 0xFC, powerlogic::fullCode(s));
-    update(0x03, 0x10, s.charge && !heldOff ? 0x10 : 0x00);   // CHG_CONFIG
-    int inputMa = poeMv >= powerlogic::kPoePresentMv ? 1300 : 500;
+    // OTG_CONFIG, CHG_CONFIG
+    update(0x03, 0x30, (uint8_t)((onBattery ? 0x00 : 0x20) | (s.charge && !heldOff ? 0x10 : 0x00)));
+    int inputMa = poe ? 1300 : 500;
     update(0x00, 0x3F, (uint8_t)((inputMa - 100) / 50));
-    startAdc();
+    startAdc(onBattery);
 }
 
 // The latest ADC results; false before the first conversion. (On PoE the
@@ -199,10 +218,10 @@ void poll() {
     uint8_t reg09 = 0;
     bool haveReg09 = read(0x09, &reg09);
     bool onBattery = ok && powerlogic::onBattery(r.status);
+    lastOnBattery = onBattery;
     bool fetOff = haveReg09 && (reg09 & 0x20);
-    // The power source and any charger fault into the log as they change:
-    // what the 5 V boost (which feeds the LEDs) does on battery. REG0C
-    // latches a fault until read, and measure() reads it once a poll.
+    // The power source and any charger fault into the log as they change.
+    // REG0C latches a fault until read, and measure() reads it once a poll.
     static uint8_t loggedStatus = 0xFF, loggedFaults = 0;
     if (ok && ((r.status >> 5) != (loggedStatus >> 5) || r.faults != loggedFaults)) {
         uint8_t reg03 = 0;
@@ -236,8 +255,8 @@ void poll() {
         if (b == powerlogic::Battery::Fitted) batterySeen = kSeenMagic;
         if (b == powerlogic::Battery::Missing) batterySeen = 0;
         const int mv = powerlogic::batteryMv(r.bat);
-        const int load = powerlogic::kBaseLoadMa + powerlogic::ledBatteryMa(leds::labStatus().estMa, mv);
-        pct = gauge.sample(mv, powerlogic::charge(r.status), powerlogic::chargeMa(r.charge), load, s, onBattery);
+        pct = gauge.sample(mv, powerlogic::charge(r.status), powerlogic::chargeMa(r.charge), powerlogic::kBaseLoadMa, s,
+                           onBattery);
     }
     xSemaphoreTake(lock, portMAX_DELAY);
     gaugePct = pct;

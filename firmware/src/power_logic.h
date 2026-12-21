@@ -92,14 +92,10 @@ int percent(int restMv);
 // cells' resistance and polarisation, the wiring and the charger's FET
 // together, estimated for two 18350 cells in parallel.
 constexpr int kCellMohm = 100;
-// On battery the charger does not measure the current out. The timer's own
-// draw besides the LEDs is an estimate; the LEDs' comes from what they
-// show (signals.h estimateMa, on 5 V through the charger's boost).
+// On battery the charger does not measure the current out: the timer's draw
+// is an estimate. The LEDs draw nothing there: their 5 V is dead on battery
+// on this board (docs/hardware-review.md, item 1).
 constexpr int kBaseLoadMa = 120;
-constexpr int kBoostEfficiencyPct = 90;
-inline int ledBatteryMa(int ledMa, int batMv) {
-    return batMv > 0 ? ledMa * 5000 * 100 / (batMv * kBoostEfficiencyPct) : 0;
-}
 inline int restMv(int mv, int chargeMa, int loadMa) { return mv - (chargeMa - loadMa) * kCellMohm / 1000; }
 // Charging at constant voltage (a reading within kCvBandMv of the full
 // voltage) the voltage says little: the current falls from the set maximum
