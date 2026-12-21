@@ -320,9 +320,13 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .snav button:hover{background:var(--line-2);color:var(--ink)}
   .tabs > :hover{background:var(--line-2);color:var(--ink)}
   .stat:hover{background:var(--line-2);color:var(--ink)}
+  .stat:hover .si small:not(.warn):not(.bad){color:var(--ink-2)}   /* the grey under it would swallow the faint words */
   .row:hover{background:var(--raise)}
   .step button:hover{color:var(--ink)}
-  .cta.ghost:hover,.btn:hover,.x:hover{background:var(--line-2)}
+  /* hover keeps each button's own colours, a shade deeper; a disabled one does not answer */
+  .cta.ghost:not([disabled]):hover,.btn:not([disabled]):hover,.x:hover{background:var(--line-2)}
+  .btn.dark:not([disabled]):hover,.cta.go:not([disabled]):hover{background:color-mix(in srgb,var(--ink) 84%,var(--bg));border-color:transparent}
+  .btn.danger:not([disabled]):hover,.cta.halt:not([disabled]):hover,.cta.hold:not([disabled]):hover{background:color-mix(in srgb,var(--stop) 7%,var(--bg))}
 }
 
 @keyframes up{from{opacity:0;transform:translate(-50%,10px)}}
