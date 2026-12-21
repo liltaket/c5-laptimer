@@ -1038,6 +1038,24 @@ const receiverDown = () => direct() && !st.scanning && (st.slots || []).some(s =
 const timerNow = () => st?.timer?.now != null ? st.timer.now + (performance.now() - gotAt) : 0;
 const boot = () => st?.timer?.boot || 0;
 const raceState = () => st?.timer?.race || 0;   // 0 stopped, 1 waiting for the start, 2 running
+// The start of the round the timer is at. Over the gate link `race` can tell of a new round before `start` and
+// the round itself do; `start` is then still the last round's. So while the timer waits for a start, only one
+// seen ahead of its clock counts, and until there is one the start is not known: Infinity, never "now".
+let goAt = null, oldStart = null, startSeen = {boot: 0, race: 0, start: null};
+function noteStart() {
+  const race = raceState(), start = st.timer?.start ?? null, last = st.race?.state === "staged" ? st.race.rounds.at(-1)?.start : null;
+  if (startSeen.boot !== boot()) { goAt = oldStart = null; startSeen = {boot: boot(), race: 0, start: null}; }
+  if (race === 0) { goAt = null; oldStart = start; }
+  if (race === 1) {
+    if (startSeen.race === 2) { goAt = null; oldStart = startSeen.start; }
+    for (const t of [start, last]) if (t != null && t !== oldStart && t > timerNow()) goAt = t;
+  }
+  startSeen = {boot: boot(), race, start};
+}
+function startNow() {
+  const t = st.timer?.start;
+  return goAt ?? (raceState() === 2 && t && t !== oldStart && !st.race?.rounds.some(r => r.end_ms != null && r.start === t) ? t : Infinity);
+}
 let lastRace = null;               // {boot, t0, tEnd}: the race shown once it has stopped
 let prevRace = -1, wasOnline = null;
 
@@ -1076,8 +1094,9 @@ async function refresh() {
     if (online()) record();
     recall();
     watchSession();
+    noteStart();
     const rs = raceState();
-    if (rs && st.timer.start != null) lastRace = {boot: boot(), t0: st.timer.start, tEnd: 0};
+    if (rs) lastRace = {boot: boot(), t0: startNow(), tEnd: 0};
     if (prevRace > 0 && rs === 0 && lastRace && !lastRace.tEnd) lastRace.tEnd = timerNow();
     prevRace = rs;
     if (arrange() && view === "settings") renderPilots();
@@ -1308,7 +1327,7 @@ function noteRounds() {
     delete L.r[n]; changed = true;
   }
   for (const rd of S.rounds) {
-    if (rd.pending && st.timer.start == null) continue;   // its start is not known yet
+    if (!Number.isFinite(rd.start)) continue;   // its start is not known yet
     if (rd.end_ms != null && rd.end_ms <= rd.start) {   // an older timer's start, cancelled
       if (L.r[rd.n] && !L.r[rd.n].ran) { if (prefs.heats[L.r[rd.n].h]) prefs.heatNext = L.r[rd.n].h; delete L.r[rd.n]; changed = true; }
       continue;
@@ -1431,22 +1450,22 @@ const busyState = s => s === "staged" || s === "running" || s === "finishing";
 // st.race so starts and start-tone transitions show without waiting for extra
 // LoRa round-trips, and never exposes a busy state without a current round.
 function session() {
-  const rs = raceState(), now = timerNow();
+  const rs = raceState(), now = timerNow(), ripe = rs === 1 && goAt != null && now >= goAt && raceSent?.act !== "abort";   // the page counts down by itself between the answers
   if (st?.race) {
     const R = st.race, last = R.rounds.at(-1);
     if (rs > 0 && (!busyState(R.state) || !last || last.end_ms != null)) {
       const f = R.format, isFinal = raceSent?.act === "start" && !!raceSent.final;
-      const start = st.timer?.start != null ? st.timer.start : now;
       const syn = {
         n: (last?.n || 0) + 1, final: isFinal, end_by: isFinal ? "laps" : f.end_by,
         laps: isFinal ? (raceSent.laps || f.laps) : f.laps, mins: f.mins, holeshot: f.holeshot,
-        min_lap_ms: f.min_lap_ms, start, end_ms: null, pending: true,
+        min_lap_ms: f.min_lap_ms, start: startNow(), end_ms: null, pending: true,
       };
-      return {...R, state: rs === 1 && now < start ? "staged" : "running", rounds: [...R.rounds, syn]};
+      return {...R, state: rs === 2 || ripe ? "running" : "staged", rounds: [...R.rounds, syn]};
     }
     if (R.state === "staged") {
       if (rs === 0) return {...R, state: "idle", rounds: R.rounds.slice(0, -1)};
-      if (rs === 2 || (last && now >= last.start && raceSent?.act !== "abort")) return {...R, state: "running"};
+      const start = goAt ?? (last.start === oldStart ? Infinity : last.start);   // R can still tell of a start since cancelled
+      return {...R, state: rs === 2 || ripe ? "running" : "staged", rounds: start === last.start ? R.rounds : [...R.rounds.slice(0, -1), {...last, start, pending: true}]};
     }
     return R;
   }
@@ -1454,7 +1473,7 @@ function session() {
   const format = {end_by: r.format === "laps" ? "laps" : "mins", laps: r.laps, mins: r.mins, holeshot: r.holeshot, auto: 0,
     delay_min: r.delayMin, delay_max: r.delayMax, min_lap_ms: 0, rank: "laps"};
   const rounds = cur ? [{n: 1, final: false, end_by: format.end_by, laps: r.laps, mins: r.mins, holeshot: r.holeshot, min_lap_ms: 0, start: cur.t0, end_ms: cur.tEnd || null}] : [];
-  const state = rs === 2 || (rs === 1 && cur && now >= cur.t0 && raceSent?.act !== "abort") ? "running" : rs === 1 ? "staged" : "idle";
+  const state = rs === 2 || ripe ? "running" : rs === 1 ? "staged" : "idle";
   return {state, next: null, format, rounds, local: true};
 }
 function fmtNow() {
@@ -1641,6 +1660,12 @@ let prevEff = null;
 let stagedKey = "", goKey = "", finishKey = "", endedKey = "";
 let autoWarnNext = null, startCueT = 0;
 const roundKeyOf = (S, rd) => rd ? `${boot()}:${S.session ?? 0}:${rd.n}` : "";
+// Wake up right on the start, once it is known.
+function cueStart(rd) {
+  clearTimeout(startCueT);
+  if (Number.isFinite(rd.start)) startCueT = setTimeout(() => { syncRaceFlow(); tickPanel(); }, Math.max(0, rd.start - timerNow()));
+}
+const START_LATE_MS = 1500;   // the start tone later than this would only mislead
 function syncRaceFlow(announceNow = true) {
   if (!st) return;
   const S = session(), cur = S.rounds.at(-1), key = roundKeyOf(S, cur);
@@ -1664,8 +1689,7 @@ function syncRaceFlow(announceNow = true) {
     if (key) {
       if (S.state === "staged") {
         stagedKey = key;
-        clearTimeout(startCueT);
-        startCueT = setTimeout(() => { syncRaceFlow(); tickPanel(); }, Math.max(0, cur.start - timerNow()));
+        cueStart(cur);
       } else if (S.state === "running") { stagedKey = goKey = key; }
       else if (S.state === "finishing") { stagedKey = goKey = finishKey = key; }
       else { stagedKey = goKey = finishKey = endedKey = key; }
@@ -1674,10 +1698,9 @@ function syncRaceFlow(announceNow = true) {
   }
   const was = prevEff.state, changed = was !== S.state || prevEff.key !== key;
   if (S.state === "staged" && cur) {
-    clearTimeout(startCueT);
     const waitMs = cur.start - timerNow();
-    startCueT = setTimeout(() => { syncRaceFlow(); tickPanel(); }, Math.max(0, waitMs));
-    if (key && stagedKey !== key) {
+    cueStart(cur);
+    if (key && stagedKey !== key && Number.isFinite(waitMs)) {
       stagedKey = key;
       if (announceNow && mode === "race" && prefs.callouts.on && waitMs >= 900) {
         if (cur.final) say("Final, pilots ready", ["final_pilots_ready"]);
@@ -1689,7 +1712,8 @@ function syncRaceFlow(announceNow = true) {
     clearTimeout(startCueT);
     if (key && goKey !== key) {
       goKey = key;
-      if (announceNow && mode === "race") {
+      const late = timerNow() - cur.start;
+      if (announceNow && mode === "race" && late > -START_LATE_MS && late < START_LATE_MS) {
         if (stagedKey === key) hush();   // "pilots ready" still being said
         playStartTone();
       }
@@ -1909,7 +1933,7 @@ function tickPanel() {
   const f = fmtNow(), now = timerNow(); let ms = 0;
   if (S.state === "running" || S.state === "finishing") {
     if (cur) {
-      const el = now - cur.start, timed = cur.end_by === "mins", over = timed && (S.state === "finishing" || el >= cur.mins * 60000);
+      const el = Math.max(0, now - cur.start), timed = cur.end_by === "mins", over = timed && (S.state === "finishing" || el >= cur.mins * 60000);
       ms = !timed ? el : over ? 0 : cur.mins * 60000 - el;
       put("p-state", `${roundSay(cur, S)}${over ? ": time is up, last laps" : timed ? ": time left" : ""}`);
       put("p-lap", timed ? `${(v.lead.n || 0) + 1}` : `${Math.min(cur.laps, (v.lead.n || 0) + 1)}<small>of ${cur.laps}</small>`);
