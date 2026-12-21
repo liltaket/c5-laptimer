@@ -138,6 +138,7 @@ portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
 int64_t nextStartUs, nextNoiseUs, lastAnswerUs = INT64_MIN / 2;
 bool answered;   // a poll was answered on this wake
+uint32_t undecoded;   // packets received that are not ours, or damaged past the radio's CRC
 // Updates: the Device, always there; in update mode its worker task too.
 ota::Device* device;
 bool updateMode;
@@ -341,7 +342,9 @@ bool update(const lorapkt::Packet& d) {
 #if C5LT_LORA_TX
     if (due) {
         uint8_t out[sx::kMaxPayload];
-        send(out, ota::encodeAck(device->ack(station->net(), station->boot()), txSeq++, out, sizeof out));
+        ota::Ack a = device->ack(station->net(), station->boot());
+        a.damaged = (uint8_t)(radio.badPackets() + undecoded);   // since the start: update mode's
+        send(out, ota::encodeAck(a, txSeq++, out, sizeof out));
     }
 #endif
     answered = due;
@@ -370,7 +373,10 @@ void receive() {
         shown.lastSnr = p.snrDb;
         shown.haveRssi = true;
         lorapkt::Packet d;
-        if (!lorapkt::decode(p.data, p.len, d)) continue;
+        if (!lorapkt::decode(p.data, p.len, d)) {
+            ++undecoded;
+            continue;
+        }
         ++shown.ours;
         if (update(d)) {
             if (answered) return;   // receiving again after the ack

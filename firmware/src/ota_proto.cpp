@@ -123,7 +123,8 @@ size_t encodeAck(const Ack& a, uint16_t seq, uint8_t* out, size_t cap) {
     put32(body + 7, a.bits);
     body[11] = (uint8_t)a.state;
     body[12] = (uint8_t)a.error;
-    body[13] = body[14] = 0;   // reserved
+    body[13] = a.heard;
+    body[14] = a.damaged;
     return lorapkt::encode(lorapkt::kTypeOtaAck, seq, body, sizeof body, out, cap);
 }
 
@@ -137,6 +138,8 @@ bool decodeAck(const lorapkt::Packet& in, Ack& out) {
     out.bits = get32(in.body + 7);
     out.state = (State)in.body[11];
     out.error = (Error)in.body[12];
+    out.heard = in.body[13];
+    out.damaged = in.body[14];
     return true;
 }
 

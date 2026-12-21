@@ -123,6 +123,11 @@ struct Ack {
     uint32_t bits = 0;   // bit k: piece next + k is held
     State state = State::Idle;
     Error error = Error::None;
+    // Counted since update mode began, modulo 256 (0 from a timer too old to
+    // count): the pieces heard, and the packets the radio got damaged (a bad
+    // CRC or header, or not one of ours). A piece sent and in neither was
+    // never heard at all.
+    uint8_t heard = 0, damaged = 0;
 };
 size_t encodeAck(const Ack& a, uint16_t seq, uint8_t* out, size_t cap);
 bool decodeAck(const lorapkt::Packet& in, Ack& out);

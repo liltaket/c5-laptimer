@@ -71,9 +71,13 @@ bool modemConfigured = false;   // it answered the radio settings below
 air::Modulation modemMod = air::kModulation;   // the modulation it confirmed
 bool configSent = false;
 uint32_t configAt = 0;
-// The kTx the modem has not answered yet: the link's poll or the update's.
-enum class Tx : uint8_t { None, Link, Update } txOwner = Tx::None;
-uint32_t txAt = 0;
+// The kTx frames the modem has not answered yet, oldest first: the link's
+// poll alone, or up to Updater::kInFlight of the update's (the modem keeps
+// the next in its UART buffer while one is on the air, and answers in order).
+enum class Tx : uint8_t { Link, Update };
+Tx txOwner[base::Updater::kInFlight];
+uint32_t txAt[base::Updater::kInFlight];
+unsigned txCount = 0;
 uint32_t helloAt = 0;
 bool wasUp = false;
 bool passthrough = false;
@@ -119,10 +123,12 @@ modem::Radio radioFor(const air::Modulation& m) {
 }
 
 void txDone(bool ok, uint32_t now) {
-    Tx owner = txOwner;
-    txOwner = Tx::None;
+    if (!txCount) return;
+    Tx owner = txOwner[0];
+    for (unsigned i = 1; i < txCount; ++i) txOwner[i - 1] = txOwner[i], txAt[i - 1] = txAt[i];
+    --txCount;
     if (owner == Tx::Update) updater.sendDone(ok, now);
-    else if (owner == Tx::Link) station.sendDone(ok, now);
+    else station.sendDone(ok, now);
 }
 
 void fromModem() {
@@ -152,7 +158,7 @@ void fromModem() {
             size_t off = strlen(modem::kRadioOff);
             if (n >= off && !memcmp(text + n - off, modem::kRadioOff, off)) {
                 modemConfigured = configSent = false;
-                txOwner = Tx::None;   // a restarted modem answers nothing sent before
+                while (txCount) txDone(false, millis());   // a restarted modem answers nothing sent before
             }
             break;
         }
@@ -181,7 +187,7 @@ void fromModem() {
 bool configureModem(uint32_t now) {
     const air::Modulation& want = updater.modemWanted();
     if (modemConfigured && modemMod == want) return true;
-    if (txOwner == Tx::None && (!configSent || now - configAt >= kConfigAgainMs)) {
+    if (!txCount && (!configSent || now - configAt >= kConfigAgainMs)) {
         uint8_t cfg[modem::kRadioBytes];
         sendModem(modem::kConfig, cfg, modem::encodeRadio(radioFor(want), cfg));
         configSent = true;
@@ -413,20 +419,22 @@ void loop() {
     fromModem();
     uint32_t now = millis();   // after what came in: it may have queued commands
     updater.tick(now);
-    if (txOwner != Tx::None && now - txAt >= kTxDoneMs) {
+    if (txCount && now - txAt[0] >= kTxDoneMs) {
         Serial.printf("# modem did not answer a packet\n");
         txDone(false, now);
     }
-    // Its radio is off until configured; one packet at a time, the update's first.
-    if (configureModem(now) && txOwner == Tx::None) {
+    // Its radio is off until configured. The update's frames first, several
+    // at once (it keeps to kInFlight); the link's poll only alone.
+    bool onlyUpdate = !txCount || (txOwner[txCount - 1] == Tx::Update && txCount < base::Updater::kInFlight);
+    if (configureModem(now) && onlyUpdate) {
         uint8_t pkt[sx::kMaxPayload];
         size_t n = updater.poll(now, pkt, sizeof pkt);
         Tx owner = Tx::Update;
-        if (!n) n = station.poll(now, pkt, sizeof pkt), owner = Tx::Link;
+        if (!n && !txCount) n = station.poll(now, pkt, sizeof pkt), owner = Tx::Link;
         if (n) {
             sendModem(modem::kTx, pkt, n);
-            txOwner = owner;
-            txAt = now;
+            txOwner[txCount] = owner;
+            txAt[txCount++] = now;
         }
     }
     if (!modemConfigured && now - helloAt >= kHelloEveryMs) {   // its kInfo names it (updates need version 6)

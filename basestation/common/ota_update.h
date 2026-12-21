@@ -45,6 +45,10 @@ class Updater {
 public:
     static constexpr unsigned kMaxParts = 8;
     static constexpr unsigned kBurst = 24;                 // pieces before an ack
+    // Frames handed to the modem at once: the next crosses the UART and waits
+    // in the modem's buffer while one is on the air, so the pieces go out
+    // back to back (the UART takes about 6 ms a piece, the air 17 ms).
+    static constexpr unsigned kInFlight = 2;
     static constexpr uint32_t kInfoEveryMs = 700;          // asks for the timer's update state
     static constexpr uint32_t kRestartMs = 30000;          // per step, the longest it may take
     static constexpr uint32_t kPrepareMs = 90000;
@@ -132,7 +136,9 @@ private:
     // fast and send
     air::Modulation want_ = air::kModulation, modemHas_ = air::kModulation;
     unsigned mode_ = 0, tries_ = 0, fallbacks_ = 0;
-    bool onAir_ = false, txBusy_ = false, waitAck_ = false, lastWantsAck_ = false;
+    bool onAir_ = false, waitAck_ = false;
+    unsigned inFlight_ = 0;      // frames handed to the modem it has not answered yet
+    bool ackHanded_ = false;     // the last of them asks for an ack: nothing goes after it
     uint32_t ackDueMs_ = 0, lastAckMs_ = 0, switchMs_ = 0, holdUntilMs_ = 0, reqAtMs_ = 0;
     uint16_t next_ = 0, total_ = 0, highest_ = 0;
     uint8_t room_ = 0;
@@ -142,6 +148,10 @@ private:
     bool wantReq_ = false;
     uint16_t seq_ = 0;
     uint32_t sent_ = 0, resent_ = 0, acks_ = 0, reqs_ = 0;
+    // What the timer counted (ota::Ack::heard, damaged), summed from its
+    // acks; none from a timer too old to count.
+    uint32_t heard_ = 0, damaged_ = 0;
+    uint8_t lastHeard_ = 0, lastDamaged_ = 0;
     uint32_t rateMs_ = 0, rateBytes_ = 0;
     float rate_ = 0;   // bytes per second, smoothed
     char log_[kLogLines][96] = {};
