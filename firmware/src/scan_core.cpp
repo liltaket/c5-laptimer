@@ -23,15 +23,37 @@ bool Core::setFrequencies(const uint16_t* mhz) {
         if (mhz[i] < kMinMhz || mhz[i] > kMaxMhz) return false;
         mask |= (uint8_t)(1u << i);
     }
-    for (int i = 0; i < kSlots; ++i) mhz_[i] = mhz[i];
+    for (int i = 0; i < kSlots; ++i) {
+        if (mhz_[i] != mhz[i]) filt_[i].reset();
+        mhz_[i] = mhz[i];
+    }
     mask_ = mask;
     failRun_ = 0;
-    for (auto& f : filt_) f.reset();
-    state_ = mask_ ? State::Scan : State::Idle;
+    if (state_ == State::ErrRf) recheckNow_ = true;
+    else state_ = mask_ ? State::Scan : State::Idle;
     return true;
 }
 
+void Core::recheck(uint32_t nowUs) {
+    if (state_ != State::ErrRf) return;
+    if (!rechecked_ && !recheckNow_) {   // the fault is new: the first check a while from now
+        rechecked_ = true;
+        recheckedUs_ = nowUs;
+        return;
+    }
+    if (!recheckNow_ && nowUs - recheckedUs_ < kRecheckUs) return;
+    recheckNow_ = false;
+    rechecked_ = true;
+    recheckedUs_ = nowUs;
+    if (!radio_.check()) return;
+    rechecked_ = false;
+    failRun_ = 0;
+    for (auto& f : filt_) f.reset();
+    state_ = mask_ ? State::Scan : State::Idle;
+}
+
 void Core::cycle(uint32_t nowUs) {
+    recheck(nowUs);
     if (state_ != State::Scan) return;
     for (int i = 0; i < kSlots; ++i) {
         if (!(mask_ & (1u << i))) continue;

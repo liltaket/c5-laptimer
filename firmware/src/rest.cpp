@@ -91,6 +91,7 @@ void look(scan::Core& scan, const laprf::Core& core) {
     const int64_t start = esp_timer_get_time();
     ++looks;
     radio::wake();
+    scan.recheck((uint32_t)start);
     for (int i = 0; i < scan::kSlots; ++i) {
         uint16_t rssi;
         if (!scan.probe(i, &rssi)) continue;
