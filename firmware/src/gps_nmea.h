@@ -24,6 +24,8 @@ int64_t daysFromCivil(int y, unsigned m, unsigned d);
 struct Gga {
     int quality = 0;   // 0 no fix, 1 GPS, 2 DGPS, ...
     int used = 0;
+    bool havePosition = false;   // latDeg and lonDeg read
+    double latDeg = 0, lonDeg = 0;   // north and east positive
 };
 bool parseGga(const char* line, Gga& out);
 

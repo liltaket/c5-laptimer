@@ -1,6 +1,7 @@
 // The GPS data model (src/gps_nmea.cpp): NMEA checksums and fields, bad
 // lines, the snapshot, and the timer clock against the time pulse. The UBX
 // frames and the receiver's start-up setup (src/gps_ubx.cpp).
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -48,7 +49,14 @@ static void checksumsAndFields() {
     nmea::Gga g;
     CHECK(nmea::parseGga("$GNGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47", g));
     CHECK(g.quality == 1 && g.used == 8);
+    CHECK(g.havePosition && fabs(g.latDeg - (48 + 7.038 / 60)) < 1e-9 && fabs(g.lonDeg - (11 + 31.0 / 60)) < 1e-9);
     CHECK(nmea::parseGga("$GNGGA,,,,,,0,00,99.99,,,,,,*56", g) && g.quality == 0 && g.used == 0);
+    CHECK(!g.havePosition);
+    CHECK(nmea::parseGga("$GNGGA,1,3355.500,S,07037.800,W,1,05,1,,,,,,*00", g) && g.havePosition);
+    CHECK(fabs(g.latDeg + 33.925) < 1e-9 && fabs(g.lonDeg + 70.63) < 1e-9);
+    CHECK(nmea::parseGga("$GNGGA,1,4861.000,N,01131.000,E,1,05,1,,,,,,*00", g) && !g.havePosition);   // 61 min
+    CHECK(nmea::parseGga("$GNGGA,1,4807.038,X,01131.000,E,1,05,1,,,,,,*00", g) && !g.havePosition);
+    CHECK(nmea::parseGga("$GNGGA,1,4807.038,N,18100.000,E,1,05,1,,,,,,*00", g) && !g.havePosition);
     CHECK(!nmea::parseGga("$GNGGA,1,2,3*00", g));        // too few fields
     CHECK(!nmea::parseGga("$GNRMC,,V,,,,,,,,,,N*4D", g));
 
@@ -101,6 +109,7 @@ static void receiverSnapshot() {
     feed(rx, sentence("GNRMC,,V,,,,,,,,,,N"), t + kS);   // the next cycle publishes the sum
     rx.snapshot(t + kS + 100000, s);
     CHECK(!s.fix && s.sats == 0 && s.inView.known && s.inView.value == 8 && s.utc[0] == 0);
+    CHECK(!s.latDeg.known && !s.lonDeg.known);
     CHECK(s.inViewBy[hw::kGps].value == 5 && s.inViewBy[hw::kGlonass].value == 3);
     CHECK(!s.inViewBy[hw::kGalileo].known && !s.inViewBy[hw::kBeidou].known && !s.inViewBy[hw::kQzss].known);
     CHECK(s.nmeaAgeMs.known && s.nmeaAgeMs.value == 100);
@@ -125,7 +134,13 @@ static void receiverSnapshot() {
     feed(rx, sentence("GNRMC,201155.00,A,5920.0,N,01803.0,E,0.0,,191226,,,A"), t);
     rx.snapshot(t, s);
     CHECK(s.fix && s.sats == 7 && !strcmp(s.utc, "2026-12-19T20:11:55Z"));
+    CHECK(s.latDeg.known && fabs(s.latDeg.value - (59 + 20.0 / 60)) < 1e-4);
+    CHECK(s.lonDeg.known && fabs(s.lonDeg.value - (18 + 3.0 / 60)) < 1e-4);
     CHECK(!s.ppm.known);   // no pulses yet
+    // The fix lost: the position is unknown, though GGA still names one.
+    feed(rx, sentence("GNRMC,201156.00,V,5920.0,N,01803.0,E,0.0,,191226,,,N"), t);
+    rx.snapshot(t, s);
+    CHECK(!s.fix && !s.latDeg.known && !s.lonDeg.known);
 }
 
 static void ppsClock() {
