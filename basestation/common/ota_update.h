@@ -90,6 +90,14 @@ public:
     const air::Modulation& modemWanted() const { return want_; }
     void modemConfigured(const air::Modulation& m) { modemHas_ = m; }
 
+    // The log of the last update, to be kept across restarts: its lines,
+    // newline separated (the size written), and a count that changes with
+    // every new line. restoreLog() puts kept lines back after a restart.
+    static constexpr size_t kLogText = kLogLines * 96;
+    size_t logText(char* out, size_t cap) const;
+    void restoreLog(const char* text);
+    uint32_t logSerial() const { return logSerial_; }
+
     // GET: the state; POST: action=start|cancel.
     int api(const char* method, const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
@@ -102,6 +110,7 @@ public:
 
 private:
     void log(uint32_t nowMs, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
+    void addLine(const char* line);
     void fail(uint32_t nowMs, const char* why);
     void enter(Step s, uint32_t nowMs);
     void ask(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs);
@@ -167,6 +176,7 @@ private:
     float rate_ = 0;   // bytes per second, smoothed
     char log_[kLogLines][96] = {};
     unsigned logNext_ = 0, logCount_ = 0;
+    uint32_t logSerial_ = 0;
 };
 
 const char* stepName(Updater::Step s);

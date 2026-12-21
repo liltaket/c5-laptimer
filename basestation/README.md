@@ -219,6 +219,9 @@ Anyone who has it can sign firmware the timers take, so keep it private.
 The board's RGB LED (Waveshare ESP32-S3-Zero, GPIO21) blinks cyan while it,
 or the timer, is being updated.
 
+The log of the timer's last update is kept in the station's flash: after a
+restart, or a power cut mid-update, the page still shows it.
+
 The base station takes its own firmware the same way, over the connection
 the page uses (USB or its Wi-Fi), not over the gate link: Settings →
 Firmware → **Base station**. Each station build writes a signed

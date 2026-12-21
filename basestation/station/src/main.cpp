@@ -87,6 +87,9 @@ uint32_t helloAt = 0;
 bool wasUp = false;
 bool passthrough = false;
 Preferences prefs;
+constexpr char kLogKey[] = "otalog";   // the last update's log, kept across restarts
+char logBuf[base::Updater::kLogText];
+uint32_t logSaved = 0;
 base::WifiMode wifiMode = base::WifiMode::Auto;
 bool wifiOn = false;
 char ssid[24];
@@ -423,6 +426,7 @@ void setup() {
     prefs.begin("gate");
     uint8_t stored = prefs.getUChar("wifi", (uint8_t)base::WifiMode::Auto);
     wifiMode = stored <= (uint8_t)base::WifiMode::Off ? (base::WifiMode)stored : base::WifiMode::Auto;
+    if (prefs.isKey(kLogKey) && prefs.getString(kLogKey, logBuf, sizeof logBuf)) updater.restoreLog(logBuf);
     // The network stack, which the web server needs whether or not the Wi-Fi
     // is on (WiFi.mode() starts it only when it turns the Wi-Fi on).
     Network.begin();
@@ -461,6 +465,11 @@ void loop() {
     fromModem();
     uint32_t now = millis();   // after what came in: it may have queued commands
     updater.tick(now);
+    if (updater.logSerial() != logSaved) {
+        logSaved = updater.logSerial();
+        updater.logText(logBuf, sizeof logBuf);
+        if (!prefs.putString(kLogKey, logBuf)) Serial.printf("# could not keep the update log\n");
+    }
     if (txOwner != Tx::None && now - txAt >= kTxDoneMs) {
         Serial.printf("# modem did not answer a packet\n");
         txDone(false, now);

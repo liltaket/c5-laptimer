@@ -109,10 +109,41 @@ void Updater::log(uint32_t nowMs, const char* fmt, ...) {
     va_end(ap);
     clean(text);
     uint32_t t = active() || step_ == Step::Done || step_ == Step::Failed ? nowMs - startMs_ : 0;
-    snprintf(log_[logNext_], sizeof log_[0], "%lu.%lu s %s", (unsigned long)(t / 1000), (unsigned long)(t % 1000 / 100),
-             text);
+    char line[sizeof log_[0]];
+    snprintf(line, sizeof line, "%lu.%lu s %s", (unsigned long)(t / 1000), (unsigned long)(t % 1000 / 100), text);
+    addLine(line);
+    ++logSerial_;
+}
+
+void Updater::addLine(const char* line) {
+    snprintf(log_[logNext_], sizeof log_[0], "%s", line);
+    clean(log_[logNext_]);
     logNext_ = (logNext_ + 1) % kLogLines;
     if (logCount_ < kLogLines) ++logCount_;
+}
+
+size_t Updater::logText(char* out, size_t cap) const {
+    size_t n = 0;
+    if (cap) out[0] = 0;
+    for (unsigned k = 0; k < logCount_; ++k) {
+        int m = snprintf(out + n, cap - n, "%s\n", log_[(logNext_ + kLogLines - logCount_ + k) % kLogLines]);
+        if (m < 0 || (size_t)m >= cap - n) break;
+        n += (size_t)m;
+    }
+    if (cap) out[n] = 0;
+    return n;
+}
+
+void Updater::restoreLog(const char* text) {
+    logCount_ = logNext_ = 0;
+    while (*text) {
+        size_t len = strcspn(text, "\n");
+        char line[sizeof log_[0]];
+        snprintf(line, sizeof line, "%.*s", (int)len, text);
+        if (len) addLine(line);
+        text += len + (text[len] == '\n');
+    }
+    if (logCount_) addLine("(the base station restarted)");
 }
 
 bool Updater::load(Store* store, const char** why) {

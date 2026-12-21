@@ -623,6 +623,29 @@ static void testKeptAfterStop() {
     CHECK(has(s, "\"on_trial\":false"));
 }
 
+// The log survives a restart of the base station: its lines go to text and
+// back, with a line saying so, and restoring is not a new line to save.
+static void testLogKept() {
+    Timer t(1500);
+    Air a(t);
+    loadAndStart(a);
+    a.run(3000);
+    a.api("POST", "action=cancel");
+    CHECK(a.updater.logSerial() > 0);
+    char text[base::Updater::kLogText];
+    size_t n = a.updater.logText(text, sizeof text);
+    CHECK(n && n == strlen(text) && has(text, "failed: cancelled"));
+    base::Link link;
+    base::Updater after(link, key);
+    after.restoreLog(text);
+    CHECK(after.logSerial() == 0);
+    char again[base::Updater::kLogText];
+    after.logText(again, sizeof again);
+    CHECK(std::string(again) == std::string(text) + "(the base station restarted)\n");
+    after.restoreLog("");
+    CHECK(after.logText(again, sizeof again) == 0);
+}
+
 int main() {
     Bytes k = load("test_key.pub");
     memcpy(key, k.data(), sizeof key);
@@ -641,6 +664,7 @@ int main() {
     testRefusals();
     testCancel();
     testKeptAfterStop();
+    testLogKept();
     printf("test_ota_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
