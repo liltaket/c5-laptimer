@@ -240,6 +240,7 @@ Detect packDetect(bool linked, const detect::Settings& shared, const detect::Sea
         s.own = v.own;
         s.autoOn = v.set.autoOn;
         s.adapt = v.set.adapt;
+        s.atThreshold = v.atThreshold;
         s.cal = v.cal;
         s.error = v.error;
         s.sens = (uint8_t)((v.set.sens + 8) / 16);
@@ -272,6 +273,7 @@ detect::SeatView seatView(const DetectSeat& s) {
     v.exit = level(s.exit);
     v.floor = level(s.floor);
     v.peak = level(s.peak);
+    v.atThreshold = s.atThreshold;
     v.cal = s.cal;
     v.error = s.error;
     return v;
@@ -284,7 +286,7 @@ bool detectDiffers(const Detect& a, const Detect& b) {
     auto moved = [](uint8_t x, uint8_t y) { return !x != !y || abs(x - y) > 4; };
     for (unsigned k = 0; k < kSeats; ++k) {
         const DetectSeat &p = a.seats[k], &q = b.seats[k];
-        if (p.own != q.own || p.autoOn != q.autoOn || p.adapt != q.adapt || p.cal != q.cal || p.error != q.error ||
+        if (p.atThreshold != q.atThreshold || p.own != q.own || p.autoOn != q.autoOn || p.adapt != q.adapt || p.cal != q.cal || p.error != q.error ||
             p.sens != q.sens || p.drop != q.drop || moved(p.enter, q.enter) || moved(p.exit, q.exit) ||
             moved(p.floor, q.floor) || moved(p.peak, q.peak))
             return true;
@@ -463,8 +465,11 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         out.detect.adapt = flags & 4;
         out.detect.sens = i.u8();
         out.detect.drop = i.u8();
-        for (unsigned k = 0; k < kSlotsPerReply; ++k)
-            if (!readDetectSeat(i, out.detect.seats[out.first + k])) return false;
+        for (unsigned k = 0; k < kSlotsPerReply; ++k) {
+            DetectSeat& seat = out.detect.seats[out.first + k];
+            if (!readDetectSeat(i, seat)) return false;
+            seat.atThreshold = flags >> (3 + k) & 1;
+        }
         return out.detectSum != 0;
     }
     case lorapkt::kTypeGateIdle:
@@ -669,7 +674,9 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         type = lorapkt::kTypeGateDetect;
         o.u8(first);
         o.u8(now.detectSum);
-        o.u8((uint8_t)((detect_.linked ? 1 : 0) | (detect_.autoOn ? 2 : 0) | (detect_.adapt ? 4 : 0)));
+        uint8_t at = 0;
+        for (unsigned k = 0; k < kSlotsPerReply; ++k) at |= (uint8_t)(detect_.seats[first + k].atThreshold << (3 + k));
+        o.u8((uint8_t)((detect_.linked ? 1 : 0) | (detect_.autoOn ? 2 : 0) | (detect_.adapt ? 4 : 0) | at));
         o.u8(detect_.sens);
         o.u8(detect_.drop);
         for (unsigned k = 0; k < kSlotsPerReply; ++k) writeDetectSeat(o, detect_.seats[first + k]);

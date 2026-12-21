@@ -603,7 +603,9 @@ void flyThroughOnly() {
     on.calibrate(1, detect::Step::Floor, 0);
     Trace beside;
     beside.points = {{0, 0}, {2.05, 0}, {2.1, 48}};
-    play(on, beside, 0, 70);
+    play(on, beside, 0, 100);
+    CHECK(on.view(0).cal == detect::Cal::Fly);   // time to power up, arm and take off
+    play(on, beside, 100, 2 + detect::kFlyCalUs / 1e6 + 1);
     CHECK(on.view(0).cal == detect::Cal::Failed && on.view(0).error == detect::CalError::Timeout);
     CHECK(isnan(on.view(0).peak));
 

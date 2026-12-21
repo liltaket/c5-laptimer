@@ -243,6 +243,7 @@ SeatView Detector::view(unsigned seat) const {
     if (s.sampled) {
         v.enter = enterFor(s, s.threshold);
         v.exit = exitFor(s, v.enter);
+        v.atThreshold = v.enter == s.threshold;
     } else {
         v.enter = v.exit = NAN;
     }

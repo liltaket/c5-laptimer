@@ -60,7 +60,9 @@ constexpr float kTopDb = 3 * kDb;           // a pass's top, whatever was outsid
 // Calibration. The floor step goes on to the fly-through by itself.
 constexpr uint64_t kFloorCalUs = 2000000;
 constexpr float kFloorCalSpread = 6 * kDb;  // more above the mean: a transmitter is on
-constexpr uint64_t kFlyCalUs = 60000000;
+// Counted from the floor step's end: every pilot has to power the drone, get
+// video, arm and fly through.
+constexpr uint64_t kFlyCalUs = 180000000;
 constexpr float kFlyMinHeight = 12 * kDb;   // a fly-through rises at least this over the floor
 // Longer over half its height is no fly-through: a transmitter turned on or
 // carried around beside the timer. The step waits on for a real one.
@@ -106,6 +108,7 @@ struct SeatView {
     bool own;
     Settings set;        // its own set (in force when own and not linked)
     float enter, exit;   // in force now
+    bool atThreshold;    // enter is the seat's LapRF threshold, not from the peak or the floor
     float floor, peak;
     Cal cal;
     CalError error;

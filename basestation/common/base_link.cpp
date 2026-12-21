@@ -817,7 +817,10 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         if (!detectjson::settings(detect_.linked, gate::sharedSettings(detect_), part, sizeof part)) j.full = true;
         j.add("\"detect\":{%s,\"seats\":[", part);
         for (unsigned i = 0; i < gate::kSeats; ++i) {
-            if (!detectjson::seat(gate::seatView(detect_.seats[i]), part, sizeof part)) j.full = true;
+            detect::SeatView v = gate::seatView(detect_.seats[i]);
+            // Exactly the slot's t, by which the page tells that it is in force.
+            if (v.atThreshold && slotPages_ == kAllPages) v.enter = slots_[i].threshold;
+            if (!detectjson::seat(v, part, sizeof part)) j.full = true;
             j.add("%s%s", i ? "," : "", part);
         }
         j.add("]},");

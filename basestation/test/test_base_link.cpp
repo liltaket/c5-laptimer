@@ -1013,10 +1013,11 @@ static void testDetect() {
     CHECK(status == 400);
     laprf::PassFinder::Pass found;   // one reading, so seat 1 has levels
     t.detector.sample(0, 500, 1000000, 1000, &found);
+    CHECK(t.state.slots[0].threshold == 1000);
     a.run(1500);
     s = a.api("GET", "/api/state", "");
     CHECK(has(s, "\"detect\":{\"linked\":true,\"auto\":true,\"adapt\":true,\"sens\":640,\"drop\":160,\"seats\":[{\"own\":false"));
-    CHECK(has(s, "\"enter\":1008") && has(s, "\"cal\":\"idle\""));   // the LapRF threshold of 1000, to 16 units
+    CHECK(has(s, "\"enter\":1000") && has(s, "\"cal\":\"idle\""));   // the seat's own threshold, not rounded
     CHECK(t.detectReads == 2);
     a.run(5000);
     CHECK(t.detectReads == 2);   // nothing changed

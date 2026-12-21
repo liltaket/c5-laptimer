@@ -24,7 +24,8 @@
 //                             cmd=restart (the timer; not while a race runs)
 //
 // detect in /api/state: the timer's pass detection (detect_json.h), its
-// levels, sens and drop to 16 units and cal_at always null over the link;
+// levels, sens and drop to 16 units (enter is exactly the slot's t while that
+// is what starts a pass) and cal_at always null over the link;
 // null from an older timer or before it is read.
 //
 // cmd.error says why the last command of a kind was not carried out: the
