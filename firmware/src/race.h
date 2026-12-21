@@ -31,7 +31,9 @@ void pass(uint8_t seat, uint64_t atUs);
 // auto-starts the next, saves a changed format.
 void poll();
 // A LapRF client's race state (0 stopped, 1-2 running): one connected
-// here, and one at a base station (gate link). lapRFRace() is either's.
+// here, and one at a base station (gate link), forgotten by poll() after
+// gate::kLapRFRaceForgetMs without word (a lost stop, a base station gone).
+// lapRFRace() is either's.
 void setLapRFRace(uint8_t state);
 void setLinkLapRFRace(uint8_t state);
 uint8_t lapRFRace();

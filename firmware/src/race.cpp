@@ -22,6 +22,7 @@ struct Stored {
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 racelogic::Session session;
 uint8_t lapRFHere = 0, lapRFLink = 0;
+uint32_t lapRFLinkMs = 0;   // when a base station last told it
 uint8_t lapRF = 0;   // either's, what the rounds wait for
 bool unsaved = false;
 esp_timer_handle_t startTimer;
@@ -168,6 +169,14 @@ void poll() {
         armStart(startMs);
         ESP_LOGW(kTag, "next round staged");
     }
+    portENTER_CRITICAL(&lock);
+    bool forget = lapRFLink && nowMs() - lapRFLinkMs > gate::kLapRFRaceForgetMs;
+    portEXIT_CRITICAL(&lock);
+    if (forget) {
+        ESP_LOGW(kTag, "a base station's LapRF race not heard of for %lu s: forgotten",
+                 (unsigned long)(gate::kLapRFRaceForgetMs / 1000));
+        setLinkLapRFRace(0);
+    }
     save();
 }
 
@@ -175,6 +184,7 @@ namespace {
 void setLapRF(uint8_t* which, uint8_t state) {
     portENTER_CRITICAL(&lock);
     *which = state;
+    if (which == &lapRFLink) lapRFLinkMs = nowMs();
     uint8_t was = lapRF;
     lapRF = lapRFHere ? lapRFHere : lapRFLink;
     uint8_t now = lapRF;

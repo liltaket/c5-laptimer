@@ -137,7 +137,6 @@ struct Shown {
 portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
 int64_t nextStartUs, nextNoiseUs, lastAnswerUs = INT64_MIN / 2;
-int64_t lapRFToldUs = 0;   // when a base station last told its LapRF client's race (kCmdLapRFRace)
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
 ota::Device* device;
@@ -182,7 +181,6 @@ bool execute(const gate::Poll& q) {
             break;
         }
         race::setLinkLapRFRace(q.args[0]);
-        lapRFToldUs = esp_timer_get_time();
         break;
     case gate::kCmdRaceStop:
         race::stop();
@@ -452,8 +450,6 @@ void poll(int64_t nowUs) {
             otaesp::restartIfAsked();
             followUpdate();
         }
-        // A stop that got lost, or a base station gone: the timer may rest again.
-        if (nowUs - lapRFToldUs > gate::kLapRFRaceForgetMs * 1000LL) race::setLinkLapRFRace(0);
         bool polled = nowUs - lastAnswerUs < kPolledUs;
         bool slow = radio.modulation() == air::kModulation;
         if (radio.ready() && nowUs >= nextNoiseUs && !polled && !heard && slow) {
