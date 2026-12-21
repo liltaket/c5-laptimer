@@ -1437,7 +1437,9 @@ void passingTests() {
     epochCore.sample(0, 900, 120000);
     std::vector<uint8_t> setTime;
     tlv64(setTime, 0x02, 1700000000000ULL);
+    CHECK(!epochCore.timeSet());
     send(epochCore, kTime, setTime, 125000);
+    CHECK(epochCore.timeSet());
     epochCore.sample(0, 960, 140000);
     epochCore.sample(0, 500, 150000);
     // The clock set in the middle of a pass keeps the pass, at its time on
