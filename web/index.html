@@ -339,7 +339,7 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 @keyframes dockin{from{opacity:0;transform:translateY(6px)}}
 .banner b{color:var(--ink);font-weight:550}
 .cta[disabled],.btn[disabled]{opacity:.45;cursor:default}
-.cta.busy[disabled]{opacity:.8;animation:busy .9s ease-in-out infinite alternate}   /* sent, waiting for the timer */
+.cta.busy[disabled],.btn.busy[disabled]{opacity:.8;animation:busy .9s ease-in-out infinite alternate}   /* sent, waiting for the timer */
 @keyframes busy{to{opacity:.5}}
 .chs{border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .chs-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
@@ -1606,10 +1606,14 @@ async function loadTimer() {
 const post = (path, data) => api(path, new URLSearchParams(data).toString());
 async function saveChannels() {
   const jobs = draft.map((d, i) => ({d, i})).filter(({d, i}) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz || d.t !== st.slots[i].t);
-  for (const {d, i} of jobs) {
-    if (d.on && (d.mhz < MIN_MHZ || d.mhz > MAX_MHZ)) { toast(`Channel ${i + 1}: ${d.mhz} MHz is outside ${MIN_MHZ}-${MAX_MHZ}`); return; }
-    await command(`cmd=slot&seat=${i}&on=${d.on ? 1 : 0}&mhz=${d.mhz}&t=${Math.max(0, Math.min(4096, Math.round(d.t)))}`);
-  }
+  const bad = jobs.find(({d}) => d.on && (d.mhz < MIN_MHZ || d.mhz > MAX_MHZ));
+  if (bad) { toast(`Channel ${bad.i + 1}: ${bad.d.mhz} MHz is outside ${MIN_MHZ}-${MAX_MHZ}`); return; }
+  const btn = document.querySelector("[data-act=savech]"), label = btn.textContent;
+  btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Sending…";   // one command per channel: say so, and take no second press
+  try {
+    for (const {d, i} of jobs) await command(`cmd=slot&seat=${i}&on=${d.on ? 1 : 0}&mhz=${d.mhz}&t=${Math.max(0, Math.min(4096, Math.round(d.t)))}`);
+  } catch (e) { btn.disabled = false; btn.classList.remove("busy"); btn.textContent = label; throw e; }
+  btn.classList.remove("busy"); btn.textContent = "Sent";
   toast("Sent: the timer saves them"); draft = null;
   setTimeout(() => { if (view === "settings") renderSettings(); }, 1500);
 }
