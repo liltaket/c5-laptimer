@@ -716,7 +716,7 @@ static void testLapRFRace() {
     a.link.setLapRF(true, 2);
     CHECK(has(a.api("GET", "/api/state", ""), "\"laprf\":{\"client\":true,\"race\":2}"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=start"), "LiveTime"));
-    CHECK(a.link.busy(a.now));
+    CHECK(a.link.busy(a.now) && strstr(a.link.raceHold(), "LiveTime"));
     a.link.setLapRF(true, 0);
     CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=0"), "\"ok\":true"));
 }
@@ -846,6 +846,27 @@ static void testRaceRebuild() {
           !a.link.round(6).endMs);
 }
 
+// Auto-start counting down holds back a firmware update, with the reason.
+static void testAutoStartHold() {
+    Timer t(35);
+    Air a(&t);
+    a.run(1500);
+    CHECK(!a.link.raceHold());
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=format&auto=60&laps=1&holeshot=0&min_lap_ms=0"), "\"ok\":true"));
+    a.run(1000);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=0"), "\"ok\":true"));
+    a.run(1000);
+    CHECK(a.link.raceHold() && strstr(a.link.raceHold(), "race is running"));
+    t.session.pass(0, t.state.nowMs);   // the one lap: the round ends
+    t.state.race = gate::kRaceStopped;  // as race::snapshot() then says
+    a.run(1500);
+    CHECK(t.session.state() == racelogic::State::Waiting && a.link.raceHold() &&
+          strstr(a.link.raceHold(), "auto-start"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=stop"), "\"ok\":true"));
+    a.run(1500);
+    CHECK(t.session.state() == racelogic::State::Idle && !a.link.raceHold());
+}
+
 int main() {
     testConnectAndSlots();
     testSlotsReadAgain();
@@ -870,6 +891,7 @@ int main() {
     testLapRFRace();
     testOlderTimer();
     testRaceRebuild();
+    testAutoStartHold();
     testBridgePasses();
     testBridgeRace();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);

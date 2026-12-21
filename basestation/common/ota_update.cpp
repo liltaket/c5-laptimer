@@ -34,7 +34,7 @@ const char* errorText(ota::Error e) {
     case ota::Error::None: return "no error";
     case ota::Error::BadManifest: return "the timer does not understand the update (firmware too old?)";
     case ota::Error::BadSignature: return "the update is not signed with the timer's key";
-    case ota::Error::Racing: return "a race is running, or passes wait to be sent";
+    case ota::Error::Racing: return "a race, auto-start or LiveTime is running, or passes wait to be sent";
     case ota::Error::Battery: return "the timer's battery is too low for an update";
     case ota::Error::OnTrial: return "the timer's image is still on trial";
     case ota::Error::TooBig: return "the image is larger than the timer's app slot";
@@ -159,6 +159,7 @@ bool Updater::start(uint32_t nowMs, const char** why) {
     part_ = kMaxParts;
     mode_ = fallbacks_ = 0;
     sent_ = resent_ = acks_ = reqs_ = 0;
+    heard_ = badCrc_ = sentBefore_ = 0;
     rate_ = 0;
     rateMs_ = rateBytes_ = 0;
     holdUntilMs_ = 0;
@@ -250,7 +251,7 @@ void Updater::check(uint32_t nowMs) {
     const ota::Info& i = link_.otaInfo();
     if (i.updateMode) return fail(nowMs, "the timer is still in update mode from before: told to leave it, try again");
     if (i.onTrial) return fail(nowMs, "the timer's image is still on trial: wait until it is kept");
-    if (link_.race() != gate::kRaceStopped) return fail(nowMs, "a race is running");
+    if (const char* why = link_.raceHold()) return fail(nowMs, why);
     const hw::Power* p = link_.power();
     if (p && !ota::batteryAllows(*p)) return fail(nowMs, "the timer's battery is too low: charge it first");
     if (link_.waiting()) {   // passes still coming in: they go first
@@ -279,7 +280,9 @@ void Updater::check(uint32_t nowMs) {
 
 void Updater::nextBurst() {
     queued_ = at_ = 0;
-    uint32_t limit = (uint32_t)next_ + room_;
+    // Only pieces the next ack can tell about: one sent past its bits would
+    // be sent again while an earlier piece is still missing.
+    uint32_t limit = (uint32_t)next_ + (room_ < ota::kAckBits ? room_ : ota::kAckBits);
     if (limit > total_) limit = total_;
     for (uint32_t i = next_; i < limit && queued_ < kBurst; ++i) {
         uint32_t k = i - next_;
@@ -476,6 +479,14 @@ bool Updater::received(const uint8_t* data, size_t n, uint32_t nowMs) {
     if (!lorapkt::decode(data, n, pkt) || pkt.type != lorapkt::kTypeOtaAck) return false;
     if (!ota::decodeAck(pkt, a) || a.net != gate::kDefaultNet || a.boot != link_.boot() || !onAir_) return true;
     link_.heardUpdate(nowMs);
+    if (acks_) {   // the timer's counts since its last ack (a few dozen at most: no wrap)
+        heard_ += (uint8_t)(a.heard - lastHeard_);
+        badCrc_ += (uint8_t)(a.badCrc - lastBadCrc_);
+    } else {
+        sentBefore_ = sent_;   // what the first ack's counts already cover
+    }
+    lastHeard_ = a.heard;
+    lastBadCrc_ = a.badCrc;
     ++acks_;
     lastAckMs_ = nowMs;
     waitAck_ = false;
@@ -502,8 +513,13 @@ bool Updater::received(const uint8_t* data, size_t n, uint32_t nowMs) {
         rateBytes_ = bytes;
     }
     if (next_ >= total_) {
-        log(nowMs, "all %lu bytes sent (%lu pieces, %lu again)", (unsigned long)manifest_[part_].payloadSize,
-            (unsigned long)sent_, (unsigned long)resent_);
+        if (heard_)
+            log(nowMs, "all %lu bytes sent (%lu pieces, %lu again); timer: %lu heard, %lu bad CRC, %lu lost",
+                (unsigned long)manifest_[part_].payloadSize, (unsigned long)sent_, (unsigned long)resent_,
+                (unsigned long)heard_, (unsigned long)badCrc_, (unsigned long)lost());
+        else
+            log(nowMs, "all %lu bytes sent (%lu pieces, %lu again)", (unsigned long)manifest_[part_].payloadSize,
+                (unsigned long)sent_, (unsigned long)resent_);
         toSlow(nowMs);
         enter(Step::Verify, nowMs);
         return true;
@@ -597,9 +613,13 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
         if (step_ == Step::Send && rate_ > 1) j.add("\"eta_s\":%lu,", (unsigned long)((m->payloadSize - done) / rate_ + 1));
         else j.add("\"eta_s\":null,");
         const air::Modulation& f = kFastModes[mode_ < kModes ? mode_ : kModes - 1];
-        j.add("\"sf\":%u,\"bw_khz\":%lu,\"pieces\":%lu,\"again\":%lu,\"acks\":%lu,\"asks\":%lu,\"fallbacks\":%u},", f.sf,
+        j.add("\"sf\":%u,\"bw_khz\":%lu,\"pieces\":%lu,\"again\":%lu,\"acks\":%lu,\"asks\":%lu,\"fallbacks\":%u,", f.sf,
               (unsigned long)(f.bwHz / 1000), (unsigned long)sent_, (unsigned long)resent_, (unsigned long)acks_,
               (unsigned long)reqs_, fallbacks_);
+        if (heard_)
+            j.add("\"heard\":%lu,\"bad_crc\":%lu,\"lost\":%lu},", (unsigned long)heard_, (unsigned long)badCrc_,
+                  (unsigned long)lost());
+        else j.add("\"heard\":null,\"bad_crc\":null,\"lost\":null},");
     } else {
         j.add("\"send\":null,");
     }
