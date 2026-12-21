@@ -17,7 +17,9 @@
   The API both answer:
     GET  /api/state?since=N
          {via: "timer" | "gate", run, link: the radio link (gate) or null:
-                {up, loss, to_timer and from_timer: {loss, rssi, snr}, snr_floor, ...;
+                {up, loss, to_timer and from_timer: {loss, rssi, snr}, snr_floor, age (ms since
+                 the last answer), poll_ms, idle (polling about every 2 s: no race, no pass
+                 for 5 min and no command for 60 s; age then reaches about 2.3 s), ...;
                  from_timer also has noise and noise_peak: the base station's
                  noise floor in dBm, mean and highest per half second, or null},
           timer: {boot, race (0 stopped, 1 waiting for the start, 2 running),
@@ -986,6 +988,7 @@ function linkQuality(L) {
   if (q == 2) return {q, to, from, word: "Good", cls: "good", tip: "Passes and commands arrive, now and then one poll later."};
   return {q, to, from, word: "Weak", cls: "check", tip: `${to < from ? "The timer misses polls" : "Replies from the timer go missing"}, so passes and commands arrive late. Raise the antennas, or move the base station closer.`};
 }
+const msOrS = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 const barsIcon = q => `<span class="bars q${q}" aria-hidden="true"><i></i><i></i><i></i></span>`;
 // Both ways side by side: to the timer, and back from it.
 const dirText = (d, q) => !d || d.rssi == null ? "–"
@@ -1052,12 +1055,12 @@ function renderLink() {
       ${q.cls === "good" ? "" : `<p class="tip">${q.tip}</p>`}</section>${more}`;
     head = `<div class="qual"><span class="pill ${q.cls}">${q.word}</span><p>${q.tip}</p></div>`;
     rows = [
-      ["Gate link", L.up ? `Up, last answer ${L.age} ms ago` : L.polls ? "No answer" : "Starting"],
+      ["Gate link", L.up ? `Up, last answer ${msOrS(L.age)} ago` : L.polls ? "No answer" : "Starting"],
       ["↑ To the timer", dirText(L.to_timer, dirQuality(L.to_timer, L.snr_floor))],
       ["↓ From the timer", dirText(L.from_timer, dirQuality(L.from_timer, L.snr_floor))],
       ["Noise at base", nz != null ? `${nz} dBm${L.from_timer.noise_peak != null ? ` (peaks ${L.from_timer.noise_peak})` : ""}` : "–"],
       ["Answers missing", `${L.loss} % of the last polls`],
-      ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${L.poll_ms < 1000 ? `${L.poll_ms} ms` : `${(L.poll_ms / 1000).toFixed(1)} s`}` : "–"],
+      ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${msOrS(L.poll_ms)}${L.idle ? ", slower while nothing happens" : ""}` : "–"],
       ["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"],
       ["Polls answered", `${L.replies} of ${L.polls}`],
       ["Timer", st.timer ? `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
