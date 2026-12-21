@@ -63,7 +63,9 @@ namespace {
 
 const char* kTag = "lora";
 constexpr int64_t kNoiseEveryUs = 500000;   // one reading; the floor is the mean of kNoiseReadings
-constexpr int64_t kRetryUs = 60 * 1000000;
+// After a radio failure: started again in a second, then twice as long
+// each time it fails again soon after a start, up to a minute.
+constexpr int64_t kRetryFirstUs = 1000000, kRetryMaxUs = 60 * 1000000;
 constexpr int kNoiseReadings = 4;
 constexpr int64_t kPolledUs = 6000000;   // a base station answered this recently is polling (idle: every 2 s)
 // While a base station polls, the channel is quiet only for about 20 ms
@@ -137,6 +139,7 @@ struct Shown {
 portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
 int64_t nextStartUs, nextNoiseUs, lastAnswerUs = INT64_MIN / 2;
+int64_t startedUs, retryUs = kRetryFirstUs;   // the last start, and the wait after the next failure
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
 ota::Device* device;
@@ -284,6 +287,11 @@ void failed(const char* what) {
     const char* why = radio.error();
     if (shown.error != why) ESP_LOGE(kTag, "%s: %s", what, why);
     radio.powerDown();
+    // A radio that had been working long is started again soon.
+    int64_t nowUs = esp_timer_get_time();
+    if (nowUs - startedUs > kRetryMaxUs) retryUs = kRetryFirstUs;
+    nextStartUs = nowUs + retryUs;
+    retryUs = retryUs * 2 > kRetryMaxUs ? kRetryMaxUs : retryUs * 2;
     shown.state = "error";
     shown.error = why;
     shown.haveNoise = false;
@@ -291,7 +299,7 @@ void failed(const char* what) {
 
 // Chip up and receiving, or an error and a retry later.
 void start(int64_t nowUs) {
-    nextStartUs = nowUs + kRetryUs;
+    startedUs = nowUs;
     bool ok = radio.begin();
     uint16_t v = radio.firmwareVersion();
     shown.present = ok || (v != 0 && v != 0xFFFF);
