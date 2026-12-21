@@ -515,6 +515,58 @@ static void testBlackout() {
     CHECK(a.link.pass(120)->pass.id == 120 && a.link.pass(1)->pass.ms == 40000);
 }
 
+// Nothing to do: a poll every kIdleGapMs, the link still up, and a command
+// or the first pass as quick as before; a pass or a race keeps the pace fast.
+static void testIdlePace() {
+    Timer t(15);
+    Air a(&t, air::kModulation);
+    a.run(3000);
+    uint32_t exchange = a.airMs(gate::kPollBytes) + Air::kTurnMs + a.airMs(lorapkt::kHeader + 6);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":false"));   // the seat reads were commands
+    a.run(base::kBusyAfterCmdMs + 3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":true"));
+    CHECK(a.link.pollCycleMs() >= base::kIdleGapMs + exchange - 2 &&
+          a.link.pollCycleMs() <= base::kIdleGapMs + exchange + 60);
+    // A lost reply now and then: the link stays up.
+    a.loseDownEvery = 3;
+    bool alwaysUp = true;
+    for (int i = 0; i < 400; ++i) {
+        a.run(50);
+        alwaysUp = alwaysUp && a.link.linkUp(a.now);
+    }
+    a.loseDownEvery = 0;
+    CHECK(alwaysUp);
+    // A command goes out at once.
+    a.run(2000);
+    uint32_t start = a.now;
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=slot&seat=1&on=1&mhz=5800&t=900"), "\"ok\":true"));
+    while (!t.slotSets && a.now - start < 5000) a.run(1);
+    CHECK(t.slotSets == 1 && a.now - start <= 2 * cycleMs(a));
+    a.run(base::kBusyAfterCmdMs + 3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":true"));
+    // The first pass waits at most an idle gap, and the pace is fast again.
+    uint32_t worst = 0;
+    for (int i = 0; i < 2; ++i) {
+        uint32_t before = a.link.passCount();
+        t.station.addPass(0, 60000 + i, 0);
+        start = a.now;
+        while (a.link.passCount() == before && a.now - start < 10000) a.run(1);
+        if (a.now - start > worst) worst = a.now - start;
+        a.run(3000);
+    }
+    CHECK(worst <= base::kIdleGapMs + 2 * cycleMs(a));
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":false"));
+    CHECK(a.link.pollCycleMs() < base::kIdleGapMs / 4);   // a short or a status reply, no idle gap
+    // Five minutes after the last pass: idle again.
+    a.run(base::kBusyAfterPassMs);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":true"));
+    // A race keeps it fast, passes or not.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=1000"), "\"ok\":true"));
+    a.run(base::kBusyAfterPassMs + base::kBusyAfterCmdMs);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":false"));
+    CHECK(a.link.pollCycleMs() < base::kIdleGapMs / 4 && a.collisions == 0);
+}
+
 // A race start goes ahead of seat reads queued before it.
 static void testStartBeforeSeatReads() {
     Timer t(14);
@@ -547,6 +599,7 @@ int main() {
     testStartBeforeSeatReads();
     testPower();
     testClockReadBefore();
+    testIdlePace();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

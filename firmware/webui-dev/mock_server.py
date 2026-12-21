@@ -34,6 +34,10 @@ and the timer's GPS (searching at first, a fix after a minute):
 
     curl -X POST 'http://localhost:8080/mock/gps?state=fix'      # or search, setup, silent
 
+and, with --gate, the base station resting (a poll about every 2 s):
+
+    curl -X POST 'http://localhost:8081/mock/idle?on=1'
+
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
 """
@@ -95,6 +99,7 @@ class Board:
         self.power_at = time.monotonic()
         self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
         self.off_at = None   # when a power-off goes dark
+        self.idle = False       # /mock/idle: the base station polls about every 2 s
         self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
         self.gps_t0 = time.monotonic()
         self.boot()
@@ -224,13 +229,13 @@ class Board:
                "cmd": {"pending": 0, "failed": 0, "error": None}}
         if self.gate:
             rssi = -62 + self.rng.randint(-2, 2)
-            out["link"] = {"up": True, "age": self.rng.randint(20, 180), "rssi": rssi, "snr": 9,
+            out["link"] = {"up": True, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
                            "loss": self.rng.choice((0, 0, 0, 1)), "rtt_ms": 36, "polls": self.polls,
                            "replies": self.polls - self.polls // 300,
                            "to_timer": {"loss": self.rng.choice((0, 0, 4, 9)), "rssi": rssi - 8, "snr": 3.5},
                            "from_timer": {"loss": self.rng.choice((0, 0, 1)), "rssi": rssi, "snr": 9,
                                           "noise": -105 + self.rng.randint(-1, 1), "noise_peak": -98 + self.rng.randint(-2, 2)},
-                           "sf": 10, "bw_khz": 406, "snr_floor": -15.0, "poll_ms": self.rng.randint(200, 350),
+                           "sf": 10, "bw_khz": 406, "snr_floor": -15.0, "poll_ms": 2220 if self.idle else self.rng.randint(200, 350),
                            "modem": "c5-gate-modem 5 radio 0, 2482000 kHz, SF10 406 kHz wide, -8 dBm"}
         else:
             out["scan"] = self.scan_state
@@ -379,6 +384,9 @@ class Handler(BaseHTTPRequestHandler):
             state = parse_qs(url.query).get("state", [""])[0]
             b.gps_state = state if state in ("fix", "search", "setup", "silent") else None
             return self.send(200, f"gps {b.gps_state or 'automatic'}\n", "text/plain")
+        if path == "/mock/idle":
+            b.idle = parse_qs(url.query).get("on", ["1"])[0] != "0"
+            return self.send(200, f"idle {b.idle}\n", "text/plain")
         if path == "/mock/scan":
             b.scan_state = parse_qs(url.query).get("state", ["scanning"])[0]
             return self.send(200, f"scan {b.scan_state}\n", "text/plain")

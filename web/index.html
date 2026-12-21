@@ -17,7 +17,9 @@
   The API both answer:
     GET  /api/state?since=N
          {via: "timer" | "gate", run, link: the radio link (gate) or null:
-                {up, loss, to_timer and from_timer: {loss, rssi, snr}, snr_floor, ...;
+                {up, loss, to_timer and from_timer: {loss, rssi, snr}, snr_floor, age (ms since
+                 the last answer), poll_ms, idle (polling about every 2 s: no race, no pass
+                 for 5 min and no command for 60 s; age then reaches about 2.3 s), ...;
                  from_timer also has noise and noise_peak: the base station's
                  noise floor in dBm, mean and highest per half second, or null},
           timer: {boot, race (0 stopped, 1 waiting for the start, 2 running),
@@ -93,29 +95,27 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .tabs svg{flex:none}
 .tabs [aria-current=page]{background:var(--line-2);color:var(--ink);font-weight:500}
 /* status: the timer's GPS and battery and the connection, in one button that opens the status panel */
-.stat{margin-top:auto;display:flex;flex-direction:column;align-items:stretch;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;font-size:13px;color:var(--ink-2);text-align:left}
-.sticons{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.sticons:empty{display:none}
-.stat .lk{display:flex;align-items:center;gap:7px;white-space:nowrap}
-.sticons:not(:empty) + .lk{padding-top:10px;border-top:1px solid var(--line)}
-.stat .lk > span{display:flex}
-.stat b{display:block;width:7px;height:7px;border-radius:50%;background:var(--go)}
+/* in the sidebar: battery, GPS and link in equal columns, each with one word under it */
+.stat{margin-top:auto;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;align-items:center;padding:10px 4px 9px;border:1px solid var(--line);border-radius:12px;color:var(--ink-2)}
+.sticons{display:contents}
+.si{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
+.si > span{display:flex;align-items:center;height:16px}
+.si small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--ink-3)}
+.stat b{display:block;width:9px;height:9px;border-radius:50%;background:var(--go)}
 .stat b.down{background:var(--stop)} .stat b.wait{background:var(--warn)}
 .gp{display:inline-flex;color:var(--ink-3)}
 .gp.ok{color:var(--go)} .gp.warn{color:var(--warn)} .gp.bad{color:var(--stop)}
-.pw{display:inline-flex;align-items:center;gap:5px}
-.pw .batt{color:var(--ink)} .pw.low,.pw.low .batt{color:var(--stop)}
+.pw{display:inline-flex}
+/* the battery: its level inside, green while it charges, red when low */
+.batt{color:var(--ink)} .batt.chg{color:var(--go)} .pw.low .batt{color:var(--stop)}
 @media (min-width:721px) and (max-width:1099px){
   :root{--nav-w:76px}
   header{align-items:center;padding:14px 8px calc(14px + env(safe-area-inset-bottom))}
   .brand{padding:0;margin-bottom:18px}
   .brand .wm{display:none}
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;width:60px;height:56px;padding:0;font-size:11px}
-  .stat{width:60px;align-items:center;padding:10px 4px}
-  .sticons{flex-direction:column;gap:10px}
-  .pw{flex-direction:column;gap:2px;font-size:11px}
-  #livetxt{display:none}
-  .sticons:not(:empty) + .lk{padding-top:10px}
+  .stat{grid-auto-flow:row;gap:14px;width:60px;padding:12px 4px}
+  .si small{display:none}
 }
 @media (max-width:720px){
   :root{--nav-w:0px}
@@ -126,10 +126,8 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:2px max(6px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px,env(safe-area-inset-left));border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px)}
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;height:56px;padding:0;border-radius:0;font-size:11px;font-weight:500;color:var(--ink-3)}
   .tabs [aria-current=page]{background:none;color:var(--ink)}
-  .stat{margin:0 0 0 auto;flex-direction:row;align-items:center;gap:10px;height:36px;padding:0 12px;border-radius:999px}
-  .sticons{gap:9px}
-  .sticons:not(:empty) + .lk{padding:0 0 0 9px;border-top:0;border-left:1px solid var(--line)}
-  #livetxt{display:none}
+  .stat{margin:0 0 0 auto;grid-auto-columns:auto;gap:12px;height:36px;padding:0 12px;border-radius:999px}
+  .si small{display:none}
 }
 @media (max-width:360px){.brand .wm{display:none}}
 /* the status panel */
@@ -140,13 +138,21 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .spop h4 > span:not(.pill){font-weight:400;color:var(--ink-3)}
 .spop .pill{height:20px;font-size:11.5px;padding:0 8px}
 .spop .tip{margin:0 0 10px;color:var(--ink-3);font-size:12.5px;line-height:1.4}
-.spop .dirs2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
-.spop .dir{display:flex;flex-direction:column;gap:3px;padding:8px 10px;border:1px solid var(--line-2);border-radius:9px;background:var(--raise)}
-.spop .dir .k{font-size:11.5px;color:var(--ink-3)}
-.spop .dir b{display:flex;align-items:center;gap:6px;font-weight:550;font-size:14px}
-.spop .dir small{font-size:11.5px;color:var(--ink-3);white-space:nowrap}
-.spop dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0}
-.spop dt{color:var(--ink-3)} .spop dd{margin:0;text-align:right;display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.spop .pb{padding:14px 16px 12px}
+.pb-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;color:var(--ink-3)}
+.pb-top b{font-size:28px;font-weight:600;letter-spacing:-.03em;line-height:1.1;color:var(--ink)}
+.pb-top b.w{font-size:16px;letter-spacing:-.01em}
+.pbar{height:6px;border-radius:3px;background:var(--line-2);margin:8px 0;overflow:hidden}
+.pbar i{display:block;height:100%;border-radius:3px;background:var(--ink)}
+.pbar.chg i{background:var(--go)} .pbar.low i{background:var(--stop)}
+.pb-line{display:flex;justify-content:space-between;gap:12px;color:var(--ink-2)} .pb-line .t{color:var(--ink-3)}
+.spop .pl{padding:4px 16px 6px}
+.pr{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:10px;height:38px;font-size:13.5px}
+.pr + .pr{border-top:1px solid var(--line-2)}
+.pr .ic{display:flex;justify-content:center}
+.pr .ic b{width:8px;height:8px;border-radius:50%;background:var(--go)} .pr .ic b.down{background:var(--stop)}
+.pr .v{color:var(--ink-2)} .pr .v.bad{color:var(--stop)} .pr .v.check{color:var(--warn)}
+.spop .pl .tip{margin:0 0 8px}
 .spop .more{display:flex;justify-content:space-between;padding:10px 14px 8px;border-top:1px solid var(--line-2);font-size:12.5px}
 .spop .more a{color:var(--ink-2);text-decoration:none}
 .seg{display:inline-flex;position:relative;background:var(--line-2);border-radius:10px;padding:3px}
@@ -179,6 +185,10 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .cd.big{width:14px;height:14px}
 .n{font-size:15px;white-space:nowrap}
 .n.fast{font-weight:600}
+/* a race to a few laps shows them as dots that fill in; the leader's row is lit */
+.ldots{display:inline-flex;gap:4px;vertical-align:middle} .ldots i{width:9px;height:9px;border:1.5px solid var(--ink-3);border-radius:50%;box-sizing:border-box}
+.ldots i.on{background:var(--c);border-color:var(--c)}
+.row.lead{background:color-mix(in srgb,var(--ink) 4%,transparent)} .row.lead .pos{color:var(--ink);font-weight:600}
 .empty{color:var(--ink-3);font-size:14px;padding:16px 8px;margin:0}
 
 /* session panel */
@@ -286,7 +296,11 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .pop div{display:flex;justify-content:space-between;gap:12px;padding:8px 10px}
 .pop div span:first-child{color:var(--ink-2);flex:none}
 .pop div span:last-child{text-align:right}
-.banner{margin:24px 0 0;padding:12px 16px;border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));border-radius:10px;font-size:14px;color:var(--ink-2)}
+/* a warning floats over the page, so its coming and going moves nothing */
+.banner{position:fixed;z-index:24;bottom:20px;left:calc(var(--nav-w) + (100vw - var(--nav-w)) / 2);transform:translateX(-50%);width:max-content;max-width:min(620px,calc(100vw - var(--nav-w) - 32px));display:flex;align-items:baseline;gap:10px;padding:11px 16px;border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));border-radius:12px;background:var(--bg);box-shadow:0 12px 40px rgba(0,0,0,.18);font-size:14px;color:var(--ink-2);animation:bannerin .25s ease-out}
+.banner i{flex:none;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--warn)}
+@keyframes bannerin{from{opacity:0;transform:translate(-50%,8px)}}
+@media (max-width:720px){.banner{bottom:calc(72px + env(safe-area-inset-bottom))}}
 .banner b{color:var(--ink);font-weight:550}
 .cta[disabled],.btn[disabled]{opacity:.45;cursor:default}
 .chs{border:1px solid var(--line);border-radius:14px;overflow:hidden}
@@ -311,8 +325,6 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .pill.check{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
 .pill.bad{background:color-mix(in srgb,var(--stop) 14%,transparent);color:var(--stop)}
 .pill.wait{background:var(--line-2);color:var(--ink-3)}
-.qual{display:flex;align-items:center;gap:12px;padding:10px;border-bottom:1px solid var(--line-2);margin-bottom:4px}
-.qual p{margin:0;font-size:13px;color:var(--ink-2)}
 /* signal view */
 .sig{padding:36px 0 120px}
 .sig-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:24px}
@@ -340,8 +352,8 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .hwgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
 .hwc{border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .hwc h3{color:var(--ink);font-size:14px;font-weight:550;margin:0 0 8px}
-.hwc dl{margin:0;display:grid;grid-template-columns:1fr auto;gap:5px 12px;font-size:13px}
-.hwc dt{color:var(--ink-2)} .hwc dd{margin:0;text-align:right}
+.hwc dl,.kvl{margin:0;display:grid;grid-template-columns:1fr auto;gap:5px 12px;font-size:13px}
+.hwc dt,.kvl dt{color:var(--ink-2)} .hwc dd,.kvl dd{margin:0;text-align:right}
 .hwc dd.bad{color:var(--stop)} .hwc dd.warn{color:var(--warn)} .hwc dd.ok{color:var(--go)} .hwc dd.unk{color:var(--ink-3)}
 .note{font-size:13px;color:var(--ink-2);margin:10px 0 0;white-space:pre-wrap}
 .note.bad{color:var(--stop)} .note.ok{color:var(--go)}
@@ -353,14 +365,39 @@ input[type=color]{width:40px;height:30px;border:1px solid var(--line);border-rad
 input[type=range]{accent-color:var(--ink);width:170px}
 .links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}
 /* the timer's battery */
-.bbig.low,.bbig.low .batt{color:var(--stop)}
-.banner.bad{border-color:color-mix(in srgb,var(--stop) 45%,var(--line))}
-.bstat{display:flex;align-items:center;gap:28px;flex-wrap:wrap;padding:16px 18px;border:1px solid var(--line);border-radius:14px;margin-bottom:6px}
-.bbig{display:flex;align-items:center;gap:14px}
-.bbig b{display:block;font-size:26px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
-.bbig small{display:block;font-size:13px;color:var(--ink-3)}
-.bkv{display:grid;grid-template-columns:auto auto;gap:4px 16px;margin:0;font-size:14px}
-.bkv dt{color:var(--ink-3)} .bkv dd{margin:0} .bkv dd.bad{color:var(--stop)} .bkv dd.warn{color:var(--warn)}
+.banner.bad{border-color:color-mix(in srgb,var(--stop) 45%,var(--line))} .banner.bad i{background:var(--stop)}
+/* a card says one thing large (the battery, the gate link), then a few facts, each a label over a value */
+.card{border:1px solid var(--line);border-radius:14px;margin-bottom:6px;overflow:hidden}
+.hero{padding:16px 18px 14px}
+.hero .pb-top{font-size:14px}
+.hero .pb-top b{display:inline-flex;align-items:center;gap:10px;font-size:32px}
+.hero .pb-top b.w{font-size:20px}
+.hero .pb-line{font-size:14px}
+.hero b.good{color:var(--go)} .hero b.check{color:var(--warn)} .hero b.bad{color:var(--stop)} .hero b.wait{color:var(--ink-3)}
+.hero .bars{height:20px;gap:3px} .hero .bars i{width:5px;border-radius:1.5px}
+.hero .bars i:nth-child(1){height:8px} .hero .bars i:nth-child(2){height:14px} .hero .bars i:nth-child(3){height:20px}
+/* each fact draws the lines on its left and top; the card clips those along its edge, so rows that wrap stay ruled */
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.facts > div{display:flex;flex-direction:column;gap:3px;min-width:0;padding:11px 18px 12px;box-shadow:-1px 0 0 var(--line-2),0 -1px 0 var(--line-2)}
+.facts small{font-size:12px;color:var(--ink-3)}
+.facts b{display:flex;align-items:center;gap:7px;font-size:15px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.facts span{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.facts b.warn{color:var(--warn)} .facts b.bad{color:var(--stop)}
+.facts i.st{flex:none;width:8px;height:8px;border-radius:50%;background:var(--go)}
+.facts i.st.warn{background:var(--warn)} .facts i.st.bad{background:var(--stop)} .facts i.st.unk{background:var(--line)}
+@media (max-width:720px){   /* on a phone each fact is a row: the label left, the value right */
+  .hero{padding:14px 16px 12px}
+  .facts{grid-template-columns:1fr}
+  .facts > div{flex-direction:row;align-items:baseline;gap:8px;padding:11px 16px}
+  .facts small{flex:1;font-size:13.5px}
+}
+/* the numbers behind a card, folded away for those who want them */
+details.deep{margin-top:8px}
+details.deep summary{display:flex;align-items:center;gap:8px;padding:6px 0;list-style:none;cursor:pointer;font-size:13.5px;color:var(--ink-2)}
+details.deep summary::-webkit-details-marker{display:none}
+details.deep summary::before{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+details.deep[open] summary::before{transform:rotate(45deg)}
+details.deep .kvl{padding:6px 2px 2px}
 .seg button[disabled],.sw[disabled]{opacity:.45;cursor:default}
 .links a{color:var(--ink)}
 /* touch screens (iPad, iPhone; the script sets .touch): fingers need about 44 px, iOS zooms into inputs under 16 px */
@@ -530,7 +567,7 @@ button,a,input,select,.row{touch-action:manipulation}
     <button data-nav="signal"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20v-3M9 20v-7M14 20V9M19 20V4"/></svg><span>Signal</span></button>
     <a id="setlink" href="#settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></a>
   </nav>
-  <button class="stat" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="sticons" id="sticons"></span><span class="lk"><span id="liveicon"><b class="wait"></b></span><span id="livetxt">Connecting</span></span></button>
+  <button class="stat" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="sticons" id="sticons"></span><span class="si lk"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span></button>
 </header>
 <div class="spop" id="pop" hidden></div>
 <main class="page" id="main"></main>
@@ -539,6 +576,26 @@ button,a,input,select,.row{touch-action:manipulation}
 <script>
 {
 const $ = id => document.getElementById(id);
+// Put new HTML into an element, changing only the text and attributes that differ: a panel that
+// updates several times a second then keeps its nodes, its scroll position and the tap under a finger.
+function morph(el, html) {
+  const t = document.createElement("template"); t.innerHTML = html;
+  (function sync(a, b) {
+    const an = [...a.childNodes], bn = [...b.childNodes];
+    bn.forEach((y, i) => {
+      const x = an[i];
+      if (!x) a.appendChild(y.cloneNode(true));
+      else if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) a.replaceChild(y.cloneNode(true), x);
+      else if (x.nodeType === 3) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; }
+      else if (x.nodeType === 1) {
+        for (const {name, value} of [...y.attributes]) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+        for (const {name} of [...x.attributes]) if (!y.hasAttribute(name)) x.removeAttribute(name);
+        sync(x, y);
+      }
+    });
+    for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
+  })(el, t.content);
+}
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 // ---------- what this page keeps in the browser ----------
@@ -760,7 +817,13 @@ function renderBoard() {
   for (const r of v.rows) {
     const el = rowEl(r.p), set = (k, val) => { const c = el.querySelector(`[data-k=${k}]`); if (c && c.textContent !== String(val)) c.textContent = val; };
     el.querySelector(".pos").textContent = r.pos || "–";
-    set("laps", prefs.race.format === "laps" ? `${r.n}/${prefs.race.laps}` : r.n);
+    const lc = el.querySelector("[data-k=laps]"), R = prefs.race, lk = `${R.format}:${r.n}/${R.laps}`;
+    if (lc.dataset.v !== lk) {
+      lc.dataset.v = lk;
+      lc.innerHTML = R.format !== "laps" ? r.n : R.laps > 6 ? `${r.n}/${R.laps}`
+        : `<span class="ldots" style="--c:${r.p.c}" role="img" aria-label="${r.n} of ${R.laps} laps">${Array.from({length: R.laps}, (_, i) => `<i class="${i < r.n ? "on" : ""}"></i>`).join("")}</span>`;
+    }
+    el.classList.toggle("lead", r.pos === 1);
     set("last", sec(r.last)); set("best", sec(r.best)); set("avg", sec(r.avg));
     el.querySelector("[data-k=best]").classList.toggle("fast", !!r.isFast);
     set("total", r.total ? mmss(r.total) : "–"); set("gap", r.gap);
@@ -962,34 +1025,52 @@ function linkQuality(L) {
   if (q == 2) return {q, to, from, word: "Good", cls: "good", tip: "Passes and commands arrive, now and then one poll later."};
   return {q, to, from, word: "Weak", cls: "check", tip: `${to < from ? "The timer misses polls" : "Replies from the timer go missing"}, so passes and commands arrive late. Raise the antennas, or move the base station closer.`};
 }
+const msOrS = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 const barsIcon = q => `<span class="bars q${q}" aria-hidden="true"><i></i><i></i><i></i></span>`;
-// Both ways side by side: to the timer, and back from it.
-const dirText = (d, q) => !d || d.rssi == null ? "–"
-  : `${barsIcon(q)} ${d.loss != null ? `${d.loss} % lost, ` : ""}${d.rssi} dBm${d.snr != null ? `, SNR ${d.snr} dB` : ""}`;
 // The timer's GPS (timer.gps): green with a fix, amber while searching, red when the receiver is silent.
-const GPSI = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="4.6"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/><path d="M8 .9v2.2M8 12.9v2.2M.9 8h2.2M12.9 8h2.2"/></svg>`;
+const GPSI = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M14.4 1.6 1.8 7.1l5.5 1.6 1.6 5.5z" fill="currentColor" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 function gpsState(g) {
-  if (!g?.receiver) return {cls: "", word: "not reported"};
-  if (g.receiver === "silent") return {cls: "bad", word: "receiver silent"};
-  if (g.fix) return {cls: "ok", word: `fix, ${g.sats ?? "?"} satellites`};
-  return {cls: "warn", word: g.receiver === "setup" ? "setting up" : `searching${g.in_view != null ? `, ${g.in_view} in view` : ""}`};
+  if (!g?.receiver) return {cls: "", word: "not reported", short: ""};
+  if (g.receiver === "silent") return {cls: "bad", word: "receiver silent", short: "Silent"};
+  if (g.fix) return {cls: "ok", word: `fix, ${g.sats ?? "?"} satellites`, short: "Fix"};
+  return {cls: "warn", word: g.receiver === "setup" ? "setting up" : `searching${g.in_view != null ? `, ${g.in_view} in view` : ""}`, short: g.receiver === "setup" ? "Setup" : "No fix"};
 }
 const charging = p => p.charge === "pre" || p.charge === "fast";
 const battShown = p => p?.battery === true && p.bat_pct != null;   // none, or one the timer cannot tell from none: nothing to show
-const battMini = p => `<span class="pw ${p.low ? "low" : ""}">${battIcon(p.bat_pct, charging(p))}<span class="t">${p.bat_pct}%</span></span>`;
-// The icons left of the connection in the header: the timer's GPS and battery, when it reports them.
+const battMini = p => `<span class="pw ${p.low ? "low" : ""}">${battIcon(p.bat_pct, charging(p))}</span>`;
+// The icons beside the connection on the status button: the timer's battery and GPS, when it reports them.
 function statusIcons() {
-  const g = st?.timer?.gps, p = power(), gs = gpsState(g);
-  return (g?.receiver ? `<span class="gp ${gs.cls}" title="GPS: ${gs.word}">${GPSI}</span>` : "") + (battShown(p) ? `<span title="Timer battery: ${battText(p)}">${battMini(p)}</span>` : "");
+  const g = st?.timer?.gps, p = power(), gs = gpsState(g), w = p && battWords(p);
+  return (battShown(p) ? `<span class="si" title="Timer battery: ${w.head}, ${w.doing}">${battMini(p)}<small>${w.word}</small></span>` : "")
+    + (g?.receiver ? `<span class="si" title="GPS: ${gs.word}"><span class="gp ${gs.cls}">${GPSI}</span><small>${gs.short}</small></span>` : "");
 }
-function timerSection() {
-  const g = st?.timer?.gps, p = power(), gs = gpsState(g);
-  return `<section><h4>Timer<span>${st?.timer ? `${pilots().length} channels on` : "not heard yet"}</span></h4><dl>
-    <dt>Battery</dt><dd>${battShown(p) ? battMini(p) : ""}<span>${battShown(p) ? battText(p).replace(/^[^·]*· /, "") : battText(p)}</span></dd>
-    ${g?.receiver ? `<dt>GPS</dt><dd><span class="gp ${gs.cls}">${GPSI}</span><span>${gs.word}</span></dd>` : ""}</dl></section>`;
+// The status panel says how things are in a few words; the numbers behind them are under Settings.
+function battHero(p) {
+  const w = battWords(p), pct = battShown(p) ? p.bat_pct : null;
+  return `<div class="pb-top"><span>Timer battery</span><b class="t ${pct == null ? "w" : ""}">${w.head}</b></div>
+    ${pct != null ? `<div class="pbar ${p.low ? "low" : charging(p) ? "chg" : ""}"><i style="width:${pct}%"></i></div>` : ""}
+    <div class="pb-line"><span>${w.doing}</span>${p.bat_mv != null ? `<span class="t">${volt2(p.bat_mv)}</span>` : ""}</div>`;
 }
+function battSection() { const p = power(); return p ? `<section class="pb">${battHero(p)}</section>` : ""; }
+// One fact under a card's hero: a label, a value, and a line under it when there is one.
+const fact = (label, value, cls = "", under = "") => `<div><small>${label}</small><b class="${cls}">${value}</b>${under ? `<span>${under}</span>` : ""}</div>`;
+const stFact = (label, cls, word, under = "") => fact(label, `<i class="st ${cls}"></i>${word}`, "", under);
+const statRow = (icon, label, value, cls = "") => `<div class="pr"><span class="ic">${icon}</span><span>${label}</span><span class="v ${cls}">${value}</span></div>`;
+function gpsRow() {
+  const g = st?.timer?.gps; if (!g?.receiver) return "";
+  const s = gpsState(g); return statRow(`<span class="gp ${s.cls}">${GPSI}</span>`, "GPS", s.word[0].toUpperCase() + s.word.slice(1), s.cls === "bad" ? "bad" : "");
+}
+// Beside the sidebar the status panel opens up from the bottom, then keeps its top edge while it
+// stays open: a status line that grows or shrinks moves only its foot. On a phone it hangs from the top bar.
+function placePop() {
+  const p = $("pop"); p.style.top = p.style.bottom = p.style.maxHeight = "";
+  if (p.hidden || narrow.matches) return;
+  const top = Math.max(16, innerHeight - 16 - p.offsetHeight);
+  p.style.top = `${top}px`; p.style.bottom = "auto"; p.style.maxHeight = `${innerHeight - 16 - top}px`;
+}
+addEventListener("resize", placePop);
 function renderLink() {
-  const L = st?.link, more = `<div class="more"><a href="#settings" data-sec="battery">Battery settings</a>${st && !direct() ? `<a href="#settings" data-sec="link">All link details</a>` : ""}</div>`;
+  const L = st?.link, more = `<div class="more"><a href="#settings" data-sec="battery">Battery settings</a><a href="#settings" data-sec="${direct() ? "system" : "link"}">Diagnostics</a></div>`;
   navSync();
   $("sticons").innerHTML = st ? statusIcons() : "";
   let rows = [], head = "", pop;
@@ -1000,43 +1081,44 @@ function renderLink() {
       <p class="tip">${reachable ? "Waiting for its first answer." : "It does not answer. Check its cable or Wi-Fi."}</p></section>`;
   } else if (direct()) {
     $("liveicon").innerHTML = `<b class="${st.scanning ? "" : "down"}"></b>`;
-    $("livetxt").textContent = st.scanning ? "Online" : "Receiver fault";
-    pop = `<section><h4>Connection<span class="pill ${st.scanning ? "good" : "bad"}">${st.scanning ? "Scanning" : "Receiver fault"}</span></h4>
-      <p class="tip">${st.scanning ? "Straight to the timer, and its 5.8 GHz receiver is scanning." : `The 5.8 GHz receiver is not scanning (${esc(st.scan)}).`}</p></section>${timerSection()}${more}`;
+    $("livetxt").textContent = st.scanning ? "Online" : "Fault";
+    pop = `${battSection()}<section class="pl">${statRow(`<b class="${st.scanning ? "" : "down"}"></b>`, "5.8 GHz receiver", st.scanning ? "Scanning" : "Fault", st.scanning ? "" : "bad")}${gpsRow()}
+      ${st.scanning ? "" : `<p class="tip">It is not scanning (${esc(st.scan)}), so no passes are timed.</p>`}</section>${more}`;
   } else {
     const q = linkQuality(L), nz = L.from_timer?.noise;
     $("liveicon").innerHTML = barsIcon(L.up ? Math.min(q.to, q.from) : 0);
     $("livetxt").textContent = q.word;
-    const dir = (d, qq, k) => `<div class="dir"><span class="k">${k}</span><b>${barsIcon(qq)}<span class="t">${d?.rssi != null ? d.rssi + " dBm" : "–"}</span></b><small class="t">${d?.snr != null ? `SNR ${d.snr}` : ""}${d?.loss != null ? ` · ${d.loss}% lost` : ""}</small></div>`;
-    pop = `<section><h4>Gate link<span class="pill ${q.cls}">${q.word}</span></h4><p class="tip">${q.tip}</p>
-        <div class="dirs2">${dir(L.to_timer, q.to, "↑ To the timer")}${dir(L.from_timer, q.from, "↓ From the timer")}</div>
-        <dl><dt>Answers</dt><dd class="t">${L.up ? `last ${L.age} ms ago` : L.polls ? "none" : "starting"} · ${L.loss}% missing</dd>
-        <dt>Polling</dt><dd class="t">${L.poll_ms != null ? (L.poll_ms < 1000 ? L.poll_ms + " ms" : (L.poll_ms / 1000).toFixed(1) + " s") : "–"}${L.rtt_ms != null ? ` · round trip ${L.rtt_ms} ms` : ""}</dd>
-        <dt>Noise at base</dt><dd class="t">${nz != null ? `${nz} dBm${L.from_timer.noise_peak != null ? `, peaks ${L.from_timer.noise_peak}` : ""}` : "–"}</dd></dl></section>${timerSection()}${more}`;
-    head = `<div class="qual"><span class="pill ${q.cls}">${q.word}</span><p>${q.tip}</p></div>`;
+    pop = `${battSection()}<section class="pl">${statRow(barsIcon(L.up ? Math.min(q.to, q.from) : 0), "Gate link", q.word, q.cls === "good" ? "" : q.cls)}${gpsRow()}
+      ${q.cls === "good" ? "" : `<p class="tip">${q.tip}</p>`}</section>${more}`;
+    // Settings: the link in a word, each way as a fact, the rest folded away.
+    const way = (name, d) => !d || d.rssi == null ? fact(name, "–")
+      : fact(name, `${barsIcon(dirQuality(d, L.snr_floor))}${d.loss != null ? `${d.loss} % lost` : `${d.rssi} dBm`}`, "", `${d.rssi} dBm${d.snr != null ? `, SNR ${d.snr} dB` : ""}`);
+    head = `<div class="hero"><div class="pb-top"><span>Gate link</span><b class="${q.cls}">${barsIcon(L.up ? Math.min(q.to, q.from) : 0)}${q.word}</b></div>
+      <div class="pb-line"><span>${q.tip}</span></div></div>
+      <div class="facts">${way("To the timer", L.to_timer)}${way("From the timer", L.from_timer)}${fact("Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–", "", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz` : "")}</div>`;
     rows = [
-      ["Gate link", L.up ? `Up, last answer ${L.age} ms ago` : L.polls ? "No answer" : "Starting"],
-      ["↑ To the timer", dirText(L.to_timer, dirQuality(L.to_timer, L.snr_floor))],
-      ["↓ From the timer", dirText(L.from_timer, dirQuality(L.from_timer, L.snr_floor))],
+      ["Gate link", L.up ? `Up, last answer ${msOrS(L.age)} ago` : L.polls ? "No answer" : "Starting"],
       ["Noise at base", nz != null ? `${nz} dBm${L.from_timer.noise_peak != null ? ` (peaks ${L.from_timer.noise_peak})` : ""}` : "–"],
       ["Answers missing", `${L.loss} % of the last polls`],
-      ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${L.poll_ms < 1000 ? `${L.poll_ms} ms` : `${(L.poll_ms / 1000).toFixed(1)} s`}` : "–"],
-      ["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"],
+      ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${msOrS(L.poll_ms)}${L.idle ? ", slower while nothing happens" : ""}` : "–"],
       ["Polls answered", `${L.replies} of ${L.polls}`],
       ["Timer", st.timer ? `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
       ["Commands", st.cmd.pending ? `${st.cmd.pending} waiting` : st.cmd.error ? esc(st.cmd.error) : "none waiting"],
       ["Modem", esc(L.modem || "not heard yet")]];
   }
-  $("pop").innerHTML = pop;
-  if (view === "settings" && $("linkinfo")) $("linkinfo").innerHTML = head + rows.map(([k, v]) => `<div><span>${k}</span><span>${v}</span></div>`).join("");
+  morph($("pop"), pop);
+  if (view === "settings" && $("linkinfo")) {
+    morph($("linkinfo"), head || `<p class="faint" style="margin:0;padding:16px 18px">Waiting for the base station…</p>`);
+    morph($("linkrows"), rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join(""));
+  }
   const b = $("banner");
   const pw = power();
-  if (b) b.innerHTML = pw?.turning_off && reachable ? `<div class="banner"><b>The timer is turning off.</b> It goes dark in 10–15 s; plugging in power turns it on again.</div>`
-    : pw?.low && online() ? `<div class="banner bad"><b>The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}.</b> It turns itself off at 3.3 V: plug in power soon.</div>`
+  if (b) morph(b, pw?.turning_off && reachable ? `<div class="banner" role="alert"><i></i><span><b>The timer is turning off.</b> It goes dark in 10–15 s; plugging in power turns it on again.</span></div>`
+    : pw?.low && online() ? `<div class="banner bad" role="alert"><i></i><span><b>The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}.</b> It turns itself off at 3.3 V: plug in power soon.</span></div>`
     : !st || online() && (!direct() || st.scanning) ? ""
-    : !reachable ? `<div class="banner"><b>${server()[0].toUpperCase()}${server().slice(1)} does not answer.</b> Check its cable or Wi-Fi.</div>`
-    : direct() ? `<div class="banner"><b>The 5.8 GHz receiver is not scanning (${esc(st.scan)}).</b> No passes are timed until it is. See the log under Settings → System.</div>`
-    : `<div class="banner"><b>The timer does not answer over the gate link.</b> Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.</div>`;
+    : !reachable ? `<div class="banner" role="alert"><i></i><span><b>${server()[0].toUpperCase()}${server().slice(1)} does not answer.</b> Check its cable or Wi-Fi.</span></div>`
+    : direct() ? `<div class="banner" role="alert"><i></i><span><b>The 5.8 GHz receiver is not scanning (${esc(st.scan)}).</b> No passes are timed until it is. See the log under Settings → System.</span></div>`
+    : `<div class="banner" role="alert"><i></i><span><b>The timer does not answer over the gate link.</b> Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.</span></div>`);
 }
 
 // ---------- signal (5.8 GHz) ----------
@@ -1218,32 +1300,35 @@ function pwSettings() {
   if (pwSent && (performance.now() - pwSent.at > 8000 || Object.entries(pwSent.v).every(([k, v]) => p.settings[k] === v))) pwSent = null;
   return {...p.settings, ...(pwSent?.v || {})};
 }
-function battIcon(pct, charging, big) {
-  const w = big ? 36 : 24, h = big ? 18 : 13, r = big ? 4 : 3, body = w - 4, fill = Math.max(1.5, (body - 4.4) * Math.min(100, pct) / 100);
-  return `<svg class="batt" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect x=".75" y=".75" width="${body - 1.5}" height="${h - 1.5}" rx="${r}" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/>`
-    + `<rect x="${body + .6}" y="${h * .32}" width="1.8" height="${h * .36}" rx=".9" fill="currentColor" fill-opacity=".45"/><rect x="2.6" y="2.6" width="${fill}" height="${h - 5.2}" rx="${r - 1.4}" fill="currentColor"/>`
-    + (charging ? `<path d="M${body / 2 + 1.2} 1.6 ${body / 2 - 3} ${h / 2 + .6}h3l-.9 ${h / 2 - 2.4}L${body / 2 + 3.4} ${h / 2 - .6}h-3z" fill="var(--bg)"/>` : "") + `</svg>`;
+// The battery, small: its level as a tint and the number written over it.
+function battIcon(pct, charging) {
+  const n = Math.round(Math.max(0, Math.min(100, pct))), fill = Math.max(1.5, 24 * n / 100);
+  return `<svg class="batt ${charging ? "chg" : ""}" width="30" height="15" viewBox="0 0 30 15" role="img" aria-label="${n} %">`
+    + `<rect x=".75" y=".75" width="25.5" height="13.5" rx="4" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.5"/><rect x="27.6" y="5" width="1.8" height="5" rx=".9" fill="currentColor" fill-opacity=".5"/>`
+    + `<rect x="1.5" y="1.5" width="${fill}" height="12" rx="2.6" fill="currentColor" fill-opacity=".28"/>`
+    + `<text x="13.5" y="8" text-anchor="middle" dominant-baseline="central" font-size="9.5" font-weight="700" fill="currentColor">${n}</text></svg>`;
 }
-// A short line about the battery, for the status panel.
-function battText(p) {
-  if (!p) return "not reported";
-  const lvl = battShown(p) ? `${p.bat_pct} %${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}` : p.battery === false ? "no battery" : "full, or not fitted";
-  return `${lvl} · ${p.source === "battery" ? "on battery" : p.cold && p.battery !== false ? "charging paused: cold"
-    : (CHARGE[p.charge] || "on " + (SOURCE[p.source] || "outside power")).toLowerCase()}`;
+// The battery in words: the level, what it is doing, and that in one word for the status button.
+function battWords(p) {
+  const src = SOURCE[p.source] || "outside power";
+  const head = battShown(p) ? `${p.bat_pct}%` : p.battery === false ? "No battery" : "Full, or not fitted";
+  const doing = p.source === "battery" ? (p.low ? "Low: plug in power soon" : "On battery")
+    : p.battery === false ? `On ${src}` : p.cold ? `Charging paused: cold. On ${src}`
+    : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
+  const word = p.source === "battery" ? (p.low ? "Low" : "On battery") : p.cold && p.battery !== false ? "Cold" : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
+  return {head, doing, word};
 }
 function renderBattery() {
   const p = power();
   if (view !== "settings" || !$("bstat")) return;
   const ps = pwSettings(), live = online() && !!p;
-  $("bstat").innerHTML = !p ? `<p class="faint">${!st ? "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
-    : `<div class="bbig ${p.low ? "low" : ""}">${battIcon(battShown(p) ? p.bat_pct : p.battery === false ? 0 : 100, charging(p), true)}
-        <span><b class="t">${battShown(p) ? p.bat_pct + " %" : p.battery === false ? "No battery" : "Full, or not fitted"}</b><small class="t">${p.bat_mv != null ? volt2(p.bat_mv)
-          : p.battery === false ? "none fitted" : "on outside power the two look the same until the timer sees a battery charge or run"}</small></span></div>
-      <dl class="bkv"><dt>Power</dt><dd>${p.source === "battery" ? "on battery" : p.source ? `on ${SOURCE[p.source] || p.source}` : "unknown"}</dd>
-        <dt>Charger</dt><dd class="t">${CHARGE[p.charge] || "unknown"}${p.charge_ma ? `, ${p.charge_ma} mA` : ""}</dd>
-        ${p.temp_c != null ? `<dt>Timer temperature</dt><dd class="t ${p.cold ? "warn" : ""}">${p.temp_c.toFixed(1)} °C${p.cold ? ", charging paused: cold. It resumes when the timer warms up" : ""}</dd>` : ""}
-        ${p.faults ? `<dt>Charger faults</dt><dd class="bad t">0x${p.faults.toString(16).toUpperCase().padStart(2, "0")}</dd>` : ""}
-        ${p.poe_mv != null ? `<dt>Rails</dt><dd class="t">PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}, system ${volts(p.sys_mv)}</dd>` : ""}</dl>`;
+  // The same words and bar as the status panel, then what the charger is doing.
+  morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
+    : `<div class="hero">${battHero(p)}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
+      <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown")}
+        ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? `fault 0x${p.faults.toString(16).toUpperCase().padStart(2, "0")}` : p.charge_ma ? `${p.charge_ma} mA` : "")}
+        ${p.temp_c != null ? fact("Timer temperature", `${p.temp_c.toFixed(1)} °C`, p.cold ? "warn" : "", p.cold ? "too cold to charge" : "") : ""}
+        ${p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>`);
   const chg = document.querySelector("[data-pwr=charge]");
   if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.disabled = !live; }
   document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live);
@@ -1307,7 +1392,7 @@ function renderSettings() {
       ${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</section>
     <section class="sec" id="s-battery"><h2>Battery</h2><p>The timer's own battery. Its settings are saved on the timer${direct() ? "" : " and go over the gate link, so a change shows here a couple of seconds later"}.</p>
-      <div class="bstat" id="bstat"></div>
+      <div class="card" id="bstat"></div>
       ${srow("Charging", "Off: the battery is left as it is while outside power runs the timer.", sw(false, 'data-pwr="charge"', "Charging"))}
       ${srow("Charge current", "", `<div class="seg sm" id="maseg" role="group" aria-label="Charge current"><i></i>${CURRENTS.map(m => `<button data-ma="${m}">${m} mA</button>`).join("")}</div>`, "manote")}
       ${srow("Charge to", "", `<div class="seg sm" id="fullseg" role="group" aria-label="Charge to"><i></i>${FULLS.map(([v, t]) => `<button data-full="${v}">${t}</button>`).join("")}</div>`, "fullnote")}
@@ -1318,10 +1403,11 @@ function renderSettings() {
     ${direct() ? timerSections() : `
     <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
       ${srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote")}</section>
-    <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="pop" id="linkinfo" style="position:static;width:auto;box-shadow:none"></div></section>`}
+    <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div>
+      <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>`}
   </div></div>`;
   renderLink(); renderWifi(); renderVoices(); renderHw(); renderBattery();
-  if (gotoSec) { $(`s-${gotoSec}`)?.scrollIntoView(); gotoSec = null; }
+  if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 function timerSections() {
   const l = tmr?.leds;
@@ -1338,7 +1424,8 @@ function timerSections() {
       ${srow("Beep on a pass", "The timer's own buzzer.", sw(l.beep, 'data-act="beep"', "Beep on a pass"))}
       <div class="btns" style="margin-top:14px"><button class="btn dark" data-act="saveleds">Save LEDs</button><button class="btn" data-act="testleds">Test flash</button></div>`}</section>
     <section class="sec" id="s-system"><h2>System</h2><p id="hwmsg">Loading the hardware report…</p>
-      <div class="hwgrid" id="hwgrid"></div>
+      <div class="card"><div class="facts" id="hwsum"></div></div>
+      <div class="hwgrid" id="hwgrid" style="margin-top:14px"></div>
       <h3 style="margin-top:28px">Hardware tests</h3>
       <div class="btns"><button class="btn" data-test="buzzer">Sound buzzer</button><button class="btn" data-test="leds">Flash LEDs</button><button class="btn" data-act="loraask" id="t-lora">LoRa transmit test…</button></div>
       <div class="confirm" id="loraconfirm" hidden><p><b>Transmit 5 LoRa packets at 2.4 GHz, −18 dBm?</b> Only where 2.4 GHz transmissions are allowed.</p>
@@ -1442,6 +1529,16 @@ function renderHw() {
       return `<dt>${lbl}</dt><dd class="${known ? (cls ? cls(v) : "") : "unk"}">${esc(known ? (fmt ? fmt(v) : String(v)) : (nullText || "unknown"))}</dd>`;
     }).join("")}</dl></div>`;
   }).join("");
+  const P = hw?.power, G = hw?.gps, E = hw?.eth, R = hw?.lora;
+  morph($("hwsum"), !hw ? stFact("Hardware", "unk", "Loading…") : [
+    stFact("5.8 GHz receiver", st?.scanning ? "" : "bad", st?.scanning ? "Scanning" : "Fault", hw.sys?.scan_per_s != null ? `${hw.sys.scan_per_s} readings/s` : ""),
+    stFact("Power", P?.faults || P?.low ? "bad" : P?.cold ? "warn" : P ? "" : "unk", P?.source ? SOURCE[P.source] || P.source : "Unknown",
+      P?.faults ? "charger fault" : P?.low ? "battery low" : P?.cold ? "too cold to charge" : P?.battery && P.bat_pct != null ? `battery ${P.bat_pct} %` : ""),
+    stFact("GPS", !G ? "unk" : G.nmea_age_ms == null || G.nmea_age_ms > 3000 ? "bad" : G.fix ? "" : "warn",
+      !G ? "Unknown" : G.nmea_age_ms == null || G.nmea_age_ms > 3000 ? "Silent" : G.fix ? "Fix" : "No fix", G?.fix ? `${G.sats} satellites` : G?.in_view != null ? `${G.in_view} in view` : ""),
+    stFact("Ethernet", E?.speed ? "" : E ? "warn" : "unk", E?.speed ? `${E.speed} Mbit` : E ? "No link" : "Unknown", E?.ip || ""),
+    stFact("LoRa 2.4 GHz", !R ? "unk" : !R.present || R.error ? "bad" : "", !R ? "Unknown" : !R.present ? "Not found" : R.error ? "Error" : "Found",
+      R?.error ? esc(R.error) : R?.present ? (R.gate_polls ? "base station heard" : "no base station yet") : "")].join(""));
   const age = performance.now() - hwAt;
   $("hwmsg").textContent = hwErr ? `The hardware report failed (${hwErr})${hw ? `; these values are ${Math.round(age / 1000)} s old` : ""}.` : hw ? "" : "Loading the hardware report…";
   $("hwmsg").className = hwErr ? "note bad" : "";
@@ -1503,6 +1600,16 @@ function toast(t) { const el = $("toast"); el.textContent = t; el.hidden = false
 function placeKnob(id, sel) { const seg = $(id), on = seg?.querySelector(sel); if (!on) return; const k = seg.querySelector("i"); k.style.width = `${on.offsetWidth}px`; k.style.transform = `translateX(${on.offsetLeft - 3}px)`; seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === on)); }
 const viewOf = () => ({"#settings": "settings", "#signal": "signal"})[location.hash] || "timing";   // as `view` starts
 let gotoSec = null;   // the Settings section to show once Settings is drawn
+// A section asked for from elsewhere stays in view while the sections above it fill in (the timer's
+// settings and hardware report arrive a moment later), for 3 s or until the user scrolls.
+let pinSec = null;
+function showSec(id, smooth) {
+  $(`s-${id}`)?.querySelectorAll("details.deep").forEach(d => { d.open = true; });   // a link here asks for the details
+  $(`s-${id}`)?.scrollIntoView(smooth ? {behavior: "smooth"} : undefined);
+  pinSec = {id, until: performance.now() + 3000};
+}
+new ResizeObserver(() => { if (pinSec && view === "settings" && performance.now() < pinSec.until) $(`s-${pinSec.id}`)?.scrollIntoView(); }).observe($("main"));
+for (const t of ["wheel", "touchstart", "keydown"]) addEventListener(t, () => { pinSec = null; }, {passive: true});
 function navSync() {
   const cur = view === "timing" ? mode : view;
   document.querySelectorAll(".tabs [data-nav]").forEach(b => b.setAttribute("aria-current", b.dataset.nav === cur ? "page" : "false"));
@@ -1571,7 +1678,7 @@ document.addEventListener("click", e => {
   }
   if ((el = d("[data-sec]"))) {   // a link to a Settings section; the href goes to Settings
     $("pop").hidden = true; $("live").setAttribute("aria-expanded", "false");
-    if (view === "settings") { e.preventDefault(); $(`s-${el.dataset.sec}`)?.scrollIntoView({behavior: "smooth"}); } else gotoSec = el.dataset.sec;
+    if (view === "settings") { e.preventDefault(); showSec(el.dataset.sec, true); } else gotoSec = el.dataset.sec;
     return;
   }
   if ((el = d("[data-pwr]"))) { if (!el.disabled) setPower({charge: el.getAttribute("aria-checked") !== "true"}); return; }
@@ -1595,7 +1702,7 @@ document.addEventListener("click", e => {
   }
   if ((el = d("[data-chon]"))) { const x = draft[+el.dataset.chon]; x.on = !x.on; renderSettings(); return; }
   if ((el = d("[data-color]"))) { const i = +el.dataset.color; prefs.colors[i] = COLORS[(COLORS.indexOf(prefs.colors[i]) + 1) % COLORS.length]; savePrefs(); renderSettings(); return; }
-  if (d("#live")) { const p = $("pop"); p.hidden = !p.hidden; $("live").setAttribute("aria-expanded", !p.hidden); return; }
+  if (d("#live")) { const p = $("pop"); p.hidden = !p.hidden; $("live").setAttribute("aria-expanded", !p.hidden); placePop(); return; }
   if (!d("#pop")) { $("pop").hidden = true; $("live").setAttribute("aria-expanded", "false"); }
 });
 document.addEventListener("keydown", e => {
