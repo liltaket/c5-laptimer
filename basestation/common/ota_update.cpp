@@ -442,7 +442,22 @@ void Updater::tick(uint32_t nowMs) {
     default:
         break;
     }
-    if (!active() && !abortOwed_) keepTrial(nowMs);
+    if (!active() && !abortOwed_) {
+        keepTrial(nowMs);
+        peekTimer(nowMs);
+    }
+}
+
+// What the timer runs, for the page: asked as soon as the link is up after a
+// timer start, so it is known before anyone asks, and again while no answer
+// comes (a lost ask or reply). A timer too old to answer stays unknown.
+void Updater::peekTimer(uint32_t nowMs) {
+    if (link_.otaBoot() == link_.boot() || !link_.linkUp(nowMs) || link_.pendingCommands()) return;
+    if (peekedBoot_ != link_.boot()) peekedBoot_ = link_.boot(), peeks_ = 0;
+    else if (peeks_ >= kPeekTries || nowMs - peekMs_ < kPeekAgainMs) return;
+    link_.command(gate::kCmdOtaInfo, nullptr, 0, nowMs);
+    peekMs_ = nowMs;
+    ++peeks_;
 }
 
 // A timer on a trial image outside an update (one that stopped in its last
@@ -582,12 +597,6 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
             return reply(400, "{\"ok\":false,\"error\":\"action must be start or cancel\"}", out, cap, len);
         }
         return reply(200, "{\"ok\":true}", out, cap, len);
-    }
-    // The page shows what the timer runs before an update: asked once per
-    // timer start (a timer too old to answer just leaves it unknown).
-    if (!active() && link_.linkUp(nowMs) && link_.otaBoot() != link_.boot() && peekedBoot_ != link_.boot()) {
-        peekedBoot_ = link_.boot();
-        link_.command(gate::kCmdOtaInfo, nullptr, 0, nowMs);
     }
     Json j{out, cap};
     char id[2 * ota::kIdBytes + 1], from[2 * ota::kIdBytes + 1];

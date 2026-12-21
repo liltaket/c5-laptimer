@@ -348,13 +348,18 @@ static void testDeltaUpdate(unsigned loss) {
     Timer t(100);
     Air a(t);
     a.lossPct = loss;
-    if (!loss) {   // the page asks what the timer runs before an update
+    if (!loss) {   // what the timer runs is asked once the link is up, before the page asks; a lost ask is asked again
         const char* why = nullptr;
         CHECK(a.updater.load(&a.store, &why));
-        a.run(3000);
+        for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
         std::string s = a.api("GET", "");
+        a.deaf = true;   // longer than the link keeps a command
+        a.run(6000);
+        s = a.api("GET", "");
         CHECK(has(s, "\"timer\":null") && has(s, "\"step\":\"idle\""));
-        a.run(2000);
+        a.deaf = false;
+        for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
+        a.run(3000);
         s = a.api("GET", "");
         CHECK(has(s, "\"version\":\"test-0.9\",\"update_mode\":false") && has(s, "\"id\":\"0102030405060708\""));
         CHECK(has(s, "{\"kind\":\"delta\",\"from\":\"0102030405060708\",\"bytes\":142}"));

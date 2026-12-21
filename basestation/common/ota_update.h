@@ -47,6 +47,8 @@ public:
     static constexpr unsigned kBurst = 24;                 // pieces before an ack
     static constexpr uint32_t kInfoEveryMs = 700;          // asks for the timer's update state
     static constexpr uint32_t kAbortAgainMs = 3000;        // a lost abort told again
+    static constexpr uint32_t kPeekAgainMs = 1500;         // what the timer runs, asked again while unanswered
+    static constexpr unsigned kPeekTries = 8;
     static constexpr uint32_t kRestartMs = 30000;          // per step, the longest it may take
     static constexpr uint32_t kPrepareMs = 90000;
     static constexpr uint32_t kVerifyMs = 30000;
@@ -88,8 +90,7 @@ public:
     const air::Modulation& modemWanted() const { return want_; }
     void modemConfigured(const air::Modulation& m) { modemHas_ = m; }
 
-    // GET: the state (and, once per timer start, asks what it runs); POST:
-    // action=start|cancel.
+    // GET: the state; POST: action=start|cancel.
     int api(const char* method, const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     // For tests and the log.
@@ -111,6 +112,7 @@ private:
     void nextBurst();
     bool modemOk() const;
     void keepTrial(uint32_t nowMs);
+    void peekTimer(uint32_t nowMs);
     void check(uint32_t nowMs);
     void sendStep(uint32_t nowMs);
 
@@ -128,7 +130,10 @@ private:
     uint32_t startMs_ = 0, stepMs_ = 0, askMs_ = 0;
     uint32_t repliesAtAsk_ = 0;
     bool asked_ = false;
-    uint16_t bootAtStep_ = 0, peekedBoot_ = 0;
+    uint16_t bootAtStep_ = 0;
+    uint16_t peekedBoot_ = 0;    // peekTimer: the timer's boot asked about, when, how often
+    uint32_t peekMs_ = 0;
+    unsigned peeks_ = 0;
     uint8_t oldId_[ota::kIdBytes] = {};
     bool commandSent_ = false, aborted_ = false;
     bool abortOwed_ = false;     // the timer has not shown yet that it took the abort
