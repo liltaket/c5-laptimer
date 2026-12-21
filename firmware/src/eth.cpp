@@ -31,6 +31,7 @@
 #include "leds.h"
 #include "lwip/sockets.h"
 #include "power.h"
+#include "restart.h"
 #include "saving.h"
 #include "timing.h"
 
@@ -52,7 +53,7 @@ directdhcp::Mode dhcpMode;   // when to be that (direct_dhcp.h)
 int probeSock = -1;          // while direct: asks for an address itself (direct_dhcp.h)
 uint8_t* probeBuf;
 volatile int linkDrops;
-volatile bool updating;   // an upload is being received
+volatile bool uploading;   // an upload is being received
 // Milliseconds from boot to the last link up and the last address (32 bit:
 // written in the event task, read in the watch task).
 volatile uint32_t linkUpMs, gotIpMs;
@@ -322,7 +323,7 @@ void watchTask(void*) {
         in.nowUs = now;
         in.safeMode = c5lt::safeMode();
         in.onTrial = onTrial;
-        in.updating = updating;
+        in.updating = uploading;
         in.firstLinkUs = firstLink;
         in.lastLinkUs = lastLink;
         in.onlineSinceUs = onlineSince;
@@ -422,12 +423,6 @@ esp_err_t reply(httpd_req_t* req, const char* status, const char* text) {
     return httpd_resp_sendstr(req, text);
 }
 
-// A restart on purpose, not a failed start: the next start is a normal one.
-void restart(void*) {
-    c5lt::markGood();
-    esp_restart();
-}
-
 esp_err_t updatePage(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     return httpd_resp_send(req, kUpdatePage, sizeof kUpdatePage - 1);
@@ -436,8 +431,8 @@ esp_err_t updatePage(httpd_req_t* req) {
 esp_err_t upload(httpd_req_t* req) {
     struct Busy {   // no automatic restart while an upload comes in
         bool keepLed = false;
-        Busy() { updating = true; leds::setUpdating(true); }
-        ~Busy() { updating = false; if (!keepLed) leds::setUpdating(false); }
+        Busy() { uploading = true; leds::setUpdating(true); }
+        ~Busy() { uploading = false; if (!keepLed) leds::setUpdating(false); }
     } busy;
     const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
     if (!slot) return reply(req, "500 Internal Server Error", "no second app slot\n");
@@ -485,12 +480,7 @@ esp_err_t upload(httpd_req_t* req) {
              desc.app_elf_sha256[2], desc.app_elf_sha256[3], slot->label);
     busy.keepLed = true;
     esp_err_t sent = reply(req, "200 OK", text);
-    static esp_timer_handle_t timer;
-    esp_timer_create_args_t args = {};
-    args.callback = restart;
-    args.name = "ota_restart";
-    if (!timer) esp_timer_create(&args, &timer);
-    esp_timer_start_once(timer, 1000 * 1000);
+    if (!c5lt::restartNow()) ESP_LOGE(kTag, "update: written, but no memory for the restart: restart the timer");
     return sent;
 }
 
@@ -614,6 +604,8 @@ void begin() {
 bool online() { return haveIp; }
 
 bool failed() { return startFailed; }
+
+bool updating() { return uploading; }
 
 bool linkInfo(int* speedMbit, uint32_t* ipv4NetworkOrder, bool* directCable, int* drops) {
     *directCable = direct;

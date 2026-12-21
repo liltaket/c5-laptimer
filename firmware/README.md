@@ -128,6 +128,9 @@ because its own chip is hot. `POST /api/cmd` controls the battery on both:
   with what is left out unchanged, and is saved. The current never goes above
   the 1024 mA the board has always charged with. A lower full voltage makes
   the cells last longer.
+- `cmd=restart` restarts the timer after a second, except while a round is
+  staged or runs or new firmware comes in. The next start is a normal one,
+  also from safe mode. Passes and rounds are kept in RAM, so they are lost.
 - `cmd=poweroff`, while the timer runs on its battery, turns it off after
   10-15 s. Plugging in power turns it on again.
 
@@ -175,6 +178,7 @@ a race. On PoE the LEDs blink amber meanwhile.
 | `src/eth.cpp`, `src/eth_power.h`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet and its power on battery, status, log and update pages, network name |
 | `src/webui.cpp`, `../web/index.html` | the web GUI, the same page the base station serves (`webui-dev/mock_server.py` serves it without a board) |
 | `src/weblog.cpp`, `src/crashlog.cpp`, `src/spi_diag.cpp`, `src/boot_policy.cpp` | log, crash report, safe mode and update trial |
+| `src/storage.cpp`, `src/restart.cpp` | the settings storage at boot, a restart a user asks for |
 | `src/periph.cpp` | one task for the slow peripherals: GPS, charger |
 | `src/power.cpp`, `src/power_logic.cpp` | charger and battery guard |
 | `src/gps.cpp`, `src/gps_nmea.cpp`, `src/gps_ubx.cpp` | GPS and its time pulse, and the receiver's setup at start |

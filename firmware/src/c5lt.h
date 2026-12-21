@@ -76,6 +76,8 @@ void begin();
 bool online();
 // Ethernet or the web server did not start; it is tried again now and then.
 bool failed();
+// A new firmware is being uploaded over Ethernet.
+bool updating();
 size_t describe(char* out, size_t cap);
 }  // namespace eth
 
