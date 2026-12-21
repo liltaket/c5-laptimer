@@ -487,19 +487,28 @@ details.deep[open] summary::before{transform:rotate(45deg)}
 details.deep .kvl{padding:6px 2px 2px}
 details.deep[open] .kvl{animation:reveal .22s var(--ease)}
 @keyframes reveal{from{opacity:0;transform:translateY(-4px)}}
-/* the timer's firmware update over the gate link: its steps and log */
-.upsteps{list-style:none;margin:12px 0 0;padding:0}
-.upsteps li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:7px 2px;font-size:14px;color:var(--ink-3)}
-.upsteps li > i{width:8px;height:8px;border-radius:50%;background:var(--line);justify-self:center;transform:translateY(-1px)}
-.upsteps li b{display:block;font-weight:500}
-.upsteps li small{display:block;font-size:12.5px;margin-top:1px}
-.upsteps li em{font-style:normal;font-size:12.5px}
-.upsteps li.done{color:var(--ink-2)} .upsteps li.done > i{background:var(--go)}
-.upsteps li.active{color:var(--ink)} .upsteps li.active > i{background:var(--ink);animation:busy .9s ease-in-out infinite alternate}
-.upsteps li.failed{color:var(--stop)} .upsteps li.failed > i{background:var(--stop)}
+/* the timer's firmware update over the gate link: one card whose parts keep their size in every state */
+#upcard .pb-top b{font-size:28px;white-space:nowrap}
+#upcard .pb-line > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#upcard .pb-line > span:last-child{flex:none;white-space:nowrap}
+#upcard .pbar{transition:opacity .3s var(--ease)} #upcard .pbar.off{opacity:0}
+#upcard .pbar i{transition:width .6s var(--ease),background-color .3s}
+.upslot{display:grid}   /* the facts before an update, its steps during one: stacked, so the taller sets the height */
+.upslot > *{grid-area:1/1;transition:opacity .3s var(--ease),transform .3s var(--ease)}
+.upslot > [aria-hidden=true]{opacity:0;transform:translateY(4px);pointer-events:none}
+.upphases{list-style:none;margin:0;padding:14px 18px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-content:center;box-shadow:0 -1px 0 var(--line-2)}
+.upphases li{display:flex;flex-direction:column;gap:8px;min-width:0;font-size:13px;color:var(--ink-3);transition:color .3s}
+.upphases li span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.upphases li i{position:relative;height:3px;border-radius:2px;background:var(--line);overflow:hidden}
+.upphases li i::after{content:"";position:absolute;inset:0;border-radius:2px;background:var(--ink);transform:scaleX(var(--f,0));transform-origin:left;transition:transform .6s var(--ease),background-color .3s}
+.upphases li.active{color:var(--ink);font-weight:500}
+.upphases li.done{color:var(--ink-2)} .upphases li.done i::after{--f:1;background:var(--go)}
+.upphases li.failed{color:var(--stop)} .upphases li.failed i::after{--f:1;background:var(--stop)}
+.upbtns{display:flex;gap:10px;align-items:center;min-height:34px;margin-top:14px}
+#upnote{min-height:1.5em}
 .uplog{margin:6px 0 0;max-height:240px;overflow:auto;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink-2);white-space:pre-wrap}
 .upfile{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0 2px;font-size:13.5px;color:var(--ink-2)}
-@media (max-width:720px){ #upcard .facts > div{flex-wrap:wrap;row-gap:2px} #upcard .facts small{flex-basis:100%} }   /* its values are long: the label above */
+@media (max-width:720px){ .upphases{padding:12px 14px;gap:6px} .upphases li{font-size:11.5px} }
 .sec ol.how{margin:6px 0 0;padding-left:20px;font-size:13.5px;color:var(--ink-2);line-height:1.5}
 .seg button[disabled],.sw[disabled]{opacity:.45;cursor:default}
 .links a{color:var(--ink)}
@@ -1397,6 +1406,7 @@ function dirQuality(d, floor) {
 }
 // The gate link in words: the weaker way decides.
 function linkQuality(L) {
+  if (!L?.up && updating()) return {q: 0, word: "Updating", cls: "wait", tip: "The timer is getting new firmware. The link comes back by itself."};
   if (!L?.up) return {q: 0, word: L?.polls ? "No link" : "Connecting", cls: L?.polls ? "bad" : "wait",
     tip: L?.polls ? "The timer does not answer. Check that it is on and within range: it keeps the passes until the link is back." : "Waiting for the first answer from the timer."};
   const to = dirQuality(L.to_timer, L.snr_floor), from = dirQuality(L.from_timer, L.snr_floor);
@@ -1533,7 +1543,7 @@ function alerts() {
   else if (st) {
     if (pw?.turning_off) add("off", "warn", "The timer is turning off", "It goes dark in 10–15 s; plugging in power turns it on again.", {float: true, now: true});
     if (direct() && !st.scanning) add("scan", "bad", `The 5.8 GHz receiver is not scanning (${esc(st.scan)})`, "No passes are timed until it is. See the log under Settings → System.");
-    if (!direct() && !st.link?.up && st.link?.polls) add("link", "warn", "The timer does not answer over the gate link", "Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.", {float: true});
+    if (!direct() && !st.link?.up && st.link?.polls && !updating()) add("link", "warn", "The timer does not answer over the gate link", "Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.", {float: true});
     if (online() && pw) {
       if (pw.low && !pw.turning_off) add("low", "bad", `The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}`, "It turns itself off at 3.3 V: plug in power soon.");
       if (pw.faults) add("fault", "bad", "The charger reports a fault", `${(chargerFaults(pw.faults).join("; ").replace(/^./, c => c.toUpperCase()) || `Code 0x${pw.faults.toString(16).toUpperCase().padStart(2, "0")}`)}.`);
@@ -1541,8 +1551,8 @@ function alerts() {
       if (tempHeld(pw) && pw.hot) add("hot", "warn", "Too hot to charge", "Charging resumes when the timer cools down. Shade it from the sun.", {float: true});
     }
     if (online() && st.timer?.gps?.receiver === "silent") add("gps", "bad", "The GPS receiver is silent", "No data comes from it. Timing does not need GPS.", {float: false});
-    if (!direct() && st.link?.up) { const q = linkQuality(st.link); if (q.cls === "check") add("weak", "warn", "The gate link is weak", q.tip); }
-    if (!direct() && upNewer() && !ota.active) add("firmware", "warn", "New firmware for the timer", `${esc(pub.version)}${pub.notes ? `: ${esc(pub.notes)}` : ""}. <a href="#settings" data-sec="update">Update it in Settings</a>.`, {float: false});
+    if (!direct() && st.link?.up && !updating()) { const q = linkQuality(st.link); if (q.cls === "check") add("weak", "warn", "The gate link is weak", q.tip); }
+    if (!direct() && upNewer() && !ota.active) add("firmware", "warn", "New firmware for the timer", `${vShort(pub.version)}${pub.notes ? `: ${esc(pub.notes)}` : ""}. <a href="#settings" data-sec="update">Update it in Settings</a>.`, {float: false});
   }
   const t = performance.now();
   for (const id of [...alertSeen.keys()]) if (!out.some(x => x.id === id)) alertSeen.delete(id);
@@ -1978,123 +1988,125 @@ function timerSections() {
 // The newest published firmware is read from GitHub (firmware/tools/ota_publish.py) by this browser,
 // when it has internet; without, a package file from a build does the same.
 const PUBLISHED = "https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/";
-const UP_STEPS = {
-  check: ["Check the timer", "The link, no race running, and the battery"],
-  restart: ["Start update mode", "The timer restarts and only listens for the update"],
-  prepare: ["Prepare the timer", "It erases its spare firmware slot"],
-  fast: ["Switch to the fast link", "Both radios change to a faster setting"],
-  send: ["Send the firmware", "In pieces, each one acknowledged"],
-  verify: ["Check the new firmware", "Its hash, and that it is an image for the timer's chip"],
-  reboot: ["Start the new firmware", "The timer restarts into it"],
-  confirm: ["Keep it", "Once it has run and answered for 15 s"],
-};
-const UP_DOING = {check: "Checking the timer", restart: "Starting update mode", prepare: "Preparing the timer", fast: "Switching to the fast link",
-  send: "Sending", verify: "Checking the new firmware", reboot: "Starting the new firmware", confirm: "Keeping the new firmware"};
+// The update's steps (Updater::Step) in five the page shows, each with about how long it takes (s).
+const UP_PHASES = [["Prepare", ["check", "restart", "prepare"], 10], ["Connect", ["fast"], 3], ["Send", ["send"], 0],
+  ["Install", ["verify", "reboot"], 10], ["Keep", ["confirm"], 17]];
+const UP_DOING = ["Preparing", "Connecting", "Sending", "Installing", "Finishing"];
 let ota = null, otaFailed = false, otaT = 0;   // GET /api/ota, polled
 let pub = null, pubWhy = "Asking GitHub…";     // latest.json, or why there is none
 let upBusy = null;                             // a press not answered yet: {what, pct}
-let upMsg = null;                              // {text, cls} under the buttons
+let upMsg = null;                              // {text, cls} under the button
 let upLogOpen = false;
 let upFailedFor;                               // the package on the base station when the update stopped
+let upAt = {k: -1, ms: 0};                     // the phase running, and since when (this page's clock)
+let upSeen = -1e9;                             // when an update last ran: the timer restarts for a while after it
 const build = id => id ? id.slice(0, 8) : "";
 const upSecs = s => s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 6) / 10} min`;
-// How long an update of so many bytes takes: about 25 s of restarts and checks, then the bytes at
-// about 9 KB/s (measured: 13 KB in 27 s, 773 KB in 133 s before the pieces went back to back).
-const upTakes = bytes => { const s = 25 + bytes / 9000; return s < 90 ? `about ${Math.round(s / 5) * 5} s` : `about ${Math.round(s / 30) / 2} min`; };
+const vShort = v => esc((v || "unknown").replace(/\+.*$/, ""));   // the version without its build tag
 // What the timer would be sent from a package (or latest.json): the changes from its own build, or the whole.
 const upPart = (parts, id) => parts?.find(x => x.kind === "delta" && x.from === id) || parts?.find(x => x.kind === "full");
 const upKnown = id => !!pub?.history?.some(h => h.id === id);   // a build that was published
 // The timer's version in full when the package or GitHub names its build (the timer sends 24 characters).
-const upVersion = t => esc(pub?.id === t.id ? pub.version : ota?.package?.id === t.id ? ota.package.version : t.version || "unknown");
+const upVersion = t => vShort(pub?.id === t.id ? pub.version : ota?.package?.id === t.id ? ota.package.version : t.version);
+// The gate link goes quiet while an update runs and while the timer restarts after it: that is no fault.
+function updating() { return !direct() && (!!ota?.active || performance.now() - upSeen < 20000); }
 function upNewer() {   // the timer runs an older published build than the newest
   const t = ota?.timer;
   return !!(pub && t && !t.update_mode && t.id !== pub.id && upKnown(t.id));
 }
 function updateSection() {
   return `<section class="sec" id="s-update"><h2>Timer firmware</h2>
-      <p>New firmware goes to the timer over the gate link. Put the base station within a few metres of the timer while it runs: the fast setting used for the update reaches less far than the one for racing.</p>
-      <div class="card" id="upcard"></div>
-      <div class="btns" id="upbtns" style="margin-top:12px"></div>
+      <p>New firmware goes to the timer over the gate link. Keep both powered and near each other while it runs.</p>
+      <div class="card" id="upcard"><div class="hero" id="uphero"></div><div class="upslot"><div class="facts" id="upfacts"></div><ol class="upphases" id="upphases"></ol></div></div>
+      <div class="upbtns" id="upbtns"></div>
       <p class="note" id="upnote" role="status"></p>
-      <ol class="upsteps" id="upsteps" hidden></ol>
       <details class="deep" id="uplogbox"><summary>Log</summary><pre class="uplog" id="uplog"></pre></details>
       <details class="deep"><summary>Use a file instead</summary>
-        <p class="note" style="margin-top:4px">Every firmware build makes a package, <b>firmware/.pio/build/c5laptimer/update.c5u</b>. It holds the whole firmware and the changes from recent builds, all signed: the timer takes nothing else. The base station keeps it, so it is there after a restart too.</p>
+        <p class="note" style="margin-top:4px">Each build makes <b>firmware/.pio/build/c5laptimer/update.c5u</b>, signed: the timer takes nothing else.</p>
         <label class="upfile"><input type="file" id="upfile" accept=".c5u,application/octet-stream"></label></details>
-      <details class="deep"><summary>How the update works</summary>
-        <ol class="how"><li>The base station checks that the timer answers, runs no race and has power or a battery above 3.7 V.</li>
-          <li>The timer restarts into update mode: no timing until the update is done, about half a minute for a small change, two minutes for the whole firmware.</li>
-          <li>Both radios switch to a faster setting, and the firmware goes over in pieces. A lost piece is sent again; if the fast link fails, they fall back and pick up where they were.</li>
-          <li>The timer checks the new firmware's signature and hash, then starts it. It keeps the old one until the new one has run and answered for 15 s: a new firmware that does not start or loses the link puts the old one back by itself.</li></ol>
-        <p class="note">Publishing a new version: <b>python3 firmware/tools/ota_publish.py --notes "what changed" --push</b>, from a clean checkout on the computer with the signing key.</p></details></section>`;
+      <details class="deep"><summary>How it works</summary>
+        <ol class="how"><li>The timer restarts into update mode. It times nothing until it is done.</li>
+          <li>Both radios switch to a faster setting and the firmware goes over in checked pieces.</li>
+          <li>The timer starts the new firmware and keeps it once it answers. If it does not, the old one comes back by itself.</li></ol></details></section>`;
+}
+// Where the update is: the phase, how far into it (0–1), and how far overall (0–1).
+function upProgress() {
+  const o = ota, steps = o?.steps || [], sd = o?.send, state = n => steps.find(x => x.name === n)?.state;
+  const sendS = sd?.total ? 1 + sd.total / 8000 : 20;
+  const phases = UP_PHASES.map(([name, of, s], k) => {
+    const st = of.map(state);
+    return {name, s: k === 2 ? sendS : s, state: st.includes("failed") ? "failed" : st.includes("active") ? "active" : st.every(x => x === "done") ? "done" : "pending"};
+  });
+  const k = phases.findIndex(x => x.state === "active");
+  if (k !== upAt.k) upAt = {k, ms: performance.now()};
+  let f = 0;
+  if (k === 2 && sd?.total) f = sd.bytes / sd.total;
+  else if (k >= 0) f = Math.min(.9, (performance.now() - upAt.ms) / 1000 / phases[k].s);   // by the clock: it never claims the end
+  const total = phases.reduce((a, x) => a + x.s, 0);
+  const all = phases.reduce((a, x, i) => a + (x.state === "done" ? x.s : i === k ? f * x.s : 0), 0) / total;
+  return {phases, k, f, all};
 }
 function upHero() {
   const o = ota, t = o?.timer, sd = o?.send;
-  const hero = (label, word, cls, line = "", pct = null, right = "") => `<div class="hero"><div class="pb-top"><span>${label}</span><b class="t ${cls} ${word.length > 14 ? "w" : ""}">${word}</b></div>
-      ${pct != null ? `<div class="pbar ${cls === "good" ? "chg" : cls === "bad" ? "low" : ""}"><i style="width:${(100 * Math.min(1, pct)).toFixed(1)}%"></i></div>` : ""}
-      <div class="pb-line"><span>${line || "&nbsp;"}</span>${right ? `<span class="t">${right}</span>` : ""}</div></div>`;
-  if (!o) return hero("Timer firmware", otaFailed ? "No answer" : "Asking…", otaFailed ? "bad" : "wait", otaFailed ? "The base station does not answer about updates. Its firmware may be older than this page." : "Asking the base station.");
-  const steps = o.steps || [], done = steps.filter(x => x.state === "done").length, at = steps.findIndex(x => x.name === "send");
+  const hero = (label, word, cls, line, pct = null, right = "") => `<div class="pb-top"><span>${label}</span><b class="t ${cls}">${word}</b></div>
+      <div class="pbar ${pct == null ? "off" : cls === "good" ? "chg" : cls === "bad" ? "low" : ""}"><i style="width:${(100 * Math.min(1, pct || 0)).toFixed(1)}%"></i></div>
+      <div class="pb-line"><span>${line}</span><span class="t">${right}</span></div>`;
+  if (!o) return hero("Timer firmware", otaFailed ? "No answer" : "Asking…", otaFailed ? "bad" : "wait", otaFailed ? "The base station's firmware is older than this page." : "Asking the base station.");
   if (o.active) {
-    let pct = done / steps.length;
-    if (o.step === "send" && sd?.total) {
-      pct = (at + sd.bytes / sd.total) / steps.length;
-      const left = sd.eta_s != null ? `${upSecs(sd.eta_s)} left` : "";
-      return hero("Updating the timer", `Sending ${Math.floor(100 * sd.bytes / sd.total)} %`, "", `${kb(sd.bytes)} of ${kb(sd.total)}${sd.rate ? `, ${kb(sd.rate)}/s` : ""}${sd.fallbacks ? `. The fast link dropped ${sd.fallbacks}×, picked up again` : ""}`, pct, left);
-    }
-    return hero("Updating the timer", UP_DOING[o.step] || "Updating", "", o.step === "confirm" ? "The new firmware runs. It is kept once it has answered for a while." : o.step === "restart" || o.step === "reboot" ? "The timer restarts: the gate link drops for a few seconds." : "", pct, upSecs(o.elapsed_ms / 1000));
+    const p = upProgress(), sending = p.k === 2 && sd?.total;
+    const right = sending && sd.eta_s != null ? `${upSecs(sd.eta_s)} left` : upSecs(o.elapsed_ms / 1000);
+    return hero(p.k >= 0 ? `Step ${p.k + 1} of 5` : "Updating", sending ? `Sending ${Math.floor(100 * p.f)} %` : UP_DOING[p.k] || "Updating", "", "Don't unplug the timer or the base station.", p.all, right);
   }
-  if (o.step === "done" && t?.id === o.package?.id) return hero("Update done", "Up to date", "good", `The timer runs ${t ? upVersion(t) : "the new firmware"}, kept.`, 1, `took ${upSecs(o.elapsed_ms / 1000)}`);
-  if (!o.modem_ok) return hero("Timer firmware", "Modem too old", "bad", "The base station's radio modem needs new firmware before it can send updates: flash it over USB.");
-  if (!o.link) return hero("Timer firmware", "No timer", "bad", "The timer does not answer over the gate link. Turn it on and bring it within a few metres.");
-  // A stop is told until another package is on the base station.
-  if (o.step === "failed" && upFailedFor === o.package?.id) return o.error === "cancelled" ? hero("Update stopped", "Cancelled", "bad", "The timer keeps the firmware it had.")
-    : hero("Update stopped", "Not updated", "bad", `${esc((o.error || "something went wrong").replace(/^./, c => c.toUpperCase()))}. The timer keeps the firmware it had.`);
-  if (!t) return hero("Timer firmware", "Asking the timer…", "wait", "The timer says which firmware it runs once the link is up.");
-  if (t.update_mode) return hero("Timer firmware", "In update mode", "check", "Left over from an update that did not finish. Starting an update again ends it.");
-  if (t.on_trial) return hero("Timer firmware", "Not kept yet", "check", "The timer runs new firmware it has not kept yet. It keeps it once it has run on the network or the gate link.");
-  if (pub && t.id === pub.id) return hero("Timer firmware", "Up to date", "good", `The timer runs the newest published firmware${pub.notes ? `: ${esc(pub.notes)}` : ""}.`);
-  const pkg = o.package, held = updateBlock();
-  if (held && (upNewer() || pkg && pkg.id !== t.id)) return hero("Timer firmware", "Not now", "", held);   // nothing failed: it waits for the race
-  if (upNewer()) { const p = upPart(pub.parts, t.id); return hero("Timer firmware", "Update available", "", `${esc(pub.version)}${pub.notes ? `: ${esc(pub.notes)}` : ""}. Sends ${kb(p.bytes)}, ${upTakes(p.bytes)}.`); }
-  if (pkg && pkg.id !== t.id) { const p = upPart(pkg.parts, t.id); return hero("Timer firmware", "Ready to update", "", `The base station holds build ${build(pkg.id)}. Sends ${kb(p.bytes)}${p.kind === "delta" ? " of changes" : ", the whole firmware"}, ${upTakes(p.bytes)}.`); }
-  if (pub) return hero("Timer firmware", "Development build", "check", "The timer runs a build that was never published, newer or older. You can still put the published one on it.");
-  return hero("Timer firmware", upVersion(t), "w", `${esc(pubWhy)}. A package file from a build works too: see below.`);
+  if (o.step === "done" && t?.id === o.package?.id) return hero("Update", "Updated", "good", `The timer runs ${upVersion(t)}. Took ${upSecs(o.elapsed_ms / 1000)}.`, 1);
+  if (o.step === "failed" && upFailedFor === o.package?.id) return o.error === "cancelled" ? hero("Update", "Cancelled", "bad", "The timer keeps the firmware it had.")
+    : hero("Update", "Not updated", "bad", `${esc((o.error || "something went wrong").replace(/^./, c => c.toUpperCase()))}. The timer keeps its firmware.`);
+  if (!o.modem_ok) return hero("Timer firmware", "Modem too old", "bad", "Flash the base station's radio modem over USB first.");
+  if (!o.link) return hero("Timer firmware", "No timer", "bad", "Turn the timer on and bring it closer.");
+  if (!t) return hero("Timer firmware", "Asking…", "wait", "Waiting for the timer.");
+  if (t.update_mode) return hero("Timer firmware", "Unfinished", "check", "An update did not finish. Start it again.");
+  if (t.on_trial) return hero("Timer firmware", "On trial", "check", `The timer runs ${upVersion(t)} and keeps it once it has answered for a while.`);
+  if (pub && t.id === pub.id) return hero("Timer firmware", "Up to date", "good", `The timer runs ${vShort(pub.version)}, the newest.`);
+  const pkg = o.package;
+  if (upNewer()) return hero("Timer firmware", "New version", "", `${vShort(pub.version)} is ready${pub.notes ? `: ${esc(pub.notes)}` : ""}.`);
+  if (pub) return hero("Timer firmware", "Custom build", "check", `The timer runs a build that was never published. The newest is ${vShort(pub.version)}.`);
+  if (pkg && pkg.id !== t.id) return hero("Timer firmware", "Ready", "", `Build ${build(pkg.id)} is on the base station.`);
+  return hero("Timer firmware", pubWhy === "Could not reach GitHub" ? "Offline" : "Nothing new", "wait", pubWhy === "Could not reach GitHub" ? "No internet here to look for updates. A file works too." : `${esc(pubWhy)}.`);
 }
 function upFacts() {
-  const o = ota, t = o?.timer;
+  const o = ota, t = o?.timer, q = linkQuality(st?.link);
   const when = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"}); };
-  return `<div class="facts">${fact("The timer runs", t ? upVersion(t) : "Unknown", "", t ? `build ${build(t.id)}` : "")}
-    ${pub ? fact("Newest published", esc(pub.version), "", `build ${build(pub.id)}, ${when(pub.date)}`) : fact("Newest published", pubWhy.replace(/…$/, ""), /reach/.test(pubWhy) ? "bad" : "", /reach/.test(pubWhy) ? "this device has no internet" : "")}
-    ${o?.package ? fact("On the base station", `build ${build(o.package.id)}`, "", `${kb(o.package.bytes)}${o.package.id === pub?.id ? ", the newest" : ""}`) : fact("On the base station", "No package", "", pub ? "downloaded on Update" : "")}</div>`;
+  const part = pub && t && t.id !== pub.id ? upPart(pub.parts, t.id) : null;
+  return `${fact("On the timer", t ? upVersion(t) : "Unknown", "", t ? `build ${build(t.id)}` : "&nbsp;")}
+    ${pub ? fact("Newest", vShort(pub.version), "", part ? `${part.kind === "delta" ? "changes" : "whole"}, ${kb(part.bytes)}` : when(pub.date)) : fact("Newest", pubWhy.replace(/…$/, ""), /reach/.test(pubWhy) ? "bad" : "", /reach/.test(pubWhy) ? "no internet here" : "&nbsp;")}
+    ${fact("Gate link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, q.cls === "good" ? "" : q.cls === "check" ? "warn" : "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : "no link")}`;
 }
 function renderUpdate() {
   if (!$("upcard")) return;
   const o = ota, t = o?.timer, busy = !!upBusy;
-  morph($("upcard"), upHero() + upFacts());
-  // The one button that moves things on, then Cancel while it runs.
+  morph($("uphero"), upHero());
+  // During an update its steps, before and after it the versions. Both stay, so the card keeps its height.
+  const during = !!o?.active || o?.step === "failed" && upFailedFor === o?.package?.id;
+  morph($("upfacts"), upFacts());
+  const p = o && o.step !== "idle" ? upProgress() : {phases: UP_PHASES.map(([name]) => ({name, state: "pending"})), k: -1, f: 0};
+  morph($("upphases"), p.phases.map((x, k) => `<li class="${x.state}"><i style="--f:${k === p.k ? p.f.toFixed(3) : 0}"></i><span>${x.name}</span></li>`).join(""));
+  $("upfacts").setAttribute("aria-hidden", during); $("upphases").setAttribute("aria-hidden", !during);
+  // One button: the step that moves things on, Cancel while an update runs.
   const ready = o && !o.active && o.link && o.modem_ok && t && !t.on_trial;
   const held = !o?.active && !busy && updateBlock();   // the timer refuses while a round or a countdown runs: the card says why
-  const pkgFits = o?.package && t && o.package.id !== t.id;
   const getPub = pub && t && t.id !== pub.id && o?.package?.id !== pub.id;
-  const label = upBusy ? ({download: "Downloading from GitHub…", upload: `Sending to the base station… ${upBusy.pct || 0} %`, start: "Starting…", cancel: "Cancelling…"})[upBusy.what]
-    : o?.step === "failed" && upFailedFor === o.package?.id && pkgFits ? "Try again" : getPub ? "Download and update" : "Update the timer";
+  const pkgFits = o?.package && t && o.package.id !== t.id;
+  const target = getPub || pub && o?.package?.id === pub.id ? vShort(pub.version) : "";
+  const label = upBusy ? ({download: "Downloading…", upload: `Sending to the base station ${upBusy.pct || 0} %`, start: "Starting…", cancel: "Cancelling…"})[upBusy.what]
+    : o?.step === "failed" && upFailedFor === o.package?.id && pkgFits ? "Try again" : target ? `Update to ${target}` : "Update the timer";
   let btns = "";
-  if (o?.active || upBusy?.what === "cancel") btns = `<button class="btn ${upBusy?.what === "cancel" ? "busy" : ""}" data-act="upcancel" ${busy ? "disabled" : ""}>${upBusy?.what === "cancel" ? label : "Cancel the update"}</button>`;
-  else if (busy || (ready && (pkgFits || getPub))) btns = `<button class="btn dark ${busy ? "busy" : ""}" data-act="${getPub && !pkgFits ? "upget" : "upstart"}" ${busy || held ? "disabled" : ""}>${label}</button>`;
-  if (pub && getPub && pkgFits && !o?.active && !busy && ready) btns += `<button class="btn" data-act="upget">Get the newest from GitHub</button>`;
+  if (o?.active || upBusy?.what === "cancel") btns = `<button class="btn ${upBusy?.what === "cancel" ? "busy" : ""}" data-act="upcancel" ${busy ? "disabled" : ""}>${upBusy?.what === "cancel" ? label : "Cancel"}</button>`;
+  else if (busy || (ready && (pkgFits || getPub))) btns = `<button class="btn dark ${busy ? "busy" : ""}" data-act="${getPub ? "upget" : "upstart"}" ${busy || held ? "disabled" : ""}><span class="t">${label}</span></button>`;
   morph($("upbtns"), btns);
-  $("upbtns").hidden = !btns;
-  const n = $("upnote"); n.textContent = upMsg?.text || ""; n.className = `note ${upMsg?.cls || ""}`;
-  // The steps, once an update has started; the log under them.
-  const ol = $("upsteps"), steps = o && o.step !== "idle" ? o.steps || [] : [];
-  ol.hidden = !steps.length;
-  morph(ol, steps.map(x => { const [name, note] = UP_STEPS[x.name] || [x.name, ""];
-    const em = x.name === "send" && o.send && x.state !== "pending" ? `SF${o.send.sf}, ${o.send.bw_khz >= 1000 ? `${o.send.bw_khz / 1000} MHz` : `${o.send.bw_khz} kHz`}` : "";
-    return `<li class="${x.state}"><i></i><span><b>${name}</b><small>${note}</small></span><em class="t">${em}</em></li>`; }).join(""));
-  $("uplogbox").hidden = !o?.log?.length;
+  // Under a button the race holds back, why: nothing failed, it waits for the race.
+  const n = $("upnote"), note = upMsg || (held && btns ? {text: held, cls: ""} : null);
+  n.textContent = note?.text || ""; n.className = `note ${note?.cls || ""}`;
   $("uplogbox").open = upLogOpen;
-  $("uplog").textContent = (o?.log || []).join("\n");
+  $("uplog").textContent = (o?.log || []).join("\n") || "Nothing yet.";
   const f = $("upfile"); if (f) f.disabled = !!o?.active || busy;
 }
 let pubAsked = false;
@@ -2103,6 +2115,7 @@ async function otaPoll() {
   if (st && !direct()) {
     if (!pubAsked) { pubAsked = true; lookPublished(); setInterval(lookPublished, 30 * 60 * 1000); }
     try { ota = await api("/api/ota"); otaFailed = false; } catch (e) { otaFailed = true; }
+    if (ota?.active) upSeen = performance.now();
     if (ota?.step !== "failed") upFailedFor = undefined;
     else if (upFailedFor === undefined) upFailedFor = ota.package?.id;
     if (upBusy?.what === "start" && (ota?.active || ota?.step === "failed")) upBusy = null;
@@ -2341,7 +2354,7 @@ let gotoSec = location.hash === "#update" ? "update" : null;   // the Settings s
 // settings and hardware report arrive a moment later), for 3 s or until the user scrolls.
 let pinSec = null;
 function showSec(id, smooth) {
-  $(`s-${id}`)?.querySelectorAll("details.deep").forEach(d => { d.open = true; });   // a link here asks for the details
+  if (id !== "update") $(`s-${id}`)?.querySelectorAll("details.deep").forEach(d => { d.open = true; });   // a link here asks for the details (not the update's: its card says it)
   $(`s-${id}`)?.scrollIntoView(smooth ? {behavior: "smooth"} : undefined);
   pinSec = {id, until: performance.now() + 3000};
 }

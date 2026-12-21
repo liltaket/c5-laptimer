@@ -377,7 +377,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stall()
             since = parse_qs(url.query).get("since", ["0"])[0]
             with b.lock:
-                self.send(200, json.dumps(b.state(int(since) if since.isdigit() else 0)))
+                out = b.state(int(since) if since.isdigit() else 0)
+            if out["link"] and self.ota.step not in ("idle", "done", "failed"):
+                out["link"]["up"] = False   # the update has the radio: the gate link polls nothing meanwhile
+            self.send(200, json.dumps(out))
         elif path == "/api/timer" and not b.gate:
             with b.lock:
                 self.send(200, json.dumps(b.timer_settings()))
