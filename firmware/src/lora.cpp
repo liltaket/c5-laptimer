@@ -490,7 +490,9 @@ bool setUp() {
         shown.error = "SPI device failed";
         return false;
     }
-    if (xTaskCreate(task, "lora", 4096, nullptr, c5lt::kTaskPriority, &waiter) != pdPASS) {
+    // Room for packets up to sx::kMaxPayload on the stack (a poll, its reply
+    // and an update's piece and ack) besides the log calls.
+    if (xTaskCreate(task, "lora", 6144, nullptr, c5lt::kTaskPriority, &waiter) != pdPASS) {
         ESP_LOGE(kTag, "no memory for the LoRa task: LoRa off");
         shown.state = "error";
         shown.error = "no memory";
