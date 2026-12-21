@@ -54,7 +54,7 @@ const char* kTag = "lora";
 constexpr int64_t kNoiseEveryUs = 500000;   // one reading; the floor is the mean of kNoiseReadings
 constexpr int64_t kRetryUs = 60 * 1000000;
 constexpr int kNoiseReadings = 4;
-constexpr int64_t kPolledUs = 2000000;   // a base station answered this recently is polling
+constexpr int64_t kPolledUs = 6000000;   // a base station answered this recently is polling (idle: every 2 s)
 // While a base station polls, the channel is quiet only for about 20 ms
 // after this timer's reply (its kPollGapMs and the UARTs), then the next
 // poll is on the air. The reading is taken 1 ms after the reply, still

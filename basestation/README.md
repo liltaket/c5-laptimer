@@ -44,8 +44,13 @@ link is built so that it still feels immediate:
   never talk over each other.
 - A pass waits at most for one poll and its answer, about a third of a
   second. Passes carry the timer's own times.
-- A command (race start and stop, seat settings) goes in the next poll; a
-  race start goes ahead of seat reads already waiting.
+- With no race, no pass for 5 minutes and no command for a minute, the base
+  station polls every 2 s instead (`link.idle` in `/api/state`): every poll
+  and answer keeps the timer's transmitter on, which costs its battery. The
+  first pass then waits up to 2 s, and the pace is fast again.
+- A command (race start and stop, seat settings) goes in the next poll, at
+  once even when idle; a race start goes ahead of seat reads already
+  waiting.
 - With nothing happening the timer answers with a short packet; its status
   comes every fourth time or right after it changed. While it does not
   answer at all the base station polls once a second.

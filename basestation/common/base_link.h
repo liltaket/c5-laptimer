@@ -34,11 +34,20 @@ namespace base {
 // none: a cycle of a poll and a short reply, about a fifth of a second at
 // SF10. Neither end counts its time on the air (lora_air.h). While no timer
 // answers it polls every kSearchGapMs.
+//
+// Idle (no race, no pass for kBusyAfterPassMs, no passes waiting, no command
+// for kBusyAfterCmdMs) it polls every kIdleGapMs instead: each poll and reply
+// keeps the timer's transmitter on, half the time at the fast pace. A command
+// still goes out at once (the timer's receiver is always on), and the first
+// pass of a practice waits at most one idle gap, then the pace is fast again.
 constexpr uint32_t kPollGapMs = 10;
+constexpr uint32_t kIdleGapMs = 2000;
+constexpr uint32_t kBusyAfterPassMs = 5 * 60 * 1000;
+constexpr uint32_t kBusyAfterCmdMs = 60 * 1000;
 constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
-constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer
+constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
 constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
 constexpr unsigned kPasses = 256;
 constexpr unsigned kPassesPerAnswer = 64;
@@ -103,7 +112,12 @@ public:
             size_t* len);
 
     // For tests and logs.
-    bool linkUp(uint32_t nowMs) const { return replies_ && nowMs - lastReplyMs_ < linkLostMs_; }
+    bool linkUp(uint32_t nowMs) const {
+        bool idle = lastReplyIdle_ || !busy(nowMs);
+        return replies_ && nowMs - lastReplyMs_ < linkLostMs_ + (idle ? 4 * kIdleGapMs : 0);
+    }
+    // Something for the timer to do soon (see kIdleGapMs).
+    bool busy(uint32_t nowMs) const;
     uint16_t boot() const { return boot_; }
     uint8_t race() const { return race_; }
     uint32_t passCount() const { return nextN_ - 1; }
@@ -161,6 +175,9 @@ private:
     // the link
     bool awaiting_ = false, sentDone_ = false;
     uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
+    bool lastReplyIdle_ = false;   // the last reply came while idle: its link-lost time is longer
+    uint32_t lastPassMs_ = 0, lastCmdMs_ = 0;
+    bool havePassMs_ = false, haveCmdMs_ = false;
     uint32_t endMs_ = 0;     // the last poll answered, given up or not sent
     uint32_t cycleMs_ = 0;   // from the poll before the last to the last
     uint32_t rttMs_ = 0, rttMaxMs_ = 0;   // poll to reply, the last and the longest

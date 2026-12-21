@@ -150,8 +150,9 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         popCommand();
     }
     // The next poll as soon as the last is answered or given up; slower
-    // while no timer answers.
-    if (polls_ && nowMs - endMs_ < (linkUp(nowMs) ? kPollGapMs : kSearchGapMs)) return 0;
+    // while idle (a command still at once), and while no timer answers.
+    uint32_t gap = !linkUp(nowMs) ? kSearchGapMs : (busy(nowMs) || cmdCount_) ? kPollGapMs : kIdleGapMs;
+    if (polls_ && nowMs - endMs_ < gap) return 0;
 
     gate::Poll p;
     p.net = net_;
@@ -181,6 +182,11 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     return n;
 }
 
+bool Link::busy(uint32_t nowMs) const {
+    return race_ != gate::kRaceStopped || waiting_ || cmdCount_ ||
+           (havePassMs_ && nowMs - lastPassMs_ < kBusyAfterPassMs) || (haveCmdMs_ && nowMs - lastCmdMs_ < kBusyAfterCmdMs);
+}
+
 void Link::storePasses(const gate::Reply& r) {
     for (unsigned i = 0; i < r.count; ++i) {
         int16_t ahead = (int16_t)(r.passes[i].id - lastId_);
@@ -190,6 +196,8 @@ void Link::storePasses(const gate::Reply& r) {
         if (ahead > 1) ++gaps_;
         store(r.passes[i]);
         lastId_ = r.passes[i].id;
+        lastPassMs_ = latestMs_;
+        havePassMs_ = true;
     }
 }
 
@@ -219,6 +227,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     }
     awaiting_ = false;
     ++replies_;
+    lastReplyIdle_ = !busy(nowMs);   // the pace this poll went out at
     lastReplyMs_ = endMs_ = nowMs;
     rttMs_ = nowMs - sentMs_;
     if (rttMs_ > rttMaxMs_) rttMaxMs_ = rttMs_;
@@ -324,6 +333,8 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs) {
     q.argLen = n;
     if (n) memcpy(q.args, args, n);
     q.queuedMs = nowMs;
+    lastCmdMs_ = nowMs;
+    haveCmdMs_ = true;
     return true;
 }
 
@@ -427,6 +438,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     else j.add("\"noise\":null,\"noise_peak\":null},");
     j.add("\"sf\":%u,\"bw_khz\":%lu,\"snr_floor\":%.1f,\"poll_ms\":%lu,", mod_.sf,
           (unsigned long)(mod_.bwHz / 1000), (double)air::snrLimitDb(mod_.sf), (unsigned long)cycleMs_);
+    j.add("\"idle\":%s,", up && !busy(nowMs) ? "true" : "false");
     j.add("\"modem\":\"%s\"},", modem_);
 
     if (boot_) {
