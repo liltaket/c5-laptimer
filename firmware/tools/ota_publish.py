@@ -4,7 +4,7 @@ versions: the branch firmware-updates of this repository, read through
 raw.githubusercontent.com (which, unlike release downloads, lets a page
 fetch it).
 
-    ota_publish.py [firmware.bin] --notes TEXT          # shows what it would publish
+    ota_publish.py [firmware.bin] --notes "A; B"         # shows what it would publish (notes: one item each)
     ota_publish.py [firmware.bin] --notes TEXT --push   # publishes it
     ota_publish.py --check                              # reads it back as the page does
 
@@ -210,7 +210,7 @@ def check():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("image", nargs="?", default=DEFAULT_IMAGE)
-    ap.add_argument("--notes", default="", help="one line the update page shows")
+    ap.add_argument("--notes", default="", help="what is new, as the update page lists it: items split by \";\"")
     ap.add_argument("--remote", default="origin")
     ap.add_argument("--push", action="store_true", help="publish it (otherwise only show it)")
     ap.add_argument("--allow-dirty", action="store_true", help="publish from a checkout with uncommitted changes")
