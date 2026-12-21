@@ -19,6 +19,10 @@ a 5.8 GHz receiver fault (back with ?state=scanning):
 
     curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
 
+the timer in safe mode after a failed start (cmd=restart leaves it; ?on=old: firmware that does not know either; ?on=stuck: the next restart never comes back):
+
+    curl -X POST 'http://localhost:8080/mock/safe?on=1'
+
 and the timer's power: source poe, usb or battery, the battery voltage, no
 battery fitted, a full one not seen since power came on (battery null), or
 the timer's chip temperature (charging held off below 25 C until 28 C, and
@@ -170,9 +174,19 @@ class Board:
         self.idle = False       # /mock/idle: the base station polls about every 2 s
         self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
         self.gps_t0 = time.monotonic()
+        self.old_safe = False   # /mock/safe?on=old: firmware without safe_mode and cmd=restart
+        self.stuck = False      # /mock/safe?on=stuck: the next cmd=restart never comes back
         self.boot()
 
+    def restart_timer(self):
+        self.boot()
+        self.passes.clear()
+        self.t0 = time.monotonic()   # uptime starts again
+        self.sim_ms = 0
+        self.offline_until = time.monotonic() + 6
+
     def boot(self):
+        self.safe = False
         self.t0 = time.monotonic() - BOOT_S
         self.sim_ms = 0
         self.offline_until = 0.0
@@ -359,7 +373,12 @@ class Board:
                 del out["race_mode"]
         else:
             out["scan"] = self.scan_state
-            out["scanning"] = self.scan_state == "scanning"
+            out["scanning"] = self.scan_state == "scanning" and not self.safe
+            if not self.old_safe:
+                out["safe_mode"] = self.safe
+            if self.safe:
+                out["timer"].update(seats=None, levels=None, gps={"fix": False, "sats": None, "in_view": None, "receiver": None})
+                out["slots"] = out["detect"] = None
         off = self.first_n - 1
         sent = [dict(p, n=p["id"] - off) for p in self.passes if p["id"] - off > max(since, 0)][:64 if self.gate else 32]
         out["passes"] = sent
@@ -397,7 +416,7 @@ class Board:
 
     def hw_report(self):
         up = self.now_ms() // 1000
-        return {
+        out = {
             "power": self.power(),
             "saving": dict(self.saving),
             "gps": {"fix": False, "sats": 0, "in_view": 7,
@@ -411,6 +430,13 @@ class Board:
                     "fw": "1.2.3-laprf.eth.2", "built": "Dec 19 2026 20:11:55", "image": "9f3a61c0", "slot": "ota_1", "reset": "restart",
                     "scan_per_s": 1000},
         }
+        if self.safe:   # GPS, LoRa and the scan were never started
+            out["gps"] = {"fix": False, "sats": None, "in_view": None, "in_view_by": dict.fromkeys(out["gps"]["in_view_by"]),
+                          "utc": None, "pps": 0, "pps_age_ms": None, "ppm": None, "nmea_age_ms": None, "bad_sentences": 0,
+                          "baud": 0, "setup": "pending"}
+            out["lora"].update(present=False, state="off", freq_mhz=None, noise_dbm=None)
+            out["sys"]["scan_per_s"] = None
+        return out
 
 
 def colour(v):
@@ -677,6 +703,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/idle":
             b.idle = parse_qs(url.query).get("on", ["1"])[0] != "0"
             return self.send(200, f"idle {b.idle}\n", "text/plain")
+        if path == "/mock/safe" and not b.gate:
+            on = parse_qs(url.query).get("on", ["1"])[0]
+            with b.lock:
+                b.restart_timer()
+                b.offline_until, b.safe, b.old_safe, b.stuck = 0.0, on in ("1", "stuck"), on == "old", on == "stuck"
+            return self.send(200, f"safe {on}\n", "text/plain")
         if path == "/mock/scan":
             b.scan_state = parse_qs(url.query).get("state", ["scanning"])[0]
             return self.send(200, f"scan {b.scan_state}\n", "text/plain")
@@ -863,6 +895,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self.ok(False, "no such seat is on")
             b.detect.calibrate(seats, step, b.sim_ms)
             return self.ok()
+        if what == "restart" and not b.gate and not b.old_safe:
+            if b.session.busy():
+                return self.ok(False, "not while a round is staged or runs")
+
+            def restart():
+                with b.lock:
+                    b.restart_timer()
+                    if b.stuck:
+                        b.offline_until = float("inf")
+            threading.Timer(1, restart).start()
+            return self.ok()
         if what == "poweroff":
             if b.source != "battery":
                 return self.ok(False, "not on battery")
@@ -903,11 +946,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, "OK: c5-laptimer 1.2.4-mock (Dec 19 2026 21:00:00) written to ota_0, restarting. "
                        "It is kept only if it gets back on the network.\n", "text/plain; charset=utf-8")
         with b.lock:
-            b.boot()
-            b.passes.clear()
-            b.t0 = time.monotonic()   # uptime starts again
-            b.sim_ms = 0
-            b.offline_until = time.monotonic() + 6
+            b.restart_timer()
 
 
 def main():

@@ -69,12 +69,15 @@
                  rounds: [{n, final, end_by, laps, mins, holeshot, min_lap_ms,
                            start, end_ms (null while it runs)}], the oldest first}}
          A new run starts the numbers again: ask from 0.
+         The timer alone also has scan and scanning (its 5.8 GHz receiver) and safe_mode (true: the start
+         before failed, so nothing scans, slots is null, and LoRa and GPS are off; left out by older firmware).
     POST /api/cmd   cmd=start[&delay=ms][&final=1&laps=N] (no delay: the format's random one) | cmd=stop |
                     cmd=format&<any format field> (not while a round runs) | cmd=session (forget the rounds) |
                     cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89] |
                     cmd=power[&charge=0|1][&max_ma=256-1024][&full_mv=4000-4208] |
                     cmd=saving[&rest=0|1][&rest_min=1-240][&looks_per_s=1-8][&eth_off=0|1][&gps_sleep=0|1] |
                     cmd=poweroff (only on battery) |
+                    cmd=restart (the timer, after 1 s; not in a round or an update; with safe_mode) |
                     cmd=detect[&linked=1][&auto=0|1][&adapt=0|1][&sens=][&drop=] (the shared settings) |
                     cmd=detect&seat=N[&own=0|1][&auto=][&adapt=][&sens=][&drop=][&peak=] (a seat's own) |
                     cmd=calibrate&seat=N|all&step=floor|fly|cancel (floor and fly on seats that are on)
@@ -467,7 +470,7 @@ a.heats-edit{display:block;width:max-content;margin:10px 0 0 auto;font-size:13px
 body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel lists it */
 @keyframes bannerin{from{opacity:0;transform:translate(-50%,8px)}}
 @media (max-width:720px){.banner{bottom:calc(72px + env(safe-area-inset-bottom))}}
-.banner small{font-size:inherit}
+.banner small{font-size:inherit} .banner a{color:var(--ink);text-underline-offset:3px}
 /* beside the sidebar the warning sits in it, just above the status button it opens */
 @media (min-width:1100px){
   header #banner{margin-top:auto}
@@ -966,7 +969,7 @@ const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : e
 // Before the timer's channels arrive: say only what is known.
 const READING = "Reading the race from the timer…";
 const noChannelsYet = () => reading ? READING : !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : !st ? "Connecting…"
-  : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
+  : safeMode() ? `The timer is in safe mode, so nothing is timed. <a href="#settings" data-sec="restart">Restart it</a>.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
 const NO_CHANNELS = `No channels are on. <a href="#settings" data-sec="channels">Turn some on in Settings</a>.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
@@ -1044,7 +1047,9 @@ const raceless = () => !st?.race && (direct() || st?.race_mode === false);
 let reading = false;
 const online = () => reachable && !!st && (direct() || !!st.link?.up);   // the timer can be reached now
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
-const receiverDown = () => !!st && (direct() ? !st.scanning : st.timer?.receiver_stopped === true) && (st.slots || []).some(s => s.on);
+// A start that failed leaves the timer in safe mode at the next one: no scanning and no LoRa. Older firmware does not say.
+const safeMode = () => direct() && st.safe_mode === true;
+const receiverDown = () => safeMode() || !!st && (direct() ? !st.scanning : st.timer?.receiver_stopped === true) && (st.slots || []).some(s => s.on);
 const timerNow = () => st?.timer?.now != null ? st.timer.now + (performance.now() - gotAt) : 0;
 const boot = () => st?.timer?.boot || 0;
 const raceState = () => st?.timer?.race || 0;   // 0 stopped, 1 waiting for the start, 2 running
@@ -1130,6 +1135,7 @@ async function refresh() {
     raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link.");
     if (view === "timing" && mode === "race") renderTiming();
   }
+  checkRestart(); renderRestart();
   if (reading !== readWas) { if (view === "timing") renderTiming(); else if (view === "settings") renderSettings(); }
   if (online() !== wasOnline) { wasOnline = online(); if (view === "timing") { if (mode === "race") renderPanel(); else tickPractice(); } }   // Start/New session follow whether the timer can be reached
   if (view === "timing" && mode === "race" && $("panel")?.dataset.rx !== String(receiverDown())) renderPanel();
@@ -1968,7 +1974,7 @@ function renderPanel() {
       <b class="w">${w?.n ? `${esc(w.p.name)} ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
-    : clock("", !linked ? "The timer cannot be reached" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !pilots().length ? "No channels on" : "Ready")
+    : clock("", !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !pilots().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${hereNow().length}<small>in ${prefs.heats.length} heats</small>` : pilots().length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
   const canStart = linked && !receiverDown() && pilots().length && !ltRace && !busyAct, starting = busyAct?.act === "start";
   const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
@@ -2454,7 +2460,8 @@ function alerts() {
   if (!reachable) add("server", "bad", `${name} does not answer`, "Check its cable or Wi-Fi.");
   else if (st) {
     if (pw?.turning_off) add("off", "warn", "The timer is turning off", "It goes dark in 10–15 s; plugging in power turns it on again.", {float: true, now: true});
-    if (receiverDown()) add("scan", "bad", "The 5.8 GHz receiver has stopped", `No passes are timed. Turn the timer off and on again.${direct() ? ` If it stays, the log under <a href="#settings" data-sec="system">System</a> says more (${esc(st.scan)}).` : ""}`);
+    if (safeMode()) add("safe", "bad", "The timer is in safe mode", `Its last start failed, so nothing is timed, and LoRa and GPS are off. It tries a normal start by itself after 10 minutes, or <a href="#settings" data-sec="restart">restart it now</a>. The <a href="/log">log</a> says why it failed.`);
+    else if (receiverDown()) add("scan", "bad", "The 5.8 GHz receiver has stopped", `No passes are timed. Turn the timer off and on again.${direct() ? ` If it stays, the log under <a href="#settings" data-sec="system">System</a> says more (${esc(st.scan)}).` : ""}`);
     if (!direct() && !st.link?.up && st.link?.polls && !updating()) add("link", "warn", "The timer does not answer over the gate link", "Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.", {float: true});
     if (online() && pw) {
       if (pw.low && !pw.turning_off) add("low", "bad", `The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}`, "It turns itself off at 3.3 V: plug in power soon.");
@@ -3259,7 +3266,7 @@ function setPages() {
   return [["pilots", "Pilots"], ["detect", "Detection"], ["race", "Race"], ["callouts", "Callouts"], ["power", "Battery and power"],
     ...(direct() ? [["timer", "Timer"], ["system", "System"]] : [["link", "Connection"], ["update", "Firmware"]])];
 }
-const PAGE_OF = {channels: "pilots", heats: "pilots", start: "race", battery: "power", saving: "power", wifi: "link", leds: "timer"};
+const PAGE_OF = {channels: "pilots", heats: "pilots", start: "race", battery: "power", saving: "power", restart: "system", wifi: "link", leds: "timer"};
 let setPage = keepRead("setPage", true) || "pilots";   // the page open
 let setList = true;   // below 1000 px wide the list and a page take turns: the list first
 const setNarrow = matchMedia("(max-width:1000px)");
@@ -3293,7 +3300,7 @@ function pageSum(id) {
     case "link": return st?.link ? linkQuality(st.link).word : "";
     case "update": return updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
-    case "system": return !st ? "" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
+    case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
     default: return "";
   }
 }
@@ -3367,7 +3374,7 @@ function drawSettings() {
     <section class="sec" id="s-wifi"><h2>Phones and tablets</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi.</p>
       ${group(srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote"))}</section>`) + page("update", updateSection())}
   </div></div>`;
-  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect();
+  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 function savingSection() {
@@ -3515,6 +3522,11 @@ function systemSection() {
       <div class="card"><div class="facts" id="hwsum"></div></div>
       <div class="hwgrid" id="hwgrid" style="margin-top:14px"></div>
     </section>
+    ${st?.safe_mode == null ? "" : `<section class="sec" id="s-restart"><h2>Restart</h2>
+      <div class="card">${srow("Restart the timer", "Takes a few seconds. Its settings stay.", `<button class="btn" data-act="restart" id="rsgo">Restart…</button>`)}</div>
+      <div class="confirm" id="rsconfirm" hidden><p><b>Restart the timer?</b> The passes and rounds in its memory are lost. This browser keeps the finished rounds it has seen.</p>
+        <div class="btns"><button class="btn dark" data-act="restartyes">Restart</button><button class="btn" data-act="restartno">Cancel</button></div></div>
+      <p class="note" id="rsmsg" role="status"></p></section>`}
     <section class="sec" id="s-tests"><h2>Hardware tests</h2>
       <div class="card"><div class="btns pad"><button class="btn" data-test="buzzer">Sound buzzer</button><button class="btn" data-test="leds">Flash LEDs</button><button class="btn" data-act="loraask" id="t-lora">LoRa transmit test…</button></div></div>
       <div class="confirm" id="loraconfirm" hidden><p><b>Transmit 5 LoRa packets at 2.4 GHz, −18 dBm?</b> Only where 2.4 GHz transmissions are allowed.</p>
@@ -4312,10 +4324,10 @@ const HW = {
 function renderHw() {
   const box = $("hwgrid"); if (!box) return;
   box.innerHTML = Object.entries(HW).map(([group, [title, rows]]) => {
-    const g = hw?.[group];
+    const off = safeMode() && (group === "gps" || group === "lora"), g = off ? null : hw?.[group];   // not started in safe mode
     return `<div class="hwc"><h3>${title}</h3><dl>${rows.map(([lbl, key, fmt, cls, nullText]) => {
       const v = g ? g[key] : null, known = v !== null && v !== undefined;
-      return `<dt>${lbl}</dt><dd class="${known ? (cls ? cls(v) : "") : "unk"}">${esc(known ? (fmt ? fmt(v) : String(v)) : (nullText || "unknown"))}</dd>`;
+      return `<dt>${lbl}</dt><dd class="${known ? (cls ? cls(v) : "") : "unk"}">${esc(known ? (fmt ? fmt(v) : String(v)) : (off ? "off" : nullText || "unknown"))}</dd>`;
     }).join("")}</dl></div>`;
   }).join("");
   const P = hw?.power, G = hw?.gps, E = hw?.eth, R = hw?.lora;
@@ -4323,10 +4335,10 @@ function renderHw() {
     stFact("5.8 GHz receiver", receiverDown() ? "bad" : "", receiverWord(), hw.sys?.scan_per_s != null ? `${hw.sys.scan_per_s} readings/s` : ""),
     stFact("Power", P?.faults || P?.low ? "bad" : P?.cold || P?.hot ? "warn" : P ? "" : "unk", P?.source ? SOURCE[P.source] || P.source : "Unknown",
       P?.faults ? "charger fault" : P?.low ? "battery low" : P?.cold ? "too cold to charge" : P?.hot ? "too hot to charge" : P?.battery && P.bat_pct != null ? `battery ${P.bat_pct} %` : ""),
-    stFact("GPS", !G ? "unk" : G.nmea_age_ms == null || G.nmea_age_ms > 3000 ? "bad" : G.fix ? "" : "warn",
+    safeMode() ? stFact("GPS", "unk", "Off", "safe mode") : stFact("GPS", !G ? "unk" : G.nmea_age_ms == null || G.nmea_age_ms > 3000 ? "bad" : G.fix ? "" : "warn",
       !G ? "Unknown" : G.nmea_age_ms == null || G.nmea_age_ms > 3000 ? "Silent" : G.fix ? "Fix" : "No fix", G?.fix ? `${G.sats} satellites` : G?.in_view != null ? `${G.in_view} in view` : ""),
     stFact("Ethernet", E?.speed ? "" : E ? "warn" : "unk", E?.speed ? `${E.speed} Mbit` : E ? "No link" : "Unknown", E?.ip || ""),
-    stFact("LoRa 2.4 GHz", !R ? "unk" : !R.present || R.error ? "bad" : "", !R ? "Unknown" : !R.present ? "Not found" : R.error ? "Error" : "Found",
+    safeMode() ? stFact("LoRa 2.4 GHz", "unk", "Off", "safe mode") : stFact("LoRa 2.4 GHz", !R ? "unk" : !R.present || R.error ? "bad" : "", !R ? "Unknown" : !R.present ? "Not found" : R.error ? "Error" : "Found",
       R?.error ? esc(R.error) : R?.present ? (R.gate_polls ? "base station heard" : "no base station yet") : "")].join(""));
   const age = performance.now() - hwAt;
   $("hwmsg").textContent = hwErr ? `The hardware report failed (${hwErr})${hw ? `; these values are ${Math.round(age / 1000)} s old` : ""}.` : hw ? "" : "Loading the hardware report…";
@@ -4382,6 +4394,31 @@ async function upload() {
   x.onload = () => { const t = x.responseText || ""; x.status >= 200 && x.status < 300 && /^OK/.test(t) ? done(true, t) : done(false, `Update refused (HTTP ${x.status}): ${t.trim() || x.statusText}. The timer keeps its current firmware.`); };
   x.onerror = () => done(false, "Upload failed: the connection dropped. Check the log before trying again.");
   x.send(f);
+}
+// A restart asked for here: back when the timer answers with a new run.
+const RESTART_MS = 30000;
+let restarting = null, restartSay = {text: "", cls: ""};   // {run, at}
+async function restartTimer() {
+  const say = (text, cls = "") => { restartSay = {text, cls}; renderRestart(); };
+  keepSession(true);
+  restarting = {run, at: performance.now()}; say("Restarting the timer…");
+  try { await command("cmd=restart"); } catch (e) { restarting = null; say(`The timer did not restart: ${e.message}.`, "bad"); }
+}
+function checkRestart() {
+  if (!restarting) return;
+  if (run !== restarting.run) {
+    restarting = null; hw = null;
+    restartSay = safeMode() ? {text: "The timer is back, but still in safe mode. The log says why.", cls: "bad"} : {text: "The timer is back.", cls: "ok"};
+    toast(restartSay.text, {ms: 5000});
+  } else if (performance.now() - restarting.at > RESTART_MS) {
+    restarting = null; restartSay = {text: "The timer has not come back. Check its power and its cable.", cls: "bad"};
+  } else return;
+  renderRestart();
+}
+function renderRestart() {
+  if (!$("rsmsg")) return;
+  $("rsmsg").textContent = restartSay.text; $("rsmsg").className = `note ${restartSay.cls}`;
+  $("rsgo").disabled = !!restarting || !online() || busyState(session().state);
 }
 // The timer started again after an update: a new run.
 function restarted() {
@@ -4509,6 +4546,9 @@ document.addEventListener("click", e => {
     else if (a === "poweroff") { $("offconfirm").hidden = false; }
     else if (a === "poweroffno") { $("offconfirm").hidden = true; }
     else if (a === "poweroffyes") { $("offconfirm").hidden = true; command("cmd=poweroff").then(() => { watch("power", () => !!power()?.turning_off, good => { if (good) toast("The timer turns off in 10–15 s"); renderBattery(); }); renderBattery(); }).catch(() => {}); }
+    else if (a === "restart") { restartSay = {text: "", cls: ""}; renderRestart(); $("rsconfirm").hidden = false; }
+    else if (a === "restartno") $("rsconfirm").hidden = true;
+    else if (a === "restartyes") { $("rsconfirm").hidden = true; restartTimer(); }
     else if (a === "savename") saveTimer("name");
     else if (a === "savedrop") saveTimer("drop");
     else if (a === "saveleds") saveTimer("leds");
