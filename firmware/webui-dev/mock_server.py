@@ -21,14 +21,17 @@ a 5.8 GHz receiver fault (back with ?state=scanning):
 
 and the timer's power: source poe, usb or battery, the battery voltage, no
 battery fitted, a full one not seen since power came on (battery null), or
-the timer's chip temperature (charging held off below 25 C, again above
-28 C, as src/power_logic.h; the chip runs 25-30 C above the room).
+the timer's chip temperature (charging held off below 25 C until 28 C, and
+above 70 C until 65 C, as src/power_logic.h), or the charger slowing down:
 The timer starts on PoE, charging:
 
     curl -X POST 'http://localhost:8080/mock/power?source=battery&mv=3450'
     curl -X POST 'http://localhost:8080/mock/power?battery=0'
     curl -X POST 'http://localhost:8080/mock/power?mv=4208&seen=0'
     curl -X POST 'http://localhost:8080/mock/power?temp=20'
+    curl -X POST 'http://localhost:8080/mock/power?temp=75'
+    curl -X POST 'http://localhost:8080/mock/power?throttled=1'
+    curl -X POST 'http://localhost:8080/mock/power?faults=0x20'   # the charger's REG0C
 
 and the timer's GPS (searching at first, a fix after a minute):
 
@@ -37,6 +40,23 @@ and the timer's GPS (searching at first, a fix after a minute):
 and, with --gate, the base station resting (a poll about every 2 s):
 
     curl -X POST 'http://localhost:8081/mock/idle?on=1'
+    curl -X POST 'http://localhost:8081/mock/station?old=1'       # firmware too old to update itself
+    curl -X POST 'http://localhost:8081/mock/station?fail=1'      # a new firmware does not start
+    curl -X POST 'http://localhost:8081/mock/station?version=0.1.0-alpha.4%2Bgate&id=...'   # runs that build
+
+With --gate it also runs the timer's firmware update (mock_ota.py, which
+says how to make one fail), and --published DIR stands in for GitHub.
+And a LapRF client (LiveTime) connected, and running its race (0, 1 staged, 2 running):
+
+    curl -X POST 'http://localhost:8080/mock/laprf?client=1&race=2'
+
+and, with --gate, a race command the timer never confirmed (start, stop, format or
+session; none clears it), named in cmd.error until one of its kind goes through:
+
+    curl -X POST 'http://localhost:8081/mock/lost?cmd=session'
+
+The timer's race session (rounds, format, auto-start) follows src/race_logic.h,
+in mock_race.py beside this file.
 
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
@@ -46,13 +66,25 @@ import json
 import math
 import os
 import random
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
 from urllib.parse import parse_qs, urlparse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I too
+import mock_ota  # noqa: E402
+from mock_ota import ota_package  # noqa: E402
+from mock_race import Session  # noqa: E402
+
+# The race commands a base station names when the timer never confirmed one (base_link.cpp pageCommand).
+LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds"}
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
+VOICE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-pack", "voice_en")
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
+MAX_CLIP_BYTES = 16384
+PACK_LIMITS = {"/voice/pack.mp3": 245760, "/voice/pack.json": None}
 SEATS = 8
 SCAN_MS = 20          # simulation step
 MIN_LAP_MS = 3000
@@ -85,6 +117,8 @@ class Board:
     def __init__(self, seed, hw, gate=False):
         self.rng = random.Random(seed)
         self.lock = threading.Lock()
+        self.clips = {}
+        self.pack = {}
         self.hw = hw and not gate
         self.gate = gate
         self.wifi = "auto"
@@ -95,10 +129,13 @@ class Board:
         self.battery = True
         self.bat_mv = 3860.0
         self.seen = True   # a battery seen fitted since the timer last lost power
-        self.temp_c, self.cold = 50.0, False   # the chip, warmer than the room
+        self.temp_c, self.cold, self.hot = 50.0, False, False   # the chip, warmer than the room
+        self.throttled = False  # /mock/power?throttled=1: the charger slows down, its chip is hot
         self.power_at = time.monotonic()
         self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
+        self.saving = {"rest": True, "rest_min": 15, "looks_per_s": 4, "eth_off": True, "gps_sleep": True}
         self.off_at = None   # when a power-off goes dark
+        self.faults = 0         # /mock/power?faults=0x20: the charger's REG0C
         self.idle = False       # /mock/idle: the base station polls about every 2 s
         self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
         self.gps_t0 = time.monotonic()
@@ -108,9 +145,15 @@ class Board:
         self.t0 = time.monotonic() - BOOT_S
         self.sim_ms = 0
         self.offline_until = 0.0
+        # The base station's own firmware; /mock/station?old=1: too old to update itself, ?fail=1: a new one does not start.
+        self.station_fw = {"version": "0.1.0-alpha.3+gate", "id": "5ac1e0f2b7d94c38", "on_trial": False, "protocol": 1}
+        self.station_old = False
+        self.station_fail = False
+        self.station_next = None   # (at, firmware): what the base station runs once it is back
         self.run = self.rng.randrange(1, 65536)
-        self.race = 0
-        self.start_ms = 0
+        self.session = Session()   # in the timer's RAM: gone after a restart
+        self.laprf = {"client": False, "race": 0}
+        self.cmd_lost = None   # gate: the race command the timer never confirmed, kept until one of its kind goes through
         self.name = "001"
         self.drop = 256
         self.min_lap = MIN_LAP_MS
@@ -157,8 +200,8 @@ class Board:
                 elif r < s["t"] - self.drop:
                     self.crossing[i] = None
                     self.pass_(i, c[1], c[0])
-        if self.race == 1 and self.sim_ms >= self.start_ms:
-            self.race = 2
+            if self.sim_ms % 100 == 0:
+                self.session.step(self.sim_ms, self.rng.randrange(1 << 30), self.laprf["race"] != 0)
 
     def pass_(self, i, at, peak):
         last = self.last_pass[i]
@@ -167,18 +210,20 @@ class Board:
         self.last_pass[i] = at
         self.passes.append({"n": self.next_id, "boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak})
         self.next_id += 1
-        self.passes = self.passes[-64:]
+        self.passes = self.passes[-512:]
+        self.session.pass_(i, at)
 
     def offline(self):
         return time.monotonic() < self.offline_until
 
     def gps(self):
-        """timer.gps, as hw::formatGps writes it: {fix, sats, in_view, receiver}."""
+        """Include a Stockholm position only while the receiver has a fix."""
         state = self.gps_state or ("fix" if time.monotonic() - self.gps_t0 > 60 else "search")
         if state == "silent":
             return {"fix": False, "sats": None, "in_view": None, "receiver": "silent"}
         fix = state == "fix"
-        return {"fix": fix, "sats": 9 if fix else 0, "in_view": 12 if fix else 7, "receiver": "setup" if state == "setup" else "ok"}
+        return {"fix": fix, "sats": 9 if fix else 0, "in_view": 12 if fix else 7, "receiver": "setup" if state == "setup" else "ok",
+                **({"lat": 59.33, "lon": 18.07} if fix else {})}
 
     def power(self):
         """timer.power, as hw::formatPower writes it; over the gate link without the rails."""
@@ -189,7 +234,8 @@ class Board:
         ps, outside = self.psettings, self.source != "battery"
         charge, charge_ma = "none", 0
         self.cold = self.temp_c < 25 or (self.cold and self.temp_c < 28)
-        if self.battery and outside and ps["charge"] and not self.cold:
+        self.hot = self.temp_c > 70 or (self.hot and self.temp_c > 65)
+        if self.battery and outside and ps["charge"] and not self.cold and not self.hot:
             if self.bat_mv >= ps["full_mv"] - 8:
                 charge = "done"
             else:
@@ -209,9 +255,9 @@ class Board:
         out = {"poe_mv": 46100 + self.rng.randint(-80, 80) if self.source == "poe" else 0,
                "vbus_mv": 5200 if self.source == "usb" else 0, "sys_mv": round(self.bat_mv) if not outside else 3700,
                "battery": True if present else False if not self.battery else None, "bat_mv": mv, "bat_pct": None if mv is None else max(0, min(100, round((mv - 3300) / 9))),
-               "charge": charge, "charge_ma": charge_ma, "source": self.source, "faults": 0,
+               "charge": charge, "charge_ma": charge_ma, "source": self.source, "faults": self.faults,
                "low": not outside and self.bat_mv < 3500, "turning_off": self.off_at is not None,
-               "temp_c": round(self.temp_c + self.rng.uniform(-0.2, 0.2), 1), "cold": self.cold, "ts_pct": None,
+               "temp_c": round(self.temp_c + self.rng.uniform(-0.2, 0.2), 1), "cold": self.cold, "hot": self.hot, "throttled": self.throttled, "ts_pct": None,
                "settings": dict(ps)}
         if self.gate:
             out.update(poe_mv=None, vbus_mv=None, sys_mv=None)
@@ -223,10 +269,14 @@ class Board:
         self.polls += 5
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
         out = {"via": "gate" if self.gate else "timer", "run": self.run, "link": None,
-               "timer": {"boot": self.run, "race": self.race, "now": now, "start": self.start_ms, "seats": seats,
-                         "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps()},
+               "timer": {"boot": self.run, "race": self.session.timer_race(), "now": now,
+                         "start": self.session.rounds[-1]["start"] if self.session.rounds else 0, "seats": seats,
+                         "utc": int(time.time() * 1000) if self.gps()["fix"] else None, "laprf": dict(self.laprf),
+                         "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps(), "saving": dict(self.saving)},
+               "race": self.session.json(),
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
-               "cmd": {"pending": 0, "failed": 0, "error": None}}
+               "cmd": {"pending": 0, "failed": 1 if self.cmd_lost else 0,
+                       "error": f"the timer did not confirm {LOST[self.cmd_lost]}" if self.cmd_lost else None}}
         if self.gate:
             rssi = -62 + self.rng.randint(-2, 2)
             out["link"] = {"up": True, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
@@ -250,12 +300,34 @@ class Board:
 
     def station(self):
         on = self.wifi == "on"
-        return {"wifi": {"mode": self.wifi, "on": on, "ssid": "C5-Gate", "ip": "192.168.4.1", "clients": 0}}
+        out = {"wifi": {"mode": self.wifi, "on": on, "ssid": "C5-Gate", "ip": "192.168.4.1", "clients": 0}}
+        if self.station_next and time.monotonic() >= self.station_next[0]:
+            self.station_fw, self.station_next = self.station_next[1], None
+        if not self.station_old:
+            out["firmware"] = dict(self.station_fw)
+            out["package_room"] = ota_package.PACKAGE_ROOM
+        return out
+
+    def station_flash(self, data):
+        """POST /api/station/firmware: what the base station checks, then its restart; None or why not."""
+        try:
+            parts = ota_package.parse(data)
+            image = ota_package.whole_image(data)
+        except ota_package.Error as e:
+            return str(e)
+        if image[12] | image[13] << 8 != 0x0009:
+            return "firmware for another board (the timer's?)"
+        new = {"version": parts[0][5].decode(), "id": parts[0][3].hex(), "on_trial": True,
+               "protocol": self.station_fw.get("protocol", 1)}
+        self.offline_until = time.monotonic() + 1 + 6
+        self.station_next = (self.offline_until, dict(self.station_fw) if self.station_fail else new)
+        return None
 
     def hw_report(self):
         up = self.now_ms() // 1000
         return {
             "power": self.power(),
+            "saving": dict(self.saving),
             "gps": {"fix": False, "sats": 0, "in_view": 7,
                     "in_view_by": {"gps": 4, "gal": 2, "bds": 1, "qzss": 0, "glo": None}, "utc": None, "pps": 0,
                     "pps_age_ms": None, "ppm": None, "nmea_age_ms": self.rng.randint(20, 900), "bad_sentences": 0,
@@ -278,17 +350,20 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     board: Board = None
     live = False
+    ota = mock_ota.Ota()
+    published = None   # --published: a directory standing in for GitHub
 
     def log_message(self, fmt, *args):
         if not self.path.startswith("/api/state") and not self.path.startswith("/api/hw "):
             super().log_message(fmt, *args)
 
-    def send(self, code, body, kind="application/json", extra=()):
+    def send(self, code, body, kind="application/json", extra=(), cache="no-store"):
         data = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        if code != 304:
+            self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache)
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
@@ -313,11 +388,78 @@ class Handler(BaseHTTPRequestHandler):
         time.sleep(4)
         self.close_connection = True
 
+    def audio_upload(self, limit):
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if size <= 0:
+            self.close_connection = True
+            return self.ok(False, "Expected a non-empty upload")
+        if limit and size > limit:
+            self.close_connection = True
+            return self.send(413, f"Maximum size is {limit} bytes", "text/plain")
+        data = self.rfile.read(size)
+        if len(data) != size:
+            return self.ok(False, "Incomplete upload")
+        return data
+
+    def pilot_clip(self):
+        match = re.fullmatch(r"/api/voice/pilot/([0-9])", urlparse(self.path).path)
+        if not match or int(match[1]) >= SEATS:
+            self.close_connection = True
+            return self.send(404, "Unknown seat", "text/plain")
+        seat = int(match[1])
+        if self.command == "PUT":
+            data = self.audio_upload(MAX_CLIP_BYTES)
+            if data is None:
+                return
+        with self.board.lock:
+            clips = self.board.clips
+            if self.command == "PUT":
+                clips[seat] = data
+            clip = clips.pop(seat, None) if self.command == "DELETE" else clips.get(seat)
+        if clip is None:
+            return self.send(404, "No clip", "text/plain")
+        if self.command == "GET":
+            return self.send(200, clip, "application/octet-stream")
+        self.ok()
+
+    do_DELETE = pilot_clip
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        if self.board.gate and path in PACK_LIMITS:
+            data = self.audio_upload(PACK_LIMITS[path])
+            if data is not None:
+                with self.board.lock:
+                    self.board.pack[path] = (f'"{time.time_ns():x}"', data)
+                self.ok()
+            return
+        self.pilot_clip()
+
     def do_GET(self):
         b = self.board
         url = urlparse(self.path)
         path = url.path
-        if path == "/" or path.startswith("/proto/"):
+        if path in PACK_LIMITS:
+            ext = os.path.splitext(path)[1]
+            with b.lock:
+                saved = b.pack.get(path)
+            if saved:
+                tag, data = saved
+            else:
+                with open(VOICE + ext, "rb") as f:
+                    stat = os.fstat(f.fileno())
+                    tag, data = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"', f.read()
+            tags = [t.strip().removeprefix("W/") for t in self.headers.get("If-None-Match", "").split(",")]
+            cached = tag in tags or "*" in tags
+            self.send(304 if cached else 200, b"" if cached else data,
+                      "audio/mpeg" if ext == ".mp3" else "application/json",
+                      [("ETag", tag)], cache="public, max-age=86400")
+        elif path.startswith("/api/voice/pilot/"):
+            self.pilot_clip()
+        elif path == "/" or path.startswith("/proto/"):
             name = os.path.basename(path)
             file = PAGE if path == "/" else os.path.join(PROTO, name)
             if not name.endswith(".html") and path != "/" or not os.path.isfile(file):
@@ -326,7 +468,21 @@ class Handler(BaseHTTPRequestHandler):
                 page = f.read()
             if self.live:
                 page = page.replace(b"</body>", LIVE_RELOAD + b"</body>", 1)
+            if self.published:
+                page = page.replace(b"https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/",
+                                    b"/mock/published/", 1)
             self.send(200, page, "text/html; charset=utf-8")
+        elif path.startswith("/mock/published/") and self.published:
+            file = os.path.realpath(os.path.join(self.published, path[len("/mock/published/"):]))
+            if not file.startswith(os.path.realpath(self.published) + os.sep) or not os.path.isfile(file):
+                return self.send(404, "404: Not Found", "text/plain")
+            with open(file, "rb") as f:
+                self.send(200, f.read(), "application/octet-stream", [("Access-Control-Allow-Origin", "*")])
+        elif path == "/api/ota" and b.gate:
+            with b.lock:
+                self.send(200, json.dumps(self.ota.state()))
+        elif path == "/update" and b.gate:
+            self.send(302, "", "text/plain", [("Location", "/#update")])
         elif path == "/mock/page-version" and self.live:
             files = [PAGE] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
             self.send(200, str(max(os.stat(f).st_mtime_ns for f in files)), "text/plain; charset=utf-8")
@@ -335,7 +491,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.stall()
             since = parse_qs(url.query).get("since", ["0"])[0]
             with b.lock:
-                self.send(200, json.dumps(b.state(int(since) if since.isdigit() else 0)))
+                out = b.state(int(since) if since.isdigit() else 0)
+            if out["link"] and self.ota.step not in ("idle", "done", "failed"):
+                out["link"]["up"] = False   # the update has the radio: the gate link polls nothing meanwhile
+            self.send(200, json.dumps(out))
         elif path == "/api/timer" and not b.gate:
             with b.lock:
                 self.send(200, json.dumps(b.timer_settings()))
@@ -379,11 +538,50 @@ class Handler(BaseHTTPRequestHandler):
                     b.seen = q["seen"] != "0"
                 if "temp" in q:
                     b.temp_c = float(q["temp"])
+                if "throttled" in q:
+                    b.throttled = q["throttled"] != "0"
+                if "faults" in q:
+                    b.faults = int(q["faults"], 0)
             return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")
         if path == "/mock/gps":
             state = parse_qs(url.query).get("state", [""])[0]
             b.gps_state = state if state in ("fix", "search", "setup", "silent") else None
             return self.send(200, f"gps {b.gps_state or 'automatic'}\n", "text/plain")
+        if path == "/mock/ota":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                if "fail" in q:
+                    self.ota.fail_at = q["fail"] or None
+                if "link" in q:
+                    self.ota.link = q["link"] != "0"
+                if "modem" in q:
+                    self.ota.modem_ok = q["modem"] != "0"
+                if "timer" in q:
+                    self.ota.timer["id"] = q["timer"]
+                if "version" in q:
+                    self.ota.timer["version"] = q["version"]
+                if "protocol" in q:
+                    self.ota.timer["protocol"] = int(q["protocol"])
+            return self.send(200, "ota mock set\n", "text/plain")
+        if path == "/mock/lost" and b.gate:   # ?cmd=start|stop|format|session, or none to clear
+            c = parse_qs(url.query).get("cmd", [""])[0]
+            b.cmd_lost = c if c in LOST else None
+            return self.send(200, f"lost {b.cmd_lost}\n", "text/plain")
+        if path == "/mock/laprf":
+            q = parse_qs(url.query)
+            b.laprf = {"client": q.get("client", ["1"])[0] != "0", "race": int(q.get("race", ["0"])[0])}
+            return self.send(200, f"laprf {b.laprf}\n", "text/plain")
+        if path == "/mock/station":
+            q = parse_qs(url.query)
+            b.station_old = q.get("old", ["0"])[0] == "1"
+            b.station_fail = q.get("fail", ["0"])[0] == "1"
+            if "version" in q:
+                b.station_fw = {"version": q["version"][0], "id": q.get("id", ["0123456789abcdef"])[0],
+                                "on_trial": False, "protocol": int(q.get("protocol", [str(b.station_fw.get("protocol", 1))])[0])}
+            elif "protocol" in q:
+                b.station_fw["protocol"] = int(q["protocol"][0])
+            self.ota.protocol = b.station_fw.get("protocol", 1)
+            return self.ok()
         if path == "/mock/idle":
             b.idle = parse_qs(url.query).get("on", ["1"])[0] != "0"
             return self.send(200, f"idle {b.idle}\n", "text/plain")
@@ -395,6 +593,37 @@ class Handler(BaseHTTPRequestHandler):
         with b.lock:
             if path == "/api/cmd":
                 return self.cmd(self.form())
+            if path == "/api/ota" and b.gate:
+                f = self.form()
+                if f.get("action") == "start":   # the timer refuses while a round or an auto-start countdown runs
+                    st_ = b.session.state
+                    why = ("auto-start is counting down to the next round: stop it first" if st_ == "waiting"
+                           else "LiveTime runs a race: stop it first" if b.laprf["race"]
+                           else "a race is running" if st_ != "idle" else self.ota.begin())
+                    return self.ok(why is None, why or "")
+                if f.get("action") == "cancel":
+                    self.ota.cancel()
+                    return self.ok()
+                return self.ok(False, "action must be start or cancel")
+            if path == "/api/ota/package" and b.gate:
+                if self.ota.step not in ("idle", "done", "failed"):
+                    return self.ok(False, "an update is running")
+                data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
+                why = self.ota.load(data) if data else "need a file"
+                return self.ok(why is None, why or "")
+            if path == "/api/station/firmware" and b.gate:
+                if b.station_old:
+                    return self.send(404, "Nothing matches the given URI", "text/plain")
+                st_ = b.session.state
+                why = ("the timer's update is running" if self.ota.step not in ("idle", "done", "failed")
+                       else "auto-start is counting down to the next round: stop it first" if st_ == "waiting"
+                       else "LiveTime runs a race: stop it first" if b.laprf["race"]
+                       else "a race is running" if st_ != "idle" else None)
+                if why:
+                    return self.ok(False, why)
+                data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
+                why = b.station_flash(data) if data else "not an update package"
+                return self.ok(why is None, why or "")
             if path == "/api/station" and b.gate:
                 mode = self.form().get("wifi")
                 if mode not in ("auto", "on", "off"):
@@ -453,19 +682,41 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, "unknown test\n", "text/plain")
         self.send(404, "Nothing matches the given URI", "text/plain")
 
+    def race_cmd(self, b, what, f):
+        """cmd=start|stop|format|session: (ok, why not), as webui.cpp and base_link.cpp answer."""
+        se = b.session
+        if what == "start":   # no delay: the format's random one
+            if b.laprf["race"]:
+                return False, "a LapRF client (LiveTime) runs a race"
+            if se.busy():
+                return False, "a round is staged or running"
+            d = f.get("delay")
+            delay = se.delay_for(b.rng.randrange(1 << 30)) if d is None else int(d) if d.isdigit() else -1
+            final = f.get("final") == "1"
+            laps = int(f["laps"]) if final and f.get("laps", "").isdigit() else 0
+            if not se.start(b.now_ms(), delay, final, laps):
+                return False, "delay must be 0-60000 ms, a final's laps 1-50"
+            return True, ""
+        if what == "stop":
+            se.stop(b.now_ms())
+            return True, ""
+        if se.busy():   # format and session wait for the round
+            return False, "a round is staged or runs: stop it first" if b.gate else "not while a round is staged or runs"
+        if what == "format":
+            err = se.set_format(f)
+            return err is None, err or ""
+        se.clear()
+        return True, ""
+
     def cmd(self, f):
         """POST /api/cmd, checked like gate::setSlotArgs."""
         b = self.board
         what = f.get("cmd")
-        if what == "start":
-            delay = int(f.get("delay", "0")) if f.get("delay", "0").isdigit() else -1
-            if not 0 <= delay <= 60000:
-                return self.ok(False, "delay must be 0-60000 ms")
-            b.race, b.start_ms = 1, b.now_ms() + delay
-            return self.ok()
-        if what == "stop":
-            b.race = 0
-            return self.ok()
+        if what in LOST:
+            good, why = self.race_cmd(b, what, f)
+            if good and b.cmd_lost == what:   # one of its kind went through
+                b.cmd_lost = None
+            return self.ok(good, why)
         if what == "power":   # what is left out stays; 64 mA and 16 mV steps, rounded down
             ps = dict(b.psettings)
             try:
@@ -482,6 +733,19 @@ class Handler(BaseHTTPRequestHandler):
             ps["max_ma"] = ps["max_ma"] // 64 * 64
             ps["full_mv"] = 4000 + (ps["full_mv"] - 4000) // 16 * 16
             b.psettings = ps
+            return self.ok()
+        if what == "saving":   # what is left out stays (the base station, once it has read them back from the timer)
+            keys = ("rest", "rest_min", "looks_per_s", "eth_off", "gps_sleep")
+            sv = dict(b.saving)
+            try:
+                for k in keys:
+                    if k in f:
+                        sv[k] = int(f[k]) if k in ("rest_min", "looks_per_s") else int(f[k]) != 0
+            except ValueError:
+                return self.ok(False, "rest_min must be 1-240, looks_per_s 1-8")
+            if not (1 <= sv["rest_min"] <= 240 and 1 <= sv["looks_per_s"] <= 8):
+                return self.ok(False, "rest_min must be 1-240, looks_per_s 1-8")
+            b.saving = sv
             return self.ok()
         if what == "poweroff":
             if b.source != "battery":
@@ -538,12 +802,14 @@ def main():
     ap.add_argument("--gate", action="store_true", help="answer as the base station does, over the gate link")
     ap.add_argument("--seed", type=int, default=5)
     ap.add_argument("--live", action="store_true", help="reload the page when web/index.html changes")
+    ap.add_argument("--published", metavar="DIR", help="with --gate: the newest published firmware from DIR, not GitHub")
     args = ap.parse_args()
     Handler.board = Board(args.seed, not args.no_hw, args.gate)
     Handler.live = args.live
+    Handler.published = args.published
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
-    print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{args.port}/ (Ctrl-C stops it)")
+    print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{server.server_port}/ (Ctrl-C stops it)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

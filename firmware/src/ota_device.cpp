@@ -123,6 +123,7 @@ Info Device::info() const {
     i.updateMode = updateMode_;
     i.onTrial = onTrial_;
     i.confirmed = confirmed_;
+    i.protocol = gate::kProtocol;
     uint32_t bytes = taken_.load() * (uint32_t)kPieceBytes;
     i.done = updateMode_ ? (bytes < manifest_.payloadSize ? bytes : manifest_.payloadSize) : 0;
     memcpy(i.id, id_, kIdBytes);

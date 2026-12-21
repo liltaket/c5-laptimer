@@ -6,10 +6,17 @@
 // common/wifi_policy.h. GET /api/station shows it and the USB state;
 // POST /api/station wifi=auto|on|off changes it (kept across restarts).
 //
-// A firmware update for the timer (common/ota_update.h): the page at
-// /update uploads a package (POST /api/ota/package, kept in flash:
-// ota_store.h) and drives the update through /api/ota. While the update has
-// the air the modem runs the fast modulation it asks for.
+// A firmware update for the timer (common/ota_update.h): the page's
+// Settings, Timer firmware (/update leads there), uploads a package
+// (POST /api/ota/package, kept in flash: ota_store.h) and drives the update
+// through /api/ota. While the update has the air the modem runs the fast
+// modulation it asks for.
+//
+// Its own firmware (self_flash.h): POST /api/station/firmware uploads a
+// package, written into the other app slot, and the base station restarts
+// into it. GET /api/station says what it runs.
+//
+// The board's LED blinks cyan during either update (status_led.h).
 //
 // USB: one request per line, "GET /api/state?since=N" or
 // "POST /api/cmd cmd=start&delay=3000"; the answer is one line,
@@ -32,10 +39,12 @@
 #include "ota_store.h"
 #include "ota_update.h"
 #include "page.h"
-#include "update_page.h"
+#include "self_flash.h"
+#include "status_led.h"
 #include "laprf_gate.h"
 #include "usb_guard.h"
 #include "usb_net.h"
+#include "voice_store.h"
 #include "wifi_policy.h"
 
 namespace {
@@ -78,6 +87,9 @@ uint32_t helloAt = 0;
 bool wasUp = false;
 bool passthrough = false;
 Preferences prefs;
+constexpr char kLogKey[] = "otalog";   // the last update's log, kept across restarts
+char logBuf[base::Updater::kLogText];
+uint32_t logSaved = 0;
 base::WifiMode wifiMode = base::WifiMode::Auto;
 bool wifiOn = false;
 char ssid[24];
@@ -234,18 +246,20 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         wifiMode = m;
         prefs.putUChar("wifi", (uint8_t)m);
     }
-    char net[128], repairs[96], laprf[160];
+    char net[128], repairs[96], laprf[160], firmware[128];
     usbNet::describe(net, sizeof net);
+    selfFlash::describe(firmware, sizeof firmware);
     usbGuard::describe(repairs, sizeof repairs);
     laprfGate::describe(laprf, sizeof laprf);
     int n = snprintf(out, cap,
                      "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
                      "\"usb\":%s,\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
-                     "\"confirmed\":%s}}",
+                     "\"confirmed\":%s},\"firmware\":%s,\"package_room\":%lu}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
                      (bool)USB ? "true" : "false", net, repairs, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
-                     modemConfigured ? "true" : "false");
+                     modemConfigured ? "true" : "false", firmware,
+                     (unsigned long)(haveStore ? package.capacity() : 0));
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
     return 200;
 }
@@ -275,14 +289,10 @@ void servePage() {
     web.send_P(200, "text/html", (const char*)kPage, kPageSize);
 }
 
+// The page's own section for it (web/index.html, #update).
 void serveUpdatePage() {
-    if (web.header("If-None-Match") == kUpdatePageEtag) {
-        web.send(304);
-        return;
-    }
-    web.sendHeader("Content-Encoding", "gzip");
-    web.sendHeader("ETag", kUpdatePageEtag);
-    web.send_P(200, "text/html", (const char*)kUpdatePage, kUpdatePageSize);
+    web.sendHeader("Location", "/#update");
+    web.send(302, "text/plain", "");
 }
 
 // POST /api/ota/package, a multipart upload: the package into flash, then
@@ -321,6 +331,43 @@ void uploadDone() {
     if (uploadError) {
         char text[160];
         snprintf(text, sizeof text, "{\"ok\":false,\"error\":\"%s\"}", uploadError);
+        web.send(400, "application/json", text);
+    } else {
+        web.send(200, "application/json", "{\"ok\":true}");
+    }
+}
+
+// POST /api/station/firmware, a multipart upload: the base station's own
+// firmware into its other app slot; it restarts into it once the answer is out.
+// Not while the timer's update or a race runs: the upload holds the loop, and
+// the restart drops LapRF clients.
+const char* selfRefused = nullptr;
+void uploadFirmware() {
+    HTTPUpload& u = web.upload();
+    switch (u.status) {
+    case UPLOAD_FILE_START:
+        selfRefused = updater.active() ? "the timer's update is running" : station.raceHold();
+        if (!selfRefused) selfFlash::uploadStart();
+        break;
+    case UPLOAD_FILE_WRITE:
+        if (!selfRefused) selfFlash::uploadWrite(u.buf, u.currentSize);
+        statusLed::tick(millis(), !selfRefused);   // the upload holds the loop
+        break;
+    case UPLOAD_FILE_END:
+        if (!selfRefused) selfFlash::uploadEnd(millis());
+        break;
+    case UPLOAD_FILE_ABORTED:
+        if (!selfRefused) selfFlash::uploadAborted();
+        break;
+    }
+}
+
+void firmwareDone() {
+    web.sendHeader("Cache-Control", "no-store");
+    const char* why = selfRefused ? selfRefused : selfFlash::uploadError();
+    if (why) {
+        char text[160];
+        snprintf(text, sizeof text, "{\"ok\":false,\"error\":\"%s\"}", why);
         web.send(400, "application/json", text);
     } else {
         web.send(200, "application/json", "{\"ok\":true}");
@@ -380,6 +427,7 @@ void setup() {
     prefs.begin("gate");
     uint8_t stored = prefs.getUChar("wifi", (uint8_t)base::WifiMode::Auto);
     wifiMode = stored <= (uint8_t)base::WifiMode::Off ? (base::WifiMode)stored : base::WifiMode::Auto;
+    if (prefs.isKey(kLogKey) && prefs.getString(kLogKey, logBuf, sizeof logBuf)) updater.restoreLog(logBuf);
     // The network stack, which the web server needs whether or not the Wi-Fi
     // is on (WiFi.mode() starts it only when it turns the Wi-Fi on).
     Network.begin();
@@ -387,17 +435,22 @@ void setup() {
     const char* why = nullptr;
     if (!haveStore) Serial.printf("# no partition for update packages\n");
     else if (package.size() && !updater.load(&package, &why)) Serial.printf("# update package kept: %s\n", why);
+    selfFlash::begin();
+    statusLed::begin();
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
     laprfGate::begin(station);
-    const char* headers[] = {"If-None-Match"};
-    web.collectHeaders(headers, 1);
+    voiceStore::begin();
+    const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length"};
+    web.collectHeaders(headers, 3);
     web.on("/", HTTP_GET, servePage);
     web.on("/update", HTTP_GET, serveUpdatePage);
     web.on("/api/ota/package", HTTP_POST, uploadDone, uploadPackage);
+    web.on("/api/station/firmware", HTTP_POST, firmwareDone, uploadFirmware);
     web.on("/api/ota", serveApi);
     web.on("/api/state", HTTP_GET, serveApi);
     web.on("/api/cmd", HTTP_POST, serveApi);
     web.on("/api/station", serveApi);
+    voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
     web.begin();
     Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
@@ -413,6 +466,11 @@ void loop() {
     fromModem();
     uint32_t now = millis();   // after what came in: it may have queued commands
     updater.tick(now);
+    if (updater.logSerial() != logSaved) {
+        logSaved = updater.logSerial();
+        updater.logText(logBuf, sizeof logBuf);
+        if (!prefs.putString(kLogKey, logBuf)) Serial.printf("# could not keep the update log\n");
+    }
     if (txOwner != Tx::None && now - txAt >= kTxDoneMs) {
         Serial.printf("# modem did not answer a packet\n");
         txDone(false, now);
@@ -439,6 +497,8 @@ void loop() {
         Serial.printf("# timer %s (boot %u)\n", up ? "connected" : "lost", station.boot());
     }
     laprfGate::loop(now);
+    selfFlash::loop(now);
+    statusLed::tick(now, updater.active() || selfFlash::restarting());
     fromUsb();
     applyWifi(now);
     web.handleClient();

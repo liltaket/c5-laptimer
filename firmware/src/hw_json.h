@@ -77,7 +77,7 @@ struct Gps {
     Opt<uint32_t> ppsAgeMs, nmeaAgeMs;
     Opt<float> ppm;    // the timer clock against the time pulse; + is fast
     // Where the fix is (GGA), north and east positive; unknown without a fix.
-    // Not in the JSON: the timer's position is nobody's business on the page.
+    // Exposed in JSON rounded to 4 decimals (~11 m) only while fix is true.
     Opt<float> latDeg, lonDeg;
     uint32_t badSentences = 0;   // since the UART last changed rate: a link that drops bytes
     uint32_t baud = 0;           // the UART's rate; 0 while the GPS is not running
@@ -91,6 +91,7 @@ struct GpsBrief {
     bool fix = false;
     Opt<int> sats, inView;   // used in the fix, in view
     GpsReceiver receiver = GpsReceiver::Unknown;   // Unknown: the GPS is not running, or asleep
+    Opt<float> latDeg, lonDeg;   // set on timer when fix & position are known (not sent over LoRa)
 };
 // Ok: NMEA within kGpsSilentMs, set up (or it refused a setting, which
 // leaves it working). Setup: being set up, or nothing heard yet since the
@@ -158,7 +159,7 @@ struct Snapshot {
 // closes it. Returns the part's length, or 0 if it does not fit in cap (no
 // part is ever sent cut short) or part is out of range. kPartCap always fits.
 constexpr int kParts = 6;
-constexpr size_t kPartCap = 384;
+constexpr size_t kPartCap = 416;
 size_t formatPart(const Snapshot& s, int part, char* out, size_t cap);
 
 enum class Test : uint8_t { Invalid, Buzzer, Leds, LoraTx };

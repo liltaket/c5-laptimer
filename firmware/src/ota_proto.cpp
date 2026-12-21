@@ -56,7 +56,7 @@ void encodeInfo(const Info& i, uint8_t (&out)[kInfoBytes]) {
     out[0] = kVersion;
     out[1] = (uint8_t)i.state;
     out[2] = (uint8_t)i.error;
-    out[3] = (uint8_t)((i.updateMode ? 1 : 0) | (i.onTrial ? 2 : 0) | (i.confirmed ? 4 : 0));
+    out[3] = (uint8_t)((i.updateMode ? 1 : 0) | (i.onTrial ? 2 : 0) | (i.confirmed ? 4 : 0) | ((i.protocol & 0x1F) << 3));
     put32(out + 4, i.done);
     memcpy(out + 8, i.id, kIdBytes);
     memcpy(out + 16, i.version, strnlen(i.version, kInfoVersion));
@@ -64,13 +64,15 @@ void encodeInfo(const Info& i, uint8_t (&out)[kInfoBytes]) {
 
 bool decodeInfo(const uint8_t* in, size_t n, Info& out) {
     out = Info();
-    if (n != kInfoBytes || in[0] != kVersion || in[1] > (uint8_t)State::Failed || in[2] > (uint8_t)Error::Memory)
+    if (n < kInfoBytes || in[0] != kVersion || in[1] > (uint8_t)State::Failed || in[2] > (uint8_t)Error::Memory)
         return false;
     out.state = (State)in[1];
     out.error = (Error)in[2];
     out.updateMode = in[3] & 1;
     out.onTrial = in[3] & 2;
     out.confirmed = in[3] & 4;
+    uint8_t proto = (uint8_t)(in[3] >> 3);
+    out.protocol = proto ? proto : 1;
     out.done = get32(in + 4);
     memcpy(out.id, in + 8, kIdBytes);
     memcpy(out.version, in + 16, kInfoVersion);

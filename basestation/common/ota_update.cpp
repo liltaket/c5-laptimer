@@ -15,6 +15,10 @@ constexpr unsigned kModes = sizeof Updater::kFastModes / sizeof Updater::kFastMo
 constexpr uint8_t kPackageMagic[4] = {'C', '5', 'U', 'P'};
 constexpr uint8_t kPackageVersion = 1;
 constexpr uint32_t kCheckMs = 10000;
+// A start takes a link that answered this recently: writing a package to flash
+// holds the base station's loop for seconds, so it polled nothing meanwhile.
+// The check step finds out whether the timer is still there.
+constexpr uint32_t kStartHeardMs = 30000;
 constexpr uint32_t kTakeFastMs = 8000;    // the timer takes the fast modulation command
 constexpr uint32_t kAckTurnMs = 60;       // a burst's end to its ack's end, past the ack's own air time
 constexpr uint32_t kRoomWaitMs = 40;      // the timer had no room: ask again this much later
@@ -105,10 +109,41 @@ void Updater::log(uint32_t nowMs, const char* fmt, ...) {
     va_end(ap);
     clean(text);
     uint32_t t = active() || step_ == Step::Done || step_ == Step::Failed ? nowMs - startMs_ : 0;
-    snprintf(log_[logNext_], sizeof log_[0], "%lu.%lu s %s", (unsigned long)(t / 1000), (unsigned long)(t % 1000 / 100),
-             text);
+    char line[sizeof log_[0]];
+    snprintf(line, sizeof line, "%lu.%lu s %s", (unsigned long)(t / 1000), (unsigned long)(t % 1000 / 100), text);
+    addLine(line);
+    ++logSerial_;
+}
+
+void Updater::addLine(const char* line) {
+    snprintf(log_[logNext_], sizeof log_[0], "%s", line);
+    clean(log_[logNext_]);
     logNext_ = (logNext_ + 1) % kLogLines;
     if (logCount_ < kLogLines) ++logCount_;
+}
+
+size_t Updater::logText(char* out, size_t cap) const {
+    size_t n = 0;
+    if (cap) out[0] = 0;
+    for (unsigned k = 0; k < logCount_; ++k) {
+        int m = snprintf(out + n, cap - n, "%s\n", log_[(logNext_ + kLogLines - logCount_ + k) % kLogLines]);
+        if (m < 0 || (size_t)m >= cap - n) break;
+        n += (size_t)m;
+    }
+    if (cap) out[n] = 0;
+    return n;
+}
+
+void Updater::restoreLog(const char* text) {
+    logCount_ = logNext_ = 0;
+    while (*text) {
+        size_t len = strcspn(text, "\n");
+        char line[sizeof log_[0]];
+        snprintf(line, sizeof line, "%.*s", (int)len, text);
+        if (len) addLine(line);
+        text += len + (text[len] == '\n');
+    }
+    if (logCount_) addLine("(the base station restarted)");
 }
 
 bool Updater::load(Store* store, const char** why) {
@@ -150,7 +185,7 @@ bool Updater::modemOk() const {
 bool Updater::start(uint32_t nowMs, const char** why) {
     if (active()) return *why = "an update is running", false;
     if (!store_) return *why = "no package loaded", false;
-    if (!link_.linkUp(nowMs)) return *why = "no link to the timer", false;
+    if (!link_.linkUp(nowMs) && !link_.heardWithin(nowMs, kStartHeardMs)) return *why = "no link to the timer", false;
     if (!modemOk()) return *why = "the base station's modem is too old for updates: flash it", false;
     startMs_ = nowMs;
     logCount_ = logNext_ = 0;
@@ -246,7 +281,8 @@ uint32_t Updater::acked() const {
 void Updater::check(uint32_t nowMs) {
     bool got = askInfo(nowMs);
     if (!got) {
-        if (nowMs - stepMs_ > kCheckMs) fail(nowMs, "the timer does not answer update requests (firmware too old?)");
+        if (nowMs - stepMs_ > kCheckMs)
+            fail(nowMs, link_.linkUp(nowMs) ? "the timer does not answer update requests (firmware too old?)" : "no link to the timer");
         return;
     }
     const ota::Info& i = link_.otaInfo();
@@ -437,6 +473,39 @@ void Updater::tick(uint32_t nowMs) {
     default:
         break;
     }
+    if (!active() && !abortOwed_) {
+        keepTrial(nowMs);
+        peekTimer(nowMs);
+    }
+}
+
+// What the timer runs, for the page: asked as soon as the link is up after a
+// timer start, so it is known before anyone asks, and again while no answer
+// comes (a lost ask or reply). A timer too old to answer stays unknown.
+void Updater::peekTimer(uint32_t nowMs) {
+    if (link_.otaBoot() == link_.boot() || !link_.linkUp(nowMs) || link_.pendingCommands()) return;
+    if (peekedBoot_ != link_.boot()) peekedBoot_ = link_.boot(), peeks_ = 0;
+    else if (peeks_ >= kPeekTries || nowMs - peekMs_ < kPeekAgainMs) return;
+    link_.command(gate::kCmdOtaInfo, nullptr, 0, nowMs);
+    peekMs_ = nowMs;
+    ++peeks_;
+}
+
+// A timer on a trial image outside an update (one that stopped in its last
+// step, or a base station that restarted meanwhile) is kept by nothing and
+// would go back to its old image at its next restart. An image that has
+// answered over the link for kSettleMs works, so it is kept, as the confirm
+// step would, and asked again until the timer says so.
+void Updater::keepTrial(uint32_t nowMs) {
+    const ota::Info& i = link_.otaInfo();
+    if (link_.otaBoot() != link_.boot() || !i.onTrial || i.updateMode) return;
+    if (trialBoot_ != link_.boot()) trialBoot_ = link_.boot(), trialSinceMs_ = nowMs, trialAskMs_ = nowMs - kAbortAgainMs;
+    if (nowMs - trialSinceMs_ < kSettleMs || !link_.linkUp(nowMs) || link_.pendingCommands() || nowMs - trialAskMs_ < kAbortAgainMs)
+        return;
+    if (trialAskMs_ == trialSinceMs_ - kAbortAgainMs) log(nowMs, "timer still on trial: keeping its image");
+    link_.command(gate::kCmdOtaConfirm, nullptr, 0, nowMs);
+    link_.command(gate::kCmdOtaInfo, nullptr, 0, nowMs);
+    trialAskMs_ = nowMs;
 }
 
 size_t Updater::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
@@ -560,12 +629,6 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
         }
         return reply(200, "{\"ok\":true}", out, cap, len);
     }
-    // The page shows what the timer runs before an update: asked once per
-    // timer start (a timer too old to answer just leaves it unknown).
-    if (!active() && link_.linkUp(nowMs) && link_.otaBoot() != link_.boot() && peekedBoot_ != link_.boot()) {
-        peekedBoot_ = link_.boot();
-        link_.command(gate::kCmdOtaInfo, nullptr, 0, nowMs);
-    }
     Json j{out, cap};
     char id[2 * ota::kIdBytes + 1], from[2 * ota::kIdBytes + 1];
     j.add("{\"package\":");
@@ -594,12 +657,13 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
         char version[ota::kInfoVersion + 1];
         snprintf(version, sizeof version, "%s", i.version);
         clean(version);
-        j.add("{\"id\":\"%s\",\"version\":\"%s\",\"update_mode\":%s,\"on_trial\":%s,\"state\":\"%s\",\"error\":\"%s\"},", id,
-              version, i.updateMode ? "true" : "false", i.onTrial ? "true" : "false", ota::name(i.state), ota::name(i.error));
+        j.add("{\"id\":\"%s\",\"version\":\"%s\",\"update_mode\":%s,\"on_trial\":%s,\"protocol\":%u,\"state\":\"%s\",\"error\":\"%s\"},", id,
+              version, i.updateMode ? "true" : "false", i.onTrial ? "true" : "false", (unsigned)i.protocol, ota::name(i.state), ota::name(i.error));
     } else {
         j.add("null,");
     }
-    j.add("\"link\":%s,\"modem_ok\":%s,", link_.linkUp(nowMs) ? "true" : "false", modemOk() ? "true" : "false");
+    j.add("\"link\":%s,\"modem_ok\":%s,\"protocol\":%u,", link_.linkUp(nowMs) ? "true" : "false", modemOk() ? "true" : "false",
+          (unsigned)gate::kProtocol);
     j.add("\"step\":\"%s\",\"active\":%s,\"error\":", stepName(step_), active() ? "true" : "false");
     if (error_) j.add("\"%s\",", error_);
     else j.add("null,");

@@ -81,6 +81,8 @@ private:
     bool ok_ = true, first_ = true;
 };
 
+float cleanCoord(float v) { return v > -0.00005f && v < 0.00005f ? 0.0f : v; }
+
 const char* chargeName(Charge c) {
     switch (c) {
         case Charge::None: return "none";
@@ -126,6 +128,10 @@ GpsBrief brief(const Gps& g) {
     if (heard) b.receiver = g.setup == GpsSetup::Pending ? GpsReceiver::Setup : GpsReceiver::Ok;
     else if (g.setup == GpsSetup::NoData || g.nmeaAgeMs.known) b.receiver = GpsReceiver::Silent;
     else b.receiver = GpsReceiver::Setup;
+    if (g.fix && g.latDeg.known && g.lonDeg.known) {
+        b.latDeg = g.latDeg;
+        b.lonDeg = g.lonDeg;
+    }
     return b;
 }
 
@@ -138,6 +144,13 @@ size_t formatGps(const GpsBrief& g, char* out, size_t cap) {
     w.num("sats", g.sats);
     w.num("in_view", g.inView);
     w.str("receiver", kReceiver[(int)g.receiver]);
+    if (g.fix && g.latDeg.known && g.lonDeg.known) {
+        Opt<float> lat, lon;
+        lat.set(cleanCoord(g.latDeg.value));
+        lon.set(cleanCoord(g.lonDeg.value));
+        w.real("lat", lat, 4);
+        w.real("lon", lon, 4);
+    }
     w.close();
     return w.done();
 }
@@ -215,6 +228,13 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
             w.num("bad_sentences", (long long)g.badSentences);
             w.num("baud", (long long)g.baud);
             w.str("setup", setupName(g.setup));
+            if (g.fix && g.latDeg.known && g.lonDeg.known) {
+                Opt<float> lat, lon;
+                lat.set(cleanCoord(g.latDeg.value));
+                lon.set(cleanCoord(g.lonDeg.value));
+                w.real("lat", lat, 4);
+                w.real("lon", lon, 4);
+            }
             w.close();
             break;
         }

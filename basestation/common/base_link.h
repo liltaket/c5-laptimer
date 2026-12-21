@@ -166,6 +166,8 @@ public:
         bool idle = lastReplyIdle_ || !busy(nowMs);
         return replies_ && nowMs - lastReplyMs_ < linkLostMs_ + (idle ? 4 * kIdleGapMs : 0);
     }
+    // The timer answered within the last ms, whether or not the link counts as up.
+    bool heardWithin(uint32_t nowMs, uint32_t ms) const { return replies_ && nowMs - lastReplyMs_ < ms; }
     // Something for the timer to do soon (see kIdleGapMs).
     bool busy(uint32_t nowMs) const;
     uint16_t boot() const { return boot_; }
@@ -205,6 +207,8 @@ private:
     void popCommand();
     bool slotsAsked() const;   // a seat read or change still queued
     bool raceAsked() const;    // a read of the session still queued
+    bool queued(uint8_t cmd) const;
+    bool roundOn() const;      // a round staged or running, or a start queued, and no stop queued
     void followRace(uint32_t nowMs);
     void storeRace(const gate::Reply& r);
     uint32_t random();
@@ -237,21 +241,27 @@ private:
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received
-    // the timer's race session (kCmdGetRace)
+    // the timer's race session (kCmdGetRace): published only once its rounds are all in
     bool haveRace_ = false;      // the status carries the race part (not an older timer)
     uint8_t raceSum_ = 0;        // as the last status said
     uint8_t syncedSum_ = 0;      // the sum the session held was read for, 0 none
     uint8_t fetchingSum_ = 0;    // the sum a read under way is for, 0 none
     bool needHeader_ = false;
-    bool haveFormat_ = false;    // a header has come this boot
+    bool haveFormat_ = false;    // a whole session snapshot has come this boot
     uint8_t session_ = 0;
     racelogic::State raceState_ = racelogic::State::Idle;
     racelogic::Format format_;
     uint32_t nextMs_ = 0;
-    unsigned timerRounds_ = 0;   // the timer's round count, from the header
-    unsigned heldRounds_ = 0;    // rounds_ read, from index 0
-    unsigned fetchFrom_ = 0;     // the next round index to read
+    unsigned heldRounds_ = 0;    // rounds_ published, from index 0
     racelogic::Round rounds_[racelogic::kRounds];
+    // Incoming snapshot staged until fetchFrom_ reaches pendRoundsCount_.
+    uint8_t pendSession_ = 0;
+    racelogic::State pendState_ = racelogic::State::Idle;
+    racelogic::Format pendFormat_;
+    uint32_t pendNextMs_ = 0;
+    unsigned pendRoundsCount_ = 0;   // the timer's round count, from the header
+    unsigned fetchFrom_ = 0;         // the next round index to read
+    racelogic::Round pendRounds_[racelogic::kRounds];
     uint64_t utcMs_ = 0;         // UTC at timerMs_, 0 unknown
     bool lapRFClient_ = false;
     uint8_t lapRFRace_ = 0;
@@ -291,7 +301,9 @@ private:
     unsigned cmdCount_ = 0;
     uint8_t nextSeq_ = 1;
     uint32_t cmdFailed_ = 0;
-    const char* cmdError_ = nullptr;
+    // The page's last command the timer did not confirm (kCmdNone if none),
+    // until one of its kind is confirmed: the link's own reads do not clear it.
+    uint8_t cmdLost_ = gate::kCmdNone;
     // updates
     bool paused_ = false, quiet_ = false;
     ota::Info ota_;

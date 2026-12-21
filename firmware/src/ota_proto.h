@@ -7,7 +7,8 @@
 //   0  kVersion
 //   1  state (State)
 //   2  error (Error)
-//   3  bits: 0 update mode, 1 running image on trial, 2 confirmed this start
+//   3  bits: 0 update mode, 1 running image on trial, 2 confirmed this start,
+//            3-7 gate link protocol version (0 from older timers means 1)
 //   4  payload bytes taken in order (4)
 //   8  the running image's ELF id (8, ota_manifest.h)
 //   16 its version text (kInfoVersion bytes, NUL padded)
@@ -99,6 +100,7 @@ struct Info {
     State state = State::Idle;
     Error error = Error::None;
     bool updateMode = false, onTrial = false, confirmed = false;
+    uint8_t protocol = 1;
     uint32_t done = 0;
     uint8_t id[kIdBytes] = {};
     char version[kInfoVersion + 1] = {};

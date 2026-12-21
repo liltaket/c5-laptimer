@@ -161,6 +161,19 @@ bool Smoother::apply(Frame& f, uint32_t nowMs) {
     return moving;
 }
 
+void drawUpdating(Frame& f, uint32_t nowMs, int level) {
+    f = Frame();
+    const float head = (float)(nowMs % kUpdateSpinMs) * kSegments / kUpdateSpinMs;
+    constexpr float kTail = 3.0f;
+    for (int k = 0; k < kSegments; ++k)
+        for (int j = 0; j < kRing[k].count; ++j) {
+            float d = head - place(k, j);
+            while (d < 0) d += kSegments;
+            while (d >= kSegments) d -= kSegments;
+            if (d < kTail) put(f, kRing[k].first + j, kCyan, shade(level, ease(1.0f - d / kTail)));
+        }
+}
+
 Error topError(const Status& s) {
     if (s.lowBattery) return Error::LowBattery;
     if (s.radioFault) return Error::RadioFault;
@@ -169,7 +182,10 @@ Error topError(const Status& s) {
     return Error::None;
 }
 
-void Player::boot(uint32_t nowMs) { boot_.start(nowMs); }
+void Player::fadeIn(uint32_t nowMs) {
+    held_ = false;
+    fadeIn_.start(nowMs);
+}
 void Player::ready(uint32_t nowMs) { ready_.start(nowMs); }
 void Player::pass(uint8_t slot, uint32_t nowMs) {
     passSlot_ = slot;
@@ -214,6 +230,9 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
     } else if (status.turningOff) {   // red, draining from the full ring each second
         sweep(out, kSweepEnd * (1000 - nowMs % 1000) / 1000, kRed, level);
         moving = true;
+    } else if (status.updating) {   // cyan chase: hides lost-link/offline blinks during an update
+        drawUpdating(out, nowMs, level);
+        moving = true;
     } else if (start_.active(nowMs, kStartMs)) {
         // A start light: a third of the ring red per beep, then all green.
         int32_t t = (int32_t)(nowMs - start_.startMs);
@@ -235,9 +254,6 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         int32_t len = look.flashMs;
         fill(out, c, shade(level, envelope((int32_t)(nowMs - pass_.startMs), len, 30, len * 2 / 5)));
         moving = true;
-    } else if (boot_.active(nowMs, kBootMs)) {
-        sweep(out, kSweepEnd * (nowMs - boot_.startMs) / kBootMs, kWhite, level);
-        moving = true;
     } else if (status.lights == Lights::EventsOnly) {
         Error e = topError(status);
         if (e != Error::None) {   // a short blip of the error, then dark
@@ -255,6 +271,15 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         moving = drawGauge(out, status.charge, status.batPct, nowMs, level * kStillPct / 100, &wait);
     } else if (!status.battery) {
         fill(out, look.idle, level * kStillPct / 100);
+    }
+
+    if (held_) {
+        out = Frame();
+        moving = false;
+    } else if (fadeIn_.active(nowMs, kFadeInMs)) {
+        int k = shade(256, ease((float)(nowMs - fadeIn_.startMs) / kFadeInMs));
+        for (uint8_t& v : out.grb) v = (uint8_t)(v * k / 256);
+        moving = true;
     }
 
     // The current limit, for any frame.

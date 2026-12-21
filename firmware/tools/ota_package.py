@@ -22,6 +22,7 @@ detools for deltas.
 import argparse
 import hashlib
 import os
+import re
 import struct
 import sys
 import zlib
@@ -41,10 +42,13 @@ SIGNED_BYTES = 132
 MANIFEST_BYTES = SIGNED_BYTES + 64
 APP_DESC_MAGIC = 0xABCD5432
 SLOT_BYTES = 0x1E0000   # partitions.csv: ota_0, ota_1
-# The largest package the base station keeps: its package partition (spiffs
-# in its default partition table, 0x160000) less the header's sector
-# (basestation/station/src/ota_store.h).
-PACKAGE_ROOM = 0x160000 - 4096
+# The largest package the base station keeps: its share of the spiffs partition
+# (below voiceFlash::kRegionStart) less the header's sector.
+VOICE_FLASH_H = HERE.parent.parent / "basestation" / "common" / "voice_flash.h"
+PACKAGE_ROOM = int(re.search(r"kRegionStart\s*=\s*(0x[0-9A-Fa-f]+)", VOICE_FLASH_H.read_text())[1], 16) - 4096
+# What a base station on 0.1.0-alpha.9 keeps. Its page sends whatever
+# latest.json's "package" names, so that one stays within it.
+ALPHA9_ROOM = 0x0E0000 - 4096
 # The most parts (the whole image and its deltas) the base station takes in
 # one package (Updater::kMaxParts, basestation/common/ota_update.h).
 MAX_PARTS = 8
@@ -69,6 +73,30 @@ def app_info(image):
         raise Error("no app description in the image")
     version = image[48:80].split(b"\0", 1)[0]
     return image[176:184], version
+
+
+def with_version(image, version):
+    """The image with another version text in its esp_app_desc_t (32 bytes
+    at offset 48), its checksum byte and appended SHA-256 made anew, as
+    esptool would have written them. For builds whose framework fixes the
+    version (the base station's Arduino)."""
+    app_info(image)
+    text = version.encode()
+    if len(text) >= 32:
+        raise Error(f"version {version!r} longer than 31 bytes")
+    img = bytearray(image)
+    old, new = bytes(img[48:80]), text.ljust(32, b"\0")
+    img[48:80] = new
+    at = 24
+    for _ in range(img[1]):   # the segments: an 8-byte header, then the data
+        at += 8 + struct.unpack_from("<I", img, at + 4)[0]
+    at += 15 - at % 16   # the checksum: XOR of all segment data (0xEF seed), in the last byte of a 16-byte block
+    for a, b in zip(old, new):
+        img[at] ^= a ^ b
+    at += 1
+    if img[23]:   # hash_appended
+        img[at:at + 32] = hashlib.sha256(img[:at]).digest()
+    return bytes(img)
 
 
 def load_private_key(path=KEY_FILE):
@@ -158,6 +186,19 @@ def package_fitting(key, image, bases=(), room=PACKAGE_ROOM):
     if len(data) > room:
         raise Error(f"{len(data)} bytes, more than the base station keeps ({room})")
     return data
+
+
+def packages_to_publish(key, image, bases=()):
+    """(package, larger): latest.json's "package", which every base station in
+    use takes, and a larger one with deltas for those that have the room, or
+    None when one package serves both."""
+    data = package_fitting(key, image, bases)
+    if len(data) <= ALPHA9_ROOM:
+        return data, None
+    whole = package(key, image)
+    if len(whole) <= ALPHA9_ROOM:
+        return whole, data
+    return data, None
 
 
 def signed_by(data, pub):

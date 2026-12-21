@@ -47,6 +47,8 @@ public:
     static constexpr unsigned kBurst = 24;                 // pieces before an ack
     static constexpr uint32_t kInfoEveryMs = 700;          // asks for the timer's update state
     static constexpr uint32_t kAbortAgainMs = 3000;        // a lost abort told again
+    static constexpr uint32_t kPeekAgainMs = 1500;         // what the timer runs, asked again while unanswered
+    static constexpr unsigned kPeekTries = 8;
     static constexpr uint32_t kRestartMs = 30000;          // per step, the longest it may take
     static constexpr uint32_t kPrepareMs = 90000;
     static constexpr uint32_t kVerifyMs = 30000;
@@ -88,8 +90,15 @@ public:
     const air::Modulation& modemWanted() const { return want_; }
     void modemConfigured(const air::Modulation& m) { modemHas_ = m; }
 
-    // GET: the state (and, once per timer start, asks what it runs); POST:
-    // action=start|cancel.
+    // The log of the last update, to be kept across restarts: its lines,
+    // newline separated (the size written), and a count that changes with
+    // every new line. restoreLog() puts kept lines back after a restart.
+    static constexpr size_t kLogText = kLogLines * 96;
+    size_t logText(char* out, size_t cap) const;
+    void restoreLog(const char* text);
+    uint32_t logSerial() const { return logSerial_; }
+
+    // GET: the state; POST: action=start|cancel.
     int api(const char* method, const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     // For tests and the log.
@@ -101,6 +110,7 @@ public:
 
 private:
     void log(uint32_t nowMs, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
+    void addLine(const char* line);
     void fail(uint32_t nowMs, const char* why);
     void enter(Step s, uint32_t nowMs);
     void ask(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs);
@@ -110,6 +120,8 @@ private:
     void fallback(uint32_t nowMs);
     void nextBurst();
     bool modemOk() const;
+    void keepTrial(uint32_t nowMs);
+    void peekTimer(uint32_t nowMs);
     void check(uint32_t nowMs);
     void sendStep(uint32_t nowMs);
 
@@ -127,11 +139,16 @@ private:
     uint32_t startMs_ = 0, stepMs_ = 0, askMs_ = 0;
     uint32_t repliesAtAsk_ = 0;
     bool asked_ = false;
-    uint16_t bootAtStep_ = 0, peekedBoot_ = 0;
+    uint16_t bootAtStep_ = 0;
+    uint16_t peekedBoot_ = 0;    // peekTimer: the timer's boot asked about, when, how often
+    uint32_t peekMs_ = 0;
+    unsigned peeks_ = 0;
     uint8_t oldId_[ota::kIdBytes] = {};
     bool commandSent_ = false, aborted_ = false;
     bool abortOwed_ = false;     // the timer has not shown yet that it took the abort
     uint16_t abortBoot_ = 0;     // its boot when it was told
+    uint16_t trialBoot_ = 0;     // keepTrial: the timer's boot found on a trial image, since when, last told
+    uint32_t trialSinceMs_ = 0, trialAskMs_ = 0;
     // fast and send
     air::Modulation want_ = air::kModulation, modemHas_ = air::kModulation;
     unsigned mode_ = 0, tries_ = 0, fallbacks_ = 0;
@@ -159,6 +176,7 @@ private:
     float rate_ = 0;   // bytes per second, smoothed
     char log_[kLogLines][96] = {};
     unsigned logNext_ = 0, logCount_ = 0;
+    uint32_t logSerial_ = 0;
 };
 
 const char* stepName(Updater::Step s);

@@ -209,12 +209,13 @@ static void race() {
     s.charge = sig::Charge::Charging;
     s.batPct = 30;
     const uint32_t hold = sig::kBreathMs - sig::kBreathDipMs;
-    for (uint32_t t = 10000; t < 10000 + hold; t += 50) {
+    const uint32_t base = 4 * sig::kBreathMs;   // start of a breath cycle, after the start light
+    for (uint32_t t = base; t < base + hold; t += 50) {
         uint32_t wait = p.render(t, look(false), s, f);
         CHECK(all(f, 0, 0, kStill));
-        CHECK(wait <= 10000 + hold - t);
+        CHECK(wait <= base + hold - t);
     }
-    p.render(10000 + hold + sig::kBreathDipMs / 2, look(false), s, f);
+    p.render(base + hold + sig::kBreathDipMs / 2, look(false), s, f);
     CHECK(all(f, 0, 0, (int)(kStill * powf(sig::kBreathLow, 2.2f) + 0.5f)));
     p.pass(1, 20000);   // passes flash over it at full level
     p.render(20100, look(false), s, f);
@@ -233,29 +234,31 @@ static void bootAndReady() {
     sig::Frame f;
     sig::Status s;
     s.offline = true;
-    p.boot(0);
-    p.render(0, look(), s, f);
+    p.hold();                     // at start: dark until the fade-in
+    CHECK(p.render(0, look(), s, f) == 500);
     CHECK(litLeds(f) == 0 && f.toneHz == 0);
-    // A sweep round the ring at an even pace: LEDs light in ring order, a
-    // pair's two one after the other, and none goes out again.
-    int order[sig::kLeds], shown = 0;
-    for (uint32_t t = 0; t < sig::kBootMs; ++t) {
-        p.render(t, look(), s, f);
-        CHECK(offRing(f));
-        for (int i = sig::kRing[0].first; i < sig::kLeds; ++i)
-            if (on(f, i) && (shown == 0 || order[shown - 1] < i)) {
-                bool seen = false;
-                for (int k = 0; k < shown; ++k) seen |= order[k] == i;
-                if (!seen) order[shown++] = i;
-            }
-        CHECK(litLeds(f) == shown);
+    p.pass(0, 100);
+    p.render(200, look(), s, f);
+    CHECK(litLeds(f) == 0);       // nothing, not even a pass
+    // Then everything fades in, eased: never down, nothing outside the ring.
+    p.fadeIn(1000);
+    sig::Status idle;
+    int last = 0;
+    for (uint32_t t = 1000; t <= 1000 + sig::kFadeInMs; t += 10) {
+        CHECK(p.render(t, look(), idle, f) == (t < 1000 + sig::kFadeInMs ? sig::kFrameMs : 500));
+        int c[3];
+        rgb(f, seg(0), c);
+        CHECK(offRing(f) && c[2] >= last && c[2] <= kStill);
+        last = c[2];
     }
-    CHECK(shown == sig::kLeds - sig::kRing[0].first);
-    for (int k = 1; k < shown; ++k) CHECK(order[k] == order[k - 1] + 1);
-    p.render(sig::kBootMs - 1, look(), s, f);
-    CHECK(lit(f) == sig::kSegments);
-    p.render(2400, look(), s, f);
-    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // offline pattern after it
+    p.render(1000, look(), idle, f);
+    CHECK(litLeds(f) == 0);
+    p.render(1000 + sig::kFadeInMs / 2, look(), idle, f);
+    CHECK(lit(f) == sig::kSegments && !all(f, 0, 0, kStill));
+    p.render(1000 + sig::kFadeInMs, look(), idle, f);
+    CHECK(all(f, 0, 0, kStill));
+    p.render(4400, look(), s, f);
+    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // the offline pattern
     s.offline = false;
     p.ready(5000);
     p.render(5010, look(), s, f);
@@ -435,6 +438,39 @@ static void lightsModes() {
     CHECK(lit(f) == 1);
 }
 
+static void updating() {
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    s.updating = true;
+    s.baseLost = true;   // hidden while updating
+    s.offline = true;
+    s.radioFault = true;
+    s.lowBattery = true;
+    int first = -1, second = -1;
+    CHECK(p.render(0, look(false), s, f) == sig::kFrameMs);
+    CHECK(offRing(f) && litLeds(f) > 0 && litLeds(f) < sig::kLeds - sig::kRing[0].first);
+    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i) {
+        int c[3];
+        rgb(f, i, c);
+        if (on(f, i)) {
+            CHECK(c[0] == 0 && c[2] >= c[1]);   // cyan, never red/amber/violet
+            if (first < 0) first = i;
+        }
+    }
+    p.render(sig::kUpdateSpinMs / 2, look(false), s, f);
+    CHECK(offRing(f) && litLeds(f) > 0);
+    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i)
+        if (on(f, i)) {
+            second = i;
+            break;
+        }
+    CHECK(first != second);   // moves round the ring
+    s.lights = sig::Lights::EventsOnly;   // still visible in EventsOnly
+    p.render(100, look(false), s, f);
+    CHECK(litLeds(f) > 0);
+}
+
 static void lab() {
     sig::Player p;
     sig::Frame f;
@@ -541,6 +577,11 @@ static void smoother() {
     sig::Frame dark;   // and back down the same way
     sm.apply(dark, now);
     CHECK(dark.grb[30] >= 100 && dark.grb[30] < 200);
+    sm.reset();        // reset snaps the next frame from dark
+    sig::Frame fromDark;
+    fromDark.grb[30] = 200;
+    sm.apply(fromDark, now + sig::kFrameMs);
+    CHECK(fromDark.grb[30] > 0 && fromDark.grb[30] <= 200 / 2);
 }
 
 static void currentLimit() {
@@ -557,7 +598,6 @@ static void currentLimit() {
     sig::Lab lab;
     for (auto& led : lab.rgb) led[0] = led[1] = led[2] = 255;
     lab.level = 255;
-    p.boot(0);
     p.pass(0, 1000);
     p.raceState(1, 3000);
     p.raceState(0, 6000);
@@ -589,6 +629,7 @@ int main() {
     selfTest();
     chargeGauge();
     lightsModes();
+    updating();
     lab();
     transitions();
     smoother();

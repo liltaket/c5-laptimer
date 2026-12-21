@@ -1,0 +1,129 @@
+#include "self_flash.h"
+
+#include <Arduino.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_app_desc.h"
+#include "esp_ota_ops.h"
+#include "../../../firmware/src/gate_link.h"
+#include "sdkconfig.h"
+#include "self_update.h"
+
+// Arduino keeps a new image itself unless told it is verified later: here,
+// by loop() once the base station has run kKeepMs.
+extern "C" bool verifyRollbackLater() { return true; }
+
+namespace selfFlash {
+namespace {
+
+constexpr uint32_t kKeepMs = 30000;      // a new image that runs this long is kept
+constexpr uint32_t kRestartMs = 1000;    // after a good upload: time for the answer to go out
+
+// Writes the image into the other app slot, from its first byte on.
+class Slot : public ota::Sink {
+public:
+    const esp_partition_t* part = nullptr;
+    esp_ota_handle_t handle = 0;
+    bool open = false;
+    bool write(const uint8_t* p, size_t n) override {
+        if (!open) {
+            part = esp_ota_get_next_update_partition(nullptr);
+            if (!part || esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) return false;
+            open = true;
+        }
+        return esp_ota_write(handle, p, n) == ESP_OK;
+    }
+    void abort() {
+        if (open) esp_ota_abort(handle);
+        open = false;
+    }
+};
+
+selfUpdate::Reader reader(ota::kPublicKey, CONFIG_IDF_FIRMWARE_CHIP_ID);
+Slot slot;
+const char* error = nullptr;
+bool uploading = false;
+uint32_t restartAt = 0;
+bool restartDue = false, kept = false, onTrial = false;
+
+}  // namespace
+
+void begin() {
+    esp_ota_img_states_t state;
+    onTrial = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+              state == ESP_OTA_IMG_PENDING_VERIFY;
+    const esp_app_desc_t* d = esp_app_get_description();
+    Serial.printf("# base station firmware %s%s\n", d->version, onTrial ? ", on trial" : "");
+}
+
+void loop(uint32_t nowMs) {
+    if (onTrial && !kept && nowMs >= kKeepMs) {
+        kept = true;
+        onTrial = esp_ota_mark_app_valid_cancel_rollback() != ESP_OK;
+        Serial.printf("# base station firmware %s\n", onTrial ? "could not be kept" : "kept");
+    }
+    if (restartDue && (int32_t)(nowMs - restartAt) >= 0) {
+        Serial.printf("# restarting into the new firmware\n");
+        Serial.flush();
+        esp_restart();
+    }
+}
+
+void uploadStart() {
+    slot.abort();
+    const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
+    reader.begin(&slot, next ? next->size : 0);
+    error = nullptr;
+    uploading = true;
+    Serial.printf("# base station firmware: receiving\n");
+}
+
+void uploadWrite(const uint8_t* p, size_t n) {
+    if (uploading && !error && !reader.feed(p, n)) error = reader.why();
+}
+
+void uploadEnd(uint32_t nowMs) {
+    if (!uploading) return;
+    uploading = false;
+    if (!error && !reader.finish()) error = reader.why();
+    if (!error) {
+        slot.open = false;
+        esp_err_t e = esp_ota_end(slot.handle);   // checks the image as the bootloader will
+        if (e != ESP_OK) error = "the image does not check out on this board";
+        else if (esp_ota_set_boot_partition(slot.part) != ESP_OK) error = "the base station could not switch to it";
+    }
+    if (error) {
+        slot.abort();
+        Serial.printf("# base station firmware refused: %s\n", error);
+        return;
+    }
+    Serial.printf("# base station firmware %s written: restarting\n", reader.manifest().version);
+    restartDue = true;
+    restartAt = nowMs + kRestartMs;
+}
+
+void uploadAborted() {
+    if (!uploading) return;
+    uploading = false;
+    error = "upload interrupted";
+    slot.abort();
+}
+
+const char* uploadError() { return error; }
+
+bool restarting() { return restartDue; }
+
+void describe(char* out, size_t cap) {
+    const esp_app_desc_t* d = esp_app_get_description();
+    char id[17];
+    for (int k = 0; k < 8; ++k) snprintf(id + 2 * k, 3, "%02x", d->app_elf_sha256[k]);
+    char version[sizeof d->version];
+    snprintf(version, sizeof version, "%s", d->version);
+    for (char* c = version; *c; ++c)
+        if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) *c = '?';
+    snprintf(out, cap, "{\"version\":\"%s\",\"id\":\"%s\",\"on_trial\":%s,\"protocol\":%u}", version, id,
+             onTrial ? "true" : "false", (unsigned)gate::kProtocol);
+}
+
+}  // namespace selfFlash

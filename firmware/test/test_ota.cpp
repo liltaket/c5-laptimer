@@ -508,6 +508,7 @@ static void testProto() {
     i.state = ota::State::Receiving;
     i.error = ota::Error::Hash;
     i.updateMode = true, i.confirmed = true;
+    i.protocol = 5;
     i.done = 123456;
     i.id[7] = 0xEE;
     const char* longText = "a version longer than twenty-four bytes";
@@ -516,8 +517,16 @@ static void testProto() {
     ota::encodeInfo(i, raw);
     ota::Info o;
     CHECK(ota::decodeInfo(raw, sizeof raw, o));
-    CHECK(o.state == i.state && o.error == i.error && o.updateMode && !o.onTrial && o.confirmed && o.done == 123456);
+    CHECK(o.state == i.state && o.error == i.error && o.updateMode && !o.onTrial && o.confirmed && o.protocol == 5 &&
+          o.done == 123456);
     CHECK(o.id[7] == 0xEE && !strcmp(o.version, "a version longer than tw"));
+    // Older timers leave protocol bits 0: decoded as protocol 1.
+    uint8_t legacy[ota::kInfoBytes + 4] = {};
+    memcpy(legacy, raw, sizeof raw);
+    legacy[3] &= 0x07;
+    CHECK(ota::decodeInfo(legacy, ota::kInfoBytes, o) && o.protocol == 1);
+    // Newer timers may append trailing bytes: still decoded cleanly.
+    CHECK(ota::decodeInfo(legacy, sizeof legacy, o) && o.state == i.state && o.protocol == 1);
     raw[1] = 200;
     CHECK(!ota::decodeInfo(raw, sizeof raw, o));
 

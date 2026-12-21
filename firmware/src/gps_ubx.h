@@ -111,6 +111,7 @@ private:
     int message_ = 0, tries_ = 0, baudTries_ = 0;
     bool rejected_ = false;
     bool sleepWanted_ = false;
+    bool wokeOnce_ = false;
 };
 
 }  // namespace ubx

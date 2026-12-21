@@ -24,9 +24,11 @@
 //                change count, 1-255) and UTC at nowMs: seconds (4) and
 //                milliseconds (2), both 0 while unknown, then the battery
 //                percent the timer shows (255 unknown); older timers stop
-//                before any of these. An older base station refuses this
-//                status (passes and commands still work): update the base
-//                station before the timer
+//                before any of these, and newer timers may append more bytes
+//                after it (ignored by older base stations that accept longer
+//                status packets). Base stations from before the race session
+//                refuse longer statuses: update the base station before the
+//                timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeIdle:   nothing more
@@ -77,6 +79,9 @@
 namespace gate {
 
 constexpr uint16_t kDefaultNet = 0xC5A7;
+// Bumped whenever a change to the gate link or update protocol needs a
+// matching base station or timer before the other end can use it (1-31).
+constexpr uint8_t kProtocol = 1;
 constexpr unsigned kSeats = 8;
 constexpr unsigned kPassesPerReply = 5;
 constexpr unsigned kSlotsPerReply = 4;

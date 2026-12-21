@@ -28,6 +28,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hwapi.h"
+#include "leds.h"
 #include "lwip/sockets.h"
 #include "power.h"
 #include "saving.h"
@@ -429,8 +430,9 @@ esp_err_t updatePage(httpd_req_t* req) {
 
 esp_err_t upload(httpd_req_t* req) {
     struct Busy {   // no automatic restart while an upload comes in
-        Busy() { updating = true; }
-        ~Busy() { updating = false; }
+        bool keepLed = false;
+        Busy() { updating = true; leds::setUpdating(true); }
+        ~Busy() { updating = false; if (!keepLed) leds::setUpdating(false); }
     } busy;
     const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
     if (!slot) return reply(req, "500 Internal Server Error", "no second app slot\n");
@@ -476,6 +478,7 @@ esp_err_t upload(httpd_req_t* req) {
              "the network.\n",
              desc.project_name, desc.version, desc.date, desc.time, desc.app_elf_sha256[0], desc.app_elf_sha256[1],
              desc.app_elf_sha256[2], desc.app_elf_sha256[3], slot->label);
+    busy.keepLed = true;
     esp_err_t sent = reply(req, "200 OK", text);
     static esp_timer_handle_t timer;
     esp_timer_create_args_t args = {};

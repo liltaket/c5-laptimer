@@ -348,13 +348,18 @@ static void testDeltaUpdate(unsigned loss) {
     Timer t(100);
     Air a(t);
     a.lossPct = loss;
-    if (!loss) {   // the page asks what the timer runs before an update
+    if (!loss) {   // what the timer runs is asked once the link is up, before the page asks; a lost ask is asked again
         const char* why = nullptr;
         CHECK(a.updater.load(&a.store, &why));
-        a.run(3000);
+        for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
         std::string s = a.api("GET", "");
+        a.deaf = true;   // longer than the link keeps a command
+        a.run(6000);
+        s = a.api("GET", "");
         CHECK(has(s, "\"timer\":null") && has(s, "\"step\":\"idle\""));
-        a.run(2000);
+        a.deaf = false;
+        for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
+        a.run(3000);
         s = a.api("GET", "");
         CHECK(has(s, "\"version\":\"test-0.9\",\"update_mode\":false") && has(s, "\"id\":\"0102030405060708\""));
         CHECK(has(s, "{\"kind\":\"delta\",\"from\":\"0102030405060708\",\"bytes\":142}"));
@@ -485,6 +490,35 @@ static void testTimerSilentMidway() {
     CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
 }
 
+// The base station stalls a while (writing a package to flash) and polls
+// nothing: a start right after still goes, but not with the timer gone.
+static void testStartAfterStall() {
+    Timer t(1200);
+    Air a(t);
+    const char* why = nullptr;
+    CHECK(a.updater.load(&a.store, &why));
+    for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
+    a.run(2000);
+    a.now += 12000;
+    CHECK(!a.link.linkUp(a.now));
+    CHECK(a.updater.start(a.now, &why));
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
+
+    Timer t2(1300);
+    Air b(t2);
+    CHECK(b.updater.load(&b.store, &why));
+    for (uint32_t end = b.now + 20000; b.now < end && !b.link.linkUp(b.now);) b.step();
+    b.deaf = true;   // the timer went: a start soon after fails in its check, later it is refused
+    b.run(5000);
+    CHECK(b.updater.start(b.now, &why));
+    b.run(15000);
+    CHECK(b.updater.step() == base::Updater::Step::Failed && strstr(b.updater.error(), "no link"));
+    b.run(30000);
+    CHECK(!b.updater.start(b.now, &why) && strstr(why, "no link"));
+    CHECK(t2.boots == 1);
+}
+
 // The new image never answers: the bootloader goes back to the old one.
 static void testRolledBack() {
     Timer t(500);
@@ -572,6 +606,46 @@ static void testCancel() {
     CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
 }
 
+// Stopped in its last step, the new image on trial: nothing would keep it,
+// and the page would show "on trial" until a restart threw it away. Once it
+// has answered a while, the base station keeps it as the confirm step would.
+static void testKeptAfterStop() {
+    Timer t(1400);
+    Air a(t);
+    loadAndStart(a);
+    for (uint32_t end = a.now + 400000; a.now < end && a.updater.step() != base::Updater::Step::Confirm;) a.step();
+    CHECK(a.updater.step() == base::Updater::Step::Confirm && t.flash.trial);
+    std::string r = a.api("POST", "action=cancel");
+    CHECK(has(r, "\"ok\":true") && a.updater.step() == base::Updater::Step::Failed);
+    a.run(40000);
+    CHECK(t.flash.image == newImage && !t.flash.trial && t.flash.confirms == 1);
+    std::string s = a.api("GET", "");
+    CHECK(has(s, "\"on_trial\":false"));
+}
+
+// The log survives a restart of the base station: its lines go to text and
+// back, with a line saying so, and restoring is not a new line to save.
+static void testLogKept() {
+    Timer t(1500);
+    Air a(t);
+    loadAndStart(a);
+    a.run(3000);
+    a.api("POST", "action=cancel");
+    CHECK(a.updater.logSerial() > 0);
+    char text[base::Updater::kLogText];
+    size_t n = a.updater.logText(text, sizeof text);
+    CHECK(n && n == strlen(text) && has(text, "failed: cancelled"));
+    base::Link link;
+    base::Updater after(link, key);
+    after.restoreLog(text);
+    CHECK(after.logSerial() == 0);
+    char again[base::Updater::kLogText];
+    after.logText(again, sizeof again);
+    CHECK(std::string(again) == std::string(text) + "(the base station restarted)\n");
+    after.restoreLog("");
+    CHECK(after.logText(again, sizeof again) == 0);
+}
+
 int main() {
     Bytes k = load("test_key.pub");
     memcpy(key, k.data(), sizeof key);
@@ -585,9 +659,12 @@ int main() {
     testFastDropsMidway();
     testNoFastLink();
     testTimerSilentMidway();
+    testStartAfterStall();
     testRolledBack();
     testRefusals();
     testCancel();
+    testKeptAfterStop();
+    testLogKept();
     printf("test_ota_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

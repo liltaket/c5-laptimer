@@ -139,11 +139,16 @@ new base station works with an older timer.
 ## Updating the timer over the link
 
 The base station can update the timer's firmware over the gate link, so a
-timer at the gate needs no cable for it either. Open <http://192.168.7.1/update>
-(or `192.168.4.1/update` on its Wi-Fi), drop in `update.c5u` from the
-timer's build (`firmware/.pio/build/c5laptimer/update.c5u`) and press
-**Update timer**. The page shows each step as it is done, the progress, the
-speed and the time left:
+timer at the gate needs no cable for it either. On the base station's page
+it is under **Settings → Timer firmware** (<http://192.168.7.1/update>, or
+`192.168.4.1/update` on its Wi-Fi, leads there). When the computer or tablet
+showing the page has internet, it looks up the newest published firmware
+on GitHub, says when the timer runs an older one (in the status panel too),
+and **Download and update** does the rest. Without internet, pick
+`update.c5u` from the timer's build
+(`firmware/.pio/build/c5laptimer/update.c5u`) under **Use a file instead**,
+then **Update the timer**. The page shows each step as it is done, the
+progress, the speed and the time left:
 
 1. **Check the timer:** the link is up, no race is staged or running (its
    own or a LapRF client's), no passes wait, the battery reads 3.7 V or more
@@ -169,25 +174,35 @@ speed and the time left:
    tells it to keep it. If it does not get that far, the timer goes back to
    the old firmware by itself after 3 minutes (`firmware/src/boot_policy.h`).
 
-In a simulation over a lossy link (`test/test_ota_link.cpp`) the whole
-firmware (750 KB compressed) takes about 70 s at SF6 with 10 % of the
-packets lost, the changes from a build before about 2 to 10 s. Keep the
-base station within a few metres of the timer: SF6 at 1625 kHz needs about
-19 dB more signal than the link's SF10 (-103 against -122 dBm). Not yet tried on the air.
+On the air, with the base station next to the timer, the changes from
+one build to the next (13 KB) took 27 s in all, most of it the restarts and
+the 15 s the new firmware runs before it is kept, and the whole firmware
+(773 KB) 133 s, at 26 ms a piece (17 ms on the air, the rest the UART to
+the modem), with 12 % of the pieces sent again. The log's last line for
+the send says what the timer counted: the pieces it heard, the packets
+its radio got with a bad CRC, and the pieces lost otherwise. Keep the base station within a few metres of the timer: SF6 at
+1625 kHz needs about 19 dB more signal than the link's SF10 (-103 against
+-122 dBm), and it is only tried at about a metre so far.
 
-When the computer or tablet showing the page is online, the page also
-looks for the newest published firmware and offers **Get it and update**,
-which downloads it into the base station and starts the update. Publishing
-is one command on the machine that has the signing key, after a build:
+Publishing a version, on the machine that has the signing key, from a
+clean checkout whose commit is pushed:
 
 ```sh
-python3 firmware/tools/ota_publish.py --notes "what changed" --push
+cd firmware && pio run
+python3 tools/ota_publish.py --notes "what changed" --push
+python3 tools/ota_publish.py --check   # reads it back as the page does
 ```
 
-It replaces the branch `firmware-updates` (one commit: `latest.json` and
-`update.c5u`), which the page reads from raw.githubusercontent.com: GitHub's
-release downloads cannot be fetched by a page. Without `--push` it only
-shows what it would publish.
+It signs a package with deltas from the versions published before (and
+from this machine's last builds), so a timer on any published version gets
+only the changes. An alpha.9 base station keeps less than that can take:
+then `latest.json`'s `package` is the whole image alone, and the page takes the
+one with deltas (`delta_package`) on a station with the room. It replaces the
+branch `firmware-updates`: `latest.json`
+and the last four packages under `packages/`, named by build, which the
+page reads from raw.githubusercontent.com (GitHub's release downloads
+cannot be fetched by a page, and raw files may be up to five minutes old).
+Without `--push` it only shows what it would publish.
 
 The firmware build signs the package with a private key kept outside the
 repository (`~/.config/c5-laptimer/ota-signing-key`, or `C5LT_OTA_KEY`);
@@ -202,6 +217,57 @@ updates over the link until each timer has been flashed over Ethernet or
 USB with firmware carrying a new key (`ota_package.py keygen --force`).
 Anyone who has it can sign firmware the timers take, so keep it private.
 
+### Updating the base station itself
+
+The board's RGB LED (Waveshare ESP32-S3-Zero, GPIO21) blinks cyan while it,
+or the timer, is being updated.
+
+The log of the timer's last update is kept in the station's flash: after a
+restart, or a power cut mid-update, the page still shows it.
+
+The base station takes its own firmware the same way, over the connection
+the page uses (USB or its Wi-Fi), not over the gate link: Settings →
+Firmware → **Base station**. Each station build writes a signed
+`station/.pio/build/s3/station.c5u` (whole image, same key), and
+`ota_publish.py --station --station-notes "…"` publishes it beside the
+timer's. The station writes it to its other app slot and restarts into it.
+It keeps the new firmware once it has run 30 s. One that does not start is
+undone by the bootloader, which starts the old one again. It refuses an
+upload while the timer's update or a race runs. The upload holds the gate
+link for about 20 s. The modem is not updated this way.
+
+## Offline voice pack and pilot clips (shared `spiffs` partition)
+
+The S3's `default.csv` `spiffs` data partition (`0x290000`, size `0x160000` =
+1,408 KiB) is shared directly as raw flash without a filesystem driver:
+
+| Offset (in `spiffs`) | Size | Owner / slot |
+|---|---|---|
+| `0x000000..0x100000` | 1 MiB (1020 KiB payload) | `ota_store`: timer update package (`C5PK` header + payload) |
+| `0x100000..0x13C000` | 240 KiB (245,760 B) | `/voice/pack.mp3` (`GET` / `PUT`) |
+| `0x13C000..0x13F000` | 12 KiB (12,288 B) | `/voice/pack.json` (`GET` / `PUT`) |
+| `0x13F000..0x140000` | 4 KiB | `voice_store` header (`C5VP` v1: slot sizes, FNV-1a hashes, MIME types) |
+| `0x140000..0x160000` | 8 × 16 KiB (16,384 B each) | `/api/voice/pilot/<0..7>` (`GET` / `PUT` / `DELETE`) |
+
+0.1.0-alpha.9 split the partition at `0x0E0000`. A station that updates
+itself from it keeps the recorded pilot clips (they have not moved) and loses
+the voice pack and any stored timer package; the page puts the pack back.
+`GET /api/station` says how large a package it keeps (`package_room`).
+
+The page speaks with the browser's own voice. The pack is the backup for a
+browser that cannot speak: the page puts the English one on a station that does
+not have it (downloaded from GitHub, not during a race or a timer update). A pack can
+also be uploaded and verified by hand while the station is running:
+
+```sh
+python3 host/upload_voice.py --host http://192.168.7.1 --voice en
+```
+
+(Or over the station's Wi-Fi at `--host http://192.168.4.1`.) The script
+uploads `firmware/webui-dev/voice-pack/voice_<voice>.{mp3,json}` via HTTP
+`PUT`, reads both back with `GET` to check exact length and bytes, and
+confirms `304 Not Modified` against the returned `ETag`.
+
 ## Building and flashing
 
 ```sh
@@ -210,8 +276,11 @@ cd station && pio run               # ESP32-S3
 cd modem && pio run                 # ESP8285
 ```
 
-The S3 is flashed over its USB port as usual. The modem is flashed through
-the base station:
+The S3 is flashed over its USB port as usual (`pio run -t upload`). After an
+update from the page it may run from its second app slot: an esptool flash
+by hand must then also write `boot_app0.bin` at `0xe000`, or the image at
+`0x10000` is written but the old one keeps running. The modem is flashed
+through the base station:
 
 ```sh
 python3 host/flash_modem.py --port /dev/cu.usbmodemXXXX modem/.pio/build/nano_rx/firmware.bin

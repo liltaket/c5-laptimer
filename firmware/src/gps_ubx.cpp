@@ -173,6 +173,7 @@ Setup::Step Setup::step(int64_t nowUs, uint32_t sentences, const Acks& acks, uin
             return enter(State::Fast, nowUs, sentences, kBaud);
         case State::Fast:
             if (heard) {
+                wokeOnce_ = false;
                 message_ = tries_ = 0;
                 rejected_ = false;
                 return send(nowUs, acks, out, cap);
@@ -181,6 +182,7 @@ Setup::Step Setup::step(int64_t nowUs, uint32_t sentences, const Acks& acks, uin
             break;
         case State::Slow:
             if (heard) {
+                wokeOnce_ = false;
                 if (baudTries_ >= kBaudTries) {
                     // Still at the factory rate: it does not hear the timer.
                     // Its NMEA still comes, as before this setup existed.
@@ -194,6 +196,19 @@ Setup::Step Setup::step(int64_t nowUs, uint32_t sentences, const Acks& acks, uin
                 return st;
             }
             if (since >= kListenUs) {
+                if (wokeOnce_) result_ = hw::GpsSetup::NoData;
+                if (!sleepWanted_) {
+                    // May have been left in software standby across an ESP32
+                    // reset while the battery stayed on: send wake bytes on
+                    // RXD before probing again.
+                    wokeOnce_ = true;
+                    Step st = enter(State::Waking, nowUs, sentences, 0);
+                    if (cap >= kWakeBytes) {
+                        memset(out, 0xff, kWakeBytes);
+                        st.len = kWakeBytes;
+                    }
+                    return st;
+                }
                 result_ = hw::GpsSetup::NoData;
                 return enter(State::Fast, nowUs, sentences, kBaud);
             }
@@ -229,6 +244,7 @@ Setup::Step Setup::step(int64_t nowUs, uint32_t sentences, const Acks& acks, uin
             } else if (since >= kLostUs) {
                 result_ = hw::GpsSetup::Pending;
                 baudTries_ = 0;
+                wokeOnce_ = false;
                 return enter(State::Fast, nowUs, sentences, kBaud);
             }
             break;
