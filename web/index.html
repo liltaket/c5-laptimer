@@ -345,7 +345,10 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 .ch .inp{width:100%}
 .ch .inp input,.ch .inp select{width:100%;text-align:left}
 .ch.dirty{background:color-mix(in srgb,var(--warn) 7%,transparent)}
-@media (max-width:720px){.ch{grid-template-columns:34px 18px minmax(0,1fr);row-gap:8px}.ch .band,.ch .thr{grid-column:3}}
+/* what each column is; on a phone the rows stack, so the trigger says it in its box instead */
+.chs .ch.colh{padding-top:9px;padding-bottom:7px;font-size:12px;color:var(--ink-3)}
+.ch .thr em{display:none}
+@media (max-width:720px){.ch{grid-template-columns:34px 18px minmax(0,1fr);row-gap:8px}.ch .band,.ch .thr{grid-column:3}.chs .ch.colh{display:none}.ch .thr em{display:inline}}
 /* link quality */
 .bars{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
 .bars i{width:3px;border-radius:1px;background:var(--line)}
@@ -1475,12 +1478,13 @@ function renderSettings() {
     <section class="sec" id="s-channels"><h2>Channels</h2><p>One channel per pilot's video frequency, set ${via}. A pass starts when the signal rises above the trigger level: the Signal page shows whether it sits right.</p>
       ${draft ? `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8 channels on</b>
         <div class="btns"><button class="btn" data-act="discard" ${dirty.some(Boolean) ? "" : "disabled"}>Discard</button><button class="btn dark" data-act="savech" ${dirty.some(Boolean) ? "" : "disabled"}>Send to timer</button></div></div>
+        <div class="ch colh" aria-hidden="true"><span></span><span></span><span>Pilot</span><span>Video channel</span><span>Trigger level</span></div>
         ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${dirty[i] ? "dirty" : ""}" style="--c:${prefs.colors[i]}">
           ${sw(d.on, `data-chon="${i}"`, `Channel ${i + 1} on`)}
           <button class="swatch" data-color="${i}" aria-label="Change colour"></button>
           <span class="inp"><input value="${esc(prefs.names[i])}" data-name="${i}" aria-label="Pilot name ${i + 1}" maxlength="20"></span>
           <span class="inp band"><select data-mhz="${i}" aria-label="Frequency ${i + 1}">${opts(d.mhz)}</select></span>
-          <span class="inp thr"><input type="number" min="0" max="4096" step="10" value="${d.t}" data-thr="${i}" aria-label="Trigger level ${i + 1}"></span></div>`).join("")}</div>`
+          <span class="inp thr"><input type="number" min="0" max="4096" step="10" value="${d.t}" data-thr="${i}" aria-label="Trigger level ${i + 1}"><em>trigger</em></span></div>`).join("")}</div>`
       : `<p class="empty">${!reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link."}</p>`}
     </section>
     <section class="sec" id="s-start"><h2>Race start</h2><p>The timer beeps the start a random time after Start race.</p>
