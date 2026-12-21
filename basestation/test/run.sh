@@ -15,9 +15,17 @@ flags=(-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno
 "$CXX" "${flags[@]}" common/base_link.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp \
     test/test_base_link.cpp -o "$out/test_base_link"
+"$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz common/ota_update.cpp common/base_link.cpp \
+    ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp ../firmware/src/lora_air.cpp \
+    ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/ota_proto.cpp \
+    ../firmware/src/ota_manifest.cpp ../firmware/src/ota_unpack.cpp ../firmware/src/ota_device.cpp \
+    ../firmware/src/third_party/monocypher/monocypher.c ../firmware/src/third_party/monocypher/monocypher-ed25519.c \
+    ../firmware/test/third_party/miniz/miniz_tinfl.c \
+    test/test_ota_link.cpp -o "$out/test_ota_link"
 "$CXX" "${flags[@]}" common/wifi_policy.cpp test/test_wifi_policy.cpp -o "$out/test_wifi_policy"
 "$CXX" "${flags[@]}" common/usb_stuck.cpp test/test_usb_stuck.cpp -o "$out/test_usb_stuck"
 "$out/test_modem_frame"
 "$out/test_base_link"
+"$out/test_ota_link"
 "$out/test_wifi_policy"
 "$out/test_usb_stuck"
