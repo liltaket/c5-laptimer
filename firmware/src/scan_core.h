@@ -22,8 +22,11 @@ constexpr int kSlots = 8;
 // gain stands for (FPVGate C5MK's default).
 constexpr int kDefaultGain = 30;
 // This many consecutive failed dumps (five per slot of a full list) stop
-// the scan (State::ErrRf) until the next frequency list.
+// the scan (State::ErrRf).
 constexpr int kFailsForErrRf = 5 * kSlots;
+// In ErrRf the radio is checked this often, and at once after a new
+// frequency list; the scan goes on when it is live again.
+constexpr uint32_t kRecheckUs = 3000000;
 
 class RadioPort {
 public:
@@ -34,6 +37,9 @@ public:
     // One power measurement at the current frequency. tUs: the clock at the
     // middle of the measurement (set even when it fails).
     virtual bool measure(float* db, uint32_t* tUs) = 0;
+    // Whether the receiver works, after trying to bring it back: a few ms.
+    // Leaves the tuning anywhere.
+    virtual bool check() = 0;
     virtual int gainMax() = 0;
 };
 
@@ -42,11 +48,12 @@ const char* stateName(State s);
 
 class Core {
 public:
-    // radioOk false starts in ErrRf; a frequency list still starts the scan.
+    // radioOk false starts in ErrRf.
     Core(RadioPort& radio, int gain, bool radioOk);
 
     // kSlots entries in MHz, 0 = slot off. All or nothing: a frequency
-    // outside kMinMhz..kMaxMhz rejects the list and the old one stays.
+    // outside kMinMhz..kMaxMhz rejects the list and the old one stays. A
+    // slot whose frequency stays keeps its filter. Never ends ErrRf by itself.
     bool setFrequencies(const uint16_t* mhz);
     // The receive gain index for one slot; -1, or a value above gainMax(),
     // goes back to the shared gain.
@@ -54,8 +61,12 @@ public:
     int slotGain(int slot) const;
     int gainMax() { return radio_.gainMax(); }
 
-    // One pass over the enabled slots (only in State::Scan).
+    // One pass over the enabled slots (in State::Scan); in ErrRf the radio
+    // check when it is due.
     void cycle(uint32_t nowUs);
+    // In ErrRf: checks the radio when that is due, and leaves ErrRf if it
+    // works. For a caller that does not run cycle() (rest).
+    void recheck(uint32_t nowUs);
     // One reading of an enabled slot as RSSI, outside the filter and
     // onSample (rest_logic.h: rest looks). False if the slot is off, the
     // scan is not running or the dump failed.
@@ -85,6 +96,9 @@ private:
     uint8_t mask_ = 0;
     int16_t slotGain_[kSlots] = {-1, -1, -1, -1, -1, -1, -1, -1};
     int failRun_ = 0;
+    bool recheckNow_ = false;
+    bool rechecked_ = false;   // recheckedUs_ is set
+    uint32_t recheckedUs_ = 0;
     mp::PilotFilter filt_[kSlots];
 };
 

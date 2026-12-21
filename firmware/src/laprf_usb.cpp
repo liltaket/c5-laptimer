@@ -186,7 +186,8 @@ void Core::begin(uint64_t nowUs, bool radioReady, uint16_t startupFrequency,
     rssiIntervalMs_ = 1000;
     minimumLapMs_ = 1000;
     lastByteUs_ = nowUs;
-    settleStartUs_ = nowUs;
+    for (auto& seat : seats_) seat.settleStartUs = nowUs;
+    client_ = true;
     nextRssiUs_ = 0;
     rtcAnchorMonoUs_ = rtcAnchorEpochUs_ = 0;
     counters_ = Counters{};
@@ -350,6 +351,7 @@ void Core::tick(uint64_t nowUs) {
             seat.rssiMinimum = seat.rssiMaximum = 0;
         }
     }
+    if (raceState_ && !client_ && nowUs - clientGoneUs_ > (uint64_t)kRaceForgetMs * 1000) setRaceState(0);
     if (nowUs >= nextStatusUs_) {
         sendStatus();
         nextStatusUs_ = deadlineAfter(nowUs, (uint64_t)statusIntervalMs_ * 1000);
@@ -472,16 +474,14 @@ bool Core::persistConfiguration(const Seat* seats, uint16_t statusIntervalMs,
     return port_.saveConfiguration(blob, sizeof blob);
 }
 
-void Core::settleAll(uint64_t nowUs) {
-    settleStartUs_ = nowUs;
-    stopCrossings(true);
+void Core::setRaceState(uint8_t state) {
+    raceState_ = state;
+    if (onRaceState) onRaceState(state);
 }
 
-void Core::stopCrossings(bool rearm) {
-    for (auto& seat : seats_) {
-        seat.crossing = false;
-        seat.armed = rearm;
-    }
+void Core::setClient(bool connected, uint64_t nowUs) {
+    if (client_ && !connected) clientGoneUs_ = nowUs;
+    client_ = connected;
 }
 
 uint64_t Core::protocolTimeUs(uint64_t monoUs) const {
@@ -758,15 +758,18 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
                 // it must never enable the scanner at an invalid frequency.
                 if (staged[i].enabled && !clampFrequency(staged[i].frequency)) return false;
             }
-            bool anyChange = false;
             bool tuneChange = false;
             bool gainChange = false;
             for (unsigned i = 0; i < kSeats; ++i) {
                 const Seat& old = seats_[i];
                 const Seat& next = staged[i];
                 if (old.enabled != next.enabled || old.band != next.band || old.channel != next.channel ||
-                    old.gain != next.gain || old.frequency != next.frequency || old.threshold != next.threshold)
-                    anyChange = true;
+                    old.gain != next.gain || old.frequency != next.frequency || old.threshold != next.threshold) {
+                    // Only this seat: the others may be in the middle of a pass.
+                    seats_[i].settleStartUs = nowUs;
+                    seats_[i].crossing = false;
+                    seats_[i].armed = true;
+                }
                 if (old.enabled != next.enabled || old.frequency != next.frequency) tuneChange = true;
                 if (old.gain != next.gain) gainChange = true;
                 seats_[i].enabled = next.enabled;
@@ -781,7 +784,6 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
                     seats_[i].rssiMinimum = seats_[i].rssiMaximum = 0;
                 }
             }
-            if (anyChange) settleAll(nowUs);
             if (tuneChange) {
                 uint16_t frequencies[kSeats];
                 frequencyList(frequencies);
@@ -878,8 +880,7 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
             if (value[0] > 2) return false;
             requestedState = value[0];
         }
-        if (requestedState >= 0) raceState_ = (uint8_t)requestedState;
-        if (requestedState >= 0 && onRaceState) onRaceState(raceState_);
+        if (requestedState >= 0) setRaceState((uint8_t)requestedState);
         if (query) {
             Writer out;
             if (!out.add8(0x20, raceState_)) return false;
@@ -942,10 +943,9 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
         if (set) {
             timeSet_ = true;
             rtcAnchorMonoUs_ = nowUs;
+            // A pass under way goes on: its time is kept on the monotonic
+            // clock and mapped when it is reported.
             rtcAnchorEpochUs_ = epochUs;
-            // A crossing may have started under the previous clock mapping.
-            // Drop it so its timestamp cannot straddle this new anchor.
-            stopCrossings(false);
         }
         if (query) {
             Writer out;
@@ -1063,7 +1063,7 @@ void Core::sample(uint8_t slot0Based, uint16_t rssi0to1023, uint64_t sampleUs) {
         seat.crossing = false;
         seat.armed = adjusted <= exitThreshold;
     }
-    if (sampleUs - settleStartUs_ < kSettleUs) {
+    if (sampleUs - seat.settleStartUs < kSettleUs) {
         seat.crossing = false;
         if (adjusted > exitThreshold) seat.armed = false;
         else seat.armed = true;
