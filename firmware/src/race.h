@@ -34,7 +34,8 @@ void poll();
 // here, which the LapRF core forgets once the client has been gone a while
 // (laprf::kRaceForgetMs), and one at a base station (gate link), forgotten by
 // poll() after gate::kLapRFRaceForgetMs without word (a lost stop, a base
-// station gone).
+// station gone). While it runs, a round of the timer's own ends at the next
+// poll().
 // lapRFRace() is either's.
 void setLapRFRace(uint8_t state);
 void setLinkLapRFRace(uint8_t state);

@@ -164,8 +164,14 @@ public:
     }
     // Moves the session on; call it often (every 100 ms is plenty). randomMs
     // is a fresh random number, for an auto-started round's delay. blocked:
-    // another race (a LapRF client's) runs, so auto-start stops.
+    // another race (a LapRF client's) runs, so auto-start stops, a staged
+    // round is called off and one that runs ends as stop() does, with the
+    // laps flown and without kEnded: the lights are the other race's.
     uint8_t step(uint32_t nowMs, uint32_t randomMs, bool blocked) {
+        if (blocked && busy()) {
+            stop(nowMs);
+            return kNone;
+        }
         switch (state_) {
         case State::Staging:
             if ((int32_t)(nowMs - rounds_[count_ - 1].startMs) < 0) return kNone;

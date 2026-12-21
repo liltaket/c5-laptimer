@@ -185,6 +185,22 @@ static void autoStart() {
     s.pass(0, 210000);
     CHECK(s.step(270000, 0, true) == racelogic::kNone && s.state() == State::Idle);
 
+    // Another race starts during a round: the round ends there, with its
+    // laps and without the end's signal; a staged one is called off.
+    f.laps = 3;
+    s.setFormat(f);
+    s.start(291000, 0);
+    s.step(291000, 0, false);
+    s.pass(0, 297000);
+    CHECK(s.state() == State::Running && s.laps(0) == 1);
+    CHECK(s.step(298000, 0, true) == racelogic::kNone && s.state() == State::Idle);
+    CHECK(s.current()->endMs == 298000 && s.laps(0) == 1 && s.nextMs() == 0);
+    const unsigned kept = s.roundCount();
+    s.start(298500, 1000);
+    CHECK(s.step(299500, 0, true) == racelogic::kNone && s.state() == State::Idle && s.roundCount() == kept);
+    f.laps = 1;
+    s.setFormat(f);
+
     // A final is first to its own laps, and no round follows it.
     CHECK(!s.start(300000, 0, true, 0));
     CHECK(s.start(300000, 0, true, 2));
