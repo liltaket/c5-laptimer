@@ -90,14 +90,14 @@
   --raise:light-dark(#FAFAFA,#0A0A0B);
   --ink:light-dark(#171717,#EDEDED);
   --ink-2:light-dark(#4D4D4D,#A1A1A1);
-  --ink-3:light-dark(#8F8F8F,#6B6B6B);
+  --ink-3:light-dark(#6E6E6E,#858585);   /* at least 4.5:1 on --bg and --line-2 */
   --line:light-dark(#EBEBEB,#1F1F1F);
   --line-2:light-dark(#F3F3F3,#151515);
-  --go:light-dark(#0F9D58,#2BC275);
-  --stop:light-dark(#E5332A,#FF4F45);
+  --go:light-dark(#0B7F47,#2BC275);
+  --stop:light-dark(#D42A21,#FF4F45);
   --fast:light-dark(#7C3AED,#A78BFA);
-  --pb:light-dark(#0F9D58,#2BC275);
-  --warn:light-dark(#B86E00,#E0A030);
+  --pb:light-dark(#0B7F47,#2BC275);
+  --warn:light-dark(#9E5E00,#E0A030);
   --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
 }
 :root[data-theme=light]{color-scheme:light}
@@ -206,6 +206,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .al > div{display:flex;gap:10px;align-items:baseline}
 .al i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--warn);transform:translateY(-1px)}
 .al .bad i{background:var(--stop)}
+.al a{color:var(--ink);text-underline-offset:3px}
 .al b{display:block;font-weight:550;color:var(--ink)} .al span{display:block;color:var(--ink-3);line-height:1.4}
 .spop .more{display:flex;justify-content:space-between;padding:10px 14px 8px;border-top:1px solid var(--line-2);font-size:12.5px}
 .spop .more a{color:var(--ink-2);text-decoration:none}
@@ -255,7 +256,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .who small:not(.chip){font-size:13px;color:var(--ink-3)}
 .cd{flex:none;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c)}
 .chip{flex:none;display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:6px;font-size:12px;font-weight:600;letter-spacing:.01em;
-  background:color-mix(in srgb,var(--c) 16%,var(--bg));color:color-mix(in srgb,var(--c) 62%,var(--ink))}
+  background:color-mix(in srgb,var(--c) 16%,var(--bg));color:color-mix(in srgb,var(--c) 54%,var(--ink))}
 .n{font-size:15px;white-space:nowrap}
 .n.fast{font-weight:600}
 /* a race to a few laps shows them as dots that fill in; the leader's row is lit */
