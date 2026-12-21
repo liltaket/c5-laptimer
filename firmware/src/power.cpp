@@ -185,6 +185,21 @@ void poll() {
     bool haveReg09 = read(0x09, &reg09);
     bool onBattery = ok && powerlogic::onBattery(r.status);
     bool fetOff = haveReg09 && (reg09 & 0x20);
+    // The power source and any charger fault into the log as they change:
+    // what the 5 V boost (which feeds the LEDs) does on battery. REG0C
+    // latches a fault until read, and measure() reads it once a poll.
+    static uint8_t loggedStatus = 0xFF, loggedFaults = 0;
+    if (ok && ((r.status >> 5) != (loggedStatus >> 5) || r.faults != loggedFaults)) {
+        uint8_t reg03 = 0;
+        bool have03 = read(0x03, &reg03);
+        char reg03Text[32] = "REG03 unread";   // "REG03 0xFF (OTG_CONFIG 1)" and its end
+        if (have03) snprintf(reg03Text, sizeof reg03Text, "REG03 0x%02X (OTG_CONFIG %d)", reg03, (reg03 >> 5) & 1);
+        ESP_LOGW(kTag, "VBUS_STAT %u (%s), VBUS %d mV, battery %d mV, %s, faults 0x%02X", r.status >> 5,
+                 onBattery ? "battery" : "outside power", powerlogic::busMv(r.bus), powerlogic::batteryMv(r.bat),
+                 reg03Text, r.faults);
+        loggedStatus = r.status;
+        loggedFaults = r.faults;
+    }
     // On outside power the battery belongs connected: a turn-off asked for
     // just before power came back would otherwise leave it cut off, never
     // charged, until power is plugged in again.

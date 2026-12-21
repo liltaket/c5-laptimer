@@ -23,10 +23,13 @@
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "eth_power.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hwapi.h"
 #include "lwip/sockets.h"
+#include "power.h"
+#include "power_logic.h"
 #include "timing.h"
 
 namespace eth {
@@ -191,6 +194,66 @@ void dhcpStep(int64_t now) {
     if (direct && linkUp) haveIp = true;   // static address, no IP event
 }
 
+// ---- the PHY's power (eth_power.h) ----
+
+// PHYCFGR, the W5500's one PHY register (datasheet 3.1, as the ESP-IDF
+// driver addresses it): bit 7 low resets the PHY, bit 6 takes the mode from
+// bits 5-3: 111 all speeds with auto-negotiation (the driver's), 110 power
+// down. Bit 0 is the link.
+constexpr uint32_t kPhyCfgr = 0x002Eu << 16;
+constexpr uint32_t kModeMask = 0x78, kModeAuto = 0x78, kModePowerDown = 0x70;
+
+bool phyWrite(uint32_t v) {
+    esp_eth_phy_reg_rw_data_t rw = {kPhyCfgr, &v};
+    return esp_eth_ioctl(driver, ETH_CMD_WRITE_PHY_REG, &rw) == ESP_OK;
+}
+
+// The mode, then a PHY reset to take it (the driver's own sequence).
+bool setPhyPowered(bool on) {
+    uint32_t v = 0;
+    esp_eth_phy_reg_rw_data_t rw = {kPhyCfgr, &v};
+    if (esp_eth_ioctl(driver, ETH_CMD_READ_PHY_REG, &rw) != ESP_OK) return false;
+    v = (v & 0xFF & ~kModeMask & ~0x80u) | (on ? kModeAuto : kModePowerDown);
+    if (!phyWrite(v)) return false;
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return phyWrite(v | 0x80);
+}
+
+// Only a battery source that is known, and no PoE on the input sense,
+// counts as battery: anything else keeps the PHY powered.
+bool onBattery() {
+    hw::Power p;
+    power::snapshot(p);
+    bool poe = p.poeMv.known && p.poeMv.value >= powerlogic::kPoePresentMv;
+    return p.source == hw::Source::Battery && !poe;
+}
+
+ethpower::Policy phyPolicy;
+bool phyOn = true;   // the PHY starts powered (the driver's start)
+
+void phyStep(int64_t now) {
+    const bool wasProbe = phyPolicy.probing();
+    const bool want = phyPolicy.step(now, onBattery(), linkUp);
+    if (want == phyOn) return;
+    if (!setPhyPowered(want)) {
+        static int64_t loggedUs = -60000000;   // a failure at most once a minute; tried again every step
+        if (now - loggedUs >= 60000000) {
+            loggedUs = now;
+            ESP_LOGE(kTag, "PHY power %s failed", want ? "up" : "down");
+        }
+        return;
+    }
+    phyOn = want;
+    // Into the log: powering down after a link or outside power, and up for
+    // outside power. The looks for a cable (one in every kAsleepUs) only by
+    // count; a cable found shows as the link coming up.
+    if (!want && !wasProbe)
+        ESP_LOGW(kTag, "on battery with no cable: Ethernet powered down, looks for a cable every %lld s (%lu looks so far)",
+                 (long long)((ethpower::kAsleepUs + ethpower::kProbeUs) / 1000000), (unsigned long)phyPolicy.probes());
+    else if (want && !phyPolicy.probing())
+        ESP_LOGW(kTag, "outside power: Ethernet powered up (%lu looks for a cable)", (unsigned long)phyPolicy.probes());
+}
+
 bool imageOnTrial() {
     esp_ota_img_states_t state;
     return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
@@ -240,7 +303,10 @@ void watchTask(void*) {
         if (linkUp && !wasLinked) ESP_LOGW(kTag, "link up %lu ms after boot", (unsigned long)linkUpMs);
         wasLinked = linkUp;
         if (linkUp && !firstLink) firstLink = now;
-        if (driver) dhcpStep(now);   // without Ethernet only the boot policy runs
+        if (driver) {   // without Ethernet only the boot policy runs
+            phyStep(now);
+            dhcpStep(now);
+        }
         const bool online = haveIp && serverUp;
         if (online && ip.ip.addr != shown) {
             shown = ip.ip.addr;
