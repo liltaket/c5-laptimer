@@ -272,6 +272,9 @@ gate::State gateState(const sx::Packet& poll) {
     power::snapshot(s.power);
     s.saving = saving::get();
     s.resting = rest::active();
+    // Known once the scan has started; with no seat on, only a fault is.
+    if (timing::receiverStopped()) s.receiverStopped.set(true);
+    else if (timing::scanning()) s.receiverStopped.set(false);
     if (device) s.ota = device->info();
     if (updateMode) return s;   // no race, GPS or seats run
     hw::Gps g;

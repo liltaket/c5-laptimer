@@ -64,6 +64,7 @@ int gpio_set_level(gpio_num_t pin, uint32_t level) {
 }
 
 // The rest of the timer.
+static bool scanning = false, receiverStopped = false;
 static bool seatsBusy = false, onBattery = false, uploading = false, resting = false;
 static const char* noRestart = nullptr;
 static uint8_t lapRF = 0;
@@ -75,6 +76,10 @@ void markGood() {}
 const char* restartSoon() { return race::active() ? "a round" : uploading ? "an upload" : noRestart; }
 }
 namespace eth { bool updating() { return uploading; } }
+namespace timing {
+bool scanning() { return ::scanning; }
+bool receiverStopped() { return ::receiverStopped; }
+}
 namespace rest { bool active() { return resting; } }
 namespace leds { void setUpdating(bool) {} void updateTick() {} }
 namespace race {
@@ -216,6 +221,15 @@ static void refusals() {
     CHECK(refusal(gate::kCmdRestart) == Refusal::None);
     CHECK(ask().resting);
     resting = false;
+    // The receiver: unknown until the scan runs.
+    CHECK(!ask().receiverStopped.known);
+    scanning = true;
+    r = ask();
+    CHECK(r.receiverStopped.known && !r.receiverStopped.value);
+    scanning = false, receiverStopped = true;
+    r = ask();
+    CHECK(r.receiverStopped.known && r.receiverStopped.value);
+    receiverStopped = false;
     // A seat the scan has no room for yet is not confirmed: sent again.
     seatsBusy = true;
     r = ask(gate::kCmdSetSlot, {0, 1, 0x1A, 0x16, 0x84, 0x03, 255});
