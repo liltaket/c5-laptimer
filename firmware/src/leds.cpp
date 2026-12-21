@@ -97,9 +97,19 @@ Settings snapshot() {
 
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+// The charger starts charging a second or two after outside power comes, and
+// until then reports not charging: shown as is, that would put the white
+// "not charging" gauge between the dark ring and the green one. So for this
+// long after outside power comes, not charging with charging on is shown
+// as charging.
+constexpr uint32_t kChargeStartMs = 6000;
+
+bool outside(const hw::Power& p) { return p.source == hw::Source::Poe || p.source == hw::Source::Usb; }
+
 // The charge gauge: on outside power with a battery fitted (or charging).
-sig::Charge chargeShown(const hw::Power& p) {
-    if (p.source != hw::Source::Poe && p.source != hw::Source::Usb) return sig::Charge::None;
+// starting: outside power came less than kChargeStartMs ago.
+sig::Charge chargeShown(const hw::Power& p, bool starting) {
+    if (!outside(p)) return sig::Charge::None;
     bool charging = p.charge == hw::Charge::Pre || p.charge == hw::Charge::Fast;
     if (!charging && !(p.battery.known && p.battery.value)) return sig::Charge::None;
     if (p.cold) return sig::Charge::Cold;
@@ -108,7 +118,7 @@ sig::Charge chargeShown(const hw::Power& p) {
         case hw::Charge::Pre: return sig::Charge::Pre;
         case hw::Charge::Fast: return sig::Charge::Charging;
         case hw::Charge::Done: return sig::Charge::Full;
-        default: return sig::Charge::Paused;
+        default: return starting && p.settings.charge ? sig::Charge::Charging : sig::Charge::Paused;
     }
 }
 
@@ -166,8 +176,8 @@ void handle(uint8_t e, uint32_t now) {
 
 void task(void*) {
     bool wasOnline = false, wasLinked = false;
-    uint32_t sentMs = 0, linkedMs = 0;
-    bool hot = false;
+    uint32_t sentMs = 0, linkedMs = 0, outsideMs = 0;
+    bool hot = false, wasOutside = false;
     st->player.boot(nowMs());
     for (;;) {
         Settings s = snapshot();
@@ -203,7 +213,10 @@ void task(void*) {
         }
         status.lowBattery = p.low;
         status.turningOff = p.turningOff;
-        status.charge = chargeShown(p);
+        if (outside(p) && !wasOutside) outsideMs = now;
+        wasOutside = outside(p);
+        status.battery = !wasOutside;
+        status.charge = chargeShown(p, now - outsideMs < kChargeStartMs);
         status.batPct = p.batPct.known ? (int8_t)p.batPct.value : -1;
         status.lights = lights;
         if (online && !wasOnline) st->player.ready(now);   // each time the network comes (back)

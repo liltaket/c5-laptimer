@@ -92,6 +92,24 @@ static void idleAndErrors() {
     p.render(1000, look(true, 0), ok, f);
     CHECK(lit(f) == 0);
 
+    // On the battery: dark when nothing happens, but errors, passes and a
+    // running race still show.
+    sig::Status bat;
+    bat.battery = true;
+    CHECK(p.render(1000, look(), bat, f) == 500);
+    CHECK(lit(f) == 0);
+    bat.offline = true;
+    p.render(400, look(), bat, f);
+    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));
+    bat.offline = false;
+    q.pass(0, 5000);
+    q.render(5100, look(), bat, f);
+    CHECK(lit(f) == sig::kSegments);
+    sig::Player r;
+    r.raceState(1, 0);
+    r.render(20000, look(), bat, f);
+    CHECK(all(f, 0, 0, kStill));
+
     sig::Status s;
     s.offline = true;
     CHECK(sig::topError(s) == sig::Error::Offline);

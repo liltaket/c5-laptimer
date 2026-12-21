@@ -253,7 +253,7 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         fill(out, look.idle, still);
     } else if (status.charge != Charge::None) {
         moving = drawGauge(out, status.charge, status.batPct, nowMs, level * kStillPct / 100, &wait);
-    } else {
+    } else if (!status.battery) {
         fill(out, look.idle, level * kStillPct / 100);
     }
 
