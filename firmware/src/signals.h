@@ -53,6 +53,9 @@ constexpr int kMaxLevel = 48, kNightLevel = 12;
 // PoE: full by day; the ring white would then be about 800 mA, so the
 // budget holds white to about 700.
 constexpr int kMaxLevelPoe = 255, kNightLevelPoe = 24;
+// What stays lit (the idle colour, the charge gauge, a race running) is
+// kStillPct of that, so passes, starts and errors stand out above it.
+constexpr int kStillPct = 75;
 
 // The LEDs' current, estimated from a frame: about 20 mA per WS2812B channel
 // at 255, and about 1 mA for each LED dark.
@@ -84,13 +87,14 @@ struct Status {
     bool lowBattery = false;
     bool radioFault = false;
     bool offline = false;
+    bool baseLost = false;   // a base station polled this timer, and has stopped
     bool turningOff = false;
     Charge charge = Charge::None;
     int8_t batPct = -1;   // -1: unknown, then the whole ring pulses
     Lights lights = Lights::All;
 };
 
-enum class Error : uint8_t { None, Offline, RadioFault, LowBattery };   // rising priority
+enum class Error : uint8_t { None, BaseLost, Offline, RadioFault, LowBattery };   // rising priority
 Error topError(const Status& s);
 
 struct Frame {
@@ -107,7 +111,8 @@ public:
     void pass(uint8_t slot, uint32_t nowMs);
     // The LapRF race state (0 stopped, 1 or 2 running) whenever a client
     // sets it. Any start plays the start sequence; only a change to
-    // stopped plays the stop tone.
+    // stopped plays the stop tone. While a race runs the idle colour
+    // breathes, over the charge gauge.
     void raceState(uint8_t state, uint32_t nowMs);
     void selfTestBuzzer(uint32_t nowMs);
     void selfTestLeds(uint32_t nowMs);

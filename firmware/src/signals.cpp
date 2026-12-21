@@ -46,7 +46,8 @@ void segments(Frame& f, int n, const uint8_t rgb[3], int level) {
 void fill(Frame& f, const uint8_t rgb[3], int level) { segments(f, kSegments, rgb, level); }
 
 const uint8_t kRed[3] = {255, 0, 0}, kGreen[3] = {0, 255, 0}, kAmber[3] = {255, 120, 0},
-              kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255}, kOrange[3] = {255, 50, 0};
+              kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255}, kOrange[3] = {255, 50, 0},
+              kViolet[3] = {140, 0, 255};
 
 // Transitions: every change of light eases in and out (smoothstep) and is
 // scaled by perceived brightness (gamma 2.2), so it fades rather than
@@ -104,6 +105,9 @@ bool drawError(Frame& f, Error e, uint32_t t, int level) {
         case Error::RadioFault:
             fill(f, kRed, level);
             return false;
+        case Error::BaseLost:   // the same in violet
+            fill(f, kViolet, shade(level, envelope((int32_t)(t % 2000), 1000, kRiseMs, kFallMs)));
+            return true;
         case Error::Offline:   // one second amber, one off
             fill(f, kAmber, shade(level, envelope((int32_t)(t % 2000), 1000, kRiseMs, kFallMs)));
             return true;
@@ -161,6 +165,7 @@ Error topError(const Status& s) {
     if (s.lowBattery) return Error::LowBattery;
     if (s.radioFault) return Error::RadioFault;
     if (s.offline) return Error::Offline;
+    if (s.baseLost) return Error::BaseLost;
     return Error::None;
 }
 
@@ -242,10 +247,14 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         }
     } else if (topError(status) != Error::None) {
         moving = drawError(out, topError(status), nowMs, level);
+    } else if (race_) {   // a race running: the idle colour breathes
+        int still = level * kStillPct / 100;
+        moving = breathe(nowMs, &still, &wait);
+        fill(out, look.idle, still);
     } else if (status.charge != Charge::None) {
-        moving = drawGauge(out, status.charge, status.batPct, nowMs, level, &wait);
+        moving = drawGauge(out, status.charge, status.batPct, nowMs, level * kStillPct / 100, &wait);
     } else {
-        fill(out, look.idle, level);
+        fill(out, look.idle, level * kStillPct / 100);
     }
 
     // The current limit, for any frame.

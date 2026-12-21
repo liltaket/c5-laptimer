@@ -1,7 +1,8 @@
 // The 17 WS2812B LEDs (RMT, GPIO3) and the buzzer (LEDC, GPIO12). What they
 // show (idle colour, pass flash, race start and stop, errors, self-test) is
 // decided in signals.cpp, how bright by daylight in daylight.cpp; this task
-// sends it out. Settings come from the web page and are kept in NVS
+// gathers the state for it (network, LoRa base station, power) and sends
+// it out. Settings come from the web page and are kept in NVS
 // ("c5ui"/"leds").
 #include "leds.h"
 
@@ -23,6 +24,7 @@
 #include "freertos/task.h"
 #include "gps.h"
 #include "hwapi.h"
+#include "lora.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "power.h"
@@ -36,6 +38,9 @@ constexpr uint8_t kVersion = 1;
 // A cable in this long without an address is an error: longer than the timer
 // waits before it serves addresses itself on a direct cable.
 constexpr uint32_t kNoAddressMs = (uint32_t)(directdhcp::kNoDhcpUs / 1000) + 5000;
+// A base station polls every 2 s while idle (lora.cpp), faster in a race:
+// silent this long after it was heard, it is lost.
+constexpr uint32_t kBaseLostMs = 10000;
 static_assert(board::kLedCount == sig::kLeds, "signals.h draws for this many LEDs");
 
 // Queue entries: a pass slot (0-7), or one of these.
@@ -128,6 +133,21 @@ bool sun(uint32_t now, float* elevationDeg) {
     return known;
 }
 
+// True if a base station has polled this timer since boot and then has not
+// for kBaseLostMs. Looked at once a second: the LoRa task holds its lock
+// while it serves the radio.
+bool baseLost(uint32_t now) {
+    static uint32_t checkedMs, heardMs, polls;
+    static bool checked;
+    if (!checked || now - checkedMs >= 1000) {
+        checked = true, checkedMs = now;
+        hw::Lora l;
+        lora::snapshot(l);
+        if (l.gatePolls != polls) polls = l.gatePolls, heardMs = now;
+    }
+    return polls && now - heardMs >= kBaseLostMs;
+}
+
 void handle(uint8_t e, uint32_t now) {
     if (e < kPilots) st->player.pass(e, now);
     else if (e == kFlash) st->player.pass(0, now);
@@ -169,6 +189,7 @@ void task(void*) {
         wasLinked = linked;
         status.offline = linked && !online && now - linkedMs >= kNoAddressMs;
         status.radioFault = radioFault;
+        status.baseLost = !online && baseLost(now);
         hw::Power p;
         power::snapshot(p);
         float elevation;

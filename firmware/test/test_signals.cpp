@@ -11,6 +11,7 @@ static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 static const uint8_t kPilots[2][3] = {{255, 0, 0}, {0, 255, 0}};
+static const int kStill = sig::kMaxLevel * sig::kStillPct / 100;   // what stays lit
 
 static sig::Look look(bool beep = true, uint8_t brightness = 100) {
     sig::Look l;
@@ -70,19 +71,23 @@ static void idleAndErrors() {
     sig::Frame f;
     sig::Status ok;
     CHECK(p.render(1000, look(), ok, f) == 500);
-    CHECK(all(f, 0, 0, sig::kMaxLevel) && f.toneHz == 0);
+    CHECK(all(f, 0, 0, kStill) && f.toneHz == 0);   // idle: the still level
     p.render(1000, look(true, 50), ok, f);
-    CHECK(all(f, 0, 0, sig::kMaxLevel / 2));
+    CHECK(all(f, 0, 0, sig::kMaxLevel / 2 * sig::kStillPct / 100));
     sig::Look poe = look();
     poe.maxLevel = sig::kMaxLevelPoe;   // on PoE: full by day
     poe.budgetMa = sig::kBudgetMaPoe;
     p.render(1000, poe, ok, f);
-    CHECK(all(f, 0, 0, 255) && !f.limited);
+    CHECK(all(f, 0, 0, 255 * sig::kStillPct / 100) && !f.limited);
     p.render(1000, look(), ok, f);
     CHECK(!f.limited);
-    sig::Look white = poe;              // the ring white at full: held to the budget
-    white.idle[0] = white.idle[1] = white.idle[2] = 255;
-    p.render(1000, white, ok, f);
+    static const uint8_t kWhites[1][3] = {{255, 255, 255}};
+    sig::Look white = poe;              // a white pass at full: held to the budget
+    white.pilot = kWhites;
+    white.pilots = 1;
+    sig::Player q;
+    q.pass(0, 2000);
+    q.render(2100, white, ok, f);
     CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMaPoe && sig::estimateMa(f) > sig::kBudgetMaPoe - 10);
     p.render(1000, look(true, 0), ok, f);
     CHECK(lit(f) == 0);
@@ -105,6 +110,24 @@ static void idleAndErrors() {
     p.render(2200, look(), s, f);
     CHECK(lit(f) == 0);
     CHECK(f.toneHz == 0);   // errors are silent
+
+    sig::Status b;
+    b.baseLost = true;   // a base station gone quiet: violet, one second on, one off
+    CHECK(sig::topError(b) == sig::Error::BaseLost);
+    p.render(2400, look(), b, f);
+    CHECK(all(f, 140 * sig::kMaxLevel / 255, 0, sig::kMaxLevel));
+    p.render(3500, look(), b, f);
+    CHECK(lit(f) == 0);
+    b.charge = sig::Charge::Charging;   // over the gauge
+    b.batPct = 50;
+    p.render(2400, look(), b, f);
+    CHECK(all(f, 140 * sig::kMaxLevel / 255, 0, sig::kMaxLevel));
+    b.offline = true;   // under a network fault
+    CHECK(sig::topError(b) == sig::Error::Offline);
+    b.offline = false;
+    b.lights = sig::Lights::EventsOnly;   // on battery: a blip too
+    p.render(10400, look(), b, f);
+    CHECK(all(f, 140 * sig::kMaxLevel / 255, 0, sig::kMaxLevel));
 }
 
 static void passFlashAndBeep() {
@@ -133,7 +156,7 @@ static void race() {
     sig::Status s;
     p.raceState(0, 0);   // a stop while stopped: nothing
     p.render(10, look(), s, f);
-    CHECK(f.toneHz == 0 && all(f, 0, 0, sig::kMaxLevel));
+    CHECK(f.toneHz == 0 && all(f, 0, 0, kStill));
 
     p.raceState(1, 1000);
     p.render(1130, look(), s, f);
@@ -159,10 +182,32 @@ static void race() {
     p.render(4200, look(), s, f);
     CHECK(f.toneHz == 2000 && all(f, sig::kMaxLevel, sig::kMaxLevel, sig::kMaxLevel));
     p.render(4100 + sig::kStopMs, look(), s, f);
-    CHECK(f.toneHz == 0 && all(f, 0, 0, sig::kMaxLevel));
+    CHECK(f.toneHz == 0 && all(f, 0, 0, kStill));   // stopped: steady again
     p.raceState(1, 5000);   // without beeps: lights only
     p.render(5130, look(false), s, f);
     CHECK(f.toneHz == 0 && lit(f) == sig::kSegments / 3);
+
+    // While it runs, the idle colour breathes, over the charge gauge too.
+    s.charge = sig::Charge::Charging;
+    s.batPct = 30;
+    const uint32_t hold = sig::kBreathMs - sig::kBreathDipMs;
+    for (uint32_t t = 10000; t < 10000 + hold; t += 50) {
+        uint32_t wait = p.render(t, look(false), s, f);
+        CHECK(all(f, 0, 0, kStill));
+        CHECK(wait <= 10000 + hold - t);
+    }
+    p.render(10000 + hold + sig::kBreathDipMs / 2, look(false), s, f);
+    CHECK(all(f, 0, 0, (int)(kStill * powf(sig::kBreathLow, 2.2f) + 0.5f)));
+    p.pass(1, 20000);   // passes flash over it at full level
+    p.render(20100, look(false), s, f);
+    CHECK(all(f, 0, sig::kMaxLevel, 0));
+    s.offline = true;   // and errors
+    p.render(22400, look(false), s, f);
+    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));
+    s.offline = false;
+    p.raceState(0, 30000);
+    p.render(30000 + sig::kStopMs, look(false), s, f);
+    CHECK(lit(f) == 3);   // stopped: back to the gauge
 }
 
 static void bootAndReady() {
@@ -239,8 +284,8 @@ static void selfTest() {
             CHECK(c[0] <= M / 5 && c[1] <= M / 5 && c[2] <= M / 5);
         }
     }
-    p.render(10000 + sig::kTestWalkMs, look(), s, f);
-    CHECK(all(f, 0, 0, sig::kMaxLevel));   // then the idle colour again
+    p.render(20000, look(), s, f);   // after it (and outside a breath's dip)
+    CHECK(all(f, 0, 0, kStill));     // the race's idle colour again
 }
 
 // Every lit LED green at level.
@@ -257,26 +302,26 @@ static void chargeGauge() {
     sig::Player p;
     sig::Frame f;
     sig::Status s;
-    const int M = sig::kMaxLevel;
+    const int M = sig::kMaxLevel, G = M * sig::kStillPct / 100;   // the gauge stays lit: the still level
     s.charge = sig::Charge::Charging;
     s.batPct = 50;   // 5 of 9 segments
     const uint32_t hold = sig::kBreathMs - sig::kBreathDipMs;
     int c[3];
     for (uint32_t t = 0; t < hold; t += 50) {
         uint32_t wait = p.render(t, look(), s, f);   // lit, steady, most of the time
-        CHECK(lit(f) == 5 && all9(f, M));
+        CHECK(lit(f) == 5 && all9(f, G));
         CHECK(wait == (hold - t < 500 ? hold - t : 500));   // asleep until the dip
     }
-    int lowest = M;
+    int lowest = G;
     for (uint32_t t = hold; t < sig::kBreathMs; t += 10) {   // then a soft dip and back
         CHECK(p.render(t, look(), s, f) == 20);
         rgb(f, seg(0), c);
         CHECK(lit(f) == 5 && c[0] == 0 && c[2] == 0 && all9(f, c[1]));
         if (c[1] < lowest) lowest = c[1];
     }
-    CHECK(lowest == (int)(M * powf(sig::kBreathLow, 2.2f) + 0.5f));
+    CHECK(lowest == (int)(G * powf(sig::kBreathLow, 2.2f) + 0.5f));
     p.render(sig::kBreathMs, look(), s, f);
-    CHECK(all9(f, M));
+    CHECK(all9(f, G));
     s.batPct = 0;
     p.render(0, look(), s, f);
     CHECK(lit(f) == 1);                       // never an empty ring
@@ -288,37 +333,37 @@ static void chargeGauge() {
     s.batPct = 5;
     p.render(0, look(), s, f);
     rgb(f, seg(0), c);
-    CHECK(lit(f) == 1 && c[0] == M && c[1] == M * 120 / 255);   // amber
+    CHECK(lit(f) == 1 && c[0] == G && c[1] == G * 120 / 255);   // amber
 
     s.charge = sig::Charge::Full;
     s.batPct = 97;
     CHECK(p.render(0, look(), s, f) == 500);
-    CHECK(all(f, 0, M, 0));                   // full: the whole ring, steady
+    CHECK(all(f, 0, G, 0));                   // full: the whole ring, steady
 
     s.charge = sig::Charge::Paused;
     s.batPct = 40;   // 4 of 9
     CHECK(p.render(0, look(), s, f) == 500);
     rgb(f, seg(0), c);
-    CHECK(lit(f) == 4 && c[0] == M && c[1] == M && c[2] == M);
+    CHECK(lit(f) == 4 && c[0] == G && c[1] == G && c[2] == G);
 
     s.charge = sig::Charge::Cold;
     p.render(500, look(), s, f);
     rgb(f, seg(0), c);
-    CHECK(lit(f) == 4 && c[0] == 0 && c[2] == M);
+    CHECK(lit(f) == 4 && c[0] == 0 && c[2] == G);
     p.render(1500, look(), s, f);
     CHECK(lit(f) == 3);                       // its top segment blinks
 
     s.charge = sig::Charge::Hot;              // the same in orange
     p.render(500, look(), s, f);
     rgb(f, seg(0), c);
-    CHECK(lit(f) == 4 && c[0] == M && c[1] == M * 50 / 255 && c[2] == 0);
+    CHECK(lit(f) == 4 && c[0] == G && c[1] == G * 50 / 255 && c[2] == 0);
     p.render(1500, look(), s, f);
     CHECK(lit(f) == 3);
 
     s.charge = sig::Charge::Charging;
     s.batPct = -1;                            // percent unknown: the whole ring breathes
     p.render(sig::kBreathMs - sig::kBreathDipMs / 2, look(), s, f);
-    CHECK(all(f, 0, (int)(M * powf(sig::kBreathLow, 2.2f) + 0.5f), 0));
+    CHECK(all(f, 0, (int)(G * powf(sig::kBreathLow, 2.2f) + 0.5f), 0));
 
     s.offline = true;                         // an error shows over the gauge
     p.render(400, look(), s, f);
