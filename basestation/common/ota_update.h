@@ -58,6 +58,7 @@ public:
     static constexpr uint32_t kModemMs = 2000;             // the modem confirms a modulation
     static constexpr uint32_t kFallbackMs = 2500;          // no ack this long: back to the link's modulation
     static constexpr unsigned kFastTries = 4;              // ack requests after a switch before giving it up
+    static constexpr unsigned kMissesPerMode = 2;          // switches never heard before the next modulation is tried
     static constexpr unsigned kMaxFallbacks = 6;
     static constexpr int kModemVersion = 6;                // the first modem that carries whole pieces
     static constexpr unsigned kLogLines = 24;
@@ -115,6 +116,9 @@ private:
     void enter(Step s, uint32_t nowMs);
     void ask(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs);
     bool askInfo(uint32_t nowMs);   // true: a fresh update state came since the last ask
+    void askUntilTaken(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs);
+    bool timerRestarted(uint32_t nowMs);
+    void allSent(uint32_t nowMs);
     bool fresh() const { return link_.otaReplies() != repliesAtAsk_; }
     void toSlow(uint32_t nowMs);
     void fallback(uint32_t nowMs);
@@ -140,18 +144,19 @@ private:
     uint32_t repliesAtAsk_ = 0;
     bool asked_ = false;
     uint16_t bootAtStep_ = 0;
+    uint16_t updateBoot_ = 0;    // the timer's boot in update mode
     uint16_t peekedBoot_ = 0;    // peekTimer: the timer's boot asked about, when, how often
     uint32_t peekMs_ = 0;
     unsigned peeks_ = 0;
     uint8_t oldId_[ota::kIdBytes] = {};
-    bool commandSent_ = false, aborted_ = false;
+    bool aborted_ = false;
     bool abortOwed_ = false;     // the timer has not shown yet that it took the abort
     uint16_t abortBoot_ = 0;     // its boot when it was told
     uint16_t trialBoot_ = 0;     // keepTrial: the timer's boot found on a trial image, since when, last told
     uint32_t trialSinceMs_ = 0, trialAskMs_ = 0;
     // fast and send
     air::Modulation want_ = air::kModulation, modemHas_ = air::kModulation;
-    unsigned mode_ = 0, tries_ = 0, fallbacks_ = 0;
+    unsigned mode_ = 0, tries_ = 0, fallbacks_ = 0, misses_ = 0;
     bool onAir_ = false, txBusy_ = false, waitAck_ = false, lastWantsAck_ = false;
     uint32_t ackDueMs_ = 0, lastAckMs_ = 0, switchMs_ = 0, holdUntilMs_ = 0, reqAtMs_ = 0;
     uint16_t next_ = 0, total_ = 0, highest_ = 0;

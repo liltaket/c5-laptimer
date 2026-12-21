@@ -19,7 +19,7 @@ constexpr uint32_t kCheckMs = 10000;
 // holds the base station's loop for seconds, so it polled nothing meanwhile.
 // The check step finds out whether the timer is still there.
 constexpr uint32_t kStartHeardMs = 30000;
-constexpr uint32_t kTakeFastMs = 8000;    // the timer takes the fast modulation command
+constexpr uint32_t kTakeFastMs = 30000;   // the timer takes the fast modulation command
 constexpr uint32_t kAckTurnMs = 60;       // a burst's end to its ack's end, past the ack's own air time
 constexpr uint32_t kRoomWaitMs = 40;      // the timer had no room: ask again this much later
 
@@ -192,7 +192,7 @@ bool Updater::start(uint32_t nowMs, const char** why) {
     error_ = nullptr;
     failedAt_ = Step::Idle;
     part_ = kMaxParts;
-    mode_ = fallbacks_ = 0;
+    mode_ = fallbacks_ = misses_ = 0;
     sent_ = resent_ = acks_ = reqs_ = 0;
     heard_ = badCrc_ = sentBefore_ = 0;
     rate_ = 0;
@@ -200,6 +200,7 @@ bool Updater::start(uint32_t nowMs, const char** why) {
     holdUntilMs_ = 0;
     aborted_ = abortOwed_ = false;
     link_.quiet(true);
+    link_.updating(true);
     step_ = Step::Idle;
     log(nowMs, "update of %s", manifest_[0].version);
     enter(Step::Check, nowMs);
@@ -213,7 +214,7 @@ void Updater::cancel(uint32_t nowMs) {
 void Updater::enter(Step s, uint32_t nowMs) {
     step_ = s;
     stepMs_ = nowMs;
-    commandSent_ = asked_ = false;
+    asked_ = false;
     bootAtStep_ = link_.boot();
 }
 
@@ -228,6 +229,22 @@ bool Updater::askInfo(uint32_t nowMs) {
     if (!asked_ || (nowMs - askMs_ >= kInfoEveryMs && !link_.pendingCommands()))
         ask(gate::kCmdOtaInfo, nullptr, 0, nowMs);
     return fresh();
+}
+
+// The link gives a command up after kCmdExpireMs, sooner than a step's own
+// deadline: a gap on the air, or the base station's loop held a while, must
+// not end the update. The timer takes one it has carried out already as an
+// ask for its state.
+void Updater::askUntilTaken(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs) {
+    if (!asked_ || (!link_.pendingCommands() && !fresh())) ask(cmd, args, n, nowMs);
+}
+
+// In update mode the timer restarts only when told to. One that did it by
+// itself runs its old image: nothing has made it start the new one yet.
+bool Updater::timerRestarted(uint32_t nowMs) {
+    if (link_.boot() == updateBoot_) return false;
+    fail(nowMs, "the timer restarted during the update and runs its old image: start the update again");
+    return true;
 }
 
 void Updater::fail(uint32_t nowMs, const char* why) {
@@ -248,6 +265,7 @@ void Updater::fail(uint32_t nowMs, const char* why) {
         ask(gate::kCmdOtaAbort, nullptr, 0, nowMs);
     }
     link_.quiet(false);
+    link_.updating(false);
 }
 
 void Updater::toSlow(uint32_t) {
@@ -260,12 +278,17 @@ void Updater::toSlow(uint32_t) {
 void Updater::fallback(uint32_t nowMs) {
     ++fallbacks_;
     bool neverHeard = step_ == Step::Fast;
+    const air::Modulation& was = kFastModes[mode_];
     toSlow(nowMs);
     if (fallbacks_ > kMaxFallbacks)
         return fail(nowMs, "the fast link keeps failing: bring the base station closer to the timer");
-    if (neverHeard && ++mode_ >= kModes) return fail(nowMs, "no fast link to the timer: bring the base station closer");
-    log(nowMs, "no answer at SF%u %lu kHz: back to the link's modulation", kFastModes[neverHeard ? mode_ - 1 : mode_].sf,
-        (unsigned long)(kFastModes[neverHeard ? mode_ - 1 : mode_].bwHz / 1000));
+    // Twice before the next modulation: when the timer's answer to the switch
+    // is lost, it switches alone and is back before the base station goes.
+    if (neverHeard && ++misses_ >= kMissesPerMode) {
+        misses_ = 0;
+        if (++mode_ >= kModes) return fail(nowMs, "no fast link to the timer: bring the base station closer");
+    }
+    log(nowMs, "no answer at SF%u %lu kHz: back to the link's modulation", was.sf, (unsigned long)(was.bwHz / 1000));
     // The timer goes back after ota::kFastSilenceMs without our packets.
     holdUntilMs_ = nowMs + ota::kFastSilenceMs + 500;
     enter(Step::Fast, nowMs);
@@ -328,19 +351,34 @@ void Updater::nextBurst() {
     }
 }
 
+// The timer has every piece: it checks the image.
+void Updater::allSent(uint32_t nowMs) {
+    if (heard_)
+        log(nowMs, "all %lu bytes sent (%lu pieces, %lu again); timer: %lu heard, %lu bad CRC, %lu lost",
+            (unsigned long)manifest_[part_].payloadSize, (unsigned long)sent_, (unsigned long)resent_,
+            (unsigned long)heard_, (unsigned long)badCrc_, (unsigned long)lost());
+    else
+        log(nowMs, "all %lu bytes sent (%lu pieces, %lu again)", (unsigned long)manifest_[part_].payloadSize,
+            (unsigned long)sent_, (unsigned long)resent_);
+    toSlow(nowMs);
+    enter(Step::Verify, nowMs);
+}
+
 void Updater::sendStep(uint32_t nowMs) {
     if (!onAir_) {   // Fast: the command in the link's modulation first
         if ((int32_t)(nowMs - holdUntilMs_) < 0) return;
-        if (!commandSent_) {
-            uint8_t a[ota::kFastArgs];
-            ota::fastArgs(kFastModes[mode_], a);
-            ask(gate::kCmdOtaFast, a, sizeof a, nowMs);
-            commandSent_ = true;
+        if (!asked_)
             log(nowMs, "fast: SF%u %lu kHz", kFastModes[mode_].sf, (unsigned long)(kFastModes[mode_].bwHz / 1000));
-            return;
-        }
+        uint8_t a[ota::kFastArgs];
+        ota::fastArgs(kFastModes[mode_], a);
+        askUntilTaken(gate::kCmdOtaFast, a, sizeof a, nowMs);
         if (!link_.pendingCommands() && fresh()) {   // the timer took it and answered
-            if (link_.otaInfo().state == ota::State::Failed) return fail(nowMs, errorText(link_.otaInfo().error));
+            ota::State s = link_.otaInfo().state;
+            if (s == ota::State::Failed) return fail(nowMs, errorText(link_.otaInfo().error));
+            if (s == ota::State::Verifying || s == ota::State::Done) {   // it has every piece: only its last acks were lost
+                next_ = total_;
+                return allSent(nowMs);
+            }
             onAir_ = true;
             link_.pause(true);
             want_ = kFastModes[mode_];
@@ -350,7 +388,7 @@ void Updater::sendStep(uint32_t nowMs) {
             wantReq_ = true;
             return;
         }
-        if (nowMs - askMs_ > kTakeFastMs) fail(nowMs, "the timer did not take the fast modulation");
+        if (nowMs - stepMs_ > kTakeFastMs) fail(nowMs, "the timer did not take the fast modulation");
         return;
     }
     if (!(modemHas_ == want_)) {
@@ -378,15 +416,11 @@ void Updater::tick(uint32_t nowMs) {
         check(nowMs);
         break;
     case Step::Restart:
-        if (!commandSent_) {
-            ask(gate::kCmdOtaBegin, raw_[part_], (uint8_t)ota::kManifestBytes, nowMs);
-            commandSent_ = true;
-            break;
-        }
         if (link_.boot() != bootAtStep_) {   // it restarted
             if (askInfo(nowMs) && link_.otaBoot() == link_.boot()) {
                 if (i.updateMode) {
                     log(nowMs, "timer in update mode");
+                    updateBoot_ = link_.boot();
                     enter(Step::Prepare, nowMs);
                 } else {
                     return fail(nowMs, "the timer restarted, but not into update mode");
@@ -394,12 +428,14 @@ void Updater::tick(uint32_t nowMs) {
             }
         } else if (fresh() && link_.otaBoot() == bootAtStep_ && i.state == ota::State::Failed) {
             return fail(nowMs, errorText(i.error));
-        } else if (!link_.pendingCommands() && fresh() && i.state == ota::State::Idle) {
-            ask(gate::kCmdOtaBegin, raw_[part_], (uint8_t)ota::kManifestBytes, nowMs);   // not taken yet
+        } else {
+            if (!link_.pendingCommands() && fresh() && i.state == ota::State::Idle) asked_ = false;   // not taken yet
+            askUntilTaken(gate::kCmdOtaBegin, raw_[part_], (uint8_t)ota::kManifestBytes, nowMs);
         }
         if (nowMs - stepMs_ > kRestartMs) fail(nowMs, "the timer did not restart into update mode");
         break;
     case Step::Prepare:
+        if (timerRestarted(nowMs)) return;
         if (askInfo(nowMs)) {
             if (i.state == ota::State::Failed) return fail(nowMs, errorText(i.error));
             if (i.state == ota::State::Ready) {
@@ -411,10 +447,12 @@ void Updater::tick(uint32_t nowMs) {
         break;
     case Step::Fast:
     case Step::Send:
+        if (timerRestarted(nowMs)) return;
         sendStep(nowMs);
         break;
     case Step::Verify:
         if (!(modemHas_ == want_) || link_.paused()) break;   // back on the link's modulation first
+        if (timerRestarted(nowMs)) return;
         if (askInfo(nowMs)) {
             if (i.state == ota::State::Failed) return fail(nowMs, errorText(i.error));
             if (i.state == ota::State::Done) {
@@ -426,11 +464,6 @@ void Updater::tick(uint32_t nowMs) {
         if (nowMs - stepMs_ > kVerifyMs) fail(nowMs, "the timer did not finish checking the image");
         break;
     case Step::Reboot:
-        if (!commandSent_) {
-            ask(gate::kCmdOtaCommit, nullptr, 0, nowMs);
-            commandSent_ = true;
-            break;
-        }
         if (link_.boot() != bootAtStep_) {
             if (askInfo(nowMs) && link_.otaBoot() == link_.boot()) {
                 if (i.updateMode) return fail(nowMs, "the timer came back in update mode");
@@ -441,21 +474,20 @@ void Updater::tick(uint32_t nowMs) {
             }
         } else if (fresh() && i.state == ota::State::Failed) {
             return fail(nowMs, errorText(i.error));
+        } else {
+            askUntilTaken(gate::kCmdOtaCommit, nullptr, 0, nowMs);
         }
         if (nowMs - stepMs_ > kBootMs) fail(nowMs, "the timer did not come back with the new image");
         break;
     case Step::Confirm:
         if (link_.boot() != bootAtStep_) return fail(nowMs, "the new image restarted before it was kept");
         if (nowMs - stepMs_ < kSettleMs || !link_.linkUp(nowMs)) break;
-        if (!commandSent_) {
-            ask(gate::kCmdOtaConfirm, nullptr, 0, nowMs);
-            commandSent_ = true;
-            break;
-        }
+        askUntilTaken(gate::kCmdOtaConfirm, nullptr, 0, nowMs);
         if (askInfo(nowMs) && link_.otaBoot() == link_.boot() && (i.confirmed || !i.onTrial)) {
             log(nowMs, "new image kept: update done");
             step_ = Step::Done;
             link_.quiet(false);
+            link_.updating(false);
             break;
         }
         if (nowMs - stepMs_ > kSettleMs + kConfirmMs) fail(nowMs, "the timer did not keep the new image");
@@ -579,6 +611,7 @@ bool Updater::received(const uint8_t* data, size_t n, uint32_t nowMs) {
     bits_ = a.bits;
     if (step_ == Step::Fast) {
         log(nowMs, "fast link up");
+        misses_ = 0;
         enter(Step::Send, nowMs);
     }
     if (step_ != Step::Send) return true;
@@ -593,15 +626,7 @@ bool Updater::received(const uint8_t* data, size_t n, uint32_t nowMs) {
         rateBytes_ = bytes;
     }
     if (next_ >= total_) {
-        if (heard_)
-            log(nowMs, "all %lu bytes sent (%lu pieces, %lu again); timer: %lu heard, %lu bad CRC, %lu lost",
-                (unsigned long)manifest_[part_].payloadSize, (unsigned long)sent_, (unsigned long)resent_,
-                (unsigned long)heard_, (unsigned long)badCrc_, (unsigned long)lost());
-        else
-            log(nowMs, "all %lu bytes sent (%lu pieces, %lu again)", (unsigned long)manifest_[part_].payloadSize,
-                (unsigned long)sent_, (unsigned long)resent_);
-        toSlow(nowMs);
-        enter(Step::Verify, nowMs);
+        allSent(nowMs);
         return true;
     }
     nextBurst();

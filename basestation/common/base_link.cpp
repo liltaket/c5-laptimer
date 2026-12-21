@@ -463,6 +463,7 @@ int Link::api(const char* method, const char* path, const char* form, uint32_t n
 int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) {
     char name[12];
     if (!formText(form, "cmd", name, sizeof name)) return error("need cmd", out, cap, len);
+    if (updating_) return error("the timer's firmware is being updated", out, cap, len);
     bool ok;
     if (!strcmp(name, "start")) {
         long delay = -1, final = 0, laps = 0;

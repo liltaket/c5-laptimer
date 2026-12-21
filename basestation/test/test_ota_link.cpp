@@ -646,6 +646,112 @@ static void testLogKept() {
     CHECK(after.logText(again, sizeof again) == 0);
 }
 
+using Step = base::Updater::Step;
+
+static Bytes otherImage(uint8_t id) {   // one the package has no delta from: the whole image is sent
+    Bytes other = oldImage;
+    other[176] = id;
+    return other;
+}
+
+static void toStep(Air& a, Step s) {
+    for (uint32_t end = a.now + 400000; a.now < end && a.updater.active() && a.updater.step() != s;) a.step();
+    CHECK(a.updater.step() == s);
+}
+
+static bool finishes(Air& a, const char* what, const char* when, unsigned ms) {
+    a.runUpdate(400000);
+    bool ok = a.updater.step() == Step::Done && a.timer.flash.image == newImage;
+    if (!ok) printf("  %s, %s, %u ms: %s\n", what, when, ms, a.updater.error() ? a.updater.error() : "not done");
+    return ok;
+}
+
+// Nothing gets through for longer than the link keeps a command, or the base
+// station's loop is held that long, in any step: the step's command is asked
+// again and the update goes on. Each step has its own, longer, deadline.
+static void testGapInAnyStep() {
+    for (Step s : {Step::Restart, Step::Prepare, Step::Fast, Step::Send, Step::Verify, Step::Reboot, Step::Confirm})
+        for (uint32_t ms : {3000u, 5500u, 8000u, 12000u}) {
+            Timer t(1600, otherImage(0x46));
+            Air a(t);
+            loadAndStart(a);
+            toStep(a, s);
+            a.deaf = true;
+            a.run(ms);
+            a.deaf = false;
+            CHECK(finishes(a, "gap", base::stepName(s), ms));
+            Timer t2(1700, otherImage(0x46));
+            Air b(t2);
+            loadAndStart(b);
+            toStep(b, s);
+            b.updater.tick(b.now);   // its command is queued
+            b.now += ms;
+            CHECK(finishes(b, "loop held", base::stepName(s), ms));
+        }
+}
+
+// The timer has every piece, and its last acks are lost until it has gone
+// back to the link's modulation: the update goes on to the check, however
+// far the timer has come with it.
+static void testLastAckLost() {
+    for (uint32_t ms : {500u, 1200u, 2000u, 4000u}) {
+        Timer t(1800, otherImage(0x47));
+        Air a(t);
+        loadAndStart(a);
+        toStep(a, Step::Send);
+        uint32_t total = ota::pieces(a.updater.sending()->payloadSize);
+        for (uint32_t end = a.now + 400000; a.now < end && t.device->ack(0, 0).next != total;) a.step();
+        a.deaf = true;
+        a.run(ms);
+        a.deaf = false;
+        CHECK(finishes(a, "last ack lost", "send", ms));
+        CHECK(a.updater.acked() == a.updater.sending()->payloadSize);
+    }
+}
+
+// The timer restarts by itself during the update (it then starts its old
+// image, out of update mode): said as such, soon, not as a range problem.
+static void testTimerRestarts() {
+    for (Step s : {Step::Prepare, Step::Fast, Step::Send, Step::Verify}) {
+        Timer t(1900, otherImage(0x48));
+        Air a(t);
+        loadAndStart(a);
+        toStep(a, s);
+        a.run(20);
+        t.flash.restartUpdate = false;
+        t.reboot(a.now);
+        uint32_t from = a.now;
+        a.runUpdate(400000);
+        bool ok = a.updater.step() == Step::Failed && strstr(a.updater.error(), "restarted during the update");
+        if (!ok) printf("  restart in %s: %s\n", base::stepName(s), a.updater.error() ? a.updater.error() : "no error");
+        CHECK(ok);
+        CHECK(a.now - from < 10000);
+        a.run(5000);
+        CHECK(a.link.linkUp(a.now) && !a.link.paused() && t.flash.image[176] == 0x48);
+    }
+}
+
+// While the update runs the timer times nothing: the page's commands are
+// refused, and taken again once it has ended.
+static void testCommandsRefusedDuringUpdate() {
+    Timer t(2000);
+    Air a(t);
+    loadAndStart(a);
+    auto start = [&a]() {
+        char out[256];
+        size_t len;
+        int status = a.link.api("POST", "/api/cmd", "cmd=start&delay=2000", a.now, out, sizeof out, &len);
+        return status == 200 ? std::string() : std::string(out, len);
+    };
+    for (Step s : {Step::Prepare, Step::Send, Step::Confirm}) {
+        toStep(a, s);
+        CHECK(has(start(), "firmware is being updated"));
+    }
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == Step::Done);
+    CHECK(start().empty());
+}
+
 int main() {
     Bytes k = load("test_key.pub");
     memcpy(key, k.data(), sizeof key);
@@ -665,6 +771,10 @@ int main() {
     testCancel();
     testKeptAfterStop();
     testLogKept();
+    testGapInAnyStep();
+    testLastAckLost();
+    testTimerRestarts();
+    testCommandsRefusedDuringUpdate();
     printf("test_ota_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

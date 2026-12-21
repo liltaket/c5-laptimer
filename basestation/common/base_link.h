@@ -140,6 +140,9 @@ public:
     void pause(bool on) { paused_ = on; }
     bool paused() const { return paused_; }
     void quiet(bool on) { quiet_ = on; }
+    // From an update's start to its end: the page's commands are refused, as
+    // the timer in update mode times nothing and restarts before it is over.
+    void updating(bool on) { updating_ = on; }
     void heardUpdate(uint32_t nowMs) {
         nowMs = latest(nowMs);
         lastReplyMs_ = endMs_ = nowMs;
@@ -305,7 +308,7 @@ private:
     // until one of its kind is confirmed: the link's own reads do not clear it.
     uint8_t cmdLost_ = gate::kCmdNone;
     // updates
-    bool paused_ = false, quiet_ = false;
+    bool paused_ = false, quiet_ = false, updating_ = false;
     ota::Info ota_;
     uint32_t otaReplies_ = 0;
     uint16_t otaBoot_ = 0;
