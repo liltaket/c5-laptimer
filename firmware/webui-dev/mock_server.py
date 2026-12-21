@@ -60,7 +60,7 @@ in mock_race.py beside this file.
 
 Pass detection (Settings > Detection: automatic triggers, calibration, a seat's own
 settings) is in mock_detect.py; it stands in for firmware still being written, and
-/mock/detect?old=1 answers as firmware without it does (no `detect`), ?old=0 back:
+/mock/detect?old=1 answers as firmware without it does (no `detect` key), ?old=0 back:
 
     curl -X POST 'http://localhost:8080/mock/detect?old=1'
 
@@ -290,9 +290,10 @@ class Board:
                          "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps(), "saving": dict(self.saving)},
                "race": self.session.json(),
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
-               "detect": None if self.old_detect else self.detect.json([s["t"] for s in self.slots]),
                "cmd": {"pending": 0, "failed": 1 if self.cmd_lost else 0,
                        "error": f"the timer did not confirm {LOST[self.cmd_lost]}" if self.cmd_lost else None}}
+        if not self.old_detect:   # older firmware leaves `detect` out
+            out["detect"] = self.detect.json([s["t"] for s in self.slots])
         if self.gate:
             rssi = -62 + self.rng.randint(-2, 2)
             out["link"] = {"up": True, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
@@ -772,11 +773,16 @@ class Handler(BaseHTTPRequestHandler):
             err = b.detect.set(f)
             return self.ok(err is None, err or "")
         if what == "calibrate":   # seat=N|all, step=floor|fly|cancel
-            on = [i for i, s in enumerate(b.slots) if s["on"]]
-            seat, step = f.get("seat", "all"), f.get("step", "floor")
-            seats = on if seat == "all" else [int(seat)] if seat.isdigit() and int(seat) in on else None
-            if seats is None or step not in ("floor", "fly", "cancel"):
-                return self.ok(False, "seat must be all or a seat that is on, step floor|fly|cancel")
+            seat, step = f.get("seat"), f.get("step")
+            if seat is None or step not in ("floor", "fly", "cancel"):
+                return self.ok(False, "need seat (0-7 or all) and step (floor, fly or cancel)")
+            if seat != "all" and not (seat.isdigit() and int(seat) < SEATS):
+                return self.ok(False, "seat must be 0-7 or all")
+            seats = range(SEATS) if seat == "all" else [int(seat)]
+            if step != "cancel":   # floor and fly only on the seats that are on
+                seats = [i for i in seats if b.slots[i]["on"]]
+                if not seats:
+                    return self.ok(False, "no such seat is on")
             b.detect.calibrate(seats, step, b.sim_ms)
             return self.ok()
         if what == "poweroff":

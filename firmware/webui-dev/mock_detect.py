@@ -11,7 +11,7 @@ A set of settings {auto, adapt, sens, drop} is shared by all seats, or a seat us
 own (`own`); `linked` says no seat does.
 
 Calibration: `floor` listens FLOOR_MS for the quiet level and fails with "signal" when a
-video transmitter is on; then `fly` waits up to FLY_MS for one pass and takes its peak.
+reading is more than 6 dB over the mean (a video transmitter on); then `fly` waits up to FLY_MS for one pass and takes its peak.
 """
 
 DB = 64
@@ -59,9 +59,9 @@ class Detect:
         if s["cal"] == "floor":
             s["lows"].append(r)
             if now_ms - s["since"] >= FLOOR_MS:
-                v = sorted(s["lows"])
-                quiet = v[len(v) // 4]
-                if v[-1] > quiet + 10 * DB:   # something rose through it: a transmitter close by
+                v = s["lows"]
+                quiet = round(sum(v) / len(v))
+                if max(v) > quiet + 6 * DB:   # something rose through it: a transmitter close by
                     s.update(cal="failed", cal_err="signal")
                 else:
                     s["floor"] = quiet
@@ -95,8 +95,14 @@ class Detect:
             vals = {k: int(f[k]) for k in ("linked", "seat", "own", "peak") + KEYS if k in f}
         except ValueError:
             return "numbers only"
-        if not SENS[0] <= vals.get("sens", SENS[0]) <= SENS[1] or not DROP[0] <= vals.get("drop", DROP[0]) <= DROP[1]:
-            return f"sens must be {SENS[0]}-{SENS[1]}, drop {DROP[0]}-{DROP[1]}"
+        if not SENS[0] <= vals.get("sens", SENS[0]) <= SENS[1]:
+            return "sens must be 64-2560"
+        if not DROP[0] <= vals.get("drop", DROP[0]) <= DROP[1]:
+            return "drop must be 16-2048"
+        if not 0 <= vals.get("peak", 0) <= 4095:
+            return "peak must be 0-4095"
+        if "seat" not in vals and ("own" in vals or "peak" in vals):
+            return "own and peak need a seat"
         target = self.shared
         if "seat" in vals:
             if not 0 <= vals["seat"] < len(self.seats):

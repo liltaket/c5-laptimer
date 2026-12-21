@@ -44,11 +44,14 @@
                     receiver: "ok" | "setup" | "silent" | null, optional lat and lon}},
           slots: [{on, mhz, t}] or null, cmd: {pending, failed, error (over the gate link: the last
                 command the timer never confirmed, named, until one of its kind goes through)},
-          detect: pass detection from newer firmware, else null (levels in LapRF units, 64 per dB):
+          detect: pass detection (firmware/src/detect_json.h); left out by older firmware, null until
+                the timer has published its seats (levels in LapRF units, 64 per dB):
                 {linked (no seat has its own settings), auto, adapt, sens (a pass starts this far under
                  the seat's peak), drop (and ends this far under that),
                  seats: [{own, auto, adapt, sens, drop (its own set), enter, exit, floor (quiet level),
-                          peak, cal: "idle" | "floor" | "fly" | "done" | "failed", cal_at,
+                          peak (null while not known), cal: "idle" | "floor" | "fly" | "done" | "failed",
+                          cal_at (ms on the timer's clock, null since a restart), a new frequency or gain
+                          forgets the seat's calibration,
                           cal_err: "signal" | "timeout" | null}]},
           passes: [{n, boot, id, seat, ms, peak, conf (0-100, newer firmware)}] numbered above N (the timer keeps 512), next,
           race: the timer's session of rounds (null from an older timer; over the gate link
@@ -69,7 +72,7 @@
                     cmd=poweroff (only on battery) |
                     cmd=detect[&linked=1][&auto=0|1][&adapt=0|1][&sens=][&drop=] (the shared settings) |
                     cmd=detect&seat=N[&own=0|1][&auto=][&adapt=][&sens=][&drop=][&peak=] (a seat's own) |
-                    cmd=calibrate&seat=N|all&step=floor|fly|cancel (newer firmware)
+                    cmd=calibrate&seat=N|all&step=floor|fly|cancel (floor and fly on seats that are on)
   Optional audio: GET /voice/pack.json and /voice/pack.mp3 (PUT on the base station),
   GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KiB).
   Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
@@ -2658,7 +2661,7 @@ function pageSum(id) {
   const on = (st?.slots || []).filter(x => x.on), D = st?.detect, c = prefs.callouts, p = power(), f = fmtNow();
   switch (id) {
     case "pilots": return !st?.slots ? "" : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
-    case "detect": return !st ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
+    case "detect": return !st || D === null ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
     case "race": return `Start ${f.delay_min}–${f.delay_max} s after Start`;
     case "callouts": return c.on ? (c.time ? "Names and lap times" : "Names") : "Off";
     case "power": return !p ? "" : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : "No battery";
@@ -2803,6 +2806,7 @@ function renderDetect() {
   const box = $("detbox"); if (!box) return;
   if (!st?.slots) return morph(box, `<p class="empty">${noChannelsYet()}</p>`);
   const D = st.detect, on = pilots();
+  if (D === null) return morph(box, `<p class="empty">Asking the timer…</p>`);
   const ago = ms => { const m = Math.round((timerNow() - ms) / 60000); return m < 1 ? "just now" : m < 90 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
   const floorOf = i => D?.seats[i].floor ?? roomLevel(i), peakOf = i => D?.seats[i].peak ?? passPeak(i);
   // A seat triggers by itself once automatic (shared or its own) and it knows its peak; else at its hand-set level.
@@ -2854,7 +2858,8 @@ function renderDetect() {
         ${own ? `<div class="detown">${ds.auto ? `<span>Trigger point ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB1(detVal("sens", i)), "trigger point")}</span>` : ""}
           <span>Pass end ${stepper(`data-dstep="drop" data-dseat="${i}"`, dB1(detVal("drop", i)), "pass end")}</span>
           <button class="btn" data-calseat="${i}" ${cal ? "disabled" : ""}>Calibrate ${esc(p.name)}</button></div>` : ""}`; }).join("")}</div>`;
-  morph(box, hero + steps + rows + list);
+  const rules = D ? `<p class="note">A channel moved to another frequency is calibrated again. ${D.auto ? "LiveTime's trigger levels do not move an automatic trigger." : ""}</p>` : "";
+  morph(box, hero + steps + rows + list + rules);
 }
 // What a round or a countdown locks in Settings: the race fields, and an update of the timer.
 function renderRaceLocks() {
