@@ -1800,7 +1800,7 @@ function syncRaceFlow(announceNow = true) {
       stagedKey = key;
       if (announceNow && mode === "race" && prefs.callouts.on && waitMs >= 900) {
         if (cur.final) say("Final, pilots ready", ["final_pilots_ready"]);
-        else if (waitMs >= 1500) say(`Round ${cur.n}, pilots ready`, ["round", cur.n, "pilots_ready"]);
+        else if (waitMs >= 1500) say(`${heatSay(cur) || `Round ${cur.n}, `}pilots ready`, ["round", cur.n, "pilots_ready"]);
         else say("Pilots ready", ["pilots_ready"]);
       }
     }
@@ -2031,7 +2031,7 @@ function tickPanel() {
     ms = (S.next ?? now) - now;
     if (S.next != null && ms > 0 && ms <= 10500 && autoWarnNext !== S.next) {
       autoWarnNext = S.next;
-      if (prefs.callouts.on) say("Next round in 10 seconds", ["next_round"]);
+      if (prefs.callouts.on) say(nextRoundText(), ["next_round"]);
     }
   } else ms = f.end_by === "mins" ? f.mins * 60000 : 0;
   const [a, b] = clockParts(ms); put("p-clock", `${a}<span class="ms">${b}</span>`);
@@ -2718,7 +2718,7 @@ const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json";
 // fetches it once, keeps it and hands it to the base station.
 const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/9791b20594e3cff165c059d5b5aab494ae224b23/firmware/webui-dev/voice-pack/voice_";
 const BACKUP_VOICE = "en";
-// What every pack must say: numbers are composed from these, and a pilot without a name is called by seat.
+// What every pack must say: numbers are composed from these, and a pilot without a name is called by seat when there are no heats.
 const CORE_CLIPS = ["lap", ...Array.from({length: 8}, (_, i) => `pilot_${i + 1}`),
   ...Array.from({length: 20}, (_, i) => `n_${i}`), ...Array.from({length: 8}, (_, i) => `n_${(i + 2) * 10}`)];
 const PACK_RETRY_MS = 60000;
@@ -2962,27 +2962,33 @@ function playAudio(items, ring = false, rate = 1, delayMs = 0) {
       sources.add(source); source.addEventListener("ended", () => sources.delete(source));
       t += duration / rate + gap / 1000;
     }
-    src.addEventListener("ended", () => resolve());
+    if (src) src.addEventListener("ended", () => resolve());
+    else setTimeout(resolve, (t - ac.currentTime) * 1000);   // only the chime, or nothing
   });
 }
-// The pilot's recording or a name baked into the pack; null when neither.
+// The pilot's recording, a name baked into the pack, or "pilot 3" for the third channel. With heats that
+// number would be somebody else each round, so the pack says no name: null.
 async function pilotClip(who, sprite) {
-  const custom = await clipOf(who), name = who.name;
-  if (custom) return custom;
-  return sprite.meta.clips[`name_${slug(name)}`] ? `name_${slug(name)}` : null;
+  const custom = await clipOf(who), name = `name_${slug(who.name)}`;
+  return custom || (sprite.meta.clips[name] ? name : heatsOn() ? null : `pilot_${who.seat + 1}`);
 }
 // Plays [clip, gap] items.
 const playItems = (items, sprite, ring = false) => playAudio(audioItems(items, sprite), ring, prefs.callouts.rate);
 async function playPack(job, sprite) {
-  await playItems(phrase(job, sprite, await pilotClip(job, sprite) || `pilot_${job.seat + 1}`), sprite, prefs.callouts.chime);
+  await playItems(phrase(job, sprite, await pilotClip(job, sprite)), sprite, prefs.callouts.chime);
 }
-// An announcement: clip names, numbers and {seat, id, name} pilots.
+// An announcement: clip names, numbers and {seat, id, name} pilots. It ends before a pilot the pack cannot
+// name: "Race finished", without "wins".
 async function playAnnouncement(parts, sprite) {
   const items = [];
   for (const part of parts) {
     if (typeof part === "string") items.push([part, 60]);
     else if (typeof part === "number") numberClips(part, sprite.meta.clips).forEach(k => items.push([k, 60]));
-    else items.push([await pilotClip(part, sprite) || `pilot_${part.seat + 1}`, 60]);
+    else {
+      const clip = await pilotClip(part, sprite);
+      if (!clip) break;
+      items.push([clip, 60]);
+    }
   }
   await playItems(items, sprite);
 }
@@ -3044,6 +3050,13 @@ function say(text, parts, {interrupt = false} = {}) {
   if (!canSpeak && !pack && !loadingPack) return;
   if (interrupt) { queue.length = 0; hush(); }
   callout({text, parts});
+}
+// Ten seconds before an automatic start: with heats which one, and who flies while that is quick to say.
+const MAX_NAMES_SAID = 4;
+function nextRoundText() {
+  if (!heatsOn()) return "Next round in 10 seconds";
+  const names = whoList(heatWho(prefs.heatNext)).map(p => p.name);
+  return `In 10 seconds, heat ${heatName(prefs.heatNext)}${names.length <= MAX_NAMES_SAID ? `: ${names.join(", ")}` : ""}`;
 }
 const testCallout = backup => callout({seat: 0, id: prefs.seatProfiles[0], name: heatsOn() ? hereNow()[0].name : prefs.names[0], ms: 12400, test: true, backup});
 
