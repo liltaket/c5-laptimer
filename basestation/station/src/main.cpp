@@ -16,6 +16,8 @@
 // package, written into the other app slot, and the base station restarts
 // into it. GET /api/station says what it runs.
 //
+// The board's LED blinks cyan during either update (status_led.h).
+//
 // USB: one request per line, "GET /api/state?since=N" or
 // "POST /api/cmd cmd=start&delay=3000"; the answer is one line,
 // "@<HTTP status> <JSON>". Log lines start with "#". host/gate_bridge.py
@@ -38,6 +40,7 @@
 #include "ota_update.h"
 #include "page.h"
 #include "self_flash.h"
+#include "status_led.h"
 #include "laprf_gate.h"
 #include "usb_guard.h"
 #include "usb_net.h"
@@ -344,6 +347,7 @@ void uploadFirmware() {
         break;
     case UPLOAD_FILE_WRITE:
         if (!selfRefused) selfFlash::uploadWrite(u.buf, u.currentSize);
+        statusLed::tick(millis(), !selfRefused);   // the upload holds the loop
         break;
     case UPLOAD_FILE_END:
         if (!selfRefused) selfFlash::uploadEnd(millis());
@@ -427,6 +431,7 @@ void setup() {
     if (!haveStore) Serial.printf("# no partition for update packages\n");
     else if (package.size() && !updater.load(&package, &why)) Serial.printf("# update package kept: %s\n", why);
     selfFlash::begin();
+    statusLed::begin();
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
     laprfGate::begin(station);
     voiceStore::begin();
@@ -483,6 +488,7 @@ void loop() {
     }
     laprfGate::loop(now);
     selfFlash::loop(now);
+    statusLed::tick(now, updater.active() || selfFlash::restarting());
     fromUsb();
     applyWifi(now);
     web.handleClient();

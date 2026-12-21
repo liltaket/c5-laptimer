@@ -22,6 +22,8 @@ void uploadEnd(uint32_t nowMs);
 void uploadAborted();
 // After uploadEnd: why it was refused, or null (the base station restarts in a moment).
 const char* uploadError();
+// A new image is written and the restart into it is due.
+bool restarting();
 
 // {"version":"...","id":"<ELF id>","on_trial":false}
 void describe(char* out, size_t cap);

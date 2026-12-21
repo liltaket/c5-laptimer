@@ -112,6 +112,8 @@ void uploadAborted() {
 
 const char* uploadError() { return error; }
 
+bool restarting() { return restartDue; }
+
 void describe(char* out, size_t cap) {
     const esp_app_desc_t* d = esp_app_get_description();
     char id[17];
