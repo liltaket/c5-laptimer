@@ -19,7 +19,7 @@
 //   GET  /api/ota   the state (below), POST /api/ota action=start|cancel
 //
 // An update the link failed can go on where it stopped: for kHoldMs the timer
-// stays in update mode ("resumable":true), and a start with a package that
+// stays in update mode ("resumable":true) unless a race starts, and a start with a package that
 // has the same part goes on with the pieces it still lacks. Else a step that
 // fails says why and ends the update; a timer in update mode, also one found
 // so by a base station that has restarted, is told to leave it, and one that starts a new image it cannot keep goes

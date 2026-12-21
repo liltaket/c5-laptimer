@@ -20,6 +20,7 @@ constexpr uint32_t kCheckMs = 10000;
 // The check step finds out whether the timer is still there.
 constexpr uint32_t kStartHeardMs = 30000;
 constexpr uint32_t kTakeFastMs = 30000;   // the timer takes the fast modulation command
+constexpr uint32_t kFastMs = 10000;       // the timer is heard on it, also when the modem says nothing of a packet
 constexpr uint32_t kAckTurnMs = 60;       // a burst's end to its ack's end, past the ack's own air time
 constexpr uint32_t kRoomWaitMs = 40;      // the timer had no room: ask again this much later
 
@@ -187,7 +188,13 @@ bool Updater::start(uint32_t nowMs, const char** why) {
     if (!store_) return *why = "no package loaded", false;
     if (!link_.linkUp(nowMs) && !link_.heardWithin(nowMs, kStartHeardMs)) return *why = "no link to the timer", false;
     if (!modemOk()) return *why = "the base station's modem is too old for updates: flash it", false;
-    if (held_ && resume(nowMs)) return true;
+    if (held_) {
+        if (const char* race = link_.raceHold()) {
+            endHold(nowMs);
+            return *why = race, false;
+        }
+        if (resume(nowMs)) return true;
+    }
     startMs_ = nowMs;
     logCount_ = logNext_ = 0;
     error_ = nullptr;
@@ -452,6 +459,7 @@ void Updater::sendStep(uint32_t nowMs) {
         if (step_ == Step::Fast && tries_ >= kFastTries) return fallback(nowMs);
         wantReq_ = true;
     }
+    if (step_ == Step::Fast && nowMs - switchMs_ > kFastMs) return fallback(nowMs);
     if (step_ == Step::Send) {
         if (nowMs - lastAckMs_ > kFallbackMs) return fallback(nowMs);
         if (!waitAck_ && !txBusy_ && !wantReq_ && at_ >= queued_ && (int32_t)(nowMs - reqAtMs_) >= 0) wantReq_ = true;
@@ -548,7 +556,10 @@ void Updater::tick(uint32_t nowMs) {
     }
     if (active()) return;
     if (held_) {
-        if (link_.boot() != updateBoot_ || nowMs - heldMs_ > kHoldMs) endHold(nowMs);
+        if (link_.raceHold()) {
+            log(nowMs, "a race starts: the timer waits no longer");
+            endHold(nowMs);
+        } else if (link_.boot() != updateBoot_ || nowMs - heldMs_ > kHoldMs) endHold(nowMs);
         else if (link_.linkUp(nowMs) && !link_.pendingCommands() && nowMs - askMs_ >= kHoldAskMs)
             ask(gate::kCmdOtaInfo, nullptr, 0, nowMs);
     } else if (abortOwed_) {

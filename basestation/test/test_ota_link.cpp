@@ -785,6 +785,44 @@ static void testGoesOn() {
     CHECK(finishes(a, "after a cancel", "send", 0) && t.flash.updateStarts == 2);
 }
 
+// A timer that waits in update mode for a start again times nothing: a race
+// ends the wait, and an update does not go on in one.
+static void testHoldEndsForRace() {
+    for (bool start : {false, true}) {
+        Timer t(2100, otherImage(0x49));
+        Air a(t);
+        loadAndStart(a);
+        toStep(a, Step::Send);
+        a.deaf = true;
+        a.runUpdate(120000);
+        a.deaf = false;
+        a.run(5000);
+        CHECK(a.updater.step() == Step::Failed && t.device->updateMode());
+        a.link.setLapRF(true, 2);
+        if (start) CHECK(has(a.api("POST", "action=start"), "LiveTime runs a race"));
+        a.run(5000);
+        CHECK(!t.device->updateMode() && !a.updater.active() && has(a.api("GET", ""), "\"resumable\":false"));
+        a.link.setLapRF(true, 0);
+        CHECK(has(a.api("POST", "action=start"), "\"ok\":true"));
+        CHECK(finishes(a, "after a race", "send", 0));
+    }
+}
+
+// The modem restarts with an update's packet handed over, and says nothing
+// of it: the update goes on.
+static void testModemRestartsInFast() {
+    for (Step s : {Step::Fast, Step::Send}) {
+        Timer t(2300, otherImage(0x49));
+        Air a(t);
+        loadAndStart(a);
+        toStep(a, s);
+        for (uint32_t end = a.now + 60000; a.now < end && !(a.down.on && a.down.fromUpdate);) a.step();
+        CHECK(a.down.on);
+        a.down.on = false;
+        CHECK(finishes(a, "modem restarted", base::stepName(s), 0));
+    }
+}
+
 // The base station restarts during an update: the timer is told to leave
 // update mode as soon as it is heard, and a start right away waits for that.
 static void testStationRestarts() {
@@ -856,6 +894,8 @@ int main() {
     testTimerRestarts();
     testGoesOn();
     testStationRestarts();
+    testHoldEndsForRace();
+    testModemRestartsInFast();
     testCommandsRefusedDuringUpdate();
     printf("test_ota_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

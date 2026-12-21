@@ -207,7 +207,7 @@ void fromModem() {
             size_t off = strlen(modem::kRadioOff);
             if (n >= off && !memcmp(text + n - off, modem::kRadioOff, off)) {
                 modemConfigured = configSent = false;
-                txOwner = Tx::None;   // a restarted modem answers nothing sent before
+                if (txOwner != Tx::None) txDone(false, millis());   // a restarted modem answers nothing sent before
             }
             break;
         }
@@ -410,9 +410,16 @@ void uploadFirmware() {
         if (!selfRefused) selfFlash::uploadWrite(u.buf, u.currentSize);
         statusLed::tick(millis(), !selfRefused);   // the upload holds the loop
         break;
-    case UPLOAD_FILE_END:
-        if (!selfRefused) selfFlash::uploadEnd(millis());
+    case UPLOAD_FILE_END: {
+        if (selfRefused) break;
+        {   // one may have started during the upload
+            Shared shared;
+            selfRefused = updater.active() ? "the timer's update is running" : station.raceHold();
+        }
+        if (selfRefused) selfFlash::uploadAborted();
+        else selfFlash::uploadEnd(millis());
         break;
+    }
     case UPLOAD_FILE_ABORTED:
         if (!selfRefused) selfFlash::uploadAborted();
         break;
