@@ -51,14 +51,16 @@ bool set(const hw::SavingSettings& s) {
     current = s;
     portEXIT_CRITICAL(&lock);
     nvs_handle_t h;
-    if (nvs_open("c5ui", NVS_READWRITE, &h) != ESP_OK) return false;
-    Stored stored = {kStoredVersion, s};
-    bool ok = nvs_set_blob(h, "saving", &stored, sizeof stored) == ESP_OK && nvs_commit(h) == ESP_OK;
-    nvs_close(h);
+    bool ok = nvs_open("c5ui", NVS_READWRITE, &h) == ESP_OK;
+    if (ok) {
+        Stored stored = {kStoredVersion, s};
+        ok = nvs_set_blob(h, "saving", &stored, sizeof stored) == ESP_OK && nvs_commit(h) == ESP_OK;
+        nvs_close(h);
+    }
     ESP_LOGW(kTag, "rest %s after %u min, %u looks/s; Ethernet off with no cable %s; GPS asleep at rest %s%s",
              s.rest ? "on" : "off", s.restMin, s.looksPerS, s.ethOff ? "on" : "off", s.gpsSleep ? "on" : "off",
-             ok ? "" : " (not saved)");
-    return ok;
+             ok ? "" : " (in force, but not saved: back to the old ones at the next start)");
+    return true;
 }
 
 }  // namespace saving
