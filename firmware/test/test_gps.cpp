@@ -451,11 +451,12 @@ static void setupSequence() {
     deaf.run(10);
     CHECK(deaf.sentences > heard && deaf.sent.size() == (size_t)ubx::Setup::kBaudTries);
 
-    // Nothing at either rate: no data, and it keeps looking.
+    // Nothing at either rate: tries waking a possibly-sleeping receiver, then reports no data.
     FakeGps none;
     none.present = false;
     none.run(10);
-    CHECK(none.setup.result() == hw::GpsSetup::NoData && none.sent.empty());
+    CHECK(none.setup.result() == hw::GpsSetup::NoData && !none.sent.empty() &&
+          none.sent[0].size() == ubx::Setup::kWakeBytes && none.sent[0][0] == 0xff);
     none.present = true;
     none.run(10);
     CHECK(none.setup.result() == hw::GpsSetup::Ok && none.uart == ubx::kBaud);
@@ -495,6 +496,15 @@ static void standby() {
     g.setup.wake();
     g.run(8);
     CHECK(g.setup.result() == hw::GpsSetup::Ok && g.baud == ubx::kBaud && g.uart == ubx::kBaud);
+
+    // Timer restarted (e.g. OTA reboot) while battery kept the receiver in
+    // software standby: setup wakes it instead of looping in NoData forever.
+    FakeGps rebooted;
+    rebooted.asleep = true;
+    rebooted.keepsSettings = false;
+    rebooted.run(10);
+    CHECK(!rebooted.asleep && rebooted.setup.result() == hw::GpsSetup::Ok && rebooted.baud == ubx::kBaud &&
+          rebooted.uart == ubx::kBaud);
 
     // Not set up yet (no answer): sleep() waits; it is not put to sleep unheard.
     FakeGps deaf;
