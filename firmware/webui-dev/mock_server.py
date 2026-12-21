@@ -21,14 +21,16 @@ a 5.8 GHz receiver fault (back with ?state=scanning):
 
 and the timer's power: source poe, usb or battery, the battery voltage, no
 battery fitted, a full one not seen since power came on (battery null), or
-the timer's chip temperature (charging held off below 25 C, again above
-28 C, as src/power_logic.h; the chip runs 25-30 C above the room).
+the timer's chip temperature (charging held off below 25 C until 28 C, and
+above 70 C until 65 C, as src/power_logic.h), or the charger slowing down:
 The timer starts on PoE, charging:
 
     curl -X POST 'http://localhost:8080/mock/power?source=battery&mv=3450'
     curl -X POST 'http://localhost:8080/mock/power?battery=0'
     curl -X POST 'http://localhost:8080/mock/power?mv=4208&seen=0'
     curl -X POST 'http://localhost:8080/mock/power?temp=20'
+    curl -X POST 'http://localhost:8080/mock/power?temp=75'
+    curl -X POST 'http://localhost:8080/mock/power?throttled=1'
     curl -X POST 'http://localhost:8080/mock/power?faults=0x20'   # the charger's REG0C
 
 and the timer's GPS (searching at first, a fix after a minute):
@@ -96,7 +98,8 @@ class Board:
         self.battery = True
         self.bat_mv = 3860.0
         self.seen = True   # a battery seen fitted since the timer last lost power
-        self.temp_c, self.cold = 50.0, False   # the chip, warmer than the room
+        self.temp_c, self.cold, self.hot = 50.0, False, False   # the chip, warmer than the room
+        self.throttled = False  # /mock/power?throttled=1: the charger slows down, its chip is hot
         self.power_at = time.monotonic()
         self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
         self.off_at = None   # when a power-off goes dark
@@ -191,7 +194,8 @@ class Board:
         ps, outside = self.psettings, self.source != "battery"
         charge, charge_ma = "none", 0
         self.cold = self.temp_c < 25 or (self.cold and self.temp_c < 28)
-        if self.battery and outside and ps["charge"] and not self.cold:
+        self.hot = self.temp_c > 70 or (self.hot and self.temp_c > 65)
+        if self.battery and outside and ps["charge"] and not self.cold and not self.hot:
             if self.bat_mv >= ps["full_mv"] - 8:
                 charge = "done"
             else:
@@ -213,7 +217,7 @@ class Board:
                "battery": True if present else False if not self.battery else None, "bat_mv": mv, "bat_pct": None if mv is None else max(0, min(100, round((mv - 3300) / 9))),
                "charge": charge, "charge_ma": charge_ma, "source": self.source, "faults": self.faults,
                "low": not outside and self.bat_mv < 3500, "turning_off": self.off_at is not None,
-               "temp_c": round(self.temp_c + self.rng.uniform(-0.2, 0.2), 1), "cold": self.cold, "ts_pct": None,
+               "temp_c": round(self.temp_c + self.rng.uniform(-0.2, 0.2), 1), "cold": self.cold, "hot": self.hot, "throttled": self.throttled, "ts_pct": None,
                "settings": dict(ps)}
         if self.gate:
             out.update(poe_mv=None, vbus_mv=None, sys_mv=None)
@@ -381,6 +385,8 @@ class Handler(BaseHTTPRequestHandler):
                     b.seen = q["seen"] != "0"
                 if "temp" in q:
                     b.temp_c = float(q["temp"])
+                if "throttled" in q:
+                    b.throttled = q["throttled"] != "0"
                 if "faults" in q:
                     b.faults = int(q["faults"], 0)
             return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")

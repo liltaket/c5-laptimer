@@ -32,9 +32,10 @@
                      bat_mv, bat_pct (null unless battery is true),
                      charge: "none" | "pre" | "fast" | "done", charge_ma,
                      source: "poe" | "usb" | "battery", faults (0 fine),
-                     low (on battery below 3.5 V), turning_off, temp_c (the timer's
-                     chip, 25-30 C above the room), cold (charging held off: the
-                     chip is too cold, limits in src/power_logic.h),
+                     low (on battery below 3.5 V), turning_off, temp_c (inside the
+                     timer: its chip, not the weather), cold and hot (charging held
+                     off: too cold or too hot to charge, limits in src/power_logic.h),
+                     throttled (the charger slows down because its own chip is hot),
                      ts_pct (the charger's thermistor pin, null over the gate link),
                      settings: {charge, max_ma, full_mv}},
                   gps: the timer's GPS, or null: {fix, sats, in_view,
@@ -1058,11 +1059,12 @@ function gpsState(g) {
 }
 const charging = p => p.charge === "pre" || p.charge === "fast";
 const battShown = p => p?.battery === true && p.bat_pct != null;   // none, or one the timer cannot tell from none: nothing to show
-const battMini = p => `<span class="pw ${p.low ? "low" : p.cold && p.source !== "battery" ? "cold" : ""}">${battIcon(p.bat_pct, charging(p))}</span>`;
+const tempHeld = p => (p.cold || p.hot) && p.battery !== false && p.source !== "battery";   // charging held off: too cold or too hot
+const battMini = p => `<span class="pw ${p.low ? "low" : tempHeld(p) ? "cold" : ""}">${battIcon(p.bat_pct, charging(p))}</span>`;
 // The icons beside the connection on the status button: the timer's battery and GPS, when it reports them.
 function statusIcons() {
   const g = st?.timer?.gps, p = power(), gs = gpsState(g), w = p && battWords(p);
-  return (battShown(p) ? `<span class="si" title="Timer battery: ${w.head}, ${w.doing}">${battMini(p)}<small class="${p.low ? "bad" : w.word === "Cold" ? "warn" : ""}">${w.word}</small></span>` : "")
+  return (battShown(p) ? `<span class="si" title="Timer battery: ${w.head}, ${w.doing}">${battMini(p)}<small class="${p.low ? "bad" : tempHeld(p) ? "warn" : ""}">${w.word}</small></span>` : "")
     + (g?.receiver ? `<span class="si" title="GPS: ${gs.word}"><span class="gp ${gs.cls}">${GPSI}</span><small class="${gs.cls === "ok" ? "" : gs.cls}">${gs.short}</small></span>` : "");
 }
 // The status panel says how things are in a few words; the numbers behind them are under Settings.
@@ -1176,7 +1178,8 @@ function alerts() {
     if (online() && pw) {
       if (pw.low && !pw.turning_off) add("low", "bad", `The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}`, "It turns itself off at 3.3 V: plug in power soon.");
       if (pw.faults) add("fault", "bad", "The charger reports a fault", `${(chargerFaults(pw.faults).join("; ").replace(/^./, c => c.toUpperCase()) || `Code 0x${pw.faults.toString(16).toUpperCase().padStart(2, "0")}`)}.`);
-      if (pw.cold && pw.battery !== false && pw.source !== "battery") add("cold", "warn", "Charging paused: the timer is cold", "It charges again when it warms up. Timing goes on as usual.");
+      if (tempHeld(pw) && pw.cold) add("cold", "warn", "Too cold to charge", "Charging resumes when the timer warms up. Timing goes on as usual.");
+      if (tempHeld(pw) && pw.hot) add("hot", "warn", "Too hot to charge", "Charging resumes when the timer cools down. Shade it from the sun.", {float: true});
     }
     if (online() && st.timer?.gps?.receiver === "silent") add("gps", "bad", "The GPS receiver is silent", "No data comes from it. Timing does not need GPS.", {float: false});
     if (!direct() && st.link?.up) { const q = linkQuality(st.link); if (q.cls === "check") add("weak", "warn", "The gate link is weak", q.tip); }
@@ -1381,9 +1384,9 @@ function battWords(p) {
   const src = SOURCE[p.source] || "outside power";
   const head = battShown(p) ? `${p.bat_pct}%` : p.battery === false ? "No battery" : "Full, or not fitted";
   const doing = p.source === "battery" ? (p.low ? "Low: plug in power soon" : "On battery")
-    : p.battery === false ? `On ${src}` : p.cold ? `Charging paused: cold. On ${src}`
-    : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
-  const word = p.source === "battery" ? (p.low ? "Low" : "On battery") : p.cold && p.battery !== false ? "Cold" : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
+    : p.battery === false ? `On ${src}` : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
+    : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}${p.throttled ? ", slowed: the charger is warm" : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
+  const word = p.source === "battery" ? (p.low ? "Low" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
   return {head, doing, word};
 }
 function renderBattery() {
@@ -1395,7 +1398,7 @@ function renderBattery() {
     : `<div class="hero">${battHero(p)}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
       <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown")}
         ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? `fault 0x${p.faults.toString(16).toUpperCase().padStart(2, "0")}` : p.charge_ma ? `${p.charge_ma} mA` : "")}
-        ${p.temp_c != null ? fact("Timer temperature", `${p.temp_c.toFixed(1)} °C`, p.cold ? "warn" : "", p.cold ? "too cold to charge" : "") : ""}
+        ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, p.cold || p.hot ? "warn" : "", p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
         ${p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>`);
   const chg = document.querySelector("[data-pwr=charge]");
   if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.disabled = !live; }
@@ -1575,7 +1578,8 @@ const bySystem = o => Object.entries(o).filter(([, n]) => n !== null).map(([k, n
 const HW = {
   power: ["Power", [["Source", "source", s => SOURCE[s] || s], ["PoE", "poe_mv", volts], ["Charger input", "vbus_mv", volts], ["System rail", "sys_mv", volts],
           ["Battery fitted", "battery", yesNo, null, "full, or not fitted: they look the same"], ["Battery", "bat_mv", volts], ["Battery charge", "bat_pct", p => p + " %"], ["Charging", "charge"],
-          ["Timer temperature", "temp_c", c => c.toFixed(1) + " °C"], ["Charging paused: cold", "cold", yesNo, b => b ? "warn" : ""], ["Thermistor pin", "ts_pct", t => t.toFixed(1) + " %"],
+          ["Inside the timer", "temp_c", c => c.toFixed(1) + " °C"], ["Too cold to charge", "cold", yesNo, b => b ? "warn" : ""], ["Too hot to charge", "hot", yesNo, b => b ? "warn" : ""],
+          ["Charger slowed: warm", "throttled", yesNo, b => b ? "warn" : ""], ["Thermistor pin", "ts_pct", t => t.toFixed(1) + " %"],
           ["Charger faults", "faults", f => f ? "0x" + f.toString(16).toUpperCase().padStart(2, "0") : "none", f => f ? "bad" : ""], ["Battery low", "low", yesNo, b => b ? "bad" : ""]]],
   gps: ["GPS", [["Fix", "fix", yesNo, f => f ? "ok" : "warn"], ["Satellites used", "sats"], ["In view", "in_view"], ["In view by system", "in_view_by", bySystem], ["UTC", "utc"], ["Time pulses", "pps"],
         ["Last pulse", "pps_age_ms", msAgo], ["Clock error", "ppm", p => (p >= 0 ? "+" : "") + p.toFixed(2) + " ppm"], ["Last data", "nmea_age_ms", msAgo, a => a > 3000 ? "bad" : ""],
@@ -1600,8 +1604,8 @@ function renderHw() {
   const P = hw?.power, G = hw?.gps, E = hw?.eth, R = hw?.lora;
   morph($("hwsum"), !hw ? stFact("Hardware", "unk", "Loading…") : [
     stFact("5.8 GHz receiver", st?.scanning ? "" : "bad", st?.scanning ? "Scanning" : "Fault", hw.sys?.scan_per_s != null ? `${hw.sys.scan_per_s} readings/s` : ""),
-    stFact("Power", P?.faults || P?.low ? "bad" : P?.cold ? "warn" : P ? "" : "unk", P?.source ? SOURCE[P.source] || P.source : "Unknown",
-      P?.faults ? "charger fault" : P?.low ? "battery low" : P?.cold ? "too cold to charge" : P?.battery && P.bat_pct != null ? `battery ${P.bat_pct} %` : ""),
+    stFact("Power", P?.faults || P?.low ? "bad" : P?.cold || P?.hot ? "warn" : P ? "" : "unk", P?.source ? SOURCE[P.source] || P.source : "Unknown",
+      P?.faults ? "charger fault" : P?.low ? "battery low" : P?.cold ? "too cold to charge" : P?.hot ? "too hot to charge" : P?.battery && P.bat_pct != null ? `battery ${P.bat_pct} %` : ""),
     stFact("GPS", !G ? "unk" : G.nmea_age_ms == null || G.nmea_age_ms > 3000 ? "bad" : G.fix ? "" : "warn",
       !G ? "Unknown" : G.nmea_age_ms == null || G.nmea_age_ms > 3000 ? "Silent" : G.fix ? "Fix" : "No fix", G?.fix ? `${G.sats} satellites` : G?.in_view != null ? `${G.in_view} in view` : ""),
     stFact("Ethernet", E?.speed ? "" : E ? "warn" : "unk", E?.speed ? `${E.speed} Mbit` : E ? "No link" : "Unknown", E?.ip || ""),
