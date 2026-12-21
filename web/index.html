@@ -480,6 +480,8 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 .ch .inp input{font-weight:500}
 .ch .inp input,.ch .inp select{width:100%;text-align:left}
 .ch.dirty{background:color-mix(in srgb,var(--warn) 7%,transparent)}
+.ch.clash{background:color-mix(in srgb,var(--stop) 8%,transparent)} .ch.clash .band{border-color:color-mix(in srgb,var(--stop) 55%,var(--line))}
+.clashnote{margin:0;padding:10px 18px;font-size:13.5px;color:var(--stop);box-shadow:0 -1px 0 var(--line-2)}
 /* what each column is; a phone has no room for it */
 .chs .ch.colh > span{padding-left:11px}
 .chs .ch.colh{min-height:0;padding-top:8px;padding-bottom:7px;font-size:12px;color:var(--ink-3)}
@@ -2905,6 +2907,7 @@ async function setSaving(v) {
 let draft = null;   // the seats being edited: [{on, mhz, t}]
 let slotsWas = null;   // the timer's seats last heard, to tell an edit from a change made elsewhere
 const seatEdited = i => !!draft && !!slotsWas && (draft[i].on !== slotsWas[i].on || draft[i].mhz !== slotsWas[i].mhz);
+const seatClash = i => !!draft?.[i].on && draft.some((d, j) => j !== i && d.on && d.mhz === draft[i].mhz);   // two pilots on one frequency
 const unsent = () => !!draft && draft.some((d, i) => seatEdited(i));
 let tmr = null, tmrBusy = false;   // GET /api/timer (the timer's own page)
 let stn = null, stnBusy = false;   // GET /api/station (the base station)
@@ -2956,14 +2959,16 @@ function renderChannels() {
   if (!draft) return morph(box, `<p class="empty">${noChannelsYet()}</p>`);
   // The trigger is Detection's: a channel is changed here when it is turned on or off, or moves.
   const dirty = draft.map((d, i) => seatEdited(i)), any = unsent() ? "" : "disabled";
+  const same = [...new Set(draft.filter((d, i) => seatClash(i)).map(d => label(d.mhz)))];
   // The first band that has the frequency is the one shown (5880 MHz is R7 and F8).
   const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x}</option>`).join("")}</optgroup>`).join("")
     + (label(mhz) === `${mhz}` && mhz ? `<option value="${mhz}" selected>${mhz} MHz</option>` : "");
   const heats = heatsOn(), flies = i => prefs.heats.map(x => profile(x[i])?.name).filter(Boolean).map(esc).join(", ");
   morph(box, `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8<span class="long"> channels</span> on</b>
-    <div class="btns"><button class="btn" data-act="discard" ${any}>Discard</button><button class="btn dark" data-act="savech" ${any}>Send to timer</button></div></div>
+    <div class="btns"><button class="btn" data-act="discard" ${any}>Discard</button><button class="btn dark" data-act="savech" ${same.length ? "disabled" : any}>Send to timer</button></div></div>
+    ${same.length ? `<p class="clashnote" role="alert">${same.join(" and ")} ${same.length > 1 ? "are" : "is"} on more than once. The timer cannot tell those pilots apart: move one of them.</p>` : ""}
     <div class="ch colh" aria-hidden="true"><span></span><span></span><span>${heats ? "Pilots" : "Pilot"}</span><span>Channel, MHz</span></div>
-    ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${dirty[i] ? "dirty" : ""}" style="--c:${prefs.colors[i]}">
+    ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${seatClash(i) ? "clash" : dirty[i] ? "dirty" : ""}" style="--c:${prefs.colors[i]}">
       ${sw(d.on, `data-chon="${i}"`, `Channel ${i + 1} on`)}
       <button class="swatch" data-color="${i}" aria-label="Change colour"></button>
       ${heats ? `<span class="ch-who">${flies(i)}</span>` : `<span class="inp"><input value="${esc(profile(prefs.seatProfiles[i])?.name || "")}" placeholder="Pilot ${i + 1}" data-name="${i}" list="pilotlist" aria-label="Pilot on channel ${i + 1}" maxlength="20" autocomplete="off"></span>`}
@@ -3980,6 +3985,7 @@ async function saveChannels() {
   const jobs = draft.map((d, i) => ({d, i})).filter(({i}) => seatEdited(i));
   const bad = jobs.find(({d}) => d.on && (d.mhz < MIN_MHZ || d.mhz > MAX_MHZ));
   if (bad) { toast(`Channel ${bad.i + 1}: ${bad.d.mhz} MHz is outside ${MIN_MHZ}-${MAX_MHZ}`); return; }
+  if (draft.some((d, i) => seatClash(i))) { toast("Two pilots are on the same frequency: move one of them first"); return; }
   const btn = document.querySelector("[data-act=savech]") || document.createElement("button"), label = btn.textContent;   // sent from another view: no button to show it on
   btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Sending…";   // one command per channel: say so, and take no second press
   try {
