@@ -52,7 +52,7 @@ static void allKnown() {
     const char* expected =
         "{\"power\":{\"poe_mv\":46100,\"vbus_mv\":5200,\"sys_mv\":2304,\"battery\":null,\"bat_mv\":null,\"bat_pct\":null,"
         "\"charge\":\"none\",\"charge_ma\":null,\"source\":\"poe\",\"faults\":0,\"low\":false,\"turning_off\":false,"
-        "\"temp_c\":null,\"cold\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
+        "\"temp_c\":null,\"cold\":false,\"hot\":false,\"throttled\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
         "\"gps\":{\"fix\":false,\"sats\":0,\"in_view\":null,"
         "\"in_view_by\":{\"gps\":null,\"gal\":null,\"bds\":null,\"qzss\":null,\"glo\":null},"
         "\"utc\":null,\"pps\":0,\"pps_age_ms\":null,\"ppm\":null,\"nmea_age_ms\":100,\"bad_sentences\":0,"
@@ -100,7 +100,7 @@ static void allKnown() {
     CHECK(got.find("\"bat_mv\":3844,\"bat_pct\":50,\"charge\":\"fast\"") != std::string::npos);
     CHECK(got.find("\"charge_ma\":950,") != std::string::npos);
     CHECK(got.find("\"battery\":true,\"bat_mv\":3844,") != std::string::npos);
-    CHECK(got.find("\"low\":true,\"turning_off\":true,\"temp_c\":4.2,\"cold\":true,\"ts_pct\":48.9,\"settings\":{\"charge\":false,\"max_ma\":512,\"full_mv\":4096}}") !=
+    CHECK(got.find("\"low\":true,\"turning_off\":true,\"temp_c\":4.2,\"cold\":true,\"hot\":false,\"throttled\":false,\"ts_pct\":48.9,\"settings\":{\"charge\":false,\"max_ma\":512,\"full_mv\":4096}}") !=
           std::string::npos);
     CHECK(got.find("\"last_rssi_dbm\":-90.2,") != std::string::npos ||
           got.find("\"last_rssi_dbm\":-90.3,") != std::string::npos);
@@ -112,7 +112,7 @@ static void nothingKnown() {
     std::string got = json(s);
     CHECK(got.find("\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"battery\":null,\"bat_mv\":null,\"bat_pct\":null,"
                    "\"charge\":null,\"charge_ma\":null,\"source\":null,\"faults\":null,\"low\":false,"
-                   "\"turning_off\":false,\"temp_c\":null,\"cold\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}}") !=
+                   "\"turning_off\":false,\"temp_c\":null,\"cold\":false,\"hot\":false,\"throttled\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}}") !=
           std::string::npos);
     CHECK(got.find("\"lora\":{\"present\":false,\"state\":\"off\",\"freq_mhz\":0,\"noise_dbm\":null") !=
           std::string::npos);

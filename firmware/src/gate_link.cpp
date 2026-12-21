@@ -58,7 +58,8 @@ void writePower(Out& o, const hw::Power& p) {
     o.u8(clampU8((p.settings.fullMv - 3840) / 16));
     float t = p.tempC.known ? p.tempC.value : -128.0f;
     o.u8((uint8_t)(int8_t)(t <= -127.5f ? -128 : t >= 127.0f ? 127 : (int)(t < 0 ? t - 0.5f : t + 0.5f)));
-    o.u8((uint8_t)((p.cold ? 1 : 0) | (p.battery.known ? (p.battery.value ? 4 : 2) : 0)));
+    o.u8((uint8_t)((p.cold ? 1 : 0) | (p.battery.known ? (p.battery.value ? 4 : 2) : 0) | (p.hot ? 8 : 0) |
+                   (p.throttled ? 16 : 0)));
 }
 
 void readPower(In& i, hw::Power& p) {
@@ -68,6 +69,8 @@ void readPower(In& i, hw::Power& p) {
     uint8_t more = i.u8();
     if (temp != -128) p.tempC.set(temp);
     p.cold = more & 1;
+    p.hot = more & 8;
+    p.throttled = more & 16;
     if ((more >> 1 & 3) == 1) p.battery.set(false);
     if ((more >> 1 & 3) == 2) p.battery.set(true);
     if (bat) {

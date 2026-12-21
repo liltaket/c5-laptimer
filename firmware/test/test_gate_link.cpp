@@ -248,6 +248,7 @@ static void testPower() {
     CHECK(q.chargeMa.value == 0 && q.faults.value == 0x40);
     CHECK(!q.settings.charge && q.settings.maxMa == 512 && q.settings.fullMv == 4096);
     CHECK(q.battery.known && q.battery.value && q.tempC.value == -4.0f && q.cold && !q.tsPct.known);
+    CHECK(!q.hot && !q.throttled);
     // Charging on USB, low, a current over what a byte holds.
     p.source = hw::Source::Usb;
     p.charge = hw::Charge::Fast;
@@ -263,8 +264,11 @@ static void testPower() {
     p.battery.set(false);
     p.tempC.set(200.0f);
     p.cold = false;
+    p.hot = p.throttled = true;
     r = nextStatus(st, state);
     CHECK(r.power.battery.known && !r.power.battery.value && r.power.tempC.value == 127.0f && !r.power.cold);
+    CHECK(r.power.hot && r.power.throttled);
+    p.hot = p.throttled = false;
     p.battery = hw::Opt<bool>();
     p.tempC = hw::Opt<float>();
     r = nextStatus(st, state);

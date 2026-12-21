@@ -41,6 +41,8 @@ struct Power {
     bool turningOff = false;   // asked to turn off: the battery is disconnected in 10-15 s
     Opt<float> tempC;    // the timer's own temperature (the chip's sensor)
     bool cold = false;   // charging held off because the timer is too cold
+    bool hot = false;    // or too hot (power_logic.h: the limits)
+    bool throttled = false;   // the charger lowers its current: its own chip is hot (THERM_STAT)
     Opt<float> tsPct;    // the charger's TS pin, % of REGN: its thermistor input
     PowerSettings settings;
 };

@@ -43,6 +43,10 @@ inline uint8_t fullCode(const hw::PowerSettings& s) { return (uint8_t)(((s.fullM
 // around the timer. A rough guard: a thermistor at the cells would be
 // better.
 constexpr float kColdStopC = 25.0f, kColdResumeC = 28.0f;
+// Likewise it stops over kHotStopC and starts again under kHotResumeC: cells
+// must not be charged above about 45 C, which is about 70 C on the chip.
+// Indoors, charging at 1 A, the chip read up to 58 C.
+constexpr float kHotStopC = 70.0f, kHotResumeC = 65.0f;
 // A battery is surely fitted when it takes at least this much charge
 // current, or reads under kSurelyFittedMv (an empty input sits at the
 // charge voltage, at least kMinFullMv).
@@ -87,22 +91,25 @@ struct Context {
     bool turningOff = false;
     bool batterySeen = false;   // Fitted in a reading since, and none Missing
     hw::Opt<float> tempC;
-    bool cold = false;
+    bool cold = false, hot = false;
 };
 // r null: no charger reading. poeMv < 0: the PoE sense is not working.
 void describe(const Registers* r, int poeMv, const Context& c, hw::Power& out);
 
-// Holds charging off while the timer is cold. An unknown temperature leaves
-// it as it was.
-class ColdGuard {
+// Holds charging off while the timer is too cold or too hot. An unknown
+// temperature leaves it as it was.
+class TempGuard {
 public:
-    bool sample(const hw::Opt<float>& tempC) {
-        if (tempC.known) cold_ = cold_ ? tempC.value < kColdResumeC : tempC.value < kColdStopC;
-        return cold_;
+    void sample(const hw::Opt<float>& tempC) {
+        if (!tempC.known) return;
+        cold_ = cold_ ? tempC.value < kColdResumeC : tempC.value < kColdStopC;
+        hot_ = hot_ ? tempC.value > kHotResumeC : tempC.value > kHotStopC;
     }
+    bool cold() const { return cold_; }
+    bool hot() const { return hot_; }
 
 private:
-    bool cold_ = false;
+    bool cold_ = false, hot_ = false;
 };
 
 // The cut-off: true once kCutoffReadings readings in a row were under

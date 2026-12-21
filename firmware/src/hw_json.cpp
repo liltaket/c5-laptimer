@@ -159,6 +159,8 @@ size_t formatPower(const Power& p, char* out, size_t cap) {
     w.boolean("turning_off", p.turningOff);
     w.real("temp_c", p.tempC, 1);
     w.boolean("cold", p.cold);
+    w.boolean("hot", p.hot);
+    w.boolean("throttled", p.throttled);
     w.real("ts_pct", p.tsPct, 1);
     w.open("settings");
     w.boolean("charge", p.settings.charge);

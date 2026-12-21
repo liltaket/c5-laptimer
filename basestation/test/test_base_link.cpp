@@ -407,7 +407,7 @@ static void testPower() {
     std::string s = a.api("GET", "/api/state", "");
     CHECK(has(s, "\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"battery\":true,\"bat_mv\":3860,\"bat_pct\":"));
     CHECK(has(s, "\"charge\":\"fast\",\"charge_ma\":1000,\"source\":\"poe\",\"faults\":0,\"low\":false,"
-                 "\"turning_off\":false,\"temp_c\":21.0,\"cold\":false,\"ts_pct\":null,"
+                 "\"turning_off\":false,\"temp_c\":21.0,\"cold\":false,\"hot\":false,\"throttled\":false,\"ts_pct\":null,"
                  "\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
                  "\"gps\":{\"fix\":true,\"sats\":9,\"in_view\":12,\"receiver\":\"ok\"},"));
 

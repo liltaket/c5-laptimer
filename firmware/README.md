@@ -103,7 +103,9 @@ while the timer's own temperature is below 25 C and starts again above
 28 C (`cold`). The chip runs 25-30 C above the room, so this is about 0 C
 around the timer: lithium cells must not be charged colder, and the board
 has no thermistor at the cells (its TS pin, `ts_pct`, reads a fixed level).
-`POST /api/cmd` controls the battery on both:
+Likewise charging stops above 70 C and starts again below 65 C (`hot`),
+about 45 C at the cells. `throttled` is the charger lowering its current
+because its own chip is hot. `POST /api/cmd` controls the battery on both:
 
 - `cmd=power&charge=0|1&max_ma=256-1024&full_mv=4000-4208` sets charging,
   with what is left out unchanged, and is saved. The current never goes above

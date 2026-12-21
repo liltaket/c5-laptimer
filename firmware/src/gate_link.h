@@ -31,8 +31,8 @@
 // off, 7 charging allowed, then the charge current / 50 mA and the charger's
 // faults (both 0 while the charge state is unknown), then the settings:
 // max charge current / 64 mA, (full voltage - 3840) / 16 mV, then the
-// timer's temperature (int8 C, -128 unknown), then bit 0 cold and bits 1-2
-// battery fitted (0 unknown, 1 no, 2 yes).
+// timer's temperature (int8 C, -128 unknown), then bit 0 cold, bits 1-2
+// battery fitted (0 unknown, 1 no, 2 yes), 3 hot, 4 throttled.
 // The GPS after it: bits 0-4 satellites used (to 31), 5 fix, 6-7 receiver
 // (hw::GpsReceiver; satellites unknown with it), then satellites in view (to
 // 254, 255 unknown).
