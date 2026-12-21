@@ -220,8 +220,9 @@ static void chargeGauge() {
     p.render(sig::kFillMs / 2, look(), s, f);
     CHECK(lit(f) == 5 && on(f, 4) && !on(f, 5));
     for (uint32_t t = sig::kFillMs; t < sig::kFillEveryMs; t += 50) {
-        p.render(t, look(), s, f);            // then stays lit, all of it at full level
+        uint32_t wait = p.render(t, look(), s, f);   // then stays lit, all of it at full level
         CHECK(lit(f) == 9 && all9(f, M));
+        CHECK(wait == (sig::kFillEveryMs - t < 500 ? sig::kFillEveryMs - t : 500));   // until the next fill
     }
     p.render(sig::kFillEveryMs, look(), s, f);
     CHECK(lit(f) == 1);                       // and fills again

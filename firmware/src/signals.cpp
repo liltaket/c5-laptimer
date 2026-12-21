@@ -67,8 +67,9 @@ bool drawError(Frame& f, Error e, uint32_t t, int level) {
     return false;
 }
 
-// The charge gauge; true if it moves.
-bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level) {
+// The charge gauge; true if it moves. While it holds still between fills,
+// *wait is cut to the next fill.
+bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level, uint32_t* wait) {
     const uint8_t* rgb = c == Charge::Pre ? kAmber : c == Charge::Cold ? kCyan : c == Charge::Paused ? kWhite : kGreen;
     if (c == Charge::Full) pct = 100;
     if (pct < 0) {   // percent unknown
@@ -81,7 +82,9 @@ bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level) {
         uint32_t t = nowMs % kFillEveryMs;
         int shown = t >= kFillMs ? n : 1 + (int)(t * (uint32_t)n / kFillMs);
         for (int i = 0; i < shown; ++i) put(f, i, rgb, level);
-        return true;
+        if (t < kFillMs) return true;
+        if (kFillEveryMs - t < *wait) *wait = kFillEveryMs - t;
+        return false;
     }
     for (int i = 0; i < n; ++i) put(f, i, rgb, level);
     if (c == Charge::Cold) {   // the top LED blinks: waiting
@@ -189,7 +192,7 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
     } else if (topError(status) != Error::None) {
         moving = drawError(out, topError(status), nowMs, level);
     } else if (status.charge != Charge::None) {
-        moving = drawGauge(out, status.charge, status.batPct, nowMs, level);
+        moving = drawGauge(out, status.charge, status.batPct, nowMs, level, &wait);
     } else {
         fill(out, look.idle, level);
     }
