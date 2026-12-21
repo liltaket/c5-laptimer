@@ -102,6 +102,7 @@ class Board:
         self.throttled = False  # /mock/power?throttled=1: the charger slows down, its chip is hot
         self.power_at = time.monotonic()
         self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
+        self.saving = {"rest": True, "rest_min": 15, "looks_per_s": 4, "eth_off": True, "gps_sleep": True}
         self.off_at = None   # when a power-off goes dark
         self.faults = 0         # /mock/power?faults=0x20: the charger's REG0C
         self.idle = False       # /mock/idle: the base station polls about every 2 s
@@ -262,6 +263,7 @@ class Board:
         up = self.now_ms() // 1000
         return {
             "power": self.power(),
+            "saving": dict(self.saving),
             "gps": {"fix": False, "sats": 0, "in_view": 7,
                     "in_view_by": {"gps": 4, "gal": 2, "bds": 1, "qzss": 0, "glo": None}, "utc": None, "pps": 0,
                     "pps_age_ms": None, "ppm": None, "nmea_age_ms": self.rng.randint(20, 900), "bad_sentences": 0,
@@ -492,6 +494,21 @@ class Handler(BaseHTTPRequestHandler):
             ps["max_ma"] = ps["max_ma"] // 64 * 64
             ps["full_mv"] = 4000 + (ps["full_mv"] - 4000) // 16 * 16
             b.psettings = ps
+            return self.ok()
+        if what == "saving":   # what is left out stays on the timer; the base station needs all five (it cannot read them back)
+            keys = ("rest", "rest_min", "looks_per_s", "eth_off", "gps_sleep")
+            if b.gate and not all(k in f for k in keys):
+                return self.ok(False, "need rest, rest_min, looks_per_s, eth_off and gps_sleep")
+            sv = dict(b.saving)
+            try:
+                for k in keys:
+                    if k in f:
+                        sv[k] = int(f[k]) if k in ("rest_min", "looks_per_s") else int(f[k]) != 0
+            except ValueError:
+                return self.ok(False, "rest_min must be 1-240, looks_per_s 1-8")
+            if not (1 <= sv["rest_min"] <= 240 and 1 <= sv["looks_per_s"] <= 8):
+                return self.ok(False, "rest_min must be 1-240, looks_per_s 1-8")
+            b.saving = sv
             return self.ok()
         if what == "poweroff":
             if b.source != "battery":

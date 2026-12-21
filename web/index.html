@@ -1465,10 +1465,7 @@ function renderBattery() {
   const chg = document.querySelector("[data-pwr=charge]");
   if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.disabled = !live; }
   document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live);
-  // A value none of the buttons has (set by another page or an older one) leaves both unpressed.
-  const knob = (id, sel) => { if (document.querySelector(`#${id} ${sel}`)) return placeKnob(id, sel);
-    $(id).querySelector("i").style.width = "0px"; $(id).querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", "false")); };
-  if (ps) { knob("maseg", `[data-ma="${ps.max_ma}"]`); knob("fullseg", `[data-full="${ps.full_mv}"]`); }
+  if (ps) { segKnob("maseg", `[data-ma="${ps.max_ma}"]`); segKnob("fullseg", `[data-full="${ps.full_mv}"]`); }
   $("manote").textContent = ps && !CURRENTS.includes(ps.max_ma) ? `Now ${ps.max_ma} mA, set elsewhere.` : "Lower is gentler on the cells.";
   $("fullnote").textContent = ps && !FULLS.some(([v]) => v === ps.full_mv) ? `Now ${volt2(ps.full_mv)}, set elsewhere.` : "4.10 V gives a little less time per charge and a longer battery life.";
   $("pwsending").textContent = pwSent ? (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : "";
@@ -1477,10 +1474,44 @@ function renderBattery() {
   $("offnote").textContent = p?.turning_off ? "Turning off: the timer goes dark in 10–15 s." : p?.source === "battery" ? "Plugging in power turns it on again." : "Only on battery: with power plugged in the timer stays on.";
   if (!onBatt) $("offconfirm").hidden = true;
 }
+// A value none of the buttons has (set by another page or an older one) leaves them all unpressed.
+function segKnob(id, sel) {
+  if (document.querySelector(`#${id} ${sel}`)) return placeKnob(id, sel);
+  $(id).querySelector("i").style.width = "0px"; $(id).querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", "false"));
+}
 async function setPower(v) {
   pwSent = {v, at: performance.now()}; renderBattery();
   try { await command("cmd=power&" + new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]))); }
   catch (e) { pwSent = null; renderBattery(); }
+}
+
+// The timer's power saving (/api/hw "saving"), on its own page only: the base station cannot read it back yet.
+const REST_MINS = [5, 15, 30, 60], LOOKS = [1, 2, 4, 8];
+let savSent = null;   // {v, at}: sent and not reported back yet
+function savingNow() {
+  const s = hw?.saving; if (!s) return null;
+  if (savSent && (performance.now() - savSent.at > 8000 || Object.entries(savSent.v).every(([k, v]) => s[k] === v))) savSent = null;
+  return {...s, ...(savSent?.v || {})};
+}
+function renderSaving() {
+  if (!$("savrows")) return;
+  const s = savingNow(), live = online();
+  $("savwait").hidden = !!s; $("savrows").hidden = !s;
+  if (!s) { $("savwait").textContent = hwErr ? `The timer does not answer: ${hwErr}.` : hw ? "This timer's firmware has no power saving settings." : "Asking the timer…"; return; }
+  for (const b of document.querySelectorAll("[data-sav]")) {
+    b.setAttribute("aria-checked", !!s[b.dataset.sav]);
+    b.disabled = !live || (b.dataset.sav === "gps_sleep" && !s.rest);   // only matters while it rests
+  }
+  document.querySelectorAll("[data-restmin],[data-looks]").forEach(b => b.disabled = !live || !s.rest);
+  segKnob("restseg", `[data-restmin="${s.rest_min}"]`); segKnob("lookseg", `[data-looks="${s.looks_per_s}"]`);
+  $("restnote").textContent = !REST_MINS.includes(s.rest_min) ? `Now ${s.rest_min} min, set elsewhere.` : "With no race, pass or command for this long.";
+  $("looksnote").textContent = !LOOKS.includes(s.looks_per_s) ? `Now ${s.looks_per_s} a second, set elsewhere.` : "More checks notice a video transmitter sooner. Fewer save more.";
+  $("savsending").textContent = savSent ? "Saving on the timer…" : "";
+}
+async function setSaving(v) {
+  savSent = {v, at: performance.now()}; renderSaving();
+  try { await command("cmd=saving&" + new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]))); pollHw(); }
+  catch (e) { savSent = null; renderSaving(); }
 }
 
 // ---------- settings ----------
@@ -1491,7 +1522,7 @@ const srow = (title, note, ctl, id = "") => `<div class="srow"><span><b>${title}
 const sw = (on, attrs, what) => `<button class="sw" role="switch" aria-checked="${!!on}" aria-label="${what}" ${attrs}></button>`;
 function sections() {
   return [["channels", "Channels"], ["start", "Race start"], ["callouts", "Callouts"], ["battery", "Battery"],
-    ...(direct() ? [["timer", "Timer"], ["leds", "LEDs and sound"], ["system", "System"]] : [["wifi", "Wi-Fi"], ["link", "Gate link"]])];
+    ...(direct() ? [["saving", "Power saving"], ["timer", "Timer"], ["leds", "LEDs and sound"], ["system", "System"]] : [["wifi", "Wi-Fi"], ["link", "Gate link"]])];
 }
 function renderSettings() {
   if (!draft && st?.slots) draft = st.slots.map(s => ({...s}));
@@ -1540,12 +1571,21 @@ function renderSettings() {
     <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div>
       <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>`}
   </div></div>`;
-  renderLink(); renderWifi(); renderVoices(); renderHw(); renderBattery();
+  renderLink(); renderWifi(); renderVoices(); renderHw(); renderSaving(); renderBattery();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 function timerSections() {
   const l = tmr?.leds;
-  return `<section class="sec" id="s-timer"><h2>Timer</h2><p>Saved on the timer at once.</p>
+  return `<section class="sec" id="s-saving"><h2>Power saving</h2><p>How the timer saves its battery. Saved on the timer at once.</p>
+      <p class="empty" id="savwait">Asking the timer…</p>
+      <div id="savrows" hidden>
+      ${srow("Rest when idle", "On battery with no network cable, after a while with no race, pass or command, it stops scanning, turns the LEDs off and lets the GPS sleep. A video transmitter, a command, a race or plugging in power wakes it.", sw(false, 'data-sav="rest"', "Rest when idle"))}
+      ${srow("Rest after", "", `<div class="seg sm" id="restseg" role="group" aria-label="Rest after"><i></i>${REST_MINS.map(m => `<button data-restmin="${m}">${m} min</button>`).join("")}</div>`, "restnote")}
+      ${srow("Checks while resting", "", `<div class="seg sm" id="lookseg" role="group" aria-label="Checks per second while resting"><i></i>${LOOKS.map(n => `<button data-looks="${n}">${n}/s</button>`).join("")}</div>`, "looksnote")}
+      ${srow("GPS sleeps while resting", "It takes a while to find its position again after waking.", sw(false, 'data-sav="gps_sleep"', "GPS sleeps while resting"))}
+      ${srow("Network port off on battery", "Powers the Ethernet port down while no cable is in.", sw(false, 'data-sav="eth_off"', "Network port off on battery"))}
+      <p class="note" id="savsending" role="status"></p></div></section>
+    <section class="sec" id="s-timer"><h2>Timer</h2><p>Saved on the timer at once.</p>
       ${!tmr ? `<p class="empty">Asking the timer…</p>` : `
       ${srow("Network name", `The timer answers at <b class="t">${esc(tmr.name)}.local</b> on the network.`, `<span class="btns"><span class="inp"><input id="tname" value="${esc(tmr.name)}" maxlength="32" style="width:150px;text-align:left" aria-label="Network name"></span><button class="btn" data-act="savename">Save</button></span>`)}
       ${srow("Pass end", "A pass ends when the signal falls this far below the trigger level. Larger counts a wobbling signal as one pass.", `<span class="btns">${stepper('data-dropstep', `${(tmr.drop / DB).toFixed(2)} dB`, "pass end")}<button class="btn" data-act="savedrop">Save</button></span>`)}
@@ -1690,7 +1730,7 @@ async function pollHw() {
   if (view !== "settings" || !direct()) return;
   if (!uploading && !document.hidden) {
     try { hw = await api("/api/hw"); hwAt = performance.now(); hwErr = ""; } catch (e) { hwErr = e.message; }
-    renderHw();
+    renderHw(); renderSaving();
   }
   hwT = setTimeout(pollHw, 2000);
 }
@@ -1837,6 +1877,9 @@ document.addEventListener("click", e => {
   if ((el = d("[data-pwr]"))) { if (!el.disabled) setPower({charge: el.getAttribute("aria-checked") !== "true"}); return; }
   if ((el = d("[data-ma]"))) { if (!el.disabled) setPower({max_ma: +el.dataset.ma}); return; }
   if ((el = d("[data-full]"))) { if (!el.disabled) setPower({full_mv: +el.dataset.full}); return; }
+  if ((el = d("[data-sav]"))) { if (!el.disabled) setSaving({[el.dataset.sav]: el.getAttribute("aria-checked") !== "true"}); return; }
+  if ((el = d("[data-restmin]"))) { if (!el.disabled) setSaving({rest_min: +el.dataset.restmin}); return; }
+  if ((el = d("[data-looks]"))) { if (!el.disabled) setSaving({looks_per_s: +el.dataset.looks}); return; }
   if ((el = d("[data-goto]"))) { $(`s-${el.dataset.goto}`)?.scrollIntoView({behavior: "smooth"}); return; }
   if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
   if ((el = d("[data-call]"))) { const k = el.dataset.call; prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
