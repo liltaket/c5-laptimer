@@ -11,7 +11,9 @@
 #include "laprf_usb.h"
 #include "leds.h"
 #include "lora.h"
+#include "gate_link.h"
 #include "nvs.h"
+#include "race.h"
 #include "rest.h"
 
 namespace timing {
@@ -96,7 +98,7 @@ void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
     laprfCore.sample((uint8_t)slot, rssi, now - age);
 }
 
-uint8_t raceState = 0;   // 0 stopped (laprf::Core::onRaceState)
+uint8_t raceState = 0;   // 0 stopped (laprf::Core::onRaceState: a LapRF client's race)
 bool fed = false;        // LapRF bytes from a client since the last step
 
 void onRaceState(uint8_t state) {
@@ -131,7 +133,13 @@ void begin(scan::RadioPort& radio, bool radioOk) {
 }
 
 void step() {
-    if (rest::step(esp_timer_get_time(), raceState != 0)) rest::look(*scanner, laprfCore);
+    // A race from a LapRF client, or one a base station or the page started
+    // (race.cpp): both keep the timer awake.
+    uint8_t ownRace;
+    uint32_t startMs;
+    race::snapshot(&ownRace, &startMs);
+    const bool raceRunning = raceState != 0 || ownRace != gate::kRaceStopped;
+    if (rest::step(esp_timer_get_time(), raceRunning)) rest::look(*scanner, laprfCore);
     else scanner->cycle((uint32_t)esp_timer_get_time());
     fed = false;
     laprftcp::drain(feed);
