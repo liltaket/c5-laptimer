@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Build the voice packs the page offers (Piper TTS): Norwegian (the default),
-Swedish and US English.
+"""Build the voice packs (Piper TTS): US English, the page's backup voice for a
+browser that cannot speak, and Norwegian, kept for later use.
 
 Each is one MP3 sprite and a JSON manifest of clip times, holding everything
 the page says: numbers, lap calls and race announcements. Numbers above 19 are
@@ -9,8 +9,7 @@ the MP3 in 240 KiB (basestation/common/voice_flash.h; checked by
 basestation/test/test_voice_store.cpp).
 
 The models (<model>.onnx and .onnx.json) go in ~/.cache/piper-voices, from
-huggingface.co/rhasspy/piper-voices and, for Alma,
-huggingface.co/yeagersthlm/piper-voice-sv-alma.
+huggingface.co/rhasspy/piper-voices.
 
 Usage:
     uv run --no-project --with piper-tts --with numpy python3 build_pack.py
@@ -24,7 +23,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from piper import PiperVoice, SynthesisConfig
+from piper import PiperVoice
 
 OUT_DIR = Path(__file__).resolve().parent
 MODEL_DIR = Path.home() / ".cache" / "piper-voices"
@@ -56,36 +55,6 @@ VOICES = {
             "new_session": "Ny økt.",
             "race_finished": "Løpet er ferdig.",
             "final_finished": "Finalen er ferdig.",
-            "wins": "vinner.",
-        },
-    },
-    "sv": {
-        "name": "Swedish",
-        "model": "sv_SE-alma-medium",
-        "credit": "Alma voice by Daniel Nylander (huggingface.co/yeagersthlm/piper-voice-sv-alma), CC BY 4.0, "
-                  "synthesized and compressed",
-        "synthesis": {"noise_scale": 0.8, "noise_w_scale": 0.6, "length_scale": 0.9},   # its model card's
-        "numbers": "noll ett två tre fyra fem sex sju åtta nio tio elva tolv tretton fjorton femton sexton sjutton "
-                   "arton nitton",
-        "tens": "tjugo trettio fyrtio femtio sextio sjuttio åttio nittio",
-        "pilot": "Pilot",
-        "lap": "Varv",
-        "phrases": {
-            "holeshot": "Holeshot!",
-            "fastest_lap": "Snabbaste varvet!",
-            "finished": "I mål!",
-            "last_lap": "Sista varvet!",
-            "pilots_ready": "Piloter, gör er redo.",
-            "final_pilots_ready": "Final. Piloter, gör er redo.",
-            "round": "Heat.",
-            "time_up": "Tiden är ute. Kör klart varvet.",
-            "start_cancelled": "Starten avbruten.",
-            "race_stopped": "Racet stoppat.",
-            "next_round": "Nästa heat om tio sekunder.",
-            "practice_started": "Träningen startad.",
-            "new_session": "Nytt pass.",
-            "race_finished": "Racet är slut.",
-            "final_finished": "Finalen är slut.",
             "wins": "vinner.",
         },
     },
@@ -240,11 +209,10 @@ def build(vid: str, names: list[str], quality: float) -> None:
     if not model_path.exists():
         raise SystemExit(f"Missing {model_path} (see the top of this file)")
     voice = PiperVoice.load(str(model_path))
-    config = SynthesisConfig(**spec["synthesis"]) if "synthesis" in spec else None
     wavs: dict[str, np.ndarray] = {}
     sr = 22050
     for k, text in build_vocab(spec, names).items():
-        chunks = list(voice.synthesize(text, syn_config=config))
+        chunks = list(voice.synthesize(text))
         sr = chunks[0].sample_rate
         wavs[k] = trim_and_normalize(np.concatenate([c.audio_float_array for c in chunks]), sr)
 

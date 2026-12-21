@@ -254,14 +254,13 @@ itself from it keeps the recorded pilot clips (they have not moved) and loses
 the voice pack and any stored timer package; the page puts the pack back.
 `GET /api/station` says how large a package it keeps (`package_room`).
 
-The base station holds one voice. The page offers Norwegian (the default),
-Swedish and US English: picking one downloads it from GitHub, keeps it in the
-browser and loads it onto the station (not during a race or a timer update).
-A station with no pack gets the default one the same way. A pack can also be
-uploaded and verified by hand while the station is running:
+The page speaks with the browser's own voice. The pack is the backup for a
+browser that cannot speak: the page puts the English one on a station that has
+none (downloaded from GitHub, not during a race or a timer update). A pack can
+also be uploaded and verified by hand while the station is running:
 
 ```sh
-python3 host/upload_voice.py --host http://192.168.7.1 --voice sv
+python3 host/upload_voice.py --host http://192.168.7.1 --voice en
 ```
 
 (Or over the station's Wi-Fi at `--host http://192.168.4.1`.) The script

@@ -348,7 +348,7 @@ void testVoicePacksFit() {
         const char* ext;
         voiceFlash::Slot slot;
     } kinds[] = {{"mp3", voiceFlash::Slot::PackMp3}, {"json", voiceFlash::Slot::PackJson}};
-    for (const char* voice : {"no", "sv", "en"}) {
+    for (const char* voice : {"no", "en"}) {
         for (const auto& k : kinds) {
             const std::string path = std::string("../firmware/webui-dev/voice-pack/voice_") + voice + "." + k.ext;
             FILE* f = fopen(path.c_str(), "rb");

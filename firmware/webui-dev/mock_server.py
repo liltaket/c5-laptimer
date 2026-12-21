@@ -81,7 +81,7 @@ from mock_race import Session  # noqa: E402
 # The race commands a base station names when the timer never confirmed one (base_link.cpp pageCommand).
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds"}
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
-VOICE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-pack", "voice_no")
+VOICE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-pack", "voice_en")
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
 MAX_CLIP_BYTES = 16384
 PACK_LIMITS = {"/voice/pack.mp3": 245760, "/voice/pack.json": None}

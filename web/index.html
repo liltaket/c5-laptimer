@@ -825,7 +825,7 @@ const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f
 const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), colors: COLORS.slice(), minLap: 4000, maxLap: 60000,
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0},
                   profiles: [], seatProfiles: Array(8).fill(""),
-                  callouts: {on: true, time: true, voice: "", source: "pack", pack: "", missingName: "browser", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
+                  callouts: {on: true, time: true, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
 let prefs;
 try {
   const saved = JSON.parse(localStorage.getItem("c5gate") || "{}");
@@ -1275,7 +1275,7 @@ function onPasses() {
   if (view !== "timing") return;
   const S = session();
   if (mode === "race" && (raceState() === 2 || S.state === "running" || S.state === "finishing")) {
-    if (!prefs.callouts.on || !usingPack()) tone(1250, 60, .04);
+    if (!prefs.callouts.on || !prefs.callouts.chime) tone(1250, 60, .04);
     const v = raceView();
     if (S.local && v.rows.length && v.rows.every(r => r.done)) stopRace();   // an older timer: the page ends the race
   }
@@ -2009,7 +2009,7 @@ function loadSeat(seat) {
   return boardClips.get(seat);
 }
 function prefetchSeat() {
-  if (!usingPack() || !st?.slots) return;
+  if (!st?.slots) return;
   const seat = st.slots.findIndex((s, i) => (s.on || i === 0) && !boardClips.has(i) && !localClip(i, prefs.names[i]));
   if (seat >= 0) loadSeat(seat);
 }
@@ -2034,18 +2034,17 @@ async function changeClip(id, file) {
   renderPilots();
 }
 
-const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json", BOARD_MP3_BYTES = 245760;
-// The voices to pick from (firmware/webui-dev/voice-pack/build_pack.py), pinned to the commit that
-// added them. The page is served without them, so a browser with internet fetches one once, keeps it
-// and hands it to the base station.
+const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json";
+// The backup voice, for a browser that cannot speak (firmware/webui-dev/voice-pack/build_pack.py),
+// pinned to the commit that added it. The page is served without it, so a browser with internet
+// fetches it once, keeps it and hands it to the base station.
 const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/9791b20594e3cff165c059d5b5aab494ae224b23/firmware/webui-dev/voice-pack/voice_";
-const VOICES = {no: "Norwegian", sv: "Swedish", en: "English (US)"}, DEFAULT_VOICE = "no";
+const BACKUP_VOICE = "en";
 // What every pack must say: numbers are composed from these, and a pilot without a name is called by seat.
 const CORE_CLIPS = ["lap", ...Array.from({length: 8}, (_, i) => `pilot_${i + 1}`),
   ...Array.from({length: 20}, (_, i) => `n_${i}`), ...Array.from({length: 8}, (_, i) => `n_${(i + 2) * 10}`)];
 const PACK_RETRY_MS = 60000;
-let pack = null, loadingPack = false, hasFile = false, boardPending = null, packTriedAt = 0;
-const usingPack = () => !!pack && (prefs.callouts.source === "pack" || !canSpeak);
+let pack = null, loadingPack = false, boardPending = null, packTriedAt = 0;
 async function fetchVoice(url) {
   const r = await fetch(url, {signal: AbortSignal.timeout(30000)});
   if (!r.ok) throw Error(`Voice pack HTTP ${r.status}`);
@@ -2056,7 +2055,7 @@ async function fetchPack(json, mp3) {
   const bytes = await (await fetchVoice(mp3)).arrayBuffer();
   return {meta, bytes};
 }
-async function readPack({meta, bytes}, source) {
+async function readPack({meta, bytes}) {
   const clips = meta?.clips;
   if (!clips || typeof clips !== "object" || Array.isArray(clips) || !Object.keys(clips).length)
     throw Error("The manifest needs a clips object");
@@ -2067,53 +2066,33 @@ async function readPack({meta, bytes}, source) {
     if (!Array.isArray(span) || span.length !== 2 || !span.every(Number.isFinite) ||
         span[0] < 0 || span[1] <= span[0] || span[1] > buffer.duration + .05) throw Error("Clip times do not match the audio");
   }
-  return {meta, buffer, source, size: (bytes.byteLength / 1024).toFixed(1)};
+  return {meta, buffer, size: (bytes.byteLength / 1024).toFixed(1)};
 }
-// A voice from GitHub, kept in this browser. An older revision serves while a newer one cannot be fetched.
-async function fetchedVoice(id) {
-  const key = `voice:${id}`, from = VOICE_PACKS + id;
+// The backup voice from GitHub, kept in this browser. An older revision serves while a newer one cannot be fetched.
+async function githubVoice() {
+  const key = `voice:${BACKUP_VOICE}`, from = VOICE_PACKS + BACKUP_VOICE;
   let data = await voiceData(key).catch(e => { console.warn(e); return null; });
   if (data?.from !== from) {
     try {
       const got = {...await fetchPack(from + ".json", from + ".mp3"), from};
-      await readPack(got, "");   // keep only audio this browser can play
+      await readPack(got);   // keep only audio this browser can play
       data = got;
       await voiceData(key, data).catch(e => console.warn(e));
     } catch (e) { if (!data) throw e; console.warn(e); }
   }
   return data;
 }
-const boardPack = async () => readPack(await fetchPack(PACK_JSON, PACK_MP3), "board");
-// This browser's pick (a voice, or "file" for its own upload), else the base station's pack, else the default voice.
+// The base station's pack, else the one from GitHub, which the base station then gets.
+// Loaded at once, so it is there when the browser turns out not to speak.
 async function loadPack() {
   loadingPack = true; packTriedAt = Date.now(); renderPack();
   try {
-    const mine = prefs.callouts.pack;
-    let saved = null;   // the browser's own upload
-    try { saved = await voiceData("pack"); } catch (e) { console.warn(e); toast("Could not read your saved voice pack."); }
-    hasFile = !!saved;
-    if (saved && !VOICES[mine]) {
-      try { pack = await readPack(saved, "file"); return; }
-      catch (e) { console.warn(e); toast("Your saved voice pack does not work. Using another voice."); }
-    }
-    let onBoard = null;
-    try { onBoard = await boardPack(); } catch (e) { console.warn(e); }
-    if (!VOICES[mine] && onBoard) { pack = onBoard; return; }
-    const id = VOICES[mine] ? mine : DEFAULT_VOICE, data = await fetchedVoice(id);
-    pack = await readPack(data, id);
-    if (!onBoard) boardPending = data;   // a base station without a pack gets this one
+    try { pack = await readPack(await fetchPack(PACK_JSON, PACK_MP3)); return; } catch (e) { console.warn(e); }
+    const data = await githubVoice();
+    pack = await readPack(data);
+    boardPending = data;
   } catch (e) {
     console.warn(e);
-  } finally { loadingPack = false; renderPack(); }
-}
-// Picked here: play it, and load it onto the base station.
-async function pickVoice(id) {
-  loadingPack = true; renderPack();
-  try {
-    const data = id === "file" ? await voiceData("pack") : await fetchedVoice(id);
-    pack = await readPack(data, id);
-    prefs.callouts.pack = id; prefs.callouts.source = "pack"; savePrefs();
-    boardPending = data;
   } finally { loadingPack = false; renderPack(); }
 }
 // Polled: retry a missing pack, and give the base station the picked one when nothing else runs.
@@ -2121,23 +2100,13 @@ function tendPack() {
   if (!pack && !loadingPack && Date.now() - packTriedAt > PACK_RETRY_MS) loadPack();
   if (!boardPending || loadingPack || !st || direct() || raceState() || busyState(session().state) || ota?.active) return;
   const data = boardPending; boardPending = null;
-  putBoardPack(data).then(() => toast("Saved the voice on the base station")).catch(voiceError);
+  putBoardPack(data).then(() => toast("Saved the backup voice on the base station")).catch(voiceError);
 }
 async function putBoardPack({meta, bytes}) {
-  if (bytes.byteLength > BOARD_MP3_BYTES) throw Error("The base station takes MP3 files up to 240 KiB. This pack is kept in this browser.");
   for (const [url, body] of [[PACK_MP3, bytes], [PACK_JSON, JSON.stringify(meta)]]) {
     const r = await fetch(url, {method: "PUT", body});
     if (!r.ok) throw Error(`Could not save ${url} on the board (HTTP ${r.status})`);
   }
-}
-async function installPack(request) {
-  loadingPack = true; renderPack();
-  try {
-    const data = await request, nextPack = await readPack(data, "file");
-    await voiceData("pack", data);
-    hasFile = true; pack = nextPack; prefs.callouts.pack = "file"; prefs.callouts.source = "pack"; savePrefs();
-    boardPending = data;
-  } finally { loadingPack = false; renderPack(); }
 }
 // ---------- callouts (spoken by this browser) ----------
 const canSpeak = !!window.speechSynthesis && !!window.SpeechSynthesisUtterance;
@@ -2171,7 +2140,7 @@ const VOICE_HELP = /iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouch
   : "Install a better English voice for this system, then reload this page.";
 let voices = [], speechUnlocked = false;
 const speaking = new Set();
-function loadVoices() { voices = listVoices(); if (view === "settings" && $("voice")) renderVoices(); }
+function loadVoices() { voices = listVoices(); if (view === "settings" && $("voice")) renderPack(); }
 // The chosen voice (saved by voiceURI; older pages saved the name), or the best one.
 const voice = () => {
   if (!voices.length && canSpeak) voices = listVoices();
@@ -2217,12 +2186,18 @@ function speak(text, v = voice()) {
       if (e.error === "canceled" || e.error === "interrupted") return done();
       const local = !v?.localService && localVoice();
       if (local) { clearTimeout(stuck); speaking.delete(u); speak(text, local).then(resolve, reject); }
-      else done(Error("Speech failed. Install an offline voice or choose a pack."));
+      else done(Object.assign(Error(`Browser speech failed (${e.error})`), {blocked: e.error === "not-allowed"}));
     };
     if (speechSynthesis.paused) speechSynthesis.resume();   // Chrome can leave the queue paused
     speechSynthesis.speak(u);
   });
 }
+
+// The browser's own voice says everything; the pack is the backup for one that cannot: no speech at
+// all, no English or Swedish voice, or speech that has just failed (tried again after a minute).
+const SPEECH_RETRY_MS = 60000;
+let speechFailedAt = -Infinity;
+const browserSpeaks = () => canSpeak && !!voice() && performance.now() - speechFailedAt > SPEECH_RETRY_MS;
 
 // Schedule the entire phrase on the audio clock so short gaps survive a busy UI.
 let outdoor;
@@ -2313,52 +2288,21 @@ async function pilotClip(seat, name, sprite) {
   if (custom) return custom;
   return sprite.meta.clips[`name_${slug(name)}`] ? `name_${slug(name)}` : null;
 }
-const speaksName = name => canSpeak && prefs.callouts.missingName === "browser" && name.trim() && !/^Pilot\s+[1-8]$/i.test(name.trim());
-// Plays [clip, gap] items. A {seat, say} item is a name the browser's voice says in between.
-async function playItems(items, sprite, ring = false) {
-  const {rate, pauseMs} = prefs.callouts, gen = hushed;
-  // Check the whole phrase before any of it is heard, so an incomplete pack does not repeat a name.
-  audioItems(items.filter(i => !i.say), sprite);
-  if (ring && items[0].say) {
-    const end = chime(ac.currentTime);
-    await new Promise(resolve => setTimeout(resolve, (end - ac.currentTime) * 1000));
-    ring = false;
-  }
-  let run = [], delayMs = 0;
-  const flush = async () => {
-    if (run.length && gen === hushed) await playAudio(audioItems(run, sprite), ring, rate, delayMs);
-    run = []; ring = false;
-  };
-  for (const item of items) {
-    if (!item.say) { run.push(item); continue; }
-    await flush();
-    if (gen !== hushed) return;
-    try { await speak(item.say, localVoice() || voice()); delayMs = pauseMs; }
-    catch (e) { console.warn("Using the seat number", e); run.push([`pilot_${item.seat + 1}`, pauseMs]); }
-  }
-  await flush();
-}
+// Plays [clip, gap] items.
+const playItems = (items, sprite, ring = false) => playAudio(audioItems(items, sprite), ring, prefs.callouts.rate);
 async function playPack(job, sprite) {
-  const {seat, name} = job, pilot = await pilotClip(seat, name, sprite);
-  const items = !pilot && speaksName(name) ? [{seat, say: name}, ...phrase(job, sprite)]
-    : phrase(job, sprite, pilot || `pilot_${seat + 1}`);
-  await playItems(items, sprite, prefs.callouts.chime);
+  const {seat, name} = job;
+  await playItems(phrase(job, sprite, await pilotClip(seat, name, sprite) || `pilot_${seat + 1}`), sprite, prefs.callouts.chime);
 }
-// An announcement: clip names, numbers and {seat, name} pilots. False when the pack cannot say all of it.
+// An announcement: clip names, numbers and {seat, name} pilots.
 async function playAnnouncement(parts, sprite) {
-  const spans = sprite.meta.clips;
-  if (parts.some(p => typeof p === "string" && !spans[p])) return false;
   const items = [];
   for (const part of parts) {
     if (typeof part === "string") items.push([part, 60]);
-    else if (typeof part === "number") numberClips(part, spans).forEach(k => items.push([k, 60]));
-    else {
-      const pilot = await pilotClip(part.seat, part.name, sprite);
-      items.push(!pilot && speaksName(part.name) ? {seat: part.seat, say: part.name} : [pilot || `pilot_${part.seat + 1}`, 60]);
-    }
+    else if (typeof part === "number") numberClips(part, sprite.meta.clips).forEach(k => items.push([k, 60]));
+    else items.push([await pilotClip(part.seat, part.name, sprite) || `pilot_${part.seat + 1}`, 60]);
   }
   await playItems(items, sprite);
-  return true;
 }
 // Lap callouts and race announcements share one queue, so no two voices talk at once.
 // A lap callout that has waited too long is dropped; an announcement never is.
@@ -2366,8 +2310,25 @@ const queue = [], MAX_AGE_MS = 4500;
 let calling = false;
 async function audioReady() {
   // Before the first tap some browsers never settle resume(): do not wait on it.
-  if (ac.state !== "running") await Promise.race([ac.resume(), new Promise(r => setTimeout(r, 500))]);
+  if (audio().state !== "running") await Promise.race([ac.resume(), new Promise(r => setTimeout(r, 500))]);
   if (ac.state !== "running") throw Error("Audio is blocked until the page is tapped");
+}
+// The callout in the browser's voice, after the chime and the pilot's own recording if there is one.
+async function browserCallout(job) {
+  if (job.text) return speak(job.text);
+  const {seat, name, holeshot, fastest, lap, ms, finished, lastLap} = job, c = prefs.callouts, gen = hushed;
+  const clip = localClip(seat, name)?.buffer || await loadSeat(seat);
+  let said = name;
+  if (c.chime || clip) {
+    try {
+      await audioReady();
+      if (clip) { await playAudio([[clip, 0, clip.duration, c.pauseMs]], c.chime); said = null; }
+      else await new Promise(r => setTimeout(r, (chime(ac.currentTime) - ac.currentTime) * 1000));
+    } catch (e) { console.warn(e); }   // no audio: the voice says it all
+  }
+  const words = [said, holeshot && "holeshot", fastest && "fastest lap", lap != null && `lap ${lap}`,
+    ms != null && spoken(ms), finished && "finished", lastLap && "last lap"].filter(Boolean);
+  if (words.length && gen === hushed) await speak(words.join(", "));
 }
 async function callout(job, age = 0) {
   queue.push({job, at: job.text ? Infinity : performance.now() - age});
@@ -2377,43 +2338,38 @@ async function callout(job, age = 0) {
     const {job, at} = queue.shift(), c = prefs.callouts;
     const stale = () => performance.now() - at > MAX_AGE_MS;
     try {
-      // An announcement does not wait for a pack that is still downloading: the browser can say it.
-      if (!canSpeak || (!job.text && c.source === "pack")) await initialAudio;
       if (stale() || (!job.text && !job.test && !c.on)) continue;
-      const {name, holeshot, fastest, lap, ms, finished, lastLap} = job;
-      if (usingPack()) {
-        try {
-          const sprite = pack;
-          await audioReady();
-          if (stale()) continue;
-          if (job.text) { if (await playAnnouncement(job.parts, sprite)) continue; }
-          else {
-            await playPack(job, sprite);
-            if (lastLap && !sprite.meta.clips.last_lap && canSpeak) await speak("last lap");
-            continue;
-          }
-        } catch (e) { console.warn(e); toast("Pack playback failed. Trying browser speech."); }
+      if (!job.backup && browserSpeaks()) {
+        try { await browserCallout(job); continue; }
+        catch (e) {
+          if (e.blocked) throw e;
+          console.warn(e); speechFailedAt = performance.now();
+          toast("The browser's voice failed. Using the backup voice."); renderPack();
+        }
       }
-      await speak(job.text ?? [name, holeshot && "holeshot", fastest && "fastest lap", ms != null ? spoken(ms) : null,
-        finished && "finished", lastLap && "last lap"].filter(Boolean).join(", "));
+      await initialAudio;
+      if (stale()) continue;
+      if (!pack) throw Error("No voice: this browser cannot speak, and the backup voice is not downloaded yet");
+      await audioReady();
+      if (job.text) await playAnnouncement(job.parts, pack);
+      else await playPack(job, pack);
     } catch (e) { voiceError(e); }
   }
   calling = false;
 }
-// An announcement. interrupt: forget what waits and cut off what is being said.
 // text is what the browser's voice says; parts are the same for a voice pack (playAnnouncement).
 function say(text, parts, {interrupt = false} = {}) {
-  if (!canSpeak && !usingPack() && !loadingPack) return;
+  if (!canSpeak && !pack && !loadingPack) return;
   if (interrupt) { queue.length = 0; hush(); }
   callout({text, parts});
 }
-const testCallout = () => callout({seat: 0, name: prefs.names[0], ms: 12400, test: true});
+const testCallout = backup => callout({seat: 0, name: prefs.names[0], ms: 12400, test: true, backup});
 
-// A lap time as the voice reads it: Swedish voices want a decimal comma.
-const spoken = ms => { const s = (ms / 1000).toFixed(1); return /^sv/i.test(voice()?.lang || "") ? s.replace(".", ",") : s; };
+// A lap time as the voice reads it: "12 4", never "12 point 4".
+const spoken = ms => timeWords(ms).map(w => w === "oh" && /^sv/i.test(voice()?.lang || "") ? "noll" : w).join(" ");
 // New passes: the pilot's name and lap, as the leaderboard counts it.
 function announce(list) {
-  const c = prefs.callouts; if (!c.on || (!canSpeak && !usingPack() && !loadingPack)) return;
+  const c = prefs.callouts; if (!c.on || (!canSpeak && !pack && !loadingPack)) return;
   const now = timerNow(), S = session(), views = new Map();
   const viewFor = rd => views.get(rd) || views.set(rd, roundView(rd)).get(rd);
   const fastest = mode === "practice" && c.time ? practiceView().fastest : 0;
@@ -2608,27 +2564,12 @@ async function clipAction(el) {
 }
 function renderPack() {
   const el = $("packStatus"); if (!el) return;
-  el.textContent = loadingPack ? "Loading voice pack…" : pack ?
-    `${pack.meta.name || pack.meta.id || "Your pack"} · ${pack.size} KiB${pack.meta.credit ? ` · ${pack.meta.credit}` : ""}` :
-    canSpeak ? "Browser TTS fallback" : "No voice pack or browser speech available";
-  $("missingName").value = prefs.callouts.missingName;
-  $("source").value = usingPack() ? "pack" : "browser";
-  $("source").options[0].disabled = !pack;
-  $("source").options[1].disabled = !canSpeak;
-  $("browserVoice").hidden = usingPack();
-  $("packControls").hidden = !usingPack();
-  const id = !pack ? "" : pack.source === "file" || !VOICES[pack.meta.id] ? "file" : pack.meta.id;
-  $("packVoice").innerHTML = Object.entries(VOICES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("") +
-    (id === "file" || hasFile ? `<option value="file">Your file</option>` : "");
-  $("packVoice").value = id;
-  for (const k of ["packVoice", "pickPack"]) $(k).disabled = loadingPack;
+  el.textContent = loadingPack ? "Loading…" : pack ?
+    `${pack.meta.name || "Voice pack"} · ${pack.size} KiB${pack.meta.credit ? ` · ${pack.meta.credit}` : ""}` :
+    "Not downloaded yet: it needs internet once";
+  $("testBackup").disabled = !pack;
+  $("packControls").hidden = browserSpeaks();
   renderVoices();
-}
-async function uploadPack(files) {
-  const file = ext => [...files].find(f => f.name.toLowerCase().endsWith(ext));
-  const json = file(".json"), mp3 = file(".mp3");
-  if (!json || !mp3) throw Error("Choose both the JSON and MP3 files");
-  return {meta: JSON.parse(await json.text()), bytes: await mp3.arrayBuffer()};
 }
 function sections() {
   return [["channels", "Channels"], ["pilots", "Pilots"], ["start", "Race"], ["callouts", "Callouts"], ["battery", "Battery"], ["saving", "Power saving"],
@@ -2665,23 +2606,19 @@ function renderSettings() {
       <div id="profiles"></div><div id="assignments"></div>
     </section>
     ${raceSection()}
-    <section class="sec" id="s-callouts"><h2>Callouts</h2><p>Keep this page open on the device with the speaker. It calls out race starts and finishes, and each pilot's laps as they pass. A voice pack says all of it without internet.</p>
+    <section class="sec" id="s-callouts"><h2>Callouts</h2><p>Keep this page open on the device with the speaker. It calls out race starts and finishes, and each pilot's laps as they pass, in this device's own voice.</p>
       ${srow("Voice callouts", null, sw(c.on, 'data-call="on"', "Voice callouts"))}
       ${srow("Say the lap time", "Off: only the name.", sw(c.time, 'data-call="time"', "Say the lap time"))}
-      ${srow("Source", null, `<span class="inp"><select id="source" aria-label="Callout source"><option value="pack">Voice pack</option><option value="browser">Browser speech</option></select></span>`)}
       <div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
+      ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
       <div id="packControls">
-        ${srow("Missing name clip", "If speech is unavailable, the pack calls the seat.", `<span class="inp"><select id="missingName" aria-label="Missing name clip"><option value="browser">Speak name</option><option value="seat">Call seat</option></select></span>`)}
-        ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
         ${srow("Outdoor mode", "Make speech clearer in noisy places.", sw(c.dsp, 'data-call="dsp"', "Outdoor mode"))}
         ${[["decGapMs", "Pause before tenths"], ["pauseMs", "Pause after name"]].map(([key, title]) =>
           srow(title, null, `<span class="inp"><input type="number" min="0" max="1000" step="5" value="${c[key]}" data-gap="${key}" aria-label="${title}"><em>ms</em></span>`)).join("")}
       </div>
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}
-      ${srow("Pack voice", "", `<span class="btns"><span class="inp"><select id="packVoice" aria-label="Pack voice"></select></span>
-        <input type="file" id="packFiles" accept=".json,.mp3" multiple hidden>
-        <button class="btn" id="pickPack" data-act="pickpack">Upload MP3 + JSON</button></span>`, "packStatus")}
-      <p class="note">A voice is downloaded once with internet, kept in this browser and ${direct() ? "used without it" : "loaded onto the base station"}.</p>
+      ${srow("Backup voice", "", `<button class="btn" id="testBackup" data-act="testbackup">Test</button>`, "packStatus")}
+      <p class="note">Used only when this browser cannot speak. It is downloaded once with internet and ${direct() ? "kept in this browser" : "kept on the base station"}.</p>
     </section>
     <section class="sec" id="s-battery"><h2>Battery</h2><p>The timer's own battery. Its settings are saved on the timer${direct() ? "" : " and go over the gate link, so a change shows here a couple of seconds later"}.</p>
       <div class="card" id="bstat"></div>
@@ -3715,7 +3652,7 @@ document.addEventListener("click", e => {
     else if (a === "discard") { draft = null; renderSettings(); }
     else if (a === "savech") saveChannels().catch(() => {});
     else if (a === "saytest") testCallout();
-    else if (a === "pickpack") $("packFiles").click();
+    else if (a === "testbackup") testCallout(true);
     else if (a === "poweroff") { $("offconfirm").hidden = false; }
     else if (a === "poweroffno") { $("offconfirm").hidden = true; }
     else if (a === "poweroffyes") { $("offconfirm").hidden = true; command("cmd=poweroff").then(() => toast("The timer turns off in 10–15 s")).catch(() => {}); }
@@ -3810,12 +3747,6 @@ document.addEventListener("change", e => {
     }
   } else if (t.dataset.seat) {
     setSeat(+t.dataset.seat, t.value); savePrefs();
-  } else if (t.id === "packFiles" && t.files.length) {
-    installPack(uploadPack([...t.files])).catch(voiceError); t.value = "";
-  } else if (t.id === "packVoice") {
-    pickVoice(t.value).catch(e => { console.warn(e); toast("Could not get that voice. It needs internet the first time."); renderPack(); });
-  } else if (t.id === "source" || t.id === "missingName") {
-    prefs.callouts[t.id] = t.value; savePrefs(); renderPack();
   } else if (t.dataset.gap) {
     t.value = Math.max(0, Math.min(1000, +t.value));
     prefs.callouts[t.dataset.gap] = +t.value; savePrefs();

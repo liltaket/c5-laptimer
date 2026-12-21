@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     pack_dir = _default_pack_dir()
     parser = argparse.ArgumentParser(description="Upload offline voice pack to the S3 base station.")
     parser.add_argument("--host", default="http://192.168.7.1", help="Base station URL (default: http://192.168.7.1)")
-    parser.add_argument("--voice", choices=("no", "sv", "en"), default="no", help="Which voice (default: no)")
+    parser.add_argument("--voice", choices=("en", "no"), default="en", help="Which voice (default: en)")
     parser.add_argument("--mp3", type=Path, help="Path to another voice pack MP3")
     parser.add_argument("--json", dest="manifest", type=Path, help="Path to its JSON")
     parser.add_argument("--timeout", type=float, default=30.0, help="HTTP request timeout in seconds")
