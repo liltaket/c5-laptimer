@@ -94,8 +94,27 @@ static void deepLooks() {
     CHECK(p.step(kNoLinkUs + 2 * kDeepAsleepUs, false, false, kDeepAsleepUs));   // PoE still wakes it
 }
 
+// Tried again 10 s after the first failure, then ever less often, but always
+// again within 10 minutes.
+static void retries() {
+    ethpower::Retry r;
+    int64_t now = 0, last = 0;
+    int tries = 0;
+    r.failed(now);
+    CHECK(!r.due(now) && !r.due(10 * kS - 1) && r.due(10 * kS));
+    for (; now < 24 * 3600 * kS; now += kS / 2) {
+        if (!r.due(now)) continue;
+        CHECK(now - last <= 600 * kS);
+        last = now;
+        ++tries;
+        r.failed(now);
+    }
+    CHECK(tries > 140 && tries < 155);
+}
+
 int main() {
     deepLooks();
+    retries();
     outsidePower();
     batteryNoCable();
     cableFoundInProbe();

@@ -6,7 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "boot_policy.h"
 #include "c5lt.h"
+#include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -25,6 +27,7 @@ struct Ring {
     uint32_t boots;
     char text[kSize];
     uint32_t pending;   // set at boot, cleared once the run is good (markGood)
+    uint32_t pendingImage;   // the image that start ran (imageId)
 };
 RTC_NOINIT_ATTR Ring ring;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -60,6 +63,13 @@ int capture(const char* fmt, va_list ap) {
     return n;
 }
 
+// The running image: the first bytes of its ELF hash.
+uint32_t imageId() {
+    uint32_t id;
+    memcpy(&id, esp_app_get_description()->app_elf_sha256, sizeof id);
+    return id;
+}
+
 const char* resetName(esp_reset_reason_t r) {
     switch (r) {
         case ESP_RST_POWERON: return "power on";
@@ -84,8 +94,11 @@ void logBegin() {
     }
     // The previous run started but never reached markGood: it crashed or
     // could not get online. Start only the network then, so /log can be read.
-    safe = ring.pending != 0;
+    const uint32_t image = imageId();
+    const bool failed = ring.pending != 0;
+    safe = bootpolicy::startSafe(failed, ring.pendingImage, image);
     ring.pending = safe ? 0 : 1;
+    ring.pendingImage = image;
     ring.boots++;
     char line[120];
     int n = snprintf(line, sizeof line, "\n===== boot %lu: reset reason %d, %s =====\n", (unsigned long)ring.boots,
@@ -95,6 +108,9 @@ void logBegin() {
         static const char kSafe[] =
             "SAFE MODE: the previous start failed (see above); only Ethernet, the battery guard and the web server run.\n";
         put(kSafe, sizeof kSafe - 1);
+    } else if (failed) {
+        static const char kBack[] = "The previous start ran another firmware and failed (see above): a normal start of this one.\n";
+        put(kBack, sizeof kBack - 1);
     }
     previous = esp_log_set_vprintf(capture);
 }

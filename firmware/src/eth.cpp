@@ -31,6 +31,7 @@
 #include "leds.h"
 #include "lwip/sockets.h"
 #include "power.h"
+#include "restart.h"
 #include "saving.h"
 #include "timing.h"
 
@@ -43,14 +44,16 @@ constexpr int kSpiMhz = 40;
 esp_eth_handle_t driver;
 esp_netif_t* netif;
 esp_eth_netif_glue_handle_t glue;
-volatile bool linkUp, haveIp, serverUp;
+volatile bool linkUp, haveIp;
+volatile bool driverUp, serverUp;     // Ethernet and the web server started
+volatile bool startFailed, retrying;   // one of them did not; being tried again
 volatile bool switching;   // netif being swapped: the link drop is ours
 bool direct;               // cable straight to a computer: we are the DHCP server
 directdhcp::Mode dhcpMode;   // when to be that (direct_dhcp.h)
 int probeSock = -1;          // while direct: asks for an address itself (direct_dhcp.h)
 uint8_t* probeBuf;
 volatile int linkDrops;
-volatile bool updating;   // an upload is being received
+volatile bool uploading;   // an upload is being received
 // Milliseconds from boot to the last link up and the last address (32 bit:
 // written in the event task, read in the watch task).
 volatile uint32_t linkUpMs, gotIpMs;
@@ -278,12 +281,14 @@ void bootStep(const bootpolicy::Inputs& in, bool& good) {
         esp_ota_mark_app_invalid_rollback_and_reboot();
         esp_restart();      // there is no previous one: try this one again
     } else if (d.restart == bootpolicy::Restart::Normal) {
-        ESP_LOGW(kTag, "safe mode: online for %lld min, restarting into normal mode",
-                 (long long)(bootpolicy::kSafeRetryUs / 60000000));
+        ESP_LOGW(kTag, "safe mode: %lld min %s, restarting into normal mode",
+                 (long long)(bootpolicy::kSafeRetryUs / 60000000), in.onlineSinceUs > 0 ? "online" : "with no cable");
         c5lt::markGood();
         esp_restart();
     }
 }
+
+void retryStep(int64_t now);
 
 // Logs link and address changes (with the time from boot, to see where a
 // slow start goes) and runs the boot policy.
@@ -292,17 +297,19 @@ void watchTask(void*) {
     int drops = 0;
     bool good = false, wasLinked = false;
     bool onTrial = imageOnTrial();
-    int64_t firstLink = 0, onlineSince = 0;
+    int64_t firstLink = 0, lastLink = 0, onlineSince = 0;
     uint32_t scans = timing::sampleCount();
     for (;;) {
         int64_t now = esp_timer_get_time();
         if (linkUp && !wasLinked) ESP_LOGW(kTag, "link up %lu ms after boot", (unsigned long)linkUpMs);
         wasLinked = linkUp;
         if (linkUp && !firstLink) firstLink = now;
-        if (driver) {   // without Ethernet only the boot policy runs
+        if (linkUp) lastLink = now;
+        if (driverUp) {
             phyStep(now);
             dhcpStep(now);
         }
+        retryStep(now);
         const bool online = haveIp && serverUp;
         if (online && ip.ip.addr != shown) {
             shown = ip.ip.addr;
@@ -318,8 +325,9 @@ void watchTask(void*) {
         in.nowUs = now;
         in.safeMode = c5lt::safeMode();
         in.onTrial = onTrial;
-        in.updating = updating;
+        in.updating = uploading;
         in.firstLinkUs = firstLink;
+        in.lastLinkUs = lastLink;
         in.onlineSinceUs = onlineSince;
         in.linkConfirmed = otaesp::linkConfirmed();
         const uint32_t nowScans = timing::sampleCount();
@@ -417,12 +425,6 @@ esp_err_t reply(httpd_req_t* req, const char* status, const char* text) {
     return httpd_resp_sendstr(req, text);
 }
 
-// A restart on purpose, not a failed start: the next start is a normal one.
-void restart(void*) {
-    c5lt::markGood();
-    esp_restart();
-}
-
 esp_err_t updatePage(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     return httpd_resp_send(req, kUpdatePage, sizeof kUpdatePage - 1);
@@ -431,8 +433,8 @@ esp_err_t updatePage(httpd_req_t* req) {
 esp_err_t upload(httpd_req_t* req) {
     struct Busy {   // no automatic restart while an upload comes in
         bool keepLed = false;
-        Busy() { updating = true; leds::setUpdating(true); }
-        ~Busy() { updating = false; if (!keepLed) leds::setUpdating(false); }
+        Busy() { uploading = true; leds::setUpdating(true); }
+        ~Busy() { uploading = false; if (!keepLed) leds::setUpdating(false); }
     } busy;
     const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
     if (!slot) return reply(req, "500 Internal Server Error", "no second app slot\n");
@@ -480,12 +482,7 @@ esp_err_t upload(httpd_req_t* req) {
              desc.app_elf_sha256[2], desc.app_elf_sha256[3], slot->label);
     busy.keepLed = true;
     esp_err_t sent = reply(req, "200 OK", text);
-    static esp_timer_handle_t timer;
-    esp_timer_create_args_t args = {};
-    args.callback = restart;
-    args.name = "ota_restart";
-    if (!timer) esp_timer_create(&args, &timer);
-    esp_timer_start_once(timer, 1000 * 1000);
+    if (!c5lt::restartNow()) ESP_LOGE(kTag, "update: written, but no memory for the restart: restart the timer");
     return sent;
 }
 
@@ -497,38 +494,44 @@ void addPage(httpd_handle_t server, const char* uri, httpd_method_t method, esp_
     if (httpd_register_uri_handler(server, &u) != ESP_OK) ESP_LOGE(kTag, "cannot register %s", uri);
 }
 
-void start() {
-    esp_netif_init();
-    esp_event_loop_create_default();
-    static spi_device_interface_config_t dev = {};
-    dev.mode = 0;
-    dev.clock_speed_hz = kSpiMhz * 1000 * 1000;
-    dev.spics_io_num = board::kEthCs;
-    dev.queue_size = 20;
-    eth_w5500_config_t w5500 = ETH_W5500_DEFAULT_CONFIG(SPI2_HOST, &dev);
-    w5500.int_gpio_num = board::kEthInt;
-    eth_mac_config_t macCfg = ETH_MAC_DEFAULT_CONFIG();
-    eth_phy_config_t phyCfg = ETH_PHY_DEFAULT_CONFIG();
-    phyCfg.reset_gpio_num = board::kEthRst;
-    esp_eth_mac_t* mac = esp_eth_mac_new_w5500(&w5500, &macCfg);
-    esp_eth_phy_t* phy = esp_eth_phy_new_w5500(&phyCfg);
-    esp_eth_config_t cfg = ETH_DEFAULT_CONFIG(mac, phy);
-    if (!mac || !phy || esp_eth_driver_install(&cfg, &driver) != ESP_OK) {
-        ESP_LOGE(kTag, "W5500 does not answer on SPI");
-        driver = nullptr;
-        return;
+// The W5500 and its driver, up to esp_eth_start. After a failure everything
+// made here is gone again, or (only esp_eth_start failed) kept for the next try.
+bool startDriver() {
+    if (!driver) {
+        static spi_device_interface_config_t dev = {};
+        dev.mode = 0;
+        dev.clock_speed_hz = kSpiMhz * 1000 * 1000;
+        dev.spics_io_num = board::kEthCs;
+        dev.queue_size = 20;
+        eth_w5500_config_t w5500 = ETH_W5500_DEFAULT_CONFIG(SPI2_HOST, &dev);
+        w5500.int_gpio_num = board::kEthInt;
+        eth_mac_config_t macCfg = ETH_MAC_DEFAULT_CONFIG();
+        eth_phy_config_t phyCfg = ETH_PHY_DEFAULT_CONFIG();
+        phyCfg.reset_gpio_num = board::kEthRst;
+        esp_eth_mac_t* mac = esp_eth_mac_new_w5500(&w5500, &macCfg);
+        esp_eth_phy_t* phy = esp_eth_phy_new_w5500(&phyCfg);
+        esp_eth_config_t cfg = ETH_DEFAULT_CONFIG(mac, phy);
+        if (!mac || !phy || esp_eth_driver_install(&cfg, &driver) != ESP_OK) {
+            ESP_LOGE(kTag, "%s", mac && phy ? "W5500 does not answer on SPI" : "no memory for the W5500 driver");
+            driver = nullptr;
+            if (phy) phy->del(phy);
+            if (mac) mac->del(mac);
+            return false;
+        }
+        uint8_t address[6];
+        esp_read_mac(address, ESP_MAC_ETH);
+        esp_eth_ioctl(driver, ETH_CMD_S_MAC_ADDR, address);
+        makeNetif(false);
     }
-    uint8_t address[6];
-    esp_read_mac(address, ESP_MAC_ETH);
-    esp_eth_ioctl(driver, ETH_CMD_S_MAC_ADDR, address);
-    makeNetif(false);
-    esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, onEthEvent, nullptr);
-    esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, onGotIp, nullptr);
     if (esp_eth_start(driver) != ESP_OK) {
         ESP_LOGE(kTag, "Ethernet start failed");
-        driver = nullptr;
-        return;
+        esp_eth_stop(driver);   // back to stopped, so the next try can start it
+        return false;
     }
+    return true;
+}
+
+bool startServer() {
     httpd_handle_t server = nullptr;
     httpd_config_t http = HTTPD_DEFAULT_CONFIG();
     http.stack_size = 5120;
@@ -540,21 +543,63 @@ void start() {
     // Four here, and the web GUI's and /api/hw's (webui.cpp, hwapi.cpp),
     // with room to spare: a handler that does not fit is missing (logged).
     http.max_uri_handlers = 20;
-    if (httpd_start(&server, &http) == ESP_OK) {
-        addPage(server, "/status", HTTP_GET, statusPage);
-        addPage(server, "/log", HTTP_GET, logPage);
-        addPage(server, "/update", HTTP_GET, updatePage);
-        addPage(server, "/update", HTTP_POST, upload);
-        webui::begin(server);
-        serverUp = true;
+    const esp_err_t e = httpd_start(&server, &http);
+    if (e != ESP_OK) {
+        ESP_LOGE(kTag, "web server did not start: %s", esp_err_to_name(e));
+        return false;
+    }
+    addPage(server, "/status", HTTP_GET, statusPage);
+    addPage(server, "/log", HTTP_GET, logPage);
+    addPage(server, "/update", HTTP_GET, updatePage);
+    addPage(server, "/update", HTTP_POST, upload);
+    webui::begin(server);
+    return true;
+}
+
+// What is not up yet of the two; startFailed tells the LEDs and the watch task.
+void start() {
+    if (!driverUp) driverUp = startDriver();
+    if (driverUp && !serverUp) serverUp = startServer();
+    startFailed = !serverUp;
+}
+
+// A later try, in a task of its own: the watch task's stack is too small.
+void retryTask(void*) {
+    ESP_LOGW(kTag, "trying to start %s again", driverUp ? "the web server" : "Ethernet");
+    start();
+    if (!startFailed) ESP_LOGW(kTag, "Ethernet and the web server are up");
+    retrying = false;
+    vTaskDelete(nullptr);
+}
+
+// Not during a race: the W5500 shares its SPI bus with the LoRa radio.
+void retryStep(int64_t now) {
+    static ethpower::Retry retry;
+    static bool counted = false;   // the last failure, in retry
+    if (!startFailed || retrying) return;
+    if (!counted) {
+        counted = true;
+        retry.failed(now);
+    }
+    if (!retry.due(now) || timing::raceRunning()) return;
+    counted = false;
+    retrying = true;
+    if (xTaskCreate(retryTask, "eth_start", 6144, nullptr, c5lt::kTaskPriority, nullptr) != pdPASS) {
+        ESP_LOGE(kTag, "no memory to start Ethernet again");
+        retrying = false;
     }
 }
 
 }  // namespace
 
 void begin() {
+    esp_netif_init();
+    esp_event_loop_create_default();
+    esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, onEthEvent, nullptr);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, onGotIp, nullptr);
     start();
-    // Also without Ethernet: the boot policy (a new image's trial) runs there.
+    // Also without Ethernet: the boot policy (a new image's trial) and the
+    // next try to start it run there.
     xTaskCreate(watchTask, "eth_watch", 3072, nullptr, c5lt::kTaskPriority, nullptr);
 }
 
@@ -564,12 +609,16 @@ void setSlowLooks(bool slow) { slowLooks = slow; }
 
 bool phyPowered() { return phyOn; }
 
+bool failed() { return startFailed; }
+
+bool updating() { return uploading; }
+
 bool linkInfo(int* speedMbit, uint32_t* ipv4NetworkOrder, bool* directCable, int* drops) {
     *directCable = direct;
     *drops = linkDrops;
     *ipv4NetworkOrder = haveIp ? ip.ip.addr : 0;
     *speedMbit = 0;
-    if (!driver || !linkUp) return false;
+    if (!driverUp || !linkUp) return false;
     eth_speed_t speed = ETH_SPEED_10M;
     esp_eth_ioctl(driver, ETH_CMD_G_SPEED, &speed);
     *speedMbit = speed == ETH_SPEED_100M ? 100 : 10;
@@ -579,7 +628,7 @@ bool linkInfo(int* speedMbit, uint32_t* ipv4NetworkOrder, bool* directCable, int
 size_t describe(char* out, size_t cap) {
     if (!cap) return 0;
     int n;
-    if (!driver) {
+    if (!driverUp) {
         n = snprintf(out, cap, "Ethernet: not running (see /log)\n");
     } else if (!linkUp) {
         n = snprintf(out, cap, "Ethernet: no link\n");

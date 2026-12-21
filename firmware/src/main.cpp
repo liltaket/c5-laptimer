@@ -24,6 +24,7 @@
 #include "radio.h"
 #include "saving.h"
 #include "scan_core.h"
+#include "storage.h"
 #include "sdkconfig.h"
 #include "timing.h"
 
@@ -39,6 +40,23 @@ constexpr dump::Mode kScanDump = dump::Mode::Direct;
 
 // The scan's meter, in main SRAM (faster than LP RAM).
 mp::BandMeter scanMeter;
+
+// Whether a dump shows noise from the receiver, at the scan's gain. Without
+// a label nothing is logged.
+bool dumpLooksLive(const char* label, const mp::BandMeter& meter) {
+    mp::MeterResult r;
+    int64_t t;
+    bool fb;
+    radio::forceGain(scan::kDefaultGain);
+    radio::hop(5658 - kOffsetMhz);   // Raceband R1
+    esp_rom_delay_us(2000);
+    bool ok = dump::capture(meter.samples(), dump::Mode::Stock, &t, &fb);
+    if (ok) meter.measure(dump::words(), scan::kDefaultGain, r);
+    bool live = ok && r.db > -20 && r.gainMismatch == 0;
+    if (label) ESP_LOGW(kTag, "%s: complete=%d db=%.2f dc=%.2f/%.2f gainfield=%d (bad %d) -> %s", label, ok, ok ? r.db : 0.0f,
+             r.dcI, r.dcQ, ok ? mp::wordGain(dump::words()[0]) : -1, r.gainMismatch, live ? "live" : "NOT live");
+    return live;
+}
 
 // The radio along the scan's path: hopNoWait (the PLL has settled when it
 // returns, so no settle delay) and a short capture measured in one pass.
@@ -59,26 +77,22 @@ public:
         if (ok) *db = scanMeter.power((const uint32_t*)dump::words());
         return ok;
     }
+    bool check() override {
+        // Without Wi-Fi or the meter's tables only a restart helps.
+        if (!usable) return false;
+        // The scan's own meter: the boot check's tables are gone. Not
+        // logged: it runs every few seconds while the fault lasts.
+        if (dumpLooksLive(nullptr, scanMeter) && dump::seed(kCheckSamples)) return true;
+        radio::txOff();
+        radio::rxOn();
+        return dumpLooksLive(nullptr, scanMeter) && dump::seed(kCheckSamples);
+    }
     int gainMax() override { return radio::gainMax(); }
+    bool usable = false;   // Wi-Fi is up and the meter has its tables
 };
 ScanRadio scanRadio;
 
 // ---- boot check: are dumps live without the extra RX-on calls? ------------
-
-bool dumpLooksLive(const char* label, const mp::BandMeter& meter) {
-    mp::MeterResult r;
-    int64_t t;
-    bool fb;
-    radio::forceGain(scan::kDefaultGain);
-    radio::hop(5658 - kOffsetMhz);   // Raceband R1
-    esp_rom_delay_us(2000);
-    bool ok = dump::capture(kCheckSamples, dump::Mode::Stock, &t, &fb);
-    if (ok) meter.measure(dump::words(), scan::kDefaultGain, r);
-    bool live = ok && r.db > -20 && r.gainMismatch == 0;
-    ESP_LOGW(kTag, "%s: complete=%d db=%.2f dc=%.2f/%.2f gainfield=%d (bad %d) -> %s", label, ok, ok ? r.db : 0.0f,
-             r.dcI, r.dcQ, ok ? mp::wordGain(dump::words()[0]) : -1, r.gainMismatch, live ? "live" : "NOT live");
-    return live;
-}
 
 // Returns false if the radio didn't come up (no Wi-Fi, no meter memory or no
 // live dumps).
@@ -92,6 +106,7 @@ bool bringUp() {
     bool wifi = radio::begin(kBwMode);
     ESP_LOGW(kTag, "wifi=%d gainmax=%d xtalsel=%u trim=%d", wifi, radio::gainMax(), radio::xtalSel(),
              radio::freqTrim());
+    scanRadio.usable = meters && wifi;
     // First without any extra calls, then with TX forced off (kept as a
     // safety measure), and only if still flat, with the RX-on calls.
     dumpLooksLive("plain", check);
@@ -143,6 +158,7 @@ extern "C" void app_main(void) {
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     };
     heap("start");
+    storage::begin();   // before the modules below read their settings
     // The cells have no protection board: the charge limits and the
     // low-battery cut-off run in every mode, safe mode included.
     power::begin();
@@ -151,7 +167,7 @@ extern "C" void app_main(void) {
     heap("charger");
     // Update mode (ota_esp.h): only the LoRa task besides the power guard,
     // for the memory the update needs. Before safe mode: the manifest is
-    // taken as it is read, so a start that fails here is safe mode next.
+    // taken as it is read, so a start that fails here is a normal one next.
     uint8_t manifest[ota::kManifestBytes];
     if (otaesp::takeManifest(manifest)) {
         c5lt::spiBus();

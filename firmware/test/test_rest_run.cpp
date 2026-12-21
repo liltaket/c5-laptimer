@@ -60,6 +60,7 @@ hw::SavingSettings get() { return hw::SavingSettings(); }
 }  // namespace saving
 
 struct Radio : scan::RadioPort {
+    bool check() override { return true; }
     void hop(int, int) override {}
     bool measure(float* db, uint32_t* us) override { return *db = 0, *us = 0, true; }
     int gainMax() override { return 89; }

@@ -16,4 +16,6 @@ bool step(int64_t nowUs, bool raceRunning);
 void activity(int64_t nowUs);
 // One look at the enabled seats, then sleeps until the next look.
 void look(scan::Core& scan, const laprf::Core& core);
+// Whether it rests now: the levels stand still then. Any task.
+bool active();
 }  // namespace rest

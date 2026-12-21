@@ -27,6 +27,12 @@ struct FakeRadio : scan::RadioPort {
     float slotLevel[8] = {};
     bool useSlotLevel = false;
     uint32_t clock = 1000;
+    bool live = true;
+    int checked = 0;
+    bool check() override {
+        ++checked;
+        return live;
+    }
     void hop(int mhz, int g) override {
         hops.push_back(mhz);
         hopGains.push_back(g);
@@ -157,24 +163,68 @@ int main() {
         radio.failMeasure = true;
         core.cycle(0);
         CHECK(got.size() == 40 && core.failedDumps == 2 && core.state() == scan::State::Scan);
-        for (int i = 0; i < 100; ++i) core.cycle(0);
+        uint32_t now = 0xFFFFFF00u;   // the clock wraps on the way
+        for (int i = 0; i < 100; ++i) core.cycle(now);
         CHECK(core.state() == scan::State::ErrRf && core.failedDumps == (uint32_t)scan::kFailsForErrRf);
         size_t hops = radio.hops.size();
-        core.cycle(0);
-        CHECK(radio.hops.size() == hops);   // stopped
+        core.cycle(now);
+        CHECK(radio.hops.size() == hops && radio.checked == 0);   // stopped
+        core.cycle(now += scan::kRecheckUs - 1);
+        CHECK(radio.checked == 0);
+        // Still dead: checked again every kRecheckUs.
+        radio.live = false;
+        core.cycle(now += 1);
+        core.cycle(now += 1000);
+        CHECK(radio.checked == 1 && core.state() == scan::State::ErrRf);
+        // A new list does not end the fault, but has the radio checked at once.
+        CHECK(core.setFrequencies(two) && core.state() == scan::State::ErrRf);
+        core.cycle(now += 1000);
+        CHECK(radio.checked == 2 && core.state() == scan::State::ErrRf && radio.hops.size() == hops);
+        // Back: the scan goes on by itself, without a new list.
+        radio.live = true;
         radio.failMeasure = false;
-        CHECK(core.setFrequencies(two) && core.state() == scan::State::Scan);   // a new list recovers
-        core.cycle(0);
-        CHECK(got.size() == 42);
+        core.cycle(now += scan::kRecheckUs);
+        CHECK(radio.checked == 3 && core.state() == scan::State::Scan && got.size() == 42);
+        // The next fault waits its time again before the first check.
+        radio.failMeasure = true;
+        for (int i = 0; i < 30; ++i) core.cycle(now += 1000);
+        CHECK(core.state() == scan::State::ErrRf && radio.checked == 3);
     }
 
-    // ---- a radio that failed at boot still scans once given a list ----
+    // ---- a radio that failed at boot: a fault until a check finds it live ----
     {
         FakeRadio radio;
+        radio.live = false;
         scan::Core core(radio, scan::kDefaultGain, false);
         CHECK(core.state() == scan::State::ErrRf);
-        core.setFrequencies(kRaceband);
-        CHECK(core.state() == scan::State::Scan);
+        core.setFrequencies(kRaceband);   // the seats are loaded: no recovery
+        CHECK(core.state() == scan::State::ErrRf);
+        core.cycle(1000);
+        CHECK(core.state() == scan::State::ErrRf && radio.checked == 1 && radio.hops.empty());
+        radio.live = true;
+        core.recheck(1000 + scan::kRecheckUs);   // at rest, without a cycle
+        CHECK(core.state() == scan::State::Scan && core.mask() == 0xFF);
+        // Without a seat on, the fault ends in Idle.
+        scan::Core idle(radio, scan::kDefaultGain, false);
+        idle.recheck(0);
+        idle.recheck(scan::kRecheckUs);
+        CHECK(idle.state() == scan::State::Idle);
+    }
+
+    // ---- a retuned slot starts its filter again, the others go on ----
+    {
+        FakeRadio radio;
+        scan::Core core(radio, scan::kDefaultGain, true);
+        uint16_t two[8] = {5658, 5695, 0, 0, 0, 0, 0, 0};
+        core.setFrequencies(two);
+        for (int i = 0; i < 20; ++i) core.cycle(0);
+        got.clear();
+        core.onSample = record;
+        radio.level = 40;
+        two[1] = 5732;
+        core.setFrequencies(two);
+        core.cycle(0);
+        CHECK(got.size() == 2 && got[0].rssi < got[1].rssi && got[1].rssi == scan::Core::rssiFromDb(40));
     }
 
     // ---- probe: one raw reading of an enabled slot, no filter, no sample ----

@@ -59,4 +59,21 @@ private:
     uint32_t probes_ = 0;
 };
 
+// When to try Ethernet and the web server again after they failed to start:
+// after kFirstGapUs, then twice as long each time, up to kLastGapUs.
+class Retry {
+public:
+    static constexpr int64_t kFirstGapUs = 10LL * 1000000;
+    static constexpr int64_t kLastGapUs = 10LL * 60 * 1000000;
+    // A try failed.
+    void failed(int64_t nowUs) {
+        nextUs_ = nowUs + gapUs_;
+        gapUs_ = gapUs_ * 2 < kLastGapUs ? gapUs_ * 2 : kLastGapUs;
+    }
+    bool due(int64_t nowUs) const { return nowUs >= nextUs_; }
+
+private:
+    int64_t nextUs_ = 0, gapUs_ = kFirstGapUs;
+};
+
 }  // namespace ethpower
