@@ -62,6 +62,7 @@ QueueHandle_t events;
 Settings current;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 volatile bool radioFault = false;
+volatile bool updating = false;
 volatile sig::Lights lights = sig::Lights::All;
 LabStatus labShown;   // under lock
 bool beepReady = false;
@@ -342,6 +343,7 @@ void task(void*) {
         }
         status.lowBattery = p.low;
         status.turningOff = p.turningOff;
+        status.updating = updating;
         status.battery = !ext;
         status.charge = chargeShown(p, now - outsideMs < kChargeStartMs);
         status.batPct = p.batPct.known ? (int8_t)p.batPct.value : -1;
@@ -483,6 +485,26 @@ void setRadioFault(bool fault) { radioFault = fault; }
 void setLights(Lights l) {
     lights = l;
     post(kWake);
+}
+
+void setUpdating(bool on) {
+    updating = on;
+    post(kWake);
+}
+
+void updateTick() {
+    static uint32_t lastMs = 0;
+    uint32_t now = nowMs();
+    if (lastMs && now - lastMs < 40) return;
+    hw::Power p;
+    power::snapshot(p);
+    if (!outside(p)) return;   // no LED power on battery on this board revision
+    if (!rmtUp()) return;
+    sig::Frame f;
+    const int level = p.source == hw::Source::Poe ? sig::kMaxLevelPoe * sig::kStillPct / 100
+                                                  : sig::kMaxLevel * sig::kStillPct / 100;
+    sig::drawUpdating(f, now, level);
+    if (send(f.grb)) lastMs = now;
 }
 
 void lab(const sig::Lab& l) {

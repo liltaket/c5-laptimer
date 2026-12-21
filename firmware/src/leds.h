@@ -21,6 +21,13 @@ void selfTestLeds();
 using Lights = sig::Lights;
 void setLights(Lights l);
 
+// Firmware update indicator: shows the cyan chase (signals.h) and suppresses
+// lost-link/offline blinks. In normal mode, call setUpdating(true/false) from
+// any task. In update mode (where begin() does not run), call updateTick()
+// between flash writes so no extra task or heap is needed.
+void setUpdating(bool on);
+void updateTick();
+
 // The lab (ledlab.cpp, signals.h): shown at once, from any task. It ends by
 // itself kLabMs after the last lab(), or when the timer reaches kLabHotC.
 constexpr float kLabHotC = 75;   // inside the temperature sensor's range (power.cpp: -10 to 80 C)

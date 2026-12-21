@@ -1,8 +1,8 @@
 // What the 17 LEDs and the buzzer show, as data: leds.cpp sends each frame to
 // the LEDs and sets the buzzer's tone. One thing at a time, by priority:
 //
-//   LEDs:   lab > self-test walk > turning off > race start/stop > pass flash >
-//           error pattern > charge gauge > idle colour
+//   LEDs:   lab > self-test walk > turning off > updating > race start/stop >
+//           pass flash > error pattern > charge gauge > idle colour
 //   The idle colour only on outside power: on the battery (or before the
 //   power source is known) the ring stays dark when nothing happens.
 //   buzzer: self-test tones > race start/stop > ready chime > pass beep
@@ -93,6 +93,7 @@ struct Status {
     bool offline = false;
     bool baseLost = false;   // a base station polled this timer, and has stopped
     bool turningOff = false;
+    bool updating = false;   // firmware update in progress (suppresses lost-link errors)
     bool battery = false;   // on the battery, or the source not known yet: no idle colour
     Charge charge = Charge::None;
     int8_t batPct = -1;   // -1: unknown, then the whole ring pulses
@@ -184,5 +185,9 @@ constexpr int32_t kRiseMs = 200, kFallMs = 350, kBlink2Ms = 180;
 // back over the last kBreathDipMs of every kBreathMs.
 constexpr uint32_t kBreathMs = 3200, kBreathDipMs = 1100;
 constexpr float kBreathLow = 0.3f;
+// Firmware update chase: one turn round the ring in cyan, suppressing
+// lost-link/offline blinks.
+constexpr uint32_t kUpdateSpinMs = 1400;
+void drawUpdating(Frame& f, uint32_t nowMs, int level);
 
 }  // namespace sig

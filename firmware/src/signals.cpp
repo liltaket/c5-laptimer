@@ -161,6 +161,19 @@ bool Smoother::apply(Frame& f, uint32_t nowMs) {
     return moving;
 }
 
+void drawUpdating(Frame& f, uint32_t nowMs, int level) {
+    f = Frame();
+    const float head = (float)(nowMs % kUpdateSpinMs) * kSegments / kUpdateSpinMs;
+    constexpr float kTail = 3.0f;
+    for (int k = 0; k < kSegments; ++k)
+        for (int j = 0; j < kRing[k].count; ++j) {
+            float d = head - place(k, j);
+            while (d < 0) d += kSegments;
+            while (d >= kSegments) d -= kSegments;
+            if (d < kTail) put(f, kRing[k].first + j, kCyan, shade(level, ease(1.0f - d / kTail)));
+        }
+}
+
 Error topError(const Status& s) {
     if (s.lowBattery) return Error::LowBattery;
     if (s.radioFault) return Error::RadioFault;
@@ -216,6 +229,9 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         // dark: the 5 V rail may be off
     } else if (status.turningOff) {   // red, draining from the full ring each second
         sweep(out, kSweepEnd * (1000 - nowMs % 1000) / 1000, kRed, level);
+        moving = true;
+    } else if (status.updating) {   // cyan chase: hides lost-link/offline blinks during an update
+        drawUpdating(out, nowMs, level);
         moving = true;
     } else if (start_.active(nowMs, kStartMs)) {
         // A start light: a third of the ring red per beep, then all green.
