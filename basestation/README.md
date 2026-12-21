@@ -122,9 +122,17 @@ settings and hardware. Its Signal view shows each channel's 5.8 GHz level
 against its trigger level, and the link button in the header rates the gate
 link as strong, good, weak or no link.
 
-The page keeps pilot names, colours and lap rules in the browser; the seats
-(on, frequency, trigger level) are the timer's own and are set over the link.
-Lap times come from the timer's clock, not from when packets arrive.
+The page keeps pilot names and colours in the browser; the seats (on,
+frequency, trigger level) and the race session (its format and rounds,
+`firmware/src/race_logic.h`) are the timer's own and are set over the link.
+The base station reads the session in pages whenever the timer's status
+says it changed. Lap times come from the timer's clock, not from when
+packets arrive; `timer.utc` gives the time of day from the timer's GPS.
+
+**Update the base station before the timer.** A base station from before
+the race session refuses the newer timer's status: passes and commands
+still work, but its page loses the timer's battery, GPS and race state. A
+new base station works with an older timer.
 
 ## Updating the timer over the link
 

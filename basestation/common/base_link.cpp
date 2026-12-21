@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "../../firmware/src/power_logic.h"
+#include "../../firmware/src/race_json.h"
 #include "../../firmware/src/saving_logic.h"
 
 namespace base {
@@ -51,35 +52,6 @@ int error(const char* why, char* out, size_t cap, size_t* len) {
 
 }  // namespace
 
-bool formText(const char* form, const char* key, char* out, size_t cap) {
-    if (!form || !cap) return false;
-    size_t k = strlen(key);
-    for (const char* p = form; *p;) {
-        if (!strncmp(p, key, k) && p[k] == '=') {
-            p += k + 1;
-            size_t n = strcspn(p, "&");
-            if (n >= cap) return false;
-            memcpy(out, p, n);
-            out[n] = 0;
-            return true;
-        }
-        const char* amp = strchr(p, '&');
-        if (!amp) break;
-        p = amp + 1;
-    }
-    return false;
-}
-
-bool formInt(const char* form, const char* key, long* out) {
-    char text[16];
-    if (!formText(form, key, text, sizeof text) || !text[0]) return false;
-    char* end;
-    long v = strtol(text, &end, 10);
-    if (*end) return false;
-    *out = v;
-    return true;
-}
-
 void Link::setModem(const char* info) {
     size_t i = 0;
     for (; info[i] && i + 1 < sizeof modem_; ++i) {
@@ -121,6 +93,62 @@ void Link::lostPoll(uint32_t nowMs) {
     ++lost_;
     lossBits_ = (lossBits_ << 1) | 1;
     if (lossSeen_ < 32) ++lossSeen_;
+}
+
+bool Link::raceAsked() const {
+    for (unsigned i = 0; i < cmdCount_; ++i)
+        if (cmds_[i].cmd == gate::kCmdGetRace) return true;
+    return false;
+}
+
+uint32_t Link::random() {   // xorshift32
+    random_ ^= random_ << 13;
+    random_ ^= random_ >> 17;
+    random_ ^= random_ << 5;
+    return random_;
+}
+
+// The next read of the session, one page at a time: its header when the
+// status named a change, then the rounds not held as ended. A read given up
+// (kCmdExpireMs) is asked again here.
+void Link::followRace(uint32_t nowMs) {
+    if (quiet_ || !haveRace_ || raceAsked()) return;
+    uint8_t first;
+    if (needHeader_) first = gate::kRaceHeader;
+    else if (fetchingSum_ && fetchFrom_ < timerRounds_) first = (uint8_t)fetchFrom_;
+    else return;
+    command(gate::kCmdGetRace, &first, 1, nowMs);
+}
+
+void Link::storeRace(const gate::Reply& r) {
+    if (r.first == gate::kRaceHeader) {
+        needHeader_ = false;
+        // A new session: none of the rounds held is in it.
+        if (haveFormat_ && r.session != session_) heldRounds_ = 0;
+        haveFormat_ = true;
+        session_ = r.session;
+        raceState_ = r.raceState;
+        format_ = r.format;
+        nextMs_ = r.nextMs;
+        timerRounds_ = r.roundCount;
+        // An ended round never changes, nor its place, until the timer holds
+        // kRounds and each new one pushes the oldest out: then all again.
+        unsigned held = heldRounds_ < timerRounds_ ? heldRounds_ : timerRounds_;
+        if (timerRounds_ == racelogic::kRounds) held = 0;
+        fetchFrom_ = 0;
+        while (fetchFrom_ < held && rounds_[fetchFrom_].endMs) ++fetchFrom_;
+        heldRounds_ = fetchFrom_;
+    } else {
+        if (r.first != fetchFrom_) return;   // not the page asked for last: asked again
+        for (unsigned k = 0; k < r.count; ++k) rounds_[r.first + k] = r.rounds[k];
+        fetchFrom_ = r.first + r.count;
+        heldRounds_ = fetchFrom_;
+        if (!r.count) fetchFrom_ = timerRounds_;   // nothing more
+    }
+    if (!needHeader_ && fetchFrom_ >= timerRounds_) {
+        syncedSum_ = fetchingSum_;
+        fetchingSum_ = 0;
+    }
 }
 
 bool Link::slotsAsked() const {
@@ -189,7 +217,8 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
 }
 
 bool Link::busy(uint32_t nowMs) const {
-    return race_ != gate::kRaceStopped || waiting_ || cmdCount_ ||
+    return race_ != gate::kRaceStopped || lapRFRace_ || (haveFormat_ && raceState_ != racelogic::State::Idle) ||
+           waiting_ || cmdCount_ ||
            (havePassMs_ && nowMs - lastPassMs_ < kBusyAfterPassMs) || (haveCmdMs_ && nowMs - lastCmdMs_ < kBusyAfterCmdMs);
 }
 
@@ -253,6 +282,10 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveOffset_ = false;
         haveHeard_ = false;
         haveUpSnr_ = false;
+        haveRace_ = haveFormat_ = needHeader_ = false;
+        raceSum_ = syncedSum_ = fetchingSum_ = 0;
+        timerRounds_ = heldRounds_ = fetchFrom_ = 0;
+        utcMs_ = 0;
         dirCount_ = dirNext_ = 0;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         for (unsigned i = 0; i < cmdCount_; ++i) cmds_[i].seq = 0;
@@ -272,6 +305,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
             uint8_t page = (uint8_t)(done.args[0] / gate::kSlotsPerReply * gate::kSlotsPerReply);
             command(gate::kCmdGetSlots, &page, 1, nowMs);
         }
+        // A round the timer no longer holds: the session changed meanwhile.
+        if (done.cmd == gate::kCmdGetRace && r.type != lorapkt::kTypeGateRace) needHeader_ = true;
     }
     switch (r.type) {
     case lorapkt::kTypeGateStatus:
@@ -298,6 +333,15 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveSaving_ = r.haveSaving;
         saving_ = r.saving;
         memcpy(levels_, r.levels, sizeof levels_);
+        haveRace_ = r.haveRace;
+        if (r.haveRace) {
+            utcMs_ = r.utcMs;
+            raceSum_ = r.raceSum;
+            if (raceSum_ != syncedSum_ && raceSum_ != fetchingSum_) {
+                fetchingSum_ = raceSum_;
+                needHeader_ = true;
+            }
+        }
         // The seats changed at the timer, or a read of them was given up
         // (the timer answers one only once its scan runs the seats): read
         // them again, once.
@@ -323,7 +367,11 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         for (unsigned i = 0; i < gate::kSlotsPerReply; ++i) slots_[r.first + i] = r.slots[i];
         slotPages_ |= (uint8_t)(1u << (r.first / gate::kSlotsPerReply));
         break;
+    case lorapkt::kTypeGateRace:
+        storeRace(r);
+        break;
     }
+    followRace(nowMs);
 }
 
 bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
@@ -369,11 +417,29 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
     if (!formText(form, "cmd", name, sizeof name)) return error("need cmd", out, cap, len);
     bool ok;
     if (!strcmp(name, "start")) {
-        long delay = 0;
-        if (formInt(form, "delay", &delay) && (delay < 0 || delay > 60000))
+        long delay = -1, final = 0, laps = 0;
+        if (formInt(form, "delay", &delay) && (delay < 0 || delay > (long)racelogic::kMaxDelayMs))
             return error("delay must be 0-60000 ms", out, cap, len);
-        uint8_t a[2] = {(uint8_t)delay, (uint8_t)(delay >> 8)};
-        ok = command(gate::kCmdRaceStart, a, 2, nowMs);
+        formInt(form, "final", &final);
+        if (final && (!formInt(form, "laps", &laps) || laps < 1 || laps > 50))
+            return error("a final needs laps 1-50", out, cap, len);
+        if (final && !raceFormat()) return error("the timer runs no finals (older firmware)", out, cap, len);
+        if (lapRFRace_) return error("a LapRF client (LiveTime) runs a race", out, cap, len);
+        // Always an explicit delay, which every timer takes: the format's
+        // random one, or the default format's from an older timer.
+        if (delay < 0) delay = racelogic::delayFor(raceFormat() ? *raceFormat() : racelogic::Format(), random());
+        uint8_t a[3] = {(uint8_t)delay, (uint8_t)(delay >> 8), (uint8_t)laps};
+        ok = command(gate::kCmdRaceStart, a, final ? 3 : 2, nowMs);
+    } else if (!strcmp(name, "format")) {
+        if (!raceFormat()) return error("the timer's race format is not known yet", out, cap, len);
+        racelogic::Format f = format_;
+        if (const char* why = racejson::fromForm(form, f)) return error(why, out, cap, len);
+        uint8_t a[gate::kRaceFormatArgs];
+        gate::raceFormatArgs(f, a);
+        ok = command(gate::kCmdRaceFormat, a, sizeof a, nowMs);
+    } else if (!strcmp(name, "session")) {
+        if (!haveRace_) return error("the timer keeps no session (older firmware)", out, cap, len);
+        ok = command(gate::kCmdRaceClear, nullptr, 0, nowMs);
     } else if (!strcmp(name, "stop")) {
         ok = command(gate::kCmdRaceStop, nullptr, 0, nowMs);
     } else if (!strcmp(name, "slot")) {
@@ -494,7 +560,10 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         j.add(",\"saving\":");
         if (haveStatus_ && haveSaving_) j.saving(saving_);
         else j.add("null");
-        j.add(",");
+        if (haveStatus_ && haveRace_ && utcMs_)
+            j.add(",\"utc\":%llu", (unsigned long long)(utcMs_ + (nowMs - timerAtMs_)));
+        else j.add(",\"utc\":null");
+        j.add(",\"laprf\":{\"client\":%s,\"race\":%u},", lapRFClient_ ? "true" : "false", lapRFRace_);
         if (haveStatus_ && haveLevels_) {
             j.add("\"levels\":[");
             for (unsigned i = 0; i < gate::kSeats; ++i) j.add("%s%u", i ? "," : "", levels_[i]);
@@ -513,6 +582,20 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         j.add("],");
     } else {
         j.add("\"slots\":null,");
+    }
+    if (raceFormat()) {
+        j.add("\"race\":{");
+        j.written(j.full ? 0 : racejson::state(session_, raceState_, nextMs_, j.out + j.n, j.cap - j.n));
+        j.add(",\"format\":");
+        j.written(j.full ? 0 : racejson::format(format_, j.out + j.n, j.cap - j.n));
+        j.add(",\"rounds\":[");
+        for (unsigned i = 0; i < heldRounds_; ++i) {
+            if (i) j.add(",");
+            j.written(j.full ? 0 : racejson::round(rounds_[i], j.out + j.n, j.cap - j.n));
+        }
+        j.add("]},");
+    } else {
+        j.add("\"race\":null,");
     }
     j.add("\"cmd\":{\"pending\":%u,\"failed\":%lu,\"error\":", cmdCount_, (unsigned long)cmdFailed_);
     if (cmdError_) j.add("\"%s\"},", cmdError_);

@@ -26,6 +26,9 @@ struct Timer {
     gate::SetSlot lastSlot = {};
     uint32_t applyAtMs = 0;
     uint8_t heard = 0;   // polls for it, as lora.cpp counts them
+    racelogic::Session session;   // the timer's own race, as race.cpp runs it
+    uint8_t lapRF = 0;            // the base station's LapRF client's race, as told
+    bool older = false;           // answers as a timer from before the race session
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
@@ -46,9 +49,16 @@ struct Timer {
         if (fresh) {
             uint16_t d;
             gate::SetSlot s;
-            if (gate::raceStartDelay(q, &d)) ++starts, lastDelay = d, state.race = gate::kRaceRunning,
-                                             state.raceStartMs = state.nowMs + d;
-            if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped;
+            if (gate::raceStartDelay(q, &d)) {
+                ++starts, lastDelay = d, state.race = gate::kRaceRunning, state.raceStartMs = state.nowMs + d;
+                uint8_t laps = gate::raceStartFinalLaps(q);
+                if (!older) session.start(state.nowMs, d, laps != 0, laps);
+            }
+            racelogic::Format f;
+            if (!older && gate::raceFormatArgs(q, f)) session.setFormat(f);
+            if (!older && q.cmd == gate::kCmdRaceClear) session.clear();
+            if (!older && q.cmd == gate::kCmdLapRFRace && q.argLen == 1) lapRF = q.args[0];
+            if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped, session.stop(state.nowMs);
             hw::PowerSettings ps;
             if (gate::powerArgs(q, ps)) ++powerSets, state.power.settings = ps;
             hw::SavingSettings v;
@@ -64,7 +74,25 @@ struct Timer {
         }
         if (fresh && (q.cmd != gate::kCmdGetSlots || state.slotsCurrent)) station.done(q);
         state.pollRssi = -80;
-        return station.reply(q, state, 1, out, sx::kMaxPayload);
+        session.step(state.nowMs, 0, lapRF != 0);
+        static racelogic::Round rounds[racelogic::kRounds];
+        for (unsigned i = 0; i < session.roundCount(); ++i) rounds[i] = session.round(i);
+        state.session.state = session.state();
+        state.session.format = session.format();
+        state.session.nextMs = session.nextMs();
+        state.session.count = session.roundCount();
+        state.session.rounds = rounds;
+        state.session.changes = session.changes();
+        state.session.id = session.id();
+        size_t m = station.reply(q, state, 1, out, sx::kMaxPayload);
+        if (!older || !m) return m;
+        // A timer from before: its status ends before the race part, and it
+        // has no race replies.
+        lorapkt::Packet r;
+        lorapkt::decode(out, m, r);
+        if (r.type == lorapkt::kTypeGateRace) return 0;
+        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 7);
+        return lorapkt::encode(r.type, r.seq, r.body, r.len, out, sx::kMaxPayload);
     }
 };
 
@@ -128,7 +156,7 @@ struct Air {
     }
     bool lostDown() { return loseDown || (loseDownEvery && ++replies % loseDownEvery == 0); }
     std::string api(const char* method, const char* path, const char* form, int* status = nullptr) {
-        char out[8192];
+        char out[16384];
         size_t len;
         int s = link.api(method, path, form, now, out, sizeof out, &len);
         if (status) *status = s;
@@ -374,10 +402,10 @@ static void testClockReadBefore() {
     size_t n = link.poll(now, out, sizeof out);
     CHECK(n > 0);
     link.sendDone(true, now + 100);
-    size_t m = t.answer(out, n, answer);   // the timer's first answer: the base asks for the seats
+    size_t m = t.answer(out, n, answer);   // the timer's first answer: the base asks for the seats and the session
     link.received(answer, m, -60, 8, now + 250);
-    CHECK(link.pendingCommands() == 2);
-    CHECK(link.poll(now + 249, out, sizeof out) == 0 && link.pendingCommands() == 2 && link.failedCommands() == 0);
+    CHECK(link.pendingCommands() == 3);
+    CHECK(link.poll(now + 249, out, sizeof out) == 0 && link.pendingCommands() == 3 && link.failedCommands() == 0);
     n = link.poll(now + 250 + base::kPollGapMs, out, sizeof out);
     lorapkt::Packet pkt;
     gate::Poll q;
@@ -605,6 +633,109 @@ static void testStartBeforeSeatReads() {
     CHECK(t.starts == 1 && t.slotSets <= 1 && a.now - start <= 3 * cycleMs(a));
 }
 
+// The timer's race session through the link: read when the status says it
+// changed, set from the page, rounds in pages, a new session, GPS time.
+static void testRaceSession() {
+    Timer t(31);
+    t.state.utcMs = 1797811200000ULL;
+    Air a(&t);
+    a.run(1500);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"race\":{\"session\":1,\"state\":\"idle\",\"next\":null,\"format\":{\"end_by\":\"laps\",\"laps\":3,"));
+    CHECK(has(s, "\"rounds\":[]}") && has(s, "\"laprf\":{\"client\":false,\"race\":0}"));
+    CHECK(a.link.raceCurrent());
+    // UTC at timer.now, the time since the status added.
+    CHECK(has(s, "\"utc\":1797811200"));
+
+    // The format from the page, what is left out as the timer has it.
+    int status;
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=format&laps=2&min_lap_ms=5000&auto=0&holeshot=0", &status),
+              "\"ok\":true") && status == 200);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=format&laps=99"), "out of range"));
+    a.run(1000);
+    CHECK(t.session.format().laps == 2 && !t.session.format().holeshot && t.session.format().minLapDs == 50);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"laps\":2,\"mins\":2,\"holeshot\":false") && a.link.raceCurrent());
+
+    // A round: started with the format's random delay, read while it
+    // runs, and again once it ended.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start"), "\"ok\":true"));
+    a.run(500);
+    CHECK(t.starts == 1 && t.lastDelay >= 2000 && t.lastDelay <= 5000);
+    a.run(6000);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"state\":\"running\"") && has(s, "\"rounds\":[{\"n\":1,\"final\":false,\"end_by\":\"laps\",\"laps\":2"));
+    CHECK(has(s, "\"end_ms\":null}]"));
+    uint32_t start = t.session.current()->startMs;
+    t.session.pass(0, start + 6000);
+    t.session.pass(0, start + 12000);
+    a.run(1000);
+    CHECK(t.session.state() == racelogic::State::Idle);
+    s = a.api("GET", "/api/state", "");
+    char want[48];
+    snprintf(want, sizeof want, "\"end_ms\":%lu}]", (unsigned long)(start + 12000));
+    CHECK(has(s, "\"state\":\"idle\"") && has(s, want));
+
+    // More rounds than a page holds, and a final.
+    for (int i = 0; i < 6; ++i) {
+        t.session.start(t.state.nowMs, 0);
+        t.session.step(t.state.nowMs, 0, false);
+        t.session.stop(t.state.nowMs + 10);
+    }
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=0&final=1&laps=4"), "\"ok\":true"));
+    a.run(3000);
+    CHECK(t.session.roundCount() == 8 && a.link.roundCount() == 8 && a.link.raceCurrent());
+    CHECK(a.link.round(7).final && a.link.round(7).laps == 4 && a.link.round(6).n == 7);
+    a.api("POST", "/api/cmd", "cmd=stop");
+    a.run(1000);
+
+    // A new session: rounds from 1 again, none of the old ones shown.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=session"), "\"ok\":true"));
+    a.run(1000);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"race\":{\"session\":2,") && has(s, "\"rounds\":[]}"));
+    t.session.start(t.state.nowMs, 0);
+    a.run(1000);
+    CHECK(a.link.roundCount() == 1 && a.link.round(0).n == 1);
+
+    // No GPS time: null.
+    t.state.utcMs = 0;
+    t.session.stop(t.state.nowMs);
+    a.run(1000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"utc\":null"));
+}
+
+// A LapRF client's race at the base station: refused own starts, and the
+// page sees it.
+static void testLapRFRace() {
+    Timer t(32);
+    Air a(&t);
+    a.run(1000);
+    a.link.setLapRF(true, 2);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"laprf\":{\"client\":true,\"race\":2}"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start"), "LiveTime"));
+    CHECK(a.link.busy(a.now));
+    a.link.setLapRF(true, 0);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=0"), "\"ok\":true"));
+}
+
+// A timer from before the race session: no `race`, no format or session
+// commands, and starts as before.
+static void testOlderTimer() {
+    Timer t(33);
+    t.older = true;
+    Air a(&t);
+    a.run(1500);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"race\":null") && has(s, "\"utc\":null") && has(s, "\"slots\":[{"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=format&laps=2"), "not known"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=session"), "older firmware"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&final=1&laps=2"), "older firmware"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start"), "\"ok\":true"));
+    a.run(500);
+    CHECK(t.starts == 1 && t.lastDelay >= 2000 && t.lastDelay <= 5000 && a.link.failedCommands() == 0);
+}
+
 int main() {
     testConnectAndSlots();
     testSlotsReadAgain();
@@ -625,6 +756,9 @@ int main() {
     testPower();
     testClockReadBefore();
     testIdlePace();
+    testRaceSession();
+    testLapRFRace();
+    testOlderTimer();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
