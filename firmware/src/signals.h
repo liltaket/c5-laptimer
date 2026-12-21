@@ -11,8 +11,9 @@
 // The charge gauge, on outside power with a battery: the ring lit up to the
 // battery's percent. While it charges it breathes: lit most of the time,
 // with a slow soft dip. Green charging, amber pre-charging (nearly empty),
-// cyan held off because it is too cold (its top segment blinks), white not
-// charging, the whole ring green when full.
+// cyan held off because it is too cold and orange because it is too hot
+// (the top segment blinks in both), white not charging, the whole ring green
+// when full.
 // The LED self-test walks the ring's segments in order, one a second: the
 // first red, every fifth green, the rest white, the ones done dim.
 // The lab (/ledlab) sets any colour per LED at any level, to find which LED
@@ -77,7 +78,7 @@ struct Look {
 };
 
 enum class Lights : uint8_t { All, EventsOnly, Off };
-enum class Charge : uint8_t { None, Charging, Pre, Cold, Paused, Full };   // None: no gauge
+enum class Charge : uint8_t { None, Charging, Pre, Cold, Hot, Paused, Full };   // None: no gauge
 
 struct Status {
     bool lowBattery = false;

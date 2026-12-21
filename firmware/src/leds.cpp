@@ -98,6 +98,7 @@ sig::Charge chargeShown(const hw::Power& p) {
     bool charging = p.charge == hw::Charge::Pre || p.charge == hw::Charge::Fast;
     if (!charging && !(p.battery.known && p.battery.value)) return sig::Charge::None;
     if (p.cold) return sig::Charge::Cold;
+    if (p.hot) return sig::Charge::Hot;
     switch (p.charge) {
         case hw::Charge::Pre: return sig::Charge::Pre;
         case hw::Charge::Fast: return sig::Charge::Charging;

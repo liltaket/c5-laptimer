@@ -308,6 +308,13 @@ static void chargeGauge() {
     p.render(1500, look(), s, f);
     CHECK(lit(f) == 3);                       // its top segment blinks
 
+    s.charge = sig::Charge::Hot;              // the same in orange
+    p.render(500, look(), s, f);
+    rgb(f, seg(0), c);
+    CHECK(lit(f) == 4 && c[0] == M && c[1] == M * 50 / 255 && c[2] == 0);
+    p.render(1500, look(), s, f);
+    CHECK(lit(f) == 3);
+
     s.charge = sig::Charge::Charging;
     s.batPct = -1;                            // percent unknown: the whole ring breathes
     p.render(sig::kBreathMs - sig::kBreathDipMs / 2, look(), s, f);
@@ -493,13 +500,14 @@ static void currentLimit() {
     p.raceState(0, 6000);
     p.selfTestLeds(8000);
     const uint32_t end = 8000 + sig::kTestWalkMs + 1000;
-    for (int e = 0; e < 32; ++e) {
+    const int kStates = 8 * ((int)sig::Charge::Full + 1);   // each charge look with each error mix
+    for (int e = 0; e < kStates; ++e) {
         s.offline = e & 1;
         s.lowBattery = e & 2;
         s.turningOff = e & 4;
         s.charge = (sig::Charge)(e >> 3);
-        s.batPct = (int8_t)(e * 7 - 1);
-        if (e == 31) p.lab(lab, end - 500);
+        s.batPct = (int8_t)(e * 7 % 102 - 1);
+        if (e == kStates - 1) p.lab(lab, end - 500);
         for (uint32_t t = 0; t < end; t += 13) {
             p.render(t, l, s, f);
             CHECK(sig::estimateMa(f) <= sig::kBudgetMa);

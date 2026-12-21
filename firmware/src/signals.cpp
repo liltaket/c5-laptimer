@@ -46,7 +46,7 @@ void segments(Frame& f, int n, const uint8_t rgb[3], int level) {
 void fill(Frame& f, const uint8_t rgb[3], int level) { segments(f, kSegments, rgb, level); }
 
 const uint8_t kRed[3] = {255, 0, 0}, kGreen[3] = {0, 255, 0}, kAmber[3] = {255, 120, 0},
-              kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255};
+              kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255}, kOrange[3] = {255, 50, 0};
 
 // Transitions: every change of light eases in and out (smoothstep) and is
 // scaled by perceived brightness (gamma 2.2), so it fades rather than
@@ -115,16 +115,21 @@ bool drawError(Frame& f, Error e, uint32_t t, int level) {
 
 // The charge gauge; true if it moves.
 bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level, uint32_t* wait) {
-    const uint8_t* rgb = c == Charge::Pre ? kAmber : c == Charge::Cold ? kCyan : c == Charge::Paused ? kWhite : kGreen;
+    const uint8_t* rgb = c == Charge::Pre    ? kAmber
+                         : c == Charge::Cold ? kCyan
+                         : c == Charge::Hot  ? kOrange
+                         : c == Charge::Paused ? kWhite
+                                               : kGreen;
+    bool held = c == Charge::Cold || c == Charge::Hot;
     bool breathing = c == Charge::Charging || c == Charge::Pre;
     bool moving = breathing && breathe(nowMs, &level, wait);
     if (c == Charge::Full || pct < 0) pct = 100;   // percent unknown: the whole ring
     int n = (pct * kSegments + 50) / 100;
     n = n < 1 ? 1 : n > kSegments ? kSegments : n;
     segments(f, n - 1, rgb, level);
-    // cold: the top one blinks
-    segment(f, n - 1, rgb, c == Charge::Cold ? shade(level, envelope((int32_t)(nowMs % 2000), 1000, kRiseMs, kFallMs)) : level);
-    return moving || c == Charge::Cold;
+    // held off for the temperature: the top one blinks
+    segment(f, n - 1, rgb, held ? shade(level, envelope((int32_t)(nowMs % 2000), 1000, kRiseMs, kFallMs)) : level);
+    return moving || held;
 }
 
 }  // namespace
