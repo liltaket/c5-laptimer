@@ -460,9 +460,13 @@ static void testNoFastLink() {
     CHECK(a.updater.step() == base::Updater::Step::Failed);
     CHECK(a.updater.error() && strstr(a.updater.error(), "closer"));
     a.run(5000);
+    std::string s = a.api("GET", "");
+    CHECK(has(s, "\"resumable\":true") && t.device->updateMode());
+    a.run(base::Updater::kHoldMs);   // nobody starts it again
     CHECK(!t.device->updateMode() && t.flash.image == oldImage && a.link.linkUp(a.now) && !a.link.paused());
     CHECK(a.modem == air::kModulation);
-    std::string s = a.api("GET", "");
+    s = a.api("GET", "");
+    CHECK(has(s, "\"resumable\":false"));
     CHECK(has(s, "\"step\":\"failed\"") && has(s, "{\"name\":\"fast\",\"state\":\"failed\"}"));
 }
 
@@ -481,6 +485,7 @@ static void testTimerSilentMidway() {
     a.deaf = true;
     a.run(60000);
     CHECK(a.updater.step() == base::Updater::Step::Failed && t.device->updateMode());
+    a.run(base::Updater::kHoldMs);
     a.deaf = false;
     a.run(15000);
     CHECK(!t.device->updateMode() && a.link.linkUp(a.now) && t.flash.image[176] == 0x45);
@@ -731,6 +736,81 @@ static void testTimerRestarts() {
     }
 }
 
+// The link is gone for long in the middle: the update fails, and a start
+// again, also with the same package uploaded anew, goes on with the pieces
+// the timer still lacks. Another package starts from the beginning.
+static void testGoesOn() {
+    for (Step s : {Step::Prepare, Step::Fast, Step::Send, Step::Verify})
+        for (bool upload : {false, true}) {
+            Timer t(2100, otherImage(0x49));
+            Air a(t);
+            loadAndStart(a);
+            toStep(a, s);
+            if (s == Step::Send)
+                for (uint32_t end = a.now + 200000; a.now < end && a.updater.acked() < 2000;) a.step();
+            uint32_t had = a.updater.acked();
+            a.deaf = true;
+            a.runUpdate(120000);
+            CHECK(a.updater.step() == Step::Failed && t.device->updateMode());
+            a.deaf = false;
+            a.run(8000);
+            const char* why = nullptr;
+            if (upload) {
+                a.updater.unload();
+                a.now += 12000;
+                CHECK(a.updater.load(&a.store, &why));
+                a.run(3000);
+            }
+            char out[256];
+            size_t len;
+            CHECK(a.link.api("POST", "/api/cmd", "cmd=stop", a.now, out, sizeof out, &len) == 400);
+            CHECK(has(a.api("POST", "action=start"), "\"ok\":true"));
+            a.run(3000);
+            CHECK(a.updater.acked() >= had);
+            CHECK(finishes(a, "gone on", base::stepName(s), 0));
+            CHECK(t.flash.updateStarts == 1 && t.boots == 3);
+        }
+    Timer t(2200, otherImage(0x4A));
+    Air a(t);
+    loadAndStart(a);
+    toStep(a, Step::Send);
+    a.deaf = true;
+    a.runUpdate(120000);
+    a.deaf = false;
+    a.run(5000);
+    CHECK(has(a.api("POST", "action=cancel"), "\"ok\":true"));   // instead of waiting it out
+    a.run(5000);
+    CHECK(!t.device->updateMode() && has(a.api("GET", ""), "\"resumable\":false"));
+    CHECK(has(a.api("POST", "action=start"), "\"ok\":true"));
+    CHECK(finishes(a, "after a cancel", "send", 0) && t.flash.updateStarts == 2);
+}
+
+// The base station restarts during an update: the timer is told to leave
+// update mode as soon as it is heard, and a start right away waits for that.
+static void testStationRestarts() {
+    for (bool startAtOnce : {false, true}) {
+        Timer t(2300, otherImage(0x4B));
+        Air a(t);
+        loadAndStart(a);
+        toStep(a, Step::Send);
+        a.run(300);
+        Air b(t);
+        b.now = a.now + 3000;
+        const char* why = nullptr;
+        CHECK(b.updater.load(&b.store, &why));
+        for (uint32_t end = b.now + 20000; b.now < end && !b.link.linkUp(b.now);) b.step();
+        if (startAtOnce) {
+            CHECK(b.updater.start(b.now, &why));
+        } else {
+            b.run(8000);
+            CHECK(!t.device->updateMode() && t.boots == 3);
+            CHECK(has(b.api("GET", ""), "told to leave it"));
+            CHECK(b.updater.start(b.now, &why));
+        }
+        CHECK(finishes(b, "station restarted", "send", 0));
+    }
+}
+
 // While the update runs the timer times nothing: the page's commands are
 // refused, and taken again once it has ended.
 static void testCommandsRefusedDuringUpdate() {
@@ -774,6 +854,8 @@ int main() {
     testGapInAnyStep();
     testLastAckLost();
     testTimerRestarts();
+    testGoesOn();
+    testStationRestarts();
     testCommandsRefusedDuringUpdate();
     printf("test_ota_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
