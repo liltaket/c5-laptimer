@@ -10,6 +10,9 @@
     GET  /api/ota            the state, polled
     POST /api/ota            action=start | action=cancel
     POST /api/ota/package    a multipart upload of update.c5u
+  and, when the browser is online, the newest published firmware
+  (firmware/tools/ota_publish.py: the repository's firmware-updates branch,
+  through raw.githubusercontent.com, which lets a page fetch it).
   The look is the main page's (web/index.html): its colours, cards with a
   hero, facts and folded details.
 -->
@@ -65,6 +68,7 @@ i.st.warn{background:var(--warn)} i.st.bad{background:var(--stop)} i.st.unk{back
 .drop .up{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden}
 .drop .up i{display:block;height:100%;width:0;background:var(--ink)}
 .msg{margin:0;padding:0 18px 14px;font-size:14px;color:var(--stop)}
+.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:0 18px 16px}
 /* the action */
 .act{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:18px 0}
 .btn{height:40px;padding:0 18px;border-radius:10px;border:1px solid var(--line);font-size:14px;font-weight:500;white-space:nowrap}
@@ -110,11 +114,23 @@ pre{margin:0;padding:0 18px 14px;font:12.5px/1.6 ui-monospace,SFMono-Regular,Men
     <a class="back" href="/">Back to timing</a>
   </div>
 
+  <section class="card" aria-labelledby="gh-l" id="gh">
+    <div class="hero">
+      <small id="gh-l">Newest firmware</small>
+      <b class="w wait" id="gh-v">Looking</b>
+      <p id="gh-p">Asking GitHub for the newest published firmware.</p>
+    </div>
+    <div class="row" id="gh-row" hidden>
+      <button class="btn dark" id="gh-go">Get it and update</button>
+      <span class="why" id="gh-why"></span>
+    </div>
+  </section>
+
   <section class="card" aria-labelledby="pk-l">
     <div class="hero">
       <small id="pk-l">Firmware package</small>
       <b class="w wait" id="pk-v">No package yet</b>
-      <p id="pk-p">Drop update.c5u from the build here, or choose it.</p>
+      <p id="pk-p">Get the newest one above, or drop update.c5u from a build here.</p>
     </div>
     <div class="facts" id="pk-f" hidden></div>
     <label class="drop" id="drop" tabindex="0">
@@ -174,7 +190,8 @@ const ACTIVE = {
   fast: "Switching to the fast link", send: "Sending", verify: "Checking the new firmware",
   reboot: "Starting the new firmware", confirm: "Keeping the new firmware",
 };
-let state = null, busy = false, timer = 0;
+const PUBLISHED = "https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/";
+let state = null, busy = false, timer = 0, latest = null, latestError = "";
 
 function kb(n) { return n >= 1048576 ? (n / 1048576).toFixed(2) + " MB" : n >= 10240 ? Math.round(n / 1024) + " KB" : (n / 1024).toFixed(1) + " KB"; }
 function secs(s) { return s >= 90 ? Math.round(s / 60) + " min" : Math.round(s) + " s"; }
@@ -199,7 +216,7 @@ function showPackage(p) {
   const f = $("pk-f");
   if (!p) {
     set($("pk-v"), "No package yet"); $("pk-v").className = "w wait";
-    set($("pk-p"), "Drop update.c5u from the build here, or choose it.");
+    set($("pk-p"), "Get the newest one above, or drop update.c5u from a build here.");
     f.hidden = true;
     return;
   }
@@ -228,6 +245,63 @@ function showTimer(s) {
   else status($("ln-v"), $("ln-s"), s.active ? "warn" : "bad", s.active ? "Restarting" : "No timer", s.active ? "Back in a moment" : "Turn the timer on");
   if (s.modem_ok) status($("md-v"), $("md-s"), "", "Ready");
   else status($("md-v"), $("md-s"), "bad", "Needs new firmware", "Flash the base station's modem");
+}
+
+async function lookOnline() {
+  try {
+    const r = await fetch(PUBLISHED + "latest.json?t=" + Math.floor(Date.now() / 60000), {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status === 404 ? "none" : "HTTP " + r.status);
+    latest = await r.json();
+    latestError = "";
+  } catch (e) {
+    latest = null;
+    latestError = e.message === "none" ? "Nothing published yet." : "No internet here: use a file from a build instead.";
+  }
+  if (state) render(state);
+}
+
+function showLatest(s) {
+  const v = $("gh-v"), p = $("gh-p"), row = $("gh-row");
+  if (!latest) {
+    set(v, latestError ? "Not available" : "Looking"); v.className = "w wait";
+    set(p, latestError || "Asking GitHub for the newest published firmware.");
+    row.hidden = true;
+    return;
+  }
+  const date = new Date(latest.date);
+  set(v, latest.version); v.className = "w";
+  const when = isNaN(date) ? "" : ", " + date.toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"});
+  const runs = s.timer && s.timer.id === latest.id;
+  const loaded = s.package && s.package.id === latest.id;
+  const delta = s.timer && latest.parts.find(x => x.kind === "delta" && x.from === s.timer.id);
+  const size = delta ? kb(delta.bytes) + " of changes" : kb(latest.parts[0].bytes);
+  set(p, runs ? `The timer runs it (build ${latest.id.slice(0, 8)}${when}).`
+             : `Build ${latest.id.slice(0, 8)}${when}${latest.notes ? ": " + latest.notes : ""}. ${s.timer ? "Sends " + size + "." : ""}`);
+  row.hidden = runs || s.active;
+  const why = loaded ? "" : reason(Object.assign({}, s, {package: true}));
+  $("gh-go").disabled = busy || !!why;
+  set($("gh-go"), loaded ? "Update timer" : "Get it and update");
+  set($("gh-why"), why);
+}
+
+// The published package, from GitHub into the base station, then the update.
+async function getLatest() {
+  if (state && state.package && state.package.id === latest.id) return action("start");
+  busy = true;
+  render(state);
+  set($("gh-why"), "Downloading");
+  try {
+    const r = await fetch(PUBLISHED + "update.c5u?id=" + latest.id, {cache: "no-store"});
+    if (!r.ok) throw new Error();
+    const blob = await r.blob();
+    if (blob.size !== latest.bytes) throw new Error();
+    set($("gh-why"), "");
+    upload(new File([blob], "update.c5u"), ok => { busy = false; if (ok) action("start"); else poll(); });
+  } catch (e) {
+    busy = false;
+    set($("gh-why"), "The download failed. Try again, or use a file.");
+    render(state);
+  }
 }
 
 function reason(s) {
@@ -294,15 +368,16 @@ function capital(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
 
 function render(s) {
   state = s;
+  showLatest(s);
   showPackage(s.package);
   showTimer(s);
   showRun(s);
   const why = s.active ? "" : reason(s);
   $("go").disabled = busy || s.active || !!why;
   set($("go"), s.step === "failed" ? "Try again" : s.step === "done" ? "Update again" : "Update timer");
-  $("go").hidden = s.active;
+  $("go").hidden = s.active || !s.package;   // without one, the cards above say how to get it
   $("stop").hidden = !s.active;
-  set($("why"), why);
+  set($("why"), s.package ? why : "");
   $("drop").style.pointerEvents = s.active ? "none" : "";
   $("drop").style.opacity = s.active ? ".45" : "";
 }
@@ -331,7 +406,7 @@ async function action(a) {
   poll();
 }
 
-function upload(file) {
+function upload(file, done) {
   if (!file) return;
   const e = $("pk-e"), up = $("up");
   e.hidden = true;
@@ -346,11 +421,13 @@ function upload(file) {
     set($("drop-t"), "Choose another package");
     let j = null;
     try { j = JSON.parse(x.responseText); } catch (err) { /* below */ }
-    if (!j || !j.ok) {
+    const ok = !!(j && j.ok);
+    if (!ok) {
       e.textContent = j ? capital(j.error) + "." : "The upload did not finish. Try again.";
       e.hidden = false;
     }
-    poll();
+    if (done) done(ok);
+    else poll();
   };
   const f = new FormData();
   f.append("package", file, file.name);
@@ -365,8 +442,11 @@ $("drop").addEventListener("drop", ev => { ev.preventDefault(); upload(ev.dataTr
 document.addEventListener("dragover", ev => ev.preventDefault());
 document.addEventListener("drop", ev => { ev.preventDefault(); if (!state || !state.active) upload(ev.dataTransfer.files[0]); });
 $("go").addEventListener("click", () => action("start"));
+$("gh-go").addEventListener("click", getLatest);
 $("stop").addEventListener("click", () => action("cancel"));
 poll();
+lookOnline();
+setInterval(lookOnline, 10 * 60 * 1000);
 </script>
 </body>
 </html>

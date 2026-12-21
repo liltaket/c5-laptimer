@@ -165,6 +165,20 @@ packets lost, the changes from a build before about 2 to 10 s. Keep the
 base station within a few metres of the timer: SF6 at 1625 kHz needs about
 19 dB more signal than the link's SF10 (-103 against -122 dBm). Not yet tried on the air.
 
+When the computer or tablet showing the page is online, the page also
+looks for the newest published firmware and offers **Get it and update**,
+which downloads it into the base station and starts the update. Publishing
+is one command on the machine that has the signing key, after a build:
+
+```sh
+python3 firmware/tools/ota_publish.py --notes "what changed" --push
+```
+
+It replaces the branch `firmware-updates` (one commit: `latest.json` and
+`update.c5u`), which the page reads from raw.githubusercontent.com: GitHub's
+release downloads cannot be fetched by a page. Without `--push` it only
+shows what it would publish.
+
 The firmware build signs the package with a private key kept outside the
 repository (`~/.config/c5-laptimer/ota-signing-key`, or `C5LT_OTA_KEY`);
 the timer only takes packages signed with it
