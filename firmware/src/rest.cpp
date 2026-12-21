@@ -31,6 +31,9 @@ constexpr int64_t kSourceUs = 500000;   // how often the power source and the ca
 constexpr uint64_t kNapUs = 10 * 1000000;
 constexpr int kAwakeMs = 300;
 constexpr int kBusWaitMs = 50;
+// The turn-off after kOffUs takes 10-15 s. Still running this long after it:
+// the charger did not take it, so it is asked again.
+constexpr int64_t kOffRetryUs = 60 * 1000000;
 // Light sleep isolates every pin by default (ESP_SLEEP_GPIO_RESET_WORKAROUND).
 // These keep their levels instead: the outputs (the LoRa receiver stays on,
 // chip selects high, the GPS line idle) and DIO1, the wake-up.
@@ -52,6 +55,7 @@ Depth depth = Depth::Awake;
 uint32_t polls = 0;      // the LoRa task's count of polls from a base station
 bool heard = false;      // a poll since the last step
 int64_t deepSinceUs = 0;
+int64_t offAskedUs = 0;
 uint32_t naps = 0;
 
 bool deep() { return depth == Depth::Deep || depth == Depth::Off; }
@@ -134,6 +138,10 @@ void nap() {
     ++naps;
     const gpio_num_t dio1 = (gpio_num_t)board::kLoraDio1;
     esp_sleep_enable_timer_wakeup(kNapUs);
+    // The wake-up needs a level, and lora.cpp's handler must not see it: a
+    // packet holds DIO1 high until the LoRa task reads it, so the interrupt
+    // would fire without end and that task would never run.
+    gpio_intr_disable(dio1);
     gpio_wakeup_enable(dio1, GPIO_INTR_HIGH_LEVEL);
     esp_sleep_enable_gpio_wakeup();
     esp_task_wdt_reset();
@@ -141,6 +149,7 @@ void nap() {
     esp_task_wdt_reset();
     gpio_wakeup_disable(dio1);
     gpio_set_intr_type(dio1, GPIO_INTR_POSEDGE);   // lora.cpp's
+    gpio_intr_enable(dio1);   // an edge missed meanwhile: lora::endNap() serves the radio
     power::endNap();
     lora::endNap();
     vTaskDelay(pdMS_TO_TICKS(kAwakeMs));
@@ -165,8 +174,11 @@ bool step(int64_t nowUs, bool raceRunning) {
                                       : "a longer rest time");
     if (wasDeep && !deep()) leaveDeep(nowUs, resting ? "a base station" : "woken");
     else if (!wasDeep && deep()) enterDeep(nowUs);
-    if (depth == Depth::Off && was != Depth::Off) {
-        ESP_LOGW(kTag, "off: %d h of deep sleep; PoE or USB power turns it on again", (int)(kOffUs / 3600000000LL));
+    if (depth == Depth::Off && (was != Depth::Off || nowUs - offAskedUs >= kOffRetryUs)) {
+        if (was != Depth::Off)
+            ESP_LOGW(kTag, "off: %d h of deep sleep; PoE or USB power turns it on again", (int)(kOffUs / 3600000000LL));
+        else ESP_LOGE(kTag, "still running %d s after the turn-off: asking again", (int)(kOffRetryUs / 1000000));
+        offAskedUs = nowUs;
         if (!power::turnOff()) ESP_LOGE(kTag, "could not turn off: not on battery");
     }
     return resting;

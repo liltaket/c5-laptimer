@@ -172,24 +172,29 @@ static void deeper() {
     rest::Deeper d;
     CHECK(d.step(0, false, true) == Depth::Awake);
     CHECK(d.step(kIdleUs, true, false) == Depth::Rest);
-    CHECK(d.step(rest::kDeepUs - 1, true, false) == Depth::Rest);
-    CHECK(d.step(rest::kDeepUs, true, false) == Depth::Deep);
+    const int64_t first = kIdleUs + rest::kDeepUs;   // counted from the start of the rest
+    CHECK(d.step(first - 1, true, false) == Depth::Rest);
+    CHECK(d.step(first, true, false) == Depth::Deep);
     // The base station back: rest again, and the hour starts over.
-    CHECK(d.step(rest::kDeepUs + kS, true, true) == Depth::Rest);
-    CHECK(d.step(2 * rest::kDeepUs, true, false) == Depth::Rest);
-    const int64_t deep = 2 * rest::kDeepUs + kS;
+    CHECK(d.step(first + kS, true, true) == Depth::Rest);
+    CHECK(d.step(first + rest::kDeepUs, true, false) == Depth::Rest);
+    const int64_t deep = first + rest::kDeepUs + kS;
     CHECK(d.step(deep, true, false) == Depth::Deep);
     CHECK(d.step(deep + rest::kOffUs - 1, true, false) == Depth::Deep);
     CHECK(d.step(deep + rest::kOffUs, true, false) == Depth::Off);
     CHECK(d.step(deep + rest::kOffUs + kS, true, true) == Depth::Off);   // off stays off
 
-    // Awake (a command, outside power) in deep sleep: the six hours start over.
+    // Awake (a command, outside power) in deep sleep: the hour at rest and
+    // then the six hours start over.
     rest::Deeper e;
+    CHECK(e.step(0, true, false) == Depth::Rest);
     CHECK(e.step(rest::kDeepUs, true, false) == Depth::Deep);
     CHECK(e.step(rest::kDeepUs + 5 * 3600 * kS, false, false) == Depth::Awake);
-    CHECK(e.step(rest::kDeepUs + 5 * 3600 * kS + kS, true, false) == Depth::Deep);
-    CHECK(e.step(rest::kDeepUs + 10 * 3600 * kS, true, false) == Depth::Deep);
-    CHECK(e.step(rest::kDeepUs + 11 * 3600 * kS + kS, true, false) == Depth::Off);
+    const int64_t again = rest::kDeepUs + 5 * 3600 * kS + kS;
+    CHECK(e.step(again, true, false) == Depth::Rest);
+    CHECK(e.step(again + rest::kDeepUs, true, false) == Depth::Deep);
+    CHECK(e.step(again + rest::kDeepUs + rest::kOffUs - 1, true, false) == Depth::Deep);
+    CHECK(e.step(again + rest::kDeepUs + rest::kOffUs, true, false) == Depth::Off);
 
     // A base station that keeps polling: never deeper than rest.
     rest::Deeper f;

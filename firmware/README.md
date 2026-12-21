@@ -147,7 +147,7 @@ a race, outside power or a cable. Passes are only timed awake, so a drone
 that comes in fast within about a second of being turned on can miss its
 first lap.
 
-At rest with no LoRa base station heard for an hour, the timer sleeps
+After an hour at rest with no LoRa base station heard, the timer sleeps
 **deep**: the 5 GHz radio and the GPS stop, the Ethernet transceiver looks
 for a cable only every 5 minutes, and the chip light-sleeps for 10 s at a
 time. A LoRa packet wakes it at once, so it still answers a base station,

@@ -24,6 +24,7 @@ it on every push.
 | `test_power.cpp` | charger readings and the low-battery cut-off (`power_logic.cpp`) |
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |
 | `test_hw.cpp` | the `/api/hw` JSON and test requests (`hw_json.cpp`) |
+| `test_rest_run.cpp` | rest, deep sleep and turning off as they run (`rest.cpp`, on the stand-ins in `idf/`) |
 | `test_race.cpp` | the timer's own race: laps, the end of a round, auto-start (`race_logic.h`) |
 
 ## Against third-party LapRF clients
