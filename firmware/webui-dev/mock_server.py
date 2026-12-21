@@ -231,7 +231,7 @@ class Board:
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
         out = {"via": "gate" if self.gate else "timer", "run": self.run, "link": None,
                "timer": {"boot": self.run, "race": self.race, "now": now, "start": self.start_ms, "seats": seats,
-                         "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps()},
+                         "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps(), "saving": dict(self.saving)},
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
                "cmd": {"pending": 0, "failed": 0, "error": None}}
         if self.gate:
@@ -495,10 +495,8 @@ class Handler(BaseHTTPRequestHandler):
             ps["full_mv"] = 4000 + (ps["full_mv"] - 4000) // 16 * 16
             b.psettings = ps
             return self.ok()
-        if what == "saving":   # what is left out stays on the timer; the base station needs all five (it cannot read them back)
+        if what == "saving":   # what is left out stays (the base station, once it has read them back from the timer)
             keys = ("rest", "rest_min", "looks_per_s", "eth_off", "gps_sleep")
-            if b.gate and not all(k in f for k in keys):
-                return self.ok(False, "need rest, rest_min, looks_per_s, eth_off and gps_sleep")
             sv = dict(b.saving)
             try:
                 for k in keys:

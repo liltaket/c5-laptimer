@@ -726,7 +726,7 @@ async function refresh() {
     raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link."); renderPanel();
   }
   if (online() !== wasOnline) { wasOnline = online(); renderPanel(); }   // Start race follows whether the timer can be reached
-  renderLink(); renderBattery();
+  renderLink(); renderBattery(); renderSaving();
 }
 
 // ---------- numbers ----------
@@ -1485,11 +1485,11 @@ async function setPower(v) {
   catch (e) { pwSent = null; renderBattery(); }
 }
 
-// The timer's power saving (/api/hw "saving"), on its own page only: the base station cannot read it back yet.
+// The timer's power saving: timer.saving in the state (over the gate link too), or /api/hw on the timer's own page.
 const REST_MINS = [5, 15, 30, 60], LOOKS = [1, 2, 4, 8];
 let savSent = null;   // {v, at}: sent and not reported back yet
 function savingNow() {
-  const s = hw?.saving; if (!s) return null;
+  const s = st?.timer?.saving ?? hw?.saving; if (!s) return null;
   if (savSent && (performance.now() - savSent.at > 8000 || Object.entries(savSent.v).every(([k, v]) => s[k] === v))) savSent = null;
   return {...s, ...(savSent?.v || {})};
 }
@@ -1497,7 +1497,8 @@ function renderSaving() {
   if (!$("savrows")) return;
   const s = savingNow(), live = online();
   $("savwait").hidden = !!s; $("savrows").hidden = !s;
-  if (!s) { $("savwait").textContent = hwErr ? `The timer does not answer: ${hwErr}.` : hw ? "This timer's firmware has no power saving settings." : "Asking the timer…"; return; }
+  if (!s) { $("savwait").textContent = !direct() ? (st?.timer ? "The timer has not reported its power saving: its firmware may not have it." : "Waiting for the timer over the gate link…")
+    : hwErr ? `The timer does not answer: ${hwErr}.` : hw ? "This timer's firmware has no power saving settings." : "Asking the timer…"; return; }
   for (const b of document.querySelectorAll("[data-sav]")) {
     b.setAttribute("aria-checked", !!s[b.dataset.sav]);
     b.disabled = !live || (b.dataset.sav === "gps_sleep" && !s.rest);   // only matters while it rests
@@ -1506,11 +1507,11 @@ function renderSaving() {
   segKnob("restseg", `[data-restmin="${s.rest_min}"]`); segKnob("lookseg", `[data-looks="${s.looks_per_s}"]`);
   $("restnote").textContent = !REST_MINS.includes(s.rest_min) ? `Now ${s.rest_min} min, set elsewhere.` : "With no race, pass or command for this long.";
   $("looksnote").textContent = !LOOKS.includes(s.looks_per_s) ? `Now ${s.looks_per_s} a second, set elsewhere.` : "More checks notice a video transmitter sooner. Fewer save more.";
-  $("savsending").textContent = savSent ? "Saving on the timer…" : "";
+  $("savsending").textContent = savSent ? (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : "";
 }
 async function setSaving(v) {
   savSent = {v, at: performance.now()}; renderSaving();
-  try { await command("cmd=saving&" + new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]))); pollHw(); }
+  try { await command("cmd=saving&" + new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]))); if (direct()) pollHw(); }
   catch (e) { savSent = null; renderSaving(); }
 }
 
@@ -1521,8 +1522,8 @@ let stn = null, stnBusy = false;   // GET /api/station (the base station)
 const srow = (title, note, ctl, id = "") => `<div class="srow"><span><b>${title}</b>${note != null ? `<small ${id ? `id="${id}"` : ""}>${note}</small>` : ""}</span>${ctl}</div>`;
 const sw = (on, attrs, what) => `<button class="sw" role="switch" aria-checked="${!!on}" aria-label="${what}" ${attrs}></button>`;
 function sections() {
-  return [["channels", "Channels"], ["start", "Race start"], ["callouts", "Callouts"], ["battery", "Battery"],
-    ...(direct() ? [["saving", "Power saving"], ["timer", "Timer"], ["leds", "LEDs and sound"], ["system", "System"]] : [["wifi", "Wi-Fi"], ["link", "Gate link"]])];
+  return [["channels", "Channels"], ["start", "Race start"], ["callouts", "Callouts"], ["battery", "Battery"], ["saving", "Power saving"],
+    ...(direct() ? [["timer", "Timer"], ["leds", "LEDs and sound"], ["system", "System"]] : [["wifi", "Wi-Fi"], ["link", "Gate link"]])];
 }
 function renderSettings() {
   if (!draft && st?.slots) draft = st.slots.map(s => ({...s}));
@@ -1565,6 +1566,7 @@ function renderSettings() {
       ${srow("Turn off the timer", "", `<button class="btn danger" data-act="poweroff">Turn off…</button>`, "offnote")}
       <div class="confirm" id="offconfirm" hidden><p><b>Turn the timer off?</b> It goes dark in 10–15 s. Plugging in power turns it on again: nothing on this page can.</p>
         <div class="btns"><button class="btn danger" data-act="poweroffyes">Turn off</button><button class="btn" data-act="poweroffno">Cancel</button></div></div></section>
+    ${savingSection()}
     ${direct() ? timerSections() : `
     <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
       ${srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote")}</section>
@@ -1574,9 +1576,8 @@ function renderSettings() {
   renderLink(); renderWifi(); renderVoices(); renderHw(); renderSaving(); renderBattery();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
-function timerSections() {
-  const l = tmr?.leds;
-  return `<section class="sec" id="s-saving"><h2>Power saving</h2><p>How the timer saves its battery. Saved on the timer at once.</p>
+function savingSection() {
+  return `<section class="sec" id="s-saving"><h2>Power saving</h2><p>How the timer saves its battery. Saved on the timer${direct() ? " at once" : ", over the gate link"}.</p>
       <p class="empty" id="savwait">Asking the timer…</p>
       <div id="savrows" hidden>
       ${srow("Rest when idle", "On battery with no network cable, after a while with no race, pass or command, it stops scanning, turns the LEDs off and lets the GPS sleep. A video transmitter, a command, a race or plugging in power wakes it.", sw(false, 'data-sav="rest"', "Rest when idle"))}
@@ -1584,8 +1585,11 @@ function timerSections() {
       ${srow("Checks while resting", "", `<div class="seg sm" id="lookseg" role="group" aria-label="Checks per second while resting"><i></i>${LOOKS.map(n => `<button data-looks="${n}">${n}/s</button>`).join("")}</div>`, "looksnote")}
       ${srow("GPS sleeps while resting", "It takes a while to find its position again after waking.", sw(false, 'data-sav="gps_sleep"', "GPS sleeps while resting"))}
       ${srow("Network port off on battery", "Powers the Ethernet port down while no cable is in.", sw(false, 'data-sav="eth_off"', "Network port off on battery"))}
-      <p class="note" id="savsending" role="status"></p></div></section>
-    <section class="sec" id="s-timer"><h2>Timer</h2><p>Saved on the timer at once.</p>
+      <p class="note" id="savsending" role="status"></p></div></section>`;
+}
+function timerSections() {
+  const l = tmr?.leds;
+  return `<section class="sec" id="s-timer"><h2>Timer</h2><p>Saved on the timer at once.</p>
       ${!tmr ? `<p class="empty">Asking the timer…</p>` : `
       ${srow("Network name", `The timer answers at <b class="t">${esc(tmr.name)}.local</b> on the network.`, `<span class="btns"><span class="inp"><input id="tname" value="${esc(tmr.name)}" maxlength="32" style="width:150px;text-align:left" aria-label="Network name"></span><button class="btn" data-act="savename">Save</button></span>`)}
       ${srow("Pass end", "A pass ends when the signal falls this far below the trigger level. Larger counts a wobbling signal as one pass.", `<span class="btns">${stepper('data-dropstep', `${(tmr.drop / DB).toFixed(2)} dB`, "pass end")}<button class="btn" data-act="savedrop">Save</button></span>`)}
