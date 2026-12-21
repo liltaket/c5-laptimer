@@ -48,6 +48,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "gate_link.h"
+#include "leds.h"
 #include "lora_packet.h"
 #include "gps.h"
 #include "ota_device.h"
@@ -218,7 +219,11 @@ bool execute(const gate::Poll& q) {
     case gate::kCmdOtaCommit:
     case gate::kCmdOtaAbort:
     case gate::kCmdOtaConfirm:
-        if (device) device->command(q.cmd, q.args, q.argLen, nowMs());
+        if (device) {
+            device->command(q.cmd, q.args, q.argLen, nowMs());
+            if (q.cmd == gate::kCmdOtaBegin && device->info().state == ota::State::Restarting)
+                leds::setUpdating(true);
+        }
         break;
     default:   // kCmdGetSlots and kCmdGetRace are answered by the reply
         break;
@@ -491,6 +496,7 @@ unsigned waitingPasses() {
 void workerTask(void*) {
     for (;;) {
         bool more = device->work();
+        leds::updateTick();
         vTaskDelay(more ? 1 : pdMS_TO_TICKS(10));
     }
 }

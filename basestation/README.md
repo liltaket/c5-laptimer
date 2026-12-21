@@ -240,8 +240,11 @@ The S3's `default.csv` `spiffs` data partition (`0x290000`, size `0x160000` =
 | `0x13D000..0x140000` | 12 KiB (12,288 B) | `/voice/pack.json` (`GET` / `PUT`) |
 | `0x140000..0x160000` | 8 × 16 KiB (16,384 B each) | `/api/voice/pilot/<0..7>` (`GET` / `PUT` / `DELETE`) |
 
-Upload and verify the default Norwegian voice pack over HTTP while the base
-station is running:
+The base station's page puts the default Norwegian voice pack there itself:
+when the station has none and the device showing the page has internet, the
+page downloads it from GitHub, keeps it in the browser and uploads it (not
+during a race or a timer update). It can also be uploaded and verified by
+hand while the base station is running:
 
 ```sh
 python3 host/upload_voice.py --host http://192.168.7.1

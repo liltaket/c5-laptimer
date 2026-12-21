@@ -3,15 +3,15 @@
 #include <string.h>
 
 #include "esp_partition.h"
+#include "voice_flash.h"
 
 namespace otaStore {
 namespace {
 
 constexpr uint32_t kSector = 4096;
 constexpr uint32_t kDataAt = kSector;   // the package, after the header's sector
-// First 896 KiB (0x000000..0x0E0000) of the 1,408 KiB spiffs partition;
-// the last 512 KiB (0x0E0000..0x160000) is reserved for voice_store.
-constexpr uint32_t kOtaLimit = 0x0E0000;
+// The 1,408 KiB spiffs partition up to where voice_store's share begins.
+constexpr uint32_t kOtaLimit = voiceFlash::kRegionStart;
 static_assert(kDataAt <= kOtaLimit && (kOtaLimit % kSector) == 0, "OTA region must be sector-aligned");
 constexpr uint8_t kMagic[4] = {'C', '5', 'P', 'K'};
 

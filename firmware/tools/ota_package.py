@@ -41,10 +41,10 @@ SIGNED_BYTES = 132
 MANIFEST_BYTES = SIGNED_BYTES + 64
 APP_DESC_MAGIC = 0xABCD5432
 SLOT_BYTES = 0x1E0000   # partitions.csv: ota_0, ota_1
-# The largest package the base station keeps: its package partition (spiffs
-# in its default partition table, 0x160000) less the header's sector
-# (basestation/station/src/ota_store.h).
-PACKAGE_ROOM = 0x160000 - 4096
+# The largest package the base station keeps: its share of the spiffs partition
+# (below voiceFlash::kRegionStart, basestation/common/voice_flash.h) less the
+# header's sector.
+PACKAGE_ROOM = 0x0E0000 - 4096
 # The most parts (the whole image and its deltas) the base station takes in
 # one package (Updater::kMaxParts, basestation/common/ota_update.h).
 MAX_PARTS = 8

@@ -438,6 +438,39 @@ static void lightsModes() {
     CHECK(lit(f) == 1);
 }
 
+static void updating() {
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    s.updating = true;
+    s.baseLost = true;   // hidden while updating
+    s.offline = true;
+    s.radioFault = true;
+    s.lowBattery = true;
+    int first = -1, second = -1;
+    CHECK(p.render(0, look(false), s, f) == sig::kFrameMs);
+    CHECK(offRing(f) && litLeds(f) > 0 && litLeds(f) < sig::kLeds - sig::kRing[0].first);
+    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i) {
+        int c[3];
+        rgb(f, i, c);
+        if (on(f, i)) {
+            CHECK(c[0] == 0 && c[2] >= c[1]);   // cyan, never red/amber/violet
+            if (first < 0) first = i;
+        }
+    }
+    p.render(sig::kUpdateSpinMs / 2, look(false), s, f);
+    CHECK(offRing(f) && litLeds(f) > 0);
+    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i)
+        if (on(f, i)) {
+            second = i;
+            break;
+        }
+    CHECK(first != second);   // moves round the ring
+    s.lights = sig::Lights::EventsOnly;   // still visible in EventsOnly
+    p.render(100, look(false), s, f);
+    CHECK(litLeds(f) > 0);
+}
+
 static void lab() {
     sig::Player p;
     sig::Frame f;
@@ -596,6 +629,7 @@ int main() {
     selfTest();
     chargeGauge();
     lightsModes();
+    updating();
     lab();
     transitions();
     smoother();

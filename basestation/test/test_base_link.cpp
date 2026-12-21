@@ -929,6 +929,48 @@ static void testLostCommand() {
     CHECK(t.session.id() == 2 && has(a.api("GET", "/api/state", ""), "\"error\":null"));
 }
 
+// While a newly started round is being fetched in two polls (header, then the
+// round itself), /api/state never pairs a busy state with an empty or older
+// round list.
+static void testRaceAtomicSnapshot() {
+    Timer t(38);
+    Air a(&t, air::kModulation);
+    a.run(3000);
+    CHECK(a.link.raceCurrent() && a.link.roundCount() == 0);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000"), "\"ok\":true"));
+    bool sawStaged = false, badSnapshot = false;
+    for (int i = 0; i < 200; ++i) {
+        a.run(10);
+        std::string s = a.api("GET", "/api/state", "");
+        if (s.find("\"state\":\"staged\"") != std::string::npos) {
+            sawStaged = true;
+            if (s.find("\"rounds\":[]") != std::string::npos || s.find("\"n\":1,") == std::string::npos)
+                badSnapshot = true;
+        }
+    }
+    CHECK(sawStaged && !badSnapshot && a.link.roundCount() == 1);
+    // Cancel round 1, run and finish a round, then start round 2: never expose
+    // state=staged with only round 1.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=stop"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=0"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=stop"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(a.link.roundCount() == 1 && a.link.round(0).endMs != 0);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=3000"), "\"ok\":true"));
+    bool sawStaged2 = false;
+    for (int i = 0; i < 200; ++i) {
+        a.run(10);
+        std::string s = a.api("GET", "/api/state", "");
+        if (s.find("\"state\":\"staged\"") != std::string::npos) {
+            sawStaged2 = true;
+            if (s.find("\"n\":2,") == std::string::npos) badSnapshot = true;
+        }
+    }
+    CHECK(sawStaged2 && !badSnapshot && a.link.roundCount() == 2);
+}
+
 int main() {
     testConnectAndSlots();
     testSlotsReadAgain();
@@ -956,6 +998,7 @@ int main() {
     testAutoStartHold();
     testStopThenClear();
     testLostCommand();
+    testRaceAtomicSnapshot();
     testBridgePasses();
     testBridgeRace();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
