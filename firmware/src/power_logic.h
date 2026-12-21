@@ -82,8 +82,53 @@ hw::Charge charge(uint8_t reg0b);
 // remembers whether it has seen one (Fitted) since.
 enum class Battery : uint8_t { Unsure, Missing, Fitted };
 Battery battery(const Registers& r);
-// Rough state of charge of one Li-ion cell at rest, 0-100.
-int percent(int mv);
+// The charge left (bat_pct), 0-100, from the cells' voltage at rest: a
+// typical Li-ion curve, not a straight line (flat in the middle, steep at
+// both ends), with 0 at kCutoffMv. Not measured on these cells.
+int percent(int restMv);
+
+// A reading is not the voltage at rest: the cells read higher while they
+// charge and lower under load. kCellMohm takes the current back out: the
+// cells' resistance and polarisation, the wiring and the charger's FET
+// together, estimated for two 18350 cells in parallel.
+constexpr int kCellMohm = 100;
+// On battery the charger does not measure the current out. The timer's own
+// draw besides the LEDs is an estimate; the LEDs' comes from what they
+// show (signals.h estimateMa, on 5 V through the charger's boost).
+constexpr int kBaseLoadMa = 120;
+constexpr int kBoostEfficiencyPct = 90;
+inline int ledBatteryMa(int ledMa, int batMv) {
+    return batMv > 0 ? ledMa * 5000 * 100 / (batMv * kBoostEfficiencyPct) : 0;
+}
+inline int restMv(int mv, int chargeMa, int loadMa) { return mv - (chargeMa - loadMa) * kCellMohm / 1000; }
+// Charging at constant voltage (a reading within kCvBandMv of the full
+// voltage) the voltage says little: the current falls from the set maximum
+// to the charger's termination current (REG05, 256 mA from reset) while
+// the cells fill from about kCvStartPct.
+constexpr int kCvBandMv = 40;
+constexpr int kTermMa = 256;
+constexpr int kCvStartPct = 88;
+
+// bat_pct as shown: the voltage at rest smoothed over about 20 s of
+// readings, and held so it only falls on battery and only rises while
+// charging, unless it moves kJumpPct the other way (a battery changed, or
+// a wrong first guess). Otherwise it follows at kHoldPct.
+class BatteryGauge {
+public:
+    static constexpr float kSmoothing = 0.1f;   // per reading, every 2 s
+    static constexpr int kJumpPct = 5, kHoldPct = 2;
+    static constexpr float kSettledMv = 3;   // smoothed within this of the reading: settled
+    // One reading: loadMa is the draw on battery (ignored on outside
+    // power). Returns the percent to show, -1 with no battery reading.
+    int sample(int mv, hw::Charge charge, int chargeMa, int loadMa, const hw::PowerSettings& s, bool onBattery);
+    int shown() const { return shown_; }
+
+private:
+    float restMv_ = 0;
+    bool have_ = false;
+    int shown_ = -1;
+    int catching_ = 0;   // following a jump: +1 up, -1 down
+};
 
 // What the charger's registers do not hold.
 struct Context {
@@ -92,6 +137,7 @@ struct Context {
     bool batterySeen = false;   // Fitted in a reading since, and none Missing
     hw::Opt<float> tempC;
     bool cold = false, hot = false;
+    hw::Opt<int> batPct;   // BatteryGauge's; else from the reading alone
 };
 // r null: no charger reading. poeMv < 0: the PoE sense is not working.
 void describe(const Registers* r, int poeMv, const Context& c, hw::Power& out);
