@@ -2054,8 +2054,9 @@ function upHero() {
   if (t.update_mode) return hero("Timer firmware", "In update mode", "check", "Left over from an update that did not finish. Starting an update again ends it.");
   if (t.on_trial) return hero("Timer firmware", "Not kept yet", "check", "The timer runs new firmware it has not kept yet. It keeps it once it has run on the network or the gate link.");
   if (pub && t.id === pub.id) return hero("Timer firmware", "Up to date", "good", `The timer runs the newest published firmware${pub.notes ? `: ${esc(pub.notes)}` : ""}.`);
+  const pkg = o.package, held = updateBlock();
+  if (held && (upNewer() || pkg && pkg.id !== t.id)) return hero("Timer firmware", "Not now", "", held);   // nothing failed: it waits for the race
   if (upNewer()) { const p = upPart(pub.parts, t.id); return hero("Timer firmware", "Update available", "", `${esc(pub.version)}${pub.notes ? `: ${esc(pub.notes)}` : ""}. Sends ${kb(p.bytes)}, ${upTakes(p.bytes)}.`); }
-  const pkg = o.package;
   if (pkg && pkg.id !== t.id) { const p = upPart(pkg.parts, t.id); return hero("Timer firmware", "Ready to update", "", `The base station holds build ${build(pkg.id)}. Sends ${kb(p.bytes)}${p.kind === "delta" ? " of changes" : ", the whole firmware"}, ${upTakes(p.bytes)}.`); }
   if (pub) return hero("Timer firmware", "Development build", "check", "The timer runs a build that was never published, newer or older. You can still put the published one on it.");
   return hero("Timer firmware", upVersion(t), "w", `${esc(pubWhy)}. A package file from a build works too: see below.`);
@@ -2073,7 +2074,7 @@ function renderUpdate() {
   morph($("upcard"), upHero() + upFacts());
   // The one button that moves things on, then Cancel while it runs.
   const ready = o && !o.active && o.link && o.modem_ok && t && !t.on_trial;
-  const held = !o?.active && !busy && updateBlock();   // the timer refuses while a round or a countdown runs
+  const held = !o?.active && !busy && updateBlock();   // the timer refuses while a round or a countdown runs: the card says why
   const pkgFits = o?.package && t && o.package.id !== t.id;
   const getPub = pub && t && t.id !== pub.id && o?.package?.id !== pub.id;
   const label = upBusy ? ({download: "Downloading from GitHub…", upload: `Sending to the base station… ${upBusy.pct || 0} %`, start: "Starting…", cancel: "Cancelling…"})[upBusy.what]
@@ -2084,7 +2085,7 @@ function renderUpdate() {
   if (pub && getPub && pkgFits && !o?.active && !busy && ready) btns += `<button class="btn" data-act="upget">Get the newest from GitHub</button>`;
   morph($("upbtns"), btns);
   $("upbtns").hidden = !btns;
-  const n = $("upnote"); n.textContent = upMsg?.text || held || ""; n.className = `note ${upMsg?.cls || (held ? "bad" : "")}`;
+  const n = $("upnote"); n.textContent = upMsg?.text || ""; n.className = `note ${upMsg?.cls || ""}`;
   // The steps, once an update has started; the log under them.
   const ol = $("upsteps"), steps = o && o.step !== "idle" ? o.steps || [] : [];
   ol.hidden = !steps.length;
@@ -2301,7 +2302,8 @@ async function hwTest(what) {
 // Why the timer refuses an update now, or null: it restarts after one, and a round or a countdown keeps it busy.
 function updateBlock() {
   const s = session().state;
-  return st?.timer?.laprf?.race ? "LiveTime is running a race: stop it there first." : s === "waiting" ? "Stop auto-start first: the next round is counting down." : s !== "idle" || raceState() ? "Stop the race first: the timer restarts after an update." : null;
+  return st?.timer?.laprf?.race ? "LiveTime is running a race. Stop it there to update." : s === "waiting" ? "Auto-start is counting down to the next round. Stop it to update."
+    : s !== "idle" || raceState() ? "A race is running. Stop it to update." : null;
 }
 async function upload() {
   const f = $("fwfile").files[0], out = $("fwmsg"), say = (t, cls = "") => { out.textContent = t; out.className = `note ${cls}`; };
