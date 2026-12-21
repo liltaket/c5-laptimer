@@ -24,6 +24,7 @@
 #include "radio.h"
 #include "saving.h"
 #include "scan_core.h"
+#include "storage.h"
 #include "sdkconfig.h"
 #include "timing.h"
 
@@ -143,6 +144,7 @@ extern "C" void app_main(void) {
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     };
     heap("start");
+    storage::begin();   // before the modules below read their settings
     // The cells have no protection board: the charge limits and the
     // low-battery cut-off run in every mode, safe mode included.
     power::begin();
@@ -151,7 +153,7 @@ extern "C" void app_main(void) {
     heap("charger");
     // Update mode (ota_esp.h): only the LoRa task besides the power guard,
     // for the memory the update needs. Before safe mode: the manifest is
-    // taken as it is read, so a start that fails here is safe mode next.
+    // taken as it is read, so a start that fails here is a normal one next.
     uint8_t manifest[ota::kManifestBytes];
     if (otaesp::takeManifest(manifest)) {
         c5lt::spiBus();

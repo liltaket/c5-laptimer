@@ -296,11 +296,13 @@ void task(void*) {
         bool linked = eth::linkInfo(&speed, &ip, &direct, &drops);
         if (linked && !wasLinked) linkedMs = now;
         wasLinked = linked;
-        status.offline = linked && !online && now - linkedMs >= kNoAddressMs;
         status.radioFault = radioFault;
         status.baseLost = !online && baseLost(now);
         hw::Power p;
         power::snapshot(p);
+        // PoE means a cable is in: Ethernet that did not start shows there too.
+        status.offline = (linked && !online && now - linkedMs >= kNoAddressMs) ||
+                         (p.source == hw::Source::Poe && eth::failed());
         const bool ext = outside(p);
         const bool onBattery = p.source == hw::Source::Battery;
         if (ext && !wasOutside) {
