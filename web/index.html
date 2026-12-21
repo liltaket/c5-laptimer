@@ -53,7 +53,8 @@
                           cal_at (ms on the timer's clock, null since a restart), a new frequency or gain
                           forgets the seat's calibration,
                           cal_err: "signal" | "timeout" | null}]},
-          passes: [{n, boot, id, seat, ms, peak, conf (0-100, newer firmware)}] numbered above N (the timer keeps 512), next,
+          passes: [{n, boot, id, seat, ms, peak, conf (0-100, newer firmware)}] numbered above N (the timer keeps 512,
+                the base station 256; at most 32 or 64 an answer), next,
           race: the timer's session of rounds (null from an older timer; over the gate link
                 it can lag a second or two):
                 {session: a number, new when the rounds are forgotten (cmd=session),
@@ -294,6 +295,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 /* LiveTime holds the timer: said once above the panel */
 .lt{display:flex;align-items:center;gap:8px;margin:0;padding-top:20px;font-size:13px;color:var(--ink-2)}
 .lt i{width:6px;height:6px;border-radius:50%;background:var(--go)}
+#lbsub .cut{color:var(--stop);font-weight:600}
 .note.lost{margin:0;padding-top:20px}
 /* pilot sheet */
 .x{margin-left:auto;width:40px;height:40px;border-radius:9px;display:grid;place-items:center;color:var(--ink-2)}
@@ -1025,7 +1027,9 @@ function savePrefs() {
 
 // ---------- from the timer or the base station ----------
 let st = null, gotAt = 0, reachable = true, next = 0, run = null, lastN = 0;
-const passes = [];                 // {n, boot, id, seat, ms, peak}, oldest first
+const passes = [];                 // {n, boot, id, seat, ms, peak}, oldest first; those kept in this browser have no n and peak
+const PASSES_MAX = 6000;           // a day of racing; the timer itself keeps 512, the base station 256
+let behind = false;                // more passes wait at the server than one answer holds
 const direct = () => st?.via === "timer";             // the timer's own page, not over the gate link
 const server = () => !st ? "the page's server" : direct() ? "the timer" : "the base station";
 const online = () => reachable && !!st && (direct() || !!st.link?.up);   // the timer can be reached now
@@ -1062,25 +1066,22 @@ async function refresh() {
       if (was !== null) { hist.forEach(h => h.length = 0); restarted(); if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
     }
     reachable = true;
-    const fresh = s.passes.filter(p => p.n > lastN);
-    for (const p of fresh) {   // a restarted base station numbers the passes the page already has anew
-      if (!passes.some(q => q.boot === p.boot && q.seat === p.seat && q.ms === p.ms)) passes.push(p);
-      lastN = p.n;
-    }
-    if (passes.length > 2000) passes.splice(0, passes.length - 2000);
+    const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
+    lastN = Math.max(lastN, s.passes.at(-1)?.n || 0); behind = s.passes.length >= 32;
     if (s.slots) {   // changed from another phone: only what is edited here stays
       if (draft && slotsWas) draft = draft.map((d, i) => d.on === slotsWas[i].on && d.mhz === slotsWas[i].mhz ? {...s.slots[i]} : d);
       slotsWas = s.slots;
     }
     next = s.next; st = s; gotAt = performance.now();
     if (online()) record();
+    recall();
     watchSession();
     const rs = raceState();
     if (rs && st.timer.start != null) lastRace = {boot: boot(), t0: st.timer.start, tEnd: 0};
     if (prevRace > 0 && rs === 0 && lastRace && !lastRace.tEnd) lastRace.tEnd = timerNow();
     prevRace = rs;
     if (arrange() && view === "settings") renderPilots();
-    noteRounds();
+    noteRounds(); keepSession();
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow();
   } catch (e) { if (!updating() || performance.now() - gotAt > (stBusy ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
@@ -1092,6 +1093,31 @@ async function refresh() {
   if (view === "timing" && mode === "race" && $("panel")?.dataset.rx !== String(receiverDown())) renderPanel();
   renderLink(); renderBattery(); renderSaving();
 }
+
+// Passes in, each once and in the timer's order; gives back the new ones.
+function addPasses(list) {
+  if (!list.length) return list;
+  const have = new Set(passes.map(p => `${p.boot}:${p.seat}:${p.ms}`)), fresh = list.filter(p => !have.has(`${p.boot}:${p.seat}:${p.ms}`));
+  if (!fresh.length) return fresh;
+  const b = fresh.at(-1).boot, now = [...passes, ...fresh];
+  passes.splice(0, passes.length, ...now.filter(p => p.boot !== b), ...now.filter(p => p.boot === b).sort((x, y) => x.ms - y.ms));
+  if (passes.length > PASSES_MAX) passes.splice(0, passes.length - PASSES_MAX);
+  gapsOf = null; return fresh;
+}
+// Where passes are missing, as [from, to] on the timer's clock: it numbers them in a row, so a jump is some the
+// server no longer had when this page asked. (The numbers over the gate link start again after 65535.)
+let gapsOf = null;   // {boot, list}, until the passes change
+function gaps(b) {
+  if (gapsOf?.boot === b) return gapsOf.list;
+  const mine = passes.filter(p => p.boot === b && p.id != null), last = mine.at(-1)?.id, back = p => last - p.id << 16 >> 16;
+  const list = []; let was = null;
+  for (const p of mine.sort((x, y) => back(y) - back(x))) {
+    if (was ? back(was) - back(p) > 1 : p.id !== 1) list.push([was?.ms ?? 0, p.ms]);
+    was = p;
+  }
+  gapsOf = {boot: b, list}; return list;
+}
+const isShort = (rd, b = boot()) => rd.short ?? gaps(b).some(([from, to]) => from < (rd.end_ms ?? Infinity) && to > rd.start);
 
 // ---------- numbers ----------
 const sec = ms => ms ? (ms / 1000).toFixed(2) : "–";
@@ -1308,6 +1334,7 @@ function planRound() {
 }
 // Another tab of this browser changed the pilots or saw a round.
 addEventListener("storage", e => {
+  if (e.key === ARCHIVE && st) { recalled = ""; recall(); }
   if (e.key === LINEUPS && e.newValue) takeLineups(JSON.parse(e.newValue));
   if (e.key === "c5gate" && e.newValue) { takePrefs(JSON.parse(e.newValue)); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
 });
@@ -1543,24 +1570,60 @@ const stopRace = (act = "stop") => raceCommand("cmd=stop", {act});
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
 function sessionData(S = session(), b = boot(), ps = pilots(), utc = utcOff) {
   const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
-  return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: utc, rank: S.format.rank, rounds: S.rounds.map(r => ({...r, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {}), ...(off[r.n] ? {off: true} : {})})),
+  return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: utc, rank: S.format.rank, rounds: S.rounds.filter(r => !r.pending).map(r => ({...r, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {}), ...(off[r.n] ? {off: true} : {}), short: isShort(r, b)})),
     pilots: ps.map(p => ({seat: p.seat, name: p.name, mhz: p.mhz, c: p.c, id: p.id, key: p.key})),
-    passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms])};
+    passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms, x.id])};
 }
+// Kept in this browser. A copy kept before is added to, never cut: it can hold passes and rounds this page came too late for.
 function archiveSession(data) {
-  if (!data.rounds.some(r => r.end_ms != null && !r.off)) return;
-  const list = [data, ...archived().filter(d => d.key !== data.key)];   // a session kept again replaces the older copy
-  keepWrite(ARCHIVE, JSON.stringify(list.slice(0, 20)));
+  const old = archived(), had = old.find(d => d.key === data.key);
+  if (!had && !(data.rounds.some(r => r.end_ms != null && !r.off) || data.passes.length)) return;
+  if (had) {
+    const by = new Map(data.rounds.map(r => [r.n, r])), at = x => `${x[0]}:${x[1]}`, seen = new Set(data.passes.map(at));
+    for (const r of had.rounds) {
+      const now = by.get(r.n);
+      if (!now) { if (r.end_ms != null) by.set(r.n, r); }   // the timer keeps the last 32 rounds
+      else if (now.start === r.start) by.set(r.n, {...(r.who ? {who: r.who, heat: r.heat} : {}), ...now, end_ms: now.end_ms ?? r.end_ms, short: now.short && (r.end_ms == null || !!r.short)});
+    }
+    data = {...data, utcOff: data.utcOff ?? had.utcOff, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
+    if (alike({...data, saved: 0}, {...had, saved: 0})) return;
+  }
+  keepWrite(ARCHIVE, JSON.stringify([data, ...old.filter(d => d !== had)].slice(0, 20)));
 }
-const archived = () => keepJson(ARCHIVE, []);
+let arch = {text: "", list: []};
+function archived() {
+  const text = keepRead(ARCHIVE) || "[]";
+  if (text !== arch.text) arch = {text, list: keepJson(ARCHIVE, [])};
+  return arch.list;
+}
+const earlier = () => archived().filter(d => d.key !== sessKey() && d.rounds.some(r => r.end_ms != null && !r.off));   // the session that goes on is kept too, but it is not earlier
+// The session is kept as soon as a round has finished, and again when a late pass, a discarded round or a ranking changes it.
+let keptAs = "";
+function keepSession(leaving) {
+  const S = session(); if (!st?.race || !S.rounds.length || behind && !leaving) return;
+  const last = S.rounds.findLast(r => r.end_ms != null), first = S.rounds[0].start;
+  if (!last && !leaving) return;
+  const is = leaving ? "" : JSON.stringify([sessKey(), S.format.rank, S.rounds.map(r => r.end_ms), lineups[sessKey()], utcOff != null, passes.filter(p => p.boot === boot() && p.ms >= first && p.ms <= last.end_ms).length]);
+  if (is && is === keptAs) return;
+  keptAs = is; archiveSession(sessionData());
+}
+addEventListener("pagehide", () => { if (st) keepSession(true); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && st) keepSession(true); });   // a phone may end a hidden page without a word
+// After a reload: the passes of this session that this browser kept, for the timer no longer has them all.
+let recalled = "";
+function recall() {
+  const key = st.race && sessKey(); if (!key || key === recalled) return;
+  recalled = key;
+  if (addPasses((archived().find(d => d.key === key)?.passes || []).map(([seat, ms, id]) => ({boot: boot(), seat, ms, id, peak: 0}))).length && view === "timing") renderTiming();
+}
 const archCtx = d => ({passes: d.passes.map(([seat, ms]) => ({seat, ms, boot: 0})), pilots: d.pilots.map(p => ({key: `s${p.seat}`, ...p})), boot: 0, now: Infinity});
 // Every counted lap of a session, with UTC when the GPS gave the time.
 function sessionCsv(d) {
   const ctx = archCtx(d);
   const q = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v;
-  const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat"];
+  const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat,passes_missing"];
   for (const rd of d.rounds) if (!rd.off) for (const r of roundView(rd, ctx).rows) r.lapAt.forEach((l, i) => lines.push([rd.n, rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
-    (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || ""].join(",")));
+    (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || "", rd.short ? 1 : 0].join(",")));
   return lines.join("\n") + "\n";
 }
 function download(name, text) {
@@ -1738,7 +1801,8 @@ function renderTiming() {
   morph($("cols"), (sess ? ["", "Pilot", rankName, f.rank === "best" ? "Laps" : "Best lap", "Rounds", "Gap"] : ["", "Pilot", "This lap", "Last lap", "Best", "Average", "Total", "Gap"]).map(h => `<span>${h}</span>`).join(""));
   $("lbh").textContent = sess ? "Session" : rd ? roundName(rd, S) : "Leaderboard";
   const sub = sess ? `By ${rankName.toLowerCase()}, over the finished rounds` : rd ? cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`) : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "", off = !sess && !S.local && discarded(rd);
-  morph($("lbsub"), `${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && !S.local && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
+  const cut = sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r) && isShort(r)) : rd && Number.isFinite(rd.start) && isShort(rd) ? [rd] : [];
+  morph($("lbsub"), `${cut.length ? `<b class="cut">${sess ? `Round ${cut.map(r => r.n).join(", ")}: some` : "Some"} passes did not reach this page, so laps may be too few.</b> ` : ""}${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && !S.local && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
   morph($("rtabs"), roundTabs(S));
   const tabs = $("rtabs").firstElementChild;   // many rounds scroll; the newest is in view
   if (tabs && tabs.dataset.n !== String(S.rounds.length)) { tabs.dataset.n = S.rounds.length; tabs.scrollLeft = tabs.scrollWidth; }
@@ -1753,23 +1817,23 @@ const roundSay = (r, S) => { const l = lineupOf(r)?.l; return `${roundName(r, S)
 const roundOver = v => !!v.rows[0]?.done || (v.rd.end_by === "mins" && v.rd.end_ms != null && v.rd.end_ms >= v.rd.start + v.rd.mins * 60000);
 // The rounds as tabs: the session first, then each round, the final last. None before the first round.
 function roundTabs(S) {
-  if (S.local || !S.rounds.length && !archived().length) return "";   // a new session still reaches the ones kept before
+  if (S.local || !S.rounds.length && !earlier().length) return "";   // a new session still reaches the ones kept before
   const sel = roundSel === "session" ? "session" : (shownRound(S)?.n ?? null);
   return `<div class="rtabs" role="group" aria-label="Round shown"><button data-round="session" aria-pressed="${sel === "session"}">Session</button>${S.rounds.map(r =>
     `<button data-round="${r.n}" ${discarded(r) ? `class="off" aria-label="Round ${r.n}, discarded"` : ""} aria-pressed="${sel === r.n}">${r.final ? "Final" : `R${r.n}`}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live" aria-label="running"></i>` : ""}</button>`).join("")}</div>`;
 }
 function renderSessionHead() { keepFocus(drawSessionHead); }
 function drawSessionHead() {
-  const S = session(), arch = archived(), clearing = raceSent?.act === "session";
+  const S = session(), before = earlier(), clearing = raceSent?.act === "session";
   $("sesshead").innerHTML = `<div class="sess-acts"><div class="seg sm" id="rankseg2" role="group" aria-label="Rank the session by"><i></i>${RANKS.map(([k, t]) => `<button data-srank="${k}" ${busyState(S.state) ? "disabled" : ""}>${t}</button>`).join("")}</div></div>`;
   placeKnob("rankseg2", `[data-srank="${fmtNow().rank}"]`);
   $("sessfoot").innerHTML = `<div class="sess-acts"><button class="btn" data-act="csv" ${S.rounds.some(r => r.end_ms != null) ? "" : "disabled"}>Export CSV</button>${clearing
     ? `<button class="btn busy" disabled>Starting new session…</button>`
     : `<button class="btn" data-act="newsess" ${busyState(S.state) || !S.rounds.length ? "disabled" : ""}>New session</button>`}
       <span class="faint">${utcOff != null ? "Times in UTC from the GPS." : "No GPS time yet: the CSV has the timer's own times."}</span></div>
-    ${arch.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${arch.map((d, i) => {
+    ${before.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${before.map(d => {
       const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
-      return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${i}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
+      return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${esc(d.key)}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
 }
 const stepper = (attrs, val, what) => `<div class="step"><button ${attrs} data-d="-1" aria-label="Less ${what}">−</button><span class="t">${val}</span><button ${attrs} data-d="1" aria-label="More ${what}">+</button></div>`;
 function renderPanel() {
@@ -2331,7 +2395,7 @@ function roomLevel(i) {
 }
 // The highest of this seat's last three passes in the last five minutes.
 function passPeak(i) {
-  const t = timerNow(), mine = passes.filter(p => p.boot === boot() && p.seat === i && t - p.ms < 300000).slice(-3);
+  const t = timerNow(), mine = passes.filter(p => p.boot === boot() && p.seat === i && p.peak && t - p.ms < 300000).slice(-3);
   return mine.length ? Math.max(...mine.map(p => p.peak)) : null;
 }
 const dB = x => `${(x / DB).toFixed(1)} dB`;
@@ -2430,7 +2494,7 @@ function tickSignal() {
     }
     g.strokeStyle = sigEdit[i] != null ? color("--fast") : color("--ink"); g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(0, Math.round(y(t)) + .5); g.lineTo(w, Math.round(y(t)) + .5); g.stroke();
-    for (const p of passes) if (p.boot === boot() && p.seat === i) {
+    for (const p of passes) if (p.boot === boot() && p.seat === i && p.peak) {
       const at = gotAt + (p.ms - st.timer.now); if (now - at >= HIST_MS || x(at) < x0) continue;
       g.beginPath(); g.arc(x(at), y(p.peak), 4.5, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = color("--bg"); g.stroke();
     }
@@ -4377,7 +4441,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-srank]"))) { if (!el.disabled) setFormat({rank: el.dataset.srank}); return; }
   if ((el = d("[data-round]"))) { roundSel = el.dataset.round === "session" ? "session" : +el.dataset.round; renderTiming(); return; }
   if ((el = d("[data-off]"))) { const n = +el.dataset.off; discardRound(n, !discarded({n})); return; }
-  if ((el = d("[data-arch]"))) { const dd = archived()[+el.dataset.arch]; if (dd) download(csvName(dd), sessionCsv(dd)); return; }
+  if ((el = d("[data-arch]"))) { const dd = archived().find(x => x.key === el.dataset.arch); if (dd) download(csvName(dd), sessionCsv(dd)); return; }
   if ((el = d("[data-cstep]"))) {
     const k = el.dataset.cstep, [lo, hi, step] = k === "minLap" ? [1000, 60000, 500] : [10000, 600000, 10000];
     prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); renderTiming(); return;
