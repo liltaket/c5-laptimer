@@ -2193,8 +2193,8 @@ function fillPilot(el, r, hit) {
 }
 // The latest pass, on a phone: the same lines always, so the board under it stays put.
 function latestPass(v) {
-  const on = new Set(v.rows.map(r => r.p.seat)), from = sessionFrom();
-  const recent = passes.filter(x => x.boot === boot() && on.has(x.seat) && x.ms >= from).slice(-5).reverse();
+  const on = new Set(v.rows.map(r => r.p.seat)), from = sessionFrom(), counts = new Map([...on].map(s => [s, new Set(seatTimes(s, from))]));
+  const recent = passes.filter(x => x.boot === boot() && on.has(x.seat) && x.ms >= from && counts.get(x.seat).has(x.ms)).slice(-5).reverse();   // one inside the minimum lap is not a new pass
   const lapOf = x => { const at = seatTimes(x.seat, from, x.ms); return at.at(-1) === x.ms && at.length > 1 && x.ms - at.at(-2) <= prefs.maxLap ? x.ms - at.at(-2) : 0; };
   return {recent, lapOf};
 }
