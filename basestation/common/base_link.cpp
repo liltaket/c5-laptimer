@@ -95,11 +95,38 @@ void Link::lostPoll(uint32_t nowMs) {
     if (lossSeen_ < 32) ++lossSeen_;
 }
 
-bool Link::raceAsked() const {
+bool Link::queued(uint8_t cmd) const {
     for (unsigned i = 0; i < cmdCount_; ++i)
-        if (cmds_[i].cmd == gate::kCmdGetRace) return true;
+        if (cmds_[i].cmd == cmd) return true;
     return false;
 }
+
+bool Link::raceAsked() const { return queued(gate::kCmdGetRace); }
+
+bool Link::roundOn() const {
+    bool on = race_ != gate::kRaceStopped || queued(gate::kCmdRaceStart) ||
+              (haveFormat_ && (raceState_ == racelogic::State::Staging || raceState_ == racelogic::State::Running ||
+                               raceState_ == racelogic::State::Finishing));
+    return on && !queued(gate::kCmdRaceStop);
+}
+
+namespace {
+// A command from the page, by what it does; null for the link's own (reads,
+// LiveTime's race, updates), which report their failures themselves.
+const char* pageCommand(uint8_t c) {
+    switch (c) {
+    case gate::kCmdRaceStart: return "the race start";
+    case gate::kCmdRaceStop: return "the race stop";
+    case gate::kCmdSetSlot: return "the seat change";
+    case gate::kCmdPower: return "the power settings";
+    case gate::kCmdPowerOff: return "turning off";
+    case gate::kCmdSaving: return "the power saving settings";
+    case gate::kCmdRaceFormat: return "the race format";
+    case gate::kCmdRaceClear: return "forgetting the rounds";
+    default: return nullptr;
+    }
+}
+}  // namespace
 
 uint32_t Link::random() {   // xorshift32
     random_ ^= random_ << 13;
@@ -180,7 +207,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     // out late, a race start would be worse than not at all.
     while (cmdCount_ && nowMs - cmds_[0].queuedMs > kCmdExpireMs) {
         ++cmdFailed_;
-        cmdError_ = "the timer did not confirm a command";
+        if (pageCommand(cmds_[0].cmd)) cmdLost_ = cmds_[0].cmd;
         popCommand();
     }
     // The next poll as soon as the last is answered or given up; slower
@@ -308,7 +335,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     if (cmdCount_ && cmds_[0].seq && r.cmdAck == cmds_[0].seq) {
         Cmd done = cmds_[0];
         popCommand();
-        cmdError_ = nullptr;
+        if (done.cmd == cmdLost_) cmdLost_ = gate::kCmdNone;
         if (done.cmd == gate::kCmdSetSlot) {   // read the seats back
             uint8_t page = (uint8_t)(done.args[0] / gate::kSlotsPerReply * gate::kSlotsPerReply);
             command(gate::kCmdGetSlots, &page, 1, nowMs);
@@ -391,9 +418,14 @@ bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
 bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs) {
     nowMs = latest(nowMs);
     if (cmdCount_ == kCmds || n > gate::kMaxArgs) return false;
-    // A race start or stop goes ahead of seat reads and changes not sent yet.
+    // A race command goes ahead of seat reads and changes not sent yet, in
+    // its order among them: a start never overtakes a format or a clear,
+    // which the timer refuses once a round is staged.
     unsigned at = cmdCount_;
-    auto first = [](uint8_t k) { return k == gate::kCmdRaceStart || k == gate::kCmdRaceStop || gate::otaCmd(k); };
+    auto first = [](uint8_t k) {
+        return k == gate::kCmdRaceStart || k == gate::kCmdRaceStop || k == gate::kCmdRaceFormat ||
+               k == gate::kCmdRaceClear || gate::otaCmd(k);
+    };
     if (first(c)) {
         at = cmdCount_ && cmds_[0].seq ? 1 : 0;
         while (at < cmdCount_ && first(cmds_[at].cmd)) ++at;
@@ -440,6 +472,7 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         ok = command(gate::kCmdRaceStart, a, final ? 3 : 2, nowMs);
     } else if (!strcmp(name, "format")) {
         if (!raceFormat()) return error("the timer's race format is not known yet", out, cap, len);
+        if (roundOn()) return error("a round is staged or runs: stop it first", out, cap, len);
         racelogic::Format f = format_;
         if (const char* why = racejson::fromForm(form, f)) return error(why, out, cap, len);
         uint8_t a[gate::kRaceFormatArgs];
@@ -447,6 +480,7 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         ok = command(gate::kCmdRaceFormat, a, sizeof a, nowMs);
     } else if (!strcmp(name, "session")) {
         if (!haveRace_) return error("the timer keeps no session (older firmware)", out, cap, len);
+        if (roundOn()) return error("a round is staged or runs: stop it first", out, cap, len);
         ok = command(gate::kCmdRaceClear, nullptr, 0, nowMs);
     } else if (!strcmp(name, "stop")) {
         ok = command(gate::kCmdRaceStop, nullptr, 0, nowMs);
@@ -606,7 +640,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         j.add("\"race\":null,");
     }
     j.add("\"cmd\":{\"pending\":%u,\"failed\":%lu,\"error\":", cmdCount_, (unsigned long)cmdFailed_);
-    if (cmdError_) j.add("\"%s\"},", cmdError_);
+    if (cmdLost_) j.add("\"the timer did not confirm %s\"},", pageCommand(cmdLost_));
     else j.add("null},");
 
     uint32_t first = since < 0 ? 1 : (uint32_t)since + 1;

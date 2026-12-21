@@ -207,6 +207,8 @@ private:
     void popCommand();
     bool slotsAsked() const;   // a seat read or change still queued
     bool raceAsked() const;    // a read of the session still queued
+    bool queued(uint8_t cmd) const;
+    bool roundOn() const;      // a round staged or running, or a start queued, and no stop queued
     void followRace(uint32_t nowMs);
     void storeRace(const gate::Reply& r);
     uint32_t random();
@@ -293,7 +295,9 @@ private:
     unsigned cmdCount_ = 0;
     uint8_t nextSeq_ = 1;
     uint32_t cmdFailed_ = 0;
-    const char* cmdError_ = nullptr;
+    // The page's last command the timer did not confirm (kCmdNone if none),
+    // until one of its kind is confirmed: the link's own reads do not clear it.
+    uint8_t cmdLost_ = gate::kCmdNone;
     // updates
     bool paused_ = false, quiet_ = false;
     ota::Info ota_;

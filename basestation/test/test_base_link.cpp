@@ -264,7 +264,7 @@ static void testCommandExpires() {
     a.loseUp = false;
     a.run(500);
     CHECK(t.starts == 0 && a.link.failedCommands() == 1 && a.link.pendingCommands() == 0);
-    CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm a command\""));
+    CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm the race start\""));
 }
 
 static void testTimerRestart() {
@@ -867,6 +867,68 @@ static void testAutoStartHold() {
     CHECK(t.session.state() == racelogic::State::Idle && !a.link.raceHold());
 }
 
+// Stop, then forget the rounds a few seconds later: both reach the timer.
+static void testStopThenClear() {
+    Timer t(36);
+    Air a(&t);
+    a.run(1500);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=0"), "\"ok\":true"));
+    a.run(12000);
+    CHECK(t.session.state() == racelogic::State::Running);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=stop"), "\"ok\":true"));
+    a.run(3000);
+    CHECK(t.session.state() == racelogic::State::Idle && t.session.roundCount() == 1);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=session"), "\"ok\":true"));
+    a.run(3000);
+    CHECK(t.session.id() == 2 && t.session.roundCount() == 0);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"race\":{\"session\":2,\"state\":\"idle\"") && has(s, "\"rounds\":[]"));
+
+    // While a round runs, a clear or a format change is refused at once,
+    // also just after the start, before the timer has said so; after a
+    // stop it goes, in order.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=0"), "\"ok\":true"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=session"), "stop it first"));
+    a.run(2000);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=format&laps=2"), "stop it first"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=stop"), "\"ok\":true"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=session"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(t.session.id() == 3 && t.session.roundCount() == 0);
+    // A clear queued before a start runs first.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=format&laps=2"), "\"ok\":true"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=0"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(t.session.format().laps == 2 && t.session.roundCount() == 1);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=stop"), "\"ok\":true"));
+    a.run(1000);
+}
+
+// A page command the timer never confirms stays reported until one of its
+// kind goes through, whatever the link reads meanwhile.
+static void testLostCommand() {
+    Timer t(37);
+    Air a(&t);
+    a.run(1500);
+    a.loseUp = true;   // the timer hears nothing
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=session"), "\"ok\":true"));
+    a.run(base::kCmdExpireMs + 1000);
+    a.loseUp = false;
+    t.session.start(t.state.nowMs, 0);   // a change: the link reads the session again
+    t.session.step(t.state.nowMs, 0, false);
+    t.session.stop(t.state.nowMs + 10);
+    a.run(3000);
+    CHECK(a.link.raceCurrent() && a.link.roundCount() == 1 && t.session.id() == 1);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"error\":\"the timer did not confirm forgetting the rounds\"") && has(s, "\"failed\":1"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=stop"), "\"ok\":true"));   // another kind
+    a.run(1000);
+    CHECK(has(a.api("GET", "/api/state", ""), "forgetting the rounds"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=session"), "\"ok\":true"));
+    a.run(1000);
+    CHECK(t.session.id() == 2 && has(a.api("GET", "/api/state", ""), "\"error\":null"));
+}
+
 int main() {
     testConnectAndSlots();
     testSlotsReadAgain();
@@ -892,6 +954,8 @@ int main() {
     testOlderTimer();
     testRaceRebuild();
     testAutoStartHold();
+    testStopThenClear();
+    testLostCommand();
     testBridgePasses();
     testBridgeRace();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
