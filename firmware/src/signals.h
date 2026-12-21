@@ -32,6 +32,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 namespace sig {
 
@@ -155,6 +156,11 @@ class Smoother {
 public:
     // Turns f into the next step towards it; true while it is not there yet.
     bool apply(Frame& f, uint32_t nowMs);
+    // Start the next change from all dark.
+    void reset() {
+        memset(last_, 0, sizeof last_);
+        lastMs_ = 0;
+    }
 
 private:
     uint8_t last_[3 * kLeds] = {};

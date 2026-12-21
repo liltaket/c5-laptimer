@@ -13,11 +13,13 @@
 #include "c5lt.h"
 #include "daylight.h"
 #include "direct_dhcp.h"
+#include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -76,33 +78,76 @@ struct State {
 };
 State* st;
 
-void send(const uint8_t* grb) {
+// WS2812B / XL-1010RGBC / XL-4020RGBC latch/reset time is > 280 us.
+constexpr int64_t kResetUs = 320;
+// While waiting for the power source or charger state, wipe any late power-on
+// latch this often; when steady on outside power, re-send this often so a
+// data-line glitch clears quickly.
+constexpr uint32_t kBootDarkMs = 100;
+constexpr uint32_t kRefreshMs = 500;
+
+// In main SRAM (not LP RAM) so the RMT TX refill ISR reads fast, and owned
+// only by send().
+uint8_t txBuf[3 * sig::kLeds];
+int64_t lastTxEndUs = 0;
+
+bool send(const uint8_t* grb) {
+    if (!channel || !encoder) return false;
+    // Wait until any previous frame is completely out before touching txBuf.
+    if (rmt_tx_wait_all_done(channel, 50) != ESP_OK) return false;
+    const int64_t now = esp_timer_get_time();
+    if (lastTxEndUs && now - lastTxEndUs < kResetUs) esp_rom_delay_us((uint32_t)(kResetUs - (now - lastTxEndUs)));
+    memcpy(txBuf, grb, sizeof txBuf);
     rmt_transmit_config_t cfg = {};
-    if (rmt_transmit(channel, encoder, grb, 3 * sig::kLeds, &cfg) == ESP_OK) rmt_tx_wait_all_done(channel, 50);
+    cfg.flags.eot_level = 0;
+    if (rmt_transmit(channel, encoder, txBuf, sizeof txBuf, &cfg) != ESP_OK) return false;
+    if (rmt_tx_wait_all_done(channel, 50) != ESP_OK) return false;
+    lastTxEndUs = esp_timer_get_time();
+    return true;
+}
+
+bool sendDark() {
+    static const uint8_t kDark[3 * sig::kLeds] = {};
+    return send(kDark);
 }
 
 // The RMT channel for the LED data, set up once.
 bool rmtUp() {
     if (channel) return true;
+    const gpio_num_t pin = (gpio_num_t)board::kLedData;
+    // Drive low with pull-down before attaching RMT so the line stays low
+    // even if setup fails or the channel is briefly disabled.
+    gpio_set_level(pin, 0);
+    gpio_set_pull_mode(pin, GPIO_PULLDOWN_ONLY);
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT);
     rmt_tx_channel_config_t tx = {};
-    tx.gpio_num = (gpio_num_t)board::kLedData;
+    tx.gpio_num = pin;
+    // PLL_F80M (default) is 80 MHz regardless of whether the crystal is 40 or
+    // 48 MHz (XTAL_FREQ_AUTO), giving an exact 20 MHz (50 ns) tick.
     tx.clk_src = RMT_CLK_SRC_DEFAULT;
-    tx.resolution_hz = 10 * 1000 * 1000;
+    tx.resolution_hz = 20 * 1000 * 1000;
     // All four RMT memory blocks (nothing else uses the RMT). A frame is 408
     // symbols, so the interrupt refills half the memory as it goes; a late
     // refill is a reset mid-frame to the LEDs, and they light wrong ones.
-    // With one block it had about 30 us for each refill, now about 120 us.
+    // With one block it had about 30 us for each refill, now about 115 us.
     tx.mem_block_symbols = 4 * 48;
     tx.trans_queue_depth = 1;
+    // Highest C-level priority the RMT driver allows (1-3), so lower
+    // priority interrupts do not delay a mid-frame refill.
+    tx.intr_priority = 3;
+    tx.flags.init_level = 0;
+    // 833 kHz (1200 ns/bit), fitting both WS2812B and XL-1010RGBC / XL-4020RGBC
+    // (T1L max is 420 ns; the previous 500 ns was over it). Extra margin on
+    // the high pulses helps when 3.3 V drives a 5.1 V input directly.
     rmt_bytes_encoder_config_t bytes = {};
     bytes.bit0.level0 = 1;
-    bytes.bit0.duration0 = 3;
+    bytes.bit0.duration0 = 7;   // 350 ns
     bytes.bit0.level1 = 0;
-    bytes.bit0.duration1 = 9;
+    bytes.bit0.duration1 = 17;  // 850 ns
     bytes.bit1.level0 = 1;
-    bytes.bit1.duration0 = 8;
+    bytes.bit1.duration0 = 17;  // 850 ns
     bytes.bit1.level1 = 0;
-    bytes.bit1.duration1 = 5;
+    bytes.bit1.duration1 = 7;   // 350 ns
     bytes.flags.msb_first = 1;
     rmt_channel_handle_t c = nullptr;
     if (rmt_new_tx_channel(&tx, &c) != ESP_OK || rmt_new_bytes_encoder(&bytes, &encoder) != ESP_OK ||
@@ -113,6 +158,7 @@ bool rmtUp() {
         encoder = nullptr;
         return false;
     }
+    gpio_set_pull_mode(pin, GPIO_PULLDOWN_ONLY);
     channel = c;
     return true;
 }
@@ -215,11 +261,14 @@ void handle(uint8_t e, uint32_t now) {
 void task(void*) {
     bool wasOnline = false, wasLinked = false;
     uint32_t sentMs = 0, linkedMs = 0, outsideMs = 0;
-    bool hot = false, wasOutside = false;
-    // Dark until the power source is known (or this long), so the first
-    // light is the right one, and fades in.
+    bool hot = false, wasOutside = false, sentDark = false;
+    // Dark until outside power and the charger state are both known (at most
+    // kSourceWaitMs), so the first light is already the right one, and fades
+    // in. On this board revision the LEDs have no 5 V rail on battery, so
+    // they stay off and the data pin stays silently low on battery.
     const uint32_t startMs = nowMs();
-    bool started = false;
+    uint32_t waitStartMs = startMs;
+    bool waiting = true;
     st->player.hold();
     for (;;) {
         Settings s = snapshot();
@@ -244,9 +293,27 @@ void task(void*) {
         status.baseLost = !online && baseLost(now);
         hw::Power p;
         power::snapshot(p);
-        if (!started && (p.source != hw::Source::Unknown || now - startMs >= kSourceWaitMs)) {
+        const bool ext = outside(p);
+        const bool onBattery = p.source == hw::Source::Battery;
+        if (ext && !wasOutside) {
+            outsideMs = now;
+            waiting = true;
+            waitStartMs = now;
+            sentDark = false;   // clear any garbage latched as 5 V came up
+            st->player.hold();
+            st->smooth.reset();
+        } else if (!ext && wasOutside) {
+            waiting = true;
+            waitStartMs = now;
+            st->player.hold();
+            st->smooth.reset();
+            memset(st->pixels, 0, sizeof st->pixels);
+        }
+        wasOutside = ext;
+        if (ext && waiting && (p.charge != hw::Charge::Unknown || now - waitStartMs >= kSourceWaitMs)) {
+            if (!sentDark && sendDark()) sentDark = true, sentMs = now;
+            waiting = false;
             st->player.fadeIn(now);
-            started = true;
         }
         float elevation;
         bool sunKnown = sun(now, &elevation);
@@ -259,17 +326,16 @@ void task(void*) {
         }
         status.lowBattery = p.low;
         status.turningOff = p.turningOff;
-        if (outside(p) && !wasOutside) outsideMs = now;
-        wasOutside = outside(p);
-        status.battery = !wasOutside;
+        status.battery = !ext;
         status.charge = chargeShown(p, now - outsideMs < kChargeStartMs);
         status.batPct = p.batPct.known ? (int8_t)p.batPct.value : -1;
-        status.lights = lights;
+        // This board revision has no LED power on battery: keep LEDs off.
+        status.lights = ext ? lights : sig::Lights::Off;
         if (online && !wasOnline) st->player.ready(now);   // each time the network comes (back)
         wasOnline = online;
 
         uint32_t waitMs = st->player.render(now, look, status, st->frame);
-        if (st->smooth.apply(st->frame, now) && waitMs > sig::kFrameMs) waitMs = sig::kFrameMs;
+        if (ext && !waiting && st->smooth.apply(st->frame, now) && waitMs > sig::kFrameMs) waitMs = sig::kFrameMs;
         LabStatus ls;
         ls.on = st->player.labOn(now);
         if (ls.on) hot = false;
@@ -282,12 +348,25 @@ void task(void*) {
         ls.level = st->labNext.level;
         labShown = ls;
         portEXIT_CRITICAL(&lock);
-        // Sent on a change, and once a second in case a glitch on the
-        // data line left a wrong colour.
-        if (memcmp(st->frame.grb, st->pixels, sizeof st->pixels) || now - sentMs >= 1000) {
-            memcpy(st->pixels, st->frame.grb, sizeof st->pixels);
-            send(st->pixels);
-            sentMs = now;
+        if (onBattery) {
+            // Do not drive data pulses into the unpowered LED chain.
+        } else if (!ext || waiting) {
+            // Before the power source and charger state are known (within
+            // kSourceWaitMs), re-send dark regularly to clear any late
+            // power-on latch.
+            const bool bootWindow = (ext ? now - waitStartMs : now - startMs) < kSourceWaitMs;
+            if (!sentDark || (bootWindow && now - sentMs >= kBootDarkMs)) {
+                if (sendDark()) sentDark = true, sentMs = now;
+                memset(st->pixels, 0, sizeof st->pixels);
+            }
+            if (bootWindow && waitMs > kBootDarkMs) waitMs = kBootDarkMs;
+        } else if (memcmp(st->frame.grb, st->pixels, sizeof st->pixels) || now - sentMs >= kRefreshMs) {
+            // Sent on a change, and every kRefreshMs in case a glitch on the
+            // data line left a wrong colour.
+            if (send(st->frame.grb)) {
+                memcpy(st->pixels, st->frame.grb, sizeof st->pixels);
+                sentMs = now;
+            }
         }
         if (st->frame.toneHz != st->toneHz) {
             st->toneHz = st->frame.toneHz;
@@ -322,8 +401,7 @@ struct Stored {
 }  // namespace
 
 void dark() {
-    static const uint8_t kDark[3 * sig::kLeds] = {};
-    if (rmtUp()) send(kDark);
+    if (rmtUp()) sendDark();
 }
 
 void begin() {
