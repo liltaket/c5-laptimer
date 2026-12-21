@@ -127,6 +127,10 @@ void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak, uint8_t confid
 // has. *current is false while a setting queued since then is not in them
 // yet.
 bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current);
+// Pass detection as last published, the same way.
+bool detectSnapshot(bool* linked, detect::Settings* shared, detect::SeatView (&views)[laprf::kSeats], bool* current);
+// A pass finder change for the scan task; false if it cannot be queued now.
+bool queueChange(const detect::Change& c);
 // Any task. A seat change and then a save, queued for the scan task as the
 // page's POST /api/cmd cmd=slot is (seat 0-7, gain -1 unchanged); false if
 // the queue stayed full.

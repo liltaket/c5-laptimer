@@ -80,6 +80,9 @@ bool published = false;
 std::atomic<uint32_t> framesQueued{0};
 uint32_t framesDrained = 0;   // scan task
 uint32_t framesShown = 0;     // under lock
+std::atomic<uint32_t> changesQueued{0};   // pass finder changes, counted the same way
+uint32_t changesDrained = 0;              // scan task
+uint32_t changesShown = 0;                // under lock
 Pass* passes;            // ring, in begin()'s memory
 uint32_t nextPassId = 1;
 QueueHandle_t commands;
@@ -97,10 +100,6 @@ bool queueFrame(const uint8_t* frame, size_t n) {
     if (!commands || xQueueSend(commands, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
     ++framesQueued;
     return true;
-}
-
-bool queueChange(const detect::Change& c) {
-    return changes && xQueueSend(changes, &c, pdMS_TO_TICKS(100)) == pdTRUE;
 }
 
 // ---- HTTP helpers ----
@@ -571,7 +570,7 @@ void begin(httpd_handle_t server) {
 void publish(const laprf::Core& core, const detect::Detector& detector, uint64_t nowUs) {
     static uint64_t next = 0;
     // Read by the scan task only, which writes them.
-    bool changed = framesDrained != framesShown || changedDetect;
+    bool changed = framesDrained != framesShown || changesDrained != changesShown || changedDetect;
     if (nowUs < next && !changed) return;
     next = nowUs + 100000;
     changedDetect = false;
@@ -587,6 +586,7 @@ void publish(const laprf::Core& core, const detect::Detector& detector, uint64_t
     shared = detector.shared();
     published = true;
     framesShown = framesDrained;
+    changesShown = changesDrained;
     portEXIT_CRITICAL(&lock);
 }
 
@@ -603,6 +603,7 @@ bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
         // The page's handler checked the ranges: a refusal here is a defect.
         if (!detector.apply(change, nowUs)) ESP_LOGE(kTag, "pass detection change refused (seat %d)", change.seat);
         else if (change.calibrate) ESP_LOGW(kTag, "calibrate seats 0x%02x: step %d", change.seats, (int)change.step);
+        ++changesDrained;
         changedDetect = true;
         any = true;
     }
@@ -616,6 +617,23 @@ bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current) {
     *current = framesShown == framesQueued.load();
     portEXIT_CRITICAL(&lock);
     return have;
+}
+
+bool detectSnapshot(bool* isLinked, detect::Settings* set, detect::SeatView (&out)[laprf::kSeats], bool* current) {
+    portENTER_CRITICAL(&lock);
+    bool have = published && views;
+    if (have) memcpy(out, views, sizeof out);
+    *isLinked = linked;
+    *set = shared;
+    *current = changesShown == changesQueued.load();
+    portEXIT_CRITICAL(&lock);
+    return have;
+}
+
+bool queueChange(const detect::Change& c) {
+    if (!changes || xQueueSend(changes, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    ++changesQueued;
+    return true;
 }
 
 bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain) {

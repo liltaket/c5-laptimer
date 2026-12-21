@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../firmware/src/detect_json.h"
 #include "../../firmware/src/power_logic.h"
 #include "../../firmware/src/race_json.h"
 #include "../../firmware/src/saving_logic.h"
@@ -123,6 +124,8 @@ const char* pageCommand(uint8_t c) {
     case gate::kCmdSaving: return "the power saving settings";
     case gate::kCmdRaceFormat: return "the race format";
     case gate::kCmdRaceClear: return "forgetting the rounds";
+    case gate::kCmdDetect: return "the pass detection settings";
+    case gate::kCmdCalibrate: return "the calibration step";
     default: return nullptr;
     }
 }
@@ -184,6 +187,29 @@ void Link::storeRace(const gate::Reply& r) {
         syncedSum_ = fetchingSum_;
         fetchingSum_ = 0;
     }
+}
+
+void Link::followDetect(uint32_t nowMs) {
+    if (quiet_ || !detectSum_ || detectSum_ == detectRead_ || queued(gate::kCmdGetDetect)) return;
+    for (uint8_t page = 0; page < gate::kSeats; page += gate::kSlotsPerReply)
+        if (detectSum_ != detectPend_ || !(detectPages_ & (1u << (page / gate::kSlotsPerReply))))
+            command(gate::kCmdGetDetect, &page, 1, nowMs);
+}
+
+void Link::storeDetect(const gate::Reply& r) {
+    if (r.detectSum != detectPend_) detectPend_ = r.detectSum, detectPages_ = 0;
+    pending_.linked = r.detect.linked;
+    pending_.autoOn = r.detect.autoOn;
+    pending_.adapt = r.detect.adapt;
+    pending_.sens = r.detect.sens;
+    pending_.drop = r.detect.drop;
+    for (unsigned k = 0; k < gate::kSlotsPerReply; ++k) pending_.seats[r.first + k] = r.detect.seats[r.first + k];
+    detectPages_ |= (uint8_t)(1u << (r.first / gate::kSlotsPerReply));
+    if (detectPages_ != kAllPages) return;
+    detect_ = pending_;
+    detectRead_ = detectPend_;
+    // Newer than the status that asked for it: not to be read again.
+    detectSum_ = detectRead_;
 }
 
 bool Link::slotsAsked() const {
@@ -329,6 +355,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         raceSum_ = syncedSum_ = fetchingSum_ = 0;
         pendRoundsCount_ = heldRounds_ = fetchFrom_ = 0;
         utcMs_ = 0;
+        detectSum_ = detectRead_ = detectPend_ = detectPages_ = 0;
         dirCount_ = dirNext_ = 0;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         for (unsigned i = 0; i < cmdCount_; ++i) cmds_[i].seq = 0;
@@ -375,6 +402,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         gps_ = r.gps;
         haveSaving_ = r.haveSaving;
         saving_ = r.saving;
+        detectSum_ = r.detectSum;
         memcpy(levels_, r.levels, sizeof levels_);
         haveRace_ = r.haveRace;
         if (r.haveRace) {
@@ -413,8 +441,12 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     case lorapkt::kTypeGateRace:
         storeRace(r);
         break;
+    case lorapkt::kTypeGateDetect:
+        storeDetect(r);
+        break;
     }
     followRace(nowMs);
+    followDetect(nowMs);
 }
 
 bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
@@ -446,8 +478,10 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs) {
     q.argLen = n;
     if (n) memcpy(q.args, args, n);
     q.queuedMs = nowMs;
-    lastCmdMs_ = nowMs;
-    haveCmdMs_ = true;
+    if (c != gate::kCmdGetDetect) {   // the link's own re-read does not keep it at the fast pace
+        lastCmdMs_ = nowMs;
+        haveCmdMs_ = true;
+    }
     return true;
 }
 
@@ -540,6 +574,23 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         uint8_t a[gate::kSavingArgs];
         gate::savingArgs(v, a);
         ok = command(gate::kCmdSaving, a, sizeof a, nowMs);
+    } else if (!strcmp(name, "detect") || !strcmp(name, "calibrate")) {
+        if (!haveStatus_ || !detectRead_)
+            return error("the timer's pass detection is not known yet (or older firmware)", out, cap, len);
+        detect::Change change;
+        bool settings = !strcmp(name, "detect");
+        const char* why = settings ? detectjson::changeFromForm(form, &change)
+                                   : detectjson::calibrationFromForm(form, seatsOn_, &change);
+        if (why) return error(why, out, cap, len);
+        if (settings) {
+            uint8_t a[gate::kDetectArgs];
+            gate::detectArgs(change, a);
+            ok = command(gate::kCmdDetect, a, sizeof a, nowMs);
+        } else {
+            uint8_t a[gate::kCalibrateArgs];
+            gate::calibrateArgs(change, a);
+            ok = command(gate::kCmdCalibrate, a, sizeof a, nowMs);
+        }
     } else if (!strcmp(name, "poweroff")) {
         if (!haveStatus_ || !havePower_ || power_.source != hw::Source::Battery)
             return error("not on battery", out, cap, len);
@@ -632,6 +683,18 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         j.add("],");
     } else {
         j.add("\"slots\":null,");
+    }
+    if (detectRead_) {
+        char part[detectjson::kPartCap];
+        if (!detectjson::settings(detect_.linked, gate::sharedSettings(detect_), part, sizeof part)) j.full = true;
+        j.add("\"detect\":{%s,\"seats\":[", part);
+        for (unsigned i = 0; i < gate::kSeats; ++i) {
+            if (!detectjson::seat(gate::seatView(detect_.seats[i]), part, sizeof part)) j.full = true;
+            j.add("%s%s", i ? "," : "", part);
+        }
+        j.add("]},");
+    } else {
+        j.add("\"detect\":null,");
     }
     if (raceFormat()) {
         j.add("\"race\":{");

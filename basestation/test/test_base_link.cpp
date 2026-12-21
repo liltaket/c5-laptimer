@@ -31,6 +31,8 @@ struct Timer {
     racelogic::Session session;   // the timer's own race, as race.cpp runs it
     uint8_t lapRF = 0;            // the base station's LapRF client's race, as told
     bool older = false;           // answers as a timer from before the race session
+    detect::Detector detector;    // the timer's own pass finder, as timing.cpp runs it
+    int detectReads = 0;
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
@@ -75,6 +77,14 @@ struct Timer {
             }
         }
         if (fresh && (q.cmd != gate::kCmdGetSlots || state.slotsCurrent)) station.done(q);
+        detect::Change change;
+        if (fresh && gate::detectChange(q, change)) detector.apply(change, (uint64_t)state.nowMs * 1000);
+        if (fresh && q.cmd == gate::kCmdGetDetect) ++detectReads;
+        detector.tick((uint64_t)state.nowMs * 1000);
+        detect::SeatView views[gate::kSeats];
+        for (unsigned i = 0; i < gate::kSeats; ++i) views[i] = detector.view(i);
+        state.detectCurrent = !older;
+        state.detect = gate::packDetect(detector.linked(), detector.shared(), views);
         state.pollRssi = -80;
         session.step(state.nowMs, 0, lapRF != 0);
         static racelogic::Round rounds[racelogic::kRounds];
@@ -93,7 +103,7 @@ struct Timer {
         lorapkt::Packet r;
         lorapkt::decode(out, m, r);
         if (r.type == lorapkt::kTypeGateRace) return 0;
-        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 8);
+        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 9);
         return lorapkt::encode(r.type, r.seq, r.body, r.len, out, sx::kMaxPayload);
     }
 };
@@ -404,10 +414,10 @@ static void testClockReadBefore() {
     size_t n = link.poll(now, out, sizeof out);
     CHECK(n > 0);
     link.sendDone(true, now + 100);
-    size_t m = t.answer(out, n, answer);   // the timer's first answer: the base asks for the seats and the session
+    size_t m = t.answer(out, n, answer);   // the timer's first answer: the base asks for the seats, session and detection
     link.received(answer, m, -60, 8, now + 250);
-    CHECK(link.pendingCommands() == 3);
-    CHECK(link.poll(now + 249, out, sizeof out) == 0 && link.pendingCommands() == 3 && link.failedCommands() == 0);
+    CHECK(link.pendingCommands() == 5);
+    CHECK(link.poll(now + 249, out, sizeof out) == 0 && link.pendingCommands() == 5 && link.failedCommands() == 0);
     n = link.poll(now + 250 + base::kPollGapMs, out, sizeof out);
     lorapkt::Packet pkt;
     gate::Poll q;
@@ -971,7 +981,55 @@ static void testRaceAtomicSnapshot() {
     CHECK(sawStaged2 && !badSnapshot && a.link.roundCount() == 2);
 }
 
+// The page's pass detection on the base station: read from the timer, set
+// there, and read again only when it changes.
+static void testDetect() {
+    Timer t(21);
+    Air a(&t);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"detect\":null"));
+    int status;
+    a.api("POST", "/api/cmd", "cmd=detect&sens=800", &status);
+    CHECK(status == 400);
+    laprf::PassFinder::Pass found;   // one reading, so seat 1 has levels
+    t.detector.sample(0, 500, 1000000, 1000, &found);
+    a.run(1500);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"detect\":{\"linked\":true,\"auto\":true,\"adapt\":true,\"sens\":640,\"drop\":160,\"seats\":[{\"own\":false"));
+    CHECK(has(s, "\"enter\":1008") && has(s, "\"cal\":\"idle\""));   // the LapRF threshold of 1000, to 16 units
+    CHECK(t.detectReads == 2);
+    a.run(5000);
+    CHECK(t.detectReads == 2);   // nothing changed
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&sens=800&drop=320"), "\"ok\":true"));
+    a.run(1500);
+    CHECK(t.detector.shared().sens == 800 && t.detector.shared().drop == 320);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"sens\":800,\"drop\":320") && has(s, "\"error\":null"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&seat=0&own=1&peak=2000"), "\"ok\":true"));
+    a.run(1500);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"linked\":false") && has(s, "[{\"own\":true") && has(s, "\"peak\":2000"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=all&step=floor"), "\"ok\":true"));
+    a.run(800);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"cal\":\"floor\""));
+    a.api("POST", "/api/cmd", "cmd=calibrate&seat=1&step=fly", &status);   // seat 2 is off
+    CHECK(status == 400);
+}
+
+// A timer from before pass detection: the page is told there is none.
+static void testDetectOlderTimer() {
+    Timer t(22);
+    t.older = true;
+    Air a(&t);
+    a.run(1500);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"detect\":null") && t.detectReads == 0);
+}
+
 int main() {
+    testDetect();
+    testDetectOlderTimer();
     testConnectAndSlots();
     testSlotsReadAgain();
     testPassesArriveOnceInOrder();

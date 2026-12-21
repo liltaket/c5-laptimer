@@ -18,7 +18,12 @@
 //                             cmd=start[&delay=ms][&final=1&laps=1-50]
 //                             (without delay the timer's format's random
 //                             one) | cmd=format&... | cmd=session
-//                             (firmware/src/race_json.h)
+//                             (firmware/src/race_json.h) | cmd=detect&... |
+//                             cmd=calibrate&... (firmware/src/detect_json.h)
+//
+// detect in /api/state: the timer's pass detection (detect_json.h), its
+// levels, sens and drop to 16 units and cal_at always null over the link;
+// null from an older timer or before it is read.
 //
 // timer.utc is UTC at timer.now from the timer's GPS, or null; timer.laprf
 // this base station's LapRF client (laprf_gate.h); race the timer's race
@@ -67,7 +72,7 @@ constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle 
 constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
 constexpr unsigned kPasses = 256;
 constexpr unsigned kPassesPerAnswer = 64;
-constexpr unsigned kCmds = 6;
+constexpr unsigned kCmds = 8;
 constexpr uint32_t kNoiseStaleMs = 10000;   // the modem's last noise reading, shown this long
 
 struct StoredPass {
@@ -207,6 +212,8 @@ private:
     void popCommand();
     bool slotsAsked() const;   // a seat read or change still queued
     bool raceAsked() const;    // a read of the session still queued
+    void followDetect(uint32_t nowMs);
+    void storeDetect(const gate::Reply& r);
     bool queued(uint8_t cmd) const;
     bool roundOn() const;      // a round staged or running, or a start queued, and no stop queued
     void followRace(uint32_t nowMs);
@@ -309,6 +316,13 @@ private:
     ota::Info ota_;
     uint32_t otaReplies_ = 0;
     uint16_t otaBoot_ = 0;
+    // the timer's pass detection (kCmdGetDetect): published once both pages
+    // of one detectSum are in
+    uint8_t detectSum_ = 0;    // as the last status said, 0: an older timer, or unknown yet
+    uint8_t detectRead_ = 0;   // the sum detect_ was read for, 0 none
+    uint8_t detectPend_ = 0;   // the sum of the pages in pending_
+    uint8_t detectPages_ = 0;  // bit per page in pending_
+    gate::Detect detect_, pending_;
     // passes
     StoredPass passes_[kPasses];
     uint32_t nextN_ = 1;

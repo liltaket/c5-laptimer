@@ -110,6 +110,8 @@ static void testRoundTrip() {
     longer.body[longer.len++] = 0x07;
     CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
           r.power.batPct.value == state.power.batPct.value);
+    pkt.len -= 1;   // before detectSum: pass detection unknown
+    CHECK(decodeReply(pkt, r) && r.detectSum == 0 && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before the battery percent: from the voltage instead
     CHECK(decodeReply(pkt, r) && r.haveRace && r.power.batPct.value == powerlogic::percent(r.power.batMv.value));
     pkt.len -= 7;   // before the race session's change count and UTC

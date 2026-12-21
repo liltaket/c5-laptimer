@@ -199,6 +199,17 @@ bool execute(const gate::Poll& q) {
         }
         break;
     }
+    case gate::kCmdDetect:
+    case gate::kCmdCalibrate: {
+        detect::Change c;
+        if (!gate::detectChange(q, c)) {
+            ESP_LOGW(kTag, "gate: bad pass detection change");
+        } else if (!webui::queueChange(c)) {
+            ESP_LOGW(kTag, "gate: pass detection not changed yet (busy)");
+            return false;
+        }
+        break;
+    }
     case gate::kCmdPower: {
         hw::PowerSettings ps;
         if (!gate::powerArgs(q, ps) || !power::setSettings(ps)) ESP_LOGW(kTag, "gate: bad charge settings");
@@ -225,7 +236,7 @@ bool execute(const gate::Poll& q) {
                 leds::setUpdating(true);
         }
         break;
-    default:   // kCmdGetSlots and kCmdGetRace are answered by the reply
+    default:   // kCmdGetSlots, kCmdGetDetect and kCmdGetRace are answered by the reply
         break;
     }
     return true;
@@ -271,6 +282,13 @@ gate::State gateState(const sx::Packet& poll) {
             s.slots[i].threshold = (uint16_t)(t < 0 ? 0 : t > 4096 ? 4096 : t);
             if (seats[i].enabled) s.seatsOn |= (uint8_t)(1u << i);
         }
+    }
+    static detect::SeatView views[gate::kSeats];   // this task only
+    bool linked = false, detectCurrent = false;
+    detect::Settings shared;
+    if (webui::detectSnapshot(&linked, &shared, views, &detectCurrent) && detectCurrent) {
+        s.detectCurrent = true;
+        s.detect = gate::packDetect(linked, shared, views);
     }
     return s;
 }
@@ -346,7 +364,8 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     // A seat request waits until the scan has applied the changes queued
     // before it, and a seat change until it can be queued: not done yet, so
     // the base sends it again.
-    if (carried && (q.cmd != gate::kCmdGetSlots || s.slotsCurrent)) {
+    if (carried && (q.cmd != gate::kCmdGetSlots || s.slotsCurrent) &&
+        (q.cmd != gate::kCmdGetDetect || s.detectCurrent)) {
         portENTER_CRITICAL(&stationLock);
         station->done(q);
         portEXIT_CRITICAL(&stationLock);
