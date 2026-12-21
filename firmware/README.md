@@ -156,6 +156,7 @@ nobody can reach it then.
 | `src/scan_core.cpp` | the scan over the seats: retune, dump, filter, RSSI |
 | `src/timing.cpp` | scan -> LapRF core -> LapRF over TCP, web GUI and LEDs |
 | `src/rest.cpp`, `src/rest_logic.h` | rest on battery: when, the looks that wake it |
+| `src/race.cpp`, `src/race_logic.h` | the timer's own race: rounds, their end and auto-start, kept in RAM for the session |
 | `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |
 | `src/laprf_tcp.cpp`, `src/laprf_outbox.cpp` | LapRF over TCP and its output queue |
 | `src/eth.cpp`, `src/eth_power.h`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet and its power on battery, status, log and update pages, network name |

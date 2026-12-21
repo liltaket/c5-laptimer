@@ -137,6 +137,7 @@ struct Shown {
 portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
 int64_t nextStartUs, nextNoiseUs, lastAnswerUs = INT64_MIN / 2;
+int64_t lapRFToldUs = 0;   // when a base station last told its LapRF client's race (kCmdLapRFRace)
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
 ota::Device* device;
@@ -160,10 +161,29 @@ bool execute(const gate::Poll& q) {
     switch (q.cmd) {
     case gate::kCmdRaceStart: {
         uint16_t delay;
+        uint8_t laps = gate::raceStartFinalLaps(q);
         if (!gate::raceStartDelay(q, &delay)) ESP_LOGW(kTag, "gate: bad race start");
-        else race::start(delay);
+        else if (const char* why = race::start(delay, laps != 0, laps))
+            ESP_LOGW(kTag, "gate: race start refused: %s", why);
         break;
     }
+    case gate::kCmdRaceFormat: {
+        racelogic::Format f;
+        if (!gate::raceFormatArgs(q, f)) ESP_LOGW(kTag, "gate: bad race format");
+        else if (!race::setFormat(f)) ESP_LOGW(kTag, "gate: race format refused while a round is staged or runs");
+        break;
+    }
+    case gate::kCmdRaceClear:
+        if (!race::clear()) ESP_LOGW(kTag, "gate: rounds not cleared while one is staged or runs");
+        break;
+    case gate::kCmdLapRFRace:
+        if (q.argLen != 1 || q.args[0] > 2) {
+            ESP_LOGW(kTag, "gate: bad LapRF race state");
+            break;
+        }
+        race::setLinkLapRFRace(q.args[0]);
+        lapRFToldUs = esp_timer_get_time();
+        break;
     case gate::kCmdRaceStop:
         race::stop();
         break;
@@ -199,7 +219,7 @@ bool execute(const gate::Poll& q) {
     case gate::kCmdOtaConfirm:
         if (device) device->command(q.cmd, q.args, q.argLen, nowMs());
         break;
-    default:   // kCmdGetSlots is answered by the reply
+    default:   // kCmdGetSlots and kCmdGetRace are answered by the reply
         break;
     }
     return true;
@@ -207,8 +227,19 @@ bool execute(const gate::Poll& q) {
 
 gate::State gateState(const sx::Packet& poll) {
     gate::State s;
-    s.nowMs = nowMs();
+    int64_t nowUs = esp_timer_get_time(), utcUs;
+    s.nowMs = (uint32_t)(nowUs / 1000);
     race::snapshot(&s.race, &s.raceStartMs);
+    if (gps::toUtcUs((int64_t)s.nowMs * 1000, &utcUs) && utcUs > 0) s.utcMs = (uint64_t)(utcUs / 1000);
+    static race::View session;   // this task only
+    race::view(session);
+    s.session.state = session.state;
+    s.session.format = session.format;
+    s.session.nextMs = session.nextMs;
+    s.session.count = session.count;
+    s.session.rounds = session.rounds;
+    s.session.changes = session.changes;
+    s.session.id = session.id;
     s.pollRssi = (int8_t)(poll.rssiDbm < -128 ? -128 : poll.rssiDbm > 0 ? 0 : poll.rssiDbm);
     float q = poll.snrDb * 4;
     s.pollSnrQ = (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
@@ -421,6 +452,8 @@ void poll(int64_t nowUs) {
             otaesp::restartIfAsked();
             followUpdate();
         }
+        // A stop that got lost, or a base station gone: the timer may rest again.
+        if (nowUs - lapRFToldUs > gate::kLapRFRaceForgetMs * 1000LL) race::setLinkLapRFRace(0);
         bool polled = nowUs - lastAnswerUs < kPolledUs;
         bool slow = radio.modulation() == air::kModulation;
         if (radio.ready() && nowUs >= nextNoiseUs && !polled && !heard && slow) {

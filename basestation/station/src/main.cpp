@@ -55,7 +55,7 @@ static_assert(sx::kMaxPayload + 2 <= modem::kMaxData, "the longest packet fits a
 static_assert(kModemRadio.dbm >= modem::kMinTxDbm && kModemRadio.dbm <= modem::kMaxTxDbm, "a step the modem takes");
 constexpr uint32_t kConfigAgainMs = 1000;   // kConfig not answered: sent again
 constexpr uint32_t kTxDoneMs = 1500;        // kTx not answered (a frame lost): counted as not sent
-constexpr size_t kAnswer = 8192;
+constexpr size_t kAnswer = 16384;   // /api/state: the passes and a session of rounds
 
 base::Link station;
 base::Updater updater(station, ota::kPublicKey);

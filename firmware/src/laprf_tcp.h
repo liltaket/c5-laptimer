@@ -15,5 +15,9 @@ void begin(int priority);
 bool write(const uint8_t* data, size_t size);
 // Called from the core's task: hands received bytes to the LapRF core there.
 void drain(void (*feed)(uint8_t byte));
+// Whether a client is connected, and how many have connected since start
+// (a new one: a new number). Any task.
+bool clientConnected();
+uint32_t connectionCount();
 size_t describe(char* out, size_t cap);
 }  // namespace laprftcp
