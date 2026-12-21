@@ -44,7 +44,13 @@
                     receiver: "ok" | "setup" | "silent" | null, optional lat and lon}},
           slots: [{on, mhz, t}] or null, cmd: {pending, failed, error (over the gate link: the last
                 command the timer never confirmed, named, until one of its kind goes through)},
-          passes: [{n, boot, id, seat, ms, peak}] numbered above N (the timer keeps 512), next,
+          detect: pass detection from newer firmware, else null (levels in LapRF units, 64 per dB):
+                {linked (no seat has its own settings), auto, adapt, sens (a pass starts this far under
+                 the seat's peak), drop (and ends this far under that),
+                 seats: [{own, auto, adapt, sens, drop (its own set), enter, exit, floor (quiet level),
+                          peak, cal: "idle" | "floor" | "fly" | "done" | "failed", cal_at,
+                          cal_err: "signal" | "timeout" | null}]},
+          passes: [{n, boot, id, seat, ms, peak, conf (0-100, newer firmware)}] numbered above N (the timer keeps 512), next,
           race: the timer's session of rounds (null from an older timer; over the gate link
                 it can lag a second or two):
                 {session: a number, new when the rounds are forgotten (cmd=session),
@@ -60,7 +66,10 @@
                     cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89] |
                     cmd=power[&charge=0|1][&max_ma=256-1024][&full_mv=4000-4208] |
                     cmd=saving[&rest=0|1][&rest_min=1-240][&looks_per_s=1-8][&eth_off=0|1][&gps_sleep=0|1] |
-                    cmd=poweroff (only on battery)
+                    cmd=poweroff (only on battery) |
+                    cmd=detect[&linked=1][&auto=0|1][&adapt=0|1][&sens=][&drop=] (the shared settings) |
+                    cmd=detect&seat=N[&own=0|1][&auto=][&adapt=][&sens=][&drop=][&peak=] (a seat's own) |
+                    cmd=calibrate&seat=N|all&step=floor|fly|cancel (newer firmware)
   Optional audio: GET /voice/pack.json and /voice/pack.mp3 (PUT on the base station),
   GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KiB).
   Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
@@ -294,16 +303,26 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .x{margin-left:auto;width:40px;height:40px;border-radius:9px;display:grid;place-items:center;color:var(--ink-2)}
 
 /* settings */
-.settings{display:grid;grid-template-columns:200px minmax(0,1fr);gap:56px;padding:36px 0 140px}
+/* a list of pages beside the one open; below 1000 px they take turns, the list first */
+.settings{display:grid;grid-template-columns:236px minmax(0,1fr);gap:56px;padding:36px 0 140px}
 .snav{position:sticky;top:32px;align-self:start;display:flex;flex-direction:column;gap:2px}
-.snav button{display:flex;align-items:center;gap:8px;text-align:left;padding:7px 10px;border-radius:8px;font-size:14px;color:var(--ink-2)}
-.snav button.has-up::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none}
+.snav h1{font-size:22px;letter-spacing:-.02em;margin:0 0 14px 10px}
+.snav button{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:9px;color:var(--ink-2)}
+.snav button > span{display:flex;flex-direction:column;flex:1;min-width:0}
+.snav button b{font-weight:500;font-size:14px;color:var(--ink)}
+.snav button small{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.5em}
+.snav button[aria-current=page]{background:var(--line-2)}
+.snav button[aria-current=page] b{font-weight:600}
+.snav button[aria-current=page] small{color:var(--ink-2)}   /* the faint grey would sink into the grey under it */
+.snav .chev{display:none;flex:none;order:2;color:var(--ink-3)}
+.snav button.has-up::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none;order:1}
+.sback{display:none}
+.spage > .sec:first-child{border-top:0;padding-top:0}
+.spage > .sec:first-child > h2{font-size:24px;letter-spacing:-.02em;margin-bottom:6px}
 #setlink{position:relative}
 #setlink.has-up::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none;margin-left:auto}
 @media (max-width:1000px){#setlink.has-up::after{position:absolute;top:8px;right:calc(50% - 14px);margin:0}}
-.snav button.on{color:var(--ink);font-weight:500;background:var(--line-2)}
 .scontent{max-width:820px}
-.scontent > p.lead{margin:6px 0 36px;color:var(--ink-2)}
 .sec{padding:32px 0;border-top:1px solid var(--line);scroll-margin-top:24px}
 .sec > h2{font-size:18px;margin-bottom:4px}
 .sec > p{margin:0 0 20px;color:var(--ink-2);font-size:14px;max-width:62ch}
@@ -335,6 +354,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 /* hover only where something can hover: a tap must not leave a highlight behind */
 @media (hover:hover){
   .snav button:hover{background:var(--line-2);color:var(--ink)}
+  .snav button:hover small{color:var(--ink-2)}
   .tabs > :hover{background:var(--line-2);color:var(--ink)}
   .stat:hover{background:var(--line-2);color:var(--ink)}
   .stat:hover .si small:not(.warn):not(.bad){color:var(--ink-2)}   /* the grey under it would swallow the faint words */
@@ -354,10 +374,18 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .timing{grid-template-columns:1fr;gap:36px;padding-top:24px}
   .side{position:static;border-left:0;padding-left:0;display:block}
   .feedbox{display:none}
-  .settings{grid-template-columns:1fr;gap:0;padding-top:16px}
-  .snav{position:sticky;top:0;z-index:5;flex-direction:row;overflow-x:auto;background:var(--bg);padding:8px 16px;border-bottom:1px solid var(--line);margin:0 -16px}
-  .snav button{flex:none}
-  .scontent > h1{margin-top:28px}
+  .settings{grid-template-columns:1fr;gap:0;padding-top:20px}
+  .settings.list .scontent,.settings:not(.list) .snav{display:none}
+  .snav{position:static;gap:0}
+  .snav h1{margin:0 0 8px}
+  .snav button{padding:14px 2px;border-radius:0;border-bottom:1px solid var(--line-2)}
+  .snav button[aria-current=page]{background:none}
+  .snav button[aria-current=page] b{font-weight:500}
+  .snav button > span{flex-direction:row;align-items:baseline;justify-content:space-between;gap:16px}
+  .snav button b{font-size:16px;flex:none}
+  .snav button small{font-size:14px;min-height:0}
+  .snav .chev{display:block}
+  .sback{display:inline-flex;align-items:center;gap:2px;height:36px;margin:0 0 14px -8px;padding:0 10px 0 4px;border-radius:9px;color:var(--ink-2);font-size:15px}
 }
 @media (max-width:720px){
   .page{padding:0 16px}
@@ -373,6 +401,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .row .sub b{color:var(--ink-2);font-weight:500;margin-left:4px}
   .row .sub b.fast{color:var(--fast)}
   .srow{grid-template-columns:1fr;gap:10px}
+  .srow:has(> .sw,> .step){grid-template-columns:minmax(0,1fr) auto;gap:16px}   /* a switch or a stepper stays beside its words */
   .arch li{grid-template-columns:minmax(0,1fr) auto;height:auto;padding:10px 0;row-gap:2px} .arch li span:nth-child(2){grid-row:2}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -405,17 +434,57 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 .chs{border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .chs-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .chs-head b{font-weight:500}
-.ch{display:grid;grid-template-columns:34px 22px minmax(90px,1fr) 190px 110px;gap:14px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line-2)}
+.ch{display:grid;grid-template-columns:34px 22px minmax(90px,1fr) 200px;gap:14px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line-2)}
 .ch:last-child{border-bottom:0}
 .ch.off > :not(:first-child){opacity:.45}
 .ch .swatch{width:18px;height:18px;border-radius:50%;background:var(--c);border:0;padding:0}
 .ch .inp{width:100%}
 .ch .inp input,.ch .inp select{width:100%;text-align:left}
 .ch.dirty{background:color-mix(in srgb,var(--warn) 7%,transparent)}
-/* what each column is; on a phone the rows stack, so the trigger says it in its box instead */
+/* what each column is; on a phone the channel goes under the name */
 .chs .ch.colh{padding-top:9px;padding-bottom:7px;font-size:12px;color:var(--ink-3)}
-.ch .thr em{display:none}
-@media (max-width:720px){.ch{grid-template-columns:34px 18px minmax(0,1fr);row-gap:8px}.ch .band,.ch .thr{grid-column:3}.chs .ch.colh{display:none}.ch .thr em{display:inline}}
+@media (max-width:720px){.ch{grid-template-columns:34px 18px minmax(0,1fr);row-gap:8px}.ch .band{grid-column:3}.chs .ch.colh{display:none}}
+/* detection: each channel's quiet level, trigger and passes on one scale */
+.dets{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:22px}
+.dets-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.dets-head b{font-weight:500} .dets-head small{color:var(--ink-3);font-size:13px}
+.det{display:grid;grid-template-columns:minmax(120px,1fr) minmax(110px,1.3fr) 150px 190px;gap:18px;align-items:center;min-height:58px;padding:10px 16px;border-bottom:1px solid var(--line-2)}
+.det:last-child,.detown:last-child{border-bottom:0}
+.det .who{display:flex;align-items:center;gap:8px;min-width:0}
+.det .who i{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none}
+.det .who b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meter{position:relative;height:6px;border-radius:3px;background:var(--line-2)}
+.meter .fl{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:color-mix(in srgb,var(--ink-3) 35%,var(--line))}
+.meter .en{position:absolute;top:-6px;bottom:-6px;width:2px;margin-left:-1px;border-radius:1px;background:var(--ink)}
+.meter .pk{position:absolute;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--c);box-shadow:0 0 0 2px var(--bg)}
+.meter i{transition:left .4s var(--ease),width .4s var(--ease)}
+.det .nums{display:flex;gap:16px;font-size:12px;color:var(--ink-3)}
+.det .nums b{display:block;color:var(--ink);font-weight:500;font-size:14px}
+.det .acts{display:flex;align-items:center;justify-content:flex-end;gap:14px}
+.owntog{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
+.detown{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:2px 16px 14px 34px;border-bottom:1px solid var(--line-2);font-size:13px;color:var(--ink-2)}
+.detown > span{display:inline-flex;align-items:center;gap:10px}
+.det.own{border-bottom:0}
+@media (max-width:720px){
+  .det{grid-template-columns:minmax(0,1fr) auto;row-gap:10px}
+  .det .meter{grid-column:1 / -1;order:3}
+  .det .nums{order:2;justify-content:flex-end}
+  .det .acts{grid-column:1 / -1;order:4}
+  .detown{padding-left:16px}
+}
+.calib{border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-top:14px}
+.calsteps{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:12px}
+.calsteps li{display:flex;gap:12px;align-items:flex-start;color:var(--ink-3)}
+.calsteps li > i{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);flex:none;margin-top:3px;transition:background .3s,border-color .3s}
+.calsteps li.now{color:var(--ink)} .calsteps li.now > i{border-color:var(--ink);animation:beat 1.4s ease-in-out infinite}
+.calsteps li.done > i{background:var(--go);border-color:var(--go)}
+.calsteps li.failed{color:var(--ink)} .calsteps li.failed > i{background:var(--stop);border-color:var(--stop)}
+.calsteps b{display:block;font-weight:500;color:inherit} .calsteps small{color:var(--ink-3);font-size:13px}
+.calseats{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.calseats span{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:999px;background:var(--line-2);font-size:13px}
+.calseats span > i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.calseats em{font-style:normal;color:var(--ink-3)}
+.calseats .done em{color:var(--go)} .calseats .failed em{color:var(--stop)}
 /* link quality */
 .bars{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
 .bars i{width:3px;border-radius:1px;background:var(--line)}
@@ -591,7 +660,7 @@ button,a,input,select,.row{touch-action:manipulation}
 .touch .inp em{font-size:14px}
 .touch .field{height:60px;font-size:15px}
 .touch .feed li{height:40px;font-size:14px}
-.touch .snav button{padding:10px 14px;font-size:15px}
+.touch .snav button{padding:11px 12px}
 .touch .srow{padding:16px 0}
 .touch .srow > span > b{font-size:15px}
 .touch .ch{grid-template-columns:52px 28px minmax(90px,1fr) 200px 120px;padding:12px 16px}
@@ -740,7 +809,6 @@ button,a,input,select,.row{touch-action:manipulation}
 /* phones: the status panel under the top bar, sticky things under it, the toast above the bottom bar */
 @media (max-width:720px){
   .spop{left:auto;right:12px;top:60px;bottom:auto;max-height:calc(100vh - 140px)}
-  .snav{top:56px}
   .sec{scroll-margin-top:110px}
   .toast{bottom:calc(76px + env(safe-area-inset-bottom))}
 }
@@ -2519,11 +2587,8 @@ function renderPilots() {
   box.querySelectorAll("[data-field]").forEach(input => {
     if (input !== document.activeElement) input.value = input.defaultValue;
   });
-  const seats = $("assignments");
-  morph(seats, rows ? prefs.seatProfiles.map((id, i) => `<label class="inp"><em>${i + 1}</em>
-    <select data-seat="${i}" aria-label="Pilot for seat ${i + 1}"><option value="">Unassigned</option>${prefs.profiles.map(p =>
-      `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>`).join("") : "");
-  seats.querySelectorAll("select").forEach((el, i) => el.value = prefs.seatProfiles[i]);
+  const dl = $("pilotlist");
+  if (dl) morph(dl, prefs.profiles.map(p => `<option value="${esc(p.name)}"></option>`).join(""));
 }
 function showPilot(i, p) {
   prefs.names[i] = p?.name || `Pilot ${i + 1}`;
@@ -2576,56 +2641,100 @@ function renderPack() {
   $("packControls").hidden = browserSpeaks();
   renderVoices();
 }
-function sections() {
-  return [["channels", "Channels"], ["pilots", "Pilots"], ["start", "Race"], ["callouts", "Callouts"], ["battery", "Battery"], ["saving", "Power saving"],
-    ...(direct() ? [["timer", "Timer"], ["leds", "LEDs and sound"], ["system", "System"]] : [["wifi", "Wi-Fi"], ["link", "Gate link"], ["update", "Firmware"]])];
+// Settings is a short list of pages: each opens on its own, and the list says what it is set to now.
+// An old link to a section (data-sec="battery") opens the page that holds it.
+function setPages() {
+  return [["pilots", "Pilots"], ["detect", "Detection"], ["race", "Race"], ["callouts", "Callouts"], ["power", "Battery and power"],
+    ...(direct() ? [["timer", "Timer"], ["system", "System"]] : [["link", "Connection"], ["update", "Firmware"]])];
 }
+const PAGE_OF = {channels: "pilots", start: "race", battery: "power", saving: "power", wifi: "link", leds: "timer"};
+let setPage = sessionStorage.getItem("setPage") || "pilots";   // the page open
+let setList = true;   // below 1000 px wide the list and a page take turns: the list first
+const setNarrow = matchMedia("(max-width:1000px)");
+setNarrow.addEventListener?.("change", () => $("setwrap")?.classList.toggle("list", setNarrow.matches && setList));
+const CHEV = `<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+// What a page is set to now, in a few words under its name in the list.
+function pageSum(id) {
+  const on = (st?.slots || []).filter(x => x.on), D = st?.detect, c = prefs.callouts, p = power(), f = fmtNow();
+  switch (id) {
+    case "pilots": return !st?.slots ? "" : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
+    case "detect": return !st ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
+    case "race": return `Start ${f.delay_min}–${f.delay_max} s after Start`;
+    case "callouts": return c.on ? (c.time ? "Names and lap times" : "Names") : "Off";
+    case "power": return !p ? "" : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : "No battery";
+    case "link": return st?.link ? linkQuality(st.link).word : "";
+    case "update": return fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : "";
+    case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
+    default: return "";
+  }
+}
+function tickSetNav() {
+  if (view !== "settings") return;
+  document.querySelectorAll("[data-sum]").forEach(e => { const v = pageSum(e.dataset.sum); if (e.innerHTML !== v) e.innerHTML = v; });
+}
+function openPage(id) {
+  if (!setPages().some(([p]) => p === id)) id = setPages()[0][0];
+  const moved = setPage !== id || setList;
+  setPage = id; setList = false; sessionStorage.setItem("setPage", id);
+  document.querySelectorAll(".spage").forEach(e => e.hidden = e.dataset.page !== id);
+  document.querySelectorAll(".snav [data-goto]").forEach(b => b.setAttribute("aria-current", b.dataset.goto === id ? "page" : "false"));
+  $("setwrap")?.classList.remove("list");
+  if (moved && (setNarrow.matches || scrollY > 0)) scrollTo(0, 0);
+  if (id === "detect") renderDetect();
+}
+function closePage() { setList = true; $("setwrap")?.classList.add("list"); scrollTo(0, 0); }
 function renderSettings() {
   if (!draft && st?.slots) draft = st.slots.map(s => ({...s}));
   if (st && direct() && !tmr && !tmrBusy) loadTimer();
   if (st && !direct() && !stn && !stnBusy) loadStation();
-  const dirty = draft && st?.slots ? draft.map((d, i) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz || d.t !== st.slots[i].t) : [];
+  if (!setPages().some(([p]) => p === setPage)) setPage = setPages()[0][0];
+  // The trigger is Detection's: a channel is changed here when it is turned on or off, or moves.
+  const dirty = draft && st?.slots ? draft.map((d, i) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz) : [];
   // The first band that has the frequency is the one shown (5880 MHz is R7 and F8).
   const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x} MHz</option>`).join("")}</optgroup>`).join("")
     + (label(mhz) === `${mhz}` && mhz ? `<option value="${mhz}" selected>${mhz} MHz</option>` : "");
   const c = prefs.callouts, via = direct() ? "on the timer" : "on the timer over the gate link";
-  $("main").innerHTML = `<div class="settings"><nav class="snav" aria-label="Settings sections">${sections().map(([id, t]) => `<button data-goto="${id}">${t}</button>`).join("")}</nav><div class="scontent">
-    <h1>Settings</h1><p class="lead">${!st ? "Waiting for the timer…" : direct() ? "You are on the timer's own page. Channels and the timer's settings are saved on the timer; names, colours, lap rules and callouts stay in this browser."
-      : "You are on the base station's page. Channels are set on the timer over the gate link; names, colours, lap rules and callouts stay in this browser."}</p>
-    <section class="sec" id="s-channels"><h2>Channels</h2><p>One channel per pilot's video frequency, set ${via}. A pass starts when the signal rises above the trigger level: the Signal page shows whether it sits right.</p>
+  const page = (id, html) => `<div class="spage" data-page="${id}" ${id === setPage ? "" : "hidden"}>${html}</div>`;
+  $("main").innerHTML = `<div class="settings ${setList && setNarrow.matches ? "list" : ""}" id="setwrap">
+    <nav class="snav" aria-label="Settings"><h1>Settings</h1>${setPages().map(([id, t]) => `<button data-goto="${id}" aria-current="${id === setPage ? "page" : "false"}"><span><b>${t}</b><small data-sum="${id}">${pageSum(id)}</small></span>${CHEV}</button>`).join("")}</nav>
+    <div class="scontent"><button class="sback" data-act="setback"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Settings</button>
+    ${page("pilots", `<section class="sec" id="s-pilots"><h2>Pilots</h2><p>Who flies on which video channel. The channels are saved ${via}; names and colours stay in this browser.</p>
       ${draft ? `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8 channels on</b>
         <div class="btns"><button class="btn" data-act="discard" ${dirty.some(Boolean) ? "" : "disabled"}>Discard</button><button class="btn dark" data-act="savech" ${dirty.some(Boolean) ? "" : "disabled"}>Send to timer</button></div></div>
-        <div class="ch colh" aria-hidden="true"><span></span><span></span><span>Pilot</span><span>Video channel</span><span>Trigger level</span></div>
+        <div class="ch colh" aria-hidden="true"><span></span><span></span><span>Pilot</span><span>Video channel</span></div>
         ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${dirty[i] ? "dirty" : ""}" style="--c:${prefs.colors[i]}">
           ${sw(d.on, `data-chon="${i}"`, `Channel ${i + 1} on`)}
           <button class="swatch" data-color="${i}" aria-label="Change colour"></button>
-          <span class="inp"><input value="${esc(prefs.names[i])}" data-name="${i}" aria-label="Pilot name ${i + 1}" maxlength="20"></span>
-          <span class="inp band"><select data-mhz="${i}" aria-label="Frequency ${i + 1}">${opts(d.mhz)}</select></span>
-          <span class="inp thr"><input type="number" min="0" max="4096" step="10" value="${d.t}" data-thr="${i}" aria-label="Trigger level ${i + 1}"><em>trigger</em></span></div>`).join("")}</div>`
+          <span class="inp"><input value="${esc(prefs.names[i])}" data-name="${i}" list="pilotlist" aria-label="Pilot on channel ${i + 1}" maxlength="20" autocomplete="off"></span>
+          <span class="inp band"><select data-mhz="${i}" aria-label="Video channel ${i + 1}">${opts(d.mhz)}</select></span></div>`).join("")}</div>
+        <datalist id="pilotlist"></datalist>`
       : `<p class="empty">${noChannelsYet()}</p>`}
     </section>
-    <section class="sec" id="s-pilots"><h2>Pilots</h2>
-      <p>Choose a pilot for each seat. Editing the name or colour in Channels also updates the profile. Name clips are optional. Clips up to 16 KiB sync to boards that support them when you assign a seat.</p>
+    <section class="sec" id="s-people"><h2>Saved pilots</h2>
+      <p>People you often fly with. Type a saved name on a channel to put them there with their colour. A name clip of up to 16 KiB is spoken instead of the name.</p>
+      <div id="profiles"></div>
       <form class="pilot btns" id="newPilot"><span class="inp"><input required maxlength="20" placeholder="Pilot name" aria-label="New pilot name"></span>
         <button class="btn dark">Add pilot</button></form>
-      <div id="profiles"></div><div id="assignments"></div>
-    </section>
-    ${raceSection()}
-    <section class="sec" id="s-callouts"><h2>Callouts</h2><p>Keep this page open on the device with the speaker. It calls out race starts and finishes, and each pilot's laps as they pass, in this device's own voice.</p>
+    </section>`)}
+    ${page("detect", `<section class="sec" id="s-detect"><h2>Detection</h2><p>How the timer decides that a pilot passed the gate. Saved on the timer${direct() ? "" : ", over the gate link"}.</p>
+      <div id="detbox"></div></section>`)}
+    ${page("race", raceSection())}
+    ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device: keep this page open on the one with the speaker. It calls out race starts and finishes, and each pilot's laps as they pass. Saved in this browser.</p>
       ${srow("Voice callouts", null, sw(c.on, 'data-call="on"', "Voice callouts"))}
       ${srow("Say the lap time", "Off: only the name.", sw(c.time, 'data-call="time"', "Say the lap time"))}
       <div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
-      ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
-      <div id="packControls">
-        ${srow("Outdoor mode", "Make speech clearer in noisy places.", sw(c.dsp, 'data-call="dsp"', "Outdoor mode"))}
-        ${[["decGapMs", "Pause before tenths"], ["pauseMs", "Pause after name"]].map(([key, title]) =>
-          srow(title, null, `<span class="inp"><input type="number" min="0" max="1000" step="5" value="${c[key]}" data-gap="${key}" aria-label="${title}"><em>ms</em></span>`)).join("")}
-      </div>
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}
-      ${srow("Backup voice", "", `<button class="btn" id="testBackup" data-act="testbackup">Test</button>`, "packStatus")}
-      <p class="note">Used only when this browser cannot speak. It is downloaded once with internet and ${direct() ? "kept in this browser" : "kept on the base station"}.</p>
-    </section>
-    <section class="sec" id="s-battery"><h2>Battery</h2><p>The timer's own battery. Its settings are saved on the timer${direct() ? "" : " and go over the gate link, so a change shows here a couple of seconds later"}.</p>
+      ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
+      <details class="deep" id="callmore"><summary>Backup voice</summary>
+        <p class="note">Used only when this browser cannot speak. It is downloaded once with internet and ${direct() ? "kept in this browser" : "kept on the base station"}.</p>
+        ${srow("Backup voice", "", `<button class="btn" id="testBackup" data-act="testbackup">Test</button>`, "packStatus")}
+        <div id="packControls">
+          ${srow("Outdoor mode", "Make speech clearer in noisy places.", sw(c.dsp, 'data-call="dsp"', "Outdoor mode"))}
+          ${[["decGapMs", "Pause before tenths"], ["pauseMs", "Pause after name"]].map(([key, title]) =>
+            srow(title, null, `<span class="inp"><input type="number" min="0" max="1000" step="5" value="${c[key]}" data-gap="${key}" aria-label="${title}"><em>ms</em></span>`)).join("")}
+        </div></details>
+    </section>`)}
+    ${page("power", `    <section class="sec" id="s-battery"><h2>Battery and power</h2><p>The timer's own battery. Saved on the timer${direct() ? "" : ", over the gate link: a change shows here a couple of seconds later"}.</p>
       <div class="card" id="bstat"></div>
       ${srow("Charging", "Off: the battery is left as it is while outside power runs the timer.", sw(false, 'data-pwr="charge"', "Charging"))}
       ${srow("Charge current", "", `<div class="seg sm" id="maseg" role="group" aria-label="Charge current"><i></i>${CURRENTS.map(m => `<button data-ma="${m}">${m} mA</button>`).join("")}</div>`, "manote")}
@@ -2634,15 +2743,13 @@ function renderSettings() {
       ${srow("Turn off the timer", "", `<button class="btn danger" data-act="poweroff">Turn off…</button>`, "offnote")}
       <div class="confirm" id="offconfirm" hidden><p><b>Turn the timer off?</b> It goes dark in 10–15 s. Plugging in power turns it on again: nothing on this page can.</p>
         <div class="btns"><button class="btn danger" data-act="poweroffyes">Turn off</button><button class="btn" data-act="poweroffno">Cancel</button></div></div></section>
-    ${savingSection()}
-    ${direct() ? timerSections() : `
-    <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
+    ${savingSection()}`)}
+    ${direct() ? page("timer", timerSections()) + page("system", systemSection()) : page("link", `    <section class="sec" id="s-wifi"><h2>Connection</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
       ${srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote")}</section>
     <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div>
-      <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>
-    ${updateSection()}`}
+      <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>`) + page("update", updateSection())}
   </div></div>`;
-  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks();
+  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 function savingSection() {
@@ -2666,6 +2773,89 @@ function raceSection() {
       ${S.local ? "" : srow("Shortest lap", "A pass sooner than this after the pilot's last one does not count.", num("min_lap_s", Math.round(f.min_lap_ms / 1000), 60, "s"))}
       <p class="note" id="racelock" hidden>Change these between rounds.</p></section>`;
 }
+// ---------- detection: when a pass counts (st.detect from newer firmware, else each trigger by hand) ----------
+const detEdit = {};   // "sens", "drop", "3.sens"…: a value set here until the timer reports it
+let detSendT = 0;
+const DET_STEP = {sens: DB, drop: DB / 2}, DET_RANGE = {sens: [64, 2560], drop: [16, 2048]};
+const dB1 = x => `${(x / DB).toFixed(1)} dB`;
+const detCalibrating = () => !!st?.detect && (st.slots || []).some((x, i) => x.on && ["floor", "fly"].includes(st.detect.seats[i]?.cal));
+// A shared value (seat null) or a seat's own: the one set here, else the timer's.
+function detVal(k, seat) {
+  const D = st.detect, key = seat == null ? k : `${seat}.${k}`, have = seat == null ? D[k] : D.seats[seat][k];
+  if (detEdit[key] === have) delete detEdit[key];
+  return detEdit[key] ?? have;
+}
+function detStep(k, seat, d) {
+  const [lo, hi] = DET_RANGE[k], key = seat == null ? k : `${seat}.${k}`;
+  detEdit[key] = Math.min(hi, Math.max(lo, detVal(k, seat) + d * DET_STEP[k]));
+  renderDetect(); clearTimeout(detSendT);
+  detSendT = setTimeout(async () => {   // one command for the steps taken in a row
+    const sends = Object.entries(detEdit);
+    for (const [key2, v] of sends) {
+      const [a, b] = key2.split(".");
+      try { await command(b ? `cmd=detect&seat=${a}&${b}=${v}` : `cmd=detect&${a}=${v}`); }
+      catch (e) { delete detEdit[key2]; renderDetect(); }
+    }
+  }, 600);
+}
+const calWord = (c, err) => ({floor: "Listening", fly: "Fly through", done: "Done", failed: err === "signal" ? "Transmitter on" : "No pass"})[c] || "";
+function renderDetect() {
+  const box = $("detbox"); if (!box) return;
+  if (!st?.slots) return morph(box, `<p class="empty">${noChannelsYet()}</p>`);
+  const D = st.detect, on = pilots();
+  const ago = ms => { const m = Math.round((timerNow() - ms) / 60000); return m < 1 ? "just now" : m < 90 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+  const floorOf = i => D?.seats[i].floor ?? roomLevel(i), peakOf = i => D?.seats[i].peak ?? passPeak(i);
+  // A seat triggers by itself once automatic (shared or its own) and it knows its peak; else at its hand-set level.
+  const autoOf = i => !!D && (D.seats[i].own ? D.seats[i].auto : D.auto) && D.seats[i].enter != null && D.seats[i].peak != null;
+  const trigOf = i => autoOf(i) ? D.seats[i].enter : sigEdit[i] ?? st.slots[i].t;
+  // One scale for every channel, so their quiet levels, triggers and passes compare at a glance.
+  const vals = on.flatMap(p => [floorOf(p.seat), trigOf(p.seat), peakOf(p.seat)]).filter(v => v != null);
+  const lo = vals.length ? Math.min(...vals) - 3 * DB : 0, hi = vals.length ? Math.max(...vals) + 2 * DB : 4096;
+  const pos = v => `${(100 * Math.min(1, Math.max(0, (v - lo) / Math.max(1, hi - lo)))).toFixed(1)}%`;
+  const cal = detCalibrating(), calSeats = D ? on.filter(p => D.seats[p.seat].cal !== "idle") : [];
+  const nOwn = D ? on.filter(p => D.seats[p.seat].own).length : 0;
+  const word = !D ? "By hand" : cal ? "Calibrating" : D.auto ? "Automatic" : "By hand";
+  const line = !D ? "This timer's firmware triggers each channel at a level you set below. The Signal page shows it live."
+    : cal ? "Follow the steps below. The triggers change once each pilot has flown through."
+    : D.auto ? `Set from each channel's own passes, so weak and strong transmitters both count.${nOwn ? ` ${nOwn} ${nOwn > 1 ? "channels have" : "channel has"} its own settings.` : ""}`
+    : "Each channel triggers at a level you set. Turn on automatic to have the timer set them from the passes.";
+  const lastCal = D ? Math.max(0, ...on.map(p => D.seats[p.seat].cal_at || 0)) : 0;
+  const hero = `<div class="card"><div class="hero"><div class="pb-top"><span>Triggers</span><b class="${!D || cal ? "" : D.auto ? "good" : ""}">${word}</b></div>
+      <div class="pb-line"><span>${line}</span></div></div>
+      ${D ? `<div class="facts"><div><span>A pass starts</span><b class="t">${D.auto ? `${dB1(detVal("sens"))} under its peak` : "At the hand-set level"}</b></div>
+        <div><span>Pass ends</span><b class="t">${dB1(detVal("drop"))} below it</b></div>
+        <div><span>Calibrated</span><b>${lastCal ? ago(lastCal) : "Not yet"}</b></div></div>` : ""}</div>`;
+  const steps = !cal && !calSeats.some(p => D.seats[p.seat].cal === "failed") ? "" : (() => {
+    const failed = err => calSeats.some(p => D.seats[p.seat].cal === "failed" && D.seats[p.seat].cal_err === err);
+    const st1 = calSeats.some(p => D.seats[p.seat].cal === "floor") ? "now" : failed("signal") ? "failed" : "done";
+    const st2 = st1 === "now" ? "" : calSeats.some(p => D.seats[p.seat].cal === "fly") ? "now" : failed("timeout") ? "failed" : "done";
+    return `<div class="calib"><ol class="calsteps">
+        <li class="${st1}"><i></i><span><b>Quiet level</b><small>Video transmitters off, or the drones far from the gate. Takes 2 s.</small></span></li>
+        <li class="${st2}"><i></i><span><b>Fly through</b><small>Each pilot flies through the gate once, at race speed and height.</small></span></li></ol>
+      <div class="calseats">${calSeats.map(p => { const c = D.seats[p.seat].cal; return `<span class="${c}" style="--c:${p.c}"><i></i>${esc(p.name)}<em>${calWord(c, D.seats[p.seat].cal_err)}</em></span>`; }).join("")}</div>
+      <div class="btns">${cal ? `<button class="btn" data-act="calcancel">Cancel</button>` : `<button class="btn" data-act="calall">Try again</button>`}</div></div>`;
+  })();
+  const rows = D ? `
+    ${cal || steps ? "" : srow("Calibrate", "Listens to each channel's quiet level, then waits for each pilot to fly through once, and sets every trigger from that.", `<button class="btn dark" data-act="calall" ${on.length ? "" : "disabled"}>Calibrate</button>`)}
+    ${srow("Automatic trigger", "The timer sets each trigger from the channel's passes. Off: each stays where it is set by hand.", sw(D.auto, 'data-det="auto"', "Automatic trigger"))}
+    ${D.auto ? srow("Follow the passes", "The peak keeps up with each pilot during a session: flying higher, or a battery running down.", sw(D.adapt, 'data-det="adapt"', "Follow the passes")) : ""}
+    ${D.auto ? srow("Trigger point", "How far under a pass's peak it starts to count. More: catches wide and high passes, but a pilot flying near the gate may count too.", stepper('data-dstep="sens"', dB1(detVal("sens")), "trigger point")) : ""}
+    ${srow("Pass end", "How far the signal must fall below the trigger before the next pass can start. More counts a wobbling signal as one pass.", stepper('data-dstep="drop"', dB1(detVal("drop")), "pass end"))}`
+    : direct() && tmr ? srow("Pass end", "A pass ends when the signal falls this far below the trigger level. Larger counts a wobbling signal as one pass.", `<span class="btns">${stepper('data-dropstep', `${(tmr.drop / DB).toFixed(2)} dB`, "pass end")}<button class="btn" data-act="savedrop">Save</button></span>`) : "";
+  const list = !on.length ? `<p class="empty">${NO_CHANNELS}</p>` : `<div class="dets"><div class="dets-head"><b>Channels</b>
+      ${D && nOwn ? `<button class="btn" data-act="shareall">Share all again</button>` : `<small>${D?.auto ? "Levels above each channel's quiet level" : "Set by hand, 1 dB a step"}</small>`}</div>
+    ${on.map(p => { const i = p.seat, ds = D?.seats[i], fl = floorOf(i), pk = peakOf(i), t = trigOf(i), own = !!ds?.own;
+      return `<div class="det ${own ? "own" : ""}" style="--c:${p.c}">
+        <span class="who"><i></i><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small></span>
+        <span class="meter" aria-hidden="true">${fl != null ? `<i class="fl" style="width:${pos(fl)}"></i>` : ""}<i class="en" style="left:${pos(t)}"></i>${pk != null ? `<i class="pk" style="left:${pos(pk)}"></i>` : ""}</span>
+        <span class="nums t"><span>Trigger<b>${fl != null ? `+${dB1(t - fl)}` : "…"}</b></span><span>Passes<b>${fl != null && pk != null ? `+${dB1(pk - fl)}` : "–"}</b></span></span>
+        <span class="acts">${autoOf(i) ? "" : stepper(`data-tstep="${i}"`, (t / DB).toFixed(1), "trigger level, 1 dB a step")}
+          ${D ? `<label class="owntog">Own ${sw(own, `data-own="${i}"`, `${p.name}: own settings`)}</label>` : ""}</span></div>
+        ${own ? `<div class="detown">${ds.auto ? `<span>Trigger point ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB1(detVal("sens", i)), "trigger point")}</span>` : ""}
+          <span>Pass end ${stepper(`data-dstep="drop" data-dseat="${i}"`, dB1(detVal("drop", i)), "pass end")}</span>
+          <button class="btn" data-calseat="${i}" ${cal ? "disabled" : ""}>Calibrate ${esc(p.name)}</button></div>` : ""}`; }).join("")}</div>`;
+  morph(box, hero + steps + rows + list);
+}
 // What a round or a countdown locks in Settings: the race fields, and an update of the timer.
 function renderRaceLocks() {
   const off = !session().local && busyState(session().state);
@@ -2678,16 +2868,17 @@ function timerSections() {
   return `<section class="sec" id="s-timer"><h2>Timer</h2><p>Saved on the timer at once.</p>
       ${!tmr ? `<p class="empty">Asking the timer…</p>` : `
       ${srow("Network name", `The timer answers at <b class="t">${esc(tmr.name)}.local</b> on the network.`, `<span class="btns"><span class="inp"><input id="tname" value="${esc(tmr.name)}" maxlength="32" style="width:150px;text-align:left" aria-label="Network name"></span><button class="btn" data-act="savename">Save</button></span>`)}
-      ${srow("Pass end", "A pass ends when the signal falls this far below the trigger level. Larger counts a wobbling signal as one pass.", `<span class="btns">${stepper('data-dropstep', `${(tmr.drop / DB).toFixed(2)} dB`, "pass end")}<button class="btn" data-act="savedrop">Save</button></span>`)}
       ${srow("Minimum lap on the timer", "Set by a LapRF program such as LiveTime. This page uses its own minimum lap.", `<span class="t">${sec1(tmr.min_lap_ms)} s</span>`)}`}</section>
-    <section class="sec" id="s-leds"><h2>LEDs and sound</h2><p>The timer flashes each pilot's colour from Channels above on their pass.</p>
+    <section class="sec" id="s-leds"><h2>LEDs and sound</h2><p>The timer flashes each pilot's colour from Pilots on their pass.</p>
       ${!l ? `<p class="empty">Asking the timer…</p>` : `
       ${srow("Brightness", null, `<span class="btns"><input type="range" min="0" max="100" value="${l.brightness}" id="lbr" aria-label="Brightness"><span class="t" id="lbrv" style="width:44px;text-align:right">${l.brightness} %</span></span>`)}
       ${srow("Idle colour", null, `<input type="color" id="lidle" value="${l.idle}" aria-label="Idle colour">`)}
       ${srow("Flash on a pass", null, `<span class="inp"><input type="number" min="50" max="3000" step="50" value="${l.flashMs}" id="lflash"><em>ms</em></span>`)}
       ${srow("Beep on a pass", "The timer's own buzzer.", sw(l.beep, 'data-act="beep"', "Beep on a pass"))}
-      <div class="btns" style="margin-top:14px"><button class="btn dark" data-act="saveleds">Save LEDs</button><button class="btn" data-act="testleds">Test flash</button></div>`}</section>
-    <section class="sec" id="s-system"><h2>System</h2><p id="hwmsg">Loading the hardware report…</p>
+      <div class="btns" style="margin-top:14px"><button class="btn dark" data-act="saveleds">Save LEDs</button><button class="btn" data-act="testleds">Test flash</button></div>`}</section>`;
+}
+function systemSection() {
+  return `<section class="sec" id="s-system"><h2>System</h2><p id="hwmsg">Loading the hardware report…</p>
       <div class="card"><div class="facts" id="hwsum"></div></div>
       <div class="hwgrid" id="hwgrid" style="margin-top:14px"></div>
       <h3 style="margin-top:28px">Hardware tests</h3>
@@ -3423,13 +3614,13 @@ async function loadTimer() {
 // The timer's settings forms, sent like a form.
 const post = (path, data) => api(path, new URLSearchParams(data).toString());
 async function saveChannels() {
-  const jobs = draft.map((d, i) => ({d, i})).filter(({d, i}) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz || d.t !== st.slots[i].t);
+  const jobs = draft.map((d, i) => ({d, i})).filter(({d, i}) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz);
   const bad = jobs.find(({d}) => d.on && (d.mhz < MIN_MHZ || d.mhz > MAX_MHZ));
   if (bad) { toast(`Channel ${bad.i + 1}: ${bad.d.mhz} MHz is outside ${MIN_MHZ}-${MAX_MHZ}`); return; }
   const btn = document.querySelector("[data-act=savech]"), label = btn.textContent;
   btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Sending…";   // one command per channel: say so, and take no second press
   try {
-    for (const {d, i} of jobs) await command(`cmd=slot&seat=${i}&on=${d.on ? 1 : 0}&mhz=${d.mhz}&t=${Math.max(0, Math.min(4096, Math.round(d.t)))}`);
+    for (const {d, i} of jobs) await command(`cmd=slot&seat=${i}&on=${d.on ? 1 : 0}&mhz=${d.mhz}&t=${st.slots[i].t}`);
   } catch (e) { btn.disabled = false; btn.classList.remove("busy"); btn.textContent = label; throw e; }
   btn.classList.remove("busy"); btn.textContent = "Sent";
   toast("Sent: the timer saves them"); draft = null;
@@ -3567,7 +3758,10 @@ let gotoSec = location.hash === "#update" || fwChain ? "update" : null;   // the
 // settings and hardware report arrive a moment later), for 3 s or until the user scrolls.
 let pinSec = null;
 function showSec(id, smooth) {
+  const pg = PAGE_OF[id] || id;
+  openPage(pg);
   if (id !== "update") $(`s-${id}`)?.querySelectorAll("details.deep").forEach(d => { d.open = true; });   // a link here asks for the details (not the update's: its card says it)
+  if (id === pg) return;   // the page itself: its top
   $(`s-${id}`)?.scrollIntoView(smooth ? {behavior: "smooth"} : undefined);
   pinSec = {id, until: performance.now() + 3000};
 }
@@ -3596,7 +3790,7 @@ function render() {
   navSync();
   if (view === "timing") renderTiming();
   else if (view === "signal") renderSignal();
-  else { draft = null; stn = null; tmr = null; renderSettings(); pollHw(); otaPoll(); }
+  else { draft = null; stn = null; tmr = null; setList = true; renderSettings(); pollHw(); otaPoll(); }
   enter();
 }
 function setMode(m) {
@@ -3655,6 +3849,10 @@ document.addEventListener("click", e => {
     }
     else if (a === "holeshot") setFormat({holeshot: !fmtNow().holeshot});
     else if (a === "discard") { draft = null; renderSettings(); }
+    else if (a === "setback") closePage();
+    else if (a === "calall") command("cmd=calibrate&seat=all&step=floor").catch(() => {});
+    else if (a === "calcancel") command("cmd=calibrate&seat=all&step=cancel").catch(() => {});
+    else if (a === "shareall") command("cmd=detect&linked=1").catch(() => {});
     else if (a === "savech") saveChannels().catch(() => {});
     else if (a === "saytest") testCallout();
     else if (a === "testbackup") testCallout(true);
@@ -3690,7 +3888,11 @@ document.addEventListener("click", e => {
   if ((el = d("[data-sav]"))) { if (!el.disabled) setSaving({[el.dataset.sav]: el.getAttribute("aria-checked") !== "true"}); return; }
   if ((el = d("[data-restmin]"))) { if (!el.disabled) setSaving({rest_min: +el.dataset.restmin}); return; }
   if ((el = d("[data-looks]"))) { if (!el.disabled) setSaving({looks_per_s: +el.dataset.looks}); return; }
-  if ((el = d("[data-goto]"))) { $(`s-${el.dataset.goto}`)?.scrollIntoView({behavior: "smooth"}); return; }
+  if ((el = d("[data-goto]"))) { openPage(el.dataset.goto); return; }
+  if ((el = d("[data-det]"))) { command(`cmd=detect&${el.dataset.det}=${el.getAttribute("aria-checked") === "true" ? 0 : 1}`).catch(() => {}); el.setAttribute("aria-checked", el.getAttribute("aria-checked") !== "true"); return; }
+  if ((el = d("[data-dstep]"))) { detStep(el.dataset.dstep, el.dataset.dseat != null ? +el.dataset.dseat : null, +el.dataset.d); return; }
+  if ((el = d("[data-own]"))) { const i = +el.dataset.own, on = el.getAttribute("aria-checked") !== "true"; el.setAttribute("aria-checked", on); command(`cmd=detect&seat=${i}&own=${on ? 1 : 0}`).catch(() => {}); return; }
+  if ((el = d("[data-calseat]"))) { if (!el.disabled) command(`cmd=calibrate&seat=${el.dataset.calseat}&step=floor`).catch(() => {}); return; }
   if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
   if ((el = d("[data-call]"))) { const k = el.dataset.call; prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
   if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }
@@ -3755,7 +3957,11 @@ document.addEventListener("change", e => {
   } else if (t.dataset.gap) {
     t.value = Math.max(0, Math.min(1000, +t.value));
     prefs.callouts[t.dataset.gap] = +t.value; savePrefs();
-  } else if (t.dataset.name) { editChannel(+t.dataset.name, "name", t.value.trim() || `Pilot ${+t.dataset.name + 1}`); }
+  } else if (t.dataset.name) {
+    const i = +t.dataset.name, v = t.value.trim(), saved = prefs.profiles.find(p => p.name.toLowerCase() === v.toLowerCase());
+    if (saved) { setSeat(i, saved.id); savePrefs(); }
+    else { if (prefs.seatProfiles[i]) { prefs.seatProfiles[i] = ""; syncSeat(i); } editChannel(i, "name", v || `Pilot ${i + 1}`); }
+  }
   else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderSettings(); }
   else if (t.dataset.thr) { const v = +t.value; if (Number.isFinite(v)) draft[+t.dataset.thr].t = v; renderSettings(); }
   else if (t.id === "upfile") { upFile(t.files[0]); t.value = ""; }
@@ -3794,6 +4000,8 @@ async function loop() {
     prefetchSeat();
     tendPack();
     tickSignal();
+    tickSetNav();
+    if (view === "settings" && setPage === "detect") renderDetect();
   } finally { refreshing = false; }
   loopT = setTimeout(loop, raceSent ? 100 : 250);
 }

@@ -58,6 +58,12 @@ session; none clears it), named in cmd.error until one of its kind goes through:
 The timer's race session (rounds, format, auto-start) follows src/race_logic.h,
 in mock_race.py beside this file.
 
+Pass detection (Settings > Detection: automatic triggers, calibration, a seat's own
+settings) is in mock_detect.py; it stands in for firmware still being written, and
+/mock/detect?old=1 answers as firmware without it does (no `detect`), ?old=0 back:
+
+    curl -X POST 'http://localhost:8080/mock/detect?old=1'
+
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
 """
@@ -77,6 +83,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I t
 import mock_ota  # noqa: E402
 from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
+from mock_detect import Detect  # noqa: E402
 
 # The race commands a base station names when the timer never confirmed one (base_link.cpp pageCommand).
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds"}
@@ -153,6 +160,7 @@ class Board:
         self.run = self.rng.randrange(1, 65536)
         self.session = Session()   # in the timer's RAM: gone after a restart
         self.laprf = {"client": False, "race": 0}
+        self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
         self.cmd_lost = None   # gate: the race command the timer never confirmed, kept until one of its kind goes through
         self.name = "001"
         self.drop = 256
@@ -165,6 +173,7 @@ class Board:
             self.slots[i]["on"] = 1
             self.pilots[i] = Pilot(self.rng, lap, floor, peak)
         self.slots[3]["t"] = 3300
+        self.detect = Detect(SEATS)   # in the timer's flash, but a restart of the mock starts it again
         self.crossing = [None] * SEATS   # (peak, peak_ms) while above the threshold
         self.last_pass = [0] * SEATS
         self.passes = []
@@ -191,13 +200,16 @@ class Board:
                 if not s["on"]:
                     continue
                 s["r"] = r
+                d = self.detect
+                d.sample(i, r, self.sim_ms)
+                enter = d.enter(i, s["t"])   # automatic: below the seat's peak; else the hand-set trigger
                 c = self.crossing[i]
                 if c is None:
-                    if r >= s["t"]:
+                    if r >= enter:
                         self.crossing[i] = (r, self.sim_ms)
                 elif r > c[0]:
                     self.crossing[i] = (r, self.sim_ms)
-                elif r < s["t"] - self.drop:
+                elif r < d.exit(i, s["t"]):
                     self.crossing[i] = None
                     self.pass_(i, c[1], c[0])
             if self.sim_ms % 100 == 0:
@@ -208,7 +220,10 @@ class Board:
         if last and at - last < self.min_lap:
             return
         self.last_pass[i] = at
-        self.passes.append({"n": self.next_id, "boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak})
+        enter = self.detect.enter(i, self.slots[i]["t"])
+        conf = max(0, min(100, 40 + (peak - enter) * 6 // 64))   # how clearly it cleared the trigger, as the firmware's 0-100
+        self.detect.pass_(i, peak)
+        self.passes.append({"n": self.next_id, "boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak, "conf": conf})
         self.next_id += 1
         self.passes = self.passes[-512:]
         self.session.pass_(i, at)
@@ -275,6 +290,7 @@ class Board:
                          "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps(), "saving": dict(self.saving)},
                "race": self.session.json(),
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
+               "detect": None if self.old_detect else self.detect.json([s["t"] for s in self.slots]),
                "cmd": {"pending": 0, "failed": 1 if self.cmd_lost else 0,
                        "error": f"the timer did not confirm {LOST[self.cmd_lost]}" if self.cmd_lost else None}}
         if self.gate:
@@ -563,6 +579,9 @@ class Handler(BaseHTTPRequestHandler):
                 if "protocol" in q:
                     self.ota.timer["protocol"] = int(q["protocol"])
             return self.send(200, "ota mock set\n", "text/plain")
+        if path == "/mock/detect":   # ?old=1: firmware without automatic detection (no `detect`), ?old=0 back
+            b.old_detect = parse_qs(url.query).get("old", ["0"])[0] == "1"
+            return self.send(200, f"old {b.old_detect}\n", "text/plain")
         if path == "/mock/lost" and b.gate:   # ?cmd=start|stop|format|session, or none to clear
             c = parse_qs(url.query).get("cmd", [""])[0]
             b.cmd_lost = c if c in LOST else None
@@ -746,6 +765,19 @@ class Handler(BaseHTTPRequestHandler):
             if not (1 <= sv["rest_min"] <= 240 and 1 <= sv["looks_per_s"] <= 8):
                 return self.ok(False, "rest_min must be 1-240, looks_per_s 1-8")
             b.saving = sv
+            return self.ok()
+        if what in ("detect", "calibrate") and b.old_detect:
+            return self.ok(False, "unknown cmd")
+        if what == "detect":
+            err = b.detect.set(f)
+            return self.ok(err is None, err or "")
+        if what == "calibrate":   # seat=N|all, step=floor|fly|cancel
+            on = [i for i, s in enumerate(b.slots) if s["on"]]
+            seat, step = f.get("seat", "all"), f.get("step", "floor")
+            seats = on if seat == "all" else [int(seat)] if seat.isdigit() and int(seat) in on else None
+            if seats is None or step not in ("floor", "fly", "cancel"):
+                return self.ok(False, "seat must be all or a seat that is on, step floor|fly|cancel")
+            b.detect.calibrate(seats, step, b.sim_ms)
             return self.ok()
         if what == "poweroff":
             if b.source != "battery":
