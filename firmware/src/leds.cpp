@@ -108,6 +108,9 @@ bool rmtUp() {
     if (rmt_new_tx_channel(&tx, &c) != ESP_OK || rmt_new_bytes_encoder(&bytes, &encoder) != ESP_OK ||
         rmt_enable(c) != ESP_OK) {
         ESP_LOGE(kTag, "RMT for the LEDs failed");
+        if (encoder) rmt_del_encoder(encoder);
+        if (c) rmt_del_channel(c);   // disabled: enabling is the last step
+        encoder = nullptr;
         return false;
     }
     channel = c;
