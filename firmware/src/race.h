@@ -49,6 +49,7 @@ struct View {
     unsigned count;
     uint32_t nextMs;    // auto-start: when the next round is staged, else 0
     uint32_t changes;   // counts changes to all of the above
+    uint8_t id;         // the session's number: a new one after clear()
 };
 void view(View& out);
 

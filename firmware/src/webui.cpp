@@ -272,7 +272,7 @@ esp_err_t state(httpd_req_t* req) {
         race::view(v);
         out.add("\"race\":{");
         char* at = out.reserve(racejson::kPartCap);
-        size_t n = at ? racejson::state(v.state, v.nextMs, at, racejson::kPartCap) : 0;
+        size_t n = at ? racejson::state(v.id, v.state, v.nextMs, at, racejson::kPartCap) : 0;
         out.wrote(n);
         out.add(",\"format\":");
         at = out.reserve(racejson::kPartCap);

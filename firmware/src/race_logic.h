@@ -54,6 +54,12 @@ inline bool operator==(const Format& a, const Format& b) {
            a.minLapDs == b.minLapDs && a.rank == b.rank;
 }
 
+// The format's random start delay, from a random number.
+inline uint32_t delayFor(const Format& f, uint32_t randomMs) {
+    uint32_t span = (f.delayMaxS - f.delayMinS) * 1000u;
+    return f.delayMinS * 1000u + (span ? randomMs % (span + 1) : 0);
+}
+
 // A round and the rules it ran under. endMs 0 while it runs.
 struct Round {
     uint16_t n = 0;
@@ -128,6 +134,7 @@ public:
         count_ = 0;
         nextN_ = 1;
         state_ = State::Idle;
+        ++id_;
         ++changes_;
         return true;
     }
@@ -183,23 +190,19 @@ public:
                 ++changes_;
                 return kNone;
             }
-            return start(nowMs, delayFor(randomMs)) ? kStaged : kNone;
+            return start(nowMs, delayFor(format_, randomMs)) ? kStaged : kNone;
         }
         default:
             return kNone;
         }
     }
 
-    // The format's random start delay, from a random number.
-    uint32_t delayFor(uint32_t randomMs) const {
-        uint32_t span = (format_.delayMaxS - format_.delayMinS) * 1000u;
-        return format_.delayMinS * 1000u + (span ? randomMs % (span + 1) : 0);
-    }
-
     unsigned roundCount() const { return count_; }
     const Round& round(unsigned i) const { return rounds_[i]; }   // 0 the oldest kept
     const Round* current() const { return count_ ? &rounds_[count_ - 1] : nullptr; }
     uint32_t nextMs() const { return state_ == State::Waiting ? nextMs_ : 0; }
+    // A new number for each clear(): rounds are numbered from 1 again.
+    uint8_t id() const { return id_; }
     // Counts every change to the rounds, the state or the format's use.
     uint32_t changes() const { return changes_; }
     unsigned laps(unsigned seat) const { return seat < kSeats ? seats_[seat].laps : 0; }
@@ -236,6 +239,7 @@ private:
     SeatRun seats_[kSeats];
     uint32_t nextMs_ = 0, lastEnd_ = 0;
     uint32_t changes_ = 0;
+    uint8_t id_ = 1;
 };
 
 }  // namespace racelogic

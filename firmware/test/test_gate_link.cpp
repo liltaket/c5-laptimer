@@ -448,6 +448,7 @@ static void testRace() {
     s.session.count = 5;
     s.session.rounds = rounds;
     s.session.changes = 300;
+    s.session.id = 7;
 
     Station st(kDefaultNet, 9);
     uint8_t buf[sx::kMaxPayload];
@@ -468,7 +469,8 @@ static void testRace() {
     get.argLen = 1;
     get.args[0] = kRaceHeader;
     r = answer(st, overAir(get), s);
-    CHECK(r.type == lorapkt::kTypeGateRace && r.first == kRaceHeader && r.raceState == racelogic::State::Running);
+    CHECK(r.type == lorapkt::kTypeGateRace && r.first == kRaceHeader && r.session == 7 &&
+          r.raceState == racelogic::State::Running);
     CHECK(r.format == s.session.format && r.nextMs == 0 && r.roundCount == 5);
     // Rounds, three at a time, then the rest.
     get.args[0] = 0;

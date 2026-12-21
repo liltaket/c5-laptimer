@@ -203,7 +203,8 @@ static void stopAndKeep() {
     }
     CHECK(s.roundCount() == racelogic::kRounds);
     CHECK(s.round(0).n == 5 && s.current()->n == racelogic::kRounds + 4);
-    CHECK(s.clear() && s.roundCount() == 0);
+    uint8_t id = s.id();
+    CHECK(s.clear() && s.roundCount() == 0 && s.id() == (uint8_t)(id + 1));
     s.start(0, 0);
     CHECK(s.current()->n == 1);
     CHECK(!s.clear());   // not while one runs
@@ -232,10 +233,10 @@ static void json() {
     racejson::round(r, out, sizeof out);
     CHECK(strstr(out, "\"end_ms\":200000}"));
 
-    CHECK(racejson::state(State::Waiting, 5000, out, sizeof out) > 0);
-    CHECK(!strcmp(out, "\"state\":\"waiting\",\"next\":5000"));
-    racejson::state(State::Finishing, 0, out, sizeof out);
-    CHECK(!strcmp(out, "\"state\":\"finishing\",\"next\":null"));
+    CHECK(racejson::state(3, State::Waiting, 5000, out, sizeof out) > 0);
+    CHECK(!strcmp(out, "\"session\":3,\"state\":\"waiting\",\"next\":5000"));
+    racejson::state(4, State::Finishing, 0, out, sizeof out);
+    CHECK(!strcmp(out, "\"session\":4,\"state\":\"finishing\",\"next\":null"));
 
     // What is left out stays; anything out of range changes nothing.
     CHECK(!racejson::fromForm("cmd=format&end_by=mins&mins=5&auto=120&rank=best3c&min_lap_ms=4040", f));

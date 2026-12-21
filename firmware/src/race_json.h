@@ -2,7 +2,8 @@
 // (webui.cpp) and on a base station (basestation/common/base_link.cpp): the
 // `race` object of /api/state and POST /api/cmd cmd=format.
 //
-// race: {state: "idle" | "staged" | "running" | "finishing" | "waiting",
+// race: {session: a number, new when the rounds are forgotten (cmd=session),
+//        state: "idle" | "staged" | "running" | "finishing" | "waiting",
 //        next: ms on the timer's clock when auto-start stages the next round, or null,
 //        format: {end_by: "laps" | "mins", laps, mins, holeshot, auto (s, 0 off),
 //                 delay_min, delay_max (s), min_lap_ms, rank: "laps" | "best" | "best3c" | "best3"},
@@ -17,7 +18,8 @@
 namespace racejson {
 
 // Each returns the length written, 0 if it did not fit (never cut short).
-size_t state(racelogic::State s, uint32_t nextMs, char* out, size_t cap);   // "state":..,"next":..
+// "session":..,"state":..,"next":..
+size_t state(uint8_t session, racelogic::State s, uint32_t nextMs, char* out, size_t cap);
 size_t format(const racelogic::Format& f, char* out, size_t cap);           // {..}
 size_t round(const racelogic::Round& r, char* out, size_t cap);             // {..}
 constexpr size_t kPartCap = 256;   // always fits any of them
@@ -26,8 +28,5 @@ constexpr size_t kPartCap = 256;   // always fits any of them
 // min_lap_ms, rank; what is left out stays as in f. Null if f is now valid,
 // else why not (a fixed text, safe in JSON).
 const char* fromForm(const char* form, racelogic::Format& f);
-// A form field, as the page sends it (no escapes): false if absent.
-bool field(const char* form, const char* key, char* out, size_t cap);
-bool intField(const char* form, const char* key, long* out);
 
 }  // namespace racejson

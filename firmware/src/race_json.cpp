@@ -1,7 +1,8 @@
 #include "race_json.h"
 
+#include "form.h"
+
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 namespace racejson {
@@ -19,11 +20,12 @@ const char* const kStates[] = {"idle", "staged", "running", "finishing", "waitin
 
 }  // namespace
 
-size_t state(racelogic::State s, uint32_t nextMs, char* out, size_t cap) {
+size_t state(uint8_t session, racelogic::State s, uint32_t nextMs, char* out, size_t cap) {
     unsigned i = (unsigned)s;
     const char* name = i < sizeof kStates / sizeof *kStates ? kStates[i] : "idle";
-    if (nextMs) return done(snprintf(out, cap, "\"state\":\"%s\",\"next\":%lu", name, (unsigned long)nextMs), cap);
-    return done(snprintf(out, cap, "\"state\":\"%s\",\"next\":null", name), cap);
+    char next[16] = "null";
+    if (nextMs) snprintf(next, sizeof next, "%lu", (unsigned long)nextMs);
+    return done(snprintf(out, cap, "\"session\":%u,\"state\":\"%s\",\"next\":%s", session, name, next), cap);
 }
 
 size_t format(const racelogic::Format& f, char* out, size_t cap) {
@@ -47,47 +49,18 @@ size_t round(const racelogic::Round& r, char* out, size_t cap) {
                 cap);
 }
 
-bool field(const char* form, const char* key, char* out, size_t cap) {
-    if (!form || !cap) return false;
-    size_t k = strlen(key);
-    for (const char* p = form; *p;) {
-        if (!strncmp(p, key, k) && p[k] == '=') {
-            p += k + 1;
-            size_t n = strcspn(p, "&");
-            if (n >= cap) return false;
-            memcpy(out, p, n);
-            out[n] = 0;
-            return true;
-        }
-        const char* amp = strchr(p, '&');
-        if (!amp) break;
-        p = amp + 1;
-    }
-    return false;
-}
-
-bool intField(const char* form, const char* key, long* out) {
-    char text[16];
-    if (!field(form, key, text, sizeof text) || !text[0]) return false;
-    char* end;
-    long v = strtol(text, &end, 10);
-    if (*end) return false;
-    *out = v;
-    return true;
-}
-
 const char* fromForm(const char* form, racelogic::Format& f) {
     racelogic::Format n = f;
     char text[12];
     long v;
     const char* range = "out of range: laps 1-50, mins 1-30, auto 0 or 10-900 s, delays 0-30 s (min <= max), "
                         "min_lap_ms 0-60000";
-    if (field(form, "end_by", text, sizeof text)) {
+    if (form::text(form, "end_by", text, sizeof text)) {
         if (!strcmp(text, "laps")) n.endBy = EndBy::Laps;
         else if (!strcmp(text, "mins")) n.endBy = EndBy::Time;
         else return "end_by must be laps or mins";
     }
-    if (field(form, "rank", text, sizeof text)) {
+    if (form::text(form, "rank", text, sizeof text)) {
         unsigned i = 0;
         while (i < 4 && strcmp(text, kRanks[i])) ++i;
         if (i == 4) return "rank must be laps, best, best3c or best3";
@@ -95,8 +68,8 @@ const char* fromForm(const char* form, racelogic::Format& f) {
     }
     auto num = [&](const char* key, long lo, long hi, long* out) {
         char given[16];
-        if (!field(form, key, given, sizeof given)) return true;   // left out
-        if (!intField(form, key, &v) || v < lo || v > hi) return false;
+        if (!form::text(form, key, given, sizeof given)) return true;   // left out
+        if (!form::integer(form, key, &v) || v < lo || v > hi) return false;
         *out = v;
         return true;
     };

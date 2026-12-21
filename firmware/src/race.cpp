@@ -103,7 +103,7 @@ const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
     uint32_t startMs = 0, random = esp_random();
     const char* why = nullptr;
     portENTER_CRITICAL(&lock);
-    uint32_t delay = delayMs < 0 ? session.delayFor(random) : (uint32_t)delayMs;
+    uint32_t delay = delayMs < 0 ? racelogic::delayFor(session.format(), random) : (uint32_t)delayMs;
     if (lapRF) why = "a LapRF client (LiveTime) runs a race";
     else if (!session.start(nowMs(), delay, final, finalLaps))
         why = session.state() == racelogic::State::Staging || session.state() == racelogic::State::Running ||
@@ -219,6 +219,7 @@ void view(View& out) {
     for (unsigned i = 0; i < out.count; ++i) out.rounds[i] = session.round(i);
     out.nextMs = session.nextMs();
     out.changes = session.changes();
+    out.id = session.id();
     portEXIT_CRITICAL(&lock);
 }
 

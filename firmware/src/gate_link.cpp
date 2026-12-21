@@ -23,7 +23,7 @@ constexpr size_t kLevelsStatusBytes = kCommon + 11 + kSeats;    // before seatsS
 constexpr size_t kOldStatusBytes = kCommon + 11;               // before the levels
 constexpr size_t kSlotBytes = 4;
 constexpr size_t kRoundBytes = 15;
-constexpr size_t kRaceHeaderBody = kCommon + 1 + 1 + kRaceFormatArgs + 4 + 1;
+constexpr size_t kRaceHeaderBody = kCommon + 1 + 2 + kRaceFormatArgs + 4 + 1;
 constexpr size_t kRoundsBody = kCommon + 2 + kRoundsPerReply * kRoundBytes;
 static_assert(lorapkt::kHeader + kRaceHeaderBody <= kLongestReply && lorapkt::kHeader + kRoundsBody <= kLongestReply,
               "race replies within kLongestReply");
@@ -262,6 +262,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         out.first = i.u8();
         if (out.first == kRaceHeader) {
             if (in.len != kRaceHeaderBody) return false;
+            out.session = i.u8();
             uint8_t st = i.u8();
             if (st > (uint8_t)racelogic::State::Waiting) return false;
             out.raceState = (racelogic::State)st;
@@ -442,6 +443,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         type = lorapkt::kTypeGateRace;
         o.u8(p.args[0]);
         if (p.args[0] == kRaceHeader) {
+            o.u8(s.session.id);
             o.u8((uint8_t)s.session.state);
             writeFormat(o, s.session.format);
             o.u32(s.session.nextMs);

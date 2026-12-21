@@ -31,8 +31,8 @@
 //   kTypeIdle:   nothing more
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF
-//                the session's state (racelogic::State), format (below),
-//                next auto-start ms (4, 0 none) and round count; else
+//                the session's number, state (racelogic::State), format
+//                (below), next auto-start ms (4, 0 none) and round count; else
 //                count, then count x round (below) from round index first
 //
 // A race format (9): bit 0 timed, 1 holeshot, 2-3 rank, then laps, mins,
@@ -129,6 +129,7 @@ struct RaceView {
     unsigned count = 0;
     const racelogic::Round* rounds = nullptr;   // count of them, the oldest first
     uint32_t changes = 0;
+    uint8_t id = 1;
 };
 // raceSum: 1-255 from the session's change count.
 inline uint8_t raceSum(uint32_t changes) { return (uint8_t)(changes % 255 + 1); }
@@ -200,6 +201,7 @@ struct Reply {
     // kTypeGateOta
     ota::Info ota;
     // kTypeGateRace: the session (first kRaceHeader) or rounds from index first
+    uint8_t session = 0;
     racelogic::State raceState = racelogic::State::Idle;
     racelogic::Format format;
     uint32_t nextMs = 0;

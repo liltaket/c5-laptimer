@@ -237,6 +237,7 @@ gate::State gateState(const sx::Packet& poll) {
     s.session.count = session.count;
     s.session.rounds = session.rounds;
     s.session.changes = session.changes;
+    s.session.id = session.id;
     s.pollRssi = (int8_t)(poll.rssiDbm < -128 ? -128 : poll.rssiDbm > 0 ? 0 : poll.rssiDbm);
     float q = poll.snrDb * 4;
     s.pollSnrQ = (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
