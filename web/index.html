@@ -202,6 +202,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .ldots i.on{background:var(--c);border-color:var(--c)}
 .row.lead{background:color-mix(in srgb,var(--ink) 4%,transparent)} .row.lead .pos{color:var(--ink);font-weight:600}
 .empty{color:var(--ink-3);font-size:14px;padding:16px 8px;margin:0}
+.empty a,.under a{color:var(--ink);text-underline-offset:3px}
 
 /* session panel */
 .state{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-3);height:20px}
@@ -641,6 +642,8 @@ function morph(el, html) {
 // Motion: one helper, so "reduce motion" in the system settings stops all of it.
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : el.animate(frames, {duration: ms, easing: "cubic-bezier(.3,.7,.2,1)"});
+// Where there is nothing to show because no channel is on: a way straight to the channels.
+const NO_CHANNELS = `No channels are on. <a href="#settings" data-sec="channels">Turn some on in Settings</a>.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 // ---------- what this page keeps in the browser ----------
@@ -814,7 +817,7 @@ function renderPanel() {
     P.innerHTML = `<div class="state">Finished in ${mmss(lastRace.tEnd - lastRace.t0)}</div>
       ${w && w.n ? `<div class="winner"><i class="cd" style="--c:${w.p.c}"></i><b>${esc(w.p.name)} wins</b></div><div class="under t">${w.n} lap${w.n > 1 ? "s" : ""} in ${mmss(w.total)}</div>
         ${next.length ? `<ol class="podium">${next.map(r => `<li><span class="t">${r.pos}</span><i class="cd" style="--c:${r.p.c}"></i><b>${esc(r.p.name)}</b><span class="t">${r.gap}</span></li>`).join("")}</ol>` : ""}`
-                 : `<div class="winner"><b>No laps timed</b></div><div class="under">Check the channels in Settings.</div>`}
+                 : `<div class="winner"><b>No laps timed</b></div><div class="under">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</div>`}
       <button class="cta go" data-act="new">New heat</button>`;
   } else if (rs === 0) {
     P.innerHTML = `<div class="state">${linked ? "Ready" : "The timer cannot be reached"}</div><div class="clock t" id="p-clock"></div><div class="under" id="p-under"></div>
@@ -857,7 +860,7 @@ function renderBoard() {
   const box = $("rows"); if (!box || view !== "timing" || mode !== "race") return;
   if (!st?.slots) { box.innerHTML = `<p class="empty">${!reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link."}</p>`; box.dataset.order = ""; return; }
   const v = raceView();
-  if (!v.rows.length) { box.innerHTML = `<p class="empty">No channels are on. Turn some on in Settings.</p>`; box.dataset.order = ""; return; }
+  if (!v.rows.length) { box.innerHTML = `<p class="empty">${NO_CHANNELS}</p>`; box.dataset.order = ""; return; }
   const first = new Map(); for (const [s, el] of rowEls) if (el.isConnected) first.set(s, el.getBoundingClientRect().top);
   const order = v.rows.map(r => r.p.seat).join();
   if (box.dataset.order !== order || !box.firstElementChild?.classList.contains("row")) { box.innerHTML = ""; v.rows.forEach(r => box.appendChild(rowEl(r.p))); box.dataset.order = order; }
@@ -1009,7 +1012,8 @@ function tickPractice(fresh) {
   $("p-time").textContent = clockParts(v.time)[0]; $("p-laps").textContent = v.total;
   $("p-fast").innerHTML = v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(prefs.names[v.fastSeat])}</small>` : "–";
   const msg = !st?.slots ? (!reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.")
-    : !v.rows.length ? "No channels are on. Turn some on in Settings." : "";
+    : !v.rows.length ? NO_CHANNELS : "";
+  $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card
   if (msg) { if (box.dataset.msg !== msg) { box.innerHTML = `<p class="empty">${msg}</p>`; box.dataset.msg = msg; pEls.clear(); } return; }
   const tile = box.classList.contains("tiles");
   let ct = box.querySelector(".pgrid,.prows");
@@ -1259,7 +1263,7 @@ function renderSignal() {
   $("main").innerHTML = `<div class="sig">
     <div class="sig-head"><div><h1>Signal</h1><p>Each channel's 5.8 GHz signal at the gate. A pass starts when it rises above the trigger level, so the trigger must sit clearly above the room level and clearly below a pass.</p></div>
       <div class="seg sm" id="sigseg" role="group" aria-label="View"><i></i><button data-sig="simple">Simple</button><button data-sig="graph">Graph</button></div></div>
-    ${!st?.slots ? `<p class="empty">Waiting for the timer's channels.</p>` : !on.length ? `<p class="empty">No channels are on. Turn some on in Settings.</p>`
+    ${!st?.slots ? `<p class="empty">Waiting for the timer's channels.</p>` : !on.length ? `<p class="empty">${NO_CHANNELS}</p>`
       : `<div class="sigs">${on.map(p => `<div class="sc" data-sc="${p.seat}" style="--c:${p.c}">
         <div class="sc-top"><i class="cd big" style="--c:${p.c}"></i><b>${esc(p.name)}</b><small class="t">${label(p.mhz)} · ${p.mhz} MHz</small><span class="vw wait" data-k="pill">…</span></div>
         ${prefs.sigMode === "graph" ? `<canvas data-cv="${p.seat}" height="130"></canvas>
