@@ -142,6 +142,19 @@ size_t formatGps(const GpsBrief& g, char* out, size_t cap) {
     return w.done();
 }
 
+size_t formatSaving(const SavingSettings& v, char* out, size_t cap) {
+    if (!cap) return 0;
+    Writer w(out, cap);
+    w.open(nullptr);
+    w.boolean("rest", v.rest);
+    w.num("rest_min", (long long)v.restMin);
+    w.num("looks_per_s", (long long)v.looksPerS);
+    w.boolean("eth_off", v.ethOff);
+    w.boolean("gps_sleep", v.gpsSleep);
+    w.close();
+    return w.done();
+}
+
 size_t formatPower(const Power& p, char* out, size_t cap) {
     if (!cap) return 0;
     Writer w(out, cap);
@@ -253,15 +266,11 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
             break;
         }
         case 5: {
-            const SavingSettings& v = s.saving;
             w.comma();
-            w.open("saving");
-            w.boolean("rest", v.rest);
-            w.num("rest_min", (long long)v.restMin);
-            w.num("looks_per_s", (long long)v.looksPerS);
-            w.boolean("eth_off", v.ethOff);
-            w.boolean("gps_sleep", v.gpsSleep);
-            w.close();
+            w.key("saving");
+            size_t n = formatSaving(s.saving, out + w.size(), cap - w.size());
+            if (!n) return 0;
+            w.skip(n);
             w.raw("}");
             break;
         }

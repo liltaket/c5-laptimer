@@ -30,6 +30,7 @@ struct Json {
     }
     void power(const hw::Power& p) { written(full ? 0 : hw::formatPower(p, out + n, cap - n)); }
     void gps(const hw::GpsBrief& g) { written(full ? 0 : hw::formatGps(g, out + n, cap - n)); }
+    void saving(const hw::SavingSettings& v) { written(full ? 0 : hw::formatSaving(v, out + n, cap - n)); }
     void written(size_t m) {
         if (!m) full = true;
         n += m;
@@ -244,6 +245,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveStatus_ = false;
         haveLevels_ = false;
         havePower_ = false;
+        haveSaving_ = false;
         haveOffset_ = false;
         haveHeard_ = false;
         haveUpSnr_ = false;
@@ -287,6 +289,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         havePower_ = r.havePower;
         power_ = r.power;
         gps_ = r.gps;
+        haveSaving_ = r.haveSaving;
+        saving_ = r.saving;
         memcpy(levels_, r.levels, sizeof levels_);
         // The seats changed at the timer, or a read of them was given up
         // (the timer answers one only once its scan runs the seats): read
@@ -390,18 +394,20 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         gate::powerArgs(ps, a);
         ok = command(gate::kCmdPower, a, sizeof a, nowMs);
     } else if (!strcmp(name, "saving")) {
-        // The base does not know the timer's current values: all of them.
+        // What is left out stays as the timer last said.
         long rest, restMin, looks, ethOff, gpsSleep;
-        if (!formInt(form, "rest", &rest) || !formInt(form, "rest_min", &restMin) ||
-            !formInt(form, "looks_per_s", &looks) || !formInt(form, "eth_off", &ethOff) ||
-            !formInt(form, "gps_sleep", &gpsSleep))
+        bool r = formInt(form, "rest", &rest), m = formInt(form, "rest_min", &restMin),
+             l = formInt(form, "looks_per_s", &looks), e = formInt(form, "eth_off", &ethOff),
+             g = formInt(form, "gps_sleep", &gpsSleep);
+        bool known = haveStatus_ && haveSaving_;
+        if (!known && !(r && m && l && e && g))
             return error("need rest, rest_min, looks_per_s, eth_off and gps_sleep", out, cap, len);
-        hw::SavingSettings v;
-        v.rest = rest != 0;
-        v.restMin = (uint16_t)(restMin < 0 ? 0 : restMin > 65535 ? 65535 : restMin);
-        v.looksPerS = (uint8_t)(looks < 0 ? 0 : looks > 255 ? 255 : looks);
-        v.ethOff = ethOff != 0;
-        v.gpsSleep = gpsSleep != 0;
+        hw::SavingSettings v = known ? saving_ : hw::SavingSettings();
+        if (r) v.rest = rest != 0;
+        if (m) v.restMin = (uint16_t)(restMin < 0 ? 0 : restMin > 65535 ? 65535 : restMin);
+        if (l) v.looksPerS = (uint8_t)(looks < 0 ? 0 : looks > 255 ? 255 : looks);
+        if (e) v.ethOff = ethOff != 0;
+        if (g) v.gpsSleep = gpsSleep != 0;
         if (!saving::valid(v)) return error(saving::kRange, out, cap, len);
         uint8_t a[gate::kSavingArgs];
         gate::savingArgs(v, a);
@@ -472,6 +478,9 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         else j.add("null");
         j.add(",\"gps\":");
         if (haveStatus_ && havePower_) j.gps(gps_);
+        else j.add("null");
+        j.add(",\"saving\":");
+        if (haveStatus_ && haveSaving_) j.saving(saving_);
         else j.add("null");
         j.add(",");
         if (haveStatus_ && haveLevels_) {

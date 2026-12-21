@@ -66,7 +66,7 @@ constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 38;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 41;   // a status, on the air
 
 enum Cmd : uint8_t {
     kCmdNone = 0,
@@ -118,6 +118,7 @@ struct State {
     Slot slots[kSeats];
     hw::Power power;
     hw::GpsBrief gps;
+    hw::SavingSettings saving;
 };
 
 struct Reply {
@@ -137,6 +138,8 @@ struct Reply {
     bool havePower = false;         // power and GPS; not from an older timer
     hw::Power power;                // what the status carries; mains voltages unknown
     hw::GpsBrief gps;
+    bool haveSaving = false;        // not from an older timer, nor out of range
+    hw::SavingSettings saving;
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];

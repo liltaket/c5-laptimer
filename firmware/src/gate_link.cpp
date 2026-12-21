@@ -12,8 +12,9 @@ constexpr size_t kCommon = 6;
 constexpr size_t kPassBytes = 9;
 constexpr size_t kPowerBytes = 8;
 constexpr size_t kGpsBytes = 2;
-constexpr size_t kStatusBody = kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes;
+constexpr size_t kStatusBody = kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
+constexpr size_t kPowerStatusBytes = kStatusBody - kSavingArgs;   // before the power saving settings
 constexpr size_t kPollLinkStatusBytes = kCommon + 11 + kSeats + 3;    // before the power
 constexpr size_t kSumStatusBytes = kCommon + 11 + kSeats + 1;   // before the poll's SNR and count
 constexpr size_t kLevelsStatusBytes = kCommon + 11 + kSeats;    // before seatsSum
@@ -92,6 +93,26 @@ void readPower(In& i, hw::Power& p) {
     p.settings.fullMv = (uint16_t)(3840 + full * 16);
 }
 
+// The power saving settings, the same in kCmdSaving and in the status.
+constexpr uint8_t kSavingRest = 0x01, kSavingEthOff = 0x02, kSavingGpsSleep = 0x04;
+
+void writeSaving(Out& o, const hw::SavingSettings& s) {
+    o.u8((uint8_t)((s.rest ? kSavingRest : 0) | (s.ethOff ? kSavingEthOff : 0) | (s.gpsSleep ? kSavingGpsSleep : 0)));
+    o.u8((uint8_t)(s.restMin > 255 ? 255 : s.restMin));
+    o.u8(s.looksPerS);
+}
+
+// False for an unknown flag or a value out of range (saving::valid).
+bool readSaving(In& i, hw::SavingSettings& s) {
+    uint8_t flags = i.u8();
+    s.rest = flags & kSavingRest;
+    s.ethOff = flags & kSavingEthOff;
+    s.gpsSleep = flags & kSavingGpsSleep;
+    s.restMin = i.u8();
+    s.looksPerS = i.u8();
+    return !(flags & ~(kSavingRest | kSavingEthOff | kSavingGpsSleep)) && saving::valid(s);
+}
+
 void writeGps(Out& o, const hw::GpsBrief& g) {
     int sats = g.sats.known ? (g.sats.value > 31 ? 31 : g.sats.value < 0 ? 0 : g.sats.value) : 0;
     o.u8((uint8_t)(sats | (g.fix ? 0x20 : 0) | (uint8_t)g.receiver << 6));
@@ -147,7 +168,8 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     out.race = i.u8();
     switch (in.type) {
     case lorapkt::kTypeGateStatus:
-        if (in.len != kStatusBody && in.len != kPollLinkStatusBytes && in.len != kSumStatusBytes &&
+        if (in.len != kStatusBody && in.len != kPowerStatusBytes && in.len != kPollLinkStatusBytes &&
+            in.len != kSumStatusBytes &&
             in.len != kLevelsStatusBytes && in.len != kOldStatusBytes)
             return false;
         out.nowMs = i.u32();
@@ -163,8 +185,9 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.pollSnrQ = (int8_t)i.u8();
             out.pollsHeard = i.u8();
         }
-        out.havePower = in.len == kStatusBody;
+        out.havePower = in.len >= kPowerStatusBytes;
         if (out.havePower) readPower(i, out.power), readGps(i, out.gps);
+        if (in.len == kStatusBody) out.haveSaving = readSaving(i, out.saving);
         return true;
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
@@ -239,26 +262,15 @@ bool powerArgs(const Poll& p, hw::PowerSettings& out) {
     return powerlogic::valid(out);
 }
 
-namespace {
-constexpr uint8_t kSavingRest = 0x01, kSavingEthOff = 0x02, kSavingGpsSleep = 0x04;
-}
-
 void savingArgs(const hw::SavingSettings& s, uint8_t (&out)[kSavingArgs]) {
-    out[0] = (uint8_t)((s.rest ? kSavingRest : 0) | (s.ethOff ? kSavingEthOff : 0) | (s.gpsSleep ? kSavingGpsSleep : 0));
-    out[1] = (uint8_t)(s.restMin > 255 ? 255 : s.restMin);
-    out[2] = s.looksPerS;
+    Out o{out};
+    writeSaving(o, s);
 }
 
 bool savingArgs(const Poll& p, hw::SavingSettings& out) {
-    if (p.cmd != kCmdSaving || p.argLen != kSavingArgs ||
-        (p.args[0] & ~(kSavingRest | kSavingEthOff | kSavingGpsSleep)))
-        return false;
-    out.rest = p.args[0] & kSavingRest;
-    out.ethOff = p.args[0] & kSavingEthOff;
-    out.gpsSleep = p.args[0] & kSavingGpsSleep;
-    out.restMin = p.args[1];
-    out.looksPerS = p.args[2];
-    return saving::valid(out);
+    if (p.cmd != kCmdSaving || p.argLen != kSavingArgs) return false;
+    In i{p.args};
+    return readSaving(i, out);
 }
 
 bool raceStartDelay(const Poll& p, uint16_t* ms) {
@@ -341,6 +353,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8(s.pollsHeard);
         writePower(o, s.power);
         writeGps(o, s.gps);
+        writeSaving(o, s.saving);
     } else {
         type = lorapkt::kTypeGateIdle;
     }

@@ -140,6 +140,11 @@ struct SavingSettings {
     bool gpsSleep = true;      // GPS in standby while resting
 };
 
+// {"rest":,"rest_min":,"looks_per_s":,"eth_off":,"gps_sleep":}, the same in
+// /api/hw and in the base station's /api/state; its length, 0 if it does not
+// fit.
+size_t formatSaving(const SavingSettings& v, char* out, size_t cap);
+
 struct Snapshot {
     Power power;
     Gps gps;

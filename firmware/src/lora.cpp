@@ -192,6 +192,7 @@ gate::State gateState(const sx::Packet& poll) {
     s.pollSnrQ = (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
     s.pollsHeard = (uint8_t)shown.gatePolls;
     power::snapshot(s.power);
+    s.saving = saving::get();
     hw::Gps g;
     gps::snapshot(g);
     s.gps = hw::brief(g);

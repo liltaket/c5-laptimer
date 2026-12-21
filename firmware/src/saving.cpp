@@ -17,7 +17,8 @@ struct Stored {
 };
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-hw::SavingSettings current;
+hw::SavingSettings current;   // in force; saved by poll() when unsaved
+bool unsaved = false;
 
 }  // namespace
 
@@ -49,7 +50,19 @@ bool set(const hw::SavingSettings& s) {
     if (!valid(s)) return false;
     portENTER_CRITICAL(&lock);
     current = s;
+    unsaved = true;
     portEXIT_CRITICAL(&lock);
+    ESP_LOGW(kTag, "rest %s after %u min, %u looks/s; Ethernet off with no cable %s; GPS asleep at rest %s",
+             s.rest ? "on" : "off", s.restMin, s.looksPerS, s.ethOff ? "on" : "off", s.gpsSleep ? "on" : "off");
+    return true;
+}
+
+void poll() {
+    portENTER_CRITICAL(&lock);
+    const bool toSave = unsaved;
+    const hw::SavingSettings s = current;
+    portEXIT_CRITICAL(&lock);
+    if (!toSave) return;
     nvs_handle_t h;
     bool ok = nvs_open("c5ui", NVS_READWRITE, &h) == ESP_OK;
     if (ok) {
@@ -57,10 +70,16 @@ bool set(const hw::SavingSettings& s) {
         ok = nvs_set_blob(h, "saving", &stored, sizeof stored) == ESP_OK && nvs_commit(h) == ESP_OK;
         nvs_close(h);
     }
-    ESP_LOGW(kTag, "rest %s after %u min, %u looks/s; Ethernet off with no cable %s; GPS asleep at rest %s%s",
-             s.rest ? "on" : "off", s.restMin, s.looksPerS, s.ethOff ? "on" : "off", s.gpsSleep ? "on" : "off",
-             ok ? "" : " (in force, but not saved: back to the old ones at the next start)");
-    return true;
+    static bool failed = false;
+    if (!ok && !failed) ESP_LOGE(kTag, "settings in force, but not saved (tried again every poll)");
+    else if (ok && failed) ESP_LOGW(kTag, "settings saved");
+    failed = !ok;
+    if (!ok) return;
+    portENTER_CRITICAL(&lock);
+    if (current.rest == s.rest && current.restMin == s.restMin && current.looksPerS == s.looksPerS &&
+        current.ethOff == s.ethOff && current.gpsSleep == s.gpsSleep)
+        unsaved = false;   // not changed meanwhile
+    portEXIT_CRITICAL(&lock);
 }
 
 }  // namespace saving

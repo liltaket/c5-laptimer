@@ -52,7 +52,7 @@ struct Timer {
             hw::PowerSettings ps;
             if (gate::powerArgs(q, ps)) ++powerSets, state.power.settings = ps;
             hw::SavingSettings v;
-            if (gate::savingArgs(q, v)) ++savingSets, saving = v;
+            if (gate::savingArgs(q, v)) ++savingSets, saving = v, state.saving = v;
             if (q.cmd == gate::kCmdPowerOff && state.power.source == hw::Source::Battery)
                 ++turnOffs, state.power.turningOff = true;
             if (gate::setSlotArgs(q, s)) {
@@ -426,7 +426,8 @@ static void testPower() {
     CHECK(t.powerSets == 2 && !p.settings.charge && p.settings.maxMa == 448);
 
     // Power saving settings: all five, checked by the timer's rule, carried over.
-    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=0"), "need rest, rest_min, looks_per_s, eth_off and gps_sleep"));
+    CHECK(has(a.api("GET", "/api/state", ""),
+              "\"saving\":{\"rest\":true,\"rest_min\":15,\"looks_per_s\":4,\"eth_off\":true,\"gps_sleep\":true},"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=1&rest_min=0&looks_per_s=4&eth_off=1&gps_sleep=1"),
               "rest_min must be 1-240, looks_per_s 1-8"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=1&rest_min=30&looks_per_s=9&eth_off=1&gps_sleep=1"),
@@ -436,6 +437,13 @@ static void testPower() {
     a.run(2000);
     CHECK(t.savingSets == 1 && !t.saving.rest && t.saving.restMin == 240 && t.saving.looksPerS == 2 &&
           t.saving.ethOff && !t.saving.gpsSleep);
+    // The status carries them back, and what is left out stays.
+    a.run(3000);
+    CHECK(has(a.api("GET", "/api/state", ""),
+              "\"saving\":{\"rest\":false,\"rest_min\":240,\"looks_per_s\":2,\"eth_off\":true,\"gps_sleep\":false}"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=1"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(t.savingSets == 2 && t.saving.rest && t.saving.restMin == 240 && t.saving.looksPerS == 2 && !t.saving.gpsSleep);
 
     // Turning off: refused on outside power, carried out on battery.
     CHECK(has(a.api("POST", "/api/cmd", "cmd=poweroff"), "not on battery"));
@@ -540,8 +548,10 @@ static void testIdlePace() {
     CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":false"));   // the seat reads were commands
     a.run(base::kBusyAfterCmdMs + 3000);
     CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":true"));
+    // The last cycle may have carried a status, every fourth answer.
+    uint32_t statusExchange = a.airMs(gate::kPollBytes) + Air::kTurnMs + a.airMs(gate::kStatusBytes);
     CHECK(a.link.pollCycleMs() >= base::kIdleGapMs + exchange - 2 &&
-          a.link.pollCycleMs() <= base::kIdleGapMs + exchange + 60);
+          a.link.pollCycleMs() <= base::kIdleGapMs + statusExchange + 60);
     // A lost reply now and then: the link stays up.
     a.loseDownEvery = 3;
     bool alwaysUp = true;

@@ -99,8 +99,14 @@ static void testRoundTrip() {
     size_t n = st.reply(q, state, 9, buf, sizeof buf);
     lorapkt::Packet pkt;
     CHECK(lorapkt::decode(buf, n, pkt));
+    CHECK(decodeReply(pkt, r) && r.havePower && r.haveSaving && r.saving.restMin == 15 && r.saving.gpsSleep);
+    pkt.body[pkt.len - 2] = 0;   // rest_min 0: out of range, so unknown
+    CHECK(decodeReply(pkt, r) && r.havePower && !r.haveSaving);
+    pkt.body[pkt.len - 2] = 15;
+    pkt.len -= kSavingArgs;   // before the power saving settings
+    CHECK(decodeReply(pkt, r) && r.havePower && !r.haveSaving && r.gps.receiver == state.gps.receiver);
     pkt.len -= 10;
-    CHECK(decodeReply(pkt, r) && r.havePollLink && r.pollsHeard == 201 && !r.havePower);
+    CHECK(decodeReply(pkt, r) && r.havePollLink && r.pollsHeard == 201 && !r.havePower && !r.haveSaving);
     pkt.len -= 2;
     CHECK(decodeReply(pkt, r) && r.seatsSum == seatsSum(state.slots) && !r.havePollLink);
     pkt.len -= 1;

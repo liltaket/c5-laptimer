@@ -11,11 +11,13 @@
 //                             cmd=power[&charge=0|1][&max_ma=][&full_mv=] |
 //                             cmd=poweroff (only while the timer runs on
 //                             its battery) |
-//                             cmd=saving&rest=0|1&rest_min=1-240&
-//                             looks_per_s=1-8&eth_off=0|1&gps_sleep=0|1
-//                             (all five; firmware/src/saving_logic.h)
+//                             cmd=saving[&rest=0|1][&rest_min=1-240]
+//                             [&looks_per_s=1-8][&eth_off=0|1]
+//                             [&gps_sleep=0|1], what is left out unchanged
+//                             (firmware/src/saving_logic.h)
 //
-// timer.power and timer.gps are hw::formatPower's and hw::formatGps's
+// timer.power, timer.gps and timer.saving are hw::formatPower's,
+// hw::formatGps's and hw::formatSaving's
 // objects (firmware/src/hw_json.h), as the timer last reported them; over
 // the link the PoE, input and system voltages and the TS pin are null.
 //
@@ -169,8 +171,9 @@ private:
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
     bool haveOffset_ = false;
     uint32_t offset_ = 0, offsetAtMs_ = 0;   // this clock minus the timer's
-    bool haveStatus_ = false, haveLevels_ = false, havePower_ = false;
+    bool haveStatus_ = false, haveLevels_ = false, havePower_ = false, haveSaving_ = false;
     hw::Power power_;
+    hw::SavingSettings saving_;
     hw::GpsBrief gps_;
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
