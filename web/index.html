@@ -978,6 +978,8 @@ const passes = [];                 // {n, boot, id, seat, ms, peak}, oldest firs
 const direct = () => st?.via === "timer";             // the timer's own page, not over the gate link
 const server = () => !st ? "the page's server" : direct() ? "the timer" : "the base station";
 const online = () => reachable && !!st && (direct() || !!st.link?.up);   // the timer can be reached now
+// The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link the timer does not say yet.
+const receiverDown = () => direct() && !st.scanning && (st.slots || []).some(s => s.on);
 const timerNow = () => st?.timer?.now != null ? st.timer.now + (performance.now() - gotAt) : 0;
 const boot = () => st?.timer?.boot || 0;
 const raceState = () => st?.timer?.race || 0;   // 0 stopped, 1 waiting for the start, 2 running
@@ -1036,6 +1038,7 @@ async function refresh() {
     if (view === "timing" && mode === "race") renderTiming();
   }
   if (online() !== wasOnline) { wasOnline = online(); if (view === "timing") { if (mode === "race") renderPanel(); else tickPractice(); } }   // Start/New session follow whether the timer can be reached
+  if (view === "timing" && mode === "race" && $("panel")?.dataset.rx !== String(receiverDown())) renderPanel();
   renderLink(); renderBattery(); renderSaving();
 }
 
@@ -1710,6 +1713,7 @@ const stepper = (attrs, val, what) => `<div class="step"><button ${attrs} data-d
 function renderPanel() {
   const P = $("panel"); if (!P || view !== "timing" || mode !== "race") return;
   renderHeats();
+  P.dataset.rx = receiverDown();
   const S = session(), f = fmtNow(), linked = online(), lt = st?.timer?.laprf, ltRace = !!lt?.race, cur = S.rounds.at(-1);
   const nextN = (cur?.n || 0) + 1, name = roundSay(cur, S), nextHeat = heatsOn() ? `heat ${heatName(prefs.heatNext)}` : "", busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
   const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostCmdLine();
@@ -1730,9 +1734,9 @@ function renderPanel() {
       <b class="w">${w?.n ? `${esc(w.p.name)} ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
-    : clock("", !linked ? "The timer cannot be reached" : ltRace ? "LiveTime is running a race" : !pilots().length ? "No channels on" : "Ready")
+    : clock("", !linked ? "The timer cannot be reached" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !pilots().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${hereNow().length}<small>in ${prefs.heats.length} heats</small>` : pilots().length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
-  const canStart = linked && pilots().length && !ltRace && !busyAct, starting = busyAct?.act === "start";
+  const canStart = linked && !receiverDown() && pilots().length && !ltRace && !busyAct, starting = busyAct?.act === "start";
   const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null);
   if (!finalLaps) finalLaps = f.laps;
   if (racePop === "final" && !qualified) racePop = null;
@@ -2145,6 +2149,7 @@ function openPop(open) {
 }
 // Scrolling the page behind it closes the panel (scrolling inside it does not reach here).
 addEventListener("scroll", () => { if (!$("pop").hidden && Math.abs(scrollY - popY) > 8) openPop(false); }, {passive: true});
+const receiverWord = () => receiverDown() ? "Stopped" : st?.scanning ? "Scanning" : "No channel on";
 function renderLink() {
   const L = st?.link, more = `<div class="more"><a href="#settings" data-sec="battery">Battery settings</a><a href="#settings" data-sec="${direct() ? "system" : "link"}">Diagnostics</a></div>`;
   navSync();
@@ -2157,10 +2162,10 @@ function renderLink() {
     pop = `<section><h4>${server()[0].toUpperCase()}${server().slice(1)}<span class="pill ${reachable ? "wait" : "bad"}">${reachable ? "Connecting" : "Offline"}</span></h4>
       <p class="tip">${reachable ? "Waiting for its first answer." : "It does not answer. Check its cable or Wi-Fi."}</p></section>`;
   } else if (direct()) {
-    $("liveicon").innerHTML = `<b class="${st.scanning ? "" : "down"}"></b>`;
-    $("livetxt").textContent = st.scanning ? "Online" : "Fault";
-    $("livetxt").className = st.scanning ? "" : "bad";
-    pop = `${alertList()}${battSection()}<section class="pl">${statRow(`<b class="${st.scanning ? "" : "down"}"></b>`, "5.8 GHz receiver", st.scanning ? "Scanning" : "Fault", st.scanning ? "" : "bad")}${gpsRow()}</section>${more}`;
+    $("liveicon").innerHTML = `<b class="${receiverDown() ? "down" : ""}"></b>`;
+    $("livetxt").textContent = receiverDown() ? "Fault" : "Online";
+    $("livetxt").className = receiverDown() ? "bad" : "";
+    pop = `${alertList()}${battSection()}<section class="pl">${statRow(`<b class="${receiverDown() ? "down" : ""}"></b>`, "5.8 GHz receiver", receiverWord(), receiverDown() ? "bad" : "")}${gpsRow()}</section>${more}`;
   } else {
     const q = linkQuality(L), nz = L.from_timer?.noise;
     $("liveicon").innerHTML = barsIcon(L.up ? Math.min(q.to, q.from) : 0);
@@ -2216,7 +2221,7 @@ function alerts() {
   if (!reachable) add("server", "bad", `${name} does not answer`, "Check its cable or Wi-Fi.");
   else if (st) {
     if (pw?.turning_off) add("off", "warn", "The timer is turning off", "It goes dark in 10–15 s; plugging in power turns it on again.", {float: true, now: true});
-    if (direct() && !st.scanning) add("scan", "bad", `The 5.8 GHz receiver is not scanning (${esc(st.scan)})`, "No passes are timed until it is. See the log under Settings → System.");
+    if (receiverDown()) add("scan", "bad", "The 5.8 GHz receiver has stopped", `No passes are timed. Turn the timer off and on again. If it stays, the log under <a href="#settings" data-sec="system">System</a> says more (${esc(st.scan)}).`);
     if (!direct() && !st.link?.up && st.link?.polls && !updating()) add("link", "warn", "The timer does not answer over the gate link", "Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.", {float: true});
     if (online() && pw) {
       if (pw.low && !pw.turning_off) add("low", "bad", `The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}`, "It turns itself off at 3.3 V: plug in power soon.");
@@ -3062,7 +3067,7 @@ function pageSum(id) {
     case "link": return st?.link ? linkQuality(st.link).word : "";
     case "update": return updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
-    case "system": return !st ? "" : st.scanning ? "Receiver scanning" : "Receiver fault";
+    case "system": return !st ? "" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
     default: return "";
   }
 }
@@ -4069,7 +4074,7 @@ function renderHw() {
   }).join("");
   const P = hw?.power, G = hw?.gps, E = hw?.eth, R = hw?.lora;
   morph($("hwsum"), !hw ? stFact("Hardware", "unk", "Loading…") : [
-    stFact("5.8 GHz receiver", st?.scanning ? "" : "bad", st?.scanning ? "Scanning" : "Fault", hw.sys?.scan_per_s != null ? `${hw.sys.scan_per_s} readings/s` : ""),
+    stFact("5.8 GHz receiver", receiverDown() ? "bad" : "", receiverWord(), hw.sys?.scan_per_s != null ? `${hw.sys.scan_per_s} readings/s` : ""),
     stFact("Power", P?.faults || P?.low ? "bad" : P?.cold || P?.hot ? "warn" : P ? "" : "unk", P?.source ? SOURCE[P.source] || P.source : "Unknown",
       P?.faults ? "charger fault" : P?.low ? "battery low" : P?.cold ? "too cold to charge" : P?.hot ? "too hot to charge" : P?.battery && P.bat_pct != null ? `battery ${P.bat_pct} %` : ""),
     stFact("GPS", !G ? "unk" : G.nmea_age_ms == null || G.nmea_age_ms > 3000 ? "bad" : G.fix ? "" : "warn",
