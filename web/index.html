@@ -858,7 +858,11 @@ button,a,input,select,.row{touch-action:manipulation}
   .sb-acts .btn{width:100%}
   .race .sb-clock{max-width:100%} .race .sb-clock b{font-size:52px} .race .sb-clock b.w{font-size:34px}
   .race .sb-clock:has(.w){flex:1 0 100%}
-  .race .sb-acts{flex-wrap:wrap} .race .sb-acts > .rules{flex:1 1 auto} .race .sb-acts .cta{width:100%;padding:0 12px} .race .sb-acts > .main{order:-1;flex:1 0 100%}   /* Start right under the clock */
+  .race .sb-acts{flex-wrap:wrap} .race .sb-acts > .rules{flex:1 1 auto} .race .sb-acts .cta{width:100%;padding:0 12px}
+  /* the next step stays over the tab bar, whatever is scrolled to */
+  .race .sb-acts > .main{position:fixed;z-index:19;left:16px;bottom:calc(68px + env(safe-area-inset-bottom));width:calc(100% - 32px)} .race .sb-acts > .main:not(.go){background:var(--bg)}
+  body:has(.race .main) .toast,body:has(.race .main) .banner{bottom:calc(130px + env(safe-area-inset-bottom))}
+  .prac.race{padding-bottom:160px}
   .race .rulespop{width:calc(100vw - 32px)} .race .rules + .rules .rulespop{left:auto;right:0}
   .rulespop{left:0;right:auto;width:min(300px,calc(100vw - 32px))}
   .rankrow{padding:16px 0 10px}
@@ -1725,8 +1729,8 @@ function renderPanel() {
     racePop = null;
     const staged = S.state === "staged";
     bar(clock(staged ? "wait" : "go", staged ? `${name}: waiting for the start tone` : name) + (staged ? "" : stat("Lap", "p-lap") + stat("Fastest lap", "p-fast")),
-      busyAct ? `<button class="cta ghost busy" disabled>${staged ? "Cancelling…" : "Stopping…"}</button>`
-        : staged ? `<button class="cta ghost" data-act="abort">Cancel start</button>` : `<button class="cta hold" data-hold="stop">Hold to stop</button>`);
+      busyAct ? `<button class="cta ghost busy main" disabled>${staged ? "Cancelling…" : "Stopping…"}</button>`
+        : staged ? `<button class="cta ghost main" data-act="abort">Cancel start</button>` : `<button class="cta hold main" data-hold="stop">Hold to stop</button>`);
     return tickPanel();
   }
   // Idle, or waiting for auto-start: the last round's result, then the format and the next start.
@@ -4184,7 +4188,7 @@ function navSync() {
   $("devname").textContent = !st ? "" : direct() ? "Timer" : "Base station";
 }
 addEventListener("resize", () => { $("tabmark").style.height = ""; navSync(); });   // a new layout: the marker jumps, it does not slide
-const enter = () => motion($("main"), [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}], 200);
+const enter = () => motion($("main"), narrow.matches ? [{opacity: 0}, {opacity: 1}] : [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}], 200);   // on a phone Start is fixed inside it, and would jump
 let viewWas = null;
 function render() {
   if (viewWas === "settings" && view !== "settings" && unsent()) toast("Channel changes are not sent to the timer yet", {act: "Send", run: () => saveChannels().catch(() => {}), ms: 8000});
