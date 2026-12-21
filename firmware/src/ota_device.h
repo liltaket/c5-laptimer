@@ -120,6 +120,7 @@ private:
     std::atomic<uint8_t> held_[kRing];         // 1: the slot holds the piece below
     uint16_t pieceOf_[kRing] = {};
     std::atomic<uint32_t> taken_{0};           // pieces the worker has unpacked
+    uint8_t heardPieces_ = 0;                  // Ack::heard
     Unpacker unpacker_;
     SlotSink sink_{*this};
     RunningSource source_{p_};

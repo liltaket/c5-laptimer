@@ -494,6 +494,7 @@ static void testFailures() {
         d.piece(x, 0);
         a = d.ack(0, 0);
         CHECK(a.next == 2 && a.bits == 0 && a.room == ota::Device::kRing - 2);
+        CHECK(a.heard == 4);   // every piece heard counts, kept or not
         d.work();   // two pieces unpacked, then nothing waits
         a = d.ack(0, 0);
         CHECK(a.next == 2 && a.room == ota::Device::kRing && d.info().done == 2 * ota::kPieceBytes);
@@ -536,10 +537,12 @@ static void testProto() {
 
     ota::Ack a;
     a.net = 1, a.boot = 2, a.next = 300, a.room = 40, a.bits = 0x80000001u, a.state = ota::State::Ready;
+    a.heard = 201, a.badCrc = 7;
     n = ota::encodeAck(a, 1, pkt, sizeof pkt);
     ota::Ack b;
     CHECK(lorapkt::decode(pkt, n, lp) && ota::decodeAck(lp, b));
     CHECK(b.next == 300 && b.room == 40 && b.bits == 0x80000001u && b.state == ota::State::Ready && b.boot == 2);
+    CHECK(b.heard == 201 && b.badCrc == 7);
     uint16_t net, boot;
     n = ota::encodeAckReq(5, 6, 1, pkt, sizeof pkt);
     CHECK(lorapkt::decode(pkt, n, lp) && ota::decodeAckReq(lp, &net, &boot) && net == 5 && boot == 6);

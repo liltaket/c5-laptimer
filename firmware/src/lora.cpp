@@ -341,7 +341,9 @@ bool update(const lorapkt::Packet& d) {
 #if C5LT_LORA_TX
     if (due) {
         uint8_t out[sx::kMaxPayload];
-        send(out, ota::encodeAck(device->ack(station->net(), station->boot()), txSeq++, out, sizeof out));
+        ota::Ack a = device->ack(station->net(), station->boot());
+        a.badCrc = (uint8_t)radio.badPackets();   // since the start: update mode's
+        send(out, ota::encodeAck(a, txSeq++, out, sizeof out));
     }
 #endif
     answered = due;
