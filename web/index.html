@@ -825,7 +825,7 @@ const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f
 const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), colors: COLORS.slice(), minLap: 4000, maxLap: 60000,
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0},
                   profiles: [], seatProfiles: Array(8).fill(""),
-                  callouts: {on: true, time: true, voice: "", source: "pack", missingName: "browser", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
+                  callouts: {on: true, time: true, voice: "", source: "pack", pack: "", missingName: "browser", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
 let prefs;
 try {
   const saved = JSON.parse(localStorage.getItem("c5gate") || "{}");
@@ -1184,7 +1184,9 @@ function syncRaceFlow(announceNow = true) {
     if (key && stagedKey !== key) {
       stagedKey = key;
       if (announceNow && mode === "race" && prefs.callouts.on && waitMs >= 900) {
-        say(cur.final ? "Final, pilots ready" : waitMs >= 1500 ? `Round ${cur.n}, pilots ready` : "Pilots ready");
+        if (cur.final) say("Final, pilots ready", ["final_pilots_ready"]);
+        else if (waitMs >= 1500) say(`Round ${cur.n}, pilots ready`, ["round", cur.n, "pilots_ready"]);
+        else say("Pilots ready", ["pilots_ready"]);
       }
     }
   } else if (S.state === "running" && cur) {
@@ -1192,7 +1194,7 @@ function syncRaceFlow(announceNow = true) {
     if (key && goKey !== key) {
       goKey = key;
       if (announceNow && mode === "race") {
-        if (canSpeak && speechSynthesis.speaking && stagedKey === key) speechSynthesis.cancel();
+        if (stagedKey === key) hush();   // "pilots ready" still being said
         playStartTone();
       }
     }
@@ -1201,7 +1203,7 @@ function syncRaceFlow(announceNow = true) {
       finishKey = key;
       if (announceNow && mode === "race") {
         playTimeUpTone();
-        if (prefs.callouts.on) say("Time is up, finish your lap");
+        if (prefs.callouts.on) say("Time is up, finish your lap", ["time_up"]);
       }
     }
   } else if (was === "staged" && S.state === "idle") {
@@ -1209,7 +1211,7 @@ function syncRaceFlow(announceNow = true) {
     stagedKey = ""; goKey = "";
     if (announceNow && mode === "race") {
       playCancelTone();
-      if (prefs.callouts.on) say("Start cancelled", {interrupt: true});
+      if (prefs.callouts.on) say("Start cancelled", ["start_cancelled"], {interrupt: true});
     }
   } else if ((was === "running" || was === "finishing") && (S.state === "idle" || S.state === "waiting")) {
     clearTimeout(startCueT);
@@ -1221,10 +1223,11 @@ function syncRaceFlow(announceNow = true) {
       if (announceNow && mode === "race") {
         if (w?.n) {
           playFinishTone();
-          if (prefs.callouts.on) say(`${rd.final ? "Final" : "Race"} finished. ${w.p.name} wins`);
+          if (prefs.callouts.on) say(`${rd.final ? "Final" : "Race"} finished. ${w.p.name} wins`,
+            [rd.final ? "final_finished" : "race_finished", {seat: w.p.seat, name: w.p.name}, "wins"]);
         } else {
           playCancelTone();
-          if (prefs.callouts.on) say("Race stopped");
+          if (prefs.callouts.on) say("Race stopped", ["race_stopped"]);
         }
       }
     }
@@ -1389,7 +1392,7 @@ function tickPanel() {
     under = `${fmtSay(f)[0].toUpperCase()}${fmtSay(f).slice(1)}. Starts on the tone.`;
     if (S.next != null && ms > 0 && ms <= 10500 && autoWarnNext !== S.next) {
       autoWarnNext = S.next;
-      if (prefs.callouts.on) say("Next round in 10 seconds");
+      if (prefs.callouts.on) say("Next round in 10 seconds", ["next_round"]);
     }
   } else {
     ms = f.end_by === "mins" ? f.mins * 60000 : 0;
@@ -2031,12 +2034,17 @@ async function changeClip(id, file) {
   renderPilots();
 }
 
-const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json", BOARD_MP3_BYTES = 376832;
-// The default pack, pinned to the commit that added it. The page is served without it,
-// so a browser with internet fetches it once, keeps it and hands it to the base station.
-const DEFAULT_PACK = "https://raw.githubusercontent.com/liltaket/c5-laptimer/e51c9679a2ef9f05e209546d072d1f3ec2529d00/firmware/webui-dev/voice-pack/voice_no_48k";
+const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json", BOARD_MP3_BYTES = 245760;
+// The voices to pick from (firmware/webui-dev/voice-pack/build_pack.py), pinned to the commit that
+// added them. The page is served without them, so a browser with internet fetches one once, keeps it
+// and hands it to the base station.
+const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/9791b20594e3cff165c059d5b5aab494ae224b23/firmware/webui-dev/voice-pack/voice_";
+const VOICES = {no: "Norwegian", sv: "Swedish", en: "English (US)"}, DEFAULT_VOICE = "no";
+// What every pack must say: numbers are composed from these, and a pilot without a name is called by seat.
+const CORE_CLIPS = ["lap", ...Array.from({length: 8}, (_, i) => `pilot_${i + 1}`),
+  ...Array.from({length: 20}, (_, i) => `n_${i}`), ...Array.from({length: 8}, (_, i) => `n_${(i + 2) * 10}`)];
 const PACK_RETRY_MS = 60000;
-let pack = null, loadingPack = false, packOverride = false, boardLacksPack = null, packTriedAt = 0;
+let pack = null, loadingPack = false, hasFile = false, boardPending = null, packTriedAt = 0;
 const usingPack = () => !!pack && (prefs.callouts.source === "pack" || !canSpeak);
 async function fetchVoice(url) {
   const r = await fetch(url, {signal: AbortSignal.timeout(30000)});
@@ -2052,6 +2060,8 @@ async function readPack({meta, bytes}, source) {
   const clips = meta?.clips;
   if (!clips || typeof clips !== "object" || Array.isArray(clips) || !Object.keys(clips).length)
     throw Error("The manifest needs a clips object");
+  const missing = CORE_CLIPS.find(k => !clips[k]);
+  if (missing) throw Error(`The pack has no ${missing} clip`);
   const buffer = await decode(bytes);
   for (const span of Object.values(clips)) {
     if (!Array.isArray(span) || span.length !== 2 || !span.every(Number.isFinite) ||
@@ -2059,51 +2069,62 @@ async function readPack({meta, bytes}, source) {
   }
   return {meta, buffer, source, size: (bytes.byteLength / 1024).toFixed(1)};
 }
-async function loadPack(reset = false) {
+// A voice from GitHub, kept in this browser. An older revision serves while a newer one cannot be fetched.
+async function fetchedVoice(id) {
+  const key = `voice:${id}`, from = VOICE_PACKS + id;
+  let data = await voiceData(key).catch(e => { console.warn(e); return null; });
+  if (data?.from !== from) {
+    try {
+      const got = {...await fetchPack(from + ".json", from + ".mp3"), from};
+      await readPack(got, "");   // keep only audio this browser can play
+      data = got;
+      await voiceData(key, data).catch(e => console.warn(e));
+    } catch (e) { if (!data) throw e; console.warn(e); }
+  }
+  return data;
+}
+const boardPack = async () => readPack(await fetchPack(PACK_JSON, PACK_MP3), "board");
+// This browser's pick (a voice, or "file" for its own upload), else the base station's pack, else the default voice.
+async function loadPack() {
   loadingPack = true; packTriedAt = Date.now(); renderPack();
   try {
-    if (!reset) {
-      try {
-        const saved = await voiceData("pack");
-        if (saved) { packOverride = true; pack = await readPack(saved, "saved in browser"); return; }
-      } catch (e) { console.warn(e); toast("Could not read saved audio. Trying the board."); }
+    const mine = prefs.callouts.pack;
+    let saved = null;   // the browser's own upload
+    try { saved = await voiceData("pack"); } catch (e) { console.warn(e); toast("Could not read your saved voice pack."); }
+    hasFile = !!saved;
+    if (saved && !VOICES[mine]) {
+      try { pack = await readPack(saved, "file"); return; }
+      catch (e) { console.warn(e); toast("Your saved voice pack does not work. Using another voice."); }
     }
-    let nextPack;
-    try { nextPack = await readPack(await fetchPack(PACK_JSON, PACK_MP3), "board"); }
-    catch (e) {
-      console.warn(e);
-      if (reset) { toast("Could not switch to the board’s voice pack"); return; }
-      nextPack = await defaultPack();
-    }
-    if (reset) {
-      if (packOverride) await voiceData("pack", null);
-      packOverride = false;
-      prefs.callouts.source = "pack"; savePrefs();
-    }
-    pack = nextPack;
+    let onBoard = null;
+    try { onBoard = await boardPack(); } catch (e) { console.warn(e); }
+    if (!VOICES[mine] && onBoard) { pack = onBoard; return; }
+    const id = VOICES[mine] ? mine : DEFAULT_VOICE, data = await fetchedVoice(id);
+    pack = await readPack(data, id);
+    if (!onBoard) boardPending = data;   // a base station without a pack gets this one
   } catch (e) {
     console.warn(e);
   } finally { loadingPack = false; renderPack(); }
 }
-async function defaultPack() {
-  let data = await voiceData("default").catch(e => { console.warn(e); return null; });
-  if (!data) {
-    data = await fetchPack(DEFAULT_PACK + ".json", DEFAULT_PACK + ".mp3");
-    await readPack(data, "");   // keep only audio this browser can play
-    await voiceData("default", data).catch(e => console.warn(e));
-  }
-  boardLacksPack = data;
-  return readPack(data, "default");
+// Picked here: play it, and load it onto the base station.
+async function pickVoice(id) {
+  loadingPack = true; renderPack();
+  try {
+    const data = id === "file" ? await voiceData("pack") : await fetchedVoice(id);
+    pack = await readPack(data, id);
+    prefs.callouts.pack = id; prefs.callouts.source = "pack"; savePrefs();
+    boardPending = data;
+  } finally { loadingPack = false; renderPack(); }
 }
-// Polled: retry a missing pack, and give the base station the default pack when nothing else runs.
+// Polled: retry a missing pack, and give the base station the picked one when nothing else runs.
 function tendPack() {
   if (!pack && !loadingPack && Date.now() - packTriedAt > PACK_RETRY_MS) loadPack();
-  if (!boardLacksPack || loadingPack || !st || direct() || raceState() || busyState(session().state) || ota?.active) return;
-  const data = boardLacksPack; boardLacksPack = null;
-  putBoardPack(data).then(() => toast("Saved the voice pack on the base station")).catch(voiceError);
+  if (!boardPending || loadingPack || !st || direct() || raceState() || busyState(session().state) || ota?.active) return;
+  const data = boardPending; boardPending = null;
+  putBoardPack(data).then(() => toast("Saved the voice on the base station")).catch(voiceError);
 }
 async function putBoardPack({meta, bytes}) {
-  if (bytes.byteLength > BOARD_MP3_BYTES) throw Error("The board accepts MP3 files up to 368 KiB. This pack is saved in this browser.");
+  if (bytes.byteLength > BOARD_MP3_BYTES) throw Error("The base station takes MP3 files up to 240 KiB. This pack is kept in this browser.");
   for (const [url, body] of [[PACK_MP3, bytes], [PACK_JSON, JSON.stringify(meta)]]) {
     const r = await fetch(url, {method: "PUT", body});
     if (!r.ok) throw Error(`Could not save ${url} on the board (HTTP ${r.status})`);
@@ -2112,35 +2133,12 @@ async function putBoardPack({meta, bytes}) {
 async function installPack(request) {
   loadingPack = true; renderPack();
   try {
-    const data = await request, nextPack = await readPack(data, "saved in browser");
+    const data = await request, nextPack = await readPack(data, "file");
     await voiceData("pack", data);
-    pack = nextPack; packOverride = true; prefs.callouts.source = "pack"; savePrefs();
+    hasFile = true; pack = nextPack; prefs.callouts.pack = "file"; prefs.callouts.source = "pack"; savePrefs();
+    boardPending = data;
   } finally { loadingPack = false; renderPack(); }
 }
-async function saveBoardPack() {
-  loadingPack = true; renderPack();
-  try {
-    await putBoardPack(await voiceData("pack"));
-    toast("Saved voice pack to the board");
-  } finally { loadingPack = false; renderPack(); }
-}
-function resolveRegionPack(lat, lon) {
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return "Waiting for GPS fix";
-  if (lat >= 57.9 && lat <= 71.3 && lon >= 4.5 && lon <= 12.1 && !(lat < 59.1 && lon > 11.4)) return "no-NO";
-  if (lat >= 55.2 && lat <= 69.1 && lon >= 10.9 && lon <= 24.3) {
-    if (lat < 56.45 && lon <= 14.7) return "sv-SE-skane";
-    if (lat >= 60.5) return "sv-SE-norr";
-    return "sv-SE";
-  }
-  return "en-US";
-}
-function renderRegion() {
-  const el = $("region"), gps = st?.timer?.gps;
-  if (!el) return;
-  const region = resolveRegionPack(gps?.lat, gps?.lon);
-  if (el.textContent !== region) el.textContent = region;
-}
-
 // ---------- callouts (spoken by this browser) ----------
 const canSpeak = !!window.speechSynthesis && !!window.SpeechSynthesisUtterance;
 // Apple's joke and sound-effect voices, which also call themselves English.
@@ -2256,68 +2254,121 @@ function timeWords(ms) {
   if (minutes && seconds < 10) words.push("oh");
   return [...words, seconds, tenths % 10];
 }
-function phrase({lap, ms, holeshot, fastest, finished}, sprite, pilot) {
+// The clips for a number: whole if the pack has it, else tens and ones (21 → 20, 1), else digit by digit.
+function numberClips(n, spans) {
+  if (spans[`n_${n}`]) return [`n_${n}`];
+  if (n < 100) return [`n_${n - n % 10}`, `n_${n % 10}`];
+  return [...String(n)].map(d => `n_${d}`);
+}
+// A lap callout as [clip or recording, gap after it in ms].
+function phrase({lap, ms, holeshot, fastest, finished, lastLap}, sprite, pilot) {
   const {pauseMs, decGapMs} = prefs.callouts, spans = sprite.meta.clips;
   const items = pilot ? [[pilot, pauseMs]] : [];
+  const number = (n, gap) => numberClips(n, spans).forEach((k, i, a) => items.push([k, i === a.length - 1 ? gap : 15]));
   if (fastest && spans.fastest_lap) items.push(["fastest_lap", pauseMs]);
   if (holeshot) items.push(["holeshot", 0]);
   if (lap != null) {
     if (spans[`lap_${lap}`]) items.push([`lap_${lap}`, pauseMs]);
-    else {
-      items.push(["lap", 20]);
-      if (lap > 59 && lap < 100 && lap % 10) items.push([`n_${lap - lap % 10}`, 20], [`n_${lap % 10}`, pauseMs]);
-      else items.push([`n_${lap}`, pauseMs]);
-    }
+    else { items.push(["lap", 20]); number(lap, pauseMs); }
   }
   if (ms != null) timeWords(ms).forEach((n, i, a) => {
     const gap = i === a.length - 2 ? decGapMs : n === "oh" ? 15 : 25;
-    items.push([n === "oh" ? n : `n_${n}`, gap]);
+    if (n === "oh") items.push([n, gap]); else number(n, gap);
   });
   if (finished && spans.finished) items.push(["finished", 0]);
+  if (lastLap && spans.last_lap) items.push(["last_lap", 0]);
+  return items;
+}
+function audioItems(items, sprite) {
   return items.map(([key, gap]) => {
     if (typeof key !== "string") return [key, 0, key.duration, gap];
-    if (!spans[key]) throw Error(`Missing voice clip ${key}`);
-    const [start, end] = spans[key];
+    if (!sprite.meta.clips[key]) throw Error(`Missing voice clip ${key}`);
+    const [start, end] = sprite.meta.clips[key];
     return [sprite.buffer, start, end - start, gap];
   });
+}
+const sources = new Set();
+let hushed = 0;   // counts interrupts, so that what was cut off does not carry on
+function hush() {
+  ++hushed;
+  for (const src of sources) src.stop();
+  if (canSpeak) speechSynthesis.cancel();
 }
 function playAudio(items, ring = false, rate = 1, delayMs = 0) {
   return new Promise(resolve => {
     let t = ac.currentTime + .008 + delayMs / 1000, src;
     if (ring) t = chime(t);
     for (const [buffer, offset, duration, gap] of items) {
-      src = ac.createBufferSource(); src.buffer = buffer; src.playbackRate.value = rate;
-      src.connect(output()); src.start(t, offset, duration);
+      const source = src = ac.createBufferSource(); source.buffer = buffer; source.playbackRate.value = rate;
+      source.connect(output()); source.start(t, offset, duration);
+      sources.add(source); source.addEventListener("ended", () => sources.delete(source));
       t += duration / rate + gap / 1000;
     }
-    src.onended = resolve;
+    src.addEventListener("ended", () => resolve());
   });
 }
-async function playPack(job, sprite, custom) {
-  const {seat, name} = job, c = prefs.callouts;
-  const named = `name_${slug(name)}`;
-  const pilot = custom || (sprite.meta.clips[named] && named);
-  let ring = c.chime;
-  if (!pilot && canSpeak && c.missingName === "browser" && name.trim() && !/^Pilot\s+[1-8]$/i.test(name.trim())) {
-    // Check the rest of the phrase before speaking, so an incomplete pack won't repeat the name.
-    const rest = phrase(job, sprite);
-    if (ring) {
-      const end = chime(ac.currentTime);
-      await new Promise(resolve => setTimeout(resolve, (end - ac.currentTime) * 1000));
-      ring = false;
-    }
-    try {
-      await speak(name, localVoice() || voice());
-      if (rest.length) return playAudio(rest, false, c.rate, c.pauseMs);
-      return;
-    } catch (e) { console.warn("Using the seat number", e); }
+// The pilot's recording or a name baked into the pack; null when neither.
+async function pilotClip(seat, name, sprite) {
+  const custom = localClip(seat, name)?.buffer || await loadSeat(seat);
+  if (custom) return custom;
+  return sprite.meta.clips[`name_${slug(name)}`] ? `name_${slug(name)}` : null;
+}
+const speaksName = name => canSpeak && prefs.callouts.missingName === "browser" && name.trim() && !/^Pilot\s+[1-8]$/i.test(name.trim());
+// Plays [clip, gap] items. A {seat, say} item is a name the browser's voice says in between.
+async function playItems(items, sprite, ring = false) {
+  const {rate, pauseMs} = prefs.callouts, gen = hushed;
+  // Check the whole phrase before any of it is heard, so an incomplete pack does not repeat a name.
+  audioItems(items.filter(i => !i.say), sprite);
+  if (ring && items[0].say) {
+    const end = chime(ac.currentTime);
+    await new Promise(resolve => setTimeout(resolve, (end - ac.currentTime) * 1000));
+    ring = false;
   }
-  return playAudio(phrase(job, sprite, pilot || `pilot_${seat + 1}`), ring, c.rate);
+  let run = [], delayMs = 0;
+  const flush = async () => {
+    if (run.length && gen === hushed) await playAudio(audioItems(run, sprite), ring, rate, delayMs);
+    run = []; ring = false;
+  };
+  for (const item of items) {
+    if (!item.say) { run.push(item); continue; }
+    await flush();
+    if (gen !== hushed) return;
+    try { await speak(item.say, localVoice() || voice()); delayMs = pauseMs; }
+    catch (e) { console.warn("Using the seat number", e); run.push([`pilot_${item.seat + 1}`, pauseMs]); }
+  }
+  await flush();
+}
+async function playPack(job, sprite) {
+  const {seat, name} = job, pilot = await pilotClip(seat, name, sprite);
+  const items = !pilot && speaksName(name) ? [{seat, say: name}, ...phrase(job, sprite)]
+    : phrase(job, sprite, pilot || `pilot_${seat + 1}`);
+  await playItems(items, sprite, prefs.callouts.chime);
+}
+// An announcement: clip names, numbers and {seat, name} pilots. False when the pack cannot say all of it.
+async function playAnnouncement(parts, sprite) {
+  const spans = sprite.meta.clips;
+  if (parts.some(p => typeof p === "string" && !spans[p])) return false;
+  const items = [];
+  for (const part of parts) {
+    if (typeof part === "string") items.push([part, 60]);
+    else if (typeof part === "number") numberClips(part, spans).forEach(k => items.push([k, 60]));
+    else {
+      const pilot = await pilotClip(part.seat, part.name, sprite);
+      items.push(!pilot && speaksName(part.name) ? {seat: part.seat, say: part.name} : [pilot || `pilot_${part.seat + 1}`, 60]);
+    }
+  }
+  await playItems(items, sprite);
+  return true;
 }
 // Lap callouts and race announcements share one queue, so no two voices talk at once.
 // A lap callout that has waited too long is dropped; an announcement never is.
 const queue = [], MAX_AGE_MS = 4500;
 let calling = false;
+async function audioReady() {
+  // Before the first tap some browsers never settle resume(): do not wait on it.
+  if (ac.state !== "running") await Promise.race([ac.resume(), new Promise(r => setTimeout(r, 500))]);
+  if (ac.state !== "running") throw Error("Audio is blocked until the page is tapped");
+}
 async function callout(job, age = 0) {
   queue.push({job, at: job.text ? Infinity : performance.now() - age});
   if (calling) return;
@@ -2326,34 +2377,35 @@ async function callout(job, age = 0) {
     const {job, at} = queue.shift(), c = prefs.callouts;
     const stale = () => performance.now() - at > MAX_AGE_MS;
     try {
-      if (job.text) { await speak(job.text); continue; }
-      if (c.source === "pack" || !canSpeak) await initialAudio;
-      if (stale() || (!job.test && !c.on)) continue;
+      // An announcement does not wait for a pack that is still downloading: the browser can say it.
+      if (!canSpeak || (!job.text && c.source === "pack")) await initialAudio;
+      if (stale() || (!job.text && !job.test && !c.on)) continue;
       const {name, holeshot, fastest, lap, ms, finished, lastLap} = job;
       if (usingPack()) {
         try {
           const sprite = pack;
-          const custom = localClip(job.seat, name)?.buffer || await loadSeat(job.seat);
-          // Before the first tap some browsers never settle resume(): do not wait on it.
-          if (ac.state !== "running") await Promise.race([ac.resume(), new Promise(r => setTimeout(r, 500))]);
-          if (ac.state !== "running") throw Error("Audio is blocked until the page is tapped");
+          await audioReady();
           if (stale()) continue;
-          await playPack(job, sprite, custom);
-          if (lastLap && canSpeak) await speak("last lap");   // the pack has no clip for it
-          continue;
+          if (job.text) { if (await playAnnouncement(job.parts, sprite)) continue; }
+          else {
+            await playPack(job, sprite);
+            if (lastLap && !sprite.meta.clips.last_lap && canSpeak) await speak("last lap");
+            continue;
+          }
         } catch (e) { console.warn(e); toast("Pack playback failed. Trying browser speech."); }
       }
-      await speak([name, holeshot && "holeshot", fastest && "fastest lap", ms != null ? spoken(ms) : null,
+      await speak(job.text ?? [name, holeshot && "holeshot", fastest && "fastest lap", ms != null ? spoken(ms) : null,
         finished && "finished", lastLap && "last lap"].filter(Boolean).join(", "));
     } catch (e) { voiceError(e); }
   }
   calling = false;
 }
 // An announcement. interrupt: forget what waits and cut off what is being said.
-function say(text, {interrupt = false} = {}) {
-  if (!canSpeak || !text) return;
-  if (interrupt) { queue.length = 0; speechSynthesis.cancel(); }
-  callout({text});
+// text is what the browser's voice says; parts are the same for a voice pack (playAnnouncement).
+function say(text, parts, {interrupt = false} = {}) {
+  if (!canSpeak && !usingPack() && !loadingPack) return;
+  if (interrupt) { queue.length = 0; hush(); }
+  callout({text, parts});
 }
 const testCallout = () => callout({seat: 0, name: prefs.names[0], ms: 12400, test: true});
 
@@ -2557,7 +2609,7 @@ async function clipAction(el) {
 function renderPack() {
   const el = $("packStatus"); if (!el) return;
   el.textContent = loadingPack ? "Loading voice pack…" : pack ?
-    `${pack.meta.id || "Custom"} · ${pack.meta.lang || "Unknown language"} · ${pack.size} KiB · ${pack.source}` :
+    `${pack.meta.name || pack.meta.id || "Your pack"} · ${pack.size} KiB${pack.meta.credit ? ` · ${pack.meta.credit}` : ""}` :
     canSpeak ? "Browser TTS fallback" : "No voice pack or browser speech available";
   $("missingName").value = prefs.callouts.missingName;
   $("source").value = usingPack() ? "pack" : "browser";
@@ -2565,10 +2617,12 @@ function renderPack() {
   $("source").options[1].disabled = !canSpeak;
   $("browserVoice").hidden = usingPack();
   $("packControls").hidden = !usingPack();
-  $("builtIn").hidden = !packOverride && !!pack;
-  $("savePack").hidden = !packOverride || !pack || pack.source === "board" || !st || direct();
-  for (const id of ["builtIn", "pickPack", "savePack", "downloadPack"]) $(id).disabled = loadingPack;
-  renderRegion(); renderVoices();
+  const id = !pack ? "" : pack.source === "file" || !VOICES[pack.meta.id] ? "file" : pack.meta.id;
+  $("packVoice").innerHTML = Object.entries(VOICES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("") +
+    (id === "file" || hasFile ? `<option value="file">Your file</option>` : "");
+  $("packVoice").value = id;
+  for (const k of ["packVoice", "pickPack"]) $(k).disabled = loadingPack;
+  renderVoices();
 }
 async function uploadPack(files) {
   const file = ext => [...files].find(f => f.name.toLowerCase().endsWith(ext));
@@ -2576,29 +2630,6 @@ async function uploadPack(files) {
   if (!json || !mp3) throw Error("Choose both the JSON and MP3 files");
   return {meta: JSON.parse(await json.text()), bytes: await mp3.arrayBuffer()};
 }
-// An HTTPS index lists {id, json, mp3} entries. Resolve relative paths against the index.
-function packURL(path, base) {
-  const url = new URL(path, base);
-  if (url.protocol !== "https:" || url.username || url.password) throw Error("Use a public HTTPS URL");
-  return url.href;
-}
-async function listPacks() {
-  const select = $("packList");
-  select.parentElement.hidden = $("downloadPack").hidden = true;
-  try {
-    const url = packURL($("packIndex").value.trim()), index = await (await fetchVoice(url)).json();
-    const entries = index.packs || index;
-    if (!Array.isArray(entries) || !entries.length) throw Error("Empty pack index");
-    select.replaceChildren(...entries.map(p => {
-      if (!p.id || !p.json || !p.mp3) throw Error("Index needs id, json and mp3");
-      const option = new Option(p.id);
-      option.json = packURL(p.json, url); option.mp3 = packURL(p.mp3, url);
-      return option;
-    }));
-    select.parentElement.hidden = $("downloadPack").hidden = false;
-  } catch (e) { console.warn(e); toast("Cannot read pack index. Check the URL and internet connection."); }
-}
-
 function sections() {
   return [["channels", "Channels"], ["pilots", "Pilots"], ["start", "Race"], ["callouts", "Callouts"], ["battery", "Battery"], ["saving", "Power saving"],
     ...(direct() ? [["timer", "Timer"], ["leds", "LEDs and sound"], ["system", "System"]] : [["wifi", "Wi-Fi"], ["link", "Gate link"], ["update", "Firmware"]])];
@@ -2647,19 +2678,10 @@ function renderSettings() {
           srow(title, null, `<span class="inp"><input type="number" min="0" max="1000" step="5" value="${c[key]}" data-gap="${key}" aria-label="${title}"><em>ms</em></span>`)).join("")}
       </div>
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}
-      ${srow("Voice pack", "", `<span class="btns"><input type="file" id="packFiles" accept=".json,.mp3" multiple hidden>
-        <button class="btn" id="pickPack" data-act="pickpack">Upload MP3 + JSON</button>
-        <button class="btn" id="savePack" data-act="savepack">Save to board</button>
-        <button class="btn" id="builtIn" data-act="builtin">${direct() ? "Use built-in pack" : "Use board pack"}</button></span>`, "packStatus")}
-      ${srow("GPS region", "Suggested language for this location.", `<span class="t" id="region"></span>`)}
-      <p class="note">Uploads are saved in this browser for this address. Keep a backup in case the browser clears them.</p>
-      <details class="deep"><summary>Download a voice pack</summary>
-        <p class="note">Use an HTTPS index listing each pack’s id, json and mp3. Requires internet access.</p>
-        <div class="pilot btns"><span class="inp"><input id="packIndex" type="url" aria-label="Pack index URL" placeholder="Pack index URL"></span>
-          <button class="btn" data-act="listpacks">Load list</button></div>
-        <div class="btns"><span class="inp" hidden><select id="packList" aria-label="Available packs"></select></span>
-          <button class="btn" data-act="downloadpack" id="downloadPack" hidden>Download</button></div>
-      </details>
+      ${srow("Pack voice", "", `<span class="btns"><span class="inp"><select id="packVoice" aria-label="Pack voice"></select></span>
+        <input type="file" id="packFiles" accept=".json,.mp3" multiple hidden>
+        <button class="btn" id="pickPack" data-act="pickpack">Upload MP3 + JSON</button></span>`, "packStatus")}
+      <p class="note">A voice is downloaded once with internet, kept in this browser and ${direct() ? "used without it" : "loaded onto the base station"}.</p>
     </section>
     <section class="sec" id="s-battery"><h2>Battery</h2><p>The timer's own battery. Its settings are saved on the timer${direct() ? "" : " and go over the gate link, so a change shows here a couple of seconds later"}.</p>
       <div class="card" id="bstat"></div>
@@ -2789,6 +2811,9 @@ function cmpVersion(a, b) {
   if (!pa || !pb) return pa ? -1 : 1;
   return pa.localeCompare(pb, undefined, {numeric: true});
 }
+// The published timer package for this base station: the one with deltas when it says it has the room
+// (alpha.9 says none and keeps less), else the one every station takes.
+const tmPackage = () => stn?.package_room >= pub?.delta_package?.bytes ? pub.delta_package : pub;
 // What the timer would be sent from a package (or latest.json): the changes from its own build, or the whole.
 const upPart = (parts, id) => parts?.find(x => x.kind === "delta" && x.from === id) || parts?.find(x => x.kind === "full");
 const upKnown = id => !!pub?.history?.some(h => h.id === id);   // a timer build that was published
@@ -2820,7 +2845,7 @@ const tmTest = () => !!(tmDiff() && !upKnown(ota.timer.id));
 const tmUpToDate = () => !!(pub && ota?.timer && !ota.timer.update_mode && !ota.timer.on_trial && ota.timer.id === pub.id);
 const tmReady = () => !!(ota && !ota.active && ota.link && ota.modem_ok && ota.timer && !ota.timer.on_trial);
 const tmEstS = () => {
-  const part = pub && ota?.timer && ota.timer.id !== pub.id ? upPart(pub.parts, ota.timer.id) : null;
+  const part = pub && ota?.timer && ota.timer.id !== pub.id ? upPart(tmPackage().parts, ota.timer.id) : null;
   return part ? upTakesS(part.bytes, linkQuality(st?.link).q === 1) : 40;
 };
 const fwHasUpdate = () => stNeeds() || upNewer();
@@ -3022,7 +3047,7 @@ function upFacts() {
     else { stDot = fw.on_trial ? "warn" : ""; stSub = `build ${build(fw.id)}${fw.on_trial ? " · on trial" : ""}`; }
   }
   // Timer row
-  const part = pub && t && t.id !== pub.id ? upPart(pub.parts, t.id) : null;
+  const part = pub && t && t.id !== pub.id ? upPart(tmPackage().parts, t.id) : null;
   const partInfo = part ? `${kb(part.bytes)}, ~${upSecs(upTakesS(part.bytes, q.q === 1))}` : "";
   let tmDot = "unk", tmVal = o?.link === false ? "No answer" : "Asking…", tmSub = o?.link === false ? "turn timer on" : "&nbsp;";
   if (t) {
@@ -3325,11 +3350,13 @@ async function upStart() {
 async function upGet() {
   upBusy = {what: "download"}; upMsg = null; renderUpdate();
   try {
+    if (!stn) await loadStation();
+    const p = tmPackage();
     let r;
-    try { r = await fetch(PUBLISHED + pub.package, {cache: "no-store", signal: AbortSignal.timeout(120000)}); } catch (e) { throw new Error("Could not reach GitHub. Try again, or use a file."); }
+    try { r = await fetch(PUBLISHED + p.package, {cache: "no-store", signal: AbortSignal.timeout(120000)}); } catch (e) { throw new Error("Could not reach GitHub. Try again, or use a file."); }
     if (!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a few minutes.`);
     const blob = await r.blob();
-    if (blob.size !== pub.bytes) throw new Error("The download came out the wrong size. Try again.");
+    if (blob.size !== p.bytes) throw new Error("The download came out the wrong size. Try again.");
     await sendPackage(new File([blob], "update.c5u"));
     ota = await api("/api/ota");
     if (ota.package?.id !== pub.id) throw new Error("The base station holds another package than the one sent.");
@@ -3682,20 +3709,13 @@ document.addEventListener("click", e => {
       const sb = $("psbar"); if (sb) { sb.classList.remove("fresh"); void sb.offsetWidth; sb.classList.add("fresh"); }
       toast(wasActive ? "New practice session" : "Practice session started");
       playPracticeTone();
-      if (prefs.callouts.on) say(wasActive ? "New session" : "Practice started");
+      if (prefs.callouts.on) say(wasActive ? "New session" : "Practice started", [wasActive ? "new_session" : "practice_started"]);
     }
     else if (a === "holeshot") setFormat({holeshot: !fmtNow().holeshot});
     else if (a === "discard") { draft = null; renderSettings(); }
     else if (a === "savech") saveChannels().catch(() => {});
     else if (a === "saytest") testCallout();
     else if (a === "pickpack") $("packFiles").click();
-    else if (a === "builtin") loadPack(true);
-    else if (a === "savepack") saveBoardPack().catch(voiceError);
-    else if (a === "listpacks") listPacks();
-    else if (a === "downloadpack") {
-      const opt = $("packList").selectedOptions[0];
-      installPack(fetchPack(opt.json, opt.mp3)).catch(e => { console.warn(e); toast("Download failed. Check the pack and connection."); });
-    }
     else if (a === "poweroff") { $("offconfirm").hidden = false; }
     else if (a === "poweroffno") { $("offconfirm").hidden = true; }
     else if (a === "poweroffyes") { $("offconfirm").hidden = true; command("cmd=poweroff").then(() => toast("The timer turns off in 10–15 s")).catch(() => {}); }
@@ -3792,6 +3812,8 @@ document.addEventListener("change", e => {
     setSeat(+t.dataset.seat, t.value); savePrefs();
   } else if (t.id === "packFiles" && t.files.length) {
     installPack(uploadPack([...t.files])).catch(voiceError); t.value = "";
+  } else if (t.id === "packVoice") {
+    pickVoice(t.value).catch(e => { console.warn(e); toast("Could not get that voice. It needs internet the first time."); renderPack(); });
   } else if (t.id === "source" || t.id === "missingName") {
     prefs.callouts[t.id] = t.value; savePrefs(); renderPack();
   } else if (t.dataset.gap) {
@@ -3833,7 +3855,6 @@ async function loop() {
       lastSlots = slots; lastVia = st?.via ?? null;
       if (view === "timing") renderTiming(); else if (view === "signal") renderSignal(); else if (!draft || !st?.slots) { renderSettings(); pollHw(); }
     }
-    renderRegion();
     prefetchSeat();
     tendPack();
     tickSignal();

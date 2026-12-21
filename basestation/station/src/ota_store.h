@@ -1,9 +1,9 @@
 // The update package for the timer (common/ota_update.h), kept in the
-// base station's flash so it survives a restart: the first 896 KiB of the
+// base station's flash so it survives a restart: the first 1 MiB of the
 // default partition table's spiffs data partition (1,408 KiB total; the
-// last 512 KiB is reserved for voice_store). A small header in its first
+// last 384 KiB is reserved for voice_store). A small header in its first
 // sector says how long the package is; the package follows from the second
-// sector (892 KiB payload). A package is written in order as it is uploaded,
+// sector (1020 KiB payload). A package is written in order as it is uploaded,
 // each sector erased just before it is written, so the upload never stalls
 // the loop for long.
 #pragma once

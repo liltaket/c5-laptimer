@@ -13,7 +13,10 @@ It signs a package of the build's image (.pio/build/c5laptimer/firmware.bin)
 on this machine (the key never leaves it), with deltas from the versions
 published before and from the images this machine built last
 (tools/ota_build.py), as many as the base station keeps. A timer on any of
-them gets only the changes.
+them gets only the changes. When those make the package larger than an
+alpha.9 base station keeps, "package" is the whole image alone and the one
+with deltas is "delta_package", which the page takes on a station that says it
+has the room.
 
 The branch holds one commit, replaced on each publish, so old packages do
 not pile up in the repository. Each package is named by its image's ELF id
@@ -22,12 +25,14 @@ from a cache finds the package it names:
 
     latest.json
     packages/<ELF id>.c5u
+    packages/<ELF id>.deltas.c5u   # only beside a delta_package
 
 latest.json:
 
     {"version": "...", "id": "<ELF id, hex>", "commit": "<git commit>",
      "date": "<UTC>", "notes": "...", "package": "packages/<id>.c5u",
      "bytes": N, "parts": [{"kind": "full"|"delta", "from": "<ELF id>", "bytes": N}, ...],
+     "delta_package": {"package", "bytes", "parts"},   # or absent
      "history": [{"version", "id", "commit", "date", "notes"}, ...]}   # newest first, this one too
 
 It publishes only a clean checkout whose commit is on the remote, so the
@@ -75,7 +80,7 @@ def git(*args, data=None):
 
 
 def published(remote):
-    """(branch commit or None, latest.json or None, {ELF id hex: package bytes})."""
+    """(branch commit or None, latest.json or None, {file name in packages/: bytes})."""
     r = subprocess.run(["git", "fetch", "-q", remote, f"refs/heads/{BRANCH}"], cwd=HERE, capture_output=True)
     if r.returncode:
         if b"couldn't find remote ref" in r.stderr:
@@ -87,8 +92,7 @@ def published(remote):
     packages = {}
     for line in git("ls-tree", "--full-tree", f"{ref}:packages").decode().splitlines():
         name = line.split("\t", 1)[1]
-        if name.endswith(".c5u"):
-            packages[name[:-4]] = git("show", f"{ref}:packages/{name}")
+        packages[name] = git("show", f"{ref}:packages/{name}")
     return head, latest, packages
 
 
@@ -99,6 +103,17 @@ def local_images(skip_id):
         return []
     paths = sorted(cache.glob("*.bin"), key=lambda p: p.stat().st_mtime, reverse=True)
     return [p.read_bytes() for p in paths if p.stem != skip_id]
+
+
+def listing(name, data):
+    """What latest.json says about one package file."""
+    return {
+        "package": f"packages/{name}",
+        "bytes": len(data),
+        "parts": [{"kind": "full" if p[0] == ota_package.KIND_FULL else "delta", "bytes": p[2],
+                   **({"from": p[4].hex()} if p[0] == ota_package.KIND_DELTA else {})}
+                  for p in ota_package.parse(data)],
+    }
 
 
 def describe(data, image, commit, notes, history, protocol, min_station_protocol):
@@ -114,22 +129,19 @@ def describe(data, image, commit, notes, history, protocol, min_station_protocol
         **entry,
         "protocol": protocol,
         "min_station_protocol": min_station_protocol,
-        "package": f"packages/{elf_id.hex()}.c5u",
-        "bytes": len(data),
-        "parts": [{"kind": "full" if p[0] == ota_package.KIND_FULL else "delta", "bytes": p[2],
-                   **({"from": p[4].hex()} if p[0] == ota_package.KIND_DELTA else {})}
-                  for p in ota_package.parse(data)],
+        **listing(f"{elf_id.hex()}.c5u", data),
         "history": [entry] + [h for h in history if h.get("id") != entry["id"]][:HISTORY - 1],
     }
 
 
 def station_entry(a, key, commit, latest, packages, protocol, min_timer_protocol):
-    """latest.json's "station" and its package as (entry, {id: bytes}): the
+    """latest.json's "station" and its package as (entry, {file name: bytes}): the
     build given with --station, else what was published before (or none)."""
     before = (latest or {}).get("station")
     if not a.station:
-        if before and before["id"] in packages:
-            return before, {before["id"]: packages[before["id"]]}
+        name = f"{before['id']}.c5u" if before else None
+        if name in packages:
+            return before, {name: packages[name]}
         return None, {}
     image = Path(a.station).read_bytes()
     elf_id, version = ota_package.app_info(image)
@@ -157,7 +169,7 @@ def station_entry(a, key, commit, latest, packages, protocol, min_timer_protocol
         "bytes": len(data),
         "history": [item] + [h for h in (prev_history or []) if h.get("id") != item["id"]][:HISTORY - 1],
     }
-    return entry, {elf_id.hex(): data}
+    return entry, {f"{elf_id.hex()}.c5u": data}
 
 
 def source_commit(allow_dirty):
@@ -194,14 +206,15 @@ def publish(a):
     # apart, and an older one would look like the newest.
     if any(h.get("version") == version for h in history):
         sys.exit(f"{version} is already published as another build: raise PROJECT_VER in CMakeLists.txt")
-    order = [h["id"] for h in history if h.get("id") in packages]
-    order += [i for i in packages if i not in order]
+    ids = [n[:-4] for n in packages if n.endswith(".c5u") and not n.endswith(".deltas.c5u")]
+    order = [h["id"] for h in history if h.get("id") in ids]
+    order += [i for i in ids if i not in order]
     station_id = ((latest or {}).get("station") or {}).get("id")
     order = [i for i in order if i != station_id]   # the base station's image: no base for the timer's deltas
     bases = []
     for i in order:
         try:
-            bases.append(ota_package.whole_image(packages[i]))
+            bases.append(ota_package.whole_image(packages[f"{i}.c5u"]))
         except ota_package.Error as e:
             print(f"note: packages/{i}.c5u left out of the deltas: {e}")
     bases += local_images(elf_id)
@@ -214,8 +227,13 @@ def publish(a):
     min_st = proto if a.min_station_protocol is None else a.min_station_protocol
     min_tm = 1 if a.min_timer_protocol is None else a.min_timer_protocol
     key = ota_package.load_private_key()
-    data = ota_package.package_fitting(key, image, bases)
+    data, larger = ota_package.packages_to_publish(key, image, bases)
     info = describe(data, image, commit, a.notes, history, proto, min_st)
+    if larger:
+        info["delta_package"] = listing(f"{elf_id}.deltas.c5u", larger)
+    if len(data) > ota_package.ALPHA9_ROOM:
+        print(f"note: {len(data)} bytes: a base station on alpha.9 cannot take this timer update; it has to be "
+              "updated first")
     station, station_pkg = station_entry(a, key, commit, latest, packages, proto, min_tm)
     if station:
         if station.get("protocol", 1) < min_st:
@@ -225,15 +243,18 @@ def publish(a):
         print(f"base station {station['version']} {station['id']}: whole, {station['bytes']} bytes")
     text = json.dumps(info, indent=1) + "\n"
     print(text, end="")
-    ota_package.show(data)
-    kept = [i for i in order if i != elf_id and i not in station_pkg][:KEEP - 1]
+    ota_package.show(larger or data)
+    kept = [i for i in order if i != elf_id and f"{i}.c5u" not in station_pkg][:KEEP - 1]
     print(f"keeps {len(kept)} older package(s): {', '.join(kept) or 'none'}")
     if not a.push:
         print(f"not published: add --push to replace {BRANCH} on {a.remote}")
         return
-    pkgs = [("100644", "blob", blob(data), f"{elf_id}.c5u")]
-    pkgs += [("100644", "blob", blob(packages[i]), f"{i}.c5u") for i in kept]
-    pkgs += [("100644", "blob", blob(d), f"{i}.c5u") for i, d in station_pkg.items()]
+    files = {f"{elf_id}.c5u": data, **station_pkg}
+    if larger:
+        files[f"{elf_id}.deltas.c5u"] = larger
+    for i in kept:
+        files.update({n: packages[n] for n in (f"{i}.c5u", f"{i}.deltas.c5u") if n in packages})
+    pkgs = [("100644", "blob", blob(d), n) for n, d in files.items()]
     root = tree([("100644", "blob", blob(text.encode()), "latest.json"), ("040000", "tree", tree(pkgs), "packages")])
     new = git("commit-tree", root, "-m", f"Firmware {info['version']} ({elf_id[:8]}) from {commit}").decode().strip()
     lease = f"--force-with-lease=refs/heads/{BRANCH}:{head or ''}"
@@ -254,20 +275,28 @@ def check():
     body, cors = fetch(RAW + "latest.json")
     latest = json.loads(body)
     print(f"latest.json: {latest['version']} {latest['id']} from {latest['commit']}, {latest['date']}")
-    data, cors_pkg = fetch(RAW + latest["package"])
-    ota_package.show(data)
     problems = []
-    if cors != "*" or cors_pkg != "*":
-        problems.append(f"the page may not read it (CORS: latest.json {cors}, package {cors_pkg})")
-    if len(data) != latest["bytes"]:
-        problems.append(f"the package is {len(data)} bytes, latest.json says {latest['bytes']}")
-    try:
-        if ota_package.app_info(ota_package.whole_image(data))[0].hex() != latest["id"]:
-            problems.append("the package carries another image than latest.json names")
-        if not ota_package.signed_by(data, ota_package.public_bytes(ota_package.load_private_key())):
-            problems.append("the package is not signed with this machine's key: the timer would refuse it")
-    except ota_package.Error as e:
-        problems.append(str(e))
+    if cors != "*":
+        problems.append(f"the page may not read latest.json (CORS: {cors})")
+    for entry, room in ((latest, ota_package.ALPHA9_ROOM), (latest.get("delta_package"), ota_package.PACKAGE_ROOM)):
+        if not entry:
+            continue
+        name = entry["package"]
+        data, cors_pkg = fetch(RAW + name)
+        ota_package.show(data)
+        if cors_pkg != "*":
+            problems.append(f"the page may not read {name} (CORS: {cors_pkg})")
+        if len(data) != entry["bytes"]:
+            problems.append(f"{name} is {len(data)} bytes, latest.json says {entry['bytes']}")
+        if len(data) > room:
+            problems.append(f"{name} is {len(data)} bytes, more than {room}")
+        try:
+            if ota_package.app_info(ota_package.whole_image(data))[0].hex() != latest["id"]:
+                problems.append(f"{name} carries another image than latest.json names")
+            if not ota_package.signed_by(data, ota_package.public_bytes(ota_package.load_private_key())):
+                problems.append(f"{name} is not signed with this machine's key: the timer would refuse it")
+        except ota_package.Error as e:
+            problems.append(f"{name}: {e}")
     station = latest.get("station")
     if station:
         sdata, cors_st = fetch(RAW + station["package"])

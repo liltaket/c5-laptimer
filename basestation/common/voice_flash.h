@@ -1,8 +1,8 @@
 // Raw flash storage for the offline voice pack and per-pilot audio clips in
-// the tail 512 KiB (0x0E0000..0x160000) of the S3's spiffs data partition,
-// leaving 0x000000..0x0E0000 (896 KiB) untouched for ota_store.
+// the tail 384 KiB (0x100000..0x160000) of the S3's spiffs data partition,
+// leaving 0x000000..0x100000 (1 MiB) untouched for ota_store.
 //
-// No filesystem library is used: a single 4 KiB header sector at 0x0E0000
+// No filesystem library is used: a single 4 KiB header sector at 0x13F000
 // holds fixed-slot metadata (size, FNV-1a hash, MIME type) and is erased and
 // rewritten atomically only on writeFinish() or remove(). Streaming uploads
 // buffer at most one 4 KiB sector in RAM.
@@ -16,20 +16,23 @@
 namespace voiceFlash {
 
 constexpr uint32_t kSector = 0x1000;          // 4 KiB flash erase sector
-constexpr uint32_t kRegionStart = 0x0E0000;   // first byte after ota_store
+constexpr uint32_t kRegionStart = 0x100000;   // first byte after ota_store (tools/ota_package.py reads it)
 constexpr uint32_t kRegionEnd = 0x160000;     // end of 1,408 KiB spiffs partition
-constexpr uint32_t kHeaderOffset = kRegionStart;
-constexpr uint32_t kPackMp3Offset = 0x0E1000;
-constexpr uint32_t kPackMp3MaxSize = 0x5C000;    // 368 KiB = 376,832 B
-constexpr uint32_t kPackJsonOffset = 0x13D000;
+constexpr uint32_t kPackMp3Offset = kRegionStart;
+constexpr uint32_t kPackMp3MaxSize = 0x3C000;    // 240 KiB = 245,760 B
+constexpr uint32_t kPackJsonOffset = 0x13C000;
 constexpr uint32_t kPackJsonMaxSize = 0x3000;    // 12 KiB = 12,288 B
+constexpr uint32_t kHeaderOffset = 0x13F000;
 constexpr uint32_t kPilotsOffset = 0x140000;
 constexpr uint32_t kPilotMaxSize = 0x4000;       // 16 KiB = 16,384 B each
 constexpr int kPilotCount = 8;
+// Where 0.1.0-alpha.9 kept the header (now package space). The pilot clips have
+// not moved, so begin() takes their entries from it.
+constexpr uint32_t kAlpha9HeaderOffset = 0x0E0000;
 
-static_assert(kHeaderOffset + kSector == kPackMp3Offset, "pack.mp3 starts right after header");
 static_assert(kPackMp3Offset + kPackMp3MaxSize == kPackJsonOffset, "pack.json starts right after pack.mp3");
-static_assert(kPackJsonOffset + kPackJsonMaxSize == kPilotsOffset, "pilots start right after pack.json");
+static_assert(kPackJsonOffset + kPackJsonMaxSize == kHeaderOffset, "the header starts right after pack.json");
+static_assert(kHeaderOffset + kSector == kPilotsOffset, "pilots start right after the header");
 static_assert(kPilotsOffset + kPilotCount * kPilotMaxSize == kRegionEnd, "8 pilot slots end exactly at 0x160000");
 
 enum class Slot : uint8_t {
@@ -116,6 +119,7 @@ public:
     static constexpr size_t scratchCap() { return kSector; }
 
 private:
+    bool readHeader(uint32_t offset, Header& h);
     bool flushSector();
     bool commitHeader();
 

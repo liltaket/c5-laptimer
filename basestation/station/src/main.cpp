@@ -254,11 +254,12 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
     int n = snprintf(out, cap,
                      "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
                      "\"usb\":%s,\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
-                     "\"confirmed\":%s},\"firmware\":%s}",
+                     "\"confirmed\":%s},\"firmware\":%s,\"package_room\":%lu}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
                      (bool)USB ? "true" : "false", net, repairs, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
-                     modemConfigured ? "true" : "false", firmware);
+                     modemConfigured ? "true" : "false", firmware,
+                     (unsigned long)(haveStore ? package.capacity() : 0));
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
     return 200;
 }

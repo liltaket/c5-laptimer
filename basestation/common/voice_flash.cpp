@@ -107,7 +107,7 @@ bool Store::begin(Backend* backend) {
     if (partSize < kRegionEnd || kHeaderOffset + kSector > partSize) return false;
     for (size_t i = 0; i < kSlotCount; ++i) {
         const SlotSpec& sp = kSlots[i];
-        if (sp.offset < kRegionStart + kSector || sp.maxSize == 0 || (sp.offset % kSector) != 0 ||
+        if (sp.offset < kRegionStart || sp.maxSize == 0 || (sp.offset % kSector) != 0 ||
             (sp.maxSize % kSector) != 0 || sp.offset > partSize || sp.maxSize > partSize - sp.offset) {
             return false;
         }
@@ -117,8 +117,7 @@ bool Store::begin(Backend* backend) {
     ready_ = true;
 
     Header h;
-    if (backend_->read(kHeaderOffset, reinterpret_cast<uint8_t*>(&h), sizeof h) && memcmp(h.magic, kMagic, 4) == 0 &&
-        h.version == kVersion && h.headerFnv1a == headerHash(h)) {
+    if (readHeader(kHeaderOffset, h)) {
         bool valid = true;
         for (size_t i = 0; i < kSlotCount; ++i) {
             if (h.entries[i].size > kSlots[i].maxSize || h.entries[i].type[23] != '\0') {
@@ -127,8 +126,24 @@ bool Store::begin(Backend* backend) {
             }
         }
         if (valid) memcpy(entries_, h.entries, sizeof entries_);
+    } else if (readHeader(kAlpha9HeaderOffset, h)) {
+        // Only the pilot clips: the pack moved, and the page installs it again.
+        bool kept = false;
+        for (size_t i = slotIndex(Slot::Pilot0); i < kSlotCount; ++i) {
+            const Entry& e = h.entries[i];
+            if (e.size == 0 || e.size > kSlots[i].maxSize || e.type[23] != '\0') continue;
+            entries_[i] = e;
+            kept = true;
+        }
+        // Written at once: the next update package overwrites the old header.
+        if (kept && !commitHeader()) ready_ = false;
     }
-    return true;
+    return ready_;
+}
+
+bool Store::readHeader(uint32_t offset, Header& h) {
+    return backend_->read(offset, reinterpret_cast<uint8_t*>(&h), sizeof h) && memcmp(h.magic, kMagic, 4) == 0 &&
+           h.version == kVersion && h.headerFnv1a == headerHash(h);
 }
 
 Entry Store::entry(Slot slot) const {
@@ -208,7 +223,7 @@ bool Store::flushSector() {
     const SlotSpec* sp = slotSpec(writeSlot_);
     if (!sp || flushed_ >= sp->maxSize || flushed_ + kSector > sp->maxSize) return false;
     const uint32_t sectorOffset = sp->offset + flushed_;
-    if (sectorOffset < kRegionStart + kSector || sectorOffset + kSector > backend_->partitionSize()) return false;
+    if (sectorOffset < kRegionStart || sectorOffset + kSector > backend_->partitionSize()) return false;
     dirtyData_ = true;
     if (!backend_->eraseSector(sectorOffset)) return false;
     if (!backend_->write(sectorOffset, buf_, bufLen_)) return false;

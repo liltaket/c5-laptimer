@@ -195,7 +195,10 @@ python3 tools/ota_publish.py --check   # reads it back as the page does
 
 It signs a package with deltas from the versions published before (and
 from this machine's last builds), so a timer on any published version gets
-only the changes. It replaces the branch `firmware-updates`: `latest.json`
+only the changes. An alpha.9 base station keeps less than that can take:
+then `latest.json`'s `package` is the whole image alone, and the page takes the
+one with deltas (`delta_package`) on a station with the room. It replaces the
+branch `firmware-updates`: `latest.json`
 and the last four packages under `packages/`, named by build, which the
 page reads from raw.githubusercontent.com (GitHub's release downloads
 cannot be fetched by a page, and raw files may be up to five minutes old).
@@ -240,24 +243,29 @@ The S3's `default.csv` `spiffs` data partition (`0x290000`, size `0x160000` =
 
 | Offset (in `spiffs`) | Size | Owner / slot |
 |---|---|---|
-| `0x000000..0x0E0000` | 896 KiB (892 KiB payload) | `ota_store`: timer update package (`C5PK` header + payload) |
-| `0x0E0000..0x0E1000` | 4 KiB | `voice_store` header (`C5VP` v1: slot sizes, FNV-1a hashes, MIME types) |
-| `0x0E1000..0x13D000` | 368 KiB (376,832 B) | `/voice/pack.mp3` (`GET` / `PUT`) |
-| `0x13D000..0x140000` | 12 KiB (12,288 B) | `/voice/pack.json` (`GET` / `PUT`) |
+| `0x000000..0x100000` | 1 MiB (1020 KiB payload) | `ota_store`: timer update package (`C5PK` header + payload) |
+| `0x100000..0x13C000` | 240 KiB (245,760 B) | `/voice/pack.mp3` (`GET` / `PUT`) |
+| `0x13C000..0x13F000` | 12 KiB (12,288 B) | `/voice/pack.json` (`GET` / `PUT`) |
+| `0x13F000..0x140000` | 4 KiB | `voice_store` header (`C5VP` v1: slot sizes, FNV-1a hashes, MIME types) |
 | `0x140000..0x160000` | 8 × 16 KiB (16,384 B each) | `/api/voice/pilot/<0..7>` (`GET` / `PUT` / `DELETE`) |
 
-The base station's page puts the default Norwegian voice pack there itself:
-when the station has none and the device showing the page has internet, the
-page downloads it from GitHub, keeps it in the browser and uploads it (not
-during a race or a timer update). It can also be uploaded and verified by
-hand while the base station is running:
+0.1.0-alpha.9 split the partition at `0x0E0000`. A station that updates
+itself from it keeps the recorded pilot clips (they have not moved) and loses
+the voice pack and any stored timer package; the page puts the pack back.
+`GET /api/station` says how large a package it keeps (`package_room`).
+
+The base station holds one voice. The page offers Norwegian (the default),
+Swedish and US English: picking one downloads it from GitHub, keeps it in the
+browser and loads it onto the station (not during a race or a timer update).
+A station with no pack gets the default one the same way. A pack can also be
+uploaded and verified by hand while the station is running:
 
 ```sh
-python3 host/upload_voice.py --host http://192.168.7.1
+python3 host/upload_voice.py --host http://192.168.7.1 --voice sv
 ```
 
 (Or over the station's Wi-Fi at `--host http://192.168.4.1`.) The script
-uploads `firmware/webui-dev/voice-pack/voice_no_48k.{mp3,json}` via HTTP
+uploads `firmware/webui-dev/voice-pack/voice_<voice>.{mp3,json}` via HTTP
 `PUT`, reads both back with `GET` to check exact length and bytes, and
 confirms `304 Not Modified` against the returned `ETag`.
 

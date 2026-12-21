@@ -86,6 +86,13 @@ public:
 
     void corruptByte(uint32_t offset, uint8_t v) { mem_[offset] = v; }
 
+    // The header where 0.1.0-alpha.9 kept it, and none at today's place (its format is the same).
+    void moveHeaderToAlpha9() {
+        memcpy(mem_.data() + voiceFlash::kAlpha9HeaderOffset, mem_.data() + voiceFlash::kHeaderOffset,
+               voiceFlash::kSector);
+        memset(mem_.data() + voiceFlash::kHeaderOffset, 0xFF, voiceFlash::kSector);
+    }
+
     int eraseCalls = 0;
     int writeCalls = 0;
     bool touchedOtaRegion = false;
@@ -146,11 +153,11 @@ void testSmallPartitionFailsClosed() {
 }
 
 void testLayoutAndMimeSanitization() {
-    CHECK(voiceFlash::kRegionStart == 0x0E0000);
+    CHECK(voiceFlash::kRegionStart == 0x100000);
     CHECK(voiceFlash::kRegionEnd == 0x160000);
-    CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackMp3)->offset == 0x0E1000);
-    CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackMp3)->maxSize == 376832);
-    CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackJson)->offset == 0x13D000);
+    CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackMp3)->offset == 0x100000);
+    CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackMp3)->maxSize == 245760);
+    CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackJson)->offset == 0x13C000);
     CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackJson)->maxSize == 12288);
     for (int seat = 0; seat < 8; ++seat) {
         voiceFlash::Slot sl;
@@ -185,8 +192,8 @@ void testUploadReadPersistAndRemove() {
     CHECK(store.ready());
     CHECK(store.entry(voiceFlash::Slot::PackMp3).size == 0);
 
-    // Upload real-sized voice pack MP3 (343,728 B) in 1436-byte HTTP_RAW_BUFLEN chunks.
-    auto mp3 = makePattern(343728, 1);
+    // A full-sized voice pack MP3 in 1436-byte HTTP_RAW_BUFLEN chunks.
+    auto mp3 = makePattern(voiceFlash::kPackMp3MaxSize, 1);
     auto manifest = makePattern(2383, 2);
     int status = 0;
     uint32_t written = 0;
@@ -232,7 +239,7 @@ void testUploadReadPersistAndRemove() {
     char etag[24];
     voiceFlash::formatEtag(rebooted.entry(voiceFlash::Slot::PackMp3), etag);
     CHECK(etag[0] == '"' && etag[strlen(etag) - 1] == '"');
-    CHECK(std::string(etag).find("343728-") == 1);
+    CHECK(std::string(etag).find("245760-") == 1);
 
     // Verify pilot content types and readback.
     for (int seat = 0; seat < 8; ++seat) {
@@ -305,6 +312,56 @@ void testErrorsAbortsAndOversize() {
     CHECK(flash.otaSentinelIntact());
 }
 
+// After the self-update from 0.1.0-alpha.9 the uploaded pilot clips are still there.
+void testKeepsAlpha9PilotClips() {
+    SimFlash flash(voiceFlash::kRegionEnd);
+    voiceFlash::Store before;
+    CHECK(before.begin(&flash));
+    auto clip = makePattern(5000, 5);
+    auto mp3 = makePattern(10000, 6);
+    int status = 0;
+    uint32_t written = 0;
+    CHECK(streamUpload(before, voiceFlash::Slot::PackMp3, mp3, 1436, "audio/mpeg", mp3.size(), &status, &written));
+    CHECK(streamUpload(before, voiceFlash::Slot::Pilot2, clip, 1436, "audio/ogg", clip.size(), &status, &written));
+    flash.moveHeaderToAlpha9();
+
+    voiceFlash::Store updated;
+    CHECK(updated.begin(&flash));
+    CHECK(updated.entry(voiceFlash::Slot::PackMp3).size == 0);   // the pack moved
+    CHECK(updated.entry(voiceFlash::Slot::Pilot2).size == clip.size());
+    CHECK(!strcmp(updated.contentType(voiceFlash::Slot::Pilot2), "audio/ogg"));
+    std::vector<uint8_t> got(clip.size());
+    CHECK(updated.read(voiceFlash::Slot::Pilot2, 0, got.data(), got.size()));
+    CHECK(got == clip);
+    CHECK(!flash.touchedOtaRegion);
+
+    // Written at once, so it survives the package that overwrites the old header.
+    flash.corruptByte(voiceFlash::kAlpha9HeaderOffset, 0);
+    voiceFlash::Store later;
+    CHECK(later.begin(&flash));
+    CHECK(later.entry(voiceFlash::Slot::Pilot2).size == clip.size());
+}
+
+// The voices in the repository fit the slots the page uploads them into.
+void testVoicePacksFit() {
+    const struct {
+        const char* ext;
+        voiceFlash::Slot slot;
+    } kinds[] = {{"mp3", voiceFlash::Slot::PackMp3}, {"json", voiceFlash::Slot::PackJson}};
+    for (const char* voice : {"no", "sv", "en"}) {
+        for (const auto& k : kinds) {
+            const std::string path = std::string("../firmware/webui-dev/voice-pack/voice_") + voice + "." + k.ext;
+            FILE* f = fopen(path.c_str(), "rb");
+            CHECK(f != nullptr);
+            if (!f) continue;
+            fseek(f, 0, SEEK_END);
+            const long n = ftell(f);
+            fclose(f);
+            CHECK(n > 0 && n <= static_cast<long>(voiceFlash::slotSpec(k.slot)->maxSize));
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -312,6 +369,8 @@ int main() {
     testLayoutAndMimeSanitization();
     testUploadReadPersistAndRemove();
     testErrorsAbortsAndOversize();
+    testKeepsAlpha9PilotClips();
+    testVoicePacksFit();
     printf("test_voice_store: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
