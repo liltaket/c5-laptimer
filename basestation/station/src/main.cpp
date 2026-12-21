@@ -6,10 +6,11 @@
 // common/wifi_policy.h. GET /api/station shows it and the USB state;
 // POST /api/station wifi=auto|on|off changes it (kept across restarts).
 //
-// A firmware update for the timer (common/ota_update.h): the page at
-// /update uploads a package (POST /api/ota/package, kept in flash:
-// ota_store.h) and drives the update through /api/ota. While the update has
-// the air the modem runs the fast modulation it asks for.
+// A firmware update for the timer (common/ota_update.h): the page's
+// Settings, Timer firmware (/update leads there), uploads a package
+// (POST /api/ota/package, kept in flash: ota_store.h) and drives the update
+// through /api/ota. While the update has the air the modem runs the fast
+// modulation it asks for.
 //
 // USB: one request per line, "GET /api/state?since=N" or
 // "POST /api/cmd cmd=start&delay=3000"; the answer is one line,
@@ -32,7 +33,6 @@
 #include "ota_store.h"
 #include "ota_update.h"
 #include "page.h"
-#include "update_page.h"
 #include "laprf_gate.h"
 #include "usb_guard.h"
 #include "usb_net.h"
@@ -281,14 +281,10 @@ void servePage() {
     web.send_P(200, "text/html", (const char*)kPage, kPageSize);
 }
 
+// The page's own section for it (web/index.html, #update).
 void serveUpdatePage() {
-    if (web.header("If-None-Match") == kUpdatePageEtag) {
-        web.send(304);
-        return;
-    }
-    web.sendHeader("Content-Encoding", "gzip");
-    web.sendHeader("ETag", kUpdatePageEtag);
-    web.send_P(200, "text/html", (const char*)kUpdatePage, kUpdatePageSize);
+    web.sendHeader("Location", "/#update");
+    web.send(302, "text/plain", "");
 }
 
 // POST /api/ota/package, a multipart upload: the package into flash, then

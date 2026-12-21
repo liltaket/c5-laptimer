@@ -41,6 +41,9 @@ and, with --gate, the base station resting (a poll about every 2 s):
 
     curl -X POST 'http://localhost:8081/mock/idle?on=1'
 
+With --gate it also runs the timer's firmware update (mock_ota.py, which
+says how to make one fail), and --published DIR stands in for GitHub.
+
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
 """
@@ -52,7 +55,11 @@ import random
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
 from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I too
+import mock_ota  # noqa: E402
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
@@ -286,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     board: Board = None
     live = False
+    ota = mock_ota.Ota()
+    published = None   # --published: a directory standing in for GitHub
 
     def log_message(self, fmt, *args):
         if not self.path.startswith("/api/state") and not self.path.startswith("/api/hw "):
@@ -334,7 +343,21 @@ class Handler(BaseHTTPRequestHandler):
                 page = f.read()
             if self.live:
                 page = page.replace(b"</body>", LIVE_RELOAD + b"</body>", 1)
+            if self.published:
+                page = page.replace(b"https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/",
+                                    b"/mock/published/", 1)
             self.send(200, page, "text/html; charset=utf-8")
+        elif path.startswith("/mock/published/") and self.published:
+            file = os.path.realpath(os.path.join(self.published, path[len("/mock/published/"):]))
+            if not file.startswith(os.path.realpath(self.published) + os.sep) or not os.path.isfile(file):
+                return self.send(404, "404: Not Found", "text/plain")
+            with open(file, "rb") as f:
+                self.send(200, f.read(), "application/octet-stream", [("Access-Control-Allow-Origin", "*")])
+        elif path == "/api/ota" and b.gate:
+            with b.lock:
+                self.send(200, json.dumps(self.ota.state()))
+        elif path == "/update" and b.gate:
+            self.send(302, "", "text/plain", [("Location", "/#update")])
         elif path == "/mock/page-version" and self.live:
             files = [PAGE] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
             self.send(200, str(max(os.stat(f).st_mtime_ns for f in files)), "text/plain; charset=utf-8")
@@ -396,6 +419,18 @@ class Handler(BaseHTTPRequestHandler):
             state = parse_qs(url.query).get("state", [""])[0]
             b.gps_state = state if state in ("fix", "search", "setup", "silent") else None
             return self.send(200, f"gps {b.gps_state or 'automatic'}\n", "text/plain")
+        if path == "/mock/ota":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                if "fail" in q:
+                    self.ota.fail_at = q["fail"] or None
+                if "link" in q:
+                    self.ota.link = q["link"] != "0"
+                if "modem" in q:
+                    self.ota.modem_ok = q["modem"] != "0"
+                if "timer" in q:
+                    self.ota.timer["id"] = q["timer"]
+            return self.send(200, "ota mock set\n", "text/plain")
         if path == "/mock/idle":
             b.idle = parse_qs(url.query).get("on", ["1"])[0] != "0"
             return self.send(200, f"idle {b.idle}\n", "text/plain")
@@ -407,6 +442,21 @@ class Handler(BaseHTTPRequestHandler):
         with b.lock:
             if path == "/api/cmd":
                 return self.cmd(self.form())
+            if path == "/api/ota" and b.gate:
+                f = self.form()
+                if f.get("action") == "start":
+                    why = self.ota.begin()
+                    return self.ok(why is None, why or "")
+                if f.get("action") == "cancel":
+                    self.ota.cancel()
+                    return self.ok()
+                return self.ok(False, "action must be start or cancel")
+            if path == "/api/ota/package" and b.gate:
+                if self.ota.step not in ("idle", "done", "failed"):
+                    return self.ok(False, "an update is running")
+                data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
+                why = self.ota.load(data) if data else "need a file"
+                return self.ok(why is None, why or "")
             if path == "/api/station" and b.gate:
                 mode = self.form().get("wifi")
                 if mode not in ("auto", "on", "off"):
@@ -563,9 +613,11 @@ def main():
     ap.add_argument("--gate", action="store_true", help="answer as the base station does, over the gate link")
     ap.add_argument("--seed", type=int, default=5)
     ap.add_argument("--live", action="store_true", help="reload the page when web/index.html changes")
+    ap.add_argument("--published", metavar="DIR", help="with --gate: the newest published firmware from DIR, not GitHub")
     args = ap.parse_args()
     Handler.board = Board(args.seed, not args.no_hw, args.gate)
     Handler.live = args.live
+    Handler.published = args.published
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{args.port}/ (Ctrl-C stops it)")
