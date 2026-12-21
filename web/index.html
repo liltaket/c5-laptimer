@@ -517,6 +517,13 @@ details.deep[open] .kvl{animation:reveal .22s var(--ease)}
 #upfacts > div{display:grid;grid-template-columns:minmax(0,11em) minmax(0,auto) minmax(0,1fr);align-items:baseline;gap:12px;padding:10px 18px}
 #upfacts small{font-size:13.5px} #upfacts span{text-align:right}
 #upfacts b.new{color:var(--go)}
+.upwrap{position:relative}   /* the card clips; what is new opens over it, from its (i) */
+.upi{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);color:var(--ink-3);font:italic 600 12px/1 Georgia,serif;transition:color .15s,border-color .15s}
+.upi:hover,.upi[aria-expanded=true]{color:var(--ink);border-color:var(--ink-3)}
+.uppop{right:auto;top:0;width:min(320px,calc(100vw - 32px));padding:12px 16px 10px;transition:opacity .2s var(--ease),transform .2s var(--ease)}
+.uppop[hidden]{display:block;opacity:0;transform:translateY(-4px);pointer-events:none;visibility:hidden}
+.uppop h4{margin:0 0 2px;font-size:13.5px;font-weight:600} .uppop h4 small{font-weight:400;color:var(--ink-3);margin-left:6px}
+.uppop ul{margin:0 0 10px;padding-left:18px;font-size:13px;line-height:1.45;color:var(--ink-2)}
 @media (max-width:720px){ .upphases{padding:12px 14px;gap:6px} .upphases li{font-size:11.5px}
   #upfacts > div{grid-template-columns:minmax(0,1fr) auto;row-gap:1px;padding:10px 16px} #upfacts b{justify-self:end} #upfacts span{grid-column:2}
   /* the line under the word wraps to two lines here, and always takes both: the card keeps its height */
@@ -575,7 +582,7 @@ button,a,input,select,.row{touch-action:manipulation}
 .rankrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:22px 0 14px}
 .rankrow h1{font-size:22px}
 .rules{position:relative}
-.rulespop{position:absolute;right:0;top:calc(100% + 8px);z-index:30;width:300px;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 48px rgba(0,0,0,.18);padding:6px 16px}
+.rulespop,.uppop{position:absolute;right:0;top:calc(100% + 8px);z-index:30;width:300px;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 48px rgba(0,0,0,.18);padding:6px 16px}
 .rulespop .field:last-child{border-bottom:0}
 .rulespop p{font-size:13px;color:var(--ink-3);margin:10px 0 6px;line-height:1.4}
 .run{color:var(--ink-2)} .run.idle{color:var(--ink-3)}
@@ -2017,7 +2024,11 @@ const PUBLISHED = "https://raw.githubusercontent.com/liltaket/c5-laptimer/firmwa
 // a small change took 27 s in all, a whole image about 2 minutes.
 const UP_PHASES = [["Prepare", ["check", "restart", "prepare"], 6], ["Connect", ["fast"], 2], ["Send", ["send"], 0],
   ["Install", ["verify", "reboot"], 6], ["Keep", ["confirm"], 17]];
-const UP_RATE = 8500;   // bytes a second the fast link carries
+const UP_RATE = 7600;   // bytes a second the fast link carries, resends counted (a whole image: about 100 s)
+// About how long sending takes (s); a weak link falls back to a slower setting and resends more.
+const upSendS = (bytes, weak = false) => 1 + bytes / (weak ? UP_RATE / 2 : UP_RATE);
+// About how long a whole update takes (s): the steps around the sending, and the sending.
+const upTakesS = (bytes, weak) => UP_PHASES.reduce((a, x) => a + x[2], 0) + upSendS(bytes, weak);
 const UP_DOING = ["Preparing", "Connecting", "Sending", "Installing", "Finishing"];
 let ota = null, otaFailed = false, otaT = 0;   // GET /api/ota, polled
 let pub = null, pubWhy = "Asking GitHub…";     // latest.json, or why there is none
@@ -2059,7 +2070,8 @@ function upNewer() {   // the timer runs an older published build than the newes
 function updateSection() {
   return `<section class="sec" id="s-update"><h2>Timer firmware</h2>
       <p>New firmware goes to the timer over the gate link. Keep both powered and near each other while it runs.</p>
-      <div class="card" id="upcard"><div class="hero" id="uphero"></div><div class="upslot"><div class="facts" id="upfacts"></div><ol class="upphases" id="upphases"></ol></div></div>
+      <div class="upwrap"><div class="card" id="upcard"><div class="hero" id="uphero"></div><div class="upslot"><div class="facts" id="upfacts"></div><ol class="upphases" id="upphases"></ol></div></div>
+        <div class="uppop" id="upnotes" role="dialog" aria-label="What is new" hidden></div></div>
       <div class="upbtns" id="upbtns"></div>
       <p class="note" id="upnote" role="status"></p>
       <details class="deep" id="uplogbox"><summary>Log</summary><pre class="uplog" id="uplog"></pre></details>
@@ -2075,7 +2087,7 @@ function updateSection() {
 // Where the update is: the phase, how far into it (0–1), and how far overall (0–1).
 function upProgress() {
   const o = ota, steps = o?.steps || [], sd = o?.send, state = n => steps.find(x => x.name === n)?.state;
-  const sendS = sd?.total ? 1 + sd.total / UP_RATE : 20;
+  const sendS = sd?.total ? upSendS(sd.total) : 20;
   const phases = UP_PHASES.map(([name, of, s], k) => {
     const st = of.map(state);
     return {name, s: k === 2 ? sendS : s, state: st.includes("failed") ? "failed" : st.includes("active") ? "active" : st.every(x => x === "done") ? "done" : "pending"};
@@ -2121,7 +2133,7 @@ function upHero() {
   if (t.on_trial) return hero("Firmware", "On trial", "check", `The timer runs ${upVersion(t)} and keeps it once it has answered for a while.`);
   if (pub && t.id === pub.id) return hero("Firmware", "Up to date", "good", `The timer runs ${vShort(pub.version)}, the newest version.`);
   const pkg = o.package;
-  if (upNewer()) return hero("Firmware", "Update available", "", `${vShort(pub.version)}${pub.notes ? `: ${esc(pub.notes)}` : " is ready."}`);
+  if (upNewer()) return hero("Firmware", "Update available", "", `${vShort(pub.version)} is ready to install.${upNotes().length ? " The (i) says what is new." : ""}`);
   if (pub) return hero("Firmware", "Test build", "check", `The timer runs a build that was never published. You can go back to ${vShort(pub.version)}.`);
   if (pkg && pkg.id !== t.id) return hero("Firmware", "Ready", "", `Build ${build(pkg.id)} is on the base station.`);
   return hero("Firmware", pubWhy === "Could not reach GitHub" ? "Offline" : "Nothing new", "wait", pubWhy === "Could not reach GitHub" ? "No internet here to look for updates. A file works too." : `${esc(pubWhy)}.`);
@@ -2134,13 +2146,41 @@ function upFacts() {
   const same = pub && t && vShort(pub.version) === upVersion(t);
   const runs = t ? `${upVersion(t)}${t.update_mode ? " (in update mode)" : t.on_trial ? " (on trial)" : ""}` : o?.link === false ? "No answer" : "Asking…";
   const runsUnder = t ? (same && t.id !== pub.id || pub && !upKnown(t.id) ? `build ${build(t.id)}, not published` : `build ${build(t.id)}`) : "&nbsp;";
+  const info = upNotes().length ? `<button class="upi" data-act="upnotes" aria-expanded="${!$("upnotes")?.hidden}" aria-label="What is new">i</button>` : "";
+  const size = part ? `${part.kind === "delta" ? "changes" : "whole image"}, ${kb(part.bytes)}, about ${upSecs(upTakesS(part.bytes, q.q === 1))}` : "";
   const avail = !pub ? fact("Available", pubWhy.replace(/…$/, ""), /reach/.test(pubWhy) ? "bad" : "", /reach/.test(pubWhy) ? "no internet here" : "&nbsp;")
-    : t?.id === pub.id ? fact("Available", vShort(pub.version), "", "the same: nothing to do")
-    : fact("Available", vShort(pub.version), upNewer() ? "new" : "", `${same ? `build ${build(pub.id)}, ` : ""}${part ? `${part.kind === "delta" ? "changes" : "whole"}, ${kb(part.bytes)}` : when(pub.date)}`);
+    : fact("Available", `${vShort(pub.version)}${info}`, upNewer() ? "new" : "", t?.id === pub.id ? when(pub.date) : `${same ? `build ${build(pub.id)}, ` : ""}${size || when(pub.date)}`);
   return `${fact("Timer runs", runs, "", runsUnder)}
     ${avail}
     ${fact("Gate link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, q.cls === "good" ? "" : q.cls === "check" ? "warn" : "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : "no link")}`;
 }
+// What is new: the published versions after the one the timer runs (or the newest alone), each with its
+// notes, which ota_publish.py --notes takes as items split by ";" or new lines.
+function upNotes() {
+  const t = ota?.timer, h = pub?.history || [], to = h.findIndex(x => x.id === t?.id);
+  return h.slice(0, to > 0 ? Math.min(to, 5) : 1).filter(x => x.notes?.trim())
+    .map(x => ({version: vShort(x.version), date: x.date, items: x.notes.split(/\s*[;\n]\s*/).filter(Boolean)}));
+}
+function renderUpNotes() {
+  const p = $("upnotes"), b = document.querySelector("[data-act=upnotes]");
+  if (!p || p.hidden) return;
+  if (!b) return closeUpNotes();
+  const when = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(undefined, {day: "numeric", month: "short"}); };
+  morph(p, upNotes().map(n => `<h4>${n.version}<small>${when(n.date)}</small></h4><ul>${n.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`).join(""));
+  // under its (i), inside the section's width
+  const w = p.parentElement.getBoundingClientRect(), r = b.getBoundingClientRect();
+  p.style.top = `${r.bottom - w.top + 8}px`;
+  p.style.left = `${Math.max(0, Math.min(r.left - w.left - 12, w.width - p.offsetWidth))}px`;
+}
+function openUpNotes(open) {
+  const p = $("upnotes");
+  if (!p) return;
+  p.hidden = !open;
+  document.querySelector("[data-act=upnotes]")?.setAttribute("aria-expanded", open);
+  renderUpNotes();
+}
+const closeUpNotes = () => openUpNotes(false);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("upnotes") && !$("upnotes").hidden) closeUpNotes(); });
 function renderUpdate() {
   if (!$("upcard")) return;
   const o = ota, t = o?.timer, busy = !!upBusy;
@@ -2172,6 +2212,7 @@ function renderUpdate() {
   $("uplogbox").open = upLogOpen;
   $("uplog").textContent = (o?.log || []).join("\n") || "Nothing yet.";
   const f = $("upfile"); if (f) f.disabled = !!o?.active || busy;
+  if (during) closeUpNotes(); else renderUpNotes();
 }
 async function otaPoll() {
   clearTimeout(otaT);
@@ -2470,6 +2511,7 @@ document.addEventListener("click", e => {
   const t = e.target, d = s => t.closest(s);
   let el;
   if (rulesOpen && !d(".rules")) closeRules();
+  if ($("upnotes") && !$("upnotes").hidden && !d("#upnotes") && !d("[data-act=upnotes]")) closeUpNotes();
   if (t.classList.contains("psheet") || d("[data-pact=close]")) { sheetSeat = null; renderSheet(); return; }
   if (d("[data-pact=rules]")) { rulesOpen = !rulesOpen; document.querySelector(".rulespop").hidden = !rulesOpen; d("[data-pact=rules]").setAttribute("aria-expanded", rulesOpen); return; }
   if ((el = d("[data-pseat]"))) { sheetSeat = +el.dataset.pseat; renderSheet(); return; }
@@ -2511,6 +2553,7 @@ document.addEventListener("click", e => {
     else if (a === "upstart") upStart();
     else if (a === "upget") upGet();
     else if (a === "upcancel") upCancel();
+    else if (a === "upnotes") openUpNotes($("upnotes").hidden);
     return;
   }
   if ((el = d("[data-sec]"))) {   // a link to a Settings section; the href goes to Settings
