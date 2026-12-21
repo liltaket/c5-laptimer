@@ -90,7 +90,7 @@ void Link::setModem(const char* info) {
 
 void Link::setModulation(const air::Modulation& m) {
     mod_ = m;
-    uint32_t maxAirMs = air::airtimeUs(m, sx::kMaxPayload) / 1000 + 1;
+    uint32_t maxAirMs = air::airtimeUs(m, gate::kLongestReply) / 1000 + 1;
     replyWaitMs_ = maxAirMs + kReplyTurnMs;
     linkLostMs_ = 4 * (2 * maxAirMs + kReplyTurnMs) > kLinkLostMs ? 4 * (2 * maxAirMs + kReplyTurnMs) : kLinkLostMs;
 }

@@ -40,7 +40,10 @@ constexpr int kFrontEndGainDb = 22;   // the AT2401C's transmit gain
 // with the modem next to a laptop. 1.3 MHz from the band edge at 406 kHz
 // wide. The base station's modem gets it from here too.
 constexpr uint32_t kFrequencyHz = 2482000000u;
-constexpr size_t kMaxPayload = 62;   // what the base station's modem frame carries
+// What the base station's modem frame carries (modem_frame.h: its kRx adds
+// two bytes). The gate link's own packets stay short (gate_link.h:
+// kLongestReply); firmware updates fill it (ota_proto.h).
+constexpr size_t kMaxPayload = 253;
 
 // The power transmit() accepts; anything else is refused, not clamped.
 constexpr bool txPowerAllowed(int dbm) { return dbm >= kMinTxDbm && dbm <= kMaxTxDbm; }

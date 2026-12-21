@@ -25,6 +25,7 @@
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeIdle:   nothing more
+//   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //
 // The power in a status: battery mV / 20 (0: none known), then bits 0-1
 // source and 2-4 charge state (hw::Source, hw::Charge), 5 low, 6 turning
@@ -56,6 +57,7 @@
 
 #include "hw_json.h"
 #include "lora_packet.h"
+#include "ota_proto.h"
 
 namespace gate {
 
@@ -67,6 +69,9 @@ constexpr unsigned kStatusEvery = 4;
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
 constexpr size_t kStatusBytes = lorapkt::kHeader + 38;   // a status, on the air
+// The longest reply, on the air: what the base station waits for. Polls
+// may be longer (an update's manifest), replies never.
+constexpr size_t kLongestReply = 62;
 
 enum Cmd : uint8_t {
     kCmdNone = 0,
@@ -77,7 +82,16 @@ enum Cmd : uint8_t {
     kCmdPower = 5,       // charge allowed (0/1), max mA (2), full mV (2); saved
     kCmdPowerOff = 6,    // turn off, if on battery (power.h)
     kCmdSaving = 7,      // flags (rest, Ethernet off, GPS sleep), rest minutes, looks a second; saved
+    // Firmware updates (ota_proto.h), a block of their own so the commands
+    // above can grow: each is answered with kTypeGateOta.
+    kCmdOtaInfo = 0x40,    // the update state
+    kCmdOtaBegin = 0x41,   // the manifest (ota::kManifestBytes)
+    kCmdOtaFast = 0x42,    // the fast modulation (ota::fastArgs)
+    kCmdOtaCommit = 0x43,  // start the new image
+    kCmdOtaAbort = 0x44,   // leave update mode
+    kCmdOtaConfirm = 0x45, // keep the running image (it is on trial)
 };
+inline bool otaCmd(uint8_t c) { return c >= kCmdOtaInfo && c <= kCmdOtaConfirm; }
 
 enum Race : uint8_t { kRaceStopped = 0, kRaceStaging = 1, kRaceRunning = 2 };
 
@@ -118,6 +132,7 @@ struct State {
     Slot slots[kSeats];
     hw::Power power;
     hw::GpsBrief gps;
+    ota::Info ota;   // the answer to an update command
 };
 
 struct Reply {
@@ -143,6 +158,8 @@ struct Reply {
     // kTypeSlots
     uint8_t first = 0;
     Slot slots[kSlotsPerReply];
+    // kTypeGateOta
+    ota::Info ota;
 };
 
 // Base station side. Returns the packet size, 0 if args do not fit.
@@ -189,8 +206,9 @@ public:
     // and must be carried out now (then call done(), even if it failed).
     bool accept(const Poll& p);
     void done(const Poll& p) { cmdAck_ = p.cmdSeq; }
-    // The reply to p: slots if asked for and current, else waiting passes,
-    // else status when due, else idle.
+    // The reply to p: the update state to an update command, slots if
+    // asked for and current, else waiting passes, else status when due,
+    // else idle.
     size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap);
 
     unsigned waiting() const { return (uint16_t)(next_ - first_); }
