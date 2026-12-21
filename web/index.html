@@ -3213,6 +3213,7 @@ function renderDetect() {
       <div class="pb-line"><span>${line}</span></div></div>
       ${D ? `<div class="facts">${fact("A pass starts", D.auto ? `${dB(detVal("sens"))} under its peak` : "At the hand-set level")}
         ${fact("Pass ends", `${dB(detVal("drop"))} below that`)}${fact("Calibrated", lastCal ? ago(lastCal) : "Not yet")}</div>` : ""}`;
+  const racing = busyState(session().state) || session().state === "waiting", noCal = cal || racing ? "disabled" : "";   // new triggers in the middle of a round would change who is counted
   const steps = !cal && !calSeats.some(p => D.seats[p.seat].cal === "failed") ? "" : (() => {
     const failed = err => calSeats.some(p => D.seats[p.seat].cal === "failed" && D.seats[p.seat].cal_err === err);
     const st1 = calSeats.some(p => D.seats[p.seat].cal === "floor") ? "now" : failed("signal") ? "failed" : "done";
@@ -3221,9 +3222,9 @@ function renderDetect() {
         <li class="${st1}"><i></i><span><b>Quiet level</b><small>Video transmitters off, or the drones far from the gate. Takes 2 s.</small></span></li>
         <li class="${st2}"><i></i><span><b>Fly through</b><small>Each pilot flies through the gate once, at race speed and height.</small></span></li></ol>
       <div class="calseats">${calSeats.map(p => { const c = D.seats[p.seat].cal; return `<span class="${c}" style="--c:${p.c}"><i></i>${esc(p.name)}<em>${calWord(c, D.seats[p.seat].cal_err)}</em></span>`; }).join("")}</div>
-      <div class="btns">${cal ? `<button class="btn" data-act="calcancel">Cancel</button>` : `<button class="btn" data-act="calall">Try again</button>`}</div></div>`;
+      <div class="btns">${cal ? `<button class="btn" data-act="calcancel">Cancel</button>` : `<button class="btn" data-act="calall" ${noCal}>Try again</button>`}</div></div>`;
   })();
-  const calRow = !D || steps ? "" : srow("Calibrate", "2 s of silence, then each pilot flies through the gate once.", `<button class="btn dark" data-act="calall" ${on.length ? "" : "disabled"}>Calibrate</button>`);
+  const calRow = !D || steps ? "" : srow("Calibrate", racing ? "Wait until the race is over." : "Turn all video transmitters off first. It listens for 2 s, then each pilot turns theirs on and flies through the gate once.", `<button class="btn dark" data-act="calall" ${on.length && !racing ? "" : "disabled"}>Calibrate</button>`);
   const rows = D ? `<div class="card">
     ${srow("Automatic trigger", "Set from each channel's passes. Off: set by hand.", sw(D.auto, 'data-det="auto"', "Automatic trigger"))}
     ${srow("Follow the passes", "Keeps up when a pilot flies higher or a battery runs down.", sw(D.adapt, `data-det="adapt" ${D.auto ? "" : "disabled"}`, "Follow the passes"))}</div>`
@@ -3242,7 +3243,7 @@ function renderDetect() {
           ${D ? `<label class="owntog">Own ${sw(own, `data-own="${i}"`, `${p.name}: own settings`)}</label>` : ""}</span></div>
         ${own ? `<div class="detown">${ds.auto ? `<span>Trigger point ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "trigger point")}</span>` : ""}
           <span>Pass end ${stepper(`data-dstep="drop" data-dseat="${i}"`, dB(detVal("drop", i)), "pass end")}</span>
-          <button class="btn" data-calseat="${i}" ${cal ? "disabled" : ""}>Calibrate ${esc(p.name)}</button></div>` : ""}`; }).join("")}</div>`;
+          <button class="btn" data-calseat="${i}" ${noCal}>Calibrate ${esc(p.name)}</button></div>` : ""}`; }).join("")}</div>`;
   const rules = D ? `<p class="note">A channel moved to another frequency is calibrated again. ${D.auto ? "LiveTime's trigger levels do not move an automatic trigger." : ""}</p>` : "";
   morph(box, `<div class="card">${hero}${steps}${calRow}</div>${rows}${list}${rules}${fine}`);
 }
