@@ -246,8 +246,13 @@ def publish(a):
     order += [i for i in ids if i not in order]
     station_id = ((latest or {}).get("station") or {}).get("id")
     order = [i for i in order if i != station_id]   # the base station's image: no base for the timer's deltas
+    first = []
+    if a.delta_first:
+        if a.delta_first not in order:
+            sys.exit(f"--delta-first {a.delta_first}: no such timer package is published ({', '.join(order) or 'none'})")
+        first = [a.delta_first]
     bases = []
-    for i in order:
+    for i in first + [i for i in order if i not in first]:
         try:
             bases.append(ota_package.whole_image(packages[f"{i}.c5u"]))
         except ota_package.Error as e:
@@ -263,6 +268,9 @@ def publish(a):
     min_tm = 1 if a.min_timer_protocol is None else a.min_timer_protocol
     key = ota_package.load_private_key()
     data, larger = ota_package.packages_to_publish(key, image, bases)
+    if a.delta_first and not any(p[0] == ota_package.KIND_DELTA and p[4].hex() == a.delta_first
+                                 for p in ota_package.parse(larger or data)):
+        sys.exit(f"the changes from {a.delta_first} do not fit beside the whole image: nothing published")
     info = describe(data, image, commit, a.notes, history, proto, min_st)
     if larger:
         info["delta_package"] = listing(f"{elf_id}.deltas.c5u", larger)
@@ -366,6 +374,9 @@ def main():
                     help="oldest base station protocol compatible with this timer (default: gate_link.h kProtocol)")
     ap.add_argument("--min-timer-protocol", type=int, default=None,
                     help="oldest timer protocol compatible with this base station (default: 1)")
+    ap.add_argument("--delta-first", metavar="ID",
+                    help="the published timer build whose changes go in before any other's, when not all fit; "
+                         "nothing is published without them (default: the newest, if it fits)")
     ap.add_argument("--remote", default="origin")
     ap.add_argument("--push", action="store_true", help="publish it (otherwise only show it)")
     ap.add_argument("--allow-dirty", action="store_true", help="publish from a checkout with uncommitted changes, or an image given by name")

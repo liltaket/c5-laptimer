@@ -1,6 +1,8 @@
 """ota_publish: what it publishes is built from the checkout by itself, so an
-image left on the disk by an older commit never goes out under a new name."""
+image left on the disk by an older commit never goes out under a new name.
+And which published version its changes are made from when not all fit."""
 import argparse
+import os
 import struct
 import sys
 import tempfile
@@ -62,6 +64,53 @@ class Built(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 ota_publish.publish(argparse.Namespace(allow_dirty=False, **args))
             self.assertIn("which commit", str(e.exception))
+
+
+class Key:
+    def sign(self, body):
+        return bytes(64)
+
+
+class DeltaFirst(unittest.TestCase):
+    """Two versions are published, and there is room for the changes from one."""
+    OLD, NEWER = "01" * 8, "02" * 8
+
+    def firmware(self, build, version, size=2000):
+        b = bytearray(image(version)[:256]) + os.urandom(size - 256)
+        b[176:184] = bytes([build]) * 8
+        return bytes(b)
+
+    def deltas(self, delta_first, delta_bytes=120_000):
+        """The versions the changes in the dry run's largest package are from."""
+        old = {"01" * 8: self.firmware(1, "a"), "02" * 8: self.firmware(2, "b")}
+        latest = {"id": self.NEWER, "history": [{"id": self.NEWER, "version": "b"}, {"id": self.OLD, "version": "a"}]}
+        packages = {f"{i}.c5u": ota_package.package(Key(), b) for i, b in old.items()}
+        shown = []
+        args = argparse.Namespace(allow_dirty=False, image=None, station=None, station_notes="", notes="", push=False,
+                                  remote="origin", min_station_protocol=None, min_timer_protocol=None,
+                                  delta_first=delta_first)
+        with mock.patch.multiple(ota_publish, source_commit=lambda _: "c", local_images=lambda _: [],
+                                 built=lambda *_: self.firmware(3, "c", 850_000),
+                                 published=lambda _: ("head", latest, packages)), \
+                mock.patch.multiple(ota_package, load_private_key=Key, show=shown.append,
+                                    delta_payload=lambda base, new: bytes(delta_bytes)), \
+                mock.patch.dict(sys.modules, detools=mock.Mock()), mock.patch("builtins.print"):
+            ota_publish.publish(args)
+        return [p[4].hex() for p in ota_package.parse(shown[0]) if p[0] == ota_package.KIND_DELTA]
+
+    def test_the_newest_by_itself(self):
+        self.assertEqual(self.deltas(None), [self.NEWER])
+
+    def test_the_one_named(self):
+        self.assertEqual(self.deltas(self.OLD), [self.OLD])
+
+    def test_both_when_they_fit(self):
+        self.assertEqual(self.deltas(self.OLD, 50_000), [self.OLD, self.NEWER])
+
+    def test_nothing_published_without_the_one_named(self):
+        for named, size in ((self.OLD, 300_000), ("03" * 8, 1000)):
+            with self.assertRaises(SystemExit):
+                self.deltas(named, size)
 
 
 if __name__ == "__main__":

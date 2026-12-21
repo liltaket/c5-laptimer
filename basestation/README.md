@@ -224,7 +224,9 @@ branch `firmware-updates`: `latest.json`
 and the last four packages under `packages/`, named by build, which the
 page reads from raw.githubusercontent.com (GitHub's release downloads
 cannot be fetched by a page, and raw files may be up to five minutes old).
-Without `--push` it only shows what it would publish.
+Without `--push` it only shows what it would publish. When the changes from
+every version do not fit, the newest go first; `--delta-first <build>` puts
+another version first, and publishes nothing if its changes do not fit.
 
 The firmware build signs the package with a private key kept outside the
 repository (`~/.config/c5-laptimer/ota-signing-key`, or `C5LT_OTA_KEY`);
