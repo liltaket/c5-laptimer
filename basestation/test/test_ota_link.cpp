@@ -206,6 +206,7 @@ struct Air {
     uint32_t now = 1000;
     unsigned lossPct = 0;           // each packet, either way
     bool deafFast = false;          // nothing gets through on a fast modulation
+    bool deaf = false;              // nothing gets through at all (the timer's radio is off)
     air::Modulation modem = air::kModulation;
     uint32_t modemAt = 0;
     bool modemSwitching = false;
@@ -225,7 +226,7 @@ struct Air {
     }
     uint32_t airMs(const air::Modulation& m, size_t n) const { return air::airtimeUs(m, n) / 1000 + 1; }
     bool lost(const Packet& p) {
-        if (p.lost || (deafFast && !(p.mod == air::kModulation))) return true;
+        if (p.lost || deaf || (deafFast && !(p.mod == air::kModulation))) return true;
         return lossPct && rnd() % 100 < lossPct;
     }
     void step() {
@@ -460,6 +461,30 @@ static void testNoFastLink() {
     CHECK(has(s, "\"step\":\"failed\"") && has(s, "{\"name\":\"fast\",\"state\":\"failed\"}"));
 }
 
+// The timer's radio goes off for a minute in the middle: the update fails
+// with the link down, so its abort expires unheard. Once the timer is heard
+// again it is told again and leaves update mode, well before its own
+// kIdleMs; the update can then start over.
+static void testTimerSilentMidway() {
+    Bytes other = oldImage;
+    other[176] = 0x45;
+    Timer t(1100, other);
+    Air a(t);
+    loadAndStart(a);
+    for (uint32_t end = a.now + 200000; a.now < end && a.updater.acked() < 2000;) a.step();
+    CHECK(a.updater.step() == base::Updater::Step::Send);
+    a.deaf = true;
+    a.run(60000);
+    CHECK(a.updater.step() == base::Updater::Step::Failed && t.device->updateMode());
+    a.deaf = false;
+    a.run(15000);
+    CHECK(!t.device->updateMode() && a.link.linkUp(a.now) && t.flash.image[176] == 0x45);
+    std::string r = a.api("POST", "action=start");
+    CHECK(has(r, "\"ok\":true"));
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
+}
+
 // The new image never answers: the bootloader goes back to the old one.
 static void testRolledBack() {
     Timer t(500);
@@ -481,6 +506,16 @@ static void testRefusals() {
         loadAndStart(a);
         a.runUpdate(60000);
         CHECK(a.updater.step() == base::Updater::Step::Failed && strstr(a.updater.error(), "race"));
+        CHECK(t.boots == 1 && t.flash.kept.empty());
+    }
+    // LiveTime runs a race at this base station: refused with that reason.
+    {
+        Timer t(650);
+        Air a(t);
+        a.link.setLapRF(true, 1);
+        loadAndStart(a);
+        a.runUpdate(60000);
+        CHECK(a.updater.step() == base::Updater::Step::Failed && strstr(a.updater.error(), "LiveTime"));
         CHECK(t.boots == 1 && t.flash.kept.empty());
     }
     // The timer already runs the package's image.
@@ -549,6 +584,7 @@ int main() {
     testPiecePace();
     testFastDropsMidway();
     testNoFastLink();
+    testTimerSilentMidway();
     testRolledBack();
     testRefusals();
     testCancel();

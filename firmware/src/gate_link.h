@@ -11,7 +11,6 @@
 //   4 ack (2)  the newest pass id the base holds from that boot
 //   6 cmdSeq   1-255; a new value is a new command, the same one a resend
 //   7 cmd      Cmd, then its arguments
-//
 // Every reply (timer -> base) starts with:
 //   0 net (2), 2 boot (2), 4 cmdAck (the last cmdSeq carried out), 5 race
 // and goes on with:
@@ -20,12 +19,27 @@
 //                then each seat's 5.8 GHz signal level / 16 (8 x 1),
 //                then seatsSum of the seats (0 while unknown), then the
 //                poll's SNR (int8, quarter dB) and the polls heard (low
-//                byte), then the power and the GPS (below); older timers
-//                stop before any of these
+//                byte), then the power and the GPS (below), then the
+//                power saving settings, then raceSum (the race session's
+//                change count, 1-255) and UTC at nowMs: seconds (4) and
+//                milliseconds (2), both 0 while unknown, then the battery
+//                percent the timer shows (255 unknown); older timers stop
+//                before any of these. An older base station refuses this
+//                status (passes and commands still work): update the base
+//                station before the timer
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeIdle:   nothing more
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
+//   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF
+//                the session's number, state (racelogic::State), format
+//                (below), next auto-start ms (4, 0 none) and round count; else
+//                count, then count x round (below) from round index first
+//
+// A race format (9): bit 0 timed, 1 holeshot, 2-3 rank, then laps, mins,
+// auto-start s (2), delay min and max s, minimum lap / 100 ms (2).
+// A round (15): n (2), bit 0 final, 1 timed, 2 holeshot, then laps, mins,
+// minimum lap / 100 ms (2), startMs (4), endMs (4, 0 while it runs).
 //
 // The power in a status: battery mV / 20 (0: none known), then bits 0-1
 // source and 2-4 charge state (hw::Source, hw::Charge), 5 low, 6 turning
@@ -58,6 +72,7 @@
 #include "hw_json.h"
 #include "lora_packet.h"
 #include "ota_proto.h"
+#include "race_logic.h"
 
 namespace gate {
 
@@ -66,22 +81,30 @@ constexpr unsigned kSeats = 8;
 constexpr unsigned kPassesPerReply = 5;
 constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
+constexpr unsigned kRoundsPerReply = 3;
+constexpr uint32_t kLapRFRaceForgetMs = 90000;
+constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 41;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 49;   // a status, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.
 constexpr size_t kLongestReply = 62;
 
 enum Cmd : uint8_t {
     kCmdNone = 0,
-    kCmdRaceStart = 1,   // delay ms (2): the race starts that long after the command
+    kCmdRaceStart = 1,   // delay ms (2) [, laps (1): a final]: the round starts that long after the command
     kCmdRaceStop = 2,
     kCmdSetSlot = 3,     // seat 0-7, on, MHz (2), threshold (2), gain (0-89, 255 unchanged); saved
     kCmdGetSlots = 4,    // first seat (0 or 4): the reply is kTypeSlots
     kCmdPower = 5,       // charge allowed (0/1), max mA (2), full mV (2); saved
     kCmdPowerOff = 6,    // turn off, if on battery (power.h)
     kCmdSaving = 7,      // flags (rest, Ethernet off, GPS sleep), rest minutes, looks a second; saved
+    kCmdRaceFormat = 8,  // a race format (9); saved
+    kCmdRaceClear = 9,   // forget the session's rounds
+    kCmdLapRFRace = 10,  // a LapRF client's race state at the base station (0 stopped, 1-2 running), told
+                         // again while it runs: forgotten after kLapRFRaceForgetMs without word
+    kCmdGetRace = 11,    // first (kRaceHeader or a round index): the reply is kTypeGateRace
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
@@ -101,6 +124,18 @@ struct Poll {
     uint8_t argLen = 0;
     uint8_t args[kMaxArgs] = {};
 };
+// The timer's race session, for kTypeGateRace and the status.
+struct RaceView {
+    racelogic::State state = racelogic::State::Idle;
+    racelogic::Format format;
+    uint32_t nextMs = 0;
+    unsigned count = 0;
+    const racelogic::Round* rounds = nullptr;   // count of them, the oldest first
+    uint32_t changes = 0;
+    uint8_t id = 1;
+};
+// raceSum: 1-255 from the session's change count.
+inline uint8_t raceSum(uint32_t changes) { return (uint8_t)(changes % 255 + 1); }
 
 struct Pass {
     uint16_t id = 0;
@@ -134,6 +169,8 @@ struct State {
     hw::GpsBrief gps;
     hw::SavingSettings saving;
     ota::Info ota;   // the answer to an update command
+    RaceView session;
+    uint64_t utcMs = 0;   // UTC at nowMs, 0 unknown
 };
 
 struct Reply {
@@ -155,6 +192,9 @@ struct Reply {
     hw::GpsBrief gps;
     bool haveSaving = false;        // not from an older timer, nor out of range
     hw::SavingSettings saving;
+    bool haveRace = false;          // the two below; not from an older timer
+    uint8_t raceSum = 0;
+    uint64_t utcMs = 0;             // UTC at nowMs, 0 unknown
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];
@@ -163,6 +203,13 @@ struct Reply {
     Slot slots[kSlotsPerReply];
     // kTypeGateOta
     ota::Info ota;
+    // kTypeGateRace: the session (first kRaceHeader) or rounds from index first
+    uint8_t session = 0;
+    racelogic::State raceState = racelogic::State::Idle;
+    racelogic::Format format;
+    uint32_t nextMs = 0;
+    uint8_t roundCount = 0;
+    racelogic::Round rounds[kRoundsPerReply];
 };
 
 // Base station side. Returns the packet size, 0 if args do not fit.
@@ -181,6 +228,12 @@ struct SetSlot {
 // The arguments of kCmdSetSlot; false if out of range.
 bool setSlotArgs(const Poll& p, SetSlot& out);
 bool raceStartDelay(const Poll& p, uint16_t* ms);
+// A final's laps (1-50) from kCmdRaceStart, 0 for an ordinary round.
+uint8_t raceStartFinalLaps(const Poll& p);
+constexpr size_t kRaceFormatArgs = 9;
+void raceFormatArgs(const racelogic::Format& f, uint8_t (&out)[kRaceFormatArgs]);
+// The arguments of kCmdRaceFormat; false if out of range (racelogic::valid).
+bool raceFormatArgs(const Poll& p, racelogic::Format& out);
 constexpr size_t kPowerArgs = 5;
 void powerArgs(const hw::PowerSettings& s, uint8_t (&out)[kPowerArgs]);
 // The arguments of kCmdPower; false if out of range (powerlogic::valid).
@@ -226,10 +279,11 @@ private:
     Pass kept_[kKept];
     // What the last status said that the base acts on, and when it is due.
     struct Said {
-        uint8_t race = 0xFF, seatsOn = 0, seatsSum = 0;
+        uint8_t race = 0xFF, seatsOn = 0, seatsSum = 0, raceSum = 0;
         uint32_t raceStartMs = 0;
         bool operator!=(const Said& o) const {
-            return race != o.race || seatsOn != o.seatsOn || seatsSum != o.seatsSum || raceStartMs != o.raceStartMs;
+            return race != o.race || seatsOn != o.seatsOn || seatsSum != o.seatsSum || raceSum != o.raceSum ||
+                   raceStartMs != o.raceStartMs;
         }
     } said_;
     unsigned statusLeft_ = 0, sinceStatus_ = 0;

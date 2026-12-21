@@ -100,10 +100,12 @@ can start races and change the timer's seats.
 - **In LiveTime or another LapRF program:** the base station answers as a
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the
-  timer's own times; frequencies and trigger levels set there are sent to
-  the timer, and changes made elsewhere reach the program the next time it
-  reads the seats. The live signal levels and race start and stop are not
-  passed on yet: the timer's own race state stays on the page.
+  timer's own times, every pass made since the program connected, also
+  those the link brings late after an outage; frequencies and trigger levels
+  set there are sent to the timer, and changes made elsewhere reach the
+  program the next time it reads the seats. While the program runs a race,
+  the timer stays awake and takes no update, and the page shows it and
+  starts no round of its own. The live signal levels are not passed on yet.
 - **On a computer, over the USB serial port:** run
   `python3 host/gate_bridge.py`, which serves the page at
   <http://localhost:8080> over the USB serial port (needs pyserial; `--port`
@@ -122,9 +124,17 @@ settings and hardware. Its Signal view shows each channel's 5.8 GHz level
 against its trigger level, and the link button in the header rates the gate
 link as strong, good, weak or no link.
 
-The page keeps pilot names, colours and lap rules in the browser; the seats
-(on, frequency, trigger level) are the timer's own and are set over the link.
-Lap times come from the timer's clock, not from when packets arrive.
+The page keeps pilot names and colours in the browser; the seats (on,
+frequency, trigger level) and the race session (its format and rounds,
+`firmware/src/race_logic.h`) are the timer's own and are set over the link.
+The base station reads the session in pages whenever the timer's status
+says it changed. Lap times come from the timer's clock, not from when
+packets arrive; `timer.utc` gives the time of day from the timer's GPS.
+
+**Update the base station before the timer.** A base station from before
+the race session refuses the newer timer's status: passes and commands
+still work, but its page loses the timer's battery, GPS and race state. A
+new base station works with an older timer.
 
 ## Updating the timer over the link
 

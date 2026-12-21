@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Shown on the status page and in the update reply.
-set(PROJECT_VER "1.2.3-laprf.eth.2+c5laptimer")
+set(PROJECT_VER "0.1.0-alpha.1+c5laptimer")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(c5laptimer)

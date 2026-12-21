@@ -196,6 +196,9 @@ void drain(void (*feed)(uint8_t byte)) {
         for (size_t i = 0; i < n; ++i) feed(buf[i]);
 }
 
+bool clientConnected() { return connected; }
+uint32_t connectionCount() { return connections; }
+
 size_t describe(char* out, size_t cap) {
     if (!cap) return 0;
     Outbox::Stats s = outbox ? outbox->stats() : Outbox::Stats{};

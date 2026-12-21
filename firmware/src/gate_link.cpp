@@ -12,14 +12,25 @@ constexpr size_t kCommon = 6;
 constexpr size_t kPassBytes = 9;
 constexpr size_t kPowerBytes = 8;
 constexpr size_t kGpsBytes = 2;
-constexpr size_t kStatusBody = kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs;
+constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and milliseconds (2)
+constexpr size_t kBatPctBytes = 1;
+constexpr size_t kStatusBody =
+    kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
-constexpr size_t kPowerStatusBytes = kStatusBody - kSavingArgs;   // before the power saving settings
+constexpr size_t kRaceStatusEnd = kStatusBody - kBatPctBytes;           // before the battery percent
+constexpr size_t kSavingStatusBytes = kRaceStatusEnd - kRaceStatusBytes;   // before the race part
+constexpr size_t kPowerStatusBytes = kSavingStatusBytes - kSavingArgs;   // before the power saving settings
 constexpr size_t kPollLinkStatusBytes = kCommon + 11 + kSeats + 3;    // before the power
 constexpr size_t kSumStatusBytes = kCommon + 11 + kSeats + 1;   // before the poll's SNR and count
 constexpr size_t kLevelsStatusBytes = kCommon + 11 + kSeats;    // before seatsSum
 constexpr size_t kOldStatusBytes = kCommon + 11;               // before the levels
 constexpr size_t kSlotBytes = 4;
+constexpr size_t kRoundBytes = 15;
+constexpr size_t kRaceHeaderBody = kCommon + 1 + 2 + kRaceFormatArgs + 4 + 1;
+constexpr size_t kRoundsBody = kCommon + 2 + kRoundsPerReply * kRoundBytes;
+static_assert(lorapkt::kHeader + kRaceHeaderBody <= kLongestReply && lorapkt::kHeader + kRoundsBody <= kLongestReply,
+              "race replies within kLongestReply");
+static_assert(racelogic::kRounds <= 255, "round indexes fit a byte");
 static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
 static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
 static_assert(kStatusBody <= lorapkt::kMaxBody, "status fits one packet");
@@ -117,6 +128,54 @@ bool readSaving(In& i, hw::SavingSettings& s) {
     return !(flags & ~(kSavingRest | kSavingEthOff | kSavingGpsSleep)) && saving::valid(s);
 }
 
+void writeFormat(Out& o, const racelogic::Format& f) {
+    o.u8((uint8_t)((f.endBy == racelogic::EndBy::Time ? 1 : 0) | (f.holeshot ? 2 : 0) | ((uint8_t)f.rank & 3) << 2));
+    o.u8(f.laps);
+    o.u8(f.mins);
+    o.u16(f.autoS);
+    o.u8(f.delayMinS);
+    o.u8(f.delayMaxS);
+    o.u16(f.minLapDs);
+}
+
+// False for an unknown flag or a value out of range (racelogic::valid).
+bool readFormat(In& i, racelogic::Format& f) {
+    uint8_t flags = i.u8();
+    f.endBy = flags & 1 ? racelogic::EndBy::Time : racelogic::EndBy::Laps;
+    f.holeshot = flags & 2;
+    f.rank = (racelogic::Rank)(flags >> 2 & 3);
+    f.laps = i.u8();
+    f.mins = i.u8();
+    f.autoS = i.u16();
+    f.delayMinS = i.u8();
+    f.delayMaxS = i.u8();
+    f.minLapDs = i.u16();
+    return !(flags & ~0x0F) && racelogic::valid(f);
+}
+
+void writeRound(Out& o, const racelogic::Round& r) {
+    o.u16(r.n);
+    o.u8((uint8_t)((r.final ? 1 : 0) | (r.endBy == racelogic::EndBy::Time ? 2 : 0) | (r.holeshot ? 4 : 0)));
+    o.u8(r.laps);
+    o.u8(r.mins);
+    o.u16(r.minLapDs);
+    o.u32(r.startMs);
+    o.u32(r.endMs);
+}
+
+void readRound(In& i, racelogic::Round& r) {
+    r.n = i.u16();
+    uint8_t flags = i.u8();
+    r.final = flags & 1;
+    r.endBy = flags & 2 ? racelogic::EndBy::Time : racelogic::EndBy::Laps;
+    r.holeshot = flags & 4;
+    r.laps = i.u8();
+    r.mins = i.u8();
+    r.minLapDs = i.u16();
+    r.startMs = i.u32();
+    r.endMs = i.u32();
+}
+
 void writeGps(Out& o, const hw::GpsBrief& g) {
     int sats = g.sats.known ? (g.sats.value > 31 ? 31 : g.sats.value < 0 ? 0 : g.sats.value) : 0;
     o.u8((uint8_t)(sats | (g.fix ? 0x20 : 0) | (uint8_t)g.receiver << 6));
@@ -172,7 +231,9 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     out.race = i.u8();
     switch (in.type) {
     case lorapkt::kTypeGateStatus:
-        if (in.len != kStatusBody && in.len != kPowerStatusBytes && in.len != kPollLinkStatusBytes &&
+        if (in.len != kStatusBody && in.len != kRaceStatusEnd && in.len != kSavingStatusBytes &&
+            in.len != kPowerStatusBytes &&
+            in.len != kPollLinkStatusBytes &&
             in.len != kSumStatusBytes &&
             in.len != kLevelsStatusBytes && in.len != kOldStatusBytes)
             return false;
@@ -191,7 +252,39 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         }
         out.havePower = in.len >= kPowerStatusBytes;
         if (out.havePower) readPower(i, out.power), readGps(i, out.gps);
-        if (in.len == kStatusBody) out.haveSaving = readSaving(i, out.saving);
+        if (in.len >= kSavingStatusBytes) out.haveSaving = readSaving(i, out.saving);
+        out.haveRace = in.len >= kRaceStatusEnd;
+        if (out.haveRace) {
+            out.raceSum = i.u8();
+            uint32_t s = i.u32();
+            uint16_t ms = i.u16();
+            out.utcMs = (uint64_t)s * 1000 + ms;
+        }
+        if (in.len == kStatusBody) {   // the timer's own estimate (powerlogic::BatteryGauge)
+            uint8_t pct = i.u8();
+            out.power.batPct = hw::Opt<int>();
+            if (pct <= 100 && out.power.batMv.known) out.power.batPct.set(pct);
+        }
+        return true;
+    case lorapkt::kTypeGateRace:
+        if (in.len < kCommon + 2) return false;
+        out.first = i.u8();
+        if (out.first == kRaceHeader) {
+            if (in.len != kRaceHeaderBody) return false;
+            out.session = i.u8();
+            uint8_t st = i.u8();
+            if (st > (uint8_t)racelogic::State::Waiting) return false;
+            out.raceState = (racelogic::State)st;
+            if (!readFormat(i, out.format)) return false;
+            out.nextMs = i.u32();
+            out.roundCount = i.u8();
+            return out.roundCount <= racelogic::kRounds;
+        }
+        out.count = i.u8();
+        if (out.count > kRoundsPerReply || in.len != kCommon + 2 + out.count * kRoundBytes ||
+            out.first + out.count > racelogic::kRounds)
+            return false;
+        for (unsigned k = 0; k < out.count; ++k) readRound(i, out.rounds[k]);
         return true;
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
@@ -280,9 +373,23 @@ bool savingArgs(const Poll& p, hw::SavingSettings& out) {
 }
 
 bool raceStartDelay(const Poll& p, uint16_t* ms) {
-    if (p.cmd != kCmdRaceStart || p.argLen != 2) return false;
+    if (p.cmd != kCmdRaceStart || (p.argLen != 2 && p.argLen != 3)) return false;
+    if (p.argLen == 3 && (p.args[2] < 1 || p.args[2] > 50)) return false;
     *ms = (uint16_t)(p.args[0] | (p.args[1] << 8));
     return true;
+}
+
+uint8_t raceStartFinalLaps(const Poll& p) { return p.cmd == kCmdRaceStart && p.argLen == 3 ? p.args[2] : 0; }
+
+void raceFormatArgs(const racelogic::Format& f, uint8_t (&out)[kRaceFormatArgs]) {
+    Out o{out};
+    writeFormat(o, f);
+}
+
+bool raceFormatArgs(const Poll& p, racelogic::Format& out) {
+    if (p.cmd != kCmdRaceFormat || p.argLen != kRaceFormatArgs) return false;
+    In i{p.args};
+    return readFormat(i, out);
 }
 
 void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
@@ -322,6 +429,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     now.seatsOn = s.seatsOn;
     now.seatsSum = sum;
     now.raceStartMs = s.raceStartMs;
+    now.raceSum = raceSum(s.session.changes);
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
     if (otaCmd(p.cmd)) {
@@ -338,6 +446,22 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
             const Slot& sl = s.slots[first + k];
             o.u16((uint16_t)((sl.mhz & 0x7FFF) | (sl.on ? 0x8000 : 0)));
             o.u16(sl.threshold);
+        }
+    } else if (p.cmd == kCmdGetRace && p.argLen == 1 &&
+               (p.args[0] == kRaceHeader || p.args[0] < s.session.count)) {
+        type = lorapkt::kTypeGateRace;
+        o.u8(p.args[0]);
+        if (p.args[0] == kRaceHeader) {
+            o.u8(s.session.id);
+            o.u8((uint8_t)s.session.state);
+            writeFormat(o, s.session.format);
+            o.u32(s.session.nextMs);
+            o.u8((uint8_t)s.session.count);
+        } else {
+            unsigned n = s.session.count - p.args[0];
+            if (n > kRoundsPerReply) n = kRoundsPerReply;
+            o.u8((uint8_t)n);
+            for (unsigned k = 0; k < n; ++k) writeRound(o, s.session.rounds[p.args[0] + k]);
         }
     } else if (waiting()) {
         type = lorapkt::kTypeGatePasses;
@@ -366,6 +490,10 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         writePower(o, s.power);
         writeGps(o, s.gps);
         writeSaving(o, s.saving);
+        o.u8(now.raceSum);
+        o.u32((uint32_t)(s.utcMs / 1000));
+        o.u16((uint16_t)(s.utcMs % 1000));
+        o.u8(s.power.batPct.known ? clampU8(s.power.batPct.value) : 255);
     } else {
         type = lorapkt::kTypeGateIdle;
     }

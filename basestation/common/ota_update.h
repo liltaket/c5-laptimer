@@ -46,6 +46,7 @@ public:
     static constexpr unsigned kMaxParts = 8;
     static constexpr unsigned kBurst = 24;                 // pieces before an ack
     static constexpr uint32_t kInfoEveryMs = 700;          // asks for the timer's update state
+    static constexpr uint32_t kAbortAgainMs = 3000;        // a lost abort told again
     static constexpr uint32_t kRestartMs = 30000;          // per step, the longest it may take
     static constexpr uint32_t kPrepareMs = 90000;
     static constexpr uint32_t kVerifyMs = 30000;
@@ -129,6 +130,8 @@ private:
     uint16_t bootAtStep_ = 0, peekedBoot_ = 0;
     uint8_t oldId_[ota::kIdBytes] = {};
     bool commandSent_ = false, aborted_ = false;
+    bool abortOwed_ = false;     // the timer has not shown yet that it took the abort
+    uint16_t abortBoot_ = 0;     // its boot when it was told
     // fast and send
     air::Modulation want_ = air::kModulation, modemHas_ = air::kModulation;
     unsigned mode_ = 0, tries_ = 0, fallbacks_ = 0;

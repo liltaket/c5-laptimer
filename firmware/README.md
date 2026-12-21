@@ -108,7 +108,14 @@ The battery shows as `timer.power` in `/api/state`, and the GPS in short as
 `timer.gps`, the same on the timer and on a base station over LoRa (there
 without the PoE, input and system voltages and the TS pin). A full battery
 on outside power looks like none to the charger. `battery` is then null
-until one has been seen since the timer last lost power. Charging stops
+until one has been seen since the timer last lost power. `bat_pct` is an
+estimate from the voltage (the charger cannot measure the current out of
+the cells): the reading corrected for the current through the cells, on a
+typical Li-ion curve with 0 % at the 3.3 V cut-off, smoothed, and held so
+it only falls on battery and only rises while charging. Near full it
+follows the falling charge current instead, up to the percent of the set
+full voltage (about 90 % at 4096 mV) (`src/power_logic.h`,
+`BatteryGauge`). Not calibrated on these cells. Charging stops
 while the timer's own temperature is below 25 C and starts again above
 28 C (`cold`). The chip runs 25-30 C above the room, so this is about 0 C
 around the timer: lithium cells must not be charged colder, and the board
@@ -156,6 +163,7 @@ nobody can reach it then.
 | `src/scan_core.cpp` | the scan over the seats: retune, dump, filter, RSSI |
 | `src/timing.cpp` | scan -> LapRF core -> LapRF over TCP, web GUI and LEDs |
 | `src/rest.cpp`, `src/rest_logic.h` | rest on battery: when, the looks that wake it |
+| `src/race.cpp`, `src/race_logic.h` | the timer's own race: rounds, their end and auto-start, kept in RAM for the session |
 | `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |
 | `src/laprf_tcp.cpp`, `src/laprf_outbox.cpp` | LapRF over TCP and its output queue |
 | `src/eth.cpp`, `src/eth_power.h`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet and its power on battery, status, log and update pages, network name |

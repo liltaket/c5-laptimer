@@ -1,6 +1,5 @@
 #include "timing.h"
 
-#include <atomic>
 #include <stdio.h>
 #include <string.h>
 
@@ -12,7 +11,6 @@
 #include "laprf_usb.h"
 #include "leds.h"
 #include "lora.h"
-#include "gate_link.h"
 #include "nvs.h"
 #include "race.h"
 #include "rest.h"
@@ -99,17 +97,14 @@ void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
     laprfCore.sample((uint8_t)slot, rssi, now - age);
 }
 
-std::atomic<uint8_t> raceState{0};   // 0 stopped (laprf::Core::onRaceState: a LapRF client's race)
 bool fed = false;        // LapRF bytes from a client since the last step
 
-void onRaceState(uint8_t state) {
-    raceState = state;
-    leds::raceState(state);
-}
+void onRaceState(uint8_t state) { race::setLapRFRace(state); }
 
 void onPass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
     rest::activity((int64_t)peakMonoUs);
     webui::pass(slot, peakMonoUs, peak);
+    race::pass(slot, peakMonoUs);
     lora::pass(slot, peakMonoUs, peak);
 }
 
@@ -145,12 +140,7 @@ void step() {
     laprfCore.tick((uint64_t)esp_timer_get_time());
 }
 
-bool raceRunning() {
-    uint8_t ownRace;
-    uint32_t startMs;
-    race::snapshot(&ownRace, &startMs);
-    return raceState.load() != 0 || ownRace != gate::kRaceStopped;
-}
+bool raceRunning() { return race::active(); }
 
 uint32_t sampleCount() { return scanner ? scanner->samples : 0; }
 bool scanning() { return scanner && scanner->state() == scan::State::Scan; }

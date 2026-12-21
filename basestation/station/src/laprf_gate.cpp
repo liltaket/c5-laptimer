@@ -6,6 +6,7 @@
 
 #include "esp_mac.h"
 #include "esp_timer.h"
+#include "laprf_bridge.h"
 #include "../../../firmware/src/laprf_tcp.h"
 #include "../../../firmware/src/laprf_usb.h"
 
@@ -13,7 +14,6 @@ namespace laprfGate {
 namespace {
 
 constexpr int kTcpPriority = 2;              // above loop() (1): it only moves bytes
-constexpr uint32_t kFreshPassMs = 10000;     // older passes (kept from before) are not reported
 constexpr uint32_t kSeatAnswerMs = 6000;     // a seat change the timer has not shown by then is undone
 
 struct Port : laprf::Port {
@@ -37,8 +37,11 @@ Seat agreed[laprf::kSeats];   // what both sides last had
 Seat asked[laprf::kSeats];    // sent to the timer, not yet shown back
 bool asking[laprf::kSeats] = {};
 uint32_t askedMs[laprf::kSeats] = {};
-uint32_t nextPass = 1;        // the link's number of the next pass to look at
-uint32_t reported = 0, skipped = 0, seatsToTimer = 0, seatsFromTimer = 0, seatsUndone = 0;
+bridge::PassFeed passes;
+uint32_t reported = 0, seatsToTimer = 0, seatsFromTimer = 0, seatsUndone = 0;
+uint32_t connection = 0;      // laprftcp::connectionCount() of the client
+uint8_t clientRace = 0;       // its race state (core.onRaceState)
+bridge::RaceTeller teller;
 
 uint64_t nowUs() { return (uint64_t)esp_timer_get_time(); }
 
@@ -111,24 +114,27 @@ void syncSeats(uint32_t nowMs) {
     haveSeats = true;
 }
 
-void reportPasses(uint32_t nowMs, uint64_t now) {
-    for (; nextPass <= link->passCount(); ++nextPass) {
-        const base::StoredPass* p = link->pass(nextPass);
-        if (!p) continue;   // fell out of the link's ring
-        uint32_t localMs;
-        if (p->boot != link->boot()) {
-            ++skipped;
-            continue;
-        }
-        if (!link->toLocalMs(p->pass.ms, &localMs)) return;   // no clock yet: try again
-        uint32_t age = nowMs - localMs;
-        if ((int32_t)age < 0) age = 0;   // a few ms ahead from jitter
-        if (age > kFreshPassMs) {
-            ++skipped;
-            continue;
-        }
-        if (core.reportPass(p->pass.seat, now - (uint64_t)age * 1000, p->pass.peak)) ++reported;
+void onRaceState(uint8_t state) { clientRace = state; }
+
+// A new client, and its race to the page and the timer.
+void followClient(uint32_t nowMs) {
+    uint32_t c = laprftcp::connectionCount();
+    if (c != connection) {
+        connection = c;
+        passes.connected(nowMs);
+        clientRace = 0;   // the last client's
     }
+    bool connected = laprftcp::clientConnected();
+    uint8_t race = connected ? clientRace : 0;
+    link->setLapRF(connected, race);
+    if (teller.due(race, link->boot(), nowMs) && link->command(gate::kCmdLapRFRace, &race, 1, nowMs))
+        teller.told(race, link->boot(), nowMs);
+}
+
+void reportPasses(uint32_t nowMs, uint64_t now) {
+    passes.feed(*link, nowMs, [now](uint8_t seat, uint32_t ageMs, uint16_t peak) {
+        if (core.reportPass(seat, now - (uint64_t)ageMs * 1000, peak)) ++reported;
+    });
 }
 
 }  // namespace
@@ -138,6 +144,7 @@ void begin(base::Link& l) {
     uint8_t mac[6] = {};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     core.setDecoderId(laprf::decoderIdFromMac(mac));
+    core.onRaceState = onRaceState;
     core.begin(nowUs(), true, 0, 3200, true);   // LiveTime's escapes, as the timer
     laprftcp::begin(kTcpPriority);
 }
@@ -147,6 +154,7 @@ void loop(uint32_t nowMs) {
     uint64_t now = nowUs();
     laprftcp::drain(feed);
     syncSeats(nowMs);
+    followClient(nowMs);
     reportPasses(nowMs, now);
     core.tick(now);
 }
@@ -155,7 +163,7 @@ size_t describe(char* out, size_t cap) {
     int n = snprintf(out, cap,
                      "{\"passes\":%lu,\"skipped\":%lu,\"seats_to_timer\":%lu,\"seats_from_timer\":%lu,"
                      "\"seats_undone\":%lu}",
-                     (unsigned long)reported, (unsigned long)skipped, (unsigned long)seatsToTimer,
+                     (unsigned long)reported, (unsigned long)passes.skipped(), (unsigned long)seatsToTimer,
                      (unsigned long)seatsFromTimer, (unsigned long)seatsUndone);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }

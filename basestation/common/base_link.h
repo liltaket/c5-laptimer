@@ -14,7 +14,17 @@
 //                             cmd=saving[&rest=0|1][&rest_min=1-240]
 //                             [&looks_per_s=1-8][&eth_off=0|1]
 //                             [&gps_sleep=0|1], what is left out unchanged
-//                             (firmware/src/saving_logic.h)
+//                             (firmware/src/saving_logic.h) |
+//                             cmd=start[&delay=ms][&final=1&laps=1-50]
+//                             (without delay the timer's format's random
+//                             one) | cmd=format&... | cmd=session
+//                             (firmware/src/race_json.h)
+//
+// timer.utc is UTC at timer.now from the timer's GPS, or null; timer.laprf
+// this base station's LapRF client (laprf_gate.h); race the timer's race
+// session as the timer reports it (firmware/src/race_json.h), null from an
+// older timer or before it is read. The session is read in pages
+// (kCmdGetRace) whenever the status says it changed.
 //
 // timer.power, timer.gps and timer.saving are hw::formatPower's,
 // hw::formatGps's and hw::formatSaving's
@@ -30,6 +40,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../../firmware/src/form.h"
 #include "../../firmware/src/gate_link.h"   // the timer's end of the link, shared
 
 namespace base {
@@ -106,7 +117,16 @@ public:
     }
     // A random number for this start of the base station: pass numbers start
     // again with it, so a page that sees a new one asks for them from 0.
-    void setRun(uint32_t run) { run_ = run; }
+    void setRun(uint32_t run) {
+        run_ = run;
+        random_ = run ? run : 1;
+    }
+    // This base station's LapRF client (laprf_gate.h): whether one is
+    // connected and its race state. A race keeps the link busy.
+    void setLapRF(bool client, uint8_t race) {
+        lapRFClient_ = client;
+        lapRFRace_ = race;
+    }
 
     // Queues a command for the timer; false if the queue is full. Race
     // starts and stops, and update commands (ota_update.h), go ahead of
@@ -150,6 +170,9 @@ public:
     bool busy(uint32_t nowMs) const;
     uint16_t boot() const { return boot_; }
     uint8_t race() const { return race_; }
+    // Why a race keeps the timer from a firmware update now, or null: a
+    // round, auto-start counting down, or this base station's LapRF client.
+    const char* raceHold() const;
     uint32_t passCount() const { return nextN_ - 1; }
     const StoredPass* pass(uint32_t n) const;
     // The timer's seats once all have been read back, else null.
@@ -159,6 +182,13 @@ public:
     // seen, the reply that came quickest; it may creep up 1 ms per 10 s, as
     // the two crystals drift apart.
     bool toLocalMs(uint32_t timerMs, uint32_t* localMs) const;
+    // The timer's race session as last read, null before (or from an older
+    // timer); rounds the oldest first.
+    const racelogic::Format* raceFormat() const { return haveRace_ && haveFormat_ ? &format_ : nullptr; }
+    unsigned roundCount() const { return haveRace_ && haveFormat_ ? heldRounds_ : 0; }
+    const racelogic::Round& round(unsigned i) const { return rounds_[i]; }
+    // Whether the session as held is the one the timer's last status named.
+    bool raceCurrent() const { return haveRace_ && haveFormat_ && syncedSum_ == raceSum_; }
     unsigned pendingCommands() const { return cmdCount_; }
     uint32_t failedCommands() const { return cmdFailed_; }
 
@@ -174,6 +204,10 @@ private:
     void store(const gate::Pass& p);
     void popCommand();
     bool slotsAsked() const;   // a seat read or change still queued
+    bool raceAsked() const;    // a read of the session still queued
+    void followRace(uint32_t nowMs);
+    void storeRace(const gate::Reply& r);
+    uint32_t random();
     void lostPoll(uint32_t nowMs);
     uint32_t latest(uint32_t nowMs) {
         if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) latestMs_ = nowMs, haveLatest_ = true;
@@ -203,6 +237,25 @@ private:
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received
+    // the timer's race session (kCmdGetRace)
+    bool haveRace_ = false;      // the status carries the race part (not an older timer)
+    uint8_t raceSum_ = 0;        // as the last status said
+    uint8_t syncedSum_ = 0;      // the sum the session held was read for, 0 none
+    uint8_t fetchingSum_ = 0;    // the sum a read under way is for, 0 none
+    bool needHeader_ = false;
+    bool haveFormat_ = false;    // a header has come this boot
+    uint8_t session_ = 0;
+    racelogic::State raceState_ = racelogic::State::Idle;
+    racelogic::Format format_;
+    uint32_t nextMs_ = 0;
+    unsigned timerRounds_ = 0;   // the timer's round count, from the header
+    unsigned heldRounds_ = 0;    // rounds_ read, from index 0
+    unsigned fetchFrom_ = 0;     // the next round index to read
+    racelogic::Round rounds_[racelogic::kRounds];
+    uint64_t utcMs_ = 0;         // UTC at timerMs_, 0 unknown
+    bool lapRFClient_ = false;
+    uint8_t lapRFRace_ = 0;
+    uint32_t random_ = 1;
     // the link
     bool awaiting_ = false, sentDone_ = false;
     uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
@@ -251,8 +304,10 @@ private:
 };
 
 // Form helpers (shared with the HTTP glue): the value of key in
-// "a=1&b=2", false if absent or not a whole number.
-bool formInt(const char* form, const char* key, long* out);
-bool formText(const char* form, const char* key, char* out, size_t cap);
+// "a=1&b=2", false if absent or not a whole number (firmware/src/form.h).
+inline bool formInt(const char* form, const char* key, long* out) { return form::integer(form, key, out); }
+inline bool formText(const char* form, const char* key, char* out, size_t cap) {
+    return form::text(form, key, out, cap);
+}
 
 }  // namespace base

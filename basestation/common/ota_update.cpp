@@ -34,7 +34,7 @@ const char* errorText(ota::Error e) {
     case ota::Error::None: return "no error";
     case ota::Error::BadManifest: return "the timer does not understand the update (firmware too old?)";
     case ota::Error::BadSignature: return "the update is not signed with the timer's key";
-    case ota::Error::Racing: return "a race is running, or passes wait to be sent";
+    case ota::Error::Racing: return "a race, auto-start or LiveTime is running, or passes wait to be sent";
     case ota::Error::Battery: return "the timer's battery is too low for an update";
     case ota::Error::OnTrial: return "the timer's image is still on trial";
     case ota::Error::TooBig: return "the image is larger than the timer's app slot";
@@ -163,7 +163,7 @@ bool Updater::start(uint32_t nowMs, const char** why) {
     rate_ = 0;
     rateMs_ = rateBytes_ = 0;
     holdUntilMs_ = 0;
-    aborted_ = false;
+    aborted_ = abortOwed_ = false;
     link_.quiet(true);
     step_ = Step::Idle;
     log(nowMs, "update of %s", manifest_[0].version);
@@ -208,8 +208,9 @@ void Updater::fail(uint32_t nowMs, const char* why) {
     // A timer in update mode (or on the way) is told to leave it.
     if (!aborted_ && (inUpdate || failedAt_ == Step::Restart || failedAt_ == Step::Prepare ||
                       failedAt_ == Step::Fast || failedAt_ == Step::Send || failedAt_ == Step::Verify)) {
-        aborted_ = true;
-        link_.command(gate::kCmdOtaAbort, nullptr, 0, nowMs);
+        aborted_ = abortOwed_ = true;
+        abortBoot_ = link_.boot();
+        ask(gate::kCmdOtaAbort, nullptr, 0, nowMs);
     }
     link_.quiet(false);
 }
@@ -251,7 +252,7 @@ void Updater::check(uint32_t nowMs) {
     const ota::Info& i = link_.otaInfo();
     if (i.updateMode) return fail(nowMs, "the timer is still in update mode from before: told to leave it, try again");
     if (i.onTrial) return fail(nowMs, "the timer's image is still on trial: wait until it is kept");
-    if (link_.race() != gate::kRaceStopped) return fail(nowMs, "a race is running");
+    if (const char* why = link_.raceHold()) return fail(nowMs, why);
     const hw::Power* p = link_.power();
     if (p && !ota::batteryAllows(*p)) return fail(nowMs, "the timer's battery is too low: charge it first");
     if (link_.waiting()) {   // passes still coming in: they go first
@@ -422,6 +423,16 @@ void Updater::tick(uint32_t nowMs) {
             break;
         }
         if (nowMs - stepMs_ > kSettleMs + kConfirmMs) fail(nowMs, "the timer did not keep the new image");
+        break;
+    case Step::Failed:
+        // The abort may have been lost with the link (a command expires
+        // after kCmdExpireMs): told again until the timer starts anew or
+        // answers out of update mode.
+        if (!abortOwed_) break;
+        if (link_.boot() != abortBoot_ || (fresh() && link_.otaBoot() == link_.boot() && !i.updateMode))
+            abortOwed_ = false;
+        else if (link_.linkUp(nowMs) && !link_.pendingCommands() && nowMs - askMs_ >= kAbortAgainMs)
+            ask(gate::kCmdOtaAbort, nullptr, 0, nowMs);
         break;
     default:
         break;

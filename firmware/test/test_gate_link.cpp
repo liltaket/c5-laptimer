@@ -93,13 +93,20 @@ static void testRoundTrip() {
     state.slots[7].on = true;
     CHECK(seatsSum(state.slots) != sum);
 
-    // Statuses from older timers still decode: without the poll's SNR and
-    // count, without the checksum, and without the levels.
+    // Statuses from older timers still decode: without the race part, the
+    // power saving settings, the power, the poll's SNR and count, the
+    // checksum, and the levels.
     uint8_t buf[sx::kMaxPayload];
     size_t n = st.reply(q, state, 9, buf, sizeof buf);
     lorapkt::Packet pkt;
     CHECK(lorapkt::decode(buf, n, pkt));
-    CHECK(decodeReply(pkt, r) && r.havePower && r.haveSaving && r.saving.restMin == 15 && r.saving.gpsSleep);
+    CHECK(decodeReply(pkt, r) && r.havePower && r.haveSaving && r.saving.restMin == 15 && r.saving.gpsSleep &&
+          r.haveRace);
+    CHECK(r.power.batPct.value == state.power.batPct.value);   // the timer's own estimate
+    pkt.len -= 1;   // before the battery percent: from the voltage instead
+    CHECK(decodeReply(pkt, r) && r.haveRace && r.power.batPct.value == powerlogic::percent(r.power.batMv.value));
+    pkt.len -= 7;   // before the race session's change count and UTC
+    CHECK(decodeReply(pkt, r) && r.haveSaving && !r.haveRace);
     pkt.body[pkt.len - 2] = 0;   // rest_min 0: out of range, so unknown
     CHECK(decodeReply(pkt, r) && r.havePower && !r.haveSaving);
     pkt.body[pkt.len - 2] = 15;
@@ -233,7 +240,7 @@ static void testPower() {
     p.poeMv.set(300);
     p.sysMv.set(3700);
     p.batMv.set(3711);
-    p.batPct.set(22);
+    p.batPct.set(22);   // the gauge's, not the voltage's (percent(3711) is about 29)
     p.source = hw::Source::Battery;
     p.charge = hw::Charge::None;
     p.chargeMa.set(0);
@@ -248,7 +255,7 @@ static void testPower() {
     Reply r = answer(st, poll(5, 0, 0, kCmdNone), state);
     CHECK(r.type == lorapkt::kTypeGateStatus && r.havePower);
     const hw::Power& q = r.power;
-    CHECK(q.batMv.value == 3720 && q.batPct.value == powerlogic::percent(3720));   // to 20 mV
+    CHECK(q.batMv.value == 3720 && q.batPct.value == 22);   // to 20 mV; the percent as the timer said
     CHECK(!q.poeMv.known && !q.sysMv.known && !q.vbusMv.known);                  // not carried
     CHECK(q.source == hw::Source::Battery && q.charge == hw::Charge::None && !q.low && q.turningOff);
     CHECK(q.chargeMa.value == 0 && q.faults.value == 0x40);
@@ -413,6 +420,121 @@ static void testRefused() {
     CHECK(!decodeReply(pkt, r));
 }
 
+// The race session: its change count and UTC in the status, its pages on
+// request, and the race commands' arguments.
+static void testRace() {
+    racelogic::Round rounds[5];
+    for (unsigned i = 0; i < 5; ++i) {
+        rounds[i].n = (uint16_t)(10 + i);
+        rounds[i].final = i == 4;
+        rounds[i].endBy = i == 1 ? racelogic::EndBy::Time : racelogic::EndBy::Laps;
+        rounds[i].laps = (uint8_t)(3 + i);
+        rounds[i].mins = 2;
+        rounds[i].holeshot = i != 2;
+        rounds[i].minLapDs = 35;
+        rounds[i].startMs = 100000 * (i + 1);
+        rounds[i].endMs = i == 4 ? 0 : 100000 * (i + 1) + 60000;
+    }
+    State s;
+    s.nowMs = 5000;
+    s.utcMs = 1797811200123ULL;   // 2026-12-21 at noon UTC and 123 ms
+    s.session.state = racelogic::State::Running;
+    s.session.format.endBy = racelogic::EndBy::Time;
+    s.session.format.holeshot = false;
+    s.session.format.rank = racelogic::Rank::Best3;
+    s.session.format.mins = 4;
+    s.session.format.autoS = 90;
+    s.session.format.delayMinS = 1;
+    s.session.format.delayMaxS = 7;
+    s.session.format.minLapDs = 42;
+    s.session.nextMs = 0;
+    s.session.count = 5;
+    s.session.rounds = rounds;
+    s.session.changes = 300;
+    s.session.id = 7;
+
+    Station st(kDefaultNet, 9);
+    uint8_t buf[sx::kMaxPayload];
+    CHECK(st.reply(poll(9, 0), s, 1, buf, sizeof buf) == kStatusBytes);
+    // A change to the session sends the status again at once.
+    s.session.changes = 301;
+    Reply r = answer(st, poll(9, 0), s);
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.haveSaving && r.haveRace && r.raceSum == raceSum(301) &&
+          r.utcMs == s.utcMs);
+    CHECK(raceSum(254) == 255 && raceSum(255) == 1);   // never 0
+    s.utcMs = 0;
+    s.session.changes = 310;
+    r = answer(st, poll(9, 0), s);
+    CHECK(r.haveRace && r.utcMs == 0);   // unknown
+
+    // The session's header page.
+    Poll get = poll(9, 0, 1, kCmdGetRace);
+    get.argLen = 1;
+    get.args[0] = kRaceHeader;
+    r = answer(st, overAir(get), s);
+    CHECK(r.type == lorapkt::kTypeGateRace && r.first == kRaceHeader && r.session == 7 &&
+          r.raceState == racelogic::State::Running);
+    CHECK(r.format == s.session.format && r.nextMs == 0 && r.roundCount == 5);
+    // Rounds, three at a time, then the rest.
+    get.args[0] = 0;
+    r = answer(st, get, s);
+    CHECK(r.type == lorapkt::kTypeGateRace && r.first == 0 && r.count == 3);
+    CHECK(r.rounds[1].n == 11 && r.rounds[1].endBy == racelogic::EndBy::Time && r.rounds[1].laps == 4 &&
+          r.rounds[1].holeshot && r.rounds[1].minLapDs == 35 && r.rounds[1].startMs == 200000 &&
+          r.rounds[1].endMs == 260000 && !r.rounds[1].final);
+    CHECK(!r.rounds[2].holeshot);
+    get.args[0] = 3;
+    r = answer(st, get, s);
+    CHECK(r.count == 2 && r.rounds[1].n == 14 && r.rounds[1].final && r.rounds[1].endMs == 0);
+    CHECK(st.reply(get, s, 1, buf, sizeof buf) <= kLongestReply);
+    get.args[0] = 0;
+    CHECK(st.reply(get, s, 1, buf, sizeof buf) <= kLongestReply);
+    // A round the timer no longer holds: no race reply.
+    get.args[0] = 5;
+    CHECK(answer(st, get, s).type != lorapkt::kTypeGateRace);
+
+    // The format as a command, and what it refuses.
+    uint8_t args[kRaceFormatArgs];
+    raceFormatArgs(s.session.format, args);
+    Poll set = poll(9, 0, 2, kCmdRaceFormat);
+    memcpy(set.args, args, sizeof args);
+    set.argLen = sizeof args;
+    racelogic::Format f;
+    CHECK(raceFormatArgs(overAir(set), f) && f == s.session.format);
+    set.args[1] = 0;   // no laps
+    CHECK(!raceFormatArgs(set, f));
+    set.args[1] = 3;
+    set.args[0] = 0x10;   // an unknown flag
+    CHECK(!raceFormatArgs(set, f));
+    set.args[0] = 0;
+    set.argLen = kRaceFormatArgs - 1;
+    CHECK(!raceFormatArgs(set, f));
+
+    // A race start, and a final's laps.
+    Poll start = poll(9, 0, 3, kCmdRaceStart);
+    start.args[0] = 0xB8, start.args[1] = 0x0B;   // 3000 ms
+    start.argLen = 2;
+    uint16_t delay = 0;
+    CHECK(raceStartDelay(start, &delay) && delay == 3000 && raceStartFinalLaps(start) == 0);
+    start.args[2] = 5;
+    start.argLen = 3;
+    CHECK(raceStartDelay(start, &delay) && raceStartFinalLaps(start) == 5);
+    start.args[2] = 0;
+    CHECK(!raceStartDelay(start, &delay));
+    start.args[2] = 51;
+    CHECK(!raceStartDelay(start, &delay));
+
+    // Race replies that do not add up are refused.
+    lorapkt::Packet pkt;
+    pkt.type = lorapkt::kTypeGateRace;
+    pkt.len = 8;
+    pkt.body[6] = 0;   // rounds from 0
+    pkt.body[7] = 1;   // says one, has none
+    CHECK(!decodeReply(pkt, r));
+    pkt.body[6] = kRaceHeader;
+    CHECK(!decodeReply(pkt, r));
+}
+
 int main() {
     testRoundTrip();
     testPassesAckAndResend();
@@ -423,6 +545,7 @@ int main() {
     testPower();
     testGps();
     testRefused();
+    testRace();
     printf("test_gate_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
