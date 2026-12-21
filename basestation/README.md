@@ -134,9 +134,15 @@ settings and hardware. Its Signal view shows each channel's 5.8 GHz level
 against its trigger level, and the link button in the header rates the gate
 link as strong, good, weak or no link.
 
-The page keeps pilot names and colours in the browser; the seats (on,
-frequency, trigger level) and the race session (its format and rounds,
-`firmware/src/race_logic.h`) are the timer's own and are set over the link.
+The page keeps the pilots in the browser: their names, who is here today, and
+the heats they fly in when there are more pilots than channels. It also keeps
+who flew each round, so results follow the pilot when a heat changes later.
+Another device has its own list and does not know these heats: run the race
+from one device, and read the results there.
+
+The seats (on, frequency, trigger level) and the race session (its format and
+rounds, `firmware/src/race_logic.h`) are the timer's own and are set over the
+link.
 The base station reads the session in pages whenever the timer's status
 says it changed. Lap times come from the timer's clock, not from when
 packets arrive; `timer.utc` gives the time of day from the timer's GPS.
