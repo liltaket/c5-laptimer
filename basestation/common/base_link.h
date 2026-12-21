@@ -166,6 +166,8 @@ public:
         bool idle = lastReplyIdle_ || !busy(nowMs);
         return replies_ && nowMs - lastReplyMs_ < linkLostMs_ + (idle ? 4 * kIdleGapMs : 0);
     }
+    // The timer answered within the last ms, whether or not the link counts as up.
+    bool heardWithin(uint32_t nowMs, uint32_t ms) const { return replies_ && nowMs - lastReplyMs_ < ms; }
     // Something for the timer to do soon (see kIdleGapMs).
     bool busy(uint32_t nowMs) const;
     uint16_t boot() const { return boot_; }

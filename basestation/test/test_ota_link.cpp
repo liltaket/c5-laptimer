@@ -485,6 +485,35 @@ static void testTimerSilentMidway() {
     CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
 }
 
+// The base station stalls a while (writing a package to flash) and polls
+// nothing: a start right after still goes, but not with the timer gone.
+static void testStartAfterStall() {
+    Timer t(1200);
+    Air a(t);
+    const char* why = nullptr;
+    CHECK(a.updater.load(&a.store, &why));
+    for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
+    a.run(2000);
+    a.now += 12000;
+    CHECK(!a.link.linkUp(a.now));
+    CHECK(a.updater.start(a.now, &why));
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
+
+    Timer t2(1300);
+    Air b(t2);
+    CHECK(b.updater.load(&b.store, &why));
+    for (uint32_t end = b.now + 20000; b.now < end && !b.link.linkUp(b.now);) b.step();
+    b.deaf = true;   // the timer went: a start soon after fails in its check, later it is refused
+    b.run(5000);
+    CHECK(b.updater.start(b.now, &why));
+    b.run(15000);
+    CHECK(b.updater.step() == base::Updater::Step::Failed && strstr(b.updater.error(), "no link"));
+    b.run(30000);
+    CHECK(!b.updater.start(b.now, &why) && strstr(why, "no link"));
+    CHECK(t2.boots == 1);
+}
+
 // The new image never answers: the bootloader goes back to the old one.
 static void testRolledBack() {
     Timer t(500);
@@ -585,6 +614,7 @@ int main() {
     testFastDropsMidway();
     testNoFastLink();
     testTimerSilentMidway();
+    testStartAfterStall();
     testRolledBack();
     testRefusals();
     testCancel();

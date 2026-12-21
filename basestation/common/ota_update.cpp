@@ -15,6 +15,10 @@ constexpr unsigned kModes = sizeof Updater::kFastModes / sizeof Updater::kFastMo
 constexpr uint8_t kPackageMagic[4] = {'C', '5', 'U', 'P'};
 constexpr uint8_t kPackageVersion = 1;
 constexpr uint32_t kCheckMs = 10000;
+// A start takes a link that answered this recently: writing a package to flash
+// holds the base station's loop for seconds, so it polled nothing meanwhile.
+// The check step finds out whether the timer is still there.
+constexpr uint32_t kStartHeardMs = 30000;
 constexpr uint32_t kTakeFastMs = 8000;    // the timer takes the fast modulation command
 constexpr uint32_t kAckTurnMs = 60;       // a burst's end to its ack's end, past the ack's own air time
 constexpr uint32_t kRoomWaitMs = 40;      // the timer had no room: ask again this much later
@@ -150,7 +154,7 @@ bool Updater::modemOk() const {
 bool Updater::start(uint32_t nowMs, const char** why) {
     if (active()) return *why = "an update is running", false;
     if (!store_) return *why = "no package loaded", false;
-    if (!link_.linkUp(nowMs)) return *why = "no link to the timer", false;
+    if (!link_.linkUp(nowMs) && !link_.heardWithin(nowMs, kStartHeardMs)) return *why = "no link to the timer", false;
     if (!modemOk()) return *why = "the base station's modem is too old for updates: flash it", false;
     startMs_ = nowMs;
     logCount_ = logNext_ = 0;
@@ -246,7 +250,8 @@ uint32_t Updater::acked() const {
 void Updater::check(uint32_t nowMs) {
     bool got = askInfo(nowMs);
     if (!got) {
-        if (nowMs - stepMs_ > kCheckMs) fail(nowMs, "the timer does not answer update requests (firmware too old?)");
+        if (nowMs - stepMs_ > kCheckMs)
+            fail(nowMs, link_.linkUp(nowMs) ? "the timer does not answer update requests (firmware too old?)" : "no link to the timer");
         return;
     }
     const ota::Info& i = link_.otaInfo();
