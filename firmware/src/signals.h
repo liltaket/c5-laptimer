@@ -17,6 +17,7 @@
 // first red, every fifth green, the rest white, the ones done dim.
 // The lab (/ledlab) sets any colour per LED at any level, to find which LED
 // is where and which levels are right, until kLabMs after its last change.
+// Every change of light eases in and out, scaled by perceived brightness.
 // Power saving picks Lights: All, only the events (passes, race, turning
 // off, and a short error blip every kBlipEveryMs), or Off.
 // The beep setting silences everything but the self-test, which is asked
@@ -131,6 +132,22 @@ private:
     uint8_t race_ = 0;
 };
 
+constexpr uint32_t kFrameMs = 20;   // between frames while anything moves
+
+// Eases every change between frames, a change of state too (a pass flash
+// back to the idle colour, an error coming), so nothing snaps: each channel
+// closes most of the gap within kSmoothMs.
+constexpr uint32_t kSmoothMs = 120;
+class Smoother {
+public:
+    // Turns f into the next step towards it; true while it is not there yet.
+    bool apply(Frame& f, uint32_t nowMs);
+
+private:
+    uint8_t last_[3 * kLeds] = {};
+    uint32_t lastMs_ = 0;
+};
+
 // Lengths, for the tests and leds.cpp.
 constexpr uint32_t kBootMs = 900;
 constexpr uint32_t kReadyMs = 300;
@@ -141,9 +158,12 @@ constexpr uint32_t kTestTonesMs = 800;
 constexpr uint32_t kTestStepMs = 1000;
 constexpr uint32_t kTestWalkMs = kSegments * kTestStepMs;
 constexpr uint32_t kBlipEveryMs = 5000, kBlipMs = 1000;
-// Breathing: lit, then a dip to kBreathLow of the level and back over the
-// last kBreathDipMs of every kBreathMs.
+// Blinks ease in over kRiseMs and out over kFallMs; the low-battery blinks
+// are kBlink2Ms each.
+constexpr int32_t kRiseMs = 200, kFallMs = 350, kBlink2Ms = 180;
+// Breathing: lit, then a dip to kBreathLow of the perceived brightness and
+// back over the last kBreathDipMs of every kBreathMs.
 constexpr uint32_t kBreathMs = 5000, kBreathDipMs = 1400;
-constexpr float kBreathLow = 0.25f;
+constexpr float kBreathLow = 0.3f;
 
 }  // namespace sig

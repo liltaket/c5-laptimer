@@ -65,6 +65,7 @@ struct State {
     sig::Player player;
     sig::Lab labNext;   // under lock: from lab() to the task
     sig::Frame frame;
+    sig::Smoother smooth;
     uint8_t pixels[3 * sig::kLeds];   // as last sent
     uint16_t toneHz;
 };
@@ -187,6 +188,7 @@ void task(void*) {
         wasOnline = online;
 
         uint32_t waitMs = st->player.render(now, look, status, st->frame);
+        if (st->smooth.apply(st->frame, now) && waitMs > sig::kFrameMs) waitMs = sig::kFrameMs;
         LabStatus ls;
         ls.on = st->player.labOn(now);
         if (ls.on) hot = false;

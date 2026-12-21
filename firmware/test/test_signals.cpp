@@ -1,6 +1,7 @@
 // What the LEDs and buzzer show (src/signals.cpp): priorities, the beep
 // setting, the charge gauge, the power-saving modes and the LED current
 // limit.
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -89,7 +90,7 @@ static void idleAndErrors() {
     sig::Status s;
     s.offline = true;
     CHECK(sig::topError(s) == sig::Error::Offline);
-    p.render(100, look(), s, f);
+    p.render(400, look(), s, f);
     CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));
     p.render(1100, look(), s, f);
     CHECK(lit(f) == 0);
@@ -122,7 +123,7 @@ static void passFlashAndBeep() {
     p.render(20050, look(false), s, f);
     CHECK(f.toneHz == 0);   // beep off
     p.pass(7, 30000);       // no colour for slot 7: the first pilot's
-    p.render(30010, look(), s, f);
+    p.render(30100, look(), s, f);
     CHECK(all(f, sig::kMaxLevel, 0, 0));
 }
 
@@ -135,18 +136,18 @@ static void race() {
     CHECK(f.toneHz == 0 && all(f, 0, 0, sig::kMaxLevel));
 
     p.raceState(1, 1000);
-    p.render(1010, look(), s, f);
+    p.render(1130, look(), s, f);
     CHECK(f.toneHz == 2700 && lit(f) == sig::kSegments / 3);
     p.render(1200, look(), s, f);
     CHECK(f.toneHz == 0);
-    p.render(1510, look(), s, f);
+    p.render(1630, look(), s, f);
     CHECK(f.toneHz == 2700 && lit(f) == 2 * sig::kSegments / 3);
-    p.render(2010, look(), s, f);
+    p.render(2130, look(), s, f);
     CHECK(lit(f) == sig::kSegments && all(f, sig::kMaxLevel, 0, 0));
     p.render(2600, look(), s, f);
     CHECK(f.toneHz == 3400 && all(f, 0, sig::kMaxLevel, 0));
     p.pass(0, 2700);   // the start sequence stays over a pass
-    p.render(2750, look(), s, f);
+    p.render(2600, look(), s, f);
     CHECK(all(f, 0, sig::kMaxLevel, 0) && f.toneHz == 3400);
     p.render(1000 + sig::kStartMs, look(), s, f);
     CHECK(!all(f, 0, sig::kMaxLevel, 0) && f.toneHz == 0);
@@ -155,12 +156,12 @@ static void race() {
     p.render(4010, look(), s, f);
     CHECK(f.toneHz == 2700);
     p.raceState(0, 4100);   // stop cuts the start short
-    p.render(4110, look(), s, f);
+    p.render(4200, look(), s, f);
     CHECK(f.toneHz == 2000 && all(f, sig::kMaxLevel, sig::kMaxLevel, sig::kMaxLevel));
     p.render(4100 + sig::kStopMs, look(), s, f);
     CHECK(f.toneHz == 0 && all(f, 0, 0, sig::kMaxLevel));
     p.raceState(1, 5000);   // without beeps: lights only
-    p.render(5010, look(false), s, f);
+    p.render(5130, look(false), s, f);
     CHECK(f.toneHz == 0 && lit(f) == sig::kSegments / 3);
 }
 
@@ -190,7 +191,7 @@ static void bootAndReady() {
     for (int k = 1; k < shown; ++k) CHECK(order[k] == order[k - 1] + 1);
     p.render(sig::kBootMs - 1, look(), s, f);
     CHECK(lit(f) == sig::kSegments);
-    p.render(sig::kBootMs + 1, look(), s, f);
+    p.render(2400, look(), s, f);
     CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // offline pattern after it
     s.offline = false;
     p.ready(5000);
@@ -273,7 +274,7 @@ static void chargeGauge() {
         CHECK(lit(f) == 5 && c[0] == 0 && c[2] == 0 && all9(f, c[1]));
         if (c[1] < lowest) lowest = c[1];
     }
-    CHECK(lowest == (int)(M * sig::kBreathLow));
+    CHECK(lowest == (int)(M * powf(sig::kBreathLow, 2.2f) + 0.5f));
     p.render(sig::kBreathMs, look(), s, f);
     CHECK(all9(f, M));
     s.batPct = 0;
@@ -310,14 +311,14 @@ static void chargeGauge() {
     s.charge = sig::Charge::Charging;
     s.batPct = -1;                            // percent unknown: the whole ring breathes
     p.render(sig::kBreathMs - sig::kBreathDipMs / 2, look(), s, f);
-    CHECK(all(f, 0, (int)(M * sig::kBreathLow), 0));
+    CHECK(all(f, 0, (int)(M * powf(sig::kBreathLow, 2.2f) + 0.5f), 0));
 
     s.offline = true;                         // an error shows over the gauge
-    p.render(100, look(), s, f);
+    p.render(400, look(), s, f);
     CHECK(all(f, M, M * 120 / 255, 0));
     s.offline = false;
     p.pass(1, 10000);                         // and a pass
-    p.render(10010, look(), s, f);
+    p.render(10100, look(), s, f);
     CHECK(all(f, 0, M, 0) && lit(f) == sig::kSegments);
 }
 
@@ -334,7 +335,7 @@ static void lightsModes() {
     p.render(1000, look(), s, f);
     CHECK(lit(f) == 0);                       // no gauge
     p.pass(0, 2000);
-    p.render(2010, look(), s, f);
+    p.render(2100, look(), s, f);
     CHECK(all(f, M, 0, 0));                   // passes still flash
     p.raceState(1, 3000);
     p.render(4600, look(), s, f);
@@ -400,11 +401,76 @@ static void lab() {
     CHECK(!f.limited && litLeds(f) == sig::kLeds && f.grb[0] == 20 && f.grb[3 * sig::kLeds - 1] == 20);
 
     CHECK(!p.labOn(3000 + sig::kLabMs) && p.labLeftMs(3000 + sig::kLabMs) == 0);   // it ends by itself
-    p.render(4100 + sig::kLabMs, look(), s, f);
+    p.render(4400 + sig::kLabMs, look(), s, f);
     CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // back to the offline blink
     p.lab(l, 900000);
     p.labOff();
     CHECK(!p.labOn(900001));
+}
+
+static void transitions() {
+    // Blinks fade in and out, eased and by perceived brightness, never
+    // snapping between off and full.
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    const int M = sig::kMaxLevel;
+    s.offline = true;
+    int c[3], last = -1;
+    for (int32_t t = 0; t <= sig::kRiseMs; t += 5) {   // rising, never down
+        p.render(2000 + t, look(), s, f);
+        rgb(f, seg(0), c);
+        CHECK(c[0] >= last);
+        last = c[0];
+    }
+    p.render(2000 + sig::kRiseMs / 2, look(), s, f);   // half way: an eighth or so, not half
+    rgb(f, seg(0), c);
+    CHECK(c[0] == (int)(M * powf(0.5f, 2.2f) + 0.5f));
+    p.render(2000 + 1000 - sig::kFallMs / 2, look(), s, f);
+    rgb(f, seg(0), c);
+    CHECK(c[0] == (int)(M * powf(0.5f, 2.2f) + 0.5f));
+    p.render(2000 + 999, look(), s, f);
+    rgb(f, seg(0), c);
+    CHECK(c[0] <= 1);
+    s.offline = false;
+
+    p.pass(0, 10000);   // a pass rises fast, holds, then fades over its last 2/5
+    int steps = 0;
+    last = 0;
+    for (uint32_t t = 0; t < 400; t += 2) {
+        p.render(10000 + t, look(), s, f);
+        rgb(f, seg(0), c);
+        steps += c[0] != last;
+        if (t >= 30 && t <= 240) CHECK(c[0] == M);
+        last = c[0];
+    }
+    CHECK(steps > 10);   // many small steps, not one jump down
+}
+
+static void smoother() {
+    // A change of frame, a change of state too, eases over about kSmoothMs.
+    sig::Smoother sm;
+    sig::Frame f;
+    sm.apply(f, 0);
+    uint32_t now = 10000;   // a long still spell first: the first step is still small
+    int last = 0, steps = 0;
+    bool moving = true;
+    while (moving && now < 20000) {
+        sig::Frame target;
+        target.grb[30] = 200;
+        moving = sm.apply(target, now);
+        CHECK(target.grb[30] > last || !moving);
+        CHECK(target.grb[30] <= 200);
+        if (now == 10000) CHECK(target.grb[30] <= 200 / 2);
+        if (now - 10000 >= sig::kSmoothMs) CHECK(target.grb[30] >= 180);
+        last = target.grb[30];
+        now += sig::kFrameMs;
+        ++steps;
+    }
+    CHECK(last == 200 && steps >= 5 && steps < 30);
+    sig::Frame dark;   // and back down the same way
+    sm.apply(dark, now);
+    CHECK(dark.grb[30] >= 100 && dark.grb[30] < 200);
 }
 
 static void currentLimit() {
@@ -453,6 +519,8 @@ int main() {
     chargeGauge();
     lightsModes();
     lab();
+    transitions();
+    smoother();
     currentLimit();
     printf("test_signals: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

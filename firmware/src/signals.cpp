@@ -7,7 +7,6 @@ namespace sig {
 namespace {
 
 constexpr uint16_t kLow = 2000, kMid = 2700, kHigh = 3400;   // the buzzer is loudest near 2.7 kHz
-constexpr uint32_t kFast = 20;     // ms between frames while something moves
 constexpr uint32_t kIdle = 500;
 
 struct Step {
@@ -49,6 +48,20 @@ void fill(Frame& f, const uint8_t rgb[3], int level) { segments(f, kSegments, rg
 const uint8_t kRed[3] = {255, 0, 0}, kGreen[3] = {0, 255, 0}, kAmber[3] = {255, 120, 0},
               kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255};
 
+// Transitions: every change of light eases in and out (smoothstep) and is
+// scaled by perceived brightness (gamma 2.2), so it fades rather than
+// snapping or looking linear.
+float ease(float x) { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); }
+int shade(int level, float x) { return x <= 0 ? 0 : x >= 1 ? level : (int)(level * powf(x, 2.2f) + 0.5f); }
+// A light that is on for lenMs from t = 0: rising over riseMs, falling over
+// the last fallMs, eased; 0..1.
+float envelope(int32_t t, int32_t lenMs, int32_t riseMs, int32_t fallMs) {
+    if (t < 0 || t >= lenMs) return 0;
+    if (t < riseMs) return ease((float)t / riseMs);
+    if (t > lenMs - fallMs) return ease((float)(lenMs - t) / fallMs);
+    return 1;
+}
+
 // The breathing level at nowMs; true while it dips. While it holds, *wait
 // is cut to the next dip.
 bool breathe(uint32_t nowMs, int* level, uint32_t* wait) {
@@ -58,7 +71,7 @@ bool breathe(uint32_t nowMs, int* level, uint32_t* wait) {
         return false;
     }
     float x = (float)(t - hold) / kBreathDipMs;   // 0..1: down and up again, smoothly
-    *level = (int)(*level * (1 - (1 - kBreathLow) * (1 - cosf(2 * (float)M_PI * x)) / 2));
+    *level = shade(*level, 1 - (1 - kBreathLow) * (1 - cosf(2 * (float)M_PI * x)) / 2);
     return true;
 }
 
@@ -75,22 +88,24 @@ void sweep(Frame& f, float front, const uint8_t rgb[3], int level) {
     for (int k = 0; k < kSegments; ++k)
         for (int j = 0; j < kRing[k].count; ++j) {
             float a = front - place(k, j);
-            if (a > 0) put(f, kRing[k].first + j, rgb, a >= kSoft ? level : (int)(level * a / kSoft));
+            if (a > 0) put(f, kRing[k].first + j, rgb, shade(level, ease(a / kSoft)));
         }
 }
 
 // The error pattern at phase t (ms); true if it moves.
 bool drawError(Frame& f, Error e, uint32_t t, int level) {
     switch (e) {
-        case Error::LowBattery:   // two short red blinks a second
-            t %= 1000;
-            if (t < 120 || (t >= 240 && t < 360)) fill(f, kRed, level);
+        case Error::LowBattery: {   // two short red blinks a second
+            int32_t u = (int32_t)(t % 1000);
+            float x = envelope(u, kBlink2Ms, 40, 90) + envelope(u - 240, kBlink2Ms, 40, 90);
+            fill(f, kRed, shade(level, x));
             return true;
+        }
         case Error::RadioFault:
             fill(f, kRed, level);
             return false;
         case Error::Offline:   // one second amber, one off
-            if (t % 2000 < 1000) fill(f, kAmber, level);
+            fill(f, kAmber, shade(level, envelope((int32_t)(t % 2000), 1000, kRiseMs, kFallMs)));
             return true;
         case Error::None:
             break;
@@ -107,7 +122,8 @@ bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level, uint32_t*
     int n = (pct * kSegments + 50) / 100;
     n = n < 1 ? 1 : n > kSegments ? kSegments : n;
     segments(f, n - 1, rgb, level);
-    if (c != Charge::Cold || nowMs % 2000 < 1000) segment(f, n - 1, rgb, level);   // cold: the top one blinks
+    // cold: the top one blinks
+    segment(f, n - 1, rgb, c == Charge::Cold ? shade(level, envelope((int32_t)(nowMs % 2000), 1000, kRiseMs, kFallMs)) : level);
     return moving || c == Charge::Cold;
 }
 
@@ -117,6 +133,23 @@ int estimateMa(const Frame& f) {
     int sum = 0;
     for (uint8_t v : f.grb) sum += v;
     return sum * kChannelMa / 255 + kLeds * kIdleMa;
+}
+
+bool Smoother::apply(Frame& f, uint32_t nowMs) {
+    // At most one frame's time: after a long still spell the first step of
+    // a change is as small as any other.
+    uint32_t dt = nowMs - lastMs_ < kFrameMs ? nowMs - lastMs_ : kFrameMs;
+    lastMs_ = nowMs;
+    float a = (float)dt / (kSmoothMs / 3);   // the share of the way, this step
+    bool moving = false;
+    for (int i = 0; i < 3 * kLeds; ++i) {
+        int target = f.grb[i], last = last_[i], v = last + (int)((target - last) * a);
+        if (v == last && target != last) v += target > last ? 1 : -1;   // always some way
+        moving |= v != target;
+        last_[i] = (uint8_t)v;
+        f.grb[i] = (uint8_t)v;
+    }
+    return moving;
 }
 
 Error topError(const Status& s) {
@@ -173,18 +206,24 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         moving = true;
     } else if (start_.active(nowMs, kStartMs)) {
         // A start light: a third of the ring red per beep, then all green.
-        uint32_t t = nowMs - start_.startMs;
-        if (t >= 1500) fill(out, kGreen, level);
-        else
-            segments(out, kSegments * (int)(t / 500 + 1) / 3, kRed, level);
+        int32_t t = (int32_t)(nowMs - start_.startMs);
+        if (t >= 1500) {
+            fill(out, kGreen, shade(level, envelope(t - 1500, (int32_t)kStartMs - 1500, 60, kFallMs)));
+        } else {
+            int third = t / 500, lit = kSegments * third / 3;   // the thirds before, then this one easing in
+            segments(out, lit, kRed, level);
+            float x = ease((float)(t % 500) / 120);
+            for (int k = lit; k < kSegments * (third + 1) / 3; ++k) segment(out, k, kRed, shade(level, x));
+        }
         moving = true;
     } else if (stop_.active(nowMs, kStopMs)) {
-        fill(out, kWhite, level);
+        fill(out, kWhite, shade(level, envelope((int32_t)(nowMs - stop_.startMs), kStopMs, 60, kFallMs)));
         moving = true;
     } else if (pass_.active(nowMs, look.flashMs)) {
         const uint8_t* c = look.pilot && passSlot_ < look.pilots ? look.pilot[passSlot_]
                            : look.pilot && look.pilots ? look.pilot[0] : kWhite;
-        fill(out, c, level);
+        int32_t len = look.flashMs;
+        fill(out, c, shade(level, envelope((int32_t)(nowMs - pass_.startMs), len, 30, len * 2 / 5)));
         moving = true;
     } else if (boot_.active(nowMs, kBootMs)) {
         sweep(out, kSweepEnd * (nowMs - boot_.startMs) / kBootMs, kWhite, level);
@@ -225,7 +264,7 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         else if (pass_.active(nowMs, kPassBeepMs)) out.toneHz = toneAt(kPassTones, nowMs - pass_.startMs);
         moving |= ready_.active(nowMs, kReadyMs) || pass_.active(nowMs, kPassBeepMs);
     }
-    return moving ? kFast : wait;
+    return moving ? kFrameMs : wait;
 }
 
 }  // namespace sig
