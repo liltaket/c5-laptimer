@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <atomic>
+
 #include "c5lt.h"
 #include "laprf_tcp.h"
 #include "dump.h"
@@ -104,7 +106,7 @@ void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
 
 bool fed = false;        // LapRF bytes from a client since the last step
 
-bool radioFault = false;
+std::atomic<bool> radioFault{false};   // written by the scan task
 
 // The receiver's fault to the LEDs, the log and LiveTime's status record.
 void setRadioFault(bool fault) {
@@ -165,6 +167,8 @@ void step() {
 }
 
 bool raceRunning() { return race::active(); }
+
+bool receiverStopped() { return radioFault; }
 
 uint32_t sampleCount() { return scanner ? scanner->samples : 0; }
 bool scanning() { return scanner && scanner->state() == scan::State::Scan; }

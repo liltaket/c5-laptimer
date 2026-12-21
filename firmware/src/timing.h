@@ -18,6 +18,9 @@ void step();
 // A race staged or running: from a LapRF client, or one a base station or
 // the page started (race.cpp). Any task.
 bool raceRunning();
+// The 5.8 GHz receiver failed its check: no pass is found until it is back
+// (checked again every few seconds). False before begin(). Any task.
+bool receiverStopped();
 // RSSI samples taken since boot, all seats (for /api/hw).
 uint32_t sampleCount();
 // The scan's state for the web GUI: true while it is scanning.
