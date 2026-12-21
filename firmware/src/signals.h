@@ -13,8 +13,8 @@
 // most of the time. Green charging, amber pre-charging (nearly empty), cyan
 // held off because it is too cold (its top LED blinks), white not charging,
 // the whole ring green when full.
-// The LED self-test walks the LEDs in order, one a second, to tell which is
-// where: LED 0 red, every fifth green, the rest white, the ones done dim.
+// The LED self-test walks the ring's segments in order, one a second: the
+// first red, every fifth green, the rest white, the ones done dim.
 // The lab (/ledlab) sets any colour per LED at any level, to find which LED
 // is where and which levels are right, until kLabMs after its last change.
 // Its frame is scaled down to keep the estimated current within budgetMa.
@@ -32,6 +32,14 @@
 namespace sig {
 
 constexpr int kLeds = 17;
+// LEDs 0-3 stay dark (only the lab lights them). 4-16 are a ring on the top,
+// some in pairs side by side: each pair is one segment, so the ring is nine
+// evenly spread segments, drawn in this order.
+constexpr int kSegments = 9;
+struct Segment {
+    uint8_t first, count;
+};
+constexpr Segment kRing[kSegments] = {{4, 1}, {5, 1}, {6, 2}, {8, 2}, {10, 1}, {11, 1}, {12, 1}, {13, 2}, {15, 2}};
 // Full brightness, as a level of 255, by where the 5 V comes from. All 17
 // white at 255 would be about 1 A.
 // USB and the battery: about 200 mA, the board test firmware's limit.
@@ -119,14 +127,14 @@ private:
 };
 
 // Lengths, for the tests and leds.cpp.
-constexpr uint32_t kBootMs = 17 * 40;
+constexpr uint32_t kBootMs = kSegments * 75;
 constexpr uint32_t kReadyMs = 300;
 constexpr uint32_t kPassBeepMs = 120;
 constexpr uint32_t kStartMs = 2000;
 constexpr uint32_t kStopMs = 600;
 constexpr uint32_t kTestTonesMs = 800;
 constexpr uint32_t kTestStepMs = 1000;
-constexpr uint32_t kTestWalkMs = kLeds * kTestStepMs;
+constexpr uint32_t kTestWalkMs = kSegments * kTestStepMs;
 constexpr uint32_t kBlipEveryMs = 5000, kBlipMs = 1000;
 constexpr uint32_t kPulseMs = 1500;     // an unknown percent pulses
 constexpr uint32_t kFillMs = 1200;      // charging: filling up to the percent,

@@ -26,17 +26,41 @@ static sig::Look look(bool beep = true, uint8_t brightness = 100) {
 static void rgb(const sig::Frame& f, int i, int out[3]) {
     out[0] = f.grb[3 * i + 1], out[1] = f.grb[3 * i], out[2] = f.grb[3 * i + 2];
 }
+static bool on(const sig::Frame& f, int i) { return f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2]; }
+static bool offRing(const sig::Frame& f) {   // LEDs 0-3 dark
+    for (int i = 0; i < sig::kRing[0].first; ++i)
+        if (on(f, i)) return false;
+    return true;
+}
+// Every ring LED this colour, and LEDs 0-3 dark.
 static bool all(const sig::Frame& f, int r, int g, int b) {
-    for (int i = 0; i < sig::kLeds; ++i) {
+    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i) {
         int c[3];
         rgb(f, i, c);
         if (c[0] != r || c[1] != g || c[2] != b) return false;
     }
+    return offRing(f);
+}
+// Segment k's first LED, and whether all of segment k is lit.
+static int seg(int k) { return sig::kRing[k].first; }
+static bool segOn(const sig::Frame& f, int k) {
+    for (int i = 0; i < sig::kRing[k].count; ++i)
+        if (!on(f, sig::kRing[k].first + i)) return false;
     return true;
 }
+// Lit segments, counted only when they are lit from the first in order and
+// LEDs 0-3 are dark; -1 otherwise.
 static int lit(const sig::Frame& f) {
     int n = 0;
-    for (int i = 0; i < sig::kLeds; ++i) n += f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2];
+    while (n < sig::kSegments && segOn(f, n)) ++n;
+    for (int k = n; k < sig::kSegments; ++k)
+        for (int i = 0; i < sig::kRing[k].count; ++i)
+            if (on(f, sig::kRing[k].first + i)) return -1;
+    return offRing(f) ? n : -1;
+}
+static int litLeds(const sig::Frame& f) {
+    int n = 0;
+    for (int i = 0; i < sig::kLeds; ++i) n += on(f, i);
     return n;
 }
 
@@ -105,13 +129,13 @@ static void race() {
 
     p.raceState(1, 1000);
     p.render(1010, look(), s, f);
-    CHECK(f.toneHz == 2700 && lit(f) == sig::kLeds / 3);
+    CHECK(f.toneHz == 2700 && lit(f) == sig::kSegments / 3);
     p.render(1200, look(), s, f);
     CHECK(f.toneHz == 0);
     p.render(1510, look(), s, f);
-    CHECK(f.toneHz == 2700 && lit(f) == 2 * sig::kLeds / 3);
+    CHECK(f.toneHz == 2700 && lit(f) == 2 * sig::kSegments / 3);
     p.render(2010, look(), s, f);
-    CHECK(lit(f) == sig::kLeds && all(f, sig::kMaxLevel, 0, 0));
+    CHECK(lit(f) == sig::kSegments && all(f, sig::kMaxLevel, 0, 0));
     p.render(2600, look(), s, f);
     CHECK(f.toneHz == 3400 && all(f, 0, sig::kMaxLevel, 0));
     p.pass(0, 2700);   // the start sequence stays over a pass
@@ -130,7 +154,7 @@ static void race() {
     CHECK(f.toneHz == 0 && all(f, 0, 0, sig::kMaxLevel));
     p.raceState(1, 5000);   // without beeps: lights only
     p.render(5010, look(false), s, f);
-    CHECK(f.toneHz == 0 && lit(f) == sig::kLeds / 3);
+    CHECK(f.toneHz == 0 && lit(f) == sig::kSegments / 3);
 }
 
 static void bootAndReady() {
@@ -142,7 +166,7 @@ static void bootAndReady() {
     p.render(0, look(), s, f);
     CHECK(lit(f) == 1 && f.toneHz == 0);
     p.render(sig::kBootMs - 1, look(), s, f);
-    CHECK(lit(f) == sig::kLeds);
+    CHECK(lit(f) == sig::kSegments);
     p.render(sig::kBootMs + 1, look(), s, f);
     CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // offline pattern after it
     s.offline = false;
@@ -178,16 +202,16 @@ static void selfTest() {
     p.raceState(1, 10000);
     p.selfTestLeds(10000);   // the walk shows over the race lights
     const int M = sig::kMaxLevel;
-    for (int k = 0; k < sig::kLeds; ++k) {
+    for (int k = 0; k < sig::kSegments; ++k) {
         p.render(10000 + (uint32_t)k * sig::kTestStepMs + 10, look(), s, f);
-        CHECK(lit(f) == k + 1);   // LEDs 0..k, k at full level, the rest dim
+        CHECK(lit(f) == k + 1);   // segments 0..k, k at full level, the rest dim
         int c[3];
-        rgb(f, k, c);
+        rgb(f, seg(k), c);
         if (k == 0) CHECK(c[0] == M && c[1] == 0 && c[2] == 0);
         else if (k % 5 == 0) CHECK(c[0] == 0 && c[1] == M && c[2] == 0);
         else CHECK(c[0] == M && c[1] == M && c[2] == M);
         if (k) {
-            rgb(f, k - 1, c);
+            rgb(f, seg(k - 1), c);
             CHECK(c[0] <= M / 5 && c[1] <= M / 5 && c[2] <= M / 5);
         }
     }
@@ -195,7 +219,6 @@ static void selfTest() {
     CHECK(all(f, 0, 0, sig::kMaxLevel));   // then the idle colour again
 }
 
-static bool on(const sig::Frame& f, int i) { return f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2]; }
 // Every lit LED green at level.
 static bool all9(const sig::Frame& f, int level) {
     for (int i = 0; i < sig::kLeds; ++i) {
@@ -212,16 +235,16 @@ static void chargeGauge() {
     sig::Status s;
     const int M = sig::kMaxLevel;
     s.charge = sig::Charge::Charging;
-    s.batPct = 50;   // 9 of 17
-    CHECK(p.render(0, look(), s, f) == 20);   // it fills up from the first LED
+    s.batPct = 50;   // 5 of 9 segments
+    CHECK(p.render(0, look(), s, f) == 20);   // it fills up from the first segment
     int c[3];
-    rgb(f, 0, c);
+    rgb(f, seg(0), c);
     CHECK(lit(f) == 1 && c[0] == 0 && c[1] == M && c[2] == 0);
     p.render(sig::kFillMs / 2, look(), s, f);
-    CHECK(lit(f) == 5 && on(f, 4) && !on(f, 5));
+    CHECK(lit(f) == 3);
     for (uint32_t t = sig::kFillMs; t < sig::kFillEveryMs; t += 50) {
         uint32_t wait = p.render(t, look(), s, f);   // then stays lit, all of it at full level
-        CHECK(lit(f) == 9 && all9(f, M));
+        CHECK(lit(f) == 5 && all9(f, M));
         CHECK(wait == (sig::kFillEveryMs - t < 500 ? sig::kFillEveryMs - t : 500));   // until the next fill
     }
     p.render(sig::kFillEveryMs, look(), s, f);
@@ -231,12 +254,12 @@ static void chargeGauge() {
     CHECK(lit(f) == 1);                       // never an empty ring
     s.batPct = 100;
     p.render(sig::kFillMs, look(), s, f);
-    CHECK(lit(f) == sig::kLeds);
+    CHECK(lit(f) == sig::kSegments);
 
     s.charge = sig::Charge::Pre;
     s.batPct = 5;
     p.render(sig::kFillMs, look(), s, f);
-    rgb(f, 0, c);
+    rgb(f, seg(0), c);
     CHECK(lit(f) == 1 && c[0] == M && c[1] == M * 120 / 255);   // amber
 
     s.charge = sig::Charge::Full;
@@ -245,17 +268,17 @@ static void chargeGauge() {
     CHECK(all(f, 0, M, 0));                   // full: the whole ring, steady
 
     s.charge = sig::Charge::Paused;
-    s.batPct = 40;   // 7 of 17
+    s.batPct = 40;   // 4 of 9
     CHECK(p.render(0, look(), s, f) == 500);
-    rgb(f, 0, c);
-    CHECK(lit(f) == 7 && c[0] == M && c[1] == M && c[2] == M);
+    rgb(f, seg(0), c);
+    CHECK(lit(f) == 4 && c[0] == M && c[1] == M && c[2] == M);
 
     s.charge = sig::Charge::Cold;
     p.render(500, look(), s, f);
-    rgb(f, 0, c);
-    CHECK(lit(f) == 7 && c[0] == 0 && c[2] == M);
+    rgb(f, seg(0), c);
+    CHECK(lit(f) == 4 && c[0] == 0 && c[2] == M);
     p.render(1500, look(), s, f);
-    CHECK(lit(f) == 6 && !on(f, 6));          // its top LED blinks
+    CHECK(lit(f) == 3);                       // its top segment blinks
 
     s.charge = sig::Charge::Charging;
     s.batPct = -1;                            // percent unknown: the whole ring pulses
@@ -268,7 +291,7 @@ static void chargeGauge() {
     s.offline = false;
     p.pass(1, 10000);                         // and a pass
     p.render(10010, look(), s, f);
-    CHECK(all(f, 0, M, 0) && lit(f) == sig::kLeds);
+    CHECK(all(f, 0, M, 0) && lit(f) == sig::kSegments);
 }
 
 static void lightsModes() {
@@ -302,7 +325,7 @@ static void lightsModes() {
     p.render(20000, look(), s, f);
     CHECK(all(f, M, 0, 0));
     p.render(20500, look(), s, f);
-    CHECK(lit(f) == sig::kLeds - sig::kLeds / 2);
+    CHECK(lit(f) == sig::kSegments - 500 * sig::kSegments / 1000);
 
     s.lights = sig::Lights::Off;
     p.pass(0, 30000);
@@ -329,7 +352,7 @@ static void lab() {
     p.render(1010, look(true, 30), s, f);   // and over the brightness setting
     int c[3];
     rgb(f, 3, c);
-    CHECK(lit(f) == 2 && c[0] == 100 && c[1] == 0 && c[2] == 0);
+    CHECK(litLeds(f) == 2 && c[0] == 100 && c[1] == 0 && c[2] == 0);   // LED 3 too: the lab is raw
     rgb(f, 16, c);
     CHECK(c[0] == 100 && c[1] == 100 && c[2] == 100 && !f.limited);
     CHECK(sig::estimateMa(f) == 400 * sig::kChannelMa / 255 + sig::kLeds);
@@ -347,7 +370,7 @@ static void lab() {
     l.level = 20;   // within the budget: as asked
     p.lab(l, 3000);
     p.render(3000, look(), s, f);
-    CHECK(!f.limited && all(f, 20, 20, 20));
+    CHECK(!f.limited && litLeds(f) == sig::kLeds && f.grb[0] == 20 && f.grb[3 * sig::kLeds - 1] == 20);
 
     CHECK(!p.labOn(3000 + sig::kLabMs) && p.labLeftMs(3000 + sig::kLabMs) == 0);   // it ends by itself
     p.render(4100 + sig::kLabMs, look(), s, f);

@@ -34,9 +34,16 @@ void put(Frame& f, int i, const uint8_t rgb[3], int level) {
     f.grb[3 * i + 2] = (uint8_t)(rgb[2] * level / 255);
 }
 
-void fill(Frame& f, const uint8_t rgb[3], int level) {
-    for (int i = 0; i < kLeds; ++i) put(f, i, rgb, level);
+void segment(Frame& f, int seg, const uint8_t rgb[3], int level) {
+    for (int i = 0; i < kRing[seg].count; ++i) put(f, kRing[seg].first + i, rgb, level);
 }
+
+// The first n segments of the ring.
+void segments(Frame& f, int n, const uint8_t rgb[3], int level) {
+    for (int s = 0; s < n && s < kSegments; ++s) segment(f, s, rgb, level);
+}
+
+void fill(Frame& f, const uint8_t rgb[3], int level) { segments(f, kSegments, rgb, level); }
 
 const uint8_t kRed[3] = {255, 0, 0}, kGreen[3] = {0, 255, 0}, kAmber[3] = {255, 120, 0},
               kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255};
@@ -76,22 +83,19 @@ bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level, uint32_t*
         fill(f, rgb, c == Charge::Full || c == Charge::Paused ? level : pulse(nowMs, level));
         return c != Charge::Full && c != Charge::Paused;
     }
-    int n = (pct * kLeds + 50) / 100;
-    n = n < 1 ? 1 : n > kLeds ? kLeds : n;
+    int n = (pct * kSegments + 50) / 100;
+    n = n < 1 ? 1 : n > kSegments ? kSegments : n;
     if (c == Charge::Charging || c == Charge::Pre) {   // fill up to n, then stay lit
         uint32_t t = nowMs % kFillEveryMs;
         int shown = t >= kFillMs ? n : 1 + (int)(t * (uint32_t)n / kFillMs);
-        for (int i = 0; i < shown; ++i) put(f, i, rgb, level);
+        segments(f, shown, rgb, level);
         if (t < kFillMs) return true;
         if (kFillEveryMs - t < *wait) *wait = kFillEveryMs - t;
         return false;
     }
-    for (int i = 0; i < n; ++i) put(f, i, rgb, level);
-    if (c == Charge::Cold) {   // the top LED blinks: waiting
-        if (nowMs % 2000 >= 1000) put(f, n - 1, rgb, 0);
-        return true;
-    }
-    return false;
+    segments(f, n - 1, rgb, level);
+    if (c != Charge::Cold || nowMs % 2000 < 1000) segment(f, n - 1, rgb, level);   // cold: the top one blinks
+    return c == Charge::Cold;
 }
 
 }  // namespace
@@ -155,21 +159,20 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         int at = (int)((nowMs - testWalk_.startMs) / kTestStepMs);
         for (int i = 0; i <= at; ++i) {
             const uint8_t* rgb = i == 0 ? kRed : i % 5 == 0 ? kGreen : kWhite;
-            put(out, i, rgb, i == at ? level : level / 5);
+            segment(out, i, rgb, i == at ? level : level / 5);
         }
         moving = true;
     } else if (status.lights == Lights::Off) {
         // dark: the 5 V rail may be off
     } else if (status.turningOff) {   // red, draining from the full ring each second
-        int n = kLeds - (int)(nowMs % 1000) * kLeds / 1000;
-        for (int i = 0; i < n; ++i) put(out, i, kRed, level);
+        segments(out, kSegments - (int)(nowMs % 1000) * kSegments / 1000, kRed, level);
         moving = true;
     } else if (start_.active(nowMs, kStartMs)) {
         // A start light: a third of the ring red per beep, then all green.
         uint32_t t = nowMs - start_.startMs;
         if (t >= 1500) fill(out, kGreen, level);
         else
-            for (int i = 0; i < kLeds * (int)(t / 500 + 1) / 3; ++i) put(out, i, kRed, level);
+            segments(out, kSegments * (int)(t / 500 + 1) / 3, kRed, level);
         moving = true;
     } else if (stop_.active(nowMs, kStopMs)) {
         fill(out, kWhite, level);
@@ -180,7 +183,7 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         fill(out, c, level);
         moving = true;
     } else if (boot_.active(nowMs, kBootMs)) {
-        for (int i = 0; i <= (int)((nowMs - boot_.startMs) / 40) && i < kLeds; ++i) put(out, i, kWhite, level);
+        segments(out, 1 + (int)((nowMs - boot_.startMs) / (kBootMs / kSegments)), kWhite, level);
         moving = true;
     } else if (status.lights == Lights::EventsOnly) {
         Error e = topError(status);
