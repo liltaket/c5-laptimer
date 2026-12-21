@@ -56,7 +56,9 @@
           passes: [{n, boot, id, seat, ms, peak, conf (0-100, newer firmware)}] numbered above N (the timer keeps 512,
                 the base station 256; at most 32 or 64 an answer), next,
           race: the timer's session of rounds (null from an older timer; over the gate link
-                it can lag a second or two):
+                it can lag a second or two, and is null until it is read: race_mode is then
+                null, true once the timer is known to have a race session, false when it has none.
+                A base station that just heard the timer answers 503 {reading: true} meanwhile):
                 {session: a number, new when the rounds are forgotten (cmd=session),
                  state: "idle" | "staged" | "running" | "finishing" | "waiting",
                  next: ms on the timer's clock when auto-start stages the next round, or null,
@@ -959,7 +961,8 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : el.animate(frames, {duration: ms, easing: "cubic-bezier(.3,.7,.2,1)"});
 // Where there is nothing to show because no channel is on: a way straight to the channels.
 // Before the timer's channels arrive: say only what is known.
-const noChannelsYet = () => !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : !st ? "Connecting…"
+const READING = "Reading the race from the timer…";
+const noChannelsYet = () => reading ? READING : !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : !st ? "Connecting…"
   : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
 const NO_CHANNELS = `No channels are on. <a href="#settings" data-sec="channels">Turn some on in Settings</a>.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1032,6 +1035,10 @@ const PASSES_MAX = 6000;           // a day of racing; the timer itself keeps 51
 let behind = false;                // more passes wait at the server than one answer holds
 const direct = () => st?.via === "timer";             // the timer's own page, not over the gate link
 const server = () => !st ? "the page's server" : direct() ? "the timer" : "the base station";
+// Over the gate link the race is read a moment after the timer is heard: race is null until then, and race_mode is
+// false only for a timer too old to have one. A base station that has just started answers "reading" meanwhile.
+const raceless = () => !st?.race && (direct() || st?.race_mode === false);
+let reading = false;
 const online = () => reachable && !!st && (direct() || !!st.link?.up);   // the timer can be reached now
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link the timer does not say yet.
 const receiverDown = () => direct() && !st.scanning && (st.slots || []).some(s => s.on);
@@ -1065,7 +1072,7 @@ async function api(path, body) {
     : {method: "POST", body, headers: {"Content-Type": "text/plain"}})
     .catch(e => { throw e.name === "TimeoutError" ? new Error("No answer") : e; });
   const j = await r.json();
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), {reading: !!j.reading});
   return j;
 }
 async function command(body) {
@@ -1075,7 +1082,17 @@ async function command(body) {
   }
   toast("Busy: try again in a moment"); throw new Error("busy");
 }
+// What a base station that restarted has not read yet stands as the page last had it, for the same start of the timer.
+function carry(s) {
+  if (s.via !== "gate" || !st?.timer) return s;
+  if (!s.timer) s.timer = {...st.timer, now: timerNow()};
+  if (s.timer.boot !== boot()) return s;
+  if (s.timer.now == null) s.timer = {...st.timer, race: s.timer.race, now: timerNow()};
+  for (const k of ["slots", "detect", "race"]) if (s[k] === null && (k !== "race" || s.race_mode !== false)) s[k] = st[k];
+  return s;
+}
 async function refresh() {
+  const readWas = reading;
   try {
     let s = await api(`/api/state?since=${next}`);
     if (s.run !== run) {   // the server started again: its pass numbers start again too
@@ -1090,7 +1107,8 @@ async function refresh() {
       if (draft && slotsWas) draft = draft.map((d, i) => d.on === slotsWas[i].on && d.mhz === slotsWas[i].mhz ? {...s.slots[i]} : d);
       slotsWas = s.slots;
     }
-    next = s.next; st = s; gotAt = performance.now();
+    s = carry(s);
+    next = s.next; st = s; gotAt = performance.now(); reading = !st.race && !raceless();
     if (online()) record();
     recall();
     watchSession();
@@ -1103,11 +1121,12 @@ async function refresh() {
     noteRounds(); keepSession();
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow();
-  } catch (e) { if (!updating() || performance.now() - gotAt > (stBusy ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
+  } catch (e) { if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
     raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link.");
     if (view === "timing" && mode === "race") renderTiming();
   }
+  if (reading !== readWas) { if (view === "timing") renderTiming(); else if (view === "settings") renderSettings(); }
   if (online() !== wasOnline) { wasOnline = online(); if (view === "timing") { if (mode === "race") renderPanel(); else tickPractice(); } }   // Start/New session follow whether the timer can be reached
   if (view === "timing" && mode === "race" && $("panel")?.dataset.rx !== String(receiverDown())) renderPanel();
   renderLink(); renderBattery(); renderSaving();
@@ -1322,6 +1341,7 @@ function saveLineups() {
 function noteRounds() {
   if (!st?.slots || !prefs.heats) return;
   const S = session(), cur = S.rounds.at(-1), key = sessKey(S), L = lineups[key] || {at: Date.now(), r: {}}, busy = busyState(S.state); let changed = false;
+  if (S.reading) return;
   if (!busy) for (const n of Object.keys(L.r)) if (+n > (cur?.n || 0) && !L.r[n].ran) {   // the start was cancelled: that heat is still up
     if (L.r[n].h != null && prefs.heats[L.r[n].h]) prefs.heatNext = L.r[n].h;
     delete L.r[n]; changed = true;
@@ -1474,6 +1494,7 @@ function session() {
     delay_min: r.delayMin, delay_max: r.delayMax, min_lap_ms: 0, rank: "laps"};
   const rounds = cur ? [{n: 1, final: false, end_by: format.end_by, laps: r.laps, mins: r.mins, holeshot: r.holeshot, min_lap_ms: 0, start: cur.t0, end_ms: cur.tEnd || null}] : [];
   const state = rs === 2 || ripe ? "running" : rs === 1 ? "staged" : "idle";
+  if (reading) return {state: "idle", next: null, format, rounds: [], reading};
   return {state, next: null, format, rounds, local: true};
 }
 function fmtNow() {
@@ -1667,8 +1688,8 @@ function cueStart(rd) {
 }
 const START_LATE_MS = 1500;   // the start tone later than this would only mislead
 function syncRaceFlow(announceNow = true) {
-  if (!st) return;
   const S = session(), cur = S.rounds.at(-1), key = roundKeyOf(S, cur);
+  if (!st || S.reading) return;
   if (raceSent) {
     const lost = (st.cmd?.failed || 0) > raceSent.failed;
     const done = lost
@@ -1797,7 +1818,8 @@ function onPasses() {
   if (mode === "race" && (raceState() === 2 || S.state === "running" || S.state === "finishing")) {
     if (!prefs.callouts.on || !prefs.callouts.chime) tone(1250, 60, .04);
     const v = raceView();
-    if (S.local && v.rows.length && v.rows.every(r => r.done)) stopRace();   // an older timer: the page ends the race
+    // An older timer: its own page ends the race. Never over the gate link, where what is missing may only be late.
+    if (direct() && S.local && v.rows.length && v.rows.every(r => r.done)) stopRace();
   }
   if (mode === "practice") tickPractice();
   else { renderBoard(); if (sheetSeat != null) renderSheet(); if (!busyState(S.state)) renderPanel(); }   // the result beside: its passes may come after the round ends
@@ -1870,6 +1892,7 @@ function renderPanel() {
   const stat = (k, id, v = "") => `<div class="sb-stat"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
   const bar = (left, acts) => { morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`); };
+  if (S.reading) { bar(clock("", linked || !st ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
   if (busyState(S.state)) {
     racePop = null;
     const staged = S.state === "staged";
@@ -3215,7 +3238,7 @@ function pageSum(id) {
   switch (id) {
     case "pilots": return !st?.slots ? "" : unsent() ? "Channel changes not sent" : heatsOn() ? `${hereNow().length} pilots in ${prefs.heats.length} heats` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
     case "detect": return !st || D === null ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
-    case "race": return `Start tone after ${f.delay_min}–${f.delay_max} s`;
+    case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? (c.time ? "Names and lap times" : "Names") : "Off";
     case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : "No battery";
     case "link": return st?.link ? linkQuality(st.link).word : "";
@@ -3312,6 +3335,7 @@ function savingSection() {
 // The race format's quieter half; the panel beside the race board has the rest.
 function raceSection() {
   const S = session(), f = fmtNow();
+  if (S.reading) return `<section class="sec" id="s-start"><h2>Race</h2><p class="empty">${READING}</p></section>`;
   const num = (k, v, max, what, unit) => `<span class="inp num"><input type="number" min="0" max="${max}" step="1" value="${v}" data-rfmt="${k}" aria-label="${what}">${unit ? `<em>${unit}</em>` : ""}</span>`;
   return `<section class="sec" id="s-start"><h2>Race</h2><p>${S.local ? "Kept in this browser." : "Saved on the timer, the same for every phone."} Laps, minutes and rounds are set beside the race itself.</p>
       ${group(srow("Start tone", "Sounds at a random moment after Start.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`),
