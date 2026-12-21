@@ -27,14 +27,80 @@ static void registers() {
 
 static void percentCurve() {
     CHECK(powerlogic::percent(2500) == 0 && powerlogic::percent(3300) == 0);
-    CHECK(powerlogic::percent(3850) == 50 && powerlogic::percent(4200) == 100 && powerlogic::percent(4400) == 100);
-    CHECK(powerlogic::percent(3650) == 15);
+    CHECK(powerlogic::percent(4200) == 100 && powerlogic::percent(4400) == 100);
+    CHECK(powerlogic::percent(3810) == 49 && powerlogic::percent(3650) == 19);
+    // Not a straight line: flat in the middle, steep at the ends.
+    CHECK(powerlogic::percent(3850) - powerlogic::percent(3750) > 15);   // 100 mV mid-way
+    CHECK(powerlogic::percent(3450) - powerlogic::percent(3350) < 5);    // 100 mV near empty
     int last = -1;
     for (int mv = 3000; mv <= 4300; mv += 10) {
         int p = powerlogic::percent(mv);
         CHECK(p >= last && p >= 0 && p <= 100);
         last = p;
     }
+}
+
+static void gauge() {
+    using powerlogic::BatteryGauge;
+    const hw::PowerSettings s;   // 1024 mA, 4208 mV
+    // The current is taken back out: charging reads high, a load low.
+    CHECK(powerlogic::restMv(3900, 1000, 0) == 3800 && powerlogic::restMv(3800, 0, 200) == 3820);
+    CHECK(powerlogic::ledBatteryMa(0, 3800) == 0 && powerlogic::ledBatteryMa(250, 3700) == 375);
+    // On battery: a dip (the LEDs flashing) does not show; the level falls only.
+    BatteryGauge g;
+    int first = g.sample(3810, hw::Charge::None, 0, 120, s, true);
+    CHECK(first == powerlogic::percent(3822));
+    for (int k = 0; k < 3; ++k) g.sample(3700, hw::Charge::None, 0, 120, s, true);
+    CHECK(g.shown() < first && g.shown() > powerlogic::percent(3712));   // smoothed, not the dip itself
+    int low = g.shown();
+    for (int k = 0; k < 3; ++k) g.sample(3810, hw::Charge::None, 0, 120, s, true);
+    CHECK(g.shown() == low);   // on battery it does not creep back up
+    for (int k = 0; k < 60; ++k) g.sample(3810, hw::Charge::None, 0, 120, s, true);
+    CHECK(g.shown() >= first - 1);   // a dip that lasted: back once kJumpPct over, then all the way
+    // Charging at 1 A: the reading is 100 mV over rest, so it does not jump up.
+    BatteryGauge c;
+    CHECK(c.sample(3900, hw::Charge::Fast, 1000, 0, s, false) == powerlogic::percent(3800));
+    int before = c.shown();
+    for (int k = 0; k < 50; ++k) c.sample(3880, hw::Charge::Fast, 1000, 0, s, false);
+    CHECK(c.shown() == before);   // only rises while charging
+    // At constant voltage the falling current says how full: the last
+    // kCvSpanPct up to 99, then 100 when the charger is done.
+    BatteryGauge v;
+    CHECK(v.sample(4200, hw::Charge::Fast, 1000, 0, s, false) == 88);
+    CHECK(v.sample(4200, hw::Charge::Fast, 640, 0, s, false) == 94);
+    CHECK(v.sample(4200, hw::Charge::Fast, 256, 0, s, false) == 99);
+    CHECK(v.sample(4208, hw::Charge::Done, 0, 0, s, false) == 100);
+    // Set to charge less full: the same climb, up to that voltage's percent,
+    // so it does not fall when the charger is done.
+    hw::PowerSettings low41 = s;
+    low41.fullMv = 4096;
+    const int top = powerlogic::percent(4096);
+    BatteryGauge w;
+    CHECK(top < 100 && w.sample(4090, hw::Charge::Fast, 1000, 0, low41, false) == top - powerlogic::kCvSpanPct);
+    CHECK(w.sample(4090, hw::Charge::Fast, 256, 0, low41, false) == top - 1);
+    CHECK(w.sample(4096, hw::Charge::Done, 0, 0, low41, false) == top);
+    // Unplugged: the voltage settles; the shown level only falls from there.
+    for (int k = 0; k < 100; ++k) v.sample(4150, hw::Charge::None, 0, 120, s, true);
+    CHECK(v.shown() == powerlogic::percent(4162) && v.shown() < 100);
+    // No battery: nothing to show, and the next battery starts afresh.
+    CHECK(v.sample(2400, hw::Charge::None, 0, 0, s, false) == -1 && v.shown() == -1);
+    CHECK(v.sample(3500, hw::Charge::None, 0, 0, s, true) == powerlogic::percent(3500));
+    // A jump the other way (a fresh battery) is shown at once.
+    for (int k = 0; k < 60; ++k) v.sample(4000, hw::Charge::None, 0, 0, s, true);
+    CHECK(v.shown() >= powerlogic::percent(4000) - 1);   // all the way up, not held short
+    // The gauge's percent goes into the description.
+    powerlogic::Registers r;
+    r.status = 0x00;   // no input: on battery
+    r.bat = (uint8_t)((3800 - 2304) / 20);
+    r.sys = r.bat;
+    powerlogic::Context ctx;
+    ctx.batPct.set(42);
+    hw::Power p;
+    powerlogic::describe(&r, 0, ctx, p);
+    CHECK(p.batPct.known && p.batPct.value == 42);
+    ctx.batPct = hw::Opt<int>();
+    powerlogic::describe(&r, 0, ctx, p);
+    CHECK(p.batPct.value == powerlogic::percent(powerlogic::batteryMv(r.bat)));
 }
 
 static void describe() {
@@ -76,7 +142,7 @@ static void describe() {
     // On battery above the warning level: not low.
     r.bat = batCode(3704);
     powerlogic::describe(&r, 300, kSet, p);
-    CHECK(!p.low && p.batPct.value == 21);
+    CHECK(!p.low && p.batPct.value == 28);
     // No input and BAT under 2.5 V: no battery, source unknown.
     r.bat = 0;
     powerlogic::describe(&r, -1, kSet, p);
@@ -230,6 +296,7 @@ static void guard() {
 int main() {
     registers();
     percentCurve();
+    gauge();
     describe();
     settings();
     fullOrMissing();

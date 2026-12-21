@@ -102,6 +102,9 @@ static void testRoundTrip() {
     CHECK(lorapkt::decode(buf, n, pkt));
     CHECK(decodeReply(pkt, r) && r.havePower && r.haveSaving && r.saving.restMin == 15 && r.saving.gpsSleep &&
           r.haveRace);
+    CHECK(r.power.batPct.value == state.power.batPct.value);   // the timer's own estimate
+    pkt.len -= 1;   // before the battery percent: from the voltage instead
+    CHECK(decodeReply(pkt, r) && r.haveRace && r.power.batPct.value == powerlogic::percent(r.power.batMv.value));
     pkt.len -= 7;   // before the race session's change count and UTC
     CHECK(decodeReply(pkt, r) && r.haveSaving && !r.haveRace);
     pkt.body[pkt.len - 2] = 0;   // rest_min 0: out of range, so unknown
@@ -237,7 +240,7 @@ static void testPower() {
     p.poeMv.set(300);
     p.sysMv.set(3700);
     p.batMv.set(3711);
-    p.batPct.set(22);
+    p.batPct.set(22);   // the gauge's, not the voltage's (percent(3711) is about 29)
     p.source = hw::Source::Battery;
     p.charge = hw::Charge::None;
     p.chargeMa.set(0);
@@ -252,7 +255,7 @@ static void testPower() {
     Reply r = answer(st, poll(5, 0, 0, kCmdNone), state);
     CHECK(r.type == lorapkt::kTypeGateStatus && r.havePower);
     const hw::Power& q = r.power;
-    CHECK(q.batMv.value == 3720 && q.batPct.value == powerlogic::percent(3720));   // to 20 mV
+    CHECK(q.batMv.value == 3720 && q.batPct.value == 22);   // to 20 mV; the percent as the timer said
     CHECK(!q.poeMv.known && !q.sysMv.known && !q.vbusMv.known);                  // not carried
     CHECK(q.source == hw::Source::Battery && q.charge == hw::Charge::None && !q.low && q.turningOff);
     CHECK(q.chargeMa.value == 0 && q.faults.value == 0x40);

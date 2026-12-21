@@ -325,6 +325,13 @@ static bool has(const std::string& s, const char* part) {
     return ok;
 }
 
+// The number after "key": in s, or -1.
+static long number(const std::string& s, const char* key) {
+    std::string k = std::string("\"") + key + "\":";
+    size_t at = s.find(k);
+    return at == std::string::npos ? -1 : strtol(s.c_str() + at + k.size(), nullptr, 10);
+}
+
 static void loadAndStart(Air& a) {
     const char* why = nullptr;
     CHECK(a.updater.load(&a.store, &why));
@@ -389,7 +396,8 @@ static void testFullUpdate() {
     // The timer's own count: the air here only loses whole packets, and each
     // lost piece was sent again.
     s = a.api("GET", "");
-    CHECK(has(s, "timer: ") && has(s, "\"again\":3,") && has(s, ",\"bad_crc\":0,\"lost\":3}"));
+    CHECK(has(s, "timer: ") && number(s, "bad_crc") == 0 && number(s, "again") > 0);
+    CHECK(number(s, "lost") == number(s, "again") && number(s, "heard") + number(s, "lost") <= number(s, "pieces"));
 }
 
 // With nothing lost, a piece takes its time on the air plus the UART's

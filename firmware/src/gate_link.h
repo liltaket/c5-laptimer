@@ -22,7 +22,8 @@
 //                byte), then the power and the GPS (below), then the
 //                power saving settings, then raceSum (the race session's
 //                change count, 1-255) and UTC at nowMs: seconds (4) and
-//                milliseconds (2), both 0 while unknown; older timers stop
+//                milliseconds (2), both 0 while unknown, then the battery
+//                percent the timer shows (255 unknown); older timers stop
 //                before any of these. An older base station refuses this
 //                status (passes and commands still work): update the base
 //                station before the timer
@@ -85,7 +86,7 @@ constexpr uint32_t kLapRFRaceForgetMs = 90000;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 48;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 49;   // a status, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.
 constexpr size_t kLongestReply = 62;

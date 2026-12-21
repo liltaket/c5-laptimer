@@ -20,6 +20,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "leds.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "power_logic.h"
@@ -66,6 +67,8 @@ struct Reading {
     int poeMv = -1;   // -1: the sense does not work
 } last;
 powerlogic::LowBatteryGuard guard;
+powerlogic::BatteryGauge gauge;   // poll() only
+int gaugePct = -1;                // its last answer, under lock
 
 bool read(uint8_t reg, uint8_t* value) {
     if (!charger) return false;
@@ -227,12 +230,17 @@ void poll() {
             ESP_LOGE(kTag, "turn-off refused: %s", onBattery ? "the charger did not take it" : "not on battery");
         }
     }
+    int pct = -1;
     if (ok) {
         powerlogic::Battery b = powerlogic::battery(r);
         if (b == powerlogic::Battery::Fitted) batterySeen = kSeenMagic;
         if (b == powerlogic::Battery::Missing) batterySeen = 0;
+        const int mv = powerlogic::batteryMv(r.bat);
+        const int load = powerlogic::kBaseLoadMa + powerlogic::ledBatteryMa(leds::labStatus().estMa, mv);
+        pct = gauge.sample(mv, powerlogic::charge(r.status), powerlogic::chargeMa(r.charge), load, s, onBattery);
     }
     xSemaphoreTake(lock, portMAX_DELAY);
+    gaugePct = pct;
     last.poeMv = poe;
     last.valid = ok;
     if (ok) last.regs = r;
@@ -301,6 +309,7 @@ void snapshot(hw::Power& out) {
     c.cold = cold;
     c.hot = hot;
     c.batterySeen = batterySeen == kSeenMagic;
+    if (gaugePct >= 0) c.batPct.set(gaugePct);
     xSemaphoreGive(lock);
     powerlogic::describe(r.valid ? &r.regs : nullptr, r.poeMv, c, out);
 }

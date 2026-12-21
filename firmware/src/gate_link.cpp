@@ -13,9 +13,12 @@ constexpr size_t kPassBytes = 9;
 constexpr size_t kPowerBytes = 8;
 constexpr size_t kGpsBytes = 2;
 constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and milliseconds (2)
-constexpr size_t kStatusBody = kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes;
+constexpr size_t kBatPctBytes = 1;
+constexpr size_t kStatusBody =
+    kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
-constexpr size_t kSavingStatusBytes = kStatusBody - kRaceStatusBytes;   // before the race part
+constexpr size_t kRaceStatusEnd = kStatusBody - kBatPctBytes;           // before the battery percent
+constexpr size_t kSavingStatusBytes = kRaceStatusEnd - kRaceStatusBytes;   // before the race part
 constexpr size_t kPowerStatusBytes = kSavingStatusBytes - kSavingArgs;   // before the power saving settings
 constexpr size_t kPollLinkStatusBytes = kCommon + 11 + kSeats + 3;    // before the power
 constexpr size_t kSumStatusBytes = kCommon + 11 + kSeats + 1;   // before the poll's SNR and count
@@ -228,7 +231,8 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     out.race = i.u8();
     switch (in.type) {
     case lorapkt::kTypeGateStatus:
-        if (in.len != kStatusBody && in.len != kSavingStatusBytes && in.len != kPowerStatusBytes &&
+        if (in.len != kStatusBody && in.len != kRaceStatusEnd && in.len != kSavingStatusBytes &&
+            in.len != kPowerStatusBytes &&
             in.len != kPollLinkStatusBytes &&
             in.len != kSumStatusBytes &&
             in.len != kLevelsStatusBytes && in.len != kOldStatusBytes)
@@ -249,12 +253,17 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         out.havePower = in.len >= kPowerStatusBytes;
         if (out.havePower) readPower(i, out.power), readGps(i, out.gps);
         if (in.len >= kSavingStatusBytes) out.haveSaving = readSaving(i, out.saving);
-        out.haveRace = in.len == kStatusBody;
+        out.haveRace = in.len >= kRaceStatusEnd;
         if (out.haveRace) {
             out.raceSum = i.u8();
             uint32_t s = i.u32();
             uint16_t ms = i.u16();
             out.utcMs = (uint64_t)s * 1000 + ms;
+        }
+        if (in.len == kStatusBody) {   // the timer's own estimate (powerlogic::BatteryGauge)
+            uint8_t pct = i.u8();
+            out.power.batPct = hw::Opt<int>();
+            if (pct <= 100 && out.power.batMv.known) out.power.batPct.set(pct);
         }
         return true;
     case lorapkt::kTypeGateRace:
@@ -484,6 +493,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8(now.raceSum);
         o.u32((uint32_t)(s.utcMs / 1000));
         o.u16((uint16_t)(s.utcMs % 1000));
+        o.u8(s.power.batPct.known ? clampU8(s.power.batPct.value) : 255);
     } else {
         type = lorapkt::kTypeGateIdle;
     }
