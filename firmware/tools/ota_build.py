@@ -2,10 +2,10 @@
 station (tools/ota_package.py), .pio/build/<env>/update.c5u, after each
 firmware.bin.
 
-It keeps the last kKeep images built in .pio/ota-images (by ELF id, so a
+It keeps the last KEEP images built in .pio/ota-images (by ELF id, so a
 rebuild of the same code is one image) and puts a delta from each of them
 in the package, newest first, as many as fit the base station's package
-partition (basestation/station/src/ota_store.h). A timer that runs one of
+partition (basestation/station/src/ota_store.h) and its part count. A timer that runs one of
 them gets only the changes; any other gets the whole image.
 
 No signing key (ota_package.py keygen) or no cryptography: no package, and
@@ -18,11 +18,11 @@ import time
 
 Import("env")  # noqa: F821 (SCons)
 
-KEEP = 8
-
 project_dir = env.subst("$PROJECT_DIR")  # noqa: F821
 sys.path.insert(0, os.path.join(project_dir, "tools"))
 import ota_package  # noqa: E402
+
+KEEP = ota_package.MAX_PARTS - 1   # one delta per kept image, after the whole one
 
 
 def say(text):

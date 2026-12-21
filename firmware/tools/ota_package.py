@@ -45,6 +45,9 @@ SLOT_BYTES = 0x1E0000   # partitions.csv: ota_0, ota_1
 # in its default partition table, 0x160000) less the header's sector
 # (basestation/station/src/ota_store.h).
 PACKAGE_ROOM = 0x160000 - 4096
+# The most parts (the whole image and its deltas) the base station takes in
+# one package (Updater::kMaxParts, basestation/common/ota_update.h).
+MAX_PARTS = 8
 
 
 class Error(Exception):
@@ -130,15 +133,23 @@ def package(key, image, bases=()):
         seen.add(base_id)
         payload = delta_payload(base, image)
         parts.append(manifest(key, KIND_DELTA, image, payload, base) + payload)
-    if len(parts) > 255:
-        raise Error("too many parts")
+    if len(parts) > MAX_PARTS:
+        raise Error(f"{len(parts)} parts, more than the base station takes ({MAX_PARTS})")
     return PACKAGE_MAGIC + bytes([PACKAGE_VERSION, len(parts), 0, 0]) + b"".join(parts)
 
 
 def package_fitting(key, image, bases=(), room=PACKAGE_ROOM):
     """package() with the deltas from as many of the bases (newest first) as
-    fit the base station; Error if even the whole image alone does not."""
-    bases = list(bases)
+    fit the base station, in parts and in bytes; Error if even the whole
+    image alone does not."""
+    seen = {app_info(image)[0]}
+    unique = []
+    for base in bases:
+        base_id = app_info(base)[0]
+        if base_id not in seen:
+            seen.add(base_id)
+            unique.append(base)
+    bases = unique[:MAX_PARTS - 1]
     while True:
         data = package(key, image, bases)
         if len(data) <= room or not bases:
