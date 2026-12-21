@@ -155,6 +155,10 @@ public:
         if (r.endBy == EndBy::Laps ? s.laps >= r.laps : (int32_t)(ms - (r.startMs + r.mins * 60000u)) >= 0)
             s.done = true;
         if (!allDone()) return kNone;
+        // The latest finish, not this one: a slow pass is reported after a
+        // quicker one that finished later.
+        for (const SeatRun& o : seats_)
+            if (o.in && (int32_t)(o.lastMs - ms) > 0) ms = o.lastMs;
         end(ms);
         return kEnded;
     }
