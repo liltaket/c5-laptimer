@@ -56,7 +56,12 @@ link is built so that it still feels immediate:
   answer at all the base station polls once a second.
 - Neither end counts its time on the air: Sweden sets no limit on it here.
 - The timer keeps the last 256 passes until the base station confirms them,
-  so a minute or more without the link loses none.
+  so a minute or more without the link loses none. What it had to drop is
+  counted (`link.lost_passes` in `/api/state`).
+- A base station that starts again reads the race session first, then gets
+  the passes the timer still keeps once more. During a race it gets only the
+  race's first, so new laps do not wait behind old ones; the rest follow once
+  no race runs and no pass has come for a minute.
 
 Each answer carries the timer's race state and, by priority, the seat
 settings that were asked for, up to five passes not yet confirmed, its
@@ -66,7 +71,8 @@ again, and a pass is never counted twice. Commands (race start and stop, seat
 settings, charging, turning off) ride in
 the polls with a sequence number and are carried out once; one the timer has
 not confirmed within 5 s is given up and reported, as a late race start is
-worse than none. After a seat change the base station reads the seats back;
+worse than none. One the timer refuses is reported with the reason, from
+the status after it. After a seat change the base station reads the seats back;
 the timer answers that only once its scan has applied the change. The status
 also carries a checksum of all seats, so a change made at the timer itself
 (on its own page, or by a LapRF client there) is read within a poll or two.
@@ -101,8 +107,11 @@ can start races and change the timer's seats.
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the
   timer's own times, every pass made since the program connected, also
-  those the link brings late after an outage; frequencies and trigger levels
-  set there are sent to the timer, and changes made elsewhere reach the
+  those the link brings late after an outage. A program that was away (its
+  connection dropped, or the base station restarted) also gets the passes
+  it missed, up to a minute old. Frequencies and trigger levels
+  set there are sent to the timer until it has them, also when it was off or
+  restarted meanwhile, and changes made elsewhere reach the
   program the next time it reads the seats. While the program runs a race,
   the timer stays awake and takes no update, and the page shows it and
   starts no round of its own. The live signal levels are not passed on yet.
@@ -115,7 +124,8 @@ can start races and change the timer's seats.
   accidental joins). Any phone or tablet then opens <http://192.168.4.1>.
 
 Settings → Base station Wi-Fi chooses when the network is on: Auto (the
-default: off while a computer has the USB port, on 3 s after none has),
+default: off while a computer that is awake has the USB port, on 3 s after
+none has),
 Always, or Off (USB only). The choice is kept in the base station.
 
 The page is [`web/index.html`](../web/index.html), the same page the timer
@@ -172,13 +182,18 @@ progress, the speed and the time left:
    3 s without hearing the other.
 5. **Send:** the firmware in pieces of 240 bytes, in bursts the timer
    acknowledges; lost pieces are sent again. If the fast link drops, the
-   base station goes back, switches again and goes on where it was.
+   base station goes back, switches again and goes on where it was. If the
+   link stays away the update fails, but the timer waits in update mode for a
+   minute, unless a race starts: started again by then, it goes on with the pieces it still lacks.
 6. **Check:** the timer checks the new firmware's hash against the signed
    one and that it is a valid image for its chip.
 7. **Start the new firmware,** which runs on trial.
 8. **Keep it:** once it runs and answers over the link, the base station
    tells it to keep it. If it does not get that far, the timer goes back to
    the old firmware by itself after 3 minutes (`firmware/src/boot_policy.h`).
+
+A base station that restarts during an update tells the timer to leave update
+mode; the update then starts over.
 
 On the air, with the base station next to the timer, the changes from
 one build to the next (13 KB) took 27 s in all, most of it the restarts and
@@ -194,12 +209,13 @@ Publishing a version, on the machine that has the signing key, from a
 clean checkout whose commit is pushed:
 
 ```sh
-cd firmware && pio run
+cd firmware
 python3 tools/ota_publish.py --notes "what changed" --push
 python3 tools/ota_publish.py --check   # reads it back as the page does
 ```
 
-It signs a package with deltas from the versions published before (and
+It builds the firmware itself, so an older build on the disk is never
+published as the new version, and signs a package with deltas from the versions published before (and
 from this machine's last builds), so a timer on any published version gets
 only the changes. An alpha.9 base station keeps less than that can take:
 then `latest.json`'s `package` is the whole image alone, and the page takes the
@@ -237,10 +253,10 @@ Firmware → **Base station**. Each station build writes a signed
 `station/.pio/build/s3/station.c5u` (whole image, same key), and
 `ota_publish.py --station --station-notes "…"` publishes it beside the
 timer's. The station writes it to its other app slot and restarts into it.
-It keeps the new firmware once it has run 30 s. One that does not start is
-undone by the bootloader, which starts the old one again. It refuses an
-upload while the timer's update or a race runs. The upload holds the gate
-link for about 20 s. The modem is not updated this way.
+It keeps the new firmware once it has run 30 s and set up the modem's radio.
+One that does not get that far is
+undone by the bootloader at its next restart. It refuses an upload while the
+timer's update or a race runs, also one that starts during the upload. The modem is not updated this way.
 
 ## Offline voice pack and pilot clips (shared `spiffs` partition)
 
@@ -302,7 +318,8 @@ up and run the script at once.
 The base station gives the modem its frequency and power, so flash the two
 together: a modem older than `c5-gate-modem 2` ignores them and stays on
 the old 2440 MHz. `GET /api/station` shows under `radio` whether the modem
-confirmed its settings.
+confirmed its settings. They are sent again when the modem fails to send
+five packets in a row, and every minute while no timer is heard.
 
 ### Putting ExpressLRS back
 

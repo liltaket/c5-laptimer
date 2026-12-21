@@ -121,11 +121,16 @@ static void safeMode() {
     // Offline with a link: stays (it can be reached once the network is back).
     in.onlineSinceUs = 0;
     in.firstLinkUs = 5 * kS;
-    in.nowUs = 3600 * kS;
+    in.lastLinkUs = in.nowUs = 3600 * kS;
     CHECK(bootpolicy::decide(in).restart == Restart::None);
+    // The cable pulled again: a normal start ten minutes later.
+    in.nowUs = in.lastLinkUs + bootpolicy::kSafeRetryUs - 1;
+    CHECK(bootpolicy::decide(in).restart == Restart::None);
+    in.nowUs = in.lastLinkUs + bootpolicy::kSafeRetryUs;
+    CHECK(bootpolicy::decide(in).restart == Restart::Normal);
     // No link at all (on its battery at the gate): nobody can reach it, so a
     // normal start after ten minutes.
-    in.firstLinkUs = 0;
+    in.firstLinkUs = in.lastLinkUs = 0;
     in.nowUs = bootpolicy::kSafeRetryUs - 1;
     CHECK(bootpolicy::decide(in).restart == Restart::None);
     in.nowUs = bootpolicy::kSafeRetryUs;
@@ -146,7 +151,16 @@ static void safeMode() {
     CHECK(bootpolicy::decide(in).restart == Restart::Rollback);
 }
 
+// Safe mode after a failed start, but not when that start was another image:
+// a new one that crashed on trial, replaced by the one before it.
+static void whenSafe() {
+    CHECK(!bootpolicy::startSafe(false, 1, 1));
+    CHECK(bootpolicy::startSafe(true, 1, 1));
+    CHECK(!bootpolicy::startSafe(true, 2, 1));
+}
+
 int main() {
+    whenSafe();
     normalStart();
     trial();
     keptOverLink();

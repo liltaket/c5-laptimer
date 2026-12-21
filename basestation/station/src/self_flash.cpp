@@ -11,13 +11,13 @@
 #include "self_update.h"
 
 // Arduino keeps a new image itself unless told it is verified later: here,
-// by loop() once the base station has run kKeepMs.
+// by loop().
 extern "C" bool verifyRollbackLater() { return true; }
 
 namespace selfFlash {
 namespace {
 
-constexpr uint32_t kKeepMs = 30000;      // a new image that runs this long is kept
+constexpr uint32_t kKeepMs = 30000;      // a new image that runs this long, and reaches the modem, is kept
 constexpr uint32_t kRestartMs = 1000;    // after a good upload: time for the answer to go out
 
 // Writes the image into the other app slot, from its first byte on.
@@ -57,8 +57,8 @@ void begin() {
     Serial.printf("# base station firmware %s%s\n", d->version, onTrial ? ", on trial" : "");
 }
 
-void loop(uint32_t nowMs) {
-    if (onTrial && !kept && nowMs >= kKeepMs) {
+void loop(uint32_t nowMs, bool modemReady) {
+    if (onTrial && !kept && nowMs >= kKeepMs && modemReady) {
         kept = true;
         onTrial = esp_ota_mark_app_valid_cancel_rollback() != ESP_OK;
         Serial.printf("# base station firmware %s\n", onTrial ? "could not be kept" : "kept");

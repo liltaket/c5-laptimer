@@ -25,8 +25,8 @@ constexpr int64_t kTrialAfterLinkUs = 120LL * 1000000;
 // been online this long (time to read /log or upload a fix), the board
 // restarts into normal mode. If that start fails too, the next run is safe
 // mode again, so a board that keeps failing spends at least this long
-// reachable each round. With no Ethernet link at all it cannot be reached,
-// so it tries a normal start this long after boot.
+// reachable each round. With no Ethernet link it cannot be reached, so it
+// tries a normal start this long after boot or after the cable went.
 constexpr int64_t kSafeRetryUs = 10LL * 60 * 1000000;
 
 struct Inputs {
@@ -35,6 +35,7 @@ struct Inputs {
     bool onTrial = false;        // the running image is a new one, not yet confirmed
     bool updating = false;       // an upload is being received: no restart now
     int64_t firstLinkUs = 0;     // when the Ethernet link first came up; 0: not yet
+    int64_t lastLinkUs = 0;      // when the Ethernet link was last up; 0: never
     int64_t onlineSinceUs = 0;   // online without a break since then; 0: not online
     bool timing = false;         // the scan ran since the last call
     bool linkConfirmed = false;  // the base station kept this image over the gate link
@@ -49,5 +50,10 @@ struct Decision {
 };
 
 Decision decide(const Inputs& in);
+
+// Whether a start is safe mode. pending: the start before never got good, and
+// it ran pendingImage. An image on trial that crashed is replaced by the one
+// before it, which has not failed: that one starts normally.
+inline bool startSafe(bool pending, uint32_t pendingImage, uint32_t image) { return pending && pendingImage == image; }
 
 }  // namespace bootpolicy

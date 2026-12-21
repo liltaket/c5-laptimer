@@ -18,6 +18,11 @@
 //
 // The board's LED blinks cyan during either update (status_led.h).
 //
+// The modem, the link, the timer's update and the LapRF clients run in a
+// task of their own (radioTask): the web server in loop() waits up to ten
+// seconds on a client that has gone, and must not hold them up. What both
+// use is behind one lock (Shared).
+//
 // USB: one request per line, "GET /api/state?since=N" or
 // "POST /api/cmd cmd=start&delay=3000"; the answer is one line,
 // "@<HTTP status> <JSON>". Log lines start with "#". host/gate_bridge.py
@@ -30,9 +35,11 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <stdarg.h>
 
 #include "USB.h"
 #include "esp_mac.h"
+#include "tusb.h"
 
 #include "base_link.h"
 #include "modem_frame.h"
@@ -63,8 +70,21 @@ constexpr modem::Radio kModemRadio = {sx::kFrequencyHz / 1000,
 static_assert(sx::kMaxPayload + 2 <= modem::kMaxData, "the longest packet fits a kRx frame");
 static_assert(kModemRadio.dbm >= modem::kMinTxDbm && kModemRadio.dbm <= modem::kMaxTxDbm, "a step the modem takes");
 constexpr uint32_t kConfigAgainMs = 1000;   // kConfig not answered: sent again
+constexpr unsigned kSendFails = 5;          // this many packets in a row not sent: the modem's radio is started again
+constexpr uint32_t kDeafMs = 60000;         // so it is this often while no timer is heard: it may be deaf
 constexpr uint32_t kTxDoneMs = 1500;        // kTx not answered (a frame lost): counted as not sent
 constexpr size_t kAnswer = 16384;   // /api/state: the passes and a session of rounds
+
+SemaphoreHandle_t sharedLock;
+// Held while the link, the updater, the package, the LapRF bridge or what
+// the modem said is used, by either task. Never while waiting for a client.
+class Shared {
+public:
+    Shared() { xSemaphoreTake(sharedLock, portMAX_DELAY); }
+    ~Shared() { xSemaphoreGive(sharedLock); }
+    Shared(const Shared&) = delete;
+    Shared& operator=(const Shared&) = delete;
+};
 
 base::Link station;
 base::Updater updater(station, ota::kPublicKey);
@@ -80,12 +100,13 @@ bool modemConfigured = false;   // it answered the radio settings below
 air::Modulation modemMod = air::kModulation;   // the modulation it confirmed
 bool configSent = false;
 uint32_t configAt = 0;
+unsigned sendFails = 0;
 // The kTx the modem has not answered yet: the link's poll or the update's.
 enum class Tx : uint8_t { None, Link, Update } txOwner = Tx::None;
 uint32_t txAt = 0;
 uint32_t helloAt = 0;
 bool wasUp = false;
-bool passthrough = false;
+volatile bool passthrough = false;
 Preferences prefs;
 constexpr char kLogKey[] = "otalog";   // the last update's log, kept across restarts
 char logBuf[base::Updater::kLogText];
@@ -130,9 +151,31 @@ modem::Radio radioFor(const air::Modulation& m) {
     return r;
 }
 
+// A log line from the radio task, printed by loop(): written here it could
+// land inside an answer loop() is sending to the USB port.
+QueueHandle_t said;
+struct Line {
+    char text[160];
+};
+void say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void say(const char* fmt, ...) {
+    Line l;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(l.text, sizeof l.text, fmt, ap);
+    va_end(ap);
+    xQueueSend(said, &l, 0);   // full: the computer does not read them
+}
+
 void txDone(bool ok, uint32_t now) {
     Tx owner = txOwner;
     txOwner = Tx::None;
+    sendFails = ok ? 0 : sendFails + 1;
+    if (sendFails >= kSendFails) {   // its radio may have lost its settings
+        sendFails = 0;
+        modemConfigured = configSent = false;
+        say("# modem sends nothing: starting its radio again");
+    }
     if (owner == Tx::Update) updater.sendDone(ok, now);
     else if (owner == Tx::Link) station.sendDone(ok, now);
 }
@@ -158,13 +201,13 @@ void fromModem() {
             memcpy(text, d, n);
             text[n] = 0;
             station.setModem(text);
-            Serial.printf("# modem: %s\n", text);
+            say("# modem: %s", text);
             // A modem that has just started waits for its radio settings
             // (configureModem sends them).
             size_t off = strlen(modem::kRadioOff);
             if (n >= off && !memcmp(text + n - off, modem::kRadioOff, off)) {
                 modemConfigured = configSent = false;
-                txOwner = Tx::None;   // a restarted modem answers nothing sent before
+                if (txOwner != Tx::None) txDone(false, millis());   // a restarted modem answers nothing sent before
             }
             break;
         }
@@ -175,10 +218,10 @@ void fromModem() {
             if (modemConfigured) {
                 modemMod = r.mod;
                 updater.modemConfigured(r.mod);
-                Serial.printf("# modem radio at %lu kHz, %d dBm, SF%u %lu kHz wide\n", (unsigned long)r.khz, r.dbm,
+                say("# modem radio at %lu kHz, %d dBm, SF%u %lu kHz wide", (unsigned long)r.khz, r.dbm,
                               r.mod.sf, (unsigned long)(r.mod.bwHz / 1000));
             } else {
-                Serial.printf("# modem refused its radio settings\n");
+                say("# modem refused its radio settings");
             }
             break;
         }
@@ -217,10 +260,15 @@ String form() {
     return f;
 }
 
+// Whether a computer has the USB port. One that sleeps keeps the port, but
+// suspends it.
+bool computerThere() { return (bool)USB && !tud_suspended(); }
+
 // The Wi-Fi network up or down as the mode and the USB port say.
 void applyWifi(uint32_t now) {
-    if ((bool)USB) computerSeenMs = now;
-    bool want = base::wifiWanted(wifiMode, (bool)USB ? 0 : now - computerSeenMs);
+    bool there = computerThere();
+    if (there) computerSeenMs = now;
+    bool want = base::wifiWanted(wifiMode, there ? 0 : now - computerSeenMs);
     if (want == wifiOn) return;
     wifiOn = want;
     if (want) {
@@ -257,7 +305,7 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
                      "\"confirmed\":%s},\"firmware\":%s,\"package_room\":%lu}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
-                     (bool)USB ? "true" : "false", net, repairs, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
+                     computerThere() ? "true" : "false", net, repairs, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
                      modemConfigured ? "true" : "false", firmware,
                      (unsigned long)(haveStore ? package.capacity() : 0));
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
@@ -266,6 +314,7 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
 
 // Both APIs, from Wi-Fi or USB.
 int api(const char* method, const char* path, const char* form, size_t* len) {
+    Shared shared;
     if (!strcmp(path, "/api/station")) return stationApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/ota")) return updater.api(method, form, millis(), answer, sizeof answer, len);
     return station.api(method, path, form, millis(), answer, sizeof answer, len);
@@ -301,28 +350,34 @@ void uploadPackage() {
     HTTPUpload& u = web.upload();
     const char* why = nullptr;
     switch (u.status) {
-    case UPLOAD_FILE_START:
+    case UPLOAD_FILE_START: {
         uploadError = nullptr;
+        Shared shared;
         if (updater.active()) {
             uploadError = "an update is running";
             break;
         }
-        updater.unload();
+        updater.unload();   // from here on only this task uses the package
         if (!haveStore || !package.writeBegin()) uploadError = "the base station has no room for packages";
         Serial.printf("# update package: receiving %s\n", u.filename.c_str());
         break;
+    }
     case UPLOAD_FILE_WRITE:
         if (!uploadError && !package.write(u.buf, u.currentSize, &why)) uploadError = why;
         break;
-    case UPLOAD_FILE_END:
+    case UPLOAD_FILE_END: {
+        Shared shared;
         if (!uploadError && !package.writeFinish(&why)) uploadError = why;
         if (!uploadError && !updater.load(&package, &why)) uploadError = why;
         Serial.printf("# update package: %lu bytes, %s\n", (unsigned long)u.totalSize, uploadError ? uploadError : "good");
         break;
-    case UPLOAD_FILE_ABORTED:
+    }
+    case UPLOAD_FILE_ABORTED: {
+        Shared shared;
         uploadError = "upload interrupted";
         if (!updater.active()) package.writeFinish(&why);
         break;
+    }
     }
 }
 
@@ -339,23 +394,32 @@ void uploadDone() {
 
 // POST /api/station/firmware, a multipart upload: the base station's own
 // firmware into its other app slot; it restarts into it once the answer is out.
-// Not while the timer's update or a race runs: the upload holds the loop, and
-// the restart drops LapRF clients.
+// Not while the timer's update or a race runs: writing the flash holds both
+// tasks up, and the restart drops LapRF clients.
 const char* selfRefused = nullptr;
 void uploadFirmware() {
     HTTPUpload& u = web.upload();
     switch (u.status) {
-    case UPLOAD_FILE_START:
+    case UPLOAD_FILE_START: {
+        Shared shared;
         selfRefused = updater.active() ? "the timer's update is running" : station.raceHold();
         if (!selfRefused) selfFlash::uploadStart();
         break;
+    }
     case UPLOAD_FILE_WRITE:
         if (!selfRefused) selfFlash::uploadWrite(u.buf, u.currentSize);
         statusLed::tick(millis(), !selfRefused);   // the upload holds the loop
         break;
-    case UPLOAD_FILE_END:
-        if (!selfRefused) selfFlash::uploadEnd(millis());
+    case UPLOAD_FILE_END: {
+        if (selfRefused) break;
+        {   // one may have started during the upload
+            Shared shared;
+            selfRefused = updater.active() ? "the timer's update is running" : station.raceHold();
+        }
+        if (selfRefused) selfFlash::uploadAborted();
+        else selfFlash::uploadEnd(millis());
         break;
+    }
     case UPLOAD_FILE_ABORTED:
         if (!selfRefused) selfFlash::uploadAborted();
         break;
@@ -404,6 +468,7 @@ void fromUsb() {
         if (!strcmp(usbLine, "passthrough")) {
             Serial.printf("# passthrough to the modem until reset\n");
             Serial.flush();
+            Shared shared;
             passthrough = true;
             return;
         }
@@ -411,9 +476,65 @@ void fromUsb() {
     }
 }
 
+// One round of the modem's and the link's work.
+void radioStep() {
+    fromModem();
+    uint32_t now = millis();   // after what came in: it may have queued commands
+    updater.tick(now);
+    if (updater.logSerial() != logSaved) {
+        logSaved = updater.logSerial();
+        updater.logText(logBuf, sizeof logBuf);
+        if (!prefs.putString(kLogKey, logBuf)) say("# could not keep the update log");
+    }
+    if (txOwner != Tx::None && now - txAt >= kTxDoneMs) {
+        say("# modem did not answer a packet");
+        txDone(false, now);
+    }
+    if (modemConfigured && !updater.active() && !station.linkUp(now) && now - configAt >= kDeafMs)
+        modemConfigured = false;
+    // Its radio is off until configured; one packet at a time, the update's first.
+    if (configureModem(now) && txOwner == Tx::None) {
+        uint8_t pkt[sx::kMaxPayload];
+        size_t n = updater.poll(now, pkt, sizeof pkt);
+        Tx owner = Tx::Update;
+        if (!n) n = station.poll(now, pkt, sizeof pkt), owner = Tx::Link;
+        if (n) {
+            sendModem(modem::kTx, pkt, n);
+            txOwner = owner;
+            txAt = now;
+        }
+    }
+    if (!modemConfigured && now - helloAt >= kHelloEveryMs) {   // its kInfo names it (updates need version 6)
+        helloAt = now;
+        sendModem(modem::kHello, nullptr, 0);
+    }
+    bool up = station.linkUp(now);
+    if (up != wasUp) {
+        wasUp = up;
+        say("# timer %s (boot %u)", up ? "connected" : "lost", station.boot());
+    }
+    laprfGate::loop(now);
+}
+
+// Above loop(), on its core: it runs when it has work, whatever loop() does.
+constexpr int kRadioPriority = 2;
+constexpr uint32_t kRadioStack = 8192;
+void radioTask(void*) {
+    for (;;) {
+        usbGuard::poll(millis());
+        if (!passthrough) {   // then loop() has the modem's UART
+            Shared shared;
+            if (!passthrough) radioStep();
+        }
+        delay(1);
+    }
+}
+
 }  // namespace
 
 void setup() {
+    sharedLock = xSemaphoreCreateMutex();
+    said = xQueueCreate(8, sizeof(Line));
     station.setRun(esp_random());
     Serial.onEvent(onUsb);
     Serial.setRxBufferSize(32768);   // esptool sends 6 KB blocks in passthrough
@@ -454,51 +575,29 @@ void setup() {
     web.onNotFound(serveApi);   // the API's own 404
     web.begin();
     Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
+    if (xTaskCreatePinnedToCore(radioTask, "radio", kRadioStack, nullptr, kRadioPriority, nullptr, xPortGetCoreID()) != pdPASS) {
+        Serial.printf("# no memory for the radio task: restarting\n");
+        Serial.flush();
+        esp_restart();
+    }
 }
 
 void loop() {
-    usbGuard::poll(millis());
     if (passthrough) {
         bridge();
         web.handleClient();
         return;
     }
-    fromModem();
-    uint32_t now = millis();   // after what came in: it may have queued commands
-    updater.tick(now);
-    if (updater.logSerial() != logSaved) {
-        logSaved = updater.logSerial();
-        updater.logText(logBuf, sizeof logBuf);
-        if (!prefs.putString(kLogKey, logBuf)) Serial.printf("# could not keep the update log\n");
+    uint32_t now = millis();
+    bool updating, modemReady;
+    {
+        Shared shared;
+        updating = updater.active();
+        modemReady = modemConfigured;
     }
-    if (txOwner != Tx::None && now - txAt >= kTxDoneMs) {
-        Serial.printf("# modem did not answer a packet\n");
-        txDone(false, now);
-    }
-    // Its radio is off until configured; one packet at a time, the update's first.
-    if (configureModem(now) && txOwner == Tx::None) {
-        uint8_t pkt[sx::kMaxPayload];
-        size_t n = updater.poll(now, pkt, sizeof pkt);
-        Tx owner = Tx::Update;
-        if (!n) n = station.poll(now, pkt, sizeof pkt), owner = Tx::Link;
-        if (n) {
-            sendModem(modem::kTx, pkt, n);
-            txOwner = owner;
-            txAt = now;
-        }
-    }
-    if (!modemConfigured && now - helloAt >= kHelloEveryMs) {   // its kInfo names it (updates need version 6)
-        helloAt = now;
-        sendModem(modem::kHello, nullptr, 0);
-    }
-    bool up = station.linkUp(now);
-    if (up != wasUp) {
-        wasUp = up;
-        Serial.printf("# timer %s (boot %u)\n", up ? "connected" : "lost", station.boot());
-    }
-    laprfGate::loop(now);
-    selfFlash::loop(now);
-    statusLed::tick(now, updater.active() || selfFlash::restarting());
+    for (Line l; xQueueReceive(said, &l, 0);) Serial.printf("%s\n", l.text);
+    selfFlash::loop(now, modemReady);
+    statusLed::tick(now, updating || selfFlash::restarting());
     fromUsb();
     applyWifi(now);
     web.handleClient();

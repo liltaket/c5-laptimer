@@ -14,10 +14,14 @@ constexpr size_t kPowerBytes = 8;
 constexpr size_t kGpsBytes = 2;
 constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and milliseconds (2)
 constexpr size_t kBatPctBytes = 1;
+constexpr size_t kRefusedBytes = 3;   // the refused command's number, why, health
+constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08;   // health
 constexpr size_t kStatusBody =
-    kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes;
+    kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
+    kRefusedBytes;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
-constexpr size_t kRaceStatusEnd = kStatusBody - kBatPctBytes;           // before the battery percent
+constexpr size_t kBatPctStatusBytes = kStatusBody - kRefusedBytes;      // before the refused command
+constexpr size_t kRaceStatusEnd = kBatPctStatusBytes - kBatPctBytes;    // before the battery percent
 constexpr size_t kSavingStatusBytes = kRaceStatusEnd - kRaceStatusBytes;   // before the race part
 constexpr size_t kPowerStatusBytes = kSavingStatusBytes - kSavingArgs;   // before the power saving settings
 constexpr size_t kPollLinkStatusBytes = kCommon + 11 + kSeats + 3;    // before the power
@@ -193,6 +197,21 @@ void readGps(In& i, hw::GpsBrief& g) {
 
 }  // namespace
 
+const char* refusalText(Refusal r) {
+    switch (r) {
+    case Refusal::None: break;
+    case Refusal::Unknown: return "its firmware does not know the command";
+    case Refusal::BadArgs: return "a value is out of range";
+    case Refusal::RoundOn: return "a round is staged or runs";
+    case Refusal::LapRFRace: return "LiveTime runs a race";
+    case Refusal::NotOnBattery: return "it is not on battery";
+    case Refusal::Updating: return "its firmware is being updated";
+    case Refusal::PassesWaiting: return "it has passes the base station does not have yet";
+    case Refusal::Failed: return "it did not work, try again";
+    }
+    return "for a reason this base station does not know";
+}
+
 size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap) {
     if (p.argLen > kMaxArgs) return 0;
     uint8_t body[lorapkt::kMaxBody];
@@ -231,7 +250,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     out.race = i.u8();
     switch (in.type) {
     case lorapkt::kTypeGateStatus:
-        if (in.len < kStatusBody && in.len != kRaceStatusEnd && in.len != kSavingStatusBytes &&
+        if (in.len < kStatusBody && in.len != kBatPctStatusBytes && in.len != kRaceStatusEnd && in.len != kSavingStatusBytes &&
             in.len != kPowerStatusBytes &&
             in.len != kPollLinkStatusBytes &&
             in.len != kSumStatusBytes &&
@@ -260,10 +279,19 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             uint16_t ms = i.u16();
             out.utcMs = (uint64_t)s * 1000 + ms;
         }
-        if (in.len >= kStatusBody) {   // the timer's own estimate (powerlogic::BatteryGauge); trailing bytes from newer timers ignored
+        if (in.len >= kBatPctStatusBytes) {   // the timer's own estimate (powerlogic::BatteryGauge)
             uint8_t pct = i.u8();
             out.power.batPct = hw::Opt<int>();
             if (pct <= 100 && out.power.batMv.known) out.power.batPct.set(pct);
+        }
+        out.haveRefused = in.len >= kStatusBody;   // trailing bytes from newer timers are ignored
+        if (out.haveRefused) {
+            out.refusedSeq = i.u8();
+            out.refused = (Refusal)i.u8();
+            uint8_t health = i.u8();
+            if (health & kReceiverKnown) out.receiverStopped.set(health & kReceiverStopped);
+            out.resting = health & kResting;
+            out.olderKept = health & kOlderKept;
         }
         return true;
     case lorapkt::kTypeGateRace:
@@ -394,24 +422,39 @@ bool raceFormatArgs(const Poll& p, racelogic::Format& out) {
 
 void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
     if (waiting() == kKept) {
+        if ((int16_t)(first_ - confirmed_) > 0) ++dropped_;
         ++first_;
-        ++dropped_;
     }
     Pass& p = kept_[next_ % kKept];
     p.id = next_++;
+    if (next_ == kKept + 1) full_ = true;
     p.seat = seat;
     p.ms = ms;
     p.peak = peak;
 }
 
-bool Station::accept(const Poll& p) {
+bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
+    if (!p.boot) {   // just started: what it confirmed before is still in kept_
+        first_ = (uint16_t)(next_ - (full_ ? kKept : next_ - 1u));
+        olderKept_ = false;
+        while (raceFromMs && again() && (int32_t)(kept_[first_ % kKept].ms - *raceFromMs) < 0) ++first_, olderKept_ = true;
+        statusLeft_ = 2;
+    }
     if (p.boot == boot_) {
         // The ack confirms every pass up to it; one outside the passes held
         // (from before a drop, or garbage) confirms nothing.
         uint16_t confirmed = (uint16_t)(p.ack + 1 - first_);
-        if (confirmed <= waiting()) first_ = (uint16_t)(first_ + confirmed);
+        if (confirmed <= waiting()) {
+            first_ = (uint16_t)(first_ + confirmed);
+            if ((int16_t)(first_ - 1 - confirmed_) > 0) confirmed_ = (uint16_t)(first_ - 1);
+        }
     }
     return p.cmd != kCmdNone && p.cmdSeq != 0 && p.cmdSeq != cmdAck_;
+}
+
+bool Station::answers(const Poll& p, const State& s) const {
+    if (p.cmd == kCmdGetSlots) return s.slotsCurrent;
+    return p.cmd != kCmdGetRace || !waiting() || again();
 }
 
 size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap) {
@@ -430,6 +473,10 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     now.seatsSum = sum;
     now.raceStartMs = s.raceStartMs;
     now.raceSum = raceSum(s.session.changes);
+    now.refusedSeq = refusedSeq_;
+    if (s.receiverStopped.known) now.health = (uint8_t)(kReceiverKnown | (s.receiverStopped.value ? kReceiverStopped : 0));
+    if (s.resting) now.health |= kResting;
+    if (olderKept_) now.health |= kOlderKept;
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
     if (otaCmd(p.cmd)) {
@@ -447,6 +494,17 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
             o.u16((uint16_t)((sl.mhz & 0x7FFF) | (sl.on ? 0x8000 : 0)));
             o.u16(sl.threshold);
         }
+    } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || statusLeft_))) {
+        type = lorapkt::kTypeGatePasses;
+        unsigned n = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
+        o.u8((uint8_t)n);
+        for (unsigned k = 0; k < n; ++k) {
+            const Pass& ps = kept_[(uint16_t)(first_ + k) % kKept];
+            o.u16(ps.id);
+            o.u8(ps.seat);
+            o.u32(ps.ms);
+            o.u16(ps.peak);
+        }
     } else if (p.cmd == kCmdGetRace && p.argLen == 1 &&
                (p.args[0] == kRaceHeader || p.args[0] < s.session.count)) {
         type = lorapkt::kTypeGateRace;
@@ -463,17 +521,6 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
             o.u8((uint8_t)n);
             for (unsigned k = 0; k < n; ++k) writeRound(o, s.session.rounds[p.args[0] + k]);
         }
-    } else if (waiting()) {
-        type = lorapkt::kTypeGatePasses;
-        unsigned n = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
-        o.u8((uint8_t)n);
-        for (unsigned k = 0; k < n; ++k) {
-            const Pass& ps = kept_[(uint16_t)(first_ + k) % kKept];
-            o.u16(ps.id);
-            o.u8(ps.seat);
-            o.u32(ps.ms);
-            o.u16(ps.peak);
-        }
     } else if (statusLeft_ || ++sinceStatus_ >= kStatusEvery) {
         if (statusLeft_) --statusLeft_;
         sinceStatus_ = 0;
@@ -482,7 +529,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u32(s.raceStartMs);
         o.u8(s.seatsOn);
         o.u8((uint8_t)s.pollRssi);
-        o.u8((uint8_t)(waiting() < 255 ? waiting() : 255));
+        o.u8((uint8_t)(unsent() < 255 ? unsent() : 255));
         for (unsigned k = 0; k < kSeats; ++k) o.u8((uint8_t)(s.levels[k] > 4095 ? 255 : s.levels[k] >> 4));
         o.u8(sum);
         o.u8((uint8_t)s.pollSnrQ);
@@ -494,6 +541,9 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u32((uint32_t)(s.utcMs / 1000));
         o.u16((uint16_t)(s.utcMs % 1000));
         o.u8(s.power.batPct.known ? clampU8(s.power.batPct.value) : 255);
+        o.u8(refusedSeq_);
+        o.u8((uint8_t)refused_);
+        o.u8(now.health);
     } else {
         type = lorapkt::kTypeGateIdle;
     }

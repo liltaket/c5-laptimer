@@ -20,7 +20,7 @@ constexpr int64_t kSourceUs = 500000;   // how often the power source and the ca
 
 Policy policy;
 Sentinel sentinel;
-bool resting = false;
+volatile bool resting = false;   // written by the scan task
 bool batteryOnly = false, cable = false, low = false;
 hw::SavingSettings settings;
 int64_t sourceReadUs = -kSourceUs;
@@ -68,6 +68,8 @@ void leave(int64_t nowUs, const char* why) {
 
 }  // namespace
 
+bool active() { return resting; }
+
 bool step(int64_t nowUs, bool raceRunning) {
     readSource(nowUs);
     bool want = policy.step(nowUs, settings.rest && batteryOnly, cable, raceRunning,
@@ -91,6 +93,7 @@ void look(scan::Core& scan, const laprf::Core& core) {
     const int64_t start = esp_timer_get_time();
     ++looks;
     radio::wake();
+    scan.recheck((uint32_t)start);
     for (int i = 0; i < scan::kSlots; ++i) {
         uint16_t rssi;
         if (!scan.probe(i, &rssi)) continue;

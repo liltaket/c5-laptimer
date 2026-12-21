@@ -2,8 +2,8 @@
 // from the page (POST /api/station/firmware), read by common/self_update.h
 // into the other app slot as it comes in. A good upload restarts the base
 // station into it; the new image is kept once it has run for a while
-// (kKeepMs), and the bootloader goes back to the old one if it restarts
-// before that.
+// (kKeepMs) and its modem has answered, and the bootloader goes back to the
+// old one if it restarts before that.
 #pragma once
 
 #include <stddef.h>
@@ -12,8 +12,9 @@
 namespace selfFlash {
 
 void begin();
-// Keeps a new image that has run long enough, and restarts after a good upload.
-void loop(uint32_t nowMs);
+// Keeps a new image that has run long enough, with the modem's radio set up
+// by it, and restarts after a good upload.
+void loop(uint32_t nowMs, bool modemReady);
 
 // The upload, as the web server hands it over.
 void uploadStart();

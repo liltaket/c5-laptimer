@@ -19,5 +19,9 @@ void drain(void (*feed)(uint8_t byte));
 // (a new one: a new number). Any task.
 bool clientConnected();
 uint32_t connectionCount();
+// Passings kept that no client's socket has taken yet, 0 before begin(). Room
+// is for Outbox::kPassings: one more drops a connected client, or with none
+// connected the oldest passing. Any task.
+unsigned passingsWaiting();
 size_t describe(char* out, size_t cap);
 }  // namespace laprftcp

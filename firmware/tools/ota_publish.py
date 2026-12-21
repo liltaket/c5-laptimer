@@ -4,13 +4,14 @@ versions: the branch firmware-updates of this repository, read through
 raw.githubusercontent.com (which, unlike release downloads, lets a page
 fetch it).
 
-    ota_publish.py [firmware.bin] --notes "A; B"         # shows what it would publish (notes: one item each)
-    ota_publish.py [firmware.bin] --notes TEXT --push   # publishes it
-    ota_publish.py --check                              # reads it back as the page does
-    ... --station [firmware.bin]                        # the base station's build too (its own update)
+    ota_publish.py --notes "A; B"         # shows what it would publish (notes: one item each)
+    ota_publish.py --notes TEXT --push   # publishes it
+    ota_publish.py --check               # reads it back as the page does
+    ... --station                        # the base station's firmware too (its own update)
 
-It signs a package of the build's image (.pio/build/c5laptimer/firmware.bin)
-on this machine (the key never leaves it), with deltas from the versions
+It builds what it publishes itself, from the checkout as it is: an image
+found on the disk could be of an older commit. It signs a package of the
+image on this machine (the key never leaves it), with deltas from the versions
 published before and from the images this machine built last
 (tools/ota_build.py), as many as the base station keeps. A timer on any of
 them gets only the changes. When those make the package larger than an
@@ -36,12 +37,14 @@ latest.json:
      "history": [{"version", "id", "commit", "date", "notes"}, ...]}   # newest first, this one too
 
 It publishes only a clean checkout whose commit is on the remote, so the
-commit it names is one anyone can look at.
+commit it names is one anyone can look at. An image given by name is taken
+with --allow-dirty only, and its commit is marked so.
 """
 import argparse
 import datetime
 import json
 import re
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -54,9 +57,10 @@ import ota_package  # noqa: E402
 BRANCH = "firmware-updates"
 KEEP = 4
 HISTORY = 20
-DEFAULT_IMAGE = HERE.parent / ".pio" / "build" / "c5laptimer" / "firmware.bin"
-# The base station's build (basestation/station: its version set by tools/station_build.py).
-DEFAULT_STATION = HERE.parent.parent / "basestation" / "station" / ".pio" / "build" / "s3" / "firmware.bin"
+# The PlatformIO projects, their environments, and the build tag after the
+# release in each image's version (the base station's: tools/station_build.py).
+TIMER = (HERE.parent, "c5laptimer", "c5laptimer")
+STATION = (HERE.parent.parent / "basestation" / "station", "s3", "gate")
 STATION_CHIP = 9   # ESP32-S3, as its image header says (esp_image_header_t.chip_id)
 # Where the base station's page reads it (web/index.html: kPublished); the
 # page runs on the base station, another origin.
@@ -70,6 +74,32 @@ def gate_protocol():
     if not m:
         sys.exit("firmware/src/gate_link.h has no kProtocol")
     return int(m.group(1))
+
+
+def release():
+    """PROJECT_VER without its build tag."""
+    m = re.search(r'set\(PROJECT_VER "([^"+]+)', (HERE.parent / "CMakeLists.txt").read_text())
+    if not m:
+        sys.exit("firmware/CMakeLists.txt has no PROJECT_VER")
+    return m.group(1)
+
+
+def built(target, path=None):
+    """The image of a target: built now, or the file named. It must carry the
+    checkout's version."""
+    project, env, tag = target
+    if path is None:
+        path = project / ".pio" / "build" / env / "firmware.bin"
+        path.unlink(missing_ok=True)   # made anew, or missing: never an older one
+        pio = shutil.which("pio") or str(Path.home() / ".platformio" / "penv" / "bin" / "pio")
+        print(f"building {project.name} ({env})", flush=True)
+        if subprocess.run([pio, "run", "-e", env], cwd=project, stdout=subprocess.DEVNULL).returncode or not path.is_file():
+            sys.exit(f"the build of {project} failed: nothing published")
+    image = Path(path).read_bytes()
+    version = ota_package.app_info(image)[1].decode(errors="replace")
+    if version != f"{release()}+{tag}":
+        sys.exit(f"{path} is {version}, but the checkout is {release()}: an old build")
+    return image
 
 
 def git(*args, data=None):
@@ -143,7 +173,7 @@ def station_entry(a, key, commit, latest, packages, protocol, min_timer_protocol
         if name in packages:
             return before, {name: packages[name]}
         return None, {}
-    image = Path(a.station).read_bytes()
+    image = built(STATION, None if a.station is True else a.station)
     elf_id, version = ota_package.app_info(image)
     if image[12] | image[13] << 8 != STATION_CHIP:
         sys.exit(f"{a.station} is not a base station build (ESP32-S3)")
@@ -194,10 +224,15 @@ def blob(data):
 
 
 def publish(a):
-    image = Path(a.image).read_bytes()
+    if (a.image or a.station not in (None, True)) and not a.allow_dirty:
+        sys.exit("nothing says which commit an image given by name was built from: leave it out to have it built "
+                 "(or --allow-dirty to publish it anyway)")
+    commit = source_commit(a.allow_dirty)
+    if (a.image or a.station not in (None, True)) and not commit.endswith("-dirty"):
+        commit = commit[:12] + "-dirty"
+    image = built(TIMER, a.image)
     elf_id, version = ota_package.app_info(image)
     elf_id, version = elf_id.hex(), version.decode(errors="replace")
-    commit = source_commit(a.allow_dirty)
     head, latest, packages = published(a.remote)
     if latest and latest.get("id") == elf_id:
         sys.exit(f"{elf_id} is already the latest published")
@@ -322,10 +357,10 @@ def check():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("image", nargs="?", default=DEFAULT_IMAGE)
+    ap.add_argument("image", nargs="?", default=None, help="publish this image instead of building it (--allow-dirty)")
     ap.add_argument("--notes", default="", help="what is new, as the update page lists it: items split by \";\"")
-    ap.add_argument("--station", nargs="?", const=DEFAULT_STATION, default=None, metavar="IMAGE",
-                    help="publish the base station's build too (default: its .pio/build/s3/firmware.bin)")
+    ap.add_argument("--station", nargs="?", const=True, default=None, metavar="IMAGE",
+                    help="publish the base station's firmware too")
     ap.add_argument("--station-notes", default="", help="what is new in the base station, items split by \";\"")
     ap.add_argument("--min-station-protocol", type=int, default=None,
                     help="oldest base station protocol compatible with this timer (default: gate_link.h kProtocol)")
@@ -333,7 +368,7 @@ def main():
                     help="oldest timer protocol compatible with this base station (default: 1)")
     ap.add_argument("--remote", default="origin")
     ap.add_argument("--push", action="store_true", help="publish it (otherwise only show it)")
-    ap.add_argument("--allow-dirty", action="store_true", help="publish from a checkout with uncommitted changes")
+    ap.add_argument("--allow-dirty", action="store_true", help="publish from a checkout with uncommitted changes, or an image given by name")
     ap.add_argument("--check", action="store_true", help="read the published firmware back as the page does")
     a = ap.parse_args()
     try:
