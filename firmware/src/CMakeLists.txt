@@ -4,7 +4,7 @@ idf_component_register(
          "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp"
          "eth.cpp" "netname.cpp" "mdns.cpp" "power.cpp" "gps.cpp" "leds.cpp"
          "periph.cpp" "power_logic.cpp" "gps_nmea.cpp" "gps_ubx.cpp" "sx1281.cpp" "lora_air.cpp" "lora_packet.cpp" "gate_link.cpp" "lora.cpp" "hw_json.cpp"
-         "hwapi.cpp" "signals.cpp" "race.cpp"
+         "hwapi.cpp" "ledlab.cpp" "signals.cpp" "daylight.cpp" "race.cpp"
     INCLUDE_DIRS "."
     PRIV_REQUIRES esp_wifi esp_phy nvs_flash esp_event esp_timer heap app_update esp_app_format
                   esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_tsens esp_driver_uart esp_driver_rmt

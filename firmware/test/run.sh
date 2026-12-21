@@ -18,7 +18,7 @@ build() {
 }
 
 tests=(test_meter test_scan_core test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
-       test_lora test_gate_link test_gps test_power test_signals test_hw test_eth_power)
+       test_lora test_gate_link test_gps test_power test_signals test_daylight test_hw test_eth_power)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
 build test_laprf_usb laprf_usb.cpp
@@ -31,6 +31,7 @@ build test_gate_link lora_packet.cpp gate_link.cpp power_logic.cpp
 build test_gps gps_nmea.cpp gps_ubx.cpp
 build test_power power_logic.cpp
 build test_signals signals.cpp
+build test_daylight daylight.cpp
 build test_hw hw_json.cpp
 build test_eth_power
 for t in "${tests[@]}"; do

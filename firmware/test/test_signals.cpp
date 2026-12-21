@@ -1,5 +1,7 @@
 // What the LEDs and buzzer show (src/signals.cpp): priorities, the beep
-// setting, and the LED current limit.
+// setting, the charge gauge, the power-saving modes and the LED current
+// limit.
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -25,17 +27,41 @@ static sig::Look look(bool beep = true, uint8_t brightness = 100) {
 static void rgb(const sig::Frame& f, int i, int out[3]) {
     out[0] = f.grb[3 * i + 1], out[1] = f.grb[3 * i], out[2] = f.grb[3 * i + 2];
 }
+static bool on(const sig::Frame& f, int i) { return f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2]; }
+static bool offRing(const sig::Frame& f) {   // LEDs 0-3 dark
+    for (int i = 0; i < sig::kRing[0].first; ++i)
+        if (on(f, i)) return false;
+    return true;
+}
+// Every ring LED this colour, and LEDs 0-3 dark.
 static bool all(const sig::Frame& f, int r, int g, int b) {
-    for (int i = 0; i < sig::kLeds; ++i) {
+    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i) {
         int c[3];
         rgb(f, i, c);
         if (c[0] != r || c[1] != g || c[2] != b) return false;
     }
+    return offRing(f);
+}
+// Segment k's first LED, and whether all of segment k is lit.
+static int seg(int k) { return sig::kRing[k].first; }
+static bool segOn(const sig::Frame& f, int k) {
+    for (int i = 0; i < sig::kRing[k].count; ++i)
+        if (!on(f, sig::kRing[k].first + i)) return false;
     return true;
 }
+// Lit segments, counted only when they are lit from the first in order and
+// LEDs 0-3 are dark; -1 otherwise.
 static int lit(const sig::Frame& f) {
     int n = 0;
-    for (int i = 0; i < sig::kLeds; ++i) n += f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2];
+    while (n < sig::kSegments && segOn(f, n)) ++n;
+    for (int k = n; k < sig::kSegments; ++k)
+        for (int i = 0; i < sig::kRing[k].count; ++i)
+            if (on(f, sig::kRing[k].first + i)) return -1;
+    return offRing(f) ? n : -1;
+}
+static int litLeds(const sig::Frame& f) {
+    int n = 0;
+    for (int i = 0; i < sig::kLeds; ++i) n += on(f, i);
     return n;
 }
 
@@ -47,13 +73,24 @@ static void idleAndErrors() {
     CHECK(all(f, 0, 0, sig::kMaxLevel) && f.toneHz == 0);
     p.render(1000, look(true, 50), ok, f);
     CHECK(all(f, 0, 0, sig::kMaxLevel / 2));
+    sig::Look poe = look();
+    poe.maxLevel = sig::kMaxLevelPoe;   // on PoE: full by day
+    poe.budgetMa = sig::kBudgetMaPoe;
+    p.render(1000, poe, ok, f);
+    CHECK(all(f, 0, 0, 255) && !f.limited);
+    p.render(1000, look(), ok, f);
+    CHECK(!f.limited);
+    sig::Look white = poe;              // the ring white at full: held to the budget
+    white.idle[0] = white.idle[1] = white.idle[2] = 255;
+    p.render(1000, white, ok, f);
+    CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMaPoe && sig::estimateMa(f) > sig::kBudgetMaPoe - 10);
     p.render(1000, look(true, 0), ok, f);
     CHECK(lit(f) == 0);
 
     sig::Status s;
     s.offline = true;
     CHECK(sig::topError(s) == sig::Error::Offline);
-    p.render(100, look(), s, f);
+    p.render(400, look(), s, f);
     CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));
     p.render(1100, look(), s, f);
     CHECK(lit(f) == 0);
@@ -86,7 +123,7 @@ static void passFlashAndBeep() {
     p.render(20050, look(false), s, f);
     CHECK(f.toneHz == 0);   // beep off
     p.pass(7, 30000);       // no colour for slot 7: the first pilot's
-    p.render(30010, look(), s, f);
+    p.render(30100, look(), s, f);
     CHECK(all(f, sig::kMaxLevel, 0, 0));
 }
 
@@ -99,18 +136,18 @@ static void race() {
     CHECK(f.toneHz == 0 && all(f, 0, 0, sig::kMaxLevel));
 
     p.raceState(1, 1000);
-    p.render(1010, look(), s, f);
-    CHECK(f.toneHz == 2700 && lit(f) == sig::kLeds / 3);
+    p.render(1130, look(), s, f);
+    CHECK(f.toneHz == 2700 && lit(f) == sig::kSegments / 3);
     p.render(1200, look(), s, f);
     CHECK(f.toneHz == 0);
-    p.render(1510, look(), s, f);
-    CHECK(f.toneHz == 2700 && lit(f) == 2 * sig::kLeds / 3);
-    p.render(2010, look(), s, f);
-    CHECK(lit(f) == sig::kLeds && all(f, sig::kMaxLevel, 0, 0));
+    p.render(1630, look(), s, f);
+    CHECK(f.toneHz == 2700 && lit(f) == 2 * sig::kSegments / 3);
+    p.render(2130, look(), s, f);
+    CHECK(lit(f) == sig::kSegments && all(f, sig::kMaxLevel, 0, 0));
     p.render(2600, look(), s, f);
     CHECK(f.toneHz == 3400 && all(f, 0, sig::kMaxLevel, 0));
     p.pass(0, 2700);   // the start sequence stays over a pass
-    p.render(2750, look(), s, f);
+    p.render(2600, look(), s, f);
     CHECK(all(f, 0, sig::kMaxLevel, 0) && f.toneHz == 3400);
     p.render(1000 + sig::kStartMs, look(), s, f);
     CHECK(!all(f, 0, sig::kMaxLevel, 0) && f.toneHz == 0);
@@ -119,13 +156,13 @@ static void race() {
     p.render(4010, look(), s, f);
     CHECK(f.toneHz == 2700);
     p.raceState(0, 4100);   // stop cuts the start short
-    p.render(4110, look(), s, f);
+    p.render(4200, look(), s, f);
     CHECK(f.toneHz == 2000 && all(f, sig::kMaxLevel, sig::kMaxLevel, sig::kMaxLevel));
     p.render(4100 + sig::kStopMs, look(), s, f);
     CHECK(f.toneHz == 0 && all(f, 0, 0, sig::kMaxLevel));
     p.raceState(1, 5000);   // without beeps: lights only
-    p.render(5010, look(false), s, f);
-    CHECK(f.toneHz == 0 && lit(f) == sig::kLeds / 3);
+    p.render(5130, look(false), s, f);
+    CHECK(f.toneHz == 0 && lit(f) == sig::kSegments / 3);
 }
 
 static void bootAndReady() {
@@ -135,10 +172,26 @@ static void bootAndReady() {
     s.offline = true;
     p.boot(0);
     p.render(0, look(), s, f);
-    CHECK(lit(f) == 1 && f.toneHz == 0);
+    CHECK(litLeds(f) == 0 && f.toneHz == 0);
+    // A sweep round the ring at an even pace: LEDs light in ring order, a
+    // pair's two one after the other, and none goes out again.
+    int order[sig::kLeds], shown = 0;
+    for (uint32_t t = 0; t < sig::kBootMs; ++t) {
+        p.render(t, look(), s, f);
+        CHECK(offRing(f));
+        for (int i = sig::kRing[0].first; i < sig::kLeds; ++i)
+            if (on(f, i) && (shown == 0 || order[shown - 1] < i)) {
+                bool seen = false;
+                for (int k = 0; k < shown; ++k) seen |= order[k] == i;
+                if (!seen) order[shown++] = i;
+            }
+        CHECK(litLeds(f) == shown);
+    }
+    CHECK(shown == sig::kLeds - sig::kRing[0].first);
+    for (int k = 1; k < shown; ++k) CHECK(order[k] == order[k - 1] + 1);
     p.render(sig::kBootMs - 1, look(), s, f);
-    CHECK(lit(f) == sig::kLeds);
-    p.render(sig::kBootMs + 1, look(), s, f);
+    CHECK(lit(f) == sig::kSegments);
+    p.render(2400, look(), s, f);
     CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // offline pattern after it
     s.offline = false;
     p.ready(5000);
@@ -171,38 +224,288 @@ static void selfTest() {
     CHECK(f.toneHz == 0);
 
     p.raceState(1, 10000);
-    p.selfTestLeds(10000);   // the chase shows over the race lights
-    int positions = 0, prev = -1;
-    for (uint32_t t = 10000; t < 10000 + sig::kTestChaseMs; t += 50) {
-        p.render(t, look(), s, f);
-        CHECK(lit(f) == 1);
-        int at = -1;
-        for (int i = 0; i < sig::kLeds; ++i)
-            if (f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2]) at = i;
-        positions += at != prev;
-        prev = at;
+    p.selfTestLeds(10000);   // the walk shows over the race lights
+    const int M = sig::kMaxLevel;
+    for (int k = 0; k < sig::kSegments; ++k) {
+        p.render(10000 + (uint32_t)k * sig::kTestStepMs + 10, look(), s, f);
+        CHECK(lit(f) == k + 1);   // segments 0..k, k at full level, the rest dim
+        int c[3];
+        rgb(f, seg(k), c);
+        if (k == 0) CHECK(c[0] == M && c[1] == 0 && c[2] == 0);
+        else if (k % 5 == 0) CHECK(c[0] == 0 && c[1] == M && c[2] == 0);
+        else CHECK(c[0] == M && c[1] == M && c[2] == M);
+        if (k) {
+            rgb(f, seg(k - 1), c);
+            CHECK(c[0] <= M / 5 && c[1] <= M / 5 && c[2] <= M / 5);
+        }
     }
-    CHECK(positions == 2 * sig::kLeds);
+    p.render(10000 + sig::kTestWalkMs, look(), s, f);
+    CHECK(all(f, 0, 0, sig::kMaxLevel));   // then the idle colour again
+}
+
+// Every lit LED green at level.
+static bool all9(const sig::Frame& f, int level) {
+    for (int i = 0; i < sig::kLeds; ++i) {
+        int c[3];
+        rgb(f, i, c);
+        if (on(f, i) && (c[0] || c[1] != level || c[2])) return false;
+    }
+    return true;
+}
+
+static void chargeGauge() {
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    const int M = sig::kMaxLevel;
+    s.charge = sig::Charge::Charging;
+    s.batPct = 50;   // 5 of 9 segments
+    const uint32_t hold = sig::kBreathMs - sig::kBreathDipMs;
+    int c[3];
+    for (uint32_t t = 0; t < hold; t += 50) {
+        uint32_t wait = p.render(t, look(), s, f);   // lit, steady, most of the time
+        CHECK(lit(f) == 5 && all9(f, M));
+        CHECK(wait == (hold - t < 500 ? hold - t : 500));   // asleep until the dip
+    }
+    int lowest = M;
+    for (uint32_t t = hold; t < sig::kBreathMs; t += 10) {   // then a soft dip and back
+        CHECK(p.render(t, look(), s, f) == 20);
+        rgb(f, seg(0), c);
+        CHECK(lit(f) == 5 && c[0] == 0 && c[2] == 0 && all9(f, c[1]));
+        if (c[1] < lowest) lowest = c[1];
+    }
+    CHECK(lowest == (int)(M * powf(sig::kBreathLow, 2.2f) + 0.5f));
+    p.render(sig::kBreathMs, look(), s, f);
+    CHECK(all9(f, M));
+    s.batPct = 0;
+    p.render(0, look(), s, f);
+    CHECK(lit(f) == 1);                       // never an empty ring
+    s.batPct = 100;
+    p.render(0, look(), s, f);
+    CHECK(lit(f) == sig::kSegments);
+
+    s.charge = sig::Charge::Pre;
+    s.batPct = 5;
+    p.render(0, look(), s, f);
+    rgb(f, seg(0), c);
+    CHECK(lit(f) == 1 && c[0] == M && c[1] == M * 120 / 255);   // amber
+
+    s.charge = sig::Charge::Full;
+    s.batPct = 97;
+    CHECK(p.render(0, look(), s, f) == 500);
+    CHECK(all(f, 0, M, 0));                   // full: the whole ring, steady
+
+    s.charge = sig::Charge::Paused;
+    s.batPct = 40;   // 4 of 9
+    CHECK(p.render(0, look(), s, f) == 500);
+    rgb(f, seg(0), c);
+    CHECK(lit(f) == 4 && c[0] == M && c[1] == M && c[2] == M);
+
+    s.charge = sig::Charge::Cold;
+    p.render(500, look(), s, f);
+    rgb(f, seg(0), c);
+    CHECK(lit(f) == 4 && c[0] == 0 && c[2] == M);
+    p.render(1500, look(), s, f);
+    CHECK(lit(f) == 3);                       // its top segment blinks
+
+    s.charge = sig::Charge::Charging;
+    s.batPct = -1;                            // percent unknown: the whole ring breathes
+    p.render(sig::kBreathMs - sig::kBreathDipMs / 2, look(), s, f);
+    CHECK(all(f, 0, (int)(M * powf(sig::kBreathLow, 2.2f) + 0.5f), 0));
+
+    s.offline = true;                         // an error shows over the gauge
+    p.render(400, look(), s, f);
+    CHECK(all(f, M, M * 120 / 255, 0));
+    s.offline = false;
+    p.pass(1, 10000);                         // and a pass
+    p.render(10100, look(), s, f);
+    CHECK(all(f, 0, M, 0) && lit(f) == sig::kSegments);
+}
+
+static void lightsModes() {
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    const int M = sig::kMaxLevel;
+    s.lights = sig::Lights::EventsOnly;
+    CHECK(p.render(1000, look(), s, f) == 500);
+    CHECK(lit(f) == 0);                       // no idle colour
+    s.charge = sig::Charge::Charging;
+    s.batPct = 50;
+    p.render(1000, look(), s, f);
+    CHECK(lit(f) == 0);                       // no gauge
+    p.pass(0, 2000);
+    p.render(2100, look(), s, f);
+    CHECK(all(f, M, 0, 0));                   // passes still flash
+    p.raceState(1, 3000);
+    p.render(4600, look(), s, f);
+    CHECK(all(f, 0, M, 0));                   // and the start light
+
+    s.lowBattery = true;                      // an error: a blip every kBlipEveryMs
+    p.render(10050, look(), s, f);
+    CHECK(all(f, M, 0, 0));
+    CHECK(p.render(11500, look(), s, f) == 500);
+    CHECK(lit(f) == 0);
+    CHECK(p.render(14800, look(), s, f) == 200);   // wakes for the next blip
+    CHECK(lit(f) == 0);
+
+    s.turningOff = true;                      // turning off shows in any mode but Off
+    p.render(20000, look(), s, f);
+    CHECK(all(f, M, 0, 0));
+    p.render(20500, look(), s, f);
+    CHECK(lit(f) == sig::kSegments - 500 * sig::kSegments / 1000);
+
+    s.lights = sig::Lights::Off;
+    p.pass(0, 30000);
+    p.raceState(1, 30000);
+    CHECK(p.render(30010, look(false), s, f) == 500);   // (beeps would keep it moving)
+    CHECK(lit(f) == 0);
+    p.selfTestLeds(31000);                    // asked for: shown anyway
+    p.render(31000, look(), s, f);
+    CHECK(lit(f) == 1);
+}
+
+static void lab() {
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    s.offline = true;
+    sig::Lab l;
+    l.level = 100;
+    l.rgb[3][0] = 255;   // LED 3 red, LED 16 white
+    l.rgb[16][0] = l.rgb[16][1] = l.rgb[16][2] = 255;
+    CHECK(sig::estimateMa(sig::Frame()) == sig::kLeds * sig::kIdleMa);
+    p.lab(l, 1000);
+    p.pass(0, 1000);   // the lab shows over everything
+    p.render(1010, look(true, 30), s, f);   // and over the brightness setting
+    int c[3];
+    rgb(f, 3, c);
+    CHECK(litLeds(f) == 2 && c[0] == 100 && c[1] == 0 && c[2] == 0);   // LED 3 too: the lab is raw
+    rgb(f, 16, c);
+    CHECK(c[0] == 100 && c[1] == 100 && c[2] == 100 && !f.limited);
+    CHECK(sig::estimateMa(f) == 400 * sig::kChannelMa / 255 + sig::kLeds);
+    CHECK(p.labOn(1010) && p.labLeftMs(1010) == sig::kLabMs - 10);
+
+    for (auto& led : l.rgb) led[0] = led[1] = led[2] = 255;   // all white at 255: about 1 A
+    l.level = 255;
+    p.lab(l, 2000);
+    p.render(2000, look(), s, f);
+    CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMa && sig::estimateMa(f) > sig::kBudgetMa - 10);
+    sig::Look poe = look();
+    poe.budgetMa = sig::kBudgetMaPoe;
+    p.render(2000, poe, s, f);
+    CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMaPoe && sig::estimateMa(f) > sig::kBudgetMaPoe - 10);
+    l.level = 20;   // within the budget: as asked
+    p.lab(l, 3000);
+    p.render(3000, look(), s, f);
+    CHECK(!f.limited && litLeds(f) == sig::kLeds && f.grb[0] == 20 && f.grb[3 * sig::kLeds - 1] == 20);
+
+    CHECK(!p.labOn(3000 + sig::kLabMs) && p.labLeftMs(3000 + sig::kLabMs) == 0);   // it ends by itself
+    p.render(4400 + sig::kLabMs, look(), s, f);
+    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // back to the offline blink
+    p.lab(l, 900000);
+    p.labOff();
+    CHECK(!p.labOn(900001));
+}
+
+static void transitions() {
+    // Blinks fade in and out, eased and by perceived brightness, never
+    // snapping between off and full.
+    sig::Player p;
+    sig::Frame f;
+    sig::Status s;
+    const int M = sig::kMaxLevel;
+    s.offline = true;
+    int c[3], last = -1;
+    for (int32_t t = 0; t <= sig::kRiseMs; t += 5) {   // rising, never down
+        p.render(2000 + t, look(), s, f);
+        rgb(f, seg(0), c);
+        CHECK(c[0] >= last);
+        last = c[0];
+    }
+    p.render(2000 + sig::kRiseMs / 2, look(), s, f);   // half way: an eighth or so, not half
+    rgb(f, seg(0), c);
+    CHECK(c[0] == (int)(M * powf(0.5f, 2.2f) + 0.5f));
+    p.render(2000 + 1000 - sig::kFallMs / 2, look(), s, f);
+    rgb(f, seg(0), c);
+    CHECK(c[0] == (int)(M * powf(0.5f, 2.2f) + 0.5f));
+    p.render(2000 + 999, look(), s, f);
+    rgb(f, seg(0), c);
+    CHECK(c[0] <= 1);
+    s.offline = false;
+
+    p.pass(0, 10000);   // a pass rises fast, holds, then fades over its last 2/5
+    int steps = 0;
+    last = 0;
+    for (uint32_t t = 0; t < 400; t += 2) {
+        p.render(10000 + t, look(), s, f);
+        rgb(f, seg(0), c);
+        steps += c[0] != last;
+        if (t >= 30 && t <= 240) CHECK(c[0] == M);
+        last = c[0];
+    }
+    CHECK(steps > 10);   // many small steps, not one jump down
+}
+
+static void smoother() {
+    // A change of frame, a change of state too, eases over about kSmoothMs.
+    sig::Smoother sm;
+    sig::Frame f;
+    sm.apply(f, 0);
+    uint32_t now = 10000;   // a long still spell first: the first step is still small
+    int last = 0, steps = 0;
+    bool moving = true;
+    while (moving && now < 20000) {
+        sig::Frame target;
+        target.grb[30] = 200;
+        moving = sm.apply(target, now);
+        CHECK(target.grb[30] > last || !moving);
+        CHECK(target.grb[30] <= 200);
+        if (now == 10000) CHECK(target.grb[30] <= 200 / 2);
+        if (now - 10000 >= sig::kSmoothMs) CHECK(target.grb[30] >= 180);
+        last = target.grb[30];
+        now += sig::kFrameMs;
+        ++steps;
+    }
+    CHECK(last == 200 && steps >= 5 && steps < 30);
+    sig::Frame dark;   // and back down the same way
+    sm.apply(dark, now);
+    CHECK(dark.grb[30] >= 100 && dark.grb[30] < 200);
 }
 
 static void currentLimit() {
-    // Whatever is shown, no LED channel goes over kMaxLevel.
+    // Whatever is shown, no channel goes over the level and the estimated
+    // current stays within the budget, the lab's frame too.
     sig::Player p;
     sig::Status s;
     sig::Frame f;
     sig::Look l = look(true, 255);   // out of range: treated as 100
     l.idle[0] = l.idle[1] = l.idle[2] = 255;
+    sig::Look poe = l;
+    poe.maxLevel = sig::kMaxLevelPoe;
+    poe.budgetMa = sig::kBudgetMaPoe;
+    sig::Lab lab;
+    for (auto& led : lab.rgb) led[0] = led[1] = led[2] = 255;
+    lab.level = 255;
     p.boot(0);
     p.pass(0, 1000);
     p.raceState(1, 3000);
     p.raceState(0, 6000);
     p.selfTestLeds(8000);
-    for (int e = 0; e < 4; ++e) {
+    const uint32_t end = 8000 + sig::kTestWalkMs + 1000;
+    for (int e = 0; e < 32; ++e) {
         s.offline = e & 1;
         s.lowBattery = e & 2;
-        for (uint32_t t = 0; t < 12000; t += 7) {
+        s.turningOff = e & 4;
+        s.charge = (sig::Charge)(e >> 3);
+        s.batPct = (int8_t)(e * 7 - 1);
+        if (e == 31) p.lab(lab, end - 500);
+        for (uint32_t t = 0; t < end; t += 13) {
             p.render(t, l, s, f);
-            for (uint8_t v : f.grb) CHECK(v <= sig::kMaxLevel);
+            CHECK(sig::estimateMa(f) <= sig::kBudgetMa);
+            for (int i = 0; i < 3 * sig::kLeds && t < end - 500; ++i) CHECK(f.grb[i] <= sig::kMaxLevel);
+            p.render(t, poe, s, f);
+            CHECK(sig::estimateMa(f) <= sig::kBudgetMaPoe);
         }
     }
 }
@@ -213,6 +516,11 @@ int main() {
     race();
     bootAndReady();
     selfTest();
+    chargeGauge();
+    lightsModes();
+    lab();
+    transitions();
+    smoother();
     currentLimit();
     printf("test_signals: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
