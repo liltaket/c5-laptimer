@@ -992,10 +992,36 @@ const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), co
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0},
                   profiles: [], seatProfiles: Array(8).fill(""), heats: null, heatNext: 0, heatsByHand: false, parked: {},   // see pilots and heats
                   callouts: {on: true, time: true, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
+// Several tabs of a browser share what is kept. Before a write, what another tab wrote since this one last read
+// it (was) is taken in: what only one of them changed stands, and what both changed is this tab's.
+const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b), copy = x => JSON.parse(JSON.stringify(x));
+const isObj = x => !!x && typeof x === "object";
+const whole = x => Array.isArray(x) ? x.some(y => isObj(y) && !y.id) : "s" in x;   // the heats, and a round's line-up: half of each would put a pilot in two places
+function merge(was, mine, theirs) {
+  if (alike(mine, theirs) || alike(theirs, was)) return mine;
+  if (alike(mine, was)) return theirs;
+  if (!isObj(mine) || !isObj(theirs) || Array.isArray(mine) !== Array.isArray(theirs) || whole(mine) || whole(theirs)) return was === undefined && theirs !== undefined ? theirs : mine;
+  if (!Array.isArray(mine)) {
+    const out = {};
+    for (const k of new Set([...Object.keys(mine), ...Object.keys(theirs)])) { const v = merge(was?.[k], mine[k], theirs[k]); if (v !== undefined) out[k] = v; }
+    return out;
+  }
+  if (![...mine, ...theirs].every(isObj)) return mine.length === theirs.length ? mine.map((x, i) => merge(was?.[i], x, theirs[i])) : mine;
+  const at = (list, id) => list?.find(x => x.id === id);
+  return [...new Set([...mine, ...theirs].map(x => x.id))].map(id => merge(at(was, id), at(mine, id), at(theirs, id))).filter(Boolean);
+}
 const saved = keepJson("c5gate", {});
+let prefsWas = copy(saved);   // as last read or written here
 const prefs = {...DEFAULTS, ...saved, race: {...DEFAULTS.race, ...(saved.race || {})},
   session: {...DEFAULTS.session, ...(saved.session || {})}, callouts: {...DEFAULTS.callouts, ...(saved.callouts || {})}};
-const savePrefs = () => keepWrite("c5gate", JSON.stringify(prefs));
+function takePrefs(kept) {
+  for (const k in kept) prefs[k] = merge(prefsWas[k], prefs[k], kept[k]);
+  prefsWas = {...prefsWas, ...copy(kept)};
+}
+function savePrefs() {
+  takePrefs(keepJson("c5gate", {}));
+  prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs));
+}
 
 // ---------- from the timer or the base station ----------
 let st = null, gotAt = 0, reachable = true, next = 0, run = null, lastN = 0;
@@ -1089,6 +1115,7 @@ function seatTimes(seat, from, to = Infinity) {
 // The rest of the page asks only pilots(), flyer(), roundPilots() and everyone(): these can move to the timer.
 const LINEUPS = "c5lineups";
 let lineups = keepJson(LINEUPS, {});   // "boot:session": {at, plan: the round this page asked for, r: {round n: {start, h, l, ran, s: {seat: {id, name, c, mhz}}}}}
+let lineupsWas = copy(lineups);        // as last read or written here
 let roundSeen = null;   // {key, n}: the newest round when this page last looked
 const heatsOn = () => prefs.heats?.length > 1;
 const heatName = h => String.fromCharCode(65 + h);
@@ -1239,10 +1266,13 @@ const flyer = (seat, rd = null) => (rd ? roundPilots(rd) : pilots()).find(p => p
 const everyone = () => heatsOn() ? prefs.heats.flatMap((x, h) => whoList(heatWho(h)).map(p => ({...p, l: heatName(h)}))) : pilots();
 
 // Called on every answer: a round that has started gets its line-up, and the next heat is up.
+function takeLineups(kept) { lineups = merge(lineupsWas, lineups, kept); lineupsWas = copy(kept); }
 function saveLineups() {
+  if (alike(lineups, lineupsWas)) return;
+  const kept = keepJson(LINEUPS, null); if (kept) takeLineups(kept);
   const keep = Object.entries(lineups).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
   lineups = Object.fromEntries(keep);
-  keepWrite(LINEUPS, JSON.stringify(lineups));
+  lineupsWas = copy(lineups); keepWrite(LINEUPS, JSON.stringify(lineups));
 }
 function noteRounds() {
   if (!st?.slots || !prefs.heats) return;
@@ -1278,8 +1308,8 @@ function planRound() {
 }
 // Another tab of this browser changed the pilots or saw a round.
 addEventListener("storage", e => {
-  if (e.key === LINEUPS && e.newValue) lineups = JSON.parse(e.newValue);
-  if (e.key === "c5gate" && e.newValue) { Object.assign(prefs, JSON.parse(e.newValue)); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
+  if (e.key === LINEUPS && e.newValue) takeLineups(JSON.parse(e.newValue));
+  if (e.key === "c5gate" && e.newValue) { takePrefs(JSON.parse(e.newValue)); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
 });
 
 // The live dots: a place per channel, lit in its colour for who is up; those in the air breathe.
