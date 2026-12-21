@@ -310,6 +310,17 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel lists it */
 @keyframes bannerin{from{opacity:0;transform:translate(-50%,8px)}}
 @media (max-width:720px){.banner{bottom:calc(72px + env(safe-area-inset-bottom))}}
+.banner small{font-size:inherit}
+/* beside the sidebar the warning sits in it, just above the status button it opens */
+@media (min-width:1100px){
+  header #banner{margin-top:auto}
+  header #banner + .stat{margin-top:8px}
+  .banner{position:static;transform:none;width:100%;max-width:none;align-items:flex-start;padding:10px 12px;font-size:13px;box-shadow:none;background:color-mix(in srgb,var(--warn) 6%,var(--bg));animation:dockin .25s ease-out}
+  .banner.bad{background:color-mix(in srgb,var(--stop) 7%,var(--bg))}
+  .banner i{align-self:auto;margin-top:5px}
+  .banner small{display:none}
+}
+@keyframes dockin{from{opacity:0;transform:translateY(6px)}}
 .banner b{color:var(--ink);font-weight:550}
 .cta[disabled],.btn[disabled]{opacity:.45;cursor:default}
 .chs{border:1px solid var(--line);border-radius:14px;overflow:hidden}
@@ -576,6 +587,7 @@ button,a,input,select,.row{touch-action:manipulation}
     <button data-nav="signal"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20v-3M9 20v-7M14 20V9M19 20V4"/></svg><span>Signal</span></button>
     <a id="setlink" href="#settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></a>
   </nav>
+  <div id="banner"></div>
   <button class="stat" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="sticons" id="sticons"></span><span class="si lk"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span></button>
 </header>
 <div class="spop" id="pop" hidden></div>
@@ -757,7 +769,7 @@ function onPasses() {
 // ---------- timing view ----------
 function renderTiming() {
   if (mode === "practice") return renderPractice();
-  $("main").innerHTML = `<div id="banner"></div><div class="timing race">
+  $("main").innerHTML = `<div class="timing race">
     <section>
       <div class="lb-head"><div><h1>Leaderboard</h1><p id="lbsub"></p></div></div>
       <div class="lb race"><div class="cols" id="cols"></div><div id="rows"></div></div>
@@ -889,7 +901,7 @@ function sparkBars(r, n = 12) {
 }
 function renderPractice() {
   const wide = !narrow.matches;
-  $("main").innerHTML = `<div id="banner"></div><div class="prac">
+  $("main").innerHTML = `<div class="prac">
     <div class="sbar">
       <div class="sb-clock"><span class="sb-k">Practice session</span><b class="t" id="p-time">0:00</b></div>
       <div class="sb-stat"><span class="sb-k">Laps flown</span><b class="t" id="p-laps">0</b></div>
@@ -1132,7 +1144,7 @@ function renderLink() {
     morph($("linkrows"), rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join(""));
   }
   const b = $("banner"), all = alerts(), top = all.find(x => x.float && (x.now || performance.now() - alertSeen.get(x.id) >= ALERT_HOLD_MS));
-  if (b) morph(b, !top ? "" : `<button class="banner ${top.lvl}" role="alert" data-alerts aria-label="Show the status panel"><i></i><span><b>${top.title}.</b> ${top.text}</span>${all.length > 1 ? `<em>+${all.length - 1}</em>` : ""}</button>`);
+  if (b) morph(b, !top ? "" : `<button class="banner ${top.lvl}" role="alert" data-alerts aria-label="Show the status panel"><i></i><span><b>${top.title}.</b> <small>${top.text}</small></span>${all.length > 1 ? `<em>+${all.length - 1}</em>` : ""}</button>`);
 }
 
 // ---------- alerts ----------
@@ -1212,7 +1224,7 @@ function verdict(i, t) {
 const sigEdit = {};                  // seat -> trigger level being edited, not sent yet
 function renderSignal() {
   const on = pilots();
-  $("main").innerHTML = `<div id="banner"></div><div class="sig">
+  $("main").innerHTML = `<div class="sig">
     <div class="sig-head"><div><h1>Signal</h1><p>Each channel's 5.8 GHz signal at the gate. A pass starts when it rises above the trigger level, so the trigger must sit clearly above the room level and clearly below a pass.</p></div>
       <div class="seg sm" id="sigseg" role="group" aria-label="View"><i></i><button data-sig="simple">Simple</button><button data-sig="graph">Graph</button></div></div>
     ${!st?.slots ? `<p class="empty">Waiting for the timer's channels.</p>` : !on.length ? `<p class="empty">No channels are on. Turn some on in Settings.</p>`
