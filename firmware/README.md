@@ -113,7 +113,8 @@ estimate from the voltage (the charger cannot measure the current out of
 the cells): the reading corrected for the current through the cells, on a
 typical Li-ion curve with 0 % at the 3.3 V cut-off, smoothed, and held so
 it only falls on battery and only rises while charging. Near full it
-follows the falling charge current instead (`src/power_logic.h`,
+follows the falling charge current instead, up to the percent of the set
+full voltage (about 90 % at 4096 mV) (`src/power_logic.h`,
 `BatteryGauge`). Not calibrated on these cells. Charging stops
 while the timer's own temperature is below 25 C and starts again above
 28 C (`cold`). The chip runs 25-30 C above the room, so this is about 0 C

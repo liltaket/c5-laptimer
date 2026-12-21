@@ -104,10 +104,10 @@ inline int restMv(int mv, int chargeMa, int loadMa) { return mv - (chargeMa - lo
 // Charging at constant voltage (a reading within kCvBandMv of the full
 // voltage) the voltage says little: the current falls from the set maximum
 // to the charger's termination current (REG05, 256 mA from reset) while
-// the cells fill from about kCvStartPct.
+// the cells fill the last kCvSpanPct below the full voltage's percent.
 constexpr int kCvBandMv = 40;
 constexpr int kTermMa = 256;
-constexpr int kCvStartPct = 88;
+constexpr int kCvSpanPct = 12;
 
 // bat_pct as shown: the voltage at rest smoothed over about 20 s of
 // readings, and held so it only falls on battery and only rises while

@@ -63,13 +63,22 @@ static void gauge() {
     int before = c.shown();
     for (int k = 0; k < 50; ++k) c.sample(3880, hw::Charge::Fast, 1000, 0, s, false);
     CHECK(c.shown() == before);   // only rises while charging
-    // At constant voltage the falling current says how full: from about
-    // kCvStartPct to 99, then 100 when the charger is done.
+    // At constant voltage the falling current says how full: the last
+    // kCvSpanPct up to 99, then 100 when the charger is done.
     BatteryGauge v;
     CHECK(v.sample(4200, hw::Charge::Fast, 1000, 0, s, false) == 88);
     CHECK(v.sample(4200, hw::Charge::Fast, 640, 0, s, false) == 94);
     CHECK(v.sample(4200, hw::Charge::Fast, 256, 0, s, false) == 99);
     CHECK(v.sample(4208, hw::Charge::Done, 0, 0, s, false) == 100);
+    // Set to charge less full: the same climb, up to that voltage's percent,
+    // so it does not fall when the charger is done.
+    hw::PowerSettings low41 = s;
+    low41.fullMv = 4096;
+    const int top = powerlogic::percent(4096);
+    BatteryGauge w;
+    CHECK(top < 100 && w.sample(4090, hw::Charge::Fast, 1000, 0, low41, false) == top - powerlogic::kCvSpanPct);
+    CHECK(w.sample(4090, hw::Charge::Fast, 256, 0, low41, false) == top - 1);
+    CHECK(w.sample(4096, hw::Charge::Done, 0, 0, low41, false) == top);
     // Unplugged: the voltage settles; the shown level only falls from there.
     for (int k = 0; k < 100; ++k) v.sample(4150, hw::Charge::None, 0, 120, s, true);
     CHECK(v.shown() == powerlogic::percent(4162) && v.shown() < 100);

@@ -49,8 +49,9 @@ int BatteryGauge::sample(int mv, hw::Charge charge, int chargeMa, int loadMa, co
     if (charge == hw::Charge::Fast && mv >= s.fullMv - kCvBandMv && s.maxMa > kTermMa) {
         const int span = s.maxMa - kTermMa;
         const int left = chargeMa < kTermMa ? 0 : chargeMa - kTermMa > span ? span : chargeMa - kTermMa;
-        raw = kCvStartPct + (100 - kCvStartPct) * (span - left) / span;
-        if (raw > 99) raw = 99;   // 100 once the charger says done
+        const int top = percent(s.fullMv);   // the level once the charger says done
+        raw = top - kCvSpanPct + kCvSpanPct * (span - left) / span;
+        if (raw > top - 1) raw = top - 1;
     }
     // The way it may move now; a jump the other way is followed until the
     // smoothed level has settled on the readings.
