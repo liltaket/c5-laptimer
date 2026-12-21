@@ -29,6 +29,7 @@ constexpr uart_port_t kUart = UART_NUM_1;
 // out a late poll, plus the 128-byte FIFO.
 constexpr int kRxBuffer = 1024;
 
+volatile bool asleepWanted;
 volatile uint32_t pulses;
 volatile int64_t lastPulseUs;
 portMUX_TYPE pulseLock = portMUX_INITIALIZER_UNLOCKED;
@@ -116,6 +117,8 @@ void poll(int64_t nowUs) {
     uint8_t buf[64];
     int n;
     while ((n = uart_read_bytes(kUart, buf, sizeof buf, 0)) > 0) rx.feed(buf, (size_t)n, nowUs);
+    if (asleepWanted) state->setup.sleep();
+    else state->setup.wake();
     ubx::Setup::Step step = state->setup.step(nowUs, rx.sentences(), rx.acks(), state->frame, sizeof state->frame);
     if (step.baud) rx.rateChanged();
     hw::GpsSetup result = state->setup.result();
@@ -126,10 +129,13 @@ void poll(int64_t nowUs) {
     if (result != logged) {
         logged = result;
         if (result == hw::GpsSetup::Ok) ESP_LOGI(kTag, "receiver set up: four satellite systems, %lu baud", (unsigned long)ubx::kBaud);
-        else if (result == hw::GpsSetup::Pending) ESP_LOGW(kTag, "the receiver went quiet: setting it up again");
+        else if (result == hw::GpsSetup::Asleep) ESP_LOGW(kTag, "receiver in software standby");
+        else if (result == hw::GpsSetup::Pending) ESP_LOGW(kTag, "the receiver went quiet or woke: setting it up again");
         else ESP_LOGE(kTag, "receiver setup: %s", hw::setupName(result));
     }
 }
+
+void setAsleep(bool asleep) { asleepWanted = asleep; }
 
 void snapshot(hw::Gps& out) {
     out = hw::Gps();

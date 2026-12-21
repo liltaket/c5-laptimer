@@ -56,6 +56,10 @@ public:
 
     // One pass over the enabled slots (only in State::Scan).
     void cycle(uint32_t nowUs);
+    // One reading of an enabled slot as RSSI, outside the filter and
+    // onSample (rest_logic.h: rest looks). False if the slot is off, the
+    // scan is not running or the dump failed.
+    bool probe(int slot, uint16_t* rssi);
 
     // dB -> 0..1023 (kDbLo maps to 0, kDbHi to 1023), clamped.
     static uint16_t rssiFromDb(float db);

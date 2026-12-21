@@ -54,9 +54,11 @@ int main() {
     CHECK(modem::encode(modem::kTx, big, sizeof big, frame, sizeof frame) == 0);
     CHECK(modem::encode(modem::kTx, big, modem::kMaxData, frame, sizeof frame) == modem::kMaxFrame);
     CHECK(modem::encode(modem::kTx, big, 4, frame, 7) == 0);
-    const uint8_t tooLong[] = {modem::kSync, modem::kRx, modem::kMaxData + 1};
-    unsigned before = p.badFrames();
-    CHECK(feedAll(p, tooLong, sizeof tooLong) == 0 && p.badFrames() == before + 1);
+    // The longest frame, an update's piece with kRx's two bytes, comes through whole.
+    for (size_t i = 0; i < sizeof big; ++i) big[i] = (uint8_t)(i * 7);
+    n = modem::encode(modem::kRx, big, modem::kMaxData, frame, sizeof frame);
+    CHECK(feedAll(p, frame, n) == 1 && p.type() == modem::kRx && p.size() == modem::kMaxData &&
+          !memcmp(p.data(), big, modem::kMaxData));
 
     // The radio settings the base station sends, and the limits the modem keeps.
     uint8_t cfg[modem::kRadioBytes];
@@ -74,6 +76,16 @@ int main() {
     CHECK(!modem::decodeRadio(cfg, sizeof cfg, &r));
     modem::encodeRadio({2483500, 0}, cfg);   // half of it outside the band
     CHECK(!modem::decodeRadio(cfg, sizeof cfg, &r));
+    // An update's fast modulation at the link's frequency fits; 1625 kHz wide
+    // at the band's last 812.5 kHz does not.
+    modem::encodeRadio({2482000, -8, {6, 1625000}}, cfg);
+    CHECK(modem::decodeRadio(cfg, sizeof cfg, &r) && r.mod.sf == 6);
+    modem::encodeRadio({2483000, -8, {6, 1625000}}, cfg);
+    CHECK(!modem::decodeRadio(cfg, sizeof cfg, &r));
+    modem::encodeRadio({2400500, -8, {7, 812500}}, cfg);
+    CHECK(modem::decodeRadio(cfg, sizeof cfg, &r));
+    modem::encodeRadio({2479000, -3, {9, 406250}}, cfg);
+    CHECK(modem::decodeRadio(cfg, sizeof cfg, &r));
     CHECK(r.khz == 2479000 && r.dbm == -3);   // a refused one leaves out alone
 
     printf("test_modem_frame: %d checks, %d failed\n", checks, fails);

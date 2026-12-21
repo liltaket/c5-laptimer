@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Signed update packages for the timer, sent over the gate link by a base
+station (src/ota_manifest.h, src/ota_proto.h).
+
+    ota_package.py keygen                  # a new signing key; writes src/ota_key.cpp
+    ota_package.py make firmware.bin -o update.c5u [--from old.bin ...]
+    ota_package.py show update.c5u
+
+A package holds the new image whole (zlib) and as deltas from older images
+(a detools patch, then zlib); the base station sends the delta for the image
+the timer runs if there is one, else the whole image. Every part carries a
+manifest signed with the key; the timer takes nothing else.
+
+The build makes one by itself (tools/ota_build.py): it keeps the last
+images it built and puts deltas from them in
+.pio/build/<env>/update.c5u.
+
+Package: "C5UP", version (1), count (1), 2 reserved bytes, then count x
+(manifest, payload). Needs: cryptography (in PlatformIO's Python), and
+detools for deltas.
+"""
+import argparse
+import hashlib
+import os
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+KEY_FILE = Path(os.environ.get("C5LT_OTA_KEY", Path.home() / ".config" / "c5-laptimer" / "ota-signing-key"))
+KEY_CPP = HERE.parent / "src" / "ota_key.cpp"
+# The images the build made last (tools/ota_build.py), by ELF id.
+IMAGE_CACHE = HERE.parent / ".pio" / "ota-images"
+
+MANIFEST_MAGIC = b"C5U1"
+PACKAGE_MAGIC = b"C5UP"
+PACKAGE_VERSION = 1
+KIND_FULL, KIND_DELTA = 1, 2
+SIGNED_BYTES = 132
+MANIFEST_BYTES = SIGNED_BYTES + 64
+APP_DESC_MAGIC = 0xABCD5432
+SLOT_BYTES = 0x1E0000   # partitions.csv: ota_0, ota_1
+# The largest package the base station keeps: its package partition (spiffs
+# in its default partition table, 0x160000) less the header's sector
+# (basestation/station/src/ota_store.h).
+PACKAGE_ROOM = 0x160000 - 4096
+
+
+class Error(Exception):
+    pass
+
+
+def image_hash(data):
+    """kHash: the first 32 bytes of SHA-512."""
+    return hashlib.sha512(data).digest()[:32]
+
+
+def app_info(image):
+    """(ELF id, version text) from an ESP-IDF app image: its esp_app_desc_t
+    leads the first segment (24-byte image header, 8-byte segment header)."""
+    if len(image) < 256 or image[0] != 0xE9:
+        raise Error("not an ESP32 app image (firmware.bin)")
+    magic = struct.unpack_from("<I", image, 32)[0]
+    if magic != APP_DESC_MAGIC:
+        raise Error("no app description in the image")
+    version = image[48:80].split(b"\0", 1)[0]
+    return image[176:184], version
+
+
+def load_private_key(path=KEY_FILE):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    try:
+        seed = bytes.fromhex(Path(path).read_text().strip())
+    except FileNotFoundError:
+        raise Error(f"no signing key at {path}: run 'ota_package.py keygen' (or set C5LT_OTA_KEY)")
+    if len(seed) != 32:
+        raise Error(f"{path}: not a 32-byte key in hex")
+    return Ed25519PrivateKey.from_private_bytes(seed)
+
+
+def public_bytes(key):
+    from cryptography.hazmat.primitives import serialization
+
+    return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def manifest(key, kind, image, payload, base=None):
+    """The signed manifest (src/ota_manifest.h)."""
+    elf_id, version = app_info(image)
+    if base is not None:
+        from_id = app_info(base)[0]
+        from_size, from_hash = len(base), image_hash(base)
+    else:
+        from_id, from_size, from_hash = bytes(8), 0, bytes(32)
+    body = (MANIFEST_MAGIC + bytes([kind, 0, 0, 0]) + struct.pack("<II", len(image), len(payload)) +
+            image_hash(image) + struct.pack("<I", from_size) + from_hash + from_id + elf_id +
+            version[:32].ljust(32, b"\0"))
+    assert len(body) == SIGNED_BYTES
+    return body + key.sign(body)
+
+
+def full_payload(image):
+    return zlib.compress(image, 9)
+
+
+def delta_payload(base, image):
+    import io
+
+    import detools
+
+    patch = io.BytesIO()
+    detools.create_patch(io.BytesIO(base), io.BytesIO(image), patch, compression="none")
+    return zlib.compress(patch.getvalue(), 9)
+
+
+def package(key, image, bases=()):
+    """The package: the whole image, then a delta from each base image."""
+    if len(image) > SLOT_BYTES:
+        raise Error("image larger than the app slot")
+    parts = []
+    payload = full_payload(image)
+    parts.append(manifest(key, KIND_FULL, image, payload) + payload)
+    seen = {app_info(image)[0]}
+    for base in bases:
+        base_id = app_info(base)[0]
+        if base_id in seen:
+            continue
+        seen.add(base_id)
+        payload = delta_payload(base, image)
+        parts.append(manifest(key, KIND_DELTA, image, payload, base) + payload)
+    if len(parts) > 255:
+        raise Error("too many parts")
+    return PACKAGE_MAGIC + bytes([PACKAGE_VERSION, len(parts), 0, 0]) + b"".join(parts)
+
+
+def package_fitting(key, image, bases=(), room=PACKAGE_ROOM):
+    """package() with the deltas from as many of the bases (newest first) as
+    fit the base station; Error if even the whole image alone does not."""
+    bases = list(bases)
+    while True:
+        data = package(key, image, bases)
+        if len(data) <= room or not bases:
+            break
+        bases.pop()   # the oldest delta out
+    if len(data) > room:
+        raise Error(f"{len(data)} bytes, more than the base station keeps ({room})")
+    return data
+
+
+def signed_by(data, pub):
+    """Whether every part's manifest is signed with the public key pub."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    key = Ed25519PublicKey.from_public_bytes(pub)
+    at = 8
+    for part in parse(data):
+        m = data[at:at + MANIFEST_BYTES]
+        try:
+            key.verify(m[SIGNED_BYTES:], m[:SIGNED_BYTES])
+        except InvalidSignature:
+            return False
+        at += MANIFEST_BYTES + part[2]
+    return True
+
+
+def whole_image(data):
+    """The new image a package carries, from its whole part, its hash checked."""
+    parts = parse(data)
+    kind, image_size, payload_size = parts[0][:3]
+    if kind != KIND_FULL:
+        raise Error("the package does not start with the whole image")
+    m = data[8:8 + MANIFEST_BYTES]
+    image = zlib.decompress(data[8 + MANIFEST_BYTES:8 + MANIFEST_BYTES + payload_size])
+    if len(image) != image_size or image_hash(image) != m[16:48]:
+        raise Error("the whole image does not match its manifest")
+    return image
+
+
+def parse(data):
+    """The parts of a package: (kind, image size, payload size, ELF id, from ELF id, version)."""
+    if data[:4] != PACKAGE_MAGIC or data[4] != PACKAGE_VERSION:
+        raise Error("not an update package")
+    at, parts = 8, []
+    for _ in range(data[5]):
+        m = data[at:at + MANIFEST_BYTES]
+        if len(m) != MANIFEST_BYTES or m[:4] != MANIFEST_MAGIC:
+            raise Error("damaged package")
+        image_size, payload_size = struct.unpack_from("<II", m, 8)
+        parts.append((m[4], image_size, payload_size, m[92:100], m[84:92], m[100:132].split(b"\0", 1)[0]))
+        at += MANIFEST_BYTES + payload_size
+    if at != len(data):
+        raise Error("damaged package")
+    return parts
+
+
+def keygen(path, force):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    path = Path(path)
+    if path.exists() and not force:
+        raise Error(f"{path} exists: keep it, or --force to replace it (images signed with it stop updating)")
+    key = Ed25519PrivateKey.generate()
+    seed = key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                             serialization.NoEncryption())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(seed.hex() + "\n")
+    write_key_cpp(public_bytes(key))
+    print(f"signing key: {path} (keep it private, and keep a copy)")
+    print(f"public key:  {KEY_CPP}")
+
+
+def write_key_cpp(pub):
+    rows = ", ".join(f"0x{b:02x}" for b in pub)
+    KEY_CPP.write_text(
+        "// The key firmware updates over the gate link must be signed with\n"
+        "// (ota_manifest.h). Written by tools/ota_package.py keygen; the private\n"
+        "// half stays on the build computer.\n"
+        '#include "ota_manifest.h"\n\n'
+        "namespace ota {\n\n"
+        f"const uint8_t kPublicKey[kPublicKeyBytes] = {{{rows}}};\n\n"
+        "}  // namespace ota\n")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    k = sub.add_parser("keygen", help="make a new signing key")
+    k.add_argument("--key", default=KEY_FILE)
+    k.add_argument("--force", action="store_true")
+    m = sub.add_parser("make", help="make a package")
+    m.add_argument("image")
+    m.add_argument("-o", "--out", required=True)
+    m.add_argument("--from", dest="bases", nargs="*", default=[], help="older images to make deltas from")
+    m.add_argument("--key", default=KEY_FILE)
+    s = sub.add_parser("show", help="list a package's parts")
+    s.add_argument("package")
+    a = ap.parse_args()
+    try:
+        if a.cmd == "keygen":
+            keygen(a.key, a.force)
+        elif a.cmd == "make":
+            data = package(load_private_key(a.key), Path(a.image).read_bytes(),
+                           [Path(b).read_bytes() for b in a.bases])
+            Path(a.out).write_bytes(data)
+            show(data)
+        else:
+            show(Path(a.package).read_bytes())
+    except Error as e:
+        sys.exit(f"ota_package: {e}")
+
+
+def show(data):
+    for kind, image_size, payload_size, elf_id, from_id, version in parse(data):
+        what = "full" if kind == KIND_FULL else f"delta from {from_id.hex()}"
+        print(f"{version.decode(errors='replace')} {elf_id.hex()}: {what}, {payload_size} bytes "
+              f"({image_size} unpacked)")
+
+
+if __name__ == "__main__":
+    main()

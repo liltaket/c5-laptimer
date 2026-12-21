@@ -1,6 +1,7 @@
 // The GPS data model (src/gps_nmea.cpp): NMEA checksums and fields, bad
 // lines, the snapshot, and the timer clock against the time pulse. The UBX
 // frames and the receiver's start-up setup (src/gps_ubx.cpp).
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -48,7 +49,14 @@ static void checksumsAndFields() {
     nmea::Gga g;
     CHECK(nmea::parseGga("$GNGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47", g));
     CHECK(g.quality == 1 && g.used == 8);
+    CHECK(g.havePosition && fabs(g.latDeg - (48 + 7.038 / 60)) < 1e-9 && fabs(g.lonDeg - (11 + 31.0 / 60)) < 1e-9);
     CHECK(nmea::parseGga("$GNGGA,,,,,,0,00,99.99,,,,,,*56", g) && g.quality == 0 && g.used == 0);
+    CHECK(!g.havePosition);
+    CHECK(nmea::parseGga("$GNGGA,1,3355.500,S,07037.800,W,1,05,1,,,,,,*00", g) && g.havePosition);
+    CHECK(fabs(g.latDeg + 33.925) < 1e-9 && fabs(g.lonDeg + 70.63) < 1e-9);
+    CHECK(nmea::parseGga("$GNGGA,1,4861.000,N,01131.000,E,1,05,1,,,,,,*00", g) && !g.havePosition);   // 61 min
+    CHECK(nmea::parseGga("$GNGGA,1,4807.038,X,01131.000,E,1,05,1,,,,,,*00", g) && !g.havePosition);
+    CHECK(nmea::parseGga("$GNGGA,1,4807.038,N,18100.000,E,1,05,1,,,,,,*00", g) && !g.havePosition);
     CHECK(!nmea::parseGga("$GNGGA,1,2,3*00", g));        // too few fields
     CHECK(!nmea::parseGga("$GNRMC,,V,,,,,,,,,,N*4D", g));
 
@@ -101,6 +109,7 @@ static void receiverSnapshot() {
     feed(rx, sentence("GNRMC,,V,,,,,,,,,,N"), t + kS);   // the next cycle publishes the sum
     rx.snapshot(t + kS + 100000, s);
     CHECK(!s.fix && s.sats == 0 && s.inView.known && s.inView.value == 8 && s.utc[0] == 0);
+    CHECK(!s.latDeg.known && !s.lonDeg.known);
     CHECK(s.inViewBy[hw::kGps].value == 5 && s.inViewBy[hw::kGlonass].value == 3);
     CHECK(!s.inViewBy[hw::kGalileo].known && !s.inViewBy[hw::kBeidou].known && !s.inViewBy[hw::kQzss].known);
     CHECK(s.nmeaAgeMs.known && s.nmeaAgeMs.value == 100);
@@ -125,7 +134,13 @@ static void receiverSnapshot() {
     feed(rx, sentence("GNRMC,201155.00,A,5920.0,N,01803.0,E,0.0,,191226,,,A"), t);
     rx.snapshot(t, s);
     CHECK(s.fix && s.sats == 7 && !strcmp(s.utc, "2026-12-19T20:11:55Z"));
+    CHECK(s.latDeg.known && fabs(s.latDeg.value - (59 + 20.0 / 60)) < 1e-4);
+    CHECK(s.lonDeg.known && fabs(s.lonDeg.value - (18 + 3.0 / 60)) < 1e-4);
     CHECK(!s.ppm.known);   // no pulses yet
+    // The fix lost: the position is unknown, though GGA still names one.
+    feed(rx, sentence("GNRMC,201156.00,V,5920.0,N,01803.0,E,0.0,,191226,,,N"), t);
+    rx.snapshot(t, s);
+    CHECK(!s.fix && !s.latDeg.known && !s.lonDeg.known);
 }
 
 static void ppsClock() {
@@ -335,6 +350,8 @@ struct FakeGps {
     bool hears = true;                   // its RXD is connected
     bool answers = true, refuses = false;
     bool present = true;
+    bool asleep = false;                 // in software standby
+    bool keepsSettings = true;           // through standby
     uint32_t uart = 0;                   // the timer's
     uint32_t sentences = 0;
     ubx::Acks acks;
@@ -345,13 +362,24 @@ struct FakeGps {
     // One 100 ms poll: NMEA arrives when the rates match.
     void poll() {
         now += 100000;
-        if (present && uart == baud && now % kS == 0) ++sentences;
+        if (present && !asleep && uart == baud && now % kS == 0) ++sentences;
         uint8_t out[ubx::Setup::kMaxFrame];
         ubx::Setup::Step st = setup.step(now, sentences, acks, out, sizeof out);
         if (st.baud) uart = st.baud;
         if (!st.len) return;
         sent.emplace_back(out, out + st.len);
-        if (!present || !hears || uart != baud) return;
+        if (!present || !hears) return;
+        if (asleep) {   // any byte on its RXD wakes it
+            asleep = false;
+            if (!keepsSettings) baud = ubx::kFactoryBaud;
+            return;
+        }
+        if (uart != baud) return;
+        if (out[2] == ubx::kClassRxm && out[3] == ubx::kIdPmreq) {
+            CHECK(st.len == 24 && out[4] == 16 && out[14] == 0x06 && out[18] == 0x08);
+            asleep = true;
+            return;
+        }
         CHECK(out[2] == ubx::kClassCfg && out[3] == ubx::kIdValset);
         if (st.len == 20 && out[10] == 0x01 && out[13] == 0x40) {   // CFG-UART1-BAUDRATE
             baud = (uint32_t)out[14] | out[15] << 8 | out[16] << 16 | (uint32_t)out[17] << 24;
@@ -440,6 +468,49 @@ static void setupSequence() {
     CHECK(none.setup.result() == hw::GpsSetup::Ok && none.baud == ubx::kBaud);
 }
 
+// Software standby while the timer rests, and back.
+static void standby() {
+    FakeGps g;
+    g.baud = ubx::kBaud;
+    g.run(3);
+    CHECK(g.setup.result() == hw::GpsSetup::Ok);
+    size_t sent = g.sent.size();
+    g.setup.sleep();
+    g.run(0.1);
+    CHECK(g.asleep && g.setup.result() == hw::GpsSetup::Asleep && g.sent.size() == sent + 1);
+    g.run(60);   // silent, but not set up again
+    CHECK(g.asleep && g.setup.result() == hw::GpsSetup::Asleep && g.sent.size() == sent + 1);
+    g.setup.wake();
+    g.run(0.1);
+    CHECK(!g.asleep && g.sent.back().size() == ubx::Setup::kWakeBytes && g.sent.back()[0] == 0xff);
+    CHECK(g.setup.result() == hw::GpsSetup::Pending);
+    g.run(4);
+    CHECK(g.setup.result() == hw::GpsSetup::Ok && g.uart == ubx::kBaud);
+
+    // It lost its settings in standby: found at 9600 and set up again.
+    g.keepsSettings = false;
+    g.setup.sleep();
+    g.run(5);
+    CHECK(g.asleep);
+    g.setup.wake();
+    g.run(8);
+    CHECK(g.setup.result() == hw::GpsSetup::Ok && g.baud == ubx::kBaud && g.uart == ubx::kBaud);
+
+    // Not set up yet (no answer): sleep() waits; it is not put to sleep unheard.
+    FakeGps deaf;
+    deaf.hears = false;
+    deaf.setup.sleep();
+    deaf.run(20);
+    CHECK(!deaf.asleep && deaf.setup.result() == hw::GpsSetup::NoAnswer);
+    // Woken before it slept: nothing sent.
+    FakeGps quick;
+    quick.baud = ubx::kBaud;
+    quick.setup.sleep();
+    quick.setup.wake();
+    quick.run(3);
+    CHECK(!quick.asleep && quick.setup.result() == hw::GpsSetup::Ok && quick.sent.size() == 2);
+}
+
 int main() {
     checksumsAndFields();
     receiverSnapshot();
@@ -448,6 +519,7 @@ int main() {
     inViewCycles();
     ubxFrames();
     setupSequence();
+    standby();
     printf("test_gps: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

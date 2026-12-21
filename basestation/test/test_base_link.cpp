@@ -20,7 +20,8 @@ struct Timer {
     static constexpr uint32_t kApplyMs = 150;
     gate::Station station;
     gate::State state;
-    int starts = 0, stops = 0, slotSets = 0, powerSets = 0, turnOffs = 0;
+    int starts = 0, stops = 0, slotSets = 0, powerSets = 0, turnOffs = 0, savingSets = 0;
+    hw::SavingSettings saving;
     uint16_t lastDelay = 0;
     gate::SetSlot lastSlot = {};
     uint32_t applyAtMs = 0;
@@ -50,6 +51,8 @@ struct Timer {
             if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped;
             hw::PowerSettings ps;
             if (gate::powerArgs(q, ps)) ++powerSets, state.power.settings = ps;
+            hw::SavingSettings v;
+            if (gate::savingArgs(q, v)) ++savingSets, saving = v, state.saving = v;
             if (q.cmd == gate::kCmdPowerOff && state.power.source == hw::Source::Battery)
                 ++turnOffs, state.power.turningOff = true;
             if (gate::setSlotArgs(q, s)) {
@@ -407,7 +410,7 @@ static void testPower() {
     std::string s = a.api("GET", "/api/state", "");
     CHECK(has(s, "\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"battery\":true,\"bat_mv\":3860,\"bat_pct\":"));
     CHECK(has(s, "\"charge\":\"fast\",\"charge_ma\":1000,\"source\":\"poe\",\"faults\":0,\"low\":false,"
-                 "\"turning_off\":false,\"temp_c\":21.0,\"cold\":false,\"ts_pct\":null,"
+                 "\"turning_off\":false,\"temp_c\":21.0,\"cold\":false,\"hot\":false,\"throttled\":false,\"ts_pct\":null,"
                  "\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
                  "\"gps\":{\"fix\":true,\"sats\":9,\"in_view\":12,\"receiver\":\"ok\"},"));
 
@@ -421,6 +424,26 @@ static void testPower() {
     CHECK(has(a.api("POST", "/api/cmd", "cmd=power&charge=0"), "\"ok\":true"));
     a.run(2000);
     CHECK(t.powerSets == 2 && !p.settings.charge && p.settings.maxMa == 448);
+
+    // Power saving settings: all five, checked by the timer's rule, carried over.
+    CHECK(has(a.api("GET", "/api/state", ""),
+              "\"saving\":{\"rest\":true,\"rest_min\":15,\"looks_per_s\":4,\"eth_off\":true,\"gps_sleep\":true},"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=1&rest_min=0&looks_per_s=4&eth_off=1&gps_sleep=1"),
+              "rest_min must be 1-240, looks_per_s 1-8"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=1&rest_min=30&looks_per_s=9&eth_off=1&gps_sleep=1"),
+              "\"ok\":false"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=0&rest_min=240&looks_per_s=2&eth_off=1&gps_sleep=0"),
+              "\"ok\":true"));
+    a.run(2000);
+    CHECK(t.savingSets == 1 && !t.saving.rest && t.saving.restMin == 240 && t.saving.looksPerS == 2 &&
+          t.saving.ethOff && !t.saving.gpsSleep);
+    // The status carries them back, and what is left out stays.
+    a.run(3000);
+    CHECK(has(a.api("GET", "/api/state", ""),
+              "\"saving\":{\"rest\":false,\"rest_min\":240,\"looks_per_s\":2,\"eth_off\":true,\"gps_sleep\":false}"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=1"), "\"ok\":true"));
+    a.run(2000);
+    CHECK(t.savingSets == 2 && t.saving.rest && t.saving.restMin == 240 && t.saving.looksPerS == 2 && !t.saving.gpsSleep);
 
     // Turning off: refused on outside power, carried out on battery.
     CHECK(has(a.api("POST", "/api/cmd", "cmd=poweroff"), "not on battery"));
@@ -441,7 +464,7 @@ static void testPower() {
 // The longest a pass or a command waits: the poll on the air and its reply,
 // the longest, then the next poll and the reply that carries the pass.
 static uint32_t cycleMs(const Air& a) {
-    return a.airMs(sx::kMaxPayload) + Air::kTurnMs + a.airMs(sx::kMaxPayload) + base::kPollGapMs;
+    return a.airMs(gate::kLongestReply) + Air::kTurnMs + a.airMs(gate::kLongestReply) + base::kPollGapMs;
 }
 
 static void testDefaultModulation() {
@@ -515,6 +538,60 @@ static void testBlackout() {
     CHECK(a.link.pass(120)->pass.id == 120 && a.link.pass(1)->pass.ms == 40000);
 }
 
+// Nothing to do: a poll every kIdleGapMs, the link still up, and a command
+// or the first pass as quick as before; a pass or a race keeps the pace fast.
+static void testIdlePace() {
+    Timer t(15);
+    Air a(&t, air::kModulation);
+    a.run(3000);
+    uint32_t exchange = a.airMs(gate::kPollBytes) + Air::kTurnMs + a.airMs(lorapkt::kHeader + 6);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":false"));   // the seat reads were commands
+    a.run(base::kBusyAfterCmdMs + 3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":true"));
+    // The last cycle may have carried a status, every fourth answer.
+    uint32_t statusExchange = a.airMs(gate::kPollBytes) + Air::kTurnMs + a.airMs(gate::kStatusBytes);
+    CHECK(a.link.pollCycleMs() >= base::kIdleGapMs + exchange - 2 &&
+          a.link.pollCycleMs() <= base::kIdleGapMs + statusExchange + 60);
+    // A lost reply now and then: the link stays up.
+    a.loseDownEvery = 3;
+    bool alwaysUp = true;
+    for (int i = 0; i < 400; ++i) {
+        a.run(50);
+        alwaysUp = alwaysUp && a.link.linkUp(a.now);
+    }
+    a.loseDownEvery = 0;
+    CHECK(alwaysUp);
+    // A command goes out at once.
+    a.run(2000);
+    uint32_t start = a.now;
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=slot&seat=1&on=1&mhz=5800&t=900"), "\"ok\":true"));
+    while (!t.slotSets && a.now - start < 5000) a.run(1);
+    CHECK(t.slotSets == 1 && a.now - start <= 2 * cycleMs(a));
+    a.run(base::kBusyAfterCmdMs + 3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":true"));
+    // The first pass waits at most an idle gap, and the pace is fast again.
+    uint32_t worst = 0;
+    for (int i = 0; i < 2; ++i) {
+        uint32_t before = a.link.passCount();
+        t.station.addPass(0, 60000 + i, 0);
+        start = a.now;
+        while (a.link.passCount() == before && a.now - start < 10000) a.run(1);
+        if (a.now - start > worst) worst = a.now - start;
+        a.run(3000);
+    }
+    CHECK(worst <= base::kIdleGapMs + 2 * cycleMs(a));
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":false"));
+    CHECK(a.link.pollCycleMs() < base::kIdleGapMs / 4);   // a short or a status reply, no idle gap
+    // Five minutes after the last pass: idle again.
+    a.run(base::kBusyAfterPassMs);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":true"));
+    // A race keeps it fast, passes or not.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=1000"), "\"ok\":true"));
+    a.run(base::kBusyAfterPassMs + base::kBusyAfterCmdMs);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"idle\":false"));
+    CHECK(a.link.pollCycleMs() < base::kIdleGapMs / 4 && a.collisions == 0);
+}
+
 // A race start goes ahead of seat reads queued before it.
 static void testStartBeforeSeatReads() {
     Timer t(14);
@@ -547,6 +624,7 @@ int main() {
     testStartBeforeSeatReads();
     testPower();
     testClockReadBefore();
+    testIdlePace();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

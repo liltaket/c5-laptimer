@@ -44,8 +44,13 @@ link is built so that it still feels immediate:
   never talk over each other.
 - A pass waits at most for one poll and its answer, about a third of a
   second. Passes carry the timer's own times.
-- A command (race start and stop, seat settings) goes in the next poll; a
-  race start goes ahead of seat reads already waiting.
+- With no race, no pass for 5 minutes and no command for a minute, the base
+  station polls every 2 s instead (`link.idle` in `/api/state`): every poll
+  and answer keeps the timer's transmitter on, which costs its battery. The
+  first pass then waits up to 2 s, and the pace is fast again.
+- A command (race start and stop, seat, charging and power saving
+  settings) goes in the next poll, at once even when idle; a race start goes ahead of seat reads already
+  waiting.
 - With nothing happening the timer answers with a short packet; its status
   comes every fourth time or right after it changed. While it does not
   answer at all the base station polls once a second.
@@ -82,8 +87,9 @@ can start races and change the timer's seats.
 ## Using it
 
 - **On a computer or tablet over USB:** the base station is also a USB
-  network adapter (CDC-NCM, built into macOS, Linux and Windows 11; not yet
-  tried on an iPad). Plug it in and open <http://192.168.7.1>. Its DHCP server gives
+  network adapter (CDC-NCM, built into macOS, iPadOS, Linux and Windows 11),
+  listed as "C5 Gate". A Mac with Apple silicon asks once whether to allow
+  the accessory. Plug it in and open <http://192.168.7.1>. Its DHCP server gives
   the computer 192.168.7.2 and up with no router and no DNS server, so the
   computer keeps using its own internet connection. Tested on macOS: one
   page polling four times a second answers within 60 ms. Under heavy
@@ -120,10 +126,76 @@ The page keeps pilot names, colours and lap rules in the browser; the seats
 (on, frequency, trigger level) are the timer's own and are set over the link.
 Lap times come from the timer's clock, not from when packets arrive.
 
+## Updating the timer over the link
+
+The base station can update the timer's firmware over the gate link, so a
+timer at the gate needs no cable for it either. Open <http://192.168.7.1/update>
+(or `192.168.4.1/update` on its Wi-Fi), drop in `update.c5u` from the
+timer's build (`firmware/.pio/build/c5laptimer/update.c5u`) and press
+**Update timer**. The page shows each step as it is done, the progress, the
+speed and the time left:
+
+1. **Check the timer:** the link is up, no race is staged or running (its
+   own or a LapRF client's), no passes wait, the battery reads 3.7 V or more
+   and is not low (or the timer is on outside power), and the base station's modem
+   is `c5-gate-modem 6` or later. The base station picks the part of the
+   package that fits: the changes only, if the timer runs one of the last
+   builds, else the whole firmware.
+2. **Start update mode:** the timer checks the package's signature and
+   restarts into a mode that runs only its radio and its battery guard.
+3. **Prepare:** it erases its spare firmware slot and, for changes only,
+   checks that it runs exactly the build they were made from.
+4. **Switch to the fast link:** both radios go to SF6 at 1625 kHz (then SF7
+   at 812.5 kHz if that fails), the same power and frequency as the link.
+   Neither end loses the link: each goes back to the link's setting after
+   3 s without hearing the other.
+5. **Send:** the firmware in pieces of 240 bytes, in bursts the timer
+   acknowledges; lost pieces are sent again. If the fast link drops, the
+   base station goes back, switches again and goes on where it was.
+6. **Check:** the timer checks the new firmware's hash against the signed
+   one and that it is a valid image for its chip.
+7. **Start the new firmware,** which runs on trial.
+8. **Keep it:** once it runs and answers over the link, the base station
+   tells it to keep it. If it does not get that far, the timer goes back to
+   the old firmware by itself after 3 minutes (`firmware/src/boot_policy.h`).
+
+In a simulation over a lossy link (`test/test_ota_link.cpp`) the whole
+firmware (750 KB compressed) takes about 70 s at SF6 with 10 % of the
+packets lost, the changes from a build before about 2 to 10 s. Keep the
+base station within a few metres of the timer: SF6 at 1625 kHz needs about
+19 dB more signal than the link's SF10 (-103 against -122 dBm). Not yet tried on the air.
+
+When the computer or tablet showing the page is online, the page also
+looks for the newest published firmware and offers **Get it and update**,
+which downloads it into the base station and starts the update. Publishing
+is one command on the machine that has the signing key, after a build:
+
+```sh
+python3 firmware/tools/ota_publish.py --notes "what changed" --push
+```
+
+It replaces the branch `firmware-updates` (one commit: `latest.json` and
+`update.c5u`), which the page reads from raw.githubusercontent.com: GitHub's
+release downloads cannot be fetched by a page. Without `--push` it only
+shows what it would publish.
+
+The firmware build signs the package with a private key kept outside the
+repository (`~/.config/c5-laptimer/ota-signing-key`, or `C5LT_OTA_KEY`);
+the timer only takes packages signed with it
+([`firmware/tools/ota_package.py`](../firmware/tools/ota_package.py)).
+Without the key the build makes no package and says so. The package keeps
+deltas from the last 8 builds made on that machine.
+
+**Back the key up** (it is one line of text: keep a copy in a password
+manager or offline). There is no way around it: a lost key means no more
+updates over the link until each timer has been flashed over Ethernet or
+USB with firmware carrying a new key (`ota_package.py keygen --force`).
+Anyone who has it can sign firmware the timers take, so keep it private.
+
 ## Building and flashing
 
 ```sh
-bash test/run.sh                    # PC tests: link logic against the timer's code, UART frames, Wi-Fi policy
+bash test/run.sh                    # PC tests: link logic and updates against the timer's code, UART frames, Wi-Fi policy
 cd station && pio run               # ESP32-S3
 cd modem && pio run                 # ESP8285
 ```

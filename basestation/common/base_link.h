@@ -10,9 +10,14 @@
 //                             cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89] |
 //                             cmd=power[&charge=0|1][&max_ma=][&full_mv=] |
 //                             cmd=poweroff (only while the timer runs on
-//                             its battery)
+//                             its battery) |
+//                             cmd=saving[&rest=0|1][&rest_min=1-240]
+//                             [&looks_per_s=1-8][&eth_off=0|1]
+//                             [&gps_sleep=0|1], what is left out unchanged
+//                             (firmware/src/saving_logic.h)
 //
-// timer.power and timer.gps are hw::formatPower's and hw::formatGps's
+// timer.power, timer.gps and timer.saving are hw::formatPower's,
+// hw::formatGps's and hw::formatSaving's
 // objects (firmware/src/hw_json.h), as the timer last reported them; over
 // the link the PoE, input and system voltages and the TS pin are null.
 //
@@ -34,11 +39,20 @@ namespace base {
 // none: a cycle of a poll and a short reply, about a fifth of a second at
 // SF10. Neither end counts its time on the air (lora_air.h). While no timer
 // answers it polls every kSearchGapMs.
+//
+// Idle (no race, no pass for kBusyAfterPassMs, no passes waiting, no command
+// for kBusyAfterCmdMs) it polls every kIdleGapMs instead: each poll and reply
+// keeps the timer's transmitter on, half the time at the fast pace. A command
+// still goes out at once (the timer's receiver is always on), and the first
+// pass of a practice waits at most one idle gap, then the pace is fast again.
 constexpr uint32_t kPollGapMs = 10;
+constexpr uint32_t kIdleGapMs = 2000;
+constexpr uint32_t kBusyAfterPassMs = 5 * 60 * 1000;
+constexpr uint32_t kBusyAfterCmdMs = 60 * 1000;
 constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
-constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer
+constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
 constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
 constexpr unsigned kPasses = 256;
 constexpr unsigned kPassesPerAnswer = 64;
@@ -94,8 +108,33 @@ public:
     // again with it, so a page that sees a new one asks for them from 0.
     void setRun(uint32_t run) { run_ = run; }
 
-    // Queues a command for the timer; false if the queue is full.
+    // Queues a command for the timer; false if the queue is full. Race
+    // starts and stops, and update commands (ota_update.h), go ahead of
+    // seat reads and changes not sent yet.
     bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs);
+
+    // A firmware update (ota_update.h). While paused the link sends no polls
+    // (the update has the air); while quiet it reads no seats by itself
+    // (the timer in update mode has none). heardUpdate: the timer answered
+    // the update, so the link counts as up.
+    void pause(bool on) { paused_ = on; }
+    bool paused() const { return paused_; }
+    void quiet(bool on) { quiet_ = on; }
+    void heardUpdate(uint32_t nowMs) {
+        nowMs = latest(nowMs);
+        lastReplyMs_ = endMs_ = nowMs;
+        lastReplyIdle_ = false;
+    }
+    // The timer's last update state (gate link kTypeGateOta), its boot, and
+    // how many have come.
+    const ota::Info& otaInfo() const { return ota_; }
+    uint32_t otaReplies() const { return otaReplies_; }
+    uint16_t otaBoot() const { return otaBoot_; }
+    // What the last status said.
+    bool haveStatus() const { return haveStatus_; }
+    const hw::Power* power() const { return haveStatus_ && havePower_ ? &power_ : nullptr; }
+    unsigned waiting() const { return waiting_; }
+    const char* modem() const { return modem_; }
 
     // One API request. form: the query (GET) or the form body (POST).
     // Returns the HTTP status; the JSON body is in out (len bytes).
@@ -103,7 +142,12 @@ public:
             size_t* len);
 
     // For tests and logs.
-    bool linkUp(uint32_t nowMs) const { return replies_ && nowMs - lastReplyMs_ < linkLostMs_; }
+    bool linkUp(uint32_t nowMs) const {
+        bool idle = lastReplyIdle_ || !busy(nowMs);
+        return replies_ && nowMs - lastReplyMs_ < linkLostMs_ + (idle ? 4 * kIdleGapMs : 0);
+    }
+    // Something for the timer to do soon (see kIdleGapMs).
+    bool busy(uint32_t nowMs) const;
     uint16_t boot() const { return boot_; }
     uint8_t race() const { return race_; }
     uint32_t passCount() const { return nextN_ - 1; }
@@ -152,8 +196,9 @@ private:
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
     bool haveOffset_ = false;
     uint32_t offset_ = 0, offsetAtMs_ = 0;   // this clock minus the timer's
-    bool haveStatus_ = false, haveLevels_ = false, havePower_ = false;
+    bool haveStatus_ = false, haveLevels_ = false, havePower_ = false, haveSaving_ = false;
     hw::Power power_;
+    hw::SavingSettings saving_;
     hw::GpsBrief gps_;
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
@@ -161,6 +206,9 @@ private:
     // the link
     bool awaiting_ = false, sentDone_ = false;
     uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
+    bool lastReplyIdle_ = false;   // the last reply came while idle: its link-lost time is longer
+    uint32_t lastPassMs_ = 0, lastCmdMs_ = 0;
+    bool havePassMs_ = false, haveCmdMs_ = false;
     uint32_t endMs_ = 0;     // the last poll answered, given up or not sent
     uint32_t cycleMs_ = 0;   // from the poll before the last to the last
     uint32_t rttMs_ = 0, rttMaxMs_ = 0;   // poll to reply, the last and the longest
@@ -191,6 +239,11 @@ private:
     uint8_t nextSeq_ = 1;
     uint32_t cmdFailed_ = 0;
     const char* cmdError_ = nullptr;
+    // updates
+    bool paused_ = false, quiet_ = false;
+    ota::Info ota_;
+    uint32_t otaReplies_ = 0;
+    uint16_t otaBoot_ = 0;
     // passes
     StoredPass passes_[kPasses];
     uint32_t nextN_ = 1;

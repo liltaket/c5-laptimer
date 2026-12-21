@@ -33,6 +33,10 @@ enum Type : uint8_t {
     kTypeGateSlots = 0x13,
     kTypeGateIdle = 0x14,
     // 0x15 was a pass the timer sent without a poll.
+    kTypeGateOta = 0x20,      // timer -> base: the update state (ota_proto.h)
+    kTypeOtaData = 0x21,      // base -> timer: a piece of a firmware update
+    kTypeOtaAck = 0x22,       // timer -> base: which pieces it holds
+    kTypeOtaAckReq = 0x23,    // base -> timer: send an ack now
 };
 
 struct Packet {

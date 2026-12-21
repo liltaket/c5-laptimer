@@ -147,6 +147,27 @@ Setup::Step Setup::send(int64_t nowUs, const Acks& acks, uint8_t* out, size_t ca
 Setup::Step Setup::step(int64_t nowUs, uint32_t sentences, const Acks& acks, uint8_t* out, size_t cap) {
     bool heard = sentences != sentences_;
     int64_t since = nowUs - sinceUs_;
+    const bool hearsUs = result_ == hw::GpsSetup::Ok || result_ == hw::GpsSetup::Rejected;
+    if (sleepWanted_ && state_ == State::Done && hearsUs) {
+        // UBX-RXM-PMREQ version 0: no time limit, backup (software standby)
+        // forced, woken by UART RX (bit 3 of wakeupSources).
+        const uint8_t payload[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0x06, 0, 0, 0, 0x08, 0, 0, 0};
+        Step st = enter(State::Asleep, nowUs, sentences, 0);
+        st.len = frame(kClassRxm, kIdPmreq, payload, sizeof payload, out, cap);
+        result_ = hw::GpsSetup::Asleep;
+        return st;
+    }
+    if (!sleepWanted_ && state_ == State::Asleep) {
+        // Any edge on its RXD wakes it; these bytes themselves are lost.
+        Step st = enter(State::Waking, nowUs, sentences, 0);
+        if (cap >= kWakeBytes) {
+            memset(out, 0xff, kWakeBytes);
+            st.len = kWakeBytes;
+        }
+        result_ = hw::GpsSetup::Pending;
+        baudTries_ = 0;
+        return st;
+    }
     switch (state_) {
         case State::Start:
             return enter(State::Fast, nowUs, sentences, kBaud);
@@ -195,6 +216,11 @@ Setup::Step Setup::step(int64_t nowUs, uint32_t sentences, const Acks& acks, uin
                 result_ = hw::GpsSetup::NoAnswer;
                 return enter(State::Done, nowUs, sentences, 0);
             }
+            break;
+        case State::Asleep:
+            break;
+        case State::Waking:
+            if (since >= kWakeUs) return enter(State::Fast, nowUs, sentences, kBaud);
             break;
         case State::Done:
             if (heard) {

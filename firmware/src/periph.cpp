@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 #include "gps.h"
 #include "power.h"
+#include "saving.h"
 
 namespace periph {
 namespace {
@@ -22,6 +23,7 @@ void task(void*) {
         if (now >= nextPower) {
             nextPower = now + kPowerEveryUs;
             power::poll();
+            saving::poll();
         }
         vTaskDelay(kTick);
     }

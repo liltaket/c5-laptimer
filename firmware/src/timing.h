@@ -15,6 +15,9 @@ namespace timing {
 void begin(scan::RadioPort& radio, bool radioOk);
 // One scan cycle, then LapRF input, the web GUI and LapRF timers.
 void step();
+// A race staged or running: from a LapRF client, or one a base station or
+// the page started (race.cpp). Any task.
+bool raceRunning();
 // RSSI samples taken since boot, all seats (for /api/hw).
 uint32_t sampleCount();
 // The scan's state for the web GUI: true while it is scanning.

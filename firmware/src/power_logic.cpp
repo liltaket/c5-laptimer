@@ -50,6 +50,7 @@ void describe(const Registers* r, int poeMv, const Context& c, hw::Power& out) {
     out.turningOff = c.turningOff;
     out.tempC = c.tempC;
     out.cold = c.cold;
+    out.hot = c.hot;
     if (poeMv >= 0) out.poeMv.set(poeMv);
     bool poe = poeMv >= kPoePresentMv;
     if (poe) out.source = hw::Source::Poe;
@@ -60,6 +61,7 @@ void describe(const Registers* r, int poeMv, const Context& c, hw::Power& out) {
     out.charge = charge(r->status);
     out.chargeMa.set(chargeMa(r->charge));
     out.faults.set(r->faults);
+    out.throttled = r->bat & 0x80;   // THERM_STAT
     out.tsPct.set(tsPct(r->ts));
     Battery b = battery(*r);
     bool present = b == Battery::Fitted || (b == Battery::Unsure && c.batterySeen);

@@ -46,13 +46,17 @@ bool offAsked = false;        // turnOff(): poll() starts ship mode
 bool batfetOff = false;       // REG09 BATFET_DIS as last read
 temperature_sensor_handle_t thermometer;
 hw::Opt<float> tempC;         // the last reading
-powerlogic::ColdGuard coldGuard;
-bool cold = false;
+powerlogic::TempGuard tempGuard;
+bool cold = false, hot = false;
 
 // Whether a battery was seen fitted, kept over restarts (an update) but not
 // over power loss: a full battery on outside power looks like none.
 constexpr uint32_t kSeenMagic = 0xBA77E21E;
 RTC_NOINIT_ATTR uint32_t batterySeen;
+// The cut-off's count of low readings, kept over restarts the same way
+// (the magic in the high bits, the count in the low byte).
+constexpr uint32_t kLowMagic = 0x10CB7E00;
+RTC_NOINIT_ATTR uint32_t lowReadings;
 
 // Last reading, for the status page and /api/hw.
 struct Reading {
@@ -83,11 +87,11 @@ void startAdc() { update(0x02, 0x40, 0x40); }
 // No I2C watchdog, the charge settings, 500 mA input limit unless PoE is
 // there (USB from a computer shares the charger's input). Re-applied because
 // plugging in power resets some of them.
-void applyLimits(int poeMv, const hw::PowerSettings& s, bool tooCold) {
+void applyLimits(int poeMv, const hw::PowerSettings& s, bool heldOff) {
     update(0x07, 0x30, 0x00);
     update(0x04, 0x7F, powerlogic::chargeCode(s));
     update(0x06, 0xFC, powerlogic::fullCode(s));
-    update(0x03, 0x10, s.charge && !tooCold ? 0x10 : 0x00);   // CHG_CONFIG
+    update(0x03, 0x10, s.charge && !heldOff ? 0x10 : 0x00);   // CHG_CONFIG
     int inputMa = poeMv >= powerlogic::kPoePresentMv ? 1300 : 500;
     update(0x00, 0x3F, (uint8_t)((inputMa - 100) / 50));
     startAdc();
@@ -162,9 +166,12 @@ void poll() {
     hw::Opt<float> t;
     float celsius = 0;
     if (thermometer && temperature_sensor_get_celsius(thermometer, &celsius) == ESP_OK) t.set(celsius);
-    bool tooCold = coldGuard.sample(t);
-    if (tooCold != cold) ESP_LOGW(kTag, "timer at %.1f C: charging %s", (double)celsius, tooCold ? "held off (cold)" : "allowed again");
-    applyLimits(poe, s, tooCold);
+    tempGuard.sample(t);
+    const bool tooCold = tempGuard.cold(), tooHot = tempGuard.hot();
+    if (tooCold != cold || tooHot != hot)
+        ESP_LOGW(kTag, "timer at %.1f C: charging %s", (double)celsius,
+                 tooCold ? "held off (cold)" : tooHot ? "held off (hot)" : "allowed again");
+    applyLimits(poe, s, tooCold || tooHot);
     if (toSave) {
         if (save(s)) {
             ESP_LOGW(kTag, "charging %s, %u mA, to %u mV: saved", s.charge ? "on" : "off", s.maxMa, s.fullMv);
@@ -181,6 +188,21 @@ void poll() {
     bool haveReg09 = read(0x09, &reg09);
     bool onBattery = ok && powerlogic::onBattery(r.status);
     bool fetOff = haveReg09 && (reg09 & 0x20);
+    // The power source and any charger fault into the log as they change:
+    // what the 5 V boost (which feeds the LEDs) does on battery. REG0C
+    // latches a fault until read, and measure() reads it once a poll.
+    static uint8_t loggedStatus = 0xFF, loggedFaults = 0;
+    if (ok && ((r.status >> 5) != (loggedStatus >> 5) || r.faults != loggedFaults)) {
+        uint8_t reg03 = 0;
+        bool have03 = read(0x03, &reg03);
+        char reg03Text[32] = "REG03 unread";   // "REG03 0xFF (OTG_CONFIG 1)" and its end
+        if (have03) snprintf(reg03Text, sizeof reg03Text, "REG03 0x%02X (OTG_CONFIG %d)", reg03, (reg03 >> 5) & 1);
+        ESP_LOGW(kTag, "VBUS_STAT %u (%s), VBUS %d mV, battery %d mV, %s, faults 0x%02X", r.status >> 5,
+                 onBattery ? "battery" : "outside power", powerlogic::busMv(r.bus), powerlogic::batteryMv(r.bat),
+                 reg03Text, r.faults);
+        loggedStatus = r.status;
+        loggedFaults = r.faults;
+    }
     // On outside power the battery belongs connected: a turn-off asked for
     // just before power came back would otherwise leave it cut off, never
     // charged, until power is plugged in again.
@@ -208,10 +230,13 @@ void poll() {
     batfetOff = fetOff;
     tempC = t;
     cold = tooCold;
+    hot = tooHot;
     xSemaphoreGive(lock);
     if (!ok) return;
     int mv = powerlogic::batteryMv(r.bat);
-    if (guard.sample(onBattery, mv)) {
+    bool flat = guard.sample(onBattery, mv);
+    lowReadings = kLowMagic | (uint32_t)guard.count();
+    if (flat) {
         ESP_LOGE(kTag, "battery at %d mV: disconnecting it (ship mode). Plug in power to wake.", mv);
         update(0x09, 0x28, 0x20);   // BATFET off at once
     }
@@ -246,6 +271,13 @@ bool turnOff() {
     return true;
 }
 
+bool batteryOnly() {
+    hw::Power p;
+    snapshot(p);
+    bool poe = p.poeMv.known && p.poeMv.value >= powerlogic::kPoePresentMv;
+    return p.source == hw::Source::Battery && !poe;
+}
+
 void snapshot(hw::Power& out) {
     if (!lock) {
         out = hw::Power();
@@ -258,19 +290,15 @@ void snapshot(hw::Power& out) {
     c.turningOff = offAsked || batfetOff;
     c.tempC = tempC;
     c.cold = cold;
+    c.hot = hot;
     c.batterySeen = batterySeen == kSeenMagic;
     xSemaphoreGive(lock);
     powerlogic::describe(r.valid ? &r.regs : nullptr, r.poeMv, c, out);
 }
 
-bool lowBattery() {
-    hw::Power p;
-    snapshot(p);
-    return p.low;
-}
-
 void begin() {
     settings = load();   // before the lock exists: nothing else runs yet
+    if ((lowReadings & 0xFFFFFF00) == kLowMagic) guard = powerlogic::LowBatteryGuard((int)(lowReadings & 0xFF));
     lock = xSemaphoreCreateMutex();
     if (!lock) {
         ESP_LOGE(kTag, "no memory: charger limits and battery guard NOT running");
@@ -314,11 +342,11 @@ void begin() {
     if (i2c_master_bus_add_device(handle, &dev, &charger) != ESP_OK) charger = nullptr;
     uint8_t id = 0;
     if (!read(0x14, &id) || ((id >> 3) & 7) != 7) ESP_LOGE(kTag, "BQ25895 not found (REG14 0x%02X)", id);
-    // The chip's own thermometer, for the cold guard (-10 to 80 C).
+    // The chip's own thermometer, for the temperature guard (-10 to 80 C).
     temperature_sensor_config_t tc = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
     if (temperature_sensor_install(&tc, &thermometer) != ESP_OK || temperature_sensor_enable(thermometer) != ESP_OK) {
         thermometer = nullptr;
-        ESP_LOGE(kTag, "no temperature sensor: charging is NOT held off in the cold");
+        ESP_LOGE(kTag, "no temperature sensor: charging is NOT held off in the cold or heat");
     }
     // Limits now, not at the first poll: the cells may be charging already.
     // Not charging until the first temperature reading.

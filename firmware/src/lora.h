@@ -19,6 +19,9 @@ constexpr int kFreqMhz = 2482;
 // After eth::begin() (main.cpp says why): starts the LoRa task, which brings
 // the chip up and serves it.
 void begin();
+// Instead of begin(), in update mode (ota_esp.h): the update's manifest kept
+// for it. False if it does not check: then start normally.
+bool beginUpdate(const uint8_t* manifest);
 // A pass for the base station, from the scan task (laprf::Core::onPass):
 // never blocks.
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);

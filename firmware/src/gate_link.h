@@ -25,14 +25,15 @@
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeIdle:   nothing more
+//   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //
 // The power in a status: battery mV / 20 (0: none known), then bits 0-1
 // source and 2-4 charge state (hw::Source, hw::Charge), 5 low, 6 turning
 // off, 7 charging allowed, then the charge current / 50 mA and the charger's
 // faults (both 0 while the charge state is unknown), then the settings:
 // max charge current / 64 mA, (full voltage - 3840) / 16 mV, then the
-// timer's temperature (int8 C, -128 unknown), then bit 0 cold and bits 1-2
-// battery fitted (0 unknown, 1 no, 2 yes).
+// timer's temperature (int8 C, -128 unknown), then bit 0 cold, bits 1-2
+// battery fitted (0 unknown, 1 no, 2 yes), 3 hot, 4 throttled.
 // The GPS after it: bits 0-4 satellites used (to 31), 5 fix, 6-7 receiver
 // (hw::GpsReceiver; satellites unknown with it), then satellites in view (to
 // 254, 255 unknown).
@@ -56,6 +57,7 @@
 
 #include "hw_json.h"
 #include "lora_packet.h"
+#include "ota_proto.h"
 
 namespace gate {
 
@@ -66,7 +68,10 @@ constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 38;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 41;   // a status, on the air
+// The longest reply, on the air: what the base station waits for. Polls
+// may be longer (an update's manifest), replies never.
+constexpr size_t kLongestReply = 62;
 
 enum Cmd : uint8_t {
     kCmdNone = 0,
@@ -76,7 +81,17 @@ enum Cmd : uint8_t {
     kCmdGetSlots = 4,    // first seat (0 or 4): the reply is kTypeSlots
     kCmdPower = 5,       // charge allowed (0/1), max mA (2), full mV (2); saved
     kCmdPowerOff = 6,    // turn off, if on battery (power.h)
+    kCmdSaving = 7,      // flags (rest, Ethernet off, GPS sleep), rest minutes, looks a second; saved
+    // Firmware updates (ota_proto.h), a block of their own so the commands
+    // above can grow: each is answered with kTypeGateOta.
+    kCmdOtaInfo = 0x40,    // the update state
+    kCmdOtaBegin = 0x41,   // the manifest (ota::kManifestBytes)
+    kCmdOtaFast = 0x42,    // the fast modulation (ota::fastArgs)
+    kCmdOtaCommit = 0x43,  // start the new image
+    kCmdOtaAbort = 0x44,   // leave update mode
+    kCmdOtaConfirm = 0x45, // keep the running image (it is on trial)
 };
+inline bool otaCmd(uint8_t c) { return c >= kCmdOtaInfo && c <= kCmdOtaConfirm; }
 
 enum Race : uint8_t { kRaceStopped = 0, kRaceStaging = 1, kRaceRunning = 2 };
 
@@ -117,6 +132,8 @@ struct State {
     Slot slots[kSeats];
     hw::Power power;
     hw::GpsBrief gps;
+    hw::SavingSettings saving;
+    ota::Info ota;   // the answer to an update command
 };
 
 struct Reply {
@@ -136,12 +153,16 @@ struct Reply {
     bool havePower = false;         // power and GPS; not from an older timer
     hw::Power power;                // what the status carries; mains voltages unknown
     hw::GpsBrief gps;
+    bool haveSaving = false;        // not from an older timer, nor out of range
+    hw::SavingSettings saving;
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];
     // kTypeSlots
     uint8_t first = 0;
     Slot slots[kSlotsPerReply];
+    // kTypeGateOta
+    ota::Info ota;
 };
 
 // Base station side. Returns the packet size, 0 if args do not fit.
@@ -164,6 +185,11 @@ constexpr size_t kPowerArgs = 5;
 void powerArgs(const hw::PowerSettings& s, uint8_t (&out)[kPowerArgs]);
 // The arguments of kCmdPower; false if out of range (powerlogic::valid).
 bool powerArgs(const Poll& p, hw::PowerSettings& out);
+constexpr size_t kSavingArgs = 3;
+// Out of range values are carried as they are: savingArgs(Poll) refuses them.
+void savingArgs(const hw::SavingSettings& s, uint8_t (&out)[kSavingArgs]);
+// The arguments of kCmdSaving; false if out of range (saving::valid).
+bool savingArgs(const Poll& p, hw::SavingSettings& out);
 
 // The timer's end of the link: the passes not yet confirmed and the last
 // command carried out. Not thread-safe: the caller serialises it.
@@ -183,8 +209,9 @@ public:
     // and must be carried out now (then call done(), even if it failed).
     bool accept(const Poll& p);
     void done(const Poll& p) { cmdAck_ = p.cmdSeq; }
-    // The reply to p: slots if asked for and current, else waiting passes,
-    // else status when due, else idle.
+    // The reply to p: the update state to an update command, slots if
+    // asked for and current, else waiting passes, else status when due,
+    // else idle.
     size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap);
 
     unsigned waiting() const { return (uint16_t)(next_ - first_); }

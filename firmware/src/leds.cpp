@@ -1,7 +1,9 @@
 // The 17 WS2812B LEDs (RMT, GPIO3) and the buzzer (LEDC, GPIO12). What they
 // show (idle colour, pass flash, race start and stop, errors, self-test) is
-// decided in signals.cpp; this task sends it out. Settings come from the web
-// page and are kept in NVS ("c5ui"/"leds").
+// decided in signals.cpp, how bright by daylight in daylight.cpp; this task
+// gathers the state for it (network, LoRa base station, power) and sends
+// it out. Settings come from the web page and are kept in NVS
+// ("c5ui"/"leds").
 #include "leds.h"
 
 #include <new>
@@ -9,6 +11,8 @@
 
 #include "board.h"
 #include "c5lt.h"
+#include "daylight.h"
+#include "direct_dhcp.h"
 #include "driver/ledc.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
@@ -18,6 +22,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "gps.h"
+#include "hwapi.h"
+#include "lora.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "power.h"
@@ -28,13 +35,22 @@ namespace {
 
 const char* kTag = "leds";
 constexpr uint8_t kVersion = 1;
+// A cable in this long without an address is an error: longer than the timer
+// waits before it serves addresses itself on a direct cable.
+constexpr uint32_t kNoAddressMs = (uint32_t)(directdhcp::kNoDhcpUs / 1000) + 5000;
+// A base station polls every 2 s while idle (lora.cpp), faster in a race:
+// silent this long after it was heard, it is lost.
+constexpr uint32_t kBaseLostMs = 10000;
 static_assert(board::kLedCount == sig::kLeds, "signals.h draws for this many LEDs");
 
 // Queue entries: a pass slot (0-7), or one of these.
 enum : uint8_t {
     kRace = 0xE0,   // | state (0-2)
     kTestTones = 0xF0,
-    kTestChase = 0xF1,
+    kTestWalk = 0xF1,
+    kLab = 0xFC,     // the lab frame in labNext
+    kLabOff = 0xFD,
+    kWake = 0xFE,    // draw now: the lights mode changed
     kFlash = 0xFF,   // test(): a pass flash in the first pilot's colour
 };
 
@@ -44,13 +60,17 @@ QueueHandle_t events;
 Settings current;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 volatile bool radioFault = false;
+volatile sig::Lights lights = sig::Lights::All;
+LabStatus labShown;   // under lock
 bool beepReady = false;
 
 // In LP RAM when it has room: the RMT encoder reads the pixels with the CPU,
 // not DMA.
 struct State {
     sig::Player player;
+    sig::Lab labNext;   // under lock: from lab() to the task
     sig::Frame frame;
+    sig::Smoother smooth;
     uint8_t pixels[3 * sig::kLeds];   // as last sent
     uint16_t toneHz;
 };
@@ -77,17 +97,77 @@ Settings snapshot() {
 
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+// The charge gauge: on outside power with a battery fitted (or charging).
+sig::Charge chargeShown(const hw::Power& p) {
+    if (p.source != hw::Source::Poe && p.source != hw::Source::Usb) return sig::Charge::None;
+    bool charging = p.charge == hw::Charge::Pre || p.charge == hw::Charge::Fast;
+    if (!charging && !(p.battery.known && p.battery.value)) return sig::Charge::None;
+    if (p.cold) return sig::Charge::Cold;
+    if (p.hot) return sig::Charge::Hot;
+    switch (p.charge) {
+        case hw::Charge::Pre: return sig::Charge::Pre;
+        case hw::Charge::Fast: return sig::Charge::Charging;
+        case hw::Charge::Done: return sig::Charge::Full;
+        default: return sig::Charge::Paused;
+    }
+}
+
+// The sun's elevation, from the GPS time and the last fix's position (kept
+// when the fix goes), worked out once a minute. False while either is unknown.
+bool sun(uint32_t now, float* elevationDeg) {
+    static uint32_t atMs;
+    static bool tried, known, havePosition;
+    static float lat, lon, elevation;
+    if (tried && now - atMs < 60000) {
+        *elevationDeg = elevation;
+        return known;
+    }
+    tried = true, atMs = now;
+    hw::Gps g;
+    gps::snapshot(g);
+    if (g.latDeg.known && g.lonDeg.known) havePosition = true, lat = g.latDeg.value, lon = g.lonDeg.value;
+    int64_t utc;
+    known = havePosition && daylight::parseUtc(g.utc, &utc);
+    if (known) elevation = daylight::sunElevationDeg(utc, lat, lon);
+    *elevationDeg = elevation;
+    return known;
+}
+
+// True if a base station has polled this timer since boot and then has not
+// for kBaseLostMs. Looked at once a second: the LoRa task holds its lock
+// while it serves the radio.
+bool baseLost(uint32_t now) {
+    static uint32_t checkedMs, heardMs, polls;
+    static bool checked;
+    if (!checked || now - checkedMs >= 1000) {
+        checked = true, checkedMs = now;
+        hw::Lora l;
+        lora::snapshot(l);
+        if (l.gatePolls != polls) polls = l.gatePolls, heardMs = now;
+    }
+    return polls && now - heardMs >= kBaseLostMs;
+}
+
 void handle(uint8_t e, uint32_t now) {
     if (e < kPilots) st->player.pass(e, now);
     else if (e == kFlash) st->player.pass(0, now);
     else if (e == kTestTones) st->player.selfTestBuzzer(now);
-    else if (e == kTestChase) st->player.selfTestLeds(now);
+    else if (e == kTestWalk) st->player.selfTestLeds(now);
     else if ((e & 0xF0) == kRace) st->player.raceState(e & 0x0F, now);
+    else if (e == kLabOff) st->player.labOff();
+    else if (e == kLab) {
+        sig::Lab l;
+        portENTER_CRITICAL(&lock);
+        l = st->labNext;
+        portEXIT_CRITICAL(&lock);
+        st->player.lab(l, now);
+    }
 }
 
 void task(void*) {
-    bool wasOnline = false;
-    uint32_t sentMs = 0;
+    bool wasOnline = false, wasLinked = false;
+    uint32_t sentMs = 0, linkedMs = 0;
+    bool hot = false;
     st->player.boot(nowMs());
     for (;;) {
         Settings s = snapshot();
@@ -99,15 +179,50 @@ void task(void*) {
         look.flashMs = s.flashMs;
         look.beep = s.beep;
         sig::Status status;
-        bool online = eth::online();
-        status.offline = !online;
-        status.radioFault = radioFault;
-        status.lowBattery = power::lowBattery();
         uint32_t now = nowMs();
+        bool online = eth::online();
+        int speed, drops;
+        uint32_t ip;
+        bool direct;
+        bool linked = eth::linkInfo(&speed, &ip, &direct, &drops);
+        if (linked && !wasLinked) linkedMs = now;
+        wasLinked = linked;
+        status.offline = linked && !online && now - linkedMs >= kNoAddressMs;
+        status.radioFault = radioFault;
+        status.baseLost = !online && baseLost(now);
+        hw::Power p;
+        power::snapshot(p);
+        float elevation;
+        bool sunKnown = sun(now, &elevation);
+        look.maxLevel = (uint8_t)daylight::maxLevel(p.source == hw::Source::Poe, sunKnown, elevation);
+        look.budgetMa = p.source == hw::Source::Poe ? sig::kBudgetMaPoe : sig::kBudgetMa;
+        if (st->player.labOn(now) && p.tempC.known && p.tempC.value >= kLabHotC) {
+            ESP_LOGW(kTag, "lab ended: the timer is at %.0f C", p.tempC.value);
+            st->player.labOff();
+            hot = true;
+        }
+        status.lowBattery = p.low;
+        status.turningOff = p.turningOff;
+        status.charge = chargeShown(p);
+        status.batPct = p.batPct.known ? (int8_t)p.batPct.value : -1;
+        status.lights = lights;
         if (online && !wasOnline) st->player.ready(now);   // each time the network comes (back)
         wasOnline = online;
 
         uint32_t waitMs = st->player.render(now, look, status, st->frame);
+        if (st->smooth.apply(st->frame, now) && waitMs > sig::kFrameMs) waitMs = sig::kFrameMs;
+        LabStatus ls;
+        ls.on = st->player.labOn(now);
+        if (ls.on) hot = false;
+        ls.hot = hot;
+        ls.limited = st->frame.limited;
+        ls.estMa = sig::estimateMa(st->frame);
+        ls.budgetMa = look.budgetMa;
+        ls.leftS = st->player.labLeftMs(now) / 1000;
+        portENTER_CRITICAL(&lock);
+        ls.level = st->labNext.level;
+        labShown = ls;
+        portEXIT_CRITICAL(&lock);
         // Sent on a change, and once a second in case a glitch on the
         // data line left a wrong colour.
         if (memcmp(st->frame.grb, st->pixels, sizeof st->pixels) || now - sentMs >= 1000) {
@@ -133,7 +248,7 @@ void defaults(Settings& s) {
         {255, 0, 0}, {0, 255, 0}, {0, 80, 255}, {255, 200, 0},
         {255, 0, 255}, {0, 255, 255}, {255, 100, 0}, {255, 255, 255}};
     s = Settings();
-    s.brightness = 60;
+    s.brightness = 100;
     s.idle[0] = 0, s.idle[1] = 0, s.idle[2] = 255;
     memcpy(s.pilot, kPilotColours, sizeof s.pilot);
     s.flashMs = 400;
@@ -169,7 +284,11 @@ void begin() {
     tx.gpio_num = (gpio_num_t)board::kLedData;
     tx.clk_src = RMT_CLK_SRC_DEFAULT;
     tx.resolution_hz = 10 * 1000 * 1000;
-    tx.mem_block_symbols = 48;
+    // All four RMT memory blocks (nothing else uses the RMT). A frame is 408
+    // symbols, so the interrupt refills half the memory as it goes; a late
+    // refill is a reset mid-frame to the LEDs, and they light wrong ones.
+    // With one block it had about 30 us for each refill, now about 120 us.
+    tx.mem_block_symbols = 4 * 48;
     tx.trans_queue_depth = 1;
     rmt_bytes_encoder_config_t bytes = {};
     bytes.bit0.level0 = 1;
@@ -220,9 +339,31 @@ void raceState(uint8_t state) {
 
 void selfTestBuzzer() { post(kTestTones); }
 
-void selfTestLeds() { post(kTestChase); }
+void selfTestLeds() { post(kTestWalk); }
 
 void setRadioFault(bool fault) { radioFault = fault; }
+
+void setLights(Lights l) {
+    lights = l;
+    post(kWake);
+}
+
+void lab(const sig::Lab& l) {
+    if (!st) return;
+    portENTER_CRITICAL(&lock);
+    st->labNext = l;
+    portEXIT_CRITICAL(&lock);
+    post(kLab);
+}
+
+void labOff() { post(kLabOff); }
+
+LabStatus labStatus() {
+    portENTER_CRITICAL(&lock);
+    LabStatus s = labShown;
+    portEXIT_CRITICAL(&lock);
+    return s;
+}
 
 Settings get() { return snapshot(); }
 

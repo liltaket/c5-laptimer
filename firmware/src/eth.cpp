@@ -7,6 +7,7 @@
 
 #include "board.h"
 #include "boot_policy.h"
+#include "ota_esp.h"
 #include "c5lt.h"
 #include "laprf_tcp.h"
 #include "direct_dhcp.h"
@@ -23,10 +24,13 @@
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "eth_power.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hwapi.h"
 #include "lwip/sockets.h"
+#include "power.h"
+#include "saving.h"
 #include "timing.h"
 
 namespace eth {
@@ -191,6 +195,57 @@ void dhcpStep(int64_t now) {
     if (direct && linkUp) haveIp = true;   // static address, no IP event
 }
 
+// ---- the PHY's power (eth_power.h) ----
+
+// PHYCFGR, the W5500's one PHY register (datasheet 3.1, as the ESP-IDF
+// driver addresses it): bit 7 low resets the PHY, bit 6 takes the mode from
+// bits 5-3: 111 all speeds with auto-negotiation (the driver's), 110 power
+// down. Bit 0 is the link.
+constexpr uint32_t kPhyCfgr = 0x002Eu << 16;
+constexpr uint32_t kModeMask = 0x78, kModeAuto = 0x78, kModePowerDown = 0x70;
+
+bool phyWrite(uint32_t v) {
+    esp_eth_phy_reg_rw_data_t rw = {kPhyCfgr, &v};
+    return esp_eth_ioctl(driver, ETH_CMD_WRITE_PHY_REG, &rw) == ESP_OK;
+}
+
+// The mode, then a PHY reset to take it (the driver's own sequence).
+bool setPhyPowered(bool on) {
+    uint32_t v = 0;
+    esp_eth_phy_reg_rw_data_t rw = {kPhyCfgr, &v};
+    if (esp_eth_ioctl(driver, ETH_CMD_READ_PHY_REG, &rw) != ESP_OK) return false;
+    v = (v & 0xFF & ~kModeMask & ~0x80u) | (on ? kModeAuto : kModePowerDown);
+    if (!phyWrite(v)) return false;
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return phyWrite(v | 0x80);
+}
+
+ethpower::Policy phyPolicy;
+bool phyOn = true;   // the PHY starts powered (the driver's start)
+
+void phyStep(int64_t now) {
+    const bool wasProbe = phyPolicy.probing();
+    const bool want = phyPolicy.step(now, power::batteryOnly() && saving::get().ethOff, linkUp);
+    if (want == phyOn) return;
+    if (!setPhyPowered(want)) {
+        static int64_t loggedUs = -60000000;   // a failure at most once a minute; tried again every step
+        if (now - loggedUs >= 60000000) {
+            loggedUs = now;
+            ESP_LOGE(kTag, "PHY power %s failed", want ? "up" : "down");
+        }
+        return;
+    }
+    phyOn = want;
+    // Into the log: powering down after a link or outside power, and up for
+    // outside power. The looks for a cable (one in every kAsleepUs) only by
+    // count; a cable found shows as the link coming up.
+    if (!want && !wasProbe)
+        ESP_LOGW(kTag, "on battery with no cable: Ethernet powered down, looks for a cable every %lld s (%lu looks so far)",
+                 (long long)((ethpower::kAsleepUs + ethpower::kProbeUs) / 1000000), (unsigned long)phyPolicy.probes());
+    else if (want && !phyPolicy.probing())
+        ESP_LOGW(kTag, "outside power or the setting off: Ethernet powered up (%lu looks for a cable)", (unsigned long)phyPolicy.probes());
+}
+
 bool imageOnTrial() {
     esp_ota_img_states_t state;
     return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
@@ -204,7 +259,8 @@ void bootStep(const bootpolicy::Inputs& in, bool& good) {
     const long long s = (long long)(in.nowUs / 1000000);
     if (d.confirm) {
         esp_ota_mark_app_valid_cancel_rollback();
-        ESP_LOGW(kTag, "new firmware online %lld s after boot: kept", s);
+        ESP_LOGW(kTag, "new firmware %s %lld s after boot: kept",
+                 in.onlineSinceUs > 0 ? "online" : "kept by the base station", s);
     }
     if (d.markGood && !good) {
         good = true;
@@ -234,12 +290,16 @@ void watchTask(void*) {
     bool good = false, wasLinked = false;
     bool onTrial = imageOnTrial();
     int64_t firstLink = 0, onlineSince = 0;
+    uint32_t scans = timing::sampleCount();
     for (;;) {
         int64_t now = esp_timer_get_time();
         if (linkUp && !wasLinked) ESP_LOGW(kTag, "link up %lu ms after boot", (unsigned long)linkUpMs);
         wasLinked = linkUp;
         if (linkUp && !firstLink) firstLink = now;
-        if (driver) dhcpStep(now);   // without Ethernet only the boot policy runs
+        if (driver) {   // without Ethernet only the boot policy runs
+            phyStep(now);
+            dhcpStep(now);
+        }
         const bool online = haveIp && serverUp;
         if (online && ip.ip.addr != shown) {
             shown = ip.ip.addr;
@@ -258,6 +318,10 @@ void watchTask(void*) {
         in.updating = updating;
         in.firstLinkUs = firstLink;
         in.onlineSinceUs = onlineSince;
+        in.linkConfirmed = otaesp::linkConfirmed();
+        const uint32_t nowScans = timing::sampleCount();
+        in.timing = nowScans != scans;
+        scans = nowScans;
         bootStep(in, good);
         if (linkDrops != drops) {
             drops = linkDrops;

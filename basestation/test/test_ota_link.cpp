@@ -1,0 +1,549 @@
+// A firmware update end to end: the base station's link and update steps
+// (common/base_link.cpp, common/ota_update.cpp) against the timer's real
+// end (firmware/src/gate_link.cpp, ota_device.cpp) over a simulated air.
+// Each packet goes out on its sender's modulation and is heard only by a
+// receiver on the same one; a radio that sends hears nothing; packets can
+// be lost. The timer restarts as the platform asks: into update mode, into
+// the new image, or back into the old one. The package and the key are the
+// test fixtures (firmware/test/fixtures/ota/make_fixtures.py).
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <deque>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "ota_update.h"
+#include "../../firmware/src/ota_device.h"
+
+static int checks = 0, fails = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+using Bytes = std::vector<uint8_t>;
+
+static Bytes load(const char* name) {
+    std::string path = std::string("../firmware/test/fixtures/ota/") + name;
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) {
+        printf("missing fixture %s\n", path.c_str());
+        exit(1);
+    }
+    Bytes b;
+    uint8_t buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) b.insert(b.end(), buf, buf + n);
+    fclose(f);
+    return b;
+}
+
+static uint8_t key[ota::kPublicKeyBytes];
+static Bytes oldImage, newImage, package;
+
+static uint32_t rnd() {
+    static uint32_t x = 2463534242u;
+    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+    return x;
+}
+
+static const uint8_t* elfId(const Bytes& image) { return image.data() + 176; }
+
+struct MemStore : base::Store {
+    Bytes b;
+    uint32_t size() const override { return (uint32_t)b.size(); }
+    bool read(uint32_t at, uint8_t* out, size_t n) override {
+        if (at + n > b.size()) return false;
+        memcpy(out, b.data() + at, n);
+        return true;
+    }
+};
+
+// The timer's flash as the bootloader sees it: two slots, the one that
+// starts, and whether the image in it is on trial.
+struct Flash : ota::Platform {
+    Bytes image = oldImage, slot;   // the running image, the other slot
+    bool trial = false, slotOk = false, activated = false;
+    uint32_t slotFor = 0;
+    Bytes kept;
+    bool restartAsked = false, restartUpdate = false;
+    bool rollBack = false;   // the new image fails before it answers: the bootloader goes back
+    bool racing = false;
+    int confirms = 0, updateStarts = 0;
+    void running(uint8_t (&id)[ota::kIdBytes], char (&version)[ota::kInfoVersion + 1], bool* onTrial) override {
+        memcpy(id, elfId(image), ota::kIdBytes);
+        snprintf(version, sizeof version, "%s", id[0] == 0x11 ? "test-1.0" : "test-0.9");
+        *onTrial = trial;
+    }
+    bool readRunning(uint32_t offset, uint8_t* out, size_t n) override {
+        if (offset + n > image.size()) return false;
+        memcpy(out, image.data() + offset, n);
+        return true;
+    }
+    uint32_t slotSize() override { return 0x1E0000; }
+    bool slotBegin(uint32_t size) override {
+        slot.clear();
+        slotFor = size;
+        slotOk = false;
+        return true;
+    }
+    bool slotWrite(const uint8_t* p, size_t n) override {
+        if (slot.size() + n > slotFor) return false;
+        slot.insert(slot.end(), p, p + n);
+        return true;
+    }
+    bool slotFinish() override { return slotOk = slot.size() == slotFor; }
+    void slotAbort() override { slot.clear(); }
+    bool slotActivate() override { return activated = slotOk; }
+    bool keepManifest(const uint8_t* raw) override {
+        kept.assign(raw, raw + ota::kManifestBytes);
+        return true;
+    }
+    void restart(bool updateMode) override {
+        restartAsked = true;
+        restartUpdate = updateMode;
+    }
+    void confirm() override {
+        ++confirms;
+        trial = false;
+    }
+    ota::Error mayUpdate() override { return racing ? ota::Error::Racing : ota::Error::None; }
+};
+
+// The timer as lora.cpp runs it: gate link replies to polls, the update's
+// commands and pieces handed to the Device, its worker task, its radio on
+// the modulation the Device says.
+struct Timer {
+    static constexpr uint32_t kStartMs = 400;   // a restart: no radio this long
+    Flash flash;
+    uint16_t bootNo;
+    std::unique_ptr<gate::Station> station;
+    std::unique_ptr<ota::Device> device;
+    gate::State state;
+    uint32_t downUntil = 0;
+    int boots = 1;
+    uint16_t seq = 0;
+
+    explicit Timer(uint16_t boot, const Bytes& image = oldImage) : bootNo(boot) {
+        flash.image = image;
+        start(false, 0);
+    }
+    void start(bool updateMode, uint32_t now) {
+        station.reset(new gate::Station(gate::kDefaultNet, bootNo));
+        device.reset();   // frees the old ring first
+        device.reset(new ota::Device(flash, key));
+        state = gate::State();
+        state.power.source = hw::Source::Poe;
+        state.slotsCurrent = true;
+        if (updateMode && !flash.kept.empty() && device->startUpdate(flash.kept.data(), now)) ++flash.updateStarts;
+    }
+    // After a reply that asked for it has gone out.
+    void reboot(uint32_t now) {
+        flash.restartAsked = false;
+        bool update = flash.restartUpdate;
+        if (!update && flash.activated) {   // the bootloader starts the other slot, on trial
+            flash.activated = false;
+            if (!flash.rollBack) {
+                flash.image = flash.slot;
+                flash.trial = true;
+            }
+        } else if (!update && flash.trial) {
+            // A restart before it was kept: back to the old image (boot_policy.h).
+            flash.image = oldImage;
+            flash.trial = false;
+        }
+        ++bootNo;
+        ++boots;
+        downUntil = now + kStartMs;
+        start(update, now);
+    }
+    air::Modulation modulation() const {
+        air::Modulation m;
+        return device->fast(&m) ? m : air::kModulation;
+    }
+    size_t answer(const uint8_t* data, size_t n, uint8_t* out, uint32_t now) {
+        state.nowMs = now;
+        state.race = flash.racing ? gate::kRaceRunning : gate::kRaceStopped;
+        lorapkt::Packet pkt;
+        if (!lorapkt::decode(data, n, pkt)) return 0;
+        ota::Data d;
+        uint16_t net, boot;
+        if (ota::decodeData(pkt, d)) {
+            if (d.net != gate::kDefaultNet || d.boot != bootNo || !device->piece(d, now)) return 0;
+            return ota::encodeAck(device->ack(gate::kDefaultNet, bootNo), seq++, out, sx::kMaxPayload);
+        }
+        if (ota::decodeAckReq(pkt, &net, &boot)) {
+            if (net != gate::kDefaultNet || boot != bootNo) return 0;
+            device->ackRequested(now);
+            return ota::encodeAck(device->ack(gate::kDefaultNet, bootNo), seq++, out, sx::kMaxPayload);
+        }
+        gate::Poll q;
+        if (!gate::decodePoll(pkt, q) || q.net != station->net()) return 0;
+        if (station->accept(q)) {
+            if (gate::otaCmd(q.cmd)) device->command(q.cmd, q.args, q.argLen, now);
+            station->done(q);
+        }
+        state.ota = device->info();
+        return station->reply(q, state, seq++, out, sx::kMaxPayload);
+    }
+};
+
+struct Air {
+    static constexpr uint32_t kTurnMs = 8;     // heard to answer: UARTs, the timer's work
+    static constexpr uint32_t kModemMs = 6;    // the modem takes a new modulation
+    static constexpr uint32_t kUartBytesPerMs = 42;   // the base station's UART to the modem: 420000 baud
+    struct Packet {
+        uint8_t data[sx::kMaxPayload];
+        size_t n = 0;
+        uint32_t start = 0, end = 0;
+        air::Modulation mod;
+        bool on = false, lost = false, fromUpdate = false;
+    };
+    base::Link link;
+    base::Updater updater;
+    Timer& timer;
+    MemStore store;
+    uint32_t now = 1000;
+    unsigned lossPct = 0;           // each packet, either way
+    bool deafFast = false;          // nothing gets through on a fast modulation
+    air::Modulation modem = air::kModulation;
+    uint32_t modemAt = 0;
+    bool modemSwitching = false;
+    Packet down, up;                // base to timer, timer to base
+    // Frames on their way to the modem, or waiting in its UART buffer for
+    // the packet on the air to end.
+    struct Handed {
+        Packet p;
+        uint32_t readyAt = 0;
+    };
+    std::deque<Handed> uart;
+    uint32_t piecesOnAir = 0;
+
+    explicit Air(Timer& t) : updater(link, key), timer(t) {
+        link.setModem("c5-gate-modem 6 (sx1280)");
+        store.b = package;
+    }
+    uint32_t airMs(const air::Modulation& m, size_t n) const { return air::airtimeUs(m, n) / 1000 + 1; }
+    bool lost(const Packet& p) {
+        if (p.lost || (deafFast && !(p.mod == air::kModulation))) return true;
+        return lossPct && rnd() % 100 < lossPct;
+    }
+    void step() {
+        timer.state.nowMs = now;
+        bool timerUp = now >= timer.downUntil;
+        // The modem follows the update's wish.
+        if (!(updater.modemWanted() == modem) && !modemSwitching && !down.on && uart.empty()) {
+            modemSwitching = true;
+            modemAt = now + kModemMs;
+        }
+        if (modemSwitching && now >= modemAt) {
+            modemSwitching = false;
+            modem = updater.modemWanted();
+            updater.modemConfigured(modem);
+        }
+        if (down.on && now >= down.end) {
+            down.on = false;
+            if (down.fromUpdate) updater.sendDone(true, now);
+            else link.sendDone(true, now);
+            if (timerUp && !up.on && down.mod == timer.modulation() && !lost(down)) {
+                size_t m = timer.answer(down.data, down.n, up.data, now);
+                if (m) {
+                    up.n = m;
+                    up.mod = down.mod;   // on the modulation it was heard on, before a switch
+                    up.start = now + kTurnMs;
+                    up.end = up.start + airMs(up.mod, m);
+                    up.on = true;
+                    up.lost = false;
+                }
+            }
+        }
+        if (up.on && now >= up.end) {
+            up.on = false;
+            if (up.mod == modem && !modemSwitching && !lost(up)) {
+                if (!updater.received(up.data, up.n, now)) link.received(up.data, up.n, -70, 9.5f, now);
+            }
+        }
+        if (timer.flash.restartAsked && !up.on) timer.reboot(now);
+        if (timerUp) {
+            timer.device->tick(now);
+            for (int i = 0; i < 2; ++i) timer.device->work();   // the worker task
+        }
+        updater.tick(now);
+        // The base station hands the modem a frame: the update's while only
+        // its own are in flight (it keeps to Updater::kInFlight), the
+        // link's when nothing is (station/src/main.cpp).
+        bool linkInFlight = (down.on && !down.fromUpdate) || (!uart.empty() && !uart.front().p.fromUpdate);
+        bool anyInFlight = down.on || !uart.empty();
+        if (!modemSwitching && !linkInFlight) {
+            Handed h;
+            size_t n = updater.poll(now, h.p.data, sizeof h.p.data);
+            h.p.fromUpdate = n > 0;
+            if (n) {
+                lorapkt::Packet p;
+                if (lorapkt::decode(h.p.data, n, p) && p.type == lorapkt::kTypeOtaData) ++piecesOnAir;
+            } else if (!anyInFlight) {
+                n = link.poll(now, h.p.data, sizeof h.p.data);
+            }
+            if (n) {
+                h.p.n = n;
+                uint32_t from = uart.empty() ? now : uart.back().readyAt;
+                h.readyAt = from + (uint32_t)(n + 6 + kUartBytesPerMs - 1) / kUartBytesPerMs;
+                uart.push_back(h);
+            }
+        }
+        // The modem sends the next frame it has once the radio is free.
+        if (!down.on && !modemSwitching && !uart.empty() && uart.front().readyAt <= now) {
+            down = uart.front().p;
+            uart.pop_front();
+            down.mod = modem;
+            down.start = now;
+            down.end = now + airMs(modem, down.n);
+            down.on = true;
+            down.lost = up.on;   // the timer is sending: neither hears the other
+            if (up.on) up.lost = true;
+        }
+        ++now;
+    }
+    void run(uint32_t ms) {
+        for (uint32_t end = now + ms; now < end;) step();
+    }
+    // Until the update ends, at most ms.
+    void runUpdate(uint32_t ms) {
+        for (uint32_t end = now + ms; now < end && updater.active();) step();
+    }
+    std::string api(const char* method, const char* form) {
+        char out[8192];
+        size_t len;
+        updater.api(method, form, now, out, sizeof out, &len);
+        return std::string(out, len);
+    }
+};
+
+static bool has(const std::string& s, const char* part) {
+    bool ok = s.find(part) != std::string::npos;
+    if (!ok) printf("  missing %s in %s\n", part, s.c_str());
+    return ok;
+}
+
+static void loadAndStart(Air& a) {
+    const char* why = nullptr;
+    CHECK(a.updater.load(&a.store, &why));
+    // The link finds the timer (it searches once a second or so), then the
+    // seats are read.
+    for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
+    a.run(2000);
+    CHECK(a.link.linkUp(a.now));
+    CHECK(a.updater.start(a.now, &why));
+}
+
+static void testDeltaUpdate(unsigned loss) {
+    Timer t(100);
+    Air a(t);
+    a.lossPct = loss;
+    if (!loss) {   // the page asks what the timer runs before an update
+        const char* why = nullptr;
+        CHECK(a.updater.load(&a.store, &why));
+        a.run(3000);
+        std::string s = a.api("GET", "");
+        CHECK(has(s, "\"timer\":null") && has(s, "\"step\":\"idle\""));
+        a.run(2000);
+        s = a.api("GET", "");
+        CHECK(has(s, "\"version\":\"test-0.9\",\"update_mode\":false") && has(s, "\"id\":\"0102030405060708\""));
+        CHECK(has(s, "{\"kind\":\"delta\",\"from\":\"0102030405060708\",\"bytes\":142}"));
+    }
+    loadAndStart(a);
+    a.runUpdate(400000);
+    if (a.updater.error()) printf("  error: %s\n", a.updater.error());
+    CHECK(a.updater.step() == base::Updater::Step::Done);
+    CHECK(t.flash.image == newImage && !t.flash.trial && t.flash.confirms == 1 && t.flash.updateStarts == 1);
+    CHECK(a.updater.sending() && a.updater.sending()->kind == ota::Kind::Delta);
+    CHECK(a.updater.fallbacks() == 0 || loss > 0);
+    // The link is the link's again.
+    CHECK(a.updater.modemWanted() == air::kModulation && a.modem == air::kModulation && !a.link.paused());
+    a.run(3000);
+    CHECK(a.link.linkUp(a.now) && a.link.boot() == t.bootNo);
+    std::string s = a.api("GET", "");
+    CHECK(has(s, "\"step\":\"done\"") && has(s, "\"error\":null") && has(s, "\"part\":\"delta\""));
+    CHECK(has(s, "{\"name\":\"confirm\",\"state\":\"done\"}") && has(s, "\"version\":\"test-1.0\""));
+    CHECK(has(s, "new image kept: update done"));
+}
+
+// The timer runs an image the package has no delta from: the whole image.
+static void testFullUpdate() {
+    Bytes other = oldImage;
+    other[176] = 0x42;   // another ELF id
+    Timer t(200, other);
+    Air a(t);
+    a.lossPct = 10;
+    loadAndStart(a);
+    // While it sends: the page sees progress and the fast modulation.
+    for (uint32_t end = a.now + 200000; a.now < end && a.updater.step() != base::Updater::Step::Send;) a.step();
+    a.run(200);
+    std::string s = a.api("GET", "");
+    CHECK(has(s, "\"step\":\"send\"") && has(s, "\"part\":\"full\"") && has(s, "\"sf\":6,\"bw_khz\":1625"));
+    CHECK(has(s, "{\"name\":\"prepare\",\"state\":\"done\"},{\"name\":\"fast\",\"state\":\"done\"},{\"name\":\"send\",\"state\":\"active\"}"));
+    a.runUpdate(400000);
+    if (a.updater.error()) printf("  error: %s\n", a.updater.error());
+    CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
+    CHECK(a.updater.sending()->kind == ota::Kind::Full && a.updater.acked() == a.updater.sending()->payloadSize);
+    // The timer's own count: what it heard of the pieces sent, 10 % lost.
+    s = a.api("GET", "");
+    CHECK(has(s, "timer heard") && has(s, ",\"damaged\":0}"));
+}
+
+// With nothing lost, a piece takes about its time on the air: the next
+// frame crosses the UART to the modem while one is sent, so the UART's
+// 6 ms per piece is not added to it.
+static void testPiecesBackToBack() {
+    Bytes other = oldImage;
+    other[176] = 0x42;
+    Timer t(250, other);
+    Air a(t);
+    loadAndStart(a);
+    for (uint32_t end = a.now + 200000; a.now < end && a.updater.step() != base::Updater::Step::Send;) a.step();
+    uint32_t start = a.now;   // the first piece went out in this step
+    for (uint32_t end = a.now + 200000; a.now < end && a.updater.step() == base::Updater::Step::Send;) a.step();
+    uint32_t pieces = a.piecesOnAir, ms = a.now - start;
+    uint32_t airMs = air::airtimeUs(base::Updater::kFastModes[0], lorapkt::kHeader + ota::kDataHeader + ota::kPieceBytes) / 1000;
+    printf("  %u pieces in %u ms: %.1f ms each, %u ms on the air\n", (unsigned)pieces, (unsigned)ms,
+           (double)ms / pieces, (unsigned)airMs);
+    CHECK(pieces == ota::pieces(a.updater.sending()->payloadSize));   // none again
+    CHECK(ms < pieces * (airMs + 3));
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
+}
+
+// The fast link dies halfway: back to the link's modulation, then fast
+// again where it left off.
+static void testFastDropsMidway() {
+    Bytes other = oldImage;
+    other[176] = 0x43;   // the whole image: enough pieces to drop in the middle
+    Timer t(300, other);
+    Air a(t);
+    loadAndStart(a);
+    for (uint32_t end = a.now + 200000; a.now < end && a.updater.acked() < 4000;) a.step();
+    CHECK(a.updater.step() == base::Updater::Step::Send);
+    uint32_t before = a.updater.acked();
+    a.deafFast = true;
+    a.run(base::Updater::kFallbackMs + 200);
+    CHECK(a.updater.fallbacks() == 1 && a.updater.modemWanted() == air::kModulation);
+    a.deafFast = false;
+    a.runUpdate(400000);
+    if (a.updater.error()) printf("  error: %s\n", a.updater.error());
+    CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
+    // It went on from where it was, not from the start.
+    CHECK(a.piecesOnAir < 2 * ota::pieces(a.updater.sending()->payloadSize) && before >= 4000);
+}
+
+// No fast link at all: each fast modulation tried, then the update ends,
+// the timer leaves update mode and the link works as before.
+static void testNoFastLink() {
+    Timer t(400);
+    Air a(t);
+    a.deafFast = true;
+    loadAndStart(a);
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == base::Updater::Step::Failed);
+    CHECK(a.updater.error() && strstr(a.updater.error(), "closer"));
+    a.run(5000);
+    CHECK(!t.device->updateMode() && t.flash.image == oldImage && a.link.linkUp(a.now) && !a.link.paused());
+    CHECK(a.modem == air::kModulation);
+    std::string s = a.api("GET", "");
+    CHECK(has(s, "\"step\":\"failed\"") && has(s, "{\"name\":\"fast\",\"state\":\"failed\"}"));
+}
+
+// The new image never answers: the bootloader goes back to the old one.
+static void testRolledBack() {
+    Timer t(500);
+    t.flash.rollBack = true;
+    Air a(t);
+    loadAndStart(a);
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == base::Updater::Step::Failed);
+    CHECK(a.updater.error() && strstr(a.updater.error(), "old image"));
+    CHECK(t.flash.image == oldImage);
+}
+
+static void testRefusals() {
+    // A race runs: refused before anything starts.
+    {
+        Timer t(600);
+        t.flash.racing = true;
+        Air a(t);
+        loadAndStart(a);
+        a.runUpdate(60000);
+        CHECK(a.updater.step() == base::Updater::Step::Failed && strstr(a.updater.error(), "race"));
+        CHECK(t.boots == 1 && t.flash.kept.empty());
+    }
+    // The timer already runs the package's image.
+    {
+        Timer t(700, newImage);
+        Air a(t);
+        loadAndStart(a);
+        a.runUpdate(60000);
+        CHECK(a.updater.step() == base::Updater::Step::Failed && strstr(a.updater.error(), "already"));
+        CHECK(t.boots == 1);
+    }
+    // A package damaged or signed with another key does not load.
+    {
+        Timer t(800);
+        Air a(t);
+        const char* why = nullptr;
+        a.store.b[8 + 20] ^= 1;   // a signed byte of the first manifest
+        CHECK(!a.updater.load(&a.store, &why) && strstr(why, "signed"));
+        a.store.b = package;
+        a.store.b.pop_back();
+        CHECK(!a.updater.load(&a.store, &why) && strstr(why, "damaged"));
+        a.store.b = Bytes(package.begin(), package.begin() + 6);
+        CHECK(!a.updater.load(&a.store, &why));
+        CHECK(!a.updater.start(a.now, &why) && strstr(why, "no package"));
+    }
+    // A modem that cannot carry whole pieces.
+    {
+        Timer t(900);
+        Air a(t);
+        a.link.setModem("c5-gate-modem 5 (sx1280)");
+        const char* why = nullptr;
+        CHECK(a.updater.load(&a.store, &why));
+        a.run(3000);
+        CHECK(!a.updater.start(a.now, &why) && strstr(why, "modem"));
+    }
+}
+
+// Cancelled while it sends: the timer leaves update mode, keeps its image.
+static void testCancel() {
+    Bytes other = oldImage;
+    other[176] = 0x44;
+    Timer t(1000, other);
+    Air a(t);
+    loadAndStart(a);
+    for (uint32_t end = a.now + 200000; a.now < end && a.updater.acked() < 2000;) a.step();
+    std::string r = a.api("POST", "action=cancel");
+    CHECK(has(r, "\"ok\":true") && a.updater.step() == base::Updater::Step::Failed);
+    a.run(8000);
+    CHECK(!t.device->updateMode() && a.link.linkUp(a.now) && t.flash.image[176] == 0x44);
+    // And it can start again.
+    r = a.api("POST", "action=start");
+    CHECK(has(r, "\"ok\":true"));
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
+}
+
+int main() {
+    Bytes k = load("test_key.pub");
+    memcpy(key, k.data(), sizeof key);
+    oldImage = load("old.bin");
+    newImage = load("new.bin");
+    package = load("update.c5u");
+    testDeltaUpdate(0);
+    testDeltaUpdate(25);
+    testFullUpdate();
+    testPiecesBackToBack();
+    testFastDropsMidway();
+    testNoFastLink();
+    testRolledBack();
+    testRefusals();
+    testCancel();
+    printf("test_ota_link: %d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

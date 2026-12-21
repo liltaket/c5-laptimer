@@ -49,10 +49,14 @@ static void allKnown() {
     strcpy(s.sys.slot, "ota_1");
     s.sys.reset = "restart";
     s.sys.scanPerS.set(1000);
+    s.saving.rest = false;
+    s.saving.restMin = 30;
+    s.saving.looksPerS = 2;
+    s.saving.gpsSleep = false;
     const char* expected =
         "{\"power\":{\"poe_mv\":46100,\"vbus_mv\":5200,\"sys_mv\":2304,\"battery\":null,\"bat_mv\":null,\"bat_pct\":null,"
         "\"charge\":\"none\",\"charge_ma\":null,\"source\":\"poe\",\"faults\":0,\"low\":false,\"turning_off\":false,"
-        "\"temp_c\":null,\"cold\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
+        "\"temp_c\":null,\"cold\":false,\"hot\":false,\"throttled\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}},"
         "\"gps\":{\"fix\":false,\"sats\":0,\"in_view\":null,"
         "\"in_view_by\":{\"gps\":null,\"gal\":null,\"bds\":null,\"qzss\":null,\"glo\":null},"
         "\"utc\":null,\"pps\":0,\"pps_age_ms\":null,\"ppm\":null,\"nmea_age_ms\":100,\"bad_sentences\":0,"
@@ -62,7 +66,8 @@ static void allKnown() {
         "\"eth\":{\"speed\":100,\"ip\":\"192.168.1.244\",\"name\":\"001\",\"direct\":false,\"link_drops\":0},"
         "\"sys\":{\"up_s\":227,\"heap\":28340,\"heap_min\":19664,\"heap_dma_largest\":21504,"
         "\"fw\":\"1.2.3-laprf.eth.2\",\"built\":\"Dec 19 2026 20:11:55\",\"image\":\"9f3a61c0\",\"slot\":\"ota_1\",\"reset\":\"restart\","
-        "\"scan_per_s\":1000}}";
+        "\"scan_per_s\":1000},"
+        "\"saving\":{\"rest\":false,\"rest_min\":30,\"looks_per_s\":2,\"eth_off\":true,\"gps_sleep\":false}}";
     std::string got = json(s);
     CHECK(got == expected);
     if (got != expected) printf("got      %s\nexpected %s\n", got.c_str(), expected);
@@ -100,7 +105,7 @@ static void allKnown() {
     CHECK(got.find("\"bat_mv\":3844,\"bat_pct\":50,\"charge\":\"fast\"") != std::string::npos);
     CHECK(got.find("\"charge_ma\":950,") != std::string::npos);
     CHECK(got.find("\"battery\":true,\"bat_mv\":3844,") != std::string::npos);
-    CHECK(got.find("\"low\":true,\"turning_off\":true,\"temp_c\":4.2,\"cold\":true,\"ts_pct\":48.9,\"settings\":{\"charge\":false,\"max_ma\":512,\"full_mv\":4096}}") !=
+    CHECK(got.find("\"low\":true,\"turning_off\":true,\"temp_c\":4.2,\"cold\":true,\"hot\":false,\"throttled\":false,\"ts_pct\":48.9,\"settings\":{\"charge\":false,\"max_ma\":512,\"full_mv\":4096}}") !=
           std::string::npos);
     CHECK(got.find("\"last_rssi_dbm\":-90.2,") != std::string::npos ||
           got.find("\"last_rssi_dbm\":-90.3,") != std::string::npos);
@@ -112,14 +117,16 @@ static void nothingKnown() {
     std::string got = json(s);
     CHECK(got.find("\"power\":{\"poe_mv\":null,\"vbus_mv\":null,\"sys_mv\":null,\"battery\":null,\"bat_mv\":null,\"bat_pct\":null,"
                    "\"charge\":null,\"charge_ma\":null,\"source\":null,\"faults\":null,\"low\":false,"
-                   "\"turning_off\":false,\"temp_c\":null,\"cold\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}}") !=
+                   "\"turning_off\":false,\"temp_c\":null,\"cold\":false,\"hot\":false,\"throttled\":false,\"ts_pct\":null,\"settings\":{\"charge\":true,\"max_ma\":1024,\"full_mv\":4208}}") !=
           std::string::npos);
     CHECK(got.find("\"lora\":{\"present\":false,\"state\":\"off\",\"freq_mhz\":0,\"noise_dbm\":null") !=
           std::string::npos);
     CHECK(got.find("\"eth\":{\"speed\":null,\"ip\":null,\"name\":null,") != std::string::npos);
     CHECK(got.find("\"in_view\":null,") != std::string::npos);
     CHECK(got.find("\"bad_sentences\":0,\"baud\":0,\"setup\":null}") != std::string::npos);
-    CHECK(got.find("\"reset\":null,\"scan_per_s\":null}}") != std::string::npos);
+    CHECK(got.find("\"reset\":null,\"scan_per_s\":null},") != std::string::npos);
+    CHECK(got.find("\"saving\":{\"rest\":true,\"rest_min\":15,\"looks_per_s\":4,\"eth_off\":true,\"gps_sleep\":true}}") !=
+          std::string::npos);   // the defaults
 }
 
 static std::string gpsJson(const hw::Gps& g) {
@@ -150,6 +157,10 @@ static void gpsBrief() {
     g.nmeaAgeMs = hw::Opt<uint32_t>();
     g.setup = hw::GpsSetup::NoData;    // never heard at either baud rate
     CHECK(hw::brief(g).receiver == hw::GpsReceiver::Silent);
+    g.setup = hw::GpsSetup::Asleep;    // the timer rests: not running, not silent
+    g.fix = true;
+    CHECK(hw::brief(g).receiver == hw::GpsReceiver::Unknown && !hw::brief(g).fix && !hw::brief(g).sats.known);
+    CHECK(!strcmp(hw::setupName(hw::GpsSetup::Asleep), "asleep"));
 }
 
 static void escapingAndLimits() {

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "../../firmware/src/power_logic.h"
+#include "../../firmware/src/saving_logic.h"
 
 namespace base {
 namespace {
@@ -29,6 +30,7 @@ struct Json {
     }
     void power(const hw::Power& p) { written(full ? 0 : hw::formatPower(p, out + n, cap - n)); }
     void gps(const hw::GpsBrief& g) { written(full ? 0 : hw::formatGps(g, out + n, cap - n)); }
+    void saving(const hw::SavingSettings& v) { written(full ? 0 : hw::formatSaving(v, out + n, cap - n)); }
     void written(size_t m) {
         if (!m) full = true;
         n += m;
@@ -89,7 +91,7 @@ void Link::setModem(const char* info) {
 
 void Link::setModulation(const air::Modulation& m) {
     mod_ = m;
-    uint32_t maxAirMs = air::airtimeUs(m, sx::kMaxPayload) / 1000 + 1;
+    uint32_t maxAirMs = air::airtimeUs(m, gate::kLongestReply) / 1000 + 1;
     replyWaitMs_ = maxAirMs + kReplyTurnMs;
     linkLostMs_ = 4 * (2 * maxAirMs + kReplyTurnMs) > kLinkLostMs ? 4 * (2 * maxAirMs + kReplyTurnMs) : kLinkLostMs;
 }
@@ -134,6 +136,10 @@ void Link::popCommand() {
 
 size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     nowMs = latest(nowMs);
+    if (paused_) {
+        awaiting_ = false;
+        return 0;
+    }
     if (awaiting_) {
         // The reply's wait counts from the end of the poll, or twice as long
         // from its start if the modem has not said (a poll is never longer
@@ -150,8 +156,9 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         popCommand();
     }
     // The next poll as soon as the last is answered or given up; slower
-    // while no timer answers.
-    if (polls_ && nowMs - endMs_ < (linkUp(nowMs) ? kPollGapMs : kSearchGapMs)) return 0;
+    // while idle (a command still at once), and while no timer answers.
+    uint32_t gap = !linkUp(nowMs) ? kSearchGapMs : (busy(nowMs) || cmdCount_) ? kPollGapMs : kIdleGapMs;
+    if (polls_ && nowMs - endMs_ < gap) return 0;
 
     gate::Poll p;
     p.net = net_;
@@ -181,6 +188,11 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     return n;
 }
 
+bool Link::busy(uint32_t nowMs) const {
+    return race_ != gate::kRaceStopped || waiting_ || cmdCount_ ||
+           (havePassMs_ && nowMs - lastPassMs_ < kBusyAfterPassMs) || (haveCmdMs_ && nowMs - lastCmdMs_ < kBusyAfterCmdMs);
+}
+
 void Link::storePasses(const gate::Reply& r) {
     for (unsigned i = 0; i < r.count; ++i) {
         int16_t ahead = (int16_t)(r.passes[i].id - lastId_);
@@ -190,6 +202,8 @@ void Link::storePasses(const gate::Reply& r) {
         if (ahead > 1) ++gaps_;
         store(r.passes[i]);
         lastId_ = r.passes[i].id;
+        lastPassMs_ = latestMs_;
+        havePassMs_ = true;
     }
 }
 
@@ -219,6 +233,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     }
     awaiting_ = false;
     ++replies_;
+    lastReplyIdle_ = !busy(nowMs);   // the pace this poll went out at
     lastReplyMs_ = endMs_ = nowMs;
     rttMs_ = nowMs - sentMs_;
     if (rttMs_ > rttMaxMs_) rttMaxMs_ = rttMs_;
@@ -234,16 +249,19 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveStatus_ = false;
         haveLevels_ = false;
         havePower_ = false;
+        haveSaving_ = false;
         haveOffset_ = false;
         haveHeard_ = false;
         haveUpSnr_ = false;
         dirCount_ = dirNext_ = 0;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         for (unsigned i = 0; i < cmdCount_; ++i) cmds_[i].seq = 0;
-        uint8_t page = 0;
-        command(gate::kCmdGetSlots, &page, 1, nowMs);
-        page = gate::kSlotsPerReply;
-        command(gate::kCmdGetSlots, &page, 1, nowMs);
+        if (!quiet_) {
+            uint8_t page = 0;
+            command(gate::kCmdGetSlots, &page, 1, nowMs);
+            page = gate::kSlotsPerReply;
+            command(gate::kCmdGetSlots, &page, 1, nowMs);
+        }
     }
     race_ = r.race;
     if (cmdCount_ && cmds_[0].seq && r.cmdAck == cmds_[0].seq) {
@@ -277,11 +295,13 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         havePower_ = r.havePower;
         power_ = r.power;
         gps_ = r.gps;
+        haveSaving_ = r.haveSaving;
+        saving_ = r.saving;
         memcpy(levels_, r.levels, sizeof levels_);
         // The seats changed at the timer, or a read of them was given up
         // (the timer answers one only once its scan runs the seats): read
         // them again, once.
-        if (!slotsAsked()) {
+        if (!slotsAsked() && !quiet_) {
             bool changed = r.seatsSum && slotPages_ == kAllPages && r.seatsSum != gate::seatsSum(slots_);
             for (uint8_t page = 0; page < gate::kSeats; page += gate::kSlotsPerReply)
                 if (changed || !(slotPages_ & (1u << (page / gate::kSlotsPerReply))))
@@ -293,6 +313,11 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         break;
     case lorapkt::kTypeGateIdle:
         waiting_ = 0;   // the timer sends passes before this
+        break;
+    case lorapkt::kTypeGateOta:
+        ota_ = r.ota;
+        otaBoot_ = r.boot;
+        ++otaReplies_;
         break;
     case lorapkt::kTypeGateSlots:
         for (unsigned i = 0; i < gate::kSlotsPerReply; ++i) slots_[r.first + i] = r.slots[i];
@@ -312,9 +337,10 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs) {
     if (cmdCount_ == kCmds || n > gate::kMaxArgs) return false;
     // A race start or stop goes ahead of seat reads and changes not sent yet.
     unsigned at = cmdCount_;
-    if (c == gate::kCmdRaceStart || c == gate::kCmdRaceStop) {
+    auto first = [](uint8_t k) { return k == gate::kCmdRaceStart || k == gate::kCmdRaceStop || gate::otaCmd(k); };
+    if (first(c)) {
         at = cmdCount_ && cmds_[0].seq ? 1 : 0;
-        while (at < cmdCount_ && (cmds_[at].cmd == gate::kCmdRaceStart || cmds_[at].cmd == gate::kCmdRaceStop)) ++at;
+        while (at < cmdCount_ && first(cmds_[at].cmd)) ++at;
         for (unsigned i = cmdCount_; i > at; --i) cmds_[i] = cmds_[i - 1];
     }
     ++cmdCount_;
@@ -324,6 +350,8 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs) {
     q.argLen = n;
     if (n) memcpy(q.args, args, n);
     q.queuedMs = nowMs;
+    lastCmdMs_ = nowMs;
+    haveCmdMs_ = true;
     return true;
 }
 
@@ -377,6 +405,25 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         uint8_t a[gate::kPowerArgs];
         gate::powerArgs(ps, a);
         ok = command(gate::kCmdPower, a, sizeof a, nowMs);
+    } else if (!strcmp(name, "saving")) {
+        // What is left out stays as the timer last said.
+        long rest, restMin, looks, ethOff, gpsSleep;
+        bool r = formInt(form, "rest", &rest), m = formInt(form, "rest_min", &restMin),
+             l = formInt(form, "looks_per_s", &looks), e = formInt(form, "eth_off", &ethOff),
+             g = formInt(form, "gps_sleep", &gpsSleep);
+        bool known = haveStatus_ && haveSaving_;
+        if (!known && !(r && m && l && e && g))
+            return error("need rest, rest_min, looks_per_s, eth_off and gps_sleep", out, cap, len);
+        hw::SavingSettings v = known ? saving_ : hw::SavingSettings();
+        if (r) v.rest = rest != 0;
+        if (m) v.restMin = (uint16_t)(restMin < 0 ? 0 : restMin > 65535 ? 65535 : restMin);
+        if (l) v.looksPerS = (uint8_t)(looks < 0 ? 0 : looks > 255 ? 255 : looks);
+        if (e) v.ethOff = ethOff != 0;
+        if (g) v.gpsSleep = gpsSleep != 0;
+        if (!saving::valid(v)) return error(saving::kRange, out, cap, len);
+        uint8_t a[gate::kSavingArgs];
+        gate::savingArgs(v, a);
+        ok = command(gate::kCmdSaving, a, sizeof a, nowMs);
     } else if (!strcmp(name, "poweroff")) {
         if (!haveStatus_ || !havePower_ || power_.source != hw::Source::Battery)
             return error("not on battery", out, cap, len);
@@ -427,6 +474,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     else j.add("\"noise\":null,\"noise_peak\":null},");
     j.add("\"sf\":%u,\"bw_khz\":%lu,\"snr_floor\":%.1f,\"poll_ms\":%lu,", mod_.sf,
           (unsigned long)(mod_.bwHz / 1000), (double)air::snrLimitDb(mod_.sf), (unsigned long)cycleMs_);
+    j.add("\"idle\":%s,", up && !busy(nowMs) ? "true" : "false");
     j.add("\"modem\":\"%s\"},", modem_);
 
     if (boot_) {
@@ -442,6 +490,9 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         else j.add("null");
         j.add(",\"gps\":");
         if (haveStatus_ && havePower_) j.gps(gps_);
+        else j.add("null");
+        j.add(",\"saving\":");
+        if (haveStatus_ && haveSaving_) j.saving(saving_);
         else j.add("null");
         j.add(",");
         if (haveStatus_ && haveLevels_) {

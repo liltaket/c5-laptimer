@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "esp_event.h"
+#include "esp_phy_init.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
@@ -49,6 +50,10 @@ constexpr int kParamTrim = 30;              // the int16 it forwards as the thir
 constexpr int kBandSetupMhz = 5180;
 constexpr int kParamMhz = 714;              // uint16 phy_set_rfpll_freq stores the MHz in
 constexpr int kParam5g = 42;                // the 5G-band flag
+
+int bandMode = 1;
+bool txForcedOff = false, rxForcedOn = false;
+bool asleep = false;
 }  // namespace
 
 bool begin(int bwMode) {
@@ -66,6 +71,7 @@ bool begin(int bwMode) {
     esp_wifi_set_ps(WIFI_PS_NONE);
     esp_wifi_set_promiscuous(true);
     esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+    bandMode = bwMode;
     bandSetup(bwMode);
     return true;
 }
@@ -73,13 +79,32 @@ bool begin(int bwMode) {
 void bandSetup(int bwMode) { phy_set_chanfreq(kBandSetupMhz, (uint8_t)(bwMode ? 1 : 0)); }
 
 void txOff() {
+    txForcedOff = true;
     phy_pbus_workmode();
     phy_pbus_xpd_tx_off();
 }
 
 void rxOn() {
+    rxForcedOn = true;
     phy_pbus_xpd_rx_on(1);
     phy_set_rxclk_en(1);
+}
+
+// Wi-Fi holds the PHY from esp_wifi_start(); this drops and takes back that
+// hold, so the PHY is really off in between.
+void sleep() {
+    if (asleep) return;
+    esp_phy_disable(PHY_MODEM_WIFI);
+    asleep = true;
+}
+
+void wake() {
+    if (!asleep) return;
+    esp_phy_enable(PHY_MODEM_WIFI);
+    asleep = false;
+    bandSetup(bandMode);
+    if (txForcedOff) txOff();
+    if (rxForcedOn) rxOn();
 }
 
 uint8_t xtalSel() { return phy_param[kParamXtalSel]; }

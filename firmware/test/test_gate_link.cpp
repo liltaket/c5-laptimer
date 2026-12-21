@@ -99,8 +99,14 @@ static void testRoundTrip() {
     size_t n = st.reply(q, state, 9, buf, sizeof buf);
     lorapkt::Packet pkt;
     CHECK(lorapkt::decode(buf, n, pkt));
+    CHECK(decodeReply(pkt, r) && r.havePower && r.haveSaving && r.saving.restMin == 15 && r.saving.gpsSleep);
+    pkt.body[pkt.len - 2] = 0;   // rest_min 0: out of range, so unknown
+    CHECK(decodeReply(pkt, r) && r.havePower && !r.haveSaving);
+    pkt.body[pkt.len - 2] = 15;
+    pkt.len -= kSavingArgs;   // before the power saving settings
+    CHECK(decodeReply(pkt, r) && r.havePower && !r.haveSaving && r.gps.receiver == state.gps.receiver);
     pkt.len -= 10;
-    CHECK(decodeReply(pkt, r) && r.havePollLink && r.pollsHeard == 201 && !r.havePower);
+    CHECK(decodeReply(pkt, r) && r.havePollLink && r.pollsHeard == 201 && !r.havePower && !r.haveSaving);
     pkt.len -= 2;
     CHECK(decodeReply(pkt, r) && r.seatsSum == seatsSum(state.slots) && !r.havePollLink);
     pkt.len -= 1;
@@ -248,6 +254,7 @@ static void testPower() {
     CHECK(q.chargeMa.value == 0 && q.faults.value == 0x40);
     CHECK(!q.settings.charge && q.settings.maxMa == 512 && q.settings.fullMv == 4096);
     CHECK(q.battery.known && q.battery.value && q.tempC.value == -4.0f && q.cold && !q.tsPct.known);
+    CHECK(!q.hot && !q.throttled);
     // Charging on USB, low, a current over what a byte holds.
     p.source = hw::Source::Usb;
     p.charge = hw::Charge::Fast;
@@ -263,8 +270,11 @@ static void testPower() {
     p.battery.set(false);
     p.tempC.set(200.0f);
     p.cold = false;
+    p.hot = p.throttled = true;
     r = nextStatus(st, state);
     CHECK(r.power.battery.known && !r.power.battery.value && r.power.tempC.value == 127.0f && !r.power.cold);
+    CHECK(r.power.hot && r.power.throttled);
+    p.hot = p.throttled = false;
     p.battery = hw::Opt<bool>();
     p.tempC = hw::Opt<float>();
     r = nextStatus(st, state);
@@ -296,6 +306,47 @@ static void testPower() {
     d.argLen = kPowerArgs;
     d.cmd = kCmdSetSlot;
     CHECK(!powerArgs(d, got));
+
+    // The power saving command, both ways, and refused out of range.
+    Poll e = poll(5, 0, 4, kCmdSaving);
+    uint8_t sv[kSavingArgs];
+    hw::SavingSettings want;
+    want.rest = false;
+    want.restMin = 240;
+    want.looksPerS = 8;
+    want.ethOff = true;
+    want.gpsSleep = false;
+    savingArgs(want, sv);
+    memcpy(e.args, sv, sizeof sv);
+    e.argLen = sizeof sv;
+    hw::SavingSettings v;
+    Poll f = overAir(e);
+    CHECK(savingArgs(f, v) && !v.rest && v.restMin == 240 && v.looksPerS == 8 && v.ethOff && !v.gpsSleep);
+    hw::SavingSettings defaults;
+    savingArgs(defaults, sv);
+    memcpy(f.args, sv, sizeof sv);
+    CHECK(savingArgs(f, v) && v.rest && v.restMin == 15 && v.looksPerS == 4 && v.ethOff && v.gpsSleep);
+    f.args[1] = 0;   // rest_min 0
+    CHECK(!savingArgs(f, v));
+    f.args[1] = 241;
+    CHECK(!savingArgs(f, v));
+    f.args[1] = 15;
+    f.args[2] = 9;   // looks
+    CHECK(!savingArgs(f, v));
+    f.args[2] = 4;
+    f.args[0] |= 0x08;   // an unknown flag
+    CHECK(!savingArgs(f, v));
+    f.args[0] = 0x07;
+    CHECK(savingArgs(f, v));
+    f.argLen = 2;
+    CHECK(!savingArgs(f, v));
+    f.argLen = kSavingArgs;
+    f.cmd = kCmdPower;
+    CHECK(!savingArgs(f, v));
+    hw::SavingSettings big;
+    big.restMin = 1000;   // carried clamped, then refused
+    savingArgs(big, sv);
+    CHECK(sv[1] == 255);
 }
 
 static void testGps() {

@@ -8,9 +8,9 @@ Decision decide(const Inputs& in) {
     // Safe mode only shows that Ethernet and the web server work, not the
     // timer, so a new image is never confirmed there: it gets the same trial
     // as anywhere else and goes back to the image that last ran normally.
-    if (!in.safeMode && online) {
-        d.confirm = in.onTrial;
-        d.markGood = in.nowUs >= kGoodAfterUs;
+    if (!in.safeMode) {
+        d.confirm = (online || in.linkConfirmed) && in.onTrial;
+        d.markGood = (online || in.timing) && in.nowUs >= kGoodAfterUs;
     }
     if (in.updating) return d;
     if (in.onTrial && !d.confirm) {
@@ -20,6 +20,8 @@ Decision decide(const Inputs& in) {
         if (in.nowUs >= deadline) d.restart = Restart::Rollback;
     } else if (in.safeMode && online && in.nowUs - in.onlineSinceUs >= kSafeRetryUs) {
         d.restart = Restart::Normal;
+    } else if (in.safeMode && !online && !in.firstLinkUs && in.nowUs >= kSafeRetryUs) {
+        d.restart = Restart::Normal;   // no cable: nobody can reach it here
     }
     return d;
 }

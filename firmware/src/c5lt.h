@@ -115,7 +115,7 @@ namespace webui {
 void begin(httpd_handle_t server);   // registers / and /api/...
 // Scan task only:
 void publish(const laprf::Core& core, uint64_t nowUs);
-void drain(laprf::Core& core, uint64_t nowUs);
+bool drain(laprf::Core& core, uint64_t nowUs);   // true if it handed over a setting or command
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
 // Any task. The seats as the scan task last published them; false before it
 // has. *current is false while a setting queued since then is not in them

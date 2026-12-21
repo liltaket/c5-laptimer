@@ -69,6 +69,23 @@ int64_t Rmc::epochS() const {
     return daysFromCivil(year, (unsigned)month, (unsigned)day) * 86400 + hour * 3600 + minute * 60 + second;
 }
 
+// "ddmm.mmmm" (degreeDigits 2) or "dddmm.mmmm" (3) and its hemisphere
+// letter, as degrees; false if either is missing or out of range.
+bool angle(const char* f, int degreeDigits, const char* hemi, char positive, char negative, double maxDeg,
+           double* out) {
+    if (empty(f) || empty(hemi) || !digits(f, degreeDigits + 2) || (*hemi != positive && *hemi != negative))
+        return false;
+    int deg = 0;
+    for (int i = 0; i < degreeDigits; ++i) deg = deg * 10 + (f[i] - '0');
+    char* end = nullptr;
+    double min = strtod(f + degreeDigits, &end);
+    if (end == f + degreeDigits || (*end != ',' && *end != '*' && *end) || min >= 60) return false;
+    double v = deg + min / 60;
+    if (v > maxDeg) return false;
+    *out = *hemi == positive ? v : -v;
+    return true;
+}
+
 bool parseGga(const char* line, Gga& out) {
     if (!is(line, "GGA")) return false;
     const char* q = field(line, 6);
@@ -76,6 +93,8 @@ bool parseGga(const char* line, Gga& out) {
     if (!q || !n) return false;
     out.quality = empty(q) ? 0 : atoi(q);
     out.used = empty(n) ? 0 : atoi(n);
+    out.havePosition = angle(field(line, 2), 2, field(line, 3), 'N', 'S', 90, &out.latDeg) &&
+                       angle(field(line, 4), 3, field(line, 5), 'E', 'W', 180, &out.lonDeg);
     return true;
 }
 
@@ -310,6 +329,10 @@ void Receiver::snapshot(int64_t nowUs, hw::Gps& out) const {
     out = hw::Gps();
     out.fix = gga_.quality > 0 && rmc_.valid;
     out.sats = used_.known ? used_.value : gga_.used;
+    if (out.fix && gga_.havePosition) {
+        out.latDeg.set((float)gga_.latDeg);
+        out.lonDeg.set((float)gga_.lonDeg);
+    }
     out.inView = inView_;
     for (int s = 0; s < hw::kGnssCount; ++s) out.inViewBy[s] = inViewBy_[s];
     out.badSentences = bad_;

@@ -41,6 +41,8 @@ struct Power {
     bool turningOff = false;   // asked to turn off: the battery is disconnected in 10-15 s
     Opt<float> tempC;    // the timer's own temperature (the chip's sensor)
     bool cold = false;   // charging held off because the timer is too cold
+    bool hot = false;    // or too hot (power_logic.h: the limits)
+    bool throttled = false;   // the charger lowers its current: its own chip is hot (THERM_STAT)
     Opt<float> tsPct;    // the charger's TS pin, % of REGN: its thermistor input
     PowerSettings settings;
 };
@@ -61,6 +63,7 @@ enum class GpsSetup : uint8_t {
     Rejected,   // it refused one (UBX-ACK-NAK)
     NoAnswer,   // it did not acknowledge, or kept its baud rate
     NoData,     // no NMEA at either baud rate
+    Asleep,     // in software standby while the timer rests (rest.cpp)
 };
 const char* setupName(GpsSetup s);   // the JSON's names; nullptr for Unknown
 
@@ -73,6 +76,9 @@ struct Gps {
     uint32_t pps = 0;
     Opt<uint32_t> ppsAgeMs, nmeaAgeMs;
     Opt<float> ppm;    // the timer clock against the time pulse; + is fast
+    // Where the fix is (GGA), north and east positive; unknown without a fix.
+    // Not in the JSON: the timer's position is nobody's business on the page.
+    Opt<float> latDeg, lonDeg;
     uint32_t badSentences = 0;   // since the UART last changed rate: a link that drops bytes
     uint32_t baud = 0;           // the UART's rate; 0 while the GPS is not running
     GpsSetup setup = GpsSetup::Unknown;
@@ -84,7 +90,7 @@ constexpr uint32_t kGpsSilentMs = 3000;   // no NMEA for longer: silent
 struct GpsBrief {
     bool fix = false;
     Opt<int> sats, inView;   // used in the fix, in view
-    GpsReceiver receiver = GpsReceiver::Unknown;   // Unknown: the GPS is not running
+    GpsReceiver receiver = GpsReceiver::Unknown;   // Unknown: the GPS is not running, or asleep
 };
 // Ok: NMEA within kGpsSilentMs, set up (or it refused a setting, which
 // leaves it working). Setup: being set up, or nothing heard yet since the
@@ -125,18 +131,33 @@ struct Sys {
     Opt<uint32_t> scanPerS;
 };
 
+// Power saving on battery (saving.cpp; rules: rest_logic.h, eth_power.h).
+struct SavingSettings {
+    bool rest = true;          // rest when nothing happens
+    uint16_t restMin = 15;     // after this many minutes of nothing
+    uint8_t looksPerS = 4;     // looks at the seats while resting
+    bool ethOff = true;        // Ethernet transceiver down with no cable
+    bool gpsSleep = true;      // GPS in standby while resting
+};
+
+// {"rest":,"rest_min":,"looks_per_s":,"eth_off":,"gps_sleep":}, the same in
+// /api/hw and in the base station's /api/state; its length, 0 if it does not
+// fit.
+size_t formatSaving(const SavingSettings& v, char* out, size_t cap);
+
 struct Snapshot {
     Power power;
     Gps gps;
     Lora lora;
     Eth eth;
     Sys sys;
+    SavingSettings saving;
 };
 
 // The reply is kParts parts in order; part 0 opens the object, the last
 // closes it. Returns the part's length, or 0 if it does not fit in cap (no
 // part is ever sent cut short) or part is out of range. kPartCap always fits.
-constexpr int kParts = 5;
+constexpr int kParts = 6;
 constexpr size_t kPartCap = 384;
 size_t formatPart(const Snapshot& s, int part, char* out, size_t cap);
 

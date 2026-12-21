@@ -16,6 +16,7 @@ namespace ubx {
 constexpr uint8_t kSync1 = 0xb5, kSync2 = 0x62;
 constexpr uint8_t kClassAck = 0x05, kIdNak = 0x00, kIdAck = 0x01;
 constexpr uint8_t kClassCfg = 0x06, kIdValset = 0x8a;
+constexpr uint8_t kClassRxm = 0x02, kIdPmreq = 0x41;
 
 // The 8-bit Fletcher checksum over class, ID, length and payload (3.4).
 void checksum(const uint8_t* data, size_t n, uint8_t* a, uint8_t* b);
@@ -68,6 +69,11 @@ constexpr uint32_t kBaud = 38400;
 // kFactoryBaud, moves it to kBaud, then sends the configuration and waits for
 // each acknowledgement. Starts over when the NMEA stops (the receiver lost
 // power). The timer's peripheral task calls step() every poll.
+//
+// sleep() puts a receiver that hears the timer into software standby
+// (UBX-RXM-PMREQ, 3.15.6: about 0.05 mA instead of 12; SAM-M10Q data sheet),
+// woken by its RXD. wake() sends it a few bytes to wake it, and it is found
+// and set up as after power-up (whether it kept its settings or not).
 class Setup {
 public:
     static constexpr int64_t kListenUs = 2000000;   // NMEA comes once a second
@@ -77,6 +83,8 @@ public:
     static constexpr int kTries = 3;                // each configuration message
     static constexpr int kBaudTries = 2;            // then it is not listening (its RXD)
     static constexpr size_t kMaxFrame = 96;         // out: the longest message is 77 bytes
+    static constexpr int64_t kWakeUs = 500000;      // from the wake bytes to listening for NMEA
+    static constexpr size_t kWakeBytes = 8;
 
     struct Step {
         uint32_t baud = 0;   // first set the UART to this rate (0: keep)
@@ -84,11 +92,15 @@ public:
     };
     // sentences: valid NMEA sentences so far (nmea::Receiver); acks: its UBX-ACKs.
     Step step(int64_t nowUs, uint32_t sentences, const Acks& acks, uint8_t* out, size_t cap);
+    // Taken at the next step(). Asleep only from Done with the receiver
+    // hearing the timer (Ok or Rejected); otherwise sleep() waits until then.
+    void sleep() { sleepWanted_ = true; }
+    void wake() { sleepWanted_ = false; }
     hw::GpsSetup result() const { return result_; }
     uint32_t baud() const { return baud_; }
 
 private:
-    enum class State : uint8_t { Start, Fast, Slow, Switch, Wait, Done };
+    enum class State : uint8_t { Start, Fast, Slow, Switch, Wait, Done, Asleep, Waking };
     Step enter(State s, int64_t nowUs, uint32_t sentences, uint32_t baud);
     Step send(int64_t nowUs, const Acks& acks, uint8_t* out, size_t cap);
 
@@ -98,6 +110,7 @@ private:
     int64_t sinceUs_ = 0;
     int message_ = 0, tries_ = 0, baudTries_ = 0;
     bool rejected_ = false;
+    bool sleepWanted_ = false;
 };
 
 }  // namespace ubx

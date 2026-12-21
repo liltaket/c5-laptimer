@@ -110,7 +110,20 @@ static void settings() {
     c.cold = true;
     powerlogic::describe(nullptr, -1, c, p);
     CHECK(!p.settings.charge && p.settings.maxMa == 512 && p.settings.fullMv == 4096 && p.turningOff);
-    CHECK(p.tempC.value == 3.5f && p.cold && !p.chargeMa.known && !p.battery.known && !p.tsPct.known);
+    CHECK(p.tempC.value == 3.5f && p.cold && !p.hot && !p.chargeMa.known && !p.battery.known && !p.tsPct.known);
+    CHECK(!p.throttled);
+    c.cold = false;
+    c.hot = true;
+    powerlogic::describe(nullptr, -1, c, p);
+    CHECK(p.hot && !p.cold);
+    // The charger's own thermal regulation: THERM_STAT, REG0E bit 7.
+    powerlogic::Registers r;
+    r.bat = 0x80 | 77;   // 3844 mV
+    powerlogic::describe(&r, 0, c, p);
+    CHECK(p.throttled && p.batMv.value == 3844);
+    r.bat = 77;
+    powerlogic::describe(&r, 0, c, p);
+    CHECK(!p.throttled);
 }
 
 // A full battery on outside power looks like none: shown once seen.
@@ -149,26 +162,41 @@ static void fullOrMissing() {
     CHECK(p.battery.known && !p.battery.value && !p.batMv.known);
 }
 
-static void coldGuard() {
-    using powerlogic::kColdResumeC;
-    using powerlogic::kColdStopC;
-    powerlogic::ColdGuard g;
+static void tempGuard() {
+    using namespace powerlogic;
+    TempGuard g;
     hw::Opt<float> t;
-    CHECK(!g.sample(t));   // unknown: as it was
-    t.set(kColdStopC);
-    CHECK(!g.sample(t));
-    t.set(kColdStopC - 0.1f);
-    CHECK(g.sample(t));
-    t.set(kColdResumeC - 0.1f);
-    CHECK(g.sample(t));    // held until over the resume level
-    CHECK(g.sample(hw::Opt<float>()));
-    t.set(kColdResumeC);
-    CHECK(!g.sample(t));
-    t.set(-10.0f);
-    CHECK(g.sample(t));
-    // Indoors the chip reads 47-52 C: never held off.
-    t.set(47.5f);
-    CHECK(!g.sample(t));
+    auto at = [&](float c) {
+        t.set(c);
+        g.sample(t);
+    };
+    g.sample(t);   // unknown: as it was
+    CHECK(!g.cold() && !g.hot());
+    at(kColdStopC);
+    CHECK(!g.cold());
+    at(kColdStopC - 0.1f);
+    CHECK(g.cold());
+    at(kColdResumeC - 0.1f);
+    CHECK(g.cold());    // held until over the resume level
+    g.sample(hw::Opt<float>());
+    CHECK(g.cold());
+    at(kColdResumeC);
+    CHECK(!g.cold());
+    at(-10.0f);
+    CHECK(g.cold() && !g.hot());
+    // Indoors, charging, the chip read 47-58 C: never held off.
+    at(58.0f);
+    CHECK(!g.cold() && !g.hot());
+    at(kHotStopC);
+    CHECK(!g.hot());
+    at(kHotStopC + 0.1f);
+    CHECK(g.hot() && !g.cold());
+    at(kHotResumeC + 0.1f);
+    CHECK(g.hot());    // held until under the resume level
+    g.sample(hw::Opt<float>());
+    CHECK(g.hot());
+    at(kHotResumeC);
+    CHECK(!g.hot());
 }
 
 static void guard() {
@@ -188,6 +216,15 @@ static void guard() {
     for (int i = 0; i < 9; ++i) CHECK(!k.sample(true, 3200));
     CHECK(!k.sample(true, 2400));
     CHECK(!k.sample(true, 3200));
+
+    // Restarts in between: the count carries on where it was.
+    powerlogic::LowBatteryGuard run1;
+    for (int i = 0; i < 6; ++i) CHECK(!run1.sample(true, 3200));
+    powerlogic::LowBatteryGuard run2(run1.count());
+    for (int i = 0; i < 3; ++i) CHECK(!run2.sample(true, 3200));
+    CHECK(run2.sample(true, 3200));
+    CHECK(powerlogic::LowBatteryGuard(-5).count() == 0);   // a count from garbage stays in range
+    CHECK(powerlogic::LowBatteryGuard(1000).count() == powerlogic::kCutoffReadings);
 }
 
 int main() {
@@ -196,7 +233,7 @@ int main() {
     describe();
     settings();
     fullOrMissing();
-    coldGuard();
+    tempGuard();
     guard();
     printf("test_power: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

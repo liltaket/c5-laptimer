@@ -77,6 +77,16 @@ of booting (or 2 minutes after the link first came up, whichever is later), or
 crashes before, the timer goes back to the previous image
 ([`src/boot_policy.h`](src/boot_policy.h)).
 
+## Update over the gate link
+
+With no cable, a base station updates the timer over the LoRa link: each
+build also writes `.pio/build/c5laptimer/update.c5u`, a package signed with
+the key from `tools/ota_package.py keygen` (kept outside the repository)
+that holds the whole image and the changes from the last builds. The steps
+and the page: [`../basestation/README.md`](../basestation/README.md). There
+the new image is kept once the base station hears it run, as the timer has
+no network to prove itself on.
+
 ## On the network
 
 The timer asks for an address over DHCP and answers to `<name>.local` (mDNS),
@@ -103,7 +113,9 @@ while the timer's own temperature is below 25 C and starts again above
 28 C (`cold`). The chip runs 25-30 C above the room, so this is about 0 C
 around the timer: lithium cells must not be charged colder, and the board
 has no thermistor at the cells (its TS pin, `ts_pct`, reads a fixed level).
-`POST /api/cmd` controls the battery on both:
+Likewise charging stops above 70 C and starts again below 65 C (`hot`),
+about 45 C at the cells. `throttled` is the charger lowering its current
+because its own chip is hot. `POST /api/cmd` controls the battery on both:
 
 - `cmd=power&charge=0|1&max_ma=256-1024&full_mv=4000-4208` sets charging,
   with what is left out unchanged, and is saved. The current never goes above
@@ -112,11 +124,28 @@ has no thermistor at the cells (its TS pin, `ts_pct`, reads a fixed level).
 - `cmd=poweroff`, while the timer runs on its battery, turns it off after
   10-15 s. Plugging in power turns it on again.
 
+On its battery the timer cuts the cells off (ship mode) after about 20 s
+under 3.3 V, also across restarts; only PoE or USB power turns it on again
+(the board has no button). On battery with no Ethernet cable for a minute it
+powers the Ethernet transceiver down (about 60 mA) and powers it up for 6 s
+in every 36 s to look for one, so a cable plugged in on battery is found
+within about 40 s. PoE powers it up at once.
+
+On battery with no network cable, no race, and no pass or command for 15
+minutes, the timer **rests**: the scan stops and the lights go off (only the
+events with a low battery). Four times a second it powers the 5 GHz radio
+up for one reading of each seat, and down again. A signal clearly over a
+seat's noise (a video transmitter turned on) wakes it, and so do a command,
+a race, outside power or a cable. Passes are only timed awake, so a drone
+that comes in fast within about a second of being turned on can miss its
+first lap.
+
 If a run ends unplanned (a crash, a watchdog) before the timer has been
-online at 90 seconds after boot, the next start is **safe mode**: only
-Ethernet, the battery guard and the web server run, so `/log` can be read and
-a fix uploaded. After 10 minutes online in safe mode the timer tries a normal
-start again.
+online or timing for 90 seconds after boot, the next start is **safe mode**:
+only Ethernet, the battery guard and the web server run, so `/log` can be read
+and a fix uploaded. After 10 minutes online in safe mode the timer tries a
+normal start again, and after 10 minutes with no Ethernet link at all, since
+nobody can reach it then.
 
 ## Code
 
@@ -126,9 +155,10 @@ start again.
 | `src/radio.cpp`, `src/dump.cpp`, `src/meter.cpp` | the 5.8 GHz receiver, from FPVGate C5MK |
 | `src/scan_core.cpp` | the scan over the seats: retune, dump, filter, RSSI |
 | `src/timing.cpp` | scan -> LapRF core -> LapRF over TCP, web GUI and LEDs |
+| `src/rest.cpp`, `src/rest_logic.h` | rest on battery: when, the looks that wake it |
 | `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |
 | `src/laprf_tcp.cpp`, `src/laprf_outbox.cpp` | LapRF over TCP and its output queue |
-| `src/eth.cpp`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet, status, log and update pages, network name |
+| `src/eth.cpp`, `src/eth_power.h`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet and its power on battery, status, log and update pages, network name |
 | `src/webui.cpp`, `../web/index.html` | the web GUI, the same page the base station serves (`webui-dev/mock_server.py` serves it without a board) |
 | `src/weblog.cpp`, `src/crashlog.cpp`, `src/spi_diag.cpp`, `src/boot_policy.cpp` | log, crash report, safe mode and update trial |
 | `src/periph.cpp` | one task for the slow peripherals: GPS, charger |
@@ -136,8 +166,9 @@ start again.
 | `src/gps.cpp`, `src/gps_nmea.cpp`, `src/gps_ubx.cpp` | GPS and its time pulse, and the receiver's setup at start |
 | `src/lora.cpp`, `src/sx1281.cpp`, `src/lora_packet.cpp` | the 2.4 GHz LoRa radio: receiving, a guarded transmit test |
 | `src/gate_link.cpp` | the wireless gate link to a base station ([`../basestation/`](../basestation/README.md)) |
-| `src/leds.cpp`, `src/signals.cpp` | LEDs and buzzer, and what they show |
+| `src/leds.cpp`, `src/signals.cpp`, `src/daylight.cpp` | LEDs and buzzer, what they show, and how bright by daylight |
 | `src/hwapi.cpp`, `src/hw_json.cpp` | `/api/hw` |
+| `src/ledlab.cpp` | `/ledlab`: light any LED at any level, with the estimated current and the temperature |
 | `src/board_init.cpp` | safe pin states and the shared SPI bus |
 
 Task priorities and how the scan shares the CPU are described in
