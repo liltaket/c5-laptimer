@@ -1705,7 +1705,7 @@ function sessionCsv(d) {
   const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat,passes_missing"];
   for (const rd of d.rounds) if (!rd.off) for (const r of roundView(rd, ctx).rows) r.lapAt.forEach((l, i) => lines.push([rd.n, rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
     (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || "", rd.short ? 1 : 0].join(",")));
-  return lines.join("\n") + "\n";
+  return "\ufeff" + lines.join("\n") + "\n";   // the mark tells Excel that names are in UTF-8
 }
 function download(name, text) {
   const a = Object.assign(document.createElement("a"), {href: URL.createObjectURL(new Blob([text], {type: "text/csv"})), download: name});
