@@ -1899,7 +1899,7 @@ function renderTiming() {
   if (boardKey !== key) { boardKey = key; rowLaps.clear(); }
   morph($("cols"), (sess ? ["", "Pilot", rankName, f.rank === "best" ? "Laps" : "Best lap", "Rounds", "Gap"] : ["", "Pilot", "This lap", "Last lap", "Best", "Average", "Total", "Gap"]).map(h => `<span>${h}</span>`).join(""));
   $("lbh").textContent = sess ? "Session" : rd ? roundName(rd, S) : "Leaderboard";
-  const sub = sess ? `By ${rankName.toLowerCase()}, over the finished rounds` : rd ? cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`) : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "", off = !sess && !S.local && discarded(rd);
+  const sub = sess ? RANK_SAY[f.rank] : rd ? `${cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`)}. ${rd.end_by === "laps" ? "Placed by who gets there first." : "Placed by laps, then by who got there first."}` : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "", off = !sess && !S.local && discarded(rd);
   const cut = sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r) && isShort(r)) : rd && Number.isFinite(rd.start) && isShort(rd) ? [rd] : [];
   morph($("lbsub"), `${cut.length ? `<b class="cut">${sess ? `Round ${cut.map(r => r.n).join(", ")}: some` : "Some"} passes did not reach this page, so laps may be too few.</b> ` : ""}${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && !S.local && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
   morph($("rtabs"), roundTabs(S));
@@ -1908,6 +1908,11 @@ function renderTiming() {
   if (sess) renderSessionHead();
   renderPanel(); renderBoard(); renderSheet(); renderLink();
 }
+// What the session counts: a round goes to who is first over the line, the session to the best of what each pilot flew, so their leaders can differ.
+const RANK_SAY = {laps: "Placed by each pilot's best round: most laps, then the shortest time from their own holeshot. So the winner of a round is not always first here.",
+  best: "Placed by the fastest single lap in the finished rounds, not by who won them.",
+  best3c: "Placed by the fastest three laps in a row in one round, not by who won it.",
+  best3: "Placed by the three fastest laps from all finished rounds, not by who won them."};
 const cap = s => s && s[0].toUpperCase() + s.slice(1);
 const roundName = (r, S = session()) => r?.final ? "Final" : r?.n && !S.local ? `Round ${r.n}` : "Race";
 const heatSay = rd => { const l = lineupOf(rd)?.l; return l ? `heat ${l}, ` : ""; };
