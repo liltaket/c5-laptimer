@@ -516,8 +516,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/station/firmware" and b.gate:
                 if b.station_old:
                     return self.send(404, "Nothing matches the given URI", "text/plain")
-                if self.ota.step not in ("idle", "done", "failed"):
-                    return self.ok(False, "the timer's update is running")
+                st_ = b.session.state
+                why = ("the timer's update is running" if self.ota.step not in ("idle", "done", "failed")
+                       else "auto-start is counting down to the next round: stop it first" if st_ == "waiting"
+                       else "LiveTime runs a race: stop it first" if b.laprf["race"]
+                       else "a race is running" if st_ != "idle" else None)
+                if why:
+                    return self.ok(False, why)
                 data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
                 why = b.station_flash(data) if data else "not an update package"
                 return self.ok(why is None, why or "")

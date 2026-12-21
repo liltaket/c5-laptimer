@@ -521,10 +521,20 @@ details.deep[open] .kvl{animation:reveal .22s var(--ease)}
 .upwrap{position:relative}   /* the card clips; what is new opens over it, from its (i) */
 .upi{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);color:var(--ink-3);font:italic 600 12px/1 Georgia,serif;transition:color .15s,border-color .15s}
 .upi:hover,.upi[aria-expanded=true]{color:var(--ink);border-color:var(--ink-3)}
-.uppop{right:auto;top:0;width:min(320px,calc(100vw - 32px));padding:12px 16px 10px;transition:opacity .2s var(--ease),transform .2s var(--ease)}
+/* what is new: a heading saying since what, then each version newest first, its changes as a short list */
+.uppop{right:auto;top:0;width:min(340px,calc(100vw - 32px));max-height:min(62vh,440px);overflow:auto;overscroll-behavior:contain;padding:14px 18px 6px;transition:opacity .2s var(--ease),transform .2s var(--ease)}
 .uppop[hidden]{display:block;opacity:0;transform:translateY(-4px);pointer-events:none;visibility:hidden}
-.uppop h4{margin:0 0 2px;font-size:13.5px;font-weight:600} .uppop h4 small{font-weight:400;color:var(--ink-3);margin-left:6px}
-.uppop ul{margin:0 0 10px;padding-left:18px;font-size:13px;line-height:1.45;color:var(--ink-2)}
+.uppop .unhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding-bottom:10px;margin-bottom:2px;box-shadow:0 1px 0 var(--line-2)}
+.uppop .unhead b{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.uppop .unhead span{font-size:12.5px;color:var(--ink-3);white-space:nowrap}
+.uppop .unver{padding:11px 0 10px} .uppop .unver + .unver{box-shadow:0 -1px 0 var(--line-2)}
+.uppop h4{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:0 0 6px;font-size:13.5px;font-weight:600}
+.uppop h4 small{font-size:12px;font-weight:400;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.uppop .unhead + .unver h4 span::after{content:"Newest";margin-left:8px;padding:1px 6px;border-radius:6px;font-size:11px;font-weight:500;color:var(--go);background:color-mix(in srgb,var(--go) 12%,transparent)}
+.uppop ul{list-style:none;margin:0;padding:0;display:grid;gap:5px;font-size:13.5px;line-height:1.45;color:var(--ink-2)}
+.uppop li{position:relative;padding-left:15px}
+.uppop li::before{content:"";position:absolute;left:2px;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--ink-3)}
+.uppop .unmore{padding:2px 0 10px;font-size:12.5px;color:var(--ink-3)}
 @media (max-width:720px){ .upphases{padding:12px 14px;gap:6px} .upphases li{font-size:11.5px}
   .fwfacts > div{grid-template-columns:minmax(0,1fr) auto;row-gap:1px;padding:10px 16px} .fwfacts b{justify-self:end} .fwfacts span{grid-column:2}
   /* the line under the word wraps to two lines here, and always takes both: the card keeps its height */
@@ -2032,6 +2042,7 @@ const upSendS = (bytes, weak = false) => 1 + bytes / (weak ? UP_RATE / 2 : UP_RA
 const upTakesS = (bytes, weak) => UP_PHASES.reduce((a, x) => a + x[2], 0) + upSendS(bytes, weak);
 const UP_DOING = ["Preparing", "Connecting", "Sending", "Installing", "Finishing"];
 let ota = null, otaFailed = false, otaT = 0;   // GET /api/ota, polled
+let otaIn = false;                             // a poll is out: the one running schedules the next
 let pub = null, pubWhy = "Asking GitHub…";     // latest.json, or why there is none
 let upBusy = null;                             // a press not answered yet: {what, pct}
 let upMsg = null;                              // {text, cls} under the button
@@ -2162,11 +2173,23 @@ function upFacts() {
 }
 // What is new: the published versions after the one the timer runs (or the newest alone), each with its
 // notes, which ota_publish.py --notes takes as items split by ";" or new lines.
+const UP_NOTES_MAX = 5;   // versions listed at most; older ones are counted
 function upNotes(which = "timer") {
-  const items = x => ({version: vShort(x.version), date: x.date, items: x.notes.split(/\s*[;\n]\s*/).filter(Boolean)});
+  const items = x => ({version: vShort(x.version), date: x.date,
+    items: x.notes.split(/\s*[;\n]\s*/).filter(Boolean).map(i => i.charAt(0).toUpperCase() + i.slice(1).replace(/\.$/, ""))});
   if (which === "station") return pub?.station?.notes?.trim() ? [items(pub.station)] : [];
   const t = ota?.timer, h = pub?.history || [], to = h.findIndex(x => x.id === t?.id);
-  return h.slice(0, to > 0 ? Math.min(to, 5) : 1).filter(x => x.notes?.trim()).map(items);
+  return h.slice(0, to > 0 ? Math.min(to, UP_NOTES_MAX) : 1).filter(x => x.notes?.trim()).map(items);
+}
+// The popover's heading: what the notes are measured from.
+function upNotesHead(which) {
+  if (which === "station") {
+    const fw = stn?.firmware;
+    return fw && fw.id !== pub?.station?.id ? `since ${vShort(fw.version)}` : "";
+  }
+  const t = ota?.timer, h = pub?.history || [], to = h.findIndex(x => x.id === t?.id);
+  if (to > 0) return `since ${upVersion(t)}`;
+  return to === 0 ? "in the version it runs" : "";
 }
 function renderUpNotes() {
   const p = $("upnotes");
@@ -2174,7 +2197,12 @@ function renderUpNotes() {
   const b = document.querySelector(`[data-act=upnotes][data-which=${p.dataset.which}]`);
   if (!b) return closeUpNotes();
   const when = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(undefined, {day: "numeric", month: "short"}); };
-  morph(p, upNotes(p.dataset.which).map(n => `<h4>${n.version}<small>${when(n.date)}</small></h4><ul>${n.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`).join(""));
+  const which = p.dataset.which, notes = upNotes(which), head = upNotesHead(which);
+  const h = pub?.history || [], to = which === "timer" ? h.findIndex(x => x.id === ota?.timer?.id) : -1;
+  const older = to > UP_NOTES_MAX ? to - UP_NOTES_MAX : 0;
+  morph(p, `<div class="unhead"><b>What is new</b><span>${head}</span></div>`
+    + notes.map(n => `<div class="unver"><h4><span>${n.version}</span><small>${when(n.date)}</small></h4><ul>${n.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("")
+    + (older ? `<div class="unmore">And ${older} older version${older > 1 ? "s" : ""}.</div>` : ""));
   // under its (i), inside the section's width
   const w = p.parentElement.getBoundingClientRect(), r = b.getBoundingClientRect();
   p.style.top = `${r.bottom - w.top + 8}px`;
@@ -2187,6 +2215,11 @@ function openUpNotes(open, which = $("upnotes")?.dataset.which) {
   p.dataset.which = which;
   document.querySelectorAll("[data-act=upnotes]").forEach(b => b.setAttribute("aria-expanded", open && b.dataset.which === which));
   renderUpNotes();
+  // Room for it under its (i), above the phone's tab bar: the page scrolls up if not.
+  const b = open && document.querySelector(`[data-act=upnotes][data-which=${which}]`);
+  if (!b) return;
+  const r = b.getBoundingClientRect(), room = innerHeight - r.bottom - 8 - (narrow.matches ? 76 : 16), want = p.offsetHeight;
+  if (room < want) scrollBy({top: Math.min(want - room, r.top - 80), behavior: calm.matches ? "auto" : "smooth"});
 }
 const closeUpNotes = () => openUpNotes(false);
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("upnotes") && !$("upnotes").hidden) closeUpNotes(); });
@@ -2224,20 +2257,27 @@ function renderUpdate() {
   if (during && $("upnotes").dataset.which === "timer") closeUpNotes(); else renderUpNotes();
   renderStationFw();
 }
+// The update's state from the base station, and GitHub's newest when it is due.
+async function otaRead() {
+  // GitHub again each minute while settings are open, else each half hour: a release shows up without a reload
+  if (Date.now() - pubAt > (view === "settings" ? 60000 : 30 * 60000)) lookPublished();
+  try { ota = await api("/api/ota"); otaFailed = false; } catch (e) { otaFailed = true; }
+  if (ota?.active) { upSeen = performance.now(); upSawFor = ota.package?.id; }
+  if (ota && ota.step !== "done" && ota.step !== "failed") upEndFor = undefined;
+  else if (ota && upEndFor === undefined) upEndFor = ota.package?.id;
+  if (upBusy?.what === "start" && (ota?.active || ota?.step === "failed")) upBusy = null;
+  if (upBusy?.what === "cancel" && !ota?.active) upBusy = null;
+  renderUpdate();
+}
 async function otaPoll() {
   clearTimeout(otaT);
-  if (st && !direct()) {
-    // GitHub again each minute while settings are open, else each half hour: a release shows up without a reload
-    if (Date.now() - pubAt > (view === "settings" ? 60000 : 30 * 60000)) lookPublished();
-    try { ota = await api("/api/ota"); otaFailed = false; } catch (e) { otaFailed = true; }
-    if (ota?.active) { upSeen = performance.now(); upSawFor = ota.package?.id; }
-    if (ota && ota.step !== "done" && ota.step !== "failed") upEndFor = undefined;
-    else if (ota && upEndFor === undefined) upEndFor = ota.package?.id;
-    if (upBusy?.what === "start" && (ota?.active || ota?.step === "failed")) upBusy = null;
-    if (upBusy?.what === "cancel" && !ota?.active) upBusy = null;
-    renderUpdate();
-  }
-  otaT = setTimeout(otaPoll, ota?.active || upBusy ? 500 : view === "settings" ? 2000 : 15000);
+  if (otaIn) return;
+  otaIn = true;
+  try { if (st && !direct()) await otaRead(); } catch (e) { console.error(e); }   // a fault in drawing it ends no polling
+  otaIn = false;
+  // Soon while the page has no state yet, or the base station still asks the timer what it runs.
+  otaT = setTimeout(otaPoll, !st ? 300 : ota?.active || upBusy || (view === "settings" && ota?.link && !ota.timer) ? 500
+    : view === "settings" ? 2000 : 15000);
 }
 async function lookPublished() {
   pubAt = Date.now();
@@ -2610,7 +2650,7 @@ function render() {
   navSync();
   if (view === "timing") renderTiming();
   else if (view === "signal") renderSignal();
-  else { draft = null; stn = null; tmr = null; renderSettings(); pollHw(); }
+  else { draft = null; stn = null; tmr = null; renderSettings(); pollHw(); otaPoll(); }
   enter();
 }
 function setMode(m) {
