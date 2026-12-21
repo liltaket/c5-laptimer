@@ -462,17 +462,21 @@ void publish(const laprf::Core& core, uint64_t nowUs) {
     portEXIT_CRITICAL(&lock);
 }
 
-void drain(laprf::Core& core, uint64_t nowUs) {
+bool drain(laprf::Core& core, uint64_t nowUs) {
+    bool any = false;
     Command c;
     while (commands && xQueueReceive(commands, &c, 0) == pdTRUE) {
         core.injectFrame(c.bytes, c.size, nowUs);
         ++framesDrained;
+        any = true;
     }
     int drop = exitDropRequest;
     if (drop >= 0) {
         exitDropRequest = -1;
+        any = true;
         if (!core.setExitDrop((uint16_t)drop, true)) ESP_LOGW(kTag, "pass end %d: not saved", drop);
     }
+    return any;
 }
 
 bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current) {

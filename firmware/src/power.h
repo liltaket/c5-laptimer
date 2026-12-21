@@ -10,6 +10,10 @@ namespace power {
 void begin();
 void poll();   // periph task, every 2 s: limits, a reading, the cut-off
 void snapshot(hw::Power& out);
+// Running from the battery for sure: the charger says so and the PoE sense
+// sees no PoE. Unknown counts as outside power, so power saving that hangs
+// on this (the Ethernet PHY, rest) stays off.
+bool batteryOnly();
 hw::PowerSettings getSettings();
 // In force at the next poll, and saved; false if out of range
 // (powerlogic::valid, after rounding to the charger's steps).

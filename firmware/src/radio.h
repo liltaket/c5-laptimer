@@ -17,6 +17,11 @@ void bandSetup(int bwMode);
 void txOff();
 // The extra "RX on" calls, only used if dumps come back flat without them.
 void rxOn();
+// Rest (rest.cpp): the PHY powered down, and up again as begin(), txOff()
+// and rxOn() left it, in about 1.3 ms (measured). After wake() the next
+// hop() or hopNoWait() tunes as at boot.
+void sleep();
+void wake();
 // PLL-only retune, integer MHz.
 void hop(int mhz);
 // The same libphy steps as hop() without its fixed 300 us wait at the end;

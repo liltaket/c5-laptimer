@@ -121,6 +121,15 @@ powers the Ethernet transceiver down (about 60 mA) and powers it up for 6 s
 in every 36 s to look for one, so a cable plugged in on battery is found
 within about 40 s. PoE powers it up at once.
 
+On battery with no network cable, no race, and no pass or command for 15
+minutes, the timer **rests**: the scan stops and the lights go off (only the
+events with a low battery). Four times a second it powers the 5 GHz radio
+up for one reading of each seat, and down again. A signal clearly over a
+seat's noise (a video transmitter turned on) wakes it, and so do a command,
+a race, outside power or a cable. Passes are only timed awake, so a drone
+that comes in fast within about a second of being turned on can miss its
+first lap.
+
 If a run ends unplanned (a crash, a watchdog) before the timer has been
 online or timing for 90 seconds after boot, the next start is **safe mode**:
 only Ethernet, the battery guard and the web server run, so `/log` can be read
@@ -136,6 +145,7 @@ nobody can reach it then.
 | `src/radio.cpp`, `src/dump.cpp`, `src/meter.cpp` | the 5.8 GHz receiver, from FPVGate C5MK |
 | `src/scan_core.cpp` | the scan over the seats: retune, dump, filter, RSSI |
 | `src/timing.cpp` | scan -> LapRF core -> LapRF over TCP, web GUI and LEDs |
+| `src/rest.cpp`, `src/rest_logic.h` | rest on battery: when, the looks that wake it |
 | `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |
 | `src/laprf_tcp.cpp`, `src/laprf_outbox.cpp` | LapRF over TCP and its output queue |
 | `src/eth.cpp`, `src/eth_power.h`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet and its power on battery, status, log and update pages, network name |

@@ -12,6 +12,7 @@
 #include "leds.h"
 #include "lora.h"
 #include "nvs.h"
+#include "rest.h"
 
 namespace timing {
 namespace {
@@ -95,12 +96,24 @@ void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
     laprfCore.sample((uint8_t)slot, rssi, now - age);
 }
 
+uint8_t raceState = 0;   // 0 stopped (laprf::Core::onRaceState)
+bool fed = false;        // LapRF bytes from a client since the last step
+
+void onRaceState(uint8_t state) {
+    raceState = state;
+    leds::raceState(state);
+}
+
 void onPass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
+    rest::activity((int64_t)peakMonoUs);
     webui::pass(slot, peakMonoUs, peak);
     lora::pass(slot, peakMonoUs, peak);
 }
 
-void feed(uint8_t byte) { laprfCore.feed(byte, (uint64_t)esp_timer_get_time()); }
+void feed(uint8_t byte) {
+    fed = true;
+    laprfCore.feed(byte, (uint64_t)esp_timer_get_time());
+}
 
 }  // namespace
 
@@ -113,14 +126,17 @@ void begin(scan::RadioPort& radio, bool radioOk) {
     laprfCore.setDecoderId(laprf::decoderIdFromMac(mac));
     laprfCore.onPass = onPass;
     leds::setRadioFault(!radioOk);
-    laprfCore.onRaceState = leds::raceState;
+    laprfCore.onRaceState = onRaceState;
     laprfCore.begin((uint64_t)esp_timer_get_time(), radioOk, kStartupMhz, kStartupThreshold, kLiveTimeMode);
 }
 
 void step() {
-    scanner->cycle((uint32_t)esp_timer_get_time());
+    if (rest::step(esp_timer_get_time(), raceState != 0)) rest::look(*scanner, laprfCore);
+    else scanner->cycle((uint32_t)esp_timer_get_time());
+    fed = false;
     laprftcp::drain(feed);
-    webui::drain(laprfCore, (uint64_t)esp_timer_get_time());
+    const bool command = webui::drain(laprfCore, (uint64_t)esp_timer_get_time());
+    if (fed || command) rest::activity(esp_timer_get_time());
     webui::publish(laprfCore, (uint64_t)esp_timer_get_time());
     laprfCore.tick((uint64_t)esp_timer_get_time());
 }

@@ -54,6 +54,19 @@ void Core::cycle(uint32_t nowUs) {
     ++cycles;
 }
 
+bool Core::probe(int slot, uint16_t* rssi) {
+    if (state_ != State::Scan || slot < 0 || slot >= kSlots || !(mask_ & (1u << slot))) return false;
+    radio_.hop(mhz_[slot], slotGain(slot));
+    float db = 0;
+    uint32_t t = 0;
+    if (!radio_.measure(&db, &t)) {
+        ++failedDumps;
+        return false;
+    }
+    *rssi = rssiFromDb(db);
+    return true;
+}
+
 void Core::setSlotGain(int slot, int gain) {
     if (slot < 0 || slot >= kSlots) return;
     if (gain < 0 || gain > radio_.gainMax()) gain = -1;

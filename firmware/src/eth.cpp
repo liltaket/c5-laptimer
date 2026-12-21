@@ -29,7 +29,6 @@
 #include "hwapi.h"
 #include "lwip/sockets.h"
 #include "power.h"
-#include "power_logic.h"
 #include "timing.h"
 
 namespace eth {
@@ -219,21 +218,12 @@ bool setPhyPowered(bool on) {
     return phyWrite(v | 0x80);
 }
 
-// Only a battery source that is known, and no PoE on the input sense,
-// counts as battery: anything else keeps the PHY powered.
-bool onBattery() {
-    hw::Power p;
-    power::snapshot(p);
-    bool poe = p.poeMv.known && p.poeMv.value >= powerlogic::kPoePresentMv;
-    return p.source == hw::Source::Battery && !poe;
-}
-
 ethpower::Policy phyPolicy;
 bool phyOn = true;   // the PHY starts powered (the driver's start)
 
 void phyStep(int64_t now) {
     const bool wasProbe = phyPolicy.probing();
-    const bool want = phyPolicy.step(now, onBattery(), linkUp);
+    const bool want = phyPolicy.step(now, power::batteryOnly(), linkUp);
     if (want == phyOn) return;
     if (!setPhyPowered(want)) {
         static int64_t loggedUs = -60000000;   // a failure at most once a minute; tried again every step

@@ -177,6 +177,26 @@ int main() {
         CHECK(core.state() == scan::State::Scan);
     }
 
+    // ---- probe: one raw reading of an enabled slot, no filter, no sample ----
+    {
+        FakeRadio radio;
+        scan::Core core(radio, scan::kDefaultGain, true);
+        core.onSample = record;
+        got.clear();
+        uint16_t r = 0;
+        CHECK(!core.probe(0, &r));   // idle: no list yet
+        const uint16_t one[8] = {0, 5800, 0, 0, 0, 0, 0, 0};
+        core.setFrequencies(one);
+        CHECK(!core.probe(0, &r));   // slot off
+        CHECK(!core.probe(8, &r) && !core.probe(-1, &r));
+        radio.level = 20;
+        CHECK(core.probe(1, &r) && r == scan::Core::rssiFromDb(20));   // unfiltered
+        CHECK(radio.tunedMhz == 5800 && got.empty());
+        radio.failMeasure = true;
+        uint32_t failed = core.failedDumps;
+        CHECK(!core.probe(1, &r) && core.failedDumps == failed + 1);
+    }
+
     printf("scan core: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
