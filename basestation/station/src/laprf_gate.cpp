@@ -37,10 +37,9 @@ Seat agreed[laprf::kSeats];   // what both sides last had
 Seat asked[laprf::kSeats];    // sent to the timer, not yet shown back
 bool asking[laprf::kSeats] = {};
 uint32_t askedMs[laprf::kSeats] = {};
-uint32_t nextPass = 1;        // the link's number of the next pass to look at
-uint32_t reported = 0, skipped = 0, seatsToTimer = 0, seatsFromTimer = 0, seatsUndone = 0;
+bridge::PassFeed passes;
+uint32_t reported = 0, seatsToTimer = 0, seatsFromTimer = 0, seatsUndone = 0;
 uint32_t connection = 0;      // laprftcp::connectionCount() of the client
-uint32_t connectedAtMs = 0;   // passes made before it are not its
 uint8_t clientRace = 0;       // its race state (core.onRaceState)
 bridge::RaceTeller teller;
 
@@ -122,7 +121,7 @@ void followClient(uint32_t nowMs) {
     uint32_t c = laprftcp::connectionCount();
     if (c != connection) {
         connection = c;
-        connectedAtMs = nowMs;
+        passes.connected(nowMs);
         clientRace = 0;   // the last client's
     }
     bool connected = laprftcp::clientConnected();
@@ -132,26 +131,10 @@ void followClient(uint32_t nowMs) {
         teller.told(race, link->boot(), nowMs);
 }
 
-// Every pass made since the client connected, however late it comes (the
-// timer keeps them while the link is down), at its time on this clock.
 void reportPasses(uint32_t nowMs, uint64_t now) {
-    for (; nextPass <= link->passCount(); ++nextPass) {
-        const base::StoredPass* p = link->pass(nextPass);
-        if (!p) continue;   // fell out of the link's ring
-        uint32_t localMs;
-        if (p->boot != link->boot()) {
-            ++skipped;
-            continue;
-        }
-        if (!link->toLocalMs(p->pass.ms, &localMs)) return;   // no clock yet: try again
-        if (!bridge::clientsPass(localMs, connectedAtMs)) {
-            ++skipped;
-            continue;
-        }
-        uint32_t age = nowMs - localMs;
-        if ((int32_t)age < 0) age = 0;   // a few ms ahead from jitter
-        if (core.reportPass(p->pass.seat, now - (uint64_t)age * 1000, p->pass.peak)) ++reported;
-    }
+    passes.feed(*link, nowMs, [now](uint8_t seat, uint32_t ageMs, uint16_t peak) {
+        if (core.reportPass(seat, now - (uint64_t)ageMs * 1000, peak)) ++reported;
+    });
 }
 
 }  // namespace
@@ -180,7 +163,7 @@ size_t describe(char* out, size_t cap) {
     int n = snprintf(out, cap,
                      "{\"passes\":%lu,\"skipped\":%lu,\"seats_to_timer\":%lu,\"seats_from_timer\":%lu,"
                      "\"seats_undone\":%lu}",
-                     (unsigned long)reported, (unsigned long)skipped, (unsigned long)seatsToTimer,
+                     (unsigned long)reported, (unsigned long)passes.skipped(), (unsigned long)seatsToTimer,
                      (unsigned long)seatsFromTimer, (unsigned long)seatsUndone);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }

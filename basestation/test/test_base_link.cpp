@@ -8,8 +8,10 @@
 #include <string.h>
 
 #include <string>
+#include <vector>
 
 #include "base_link.h"
+#include "laprf_bridge.h"
 
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -736,6 +738,114 @@ static void testOlderTimer() {
     CHECK(t.starts == 1 && t.lastDelay >= 2000 && t.lastDelay <= 5000 && a.link.failedCommands() == 0);
 }
 
+// The LapRF bridge's passes (laprf_bridge.h): those made since the client
+// connected, each once, also after an outage longer than 10 s, a client that
+// connects again, and a timer restart.
+struct Fed {
+    uint8_t seat;
+    uint32_t ageMs;
+};
+static void testBridgePasses() {
+    Timer t(41);
+    Air a(&t);
+    bridge::PassFeed feed;
+    std::vector<Fed> got;
+    auto take = [&]() { feed.feed(a.link, a.now, [&](uint8_t seat, uint32_t age, uint16_t) { got.push_back({seat, age}); }); };
+    a.run(500);
+    t.station.addPass(0, t.state.nowMs - 100, 900);   // before the client connected: not its
+    a.run(300);
+    feed.connected(a.now);
+    take();
+    CHECK(got.empty() && feed.skipped() == 1);
+    t.station.addPass(1, t.state.nowMs, 900);
+    a.run(300);
+    take();
+    CHECK(got.size() == 1 && got[0].seat == 1 && got[0].ageMs < 300);
+
+    // An outage of 15 s in a heat: the laps come late, at their own times.
+    a.loseDown = true;
+    uint32_t lapAt = t.state.nowMs;
+    t.station.addPass(2, lapAt, 900);
+    a.run(5000);
+    t.station.addPass(2, t.state.nowMs, 900);
+    a.run(10000);
+    take();
+    CHECK(got.size() == 1);
+    a.loseDown = false;
+    a.run(1000);
+    take();
+    CHECK(got.size() == 3 && got[1].seat == 2 && got[2].seat == 2);
+    CHECK(got[1].ageMs >= 15900 && got[1].ageMs <= 16100 && got[1].ageMs - got[2].ageMs == 5000);
+
+    // The client connects again: nothing twice, only what is made after.
+    feed.connected(a.now);
+    take();
+    CHECK(got.size() == 3);
+    t.station.addPass(3, t.state.nowMs, 900);
+    a.run(300);
+    take();
+    CHECK(got.size() == 4 && got[3].seat == 3);
+
+    // The timer restarts: its passes from before are not reported, the new boot's are.
+    t.station.addPass(4, t.state.nowMs, 900);   // at the base, not yet fed when the timer restarts
+    a.run(300);
+    uint32_t skipped = feed.skipped();
+    Timer t2(42);
+    a.timer = &t2;
+    a.run(500);
+    t2.station.addPass(5, t2.state.nowMs, 900);
+    a.run(500);
+    take();
+    CHECK(got.size() == 5 && got[4].seat == 5 && feed.skipped() == skipped + 1);
+}
+
+// When the timer hears of the client's race: on a change and, while it
+// runs, on each timer start and every kTellRaceAgainMs; never before a
+// timer is heard.
+static void testBridgeRace() {
+    CHECK(bridge::clientsPass(5, 0xFFFFFFF0u) && !bridge::clientsPass(0xFFFFFFF0u, 5));   // across the wrap
+    bridge::RaceTeller t;
+    CHECK(!t.due(0, 7, 1000));   // nothing to say yet
+    CHECK(!t.due(2, 0, 1000));   // no timer heard
+    CHECK(t.due(2, 7, 1000));
+    t.told(2, 7, 1000);
+    CHECK(!t.due(2, 7, 1000 + bridge::kTellRaceAgainMs - 1));
+    CHECK(t.due(2, 7, 1000 + bridge::kTellRaceAgainMs));
+    t.told(2, 7, 1000 + bridge::kTellRaceAgainMs);
+    CHECK(t.due(2, 8, 32000));   // a timer start: it knows of no race
+    t.told(2, 8, 32000);
+    CHECK(t.due(0, 8, 33000));   // the stop
+    t.told(0, 8, 33000);
+    CHECK(!t.due(0, 8, 33000 + 10 * bridge::kTellRaceAgainMs));
+    CHECK(!t.due(0, 9, 40000));   // a timer start with no race: nothing to say
+}
+
+// A base station that starts (or comes back after a long outage) reads the
+// whole session again; rounds that changed meanwhile are read anew.
+static void testRaceRebuild() {
+    Timer t(34);
+    for (int i = 0; i < 5; ++i) {
+        t.session.start(1000 + i * 100, 0);
+        t.session.step(1000 + i * 100, 0, false);
+        t.session.stop(1050 + i * 100);
+    }
+    Air a(&t);   // a base station just started
+    a.run(3000);
+    CHECK(a.link.raceCurrent() && a.link.roundCount() == 5 && a.link.round(4).n == 5 && a.link.round(4).endMs == 1450);
+    // A long outage: a round starts and ends, another starts.
+    a.loseDown = true;
+    t.session.start(t.state.nowMs, 0);
+    t.session.step(t.state.nowMs, 0, false);
+    t.session.stop(t.state.nowMs + 500);
+    t.session.start(t.state.nowMs + 1000, 0);
+    a.run(20000);
+    CHECK(a.link.roundCount() == 5);
+    a.loseDown = false;
+    a.run(3000);
+    CHECK(a.link.raceCurrent() && a.link.roundCount() == 7 && a.link.round(5).endMs && a.link.round(6).n == 7 &&
+          !a.link.round(6).endMs);
+}
+
 int main() {
     testConnectAndSlots();
     testSlotsReadAgain();
@@ -759,6 +869,9 @@ int main() {
     testRaceSession();
     testLapRFRace();
     testOlderTimer();
+    testRaceRebuild();
+    testBridgePasses();
+    testBridgeRace();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
