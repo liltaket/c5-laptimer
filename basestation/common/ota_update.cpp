@@ -626,12 +626,13 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
         char version[ota::kInfoVersion + 1];
         snprintf(version, sizeof version, "%s", i.version);
         clean(version);
-        j.add("{\"id\":\"%s\",\"version\":\"%s\",\"update_mode\":%s,\"on_trial\":%s,\"state\":\"%s\",\"error\":\"%s\"},", id,
-              version, i.updateMode ? "true" : "false", i.onTrial ? "true" : "false", ota::name(i.state), ota::name(i.error));
+        j.add("{\"id\":\"%s\",\"version\":\"%s\",\"update_mode\":%s,\"on_trial\":%s,\"protocol\":%u,\"state\":\"%s\",\"error\":\"%s\"},", id,
+              version, i.updateMode ? "true" : "false", i.onTrial ? "true" : "false", (unsigned)i.protocol, ota::name(i.state), ota::name(i.error));
     } else {
         j.add("null,");
     }
-    j.add("\"link\":%s,\"modem_ok\":%s,", link_.linkUp(nowMs) ? "true" : "false", modemOk() ? "true" : "false");
+    j.add("\"link\":%s,\"modem_ok\":%s,\"protocol\":%u,", link_.linkUp(nowMs) ? "true" : "false", modemOk() ? "true" : "false",
+          (unsigned)gate::kProtocol);
     j.add("\"step\":\"%s\",\"active\":%s,\"error\":", stepName(step_), active() ? "true" : "false");
     if (error_) j.add("\"%s\",", error_);
     else j.add("null,");

@@ -231,7 +231,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     out.race = i.u8();
     switch (in.type) {
     case lorapkt::kTypeGateStatus:
-        if (in.len != kStatusBody && in.len != kRaceStatusEnd && in.len != kSavingStatusBytes &&
+        if (in.len < kStatusBody && in.len != kRaceStatusEnd && in.len != kSavingStatusBytes &&
             in.len != kPowerStatusBytes &&
             in.len != kPollLinkStatusBytes &&
             in.len != kSumStatusBytes &&
@@ -260,7 +260,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             uint16_t ms = i.u16();
             out.utcMs = (uint64_t)s * 1000 + ms;
         }
-        if (in.len == kStatusBody) {   // the timer's own estimate (powerlogic::BatteryGauge)
+        if (in.len >= kStatusBody) {   // the timer's own estimate (powerlogic::BatteryGauge); trailing bytes from newer timers ignored
             uint8_t pct = i.u8();
             out.power.batPct = hw::Opt<int>();
             if (pct <= 100 && out.power.batMv.known) out.power.batPct.set(pct);

@@ -103,6 +103,13 @@ static void testRoundTrip() {
     CHECK(decodeReply(pkt, r) && r.havePower && r.haveSaving && r.saving.restMin == 15 && r.saving.gpsSleep &&
           r.haveRace);
     CHECK(r.power.batPct.value == state.power.batPct.value);   // the timer's own estimate
+    // Newer timers may append fields after kStatusBody: older base stations keep decoding what they know.
+    lorapkt::Packet longer = pkt;
+    longer.body[longer.len++] = 0xAA;
+    longer.body[longer.len++] = 0x55;
+    longer.body[longer.len++] = 0x07;
+    CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
+          r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before the battery percent: from the voltage instead
     CHECK(decodeReply(pkt, r) && r.haveRace && r.power.batPct.value == powerlogic::percent(r.power.batMv.value));
     pkt.len -= 7;   // before the race session's change count and UTC

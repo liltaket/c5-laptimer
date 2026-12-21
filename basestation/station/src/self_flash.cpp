@@ -6,6 +6,7 @@
 
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
+#include "../../../firmware/src/gate_link.h"
 #include "sdkconfig.h"
 #include "self_update.h"
 
@@ -119,7 +120,8 @@ void describe(char* out, size_t cap) {
     snprintf(version, sizeof version, "%s", d->version);
     for (char* c = version; *c; ++c)
         if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) *c = '?';
-    snprintf(out, cap, "{\"version\":\"%s\",\"id\":\"%s\",\"on_trial\":%s}", version, id, onTrial ? "true" : "false");
+    snprintf(out, cap, "{\"version\":\"%s\",\"id\":\"%s\",\"on_trial\":%s,\"protocol\":%u}", version, id,
+             onTrial ? "true" : "false", (unsigned)gate::kProtocol);
 }
 
 }  // namespace selfFlash

@@ -36,6 +36,7 @@ commit it names is one anyone can look at.
 import argparse
 import datetime
 import json
+import re
 import subprocess
 import sys
 import urllib.request
@@ -56,6 +57,14 @@ STATION_CHIP = 9   # ESP32-S3, as its image header says (esp_image_header_t.chip
 # page runs on the base station, another origin.
 RAW = "https://raw.githubusercontent.com/liltaket/c5-laptimer/" + BRANCH + "/"
 ORIGIN = "http://192.168.7.1"
+
+
+def gate_protocol():
+    """The gate link protocol version from firmware/src/gate_link.h."""
+    m = re.search(r"constexpr\s+uint8_t\s+kProtocol\s*=\s*(\d+)", (HERE.parent / "src" / "gate_link.h").read_text())
+    if not m:
+        sys.exit("firmware/src/gate_link.h has no kProtocol")
+    return int(m.group(1))
 
 
 def git(*args, data=None):
@@ -92,7 +101,7 @@ def local_images(skip_id):
     return [p.read_bytes() for p in paths if p.stem != skip_id]
 
 
-def describe(data, image, commit, notes, history):
+def describe(data, image, commit, notes, history, protocol, min_station_protocol):
     elf_id, version = ota_package.app_info(image)
     entry = {
         "version": version.decode(errors="replace"),
@@ -103,6 +112,8 @@ def describe(data, image, commit, notes, history):
     }
     return {
         **entry,
+        "protocol": protocol,
+        "min_station_protocol": min_station_protocol,
         "package": f"packages/{elf_id.hex()}.c5u",
         "bytes": len(data),
         "parts": [{"kind": "full" if p[0] == ota_package.KIND_FULL else "delta", "bytes": p[2],
@@ -112,7 +123,7 @@ def describe(data, image, commit, notes, history):
     }
 
 
-def station_entry(a, key, commit, latest, packages):
+def station_entry(a, key, commit, latest, packages, protocol, min_timer_protocol):
     """latest.json's "station" and its package as (entry, {id: bytes}): the
     build given with --station, else what was published before (or none)."""
     before = (latest or {}).get("station")
@@ -128,9 +139,24 @@ def station_entry(a, key, commit, latest, packages):
     if before and before["id"] != elf_id.hex() and before["version"] == version:
         sys.exit(f"base station {version} is already published as another build: raise PROJECT_VER in CMakeLists.txt")
     data = ota_package.package(key, image)
-    entry = {"version": version, "id": elf_id.hex(), "commit": commit,
-             "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-             "notes": a.station_notes, "package": f"packages/{elf_id.hex()}.c5u", "bytes": len(data)}
+    item = {
+        "version": version,
+        "id": elf_id.hex(),
+        "commit": commit,
+        "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "notes": a.station_notes,
+    }
+    prev_history = (before or {}).get("history")
+    if prev_history is None and before:
+        prev_history = [{k: before[k] for k in ("version", "id", "commit", "date", "notes") if k in before}]
+    entry = {
+        **item,
+        "protocol": protocol,
+        "min_timer_protocol": min_timer_protocol,
+        "package": f"packages/{elf_id.hex()}.c5u",
+        "bytes": len(data),
+        "history": [item] + [h for h in (prev_history or []) if h.get("id") != item["id"]][:HISTORY - 1],
+    }
     return entry, {elf_id.hex(): data}
 
 
@@ -184,11 +210,17 @@ def publish(a):
     except ImportError:
         print("note: detools missing (requirements-build.txt): the whole image only")
         bases = []
+    proto = gate_protocol()
+    min_st = proto if a.min_station_protocol is None else a.min_station_protocol
+    min_tm = 1 if a.min_timer_protocol is None else a.min_timer_protocol
     key = ota_package.load_private_key()
     data = ota_package.package_fitting(key, image, bases)
-    info = describe(data, image, commit, a.notes, history)
-    station, station_pkg = station_entry(a, key, commit, latest, packages)
+    info = describe(data, image, commit, a.notes, history, proto, min_st)
+    station, station_pkg = station_entry(a, key, commit, latest, packages, proto, min_tm)
     if station:
+        if station.get("protocol", 1) < min_st:
+            sys.exit(f"published base station protocol {station.get('protocol', 1)} is older than timer's "
+                     f"min_station_protocol {min_st}: publish the base station too (--station)")
         info["station"] = station
         print(f"base station {station['version']} {station['id']}: whole, {station['bytes']} bytes")
     text = json.dumps(info, indent=1) + "\n"
@@ -250,6 +282,8 @@ def check():
                 problems.append("the base station's package is not an ESP32-S3 image")
             if not ota_package.signed_by(sdata, ota_package.public_bytes(ota_package.load_private_key())):
                 problems.append("the base station's package is not signed with this machine's key")
+            if station.get("protocol", 1) < latest.get("min_station_protocol", 1):
+                problems.append("the published base station's protocol is older than the timer's min_station_protocol")
         except ota_package.Error as e:
             problems.append(f"base station: {e}")
     if problems:
@@ -264,6 +298,10 @@ def main():
     ap.add_argument("--station", nargs="?", const=DEFAULT_STATION, default=None, metavar="IMAGE",
                     help="publish the base station's build too (default: its .pio/build/s3/firmware.bin)")
     ap.add_argument("--station-notes", default="", help="what is new in the base station, items split by \";\"")
+    ap.add_argument("--min-station-protocol", type=int, default=None,
+                    help="oldest base station protocol compatible with this timer (default: gate_link.h kProtocol)")
+    ap.add_argument("--min-timer-protocol", type=int, default=None,
+                    help="oldest timer protocol compatible with this base station (default: 1)")
     ap.add_argument("--remote", default="origin")
     ap.add_argument("--push", action="store_true", help="publish it (otherwise only show it)")
     ap.add_argument("--allow-dirty", action="store_true", help="publish from a checkout with uncommitted changes")
