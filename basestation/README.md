@@ -202,6 +202,19 @@ updates over the link until each timer has been flashed over Ethernet or
 USB with firmware carrying a new key (`ota_package.py keygen --force`).
 Anyone who has it can sign firmware the timers take, so keep it private.
 
+### Updating the base station itself
+
+The base station takes its own firmware the same way, over the connection
+the page uses (USB or its Wi-Fi), not over the gate link: Settings →
+Firmware → **Base station**. Each station build writes a signed
+`station/.pio/build/s3/station.c5u` (whole image, same key), and
+`ota_publish.py --station --station-notes "…"` publishes it beside the
+timer's. The station writes it to its other app slot and restarts into it.
+It keeps the new firmware once it has run 30 s. One that does not start is
+undone by the bootloader, which starts the old one again. It refuses an
+upload while the timer's update or a race runs. The upload holds the gate
+link for about 20 s. The modem is not updated this way.
+
 ## Building and flashing
 
 ```sh
@@ -210,8 +223,11 @@ cd station && pio run               # ESP32-S3
 cd modem && pio run                 # ESP8285
 ```
 
-The S3 is flashed over its USB port as usual. The modem is flashed through
-the base station:
+The S3 is flashed over its USB port as usual (`pio run -t upload`). After an
+update from the page it may run from its second app slot: an esptool flash
+by hand must then also write `boot_app0.bin` at `0xe000`, or the image at
+`0x10000` is written but the old one keeps running. The modem is flashed
+through the base station:
 
 ```sh
 python3 host/flash_modem.py --port /dev/cu.usbmodemXXXX modem/.pio/build/nano_rx/firmware.bin

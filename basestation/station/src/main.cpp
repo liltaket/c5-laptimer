@@ -335,13 +335,14 @@ void uploadDone() {
 
 // POST /api/station/firmware, a multipart upload: the base station's own
 // firmware into its other app slot; it restarts into it once the answer is out.
-// Not while the timer's update runs.
-bool selfRefused = false;
+// Not while the timer's update or a race runs: the upload holds the loop, and
+// the restart drops LapRF clients.
+const char* selfRefused = nullptr;
 void uploadFirmware() {
     HTTPUpload& u = web.upload();
     switch (u.status) {
     case UPLOAD_FILE_START:
-        selfRefused = updater.active();
+        selfRefused = updater.active() ? "the timer's update is running" : station.raceHold();
         if (!selfRefused) selfFlash::uploadStart();
         break;
     case UPLOAD_FILE_WRITE:
@@ -358,7 +359,7 @@ void uploadFirmware() {
 
 void firmwareDone() {
     web.sendHeader("Cache-Control", "no-store");
-    const char* why = selfRefused ? "the timer's update is running" : selfFlash::uploadError();
+    const char* why = selfRefused ? selfRefused : selfFlash::uploadError();
     if (why) {
         char text[160];
         snprintf(text, sizeof text, "{\"ok\":false,\"error\":\"%s\"}", why);
