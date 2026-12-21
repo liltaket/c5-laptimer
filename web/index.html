@@ -228,6 +228,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .rtabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;background:var(--line-2);border-radius:10px;padding:3px}
 .rtabs button{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;font-size:13px;font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .rtabs button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line)}
+.rtabs small{font-size:11px;color:var(--ink-3);margin-left:-2px}
 .rtabs .live{width:6px;height:6px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}
 .sess-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px}
 #sesshead .seg{min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}
@@ -305,6 +306,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .snav button[aria-current=page] .ico{color:var(--ink)}
 .seats{display:grid;grid-template-columns:repeat(4,5px);gap:3px}
 .seats i{width:5px;height:5px;border-radius:50%;background:var(--c,var(--line))}
+.seats .air{animation:beat 1.6s ease-in-out infinite}
 .snav button > .nm{display:flex;flex-direction:column;flex:1;min-width:0}
 .snav button b{font-weight:500;font-size:14px;color:var(--ink)}
 .snav button small{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.5em}
@@ -345,11 +347,39 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .btn.dark{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .btn.danger{color:var(--stop)}
 .btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.pilot{align-items:center;padding:10px 18px;box-shadow:0 -1px 0 var(--line-2)}
-.pilot .inp{flex:1 1 144px;min-width:0}
-.pilot .inp input,#assignments select{width:100%;text-align:left}
-#assignments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;margin-top:12px}
-#assignments em{padding:0 0 0 10px}
+/* the people: who is here today, and where they fly */
+.who-head{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:46px;padding:8px 18px;font-size:14px}
+.who-head b{font-weight:500} .who-head .faint{font-size:12px;margin-right:42px}
+.whor{display:grid;grid-template-columns:34px 8px minmax(0,1fr) auto 32px;gap:14px;align-items:center;min-height:52px;padding:7px 10px 7px 18px;box-shadow:0 -1px 0 var(--line-2)}
+.whor .inp{border-color:transparent;background:none;transition:border-color .15s} .whor .inp:focus-within{border-color:var(--ink-3)}
+.whor .inp input,.who-add .inp input{width:100%;text-align:left;font-weight:500}
+.whor.out .cd{background:var(--line)} .whor.out .inp input{color:var(--ink-3);font-weight:450}
+.whor .at{display:flex;align-items:center;gap:8px;font-size:14px} .whor .at b{font-weight:600}
+.whor .x{width:32px;height:32px;border-radius:8px;color:var(--ink-3);font-size:18px;line-height:1}
+.who-more{grid-column:1/-1;padding:4px 8px 8px 0} .who-more p{flex:1 0 100%;margin:0;font-size:13px;color:var(--ink-3)}
+.who-more label.btn{display:inline-flex;align-items:center;gap:8px;cursor:pointer} .who-more input[type=color]{width:22px;height:22px;padding:0;border:0;background:none}
+.who-add{display:flex;gap:8px;padding:10px 18px;box-shadow:0 -1px 0 var(--line-2)} .who-add .inp{flex:1;min-width:0}
+.hset-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;font-size:14px;color:var(--ink-2)} .hset-bar b{color:var(--ink);font-weight:600}
+.hset{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px} .hset .card{margin:0}
+.hset-h{padding:10px 14px;font-size:14px;font-weight:600}
+.hspot{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:6px 14px;text-align:left;font-size:14px;font-weight:500;box-shadow:0 -1px 0 var(--line-2)}
+.hspot span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .hspot.free{color:var(--ink-3);font-weight:450}
+.hspot[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.ch-who{padding-left:11px;font-size:14px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.touch .whor{grid-template-columns:52px 8px minmax(0,1fr) auto 44px;gap:10px;padding:6px 6px 6px 14px} .touch .hspot{min-height:48px;font-size:15px}
+/* the heats over the race board: who flies, who is next */
+.heats{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;padding-top:18px}
+.heat{container-type:inline-size;display:flex;flex-direction:column;gap:12px;border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.heat.now,.heats:not(:has(.now)) .heat.next{border-color:color-mix(in srgb,var(--ink) 55%,var(--line))}
+a.heats-edit{display:block;width:max-content;margin:10px 0 0 auto;font-size:13px;color:var(--ink-3);text-decoration:none} a.heats-edit:hover{color:var(--ink)}
+.heat-top{display:flex;align-items:center;gap:10px;font-size:15px} .heat-top b{font-weight:600} .heat.next .vw{color:var(--ink)}
+.heat ul,.fin{list-style:none;margin:0;padding:0;display:grid;gap:7px} .heat ul{flex:1;align-content:start} @container (min-width:310px){.heat ul.two{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}}
+.heat li,.fin li{display:flex;align-items:center;gap:8px;min-width:0;font-size:14px}
+.heat li span,.fin li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.heat:not(.now,.next) li{color:var(--ink-2)}
+.fin{padding:0 0 14px} .fin small:not(.chip){color:var(--ink-3)}
+@media (max-width:720px){.who-head{padding:8px 14px} .whor{padding-left:14px;gap:10px} .who-add{padding:10px 14px} .hset{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px} .hspot,.hset-h{padding-left:10px;padding-right:8px}
+  .heats{display:flex;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;margin:0 -16px;padding:16px 16px 0;scroll-padding:16px;gap:10px} .heat{flex:0 0 250px;scroll-snap-align:start}}
 #s-callouts .inp,#s-callouts select{max-width:100%;min-width:0}
 #packStatus{overflow-wrap:anywhere}
 
@@ -920,7 +950,7 @@ const COLORS = ["#E5484D", "#12A594", "#F76B15", "#F5A524", "#D6409F", "#0091FF"
 const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return `${mhz}`; };
 const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), colors: COLORS.slice(), minLap: 4000, maxLap: 60000,
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0},
-                  profiles: [], seatProfiles: Array(8).fill(""),
+                  profiles: [], seatProfiles: Array(8).fill(""), heats: null, heatNext: 0, heatsByHand: false, parked: {},   // see pilots and heats
                   callouts: {on: true, time: true, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
 let prefs;
 try {
@@ -973,6 +1003,7 @@ async function refresh() {
       lastN = p.n;
     }
     if (passes.length > 2000) passes.splice(0, passes.length - 2000);
+    if (draft && st?.slots && s.slots) draft = draft.map((d, i) => d.on === st.slots[i].on && d.mhz === st.slots[i].mhz ? {...s.slots[i]} : d);   // changed from another phone: only what is edited here stays
     next = s.next; st = s; gotAt = performance.now();
     if (online()) record();
     watchSession();
@@ -980,6 +1011,8 @@ async function refresh() {
     if (rs && st.timer.start != null) lastRace = {boot: boot(), t0: st.timer.start, tEnd: 0};
     if (prevRace > 0 && rs === 0 && lastRace && !lastRace.tEnd) lastRace.tEnd = timerNow();
     prevRace = rs;
+    if (arrange() && view === "settings") renderPilots();
+    noteRounds();
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow();
   } catch (e) { if (!updating() || performance.now() - gotAt > (stBusy ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
@@ -998,12 +1031,229 @@ function clockParts(ms) { ms = Math.max(0, ms); const m = Math.floor(ms / 60000)
 const mmss = ms => clockParts(ms).join("");
 const best3Of = laps => { let b = 0; for (let i = 2; i < laps.length; i++) { const s = laps[i] + laps[i - 1] + laps[i - 2]; if (!b || s < b) b = s; } return b; };
 const avgOf = laps => laps.length ? laps.reduce((a, b) => a + b, 0) / laps.length : 0;
-const pilots = () => (st?.slots || []).map((s, seat) => ({seat, on: s.on, mhz: s.mhz, name: prefs.names[seat], c: prefs.colors[seat]})).filter(p => p.on);
 // Pass times of one seat in this timer boot, closer than the minimum lap to the one before dropped.
 function seatTimes(seat, from, to = Infinity) {
   const out = [];
   for (const p of passes) if (p.boot === boot() && p.seat === seat && p.ms >= from && p.ms <= to && (!out.length || p.ms - out.at(-1) >= prefs.minLap)) out.push(p.ms);
   return out;
+}
+
+// ---------- pilots and heats ----------
+// Everyone saved here is a person (prefs.profiles), and `here` says who flies today. arrange() puts them on
+// the channels that are on: one line-up while they fit, else heats that take turns, A, B, C and round again.
+// A pilot keeps their heat and channel, so nobody retunes between rounds. Each round keeps a copy of who
+// flew it (LINEUPS), so changing a heat or a name later never rewrites a result.
+// The rest of the page asks only pilots(), flyer(), roundPilots() and everyone(): these can move to the timer.
+const LINEUPS = "c5lineups";
+let lineups = {};       // "boot:session": {at, plan: the round this page asked for, r: {round n: {start, h, l, ran, s: {seat: {id, name, c, mhz}}}}}
+try { lineups = JSON.parse(localStorage.getItem(LINEUPS) || "{}"); } catch (e) { console.warn(e); }
+let roundSeen = null;   // {key, n}: the newest round when this page last looked
+const heatsOn = () => prefs.heats?.length > 1;
+const heatName = h => String.fromCharCode(65 + h);
+const chName = mhz => `Channel ${label(mhz)}`;
+const seatsOn = () => (st?.slots || []).map((s, i) => s.on ? i : -1).filter(i => i >= 0);
+const hereNow = () => prefs.profiles.filter(p => p.here);
+const placeOf = id => { for (const [h, seats] of prefs.heats.entries()) for (const s in seats) if (seats[s] === id) return {h, s: +s}; return null; };
+
+// People onto channels, moving as few as possible. old: the heats as they are; keep: arranged by hand, so not evened out.
+function lineUp(old, here, on, keep) {
+  const todo = new Set(here), want = {};
+  let H = old.map((seats, i) => { const s = {}; for (const [k, id] of Object.entries(seats)) if (on.includes(+k) && todo.delete(id)) s[k] = id; return {i, s}; });
+  const size = x => Object.keys(x.s).length, free = x => on.filter(k => !x.s[k]), need = Math.max(1, Math.ceil(here.length / on.length));
+  H = H.filter(size);
+  while (H.length > need) {   // a heat too many: the smallest goes, its pilots keep their channel where it is free
+    const x = H.reduce((a, b) => size(b) <= size(a) ? b : a);
+    for (const [k, id] of Object.entries(x.s)) { todo.add(id); want[id] = +k; }
+    H.splice(H.indexOf(x), 1);
+  }
+  while (H.length < need) H.push({i: -1, s: {}});
+  for (const id of here) if (todo.has(id)) {
+    const x = H.filter(x => free(x).length).sort((a, b) => size(a) - size(b))[0], f = free(x);
+    x.s[f.includes(want[id]) ? want[id] : f[0]] = id;
+  }
+  if (!keep) for (;;) {
+    const big = H.reduce((a, b) => size(b) > size(a) ? b : a), small = H.reduce((a, b) => size(b) < size(a) ? b : a);
+    if (size(big) - size(small) < 2) break;
+    const ks = Object.keys(big.s), k = ks.findLast(k => !small.s[k]) ?? ks.at(-1);
+    small.s[small.s[k] ? free(small)[0] : k] = big.s[k]; delete big.s[k];
+  }
+  return H.filter((x, i) => size(x) || !i);
+}
+// Bring the heats in step with who is here and which channels are on, then the names each channel goes by. True when it changed something.
+function arrange() {
+  if (!st?.slots) return false;
+  const KEYS = ["heats", "heatNext", "heatsByHand", "parked", "names", "colors", "seatProfiles", "profiles"], shot = () => JSON.stringify(KEYS.map(k => prefs[k])), was = shot();
+  const on = seatsOn();
+  if (!prefs.heats) {   // the page before heats kept a typed name per channel: each becomes a person
+    prefs.heats = [{}];
+    prefs.names.forEach((name, i) => {
+      let p = profile(prefs.seatProfiles[i]) || prefs.profiles.find(x => sameName(x.name, name));
+      if (p ? placeOf(p.id) || Object.values(prefs.parked).includes(p.id) : /^Pilot \d$/.test(name)) return;
+      if (!p) prefs.profiles.push(p = {id: `pilot-${Date.now()}-${i}`, name, color: prefs.colors[i]});
+      prefs.seatProfiles[i] = p.id;
+      if (on.includes(i)) { p.here = true; prefs.heats[0][i] = p.id; } else prefs.parked[i] = p.id;
+    });
+  }
+  if (on.length) {
+    // While one line-up is enough, a channel turned off takes its pilot out, and turned on brings them back.
+    if (!heatsOn()) {
+      const H = prefs.heats[0];
+      for (const s in H) if (!on.includes(+s)) { const p = profile(H[s]); if (p?.here) { p.here = false; prefs.parked[s] = p.id; } delete H[s]; }
+      for (const s of on) { const p = profile(prefs.parked[s]); if (p && !p.here && !H[s]) { p.here = true; H[s] = p.id; } delete prefs.parked[s]; }
+    }
+    const here = hereNow().map(p => p.id), H = lineUp(prefs.heats, here, on, prefs.heatsByHand), to = i => H.findIndex(x => x.i === i);
+    for (const r of Object.values(lineups[sessKey()]?.r || {})) if (r.h != null) { const h = to(r.h); r.h = h < 0 ? null : h; }   // a heat gone or moved up
+    saveLineups();
+    prefs.heatNext = Math.max(0, to(prefs.heatNext));
+    prefs.heats = H.map(x => x.s);
+    if (!heatsOn()) prefs.heatsByHand = false;
+  }
+  for (const s in prefs.parked) { const p = profile(prefs.parked[s]); if (!p || p.here) delete prefs.parked[s]; }
+  const one = !heatsOn();
+  st.slots.forEach((s, i) => {
+    const id = one ? prefs.heats[0][i] || prefs.parked[i] || "" : "", p = profile(id), old = prefs.seatProfiles[i];
+    prefs.names[i] = p?.name || (one ? `Pilot ${i + 1}` : chName(s.mhz));
+    if (p) prefs.colors[i] = p.color; else if (old) prefs.colors[i] = COLORS[i];
+    if (old !== id) { prefs.seatProfiles[i] = id; syncSeat(i); }   // with heats a channel is no one person's: no clip on it
+  });
+  if (was === shot()) return false;
+  savePrefs(); return true;
+}
+// A new deal: everyone here, spread evenly and in a random order.
+function shuffleHeats() {
+  const ids = hereNow().map(p => p.id), on = seatsOn(), m = Math.max(1, Math.ceil(ids.length / on.length));
+  for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+  prefs.heats = Array.from({length: m}, () => ({}));
+  ids.forEach((id, i) => prefs.heats[i % m][on[Math.floor(i / m)]] = id);
+  prefs.heatsByHand = false; savePrefs(); arrange();
+}
+// Move a pilot to a place; whoever has it takes theirs.
+function movePilot(id, h, s) {
+  const from = placeOf(id), other = prefs.heats[h][s];
+  if (from) { if (other) prefs.heats[from.h][from.s] = other; else delete prefs.heats[from.h][from.s]; }
+  prefs.heats[h][s] = id; prefs.heatsByHand = heatsOn(); savePrefs(); arrange();
+}
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+function addPilot(name, color = COLORS[prefs.profiles.length % COLORS.length]) {
+  const p = {id: `pilot-${Date.now()}-${prefs.profiles.length}`, name, color, here: true};
+  prefs.profiles.push(p); return p;
+}
+// A name typed on a channel, while one line-up is enough: a saved pilot, a new one, or nobody.
+function seatName(i, name) {
+  const on = st.slots[i].on, H = prefs.heats[0], there = profile(on ? H[i] : prefs.parked[i]);
+  let p = name ? prefs.profiles.find(x => sameName(x.name, name)) : null;
+  if (p && p === there) return;
+  if (name && !p) p = addPilot(name, prefs.colors[i]);
+  const from = p && placeOf(p.id);
+  if (!on) {   // the channel is off: they come in when it is turned on
+    delete prefs.parked[i];
+    if (p) { p.here = false; if (from) delete H[from.s]; prefs.parked[i] = p.id; }
+  } else {
+    if (there && !from) { there.here = false; delete H[i]; }   // a pilot who already flies swaps channels instead
+    if (p) { p.here = true; if (from && there) H[from.s] = there.id; else if (from) delete H[from.s]; H[i] = p.id; }
+    // Rounds flown on this channel without a name were this pilot's.
+    if (p && !there) for (const r of Object.values(lineups[sessKey()]?.r || {})) if (r.s[i] && !r.s[i].id && !Object.values(r.s).some(x => x.id === p.id)) { Object.assign(r.s[i], {id: p.id, name: p.name, c: p.color}); saveLineups(); }
+  }
+  savePrefs(); arrange();
+}
+
+// Who flies on each channel that is on, as the page names them outside a round.
+const pilots = () => (st?.slots || []).map((s, seat) => ({seat, on: s.on, mhz: s.mhz, name: prefs.names[seat], c: prefs.colors[seat], id: prefs.seatProfiles[seat], key: prefs.seatProfiles[seat] || `s${seat}`})).filter(p => p.on);
+const person = (id, seat, mhz) => { const p = profile(id); return {id, name: p?.name || chName(mhz), c: heatsOn() ? prefs.colors[seat] : p?.color || prefs.colors[seat], mhz}; };
+// The line-up of a heat, as a round keeps it. With one line-up every channel that is on is in it, named or not.
+function heatWho(h) {
+  if (!heatsOn()) return Object.fromEntries(pilots().map(p => [p.seat, {id: p.id, name: p.name, c: p.c, mhz: p.mhz}]));
+  return Object.fromEntries(Object.entries(prefs.heats[h] || {}).filter(([s]) => st.slots[s]).map(([s, id]) => [s, person(id, s, st.slots[s].mhz)]));
+}
+// The final with heats: the best of the session, as many as there are channels. Each keeps their channel, or gets a free one.
+function finalWho() {
+  if (!heatsOn()) return heatWho(0);
+  const on = seatsOn(), best = sessionView().rows.filter(r => r.pos && profile(r.p.id)?.here).slice(0, on.length), who = {}, late = [];
+  for (const r of best) { const s = placeOf(r.p.id)?.s; if (s != null && !who[s]) who[s] = person(r.p.id, s, st.slots[s].mhz); else late.push(r); }
+  for (const r of late) { const s = on.find(k => !who[k]); who[s] = {...person(r.p.id, s, st.slots[s].mhz), moved: true}; }
+  return who;
+}
+const sessKey = (S = session(), b = boot()) => `${b}:${S.session ?? "local"}`;
+const lineupOf = rd => rd ? rd.who ? {s: rd.who, l: rd.heat} : lineups[sessKey()]?.r[rd.n] : null;
+const whoList = who => Object.entries(who).map(([seat, p]) => ({...p, seat: +seat, on: true, key: p.id || `s${seat}`}));
+// Who flew a round. With heats, one this page has no line-up for goes by its channels: it never guesses.
+function roundPilots(rd) {
+  const L = lineupOf(rd);
+  if (L) return whoList(L.s);
+  if (!rd?.n) return whoList(heatWho(prefs.heatNext));   // before the first round: who is up
+  return pilots();
+}
+// Who flies on this seat in this round: {seat, id, key, name, c, mhz}, or null when nobody does. Without a round: the channel's own.
+const flyer = (seat, rd = null) => (rd ? roundPilots(rd) : pilots()).find(p => p.seat === seat) || null;
+// Everyone in today's session, with their heat.
+const everyone = () => heatsOn() ? prefs.heats.flatMap((x, h) => whoList(heatWho(h)).map(p => ({...p, l: heatName(h)}))) : pilots();
+
+// Called on every answer: a round that has started gets its line-up, and the next heat is up.
+function saveLineups() {
+  const keep = Object.entries(lineups).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
+  lineups = Object.fromEntries(keep);
+  try { localStorage.setItem(LINEUPS, JSON.stringify(lineups)); } catch (e) { console.warn(e); toast("This browser has no room to keep who flew"); }
+}
+function noteRounds() {
+  if (!st?.slots || !prefs.heats) return;
+  const S = session(), cur = S.rounds.at(-1), key = sessKey(S), L = lineups[key] || {at: Date.now(), r: {}}, busy = busyState(S.state); let changed = false;
+  if (!busy) for (const n of Object.keys(L.r)) if (+n > (cur?.n || 0) && !L.r[n].ran) {   // the start was cancelled: that heat is still up
+    if (L.r[n].h != null && prefs.heats[L.r[n].h]) prefs.heatNext = L.r[n].h;
+    delete L.r[n]; changed = true;
+  }
+  for (const rd of S.rounds) {
+    if (rd.pending && st.timer.start == null) continue;   // its start is not known yet
+    if (rd.end_ms != null && rd.end_ms <= rd.start) {   // an older timer's start, cancelled
+      if (L.r[rd.n] && !L.r[rd.n].ran) { if (prefs.heats[L.r[rd.n].h]) prefs.heatNext = L.r[rd.n].h; delete L.r[rd.n]; changed = true; }
+      continue;
+    }
+    const rec = L.r[rd.n], ran = rd !== cur || rd.end_ms != null || S.state === "running" || S.state === "finishing";
+    const again = rec && Math.abs(rec.start - rd.start) > 1500;   // this number was given out anew
+    if (rec && !again) { if (ran && !rec.ran) { rec.ran = true; changed = true; } continue; }
+    // With heats: only a round this page asked for, saw start, or that follows one it knows, for the heats go in order.
+    if (!rec && heatsOn() && !(L.plan === rd.n || L.r[rd.n - 1] || (roundSeen?.key === key && rd.n > roundSeen.n))) continue;
+    const h = rd.final || !heatsOn() ? null : again && !S.local && prefs.heats[rec.h] ? rec.h : prefs.heatNext;
+    L.r[rd.n] = {start: rd.start, h, l: h == null ? null : heatName(h), ran, s: rd.final ? finalWho() : heatWho(h ?? 0)};
+    if (h != null) prefs.heatNext = (h + 1) % prefs.heats.length;
+    changed = true;
+  }
+  roundSeen = {key, n: cur?.n || 0};
+  if (changed) { L.at = Date.now(); lineups[key] = L; saveLineups(); savePrefs(); heatsMoved(); }
+}
+// Before the start goes out, so a reload in between still knows the round.
+function planRound() {
+  const S = session(), key = sessKey(S), L = lineups[key] ||= {at: Date.now(), r: {}};
+  L.plan = S.local ? 1 : (S.rounds.at(-1)?.n || 0) + 1; if (S.local) delete L.r[1];
+  saveLineups();
+}
+// Another tab of this browser changed the pilots or saw a round.
+addEventListener("storage", e => {
+  if (e.key === LINEUPS && e.newValue) lineups = JSON.parse(e.newValue);
+  if (e.key === "c5gate" && e.newValue) { Object.assign(prefs, JSON.parse(e.newValue)); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
+});
+
+// The live dots: a place per channel, lit in its colour for who is up; those in the air breathe.
+function seatDots(who, air = new Set()) {
+  return `<span class="seats" aria-hidden="true">${Array.from({length: 8}, (_, i) => `<i${who[i] ? ` style="--c:${who[i].c}"` : ""}${air.has(i) ? ` class="air"` : ""}></i>`).join("")}</span>`;
+}
+const inAir = () => { const S = session(), cur = S.rounds.at(-1); return new Set(S.state === "running" || S.state === "finishing" ? roundView(cur).rows.filter(r => r.in && !r.done).map(r => r.p.seat) : []); };
+// Who is up now: the round that runs, else the next heat.
+function upNow() { const S = session(), L = busyState(S.state) ? lineupOf(S.rounds.at(-1)) : null; return L ? L.s : heatWho(prefs.heatNext); }
+// Every place that says who is up.
+function heatsMoved() { if (view === "timing" && mode === "race") { renderPanel(); renderBoard(); } }
+// The heats above the race board: who flies, who is next, and a way to change the order.
+function renderHeats() {
+  const box = $("heats"); if (!box) return;
+  if (!heatsOn() || !st?.slots) return morph(box, "");
+  const S = session(), cur = S.rounds.at(-1), L = lineupOf(cur), busy = busyState(S.state), now = busy ? L?.h : null, air = inAir();
+  morph(box, `<div class="heats">${prefs.heats.map((_, h) => {
+    const next = h === prefs.heatNext, flies = now === h, flew = !busy && L?.h === h, who = whoList(flies ? L.s : heatWho(h));
+    const say = flies ? S.state === "staged" ? "Get ready" : "Flying" : next ? "Next" : flew ? "Just flew" : "";
+    return `<section class="heat ${flies ? "now" : next ? "next" : ""}" data-heat="${h}" aria-label="Heat ${heatName(h)}"><div class="heat-top">${seatDots(flies ? L.s : heatWho(h), flies ? air : undefined)}<b>Heat ${heatName(h)}</b><span class="vw ${flies ? "good" : ""}">${say}</span></div>
+      <ul class="${who.length > 4 ? "two" : ""}">${who.map(p => `<li style="--c:${p.c}"><i class="cd"></i><span>${esc(p.name)}</span><small class="chip t">${label(p.mhz)}</small></li>`).join("")}</ul>
+      <button class="btn" data-heatgo="${next ? (h + 1) % prefs.heats.length : h}" ${flies && next ? "disabled" : ""}>${flies && next ? "Flies again next" : next ? "Skip" : flies || flew ? "Fly again" : "Fly next"}</button></section>`; }).join("")}</div><a class="heats-edit" href="#settings" data-sec="heats">Change the heats</a>`);
+  const key = `${now}|${prefs.heatNext}`, row = box.firstElementChild;   // on a phone the row scrolls: who is up stays in view
+  if (box.dataset.at !== key) { box.dataset.at = key; const el = row.querySelector(now != null ? ".now" : ".next"); if (el) row.scrollTo({left: el.offsetLeft - row.offsetLeft, behavior: calm.matches ? "auto" : "smooth"}); }
 }
 
 // ---------- session ----------
@@ -1125,9 +1375,11 @@ async function sendFormat() {
   catch (e) { fmtSent = null; if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); }
 }
 // One round by the timer's rules: who is in, their counted laps, and the order (most laps, then who got there first).
-function roundView(rd, ctx = {passes, pilots: pilots(), boot: boot(), now: timerNow()}) {
-  const end = rd.end_ms ?? ctx.now;
-  const seats = new Map(ctx.pilots.map(p => [p.seat, {p, in: false, done: false, laps: [], last: 0, first: 0, holeshotAt: null}]));
+function roundView(rd, ctx = {passes, boot: boot(), now: timerNow()}) {
+  const end = rd.end_ms ?? ctx.now, who = ctx.pilots && !rd.who ? ctx.pilots : roundPilots(rd);
+  // A channel nobody in the heat flies on shows only when it has passes.
+  const guests = (ctx.pilots || pilots()).filter(p => !who.some(x => x.seat === p.seat)).map(p => ({...p, id: "", key: `s${p.seat}`, guest: true}));
+  const seats = new Map([...who, ...guests].map(p => [p.seat, {p, in: false, done: false, laps: [], last: 0, first: 0, holeshotAt: null}]));
   for (const x of ctx.passes) {
     if (x.boot !== ctx.boot || x.ms < rd.start || x.ms > end) continue;
     const s = seats.get(x.seat); if (!s || s.done) continue;
@@ -1138,7 +1390,7 @@ function roundView(rd, ctx = {passes, pilots: pilots(), boot: boot(), now: timer
     s.in = true; s.last = x.ms;
     if (rd.end_by === "laps" ? s.laps.length >= rd.laps : x.ms >= rd.start + rd.mins * 60000) s.done = true;
   }
-  const rows = [...seats.values()].map(s => { const L = s.laps.map(l => l.ms);
+  const rows = [...seats.values()].filter(s => s.in || !s.p.guest).map(s => { const L = s.laps.map(l => l.ms);
     return {p: s.p, lapAt: s.laps, laps: L, n: L.length, done: s.done, in: s.in, at: s.last, holeshotAt: s.holeshotAt, total: L.length ? s.last - s.first : 0,
       best: L.length ? Math.min(...L) : 0, last: L.at(-1) || 0, avg: avgOf(L), best3: best3Of(L)}; });
   rows.sort((a, b) => b.n - a.n || (a.n ? a.at - b.at : 0) || a.p.seat - b.p.seat);
@@ -1163,15 +1415,17 @@ function raceView() {
 // The session over its finished qualifying rounds, ranked the format's way.
 function sessionView(S = {...session(), format: fmtNow()}, ctx) {
   const qs = S.rounds.filter(r => !r.final && r.end_ms != null), rank = S.format.rank;
-  const by = new Map();
+  const by = new Map();   // by pilot, whatever heat or channel they flew
   for (const rd of qs) for (const r of roundView(rd, ctx).rows) {
     if (!r.in) continue;
-    const a = by.get(r.p.seat) || by.set(r.p.seat, {p: r.p, rounds: 0, top: null, laps: [], best3c: 0}).get(r.p.seat);
+    const a = by.get(r.p.key) || by.set(r.p.key, {rounds: 0, top: null, laps: [], best3c: 0}).get(r.p.key);
+    a.p = r.p;
     a.rounds++; a.laps.push(...r.laps);
     if (!a.top || r.n > a.top.n || (r.n === a.top.n && r.total < a.top.total)) a.top = {n: r.n, total: r.total};
     if (r.best3 && (!a.best3c || r.best3 < a.best3c)) a.best3c = r.best3;
   }
-  const rows = (ctx?.pilots || pilots()).map(p => by.get(p.seat) || {p, rounds: 0, top: null, laps: [], best3c: 0}).map(a => {
+  for (const p of ctx ? S.rounds.some(r => r.who) ? [] : ctx.pilots : everyone()) if (by.has(p.key)) by.get(p.key).p = p; else by.set(p.key, {p, rounds: 0, top: null, laps: [], best3c: 0});
+  const rows = [...by.values()].map(a => {
     const sorted = a.laps.slice().sort((x, y) => x - y), best = sorted[0] || 0, best3 = sorted.length >= 3 ? sorted[0] + sorted[1] + sorted[2] : 0;
     const val = rank === "laps" ? (a.top?.n ? a.top : null) : rank === "best" ? best || null : rank === "best3c" ? a.best3c || null : best3 || null;
     return {p: a.p, rounds: a.rounds, best, laps: a.laps.length, val};
@@ -1198,7 +1452,7 @@ function raceCommand(body, meta = {}) {
   });   // command() shows why
 }
 function startRace(final) {
-  roundSel = null; racePop = null;
+  roundSel = null; racePop = null; planRound();
   if (session().local) {   // an older timer: the page picks the start delay
     const r = prefs.race, delay = Math.round((r.delayMin + Math.random() * (r.delayMax - r.delayMin)) * 1000);
     lastRace = null; return raceCommand(`cmd=start&delay=${delay}`, {act: "start", final: false});
@@ -1208,9 +1462,9 @@ function startRace(final) {
 const stopRace = (act = "stop") => raceCommand("cmd=stop", {act});
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
 function sessionData(S = session(), b = boot(), ps = pilots(), off = utcOff) {
-  const first = S.rounds[0]?.start ?? 0;
-  return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: off, rank: S.format.rank, rounds: S.rounds.map(r => ({...r})),
-    pilots: ps.map(p => ({seat: p.seat, name: p.name, mhz: p.mhz, c: p.c})),
+  const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {};
+  return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: off, rank: S.format.rank, rounds: S.rounds.map(r => ({...r, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {})})),
+    pilots: ps.map(p => ({seat: p.seat, name: p.name, mhz: p.mhz, c: p.c, id: p.id, key: p.key})),
     passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms])};
 }
 function archiveSession(data) {
@@ -1220,13 +1474,14 @@ function archiveSession(data) {
   try { localStorage.setItem(ARCHIVE, JSON.stringify(list.slice(0, 20))); } catch (e) { toast("This browser has no room to keep the session"); }
 }
 const archived = () => { try { return JSON.parse(localStorage.getItem(ARCHIVE) || "[]"); } catch (e) { return []; } };
+const archCtx = d => ({passes: d.passes.map(([seat, ms]) => ({seat, ms, boot: 0})), pilots: d.pilots.map(p => ({key: `s${p.seat}`, ...p})), boot: 0, now: Infinity});
 // Every counted lap of a session, with UTC when the GPS gave the time.
 function sessionCsv(d) {
-  const ctx = {passes: d.passes.map(([seat, ms]) => ({seat, ms, boot: 0})), pilots: d.pilots, boot: 0, now: Infinity};
+  const ctx = archCtx(d);
   const q = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v;
-  const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms"];
+  const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat"];
   for (const rd of d.rounds) for (const r of roundView(rd, ctx).rows) r.lapAt.forEach((l, i) => lines.push([rd.n, rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
-    (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at].join(",")));
+    (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || ""].join(",")));
   return lines.join("\n") + "\n";
 }
 function download(name, text) {
@@ -1323,7 +1578,7 @@ function syncRaceFlow(announceNow = true) {
         if (w?.n && roundOver(done)) {
           playFinishTone();
           if (prefs.callouts.on) say(`${rd.final ? "Final" : "Race"} finished. ${w.p.name} wins`,
-            [rd.final ? "final_finished" : "race_finished", {seat: w.p.seat, name: w.p.name}, "wins"]);
+            [rd.final ? "final_finished" : "race_finished", w.p, "wins"]);
         } else {
           playCancelTone();
           if (prefs.callouts.on) say("Race stopped", ["race_stopped"]);
@@ -1354,7 +1609,7 @@ function watchSession() {
     const hadFinished = lastSess.race.rounds.some(r => r.end_ms != null);
     archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff));
     newSess = true;
-    roundSel = null;
+    roundSel = null; prefs.heatNext = 0; savePrefs();
     if (raceSent?.act === "session") {
       raceSent = null;
       toast(hadFinished ? "New session started (previous kept in this browser)" : "New session started");
@@ -1392,18 +1647,18 @@ function renderTiming() {
   if (mode === "practice") return renderPractice();
   const S = session(), sess = roundSel === "session" && !S.local, kind = sess ? "session" : "round";
   if ($("main").firstElementChild?.dataset.kind !== kind) {
-    $("main").innerHTML = `<div class="prac race" data-kind="${kind}"><div id="panel"></div>
+    $("main").innerHTML = `<div class="prac race" data-kind="${kind}"><div id="panel"></div><div id="heats"></div>
       <div class="rankrow"><div><h1 id="lbh"></h1><p id="lbsub"></p></div><div id="rtabs"></div></div>
       ${sess ? `<div id="sesshead"></div>` : ""}
       <div class="lb ${kind}"><div class="cols" id="cols"></div><div id="rows"></div></div>
       ${sess ? `<div id="sessfoot"></div>` : ""}</div><div id="psheet"></div>`;
-    rowEls.clear(); rowLaps.clear();
+    rowEls.clear(); rowLaps.clear(); delete $("heats").dataset.at;
   }
   const rd = shownRound(S), f = fmtNow(), rankName = (RANKS.find(([k]) => k === f.rank) || RANKS[0])[1], key = `${kind}:${roundKeyOf(S, rd)}`;
   if (boardKey !== key) { boardKey = key; rowLaps.clear(); }
   morph($("cols"), (sess ? ["", "Pilot", rankName, f.rank === "best" ? "Laps" : "Best lap", "Rounds", "Gap"] : ["", "Pilot", "This lap", "Last lap", "Best", "Average", "Total", "Gap"]).map(h => `<span>${h}</span>`).join(""));
   $("lbh").textContent = sess ? "Session" : rd ? roundName(rd, S) : "Leaderboard";
-  $("lbsub").textContent = sess ? `By ${rankName.toLowerCase()}, over the finished rounds` : rd ? `${cap(fmtSay(rd))}${rd.holeshot ? "" : ", no holeshot"}` : "";
+  $("lbsub").textContent = sess ? `By ${rankName.toLowerCase()}, over the finished rounds` : rd ? cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`) : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "";
   morph($("rtabs"), roundTabs(S));
   const tabs = $("rtabs").firstElementChild;   // many rounds scroll; the newest is in view
   if (tabs && tabs.dataset.n !== String(S.rounds.length)) { tabs.dataset.n = S.rounds.length; tabs.scrollLeft = tabs.scrollWidth; }
@@ -1412,6 +1667,8 @@ function renderTiming() {
 }
 const cap = s => s && s[0].toUpperCase() + s.slice(1);
 const roundName = (r, S = session()) => r?.final ? "Final" : r?.n && !S.local ? `Round ${r.n}` : "Race";
+const heatSay = rd => { const l = lineupOf(rd)?.l; return l ? `heat ${l}, ` : ""; };
+const roundSay = (r, S) => { const l = lineupOf(r)?.l; return `${roundName(r, S)}${l ? `, heat ${l}` : ""}`; };
 // Did the round run its course, or was it stopped before anyone had finished?
 const roundOver = v => !!v.rows[0]?.done || (v.rd.end_by === "mins" && v.rd.end_ms != null && v.rd.end_ms >= v.rd.start + v.rd.mins * 60000);
 // The rounds as tabs: the session first, then each round, the final last. None before the first round.
@@ -1419,7 +1676,7 @@ function roundTabs(S) {
   if (S.local || !S.rounds.length && !archived().length) return "";   // a new session still reaches the ones kept before
   const sel = roundSel === "session" ? "session" : (shownRound(S)?.n ?? null);
   return `<div class="rtabs" role="group" aria-label="Round shown"><button data-round="session" aria-pressed="${sel === "session"}">Session</button>${S.rounds.map(r =>
-    `<button data-round="${r.n}" aria-pressed="${sel === r.n}">${r.final ? "Final" : `R${r.n}`}${r.end_ms == null ? `<i class="live" aria-label="running"></i>` : ""}</button>`).join("")}</div>`;
+    `<button data-round="${r.n}" aria-pressed="${sel === r.n}">${r.final ? "Final" : `R${r.n}`}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live" aria-label="running"></i>` : ""}</button>`).join("")}</div>`;
 }
 function renderSessionHead() {
   const S = session(), arch = archived(), clearing = raceSent?.act === "session";
@@ -1430,14 +1687,15 @@ function renderSessionHead() {
     : `<button class="btn" data-act="newsess" ${busyState(S.state) || !S.rounds.length ? "disabled" : ""}>New session</button>`}
       <span class="faint">${utcOff != null ? "Times in UTC from the GPS." : "No GPS time yet: the CSV has the timer's own times."}</span></div>
     ${arch.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${arch.map((d, i) => {
-      const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, {passes: d.passes.map(([seat, ms]) => ({seat, ms, boot: 0})), pilots: d.pilots, boot: 0, now: Infinity}).rows[0];
+      const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
       return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${i}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
 }
 const stepper = (attrs, val, what) => `<div class="step"><button ${attrs} data-d="-1" aria-label="Less ${what}">−</button><span class="t">${val}</span><button ${attrs} data-d="1" aria-label="More ${what}">+</button></div>`;
 function renderPanel() {
   const P = $("panel"); if (!P || view !== "timing" || mode !== "race") return;
+  renderHeats();
   const S = session(), f = fmtNow(), linked = online(), lt = st?.timer?.laprf, ltRace = !!lt?.race, cur = S.rounds.at(-1);
-  const nextN = (cur?.n || 0) + 1, name = roundName(cur, S), busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
+  const nextN = (cur?.n || 0) + 1, name = roundSay(cur, S), nextHeat = heatsOn() ? `heat ${heatName(prefs.heatNext)}` : "", busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
   const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostCmdLine();
   const stat = (k, id, v = "") => `<div class="sb-stat"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
@@ -1455,9 +1713,9 @@ function renderPanel() {
   const left = done ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name} ${over ? "finished in" : "stopped at"} ${mmss(cur.end_ms - cur.start)}</span></span>
       <b class="w">${w?.n ? `${esc(w.p.name)} ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
-    : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`} starts in`)
+    : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
     : clock("", !linked ? "The timer cannot be reached" : ltRace ? "LiveTime is running a race" : !pilots().length ? "No channels on" : "Ready")
-      + stat("Pilots", "", pilots().length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
+      + stat("Pilots", "", heatsOn() ? `${hereNow().length}<small>in ${prefs.heats.length} heats</small>` : pilots().length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
   const canStart = linked && pilots().length && !ltRace && !busyAct, starting = busyAct?.act === "start";
   const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null);
   if (!finalLaps) finalLaps = f.laps;
@@ -1469,11 +1727,12 @@ function renderPanel() {
       <div class="field"><span>${f.end_by === "laps" ? "Laps" : "Minutes"}</span>${stepper("data-rstep", f.end_by === "laps" ? f.laps : f.mins, f.end_by === "laps" ? "laps" : "minutes")}</div>
       <div class="field"><span>Holeshot<small>The first pass starts the clock</small></span>${sw(f.holeshot, 'data-act="holeshot"', "Holeshot: the first pass starts the pilot's clock")}</div>
       ${S.local ? "" : `<div class="field"><span>Auto-start</span><div class="seg sm" id="autoseg" role="group" aria-label="Start the next round by itself after"><i></i>${AUTOS.map(([s, t]) => `<button data-auto="${s}">${t}</button>`).join("")}</div></div>`}`)}
-    ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>
+    ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>${heatsOn() && racePop === "final" ? `
+      <p class="fin-k">The best ${Object.keys(finalWho()).length} of the session</p><ul class="fin">${whoList(finalWho()).map(p => `<li style="--c:${p.c}"><i class="cd"></i><span>${esc(p.name)}</span>${p.moved ? `<small>changes to</small>` : ""}<small class="chip t">${label(p.mhz)}</small></li>`).join("")}</ul>` : ""}
       <button class="cta go" data-act="final" ${canStart ? "" : "disabled"}>Start the final</button>`) : ""}
     ${waiting ? (busyAct?.act === "abort" ? `<button class="cta halt busy" disabled>Stopping…</button>` : `<button class="cta halt" data-act="abort">Stop auto-start</button>`) : ""}
     ${starting ? `<button class="cta go busy main" disabled>Starting…</button>`
-      : `<button class="cta go main" data-act="start" ${canStart ? "" : "disabled"}>${waiting ? "Start now" : S.local ? "Start race" : `Start round ${nextN}`}</button>`}`);
+      : `<button class="cta go main" data-act="start" ${canStart ? "" : "disabled"}>${waiting ? "Start now" : nextHeat ? `Start ${nextHeat}` : S.local ? "Start race" : `Start round ${nextN}`}</button>`}`);
   if (racePop === "format") placeFormat();
   tickPanel();
 }
@@ -1505,7 +1764,7 @@ function tickPanel() {
     if (cur) {
       const el = now - cur.start, timed = cur.end_by === "mins", over = timed && (S.state === "finishing" || el >= cur.mins * 60000);
       ms = !timed ? el : over ? 0 : cur.mins * 60000 - el;
-      put("p-state", `${roundName(cur, S)}${over ? ": time is up, last laps" : timed ? ": time left" : ""}`);
+      put("p-state", `${roundSay(cur, S)}${over ? ": time is up, last laps" : timed ? ": time left" : ""}`);
       put("p-lap", timed ? `${(v.lead.n || 0) + 1}` : `${Math.min(cur.laps, (v.lead.n || 0) + 1)}<small>of ${cur.laps}</small>`);
     }
   } else if (S.state === "staged") ms = (cur?.end_by ?? f.end_by) === "mins" ? (cur?.mins ?? f.mins) * 60000 : 0;
@@ -1519,17 +1778,17 @@ function tickPanel() {
   const [a, b] = clockParts(ms); put("p-clock", `${a}<span class="ms">${b}</span>`);
 }
 const rowEls = new Map();
-const rowLaps = new Map();   // seat: laps shown on its row, to light the row on a new one
+const rowLaps = new Map();   // pilot: laps shown on its row, to light the row on a new one
 const CELLS = ["cur", "last", "best", "avg", "total", "gap"];
 const SCELLS = ["val", "second", "rounds", "gap"];
 // A pilot's row, made again only when its name, channel or colour change. It opens the pilot's laps.
 function rowEl(p, cells = CELLS) {
   const sig = `${p.name}|${p.mhz}|${p.c}`;
-  let el = rowEls.get(p.seat); if (el?.dataset.sig === sig) return el;
-  el = document.createElement("button"); el.className = "row"; el.dataset.sig = sig; el.dataset.pseat = p.seat; el.style.setProperty("--c", p.c);
+  let el = rowEls.get(p.key); if (el?.dataset.sig === sig) return el;
+  el = document.createElement("button"); el.className = "row"; el.dataset.sig = sig; el.dataset.pseat = p.key; el.style.setProperty("--c", p.c);
   el.innerHTML = `<span class="pos t"></span><span class="who"><span class="nm"><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small></span><span class="under t"><span data-k="laps"></span><span class="sub"></span></span></span>
     ${cells.map(k => `<span class="n t ${k === "last" || k === "val" ? "a" : k === "gap" ? "g" : ""}" data-k="${k}"></span>`).join("")}`;
-  rowEls.set(p.seat, el); return el;
+  rowEls.set(p.key, el); return el;
 }
 function renderBoard() {
   const box = $("rows"); if (!box || view !== "timing" || mode !== "race") return;
@@ -1560,7 +1819,7 @@ function renderBoard() {
       lc.innerHTML = rd.end_by !== "laps" ? `${r.n} lap${r.n === 1 ? "" : "s"}` : rd.laps > 10 ? `${r.n} of ${rd.laps} laps`
         : `<span class="ldots" role="img" aria-label="${r.n} of ${rd.laps} laps">${Array.from({length: rd.laps}, (_, i) => `<i class="${i < r.n ? "on" : ""}"></i>`).join("")}</span>`;
     }
-    const was = rowLaps.get(r.p.seat); rowLaps.set(r.p.seat, r.n);
+    const was = rowLaps.get(r.p.key); rowLaps.set(r.p.key, r.n);
     if (was != null && r.n > was) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }   // a lap: the row lights in its colour
     set("cur", r.done ? "Done" : live && r.in ? sec1(Math.max(0, timerNow() - r.at)) : "–");
     set("last", sec(r.last)); set("best", sec(r.best)); set("avg", sec(r.avg));
@@ -1575,18 +1834,18 @@ function renderBoard() {
   }
 }
 // One pilot's laps in the round shown, or in every finished round of the session: {r: the pilot's numbers, items: laps and headings}.
-function raceLaps(seat) {
+function raceLaps(who) {
   const S = session(), sess = roundSel === "session" && !S.local, one = shownRound(S);
   const views = (sess ? S.rounds.filter(r => !r.final && r.end_ms != null) : one ? [one] : []).map(rd => roundView(rd));
-  const items = []; let all = [], best3 = 0, isFast = false;
+  const items = []; let all = [], best3 = 0, isFast = false, p = null;
   for (const v of views) {
-    const r = v.rows.find(x => x.p.seat === seat); if (!r?.in) continue;
+    const r = v.rows.find(x => x.p.key === who); if (r) p = r.p; if (!r?.in) continue;
     if (sess) items.push({brk: roundName(v.rd, S)});
     r.lapAt.forEach((l, i) => items.push({n: i + 1, l: l.ms, pos: 1 + v.rows.filter(o => o !== r && o.lapAt[i] && o.lapAt[i].at < l.at).length}));
     all = all.concat(r.laps); if (r.best3 && (!best3 || r.best3 < best3)) best3 = r.best3;
     isFast = isFast || !sess && r.isFast;
   }
-  const p = pilots().find(x => x.seat === seat);
+  p ||= (sess ? everyone() : roundPilots(one)).find(x => x.key === who);
   return p && {r: {p, n: all.length, best: all.length ? Math.min(...all) : 0, avg: avgOf(all), best3, isFast}, items};
 }
 
@@ -1597,7 +1856,7 @@ function raceLaps(seat) {
 // board rows slide to a new rank.
 const narrow = matchMedia("(max-width:720px)");
 narrow.addEventListener?.("change", () => { if (view === "timing" && mode === "practice") renderTiming(); });
-let rulesOpen = false, sheetSeat = null;
+let rulesOpen = false, sheetSeat = null;   // the pilot whose laps are open
 const pEls = new Map();      // seat: its tile or board row
 const pSeen = new Map();     // seat: its last pass shown, to flash the pilots who just passed
 function practiceStats() {
@@ -1648,7 +1907,7 @@ function renderPractice() {
 function pilotEl(p, tile) {
   const sig = `${tile}|${p.name}|${p.mhz}|${p.c}`;
   let el = pEls.get(p.seat); if (el && el.dataset.sig === sig) return el;
-  el = document.createElement("button"); el.dataset.sig = sig; el.dataset.pseat = p.seat; el.style.setProperty("--c", p.c);
+  el = document.createElement("button"); el.dataset.sig = sig; el.dataset.pseat = p.key; el.style.setProperty("--c", p.c);
   el.className = tile ? "tile" : "prow";
   el.innerHTML = tile
     ? `<span class="t-head"><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small><span class="t-pos t" data-f="pos"></span></span>
@@ -1756,8 +2015,8 @@ function tickPractice(fresh) {
   fillSpot(v);
   if (sheetSeat != null && $("psheet").dataset.n !== String(lastN)) renderSheet();
 }
-function practiceLaps(seat) {
-  const r = practiceStats().rows.find(x => x.p.seat === seat); if (!r) return null;
+function practiceLaps(who) {
+  const r = practiceStats().rows.find(x => x.p.key === who); if (!r) return null;
   const items = []; let lapNo = 0;
   for (let i = 1; i < r.at.length; i++) { const l = r.at[i] - r.at[i - 1]; items.push(l > prefs.maxLap ? {brk: "New run"} : {n: ++lapNo, l}); }
   return {r, items};
@@ -2128,11 +2387,9 @@ const slug = name => name.trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "_").r
 const MAX_CLIP_BYTES = 16384;
 const clips = new Map(), boardClips = new Map(), writes = [];
 const clipURL = seat => `/api/voice/pilot/${seat}`;
-function localClip(seat, name) {
-  const id = prefs.seatProfiles[seat];
-  if (id) return clips.get(id);
-  return clips.get(prefs.profiles.find(p => slug(p.name) === slug(name))?.id);
-}
+const localClip = ({id, name}) => clips.get(id || prefs.profiles.find(p => slug(p.name) === slug(name))?.id);
+// A pilot's own recording: this browser's, else the timer's for their channel. That one is whoever last sat there, so with heats it is nobody's.
+const clipOf = async who => localClip(who)?.buffer || (heatsOn() || (who.id || "") !== prefs.seatProfiles[who.seat] ? null : await loadSeat(who.seat));
 async function loadPilot(p) {
   const bytes = await voiceData(p.id);
   if (bytes) clips.set(p.id, {bytes, buffer: await decode(bytes)});
@@ -2151,8 +2408,8 @@ function loadSeat(seat) {
   return boardClips.get(seat);
 }
 function prefetchSeat() {
-  if (!st?.slots) return;
-  const seat = st.slots.findIndex((s, i) => (s.on || i === 0) && !boardClips.has(i) && !localClip(i, prefs.names[i]));
+  if (!st?.slots || heatsOn()) return;
+  const seat = st.slots.findIndex((s, i) => (s.on || i === 0) && !boardClips.has(i) && !localClip({id: prefs.seatProfiles[i], name: prefs.names[i]}));
   if (seat >= 0) loadSeat(seat);
 }
 function syncSeat(seat) {
@@ -2430,24 +2687,23 @@ function playAudio(items, ring = false, rate = 1, delayMs = 0) {
   });
 }
 // The pilot's recording or a name baked into the pack; null when neither.
-async function pilotClip(seat, name, sprite) {
-  const custom = localClip(seat, name)?.buffer || await loadSeat(seat);
+async function pilotClip(who, sprite) {
+  const custom = await clipOf(who), name = who.name;
   if (custom) return custom;
   return sprite.meta.clips[`name_${slug(name)}`] ? `name_${slug(name)}` : null;
 }
 // Plays [clip, gap] items.
 const playItems = (items, sprite, ring = false) => playAudio(audioItems(items, sprite), ring, prefs.callouts.rate);
 async function playPack(job, sprite) {
-  const {seat, name} = job;
-  await playItems(phrase(job, sprite, await pilotClip(seat, name, sprite) || `pilot_${seat + 1}`), sprite, prefs.callouts.chime);
+  await playItems(phrase(job, sprite, await pilotClip(job, sprite) || `pilot_${job.seat + 1}`), sprite, prefs.callouts.chime);
 }
-// An announcement: clip names, numbers and {seat, name} pilots.
+// An announcement: clip names, numbers and {seat, id, name} pilots.
 async function playAnnouncement(parts, sprite) {
   const items = [];
   for (const part of parts) {
     if (typeof part === "string") items.push([part, 60]);
     else if (typeof part === "number") numberClips(part, sprite.meta.clips).forEach(k => items.push([k, 60]));
-    else items.push([await pilotClip(part.seat, part.name, sprite) || `pilot_${part.seat + 1}`, 60]);
+    else items.push([await pilotClip(part, sprite) || `pilot_${part.seat + 1}`, 60]);
   }
   await playItems(items, sprite);
 }
@@ -2463,8 +2719,8 @@ async function audioReady() {
 // The callout in the browser's voice, after the chime and the pilot's own recording if there is one.
 async function browserCallout(job) {
   if (job.text) return speak(job.text);
-  const {seat, name, holeshot, fastest, lap, ms, finished, lastLap} = job, c = prefs.callouts, gen = hushed;
-  const clip = localClip(seat, name)?.buffer || await loadSeat(seat);
+  const {name, holeshot, fastest, lap, ms, finished, lastLap} = job, c = prefs.callouts, gen = hushed;
+  const clip = await clipOf(job);
   let said = name;
   if (c.chime || clip) {
     try {
@@ -2510,7 +2766,7 @@ function say(text, parts, {interrupt = false} = {}) {
   if (interrupt) { queue.length = 0; hush(); }
   callout({text, parts});
 }
-const testCallout = backup => callout({seat: 0, name: prefs.names[0], ms: 12400, test: true, backup});
+const testCallout = backup => callout({seat: 0, id: prefs.seatProfiles[0], name: heatsOn() ? hereNow()[0].name : prefs.names[0], ms: 12400, test: true, backup});
 
 // A lap time as the voice reads it: "12 4", never "12 point 4".
 const spoken = ms => timeWords(ms).map(w => w === "oh" && /^sv/i.test(voice()?.lang || "") ? "noll" : w).join(" ");
@@ -2521,25 +2777,26 @@ function announce(list) {
   const viewFor = rd => views.get(rd) || views.set(rd, roundView(rd)).get(rd);
   const fastest = mode === "practice" && c.time ? practiceView().fastest : 0;
   for (const p of list) {
-    const age = now - p.ms, seat = p.seat, name = prefs.names[seat];
+    const age = now - p.ms, seat = p.seat;
     if (p.boot !== boot() || age > MAX_AGE_MS || !st?.slots?.[seat]?.on) continue;
     if (mode === "race") {
       // Match the pass to its round even if this pass just ended the round.
       const rd = S.rounds.findLast(r => p.ms >= r.start && (r.end_ms == null || p.ms <= r.end_ms));
       if (!rd) continue;
-      const r = viewFor(rd).rows.find(x => x.p.seat === p.seat); if (!r) continue;
+      const r = viewFor(rd).rows.find(x => x.p.seat === seat); if (!r) continue;
+      const {id, name} = r.p;   // who flies this channel in this round
       const lapIdx = r.lapAt.findIndex(l => l.at === p.ms);
       if (lapIdx >= 0) {
         const ms = r.lapAt[lapIdx].ms, lapNum = lapIdx + 1;
         const finished = r.done && lapNum === r.n;
         const lastLap = !finished && rd.end_by === "laps" && rd.laps >= 2 && lapNum === rd.laps - 1;
-        callout({seat, name, lap: c.time ? lapNum : null, ms: c.time ? ms : null, fastest: c.time && r.isFast && r.best === ms, finished, lastLap}, age);
-      } else if (r.holeshotAt === p.ms) callout({seat, name, holeshot: true}, age);
+        callout({seat, id, name, lap: c.time ? lapNum : null, ms: c.time ? ms : null, fastest: c.time && r.isFast && r.best === ms, finished, lastLap}, age);
+      } else if (r.holeshotAt === p.ms) callout({seat, id, name, holeshot: true}, age);
     } else {
       const at = seatTimes(p.seat, sessionFrom(), p.ms);
       if (at.at(-1) !== p.ms) continue;
-      const lap = at.length > 1 ? p.ms - at.at(-2) : 0;
-      callout({seat, name, ms: c.time && lap && lap <= prefs.maxLap ? lap : null, fastest: !!lap && lap === fastest}, age);
+      const lap = at.length > 1 ? p.ms - at.at(-2) : 0, {id, name} = flyer(seat);
+      callout({seat, id, name, ms: c.time && lap && lap <= prefs.maxLap ? lap : null, fastest: !!lap && lap === fastest}, age);
     }
   }
 }
@@ -2647,50 +2904,66 @@ let stn = null, stnBusy = false;   // GET /api/station (the base station)
 const group = (...rows) => `<div class="card">${rows.join("")}</div>`;
 const srow = (title, note, ctl, id = "") => `<div class="srow"><span><b>${title}</b>${note != null ? `<small ${id ? `id="${id}"` : ""}>${note}</small>` : ""}</span>${ctl}</div>`;
 const sw = (on, attrs, what) => `<button class="sw" role="switch" aria-checked="${!!on}" aria-label="${what}" ${attrs}></button>`;
+let pilotOpen = null;   // the pilot whose colour and clip are unfolded
+let moving = null;      // the pilot picked up in the heats: the next tap is their new place
 function renderPilots() {
   const box = $("profiles"); if (!box) return;
-  const rows = prefs.profiles.map(({id, name, color}) => {
-    const has = clips.has(id);
-    return `<div class="pilot btns" data-pilot="${esc(id)}">
-      <input type="color" value="${esc(color)}" data-field="color" aria-label="Colour for ${esc(name)}">
-      <span class="inp"><input value="${esc(name)}" data-field="name" maxlength="20" aria-label="Profile name"></span>
-      <input type="file" accept="audio/*" hidden>
-      <button class="btn" data-clip="pick">${has ? "Replace" : "Add clip"}</button>
-      ${has ? `<button class="btn" data-clip="play">Preview</button><button class="btn" data-clip="clear">Delete clip</button>` : ""}
-      <button class="btn danger" data-clip="remove" aria-label="Delete ${esc(name)}">Delete</button></div>`;
-  }).join("");
-  morph(box, rows);
-  box.querySelectorAll("[data-field]").forEach(input => {
-    if (input !== document.activeElement) input.value = input.defaultValue;
-  });
-  const dl = $("pilotlist");
-  if (dl) morph(dl, prefs.profiles.map(p => `<option value="${esc(p.name)}"></option>`).join(""));
+  const heats = heatsOn(), n = hereNow().length;
+  morph(box, (prefs.profiles.length ? `<div class="who-head"><b><span class="t">${n}</span> here today</b>${heats ? `<span class="faint">Heat and channel</span>` : ""}</div>` : "") + prefs.profiles.map(p => {
+    const at = p.here ? placeOf(p.id) : null, id = esc(p.id), name = esc(p.name), open = pilotOpen === p.id, has = clips.has(p.id);
+    return `<div class="whor ${p.here ? "" : "out"}" data-pilot="${id}" style="--c:${at && heats ? prefs.colors[at.s] : esc(p.color)}">
+      ${sw(p.here, `data-here="${id}"`, `${name} is here today`)}<i class="cd"></i>
+      <span class="inp"><input value="${name}" data-field="name" maxlength="20" aria-label="Pilot name" autocomplete="off"></span>
+      <span class="at">${at && st?.slots ? `${heats ? `<b>${heatName(at.h)}</b>` : ""}<small class="chip t">${label(st.slots[at.s].mhz)}</small>` : ""}</span>
+      <button class="x" data-pmore="${id}" aria-expanded="${open}" aria-label="More for ${name}">⋯</button>
+      ${open ? `<div class="who-more btns" data-more>
+        ${heats ? "" : `<label class="btn">Colour<input type="color" value="${esc(p.color)}" data-field="color" aria-label="Colour for ${name}"></label>`}
+        <input type="file" accept="audio/*" hidden><button class="btn" data-clip="pick">${has ? "Replace recording" : "Add recording"}</button>
+        ${has ? `<button class="btn" data-clip="play">Play</button><button class="btn" data-clip="clear">Delete recording</button>` : ""}
+        <button class="btn danger" data-clip="remove">Delete pilot</button>
+        <p>A recording of up to 16 KiB is played instead of the name in the callouts.${heats ? " In heats a pilot has the colour of their channel." : ""}</p></div>` : ""}</div>`;
+  }).join(""));
+  morph($("pilotlist"), prefs.profiles.map(p => `<option value="${esc(p.name)}"></option>`).join(""));
+  renderHeatSet(); renderChannels();
+  for (const i of document.querySelectorAll("#profiles .inp input,#chbox input")) if (i !== document.activeElement) i.value = i.defaultValue;
 }
-function showPilot(i, p) {
-  prefs.names[i] = p?.name || `Pilot ${i + 1}`;
-  prefs.colors[i] = p?.color || COLORS[i];
-  const input = document.querySelector(`[data-name="${i}"]`);
-  if (input) { input.value = prefs.names[i]; input.closest(".ch").style.setProperty("--c", prefs.colors[i]); }
+// The heats, to look over and change: tap a pilot, then the place they should have.
+function renderHeatSet() {
+  const on = seatsOn(), who = moving && profile(moving);
+  if (!heatsOn() || !on.length) { moving = null; return morph($("heatbox"), ""); }
+  morph($("heatbox"), `<section class="sec" id="s-heats"><h2>Heats</h2>
+    <p>${hereNow().length} pilots share ${on.length} channel${on.length > 1 ? "s" : ""}, so they take turns: ${prefs.heats.map((_, h) => heatName(h)).join(", ")}, then A again. Everyone keeps their channel.</p>
+    <div class="hset-bar"><span role="status">${who ? `<b>${esc(who.name)}</b>: tap the new place` : "Tap a pilot to move them."}</span><button class="btn" data-act="shuffle">Shuffle</button></div>
+    <div class="hset">${prefs.heats.map((x, h) => `<div class="card"><div class="hset-h">Heat ${heatName(h)}</div>${on.map(s => { const p = profile(x[s]);
+      return `<button class="hspot ${p ? "" : "free"}" data-spot="${h}:${s}" style="--c:${prefs.colors[s]}" aria-pressed="${!!p && p.id === moving}" ${p || who ? "" : "disabled"}><small class="chip t">${label(st.slots[s].mhz)}</small><span>${p ? esc(p.name) : who ? "Move here" : "Free"}</span></button>`; }).join("")}</div>`).join("")}</div></section>`);
 }
-function setSeat(i, id) {
-  prefs.seatProfiles[i] = id;
-  showPilot(i, profile(id));
-  syncSeat(i);
+function tapSpot(spot) {
+  const [h, s] = spot.split(":").map(Number), id = prefs.heats[h][s];
+  if (!moving) moving = id || null;
+  else { if (id !== moving) movePilot(moving, h, s); moving = null; }
+  renderPilots();
 }
-function updateSeats(p) {
-  prefs.seatProfiles.forEach((v, i) => { if (v === p.id) showPilot(i, p); });
-  savePrefs(); renderPilots();
-}
-function editChannel(i, field, value) {
-  const p = profile(prefs.seatProfiles[i]);
-  if (p) { p[field] = value; updateSeats(p); }
-  else {
-    showPilot(i, {name: prefs.names[i], color: prefs.colors[i], [field]: value});
-    savePrefs();
-  }
+function renderChannels() {
+  const box = $("chbox");
+  if (!draft) return morph(box, `<p class="empty">${noChannelsYet()}</p>`);
+  // The trigger is Detection's: a channel is changed here when it is turned on or off, or moves.
+  const dirty = st?.slots ? draft.map((d, i) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz) : [], any = dirty.some(Boolean) ? "" : "disabled";
+  // The first band that has the frequency is the one shown (5880 MHz is R7 and F8).
+  const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x}</option>`).join("")}</optgroup>`).join("")
+    + (label(mhz) === `${mhz}` && mhz ? `<option value="${mhz}" selected>${mhz} MHz</option>` : "");
+  const heats = heatsOn(), flies = i => prefs.heats.map(x => profile(x[i])?.name).filter(Boolean).map(esc).join(", ");
+  morph(box, `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8<span class="long"> channels</span> on</b>
+    <div class="btns"><button class="btn" data-act="discard" ${any}>Discard</button><button class="btn dark" data-act="savech" ${any}>Send to timer</button></div></div>
+    <div class="ch colh" aria-hidden="true"><span></span><span></span><span>${heats ? "Pilots" : "Pilot"}</span><span>Channel, MHz</span></div>
+    ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${dirty[i] ? "dirty" : ""}" style="--c:${prefs.colors[i]}">
+      ${sw(d.on, `data-chon="${i}"`, `Channel ${i + 1} on`)}
+      <button class="swatch" data-color="${i}" aria-label="Change colour"></button>
+      ${heats ? `<span class="ch-who">${flies(i)}</span>` : `<span class="inp"><input value="${esc(profile(prefs.seatProfiles[i])?.name || "")}" placeholder="Pilot ${i + 1}" data-name="${i}" list="pilotlist" aria-label="Pilot on channel ${i + 1}" maxlength="20" autocomplete="off"></span>`}
+      <span class="inp band"><select data-mhz="${i}" aria-label="Video channel ${i + 1}">${opts(d.mhz)}</select></span></div>`).join("")}</div>`);
+  draft.forEach((d, i) => { box.querySelector(`[data-mhz="${i}"]`).value = d.mhz; });
 }
 async function clipAction(el) {
-  const row = el.closest("[data-pilot]"), id = row.dataset.pilot, p = profile(id);
+  const id = pilotOpen, row = el.closest("[data-more]"), p = profile(id);
   switch (el.dataset.clip) {
     case "pick": row.querySelector("input[type=file]").click(); break;
     case "play": {
@@ -2701,11 +2974,10 @@ async function clipAction(el) {
     }
     case "clear": await changeClip(id, null); break;
     case "remove":
-      if (!confirm(`Delete ${p.name} and their clip?`)) return;
+      if (!confirm(`Delete ${p.name}${clips.has(id) ? " and their clip" : ""}? Rounds already flown keep the name.`)) return;
       if (clips.has(id)) { await voiceData(id, null); clips.delete(id); }
       prefs.profiles = prefs.profiles.filter(x => x.id !== id);
-      prefs.seatProfiles.forEach((v, i) => { if (v === id) setSeat(i, ""); });
-      savePrefs(); renderPilots();
+      pilotOpen = moving = null; savePrefs(); arrange(); renderPilots();
   }
 }
 function renderPack() {
@@ -2723,7 +2995,7 @@ function setPages() {
   return [["pilots", "Pilots"], ["detect", "Detection"], ["race", "Race"], ["callouts", "Callouts"], ["power", "Battery and power"],
     ...(direct() ? [["timer", "Timer"], ["system", "System"]] : [["link", "Connection"], ["update", "Firmware"]])];
 }
-const PAGE_OF = {channels: "pilots", start: "race", battery: "power", saving: "power", wifi: "link", leds: "timer"};
+const PAGE_OF = {channels: "pilots", heats: "pilots", start: "race", battery: "power", saving: "power", wifi: "link", leds: "timer"};
 let setPage = sessionStorage.getItem("setPage") || "pilots";   // the page open
 let setList = true;   // below 1000 px wide the list and a page take turns: the list first
 const setNarrow = matchMedia("(max-width:1000px)");
@@ -2733,7 +3005,7 @@ const setIcon = d => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none
 function pageIcon(id) {
   const p = power(), L = st?.link;
   switch (id) {
-    case "pilots": return `<span class="seats">${Array.from({length: 8}, (_, i) => `<i${st?.slots?.[i]?.on ? ` style="--c:${prefs.colors[i]}"` : ""}></i>`).join("")}</span>`;
+    case "pilots": return st?.slots ? seatDots(upNow(), inAir()) : seatDots({});
     case "detect": return setIcon(`<path d="M3 18h4c3 0 3-12 5-12s2 12 5 12h4"/><path d="M3 11h4M17 11h4"/>`);
     case "race": return setIcon(`<path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>`);
     case "callouts": return setIcon(`<path d="M11 5 6.5 9H3v6h3.5L11 19z"/>${prefs.callouts.on ? `<path d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/>` : `<path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>`}`);
@@ -2749,7 +3021,7 @@ const CHEV = `<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill=
 function pageSum(id) {
   const on = (st?.slots || []).filter(x => x.on), D = st?.detect, c = prefs.callouts, p = power(), f = fmtNow();
   switch (id) {
-    case "pilots": return !st?.slots ? "" : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
+    case "pilots": return !st?.slots ? "" : heatsOn() ? `${hereNow().length} pilots in ${prefs.heats.length} heats` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
     case "detect": return !st || D === null ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
     case "race": return `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? (c.time ? "Names and lap times" : "Names") : "Off";
@@ -2783,34 +3055,19 @@ function renderSettings() {
   if (st && direct() && !tmr && !tmrBusy) loadTimer();
   if (st && !direct() && !stn && !stnBusy) loadStation();
   if (!setPages().some(([p]) => p === setPage)) setPage = setPages()[0][0];
-  // The trigger is Detection's: a channel is changed here when it is turned on or off, or moves.
-  const dirty = draft && st?.slots ? draft.map((d, i) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz) : [];
-  // The first band that has the frequency is the one shown (5880 MHz is R7 and F8).
-  const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x}</option>`).join("")}</optgroup>`).join("")
-    + (label(mhz) === `${mhz}` && mhz ? `<option value="${mhz}" selected>${mhz} MHz</option>` : "");
   const c = prefs.callouts, via = direct() ? "on the timer" : "on the timer over the gate link";
   const page = (id, html) => `<div class="spage" data-page="${id}" ${id === setPage ? "" : "hidden"}>${html}</div>`;
   $("main").innerHTML = `<div class="settings ${setList && setNarrow.matches ? "list" : ""}" id="setwrap">
     <nav class="snav" aria-label="Settings"><h1>Settings</h1><div class="snavl">${setPages().map(([id, t]) => `<button data-goto="${id}" aria-current="${id === setPage ? "page" : "false"}"><span class="ico" data-ico="${id}">${pageIcon(id)}</span><span class="nm"><b>${t}</b><small data-sum="${id}">${pageSum(id)}</small></span>${CHEV}</button>`).join("")}</div></nav>
     <div class="scontent"><button class="sback" data-act="setback"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Settings</button>
-    ${page("pilots", `<section class="sec" id="s-pilots"><h2>Pilots</h2><p>Who flies on which video channel. Channels are saved ${via}, names and colours in this browser.</p>
-      ${draft ? `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8<span class="long"> channels</span> on</b>
-        <div class="btns"><button class="btn" data-act="discard" ${dirty.some(Boolean) ? "" : "disabled"}>Discard</button><button class="btn dark" data-act="savech" ${dirty.some(Boolean) ? "" : "disabled"}>Send to timer</button></div></div>
-        <div class="ch colh" aria-hidden="true"><span></span><span></span><span>Pilot</span><span>Channel, MHz</span></div>
-        ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${dirty[i] ? "dirty" : ""}" style="--c:${prefs.colors[i]}">
-          ${sw(d.on, `data-chon="${i}"`, `Channel ${i + 1} on`)}
-          <button class="swatch" data-color="${i}" aria-label="Change colour"></button>
-          <span class="inp"><input value="${esc(prefs.names[i])}" data-name="${i}" list="pilotlist" aria-label="Pilot on channel ${i + 1}" maxlength="20" autocomplete="off"></span>
-          <span class="inp band"><select data-mhz="${i}" aria-label="Video channel ${i + 1}">${opts(d.mhz)}</select></span></div>`).join("")}</div>
-        <datalist id="pilotlist"></datalist>`
-      : `<p class="empty">${noChannelsYet()}</p>`}
-    </section>
-    <section class="sec" id="s-people"><h2>Saved pilots</h2>
-      <p>People you often fly with. Type a saved name on a channel to put them there with their colour. A recorded clip (up to 16 KiB) is spoken instead of the name.</p>
-      <div class="card"><div id="profiles"></div>
-      <form class="pilot btns" id="newPilot"><span class="inp"><input required maxlength="20" placeholder="Pilot name" aria-label="New pilot name"></span>
+    ${page("pilots", `<section class="sec" id="s-pilots"><h2>Pilots</h2><p>Switch on who flies today. Kept in this browser.</p>
+      <div class="card" id="pcard"><div id="profiles"></div>
+      <form class="who-add" id="newPilot"><span class="inp"><input required maxlength="20" placeholder="Name" aria-label="New pilot name" autocomplete="off"></span>
         <button class="btn">Add pilot</button></form></div>
-    </section>`)}
+    </section>
+    <div id="heatbox"></div>
+    <section class="sec" id="s-channels"><h2>Channels</h2><p>The video channels the timer listens to. Saved ${via}.</p>
+      <div id="chbox"></div><datalist id="pilotlist"></datalist></section>`)}
     ${page("detect", `<section class="sec" id="s-detect"><h2>Detection</h2><p>How the timer decides that a pilot passed the gate. Saved on the timer${direct() ? "" : ", over the gate link"}.</p>
       <div id="detbox"></div></section>`)}
     ${page("race", raceSection())}
@@ -3916,7 +4173,7 @@ document.addEventListener("click", e => {
   if ($("upnotes") && !$("upnotes").hidden && !d("#upnotes") && !d("[data-act=upnotes]")) closeUpNotes();
   if (t.classList.contains("psheet") || d("[data-pact=close]")) { sheetSeat = null; renderSheet(); return; }
   if (d("[data-pact=rules]")) { rulesOpen = !rulesOpen; document.querySelector(".rulespop").hidden = !rulesOpen; d("[data-pact=rules]").setAttribute("aria-expanded", rulesOpen); return; }
-  if ((el = d("[data-pseat]"))) { sheetSeat = +el.dataset.pseat; renderSheet(); return; }
+  if ((el = d("[data-pseat]"))) { sheetSeat = el.dataset.pseat; renderSheet(); return; }
   if ((el = d("[data-nav]"))) {   // the tabs, and the brand for the timing view
     e.preventDefault();
     const k = el.dataset.nav === "home" ? mode : el.dataset.nav;
@@ -3947,7 +4204,8 @@ document.addEventListener("click", e => {
       if (prefs.callouts.on) say(wasActive ? "New session" : "Practice started", [wasActive ? "new_session" : "practice_started"]);
     }
     else if (a === "holeshot") setFormat({holeshot: !fmtNow().holeshot});
-    else if (a === "discard") { draft = null; renderSettings(); }
+    else if (a === "discard") { draft = st.slots.map(s => ({...s})); renderPilots(); }
+    else if (a === "shuffle") { moving = null; shuffleHeats(); renderPilots(); }
     else if (a === "setback") closePage();
     else if (a === "calall") command("cmd=calibrate&seat=all&step=floor").catch(() => {});
     else if (a === "calcancel") command("cmd=calibrate&seat=all&step=cancel").catch(() => {});
@@ -4010,8 +4268,16 @@ document.addEventListener("click", e => {
     const k = el.dataset.cstep, [lo, hi, step] = k === "minLap" ? [1000, 60000, 500] : [10000, 600000, 10000];
     prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); renderTiming(); return;
   }
-  if ((el = d("[data-chon]"))) { const x = draft[+el.dataset.chon]; x.on = !x.on; renderSettings(); return; }
-  if ((el = d("[data-color]"))) { const i = +el.dataset.color; editChannel(i, "color", COLORS[(COLORS.indexOf(prefs.colors[i]) + 1) % COLORS.length]); return; }
+  if ((el = d("[data-chon]"))) { const x = draft[+el.dataset.chon]; x.on = !x.on; renderPilots(); return; }
+  if ((el = d("[data-color]"))) {
+    const i = +el.dataset.color, p = profile(prefs.seatProfiles[i]), c = COLORS[(COLORS.indexOf(prefs.colors[i]) + 1) % COLORS.length];
+    if (p) p.color = c; else prefs.colors[i] = c;
+    savePrefs(); arrange(); renderPilots(); return;
+  }
+  if ((el = d("[data-here]"))) { const p = profile(el.dataset.here); p.here = !p.here; moving = null; savePrefs(); arrange(); renderPilots(); return; }
+  if ((el = d("[data-pmore]"))) { pilotOpen = pilotOpen === el.dataset.pmore ? null : el.dataset.pmore; renderPilots(); return; }
+  if ((el = d("[data-spot]"))) { tapSpot(el.dataset.spot); return; }
+  if ((el = d("[data-heatgo]"))) { prefs.heatNext = +el.dataset.heatgo; savePrefs(); renderTiming(); return; }
   if (d("#live")) { openPop($("pop").hidden); return; }
   if (d("[data-alerts]")) { openPop(true); return; }
   if (!d("#pop")) openPop(false);
@@ -4038,33 +4304,29 @@ document.addEventListener("submit", e => {
   e.preventDefault();
   const input = e.target.querySelector("input"), name = input.value.trim();
   if (!name) return toast("Enter a pilot name");
-  const id = `pilot-${Date.now()}`;
-  prefs.profiles.push({id, name, color: COLORS[prefs.profiles.length % COLORS.length]});
-  input.value = ""; savePrefs(); renderPilots();
+  const p = prefs.profiles.find(x => sameName(x.name, name));
+  if (p) { p.here = true; toast(`${p.name} is already in the list`); } else addPilot(name);
+  input.value = ""; savePrefs(); arrange(); renderPilots();
 });
 document.addEventListener("change", e => {
   const t = e.target, row = t.closest("[data-pilot]");
   if (row) {
-    const p = profile(row.dataset.pilot);
+    const p = profile(row.dataset.pilot), v = t.value.trim();
     if (t.type === "file") {
       if (t.files.length) changeClip(p.id, t.files[0]).catch(voiceError);
       t.value = "";
-    } else {
-      p[t.dataset.field] = t.value.trim() || p[t.dataset.field];
-      t.value = p[t.dataset.field]; updateSeats(p);
-    }
-  } else if (t.dataset.seat) {
-    setSeat(+t.dataset.seat, t.value); savePrefs();
+    } else if (t.dataset.field === "color") p.color = v;
+    else if (prefs.profiles.some(x => x !== p && sameName(x.name, v))) toast(`There is already a pilot called ${v}`);
+    else if (v) p.name = v;
+    savePrefs(); arrange(); renderPilots();
+    if (t.dataset.field === "name") t.value = p.name;
   } else if (t.dataset.gap) {
     t.value = Math.max(0, Math.min(1000, +t.value));
     prefs.callouts[t.dataset.gap] = +t.value; savePrefs();
   } else if (t.dataset.name) {
-    const i = +t.dataset.name, v = t.value.trim(), saved = prefs.profiles.find(p => p.name.toLowerCase() === v.toLowerCase());
-    if (saved) { setSeat(i, saved.id); savePrefs(); }
-    else { if (prefs.seatProfiles[i]) { prefs.seatProfiles[i] = ""; syncSeat(i); } editChannel(i, "name", v || `Pilot ${i + 1}`); }
+    seatName(+t.dataset.name, t.value.trim()); renderPilots(); t.value = t.defaultValue;
   }
-  else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderSettings(); }
-  else if (t.dataset.thr) { const v = +t.value; if (Number.isFinite(v)) draft[+t.dataset.thr].t = v; renderSettings(); }
+  else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderPilots(); }
   else if (t.id === "upfile") { upFile(t.files[0]); t.value = ""; }
   else if (t.id === "stfile") { stFile(t.files[0]); t.value = ""; }
   else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); speechSynthesis.cancel(); testCallout(); }
@@ -4096,7 +4358,7 @@ async function loop() {
     const slots = JSON.stringify(st?.slots || null);
     if (slots !== lastSlots || (st?.via ?? null) !== lastVia) {
       lastSlots = slots; lastVia = st?.via ?? null;
-      if (view === "timing") renderTiming(); else if (view === "signal") renderSignal(); else if (!draft || !st?.slots) { renderSettings(); pollHw(); }
+      if (view === "timing") renderTiming(); else if (view === "signal") renderSignal(); else if (!draft || !st?.slots) { renderSettings(); pollHw(); } else renderPilots();
     }
     prefetchSeat();
     tendPack();
