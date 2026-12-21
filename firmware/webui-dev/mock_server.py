@@ -43,6 +43,12 @@ and, with --gate, the base station resting (a poll about every 2 s):
 
 With --gate it also runs the timer's firmware update (mock_ota.py, which
 says how to make one fail), and --published DIR stands in for GitHub.
+And a LapRF client (LiveTime) connected, and running its race (0, 1 staged, 2 running):
+
+    curl -X POST 'http://localhost:8080/mock/laprf?client=1&race=2'
+
+The timer's race session (rounds, format, auto-start) follows src/race_logic.h,
+in mock_race.py beside this file.
 
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
@@ -60,6 +66,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I too
 import mock_ota  # noqa: E402
+from mock_race import Session  # noqa: E402
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
@@ -122,8 +129,8 @@ class Board:
         self.sim_ms = 0
         self.offline_until = 0.0
         self.run = self.rng.randrange(1, 65536)
-        self.race = 0
-        self.start_ms = 0
+        self.session = Session()   # in the timer's RAM: gone after a restart
+        self.laprf = {"client": False, "race": 0}
         self.name = "001"
         self.drop = 256
         self.min_lap = MIN_LAP_MS
@@ -170,8 +177,8 @@ class Board:
                 elif r < s["t"] - self.drop:
                     self.crossing[i] = None
                     self.pass_(i, c[1], c[0])
-        if self.race == 1 and self.sim_ms >= self.start_ms:
-            self.race = 2
+            if self.sim_ms % 100 == 0:
+                self.session.step(self.sim_ms, self.rng.randrange(1 << 30), self.laprf["race"] != 0)
 
     def pass_(self, i, at, peak):
         last = self.last_pass[i]
@@ -180,7 +187,8 @@ class Board:
         self.last_pass[i] = at
         self.passes.append({"n": self.next_id, "boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak})
         self.next_id += 1
-        self.passes = self.passes[-64:]
+        self.passes = self.passes[-512:]
+        self.session.pass_(i, at)
 
     def offline(self):
         return time.monotonic() < self.offline_until
@@ -237,8 +245,11 @@ class Board:
         self.polls += 5
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
         out = {"via": "gate" if self.gate else "timer", "run": self.run, "link": None,
-               "timer": {"boot": self.run, "race": self.race, "now": now, "start": self.start_ms, "seats": seats,
+               "timer": {"boot": self.run, "race": self.session.timer_race(), "now": now,
+                         "start": self.session.rounds[-1]["start"] if self.session.rounds else 0, "seats": seats,
+                         "utc": int(time.time() * 1000) if self.gps()["fix"] else None, "laprf": dict(self.laprf),
                          "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps(), "saving": dict(self.saving)},
+               "race": self.session.json(),
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
                "cmd": {"pending": 0, "failed": 0, "error": None}}
         if self.gate:
@@ -431,6 +442,10 @@ class Handler(BaseHTTPRequestHandler):
                 if "timer" in q:
                     self.ota.timer["id"] = q["timer"]
             return self.send(200, "ota mock set\n", "text/plain")
+        if path == "/mock/laprf":
+            q = parse_qs(url.query)
+            b.laprf = {"client": q.get("client", ["1"])[0] != "0", "race": int(q.get("race", ["0"])[0])}
+            return self.send(200, f"laprf {b.laprf}\n", "text/plain")
         if path == "/mock/idle":
             b.idle = parse_qs(url.query).get("on", ["1"])[0] != "0"
             return self.send(200, f"idle {b.idle}\n", "text/plain")
@@ -444,8 +459,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.cmd(self.form())
             if path == "/api/ota" and b.gate:
                 f = self.form()
-                if f.get("action") == "start":
-                    why = self.ota.begin()
+                if f.get("action") == "start":   # the timer refuses while a round or an auto-start countdown runs
+                    st_ = b.session.state
+                    why = ("auto-start is counting down to the next round: stop it first" if st_ == "waiting"
+                           else "LiveTime runs a race: stop it first" if b.laprf["race"]
+                           else "a race is running" if st_ != "idle" else self.ota.begin())
                     return self.ok(why is None, why or "")
                 if f.get("action") == "cancel":
                     self.ota.cancel()
@@ -519,15 +537,27 @@ class Handler(BaseHTTPRequestHandler):
         """POST /api/cmd, checked like gate::setSlotArgs."""
         b = self.board
         what = f.get("cmd")
-        if what == "start":
-            delay = int(f.get("delay", "0")) if f.get("delay", "0").isdigit() else -1
-            if not 0 <= delay <= 60000:
-                return self.ok(False, "delay must be 0-60000 ms")
-            b.race, b.start_ms = 1, b.now_ms() + delay
+        if what == "start":   # no delay: the format's random one
+            se = b.session
+            if b.laprf["race"]:
+                return self.ok(False, "a LapRF client (LiveTime) runs a race")
+            if se.busy():
+                return self.ok(False, "a round is staged or running")
+            d = f.get("delay")
+            delay = se.delay_for(b.rng.randrange(1 << 30)) if d is None else int(d) if d.isdigit() else -1
+            final = f.get("final") == "1"
+            laps = int(f["laps"]) if final and f.get("laps", "").isdigit() else 0
+            if not se.start(b.now_ms(), delay, final, laps):
+                return self.ok(False, "delay must be 0-60000 ms, a final's laps 1-50")
             return self.ok()
         if what == "stop":
-            b.race = 0
+            b.session.stop(b.now_ms())
             return self.ok()
+        if what == "format":
+            err = b.session.set_format(f)
+            return self.ok(err is None, err)
+        if what == "session":
+            return self.ok() if b.session.clear() else self.ok(False, "not while a round is staged or runs")
         if what == "power":   # what is left out stays; 64 mA and 16 mV steps, rounded down
             ps = dict(b.psettings)
             try:
