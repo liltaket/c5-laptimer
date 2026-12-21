@@ -88,12 +88,12 @@ struct Timer {
         state.session.id = session.id();
         size_t m = station.reply(q, state, 1, out, sx::kMaxPayload);
         if (!older || !m) return m;
-        // A timer from before: its status ends before the race part, and it
-        // has no race replies.
+        // A timer from before: its status ends before the race part (7 bytes)
+        // and the battery percent after it (1), and it has no race replies.
         lorapkt::Packet r;
         lorapkt::decode(out, m, r);
         if (r.type == lorapkt::kTypeGateRace) return 0;
-        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 7);
+        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 8);
         return lorapkt::encode(r.type, r.seq, r.body, r.len, out, sx::kMaxPayload);
     }
 };
@@ -772,10 +772,10 @@ static void testBridgePasses() {
     take();
     CHECK(got.size() == 1);
     a.loseDown = false;
-    a.run(1000);
+    a.run(2000);   // longer than the base station's polls apart while the link is down
     take();
     CHECK(got.size() == 3 && got[1].seat == 2 && got[2].seat == 2);
-    CHECK(got[1].ageMs >= 15900 && got[1].ageMs <= 16100 && got[1].ageMs - got[2].ageMs == 5000);
+    CHECK(got.size() == 3 && got[1].ageMs >= 16900 && got[1].ageMs <= 17100 && got[1].ageMs - got[2].ageMs == 5000);
 
     // The client connects again: nothing twice, only what is made after.
     feed.connected(a.now);
