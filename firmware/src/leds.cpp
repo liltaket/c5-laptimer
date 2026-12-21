@@ -76,9 +76,42 @@ struct State {
 };
 State* st;
 
-void send() {
+void send(const uint8_t* grb) {
     rmt_transmit_config_t cfg = {};
-    if (rmt_transmit(channel, encoder, st->pixels, sizeof st->pixels, &cfg) == ESP_OK) rmt_tx_wait_all_done(channel, 50);
+    if (rmt_transmit(channel, encoder, grb, 3 * sig::kLeds, &cfg) == ESP_OK) rmt_tx_wait_all_done(channel, 50);
+}
+
+// The RMT channel for the LED data, set up once.
+bool rmtUp() {
+    if (channel) return true;
+    rmt_tx_channel_config_t tx = {};
+    tx.gpio_num = (gpio_num_t)board::kLedData;
+    tx.clk_src = RMT_CLK_SRC_DEFAULT;
+    tx.resolution_hz = 10 * 1000 * 1000;
+    // All four RMT memory blocks (nothing else uses the RMT). A frame is 408
+    // symbols, so the interrupt refills half the memory as it goes; a late
+    // refill is a reset mid-frame to the LEDs, and they light wrong ones.
+    // With one block it had about 30 us for each refill, now about 120 us.
+    tx.mem_block_symbols = 4 * 48;
+    tx.trans_queue_depth = 1;
+    rmt_bytes_encoder_config_t bytes = {};
+    bytes.bit0.level0 = 1;
+    bytes.bit0.duration0 = 3;
+    bytes.bit0.level1 = 0;
+    bytes.bit0.duration1 = 9;
+    bytes.bit1.level0 = 1;
+    bytes.bit1.duration0 = 8;
+    bytes.bit1.level1 = 0;
+    bytes.bit1.duration1 = 5;
+    bytes.flags.msb_first = 1;
+    rmt_channel_handle_t c = nullptr;
+    if (rmt_new_tx_channel(&tx, &c) != ESP_OK || rmt_new_bytes_encoder(&bytes, &encoder) != ESP_OK ||
+        rmt_enable(c) != ESP_OK) {
+        ESP_LOGE(kTag, "RMT for the LEDs failed");
+        return false;
+    }
+    channel = c;
+    return true;
 }
 
 void tone(uint16_t hz) {
@@ -103,6 +136,8 @@ uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 // long after outside power comes, not charging with charging on is shown
 // as charging.
 constexpr uint32_t kChargeStartMs = 6000;
+// At start the LEDs wait this long at most for the power source.
+constexpr uint32_t kSourceWaitMs = 3000;
 
 bool outside(const hw::Power& p) { return p.source == hw::Source::Poe || p.source == hw::Source::Usb; }
 
@@ -178,7 +213,11 @@ void task(void*) {
     bool wasOnline = false, wasLinked = false;
     uint32_t sentMs = 0, linkedMs = 0, outsideMs = 0;
     bool hot = false, wasOutside = false;
-    st->player.boot(nowMs());
+    // Dark until the power source is known (or this long), so the first
+    // light is the right one, and fades in.
+    const uint32_t startMs = nowMs();
+    bool started = false;
+    st->player.hold();
     for (;;) {
         Settings s = snapshot();
         sig::Look look;
@@ -202,6 +241,10 @@ void task(void*) {
         status.baseLost = !online && baseLost(now);
         hw::Power p;
         power::snapshot(p);
+        if (!started && (p.source != hw::Source::Unknown || now - startMs >= kSourceWaitMs)) {
+            st->player.fadeIn(now);
+            started = true;
+        }
         float elevation;
         bool sunKnown = sun(now, &elevation);
         look.maxLevel = (uint8_t)daylight::maxLevel(p.source == hw::Source::Poe, sunKnown, elevation);
@@ -240,7 +283,7 @@ void task(void*) {
         // data line left a wrong colour.
         if (memcmp(st->frame.grb, st->pixels, sizeof st->pixels) || now - sentMs >= 1000) {
             memcpy(st->pixels, st->frame.grb, sizeof st->pixels);
-            send();
+            send(st->pixels);
             sentMs = now;
         }
         if (st->frame.toneHz != st->toneHz) {
@@ -275,6 +318,11 @@ struct Stored {
 
 }  // namespace
 
+void dark() {
+    static const uint8_t kDark[3 * sig::kLeds] = {};
+    if (rmtUp()) send(kDark);
+}
+
 void begin() {
     void* mem = heap_caps_calloc_prefer(1, sizeof(State), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
     if (!mem) {
@@ -293,31 +341,7 @@ void begin() {
     }
     if (current.brightness > 100) current.brightness = 100;
 
-    rmt_tx_channel_config_t tx = {};
-    tx.gpio_num = (gpio_num_t)board::kLedData;
-    tx.clk_src = RMT_CLK_SRC_DEFAULT;
-    tx.resolution_hz = 10 * 1000 * 1000;
-    // All four RMT memory blocks (nothing else uses the RMT). A frame is 408
-    // symbols, so the interrupt refills half the memory as it goes; a late
-    // refill is a reset mid-frame to the LEDs, and they light wrong ones.
-    // With one block it had about 30 us for each refill, now about 120 us.
-    tx.mem_block_symbols = 4 * 48;
-    tx.trans_queue_depth = 1;
-    rmt_bytes_encoder_config_t bytes = {};
-    bytes.bit0.level0 = 1;
-    bytes.bit0.duration0 = 3;
-    bytes.bit0.level1 = 0;
-    bytes.bit0.duration1 = 9;
-    bytes.bit1.level0 = 1;
-    bytes.bit1.duration0 = 8;
-    bytes.bit1.level1 = 0;
-    bytes.bit1.duration1 = 5;
-    bytes.flags.msb_first = 1;
-    if (rmt_new_tx_channel(&tx, &channel) != ESP_OK || rmt_new_bytes_encoder(&bytes, &encoder) != ESP_OK ||
-        rmt_enable(channel) != ESP_OK) {
-        ESP_LOGE(kTag, "RMT for the LEDs failed");
-        return;
-    }
+    if (!rmtUp()) return;
 
     ledc_timer_config_t timer = {};
     timer.speed_mode = LEDC_LOW_SPEED_MODE;

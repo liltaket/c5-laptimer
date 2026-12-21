@@ -233,29 +233,31 @@ static void bootAndReady() {
     sig::Frame f;
     sig::Status s;
     s.offline = true;
-    p.boot(0);
-    p.render(0, look(), s, f);
+    p.hold();                     // at start: dark until the fade-in
+    CHECK(p.render(0, look(), s, f) == 500);
     CHECK(litLeds(f) == 0 && f.toneHz == 0);
-    // A sweep round the ring at an even pace: LEDs light in ring order, a
-    // pair's two one after the other, and none goes out again.
-    int order[sig::kLeds], shown = 0;
-    for (uint32_t t = 0; t < sig::kBootMs; ++t) {
-        p.render(t, look(), s, f);
-        CHECK(offRing(f));
-        for (int i = sig::kRing[0].first; i < sig::kLeds; ++i)
-            if (on(f, i) && (shown == 0 || order[shown - 1] < i)) {
-                bool seen = false;
-                for (int k = 0; k < shown; ++k) seen |= order[k] == i;
-                if (!seen) order[shown++] = i;
-            }
-        CHECK(litLeds(f) == shown);
+    p.pass(0, 100);
+    p.render(200, look(), s, f);
+    CHECK(litLeds(f) == 0);       // nothing, not even a pass
+    // Then everything fades in, eased: never down, nothing outside the ring.
+    p.fadeIn(1000);
+    sig::Status idle;
+    int last = 0;
+    for (uint32_t t = 1000; t <= 1000 + sig::kFadeInMs; t += 10) {
+        CHECK(p.render(t, look(), idle, f) == (t < 1000 + sig::kFadeInMs ? sig::kFrameMs : 500));
+        int c[3];
+        rgb(f, seg(0), c);
+        CHECK(offRing(f) && c[2] >= last && c[2] <= kStill);
+        last = c[2];
     }
-    CHECK(shown == sig::kLeds - sig::kRing[0].first);
-    for (int k = 1; k < shown; ++k) CHECK(order[k] == order[k - 1] + 1);
-    p.render(sig::kBootMs - 1, look(), s, f);
-    CHECK(lit(f) == sig::kSegments);
-    p.render(2400, look(), s, f);
-    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // offline pattern after it
+    p.render(1000, look(), idle, f);
+    CHECK(litLeds(f) == 0);
+    p.render(1000 + sig::kFadeInMs / 2, look(), idle, f);
+    CHECK(lit(f) == sig::kSegments && !all(f, 0, 0, kStill));
+    p.render(1000 + sig::kFadeInMs, look(), idle, f);
+    CHECK(all(f, 0, 0, kStill));
+    p.render(4400, look(), s, f);
+    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // the offline pattern
     s.offline = false;
     p.ready(5000);
     p.render(5010, look(), s, f);
@@ -557,7 +559,6 @@ static void currentLimit() {
     sig::Lab lab;
     for (auto& led : lab.rgb) led[0] = led[1] = led[2] = 255;
     lab.level = 255;
-    p.boot(0);
     p.pass(0, 1000);
     p.raceState(1, 3000);
     p.raceState(0, 6000);

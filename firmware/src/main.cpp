@@ -136,6 +136,7 @@ extern "C" void app_main(void) {
     // Amplifier off before anything else; then the board's own parts, so the
     // board is reachable (status, log, update) even if the radio fails.
     c5lt::safePins();
+    leds::dark();
     c5lt::logBegin();
     auto heap = [](const char* step) {
         ESP_LOGW("boot", "%s: free %u, largest %u", step, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
