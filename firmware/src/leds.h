@@ -23,7 +23,7 @@ void setLights(Lights l);
 
 // The lab (ledlab.cpp, signals.h): shown at once, from any task. It ends by
 // itself kLabMs after the last lab(), or when the timer reaches kLabHotC.
-constexpr float kLabHotC = 80;
+constexpr float kLabHotC = 75;   // inside the temperature sensor's range (power.cpp: -10 to 80 C)
 void lab(const sig::Lab& l);
 void labOff();
 struct LabStatus {
