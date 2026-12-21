@@ -91,6 +91,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .brand .wm{display:flex;flex-direction:column;line-height:1.25}
 .brand .wm b{font-size:15px;font-weight:600;letter-spacing:-.015em}
 .brand .wm small{font-size:12.5px;color:var(--ink-3)}
+.brand .wm small:empty::before{content:"\a0"}   /* keeps its line before the first answer: the name does not jump */
 .tabs{position:relative;display:flex;flex-direction:column;gap:2px}
 /* the current tab's background is one marker that slides to the tab picked */
 .tabmark{position:absolute;left:0;right:0;top:0;border-radius:9px;background:var(--line-2);pointer-events:none;transition:transform .26s var(--ease),height .26s var(--ease)}
@@ -105,6 +106,8 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .si{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
 .si > span{display:flex;align-items:center;height:16px}
 .si small.warn{color:var(--warn)} .si small.bad{color:var(--stop)}
+.si.stale,.card.stale .hero,.card.stale .facts{filter:grayscale(1);opacity:.45;transition:opacity .3s var(--ease)}   /* last known, not now */
+.stalenote{margin:0;padding:10px 18px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .si small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--ink-3)}
 .stat b{display:block;width:9px;height:9px;border-radius:50%;background:var(--go)}
 .stat b.down{background:var(--stop)} .stat b.wait{background:var(--warn)}
@@ -643,6 +646,9 @@ function morph(el, html) {
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : el.animate(frames, {duration: ms, easing: "cubic-bezier(.3,.7,.2,1)"});
 // Where there is nothing to show because no channel is on: a way straight to the channels.
+// Before the timer's channels arrive: say only what is known.
+const noChannelsYet = () => !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : !st ? "Connecting…"
+  : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
 const NO_CHANNELS = `No channels are on. <a href="#settings" data-sec="channels">Turn some on in Settings</a>.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
@@ -673,10 +679,13 @@ const timerNow = () => st?.timer?.now != null ? st.timer.now + (performance.now(
 const boot = () => st?.timer?.boot || 0;
 const raceState = () => st?.timer?.race || 0;   // 0 stopped, 1 waiting for the start, 2 running
 let lastRace = null;               // {boot, t0, tEnd}: the race shown once it has stopped
-let prevRace = -1;
+let prevRace = -1, wasOnline = null;
 
+const READ_MS = 4000;   // a read that takes longer counts as no answer, so a silent timer does not still look online
 async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {cache: "no-store"} : {method: "POST", body, headers: {"Content-Type": "text/plain"}});
+  const r = await fetch(path, body === undefined ? {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}   // commands are never cut short: they could run twice
+    : {method: "POST", body, headers: {"Content-Type": "text/plain"}})
+    .catch(e => { throw e.name === "TimeoutError" ? new Error("No answer") : e; });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
@@ -710,6 +719,7 @@ async function refresh() {
     if (prevRace !== -1 && prevRace !== rs) { tone(rs ? 520 : 440, 200); renderPanel(); }
     prevRace = rs;
   } catch (e) { reachable = false; }
+  if (online() !== wasOnline) { wasOnline = online(); renderPanel(); }   // Start race follows whether the timer can be reached
   renderLink(); renderBattery();
 }
 
@@ -858,7 +868,7 @@ function rowEl(p) {
 }
 function renderBoard() {
   const box = $("rows"); if (!box || view !== "timing" || mode !== "race") return;
-  if (!st?.slots) { box.innerHTML = `<p class="empty">${!reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link."}</p>`; box.dataset.order = ""; return; }
+  if (!st?.slots) { box.innerHTML = `<p class="empty">${noChannelsYet()}</p>`; box.dataset.order = ""; return; }
   const v = raceView();
   if (!v.rows.length) { box.innerHTML = `<p class="empty">${NO_CHANNELS}</p>`; box.dataset.order = ""; return; }
   const first = new Map(); for (const [s, el] of rowEls) if (el.isConnected) first.set(s, el.getBoundingClientRect().top);
@@ -1011,7 +1021,7 @@ function tickPractice(fresh) {
   const v = practiceStats();
   $("p-time").textContent = clockParts(v.time)[0]; $("p-laps").textContent = v.total;
   $("p-fast").innerHTML = v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(prefs.names[v.fastSeat])}</small>` : "–";
-  const msg = !st?.slots ? (!reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.")
+  const msg = !st?.slots ? noChannelsYet()
     : !v.rows.length ? NO_CHANNELS : "";
   $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card
   if (msg) { if (box.dataset.msg !== msg) { box.innerHTML = `<p class="empty">${msg}</p>`; box.dataset.msg = msg; pEls.clear(); } return; }
@@ -1095,8 +1105,9 @@ const battMini = p => `<span class="pw ${p.low ? "low" : tempHeld(p) ? "cold" : 
 // The icons beside the connection on the status button: the timer's battery and GPS, when it reports them.
 function statusIcons() {
   const g = st?.timer?.gps, p = power(), gs = gpsState(g), w = p && battWords(p);
-  return (battShown(p) ? `<span class="si" title="Timer battery: ${w.head}, ${w.doing}">${battMini(p)}<small class="${p.low ? "bad" : tempHeld(p) ? "warn" : ""}">${w.word}</small></span>` : "")
-    + (g?.receiver ? `<span class="si" title="GPS: ${gs.word}"><span class="gp ${gs.cls}">${GPSI}</span><small class="${gs.cls === "ok" ? "" : gs.cls}">${gs.short}</small></span>` : "");
+  const [cls, was] = online() ? ["si", ""] : ["si stale", ", when last heard"];   // the timer is not heard now: grey, not current
+  return (battShown(p) ? `<span class="${cls}" title="Timer battery: ${w.head}, ${w.doing}${was}">${battMini(p)}<small class="${p.low ? "bad" : tempHeld(p) ? "warn" : ""}">${w.word}</small></span>` : "")
+    + (g?.receiver ? `<span class="${cls}" title="GPS: ${gs.word}${was}"><span class="gp ${gs.cls}">${GPSI}</span><small class="${gs.cls === "ok" ? "" : gs.cls}">${gs.short}</small></span>` : "");
 }
 // The status panel says how things are in a few words; the numbers behind them are under Settings.
 function battHero(p) {
@@ -1263,7 +1274,7 @@ function renderSignal() {
   $("main").innerHTML = `<div class="sig">
     <div class="sig-head"><div><h1>Signal</h1><p>Each channel's 5.8 GHz signal at the gate. A pass starts when it rises above the trigger level, so the trigger must sit clearly above the room level and clearly below a pass.</p></div>
       <div class="seg sm" id="sigseg" role="group" aria-label="View"><i></i><button data-sig="simple">Simple</button><button data-sig="graph">Graph</button></div></div>
-    ${!st?.slots ? `<p class="empty">Waiting for the timer's channels.</p>` : !on.length ? `<p class="empty">${NO_CHANNELS}</p>`
+    ${!st?.slots ? `<p class="empty">${noChannelsYet()}</p>` : !on.length ? `<p class="empty">${NO_CHANNELS}</p>`
       : `<div class="sigs">${on.map(p => `<div class="sc" data-sc="${p.seat}" style="--c:${p.c}">
         <div class="sc-top"><i class="cd big" style="--c:${p.c}"></i><b>${esc(p.name)}</b><small class="t">${label(p.mhz)} · ${p.mhz} MHz</small><span class="vw wait" data-k="pill">…</span></div>
         ${prefs.sigMode === "graph" ? `<canvas data-cv="${p.seat}" height="130"></canvas>
@@ -1431,11 +1442,12 @@ function renderBattery() {
   const ps = pwSettings(), live = online() && !!p;
   // The same words and bar as the status panel, then what the charger is doing.
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
-    : `<div class="hero">${battHero(p)}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
+    : `${live ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="hero">${battHero(p)}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
       <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown")}
         ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? `fault 0x${p.faults.toString(16).toUpperCase().padStart(2, "0")}` : p.charge_ma ? `${p.charge_ma} mA` : "")}
         ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, p.cold || p.hot ? "warn" : "", p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
         ${p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>`);
+  $("bstat").classList.toggle("stale", !!p && !live);
   const chg = document.querySelector("[data-pwr=charge]");
   if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.disabled = !live; }
   document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live);
@@ -1489,7 +1501,7 @@ function renderSettings() {
           <span class="inp"><input value="${esc(prefs.names[i])}" data-name="${i}" aria-label="Pilot name ${i + 1}" maxlength="20"></span>
           <span class="inp band"><select data-mhz="${i}" aria-label="Frequency ${i + 1}">${opts(d.mhz)}</select></span>
           <span class="inp thr"><input type="number" min="0" max="4096" step="10" value="${d.t}" data-thr="${i}" aria-label="Trigger level ${i + 1}"><em>trigger</em></span></div>`).join("")}</div>`
-      : `<p class="empty">${!reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link."}</p>`}
+      : `<p class="empty">${noChannelsYet()}</p>`}
     </section>
     <section class="sec" id="s-start"><h2>Race start</h2><p>The timer beeps the start a random time after Start race.</p>
       ${srow("Earliest start", null, `<span class="inp"><input type="number" min="0" max="30" step="1" value="${prefs.race.delayMin}" data-delay="delayMin"><em>s</em></span>`)}
