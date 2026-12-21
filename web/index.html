@@ -2357,6 +2357,8 @@ function say(text, {interrupt = false} = {}) {
 }
 const testCallout = () => callout({seat: 0, name: prefs.names[0], ms: 12400, test: true});
 
+// A lap time as the voice reads it: Swedish voices want a decimal comma.
+const spoken = ms => { const s = (ms / 1000).toFixed(1); return /^sv/i.test(voice()?.lang || "") ? s.replace(".", ",") : s; };
 // New passes: the pilot's name and lap, as the leaderboard counts it.
 function announce(list) {
   const c = prefs.callouts; if (!c.on || (!canSpeak && !usingPack() && !loadingPack)) return;
