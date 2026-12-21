@@ -9,15 +9,14 @@
 // failed (steady red), no network (slow amber blink): a cable is in but the
 // timer has no address. No cable is no error: a gate on LoRa runs without.
 // The charge gauge, on outside power with a battery: the ring lit up to the
-// battery's percent. While it charges it fills up to there, then stays lit
-// most of the time. Green charging, amber pre-charging (nearly empty), cyan
-// held off because it is too cold (its top LED blinks), white not charging,
-// the whole ring green when full.
+// battery's percent. While it charges it breathes: lit most of the time,
+// with a slow soft dip. Green charging, amber pre-charging (nearly empty),
+// cyan held off because it is too cold (its top segment blinks), white not
+// charging, the whole ring green when full.
 // The LED self-test walks the ring's segments in order, one a second: the
 // first red, every fifth green, the rest white, the ones done dim.
 // The lab (/ledlab) sets any colour per LED at any level, to find which LED
 // is where and which levels are right, until kLabMs after its last change.
-// Its frame is scaled down to keep the estimated current within budgetMa.
 // Power saving picks Lights: All, only the events (passes, race, turning
 // off, and a short error blip every kBlipEveryMs), or Off.
 // The beep setting silences everything but the self-test, which is asked
@@ -34,25 +33,29 @@ namespace sig {
 constexpr int kLeds = 17;
 // LEDs 0-3 stay dark (only the lab lights them). 4-16 are a ring on the top,
 // some in pairs side by side: each pair is one segment, so the ring is nine
-// evenly spread segments, drawn in this order.
+// evenly spread segments, drawn in this order. A sweep round the ring moves
+// at an even pace and lights a pair's two LEDs one after the other, each at
+// its own place (kPairApart of a segment apart).
 constexpr int kSegments = 9;
 struct Segment {
     uint8_t first, count;
 };
 constexpr Segment kRing[kSegments] = {{4, 1}, {5, 1}, {6, 2}, {8, 2}, {10, 1}, {11, 1}, {12, 1}, {13, 2}, {15, 2}};
+constexpr float kPairApart = 0.4f;
 // Full brightness, as a level of 255, by where the 5 V comes from and the
 // daylight (daylight.h): the day level in daylight, the night level in the
-// dark, between them in twilight. All 17 white at 255 would be about 1 A.
-// USB and the battery: at most about 200 mA, the board test firmware's limit.
+// dark, between them in twilight. Any frame is also scaled down to keep its
+// estimated current within budgetMa (below).
+// USB and the battery: 48, about 150 mA for the ring white.
 constexpr int kMaxLevel = 48, kNightLevel = 12;
-// PoE: at most about 500 mA. The PoE buck gives 2 A; the charger takes up
-// to 1.3 A.
-constexpr int kMaxLevelPoe = 128, kNightLevelPoe = 24;
+// PoE: full by day; the ring white would then be about 800 mA, so the
+// budget holds white to about 700.
+constexpr int kMaxLevelPoe = 255, kNightLevelPoe = 24;
 
 // The LEDs' current, estimated from a frame: about 20 mA per WS2812B channel
-// at 255 (the 200 mA above), and about 1 mA for each LED dark.
+// at 255, and about 1 mA for each LED dark.
 constexpr int kChannelMa = 20, kIdleMa = 1;
-// The lab's limits. PoE: the 2 A buck less the charger's 1.3 A.
+// The LEDs' current limits. PoE: the 2 A buck less the charger's 1.3 A.
 constexpr int kBudgetMa = 250, kBudgetMaPoe = 700;
 constexpr uint32_t kLabMs = 10 * 60 * 1000;
 
@@ -63,8 +66,8 @@ struct Lab {
 
 struct Look {
     uint8_t brightness = 100;   // percent of maxLevel
-    uint8_t maxLevel = kMaxLevel;   // daylight::maxLevel(); never above kMaxLevelPoe
-    uint16_t budgetMa = kBudgetMa;  // the lab's current limit: kBudgetMa or kBudgetMaPoe
+    uint8_t maxLevel = kMaxLevel;   // daylight::maxLevel()
+    uint16_t budgetMa = kBudgetMa;  // the current limit: kBudgetMa or kBudgetMaPoe
     uint8_t idle[3] = {0, 0, 255};
     const uint8_t (*pilot)[3] = nullptr;   // pilots colours, RGB
     int pilots = 0;
@@ -91,7 +94,7 @@ Error topError(const Status& s);
 struct Frame {
     uint8_t grb[3 * kLeds] = {};   // WS2812B order
     uint16_t toneHz = 0;           // 0: silent
-    bool limited = false;          // the lab's frame was scaled down to budgetMa
+    bool limited = false;          // scaled down to budgetMa
 };
 int estimateMa(const Frame& f);
 
@@ -129,7 +132,7 @@ private:
 };
 
 // Lengths, for the tests and leds.cpp.
-constexpr uint32_t kBootMs = kSegments * 75;
+constexpr uint32_t kBootMs = 900;
 constexpr uint32_t kReadyMs = 300;
 constexpr uint32_t kPassBeepMs = 120;
 constexpr uint32_t kStartMs = 2000;
@@ -138,8 +141,9 @@ constexpr uint32_t kTestTonesMs = 800;
 constexpr uint32_t kTestStepMs = 1000;
 constexpr uint32_t kTestWalkMs = kSegments * kTestStepMs;
 constexpr uint32_t kBlipEveryMs = 5000, kBlipMs = 1000;
-constexpr uint32_t kPulseMs = 1500;     // an unknown percent pulses
-constexpr uint32_t kFillMs = 1200;      // charging: filling up to the percent,
-constexpr uint32_t kFillEveryMs = 4000; // then lit until the next fill
+// Breathing: lit, then a dip to kBreathLow of the level and back over the
+// last kBreathDipMs of every kBreathMs.
+constexpr uint32_t kBreathMs = 5000, kBreathDipMs = 1400;
+constexpr float kBreathLow = 0.25f;
 
 }  // namespace sig

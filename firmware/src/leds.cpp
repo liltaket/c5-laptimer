@@ -260,7 +260,11 @@ void begin() {
     tx.gpio_num = (gpio_num_t)board::kLedData;
     tx.clk_src = RMT_CLK_SRC_DEFAULT;
     tx.resolution_hz = 10 * 1000 * 1000;
-    tx.mem_block_symbols = 48;
+    // All four RMT memory blocks (nothing else uses the RMT). A frame is 408
+    // symbols, so the interrupt refills half the memory as it goes; a late
+    // refill is a reset mid-frame to the LEDs, and they light wrong ones.
+    // With one block it had about 30 us for each refill, now about 120 us.
+    tx.mem_block_symbols = 4 * 48;
     tx.trans_queue_depth = 1;
     rmt_bytes_encoder_config_t bytes = {};
     bytes.bit0.level0 = 1;

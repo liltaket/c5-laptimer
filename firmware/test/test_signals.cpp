@@ -73,9 +73,16 @@ static void idleAndErrors() {
     p.render(1000, look(true, 50), ok, f);
     CHECK(all(f, 0, 0, sig::kMaxLevel / 2));
     sig::Look poe = look();
-    poe.maxLevel = sig::kMaxLevelPoe;   // on PoE: brighter
+    poe.maxLevel = sig::kMaxLevelPoe;   // on PoE: full by day
+    poe.budgetMa = sig::kBudgetMaPoe;
     p.render(1000, poe, ok, f);
-    CHECK(all(f, 0, 0, sig::kMaxLevelPoe));
+    CHECK(all(f, 0, 0, 255) && !f.limited);
+    p.render(1000, look(), ok, f);
+    CHECK(!f.limited);
+    sig::Look white = poe;              // the ring white at full: held to the budget
+    white.idle[0] = white.idle[1] = white.idle[2] = 255;
+    p.render(1000, white, ok, f);
+    CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMaPoe && sig::estimateMa(f) > sig::kBudgetMaPoe - 10);
     p.render(1000, look(true, 0), ok, f);
     CHECK(lit(f) == 0);
 
@@ -164,7 +171,23 @@ static void bootAndReady() {
     s.offline = true;
     p.boot(0);
     p.render(0, look(), s, f);
-    CHECK(lit(f) == 1 && f.toneHz == 0);
+    CHECK(litLeds(f) == 0 && f.toneHz == 0);
+    // A sweep round the ring at an even pace: LEDs light in ring order, a
+    // pair's two one after the other, and none goes out again.
+    int order[sig::kLeds], shown = 0;
+    for (uint32_t t = 0; t < sig::kBootMs; ++t) {
+        p.render(t, look(), s, f);
+        CHECK(offRing(f));
+        for (int i = sig::kRing[0].first; i < sig::kLeds; ++i)
+            if (on(f, i) && (shown == 0 || order[shown - 1] < i)) {
+                bool seen = false;
+                for (int k = 0; k < shown; ++k) seen |= order[k] == i;
+                if (!seen) order[shown++] = i;
+            }
+        CHECK(litLeds(f) == shown);
+    }
+    CHECK(shown == sig::kLeds - sig::kRing[0].first);
+    for (int k = 1; k < shown; ++k) CHECK(order[k] == order[k - 1] + 1);
     p.render(sig::kBootMs - 1, look(), s, f);
     CHECK(lit(f) == sig::kSegments);
     p.render(sig::kBootMs + 1, look(), s, f);
@@ -236,29 +259,33 @@ static void chargeGauge() {
     const int M = sig::kMaxLevel;
     s.charge = sig::Charge::Charging;
     s.batPct = 50;   // 5 of 9 segments
-    CHECK(p.render(0, look(), s, f) == 20);   // it fills up from the first segment
+    const uint32_t hold = sig::kBreathMs - sig::kBreathDipMs;
     int c[3];
-    rgb(f, seg(0), c);
-    CHECK(lit(f) == 1 && c[0] == 0 && c[1] == M && c[2] == 0);
-    p.render(sig::kFillMs / 2, look(), s, f);
-    CHECK(lit(f) == 3);
-    for (uint32_t t = sig::kFillMs; t < sig::kFillEveryMs; t += 50) {
-        uint32_t wait = p.render(t, look(), s, f);   // then stays lit, all of it at full level
+    for (uint32_t t = 0; t < hold; t += 50) {
+        uint32_t wait = p.render(t, look(), s, f);   // lit, steady, most of the time
         CHECK(lit(f) == 5 && all9(f, M));
-        CHECK(wait == (sig::kFillEveryMs - t < 500 ? sig::kFillEveryMs - t : 500));   // until the next fill
+        CHECK(wait == (hold - t < 500 ? hold - t : 500));   // asleep until the dip
     }
-    p.render(sig::kFillEveryMs, look(), s, f);
-    CHECK(lit(f) == 1);                       // and fills again
+    int lowest = M;
+    for (uint32_t t = hold; t < sig::kBreathMs; t += 10) {   // then a soft dip and back
+        CHECK(p.render(t, look(), s, f) == 20);
+        rgb(f, seg(0), c);
+        CHECK(lit(f) == 5 && c[0] == 0 && c[2] == 0 && all9(f, c[1]));
+        if (c[1] < lowest) lowest = c[1];
+    }
+    CHECK(lowest == (int)(M * sig::kBreathLow));
+    p.render(sig::kBreathMs, look(), s, f);
+    CHECK(all9(f, M));
     s.batPct = 0;
-    p.render(sig::kFillMs, look(), s, f);
+    p.render(0, look(), s, f);
     CHECK(lit(f) == 1);                       // never an empty ring
     s.batPct = 100;
-    p.render(sig::kFillMs, look(), s, f);
+    p.render(0, look(), s, f);
     CHECK(lit(f) == sig::kSegments);
 
     s.charge = sig::Charge::Pre;
     s.batPct = 5;
-    p.render(sig::kFillMs, look(), s, f);
+    p.render(0, look(), s, f);
     rgb(f, seg(0), c);
     CHECK(lit(f) == 1 && c[0] == M && c[1] == M * 120 / 255);   // amber
 
@@ -281,9 +308,9 @@ static void chargeGauge() {
     CHECK(lit(f) == 3);                       // its top segment blinks
 
     s.charge = sig::Charge::Charging;
-    s.batPct = -1;                            // percent unknown: the whole ring pulses
-    p.render(0, look(), s, f);
-    CHECK(all(f, 0, M / 5, 0));
+    s.batPct = -1;                            // percent unknown: the whole ring breathes
+    p.render(sig::kBreathMs - sig::kBreathDipMs / 2, look(), s, f);
+    CHECK(all(f, 0, (int)(M * sig::kBreathLow), 0));
 
     s.offline = true;                         // an error shows over the gauge
     p.render(100, look(), s, f);
@@ -381,7 +408,8 @@ static void lab() {
 }
 
 static void currentLimit() {
-    // Whatever is shown, no LED channel goes over kMaxLevel.
+    // Whatever is shown, no channel goes over the level and the estimated
+    // current stays within the budget, the lab's frame too.
     sig::Player p;
     sig::Status s;
     sig::Frame f;
@@ -389,26 +417,29 @@ static void currentLimit() {
     l.idle[0] = l.idle[1] = l.idle[2] = 255;
     sig::Look poe = l;
     poe.maxLevel = sig::kMaxLevelPoe;
-    sig::Look over = l;
-    over.maxLevel = 255;   // out of range: treated as kMaxLevelPoe
+    poe.budgetMa = sig::kBudgetMaPoe;
+    sig::Lab lab;
+    for (auto& led : lab.rgb) led[0] = led[1] = led[2] = 255;
+    lab.level = 255;
     p.boot(0);
     p.pass(0, 1000);
     p.raceState(1, 3000);
     p.raceState(0, 6000);
     p.selfTestLeds(8000);
+    const uint32_t end = 8000 + sig::kTestWalkMs + 1000;
     for (int e = 0; e < 32; ++e) {
         s.offline = e & 1;
         s.lowBattery = e & 2;
         s.turningOff = e & 4;
         s.charge = (sig::Charge)(e >> 3);
         s.batPct = (int8_t)(e * 7 - 1);
-        for (uint32_t t = 0; t < 8000 + sig::kTestWalkMs + 1000; t += 13) {
+        if (e == 31) p.lab(lab, end - 500);
+        for (uint32_t t = 0; t < end; t += 13) {
             p.render(t, l, s, f);
-            for (uint8_t v : f.grb) CHECK(v <= sig::kMaxLevel);
+            CHECK(sig::estimateMa(f) <= sig::kBudgetMa);
+            for (int i = 0; i < 3 * sig::kLeds && t < end - 500; ++i) CHECK(f.grb[i] <= sig::kMaxLevel);
             p.render(t, poe, s, f);
-            for (uint8_t v : f.grb) CHECK(v <= sig::kMaxLevelPoe);
-            p.render(t, over, s, f);
-            for (uint8_t v : f.grb) CHECK(v <= sig::kMaxLevelPoe);
+            CHECK(sig::estimateMa(f) <= sig::kBudgetMaPoe);
         }
     }
 }
