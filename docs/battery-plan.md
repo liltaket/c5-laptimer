@@ -36,14 +36,19 @@ gives about 7 h on today's cells (2× 900 mAh) and about 13 h on 2× 1600 mAh.
 ### 1. LoRa race pacing (base station only)
 
 During a race and its tails the base waits `kRaceGapMs = 500` ms after each
-reply instead of 10 ms. It still polls again at once (`kPollGapMs`) when:
+reply instead of 10 ms. One rule, in one place in `base_link.cpp`: the base
+polls again at once (`kPollGapMs`) while it has anything left to ask. New
+fetches then inherit it. Today that covers:
 
-- a command is queued;
-- the last status reported passes waiting;
-- a passes reply was full (`kPassesPerReply`).
+- queued commands;
+- passes waiting at the timer. `kTypeGatePasses` does not carry the waiting
+  count, so a full reply (`kPassesPerReply`) counts as more waiting;
+- race pages fetched after a `raceSum` change;
+- slot pages after a timer boot;
+- OTA.
 
-`kTypeGatePasses` does not carry the waiting count, so a full reply is the
-sign that more are queued.
+A session read at 500 ms per page would crawl, so paging must not wait for
+the gap.
 
 Other changes:
 
@@ -58,17 +63,24 @@ This needs no timer update and no wire change.
   mean 252 → 492 ms, worst 455 → 945 ms. Timestamps are unchanged, and the
   LapRF bridge sends each pass at its own time.
 - **Saves** about 11–17 mA during races and tails.
-- **Tests** (`basestation/test/test_base_link.cpp`):
+- **Tests** (`basestation/test/test_base_link.cpp`). Derive every time
+  window from the constants (`kRaceGapMs`, the `linkUp()` allowance), never
+  from literal ms: `testBridgePasses` (its 2 s outage) and the older-timer
+  cases already depend on poll timing. New tests:
   - the race cycle is the exchange plus `kRaceGapMs`;
   - 8 passes at once are drained by immediate follow-ups;
   - a queued command shrinks the gap at once;
   - 3 lost polls keep the link up and 5 drop it;
   - the tails end at 60 s and 15 s;
+  - race and slot pages are fetched without the gap;
   - OTA steps still finish promptly (`test_ota_link.cpp`).
 - **Hardware:**
   - an 8-pilot race with LiveTime gives the same lap times;
   - start and stop still act at once;
   - the link-lost LED still works;
+  - the timer's base-lost check (`kPolledUs`, 6 s) and its deep-sleep "no
+    base heard" logic still see the base, with polls every 0.5–0.6 s and
+    some lost;
   - a delta update and a full update over the link still work.
 
 ### 2. GPS asleep on battery
@@ -134,6 +146,9 @@ Only part of each sample therefore scales with the clock.
 - **Hardware:**
   - samples per second, `dump::stats()` and the boot radio check at 240,
     160 and 80 MHz;
+  - that the SPI clocks to the SX1281 and W5500 and the LED timing
+    (`RMT_CLK_SRC_DEFAULT`, 10 MHz) stay the same: on the C5 they come from
+    the PLL, not the CPU clock, but check with a scope or logic analyser;
   - 20 passes at each against 240 MHz;
   - LED flicker, LoRa, Ethernet load and OTA time;
   - the chip revision.
@@ -146,8 +161,13 @@ from the end of the poll). Between polls the timer puts the SX1281 to sleep
 listens for the poll and answers. A missed slot means continuous receive
 until the next poll arrives.
 
-- `nextSlotMs = 0` keeps receive continuous: for a command follow-up,
-  passes waiting, and OTA.
+- `nextSlotMs = 0` keeps receive continuous whenever the base has anything
+  left to ask (the rule from step 1), and through OTA.
+- **No pass waits longer than one slot.** Every reply carries the timer's
+  waiting count, passes replies included (today only the status has it). The
+  new poll type is the version change that allows this.
+- **Noise floor:** `lora.cpp` reads it with the receiver on between polls.
+  While slotted, read it in the wake window, before the poll arrives.
 - **Versioning:** a new poll type that old timers ignore. The base falls
   back to today's poll after one unanswered probe. `kTypeGateStatus` cannot
   grow, because old bases accept only exact lengths.
@@ -155,7 +175,8 @@ until the next poll arrives.
   - drift between the two crystals is at most about 0.1 ms per second;
   - jitter on the base is far larger: `web.handleClient()` runs in the
     same loop as the poll, then the UART and the modem.
-  - The base should send polls from its own task.
+  - The base should send polls from its own task, and that task also runs
+    the OTA fast-mode sequence, or the jitter returns during updates.
 - **Commands** wait for the next slot: up to about 0.75 s while racing and
   2.2 s idle.
 - **Deep sleep** stays as it is. With no base heard there is no schedule,
