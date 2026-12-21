@@ -932,6 +932,14 @@ function morph(el, html) {
     for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
   })(el, t.content);
 }
+// Parts drawn anew lose the focused control: give focus to the one that took its place.
+function keepFocus(draw) {
+  const a = document.activeElement, data = a ? [...a.attributes].filter(x => x.name.startsWith("data-")) : [];
+  draw();
+  if (!a || a.isConnected || (!a.id && !data.length)) return;
+  const at = document.querySelector(a.id ? `#${CSS.escape(a.id)}` : a.localName + data.map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join(""));
+  at?.focus({preventScroll: true});
+}
 // Motion: one helper, so "reduce motion" in the system settings stops all of it.
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : el.animate(frames, {duration: ms, easing: "cubic-bezier(.3,.7,.2,1)"});
@@ -1685,7 +1693,8 @@ function roundTabs(S) {
   return `<div class="rtabs" role="group" aria-label="Round shown"><button data-round="session" aria-pressed="${sel === "session"}">Session</button>${S.rounds.map(r =>
     `<button data-round="${r.n}" aria-pressed="${sel === r.n}">${r.final ? "Final" : `R${r.n}`}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live" aria-label="running"></i>` : ""}</button>`).join("")}</div>`;
 }
-function renderSessionHead() {
+function renderSessionHead() { keepFocus(drawSessionHead); }
+function drawSessionHead() {
   const S = session(), arch = archived(), clearing = raceSent?.act === "session";
   $("sesshead").innerHTML = `<div class="sess-acts"><div class="seg sm" id="rankseg2" role="group" aria-label="Rank the session by"><i></i>${RANKS.map(([k, t]) => `<button data-srank="${k}" ${busyState(S.state) ? "disabled" : ""}>${t}</button>`).join("")}</div></div>`;
   placeKnob("rankseg2", `[data-srank="${fmtNow().rank}"]`);
@@ -1885,7 +1894,8 @@ function sparkBars(r, n = 12) {
   const hi = Math.max(...L), lo = Math.min(...L);
   return L.map((l, i) => `<i class="${l === r.best ? (r.isFast ? "fast" : "pb") : i === L.length - 1 ? "last" : ""}" style="height:${25 + 75 * (hi - l) / (hi - lo || 1)}%"></i>`).join("");
 }
-function renderPractice() {
+function renderPractice() { keepFocus(drawPractice); }
+function drawPractice() {
   const wide = !narrow.matches;
   $("main").innerHTML = `<div class="prac">
     <div class="sbar" id="psbar">
@@ -2029,12 +2039,19 @@ function practiceLaps(who) {
   return {r, items};
 }
 // One pilot's laps, opened from a tile or row. In a race each lap also has the place it was finished in.
-function renderSheet() {
+function renderSheet() { keepFocus(drawSheet); }
+function closeSheet() {
+  const box = $("psheet"), who = box.dataset.who, open = !!box.firstElementChild;
+  sheetSeat = null; box.innerHTML = "";
+  for (const el of document.querySelectorAll("header,.prac")) el.inert = false;
+  if (open) document.querySelector(`[data-pseat="${CSS.escape(who)}"]`)?.focus({preventScroll: true});   // back to the pilot it was opened from
+}
+function drawSheet() {
   const box = $("psheet"); if (!box) return;
   box.dataset.n = lastN;
-  if (sheetSeat == null) { box.innerHTML = ""; return; }
+  if (sheetSeat == null) return closeSheet();
   const race = mode === "race", got = race ? raceLaps(sheetSeat) : practiceLaps(sheetSeat);
-  if (!got) { sheetSeat = null; box.innerHTML = ""; return; }
+  if (!got) return closeSheet();
   const {r, items} = got;
   const L = items.filter(x => !x.brk).map(x => x.l), hi = Math.max(...L, 1), lo = Math.min(...L, hi);
   const fresh = !box.firstElementChild, scroll = box.querySelector(".sh")?.scrollTop || 0;
@@ -2046,6 +2063,9 @@ function renderSheet() {
       : `<li><span class="ln t">Lap ${x.n}</span>${race ? `<span class="ln t">P${x.pos}</span>` : ""}<span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>`).join("")
       : `<li class="brk">No laps yet.</li>`}</ul></div></div>`;
   box.querySelector(".sh").scrollTop = scroll;
+  box.dataset.who = sheetSeat;
+  for (const el of document.querySelectorAll("header,.prac")) el.inert = true;   // the page behind it is out of reach
+  if (fresh) box.querySelector(".x").focus({preventScroll: true});
 }
 function closeRules() { rulesOpen = false; const p = document.querySelector(".rulespop"); if (p) p.hidden = true; document.querySelector("[data-pact=rules]")?.setAttribute("aria-expanded", "false"); }
 
@@ -3063,7 +3083,8 @@ function openPage(id) {
   renderWifi(); renderBattery(); renderSaving();   // a hidden page's choices have no width to mark
 }
 function closePage() { setList = true; $("setwrap")?.classList.add("list"); scrollTo(0, 0); }
-function renderSettings() {
+function renderSettings() { keepFocus(drawSettings); }
+function drawSettings() {
   if (!draft && st?.slots) draft = st.slots.map(s => ({...s}));
   if (st && direct() && !tmr && !tmrBusy) loadTimer();
   if (st && !direct() && !stn && !stnBusy) loadStation();
@@ -4361,8 +4382,13 @@ document.addEventListener("change", e => {
   }
 });
 let holdT = 0;
-document.addEventListener("pointerdown", e => { const h = e.target.closest("[data-hold]"); if (!h) return; unlockAudio(); h.classList.add("holding"); holdT = setTimeout(() => { h.classList.remove("holding"); stopRace("stop"); }, 700); });
-for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { clearTimeout(holdT); document.querySelectorAll(".holding").forEach(h => h.classList.remove("holding")); }, true);
+function holdStart(e) { const h = e.target.closest?.("[data-hold]"); if (!h) return; unlockAudio(); clearTimeout(holdT); h.classList.add("holding"); holdT = setTimeout(() => { h.classList.remove("holding"); stopRace("stop"); }, 700); }
+document.addEventListener("pointerdown", holdStart);
+document.addEventListener("keydown", e => {
+  if (!["Enter", " "].includes(e.key) || !e.target.closest?.("[data-hold]")) return;
+  e.preventDefault(); if (!e.repeat) holdStart(e);
+});
+for (const ev of ["pointerup", "pointercancel", "keyup", "focusout"]) document.addEventListener(ev, () => { clearTimeout(holdT); document.querySelectorAll(".holding").forEach(h => h.classList.remove("holding")); }, true);
 new ResizeObserver(() => { if (view === "timing" && mode === "practice") placeKnob("rankseg", `[data-rank="${rankBy}"]`); }).observe($("main"));
 
 render();
