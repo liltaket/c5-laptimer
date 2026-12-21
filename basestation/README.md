@@ -255,8 +255,8 @@ the voice pack and any stored timer package; the page puts the pack back.
 `GET /api/station` says how large a package it keeps (`package_room`).
 
 The page speaks with the browser's own voice. The pack is the backup for a
-browser that cannot speak: the page puts the English one on a station that has
-none (downloaded from GitHub, not during a race or a timer update). A pack can
+browser that cannot speak: the page puts the English one on a station that does
+not have it (downloaded from GitHub, not during a race or a timer update). A pack can
 also be uploaded and verified by hand while the station is running:
 
 ```sh

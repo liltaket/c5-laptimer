@@ -2082,15 +2082,20 @@ async function githubVoice() {
   }
   return data;
 }
-// The base station's pack, else the one from GitHub, which the base station then gets.
+// The base station's pack if it is the backup voice, else that voice from GitHub, which the base station
+// then gets (alpha.10 left a Norwegian one there). Another pack serves while GitHub cannot be reached.
 // Loaded at once, so it is there when the browser turns out not to speak.
 async function loadPack() {
   loadingPack = true; packTriedAt = Date.now(); renderPack();
   try {
-    try { pack = await readPack(await fetchPack(PACK_JSON, PACK_MP3)); return; } catch (e) { console.warn(e); }
-    const data = await githubVoice();
-    pack = await readPack(data);
-    boardPending = data;
+    let onBoard = null;
+    try { onBoard = await readPack(await fetchPack(PACK_JSON, PACK_MP3)); } catch (e) { console.warn(e); }
+    if (onBoard?.meta.id === BACKUP_VOICE) { pack = onBoard; return; }
+    try {
+      const data = await githubVoice();
+      pack = await readPack(data);
+      boardPending = data;
+    } catch (e) { if (!onBoard) throw e; console.warn(e); pack = onBoard; }
   } catch (e) {
     console.warn(e);
   } finally { loadingPack = false; renderPack(); }

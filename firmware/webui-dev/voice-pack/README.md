@@ -19,8 +19,8 @@ variable bit rate, which every browser decodes; the base station keeps up to
 The player is part of `web/index.html`. It uses the pack when the browser has
 no speech, no English or Swedish voice, or its speech has just failed. The pack
 comes from the base station (`GET /voice/pack.{json,mp3}`, kept in flash:
-`basestation/README.md`), or, on a station without one, from GitHub: the
-browser keeps it and hands it to the station. The download is pinned to the
+`basestation/README.md`), or, on a station without the backup voice, from
+GitHub: the browser keeps it and hands it to the station. The download is pinned to the
 commit that added the files (`VOICE_PACKS` in `web/index.html`): move the pin
 after rebuilding a pack. `BACKUP_VOICE` there picks which one.
 
