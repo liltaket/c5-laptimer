@@ -198,6 +198,7 @@ void drain(void (*feed)(uint8_t byte)) {
 
 bool clientConnected() { return connected; }
 uint32_t connectionCount() { return connections; }
+unsigned passingsWaiting() { return outbox ? outbox->stats().pending : 0; }
 
 size_t describe(char* out, size_t cap) {
     if (!cap) return 0;

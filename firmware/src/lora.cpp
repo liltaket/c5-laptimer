@@ -55,9 +55,12 @@
 #include "ota_esp.h"
 #include "ota_proto.h"
 #include "power.h"
-#include "saving.h"
 #include "race.h"
+#include "rest.h"
+#include "restart.h"
+#include "saving.h"
 #include "sx1281.h"
+#include "timing.h"
 
 namespace lora {
 namespace {
@@ -67,6 +70,7 @@ constexpr int64_t kNoiseEveryUs = 500000;   // one reading; the floor is the mea
 // After a radio failure: started again in a second, then twice as long
 // each time it fails again soon after a start, up to a minute.
 constexpr int64_t kRetryFirstUs = 1000000, kRetryMaxUs = 60 * 1000000;
+constexpr int64_t kCheckEveryUs = 2000000;   // with nothing heard: whether the chip still receives
 constexpr int kNoiseReadings = 4;
 constexpr int64_t kPolledUs = 6000000;   // a base station answered this recently is polling (idle: every 2 s)
 // While a base station polls, the channel is quiet only for about 20 ms
@@ -139,7 +143,7 @@ struct Shown {
 // by a short critical section.
 portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
-int64_t nextStartUs, nextNoiseUs, lastAnswerUs = INT64_MIN / 2;
+int64_t nextStartUs, nextNoiseUs, nextCheckUs, lastAnswerUs = INT64_MIN / 2;
 int64_t startedUs, retryUs = kRetryFirstUs;   // the last start, and the wait after the next failure
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
@@ -149,6 +153,8 @@ constexpr uint32_t kWorkerStack = 6144;   // the inflater, SHA-512 and esp_ota_w
 float noiseSum;
 int noiseCount;
 uint16_t txSeq;
+uint32_t lapRFFromMs;   // when the race of the base station's LapRF client was first told
+constexpr uint32_t kLapRFToldMs = 5000;   // and how long after its start, at most
 
 void IRAM_ATTR onDio1(void*) {
     rxDone = true;
@@ -159,32 +165,49 @@ void IRAM_ATTR onDio1(void*) {
 
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-// False if the command could not be carried out now (the base sends it again).
-bool execute(const gate::Poll& q) {
+// Passes no base station has had yet: a restart loses them.
+unsigned unsentPasses() {
+    portENTER_CRITICAL(&stationLock);
+    unsigned n = station ? station->unsent() : 0;
+    portEXIT_CRITICAL(&stationLock);
+    return n;
+}
+
+// The command of a poll. False if it could not be carried out now (the base
+// sends it again); else done, or refused for the reason in why.
+bool execute(const gate::Poll& q, gate::Refusal& why) {
+    using gate::Refusal;
+    why = Refusal::None;
+    // Nothing else runs in update mode; the reads are answered by the reply.
+    if (updateMode && !gate::otaCmd(q.cmd) && q.cmd != gate::kCmdGetSlots && q.cmd != gate::kCmdGetRace &&
+        q.cmd != gate::kCmdGetDetect) {
+        why = Refusal::Updating;
+        return true;
+    }
     switch (q.cmd) {
     case gate::kCmdRaceStart: {
         uint16_t delay;
         uint8_t laps = gate::raceStartFinalLaps(q);
-        if (!gate::raceStartDelay(q, &delay)) ESP_LOGW(kTag, "gate: bad race start");
-        else if (const char* why = race::start(delay, laps != 0, laps))
-            ESP_LOGW(kTag, "gate: race start refused: %s", why);
+        if (!gate::raceStartDelay(q, &delay)) why = Refusal::BadArgs;
+        else if (race::start(delay, laps != 0, laps))
+            why = race::lapRFRace() ? Refusal::LapRFRace : race::active() ? Refusal::RoundOn : Refusal::BadArgs;
         break;
     }
     case gate::kCmdRaceFormat: {
         racelogic::Format f;
-        if (!gate::raceFormatArgs(q, f)) ESP_LOGW(kTag, "gate: bad race format");
-        else if (!race::setFormat(f)) ESP_LOGW(kTag, "gate: race format refused while a round is staged or runs");
+        if (!gate::raceFormatArgs(q, f)) why = Refusal::BadArgs;
+        else if (!race::setFormat(f)) why = Refusal::RoundOn;
         break;
     }
     case gate::kCmdRaceClear:
-        if (!race::clear()) ESP_LOGW(kTag, "gate: rounds not cleared while one is staged or runs");
+        if (!race::clear()) why = Refusal::RoundOn;
         break;
     case gate::kCmdLapRFRace:
-        if (q.argLen != 1 || q.args[0] > 2) {
-            ESP_LOGW(kTag, "gate: bad LapRF race state");
-            break;
+        if (q.argLen != 1 || q.args[0] > 2) why = Refusal::BadArgs;
+        else {
+            if (q.args[0] && !race::lapRFRace()) lapRFFromMs = nowMs() - kLapRFToldMs;
+            race::setLinkLapRFRace(q.args[0]);
         }
-        race::setLinkLapRFRace(q.args[0]);
         break;
     case gate::kCmdRaceStop:
         race::stop();
@@ -192,7 +215,7 @@ bool execute(const gate::Poll& q) {
     case gate::kCmdSetSlot: {
         gate::SetSlot a;
         if (!gate::setSlotArgs(q, a)) {
-            ESP_LOGW(kTag, "gate: bad seat setting");
+            why = Refusal::BadArgs;
         } else if (!webui::queueSlot(a.seat, a.on, a.mhz, a.threshold, a.gain)) {
             ESP_LOGW(kTag, "gate: seat %u not set yet (busy)", a.seat + 1);
             return false;
@@ -203,7 +226,7 @@ bool execute(const gate::Poll& q) {
     case gate::kCmdCalibrate: {
         detect::Change c;
         if (!gate::detectChange(q, c)) {
-            ESP_LOGW(kTag, "gate: bad pass detection change");
+            why = Refusal::BadArgs;
         } else if (!webui::queueChange(c)) {
             ESP_LOGW(kTag, "gate: pass detection not changed yet (busy)");
             return false;
@@ -212,31 +235,34 @@ bool execute(const gate::Poll& q) {
     }
     case gate::kCmdPower: {
         hw::PowerSettings ps;
-        if (!gate::powerArgs(q, ps) || !power::setSettings(ps)) ESP_LOGW(kTag, "gate: bad charge settings");
+        if (!gate::powerArgs(q, ps) || !power::setSettings(ps)) why = Refusal::BadArgs;
         break;
     }
     case gate::kCmdSaving: {
         hw::SavingSettings v;
-        if (!gate::savingArgs(q, v) || !saving::set(v)) ESP_LOGW(kTag, "gate: bad power saving settings");
+        if (!gate::savingArgs(q, v) || !saving::set(v)) why = Refusal::BadArgs;
         break;
     }
     case gate::kCmdPowerOff:
-        // Refused on outside power; the status shows whether it took.
-        if (!power::turnOff()) ESP_LOGW(kTag, "gate: turn-off refused, not on battery");
+        if (!power::turnOff()) why = Refusal::NotOnBattery;
         break;
-    case gate::kCmdOtaInfo:
-    case gate::kCmdOtaBegin:
-    case gate::kCmdOtaFast:
-    case gate::kCmdOtaCommit:
-    case gate::kCmdOtaAbort:
-    case gate::kCmdOtaConfirm:
-        if (device) {
+    case gate::kCmdRestart:
+        if (unsentPasses()) why = Refusal::PassesWaiting;
+        else if (c5lt::restartSoon())
+            why = race::active() ? Refusal::RoundOn : eth::updating() ? Refusal::Updating : Refusal::Failed;
+        break;
+    case gate::kCmdGetSlots:   // the reply answers these
+    case gate::kCmdGetRace:
+    case gate::kCmdGetDetect:
+        break;
+    default:
+        if (!gate::otaCmd(q.cmd)) {
+            why = Refusal::Unknown;
+        } else if (device) {
             device->command(q.cmd, q.args, q.argLen, nowMs());
             if (q.cmd == gate::kCmdOtaBegin && device->info().state == ota::State::Restarting)
                 leds::setUpdating(true);
         }
-        break;
-    default:   // kCmdGetSlots, kCmdGetDetect and kCmdGetRace are answered by the reply
         break;
     }
     return true;
@@ -263,6 +289,10 @@ gate::State gateState(const sx::Packet& poll) {
     s.pollsHeard = (uint8_t)shown.gatePolls;
     power::snapshot(s.power);
     s.saving = saving::get();
+    s.resting = rest::active();
+    // Known once the scan has started; with no seat on, only a fault is.
+    if (timing::receiverStopped()) s.receiverStopped.set(true);
+    else if (timing::scanning()) s.receiverStopped.set(false);
     if (device) s.ota = device->info();
     if (updateMode) return s;   // no race, GPS or seats run
     hw::Gps g;
@@ -332,6 +362,7 @@ void start(int64_t nowUs) {
     shown.state = "rx";
     shown.error = nullptr;
     nextNoiseUs = nowUs;
+    nextCheckUs = nowUs + kCheckEveryUs;
     noiseSum = 0;
     noiseCount = 0;
 }
@@ -356,18 +387,25 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     gate::Poll q;
     if (!station || !gate::decodePoll(d, q) || q.net != station->net()) return false;
     if (!shown.gatePolls++) ESP_LOGW(kTag, "gate: base station heard at %.0f dBm", p.rssiDbm);
+    uint8_t round;
+    uint32_t raceFromMs;
+    race::snapshot(&round, &raceFromMs);
+    bool racing = round != gate::kRaceStopped;
+    if (!racing && race::lapRFRace()) racing = true, raceFromMs = lapRFFromMs;
     portENTER_CRITICAL(&stationLock);
-    bool fresh = station->accept(q);
+    bool fresh = station->accept(q, racing ? &raceFromMs : nullptr);
     portEXIT_CRITICAL(&stationLock);
-    bool carried = fresh && execute(q);
+    gate::Refusal why = gate::Refusal::None;
+    bool carried = fresh && execute(q, why);
+    if (why != gate::Refusal::None) ESP_LOGW(kTag, "gate: command %u refused: %s", q.cmd, gate::refusalText(why));
     gate::State s = gateState(p);
     // A seat request waits until the scan has applied the changes queued
-    // before it, and a seat change until it can be queued: not done yet, so
-    // the base sends it again.
-    if (carried && (q.cmd != gate::kCmdGetSlots || s.slotsCurrent) &&
-        (q.cmd != gate::kCmdGetDetect || s.detectCurrent)) {
+    // before it, a race request until its reply can go out, and a seat
+    // change until it can be queued: not done yet, so the base sends it again.
+    if (carried) {
         portENTER_CRITICAL(&stationLock);
-        station->done(q);
+        if (station->answers(q, s)) station->done(q);
+        if (why != gate::Refusal::None) station->refuse(q, why);
         portEXIT_CRITICAL(&stationLock);
     }
 #if C5LT_LORA_TX
@@ -462,6 +500,7 @@ void poll(int64_t nowUs) {
         bool heard = rxDone || hal.dio1();
         if (heard) {
             rxDone = false;
+            nextCheckUs = nowUs + kCheckEveryUs;
             // Above the scan while a packet is read and answered (top of file).
             UBaseType_t prio = uxTaskPriorityGet(nullptr);
             vTaskPrioritySet(nullptr, c5lt::kScanPriority + 1);
@@ -477,13 +516,12 @@ void poll(int64_t nowUs) {
             }
             vTaskPrioritySet(nullptr, prio);
         }
+        if (radio.ready() && nowUs >= nextCheckUs) {
+            nextCheckUs = nowUs + kCheckEveryUs;
+            if (!radio.receiving()) failed("SX1281 receive");
+        }
         // Not right after a packet heard: readings then came out several dB
         // above the floor. While a base station polls, only after the reply.
-        if (device) {
-            device->tick(nowMs());
-            otaesp::restartIfAsked();
-            followUpdate();
-        }
         bool polled = nowUs - lastAnswerUs < kPolledUs;
         bool slow = radio.modulation() == air::kModulation;
         if (radio.ready() && nowUs >= nextNoiseUs && !polled && !heard && slow) {
@@ -491,6 +529,12 @@ void poll(int64_t nowUs) {
             measureNoise();
         }
         answered = false;
+    }
+    // Also with no radio: update mode ends by itself after a while.
+    if (device) {
+        device->tick(nowMs());
+        otaesp::restartIfAsked();
+        followUpdate();
     }
     xSemaphoreGive(lock);
 }
@@ -501,13 +545,6 @@ void task(void*) {
         poll(esp_timer_get_time());
         ulTaskNotifyTake(pdTRUE, kTick);
     }
-}
-
-unsigned waitingPasses() {
-    portENTER_CRITICAL(&stationLock);
-    unsigned n = station ? station->waiting() : 0;
-    portEXIT_CRITICAL(&stationLock);
-    return n;
 }
 
 // Update mode: the slow work of the update (ota_device.h), one step at a
@@ -521,7 +558,7 @@ void workerTask(void*) {
 }
 
 ota::Device& theDevice() {
-    static ota::Device d(otaesp::platform(waitingPasses), ota::kPublicKey);
+    static ota::Device d(otaesp::platform(unsentPasses), ota::kPublicKey);
     return d;
 }
 
@@ -580,10 +617,10 @@ bool beginUpdate(const uint8_t* manifest) {
     }
     device = &d;
     updateMode = true;
-    if (!setUp()) {   // nothing would end update mode: a normal start (the manifest is gone)
-        c5lt::markGood();
-        esp_restart();
-    }
+    // However update mode ends, a crash included, the next start is a normal
+    // one: the manifest is gone, and safe mode would leave the timer without LoRa.
+    c5lt::markGood();
+    if (!setUp()) esp_restart();   // nothing else would end update mode
     if (xTaskCreate(workerTask, "update", kWorkerStack, nullptr, c5lt::kTaskPriority - 1, nullptr) != pdPASS)
         ESP_LOGE(kTag, "update: no memory for the worker task");
     ESP_LOGW(kTag, "update mode: waiting for the base station");

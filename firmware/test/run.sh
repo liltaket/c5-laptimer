@@ -18,7 +18,7 @@ build() {
 }
 
 tests=(test_meter test_scan_core test_detect test_detect_json test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
-       test_lora test_gate_link test_gps test_power test_signals test_daylight test_hw test_eth_power test_rest
+       test_lora test_lora_task test_gate_link test_gps test_power test_signals test_daylight test_hw test_eth_power test_rest
        test_ota test_race)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
@@ -44,6 +44,16 @@ build test_race race_json.cpp form.cpp
     src/ota_device.cpp src/gate_link.cpp src/lora_packet.cpp src/lora_air.cpp src/power_logic.cpp \
     src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c \
     test/third_party/miniz/miniz_tinfl.c test/test_ota.cpp -o "$out/test_ota"
+# The LoRa task with ESP-IDF's headers replaced (test/esp_idf_stub.h).
+for h in driver/gpio.h driver/spi_master.h esp_heap_caps.h esp_http_server.h esp_log.h esp_rom_gpio.h esp_rom_sys.h \
+         esp_system.h esp_timer.h freertos/FreeRTOS.h freertos/semphr.h freertos/task.h; do
+    mkdir -p "$(dirname "$out/stub/$h")"
+    echo '#include "esp_idf_stub.h"' > "$out/stub/$h"
+done
+"$CXX" "${flags[@]}" -I "$out/stub" -I test -I test/third_party/miniz src/sx1281.cpp src/gate_link.cpp src/hw_json.cpp \
+    src/lora_packet.cpp src/lora_air.cpp src/power_logic.cpp src/ota_manifest.cpp src/ota_proto.cpp src/ota_unpack.cpp \
+    src/ota_device.cpp src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c \
+    test/third_party/miniz/miniz_tinfl.c test/test_lora_task.cpp -o "$out/test_lora_task"
 for t in "${tests[@]}"; do
     "$out/$t"
 done

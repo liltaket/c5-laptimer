@@ -40,6 +40,7 @@ constexpr uint16_t kRegSfConfig = 0x0925, kRegFreqErrorCorrection = 0x093C;
 constexpr uint16_t kRegSyncWordLsb = 0x0945;   // written and read back as the link test
 
 constexpr uint8_t kStandbyRc = 0x00;
+constexpr uint8_t kModeRx = 5;                 // in the status byte's top three bits
 constexpr uint8_t kRegulatorLdo = 0x00;        // DCC_SW is not connected on this board
 constexpr uint8_t kPacketLora = 0x01;
 constexpr uint8_t kCr45 = 0x01;
@@ -224,6 +225,14 @@ bool Radio::rssi(float* dbm) {
     if (!command(tx, sizeof tx, rx) || !answered(rx[1])) return false;
     *dbm = -(float)rx[2] / 2.0f;
     return true;
+}
+
+bool Radio::receiving() {
+    if (!ready_) return fail("radio not started");
+    const uint8_t tx[2] = {kGetStatus, 0};
+    uint8_t rx[2] = {};
+    if (!command(tx, sizeof tx, rx) || !answered(rx[0])) return false;
+    return rx[0] >> 5 == kModeRx ? true : fail("stopped receiving by itself");
 }
 
 bool Radio::receive(Packet& out, uint32_t timeoutMs) {

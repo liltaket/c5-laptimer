@@ -128,6 +128,8 @@ public:
     void setClient(bool connected, uint64_t nowUs);
     // Whether the receiver works, for the status record.
     void setRadioReady(bool ready) { radioReady_ = ready; }
+    // A client has set the clock since begin(): passes carry its time.
+    bool timeSet() const { return timeSet_; }
     SeatInfo seatInfo(unsigned slot0Based) const;
     uint32_t minimumLapMs() const { return minimumLapMs_; }
     // May stay null (no passes from sample()). Set before begin().

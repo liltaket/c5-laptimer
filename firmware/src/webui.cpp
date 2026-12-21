@@ -38,6 +38,7 @@
 #include "power_logic.h"
 #include "race.h"
 #include "race_json.h"
+#include "restart.h"
 #include "timing.h"
 
 #include "webui_page.h"
@@ -266,9 +267,10 @@ esp_err_t state(httpd_req_t* req) {
     Chunks out(req);
     uint16_t boot = c5lt::bootId();
     // scanning: whether the 5.8 GHz receiver really scans, so a fault never
-    // looks live.
-    out.add("{\"via\":\"timer\",\"run\":%u,\"link\":null,\"scan\":\"%s\",\"scanning\":%s,", boot,
-            timing::scanStateName(), timing::scanning() ? "true" : "false");
+    // looks live. safe_mode: the start before failed, so nothing scans and
+    // there is no LoRa.
+    out.add("{\"via\":\"timer\",\"run\":%u,\"link\":null,\"scan\":\"%s\",\"scanning\":%s,\"safe_mode\":%s,", boot,
+            timing::scanStateName(), timing::scanning() ? "true" : "false", c5lt::safeMode() ? "true" : "false");
     int64_t nowUs = esp_timer_get_time(), utcUs;
     out.add("\"timer\":{\"boot\":%u,\"race\":%u,\"now\":%lu,\"start\":%lu,", boot, raceState,
             (unsigned long)(nowUs / 1000), (unsigned long)startMs);
@@ -386,7 +388,8 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
 // [&full_mv=], what is left out unchanged | cmd=poweroff, on battery only |
 // cmd=saving[&rest=0|1][&rest_min=][&looks_per_s=][&eth_off=0|1]
 // [&gps_sleep=0|1], what is left out unchanged |
-// cmd=detect&... | cmd=calibrate&... (detect_json.h).
+// cmd=detect&... | cmd=calibrate&... (detect_json.h) | cmd=restart. A
+// calibration or restart not while a round is staged or runs.
 
 // The seats that are on, as last published; 0 before then.
 uint8_t seatsOn() {
@@ -434,6 +437,10 @@ esp_err_t cmd(httpd_req_t* req) {
         return replyOk(req, power::setSettings(ps), powerlogic::kSettingsRange);
     }
     if (!strcmp(name, "poweroff")) return replyOk(req, power::turnOff(), "not on battery");
+    if (!strcmp(name, "restart")) {
+        const char* why = c5lt::restartSoon();
+        return replyOk(req, !why, why);
+    }
     if (!strcmp(name, "saving")) {
         hw::SavingSettings v = saving::get();
         long n;

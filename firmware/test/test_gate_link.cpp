@@ -112,6 +112,8 @@ static void testRoundTrip() {
           r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before detectSum: pass detection unknown
     CHECK(decodeReply(pkt, r) && r.detectSum == 0 && r.power.batPct.value == state.power.batPct.value);
+    pkt.len -= 3;   // before the refused command and the timer's health
+    CHECK(decodeReply(pkt, r) && !r.haveRefused && !r.receiverStopped.known && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before the battery percent: from the voltage instead
     CHECK(decodeReply(pkt, r) && r.haveRace && r.power.batPct.value == powerlogic::percent(r.power.batMv.value));
     pkt.len -= 7;   // before the race session's change count and UTC
@@ -365,6 +367,89 @@ static void testPower() {
     CHECK(sv[1] == 255);
 }
 
+// A command refused is said, with why, in the reply to it, and the next
+// status; so is the 5.8 GHz receiver's state.
+static void testRefusalAndHealth() {
+    Station st(kDefaultNet, 5);
+    State s;
+    Reply r = answer(st, poll(5, 0), s);
+    answer(st, poll(5, 0), s);
+    CHECK(r.haveRefused && r.refusedSeq == 0 && r.refused == Refusal::None && !r.receiverStopped.known);
+    Poll p = poll(5, 0, 7, kCmdRaceStart);
+    CHECK(st.accept(p));
+    st.refuse(p, Refusal::RoundOn);
+    st.done(p);
+    for (int i = 0; i < 2; ++i) {
+        r = answer(st, i ? poll(5, 0) : p, s);
+        CHECK(r.type == lorapkt::kTypeGateStatus && r.cmdAck == 7 && r.refusedSeq == 7 && r.refused == Refusal::RoundOn);
+    }
+    CHECK(answer(st, poll(5, 0), s).type == lorapkt::kTypeGateIdle);
+    s.receiverStopped.set(true);
+    r = answer(st, poll(5, 0), s);   // said at once
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.receiverStopped.known && r.receiverStopped.value);
+    s.receiverStopped.set(false);
+    r = answer(st, poll(5, 0), s);
+    CHECK(r.receiverStopped.known && !r.receiverStopped.value && !r.resting);
+    s.resting = true;
+    s.receiverStopped = hw::Opt<bool>();
+    r = answer(st, poll(5, 0), s);
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.resting && !r.receiverStopped.known);
+    for (unsigned k = 0; k < 256; ++k) CHECK(refusalText((Refusal)k)[0]);
+}
+
+// Waiting passes go before the race session and pass detection: the command is not done until
+// its own reply goes out.
+static void testPassesBeforeRace() {
+    Station st(kDefaultNet, 5);
+    State s;
+    Poll p = poll(5, 0, 3, kCmdGetRace);
+    p.args[0] = kRaceHeader;
+    p.argLen = 1;
+    CHECK(st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGateRace);
+    st.addPass(0, 1000, 900);
+    CHECK(!st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGatePasses);
+    p.ack = 1;
+    st.accept(p);
+    CHECK(st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGateRace);
+
+    // So with pass detection, which must also be known.
+    p.cmd = kCmdGetDetect;
+    p.args[0] = 0;
+    CHECK(!st.answers(p, s));
+    s.detectCurrent = true;
+    CHECK(st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGateDetect);
+    st.addPass(0, 2000, 900);
+    CHECK(!st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGatePasses);
+}
+
+// A base station that starts again names no boot: it gets the passes still
+// kept again, those it had confirmed too, and they do not count as dropped.
+static void testKeptPassesAgain() {
+    for (unsigned made : {0u, 3u, 255u, 256u, 257u, 700u, 65535u, 65536u, 70000u}) {
+        Station st(kDefaultNet, 5);
+        uint16_t id = 0;
+        for (unsigned i = 0; i < made; ++i) {
+            st.addPass((uint8_t)(i % 8), i + 1, 0);
+            st.accept(poll(5, ++id));
+        }
+        CHECK(st.waiting() == 0);
+        st.accept(poll(0, 0));
+        unsigned kept = made < Station::kKept ? made : Station::kKept;
+        CHECK(st.waiting() == kept && st.unsent() == 0);
+        if (!made) continue;
+        CHECK(st.again() && answer(st, poll(0, 0)).type == lorapkt::kTypeGateStatus);
+        CHECK(answer(st, poll(5, 0)).type == lorapkt::kTypeGateStatus);   // twice, in case one is lost
+        Reply r = answer(st, poll(5, 0));
+        CHECK(r.passes[0].ms == made - kept + 1 && r.passes[0].id == (uint16_t)(made - kept + 1));
+        st.accept(poll(0, 0));   // the reply was lost: the same again
+        CHECK(st.waiting() == kept);
+        st.addPass(0, 1, 0);
+        CHECK(st.dropped() == 0 && st.unsent() == 1);
+        st.accept(poll(5, (uint16_t)(id + 1)));
+        CHECK(st.waiting() == 0);
+    }
+}
+
 static void testGps() {
     Station st(kDefaultNet, 6);
     State state;
@@ -552,6 +637,9 @@ int main() {
     testCommandsOnce();
     testSlots();
     testPower();
+    testRefusalAndHealth();
+    testPassesBeforeRace();
+    testKeptPassesAgain();
     testGps();
     testRefused();
     testRace();

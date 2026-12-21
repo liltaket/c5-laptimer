@@ -20,8 +20,8 @@ Decision decide(const Inputs& in) {
         if (in.nowUs >= deadline) d.restart = Restart::Rollback;
     } else if (in.safeMode && online && in.nowUs - in.onlineSinceUs >= kSafeRetryUs) {
         d.restart = Restart::Normal;
-    } else if (in.safeMode && !online && !in.firstLinkUs && in.nowUs >= kSafeRetryUs) {
-        d.restart = Restart::Normal;   // no cable: nobody can reach it here
+    } else if (in.safeMode && !online && in.nowUs - in.lastLinkUs >= kSafeRetryUs) {
+        d.restart = Restart::Normal;   // no cable for that long: nobody can reach it here
     }
     return d;
 }

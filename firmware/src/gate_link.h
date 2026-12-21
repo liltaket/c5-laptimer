@@ -23,14 +23,18 @@
 //                power saving settings, then raceSum (the race session's
 //                change count, 1-255) and UTC at nowMs: seconds (4) and
 //                milliseconds (2), both 0 while unknown, then the battery
-//                percent the timer shows (255 unknown), then detectSum
-//                (changes when pass detection does, 1-255, 0 unknown);
-//                older timers stop
-//                before any of these, and newer timers may append more bytes
-//                after it (ignored by older base stations that accept longer
-//                status packets). Base stations from before the race session
-//                refuse longer statuses: update the base station before the
-//                timer.
+//                percent the timer shows (255 unknown), then the last command
+//                refused: its cmdSeq (0 none) and the Refusal, then health:
+//                bit 0 set when bit 1 is known, bit 1 the 5.8 GHz receiver
+//                has stopped, bit 2 the timer rests (rest.h: the levels
+//                stand still), bit 3 the timer keeps passes from before the
+//                race that the base station, started during it, was not
+//                given; then detectSum (changes when pass detection does,
+//                1-255, 0 unknown). Older timers stop before any of these,
+//                and newer timers may append more bytes after it (ignored by
+//                older base stations that accept longer status packets).
+//                Base stations from before the race session refuse longer
+//                statuses: update the base station before the timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeGateDetect: the reply to kCmdGetDetect: first seat, detectSum, the
@@ -99,7 +103,7 @@ constexpr uint32_t kLapRFRaceForgetMs = 90000;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 50;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 53;   // a status, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.
 constexpr size_t kLongestReply = 62;
@@ -117,10 +121,11 @@ enum Cmd : uint8_t {
     kCmdRaceClear = 9,   // forget the session's rounds
     kCmdLapRFRace = 10,  // a LapRF client's race state at the base station (0 stopped, 1-2 running), told
                          // again while it runs: forgotten after kLapRFRaceForgetMs without word
-    kCmdGetRace = 11,    // first (kRaceHeader or a round index): the reply is kTypeGateRace
-    kCmdGetDetect = 12,  // first seat (0 or 4): the reply is kTypeGateDetect
+    kCmdGetRace = 11,    // first (kRaceHeader or a round index): the reply is kTypeGateRace, after waiting passes
+    kCmdGetDetect = 12,  // first seat (0 or 4): the reply is kTypeGateDetect, after waiting passes
     kCmdDetect = 13,     // a detect::Change to the settings (detectArgs)
     kCmdCalibrate = 14,  // seats (bit each), detect::Step
+    kCmdRestart = 15,    // restart normally; refused while a race runs or passes wait
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
@@ -131,6 +136,21 @@ enum Cmd : uint8_t {
     kCmdOtaConfirm = 0x45, // keep the running image (it is on trial)
 };
 inline bool otaCmd(uint8_t c) { return c >= kCmdOtaInfo && c <= kCmdOtaConfirm; }
+
+// Why the timer did not carry out a command it took (kTypeStatus). A timer
+// that says none of it (older) confirms a command it refuses all the same.
+enum class Refusal : uint8_t {
+    None = 0,
+    Unknown,         // a command this timer does not know
+    BadArgs,         // arguments out of range
+    RoundOn,         // a round is staged or runs
+    LapRFRace,       // a LapRF client runs a race
+    NotOnBattery,
+    Updating,        // in update mode only update commands are taken
+    PassesWaiting,   // passes the base station does not have yet would be lost
+    Failed,          // it did not work: may do so later
+};
+const char* refusalText(Refusal r);
 
 enum Race : uint8_t { kRaceStopped = 0, kRaceStaging = 1, kRaceRunning = 2 };
 
@@ -210,6 +230,8 @@ struct State {
     ota::Info ota;   // the answer to an update command
     RaceView session;
     uint64_t utcMs = 0;   // UTC at nowMs, 0 unknown
+    hw::Opt<bool> receiverStopped;   // the 5.8 GHz receiver: no pass can be seen
+    bool resting = false;            // rest::active()
 };
 
 struct Reply {
@@ -234,6 +256,12 @@ struct Reply {
     bool haveRace = false;          // the two below; not from an older timer
     uint8_t raceSum = 0;
     uint64_t utcMs = 0;             // UTC at nowMs, 0 unknown
+    bool haveRefused = false;       // the four below; not from an older timer
+    uint8_t refusedSeq = 0;         // the last command refused, 0 none
+    Refusal refused = Refusal::None;
+    hw::Opt<bool> receiverStopped;
+    bool resting = false;
+    bool olderKept = false;
     // kTypeStatus and kTypeGateDetect; 0: unknown, or an older timer
     uint8_t detectSum = 0;
     // kTypeGateDetect (first below): the shared set and seats from first
@@ -309,31 +337,55 @@ public:
     // A pass from the timing chain. When kKept passes wait, the oldest goes.
     void addPass(uint8_t seat, uint32_t ms, uint16_t peak);
     // A poll for this network: takes its ack. True if its command is new
-    // and must be carried out now (then call done(), even if it failed).
-    bool accept(const Poll& p);
+    // and must be carried out now (then call done(), even if it failed). A
+    // base station that has just started (it names no boot) gets the passes
+    // still kept once more; while a race runs only those from raceFromMs on
+    // and any no base station has had, so that a new pass does not wait
+    // behind the old. The status says so (olderKept).
+    bool accept(const Poll& p, const uint32_t* raceFromMs = nullptr);
+    // Whether the reply to p can be the one its command asks for: else the
+    // command is not done yet, and the base station sends it again.
+    bool answers(const Poll& p, const State& s) const;
     void done(const Poll& p) { cmdAck_ = p.cmdSeq; }
+    // The command was not carried out, and why; the next status says so.
+    // done() goes with it.
+    void refuse(const Poll& p, Refusal why) {
+        refusedSeq_ = p.cmdSeq;
+        refused_ = why;
+    }
     // The reply to p: the update state to an update command, slots if
-    // asked for and current, else waiting passes, else status when due,
-    // else idle.
+    // asked for and current, else waiting passes, else the race session or
+    // pass detection if asked for, else status when due, else idle. Passes given again come
+    // after those two and a status with news.
     size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap);
 
     unsigned waiting() const { return (uint16_t)(next_ - first_); }
     uint32_t dropped() const { return dropped_; }
+    // Whether the oldest pass waiting is one a base station had before.
+    bool again() const { return waiting() && (int16_t)(confirmed_ - first_) >= 0; }
+    // Passes waiting that no base station has had: a restart loses them.
+    unsigned unsent() const { return (uint16_t)(next_ - (again() ? confirmed_ + 1 : first_)); }
 
 private:
     uint16_t net_, boot_;
     uint8_t cmdAck_ = 0;
+    uint8_t refusedSeq_ = 0;
+    Refusal refused_ = Refusal::None;
     uint16_t next_ = 1;    // id of the next pass
     uint16_t first_ = 1;   // oldest id not yet confirmed
     uint32_t dropped_ = 0;
+    bool olderKept_ = false;    // see accept()
+    bool full_ = false;         // every place in kept_ holds a pass
+    uint16_t confirmed_ = 0;    // the newest id a base station has confirmed
     Pass kept_[kKept];
     // What the last status said that the base acts on, and when it is due.
     struct Said {
-        uint8_t race = 0xFF, seatsOn = 0, seatsSum = 0, raceSum = 0, detectSum = 0;
+        uint8_t race = 0xFF, seatsOn = 0, seatsSum = 0, raceSum = 0, refusedSeq = 0, health = 0, detectSum = 0;
         uint32_t raceStartMs = 0;
         bool operator!=(const Said& o) const {
-            return race != o.race || seatsOn != o.seatsOn || seatsSum != o.seatsSum || raceSum != o.raceSum || detectSum != o.detectSum ||
-                   raceStartMs != o.raceStartMs;
+            return race != o.race || seatsOn != o.seatsOn || seatsSum != o.seatsSum || raceSum != o.raceSum ||
+                   raceStartMs != o.raceStartMs || refusedSeq != o.refusedSeq || health != o.health ||
+                   detectSum != o.detectSum;
         }
     } said_;
     unsigned statusLeft_ = 0, sinceStatus_ = 0;
