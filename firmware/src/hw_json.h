@@ -73,6 +73,9 @@ struct Gps {
     uint32_t pps = 0;
     Opt<uint32_t> ppsAgeMs, nmeaAgeMs;
     Opt<float> ppm;    // the timer clock against the time pulse; + is fast
+    // Where the fix is (GGA), north and east positive; unknown without a fix.
+    // Not in the JSON: the timer's position is nobody's business on the page.
+    Opt<float> latDeg, lonDeg;
     uint32_t badSentences = 0;   // since the UART last changed rate: a link that drops bytes
     uint32_t baud = 0;           // the UART's rate; 0 while the GPS is not running
     GpsSetup setup = GpsSetup::Unknown;
