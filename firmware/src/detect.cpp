@@ -117,7 +117,8 @@ bool Detector::setPeak(unsigned seat, uint16_t wire) {
     Seat& s = seats_[seat];
     s.hasPeak = s.hasCalPeak = wire != 0;
     s.peak = s.calPeak = wire;
-    if (s.cal != Cal::Floor && s.cal != Cal::Fly) s.cal = settledCal(s);
+    // Set by hand, it needs no fly-through.
+    if (s.cal != Cal::Floor && (s.cal != Cal::Fly || wire)) s.cal = settledCal(s);
     dirty_ = true;
     return true;
 }
@@ -140,8 +141,23 @@ void Detector::calibrate(uint8_t seatMask, Step step, uint64_t nowUs) {
         s.calSum = 0;
         s.calCount = 0;
         s.calMax = 0;
-        s.calLowUs = 0;
+        if (step == Step::Fly) startFly(s, nowUs);
     }
+}
+
+void Detector::startFly(Seat& s, uint64_t tUs) {
+    s.cal = Cal::Fly;
+    s.calStartUs = tUs;
+    s.calMax = 0;
+    s.calReady = false;
+    s.calHighUs = s.calLowUs = 0;
+}
+
+float Detector::strongestOther(const Seat& s, uint64_t tUs) const {
+    float level = 0;
+    for (const auto& o : seats_)
+        if (&o != &s && o.sampled && o.last > level && (tUs < o.lastUs || tUs - o.lastUs < kLeakFreshUs)) level = o.last;
+    return level;
 }
 
 bool Detector::apply(const Change& c, uint64_t nowUs) {
@@ -172,7 +188,7 @@ bool Detector::apply(const Change& c, uint64_t nowUs) {
     return ok;
 }
 
-void Detector::tick(uint64_t nowUs) {
+void Detector::tick(uint64_t nowUs, bool maySave) {
     for (auto& s : seats_) {
         if (s.cal != Cal::Floor && s.cal != Cal::Fly) continue;
         if (nowUs < s.calStartUs) continue;
@@ -185,7 +201,7 @@ void Detector::tick(uint64_t nowUs) {
         }
     }
     // A failed save stays due and is tried again kSaveRetryUs later.
-    if (dirty_ && store_ && (!saveFailed_ || nowUs - failedSaveUs_ >= kSaveRetryUs)) {
+    if (dirty_ && maySave && store_ && (!saveFailed_ || nowUs - failedSaveUs_ >= kSaveRetryUs)) {
         uint8_t blob[kStoredSize];
         const size_t n = serialize(blob);
         saveFailed_ = !store_->save(blob, n);
@@ -201,7 +217,8 @@ void Detector::tick(uint64_t nowUs) {
 float Detector::enterFor(const Seat& s, float threshold) const {
     const Settings& set = settings((unsigned)(&s - seats_));
     if (!set.autoOn) return threshold;
-    float e = s.hasPeak ? s.peak - set.sens : threshold;
+    float e = threshold;
+    if (s.hasCalPeak || (s.hasPeak && s.peak - set.sens < threshold)) e = s.peak - set.sens;
     if (s.hasFloor && e < s.floor + kMinEnterOverFloor) e = s.floor + kMinEnterOverFloor;
     return e;
 }
@@ -254,6 +271,12 @@ void Detector::trackFloor(Seat& s, float x, uint64_t dtUs) {
 }
 
 void Detector::calibrationSample(Seat& s, float x, uint64_t tUs) {
+    // The middle one of the last three readings: a burst of noise in one of
+    // them is no transmitter.
+    const float a = s.calLast[0], b = s.calLast[1];
+    s.calLast[0] = b;
+    s.calLast[1] = x;
+    x = fmaxf(fminf(a, b), fminf(fmaxf(a, b), x));
     if (s.cal != Cal::Floor && s.cal != Cal::Fly) return;
     if (tUs < s.calStartUs) return;   // a reading from before the command
     if (s.cal == Cal::Floor) {
@@ -269,27 +292,82 @@ void Detector::calibrationSample(Seat& s, float x, uint64_t tUs) {
         }
         s.hasFloor = s.hasCalFloor = true;
         s.floor = s.calFloor = mean;
-    } else {
-        if (x > s.calMax) s.calMax = x;
-        // The fly-through is over once the level has stayed halfway down to
-        // the floor for kMergeUs, from a peak high enough to be a drone at
-        // the gate: the two lobes of a low pass are one fly-through.
-        if (!s.hasFloor || s.calMax < s.floor + kFlyMinHeight || x > s.floor + (s.calMax - s.floor) / 2) {
-            s.calLowUs = 0;
-            return;
-        }
-        if (!s.calLowUs) s.calLowUs = tUs;
-        if (tUs - s.calLowUs < kMergeUs) return;
-        s.hasPeak = s.hasCalPeak = true;
-        s.peak = s.calPeak = s.calMax;
+        dirty_ = true;
+        startFly(s, tUs);
+        return;
     }
+    // The fly-through: a rise from low to a peak high enough to be a drone at
+    // the gate, over once the level has stayed halfway down to the floor for
+    // kMergeUs: the two lobes of a low pass are one fly-through.
+    if (!s.hasFloor) return;
+    const float low = s.floor + kFlyMinHeight;
+    if (!s.calReady || (!s.calHighUs && x < low)) {
+        // At the start of the step, and after a rise that was not one.
+        if (x >= low) s.calLowUs = 0;
+        else if (!s.calLowUs) s.calLowUs = tUs;
+        else if (tUs - s.calLowUs >= kMergeUs) s.calReady = true;
+        return;
+    }
+    if (!s.calHighUs) {
+        s.calHighUs = tUs;
+        s.calMax = 0;
+    }
+    if (x > s.calMax) {
+        s.calMax = x;
+        s.calOther = strongestOther(s, tUs);
+    }
+    if (x > s.floor + (s.calMax - s.floor) / 2) {
+        s.calLowUs = 0;
+        return;
+    }
+    if (!s.calLowUs) s.calLowUs = tUs;
+    if (tUs - s.calLowUs < kMergeUs) return;
+    const uint64_t highUs = s.calLowUs - s.calHighUs;
+    if (highUs < kMinPassUs || highUs > kFlyMaxUs || s.calOther > s.calMax + kLeakDb) {
+        s.calReady = false;
+        s.calHighUs = s.calLowUs = 0;
+        return;
+    }
+    s.hasPeak = s.hasCalPeak = true;
+    s.peak = s.calPeak = s.calMax;
     s.cal = Cal::Done;
     s.hasCalAt = true;
     s.calAtUs = tUs;
     dirty_ = true;
 }
 
+void Detector::beginPoints(Seat& s, uint64_t tUs) {
+    s.count = s.pending = 0;
+    s.pendingUs = s.pendingLevel = 0;
+    s.stride = 1;
+    s.startUs = tUs;
+}
+
+// Keeps the readings within kTopUs of the highest; `outside` is the highest
+// level of those left out.
 void Detector::push(Seat& s, uint16_t level, uint64_t tUs) {
+    if (level > s.top) {
+        if (tUs - s.topUs > kTopUs) {
+            // Everything until now was the wait before the pass.
+            s.outside = s.top;
+            beginPoints(s, tUs);
+        }
+        s.top = level;
+        s.topUs = tUs;
+        unsigned old = 0;
+        while (old < s.count && s.startUs + s.pointUs[old] + kTopUs < tUs) {
+            if (s.pointLevel[old] > s.outside) s.outside = s.pointLevel[old];
+            ++old;
+        }
+        if (old) {
+            s.count -= old;
+            memmove(s.pointUs, s.pointUs + old, s.count * sizeof s.pointUs[0]);
+            memmove(s.pointLevel, s.pointLevel + old, s.count * sizeof s.pointLevel[0]);
+        }
+    } else if (tUs - s.topUs > kTopUs) {
+        if (level > s.outside) s.outside = level;
+        return;
+    }
     const uint64_t at = tUs - s.startUs;
     s.pendingUs += at > 0xFFFFFFFFull ? 0xFFFFFFFFull : at;
     s.pendingLevel += level;
@@ -332,7 +410,7 @@ void Detector::learn(Seat& s, float passPeak) {
 
 bool Detector::finish(Seat& s, float enter, laprf::PassFinder::Pass* out) {
     flushPoint(s);   // the last readings, short of a whole point
-    const uint64_t span = s.endUs - s.startUs;
+    const uint64_t span = s.endUs - s.passUs;
     s.phase = Phase::Clear;
     if (span < kMinPassUs || !s.count) {
         // A touch of noise on the way up is no pass, and must not use up the
@@ -343,14 +421,21 @@ bool Detector::finish(Seat& s, float enter, laprf::PassFinder::Pass* out) {
 
     // The time: the centroid of the pass above its start, each point
     // weighted by its height over the start. The whole shape counts, so the
-    // two lobes of a low pass weigh alike whichever reads higher.
+    // two lobes of a low pass weigh alike whichever reads higher. What was
+    // left out (push) cuts the shape off at its level on both sides, or that
+    // side would pull the time towards it. After a wait before the pass only
+    // the top counts: the way from there to the gate is slow, the way on is not.
     // A pass barely over its start can have every averaged point under it:
     // then its highest point.
+    const float topOnly = s.top - kTopDb;
+    const bool waited = s.outside > 0 && s.endUs - s.topUs < kTopUs;
+    const float cut = waited || s.outside > topOnly ? topOnly : s.outside;
+    const float base = cut > enter ? cut : enter;
     double w = 0, wt = 0;
     unsigned highest = 0;
     for (unsigned i = 0; i < s.count; ++i) {
         if (s.pointLevel[i] > s.pointLevel[highest]) highest = i;
-        const float above = (float)s.pointLevel[i] - enter;
+        const float above = (float)s.pointLevel[i] - base;
         if (above <= 0) continue;
         w += above;
         wt += above * (double)s.pointUs[i];
@@ -380,6 +465,7 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
     const uint64_t dtUs = s.sampled && tUs > s.lastUs ? tUs - s.lastUs : 0;
     s.sampled = true;
     s.lastUs = tUs;
+    s.last = wire;
     s.threshold = threshold;
     const float x = wire;
     calibrationSample(s, x, tUs);
@@ -393,12 +479,11 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
         if (!s.armed || x <= e) return false;
         s.phase = Phase::Crossing;
         s.armed = false;
-        s.startUs = s.endUs = tUs;
+        s.passUs = s.endUs = s.topUs = tUs;
         s.top = x;
+        s.outside = 0;
         s.lobes = 1;
-        s.count = s.pending = 0;
-        s.pendingUs = s.pendingLevel = 0;
-        s.stride = 1;
+        beginPoints(s, tUs);
         push(s, wire, tUs);
         return false;
     case Phase::Crossing:
@@ -407,14 +492,12 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
             s.endUs = tUs;
             return false;
         }
-        if (x > s.top) s.top = x;
         push(s, wire, tUs);
         return false;
     case Phase::Holding:
         if (x > e) {
             s.phase = Phase::Crossing;
             ++s.lobes;
-            if (x > s.top) s.top = x;
             push(s, wire, tUs);
             return false;
         }

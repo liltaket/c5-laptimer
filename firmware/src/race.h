@@ -44,6 +44,10 @@ uint8_t lapRFRace();
 // auto-started next: the timer stays awake and takes no update.
 bool active();
 
+// Why this is no time to stall the scan or change how passes are found: a
+// round is staged or runs, or a LapRF client's race does. Null if none does.
+const char* underWay();
+
 // As gate::Race (staged, running, else stopped) and the current round's
 // start in milliseconds since boot (0 before one).
 void snapshot(uint8_t* state, uint32_t* startMs);

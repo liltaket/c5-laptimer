@@ -398,6 +398,8 @@ uint8_t seatsOn() {
     return on;
 }
 
+bool startsCalibration(const detect::Change& c) { return c.calibrate && c.step != detect::Step::Cancel; }
+
 esp_err_t cmd(httpd_req_t* req) {
     char form[160], name[12];
     if (!body(req, form, sizeof form) || httpd_query_key_value(form, "cmd", name, sizeof name) != ESP_OK)
@@ -446,6 +448,7 @@ esp_err_t cmd(httpd_req_t* req) {
         detect::Change c;
         const char* why = !strcmp(name, "detect") ? detectjson::changeFromForm(form, &c)
                                                   : detectjson::calibrationFromForm(form, seatsOn(), &c);
+        if (!why && startsCalibration(c)) why = race::underWay();
         if (why) return replyOk(req, false, why);
         return replyOk(req, queueChange(c), "busy, try again");
     }
@@ -601,7 +604,10 @@ bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
     detect::Change change;
     while (changes && xQueueReceive(changes, &change, 0) == pdTRUE) {
         // The page's handler checked the ranges: a refusal here is a defect.
-        if (!detector.apply(change, nowUs)) ESP_LOGE(kTag, "pass detection change refused (seat %d)", change.seat);
+        // A base station's calibration comes past no handler.
+        const char* why = startsCalibration(change) ? race::underWay() : nullptr;
+        if (why) ESP_LOGW(kTag, "calibration refused: %s", why);
+        else if (!detector.apply(change, nowUs)) ESP_LOGE(kTag, "pass detection change refused (seat %d)", change.seat);
         else if (change.calibrate) ESP_LOGW(kTag, "calibrate seats 0x%02x: step %d", change.seats, (int)change.step);
         ++changesDrained;
         changedDetect = true;

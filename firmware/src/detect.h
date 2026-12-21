@@ -15,13 +15,17 @@
 //   kPeakStep per pass and kPeakRange from the calibrated peak.
 // - Auto: a pass starts sens below the peak and ends drop below its start,
 //   at least kMinEnterOverFloor and kMinExitOverFloor above the floor.
-//   Without a peak yet, or with auto off, it starts at the seat's LapRF
-//   threshold (LiveTime's or the page's t=), as before.
+//   A peak that is only learned from passes never moves the start above the
+//   seat's LapRF threshold (LiveTime's or the page's t=): one close first
+//   pass must not hide the wider ones after it. Without a peak yet, or with
+//   auto off, a pass starts at that threshold.
 // - A dip below the end that rises above the start again within kMergeUs is
 //   the same pass (multipath, a low pass under the gate). Less than
 //   kMinPassUs over the start is no pass (a spike).
 // - The pass time is the centroid of the pass above its start, weighted by
-//   the height over it, not the time of its single highest reading.
+//   the height over it, not the time of its single highest reading. Of a
+//   drone that waits by the gate before its pass, or lands there after it,
+//   only the time near the top counts (kTopUs).
 #pragma once
 
 #include <stddef.h>
@@ -50,11 +54,22 @@ constexpr float kFloorMaxRise = 8 * kDb;
 constexpr float kPeakStep = 1.5f * kDb;
 constexpr float kPeakRange = 8 * kDb;
 constexpr uint8_t kLearnConfidence = 60;    // only passes this sure move the peak
-// Calibration.
+// How far from its highest reading a pass counts for its time.
+constexpr uint64_t kTopUs = 750000;
+constexpr float kTopDb = 3 * kDb;           // a pass's top, whatever was outside of it
+// Calibration. The floor step goes on to the fly-through by itself.
 constexpr uint64_t kFloorCalUs = 2000000;
 constexpr float kFloorCalSpread = 6 * kDb;  // more above the mean: a transmitter is on
 constexpr uint64_t kFlyCalUs = 60000000;
 constexpr float kFlyMinHeight = 12 * kDb;   // a fly-through rises at least this over the floor
+// Longer over half its height is no fly-through: a transmitter turned on or
+// carried around beside the timer. The step waits on for a real one.
+constexpr uint64_t kFlyMaxUs = 5000000;
+// Another seat this much stronger at the same moment: its drone leaks into
+// this channel, or into the reading (measured in the meter: 36-41 dB down
+// one Raceband channel away).
+constexpr float kLeakDb = 30 * kDb;
+constexpr uint64_t kLeakFreshUs = 50000;    // how old the other seat's reading may be
 constexpr uint64_t kSaveRetryUs = 5000000;
 // A pass's points for its time, decimated two to one when full.
 constexpr unsigned kPoints = 32;
@@ -135,13 +150,14 @@ public:
     bool setOwnSettings(unsigned seat, const Settings& s);
     // A known peak, e.g. from a pilot's profile; 0 forgets the peak.
     bool setPeak(unsigned seat, uint16_t wire);
-    // seatMask: bit per seat. Floor and Fly start over on each seat in it;
-    // Cancel ends a step under way.
+    // seatMask: bit per seat. Floor and Fly start over on each seat in it,
+    // and Floor goes on to Fly; Cancel ends a step under way.
     void calibrate(uint8_t seatMask, Step step, uint64_t nowUs);
     // False if a value was out of range (the rest still applied).
     bool apply(const Change& c, uint64_t nowUs);
-    // Every scan step: calibration timeouts, and saving.
-    void tick(uint64_t nowUs);
+    // Every scan step: calibration timeouts, and saving. maySave false holds
+    // a save back (a race runs): writing the flash stalls the scan.
+    void tick(uint64_t nowUs, bool maySave = true);
 
     SeatView view(unsigned seat) const;
     // Saves the store refused (they are tried again kSaveRetryUs later).
@@ -163,12 +179,16 @@ private:
         float floor = 0, calFloor = 0, peak = 0, calPeak = 0;
         bool sampled = false;
         uint64_t lastUs = 0;
+        uint16_t last = 0;
         float threshold = 0;   // the LapRF threshold last seen
         // Detection.
         Phase phase = Phase::Clear;
         bool armed = true;
-        uint64_t startUs = 0, endUs = 0;
+        uint64_t passUs = 0, endUs = 0;   // over the start, and under the end again
+        uint64_t startUs = 0;             // the points' times count from here
         float top = 0;
+        uint64_t topUs = 0;
+        float outside = 0;       // the highest level left out of the points
         uint8_t lobes = 0;
         unsigned count = 0, stride = 1, pending = 0;
         uint32_t pointUs[kPoints];
@@ -184,8 +204,12 @@ private:
         uint64_t calAtUs = 0;
         double calSum = 0;
         uint32_t calCount = 0;
+        float calLast[2] = {};   // the two readings before this one
         float calMax = 0;
-        uint64_t calLowUs = 0;   // when the fly-through fell back, 0 while high
+        bool calReady = false;   // Fly: it was low, so a rise is a fly-through's
+        float calOther = 0;      // Fly: the strongest other seat at calMax
+        uint64_t calHighUs = 0;  // Fly: when the rise began
+        uint64_t calLowUs = 0;   // when the level fell back, 0 while high
     };
 
     Store* store_;
@@ -201,6 +225,9 @@ private:
     float exitFor(const Seat& s, float enter) const;
     void trackFloor(Seat& s, float x, uint64_t dtUs);
     void calibrationSample(Seat& s, float x, uint64_t tUs);
+    void startFly(Seat& s, uint64_t tUs);
+    float strongestOther(const Seat& s, uint64_t tUs) const;
+    void beginPoints(Seat& s, uint64_t tUs);
     void push(Seat& s, uint16_t level, uint64_t tUs);
     void flushPoint(Seat& s);
     bool finish(Seat& s, float enter, laprf::PassFinder::Pass* out);

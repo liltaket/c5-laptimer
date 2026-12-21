@@ -324,7 +324,7 @@ int main(int argc, char** argv) {
     bool scored = false;
     bool fly = false;
     for (const Part& p : r.parts) {
-        fly = fly || p.step == detect::Step::Fly;
+        fly = fly || p.step == detect::Step::Fly || p.step == detect::Step::Floor;
         for (int n : p.expected) scored = scored || n >= 0;
     }
     for (unsigned i = 0; i < kSeats; ++i)

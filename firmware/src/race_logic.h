@@ -215,6 +215,8 @@ public:
     uint8_t id() const { return id_; }
     // Counts every change to the rounds, the state or the format's use.
     uint32_t changes() const { return changes_; }
+    // A round is staged or runs.
+    bool busy() const { return state_ == State::Staging || state_ == State::Running || state_ == State::Finishing; }
     unsigned laps(unsigned seat) const { return seat < kSeats ? seats_[seat].laps : 0; }
 
 private:
@@ -223,7 +225,6 @@ private:
         uint16_t laps = 0;
         uint32_t lastMs = 0;
     };
-    bool busy() const { return state_ == State::Staging || state_ == State::Running || state_ == State::Finishing; }
     bool allDone() const {
         bool any = false;
         for (const SeatRun& s : seats_) {

@@ -264,9 +264,8 @@ void cleanPasses() {
     t.detector.calibrate(1, detect::Step::Floor, t.radio.clock);
     t.runUntil(3.2);   // the floor, with the VTX still off
     detect::SeatView v = t.detector.view(0);
-    CHECK(v.cal == detect::Cal::Done && isnan(v.peak) && fabs(v.floor - wireOf(kFloorDb)) < kDb);
+    CHECK(v.cal == detect::Cal::Fly && !v.hasCalAt && isnan(v.peak) && fabs(v.floor - wireOf(kFloorDb)) < kDb);
     const float calFloor = v.floor;
-    t.detector.calibrate(1, detect::Step::Fly, t.radio.clock);
     t.runUntil(p.end());
     // The first gate pass was the fly-through: the start was still the
     // LapRF threshold, above it.
@@ -395,8 +394,6 @@ void weakAndStrongLinked() {
     t.radio.pilots[1] = &strong;
     t.runUntil(1);
     t.detector.calibrate(3, detect::Step::Floor, t.radio.clock);
-    t.runUntil(3.2);
-    t.detector.calibrate(3, detect::Step::Fly, t.radio.clock);
     t.runUntil(weak.end());
     Score w = score(t.seatPasses(0), weak, 1), s = score(t.seatPasses(1), strong, 1);
     show("linked: weak VTX", w);
@@ -461,8 +458,6 @@ void fullHeat() {
     for (int i = 0; i < 8; ++i) t.radio.pilots[i] = &p[i];
     t.runUntil(1);
     t.detector.calibrate(0xFF, detect::Step::Floor, t.radio.clock);
-    t.runUntil(3.2);
-    t.detector.calibrate(0xFF, detect::Step::Fly, t.radio.clock);
     double end = 0;
     for (const auto& q : p) end = fmax(end, q.end());
     t.runUntil(end);
@@ -482,7 +477,8 @@ void fullHeat() {
 }
 
 // Without calibration auto starts at the LapRF threshold, learns the peak
-// from the first pass, and then starts sens under it.
+// from the first pass, but starts no higher than the threshold: later
+// passes 12 dB weaker than the first still count.
 void learnsWithoutCalibration() {
     Pilot p;
     Timer t(1, wireOf(p.peakDb) - 15 * kDb);
@@ -494,16 +490,142 @@ void learnsWithoutCalibration() {
     Score s = score(t.seatPasses(0), p);
     CHECK(s.found == p.laps && s.extra == 0);
     v = t.detector.view(0);
-    CHECK(fabs(v.peak - wireOf(p.peakDb)) < 2 * kDb && fabs(v.enter - (v.peak - detect::kDefaultSens)) < 1);
-}
+    CHECK(fabs(v.peak - wireOf(p.peakDb)) < 2 * kDb && v.enter == wireOf(p.peakDb) - 15 * kDb);
 
-// ---- settings, calibration and the store, on the finder alone ----
+    Pilot wide = p;
+    wide.firstS = p.end();
+    wide.peakDb = p.peakDb - 12;
+    t.radio.pilots[0] = &wide;
+    t.runUntil(wide.end());
+    CHECK(t.passes.size() == (size_t)(p.laps + wide.laps));
+
+    // A threshold set too high comes down to sens under the learned peak.
+    Timer high(1, wireOf(p.peakDb) - 5 * kDb);
+    high.radio.pilots[0] = &p;
+    high.runUntil(p.end());
+    v = high.detector.view(0);
+    CHECK(high.passes.size() == (size_t)p.laps && fabs(v.enter - (v.peak - detect::kDefaultSens)) < 1);
+}
 
 void feed(detect::Detector& d, unsigned seat, float level, double fromS, double toS, float threshold = 2300) {
     laprf::PassFinder::Pass out;
     for (uint64_t us = (uint64_t)(fromS * 1e6); us < (uint64_t)(toS * 1e6); us += 2000)
         d.sample(seat, (uint16_t)level, us, threshold, &out);
 }
+
+// Readings of one seat every 2 ms: a level that moves in straight lines
+// from point to point (seconds, dB), with noise.
+struct Trace {
+    std::vector<std::pair<double, double>> points;
+    double at(double t) const {
+        if (t <= points[0].first) return points[0].second;
+        for (size_t i = 1; i < points.size(); ++i)
+            if (t < points[i].first) {
+                const auto &a = points[i - 1], &b = points[i];
+                return a.second + (b.second - a.second) * (t - a.first) / (b.first - a.first);
+            }
+        return points.back().second;
+    }
+    // Up from low to the top in 0.4 s and down again.
+    void pass(double t, double low, double top) {
+        points.push_back({t - 0.4, low});
+        points.push_back({t, top});
+        points.push_back({t + 0.4, low});
+    }
+};
+std::vector<Pass> play(detect::Detector& d, const Trace& trace, double fromS, double toS, unsigned seat = 0) {
+    std::vector<Pass> found;
+    Random random;
+    laprf::PassFinder::Pass out;
+    for (uint64_t us = (uint64_t)(fromS * 1e6); us < (uint64_t)(toS * 1e6); us += 2000) {
+        const float level = (float)(wireOf(trace.at(us / 1e6)) + 0.5 * kDb * random.gauss());
+        if (d.sample(seat, (uint16_t)level, us, 2300, &out)) found.push_back({seat, out.peakUs, out.peak});
+        d.tick(us);
+    }
+    return found;
+}
+
+// A drone that stands by the gate before its first pass, over the pass
+// start, and lands there after its last: the passes are timed at the gate.
+void waitsByTheGate() {
+    for (double below : {5.0, 8.0}) {
+        detect::Detector d;
+        d.begin();
+        CHECK(d.setPeak(0, (uint16_t)wireOf(32)));
+        Trace t;
+        t.points = {{0, 0}, {1, 0}, {5, 32 - below}, {59.6, 32 - below}, {60, 32}, {60.4, 0}};
+        t.pass(75, 0, 32);
+        t.points.insert(t.points.end(), {{89.6, 0}, {90, 32}, {90.4, 32 - below}, {110, 32 - below}, {112, 0}});
+        const std::vector<Pass> found = play(d, t, 0, 115);
+        CHECK(found.size() == 3);
+        if (found.size() != 3) continue;
+        const double e[] = {found[0].us / 1e6 - 60, found[1].us / 1e6 - 75, found[2].us / 1e6 - 90};
+        printf("  stands %.0f dB under its peak: before a pass %+.0f ms, none %+.0f ms, after it %+.0f ms\n", below,
+               e[0] * 1e3, e[1] * 1e3, e[2] * 1e3);
+        CHECK(fabs(e[0]) < 0.1 && fabs(e[1]) < 0.01 && fabs(e[2]) < 0.1);
+    }
+}
+
+// The fly-through step takes a drone at the gate and nothing else.
+void flyThroughOnly() {
+    // The floor goes on to the fly-through by itself. A transmitter on
+    // beside the timer for 8 s, carried away, is not one; the pass after it is.
+    detect::Detector d;
+    d.begin();
+    d.calibrate(1, detect::Step::Floor, 0);
+    Trace t;
+    t.points = {{0, 0}, {3, 0}, {3.1, 48}, {11, 48}, {13, 0}};
+    t.pass(20, 0, 30);
+    play(d, t, 0, 16);
+    CHECK(d.view(0).cal == detect::Cal::Fly && isnan(d.view(0).peak));
+    play(d, t, 16, 22);
+    detect::SeatView v = d.view(0);
+    CHECK(v.cal == detect::Cal::Done && v.hasCalAt && fabs(v.peak - wireOf(30)) < 2 * kDb);
+
+    // Bursts of noise in one reading each, five a second: no transmitter to
+    // the floor step, no fly-through to the next, and the pass still counts.
+    detect::Detector burst;
+    burst.begin();
+    burst.calibrate(1, detect::Step::Floor, 0);
+    Trace one;
+    one.pass(9, 0, 30);
+    laprf::PassFinder::Pass ignored;
+    for (uint64_t us = 0; us < 11000000; us += 2000) {
+        const float level = (float)wireOf(one.at(us / 1e6)) + (us % 200000 ? 0 : 25 * kDb);
+        burst.sample(0, (uint16_t)level, us, 2300, &ignored);
+        if (us == 7000000) CHECK(burst.view(0).cal == detect::Cal::Fly && isnan(burst.view(0).peak));
+    }
+    CHECK(burst.view(0).cal == detect::Cal::Done && fabs(burst.view(0).peak - wireOf(30)) < kDb);
+
+    // On beside the timer all along: never low, so it ends in a timeout.
+    detect::Detector on;
+    on.begin();
+    on.calibrate(1, detect::Step::Floor, 0);
+    Trace beside;
+    beside.points = {{0, 0}, {2.05, 0}, {2.1, 48}};
+    play(on, beside, 0, 70);
+    CHECK(on.view(0).cal == detect::Cal::Failed && on.view(0).error == detect::CalError::Timeout);
+    CHECK(isnan(on.view(0).peak));
+
+    // Seat 1's drone leaks into seat 2, 38 dB down: seat 2 waits for its own.
+    detect::Detector two;
+    two.begin();
+    two.calibrate(3, detect::Step::Floor, 0);
+    Trace own, leak;
+    own.pass(10, 0, 55);
+    leak.pass(10, 0, 17);
+    leak.pass(20, 0, 30);
+    laprf::PassFinder::Pass out;
+    for (uint64_t us = 0; us < 22000000; us += 2000) {
+        two.sample(0, (uint16_t)wireOf(own.at(us / 1e6)), us, 2300, &out);
+        two.sample(1, (uint16_t)wireOf(leak.at(us / 1e6)), us + 1000, 2300, &out);
+        if (us == 15000000)
+            CHECK(two.view(0).cal == detect::Cal::Done && two.view(1).cal == detect::Cal::Fly && isnan(two.view(1).peak));
+    }
+    CHECK(two.view(1).cal == detect::Cal::Done && fabs(two.view(1).peak - wireOf(30)) < kDb);
+}
+
+// ---- settings, calibration and the store, on the finder alone ----
 
 void startPoints() {
     detect::Detector d;
@@ -514,7 +636,7 @@ void startPoints() {
     CHECK(fabs(d.enter(0, 600) - (500 + detect::kMinEnterOverFloor)) < 1);
     detect::SeatView v = d.view(0);
     CHECK(fabs(v.exit - (2300 - detect::kDefaultDrop)) < 1);
-    // A peak: sens under it, LiveTime's threshold no longer counts.
+    // A calibrated peak: sens under it, LiveTime's threshold no longer counts.
     CHECK(d.setPeak(0, 3000));
     CHECK(d.enter(0, 2300) == 3000 - detect::kDefaultSens && d.enter(0, 100) == d.enter(0, 2300));
     // Auto off: LiveTime's threshold wins, and nothing clamps it.
@@ -577,7 +699,7 @@ void floorCalibration() {
     for (uint64_t us = 1000000; us < 3100000; us += 2000)
         d.sample(1, (uint16_t)(us > 2000000 && us < 2100000 ? 1400 : 470), us, 2300, &out);
     detect::SeatView a = d.view(0), b = d.view(1);
-    CHECK(a.cal == detect::Cal::Done && a.floor == 470 && a.hasCalAt && a.error == detect::CalError::None);
+    CHECK(a.cal == detect::Cal::Fly && a.floor == 470 && !a.hasCalAt && a.error == detect::CalError::None);
     CHECK(b.cal == detect::Cal::Failed && b.error == detect::CalError::Signal);
     CHECK(!strcmp(detect::calErrorName(b.error), "signal") && !strcmp(detect::calName(b.cal), "failed"));
     // Cancel goes back to what the seat had.
@@ -646,6 +768,15 @@ void storeRoundTrip() {
     d.begin();
     CHECK(d.linked() && d.shared().drop == detect::kDefaultDrop && !d.view(5).own);
 
+    // No save while a race runs; it is made up for afterwards.
+    const unsigned held = store.saves;
+    store.fail = false;
+    CHECK(d.setPeak(0, 2800));
+    d.tick(50000000, false);
+    CHECK(store.saves == held);
+    d.tick(50001000, true);
+    CHECK(store.saves == held + 1);
+
     // A refused save is tried again later, not every step.
     store.fail = true;
     CHECK(d.setPeak(1, 3000));
@@ -687,6 +818,8 @@ int main() {
     driftFollowed();
     fullHeat();
     learnsWithoutCalibration();
+    waitsByTheGate();
+    flyThroughOnly();
     startPoints();
     linkedAndOwn();
     floorCalibration();

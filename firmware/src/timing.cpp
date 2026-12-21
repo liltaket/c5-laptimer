@@ -192,7 +192,7 @@ void step() {
     if (fed || command) rest::activity(esp_timer_get_time());
     webui::publish(laprfCore, *detector, (uint64_t)esp_timer_get_time());
     laprfCore.tick((uint64_t)esp_timer_get_time());
-    detector->tick((uint64_t)esp_timer_get_time());
+    detector->tick((uint64_t)esp_timer_get_time(), !race::underWay());
     static uint32_t saveFailures = 0;
     if (detector->saveFailures() != saveFailures) {
         saveFailures = detector->saveFailures();
