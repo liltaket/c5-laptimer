@@ -403,6 +403,8 @@ a.heats-edit{display:block;width:max-content;margin:10px 0 0 auto;font-size:13px
 
 @keyframes up{from{opacity:0;transform:translate(-50%,10px)}}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:40;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;font-size:14px;animation:up .25s ease-out}
+.toast:has(button){display:flex;align-items:center;gap:6px;padding:4px 6px 4px 16px;width:max-content;max-width:calc(100vw - 32px)} .toast button{flex:none;min-height:36px;padding:0 12px;border-radius:7px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.touch .toast button{min-height:44px}
 
 
 @media (max-width:1000px){
@@ -891,7 +893,7 @@ button,a,input,select,.row{touch-action:manipulation}
 </header>
 <div class="spop" id="pop" hidden></div>
 <main class="page" id="main"></main>
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
 
 <script>
 {
@@ -1003,7 +1005,10 @@ async function refresh() {
       lastN = p.n;
     }
     if (passes.length > 2000) passes.splice(0, passes.length - 2000);
-    if (draft && st?.slots && s.slots) draft = draft.map((d, i) => d.on === st.slots[i].on && d.mhz === st.slots[i].mhz ? {...s.slots[i]} : d);   // changed from another phone: only what is edited here stays
+    if (s.slots) {   // changed from another phone: only what is edited here stays
+      if (draft && slotsWas) draft = draft.map((d, i) => d.on === slotsWas[i].on && d.mhz === slotsWas[i].mhz ? {...s.slots[i]} : d);
+      slotsWas = s.slots;
+    }
     next = s.next; st = s; gotAt = performance.now();
     if (online()) record();
     watchSession();
@@ -2898,6 +2903,9 @@ async function setSaving(v) {
 
 // ---------- settings ----------
 let draft = null;   // the seats being edited: [{on, mhz, t}]
+let slotsWas = null;   // the timer's seats last heard, to tell an edit from a change made elsewhere
+const seatEdited = i => !!draft && !!slotsWas && (draft[i].on !== slotsWas[i].on || draft[i].mhz !== slotsWas[i].mhz);
+const unsent = () => !!draft && draft.some((d, i) => seatEdited(i));
 let tmr = null, tmrBusy = false;   // GET /api/timer (the timer's own page)
 let stn = null, stnBusy = false;   // GET /api/station (the base station)
 // Settings that belong together, in one card.
@@ -2947,7 +2955,7 @@ function renderChannels() {
   const box = $("chbox");
   if (!draft) return morph(box, `<p class="empty">${noChannelsYet()}</p>`);
   // The trigger is Detection's: a channel is changed here when it is turned on or off, or moves.
-  const dirty = st?.slots ? draft.map((d, i) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz) : [], any = dirty.some(Boolean) ? "" : "disabled";
+  const dirty = draft.map((d, i) => seatEdited(i)), any = unsent() ? "" : "disabled";
   // The first band that has the frequency is the one shown (5880 MHz is R7 and F8).
   const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x}</option>`).join("")}</optgroup>`).join("")
     + (label(mhz) === `${mhz}` && mhz ? `<option value="${mhz}" selected>${mhz} MHz</option>` : "");
@@ -3021,7 +3029,7 @@ const CHEV = `<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill=
 function pageSum(id) {
   const on = (st?.slots || []).filter(x => x.on), D = st?.detect, c = prefs.callouts, p = power(), f = fmtNow();
   switch (id) {
-    case "pilots": return !st?.slots ? "" : heatsOn() ? `${hereNow().length} pilots in ${prefs.heats.length} heats` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
+    case "pilots": return !st?.slots ? "" : unsent() ? "Channel changes not sent" : heatsOn() ? `${hereNow().length} pilots in ${prefs.heats.length} heats` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
     case "detect": return !st || D === null ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
     case "race": return `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? (c.time ? "Names and lap times" : "Names") : "Off";
@@ -3969,10 +3977,10 @@ async function loadTimer() {
 // The timer's settings forms, sent like a form.
 const post = (path, data) => api(path, new URLSearchParams(data).toString());
 async function saveChannels() {
-  const jobs = draft.map((d, i) => ({d, i})).filter(({d, i}) => d.on !== st.slots[i].on || d.mhz !== st.slots[i].mhz);
+  const jobs = draft.map((d, i) => ({d, i})).filter(({i}) => seatEdited(i));
   const bad = jobs.find(({d}) => d.on && (d.mhz < MIN_MHZ || d.mhz > MAX_MHZ));
   if (bad) { toast(`Channel ${bad.i + 1}: ${bad.d.mhz} MHz is outside ${MIN_MHZ}-${MAX_MHZ}`); return; }
-  const btn = document.querySelector("[data-act=savech]"), label = btn.textContent;
+  const btn = document.querySelector("[data-act=savech]") || document.createElement("button"), label = btn.textContent;   // sent from another view: no button to show it on
   btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Sending…";   // one command per channel: say so, and take no second press
   try {
     for (const {d, i} of jobs) await command(`cmd=slot&seat=${i}&on=${d.on ? 1 : 0}&mhz=${d.mhz}&t=${st.slots[i].t}`);
@@ -4105,7 +4113,10 @@ function restarted() {
 }
 
 // ---------- shared ----------
-function toast(t) { const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, 2200); }
+function toast(t, {act, run, ms = 2200} = {}) {   // act: a button in it, and what it does
+  const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, ms);
+  if (act) el.append(Object.assign(document.createElement("button"), {textContent: act, onclick: () => { el.hidden = true; run(); }}));
+}
 function placeKnob(id, sel) { const seg = $(id), on = seg?.querySelector(sel); if (!on) return; const k = seg.querySelector("i"); k.style.width = `${on.offsetWidth}px`; k.style.transform = `translateX(${on.offsetLeft - 3}px)`; seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === on)); }
 const viewOf = () => HASH_VIEWS[location.hash] || "timing";   // as `view` starts
 let gotoSec = location.hash === "#update" || fwChain ? "update" : null;   // the Settings section to show once Settings is drawn
@@ -4140,12 +4151,15 @@ function navSync() {
 }
 addEventListener("resize", () => { $("tabmark").style.height = ""; navSync(); });   // a new layout: the marker jumps, it does not slide
 const enter = () => motion($("main"), [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}], 200);
+let viewWas = null;
 function render() {
+  if (viewWas === "settings" && view !== "settings" && unsent()) toast("Channel changes are not sent to the timer yet", {act: "Send", run: () => saveChannels().catch(() => {}), ms: 8000});
+  viewWas = view;
   openPop(false);
   navSync();
   if (view === "timing") renderTiming();
   else if (view === "signal") renderSignal();
-  else { draft = null; stn = null; tmr = null; setList = true; renderSettings(); pollHw(); otaPoll(); }
+  else { stn = null; tmr = null; setList = true; renderSettings(); pollHw(); otaPoll(); }
   enter();
 }
 function setMode(m) {
