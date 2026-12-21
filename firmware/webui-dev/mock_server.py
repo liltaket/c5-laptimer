@@ -42,6 +42,7 @@ and, with --gate, the base station resting (a poll about every 2 s):
     curl -X POST 'http://localhost:8081/mock/idle?on=1'
     curl -X POST 'http://localhost:8081/mock/station?old=1'       # firmware too old to update itself
     curl -X POST 'http://localhost:8081/mock/station?fail=1'      # a new firmware does not start
+    curl -X POST 'http://localhost:8081/mock/station?restart=1'   # it restarted
     curl -X POST 'http://localhost:8081/mock/station?version=0.1.0-alpha.4%2Bgate&id=...'   # runs that build
 
 With --gate it also runs the timer's firmware update (mock_ota.py, which
@@ -158,6 +159,7 @@ class Board:
         self.station_fail = False
         self.station_next = None   # (at, firmware): what the base station runs once it is back
         self.run = self.rng.randrange(1, 65536)
+        self.base_run = self.run   # the base station's own start: another one after it restarts
         self.session = Session()   # in the timer's RAM: gone after a restart
         self.laprf = {"client": False, "race": 0}
         self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
@@ -283,7 +285,7 @@ class Board:
         now = self.now_ms()
         self.polls += 5
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
-        out = {"via": "gate" if self.gate else "timer", "run": self.run, "link": None,
+        out = {"via": "gate" if self.gate else "timer", "run": self.base_run, "link": None,
                "timer": {"boot": self.run, "race": self.session.timer_race(), "now": now,
                          "start": self.session.rounds[-1]["start"] if self.session.rounds else 0, "seats": seats,
                          "utc": int(time.time() * 1000) if self.gps()["fix"] else None, "laprf": dict(self.laprf),
@@ -338,6 +340,7 @@ class Board:
                "protocol": self.station_fw.get("protocol", 1)}
         self.offline_until = time.monotonic() + 1 + 6
         self.station_next = (self.offline_until, dict(self.station_fw) if self.station_fail else new)
+        self.base_run += 1
         return None
 
     def hw_report(self):
@@ -595,6 +598,7 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(url.query)
             b.station_old = q.get("old", ["0"])[0] == "1"
             b.station_fail = q.get("fail", ["0"])[0] == "1"
+            b.base_run += q.get("restart", ["0"])[0] == "1"
             if "version" in q:
                 b.station_fw = {"version": q["version"][0], "id": q.get("id", ["0123456789abcdef"])[0],
                                 "on_trial": False, "protocol": int(q.get("protocol", [str(b.station_fw.get("protocol", 1))])[0])}

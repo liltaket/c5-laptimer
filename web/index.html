@@ -146,6 +146,10 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .gp{display:inline-flex;color:var(--ink-3)}
 .gp.ok{color:var(--go)} .gp.warn{color:var(--warn)} .gp.bad{color:var(--stop)}
 .pw{display:inline-flex} .pw.cold .batt{color:var(--warn)}
+/* the browser wants a tap before it plays sound: a button above the status until then */
+.snd{display:flex;align-items:center;justify-content:center;gap:9px;height:40px;border:1px solid var(--line);border-radius:12px;font-size:13px;color:var(--ink-2)}
+.snd svg{flex:none;color:var(--warn)}
+.snd:not([hidden]){margin-top:auto} .snd:not([hidden]) + .stat{margin-top:8px}
 /* the battery: its level inside, green while it charges, red when low */
 .batt{color:var(--ink)} .batt.chg{color:var(--go)} .pw.low .batt{color:var(--stop)}
 @media (min-width:721px) and (max-width:1099px){
@@ -155,6 +159,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .brand .wm{display:none}
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;width:60px;height:56px;padding:0;font-size:11px}
   .stat{grid-auto-flow:row;gap:14px;width:60px;padding:12px 4px}
+  .snd{width:60px;height:44px} .snd span{display:none}
   .si small{display:none}
 }
 @media (max-width:720px){
@@ -169,6 +174,8 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .tabmark{display:none}
   .stat{margin:0 0 0 auto;grid-auto-columns:auto;gap:12px;height:36px;padding:0 12px;border-radius:999px}
   .si small{display:none}
+  .snd{width:42px;height:36px;border-radius:999px} .snd span{display:none}
+  .snd:not([hidden]){margin:0 0 0 auto} .snd:not([hidden]) + .stat{margin:0}
 }
 @media (max-width:360px){.brand .wm{display:none}}
 /* the status panel */
@@ -208,22 +215,18 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .seg i{position:absolute;top:3px;bottom:3px;left:3px;border-radius:7px;background:var(--bg);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line);transition:transform .28s var(--ease),width .28s}
 .seg.sm button{padding:4px 10px;font-size:13px}
 
-/* timing layout: leaderboard and a session panel */
-.timing{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:0 56px;padding:40px 0 96px}
-.side{position:sticky;top:32px;align-self:start;border-left:1px solid var(--line);padding-left:40px;display:flex;flex-direction:column;gap:40px}
-.lb-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}
 h1{font-size:30px;font-weight:600;letter-spacing:-.03em;line-height:1.1;margin:0}
-.lb-head p{margin:4px 0 0;color:var(--ink-2);font-size:14px}
 h2{font-size:15px;font-weight:600;letter-spacing:-.01em;margin:0 0 12px}
 h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 
-/* leaderboard */
-.lb .cols,.lb .row{display:grid;align-items:center;column-gap:16px;padding:0 8px}
-.race .cols,.race .row{grid-template-columns:20px minmax(150px,2.2fr) repeat(6,minmax(56px,1fr))}
-.standings .cols,.standings .row{grid-template-columns:20px minmax(150px,2fr) repeat(4,minmax(64px,1fr))}
+/* the race board: one card, a row per pilot that slides to its place; the lap just flown is the large number */
+.lb{border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.lb .cols,.lb .row{display:grid;align-items:center;column-gap:16px;width:100%;padding:0 22px;text-align:left}
+.round .cols,.round .row{grid-template-columns:28px minmax(150px,1.8fr) minmax(56px,.8fr) 112px repeat(4,minmax(58px,.8fr))}
+.session .cols,.session .row{grid-template-columns:28px minmax(150px,1.6fr) minmax(170px,1.2fr) repeat(3,minmax(64px,.8fr))}
 /* the rounds of the session; a round still running carries a breathing dot */
-.rtabs{display:flex;gap:2px;flex-wrap:wrap;background:var(--line-2);border-radius:10px;padding:3px}
-.rtabs button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;font-size:13px;font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.rtabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;background:var(--line-2);border-radius:10px;padding:3px}
+.rtabs button{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;font-size:13px;font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .rtabs button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line)}
 .rtabs .live{width:6px;height:6px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}
 .sess-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px}
@@ -232,16 +235,24 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .arch{list-style:none;margin:4px 0 0;padding:0}
 .arch li{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;align-items:center;gap:14px;height:44px;border-bottom:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
 .arch li span:first-child{color:var(--ink)}
-.cols{height:36px;font-size:13px;color:var(--ink-3);border-bottom:1px solid var(--line)}
+.cols{height:38px;font-size:12.5px;color:var(--ink-3)}
 .cols span:nth-child(n+3),.row .n{text-align:right}
-.cols span.on{color:var(--ink)}
-.row{height:56px;border-bottom:1px solid var(--line-2);cursor:pointer}
+.row{height:78px;box-shadow:0 -1px 0 var(--line-2);background:var(--bg)}
+.row .pos{font-size:20px;font-weight:600;letter-spacing:-.02em}
+.row .who{flex-direction:column;align-items:flex-start;gap:6px}
+.row .nm{display:flex;align-items:center;gap:10px;max-width:100%}
+.row .who b{font-size:17px;font-weight:600;letter-spacing:-.01em}
+.row .under{display:flex;align-items:center;gap:14px;height:16px;font-size:13px;color:var(--ink-3)}
+.session .row .under{display:none}
+.row .sub,.row .under > :empty{display:none}
+.row .n.a{font-size:30px;font-weight:600;letter-spacing:-.045em}
+.session .row .n.a{font-size:22px;letter-spacing:-.025em}
+.row [data-k=cur]{color:var(--ink-2)}
 .pos{font-size:14px;color:var(--ink-3)}
 .who{display:flex;align-items:center;gap:10px;white-space:nowrap}
 .who b{font-size:15px;font-weight:550;overflow:hidden;text-overflow:ellipsis}
 .who small:not(.chip){font-size:13px;color:var(--ink-3)}
 .cd{flex:none;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c)}
-.cd.big{width:14px;height:14px}
 .chip{flex:none;display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:6px;font-size:12px;font-weight:600;letter-spacing:.01em;
   background:color-mix(in srgb,var(--c) 16%,var(--bg));color:color-mix(in srgb,var(--c) 62%,var(--ink))}
 .n{font-size:15px;white-space:nowrap}
@@ -251,25 +262,14 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .ldots i.on{background:var(--c);border-color:var(--c)}
 .row.lead{background:color-mix(in srgb,var(--ink) 4%,transparent)} .row.lead .pos{color:var(--ink);font-weight:600}
 .empty{color:var(--ink-3);font-size:14px;padding:16px 8px;margin:0}
-.empty a,.under a{color:var(--ink);text-underline-offset:3px}
+.empty a{color:var(--ink);text-underline-offset:3px}
 
-/* session panel */
-.state{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-3);height:20px}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}   /* a live race breathes */
 .dot.wait{background:var(--warn);animation-duration:.8s}
 @keyframes beat{50%{opacity:.35}}
-/* after the finish: the winner large, then the next two */
-.podium{list-style:none;margin:10px 0 18px;padding:0;display:flex;flex-direction:column;gap:2px}
-.podium li{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:8px;height:32px;font-size:14px;color:var(--ink-2)}
-.podium li > span:first-child{color:var(--ink-3)} .podium b{font-weight:550;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.clock{font-size:56px;font-weight:600;letter-spacing:-.045em;line-height:1;margin:6px 0 4px}
-.clock .ms{color:var(--ink-3)}
-.under{font-size:14px;color:var(--ink-2);min-height:21px}
-.kv{display:grid;grid-template-columns:1fr auto;gap:8px 12px;margin:18px 0 0;font-size:14px}
-.kv dt{color:var(--ink-2)} .kv dd{margin:0;text-align:right}
-.fields{margin-top:22px;border-top:1px solid var(--line)}
 .field{display:flex;align-items:center;justify-content:space-between;gap:12px;height:52px;border-bottom:1px solid var(--line-2);font-size:14px;color:var(--ink-2)}
 .field > span:first-child{white-space:nowrap}
+.field small{display:block;font-size:12.5px;line-height:1.3;color:var(--ink-3)}
 .step{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;height:32px;flex:none}
 .step button{width:30px;height:100%;font-size:15px;color:var(--ink-3)}
 .step span{min-width:52px;text-align:center;font-size:14px;color:var(--ink)}
@@ -277,7 +277,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .2s}
 .sw[aria-checked=true]{background:var(--ink)}
 .sw[aria-checked=true]::after{transform:translateX(14px);background:var(--bg)}
-.cta{height:44px;width:100%;border-radius:10px;font-size:15px;font-weight:550;display:inline-flex;align-items:center;justify-content:center;gap:10px;transition:transform .1s,background .2s;white-space:nowrap;margin-top:22px}
+.cta{height:44px;width:100%;border-radius:10px;font-size:15px;font-weight:550;display:inline-flex;align-items:center;justify-content:center;gap:10px;transition:transform .1s,background .2s;white-space:nowrap}
 .cta:active{transform:scale(.985)}
 .btn,.stat,.tabs > :not(.tabmark){transition:transform .1s,background .15s,color .15s} .btn:active,.stat:active,.tabs > :not(.tabmark):active{transform:scale(.97)}
 .cta.go{background:var(--ink);color:var(--bg)}
@@ -286,22 +286,10 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .cta.halt{border:1px solid color-mix(in srgb,var(--stop) 40%,var(--line));color:var(--stop)}   /* the countdown keeps the timer busy: stopping it is plain to see */
 .cta.hold::before{content:"";position:absolute;inset:0;background:var(--stop);transform:scaleX(0);transform-origin:left;opacity:.12}
 .cta.hold.holding::before{transform:scaleX(1);transition:transform .7s linear}
-.feed{list-style:none;margin:0;padding:0}
-.feed li{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:10px;align-items:center;height:32px;font-size:13px;color:var(--ink-2)}
-.feed li span:last-child{color:var(--ink)}
-.feed li.none{display:block;color:var(--ink-3)}
-.winner{display:flex;align-items:center;gap:12px;margin:8px 0 4px}
-.winner b{font-size:30px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
-.winner .chip{margin-top:4px}
 /* LiveTime holds the timer: said once above the panel */
-.lt{display:flex;align-items:center;gap:8px;margin:0 0 14px;font-size:13px;color:var(--ink-2)}
+.lt{display:flex;align-items:center;gap:8px;margin:0;padding-top:20px;font-size:13px;color:var(--ink-2)}
 .lt i{width:6px;height:6px;border-radius:50%;background:var(--go)}
-.note.lost{margin:0 0 14px}
-.finalbox{margin-top:22px;border-top:1px solid var(--line)}
-.finalbox .btns{flex-wrap:nowrap} .finalbox .cta{margin-top:14px}
-
-/* countdown */
-
+.note.lost{margin:0;padding-top:20px}
 /* pilot sheet */
 .x{margin-left:auto;width:40px;height:40px;border-radius:9px;display:grid;place-items:center;color:var(--ink-2)}
 
@@ -388,9 +376,8 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 
 
 @media (max-width:1000px){
-  .timing{grid-template-columns:1fr;gap:36px;padding-top:24px}
-  .side{position:static;border-left:0;padding-left:0;display:block}
-  .feedbox{display:none}
+  .round .cols,.round .row{grid-template-columns:24px minmax(150px,1.6fr) minmax(52px,.7fr) 96px repeat(3,minmax(56px,.8fr))}
+  .round .cols span:nth-child(6),.round .row [data-k=avg]{display:none}
   .settings{grid-template-columns:minmax(0,1fr);gap:0;padding-top:20px}
   .settings.list .scontent,.settings:not(.list) .snav{display:none}
   .snav{position:static;gap:0;max-width:740px}
@@ -407,16 +394,14 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 }
 @media (max-width:720px){
   .page{padding:0 16px}
-  .clock{font-size:52px}
   h1{font-size:24px}
   .lb .cols{display:none}
-  .race .row,.standings .row{grid-template-columns:20px minmax(0,1fr) auto;grid-template-areas:"p w a" "p s s";height:auto;padding:12px 4px;row-gap:4px;column-gap:10px}
-  .row .pos{grid-area:p;align-self:start;margin-top:1px}
-  .row .who{grid-area:w}
+  .round .row,.session .row{grid-template-columns:18px minmax(0,1fr) auto;grid-template-areas:"p w a" "p w g";grid-template-rows:40px 24px;row-gap:0;column-gap:12px;height:76px;padding:4px 16px 8px}
+  .row .pos{grid-area:p;font-size:17px} .row .who{grid-area:w}
   .row .n{display:none}
-  .row .n.a{display:block;grid-area:a;font-weight:550}
-  .row .sub{display:flex!important;grid-area:s;gap:14px;font-size:13px;color:var(--ink-3);padding-left:18px}
-  .row .sub b{color:var(--ink-2);font-weight:500;margin-left:4px}
+  .row .n.a{display:block;grid-area:a;align-self:end;font-size:27px} .session .row .n.a{font-size:18px}
+  .row .n.g{display:block;grid-area:g;font-size:13px;color:var(--ink-3)}
+  .session .row .under{display:flex} .row .sub{display:flex;gap:12px} .row .sub b,.row .sub b:not(.fast){font-size:13px;font-weight:500;letter-spacing:0;color:var(--ink-2)}
   .row .sub b.fast{color:var(--fast)}
   .srow{grid-template-columns:1fr;gap:10px}
   .srow > .seg{display:flex} .srow > .seg button{flex:1;padding-left:4px;padding-right:4px}
@@ -439,7 +424,7 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 /* beside the sidebar the warning sits in it, just above the status button it opens */
 @media (min-width:1100px){
   header #banner{margin-top:auto}
-  header #banner + .stat{margin-top:8px}
+  header .snd:not([hidden]),header .stat{margin-top:8px}
   .banner{position:static;transform:none;width:100%;max-width:none;align-items:flex-start;padding:10px 12px;font-size:13px;box-shadow:none;background:color-mix(in srgb,var(--warn) 6%,var(--bg));animation:dockin .25s ease-out}
   .banner.bad{background:color-mix(in srgb,var(--stop) 7%,var(--bg))}
   .banner i{align-self:auto;margin-top:5px}
@@ -542,6 +527,8 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 .tl::before{content:"";width:8px;height:6px;background:linear-gradient(currentColor 0 0) top/100% 1.5px no-repeat,linear-gradient(currentColor 0 0) bottom/100% 1.5px no-repeat;opacity:.7}
 .tl::after{content:"";position:absolute;inset:-10px -6px}   /* a finger-sized grip */
 .scope.edit .tl{background:var(--fast)}
+.scope.auto,.scope.auto .tl{cursor:default} .scope.auto .tl::before{display:none}
+.sig-head a{color:var(--ink);text-underline-offset:3px}
 .sc-facts{display:flex;align-items:flex-end;gap:6px 24px;flex-wrap:wrap;font-size:12.5px;color:var(--ink-3)}
 .sc-facts > span b{display:block;font-size:15px;font-weight:500;color:var(--ink);margin-top:1px}
 .sc-facts .sc-trig{margin-left:auto;display:flex;align-items:center;gap:10px}
@@ -670,7 +657,6 @@ button,a,input,select,.row{touch-action:manipulation}
 .touch button,.touch .row,.touch .sw{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .touch .seg button{padding:9px 16px;font-size:15px}
 .touch .seg.sm button{padding:8px 14px;font-size:14px}
-.touch .row{height:64px}
 .touch .row:active{background:var(--raise)}
 .touch .step{height:44px;border-radius:10px}
 .touch .step button{width:44px;font-size:20px;color:var(--ink-2)}
@@ -686,7 +672,6 @@ button,a,input,select,.row{touch-action:manipulation}
 .touch .inp input,.touch .inp select{font-size:16px}
 .touch .inp em{font-size:14px}
 .touch .field{height:60px;font-size:15px}
-.touch .feed li{height:40px;font-size:14px}
 @media (min-width:1001px){.touch .snav button{padding:11px 12px}}
 .touch .srow{min-height:64px}
 .touch .srow > span > b{font-size:15px}
@@ -710,6 +695,16 @@ button,a,input,select,.row{touch-action:manipulation}
 .sb-stat b{display:block;font-size:22px;font-weight:550;letter-spacing:-.025em;line-height:1.1;white-space:nowrap}
 .sb-stat small{font-size:14px;color:var(--ink-3);font-weight:450;margin-left:6px;letter-spacing:0}
 .sb-acts{display:flex;gap:8px;align-items:center}
+/* the race's bar: the clock larger, and the next step beside it */
+.race .sb-clock b{font-size:56px;min-width:4.1ch} .race .sb-clock .ms{color:var(--ink-3)}
+.race .sb-clock b.w{min-width:0;font-size:44px;letter-spacing:-.035em;line-height:1.27;margin-top:-8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.race .sb-acts .cta{width:auto;padding:0 18px} .race .sb-acts .cta.main,.race .sb-acts .cta.hold{padding:0 26px}
+.race .rulespop{width:348px} .race .rulespop .cta{width:100%;margin:6px 0 10px}
+.race .rankrow{flex-wrap:wrap} #rtabs{max-width:100%}
+.race .rankrow p{margin:2px 0 0;font-size:14px;color:var(--ink-2)} .race .rankrow p:empty{display:none}
+.sb-hint{margin:0;font-size:14px;color:var(--ink-2)} .sb-hint a{color:var(--ink);text-underline-offset:3px}
+.rules > button::after{content:"";width:6px;height:6px;margin:-3px 0 0 9px;display:inline-block;vertical-align:middle;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);opacity:.6}
+.race .rules > button::after{margin-left:0}
 .rankrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:22px 0 14px}
 .rankrow h1{font-size:22px}
 .rules{position:relative}
@@ -813,6 +808,7 @@ button,a,input,select,.row{touch-action:manipulation}
 .sh-stats b.fast{color:var(--fast)}
 .lapl{list-style:none;margin:0;padding:0}
 .lapl li{display:grid;grid-template-columns:52px 74px minmax(0,1fr) 64px;gap:12px;align-items:center;height:40px;border-bottom:1px solid var(--line-2);font-size:15px}
+.lapl.race li{grid-template-columns:48px 28px 74px minmax(0,1fr) 64px}
 .lapl li .ln{color:var(--ink-3);font-size:13px}
 .lapl li .bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--ink-3) 35%,transparent)}
 .lapl li .bar.pb{background:var(--pb)} .lapl li .bar.fast{background:var(--fast)}
@@ -825,6 +821,10 @@ button,a,input,select,.row{touch-action:manipulation}
   .sb-acts{width:100%}
   .sb-acts > *{flex:1}
   .sb-acts .btn{width:100%}
+  .race .sb-clock{max-width:100%} .race .sb-clock b{font-size:52px} .race .sb-clock b.w{font-size:34px}
+  .race .sb-clock:has(.w){flex:1 0 100%}
+  .race .sb-acts{flex-wrap:wrap} .race .sb-acts > .rules{flex:1 1 auto} .race .sb-acts .cta{width:100%;padding:0 12px} .race .sb-acts > .main{order:-1;flex:1 0 100%}   /* Start right under the clock */
+  .race .rulespop{width:calc(100vw - 32px)} .race .rules + .rules .rulespop{left:auto;right:0}
   .rulespop{left:0;right:auto;width:min(300px,calc(100vw - 32px))}
   .rankrow{padding:16px 0 10px}
   .rankrow h1{font-size:20px}
@@ -856,6 +856,7 @@ button,a,input,select,.row{touch-action:manipulation}
     <a id="setlink" href="#settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></a>
   </nav>
   <div id="banner"></div>
+  <button class="snd" id="snd" aria-label="Tap for sound" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/></svg><span>Tap for sound</span></button>
   <button class="stat" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="sticons" id="sticons"></span><span class="si lk"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span></button>
 </header>
 <div class="spop" id="pop" hidden></div>
@@ -963,11 +964,14 @@ async function refresh() {
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
+      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
     }
     reachable = true;
     const fresh = s.passes.filter(p => p.n > lastN);
-    for (const p of fresh) { passes.push(p); lastN = p.n; }
+    for (const p of fresh) {   // a restarted base station numbers the passes the page already has anew
+      if (!passes.some(q => q.boot === p.boot && q.seat === p.seat && q.ms === p.ms)) passes.push(p);
+      lastN = p.n;
+    }
     if (passes.length > 2000) passes.splice(0, passes.length - 2000);
     next = s.next; st = s; gotAt = performance.now();
     if (online()) record();
@@ -1062,7 +1066,7 @@ const AUTOS = [[0, "Off"], [30, "30 s"], [60, "1 min"], [120, "2 min"]];
 const ARCHIVE = "c5races";            // finished sessions kept in this browser
 let fmtSent = null, fmtT = 0;          // format fields sent and not reported back yet
 let roundSel = null;                   // the round shown: null the latest, a round's n, or "session"
-let finalOpen = false, finalLaps = 0;  // the final's laps being chosen
+let finalLaps = 0;                     // the final's laps being chosen
 let utcOff = null;                     // UTC ms minus the timer's ms, while the GPS gives the time
 let lastSess = null;                   // {boot, race}: the session last seen, to keep it when the timer restarts
 const busyState = s => s === "staged" || s === "running" || s === "finishing";
@@ -1098,7 +1102,7 @@ function session() {
 }
 function fmtNow() {
   const f = session().format;
-  if (fmtSent && (performance.now() - fmtSent.at > 8000 || Object.entries(fmtSent.v).every(([k, v]) => f[k] === v))) fmtSent = null;
+  if (fmtSent && !fmtSent.unsent && (performance.now() - fmtSent.at > 8000 || Object.entries(fmtSent.v).every(([k, v]) => f[k] === v))) fmtSent = null;
   return {...f, ...(fmtSent?.v || {})};
 }
 const fmtSay = f => f.end_by === "laps" ? `first to ${f.laps} lap${f.laps > 1 ? "s" : ""}` : `${f.mins} minute${f.mins > 1 ? "s" : ""}`;
@@ -1109,14 +1113,14 @@ function setFormat(v) {
     for (const [k, p] of [["laps", "laps"], ["mins", "mins"], ["holeshot", "holeshot"], ["delay_min", "delayMin"], ["delay_max", "delayMax"]]) if (k in v) r[p] = v[k];
     savePrefs();
   } else {   // on the timer: sent shortly after the last change, so a few presses make one command
-    fmtSent = {v: {...(fmtSent?.v || {}), ...v}, at: performance.now()};
+    fmtSent = {v: {...(fmtSent?.v || {}), ...v}, at: performance.now(), unsent: true};   // unsent: a value set back at once still goes out
     clearTimeout(fmtT); fmtT = setTimeout(sendFormat, 400);
   }
   if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings();
 }
 async function sendFormat() {
   const v = fmtSent?.v; if (!v) return;
-  fmtSent.at = performance.now();
+  fmtSent.at = performance.now(); fmtSent.unsent = false;
   try { await command("cmd=format&" + new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]))); }
   catch (e) { fmtSent = null; if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); }
 }
@@ -1194,7 +1198,7 @@ function raceCommand(body, meta = {}) {
   });   // command() shows why
 }
 function startRace(final) {
-  roundSel = null; finalOpen = false;
+  roundSel = null; racePop = null;
   if (session().local) {   // an older timer: the page picks the start delay
     const r = prefs.race, delay = Math.round((r.delayMin + Math.random() * (r.delayMax - r.delayMin)) * 1000);
     lastRace = null; return raceCommand(`cmd=start&delay=${delay}`, {act: "start", final: false});
@@ -1316,7 +1320,7 @@ function syncRaceFlow(announceNow = true) {
       const rd = cur && cur.end_ms != null ? cur : prevEff.rd;
       const done = rd ? roundView(rd) : null, w = done?.rows[0];
       if (announceNow && mode === "race") {
-        if (w?.n) {
+        if (w?.n && roundOver(done)) {
           playFinishTone();
           if (prefs.callouts.on) say(`${rd.final ? "Final" : "Race"} finished. ${w.p.name} wins`,
             [rd.final ? "final_finished" : "race_finished", {seat: w.p.seat, name: w.p.name}, "wins"]);
@@ -1375,29 +1379,41 @@ function onPasses() {
     if (S.local && v.rows.length && v.rows.every(r => r.done)) stopRace();   // an older timer: the page ends the race
   }
   if (mode === "practice") tickPractice();
-  else { renderBoard(); renderFeed(); if (!busyState(S.state)) renderPanel(); }   // the result beside: its passes may come after the round ends
+  else { renderBoard(); if (sheetSeat != null) renderSheet(); if (!busyState(S.state)) renderPanel(); }   // the result beside: its passes may come after the round ends
 }
 
 // ---------- timing view ----------
+// The race keeps practice's shape: the bar with the clock and the next step, then the board. The page is
+// made once and only its numbers change, so a round starting or a format set on another phone moves nothing.
+let archOpen = false;   // the earlier sessions are unfolded
+let racePop = null;     // what is unfolded from the bar: "format", "final" or null
+let boardKey = "";      // the round on the board, so picking another does not light its laps as new
 function renderTiming() {
   if (mode === "practice") return renderPractice();
-  const S = session(), sess = roundSel === "session" && !S.local;
-  $("main").innerHTML = `<div class="timing race">
-    <section>
-      <div class="lb-head"><div><h1>${sess ? "Session" : "Leaderboard"}</h1><p id="lbsub"></p></div>${roundTabs(S)}</div>
+  const S = session(), sess = roundSel === "session" && !S.local, kind = sess ? "session" : "round";
+  if ($("main").firstElementChild?.dataset.kind !== kind) {
+    $("main").innerHTML = `<div class="prac race" data-kind="${kind}"><div id="panel"></div>
+      <div class="rankrow"><div><h1 id="lbh"></h1><p id="lbsub"></p></div><div id="rtabs"></div></div>
       ${sess ? `<div id="sesshead"></div>` : ""}
-      <div class="lb ${sess ? "standings" : "race"}"><div class="cols" id="cols"></div><div id="rows"></div></div>
-      ${sess ? `<div id="sessfoot"></div>` : ""}
-    </section>
-    <aside class="side"><div id="panel"></div><div class="feedbox"><h3>Latest passes</h3><ul class="feed" id="feed"></ul></div></aside></div>`;
-  rowEls.clear(); rowLaps.clear();
-  const rd = shownRound(S), f = fmtNow(), rankName = (RANKS.find(([k]) => k === f.rank) || RANKS[0])[1];
-  $("cols").innerHTML = (sess ? ["", "Pilot", rankName, f.rank === "best" ? "Laps" : "Best lap", "Rounds", "Gap"] : ["", "Pilot", "Laps", "Last", "Best", "Average", "Total", "Gap"]).map(h => `<span>${h}</span>`).join("");
-  $("lbsub").textContent = sess ? `Ranked by ${rankName.toLowerCase()}, over the finished rounds`
-    : rd ? `${rd.final ? "Final" : `Round ${rd.n}`}, ${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}` : `Race, ${fmtSay(f)}`;
+      <div class="lb ${kind}"><div class="cols" id="cols"></div><div id="rows"></div></div>
+      ${sess ? `<div id="sessfoot"></div>` : ""}</div><div id="psheet"></div>`;
+    rowEls.clear(); rowLaps.clear();
+  }
+  const rd = shownRound(S), f = fmtNow(), rankName = (RANKS.find(([k]) => k === f.rank) || RANKS[0])[1], key = `${kind}:${roundKeyOf(S, rd)}`;
+  if (boardKey !== key) { boardKey = key; rowLaps.clear(); }
+  morph($("cols"), (sess ? ["", "Pilot", rankName, f.rank === "best" ? "Laps" : "Best lap", "Rounds", "Gap"] : ["", "Pilot", "This lap", "Last lap", "Best", "Average", "Total", "Gap"]).map(h => `<span>${h}</span>`).join(""));
+  $("lbh").textContent = sess ? "Session" : rd ? roundName(rd, S) : "Leaderboard";
+  $("lbsub").textContent = sess ? `By ${rankName.toLowerCase()}, over the finished rounds` : rd ? `${cap(fmtSay(rd))}${rd.holeshot ? "" : ", no holeshot"}` : "";
+  morph($("rtabs"), roundTabs(S));
+  const tabs = $("rtabs").firstElementChild;   // many rounds scroll; the newest is in view
+  if (tabs && tabs.dataset.n !== String(S.rounds.length)) { tabs.dataset.n = S.rounds.length; tabs.scrollLeft = tabs.scrollWidth; }
   if (sess) renderSessionHead();
-  renderPanel(); renderBoard(); renderFeed(); renderLink();
+  renderPanel(); renderBoard(); renderSheet(); renderLink();
 }
+const cap = s => s && s[0].toUpperCase() + s.slice(1);
+const roundName = (r, S = session()) => r?.final ? "Final" : r?.n && !S.local ? `Round ${r.n}` : "Race";
+// Did the round run its course, or was it stopped before anyone had finished?
+const roundOver = v => !!v.rows[0]?.done || (v.rd.end_by === "mins" && v.rd.end_ms != null && v.rd.end_ms >= v.rd.start + v.rd.mins * 60000);
 // The rounds as tabs: the session first, then each round, the final last. None before the first round.
 function roundTabs(S) {
   if (S.local || !S.rounds.length && !archived().length) return "";   // a new session still reaches the ones kept before
@@ -1413,7 +1429,7 @@ function renderSessionHead() {
     ? `<button class="btn busy" disabled>Starting new session…</button>`
     : `<button class="btn" data-act="newsess" ${busyState(S.state) || !S.rounds.length ? "disabled" : ""}>New session</button>`}
       <span class="faint">${utcOff != null ? "Times in UTC from the GPS." : "No GPS time yet: the CSV has the timer's own times."}</span></div>
-    ${arch.length ? `<details class="deep"><summary>Earlier sessions in this browser</summary><ul class="arch">${arch.map((d, i) => {
+    ${arch.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${arch.map((d, i) => {
       const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, {passes: d.passes.map(([seat, ms]) => ({seat, ms, boot: 0})), pilots: d.pilots, boot: 0, now: Infinity}).rows[0];
       return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${i}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
 }
@@ -1421,45 +1437,55 @@ const stepper = (attrs, val, what) => `<div class="step"><button ${attrs} data-d
 function renderPanel() {
   const P = $("panel"); if (!P || view !== "timing" || mode !== "race") return;
   const S = session(), f = fmtNow(), linked = online(), lt = st?.timer?.laprf, ltRace = !!lt?.race, cur = S.rounds.at(-1);
-  const nextN = (cur?.n || 0) + 1, what = r => r?.final ? "Final" : r?.n ? `Round ${r.n}` : "Round";
+  const nextN = (cur?.n || 0) + 1, name = roundName(cur, S), busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
   const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostCmdLine();
-  const busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
+  const stat = (k, id, v = "") => `<div class="sb-stat"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
+  const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
+  const bar = (left, acts) => { morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`); };
   if (busyState(S.state)) {
-    const word = S.state === "staged" ? `<span class="dot wait"></span>${what(cur)}: waiting for the start tone`
-      : `<span class="dot"></span>${what(cur)}: ${S.state === "finishing" ? "last laps" : "running"}`;
-    P.innerHTML = `${ltLine}<div class="state">${word}</div><div class="clock t" id="p-clock"></div><div class="under" id="p-under"></div>
-      ${busyAct ? `<button class="cta ghost busy" disabled>${S.state === "staged" ? "Cancelling…" : "Stopping…"}</button>`
-        : S.state === "staged" ? `<button class="cta ghost" data-act="abort">Cancel start</button>` : `<button class="cta hold" data-hold="stop">Hold to stop</button>`}`;
+    racePop = null;
+    const staged = S.state === "staged";
+    bar(clock(staged ? "wait" : "go", staged ? `${name}: waiting for the start tone` : name) + (staged ? "" : stat("Lap", "p-lap") + stat("Fastest lap", "p-fast")),
+      busyAct ? `<button class="cta ghost busy" disabled>${staged ? "Cancelling…" : "Stopping…"}</button>`
+        : staged ? `<button class="cta ghost" data-act="abort">Cancel start</button>` : `<button class="cta hold" data-hold="stop">Hold to stop</button>`);
     return tickPanel();
   }
-  // Idle or waiting for auto-start: the last round's result, then the format and the next start.
-  const done = cur && cur.end_ms != null ? roundView(cur) : null, w = done?.rows[0], podium = done ? done.rows.slice(1, 3).filter(r => r.n) : [];
-  const result = !done ? "" : `<div class="state">${what(cur)} finished in ${mmss(cur.end_ms - cur.start)}</div>
-    ${w?.n ? `<div class="winner"><b>${esc(w.p.name)} wins</b><small class="chip t" style="--c:${w.p.c}">${label(w.p.mhz)}</small></div><div class="under t">${w.n} lap${w.n > 1 ? "s" : ""} in ${mmss(w.total)}</div>
-      ${podium.length ? `<ol class="podium">${podium.map(r => `<li><span class="t">${r.pos}</span><b>${esc(r.p.name)}</b><span class="t">${r.gap}</span></li>`).join("")}</ol>` : ""}`
-      : `<div class="winner"><b>No laps timed</b></div><div class="under">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</div>`}`;
-  const canStart = linked && pilots().length && !ltRace && !busyAct;
-  const head = S.state === "waiting" ? `<div class="state"><span class="dot wait"></span>Round ${nextN} starts in</div><div class="clock t" id="p-clock"></div><div class="under" id="p-under"></div>`
-    : done ? result : `<div class="state">${!linked ? "The timer cannot be reached" : ltRace ? "LiveTime is running a race" : !pilots().length ? "No channels on" : "Ready"}</div><div class="clock t" id="p-clock"></div><div class="under" id="p-under"></div>`;
-  const qualified = !S.local && S.rounds.some(r => !r.final && r.end_ms != null);
+  // Idle, or waiting for auto-start: the last round's result, then the format and the next start.
+  const waiting = S.state === "waiting", done = !waiting && cur?.end_ms != null ? roundView(cur) : null, w = done?.rows[0], over = done && roundOver(done);
+  const left = done ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name} ${over ? "finished in" : "stopped at"} ${mmss(cur.end_ms - cur.start)}</span></span>
+      <b class="w">${w?.n ? `${esc(w.p.name)} ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
+      ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
+    : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`} starts in`)
+    : clock("", !linked ? "The timer cannot be reached" : ltRace ? "LiveTime is running a race" : !pilots().length ? "No channels on" : "Ready")
+      + stat("Pilots", "", pilots().length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
+  const canStart = linked && pilots().length && !ltRace && !busyAct, starting = busyAct?.act === "start";
+  const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null);
   if (!finalLaps) finalLaps = f.laps;
-  P.innerHTML = `${ltLine}${head}
-    <div class="fields">
+  if (racePop === "final" && !qualified) racePop = null;
+  const pop = (id, lbl, body) => `<div class="rules"><button class="cta ghost" data-racepop="${id}" aria-expanded="${racePop === id}">${lbl}</button><div class="rulespop" ${racePop === id ? "" : "hidden"}>${body}</div></div>`;
+  const auto = !S.local && f.auto ? `, auto ${(AUTOS.find(([s]) => s === f.auto) || [0, `${f.auto} s`])[1]}` : "";
+  bar(left, `${pop("format", `${cap(fmtSay(f))}${auto}`, `
       <div class="field"><span>Ends after</span><div class="seg sm" id="fmtseg" role="group" aria-label="A round ends after"><i></i><button data-fmt="laps">Laps</button><button data-fmt="mins">Time</button></div></div>
       <div class="field"><span>${f.end_by === "laps" ? "Laps" : "Minutes"}</span>${stepper("data-rstep", f.end_by === "laps" ? f.laps : f.mins, f.end_by === "laps" ? "laps" : "minutes")}</div>
-      <div class="field"><span>Holeshot</span><button class="sw" role="switch" aria-checked="${f.holeshot}" aria-label="Holeshot: the first pass starts the pilot's clock" data-act="holeshot"></button></div>
-      ${S.local ? "" : `<div class="field"><span>Auto-start</span><div class="seg sm" id="autoseg" role="group" aria-label="Start the next round by itself after"><i></i>${AUTOS.map(([s, t]) => `<button data-auto="${s}">${t}</button>`).join("")}</div></div>`}
-    </div>
-    ${busyAct?.act === "start" ? `<button class="cta go busy" disabled>Starting…</button>`
-      : `<button class="cta go" data-act="start" ${canStart ? "" : "disabled"}>${S.state === "waiting" ? "Start now" : S.local ? "Start race" : `Start round ${nextN}`}</button>`}
-    ${S.state === "waiting" ? (busyAct?.act === "abort" ? `<button class="cta halt busy" disabled>Stopping…</button>` : `<button class="cta halt" data-act="abort">Stop auto-start</button>`) : ""}
-    ${qualified && S.state !== "waiting" ? (finalOpen
-      ? `<div class="finalbox"><div class="field"><span>Final, first to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>
-          <div class="btns">${busyAct?.act === "start" ? `<button class="cta go busy" disabled>Starting…</button>` : `<button class="cta go" data-act="final" ${canStart ? "" : "disabled"}>Start the final</button>`}<button class="cta ghost" data-act="nofinal">Cancel</button></div></div>`
-      : `<button class="cta ghost" data-act="finalopen">Final…</button>`) : ""}`;
-  placeKnob("fmtseg", `[data-fmt="${f.end_by}"]`);
-  if (!S.local) { const a = AUTOS.find(([s]) => s === f.auto); if (a) placeKnob("autoseg", `[data-auto="${f.auto}"]`); else segKnob("autoseg", `[data-auto="${f.auto}"]`); }
+      <div class="field"><span>Holeshot<small>The first pass starts the clock</small></span>${sw(f.holeshot, 'data-act="holeshot"', "Holeshot: the first pass starts the pilot's clock")}</div>
+      ${S.local ? "" : `<div class="field"><span>Auto-start</span><div class="seg sm" id="autoseg" role="group" aria-label="Start the next round by itself after"><i></i>${AUTOS.map(([s, t]) => `<button data-auto="${s}">${t}</button>`).join("")}</div></div>`}`)}
+    ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>
+      <button class="cta go" data-act="final" ${canStart ? "" : "disabled"}>Start the final</button>`) : ""}
+    ${waiting ? (busyAct?.act === "abort" ? `<button class="cta halt busy" disabled>Stopping…</button>` : `<button class="cta halt" data-act="abort">Stop auto-start</button>`) : ""}
+    ${starting ? `<button class="cta go busy main" disabled>Starting…</button>`
+      : `<button class="cta go main" data-act="start" ${canStart ? "" : "disabled"}>${waiting ? "Start now" : S.local ? "Start race" : `Start round ${nextN}`}</button>`}`);
+  if (racePop === "format") placeFormat();
   tickPanel();
+}
+// The marks under the chosen format; they need the popover open to be measured.
+function placeFormat() {
+  const f = fmtNow();
+  placeKnob("fmtseg", `[data-fmt="${f.end_by}"]`);
+  if ($("autoseg")) { if (AUTOS.some(([s]) => s === f.auto)) placeKnob("autoseg", `[data-auto="${f.auto}"]`); else segKnob("autoseg", `[data-auto="${f.auto}"]`); }
+}
+function openRacePop(id) {
+  racePop = id; if (id === "final") finalLaps = fmtNow().laps;
+  renderPanel();
 }
 // A race command the base station sent and the timer never confirmed: it stays named until one of its kind goes through.
 function lostCmdLine() {
@@ -1470,94 +1496,98 @@ function tickPanel() {
   if (view !== "timing" || mode !== "race") return;
   const S = session();
   if (prevEff && prevEff.state !== S.state) { syncRaceFlow(); return; }   // staged -> running right on the start mark
+  const put = (id, html) => { const el = $(id); if (el && el.innerHTML !== html) el.innerHTML = html; };
+  const cur = S.rounds.at(-1), v = cur && S.state !== "staged" ? roundView(cur) : null;
+  if (v) { const b = v.rows.find(r => r.isFast); put("p-fast", b ? `<span class="fast">${sec(b.best)}</span><small>${esc(b.p.name)}</small>` : "–"); }
   const c = $("p-clock"); if (!c) return;
-  const f = fmtNow(), cur = S.rounds.at(-1), now = timerNow(); let ms = 0, under = "";
+  const f = fmtNow(), now = timerNow(); let ms = 0;
   if (S.state === "running" || S.state === "finishing") {
-    if (!cur) { ms = 0; under = "Starting…"; }
-    else {
-      const el = now - cur.start, over = cur.end_by === "mins" && (S.state === "finishing" || el >= cur.mins * 60000);
-      if (cur.end_by === "mins") { ms = over ? 0 : cur.mins * 60000 - el; under = over ? "Time is up: each pilot's next pass is their last" : "Time left"; }
-      else { ms = el; under = `Lap ${Math.min(cur.laps, (roundView(cur).lead.n || 0) + 1)} of ${cur.laps}`; }
+    if (cur) {
+      const el = now - cur.start, timed = cur.end_by === "mins", over = timed && (S.state === "finishing" || el >= cur.mins * 60000);
+      ms = !timed ? el : over ? 0 : cur.mins * 60000 - el;
+      put("p-state", `${roundName(cur, S)}${over ? ": time is up, last laps" : timed ? ": time left" : ""}`);
+      put("p-lap", timed ? `${(v.lead.n || 0) + 1}` : `${Math.min(cur.laps, (v.lead.n || 0) + 1)}<small>of ${cur.laps}</small>`);
     }
-  } else if (S.state === "staged") {
-    ms = (cur?.end_by ?? f.end_by) === "mins" ? (cur?.mins ?? f.mins) * 60000 : 0;
-    under = "Pilots ready";
-  } else if (S.state === "waiting") {
+  } else if (S.state === "staged") ms = (cur?.end_by ?? f.end_by) === "mins" ? (cur?.mins ?? f.mins) * 60000 : 0;
+  else if (S.state === "waiting") {
     ms = (S.next ?? now) - now;
-    under = `${fmtSay(f)[0].toUpperCase()}${fmtSay(f).slice(1)}. Starts on the tone.`;
     if (S.next != null && ms > 0 && ms <= 10500 && autoWarnNext !== S.next) {
       autoWarnNext = S.next;
       if (prefs.callouts.on) say("Next round in 10 seconds", ["next_round"]);
     }
-  } else {
-    ms = f.end_by === "mins" ? f.mins * 60000 : 0;
-    under = `${fmtSay(f)[0].toUpperCase()}${fmtSay(f).slice(1)}`;
-  }
-  const [a, b] = clockParts(ms); c.innerHTML = `${a}<span class="ms">${b}</span>`; $("p-under").textContent = under;
+  } else ms = f.end_by === "mins" ? f.mins * 60000 : 0;
+  const [a, b] = clockParts(ms); put("p-clock", `${a}<span class="ms">${b}</span>`);
 }
 const rowEls = new Map();
 const rowLaps = new Map();   // seat: laps shown on its row, to light the row on a new one
-const CELLS = ["laps", "last", "best", "avg", "total", "gap"];
-const SCELLS = ["val", "best", "rounds", "gap"];
+const CELLS = ["cur", "last", "best", "avg", "total", "gap"];
+const SCELLS = ["val", "second", "rounds", "gap"];
+// A pilot's row, made again only when its name, channel or colour change. It opens the pilot's laps.
 function rowEl(p, cells = CELLS) {
-  let el = rowEls.get(p.seat); if (el) return el;
-  el = document.createElement("div"); el.className = "row"; el.dataset.seat = p.seat; el.style.setProperty("--c", p.c);
-  el.innerHTML = `<span class="pos t"></span><span class="who" style="--c:${p.c}"><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small></span>
-    ${cells.map((k, i) => `<span class="n t ${i === 0 && cells === SCELLS || k === "last" ? "a" : ""}" data-k="${k}"></span>`).join("")}<span class="sub" hidden></span>`;
+  const sig = `${p.name}|${p.mhz}|${p.c}`;
+  let el = rowEls.get(p.seat); if (el?.dataset.sig === sig) return el;
+  el = document.createElement("button"); el.className = "row"; el.dataset.sig = sig; el.dataset.pseat = p.seat; el.style.setProperty("--c", p.c);
+  el.innerHTML = `<span class="pos t"></span><span class="who"><span class="nm"><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small></span><span class="under t"><span data-k="laps"></span><span class="sub"></span></span></span>
+    ${cells.map(k => `<span class="n t ${k === "last" || k === "val" ? "a" : k === "gap" ? "g" : ""}" data-k="${k}"></span>`).join("")}`;
   rowEls.set(p.seat, el); return el;
 }
 function renderBoard() {
   const box = $("rows"); if (!box || view !== "timing" || mode !== "race") return;
-  if (!st?.slots) { box.innerHTML = `<p class="empty">${noChannelsYet()}</p>`; box.dataset.order = ""; return; }
-  if (!pilots().length) { box.innerHTML = `<p class="empty">${NO_CHANNELS}</p>`; box.dataset.order = ""; return; }
-  const sess = roundSel === "session" && !session().local;
+  const say = html => { morph(box, `<p class="empty">${html}</p>`); box.dataset.order = ""; };
+  if (!st?.slots) return say(noChannelsYet());
+  if (!pilots().length) return say(NO_CHANNELS);
+  const S = session(), sess = roundSel === "session" && !S.local;
   const v = sess ? sessionView() : raceView(), rd = v.rd || {end_by: "laps", laps: 0};
-  if (sess && !v.rounds) { box.innerHTML = `<p class="empty">No round has finished yet.</p>`; box.dataset.order = ""; return; }
+  if (sess && !v.rounds) return say("No round has finished yet.");
   const first = new Map(); for (const [s, el] of rowEls) if (el.isConnected) first.set(s, el.getBoundingClientRect().top);
-  const order = v.rows.map(r => r.p.seat).join();
-  if (box.dataset.order !== order || !box.firstElementChild?.classList.contains("row")) { box.innerHTML = ""; v.rows.forEach(r => box.appendChild(rowEl(r.p, sess ? SCELLS : CELLS))); box.dataset.order = order; }
-  for (const r of v.rows) {
-    const el = rowEl(r.p), set = (k, val) => { const c = el.querySelector(`[data-k=${k}]`); if (c && c.textContent !== String(val)) c.textContent = val; };
+  const els = v.rows.map(r => rowEl(r.p, sess ? SCELLS : CELLS)), order = els.map(el => el.dataset.pseat + el.dataset.sig).join();
+  if (box.dataset.order !== order) { box.replaceChildren(...els); box.dataset.order = order; }
+  const live = !sess && rd.start <= timerNow() && rd.end_ms == null;
+  v.rows.forEach((r, i) => {
+    const el = els[i], set = (k, val) => { const c = el.querySelector(`[data-k=${k}]`); if (c.textContent !== String(val)) c.textContent = val; };
+    const sub = html => { const c = el.querySelector(".sub"); if (c.innerHTML !== html) c.innerHTML = html; };
     el.querySelector(".pos").textContent = r.pos || "–";
     el.classList.toggle("lead", r.pos === 1);
     if (sess) {
-      const second = v.rank === "best" ? ["Laps", r.laps || "–"] : ["Best", sec(r.best)];
-      set("val", r.say); set("best", second[1]); set("rounds", r.rounds || "–"); set("gap", r.gap);
-      el.querySelector(".sub").innerHTML = [second, ["Rounds", r.rounds || "–"], ["Gap", r.gap]].map(([k, val]) => `<span>${k}<b class="t">${val}</b></span>`).join("");
-      continue;
+      const [k, val] = v.rank === "best" ? ["Laps", r.laps || "–"] : ["Best", sec(r.best)];
+      set("val", r.say); set("second", val); set("rounds", r.rounds || "–"); set("gap", r.gap);
+      sub(`<span>${k} <b>${val}</b></span><span>Rounds <b>${r.rounds || "–"}</b></span>`);
+      return;
     }
     const lc = el.querySelector("[data-k=laps]"), lk = `${rd.end_by}:${r.n}/${rd.laps}`;
     if (lc.dataset.v !== lk) {
       lc.dataset.v = lk;
-      lc.innerHTML = rd.end_by !== "laps" ? r.n : rd.laps > 6 ? `${r.n}/${rd.laps}`
-        : `<span class="ldots" style="--c:${r.p.c}" role="img" aria-label="${r.n} of ${rd.laps} laps">${Array.from({length: rd.laps}, (_, i) => `<i class="${i < r.n ? "on" : ""}"></i>`).join("")}</span>`;
+      lc.innerHTML = rd.end_by !== "laps" ? `${r.n} lap${r.n === 1 ? "" : "s"}` : rd.laps > 10 ? `${r.n} of ${rd.laps} laps`
+        : `<span class="ldots" role="img" aria-label="${r.n} of ${rd.laps} laps">${Array.from({length: rd.laps}, (_, i) => `<i class="${i < r.n ? "on" : ""}"></i>`).join("")}</span>`;
     }
     const was = rowLaps.get(r.p.seat); rowLaps.set(r.p.seat, r.n);
     if (was != null && r.n > was) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }   // a lap: the row lights in its colour
+    set("cur", r.done ? "Done" : live && r.in ? sec1(Math.max(0, timerNow() - r.at)) : "–");
     set("last", sec(r.last)); set("best", sec(r.best)); set("avg", sec(r.avg));
     el.querySelector("[data-k=best]").classList.toggle("fast", !!r.isFast);
     set("total", r.total ? mmss(r.total) : "–"); set("gap", r.gap);
-    el.querySelector(".sub").innerHTML = [["Laps", rd.end_by === "laps" ? `${r.n}/${rd.laps}` : r.n], ["Best", sec(r.best), r.isFast ? "fast" : ""], ["Gap", r.gap]]
-      .map(([k, val, c]) => `<span>${k}<b class="t ${c || ""}">${val}</b></span>`).join("");
-  }
+    sub(r.best ? `<span>Best <b class="${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span>` : "");
+  });
   for (const [s, el] of rowEls) {   // rows slide to a new place when the order changes
-    const was = first.get(s); if (was === undefined) continue;
+    const was = first.get(s); if (was === undefined || !el.isConnected) continue;
     const dy = was - el.getBoundingClientRect().top;
     if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], 400);
   }
 }
-function renderFeed() {
-  if (view !== "timing" || mode !== "race" || !$("feed")) return;
-  const S = session(), rd = roundSel === "session" ? S.rounds.at(-1) : shownRound(S);   // the session shows the latest round's
-  const on = new Set(pilots().map(p => p.seat));
-  const list = !rd || S.state === "staged" && rd === S.rounds.at(-1) ? []
-    : passes.filter(x => x.boot === boot() && on.has(x.seat) && x.ms >= rd.start && (rd.end_ms == null || x.ms <= rd.end_ms)).slice(-5).reverse();
-  if (!list.length) { $("feed").innerHTML = `<li class="none">None yet</li>`; return; }
-  $("feed").innerHTML = list.map(x => {
-    const prev = passes.filter(y => y.boot === x.boot && y.seat === x.seat && y.ms < x.ms && y.ms >= rd.start).at(-1);
-    const what = prev ? sec(x.ms - prev.ms) : rd.holeshot ? "Holeshot" : sec(x.ms - rd.start);
-    return `<li><i class="cd" style="--c:${prefs.colors[x.seat]}"></i><span>${esc(prefs.names[x.seat])}</span><span class="t">${what}</span></li>`;
-  }).join("");
+// One pilot's laps in the round shown, or in every finished round of the session: {r: the pilot's numbers, items: laps and headings}.
+function raceLaps(seat) {
+  const S = session(), sess = roundSel === "session" && !S.local, one = shownRound(S);
+  const views = (sess ? S.rounds.filter(r => !r.final && r.end_ms != null) : one ? [one] : []).map(rd => roundView(rd));
+  const items = []; let all = [], best3 = 0, isFast = false;
+  for (const v of views) {
+    const r = v.rows.find(x => x.p.seat === seat); if (!r?.in) continue;
+    if (sess) items.push({brk: roundName(v.rd, S)});
+    r.lapAt.forEach((l, i) => items.push({n: i + 1, l: l.ms, pos: 1 + v.rows.filter(o => o !== r && o.lapAt[i] && o.lapAt[i].at < l.at).length}));
+    all = all.concat(r.laps); if (r.best3 && (!best3 || r.best3 < best3)) best3 = r.best3;
+    isFast = isFast || !sess && r.isFast;
+  }
+  const p = pilots().find(x => x.seat === seat);
+  return p && {r: {p, n: all.length, best: all.length ? Math.min(...all) : 0, avg: avgOf(all), best3, isFast}, items};
 }
 
 // ---------- practice view ----------
@@ -1726,22 +1756,28 @@ function tickPractice(fresh) {
   fillSpot(v);
   if (sheetSeat != null && $("psheet").dataset.n !== String(lastN)) renderSheet();
 }
-// One pilot's laps, opened from a tile or row.
+function practiceLaps(seat) {
+  const r = practiceStats().rows.find(x => x.p.seat === seat); if (!r) return null;
+  const items = []; let lapNo = 0;
+  for (let i = 1; i < r.at.length; i++) { const l = r.at[i] - r.at[i - 1]; items.push(l > prefs.maxLap ? {brk: "New run"} : {n: ++lapNo, l}); }
+  return {r, items};
+}
+// One pilot's laps, opened from a tile or row. In a race each lap also has the place it was finished in.
 function renderSheet() {
   const box = $("psheet"); if (!box) return;
   box.dataset.n = lastN;
   if (sheetSeat == null) { box.innerHTML = ""; return; }
-  const v = practiceStats(), r = v.rows.find(x => x.p.seat === sheetSeat); if (!r) { sheetSeat = null; box.innerHTML = ""; return; }
-  const items = []; let lapNo = 0;
-  for (let i = 1; i < r.at.length; i++) { const l = r.at[i] - r.at[i - 1]; items.push(l > prefs.maxLap ? {brk: true} : {n: ++lapNo, l}); }
+  const race = mode === "race", got = race ? raceLaps(sheetSeat) : practiceLaps(sheetSeat);
+  if (!got) { sheetSeat = null; box.innerHTML = ""; return; }
+  const {r, items} = got;
   const L = items.filter(x => !x.brk).map(x => x.l), hi = Math.max(...L, 1), lo = Math.min(...L, hi);
   const fresh = !box.firstElementChild, scroll = box.querySelector(".sh")?.scrollTop || 0;
   box.innerHTML = `<div class="psheet ${fresh ? "in" : ""}"><div class="sh" role="dialog" aria-modal="true" aria-label="${esc(r.p.name)}'s laps">
     <div class="sh-grab"></div>
     <div class="sh-head" style="--c:${r.p.c}"><b>${esc(r.p.name)}</b><small class="chip t">${label(r.p.mhz)}</small><small class="t">${r.p.mhz} MHz</small><button class="x" data-pact="close" aria-label="Close">✕</button></div>
     <div class="sh-stats"><span>Laps<b class="t">${r.n}</b></span><span>Best<b class="t ${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span><span>Average<b class="t">${sec(r.avg)}</b></span><span>Best 3<b class="t">${r.best3 ? sec(r.best3) : "–"}</b></span></div>
-    <ul class="lapl">${items.length ? items.slice().reverse().map(x => x.brk ? `<li class="brk">New run</li>`
-      : `<li><span class="ln t">Lap ${x.n}</span><span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>`).join("")
+    <ul class="lapl ${race ? "race" : ""}">${items.length ? items.slice().reverse().map(x => x.brk ? `<li class="brk">${x.brk}</li>`
+      : `<li><span class="ln t">Lap ${x.n}</span>${race ? `<span class="ln t">P${x.pos}</span>` : ""}<span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>`).join("")
       : `<li class="brk">No laps yet.</li>`}</ul></div></div>`;
   box.querySelector(".sh").scrollTop = scroll;
 }
@@ -1942,14 +1978,20 @@ function passPeak(i) {
   return mine.length ? Math.max(...mine.map(p => p.peak)) : null;
 }
 const dB = x => `${(x / DB).toFixed(1)} dB`;
+// Levels as the page says them: dB over the channel's quiet level, the same on Signal and in Settings.
+const overDb = (v, floor) => v == null || floor == null ? "–" : `${v < floor ? "−" : "+"}${dB(Math.abs(v - floor))}`;
+const floorOf = i => st.detect?.seats[i].floor ?? roomLevel(i), peakOf = i => st.detect?.seats[i].peak ?? passPeak(i);
+// A seat triggers by itself once automatic (shared or its own) and it knows its peak; else at its hand-set level.
+const autoOf = i => { const D = st.detect, s = D?.seats[i]; return !!D && (s.own ? s.auto : D.auto) && s.enter != null && s.peak != null; };
+const trigOf = i => autoOf(i) ? st.detect.seats[i].enter : sigEdit[i] ?? st.slots[i].t;
 // Is this trigger level good, and what to change if not.
 function verdict(i, t) {
-  const room = roomLevel(i), pk = passPeak(i);
-  if (room == null) return {cls: "wait", word: "Measuring", say: "Measuring the room level…"};
-  if (t - room < 2 * DB) return {cls: "bad", word: "Too low", fix: Math.round(room + 6 * DB), say: "Too close to the room level: it may count passes nobody flew."};
+  const floor = floorOf(i), pk = peakOf(i);
+  if (floor == null) return {cls: "wait", word: "Measuring", say: "Measuring the quiet level…"};
+  if (t - floor < 2 * DB) return {cls: "bad", word: "Too low", fix: Math.round(floor + 6 * DB), say: "Too close to the quiet level: it may count passes nobody flew."};
   if (pk == null) return {cls: "wait", word: "No pass yet", say: "Fly through the gate once to check the passes."};
-  if (pk - room < 4 * DB) return {cls: "bad", word: "Faint", say: "Passes barely rise. Check the video transmitter, its antenna and its channel."};
-  if (pk - t < 3 * DB) return {cls: "check", word: "Weak passes", fix: Math.round(room + (pk - room) * 0.55), say: "Passes barely clear the trigger, so some may be missed."};
+  if (pk - floor < 4 * DB) return {cls: "bad", word: "Faint", say: "Passes barely rise. Check the video transmitter, its antenna and its channel."};
+  if (pk - t < 3 * DB) return {cls: "check", word: "Weak passes", fix: Math.round(floor + (pk - floor) * 0.55), say: "Passes barely clear the trigger, so some may be missed."};
   return {cls: "good", word: "Ready", say: "Passes clear the trigger well."};
 }
 const sigSeen = new Map();          // seat -> its last pass shown, to light the card on a new one
@@ -1972,14 +2014,14 @@ function renderSignal() {
   sigSeen.clear();
   const on = pilots();
   $("main").innerHTML = `<div class="sig">
-    <div class="sig-head"><div><h1>Signal</h1><p>Each pilot's video signal at the gate. A pass counts when it rises above the line: drag it to set the trigger.</p></div>
+    <div class="sig-head"><div><h1>Signal</h1><p id="sigp"></p></div>
       <span class="sig-sum" id="sigsum"></span></div>
     ${!st?.slots ? `<p class="empty">${noChannelsYet()}</p>` : !on.length ? `<p class="empty">${NO_CHANNELS}</p>`
       : `<div class="sigs">${on.map(p => `<div class="sc" data-sc="${p.seat}" style="--c:${p.c}">
         <div class="sc-top"><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small><small class="mhz t">${p.mhz} MHz</small><span class="vw wait" data-k="pill">…</span></div>
         <div class="scope" data-scope="${p.seat}"><canvas></canvas><span class="tl t" data-k="tl" role="slider" aria-label="${esc(p.name)} trigger level" tabindex="0"></span></div>
-        <div class="sc-facts"><span>Above room<b class="t" data-k="above"></b></span><span>Pass margin<b class="t" data-k="clear"></b></span>
-          <span class="sc-trig">${stepper(`data-tstep="${p.seat}"`, "", "trigger level, 1 dB a step")}</span></div>
+        <div class="sc-facts"><span>Trigger<b class="t" data-k="trig"></b></span><span>Passes<b class="t" data-k="peak"></b></span><span>Margin<b class="t" data-k="clear"></b></span>
+          <span class="sc-trig" data-k="hand">${stepper(`data-tstep="${p.seat}"`, "", "trigger level, 1 dB a step")}</span></div>
         <p class="sc-say"><span data-k="say"></span><button class="btn" data-k="fix" data-fix="${p.seat}" hidden></button></p>
       </div>`).join("")}</div>`}</div>`;
   renderLink(); tickSignal();
@@ -1987,36 +2029,37 @@ function renderSignal() {
 // The scale of one scope: the trace, the room, the passes and the trigger, with room around them.
 function scopeScale(i, t) {
   if (sigDrag?.i === i) return sigDrag;
-  const vals = hist[i].map(x => x.v).concat([t, passPeak(i) ?? t, roomLevel(i) ?? t]);
+  const vals = hist[i].map(x => x.v).concat([t, peakOf(i) ?? t, floorOf(i) ?? t]);
   return {lo: Math.max(0, Math.min(...vals) - 3 * DB), hi: Math.min(4096, Math.max(...vals) + 3 * DB)};
 }
 function tickSignal() {
   if (view !== "signal") return;
   // The canvas needs plain colours, not light-dark(): let the browser resolve them.
   const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), color = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
-  const tally = {good: 0, all: 0, worst: ""};
+  const tally = {good: 0, all: 0, worst: ""}; let nAuto = 0;
   for (const el of document.querySelectorAll("[data-sc]")) {
     const i = +el.dataset.sc, slot = st?.slots?.[i]; if (!slot) continue;
     if (sigEdit[i] === slot.t && sigDrag?.i !== i) delete sigEdit[i];   // the timer has it now
-    const t = sigEdit[i] ?? slot.t, h = hist[i], room = roomLevel(i), pk = passPeak(i), v = verdict(i, t);
+    const auto = autoOf(i), t = trigOf(i), h = hist[i], room = floorOf(i), pk = peakOf(i), v = verdict(i, t), lvl = overDb(t, room);
+    if (auto) nAuto++;
     const k = n => el.querySelector(`[data-k=${n}]`);
     tally.all++; if (v.cls === "good") tally.good++; if (v.cls === "bad" || (v.cls === "check" && tally.worst !== "bad")) tally.worst = v.cls;
     k("pill").className = `vw ${v.cls}`; k("pill").textContent = sigEdit[i] != null && sigDrag?.i !== i ? "Sending…" : v.word; el.dataset.v = v.cls;
     const last = passes.findLast(x => x.boot === boot() && x.seat === i)?.ms ?? null;   // a pass: the card lights in its colour
     if (sigSeen.has(i) && last !== sigSeen.get(i)) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }
     sigSeen.set(i, last);
-    k("say").textContent = v.say; el.querySelector(".step span").textContent = t;
-    k("above").textContent = room != null ? dB(t - room) : "–";
+    k("say").textContent = v.say; el.querySelector(".step span").textContent = lvl;
+    k("hand").hidden = auto; k("trig").textContent = lvl; k("peak").textContent = pk != null ? overDb(pk, room) : "–";
     k("clear").textContent = pk != null ? (pk > t ? dB(pk - t) : "Below it") : "No pass yet";
-    const fix = k("fix"); fix.hidden = v.fix == null || v.fix === t; if (v.fix != null) { fix.textContent = `Set to ${v.fix}`; fix.dataset.val = v.fix; }
+    const fix = k("fix"); fix.hidden = auto || v.fix == null || v.fix === t; if (v.fix != null) { fix.textContent = `Set to ${overDb(v.fix, room)}`; fix.dataset.val = v.fix; }
     // the scope
     const sc = el.querySelector(".scope"), cv = sc.querySelector("canvas");
     const w = cv.clientWidth, hgt = cv.clientHeight, dpr = devicePixelRatio || 1;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hgt * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
     const {lo, hi} = scopeScale(i, t), now = performance.now();
     const x = at => w - (now - at) / HIST_MS * w, y = val => hgt - 6 - (val - lo) / Math.max(1, hi - lo) * (hgt - 12);
-    sc.dataset.lo = lo; sc.dataset.hi = hi; sc.classList.toggle("edit", sigEdit[i] != null);
-    k("tl").style.top = `${y(t)}px`; k("tl").textContent = t; k("tl").setAttribute("aria-valuenow", t);
+    sc.dataset.lo = lo; sc.dataset.hi = hi; sc.classList.toggle("edit", !auto && sigEdit[i] != null); sc.classList.toggle("auto", auto);
+    k("tl").style.top = `${y(t)}px`; k("tl").textContent = lvl; k("tl").setAttribute("aria-valuenow", t); k("tl").setAttribute("aria-valuetext", lvl); k("tl").setAttribute("aria-disabled", auto);
     const g = cv.getContext("2d"), c = el.style.getPropertyValue("--c");
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
     const x0 = h.length ? Math.max(0, x(h[0].at)) : w;   // nothing drawn before the page started listening
@@ -2035,6 +2078,8 @@ function tickSignal() {
       g.beginPath(); g.arc(x(at), y(p.peak), 4.5, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = color("--bg"); g.stroke();
     }
   }
+  if ($("sigp")) morph($("sigp"), `Each pilot's video signal at the gate, in dB over its quiet level. A pass counts when it rises above the line. ${!nAuto ? "Drag the line to set the trigger."
+    : nAuto === tally.all ? `The timer sets the line from the passes. Change that in <a href="#settings" data-sec="detect">Detection</a>.` : "Channels on automatic set theirs from the passes; drag the others."}`);
   const sum = $("sigsum");
   if (sum) { sum.className = `sig-sum ${tally.all && tally.good === tally.all ? "good" : tally.worst}`;
     sum.textContent = !tally.all ? "" : tally.good === tally.all ? (tally.all > 1 ? `All ${tally.all} ready` : "Ready") : `${tally.good} of ${tally.all} ready`; }
@@ -2042,7 +2087,8 @@ function tickSignal() {
 // Drag the trigger line: anywhere on the scope with a mouse, by its handle with a finger (so the page still scrolls).
 document.addEventListener("pointerdown", e => {
   const sc = e.target.closest?.("[data-scope]"); if (!sc || (e.pointerType !== "mouse" && !e.target.closest(".tl"))) return;
-  e.preventDefault(); const i = +sc.dataset.scope;
+  const i = +sc.dataset.scope; if (autoOf(i)) return;   // the timer moves this one
+  e.preventDefault();
   sigDrag = {i, lo: +sc.dataset.lo, hi: +sc.dataset.hi, sc, id: e.pointerId}; sc.setPointerCapture(e.pointerId);
   const move = ev => { const r = sc.getBoundingClientRect(), hgt = r.height;
     setTrigger(i, sigDrag.lo + (hgt - 6 - (ev.clientY - r.top)) / (hgt - 12) * (sigDrag.hi - sigDrag.lo)); };
@@ -2052,7 +2098,7 @@ document.addEventListener("pointerdown", e => {
 });
 document.addEventListener("keydown", e => {   // the handle as a slider: arrows move it 1 dB
   const tl = e.target.closest?.(".tl"); if (!tl || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
-  e.preventDefault(); const i = +tl.closest("[data-scope]").dataset.scope;
+  e.preventDefault(); const i = +tl.closest("[data-scope]").dataset.scope; if (autoOf(i)) return;
   setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + (e.key === "ArrowUp" ? DB : -DB), 700);
 });
 
@@ -2075,7 +2121,8 @@ async function voiceData(key, value) {
 }
 const audio = () => ac ??= new (window.AudioContext || window.webkitAudioContext)();
 const decode = bytes => audio().decodeAudioData(bytes.slice(0)); // decoding detaches the input
-const voiceError = e => { console.warn(e); toast(e.message || "Could not load audio"); };
+// A browser that wants a tap first gets a button that stays, not a message over the page.
+const voiceError = e => { console.warn(e); if (e.blocked) $("snd").hidden = false; else toast(e.message || "Could not load audio"); };
 const profile = id => prefs.profiles.find(p => p.id === id);
 const slug = name => name.trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "_").replace(/^_+|_+$/g, "");
 const MAX_CLIP_BYTES = 16384;
@@ -2411,7 +2458,7 @@ let calling = false;
 async function audioReady() {
   // Before the first tap some browsers never settle resume(): do not wait on it.
   if (audio().state !== "running") await Promise.race([ac.resume(), new Promise(r => setTimeout(r, 500))]);
-  if (ac.state !== "running") throw Error("Audio is blocked until the page is tapped");
+  if (ac.state !== "running") throw Object.assign(Error("Audio is blocked until the page is tapped"), {blocked: true});
 }
 // The callout in the browser's voice, after the chime and the pilot's own recording if there is one.
 async function browserCallout(job) {
@@ -2708,7 +2755,7 @@ function pageSum(id) {
     case "callouts": return c.on ? (c.time ? "Names and lap times" : "Names") : "Off";
     case "power": return !p ? "" : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : "No battery";
     case "link": return st?.link ? linkQuality(st.link).word : "";
-    case "update": return fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : "";
+    case "update": return updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
     case "system": return !st ? "" : st.scanning ? "Receiver scanning" : "Receiver fault";
     default: return "";
@@ -2826,7 +2873,6 @@ const detEdit = {};   // "sens", "drop", "3.sens"…: a value set here until the
 const detUnsent = new Set();   // the keys of detEdit still to send: kept even when the timer's last report has the same value
 let detSendT = 0, detFine = false;   // detFine: its fine tuning is unfolded
 const DET_STEP = {sens: DB, drop: DB / 2}, DET_RANGE = {sens: [64, 2560], drop: [16, 2048]};
-const dB1 = x => `${(x / DB).toFixed(1)} dB`;
 const detCalibrating = () => !!st?.detect && (st.slots || []).some((x, i) => x.on && ["floor", "fly"].includes(st.detect.seats[i]?.cal));
 // A shared value (seat null) or a seat's own: the one set here, else the timer's.
 function detVal(k, seat) {
@@ -2854,10 +2900,6 @@ function renderDetect() {
   const D = st.detect, on = pilots();
   if (D === null) return morph(box, `<p class="empty">Asking the timer…</p>`);
   const ago = ms => { const m = Math.round((timerNow() - ms) / 60000); return m < 1 ? "just now" : m < 90 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
-  const floorOf = i => D?.seats[i].floor ?? roomLevel(i), peakOf = i => D?.seats[i].peak ?? passPeak(i);
-  // A seat triggers by itself once automatic (shared or its own) and it knows its peak; else at its hand-set level.
-  const autoOf = i => !!D && (D.seats[i].own ? D.seats[i].auto : D.auto) && D.seats[i].enter != null && D.seats[i].peak != null;
-  const trigOf = i => autoOf(i) ? D.seats[i].enter : sigEdit[i] ?? st.slots[i].t;
   // One scale for every channel, so their quiet levels, triggers and passes compare at a glance.
   const vals = on.flatMap(p => [floorOf(p.seat), trigOf(p.seat), peakOf(p.seat)]).filter(v => v != null);
   const lo = vals.length ? Math.min(...vals) - 3 * DB : 0, hi = vals.length ? Math.max(...vals) + 2 * DB : 4096;
@@ -2872,8 +2914,8 @@ function renderDetect() {
   const lastCal = D ? Math.max(0, ...on.map(p => D.seats[p.seat].cal_at || 0)) : 0;
   const hero = `<div class="hero"><div class="pb-top"><span>Triggers</span><b class="${D?.auto && !cal ? "good" : ""}">${word}</b></div>
       <div class="pb-line"><span>${line}</span></div></div>
-      ${D ? `<div class="facts">${fact("A pass starts", D.auto ? `${dB1(detVal("sens"))} under its peak` : "At the hand-set level")}
-        ${fact("Pass ends", `${dB1(detVal("drop"))} below that`)}${fact("Calibrated", lastCal ? ago(lastCal) : "Not yet")}</div>` : ""}`;
+      ${D ? `<div class="facts">${fact("A pass starts", D.auto ? `${dB(detVal("sens"))} under its peak` : "At the hand-set level")}
+        ${fact("Pass ends", `${dB(detVal("drop"))} below that`)}${fact("Calibrated", lastCal ? ago(lastCal) : "Not yet")}</div>` : ""}`;
   const steps = !cal && !calSeats.some(p => D.seats[p.seat].cal === "failed") ? "" : (() => {
     const failed = err => calSeats.some(p => D.seats[p.seat].cal === "failed" && D.seats[p.seat].cal_err === err);
     const st1 = calSeats.some(p => D.seats[p.seat].cal === "floor") ? "now" : failed("signal") ? "failed" : "done";
@@ -2890,19 +2932,19 @@ function renderDetect() {
     ${srow("Follow the passes", "Keeps up when a pilot flies higher or a battery runs down.", sw(D.adapt, `data-det="adapt" ${D.auto ? "" : "disabled"}`, "Follow the passes"))}</div>`
     : direct() && tmr ? group(srow("Pass end", "A pass ends when the signal falls this far below the trigger level. Larger counts a wobbling signal as one pass.", `<span class="btns">${stepper('data-dropstep', `${(tmr.drop / DB).toFixed(2)} dB`, "pass end")}<button class="btn" data-act="savedrop">Save</button></span>`)) : "";
   const fine = !D ? "" : `<details class="deep" id="detfine" ${detFine ? "open" : ""}><summary>Fine tuning</summary><div class="card" style="margin-top:8px">
-    ${D.auto ? srow("Trigger point", "How far under a pass's peak it starts to count. More catches wide and high passes, but also pilots only flying near the gate.", stepper('data-dstep="sens"', dB1(detVal("sens")), "trigger point")) : ""}
-    ${srow("Pass end", "How far the signal must fall before the next pass can start. More counts a wobbling signal as one pass.", stepper('data-dstep="drop"', dB1(detVal("drop")), "pass end"))}</div></details>`;
+    ${D.auto ? srow("Trigger point", "How far under a pass's peak it starts to count. More catches wide and high passes, but also pilots only flying near the gate.", stepper('data-dstep="sens"', dB(detVal("sens")), "trigger point")) : ""}
+    ${srow("Pass end", "How far the signal must fall before the next pass can start. More counts a wobbling signal as one pass.", stepper('data-dstep="drop"', dB(detVal("drop")), "pass end"))}</div></details>`;
   const list = !on.length ? `<p class="empty">${NO_CHANNELS}</p>` : `<div class="dets"><div class="dets-head"><b>Channels</b>
       ${D && nOwn ? `<button class="btn" data-act="shareall">Share all again</button>` : `<small>${D?.auto ? "Levels above each channel's quiet level" : "Set by hand, 1 dB a step"}</small>`}</div>
     ${on.map(p => { const i = p.seat, ds = D?.seats[i], fl = floorOf(i), pk = peakOf(i), t = trigOf(i), own = !!ds?.own;
       return `<div class="det ${own ? "own" : ""}" style="--c:${p.c}">
         <span class="who"><i></i><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small></span>
         <span class="meter" aria-hidden="true">${fl != null ? `<i class="fl" style="width:${pos(fl)}"></i>` : ""}<i class="en" style="left:${pos(t)}"></i>${pk != null ? `<i class="pk" style="left:${pos(pk)}"></i>` : ""}</span>
-        <span class="nums t"><span>Trigger<b>${fl != null ? `+${dB1(t - fl)}` : "…"}</b></span><span>Passes<b>${fl != null && pk != null ? `+${dB1(pk - fl)}` : "–"}</b></span></span>
-        <span class="acts">${autoOf(i) ? "" : stepper(`data-tstep="${i}"`, (t / DB).toFixed(1), "trigger level, 1 dB a step")}
+        <span class="nums t"><span>Trigger<b>${fl != null ? overDb(t, fl) : "…"}</b></span><span>Passes<b>${overDb(pk, fl)}</b></span></span>
+        <span class="acts">${autoOf(i) ? "" : stepper(`data-tstep="${i}"`, overDb(t, fl), "trigger level, 1 dB a step")}
           ${D ? `<label class="owntog">Own ${sw(own, `data-own="${i}"`, `${p.name}: own settings`)}</label>` : ""}</span></div>
-        ${own ? `<div class="detown">${ds.auto ? `<span>Trigger point ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB1(detVal("sens", i)), "trigger point")}</span>` : ""}
-          <span>Pass end ${stepper(`data-dstep="drop" data-dseat="${i}"`, dB1(detVal("drop", i)), "pass end")}</span>
+        ${own ? `<div class="detown">${ds.auto ? `<span>Trigger point ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "trigger point")}</span>` : ""}
+          <span>Pass end ${stepper(`data-dstep="drop" data-dseat="${i}"`, dB(detVal("drop", i)), "pass end")}</span>
           <button class="btn" data-calseat="${i}" ${cal ? "disabled" : ""}>Calibrate ${esc(p.name)}</button></div>` : ""}`; }).join("")}</div>`;
   const rules = D ? `<p class="note">A channel moved to another frequency is calibrated again. ${D.auto ? "LiveTime's trigger levels do not move an automatic trigger." : ""}</p>` : "";
   morph(box, `<div class="card">${hero}${steps}${calRow}</div>${rows}${list}${rules}${fine}`);
@@ -3194,13 +3236,13 @@ function upHero() {
     return hero("Both devices", "Update available", "", `${ver} updates both: base station first, then timer.`);
   }
   if (sn) {
-    const extra = tmUpToDate() ? " — timer is up to date." : !o.link ? " — timer is off." : ".";
-    return hero("Base station", "Update available", "", `Base station only${extra}`);
+    const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? "The timer does not answer." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
+    return hero("Base station", "Update available", "", `Only the base station. ${extra}`);
   }
   if (tn) {
     if (tmNeedsStationFirst()) return hero("Firmware", "Base station first", "check", `${ver} needs a newer base station first.`);
-    const extra = stUpToDate() ? " — base station is up to date." : ".";
-    return hero("Timer", "Update available", "", `Timer only${extra}`);
+    const extra = stUpToDate() ? "The base station is up to date." : "The base station is left as it is.";
+    return hero("Timer", "Update available", "", `Only the timer. ${extra}`);
   }
   // 9. Up to date / test builds / offline / no timer
   if (!o.modem_ok) return hero("Firmware", "Modem too old", "bad", "Flash the radio modem over USB first.");
@@ -3326,6 +3368,10 @@ function openUpNotes(open) {
   if (room < want) scrollBy({top: Math.min(want - room, r.top - 80), behavior: calm.matches ? "auto" : "smooth"});
 }
 const closeUpNotes = () => openUpNotes(false);
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (sheetSeat != null) { sheetSeat = null; renderSheet(); } else if (racePop) openRacePop(null); else if (rulesOpen) closeRules();
+});
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("upnotes") && !$("upnotes").hidden) closeUpNotes(); });
 // Stepper items for the current update mode (paired 6-step, base station 3-step, or timer 5-step).
 function fwStepper() {
@@ -3372,7 +3418,7 @@ function renderUpdate() {
   const pkgFits = !!(o?.package && tmReady() && o.package.id !== t.id);
   const getPub = !!(pub && t && t.id !== pub.id && o?.package?.id !== pub.id);
   const canBoth = !!(canSt && pub && tmReady() && t.id !== pub.id);
-  const verb = (stTest() || tmTest()) && !fwHasUpdate() ? "Go back" : "Update";
+  const verb = (stTest() || tmTest()) && !fwHasUpdate() ? "Return" : "Update";
   let btns = "";
   if (stBusy) {
     const lbl = ({download: "Downloading…", upload: `Sending ${stBusy.pct || 0} %`, restart: "Restarting…"})[stBusy.what];
@@ -3391,11 +3437,11 @@ function renderUpdate() {
     const ver = vShort(pub.version);
     btns = `<button class="btn dark" data-act="fwboth" ${held ? "disabled" : ""}><span class="t">${verb} both to ${ver}</span></button>`;
   } else if (canSt && (stNeeds() || (!upNewer() && stTest()) || tmNeedsStationFirst())) {
-    const lbl = tmNeedsStationFirst() && upNewer() ? `Update base station first (${vShort(ps.version)})` : `${stTest() ? "Go back" : "Update"} base station to ${vShort(ps.version)}`;
+    const lbl = tmNeedsStationFirst() && upNewer() ? `Update base station first (${vShort(ps.version)})` : `${stTest() ? "Return" : "Update"} base station to ${vShort(ps.version)}`;
     btns = `<button class="btn dark" data-act="stget" ${held ? "disabled" : ""}><span class="t">${lbl}</span></button>`;
   } else if (canTmPub) {
     const act = getPub ? "upget" : "upstart";
-    btns = `<button class="btn dark" data-act="${act}" ${held ? "disabled" : ""}><span class="t">${tmTest() ? "Go back" : "Update"} timer to ${vShort(pub.version)}</span></button>`;
+    btns = `<button class="btn dark" data-act="${act}" ${held ? "disabled" : ""}><span class="t">${tmTest() ? "Return" : "Update"} timer to ${vShort(pub.version)}</span></button>`;
   } else if (pkgFits) {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}><span class="t">Update timer to ${vShort(o.package.version)}</span></button>`;
   }
@@ -3452,7 +3498,7 @@ function tickChain() {
   if (performance.now() - (fwChain.waitAt || 0) > CHAIN_WAIT_MS) {
     const sv = fwChain.stationVersion;
     saveChain(null);
-    upMsg = {text: `Base station updated to ${sv}. The timer did not answer in time — turn it on and press Update timer when ready.`, cls: ""};
+    upMsg = {text: `Base station updated to ${sv}. The timer did not answer in time: turn it on and press Update timer when ready.`, cls: ""};
     renderUpdate();
   }
 }
@@ -3863,7 +3909,10 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) poll
 document.addEventListener("click", e => {
   const t = e.target, d = s => t.closest(s);
   let el;
+  if (!$("snd").hidden) { unlockAudio(); $("snd").hidden = true; if (d("#snd")) return tone(880, 120, .1); }   // any tap lets the browser play
   if (rulesOpen && !d(".rules")) closeRules();
+  if ((el = d("[data-racepop]"))) return openRacePop(racePop === el.dataset.racepop ? null : el.dataset.racepop);
+  if (racePop && !d(".rules")) openRacePop(null);
   if ($("upnotes") && !$("upnotes").hidden && !d("#upnotes") && !d("[data-act=upnotes]")) closeUpNotes();
   if (t.classList.contains("psheet") || d("[data-pact=close]")) { sheetSeat = null; renderSheet(); return; }
   if (d("[data-pact=rules]")) { rulesOpen = !rulesOpen; document.querySelector(".rulespop").hidden = !rulesOpen; d("[data-pact=rules]").setAttribute("aria-expanded", rulesOpen); return; }
@@ -3883,8 +3932,6 @@ document.addEventListener("click", e => {
     const a = el.dataset.act;
     if (a === "start") startRace(false);
     else if (a === "final") startRace(true);
-    else if (a === "finalopen") { finalOpen = true; finalLaps = fmtNow().laps; renderPanel(); }
-    else if (a === "nofinal") { finalOpen = false; renderPanel(); }
     else if (a === "abort") stopRace("abort");
     else if (a === "newsess") newSession();
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
@@ -3983,6 +4030,7 @@ document.addEventListener("input", e => {
 document.addEventListener("toggle", e => {
   if (e.target.id === "uplogbox") upLogOpen = e.target.open;
   if (e.target.id === "detfine") detFine = e.target.open;
+  else if (e.target.id === "archbox") archOpen = e.target.open;
   else if (e.target.id === "fwmanual") fwManualOpen = e.target.open;
 }, true);
 document.addEventListener("submit", e => {
