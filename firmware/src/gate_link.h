@@ -76,6 +76,7 @@ enum Cmd : uint8_t {
     kCmdGetSlots = 4,    // first seat (0 or 4): the reply is kTypeSlots
     kCmdPower = 5,       // charge allowed (0/1), max mA (2), full mV (2); saved
     kCmdPowerOff = 6,    // turn off, if on battery (power.h)
+    kCmdSaving = 7,      // flags (rest, Ethernet off, GPS sleep), rest minutes, looks a second; saved
 };
 
 enum Race : uint8_t { kRaceStopped = 0, kRaceStaging = 1, kRaceRunning = 2 };
@@ -164,6 +165,11 @@ constexpr size_t kPowerArgs = 5;
 void powerArgs(const hw::PowerSettings& s, uint8_t (&out)[kPowerArgs]);
 // The arguments of kCmdPower; false if out of range (powerlogic::valid).
 bool powerArgs(const Poll& p, hw::PowerSettings& out);
+constexpr size_t kSavingArgs = 3;
+// Out of range values are carried as they are: savingArgs(Poll) refuses them.
+void savingArgs(const hw::SavingSettings& s, uint8_t (&out)[kSavingArgs]);
+// The arguments of kCmdSaving; false if out of range (saving::valid).
+bool savingArgs(const Poll& p, hw::SavingSettings& out);
 
 // The timer's end of the link: the passes not yet confirmed and the last
 // command carried out. Not thread-safe: the caller serialises it.

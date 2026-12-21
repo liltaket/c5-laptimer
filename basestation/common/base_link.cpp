@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "../../firmware/src/power_logic.h"
+#include "../../firmware/src/saving_logic.h"
 
 namespace base {
 namespace {
@@ -388,6 +389,23 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         uint8_t a[gate::kPowerArgs];
         gate::powerArgs(ps, a);
         ok = command(gate::kCmdPower, a, sizeof a, nowMs);
+    } else if (!strcmp(name, "saving")) {
+        // The base does not know the timer's current values: all of them.
+        long rest, restMin, looks, ethOff, gpsSleep;
+        if (!formInt(form, "rest", &rest) || !formInt(form, "rest_min", &restMin) ||
+            !formInt(form, "looks_per_s", &looks) || !formInt(form, "eth_off", &ethOff) ||
+            !formInt(form, "gps_sleep", &gpsSleep))
+            return error("need rest, rest_min, looks_per_s, eth_off and gps_sleep", out, cap, len);
+        hw::SavingSettings v;
+        v.rest = rest != 0;
+        v.restMin = (uint16_t)(restMin < 0 ? 0 : restMin > 65535 ? 65535 : restMin);
+        v.looksPerS = (uint8_t)(looks < 0 ? 0 : looks > 255 ? 255 : looks);
+        v.ethOff = ethOff != 0;
+        v.gpsSleep = gpsSleep != 0;
+        if (!saving::valid(v)) return error(saving::kRange, out, cap, len);
+        uint8_t a[gate::kSavingArgs];
+        gate::savingArgs(v, a);
+        ok = command(gate::kCmdSaving, a, sizeof a, nowMs);
     } else if (!strcmp(name, "poweroff")) {
         if (!haveStatus_ || !havePower_ || power_.source != hw::Source::Battery)
             return error("not on battery", out, cap, len);

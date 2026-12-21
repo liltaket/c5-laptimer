@@ -20,7 +20,8 @@ struct Timer {
     static constexpr uint32_t kApplyMs = 150;
     gate::Station station;
     gate::State state;
-    int starts = 0, stops = 0, slotSets = 0, powerSets = 0, turnOffs = 0;
+    int starts = 0, stops = 0, slotSets = 0, powerSets = 0, turnOffs = 0, savingSets = 0;
+    hw::SavingSettings saving;
     uint16_t lastDelay = 0;
     gate::SetSlot lastSlot = {};
     uint32_t applyAtMs = 0;
@@ -50,6 +51,8 @@ struct Timer {
             if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped;
             hw::PowerSettings ps;
             if (gate::powerArgs(q, ps)) ++powerSets, state.power.settings = ps;
+            hw::SavingSettings v;
+            if (gate::savingArgs(q, v)) ++savingSets, saving = v;
             if (q.cmd == gate::kCmdPowerOff && state.power.source == hw::Source::Battery)
                 ++turnOffs, state.power.turningOff = true;
             if (gate::setSlotArgs(q, s)) {
@@ -421,6 +424,18 @@ static void testPower() {
     CHECK(has(a.api("POST", "/api/cmd", "cmd=power&charge=0"), "\"ok\":true"));
     a.run(2000);
     CHECK(t.powerSets == 2 && !p.settings.charge && p.settings.maxMa == 448);
+
+    // Power saving settings: all five, checked by the timer's rule, carried over.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=0"), "need rest, rest_min, looks_per_s, eth_off and gps_sleep"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=1&rest_min=0&looks_per_s=4&eth_off=1&gps_sleep=1"),
+              "rest_min must be 1-240, looks_per_s 1-8"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=1&rest_min=30&looks_per_s=9&eth_off=1&gps_sleep=1"),
+              "\"ok\":false"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=0&rest_min=240&looks_per_s=2&eth_off=1&gps_sleep=0"),
+              "\"ok\":true"));
+    a.run(2000);
+    CHECK(t.savingSets == 1 && !t.saving.rest && t.saving.restMin == 240 && t.saving.looksPerS == 2 &&
+          t.saving.ethOff && !t.saving.gpsSleep);
 
     // Turning off: refused on outside power, carried out on battery.
     CHECK(has(a.api("POST", "/api/cmd", "cmd=poweroff"), "not on battery"));

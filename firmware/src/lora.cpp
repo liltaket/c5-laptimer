@@ -44,6 +44,7 @@
 #include "lora_packet.h"
 #include "gps.h"
 #include "power.h"
+#include "saving.h"
 #include "race.h"
 #include "sx1281.h"
 
@@ -165,6 +166,11 @@ bool execute(const gate::Poll& q) {
     case gate::kCmdPower: {
         hw::PowerSettings ps;
         if (!gate::powerArgs(q, ps) || !power::setSettings(ps)) ESP_LOGW(kTag, "gate: bad charge settings");
+        break;
+    }
+    case gate::kCmdSaving: {
+        hw::SavingSettings v;
+        if (!gate::savingArgs(q, v) || !saving::set(v)) ESP_LOGW(kTag, "gate: bad power saving settings");
         break;
     }
     case gate::kCmdPowerOff:

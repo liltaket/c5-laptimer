@@ -10,7 +10,10 @@
 //                             cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89] |
 //                             cmd=power[&charge=0|1][&max_ma=][&full_mv=] |
 //                             cmd=poweroff (only while the timer runs on
-//                             its battery)
+//                             its battery) |
+//                             cmd=saving&rest=0|1&rest_min=1-240&
+//                             looks_per_s=1-8&eth_off=0|1&gps_sleep=0|1
+//                             (all five; firmware/src/saving_logic.h)
 //
 // timer.power and timer.gps are hw::formatPower's and hw::formatGps's
 // objects (firmware/src/hw_json.h), as the timer last reported them; over

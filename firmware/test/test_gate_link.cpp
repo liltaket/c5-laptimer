@@ -300,6 +300,47 @@ static void testPower() {
     d.argLen = kPowerArgs;
     d.cmd = kCmdSetSlot;
     CHECK(!powerArgs(d, got));
+
+    // The power saving command, both ways, and refused out of range.
+    Poll e = poll(5, 0, 4, kCmdSaving);
+    uint8_t sv[kSavingArgs];
+    hw::SavingSettings want;
+    want.rest = false;
+    want.restMin = 240;
+    want.looksPerS = 8;
+    want.ethOff = true;
+    want.gpsSleep = false;
+    savingArgs(want, sv);
+    memcpy(e.args, sv, sizeof sv);
+    e.argLen = sizeof sv;
+    hw::SavingSettings v;
+    Poll f = overAir(e);
+    CHECK(savingArgs(f, v) && !v.rest && v.restMin == 240 && v.looksPerS == 8 && v.ethOff && !v.gpsSleep);
+    hw::SavingSettings defaults;
+    savingArgs(defaults, sv);
+    memcpy(f.args, sv, sizeof sv);
+    CHECK(savingArgs(f, v) && v.rest && v.restMin == 15 && v.looksPerS == 4 && v.ethOff && v.gpsSleep);
+    f.args[1] = 0;   // rest_min 0
+    CHECK(!savingArgs(f, v));
+    f.args[1] = 241;
+    CHECK(!savingArgs(f, v));
+    f.args[1] = 15;
+    f.args[2] = 9;   // looks
+    CHECK(!savingArgs(f, v));
+    f.args[2] = 4;
+    f.args[0] |= 0x08;   // an unknown flag
+    CHECK(!savingArgs(f, v));
+    f.args[0] = 0x07;
+    CHECK(savingArgs(f, v));
+    f.argLen = 2;
+    CHECK(!savingArgs(f, v));
+    f.argLen = kSavingArgs;
+    f.cmd = kCmdPower;
+    CHECK(!savingArgs(f, v));
+    hw::SavingSettings big;
+    big.restMin = 1000;   // carried clamped, then refused
+    savingArgs(big, sv);
+    CHECK(sv[1] == 255);
 }
 
 static void testGps() {

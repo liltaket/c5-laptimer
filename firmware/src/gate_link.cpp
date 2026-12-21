@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "power_logic.h"
+#include "saving_logic.h"
 
 namespace gate {
 namespace {
@@ -236,6 +237,28 @@ bool powerArgs(const Poll& p, hw::PowerSettings& out) {
     out.maxMa = i.u16();
     out.fullMv = i.u16();
     return powerlogic::valid(out);
+}
+
+namespace {
+constexpr uint8_t kSavingRest = 0x01, kSavingEthOff = 0x02, kSavingGpsSleep = 0x04;
+}
+
+void savingArgs(const hw::SavingSettings& s, uint8_t (&out)[kSavingArgs]) {
+    out[0] = (uint8_t)((s.rest ? kSavingRest : 0) | (s.ethOff ? kSavingEthOff : 0) | (s.gpsSleep ? kSavingGpsSleep : 0));
+    out[1] = (uint8_t)(s.restMin > 255 ? 255 : s.restMin);
+    out[2] = s.looksPerS;
+}
+
+bool savingArgs(const Poll& p, hw::SavingSettings& out) {
+    if (p.cmd != kCmdSaving || p.argLen != kSavingArgs ||
+        (p.args[0] & ~(kSavingRest | kSavingEthOff | kSavingGpsSleep)))
+        return false;
+    out.rest = p.args[0] & kSavingRest;
+    out.ethOff = p.args[0] & kSavingEthOff;
+    out.gpsSleep = p.args[0] & kSavingGpsSleep;
+    out.restMin = p.args[1];
+    out.looksPerS = p.args[2];
+    return saving::valid(out);
 }
 
 bool raceStartDelay(const Poll& p, uint16_t* ms) {

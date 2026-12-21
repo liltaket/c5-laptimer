@@ -48,8 +48,8 @@ link is built so that it still feels immediate:
   station polls every 2 s instead (`link.idle` in `/api/state`): every poll
   and answer keeps the timer's transmitter on, which costs its battery. The
   first pass then waits up to 2 s, and the pace is fast again.
-- A command (race start and stop, seat settings) goes in the next poll, at
-  once even when idle; a race start goes ahead of seat reads already
+- A command (race start and stop, seat, charging and power saving
+  settings) goes in the next poll, at once even when idle; a race start goes ahead of seat reads already
   waiting.
 - With nothing happening the timer answers with a short packet; its status
   comes every fourth time or right after it changed. While it does not
