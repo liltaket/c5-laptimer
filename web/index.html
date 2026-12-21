@@ -963,6 +963,22 @@ const NO_CHANNELS = `No channels are on. <a href="#settings" data-sec="channels"
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 // ---------- what this page keeps in the browser ----------
+// localStorage for good, sessionStorage for this tab. A browser can refuse both (site data blocked) or be
+// full: the page then goes on with what it has in memory, and the status panel says that it is not kept.
+const mem = new Map();
+let keepBad = "";   // "blocked" or "full"
+function keepRead(key, tab = false) {
+  if (mem.has(key)) return mem.get(key);
+  try { return (tab ? sessionStorage : localStorage).getItem(key); } catch (e) { keepBad = "blocked"; return null; }
+}
+function keepWrite(key, text, tab = false) {   // null: forget it
+  try {
+    const box = tab ? sessionStorage : localStorage;
+    if (text == null) box.removeItem(key); else box.setItem(key, text);
+    mem.delete(key); if (!mem.size) keepBad = "";
+  } catch (e) { console.warn(e); mem.set(key, text); keepBad = /quota/i.test(e.name) ? "full" : "blocked"; }
+}
+function keepJson(key, or) { try { return JSON.parse(keepRead(key)) ?? or; } catch (e) { console.warn(e); return or; } }
 const BANDS = {
   R: [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917], F: [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880],
   A: [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725], B: [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866],
@@ -976,13 +992,10 @@ const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), co
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0},
                   profiles: [], seatProfiles: Array(8).fill(""), heats: null, heatNext: 0, heatsByHand: false, parked: {},   // see pilots and heats
                   callouts: {on: true, time: true, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
-let prefs;
-try {
-  const saved = JSON.parse(localStorage.getItem("c5gate") || "{}");
-  prefs = {...DEFAULTS, ...saved, race: {...DEFAULTS.race, ...(saved.race || {})},
-    session: {...DEFAULTS.session, ...(saved.session || {})}, callouts: {...DEFAULTS.callouts, ...(saved.callouts || {})}};
-} catch (e) { prefs = {...DEFAULTS}; }
-const savePrefs = () => localStorage.setItem("c5gate", JSON.stringify(prefs));
+const saved = keepJson("c5gate", {});
+const prefs = {...DEFAULTS, ...saved, race: {...DEFAULTS.race, ...(saved.race || {})},
+  session: {...DEFAULTS.session, ...(saved.session || {})}, callouts: {...DEFAULTS.callouts, ...(saved.callouts || {})}};
+const savePrefs = () => keepWrite("c5gate", JSON.stringify(prefs));
 
 // ---------- from the timer or the base station ----------
 let st = null, gotAt = 0, reachable = true, next = 0, run = null, lastN = 0;
@@ -1075,8 +1088,7 @@ function seatTimes(seat, from, to = Infinity) {
 // flew it (LINEUPS), so changing a heat or a name later never rewrites a result.
 // The rest of the page asks only pilots(), flyer(), roundPilots() and everyone(): these can move to the timer.
 const LINEUPS = "c5lineups";
-let lineups = {};       // "boot:session": {at, plan: the round this page asked for, r: {round n: {start, h, l, ran, s: {seat: {id, name, c, mhz}}}}}
-try { lineups = JSON.parse(localStorage.getItem(LINEUPS) || "{}"); } catch (e) { console.warn(e); }
+let lineups = keepJson(LINEUPS, {});   // "boot:session": {at, plan: the round this page asked for, r: {round n: {start, h, l, ran, s: {seat: {id, name, c, mhz}}}}}
 let roundSeen = null;   // {key, n}: the newest round when this page last looked
 const heatsOn = () => prefs.heats?.length > 1;
 const heatName = h => String.fromCharCode(65 + h);
@@ -1230,7 +1242,7 @@ const everyone = () => heatsOn() ? prefs.heats.flatMap((x, h) => whoList(heatWho
 function saveLineups() {
   const keep = Object.entries(lineups).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
   lineups = Object.fromEntries(keep);
-  try { localStorage.setItem(LINEUPS, JSON.stringify(lineups)); } catch (e) { console.warn(e); toast("This browser has no room to keep who flew"); }
+  keepWrite(LINEUPS, JSON.stringify(lineups));
 }
 function noteRounds() {
   if (!st?.slots || !prefs.heats) return;
@@ -1507,11 +1519,10 @@ function sessionData(S = session(), b = boot(), ps = pilots(), utc = utcOff) {
 }
 function archiveSession(data) {
   if (!data.rounds.some(r => r.end_ms != null && !r.off)) return;
-  let list = []; try { list = JSON.parse(localStorage.getItem(ARCHIVE) || "[]"); } catch (e) {}
-  list = [data, ...list.filter(d => d.key !== data.key)];   // a session kept again replaces the older copy
-  try { localStorage.setItem(ARCHIVE, JSON.stringify(list.slice(0, 20))); } catch (e) { toast("This browser has no room to keep the session"); }
+  const list = [data, ...archived().filter(d => d.key !== data.key)];   // a session kept again replaces the older copy
+  keepWrite(ARCHIVE, JSON.stringify(list.slice(0, 20)));
 }
-const archived = () => { try { return JSON.parse(localStorage.getItem(ARCHIVE) || "[]"); } catch (e) { return []; } };
+const archived = () => keepJson(ARCHIVE, []);
 const archCtx = d => ({passes: d.passes.map(([seat, ms]) => ({seat, ms, boot: 0})), pilots: d.pilots.map(p => ({key: `s${p.seat}`, ...p})), boot: 0, now: Infinity});
 // Every counted lap of a session, with UTC when the GPS gave the time.
 function sessionCsv(d) {
@@ -2242,6 +2253,7 @@ function chargerFaults(f) {
 function alerts() {
   const out = [], add = (id, lvl, title, text, o = {}) => out.push({id, lvl, title, text, float: lvl === "bad", ...o});
   const pw = power(), name = server()[0].toUpperCase() + server().slice(1);
+  if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser keeps nothing for this page", `${keepBad === "full" ? "Free some space in it" : "Allow site data for this page"}: until then new names, heats and results are gone when the page closes.`, {float: true, now: true});
   if (!reachable) add("server", "bad", `${name} does not answer`, "Check its cable or Wi-Fi.");
   else if (st) {
     if (pw?.turning_off) add("off", "warn", "The timer is turning off", "It goes dark in 10–15 s; plugging in power turns it on again.", {float: true, now: true});
@@ -3058,7 +3070,7 @@ function setPages() {
     ...(direct() ? [["timer", "Timer"], ["system", "System"]] : [["link", "Connection"], ["update", "Firmware"]])];
 }
 const PAGE_OF = {channels: "pilots", heats: "pilots", start: "race", battery: "power", saving: "power", wifi: "link", leds: "timer"};
-let setPage = sessionStorage.getItem("setPage") || "pilots";   // the page open
+let setPage = keepRead("setPage", true) || "pilots";   // the page open
 let setList = true;   // below 1000 px wide the list and a page take turns: the list first
 const setNarrow = matchMedia("(max-width:1000px)");
 setNarrow.addEventListener?.("change", () => $("setwrap")?.classList.toggle("list", setNarrow.matches && setList));
@@ -3103,7 +3115,7 @@ function tickSetNav() {
 function openPage(id) {
   if (!setPages().some(([p]) => p === id)) id = setPages()[0][0];
   const moved = setPage !== id || setList;
-  setPage = id; setList = false; sessionStorage.setItem("setPage", id);
+  setPage = id; setList = false; keepWrite("setPage", id, true);
   document.querySelectorAll(".spage").forEach(e => e.hidden = e.dataset.page !== id);
   document.querySelectorAll(".snav [data-goto]").forEach(b => b.setAttribute("aria-current", b.dataset.goto === id ? "page" : "false"));
   $("setwrap")?.classList.remove("list");
@@ -3413,23 +3425,22 @@ function upOutcome() {
 const upKept = () => { const t = ota?.timer; return !!t && t.id === ota.package?.id && !t.update_mode && !t.on_trial; };
 function saveChain(c) {
   fwChain = c;
-  if (c) sessionStorage.setItem("fwChain", JSON.stringify(c));
-  else sessionStorage.removeItem("fwChain");
+  keepWrite("fwChain", c ? JSON.stringify(c) : null, true);
 }
 // Restore a paired update that just reloaded after the base station restarted, or a standalone notice.
 {
   try {
-    const raw = sessionStorage.getItem("fwChain");
+    const raw = keepRead("fwChain", true);
     if (raw) {
       const c = JSON.parse(raw);
       if (c?.step === "wait" && Date.now() - c.resumedAt < CHAIN_TTL_MS) {
         fwChain = {...c, waitAt: performance.now()};
         view = "settings";
-      } else sessionStorage.removeItem("fwChain");
+      } else keepWrite("fwChain", null, true);
     }
-  } catch (e) { sessionStorage.removeItem("fwChain"); }
-  const v = sessionStorage.getItem("stUpdated");
-  if (v) { sessionStorage.removeItem("stUpdated"); stJustUpdated = v; setTimeout(() => toast(`The base station now runs ${v}`), 800); }
+  } catch (e) { keepWrite("fwChain", null, true); }
+  const v = keepRead("stUpdated", true);
+  if (v) { keepWrite("stUpdated", null, true); stJustUpdated = v; setTimeout(() => toast(`The base station now runs ${v}`), 800); }
 }
 function updateSection() {
   return `<section class="sec" id="s-update"><h2>Firmware</h2>
@@ -3973,7 +3984,7 @@ async function stSend(file, chainAfter = false) {
         saveChain({step: "wait", version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(peek.version),
           stS: stEstS(), tmS: tmEstS(), resumedAt: Date.now()});
       } else {
-        sessionStorage.setItem("stUpdated", vShort(peek.version));
+        keepWrite("stUpdated", vShort(peek.version), true);
       }
       if (location.hash !== "#update") history.replaceState(null, "", `${location.pathname}${location.search}#update`);
       location.reload();
