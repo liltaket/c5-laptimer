@@ -94,7 +94,7 @@ void look(scan::Core& scan, const laprf::Core& core) {
     for (int i = 0; i < scan::kSlots; ++i) {
         uint16_t rssi;
         if (!scan.probe(i, &rssi)) continue;
-        const int threshold = (int)(core.seatInfo((unsigned)i).threshold / 4);
+        const int threshold = (int)(core.seatInfo((unsigned)i).enter / 4);
         const int noise = sentinel.noise(i);
         if (sentinel.look(i, rssi, threshold)) {
             ESP_LOGW(kTag, "seat %d: signal %u (noise %d, threshold %d)", i + 1, rssi, noise, threshold);

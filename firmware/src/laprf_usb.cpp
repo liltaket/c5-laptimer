@@ -191,9 +191,6 @@ void Core::begin(uint64_t nowUs, bool radioReady, uint16_t startupFrequency,
     rtcAnchorMonoUs_ = rtcAnchorEpochUs_ = 0;
     counters_ = Counters{};
     restoreConfiguration();
-    exitDrop_ = kDefaultExitDrop;
-    uint16_t drop;
-    if (port_.loadExitDrop(&drop) && drop >= kMinExitDrop && drop <= kMaxExitDrop) exitDrop_ = drop;
     nextStatusUs_ = deadlineAfter(nowUs, (uint64_t)statusIntervalMs_ * 1000);
     uint16_t frequencies[kSeats];
     frequencyList(frequencies);
@@ -207,12 +204,6 @@ void Core::sendGains() {
     port_.gains(gains);
 }
 
-bool Core::setExitDrop(uint16_t wire, bool persist) {
-    if (wire < kMinExitDrop || wire > kMaxExitDrop) return false;
-    exitDrop_ = wire;
-    return !persist || port_.saveExitDrop(wire);
-}
-
 SeatInfo Core::seatInfo(unsigned slot0Based) const {
     SeatInfo info = {};
     if (slot0Based >= kSeats) return info;
@@ -223,6 +214,7 @@ SeatInfo Core::seatInfo(unsigned slot0Based) const {
     info.frequency = s.frequency;
     info.gain = s.gain;
     info.threshold = s.threshold;
+    info.enter = finder_ ? finder_->enter(slot0Based, s.threshold) : s.threshold;
     info.rssi = s.rssi;
     info.passCount = s.passCount;
     return info;
@@ -343,8 +335,7 @@ void Core::tick(uint64_t nowUs) {
     if (inputSize_ && nowUs - lastByteUs_ >= kFrameTimeoutUs) rejectPacket(true);
     for (auto& seat : seats_) {
         if (seat.sampled && nowUs >= seat.sampleUs && nowUs - seat.sampleUs > kFreshnessUs) {
-            seat.crossing = false;
-            seat.armed = false;
+            if (finder_) finder_->stop((unsigned)(&seat - seats_), false);
             seat.rssi = 0;
             seat.rssiSum = seat.rssiSamples = 0;
             seat.rssiMinimum = seat.rssiMaximum = 0;
@@ -478,10 +469,8 @@ void Core::settleAll(uint64_t nowUs) {
 }
 
 void Core::stopCrossings(bool rearm) {
-    for (auto& seat : seats_) {
-        seat.crossing = false;
-        seat.armed = rearm;
-    }
+    if (!finder_) return;
+    for (unsigned i = 0; i < kSeats; ++i) finder_->stop(i, rearm);
 }
 
 uint64_t Core::protocolTimeUs(uint64_t monoUs) const {
@@ -769,6 +758,9 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
                     anyChange = true;
                 if (old.enabled != next.enabled || old.frequency != next.frequency) tuneChange = true;
                 if (old.gain != next.gain) gainChange = true;
+                // Turning a seat off and on (a heat without it) keeps what
+                // its finder learned; another channel or gain does not.
+                if (finder_ && (old.frequency != next.frequency || old.gain != next.gain)) finder_->retuned(i);
                 seats_[i].enabled = next.enabled;
                 seats_[i].band = next.band;
                 seats_[i].channel = next.channel;
@@ -1056,50 +1048,14 @@ void Core::sample(uint8_t slot0Based, uint16_t rssi0to1023, uint64_t sampleUs) {
         seat.rssiSum += adjusted;
         ++seat.rssiSamples;
     }
-    float exitThreshold = seat.threshold - (float)exitDrop_;
-    if (exitThreshold < 0.0f) exitThreshold = 0.0f;
-
-    if (stale) {
-        seat.crossing = false;
-        seat.armed = adjusted <= exitThreshold;
-    }
-    if (sampleUs - settleStartUs_ < kSettleUs) {
-        seat.crossing = false;
-        if (adjusted > exitThreshold) seat.armed = false;
-        else seat.armed = true;
-        return;
-    }
-    if (seat.crossing) {
-        if (adjusted > seat.peak) {
-            seat.peak = (uint16_t)adjusted;
-            seat.crossingPeakFirstUs = seat.crossingPeakLastUs = sampleUs;
-        } else if (adjusted == seat.peak) {
-            seat.crossingPeakLastUs = sampleUs;
-        }
-        if (adjusted <= exitThreshold) {
-            uint64_t peakMonoUs = seat.crossingPeakFirstUs +
-                                  (seat.crossingPeakLastUs - seat.crossingPeakFirstUs) / 2;
-            seat.crossing = false;
-            seat.armed = true;
-            reportPass(slot0Based, peakMonoUs, seat.peak);
-            seat.peak = 0;
-            return;
-        }
-        return;
-    }
-
-    if (adjusted <= exitThreshold) {
-        seat.armed = true;
-        return;
-    }
-    if (seat.armed && adjusted > seat.threshold) {
-        seat.crossing = true;
-        seat.armed = false;
-        seat.peak = (uint16_t)adjusted;
-        seat.crossingPeakFirstUs = seat.crossingPeakLastUs = sampleUs;
-    } else if (adjusted > seat.threshold) {
-        seat.armed = false;
-    }
+    if (!finder_) return;
+    // After a gap, and just after a change of seats, no pass is under way,
+    // and a new one needs the signal low first: a reading here can arm the
+    // finder but never start a pass.
+    if (stale || sampleUs - settleStartUs_ < kSettleUs) finder_->stop(slot0Based, false);
+    PassFinder::Pass pass;
+    if (finder_->sample(slot0Based, adjusted, sampleUs, seat.threshold, &pass))
+        reportPass(slot0Based, pass.peakUs, pass.peak);
 }
 
 }  // namespace laprf

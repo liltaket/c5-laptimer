@@ -13,7 +13,9 @@ it on every push.
 |---|---|
 | `test_meter.cpp` | band-power meter and pilot filter (`meter.cpp`) |
 | `test_scan_core.cpp` | the scan over the LapRF seats (`scan_core.cpp`) |
-| `test_laprf_usb.cpp` | the LapRF endpoint (`laprf_usb.cpp`) |
+| `test_detect.cpp` | pass detection and calibration (`detect.cpp`), with simulated passes through the scan and LapRF cores |
+| `test_detect_json.cpp` | the `detect` JSON and its commands from a form (`detect_json.cpp`) |
+| `test_laprf_usb.cpp` | the LapRF endpoint (`laprf_usb.cpp`), finding passes with a plain threshold (`threshold_finder.h`) |
 | `test_laprf_outbox.cpp` | LapRF output queue and passing resend (`laprf_outbox.cpp`) |
 | `test_boot_policy.cpp` | keeping a new image, safe mode, restarts (`boot_policy.cpp`) |
 | `test_direct_dhcp.cpp` | direct-cable DHCP mode (`direct_dhcp.cpp`) |

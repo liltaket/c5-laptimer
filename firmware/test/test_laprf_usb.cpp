@@ -1,4 +1,5 @@
 #include "laprf_usb.h"
+#include "threshold_finder.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -38,7 +39,6 @@ struct Port : laprf::Port {
     unsigned frequencyCalls = 0;
     std::array<uint16_t, laprf::kSeats> gainList{};
     unsigned gainCalls = 0;
-    int storedExitDrop = -1;
     bool failNextWrite = false;
     std::vector<uint8_t> storedConfiguration;
     unsigned loadConfigurationCalls = 0;
@@ -62,15 +62,6 @@ struct Port : laprf::Port {
     void gains(const uint16_t* gain) override {
         for (unsigned i = 0; i < laprf::kSeats; ++i) gainList[i] = gain[i];
         ++gainCalls;
-    }
-    bool loadExitDrop(uint16_t* wire) override {
-        if (storedExitDrop < 0) return false;
-        *wire = (uint16_t)storedExitDrop;
-        return true;
-    }
-    bool saveExitDrop(uint16_t wire) override {
-        storedExitDrop = wire;
-        return true;
     }
     bool loadConfiguration(uint8_t* data, size_t size) override {
         ++loadConfigurationCalls;
@@ -349,7 +340,7 @@ std::vector<uint8_t> queryRf(laprf::Core& core, Port& port, uint64_t nowUs = 100
 
 void statusShapeAndDescriptorTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(1000, false);
     core.tick(1000999);
     CHECK(port.writes.empty());
@@ -385,7 +376,7 @@ void statusShapeAndDescriptorTests() {
     CHECK(port.writes.size() == writesBefore);
 
     Port readyPort;
-    laprf::Core readyCore(readyPort);
+    TestCore readyCore(readyPort);
     readyCore.begin(0);
     readyCore.tick(1000000);
     CHECK(records(lastFrame(readyPort).payload, &recs));
@@ -394,7 +385,7 @@ void statusShapeAndDescriptorTests() {
 
 void startupFrequencyTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0, true, 5800, 2300);
     CHECK(port.frequencyCalls == 1);
     CHECK(port.slots[0] == 5800);
@@ -420,7 +411,7 @@ void startupFrequencyTests() {
     CHECK(value16(recs[4].value) == 2600);
 
     Port invalidPort;
-    laprf::Core invalidCore(invalidPort);
+    TestCore invalidCore(invalidPort);
     invalidCore.begin(0, true, 6000);  // unsupported seed falls back to defaults
     CHECK(invalidPort.slots[0] == 5658 && invalidPort.slots[7] == 5917);
 
@@ -444,7 +435,7 @@ void configurePersistentSeat(laprf::Core& core, uint8_t slot, uint8_t band,
 }
 
 void makeStoredConfiguration(Port& port) {
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0, true, 5800, 3200);
     configurePersistentSeat(core, 1, 1, 4, 60, 2100.5f, 5800, 1000);
     configurePersistentSeat(core, 2, 2, 2, 41, 1800.0f, 5695, 2000);
@@ -458,7 +449,7 @@ void makeStoredConfiguration(Port& port) {
 
 void persistentConfigurationRoundTripTests() {
     Port port;
-    laprf::Core original(port);
+    TestCore original(port);
     original.setDecoderId(0xA1B2C3D4);
     original.begin(0, true, 5800, 3200);
     configurePersistentSeat(original, 1, 1, 4, 60, 2100.5f, 5800, 1000);
@@ -497,7 +488,7 @@ void persistentConfigurationRoundTripTests() {
     send(original, kSettings, unsavedSettings, 200000);
 
     const unsigned frequencyCallsBeforeRestart = port.frequencyCalls;
-    laprf::Core restored(port);
+    TestCore restored(port);
     restored.setDecoderId(0xA1B2C3D4);
     restored.begin(8000000, true, 5800, 3200);
     CHECK(port.loadConfigurationCalls == 2);
@@ -554,7 +545,7 @@ void persistentConfigurationRoundTripTests() {
 
 void allSeatsDisabledPersistenceTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0, true, 5800, 3200);
     for (uint8_t slot = 1; slot <= laprf::kSeats; ++slot) {
         std::vector<uint8_t> disable;
@@ -568,7 +559,7 @@ void allSeatsDisabledPersistenceTests() {
     send(core, kSettings, save, 2000);
     CHECK(port.configurationWrites == 1);
 
-    laprf::Core restored(port);
+    TestCore restored(port);
     restored.begin(0, true, 5800, 3200);
     for (uint16_t frequency : port.slots) CHECK(frequency == 0);
     queryRf(restored, port, 3000);
@@ -658,7 +649,7 @@ void invalidStoredConfigurationFallbackTests() {
     for (const std::vector<uint8_t>& blob : invalid) {
         Port port;
         port.storedConfiguration = blob;
-        laprf::Core core(port);
+        TestCore core(port);
         core.begin(0, true, 5800, 3200);
         CHECK(port.frequencyCalls == 1);  // no partially applied/tuned stored state
         CHECK(port.loadConfigurationCalls == 1);
@@ -698,7 +689,7 @@ std::vector<uint8_t> badCrcFrame(uint16_t type, const std::vector<uint8_t>& payl
 void saveValidationAndFailureTests() {
     Port failedPort;
     failedPort.failConfigurationSave = true;
-    laprf::Core failedCore(failedPort);
+    TestCore failedCore(failedPort);
     failedCore.begin(0);
     std::vector<uint8_t> saveWithSettings;
     tlv8(saveWithSettings, 0x25, 1);
@@ -718,7 +709,7 @@ void saveValidationAndFailureTests() {
     CHECK(value16(recs[0].value) == 1000 && value32(recs[1].value) == 1000);
 
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0);
     std::vector<uint8_t> saveZero;
     tlv8(saveZero, 0x25, 0);
@@ -749,7 +740,7 @@ void saveValidationAndFailureTests() {
     CHECK(port.saveConfigurationCalls == 0 && port.storedConfiguration.empty());
 
     LegacyPort legacyPort;  // storage callbacks use their backward-compatible defaults
-    laprf::Core legacyCore(legacyPort);
+    TestCore legacyCore(legacyPort);
     legacyCore.begin(0);
     const unsigned legacyBadBefore = legacyCore.counters().badPackets;
     send(legacyCore, kSettings, saveOnly, 5000);
@@ -781,7 +772,7 @@ void receiveGainTests() {
 void rejectedRfSetupReadbackTests() {
     // Generic mode uses the same readback shape after a CRC-valid rejection.
     Port genericPort;
-    laprf::Core genericCore(genericPort);
+    TestCore genericCore(genericPort);
     genericCore.begin(0);
     std::vector<uint8_t> genericInvalid;
     tlv8(genericInvalid, 1, 3);
@@ -799,7 +790,7 @@ void rejectedRfSetupReadbackTests() {
     checkRfReadback(lastFrame(genericPort), 3, true, 3, 2, 3200.0f, 59, 5732);
 
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0, true, 5800, 2300, true);
     const unsigned frequencyCalls = port.frequencyCalls;
     const auto startupSlots = port.slots;
@@ -905,7 +896,7 @@ void crcAndFramingTests() {
     CHECK(laprf::crc16Arc(check, sizeof check) == 0xBB3D);
 
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0);
     CHECK(port.frequencyCalls == 1);
     CHECK(port.slots[0] == 5658 && port.slots[7] == 5917);
@@ -950,7 +941,7 @@ void crcAndFramingTests() {
 
 void queryAndAtomicConfigTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0);
     std::vector<uint8_t> payload = queryRf(core, port);
     std::vector<Record> recs;
@@ -1046,7 +1037,7 @@ void queryAndAtomicConfigTests() {
 
 void rfFrequencyAndWireScalingTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0);
 
     // FREBAL F4 metadata and an explicit frequency are staged together. The
@@ -1128,7 +1119,7 @@ void rfFrequencyAndWireScalingTests() {
 
 void settingsTimeAndStatusTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0);
 
     std::vector<uint8_t> settings;
@@ -1221,7 +1212,7 @@ void settingsTimeAndStatusTests() {
 
 void rssiSubscriptionTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0);
     core.tick(1000000);  // boot status only; RSSI streaming defaults off
     CHECK(countFrames(port, kRssi) == 0);
@@ -1329,7 +1320,7 @@ void rssiSubscriptionTests() {
 
 void passingTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.setDecoderId(0xA1B2C3D4);
     core.begin(0);
     std::vector<Record> recs;
@@ -1420,7 +1411,7 @@ void passingTests() {
 
     // Failed passing writes are counted and never retried; uptime stays 64-bit.
     Port longPort;
-    laprf::Core longCore(longPort);
+    TestCore longCore(longPort);
     longCore.begin(0x100000000ULL + 1000);
     longCore.sample(0, 500, 0x100000000ULL + 110000);
     longCore.sample(0, 900, 0x100000000ULL + 120000);
@@ -1431,7 +1422,7 @@ void passingTests() {
     CHECK(longPort.writes.empty());
 
     Port epochPort;
-    laprf::Core epochCore(epochPort);
+    TestCore epochCore(epochPort);
     epochCore.begin(0);
     epochCore.sample(0, 500, 110000);
     epochCore.sample(0, 900, 120000);
@@ -1452,7 +1443,7 @@ void passingTests() {
 
 void liveTimeCompatibilityTests() {
     Port genericPort;
-    laprf::Core genericCore(genericPort);
+    TestCore genericCore(genericPort);
     genericCore.begin(0);
 
     std::vector<uint8_t> intervalQuery;
@@ -1476,7 +1467,7 @@ void liveTimeCompatibilityTests() {
     CHECK(genericCore.counters().badPackets == genericBad + 1);
 
     Port livePort;
-    laprf::Core liveCore(livePort);
+    TestCore liveCore(livePort);
     liveCore.setDecoderId(0x00135311);  // Force XON and XOFF bytes into passing payload.
     liveCore.begin(0, true, 5800, 2300, true);
     CHECK(livePort.slots[0] == 5800);
@@ -1586,7 +1577,7 @@ void liveTimeCompatibilityTests() {
 
 void staleTickTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0);
     std::vector<uint8_t> start;
     tlv8(start, 0x20, 1);
@@ -1622,7 +1613,7 @@ uint8_t localPassSlot = 0xFF;
 
 void localDisplayTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0, true, 5800, 2300);
 
     laprf::SeatInfo s0 = core.seatInfo(0);
@@ -1678,55 +1669,58 @@ void localDisplayTests() {
     CHECK(core.counters().badPackets == badBefore + 1);
 }
 
-// A pass ends exitDrop() below the threshold: a dip smaller than that keeps
-// the pass open, so the real peak after it is the one timed.
-static void exitDropTests() {
+// The core and its pass finder: readings go to the finder with the seat's
+// threshold, a change of frequency, gain or on/off tells it the seat was
+// retuned, and the start the finder uses is what a display sees.
+static void finderHookTests() {
     Port port;
-    laprf::Core core(port);
-    core.begin(0, true, 5800, 2000);   // threshold 2000 wire units
-    CHECK(core.exitDrop() == laprf::kDefaultExitDrop);
+    TestCore core(port);
+    core.begin(0, true, 5800, 2000);
+    CHECK(core.seatInfo(0).enter == 2000.0f);
     CHECK(port.gainCalls == 1 && port.gainList[0] == laprf::kNeutralGain);
-    CHECK(!core.setExitDrop(laprf::kMinExitDrop - 1, true) && port.storedExitDrop < 0);
-    CHECK(!core.setExitDrop(laprf::kMaxExitDrop + 1, true) && core.exitDrop() == laprf::kDefaultExitDrop);
 
-    // Default 160: a dip to 1800 ends the pass at the first peak (2200).
-    core.sample(0, 100, 200000);
-    core.sample(0, 550, 210000);   // 2200
-    core.sample(0, 450, 220000);   // 1800, below 2000 - 160
-    core.sample(0, 650, 230000);   // 2600, a new crossing within the minimum lap
-    core.sample(0, 100, 240000);
-    CHECK(countFrames(port, kPassing) == 1);
-    std::vector<Record> recs;
-    CHECK(records(lastFrame(port).payload, &recs) && value16(recs[4].value) == 2200);
+    std::vector<uint8_t> setter;
+    tlv8(setter, 1, 1);
+    tlv16(setter, 0x20, 1);
+    tlv16(setter, 0x21, 4);
+    tlv16(setter, 0x22, 1);
+    tlvFloat(setter, 0x23, 2100.0f);   // only the threshold: not a retune
+    tlv16(setter, 0x24, laprf::kNeutralGain);
+    tlv16(setter, 0x25, 5800);
+    send(core, kRfSetup, setter, 10000);
+    CHECK(core.finder.retunes == 0 && core.seatInfo(0).enter == 2100.0f);
+    setter.clear();
+    tlv8(setter, 1, 1);
+    tlv16(setter, 0x24, 40);           // the gain
+    send(core, kRfSetup, setter, 20000);
+    CHECK(core.finder.retunes == 1);
+    setter.clear();
+    tlv8(setter, 1, 1);
+    tlv16(setter, 0x20, 0);            // off: not a retune
+    send(core, kRfSetup, setter, 30000);
+    CHECK(core.finder.retunes == 1 && !core.seatInfo(0).enabled);
+    setter.clear();
+    tlv8(setter, 1, 1);
+    tlv16(setter, 0x20, 1);
+    tlv16(setter, 0x25, 5843);         // on again, on another channel: one
+    send(core, kRfSetup, setter, 40000);
+    CHECK(core.finder.retunes == 2 && core.seatInfo(0).frequency == 5843);
 
-    // 640 (10 dB): the same dip keeps the pass open; the 2600 peak is timed.
-    CHECK(core.setExitDrop(640, true) && core.exitDrop() == 640 && port.storedExitDrop == 640);
-    core.sample(0, 100, 2000000);
-    core.sample(0, 550, 2010000);
-    core.sample(0, 450, 2020000);
-    core.sample(0, 650, 2030000);
-    core.sample(0, 400, 2040000);  // 1600, still above 2000 - 640
-    CHECK(countFrames(port, kPassing) == 1);
-    core.sample(0, 100, 2050000);
-    CHECK(countFrames(port, kPassing) == 2);
-    CHECK(records(lastFrame(port).payload, &recs) && value16(recs[4].value) == 2600);
-
-    // Restored at start from the port's store.
-    Port again;
-    again.storedExitDrop = 640;
-    laprf::Core restored(again);
-    restored.begin(0);
-    CHECK(restored.exitDrop() == 640);
-    again.storedExitDrop = 5000;   // out of range: the default
-    restored.begin(0);
-    CHECK(restored.exitDrop() == laprf::kDefaultExitDrop);
+    // A core without a finder keeps levels but finds no passes.
+    Port bare;
+    laprf::Core plain(bare);
+    plain.begin(0, true, 5800, 2000);
+    plain.sample(0, 100, 200000);
+    plain.sample(0, 900, 210000);
+    plain.sample(0, 100, 220000);
+    CHECK(countFrames(bare, kPassing) == 0 && plain.seatInfo(0).rssi == 400 && plain.seatInfo(0).enter == 2000.0f);
 }
 
 // Passes found at the far end of a link, and the frames a page or a base
 // station builds to change a seat.
 void remotePassAndFrameTests() {
     Port port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.setDecoderId(0xA1B2C3D4);
     core.begin(0);
     int local = 0;
@@ -1775,7 +1769,7 @@ void remotePassAndFrameTests() {
 }
 
 int main() {
-    exitDropTests();
+    finderHookTests();
     localDisplayTests();
     statusShapeAndDescriptorTests();
     startupFrequencyTests();

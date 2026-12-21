@@ -24,8 +24,8 @@ constexpr int kWakeLooks = 2;
 // this much per look (at 4 looks a second 0.25 dB/s, at 8 0.5 dB/s): an
 // approaching drone outruns it.
 constexpr int kNoiseCreep = 1;
-// Within this of the seat's pass threshold one look wakes it (wire units /
-// 4 = RSSI: laprf_usb.h kDefaultExitDrop).
+// Within this of where a seat's pass starts one look wakes it (wire units /
+// 4 = RSSI: detect.h kDefaultDrop).
 constexpr int kNearThresholdRssi = 40;
 
 // When to rest. step() every scan step; activity() for a pass or a command.

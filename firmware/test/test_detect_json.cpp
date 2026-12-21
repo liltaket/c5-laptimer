@@ -1,0 +1,118 @@
+// PC tests for the pass finder's JSON and commands (src/detect_json.h), and
+// changes applied to the finder.
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "detect.h"
+#include "detect_json.h"
+
+static int checks = 0, fails = 0;
+#define CHECK(c)                                                    \
+    do {                                                            \
+        ++checks;                                                   \
+        if (!(c)) {                                                 \
+            ++fails;                                                \
+            printf("  FAIL %s (%s:%d)\n", #c, __FILE__, __LINE__); \
+        }                                                           \
+    } while (0)
+
+namespace {
+
+void json() {
+    char out[detectjson::kPartCap];
+    detect::Settings s;
+    size_t n = detectjson::settings(true, s, out, sizeof out);
+    CHECK(n && !strcmp(out, "\"linked\":true,\"auto\":true,\"adapt\":true,\"sens\":640,\"drop\":160"));
+
+    detect::SeatView v = {};
+    v.set = s;
+    v.enter = v.exit = v.floor = v.peak = NAN;
+    n = detectjson::seat(v, out, sizeof out);
+    CHECK(n && !strcmp(out,
+                       "{\"own\":false,\"auto\":true,\"adapt\":true,\"sens\":640,\"drop\":160,\"enter\":null,"
+                       "\"exit\":null,\"floor\":null,\"peak\":null,\"cal\":\"idle\",\"cal_at\":null,\"cal_err\":null}"));
+
+    // The longest a seat can be fits kPartCap.
+    v.own = true;
+    v.set.sens = 2560;
+    v.set.drop = 2048;
+    v.enter = v.exit = v.floor = v.peak = 4095.4f;
+    v.cal = detect::Cal::Failed;
+    v.error = detect::CalError::Timeout;
+    v.hasCalAt = true;
+    v.calAtUs = 0xFFFFFFFFFFFFFFFFull;
+    n = detectjson::seat(v, out, sizeof out);
+    CHECK(n > 0 && strstr(out, "\"enter\":4095,") && strstr(out, "\"cal\":\"failed\"") &&
+          strstr(out, "\"cal_err\":\"timeout\"}") && strstr(out, "\"cal_at\":18446744073709551"));
+    CHECK(detectjson::seat(v, out, 40) == 0);   // too small: nothing, never cut short
+    CHECK(detectjson::settings(false, s, out, 20) == 0);
+}
+
+void forms() {
+    detect::Change c;
+    CHECK(!detectjson::changeFromForm("cmd=detect&sens=900&auto=0", &c));
+    CHECK(c.seat == -1 && !c.calibrate && c.has == (detect::Change::kSens | detect::Change::kAuto) && c.sens == 900 &&
+          !c.autoOn);
+    CHECK(!detectjson::changeFromForm("cmd=detect&seat=3&own=1&drop=320&peak=2900", &c));
+    CHECK(c.seat == 3 && c.own && c.drop == 320 && c.peak == 2900 &&
+          c.has == (detect::Change::kOwn | detect::Change::kDrop | detect::Change::kPeak));
+    CHECK(!detectjson::changeFromForm("cmd=detect&linked=1", &c) && c.has == detect::Change::kLinked && c.linked);
+
+    CHECK(!strcmp(detectjson::changeFromForm("cmd=detect&sens=63", &c), "sens must be 64-2560"));
+    CHECK(!strcmp(detectjson::changeFromForm("cmd=detect&drop=4000", &c), "drop must be 16-2048"));
+    CHECK(!strcmp(detectjson::changeFromForm("cmd=detect&seat=8&own=1", &c), "seat must be 0-7"));
+    CHECK(!strcmp(detectjson::changeFromForm("cmd=detect&auto=2", &c), "linked, own, auto and adapt are 0 or 1"));
+    CHECK(!strcmp(detectjson::changeFromForm("cmd=detect&peak=3000", &c), "own and peak need a seat"));
+    CHECK(!strcmp(detectjson::changeFromForm("cmd=detect&seat=1&peak=5000", &c), "peak must be 0-4095"));
+    CHECK(!strcmp(detectjson::changeFromForm("cmd=detect", &c), "nothing to change"));
+
+    CHECK(!detectjson::calibrationFromForm("cmd=calibrate&seat=all&step=floor", 0x05, &c));
+    CHECK(c.calibrate && c.seats == 0x05 && c.step == detect::Step::Floor);
+    CHECK(!detectjson::calibrationFromForm("cmd=calibrate&seat=2&step=fly", 0x05, &c) && c.seats == 0x04 &&
+          c.step == detect::Step::Fly);
+    CHECK(!strcmp(detectjson::calibrationFromForm("cmd=calibrate&seat=1&step=fly", 0x05, &c), "no such seat is on"));
+    // Cancel reaches a seat that was turned off mid-step.
+    CHECK(!detectjson::calibrationFromForm("cmd=calibrate&seat=1&step=cancel", 0x05, &c) && c.seats == 0x02);
+    CHECK(!detectjson::calibrationFromForm("cmd=calibrate&seat=all&step=cancel", 0, &c) && c.seats == 0xFF);
+    CHECK(!strcmp(detectjson::calibrationFromForm("cmd=calibrate&seat=x&step=fly", 0xFF, &c),
+                  "seat must be 0-7 or all"));
+    CHECK(!strcmp(detectjson::calibrationFromForm("cmd=calibrate&seat=1&step=walk", 0xFF, &c),
+                  "step is floor, fly or cancel"));
+    CHECK(!strcmp(detectjson::calibrationFromForm("cmd=calibrate&step=fly", 0xFF, &c),
+                  "need seat (0-7 or all) and step (floor, fly or cancel)"));
+}
+
+// Forms through to the finder, as the timer's scan task applies them.
+void applied() {
+    detect::Detector d;
+    d.begin();
+    detect::Change c;
+    CHECK(!detectjson::changeFromForm("cmd=detect&drop=300", &c) && d.apply(c, 0) && d.shared().drop == 300);
+    // own=1 with a value: a copy of the shared set, then the value.
+    CHECK(!detectjson::changeFromForm("cmd=detect&seat=4&own=1&sens=1024", &c) && d.apply(c, 0));
+    CHECK(!d.linked() && d.view(4).own && d.settings(4).sens == 1024 && d.settings(4).drop == 300);
+    CHECK(!detectjson::changeFromForm("cmd=detect&seat=4&peak=3000", &c) && d.apply(c, 0));
+    CHECK(d.view(4).peak == 3000 && d.enter(4, 0) == 3000 - 1024);
+    CHECK(!detectjson::changeFromForm("cmd=detect&linked=1", &c) && d.apply(c, 0));
+    CHECK(d.linked() && !d.view(4).own && d.enter(4, 0) == 3000 - detect::kDefaultSens);
+    CHECK(!detectjson::calibrationFromForm("cmd=calibrate&seat=all&step=floor", 0x11, &c) && d.apply(c, 5));
+    CHECK(d.view(0).cal == detect::Cal::Floor && d.view(4).cal == detect::Cal::Floor && d.view(1).cal == detect::Cal::Idle);
+    // A change the form never makes: refused, the rest applied.
+    c = {};
+    c.seat = 2;
+    c.has = detect::Change::kSens | detect::Change::kOwn;
+    c.own = true;
+    c.sens = 9999;
+    CHECK(!d.apply(c, 0) && d.view(2).own && d.settings(2).sens == detect::kDefaultSens);
+}
+
+}  // namespace
+
+int main() {
+    json();
+    forms();
+    applied();
+    printf("test_detect_json: %d checks, %d failures\n", checks, fails);
+    return fails ? 1 : 0;
+}
