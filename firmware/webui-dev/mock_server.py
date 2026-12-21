@@ -140,7 +140,7 @@ class Board:
         self.sim_ms = 0
         self.offline_until = 0.0
         # The base station's own firmware; /mock/station?old=1: too old to update itself, ?fail=1: a new one does not start.
-        self.station_fw = {"version": "0.1.0-alpha.3+gate", "id": "5ac1e0f2b7d94c38", "on_trial": False}
+        self.station_fw = {"version": "0.1.0-alpha.3+gate", "id": "5ac1e0f2b7d94c38", "on_trial": False, "protocol": 1}
         self.station_old = False
         self.station_fail = False
         self.station_next = None   # (at, firmware): what the base station runs once it is back
@@ -309,7 +309,8 @@ class Board:
             return str(e)
         if image[12] | image[13] << 8 != 0x0009:
             return "firmware for another board (the timer's?)"
-        new = {"version": parts[0][5].decode(), "id": parts[0][3].hex(), "on_trial": True}
+        new = {"version": parts[0][5].decode(), "id": parts[0][3].hex(), "on_trial": True,
+               "protocol": self.station_fw.get("protocol", 1)}
         self.offline_until = time.monotonic() + 1 + 6
         self.station_next = (self.offline_until, dict(self.station_fw) if self.station_fail else new)
         return None
@@ -481,6 +482,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.ota.modem_ok = q["modem"] != "0"
                 if "timer" in q:
                     self.ota.timer["id"] = q["timer"]
+                if "version" in q:
+                    self.ota.timer["version"] = q["version"]
+                if "protocol" in q:
+                    self.ota.timer["protocol"] = int(q["protocol"])
             return self.send(200, "ota mock set\n", "text/plain")
         if path == "/mock/lost" and b.gate:   # ?cmd=start|stop|format|session, or none to clear
             c = parse_qs(url.query).get("cmd", [""])[0]
@@ -495,7 +500,11 @@ class Handler(BaseHTTPRequestHandler):
             b.station_old = q.get("old", ["0"])[0] == "1"
             b.station_fail = q.get("fail", ["0"])[0] == "1"
             if "version" in q:
-                b.station_fw = {"version": q["version"][0], "id": q.get("id", ["0123456789abcdef"])[0], "on_trial": False}
+                b.station_fw = {"version": q["version"][0], "id": q.get("id", ["0123456789abcdef"])[0],
+                                "on_trial": False, "protocol": int(q.get("protocol", [str(b.station_fw.get("protocol", 1))])[0])}
+            elif "protocol" in q:
+                b.station_fw["protocol"] = int(q["protocol"][0])
+            self.ota.protocol = b.station_fw.get("protocol", 1)
             return self.ok()
         if path == "/mock/idle":
             b.idle = parse_qs(url.query).get("on", ["1"])[0] != "0"

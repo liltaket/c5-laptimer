@@ -27,7 +27,8 @@ RATE = 40000   # bytes a second while sending: faster than the air, to try the p
 class Ota:
     def __init__(self):
         self.timer = {"id": "a31ed396d1626379", "version": "1.2.3-laprf.eth.2+c5lapt", "update_mode": False,
-                      "on_trial": False, "state": "idle", "error": "none"}
+                      "on_trial": False, "protocol": 1, "state": "idle", "error": "none"}
+        self.protocol = 1
         self.package = None   # {"version", "id", "bytes", "parts"}
         self.link = True
         self.modem_ok = True
@@ -137,6 +138,7 @@ class Ota:
             "timer": dict(self.timer) if self.link else None,
             "link": self.link and self.step not in ("restart", "reboot"),
             "modem_ok": self.modem_ok,
+            "protocol": self.protocol,
             "step": self.step,
             "active": self.step not in ("idle", "done", "failed"),
             "error": self.error,
