@@ -50,3 +50,6 @@ done
 # their reference sources are given (README.md); the harness is always built.
 build laprf_client_harness laprf_usb.cpp
 LAPRF_HARNESS="$PWD/$out/laprf_client_harness" python3 -B -m unittest discover -s test -p 'test_laprf_*.py'
+
+# The update tools' image handling (tools/ota_package.py).
+python3 -B -m unittest discover -s test -p 'test_ota_*.py'

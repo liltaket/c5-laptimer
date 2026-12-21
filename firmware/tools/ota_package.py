@@ -71,6 +71,30 @@ def app_info(image):
     return image[176:184], version
 
 
+def with_version(image, version):
+    """The image with another version text in its esp_app_desc_t (32 bytes
+    at offset 48), its checksum byte and appended SHA-256 made anew, as
+    esptool would have written them. For builds whose framework fixes the
+    version (the base station's Arduino)."""
+    app_info(image)
+    text = version.encode()
+    if len(text) >= 32:
+        raise Error(f"version {version!r} longer than 31 bytes")
+    img = bytearray(image)
+    old, new = bytes(img[48:80]), text.ljust(32, b"\0")
+    img[48:80] = new
+    at = 24
+    for _ in range(img[1]):   # the segments: an 8-byte header, then the data
+        at += 8 + struct.unpack_from("<I", img, at + 4)[0]
+    at += 15 - at % 16   # the checksum: XOR of all segment data (0xEF seed), in the last byte of a 16-byte block
+    for a, b in zip(old, new):
+        img[at] ^= a ^ b
+    at += 1
+    if img[23]:   # hash_appended
+        img[at:at + 32] = hashlib.sha256(img[:at]).digest()
+    return bytes(img)
+
+
 def load_private_key(path=KEY_FILE):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 

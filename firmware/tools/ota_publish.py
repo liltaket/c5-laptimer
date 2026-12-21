@@ -7,6 +7,7 @@ fetch it).
     ota_publish.py [firmware.bin] --notes "A; B"         # shows what it would publish (notes: one item each)
     ota_publish.py [firmware.bin] --notes TEXT --push   # publishes it
     ota_publish.py --check                              # reads it back as the page does
+    ... --station [firmware.bin]                        # the base station's build too (its own update)
 
 It signs a package of the build's image (.pio/build/c5laptimer/firmware.bin)
 on this machine (the key never leaves it), with deltas from the versions
@@ -48,6 +49,9 @@ BRANCH = "firmware-updates"
 KEEP = 4
 HISTORY = 20
 DEFAULT_IMAGE = HERE.parent / ".pio" / "build" / "c5laptimer" / "firmware.bin"
+# The base station's build (basestation/station: its version set by tools/station_build.py).
+DEFAULT_STATION = HERE.parent.parent / "basestation" / "station" / ".pio" / "build" / "s3" / "firmware.bin"
+STATION_CHIP = 9   # ESP32-S3, as its image header says (esp_image_header_t.chip_id)
 # Where the base station's page reads it (web/index.html: kPublished); the
 # page runs on the base station, another origin.
 RAW = "https://raw.githubusercontent.com/liltaket/c5-laptimer/" + BRANCH + "/"
@@ -108,6 +112,28 @@ def describe(data, image, commit, notes, history):
     }
 
 
+def station_entry(a, key, commit, latest, packages):
+    """latest.json's "station" and its package as (entry, {id: bytes}): the
+    build given with --station, else what was published before (or none)."""
+    before = (latest or {}).get("station")
+    if not a.station:
+        if before and before["id"] in packages:
+            return before, {before["id"]: packages[before["id"]]}
+        return None, {}
+    image = Path(a.station).read_bytes()
+    elf_id, version = ota_package.app_info(image)
+    if image[12] | image[13] << 8 != STATION_CHIP:
+        sys.exit(f"{a.station} is not a base station build (ESP32-S3)")
+    version = version.decode(errors="replace")
+    if before and before["id"] != elf_id.hex() and before["version"] == version:
+        sys.exit(f"base station {version} is already published as another build: raise PROJECT_VER in CMakeLists.txt")
+    data = ota_package.package(key, image)
+    entry = {"version": version, "id": elf_id.hex(), "commit": commit,
+             "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+             "notes": a.station_notes, "package": f"packages/{elf_id.hex()}.c5u", "bytes": len(data)}
+    return entry, {elf_id.hex(): data}
+
+
 def source_commit(allow_dirty):
     commit = git("rev-parse", "HEAD").decode().strip()
     if git("status", "--porcelain", "--untracked-files=no").strip():
@@ -144,6 +170,8 @@ def publish(a):
         sys.exit(f"{version} is already published as another build: raise PROJECT_VER in CMakeLists.txt")
     order = [h["id"] for h in history if h.get("id") in packages]
     order += [i for i in packages if i not in order]
+    station_id = ((latest or {}).get("station") or {}).get("id")
+    order = [i for i in order if i != station_id]   # the base station's image: no base for the timer's deltas
     bases = []
     for i in order:
         try:
@@ -156,18 +184,24 @@ def publish(a):
     except ImportError:
         print("note: detools missing (requirements-build.txt): the whole image only")
         bases = []
-    data = ota_package.package_fitting(ota_package.load_private_key(), image, bases)
+    key = ota_package.load_private_key()
+    data = ota_package.package_fitting(key, image, bases)
     info = describe(data, image, commit, a.notes, history)
+    station, station_pkg = station_entry(a, key, commit, latest, packages)
+    if station:
+        info["station"] = station
+        print(f"base station {station['version']} {station['id']}: whole, {station['bytes']} bytes")
     text = json.dumps(info, indent=1) + "\n"
     print(text, end="")
     ota_package.show(data)
-    kept = [i for i in order if i != elf_id][:KEEP - 1]
+    kept = [i for i in order if i != elf_id and i not in station_pkg][:KEEP - 1]
     print(f"keeps {len(kept)} older package(s): {', '.join(kept) or 'none'}")
     if not a.push:
         print(f"not published: add --push to replace {BRANCH} on {a.remote}")
         return
     pkgs = [("100644", "blob", blob(data), f"{elf_id}.c5u")]
     pkgs += [("100644", "blob", blob(packages[i]), f"{i}.c5u") for i in kept]
+    pkgs += [("100644", "blob", blob(d), f"{i}.c5u") for i, d in station_pkg.items()]
     root = tree([("100644", "blob", blob(text.encode()), "latest.json"), ("040000", "tree", tree(pkgs), "packages")])
     new = git("commit-tree", root, "-m", f"Firmware {info['version']} ({elf_id[:8]}) from {commit}").decode().strip()
     lease = f"--force-with-lease=refs/heads/{BRANCH}:{head or ''}"
@@ -202,15 +236,34 @@ def check():
             problems.append("the package is not signed with this machine's key: the timer would refuse it")
     except ota_package.Error as e:
         problems.append(str(e))
+    station = latest.get("station")
+    if station:
+        sdata, cors_st = fetch(RAW + station["package"])
+        print(f"base station: {station['version']} {station['id']}, {len(sdata)} bytes")
+        try:
+            image = ota_package.whole_image(sdata)
+            if cors_st != "*":
+                problems.append(f"the page may not read the base station's package (CORS: {cors_st})")
+            if len(sdata) != station["bytes"] or ota_package.app_info(image)[0].hex() != station["id"]:
+                problems.append("the base station's package does not match latest.json")
+            if image[12] | image[13] << 8 != STATION_CHIP:
+                problems.append("the base station's package is not an ESP32-S3 image")
+            if not ota_package.signed_by(sdata, ota_package.public_bytes(ota_package.load_private_key())):
+                problems.append("the base station's package is not signed with this machine's key")
+        except ota_package.Error as e:
+            problems.append(f"base station: {e}")
     if problems:
         sys.exit("\n".join(problems))
-    print("good: the page can fetch it, and the timer takes it")
+    print("good: the page can fetch it, and the timer" + (" and the base station take" if station else " takes") + " it")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("image", nargs="?", default=DEFAULT_IMAGE)
     ap.add_argument("--notes", default="", help="what is new, as the update page lists it: items split by \";\"")
+    ap.add_argument("--station", nargs="?", const=DEFAULT_STATION, default=None, metavar="IMAGE",
+                    help="publish the base station's build too (default: its .pio/build/s3/firmware.bin)")
+    ap.add_argument("--station-notes", default="", help="what is new in the base station, items split by \";\"")
     ap.add_argument("--remote", default="origin")
     ap.add_argument("--push", action="store_true", help="publish it (otherwise only show it)")
     ap.add_argument("--allow-dirty", action="store_true", help="publish from a checkout with uncommitted changes")

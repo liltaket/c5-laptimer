@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds and runs the PC tests of the base station: its link logic against
-# the timer's own gate link code, the modem's UART frames, when the Wi-Fi
-# is on and how a stuck USB endpoint looks. Warnings are errors; address
-# and undefined-behaviour sanitizers on.
+# the timer's own gate link code, the modem's UART frames, its own update,
+# when the Wi-Fi is on and how a stuck USB endpoint looks. Warnings are
+# errors; address and undefined-behaviour sanitizers on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=.pio/test
@@ -22,10 +22,15 @@ flags=(-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno
     ../firmware/src/third_party/monocypher/monocypher.c ../firmware/src/third_party/monocypher/monocypher-ed25519.c \
     ../firmware/test/third_party/miniz/miniz_tinfl.c \
     test/test_ota_link.cpp -o "$out/test_ota_link"
+"$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz common/self_update.cpp \
+    ../firmware/src/ota_manifest.cpp ../firmware/src/ota_unpack.cpp ../firmware/src/ota_proto.cpp ../firmware/src/lora_packet.cpp ../firmware/src/lora_air.cpp \
+    ../firmware/src/third_party/monocypher/monocypher.c ../firmware/src/third_party/monocypher/monocypher-ed25519.c \
+    ../firmware/test/third_party/miniz/miniz_tinfl.c test/test_self_update.cpp -o "$out/test_self_update"
 "$CXX" "${flags[@]}" common/wifi_policy.cpp test/test_wifi_policy.cpp -o "$out/test_wifi_policy"
 "$CXX" "${flags[@]}" common/usb_stuck.cpp test/test_usb_stuck.cpp -o "$out/test_usb_stuck"
 "$out/test_modem_frame"
 "$out/test_base_link"
 "$out/test_ota_link"
+"$out/test_self_update"
 "$out/test_wifi_policy"
 "$out/test_usb_stuck"

@@ -11,6 +11,10 @@
 // ota_store.h) and drives the update through /api/ota. While the update has
 // the air the modem runs the fast modulation it asks for.
 //
+// Its own firmware (self_flash.h): POST /api/station/firmware uploads a
+// package, written into the other app slot, and the base station restarts
+// into it. GET /api/station says what it runs.
+//
 // USB: one request per line, "GET /api/state?since=N" or
 // "POST /api/cmd cmd=start&delay=3000"; the answer is one line,
 // "@<HTTP status> <JSON>". Log lines start with "#". host/gate_bridge.py
@@ -32,6 +36,7 @@
 #include "ota_store.h"
 #include "ota_update.h"
 #include "page.h"
+#include "self_flash.h"
 #include "update_page.h"
 #include "laprf_gate.h"
 #include "usb_guard.h"
@@ -234,18 +239,19 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         wifiMode = m;
         prefs.putUChar("wifi", (uint8_t)m);
     }
-    char net[128], repairs[96], laprf[160];
+    char net[128], repairs[96], laprf[160], firmware[128];
     usbNet::describe(net, sizeof net);
+    selfFlash::describe(firmware, sizeof firmware);
     usbGuard::describe(repairs, sizeof repairs);
     laprfGate::describe(laprf, sizeof laprf);
     int n = snprintf(out, cap,
                      "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
                      "\"usb\":%s,\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
-                     "\"confirmed\":%s}}",
+                     "\"confirmed\":%s},\"firmware\":%s}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
                      (bool)USB ? "true" : "false", net, repairs, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
-                     modemConfigured ? "true" : "false");
+                     modemConfigured ? "true" : "false", firmware);
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
     return 200;
 }
@@ -327,6 +333,41 @@ void uploadDone() {
     }
 }
 
+// POST /api/station/firmware, a multipart upload: the base station's own
+// firmware into its other app slot; it restarts into it once the answer is out.
+// Not while the timer's update runs.
+bool selfRefused = false;
+void uploadFirmware() {
+    HTTPUpload& u = web.upload();
+    switch (u.status) {
+    case UPLOAD_FILE_START:
+        selfRefused = updater.active();
+        if (!selfRefused) selfFlash::uploadStart();
+        break;
+    case UPLOAD_FILE_WRITE:
+        if (!selfRefused) selfFlash::uploadWrite(u.buf, u.currentSize);
+        break;
+    case UPLOAD_FILE_END:
+        if (!selfRefused) selfFlash::uploadEnd(millis());
+        break;
+    case UPLOAD_FILE_ABORTED:
+        if (!selfRefused) selfFlash::uploadAborted();
+        break;
+    }
+}
+
+void firmwareDone() {
+    web.sendHeader("Cache-Control", "no-store");
+    const char* why = selfRefused ? "the timer's update is running" : selfFlash::uploadError();
+    if (why) {
+        char text[160];
+        snprintf(text, sizeof text, "{\"ok\":false,\"error\":\"%s\"}", why);
+        web.send(400, "application/json", text);
+    } else {
+        web.send(200, "application/json", "{\"ok\":true}");
+    }
+}
+
 void usbRequest(char* line) {
     // "<METHOD> <path>[?query][ <body>]"
     char* method = line;
@@ -387,6 +428,7 @@ void setup() {
     const char* why = nullptr;
     if (!haveStore) Serial.printf("# no partition for update packages\n");
     else if (package.size() && !updater.load(&package, &why)) Serial.printf("# update package kept: %s\n", why);
+    selfFlash::begin();
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
     laprfGate::begin(station);
     const char* headers[] = {"If-None-Match"};
@@ -394,6 +436,7 @@ void setup() {
     web.on("/", HTTP_GET, servePage);
     web.on("/update", HTTP_GET, serveUpdatePage);
     web.on("/api/ota/package", HTTP_POST, uploadDone, uploadPackage);
+    web.on("/api/station/firmware", HTTP_POST, firmwareDone, uploadFirmware);
     web.on("/api/ota", serveApi);
     web.on("/api/state", HTTP_GET, serveApi);
     web.on("/api/cmd", HTTP_POST, serveApi);
@@ -439,6 +482,7 @@ void loop() {
         Serial.printf("# timer %s (boot %u)\n", up ? "connected" : "lost", station.boot());
     }
     laprfGate::loop(now);
+    selfFlash::loop(now);
     fromUsb();
     applyWifi(now);
     web.handleClient();
