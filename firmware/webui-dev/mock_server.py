@@ -47,6 +47,8 @@ that does not say, and cannot be restarted from here) and passes it had to drop:
     curl -X POST 'http://localhost:8081/mock/idle?on=1'
     curl -X POST 'http://localhost:8081/mock/rest?on=1'           # until a command
     curl -X POST 'http://localhost:8081/mock/drop?n=3'
+    curl -X POST 'http://localhost:8081/mock/link?up=0'           # the timer is out of reach (it goes on timing)
+    curl -X POST 'http://localhost:8081/mock/link?up=0&modem=0'   # the base station's own radio stopped
     curl -X POST 'http://localhost:8081/mock/station?old=1'       # firmware too old to update itself
     curl -X POST 'http://localhost:8081/mock/station?fail=1'      # a new firmware does not start
     curl -X POST 'http://localhost:8081/mock/station?restart=1'   # it restarted: 1 s of "reading the race", its passes numbered anew
@@ -55,7 +57,8 @@ that does not say, and cannot be restarted from here) and passes it had to drop:
 
 With --gate it also runs the timer's firmware update (mock_ota.py, which
 says how to make one fail), and --published DIR stands in for GitHub.
-And a LapRF client (LiveTime) connected, and running its race (0, 1 staged, 2 running):
+And a LapRF client (LiveTime) connected, and running its race (0, 1 staged, 2 running). client=0&race=2: its
+connection was lost during it (the timer keeps the race for 90 s):
 
     curl -X POST 'http://localhost:8080/mock/laprf?client=1&race=2'
 
@@ -217,6 +220,7 @@ class Board:
         self.resting = False   # gate, /mock/rest: None: a timer that does not say
         self.link_back = 0.0   # gate: the timer is away, restarting, until then
         self.dropped = 0       # gate, /mock/drop
+        self.unheard = None    # gate, /mock/link: (since, the last answer heard, whether the modem still sends)
         self.base_run = self.run   # the base station's own start: another one after it restarts
         self.session = Session()   # in the timer's RAM: gone after a restart
         self.laprf = {"client": False, "race": 0}
@@ -318,6 +322,8 @@ class Board:
         state = self.gps_state or ("fix" if time.monotonic() - self.gps_t0 > 60 else "search")
         if state == "silent":
             return {"fix": False, "sats": None, "in_view": None, "receiver": "silent"}
+        if self.resting and self.saving["gps_sleep"]:   # it sleeps with the timer
+            return {"fix": False, "sats": None, "in_view": None, "receiver": None}
         fix = state == "fix"
         return {"fix": fix, "sats": 9 if fix else 0, "in_view": 12 if fix else 7, "receiver": "setup" if state == "setup" else "ok",
                 **({"lat": 59.33, "lon": 18.07} if fix else {})}
@@ -380,7 +386,7 @@ class Board:
             out["detect"] = self.detect.json([s["t"] for s in self.slots])
         if self.gate:
             rssi = -62 + self.rng.randint(-2, 2)
-            out["link"] = {"up": True, "lost_passes": self.dropped, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
+            out["link"] = {"up": True, "sent": self.polls, "lost_passes": self.dropped, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
                            "loss": self.rng.choice((0, 0, 0, 1)), "rtt_ms": 36, "polls": self.polls,
                            "replies": self.polls - self.polls // 300,
                            "to_timer": {"loss": self.rng.choice((0, 0, 4, 9)), "rssi": rssi - 8, "snr": 3.5},
@@ -617,6 +623,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(503, json.dumps({"ok": False, "error": "reading the race from the timer", "reading": True}))
             with b.lock:
                 out = b.state(int(since) if since.isdigit() else 0)
+            if b.unheard:   # what was heard last; LiveTime is connected to the base station itself
+                since, was, sends = b.unheard
+                gone = time.monotonic() - since
+                out = dict(was, timer=dict(was["timer"], laprf=dict(b.laprf)),
+                           link=dict(was["link"], up=False, age=int(1000 * gone), sent=was["link"]["sent"] + (int(gone) if sends else 0)))
             if time.monotonic() < b.link_back:   # restarting: the base station still has what it last heard
                 out = dict(b.before)
                 out["link"] = dict(out["link"], up=False, age=int(1000 * (6 - b.link_back + time.monotonic())))
@@ -712,6 +723,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/race":
             b.old_race = parse_qs(url.query).get("old", ["0"])[0] == "1"
             return self.send(200, f"old {b.old_race}\n", "text/plain")
+        if path == "/mock/link" and b.gate:
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                b.unheard = None if q.get("up", "1") != "0" else (time.monotonic(), b.state(0), q.get("modem", "1") != "0")
+            return self.send(200, f"heard {b.unheard is None}\n", "text/plain")
         if path == "/mock/rest" and b.gate:
             on = parse_qs(url.query).get("on", ["1"])[0]
             b.resting = None if on == "old" else on == "1"
