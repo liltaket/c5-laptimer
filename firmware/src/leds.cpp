@@ -78,7 +78,8 @@ struct State {
 };
 State* st;
 
-// WS2812B / XL-1010RGBC / XL-4020RGBC latch/reset time is > 280 us.
+// XL-1010RGBC-WS2812B-S reset time is >= 80 us (older/other WS2812B variants
+// need up to 280 us).
 constexpr int64_t kResetUs = 320;
 // While waiting for the power source or charger state, wipe any late power-on
 // latch this often; when steady on outside power, re-send this often so a
@@ -136,9 +137,11 @@ bool rmtUp() {
     // priority interrupts do not delay a mid-frame refill.
     tx.intr_priority = 3;
     tx.flags.init_level = 0;
-    // 833 kHz (1200 ns/bit), fitting both WS2812B and XL-1010RGBC / XL-4020RGBC
-    // (T1L max is 420 ns; the previous 500 ns was over it). Extra margin on
-    // the high pulses helps when 3.3 V drives a 5.1 V input directly.
+    // 833 kHz (1200 ns/bit). The Xinglight XL-1010RGBC-WS2812B-S datasheet
+    // specifies minimums only: T0H >= 300 ns, T1H >= 600 ns, T0L >= 600 ns,
+    // T1L >= 300 ns, cycle >= 1200 ns (both lows < 20 us), reset >= 80 us.
+    // All four values meet those minimums with margin for 3.3 V driving a
+    // 5.1 V input directly (no level shifter or series resistor on this rev).
     rmt_bytes_encoder_config_t bytes = {};
     bytes.bit0.level0 = 1;
     bytes.bit0.duration0 = 7;   // 350 ns
@@ -185,8 +188,9 @@ uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 // long after outside power comes, not charging with charging on is shown
 // as charging.
 constexpr uint32_t kChargeStartMs = 6000;
-// At start the LEDs wait this long at most for the power source.
-constexpr uint32_t kSourceWaitMs = 3000;
+// At start (or when outside power comes) wait this long at most for the
+// power source and charger state (two 2 s power polls).
+constexpr uint32_t kSourceWaitMs = 4000;
 
 bool outside(const hw::Power& p) { return p.source == hw::Source::Poe || p.source == hw::Source::Usb; }
 
@@ -310,7 +314,12 @@ void task(void*) {
             memset(st->pixels, 0, sizeof st->pixels);
         }
         wasOutside = ext;
-        if (ext && waiting && (p.charge != hw::Charge::Unknown || now - waitStartMs >= kSourceWaitMs)) {
+        // Wait until we know whether a battery is fitted or charging (not just
+        // that the charger answered), so a cold boot with a battery above
+        // 3.9 V does not fade in blue before the charger starts.
+        const bool powerReady = p.charge == hw::Charge::Pre || p.charge == hw::Charge::Fast ||
+                                (p.charge != hw::Charge::Unknown && p.battery.known);
+        if (ext && waiting && (powerReady || now - waitStartMs >= kSourceWaitMs)) {
             if (!sentDark && sendDark()) sentDark = true, sentMs = now;
             waiting = false;
             st->player.fadeIn(now);
@@ -349,7 +358,9 @@ void task(void*) {
         labShown = ls;
         portEXIT_CRITICAL(&lock);
         if (onBattery) {
-            // Do not drive data pulses into the unpowered LED chain.
+            // Once source is Battery, do not drive pulses into the unpowered
+            // LED chain. (At boot, dark() sends one frame and Unknown sends
+            // dark every kBootDarkMs until the first power reading lands.)
         } else if (!ext || waiting) {
             // Before the power source and charger state are known (within
             // kSourceWaitMs), re-send dark regularly to clear any late
