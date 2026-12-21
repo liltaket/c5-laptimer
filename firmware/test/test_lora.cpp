@@ -225,10 +225,15 @@ static void receiveWithoutWaiting() {
     chip.irq = 0x0040 | 0x0002;   // CRC error: dropped and counted
     CHECK(radio.pollReceive(p) == 0 && radio.badPackets() == 1 && chip.irq == 0);
     chip.irq = 0x0020;            // header error
-    CHECK(radio.pollReceive(p) == 0 && radio.badPackets() == 2);
+    CHECK(radio.pollReceive(p) == 0 && radio.badPackets() == 2 && radio.crcErrors() == 1 && chip.irq == 0);
+    // A header error still set when a good packet arrives: the packet is
+    // read, not dropped with it.
+    chip.irq = 0x0020 | 0x0002;
+    CHECK(radio.pollReceive(p) == 1 && p.len == n && radio.badPackets() == 3 && radio.crcErrors() == 1);
+    CHECK(chip.irq == 0);
 
     chip.dead = true;   // a chip that stops answering is an error, not bad packets
-    CHECK(radio.pollReceive(p) == -1 && radio.badPackets() == 2);
+    CHECK(radio.pollReceive(p) == -1 && radio.badPackets() == 3);
     CHECK(!strcmp(radio.error(), "no answer on SPI"));
     float dbm;
     CHECK(!radio.rssi(&dbm));

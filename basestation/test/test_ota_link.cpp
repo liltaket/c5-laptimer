@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -190,6 +191,7 @@ struct Timer {
 struct Air {
     static constexpr uint32_t kTurnMs = 8;     // heard to answer: UARTs, the timer's work
     static constexpr uint32_t kModemMs = 6;    // the modem takes a new modulation
+    static constexpr uint32_t kUartBytesPerMs = 42;   // the base station's UART to the modem: 420000 baud
     struct Packet {
         uint8_t data[sx::kMaxPayload];
         size_t n = 0;
@@ -208,6 +210,13 @@ struct Air {
     uint32_t modemAt = 0;
     bool modemSwitching = false;
     Packet down, up;                // base to timer, timer to base
+    // Frames on their way to the modem, or waiting in its UART buffer for
+    // the packet on the air to end.
+    struct Handed {
+        Packet p;
+        uint32_t readyAt = 0;
+    };
+    std::deque<Handed> uart;
     uint32_t piecesOnAir = 0;
 
     explicit Air(Timer& t) : updater(link, key), timer(t) {
@@ -223,7 +232,7 @@ struct Air {
         timer.state.nowMs = now;
         bool timerUp = now >= timer.downUntil;
         // The modem follows the update's wish.
-        if (!(updater.modemWanted() == modem) && !modemSwitching && !down.on) {
+        if (!(updater.modemWanted() == modem) && !modemSwitching && !down.on && uart.empty()) {
             modemSwitching = true;
             modemAt = now + kModemMs;
         }
@@ -260,24 +269,38 @@ struct Air {
             for (int i = 0; i < 2; ++i) timer.device->work();   // the worker task
         }
         updater.tick(now);
-        if (!down.on && !modemSwitching) {
-            size_t n = updater.poll(now, down.data, sizeof down.data);
-            down.fromUpdate = n > 0;
+        // The base station hands the modem a frame: the update's while only
+        // its own are in flight (the updater keeps to one), the link's when
+        // nothing is (station/src/main.cpp).
+        bool linkInFlight = (down.on && !down.fromUpdate) || (!uart.empty() && !uart.front().p.fromUpdate);
+        bool anyInFlight = down.on || !uart.empty();
+        if (!modemSwitching && !linkInFlight) {
+            Handed h;
+            size_t n = updater.poll(now, h.p.data, sizeof h.p.data);
+            h.p.fromUpdate = n > 0;
             if (n) {
                 lorapkt::Packet p;
-                if (lorapkt::decode(down.data, n, p) && p.type == lorapkt::kTypeOtaData) ++piecesOnAir;
-            } else {
-                n = link.poll(now, down.data, sizeof down.data);
+                if (lorapkt::decode(h.p.data, n, p) && p.type == lorapkt::kTypeOtaData) ++piecesOnAir;
+            } else if (!anyInFlight) {
+                n = link.poll(now, h.p.data, sizeof h.p.data);
             }
             if (n) {
-                down.n = n;
-                down.mod = modem;
-                down.start = now;
-                down.end = now + airMs(modem, n);
-                down.on = true;
-                down.lost = up.on;   // the timer is sending: neither hears the other
-                if (up.on) up.lost = true;
+                h.p.n = n;
+                uint32_t from = uart.empty() ? now : uart.back().readyAt;
+                h.readyAt = from + (uint32_t)(n + 6 + kUartBytesPerMs - 1) / kUartBytesPerMs;
+                uart.push_back(h);
             }
+        }
+        // The modem sends the next frame it has once the radio is free.
+        if (!down.on && !modemSwitching && !uart.empty() && uart.front().readyAt <= now) {
+            down = uart.front().p;
+            uart.pop_front();
+            down.mod = modem;
+            down.start = now;
+            down.end = now + airMs(modem, down.n);
+            down.on = true;
+            down.lost = up.on;   // the timer is sending: neither hears the other
+            if (up.on) up.lost = true;
         }
         ++now;
     }
@@ -363,6 +386,31 @@ static void testFullUpdate() {
     if (a.updater.error()) printf("  error: %s\n", a.updater.error());
     CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
     CHECK(a.updater.sending()->kind == ota::Kind::Full && a.updater.acked() == a.updater.sending()->payloadSize);
+    // The timer's own count: the air here only loses whole packets, and each
+    // lost piece was sent again.
+    s = a.api("GET", "");
+    CHECK(has(s, "timer: ") && has(s, "\"again\":3,") && has(s, ",\"bad_crc\":0,\"lost\":3}"));
+}
+
+// With nothing lost, a piece takes its time on the air plus the UART's
+// 6 ms to the modem: one frame at a time, as on the hardware (26 ms).
+static void testPiecePace() {
+    Bytes other = oldImage;
+    other[176] = 0x42;
+    Timer t(250, other);
+    Air a(t);
+    loadAndStart(a);
+    for (uint32_t end = a.now + 200000; a.now < end && a.updater.step() != base::Updater::Step::Send;) a.step();
+    uint32_t start = a.now;   // the first piece went out in this step
+    for (uint32_t end = a.now + 200000; a.now < end && a.updater.step() == base::Updater::Step::Send;) a.step();
+    uint32_t pieces = a.piecesOnAir, ms = a.now - start;
+    uint32_t airMs = air::airtimeUs(base::Updater::kFastModes[0], lorapkt::kHeader + ota::kDataHeader + ota::kPieceBytes) / 1000;
+    printf("  %u pieces in %u ms: %.1f ms each, %u ms on the air\n", (unsigned)pieces, (unsigned)ms,
+           (double)ms / pieces, (unsigned)airMs);
+    CHECK(pieces == ota::pieces(a.updater.sending()->payloadSize));   // none again
+    CHECK(ms > pieces * (airMs + 5) && ms < pieces * (airMs + 10));
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
 }
 
 // The fast link dies halfway: back to the link's modulation, then fast
@@ -500,6 +548,7 @@ int main() {
     testDeltaUpdate(0);
     testDeltaUpdate(25);
     testFullUpdate();
+    testPiecePace();
     testFastDropsMidway();
     testNoFastLink();
     testRolledBack();

@@ -99,9 +99,11 @@ public:
     bool receive(Packet& out, uint32_t timeoutMs);
     // After startReceive(), without waiting: 1 a packet is in out, 0 nothing
     // (yet), -1 the chip did not answer (error()). A packet with a bad CRC or
-    // header is dropped and counted.
+    // header is dropped and counted. A header error may also be noise taken
+    // for a packet.
     int pollReceive(Packet& out);
-    uint32_t badPackets() const { return badPackets_; }
+    uint32_t crcErrors() const { return crcErrors_; }
+    uint32_t badPackets() const { return crcErrors_ + headerErrors_; }
     bool ready() const { return ready_; }
     void standby();
 
@@ -117,7 +119,7 @@ private:
     bool armed_ = false;
     bool inTransmit_ = false;
     bool ready_ = false;
-    uint32_t badPackets_ = 0;
+    uint32_t crcErrors_ = 0, headerErrors_ = 0;
     air::Modulation modulation_ = air::kModulation;
 
     bool fail(const char* why);

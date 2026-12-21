@@ -209,7 +209,9 @@ void Radio::standby() {
 bool Radio::startReceive(bool lnaOn) {
     if (!ready_) return fail("radio not started");
     hal_.txen(false);
-    const uint8_t irq[] = {kSetDioIrqParams, 0x40, 0x62, 0x00, 0x02, 0, 0, 0, 0};
+    // DIO1 on RxDone and on a header error, which has no RxDone after it:
+    // served at once, it is not still set when the next packet comes.
+    const uint8_t irq[] = {kSetDioIrqParams, 0x40, 0x62, 0x00, 0x22, 0, 0, 0, 0};
     if (!configure(kMaxPayload) || !command(irq, sizeof irq) || !clearIrq()) return false;
     hal_.rxen(lnaOn);
     const uint8_t rx[] = {kSetRx, kTimeBase1ms, 0xFF, 0xFF};   // continuous
@@ -242,11 +244,14 @@ int Radio::pollReceive(Packet& out) {
     }
     uint16_t irq = 0;
     if (!irqStatus(&irq)) return -1;
-    if (irq & (kIrqCrcError | kIrqHeaderError)) {
-        ++badPackets_;
+    // A header error ends its packet: with RxDone, it is from before this
+    // packet, which its CRC alone judges.
+    if (irq & kIrqHeaderError) ++headerErrors_;
+    if (!(irq & kIrqRxDone)) return irq & kIrqHeaderError ? (clearIrq() ? 0 : -1) : 0;
+    if (irq & kIrqCrcError) {
+        ++crcErrors_;
         return clearIrq() ? 0 : -1;
     }
-    if (!(irq & kIrqRxDone)) return 0;
     const uint8_t bs[4] = {kGetRxBufferStatus, 0, 0, 0};
     uint8_t bsr[4] = {};
     const uint8_t ps[7] = {kGetPacketStatus, 0, 0, 0, 0, 0, 0};
