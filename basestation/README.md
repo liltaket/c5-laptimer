@@ -167,12 +167,10 @@ progress, the speed and the time left:
 On the air, with the base station next to the timer, the changes from
 one build to the next (13 KB) took 27 s in all, most of it the restarts and
 the 15 s the new firmware runs before it is kept, and the whole firmware
-(773 KB) 133 s, at 26 ms a piece: the base station waited for each piece to
-cross the UART to the modem before the next. It now hands the modem the
-next piece while one is on the air, 19 ms a piece in the simulation
-(`test/test_ota_link.cpp`), which now models the UART. The log's last
-line for the send says how many pieces the timer heard and how many came
-in damaged. Keep the base station within a few metres of the timer: SF6 at
+(773 KB) 133 s, at 26 ms a piece (17 ms on the air, the rest the UART to
+the modem), with 12 % of the pieces sent again. The log's last line for
+the send says what the timer counted: the pieces it heard, the packets
+its radio got with a bad CRC, and the pieces lost otherwise. Keep the base station within a few metres of the timer: SF6 at
 1625 kHz needs about 19 dB more signal than the link's SF10 (-103 against
 -122 dBm), and it is only tried at about a metre so far.
 

@@ -131,7 +131,7 @@ class Ota:
             send = {"part": self.part["kind"], "bytes": done, "total": self.part["bytes"],
                     "rate": RATE if self.step == "send" else 0, "eta_s": round(left) + 1 if left is not None else None,
                     "sf": 6, "bw_khz": 1625, "pieces": pieces, "again": pieces // 30, "acks": pieces // 24,
-                    "asks": 1, "fallbacks": 0, "heard": pieces, "damaged": 0}
+                    "asks": 1, "fallbacks": 0, "heard": pieces, "bad_crc": 0, "lost": 0}
         return {
             "package": self.package,
             "timer": dict(self.timer) if self.link else None,
