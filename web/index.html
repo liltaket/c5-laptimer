@@ -19,7 +19,8 @@
          {via: "timer" | "gate", run, link: the radio link (gate) or null:
                 {up, loss, to_timer and from_timer: {loss, rssi, snr}, snr_floor, age (ms since
                  the last answer), poll_ms, idle (polling about every 2 s: no race, no pass
-                 for 5 min and no command for 60 s; age then reaches about 2.3 s), ...;
+                 for 5 min and no command for 60 s; age then reaches about 2.3 s), lost_passes (dropped
+                 by the timer before the base station got them, since the base station started), ...;
                  from_timer also has noise and noise_peak: the base station's
                  noise floor in dBm, mean and highest per half second, or null},
           timer: {boot, race (0 stopped, 1 waiting for the start, 2 running),
@@ -27,7 +28,7 @@
                   utc: UTC ms at `now` while the GPS time is locked, else null,
                   laprf: {client (a LapRF client such as LiveTime is connected), race},
                   receiver_stopped (over the gate link: the 5.8 GHz receiver is at fault, null from
-                    an older timer), resting (likewise: the timer rests to save power),
+                    an older timer), resting (likewise: the timer rests to save power, and the levels stand still),
                   levels: each seat's signal now (LapRF units, 64 per dB) or null,
                   power: the timer's charger and battery, or null:
                     {poe_mv, vbus_mv, sys_mv (null over the gate link),
@@ -78,7 +79,8 @@
                     cmd=power[&charge=0|1][&max_ma=256-1024][&full_mv=4000-4208] |
                     cmd=saving[&rest=0|1][&rest_min=1-240][&looks_per_s=1-8][&eth_off=0|1][&gps_sleep=0|1] |
                     cmd=poweroff (only on battery) |
-                    cmd=restart (the timer, after 1 s; not in a round or an update; with safe_mode) |
+                    cmd=restart (the timer, after 1 s; not in a round or an update; with safe_mode, over
+                      the gate link with resting, and not while passes wait) |
                     cmd=detect[&linked=1][&auto=0|1][&adapt=0|1][&sens=][&drop=] (the shared settings) |
                     cmd=detect&seat=N[&own=0|1][&auto=][&adapt=][&sens=][&drop=][&peak=] (a seat's own) |
                     cmd=calibrate&seat=N|all&step=floor|fly|cancel (floor and fly on seats that are on and
@@ -89,7 +91,8 @@
   /api/passend, /api/leds, /api/leds/test and /update (its own firmware).
   Only the base station: GET and POST /api/station (its Wi-Fi), and the
   timer's firmware update over the gate link (basestation/common/ota_update.h):
-  GET /api/ota (its state), POST /api/ota action=start|cancel, and
+  GET /api/ota (its state; resumable: the link failed and the timer waits up to a
+  minute, start goes on where it stopped), POST /api/ota action=start|cancel, and
   POST /api/ota/package (the package as a multipart file field). Its /update
   opens Settings at "Firmware" (#update).
 -->
@@ -1052,6 +1055,7 @@ const online = () => reachable && !!st && (direct() || !!st.link?.up);   // the 
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
 // A start that failed leaves the timer in safe mode at the next one: no scanning and no LoRa. Older firmware does not say.
 const safeMode = () => direct() && st.safe_mode === true;
+const resting = () => online() && st.timer?.resting === true;   // on battery with nothing going on: the levels stand still
 const receiverDown = () => safeMode() || !!st && (direct() ? !st.scanning : st.timer?.receiver_stopped === true) && (st.slots || []).some(s => s.on);
 const timerNow = () => st?.timer?.now != null ? st.timer.now + (performance.now() - gotAt) : 0;
 const boot = () => st?.timer?.boot || 0;
@@ -1123,7 +1127,7 @@ async function refresh() {
     if (online()) record();
     recall();
     watchSession();
-    noteStart();
+    noteStart(); noteDropped();
     const rs = raceState();
     if (rs) lastRace = {boot: boot(), t0: startNow(), tEnd: 0};
     if (prevRace > 0 && rs === 0 && lastRace && !lastRace.tEnd) lastRace.tEnd = timerNow();
@@ -1174,7 +1178,7 @@ const isShort = (rd, b = boot()) => rd.short ?? gaps(b).some(([from, to]) => fro
 // A setting sent is watched until the timer reports it. One that is refused or lost goes back to what the timer
 // has, and that is said beside it. The base station names what failed in cmd.error until one of its kind goes through.
 const LOST_MS = 10000;   // the base station gives a command up after 5 s
-const ABOUT = {race: /race|rounds/, power: /the power settings|turning off/, saving: /power saving/, seat: /seat/, detect: /detection|calibration/};
+const ABOUT = {race: /race|rounds/, power: /the power settings|turning off/, saving: /power saving/, seat: /seat/, detect: /detection|calibration/, restart: /restart/};
 const onWay = [];        // {about, seats, at, failed, has: the timer has it, end(good)}
 const notSaved = {};     // about: {text, at}
 function watch(about, has, end, seats = null) {
@@ -1183,7 +1187,7 @@ function watch(about, has, end, seats = null) {
 }
 // cmd.error if it is about this, in the page's words: a seat is a channel here.
 function lostError(about, seats) {
-  const e = st?.cmd?.error; if (!e || !ABOUT[about].test(e)) return "";
+  const e = st?.cmd?.error; if (!e || !ABOUT[about].test(e.split(":")[0])) return "";   // after the colon: why it was refused
   const n = e.match(/seat (\d)/)?.[1]; if (n && seats && !seats.includes(n - 1)) return "";
   return `${cap(e.replace(/change of seat (\d)/, "change of channel $1").replace("seat change", "channel change"))}.`;
 }
@@ -2323,6 +2327,7 @@ function dirQuality(d, floor) {
 }
 // The gate link in words: the weaker way decides.
 function linkQuality(L) {
+  if (!L?.up && restarting) return {q: 0, word: "Restarting", cls: "wait", tip: "The timer is restarting. The link comes back by itself."};
   if (!L?.up && updating()) return {q: 0, word: "Updating", cls: "wait", tip: "The timer is getting new firmware. The link comes back by itself."};
   if (!L?.up) return {q: 0, word: L?.polls ? "No link" : "Connecting", cls: L?.polls ? "bad" : "wait",
     tip: L?.polls ? "The timer does not answer. Check that it is on and within range: it keeps the passes until the link is back." : "Waiting for the first answer from the timer."};
@@ -2424,6 +2429,7 @@ function renderLink() {
       ["Noise at base", nz != null ? `${nz} dBm${L.from_timer.noise_peak != null ? ` (peaks ${L.from_timer.noise_peak})` : ""}` : "–"],
       ["Answers missing", `${L.loss} % of the last polls`],
       ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${msOrS(L.poll_ms)}${L.idle ? ", slower while nothing happens" : ""}` : "–"],
+      ["Passes lost", L.lost_passes == null ? "–" : L.lost_passes ? `${L.lost_passes}, dropped by the timer before the base station got them` : "none"],
       ["Polls answered", `${L.replies} of ${L.polls}`],
       ["Timer", st.timer ? `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
       ["Commands", st.cmd.pending ? `${st.cmd.pending} waiting` : st.cmd.error ? esc(st.cmd.error) : "none waiting"],
@@ -2436,6 +2442,15 @@ function renderLink() {
   }
   const b = $("banner"), all = alerts(), top = all.find(x => x.float && (x.now || performance.now() - alertSeen.get(x.id) >= ALERT_HOLD_MS));
   if (b) morph(b, !top ? "" : `<button class="banner ${top.lvl}" role="alert" data-alerts aria-label="Show the status panel"><i></i><span><b>${top.title}.</b> <small>${top.text}</small></span>${all.length > 1 ? `<em>+${all.length - 1}</em>` : ""}</button>`);
+}
+
+// Passes the timer dropped before the base station got them: said for a while when it happens with the page open.
+const DROPPED_MS = 600000;
+let droppedWas = null, dropped = {n: 0, at: 0};
+function noteDropped() {
+  const n = st.link?.lost_passes; if (n == null) return;
+  if (droppedWas != null && n > droppedWas) dropped = {n: n - droppedWas + (performance.now() - dropped.at < DROPPED_MS ? dropped.n : 0), at: performance.now()};
+  droppedWas = n;
 }
 
 // ---------- alerts ----------
@@ -2460,12 +2475,14 @@ function alerts() {
   const out = [], add = (id, lvl, title, text, o = {}) => out.push({id, lvl, title, text, float: lvl === "bad", ...o});
   const pw = power(), name = server()[0].toUpperCase() + server().slice(1);
   if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser keeps nothing for this page", `${keepBad === "full" ? "Free some space in it" : "Allow site data for this page"}: until then new names, heats and results are gone when the page closes.`, {float: true, now: true});
+  if (!reachable && restarting) return out;   // away on purpose
   if (!reachable) add("server", "bad", `${name} does not answer`, "Check its cable or Wi-Fi.");
   else if (st) {
     if (pw?.turning_off) add("off", "warn", "The timer is turning off", "It goes dark in 10–15 s; plugging in power turns it on again.", {float: true, now: true});
     if (safeMode()) add("safe", "bad", "The timer is in safe mode", `Its last start failed, so nothing is timed, and LoRa and GPS are off. It tries a normal start by itself after 10 minutes, or <a href="#settings" data-sec="restart">restart it now</a>. The <a href="/log">log</a> says why it failed.`);
-    else if (receiverDown()) add("scan", "bad", "The 5.8 GHz receiver has stopped", `No passes are timed. Turn the timer off and on again.${direct() ? ` If it stays, the log under <a href="#settings" data-sec="system">System</a> says more (${esc(st.scan)}).` : ""}`);
-    if (!direct() && !st.link?.up && st.link?.polls && !updating()) add("link", "warn", "The timer does not answer over the gate link", "Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.", {float: true});
+    else if (receiverDown()) add("scan", "bad", "The 5.8 GHz receiver has stopped", `No passes are timed. ${canRestart() ? `<a href="#settings" data-sec="restart">Restart the timer</a>.` : "Turn the timer off and on again."}${direct() ? ` If it stays, the log under <a href="#settings" data-sec="system">System</a> says more (${esc(st.scan)}).` : ""}`);
+    if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting) add("link", "warn", "The timer does not answer over the gate link", "Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.", {float: true});
+    if (dropped.n && performance.now() - dropped.at < DROPPED_MS) add("dropped", "warn", `${dropped.n} ${dropped.n > 1 ? "passes were" : "pass was"} lost`, "The timer was out of reach for too long and dropped its oldest passes. Laps from then are missing.", {float: performance.now() - dropped.at < 60000});
     if (online() && pw) {
       if (pw.low && !pw.turning_off) add("low", "bad", `The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}`, "It turns itself off at 3.3 V: plug in power soon.");
       if (pw.faults) add("fault", "bad", "The charger reports a fault", `${(chargerFaults(pw.faults).join("; ").replace(/^./, c => c.toUpperCase()) || `Code 0x${pw.faults.toString(16).toUpperCase().padStart(2, "0")}`)}.`);
@@ -2616,10 +2633,11 @@ function tickSignal() {
       g.beginPath(); g.arc(x(at), y(p.peak), 4.5, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = color("--bg"); g.stroke();
     }
   }
-  if ($("sigp")) morph($("sigp"), `Each pilot's video signal at the gate, in dB over its quiet level. A pass counts when it rises above the line. ${!nAuto ? "Drag the line to set the trigger."
+  if ($("sigp")) morph($("sigp"), resting() ? `The timer rests to save power, so the levels stand still. A video transmitter turned on at the gate wakes it. <a href="#settings" data-sec="saving">Power saving</a>` : `Each pilot's video signal at the gate, in dB over its quiet level. A pass counts when it rises above the line. ${!nAuto ? "Drag the line to set the trigger."
     : nAuto === tally.all ? `The timer sets the line from the passes. Change that in <a href="#settings" data-sec="detect">Detection</a>.` : "Channels on automatic set theirs from the passes; drag the others."}`);
   const sum = $("sigsum");
-  if (sum) { sum.className = `sig-sum ${tally.all && tally.good === tally.all ? "good" : tally.worst}`;
+  if (sum && resting()) { sum.className = "sig-sum wait"; sum.textContent = "Resting"; }
+  else if (sum) { sum.className = `sig-sum ${tally.all && tally.good === tally.all ? "good" : tally.worst}`;
     sum.textContent = !tally.all ? "" : tally.good === tally.all ? (tally.all > 1 ? `All ${tally.all} ready` : "Ready") : `${tally.good} of ${tally.all} ready`; }
 }
 // Drag the trigger line: anywhere on the scope with a mouse, by its handle with a finger (so the page still scrolls).
@@ -3172,7 +3190,7 @@ function renderSaving() {
   }
   document.querySelectorAll("[data-restmin],[data-looks]").forEach(b => b.disabled = !live || !s.rest);
   segKnob("restseg", `[data-restmin="${s.rest_min}"]`); segKnob("lookseg", `[data-looks="${s.looks_per_s}"]`);
-  $("restnote").textContent = !REST_MINS.includes(s.rest_min) ? `Now ${s.rest_min} min, set elsewhere.` : "Without a race, pass or command.";
+  $("restnote").textContent = !REST_MINS.includes(s.rest_min) ? `Now ${s.rest_min} min, set elsewhere.` : resting() ? "Resting now." : "Without a race, pass or command.";
   $("looksnote").textContent = !LOOKS.includes(s.looks_per_s) ? `Now ${s.looks_per_s} a second, set elsewhere.` : "More notices a video transmitter sooner, fewer saves more.";
   sayWay("savsending", "saving");
 }
@@ -3383,6 +3401,7 @@ function drawSettings() {
       ${srow("Charge to", "", `<div class="seg sm" id="fullseg" role="group" aria-label="Charge to"><i></i>${FULLS.map(([v, t]) => `<button data-full="${v}">${t}</button>`).join("")}</div>`, "fullnote")}</div>
       <p class="note hold" id="pwsending" role="status"></p></section>
     ${savingSection()}
+    ${direct() ? "" : restartSection()}
     <section class="sec" id="s-off"><div class="card">
       ${srow("Turn off the timer", "", `<button class="btn danger" data-act="poweroff">Turn off…</button>`, "offnote")}</div>
       <div class="confirm" id="offconfirm" hidden><p><b>Turn the timer off?</b> It goes dark in 10–15 s. Plugging in power turns it on again: nothing on this page can.</p>
@@ -3421,6 +3440,7 @@ const detEdit = {};   // "sens", "drop", "3.sens"…: a value set here until the
 const detUnsent = new Set();   // the keys of detEdit still to send: kept even when the timer's last report has the same value
 let detSendT = 0, detFine = false;   // detFine: its fine tuning is unfolded
 const DET_STEP = {sens: DB, drop: DB / 2}, DET_RANGE = {sens: [64, 2560], drop: [16, 2048]};
+const racing = () => busyState(session().state) || session().state === "waiting" || !!st?.timer?.laprf?.race;   // a round here, or LiveTime's
 const detCalibrating = () => !!st?.detect && (st.slots || []).some((x, i) => x.on && ["floor", "fly"].includes(st.detect.seats[i]?.cal));
 // A shared value (seat null) or a seat's own: the one set here, else the timer's.
 function detVal(k, seat) {
@@ -3478,7 +3498,7 @@ function renderDetect() {
       <div class="pb-line"><span>${line}</span></div></div>
       ${D ? `<div class="facts">${D.auto ? fact("Starts under the peak", dB(detVal("sens"))) : fact("A pass starts", "At a set level")}
         ${fact("Ends below that", dB(detVal("drop")))}${fact("Calibrated", lastCal ? ago(lastCal) : "Not yet")}</div>` : ""}`;
-  const racing = busyState(session().state) || session().state === "waiting" || !!st.timer?.laprf?.race, noCal = cal || racing ? "disabled" : "";   // new triggers in the middle of a round would change who is counted
+  const held = racing(), noCal = cal || held ? "disabled" : "";   // new triggers in the middle of a round would change who is counted
   const missed = calSeats.filter(p => D.seats[p.seat].cal === "failed"), again = missed.every(p => D.seats[p.seat].cal_err === "timeout" && D.seats[p.seat].floor != null);   // again: the quiet level is known, only the fly-through is missing
   const steps = !cal && !calSeats.some(p => D.seats[p.seat].cal === "failed") ? "" : (() => {
     const failed = err => calSeats.some(p => D.seats[p.seat].cal === "failed" && D.seats[p.seat].cal_err === err);
@@ -3486,11 +3506,11 @@ function renderDetect() {
     const st2 = st1 === "now" ? "" : calSeats.some(p => D.seats[p.seat].cal === "fly") ? "now" : failed("timeout") ? "failed" : "done";
     return `<div class="calib"><ol class="calsteps">
         <li class="${st1}"><i></i><span><b>Quiet level</b><small>Video transmitters off, or the drones far from the gate. Takes 2 s.</small></span></li>
-        <li class="${st2}"><i></i><span><b>Fly through</b><small>Each pilot flies through the gate once within a minute, at race speed and height. A drone turned on or carried near the timer does not count.</small></span></li></ol>
+        <li class="${st2}"><i></i><span><b>Fly through</b><small>Each pilot flies through the gate once within three minutes, at race speed and height. A drone turned on or carried near the timer does not count.</small></span></li></ol>
       <div class="calseats">${calSeats.map(p => { const c = D.seats[p.seat].cal; return `<span class="${c}" style="--c:${p.c}"><i></i>${esc(p.name)}<em>${calWord(c, D.seats[p.seat].cal_err)}</em></span>`; }).join("")}</div>
       <div class="btns">${cal ? `<button class="btn" data-act="calcancel">Cancel</button>` : again ? `<button class="btn" data-act="calfly" ${noCal}>Try the fly-through again</button><button class="btn" data-act="calall" ${noCal}>Start over</button>` : `<button class="btn" data-act="calall" ${noCal}>Try again</button>`}</div></div>`;
   })();
-  const calRow = !D || steps ? "" : srow("Calibrate", racing ? "Wait until the race is over." : "Turn all video transmitters off first. It listens for 2 s, then each pilot turns theirs on and flies through the gate once.", `<button class="btn dark" data-act="calall" ${on.length && !racing ? "" : "disabled"}>Calibrate</button>`);
+  const calRow = !D || steps ? "" : srow("Calibrate", held ? "Wait until the race is over." : "Turn all video transmitters off first. It listens for 2 s, then each pilot turns theirs on and flies through the gate once.", `<button class="btn dark" data-act="calall" ${on.length && !held ? "" : "disabled"}>Calibrate</button>`);
   const rows = D ? `<div class="card">
     ${srow("Automatic trigger", "Set from each channel's passes. Off: set by hand.", sw(detVal("auto"), 'data-det="auto"', "Automatic trigger"))}
     ${srow("Follow the passes", "Keeps up when a pilot flies higher or a battery runs down.", sw(detVal("adapt"), `data-det="adapt" ${D.auto ? "" : "disabled"}`, "Follow the passes"))}</div>`
@@ -3536,16 +3556,19 @@ function timerSections() {
       ${srow("Beep on a pass", "The timer's own buzzer.", sw(l.beep, 'data-act="beep"', "Beep on a pass"))}
       <div class="btns pad"><button class="btn dark" data-act="saveleds">Save LEDs</button><button class="btn" data-act="testleds">Test flash</button></div></div>`}</section>`;
 }
+function restartSection() {   // hidden until the timer is known to take the command
+  return `<section class="sec" id="s-restart" hidden><h2>Restart</h2>
+      <div class="card">${srow("Restart the timer", "", `<button class="btn" data-act="restart" id="rsgo">Restart…</button>`, "rsnote")}</div>
+      <div class="confirm" id="rsconfirm" hidden><p><b>Restart the timer?</b> The passes and rounds in its memory are lost. This browser keeps the finished rounds it has seen.</p>
+        <div class="btns"><button class="btn dark" data-act="restartyes">Restart</button><button class="btn" data-act="restartno">Cancel</button></div></div>
+      <p class="note" id="rsmsg" role="status"></p></section>`;
+}
 function systemSection() {
   return `<section class="sec" id="s-system"><h2>System</h2><p id="hwmsg">Loading the hardware report…</p>
       <div class="card"><div class="facts" id="hwsum"></div></div>
       <div class="hwgrid" id="hwgrid" style="margin-top:14px"></div>
     </section>
-    ${st?.safe_mode == null ? "" : `<section class="sec" id="s-restart"><h2>Restart</h2>
-      <div class="card">${srow("Restart the timer", "Takes a few seconds. Its settings stay.", `<button class="btn" data-act="restart" id="rsgo">Restart…</button>`)}</div>
-      <div class="confirm" id="rsconfirm" hidden><p><b>Restart the timer?</b> The passes and rounds in its memory are lost. This browser keeps the finished rounds it has seen.</p>
-        <div class="btns"><button class="btn dark" data-act="restartyes">Restart</button><button class="btn" data-act="restartno">Cancel</button></div></div>
-      <p class="note" id="rsmsg" role="status"></p></section>`}
+    ${restartSection()}
     <section class="sec" id="s-tests"><h2>Hardware tests</h2>
       <div class="card"><div class="btns pad"><button class="btn" data-test="buzzer">Sound buzzer</button><button class="btn" data-test="leds">Flash LEDs</button><button class="btn" data-act="loraask" id="t-lora">LoRa transmit test…</button></div></div>
       <div class="confirm" id="loraconfirm" hidden><p><b>Transmit 5 LoRa packets at 2.4 GHz, −18 dBm?</b> Only where 2.4 GHz transmissions are allowed.</p>
@@ -3649,7 +3672,7 @@ const tmEstS = () => {
 const fwHasUpdate = () => stNeeds() || upNewer();
 // While either device updates or the page waits to continue step 2, link blips are expected.
 function updating() {
-  return !direct() && (!!ota?.active || upBusy?.what === "upload" || upBusy?.what === "start" || !!stBusy ||
+  return !direct() && (!!ota?.active || !!ota?.resumable || upBusy?.what === "upload" || upBusy?.what === "start" || !!stBusy ||
     !!fwChain || performance.now() - upSeen < 20000);
 }
 // How the last timer update ended, while that is still news: this page watched it, or it began minutes ago.
@@ -3781,6 +3804,8 @@ function upHero() {
     return hero("Firmware", "Updated", "good",
       both ? `Both the base station and the timer now run ${upVersion(t)}.` : `The timer now runs ${upVersion(t)}.`, 1);
   }
+  if (o?.resumable) return hero("Update", "Paused", "check", "Nothing is timed while the timer waits, up to a minute.",
+    sd?.total ? sd.bytes / sd.total : null, sd?.total ? `${Math.floor(100 * sd.bytes / sd.total)} % sent` : "");
   if (end === "failed" && !upKept()) {
     const was = t && !t.update_mode && !t.on_trial ? upVersion(t) : "";
     const line = !t ? "The timer keeps the firmware it had." : t.update_mode ? "The timer is going back to the firmware it had."
@@ -4001,6 +4026,8 @@ function renderUpdate() {
   } else if (upBusy) {
     const lbl = ({download: "Downloading…", upload: `Uploading ${upBusy.pct || 0} %`, start: "Starting…"})[upBusy.what];
     btns = `<button class="btn dark busy" disabled><span class="t">${lbl}</span></button>`;
+  } else if (o?.resumable) {   // the link failed: the timer still has what it got
+    btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}>Continue</button><button class="btn" data-act="upcancel">Stop</button>`;
   } else if (failed && pkgFits && !canSt) {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}>Try again</button>`;
   } else if (canBoth && ((stNeeds() && upNewer()) || (stTest() && tmTest()))) {
@@ -4028,7 +4055,7 @@ function renderUpdate() {
   morph($("fwmanualbtns"), mbtns);
   // Under the button: why a race holds it, why an update stopped, or status note.
   const why = failed && o.error !== "cancelled" ? `${esc((o.error || "it stopped").replace(/^./, c => c.toUpperCase()))}. ` : "";
-  const note = upMsg || (held && btns ? {text: held, cls: ""} : failed ? {text: `${why}Try again, or keep using the timer as it is.`, cls: ""} : null);
+  const note = upMsg || (held && btns ? {text: held, cls: ""} : failed ? {text: `${why}${o.resumable ? "Continue goes on where it stopped." : "Try again, or keep using the timer as it is."}`, cls: ""} : null);
   const n = $("upnote");
   n.textContent = note?.text || ""; n.className = `note ${note?.cls || ""}`;
   $("uplogbox").open = upLogOpen;
@@ -4082,7 +4109,7 @@ async function otaRead() {
   if (ota && ota.step !== "done" && ota.step !== "failed") upEndFor = undefined;
   else if (ota && upEndFor === undefined) upEndFor = ota.package?.id;
   if (upBusy?.what === "start" && (ota?.active || ota?.step === "failed")) upBusy = null;
-  if (upBusy?.what === "cancel" && !ota?.active) upBusy = null;
+  if (upBusy?.what === "cancel" && !ota?.active && !ota?.resumable) upBusy = null;
   if (fwChain?.step === "timer" && !upBusy && ota && !ota.active && (ota.step === "done" || ota.step === "failed")) {
     const sv = fwChain.stationVersion;
     saveChain(null);
@@ -4099,7 +4126,7 @@ async function otaPoll() {
   otaIn = false;
   // Soon while the page has no state yet, an update or chain runs, or the station still asks the timer what it runs.
   otaT = setTimeout(otaPoll, !st ? 300 : ota?.active || upBusy || fwChain || (view === "settings" && ota?.link && !ota.timer) ? 500
-    : view === "settings" ? 2000 : 15000);
+    : view === "settings" || ota?.resumable ? 2000 : 15000);
 }
 async function lookPublished(manual = false) {
   pubAt = Date.now();
@@ -4415,29 +4442,39 @@ async function upload() {
   x.send(f);
 }
 // A restart asked for here: back when the timer answers with a new run.
-const RESTART_MS = 30000;
-let restarting = null, restartSay = {text: "", cls: ""};   // {run, at}
+// Over the gate link the base station goes on, so there it is the timer's boot that changes.
+const RESTART_MS = () => direct() ? 30000 : 45000;
+const canRestart = () => direct() ? st?.safe_mode != null : st?.timer?.resting != null;   // both came with the command
+const startOf = () => direct() ? run : boot();
+let restarting = null, restartSay = {text: "", cls: ""};   // {was, at, failed}
 async function restartTimer() {
   const say = (text, cls = "") => { restartSay = {text, cls}; renderRestart(); };
   keepSession(true);
-  restarting = {run, at: performance.now()}; say("Restarting the timer…");
+  restarting = {was: startOf(), at: performance.now(), failed: st.cmd?.failed || 0}; say("Restarting the timer…");
   try { await command("cmd=restart"); } catch (e) { restarting = null; say(`The timer did not restart: ${e.message}.`, "bad"); }
 }
 function checkRestart() {
   if (!restarting) return;
-  if (run !== restarting.run) {
+  const refused = (st?.cmd?.failed || 0) > restarting.failed ? lostError("restart") : "";
+  if (startOf() && startOf() !== restarting.was) {
     restarting = null; hw = null;
     restartSay = safeMode() ? {text: "The timer is back, but still in safe mode. The log says why.", cls: "bad"} : {text: "The timer is back.", cls: "ok"};
     toast(restartSay.text, {ms: 5000});
-  } else if (performance.now() - restarting.at > RESTART_MS) {
-    restarting = null; restartSay = {text: "The timer has not come back. Check its power and its cable.", cls: "bad"};
+  } else if (/refused/.test(refused)) {
+    restarting = null; restartSay = {text: refused, cls: "bad"};
+  } else if (performance.now() - restarting.at > RESTART_MS()) {   // a restart it did not confirm may still have happened: waited for until now
+    restarting = null;
+    restartSay = {text: direct() ? "The timer has not come back. Check its power and its cable." : refused ? `${refused} Check the gate link and try again.`
+      : "The timer has not come back. If its start failed, LoRa stays off and it tries again after 10 minutes. With a network cable it can be reached before that.", cls: "bad"};
   } else return;
   renderRestart();
 }
 function renderRestart() {
   if (!$("rsmsg")) return;
+  $("s-restart").hidden = !canRestart();
   $("rsmsg").textContent = restartSay.text; $("rsmsg").className = `note ${restartSay.cls}`;
-  $("rsgo").disabled = !!restarting || !online() || busyState(session().state);
+  $("rsnote").textContent = racing() ? "Wait until the race is over." : "It is away for a few seconds. Its settings stay.";
+  $("rsgo").disabled = !!restarting || !online() || racing();
 }
 // The timer started again after an update: a new run.
 function restarted() {
@@ -4458,7 +4495,7 @@ let gotoSec = location.hash === "#update" || fwChain ? "update" : null;   // the
 // settings and hardware report arrive a moment later), for 3 s or until the user scrolls.
 let pinSec = null;
 function showSec(id, smooth) {
-  const pg = PAGE_OF[id] || id;
+  const pg = id === "restart" && !direct() ? "power" : PAGE_OF[id] || id;   // the base station has no System page
   openPage(pg);
   if (id !== "update") $(`s-${id}`)?.querySelectorAll("details.deep").forEach(d => { d.open = true; });   // a link here asks for the details (not the update's: its card says it)
   if (id === pg) return;   // the page itself: its top

@@ -20,7 +20,7 @@ not 30 dB under another seat at its top (that one's drone leaking in).
 
 DB = 64
 FLOOR_MS = 2000
-FLY_MS = 60000
+FLY_MS = 180000
 FLY_LONG_MS = 5000
 MERGE_MS = 300            # low again this long: the fly-through is over
 MIN_PASS_MS = 30
@@ -43,6 +43,7 @@ def settings():
 class Detect:
     def __init__(self, seats):
         self.shared = settings()
+        self.fly_ms = FLY_MS   # /mock/detect?fly_ms=
         self.seats = [{"own": False, "set": settings(), "floor": None, "peak": None, "cal": "idle",
                        "cal_at": None, "cal_err": None, "cal_floor": False, "cal_peak": None, "since": 0, "lows": [],
                        "last": [0, 0], "now": 0, **FLY} for _ in range(seats)]
@@ -87,7 +88,7 @@ class Detect:
                     s.update(floor=quiet, cal_floor=True, cal="fly", since=now_ms, **FLY)
         elif s["cal"] == "fly":
             self.fly(i, x, now_ms)
-            if s["cal"] == "fly" and now_ms - s["since"] > FLY_MS:
+            if s["cal"] == "fly" and now_ms - s["since"] > self.fly_ms:
                 s.update(cal="failed", cal_err="timeout")
 
     def fly(self, i, x, now_ms):
