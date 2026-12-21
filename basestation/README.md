@@ -227,6 +227,31 @@ undone by the bootloader, which starts the old one again. It refuses an
 upload while the timer's update or a race runs. The upload holds the gate
 link for about 20 s. The modem is not updated this way.
 
+## Offline voice pack and pilot clips (shared `spiffs` partition)
+
+The S3's `default.csv` `spiffs` data partition (`0x290000`, size `0x160000` =
+1,408 KiB) is shared directly as raw flash without a filesystem driver:
+
+| Offset (in `spiffs`) | Size | Owner / slot |
+|---|---|---|
+| `0x000000..0x0E0000` | 896 KiB (892 KiB payload) | `ota_store`: timer update package (`C5PK` header + payload) |
+| `0x0E0000..0x0E1000` | 4 KiB | `voice_store` header (`C5VP` v1: slot sizes, FNV-1a hashes, MIME types) |
+| `0x0E1000..0x13D000` | 368 KiB (376,832 B) | `/voice/pack.mp3` (`GET` / `PUT`) |
+| `0x13D000..0x140000` | 12 KiB (12,288 B) | `/voice/pack.json` (`GET` / `PUT`) |
+| `0x140000..0x160000` | 8 × 16 KiB (16,384 B each) | `/api/voice/pilot/<0..7>` (`GET` / `PUT` / `DELETE`) |
+
+Upload and verify the default Norwegian voice pack over HTTP while the base
+station is running:
+
+```sh
+python3 host/upload_voice.py --host http://192.168.7.1
+```
+
+(Or over the station's Wi-Fi at `--host http://192.168.4.1`.) The script
+uploads `firmware/webui-dev/voice-pack/voice_no_48k.{mp3,json}` via HTTP
+`PUT`, reads both back with `GET` to check exact length and bytes, and
+confirms `304 Not Modified` against the returned `ETag`.
+
 ## Building and flashing
 
 ```sh

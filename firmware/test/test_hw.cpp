@@ -84,6 +84,8 @@ static void allKnown() {
     s.gps.pps = 300;
     s.gps.ppsAgeMs.set(250);
     s.gps.ppm.set(-4.987f);
+    s.gps.latDeg.set(59.91386f);
+    s.gps.lonDeg.set(10.75224f);
     s.power.batMv.set(3844);
     s.power.batPct.set(50);
     s.power.charge = hw::Charge::Fast;
@@ -101,7 +103,8 @@ static void allKnown() {
     CHECK(got.find("\"gps\":{\"fix\":true,\"sats\":9,\"in_view\":21,"
                    "\"in_view_by\":{\"gps\":9,\"gal\":null,\"bds\":null,\"qzss\":null,\"glo\":12},"
                    "\"utc\":\"2026-12-19T20:11:55Z\",\"pps\":300,\"pps_age_ms\":250,\"ppm\":-4.99,") != std::string::npos);
-    CHECK(got.find("\"bad_sentences\":3,\"baud\":38400,\"setup\":\"no_answer\"}") != std::string::npos);
+    CHECK(got.find("\"bad_sentences\":3,\"baud\":38400,\"setup\":\"no_answer\",\"lat\":59.9139,\"lon\":10.7522}") !=
+          std::string::npos);
     CHECK(got.find("\"bat_mv\":3844,\"bat_pct\":50,\"charge\":\"fast\"") != std::string::npos);
     CHECK(got.find("\"charge_ma\":950,") != std::string::npos);
     CHECK(got.find("\"battery\":true,\"bat_mv\":3844,") != std::string::npos);
@@ -148,6 +151,17 @@ static void gpsBrief() {
     g.fix = true;
     g.sats = 9;
     CHECK(gpsJson(g) == "{\"fix\":true,\"sats\":9,\"in_view\":12,\"receiver\":\"ok\"}");
+    g.latDeg.set(59.91386f);
+    g.lonDeg.set(10.75224f);
+    CHECK(gpsJson(g) == "{\"fix\":true,\"sats\":9,\"in_view\":12,\"receiver\":\"ok\",\"lat\":59.9139,\"lon\":10.7522}");
+    // Coordinates near zero do not emit -0.0000.
+    g.latDeg.set(-0.00001f);
+    g.lonDeg.set(-0.00001f);
+    CHECK(gpsJson(g) == "{\"fix\":true,\"sats\":9,\"in_view\":12,\"receiver\":\"ok\",\"lat\":0.0000,\"lon\":0.0000}");
+    // Coordinates are omitted when fix is lost.
+    g.fix = false;
+    CHECK(gpsJson(g) == "{\"fix\":false,\"sats\":9,\"in_view\":12,\"receiver\":\"ok\"}");
+    g.fix = true;
     g.setup = hw::GpsSetup::Rejected;   // still sends: works
     CHECK(hw::brief(g).receiver == hw::GpsReceiver::Ok);
     g.nmeaAgeMs.set(hw::kGpsSilentMs + 1);
@@ -189,6 +203,8 @@ static void escapingAndLimits() {
     big.gps.pps = 4294967295u;
     big.gps.ppsAgeMs.set(4294967295u), big.gps.nmeaAgeMs.set(4294967295u);
     big.gps.ppm.set(-99999.99f);
+    big.gps.fix = true;
+    big.gps.latDeg.set(-90.0f), big.gps.lonDeg.set(-180.0f);
     big.lora.state = "error";
     big.lora.freqMhz = -2147483647;
     big.lora.noiseDbm.set(-999.9f), big.lora.lastRssiDbm.set(-999.9f);

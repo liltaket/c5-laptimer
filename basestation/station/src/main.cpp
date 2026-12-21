@@ -41,6 +41,7 @@
 #include "laprf_gate.h"
 #include "usb_guard.h"
 #include "usb_net.h"
+#include "voice_store.h"
 #include "wifi_policy.h"
 
 namespace {
@@ -428,8 +429,9 @@ void setup() {
     selfFlash::begin();
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
     laprfGate::begin(station);
-    const char* headers[] = {"If-None-Match"};
-    web.collectHeaders(headers, 1);
+    voiceStore::begin();
+    const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length"};
+    web.collectHeaders(headers, 3);
     web.on("/", HTTP_GET, servePage);
     web.on("/update", HTTP_GET, serveUpdatePage);
     web.on("/api/ota/package", HTTP_POST, uploadDone, uploadPackage);
@@ -438,6 +440,7 @@ void setup() {
     web.on("/api/state", HTTP_GET, serveApi);
     web.on("/api/cmd", HTTP_POST, serveApi);
     web.on("/api/station", serveApi);
+    voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
     web.begin();
     Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
