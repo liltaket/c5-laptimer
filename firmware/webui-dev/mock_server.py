@@ -81,10 +81,10 @@ from mock_race import Session  # noqa: E402
 # The race commands a base station names when the timer never confirmed one (base_link.cpp pageCommand).
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds"}
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
-VOICE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-pack", "voice_no_48k")
+VOICE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-pack", "voice_no")
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
 MAX_CLIP_BYTES = 16384
-PACK_LIMITS = {"/voice/pack.mp3": 376832, "/voice/pack.json": None}
+PACK_LIMITS = {"/voice/pack.mp3": 245760, "/voice/pack.json": None}
 SEATS = 8
 SCAN_MS = 20          # simulation step
 MIN_LAP_MS = 3000
@@ -305,6 +305,7 @@ class Board:
             self.station_fw, self.station_next = self.station_next[1], None
         if not self.station_old:
             out["firmware"] = dict(self.station_fw)
+            out["package_room"] = ota_package.PACKAGE_ROOM
         return out
 
     def station_flash(self, data):

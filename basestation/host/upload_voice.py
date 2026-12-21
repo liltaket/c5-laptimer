@@ -90,14 +90,17 @@ def main(argv: list[str] | None = None) -> int:
     pack_dir = _default_pack_dir()
     parser = argparse.ArgumentParser(description="Upload offline voice pack to the S3 base station.")
     parser.add_argument("--host", default="http://192.168.7.1", help="Base station URL (default: http://192.168.7.1)")
-    parser.add_argument("--mp3", type=Path, default=pack_dir / "voice_no_48k.mp3", help="Path to voice pack MP3")
-    parser.add_argument("--json", dest="manifest", type=Path, default=pack_dir / "voice_no_48k.json", help="Path to voice pack JSON")
+    parser.add_argument("--voice", choices=("no", "sv", "en"), default="no", help="Which voice (default: no)")
+    parser.add_argument("--mp3", type=Path, help="Path to another voice pack MP3")
+    parser.add_argument("--json", dest="manifest", type=Path, help="Path to its JSON")
     parser.add_argument("--timeout", type=float, default=30.0, help="HTTP request timeout in seconds")
     args = parser.parse_args(argv)
+    mp3 = args.mp3 or pack_dir / f"voice_{args.voice}.mp3"
+    manifest = args.manifest or pack_dir / f"voice_{args.voice}.json"
 
     try:
-        _upload_and_verify(args.host, "/voice/pack.mp3", args.mp3, "audio/mpeg", args.timeout)
-        _upload_and_verify(args.host, "/voice/pack.json", args.manifest, "application/json", args.timeout)
+        _upload_and_verify(args.host, "/voice/pack.mp3", mp3, "audio/mpeg", args.timeout)
+        _upload_and_verify(args.host, "/voice/pack.json", manifest, "application/json", args.timeout)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

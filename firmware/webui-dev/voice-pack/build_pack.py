@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Build the default Norwegian voice pack (no_NO-talesyntese-medium, Piper ONNX).
+"""Build the voice packs the page offers (Piper TTS): Norwegian (the default),
+Swedish and US English.
 
-Generates a single MP3 sprite + JSON manifest with tight 30 ms guard silence,
-racing-style number callouts ("12 4", no "komma"), and optional custom pilot names.
+Each is one MP3 sprite and a JSON manifest of clip times, holding everything
+the page says: numbers, lap calls and race announcements. Numbers above 19 are
+composed from the tens and the ones. Variable bit rate: the base station keeps
+the MP3 in 240 KiB (basestation/common/voice_flash.h; checked by
+basestation/test/test_voice_store.cpp).
+
+The models (<model>.onnx and .onnx.json) go in ~/.cache/piper-voices, from
+huggingface.co/rhasspy/piper-voices and, for Alma,
+huggingface.co/yeagersthlm/piper-voice-sv-alma.
 
 Usage:
     uv run --no-project --with piper-tts --with numpy python3 build_pack.py
-    uv run --no-project --with piper-tts --with numpy python3 build_pack.py --names Bruno Marcus Emma Kalle
+    uv run --no-project --with piper-tts --with numpy python3 build_pack.py --voices no --names Anna Erik
 """
 import argparse
 import json
@@ -16,44 +24,113 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from piper import PiperVoice
+from piper import PiperVoice, SynthesisConfig
 
 OUT_DIR = Path(__file__).resolve().parent
 MODEL_DIR = Path.home() / ".cache" / "piper-voices"
-MODEL_NAME = "no_NO-talesyntese-medium.onnx"
+TENS = range(20, 100, 10)
 
-NO_NUMS = [
-    "null", "en", "to", "tre", "fire", "fem", "seks", "sju", "åtte", "ni",
-    "ti", "elleve", "tolv", "tretten", "fjorten", "femten", "seksten", "sytten", "atten", "nitten",
-    "tjue", "tjueen", "tjueto", "tjuetre", "tjuefire", "tjuefem", "tjueseks", "tjuesju", "tjueåtte", "tjueni",
-    "tretti", "trettien", "trettito", "trettitre", "trettifire", "trettifem", "trettiseks", "trettisju", "trettiåtte", "trettini",
-    "førti", "førtien", "førtito", "førtitre", "førtifire", "førtifem", "førtiseks", "førtisju", "førtiåtte", "førtini",
-    "femti", "femtien", "femtito", "femtitre", "femtifire", "femtifem", "femtiseks", "femtisju", "femtiåtte", "femtini",
-]
+VOICES = {
+    "no": {
+        "name": "Norwegian",
+        "model": "no_NO-talesyntese-medium",
+        "credit": "Talesyntese voice (Piper), CC0 dataset",
+        "numbers": "null en to tre fire fem seks sju åtte ni ti elleve tolv tretten fjorten femten seksten sytten "
+                   "atten nitten",
+        "tens": "tjue tretti førti femti seksti sytti åtti nitti",
+        "pilot": "Pilot",
+        "lap": "Runde",
+        "phrases": {
+            "holeshot": "Holeshot!",
+            "fastest_lap": "Raskeste runde!",
+            "finished": "Mål!",
+            "last_lap": "Siste runde!",
+            "pilots_ready": "Piloter, klar.",
+            "final_pilots_ready": "Finale. Piloter, klar.",
+            "round": "Omgang.",
+            "time_up": "Tiden er ute. Fullfør runden.",
+            "start_cancelled": "Start avbrutt.",
+            "race_stopped": "Løpet er stoppet.",
+            "next_round": "Neste omgang om ti sekunder.",
+            "practice_started": "Trening startet.",
+            "new_session": "Ny økt.",
+            "race_finished": "Løpet er ferdig.",
+            "final_finished": "Finalen er ferdig.",
+            "wins": "vinner.",
+        },
+    },
+    "sv": {
+        "name": "Swedish",
+        "model": "sv_SE-alma-medium",
+        "credit": "Alma voice by Daniel Nylander (huggingface.co/yeagersthlm/piper-voice-sv-alma), CC BY 4.0, "
+                  "synthesized and compressed",
+        "synthesis": {"noise_scale": 0.8, "noise_w_scale": 0.6, "length_scale": 0.9},   # its model card's
+        "numbers": "noll ett två tre fyra fem sex sju åtta nio tio elva tolv tretton fjorton femton sexton sjutton "
+                   "arton nitton",
+        "tens": "tjugo trettio fyrtio femtio sextio sjuttio åttio nittio",
+        "pilot": "Pilot",
+        "lap": "Varv",
+        "phrases": {
+            "holeshot": "Holeshot!",
+            "fastest_lap": "Snabbaste varvet!",
+            "finished": "I mål!",
+            "last_lap": "Sista varvet!",
+            "pilots_ready": "Piloter, gör er redo.",
+            "final_pilots_ready": "Final. Piloter, gör er redo.",
+            "round": "Heat.",
+            "time_up": "Tiden är ute. Kör klart varvet.",
+            "start_cancelled": "Starten avbruten.",
+            "race_stopped": "Racet stoppat.",
+            "next_round": "Nästa heat om tio sekunder.",
+            "practice_started": "Träningen startad.",
+            "new_session": "Nytt pass.",
+            "race_finished": "Racet är slut.",
+            "final_finished": "Finalen är slut.",
+            "wins": "vinner.",
+        },
+    },
+    "en": {
+        "name": "English (US)",
+        "model": "en_US-joe-medium",
+        "credit": "Joe voice (Piper), CC0 dataset",
+        "numbers": "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+                   "sixteen seventeen eighteen nineteen",
+        "tens": "twenty thirty forty fifty sixty seventy eighty ninety",
+        "pilot": "Pilot",
+        "lap": "Lap",
+        "phrases": {
+            "oh": "Oh.",
+            "holeshot": "Holeshot!",
+            "fastest_lap": "Fastest lap!",
+            "finished": "Finished!",
+            "last_lap": "Last lap!",
+            "pilots_ready": "Pilots ready.",
+            "final_pilots_ready": "Final, pilots ready.",
+            "round": "Round.",
+            "time_up": "Time is up, finish your lap.",
+            "start_cancelled": "Start cancelled.",
+            "race_stopped": "Race stopped.",
+            "next_round": "Next round in ten seconds.",
+            "practice_started": "Practice started.",
+            "new_session": "New session.",
+            "race_finished": "Race finished.",
+            "final_finished": "Final finished.",
+            "wins": "wins.",
+        },
+    },
+}
 
 
-def build_vocab(names: list[str]) -> dict[str, str]:
-    clips: dict[str, str] = {}
+def build_vocab(voice: dict, names: list[str]) -> dict[str, str]:
+    numbers = voice["numbers"].split()
+    clips = {f"n_{n}": f"{word}." for n, word in enumerate(numbers)}
+    clips.update({f"n_{n}": f"{word}." for n, word in zip(TENS, voice["tens"].split(), strict=True)})
     for i in range(1, 9):
-        clips[f"pilot_{i}"] = f"Pilot {NO_NUMS[i]}."
-    clips["lap"] = "Runde."
+        clips[f"pilot_{i}"] = f"{voice['pilot']} {numbers[i]}."
+    clips["lap"] = f"{voice['lap']}."
     for i in range(1, 11):
-        clips[f"lap_{i}"] = f"Runde {NO_NUMS[i]}."
-    for n, word in enumerate(NO_NUMS):
-        clips[f"n_{n}"] = f"{word}."
-    clips.update({
-        "n_60": "seksti.", "n_70": "sytti.", "n_80": "åtti.", "n_90": "nitti.",
-        "oh": "null.",
-        "minute": "minutt.", "minutes": "minutter.",
-        "holeshot": "Holeshot!",
-        "fastest_lap": "Raskeste runde!",
-        "best_lap": "Beste runde.",
-        "new_record": "Ny rekord!",
-        "race_start": "Start!",
-        "go": "Kjør!",
-        "finished": "Mål!",
-        "leader": "Leder.",
-    })
+        clips[f"lap_{i}"] = f"{voice['lap']} {numbers[i]}."
+    clips.update(voice["phrases"])
     for nm in names:
         clean = nm.strip()
         if clean:
@@ -114,7 +191,7 @@ def first_hit(x: np.ndarray) -> int:
     return int(hits[0]) if len(hits) else 0
 
 
-def encode_sprite(wavs: dict[str, np.ndarray], sr: int, bitrate: int, out_mp3: Path, tmp: Path):
+def encode_sprite(wavs: dict[str, np.ndarray], sr: int, quality: float, out_mp3: Path, tmp: Path):
     lead = np.zeros(int(sr * 0.045), dtype=np.float32)
     guard = np.zeros(int(sr * 0.030), dtype=np.float32)
     chunks = [lead]
@@ -127,13 +204,15 @@ def encode_sprite(wavs: dict[str, np.ndarray], sr: int, bitrate: int, out_mp3: P
             fa = cur + first_hit(y)
         chunks.extend([y, guard])
         cur += len(y) + len(guard)
+    # Some decoders (Firefox) cut a little off the end: not off the last word.
+    chunks.append(np.zeros(int(sr * 0.070), dtype=np.float32))
 
     wav_in = tmp / f"{out_mp3.stem}.wav"
     write_wav_s16(wav_in, np.concatenate(chunks), sr)
     subprocess.run(
         [
-            "lame", "--quiet", "--cbr",
-            "-b", str(bitrate),
+            "lame", "--quiet",
+            "-V", str(quality),
             "-m", "m",
             "--resample", "24",
             "--noreplaygain",
@@ -155,46 +234,49 @@ def encode_sprite(wavs: dict[str, np.ndarray], sr: int, bitrate: int, out_mp3: P
     return spans, round(dur, 3), out_mp3.stat().st_size
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--names", nargs="*", default=[], help="Optional pilot names to bake into the sprite")
-    ap.add_argument("--bitrates", nargs="*", type=int, default=[48], help="CBR MP3 bitrates (kbps)")
-    args = ap.parse_args()
-
-    model_path = MODEL_DIR / MODEL_NAME
+def build(vid: str, names: list[str], quality: float) -> None:
+    spec = VOICES[vid]
+    model_path = MODEL_DIR / f"{spec['model']}.onnx"
     if not model_path.exists():
-        raise SystemExit(f"Missing {model_path} — download no_NO-talesyntese-medium.onnx from rhasspy/piper-voices")
-
+        raise SystemExit(f"Missing {model_path} (see the top of this file)")
     voice = PiperVoice.load(str(model_path))
-    vocab = build_vocab(args.names)
+    config = SynthesisConfig(**spec["synthesis"]) if "synthesis" in spec else None
     wavs: dict[str, np.ndarray] = {}
     sr = 22050
-    for k, text in vocab.items():
-        chunks = list(voice.synthesize(text))
+    for k, text in build_vocab(spec, names).items():
+        chunks = list(voice.synthesize(text, syn_config=config))
         sr = chunks[0].sample_rate
         wavs[k] = trim_and_normalize(np.concatenate([c.audio_float_array for c in chunks]), sr)
 
+    out_mp3 = OUT_DIR / f"voice_{vid}.mp3"
     with tempfile.TemporaryDirectory() as td:
-        tmp = Path(td)
-        for br in args.bitrates:
-            out_mp3 = OUT_DIR / f"voice_no_{br}k.mp3"
-            out_json = OUT_DIR / f"voice_no_{br}k.json"
-            spans, dur, nbytes = encode_sprite(wavs, sr, br, out_mp3, tmp)
-            manifest = {
-                "id": f"no_talesyntese_{br}k",
-                "lang": "no",
-                "voice": "no_NO-talesyntese-medium",
-                "format": "mp3",
-                "bitrateKbps": br,
-                "sampleRate": 24000,
-                "style": "12_4",
-                "file": out_mp3.name,
-                "durationSec": dur,
-                "bytes": nbytes,
-                "clips": spans,
-            }
-            out_json.write_text(json.dumps(manifest, separators=(",", ":")))
-            print(f"Wrote {out_mp3.name}: {nbytes:,} B ({nbytes/1024:.1f} KiB), {dur:.1f}s, {len(spans)} clips")
+        spans, dur, nbytes = encode_sprite(wavs, sr, quality, out_mp3, Path(td))
+    spans.setdefault("oh", spans["n_0"])   # where zero is also "oh", one recording
+    manifest = {
+        "id": vid,
+        "name": spec["name"],
+        "lang": vid,
+        "voice": spec["model"],
+        "credit": spec["credit"],
+        "format": "mp3",
+        "sampleRate": 24000,
+        "file": out_mp3.name,
+        "durationSec": dur,
+        "bytes": nbytes,
+        "clips": spans,
+    }
+    (OUT_DIR / f"voice_{vid}.json").write_text(json.dumps(manifest, separators=(",", ":"), ensure_ascii=False))
+    print(f"Wrote {out_mp3.name}: {nbytes:,} B ({nbytes/1024:.1f} KiB), {dur:.1f}s, {len(spans)} clips")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--voices", nargs="*", choices=VOICES, default=list(VOICES))
+    ap.add_argument("--names", nargs="*", default=[], help="Optional pilot names to bake into the sprite")
+    ap.add_argument("--quality", type=float, default=8, help="LAME VBR quality, -V (lower is better and larger)")
+    args = ap.parse_args()
+    for vid in args.voices:
+        build(vid, args.names, args.quality)
 
 
 if __name__ == "__main__":
