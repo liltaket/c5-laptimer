@@ -163,7 +163,7 @@ bool Updater::start(uint32_t nowMs, const char** why) {
     rate_ = 0;
     rateMs_ = rateBytes_ = 0;
     holdUntilMs_ = 0;
-    aborted_ = false;
+    aborted_ = abortOwed_ = false;
     link_.quiet(true);
     step_ = Step::Idle;
     log(nowMs, "update of %s", manifest_[0].version);
@@ -208,8 +208,9 @@ void Updater::fail(uint32_t nowMs, const char* why) {
     // A timer in update mode (or on the way) is told to leave it.
     if (!aborted_ && (inUpdate || failedAt_ == Step::Restart || failedAt_ == Step::Prepare ||
                       failedAt_ == Step::Fast || failedAt_ == Step::Send || failedAt_ == Step::Verify)) {
-        aborted_ = true;
-        link_.command(gate::kCmdOtaAbort, nullptr, 0, nowMs);
+        aborted_ = abortOwed_ = true;
+        abortBoot_ = link_.boot();
+        ask(gate::kCmdOtaAbort, nullptr, 0, nowMs);
     }
     link_.quiet(false);
 }
@@ -422,6 +423,16 @@ void Updater::tick(uint32_t nowMs) {
             break;
         }
         if (nowMs - stepMs_ > kSettleMs + kConfirmMs) fail(nowMs, "the timer did not keep the new image");
+        break;
+    case Step::Failed:
+        // The abort may have been lost with the link (a command expires
+        // after kCmdExpireMs): told again until the timer starts anew or
+        // answers out of update mode.
+        if (!abortOwed_) break;
+        if (link_.boot() != abortBoot_ || (fresh() && link_.otaBoot() == link_.boot() && !i.updateMode))
+            abortOwed_ = false;
+        else if (link_.linkUp(nowMs) && !link_.pendingCommands() && nowMs - askMs_ >= kAbortAgainMs)
+            ask(gate::kCmdOtaAbort, nullptr, 0, nowMs);
         break;
     default:
         break;
