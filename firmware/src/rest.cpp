@@ -5,10 +5,12 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "gps.h"
 #include "leds.h"
 #include "power.h"
 #include "radio.h"
 #include "rest_logic.h"
+#include "saving.h"
 
 namespace rest {
 namespace {
@@ -20,6 +22,7 @@ Policy policy;
 Sentinel sentinel;
 bool resting = false;
 bool batteryOnly = false, cable = false, low = false;
+hw::SavingSettings settings;
 int64_t sourceReadUs = -kSourceUs;
 int64_t sinceUs = 0;
 uint32_t looks = 0;
@@ -33,6 +36,9 @@ void readSource(int64_t nowUs) {
     power::snapshot(p);
     batteryOnly = power::batteryOnly();
     cable = eth::online();
+    const hw::SavingSettings was = settings;
+    settings = saving::get();
+    if (resting && settings.gpsSleep != was.gpsSleep) gps::setAsleep(settings.gpsSleep);
     if (p.low != low) {
         low = p.low;
         if (resting) leds::setLights(restLights());
@@ -46,13 +52,15 @@ void enter(int64_t nowUs) {
     sentinel.reset();
     leds::setLights(restLights());
     radio::sleep();
-    ESP_LOGW(kTag, "resting: on battery, no cable, nothing for %d min; the scan looks %d times a second",
-             (int)(kIdleUs / 60000000), (int)(1000000 / kLookUs));
+    if (settings.gpsSleep) gps::setAsleep(true);
+    ESP_LOGW(kTag, "resting: on battery, no cable, nothing for %u min; the scan looks %u times a second%s",
+             settings.restMin, settings.looksPerS, settings.gpsSleep ? ", GPS asleep" : "");
 }
 
 void leave(int64_t nowUs, const char* why) {
     resting = false;
     radio::wake();
+    gps::setAsleep(false);
     leds::setLights(leds::Lights::All);
     ESP_LOGW(kTag, "awake: %s, after %lld s at rest (%lu looks)", why, (long long)((nowUs - sinceUs) / 1000000),
              (unsigned long)looks);
@@ -62,10 +70,15 @@ void leave(int64_t nowUs, const char* why) {
 
 bool step(int64_t nowUs, bool raceRunning) {
     readSource(nowUs);
-    bool want = policy.step(nowUs, batteryOnly, cable, raceRunning);
+    bool want = policy.step(nowUs, settings.rest && batteryOnly, cable, raceRunning,
+                            (int64_t)settings.restMin * 60 * 1000000);
     if (want && !resting) enter(nowUs);
     else if (!want && resting)
-        leave(nowUs, raceRunning ? "a race" : !batteryOnly ? "outside power" : cable ? "a network cable" : "?");
+        leave(nowUs, raceRunning      ? "a race"
+                     : !settings.rest ? "rest turned off"
+                     : !batteryOnly   ? "outside power"
+                     : cable          ? "a network cable"
+                                      : "a longer rest time");
     return resting;
 }
 
@@ -92,7 +105,7 @@ void look(scan::Core& scan, const laprf::Core& core) {
         }
     }
     radio::sleep();
-    const int64_t left = kLookUs - (esp_timer_get_time() - start);
+    const int64_t left = 1000000 / settings.looksPerS - (esp_timer_get_time() - start);
     if (left > 0) vTaskDelay(pdMS_TO_TICKS((left + 999) / 1000));
 }
 

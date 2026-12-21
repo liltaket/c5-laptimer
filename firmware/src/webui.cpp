@@ -28,6 +28,8 @@
 #include "gps.h"
 #include "laprf_usb.h"
 #include "power.h"
+#include "saving.h"
+#include "saving_logic.h"
 #include "power_logic.h"
 #include "race.h"
 #include "timing.h"
@@ -313,7 +315,9 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
 // POST /api/cmd: cmd=start&delay=ms | cmd=stop |
 // cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89], checked as a base station's
 // seat command is (gate::setSlotArgs) | cmd=power[&charge=0|1][&max_ma=]
-// [&full_mv=], what is left out unchanged | cmd=poweroff, on battery only.
+// [&full_mv=], what is left out unchanged | cmd=poweroff, on battery only |
+// cmd=saving[&rest=0|1][&rest_min=][&looks_per_s=][&eth_off=0|1]
+// [&gps_sleep=0|1], what is left out unchanged.
 
 esp_err_t cmd(httpd_req_t* req) {
     char form[160], name[12];
@@ -338,6 +342,16 @@ esp_err_t cmd(httpd_req_t* req) {
         return replyOk(req, power::setSettings(ps), powerlogic::kSettingsRange);
     }
     if (!strcmp(name, "poweroff")) return replyOk(req, power::turnOff(), "not on battery");
+    if (!strcmp(name, "saving")) {
+        hw::SavingSettings v = saving::get();
+        long n;
+        if (intField(form, "rest", &n)) v.rest = n != 0;
+        if (intField(form, "rest_min", &n)) v.restMin = (uint16_t)(n < 0 ? 0 : n > 65535 ? 65535 : n);
+        if (intField(form, "looks_per_s", &n)) v.looksPerS = (uint8_t)(n < 0 ? 0 : n > 255 ? 255 : n);
+        if (intField(form, "eth_off", &n)) v.ethOff = n != 0;
+        if (intField(form, "gps_sleep", &n)) v.gpsSleep = n != 0;
+        return replyOk(req, saving::set(v), saving::kRange);
+    }
     if (strcmp(name, "slot")) return replyOk(req, false, "unknown cmd");
     long seat, on, mhz, t, g = 255;
     if (!intField(form, "seat", &seat) || !intField(form, "on", &on) || !intField(form, "mhz", &mhz) ||

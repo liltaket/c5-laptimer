@@ -29,6 +29,7 @@
 #include "hwapi.h"
 #include "lwip/sockets.h"
 #include "power.h"
+#include "saving.h"
 #include "timing.h"
 
 namespace eth {
@@ -223,7 +224,7 @@ bool phyOn = true;   // the PHY starts powered (the driver's start)
 
 void phyStep(int64_t now) {
     const bool wasProbe = phyPolicy.probing();
-    const bool want = phyPolicy.step(now, power::batteryOnly(), linkUp);
+    const bool want = phyPolicy.step(now, power::batteryOnly() && saving::get().ethOff, linkUp);
     if (want == phyOn) return;
     if (!setPhyPowered(want)) {
         static int64_t loggedUs = -60000000;   // a failure at most once a minute; tried again every step
@@ -241,7 +242,7 @@ void phyStep(int64_t now) {
         ESP_LOGW(kTag, "on battery with no cable: Ethernet powered down, looks for a cable every %lld s (%lu looks so far)",
                  (long long)((ethpower::kAsleepUs + ethpower::kProbeUs) / 1000000), (unsigned long)phyPolicy.probes());
     else if (want && !phyPolicy.probing())
-        ESP_LOGW(kTag, "outside power: Ethernet powered up (%lu looks for a cable)", (unsigned long)phyPolicy.probes());
+        ESP_LOGW(kTag, "outside power or the setting off: Ethernet powered up (%lu looks for a cable)", (unsigned long)phyPolicy.probes());
 }
 
 bool imageOnTrial() {

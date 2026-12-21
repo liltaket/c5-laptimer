@@ -21,6 +21,7 @@
 #include "periph.h"
 #include "race.h"
 #include "radio.h"
+#include "saving.h"
 #include "scan_core.h"
 #include "sdkconfig.h"
 #include "timing.h"
@@ -143,6 +144,7 @@ extern "C" void app_main(void) {
     // The cells have no protection board: the charge limits and the
     // low-battery cut-off run in every mode, safe mode included.
     power::begin();
+    saving::begin();   // before Ethernet and rest read the settings
     periph::start();   // peripherals: polls what has begun, safe mode too
     heap("charger");
     if (c5lt::safeMode()) {

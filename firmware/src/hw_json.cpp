@@ -111,13 +111,14 @@ const char* setupName(GpsSetup s) {
         case GpsSetup::Rejected: return "rejected";
         case GpsSetup::NoAnswer: return "no_answer";
         case GpsSetup::NoData: return "no_data";
+        case GpsSetup::Asleep: return "asleep";
         default: return nullptr;
     }
 }
 
 GpsBrief brief(const Gps& g) {
     GpsBrief b;
-    if (g.setup == GpsSetup::Unknown) return b;
+    if (g.setup == GpsSetup::Unknown || g.setup == GpsSetup::Asleep) return b;
     b.fix = g.fix;
     b.sats.set(g.sats);
     b.inView = g.inView;
@@ -248,6 +249,18 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
             w.str("slot", y.slot);
             w.str("reset", y.reset);
             w.num("scan_per_s", y.scanPerS);
+            w.close();
+            break;
+        }
+        case 5: {
+            const SavingSettings& v = s.saving;
+            w.comma();
+            w.open("saving");
+            w.boolean("rest", v.rest);
+            w.num("rest_min", (long long)v.restMin);
+            w.num("looks_per_s", (long long)v.looksPerS);
+            w.boolean("eth_off", v.ethOff);
+            w.boolean("gps_sleep", v.gpsSleep);
             w.close();
             w.raw("}");
             break;

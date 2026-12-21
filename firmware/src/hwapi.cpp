@@ -20,6 +20,7 @@
 #include "leds.h"
 #include "lora.h"
 #include "power.h"
+#include "saving.h"
 #include "timing.h"
 
 namespace hwapi {
@@ -52,6 +53,7 @@ bool scanRate(uint32_t* perS) {
 
 void collect(hw::Snapshot& s) {
     power::snapshot(s.power);
+    s.saving = saving::get();
     gps::snapshot(s.gps);
     lora::snapshot(s.lora);
 

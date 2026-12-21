@@ -2,6 +2,7 @@
 #include <stdio.h>
 
 #include "rest_logic.h"
+#include "saving_logic.h"
 
 static int checks, fails;
 #define CHECK(c)                                                    \
@@ -13,43 +14,43 @@ static int checks, fails;
         }                                                           \
     } while (0)
 
-using rest::kIdleUs;
 constexpr int64_t kS = 1000000;
+constexpr int64_t kIdleUs = 15 * 60 * kS;   // the default setting
 constexpr int kNoise = 116;        // the scan's idle reading
 constexpr int kThreshold = 575;    // 2300 wire units, the startup threshold
 
 // Only on battery, with no cable and no race, after kIdleUs of nothing.
 static void whenToRest() {
     rest::Policy p;
-    CHECK(!p.step(0, true, false, false));
-    CHECK(!p.step(kIdleUs - 1, true, false, false));
-    CHECK(p.step(kIdleUs, true, false, false) && p.resting());
+    CHECK(!p.step(0, true, false, false, kIdleUs));
+    CHECK(!p.step(kIdleUs - 1, true, false, false, kIdleUs));
+    CHECK(p.step(kIdleUs, true, false, false, kIdleUs) && p.resting());
 
     // Outside power, a cable or a race wakes it at once and starts the wait again.
-    CHECK(!p.step(kIdleUs + kS, false, false, false));
-    CHECK(!p.step(2 * kIdleUs, true, false, false));
-    CHECK(p.step(2 * kIdleUs + kS, true, false, false));
-    CHECK(!p.step(2 * kIdleUs + 2 * kS, true, true, false));
-    CHECK(!p.step(3 * kIdleUs + kS, true, false, false));
-    CHECK(p.step(3 * kIdleUs + 2 * kS, true, false, false));
-    CHECK(!p.step(3 * kIdleUs + 3 * kS, true, false, true));
-    CHECK(!p.step(5 * kIdleUs, true, false, true));   // never during a race
+    CHECK(!p.step(kIdleUs + kS, false, false, false, kIdleUs));
+    CHECK(!p.step(2 * kIdleUs, true, false, false, kIdleUs));
+    CHECK(p.step(2 * kIdleUs + kS, true, false, false, kIdleUs));
+    CHECK(!p.step(2 * kIdleUs + 2 * kS, true, true, false, kIdleUs));
+    CHECK(!p.step(3 * kIdleUs + kS, true, false, false, kIdleUs));
+    CHECK(p.step(3 * kIdleUs + 2 * kS, true, false, false, kIdleUs));
+    CHECK(!p.step(3 * kIdleUs + 3 * kS, true, false, true, kIdleUs));
+    CHECK(!p.step(5 * kIdleUs, true, false, true, kIdleUs));   // never during a race
 
     // Never on outside power, however long.
     rest::Policy q;
-    CHECK(!q.step(10 * kIdleUs, false, false, false));
-    CHECK(!q.step(20 * kIdleUs, true, true, false));
+    CHECK(!q.step(10 * kIdleUs, false, false, false, kIdleUs));
+    CHECK(!q.step(20 * kIdleUs, true, true, false, kIdleUs));
 }
 
 // A pass or a command wakes it and starts the wait again.
 static void activityWakes() {
     rest::Policy p;
-    CHECK(p.step(kIdleUs, true, false, false));
+    CHECK(p.step(kIdleUs, true, false, false, kIdleUs));
     p.activity(kIdleUs + kS);
     CHECK(!p.resting());
-    CHECK(!p.step(kIdleUs + 2 * kS, true, false, false));
-    CHECK(!p.step(2 * kIdleUs, true, false, false));
-    CHECK(p.step(2 * kIdleUs + kS, true, false, false));
+    CHECK(!p.step(kIdleUs + 2 * kS, true, false, false, kIdleUs));
+    CHECK(!p.step(2 * kIdleUs, true, false, false, kIdleUs));
+    CHECK(p.step(2 * kIdleUs + kS, true, false, false, kIdleUs));
 }
 
 // Looks at noise never wake it, whatever its spread.
@@ -120,7 +121,54 @@ static void resetForgets() {
     CHECK(!s.look(0, kNoise + 320, kThreshold));   // the new reference, not a second strong look
 }
 
+// Another rest time applies at once.
+static void otherIdle() {
+    rest::Policy p;
+    CHECK(!p.step(59 * kS, true, false, false, 60 * kS));
+    CHECK(p.step(60 * kS, true, false, false, 60 * kS));
+    CHECK(!p.step(61 * kS, true, false, false, 2 * 60 * kS));   // made longer: awake again
+    CHECK(p.step(120 * kS, true, false, false, 2 * 60 * kS));
+}
+
+// The settings' limits and defaults.
+static void settings() {
+    hw::SavingSettings s;
+    CHECK(saving::valid(s) && s.rest && s.restMin == 15 && s.looksPerS == 4 && s.ethOff && s.gpsSleep);
+    s.restMin = 0;
+    CHECK(!saving::valid(s));
+    s.restMin = 240;
+    CHECK(saving::valid(s));
+    s.restMin = 241;
+    CHECK(!saving::valid(s));
+    s.restMin = 1;
+    s.looksPerS = 0;
+    CHECK(!saving::valid(s));
+    s.looksPerS = 9;
+    CHECK(!saving::valid(s));
+    s.looksPerS = 8;
+    CHECK(saving::valid(s));
+}
+
+// At the fastest looks the noise creeps up fastest: a drone flying in at
+// 1 dB/s still wakes the timer within 15 s.
+static void fastLooksApproach() {
+    rest::Sentinel s;
+    s.reset();
+    for (int i = 0; i < 20; ++i) s.look(0, kNoise, kThreshold);
+    int level = kNoise, looks = 0;
+    bool woke = false;
+    while (!woke && level < kThreshold) {
+        level += 2;   // 16 a second at 8 looks a second
+        ++looks;
+        woke = s.look(0, level, kThreshold);
+    }
+    CHECK(woke && looks < saving::kMaxLooks * 15);
+}
+
 int main() {
+    otherIdle();
+    settings();
+    fastLooksApproach();
     whenToRest();
     activityWakes();
     noiseSleeps();
