@@ -192,7 +192,7 @@ void poll() {
     if (ok && ((r.status >> 5) != (loggedStatus >> 5) || r.faults != loggedFaults)) {
         uint8_t reg03 = 0;
         bool have03 = read(0x03, &reg03);
-        char reg03Text[24] = "REG03 unread";
+        char reg03Text[32] = "REG03 unread";   // "REG03 0xFF (OTG_CONFIG 1)" and its end
         if (have03) snprintf(reg03Text, sizeof reg03Text, "REG03 0x%02X (OTG_CONFIG %d)", reg03, (reg03 >> 5) & 1);
         ESP_LOGW(kTag, "VBUS_STAT %u (%s), VBUS %d mV, battery %d mV, %s, faults 0x%02X", r.status >> 5,
                  onBattery ? "battery" : "outside power", powerlogic::busMv(r.bus), powerlogic::batteryMv(r.bat),
