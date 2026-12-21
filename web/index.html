@@ -230,6 +230,8 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .rtabs button{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;font-size:13px;font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .rtabs button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line)}
 .rtabs small{font-size:11px;color:var(--ink-3);margin-left:-2px}
+.rtabs .off{text-decoration:line-through;color:var(--ink-3)!important}
+.lnk{color:var(--ink);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;margin-left:6px;white-space:nowrap} .lnk:hover{text-decoration-color:currentColor} .touch .lnk{padding:8px 4px;margin:-8px 0 -8px 4px}
 .rtabs .live{width:6px;height:6px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}
 .sess-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px}
 #sesshead .seg{min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}
@@ -1198,6 +1200,14 @@ function finalWho() {
 }
 const sessKey = (S = session(), b = boot()) => `${b}:${S.session ?? "local"}`;
 const lineupOf = rd => rd ? rd.who ? {s: rd.who, l: rd.heat} : lineups[sessKey()]?.r[rd.n] : null;
+// A round discarded here, such as a false start: left out of the session, the final and the CSV.
+const discarded = rd => !!lineups[sessKey()]?.off?.[rd?.n];
+function discardRound(n, off) {
+  const S = session(), key = sessKey(S), L = lineups[key] ||= {at: Date.now(), r: {}}, h = L.r[n]?.h;
+  L.off = {...L.off, [n]: off};
+  if (h != null && S.rounds.at(-1)?.n === n) prefs.heatNext = off ? h : (h + 1) % prefs.heats.length;   // flown again, or done after all
+  saveLineups(); savePrefs(); renderTiming();
+}
 const whoList = who => Object.entries(who).map(([seat, p]) => ({...p, seat: +seat, on: true, key: p.id || `s${seat}`}));
 // Who flew a round. With heats, one this page has no line-up for goes by its channels: it never guesses.
 function roundPilots(rd) {
@@ -1437,7 +1447,7 @@ function raceView() {
 }
 // The session over its finished qualifying rounds, ranked the format's way.
 function sessionView(S = {...session(), format: fmtNow()}, ctx) {
-  const qs = S.rounds.filter(r => !r.final && r.end_ms != null), rank = S.format.rank;
+  const qs = S.rounds.filter(r => !r.final && r.end_ms != null && !(ctx ? r.off : discarded(r))), rank = S.format.rank;
   const by = new Map();   // by pilot, whatever heat or channel they flew
   for (const rd of qs) for (const r of roundView(rd, ctx).rows) {
     if (!r.in) continue;
@@ -1484,14 +1494,14 @@ function startRace(final) {
 }
 const stopRace = (act = "stop") => raceCommand("cmd=stop", {act});
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
-function sessionData(S = session(), b = boot(), ps = pilots(), off = utcOff) {
-  const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {};
-  return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: off, rank: S.format.rank, rounds: S.rounds.map(r => ({...r, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {})})),
+function sessionData(S = session(), b = boot(), ps = pilots(), utc = utcOff) {
+  const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
+  return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: utc, rank: S.format.rank, rounds: S.rounds.map(r => ({...r, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {}), ...(off[r.n] ? {off: true} : {})})),
     pilots: ps.map(p => ({seat: p.seat, name: p.name, mhz: p.mhz, c: p.c, id: p.id, key: p.key})),
     passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms])};
 }
 function archiveSession(data) {
-  if (!data.rounds.some(r => r.end_ms != null)) return;
+  if (!data.rounds.some(r => r.end_ms != null && !r.off)) return;
   let list = []; try { list = JSON.parse(localStorage.getItem(ARCHIVE) || "[]"); } catch (e) {}
   list = [data, ...list.filter(d => d.key !== data.key)];   // a session kept again replaces the older copy
   try { localStorage.setItem(ARCHIVE, JSON.stringify(list.slice(0, 20))); } catch (e) { toast("This browser has no room to keep the session"); }
@@ -1503,7 +1513,7 @@ function sessionCsv(d) {
   const ctx = archCtx(d);
   const q = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v;
   const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat"];
-  for (const rd of d.rounds) for (const r of roundView(rd, ctx).rows) r.lapAt.forEach((l, i) => lines.push([rd.n, rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
+  for (const rd of d.rounds) if (!rd.off) for (const r of roundView(rd, ctx).rows) r.lapAt.forEach((l, i) => lines.push([rd.n, rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
     (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || ""].join(",")));
   return lines.join("\n") + "\n";
 }
@@ -1681,7 +1691,8 @@ function renderTiming() {
   if (boardKey !== key) { boardKey = key; rowLaps.clear(); }
   morph($("cols"), (sess ? ["", "Pilot", rankName, f.rank === "best" ? "Laps" : "Best lap", "Rounds", "Gap"] : ["", "Pilot", "This lap", "Last lap", "Best", "Average", "Total", "Gap"]).map(h => `<span>${h}</span>`).join(""));
   $("lbh").textContent = sess ? "Session" : rd ? roundName(rd, S) : "Leaderboard";
-  $("lbsub").textContent = sess ? `By ${rankName.toLowerCase()}, over the finished rounds` : rd ? cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`) : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "";
+  const sub = sess ? `By ${rankName.toLowerCase()}, over the finished rounds` : rd ? cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`) : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "", off = !sess && !S.local && discarded(rd);
+  morph($("lbsub"), `${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && !S.local && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
   morph($("rtabs"), roundTabs(S));
   const tabs = $("rtabs").firstElementChild;   // many rounds scroll; the newest is in view
   if (tabs && tabs.dataset.n !== String(S.rounds.length)) { tabs.dataset.n = S.rounds.length; tabs.scrollLeft = tabs.scrollWidth; }
@@ -1699,7 +1710,7 @@ function roundTabs(S) {
   if (S.local || !S.rounds.length && !archived().length) return "";   // a new session still reaches the ones kept before
   const sel = roundSel === "session" ? "session" : (shownRound(S)?.n ?? null);
   return `<div class="rtabs" role="group" aria-label="Round shown"><button data-round="session" aria-pressed="${sel === "session"}">Session</button>${S.rounds.map(r =>
-    `<button data-round="${r.n}" aria-pressed="${sel === r.n}">${r.final ? "Final" : `R${r.n}`}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live" aria-label="running"></i>` : ""}</button>`).join("")}</div>`;
+    `<button data-round="${r.n}" ${discarded(r) ? `class="off" aria-label="Round ${r.n}, discarded"` : ""} aria-pressed="${sel === r.n}">${r.final ? "Final" : `R${r.n}`}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live" aria-label="running"></i>` : ""}</button>`).join("")}</div>`;
 }
 function renderSessionHead() { keepFocus(drawSessionHead); }
 function drawSessionHead() {
@@ -1735,14 +1746,15 @@ function renderPanel() {
   }
   // Idle, or waiting for auto-start: the last round's result, then the format and the next start.
   const waiting = S.state === "waiting", done = !waiting && cur?.end_ms != null ? roundView(cur) : null, w = done?.rows[0], over = done && roundOver(done);
-  const left = done ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name} ${over ? "finished in" : "stopped at"} ${mmss(cur.end_ms - cur.start)}</span></span>
+  const left = done && !S.local && discarded(cur) ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name}</span></span><b class="w">Discarded</b></div>`
+    : done ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name} ${over ? "finished in" : "stopped at"} ${mmss(cur.end_ms - cur.start)}</span></span>
       <b class="w">${w?.n ? `${esc(w.p.name)} ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
     : clock("", !linked ? "The timer cannot be reached" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !pilots().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${hereNow().length}<small>in ${prefs.heats.length} heats</small>` : pilots().length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
   const canStart = linked && !receiverDown() && pilots().length && !ltRace && !busyAct, starting = busyAct?.act === "start";
-  const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null);
+  const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
   if (!finalLaps) finalLaps = f.laps;
   if (racePop === "final" && !qualified) racePop = null;
   const pop = (id, lbl, body) => `<div class="rules"><button class="cta ghost" data-racepop="${id}" aria-expanded="${racePop === id}">${lbl}</button><div class="rulespop" ${racePop === id ? "" : "hidden"}>${body}</div></div>`;
@@ -1861,7 +1873,7 @@ function renderBoard() {
 // One pilot's laps in the round shown, or in every finished round of the session: {r: the pilot's numbers, items: laps and headings}.
 function raceLaps(who) {
   const S = session(), sess = roundSel === "session" && !S.local, one = shownRound(S);
-  const views = (sess ? S.rounds.filter(r => !r.final && r.end_ms != null) : one ? [one] : []).map(rd => roundView(rd));
+  const views = (sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r)) : one ? [one] : []).map(rd => roundView(rd));
   const items = []; let all = [], best3 = 0, isFast = false, p = null;
   for (const v of views) {
     const r = v.rows.find(x => x.p.key === who); if (r) p = r.p; if (!r?.in) continue;
@@ -4316,6 +4328,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-auto]"))) { if (!el.disabled) setFormat({auto: +el.dataset.auto}); return; }
   if ((el = d("[data-srank]"))) { if (!el.disabled) setFormat({rank: el.dataset.srank}); return; }
   if ((el = d("[data-round]"))) { roundSel = el.dataset.round === "session" ? "session" : +el.dataset.round; renderTiming(); return; }
+  if ((el = d("[data-off]"))) { const n = +el.dataset.off; discardRound(n, !discarded({n})); return; }
   if ((el = d("[data-arch]"))) { const dd = archived()[+el.dataset.arch]; if (dd) download(csvName(dd), sessionCsv(dd)); return; }
   if ((el = d("[data-cstep]"))) {
     const k = el.dataset.cstep, [lo, hi, step] = k === "minLap" ? [1000, 60000, 500] : [10000, 600000, 10000];
