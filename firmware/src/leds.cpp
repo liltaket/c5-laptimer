@@ -182,15 +182,18 @@ Settings snapshot() {
 
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-// The charger starts charging a second or two after outside power comes, and
-// until then reports not charging: shown as is, that would put the white
-// "not charging" gauge between the dark ring and the green one. So for this
-// long after outside power comes, not charging with charging on is shown
-// as charging.
-constexpr uint32_t kChargeStartMs = 6000;
+// The charger can take several seconds after outside power comes to start
+// charging, and until then reports not charging: shown as is, that would put
+// the white "not charging" gauge between the dark ring and the green one. So
+// for this long after outside power comes, not charging with charging on is
+// shown as charging.
+constexpr uint32_t kChargeStartMs = 10000;
 // At start (or when outside power comes) wait this long at most for the
-// power source and charger state (two 2 s power polls).
+// power source and charger state (two 2 s power polls), or up to
+// kChargeWaitMs when charging is enabled and a battery above 3.9 V may just
+// be waiting for the charger to start.
 constexpr uint32_t kSourceWaitMs = 4000;
+constexpr uint32_t kChargeWaitMs = 10000;
 
 bool outside(const hw::Power& p) { return p.source == hw::Source::Poe || p.source == hw::Source::Usb; }
 
@@ -316,10 +319,14 @@ void task(void*) {
         wasOutside = ext;
         // Wait until we know whether a battery is fitted or charging (not just
         // that the charger answered), so a cold boot with a battery above
-        // 3.9 V does not fade in blue before the charger starts.
+        // 3.9 V does not fade in blue before the charger starts. When charging
+        // is enabled and battery presence is still unsure, wait up to
+        // kChargeWaitMs so a slow charger start does not flash blue or white.
+        const bool maybeCharging = p.settings.charge && p.charge == hw::Charge::None && !p.battery.known;
+        const uint32_t waitLimitMs = maybeCharging ? kChargeWaitMs : kSourceWaitMs;
         const bool powerReady = p.charge == hw::Charge::Pre || p.charge == hw::Charge::Fast ||
                                 (p.charge != hw::Charge::Unknown && p.battery.known);
-        if (ext && waiting && (powerReady || now - waitStartMs >= kSourceWaitMs)) {
+        if (ext && waiting && (powerReady || now - waitStartMs >= waitLimitMs)) {
             if (!sentDark && sendDark()) sentDark = true, sentMs = now;
             waiting = false;
             st->player.fadeIn(now);
@@ -365,7 +372,8 @@ void task(void*) {
             // Before the power source and charger state are known (within
             // kSourceWaitMs), re-send dark regularly to clear any late
             // power-on latch.
-            const bool bootWindow = (ext ? now - waitStartMs : now - startMs) < kSourceWaitMs;
+            const uint32_t bootLimitMs = ext ? waitLimitMs : kSourceWaitMs;
+            const bool bootWindow = (ext ? now - waitStartMs : now - startMs) < bootLimitMs;
             if (!sentDark || (bootWindow && now - sentMs >= kBootDarkMs)) {
                 if (sendDark()) sentDark = true, sentMs = now;
                 memset(st->pixels, 0, sizeof st->pixels);
