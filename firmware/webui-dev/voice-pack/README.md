@@ -24,4 +24,7 @@ GitHub: the browser keeps it and hands it to the station. The download is pinned
 commit that added the files (`VOICE_PACKS` in `web/index.html`): move the pin
 after rebuilding a pack. `BACKUP_VOICE` there picks which one.
 
+A pilot without a recording is "pilot 3", by channel. With heats that number would be
+another person each round, so the pack then gives the lap without a name.
+
 The timer buzzer stays off.
