@@ -9,9 +9,10 @@ this branch; no radio test was run for it.
 has, but not at the link's current setting: SF10 at 406 kHz needs about an
 hour for a full image. A short-range fast mode (FLRC 650 kb/s or LoRa SF6 at
 1625 kHz, both ends a few metres to some tens of metres apart) brings a
-compressed full image to about a minute and a delta to seconds. Worth doing
-only if the timer is updated at the track without a cable; at home Ethernet
-(`POST /update`, about 12 s) stays the way.
+compressed full image to about a minute and a delta to seconds, from any
+computer on the base station's USB. Bluetooth and the base station's Wi-Fi
+cannot reach the timer (no 2.4 GHz antenna); the timer's own 5 GHz Wi-Fi can,
+and would be as fast as Ethernet, but is untested on this board (section 5).
 
 ## 1. Is it possible?
 
@@ -140,7 +141,32 @@ stranger could at most start or break off an update, not install one.
 | Link, fast mode | about 1 min; delta seconds | the base station near the timer | the useful one |
 | Hybrid: settings over the link, firmware by cable | - | exists (seat, charge commands) | covers most changes made at a track |
 
-## 5. A design, if it is done
+## 5. Other wireless paths
+
+The timer's ESP32-C5 has Wi-Fi 6 on 2.4 and 5 GHz and Bluetooth LE, but the
+board wires only the 5 GHz port (`ANT_5G`, the 5.8 GHz timing antenna); the
+2.4 GHz port is not connected (`docs/PINMAP.md`).
+
+| Path | Possible? | Full image | Notes |
+|---|---|---|---|
+| Bluetooth LE | no | - | 2.4 GHz only, no antenna on the timer |
+| The base station's Wi-Fi (S3) | no | - | the S3 has 2.4 GHz only, the timer cannot hear it |
+| The timer's own 5 GHz Wi-Fi access point | yes, untested | about 10-15 s, like Ethernet (the flash write sets the pace) | through the timing antenna; see below |
+| LoRa fast mode via the base station | yes | about 1 min compressed, deltas seconds | sections 2-3 |
+
+**5 GHz access point on the timer.** The timer restarts into an update mode
+(like safe mode: no scan, no LoRa, plenty of RAM), opens an access point, and
+the existing `/update` page takes the image. The base station can ask for it
+over the link. Channels: 36-48 (5180-5240 MHz) are allowed outdoors at up to
+200 mW but 10 mW/MHz (PTSFS 2025:1, 199 §), every 5 GHz computer and phone
+has them, and they are off the FPV video band. 149-165 (204 §, 25 mW) match the
+timing antenna better but many EU-configured clients do not use them, and
+they are inside the FPV band. Open questions only a test answers: whether the
+board's 5 GHz path transmits cleanly at 5.2 GHz through an antenna tuned for
+5.8 GHz, and the range. The cost to the user: the computer or phone leaves its
+own network while it uploads.
+
+## 6. A design, if it is done
 
 **Messages,** in the existing header (`lora_packet.h`), new types and poll
 commands; the timer still only answers:
