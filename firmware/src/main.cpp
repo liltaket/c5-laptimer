@@ -18,6 +18,7 @@
 #include "freertos/task.h"
 #include "lora.h"
 #include "meter.h"
+#include "ota_esp.h"
 #include "periph.h"
 #include "race.h"
 #include "radio.h"
@@ -147,6 +148,17 @@ extern "C" void app_main(void) {
     saving::begin();   // before Ethernet and rest read the settings
     periph::start();   // peripherals: polls what has begun, safe mode too
     heap("charger");
+    // Update mode (ota_esp.h): only the LoRa task besides the power guard,
+    // for the memory the update needs. Before safe mode: the manifest is
+    // taken as it is read, so a start that fails here is safe mode next.
+    uint8_t manifest[ota::kManifestBytes];
+    if (otaesp::takeManifest(manifest)) {
+        c5lt::spiBus();
+        if (lora::beginUpdate(manifest)) {
+            heap("update mode");
+            return;
+        }
+    }
     if (c5lt::safeMode()) {
         c5lt::spiBus();
         netname::begin();

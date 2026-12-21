@@ -9,7 +9,7 @@ Decision decide(const Inputs& in) {
     // timer, so a new image is never confirmed there: it gets the same trial
     // as anywhere else and goes back to the image that last ran normally.
     if (!in.safeMode) {
-        d.confirm = online && in.onTrial;
+        d.confirm = (online || in.linkConfirmed) && in.onTrial;
         d.markGood = (online || in.timing) && in.nowUs >= kGoodAfterUs;
     }
     if (in.updating) return d;

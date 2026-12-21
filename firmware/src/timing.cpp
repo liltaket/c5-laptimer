@@ -1,5 +1,6 @@
 #include "timing.h"
 
+#include <atomic>
 #include <stdio.h>
 #include <string.h>
 
@@ -98,7 +99,7 @@ void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
     laprfCore.sample((uint8_t)slot, rssi, now - age);
 }
 
-uint8_t raceState = 0;   // 0 stopped (laprf::Core::onRaceState: a LapRF client's race)
+std::atomic<uint8_t> raceState{0};   // 0 stopped (laprf::Core::onRaceState: a LapRF client's race)
 bool fed = false;        // LapRF bytes from a client since the last step
 
 void onRaceState(uint8_t state) {
@@ -133,13 +134,8 @@ void begin(scan::RadioPort& radio, bool radioOk) {
 }
 
 void step() {
-    // A race from a LapRF client, or one a base station or the page started
-    // (race.cpp): both keep the timer awake.
-    uint8_t ownRace;
-    uint32_t startMs;
-    race::snapshot(&ownRace, &startMs);
-    const bool raceRunning = raceState != 0 || ownRace != gate::kRaceStopped;
-    if (rest::step(esp_timer_get_time(), raceRunning)) rest::look(*scanner, laprfCore);
+    // Either race keeps the timer awake.
+    if (rest::step(esp_timer_get_time(), raceRunning())) rest::look(*scanner, laprfCore);
     else scanner->cycle((uint32_t)esp_timer_get_time());
     fed = false;
     laprftcp::drain(feed);
@@ -147,6 +143,13 @@ void step() {
     if (fed || command) rest::activity(esp_timer_get_time());
     webui::publish(laprfCore, (uint64_t)esp_timer_get_time());
     laprfCore.tick((uint64_t)esp_timer_get_time());
+}
+
+bool raceRunning() {
+    uint8_t ownRace;
+    uint32_t startMs;
+    race::snapshot(&ownRace, &startMs);
+    return raceState.load() != 0 || ownRace != gate::kRaceStopped;
 }
 
 uint32_t sampleCount() { return scanner ? scanner->samples : 0; }

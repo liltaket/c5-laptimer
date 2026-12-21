@@ -77,6 +77,16 @@ of booting (or 2 minutes after the link first came up, whichever is later), or
 crashes before, the timer goes back to the previous image
 ([`src/boot_policy.h`](src/boot_policy.h)).
 
+## Update over the gate link
+
+With no cable, a base station updates the timer over the LoRa link: each
+build also writes `.pio/build/c5laptimer/update.c5u`, a package signed with
+the key from `tools/ota_package.py keygen` (kept outside the repository)
+that holds the whole image and the changes from the last builds. The steps
+and the page: [`../basestation/README.md`](../basestation/README.md). There
+the new image is kept once the base station hears it run, as the timer has
+no network to prove itself on.
+
 ## On the network
 
 The timer asks for an address over DHCP and answers to `<name>.local` (mDNS),

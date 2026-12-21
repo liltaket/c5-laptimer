@@ -108,8 +108,33 @@ public:
     // again with it, so a page that sees a new one asks for them from 0.
     void setRun(uint32_t run) { run_ = run; }
 
-    // Queues a command for the timer; false if the queue is full.
+    // Queues a command for the timer; false if the queue is full. Race
+    // starts and stops, and update commands (ota_update.h), go ahead of
+    // seat reads and changes not sent yet.
     bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs);
+
+    // A firmware update (ota_update.h). While paused the link sends no polls
+    // (the update has the air); while quiet it reads no seats by itself
+    // (the timer in update mode has none). heardUpdate: the timer answered
+    // the update, so the link counts as up.
+    void pause(bool on) { paused_ = on; }
+    bool paused() const { return paused_; }
+    void quiet(bool on) { quiet_ = on; }
+    void heardUpdate(uint32_t nowMs) {
+        nowMs = latest(nowMs);
+        lastReplyMs_ = endMs_ = nowMs;
+        lastReplyIdle_ = false;
+    }
+    // The timer's last update state (gate link kTypeGateOta), its boot, and
+    // how many have come.
+    const ota::Info& otaInfo() const { return ota_; }
+    uint32_t otaReplies() const { return otaReplies_; }
+    uint16_t otaBoot() const { return otaBoot_; }
+    // What the last status said.
+    bool haveStatus() const { return haveStatus_; }
+    const hw::Power* power() const { return haveStatus_ && havePower_ ? &power_ : nullptr; }
+    unsigned waiting() const { return waiting_; }
+    const char* modem() const { return modem_; }
 
     // One API request. form: the query (GET) or the form body (POST).
     // Returns the HTTP status; the JSON body is in out (len bytes).
@@ -214,6 +239,11 @@ private:
     uint8_t nextSeq_ = 1;
     uint32_t cmdFailed_ = 0;
     const char* cmdError_ = nullptr;
+    // updates
+    bool paused_ = false, quiet_ = false;
+    ota::Info ota_;
+    uint32_t otaReplies_ = 0;
+    uint16_t otaBoot_ = 0;
     // passes
     StoredPass passes_[kPasses];
     uint32_t nextN_ = 1;

@@ -7,6 +7,7 @@
 
 #include "board.h"
 #include "boot_policy.h"
+#include "ota_esp.h"
 #include "c5lt.h"
 #include "laprf_tcp.h"
 #include "direct_dhcp.h"
@@ -258,7 +259,8 @@ void bootStep(const bootpolicy::Inputs& in, bool& good) {
     const long long s = (long long)(in.nowUs / 1000000);
     if (d.confirm) {
         esp_ota_mark_app_valid_cancel_rollback();
-        ESP_LOGW(kTag, "new firmware online %lld s after boot: kept", s);
+        ESP_LOGW(kTag, "new firmware %s %lld s after boot: kept",
+                 in.onlineSinceUs > 0 ? "online" : "kept by the base station", s);
     }
     if (d.markGood && !good) {
         good = true;
@@ -316,6 +318,7 @@ void watchTask(void*) {
         in.updating = updating;
         in.firstLinkUs = firstLink;
         in.onlineSinceUs = onlineSince;
+        in.linkConfirmed = otaesp::linkConfirmed();
         const uint32_t nowScans = timing::sampleCount();
         in.timing = nowScans != scans;
         scans = nowScans;

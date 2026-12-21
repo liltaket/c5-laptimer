@@ -27,13 +27,16 @@
 #include <stdint.h>
 
 #include "../../firmware/src/lora_air.h"
+#include "../../firmware/src/sx1281.h"
 
 namespace modem {
 
 constexpr uint8_t kSync = 0xA5;
-constexpr size_t kMaxData = 64;
+// The longest packet (sx1281.h kMaxPayload, a firmware update's piece) with
+// kRx's two bytes in front.
+constexpr size_t kMaxData = 255;
 constexpr size_t kMaxFrame = 4 + kMaxData;
-constexpr uint32_t kGapMs = 20;   // a frame takes under 2 ms; an interrupt on either end may stretch it
+constexpr uint32_t kGapMs = 20;   // the longest frame takes 6.2 ms; an interrupt on either end may stretch it
 constexpr uint32_t kBaud = 420000;   // what the receiver's ExpressLRS used; its bootloader command works at it
 
 enum Type : uint8_t {
@@ -57,7 +60,9 @@ constexpr int kQuietReadings = 4;   // after each packet heard, 0.5 ms apart
 constexpr int kMinTxDbm = -10, kMaxTxDbm = 1;
 constexpr int kAmpGainDb = 20;
 constexpr char kRadioOff[] = "radio off";
-constexpr uint32_t kMinKhz = 2400500, kMaxKhz = 2483000;   // inside the band at 812.5 kHz wide
+constexpr uint32_t kBandLowKhz = 2400000, kBandHighKhz = 2483500;   // the whole channel stays inside
+static_assert(kMaxData == 2 + sx::kMaxPayload && kMaxData <= 255, "kRx carries the longest packet; one length byte");
+
 struct Radio {
     uint32_t khz = 0;
     int8_t dbm = 0;

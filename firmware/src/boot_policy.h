@@ -13,9 +13,11 @@ namespace bootpolicy {
 // Timing counts too: a timer at the gate runs on its battery with no cable,
 // and a crash there must not leave it in safe mode, deaf to passes.
 constexpr int64_t kGoodAfterUs = 90LL * 1000000;
-// A new image goes back to the previous one if it is not online by
-// kTrialUs after boot, or by kTrialAfterLinkUs after the Ethernet link first
-// came up, whichever is later. A real network took 76 s from boot to an
+// A new image goes back to the previous one if it is neither online nor
+// kept by the base station over the gate link (ota_proto.h, kCmdOtaConfirm;
+// a timer at the gate has no cable) by kTrialUs after boot, or by
+// kTrialAfterLinkUs after the Ethernet link first came up, whichever is
+// later. A real network took 76 s from boot to an
 // address (December 2026), so the old fixed 60 s rolled good images back.
 constexpr int64_t kTrialUs = 180LL * 1000000;
 constexpr int64_t kTrialAfterLinkUs = 120LL * 1000000;
@@ -35,12 +37,13 @@ struct Inputs {
     int64_t firstLinkUs = 0;     // when the Ethernet link first came up; 0: not yet
     int64_t onlineSinceUs = 0;   // online without a break since then; 0: not online
     bool timing = false;         // the scan ran since the last call
+    bool linkConfirmed = false;  // the base station kept this image over the gate link
 };
 
 enum class Restart { None, Rollback, Normal };
 
 struct Decision {
-    bool confirm = false;    // keep this image (it is on trial and online)
+    bool confirm = false;    // keep this image (it is on trial, and online or kept over the link)
     bool markGood = false;   // this start succeeded
     Restart restart = Restart::None;
 };

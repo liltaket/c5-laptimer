@@ -464,7 +464,7 @@ static void testPower() {
 // The longest a pass or a command waits: the poll on the air and its reply,
 // the longest, then the next poll and the reply that carries the pass.
 static uint32_t cycleMs(const Air& a) {
-    return a.airMs(sx::kMaxPayload) + Air::kTurnMs + a.airMs(sx::kMaxPayload) + base::kPollGapMs;
+    return a.airMs(gate::kLongestReply) + Air::kTurnMs + a.airMs(gate::kLongestReply) + base::kPollGapMs;
 }
 
 static void testDefaultModulation() {

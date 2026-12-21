@@ -18,7 +18,8 @@ build() {
 }
 
 tests=(test_meter test_scan_core test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
-       test_lora test_gate_link test_gps test_power test_signals test_daylight test_hw test_eth_power test_rest)
+       test_lora test_gate_link test_gps test_power test_signals test_daylight test_hw test_eth_power test_rest
+       test_ota)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
 build test_laprf_usb laprf_usb.cpp
@@ -27,7 +28,7 @@ build test_boot_policy boot_policy.cpp
 build test_direct_dhcp direct_dhcp.cpp
 build test_mdns mdns.cpp
 build test_lora sx1281.cpp lora_air.cpp lora_packet.cpp
-build test_gate_link lora_packet.cpp gate_link.cpp power_logic.cpp
+build test_gate_link lora_packet.cpp gate_link.cpp power_logic.cpp ota_proto.cpp lora_air.cpp
 build test_gps gps_nmea.cpp gps_ubx.cpp
 build test_power power_logic.cpp
 build test_signals signals.cpp
@@ -35,6 +36,11 @@ build test_daylight daylight.cpp
 build test_hw hw_json.cpp
 build test_eth_power
 build test_rest
+# The update code against the ROM's inflater, here a copy of it (test/third_party/miniz).
+"$CXX" "${flags[@]}" -I test/third_party/miniz src/ota_manifest.cpp src/ota_proto.cpp src/ota_unpack.cpp \
+    src/ota_device.cpp src/gate_link.cpp src/lora_packet.cpp src/lora_air.cpp src/power_logic.cpp \
+    src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c \
+    test/third_party/miniz/miniz_tinfl.c test/test_ota.cpp -o "$out/test_ota"
 for t in "${tests[@]}"; do
     "$out/$t"
 done

@@ -91,7 +91,7 @@ void Link::setModem(const char* info) {
 
 void Link::setModulation(const air::Modulation& m) {
     mod_ = m;
-    uint32_t maxAirMs = air::airtimeUs(m, sx::kMaxPayload) / 1000 + 1;
+    uint32_t maxAirMs = air::airtimeUs(m, gate::kLongestReply) / 1000 + 1;
     replyWaitMs_ = maxAirMs + kReplyTurnMs;
     linkLostMs_ = 4 * (2 * maxAirMs + kReplyTurnMs) > kLinkLostMs ? 4 * (2 * maxAirMs + kReplyTurnMs) : kLinkLostMs;
 }
@@ -136,6 +136,10 @@ void Link::popCommand() {
 
 size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     nowMs = latest(nowMs);
+    if (paused_) {
+        awaiting_ = false;
+        return 0;
+    }
     if (awaiting_) {
         // The reply's wait counts from the end of the poll, or twice as long
         // from its start if the modem has not said (a poll is never longer
@@ -252,10 +256,12 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         dirCount_ = dirNext_ = 0;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         for (unsigned i = 0; i < cmdCount_; ++i) cmds_[i].seq = 0;
-        uint8_t page = 0;
-        command(gate::kCmdGetSlots, &page, 1, nowMs);
-        page = gate::kSlotsPerReply;
-        command(gate::kCmdGetSlots, &page, 1, nowMs);
+        if (!quiet_) {
+            uint8_t page = 0;
+            command(gate::kCmdGetSlots, &page, 1, nowMs);
+            page = gate::kSlotsPerReply;
+            command(gate::kCmdGetSlots, &page, 1, nowMs);
+        }
     }
     race_ = r.race;
     if (cmdCount_ && cmds_[0].seq && r.cmdAck == cmds_[0].seq) {
@@ -295,7 +301,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         // The seats changed at the timer, or a read of them was given up
         // (the timer answers one only once its scan runs the seats): read
         // them again, once.
-        if (!slotsAsked()) {
+        if (!slotsAsked() && !quiet_) {
             bool changed = r.seatsSum && slotPages_ == kAllPages && r.seatsSum != gate::seatsSum(slots_);
             for (uint8_t page = 0; page < gate::kSeats; page += gate::kSlotsPerReply)
                 if (changed || !(slotPages_ & (1u << (page / gate::kSlotsPerReply))))
@@ -307,6 +313,11 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         break;
     case lorapkt::kTypeGateIdle:
         waiting_ = 0;   // the timer sends passes before this
+        break;
+    case lorapkt::kTypeGateOta:
+        ota_ = r.ota;
+        otaBoot_ = r.boot;
+        ++otaReplies_;
         break;
     case lorapkt::kTypeGateSlots:
         for (unsigned i = 0; i < gate::kSlotsPerReply; ++i) slots_[r.first + i] = r.slots[i];
@@ -326,9 +337,10 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs) {
     if (cmdCount_ == kCmds || n > gate::kMaxArgs) return false;
     // A race start or stop goes ahead of seat reads and changes not sent yet.
     unsigned at = cmdCount_;
-    if (c == gate::kCmdRaceStart || c == gate::kCmdRaceStop) {
+    auto first = [](uint8_t k) { return k == gate::kCmdRaceStart || k == gate::kCmdRaceStop || gate::otaCmd(k); };
+    if (first(c)) {
         at = cmdCount_ && cmds_[0].seq ? 1 : 0;
-        while (at < cmdCount_ && (cmds_[at].cmd == gate::kCmdRaceStart || cmds_[at].cmd == gate::kCmdRaceStop)) ++at;
+        while (at < cmdCount_ && first(cmds_[at].cmd)) ++at;
         for (unsigned i = cmdCount_; i > at; --i) cmds_[i] = cmds_[i - 1];
     }
     ++cmdCount_;

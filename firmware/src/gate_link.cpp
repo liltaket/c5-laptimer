@@ -23,6 +23,10 @@ constexpr size_t kSlotBytes = 4;
 static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
 static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
 static_assert(kStatusBody <= lorapkt::kMaxBody, "status fits one packet");
+static_assert(lorapkt::kHeader + kCommon + 1 + kPassesPerReply * kPassBytes <= kLongestReply &&
+                  lorapkt::kHeader + kStatusBody <= kLongestReply &&
+                  lorapkt::kHeader + kCommon + ota::kInfoBytes <= kLongestReply,
+              "every reply within kLongestReply");
 static_assert(kSeats % kSlotsPerReply == 0, "whole slot pages");
 
 struct Out {
@@ -191,6 +195,8 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         return true;
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
+    case lorapkt::kTypeGateOta:
+        return ota::decodeInfo(in.body + kCommon, in.len - kCommon, out.ota);
     case lorapkt::kTypeGatePasses:
         out.count = i.u8();
         if (out.count > kPassesPerReply || in.len != kCommon + 1 + out.count * kPassBytes) return false;
@@ -318,7 +324,13 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     now.raceStartMs = s.raceStartMs;
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
-    if (p.cmd == kCmdGetSlots && s.slotsCurrent && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
+    if (otaCmd(p.cmd)) {
+        type = lorapkt::kTypeGateOta;
+        uint8_t info[ota::kInfoBytes];
+        ota::encodeInfo(s.ota, info);
+        memcpy(body + o.n, info, sizeof info);
+        o.n += sizeof info;
+    } else if (p.cmd == kCmdGetSlots && s.slotsCurrent && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
         (first = p.args[0]) < kSeats) {
         type = lorapkt::kTypeGateSlots;
         o.u8(first);

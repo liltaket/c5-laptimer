@@ -79,6 +79,29 @@ static void trial() {
     CHECK(bootpolicy::decide(in).restart == Restart::None);
 }
 
+// At the gate, on its battery with no cable: the base station keeps a new
+// image over the gate link, or it goes back at the trial's end.
+static void keptOverLink() {
+    Inputs in = at(30);
+    in.onTrial = true;
+    in.linkConfirmed = true;
+    Decision d = bootpolicy::decide(in);
+    CHECK(d.confirm && d.restart == Restart::None && !d.markGood);
+    in.linkConfirmed = false;
+    in.nowUs = bootpolicy::kTrialUs;
+    CHECK(!bootpolicy::decide(in).confirm && bootpolicy::decide(in).restart == Restart::Rollback);
+    // Not in safe mode, which does no timing.
+    in = at(30);
+    in.onTrial = true;
+    in.linkConfirmed = true;
+    in.safeMode = true;
+    CHECK(!bootpolicy::decide(in).confirm);
+    // Nothing to keep when not on trial.
+    in.safeMode = false;
+    in.onTrial = false;
+    CHECK(!bootpolicy::decide(in).confirm);
+}
+
 static void safeMode() {
     Inputs in = at(30);
     in.safeMode = true;
@@ -126,6 +149,7 @@ static void safeMode() {
 int main() {
     normalStart();
     trial();
+    keptOverLink();
     safeMode();
     printf("boot policy: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
