@@ -195,9 +195,11 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .pos{font-size:14px;color:var(--ink-3)}
 .who{display:flex;align-items:center;gap:10px;white-space:nowrap}
 .who b{font-size:15px;font-weight:550;overflow:hidden;text-overflow:ellipsis}
-.who small{font-size:13px;color:var(--ink-3)}
+.who small:not(.chip){font-size:13px;color:var(--ink-3)}
 .cd{flex:none;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c)}
 .cd.big{width:14px;height:14px}
+.chip{flex:none;display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:6px;font-size:12px;font-weight:600;letter-spacing:.01em;
+  background:color-mix(in srgb,var(--c) 16%,var(--bg));color:color-mix(in srgb,var(--c) 62%,var(--ink))}
 .n{font-size:15px;white-space:nowrap}
 .n.fast{font-weight:600}
 /* a race to a few laps shows them as dots that fill in; the leader's row is lit */
@@ -369,30 +371,32 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 /* signal view */
 .sig{padding:36px 0 120px}
 .sig-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:24px}
-.sig-head p{margin:4px 0 0;color:var(--ink-2);font-size:14px;max-width:72ch}
-.sigs{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}
-.sc{border:1px solid var(--line);border-radius:14px;padding:16px 18px 0;overflow:hidden;transition:border-color .3s}
+.sig-head p{margin:4px 0 0;color:var(--ink-2);font-size:14px;max-width:60ch}
+.sig-sum{font-size:15px;font-weight:550;color:var(--ink-2)} .sig-sum.good{color:var(--go)} .sig-sum.check{color:var(--warn)} .sig-sum.bad{color:var(--stop)}
+.sigs{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:14px}
+.sc{border:1px solid var(--line);border-radius:18px;padding:16px 18px 14px;overflow:hidden;transition:border-color .3s;display:flex;flex-direction:column;gap:12px}
 .sc[data-v=bad]{border-color:color-mix(in srgb,var(--stop) 40%,var(--line))} .sc[data-v=check]{border-color:color-mix(in srgb,var(--warn) 40%,var(--line))}
+.sc.hit{animation:flash 1.2s ease-out}
 /* the verdict in a coloured word, as the cards in Settings say theirs */
-.vw{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:600;white-space:nowrap;color:var(--ink-3)}
-.vw::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.vw{margin-left:auto;font-size:14px;font-weight:600;white-space:nowrap;color:var(--ink-3)}
 .vw.good{color:var(--go)} .vw.check{color:var(--warn)} .vw.bad{color:var(--stop)}
-.sc-top{display:flex;align-items:center;gap:10px}
-.sc-top b{font-weight:550}
-.sc-top small{color:var(--ink-3);font-size:13px}
-.meter{position:relative;height:14px;border-radius:7px;background:var(--line-2);margin:20px 0 6px}
-.meter .room{position:absolute;top:0;bottom:0;left:0;border-radius:7px;background:color-mix(in srgb,var(--ink-3) 22%,transparent)}
-.meter .lvl{position:absolute;top:3px;bottom:3px;left:0;border-radius:4px;background:var(--ink-3);transition:width .25s linear,background .2s}
-.meter .lvl.near{background:var(--warn)} .meter .lvl.pass{background:var(--go)}
-.meter .trig{position:absolute;top:-6px;bottom:-6px;width:2px;margin-left:-1px;background:var(--ink);border-radius:1px}
-.meter .pk{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--fast)}
-.sc-now{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--ink-3)}
-.sc-now b{color:var(--ink);font-weight:550}
-.sc-say{font-size:14px;color:var(--ink-2);margin:12px 0 0;min-height:42px}
-.sc-act{display:flex;align-items:center;gap:8px;margin:14px -18px 0;padding:10px 18px;border-top:1px solid var(--line-2);flex-wrap:wrap}
-.sc canvas{display:block;width:100%;height:130px;margin-top:14px}
-.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--ink-3);margin-top:8px}
-.legend i{display:inline-block;width:12px;height:2px;vertical-align:middle;margin-right:6px;background:var(--c)}
+.sc-top{display:flex;align-items:center;gap:10px;min-width:0;height:24px}
+.sc-top b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-top .mhz{color:var(--ink-3);font-size:13px}
+/* the signal over the last 30 s: the room level a grey floor, the trigger a line to drag, passes as dots */
+.scope{position:relative;height:150px;margin:0 -4px;cursor:ns-resize;user-select:none;-webkit-user-select:none}
+.scope canvas{display:block;width:100%;height:100%}
+.tl{position:absolute;right:4px;transform:translateY(-50%);height:24px;padding:0 9px;border-radius:12px;display:inline-flex;align-items:center;gap:6px;background:var(--ink);color:var(--bg);font-size:12.5px;font-weight:600;touch-action:none;cursor:ns-resize;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.tl::before{content:"";width:8px;height:6px;background:linear-gradient(currentColor 0 0) top/100% 1.5px no-repeat,linear-gradient(currentColor 0 0) bottom/100% 1.5px no-repeat;opacity:.7}
+.tl::after{content:"";position:absolute;inset:-10px -6px}   /* a finger-sized grip */
+.scope.edit .tl{background:var(--fast)}
+.sc-facts{display:flex;align-items:flex-end;gap:6px 24px;flex-wrap:wrap;font-size:12.5px;color:var(--ink-3)}
+.sc-facts > span b{display:block;font-size:15px;font-weight:500;color:var(--ink);margin-top:1px}
+.sc-facts .sc-trig{margin-left:auto;display:flex;align-items:center;gap:10px}
+.sc-say{display:flex;align-items:center;gap:12px;min-height:34px;margin:0;padding-top:10px;border-top:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
+.sc-say span{flex:1;min-width:0}
+.sc-say .btn{flex:none}
+@media (max-width:720px){.sigs{grid-template-columns:minmax(0,1fr)} .scope{height:130px}}
 /* system */
 .hwgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
 .hwc{border:1px solid var(--line);border-radius:12px;padding:14px 16px}
@@ -508,35 +512,61 @@ button,a,input,select,.row{touch-action:manipulation}
 .spark i.last{background:var(--ink-2)} .spark i.pb{background:var(--pb)} .spark i.fast{background:var(--fast)}
 @keyframes hit{0%{background:color-mix(in srgb,var(--c) 22%,transparent)}100%{background:transparent}}
 .hit{animation:hit 1.4s ease-out}
-/* tiles: one per pilot, in channel order, numbers on fixed lines */
-.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
-.tile{position:relative;text-align:left;border:1px solid var(--line);border-radius:16px;padding:16px 18px 14px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
-.tile::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c)}
-.tile-top{display:flex;align-items:center;gap:10px;min-width:0;height:24px}
-.tile-top .pos{font-size:13px;color:var(--ink-3);min-width:24px;height:22px;border-radius:6px;background:var(--line-2);display:grid;place-items:center;flex:none}
-.tile-top > b{font-size:17px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile-top small{color:var(--ink-3);font-size:13px;flex:none}
-.tlaps{margin-left:auto;font-size:13px;color:var(--ink-3);white-space:nowrap}
-.tlaps b{font-size:15px;color:var(--ink);font-weight:550}
-.tile-mid{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px}
-.tile-last{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
-.tile-last b{font-size:46px;font-weight:600;letter-spacing:-.045em;line-height:.95}
-.tile-last .dl{font-size:14px;min-width:4.5ch}
-.tile-cur{text-align:right;font-size:13px;color:var(--ink-3);white-space:nowrap}
-.tile-cur b{display:block;min-width:4ch;font-size:20px;font-weight:550;letter-spacing:-.02em}
-.tile-bot{display:flex;align-items:flex-end;gap:18px;border-top:1px solid var(--line-2);padding-top:10px}
-.tile-bot span{font-size:12px;color:var(--ink-3)}
-.tile-bot span b{display:block;font-size:15px;color:var(--ink);font-weight:500}
-.tile-bot b.fast{color:var(--fast);font-weight:600}
-.tile-bot .spark{margin-left:auto}
+/* tiles: one per pilot, in channel order, numbers on fixed lines. The pilot's colour is the one the
+   timer flashes: the channel chip by the name, the lap filling up, and the flash on a pass. The grid and the
+   numbers grow with fewer pilots: one fills the screen, two split it. */
+.tiles{container-type:inline-size}
+.pgrid{--cols:4;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:12px}
+.pgrid[data-n="1"]{--cols:1} .pgrid[data-n="2"],.pgrid[data-n="4"]{--cols:2} .pgrid[data-n="3"],.pgrid[data-n="5"],.pgrid[data-n="6"]{--cols:3}
+@container (max-width:900px){.pgrid[data-n="3"],.pgrid[data-n="5"],.pgrid[data-n="6"],.pgrid[data-n="7"],.pgrid[data-n="8"]{--cols:2}}
+@container (max-width:520px){.pgrid{--cols:1!important}}
+.tile{container-type:inline-size;position:relative;text-align:left;border:1px solid var(--line);border-radius:18px;padding:18px 20px 16px;display:flex;flex-direction:column;gap:14px;overflow:hidden;background:var(--bg)}
+.t-head{display:flex;align-items:center;gap:10px;min-width:0;height:24px}
+.t-head > b{font-size:17px;font-weight:600;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-pos{margin-left:auto;font-size:15px;font-weight:600;color:var(--ink-3);letter-spacing:-.01em}
+.t-pos.p1{color:var(--ink)}
+.t-main{display:flex;align-items:flex-end;gap:16px;min-width:0}
+.t-big{display:flex;align-items:baseline;gap:10px;white-space:nowrap;min-width:0}
+.t-big b{font-size:clamp(44px,19cqi,150px);font-weight:600;letter-spacing:-.05em;line-height:.9}
+.t-big .dl{font-size:clamp(13px,4cqi,22px);min-width:4.5ch}
+.pace{position:relative;height:6px;border-radius:3px;background:var(--line-2)}
+.pace i{position:absolute;top:0;bottom:0;border-radius:3px;background:var(--c);transform-origin:left;transform:scaleX(0);transition:transform .1s linear}
+.pace .fill{left:0;width:80%}
+.pace .past{left:80%;width:20%;opacity:.35;border-radius:0 3px 3px 0}   /* slower than the best: past the mark, paler */
+.pace .mark{top:-4px;bottom:-4px;left:80%;width:2px;border-radius:1px;background:var(--ink);transform:none;transition:none}
+.pace:not(.has) .mark{display:none}
+.t-foot{display:flex;gap:6px 22px;flex-wrap:wrap;font-size:12.5px;color:var(--ink-3)}
+.t-foot span b{display:block;font-size:15px;color:var(--ink);font-weight:500;margin-top:1px}
+.t-foot b.fast{color:var(--fast);font-weight:600}
+.t-foot .t-cur{margin-left:auto;text-align:right}
+.t-foot .t-cur b{font-size:17px;min-width:4ch}
+@container (max-width:300px){.t-foot .t-more{display:none}}   /* a narrow tile keeps laps, best and this lap */
+.t-laps{display:none}
+.tile.hit{animation:flash 1.2s ease-out}
+@keyframes flash{0%{background:color-mix(in srgb,var(--c) 14%,var(--bg))}100%{background:var(--bg)}}   /* the pass, in the colour the timer flashes; no coloured edges */
+/* one pilot: the screen is theirs, the last laps beside the time (under it on a phone) */
+.pgrid[data-n="1"] .tile{display:grid;grid-template-columns:minmax(0,1fr) 170px;grid-template-areas:"head head" "main laps" "pace laps" "foot laps";gap:22px 48px;padding:28px 32px 24px}
+.pgrid[data-n="1"] .t-head{grid-area:head} .pgrid[data-n="1"] .t-main{grid-area:main} .pgrid[data-n="1"] .pace{grid-area:pace;align-self:center} .pgrid[data-n="1"] .t-foot{grid-area:foot}
+.pgrid[data-n="1"] .t-head > b{font-size:22px}
+.pgrid[data-n="1"] .t-big b{font-size:clamp(72px,19cqi,190px)}
+.pgrid[data-n="1"] .t-laps{grid-area:laps;display:flex;flex-direction:column;justify-content:flex-end;list-style:none;margin:0;padding:0;font-size:15px}
+.t-laps li{display:flex;justify-content:space-between;gap:16px;height:30px;align-items:center;border-top:1px solid var(--line-2)}
+.t-laps li span{color:var(--ink-3);font-size:13px}
+.t-laps li b{font-weight:500}
+.t-laps li.pb b{color:var(--pb)} .t-laps li.fast b{color:var(--fast)}
+@container (max-width:600px){
+  .pgrid[data-n="1"] .tile{grid-template-columns:minmax(0,1fr);grid-template-areas:"head" "main" "pace" "foot" "laps";padding:22px 20px 14px;gap:18px}
+  .pgrid[data-n="1"] .t-big b{font-size:clamp(72px,27cqi,190px)}
+  .pgrid[data-n="1"] .t-laps{flex-direction:column-reverse}   /* newest first under the time */
+}
 /* phone: the latest pass on fixed lines, and a board whose rows slide to their rank */
-.spot{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:18px 44px 20px;align-items:center;gap:4px 12px;padding:12px 16px 12px 18px;margin-bottom:10px;border:1px solid var(--line);border-radius:14px;position:relative;overflow:hidden}
-.spot::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--c,var(--line))}
+.spot{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:18px 44px 20px;align-items:center;gap:4px 12px;padding:12px 16px;margin-bottom:10px;border:1px solid var(--line);border-radius:14px;position:relative;overflow:hidden}
 .spot .k{font-size:12px;color:var(--ink-3)}
 .spot .tag{justify-self:end;display:inline-flex;height:22px;align-items:center;padding:0 9px;border-radius:11px;font-size:12px;font-weight:600;background:var(--line-2);color:var(--ink-2);white-space:nowrap}
 .spot .tag.pb{background:color-mix(in srgb,var(--pb) 15%,transparent);color:var(--pb)}
 .spot .tag.fast{background:color-mix(in srgb,var(--fast) 15%,transparent);color:var(--fast)}
-.spot .nm{display:flex;align-items:center;gap:8px;min-width:0;font-size:18px;font-weight:600;letter-spacing:-.015em}
+.spot.hit{animation:flash 1.2s ease-out}
+.spot .nm{display:flex;align-items:center;gap:10px;min-width:0;font-size:18px;font-weight:600;letter-spacing:-.015em}
 .spot .nm b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .spot-tm{justify-self:end;font-size:40px;font-weight:650;letter-spacing:-.05em;line-height:1}
 .spot-prev{grid-column:1/-1;display:flex;gap:14px;overflow:hidden;white-space:nowrap;font-size:13px;color:var(--ink-3)}
@@ -563,7 +593,7 @@ button,a,input,select,.row{touch-action:manipulation}
 .sh-grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 10px}
 .sh-head{display:flex;align-items:center;gap:12px}
 .sh-head b{font-size:22px;font-weight:600;letter-spacing:-.02em}
-.sh-head small{color:var(--ink-3)}
+.sh-head small:not(.chip){color:var(--ink-3)}
 .sh-head .x{margin-left:auto}
 .sh-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0 10px}
 .sh-stats span{font-size:12px;color:var(--ink-3)}
@@ -666,7 +696,7 @@ const COLORS = ["#E5484D", "#12A594", "#F76B15", "#F5A524", "#D6409F", "#0091FF"
 const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return `${mhz}`; };
 const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), colors: COLORS.slice(), minLap: 4000, maxLap: 60000,
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0},
-                  sigMode: "simple", callouts: {on: true, time: true, voice: "", rate: 1.1}};
+                  callouts: {on: true, time: true, voice: "", rate: 1.1}};
 let prefs;
 try { prefs = {...DEFAULTS, ...JSON.parse(localStorage.getItem("c5gate") || "{}")}; } catch (e) { prefs = {...DEFAULTS}; }
 const savePrefs = () => localStorage.setItem("c5gate", JSON.stringify(prefs));
@@ -876,7 +906,7 @@ const CELLS = ["laps", "last", "best", "avg", "total", "gap"];
 function rowEl(p) {
   let el = rowEls.get(p.seat); if (el) return el;
   el = document.createElement("div"); el.className = "row"; el.dataset.seat = p.seat; el.style.setProperty("--c", p.c);
-  el.innerHTML = `<span class="pos t"></span><span class="who"><i class="cd" style="--c:${p.c}"></i><b>${esc(p.name)}</b><small class="t">${label(p.mhz)}</small></span>
+  el.innerHTML = `<span class="pos t"></span><span class="who" style="--c:${p.c}"><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small></span>
     ${CELLS.map(k => `<span class="n t ${k === "last" ? "a" : ""}" data-k="${k}"></span>`).join("")}<span class="sub" hidden></span>`;
   rowEls.set(p.seat, el); return el;
 }
@@ -973,7 +1003,7 @@ function renderPractice() {
     <div class="rankrow"><h1>Leaderboard</h1>
       <div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">Best 3</button><button data-rank="laps">Laps</button></div></div>
     ${wide ? "" : `<div class="spot" id="spot"><span class="k" data-f="k"></span><span class="tag" data-f="tag"></span>
-      <span class="nm"><i class="cd" data-f="cd"></i><b data-f="nm"></b></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
+      <span class="nm"><b data-f="nm"></b><small class="chip t" data-f="ch"></small></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
     <div id="pbody" class="${wide ? "tiles" : "board"}"></div></div><div id="psheet"></div>`;
   pEls.clear(); pSeen.clear();
   placeKnob("rankseg", `[data-rank="${rankBy}"]`);
@@ -986,11 +1016,13 @@ function pilotEl(p, tile) {
   el = document.createElement("button"); el.dataset.sig = sig; el.dataset.pseat = p.seat; el.style.setProperty("--c", p.c);
   el.className = tile ? "tile" : "prow";
   el.innerHTML = tile
-    ? `<span class="tile-top"><span class="pos t" data-f="pos"></span><b>${esc(p.name)}</b><small class="t">${label(p.mhz)}</small><span class="tlaps"><b class="t" data-f="n"></b> laps</span></span>
-      <span class="tile-mid"><span class="tile-last"><b class="t" data-f="last"></b><span class="dl t" data-f="dl"></span></span><span class="tile-cur">This lap<b class="t run" data-f="cur"></b></span></span>
-      <span class="tile-bot"><span>Best<b class="t" data-f="best"></b></span><span>Average<b class="t" data-f="avg"></b></span><span>Best 3<b class="t" data-f="best3"></b></span><span class="spark" data-f="spark"></span></span>`
+    ? `<span class="t-head"><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small><span class="t-pos t" data-f="pos"></span></span>
+      <span class="t-main"><span class="t-big"><b class="t" data-f="last"></b><span class="dl t" data-f="dl"></span></span></span>
+      <span class="pace" data-f="pace"><i class="fill"></i><i class="past"></i><i class="mark"></i></span>
+      <span class="t-foot"><span>Laps<b class="t" data-f="n"></b></span><span>Best<b class="t" data-f="best"></b></span><span class="t-more">Average<b class="t" data-f="avg"></b></span><span class="t-more">Best 3<b class="t" data-f="best3"></b></span><span class="t-cur">This lap<b class="t run" data-f="cur"></b></span></span>
+      <ol class="t-laps t" data-f="laps"></ol>`
     : `<span class="pos t" data-f="pos"></span>
-      <span class="pwho"><span class="who"><i class="cd"></i><b>${esc(p.name)}</b><small class="t">${label(p.mhz)}</small></span><span class="spark" data-f="spark"></span></span>
+      <span class="pwho"><span class="who"><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small></span><span class="spark" data-f="spark"></span></span>
       <span class="n t run" data-f="cur"></span>
       <span class="lst"><b class="t" data-f="last"></b><span class="dl t" data-f="dl"></span></span>`;
   pEls.set(p.seat, el); return el;
@@ -998,10 +1030,27 @@ function pilotEl(p, tile) {
 function fillPilot(el, r, hit) {
   const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => { const c = f(k); if (c && c.textContent !== String(txt)) c.textContent = txt; };
   const [dl, dlc] = deltaOf(r);
-  put("pos", r.pos || "–"); put("n", r.n); put("last", sec(r.last)); put("dl", dl); put("cur", r.cur != null ? sec1(r.cur) : "–");
+  put("pos", el.classList.contains("tile") ? (r.pos ? `P${r.pos}` : "") : r.pos || "–"); put("n", r.n); put("last", sec(r.last)); put("dl", dl); put("cur", r.cur != null ? sec1(r.cur) : "–");
   put("best", sec(r.best)); put("avg", sec(r.avg)); put("best3", r.best3 ? sec(r.best3) : "–");
   f("dl").className = `dl t ${dlc}`; f("cur").classList.toggle("idle", r.cur == null); f("best")?.classList.toggle("fast", !!r.isFast);
-  const sk = `${r.n}|${r.best}|${r.isFast}`; if (el.dataset.sk !== sk) { f("spark").innerHTML = sparkBars(r); el.dataset.sk = sk; }
+  f("pos").classList.toggle("p1", r.pos === 1);
+  const sk = `${r.n}|${r.best}|${r.isFast}`;
+  if (el.dataset.sk !== sk) {
+    el.dataset.sk = sk;
+    if (f("spark")) f("spark").innerHTML = sparkBars(r);
+    if (f("laps")) f("laps").innerHTML = r.laps.slice(-6).map((l, i, a) => `<li class="${l === r.best ? (r.isFast ? "fast" : "pb") : ""}"><span>Lap ${r.n - a.length + i + 1}</span><b>${sec(l)}</b></li>`).join("");
+  }
+  // This lap against the best: the bar fills in the pilot's colour and passes the mark when it is slower.
+  const pace = f("pace");
+  if (pace) {
+    const x = r.best && r.cur != null ? Math.min(r.cur / (r.best * 1.25), 1) : 0;   // the mark (the best) sits at 80 %
+    pace.classList.toggle("has", !!r.best);
+    const back = hit || x < +(pace.dataset.x || 0); pace.dataset.x = x;   // a new lap starts empty, it does not slide back
+    [[pace.children[0], Math.min(x / .8, 1)], [pace.children[1], Math.max((x - .8) / .2, 0)]].forEach(([el, k]) => {
+      const tf = `scaleX(${k.toFixed(4)})`; if (el.style.transform === tf) return;
+      if (back) { el.style.transition = "none"; el.style.transform = tf; el.offsetWidth; el.style.transition = ""; } else el.style.transform = tf;
+    });
+  }
   if (hit) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }
 }
 // The latest pass, on a phone: the same lines always, so the board under it stays put.
@@ -1020,7 +1069,7 @@ function fillSpot(v) {
   const r = h && v.rows.find(x => x.p.seat === h.seat), lap = h ? lapOf(h) : 0;
   f("k").textContent = !h ? "Latest pass" : `Latest pass${r && lap ? ` · lap ${r.n}` : ""}`;
   f("nm").textContent = h ? prefs.names[h.seat] : "Fly through the gate";
-  f("cd").style.setProperty("--c", h ? prefs.colors[h.seat] : "var(--line)");
+  f("ch").textContent = h && st?.slots?.[h.seat] ? label(st.slots[h.seat].mhz) : ""; f("ch").hidden = !h;
   box.style.setProperty("--c", h ? prefs.colors[h.seat] : "var(--line)");
   f("tm").textContent = lap ? sec(lap) : "–";
   const [tag, cls] = !h ? ["Waiting", ""] : !lap ? [seatTimes(h.seat, sessionFrom(), h.ms).length > 1 ? "New run" : "Start", ""]
@@ -1039,8 +1088,11 @@ function tickPractice(fresh) {
     : !v.rows.length ? NO_CHANNELS : "";
   $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card
   if (msg) { if (box.dataset.msg !== msg) { box.innerHTML = `<p class="empty">${msg}</p>`; box.dataset.msg = msg; pEls.clear(); } return; }
-  const tile = box.classList.contains("tiles");
-  let ct = box.querySelector(".pgrid,.prows");
+  // Tiles on a wide screen, and on a phone too for one or two pilots; a board for more.
+  const tile = !narrow.matches || v.rows.length <= 2;
+  box.classList.toggle("tiles", tile); box.classList.toggle("board", !tile);
+  $("spot")?.toggleAttribute("hidden", tile);
+  let ct = box.querySelector(tile ? ".pgrid" : ".prows");
   if (!ct) {
     box.dataset.msg = "";
     box.innerHTML = tile ? `<div class="pgrid"></div>` : `<div class="pcols"><span></span><span>Pilot</span><span>This lap</span><span>Last</span></div><div class="prows"></div>`;
@@ -1049,7 +1101,7 @@ function tickPractice(fresh) {
   const list = tile ? v.rows.slice().sort((a, b) => a.p.seat - b.p.seat) : v.rows;
   const first = new Map(); if (!tile) for (const [s, el] of pEls) if (el.isConnected) first.set(s, el.getBoundingClientRect().top);
   const els = list.map(r => pilotEl(r.p, tile)), order = els.map(el => el.dataset.pseat + el.dataset.sig).join();
-  if (ct.dataset.order !== order) { ct.replaceChildren(...els); ct.dataset.order = order; }
+  if (ct.dataset.order !== order) { ct.replaceChildren(...els); ct.dataset.order = order; if (tile) ct.dataset.n = els.length; }
   for (const r of list) {
     const was = pSeen.get(r.p.seat); pSeen.set(r.p.seat, r.lastAt);
     fillPilot(pEls.get(r.p.seat), r, !fresh && was !== undefined && was !== r.lastAt);
@@ -1074,7 +1126,7 @@ function renderSheet() {
   const fresh = !box.firstElementChild, scroll = box.querySelector(".sh")?.scrollTop || 0;
   box.innerHTML = `<div class="psheet ${fresh ? "in" : ""}"><div class="sh" role="dialog" aria-modal="true" aria-label="${esc(r.p.name)}'s laps">
     <div class="sh-grab"></div>
-    <div class="sh-head"><i class="cd big" style="--c:${r.p.c}"></i><b>${esc(r.p.name)}</b><small class="t">${label(r.p.mhz)} · ${r.p.mhz} MHz</small><button class="x" data-pact="close" aria-label="Close">✕</button></div>
+    <div class="sh-head" style="--c:${r.p.c}"><b>${esc(r.p.name)}</b><small class="chip t">${label(r.p.mhz)}</small><small class="t">${r.p.mhz} MHz</small><button class="x" data-pact="close" aria-label="Close">✕</button></div>
     <div class="sh-stats"><span>Laps<b class="t">${r.n}</b></span><span>Best<b class="t ${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span><span>Average<b class="t">${sec(r.avg)}</b></span><span>Best 3<b class="t">${r.best3 ? sec(r.best3) : "–"}</b></span></div>
     <ul class="lapl">${items.length ? items.slice().reverse().map(x => x.brk ? `<li class="brk">New run</li>`
       : `<li><span class="ln t">Lap ${x.n}</span><span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>`).join("")
@@ -1271,81 +1323,116 @@ const dB = x => `${(x / DB).toFixed(1)} dB`;
 // Is this trigger level good, and what to change if not.
 function verdict(i, t) {
   const room = roomLevel(i), pk = passPeak(i);
-  if (room == null) return {cls: "wait", word: "Measuring", say: "Measuring the room level for a few seconds…"};
-  if (t - room < 2 * DB) { const fix = Math.round(room + 6 * DB);
-    return {cls: "bad", word: "Too low", fix, say: `The trigger is only ${dB(t - room)} above the room level, so the timer may count passes nobody flew. Raise it to about ${fix}.`}; }
-  if (pk == null) return {cls: "wait", word: "No pass yet", say: `${dB(t - room)} above the room level. Fly or carry the quad through the gate to check how passes look.`};
-  if (pk - room < 4 * DB) return {cls: "bad", word: "Faint", say: `Passes stand only ${dB(pk - room)} above the room level. Check the video transmitter's power and antenna, and that the channel matches the quad.`};
-  if (pk - t < 3 * DB) { const fix = Math.round(room + (pk - room) * 0.55);
-    return {cls: "check", word: "Weak passes", fix, say: `Passes peak only ${dB(pk - t)} above the trigger, so some may be missed. Lower it to about ${fix}.`}; }
-  return {cls: "good", word: "Good", say: `${dB(t - room)} above the room level, and passes peak ${dB(pk - t)} above the trigger.`};
+  if (room == null) return {cls: "wait", word: "Measuring", say: "Measuring the room level…"};
+  if (t - room < 2 * DB) return {cls: "bad", word: "Too low", fix: Math.round(room + 6 * DB), say: "Too close to the room level: it may count passes nobody flew."};
+  if (pk == null) return {cls: "wait", word: "No pass yet", say: "Fly through the gate once to check the passes."};
+  if (pk - room < 4 * DB) return {cls: "bad", word: "Faint", say: "Passes barely rise. Check the video transmitter, its antenna and its channel."};
+  if (pk - t < 3 * DB) return {cls: "check", word: "Weak passes", fix: Math.round(room + (pk - room) * 0.55), say: "Passes barely clear the trigger, so some may be missed."};
+  return {cls: "good", word: "Ready", say: "Passes clear the trigger well."};
 }
 const sigSeen = new Map();          // seat -> its last pass shown, to light the card on a new one
-const sigEdit = {};                  // seat -> trigger level being edited, not sent yet
+const sigEdit = {};                  // seat -> trigger level set here, until the timer reports it
+const sigSend = {};                  // seat -> the pending send of a trigger set with + and −
+let sigDrag = null;                  // {i, lo, hi}: the trigger line being dragged, on a frozen scale
+const clampT = t => Math.max(0, Math.min(4096, Math.round(t)));
+function setTrigger(i, t, wait) {
+  sigEdit[i] = clampT(t); clearTimeout(sigSend[i]);
+  if (wait != null) sigSend[i] = setTimeout(() => sendTrigger(i), wait);
+  tickSignal();
+}
+async function sendTrigger(i) {
+  const slot = st?.slots?.[i], t = sigEdit[i]; if (!slot || t == null) return;
+  if (t === slot.t) { delete sigEdit[i]; return tickSignal(); }
+  try { await command(`cmd=slot&seat=${i}&on=${slot.on ? 1 : 0}&mhz=${slot.mhz}&t=${t}`); }
+  catch (e) { delete sigEdit[i]; tickSignal(); }   // command() said why; the line goes back to the timer's level
+}
 function renderSignal() {
   sigSeen.clear();
   const on = pilots();
   $("main").innerHTML = `<div class="sig">
-    <div class="sig-head"><div><h1>Signal</h1><p>Each channel's 5.8 GHz signal at the gate. A pass starts when it rises above the trigger level, so the trigger must sit clearly above the room level and clearly below a pass.</p></div>
-      <div class="seg sm" id="sigseg" role="group" aria-label="View"><i></i><button data-sig="simple">Simple</button><button data-sig="graph">Graph</button></div></div>
+    <div class="sig-head"><div><h1>Signal</h1><p>Each pilot's video signal at the gate. A pass counts when it rises above the line: drag it to set the trigger.</p></div>
+      <span class="sig-sum" id="sigsum"></span></div>
     ${!st?.slots ? `<p class="empty">${noChannelsYet()}</p>` : !on.length ? `<p class="empty">${NO_CHANNELS}</p>`
       : `<div class="sigs">${on.map(p => `<div class="sc" data-sc="${p.seat}" style="--c:${p.c}">
-        <div class="sc-top"><i class="cd big" style="--c:${p.c}"></i><b>${esc(p.name)}</b><small class="t">${label(p.mhz)} · ${p.mhz} MHz</small><span class="vw wait" data-k="pill">…</span></div>
-        ${prefs.sigMode === "graph" ? `<canvas data-cv="${p.seat}" height="130"></canvas>
-          <div class="legend"><span><i style="--c:${p.c}"></i>Signal</span><span><i style="--c:var(--ink)"></i>Trigger</span><span><i style="--c:var(--ink-3)"></i>Room level</span><span><i style="--c:var(--fast)"></i>Passes</span></div>`
-        : `<div class="meter"><span class="room" data-k="room"></span><span class="lvl" data-k="lvl"></span><span class="pk" data-k="pk" hidden></span><span class="trig" data-k="trig"></span></div>`}
-        <div class="sc-now"><span data-k="now"></span><span data-k="room2"></span></div>
-        <p class="sc-say" data-k="say"></p>
-        <div class="sc-act"><span class="faint" style="font-size:13px">Trigger</span>${stepper(`data-tstep="${p.seat}"`, "", "trigger level, 1 dB a step")}<button class="btn" data-k="fix" data-fix="${p.seat}" hidden></button><button class="btn dark" data-tsend="${p.seat}" hidden>Send to timer</button></div>
+        <div class="sc-top"><b>${esc(p.name)}</b><small class="chip t">${label(p.mhz)}</small><small class="mhz t">${p.mhz} MHz</small><span class="vw wait" data-k="pill">…</span></div>
+        <div class="scope" data-scope="${p.seat}"><canvas></canvas><span class="tl t" data-k="tl" role="slider" aria-label="${esc(p.name)} trigger level" tabindex="0"></span></div>
+        <div class="sc-facts"><span>Above room<b class="t" data-k="above"></b></span><span>Pass margin<b class="t" data-k="clear"></b></span>
+          <span class="sc-trig">${stepper(`data-tstep="${p.seat}"`, "", "trigger level, 1 dB a step")}</span></div>
+        <p class="sc-say"><span data-k="say"></span><button class="btn" data-k="fix" data-fix="${p.seat}" hidden></button></p>
       </div>`).join("")}</div>`}</div>`;
-  placeKnob("sigseg", `[data-sig="${prefs.sigMode}"]`);
   renderLink(); tickSignal();
+}
+// The scale of one scope: the trace, the room, the passes and the trigger, with room around them.
+function scopeScale(i, t) {
+  if (sigDrag?.i === i) return sigDrag;
+  const vals = hist[i].map(x => x.v).concat([t, passPeak(i) ?? t, roomLevel(i) ?? t]);
+  return {lo: Math.max(0, Math.min(...vals) - 3 * DB), hi: Math.min(4096, Math.max(...vals) + 3 * DB)};
 }
 function tickSignal() {
   if (view !== "signal") return;
   // The canvas needs plain colours, not light-dark(): let the browser resolve them.
   const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), color = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
+  const tally = {good: 0, all: 0, worst: ""};
   for (const el of document.querySelectorAll("[data-sc]")) {
     const i = +el.dataset.sc, slot = st?.slots?.[i]; if (!slot) continue;
-    const t = sigEdit[i] ?? slot.t, h = hist[i], lvl = h.at(-1)?.v ?? 0, room = roomLevel(i), pk = passPeak(i), v = verdict(i, t);
+    if (sigEdit[i] === slot.t && sigDrag?.i !== i) delete sigEdit[i];   // the timer has it now
+    const t = sigEdit[i] ?? slot.t, h = hist[i], room = roomLevel(i), pk = passPeak(i), v = verdict(i, t);
     const k = n => el.querySelector(`[data-k=${n}]`);
-    k("pill").className = `vw ${v.cls}`; k("pill").textContent = v.word; el.dataset.v = v.cls;
+    tally.all++; if (v.cls === "good") tally.good++; if (v.cls === "bad" || (v.cls === "check" && tally.worst !== "bad")) tally.worst = v.cls;
+    k("pill").className = `vw ${v.cls}`; k("pill").textContent = sigEdit[i] != null && sigDrag?.i !== i ? "Sending…" : v.word; el.dataset.v = v.cls;
     const last = passes.findLast(x => x.boot === boot() && x.seat === i)?.ms ?? null;   // a pass: the card lights in its colour
     if (sigSeen.has(i) && last !== sigSeen.get(i)) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }
     sigSeen.set(i, last);
     k("say").textContent = v.say; el.querySelector(".step span").textContent = t;
-    k("room2").textContent = room != null ? `Room level ${room}` : "";
-    k("now").innerHTML = !h.length ? "No reading yet" : lvl >= t ? `<b>Passing</b> · ${dB(lvl - t)} above the trigger`
-      : lvl >= t - 3 * DB ? `<b>Close</b> · ${dB(t - lvl)} below the trigger` : `<b>Quiet</b> · ${dB(t - lvl)} below the trigger`;
-    const fix = k("fix"); fix.hidden = v.fix == null || v.fix === t; if (v.fix != null) { fix.textContent = `Use ${v.fix}`; fix.dataset.val = v.fix; }
-    el.querySelector("[data-tsend]").hidden = sigEdit[i] == null || sigEdit[i] === slot.t;
-    const pct = x => `${Math.max(0, Math.min(100, x / 4096 * 100))}%`;
-    if (k("lvl")) {
-      k("lvl").style.width = pct(lvl); k("lvl").className = `lvl ${lvl >= t ? "pass" : lvl >= t - 3 * DB ? "near" : ""}`;
-      k("trig").style.left = pct(t); k("room").style.width = room != null ? pct(room) : "0";
-      k("pk").hidden = pk == null; if (pk != null) k("pk").style.left = pct(pk);
-    }
-    const cv = el.querySelector("canvas"); if (!cv) continue;
+    k("above").textContent = room != null ? dB(t - room) : "–";
+    k("clear").textContent = pk != null ? (pk > t ? dB(pk - t) : "Below it") : "No pass yet";
+    const fix = k("fix"); fix.hidden = v.fix == null || v.fix === t; if (v.fix != null) { fix.textContent = `Set to ${v.fix}`; fix.dataset.val = v.fix; }
+    // the scope
+    const sc = el.querySelector(".scope"), cv = sc.querySelector("canvas");
     const w = cv.clientWidth, hgt = cv.clientHeight, dpr = devicePixelRatio || 1;
-    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
-    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
-    const now = performance.now(), vals = h.map(x => x.v).concat([t, pk ?? t, room ?? t]);
-    const lo = Math.max(0, Math.min(...vals) - 2 * DB), hi = Math.min(4096, Math.max(...vals) + 2 * DB);
-    const x = at => w - (now - at) / HIST_MS * w, y = val => hgt - 4 - (val - lo) / Math.max(1, hi - lo) * (hgt - 8);
-    g.lineWidth = 1; g.strokeStyle = color("--line"); g.beginPath(); g.moveTo(0, hgt - .5); g.lineTo(w, hgt - .5); g.stroke();
-    if (room != null) { g.strokeStyle = color("--ink-3"); g.setLineDash([2, 3]); g.beginPath(); g.moveTo(0, y(room)); g.lineTo(w, y(room)); g.stroke(); }
-    g.strokeStyle = color("--ink"); g.setLineDash([5, 4]); g.beginPath(); g.moveTo(0, y(t)); g.lineTo(w, y(t)); g.stroke(); g.setLineDash([]);
-    g.strokeStyle = el.style.getPropertyValue("--c"); g.lineWidth = 1.8; g.lineJoin = "round"; g.beginPath();
-    h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v))); g.stroke();
-    g.fillStyle = color("--fast");
-    for (const p of passes) if (p.boot === boot() && p.seat === i) { const at = gotAt + (p.ms - st.timer.now); if (now - at < HIST_MS) { g.beginPath(); g.arc(x(at), y(p.peak), 3.5, 0, 7); g.fill(); } }
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hgt * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
+    const {lo, hi} = scopeScale(i, t), now = performance.now();
+    const x = at => w - (now - at) / HIST_MS * w, y = val => hgt - 6 - (val - lo) / Math.max(1, hi - lo) * (hgt - 12);
+    sc.dataset.lo = lo; sc.dataset.hi = hi; sc.classList.toggle("edit", sigEdit[i] != null);
+    k("tl").style.top = `${y(t)}px`; k("tl").textContent = t; k("tl").setAttribute("aria-valuenow", t);
+    const g = cv.getContext("2d"), c = el.style.getPropertyValue("--c");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+    const x0 = h.length ? Math.max(0, x(h[0].at)) : w;   // nothing drawn before the page started listening
+    if (room != null) { g.fillStyle = color("--line-2"); g.fillRect(x0, y(room), w - x0, hgt - y(room)); }
+    if (h.length > 1) {
+      g.beginPath(); h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v)));
+      g.lineTo(x(h.at(-1).at), hgt); g.lineTo(x(h[0].at), hgt); g.closePath();
+      g.globalAlpha = .14; g.fillStyle = c; g.fill(); g.globalAlpha = 1;
+      g.beginPath(); h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v)));
+      g.strokeStyle = c; g.lineWidth = 1.8; g.lineJoin = "round"; g.stroke();
+    }
+    g.strokeStyle = sigEdit[i] != null ? color("--fast") : color("--ink"); g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(0, Math.round(y(t)) + .5); g.lineTo(w, Math.round(y(t)) + .5); g.stroke();
+    for (const p of passes) if (p.boot === boot() && p.seat === i) {
+      const at = gotAt + (p.ms - st.timer.now); if (now - at >= HIST_MS || x(at) < x0) continue;
+      g.beginPath(); g.arc(x(at), y(p.peak), 4.5, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = color("--bg"); g.stroke();
+    }
   }
+  const sum = $("sigsum");
+  if (sum) { sum.className = `sig-sum ${tally.all && tally.good === tally.all ? "good" : tally.worst}`;
+    sum.textContent = !tally.all ? "" : tally.good === tally.all ? (tally.all > 1 ? `All ${tally.all} ready` : "Ready") : `${tally.good} of ${tally.all} ready`; }
 }
-async function sendTrigger(i) {
-  const slot = st.slots[i], t = Math.max(0, Math.min(4096, Math.round(sigEdit[i])));
-  await command(`cmd=slot&seat=${i}&on=${slot.on ? 1 : 0}&mhz=${slot.mhz}&t=${t}`);
-  delete sigEdit[i]; toast(`Trigger ${t} sent to the timer`); tickSignal();
-}
+// Drag the trigger line: anywhere on the scope with a mouse, by its handle with a finger (so the page still scrolls).
+document.addEventListener("pointerdown", e => {
+  const sc = e.target.closest?.("[data-scope]"); if (!sc || (e.pointerType !== "mouse" && !e.target.closest(".tl"))) return;
+  e.preventDefault(); const i = +sc.dataset.scope;
+  sigDrag = {i, lo: +sc.dataset.lo, hi: +sc.dataset.hi, sc, id: e.pointerId}; sc.setPointerCapture(e.pointerId);
+  const move = ev => { const r = sc.getBoundingClientRect(), hgt = r.height;
+    setTrigger(i, sigDrag.lo + (hgt - 6 - (ev.clientY - r.top)) / (hgt - 12) * (sigDrag.hi - sigDrag.lo)); };
+  move(e);
+  const up = () => { sc.removeEventListener("pointermove", move); sigDrag = null; sendTrigger(i); };
+  sc.addEventListener("pointermove", move); sc.addEventListener("pointerup", up, {once: true}); sc.addEventListener("pointercancel", up, {once: true});
+});
+document.addEventListener("keydown", e => {   // the handle as a slider: arrows move it 1 dB
+  const tl = e.target.closest?.(".tl"); if (!tl || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
+  e.preventDefault(); const i = +tl.closest("[data-scope]").dataset.scope;
+  setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + (e.key === "ArrowUp" ? DB : -DB), 700);
+});
 
 // ---------- callouts (spoken by this browser) ----------
 const canSpeak = "speechSynthesis" in window;
@@ -1888,10 +1975,8 @@ document.addEventListener("click", e => {
   if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
   if ((el = d("[data-call]"))) { const k = el.dataset.call; prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
   if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }
-  if ((el = d("[data-sig]"))) { prefs.sigMode = el.dataset.sig; savePrefs(); renderSignal(); return; }
-  if ((el = d("[data-tstep]"))) { const i = +el.dataset.tstep; sigEdit[i] = Math.max(0, Math.min(4096, (sigEdit[i] ?? st.slots[i].t) + DB * +el.dataset.d)); tickSignal(); return; }
-  if ((el = d("[data-tsend]"))) { sendTrigger(+el.dataset.tsend).catch(() => {}); return; }
-  if ((el = d("[data-fix]"))) { const i = +el.dataset.fix; sigEdit[i] = +el.dataset.val; sendTrigger(i).catch(() => {}); return; }
+  if ((el = d("[data-tstep]"))) { const i = +el.dataset.tstep; setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + DB * +el.dataset.d, 700); return; }
+  if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); return; }
   if ((el = d("[data-wifi]"))) { loadStation(`wifi=${el.dataset.wifi}`); return; }
   if ((el = d("[data-rank]"))) { rankBy = el.dataset.rank; renderTiming(); return; }
   if ((el = d("[data-fmt]"))) { prefs.race.format = el.dataset.fmt; savePrefs(); renderTiming(); return; }
@@ -1932,7 +2017,7 @@ document.addEventListener("change", e => {
 let holdT = 0;
 document.addEventListener("pointerdown", e => { const h = e.target.closest("[data-hold]"); if (!h) return; h.classList.add("holding"); holdT = setTimeout(() => { h.classList.remove("holding"); stopRace(); }, 700); });
 for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { clearTimeout(holdT); document.querySelectorAll(".holding").forEach(h => h.classList.remove("holding")); }, true);
-new ResizeObserver(() => { if (view === "timing" && mode === "practice") placeKnob("rankseg", `[data-rank="${rankBy}"]`); if (view === "signal") placeKnob("sigseg", `[data-sig="${prefs.sigMode}"]`); }).observe($("main"));
+new ResizeObserver(() => { if (view === "timing" && mode === "practice") placeKnob("rankseg", `[data-rank="${rankBy}"]`); }).observe($("main"));
 
 render();
 let lastSlots = "", lastVia = null;
