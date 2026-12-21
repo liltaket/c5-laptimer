@@ -157,6 +157,9 @@ the 3.3 V cut-off still works; outside power or a cable wakes it fully. With
 light-sleep. After 6 hours of deep sleep it turns itself off (ship mode)
 until PoE or USB power turns it on again.
 
+Planned work for a longer battery life while timing:
+[docs/battery-plan.md](../docs/battery-plan.md).
+
 If a run ends unplanned (a crash, a watchdog) before the timer has been
 online or timing for 90 seconds after boot, the next start is **safe mode**:
 only Ethernet, the battery guard and the web server run, so `/log` can be read
