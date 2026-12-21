@@ -1122,7 +1122,7 @@ async function refresh() {
     if (arrange() && view === "settings") renderPilots();
     noteRounds(); keepSession();
     if (fresh.length) { announce(fresh); onPasses(); }
-    syncRaceFlow();
+    syncRaceFlow(); sayResult(fresh);
   } catch (e) { if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
     raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link.");
@@ -1722,6 +1722,29 @@ let prevEff = null;
 let stagedKey = "", goKey = "", finishKey = "", endedKey = "";
 let autoWarnNext = null, startCueT = 0;
 const roundKeyOf = (S, rd) => rd ? `${boot()}:${S.session ?? 0}:${rd.n}` : "";
+// The result is said once every pass of the round is read. After a dropout they come in parts, oldest first,
+// and a word too early could name the wrong winner.
+const PASSES_QUIET_MS = 1000;
+let ending = null;   // {key, n, at: when the last pass of the round came}: over, and not said yet
+function sayResult(fresh) {
+  if (!ending) return;
+  const S = session(), rd = S.rounds.find(r => r.n === ending.n), quiet = performance.now() - ending.at;
+  if (busyState(S.state)) { ending = null; return; }   // the next one has begun
+  if (rd?.end_ms == null || roundKeyOf(S, rd) !== ending.key) { if (quiet > LOST_MS) ending = null; return; }
+  if (fresh.some(p => p.ms <= rd.end_ms)) { ending.at = performance.now(); return; }
+  // Complete at once when the pass that ended it is here, or on the timer's own page; else when no more come.
+  if (behind || !online() || !direct() && quiet < PASSES_QUIET_MS && !passes.some(p => p.boot === boot() && p.ms >= rd.end_ms)) return;
+  ending = null;
+  const done = roundView(rd), w = done.rows[0];
+  if (mode !== "race") return;
+  if (w?.n && roundOver(done)) {
+    playFinishTone();
+    if (prefs.callouts.on) say(`${rd.final ? "Final" : "Race"} finished. ${w.p.name} wins`, [rd.final ? "final_finished" : "race_finished", w.p, "wins"]);
+  } else {
+    playCancelTone();
+    if (prefs.callouts.on) say("Race stopped", ["race_stopped"]);
+  }
+}
 // Wake up right on the start, once it is known.
 function cueStart(rd) {
   clearTimeout(startCueT);
@@ -1800,18 +1823,7 @@ function syncRaceFlow(announceNow = true) {
     const endKey = prevEff.key || key;
     if (endKey && endedKey !== endKey) {
       endedKey = endKey;
-      const rd = cur && cur.end_ms != null ? cur : prevEff.rd;
-      const done = rd ? roundView(rd) : null, w = done?.rows[0];
-      if (announceNow && mode === "race") {
-        if (w?.n && roundOver(done)) {
-          playFinishTone();
-          if (prefs.callouts.on) say(`${rd.final ? "Final" : "Race"} finished. ${w.p.name} wins`,
-            [rd.final ? "final_finished" : "race_finished", w.p, "wins"]);
-        } else {
-          playCancelTone();
-          if (prefs.callouts.on) say("Race stopped", ["race_stopped"]);
-        }
-      }
+      if (announceNow) ending = {key: endKey, n: prevEff.rd?.n ?? cur?.n, at: performance.now()};
     }
   } else if (!busyState(S.state)) {
     clearTimeout(startCueT);
