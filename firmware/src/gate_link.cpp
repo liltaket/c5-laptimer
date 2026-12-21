@@ -437,7 +437,11 @@ bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
     if (!p.boot) {   // just started: what it confirmed before is still in kept_
         first_ = (uint16_t)(next_ - (full_ ? kKept : next_ - 1u));
         olderKept_ = false;
-        while (raceFromMs && again() && (int32_t)(kept_[first_ % kKept].ms - *raceFromMs) < 0) ++first_, olderKept_ = true;
+        // The last one before the race goes along: it shows that none of the race is missing.
+        auto before = [&](uint16_t id) { return (int32_t)(kept_[id % kKept].ms - *raceFromMs) < 0; };
+        while (raceFromMs && waiting() > 1 && (int16_t)(confirmed_ - first_) > 0 && before(first_) &&
+               before((uint16_t)(first_ + 1)))
+            ++first_, olderKept_ = true;
         statusLeft_ = 2;
     }
     if (p.boot == boot_) {

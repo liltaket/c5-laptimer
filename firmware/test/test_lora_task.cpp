@@ -238,7 +238,8 @@ static void refusals() {
     seatsBusy = false;
 }
 
-// A base station that starts during a race is given only the race's passes.
+// A base station that starts during a race is given only the race's passes,
+// and the last before it.
 static void startsInRace() {
     auto starts = [] {   // polls as a base station that has just started, until passes come
         gate::Reply r;
@@ -262,7 +263,7 @@ static void startsInRace() {
     lora::pass(2, nowUs, 900);
     ask(gate::kCmdNone, {}, 3);
     gate::Reply r = starts();
-    CHECK(r.count == 1 && r.passes[0].id == 3);
+    CHECK(r.count == 2 && r.passes[0].id == 2);   // the last before it too
     CHECK(olderKept());
     ask(gate::kCmdLapRFRace, {0}, 3);
     r = starts();

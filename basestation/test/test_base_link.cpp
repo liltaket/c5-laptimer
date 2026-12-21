@@ -1538,11 +1538,11 @@ static void testRestartInRace() {
             uint32_t made = a.now;
             while (a.now - made < 60000 && (!a.link.passCount() || a.link.pass(a.link.passCount())->pass.id != 301)) a.run(1);
             CHECK(a.now - made < (loss ? 8000u : 4000u));
-            CHECK(a.link.passCount() == 11 && a.link.pass(1)->pass.id == 291 && a.link.lostPasses() == 0);
+            CHECK(a.link.passCount() == 12 && a.link.pass(1)->pass.id == 290 && a.link.lostPasses() == 0);   // the last before it too
             if (lapRF) a.link.setLapRF(true, 2);
             uint32_t run = a.link.passRun();
             a.run(base::kOlderAfterMs + 20000);
-            CHECK(a.link.passCount() == 11 && a.link.passRun() == run);   // still racing
+            CHECK(a.link.passCount() == 12 && a.link.passRun() == run);   // still racing
             t.lapRF = 0;
             t.state.race = gate::kRaceStopped;
             a.link.setLapRF(false, 0);

@@ -296,8 +296,8 @@ public:
     // A poll for this network: takes its ack. True if its command is new
     // and must be carried out now (then call done(), even if it failed). A
     // base station that has just started (it names no boot) gets the passes
-    // still kept once more; while a race runs only those from raceFromMs on
-    // and any no base station has had, so that a new pass does not wait
+    // still kept once more; while a race runs only those from raceFromMs
+    // on, the last before it and any no base station has had, so that a new pass does not wait
     // behind the old. The status says so (olderKept).
     bool accept(const Poll& p, const uint32_t* raceFromMs = nullptr);
     // Whether the reply to p can be the one its command asks for: else the
