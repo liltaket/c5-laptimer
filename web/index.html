@@ -43,7 +43,7 @@
                   gps: the timer's GPS, or null: {fix, sats, in_view,
                     receiver: "ok" | "setup" | "silent" | null, optional lat and lon}},
           slots: [{on, mhz, t}] or null, cmd: {pending, failed, error (over the gate link: the last
-                command the timer never confirmed, named, until one of its kind goes through)},
+                command the timer never confirmed or refused, named, until one of its kind goes through)},
           detect: pass detection (firmware/src/detect_json.h); left out by older firmware, null until
                 the timer has published its seats (levels in LapRF units, 64 per dB):
                 {linked (no seat has its own settings), auto, adapt, sens (a pass starts this far under
@@ -298,6 +298,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .lt{display:flex;align-items:center;gap:8px;margin:0;padding-top:20px;font-size:13px;color:var(--ink-2)}
 .lt i{width:6px;height:6px;border-radius:50%;background:var(--go)}
 #lbsub .cut{color:var(--stop);font-weight:600}
+.chs .note.lost{padding:0 18px 12px}
 .note.lost{margin:0;padding-top:20px}
 /* pilot sheet */
 .x{margin-left:auto;width:40px;height:40px;border-radius:9px;display:grid;place-items:center;color:var(--ink-2)}
@@ -1117,6 +1118,7 @@ async function refresh() {
     if (rs) lastRace = {boot: boot(), t0: startNow(), tEnd: 0};
     if (prevRace > 0 && rs === 0 && lastRace && !lastRace.tEnd) lastRace.tEnd = timerNow();
     prevRace = rs;
+    checkSent();
     if (arrange() && view === "settings") renderPilots();
     noteRounds(); keepSession();
     if (fresh.length) { announce(fresh); onPasses(); }
@@ -1156,6 +1158,43 @@ function gaps(b) {
   gapsOf = {boot: b, list}; return list;
 }
 const isShort = (rd, b = boot()) => rd.short ?? gaps(b).some(([from, to]) => from < (rd.end_ms ?? Infinity) && to > rd.start);
+
+// ---------- settings on their way ----------
+// A setting sent is watched until the timer reports it. One that is refused or lost goes back to what the timer
+// has, and that is said beside it. The base station names what failed in cmd.error until one of its kind goes through.
+const LOST_MS = 10000;   // the base station gives a command up after 5 s
+const ABOUT = {race: /race|rounds/, power: /the power settings|turning off/, saving: /power saving/, seat: /seat/, detect: /detection|calibration/};
+const onWay = [];        // {about, seats, at, failed, has: the timer has it, end(good)}
+const notSaved = {};     // about: {text, at}
+function watch(about, has, end, seats = null) {
+  delete notSaved[about];
+  onWay.push({about, seats, at: performance.now(), failed: st?.cmd?.failed || 0, has, end});
+}
+// cmd.error if it is about this, in the page's words: a seat is a channel here.
+function lostError(about, seats) {
+  const e = st?.cmd?.error; if (!e || !ABOUT[about].test(e)) return "";
+  const n = e.match(/seat (\d)/)?.[1]; if (n && seats && !seats.includes(n - 1)) return "";
+  return `${cap(e.replace(/change of seat (\d)/, "change of channel $1").replace("seat change", "channel change"))}.`;
+}
+function checkSent() {
+  for (const w of [...onWay]) {
+    const why = (st?.cmd?.failed || 0) > w.failed ? lostError(w.about, w.seats) : "", good = !why && w.has();
+    if (!good && !why && performance.now() - w.at < LOST_MS) continue;
+    onWay.splice(onWay.indexOf(w), 1);
+    if (!good) { notSaved[w.about] = {text: why || "The timer did not confirm the change.", at: performance.now()}; toast(notSaved[w.about].text, {ms: 6000}); }
+    w.end(good);
+  }
+}
+// What the page says beside the settings: on their way, or why the last one did not arrive.
+function lostSay(about) {
+  const n = notSaved[about], t = lostError(about) || (n && performance.now() - n.at < 60000 ? n.text : "");
+  return t && `${t}${/did not confirm/.test(t) ? ` ${direct() ? "Try" : "Check the gate link and try"} again.` : ""}`;
+}
+function sayWay(id, about) {
+  const el = $(id), lost = lostSay(about); if (!el) return;
+  el.textContent = onWay.some(w => w.about === about) ? (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : lost;
+  el.classList.toggle("bad", !!lost && !onWay.some(w => w.about === about));
+}
 
 // ---------- numbers ----------
 const sec = ms => ms ? (ms / 1000).toFixed(2) : "–";
@@ -1460,6 +1499,7 @@ function practiceView() {
 const RANKS = [["laps", "Most laps"], ["best", "Best lap"], ["best3c", "Best 3 in a row"], ["best3", "Best 3 laps"]];
 const AUTOS = [[0, "Off"], [30, "30 s"], [60, "1 min"], [120, "2 min"]];
 const ARCHIVE = "c5races";            // finished sessions kept in this browser
+const form = v => new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]));
 let fmtSent = null, fmtT = 0;          // format fields sent and not reported back yet
 let roundSel = null;                   // the round shown: null the latest, a round's n, or "session"
 let finalLaps = 0;                     // the final's laps being chosen
@@ -1499,7 +1539,7 @@ function session() {
 }
 function fmtNow() {
   const f = session().format;
-  if (fmtSent && !fmtSent.unsent && (performance.now() - fmtSent.at > 8000 || Object.entries(fmtSent.v).every(([k, v]) => f[k] === v))) fmtSent = null;
+  if (fmtSent && !fmtSent.unsent && Object.entries(fmtSent.v).every(([k, v]) => f[k] === v)) fmtSent = null;
   return {...f, ...(fmtSent?.v || {})};
 }
 const fmtSay = f => f.end_by === "laps" ? `first to ${f.laps} lap${f.laps > 1 ? "s" : ""}` : `${f.mins} minute${f.mins > 1 ? "s" : ""}`;
@@ -1510,16 +1550,17 @@ function setFormat(v) {
     for (const [k, p] of [["laps", "laps"], ["mins", "mins"], ["holeshot", "holeshot"], ["delay_min", "delayMin"], ["delay_max", "delayMax"]]) if (k in v) r[p] = v[k];
     savePrefs();
   } else {   // on the timer: sent shortly after the last change, so a few presses make one command
-    fmtSent = {v: {...(fmtSent?.v || {}), ...v}, at: performance.now(), unsent: true};   // unsent: a value set back at once still goes out
+    fmtSent = {v: {...(fmtSent?.v || {}), ...v}, unsent: true};   // unsent: a value set back at once still goes out
     clearTimeout(fmtT); fmtT = setTimeout(sendFormat, 400);
   }
   if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings();
 }
 async function sendFormat() {
-  const v = fmtSent?.v; if (!v) return;
-  fmtSent.at = performance.now(); fmtSent.unsent = false;
-  try { await command("cmd=format&" + new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]))); }
-  catch (e) { fmtSent = null; if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); }
+  const sent = fmtSent; if (!sent) return;
+  const drop = () => { if (fmtSent !== sent) return; fmtSent = null; if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); };
+  sent.unsent = false;
+  try { await command(`cmd=format&${form(sent.v)}`); } catch (e) { return drop(); }
+  watch("race", () => { fmtNow(); return fmtSent !== sent; }, good => { if (!good) drop(); });
 }
 // One round by the timer's rules: who is in, their counted laps, and the order (most laps, then who got there first).
 function roundView(rd, ctx = {passes, boot: boot(), now: timerNow()}) {
@@ -1888,7 +1929,7 @@ function renderPanel() {
   P.dataset.rx = receiverDown();
   const S = session(), f = fmtNow(), linked = online(), lt = st?.timer?.laprf, ltRace = !!lt?.race, cur = S.rounds.at(-1);
   const nextN = (cur?.n || 0) + 1, name = roundSay(cur, S), nextHeat = heatsOn() ? `heat ${heatName(prefs.heatNext)}` : "", busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
-  const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostCmdLine();
+  const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostLine("race");
   const stat = (k, id, v = "") => `<div class="sb-stat"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
   const bar = (left, acts) => { morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`); };
@@ -1940,11 +1981,7 @@ function openRacePop(id) {
   racePop = id; if (id === "final") finalLaps = fmtNow().laps;
   renderPanel();
 }
-// A race command the base station sent and the timer never confirmed: it stays named until one of its kind goes through.
-function lostCmdLine() {
-  const e = st?.cmd?.error;
-  return e && /race|rounds/.test(e) ? `<p class="note bad lost">${esc(e[0].toUpperCase() + e.slice(1))}. Check the gate link and try again.</p>` : "";
-}
+const lostLine = about => { const t = lostSay(about); return t && `<p class="note bad lost">${esc(t)}</p>`; };
 function tickPanel() {
   if (view !== "timing" || mode !== "race") return;
   const S = session();
@@ -2464,11 +2501,12 @@ function verdict(i, t) {
 }
 const sigSeen = new Map();          // seat -> its last pass shown, to light the card on a new one
 const sigEdit = {};                  // seat -> trigger level set here, until the timer reports it
+const sigLost = {};                  // seat -> when a trigger set here was lost on the way, until it is set again
 const sigSend = {};                  // seat -> the pending send of a trigger set with + and −
 let sigDrag = null;                  // {i, lo, hi}: the trigger line being dragged, on a frozen scale
 const clampT = t => Math.max(0, Math.min(4096, Math.round(t)));
 function setTrigger(i, t, wait) {
-  sigEdit[i] = clampT(t); clearTimeout(sigSend[i]);
+  sigEdit[i] = clampT(t); delete sigLost[i]; clearTimeout(sigSend[i]);
   if (wait != null) sigSend[i] = setTimeout(() => sendTrigger(i), wait);
   tickSignal();
 }
@@ -2476,7 +2514,8 @@ async function sendTrigger(i) {
   const slot = st?.slots?.[i], t = sigEdit[i]; if (!slot || t == null) return;
   if (t === slot.t) { delete sigEdit[i]; return tickSignal(); }
   try { await command(`cmd=slot&seat=${i}&on=${slot.on ? 1 : 0}&mhz=${slot.mhz}&t=${t}`); }
-  catch (e) { delete sigEdit[i]; tickSignal(); }   // command() said why; the line goes back to the timer's level
+  catch (e) { delete sigEdit[i]; return tickSignal(); }   // command() said why; the line goes back to the timer's level
+  watch("seat", () => sigEdit[i] !== t || st.slots?.[i].t === t, good => { if (!good && sigEdit[i] === t) { delete sigEdit[i]; sigLost[i] = true; tickSignal(); } }, [i]);
 }
 function renderSignal() {
   sigSeen.clear();
@@ -2508,7 +2547,7 @@ function tickSignal() {
   for (const el of document.querySelectorAll("[data-sc]")) {
     const i = +el.dataset.sc, slot = st?.slots?.[i]; if (!slot) continue;
     if (sigEdit[i] === slot.t && sigDrag?.i !== i) delete sigEdit[i];   // the timer has it now
-    const auto = autoOf(i), t = trigOf(i), h = hist[i], room = floorOf(i), pk = peakOf(i), v = verdict(i, t), lvl = overDb(t, room);
+    const auto = autoOf(i), t = trigOf(i), h = hist[i], room = floorOf(i), pk = peakOf(i), v = sigLost[i] ? {...verdict(i, t), cls: "bad", word: "Not saved", say: "The new trigger did not reach the timer. It still uses this one: set it again."} : verdict(i, t), lvl = overDb(t, room);
     if (auto) nAuto++;
     const k = n => el.querySelector(`[data-k=${n}]`);
     tally.all++; if (v.cls === "good") tally.good++; if (v.cls === "bad" || (v.cls === "check" && tally.worst !== "bad")) tally.worst = v.cls;
@@ -3014,14 +3053,19 @@ function announce(list) {
 const power = () => st?.timer?.power || null;
 const CHARGE = {none: "Not charging", pre: "Pre-charging", fast: "Charging", done: "Charged"};
 const CURRENTS = [512, 768, 1024], FULLS = [[4096, "4.10 V"], [4208, "4.20 V"]];
-let pwSent = null;   // {key: value, at}: settings sent and not reported back yet (over LoRa it takes a couple of seconds)
-const volt2 = mv => (mv / 1000).toFixed(2) + " V";
-// What the timer reports, with what this page has just sent on top until the timer reports it too.
-function pwSettings() {
-  const p = power(); if (!p?.settings) return null;
-  if (pwSent && (performance.now() - pwSent.at > 8000 || Object.entries(pwSent.v).every(([k, v]) => p.settings[k] === v))) pwSent = null;
-  return {...p.settings, ...(pwSent?.v || {})};
+// Settings sent and not reported back yet, shown as if they were (over LoRa it takes a couple of seconds).
+const setOn = {power: {}, saving: {}};
+const heard = {power: () => power()?.settings, saving: () => st?.timer?.saving ?? hw?.saving};
+const drawSet = {power: () => renderBattery(), saving: () => renderSaving()};
+const setNow = about => heard[about]() ? {...heard[about](), ...setOn[about]} : null;
+async function sendSet(about, v) {
+  const on = setOn[about], end = () => { for (const k in v) if (on[k] === v[k]) delete on[k]; drawSet[about](); };
+  Object.assign(on, v); drawSet[about]();
+  try { await command(`cmd=${about}&${form(v)}`); } catch (e) { return end(); }
+  watch(about, () => { const h = heard[about](); return !!h && Object.entries(v).every(([k, x]) => h[k] === x); }, end);
+  drawSet[about](); if (about === "saving" && direct()) pollHw();
 }
+const volt2 = mv => (mv / 1000).toFixed(2) + " V";
 // The battery, small: its level as a tint and the number written over it.
 function battIcon(pct, charging) {
   const n = Math.round(Math.max(0, Math.min(100, pct))), fill = Math.max(1.5, 24 * n / 100);
@@ -3043,7 +3087,7 @@ function battWords(p) {
 function renderBattery() {
   const p = power();
   if (view !== "settings" || !$("bstat")) return;
-  const ps = pwSettings(), live = online() && !!p;
+  const ps = setNow("power"), live = online() && !!p;
   // The same words and bar as the status panel, then what the charger is doing.
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
     : `${live ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="hero">${battHero(p)}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
@@ -3058,7 +3102,7 @@ function renderBattery() {
   if (ps) { segKnob("maseg", `[data-ma="${ps.max_ma}"]`); segKnob("fullseg", `[data-full="${ps.full_mv}"]`); }
   $("manote").textContent = ps && !CURRENTS.includes(ps.max_ma) ? `Now ${ps.max_ma} mA, set elsewhere.` : "Lower is gentler on the cells.";
   $("fullnote").textContent = ps && !FULLS.some(([v]) => v === ps.full_mv) ? `Now ${volt2(ps.full_mv)}, set elsewhere.` : "4.10 V: a little less time, a longer battery life.";
-  $("pwsending").textContent = pwSent ? (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : "";
+  sayWay("pwsending", "power");
   const off = document.querySelector("[data-act=poweroff]"), onBatt = live && p.source === "battery" && !p.turning_off;
   if (off) off.disabled = !onBatt;
   $("offnote").textContent = p?.turning_off ? "Turning off: the timer goes dark in 10–15 s." : p?.source === "battery" ? "Plugging in power turns it on again." : "Only on battery: it stays on while power is plugged in.";
@@ -3069,23 +3113,12 @@ function segKnob(id, sel) {
   if (document.querySelector(`#${id} ${sel}`)) return placeKnob(id, sel);
   $(id).querySelector("i").style.width = "0px"; $(id).querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", "false"));
 }
-async function setPower(v) {
-  pwSent = {v, at: performance.now()}; renderBattery();
-  try { await command("cmd=power&" + new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]))); }
-  catch (e) { pwSent = null; renderBattery(); }
-}
 
 // The timer's power saving: timer.saving in the state (over the gate link too), or /api/hw on the timer's own page.
 const REST_MINS = [5, 15, 30, 60], LOOKS = [1, 2, 4, 8];
-let savSent = null;   // {v, at}: sent and not reported back yet
-function savingNow() {
-  const s = st?.timer?.saving ?? hw?.saving; if (!s) return null;
-  if (savSent && (performance.now() - savSent.at > 8000 || Object.entries(savSent.v).every(([k, v]) => s[k] === v))) savSent = null;
-  return {...s, ...(savSent?.v || {})};
-}
 function renderSaving() {
   if (!$("savrows")) return;
-  const s = savingNow(), live = online();
+  const s = setNow("saving"), live = online();
   $("savwait").hidden = !!s; $("savrows").hidden = !s;
   if (!s) { $("savwait").textContent = !direct() ? (st?.timer ? "The timer has not reported its power saving: its firmware may not have it." : "Waiting for the timer over the gate link…")
     : hwErr ? `The timer does not answer: ${hwErr}.` : hw ? "This timer's firmware has no power saving settings." : "Asking the timer…"; return; }
@@ -3097,12 +3130,7 @@ function renderSaving() {
   segKnob("restseg", `[data-restmin="${s.rest_min}"]`); segKnob("lookseg", `[data-looks="${s.looks_per_s}"]`);
   $("restnote").textContent = !REST_MINS.includes(s.rest_min) ? `Now ${s.rest_min} min, set elsewhere.` : "Without a race, pass or command.";
   $("looksnote").textContent = !LOOKS.includes(s.looks_per_s) ? `Now ${s.looks_per_s} a second, set elsewhere.` : "More notices a video transmitter sooner, fewer saves more.";
-  $("savsending").textContent = savSent ? (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : "";
-}
-async function setSaving(v) {
-  savSent = {v, at: performance.now()}; renderSaving();
-  try { await command("cmd=saving&" + new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]))); if (direct()) pollHw(); }
-  catch (e) { savSent = null; renderSaving(); }
+  sayWay("savsending", "saving");
 }
 
 // ---------- settings ----------
@@ -3111,6 +3139,7 @@ let slotsWas = null;   // the timer's seats last heard, to tell an edit from a c
 const seatEdited = i => !!draft && !!slotsWas && (draft[i].on !== slotsWas[i].on || draft[i].mhz !== slotsWas[i].mhz);
 const seatClash = i => !!draft?.[i].on && draft.some((d, j) => j !== i && d.on && d.mhz === draft[i].mhz);   // two pilots on one frequency
 const unsent = () => !!draft && draft.some((d, i) => seatEdited(i));
+let chSending = false;   // the changes are on their way: they stay in the draft until the timer has them
 let tmr = null, tmrBusy = false;   // GET /api/timer (the timer's own page)
 let stn = null, stnBusy = false;   // GET /api/station (the base station)
 // Settings that belong together, in one card.
@@ -3160,15 +3189,16 @@ function renderChannels() {
   const box = $("chbox");
   if (!draft) return morph(box, `<p class="empty">${noChannelsYet()}</p>`);
   // The trigger is Detection's: a channel is changed here when it is turned on or off, or moves.
-  const dirty = draft.map((d, i) => seatEdited(i)), any = unsent() ? "" : "disabled";
+  const dirty = draft.map((d, i) => seatEdited(i)), any = unsent() && !chSending ? "" : "disabled";
   const same = [...new Set(draft.filter((d, i) => seatClash(i)).map(d => label(d.mhz)))];
   // The first band that has the frequency is the one shown (5880 MHz is R7 and F8).
   const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x}</option>`).join("")}</optgroup>`).join("")
     + (label(mhz) === `${mhz}` && mhz ? `<option value="${mhz}" selected>${mhz} MHz</option>` : "");
   const heats = heatsOn(), flies = i => prefs.heats.map(x => profile(x[i])?.name).filter(Boolean).map(esc).join(", ");
   morph(box, `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8<span class="long"> channels</span> on</b>
-    <div class="btns"><button class="btn" data-act="discard" ${any}>Discard</button><button class="btn dark" data-act="savech" ${same.length ? "disabled" : any}>Send to timer</button></div></div>
-    ${same.length ? `<p class="clashnote" role="alert">${same.join(" and ")} ${same.length > 1 ? "are" : "is"} on more than once. The timer cannot tell those pilots apart: move one of them.</p>` : ""}
+    <div class="btns"><button class="btn" data-act="discard" ${any}>Discard</button><button class="btn dark ${chSending ? "busy" : ""}" data-act="savech" ${same.length ? "disabled" : any}>${chSending ? "Sending…" : "Send to timer"}</button></div></div>
+    <div>${chSending ? "" : lostLine("seat")}
+    ${same.length ? `<p class="clashnote" role="alert">${same.join(" and ")} ${same.length > 1 ? "are" : "is"} on more than once. The timer cannot tell those pilots apart: move one of them.</p>` : ""}</div>
     <div class="ch colh" aria-hidden="true"><span></span><span></span><span>${heats ? "Pilots" : "Pilot"}</span><span>Channel, MHz</span></div>
     ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${seatClash(i) ? "clash" : dirty[i] ? "dirty" : ""}" style="--c:${prefs.colors[i]}">
       ${sw(d.on, `data-chon="${i}"`, `Channel ${i + 1} on`)}
@@ -3236,7 +3266,7 @@ const CHEV = `<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill=
 function pageSum(id) {
   const on = (st?.slots || []).filter(x => x.on), D = st?.detect, c = prefs.callouts, p = power(), f = fmtNow();
   switch (id) {
-    case "pilots": return !st?.slots ? "" : unsent() ? "Channel changes not sent" : heatsOn() ? `${hereNow().length} pilots in ${prefs.heats.length} heats` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
+    case "pilots": return !st?.slots ? "" : chSending ? "Sending channels…" : unsent() ? "Channel changes not sent" : heatsOn() ? `${hereNow().length} pilots in ${prefs.heats.length} heats` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
     case "detect": return !st || D === null ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? (c.time ? "Names and lap times" : "Names") : "Off";
@@ -3337,7 +3367,7 @@ function raceSection() {
   const S = session(), f = fmtNow();
   if (S.reading) return `<section class="sec" id="s-start"><h2>Race</h2><p class="empty">${READING}</p></section>`;
   const num = (k, v, max, what, unit) => `<span class="inp num"><input type="number" min="0" max="${max}" step="1" value="${v}" data-rfmt="${k}" aria-label="${what}">${unit ? `<em>${unit}</em>` : ""}</span>`;
-  return `<section class="sec" id="s-start"><h2>Race</h2><p>${S.local ? "Kept in this browser." : "Saved on the timer, the same for every phone."} Laps, minutes and rounds are set beside the race itself.</p>
+  return `<section class="sec" id="s-start"><h2>Race</h2><p>${S.local ? "Kept in this browser." : "Saved on the timer, the same for every phone."} Laps, minutes and rounds are set beside the race itself.</p>${S.local ? "" : `<p class="note bad" id="racelost" role="status">${esc(lostSay("race"))}</p>`}
       ${group(srow("Start tone", "Sounds at a random moment after Start.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`),
         S.local ? "" : srow("Shortest lap", "A pass sooner than this after the last one does not count.", num("min_lap_s", Math.round(f.min_lap_ms / 1000), 60, "Shortest lap", "s")))}
       <p class="note" id="racelock" hidden>Change these between rounds.</p></section>`;
@@ -3362,10 +3392,24 @@ function detStep(k, seat, d) {
     for (const key2 of [...detUnsent]) {
       const [a, b] = key2.split("."), v = detEdit[key2];
       detUnsent.delete(key2);
-      try { await command(b ? `cmd=detect&seat=${a}&${b}=${v}` : `cmd=detect&${a}=${v}`); }
-      catch (e) { delete detEdit[key2]; renderDetect(); }
+      await sendDet(b ? `cmd=detect&seat=${a}&${b}=${v}` : `cmd=detect&${a}=${v}`, key2, v);
     }
   }, 600);
+}
+async function sendDet(body, key, v) {
+  const end = () => { if (detEdit[key] === v && !detUnsent.has(key)) delete detEdit[key]; renderDetect(); }, [a, b] = key.split(".");
+  try { await command(body); } catch (e) { return end(); }
+  watch("detect", () => detEdit[key] !== v || (b ? st.detect?.seats[a][b] : st.detect?.[a]) === v, end);
+}
+function detFlip(k, seat, on) {   // a switch: sent at once, and shown as set until the timer reports it
+  const key = seat == null ? k : `${seat}.${k}`; detEdit[key] = on; renderDetect();
+  sendDet(`cmd=detect${seat == null ? "" : `&seat=${seat}`}&${k}=${on ? 1 : 0}`, key, on);
+}
+function calibrate(seat, step) {
+  const was = JSON.stringify(st.detect?.seats.map(s => [s.cal, s.cal_at]));
+  command(`cmd=calibrate&seat=${seat}&step=${step}`).then(() => {
+    watch("detect", () => step === "cancel" ? !detCalibrating() : JSON.stringify(st.detect?.seats.map(s => [s.cal, s.cal_at])) !== was, () => renderDetect()); renderDetect();
+  }).catch(() => {});
 }
 const calWord = (c, err) => ({floor: "Listening", fly: "Fly through", done: "Done", failed: err === "signal" ? "Transmitter on" : "No pass"})[c] || "";
 function renderDetect() {
@@ -3403,8 +3447,8 @@ function renderDetect() {
   })();
   const calRow = !D || steps ? "" : srow("Calibrate", racing ? "Wait until the race is over." : "Turn all video transmitters off first. It listens for 2 s, then each pilot turns theirs on and flies through the gate once.", `<button class="btn dark" data-act="calall" ${on.length && !racing ? "" : "disabled"}>Calibrate</button>`);
   const rows = D ? `<div class="card">
-    ${srow("Automatic trigger", "Set from each channel's passes. Off: set by hand.", sw(D.auto, 'data-det="auto"', "Automatic trigger"))}
-    ${srow("Follow the passes", "Keeps up when a pilot flies higher or a battery runs down.", sw(D.adapt, `data-det="adapt" ${D.auto ? "" : "disabled"}`, "Follow the passes"))}</div>`
+    ${srow("Automatic trigger", "Set from each channel's passes. Off: set by hand.", sw(detVal("auto"), 'data-det="auto"', "Automatic trigger"))}
+    ${srow("Follow the passes", "Keeps up when a pilot flies higher or a battery runs down.", sw(detVal("adapt"), `data-det="adapt" ${D.auto ? "" : "disabled"}`, "Follow the passes"))}</div>`
     : direct() && tmr ? group(srow("Pass end", "A pass ends when the signal falls this far below the trigger level. Larger counts a wobbling signal as one pass.", `<span class="btns">${stepper('data-dropstep', `${(tmr.drop / DB).toFixed(2)} dB`, "pass end")}<button class="btn" data-act="savedrop">Save</button></span>`)) : "";
   const fine = !D ? "" : `<details class="deep" id="detfine" ${detFine ? "open" : ""}><summary>Fine tuning</summary><div class="card" style="margin-top:8px">
     ${D.auto ? srow("Trigger point", "How far under a pass's peak it starts to count. More catches wide and high passes, but also pilots only flying near the gate.", stepper('data-dstep="sens"', dB(detVal("sens")), "trigger point")) : ""}
@@ -3417,18 +3461,20 @@ function renderDetect() {
         <span class="meter" aria-hidden="true">${fl != null ? `<i class="fl" style="width:${pos(fl)}"></i>` : ""}<i class="en" style="left:${pos(t)}"></i>${pk != null ? `<i class="pk" style="left:${pos(pk)}"></i>` : ""}</span>
         <span class="nums t"><span>Trigger<b>${fl != null ? overDb(t, fl) : "…"}</b></span><span>Passes<b>${overDb(pk, fl)}</b></span></span>
         <span class="acts">${autoOf(i) ? "" : stepper(`data-tstep="${i}"`, overDb(t, fl), "trigger level, 1 dB a step")}
-          ${D ? `<label class="owntog">Own ${sw(own, `data-own="${i}"`, `${p.name}: own settings`)}</label>` : ""}</span></div>
+          ${D ? `<label class="owntog">Own ${sw(D && detVal("own", i), `data-own="${i}"`, `${p.name}: own settings`)}</label>` : ""}</span></div>
         ${own ? `<div class="detown">${ds.auto ? `<span>Trigger point ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "trigger point")}</span>` : ""}
           <span>Pass end ${stepper(`data-dstep="drop" data-dseat="${i}"`, dB(detVal("drop", i)), "pass end")}</span>
           <button class="btn" data-calseat="${i}" ${noCal}>Calibrate ${esc(p.name)}</button></div>` : ""}`; }).join("")}</div>`;
   const rules = D ? `<p class="note">A channel moved to another frequency is calibrated again. ${D.auto ? "LiveTime's trigger levels do not move an automatic trigger." : ""}</p>` : "";
-  morph(box, `<div class="card">${hero}${steps}${calRow}</div>${rows}${list}${rules}${fine}`);
+  const way = onWay.some(w => w.about === "detect") && !direct() ? `<p class="note">Sending to the timer over the gate link…</p>` : lostLine("detect") || lostLine("seat");
+  morph(box, `<div class="card">${hero}${way}${steps}${calRow}</div>${rows}${list}${rules}${fine}`);
 }
 // What a round or a countdown locks in Settings: the race fields, and an update of the timer.
 function renderRaceLocks() {
   const off = !session().local && busyState(session().state);
   document.querySelectorAll("[data-rfmt]").forEach(e => e.disabled = off);
   if ($("racelock")) $("racelock").hidden = !off;
+  if ($("racelost")) $("racelost").textContent = lostSay("race");
   renderUpdate();
 }
 function timerSections() {
@@ -4190,14 +4236,17 @@ async function saveChannels() {
   const bad = jobs.find(({d}) => d.on && (d.mhz < MIN_MHZ || d.mhz > MAX_MHZ));
   if (bad) { toast(`Channel ${bad.i + 1}: ${bad.d.mhz} MHz is outside ${MIN_MHZ}-${MAX_MHZ}`); return; }
   if (draft.some((d, i) => seatClash(i))) { toast("Two pilots are on the same frequency: move one of them first"); return; }
-  const btn = document.querySelector("[data-act=savech]") || document.createElement("button"), label = btn.textContent;   // sent from another view: no button to show it on
-  btn.disabled = true; btn.classList.add("busy"); btn.textContent = "Sending…";   // one command per channel: say so, and take no second press
+  const way = on => { chSending = on; if (view === "settings") renderPilots(); };
+  way(true);
   try {
     for (const {d, i} of jobs) await command(`cmd=slot&seat=${i}&on=${d.on ? 1 : 0}&mhz=${d.mhz}&t=${st.slots[i].t}`);
-  } catch (e) { btn.disabled = false; btn.classList.remove("busy"); btn.textContent = label; throw e; }
-  btn.classList.remove("busy"); btn.textContent = "Sent";
-  toast("Sent: the timer saves them"); draft = null;
-  setTimeout(() => { if (view === "settings") renderSettings(); }, 1500);
+  } catch (e) { way(false); throw e; }
+  // The timer has a channel when it is on or off as asked, and on its frequency if on. One that was lost stays an unsent change here.
+  const has = ({d, i}) => { const x = st.slots?.[i]; return !!x && x.on === d.on && (!d.on || x.mhz === d.mhz); }, want = jobs.map(({d, i}) => ({d: {...d}, i}));
+  watch("seat", () => want.every(has), good => {
+    for (const w of want) if (draft && has(w) && draft[w.i].on === w.d.on && draft[w.i].mhz === w.d.mhz) draft[w.i] = {...st.slots[w.i]};
+    if (good) toast("Saved on the timer"); way(false);
+  }, want.map(w => w.i));
 }
 async function saveTimer(what) {
   try {
@@ -4363,7 +4412,7 @@ addEventListener("resize", () => { $("tabmark").style.height = ""; navSync(); })
 const enter = () => motion($("main"), narrow.matches ? [{opacity: 0}, {opacity: 1}] : [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}], 200);   // on a phone Start is fixed inside it, and would jump
 let viewWas = null;
 function render() {
-  if (viewWas === "settings" && view !== "settings" && unsent()) toast("Channel changes are not sent to the timer yet", {act: "Send", run: () => saveChannels().catch(() => {}), ms: 8000});
+  if (viewWas === "settings" && view !== "settings" && unsent() && !chSending) toast("Channel changes are not sent to the timer yet", {act: "Send", run: () => saveChannels().catch(() => {}), ms: 8000});
   viewWas = view;
   openPop(false);
   navSync();
@@ -4432,15 +4481,15 @@ document.addEventListener("click", e => {
     else if (a === "discard") { draft = st.slots.map(s => ({...s})); renderPilots(); }
     else if (a === "shuffle") { moving = null; shuffleHeats(); renderPilots(); }
     else if (a === "setback") closePage();
-    else if (a === "calall") command("cmd=calibrate&seat=all&step=floor").catch(() => {});
-    else if (a === "calcancel") command("cmd=calibrate&seat=all&step=cancel").catch(() => {});
-    else if (a === "shareall") command("cmd=detect&linked=1").catch(() => {});
+    else if (a === "calall") calibrate("all", "floor");
+    else if (a === "calcancel") calibrate("all", "cancel");
+    else if (a === "shareall") sendDet("cmd=detect&linked=1", "linked", detEdit.linked = true);
     else if (a === "savech") saveChannels().catch(() => {});
     else if (a === "saytest") testCallout();
     else if (a === "testbackup") testCallout(true);
     else if (a === "poweroff") { $("offconfirm").hidden = false; }
     else if (a === "poweroffno") { $("offconfirm").hidden = true; }
-    else if (a === "poweroffyes") { $("offconfirm").hidden = true; command("cmd=poweroff").then(() => toast("The timer turns off in 10–15 s")).catch(() => {}); }
+    else if (a === "poweroffyes") { $("offconfirm").hidden = true; command("cmd=poweroff").then(() => { watch("power", () => !!power()?.turning_off, good => { if (good) toast("The timer turns off in 10–15 s"); renderBattery(); }); renderBattery(); }).catch(() => {}); }
     else if (a === "savename") saveTimer("name");
     else if (a === "savedrop") saveTimer("drop");
     else if (a === "saveleds") saveTimer("leds");
@@ -4464,17 +4513,17 @@ document.addEventListener("click", e => {
     if (view === "settings") { e.preventDefault(); showSec(el.dataset.sec, true); } else gotoSec = el.dataset.sec;
     return;
   }
-  if ((el = d("[data-pwr]"))) { if (!el.disabled) setPower({charge: el.getAttribute("aria-checked") !== "true"}); return; }
-  if ((el = d("[data-ma]"))) { if (!el.disabled) setPower({max_ma: +el.dataset.ma}); return; }
-  if ((el = d("[data-full]"))) { if (!el.disabled) setPower({full_mv: +el.dataset.full}); return; }
-  if ((el = d("[data-sav]"))) { if (!el.disabled) setSaving({[el.dataset.sav]: el.getAttribute("aria-checked") !== "true"}); return; }
-  if ((el = d("[data-restmin]"))) { if (!el.disabled) setSaving({rest_min: +el.dataset.restmin}); return; }
-  if ((el = d("[data-looks]"))) { if (!el.disabled) setSaving({looks_per_s: +el.dataset.looks}); return; }
+  if ((el = d("[data-pwr]"))) { if (!el.disabled) sendSet("power", {charge: el.getAttribute("aria-checked") !== "true"}); return; }
+  if ((el = d("[data-ma]"))) { if (!el.disabled) sendSet("power", {max_ma: +el.dataset.ma}); return; }
+  if ((el = d("[data-full]"))) { if (!el.disabled) sendSet("power", {full_mv: +el.dataset.full}); return; }
+  if ((el = d("[data-sav]"))) { if (!el.disabled) sendSet("saving", {[el.dataset.sav]: el.getAttribute("aria-checked") !== "true"}); return; }
+  if ((el = d("[data-restmin]"))) { if (!el.disabled) sendSet("saving", {rest_min: +el.dataset.restmin}); return; }
+  if ((el = d("[data-looks]"))) { if (!el.disabled) sendSet("saving", {looks_per_s: +el.dataset.looks}); return; }
   if ((el = d("[data-goto]"))) { openPage(el.dataset.goto); return; }
-  if ((el = d("[data-det]"))) { command(`cmd=detect&${el.dataset.det}=${el.getAttribute("aria-checked") === "true" ? 0 : 1}`).catch(() => {}); el.setAttribute("aria-checked", el.getAttribute("aria-checked") !== "true"); return; }
+  if ((el = d("[data-det]"))) { detFlip(el.dataset.det, null, el.getAttribute("aria-checked") !== "true"); return; }
   if ((el = d("[data-dstep]"))) { detStep(el.dataset.dstep, el.dataset.dseat != null ? +el.dataset.dseat : null, +el.dataset.d); return; }
-  if ((el = d("[data-own]"))) { const i = +el.dataset.own, on = el.getAttribute("aria-checked") !== "true"; el.setAttribute("aria-checked", on); command(`cmd=detect&seat=${i}&own=${on ? 1 : 0}`).catch(() => {}); return; }
-  if ((el = d("[data-calseat]"))) { if (!el.disabled) command(`cmd=calibrate&seat=${el.dataset.calseat}&step=floor`).catch(() => {}); return; }
+  if ((el = d("[data-own]"))) { detFlip("own", +el.dataset.own, el.getAttribute("aria-checked") !== "true"); return; }
+  if ((el = d("[data-calseat]"))) { if (!el.disabled) calibrate(el.dataset.calseat, "floor"); return; }
   if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
   if ((el = d("[data-call]"))) { const k = el.dataset.call; prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
   if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }
