@@ -125,8 +125,8 @@ struct Ack {
     Error error = Error::None;
     // Counted since update mode began, modulo 256 (0 from a timer too old to
     // count): the pieces heard, and the packets the radio received with a bad
-    // CRC or header. A piece sent and in neither was never heard at all, or
-    // was overwritten by the next packet before it could be read.
+    // CRC. A piece sent and in neither was never heard at all, lost to a bad
+    // header, or overwritten by the next packet before it could be read.
     uint8_t heard = 0, badCrc = 0;
 };
 size_t encodeAck(const Ack& a, uint16_t seq, uint8_t* out, size_t cap);

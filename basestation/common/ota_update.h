@@ -145,7 +145,7 @@ private:
     // What the timer counted (ota::Ack::heard, badCrc), summed from its
     // second ack on; none from a timer too old to count. Lost: pieces sent
     // after the first ack that the timer neither heard nor got with a bad
-    // CRC, so never heard at all or unreadable when it was read.
+    // CRC: never heard at all, lost to a bad header, or unreadable when read.
     uint32_t heard_ = 0, badCrc_ = 0, sentBefore_ = 0;
     uint8_t lastHeard_ = 0, lastBadCrc_ = 0;
     uint32_t lost() const {
