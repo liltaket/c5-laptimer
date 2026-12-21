@@ -1,9 +1,12 @@
 # Study: firmware updates for the timer over the gate link
 
 Can the base station update the timer's firmware over the 2.4 GHz LoRa link,
-how fast, and is it worth it? This is a study, nothing here is implemented.
-Numbers come from the datasheet formulas, the code's constants and builds of
-this branch; no radio test was run for it.
+how fast, and is it worth it? Numbers come from the datasheet formulas, the
+code's constants and builds of this branch; no radio test was run for it.
+
+**Since built** on this branch, as section 6 sketches it with LoRa SF6 as
+the fast mode: [`basestation/README.md`](../basestation/README.md), "Updating
+the timer over the link". Tested on a PC only.
 
 **Short answer:** possible, and safe enough with the rollback the timer already
 has, but not at the link's current setting: SF10 at 406 kHz needs about an
