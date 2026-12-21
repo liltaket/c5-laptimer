@@ -543,6 +543,11 @@ static void smoother() {
     sig::Frame dark;   // and back down the same way
     sm.apply(dark, now);
     CHECK(dark.grb[30] >= 100 && dark.grb[30] < 200);
+    sm.reset();        // reset snaps the next frame from dark
+    sig::Frame fromDark;
+    fromDark.grb[30] = 200;
+    sm.apply(fromDark, now + sig::kFrameMs);
+    CHECK(fromDark.grb[30] > 0 && fromDark.grb[30] <= 200 / 2);
 }
 
 static void currentLimit() {
