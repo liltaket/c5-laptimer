@@ -24,9 +24,17 @@ namespace {
 constexpr int kNss = 15, kDio1 = 4, kReset = 2, kBusy = 5;
 constexpr int kRxEn = 9, kTxEn = 10;
 constexpr int kLed = 16;
-constexpr char kVersion[] = "c5-gate-modem 6";   // 6: whole packets, for updates (ota_update.h)
+constexpr char kVersion[] = "c5-gate-modem 7";   // 6: whole packets, for updates (ota_update.h); 7: 0x925 and 0x93C set
 
-SX1280 radio = new Module(kNss, kDio1, kReset, kBusy);
+// RadioLib's register access, which it keeps to itself.
+struct Radio1280 : SX1280 {
+    using SX1280::SX1280;
+    using SX128x::readRegister;
+    using SX128x::writeRegister;
+};
+constexpr uint16_t kRegSfConfig = 0x0925, kRegFreqErrorCorrection = 0x093C;
+
+Radio1280 radio = new Module(kNss, kDio1, kReset, kBusy);
 modem::Parser parser;
 volatile bool dio1Flag = false;
 int radioState = RADIOLIB_ERR_UNKNOWN;
@@ -67,9 +75,12 @@ void send(uint8_t type, const uint8_t* data, size_t n) {
 
 void info() {
     char text[modem::kMaxData];
-    int n = configured ? snprintf(text, sizeof text, "%s radio %d, %lu kHz, SF%u %lu kHz wide, %d dBm", kVersion,
-                                  radioState, (unsigned long)config.khz, config.mod.sf,
-                                  (unsigned long)(config.mod.bwHz / 1000), config.dbm)
+    // Register 0x925 read back, so the setting can be checked on the air.
+    uint8_t sfReg = 0;
+    if (configured && radioState == RADIOLIB_ERR_NONE) radio.readRegister(kRegSfConfig, &sfReg, 1);
+    int n = configured ? snprintf(text, sizeof text, "%s radio %d, %lu kHz, SF%u %lu kHz wide, %d dBm, 0x925 %02X",
+                                  kVersion, radioState, (unsigned long)config.khz, config.mod.sf,
+                                  (unsigned long)(config.mod.bwHz / 1000), config.dbm, sfReg)
                        : snprintf(text, sizeof text, "%s %s", kVersion, modem::kRadioOff);
     send(modem::kInfo, (const uint8_t*)text, n > 0 ? (size_t)n : 0);
 }
@@ -82,6 +93,18 @@ void blink() {
 void startRadio() {
     radioState = radio.begin(config.khz / 1000.0f, config.mod.bwHz / 1000.0f, config.mod.sf, 5,
                              RADIOLIB_SX128X_SYNC_WORD_PRIVATE, config.dbm, air::kPreambleSymbols);
+    // The datasheet wants register 0x925 written after the last
+    // SetModulationParams, as the timer does (firmware/src/sx1281.cpp).
+    // begin() writes it before setting the coding rate, which sends
+    // SetModulationParams again, so the spreading factor is set once more
+    // here. RadioLib also leaves out 0x93C bit 0, which the timer sets.
+    if (radioState == RADIOLIB_ERR_NONE) radioState = radio.setSpreadingFactor(config.mod.sf);
+    uint8_t fec = 0;
+    if (radioState == RADIOLIB_ERR_NONE) radioState = radio.readRegister(kRegFreqErrorCorrection, &fec, 1);
+    if (radioState == RADIOLIB_ERR_NONE) {
+        fec |= 0x01;
+        radioState = radio.writeRegister(kRegFreqErrorCorrection, &fec, 1);
+    }
     if (radioState == RADIOLIB_ERR_NONE) {
         radio.setRfSwitchPins(kRxEn, kTxEn);
         radio.setDio1Action(onDio1);

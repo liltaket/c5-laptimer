@@ -282,7 +282,7 @@ private:
     uint8_t lastHeard_ = 0;
     uint32_t sentAtStatus_ = 0, repliesAtStatus_ = 0;
     uint16_t seq_ = 0;
-    char modem_[64] = "";
+    char modem_[96] = "";
     // commands, oldest first
     Cmd cmds_[kCmds];
     unsigned cmdCount_ = 0;
