@@ -728,6 +728,18 @@ button,a,input,select,.row{touch-action:manipulation}
 <script>
 {
 const $ = id => document.getElementById(id);
+// The tab and home-screen icons: the brand mark, white on black, drawn from the one in the sidebar so its
+// shape lives in one place. The tab takes the SVG; iOS wants a PNG for the home screen, made here once.
+{ const d = document.querySelector(".brand svg path")?.getAttribute("d");
+  const mark = (pad, rx) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-pad} ${-pad} ${800 + 2 * pad} ${800 + 2 * pad}">`
+    + `<rect x="${-pad}" y="${-pad}" width="${800 + 2 * pad}" height="${800 + 2 * pad}" rx="${rx}" fill="#000"/><path fill="#fff" d="${d}"/></svg>`;
+  const link = (rel, href, type) => document.head.appendChild(Object.assign(document.createElement("link"), {rel, href, ...(type ? {type} : {})}));
+  if (d) {
+    link("icon", "data:image/svg+xml," + encodeURIComponent(mark(40, 190)), "image/svg+xml");
+    const img = new Image();   // iOS rounds the corners itself: a full square with room around the mark
+    img.onload = () => { const c = Object.assign(document.createElement("canvas"), {width: 180, height: 180}); c.getContext("2d").drawImage(img, 0, 0, 180, 180); link("apple-touch-icon", c.toDataURL("image/png")); };
+    img.src = "data:image/svg+xml," + encodeURIComponent(mark(150, 0));
+  } }
 // Put new HTML into an element, changing only the text and attributes that differ: a panel that
 // updates several times a second then keeps its nodes, its scroll position and the tap under a finger.
 function morph(el, html) {
