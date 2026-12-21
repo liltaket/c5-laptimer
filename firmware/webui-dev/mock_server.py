@@ -29,6 +29,7 @@ The timer starts on PoE, charging:
     curl -X POST 'http://localhost:8080/mock/power?battery=0'
     curl -X POST 'http://localhost:8080/mock/power?mv=4208&seen=0'
     curl -X POST 'http://localhost:8080/mock/power?temp=20'
+    curl -X POST 'http://localhost:8080/mock/power?faults=0x20'   # the charger's REG0C
 
 and the timer's GPS (searching at first, a fix after a minute):
 
@@ -99,6 +100,7 @@ class Board:
         self.power_at = time.monotonic()
         self.psettings = {"charge": True, "max_ma": 1024, "full_mv": 4208}
         self.off_at = None   # when a power-off goes dark
+        self.faults = 0         # /mock/power?faults=0x20: the charger's REG0C
         self.idle = False       # /mock/idle: the base station polls about every 2 s
         self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
         self.gps_t0 = time.monotonic()
@@ -209,7 +211,7 @@ class Board:
         out = {"poe_mv": 46100 + self.rng.randint(-80, 80) if self.source == "poe" else 0,
                "vbus_mv": 5200 if self.source == "usb" else 0, "sys_mv": round(self.bat_mv) if not outside else 3700,
                "battery": True if present else False if not self.battery else None, "bat_mv": mv, "bat_pct": None if mv is None else max(0, min(100, round((mv - 3300) / 9))),
-               "charge": charge, "charge_ma": charge_ma, "source": self.source, "faults": 0,
+               "charge": charge, "charge_ma": charge_ma, "source": self.source, "faults": self.faults,
                "low": not outside and self.bat_mv < 3500, "turning_off": self.off_at is not None,
                "temp_c": round(self.temp_c + self.rng.uniform(-0.2, 0.2), 1), "cold": self.cold, "ts_pct": None,
                "settings": dict(ps)}
@@ -379,6 +381,8 @@ class Handler(BaseHTTPRequestHandler):
                     b.seen = q["seen"] != "0"
                 if "temp" in q:
                     b.temp_c = float(q["temp"])
+                if "faults" in q:
+                    b.faults = int(q["faults"], 0)
             return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")
         if path == "/mock/gps":
             state = parse_qs(url.query).get("state", [""])[0]
