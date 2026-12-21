@@ -20,21 +20,24 @@ constexpr int64_t kNoLinkUs = 60LL * 1000000;
 // link takes about 2 s to come up, measured on the board).
 constexpr int64_t kAsleepUs = 30LL * 1000000;
 constexpr int64_t kProbeUs = 6LL * 1000000;
+// The gap between looks while the timer sleeps deep (rest_logic.h): a cable
+// still wakes it, for about 1 mA on average.
+constexpr int64_t kDeepAsleepUs = 5LL * 60 * 1000000;
 
 class Policy {
 public:
-    // onBattery: the power source is known to be the battery. looks false:
-    // no looks for a cable (the timer sleeps deep: rest_logic.h), and one
-    // under way ends. Returns whether the PHY should be powered now.
-    bool step(int64_t nowUs, bool onBattery, bool link, bool looks = true) {
+    // onBattery: the power source is known to be the battery. asleepUs: the
+    // gap between looks for a cable. Returns whether the PHY should be
+    // powered now.
+    bool step(int64_t nowUs, bool onBattery, bool link, int64_t asleepUs = kAsleepUs) {
         if (!onBattery || link) {
             needUs_ = nowUs;
             probing_ = false;
             if (!on_) set(true, nowUs);
         } else if (on_) {
             int64_t from = needUs_ > sinceUs_ ? needUs_ : sinceUs_;
-            if ((probing_ && !looks) || nowUs - from >= (probing_ ? kProbeUs : kNoLinkUs)) set(false, nowUs);
-        } else if (looks && nowUs - sinceUs_ >= kAsleepUs) {
+            if (nowUs - from >= (probing_ ? kProbeUs : kNoLinkUs)) set(false, nowUs);
+        } else if (nowUs - sinceUs_ >= asleepUs) {
             probing_ = true;
             ++probes_;
             set(true, nowUs);

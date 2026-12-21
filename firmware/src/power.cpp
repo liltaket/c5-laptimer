@@ -34,6 +34,7 @@ i2c_master_dev_handle_t charger;
 adc_oneshot_unit_handle_t adc;
 adc_cali_handle_t cali;
 SemaphoreHandle_t lock;   // the last reading and the settings: peripheral task, web server and LoRa
+SemaphoreHandle_t bus;    // one transfer with the charger: no light sleep in the middle of one (rest.cpp)
 
 constexpr uint8_t kStoredVersion = 1;
 struct Stored {
@@ -67,12 +68,20 @@ struct Reading {
 powerlogic::LowBatteryGuard guard;
 
 bool read(uint8_t reg, uint8_t* value) {
-    return charger && i2c_master_transmit_receive(charger, &reg, 1, value, 1, 50) == ESP_OK;
+    if (!charger) return false;
+    xSemaphoreTake(bus, portMAX_DELAY);
+    const bool ok = i2c_master_transmit_receive(charger, &reg, 1, value, 1, 50) == ESP_OK;
+    xSemaphoreGive(bus);
+    return ok;
 }
 
 bool write(uint8_t reg, uint8_t value) {
+    if (!charger) return false;
     const uint8_t data[2] = {reg, value};
-    return charger && i2c_master_transmit(charger, data, 2, 50) == ESP_OK;
+    xSemaphoreTake(bus, portMAX_DELAY);
+    const bool ok = i2c_master_transmit(charger, data, 2, 50) == ESP_OK;
+    xSemaphoreGive(bus);
+    return ok;
 }
 
 bool update(uint8_t reg, uint8_t mask, uint8_t bits) {
@@ -300,7 +309,8 @@ void begin() {
     settings = load();   // before the lock exists: nothing else runs yet
     if ((lowReadings & 0xFFFFFF00) == kLowMagic) guard = powerlogic::LowBatteryGuard((int)(lowReadings & 0xFF));
     lock = xSemaphoreCreateMutex();
-    if (!lock) {
+    bus = xSemaphoreCreateMutex();
+    if (!lock || !bus) {
         ESP_LOGE(kTag, "no memory: charger limits and battery guard NOT running");
         return;
     }
@@ -375,6 +385,14 @@ size_t describe(char* out, size_t cap) {
                      powerlogic::chargeMa(g.charge), g.faults, (double)powerlogic::tsPct(g.ts));
     }
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+}
+
+bool holdForNap(int waitMs) {
+    return !charger || xSemaphoreTake(bus, pdMS_TO_TICKS(waitMs)) == pdTRUE;
+}
+
+void endNap() {
+    if (charger) xSemaphoreGive(bus);
 }
 
 }  // namespace power

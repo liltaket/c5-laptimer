@@ -557,6 +557,14 @@ bool beginUpdate(const uint8_t* manifest) {
     return true;
 }
 
+bool holdForNap(int waitMs) { return !lock || xSemaphoreTake(lock, pdMS_TO_TICKS(waitMs)) == pdTRUE; }
+
+void endNap() {
+    if (!lock) return;
+    xSemaphoreGive(lock);
+    if (waiter) xTaskNotifyGive(waiter);
+}
+
 void snapshot(hw::Lora& out) {
     out = hw::Lora();
     out.freqMhz = kFreqMhz;

@@ -77,20 +77,25 @@ static void poeReturns() {
 }
 
 // Deep sleep: no looks for a cable, and one under way ends at once.
-static void noLooks() {
+static void deepLooks() {
+    using ethpower::kDeepAsleepUs;
     ethpower::Policy p;
     p.step(0, true, false);
-    CHECK(!p.step(kNoLinkUs, true, false));
-    CHECK(!p.step(kNoLinkUs + 10 * kAsleepUs, true, false, false));   // no looks
+    CHECK(!p.step(kNoLinkUs, true, false, kDeepAsleepUs));
+    CHECK(!p.step(kNoLinkUs + kDeepAsleepUs - kS, true, false, kDeepAsleepUs));   // no look yet
     CHECK(p.probes() == 0);
-    CHECK(p.step(kNoLinkUs + 10 * kAsleepUs + kS, true, false));   // looks again: one now
+    CHECK(p.step(kNoLinkUs + kDeepAsleepUs, true, false, kDeepAsleepUs));   // one look
     CHECK(p.probing() && p.probes() == 1);
-    CHECK(!p.step(kNoLinkUs + 10 * kAsleepUs + 2 * kS, true, false, false));   // ended
-    CHECK(p.step(kNoLinkUs + 10 * kAsleepUs + 3 * kS, false, false, false));   // PoE still wakes it
+    CHECK(!p.step(kNoLinkUs + kDeepAsleepUs + kProbeUs, true, false, kDeepAsleepUs));   // over
+    // Back to the usual gap: the next look kAsleepUs after the last one.
+    CHECK(!p.step(kNoLinkUs + kDeepAsleepUs + kProbeUs + kAsleepUs - kS, true, false));
+    CHECK(p.step(kNoLinkUs + kDeepAsleepUs + kProbeUs + kAsleepUs, true, false));
+    CHECK(p.probes() == 2);
+    CHECK(p.step(kNoLinkUs + 2 * kDeepAsleepUs, false, false, kDeepAsleepUs));   // PoE still wakes it
 }
 
 int main() {
-    noLooks();
+    deepLooks();
     outsidePower();
     batteryNoCable();
     cableFoundInProbe();

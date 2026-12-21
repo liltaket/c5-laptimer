@@ -26,6 +26,12 @@ bool beginUpdate(const uint8_t* manifest);
 // never blocks.
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
 void snapshot(hw::Lora& out);
+// Deep sleep (rest.cpp): the radio's lock, so no SPI transfer is under way
+// while the chip light-sleeps. False if not had within waitMs; else endNap()
+// after the nap, which also serves the radio at once: a packet that woke the
+// chip leaves DIO1 high, so no edge comes.
+bool holdForNap(int waitMs);
+void endNap();
 
 struct TxTest {
     bool ok = false;

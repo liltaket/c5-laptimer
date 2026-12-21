@@ -221,12 +221,13 @@ bool setPhyPowered(bool on) {
 }
 
 ethpower::Policy phyPolicy;
-volatile bool cableLooks = true;   // false while the timer sleeps deep (rest.cpp)
-bool phyOn = true;   // the PHY starts powered (the driver's start)
+volatile bool slowLooks = false;   // while the timer sleeps deep (rest.cpp)
+volatile bool phyOn = true;   // the PHY starts powered (the driver's start)
 
 void phyStep(int64_t now) {
     const bool wasProbe = phyPolicy.probing();
-    const bool want = phyPolicy.step(now, power::batteryOnly() && saving::get().ethOff, linkUp, cableLooks);
+    const bool want = phyPolicy.step(now, power::batteryOnly() && saving::get().ethOff, linkUp,
+                                      slowLooks ? ethpower::kDeepAsleepUs : ethpower::kAsleepUs);
     if (want == phyOn) return;
     if (!setPhyPowered(want)) {
         static int64_t loggedUs = -60000000;   // a failure at most once a minute; tried again every step
@@ -556,7 +557,9 @@ void begin() {
 
 bool online() { return haveIp; }
 
-void setCableLooks(bool on) { cableLooks = on; }
+void setSlowLooks(bool slow) { slowLooks = slow; }
+
+bool phyPowered() { return phyOn; }
 
 bool linkInfo(int* speedMbit, uint32_t* ipv4NetworkOrder, bool* directCable, int* drops) {
     *directCable = direct;

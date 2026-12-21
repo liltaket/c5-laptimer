@@ -22,5 +22,10 @@ bool setSettings(const hw::PowerSettings& s);
 // running from its battery. Plugging in power turns it on again.
 bool turnOff();
 float poeVolts();
+// Deep sleep (rest.cpp): no transfer with the charger under way while the
+// chip light-sleeps. False if one does not end within waitMs; else endNap()
+// after the nap.
+bool holdForNap(int waitMs);
+void endNap();
 size_t describe(char* out, size_t cap);
 }  // namespace power

@@ -25,9 +25,12 @@ constexpr int64_t kSourceUs = 500000;   // how often the power source and the ca
 // Deep sleep: light sleep for up to kNapUs at a time, woken sooner by a LoRa
 // packet (DIO1), then kAwakeMs for the tasks: the LoRa task answers a poll,
 // the peripheral task reads the battery (so the cut-off still works) and
-// sees outside power.
+// sees outside power. No nap in the middle of a transfer on the LoRa SPI or
+// the charger's I2C: a lock not had within kBusWaitMs skips that nap, and so
+// does a powered Ethernet PHY (a look for a cable, or eth_off off).
 constexpr uint64_t kNapUs = 10 * 1000000;
 constexpr int kAwakeMs = 300;
+constexpr int kBusWaitMs = 50;
 // Light sleep isolates every pin by default (ESP_SLEEP_GPIO_RESET_WORKAROUND).
 // These keep their levels instead: the outputs (the LoRa receiver stays on,
 // chip selects high, the GPS line idle) and DIO1, the wake-up.
@@ -101,7 +104,7 @@ void enterDeep(int64_t nowUs) {
     naps = 0;
     for (int pin : kKeptPins) gpio_sleep_sel_dis((gpio_num_t)pin);
     radio::stop();
-    eth::setCableLooks(false);
+    eth::setSlowLooks(true);
     gps::setAsleep(true);
     leds::setLights(leds::Lights::Off);
     ESP_LOGW(kTag, "deep sleep: no base station heard for %d min; off in %d h unless woken",
@@ -111,7 +114,7 @@ void enterDeep(int64_t nowUs) {
 // After leave() when the timer wakes up fully, so the radio stays up.
 void leaveDeep(int64_t nowUs, const char* why) {
     if (!radio::start()) ESP_LOGE(kTag, "Wi-Fi did not start again: the scan reads nothing");
-    eth::setCableLooks(true);
+    eth::setSlowLooks(false);
     if (resting) {   // back to rest, as enter() leaves it
         radio::sleep();
         gps::setAsleep(settings.gpsSleep);
@@ -123,6 +126,11 @@ void leaveDeep(int64_t nowUs, const char* why) {
 
 // One nap of deep sleep, then the tasks' turn.
 void nap() {
+    if (eth::phyPowered() || !lora::holdForNap(kBusWaitMs)) return vTaskDelay(pdMS_TO_TICKS(kAwakeMs));
+    if (!power::holdForNap(kBusWaitMs)) {
+        lora::endNap();
+        return vTaskDelay(pdMS_TO_TICKS(kAwakeMs));
+    }
     ++naps;
     const gpio_num_t dio1 = (gpio_num_t)board::kLoraDio1;
     esp_sleep_enable_timer_wakeup(kNapUs);
@@ -133,6 +141,8 @@ void nap() {
     esp_task_wdt_reset();
     gpio_wakeup_disable(dio1);
     gpio_set_intr_type(dio1, GPIO_INTR_POSEDGE);   // lora.cpp's
+    power::endNap();
+    lora::endNap();
     vTaskDelay(pdMS_TO_TICKS(kAwakeMs));
 }
 

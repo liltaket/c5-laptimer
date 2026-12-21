@@ -75,8 +75,10 @@ namespace eth {
 void begin();
 bool online();
 // On battery with no cable the PHY looks for one now and then (eth_power.h);
-// off: no looks (the timer sleeps deep, rest.cpp). Any task.
-void setCableLooks(bool on);
+// slow: every 5 minutes (the timer sleeps deep, rest.cpp). Any task.
+void setSlowLooks(bool slow);
+// The PHY is powered, so the driver uses SPI now and then. Any task.
+bool phyPowered();
 size_t describe(char* out, size_t cap);
 }  // namespace eth
 
