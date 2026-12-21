@@ -55,6 +55,7 @@
                           cal_at (ms on the timer's clock, null since a restart), a new frequency or gain
                           forgets the seat's calibration,
                           cal_err: "signal" | "timeout" | null}]},
+                enter is never above the slot's t while the peak is only learned from passes, not calibrated or typed in
           passes: [{n, boot, id, seat, ms, peak, conf (0-100, newer firmware)}] numbered above N (the timer keeps 512,
                 the base station 256; at most 32 or 64 an answer), next,
           race: the timer's session of rounds (null from an older timer; over the gate link
@@ -80,7 +81,8 @@
                     cmd=restart (the timer, after 1 s; not in a round or an update; with safe_mode) |
                     cmd=detect[&linked=1][&auto=0|1][&adapt=0|1][&sens=][&drop=] (the shared settings) |
                     cmd=detect&seat=N[&own=0|1][&auto=][&adapt=][&sens=][&drop=][&peak=] (a seat's own) |
-                    cmd=calibrate&seat=N|all&step=floor|fly|cancel (floor and fly on seats that are on)
+                    cmd=calibrate&seat=N|all&step=floor|fly|cancel (floor and fly on seats that are on and
+                      not in a race; floor goes on to fly by itself, and fly alone keeps the quiet level)
   Optional audio: GET /voice/pack.json and /voice/pack.mp3 (PUT on the base station),
   GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KiB).
   Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
@@ -505,7 +507,7 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 .chs .ch.colh{min-height:0;padding-top:8px;padding-bottom:7px;font-size:12px;color:var(--ink-3)}
 @media (max-width:720px){.ch{padding:7px 14px;gap:10px}.chs .ch.colh{display:none}.chs-head{padding:9px 14px}.chs-head .btn{padding:0 13px}.chs-head .long,.chs-head [data-act=discard]:disabled{display:none}}
 /* detection: each channel's quiet level, trigger and passes on one scale */
-.dets{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:14px}
+.dets{container-type:inline-size;border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:14px}
 .dets-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:10px 16px;border-bottom:1px solid var(--line)}
 .dets-head b{font-weight:500} .dets-head small{color:var(--ink-3);font-size:13px}
 .det{display:grid;grid-template-columns:minmax(120px,1fr) minmax(110px,1.3fr) 146px auto;gap:18px;align-items:center;min-height:58px;padding:10px 16px;border-bottom:1px solid var(--line-2)}
@@ -521,16 +523,17 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 .det .nums{display:flex;gap:16px;font-size:12px;color:var(--ink-3)}
 .det .nums b{display:block;color:var(--ink);font-weight:500;font-size:14px}
 .det .acts{display:flex;align-items:center;justify-content:flex-end;gap:14px}
+.dets.hand .acts{min-width:198px}   /* some rows have a stepper: every meter keeps the same scale */
 .owntog{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
 .detown{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:2px 16px 14px 34px;border-bottom:1px solid var(--line-2);font-size:13px;color:var(--ink-2)}
 .detown > span{display:inline-flex;align-items:center;gap:10px}
 .det.own{border-bottom:0}
-@media (max-width:720px){
+@container (max-width:680px){
   .det{grid-template-columns:minmax(0,1fr) auto;row-gap:10px}
   .det .meter{grid-column:1 / -1;order:3}
   .det .nums{order:2;justify-content:flex-end}
   .det .acts{grid-column:1 / -1;order:4}
-  .det:not(:has(.acts .step)) .meter{grid-column:1} .det:not(:has(.acts .step)) .acts{grid-column:2}   /* nothing to step: the switch fits beside the scale */
+  .dets:not(.hand) .meter{grid-column:1} .dets:not(.hand) .acts{grid-column:2}   /* nothing to step: the switch fits beside the scale */
   .detown{padding-left:16px}
 }
 .calib{padding:16px 18px;box-shadow:0 -1px 0 var(--line-2)}
@@ -2513,7 +2516,9 @@ const dB = x => `${(x / DB).toFixed(1)} dB`;
 const overDb = (v, floor) => v == null || floor == null ? "–" : `${v < floor ? "−" : "+"}${dB(Math.abs(v - floor))}`;
 const floorOf = i => st.detect?.seats[i].floor ?? roomLevel(i), peakOf = i => st.detect?.seats[i].peak ?? passPeak(i);
 // A seat triggers by itself once automatic (shared or its own) and it knows its peak; else at its hand-set level.
-const autoOf = i => { const D = st.detect, s = D?.seats[i]; return !!D && (s.own ? s.auto : D.auto) && s.enter != null && s.peak != null; };
+// A peak only learned from passes never lifts the start over the hand-set level: that one counts until the seat is calibrated.
+const autoOn = i => { const D = st.detect, s = D?.seats[i]; return !!D && (s.own ? s.auto : D.auto); };
+const autoOf = i => { const s = st.detect?.seats[i]; return autoOn(i) && s.enter != null && s.peak != null && s.enter !== st.slots[i].t; };
 const trigOf = i => autoOf(i) ? st.detect.seats[i].enter : sigEdit[i] ?? st.slots[i].t;
 // Is this trigger level good, and what to change if not.
 function verdict(i, t) {
@@ -3431,9 +3436,9 @@ function detFlip(k, seat, on) {   // a switch: sent at once, and shown as set un
   const key = seat == null ? k : `${seat}.${k}`; detEdit[key] = on; renderDetect();
   sendDet(`cmd=detect${seat == null ? "" : `&seat=${seat}`}&${k}=${on ? 1 : 0}`, key, on);
 }
-function calibrate(seat, step) {
+function calibrate(seats, step) {   // "all" or a list of seats
   const was = JSON.stringify(st.detect?.seats.map(s => [s.cal, s.cal_at]));
-  command(`cmd=calibrate&seat=${seat}&step=${step}`).then(() => {
+  (async () => { for (const s of [].concat(seats)) await command(`cmd=calibrate&seat=${s}&step=${step}`); })().then(() => {
     watch("detect", () => step === "cancel" ? !detCalibrating() : JSON.stringify(st.detect?.seats.map(s => [s.cal, s.cal_at])) !== was, () => renderDetect()); renderDetect();
   }).catch(() => {});
 }
@@ -3449,27 +3454,28 @@ function renderDetect() {
   const lo = vals.length ? Math.min(...vals) - 3 * DB : 0, hi = vals.length ? Math.max(...vals) + 2 * DB : 4096;
   const pos = v => `${(100 * Math.min(1, Math.max(0, (v - lo) / Math.max(1, hi - lo)))).toFixed(1)}%`;
   const cal = detCalibrating(), calSeats = D ? on.filter(p => D.seats[p.seat].cal !== "idle") : [];
-  const nOwn = D ? on.filter(p => D.seats[p.seat].own).length : 0;
+  const nOwn = D ? on.filter(p => D.seats[p.seat].own).length : 0, nHand = on.filter(p => autoOn(p.seat) && !autoOf(p.seat)).length;
   const word = !D ? "By hand" : cal ? "Calibrating" : D.auto ? "Automatic" : "By hand";
   const line = !D ? "This timer's firmware triggers each channel at a level you set below. The Signal page shows it live."
     : cal ? "Follow the steps below. The triggers change once each pilot has flown through."
-    : D.auto ? `Set from each channel's own passes, so weak and strong transmitters both count.${nOwn ? ` ${nOwn} ${nOwn > 1 ? "channels have" : "channel has"} its own settings.` : ""}`
+    : D.auto ? `Set from each channel's own passes, so weak and strong transmitters both count.${nHand ? ` ${nHand} ${nHand > 1 ? "channels use their" : "channel uses its"} hand-set level until calibrated.` : ""}${nOwn ? ` ${nOwn} ${nOwn > 1 ? "channels have" : "channel has"} its own settings.` : ""}`
     : "Each channel triggers at a level you set. Turn on automatic to have the timer set them from the passes.";
   const lastCal = D ? Math.max(0, ...on.map(p => D.seats[p.seat].cal_at || 0)) : 0;
   const hero = `<div class="hero"><div class="pb-top"><span>Triggers</span><b class="${D?.auto && !cal ? "good" : ""}">${word}</b></div>
       <div class="pb-line"><span>${line}</span></div></div>
-      ${D ? `<div class="facts">${fact("A pass starts", D.auto ? `${dB(detVal("sens"))} under its peak` : "At the hand-set level")}
-        ${fact("Pass ends", `${dB(detVal("drop"))} below that`)}${fact("Calibrated", lastCal ? ago(lastCal) : "Not yet")}</div>` : ""}`;
-  const racing = busyState(session().state) || session().state === "waiting", noCal = cal || racing ? "disabled" : "";   // new triggers in the middle of a round would change who is counted
+      ${D ? `<div class="facts">${D.auto ? fact("Starts under the peak", dB(detVal("sens"))) : fact("A pass starts", "At a set level")}
+        ${fact("Ends below that", dB(detVal("drop")))}${fact("Calibrated", lastCal ? ago(lastCal) : "Not yet")}</div>` : ""}`;
+  const racing = busyState(session().state) || session().state === "waiting" || !!st.timer?.laprf?.race, noCal = cal || racing ? "disabled" : "";   // new triggers in the middle of a round would change who is counted
+  const missed = calSeats.filter(p => D.seats[p.seat].cal === "failed"), again = missed.every(p => D.seats[p.seat].cal_err === "timeout" && D.seats[p.seat].floor != null);   // again: the quiet level is known, only the fly-through is missing
   const steps = !cal && !calSeats.some(p => D.seats[p.seat].cal === "failed") ? "" : (() => {
     const failed = err => calSeats.some(p => D.seats[p.seat].cal === "failed" && D.seats[p.seat].cal_err === err);
     const st1 = calSeats.some(p => D.seats[p.seat].cal === "floor") ? "now" : failed("signal") ? "failed" : "done";
     const st2 = st1 === "now" ? "" : calSeats.some(p => D.seats[p.seat].cal === "fly") ? "now" : failed("timeout") ? "failed" : "done";
     return `<div class="calib"><ol class="calsteps">
         <li class="${st1}"><i></i><span><b>Quiet level</b><small>Video transmitters off, or the drones far from the gate. Takes 2 s.</small></span></li>
-        <li class="${st2}"><i></i><span><b>Fly through</b><small>Each pilot flies through the gate once, at race speed and height.</small></span></li></ol>
+        <li class="${st2}"><i></i><span><b>Fly through</b><small>Each pilot flies through the gate once within a minute, at race speed and height. A drone turned on or carried near the timer does not count.</small></span></li></ol>
       <div class="calseats">${calSeats.map(p => { const c = D.seats[p.seat].cal; return `<span class="${c}" style="--c:${p.c}"><i></i>${esc(p.name)}<em>${calWord(c, D.seats[p.seat].cal_err)}</em></span>`; }).join("")}</div>
-      <div class="btns">${cal ? `<button class="btn" data-act="calcancel">Cancel</button>` : `<button class="btn" data-act="calall" ${noCal}>Try again</button>`}</div></div>`;
+      <div class="btns">${cal ? `<button class="btn" data-act="calcancel">Cancel</button>` : again ? `<button class="btn" data-act="calfly" ${noCal}>Try the fly-through again</button><button class="btn" data-act="calall" ${noCal}>Start over</button>` : `<button class="btn" data-act="calall" ${noCal}>Try again</button>`}</div></div>`;
   })();
   const calRow = !D || steps ? "" : srow("Calibrate", racing ? "Wait until the race is over." : "Turn all video transmitters off first. It listens for 2 s, then each pilot turns theirs on and flies through the gate once.", `<button class="btn dark" data-act="calall" ${on.length && !racing ? "" : "disabled"}>Calibrate</button>`);
   const rows = D ? `<div class="card">
@@ -3479,7 +3485,7 @@ function renderDetect() {
   const fine = !D ? "" : `<details class="deep" id="detfine" ${detFine ? "open" : ""}><summary>Fine tuning</summary><div class="card" style="margin-top:8px">
     ${D.auto ? srow("Trigger point", "How far under a pass's peak it starts to count. More catches wide and high passes, but also pilots only flying near the gate.", stepper('data-dstep="sens"', dB(detVal("sens")), "trigger point")) : ""}
     ${srow("Pass end", "How far the signal must fall before the next pass can start. More counts a wobbling signal as one pass.", stepper('data-dstep="drop"', dB(detVal("drop")), "pass end"))}</div></details>`;
-  const list = !on.length ? `<p class="empty">${NO_CHANNELS}</p>` : `<div class="dets"><div class="dets-head"><b>Channels</b>
+  const list = !on.length ? `<p class="empty">${NO_CHANNELS}</p>` : `<div class="dets ${on.some(p => !autoOf(p.seat)) ? "hand" : ""}"><div class="dets-head"><b>Channels</b>
       ${D && nOwn ? `<button class="btn" data-act="shareall">Share all again</button>` : `<small>${D?.auto ? "Levels above each channel's quiet level" : "Set by hand, 1 dB a step"}</small>`}</div>
     ${on.map(p => { const i = p.seat, ds = D?.seats[i], fl = floorOf(i), pk = peakOf(i), t = trigOf(i), own = !!ds?.own;
       return `<div class="det ${own ? "own" : ""}" style="--c:${p.c}">
@@ -3491,7 +3497,7 @@ function renderDetect() {
         ${own ? `<div class="detown">${ds.auto ? `<span>Trigger point ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "trigger point")}</span>` : ""}
           <span>Pass end ${stepper(`data-dstep="drop" data-dseat="${i}"`, dB(detVal("drop", i)), "pass end")}</span>
           <button class="btn" data-calseat="${i}" ${noCal}>Calibrate ${esc(p.name)}</button></div>` : ""}`; }).join("")}</div>`;
-  const rules = D ? `<p class="note">A channel moved to another frequency is calibrated again. ${D.auto ? "LiveTime's trigger levels do not move an automatic trigger." : ""}</p>` : "";
+  const rules = D ? `<p class="note">A channel moved to another frequency is calibrated again. ${D.auto ? "Once a channel is calibrated, LiveTime's trigger levels no longer move its trigger." : ""}</p>` : "";
   const way = onWay.some(w => w.about === "detect") && !direct() ? `<p class="note">Sending to the timer over the gate link…</p>` : lostLine("detect") || lostLine("seat");
   morph(box, `<div class="card">${hero}${way}${steps}${calRow}</div>${rows}${list}${rules}${fine}`);
 }
@@ -4538,6 +4544,7 @@ document.addEventListener("click", e => {
     else if (a === "shuffle") { moving = null; shuffleHeats(); renderPilots(); }
     else if (a === "setback") closePage();
     else if (a === "calall") calibrate("all", "floor");
+    else if (a === "calfly") calibrate(pilots().map(p => p.seat).filter(i => st.detect.seats[i].cal === "failed"), "fly");
     else if (a === "calcancel") calibrate("all", "cancel");
     else if (a === "shareall") sendDet("cmd=detect&linked=1", "linked", detEdit.linked = true);
     else if (a === "savech") saveChannels().catch(() => {});

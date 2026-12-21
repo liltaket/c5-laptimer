@@ -85,6 +85,10 @@ settings) is in mock_detect.py; it stands in for firmware still being written, a
 
     curl -X POST 'http://localhost:8080/mock/detect?old=1'
 
+/mock/signal holds a seat's signal up for a while, as a drone turned on beside the timer:
+
+    curl -X POST 'http://localhost:8080/mock/signal?seat=0&level=3600&s=8'
+
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
 """
@@ -220,6 +224,7 @@ class Board:
             self.pilots[i] = Pilot(self.rng, lap, floor, peak)
         self.slots[3]["t"] = 3300
         self.detect = Detect(SEATS)   # in the timer's flash, but a restart of the mock starts it again
+        self.held = {}   # /mock/signal: seat -> (level, until sim_ms)
         self.crossing = [None] * SEATS   # (peak, peak_ms) while above the threshold
         self.last_pass = [0] * SEATS
         self.passes = []
@@ -243,6 +248,9 @@ class Board:
             for i, p in self.pilots.items():
                 s = self.slots[i]
                 r = p.rssi(t)
+                level, until = self.held.get(i, (0, 0))
+                if self.sim_ms < until:
+                    r = max(r, level)
                 if not s["on"]:
                     continue
                 s["r"] = r
@@ -268,7 +276,7 @@ class Board:
         self.last_pass[i] = at
         enter = self.detect.enter(i, self.slots[i]["t"])
         conf = max(0, min(100, 40 + (peak - enter) * 6 // 64))   # how clearly it cleared the trigger, as the firmware's 0-100
-        self.detect.pass_(i, peak)
+        self.detect.pass_(i, peak, conf)
         self.passes.append({"boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak, "conf": conf})
         self.next_id += 1
         self.passes = self.passes[-256 if self.gate else -512:]
@@ -682,6 +690,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/race":
             b.old_race = parse_qs(url.query).get("old", ["0"])[0] == "1"
             return self.send(200, f"old {b.old_race}\n", "text/plain")
+        if path == "/mock/signal":
+            q = {k: float(v[0]) for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                b.held[int(q.get("seat", 0))] = (int(q.get("level", 3600)), b.sim_ms + 1000 * q.get("s", 8))
+            return self.send(200, "held\n", "text/plain")
         if path == "/mock/laprf":
             q = parse_qs(url.query)
             b.laprf = {"client": q.get("client", ["1"])[0] != "0", "race": int(q.get("race", ["0"])[0])}
@@ -893,6 +906,9 @@ class Handler(BaseHTTPRequestHandler):
                 seats = [i for i in seats if b.slots[i]["on"]]
                 if not seats:
                     return self.ok(False, "no such seat is on")
+                why = "a LapRF client (LiveTime) runs a race" if b.laprf["race"] else "a round is staged or runs" if b.session.busy() else None
+                if why:   # over the gate link the refusal has no text yet: nothing changes
+                    return self.ok() if b.gate else self.ok(False, why)
             b.detect.calibrate(seats, step, b.sim_ms)
             return self.ok()
         if what == "restart" and not b.gate and not b.old_safe:
