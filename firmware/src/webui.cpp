@@ -26,12 +26,14 @@
 #include "freertos/queue.h"
 #include "gate_link.h"
 #include "gps.h"
+#include "laprf_tcp.h"
 #include "laprf_usb.h"
 #include "power.h"
 #include "saving.h"
 #include "saving_logic.h"
 #include "power_logic.h"
 #include "race.h"
+#include "race_json.h"
 #include "timing.h"
 
 #include "webui_page.h"
@@ -41,15 +43,15 @@ namespace {
 
 const char* kTag = "webui";
 constexpr unsigned kSlots = laprf::kSeats;
-constexpr unsigned kPasses = 64;          // kept for the page
+constexpr unsigned kPasses = 512;         // kept for the page: a session of rounds
 constexpr unsigned kPassesPerAnswer = 32;
 constexpr unsigned kCommands = 4;   // settings from the page waiting for the scan task
 
 struct Pass {
     uint32_t id;      // from 1 in each start (c5lt::bootId())
-    uint8_t slot;
     uint32_t atMs;    // the peak, in milliseconds since boot
     uint16_t peak;
+    uint8_t slot;
 };
 
 struct Command {
@@ -230,8 +232,13 @@ esp_err_t state(httpd_req_t* req) {
     // looks live.
     out.add("{\"via\":\"timer\",\"run\":%u,\"link\":null,\"scan\":\"%s\",\"scanning\":%s,", boot,
             timing::scanStateName(), timing::scanning() ? "true" : "false");
+    int64_t nowUs = esp_timer_get_time(), utcUs;
     out.add("\"timer\":{\"boot\":%u,\"race\":%u,\"now\":%lu,\"start\":%lu,", boot, raceState,
-            (unsigned long)(esp_timer_get_time() / 1000), (unsigned long)startMs);
+            (unsigned long)(nowUs / 1000), (unsigned long)startMs);
+    if (gps::toUtcUs(nowUs, &utcUs)) out.add("\"utc\":%lld,", (long long)(utcUs / 1000));
+    else out.add("\"utc\":null,");
+    out.add("\"laprf\":{\"client\":%s,\"race\":%u},", laprftcp::clientConnected() ? "true" : "false",
+            race::lapRFRace());
     {
         hw::Power p;
         power::snapshot(p);
@@ -259,6 +266,26 @@ esp_err_t state(httpd_req_t* req) {
         out.add("],");
     } else {
         out.add("\"seats\":null,\"levels\":null},\"slots\":null,");
+    }
+    {
+        static race::View v;   // too big for the server task's stack; one request at a time
+        race::view(v);
+        out.add("\"race\":{");
+        char* at = out.reserve(racejson::kPartCap);
+        size_t n = at ? racejson::state(v.state, v.nextMs, at, racejson::kPartCap) : 0;
+        out.wrote(n);
+        out.add(",\"format\":");
+        at = out.reserve(racejson::kPartCap);
+        n = at ? racejson::format(v.format, at, racejson::kPartCap) : 0;
+        out.wrote(n);
+        out.add(",\"rounds\":[");
+        for (unsigned i = 0; i < v.count; ++i) {
+            if (i) out.add(",");
+            at = out.reserve(racejson::kPartCap);
+            n = at ? racejson::round(v.rounds[i], at, racejson::kPartCap) : 0;
+            out.wrote(n);
+        }
+        out.add("]},");
     }
     out.add("\"cmd\":{\"pending\":0,\"failed\":0,\"error\":null},\"passes\":[");
     Pass list[kPassesPerAnswer];
@@ -312,7 +339,9 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
     return ok;
 }
 
-// POST /api/cmd: cmd=start&delay=ms | cmd=stop |
+// POST /api/cmd: cmd=start[&delay=ms][&final=1&laps=1-50] (without delay
+// the format's random delay) | cmd=stop | cmd=format&... (race_json.h) |
+// cmd=session (forgets the rounds) |
 // cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89], checked as a base station's
 // seat command is (gate::setSlotArgs) | cmd=power[&charge=0|1][&max_ma=]
 // [&full_mv=], what is left out unchanged | cmd=poweroff, on battery only |
@@ -324,12 +353,22 @@ esp_err_t cmd(httpd_req_t* req) {
     if (!body(req, form, sizeof form) || httpd_query_key_value(form, "cmd", name, sizeof name) != ESP_OK)
         return replyOk(req, false, "need cmd");
     if (!strcmp(name, "start")) {
-        long delay = 0;
+        long delay = -1, final = 0, laps = 0;
         if (intField(form, "delay", &delay) && (delay < 0 || delay > (long)racelogic::kMaxDelayMs))
             return replyOk(req, false, "delay must be 0-60000 ms");
-        const char* why = race::start((int32_t)delay);
+        intField(form, "final", &final);
+        if (final && (!intField(form, "laps", &laps) || laps < 1 || laps > 50))
+            return replyOk(req, false, "a final needs laps 1-50");
+        const char* why = race::start((int32_t)delay, final != 0, (uint8_t)laps);
         return replyOk(req, !why, why);
     }
+    if (!strcmp(name, "format")) {
+        racelogic::Format f = race::format();
+        const char* why = racejson::fromForm(form, f);
+        if (!why && !race::setFormat(f)) why = "not while a round is staged or runs";
+        return replyOk(req, !why, why);
+    }
+    if (!strcmp(name, "session")) return replyOk(req, race::clear(), "not while a round is staged or runs");
     if (!strcmp(name, "stop")) {
         race::stop();
         return replyOk(req, true, "");

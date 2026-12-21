@@ -4,7 +4,7 @@ idf_component_register(
          "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp"
          "eth.cpp" "netname.cpp" "mdns.cpp" "power.cpp" "gps.cpp" "leds.cpp"
          "periph.cpp" "power_logic.cpp" "gps_nmea.cpp" "gps_ubx.cpp" "sx1281.cpp" "lora_air.cpp" "lora_packet.cpp" "gate_link.cpp" "lora.cpp" "hw_json.cpp"
-         "hwapi.cpp" "ledlab.cpp" "signals.cpp" "daylight.cpp" "race.cpp"
+         "hwapi.cpp" "ledlab.cpp" "signals.cpp" "daylight.cpp" "race.cpp" "race_json.cpp"
          "ota_proto.cpp" "ota_manifest.cpp" "ota_key.cpp" "ota_unpack.cpp" "ota_device.cpp" "ota_esp.cpp"
          "third_party/monocypher/monocypher.c" "third_party/monocypher/monocypher-ed25519.c"
     INCLUDE_DIRS "."

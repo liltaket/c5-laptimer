@@ -1,7 +1,9 @@
 // The timer's own race session: rounds, laps, their end and auto-start
-// (src/race_logic.h).
+// (src/race_logic.h), and its JSON and format form (src/race_json.cpp).
 #include <stdio.h>
+#include <string.h>
 
+#include "race_json.h"
 #include "race_logic.h"
 
 using racelogic::EndBy;
@@ -207,7 +209,51 @@ static void stopAndKeep() {
     CHECK(!s.clear());   // not while one runs
 }
 
+// The JSON the page reads, and cmd=format's fields.
+static void json() {
+    char out[racejson::kPartCap];
+    Format f;
+    CHECK(racejson::format(f, out, sizeof out) > 0);
+    CHECK(!strcmp(out, "{\"end_by\":\"laps\",\"laps\":3,\"mins\":2,\"holeshot\":true,\"auto\":0,"
+                       "\"delay_min\":2,\"delay_max\":5,\"min_lap_ms\":3000,\"rank\":\"laps\"}"));
+    CHECK(racejson::format(f, out, 20) == 0);   // never cut short
+
+    racelogic::Round r;
+    r.n = 7;
+    r.final = true;
+    r.laps = 4;
+    r.mins = 2;
+    r.minLapDs = 25;
+    r.startMs = 123456;
+    CHECK(racejson::round(r, out, sizeof out) > 0);
+    CHECK(!strcmp(out, "{\"n\":7,\"final\":true,\"end_by\":\"laps\",\"laps\":4,\"mins\":2,\"holeshot\":false,"
+                       "\"min_lap_ms\":2500,\"start\":123456,\"end_ms\":null}"));
+    r.endMs = 200000;
+    racejson::round(r, out, sizeof out);
+    CHECK(strstr(out, "\"end_ms\":200000}"));
+
+    CHECK(racejson::state(State::Waiting, 5000, out, sizeof out) > 0);
+    CHECK(!strcmp(out, "\"state\":\"waiting\",\"next\":5000"));
+    racejson::state(State::Finishing, 0, out, sizeof out);
+    CHECK(!strcmp(out, "\"state\":\"finishing\",\"next\":null"));
+
+    // What is left out stays; anything out of range changes nothing.
+    CHECK(!racejson::fromForm("cmd=format&end_by=mins&mins=5&auto=120&rank=best3c&min_lap_ms=4040", f));
+    CHECK(f.endBy == EndBy::Time && f.mins == 5 && f.autoS == 120 && f.rank == racelogic::Rank::Best3Consecutive &&
+          f.minLapDs == 40 && f.laps == 3 && f.holeshot);
+    Format before = f;
+    CHECK(racejson::fromForm("cmd=format&laps=51", f) && f == before);
+    CHECK(racejson::fromForm("cmd=format&auto=5", f) && f == before);
+    CHECK(racejson::fromForm("cmd=format&delay_min=9&delay_max=3", f) && f == before);
+    CHECK(racejson::fromForm("cmd=format&end_by=fast", f) && f == before);
+    CHECK(racejson::fromForm("cmd=format&rank=worst", f) && f == before);
+    CHECK(racejson::fromForm("cmd=format&holeshot=2", f) && f == before);
+    CHECK(racejson::fromForm("cmd=format&laps=3x", f) && f == before);   // not a number
+    CHECK(!racejson::fromForm("cmd=format&holeshot=0&laps=10", f) && !f.holeshot && f.laps == 10);
+}
+
 int main() {
+    json();
     formats();
     lapsRound();
     noHoleshot();
