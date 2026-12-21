@@ -252,9 +252,7 @@ void Updater::check(uint32_t nowMs) {
     if (i.onTrial) return fail(nowMs, "the timer's image is still on trial: wait until it is kept");
     if (link_.race() != gate::kRaceStopped) return fail(nowMs, "a race is running");
     const hw::Power* p = link_.power();
-    if (p && p->source == hw::Source::Battery &&
-        (p->low || p->turningOff || (p->batPct.known && p->batPct.value < 30)))
-        return fail(nowMs, "the timer's battery is too low: charge it first");
+    if (p && !ota::batteryAllows(*p)) return fail(nowMs, "the timer's battery is too low: charge it first");
     if (link_.waiting()) {   // passes still coming in: they go first
         if (nowMs - stepMs_ > kCheckMs) fail(nowMs, "passes are still coming in from the timer");
         return;
@@ -534,6 +532,12 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
             return reply(400, "{\"ok\":false,\"error\":\"action must be start or cancel\"}", out, cap, len);
         }
         return reply(200, "{\"ok\":true}", out, cap, len);
+    }
+    // The page shows what the timer runs before an update: asked once per
+    // timer start (a timer too old to answer just leaves it unknown).
+    if (!active() && link_.linkUp(nowMs) && link_.otaBoot() != link_.boot() && peekedBoot_ != link_.boot()) {
+        peekedBoot_ = link_.boot();
+        link_.command(gate::kCmdOtaInfo, nullptr, 0, nowMs);
     }
     Json j{out, cap};
     char id[2 * ota::kIdBytes + 1], from[2 * ota::kIdBytes + 1];

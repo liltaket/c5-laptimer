@@ -38,8 +38,10 @@ bool decodeRadio(const uint8_t* data, size_t n, Radio* out) {
     r.mod.sf = data[5];
     r.mod.bwHz = 0;
     for (int i = 0; i < 4; ++i) r.mod.bwHz |= (uint32_t)data[6 + i] << (8 * i);
-    if (r.khz < kMinKhz || r.khz > kMaxKhz || r.dbm < kMinTxDbm || r.dbm > kMaxTxDbm || !air::valid(r.mod))
-        return false;
+    if (r.dbm < kMinTxDbm || r.dbm > kMaxTxDbm || !air::valid(r.mod)) return false;
+    // The channel's edges, in Hz: half the bandwidth either side.
+    uint64_t hz = (uint64_t)r.khz * 1000, half = r.mod.bwHz / 2;
+    if (hz < (uint64_t)kBandLowKhz * 1000 + half || hz + half > (uint64_t)kBandHighKhz * 1000) return false;
     *out = r;
     return true;
 }

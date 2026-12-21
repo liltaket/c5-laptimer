@@ -24,7 +24,7 @@ namespace {
 constexpr int kNss = 15, kDio1 = 4, kReset = 2, kBusy = 5;
 constexpr int kRxEn = 9, kTxEn = 10;
 constexpr int kLed = 16;
-constexpr char kVersion[] = "c5-gate-modem 5";
+constexpr char kVersion[] = "c5-gate-modem 6";   // 6: whole packets, for updates (ota_update.h)
 
 SX1280 radio = new Module(kNss, kDio1, kReset, kBusy);
 modem::Parser parser;
@@ -192,7 +192,7 @@ void rebootToLoader() {
 void setup() {
     pinMode(kLed, OUTPUT);
     digitalWrite(kLed, LOW);
-    Serial.setRxBufferSize(512);
+    Serial.setRxBufferSize(1024);   // a few of the longest frames
     Serial.begin(modem::kBaud);
     info();
 }

@@ -87,6 +87,8 @@ public:
     const air::Modulation& modemWanted() const { return want_; }
     void modemConfigured(const air::Modulation& m) { modemHas_ = m; }
 
+    // GET: the state (and, once per timer start, asks what it runs); POST:
+    // action=start|cancel.
     int api(const char* method, const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     // For tests and the log.
@@ -124,7 +126,7 @@ private:
     uint32_t startMs_ = 0, stepMs_ = 0, askMs_ = 0;
     uint32_t repliesAtAsk_ = 0;
     bool asked_ = false;
-    uint16_t bootAtStep_ = 0;
+    uint16_t bootAtStep_ = 0, peekedBoot_ = 0;
     uint8_t oldId_[ota::kIdBytes] = {};
     bool commandSent_ = false, aborted_ = false;
     // fast and send

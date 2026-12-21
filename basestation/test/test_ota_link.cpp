@@ -317,6 +317,17 @@ static void testDeltaUpdate(unsigned loss) {
     Timer t(100);
     Air a(t);
     a.lossPct = loss;
+    if (!loss) {   // the page asks what the timer runs before an update
+        const char* why = nullptr;
+        CHECK(a.updater.load(&a.store, &why));
+        a.run(3000);
+        std::string s = a.api("GET", "");
+        CHECK(has(s, "\"timer\":null") && has(s, "\"step\":\"idle\""));
+        a.run(2000);
+        s = a.api("GET", "");
+        CHECK(has(s, "\"version\":\"test-0.9\",\"update_mode\":false") && has(s, "\"id\":\"0102030405060708\""));
+        CHECK(has(s, "{\"kind\":\"delta\",\"from\":\"0102030405060708\",\"bytes\":142}"));
+    }
     loadAndStart(a);
     a.runUpdate(400000);
     if (a.updater.error()) printf("  error: %s\n", a.updater.error());
