@@ -17,14 +17,29 @@
 //                             (firmware/src/saving_logic.h) |
 //                             cmd=start[&delay=ms][&final=1&laps=1-50]
 //                             (without delay the timer's format's random
-//                             one) | cmd=format&... | cmd=session
+//                             one) | cmd=format&... | cmd=session |
+//                             cmd=restart (the timer; not while a race runs)
 //                             (firmware/src/race_json.h)
+//
+// cmd.error says why the last command of a kind was not carried out: the
+// timer did not confirm it, or refused it (an older timer does not say so).
+// timer.receiver_stopped is true while the timer's 5.8 GHz receiver has
+// stopped, null from an older timer or one that does not say; timer.resting
+// while it rests to save power (its levels stand still), null from an older
+// timer; link.lost_passes counts the passes the
+// timer had to drop before this base station got them.
 //
 // timer.utc is UTC at timer.now from the timer's GPS, or null; timer.laprf
 // this base station's LapRF client (laprf_gate.h); race the timer's race
 // session as the timer reports it (firmware/src/race_json.h), null from an
 // older timer or before it is read. The session is read in pages
 // (kCmdGetRace) whenever the status says it changed.
+//
+// timer.race and timer.start are of the same moment: a new round's state is
+// told once its start is known. race_mode says what a null race means: false,
+// the timer has no race session (older); null, not read yet. For the first
+// seconds after a timer is heard, while its race is being read, GET
+// /api/state answers 503 with "reading":true: a page keeps what it shows.
 //
 // timer.power, timer.gps and timer.saving are hw::formatPower's,
 // hw::formatGps's and hw::formatSaving's
@@ -68,6 +83,7 @@ constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counte
 constexpr unsigned kPasses = 256;
 constexpr unsigned kPassesPerAnswer = 64;
 constexpr unsigned kCmds = 6;
+constexpr uint32_t kReadingMs = 15000;      // a timer just heard: its race is read within this
 constexpr uint32_t kNoiseStaleMs = 10000;   // the modem's last noise reading, shown this long
 
 struct StoredPass {
@@ -131,7 +147,8 @@ public:
     // Queues a command for the timer; false if the queue is full. Race
     // starts and stops, and update commands (ota_update.h), go ahead of
     // seat reads and changes not sent yet.
-    bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs);
+    // page: from the page, which cmd.error tells when it is not carried out.
+    bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs, bool page = false);
 
     // A firmware update (ota_update.h). While paused the link sends no polls
     // (the update has the air); while quiet it reads no seats by itself
@@ -196,14 +213,22 @@ public:
     bool raceCurrent() const { return haveRace_ && haveFormat_ && syncedSum_ == raceSum_; }
     unsigned pendingCommands() const { return cmdCount_; }
     uint32_t failedCommands() const { return cmdFailed_; }
+    // How many changes to this seat the timer has confirmed.
+    uint32_t seatSets(unsigned seat) const { return seatSets_[seat]; }
+    // Whether the seat has been read since the last one of them.
+    bool seatRead(unsigned seat) const { return !(slotsStale_ >> (seat / gate::kSlotsPerReply) & 1); }
+    uint32_t lostPasses() const { return lostPasses_; }
 
 private:
     static constexpr uint8_t kAllPages = (1u << (gate::kSeats / gate::kSlotsPerReply)) - 1;
     static constexpr uint32_t kOffsetCreepMs = 10000;
+    static_assert(racelogic::kRounds <= 32, "a bit per round");
+    static constexpr unsigned kDone = 8;
     struct Cmd {
         uint8_t cmd, seq, argLen;
         uint8_t args[gate::kMaxArgs];
         uint32_t queuedMs;
+        bool page;
     };
 
     void store(const gate::Pass& p);
@@ -214,6 +239,10 @@ private:
     bool roundOn() const;      // a round staged or running, or a start queued, and no stop queued
     void followRace(uint32_t nowMs);
     void storeRace(const gate::Reply& r);
+    unsigned raceTail() const { return pendRoundsCount_ > gate::kRoundsPerReply ? pendRoundsCount_ - gate::kRoundsPerReply : 0; }
+    unsigned nextRound() const;   // the next round index to read, pendRoundsCount_ when none is missing
+    void noteRefusal(const gate::Reply& r);
+    bool reading(uint32_t nowMs) const;
     uint32_t random();
     void lostPoll(uint32_t nowMs);
     uint32_t latest(uint32_t nowMs) {
@@ -234,6 +263,8 @@ private:
     uint16_t boot_ = 0;
     uint16_t lastId_ = 0;   // newest pass id held from boot_
     uint8_t race_ = 0, seatsOn_ = 0, waiting_ = 0;
+    uint8_t raceTold_ = 0;   // the race state raceStartMs_ goes with
+    uint32_t bootAtMs_ = 0;  // when boot_ was first heard
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
     bool haveOffset_ = false;
     uint32_t offset_ = 0, offsetAtMs_ = 0;   // this clock minus the timer's
@@ -241,9 +272,12 @@ private:
     hw::Power power_;
     hw::SavingSettings saving_;
     hw::GpsBrief gps_;
+    hw::Opt<bool> resting_;
+    hw::Opt<bool> receiverStopped_;
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received
+    uint8_t slotsStale_ = 0;  // and per page changed since it was received
     // the timer's race session (kCmdGetRace): published only once its rounds are all in
     bool haveRace_ = false;      // the status carries the race part (not an older timer)
     uint8_t raceSum_ = 0;        // as the last status said
@@ -257,13 +291,13 @@ private:
     uint32_t nextMs_ = 0;
     unsigned heldRounds_ = 0;    // rounds_ published, from index 0
     racelogic::Round rounds_[racelogic::kRounds];
-    // Incoming snapshot staged until fetchFrom_ reaches pendRoundsCount_.
+    // Incoming snapshot staged until it has every round.
     uint8_t pendSession_ = 0;
     racelogic::State pendState_ = racelogic::State::Idle;
     racelogic::Format pendFormat_;
     uint32_t pendNextMs_ = 0;
     unsigned pendRoundsCount_ = 0;   // the timer's round count, from the header
-    unsigned fetchFrom_ = 0;         // the next round index to read
+    uint32_t pendHave_ = 0;          // bit per round index in pendRounds_
     racelogic::Round pendRounds_[racelogic::kRounds];
     uint64_t utcMs_ = 0;         // UTC at timerMs_, 0 unknown
     bool lapRFClient_ = false;
@@ -278,7 +312,8 @@ private:
     uint32_t endMs_ = 0;     // the last poll answered, given up or not sent
     uint32_t cycleMs_ = 0;   // from the poll before the last to the last
     uint32_t rttMs_ = 0, rttMaxMs_ = 0;   // poll to reply, the last and the longest
-    uint32_t polls_ = 0, sent_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0;
+    uint32_t polls_ = 0, sent_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0, lostPasses_ = 0;
+    bool passesFrom1_ = false;   // boot_ started while this base station ran: its passes count from 1
     uint32_t lossBits_ = 0;
     unsigned lossSeen_ = 0;
     int rssi_ = 0, upRssi_ = 0;
@@ -304,9 +339,24 @@ private:
     unsigned cmdCount_ = 0;
     uint8_t nextSeq_ = 1;
     uint32_t cmdFailed_ = 0;
-    // The page's last command the timer did not confirm (kCmdNone if none),
-    // until one of its kind is confirmed: the link's own reads do not clear it.
-    uint8_t cmdLost_ = gate::kCmdNone;
+    // The page's commands the timer did not confirm (why None) or refused,
+    // one per kind (a seat change: per seat), until one of its kind is
+    // carried out. The latest is the one told.
+    struct Failed {
+        uint32_t order = 0;   // 0: none
+        gate::Refusal why = gate::Refusal::None;
+    } failed_[gate::kCmdRestart + 1 + gate::kSeats];
+    static unsigned kindOf(uint8_t cmd, const uint8_t* args);
+    void commandFailed(unsigned kind, gate::Refusal why);
+    void addError(char* out, size_t cap) const;
+    // The last commands the timer confirmed, which a refusal names by number,
+    // and the refusal seen last, so an old one is not taken for a new.
+    struct Done {
+        uint8_t seq, kind;   // kind 0: not the page's
+    } done_[kDone] = {};
+    unsigned doneNext_ = 0;
+    uint8_t refusedSeen_ = 0;
+    uint32_t seatSets_[gate::kSeats] = {};
     // updates
     bool paused_ = false, quiet_ = false, updating_ = false;
     ota::Info ota_;

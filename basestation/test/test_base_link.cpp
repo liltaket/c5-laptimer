@@ -30,6 +30,8 @@ struct Timer {
     uint8_t heard = 0;   // polls for it, as lora.cpp counts them
     racelogic::Session session;   // the timer's own race, as race.cpp runs it
     uint8_t lapRF = 0;            // the base station's LapRF client's race, as told
+    int restarts = 0;
+    bool knowsRestart = true, stuckSeats = false;
     bool older = false;           // answers as a timer from before the race session
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
@@ -38,7 +40,7 @@ struct Timer {
     }
     void tick() {
         if (state.slotsCurrent || state.nowMs < applyAtMs) return;
-        state.slots[lastSlot.seat] = {lastSlot.on, lastSlot.mhz, lastSlot.threshold};
+        if (!stuckSeats) state.slots[lastSlot.seat] = {lastSlot.on, lastSlot.mhz, lastSlot.threshold};
         state.slotsCurrent = true;
     }
     size_t answer(const uint8_t* data, size_t n, uint8_t* out) {
@@ -54,13 +56,16 @@ struct Timer {
             if (gate::raceStartDelay(q, &d)) {
                 ++starts, lastDelay = d, state.race = gate::kRaceRunning, state.raceStartMs = state.nowMs + d;
                 uint8_t laps = gate::raceStartFinalLaps(q);
-                if (!older) session.start(state.nowMs, d, laps != 0, laps);
+                if (!older && lapRF) station.refuse(q, gate::Refusal::LapRFRace);
+                else if (!older && !session.start(state.nowMs, d, laps != 0, laps)) station.refuse(q, gate::Refusal::RoundOn);
             }
             racelogic::Format f;
-            if (!older && gate::raceFormatArgs(q, f)) session.setFormat(f);
-            if (!older && q.cmd == gate::kCmdRaceClear) session.clear();
+            if (!older && gate::raceFormatArgs(q, f) && !session.setFormat(f)) station.refuse(q, gate::Refusal::RoundOn);
+            if (!older && q.cmd == gate::kCmdRaceClear && !session.clear()) station.refuse(q, gate::Refusal::RoundOn);
             if (!older && q.cmd == gate::kCmdLapRFRace && q.argLen == 1) lapRF = q.args[0];
             if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped, session.stop(state.nowMs);
+            if (q.cmd == gate::kCmdRestart && knowsRestart) ++restarts;
+            else if (q.cmd == gate::kCmdRestart) station.refuse(q, gate::Refusal::Unknown);
             hw::PowerSettings ps;
             if (gate::powerArgs(q, ps)) ++powerSets, state.power.settings = ps;
             hw::SavingSettings v;
@@ -74,7 +79,7 @@ struct Timer {
                 applyAtMs = state.nowMs + kApplyMs;
             }
         }
-        if (fresh && (q.cmd != gate::kCmdGetSlots || state.slotsCurrent)) station.done(q);
+        if (fresh && station.answers(q, state)) station.done(q);
         state.pollRssi = -80;
         session.step(state.nowMs, 0, lapRF != 0);
         static racelogic::Round rounds[racelogic::kRounds];
@@ -88,12 +93,12 @@ struct Timer {
         state.session.id = session.id();
         size_t m = station.reply(q, state, 1, out, sx::kMaxPayload);
         if (!older || !m) return m;
-        // A timer from before: its status ends before the race part (7 bytes)
-        // and the battery percent after it (1), and it has no race replies.
+        // A timer from before: its status ends before the race part (7 bytes),
+        // the battery percent (1) and what came after (3), and it has no race replies.
         lorapkt::Packet r;
         lorapkt::decode(out, m, r);
         if (r.type == lorapkt::kTypeGateRace) return 0;
-        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 8);
+        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 11);
         return lorapkt::encode(r.type, r.seq, r.body, r.len, out, sx::kMaxPayload);
     }
 };
@@ -114,6 +119,8 @@ struct Air {
     bool loseUp = false, loseDown = false;
     unsigned loseUpEvery = 0, loseDownEvery = 0, polls = 0, replies = 0;   // every Nth poll or reply lost
     unsigned collisions = 0;
+    unsigned loss = 0;   // percent of the packets each way, at random from rnd
+    uint32_t rnd = 1;
     Packet poll, reply;
     // The protocol tests run at the fastest modulation, so their times stay
     // short; the tests of the link's timing run the one it uses.
@@ -127,7 +134,7 @@ struct Air {
             if (poll.on && now >= poll.end) {
                 poll.on = false;
                 link.sendDone(true, now);
-                if (!poll.lost && !loseUp && !(loseUpEvery && ++polls % loseUpEvery == 0)) {
+                if (!poll.lost && !loseUp && !lostRandomly() && !(loseUpEvery && ++polls % loseUpEvery == 0)) {
                     size_t m = timer->answer(poll.data, poll.n, reply.data);
                     if (m) {
                         reply.n = m;
@@ -156,7 +163,11 @@ struct Air {
             }
         }
     }
-    bool lostDown() { return loseDown || (loseDownEvery && ++replies % loseDownEvery == 0); }
+    bool lostRandomly() {
+        rnd ^= rnd << 13, rnd ^= rnd >> 17, rnd ^= rnd << 5;
+        return loss && rnd % 100 < loss;
+    }
+    bool lostDown() { return loseDown || lostRandomly() || (loseDownEvery && ++replies % loseDownEvery == 0); }
     std::string api(const char* method, const char* path, const char* form, int* status = nullptr) {
         char out[16384];
         size_t len;
@@ -198,7 +209,7 @@ static void testSlotsReadAgain() {
     Air a(&t);
     a.run(base::kCmdExpireMs + 1000);
     std::string s = a.api("GET", "/api/state", "");
-    CHECK(has(s, "\"slots\":null") && a.link.failedCommands() > 0);
+    CHECK(has(s, "\"slots\":null") && a.link.failedCommands() == 0);   // the link's own read, not the page's
     a.run(5000);
     s = a.api("GET", "/api/state", "");
     CHECK(has(s, "\"slots\":[{\"on\":true,\"mhz\":5658,\"t\":1000}") && has(s, "\"error\":null"));
@@ -971,6 +982,390 @@ static void testRaceAtomicSnapshot() {
     CHECK(sawStaged2 && !badSnapshot && a.link.roundCount() == 2);
 }
 
+// A session with n ended rounds, numbered 1 to n.
+static void fillSession(Timer& t, unsigned n) {
+    for (unsigned i = 0; i < n; ++i) {
+        t.session.start(1000 + i * 100, 0);
+        t.session.step(1000 + i * 100, 0, false);
+        t.session.stop(1050 + i * 100);
+    }
+}
+
+static bool sameRounds(const Air& a, const Timer& t) {
+    if (!a.link.raceCurrent() || a.link.roundCount() != t.session.roundCount()) return false;
+    for (unsigned i = 0; i < a.link.roundCount(); ++i)
+        if (a.link.round(i).n != t.session.round(i).n || a.link.round(i).startMs != t.session.round(i).startMs ||
+            a.link.round(i).endMs != t.session.round(i).endMs)
+            return false;
+    return true;
+}
+
+// With every place taken, a new round pushes the oldest out: only what is
+// new is read, not all of them, and a pass never waits for the reads.
+static void testFullSession() {
+    for (unsigned held : {5u, 31u, 32u}) {
+        Timer t(60);
+        fillSession(t, held);
+        Air a(&t, air::kModulation);
+        a.run(15000);
+        CHECK(sameRounds(a, t));
+        CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=2000"), "\"ok\":true"));
+        a.run(1500);
+        CHECK(sameRounds(a, t) && t.session.state() == racelogic::State::Staging);
+        uint32_t worst = 0;
+        for (int i = 0; i < 10; ++i) {
+            uint32_t from = a.now, had = a.link.passCount();
+            t.station.addPass(0, t.state.nowMs, 900);
+            while (a.link.passCount() == had && a.now - from < 9000) a.run(1);
+            if (a.now - from > worst) worst = a.now - from;
+            a.run(350);
+        }
+        if (worst >= 1200) printf("  %u rounds held: a pass waited %u ms\n", held, (unsigned)worst);
+        CHECK(worst < 1200);
+        a.run(3000);
+        CHECK(sameRounds(a, t));
+    }
+}
+
+// A pass made while the base station reads a whole session comes first.
+static void testPassBeforeSession() {
+    Timer t(61);
+    fillSession(t, 32);
+    Air a(&t, air::kModulation);
+    while (!a.link.linkUp(a.now)) a.run(1);
+    a.run(1200);   // the seats, then the session's reads begin
+    CHECK(!a.link.raceCurrent());
+    uint32_t from = a.now;
+    t.station.addPass(3, t.state.nowMs, 900);
+    while (!a.link.passCount() && a.now - from < 9000) a.run(1);
+    CHECK(a.now - from < 1200 && !a.link.raceCurrent());
+    a.run(15000);
+    CHECK(sameRounds(a, t));
+}
+
+// A start called off gives its place back, but the oldest round is gone: the
+// base station shows the rounds the timer holds, the newest included.
+static void testCalledOffWhenFull() {
+    for (uint32_t after : {500u, 1500u, 3500u, 4500u}) {
+        Timer t(62);
+        fillSession(t, 32);
+        Air a(&t, air::kModulation);
+        a.run(15000);
+        a.api("POST", "/api/cmd", "cmd=start&delay=5000");
+        a.run(after);
+        a.api("POST", "/api/cmd", "cmd=stop");
+        a.run(5000);
+        CHECK(t.session.roundCount() == 31 && sameRounds(a, t));
+    }
+}
+
+// What the timer refuses is reported with its reason, until one of the same
+// kind goes through; a refusal from before is not taken for a new one.
+static void testRefused() {
+    Timer t(63);
+    Air a(&t);
+    a.run(1500);
+    t.lapRF = 2;   // told by a base station that has restarted since
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=0"), "\"ok\":true"));
+    a.run(500);
+    CHECK(t.session.roundCount() == 0);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer refused the race start: LiveTime runs a race\""));
+    a.api("POST", "/api/cmd", "cmd=format&laps=2");
+    a.run(500);
+    CHECK(has(a.api("GET", "/api/state", ""), "refused the race start"));
+    t.lapRF = 0;
+    a.api("POST", "/api/cmd", "cmd=start&delay=0");
+    a.run(500);
+    CHECK(t.session.roundCount() == 1 && has(a.api("GET", "/api/state", ""), "\"error\":null"));
+    a.api("POST", "/api/cmd", "cmd=stop");
+    a.run(500);
+
+    // A round the timer staged itself, not told yet: the clear is refused there.
+    a.run(1000);
+    t.session.start(t.state.nowMs, 5000);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=session"), "\"ok\":true"));
+    a.run(500);
+    CHECK(has(a.api("GET", "/api/state", ""), "refused forgetting the rounds: a round is staged or runs"));
+
+    // A base station started later knows nothing of it.
+    Air b(&t);
+    b.run(1500);
+    CHECK(has(b.api("GET", "/api/state", ""), "\"error\":null"));
+
+    // The 5.8 GHz receiver, as the timer says it.
+    CHECK(has(b.api("GET", "/api/state", ""), "\"receiver_stopped\":null"));
+    CHECK(has(b.api("GET", "/api/state", ""), "\"resting\":false"));
+    t.state.receiverStopped.set(true);
+    t.state.resting = true;
+    b.run(1500);
+    CHECK(has(b.api("GET", "/api/state", ""), "\"receiver_stopped\":true"));
+    CHECK(has(b.api("GET", "/api/state", ""), "\"resting\":true"));
+}
+
+// The base station starts again while pilots fly: the timer gives it the
+// passes it still keeps, also those the base station had before, and nothing
+// is called lost. What the timer had to drop is counted.
+static void testBaseRestart() {
+    Timer t(64);
+    Air a(&t);
+    a.run(1500);
+    for (int i = 0; i < 20; ++i) {
+        t.station.addPass((uint8_t)(i % 8), t.state.nowMs, 900);
+        a.run(100);
+    }
+    CHECK(a.link.passCount() == 20);
+    Air b(&t);
+    b.now = a.now;
+    t.station.addPass(1, t.state.nowMs, 900);   // made while it was away
+    b.run(3000);
+    CHECK(b.link.passCount() == 21 && b.link.pass(1)->pass.id == 1 && b.link.pass(21)->pass.id == 21);
+    CHECK(has(b.api("GET", "/api/state", ""), "\"gaps\":0,\"lost_passes\":0"));
+
+    // Away for more passes than the timer keeps: the oldest are lost.
+    b.loseUp = true;
+    for (unsigned i = 0; i < gate::Station::kKept + 7; ++i) t.station.addPass(0, t.state.nowMs, 900);
+    b.run(100);
+    b.loseUp = false;
+    b.run(9000);
+    CHECK(has(b.api("GET", "/api/state", ""), "\"gaps\":1,\"lost_passes\":7"));
+
+    // A base station started after that cannot know who got them.
+    Air c(&t);
+    c.now = b.now;
+    c.run(9000);
+    CHECK(c.link.passCount() == gate::Station::kKept && c.link.lostPasses() == 0);
+
+    // A timer that starts again while the base station runs counts from 1.
+    Timer t2(65);
+    for (unsigned i = 0; i < gate::Station::kKept + 3; ++i) t2.station.addPass(0, 1000, 900);
+    c.timer = &t2;
+    c.run(9000);
+    CHECK(c.link.lostPasses() == 3);
+}
+
+// The timer's restart from the page: not while a race runs, and a timer that
+// does not know the command says so.
+static void testRestartCommand() {
+    Timer t(66);
+    Air a(&t);
+    a.run(1500);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=restart"), "\"ok\":true"));
+    a.run(500);
+    CHECK(t.restarts == 1 && has(a.api("GET", "/api/state", ""), "\"error\":null"));
+    a.link.setLapRF(true, 2);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=restart"), "LiveTime"));
+    a.link.setLapRF(true, 0);
+    t.knowsRestart = false;
+    a.api("POST", "/api/cmd", "cmd=restart");
+    a.run(500);
+    CHECK(has(a.api("GET", "/api/state", ""), "refused the restart: its firmware does not know the command"));
+}
+
+// A LapRF client sets every seat at once over a link that loses a fifth of
+// the packets each way: each change is asked again until the timer has it.
+static void testBridgeSeats() {
+    for (unsigned seed = 1; seed <= 20; ++seed) {
+        Timer t(67);
+        Air a(&t, air::kModulation);
+        a.loss = 20;
+        a.rnd = seed * 7919;
+        gate::Slot mine[gate::kSeats];   // the LapRF core's seats
+        bridge::SeatSync sync;
+        auto run = [&](uint32_t ms) {
+            for (uint32_t i = 0; i < ms; ++i) {
+                a.run(1);
+                sync.run(a.link, a.now, [&](unsigned s) { return bridge::Seat{mine[s].on, mine[s].mhz, mine[s].threshold, -1}; },
+                         [&](unsigned s, const gate::Slot& g) { mine[s] = g; });
+            }
+        };
+        run(20000);
+        CHECK(mine[0].on && mine[0].mhz == 5658);   // the timer's
+        for (unsigned s = 0; s < gate::kSeats; ++s) mine[s] = {true, (uint16_t)(5700 + 20 * s), 1500};
+        run(40000);
+        unsigned right = 0;
+        for (unsigned s = 0; s < gate::kSeats; ++s)
+            right += t.state.slots[s].on && t.state.slots[s].mhz == 5700 + 20 * s && mine[s].mhz == 5700 + 20 * s;
+        CHECK(right == gate::kSeats && sync.undone() == 0);
+        // A change on the timer reaches the client.
+        t.state.slots[2].mhz = 5800;
+        run(15000);
+        CHECK(mine[2].mhz == 5800);
+    }
+}
+
+// The link is gone for a while, the timer restarts meanwhile, and a change
+// the timer takes but does not make is undone and counted.
+static void testBridgeSeatsOutage() {
+    Timer t(68);
+    Air a(&t);
+    gate::Slot mine[gate::kSeats];
+    bridge::SeatSync sync;
+    auto run = [&](uint32_t ms) {
+        for (uint32_t i = 0; i < ms; ++i) {
+            a.run(1);
+            sync.run(a.link, a.now, [&](unsigned s) { return bridge::Seat{mine[s].on, mine[s].mhz, mine[s].threshold, -1}; },
+                     [&](unsigned s, const gate::Slot& g) { mine[s] = g; });
+        }
+    };
+    run(3000);
+    a.loseUp = true;
+    mine[5] = {true, 5880, 1200};
+    run(20000);
+    Timer t2(69);   // the seats are the timer's saved ones, as before
+    a.timer = &t2;
+    a.loseUp = false;
+    run(10000);
+    CHECK(t2.state.slots[5].on && t2.state.slots[5].mhz == 5880 && mine[5].mhz == 5880);
+    t2.stuckSeats = true;
+    mine[6] = {true, 5860, 1200};
+    run(15000);
+    CHECK(!mine[6].on && sync.undone() == 1);
+    mine[7] = {true, 100, 1200};   // no such channel: undone without asking
+    int sets = t2.slotSets;
+    run(200);
+    CHECK(!mine[7].on && sync.undone() == 2 && t2.slotSets == sets);
+}
+
+// The base station restarts with a client connected: the client that comes
+// back gets the passes made meanwhile, and none it had before.
+static void testBridgePassesAfterRestart() {
+    Timer t(70);
+    Air a(&t);
+    std::vector<Fed> got;
+    bridge::PassFeed feed;
+    auto take = [&got](bridge::PassFeed& f, Air& air) {
+        f.feed(air.link, air.now, [&](uint8_t seat, uint32_t age, uint16_t) { got.push_back({seat, age}); });
+    };
+    a.run(500);
+    feed.connected(a.now);
+    t.station.addPass(1, t.state.nowMs, 900);
+    a.run(500);
+    take(feed, a);
+    CHECK(got.size() == 1);
+    bridge::Mark mark = feed.mark();
+    for (bool client : {true, false}) {   // the second time none was connected before
+        got.clear();
+        Timer again = t;
+        Air b(&again);
+        b.now = a.now;
+        again.station.addPass(2, again.state.nowMs, 900);   // while it starts
+        bridge::PassFeed after;
+        mark.client = client;
+        after.resume(mark, b.now);
+        for (int i = 0; i < 3000; ++i) b.run(1), take(after, b);
+        CHECK(got.empty());   // kept for the client
+        after.connected(b.now);
+        again.station.addPass(3, again.state.nowMs, 900);
+        for (int i = 0; i < 1000; ++i) b.run(1), take(after, b);
+        CHECK(got.size() == (client ? 2u : 1u) && got.back().seat == 3);
+        CHECK(!client || (got[0].seat == 2 && got[0].ageMs >= 2900));
+    }
+    // No client comes back in time: the passes from before are nobody's.
+    got.clear();
+    Air c(&t);
+    c.now = a.now;
+    bridge::PassFeed late;
+    mark.client = true;
+    t.station.addPass(2, t.state.nowMs, 900);
+    late.resume(mark, c.now);
+    c.run(bridge::kResumeMs + 1000);
+    take(late, c);
+    late.connected(c.now);
+    take(late, c);
+    CHECK(got.empty());
+    c.run(500);
+    take(late, c);
+    CHECK(got.empty());
+}
+
+// A round's state and its start are told together: never a staged round with
+// the start of the one before, also with passes waiting at the press.
+static void testStartToldWithState() {
+    for (unsigned passes : {0u, 1u, 12u}) {
+        Timer t(71);
+        Air a(&t, air::kModulation);
+        a.run(8000);
+        a.api("POST", "/api/cmd", "cmd=start&delay=0");
+        a.run(3000);
+        a.api("POST", "/api/cmd", "cmd=stop");
+        a.run(3000);
+        a.api("POST", "/api/cmd", "cmd=start&delay=4000");
+        for (unsigned i = 0; i < passes; ++i) t.station.addPass(0, t.state.nowMs, 900);
+        bool seen = false, wrong = false;
+        for (int i = 0; i < 800; ++i) {
+            a.run(5);
+            std::string s = a.api("GET", "/api/state", "");
+            if (t.starts < 2 || s.find("\"race\":2,") == std::string::npos) continue;
+            seen = true;
+            char want[32];
+            snprintf(want, sizeof want, "\"start\":%lu,", (unsigned long)t.state.raceStartMs);
+            wrong |= s.find(want) == std::string::npos;
+        }
+        CHECK(seen && !wrong);
+    }
+}
+
+// A base station that starts during a round: until the race is read a page is
+// told to wait, never that there is none; then the round is there.
+static void testReadingAfterRestart() {
+    Timer t(72);
+    fillSession(t, 32);
+    for (int i = 0; i < 200; ++i) {
+        t.station.addPass(0, 1000 + i, 900);
+        gate::Poll had;   // by the base station before it restarted
+        had.boot = 72;
+        had.ack = (uint16_t)(i + 1);
+        t.station.accept(had);
+    }
+    t.session.start(50000, 0);
+    t.session.step(51000, 0, false);
+    Air a(&t, air::kModulation);
+    uint32_t heard = 0, ready = 0;
+    bool wrong = false;
+    for (int i = 0; i < 4000 && !ready; ++i) {
+        a.run(5);
+        int status;
+        std::string s = a.api("GET", "/api/state", "", &status);
+        if (!a.link.boot()) {
+            CHECK(status == 200 && s.find("\"timer\":null") != std::string::npos);
+            continue;
+        }
+        if (!heard) heard = a.now;
+        if (status == 503) continue;
+        ready = a.now;
+        wrong = !has(s, "\"state\":\"running\"") || !has(s, "\"race_mode\":true");
+    }
+    CHECK(ready && !wrong && ready - heard < 10000);
+    // The link goes while it is being read: a page is not kept waiting.
+    Air b(&t, air::kModulation);
+    while (!b.link.boot()) b.run(1);
+    b.loseUp = true;
+    b.run(base::kReadingMs);
+    CHECK(has(b.api("GET", "/api/state", ""), "\"race\":null") && has(b.api("GET", "/api/state", ""), "\"race_mode\":null"));
+}
+
+// Each settings command that is lost is told, until one of its own kind goes
+// through; a seat change does not hide another seat's.
+static void testEveryLostCommand() {
+    Timer t(73);
+    Air a(&t);
+    a.run(1500);
+    a.loseUp = true;
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=slot&seat=2&on=1&mhz=5800&t=900"), "\"ok\":true"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=0&rest_min=20&looks_per_s=4&eth_off=0&gps_sleep=0"), "\"ok\":true"));
+    a.run(base::kCmdExpireMs + 1000);
+    a.loseUp = false;
+    a.run(2500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"failed\":2,\"error\":\"the timer did not confirm the power saving settings\""));
+    a.api("POST", "/api/cmd", "cmd=saving&rest=0&rest_min=20&looks_per_s=4&eth_off=0&gps_sleep=0");
+    a.api("POST", "/api/cmd", "cmd=slot&seat=4&on=1&mhz=5820&t=900");
+    a.run(2500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm the change of seat 3\""));
+    a.api("POST", "/api/cmd", "cmd=slot&seat=2&on=1&mhz=5800&t=900");
+    a.run(2500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"error\":null"));
+}
+
 int main() {
     testConnectAndSlots();
     testSlotsReadAgain();
@@ -1001,6 +1396,18 @@ int main() {
     testRaceAtomicSnapshot();
     testBridgePasses();
     testBridgeRace();
+    testFullSession();
+    testPassBeforeSession();
+    testCalledOffWhenFull();
+    testRefused();
+    testBaseRestart();
+    testRestartCommand();
+    testBridgeSeats();
+    testBridgeSeatsOutage();
+    testBridgePassesAfterRestart();
+    testStartToldWithState();
+    testReadingAfterRestart();
+    testEveryLostCommand();
     printf("test_base_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
