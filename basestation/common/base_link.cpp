@@ -142,7 +142,7 @@ void Link::followRace(uint32_t nowMs) {
     if (quiet_ || !haveRace_ || raceAsked()) return;
     uint8_t first;
     if (needHeader_) first = gate::kRaceHeader;
-    else if (fetchingSum_ && fetchFrom_ < timerRounds_) first = (uint8_t)fetchFrom_;
+    else if (fetchingSum_ && fetchFrom_ < pendRoundsCount_) first = (uint8_t)fetchFrom_;
     else return;
     command(gate::kCmdGetRace, &first, 1, nowMs);
 }
@@ -150,29 +150,37 @@ void Link::followRace(uint32_t nowMs) {
 void Link::storeRace(const gate::Reply& r) {
     if (r.first == gate::kRaceHeader) {
         needHeader_ = false;
-        // A new session: none of the rounds held is in it.
-        if (haveFormat_ && r.session != session_) heldRounds_ = 0;
-        haveFormat_ = true;
-        session_ = r.session;
-        raceState_ = r.raceState;
-        format_ = r.format;
-        nextMs_ = r.nextMs;
-        timerRounds_ = r.roundCount;
-        // An ended round never changes, nor its place, until the timer holds
-        // kRounds and each new one pushes the oldest out: then all again.
-        unsigned held = heldRounds_ < timerRounds_ ? heldRounds_ : timerRounds_;
-        if (timerRounds_ == racelogic::kRounds) held = 0;
+        pendSession_ = r.session;
+        pendState_ = r.raceState;
+        pendFormat_ = r.format;
+        pendNextMs_ = r.nextMs;
+        pendRoundsCount_ = r.roundCount;
+        // Ended rounds from the same session never change, nor their place,
+        // until the timer holds kRounds and each new one pushes the oldest out.
+        unsigned held = 0;
+        if (haveFormat_ && r.session == session_ && pendRoundsCount_ < racelogic::kRounds)
+            held = heldRounds_ < pendRoundsCount_ ? heldRounds_ : pendRoundsCount_;
         fetchFrom_ = 0;
-        while (fetchFrom_ < held && rounds_[fetchFrom_].endMs) ++fetchFrom_;
-        heldRounds_ = fetchFrom_;
+        while (fetchFrom_ < held && rounds_[fetchFrom_].endMs) {
+            pendRounds_[fetchFrom_] = rounds_[fetchFrom_];
+            ++fetchFrom_;
+        }
     } else {
         if (r.first != fetchFrom_) return;   // not the page asked for last: asked again
-        for (unsigned k = 0; k < r.count; ++k) rounds_[r.first + k] = r.rounds[k];
+        for (unsigned k = 0; k < r.count; ++k) pendRounds_[r.first + k] = r.rounds[k];
         fetchFrom_ = r.first + r.count;
-        heldRounds_ = fetchFrom_;
-        if (!r.count) fetchFrom_ = timerRounds_;   // nothing more
+        if (!r.count) pendRoundsCount_ = fetchFrom_;   // nothing more
     }
-    if (!needHeader_ && fetchFrom_ >= timerRounds_) {
+    // Publish the header and its rounds together so /api/state never pairs a
+    // new round's state with an empty or older round list.
+    if (!needHeader_ && fetchFrom_ >= pendRoundsCount_) {
+        haveFormat_ = true;
+        session_ = pendSession_;
+        raceState_ = pendState_;
+        format_ = pendFormat_;
+        nextMs_ = pendNextMs_;
+        heldRounds_ = pendRoundsCount_;
+        for (unsigned i = 0; i < heldRounds_; ++i) rounds_[i] = pendRounds_[i];
         syncedSum_ = fetchingSum_;
         fetchingSum_ = 0;
     }
@@ -319,7 +327,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveUpSnr_ = false;
         haveRace_ = haveFormat_ = needHeader_ = false;
         raceSum_ = syncedSum_ = fetchingSum_ = 0;
-        timerRounds_ = heldRounds_ = fetchFrom_ = 0;
+        pendRoundsCount_ = heldRounds_ = fetchFrom_ = 0;
         utcMs_ = 0;
         dirCount_ = dirNext_ = 0;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;

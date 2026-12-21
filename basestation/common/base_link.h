@@ -241,21 +241,27 @@ private:
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received
-    // the timer's race session (kCmdGetRace)
+    // the timer's race session (kCmdGetRace): published only once its rounds are all in
     bool haveRace_ = false;      // the status carries the race part (not an older timer)
     uint8_t raceSum_ = 0;        // as the last status said
     uint8_t syncedSum_ = 0;      // the sum the session held was read for, 0 none
     uint8_t fetchingSum_ = 0;    // the sum a read under way is for, 0 none
     bool needHeader_ = false;
-    bool haveFormat_ = false;    // a header has come this boot
+    bool haveFormat_ = false;    // a whole session snapshot has come this boot
     uint8_t session_ = 0;
     racelogic::State raceState_ = racelogic::State::Idle;
     racelogic::Format format_;
     uint32_t nextMs_ = 0;
-    unsigned timerRounds_ = 0;   // the timer's round count, from the header
-    unsigned heldRounds_ = 0;    // rounds_ read, from index 0
-    unsigned fetchFrom_ = 0;     // the next round index to read
+    unsigned heldRounds_ = 0;    // rounds_ published, from index 0
     racelogic::Round rounds_[racelogic::kRounds];
+    // Incoming snapshot staged until fetchFrom_ reaches pendRoundsCount_.
+    uint8_t pendSession_ = 0;
+    racelogic::State pendState_ = racelogic::State::Idle;
+    racelogic::Format pendFormat_;
+    uint32_t pendNextMs_ = 0;
+    unsigned pendRoundsCount_ = 0;   // the timer's round count, from the header
+    unsigned fetchFrom_ = 0;         // the next round index to read
+    racelogic::Round pendRounds_[racelogic::kRounds];
     uint64_t utcMs_ = 0;         // UTC at timerMs_, 0 unknown
     bool lapRFClient_ = false;
     uint8_t lapRFRace_ = 0;
