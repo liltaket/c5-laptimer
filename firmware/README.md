@@ -137,7 +137,7 @@ nobody can reach it then.
 | `src/gps.cpp`, `src/gps_nmea.cpp`, `src/gps_ubx.cpp` | GPS and its time pulse, and the receiver's setup at start |
 | `src/lora.cpp`, `src/sx1281.cpp`, `src/lora_packet.cpp` | the 2.4 GHz LoRa radio: receiving, a guarded transmit test |
 | `src/gate_link.cpp` | the wireless gate link to a base station ([`../basestation/`](../basestation/README.md)) |
-| `src/leds.cpp`, `src/signals.cpp` | LEDs and buzzer, and what they show |
+| `src/leds.cpp`, `src/signals.cpp`, `src/daylight.cpp` | LEDs and buzzer, what they show, and how bright by daylight |
 | `src/hwapi.cpp`, `src/hw_json.cpp` | `/api/hw` |
 | `src/ledlab.cpp` | `/ledlab`: light any LED at any level, with the estimated current and the temperature |
 | `src/board_init.cpp` | safe pin states and the shared SPI bus |

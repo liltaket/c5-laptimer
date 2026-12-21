@@ -40,12 +40,14 @@ struct Segment {
     uint8_t first, count;
 };
 constexpr Segment kRing[kSegments] = {{4, 1}, {5, 1}, {6, 2}, {8, 2}, {10, 1}, {11, 1}, {12, 1}, {13, 2}, {15, 2}};
-// Full brightness, as a level of 255, by where the 5 V comes from. All 17
-// white at 255 would be about 1 A.
-// USB and the battery: about 200 mA, the board test firmware's limit.
-constexpr int kMaxLevel = 48;
-// PoE: about 500 mA. The PoE buck gives 2 A; the charger takes up to 1.3 A.
-constexpr int kMaxLevelPoe = 128;
+// Full brightness, as a level of 255, by where the 5 V comes from and the
+// daylight (daylight.h): the day level in daylight, the night level in the
+// dark, between them in twilight. All 17 white at 255 would be about 1 A.
+// USB and the battery: at most about 200 mA, the board test firmware's limit.
+constexpr int kMaxLevel = 48, kNightLevel = 12;
+// PoE: at most about 500 mA. The PoE buck gives 2 A; the charger takes up
+// to 1.3 A.
+constexpr int kMaxLevelPoe = 128, kNightLevelPoe = 24;
 
 // The LEDs' current, estimated from a frame: about 20 mA per WS2812B channel
 // at 255 (the 200 mA above), and about 1 mA for each LED dark.
@@ -61,7 +63,7 @@ struct Lab {
 
 struct Look {
     uint8_t brightness = 100;   // percent of maxLevel
-    uint8_t maxLevel = kMaxLevel;   // kMaxLevel or kMaxLevelPoe; never above kMaxLevelPoe
+    uint8_t maxLevel = kMaxLevel;   // daylight::maxLevel(); never above kMaxLevelPoe
     uint16_t budgetMa = kBudgetMa;  // the lab's current limit: kBudgetMa or kBudgetMaPoe
     uint8_t idle[3] = {0, 0, 255};
     const uint8_t (*pilot)[3] = nullptr;   // pilots colours, RGB

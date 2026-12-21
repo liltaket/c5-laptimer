@@ -1,7 +1,8 @@
 // The 17 WS2812B LEDs (RMT, GPIO3) and the buzzer (LEDC, GPIO12). What they
 // show (idle colour, pass flash, race start and stop, errors, self-test) is
-// decided in signals.cpp; this task sends it out. Settings come from the web
-// page and are kept in NVS ("c5ui"/"leds").
+// decided in signals.cpp, how bright by daylight in daylight.cpp; this task
+// sends it out. Settings come from the web page and are kept in NVS
+// ("c5ui"/"leds").
 #include "leds.h"
 
 #include <new>
@@ -9,6 +10,7 @@
 
 #include "board.h"
 #include "c5lt.h"
+#include "daylight.h"
 #include "direct_dhcp.h"
 #include "driver/ledc.h"
 #include "driver/rmt_encoder.h"
@@ -19,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "gps.h"
 #include "hwapi.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -102,6 +105,27 @@ sig::Charge chargeShown(const hw::Power& p) {
     }
 }
 
+// The sun's elevation, from the GPS time and the last fix's position (kept
+// when the fix goes), worked out once a minute. False while either is unknown.
+bool sun(uint32_t now, float* elevationDeg) {
+    static uint32_t atMs;
+    static bool tried, known, havePosition;
+    static float lat, lon, elevation;
+    if (tried && now - atMs < 60000) {
+        *elevationDeg = elevation;
+        return known;
+    }
+    tried = true, atMs = now;
+    hw::Gps g;
+    gps::snapshot(g);
+    if (g.latDeg.known && g.lonDeg.known) havePosition = true, lat = g.latDeg.value, lon = g.lonDeg.value;
+    int64_t utc;
+    known = havePosition && daylight::parseUtc(g.utc, &utc);
+    if (known) elevation = daylight::sunElevationDeg(utc, lat, lon);
+    *elevationDeg = elevation;
+    return known;
+}
+
 void handle(uint8_t e, uint32_t now) {
     if (e < kPilots) st->player.pass(e, now);
     else if (e == kFlash) st->player.pass(0, now);
@@ -145,7 +169,9 @@ void task(void*) {
         status.radioFault = radioFault;
         hw::Power p;
         power::snapshot(p);
-        look.maxLevel = p.source == hw::Source::Poe ? sig::kMaxLevelPoe : sig::kMaxLevel;
+        float elevation;
+        bool sunKnown = sun(now, &elevation);
+        look.maxLevel = (uint8_t)daylight::maxLevel(p.source == hw::Source::Poe, sunKnown, elevation);
         look.budgetMa = p.source == hw::Source::Poe ? sig::kBudgetMaPoe : sig::kBudgetMa;
         if (st->player.labOn(now) && p.tempC.known && p.tempC.value >= kLabHotC) {
             ESP_LOGW(kTag, "lab ended: the timer is at %.0f C", p.tempC.value);
