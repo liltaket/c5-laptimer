@@ -102,6 +102,10 @@ public:
     // header is dropped and counted. A header error may also be noise taken
     // for a packet.
     int pollReceive(Packet& out);
+    // After startReceive(): whether the chip still receives. A chip that
+    // reset itself answers as before but sits in standby, deaf. False:
+    // begin again (error()).
+    bool receiving();
     uint32_t crcErrors() const { return crcErrors_; }
     uint32_t badPackets() const { return crcErrors_ + headerErrors_; }
     bool ready() const { return ready_; }
