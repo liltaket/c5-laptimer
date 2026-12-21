@@ -81,6 +81,7 @@ constexpr unsigned kPassesPerReply = 5;
 constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
 constexpr unsigned kRoundsPerReply = 3;
+constexpr uint32_t kLapRFRaceForgetMs = 90000;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
@@ -100,7 +101,8 @@ enum Cmd : uint8_t {
     kCmdSaving = 7,      // flags (rest, Ethernet off, GPS sleep), rest minutes, looks a second; saved
     kCmdRaceFormat = 8,  // a race format (9); saved
     kCmdRaceClear = 9,   // forget the session's rounds
-    kCmdLapRFRace = 10,  // a LapRF client's race state at the base station (0 stopped, 1-2 running)
+    kCmdLapRFRace = 10,  // a LapRF client's race state at the base station (0 stopped, 1-2 running), told
+                         // again while it runs: forgotten after kLapRFRaceForgetMs without word
     kCmdGetRace = 11,    // first (kRaceHeader or a round index): the reply is kTypeGateRace
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.

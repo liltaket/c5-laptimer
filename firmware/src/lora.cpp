@@ -65,9 +65,6 @@ const char* kTag = "lora";
 constexpr int64_t kNoiseEveryUs = 500000;   // one reading; the floor is the mean of kNoiseReadings
 constexpr int64_t kRetryUs = 60 * 1000000;
 constexpr int kNoiseReadings = 4;
-// A LapRF client's race at a base station that has not polled for this
-// long is over: the timer may rest again.
-constexpr int64_t kLinkLapRFUs = 120000000;
 constexpr int64_t kPolledUs = 6000000;   // a base station answered this recently is polling (idle: every 2 s)
 // While a base station polls, the channel is quiet only for about 20 ms
 // after this timer's reply (its kPollGapMs and the UARTs), then the next
@@ -140,6 +137,7 @@ struct Shown {
 portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
 int64_t nextStartUs, nextNoiseUs, lastAnswerUs = INT64_MIN / 2;
+int64_t lapRFToldUs = 0;   // when a base station last told its LapRF client's race (kCmdLapRFRace)
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
 ota::Device* device;
@@ -179,8 +177,12 @@ bool execute(const gate::Poll& q) {
         if (!race::clear()) ESP_LOGW(kTag, "gate: rounds not cleared while one is staged or runs");
         break;
     case gate::kCmdLapRFRace:
-        if (q.argLen != 1 || q.args[0] > 2) ESP_LOGW(kTag, "gate: bad LapRF race state");
-        else race::setLinkLapRFRace(q.args[0]);
+        if (q.argLen != 1 || q.args[0] > 2) {
+            ESP_LOGW(kTag, "gate: bad LapRF race state");
+            break;
+        }
+        race::setLinkLapRFRace(q.args[0]);
+        lapRFToldUs = esp_timer_get_time();
         break;
     case gate::kCmdRaceStop:
         race::stop();
@@ -450,7 +452,8 @@ void poll(int64_t nowUs) {
             otaesp::restartIfAsked();
             followUpdate();
         }
-        if (nowUs - lastAnswerUs > kLinkLapRFUs) race::setLinkLapRFRace(0);
+        // A stop that got lost, or a base station gone: the timer may rest again.
+        if (nowUs - lapRFToldUs > gate::kLapRFRaceForgetMs * 1000LL) race::setLinkLapRFRace(0);
         bool polled = nowUs - lastAnswerUs < kPolledUs;
         bool slow = radio.modulation() == air::kModulation;
         if (radio.ready() && nowUs >= nextNoiseUs && !polled && !heard && slow) {
