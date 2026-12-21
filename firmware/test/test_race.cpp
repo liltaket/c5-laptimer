@@ -121,7 +121,17 @@ static void timedRound() {
     s.pass(0, 70000);   // done
     CHECK(s.laps(0) == 3);
     CHECK(s.pass(1, 65000) == racelogic::kEnded && s.laps(1) == 2);
+    // The end is the latest finish, not the last one reported: a slow, wide
+    // pass is over, and reported, after a quicker one that finished later.
     CHECK(s.round(0).endMs == 65000);
+    s.start(80000, 0);
+    s.step(80000, 0, false);
+    s.pass(0, 80500);
+    s.pass(1, 80600);
+    s.step(140000, 0, false);
+    s.pass(1, 141200);
+    CHECK(s.pass(0, 141000) == racelogic::kEnded && s.round(1).endMs == 141200);
+    s.clear();
 
     // One who never comes round again: the grace ends it.
     s.start(100000, 0);
@@ -132,7 +142,7 @@ static void timedRound() {
     s.pass(0, 161000);
     CHECK(s.step(160000 + racelogic::kGraceMs - 1, 0, false) == racelogic::kNone);
     CHECK(s.step(160000 + racelogic::kGraceMs, 0, false) == racelogic::kEnded);
-    CHECK(s.roundCount() == 2 && s.round(1).n == 2);
+    CHECK(s.roundCount() == 1);
 }
 
 // Auto-start stages the next round after the pause, with a delay in the
@@ -174,6 +184,22 @@ static void autoStart() {
     s.step(200000, 0, false);
     s.pass(0, 210000);
     CHECK(s.step(270000, 0, true) == racelogic::kNone && s.state() == State::Idle);
+
+    // Another race starts during a round: the round ends there, with its
+    // laps and without the end's signal; a staged one is called off.
+    f.laps = 3;
+    s.setFormat(f);
+    s.start(291000, 0);
+    s.step(291000, 0, false);
+    s.pass(0, 297000);
+    CHECK(s.state() == State::Running && s.laps(0) == 1);
+    CHECK(s.step(298000, 0, true) == racelogic::kNone && s.state() == State::Idle);
+    CHECK(s.current()->endMs == 298000 && s.laps(0) == 1 && s.nextMs() == 0);
+    const unsigned kept = s.roundCount();
+    s.start(298500, 1000);
+    CHECK(s.step(299500, 0, true) == racelogic::kNone && s.state() == State::Idle && s.roundCount() == kept);
+    f.laps = 1;
+    s.setFormat(f);
 
     // A final is first to its own laps, and no round follows it.
     CHECK(!s.start(300000, 0, true, 0));
