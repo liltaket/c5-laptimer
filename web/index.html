@@ -2024,7 +2024,9 @@ let pub = null, pubWhy = "Asking GitHub…";     // latest.json, or why there is
 let upBusy = null;                             // a press not answered yet: {what, pct}
 let upMsg = null;                              // {text, cls} under the button
 let upLogOpen = false;
-let upFailedFor;                               // the package on the base station when the update stopped
+let upEndFor;                                  // the package on the base station when the update ended
+let upSawFor;                                  // the package this page watched go over
+let pubAt = 0;                                 // when latest.json was last asked for (Date.now)
 let upAt = {k: -1, ms: 0};                     // the phase running, and since when (this page's clock)
 let upSeen = -1e9;                             // when an update last ran: the timer restarts for a while after it
 let upLeft = null;                             // the time left shown, eased so it does not jump about
@@ -2040,6 +2042,16 @@ const upVersion = t => vShort(pub?.history?.find(h => h.id === t.id)?.version ||
 // While a package goes to the base station, an update runs and the timer restarts after it, the base
 // station is slow to answer and the gate link goes quiet: that is no fault.
 function updating() { return !direct() && (!!ota?.active || upBusy?.what === "upload" || upBusy?.what === "start" || performance.now() - upSeen < 20000); }
+// How the last update ended, while that is still news: this page watched it, or it began minutes ago.
+// The base station keeps the outcome until the next update, so an old one must not stand for today.
+const UP_NEWS_MS = 10 * 60 * 1000;
+function upOutcome() {
+  const o = ota;
+  if (!o || o.active || (o.step !== "done" && o.step !== "failed") || upEndFor !== o.package?.id) return null;
+  return upSawFor === o.package?.id || o.elapsed_ms < UP_NEWS_MS ? o.step : null;
+}
+// The timer runs the base station's package for good.
+const upKept = () => { const t = ota?.timer; return !!t && t.id === ota.package?.id && !t.update_mode && !t.on_trial; };
 function upNewer() {   // the timer runs an older published build than the newest
   const t = ota?.timer;
   return !!(pub && t && !t.update_mode && t.id !== pub.id && upKnown(t.id));
@@ -2093,10 +2105,9 @@ function upHero() {
     return hero(p.k >= 0 ? `Step ${p.k + 1} of 5` : "Updating", sending ? `Sending ${Math.floor(100 * p.f)} %` : UP_DOING[p.k] || "Updating", "", "Don't unplug the timer or the base station.", p.all, `${upAbout(upLeft)} left`);
   }
   upLeft = null;
-  const kept = t && t.id === o.package?.id && !t.update_mode && !t.on_trial;   // the timer runs the package's image, for good
-  if ((o.step === "done" || o.step === "failed" && upFailedFor === o.package?.id) && kept)
-    return hero("Update", "Updated", "good", `The timer now runs ${upVersion(t)}.`, 1);
-  if (o.step === "failed" && upFailedFor === o.package?.id) {
+  const end = upOutcome();
+  if (end && upKept() && !upNewer()) return hero("Update", "Updated", "good", `The timer now runs ${upVersion(t)}.`, 1);
+  if (end === "failed" && !upKept()) {
     // Nothing is lost: the timer runs the firmware it had, or is on its way back to it.
     const was = t && !t.update_mode && !t.on_trial ? upVersion(t) : "";
     const line = !t ? "The timer keeps the firmware it had." : t.update_mode ? "The timer is going back to the firmware it had."
@@ -2135,7 +2146,8 @@ function renderUpdate() {
   const o = ota, t = o?.timer, busy = !!upBusy;
   morph($("uphero"), upHero());
   // During an update its steps, before and after it the versions. Both stay, so the card keeps its height.
-  const during = !!o?.active || o?.step === "failed" && upFailedFor === o?.package?.id;
+  const failed = upOutcome() === "failed" && !upKept();
+  const during = !!o?.active || failed;
   morph($("upfacts"), upFacts());
   const p = o && o.step !== "idle" ? upProgress() : {phases: UP_PHASES.map(([name]) => ({name, state: "pending"})), k: -1, f: 0};
   morph($("upphases"), p.phases.map((x, k) => `<li class="${x.state}"><i style="--f:${k === p.k ? p.f.toFixed(3) : 0}"></i><span>${x.name}</span></li>`).join(""));
@@ -2146,7 +2158,6 @@ function renderUpdate() {
   const getPub = pub && t && t.id !== pub.id && o?.package?.id !== pub.id;
   const pkgFits = o?.package && t && o.package.id !== t.id;
   const target = getPub || pub && o?.package?.id === pub.id ? vShort(pub.version) : "";
-  const failed = o?.step === "failed" && upFailedFor === o.package?.id && !(t && t.id === o.package?.id && !t.update_mode && !t.on_trial);
   const label = upBusy ? ({download: "Downloading…", upload: `Sending to the base station ${upBusy.pct || 0} %`, start: "Starting…", cancel: "Cancelling…"})[upBusy.what]
     : failed && pkgFits ? "Try again" : target ? `${upKnown(t?.id) ? "Update" : "Go back"} to ${target}` : "Update the timer";
   let btns = "";
@@ -2162,15 +2173,15 @@ function renderUpdate() {
   $("uplog").textContent = (o?.log || []).join("\n") || "Nothing yet.";
   const f = $("upfile"); if (f) f.disabled = !!o?.active || busy;
 }
-let pubAsked = false;
 async function otaPoll() {
   clearTimeout(otaT);
   if (st && !direct()) {
-    if (!pubAsked) { pubAsked = true; lookPublished(); setInterval(lookPublished, 30 * 60 * 1000); }
+    // GitHub again each minute while settings are open, else each half hour: a release shows up without a reload
+    if (Date.now() - pubAt > (view === "settings" ? 60000 : 30 * 60000)) lookPublished();
     try { ota = await api("/api/ota"); otaFailed = false; } catch (e) { otaFailed = true; }
-    if (ota?.active) upSeen = performance.now();
-    if (ota?.step !== "failed") upFailedFor = undefined;
-    else if (upFailedFor === undefined) upFailedFor = ota.package?.id;
+    if (ota?.active) { upSeen = performance.now(); upSawFor = ota.package?.id; }
+    if (ota && ota.step !== "done" && ota.step !== "failed") upEndFor = undefined;
+    else if (ota && upEndFor === undefined) upEndFor = ota.package?.id;
     if (upBusy?.what === "start" && (ota?.active || ota?.step === "failed")) upBusy = null;
     if (upBusy?.what === "cancel" && !ota?.active) upBusy = null;
     renderUpdate();
@@ -2178,12 +2189,13 @@ async function otaPoll() {
   otaT = setTimeout(otaPoll, ota?.active || upBusy ? 500 : view === "settings" ? 2000 : 15000);
 }
 async function lookPublished() {
+  pubAt = Date.now();
   try {
     const r = await fetch(`${PUBLISHED}latest.json?t=${Math.floor(Date.now() / 60000)}`, {cache: "no-store", signal: AbortSignal.timeout(8000)});
     if (r.status === 404) { pub = null; pubWhy = "Nothing published yet"; }
     else if (!r.ok) throw new Error();
     else { pub = await r.json(); pubWhy = ""; }
-  } catch (e) { pub = null; pubWhy = "Could not reach GitHub"; }
+  } catch (e) { if (!pub) pubWhy = "Could not reach GitHub"; }   // a newest already read stays: it was true a minute ago
   renderUpdate();
 }
 // The package to the base station, which checks its signatures before it says yes.
