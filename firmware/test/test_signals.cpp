@@ -209,12 +209,13 @@ static void race() {
     s.charge = sig::Charge::Charging;
     s.batPct = 30;
     const uint32_t hold = sig::kBreathMs - sig::kBreathDipMs;
-    for (uint32_t t = 10000; t < 10000 + hold; t += 50) {
+    const uint32_t base = 4 * sig::kBreathMs;   // start of a breath cycle, after the start light
+    for (uint32_t t = base; t < base + hold; t += 50) {
         uint32_t wait = p.render(t, look(false), s, f);
         CHECK(all(f, 0, 0, kStill));
-        CHECK(wait <= 10000 + hold - t);
+        CHECK(wait <= base + hold - t);
     }
-    p.render(10000 + hold + sig::kBreathDipMs / 2, look(false), s, f);
+    p.render(base + hold + sig::kBreathDipMs / 2, look(false), s, f);
     CHECK(all(f, 0, 0, (int)(kStill * powf(sig::kBreathLow, 2.2f) + 0.5f)));
     p.pass(1, 20000);   // passes flash over it at full level
     p.render(20100, look(false), s, f);

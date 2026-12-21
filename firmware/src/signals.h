@@ -182,7 +182,7 @@ constexpr uint32_t kBlipEveryMs = 5000, kBlipMs = 1000;
 constexpr int32_t kRiseMs = 200, kFallMs = 350, kBlink2Ms = 180;
 // Breathing: lit, then a dip to kBreathLow of the perceived brightness and
 // back over the last kBreathDipMs of every kBreathMs.
-constexpr uint32_t kBreathMs = 5000, kBreathDipMs = 1400;
+constexpr uint32_t kBreathMs = 3200, kBreathDipMs = 1100;
 constexpr float kBreathLow = 0.3f;
 
 }  // namespace sig
