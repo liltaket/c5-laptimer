@@ -26,6 +26,8 @@
                   now, start (ms on the timer's clock), seats (bit per seat on),
                   utc: UTC ms at `now` while the GPS time is locked, else null,
                   laprf: {client (a LapRF client such as LiveTime is connected), race},
+                  receiver_stopped (over the gate link: the 5.8 GHz receiver is at fault, null from
+                    an older timer), resting (likewise: the timer rests to save power),
                   levels: each seat's signal now (LapRF units, 64 per dB) or null,
                   power: the timer's charger and battery, or null:
                     {poe_mv, vbus_mv, sys_mv (null over the gate link),
@@ -1041,8 +1043,8 @@ const server = () => !st ? "the page's server" : direct() ? "the timer" : "the b
 const raceless = () => !st?.race && (direct() || st?.race_mode === false);
 let reading = false;
 const online = () => reachable && !!st && (direct() || !!st.link?.up);   // the timer can be reached now
-// The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link the timer does not say yet.
-const receiverDown = () => direct() && !st.scanning && (st.slots || []).some(s => s.on);
+// The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
+const receiverDown = () => !!st && (direct() ? !st.scanning : st.timer?.receiver_stopped === true) && (st.slots || []).some(s => s.on);
 const timerNow = () => st?.timer?.now != null ? st.timer.now + (performance.now() - gotAt) : 0;
 const boot = () => st?.timer?.boot || 0;
 const raceState = () => st?.timer?.race || 0;   // 0 stopped, 1 waiting for the start, 2 running
@@ -2452,7 +2454,7 @@ function alerts() {
   if (!reachable) add("server", "bad", `${name} does not answer`, "Check its cable or Wi-Fi.");
   else if (st) {
     if (pw?.turning_off) add("off", "warn", "The timer is turning off", "It goes dark in 10–15 s; plugging in power turns it on again.", {float: true, now: true});
-    if (receiverDown()) add("scan", "bad", "The 5.8 GHz receiver has stopped", `No passes are timed. Turn the timer off and on again. If it stays, the log under <a href="#settings" data-sec="system">System</a> says more (${esc(st.scan)}).`);
+    if (receiverDown()) add("scan", "bad", "The 5.8 GHz receiver has stopped", `No passes are timed. Turn the timer off and on again.${direct() ? ` If it stays, the log under <a href="#settings" data-sec="system">System</a> says more (${esc(st.scan)}).` : ""}`);
     if (!direct() && !st.link?.up && st.link?.polls && !updating()) add("link", "warn", "The timer does not answer over the gate link", "Check that it is on and within range. Passes are kept on the timer and arrive when the link is back.", {float: true});
     if (online() && pw) {
       if (pw.low && !pw.turning_off) add("low", "bad", `The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}`, "It turns itself off at 3.3 V: plug in power soon.");
