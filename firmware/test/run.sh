@@ -53,5 +53,10 @@ done
 build laprf_client_harness laprf_usb.cpp
 LAPRF_HARNESS="$PWD/$out/laprf_client_harness" python3 -B -m unittest discover -s test -p 'test_laprf_*.py'
 
+# Recording a timer's signal (tools/rssi_record.py) and replaying it.
+build pass_replay detect.cpp laprf_usb.cpp
+LAPRF_HARNESS="$PWD/$out/laprf_client_harness" PASS_REPLAY="$PWD/$out/pass_replay" \
+    python3 -B -m unittest discover -s test -p 'test_rssi_record.py'
+
 # The update tools' image handling (tools/ota_package.py).
 python3 -B -m unittest discover -s test -p 'test_ota_*.py'

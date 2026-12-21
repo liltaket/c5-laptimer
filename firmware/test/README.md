@@ -27,6 +27,23 @@ it on every push.
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |
 | `test_hw.cpp` | the `/api/hw` JSON and test requests (`hw_json.cpp`) |
 | `test_race.cpp` | the timer's own race: laps, the end of a round, auto-start (`race_logic.h`) |
+| `test_rssi_record.py` | recording a timer's signal and replaying it (`tools/rssi_record.py`, `pass_replay.cpp`) |
+
+## Real laps
+
+`tools/rssi_record.py` records the signal of a timer while drones fly, with
+notes on how many passes to expect; it also works on released firmware.
+`pass_replay` (built by `run.sh`) runs the recording through the timer's pass
+finder:
+
+```sh
+python3 tools/rssi_record.py <timer address> laps.txt
+.pio/test/pass_replay laps.txt --sens 10 --drop 2.5
+.pio/test/pass_replay laps.txt --sweep
+```
+
+The first shows every pass it finds, the second the missed and extra passes
+over a grid of settings.
 
 ## Against third-party LapRF clients
 
