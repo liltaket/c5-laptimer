@@ -42,7 +42,8 @@
                      settings: {charge, max_ma, full_mv}},
                   gps: the timer's GPS, or null: {fix, sats, in_view,
                     receiver: "ok" | "setup" | "silent" | null}},
-          slots: [{on, mhz, t}] or null, cmd: {pending, failed, error},
+          slots: [{on, mhz, t}] or null, cmd: {pending, failed, error (over the gate link: the last
+                command the timer never confirmed, named, until one of its kind goes through)},
           passes: [{n, boot, id, seat, ms, peak}] numbered above N (the timer keeps 512), next,
           race: the timer's session of rounds (null from an older timer; over the gate link
                 it can lag a second or two):
@@ -281,6 +282,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 /* LiveTime holds the timer: said once above the panel */
 .lt{display:flex;align-items:center;gap:8px;margin:0 0 14px;font-size:13px;color:var(--ink-2)}
 .lt i{width:6px;height:6px;border-radius:50%;background:var(--go)}
+.note.lost{margin:0 0 14px}
 .finalbox{margin-top:22px;border-top:1px solid var(--line)}
 .finalbox .btns{flex-wrap:nowrap} .finalbox .cta{margin-top:14px}
 
@@ -1084,7 +1086,7 @@ function watchSession() {
     if (view === "timing" && mode === "race") renderTiming();
     else if (view === "settings") renderRaceLocks();
   }
-  const fk = JSON.stringify(S.format) + JSON.stringify(st.timer.laprf ?? null);   // changed by another phone, or LiveTime came or went
+  const fk = JSON.stringify(S.format) + JSON.stringify(st.timer.laprf ?? null) + (st.cmd?.error || "");   // changed by another phone, LiveTime came or went, a command was lost
   if (lastSess.fk && lastSess.fk !== fk) { if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderRaceLocks(); }
   lastSess.fk = fk;
 }
@@ -1142,7 +1144,7 @@ function renderPanel() {
   const P = $("panel"); if (!P || view !== "timing" || mode !== "race") return;
   const S = session(), f = fmtNow(), linked = online(), lt = st?.timer?.laprf, ltRace = !!lt?.race, cur = S.rounds.at(-1);
   const nextN = (cur?.n || 0) + 1, what = r => r?.final ? "Final" : `Round ${r?.n}`;
-  const ltLine = lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "";
+  const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostCmdLine();
   if (busyState(S.state)) {
     const word = S.state === "staged" ? `<span class="dot wait"></span>${what(cur)}: waiting for the start tone`
       : `<span class="dot"></span>${what(cur)}: ${S.state === "finishing" ? "last laps" : "running"}`;
@@ -1179,6 +1181,11 @@ function renderPanel() {
   placeKnob("fmtseg", `[data-fmt="${f.end_by}"]`);
   if (!S.local) { const a = AUTOS.find(([s]) => s === f.auto); if (a) placeKnob("autoseg", `[data-auto="${f.auto}"]`); else segKnob("autoseg", `[data-auto="${f.auto}"]`); }
   tickPanel();
+}
+// A race command the base station sent and the timer never confirmed: it stays named until one of its kind goes through.
+function lostCmdLine() {
+  const e = st?.cmd?.error;
+  return e && /race|rounds/.test(e) ? `<p class="note bad lost">${esc(e[0].toUpperCase() + e.slice(1))}. Check the gate link and try again.</p>` : "";
 }
 function tickPanel() {
   if (view !== "timing" || mode !== "race") return;

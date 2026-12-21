@@ -50,6 +50,11 @@ And a LapRF client (LiveTime) connected, and running its race (0, 1 staged, 2 ru
 
     curl -X POST 'http://localhost:8080/mock/laprf?client=1&race=2'
 
+and, with --gate, a race command the timer never confirmed (start, stop, format or
+session; none clears it), named in cmd.error until one of its kind goes through:
+
+    curl -X POST 'http://localhost:8081/mock/lost?cmd=session'
+
 The timer's race session (rounds, format, auto-start) follows src/race_logic.h,
 in mock_race.py beside this file.
 
@@ -72,6 +77,8 @@ import mock_ota  # noqa: E402
 from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
 
+# The race commands a base station names when the timer never confirmed one (base_link.cpp pageCommand).
+LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds"}
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
 SEATS = 8
@@ -140,6 +147,7 @@ class Board:
         self.run = self.rng.randrange(1, 65536)
         self.session = Session()   # in the timer's RAM: gone after a restart
         self.laprf = {"client": False, "race": 0}
+        self.cmd_lost = None   # gate: the race command the timer never confirmed, kept until one of its kind goes through
         self.name = "001"
         self.drop = 256
         self.min_lap = MIN_LAP_MS
@@ -260,7 +268,8 @@ class Board:
                          "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps(), "saving": dict(self.saving)},
                "race": self.session.json(),
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
-               "cmd": {"pending": 0, "failed": 0, "error": None}}
+               "cmd": {"pending": 0, "failed": 1 if self.cmd_lost else 0,
+                       "error": f"the timer did not confirm {LOST[self.cmd_lost]}" if self.cmd_lost else None}}
         if self.gate:
             rssi = -62 + self.rng.randint(-2, 2)
             out["link"] = {"up": True, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
@@ -473,6 +482,10 @@ class Handler(BaseHTTPRequestHandler):
                 if "timer" in q:
                     self.ota.timer["id"] = q["timer"]
             return self.send(200, "ota mock set\n", "text/plain")
+        if path == "/mock/lost" and b.gate:   # ?cmd=start|stop|format|session, or none to clear
+            c = parse_qs(url.query).get("cmd", [""])[0]
+            b.cmd_lost = c if c in LOST else None
+            return self.send(200, f"lost {b.cmd_lost}\n", "text/plain")
         if path == "/mock/laprf":
             q = parse_qs(url.query)
             b.laprf = {"client": q.get("client", ["1"])[0] != "0", "race": int(q.get("race", ["0"])[0])}
@@ -584,31 +597,41 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, "unknown test\n", "text/plain")
         self.send(404, "Nothing matches the given URI", "text/plain")
 
-    def cmd(self, f):
-        """POST /api/cmd, checked like gate::setSlotArgs."""
-        b = self.board
-        what = f.get("cmd")
+    def race_cmd(self, b, what, f):
+        """cmd=start|stop|format|session: (ok, why not), as webui.cpp and base_link.cpp answer."""
+        se = b.session
         if what == "start":   # no delay: the format's random one
-            se = b.session
             if b.laprf["race"]:
-                return self.ok(False, "a LapRF client (LiveTime) runs a race")
+                return False, "a LapRF client (LiveTime) runs a race"
             if se.busy():
-                return self.ok(False, "a round is staged or running")
+                return False, "a round is staged or running"
             d = f.get("delay")
             delay = se.delay_for(b.rng.randrange(1 << 30)) if d is None else int(d) if d.isdigit() else -1
             final = f.get("final") == "1"
             laps = int(f["laps"]) if final and f.get("laps", "").isdigit() else 0
             if not se.start(b.now_ms(), delay, final, laps):
-                return self.ok(False, "delay must be 0-60000 ms, a final's laps 1-50")
-            return self.ok()
+                return False, "delay must be 0-60000 ms, a final's laps 1-50"
+            return True, ""
         if what == "stop":
-            b.session.stop(b.now_ms())
-            return self.ok()
+            se.stop(b.now_ms())
+            return True, ""
+        if se.busy():   # format and session wait for the round
+            return False, "a round is staged or runs: stop it first" if b.gate else "not while a round is staged or runs"
         if what == "format":
-            err = b.session.set_format(f)
-            return self.ok(err is None, err)
-        if what == "session":
-            return self.ok() if b.session.clear() else self.ok(False, "not while a round is staged or runs")
+            err = se.set_format(f)
+            return err is None, err or ""
+        se.clear()
+        return True, ""
+
+    def cmd(self, f):
+        """POST /api/cmd, checked like gate::setSlotArgs."""
+        b = self.board
+        what = f.get("cmd")
+        if what in LOST:
+            good, why = self.race_cmd(b, what, f)
+            if good and b.cmd_lost == what:   # one of its kind went through
+                b.cmd_lost = None
+            return self.ok(good, why)
         if what == "power":   # what is left out stays; 64 mA and 16 mV steps, rounded down
             ps = dict(b.psettings)
             try:
