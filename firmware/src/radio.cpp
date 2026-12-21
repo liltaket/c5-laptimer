@@ -67,13 +67,8 @@ bool begin(int bwMode) {
     if (esp_wifi_init(&cfg) != ESP_OK) return false;
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     if (esp_wifi_set_mode(WIFI_MODE_NULL) != ESP_OK) return false;
-    if (esp_wifi_start() != ESP_OK) return false;
-    esp_wifi_set_ps(WIFI_PS_NONE);
-    esp_wifi_set_promiscuous(true);
-    esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
     bandMode = bwMode;
-    bandSetup(bwMode);
-    return true;
+    return start();
 }
 
 void bandSetup(int bwMode) { phy_set_chanfreq(kBandSetupMhz, (uint8_t)(bwMode ? 1 : 0)); }
@@ -105,6 +100,22 @@ void wake() {
     bandSetup(bandMode);
     if (txForcedOff) txOff();
     if (rxForcedOn) rxOn();
+}
+
+void stop() {
+    wake();   // Wi-Fi's own hold on the PHY back, for esp_wifi_stop to drop
+    esp_wifi_stop();
+}
+
+bool start() {
+    if (esp_wifi_start() != ESP_OK) return false;
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    esp_wifi_set_promiscuous(true);
+    esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+    bandSetup(bandMode);
+    if (txForcedOff) txOff();
+    if (rxForcedOn) rxOn();
+    return true;
 }
 
 uint8_t xtalSel() { return phy_param[kParamXtalSel]; }

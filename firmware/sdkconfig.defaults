@@ -83,6 +83,9 @@ CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
 CONFIG_SPI_MASTER_ISR_IN_IRAM=n
 CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
+# The task-level FreeRTOS calls too (ISR ones stay in IRAM): room for light
+# sleep (deep sleep in rest.cpp), about 9 KB of IRAM.
+CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
 
 # Two app slots for updates over Ethernet. A new image runs on trial and the
 # bootloader goes back to the old one unless it confirms itself: eth.cpp does

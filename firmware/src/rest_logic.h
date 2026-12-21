@@ -28,6 +28,48 @@ constexpr int kNoiseCreep = 1;
 // 4 = RSSI: laprf_usb.h kDefaultExitDrop).
 constexpr int kNearThresholdRssi = 40;
 
+// Deeper than rest: resting with no base station heard for kDeepUs, the
+// timer sleeps deep (rest.cpp: the scan, GPS and Ethernet off, the ESP in
+// light sleep, woken by a LoRa packet, outside power or a timer to check the
+// battery). After kOffUs of deep sleep it turns off (the charger's ship
+// mode), and only PoE or USB power turns it on again.
+constexpr int64_t kDeepUs = 60LL * 60 * 1000000;
+constexpr int64_t kOffUs = 6LL * 60 * 60 * 1000000;
+
+enum class Depth : uint8_t { Awake, Rest, Deep, Off };
+const char* depthName(Depth d);
+
+class Deeper {
+public:
+    // resting: Policy::step's answer. heard: a base station's poll since the
+    // last step.
+    Depth step(int64_t nowUs, bool resting, bool heard) {
+        if (heard) lastHeardUs_ = nowUs;
+        Depth d = !resting ? Depth::Awake : nowUs - lastHeardUs_ >= kDeepUs ? Depth::Deep : Depth::Rest;
+        if (d == Depth::Deep && depth_ != Depth::Deep && depth_ != Depth::Off) deepSinceUs_ = nowUs;
+        if (d == Depth::Deep && nowUs - deepSinceUs_ >= kOffUs) d = Depth::Off;
+        // Turning off takes 10-15 s; only waking (outside power) undoes it.
+        if (depth_ == Depth::Off && resting) d = Depth::Off;
+        depth_ = d;
+        return d;
+    }
+    Depth depth() const { return depth_; }
+
+private:
+    Depth depth_ = Depth::Awake;
+    int64_t lastHeardUs_ = 0, deepSinceUs_ = 0;
+};
+
+inline const char* depthName(Depth d) {
+    switch (d) {
+        case Depth::Rest: return "rest";
+        case Depth::Deep: return "deep sleep";
+        case Depth::Off: return "off";
+        case Depth::Awake:
+        default: return "awake";
+    }
+}
+
 // When to rest. step() every scan step; activity() for a pass or a command.
 class Policy {
 public:

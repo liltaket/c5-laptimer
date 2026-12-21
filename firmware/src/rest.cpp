@@ -1,12 +1,17 @@
 #include "rest.h"
 
+#include "board.h"
 #include "c5lt.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_sleep.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gps.h"
 #include "leds.h"
+#include "lora.h"
 #include "power.h"
 #include "radio.h"
 #include "rest_logic.h"
@@ -17,6 +22,19 @@ namespace {
 
 const char* kTag = "rest";
 constexpr int64_t kSourceUs = 500000;   // how often the power source and the cable are read
+// Deep sleep: light sleep for up to kNapUs at a time, woken sooner by a LoRa
+// packet (DIO1), then kAwakeMs for the tasks: the LoRa task answers a poll,
+// the peripheral task reads the battery (so the cut-off still works) and
+// sees outside power.
+constexpr uint64_t kNapUs = 10 * 1000000;
+constexpr int kAwakeMs = 300;
+// Light sleep isolates every pin by default (ESP_SLEEP_GPIO_RESET_WORKAROUND).
+// These keep their levels instead: the outputs (the LoRa receiver stays on,
+// chip selects high, the GPS line idle) and DIO1, the wake-up.
+constexpr int kKeptPins[] = {board::kSpiSck,  board::kSpiMosi,  board::kEthCs,    board::kEthRst,
+                             board::kLoraNss, board::kLoraDio1, board::kLoraNrst, board::kLoraTxen,
+                             board::kLoraRxen, board::kLedData, board::kBuzzer,   board::kI2cSda,
+                             board::kI2cScl,  board::kGpsTx};
 
 Policy policy;
 Sentinel sentinel;
@@ -26,6 +44,14 @@ hw::SavingSettings settings;
 int64_t sourceReadUs = -kSourceUs;
 int64_t sinceUs = 0;
 uint32_t looks = 0;
+Deeper deeper;
+Depth depth = Depth::Awake;
+uint32_t polls = 0;      // the LoRa task's count of polls from a base station
+bool heard = false;      // a poll since the last step
+int64_t deepSinceUs = 0;
+uint32_t naps = 0;
+
+bool deep() { return depth == Depth::Deep || depth == Depth::Off; }
 
 leds::Lights restLights() { return low ? leds::Lights::EventsOnly : leds::Lights::Off; }
 
@@ -36,12 +62,16 @@ void readSource(int64_t nowUs) {
     power::snapshot(p);
     batteryOnly = power::batteryOnly();
     cable = eth::online();
+    hw::Lora l;
+    lora::snapshot(l);
+    if (l.gatePolls != polls) heard = true;
+    polls = l.gatePolls;
     const hw::SavingSettings was = settings;
     settings = saving::get();
-    if (resting && settings.gpsSleep != was.gpsSleep) gps::setAsleep(settings.gpsSleep);
+    if (resting && !deep() && settings.gpsSleep != was.gpsSleep) gps::setAsleep(settings.gpsSleep);
     if (p.low != low) {
         low = p.low;
-        if (resting) leds::setLights(restLights());
+        if (resting && !deep()) leds::setLights(restLights());
     }
 }
 
@@ -66,12 +96,56 @@ void leave(int64_t nowUs, const char* why) {
              (unsigned long)looks);
 }
 
+void enterDeep(int64_t nowUs) {
+    deepSinceUs = nowUs;
+    naps = 0;
+    for (int pin : kKeptPins) gpio_sleep_sel_dis((gpio_num_t)pin);
+    radio::stop();
+    eth::setCableLooks(false);
+    gps::setAsleep(true);
+    leds::setLights(leds::Lights::Off);
+    ESP_LOGW(kTag, "deep sleep: no base station heard for %d min; off in %d h unless woken",
+             (int)(kDeepUs / 60000000), (int)(kOffUs / 3600000000LL));
+}
+
+// After leave() when the timer wakes up fully, so the radio stays up.
+void leaveDeep(int64_t nowUs, const char* why) {
+    if (!radio::start()) ESP_LOGE(kTag, "Wi-Fi did not start again: the scan reads nothing");
+    eth::setCableLooks(true);
+    if (resting) {   // back to rest, as enter() leaves it
+        radio::sleep();
+        gps::setAsleep(settings.gpsSleep);
+        leds::setLights(restLights());
+    }
+    ESP_LOGW(kTag, "out of deep sleep: %s, after %lld min (%lu naps)", why,
+             (long long)((nowUs - deepSinceUs) / 60000000), (unsigned long)naps);
+}
+
+// One nap of deep sleep, then the tasks' turn.
+void nap() {
+    ++naps;
+    const gpio_num_t dio1 = (gpio_num_t)board::kLoraDio1;
+    esp_sleep_enable_timer_wakeup(kNapUs);
+    gpio_wakeup_enable(dio1, GPIO_INTR_HIGH_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+    esp_task_wdt_reset();
+    esp_light_sleep_start();
+    esp_task_wdt_reset();
+    gpio_wakeup_disable(dio1);
+    gpio_set_intr_type(dio1, GPIO_INTR_POSEDGE);   // lora.cpp's
+    vTaskDelay(pdMS_TO_TICKS(kAwakeMs));
+}
+
 }  // namespace
 
 bool step(int64_t nowUs, bool raceRunning) {
     readSource(nowUs);
     bool want = policy.step(nowUs, settings.rest && batteryOnly, cable, raceRunning,
                             (int64_t)settings.restMin * 60 * 1000000);
+    const Depth was = depth;
+    const bool wasDeep = deep();
+    depth = deeper.step(nowUs, want, heard);
+    heard = false;
     if (want && !resting) enter(nowUs);
     else if (!want && resting)
         leave(nowUs, raceRunning      ? "a race"
@@ -79,15 +153,26 @@ bool step(int64_t nowUs, bool raceRunning) {
                      : !batteryOnly   ? "outside power"
                      : cable          ? "a network cable"
                                       : "a longer rest time");
+    if (wasDeep && !deep()) leaveDeep(nowUs, resting ? "a base station" : "woken");
+    else if (!wasDeep && deep()) enterDeep(nowUs);
+    if (depth == Depth::Off && was != Depth::Off) {
+        ESP_LOGW(kTag, "off: %d h of deep sleep; PoE or USB power turns it on again", (int)(kOffUs / 3600000000LL));
+        if (!power::turnOff()) ESP_LOGE(kTag, "could not turn off: not on battery");
+    }
     return resting;
 }
 
 void activity(int64_t nowUs) {
     policy.activity(nowUs);
     if (resting) leave(nowUs, "a command");
+    if (deep()) {   // the next step() agrees: the activity ends the rest
+        leaveDeep(nowUs, "a command");
+        depth = Depth::Awake;
+    }
 }
 
 void look(scan::Core& scan, const laprf::Core& core) {
+    if (depth == Depth::Deep || depth == Depth::Off) return nap();
     const int64_t start = esp_timer_get_time();
     ++looks;
     radio::wake();

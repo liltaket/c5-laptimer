@@ -74,6 +74,9 @@ void logPanic(const char* text);   // from the panic handler only (crashlog.cpp)
 namespace eth {
 void begin();
 bool online();
+// On battery with no cable the PHY looks for one now and then (eth_power.h);
+// off: no looks (the timer sleeps deep, rest.cpp). Any task.
+void setCableLooks(bool on);
 size_t describe(char* out, size_t cap);
 }  // namespace eth
 

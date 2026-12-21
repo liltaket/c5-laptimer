@@ -76,7 +76,21 @@ static void poeReturns() {
     CHECK(!p.step(t - kS / 2 + kNoLinkUs, true, false));
 }
 
+// Deep sleep: no looks for a cable, and one under way ends at once.
+static void noLooks() {
+    ethpower::Policy p;
+    p.step(0, true, false);
+    CHECK(!p.step(kNoLinkUs, true, false));
+    CHECK(!p.step(kNoLinkUs + 10 * kAsleepUs, true, false, false));   // no looks
+    CHECK(p.probes() == 0);
+    CHECK(p.step(kNoLinkUs + 10 * kAsleepUs + kS, true, false));   // looks again: one now
+    CHECK(p.probing() && p.probes() == 1);
+    CHECK(!p.step(kNoLinkUs + 10 * kAsleepUs + 2 * kS, true, false, false));   // ended
+    CHECK(p.step(kNoLinkUs + 10 * kAsleepUs + 3 * kS, false, false, false));   // PoE still wakes it
+}
+
 int main() {
+    noLooks();
     outsidePower();
     batteryNoCable();
     cableFoundInProbe();

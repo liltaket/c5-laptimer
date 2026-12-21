@@ -23,17 +23,18 @@ constexpr int64_t kProbeUs = 6LL * 1000000;
 
 class Policy {
 public:
-    // onBattery: the power source is known to be the battery. Returns
-    // whether the PHY should be powered now.
-    bool step(int64_t nowUs, bool onBattery, bool link) {
+    // onBattery: the power source is known to be the battery. looks false:
+    // no looks for a cable (the timer sleeps deep: rest_logic.h), and one
+    // under way ends. Returns whether the PHY should be powered now.
+    bool step(int64_t nowUs, bool onBattery, bool link, bool looks = true) {
         if (!onBattery || link) {
             needUs_ = nowUs;
             probing_ = false;
             if (!on_) set(true, nowUs);
         } else if (on_) {
             int64_t from = needUs_ > sinceUs_ ? needUs_ : sinceUs_;
-            if (nowUs - from >= (probing_ ? kProbeUs : kNoLinkUs)) set(false, nowUs);
-        } else if (nowUs - sinceUs_ >= kAsleepUs) {
+            if ((probing_ && !looks) || nowUs - from >= (probing_ ? kProbeUs : kNoLinkUs)) set(false, nowUs);
+        } else if (looks && nowUs - sinceUs_ >= kAsleepUs) {
             probing_ = true;
             ++probes_;
             set(true, nowUs);

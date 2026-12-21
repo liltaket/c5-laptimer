@@ -140,6 +140,15 @@ a race, outside power or a cable. Passes are only timed awake, so a drone
 that comes in fast within about a second of being turned on can miss its
 first lap.
 
+At rest with no LoRa base station heard for an hour, the timer sleeps
+**deep**: the 5 GHz radio, the cable search and the GPS stop, and the chip
+light-sleeps for 10 s at a time. A LoRa packet wakes it at once, so it still
+answers a base station, and hearing one takes it back to rest. Between naps
+it reads the battery, so the 3.3 V cut-off still works, and outside power
+wakes it fully. A cable plugged in on battery is not found in deep sleep.
+After 6 hours of deep sleep it turns itself off (ship mode) until PoE or USB
+power turns it on again.
+
 If a run ends unplanned (a crash, a watchdog) before the timer has been
 online or timing for 90 seconds after boot, the next start is **safe mode**:
 only Ethernet, the battery guard and the web server run, so `/log` can be read

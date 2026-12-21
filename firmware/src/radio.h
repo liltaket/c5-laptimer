@@ -22,6 +22,11 @@ void rxOn();
 // hop() or hopNoWait() tunes as at boot.
 void sleep();
 void wake();
+// Deep sleep (rest.cpp): Wi-Fi stopped, so the ESP may enter light sleep,
+// and started again as begin() left it (about 10 ms, measured). start()
+// returns false if Wi-Fi does not start.
+void stop();
+bool start();
 // PLL-only retune, integer MHz.
 void hop(int mhz);
 // The same libphy steps as hop() without its fixed 300 us wait at the end;
