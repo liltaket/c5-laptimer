@@ -139,11 +139,16 @@ new base station works with an older timer.
 ## Updating the timer over the link
 
 The base station can update the timer's firmware over the gate link, so a
-timer at the gate needs no cable for it either. Open <http://192.168.7.1/update>
-(or `192.168.4.1/update` on its Wi-Fi), drop in `update.c5u` from the
-timer's build (`firmware/.pio/build/c5laptimer/update.c5u`) and press
-**Update timer**. The page shows each step as it is done, the progress, the
-speed and the time left:
+timer at the gate needs no cable for it either. On the base station's page
+it is under **Settings → Timer firmware** (<http://192.168.7.1/update>, or
+`192.168.4.1/update` on its Wi-Fi, leads there). When the computer or tablet
+showing the page has internet, it looks up the newest published firmware
+on GitHub, says when the timer runs an older one (in the status panel too),
+and **Download and update** does the rest. Without internet, pick
+`update.c5u` from the timer's build
+(`firmware/.pio/build/c5laptimer/update.c5u`) under **Use a file instead**,
+then **Update the timer**. The page shows each step as it is done, the
+progress, the speed and the time left:
 
 1. **Check the timer:** the link is up, no race is staged or running (its
    own or a LapRF client's), no passes wait, the battery reads 3.7 V or more
@@ -169,25 +174,32 @@ speed and the time left:
    tells it to keep it. If it does not get that far, the timer goes back to
    the old firmware by itself after 3 minutes (`firmware/src/boot_policy.h`).
 
-In a simulation over a lossy link (`test/test_ota_link.cpp`) the whole
-firmware (750 KB compressed) takes about 70 s at SF6 with 10 % of the
-packets lost, the changes from a build before about 2 to 10 s. Keep the
-base station within a few metres of the timer: SF6 at 1625 kHz needs about
-19 dB more signal than the link's SF10 (-103 against -122 dBm). Not yet tried on the air.
+On the air, with the base station next to the timer, the changes from
+one build to the next (13 KB) took 27 s in all, most of it the restarts and
+the 15 s the new firmware runs before it is kept, and the whole firmware
+(773 KB) 133 s, at 26 ms a piece (17 ms on the air, the rest the UART to
+the modem), with 12 % of the pieces sent again. The log's last line for
+the send says what the timer counted: the pieces it heard, the packets
+its radio got with a bad CRC, and the pieces lost otherwise. Keep the base station within a few metres of the timer: SF6 at
+1625 kHz needs about 19 dB more signal than the link's SF10 (-103 against
+-122 dBm), and it is only tried at about a metre so far.
 
-When the computer or tablet showing the page is online, the page also
-looks for the newest published firmware and offers **Get it and update**,
-which downloads it into the base station and starts the update. Publishing
-is one command on the machine that has the signing key, after a build:
+Publishing a version, on the machine that has the signing key, from a
+clean checkout whose commit is pushed:
 
 ```sh
-python3 firmware/tools/ota_publish.py --notes "what changed" --push
+cd firmware && pio run
+python3 tools/ota_publish.py --notes "what changed" --push
+python3 tools/ota_publish.py --check   # reads it back as the page does
 ```
 
-It replaces the branch `firmware-updates` (one commit: `latest.json` and
-`update.c5u`), which the page reads from raw.githubusercontent.com: GitHub's
-release downloads cannot be fetched by a page. Without `--push` it only
-shows what it would publish.
+It signs a package with deltas from the versions published before (and
+from this machine's last builds), so a timer on any published version gets
+only the changes. It replaces the branch `firmware-updates`: `latest.json`
+and the last four packages under `packages/`, named by build, which the
+page reads from raw.githubusercontent.com (GitHub's release downloads
+cannot be fetched by a page, and raw files may be up to five minutes old).
+Without `--push` it only shows what it would publish.
 
 The firmware build signs the package with a private key kept outside the
 repository (`~/.config/c5-laptimer/ota-signing-key`, or `C5LT_OTA_KEY`);
