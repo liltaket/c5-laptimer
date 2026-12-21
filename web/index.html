@@ -3282,7 +3282,7 @@ function pageSum(id) {
     case "detect": return !st || D === null ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? (c.time ? "Names and lap times" : "Names") : "Off";
-    case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : "No battery";
+    case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : battWords(p).head;
     case "link": return st?.link ? linkQuality(st.link).word : "";
     case "update": return updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
