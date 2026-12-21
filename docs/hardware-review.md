@@ -518,3 +518,17 @@ in standby:
 
 The W5500 is the whole story on the current board: nothing but item 2 moves
 the deep-sleep runtime by more than a few percent.
+
+**The firmware's deep sleep today is not this table.** So that the base
+station can wake it, the timer light-sleeps with the LoRa radio receiving
+(`firmware/src/rest.cpp`):
+
+- The SX1281 receiving on its LDO adds about 12 mA (item 8).
+- The AT2401C's LNA with RXEN high adds more. Its current is not verified,
+  since the data sheet was not available.
+- Each 10 s nap ends in a 300 ms wake-up, about 0.5 mA on average.
+
+That puts it at about 25 to 35 mA (assumption: estimated, not measured), so
+about 2.5 to 3.5 days on 2000 mAh. The timer turns itself off (ship mode)
+after 6 hours of it anyway. The table above applies only to a sleep that
+gives up LoRa wake-up.
