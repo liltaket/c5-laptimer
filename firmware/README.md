@@ -151,8 +151,14 @@ If a run ends unplanned (a crash, a watchdog) before the timer has been
 online or timing for 90 seconds after boot, the next start is **safe mode**:
 only Ethernet, the battery guard and the web server run, so `/log` can be read
 and a fix uploaded. After 10 minutes online in safe mode the timer tries a
-normal start again, and after 10 minutes with no Ethernet link at all, since
-nobody can reach it then.
+normal start again, and also after 10 minutes with no Ethernet link, since
+nobody can reach it then. A failed update is no reason for safe mode: if a new
+firmware crashes on trial, or the update over the gate link does, the
+firmware from before starts normally.
+
+If Ethernet or the web server does not start, the timer tries again after
+10 seconds and then ever less often, at least every 10 minutes, but not during
+a race. On PoE the LEDs blink amber meanwhile.
 
 ## Code
 

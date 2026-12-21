@@ -561,10 +561,10 @@ bool beginUpdate(const uint8_t* manifest) {
     }
     device = &d;
     updateMode = true;
-    if (!setUp()) {   // nothing would end update mode: a normal start (the manifest is gone)
-        c5lt::markGood();
-        esp_restart();
-    }
+    // However update mode ends, a crash included, the next start is a normal
+    // one: the manifest is gone, and safe mode would leave the timer without LoRa.
+    c5lt::markGood();
+    if (!setUp()) esp_restart();   // nothing else would end update mode
     if (xTaskCreate(workerTask, "update", kWorkerStack, nullptr, c5lt::kTaskPriority - 1, nullptr) != pdPASS)
         ESP_LOGE(kTag, "update: no memory for the worker task");
     ESP_LOGW(kTag, "update mode: waiting for the base station");

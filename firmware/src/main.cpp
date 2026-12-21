@@ -151,7 +151,7 @@ extern "C" void app_main(void) {
     heap("charger");
     // Update mode (ota_esp.h): only the LoRa task besides the power guard,
     // for the memory the update needs. Before safe mode: the manifest is
-    // taken as it is read, so a start that fails here is safe mode next.
+    // taken as it is read, so a start that fails here is a normal one next.
     uint8_t manifest[ota::kManifestBytes];
     if (otaesp::takeManifest(manifest)) {
         c5lt::spiBus();
