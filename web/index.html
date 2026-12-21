@@ -414,6 +414,10 @@ a.heats-edit{display:block;width:max-content;margin:10px 0 0 auto;font-size:13px
 @media (max-width:1000px){
   .round .cols,.round .row{grid-template-columns:24px minmax(150px,1.6fr) minmax(52px,.7fr) 96px repeat(3,minmax(56px,.8fr))}
   .round .cols span:nth-child(6),.round .row [data-k=avg]{display:none}
+  @media (max-width:800px){
+    .round .cols,.round .row{grid-template-columns:24px minmax(150px,1.6fr) minmax(52px,.7fr) 96px repeat(2,minmax(56px,.8fr))}
+    .round .cols span:nth-child(7),.round .row [data-k=total]{display:none}
+  }
   .settings{grid-template-columns:minmax(0,1fr);gap:0;padding-top:20px}
   .settings.list .scontent,.settings:not(.list) .snav{display:none}
   .snav{position:static;gap:0;max-width:740px}
