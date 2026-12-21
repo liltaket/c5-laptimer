@@ -73,6 +73,8 @@ void Device::begin(const uint8_t* args, size_t n) {
 
 void Device::command(uint8_t cmd, const uint8_t* args, size_t n, uint32_t nowMs) {
     heard(nowMs, false);
+    // An image on trial may have been kept since (online, boot_policy.h).
+    if (onTrial_ && !updateMode_) p_.running(id_, version_, &onTrial_);
     State s = (State)state_.load();
     switch (cmd) {
     case gate::kCmdOtaBegin:

@@ -42,6 +42,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "hw_json.h"
 #include "lora_air.h"
 #include "lora_packet.h"
 #include "ota_manifest.h"
@@ -125,6 +126,16 @@ struct Ack {
 };
 size_t encodeAck(const Ack& a, uint16_t seq, uint8_t* out, size_t cap);
 bool decodeAck(const lorapkt::Packet& in, Ack& out);
+
+// Whether the battery allows an update: outside power, or a battery that
+// is not low, not turning off and at least kMinBatteryPct full. An update
+// takes a minute or two with the radio busy; a flat battery halfway leaves
+// the old image, but no timing until it is charged.
+constexpr int kMinBatteryPct = 30;
+inline bool batteryAllows(const hw::Power& p) {
+    if (p.source != hw::Source::Battery) return true;
+    return !p.low && !p.turningOff && (!p.batPct.known || p.batPct.value >= kMinBatteryPct);
+}
 
 // The pieces of a payload, and how long the one numbered i is.
 inline uint32_t pieces(uint32_t payload) { return (payload + kPieceBytes - 1) / kPieceBytes; }

@@ -338,6 +338,15 @@ static void testRefused() {
     p.trial = true;
     CHECK(begin(p, fullManifest).error == ota::Error::OnTrial);
     p.trial = false;
+    // Kept since it started (online): the next command sees it.
+    {
+        p.trial = true;
+        ota::Device d(p, key);
+        CHECK(d.info().onTrial);
+        p.trial = false;
+        cmd(d, gate::kCmdOtaInfo);
+        CHECK(!d.info().onTrial && !d.info().confirmed);
+    }
     // A delta for another image than the one running.
     p.id[0] = 9;
     CHECK(begin(p, deltaManifest).error == ota::Error::WrongFrom);

@@ -16,6 +16,12 @@
 // held a poll up for 100 ms and more every 2 s. Transfers use one small
 // DMA-capable buffer allocated once.
 //
+// Firmware updates (ota_proto.h): the update commands go to the ota::Device,
+// whose state each reply to one carries. In update mode (ota_esp.h) this
+// task is all that runs besides the power guard: it takes the pieces, acks
+// them, and runs the radio on the fast modulation the Device names; a
+// worker task below it unpacks them into the other app slot.
+//
 // A received packet is read, and a base station's poll answered, with the
 // task above the scan for those few milliseconds (as the transmit test
 // does): through the scan's 1 ms lends every 10 ms the reply took over
@@ -36,6 +42,7 @@
 #include "esp_log.h"
 #include "esp_rom_gpio.h"
 #include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -43,6 +50,9 @@
 #include "gate_link.h"
 #include "lora_packet.h"
 #include "gps.h"
+#include "ota_device.h"
+#include "ota_esp.h"
+#include "ota_proto.h"
 #include "power.h"
 #include "saving.h"
 #include "race.h"
@@ -128,6 +138,10 @@ portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
 int64_t nextStartUs, nextNoiseUs, lastAnswerUs = INT64_MIN / 2;
 bool answered;   // a poll was answered on this wake
+// Updates: the Device, always there; in update mode its worker task too.
+ota::Device* device;
+bool updateMode;
+constexpr uint32_t kWorkerStack = 6144;   // the inflater, SHA-512 and esp_ota_write
 float noiseSum;
 int noiseCount;
 uint16_t txSeq;
@@ -177,6 +191,14 @@ bool execute(const gate::Poll& q) {
         // Refused on outside power; the status shows whether it took.
         if (!power::turnOff()) ESP_LOGW(kTag, "gate: turn-off refused, not on battery");
         break;
+    case gate::kCmdOtaInfo:
+    case gate::kCmdOtaBegin:
+    case gate::kCmdOtaFast:
+    case gate::kCmdOtaCommit:
+    case gate::kCmdOtaAbort:
+    case gate::kCmdOtaConfirm:
+        if (device) device->command(q.cmd, q.args, q.argLen, nowMs());
+        break;
     default:   // kCmdGetSlots is answered by the reply
         break;
     }
@@ -192,6 +214,8 @@ gate::State gateState(const sx::Packet& poll) {
     s.pollSnrQ = (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
     s.pollsHeard = (uint8_t)shown.gatePolls;
     power::snapshot(s.power);
+    if (device) s.ota = device->info();
+    if (updateMode) return s;   // no race, GPS or seats run
     hw::Gps g;
     gps::snapshot(g);
     s.gps = hw::brief(g);
@@ -296,6 +320,44 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     return true;
 }
 
+// An update's piece or ack request for this timer: the ack sent when due.
+// True if it was one.
+bool update(const lorapkt::Packet& d) {
+    if (!device || !station) return false;
+    ota::Data piece;
+    uint16_t net, boot;
+    bool due;
+    if (ota::decodeData(d, piece)) {
+        if (piece.net != station->net() || piece.boot != station->boot()) return true;
+        due = device->piece(piece, nowMs());
+    } else if (ota::decodeAckReq(d, &net, &boot)) {
+        if (net != station->net() || boot != station->boot()) return true;
+        device->ackRequested(nowMs());
+        due = true;
+    } else {
+        return false;
+    }
+#if C5LT_LORA_TX
+    if (due) {
+        uint8_t out[sx::kMaxPayload];
+        send(out, ota::encodeAck(device->ack(station->net(), station->boot()), txSeq++, out, sizeof out));
+    }
+#endif
+    answered = due;
+    return true;
+}
+
+// The radio on the modulation the update wants: the link's own, or the fast
+// one while pieces come. Between packets only, after any reply.
+void followUpdate() {
+    if (!device || !radio.ready()) return;
+    air::Modulation m = air::kModulation;
+    device->fast(&m);
+    if (radio.modulation() == m) return;
+    ESP_LOGW(kTag, "update: SF%u at %lu kHz", m.sf, (unsigned long)(m.bwHz / 1000));
+    if (!radio.setModulation(m) || !radio.startReceive(true)) failed("SX1281 modulation");
+}
+
 void receive() {
     for (int i = 0; i < 4; ++i) {   // a few at most per poll
         sx::Packet p;
@@ -309,6 +371,10 @@ void receive() {
         lorapkt::Packet d;
         if (!lorapkt::decode(p.data, p.len, d)) continue;
         ++shown.ours;
+        if (update(d)) {
+            if (answered) return;   // receiving again after the ack
+            continue;
+        }
         if (answer(p, d)) return;   // receiving again after the reply
     }
 }
@@ -337,7 +403,10 @@ void poll(int64_t nowUs) {
             vTaskPrioritySet(nullptr, c5lt::kScanPriority + 1);
             answered = false;
             receive();
-            if (answered && radio.ready() && nowUs >= nextNoiseUs) {   // kNoiseSettleUs
+            otaesp::restartIfAsked();   // the reply that said so is on the air
+            bool slow = radio.modulation() == air::kModulation;
+            followUpdate();
+            if (answered && slow && radio.ready() && nowUs >= nextNoiseUs) {   // kNoiseSettleUs
                 esp_rom_delay_us(kNoiseSettleUs);
                 nextNoiseUs = nowUs + kNoiseEveryUs;
                 measureNoise();
@@ -346,8 +415,14 @@ void poll(int64_t nowUs) {
         }
         // Not right after a packet heard: readings then came out several dB
         // above the floor. While a base station polls, only after the reply.
+        if (device) {
+            device->tick(nowMs());
+            otaesp::restartIfAsked();
+            followUpdate();
+        }
         bool polled = nowUs - lastAnswerUs < kPolledUs;
-        if (radio.ready() && nowUs >= nextNoiseUs && !polled && !heard) {
+        bool slow = radio.modulation() == air::kModulation;
+        if (radio.ready() && nowUs >= nextNoiseUs && !polled && !heard && slow) {
             nextNoiseUs = nowUs + kNoiseEveryUs;
             measureNoise();
         }
@@ -364,16 +439,36 @@ void task(void*) {
     }
 }
 
-}  // namespace
+unsigned waitingPasses() {
+    portENTER_CRITICAL(&stationLock);
+    unsigned n = station ? station->waiting() : 0;
+    portEXIT_CRITICAL(&stationLock);
+    return n;
+}
 
-void begin() {
+// Update mode: the slow work of the update (ota_device.h), one step at a
+// time, below the LoRa task so a piece is never kept waiting.
+void workerTask(void*) {
+    for (;;) {
+        bool more = device->work();
+        vTaskDelay(more ? 1 : pdMS_TO_TICKS(10));
+    }
+}
+
+ota::Device& theDevice() {
+    static ota::Device d(otaesp::platform(waitingPasses), ota::kPublicKey);
+    return d;
+}
+
+// The pins, the bus and the task.
+bool setUp() {
     lock = xSemaphoreCreateMutex();
     static gate::Station st(gate::kDefaultNet, c5lt::bootId());
     station = &st;
     hal.buf = (uint8_t*)heap_caps_aligned_alloc(4, kRxOffset + kXfer, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!lock || !hal.buf) {
         ESP_LOGE(kTag, "no memory: LoRa off");
-        return;
+        return false;
     }
     // Front end off first; c5lt::safePins() did so at boot already.
     pin(board::kLoraTxen, GPIO_MODE_OUTPUT);
@@ -392,15 +487,41 @@ void begin() {
         hal.spi = nullptr;
         shown.state = "error";
         shown.error = "SPI device failed";
-        return;
+        return false;
     }
     if (xTaskCreate(task, "lora", 4096, nullptr, c5lt::kTaskPriority, &waiter) != pdPASS) {
         ESP_LOGE(kTag, "no memory for the LoRa task: LoRa off");
         shown.state = "error";
         shown.error = "no memory";
+        return false;
     }
+    return true;
 }
 
+}  // namespace
+
+void begin() {
+    device = &theDevice();
+    setUp();
+}
+
+bool beginUpdate(const uint8_t* manifest) {
+    ota::Device& d = theDevice();
+    if (!d.startUpdate(manifest, nowMs())) {
+        ESP_LOGE(kTag, "update: the kept manifest does not check: a normal start");
+        return false;
+    }
+    device = &d;
+    updateMode = true;
+    if (!setUp()) {   // nothing would end update mode: a normal start (the manifest is gone)
+        c5lt::markGood();
+        esp_restart();
+    }
+    if (xTaskCreate(workerTask, "update", kWorkerStack, nullptr, c5lt::kTaskPriority - 1, nullptr) != pdPASS)
+        ESP_LOGE(kTag, "update: no memory for the worker task");
+    ESP_LOGW(kTag, "update mode: waiting for the base station");
+    return true;
+}
 
 void snapshot(hw::Lora& out) {
     out = hw::Lora();

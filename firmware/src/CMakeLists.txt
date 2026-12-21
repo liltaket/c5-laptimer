@@ -5,8 +5,10 @@ idf_component_register(
          "eth.cpp" "netname.cpp" "mdns.cpp" "power.cpp" "gps.cpp" "leds.cpp"
          "periph.cpp" "power_logic.cpp" "gps_nmea.cpp" "gps_ubx.cpp" "sx1281.cpp" "lora_air.cpp" "lora_packet.cpp" "gate_link.cpp" "lora.cpp" "hw_json.cpp"
          "hwapi.cpp" "ledlab.cpp" "signals.cpp" "daylight.cpp" "race.cpp"
+         "ota_proto.cpp" "ota_manifest.cpp" "ota_key.cpp" "ota_unpack.cpp" "ota_device.cpp" "ota_esp.cpp"
+         "third_party/monocypher/monocypher.c" "third_party/monocypher/monocypher-ed25519.c"
     INCLUDE_DIRS "."
-    PRIV_REQUIRES esp_wifi esp_phy nvs_flash esp_event esp_timer heap app_update esp_app_format
+    PRIV_REQUIRES esp_rom esp_wifi esp_phy nvs_flash esp_event esp_timer heap app_update esp_app_format
                   esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_tsens esp_driver_uart esp_driver_rmt
                   esp_driver_ledc esp_adc esp_eth esp_netif esp_http_server lwip)
 
