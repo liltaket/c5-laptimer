@@ -339,6 +339,8 @@ body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel li
 @keyframes dockin{from{opacity:0;transform:translateY(6px)}}
 .banner b{color:var(--ink);font-weight:550}
 .cta[disabled],.btn[disabled]{opacity:.45;cursor:default}
+.cta.busy[disabled]{opacity:.8;animation:busy .9s ease-in-out infinite alternate}   /* sent, waiting for the timer */
+@keyframes busy{to{opacity:.5}}
 .chs{border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .chs-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .chs-head b{font-weight:500}
@@ -716,9 +718,13 @@ async function refresh() {
     if (rs && st.timer.start != null) lastRace = {boot: boot(), t0: st.timer.start, tEnd: 0};
     if (prevRace > 0 && rs === 0 && lastRace && !lastRace.tEnd) lastRace.tEnd = timerNow();
     if (prevRace === 1 && rs === 2) tone(880, 700, .09);
+    if (prevRace !== rs) raceSent = null;
     if (prevRace !== -1 && prevRace !== rs) { tone(rs ? 520 : 440, 200); renderPanel(); }
     prevRace = rs;
   } catch (e) { reachable = false; }
+  if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
+    raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link."); renderPanel();
+  }
   if (online() !== wasOnline) { wasOnline = online(); renderPanel(); }   // Start race follows whether the timer can be reached
   renderLink(); renderBattery();
 }
@@ -749,11 +755,18 @@ function tone(f, ms, vol = .07) {
     g.gain.setValueAtTime(vol, ac.currentTime); g.gain.exponentialRampToValueAtTime(.0001, ac.currentTime + ms / 1000);
     o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + ms / 1000); } catch (e) {}
 }
+// A start or stop sent and not yet seen in the timer's state: its button says so at once, until the state changes.
+let raceSent = null;
+const RACE_SENT_MS = 10000;
+function raceCommand(body) {
+  raceSent = {at: performance.now()}; renderPanel();
+  command(body).catch(() => { raceSent = null; renderPanel(); });   // command() shows why
+}
 function startRace() {
   const r = prefs.race, delay = Math.round((r.delayMin + Math.random() * (r.delayMax - r.delayMin)) * 1000);
-  lastRace = null; command(`cmd=start&delay=${delay}`).then(() => toast("Start sent: the timer beeps the start")).catch(() => {});
+  lastRace = null; raceCommand(`cmd=start&delay=${delay}`);
 }
-const stopRace = () => command("cmd=stop").catch(() => {});
+const stopRace = () => raceCommand("cmd=stop");
 
 function practiceView() {
   const t = timerNow(), from = sessionFrom(); let fastest = 0, fastSeat = -1, total = 0, first = Infinity;
@@ -835,12 +848,13 @@ function renderPanel() {
         <div class="field"><span>Ends after</span><div class="seg sm" id="fmtseg" role="group" aria-label="Race ends after"><i></i><button data-fmt="laps">Laps</button><button data-fmt="time">Time</button></div></div>
         <div class="field"><span>${r.format === "laps" ? "Laps" : "Minutes"}</span>${stepper("data-rstep", r.format === "laps" ? r.laps : r.mins, r.format === "laps" ? "laps" : "minutes")}</div>
         <div class="field"><span>Holeshot</span><button class="sw" role="switch" aria-checked="${r.holeshot}" aria-label="Holeshot: the first pass starts lap 1" data-act="holeshot"></button></div>
-      </div><button class="cta go" data-act="start" ${linked && pilots().length ? "" : "disabled"}>Start race</button>`;
+      </div>${raceSent ? `<button class="cta go busy" disabled>Starting…</button>` : `<button class="cta go" data-act="start" ${linked && pilots().length ? "" : "disabled"}>Start race</button>`}`;
     placeKnob("fmtseg", `[data-fmt="${r.format}"]`);
   } else {
     P.innerHTML = `<div class="state">${rs === 1 ? `<span class="dot wait"></span>Waiting for the start tone` : `<span class="dot"></span>Running`}</div>
       <div class="clock t" id="p-clock"></div><div class="under" id="p-under"></div>
-      ${rs === 1 ? `<button class="cta ghost" data-act="abort">Cancel start</button>` : `<button class="cta hold" data-hold="stop">Hold to stop</button>`}`;
+      ${raceSent ? `<button class="cta ghost busy" disabled>${rs === 1 ? "Cancelling…" : "Stopping…"}</button>`
+        : rs === 1 ? `<button class="cta ghost" data-act="abort">Cancel start</button>` : `<button class="cta hold" data-hold="stop">Hold to stop</button>`}`;
   }
   tickPanel();
 }
