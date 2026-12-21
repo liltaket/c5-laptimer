@@ -103,6 +103,9 @@ struct Settings {
     uint16_t flashMs = 400;
     bool beep = false;
 };
+// First thing at start, in every mode: the LEDs dark. Until the data pin is
+// driven they may have latched any colour while the board powered up.
+void dark();
 void begin();
 void pass(uint8_t slot0Based);   // from the scan task: never blocks
 void test();

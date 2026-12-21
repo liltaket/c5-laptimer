@@ -2,7 +2,7 @@
 // the LEDs and sets the buzzer's tone. One thing at a time, by priority:
 //
 //   LEDs:   lab > self-test walk > turning off > race start/stop > pass flash >
-//           boot sweep > error pattern > charge gauge > idle colour
+//           error pattern > charge gauge > idle colour
 //   The idle colour only on outside power: on the battery (or before the
 //   power source is known) the ring stays dark when nothing happens.
 //   buzzer: self-test tones > race start/stop > ready chime > pass beep
@@ -21,6 +21,7 @@
 // The lab (/ledlab) sets any colour per LED at any level, to find which LED
 // is where and which levels are right, until kLabMs after its last change.
 // Every change of light eases in and out, scaled by perceived brightness.
+// At start the LEDs stay dark until fadeIn(), then all of it fades in.
 // Power saving picks Lights: All, only the events (passes, race, turning
 // off, and a short error blip every kBlipEveryMs), or Off.
 // The beep setting silences everything but the self-test, which is asked
@@ -109,7 +110,9 @@ int estimateMa(const Frame& f);
 
 class Player {
 public:
-    void boot(uint32_t nowMs);
+    // Dark until fadeIn(); from then on everything fades in over kFadeInMs.
+    void hold() { held_ = true; }
+    void fadeIn(uint32_t nowMs);
     void ready(uint32_t nowMs);
     void pass(uint8_t slot, uint32_t nowMs);
     // The LapRF race state (0 stopped, 1 or 2 running) whenever a client
@@ -135,10 +138,11 @@ private:
         bool active(uint32_t nowMs, uint32_t lengthMs) const { return on && nowMs - startMs < lengthMs; }
         void start(uint32_t nowMs) { on = true, startMs = nowMs; }
     };
-    Shown boot_, ready_, pass_, start_, stop_, testTones_, testWalk_, lab_;
+    Shown fadeIn_, ready_, pass_, start_, stop_, testTones_, testWalk_, lab_;
     Lab labLook_;
     uint8_t passSlot_ = 0;
     uint8_t race_ = 0;
+    bool held_ = false;
 };
 
 constexpr uint32_t kFrameMs = 20;   // between frames while anything moves
@@ -158,7 +162,7 @@ private:
 };
 
 // Lengths, for the tests and leds.cpp.
-constexpr uint32_t kBootMs = 900;
+constexpr uint32_t kFadeInMs = 1500;
 constexpr uint32_t kReadyMs = 300;
 constexpr uint32_t kPassBeepMs = 120;
 constexpr uint32_t kStartMs = 2000;
