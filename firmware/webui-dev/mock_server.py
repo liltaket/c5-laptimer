@@ -66,6 +66,7 @@ import json
 import math
 import os
 import random
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -80,7 +81,10 @@ from mock_race import Session  # noqa: E402
 # The race commands a base station names when the timer never confirmed one (base_link.cpp pageCommand).
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds"}
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
+VOICE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-pack", "voice_no_48k")
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
+MAX_CLIP_BYTES = 16384
+PACK_LIMITS = {"/voice/pack.mp3": 376832, "/voice/pack.json": None}
 SEATS = 8
 SCAN_MS = 20          # simulation step
 MIN_LAP_MS = 3000
@@ -113,6 +117,8 @@ class Board:
     def __init__(self, seed, hw, gate=False):
         self.rng = random.Random(seed)
         self.lock = threading.Lock()
+        self.clips = {}
+        self.pack = {}
         self.hw = hw and not gate
         self.gate = gate
         self.wifi = "auto"
@@ -211,12 +217,13 @@ class Board:
         return time.monotonic() < self.offline_until
 
     def gps(self):
-        """timer.gps, as hw::formatGps writes it: {fix, sats, in_view, receiver}."""
+        """Include a Stockholm position only while the receiver has a fix."""
         state = self.gps_state or ("fix" if time.monotonic() - self.gps_t0 > 60 else "search")
         if state == "silent":
             return {"fix": False, "sats": None, "in_view": None, "receiver": "silent"}
         fix = state == "fix"
-        return {"fix": fix, "sats": 9 if fix else 0, "in_view": 12 if fix else 7, "receiver": "setup" if state == "setup" else "ok"}
+        return {"fix": fix, "sats": 9 if fix else 0, "in_view": 12 if fix else 7, "receiver": "setup" if state == "setup" else "ok",
+                **({"lat": 59.33, "lon": 18.07} if fix else {})}
 
     def power(self):
         """timer.power, as hw::formatPower writes it; over the gate link without the rails."""
@@ -349,12 +356,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith("/api/state") and not self.path.startswith("/api/hw "):
             super().log_message(fmt, *args)
 
-    def send(self, code, body, kind="application/json", extra=()):
+    def send(self, code, body, kind="application/json", extra=(), cache="no-store"):
         data = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        if code != 304:
+            self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache)
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
@@ -379,11 +387,78 @@ class Handler(BaseHTTPRequestHandler):
         time.sleep(4)
         self.close_connection = True
 
+    def audio_upload(self, limit):
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if size <= 0:
+            self.close_connection = True
+            return self.ok(False, "Expected a non-empty upload")
+        if limit and size > limit:
+            self.close_connection = True
+            return self.send(413, f"Maximum size is {limit} bytes", "text/plain")
+        data = self.rfile.read(size)
+        if len(data) != size:
+            return self.ok(False, "Incomplete upload")
+        return data
+
+    def pilot_clip(self):
+        match = re.fullmatch(r"/api/voice/pilot/([0-9])", urlparse(self.path).path)
+        if not match or int(match[1]) >= SEATS:
+            self.close_connection = True
+            return self.send(404, "Unknown seat", "text/plain")
+        seat = int(match[1])
+        if self.command == "PUT":
+            data = self.audio_upload(MAX_CLIP_BYTES)
+            if data is None:
+                return
+        with self.board.lock:
+            clips = self.board.clips
+            if self.command == "PUT":
+                clips[seat] = data
+            clip = clips.pop(seat, None) if self.command == "DELETE" else clips.get(seat)
+        if clip is None:
+            return self.send(404, "No clip", "text/plain")
+        if self.command == "GET":
+            return self.send(200, clip, "application/octet-stream")
+        self.ok()
+
+    do_DELETE = pilot_clip
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        if self.board.gate and path in PACK_LIMITS:
+            data = self.audio_upload(PACK_LIMITS[path])
+            if data is not None:
+                with self.board.lock:
+                    self.board.pack[path] = (f'"{time.time_ns():x}"', data)
+                self.ok()
+            return
+        self.pilot_clip()
+
     def do_GET(self):
         b = self.board
         url = urlparse(self.path)
         path = url.path
-        if path == "/" or path.startswith("/proto/"):
+        if path in PACK_LIMITS:
+            ext = os.path.splitext(path)[1]
+            with b.lock:
+                saved = b.pack.get(path)
+            if saved:
+                tag, data = saved
+            else:
+                with open(VOICE + ext, "rb") as f:
+                    stat = os.fstat(f.fileno())
+                    tag, data = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"', f.read()
+            tags = [t.strip().removeprefix("W/") for t in self.headers.get("If-None-Match", "").split(",")]
+            cached = tag in tags or "*" in tags
+            self.send(304 if cached else 200, b"" if cached else data,
+                      "audio/mpeg" if ext == ".mp3" else "application/json",
+                      [("ETag", tag)], cache="public, max-age=86400")
+        elif path.startswith("/api/voice/pilot/"):
+            self.pilot_clip()
+        elif path == "/" or path.startswith("/proto/"):
             name = os.path.basename(path)
             file = PAGE if path == "/" else os.path.join(PROTO, name)
             if not name.endswith(".html") and path != "/" or not os.path.isfile(file):
@@ -733,7 +808,7 @@ def main():
     Handler.published = args.published
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
-    print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{args.port}/ (Ctrl-C stops it)")
+    print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{server.server_port}/ (Ctrl-C stops it)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

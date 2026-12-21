@@ -41,7 +41,7 @@
                      ts_pct (the charger's thermistor pin, null over the gate link),
                      settings: {charge, max_ma, full_mv}},
                   gps: the timer's GPS, or null: {fix, sats, in_view,
-                    receiver: "ok" | "setup" | "silent" | null}},
+                    receiver: "ok" | "setup" | "silent" | null, optional lat and lon}},
           slots: [{on, mhz, t}] or null, cmd: {pending, failed, error (over the gate link: the last
                 command the timer never confirmed, named, until one of its kind goes through)},
           passes: [{n, boot, id, seat, ms, peak}] numbered above N (the timer keeps 512), next,
@@ -61,6 +61,8 @@
                     cmd=power[&charge=0|1][&max_ma=256-1024][&full_mv=4000-4208] |
                     cmd=saving[&rest=0|1][&rest_min=1-240][&looks_per_s=1-8][&eth_off=0|1][&gps_sleep=0|1] |
                     cmd=poweroff (only on battery)
+  Optional audio: GET /voice/pack.json and /voice/pack.mp3 (PUT on the base station),
+  GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KiB).
   Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
   /api/passend, /api/leds, /api/leds/test and /update (its own firmware).
   Only the base station: GET and POST /api/station (its Wi-Fi), and the
@@ -315,6 +317,15 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .btn.dark{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .btn.danger{color:var(--stop)}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
+.pilot{align-items:center;padding:10px 0}
+#profiles .pilot{border-top:1px solid var(--line-2)}
+.pilot .inp{flex:1 1 144px;min-width:0}
+.pilot .inp input,#assignments select{width:100%;text-align:left}
+#assignments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;margin-top:12px}
+#assignments em{padding:0 0 0 10px}
+#s-callouts .inp,#s-callouts select{max-width:100%;min-width:0}
+#packStatus{overflow-wrap:anywhere}
+#browserVoice,#packControls{border-top:1px solid var(--line-2)}
 
 
 /* hover only where something can hover: a tap must not leave a highlight behind */
@@ -807,9 +818,11 @@ const COLORS = ["#E5484D", "#12A594", "#F76B15", "#F5A524", "#D6409F", "#0091FF"
 const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return `${mhz}`; };
 const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), colors: COLORS.slice(), minLap: 4000, maxLap: 60000,
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0},
-                  callouts: {on: true, time: true, voice: "", rate: 1.1}};
+                  profiles: [], seatProfiles: Array(8).fill(""),
+                  callouts: {on: true, time: true, voice: "", source: "pack", missingName: "browser", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
 let prefs;
 try { prefs = {...DEFAULTS, ...JSON.parse(localStorage.getItem("c5gate") || "{}")}; } catch (e) { prefs = {...DEFAULTS}; }
+prefs.callouts = {...DEFAULTS.callouts, ...prefs.callouts};
 const savePrefs = () => localStorage.setItem("c5gate", JSON.stringify(prefs));
 
 // ---------- from the timer or the base station ----------
@@ -894,7 +907,7 @@ let rankBy = "best";
 const sessionFrom = () => prefs.session.boot === boot() ? prefs.session.from : 0;
 let ac;
 function tone(f, ms, vol = .07) {
-  try { ac = ac || new AudioContext(); const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f;
+  try { const o = audio().createOscillator(), g = ac.createGain(); o.frequency.value = f;
     g.gain.setValueAtTime(vol, ac.currentTime); g.gain.exponentialRampToValueAtTime(.0001, ac.currentTime + ms / 1000);
     o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + ms / 1000); } catch (e) {}
 }
@@ -1099,7 +1112,7 @@ function watchSession() {
 function onPasses() {
   if (view !== "timing") return;
   if (mode === "race" && raceState() === 2) {
-    tone(1250, 70, .04);
+    if (!prefs.callouts.on || !usingPack()) tone(1250, 70, .04);
     const v = raceView();
     if (session().local && v.rows.length && v.rows.every(r => r.done)) stopRace();   // an older timer: the page ends the race
   }
@@ -1759,8 +1772,163 @@ document.addEventListener("keydown", e => {   // the handle as a slider: arrows 
   setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + (e.key === "ArrowUp" ? DB : -DB), 700);
 });
 
+// ---------- pilot clips and voice packs (browser storage is per timer address) ----------
+let voiceDB;
+async function voiceData(key, value) {
+  const db = await (voiceDB ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open("c5gate-voice", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("audio");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }));
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("audio", value === undefined ? "readonly" : "readwrite");
+    const store = tx.objectStore("audio");
+    const req = value === undefined ? store.get(key) : value === null ? store.delete(key) : store.put(value, key);
+    tx.oncomplete = () => resolve(req.result);
+    tx.onabort = () => reject(tx.error || Error("Audio storage unavailable"));
+  });
+}
+const audio = () => ac ??= new (window.AudioContext || window.webkitAudioContext)();
+const decode = bytes => audio().decodeAudioData(bytes.slice(0)); // decoding detaches the input
+const voiceError = e => { console.warn(e); toast(e.message || "Could not load audio"); };
+const profile = id => prefs.profiles.find(p => p.id === id);
+const slug = name => name.trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "_").replace(/^_+|_+$/g, "");
+const MAX_CLIP_BYTES = 16384;
+const clips = new Map(), boardClips = new Map(), writes = [];
+const clipURL = seat => `/api/voice/pilot/${seat}`;
+function localClip(seat, name) {
+  const id = prefs.seatProfiles[seat];
+  if (id) return clips.get(id);
+  return clips.get(prefs.profiles.find(p => slug(p.name) === slug(name))?.id);
+}
+async function loadPilot(p) {
+  const bytes = await voiceData(p.id);
+  if (bytes) clips.set(p.id, {bytes, buffer: await decode(bytes)});
+}
+// Prefetch one seat per poll. A first pass can share an outstanding read.
+async function readSeat(seat) {
+  try {
+    const r = await fetch(clipURL(seat), {signal: AbortSignal.timeout(READ_MS)});
+    if (r.status === 404 || r.status === 501) return null;
+    if (!r.ok) throw Error(`Pilot clip HTTP ${r.status}`);
+    return await decode(await r.arrayBuffer());
+  } catch (e) { console.warn(e); return null; }
+}
+function loadSeat(seat) {
+  if (!boardClips.has(seat)) boardClips.set(seat, readSeat(seat));
+  return boardClips.get(seat);
+}
+function prefetchSeat() {
+  if (!usingPack() || !st?.slots) return;
+  const seat = st.slots.findIndex((s, i) => (s.on || i === 0) && !boardClips.has(i) && !localClip(i, prefs.names[i]));
+  if (seat >= 0) loadSeat(seat);
+}
+function syncSeat(seat) {
+  boardClips.set(seat, null);
+  const body = clips.get(prefs.seatProfiles[seat])?.bytes;
+  // Serialize writes so moving a pilot cannot leave the previous clip behind.
+  writes[seat] = Promise.resolve(writes[seat]).then(async () => {
+    if (body?.byteLength > MAX_CLIP_BYTES) throw Error("Saved clip exceeds 16 KiB");
+    const r = await fetch(clipURL(seat), {method: body ? "PUT" : "DELETE", body});
+    if (!r.ok && r.status !== 404 && r.status !== 501) throw Error(`Pilot clip HTTP ${r.status}`);
+  }).catch(e => { console.warn(e); toast(`Could not sync seat ${seat + 1} with the board`); });
+}
+async function changeClip(id, file) {
+  if (file?.size > MAX_CLIP_BYTES) throw Error("Choose a clip of 16 KiB or less");
+  const bytes = file ? await file.arrayBuffer() : null;
+  const buffer = bytes && await decode(bytes);
+  if (!profile(id)) return;
+  await voiceData(id, bytes);
+  if (bytes) clips.set(id, {bytes, buffer}); else clips.delete(id);
+  prefs.seatProfiles.forEach((v, i) => { if (v === id) syncSeat(i); });
+  renderPilots();
+}
+
+const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json", BOARD_MP3_BYTES = 376832;
+let pack = null, loadingPack = false, packOverride = false;
+const usingPack = () => !!pack && (prefs.callouts.source === "pack" || !canSpeak);
+async function fetchVoice(url) {
+  const r = await fetch(url, {signal: AbortSignal.timeout(30000)});
+  if (!r.ok) throw Error(`Voice pack HTTP ${r.status}`);
+  return r;
+}
+async function fetchPack(json, mp3) {
+  const meta = await (await fetchVoice(json)).json();
+  const bytes = await (await fetchVoice(mp3)).arrayBuffer();
+  return {meta, bytes};
+}
+async function readPack({meta, bytes}, source) {
+  const clips = meta?.clips;
+  if (!clips || typeof clips !== "object" || Array.isArray(clips) || !Object.keys(clips).length)
+    throw Error("The manifest needs a clips object");
+  const buffer = await decode(bytes);
+  for (const span of Object.values(clips)) {
+    if (!Array.isArray(span) || span.length !== 2 || !span.every(Number.isFinite) ||
+        span[0] < 0 || span[1] <= span[0] || span[1] > buffer.duration + .05) throw Error("Clip times do not match the audio");
+  }
+  return {meta, buffer, source, size: (bytes.byteLength / 1024).toFixed(1)};
+}
+async function loadPack(reset = false) {
+  loadingPack = true; renderPack();
+  try {
+    if (!reset) {
+      try {
+        const saved = await voiceData("pack");
+        if (saved) { packOverride = true; pack = await readPack(saved, "saved in browser"); return; }
+      } catch (e) { console.warn(e); toast("Could not read saved audio. Trying the board."); }
+    }
+    const nextPack = await readPack(await fetchPack(PACK_JSON, PACK_MP3), "board");
+    if (reset) {
+      if (packOverride) await voiceData("pack", null);
+      packOverride = false;
+      prefs.callouts.source = "pack"; savePrefs();
+    }
+    pack = nextPack;
+  } catch (e) {
+    console.warn(e);
+    if (reset) toast("Could not switch to the board’s voice pack");
+  } finally { loadingPack = false; renderPack(); }
+}
+async function installPack(request) {
+  loadingPack = true; renderPack();
+  try {
+    const data = await request, nextPack = await readPack(data, "saved in browser");
+    await voiceData("pack", data);
+    pack = nextPack; packOverride = true; prefs.callouts.source = "pack"; savePrefs();
+  } finally { loadingPack = false; renderPack(); }
+}
+async function saveBoardPack() {
+  loadingPack = true; renderPack();
+  try {
+    const {meta, bytes} = await voiceData("pack");
+    if (bytes.byteLength > BOARD_MP3_BYTES) throw Error("The board accepts MP3 files up to 368 KiB. This pack is saved in this browser.");
+    for (const [url, body] of [[PACK_MP3, bytes], [PACK_JSON, JSON.stringify(meta)]]) {
+      const r = await fetch(url, {method: "PUT", body});
+      if (!r.ok) throw Error(`Could not save ${url} on the board (HTTP ${r.status})`);
+    }
+    toast("Saved voice pack to the board");
+  } finally { loadingPack = false; renderPack(); }
+}
+function resolveRegionPack(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return "Waiting for GPS fix";
+  if (lat >= 57.9 && lat <= 71.3 && lon >= 4.5 && lon <= 12.1 && !(lat < 59.1 && lon > 11.4)) return "no-NO";
+  if (lat >= 55.2 && lat <= 69.1 && lon >= 10.9 && lon <= 24.3) {
+    if (lat < 56.45 && lon <= 14.7) return "sv-SE-skane";
+    if (lat >= 60.5) return "sv-SE-norr";
+    return "sv-SE";
+  }
+  return "en-US";
+}
+function renderRegion() {
+  const el = $("region"), gps = st?.timer?.gps;
+  if (!el) return;
+  const region = resolveRegionPack(gps?.lat, gps?.lon);
+  if (el.textContent !== region) el.textContent = region;
+}
+
 // ---------- callouts (spoken by this browser) ----------
-const canSpeak = "speechSynthesis" in window;
+const canSpeak = !!window.speechSynthesis && !!window.SpeechSynthesisUtterance;
 // Apple's joke and sound-effect voices, which also call themselves English.
 const NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Deranged|Fred|Good News|Hysterical|Jester|Junior|Kathy|Organ|Pipe Organ|Princess|Ralph|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/;
 // Apple's older, robotic voices: offered, but never the default.
@@ -1795,39 +1963,175 @@ function loadVoices() { voices = listVoices(); if (view === "settings" && $("voi
 const voice = () => voices.find(v => voiceKey(v) === prefs.callouts.voice) || voices.find(v => v.name === prefs.callouts.voice) || voices[0];
 if (canSpeak) {
   loadVoices(); speechSynthesis.addEventListener("voiceschanged", loadVoices);
-  // iPhone and iPad speak only once a tap has started speech: say nothing on the first tap or key.
-  const unlock = () => { removeEventListener("click", unlock, true); removeEventListener("keydown", unlock, true);
-    const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); };
-  addEventListener("click", unlock, true); addEventListener("keydown", unlock, true);
 }
-function say(text) {
-  if (!canSpeak) return;
-  const u = new SpeechSynthesisUtterance(text), v = voice();
-  if (v) { u.voice = v; u.lang = v.lang; }
-  u.rate = prefs.callouts.rate;
-  if (speechSynthesis.paused) speechSynthesis.resume();   // Chrome can leave the queue paused
-  speechSynthesis.speak(u);
+function unlock() {
+  removeEventListener("click", unlock, true); removeEventListener("keydown", unlock, true);
+  if (canSpeak) {
+    const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u);
+  }
+  if (window.AudioContext || window.webkitAudioContext) {
+    const ctx = audio(), src = ctx.createBufferSource();
+    ctx.resume().catch(voiceError);
+    src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+    src.connect(ctx.destination); src.start();
+  }
 }
-// A lap time as the voice reads it: Swedish voices want a decimal comma.
-const spoken = ms => { const s = (ms / 1000).toFixed(1); return /^sv/i.test(voice()?.lang || "") ? s.replace(".", ",") : s; };
+addEventListener("click", unlock, true); addEventListener("keydown", unlock, true);
+const localVoice = () => speechSynthesis.getVoices().filter(v => v.localService && !NOVELTY.test(v.name))
+  .sort((a, b) => voiceScore(b) - voiceScore(a))[0];
+function say(text, v = voice()) {
+  return new Promise((resolve, reject) => {
+    if (!canSpeak) return reject(Error("No browser speech available"));
+    const u = new SpeechSynthesisUtterance(text);
+    if (v) { u.voice = v; u.lang = v.lang; }
+    u.rate = prefs.callouts.rate;
+    u.onend = resolve;
+    u.onerror = e => {
+      const local = !v?.localService && localVoice();
+      if (local) resolve(say(text, local)); else reject(Error("Speech failed. Install an offline voice or choose a pack."));
+    };
+    if (speechSynthesis.paused) speechSynthesis.resume();
+    speechSynthesis.speak(u);
+  });
+}
+
+// Schedule the entire phrase on the audio clock so short gaps survive a busy UI.
+let outdoor;
+function output() {
+  if (!prefs.callouts.dsp) return ac.destination;
+  if (!outdoor) {
+    outdoor = ac.createBiquadFilter(); outdoor.type = "highpass"; outdoor.frequency.value = 110;
+    const eq = ac.createBiquadFilter(), comp = ac.createDynamicsCompressor();
+    eq.type = "peaking"; eq.frequency.value = 2200; eq.Q.value = .8; eq.gain.value = 1.5;
+    comp.ratio.value = 2.5; comp.threshold.value = -16;
+    outdoor.connect(eq).connect(comp).connect(ac.destination);
+  }
+  return outdoor;
+}
+function chime(t) {
+  for (const [hz, off, dur] of [[784, 0, .055], [1046.5, .065, .075]]) {
+    const o = ac.createOscillator(), g = ac.createGain(), start = t + off;
+    o.type = "sine"; o.frequency.value = hz;
+    g.gain.setValueAtTime(.0001, start);
+    g.gain.linearRampToValueAtTime(.14, start + .008);
+    g.gain.exponentialRampToValueAtTime(.0001, start + dur);
+    o.connect(g).connect(ac.destination); o.start(start); o.stop(start + dur + .01);
+  }
+  return t + .155;
+}
+function timeWords(ms) {
+  const tenths = Math.round(ms / 100), minutes = Math.floor(tenths / 600), seconds = Math.floor(tenths / 10) % 60;
+  const words = minutes ? [minutes] : [];
+  if (minutes && seconds < 10) words.push("oh");
+  return [...words, seconds, tenths % 10];
+}
+function phrase({lap, ms, holeshot, fastest}, sprite, pilot) {
+  const {pauseMs, decGapMs} = prefs.callouts, spans = sprite.meta.clips;
+  const items = pilot ? [[pilot, pauseMs]] : [];
+  if (fastest && spans.fastest_lap) items.push(["fastest_lap", pauseMs]);
+  if (holeshot) items.push(["holeshot", 0]);
+  if (lap != null) {
+    if (spans[`lap_${lap}`]) items.push([`lap_${lap}`, pauseMs]);
+    else {
+      items.push(["lap", 20]);
+      if (lap > 59 && lap < 100 && lap % 10) items.push([`n_${lap - lap % 10}`, 20], [`n_${lap % 10}`, pauseMs]);
+      else items.push([`n_${lap}`, pauseMs]);
+    }
+  }
+  if (ms != null) timeWords(ms).forEach((n, i, a) => {
+    const gap = i === a.length - 2 ? decGapMs : n === "oh" ? 15 : 25;
+    items.push([n === "oh" ? n : `n_${n}`, gap]);
+  });
+  return items.map(([key, gap]) => {
+    if (typeof key !== "string") return [key, 0, key.duration, gap];
+    if (!spans[key]) throw Error(`Missing voice clip ${key}`);
+    const [start, end] = spans[key];
+    return [sprite.buffer, start, end - start, gap];
+  });
+}
+function playAudio(items, ring = false, rate = 1, delayMs = 0) {
+  return new Promise(resolve => {
+    let t = ac.currentTime + .008 + delayMs / 1000, src;
+    if (ring) t = chime(t);
+    for (const [buffer, offset, duration, gap] of items) {
+      src = ac.createBufferSource(); src.buffer = buffer; src.playbackRate.value = rate;
+      src.connect(output()); src.start(t, offset, duration);
+      t += duration / rate + gap / 1000;
+    }
+    src.onended = resolve;
+  });
+}
+async function playPack(job, sprite, custom) {
+  const {seat, name} = job, c = prefs.callouts;
+  const named = `name_${slug(name)}`;
+  const pilot = custom || (sprite.meta.clips[named] && named);
+  let ring = c.chime;
+  if (!pilot && canSpeak && c.missingName === "browser" && name.trim() && !/^Pilot\s+[1-8]$/i.test(name.trim())) {
+    // Check the rest of the phrase before speaking, so an incomplete pack won't repeat the name.
+    const rest = phrase(job, sprite);
+    if (ring) {
+      const end = chime(ac.currentTime);
+      await new Promise(resolve => setTimeout(resolve, (end - ac.currentTime) * 1000));
+      ring = false;
+    }
+    try {
+      await say(name, localVoice() || voice());
+      if (rest.length) return playAudio(rest, false, c.rate, c.pauseMs);
+      return;
+    } catch (e) { console.warn("Using the seat number", e); }
+  }
+  return playAudio(phrase(job, sprite, pilot || `pilot_${seat + 1}`), ring, c.rate);
+}
+const queue = [], MAX_AGE_MS = 4500;
+let speaking = false;
+async function callout(job, age = 0) {
+  queue.push({job, at: performance.now() - age});
+  if (speaking) return;
+  speaking = true;
+  while (queue.length) {
+    const {job, at} = queue.shift(), c = prefs.callouts;
+    try {
+      if (c.source === "pack" || !canSpeak) await initialAudio;
+      if (performance.now() - at > MAX_AGE_MS || (!job.test && !c.on)) continue;
+      if (usingPack()) {
+        try {
+          const sprite = pack;
+          const custom = localClip(job.seat, job.name)?.buffer || await loadSeat(job.seat);
+          if (ac.state !== "running") await ac.resume();
+          if (performance.now() - at > MAX_AGE_MS) continue;
+          await playPack(job, sprite, custom);
+          continue;
+        } catch (e) { console.warn(e); toast("Pack playback failed. Trying browser speech."); }
+      }
+      const {name, holeshot, fastest, lap, ms} = job;
+      await say([name, holeshot && "holeshot", fastest && "fastest lap", lap != null && `lap ${lap}`, ms != null && timeWords(ms).join(" ")].filter(Boolean).join(", "));
+    } catch (e) { voiceError(e); }
+  }
+  speaking = false;
+}
+const testCallout = () => callout({seat: 0, name: prefs.names[0], ms: 12400, test: true});
+
 // New passes: the pilot's name and lap, as the leaderboard counts it.
 function announce(list) {
-  const c = prefs.callouts; if (!c.on || !canSpeak) return;
+  const c = prefs.callouts; if (!c.on || (!canSpeak && !usingPack() && !loadingPack)) return;
   const now = timerNow(), S = session(), live = /running|finishing/.test(S.state) ? S.rounds.at(-1) : null;
+  const fastest = mode === "practice" && c.time ? practiceView().fastest : 0;
   const v = mode === "race" && live ? roundView(live) : null;   // the round being flown, whichever one the board shows
   for (const p of list) {
-    if (p.boot !== boot() || now - p.ms > 5000 || !st?.slots?.[p.seat]?.on) continue;
-    const name = prefs.names[p.seat];
+    const age = now - p.ms, seat = p.seat, name = prefs.names[seat];
+    if (p.boot !== boot() || age > MAX_AGE_MS || !st?.slots?.[seat]?.on) continue;
     if (mode === "race") {
-      const r = v?.rows.find(r => r.p.seat === p.seat); if (!r) continue;
-      const lap = r.lapAt.find(l => l.at === p.ms);   // none: not counted by the round's rules
-      if (lap) say(c.time ? `${name}, ${spoken(lap.ms)}` : name);
-      else if (live.holeshot && !r.n && r.at === p.ms) say(`${name}, holeshot`);
+      const r = v?.rows.find(r => r.p.seat === seat); if (!r) continue;
+      const i = r.lapAt.findIndex(l => l.at === p.ms);   // only laps counted by this round
+      if (i >= 0) {
+        const ms = r.lapAt[i].ms;
+        callout({seat, name, lap: c.time ? i + 1 : null, ms: c.time ? ms : null, fastest: c.time && r.isFast && r.best === ms}, age);
+      } else if (live.holeshot && !r.n && r.at === p.ms) callout({seat, name, holeshot: true}, age);
     } else {
       const at = seatTimes(p.seat, sessionFrom(), p.ms);
       if (at.at(-1) !== p.ms) continue;
       const lap = at.length > 1 ? p.ms - at.at(-2) : 0;
-      say(c.time && lap && lap <= prefs.maxLap ? `${name}, ${spoken(lap)}` : name);
+      callout({seat, name, ms: c.time && lap && lap <= prefs.maxLap ? lap : null, fastest: !!lap && lap === fastest}, age);
     }
   }
 }
@@ -1933,8 +2237,117 @@ let tmr = null, tmrBusy = false;   // GET /api/timer (the timer's own page)
 let stn = null, stnBusy = false;   // GET /api/station (the base station)
 const srow = (title, note, ctl, id = "") => `<div class="srow"><span><b>${title}</b>${note != null ? `<small ${id ? `id="${id}"` : ""}>${note}</small>` : ""}</span>${ctl}</div>`;
 const sw = (on, attrs, what) => `<button class="sw" role="switch" aria-checked="${!!on}" aria-label="${what}" ${attrs}></button>`;
+function renderPilots() {
+  const box = $("profiles"); if (!box) return;
+  const rows = prefs.profiles.map(({id, name, color}) => {
+    const has = clips.has(id);
+    return `<div class="pilot btns" data-pilot="${esc(id)}">
+      <input type="color" value="${esc(color)}" data-field="color" aria-label="Colour for ${esc(name)}">
+      <span class="inp"><input value="${esc(name)}" data-field="name" maxlength="20" aria-label="Profile name"></span>
+      <input type="file" accept="audio/*" hidden>
+      <button class="btn" data-clip="pick">${has ? "Replace" : "Add clip"}</button>
+      ${has ? `<button class="btn" data-clip="play">Preview</button><button class="btn" data-clip="clear">Delete clip</button>` : ""}
+      <button class="btn danger" data-clip="remove">Delete pilot</button></div>`;
+  }).join("");
+  morph(box, rows);
+  box.querySelectorAll("[data-field]").forEach(input => {
+    if (input !== document.activeElement) input.value = input.defaultValue;
+  });
+  const seats = $("assignments");
+  morph(seats, rows ? prefs.seatProfiles.map((id, i) => `<label class="inp"><em>${i + 1}</em>
+    <select data-seat="${i}" aria-label="Pilot for seat ${i + 1}"><option value="">Unassigned</option>${prefs.profiles.map(p =>
+      `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>`).join("") : "");
+  seats.querySelectorAll("select").forEach((el, i) => el.value = prefs.seatProfiles[i]);
+}
+function showPilot(i, p) {
+  prefs.names[i] = p?.name || `Pilot ${i + 1}`;
+  prefs.colors[i] = p?.color || COLORS[i];
+  const input = document.querySelector(`[data-name="${i}"]`);
+  if (input) { input.value = prefs.names[i]; input.closest(".ch").style.setProperty("--c", prefs.colors[i]); }
+}
+function setSeat(i, id) {
+  prefs.seatProfiles[i] = id;
+  showPilot(i, profile(id));
+  syncSeat(i);
+}
+function updateSeats(p) {
+  prefs.seatProfiles.forEach((v, i) => { if (v === p.id) showPilot(i, p); });
+  savePrefs(); renderPilots();
+}
+function editChannel(i, field, value) {
+  const p = profile(prefs.seatProfiles[i]);
+  if (p) { p[field] = value; updateSeats(p); }
+  else {
+    showPilot(i, {name: prefs.names[i], color: prefs.colors[i], [field]: value});
+    savePrefs();
+  }
+}
+async function clipAction(el) {
+  const row = el.closest("[data-pilot]"), id = row.dataset.pilot, p = profile(id);
+  switch (el.dataset.clip) {
+    case "pick": row.querySelector("input[type=file]").click(); break;
+    case "play": {
+      const buf = clips.get(id).buffer;
+      await audio().resume();
+      await playAudio([[buf, 0, buf.duration, 0]]);
+      break;
+    }
+    case "clear": await changeClip(id, null); break;
+    case "remove":
+      if (!confirm(`Delete ${p.name} and their clip?`)) return;
+      if (clips.has(id)) { await voiceData(id, null); clips.delete(id); }
+      prefs.profiles = prefs.profiles.filter(x => x.id !== id);
+      prefs.seatProfiles.forEach((v, i) => { if (v === id) setSeat(i, ""); });
+      savePrefs(); renderPilots();
+  }
+}
+function renderPack() {
+  const el = $("packStatus"); if (!el) return;
+  el.textContent = loadingPack ? "Loading voice pack…" : pack ?
+    `${pack.meta.id || "Custom"} · ${pack.meta.lang || "Unknown language"} · ${pack.size} KiB · ${pack.source}` :
+    canSpeak ? "Browser TTS fallback" : "No voice pack or browser speech available";
+  $("missingName").value = prefs.callouts.missingName;
+  $("source").value = usingPack() ? "pack" : "browser";
+  $("source").options[0].disabled = !pack;
+  $("source").options[1].disabled = !canSpeak;
+  $("browserVoice").hidden = usingPack();
+  $("packControls").hidden = !usingPack();
+  $("builtIn").hidden = !packOverride && !!pack;
+  $("savePack").hidden = !packOverride || !pack || pack.source === "board" || !st || direct();
+  for (const id of ["builtIn", "pickPack", "savePack", "downloadPack"]) $(id).disabled = loadingPack;
+  renderRegion(); renderVoices();
+}
+async function uploadPack(files) {
+  const file = ext => [...files].find(f => f.name.toLowerCase().endsWith(ext));
+  const json = file(".json"), mp3 = file(".mp3");
+  if (!json || !mp3) throw Error("Choose both the JSON and MP3 files");
+  return {meta: JSON.parse(await json.text()), bytes: await mp3.arrayBuffer()};
+}
+// An HTTPS index lists {id, json, mp3} entries. Resolve relative paths against the index.
+function packURL(path, base) {
+  const url = new URL(path, base);
+  if (url.protocol !== "https:" || url.username || url.password) throw Error("Use a public HTTPS URL");
+  return url.href;
+}
+async function listPacks() {
+  const select = $("packList");
+  select.parentElement.hidden = $("downloadPack").hidden = true;
+  try {
+    const url = packURL($("packIndex").value.trim()), index = await (await fetchVoice(url)).json();
+    const entries = index.packs || index;
+    if (!Array.isArray(entries) || !entries.length) throw Error("Empty pack index");
+    select.replaceChildren(...entries.map(p => {
+      if (!p.id || !p.json || !p.mp3) throw Error("Index needs id, json and mp3");
+      const option = new Option(p.id);
+      option.json = packURL(p.json, url); option.mp3 = packURL(p.mp3, url);
+      return option;
+    }));
+    select.parentElement.hidden = $("downloadPack").hidden = false;
+  } catch (e) { console.warn(e); toast("Cannot read pack index. Check the URL and internet connection."); }
+}
+
 function sections() {
-  return [["channels", "Channels"], ["start", "Race"], ["callouts", "Callouts"], ["battery", "Battery"], ["saving", "Power saving"],
+  return [["channels", "Channels"], ["pilots", "Pilots"], ["start", "Race"], ["callouts", "Callouts"], ["battery", "Battery"], ["saving", "Power saving"],
     ...(direct() ? [["timer", "Timer"], ["leds", "LEDs and sound"], ["system", "System"]] : [["wifi", "Wi-Fi"], ["link", "Gate link"], ["update", "Firmware"]])];
 }
 function renderSettings() {
@@ -1961,12 +2374,40 @@ function renderSettings() {
           <span class="inp thr"><input type="number" min="0" max="4096" step="10" value="${d.t}" data-thr="${i}" aria-label="Trigger level ${i + 1}"><em>trigger</em></span></div>`).join("")}</div>`
       : `<p class="empty">${noChannelsYet()}</p>`}
     </section>
+    <section class="sec" id="s-pilots"><h2>Pilots</h2>
+      <p>Choose a pilot for each seat. Editing the name or colour in Channels also updates the profile. Name clips are optional. Clips up to 16 KiB sync to boards that support them when you assign a seat.</p>
+      <form class="pilot btns" id="newPilot"><span class="inp"><input required maxlength="20" placeholder="Pilot name" aria-label="New pilot name"></span>
+        <button class="btn dark">Add pilot</button></form>
+      <div id="profiles"></div><div id="assignments"></div>
+    </section>
     ${raceSection()}
-    <section class="sec" id="s-callouts"><h2>Callouts</h2><p>${canSpeak ? "This browser says each pilot's name and lap time as they pass. Keep the page open on the device with the speaker." : "This browser cannot speak, so callouts stay silent here."}</p>
+    <section class="sec" id="s-callouts"><h2>Callouts</h2><p>Keep this page open on the device with the speaker. A voice pack plays lap times offline.</p>
       ${srow("Call out passes", null, sw(c.on, 'data-call="on"', "Call out passes"))}
       ${srow("Say the lap time", "Off: only the name.", sw(c.time, 'data-call="time"', "Say the lap time"))}
-      ${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}
-      ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</section>
+      ${srow("Source", null, `<span class="inp"><select id="source" aria-label="Callout source"><option value="pack">Voice pack</option><option value="browser">Browser speech</option></select></span>`)}
+      <div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
+      <div id="packControls">
+        ${srow("Missing name clip", "If speech is unavailable, the pack calls the seat.", `<span class="inp"><select id="missingName" aria-label="Missing name clip"><option value="browser">Speak name</option><option value="seat">Call seat</option></select></span>`)}
+        ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
+        ${srow("Outdoor mode", "Make speech clearer in noisy places.", sw(c.dsp, 'data-call="dsp"', "Outdoor mode"))}
+        ${[["decGapMs", "Pause before tenths"], ["pauseMs", "Pause after name"]].map(([key, title]) =>
+          srow(title, null, `<span class="inp"><input type="number" min="0" max="1000" step="5" value="${c[key]}" data-gap="${key}" aria-label="${title}"><em>ms</em></span>`)).join("")}
+      </div>
+      ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}
+      ${srow("Voice pack", "", `<span class="btns"><input type="file" id="packFiles" accept=".json,.mp3" multiple hidden>
+        <button class="btn" id="pickPack" data-act="pickpack">Upload MP3 + JSON</button>
+        <button class="btn" id="savePack" data-act="savepack">Save to board</button>
+        <button class="btn" id="builtIn" data-act="builtin">${direct() ? "Use built-in pack" : "Use board pack"}</button></span>`, "packStatus")}
+      ${srow("GPS region", "Suggested language for this location.", `<span class="t" id="region"></span>`)}
+      <p class="note">Uploads are saved in this browser for this address. Keep a backup in case the browser clears them.</p>
+      <details class="deep"><summary>Download a voice pack</summary>
+        <p class="note">Use an HTTPS index listing each pack’s id, json and mp3. Requires internet access.</p>
+        <div class="pilot btns"><span class="inp"><input id="packIndex" type="url" aria-label="Pack index URL" placeholder="Pack index URL"></span>
+          <button class="btn" data-act="listpacks">Load list</button></div>
+        <div class="btns"><span class="inp" hidden><select id="packList" aria-label="Available packs"></select></span>
+          <button class="btn" data-act="downloadpack" id="downloadPack" hidden>Download</button></div>
+      </details>
+    </section>
     <section class="sec" id="s-battery"><h2>Battery</h2><p>The timer's own battery. Its settings are saved on the timer${direct() ? "" : " and go over the gate link, so a change shows here a couple of seconds later"}.</p>
       <div class="card" id="bstat"></div>
       ${srow("Charging", "Off: the battery is left as it is while outside power runs the timer.", sw(false, 'data-pwr="charge"', "Charging"))}
@@ -1984,7 +2425,7 @@ function renderSettings() {
       <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>
     ${updateSection()}`}
   </div></div>`;
-  renderLink(); renderWifi(); renderVoices(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks();
+  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 function savingSection() {
@@ -2947,6 +3388,7 @@ document.addEventListener("click", e => {
     const u = new URL(location); u.searchParams.set("mode", mode); u.hash = ""; history.pushState(null, "", u);
     scrollTo(0, 0); render(); return;
   }
+  if ((el = d("[data-clip]"))) { clipAction(el).catch(voiceError); return; }
   if ((el = d("[data-act]"))) {
     if (el.disabled) return;
     const a = el.dataset.act;
@@ -2961,7 +3403,15 @@ document.addEventListener("click", e => {
     else if (a === "holeshot") setFormat({holeshot: !fmtNow().holeshot});
     else if (a === "discard") { draft = null; renderSettings(); }
     else if (a === "savech") saveChannels().catch(() => {});
-    else if (a === "saytest") say(`${prefs.names[0]}, ${spoken(12340)}`);
+    else if (a === "saytest") testCallout();
+    else if (a === "pickpack") $("packFiles").click();
+    else if (a === "builtin") loadPack(true);
+    else if (a === "savepack") saveBoardPack().catch(voiceError);
+    else if (a === "listpacks") listPacks();
+    else if (a === "downloadpack") {
+      const opt = $("packList").selectedOptions[0];
+      installPack(fetchPack(opt.json, opt.mp3)).catch(e => { console.warn(e); toast("Download failed. Check the pack and connection."); });
+    }
     else if (a === "poweroff") { $("offconfirm").hidden = false; }
     else if (a === "poweroffno") { $("offconfirm").hidden = true; }
     else if (a === "poweroffyes") { $("offconfirm").hidden = true; command("cmd=poweroff").then(() => toast("The timer turns off in 10–15 s")).catch(() => {}); }
@@ -3013,7 +3463,7 @@ document.addEventListener("click", e => {
     prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); renderTiming(); return;
   }
   if ((el = d("[data-chon]"))) { const x = draft[+el.dataset.chon]; x.on = !x.on; renderSettings(); return; }
-  if ((el = d("[data-color]"))) { const i = +el.dataset.color; prefs.colors[i] = COLORS[(COLORS.indexOf(prefs.colors[i]) + 1) % COLORS.length]; savePrefs(); renderSettings(); return; }
+  if ((el = d("[data-color]"))) { const i = +el.dataset.color; editChannel(i, "color", COLORS[(COLORS.indexOf(prefs.colors[i]) + 1) % COLORS.length]); return; }
   if (d("#live")) { openPop($("pop").hidden); return; }
   if (d("[data-alerts]")) { openPop(true); return; }
   if (!d("#pop")) openPop(false);
@@ -3033,14 +3483,41 @@ document.addEventListener("toggle", e => {
   if (e.target.id === "uplogbox") upLogOpen = e.target.open;
   else if (e.target.id === "fwmanual") fwManualOpen = e.target.open;
 }, true);
+document.addEventListener("submit", e => {
+  if (e.target.id !== "newPilot") return;
+  e.preventDefault();
+  const input = e.target.querySelector("input"), name = input.value.trim();
+  if (!name) return toast("Enter a pilot name");
+  const id = `pilot-${Date.now()}`;
+  prefs.profiles.push({id, name, color: COLORS[prefs.profiles.length % COLORS.length]});
+  input.value = ""; savePrefs(); renderPilots();
+});
 document.addEventListener("change", e => {
-  const t = e.target;
-  if (t.dataset.name) { prefs.names[+t.dataset.name] = t.value.trim() || `Pilot ${+t.dataset.name + 1}`; savePrefs(); }
+  const t = e.target, row = t.closest("[data-pilot]");
+  if (row) {
+    const p = profile(row.dataset.pilot);
+    if (t.type === "file") {
+      if (t.files.length) changeClip(p.id, t.files[0]).catch(voiceError);
+      t.value = "";
+    } else {
+      p[t.dataset.field] = t.value.trim() || p[t.dataset.field];
+      t.value = p[t.dataset.field]; updateSeats(p);
+    }
+  } else if (t.dataset.seat) {
+    setSeat(+t.dataset.seat, t.value); savePrefs();
+  } else if (t.id === "packFiles" && t.files.length) {
+    installPack(uploadPack([...t.files])).catch(voiceError); t.value = "";
+  } else if (t.id === "source" || t.id === "missingName") {
+    prefs.callouts[t.id] = t.value; savePrefs(); renderPack();
+  } else if (t.dataset.gap) {
+    t.value = Math.max(0, Math.min(1000, +t.value));
+    prefs.callouts[t.dataset.gap] = +t.value; savePrefs();
+  } else if (t.dataset.name) { editChannel(+t.dataset.name, "name", t.value.trim() || `Pilot ${+t.dataset.name + 1}`); }
   else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderSettings(); }
   else if (t.dataset.thr) { const v = +t.value; if (Number.isFinite(v)) draft[+t.dataset.thr].t = v; renderSettings(); }
   else if (t.id === "upfile") { upFile(t.files[0]); t.value = ""; }
   else if (t.id === "stfile") { stFile(t.files[0]); t.value = ""; }
-  else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); speechSynthesis.cancel(); say(`${prefs.names[0]}, ${spoken(12340)}`); }
+  else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); speechSynthesis.cancel(); testCallout(); }
   else if (t.dataset.rfmt) {
     const k = t.dataset.rfmt, f = fmtNow();
     if (k === "min_lap_s") setFormat({min_lap_ms: Math.max(0, Math.min(60, Math.round(+t.value || 0))) * 1000});
@@ -3057,6 +3534,8 @@ new ResizeObserver(() => { if (view === "timing" && mode === "practice") placeKn
 
 render();
 otaPoll();
+const initialAudio = Promise.all([loadPack(), ...prefs.profiles.map(p => loadPilot(p).catch(voiceError))]);
+initialAudio.then(renderPilots);
 let lastSlots = "", lastVia = null;
 async function loop() {
   if (!uploading) await refresh();
@@ -3065,6 +3544,8 @@ async function loop() {
     lastSlots = slots; lastVia = st?.via ?? null;
     if (view === "timing") renderTiming(); else if (view === "signal") renderSignal(); else if (!draft || !st?.slots) { renderSettings(); pollHw(); }
   }
+  renderRegion();
+  prefetchSeat();
   tickSignal();
   setTimeout(loop, 250);
 }
