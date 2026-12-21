@@ -40,6 +40,9 @@ and the timer's GPS (searching at first, a fix after a minute):
 and, with --gate, the base station resting (a poll about every 2 s):
 
     curl -X POST 'http://localhost:8081/mock/idle?on=1'
+    curl -X POST 'http://localhost:8081/mock/station?old=1'       # firmware too old to update itself
+    curl -X POST 'http://localhost:8081/mock/station?fail=1'      # a new firmware does not start
+    curl -X POST 'http://localhost:8081/mock/station?version=0.1.0-alpha.4%2Bgate&id=...'   # runs that build
 
 With --gate it also runs the timer's firmware update (mock_ota.py, which
 says how to make one fail), and --published DIR stands in for GitHub.
@@ -66,6 +69,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I too
 import mock_ota  # noqa: E402
+from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
@@ -128,6 +132,11 @@ class Board:
         self.t0 = time.monotonic() - BOOT_S
         self.sim_ms = 0
         self.offline_until = 0.0
+        # The base station's own firmware; /mock/station?old=1: too old to update itself, ?fail=1: a new one does not start.
+        self.station_fw = {"version": "0.1.0-alpha.3+gate", "id": "5ac1e0f2b7d94c38", "on_trial": False}
+        self.station_old = False
+        self.station_fail = False
+        self.station_next = None   # (at, firmware): what the base station runs once it is back
         self.run = self.rng.randrange(1, 65536)
         self.session = Session()   # in the timer's RAM: gone after a restart
         self.laprf = {"client": False, "race": 0}
@@ -275,7 +284,26 @@ class Board:
 
     def station(self):
         on = self.wifi == "on"
-        return {"wifi": {"mode": self.wifi, "on": on, "ssid": "C5-Gate", "ip": "192.168.4.1", "clients": 0}}
+        out = {"wifi": {"mode": self.wifi, "on": on, "ssid": "C5-Gate", "ip": "192.168.4.1", "clients": 0}}
+        if self.station_next and time.monotonic() >= self.station_next[0]:
+            self.station_fw, self.station_next = self.station_next[1], None
+        if not self.station_old:
+            out["firmware"] = dict(self.station_fw)
+        return out
+
+    def station_flash(self, data):
+        """POST /api/station/firmware: what the base station checks, then its restart; None or why not."""
+        try:
+            parts = ota_package.parse(data)
+            image = ota_package.whole_image(data)
+        except ota_package.Error as e:
+            return str(e)
+        if image[12] | image[13] << 8 != 0x0009:
+            return "firmware for another board (the timer's?)"
+        new = {"version": parts[0][5].decode(), "id": parts[0][3].hex(), "on_trial": True}
+        self.offline_until = time.monotonic() + 1 + 6
+        self.station_next = (self.offline_until, dict(self.station_fw) if self.station_fail else new)
+        return None
 
     def hw_report(self):
         up = self.now_ms() // 1000
@@ -449,6 +477,13 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(url.query)
             b.laprf = {"client": q.get("client", ["1"])[0] != "0", "race": int(q.get("race", ["0"])[0])}
             return self.send(200, f"laprf {b.laprf}\n", "text/plain")
+        if path == "/mock/station":
+            q = parse_qs(url.query)
+            b.station_old = q.get("old", ["0"])[0] == "1"
+            b.station_fail = q.get("fail", ["0"])[0] == "1"
+            if "version" in q:
+                b.station_fw = {"version": q["version"][0], "id": q.get("id", ["0123456789abcdef"])[0], "on_trial": False}
+            return self.ok()
         if path == "/mock/idle":
             b.idle = parse_qs(url.query).get("on", ["1"])[0] != "0"
             return self.send(200, f"idle {b.idle}\n", "text/plain")
@@ -477,6 +512,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.ok(False, "an update is running")
                 data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
                 why = self.ota.load(data) if data else "need a file"
+                return self.ok(why is None, why or "")
+            if path == "/api/station/firmware" and b.gate:
+                if b.station_old:
+                    return self.send(404, "Nothing matches the given URI", "text/plain")
+                if self.ota.step not in ("idle", "done", "failed"):
+                    return self.ok(False, "the timer's update is running")
+                data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
+                why = b.station_flash(data) if data else "not an update package"
                 return self.ok(why is None, why or "")
             if path == "/api/station" and b.gate:
                 mode = self.form().get("wifi")
