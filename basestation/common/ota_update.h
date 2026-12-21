@@ -142,6 +142,16 @@ private:
     bool wantReq_ = false;
     uint16_t seq_ = 0;
     uint32_t sent_ = 0, resent_ = 0, acks_ = 0, reqs_ = 0;
+    // What the timer counted (ota::Ack::heard, badCrc), summed from its
+    // second ack on; none from a timer too old to count. Lost: pieces sent
+    // after the first ack that the timer neither heard nor got with a bad
+    // CRC, so never heard at all or unreadable when it was read.
+    uint32_t heard_ = 0, badCrc_ = 0, sentBefore_ = 0;
+    uint8_t lastHeard_ = 0, lastBadCrc_ = 0;
+    uint32_t lost() const {
+        uint32_t told = heard_ + badCrc_, sent = sent_ - sentBefore_;
+        return sent > told ? sent - told : 0;
+    }
     uint32_t rateMs_ = 0, rateBytes_ = 0;
     float rate_ = 0;   // bytes per second, smoothed
     char log_[kLogLines][96] = {};
