@@ -216,6 +216,14 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     return n;
 }
 
+const char* Link::raceHold() const {
+    if (race_ != gate::kRaceStopped) return "a race is running";
+    if (lapRFRace_) return "LiveTime runs a race: stop it first";
+    if (haveFormat_ && raceState_ == racelogic::State::Waiting)
+        return "auto-start is counting down to the next round: stop it first";
+    return nullptr;
+}
+
 bool Link::busy(uint32_t nowMs) const {
     return race_ != gate::kRaceStopped || lapRFRace_ || (haveFormat_ && raceState_ != racelogic::State::Idle) ||
            waiting_ || cmdCount_ ||

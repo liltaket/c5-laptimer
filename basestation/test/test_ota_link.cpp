@@ -427,6 +427,16 @@ static void testRefusals() {
         CHECK(a.updater.step() == base::Updater::Step::Failed && strstr(a.updater.error(), "race"));
         CHECK(t.boots == 1 && t.flash.kept.empty());
     }
+    // LiveTime runs a race at this base station: refused with that reason.
+    {
+        Timer t(650);
+        Air a(t);
+        a.link.setLapRF(true, 1);
+        loadAndStart(a);
+        a.runUpdate(60000);
+        CHECK(a.updater.step() == base::Updater::Step::Failed && strstr(a.updater.error(), "LiveTime"));
+        CHECK(t.boots == 1 && t.flash.kept.empty());
+    }
     // The timer already runs the package's image.
     {
         Timer t(700, newImage);

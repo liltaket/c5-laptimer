@@ -170,6 +170,9 @@ public:
     bool busy(uint32_t nowMs) const;
     uint16_t boot() const { return boot_; }
     uint8_t race() const { return race_; }
+    // Why a race keeps the timer from a firmware update now, or null: a
+    // round, auto-start counting down, or this base station's LapRF client.
+    const char* raceHold() const;
     uint32_t passCount() const { return nextN_ - 1; }
     const StoredPass* pass(uint32_t n) const;
     // The timer's seats once all have been read back, else null.
