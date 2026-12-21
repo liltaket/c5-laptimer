@@ -110,6 +110,7 @@ private:
     void fallback(uint32_t nowMs);
     void nextBurst();
     bool modemOk() const;
+    void keepTrial(uint32_t nowMs);
     void check(uint32_t nowMs);
     void sendStep(uint32_t nowMs);
 
@@ -132,6 +133,8 @@ private:
     bool commandSent_ = false, aborted_ = false;
     bool abortOwed_ = false;     // the timer has not shown yet that it took the abort
     uint16_t abortBoot_ = 0;     // its boot when it was told
+    uint16_t trialBoot_ = 0;     // keepTrial: the timer's boot found on a trial image, since when, last told
+    uint32_t trialSinceMs_ = 0, trialAskMs_ = 0;
     // fast and send
     air::Modulation want_ = air::kModulation, modemHas_ = air::kModulation;
     unsigned mode_ = 0, tries_ = 0, fallbacks_ = 0;

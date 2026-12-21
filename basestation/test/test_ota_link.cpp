@@ -601,6 +601,23 @@ static void testCancel() {
     CHECK(a.updater.step() == base::Updater::Step::Done && t.flash.image == newImage);
 }
 
+// Stopped in its last step, the new image on trial: nothing would keep it,
+// and the page would show "on trial" until a restart threw it away. Once it
+// has answered a while, the base station keeps it as the confirm step would.
+static void testKeptAfterStop() {
+    Timer t(1400);
+    Air a(t);
+    loadAndStart(a);
+    for (uint32_t end = a.now + 400000; a.now < end && a.updater.step() != base::Updater::Step::Confirm;) a.step();
+    CHECK(a.updater.step() == base::Updater::Step::Confirm && t.flash.trial);
+    std::string r = a.api("POST", "action=cancel");
+    CHECK(has(r, "\"ok\":true") && a.updater.step() == base::Updater::Step::Failed);
+    a.run(40000);
+    CHECK(t.flash.image == newImage && !t.flash.trial && t.flash.confirms == 1);
+    std::string s = a.api("GET", "");
+    CHECK(has(s, "\"on_trial\":false"));
+}
+
 int main() {
     Bytes k = load("test_key.pub");
     memcpy(key, k.data(), sizeof key);
@@ -618,6 +635,7 @@ int main() {
     testRolledBack();
     testRefusals();
     testCancel();
+    testKeptAfterStop();
     printf("test_ota_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

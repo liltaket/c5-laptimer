@@ -442,6 +442,24 @@ void Updater::tick(uint32_t nowMs) {
     default:
         break;
     }
+    if (!active() && !abortOwed_) keepTrial(nowMs);
+}
+
+// A timer on a trial image outside an update (one that stopped in its last
+// step, or a base station that restarted meanwhile) is kept by nothing and
+// would go back to its old image at its next restart. An image that has
+// answered over the link for kSettleMs works, so it is kept, as the confirm
+// step would, and asked again until the timer says so.
+void Updater::keepTrial(uint32_t nowMs) {
+    const ota::Info& i = link_.otaInfo();
+    if (link_.otaBoot() != link_.boot() || !i.onTrial || i.updateMode) return;
+    if (trialBoot_ != link_.boot()) trialBoot_ = link_.boot(), trialSinceMs_ = nowMs, trialAskMs_ = nowMs - kAbortAgainMs;
+    if (nowMs - trialSinceMs_ < kSettleMs || !link_.linkUp(nowMs) || link_.pendingCommands() || nowMs - trialAskMs_ < kAbortAgainMs)
+        return;
+    if (trialAskMs_ == trialSinceMs_ - kAbortAgainMs) log(nowMs, "timer still on trial: keeping its image");
+    link_.command(gate::kCmdOtaConfirm, nullptr, 0, nowMs);
+    link_.command(gate::kCmdOtaInfo, nullptr, 0, nowMs);
+    trialAskMs_ = nowMs;
 }
 
 size_t Updater::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
