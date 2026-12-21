@@ -138,7 +138,8 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .si{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
 .si > span{display:flex;align-items:center;height:16px}
 .si small.warn{color:var(--warn)} .si small.bad{color:var(--stop)}
-.si.stale,.card.stale .hero,.card.stale .facts{filter:grayscale(1);opacity:.45;transition:opacity .3s var(--ease)}   /* last known, not now */
+.pr .v.old{color:var(--ink-3)}
+.si.stale,.pb.stale > :not(.tip),.card.stale .hero,.card.stale .facts{filter:grayscale(1);opacity:.45;transition:opacity .3s var(--ease)}   /* last known, not now */
 .stalenote{margin:0;padding:10px 18px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .si small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--ink-3)}
 .stat b{display:block;width:9px;height:9px;border-radius:50%;background:var(--go)}
@@ -2138,14 +2139,16 @@ function battHero(p) {
     ${pct != null ? `<div class="pbar ${p.low ? "low" : charging(p) ? "chg" : ""}"><i style="width:${pct}%"></i></div>` : ""}
     <div class="pb-line"><span>${w.doing}</span>${p.bat_mv != null ? `<span class="t">${volt2(p.bat_mv)}</span>` : ""}</div>`;
 }
-function battSection() { const p = power(); return p ? `<section class="pb">${battHero(p)}</section>` : ""; }
+const heardAgo = () => { const s = (st?.link?.age ?? 0) / 1000; return s < 90 ? `${Math.max(1, Math.round(s))} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+const oldNote = () => online() ? "" : `<p class="tip">The timer is not heard. These values are from ${heardAgo()}.</p>`;
+function battSection() { const p = power(); return p ? `<section class="pb ${online() ? "" : "stale"}">${oldNote()}${battHero(p)}</section>` : ""; }
 // One fact under a card's hero: a label, a value, and a line under it when there is one.
 const fact = (label, value, cls = "", under = "") => `<div><small>${label}</small><b class="${cls}">${value}</b>${under ? `<span>${under}</span>` : ""}</div>`;
 const stFact = (label, cls, word, under = "") => fact(label, `<i class="st ${cls}"></i>${word}`, "", under);
 const statRow = (icon, label, value, cls = "") => `<div class="pr"><span class="ic">${icon}</span><span>${label}</span><span class="v ${cls}">${value}</span></div>`;
 function gpsRow() {
   const g = st?.timer?.gps; if (!g?.receiver) return "";
-  const s = gpsState(g); return statRow(`<span class="gp ${s.cls}">${GPSI}</span>`, "GPS", s.word[0].toUpperCase() + s.word.slice(1), s.cls === "bad" ? "bad" : "");
+  const s = gpsState(g), old = !online(); return statRow(`<span class="gp ${old ? "" : s.cls}">${GPSI}</span>`, "GPS", `${s.word[0].toUpperCase() + s.word.slice(1)}${old ? `, ${heardAgo()}` : ""}`, old ? "old" : s.cls === "bad" ? "bad" : "");
 }
 // Beside the sidebar the status panel opens up from the bottom, then keeps its top edge while it
 // stays open: a status line that grows or shrinks moves only its foot. On a phone it hangs from the top bar.
@@ -3064,7 +3067,7 @@ function pageIcon(id) {
     case "detect": return setIcon(`<path d="M3 18h4c3 0 3-12 5-12s2 12 5 12h4"/><path d="M3 11h4M17 11h4"/>`);
     case "race": return setIcon(`<path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>`);
     case "callouts": return setIcon(`<path d="M11 5 6.5 9H3v6h3.5L11 19z"/>${prefs.callouts.on ? `<path d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/>` : `<path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>`}`);
-    case "power": return battShown(p) ? battMini(p) : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
+    case "power": return battShown(p) ? `<span class="${online() ? "" : "si stale"}">${battMini(p)}</span>` : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
     case "link": return barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
     case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
     case "timer": return setIcon(`<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>`);
@@ -3080,7 +3083,7 @@ function pageSum(id) {
     case "detect": return !st || D === null ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
     case "race": return `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? (c.time ? "Names and lap times" : "Names") : "Off";
-    case "power": return !p ? "" : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : "No battery";
+    case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : "No battery";
     case "link": return st?.link ? linkQuality(st.link).word : "";
     case "update": return updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
