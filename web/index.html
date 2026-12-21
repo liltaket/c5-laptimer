@@ -2665,7 +2665,7 @@ function renderSettings() {
       <div id="profiles"></div><div id="assignments"></div>
     </section>
     ${raceSection()}
-    <section class="sec" id="s-callouts"><h2>Callouts</h2><p>Keep this page open on the device with the speaker. It calls out race starts and finishes, and each pilot's laps as they pass. A voice pack plays the laps without internet.</p>
+    <section class="sec" id="s-callouts"><h2>Callouts</h2><p>Keep this page open on the device with the speaker. It calls out race starts and finishes, and each pilot's laps as they pass. A voice pack says all of it without internet.</p>
       ${srow("Voice callouts", null, sw(c.on, 'data-call="on"', "Voice callouts"))}
       ${srow("Say the lap time", "Off: only the name.", sw(c.time, 'data-call="time"', "Say the lap time"))}
       ${srow("Source", null, `<span class="inp"><select id="source" aria-label="Callout source"><option value="pack">Voice pack</option><option value="browser">Browser speech</option></select></span>`)}
