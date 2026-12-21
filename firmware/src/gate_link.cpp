@@ -15,7 +15,7 @@ constexpr size_t kGpsBytes = 2;
 constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and milliseconds (2)
 constexpr size_t kBatPctBytes = 1;
 constexpr size_t kRefusedBytes = 3;   // the refused command's number, why, health
-constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04;   // health
+constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08;   // health
 constexpr size_t kStatusBody =
     kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
     kRefusedBytes;
@@ -291,6 +291,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             uint8_t health = i.u8();
             if (health & kReceiverKnown) out.receiverStopped.set(health & kReceiverStopped);
             out.resting = health & kResting;
+            out.olderKept = health & kOlderKept;
         }
         return true;
     case lorapkt::kTypeGateRace:
@@ -432,9 +433,11 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
     p.peak = peak;
 }
 
-bool Station::accept(const Poll& p) {
+bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
     if (!p.boot) {   // just started: what it confirmed before is still in kept_
         first_ = (uint16_t)(next_ - (full_ ? kKept : next_ - 1u));
+        olderKept_ = false;
+        while (raceFromMs && again() && (int32_t)(kept_[first_ % kKept].ms - *raceFromMs) < 0) ++first_, olderKept_ = true;
         statusLeft_ = 2;
     }
     if (p.boot == boot_) {
@@ -473,6 +476,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     now.refusedSeq = refusedSeq_;
     if (s.receiverStopped.known) now.health = (uint8_t)(kReceiverKnown | (s.receiverStopped.value ? kReceiverStopped : 0));
     if (s.resting) now.health |= kResting;
+    if (olderKept_) now.health |= kOlderKept;
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
     if (otaCmd(p.cmd)) {

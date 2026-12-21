@@ -153,6 +153,8 @@ constexpr uint32_t kWorkerStack = 6144;   // the inflater, SHA-512 and esp_ota_w
 float noiseSum;
 int noiseCount;
 uint16_t txSeq;
+uint32_t lapRFFromMs;   // when the race of the base station's LapRF client was first told
+constexpr uint32_t kLapRFToldMs = 5000;   // and how long after its start, at most
 
 void IRAM_ATTR onDio1(void*) {
     rxDone = true;
@@ -201,7 +203,10 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         break;
     case gate::kCmdLapRFRace:
         if (q.argLen != 1 || q.args[0] > 2) why = Refusal::BadArgs;
-        else race::setLinkLapRFRace(q.args[0]);
+        else {
+            if (q.args[0] && !race::lapRFRace()) lapRFFromMs = nowMs() - kLapRFToldMs;
+            race::setLinkLapRFRace(q.args[0]);
+        }
         break;
     case gate::kCmdRaceStop:
         race::stop();
@@ -362,8 +367,13 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     gate::Poll q;
     if (!station || !gate::decodePoll(d, q) || q.net != station->net()) return false;
     if (!shown.gatePolls++) ESP_LOGW(kTag, "gate: base station heard at %.0f dBm", p.rssiDbm);
+    uint8_t round;
+    uint32_t raceFromMs;
+    race::snapshot(&round, &raceFromMs);
+    bool racing = round != gate::kRaceStopped;
+    if (!racing && race::lapRFRace()) racing = true, raceFromMs = lapRFFromMs;
     portENTER_CRITICAL(&stationLock);
-    bool fresh = station->accept(q);
+    bool fresh = station->accept(q, racing ? &raceFromMs : nullptr);
     portEXIT_CRITICAL(&stationLock);
     gate::Refusal why = gate::Refusal::None;
     bool carried = fresh && execute(q, why);

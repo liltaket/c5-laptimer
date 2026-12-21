@@ -81,6 +81,10 @@ constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this i
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
 constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
 constexpr unsigned kPasses = 256;
+// A base station that starts during a race is given only the race's passes, so
+// new ones do not wait behind the old. It takes them all again, as if it had
+// just started, once there is no race and no pass for this long.
+constexpr uint32_t kOlderAfterMs = 60000;
 constexpr unsigned kPassesPerAnswer = 64;
 constexpr unsigned kCmds = 6;
 constexpr uint32_t kReadingMs = 15000;      // a timer just heard: its race is read within this
@@ -195,7 +199,9 @@ public:
     // Why a race keeps the timer from a firmware update now, or null: a
     // round, auto-start counting down, or this base station's LapRF client.
     const char* raceHold() const;
+    // The passes' numbers, from 1: they start again with a new passRun().
     uint32_t passCount() const { return nextN_ - 1; }
+    uint32_t passRun() const { return run_; }
     const StoredPass* pass(uint32_t n) const;
     // The timer's seats once all have been read back, else null.
     const gate::Slot* slots() const { return slotPages_ == kAllPages ? slots_ : nullptr; }
@@ -244,6 +250,8 @@ private:
     void noteRefusal(const gate::Reply& r);
     bool reading(uint32_t nowMs) const;
     uint32_t random();
+    bool olderDue(uint32_t nowMs) const;
+    void passesFromStart();
     void lostPoll(uint32_t nowMs);
     uint32_t latest(uint32_t nowMs) {
         if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) latestMs_ = nowMs, haveLatest_ = true;
@@ -313,6 +321,8 @@ private:
     uint32_t cycleMs_ = 0;   // from the poll before the last to the last
     uint32_t rttMs_ = 0, rttMaxMs_ = 0;   // poll to reply, the last and the longest
     uint32_t polls_ = 0, sent_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0, lostPasses_ = 0;
+    bool olderKept_ = false;     // the timer keeps passes from before the race that it has not sent
+    bool fromStart_ = false;     // the next poll names no boot, as a base station that has just started
     bool passesFrom1_ = false;   // boot_ started while this base station ran: its passes count from 1
     uint32_t lossBits_ = 0;
     unsigned lossSeen_ = 0;

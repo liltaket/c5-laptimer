@@ -146,10 +146,11 @@ static void run(uint32_t forMs) {
 
 // A poll with a command, and the timer's reply to it (none if deaf).
 static uint8_t seq = 0;
+static uint16_t boot = 77;   // the timer boot polls name
 static gate::Reply ask(uint8_t cmd = gate::kCmdNone, std::vector<uint8_t> args = {}, uint16_t ack = 0) {
     gate::Poll q;
     q.net = gate::kDefaultNet;
-    q.boot = 77;
+    q.boot = boot;
     q.ack = ack;
     q.cmd = cmd;
     q.cmdSeq = cmd ? ++seq : 0;
@@ -237,6 +238,38 @@ static void refusals() {
     seatsBusy = false;
 }
 
+// A base station that starts during a race is given only the race's passes.
+static void startsInRace() {
+    auto starts = [] {   // polls as a base station that has just started, until passes come
+        gate::Reply r;
+        uint16_t was = boot;
+        boot = 0;
+        r = ask();
+        boot = was;
+        for (int i = 0; i < 4 && r.type != lorapkt::kTypeGatePasses; ++i) r = ask();
+        return r;
+    };
+    auto olderKept = [] {
+        gate::Reply r = ask(gate::kCmdNone, {}, 3);
+        for (int i = 0; i < 8 && r.type != lorapkt::kTypeGateStatus; ++i) r = ask(gate::kCmdNone, {}, 3);
+        CHECK(r.type == lorapkt::kTypeGateStatus);
+        return r.olderKept;
+    };
+    ask(gate::kCmdNone, {}, 1);
+    lora::pass(1, nowUs, 900);
+    run(10000);
+    CHECK(ask(gate::kCmdLapRFRace, {2}).cmdAck == seq);
+    lora::pass(2, nowUs, 900);
+    ask(gate::kCmdNone, {}, 3);
+    gate::Reply r = starts();
+    CHECK(r.count == 1 && r.passes[0].id == 3);
+    CHECK(olderKept());
+    ask(gate::kCmdLapRFRace, {0}, 3);
+    r = starts();
+    CHECK(r.count == 3 && r.passes[0].id == 1);
+    CHECK(!olderKept());
+}
+
 // A chip that resets itself still answers on SPI, but hears nothing.
 static void deafChip() {
     ask();
@@ -279,6 +312,7 @@ int main() {
     lora::begin();
     run(1000);
     refusals();
+    startsInRace();
     deafChip();
     updateMode();
     printf("test_lora_task: %d checks, %d failed\n", checks, fails);

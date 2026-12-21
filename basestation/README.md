@@ -59,7 +59,9 @@ link is built so that it still feels immediate:
   so a minute or more without the link loses none. What it had to drop is
   counted (`link.lost_passes` in `/api/state`).
 - A base station that starts again reads the race session first, then gets
-  the passes the timer still keeps once more.
+  the passes the timer still keeps once more. During a race it gets only the
+  race's first, so new laps do not wait behind old ones; the rest follow once
+  no race runs and no pass has come for a minute.
 
 Each answer carries the timer's race state and, by priority, the seat
 settings that were asked for, up to five passes not yet confirmed, its
@@ -105,9 +107,11 @@ can start races and change the timer's seats.
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the
   timer's own times, every pass made since the program connected, also
-  those the link brings late after an outage, or made while the base station
-  restarted if the program is back within a minute; frequencies and trigger levels
-  set there are sent to the timer until it has them, and changes made elsewhere reach the
+  those the link brings late after an outage. A program that was away (its
+  connection dropped, or the base station restarted) also gets the passes
+  it missed, up to a minute old. Frequencies and trigger levels
+  set there are sent to the timer until it has them, also when it was off or
+  restarted meanwhile, and changes made elsewhere reach the
   program the next time it reads the seats. While the program runs a race,
   the timer stays awake and takes no update, and the page shows it and
   starts no round of its own. The live signal levels are not passed on yet.
@@ -174,7 +178,7 @@ progress, the speed and the time left:
    acknowledges; lost pieces are sent again. If the fast link drops, the
    base station goes back, switches again and goes on where it was. If the
    link stays away the update fails, but the timer waits in update mode for a
-   minute: started again by then, it goes on with the pieces it still lacks.
+   minute, unless a race starts: started again by then, it goes on with the pieces it still lacks.
 6. **Check:** the timer checks the new firmware's hash against the signed
    one and that it is a valid image for its chip.
 7. **Start the new firmware,** which runs on trial.
@@ -246,7 +250,7 @@ timer's. The station writes it to its other app slot and restarts into it.
 It keeps the new firmware once it has run 30 s and set up the modem's radio.
 One that does not get that far is
 undone by the bootloader at its next restart. It refuses an upload while the
-timer's update or a race runs. The modem is not updated this way.
+timer's update or a race runs, also one that starts during the upload. The modem is not updated this way.
 
 ## Offline voice pack and pilot clips (shared `spiffs` partition)
 

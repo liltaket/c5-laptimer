@@ -12,6 +12,8 @@
 
 #include "base_link.h"
 #include "laprf_bridge.h"
+#include "../../firmware/src/laprf_outbox.h"
+#include "../../firmware/src/laprf_usb.h"
 
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -30,6 +32,7 @@ struct Timer {
     uint8_t heard = 0;   // polls for it, as lora.cpp counts them
     racelogic::Session session;   // the timer's own race, as race.cpp runs it
     uint8_t lapRF = 0;            // the base station's LapRF client's race, as told
+    uint32_t lapRFFromMs = 0;
     int restarts = 0;
     bool knowsRestart = true, stuckSeats = false;
     bool older = false;           // answers as a timer from before the race session
@@ -49,10 +52,14 @@ struct Timer {
         if (!lorapkt::decode(data, n, pkt) || !gate::decodePoll(pkt, q) || q.net != station.net()) return 0;
         state.pollsHeard = ++heard;
         state.pollSnrQ = 6;   // 1.5 dB
-        bool fresh = station.accept(q);
+        bool racing = state.race != gate::kRaceStopped;
+        const uint32_t raceFromMs = racing ? state.raceStartMs : lapRFFromMs;
+        bool fresh = station.accept(q, racing || lapRF ? &raceFromMs : nullptr);
+        gate::SetSlot s;
+        // A seat while the one before is not applied: sent again.
+        if (fresh && gate::setSlotArgs(q, s) && !state.slotsCurrent) fresh = false;
         if (fresh) {
             uint16_t d;
-            gate::SetSlot s;
             if (gate::raceStartDelay(q, &d)) {
                 ++starts, lastDelay = d, state.race = gate::kRaceRunning, state.raceStartMs = state.nowMs + d;
                 uint8_t laps = gate::raceStartFinalLaps(q);
@@ -62,7 +69,7 @@ struct Timer {
             racelogic::Format f;
             if (!older && gate::raceFormatArgs(q, f) && !session.setFormat(f)) station.refuse(q, gate::Refusal::RoundOn);
             if (!older && q.cmd == gate::kCmdRaceClear && !session.clear()) station.refuse(q, gate::Refusal::RoundOn);
-            if (!older && q.cmd == gate::kCmdLapRFRace && q.argLen == 1) lapRF = q.args[0];
+            if (!older && q.cmd == gate::kCmdLapRFRace && q.argLen == 1) lapRF = q.args[0], lapRFFromMs = state.nowMs;
             if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped, session.stop(state.nowMs);
             if (q.cmd == gate::kCmdRestart && knowsRestart) ++restarts;
             else if (q.cmd == gate::kCmdRestart) station.refuse(q, gate::Refusal::Unknown);
@@ -761,7 +768,7 @@ static void testBridgePasses() {
     Air a(&t);
     bridge::PassFeed feed;
     std::vector<Fed> got;
-    auto take = [&]() { feed.feed(a.link, a.now, [&](uint8_t seat, uint32_t age, uint16_t) { got.push_back({seat, age}); }); };
+    auto take = [&]() { feed.feed(a.link, a.now, true, [&](uint8_t seat, uint32_t age, uint16_t) { return got.push_back({seat, age}), true; }); };
     a.run(500);
     t.station.addPass(0, t.state.nowMs - 100, 900);   // before the client connected: not its
     a.run(300);
@@ -1226,56 +1233,256 @@ static void testBridgeSeatsOutage() {
     CHECK(!mine[7].on && sync.undone() == 2 && t2.slotSets == sets);
 }
 
-// The base station restarts with a client connected: the client that comes
-// back gets the passes made meanwhile, and none it had before.
-static void testBridgePassesAfterRestart() {
+// All eight seats set at the client while the timer restarts, before it is
+// first heard, and while an update has it: none is lost.
+static void testBridgeSeatsNotLost() {
+    for (int kind = 0; kind < 7; ++kind) {
+        Timer t(68), t2(69), t3(73);
+        Air a(&t);
+        gate::Slot mine[gate::kSeats];
+        bridge::SeatSync sync;
+        auto run = [&](uint32_t ms) {
+            for (uint32_t i = 0; i < ms; ++i) {
+                a.run(1);
+                sync.run(a.link, a.now, [&](unsigned s) { return bridge::Seat{mine[s].on, mine[s].mhz, mine[s].threshold, -1}; },
+                         [&](unsigned s, const gate::Slot& g) { mine[s] = g; });
+            }
+        };
+        auto setAll = [&] {
+            for (unsigned s = 0; s < gate::kSeats; ++s) mine[s] = {true, (uint16_t)(5700 + 20 * s), 1500};
+        };
+        if (kind < 5) {   // the timer restarts this long after the change
+            const uint32_t at[] = {500, 3000, 5500, 20000, 21000};
+            run(3000);
+            a.loseUp = true;
+            setAll();
+            run(at[kind]);
+            a.timer = &t2;
+            a.loseUp = false;
+        } else if (kind == 5) {
+            a.loseUp = true;
+            run(3000);
+            setAll();
+            run(3000);
+            a.loseUp = false;
+        } else {
+            run(3000);
+            a.link.quiet(true);
+            a.timer = &t2;
+            run(3000);
+            setAll();
+            run(10000);
+            a.link.quiet(false);
+            a.timer = &t3;
+        }
+        run(40000);
+        for (unsigned s = 0; s < gate::kSeats; ++s) {
+            const gate::Slot& g = a.timer->state.slots[s];
+            CHECK(g.on && g.mhz == 5700 + 20 * s && mine[s].on && mine[s].mhz == g.mhz);
+        }
+        CHECK(sync.undone() == 0);
+    }
+}
+
+// The bridge with the LapRF core and the socket's queue, as laprf_gate.cpp
+// joins them, and the scoring program's end of the connection.
+struct Bridge {
+    struct Port : laprf::Port {
+        laprftcp::Outbox box;
+        uint64_t us = 0;
+        bool write(const uint8_t* data, size_t size) override { return box.push(data, size, us); }
+        void frequencies(const uint16_t*) override {}
+    } port;
+    laprf::Core core{port};
+    bridge::PassFeed feed;
+    uint32_t startMs;
+    bool connected = false, reads = true;
+    int drops = 0;
+    std::vector<uint8_t> in;   // what the program got
+    explicit Bridge(uint32_t nowMs) : startMs(nowMs) {
+        tick(nowMs);
+        core.begin(port.us, true, 0, 3200, true);
+    }
+    void tick(uint32_t nowMs) { port.us = 3600ull * 1000000 + (uint64_t)(nowMs - startMs) * 1000; }
+    void open(uint32_t nowMs) {
+        port.box.open(port.us);
+        connected = true;
+        feed.connected(nowMs);
+    }
+    void close() {
+        port.box.close();
+        connected = false;
+    }
+    void setClock(uint64_t epochMs) {
+        uint8_t p[10] = {2, 8}, f[64];
+        memcpy(p + 2, &epochMs, 8);
+        core.injectFrame(f, laprf::encodeFrame(0xDA0C, p, sizeof p, f, sizeof f, true), port.us);
+    }
+    void step(Air& a) {
+        tick(a.now);
+        if (!connected) feed.disconnected();
+        feed.feed(a.link, a.now, core.timeSet(), [&](uint8_t seat, uint32_t age, uint16_t peak) {
+            if (port.box.stats().pending >= bridge::kPassingsAhead) return false;
+            core.reportPass(seat, port.us - (uint64_t)age * 1000, peak);
+            return true;
+        });
+        if (!connected) return port.box.expire(port.us);
+        if (a.now % 5) return;
+        auto send = [](void* c, const uint8_t* d, size_t n) {
+            Bridge* b = (Bridge*)c;
+            if (!b->reads) return 0;
+            b->in.insert(b->in.end(), d, d + n);
+            return (int)n;
+        };
+        auto r = port.box.pump(send, this);
+        if (r == laprftcp::Outbox::Result::Overflow || r == laprftcp::Outbox::Result::Failed) ++drops, close();
+    }
+    void run(Air& a, uint32_t ms) {
+        for (uint32_t i = 0; i < ms; ++i) a.run(1), step(a);
+    }
+    struct Got {
+        uint8_t seat = 0;
+        uint64_t us = 0;
+    };
+    std::vector<Got> passes() const {
+        std::vector<Got> out;
+        std::vector<uint8_t> f;
+        bool escape = false;
+        for (uint8_t b : in) {
+            if (b == 0x5A) f.clear();
+            else if (b == 0x5C) escape = true;
+            else if (b != 0x5B) f.push_back(escape ? (uint8_t)(b - 0x40) : b), escape = false;
+            else if (f.size() > 6 && (f[4] | f[5] << 8) == 0xDA09) {
+                Got g;
+                for (size_t i = 6; i + 1 < f.size(); i += 2u + f[i + 1]) {
+                    if (f[i] == 1) g.seat = f[i + 2];
+                    if (f[i] == 2) memcpy(&g.us, &f[i + 2], 8);
+                }
+                out.push_back(g);
+            }
+        }
+        return out;
+    }
+};
+
+// The program's connection drops for a while in a heat: it gets every pass,
+// once and in order, also more than the socket's queue holds.
+static void testBridgeClientBack() {
+    for (unsigned missed : {1u, 2u, 30u}) {
+        Timer t(70);
+        Air a(&t);
+        Bridge b(a.now);
+        b.run(a, 1500);
+        b.open(a.now);
+        b.run(a, 500);
+        t.station.addPass(7, t.state.nowMs, 900);
+        b.run(a, 1000);
+        b.close();
+        for (unsigned i = 0; i < missed; ++i) {
+            b.run(a, 1200);
+            t.station.addPass((uint8_t)(i % 7), t.state.nowMs, 900);
+        }
+        b.run(a, 1000);
+        b.open(a.now);
+        b.run(a, 3000);
+        t.station.addPass(6, t.state.nowMs + 1, 900);
+        b.run(a, 1500);
+        std::vector<Bridge::Got> got = b.passes();
+        CHECK(got.size() == missed + 2 && b.drops == 0);
+        for (unsigned i = 0; i < missed && i + 1 < got.size(); ++i) CHECK(got[i + 1].seat == i % 7 + 1);
+        for (unsigned i = 1; i < got.size(); ++i) CHECK(got[i].us > got[i - 1].us);
+        // Gone longer than the missed passes are kept for: the old ones are nobody's.
+        b.close();
+        t.station.addPass(1, t.state.nowMs, 900);
+        b.run(a, bridge::kMissedMs + 2000);
+        t.station.addPass(2, t.state.nowMs, 900);
+        b.run(a, 3000);
+        b.open(a.now);
+        b.run(a, 3000);
+        got = b.passes();
+        CHECK(got.size() == missed + 3 && got.back().seat == 3);
+    }
+    // A program that reads nothing for a while is not flooded.
     Timer t(70);
     Air a(&t);
-    std::vector<Fed> got;
-    bridge::PassFeed feed;
-    auto take = [&got](bridge::PassFeed& f, Air& air) {
-        f.feed(air.link, air.now, [&](uint8_t seat, uint32_t age, uint16_t) { got.push_back({seat, age}); });
-    };
-    a.run(500);
-    feed.connected(a.now);
-    t.station.addPass(1, t.state.nowMs, 900);
-    a.run(500);
-    take(feed, a);
-    CHECK(got.size() == 1);
-    bridge::Mark mark = feed.mark();
-    for (bool client : {true, false}) {   // the second time none was connected before
-        got.clear();
-        Timer again = t;
-        Air b(&again);
-        b.now = a.now;
-        again.station.addPass(2, again.state.nowMs, 900);   // while it starts
-        bridge::PassFeed after;
-        mark.client = client;
-        after.resume(mark, b.now);
-        for (int i = 0; i < 3000; ++i) b.run(1), take(after, b);
-        CHECK(got.empty());   // kept for the client
-        after.connected(b.now);
-        again.station.addPass(3, again.state.nowMs, 900);
-        for (int i = 0; i < 1000; ++i) b.run(1), take(after, b);
-        CHECK(got.size() == (client ? 2u : 1u) && got.back().seat == 3);
-        CHECK(!client || (got[0].seat == 2 && got[0].ageMs >= 2900));
-    }
-    // No client comes back in time: the passes from before are nobody's.
-    got.clear();
-    Air c(&t);
-    c.now = a.now;
-    bridge::PassFeed late;
+    Bridge b(a.now);
+    b.run(a, 1500);
+    b.open(a.now);
+    b.reads = false;
+    for (unsigned i = 0; i < 20; ++i) t.station.addPass((uint8_t)(i % 8), t.state.nowMs + i * 200, 900);
+    b.run(a, 2500);
+    CHECK(b.connected);
+    b.reads = true;
+    b.run(a, 4000);
+    CHECK(b.passes().size() == 16 && b.drops == 0);   // 4 are within the minimum lap of the seat's last
+}
+
+// The base station restarts with a program connected, perhaps twice: the
+// program that comes back gets the passes made meanwhile, at its own clock's
+// times, and none it had before.
+static void testBridgePassesAfterRestart() {
+    for (unsigned missed : {0u, 2u, 12u, 20u})
+        for (int kind = 0; kind < 4; ++kind) {   // plain, two restarts, no pass before, the timer restarted too
+            Timer first(70), second(71);
+            Timer* t = &first;
+            Air a(t);
+            Bridge b(a.now);
+            b.run(a, 1500);
+            b.open(a.now);
+            b.run(a, 300);
+            if (kind != 2) t->station.addPass(7, t->state.nowMs, 900);
+            b.run(a, 2000);
+            CHECK(b.passes().size() == (kind == 2 ? 0u : 1u));
+            if (kind == 3) t = &second;
+            bridge::Mark mark = b.feed.mark();
+            Air air2(t);
+            air2.now = a.now;
+            Air* air = &air2;
+            Bridge after(air->now);
+            after.feed.resume(mark);
+            after.run(*air, 2000);
+            Air air3(t);
+            Bridge again(air->now);
+            Bridge* now = &after;
+            if (kind == 1) {
+                again.feed.resume(after.feed.mark());
+                air3.now = air->now;
+                air = &air3;
+                now = &again;
+            }
+            for (unsigned i = 0; i < missed; ++i) {
+                t->station.addPass((uint8_t)(i % 7), t->state.nowMs, 900);
+                now->run(*air, 1200);
+            }
+            uint32_t lastMs = t->state.nowMs - 1200;
+            now->run(*air, 2000);
+            now->open(air->now);
+            now->run(*air, 300);
+            CHECK(now->passes().empty());   // the program has not set the clock yet
+            now->setClock(1798000000000ull);
+            uint32_t setMs = t->state.nowMs;
+            now->run(*air, 2000);
+            std::vector<Bridge::Got> got = now->passes();
+            CHECK(got.size() == missed && now->drops == 0);
+            for (unsigned i = 0; i < got.size(); ++i) {
+                CHECK(got[i].seat == i % 7 + 1);
+                int64_t want = 1798000000000000ll - ((int64_t)(setMs - lastMs) + (int64_t)(missed - 1 - i) * 1200) * 1000;
+                CHECK(llabs((int64_t)got[i].us * (got[i].us < 100000000000000ull ? 1000 : 1) - want) < 100000);
+            }
+        }
+    // A program that never sets the clock gets them all the same.
+    Timer t(72);
+    Air a(&t);
+    Bridge b(a.now);
+    bridge::Mark mark;
     mark.client = true;
-    t.station.addPass(2, t.state.nowMs, 900);
-    late.resume(mark, c.now);
-    c.run(bridge::kResumeMs + 1000);
-    take(late, c);
-    late.connected(c.now);
-    take(late, c);
-    CHECK(got.empty());
-    c.run(500);
-    take(late, c);
-    CHECK(got.empty());
+    b.feed.resume(mark);
+    b.run(a, 1500);
+    t.station.addPass(1, t.state.nowMs, 900);
+    b.run(a, 500);
+    b.open(a.now);
+    b.run(a, bridge::kClockWaitMs + 500);
+    CHECK(b.passes().size() == 1);
 }
 
 // A round's state and its start are told together: never a staged round with
@@ -1303,6 +1510,74 @@ static void testStartToldWithState() {
         }
         CHECK(seen && !wrong);
     }
+}
+
+// A base station that starts during a race, the timer keeping 256 passes it
+// had before: a new pass comes at once, with the race's; the old ones follow
+// when the race is over, and then all are there once, in order.
+static void testRestartInRace() {
+    for (bool lapRF : {false, true})
+        for (unsigned loss : {0u, 20u}) {
+            Timer t(72);
+            t.state.nowMs = 1000 + 50000;
+            uint32_t from = t.state.nowMs - 10000;
+            for (unsigned i = 0; i < 300; ++i) {
+                t.station.addPass((uint8_t)(i % 8), i < 290 ? 1000 + i * 100 : from + i, 900);
+                gate::Poll had;
+                had.boot = 72;
+                had.ack = (uint16_t)(i + 1);
+                t.station.accept(had);
+            }
+            if (lapRF) t.lapRF = 2, t.lapRFFromMs = from;
+            else t.state.race = gate::kRaceRunning, t.state.raceStartMs = from;
+            Air a(&t, air::kModulation);
+            a.loss = loss;
+            a.rnd = 7919;
+            while (!a.link.boot()) a.run(1);
+            t.station.addPass(3, t.state.nowMs, 900);
+            uint32_t made = a.now;
+            while (a.now - made < 60000 && (!a.link.passCount() || a.link.pass(a.link.passCount())->pass.id != 301)) a.run(1);
+            CHECK(a.now - made < (loss ? 8000u : 4000u));
+            CHECK(a.link.passCount() == 11 && a.link.pass(1)->pass.id == 291 && a.link.lostPasses() == 0);
+            if (lapRF) a.link.setLapRF(true, 2);
+            uint32_t run = a.link.passRun();
+            a.run(base::kOlderAfterMs + 20000);
+            CHECK(a.link.passCount() == 11 && a.link.passRun() == run);   // still racing
+            t.lapRF = 0;
+            t.state.race = gate::kRaceStopped;
+            a.link.setLapRF(false, 0);
+            a.run(60000);
+            CHECK(a.link.passRun() != run && a.link.passCount() == gate::Station::kKept && a.link.lostPasses() == 0);
+            for (uint32_t n = 1; n <= a.link.passCount(); ++n) CHECK(a.link.pass(n)->pass.id == 45 + n);
+            run = a.link.passRun();
+            a.run(2 * base::kOlderAfterMs);
+            CHECK(a.link.passRun() == run);   // once
+        }
+}
+
+// Command numbers wrap: the one the timer names in its last refusal is left
+// out, so a refusal is never taken for another command's.
+static void testRefusedNumberSkipped() {
+    Timer t(66);
+    Air a(&t);
+    a.run(1500);
+    t.knowsRestart = false;
+    unsigned told = 0;
+    for (unsigned gap : {0u, 125u, 126u, 127u, 128u, 129u}) {   // stops between two refusals, a read of the race after each: 255 numbers
+        for (unsigned i = 0; i < gap; ++i) a.api("POST", "/api/cmd", "cmd=stop"), a.run(200);
+        CHECK(has(a.api("GET", "/api/state", ""), told ? "refused the restart" : "\"error\":null"));
+        uint32_t before = a.link.failedCommands();
+        a.api("POST", "/api/cmd", "cmd=restart");
+        a.run(500);
+        CHECK(a.link.failedCommands() == before + 1);
+        ++told;
+    }
+    // One too old to say so is not asked.
+    Timer old(67);
+    old.older = true;
+    a.timer = &old;
+    a.run(3000);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=restart"), "older firmware"));
 }
 
 // A base station that starts during a round: until the race is read a page is
@@ -1405,6 +1680,10 @@ int main() {
     testBridgeSeats();
     testBridgeSeatsOutage();
     testBridgePassesAfterRestart();
+    testBridgeClientBack();
+    testBridgeSeatsNotLost();
+    testRestartInRace();
+    testRefusedNumberSkipped();
     testStartToldWithState();
     testReadingAfterRestart();
     testEveryLostCommand();

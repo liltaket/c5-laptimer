@@ -280,15 +280,19 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     uint32_t gap = !linkUp(nowMs) ? kSearchGapMs : (busy(nowMs) || cmdCount_) ? kPollGapMs : kIdleGapMs;
     if (polls_ && nowMs - endMs_ < gap) return 0;
 
+    if (olderDue(nowMs)) passesFromStart();
     gate::Poll p;
     p.net = net_;
-    p.boot = boot_;
+    p.boot = fromStart_ ? 0 : boot_;
     p.ack = lastId_;
     // Commands wait for the first reply: it tells which sequence numbers the
     // timer has already used.
     if (cmdCount_ && boot_) {
         Cmd& c = cmds_[0];
         if (!c.seq) {
+            // Not the number the timer names in its last refusal, which
+            // would be taken for this one's, or this one's for that.
+            if (nextSeq_ == refusedSeen_) nextSeq_ = nextSeq_ == 255 ? 1 : nextSeq_ + 1;
             c.seq = nextSeq_;
             nextSeq_ = nextSeq_ == 255 ? 1 : nextSeq_ + 1;
         }
@@ -306,6 +310,19 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     sentMs_ = nowMs;
     ++polls_;
     return n;
+}
+
+bool Link::olderDue(uint32_t nowMs) const {
+    return olderKept_ && !fromStart_ && !quiet_ && !updating_ && !raceHold() && linkUp(nowMs) &&
+           nowMs - bootAtMs_ >= kOlderAfterMs && (!havePassMs_ || nowMs - lastPassMs_ >= kOlderAfterMs);
+}
+
+void Link::passesFromStart() {
+    olderKept_ = passesFrom1_ = false;
+    fromStart_ = true;
+    lastId_ = 0;
+    nextN_ = 1;
+    run_ = random();
 }
 
 const char* Link::raceHold() const {
@@ -363,6 +380,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         if (lossSeen_ < 32) ++lossSeen_;
     }
     awaiting_ = false;
+    fromStart_ = false;
     ++replies_;
     lastReplyIdle_ = !busy(nowMs);   // the pace this poll went out at
     lastReplyMs_ = endMs_ = nowMs;
@@ -380,6 +398,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         memset(done_, 0, sizeof done_);
         refusedSeen_ = 0;
         slotPages_ = slotsStale_ = 0;
+        olderKept_ = false;
         bootAtMs_ = nowMs;
         haveStatus_ = false;
         haveLevels_ = false;
@@ -448,6 +467,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         receiverStopped_ = r.receiverStopped;
         resting_ = hw::Opt<bool>();
         if (r.haveRefused) resting_.set(r.resting);
+        olderKept_ = r.olderKept;
         haveStatus_ = true;
         haveLevels_ = r.haveLevels;
         havePower_ = r.havePower;
@@ -575,6 +595,8 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         ok = command(gate::kCmdRaceClear, nullptr, 0, nowMs, true);
     } else if (!strcmp(name, "restart")) {
         if (const char* why = raceHold()) return error(why, out, cap, len);
+        // It would confirm the command and do nothing.
+        if (haveStatus_ && !resting_.known) return error("the timer cannot be restarted from here (older firmware)", out, cap, len);
         ok = command(gate::kCmdRestart, nullptr, 0, nowMs, true);
     } else if (!strcmp(name, "stop")) {
         ok = command(gate::kCmdRaceStop, nullptr, 0, nowMs, true);

@@ -27,9 +27,11 @@
 //                refused: its cmdSeq (0 none) and the Refusal, then health:
 //                bit 0 set when bit 1 is known, bit 1 the 5.8 GHz receiver
 //                has stopped, bit 2 the timer rests (rest.h: the levels
-//                stand still). Older timers stop before any of these, and
-//                newer timers may append more bytes after it (ignored by
-//                older base stations that accept longer status packets).
+//                stand still), bit 3 the timer keeps passes from before the
+//                race that the base station, started during it, was not
+//                given. Older timers stop before any of these, and newer
+//                timers may append more bytes after it (ignored by older
+//                base stations that accept longer status packets).
 //                Base stations from before the race session refuse longer
 //                statuses: update the base station before the timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
@@ -227,6 +229,7 @@ struct Reply {
     Refusal refused = Refusal::None;
     hw::Opt<bool> receiverStopped;
     bool resting = false;
+    bool olderKept = false;
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];
@@ -293,8 +296,10 @@ public:
     // A poll for this network: takes its ack. True if its command is new
     // and must be carried out now (then call done(), even if it failed). A
     // base station that has just started (it names no boot) gets the passes
-    // still kept once more.
-    bool accept(const Poll& p);
+    // still kept once more; while a race runs only those from raceFromMs on
+    // and any no base station has had, so that a new pass does not wait
+    // behind the old. The status says so (olderKept).
+    bool accept(const Poll& p, const uint32_t* raceFromMs = nullptr);
     // Whether the reply to p can be the one its command asks for: else the
     // command is not done yet, and the base station sends it again.
     bool answers(const Poll& p, const State& s) const;
@@ -326,6 +331,7 @@ private:
     uint16_t next_ = 1;    // id of the next pass
     uint16_t first_ = 1;   // oldest id not yet confirmed
     uint32_t dropped_ = 0;
+    bool olderKept_ = false;    // see accept()
     bool full_ = false;         // every place in kept_ holds a pass
     uint16_t confirmed_ = 0;    // the newest id a base station has confirmed
     Pass kept_[kKept];

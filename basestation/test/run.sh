@@ -14,7 +14,7 @@ flags=(-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno
 "$CXX" "${flags[@]}" common/modem_frame.cpp ../firmware/src/lora_air.cpp test/test_modem_frame.cpp -o "$out/test_modem_frame"
 "$CXX" "${flags[@]}" common/base_link.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp \
-    test/test_base_link.cpp -o "$out/test_base_link"
+    ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_base_link.cpp -o "$out/test_base_link"
 "$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz common/ota_update.cpp common/base_link.cpp \
     ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp ../firmware/src/lora_air.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/ota_proto.cpp \

@@ -22,41 +22,43 @@ static_assert(kTellRaceAgainMs * 2 < gate::kLapRFRaceForgetMs, "told again befor
 // the link is down.
 inline bool clientsPass(uint32_t localMs, uint32_t connectedAtMs) { return (int32_t)(localMs - connectedAtMs) >= 0; }
 
-// The link's passes for the client, each once: those of the timer's current
-// boot made since the client connected, however late the link brings them.
-// A client that connects again gets none twice.
-// The last pass looked at and whether a client was connected, kept over a
-// restart of the base station.
+// The last pass looked at for a client, kept over a restart of the base
+// station; client: one has been connected.
 struct Mark {
-    uint16_t boot = 0, id = 0;
+    uint16_t boot = 0, id = 0;   // id 0: none yet of this timer boot
     bool client = false;
 };
-constexpr uint32_t kResumeMs = 60000;   // a client that comes back this soon after the start is the one from before
+constexpr uint32_t kMissedMs = 60000;      // a client that comes back gets the passes it missed made this long before, at most
+constexpr unsigned kPassingsAhead = 4;     // passes given to the client's socket before it has taken the first: its queue holds 8
+constexpr uint32_t kClockWaitMs = 2000;    // they wait this long for it to set the clock, which their times go by
 
+// The link's passes for the client, each once: those made since it connected,
+// however late the link brings them, and those it missed while it was gone or
+// the base station restarted. The first client gets none from before it. No
+// pass is looked at while no client is connected: they wait in the link's ring.
 class PassFeed {
 public:
     void connected(uint32_t nowMs) {
         connectedAtMs_ = nowMs;
-        resuming_ = holding_;   // the first since the start goes on where it was; a later one starts anew
-        holding_ = false;
-        mark_.client = true;
+        back_ = mark_.client;
+        mark_.client = connected_ = true;
     }
-    void disconnected() { mark_.client = false; }
-    // After a restart with a client connected: its passes made since are held
-    // for it until it is back.
-    void resume(const Mark& m, uint32_t nowMs) {
-        if (!m.client || !m.boot) return;
-        before_ = m;
-        startMs_ = nowMs;
-        holding_ = true;
-    }
+    void disconnected() { connected_ = false; }
+    // After a restart of the base station: where its client was.
+    void resume(const Mark& m) { mark_ = m; }
     const Mark& mark() const { return mark_; }
-    // report(seat, ageMs, peak) for each new pass, its age on this clock;
-    // stops at one it cannot place yet (no clock from this timer boot).
-    template <class Report>
-    void feed(const base::Link& link, uint32_t nowMs, Report report) {
-        if (holding_ && nowMs - startMs_ < kResumeMs) return;
-        holding_ = false;
+    // take(seat, ageMs, peak) for each new pass, its age on this clock; false
+    // if it cannot be taken now: it comes again. Stops at one it cannot place
+    // yet (no clock from this timer boot). clockSet: the client has set the
+    // clock.
+    template <class Take>
+    void feed(const base::Link& link, uint32_t nowMs, bool clockSet, Take take) {
+        if (!connected_ || !link.boot()) return;
+        if (run_ != link.passRun()) {   // the link gets the timer's passes from the start again
+            run_ = link.passRun();
+            next_ = 1;
+        }
+        if (mark_.boot != link.boot()) mark_.boot = link.boot(), mark_.id = 0;   // a timer start: its passes count from 1
         for (; next_ <= link.passCount(); ++next_) {
             const base::StoredPass* p = link.pass(next_);
             if (!p) continue;   // fell out of the link's ring
@@ -64,29 +66,31 @@ public:
                 ++skipped_;
                 continue;
             }
+            if (mark_.id && (int16_t)(p->pass.id - mark_.id) <= 0) continue;   // it had this one
             uint32_t localMs;
             if (!link.toLocalMs(p->pass.ms, &localMs)) return;   // no clock yet: try again
-            mark_.boot = p->boot;
-            mark_.id = p->pass.id;
-            bool missed = resuming_ && p->boot == before_.boot && (int16_t)(p->pass.id - before_.id) > 0;
-            if (!missed && (!mark_.client || !clientsPass(localMs, connectedAtMs_))) {
+            bool missed = !clientsPass(localMs, connectedAtMs_);
+            if (missed && (!back_ || connectedAtMs_ - localMs > kMissedMs)) {
                 ++skipped_;
-                continue;
+            } else {
+                if (missed && !clockSet && nowMs - connectedAtMs_ < kClockWaitMs) return;
+                uint32_t age = nowMs - localMs;
+                if ((int32_t)age < 0) age = 0;   // a few ms ahead from jitter
+                if (!take(p->pass.seat, age, p->pass.peak)) return;
             }
-            uint32_t age = nowMs - localMs;
-            if ((int32_t)age < 0) age = 0;   // a few ms ahead from jitter
-            report(p->pass.seat, age, p->pass.peak);
+            mark_.id = p->pass.id;
         }
     }
     uint32_t skipped() const { return skipped_; }
 
 private:
     uint32_t next_ = 1;   // the link's number of the next pass to look at
+    uint32_t run_ = 0;    // of these numbers (Link::passRun)
     uint32_t connectedAtMs_ = 0;
     uint32_t skipped_ = 0;
-    Mark mark_, before_;
-    bool holding_ = false, resuming_ = false;
-    uint32_t startMs_ = 0;
+    Mark mark_;
+    bool connected_ = false;
+    bool back_ = false;   // the client connected is not the first
 };
 
 // A seat as both sides can say it; frequency and trigger level only count
@@ -99,9 +103,10 @@ struct Seat {
     bool operator!=(const Seat& o) const { return on != o.on || (on && (mhz != o.mhz || t != o.t)); }
 };
 
-// Keeps the client's seats and the timer's the same: the side that changed
-// one since they last agreed wins. A change for the timer is asked again
-// until the timer has confirmed it, as the link gives a command up after
+// Keeps the client's seats and the timer's the same: a change at the client
+// goes to the timer, also one made while no timer is heard or while it
+// restarts, else the client takes the timer's. A change for the timer is asked
+// again until the timer has confirmed it, as the link gives a command up after
 // base::kCmdExpireMs; confirmed but not made, it is undone at the client.
 class SeatSync {
 public:
@@ -110,11 +115,17 @@ public:
     static constexpr unsigned kLeaveFree = 3;     // places in the link's queue left for others
 
     // mine(seat) is the client's Seat; show(seat, slot) gives it the timer's.
+    // The seats at the first call are nobody's wish: the timer's go first,
+    // also over a client that asks for exactly those before a timer is heard.
     template <class Mine, class Show>
     void run(base::Link& link, uint32_t nowMs, Mine mine, Show show) {
-        if (link.boot() != boot_) {   // a timer start: its seats are read again
+        if (!started_) {
+            started_ = true;
+            for (unsigned i = 0; i < gate::kSeats; ++i) agreed_[i] = mine(i);
+        }
+        if (link.boot() != boot_) {   // a timer start: its seats are read again, and nothing asked before holds
             boot_ = link.boot();
-            for (bool& k : known_) k = false;
+            for (bool& a : asking_) a = false;
         }
         const gate::Slot* slots = link.slots();
         if (!slots) return;
@@ -123,17 +134,8 @@ public:
             auto take = [&] {
                 show(i, slots[i]);
                 agreed_[i] = timer;
-                known_[i] = true;
                 asking_[i] = false;
             };
-            if (!known_[i] && asking_[i]) {   // not carried out before the timer restarted
-                known_[i] = true;
-                asking_[i] = false;
-                agreed_[i] = timer;
-            } else if (!known_[i]) {
-                take();
-                continue;
-            }
             if (asking_[i]) {
                 if (!(timer != asked_[i])) {
                     asking_[i] = false;
@@ -149,12 +151,15 @@ public:
                     asking_[i] = false;   // never got there
                 }
             }
-            if (timer != agreed_[i]) {   // changed on the timer or its page
+            if (!(wanted != timer)) {
+                agreed_[i] = wanted;
+                continue;
+            }
+            if (!(wanted != agreed_[i])) {   // changed on the timer or its page
                 ++fromTimer_;
                 take();
                 continue;
             }
-            if (!(wanted != agreed_[i])) continue;
             gate::Poll p;
             p.cmd = gate::kCmdSetSlot;
             p.argLen = 7;
@@ -181,7 +186,7 @@ public:
 
 private:
     uint16_t boot_ = 0;
-    bool known_[gate::kSeats] = {}, asking_[gate::kSeats] = {};
+    bool started_ = false, asking_[gate::kSeats] = {};
     Seat agreed_[gate::kSeats], asked_[gate::kSeats];
     uint32_t askedMs_[gate::kSeats] = {}, sets_[gate::kSeats] = {};
     uint32_t toTimer_ = 0, fromTimer_ = 0, undone_ = 0;

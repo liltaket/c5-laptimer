@@ -65,19 +65,20 @@ void followClient(uint32_t nowMs) {
     if (c != connection) {
         connection = c;
         passes.connected(nowMs);
-        clientRace = 0;   // the last client's
     }
     bool connected = laprftcp::clientConnected();
     if (!connected) passes.disconnected();
-    uint8_t race = connected ? clientRace : 0;
-    link->setLapRF(connected, race);
-    if (teller.due(race, link->boot(), nowMs) && link->command(gate::kCmdLapRFRace, &race, 1, nowMs))
-        teller.told(race, link->boot(), nowMs);
+    core.setClient(connected, nowUs());   // its race goes on for a while, for it to come back to
+    link->setLapRF(connected, clientRace);
+    if (teller.due(clientRace, link->boot(), nowMs) && link->command(gate::kCmdLapRFRace, &clientRace, 1, nowMs))
+        teller.told(clientRace, link->boot(), nowMs);
 }
 
 void reportPasses(uint32_t nowMs, uint64_t now) {
-    passes.feed(*link, nowMs, [now](uint8_t seat, uint32_t ageMs, uint16_t peak) {
+    passes.feed(*link, nowMs, core.timeSet(), [now](uint8_t seat, uint32_t ageMs, uint16_t peak) {
+        if (laprftcp::passingsWaiting() >= bridge::kPassingsAhead) return false;
         if (core.reportPass(seat, now - (uint64_t)ageMs * 1000, peak)) ++reported;
+        return true;
     });
     kept.mark = passes.mark();
 }
@@ -91,7 +92,7 @@ void begin(base::Link& l) {
     core.setDecoderId(laprf::decoderIdFromMac(mac));
     core.onRaceState = onRaceState;
     core.begin(nowUs(), true, 0, 3200, true);   // LiveTime's escapes, as the timer
-    if (kept.magic == kMagic) passes.resume(kept.mark, millis());
+    if (kept.magic == kMagic) passes.resume(kept.mark);
     kept.magic = kMagic;
     laprftcp::begin(kTcpPriority);
 }
