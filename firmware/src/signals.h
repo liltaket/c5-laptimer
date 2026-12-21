@@ -3,6 +3,8 @@
 //
 //   LEDs:   lab > self-test walk > turning off > race start/stop > pass flash >
 //           boot sweep > error pattern > charge gauge > idle colour
+//   The idle colour only on outside power: on the battery (or before the
+//   power source is known) the ring stays dark when nothing happens.
 //   buzzer: self-test tones > race start/stop > ready chime > pass beep
 //
 // Errors, worst first: low battery (red double blink), the timing radio
@@ -89,6 +91,7 @@ struct Status {
     bool offline = false;
     bool baseLost = false;   // a base station polled this timer, and has stopped
     bool turningOff = false;
+    bool battery = false;   // on the battery, or the source not known yet: no idle colour
     Charge charge = Charge::None;
     int8_t batPct = -1;   // -1: unknown, then the whole ring pulses
     Lights lights = Lights::All;

@@ -131,12 +131,17 @@ def blob(data):
 
 def publish(a):
     image = Path(a.image).read_bytes()
-    elf_id = ota_package.app_info(image)[0].hex()
+    elf_id, version = ota_package.app_info(image)
+    elf_id, version = elf_id.hex(), version.decode(errors="replace")
     commit = source_commit(a.allow_dirty)
     head, latest, packages = published(a.remote)
     if latest and latest.get("id") == elf_id:
         sys.exit(f"{elf_id} is already the latest published")
     history = latest.get("history", []) if latest else []
+    # The page shows the version: two builds by one name could not be told
+    # apart, and an older one would look like the newest.
+    if any(h.get("version") == version for h in history):
+        sys.exit(f"{version} is already published as another build: raise PROJECT_VER in CMakeLists.txt")
     order = [h["id"] for h in history if h.get("id") in packages]
     order += [i for i in packages if i not in order]
     bases = []
