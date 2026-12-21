@@ -693,6 +693,10 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         const char* why = settings ? detectjson::changeFromForm(form, &change)
                                    : detectjson::calibrationFromForm(form, seatsOn_, &change);
         if (why) return error(why, out, cap, len);
+        if (change.calibrate && change.step != detect::Step::Cancel) {   // as the timer refuses it
+            if (lapRFRace_) return error("LiveTime runs a race: stop it first", out, cap, len);
+            if (roundOn()) return error("a round is staged or runs: stop it first", out, cap, len);
+        }
         if (settings) {
             uint8_t a[gate::kDetectArgs];
             gate::detectArgs(change, a);

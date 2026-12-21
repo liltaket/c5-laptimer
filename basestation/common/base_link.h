@@ -19,7 +19,8 @@
 //                             (without delay the timer's format's random
 //                             one) | cmd=format&... | cmd=session
 //                             (firmware/src/race_json.h) | cmd=detect&... |
-//                             cmd=calibrate&... (firmware/src/detect_json.h) |
+//                             cmd=calibrate&... (firmware/src/detect_json.h; a step
+//                             other than cancel not while a race runs) |
 //                             cmd=restart (the timer; not while a race runs)
 //
 // detect in /api/state: the timer's pass detection (detect_json.h), its

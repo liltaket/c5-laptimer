@@ -1035,6 +1035,23 @@ static void testDetect() {
     CHECK(has(s, "\"cal\":\"floor\""));
     a.api("POST", "/api/cmd", "cmd=calibrate&seat=1&step=fly", &status);   // seat 2 is off
     CHECK(status == 400);
+    // Not during a race, but one under way can be cancelled, and settings changed.
+    const char* const steps[] = {"cmd=calibrate&seat=0&step=floor", "cmd=calibrate&seat=0&step=fly"};
+    a.link.setLapRF(true, 2);
+    for (const char* step : steps) CHECK(has(a.api("POST", "/api/cmd", step), "LiveTime runs a race"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=0&step=cancel"), "\"ok\":true"));
+    a.link.setLapRF(false, 0);
+    a.api("POST", "/api/cmd", "cmd=start&delay=3000");
+    for (const char* step : steps) CHECK(has(a.api("POST", "/api/cmd", step), "a round is staged or runs"));
+    a.run(1500);
+    for (const char* step : steps) CHECK(has(a.api("POST", "/api/cmd", step), "a round is staged or runs"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=0&step=cancel"), "\"ok\":true"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&sens=640"), "\"ok\":true"));
+    a.run(1500);
+    CHECK(t.detector.shared().sens == 640);
+    a.api("POST", "/api/cmd", "cmd=stop");
+    a.run(1500);
+    CHECK(has(a.api("POST", "/api/cmd", steps[0]), "\"ok\":true"));
 }
 
 // The seats' levels move all the time, so pass detection is read again and

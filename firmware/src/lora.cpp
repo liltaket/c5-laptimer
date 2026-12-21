@@ -227,6 +227,8 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         detect::Change c;
         if (!gate::detectChange(q, c)) {
             why = Refusal::BadArgs;
+        } else if (c.calibrate && c.step != detect::Step::Cancel && race::underWay()) {
+            why = race::lapRFRace() ? Refusal::LapRFRace : Refusal::RoundOn;
         } else if (!webui::queueChange(c)) {
             ESP_LOGW(kTag, "gate: pass detection not changed yet (busy)");
             return false;
