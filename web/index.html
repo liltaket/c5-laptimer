@@ -46,10 +46,12 @@
     POST /api/cmd   cmd=start&delay=ms | cmd=stop |
                     cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89] |
                     cmd=power[&charge=0|1][&max_ma=256-1024][&full_mv=4000-4208] |
+                    cmd=saving[&rest=0|1][&rest_min=1-240][&looks_per_s=1-8][&eth_off=0|1][&gps_sleep=0|1] |
                     cmd=poweroff (only on battery)
   Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
-  /api/passend, /api/leds, /api/leds/test and /update. Only the base station:
-  GET and POST /api/station (its Wi-Fi).
+  /api/passend, /api/leds, /api/leds/test and /update (its own firmware).
+  Only the base station: GET and POST /api/station (its Wi-Fi), and /update,
+  its own page that sends the timer new firmware over the gate link.
 -->
 <style>
 :root{
@@ -272,6 +274,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .inp select{text-align:left;width:auto;padding-right:6px}
 .inp em{font-style:normal;color:var(--ink-3);font-size:13px;padding-right:10px}
 .inp:focus-within{border-color:var(--ink-3)}
+a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)}
 .btn{height:34px;padding:0 14px;border-radius:9px;border:1px solid var(--line);font-size:13px;font-weight:500;white-space:nowrap}
 .btn.dark{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .btn.danger{color:var(--stop)}
@@ -1658,6 +1661,7 @@ function renderSettings() {
     <section class="sec" id="s-wifi"><h2>Base station Wi-Fi</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi network for phones and tablets.</p>
       ${srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote")}</section>
     <section class="sec" id="s-link"><h2>Gate link</h2><p>The base station asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div>
+      ${srow("Update the timer", "New firmware goes to the timer over the gate link: about 30 s for a small change, 2 minutes for a whole image.", `<a class="btn" href="/update">Open the update page</a>`)}
       <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>`}
   </div></div>`;
   renderLink(); renderWifi(); renderVoices(); renderHw(); renderSaving(); renderBattery();
