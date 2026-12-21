@@ -93,12 +93,13 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .tabs svg{flex:none}
 .tabs [aria-current=page]{background:var(--line-2);color:var(--ink);font-weight:500}
 /* status: the timer's GPS and battery and the connection, in one button that opens the status panel */
-.stat{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:12px;height:46px;padding:0 12px;border:1px solid var(--line);border-radius:12px;font-size:13px;color:var(--ink-2)}
-.sticons{display:flex;align-items:center;gap:12px}
-.sticons:empty{display:none}
-.stat .lk{display:flex;align-items:center;gap:7px;white-space:nowrap}
-.stat .lk > span{display:flex}
-.stat b{display:block;width:7px;height:7px;border-radius:50%;background:var(--go)}
+/* in the sidebar: battery, GPS and link in equal columns, each with one word under it */
+.stat{margin-top:auto;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;align-items:center;padding:10px 4px 9px;border:1px solid var(--line);border-radius:12px;color:var(--ink-2)}
+.sticons{display:contents}
+.si{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
+.si > span{display:flex;align-items:center;height:16px}
+.si small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--ink-3)}
+.stat b{display:block;width:9px;height:9px;border-radius:50%;background:var(--go)}
 .stat b.down{background:var(--stop)} .stat b.wait{background:var(--warn)}
 .gp{display:inline-flex;color:var(--ink-3)}
 .gp.ok{color:var(--go)} .gp.warn{color:var(--warn)} .gp.bad{color:var(--stop)}
@@ -111,9 +112,8 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .brand{padding:0;margin-bottom:18px}
   .brand .wm{display:none}
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;width:60px;height:56px;padding:0;font-size:11px}
-  .stat{flex-direction:column;justify-content:center;gap:12px;width:60px;height:auto;padding:12px 4px}
-  .sticons{flex-direction:column;gap:12px}
-  #livetxt{display:none}
+  .stat{grid-auto-flow:row;gap:14px;width:60px;padding:12px 4px}
+  .si small{display:none}
 }
 @media (max-width:720px){
   :root{--nav-w:0px}
@@ -124,8 +124,8 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:2px max(6px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px,env(safe-area-inset-left));border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px)}
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;height:56px;padding:0;border-radius:0;font-size:11px;font-weight:500;color:var(--ink-3)}
   .tabs [aria-current=page]{background:none;color:var(--ink)}
-  .stat{margin:0 0 0 auto;gap:12px;height:36px;padding:0 12px;border-radius:999px}
-  #livetxt{display:none}
+  .stat{margin:0 0 0 auto;grid-auto-columns:auto;gap:12px;height:36px;padding:0 12px;border-radius:999px}
+  .si small{display:none}
 }
 @media (max-width:360px){.brand .wm{display:none}}
 /* the status panel */
@@ -534,7 +534,7 @@ button,a,input,select,.row{touch-action:manipulation}
     <button data-nav="signal"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20v-3M9 20v-7M14 20V9M19 20V4"/></svg><span>Signal</span></button>
     <a id="setlink" href="#settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></a>
   </nav>
-  <button class="stat" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="sticons" id="sticons"></span><span class="lk"><span id="liveicon"><b class="wait"></b></span><span id="livetxt">Connecting</span></span></button>
+  <button class="stat" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="sticons" id="sticons"></span><span class="si lk"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span></button>
 </header>
 <div class="spop" id="pop" hidden></div>
 <main class="page" id="main"></main>
@@ -993,10 +993,10 @@ const dirText = (d, q) => !d || d.rssi == null ? "–"
 // The timer's GPS (timer.gps): green with a fix, amber while searching, red when the receiver is silent.
 const GPSI = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M14.4 1.6 1.8 7.1l5.5 1.6 1.6 5.5z" fill="currentColor" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 function gpsState(g) {
-  if (!g?.receiver) return {cls: "", word: "not reported"};
-  if (g.receiver === "silent") return {cls: "bad", word: "receiver silent"};
-  if (g.fix) return {cls: "ok", word: `fix, ${g.sats ?? "?"} satellites`};
-  return {cls: "warn", word: g.receiver === "setup" ? "setting up" : `searching${g.in_view != null ? `, ${g.in_view} in view` : ""}`};
+  if (!g?.receiver) return {cls: "", word: "not reported", short: ""};
+  if (g.receiver === "silent") return {cls: "bad", word: "receiver silent", short: "Silent"};
+  if (g.fix) return {cls: "ok", word: `fix, ${g.sats ?? "?"} satellites`, short: "Fix"};
+  return {cls: "warn", word: g.receiver === "setup" ? "setting up" : `searching${g.in_view != null ? `, ${g.in_view} in view` : ""}`, short: g.receiver === "setup" ? "Setup" : "No fix"};
 }
 const charging = p => p.charge === "pre" || p.charge === "fast";
 const battShown = p => p?.battery === true && p.bat_pct != null;   // none, or one the timer cannot tell from none: nothing to show
@@ -1004,7 +1004,8 @@ const battMini = p => `<span class="pw ${p.low ? "low" : ""}">${battIcon(p.bat_p
 // The icons beside the connection on the status button: the timer's battery and GPS, when it reports them.
 function statusIcons() {
   const g = st?.timer?.gps, p = power(), gs = gpsState(g), w = p && battWords(p);
-  return (battShown(p) ? `<span title="Timer battery: ${w.head}, ${w.doing}">${battMini(p)}</span>` : "") + (g?.receiver ? `<span class="gp ${gs.cls}" title="GPS: ${gs.word}">${GPSI}</span>` : "");
+  return (battShown(p) ? `<span class="si" title="Timer battery: ${w.head}, ${w.doing}">${battMini(p)}<small>${w.word}</small></span>` : "")
+    + (g?.receiver ? `<span class="si" title="GPS: ${gs.word}"><span class="gp ${gs.cls}">${GPSI}</span><small>${gs.short}</small></span>` : "");
 }
 // The status panel says how things are in a few words; the numbers behind them are under Settings.
 function battSection() {
@@ -1040,7 +1041,7 @@ function renderLink() {
       <p class="tip">${reachable ? "Waiting for its first answer." : "It does not answer. Check its cable or Wi-Fi."}</p></section>`;
   } else if (direct()) {
     $("liveicon").innerHTML = `<b class="${st.scanning ? "" : "down"}"></b>`;
-    $("livetxt").textContent = st.scanning ? "Online" : "Receiver fault";
+    $("livetxt").textContent = st.scanning ? "Online" : "Fault";
     pop = `${battSection()}<section class="pl">${statRow(`<b class="${st.scanning ? "" : "down"}"></b>`, "5.8 GHz receiver", st.scanning ? "Scanning" : "Fault", st.scanning ? "" : "bad")}${gpsRow()}
       ${st.scanning ? "" : `<p class="tip">It is not scanning (${esc(st.scan)}), so no passes are timed.</p>`}</section>${more}`;
   } else {
@@ -1268,14 +1269,15 @@ function battIcon(pct, charging, big) {
     + `<rect x="1.5" y="1.5" width="${fill}" height="12" rx="2.6" fill="currentColor" fill-opacity=".28"/>`
     + `<text x="13.5" y="8" text-anchor="middle" dominant-baseline="central" font-size="9.5" font-weight="700" fill="currentColor">${n}</text></svg>`;
 }
-// The battery in words: the level, then what it is doing.
+// The battery in words: the level, what it is doing, and that in one word for the status button.
 function battWords(p) {
   const src = SOURCE[p.source] || "outside power";
   const head = battShown(p) ? `${p.bat_pct}%` : p.battery === false ? "No battery" : "Full, or not fitted";
   const doing = p.source === "battery" ? (p.low ? "Low: plug in power soon" : "On battery")
     : p.battery === false ? `On ${src}` : p.cold ? `Charging paused: cold. On ${src}`
     : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
-  return {head, doing};
+  const word = p.source === "battery" ? (p.low ? "Low" : "On battery") : p.cold && p.battery !== false ? "Cold" : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
+  return {head, doing, word};
 }
 function renderBattery() {
   const p = power();
