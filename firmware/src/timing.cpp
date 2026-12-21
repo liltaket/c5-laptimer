@@ -8,6 +8,7 @@
 #include "dump.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
+#include "gate_link.h"
 #include "laprf_usb.h"
 #include "leds.h"
 #include "lora.h"
@@ -23,6 +24,9 @@ namespace {
 constexpr uint16_t kStartupMhz = 5800;
 constexpr uint16_t kStartupThreshold = 2300;
 constexpr bool kLiveTimeMode = true;
+
+// A race over the cable and one through a base station are forgotten alike.
+static_assert(laprf::kRaceForgetMs == gate::kLapRFRaceForgetMs);
 
 scan::Core* scanner = nullptr;
 
@@ -133,6 +137,7 @@ void step() {
     if (rest::step(esp_timer_get_time(), raceRunning())) rest::look(*scanner, laprfCore);
     else scanner->cycle((uint32_t)esp_timer_get_time());
     fed = false;
+    laprfCore.setClient(laprftcp::clientConnected(), (uint64_t)esp_timer_get_time());
     laprftcp::drain(feed);
     const bool command = webui::drain(laprfCore, (uint64_t)esp_timer_get_time());
     if (fed || command) rest::activity(esp_timer_get_time());
