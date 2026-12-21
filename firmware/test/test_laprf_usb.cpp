@@ -1431,14 +1431,18 @@ void passingTests() {
     send(epochCore, kTime, setTime, 125000);
     epochCore.sample(0, 960, 140000);
     epochCore.sample(0, 500, 150000);
-    CHECK(epochPort.writes.empty()); // setter drops crossing that straddled re-anchor
-    epochCore.sample(0, 500, 160000); // re-arm after seeing the floor
-    epochCore.sample(0, 900, 170000);
-    epochCore.sample(0, 960, 190000);
-    epochCore.sample(0, 500, 200000);
-    CHECK(epochPort.writes.size() == 1);
-    CHECK(records(lastFrame(epochPort).payload, &recs));
-    CHECK(value64(recs[1].value) == 1700000000000ULL * 1000 + 65000);
+    // The clock set in the middle of a pass keeps the pass, at its time on
+    // the new clock; one whose peak was before the setting too.
+    CHECK(epochPort.writes.size() == 1 && records(lastFrame(epochPort).payload, &recs));
+    CHECK(value64(recs[1].value) == 1700000000000ULL * 1000 + 15000);
+    epochCore.sample(0, 500, 1990000);
+    epochCore.sample(0, 900, 2000000);
+    epochCore.sample(0, 960, 2010000);
+    epochCore.sample(0, 900, 2020000);
+    send(epochCore, kTime, setTime, 2025000);
+    epochCore.sample(0, 500, 2030000);
+    CHECK(epochPort.writes.size() == 2 && records(lastFrame(epochPort).payload, &recs));
+    CHECK(value64(recs[1].value) == 1700000000000ULL * 1000 - 15000);
 }
 
 void liveTimeCompatibilityTests() {
@@ -1573,6 +1577,69 @@ void liveTimeCompatibilityTests() {
         CHECK(std::find(wire.begin(), wire.end(), 0x13) == wire.end());
         CHECK(decode(stripWindowsXonXoff(wire), true).ok);
     }
+}
+
+// A change to one seat leaves the passes under way on the others alone.
+void otherSeatTests() {
+    Port port;
+    TestCore core(port);
+    core.begin(0);
+    core.sample(0, 500, 110000);
+    core.sample(1, 500, 110000);
+    core.sample(0, 900, 120000);
+    core.sample(1, 900, 120000);
+    std::vector<uint8_t> change;
+    tlv8(change, 1, 2); tlvFloat(change, 0x23, 3300.0f); tlv16(change, 0x25, 5732);
+    send(core, kRfSetup, change, 125000);
+    core.sample(0, 960, 130000);
+    core.sample(1, 960, 130000);
+    core.sample(0, 500, 140000);
+    core.sample(1, 500, 140000);
+    CHECK(core.seatInfo(0).passCount == 1);
+    CHECK(core.seatInfo(1).passCount == 0);   // its own pass is dropped
+}
+
+// A client that goes away in the middle of its race: the race counts as
+// stopped after kRaceForgetMs, unless a client is back by then.
+void clientGoneTests() {
+    Port port;
+    laprf::Core core(port);
+    core.begin(0);
+    static int state;
+    state = -1;
+    core.onRaceState = [](uint8_t s) { state = s; };
+    std::vector<uint8_t> running;
+    tlv8(running, 0x20, 1);
+    const uint64_t forget = (uint64_t)laprf::kRaceForgetMs * 1000;
+    core.setClient(true, 1000);
+    send(core, kState, running, 1000);
+    core.tick(10 * forget);   // connected and quiet: still its race
+    CHECK(state == 1);
+    uint64_t t = 10 * forget;
+    core.setClient(false, t);
+    core.setClient(false, t + forget / 2);   // told again while it is gone: still from the first
+    core.setClient(true, t + forget - 1);    // back in time
+    core.tick(t + 3 * forget);
+    CHECK(state == 1);
+    t += 4 * forget;
+    core.setClient(false, t);
+    core.tick(t + forget);
+    CHECK(state == 1);
+    core.tick(t + forget + 1);
+    CHECK(state == 0);
+    state = -1;
+    core.tick(t + 3 * forget);
+    CHECK(state == -1);   // told once
+    port.writes.clear();
+    std::vector<uint8_t> query;
+    tlv(query, 0x20, {});
+    send(core, kState, query, t + 3 * forget);
+    std::vector<Record> recs;
+    CHECK(records(lastFrame(port).payload, &recs) && recs[0].value[0] == 0);
+    // The receiver's fault is in the status record.
+    core.setRadioReady(false);
+    send(core, kStatus, {}, t + 3 * forget);
+    CHECK(records(lastFrame(port).payload, &recs) && recs[1].tag == 0x23 && recs[1].value[0] == 0);
 }
 
 void staleTickTests() {
@@ -1788,6 +1855,8 @@ int main() {
     passingTests();
     liveTimeCompatibilityTests();
     staleTickTests();
+    otherSeatTests();
+    clientGoneTests();
     remotePassAndFrameTests();
     printf("test_laprf_usb: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

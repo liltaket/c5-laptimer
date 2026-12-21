@@ -11,6 +11,8 @@ constexpr size_t kMaxFrameSize = 512;
 constexpr uint64_t kFrameTimeoutUs = 100000;
 constexpr size_t kStoredConfigurationSize = 102;
 constexpr uint16_t kNeutralGain = 59;
+// A client's race is forgotten this long after its connection ended.
+constexpr uint32_t kRaceForgetMs = 90000;
 
 class Port {
 public:
@@ -119,6 +121,13 @@ public:
     // Called whenever a client sets the race state (0 stopped, 1-2 running),
     // for local signals. May stay null.
     void (*onRaceState)(uint8_t state) = nullptr;
+    // Whether a client is connected, for a port that can tell (else it is
+    // taken to be). The race it runs outlives its connection by
+    // kRaceForgetMs, so that it can come back to it; then the race counts as
+    // stopped (onRaceState).
+    void setClient(bool connected, uint64_t nowUs);
+    // Whether the receiver works, for the status record.
+    void setRadioReady(bool ready) { radioReady_ = ready; }
     SeatInfo seatInfo(unsigned slot0Based) const;
     uint32_t minimumLapMs() const { return minimumLapMs_; }
     // May stay null (no passes from sample()). Set before begin().
@@ -155,6 +164,7 @@ private:
         float threshold = 3200.0f;  // 800 raw scanner units in 4x wire units
         uint16_t rssi = 0;
         uint64_t sampleUs = 0;
+        uint64_t settleStartUs = 0;   // its last change: no pass for a moment
         uint64_t lastPassMonoUs = 0;
         bool hasLastPass = false;
         uint32_t passCount = 0;
@@ -183,7 +193,8 @@ private:
     uint32_t rssiIntervalMs_ = 1000;
     uint32_t minimumLapMs_ = 1000;
     uint64_t lastByteUs_ = 0;
-    uint64_t settleStartUs_ = 0;
+    bool client_ = true;
+    uint64_t clientGoneUs_ = 0;
     uint64_t nextStatusUs_ = 0;
     uint64_t nextRssiUs_ = 0;
     uint64_t rtcAnchorMonoUs_ = 0;
@@ -200,9 +211,8 @@ private:
     bool sendRssi(uint8_t seat);
     bool sendPassing(uint8_t seat, uint64_t peakMonoUs, uint16_t peak);
     uint64_t protocolTimeUs(uint64_t monoUs) const;
-    void settleAll(uint64_t nowUs);
     void sendGains();
-    void stopCrossings(bool rearm);
+    void setRaceState(uint8_t state);
     void frequencyList(uint16_t* out) const;
     bool restoreConfiguration();
     bool persistConfiguration(const Seat* seats, uint16_t statusIntervalMs,

@@ -121,7 +121,17 @@ static void timedRound() {
     s.pass(0, 70000);   // done
     CHECK(s.laps(0) == 3);
     CHECK(s.pass(1, 65000) == racelogic::kEnded && s.laps(1) == 2);
+    // The end is the latest finish, not the last one reported: a slow, wide
+    // pass is over, and reported, after a quicker one that finished later.
     CHECK(s.round(0).endMs == 65000);
+    s.start(80000, 0);
+    s.step(80000, 0, false);
+    s.pass(0, 80500);
+    s.pass(1, 80600);
+    s.step(140000, 0, false);
+    s.pass(1, 141200);
+    CHECK(s.pass(0, 141000) == racelogic::kEnded && s.round(1).endMs == 141200);
+    s.clear();
 
     // One who never comes round again: the grace ends it.
     s.start(100000, 0);
@@ -132,7 +142,7 @@ static void timedRound() {
     s.pass(0, 161000);
     CHECK(s.step(160000 + racelogic::kGraceMs - 1, 0, false) == racelogic::kNone);
     CHECK(s.step(160000 + racelogic::kGraceMs, 0, false) == racelogic::kEnded);
-    CHECK(s.roundCount() == 2 && s.round(1).n == 2);
+    CHECK(s.roundCount() == 1);
 }
 
 // Auto-start stages the next round after the pause, with a delay in the

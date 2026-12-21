@@ -14,6 +14,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
+#include "gate_link.h"
 #include "laprf_usb.h"
 #include "leds.h"
 #include "lora.h"
@@ -29,6 +30,9 @@ namespace {
 constexpr uint16_t kStartupMhz = 5800;
 constexpr uint16_t kStartupThreshold = 2300;
 constexpr bool kLiveTimeMode = true;
+
+// A race over the cable and one through a base station are forgotten alike.
+static_assert(laprf::kRaceForgetMs == gate::kLapRFRaceForgetMs);
 
 scan::Core* scanner = nullptr;
 
@@ -121,6 +125,23 @@ void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
 
 bool fed = false;        // LapRF bytes from a client since the last step
 
+bool radioFault = false;
+
+// The receiver's fault to the LEDs, the log and LiveTime's status record.
+void setRadioFault(bool fault) {
+    radioFault = fault;
+    leds::setRadioFault(fault);
+    laprfCore.setRadioReady(!fault);
+}
+
+void followRadio() {
+    const bool fault = scanner->state() == scan::State::ErrRf;
+    if (fault == radioFault) return;
+    setRadioFault(fault);
+    if (fault) ESP_LOGE("timing", "the 5.8 GHz receiver stopped answering: no passes until it is back");
+    else ESP_LOGW("timing", "the 5.8 GHz receiver works again");
+}
+
 void onRaceState(uint8_t state) { race::setLapRFRace(state); }
 
 void onPass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
@@ -145,7 +166,6 @@ void begin(scan::RadioPort& radio, bool radioOk) {
     esp_efuse_mac_get_default(mac);
     laprfCore.setDecoderId(laprf::decoderIdFromMac(mac));
     laprfCore.onPass = onPass;
-    leds::setRadioFault(!radioOk);
     laprfCore.onRaceState = onRaceState;
     void* mem = heap_caps_calloc_prefer(1, sizeof(detect::Detector), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
     if (!mem) {
@@ -157,13 +177,16 @@ void begin(scan::RadioPort& radio, bool radioOk) {
     detector->begin();
     laprfCore.setFinder(detector);
     laprfCore.begin((uint64_t)esp_timer_get_time(), radioOk, kStartupMhz, kStartupThreshold, kLiveTimeMode);
+    setRadioFault(!radioOk);
 }
 
 void step() {
     // Either race keeps the timer awake.
     if (rest::step(esp_timer_get_time(), raceRunning())) rest::look(*scanner, laprfCore);
     else scanner->cycle((uint32_t)esp_timer_get_time());
+    followRadio();
     fed = false;
+    laprfCore.setClient(laprftcp::clientConnected(), (uint64_t)esp_timer_get_time());
     laprftcp::drain(feed);
     const bool command = webui::drain(laprfCore, *detector, (uint64_t)esp_timer_get_time());
     if (fed || command) rest::activity(esp_timer_get_time());

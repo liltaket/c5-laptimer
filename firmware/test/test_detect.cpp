@@ -111,6 +111,7 @@ struct Radio : scan::RadioPort {
         *db = (float)v;
         return true;
     }
+    bool check() override { return true; }
     int gainMax() override { return 89; }
 };
 
