@@ -82,6 +82,7 @@ public:
     // Refused while a round is staged or runs.
     bool setFormat(const Format& f) {
         if (!valid(f) || busy()) return false;
+        if (!(format_ == f)) ++changes_;
         format_ = f;
         if (state_ == State::Waiting && !f.autoS) state_ = State::Idle;
         else if (state_ == State::Waiting) nextMs_ = lastEnd_ + f.autoS * 1000u;

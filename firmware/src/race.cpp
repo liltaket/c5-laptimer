@@ -21,7 +21,8 @@ struct Stored {
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 racelogic::Session session;
-uint8_t lapRF = 0;
+uint8_t lapRFHere = 0, lapRFLink = 0;
+uint8_t lapRF = 0;   // either's, what the rounds wait for
 bool unsaved = false;
 esp_timer_handle_t startTimer;
 
@@ -170,12 +171,20 @@ void poll() {
     save();
 }
 
-void setLapRFRace(uint8_t state) {
+namespace {
+void setLapRF(uint8_t* which, uint8_t state) {
     portENTER_CRITICAL(&lock);
-    lapRF = state;
+    *which = state;
+    uint8_t was = lapRF;
+    lapRF = lapRFHere ? lapRFHere : lapRFLink;
+    uint8_t now = lapRF;
     portEXIT_CRITICAL(&lock);
-    leds::raceState(state);
+    if (now != was) leds::raceState(now);
 }
+}  // namespace
+
+void setLapRFRace(uint8_t state) { setLapRF(&lapRFHere, state); }
+void setLinkLapRFRace(uint8_t state) { setLapRF(&lapRFLink, state); }
 
 uint8_t lapRFRace() {
     portENTER_CRITICAL(&lock);

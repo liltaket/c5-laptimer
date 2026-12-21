@@ -30,8 +30,10 @@ void pass(uint8_t seat, uint64_t atUs);
 // From the peripheral task, about every 100 ms: ends rounds on time,
 // auto-starts the next, saves a changed format.
 void poll();
-// A LapRF client's race state (0 stopped, 1-2 running).
+// A LapRF client's race state (0 stopped, 1-2 running): one connected
+// here, and one at a base station (gate link). lapRFRace() is either's.
 void setLapRFRace(uint8_t state);
+void setLinkLapRFRace(uint8_t state);
 uint8_t lapRFRace();
 // A LapRF client's race, or a session with a round staged, running or
 // auto-started next: the timer stays awake and takes no update.
