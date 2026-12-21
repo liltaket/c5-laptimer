@@ -135,8 +135,9 @@ timer's build (`firmware/.pio/build/c5laptimer/update.c5u`) and press
 **Update timer**. The page shows each step as it is done, the progress, the
 speed and the time left:
 
-1. **Check the timer:** the link is up, no race runs, no passes wait, the
-   battery is over 30 % (or on outside power), and the base station's modem
+1. **Check the timer:** the link is up, no race is staged or running (its
+   own or a LapRF client's), no passes wait, the battery reads 3.7 V or more
+   and is not low (or the timer is on outside power), and the base station's modem
    is `c5-gate-modem 6` or later. The base station picks the part of the
    package that fits: the changes only, if the timer runs one of the last
    builds, else the whole firmware.

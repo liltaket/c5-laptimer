@@ -13,8 +13,7 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "power.h"
-#include "race.h"
-#include "gate_link.h"
+#include "timing.h"
 
 namespace otaesp {
 namespace {
@@ -90,10 +89,9 @@ public:
     void restart(bool updateMode) override { restartAsked.store(updateMode ? 2 : 1); }
     void confirm() override { confirmed.store(true); }
     ota::Error mayUpdate() override {
-        uint8_t race;
-        uint32_t startMs;
-        race::snapshot(&race, &startMs);
-        if (race != gate::kRaceStopped || (waiting && waiting())) return ota::Error::Racing;
+        // A race staged or running, ours or a LapRF client's, or passes
+        // the base station has not taken yet.
+        if (timing::raceRunning() || (waiting && waiting())) return ota::Error::Racing;
         hw::Power p;
         power::snapshot(p);
         return ota::batteryAllows(p) ? ota::Error::None : ota::Error::Battery;

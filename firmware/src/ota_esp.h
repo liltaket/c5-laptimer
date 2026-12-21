@@ -5,6 +5,10 @@
 // Update mode is a start of its own: main.cpp finds the kept manifest
 // before anything else and runs only the power guard and the LoRa task,
 // which leaves the memory for the inflater, its window and the pieces.
+// The scan task never starts there, so neither does rest (rest.h, driven
+// only from timing::step): nothing sleeps the radios or the GPS during an
+// update. In a normal start an update only begins (it restarts at once) or
+// is kept at the end.
 #pragma once
 
 #include <stdint.h>

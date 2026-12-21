@@ -128,13 +128,15 @@ size_t encodeAck(const Ack& a, uint16_t seq, uint8_t* out, size_t cap);
 bool decodeAck(const lorapkt::Packet& in, Ack& out);
 
 // Whether the battery allows an update: outside power, or a battery that
-// is not low, not turning off and at least kMinBatteryPct full. An update
-// takes a minute or two with the radio busy; a flat battery halfway leaves
-// the old image, but no timing until it is charged.
-constexpr int kMinBatteryPct = 30;
+// is not low, not turning off, and reads at least kMinBatteryMv (about 20 %,
+// 200 mV over the low-battery warning, power_logic.h). An update takes a
+// minute or two; a battery that gives out halfway leaves the old image, but
+// no timing until it is charged. A battery whose voltage is unknown does not
+// count as enough.
+constexpr int kMinBatteryMv = 3700;
 inline bool batteryAllows(const hw::Power& p) {
     if (p.source != hw::Source::Battery) return true;
-    return !p.low && !p.turningOff && (!p.batPct.known || p.batPct.value >= kMinBatteryPct);
+    return !p.low && !p.turningOff && p.batMv.known && p.batMv.value >= kMinBatteryMv;
 }
 
 // The pieces of a payload, and how long the one numbered i is.

@@ -367,6 +367,26 @@ static void testRefused() {
     CHECK(!u.startUpdate(bad.data(), 0) && !u.updateMode());
 }
 
+// The battery rule both ends use.
+static void testBattery() {
+    hw::Power p;
+    CHECK(ota::batteryAllows(p));   // unknown source: not a battery
+    p.source = hw::Source::Poe;
+    CHECK(ota::batteryAllows(p));
+    p.source = hw::Source::Battery;
+    CHECK(!ota::batteryAllows(p));   // voltage unknown
+    p.batMv.set(ota::kMinBatteryMv);
+    CHECK(ota::batteryAllows(p));
+    p.batMv.set(ota::kMinBatteryMv - 20);
+    CHECK(!ota::batteryAllows(p));
+    p.batMv.set(4100);
+    p.turningOff = true;
+    CHECK(!ota::batteryAllows(p));
+    p.turningOff = false;
+    p.low = true;
+    CHECK(!ota::batteryAllows(p));
+}
+
 static void testFailures() {
     // The running image differs from the delta's from image.
     {
@@ -567,6 +587,7 @@ int main() {
     testUpdate(deltaManifest, deltaPayload, 0);
     testUpdate(deltaManifest, deltaPayload, 30);
     testRefused();
+    testBattery();
     testFailures();
     printf("test_ota: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
