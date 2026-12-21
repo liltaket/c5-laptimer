@@ -159,7 +159,6 @@ bool Updater::start(uint32_t nowMs, const char** why) {
     part_ = kMaxParts;
     mode_ = fallbacks_ = 0;
     sent_ = resent_ = acks_ = reqs_ = 0;
-    heard_ = damaged_ = 0;
     rate_ = 0;
     rateMs_ = rateBytes_ = 0;
     holdUntilMs_ = 0;
@@ -215,8 +214,7 @@ void Updater::fail(uint32_t nowMs, const char* why) {
 }
 
 void Updater::toSlow(uint32_t) {
-    // Frames already with the modem still answer (sendDone).
-    onAir_ = waitAck_ = wantReq_ = false;
+    onAir_ = txBusy_ = waitAck_ = wantReq_ = false;
     queued_ = at_ = 0;
     want_ = air::kModulation;
     // The link polls again once the modem is back on its modulation (tick).
@@ -281,9 +279,7 @@ void Updater::check(uint32_t nowMs) {
 
 void Updater::nextBurst() {
     queued_ = at_ = 0;
-    // Only pieces the next ack can tell about: one sent past its bits would
-    // be sent again while an earlier piece is still missing.
-    uint32_t limit = (uint32_t)next_ + (room_ < ota::kAckBits ? room_ : ota::kAckBits);
+    uint32_t limit = (uint32_t)next_ + room_;
     if (limit > total_) limit = total_;
     for (uint32_t i = next_; i < limit && queued_ < kBurst; ++i) {
         uint32_t k = i - next_;
@@ -328,7 +324,7 @@ void Updater::sendStep(uint32_t nowMs) {
     }
     if (step_ == Step::Send) {
         if (nowMs - lastAckMs_ > kFallbackMs) return fallback(nowMs);
-        if (!waitAck_ && !inFlight_ && !wantReq_ && at_ >= queued_ && (int32_t)(nowMs - reqAtMs_) >= 0) wantReq_ = true;
+        if (!waitAck_ && !txBusy_ && !wantReq_ && at_ >= queued_ && (int32_t)(nowMs - reqAtMs_) >= 0) wantReq_ = true;
     }
 }
 
@@ -430,14 +426,14 @@ void Updater::tick(uint32_t nowMs) {
 }
 
 size_t Updater::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
-    if (!onAir_ || inFlight_ >= kInFlight || ackHanded_ || waitAck_ || !(modemHas_ == want_)) return 0;
+    if (!onAir_ || txBusy_ || waitAck_ || !(modemHas_ == want_)) return 0;
     size_t n = 0;
     if (wantReq_) {
         n = ota::encodeAckReq(gate::kDefaultNet, link_.boot(), seq_++, out, cap);
         wantReq_ = false;
         ++reqs_;
         if (step_ == Step::Fast) ++tries_;
-        ackHanded_ = true;
+        lastWantsAck_ = true;
     } else if (step_ == Step::Send && at_ < queued_) {
         uint16_t piece = queue_[at_++];
         const ota::Manifest& m = manifest_[part_];
@@ -458,19 +454,17 @@ size_t Updater::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         ++sent_;
         if (piece < highest_) ++resent_;
         else highest_ = piece + 1u;
-        ackHanded_ = d.ackNow;
+        lastWantsAck_ = d.ackNow;
     }
-    if (n) ++inFlight_;
+    if (n) txBusy_ = true;
     return n;
 }
 
 void Updater::sendDone(bool ok, uint32_t nowMs) {
     (void)ok;   // a packet the modem could not send counts as lost
-    if (!inFlight_) return;
-    --inFlight_;
-    if (!inFlight_ && ackHanded_) {   // the ack's turn starts when its frame is on the air
-        ackHanded_ = false;
-        if (!onAir_) return;
+    if (!txBusy_) return;
+    txBusy_ = false;
+    if (lastWantsAck_) {
         waitAck_ = true;
         ackDueMs_ = nowMs + air::airtimeUs(want_, lorapkt::kHeader + ota::kAckBody) / 1000 + 1 + kAckTurnMs;
     }
@@ -482,12 +476,6 @@ bool Updater::received(const uint8_t* data, size_t n, uint32_t nowMs) {
     if (!lorapkt::decode(data, n, pkt) || pkt.type != lorapkt::kTypeOtaAck) return false;
     if (!ota::decodeAck(pkt, a) || a.net != gate::kDefaultNet || a.boot != link_.boot() || !onAir_) return true;
     link_.heardUpdate(nowMs);
-    if (acks_) {   // the timer's counts since its last ack (a few dozen at most: no wrap)
-        heard_ += (uint8_t)(a.heard - lastHeard_);
-        damaged_ += (uint8_t)(a.damaged - lastDamaged_);
-    }
-    lastHeard_ = a.heard;
-    lastDamaged_ = a.damaged;
     ++acks_;
     lastAckMs_ = nowMs;
     waitAck_ = false;
@@ -514,13 +502,8 @@ bool Updater::received(const uint8_t* data, size_t n, uint32_t nowMs) {
         rateBytes_ = bytes;
     }
     if (next_ >= total_) {
-        if (heard_)
-            log(nowMs, "all %lu bytes sent (%lu pieces, %lu again); timer heard %lu, %lu damaged",
-                (unsigned long)manifest_[part_].payloadSize, (unsigned long)sent_, (unsigned long)resent_,
-                (unsigned long)heard_, (unsigned long)damaged_);
-        else
-            log(nowMs, "all %lu bytes sent (%lu pieces, %lu again)", (unsigned long)manifest_[part_].payloadSize,
-                (unsigned long)sent_, (unsigned long)resent_);
+        log(nowMs, "all %lu bytes sent (%lu pieces, %lu again)", (unsigned long)manifest_[part_].payloadSize,
+            (unsigned long)sent_, (unsigned long)resent_);
         toSlow(nowMs);
         enter(Step::Verify, nowMs);
         return true;
@@ -614,11 +597,9 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
         if (step_ == Step::Send && rate_ > 1) j.add("\"eta_s\":%lu,", (unsigned long)((m->payloadSize - done) / rate_ + 1));
         else j.add("\"eta_s\":null,");
         const air::Modulation& f = kFastModes[mode_ < kModes ? mode_ : kModes - 1];
-        j.add("\"sf\":%u,\"bw_khz\":%lu,\"pieces\":%lu,\"again\":%lu,\"acks\":%lu,\"asks\":%lu,\"fallbacks\":%u,", f.sf,
+        j.add("\"sf\":%u,\"bw_khz\":%lu,\"pieces\":%lu,\"again\":%lu,\"acks\":%lu,\"asks\":%lu,\"fallbacks\":%u},", f.sf,
               (unsigned long)(f.bwHz / 1000), (unsigned long)sent_, (unsigned long)resent_, (unsigned long)acks_,
               (unsigned long)reqs_, fallbacks_);
-        if (heard_) j.add("\"heard\":%lu,\"damaged\":%lu},", (unsigned long)heard_, (unsigned long)damaged_);
-        else j.add("\"heard\":null,\"damaged\":null},");
     } else {
         j.add("\"send\":null,");
     }

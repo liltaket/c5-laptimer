@@ -132,7 +132,6 @@ Info Device::info() const {
 
 bool Device::piece(const Data& d, uint32_t nowMs) {
     heard(nowMs, true);
-    if (updateMode_) ++heardPieces_;
     State s = (State)state_.load();
     if (!updateMode_ || !ring_ || !between(s, State::Ready, State::Receiving)) return d.ackNow;
     uint32_t t = taken_.load();
@@ -157,7 +156,6 @@ Ack Device::ack(uint16_t net, uint16_t boot) const {
     a.state = (State)state_.load();
     a.error = (Error)error_.load();
     if (!updateMode_) return a;
-    a.heard = heardPieces_;
     uint32_t t = taken_.load(), n = total();
     auto have = [&](uint32_t i) {
         unsigned slot = i % kRing;
