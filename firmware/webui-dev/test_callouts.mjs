@@ -6,7 +6,7 @@
 //
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
 import {AsyncLocalStorage} from "node:async_hooks";
-import {spawn} from "node:child_process";
+import {execFileSync, spawn} from "node:child_process";
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {deflateSync} from "node:zlib";
@@ -15,7 +15,11 @@ import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
 const DIR = import.meta.dirname, PORT = 20000 + process.pid % 100 * 120, MOCK = PORT + 59, DEBUG = PORT + 118;   // room for 59 mocks
-const page = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8");
+const page = (() => {   // as the devices serve it, without comments and indentation
+  const dir = mkdtempSync(join(tmpdir(), "page-")), to = join(dir, "index.html");
+  try { execFileSync("python3", [join(DIR, "../tools/page_cut.py"), resolve(process.argv[2] || join(DIR, "../../web/index.html")), to], {stdio: ["ignore", "ignore", "inherit"]}); return readFileSync(to, "utf8"); }
+  finally { rmSync(dir, {recursive: true}); }
+})();
 const end = page.lastIndexOf("}\n</script>");   // the page's script is one block: a way in for the test
 const PAGE = page.slice(0, end) + "window.X = c => eval(c); if (/quiet/.test(location.search)) { window.realAnnounce = announce; announce = () => {}; }\n" + page.slice(end);
 const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/", "/mock/published/");   // ?published: from the mock, not GitHub

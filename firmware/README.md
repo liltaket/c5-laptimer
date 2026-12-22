@@ -176,7 +176,7 @@ a race. On PoE the LEDs blink amber meanwhile.
 | `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |
 | `src/laprf_tcp.cpp`, `src/laprf_outbox.cpp` | LapRF over TCP and its output queue |
 | `src/eth.cpp`, `src/eth_power.h`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp` | Ethernet and its power on battery, status, log and update pages, network name |
-| `src/webui.cpp`, `../web/index.html` | the web GUI, the same page the base station serves (`webui-dev/mock_server.py` serves it without a board, `webui-dev/test_callouts.mjs` tests its spoken callouts, when it sends channels, a stopped practice, the status panel and the sound button in headless Chrome) |
+| `src/webui.cpp`, `../web/index.html` | the web GUI, the same page the base station serves (`tools/page_cut.py` takes its comments and indentation out for them; `webui-dev/mock_server.py` serves it without a board, `webui-dev/test_callouts.mjs` tests its spoken callouts, when it sends channels, a stopped practice, the status panel and the sound button in headless Chrome) |
 | `src/weblog.cpp`, `src/crashlog.cpp`, `src/spi_diag.cpp`, `src/boot_policy.cpp` | log, crash report, safe mode and update trial |
 | `src/storage.cpp`, `src/restart.cpp` | the settings storage at boot, a restart a user asks for |
 | `src/periph.cpp` | one task for the slow peripherals: GPS, charger |

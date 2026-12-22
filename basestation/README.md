@@ -344,7 +344,7 @@ confirms `304 Not Modified` against the returned `ETag`.
 
 ```sh
 bash test/run.sh                    # PC tests: link logic and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles
-cd station && pio run               # ESP32-S3
+cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
 cd modem && pio run                 # ESP8285
 ```
 
