@@ -187,11 +187,13 @@ async function twoPilots(host, path) {
 }
 // Chrome hides a tab behind the others, and a hidden page lets the screen go: as if this one were in front.
 const inFront = t => t.js(`Object.defineProperty(document, "hidden", {get: () => !!window.BEHIND})`);
-// What is said of the last of these laps of the first pilot, flown just now, with a setting for each lap. dropped: laps the session leaves out.
-async function lapSaid(t, how, laps, dropped = []) {
+// What is said of the last of these laps of the first pilot, flown just now, with these switches on ("name time"). dropped: laps the session leaves out. rival: a lap the second pilot flew before.
+const switched = on => `Object.assign(prefs.callouts, ${JSON.stringify(Object.fromEntries(["name", "time", "diff", "best"].map(k => [k, on.split(" ").includes(k)])))})`;
+async function lapSaid(t, on, laps, {dropped = [], rival = 0} = {}) {
   await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear();
-  await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; prefs.callouts.time = ${JSON.stringify(how)}; const laps = ${JSON.stringify(laps)}, all = flown;
+  await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; ${switched(on)}; const laps = ${JSON.stringify(laps)}, all = flown;
     let ms = Math.round(timerNow()) - 100; const list = [{boot: boot(), seat: 0, ms, n: 0, peak: 0}]; for (const l of [...laps].reverse()) list.unshift({...list[0], ms: ms -= l});
+    if (${rival}) list.unshift({...list[0], seat: 1, ms: ms - ${rival} - 50}, {...list[0], seat: 1, ms: ms - 50});
     passes.splice(0, passes.length, ...list); flownOf = null;
     flown = () => new Map([...all()].map(([who, l]) => [who, l.map((x, i) => ${JSON.stringify(dropped)}.includes(i - 1) ? {...x, lap: 0} : x)]));
     realAnnounce([list.at(-1)]); flown = all; }`);
@@ -809,34 +811,72 @@ const TESTS = {
     // Another browser, that never saw them.
     await t.js(`localStorage.removeItem(ARCHIVE); older.is = ""; roundSel = "session"; renderTiming()`); same("said", await t.js(`$("lbsub").querySelector(".cut").textContent`), "Rounds 1–8 are not in this browser and not counted."); same("counted", (await look())[0], 32);
   },
-  async "each lap: the difference to the pilot's best, only improvements, or the time or the name alone"() {
+  async "each lap: every combination of the switches, in the browser's voice and the backup voice"() {
+    // Switches on: what is said of a first lap, of a slower one, and of a new best that is the fastest of all.
+    const ALL = {
+      "": ["", "", ""],
+      "name": ["Bruno", "Bruno", "Bruno"],
+      "time": ["12 4", "12 7", "12 4"],
+      "diff": ["12 4", "plus 0 3", "minus 0 3"],
+      "best": ["fastest lap", "", "fastest lap"],
+      "name time": ["Bruno, 12 4", "Bruno, 12 7", "Bruno, 12 4"],
+      "name diff": ["Bruno, 12 4", "Bruno, plus 0 3", "Bruno, minus 0 3"],
+      "name best": ["Bruno, fastest lap", "", "Bruno, fastest lap"],
+      "time diff": ["12 4", "12 7, plus 0 3", "12 4, minus 0 3"],
+      "time best": ["12 4, fastest lap", "12 7", "12 4, fastest lap"],
+      "diff best": ["12 4, fastest lap", "plus 0 3", "minus 0 3, fastest lap"],
+      "name time diff": ["Bruno, 12 4", "Bruno, 12 7, plus 0 3", "Bruno, 12 4, minus 0 3"],
+      "name time best": ["Bruno, 12 4, fastest lap", "Bruno, 12 7", "Bruno, 12 4, fastest lap"],
+      "name diff best": ["Bruno, 12 4, fastest lap", "Bruno, plus 0 3", "Bruno, minus 0 3, fastest lap"],
+      "time diff best": ["12 4, fastest lap", "12 7, plus 0 3", "12 4, minus 0 3, fastest lap"],
+      "name time diff best": ["Bruno, 12 4, fastest lap", "Bruno, 12 7, plus 0 3", "Bruno, 12 4, minus 0 3, fastest lap"],
+    }, LAPS = [[12400], [12400, 12700], [12700, 12400]];
+    const clips = words => words.replaceAll(",", "").replace("Bruno", "pilot_1").replace("fastest lap", "fastest_lap").replace(/\b[0-9]+/g, "n_$&");
+    const [voice, pack] = await Promise.all([open("switches"), open("packswitches", {voice: false})]);
+    await Promise.all([voice, pack].map(async t => {
+      await t.tap(); await until("ready", () => t.js(`performance.now() > 1500${t === pack ? " && !!pack" : ""}`));
+      for (const [on, want] of Object.entries(ALL)) for (const [i, laps] of LAPS.entries())
+        same(`${t === pack ? "backup: " : ""}${on || "none"}, lap ${laps.length} of ${laps}`, await lapSaid(t, on, laps), !want[i] ? "chime" : t === pack ? `backup ${clips(want[i])} + chime` : `chime + ${want[i]}`);
+    }));
+    // The pilot's own best, not the fastest of all.
+    same("own best", await lapSaid(voice, "name time diff best", [12700, 12400], {rival: 9000}), "chime + Bruno, 12 4, minus 0 3, personal best"); same("own best alone", await lapSaid(voice, "best", [12700, 12400], {rival: 9000}), "chime + personal best");
+    same("first, not the fastest", await lapSaid(voice, "name best", [12700], {rival: 9000}), "chime"); same("backup: own best", await lapSaid(pack, "diff best", [12700, 12400], {rival: 9000}), "backup minus n_0 n_3 personal_best + chime");
+    await pack.js("delete pack.meta.clips.minus; delete pack.meta.clips.personal_best"); same("a pack that lacks the words", await lapSaid(pack, "name time diff best", [12700, 12400], {rival: 9000}), "backup pilot_1 n_12 n_4 + chime");
+    await voice.js("prefs.callouts.chime = false"); same("no chime", await lapSaid(voice, "name best", [12400, 12700]), "");
+  },
+  async "each lap: how the difference is counted"() {
     const t = await open("difference"); await t.tap(); await until("a second", () => t.js("performance.now() > 1500")); const said = (...x) => lapSaid(t, ...x);
-    same("first", await said("diff", [12400]), "chime + Bruno, 12 4"); same("slower", await said("diff", [12400, 13000, 12700]), "chime + Bruno, 12 7, plus 0 3");
-    same("a new best", await said("diff", [12700, 13000, 12400]), "chime + Bruno, 12 4, minus 0 3"); same("as the times are said", await said("diff", [12449, 12451]), "chime + Bruno, 12 5, plus 0 1");
-    same("better by a hair", await said("diff", [12420, 12410]), "chime + Bruno, 12 4, minus 0 0"); same("a lap with a stop", await said("diff", [12400, 45000]), "chime + Bruno, 45 0");
-    same("the best was taken out", await said("diff", [9000, 12400, 12700], [0]), "chime + Bruno, 12 7, plus 0 3");
-    same("improvements: first", await said("best", [12400]), "chime + Bruno, 12 4"); same("improvements: slower", await said("best", [12400, 12700]), "chime"); same("improvements: better", await said("best", [12700, 12400]), "chime + Bruno, 12 4, minus 0 3");
-    same("the time", await said(true, [12700, 12400]), "chime + Bruno, fastest lap, 12 4"); same("the time, slower", await said(true, [12400, 12700]), "chime + Bruno, 12 7"); same("the name", await said(false, [12700, 12400]), "chime + Bruno");
-    await t.js("prefs.callouts.chime = false"); same("improvements without a chime", await said("best", [12400, 12700]), "");
+    same("to the best, not the last", await said("time diff", [12400, 13000, 12700]), "chime + 12 7, plus 0 3"); same("as the times are said", await said("time diff", [12449, 12451]), "chime + 12 5, plus 0 1");
+    same("better by a hair", await said("diff", [12420, 12410]), "chime + minus 0 0"); same("the best was taken out", await said("diff", [9000, 12400, 12700], {dropped: [0]}), "chime + plus 0 3");
+    same("a lap with a stop", await said("name time diff", [12400, 45000]), "chime + Bruno, 45 0"); same("a lap with a stop, only the difference", await said("name diff", [12400, 45000]), "chime");
   },
-  async "each lap: the difference in the backup voice, and in a pack that lacks the words"() {
-    const t = await open("packdiff", {voice: false}); await t.tap(); await until("the pack", () => t.js("!!pack && performance.now() > 1500"));
-    same("slower", await lapSaid(t, "diff", [12400, 12700]), "backup pilot_1 n_12 n_7 plus n_0 n_3 + chime"); same("improvements: slower", await lapSaid(t, "best", [12400, 12700]), "chime");
-    await t.js("delete pack.meta.clips.minus"); same("an older pack", await lapSaid(t, "best", [12700, 12400]), "backup pilot_1 n_12 n_4 + chime");
+  async "each lap: the switches in Settings, what the test says, and what an earlier version kept"() {
+    const t = await open("lapset", {mock: serve(), path: "#settings"}); await t.tap(); await until("the settings", () => t.js("!!$('lbr') || !!st?.slots")); await t.js("openPage('callouts')"); await until("the switches", () => t.js("document.querySelectorAll('.says [data-call]').length === 4"));
+    const now = () => t.js("[$('lapnote').textContent, pageSum('callouts')]"), flip = k => t.js(`document.querySelector('.says [data-call=${k}]').click()`);
+    const test = async () => { await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear(); await t.js("document.querySelector('[data-act=saytest]').click()"); await sleep(300); await until("silence", () => t.js("!queue.length && !calling && !trying")); return said(await t.heard()).join(" + "); };
+    same("at first", await now(), ["Pilot 1, 12 4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Pilot 1, 12 4, fastest lap");
+    await flip("name"); await flip("time"); await flip("diff"); same("two", await now(), ["minus 0 3, fastest lap", "Gap to best, new best"]); same("their test", await test(), "minus 0 3, fastest lap");
+    await flip("diff"); await flip("best"); same("none", await now(), ["Only the chime", "Only the chime"]); same("its test", await test(), "");
+    same("kept", await t.js("(c => [c.name, c.time, c.diff, c.best])(JSON.parse(localStorage.c5gate).callouts)"), [false, false, false, false]);
+    for (const [time, want] of [[true, [true, true, false, true]], [false, [true, false, false, false]]]) {
+      await t.js(`window.old = 1; savePrefs = () => {}; localStorage.c5gate = JSON.stringify({callouts: {on: true, time: ${time}, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}}); setTimeout(() => location.reload(), 0)`);
+      await until("the page again", async () => await t.js("!window.old && !!st?.slots").catch(() => false)); same(`lap times ${time} before`, await t.js("(c => [c.name, c.time, c.diff, c.best])(prefs.callouts)"), want);
+    }
   },
-  async "each lap in a race: the difference within the round, and only improvements"() {
-    const race = async (host, how) => {
-      const t = await open(host, {mock: serve(), path: "?mode=race"}); await t.tap(); await t.js(`prefs.callouts.time = ${JSON.stringify(how)}`);
+  async "each lap in a race: with its number, the difference within the round, and the last lap"() {
+    const race = async (host, on) => {
+      const t = await open(host, {mock: serve(), path: "?mode=race"}); await t.tap(); await t.js(switched(on));
       for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
       await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=0")`); await sleep(800); await t.clear(); await t.js("startRace(false)");
       await until("the result", async () => (await t.heard()).some(x => /Race finished/.test(x)), 70000);
-      return [(await t.heard()).filter(x => /^Pilot 1/.test(x)), await t.js("roundView(session().rounds.at(-1)).rows[0].laps")];
+      const heard = await t.heard(), from = heard.findIndex(x => /^go$|^tone$/i.test(x));
+      return [heard.slice(from + 1).filter(x => /lap|plus|minus|^Pilot 1/.test(x) && !/Race finished/.test(x)), await t.js("roundView(session().rounds.at(-1)).rows[0].laps")];
     };
-    const [[diff, laps], [best, laps2]] = await Promise.all([race("racediff", "diff"), race("racebest", "best")]);
-    const word = (l, i, of) => { const b = Math.min(...of.slice(0, i)), d = Math.abs(Math.round(l / 100) - Math.round(b / 100)); return i && d < 100 ? `, ${l < b ? "minus" : "plus"} ${Math.floor(d / 10)} ${d % 10}` : ""; };
+    const [[all, laps], [few, laps2]] = await Promise.all([race("raceall", "name time diff best"), race("racefew", "diff best")]);
     const time = l => `${Math.floor(Math.round(l / 100) / 10)} ${Math.round(l / 100) % 10}`, last = i => i === 1 ? ", last lap" : "";
-    same("difference", diff, laps.map((l, i) => `Pilot 1, lap ${i + 1}, ${time(l)}${word(l, i, laps)}${last(i)}`));
-    same("improvements", best, laps2.flatMap((l, i) => !i || l < Math.min(...laps2.slice(0, i)) ? [`Pilot 1, ${time(l)}${word(l, i, laps2)}${last(i)}`] : last(i) ? ["Pilot 1, last lap"] : []));
+    const more = (l, i, of) => { const b = Math.min(...of.slice(0, i)), d = Math.abs(Math.round(l / 100) - Math.round(b / 100)); return `${i && d < 100 ? `, ${l < b ? "minus" : "plus"} ${Math.floor(d / 10)} ${d % 10}` : ""}${l < b ? ", fastest lap" : ""}`; };
+    same("all", all, laps.map((l, i) => `Pilot 1, lap ${i + 1}, ${time(l)}${more(l, i, laps)}${last(i)}`));
+    same("difference and new best", few, laps2.map((l, i) => `${i ? "" : `, ${time(l)}`}${more(l, i, laps2)}${last(i)}`.slice(2)).filter(Boolean));
   },
   async "the screen is kept on by a film while laps are called, and not otherwise"() {
     const t = await open("film", {mock: serve()}), playing = on => until(on ? "the film" : "no film", () => t.js(`(!!film && film.isConnected && !film.paused) === ${on}`), 5000);
@@ -860,7 +900,7 @@ const TESTS = {
   },
   async "each lap: a best lap that was taken out by hand"() {
     const t = await open("takenout"); await t.tap(); await until("a second", () => t.js("performance.now() > 1500 && !trying"));
-    const go = async n => { await t.clear(); await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; prefs.callouts.time = "diff"; const now = Math.round(timerNow()) - 100;
+    const go = async n => { await t.clear(); await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; ${switched("name time diff")}; const now = Math.round(timerNow()) - 100;
       passes.splice(0, passes.length, ...[34100, 25100, 12700, 0].map(d => ({boot: boot(), seat: 0, ms: now - d, n: 0, peak: 0}))); flownOf = null; prefs.session = {boot: boot(), from: 0, stops: []};
       if (${n} != null) takeOut([passId(passes[${n}])], true); realAnnounce([passes.at(-1)]); }`); await until("silence", () => t.js("!queue.length && !calling")); return (await t.heard()).join(" + "); };
     same("all laps", await go(null), "chime + Bruno, 12 7, plus 3 7"); same("without the first pass", await go(0), "chime + Bruno, 12 7, plus 0 3"); same("without the second", await go(1), "chime + Bruno, 12 7, minus 8 7");
