@@ -45,7 +45,9 @@
 // timer; link.lost_passes counts the passes the
 // timer had to drop before this base station got them.
 //
-// timer.utc is UTC at timer.now from the timer's GPS, or null; timer.laprf
+// timer.utc is UTC at timer.now, or null, and timer.utc_from says where it
+// comes from: "gps", the timer's, or "page", GET and POST /api/time
+// (firmware/src/wall_time.h, against this base station's clock); timer.laprf
 // this base station's LapRF client (laprf_gate.h); race the timer's race
 // session as the timer reports it (firmware/src/race_json.h), null from an
 // older timer or before it is read. The session is read in pages
@@ -73,6 +75,7 @@
 
 #include "../../firmware/src/form.h"
 #include "../../firmware/src/gate_link.h"   // the timer's end of the link, shared
+#include "../../firmware/src/wall_time.h"
 
 namespace base {
 
@@ -237,6 +240,8 @@ public:
     const racelogic::Round& round(unsigned i) const { return rounds_[i]; }
     // Whether the session as held is the one the timer's last status named.
     bool raceCurrent() const { return haveRace_ && haveFormat_ && syncedSum_ == raceSum_; }
+    // It has changed, or is not read yet. Never with a timer that has none.
+    bool raceStale() const { return haveRace_ && !raceCurrent(); }
     unsigned pendingCommands() const { return cmdCount_; }
     uint32_t failedCommands() const { return cmdFailed_; }
     // How many changes to this seat the timer has confirmed.
@@ -244,8 +249,13 @@ public:
     // Whether the seat has been read since the last one of them.
     bool seatRead(unsigned seat) const { return !(slotsStale_ >> (seat / gate::kSlotsPerReply) & 1); }
     uint32_t lostPasses() const { return lostPasses_; }
+    // The time of day, as of the last call with a clock.
+    walltime::Clock& wall() { return wall_; }
+    // With the time zone of the page that last agreed; false if either is unknown.
+    bool localTime(int64_t* ms) const;
 
 private:
+    static constexpr uint32_t kGpsErrorMs = 50;   // of a time heard over the link
     static constexpr uint8_t kAllPages = (1u << (gate::kSeats / gate::kSlotsPerReply)) - 1;
     static constexpr uint32_t kOffsetCreepMs = 10000;
     static_assert(racelogic::kRounds <= 32, "a bit per round");
@@ -280,10 +290,16 @@ private:
     void passesFromStart();
     void lostPoll(uint32_t nowMs);
     uint32_t latest(uint32_t nowMs) {
-        if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) latestMs_ = nowMs, haveLatest_ = true;
+        if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) {
+            upMs_ += haveLatest_ ? nowMs - latestMs_ : nowMs;
+            latestMs_ = nowMs;
+            haveLatest_ = true;
+        }
         return latestMs_;
     }
     uint32_t latestMs_ = 0;
+    int64_t upMs_ = 0;       // latestMs_ that does not wrap
+    walltime::Clock wall_;   // against upMs_
     bool haveLatest_ = false;
     void storePasses(const gate::Reply& r);
     void countDirections(const gate::Reply& r);
@@ -333,7 +349,6 @@ private:
     unsigned pendRoundsCount_ = 0;   // the timer's round count, from the header
     uint32_t pendHave_ = 0;          // bit per round index in pendRounds_
     racelogic::Round pendRounds_[racelogic::kRounds];
-    uint64_t utcMs_ = 0;         // UTC at timerMs_, 0 unknown
     bool lapRFClient_ = false;
     uint8_t lapRFRace_ = 0;
     uint32_t random_ = 1;

@@ -1,3 +1,4 @@
 platformio==6.1.18
 pyserial==3.5
 detools==0.53.1
+zopfli==0.4.3

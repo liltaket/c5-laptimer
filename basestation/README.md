@@ -102,7 +102,8 @@ can start races and change the timer's seats.
   parallel load (five clients and the serial port at once) the USB
   controller's driver can still stop sending now and then; the base station
   then restarts by itself (a few seconds offline) and counts it under
-  `usb_repairs` in `/api/station`.
+  `usb_repairs` in `/api/station`. `start` there says why it last started
+  and where it last crashed, if it has.
 - **In LiveTime or another LapRF program:** the base station answers as a
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the
@@ -160,6 +161,44 @@ USB. The other way round only for a release whose timer needs a newer base
 station (`min_station_protocol` in `latest.json`), and for a base station
 from before the race session: it refuses the newer timer's status, so its
 page loses the timer's battery, GPS and race state.
+
+## The time of day
+
+Exports have dates, so the base station and the timer need UTC. It comes from
+the timer's GPS while that is locked, and otherwise from the computer or phone
+with the page (`/api/time`, `../firmware/src/wall_time.h`). It is not kept over
+a restart, and is null until a source has it. Laps and rounds never use it.
+
+## Lap times in goggles
+
+HDZero goggles with an ExpressLRS Backpack (1.3.0 or newer) can show a pilot's
+last lap and its difference to their best, for five seconds after each pass.
+The base station sends them with its own Wi-Fi radio. It works out the laps
+itself, so no page has to be open.
+
+Each pilot needs their goggles' UID: the six numbers on the goggles'
+Connections page, or the binding phrase, from which the base station makes
+the same six numbers. It keeps only the UID, and never shows it again.
+Until a pilot has one, nothing is sent and this part of the radio is off.
+
+- `/api/goggles` sets it (`common/goggles.h`): a UID or phrase for a pilot,
+  who flies on which seat, the row the text is on, and the shortest and
+  longest lap outside rounds. A seat without a named pilot gets nothing.
+- The goggles' clock is set too, for the dates of their recordings. Backpack
+  1.5.9 and older ignore this. It needs one with ExpressLRS/Backpack#231,
+  which is not merged.
+- The flight controller's own text covers ours, so pick a row it leaves
+  empty (0 to 17).
+- A Backpack acknowledges a packet, but so does a transmitter's Backpack
+  with the same phrase. `radio.answered` is therefore no proof that the
+  goggles showed anything.
+- The packets go out while the modem sends a poll, when it cannot hear the
+  timer anyway (`station/src/goggle_radio.h`).
+
+Tried on the base station without goggles: with 20 packets a second offered
+for half a minute, one went out in each poll, and the link lost none of 113
+polls. It lost none either with packets at any time, but the timer was close
+by, with 23 dB of margin. Not tried yet: goggles, and a weak link.
 
 ## Updating the timer over the link
 
@@ -266,8 +305,18 @@ Firmware → **Base station**. Each station build writes a signed
 timer's. The station writes it to its other app slot and restarts into it.
 It keeps the new firmware once it has run 30 s and set up the modem's radio.
 One that does not get that far is
-undone by the bootloader at its next restart. It refuses an upload while the
-timer's update or a race runs, also one that starts during the upload. The modem is not updated this way.
+undone by the bootloader at its next restart. It refuses an upload while a
+race runs, also one that starts during the upload. The modem is not updated this way.
+
+Writing it takes about 20 s (18.5 s measured), about as long as the timer
+needs once it has every piece. So the base station takes its own firmware
+from the timer's **Check** step on (not before: each flash erase holds its
+radio up for tens of ms), and restarts into it only once the timer's new
+firmware is kept. If that fails, or a race has started by then, it drops its
+own and stays as it is (`common/self_turn.h`). A power cut while it waits
+changes nothing either: it starts its old firmware. In `GET /api/station`,
+under `firmware`, `beside` says it can do this, `waits` that a written image
+waits for the timer, and `refused` why the last one was dropped.
 
 ## Offline voice pack and pilot clips (shared `spiffs` partition)
 
@@ -304,8 +353,8 @@ confirms `304 Not Modified` against the returned `ETag`.
 ## Building and flashing
 
 ```sh
-bash test/run.sh                    # PC tests: link logic and updates against the timer's code, UART frames, Wi-Fi policy
-cd station && pio run               # ESP32-S3
+bash test/run.sh                    # PC tests: link logic and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles
+cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
 cd modem && pio run                 # ESP8285
 ```
 

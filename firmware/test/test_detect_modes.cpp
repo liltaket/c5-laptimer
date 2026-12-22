@@ -56,6 +56,7 @@ struct Case {
     bool judged = true;
     const WideVideo* wide = nullptr;   // digital video: its own jitter and leak
     double topDb = 0;       // the reading stops rising so far under the signal at the gate
+    double flownDb = 0;     // the fly-through is so much stronger than the passes
     double part = 1;        // of the flights: a long or heavy case
 };
 
@@ -154,7 +155,7 @@ void run(const Case& c, uint64_t seed, Tally (&out)[kSetups]) {
     for (unsigned i = 0; i < c.seats; ++i) {
         // Again if it was not taken, as the page asks for: a weak one can drown.
         for (int tries = 0; tries < 3 && detector[1].view(i).cal != detect::Cal::Done; ++tries)
-            startS = flyThrough(detector[1], i, f[i].gateDb - c.topDb, noise, startS);
+            startS = flyThrough(detector[1], i, f[i].gateDb - c.topDb + c.flownDb, noise, startS);
     }
     const uint64_t startUs = (uint64_t)(startS * 1e6);
     std::vector<std::vector<double>> found[kSetups];
@@ -218,9 +219,13 @@ Case with(const char* name, const Breaks& b) {
     c.part = 0.5;
     return c;
 }
-// 10 dB less than 25 mW is no VTX any more.
-Case strong(Case c) {
-    c.weakestDb = 30;
+// So much less than 25 mW is no VTX any more.
+Case strong(Case c, double weakestDb = 30) {
+    c.weakestDb = weakestDb;
+    return c;
+}
+Case flown(Case c, double db) {
+    c.flownDb = db;
     return c;
 }
 Case shown(Case c) {
@@ -257,7 +262,7 @@ std::vector<Case> cases() {
     static const WideVideo clean(27), driven(27, 25);
     auto plain = [](Random&, Options&) {};
     auto waits = [](Random& r, Options& o) { o.waitM = r.in(3, 10), o.waitS = r.in(3, 8); };
-    Breaks alone5{{5}}, alone5Down{{5}}, down{{5}, 4, -10}, up{{5}, 4, 10}, alone1{{1, 20}};
+    Breaks alone5{{5}}, alone5Down{{5}}, down{{5}, 4, -10}, far{{5}, 4, -16}, up{{5}, 4, 10}, alone1{{1, 20}};
     alone5.before = alone5Down.before = alone1.before = 0;
     alone5Down.powerDb = -10;
     Breaks near = {{2, 2}};
@@ -288,6 +293,7 @@ std::vector<Case> cases() {
         with("passes 1.2 m apart", [](Random&, Options& o) { o.asideM = 1.2; }),
         strong(with("power 10 dB down in the flight", [](Random&, Options& o) { o.powerLap = 4, o.powerDb = -10; })),
         with("power 10 dB up in the flight", [](Random&, Options& o) { o.powerLap = 4, o.powerDb = 10; }),
+        strong(with("power 16 dB down in the flight", [](Random&, Options& o) { o.powerLap = 3, o.powerDb = -16, o.laps = 12; }), 36),
         with("a break of 1 min", Breaks{{1}}),
         with("a break of 5 min", Breaks{{5}}),
         with("a break of 20 min", Breaks{{20}}),
@@ -298,6 +304,7 @@ std::vector<Case> cases() {
         strong(with("one pass alone, 5 min, 10 dB down", alone5Down)),
         strong(with("5 min, then 10 dB down", down)),
         with("5 min, then 10 dB up", up),
+        strong(with("5 min, then 16 dB down", far), 36),
         seats(pause, 3, 38),
         seats(with("eight pilots", waits), 8, 38),
         seats(with("25 mW beside 1.6 W", plain), 2, 36, true),
@@ -309,6 +316,9 @@ std::vector<Case> cases() {
         read(seats(with("eight HDZero, shoulders at -25 dB", waits), 8, 0), &driven),
         read(seats(with("HDZero 25 mW beside 1.6 W", plain), 2, 0, true), &clean),
         // Hard ones, not judged.
+        shown(flown(with("fly-through 12 dB too strong", plain), 12)),
+        shown(flown(with("fly-through 18 dB too strong", plain), 18)),
+        shown(flown(strong(with("fly-through 12 dB too weak", plain), 32), -12)),
         shown(with("waits 1.5-3 m away first", [](Random& r, Options& o) { o.waitM = r.in(1.5, 3), o.waitS = r.in(8, 40); })),
         shown(with("course at twice the distance", [](Random&, Options& o) { o.ratio = 2; })),
         shown(with("carried 8-25 m away in the breaks", near)),

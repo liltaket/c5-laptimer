@@ -34,11 +34,15 @@ constexpr uint64_t kLongestLapUs = 90000000;   // longer was a break
 constexpr float kWeak = 14 * kDb;         // a pass handed over late is at most this much under the usual top
 constexpr float kDueFrom = 0.6f, kDueTo = 1.4f;   // laps after the last pass
 constexpr float kEven = 1.5f;             // laps that differ less are alike
+constexpr float kNear = 10 * kDb;         // passes under a given top by more are learned more slowly
 
-// Whether three came about a lap apart.
-bool even(const AutoFinder::Hump* h) {
-    const float a = (float)(h[1].us - h[0].us), b = (float)(h[2].us - h[1].us);
-    return a < kEven * b && b < kEven * a;
+// Whether they came about a lap apart.
+bool even(const AutoFinder::Hump* h, unsigned n) {
+    for (unsigned i = 2; i < n; ++i) {
+        const float a = (float)(h[i - 1].us - h[i - 2].us), b = (float)(h[i].us - h[i - 1].us);
+        if (a >= kEven * b || b >= kEven * a) return false;
+    }
+    return true;
 }
 
 float middle(float a, float b, float c) { return fmaxf(fminf(a, b), fminf(fmaxf(a, b), c)); }
@@ -47,7 +51,7 @@ float middle(float a, float b, float c) { return fmaxf(fminf(a, b), fminf(fmaxf(
 
 void AutoFinder::stop() { sampled_ = high_ = false; }
 
-void AutoFinder::know(float top) {
+void AutoFinder::settle(float top) {
     learned_ = true;
     usual_ = top;
     strong_ = 0;
@@ -157,7 +161,18 @@ void AutoFinder::keep(const Hump& h) {
     if (count_ && h.us - humps_[count_ - 1].us > kLongestLapUs &&
         (learned_ || fabsf(h.top - humps_[count_ - 1].top) > kAlike))
         count_ = 0;
-    if (count_ == kHeld) memmove(humps_, humps_ + 1, --count_ * sizeof humps_[0]);
+    if (count_ == kHeld) {
+        // The oldest goes; but first the weakest, if it cannot be a pass like
+        // the strongest: a rise in every lap must not push the passes out.
+        unsigned weak = 0, strong = 0;
+        for (unsigned i = 1; i < count_; ++i) {
+            if (humps_[i].top < humps_[weak].top) weak = i;
+            if (humps_[i].top > humps_[strong].top) strong = i;
+        }
+        if (humps_[weak].top >= humps_[strong].top - kAlike) weak = 0;
+        --count_;
+        memmove(humps_ + weak, humps_ + weak + 1, (count_ - weak) * sizeof humps_[0]);
+    }
     humps_[count_++] = h;
 }
 
@@ -178,15 +193,24 @@ void AutoFinder::hump(const Hump& h) {
         if (follow_ && lost(h.us)) learn(true);
         return;
     }
+    // The first that is near enough to a given top that is too high: those held
+    // back before it can be laps too.
+    if (follow_ && lapUs_ == 0 && count_) {
+        keep(h);
+        if (learn(true)) return;
+        --count_;
+    }
     if (!follow_) {
     } else if (h.top <= usual_ + kOver) {
         usual_ += fmaxf(-kFollow, fminf(kFollow, (h.top - usual_) / 4));
-        strong_ = 0;
+        if (!strongLast_) strong_ = 0;
+        strongLast_ = false;
     } else if (strong_ > 0) {
         usual_ = fminf(h.top, strong_);
         strong_ = 0;
     } else {
         strong_ = h.top;
+        strongLast_ = true;
     }
     fill(h);
     counted(h.us);
@@ -217,8 +241,9 @@ void AutoFinder::fill(const Hump& h) {
 
 // Two or more humps as strong as the strongest are the passes. It takes three
 // at an even pace when another top was known, or when something stronger came
-// before them: a lone pass before the VTX was set down.
-void AutoFinder::learn(bool again) {
+// before them: a lone pass before the VTX was set down. And four far under a
+// given top.
+bool AutoFinder::learn(bool again) {
     for (unsigned from = 0; count_ - from >= 2; again = true) {
         unsigned best = from;
         for (unsigned i = from; i < count_; ++i)
@@ -232,16 +257,18 @@ void AutoFinder::learn(bool again) {
             passes[n++] = h;
             sum += h.top;
         }
-        if (n < (again ? 3 : 2) || (again && !even(passes + n - 3))) {
+        const uint8_t need = given_ > 0 && sum / n < given_ - kNear ? 4 : again ? 3 : 2;
+        if (n < need || !even(passes + n - need, need)) {
             from = best + 1;
             continue;
         }
-        know(sum / n);
+        settle(sum / n);
         memcpy(humps_, passes, n * sizeof humps_[0]);
         count_ = releasing_ = n;
         for (unsigned i = 0; i < n; ++i) counted(passes[i].us);
-        return;
+        return true;
     }
+    return false;
 }
 
 bool AutoFinder::next(Pass* out) {

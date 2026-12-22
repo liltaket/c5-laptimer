@@ -180,7 +180,7 @@ def station_entry(a, key, commit, latest, packages, protocol, min_timer_protocol
     version = version.decode(errors="replace")
     if before and before["id"] != elf_id.hex() and before["version"] == version:
         sys.exit(f"base station {version} is already published as another build: raise PROJECT_VER in CMakeLists.txt")
-    data = ota_package.package(key, image)
+    data = ota_package.package(key, image, pack=ota_package.smallest)
     item = {
         "version": version,
         "id": elf_id.hex(),
@@ -227,6 +227,10 @@ def publish(a):
     if (a.image or a.station not in (None, True)) and not a.allow_dirty:
         sys.exit("nothing says which commit an image given by name was built from: leave it out to have it built "
                  "(or --allow-dirty to publish it anyway)")
+    try:
+        import zopfli.zlib  # noqa: F401 (ota_package.smallest)
+    except ImportError:
+        sys.exit("zopfli missing: pip install -r firmware/requirements-build.txt")
     commit = source_commit(a.allow_dirty)
     if (a.image or a.station not in (None, True)) and not commit.endswith("-dirty"):
         commit = commit[:12] + "-dirty"
@@ -267,7 +271,7 @@ def publish(a):
     min_st = proto if a.min_station_protocol is None else a.min_station_protocol
     min_tm = 1 if a.min_timer_protocol is None else a.min_timer_protocol
     key = ota_package.load_private_key()
-    data, larger = ota_package.packages_to_publish(key, image, bases)
+    data, larger = ota_package.packages_to_publish(key, image, bases, ota_package.smallest)
     if a.delta_first and not any(p[0] == ota_package.KIND_DELTA and p[4].hex() == a.delta_first
                                  for p in ota_package.parse(larger or data)):
         sys.exit(f"the changes from {a.delta_first} do not fit beside the whole image: nothing published")

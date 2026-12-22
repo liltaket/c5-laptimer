@@ -24,6 +24,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: The page as the devices serve it is the same page
+        run: node --expose-internals firmware/webui-dev/test_page_cut.mjs
       - name: Web page tests (headless Chrome)
         run: node firmware/webui-dev/test_callouts.mjs
 

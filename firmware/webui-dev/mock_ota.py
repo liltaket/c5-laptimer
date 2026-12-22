@@ -78,6 +78,7 @@ class Ota:
             return "the base station's modem is too old for updates: flash it"
         self.start = self.step_start = time.monotonic()
         self.log, self.error, self.failed_at, self.from_bytes = [], None, None, 0
+        self.before = dict(self.timer)
         self.part = next((p for p in self.package["parts"] if p.get("from") == self.timer["id"]),
                          self.package["parts"][0])
         self.step = "check"
@@ -98,6 +99,8 @@ class Ota:
         if self.failed_at in ("fast", "send") and why != "cancelled":
             self.held, self.from_bytes = (time.monotonic() + HOLD_S, done), done
         else:
+            if self.timer["on_trial"]:   # it goes back to the image it had
+                self.timer = dict(self.before)
             self.timer["update_mode"] = False
 
     def restarted(self, back_at):
