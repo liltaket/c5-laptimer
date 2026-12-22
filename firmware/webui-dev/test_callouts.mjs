@@ -366,7 +366,7 @@ const TESTS = {
       "Timer battery low": [`p.source = "battery"; p.low = true`, "Plug in power, or timing stops."],
       "Too cold to charge": [`p.cold = true; p.charge = "none"`, ""],
       "Too hot to charge": [`p.hot = true; p.charge = "none"`, "Move the timer out of the sun."],
-      "The GPS is silent": [`tm.gps = {receiver: "silent"}`, "Restart the timer between races."],
+      "The GPS is silent": [`tm.gps = {receiver: "silent"}`, "Restart the timer after the session."],
     }, gate = {
       "The base station does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
       "Receiver stopped": [`tm.receiver_stopped = true`, "Nothing is timed. Restart the timer."],
