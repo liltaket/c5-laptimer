@@ -887,6 +887,43 @@ static void testCommandsRefusedDuringUpdate() {
     CHECK(start().empty());
 }
 
+// The page may send only the part the timer needs, cut out of the published
+// package: each part has its own signature. One for another image is no use.
+static void testOnePartPackage() {
+    auto part = [](unsigned want) {
+        size_t at = 8;
+        for (unsigned k = 0;; ++k) {
+            ota::Manifest m;
+            CHECK(ota::decode(package.data() + at, ota::kManifestBytes, m));
+            size_t n = ota::kManifestBytes + m.payloadSize;
+            if (k == want) {
+                Bytes b = {'C', '5', 'U', 'P', 1, 1, 0, 0};
+                b.insert(b.end(), package.begin() + at, package.begin() + at + n);
+                return b;
+            }
+            at += n;
+        }
+    };
+    for (unsigned k : {0u, 1u}) {   // the whole image, the changes
+        Timer t(3300);
+        Air a(t);
+        a.store.b = part(k);
+        loadAndStart(a);
+        a.runUpdate(400000);
+        CHECK(a.updater.step() == Step::Done && t.flash.image == newImage && !t.flash.trial);
+        CHECK(a.updater.sending()->kind == (k ? ota::Kind::Delta : ota::Kind::Full));
+    }
+    Timer t(3400, otherImage(0x51));
+    Air a(t);
+    a.store.b = part(1);
+    loadAndStart(a);
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == Step::Failed && strstr(a.updater.error(), "no part for the image") && t.boots == 1);
+    a.store.b[8 + 40] ^= 1;
+    const char* why = nullptr;
+    CHECK(!a.updater.load(&a.store, &why));
+}
+
 // The base station's own image next to the timer's update, as main.cpp does
 // it: it comes in from a step on for ms, then waits its turn. The base
 // station's flash is busy meanwhile. What became of it, and when.
@@ -1095,6 +1132,7 @@ int main() {
     testHoldEndsForRace();
     testModemRestartsInFast();
     testCommandsRefusedDuringUpdate();
+    testOnePartPackage();
     testOwnImageBeside();
     testOwnImageDropped();
     testOwnImageRefused();
