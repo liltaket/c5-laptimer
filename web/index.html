@@ -375,7 +375,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .spage > .sec:first-child > h2{font-size:24px;letter-spacing:-.02em;line-height:1.25;margin-bottom:6px}
 #setlink{position:relative}
 #setlink.has-up::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none;margin-left:auto}
-@media (max-width:1000px){#setlink.has-up::after{position:absolute;top:8px;right:calc(50% - 14px);margin:0}}
+@media (max-width:1099px){#setlink.has-up::after{position:absolute;top:8px;right:calc(50% - 14px);margin:0}}
 .scontent{max-width:740px}
 .sec{padding-top:36px;scroll-margin-top:24px}
 .sec > h2{font-size:16px;margin-bottom:4px}
@@ -1012,7 +1012,7 @@ const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : e
 // Where there is nothing to show because no channel is on: a way straight to the channels.
 // Before the timer's channels arrive: say only what is known.
 const READING = "Reading the race from the timer…";
-const noChannelsYet = () => reading ? READING : !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : !st ? "Connecting…"
+const noChannelsYet = () => !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : reading ? READING : !st ? "Connecting…"
   : safeMode() ? `The timer is in safe mode, so nothing is timed. <a href="#settings" data-sec="restart">Restart it</a>.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
 const NO_CHANNELS = `No channels are on. <a href="#settings" data-sec="channels">Turn some on in Settings</a>.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1086,9 +1086,10 @@ let behind = false;                // more passes wait at the server than one an
 const direct = () => st?.via === "timer";             // the timer's own page, not over the gate link
 const server = () => !st ? "the page's server" : direct() ? "the timer" : "the base station";
 // Over the gate link the race is read a moment after the timer is heard: race is null until then, and race_mode is
-// false only for a timer too old to have one. A base station that has just started answers "reading" meanwhile.
+// false only for a timer too old to have one. A base station that has just started answers "reading" meanwhile, and until
+// the first answer the page does not know the race either: nothing can be set that would be lost.
 const raceless = () => !st?.race && (direct() || st?.race_mode === false);
-let reading = false;
+let reading = true;
 const online = () => reachable && !!st && (direct() || !!st.link?.up);   // the timer can be reached now
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
 // A start that failed leaves the timer in safe mode at the next one: no scanning and no LoRa. Older firmware does not say.
@@ -1155,7 +1156,7 @@ async function checkPage(tries = 3) {
   catch (e) { console.warn(e); if (tries > 1) setTimeout(checkPage, 5000, tries - 1); }
 }
 async function refresh() {
-  const readWas = reading;
+  const readWas = reading, first = !st;
   try {
     let s = await api(`/api/state?since=${next}`);
     if (s.run !== run) {   // the server started again: its pass numbers start again too
@@ -1191,7 +1192,7 @@ async function refresh() {
     if (view === "timing" && mode === "race") renderTiming();
   }
   checkRestart(); renderRestart();
-  if (reading !== readWas) { if (view === "timing") renderTiming(); else if (view === "settings") renderSettings(); }
+  if (reading !== readWas && !first) { if (view === "timing") renderTiming(); else if (view === "settings") renderSettings(); }   // loop() draws the first answer
   if (online() !== wasOnline) { wasOnline = online(); if (view === "timing") { if (mode === "race") renderPanel(); else tickPractice(); } }   // Start/New session follow whether the timer can be reached
   if (view === "timing" && mode === "race" && $("panel")?.dataset.rx !== String(receiverDown())) renderPanel();
   renderLink(); renderBattery(); renderSaving();
@@ -2017,7 +2018,7 @@ function renderPanel() {
   const stat = (k, id, v = "") => `<div class="sb-stat"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
   const bar = (left, acts) => { morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`); };
-  if (S.reading) { bar(clock("", linked || !st ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
+  if (S.reading) { bar(clock("", linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
   if (busyState(S.state)) {
     racePop = null;
     const staged = S.state === "staged";
@@ -3634,7 +3635,7 @@ function savingSection() {
 // The race format's quieter half; the panel beside the race board has the rest.
 function raceSection() {
   const S = session(), f = fmtNow();
-  if (S.reading) return `<section class="sec" id="s-start"><h2>Race</h2><p class="empty">${READING}</p></section>`;
+  if (S.reading) return `<section class="sec" id="s-start"><h2>Race</h2><p class="empty">${noChannelsYet()}</p></section>`;
   const num = (k, v, max, what, unit) => `<span class="inp num"><input type="number" min="0" max="${max}" step="1" value="${v}" data-rfmt="${k}" aria-label="${what}">${unit ? `<em>${unit}</em>` : ""}</span>`;
   return `<section class="sec" id="s-start"><h2>Race</h2><p>${S.local ? "Kept in this browser." : "Saved on the timer, the same for every phone."} Laps, minutes and rounds are set beside the race itself.</p>${S.local ? "" : `<p class="note bad" id="racelost" role="status">${esc(lostSay("race"))}</p>`}
       ${group(srow("Start tone", "Sounds at a random moment after Start.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`),
