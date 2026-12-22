@@ -134,11 +134,17 @@ settings and hardware. Its Signal view shows each channel's 5.8 GHz level
 against its trigger level, and the link button in the header rates the gate
 link as strong, good, weak or no link.
 
-The page keeps the pilots in the browser: their names, who is here today, and
-the heats they fly in when there are more pilots than channels. It also keeps
-who flew each round, so results follow the pilot when a heat changes later.
-Another device has its own list and does not know these heats: run the race
-from one device, and read the results there.
+The page keeps the pilots in the browser: their names, who is here today, the
+channel each has in Practice (up to eight, the rest wait for one), and the
+heats and channels of the race. It also keeps who flew each round, so results
+follow the pilot when a heat changes later.
+
+Practice and the race can use different channels. The page sends Practice's
+when a pilot or their channel is changed and when Practice is opened after a
+race, and the race's at Start, which waits until the timer has them. It sends
+none during a round, and none because it was only opened. Another device has
+its own pilots and heats, and a start or a change there sends that device's
+channels: run the race from one device, and read the results there.
 
 The seats (on, frequency, trigger level) and the race session (its format and
 rounds, `firmware/src/race_logic.h`) are the timer's own and are set over the
