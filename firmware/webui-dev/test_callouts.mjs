@@ -15,7 +15,7 @@ import http from "node:http";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
-const DIR = import.meta.dirname, PORT = 20000 + process.pid % 100 * 120, MOCK = PORT + 59, DEBUG = PORT + 118;   // room for 59 mocks
+const DIR = import.meta.dirname, PORT = 20000 + process.pid % 75 * 160, MOCK = PORT + 79, DEBUG = PORT + 158;   // room for 79 mocks, all below the ports the system hands out
 const page = (() => {   // as the devices serve it, without comments and indentation
   const dir = mkdtempSync(join(tmpdir(), "page-")), to = join(dir, "index.html");
   try { execFileSync("python3", [join(DIR, "../tools/page_cut.py"), resolve(process.argv[2] || join(DIR, "../../web/index.html")), to], {stdio: ["ignore", "ignore", "inherit"]}); return readFileSync(to, "utf8"); }
@@ -140,9 +140,13 @@ async function open(host, {kind = "ok", local = false, mock = 0, voice = true, p
     phone: async (width = 390, height = 844) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); await until("the phone's layout", () => js(`innerWidth === ${width} && narrow.matches === ${width <= 720}`)); await js(`$("main").getAnimations().forEach(a => a.finish())`); await sleep(300); },
     insets: async insets => { await cdp("Emulation.setSafeAreaInsetsOverride", {insets}); await sleep(200); },
     touch: async (at, ms = 40) => {
-      if (typeof at === "string") at = await until(at, () => js(`(async () => {   // where it stays for two frames
-        const e = document.querySelector(${JSON.stringify(at)}), frame = () => new Promise(requestAnimationFrame), mid = () => { const r = e.getBoundingClientRect(); return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}; };
-        e.scrollIntoView({block: "center"}); const a = mid(); await frame(); await frame(); const b = mid(); return a.x === b.x && a.y === b.y && e.contains(document.elementFromPoint(b.x, b.y)) && b; })()`));
+      if (typeof at === "string") {   // where it stays for two frames
+        let saw; at = await until(at, async () => { saw = await js(`(async () => {
+          const e = document.querySelector(${JSON.stringify(at)}), frame = () => new Promise(requestAnimationFrame), mid = () => { const r = e.getBoundingClientRect(); return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}; };
+          e.scrollIntoView({block: "center"}); const from = mid(), t0 = performance.now(); await frame(); await frame(); const to = mid(), hit = document.elementFromPoint(to.x, to.y);
+          return {from, to, frames_ms: Math.round(performance.now() - t0), hit: e.contains(hit) || String(hit?.outerHTML).slice(0, 90)}; })()`);
+          return saw.hit === true && saw.from.x === saw.to.x && saw.from.y === saw.to.y && saw.to; }).catch(e => { throw Error(`${e.message} ${JSON.stringify(saw)}`); });
+      }
       await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); return at;
     },
     close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
@@ -792,6 +796,54 @@ const TESTS = {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);
   },
+  async "goggles: a pilot's phrase goes to the base station alone, which is told who flies where"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, tell = body => fetch(`${at}/api/goggles`, {method: "POST", body}).then(r => r.json()), has = () => fetch(`${at}/api/goggles`).then(r => r.json());
+    // Another phone's pilot is there already.
+    await until("the mock", has);
+    same("the other phone", await tell("pilot=other-1&uid=1,2,3,4,5,6"), {ok: true}); await tell("seats=,,,,,,,other-1");
+    const t = await open("goggles", {mock: i, path: "?mode=practice&quiet"}); await until("asked", () => t.js("!!gog && online() && !!st.race")); await sleep(1500);
+    same("nothing sent without a pilot of its own", (await has()).mock.asked.length, 2);
+    const ann = await t.js(`(() => { const p = addPilot("Ann"); addPilot("Bo"); pilotsChanged(); return p.id; })()`); await until("a channel", () => t.js(`prefs.seatProfiles.includes(${JSON.stringify(ann)})`)); const seat = await t.js(`prefs.seatProfiles.indexOf(${JSON.stringify(ann)})`);
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=pilots]')`)); await t.js(`document.querySelector('[data-goto=pilots]').click(); document.querySelector('[data-pmore="${ann}"]').click()`);
+    same("no card before it is used", await t.js(`$("gogbox").textContent`), "");
+    await t.js(`document.querySelector("[data-gog=add]").click()`); const phrase = "sju & sjö = 7";
+    await t.js(`{ const f = $("gogform"), x = f.querySelector("input"); x.value = ${JSON.stringify(phrase)}; x.dispatchEvent(new Event("change", {bubbles: true})); renderPilots(); gogBusy = true; setTimeout(() => { gogBusy = false; }, 700); f.requestSubmit(); }`);
+    await until("the phrase there, also sent while the page sends something itself", async () => (await has()).mock.given[ann] === phrase); await until("the buttons", () => t.js(`!!document.querySelector("[data-gog=test]")`));
+    same("the pilot keeps the name", await t.js(`profile(${JSON.stringify(ann)}).name`), "Ann"); same("the phrase is not in the browser", await t.js(`JSON.stringify({...localStorage, ...sessionStorage}).includes("sju")`), false);
+    const seats = id => Array.from({length: 8}, (_, i) => i === 7 ? "other-1" : i === seat ? id : null), names = (what, id) => until(what, async () => JSON.stringify((await has()).seats) === JSON.stringify(seats(id)));
+    await names("Ann named, the other phone's pilot left alone", ann); same("the page's lap limits", await t.js("[prefs.minLap, prefs.maxLap]"), await has().then(x => [x.min_lap, x.max_lap]));
+    await t.js(`document.querySelector("[data-gog=test]").click()`); await until("the test", async () => (await has()).mock.asked.some(x => x.test && x.pilot === ann)); await until("no more", () => t.js("!gogBusy"));
+    await t.js(`document.querySelector('[data-gogrow][data-d="1"]').click(); document.querySelector('[data-gogrow][data-d="1"]').click()`); await until("two lines down", async () => (await has()).row === 6);
+    await until("all sent", () => t.js("!gogBusy && !gogDo.size")); const calm = (await has()).mock.asked.length; await sleep(2000); same("nothing sent while nothing changes", (await has()).mock.asked.length, calm);
+    // Practice stopped and resumed, a new session, and a lap taken out.
+    await t.js("stopSession()"); await names("nobody while Practice is stopped", null); await t.js("stopSession()"); await names("Ann again", ann);
+    await t.js(`location.hash = ""; mode = "practice"; view = "timing"; renderTiming(); $("p-sessbtn").click()`); await until("a new session", async () => (await has()).mock.asked.some(x => x.fresh === ann));
+    await t.js(`{ const t0 = timerNow(); addPasses([[0, 0], [1, 9000], [2, 15000]].map(([n, ms]) => ({boot: boot(), seat: ${seat}, ms: Math.round(t0) + 100 + ms, peak: 0}))); prefs.session.from = Math.round(t0); flownOf = null; takeOut([\`${seat}:\${Math.round(t0) + 9100}\`], true); }`);
+    await until("the best that is left", async () => (await has()).mock.best[ann] === 15000);
+    // The minimum lap, a race with heats, and a radio that failed.
+    await t.js(`{ prefs.minLap = 5000; savePrefs(); }`); await until("the minimum lap", async () => (await has()).min_lap === 5000);
+    await t.js("setHeats(2)"); const up = await t.js(`heatWho(prefs.heatNext)[Object.keys(heatWho(prefs.heatNext))[0]].id`), where = await t.js(`+Object.keys(heatWho(prefs.heatNext))[0]`);
+    await t.js(`{ mode = "race"; startRace(false); }`); await until("only who flies in this heat", async () => { const x = (await has()).seats; return await t.js("inRound()") && x[where] === (up === ann ? ann : null) && x.filter(y => y === ann).length === +(up === ann) && x[7] === "other-1"; });
+    await fetch(`${at}/mock/goggles?error=${encodeURIComponent("the radio did not start")}`, {method: "POST"}); await t.js(`location.hash = "settings"`); await until("its error", () => t.js(`$("gogbox")?.querySelector(".bad")?.textContent === "The radio did not start"`));
+    await t.js(`setGog({pilot: ${JSON.stringify(ann)}, forget: 1})`); await until("forgotten", async () => !(await has()).pilots.includes(ann));
+    // Older firmware, and the timer itself: no button.
+    await fetch(`${at}/mock/goggles?old=1`, {method: "POST"}); await t.js("gog = null"); await until("none", () => t.js("gog === false")); await t.js(`pilotOpen = ${JSON.stringify(ann)}; renderPilots()`); same("no button", await t.js(`[!!document.querySelector("[data-clip=remove]"), !!document.querySelector("[data-gog]")]`), [true, false]);
+  },
+  async "the time of day: the page gives it where there is no GPS, and another device's is only replaced when asked"() {
+    await Promise.all([[], ["--gate"]].map(async args => {
+      const i = serve(...args), at = args[0] || "timer", api = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${api}/mock/clock?${q}`, {method: "POST"}), time = () => fetch(`${api}/api/time`).then(r => r.json());
+      const t = await open("clock" + at.replace(/\W/g, ""), {mock: i, path: "?mode=race&quiet"}); await until(`${at}: the race`, () => t.js("!!st.race && !!$('sessfoot')")); const again = () => t.js("clockAt = -Infinity; 0"), says = () => t.js(`drawSessionHead(), $("sessfoot").querySelector(".sess-acts").textContent`), tz = await t.js("-new Date().getTimezoneOffset()");
+      await until(`${at}: the time zone`, async () => (await time()).tz === tz); same(`${at}: nothing else with a GPS`, (await time()).mock.every(x => Object.keys(x).join() === "tz"), true); if (!/clock: .*\d, from the GPS\. The CSV has UTC/.test(await says())) throw Error(await says());
+      await set("gps=0"); await until(`${at}: not known`, () => t.js("st.timer.utc === null")); await t.js("utcOff = null"); if (!/does not know the time of day\. The CSV has its own times/.test(await says())) throw Error(await says());
+      await again(); await until(`${at}: from the page`, () => t.js(`st.timer.utc_from === "page" && utcOff != null`)); const off = await time().then(x => x.utc - Date.now()); if (Math.abs(off) > 300) throw Error(`${at}: ${off} ms off`);
+      if (!/, from this device\./.test(await says())) throw Error(await says());
+      // Another device had a clock 100 s ahead: this one is refused, until someone says it is right.
+      await set("gps=0&off=100"); await again(); await until(`${at}: refused`, () => t.js("!!clockNo")); if (!/, from another device.*This device's clock is \d+ s behind another device's\. Use this device's clock/.test(await says())) throw Error(await says()); same(`${at}: not taken`, (await time()).utc - Date.now() > 90000, true);
+      await t.js(`document.querySelector("[data-act=clock]").click()`); await until(`${at}: taken`, async () => Math.abs((await time()).utc - Date.now()) < 300); await until(`${at}: no more said`, () => t.js(`!clockNo && !document.querySelector("[data-act=clock]")`));
+      // A clock that is set in the middle of the reading is not used.
+      const n = (await time()).mock.length; await t.js(`{ const real = Date.now, t0 = performance.now(); Date.now = () => real() + Math.round((performance.now() - t0) * 1000); }`); await again(); await until(`${at}: read`, () => t.js("clockAt > 0 && !clockBusy")); same(`${at}: nothing sent`, (await time()).mock.length, n);
+    }));
+  },
   async "a session of 40 rounds: those the timer no longer keeps count, and where they are missing it is said"() {
     const t = await open("forty", {mock: serve(), path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st.race")); await until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)"));
     // One lap each round, for whoever flies channel 1 and 2: the quickest in round 1, an even quicker one in the discarded round 2.
@@ -892,11 +944,11 @@ const wanted = process.argv[3];   // part of a test's name: run only those
 let failed = 0;
 try {
   await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
-  // Chrome gives sound to 28 pages at most: twelve tests at a time, each closing its pages, the longest (the last) first.
+  // Chrome gives sound to 28 pages at most: twelve tests at a time (LANES= for another number), each closing its pages, the longest (the last) first.
   const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || ""));
   // Those of the film go before them, one by one: Chrome loads none in a tab behind the others.
   const films = left.filter(([name]) => name.startsWith("the screen")), rest = left.filter(x => !films.includes(x));
-  for (const [list, n] of [[films, 1], [rest, +process.env.JOBS || 12]]) await Promise.all(Array.from({length: n}, async () => {
+  for (const [list, n] of [[films, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
       try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
