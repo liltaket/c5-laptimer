@@ -114,6 +114,7 @@ const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
     else startMs = session.current()->startMs;
     portEXIT_CRITICAL(&lock);
     if (why) return why;
+    leds::raceStaged(startMs);
     armStart(startMs);
     ESP_LOGW(kTag, "%s starts in %lu ms", final ? "final" : "round", (unsigned long)(startMs - nowMs()));
     return nullptr;
@@ -130,9 +131,11 @@ bool stop(const uint32_t* startMs) {
     if (startTimer) esp_timer_stop(startTimer);
     portENTER_CRITICAL(&lock);
     bool ran = session.state() == racelogic::State::Running || session.state() == racelogic::State::Finishing;
+    bool staged = session.state() == racelogic::State::Staging;
     session.stop(nowMs());
     portEXIT_CRITICAL(&lock);
     if (ran) leds::raceState(0);
+    if (staged) leds::raceCalledOff();
     ESP_LOGW(kTag, "race stopped");
     return true;
 }
@@ -174,6 +177,7 @@ void poll() {
     portEXIT_CRITICAL(&lock);
     after(e);
     if (e & racelogic::kStaged) {
+        leds::raceStaged(startMs);
         armStart(startMs);
         ESP_LOGW(kTag, "next round staged");
     }

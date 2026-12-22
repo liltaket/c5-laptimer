@@ -18,7 +18,7 @@ build() {
 }
 
 tests=(test_meter test_scan_core test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
-       test_lora test_lora_task test_gate_link test_gps test_power test_signals test_daylight test_hw test_eth_power test_rest
+       test_lora test_lora_task test_gate_link test_gps test_power test_signals test_led_wire test_daylight test_hw test_eth_power test_rest
        test_ota test_race test_wall_time)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
@@ -32,6 +32,7 @@ build test_gate_link lora_packet.cpp gate_link.cpp power_logic.cpp ota_proto.cpp
 build test_gps gps_nmea.cpp gps_ubx.cpp
 build test_power power_logic.cpp
 build test_signals signals.cpp
+build test_led_wire
 build test_daylight daylight.cpp
 build test_hw hw_json.cpp
 build test_eth_power

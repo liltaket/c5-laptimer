@@ -161,7 +161,36 @@ firmware from before starts normally.
 
 If Ethernet or the web server does not start, the timer tries again after
 10 seconds and then ever less often, at least every 10 minutes, but not during
-a race. On PoE the LEDs blink amber meanwhile.
+a race. On PoE the LEDs show no network meanwhile (below).
+
+## LEDs
+
+One thing at a time owns the ring: the first in this list that holds. When it
+ends, whatever holds then takes over. The list is `kScenes` in
+`src/signals.h`.
+
+| | The ring | Means |
+|---|---|---|
+| 1 | the lab's colours, or a walk round the ring | `/ledlab`, LED test |
+| 2 | dark | power saving |
+| 3 | everything fades out | turning off |
+| 4 | a cyan light travels round a cyan glow | updating |
+| 5 | every other segment red, pulsing | the receiver failed: laps are **not** counted |
+| 6 | steady red | get ready: a round is staged |
+| 7 | the idle colour, low, breathing | a race runs |
+| 8 | one segment amber, pulsing | low battery |
+| 9 | an amber swell every 4 s | a cable, but no network |
+| 10 | a violet swell every 4 s | the base station went silent |
+| 11 | green up to the battery's charge, breathing | charging |
+| 12 | white up to the charge, its top breathing | charging waits: too cold or too hot |
+| 13 | white up to the charge | not charging |
+| 14 | green all round | full |
+| 15 | the idle colour | ready |
+
+Three things show over 5 to 15 for a moment and then give the ring back: a
+start (green, on the start itself), a race's end (a white swell) and each pass
+(its channel's colour). Passes close together are shown one after the other.
+For a minute after a pass, 11 to 15 stay at a low glow.
 
 ## Code
 
@@ -185,7 +214,7 @@ a race. On PoE the LEDs blink amber meanwhile.
 | `src/gps.cpp`, `src/gps_nmea.cpp`, `src/gps_ubx.cpp` | GPS and its time pulse, and the receiver's setup at start |
 | `src/lora.cpp`, `src/sx1281.cpp`, `src/lora_packet.cpp` | the 2.4 GHz LoRa radio: receiving, a guarded transmit test |
 | `src/gate_link.cpp` | the wireless gate link to a base station ([`../basestation/`](../basestation/README.md)) |
-| `src/leds.cpp`, `src/signals.cpp`, `src/daylight.cpp` | LEDs and buzzer, what they show, and how bright by daylight |
+| `src/leds.cpp`, `src/signals.cpp`, `src/daylight.cpp`, `src/led_wire.h` | LEDs and buzzer, what they show, how bright by daylight, and the data line's timing |
 | `src/hwapi.cpp`, `src/hw_json.cpp` | `/api/hw` |
 | `src/ledlab.cpp` | `/ledlab`: light any LED at any level, with the estimated current and the temperature |
 | `src/board_init.cpp` | safe pin states and the shared SPI bus |

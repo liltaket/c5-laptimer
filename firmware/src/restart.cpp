@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "leds.h"
 #include "timing.h"
 
 namespace c5lt {
@@ -24,7 +25,9 @@ bool restartNow() {
     args.name = "restart";
     if (!timer && esp_timer_create(&args, &timer) != ESP_OK) return false;
     esp_timer_stop(timer);   // asked twice: a second from now
-    return esp_timer_start_once(timer, 1000 * 1000) == ESP_OK;
+    if (esp_timer_start_once(timer, 1000 * 1000) != ESP_OK) return false;
+    leds::fadeOut();
+    return true;
 }
 
 const char* restartSoon() {

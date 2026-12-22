@@ -10,6 +10,14 @@ namespace leds {
 // The LapRF race state, from the scan task (laprf::Core::onRaceState):
 // never blocks.
 void raceState(uint8_t state);
+// From race.cpp, any task: a round of the timer's own starts at startMs
+// (milliseconds since boot), so the ring says get ready and turns green on
+// time; or that round was called off. The start itself still comes with
+// raceState(1), and nothing between a round's end and the next one's staging.
+void raceStaged(uint32_t startMs);
+void raceCalledOff();
+// The LEDs fade to dark within a second and stay so: the timer restarts.
+void fadeOut();
 // POST /api/hw/test: three tones whatever the beep setting; a walk over the
 // LEDs in order (signals.h).
 void selfTestBuzzer();
@@ -21,10 +29,9 @@ void selfTestLeds();
 using Lights = sig::Lights;
 void setLights(Lights l);
 
-// Firmware update indicator: shows the cyan chase (signals.h) and suppresses
-// lost-link/offline blinks. In normal mode, call setUpdating(true/false) from
-// any task. In update mode (where begin() does not run), call updateTick()
-// between flash writes so no extra task or heap is needed.
+// Firmware update indicator: shows the updating scene (signals.h). In normal
+// mode, call setUpdating(true/false) from any task. In update mode (where begin() does not run), call updateTick()
+// between flash writes so no extra task is needed.
 void setUpdating(bool on);
 void updateTick();
 

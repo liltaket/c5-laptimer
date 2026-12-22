@@ -256,8 +256,9 @@ about 0.3 mA while REGN is on, so this matters more.
 - LED1, 3, 4 and 5 are XL-1010RGBC on the back. The firmware never lights
   LEDs 0 to 3, so they act as repeaters only.
 
-The firmware's RMT refill change may already have cured the flicker
-(assumption: not yet confirmed).
+The firmware now sends the frame by DMA, with bits as slow as the XL-4020's
+data sheet asks (a bit of at least 1.75 µs; it was 1.2 µs). Either may have
+been the cause (assumption: not confirmed on a board).
 
 **Current board.** Only if flicker persists:
 

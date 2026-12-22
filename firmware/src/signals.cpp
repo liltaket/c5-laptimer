@@ -1,23 +1,21 @@
 #include "signals.h"
 
-#include <math.h>
 #include <string.h>
 
 namespace sig {
 namespace {
 
-constexpr uint16_t kLow = 2000, kMid = 2700, kHigh = 3400;   // the buzzer is loudest near 2.7 kHz
+constexpr uint32_t kOne = 65535;
 constexpr uint32_t kIdle = 500;
+constexpr uint16_t kLow = 2000, kMid = 2700, kHigh = 3400;   // the buzzer is loudest near 2.7 kHz
 
 struct Step {
     uint32_t atMs, ms;
     uint16_t hz;
 };
-
 const Step kTestTones[] = {{0, 200, kLow}, {300, 200, kMid}, {600, 200, kHigh}};
-// Three short beeps, then a long high one as the lights turn green.
-const Step kStartTones[] = {{0, 150, kMid}, {500, 150, kMid}, {1000, 150, kMid}, {1500, 500, kHigh}};
-const Step kStopTones[] = {{0, 400, kLow}};
+const Step kStartTones[] = {{0, kStartToneMs, kHigh}};
+const Step kStopTones[] = {{0, kStopToneMs, kLow}};
 const Step kReadyTones[] = {{0, 100, kMid}, {150, 150, kHigh}};
 const Step kPassTones[] = {{0, kPassBeepMs, kMid}};
 
@@ -28,113 +26,108 @@ uint16_t toneAt(const Step (&steps)[N], uint32_t t) {
     return 0;
 }
 
-void put(Frame& f, int i, const uint8_t rgb[3], int level) {
-    f.grb[3 * i] = (uint8_t)(rgb[1] * level / 255);
-    f.grb[3 * i + 1] = (uint8_t)(rgb[0] * level / 255);
-    f.grb[3 * i + 2] = (uint8_t)(rgb[2] * level / 255);
-}
-
-void segment(Frame& f, int seg, const uint8_t rgb[3], int level) {
-    for (int i = 0; i < kRing[seg].count; ++i) put(f, kRing[seg].first + i, rgb, level);
-}
-
-// The first n segments of the ring.
-void segments(Frame& f, int n, const uint8_t rgb[3], int level) {
-    for (int s = 0; s < n && s < kSegments; ++s) segment(f, s, rgb, level);
-}
-
-void fill(Frame& f, const uint8_t rgb[3], int level) { segments(f, kSegments, rgb, level); }
-
 const uint8_t kRed[3] = {255, 0, 0}, kGreen[3] = {0, 255, 0}, kAmber[3] = {255, 120, 0},
-              kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255}, kOrange[3] = {255, 50, 0},
-              kViolet[3] = {140, 0, 255};
+              kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255}, kViolet[3] = {140, 0, 255};
 
-// Transitions: every change of light eases in and out (smoothstep) and is
-// scaled by perceived brightness (gamma 2.2), so it fades rather than
-// snapping or looking linear.
-float ease(float x) { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); }
-int shade(int level, float x) { return x <= 0 ? 0 : x >= 1 ? level : (int)(level * powf(x, 2.2f) + 0.5f); }
-// A light that is on for lenMs from t = 0: rising over riseMs, falling over
-// the last fallMs, eased; 0..1.
-float envelope(int32_t t, int32_t lenMs, int32_t riseMs, int32_t fallMs) {
-    if (t < 0 || t >= lenMs) return 0;
-    if (t < riseMs) return ease((float)t / riseMs);
-    if (t > lenMs - fallMs) return ease((float)(lenMs - t) / fallMs);
-    return 1;
-}
-
-// The breathing level at nowMs; true while it dips. While it holds, *wait
-// is cut to the next dip.
-bool breathe(uint32_t nowMs, int* level, uint32_t* wait) {
-    uint32_t t = nowMs % kBreathMs, hold = kBreathMs - kBreathDipMs;
-    if (t < hold) {
-        if (hold - t < *wait) *wait = hold - t;
-        return false;
+constexpr uint32_t isqrt(uint32_t v) {
+    uint32_t r = 0;
+    for (uint32_t bit = 1u << 30; bit; bit >>= 2) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
     }
-    float x = (float)(t - hold) / kBreathDipMs;   // 0..1: down and up again, smoothly
-    *level = shade(*level, 1 - (1 - kBreathLow) * (1 - cosf(2 * (float)M_PI * x)) / 2);
-    return true;
+    return r;
+}
+// The perceived amount (0-65535) of a level of 255, and back in 1/65536ths.
+constexpr uint32_t rootOf(uint32_t level) { return isqrt(level * 16843009u); }
+constexpr uint32_t mul(uint32_t a, uint32_t b) { return a * b / kOne; }   // 0-65535 each
+constexpr uint32_t light(uint32_t root) { return (root * root) >> 16; }
+constexpr uint32_t kStill = rootOf(255 * kStillPct / 100), kGlow = rootOf(255 * kGlowPct / 100);
+
+uint32_t lerp(uint32_t a, uint32_t b, uint32_t x) {
+    return a <= b ? a + mul(b - a, x) : a - mul(a - b, x);
+}
+uint32_t part(uint32_t t, uint32_t of) { return t >= of ? kOne : t * kOne / of; }   // t below 65 s
+uint32_t ease(uint32_t x) {   // 3x^2 - 2x^3
+    const uint32_t x2 = mul(x, x);
+    return 3 * x2 - 2 * mul(x2, x);
+}
+// Up and down again over len: 0 at both ends, full in the middle.
+uint32_t swell(uint32_t t, uint32_t len) {
+    if (t >= len) return 0;
+    const uint32_t half = len / 2;
+    return ease(part(t < half ? t : len - t, half));
+}
+uint32_t towards(uint32_t from, uint32_t to, uint32_t step) {
+    if (from < to) return to - from > step ? from + step : to;
+    return from - to > step ? from - step : to;
 }
 
-// Where LED j of segment k sits round the ring, in segments.
-float place(int k, int j) {
-    return kRing[k].count == 1 ? (float)k : k + (j ? kPairApart : -kPairApart) / 2;
-}
-constexpr float kSoft = 0.6f;   // a sweep's front fades each LED in over this much of a segment
-constexpr float kSweepEnd = kSegments - 1 + kPairApart / 2 + kSoft;   // the front past the last LED
+// Relative luminance of a colour, 0-65535, by the LEDs' typical 250, 700 and
+// 150 mcd.
+uint32_t luminance(const Px& p) { return (4 * light(p.c[0]) + 10 * light(p.c[1]) + 2 * light(p.c[2])) / 16; }
 
-// Everything behind the front (in segments) lit, the LEDs at the front
-// fading in.
-void sweep(Frame& f, float front, const uint8_t rgb[3], int level) {
+Px dim(const Px& p, uint32_t amount) {
+    return {{(uint16_t)mul(p.c[0], amount), (uint16_t)mul(p.c[1], amount), (uint16_t)mul(p.c[2], amount)}};
+}
+bool same(const Px& a, const Px& b) { return !memcmp(a.c, b.c, sizeof a.c); }
+bool black(const Px& p) { return !(p.c[0] | p.c[1] | p.c[2]); }
+
+// Where LED j of segment k sits round the ring, in hundredths of a segment.
+int place(int k, int j) { return 100 * k + (kRing[k].count == 1 ? 0 : j ? kPairApart / 2 : -kPairApart / 2); }
+
+// A cyan glow with a brighter light travelling round it: a short soft front
+// and a long tail.
+void updating(Ring& r, uint32_t phaseMs) {
+    constexpr int kTurn = 100 * kSegments, kFront = 130, kTail = 480;
+    constexpr uint32_t kFloor = kOne * 3 / 10;
+    const int head = (int)(phaseMs % kUpdateTurnMs * kTurn / kUpdateTurnMs);
     for (int k = 0; k < kSegments; ++k)
         for (int j = 0; j < kRing[k].count; ++j) {
-            float a = front - place(k, j);
-            if (a > 0) put(f, kRing[k].first + j, rgb, shade(level, ease(a / kSoft)));
+            const int behind = (head - place(k, j) + 2 * kTurn) % kTurn;   // 0: under the head
+            const int ahead = kTurn - behind;
+            uint32_t a = 0;
+            if (behind < kTail) a = part(kTail - behind, kTail);
+            else if (ahead < kFront) a = part(kFront - ahead, kFront);
+            r.led[kRing[k].first + j] = px(kCyan, lerp(kFloor, kOne, ease(a)));
         }
 }
 
-// The error pattern at phase t (ms); true if it moves.
-bool drawError(Frame& f, Error e, uint32_t t, int level) {
-    switch (e) {
-        case Error::LowBattery: {   // two short red blinks a second
-            int32_t u = (int32_t)(t % 1000);
-            float x = envelope(u, kBlink2Ms, 40, 90) + envelope(u - 240, kBlink2Ms, 40, 90);
-            fill(f, kRed, shade(level, x));
-            return true;
+// The ring as the LEDs take it: at level (perceived), within budgetMa.
+void put(Frame& f, const Ring& r, uint32_t level, int budgetMa) {
+    uint32_t v[3 * kLeds], sum = 0;   // levels of 255 in 1/65536ths, as GRB
+    static const uint8_t kOrder[3] = {1, 0, 2};
+    for (int i = 0; i < kLeds; ++i)
+        for (int c = 0; c < 3; ++c) sum += v[3 * i + c] = light(mul(r.led[i].c[kOrder[c]], level)) * 255;
+    int allowed = (budgetMa - kLeds * kIdleMa) * 255 / kChannelMa;
+    if (allowed < 0) allowed = 0;
+    f.limited = sum > (uint32_t)allowed << 16;
+    const uint32_t scale = f.limited ? (uint32_t)(((uint64_t)allowed << 32) / sum) : 0;   // of 65536
+    for (int i = 0; i < kLeds; ++i) {
+        // Each LED rounds up at its own point, spread so that LEDs side by
+        // side are far apart in it.
+        const uint32_t at = (uint32_t)((i * 5 % kRingLeds) * 2 + 1) * 65536 / (2 * kRingLeds);
+        for (int c = 0; c < 3; ++c) {
+            uint32_t x = v[3 * i + c];
+            if (f.limited) x = (uint32_t)(((uint64_t)x * scale) >> 16);
+            else x += at;   // the budget has no room to round up in
+            x >>= 16;
+            f.grb[3 * i + c] = (uint8_t)(x > 255 ? 255 : x);
         }
-        case Error::RadioFault:
-            fill(f, kRed, level);
-            return false;
-        case Error::BaseLost:   // the same in violet
-            fill(f, kViolet, shade(level, envelope((int32_t)(t % 2000), 1000, kRiseMs, kFallMs)));
-            return true;
-        case Error::Offline:   // one second amber, one off
-            fill(f, kAmber, shade(level, envelope((int32_t)(t % 2000), 1000, kRiseMs, kFallMs)));
-            return true;
-        case Error::None:
-            break;
     }
-    return false;
 }
 
-// The charge gauge; true if it moves.
-bool drawGauge(Frame& f, Charge c, int pct, uint32_t nowMs, int level, uint32_t* wait) {
-    const uint8_t* rgb = c == Charge::Pre    ? kAmber
-                         : c == Charge::Cold ? kCyan
-                         : c == Charge::Hot  ? kOrange
-                         : c == Charge::Paused ? kWhite
-                                               : kGreen;
-    bool held = c == Charge::Cold || c == Charge::Hot;
-    bool breathing = c == Charge::Charging || c == Charge::Pre;
-    bool moving = breathing && breathe(nowMs, &level, wait);
-    if (c == Charge::Full || pct < 0) pct = 100;   // percent unknown: the whole ring
-    int n = (pct * kSegments + 50) / 100;
-    n = n < 1 ? 1 : n > kSegments ? kSegments : n;
-    segments(f, n - 1, rgb, level);
-    // held off for the temperature: the top one blinks
-    segment(f, n - 1, rgb, held ? shade(level, envelope((int32_t)(nowMs % 2000), 1000, kRiseMs, kFallMs)) : level);
-    return moving || held;
+int segmentsLit(const Status& s) {
+    const int pct = s.charge == Charge::Full || s.batPct < 0 ? 100 : s.batPct;   // unknown: the whole ring
+    const int n = (pct * kSegments + 50) / 100;
+    return n < 1 ? 1 : n > kSegments ? kSegments : n;
 }
+
+bool gauge(Scene s) { return s >= Scene::Charging && s <= Scene::Full; }
+bool usesIdle(Scene s) { return s == Scene::Race || s == Scene::Idle; }
 
 }  // namespace
 
@@ -144,152 +137,419 @@ int estimateMa(const Frame& f) {
     return sum * kChannelMa / 255 + kLeds * kIdleMa;
 }
 
-bool Smoother::apply(Frame& f, uint32_t nowMs) {
-    // At most one frame's time: after a long still spell the first step of
-    // a change is as small as any other.
-    uint32_t dt = nowMs - lastMs_ < kFrameMs ? nowMs - lastMs_ : kFrameMs;
-    lastMs_ = nowMs;
-    float a = (float)dt / (kSmoothMs / 3);   // the share of the way, this step
-    bool moving = false;
-    for (int i = 0; i < 3 * kLeds; ++i) {
-        int target = f.grb[i], last = last_[i], v = last + (int)((target - last) * a);
-        if (v == last && target != last) v += target > last ? 1 : -1;   // always some way
-        moving |= v != target;
-        last_[i] = (uint8_t)v;
-        f.grb[i] = (uint8_t)v;
+Px px(const uint8_t rgb[3], uint32_t amount) {
+    Px p;
+    for (int i = 0; i < 3; ++i) p.c[i] = (uint16_t)mul(rootOf(rgb[i]), amount);
+    return p;
+}
+
+Px mix(const Px& a, const Px& b, uint32_t x) {
+    if (!x || same(a, b)) return a;
+    if (x >= kOne) return b;
+    Px m;
+    for (int i = 0; i < 3; ++i) m.c[i] = (uint16_t)lerp(a.c[i], b.c[i], x);
+    if (black(a) || black(b)) return m;   // a fade: already even
+    // Between two colours the channels cross where both are low: bring the
+    // brightness back to between the two.
+    const uint32_t is = isqrt(luminance(m) << 16);
+    const uint32_t want = lerp(isqrt(luminance(a) << 16), isqrt(luminance(b) << 16), x);
+    if (is < 256) return m;
+    for (int i = 0; i < 3; ++i) {
+        const uint32_t v = (uint32_t)((uint64_t)m.c[i] * want / is);
+        m.c[i] = (uint16_t)(v > kOne ? kOne : v);
     }
-    return moving;
+    return m;
 }
 
-void drawUpdating(Frame& f, uint32_t nowMs, int level) {
+void drawUpdating(Frame& f, uint32_t phaseMs, int level) {
     f = Frame();
-    const float head = (float)(nowMs % kUpdateSpinMs) * kSegments / kUpdateSpinMs;
-    constexpr float kTail = 3.0f;
-    for (int k = 0; k < kSegments; ++k)
-        for (int j = 0; j < kRing[k].count; ++j) {
-            float d = head - place(k, j);
-            while (d < 0) d += kSegments;
-            while (d >= kSegments) d -= kSegments;
-            if (d < kTail) put(f, kRing[k].first + j, kCyan, shade(level, ease(1.0f - d / kTail)));
-        }
+    Ring r = {};
+    updating(r, phaseMs);
+    put(f, r, rootOf((uint32_t)level), kBudgetMaPoe);
 }
 
-Error topError(const Status& s) {
-    if (s.lowBattery) return Error::LowBattery;
-    if (s.radioFault) return Error::RadioFault;
-    if (s.offline) return Error::Offline;
-    if (s.baseLost) return Error::BaseLost;
-    return Error::None;
+// ---- layers ----------------------------------------------------------------
+
+void Layer::start(uint32_t atMs, const Px& p, uint32_t riseMs, uint32_t holdMs, uint32_t fallMs) {
+    const uint32_t a = alpha(atMs);
+    fromPx_ = a ? colour(atMs) : p;
+    from_ = (uint16_t)a, peak_ = (uint16_t)kOne;
+    px_ = p;
+    startMs_ = atMs;
+    riseMs_ = (uint16_t)riseMs, holdMs_ = (uint16_t)holdMs, fallMs_ = (uint16_t)fallMs;
+    on_ = true;
 }
+
+void Layer::cancel(uint32_t nowMs, uint32_t fallMs) {
+    const uint32_t a = alpha(nowMs);
+    const Px p = colour(nowMs);
+    on_ = a != 0;
+    if (!on_) return;
+    px_ = fromPx_ = p;
+    from_ = peak_ = (uint16_t)a;
+    startMs_ = nowMs;
+    riseMs_ = holdMs_ = 0, fallMs_ = (uint16_t)fallMs;
+}
+
+uint32_t Layer::alpha(uint32_t nowMs) const {
+    if (!on(nowMs) || !started(nowMs)) return 0;
+    uint32_t t = nowMs - startMs_;
+    if (t < riseMs_) return lerp(from_, peak_, ease(part(t, riseMs_)));
+    t -= riseMs_;
+    if (t < holdMs_) return peak_;
+    return mul(peak_, kOne - ease(part(t - holdMs_, fallMs_)));
+}
+
+Px Layer::colour(uint32_t nowMs) const {
+    const uint32_t t = nowMs - startMs_;
+    return t < riseMs_ ? mix(fromPx_, px_, ease(part(t, riseMs_))) : px_;
+}
+
+// ---- what happens ------------------------------------------------------------
 
 void Player::fadeIn(uint32_t nowMs) {
-    held_ = false;
-    fadeIn_.start(nowMs);
+    held_ = leaving_ = false;
+    fading_ = true;
+    fadeMs_ = nowMs;
 }
-void Player::ready(uint32_t nowMs) { ready_.start(nowMs); }
+
+void Player::fadeOut(uint32_t nowMs) {
+    if (leaving_ || held_) return;
+    leaving_ = fading_ = true;
+    fadeMs_ = nowMs;
+}
+
 void Player::pass(uint8_t slot, uint32_t nowMs) {
-    passSlot_ = slot;
-    pass_.start(nowMs);
+    if (queued_ < sizeof queue_) queue_[queued_++] = slot;
+    beep_.start(nowMs);
+    flying_ = true;
+    flyingMs_ = nowMs;
 }
+
+void Player::raceStaged(uint32_t startMs) {
+    staged_ = true;
+    stagedMs_ = startMs;
+}
+
+void Player::raceCalledOff(uint32_t nowMs) {
+    if (!staged_) return;
+    staged_ = false;
+    go_.cancel(nowMs, 300);
+}
+
 void Player::raceState(uint8_t state, uint32_t nowMs) {
     if (state) {
+        // The staged round's own start: shown at its time (render).
+        const bool own = staged_ && (int32_t)(nowMs - stagedMs_) > -(int32_t)kGoMs;
+        if (!own) {
+            staged_ = false;
+            go_.start(nowMs, px(kGreen), kGoMs, kGoHoldMs, kGoFallMs);
+            goDips_ = true;
+            start_.start(nowMs);
+        }
         stop_.on = false;
-        start_.start(nowMs);
     } else if (race_) {
+        staged_ = false;
         start_.on = false;
+        go_.cancel(nowMs, 300);
+        end_.start(nowMs, px(kWhite), kEndRiseMs, kEndHoldMs, kEndFallMs);
         stop_.start(nowMs);
     }
     race_ = state;
 }
-void Player::selfTestBuzzer(uint32_t nowMs) { testTones_.start(nowMs); }
-void Player::selfTestLeds(uint32_t nowMs) { testWalk_.start(nowMs); }
+
 void Player::lab(const Lab& l, uint32_t nowMs) {
     labLook_ = l;
     lab_.start(nowMs);
 }
 
-uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, Frame& out) const {
-    out = Frame();
-    int pct = look.brightness > 100 ? 100 : look.brightness;
-    int level = look.maxLevel * pct / 100;
+// ---- what is shown -------------------------------------------------------------
+
+bool Player::holds(Scene s, uint32_t nowMs, const Status& st) const {
+    if (st.lights == Lights::EventsOnly && !info(s).whenEventsOnly) return false;
+    switch (s) {
+    case Scene::Lab: return labOn(nowMs);
+    case Scene::SelfTest: return testWalk_.active(nowMs, kTestWalkMs);
+    case Scene::LightsOff: return st.lights == Lights::Off;
+    case Scene::TurningOff: return st.turningOff;
+    case Scene::Updating: return st.updating;
+    case Scene::RadioFault: return st.radioFault;
+    case Scene::Staged: return staged_ && (int32_t)(nowMs - stagedMs_) < 0;
+    case Scene::Race: return race_ || staged_;
+    case Scene::LowBattery: return st.lowBattery;
+    case Scene::Offline: return st.offline;
+    case Scene::BaseLost: return st.baseLost;
+    case Scene::Charging: return st.charge == Charge::Charging;
+    case Scene::Held: return st.charge == Charge::Held;
+    case Scene::Paused: return st.charge == Charge::Paused;
+    case Scene::Full: return st.charge == Charge::Full;
+    case Scene::Idle: return !st.battery;
+    case Scene::Dark: break;
+    }
+    return true;
+}
+
+Scene Player::next(Scene from, uint32_t nowMs, const Status& status) const {
+    for (int i = (int)from; i < kSceneCount; ++i)
+        if (holds(kScenes[i].scene, nowMs, status)) return kScenes[i].scene;
+    return Scene::Dark;
+}
+
+Scene Player::owner(uint32_t nowMs, const Status& status) const { return next(kScenes[0].scene, nowMs, status); }
+
+bool Player::Key::operator==(const Key& o) const {
+    return scene == o.scene && below == o.below && lit == o.lit && !memcmp(idle, o.idle, sizeof idle);
+}
+
+struct Player::Draw {
+    Ring& ring;
+    const Key& key;
+    uint32_t level, whole;   // to make what stands still whole steps
+    uint32_t still;          // the gauge's and the idle colour's amount
+    uint32_t everyMs;        // EventsOnly: a blink this often, else 0
     bool moving = false;
     uint32_t wait = kIdle;
 
-    // LEDs
-    if (lab_.active(nowMs, kLabMs)) {
-        for (int i = 0; i < kLeds; ++i) put(out, i, labLook_.rgb[i], labLook_.level);
-    } else if (testWalk_.active(nowMs, kTestWalkMs)) {
-        int at = (int)((nowMs - testWalk_.startMs) / kTestStepMs);
-        for (int i = 0; i <= at; ++i) {
-            const uint8_t* rgb = i == 0 ? kRed : i % 5 == 0 ? kGreen : kWhite;
-            segment(out, i, rgb, i == at ? level : level / 5);
+    // The colour whose every channel is a whole step for the LEDs.
+    Px steps(const Px& p) const {
+        if (!whole || !level) return p;
+        Px q;
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t v = (light(mul(p.c[i], level)) * 255 + 32768) >> 16;
+            const uint32_t w = (uint32_t)(((uint64_t)rootOf(v) * kOne + level / 2) / level);
+            q.c[i] = (uint16_t)lerp(p.c[i], w > kOne ? kOne : w, whole);
+        }
+        return q;
+    }
+    void segment(int k, const Px& p) {
+        for (int j = 0; j < kRing[k].count; ++j) ring.led[kRing[k].first + j] = p;
+    }
+    void fill(const Px& p, int n = kSegments) {
+        for (int k = 0; k < n; ++k) segment(k, p);
+    }
+    // A light over what is drawn.
+    void over(const Px& p, uint32_t a) {
+        for (int k = 0; k < kSegments; ++k)
+            for (int j = 0; j < kRing[k].count; ++j) {
+                Px& l = ring.led[kRing[k].first + j];
+                l = mix(l, p, a);
+            }
+    }
+    // Lit, with a slow dip to low now and then.
+    uint32_t breathe(uint32_t sinceMs, uint32_t low) {
+        const uint32_t t = sinceMs % kBreathMs, hold = kBreathMs - kBreathDipMs;
+        if (t < hold) {
+            if (hold - t < wait) wait = hold - t;
+            return kOne;
         }
         moving = true;
-    } else if (status.lights == Lights::Off) {
-        // dark: the 5 V rail may be off
-    } else if (status.turningOff) {   // red, draining from the full ring each second
-        sweep(out, kSweepEnd * (1000 - nowMs % 1000) / 1000, kRed, level);
-        moving = true;
-    } else if (status.updating) {   // cyan chase: hides lost-link/offline blinks during an update
-        drawUpdating(out, nowMs, level);
-        moving = true;
-    } else if (start_.active(nowMs, kStartMs)) {
-        // A start light: a third of the ring red per beep, then all green.
-        int32_t t = (int32_t)(nowMs - start_.startMs);
-        if (t >= 1500) {
-            fill(out, kGreen, shade(level, envelope(t - 1500, (int32_t)kStartMs - 1500, 60, kFallMs)));
-        } else {
-            int third = t / 500, lit = kSegments * third / 3;   // the thirds before, then this one easing in
-            segments(out, lit, kRed, level);
-            float x = ease((float)(t % 500) / 120);
-            for (int k = lit; k < kSegments * (third + 1) / 3; ++k) segment(out, k, kRed, shade(level, x));
+        return lerp(kOne, low, swell(t - hold, kBreathDipMs));
+    }
+    // A swell of len once in every period (EventsOnly has its own), 0-65535.
+    uint32_t swells(uint32_t sinceMs, uint32_t period, uint32_t len) {
+        if (everyMs) period = everyMs;
+        const uint32_t t = sinceMs % period;
+        if (t < len) moving = true;
+        else if (period - t < wait) wait = period - t;
+        return swell(t, len);
+    }
+    // A pulse that never goes quite dark (in EventsOnly, a blink).
+    uint32_t pulse(uint32_t sinceMs) { return lerp(everyMs ? 0 : kOne * 4 / 10, kOne, swells(sinceMs, kPulseMs, kPulseMs)); }
+};
+
+void Player::drawScene(Draw& d, Scene s, uint32_t since) const {
+    switch (s) {
+    case Scene::SelfTest:
+        for (int i = 0; i < d.key.lit; ++i)
+            d.segment(i, px(i == 0 ? kRed : i % 5 == 0 ? kGreen : kWhite, i == d.key.lit - 1 ? kOne : kOne * 9 / 20));
+        d.wait = 20;
+        break;
+    case Scene::Updating:
+        updating(d.ring, since);
+        d.moving = true;
+        break;
+    case Scene::RadioFault:
+        for (int k = 0; k < kSegments; k += 2) d.segment(k, px(kRed, d.pulse(since)));
+        break;
+    case Scene::Staged:
+        d.fill(d.steps(px(kRed, kStill)));
+        break;
+    case Scene::Race:
+        d.fill(dim(d.steps(px(d.key.idle, kGlow)), d.breathe(since, kOne * 6 / 10)));
+        break;
+    case Scene::LowBattery:
+        d.segment(0, px(kAmber, d.pulse(since)));
+        break;
+    case Scene::Offline:
+    case Scene::BaseLost:
+        drawScene(d, d.key.below, since);
+        d.over(px(s == Scene::Offline ? kAmber : kViolet), d.swells(since, kSwellEveryMs, kSwellMs));
+        break;
+    case Scene::Charging:
+        d.fill(dim(d.steps(px(kGreen, d.still)), d.breathe(since, kOne * 4 / 10)), d.key.lit);
+        break;
+    case Scene::Held: {
+        const Px p = d.steps(px(kWhite, d.still));
+        d.fill(p, d.key.lit);
+        d.segment(d.key.lit - 1, dim(p, d.breathe(since, kOne * 2 / 10)));
+        break;
+    }
+    case Scene::Paused:
+        d.fill(d.steps(px(kWhite, d.still)), d.key.lit);
+        break;
+    case Scene::Full:
+        d.fill(d.steps(px(kGreen, d.still)));
+        break;
+    case Scene::Idle:
+        d.fill(d.steps(px(d.key.idle, d.still)));
+        break;
+    case Scene::Lab:   // render() sends the lab's own values
+    case Scene::LightsOff:
+    case Scene::TurningOff:
+    case Scene::Dark:
+        break;
+    }
+}
+
+void Player::events(Ring& r, uint32_t nowMs) const {
+    const Layer* layers[] = {&pass_, &end_, &go_};   // the last on top
+    for (const Layer* l : layers) {
+        const uint32_t a = l->alpha(nowMs);
+        if (!a) continue;
+        Px p = l->colour(nowMs);
+        if (l == &go_ && goDips_ && nowMs - go_.startMs() >= kGoDipAtMs)
+            p = dim(p, lerp(kOne, kOne * 3 / 10, swell(nowMs - go_.startMs() - kGoDipAtMs, kGoDipMs)));
+        for (const Segment& s : kRing)
+            for (int j = 0; j < s.count; ++j) r.led[s.first + j] = mix(r.led[s.first + j], p, a);
+    }
+}
+
+void Player::nextPass(uint32_t atMs, const Look& look) {
+    const uint8_t slot = queue_[0];
+    memmove(queue_, queue_ + 1, sizeof queue_ - 1);
+    --queued_;
+    const uint8_t* c = !look.pilot || !look.pilots ? kWhite : look.pilot[slot < look.pilots ? slot : 0];
+    const uint32_t full = pass_.alpha(atMs) ? kPassFlowMs : kPassRiseMs;
+    const uint32_t rise = look.flashMs < full ? look.flashMs : full;
+    pass_.start(atMs, px(c), rise, look.flashMs - rise, kPassFallMs);
+}
+
+// How much of everything shows: the fade in at start, and out at the end.
+uint32_t Player::master(uint32_t nowMs) const {
+    if (held_) return 0;
+    if (leaving_) return kOne - ease(part(nowMs - fadeMs_, kFadeOutMs));
+    return fading_ ? ease(part(nowMs - fadeMs_, kFadeInMs)) : kOne;
+}
+
+uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, Frame& out) {
+    out = Frame();
+    const uint32_t dt = begun_ ? (nowMs - lastMs_ < 40 ? nowMs - lastMs_ : 40) : 0;
+    lastMs_ = nowMs;
+    bool moving = false;
+    uint32_t wait = kIdle;
+
+    // The gliding levels: brightness and daylight; the glow while quads fly;
+    // and whole steps once the brightness stands still.
+    const uint32_t brightness = look.brightness > 100 ? 100 : look.brightness;
+    const uint32_t level = rootOf(look.maxLevel * brightness / 100);
+    if (flying_ && nowMs - flyingMs_ >= kFlyingMs) flying_ = false;
+    if (flying_ && kFlyingMs - (nowMs - flyingMs_) < wait) wait = kFlyingMs - (nowMs - flyingMs_);
+    const uint32_t glow = flying_ ? kOne : 0;
+    level_ = begun_ ? towards(level_, level, dt * 45) : level;
+    glow_ = begun_ ? towards(glow_, glow, dt * 45) : glow;
+    const uint32_t whole = level_ == level && glow_ == glow ? kOne : 0;
+    whole_ = begun_ ? towards(whole_, whole, dt * 110) : whole;
+    moving |= level_ != level || glow_ != glow || whole_ != whole;
+
+    // The staged round's start, on its time.
+    const uint32_t goMs = stagedMs_ - kGoMs / 2;
+    if (staged_) {
+        if ((int32_t)(nowMs - goMs) >= 0) {
+            if (!go_.on(nowMs) || go_.startMs() != goMs) {
+                go_.start(goMs, px(kGreen), kGoMs, kGoHoldMs, kGoFallMs);
+                goDips_ = false;
+                start_.start(stagedMs_);
+            }
+            if (race_ && (int32_t)(nowMs - stagedMs_) >= 0) staged_ = false;   // the race has it now
+        } else if (goMs - nowMs < wait) {
+            wait = goMs - nowMs;
         }
-        moving = true;
-    } else if (stop_.active(nowMs, kStopMs)) {
-        fill(out, kWhite, shade(level, envelope((int32_t)(nowMs - stop_.startMs), kStopMs, 60, kFallMs)));
-        moving = true;
-    } else if (pass_.active(nowMs, look.flashMs)) {
-        const uint8_t* c = look.pilot && passSlot_ < look.pilots ? look.pilot[passSlot_]
-                           : look.pilot && look.pilots ? look.pilot[0] : kWhite;
-        int32_t len = look.flashMs;
-        fill(out, c, shade(level, envelope((int32_t)(nowMs - pass_.startMs), len, 30, len * 2 / 5)));
-        moving = true;
-    } else if (status.lights == Lights::EventsOnly) {
-        Error e = topError(status);
-        if (e != Error::None) {   // a short blip of the error, then dark
-            uint32_t t = nowMs % kBlipEveryMs;
-            if (t < kBlipMs) moving = true, drawError(out, e, t, level);
-            else if (kBlipEveryMs - t < wait) wait = kBlipEveryMs - t;
-        }
-    } else if (topError(status) != Error::None) {
-        moving = drawError(out, topError(status), nowMs, level);
-    } else if (race_) {   // a race running: the idle colour breathes
-        int still = level * kStillPct / 100;
-        moving = breathe(nowMs, &still, &wait);
-        fill(out, look.idle, still);
-    } else if (status.charge != Charge::None) {
-        moving = drawGauge(out, status.charge, status.batPct, nowMs, level * kStillPct / 100, &wait);
-    } else if (!status.battery) {
-        fill(out, look.idle, level * kStillPct / 100);
     }
 
-    if (held_) {
-        out = Frame();
-        moving = false;
-    } else if (fadeIn_.active(nowMs, kFadeInMs)) {
-        int k = shade(256, ease((float)(nowMs - fadeIn_.startMs) / kFadeInMs));
-        for (uint8_t& v : out.grb) v = (uint8_t)(v * k / 256);
-        moving = true;
+    // Passes, one after the other.
+    const uint32_t least = look.flashMs < kPassMinMs ? look.flashMs : kPassMinMs;
+    while (queued_) {
+        if (!pass_.on(nowMs)) nextPass(nowMs, look);
+        else if (nowMs - pass_.startMs() >= least) nextPass(nowMs, look);
+        else break;
     }
 
-    // The current limit, for any frame.
-    int sum = 0;
-    for (uint8_t v : out.grb) sum += v;
-    int allowed = (look.budgetMa - kLeds * kIdleMa) * 255 / kChannelMa;
-    if (allowed < 0) allowed = 0;
-    if (sum > allowed) {
-        for (uint8_t& v : out.grb) v = (uint8_t)(v * allowed / sum);
-        out.limited = true;
+    // The scene, and the blend into it.
+    Key key;
+    key.scene = owner(nowMs, status);
+    if (key.scene == Scene::Offline || key.scene == Scene::BaseLost)
+        key.below = next(Scene::Charging, nowMs, status);
+    const Scene drawn = key.below != Scene::Dark ? key.below : key.scene;
+    if (gauge(drawn)) key.lit = (uint8_t)segmentsLit(status);
+    if (key.scene == Scene::SelfTest) key.lit = (uint8_t)(1 + (nowMs - testWalk_.startMs) / kTestStepMs);
+    if (usesIdle(drawn)) memcpy(key.idle, look.idle, sizeof key.idle);
+    const bool withEvents = info(key.scene).events;
+    if (!begun_ || !(key == key_)) {
+        from_ = base_;
+        if (!withEvents) events(from_, nowMs);   // it covers them: from what they show now
+        blending_ = begun_ && info(key.scene).fadeMs;
+        blendMs_ = nowMs;
+        if (!begun_ || key.scene != key_.scene) sceneMs_ = nowMs;
+        key_ = key;
+    }
+    if (!withEvents) {
+        queued_ = 0;
+        pass_.clear(), end_.clear(), go_.clear();
+    }
+    begun_ = true;
+
+    if (key.scene == Scene::Lab) {
+        for (int i = 0; i < kLeds; ++i)
+            for (int c = 0; c < 3; ++c) {
+                const uint8_t v = (uint8_t)(labLook_.rgb[i][c] * labLook_.level / 255);
+                out.grb[3 * i + (c == 2 ? 2 : 1 - c)] = v;
+                const uint32_t p = level_ ? (uint32_t)((uint64_t)rootOf(v) * kOne / level_) : 0;
+                base_.led[i].c[c] = (uint16_t)(p > kOne ? kOne : p);
+            }
+        // The current limit, for any frame.
+        int sum = 0;
+        for (uint8_t v : out.grb) sum += v;
+        int allowed = (look.budgetMa - kLeds * kIdleMa) * 255 / kChannelMa;
+        if (allowed < 0) allowed = 0;
+        if (sum > allowed) {
+            for (uint8_t& v : out.grb) v = (uint8_t)(v * allowed / sum);
+            out.limited = true;
+        }
+        if (held_) memset(out.grb, 0, sizeof out.grb);
+    } else {
+        Ring ring = {};
+        Draw d{ring, key_, level_, whole_, lerp(kStill, kGlow, glow_),
+               status.lights == Lights::EventsOnly ? kBlipEveryMs : 0};
+        drawScene(d, key.scene, nowMs - sceneMs_);
+        moving |= d.moving;
+        if (d.wait < wait) wait = d.wait;
+        if (blending_) {
+            const uint32_t x = part(nowMs - blendMs_, info(key.scene).fadeMs);
+            for (int i = 0; i < kLeds; ++i) ring.led[i] = mix(from_.led[i], ring.led[i], ease(x));
+            blending_ = x < kOne;
+            moving = true;
+        }
+        base_ = ring;
+        events(ring, nowMs);
+        moving |= pass_.on(nowMs) || end_.on(nowMs) || go_.on(nowMs);
+
+        const uint32_t all = master(nowMs);
+        if (fading_) {
+            moving = true;
+            if (!leaving_ && all == kOne) fading_ = false;
+        }
+        if (held_) moving = false;
+        put(out, ring, mul(level_, all), look.budgetMa);
     }
 
     // Buzzer
@@ -297,11 +557,11 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         out.toneHz = toneAt(kTestTones, nowMs - testTones_.startMs);
         moving = true;
     } else if (look.beep) {
-        if (start_.active(nowMs, kStartMs)) out.toneHz = toneAt(kStartTones, nowMs - start_.startMs);
-        else if (stop_.active(nowMs, kStopMs)) out.toneHz = toneAt(kStopTones, nowMs - stop_.startMs);
+        if (start_.active(nowMs, kStartToneMs)) out.toneHz = toneAt(kStartTones, nowMs - start_.startMs);
+        else if (stop_.active(nowMs, kStopToneMs)) out.toneHz = toneAt(kStopTones, nowMs - stop_.startMs);
         else if (ready_.active(nowMs, kReadyMs)) out.toneHz = toneAt(kReadyTones, nowMs - ready_.startMs);
-        else if (pass_.active(nowMs, kPassBeepMs)) out.toneHz = toneAt(kPassTones, nowMs - pass_.startMs);
-        moving |= ready_.active(nowMs, kReadyMs) || pass_.active(nowMs, kPassBeepMs);
+        else if (beep_.active(nowMs, kPassBeepMs)) out.toneHz = toneAt(kPassTones, nowMs - beep_.startMs);
+        moving |= ready_.active(nowMs, kReadyMs) || beep_.active(nowMs, kPassBeepMs);
     }
     return moving ? kFrameMs : wait;
 }

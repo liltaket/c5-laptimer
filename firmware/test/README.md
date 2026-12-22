@@ -24,9 +24,13 @@ it on every push.
 | `test_gps.cpp` | NMEA parsing, the timer clock against the time pulse, UBX frames and the receiver setup (`gps_nmea.cpp`, `gps_ubx.cpp`) |
 | `test_power.cpp` | charger readings and the low-battery cut-off (`power_logic.cpp`) |
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |
+| `test_led_wire.cpp` | the LED data line's bit times (`led_wire.h`) |
 | `test_hw.cpp` | the `/api/hw` JSON and test requests (`hw_json.cpp`) |
 | `test_wall_time.cpp` | the time of day: which source is trusted, for how long, and `/api/time` |
 | `test_race.cpp` | the timer's own race: laps, the end of a round, auto-start (`race_logic.h`) |
+
+`led_film.cpp` is no test: it plays the LEDs' moments with `signals.cpp` and
+writes the frames, and `tools/led_film.py` draws them as a film.
 
 ## Against third-party LapRF clients
 

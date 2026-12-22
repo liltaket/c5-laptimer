@@ -1,639 +1,704 @@
-// What the LEDs and buzzer show (src/signals.cpp): priorities, the beep
-// setting, the charge gauge, the power-saving modes and the LED current
-// limit.
+// What the LEDs and buzzer show (src/signals.cpp): what goes over what, that
+// every change is soft, the start on its time, passes close together, the
+// charge gauge, power saving, the beep setting and the current limit.
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "signals.h"
+
+using sig::Scene;
 
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-static const uint8_t kPilots[2][3] = {{255, 0, 0}, {0, 255, 0}};
-static const int kStill = sig::kMaxLevel * sig::kStillPct / 100;   // what stays lit
+static const uint8_t kColours[4][3] = {{255, 0, 0}, {0, 255, 0}, {0, 80, 255}, {255, 0, 120}};
+constexpr uint32_t kSliceMs = 10;   // the LED task's turns while the timer scans (c5lt.h)
 
-static sig::Look look(bool beep = true, uint8_t brightness = 100) {
-    sig::Look l;
-    l.brightness = brightness;
-    l.idle[0] = 0, l.idle[1] = 0, l.idle[2] = 255;
-    l.pilot = kPilots;
-    l.pilots = 2;
-    l.flashMs = 400;
-    l.beep = beep;
-    return l;
-}
-
-// LED i as RGB.
-static void rgb(const sig::Frame& f, int i, int out[3]) {
-    out[0] = f.grb[3 * i + 1], out[1] = f.grb[3 * i], out[2] = f.grb[3 * i + 2];
-}
-static bool on(const sig::Frame& f, int i) { return f.grb[3 * i] || f.grb[3 * i + 1] || f.grb[3 * i + 2]; }
-static bool offRing(const sig::Frame& f) {   // LEDs 0-3 dark
-    for (int i = 0; i < sig::kRing[0].first; ++i)
-        if (on(f, i)) return false;
+struct Rgb {
+    int r, g, b;
+};
+static Rgb at(const sig::Frame& f, int led) { return {f.grb[3 * led + 1], f.grb[3 * led], f.grb[3 * led + 2]}; }
+static Rgb seg(const sig::Frame& f, int k) { return at(f, sig::kRing[k].first); }
+static bool dark(const Rgb& c) { return !c.r && !c.g && !c.b; }
+static bool dark(const sig::Frame& f) {
+    for (uint8_t v : f.grb)
+        if (v) return false;
     return true;
 }
-// Every ring LED this colour, and LEDs 0-3 dark.
-static bool all(const sig::Frame& f, int r, int g, int b) {
-    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i) {
-        int c[3];
-        rgb(f, i, c);
-        if (c[0] != r || c[1] != g || c[2] != b) return false;
-    }
-    return offRing(f);
-}
-// Segment k's first LED, and whether all of segment k is lit.
-static int seg(int k) { return sig::kRing[k].first; }
-static bool segOn(const sig::Frame& f, int k) {
-    for (int i = 0; i < sig::kRing[k].count; ++i)
-        if (!on(f, sig::kRing[k].first + i)) return false;
-    return true;
-}
-// Lit segments, counted only when they are lit from the first in order and
-// LEDs 0-3 are dark; -1 otherwise.
+// Lit segments, counted from the first in order; -1 if one is skipped.
 static int lit(const sig::Frame& f) {
     int n = 0;
-    while (n < sig::kSegments && segOn(f, n)) ++n;
-    for (int k = n; k < sig::kSegments; ++k)
-        for (int i = 0; i < sig::kRing[k].count; ++i)
-            if (on(f, sig::kRing[k].first + i)) return -1;
-    return offRing(f) ? n : -1;
-}
-static int litLeds(const sig::Frame& f) {
-    int n = 0;
-    for (int i = 0; i < sig::kLeds; ++i) n += on(f, i);
+    for (int k = 0; k < sig::kSegments; ++k)
+        if (!dark(seg(f, k))) {
+            if (n != k) return -1;
+            ++n;
+        }
     return n;
 }
-
-static void idleAndErrors() {
-    sig::Player p;
-    sig::Frame f;
-    sig::Status ok;
-    CHECK(p.render(1000, look(), ok, f) == 500);
-    CHECK(all(f, 0, 0, kStill) && f.toneHz == 0);   // idle: the still level
-    p.render(1000, look(true, 50), ok, f);
-    CHECK(all(f, 0, 0, sig::kMaxLevel / 2 * sig::kStillPct / 100));
-    sig::Look poe = look();
-    poe.maxLevel = sig::kMaxLevelPoe;   // on PoE: full by day
-    poe.budgetMa = sig::kBudgetMaPoe;
-    p.render(1000, poe, ok, f);
-    CHECK(all(f, 0, 0, 255 * sig::kStillPct / 100) && !f.limited);
-    p.render(1000, look(), ok, f);
-    CHECK(!f.limited);
-    static const uint8_t kWhites[1][3] = {{255, 255, 255}};
-    sig::Look white = poe;              // a white pass at full: held to the budget
-    white.pilot = kWhites;
-    white.pilots = 1;
-    sig::Player q;
-    q.pass(0, 2000);
-    q.render(2100, white, ok, f);
-    CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMaPoe && sig::estimateMa(f) > sig::kBudgetMaPoe - 10);
-    p.render(1000, look(true, 0), ok, f);
-    CHECK(lit(f) == 0);
-
-    // On the battery: dark when nothing happens, but errors, passes and a
-    // running race still show.
-    sig::Status bat;
-    bat.battery = true;
-    CHECK(p.render(1000, look(), bat, f) == 500);
-    CHECK(lit(f) == 0);
-    bat.offline = true;
-    p.render(400, look(), bat, f);
-    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));
-    bat.offline = false;
-    q.pass(0, 5000);
-    q.render(5100, look(), bat, f);
-    CHECK(lit(f) == sig::kSegments);
-    sig::Player r;
-    r.raceState(1, 0);
-    r.render(20000, look(), bat, f);
-    CHECK(all(f, 0, 0, kStill));
-
-    sig::Status s;
-    s.offline = true;
-    CHECK(sig::topError(s) == sig::Error::Offline);
-    p.render(400, look(), s, f);
-    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));
-    p.render(1100, look(), s, f);
-    CHECK(lit(f) == 0);
-    s.radioFault = true;
-    CHECK(sig::topError(s) == sig::Error::RadioFault);
-    p.render(1100, look(), s, f);
-    CHECK(all(f, sig::kMaxLevel, 0, 0));
-    s.lowBattery = true;
-    CHECK(sig::topError(s) == sig::Error::LowBattery);
-    p.render(2050, look(), s, f);
-    CHECK(all(f, sig::kMaxLevel, 0, 0));
-    p.render(2200, look(), s, f);
-    CHECK(lit(f) == 0);
-    CHECK(f.toneHz == 0);   // errors are silent
-
-    sig::Status b;
-    b.baseLost = true;   // a base station gone quiet: violet, one second on, one off
-    CHECK(sig::topError(b) == sig::Error::BaseLost);
-    p.render(2400, look(), b, f);
-    CHECK(all(f, 140 * sig::kMaxLevel / 255, 0, sig::kMaxLevel));
-    p.render(3500, look(), b, f);
-    CHECK(lit(f) == 0);
-    b.charge = sig::Charge::Charging;   // over the gauge
-    b.batPct = 50;
-    p.render(2400, look(), b, f);
-    CHECK(all(f, 140 * sig::kMaxLevel / 255, 0, sig::kMaxLevel));
-    b.offline = true;   // under a network fault
-    CHECK(sig::topError(b) == sig::Error::Offline);
-    b.offline = false;
-    b.lights = sig::Lights::EventsOnly;   // on battery: a blip too
-    p.render(10400, look(), b, f);
-    CHECK(all(f, 140 * sig::kMaxLevel / 255, 0, sig::kMaxLevel));
-}
-
-static void passFlashAndBeep() {
-    sig::Player p;
-    sig::Frame f;
-    sig::Status s;
-    s.offline = true;   // a pass shows over an error
-    p.pass(1, 10000);
-    CHECK(p.render(10050, look(), s, f) == 20);
-    CHECK(all(f, 0, sig::kMaxLevel, 0) && f.toneHz == 2700);
-    p.render(10200, look(), s, f);
-    CHECK(all(f, 0, sig::kMaxLevel, 0) && f.toneHz == 0);   // the beep is shorter than the flash
-    p.render(10400, look(), s, f);
-    CHECK(!all(f, 0, sig::kMaxLevel, 0));                   // flash over
-    p.pass(1, 20000);
-    p.render(20050, look(false), s, f);
-    CHECK(f.toneHz == 0);   // beep off
-    p.pass(7, 30000);       // no colour for slot 7: the first channel's
-    p.render(30100, look(), s, f);
-    CHECK(all(f, sig::kMaxLevel, 0, 0));
-}
-
-static void race() {
-    sig::Player p;
-    sig::Frame f;
-    sig::Status s;
-    p.raceState(0, 0);   // a stop while stopped: nothing
-    p.render(10, look(), s, f);
-    CHECK(f.toneHz == 0 && all(f, 0, 0, kStill));
-
-    p.raceState(1, 1000);
-    p.render(1130, look(), s, f);
-    CHECK(f.toneHz == 2700 && lit(f) == sig::kSegments / 3);
-    p.render(1200, look(), s, f);
-    CHECK(f.toneHz == 0);
-    p.render(1630, look(), s, f);
-    CHECK(f.toneHz == 2700 && lit(f) == 2 * sig::kSegments / 3);
-    p.render(2130, look(), s, f);
-    CHECK(lit(f) == sig::kSegments && all(f, sig::kMaxLevel, 0, 0));
-    p.render(2600, look(), s, f);
-    CHECK(f.toneHz == 3400 && all(f, 0, sig::kMaxLevel, 0));
-    p.pass(0, 2700);   // the start sequence stays over a pass
-    p.render(2600, look(), s, f);
-    CHECK(all(f, 0, sig::kMaxLevel, 0) && f.toneHz == 3400);
-    p.render(1000 + sig::kStartMs, look(), s, f);
-    CHECK(!all(f, 0, sig::kMaxLevel, 0) && f.toneHz == 0);
-
-    p.raceState(2, 4000);   // another start (state 2) plays again
-    p.render(4010, look(), s, f);
-    CHECK(f.toneHz == 2700);
-    p.raceState(0, 4100);   // stop cuts the start short
-    p.render(4200, look(), s, f);
-    CHECK(f.toneHz == 2000 && all(f, sig::kMaxLevel, sig::kMaxLevel, sig::kMaxLevel));
-    p.render(4100 + sig::kStopMs, look(), s, f);
-    CHECK(f.toneHz == 0 && all(f, 0, 0, kStill));   // stopped: steady again
-    p.raceState(1, 5000);   // without beeps: lights only
-    p.render(5130, look(false), s, f);
-    CHECK(f.toneHz == 0 && lit(f) == sig::kSegments / 3);
-
-    // While it runs, the idle colour breathes, over the charge gauge too.
-    s.charge = sig::Charge::Charging;
-    s.batPct = 30;
-    const uint32_t hold = sig::kBreathMs - sig::kBreathDipMs;
-    const uint32_t base = 4 * sig::kBreathMs;   // start of a breath cycle, after the start light
-    for (uint32_t t = base; t < base + hold; t += 50) {
-        uint32_t wait = p.render(t, look(false), s, f);
-        CHECK(all(f, 0, 0, kStill));
-        CHECK(wait <= base + hold - t);
-    }
-    p.render(base + hold + sig::kBreathDipMs / 2, look(false), s, f);
-    CHECK(all(f, 0, 0, (int)(kStill * powf(sig::kBreathLow, 2.2f) + 0.5f)));
-    p.pass(1, 20000);   // passes flash over it at full level
-    p.render(20100, look(false), s, f);
-    CHECK(all(f, 0, sig::kMaxLevel, 0));
-    s.offline = true;   // and errors
-    p.render(22400, look(false), s, f);
-    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));
-    s.offline = false;
-    p.raceState(0, 30000);
-    p.render(30000 + sig::kStopMs, look(false), s, f);
-    CHECK(lit(f) == 3);   // stopped: back to the gauge
-}
-
-static void bootAndReady() {
-    sig::Player p;
-    sig::Frame f;
-    sig::Status s;
-    s.offline = true;
-    p.hold();                     // at start: dark until the fade-in
-    CHECK(p.render(0, look(), s, f) == 500);
-    CHECK(litLeds(f) == 0 && f.toneHz == 0);
-    p.pass(0, 100);
-    p.render(200, look(), s, f);
-    CHECK(litLeds(f) == 0);       // nothing, not even a pass
-    // Then everything fades in, eased: never down, nothing outside the ring.
-    p.fadeIn(1000);
-    sig::Status idle;
-    int last = 0;
-    for (uint32_t t = 1000; t <= 1000 + sig::kFadeInMs; t += 10) {
-        CHECK(p.render(t, look(), idle, f) == (t < 1000 + sig::kFadeInMs ? sig::kFrameMs : 500));
-        int c[3];
-        rgb(f, seg(0), c);
-        CHECK(offRing(f) && c[2] >= last && c[2] <= kStill);
-        last = c[2];
-    }
-    p.render(1000, look(), idle, f);
-    CHECK(litLeds(f) == 0);
-    p.render(1000 + sig::kFadeInMs / 2, look(), idle, f);
-    CHECK(lit(f) == sig::kSegments && !all(f, 0, 0, kStill));
-    p.render(1000 + sig::kFadeInMs, look(), idle, f);
-    CHECK(all(f, 0, 0, kStill));
-    p.render(4400, look(), s, f);
-    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // the offline pattern
-    s.offline = false;
-    p.ready(5000);
-    p.render(5010, look(), s, f);
-    CHECK(f.toneHz == 2700);
-    p.render(5200, look(), s, f);
-    CHECK(f.toneHz == 3400);
-    p.render(5300, look(), s, f);
-    CHECK(f.toneHz == 0);
-    p.ready(6000);
-    p.render(6010, look(false), s, f);
-    CHECK(f.toneHz == 0);
-}
-
-static void selfTest() {
-    sig::Player p;
-    sig::Frame f;
-    sig::Status s;
-    p.selfTestBuzzer(0);
-    uint16_t seen[3] = {};
-    int n = 0;
-    uint16_t last = 0;
-    for (uint32_t t = 0; t < sig::kTestTonesMs; t += 10) {
-        p.render(t, look(false), s, f);   // the beep setting does not silence a test
-        if (f.toneHz && f.toneHz != last && n < 3) seen[n++] = f.toneHz;
-        last = f.toneHz;
-    }
-    CHECK(n == 3 && seen[0] == 2000 && seen[1] == 2700 && seen[2] == 3400);
-    p.render(sig::kTestTonesMs, look(), s, f);
-    CHECK(f.toneHz == 0);
-
-    p.raceState(1, 10000);
-    p.selfTestLeds(10000);   // the walk shows over the race lights
-    const int M = sig::kMaxLevel;
-    for (int k = 0; k < sig::kSegments; ++k) {
-        p.render(10000 + (uint32_t)k * sig::kTestStepMs + 10, look(), s, f);
-        CHECK(lit(f) == k + 1);   // segments 0..k, k at full level, the rest dim
-        int c[3];
-        rgb(f, seg(k), c);
-        if (k == 0) CHECK(c[0] == M && c[1] == 0 && c[2] == 0);
-        else if (k % 5 == 0) CHECK(c[0] == 0 && c[1] == M && c[2] == 0);
-        else CHECK(c[0] == M && c[1] == M && c[2] == M);
-        if (k) {
-            rgb(f, seg(k - 1), c);
-            CHECK(c[0] <= M / 5 && c[1] <= M / 5 && c[2] <= M / 5);
-        }
-    }
-    p.render(20000, look(), s, f);   // after it (and outside a breath's dip)
-    CHECK(all(f, 0, 0, kStill));     // the race's idle colour again
-}
-
-// Every lit LED green at level.
-static bool all9(const sig::Frame& f, int level) {
-    for (int i = 0; i < sig::kLeds; ++i) {
-        int c[3];
-        rgb(f, i, c);
-        if (on(f, i) && (c[0] || c[1] != level || c[2])) return false;
+static bool all(const sig::Frame& f, int r, int g, int b) {
+    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i) {
+        const Rgb c = at(f, i);
+        if (c.r != r || c.g != g || c.b != b) return false;
     }
     return true;
 }
-
-static void chargeGauge() {
-    sig::Player p;
-    sig::Frame f;
-    sig::Status s;
-    const int M = sig::kMaxLevel, G = M * sig::kStillPct / 100;   // the gauge stays lit: the still level
-    s.charge = sig::Charge::Charging;
-    s.batPct = 50;   // 5 of 9 segments
-    const uint32_t hold = sig::kBreathMs - sig::kBreathDipMs;
-    int c[3];
-    for (uint32_t t = 0; t < hold; t += 50) {
-        uint32_t wait = p.render(t, look(), s, f);   // lit, steady, most of the time
-        CHECK(lit(f) == 5 && all9(f, G));
-        CHECK(wait == (hold - t < 500 ? hold - t : 500));   // asleep until the dip
+// How bright the ring looks, 0-1 or a little more: the root of its light.
+static double seen(const sig::Frame& f) {
+    double y = 0;
+    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i) {
+        const Rgb c = at(f, i);
+        y += (4.0 * c.r + 10.0 * c.g + 2.0 * c.b) / 16 / 255;
     }
-    int lowest = G;
-    for (uint32_t t = hold; t < sig::kBreathMs; t += 10) {   // then a soft dip and back
-        CHECK(p.render(t, look(), s, f) == 20);
-        rgb(f, seg(0), c);
-        CHECK(lit(f) == 5 && c[0] == 0 && c[2] == 0 && all9(f, c[1]));
-        if (c[1] < lowest) lowest = c[1];
-    }
-    CHECK(lowest == (int)(G * powf(sig::kBreathLow, 2.2f) + 0.5f));
-    p.render(sig::kBreathMs, look(), s, f);
-    CHECK(all9(f, G));
-    s.batPct = 0;
-    p.render(0, look(), s, f);
-    CHECK(lit(f) == 1);                       // never an empty ring
-    s.batPct = 100;
-    p.render(0, look(), s, f);
-    CHECK(lit(f) == sig::kSegments);
-
-    s.charge = sig::Charge::Pre;
-    s.batPct = 5;
-    p.render(0, look(), s, f);
-    rgb(f, seg(0), c);
-    CHECK(lit(f) == 1 && c[0] == G && c[1] == G * 120 / 255);   // amber
-
-    s.charge = sig::Charge::Full;
-    s.batPct = 97;
-    CHECK(p.render(0, look(), s, f) == 500);
-    CHECK(all(f, 0, G, 0));                   // full: the whole ring, steady
-
-    s.charge = sig::Charge::Paused;
-    s.batPct = 40;   // 4 of 9
-    CHECK(p.render(0, look(), s, f) == 500);
-    rgb(f, seg(0), c);
-    CHECK(lit(f) == 4 && c[0] == G && c[1] == G && c[2] == G);
-
-    s.charge = sig::Charge::Cold;
-    p.render(500, look(), s, f);
-    rgb(f, seg(0), c);
-    CHECK(lit(f) == 4 && c[0] == 0 && c[2] == G);
-    p.render(1500, look(), s, f);
-    CHECK(lit(f) == 3);                       // its top segment blinks
-
-    s.charge = sig::Charge::Hot;              // the same in orange
-    p.render(500, look(), s, f);
-    rgb(f, seg(0), c);
-    CHECK(lit(f) == 4 && c[0] == G && c[1] == G * 50 / 255 && c[2] == 0);
-    p.render(1500, look(), s, f);
-    CHECK(lit(f) == 3);
-
-    s.charge = sig::Charge::Charging;
-    s.batPct = -1;                            // percent unknown: the whole ring breathes
-    p.render(sig::kBreathMs - sig::kBreathDipMs / 2, look(), s, f);
-    CHECK(all(f, 0, (int)(G * powf(sig::kBreathLow, 2.2f) + 0.5f), 0));
-
-    s.offline = true;                         // an error shows over the gauge
-    p.render(400, look(), s, f);
-    CHECK(all(f, M, M * 120 / 255, 0));
-    s.offline = false;
-    p.pass(1, 10000);                         // and a pass
-    p.render(10100, look(), s, f);
-    CHECK(all(f, 0, M, 0) && lit(f) == sig::kSegments);
+    return sqrt(y / sig::kRingLeds);
 }
 
-static void lightsModes() {
+// The LED task, one turn every kSliceMs, checking every frame: within the
+// current limit, LEDs 0-3 dark, and soft (unless hard is set).
+struct Sim {
     sig::Player p;
+    sig::Status status;
+    sig::Look look;
     sig::Frame f;
-    sig::Status s;
-    const int M = sig::kMaxLevel;
-    s.lights = sig::Lights::EventsOnly;
-    CHECK(p.render(1000, look(), s, f) == 500);
-    CHECK(lit(f) == 0);                       // no idle colour
-    s.charge = sig::Charge::Charging;
-    s.batPct = 50;
-    p.render(1000, look(), s, f);
-    CHECK(lit(f) == 0);                       // no gauge
-    p.pass(0, 2000);
-    p.render(2100, look(), s, f);
-    CHECK(all(f, M, 0, 0));                   // passes still flash
-    p.raceState(1, 3000);
-    p.render(4600, look(), s, f);
-    CHECK(all(f, 0, M, 0));                   // and the start light
+    uint32_t t = 1000, dueMs = 0;
+    bool hard = false;
+    double low = 9, high = 0, jump = 0;   // of seen() since mark()
 
-    s.lowBattery = true;                      // an error: a blip every kBlipEveryMs
-    p.render(10050, look(), s, f);
-    CHECK(all(f, M, 0, 0));
-    CHECK(p.render(11500, look(), s, f) == 500);
-    CHECK(lit(f) == 0);
-    CHECK(p.render(14800, look(), s, f) == 200);   // wakes for the next blip
-    CHECK(lit(f) == 0);
+    Sim() {
+        look.pilot = kColours;
+        look.pilots = 4;
+        look.maxLevel = sig::kMaxLevelPoe;
+        look.budgetMa = sig::kBudgetMaPoe;
+        hard = true;   // the first frame has nothing to come softly from
+        turn();
+        hard = false;
+    }
+    void mark() { low = 9, high = 0, jump = 0; }
+    void turn() {   // after an event, or when the last frame has had its time
+        const sig::Frame last = f;
+        const double was = seen(f);
+        const uint32_t wait = p.render(t, look, status, f);
+        dueMs = t + wait;
+        CHECK(wait >= 1 && wait <= 500);
+        CHECK(sig::estimateMa(f) <= look.budgetMa);
+        if (!hard) {
+            for (int i = 0; i < sig::kRing[0].first; ++i) CHECK(dark(at(f, i)));
+            // Between two frames no LED's channel moves more than a tenth of
+            // the way, as seen, beyond one step; a start and a pass, more.
+            const double most = p.owner(t, status) == Scene::SelfTest ? 0.25 : quick ? 0.36 : 0.11;
+            for (size_t i = 0; i < sizeof f.grb; ++i) {
+                if (abs(f.grb[i] - last.grb[i]) <= 1) continue;
+                CHECK(fabs(sqrt(f.grb[i] / 255.0) - sqrt(last.grb[i] / 255.0)) <= most);
+            }
+        }
+        const double s = seen(f);
+        low = fmin(low, s), high = fmax(high, s), jump = fmax(jump, fabs(s - was));
+    }
+    bool quick = false;
+    void run(uint32_t ms) {
+        dueMs = t;   // what happened before this woke the task
+        for (const uint32_t end = t + ms; (int32_t)(t - end) < 0;) {
+            t += kSliceMs;
+            if ((int32_t)(t - dueMs) >= 0) turn();
+        }
+    }
+};
 
-    s.turningOff = true;                      // turning off shows in any mode but Off
-    p.render(20000, look(), s, f);
-    CHECK(all(f, M, 0, 0));
-    p.render(20500, look(), s, f);
-    CHECK(lit(f) == sig::kSegments - 500 * sig::kSegments / 1000);
+// ---- what goes over what ---------------------------------------------------
 
-    s.lights = sig::Lights::Off;
-    p.pass(0, 30000);
-    p.raceState(1, 30000);
-    CHECK(p.render(30010, look(false), s, f) == 500);   // (beeps would keep it moving)
-    CHECK(lit(f) == 0);
-    p.selfTestLeds(31000);                    // asked for: shown anyway
-    p.render(31000, look(), s, f);
-    CHECK(lit(f) == 1);
+// Makes scene s hold, or not.
+static void set(Sim& m, Scene s, bool on) {
+    switch (s) {
+    case Scene::Lab: {
+        sig::Lab l;
+        l.level = 40;
+        for (auto& c : l.rgb) c[0] = 200;
+        if (on) m.p.lab(l, m.t);
+        else m.p.labOff();
+        break;
+    }
+    case Scene::SelfTest: if (on) m.p.selfTestLeds(m.t); else m.p.selfTestLeds(m.t - sig::kTestWalkMs); break;
+    case Scene::LightsOff: m.status.lights = on ? sig::Lights::Off : sig::Lights::All; break;
+    case Scene::TurningOff: m.status.turningOff = on; break;
+    case Scene::Updating: m.status.updating = on; break;
+    case Scene::RadioFault: m.status.radioFault = on; break;
+    case Scene::Staged: if (on) m.p.raceStaged(m.t + 60000); else m.p.raceCalledOff(m.t); break;
+    case Scene::Race: m.p.raceState(on, m.t); break;
+    case Scene::LowBattery: m.status.lowBattery = on; break;
+    case Scene::Offline: m.status.offline = on; break;
+    case Scene::BaseLost: m.status.baseLost = on; break;
+    case Scene::Charging: m.status.charge = on ? sig::Charge::Charging : sig::Charge::None; break;
+    case Scene::Held: m.status.charge = on ? sig::Charge::Held : sig::Charge::None; break;
+    case Scene::Paused: m.status.charge = on ? sig::Charge::Paused : sig::Charge::None; break;
+    case Scene::Full: m.status.charge = on ? sig::Charge::Full : sig::Charge::None; break;
+    case Scene::Idle: m.status.battery = !on; break;
+    case Scene::Dark: break;
+    }
+}
+static bool chargeScene(Scene s) { return s >= Scene::Charging && s <= Scene::Full; }
+static bool atOnce(Scene s) { return sig::info(s).fadeMs == 0; }
+static Scene owner(const Sim& m) { return m.p.owner(m.t, m.status); }
+
+// Every pair, both ways round: the higher takes the ring and the lower does
+// not, softly, and what holds then comes back. A blend is never darker than
+// both scenes are by themselves.
+static void pairs() {
+    for (const sig::SceneInfo& a : sig::kScenes)
+        for (const sig::SceneInfo& b : sig::kScenes) {
+            if (a.scene >= b.scene || b.scene == Scene::Dark) continue;
+            if (chargeScene(a.scene) && chargeScene(b.scene)) continue;   // one charge state at a time
+            for (bool higherFirst : {false, true}) {
+                if (higherFirst && a.scene == Scene::Staged && b.scene == Scene::Race) continue;   // that start calls the staged one off
+                Sim m;
+                m.quick = true;   // a race's end shows; the blends are checked below
+                m.hard = atOnce(a.scene) || atOnce(b.scene);
+                m.status.battery = true;   // so that Dark lies below the pair
+                m.status.batPct = 60;
+                m.run(1000);
+                set(m, higherFirst ? a.scene : b.scene, true);
+                m.run(3000);
+                CHECK(owner(m) == (higherFirst ? a.scene : b.scene));
+                double alone = 9;
+                if (!higherFirst) {
+                    m.mark();
+                    m.run(4000);
+                    alone = m.low;
+                }
+                set(m, higherFirst ? b.scene : a.scene, true);
+                CHECK(owner(m) == a.scene);
+                m.mark();
+                m.run(1400);
+                const double during = m.low;
+                m.mark();
+                m.run(4000);
+                if (!higherFirst && !m.hard && a.scene != Scene::SelfTest && a.scene != Scene::TurningOff) CHECK(during >= 0.97 * fmin(alone, m.low) - 0.01);
+                CHECK(owner(m) == a.scene);
+                if (b.scene == Scene::SelfTest) set(m, b.scene, true);   // it ends by itself
+                set(m, a.scene, false);
+                CHECK(owner(m) == b.scene);
+                m.run(3000);
+                m.mark();
+                m.run(sig::kSwellEveryMs);   // no network and base station lost: dark between two swells
+                CHECK(owner(m) == b.scene);
+                CHECK(b.scene == Scene::LightsOff || b.scene == Scene::TurningOff ? m.high == 0 : m.high > 0);
+            }
+        }
+}
+
+// What holds when the higher ends, not what held when it began.
+static void comesBack() {
+    Sim m;
+    set(m, Scene::Charging, true);
+    m.run(2000);
+    set(m, Scene::Updating, true);
+    m.run(2000);
+    set(m, Scene::Full, true);
+    m.run(2000);
+    CHECK(owner(m) == Scene::Updating);
+    set(m, Scene::Updating, false);
+    m.run(3000);
+    CHECK(owner(m) == Scene::Full);
+    CHECK(all(m.f, 0, 255 * sig::kStillPct / 100, 0));
+}
+
+static void warnings() {
+    // Not in a race or a staged round; a failed receiver is.
+    Sim m;
+    m.status.charge = sig::Charge::Full;
+    m.status.offline = m.status.baseLost = m.status.lowBattery = true;
+    set(m, Scene::Staged, true);
+    CHECK(owner(m) == Scene::Staged);
+    m.p.raceState(1, m.t);
+    CHECK(owner(m) == Scene::Race);
+    m.status.radioFault = true;
+    CHECK(owner(m) == Scene::RadioFault);
+    m.status.radioFault = false;
+    m.p.raceState(0, m.t);
+    CHECK(owner(m) == Scene::LowBattery);
+    m.status.lowBattery = false;
+    CHECK(owner(m) == Scene::Offline);
+
+    // The picture below stays between the swells.
+    Sim n;
+    n.status.charge = sig::Charge::Full;
+    n.status.offline = true;
+    n.run(4000);
+    int amber = 0, green = 0;
+    for (int i = 0; i < 800; ++i) {
+        n.run(kSliceMs);
+        const Rgb c = seg(n.f, 0);
+        if (c.r > 200) ++amber;
+        if (!c.r && c.g == 255 * sig::kStillPct / 100) ++green;
+        CHECK(c.g > 60);
+    }
+    CHECK(amber > 20 && green > 400);
+}
+
+// At a glance: get ready is the whole ring, steady; a failed receiver a
+// broken ring; the start still shows over it.
+static void reds() {
+    Sim m;
+    set(m, Scene::Staged, true);
+    m.run(3000);
+    m.mark();
+    m.run(5000);
+    CHECK(m.low == m.high && lit(m.f) == sig::kSegments);
+    CHECK(all(m.f, 255 * sig::kStillPct / 100, 0, 0));
+    m.status.radioFault = true;
+    m.run(3000);
+    for (int k = 0; k < sig::kSegments; ++k) CHECK(dark(seg(m.f, k)) == (k % 2 == 1));
+    m.mark();
+    m.run(2 * sig::kPulseMs);
+    CHECK(m.low > 0.1 && m.high > 1.8 * m.low);
+    m.quick = true;
+    m.p.raceState(1, m.t);
+    m.run(200);
+    CHECK(all(m.f, 0, 255, 0));
+    m.run(3000);
+    CHECK(dark(seg(m.f, 1)) && !dark(seg(m.f, 0)));
+}
+
+// ---- races and passes --------------------------------------------------------
+
+static void startOnTime() {
+    for (uint32_t delay : {0u, 7u, 30u, 60u, 200u, 503u, 2000u, 4711u, 30001u}) {
+        for (uint32_t late : {0u, 10u, 90u}) {   // raceState(1) after its time
+            Sim m;
+            m.quick = true;
+            m.hard = delay < sig::kGoMs / 2;   // no time to turn green in: on time before soft
+            m.status.charge = sig::Charge::Paused;
+            m.run(3000);
+            const uint32_t startMs = m.t + delay;
+            m.p.raceStaged(startMs);
+            m.turn();
+            uint32_t greenMs = 0;
+            bool told = false;
+            while ((int32_t)(m.t - startMs) < 600) {
+                m.run(kSliceMs);
+                const Rgb c = seg(m.f, 3);
+                if (!greenMs && c.g > c.r + c.b / 2) greenMs = m.t;
+                // Nothing tells the start before its fade.
+                if (delay > 2000 && (int32_t)(m.t - startMs) < -(int32_t)sig::kGoMs / 2 && (int32_t)(m.t - startMs) > 700 - (int32_t)delay)
+                    CHECK(all(m.f, 255 * sig::kStillPct / 100, 0, 0));
+                if (!told && (int32_t)(m.t - startMs) >= (int32_t)late) told = true, m.p.raceState(1, m.t);
+            }
+            const int32_t off = (int32_t)(greenMs - startMs);
+            CHECK(greenMs && off >= -20 && off <= 30);
+            CHECK(all(m.f, 0, 255, 0));   // one start, not two
+            m.run(4000);
+            CHECK(owner(m) == Scene::Race);
+            CHECK(!seg(m.f, 0).r && !seg(m.f, 0).g && seg(m.f, 0).b);
+        }
+    }
+}
+
+static void otherStarts() {
+    // LiveTime's: no word before it, green at once.
+    Sim m;
+    m.quick = true;
+    m.status.charge = sig::Charge::Paused;
+    m.run(3000);
+    m.p.raceState(1, m.t);
+    m.run(sig::kGoMs + kSliceMs);
+    CHECK(all(m.f, 0, 255, 0));
+    // The end: white, then what holds.
+    m.run(4000);
+    // On a ring green already (full) it still shows: green, a dip, green.
+    {
+        Sim g;
+        g.quick = true;
+        g.status.charge = sig::Charge::Full;
+        g.run(3000);
+        const double before = seen(g.f);
+        g.p.raceState(1, g.t);
+        g.run(sig::kGoMs + kSliceMs);
+        const double up = seen(g.f);
+        g.mark();
+        g.run(sig::kGoDipAtMs + sig::kGoDipMs - sig::kGoMs);
+        CHECK(up > before && g.low < 0.5 * before && g.low > 0.1);
+        CHECK(all(g.f, 0, 255, 0));
+    }
+    m.p.raceState(0, m.t);
+    m.run(300);
+    Rgb c = seg(m.f, 0);
+    CHECK(c.r == c.g && c.g == c.b && c.r > 150);
+    m.run(3000);
+    CHECK(owner(m) == Scene::Paused);
+    m.mark();
+    m.p.raceState(0, m.t);   // a stop while stopped: nothing
+    m.run(1000);
+    CHECK(m.low == m.high);
+    // Called off: neither green nor white on the way back.
+    m.quick = false;
+    m.status.charge = sig::Charge::None;
+    m.look.idle[0] = 0, m.look.idle[1] = 0, m.look.idle[2] = 255;
+    m.run(2000);
+    m.p.raceStaged(m.t + 5000);
+    m.run(3000);
+    m.p.raceCalledOff(m.t);
+    for (int i = 0; i < 600; ++i) {
+        m.run(kSliceMs);
+        CHECK(seg(m.f, 0).g == 0);
+    }
+    CHECK(owner(m) == Scene::Idle);
+    // LiveTime starts while a round of the timer's own is staged.
+    m.p.raceStaged(m.t + 5000);
+    m.run(1000);
+    m.quick = true;
+    m.p.raceState(1, m.t);
+    m.run(200);
+    CHECK(all(m.f, 0, 255, 0));
+    m.run(3500);
+    m.mark();
+    m.run(3000);   // past the staged start: no second green
+    CHECK(m.high < 0.3);
+}
+
+static void passes() {
+    Sim m;
+    m.quick = true;
+    m.status.charge = sig::Charge::Paused;
+    m.run(3000);
+    // One: its colour, never darker than the scene on the way in, and softly out.
+    m.mark();
+    m.p.pass(2, m.t);
+    m.run(sig::kPassRiseMs + 2 * kSliceMs);
+    CHECK(all(m.f, 0, 80, 255));
+    m.run(m.look.flashMs - sig::kPassRiseMs - 4 * kSliceMs);
+    CHECK(all(m.f, 0, 80, 255));
+    m.run(sig::kPassFallMs + 100);
+    // Then the scene in its low glow, for kFlyingMs.
+    m.run(2000);
+    const int glow = 255 * sig::kGlowPct / 100;
+    CHECK(all(m.f, glow, glow, glow));
+    CHECK(m.low >= 0.95 * sqrt(sig::kGlowPct / 100.0));
+    m.run(sig::kFlyingMs);
+    CHECK(seg(m.f, 0).r == seg(m.f, 0).g && seg(m.f, 0).r > 3 * glow);
+
+    // Several at once: each is seen, in turn, and none starts from black.
+    m.run(1000);
+    m.mark();
+    for (uint8_t slot : {0, 1, 2, 3}) m.p.pass(slot, m.t);
+    int shown[4] = {}, order = 0;
+    for (int i = 0; i < 200; ++i) {
+        m.run(kSliceMs);
+        for (int s = 0; s < 4; ++s)
+            if (all(m.f, kColours[s][0], kColours[s][1], kColours[s][2])) {
+                ++shown[s];
+                CHECK(s >= order);
+                order = s;
+            }
+    }
+    for (int s = 0; s < 4; ++s) CHECK(shown[s] * kSliceMs >= 100);
+    CHECK(m.low >= 0.95 * sqrt(sig::kGlowPct / 100.0));
+
+    // A pass 60 ms after another, in its tail, and more than fit.
+    m.p.pass(0, m.t), m.run(60), m.p.pass(1, m.t), m.run(400);
+    CHECK(all(m.f, 0, 255, 0));
+    m.run(200), m.p.pass(2, m.t), m.run(150);
+    CHECK(all(m.f, 0, 80, 255));
+    for (int i = 0; i < 20; ++i) m.p.pass((uint8_t)(i % 4), m.t);
+    m.run(4000);
+    CHECK(seen(m.f) < 0.5);
+    // A slot without a colour takes the first's.
+    m.p.pass(7, m.t), m.run(100);
+    CHECK(all(m.f, 255, 0, 0));
+    // Hidden by an update, and not shown after it either.
+    m.run(2000);
+    m.status.updating = true;
+    m.run(1000);
+    m.p.pass(0, m.t);
+    for (int i = 0; i < 300; ++i) {
+        m.run(kSliceMs);
+        CHECK(seg(m.f, 0).r == 0);
+    }
+    m.status.updating = false;
+    for (int i = 0; i < 100; ++i) {
+        m.run(kSliceMs);
+        CHECK(seg(m.f, 0).r <= seg(m.f, 0).b);
+    }
+}
+
+// ---- the scenes ----------------------------------------------------------------
+
+static void gauge() {
+    struct { int pct, segments; } cases[] = {{0, 1}, {5, 1}, {11, 1}, {17, 2}, {50, 5}, {62, 6}, {94, 8}, {95, 9}, {100, 9}, {-1, 9}};
+    for (auto c : cases) {
+        Sim m;
+        m.status.charge = sig::Charge::Charging;
+        m.status.batPct = (int8_t)c.pct;
+        m.run(sig::kBreathMs + 1500);
+        CHECK(lit(m.f) == c.segments);
+        m.mark();
+        for (int i = 0; i < 2 * (int)sig::kBreathMs / 10; ++i) {
+            m.run(kSliceMs);
+            CHECK(lit(m.f) == c.segments && !seg(m.f, 0).r && !seg(m.f, 0).b);
+        }
+        CHECK(m.low > 0.35 * m.high && m.low < 0.5 * m.high);   // breathes, never dark
+    }
+    Sim m;
+    m.status.batPct = 50;
+    m.status.charge = sig::Charge::Paused;
+    m.run(3000);
+    m.mark();
+    m.run(5000);
+    CHECK(m.low == m.high && lit(m.f) == 5 && seg(m.f, 0).r == seg(m.f, 0).g);
+    m.status.charge = sig::Charge::Held;   // the same, but the top one breathes
+    m.run(3000);
+    int lowest = 255;
+    for (int i = 0; i < (int)sig::kBreathMs / 10; ++i) {
+        m.run(kSliceMs);
+        CHECK(seg(m.f, 3).r == 255 * sig::kStillPct / 100);
+        lowest = seg(m.f, 4).r < lowest ? seg(m.f, 4).r : lowest;
+    }
+    CHECK(lowest < 20);
+}
+
+// What stands still is the same whole step on every LED, whatever the level,
+// and asks for no frames; between steps the LEDs change one by one.
+static void wholeSteps() {
+    for (int level = 1; level <= 255; ++level) {
+        Sim m;
+        m.look.maxLevel = (uint8_t)level;
+        m.status.charge = sig::Charge::Paused;
+        m.run(2000);
+        const int want = (int)(level * sig::kStillPct / 100.0 + 0.5);
+        CHECK(abs(seg(m.f, 0).r - want) <= 1);
+        CHECK(all(m.f, seg(m.f, 0).r, seg(m.f, 0).r, seg(m.f, 0).r));
+        CHECK(m.p.render(m.t + 1, m.look, m.status, m.f) == 500);
+    }
+    Sim m;
+    m.look.maxLevel = sig::kNightLevelPoe;
+    m.p.raceState(1, m.t);
+    m.quick = true;
+    m.run(4000);
+    m.mark();
+    m.run(10 * sig::kBreathMs);
+    // The ring's light in the dark moves by a few LEDs' steps at a time, not
+    // by all of them at once: that would be 0.4 of itself.
+    CHECK(m.jump < 0.12 * m.high);
+}
+
+static void levels() {
+    // Brightness and daylight glide.
+    Sim m;
+    m.run(1000);
+    m.look.brightness = 10;
+    m.run(3000);
+    CHECK(seen(m.f) > 0 && seg(m.f, 0).b < 30);
+    m.look.brightness = 0;
+    m.run(3000);
+    CHECK(dark(m.f));
+    m.look.brightness = 200;   // as 100
+    m.run(3000);
+    CHECK(seg(m.f, 0).b == 255 * sig::kStillPct / 100);
+    // A new idle colour blends in.
+    m.look.idle[0] = 255, m.look.idle[1] = 60, m.look.idle[2] = 0;
+    m.mark();
+    m.run(1500);
+    CHECK(seg(m.f, 0).b == 0 && seg(m.f, 0).r == 255 * sig::kStillPct / 100);
+    // USB's lower current limit: everything white.
+    for (int mA : {0, 10, 40, 250}) {
+        Sim u;
+        u.quick = true;
+        u.look.budgetMa = 250;
+        u.look.maxLevel = 255;
+        u.status.charge = sig::Charge::Paused;
+        u.p.raceState(1, u.t), u.run(2000), u.p.raceState(0, u.t);
+        u.run(300);
+        CHECK(u.f.limited && sig::estimateMa(u.f) > 240);
+        sig::Frame f;
+        u.look.budgetMa = (uint16_t)mA;
+        u.p.render(u.t + 10, u.look, u.status, f);
+        CHECK(sig::estimateMa(f) <= (mA < sig::kLeds ? sig::kLeds : mA));
+    }
+}
+
+static void fades() {
+    Sim m;
+    m.p.hold();
+    m.hard = true;
+    m.run(500);
+    CHECK(dark(m.f));
+    m.p.pass(0, m.t);
+    m.run(500);
+    CHECK(dark(m.f));
+    m.run(2000);
+    m.hard = false;
+    m.p.fadeIn(m.t);
+    double last = 0;
+    for (uint32_t i = 0; i < sig::kFadeInMs / 10; ++i) {
+        m.run(kSliceMs);
+        CHECK(seen(m.f) >= last - 0.02);
+        last = seen(m.f);
+    }
+    CHECK(last > 0.1);
+    m.p.fadeOut(m.t);
+    m.quick = true;
+    m.run(sig::kFadeOutMs + 50);
+    CHECK(dark(m.f));
+    m.p.fadeOut(m.t);   // again: still dark
+    m.p.raceState(1, m.t);
+    m.run(1000);
+    CHECK(dark(m.f));
 }
 
 static void updating() {
-    sig::Player p;
-    sig::Frame f;
-    sig::Status s;
-    s.updating = true;
-    s.baseLost = true;   // hidden while updating
-    s.offline = true;
-    s.radioFault = true;
-    s.lowBattery = true;
-    int first = -1, second = -1;
-    CHECK(p.render(0, look(false), s, f) == sig::kFrameMs);
-    CHECK(offRing(f) && litLeds(f) > 0 && litLeds(f) < sig::kLeds - sig::kRing[0].first);
-    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i) {
-        int c[3];
-        rgb(f, i, c);
-        if (on(f, i)) {
-            CHECK(c[0] == 0 && c[2] >= c[1]);   // cyan, never red/amber/violet
-            if (first < 0) first = i;
+    Sim m;
+    m.status.updating = true;
+    m.run(3000);
+    double low = 9, high = 0;
+    int brightest = -1, moves = 0;
+    for (uint32_t i = 0; i < sig::kUpdateTurnMs / 10; ++i) {
+        m.run(kSliceMs);
+        low = fmin(low, seen(m.f)), high = fmax(high, seen(m.f));
+        int top = 0;
+        for (int k = 0; k < sig::kSegments; ++k) {
+            CHECK(!dark(seg(m.f, k)));
+            if (seg(m.f, k).b > seg(m.f, top).b) top = k;
         }
+        if (top != brightest) ++moves;
+        if (brightest >= 0) CHECK(top == brightest || top == (brightest + 1) % sig::kSegments);
+        brightest = top;
     }
-    p.render(sig::kUpdateSpinMs / 2, look(false), s, f);
-    CHECK(offRing(f) && litLeds(f) > 0);
-    for (int i = sig::kRing[0].first; i < sig::kLeds; ++i)
-        if (on(f, i)) {
-            second = i;
-            break;
-        }
-    CHECK(first != second);   // moves round the ring
-    s.lights = sig::Lights::EventsOnly;   // still visible in EventsOnly
-    p.render(100, look(false), s, f);
-    CHECK(litLeds(f) > 0);
+    CHECK(moves >= sig::kSegments && moves <= sig::kSegments + 1 && high < 1.5 * low);
+    sig::Frame a, b;
+    for (uint32_t t = 0; t < 3 * sig::kUpdateTurnMs; t += 60) {   // update mode's slowest steps
+        sig::drawUpdating(a, t, 191);
+        sig::drawUpdating(b, t + 60, 191);
+        CHECK(sig::estimateMa(a) < sig::kBudgetMaPoe && fabs(seen(a) - seen(b)) < 0.05 && !dark(at(a, 9)));
+    }
 }
 
-static void lab() {
-    sig::Player p;
-    sig::Frame f;
-    sig::Status s;
-    s.offline = true;
+static void lightsModes() {
+    Sim m;
+    m.quick = true;
+    m.status.lights = sig::Lights::EventsOnly;
+    m.status.charge = sig::Charge::Full;
+    m.run(3000);
+    CHECK(dark(m.f));
+    m.p.pass(1, m.t), m.run(100);
+    CHECK(all(m.f, 0, 255, 0));
+    m.run(2000);
+    CHECK(dark(m.f));
+    for (Scene s : {Scene::LowBattery, Scene::RadioFault, Scene::Offline, Scene::BaseLost}) {   // one blink in kBlipEveryMs
+        set(m, s, true);
+        m.run(3000);
+        int on = 0;
+        for (uint32_t i = 0; i < sig::kBlipEveryMs / 10; ++i) m.run(kSliceMs), on += !dark(m.f);
+        CHECK(on > 30 && on * 10 < 2000);
+        set(m, s, false);
+    }
+    m.run(3000);
+    m.p.raceState(1, m.t), m.run(200);
+    CHECK(all(m.f, 0, 255, 0));
+    m.run(4000);
+    CHECK(dark(m.f));
+    m.hard = true;
+    m.p.pass(1, m.t), m.run(100);
+    m.status.lights = sig::Lights::Off;   // at once: the rail may be cut
+    m.turn();
+    CHECK(dark(m.f));
+    m.p.pass(1, m.t), m.p.raceState(0, m.t);
+    m.run(1000);
+    CHECK(dark(m.f));
+}
+
+static void labAndSelfTest() {
+    Sim m;
+    m.hard = true;
     sig::Lab l;
     l.level = 100;
-    l.rgb[3][0] = 255;   // LED 3 red, LED 16 white
-    l.rgb[16][0] = l.rgb[16][1] = l.rgb[16][2] = 255;
-    CHECK(sig::estimateMa(sig::Frame()) == sig::kLeds * sig::kIdleMa);
-    p.lab(l, 1000);
-    p.pass(0, 1000);   // the lab shows over everything
-    p.render(1010, look(true, 30), s, f);   // and over the brightness setting
-    int c[3];
-    rgb(f, 3, c);
-    CHECK(litLeds(f) == 2 && c[0] == 100 && c[1] == 0 && c[2] == 0);   // LED 3 too: the lab is raw
-    rgb(f, 16, c);
-    CHECK(c[0] == 100 && c[1] == 100 && c[2] == 100 && !f.limited);
-    CHECK(sig::estimateMa(f) == 400 * sig::kChannelMa / 255 + sig::kLeds);
-    CHECK(p.labOn(1010) && p.labLeftMs(1010) == sig::kLabMs - 10);
+    for (int i = 0; i < sig::kLeds; ++i) l.rgb[i][0] = (uint8_t)(i * 15), l.rgb[i][1] = 7, l.rgb[i][2] = 255;
+    l.level = 51;
+    m.p.lab(l, m.t);
+    m.turn();
+    for (int i = 0; i < sig::kLeds; ++i) {   // exactly as asked, the dark LEDs too
+        const Rgb c = at(m.f, i);
+        CHECK(c.r == i * 15 * 51 / 255 && c.g == 7 * 51 / 255 && c.b == 51);
+    }
+    CHECK(m.p.labOn(m.t) && m.p.labLeftMs(m.t) == sig::kLabMs);
+    m.run(sig::kLabMs + 1000);
+    CHECK(!m.p.labOn(m.t) && owner(m) == Scene::Idle);
+    CHECK(dark(at(m.f, 0)));
 
-    for (auto& led : l.rgb) led[0] = led[1] = led[2] = 255;   // all white at 255: about 1 A
-    l.level = 255;
-    p.lab(l, 2000);
-    p.render(2000, look(), s, f);
-    CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMa && sig::estimateMa(f) > sig::kBudgetMa - 10);
-    sig::Look poe = look();
-    poe.budgetMa = sig::kBudgetMaPoe;
-    p.render(2000, poe, s, f);
-    CHECK(f.limited && sig::estimateMa(f) <= sig::kBudgetMaPoe && sig::estimateMa(f) > sig::kBudgetMaPoe - 10);
-    l.level = 20;   // within the budget: as asked
-    p.lab(l, 3000);
-    p.render(3000, look(), s, f);
-    CHECK(!f.limited && litLeds(f) == sig::kLeds && f.grb[0] == 20 && f.grb[3 * sig::kLeds - 1] == 20);
-
-    CHECK(!p.labOn(3000 + sig::kLabMs) && p.labLeftMs(3000 + sig::kLabMs) == 0);   // it ends by itself
-    p.render(4400 + sig::kLabMs, look(), s, f);
-    CHECK(all(f, sig::kMaxLevel, sig::kMaxLevel * 120 / 255, 0));   // back to the offline blink
-    p.lab(l, 900000);
-    p.labOff();
-    CHECK(!p.labOn(900001));
+    m.hard = false;
+    m.run(2000);
+    m.p.selfTestLeds(m.t);
+    for (int k = 0; k < sig::kSegments; ++k) {
+        m.run(500);
+        CHECK(lit(m.f) == k + 1);
+        const Rgb c = seg(m.f, k);
+        CHECK(k == 0 ? c.r && !c.g : k % 5 == 0 ? c.g && !c.r : c.r && c.r == c.g);
+        m.run(500);
+    }
+    m.run(1500);
+    CHECK(owner(m) == Scene::Idle);
 }
 
-static void transitions() {
-    // Blinks fade in and out, eased and by perceived brightness, never
-    // snapping between off and full.
-    sig::Player p;
-    sig::Frame f;
-    sig::Status s;
-    const int M = sig::kMaxLevel;
-    s.offline = true;
-    int c[3], last = -1;
-    for (int32_t t = 0; t <= sig::kRiseMs; t += 5) {   // rising, never down
-        p.render(2000 + t, look(), s, f);
-        rgb(f, seg(0), c);
-        CHECK(c[0] >= last);
-        last = c[0];
-    }
-    p.render(2000 + sig::kRiseMs / 2, look(), s, f);   // half way: an eighth or so, not half
-    rgb(f, seg(0), c);
-    CHECK(c[0] == (int)(M * powf(0.5f, 2.2f) + 0.5f));
-    p.render(2000 + 1000 - sig::kFallMs / 2, look(), s, f);
-    rgb(f, seg(0), c);
-    CHECK(c[0] == (int)(M * powf(0.5f, 2.2f) + 0.5f));
-    p.render(2000 + 999, look(), s, f);
-    rgb(f, seg(0), c);
-    CHECK(c[0] <= 1);
-    s.offline = false;
-
-    p.pass(0, 10000);   // a pass rises fast, holds, then fades over its last 2/5
-    int steps = 0;
-    last = 0;
-    for (uint32_t t = 0; t < 400; t += 2) {
-        p.render(10000 + t, look(), s, f);
-        rgb(f, seg(0), c);
-        steps += c[0] != last;
-        if (t >= 30 && t <= 240) CHECK(c[0] == M);
-        last = c[0];
-    }
-    CHECK(steps > 10);   // many small steps, not one jump down
-}
-
-static void smoother() {
-    // A change of frame, a change of state too, eases over about kSmoothMs.
-    sig::Smoother sm;
-    sig::Frame f;
-    sm.apply(f, 0);
-    uint32_t now = 10000;   // a long still spell first: the first step is still small
-    int last = 0, steps = 0;
-    bool moving = true;
-    while (moving && now < 20000) {
-        sig::Frame target;
-        target.grb[30] = 200;
-        moving = sm.apply(target, now);
-        CHECK(target.grb[30] > last || !moving);
-        CHECK(target.grb[30] <= 200);
-        if (now == 10000) CHECK(target.grb[30] <= 200 / 2);
-        if (now - 10000 >= sig::kSmoothMs) CHECK(target.grb[30] >= 180);
-        last = target.grb[30];
-        now += sig::kFrameMs;
-        ++steps;
-    }
-    CHECK(last == 200 && steps >= 5 && steps < 30);
-    sig::Frame dark;   // and back down the same way
-    sm.apply(dark, now);
-    CHECK(dark.grb[30] >= 100 && dark.grb[30] < 200);
-    sm.reset();        // reset snaps the next frame from dark
-    sig::Frame fromDark;
-    fromDark.grb[30] = 200;
-    sm.apply(fromDark, now + sig::kFrameMs);
-    CHECK(fromDark.grb[30] > 0 && fromDark.grb[30] <= 200 / 2);
-}
-
-static void currentLimit() {
-    // Whatever is shown, no channel goes over the level and the estimated
-    // current stays within the budget, the lab's frame too.
-    sig::Player p;
-    sig::Status s;
-    sig::Frame f;
-    sig::Look l = look(true, 255);   // out of range: treated as 100
-    l.idle[0] = l.idle[1] = l.idle[2] = 255;
-    sig::Look poe = l;
-    poe.maxLevel = sig::kMaxLevelPoe;
-    poe.budgetMa = sig::kBudgetMaPoe;
-    sig::Lab lab;
-    for (auto& led : lab.rgb) led[0] = led[1] = led[2] = 255;
-    lab.level = 255;
-    p.pass(0, 1000);
-    p.raceState(1, 3000);
-    p.raceState(0, 6000);
-    p.selfTestLeds(8000);
-    const uint32_t end = 8000 + sig::kTestWalkMs + 1000;
-    const int kStates = 8 * ((int)sig::Charge::Full + 1);   // each charge look with each error mix
-    for (int e = 0; e < kStates; ++e) {
-        s.offline = e & 1;
-        s.lowBattery = e & 2;
-        s.turningOff = e & 4;
-        s.charge = (sig::Charge)(e >> 3);
-        s.batPct = (int8_t)(e * 7 % 102 - 1);
-        if (e == kStates - 1) p.lab(lab, end - 500);
-        for (uint32_t t = 0; t < end; t += 13) {
-            p.render(t, l, s, f);
-            CHECK(sig::estimateMa(f) <= sig::kBudgetMa);
-            for (int i = 0; i < 3 * sig::kLeds && t < end - 500; ++i) CHECK(f.grb[i] <= sig::kMaxLevel);
-            p.render(t, poe, s, f);
-            CHECK(sig::estimateMa(f) <= sig::kBudgetMaPoe);
+static void colours() {
+    // A blend of any two colours is never darker nor brighter than both.
+    const uint8_t c[][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}, {255, 120, 0}, {140, 0, 255}, {0, 200, 255}, {40, 0, 0}, {0, 0, 0}};
+    auto bright = [](const sig::Px& p) {
+        double y = 0;
+        const double w[3] = {4, 10, 2};
+        for (int i = 0; i < 3; ++i) y += w[i] / 16 * pow(p.c[i] / 65535.0, 2);
+        return sqrt(y);
+    };
+    for (auto& a : c)
+        for (auto& b : c) {
+            const sig::Px pa = sig::px(a), pb = sig::px(b);
+            double last = bright(pa);
+            for (uint32_t x = 0; x <= 65535; x += 257) {
+                const double y = bright(sig::mix(pa, pb, x));
+                CHECK(y >= fmin(bright(pa), bright(pb)) - 0.01 && y <= fmax(bright(pa), bright(pb)) + 0.01);
+                CHECK(fabs(y - last) < 0.02);
+                last = y;
+            }
         }
-    }
+}
+
+static void buzzer() {
+    Sim m;
+    m.hard = true;   // a pass and a start in the same ms
+    auto tone = [&](uint32_t after) { m.run(after); return m.f.toneHz; };
+    m.p.pass(0, m.t), m.p.raceState(1, m.t), m.p.ready(m.t);
+    CHECK(tone(20) == 0);   // the beep is off
+    m.p.selfTestBuzzer(m.t);   // but this is asked for
+    CHECK(tone(20) == 2000 && tone(300) == 2700 && tone(300) == 3400 && tone(300) == 0);
+    m.look.beep = true;
+    m.p.pass(0, m.t);
+    CHECK(tone(20) == 2700 && tone(150) == 0);
+    m.p.ready(m.t);
+    CHECK(tone(20) == 2700 && tone(180) == 3400 && tone(200) == 0);
+    m.p.raceState(0, m.t);
+    CHECK(tone(20) == 2000 && tone(500) == 0);
+    const uint32_t startMs = m.t + 1000;
+    m.p.raceStaged(startMs);
+    CHECK(tone(980) == 0 && tone(20) == 3400);   // on the start
+    m.p.raceState(1, m.t);
+    CHECK(tone(400) == 3400 && tone(200) == 0);
 }
 
 int main() {
-    idleAndErrors();
-    passFlashAndBeep();
-    race();
-    bootAndReady();
-    selfTest();
-    chargeGauge();
-    lightsModes();
+    pairs();
+    comesBack();
+    warnings();
+    reds();
+    startOnTime();
+    otherStarts();
+    passes();
+    gauge();
+    wholeSteps();
+    levels();
+    fades();
     updating();
-    lab();
-    transitions();
-    smoother();
-    currentLimit();
+    lightsModes();
+    labAndSelfTest();
+    colours();
+    buzzer();
     printf("test_signals: %d checks, %d failed\n", checks, fails);
-    return fails ? 1 : 0;
+    return fails != 0;
 }
