@@ -147,10 +147,13 @@ The base station reads the session in pages whenever the timer's status
 says it changed. Lap times come from the timer's clock, not from when
 packets arrive; `timer.utc` gives the time of day from the timer's GPS.
 
-**Update the base station before the timer.** A base station from before
-the race session refuses the newer timer's status: passes and commands
-still work, but its page loses the timer's battery, GPS and race state. A
-new base station works with an older timer.
+**Update the timer first, then the base station.** The timer keeps its new
+firmware only once the base station has heard it run, and goes back to the
+old one by itself otherwise. The base station can always be reached over
+USB. The other way round only for a release whose timer needs a newer base
+station (`min_station_protocol` in `latest.json`), and for a base station
+from before the race session: it refuses the newer timer's status, so its
+page loses the timer's battery, GPS and race state.
 
 ## Updating the timer over the link
 

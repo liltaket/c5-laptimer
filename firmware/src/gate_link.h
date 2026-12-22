@@ -33,7 +33,7 @@
 //                timers may append more bytes after it (ignored by older
 //                base stations that accept longer status packets).
 //                Base stations from before the race session refuse longer
-//                statuses: update the base station before the timer.
+//                statuses: update such a one before the timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeIdle:   nothing more
