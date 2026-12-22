@@ -461,6 +461,29 @@ const TESTS = {
     await t.js(`window.realFetch = fetch; window.fetch = (u, o) => /leds/.test(u) ? Promise.reject(Error("no network")) : realFetch(u, o); 0`); await set("lbr", 80); await sleep(900);
     same("one that failed goes back", await t.js(`$("lbr").value`), "35"); same("and is said", await t.js(`!$("toast").hidden`), true);
   },
+  async "a round by laps: its time limit is shown, and apart from a timed round's minutes"() {
+    const t = await racer("limit", {min: 0, max: 0}), press = sel => t.js(`document.querySelector(${JSON.stringify(sel)}).click()`), button = () => t.js(`document.querySelector("[data-racepop=format]").textContent`);
+    const has = (what, v) => until(what, () => t.js(`Object.entries(${JSON.stringify(v)}).every(([k, x]) => st.race.format[k] === x) && !fmtSent`));
+    same("the timer's own, short", await button(), "First to 3 laps, max 2 min"); same("nothing sent by looking", await t.js("SENT"), []);
+    await press("[data-racepop=format]"); await press("[data-fmt=mins]"); await has("a timed round", {end_by: "mins", mins: 2});
+    for (let i = 0; i < 2; i++) await press("[data-rstep][data-d='1']"); await has("four minutes", {mins: 4});
+    await press("[data-fmt=laps]"); await has("the limit nobody chose", {end_by: "laps", mins: 10}); same("not short", await button(), "First to 3 laps");
+    for (let i = 0; i < 3; i++) await press("[data-lstep][data-d='-1']"); await has("a limit of seven", {mins: 7}); same("short", await button(), "First to 3 laps, max 7 min");
+    await press("[data-fmt=mins]"); await has("the four minutes again", {end_by: "mins", mins: 4});
+    // Ended by the limit, nobody through. In one go, before the next answer.
+    same("why it ended", await t.js(`(() => { const was = st.race, flown = passes.splice(0), now = Math.round(timerNow()), r = {n: 1, final: false, end_by: "laps", laps: 3, mins: 2, holeshot: false, min_lap_ms: 3000, start: now - 130000};
+      const say = end_ms => { st.race = {...was, state: "idle", rounds: [{...r, end_ms}]}; renderPanel(); return $("p-state").textContent; }, out = [say(now - 10000), say(now - 50000)]; st.race = was; passes.push(...flown); renderPanel(); return out; })()`), ["Round 1 ended at the 2 min limit", "Round 1 stopped at 1:20.0"]);
+    // The final has the limit, and the timed round its minutes back after it.
+    const round = (n, running) => until(`round ${n}`, () => t.js(`session().state === "${running ? "running" : "idle"}" && !raceSent && st.race.rounds.length === ${n}`));
+    await t.js("startRace(false)"); await round(1, true); await t.js("stopRace()"); await round(1);
+    await press("[data-racepop=final]"); same("in the final", await t.js(`document.querySelector("[data-lstep]").parentElement.querySelector(".t").textContent`), "7 min");
+    await press("[data-act=final]"); await round(2, true); same("the final", await t.js("(({final, laps, mins}) => [final, laps, mins])(st.race.rounds[1])"), [true, 3, 7]); same("the button keeps the timed round's", await t.js("fmtNow().mins"), 4);
+    await t.js("stopRace()"); await round(2); await has("the timed round's minutes", {end_by: "mins", mins: 4});
+  },
+  async "a format changed just before Start is the one that is flown"() {
+    const t = await racer("quick", {min: 0, max: 0}); await t.js("setFormat({laps: 5}); startRace(false)");
+    await until("the round", () => t.js("st.race.state === 'running'")); same("laps", await t.js("st.race.rounds[0].laps"), 5);
+  },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
     for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);

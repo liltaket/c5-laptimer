@@ -1222,7 +1222,7 @@ async function refresh() {
     checkSent();
     if (arrange() && view === "settings") renderPilots();
     pushSeats();
-    noteRounds(); keepSession();
+    noteRounds(); keepSession(); giveBackMins();
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh);
   } catch (e) { if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
@@ -1478,7 +1478,7 @@ function takeSeat(id, seat) {
 // on, here or in LiveTime; while auto-start counts down only at Start. A page that was only opened sends nothing: it
 // says what is off instead.
 const PUSH_MS = 500, touched = new Set();   // channels that got or lost their pilot here, until the timer has heard
-let touchedAt = 0, startWait = false;       // startWait: Start was pressed, and the race's channels are on their way
+let touchedAt = 0, startWait = "";          // startWait: Start was pressed, and the format or the race's channels are on their way: what its button says
 let seatWay = null, seatLine = Promise.resolve();   // the channels being sent: one set at a time
 const inRound = () => busyState(session().state) || !!st?.timer?.laprf?.race;   // a round here, or LiveTime's
 const racing = () => inRound() || session().state === "waiting";
@@ -1826,9 +1826,22 @@ function session() {
 function fmtNow() {
   const f = session().format;
   if (fmtSent && !fmtSent.unsent && Object.entries(fmtSent.v).every(([k, v]) => f[k] === v)) fmtSent = null;
-  return {...f, ...(fmtSent?.v || {})};
+  const m = prefs.lentMins, own = m && m.key === sessKey() && f.end_by === "mins" && f.mins === m.limit ? {mins: m.mins} : {};
+  return {...f, ...own, ...(fmtSent?.v || {})};
 }
-const fmtSay = f => f.end_by === "laps" ? `first to ${f.laps} lap${f.laps > 1 ? "s" : ""}` : `${f.mins} minute${f.mins > 1 ? "s" : ""}`;
+// A round by laps, and every final, also ends at a limit: the timer has one number of minutes for that and for a timed
+// round's time. This browser keeps the two apart, and sends the one that fits.
+const LIMIT = 10;
+const limitMins = () => prefs.race.limit || LIMIT;
+const byLimit = rd => rd.end_by === "laps" && rd.end_ms != null && !session().local && rd.end_ms >= rd.start + rd.mins * 60000;
+// The limit is said while it is short: under ten minutes, or under a minute a lap.
+const fmtSay = f => f.end_by === "laps" ? `first to ${f.laps} lap${f.laps > 1 ? "s" : ""}${!session().local && f.mins < Math.max(LIMIT, f.laps) ? `, max ${f.mins} min` : ""}` : `${f.mins} minute${f.mins > 1 ? "s" : ""}`;
+function setEnd(by) {
+  const f = fmtNow(); if (by === f.end_by) return;
+  if (f.end_by === "mins") { prefs.race.mins = f.mins; prefs.lentMins = null; savePrefs(); }
+  setFormat({end_by: by, ...(session().local ? {} : {mins: by === "laps" ? limitMins() : prefs.race.mins})});
+}
+const steppedMins = (was, el) => Math.min(30, Math.max(1, was + +el.dataset.d));
 function setFormat(v) {
   if (session().local) {   // kept in this browser
     const r = prefs.race;
@@ -1842,11 +1855,26 @@ function setFormat(v) {
   if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings();
 }
 async function sendFormat() {
-  const sent = fmtSent; if (!sent) return;
+  clearTimeout(fmtT);
+  const sent = fmtSent; if (!sent) return true;
   const drop = () => { if (fmtSent !== sent) return; fmtSent = null; if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); };
   sent.unsent = false;
-  try { await command(`cmd=format&${form(sent.v)}`); } catch (e) { return drop(); }
-  watch("race", () => { fmtNow(); return fmtSent !== sent; }, good => { if (!good) drop(); });
+  return sent.way = (async () => {
+    try { await command(`cmd=format&${form(sent.v)}`); } catch (e) { drop(); return false; }
+    return new Promise(end => watch("race", () => { fmtNow(); return fmtSent !== sent; }, good => { if (!good) drop(); end(good); }));
+  })();
+}
+// What was changed goes to the timer before a start. True when the timer has it all.
+async function formatIn() {
+  while (fmtSent) if (!await (fmtSent.unsent ? sendFormat() : fmtSent.way)) return false;
+  return true;
+}
+// A final in a timed format borrowed the minutes for its limit: the timed round's go back when it is over, or did not start.
+function giveBackMins(now) {
+  const m = prefs.lentMins, S = session(); if (!m || S.reading || busyState(S.state)) return;
+  if (!now && !S.rounds.some(r => r.n === m.n && r.end_ms != null) && Date.now() - m.at < 60000) return;
+  prefs.lentMins = null; savePrefs();
+  if (m.key === sessKey() && S.format.end_by === "mins" && S.format.mins === m.limit) setFormat({mins: m.mins});
 }
 // One round by the timer's rules: who is in, their counted laps, and the order (most laps, then who got there first).
 function roundView(rd, ctx = {passes, boot: boot(), now: timerNow()}) {
@@ -1928,12 +1956,19 @@ function raceCommand(body, meta = {}) {
 async function startRace(final) {
   if (startWait || inRound()) return;
   unlockAudio(); roundSel = null; racePop = null; moving = null;
-  if (jobsFor(raceSeats()).length) { startWait = true; renderTiming(); }
-  const good = await toRace();   // the race's channels first: the start does not go out before the timer has them
-  if (startWait) { startWait = false; if (view === "timing" && mode === "race") renderTiming(); }
+  giveBackMins(true);
+  const f = fmtNow(), limit = limitMins();
+  if (final && !session().local && f.end_by === "mins" && f.mins !== limit) {
+    prefs.lentMins = {key: sessKey(), n: (session().rounds.at(-1)?.n || 0) + 1, at: Date.now(), mins: f.mins, limit}; savePrefs();
+    setFormat({mins: limit});
+  }
+  const seats = jobsFor(raceSeats()).length;
+  if (fmtSent || seats) { startWait = seats ? "Setting channels…" : "Starting…"; renderTiming(); }
+  const good = await formatIn() && await toRace();   // the format and the race's channels first: the start does not go out before the timer has them
+  if (startWait) { startWait = ""; if (view === "timing" && mode === "race") renderTiming(); }
   if (!good || mode !== "race" || inRound() || !online()) return;
-  planRound();
-  const f = fmtNow(), local = session().local, ms = planStartCall(final, f) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
+  planRound(final);
+  const local = session().local, ms = planStartCall(final, fmtNow()) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
   const delay = ms != null ? `&delay=${ms}` : "";   // no call and no older timer: the timer draws
   if (local) { lastRace = null; return raceCommand(`cmd=start${delay}`, {act: "start", final: false}); }
   raceCommand(`cmd=start${final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start", final: !!final, laps: final ? finalLaps : 0});
@@ -2273,7 +2308,7 @@ function renderPanel() {
   // Idle, or waiting for auto-start: the last round's result, then the format and the next start.
   const waiting = S.state === "waiting", done = !waiting && cur?.end_ms != null ? roundView(cur) : null, w = done?.rows[0], over = done && roundOver(done);
   const left = done && !S.local && discarded(cur) ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name}</span></span><b class="w">Discarded</b></div>`
-    : done ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name} ${over ? "finished in" : "stopped at"} ${mmss(cur.end_ms - cur.start)}</span></span>
+    : done ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name} ${byLimit(cur) ? `ended at the ${cur.mins} min limit` : `${over ? "finished in" : "stopped at"} ${mmss(cur.end_ms - cur.start)}`}</span></span>
       <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
@@ -2284,17 +2319,19 @@ function renderPanel() {
   if (!finalLaps) finalLaps = f.laps;
   if (racePop === "final" && !qualified) racePop = null;
   const pop = (id, lbl, body) => `<div class="rules"><button class="cta ghost" data-racepop="${id}" aria-expanded="${racePop === id}">${lbl}</button><div class="rulespop" ${racePop === id ? "" : "hidden"}>${body}</div></div>`;
+  const limitField = mins => `<div class="field"><span>Time limit</span>${stepper("data-lstep", `${mins} min`, "time")}</div>`;
   const auto = !S.local && f.auto ? `, auto ${(AUTOS.find(([s]) => s === f.auto) || [0, `${f.auto} s`])[1]}` : "";
   bar(left, `${pop("format", `${cap(fmtSay(f))}${auto}`, `
       <div class="field"><span>Ends after</span><div class="seg sm" id="fmtseg" role="group" aria-label="A round ends after"><i></i><button data-fmt="laps">Laps</button><button data-fmt="mins">Time</button></div></div>
       <div class="field"><span>${f.end_by === "laps" ? "Laps" : "Minutes"}</span>${stepper("data-rstep", f.end_by === "laps" ? f.laps : f.mins, f.end_by === "laps" ? "laps" : "minutes")}</div>
+      ${f.end_by === "laps" && !S.local ? limitField(f.mins) : ""}
       <div class="field"><span>Holeshot<small>The first pass starts the clock</small></span>${sw(f.holeshot, 'data-act="holeshot"', "Holeshot: the first pass starts the pilot's clock")}</div>
       ${S.local ? "" : `<div class="field"><span>Auto-start</span><div class="seg sm" id="autoseg" role="group" aria-label="Start the next round by itself after"><i></i>${AUTOS.map(([s, t]) => `<button data-auto="${s}">${t}</button>`).join("")}</div></div>`}`)}
-    ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>${heatsOn() && racePop === "final" ? `
+    ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>${limitField(f.end_by === "laps" ? f.mins : limitMins())}${heatsOn() && racePop === "final" ? `
       <p class="fin-k">The best ${Object.keys(finalWho()).length} of the session</p><ul class="fin">${whoList(finalWho()).map(p => `<li>${chip(p.seat, p.mhz)}<span>${esc(p.name)}</span>${p.moved ? `<small>new channel</small>` : ""}</li>`).join("")}</ul>` : ""}
       <button class="cta go" data-act="final" ${canStart ? "" : "disabled"}>Start the final</button>`) : ""}
     ${waiting ? (busyAct?.act === "abort" ? `<button class="cta halt busy" disabled>Stopping…</button>` : `<button class="cta halt" data-act="abort">Stop countdown</button>`) : ""}
-    ${starting || startWait ? `<button class="cta go busy main" disabled>${startWait ? "Setting channels…" : "Starting…"}</button>`
+    ${starting || startWait ? `<button class="cta go busy main" disabled>${startWait || "Starting…"}</button>`
       : `<button class="cta go main" data-act="start" ${canStart ? "" : "disabled"}>${waiting ? "Start now" : nextHeat ? `Start ${nextHeat}` : S.local ? "Start race" : `Start round ${nextN}`}</button>`}`);
   if (racePop === "format") placeFormat();
   tickPanel();
@@ -5330,8 +5367,15 @@ document.addEventListener("click", e => {
   if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); return; }
   if ((el = d("[data-wifi]"))) { loadStation(`wifi=${el.dataset.wifi}`); return; }
   if ((el = d("[data-rank]"))) { rankBy = el.dataset.rank; renderTiming(); return; }
-  if ((el = d("[data-fmt]"))) { if (!el.disabled) setFormat({end_by: el.dataset.fmt}); return; }
-  if ((el = d("[data-rstep]"))) { const f = fmtNow(), k = f.end_by === "laps" ? "laps" : "mins"; setFormat({[k]: Math.min(k === "laps" ? 50 : 30, Math.max(1, f[k] + +el.dataset.d))}); return; }
+  if ((el = d("[data-fmt]"))) { if (!el.disabled) setEnd(el.dataset.fmt); return; }
+  if ((el = d("[data-rstep]"))) {
+    const f = fmtNow(); if (f.end_by === "laps") return setFormat({laps: Math.min(50, Math.max(1, f.laps + +el.dataset.d))});
+    prefs.race.mins = steppedMins(f.mins, el); prefs.lentMins = null; savePrefs(); return setFormat({mins: prefs.race.mins});
+  }
+  if ((el = d("[data-lstep]"))) {   // the limit of a round by laps, and of the final
+    const f = fmtNow(), laps = f.end_by === "laps"; prefs.race.limit = steppedMins(laps ? f.mins : limitMins(), el); savePrefs();
+    return laps ? setFormat({mins: prefs.race.limit}) : renderPanel();
+  }
   if ((el = d("[data-fstep]"))) { finalLaps = Math.min(50, Math.max(1, finalLaps + +el.dataset.d)); renderPanel(); return; }
   if ((el = d("[data-auto]"))) { if (!el.disabled) setFormat({auto: +el.dataset.auto}); return; }
   if ((el = d("[data-srank]"))) { if (!el.disabled) setFormat({rank: el.dataset.srank}); return; }
