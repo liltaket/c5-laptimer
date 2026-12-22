@@ -89,6 +89,15 @@ bool Core::probe(int slot, uint16_t* rssi) {
     return true;
 }
 
+bool Core::measureAt(uint16_t mhz, float* db) {
+    if (state_ == State::ErrRf || mhz < kMinMhz || mhz > kMaxMhz) return false;
+    radio_.hop(mhz, gain_);
+    uint32_t t = 0;
+    if (radio_.measure(db, &t)) return true;
+    ++failedDumps;
+    return false;
+}
+
 void Core::setSlotGain(int slot, int gain) {
     if (slot < 0 || slot >= kSlots) return;
     if (gain < 0 || gain > radio_.gainMax()) gain = -1;

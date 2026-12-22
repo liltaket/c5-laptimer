@@ -17,11 +17,16 @@ build() {
     "$CXX" "${flags[@]}" "${@/#/src/}" "test/$name.cpp" -o "$out/$name"
 }
 
-tests=(test_meter test_scan_core test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
+detect=(detect.cpp auto_finder.cpp pass_shape.cpp)
+tests=(test_meter test_scan_core test_detect test_detect_modes test_detect_json test_channel_finder test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
        test_lora test_lora_task test_gate_link test_gps test_power test_signals test_led_wire test_daylight test_hw test_eth_power test_rest
-       test_ota test_race test_wall_time)
+       test_ota test_race test_wall_time test_ntp)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
+build test_detect "${detect[@]}" laprf_usb.cpp meter.cpp scan_core.cpp
+build test_detect_modes "${detect[@]}" laprf_usb.cpp meter.cpp
+build test_detect_json detect_json.cpp "${detect[@]}" laprf_usb.cpp form.cpp
+build test_channel_finder channel_finder.cpp form.cpp meter.cpp
 build test_laprf_usb laprf_usb.cpp
 build test_laprf_outbox laprf_usb.cpp laprf_outbox.cpp
 build test_boot_policy boot_policy.cpp
@@ -39,6 +44,7 @@ build test_eth_power
 build test_rest
 build test_race race_json.cpp form.cpp
 build test_wall_time wall_time.cpp form.cpp
+build test_ntp ntp_logic.cpp
 # The update code against the ROM's inflater, here a copy of it (test/third_party/miniz).
 "$CXX" "${flags[@]}" -I test/third_party/miniz src/ota_manifest.cpp src/ota_proto.cpp src/ota_unpack.cpp \
     src/ota_device.cpp src/gate_link.cpp src/lora_packet.cpp src/lora_air.cpp src/power_logic.cpp \
@@ -62,6 +68,11 @@ done
 # their reference sources are given (README.md); the harness is always built.
 build laprf_client_harness laprf_usb.cpp
 LAPRF_HARNESS="$PWD/$out/laprf_client_harness" python3 -B -m unittest discover -s test -p 'test_laprf_*.py'
+
+# Recording a timer's signal (tools/rssi_record.py) and replaying it.
+build pass_replay "${detect[@]}" laprf_usb.cpp
+LAPRF_HARNESS="$PWD/$out/laprf_client_harness" PASS_REPLAY="$PWD/$out/pass_replay" \
+    python3 -B -m unittest discover -s test -p 'test_rssi_record.py'
 
 # The update tools' image handling (tools/ota_package.py).
 python3 -B -m unittest discover -s test -p 'test_ota_*.py'

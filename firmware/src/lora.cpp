@@ -52,6 +52,7 @@
 #include "lora_packet.h"
 #include "gps.h"
 #include "ota_device.h"
+#include "ntp.h"
 #include "ota_esp.h"
 #include "ota_proto.h"
 #include "power.h"
@@ -179,7 +180,8 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
     using gate::Refusal;
     why = Refusal::None;
     // Nothing else runs in update mode; the reads are answered by the reply.
-    if (updateMode && !gate::otaCmd(q.cmd) && q.cmd != gate::kCmdGetSlots && q.cmd != gate::kCmdGetRace) {
+    if (updateMode && !gate::otaCmd(q.cmd) && q.cmd != gate::kCmdGetSlots && q.cmd != gate::kCmdGetRace &&
+        q.cmd != gate::kCmdGetDetect) {
         why = Refusal::Updating;
         return true;
     }
@@ -223,6 +225,26 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         }
         break;
     }
+    case gate::kCmdDetect:
+    case gate::kCmdCalibrate: {
+        detect::Change c;
+        if (!gate::detectChange(q, c)) {
+            why = Refusal::BadArgs;
+        } else if (c.notInRace() && race::underWay()) {
+            why = race::lapRFRace() ? Refusal::LapRFRace : Refusal::RoundOn;
+        } else if (c.calibrate && c.step != detect::Step::Cancel && webui::detectMode() != detect::Mode::Tuned) {
+            why = Refusal::NotTuned;
+        } else if (!webui::queueChange(c)) {
+            ESP_LOGW(kTag, "gate: pass detection not changed yet (busy)");
+            return false;
+        }
+        break;
+    }
+    case gate::kCmdFind:
+        if (q.argLen != 1 || q.args[0] > 1) why = Refusal::BadArgs;
+        else if (q.args[0] && race::underWay()) why = race::lapRFRace() ? Refusal::LapRFRace : Refusal::RoundOn;
+        else timing::findChannel(q.args[0] != 0);
+        break;
     case gate::kCmdPower: {
         hw::PowerSettings ps;
         if (!gate::powerArgs(q, ps) || !power::setSettings(ps)) why = Refusal::BadArgs;
@@ -243,6 +265,8 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         break;
     case gate::kCmdGetSlots:   // the reply answers these
     case gate::kCmdGetRace:
+    case gate::kCmdGetDetect:
+    case gate::kCmdGetFind:
         break;
     default:
         if (!gate::otaCmd(q.cmd)) {
@@ -262,7 +286,12 @@ gate::State gateState(const sx::Packet& poll) {
     int64_t nowUs = esp_timer_get_time(), utcUs;
     s.nowMs = (uint32_t)(nowUs / 1000);
     race::snapshot(&s.race, &s.raceStartMs);
+    int64_t utcMs;
+    uint32_t errorMs;
     if (gps::toUtcUs((int64_t)s.nowMs * 1000, &utcUs) && utcUs > 0) s.utcMs = (uint64_t)(utcUs / 1000);
+    // As good as the base station takes it for: older, and it is left out.
+    else if (ntp::utc((int64_t)s.nowMs * 1000, &utcMs, &errorMs) && errorMs <= gate::kNtpErrorMs)
+        s.utcMs = (uint64_t)utcMs, s.utcNtp = true;
     static race::View session;   // this task only
     race::view(session);
     s.session.state = session.state;
@@ -301,6 +330,14 @@ gate::State gateState(const sx::Packet& poll) {
             s.slots[i].threshold = (uint16_t)(t < 0 ? 0 : t > 4096 ? 4096 : t);
             if (seats[i].enabled) s.seatsOn |= (uint8_t)(1u << i);
         }
+    }
+    s.find = timing::channelFound();
+    static detect::SeatView views[gate::kSeats];   // this task only
+    bool detectCurrent = false;
+    detect::Common common;
+    if (webui::detectSnapshot(&common, views, &detectCurrent) && detectCurrent) {
+        s.detectCurrent = true;
+        s.detect = gate::packDetect(common, views);
     }
     return s;
 }

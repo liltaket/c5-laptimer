@@ -4,7 +4,7 @@
 //
 //     node firmware/webui-dev/test_callouts.mjs [another index.html [part of a name]]     (Node 22 or later, Google Chrome)
 //
-// JOBS=4 before it runs at most four tests at a time.
+// LANES=4 before it runs at most four tests at a time.
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {execFileSync, spawn} from "node:child_process";
@@ -191,11 +191,13 @@ async function twoPilots(host, path) {
 }
 // Chrome hides a tab behind the others, and a hidden page lets the screen go: as if this one were in front.
 const inFront = t => t.js(`Object.defineProperty(document, "hidden", {get: () => !!window.BEHIND})`);
-// What is said of the last of these laps of the first pilot, flown just now, with a setting for each lap. dropped: laps the session leaves out.
-async function lapSaid(t, how, laps, dropped = []) {
+// What is said of the last of these laps of the first pilot, flown just now, with these switches on ("name time"). dropped: laps the session leaves out. rival: a lap the second pilot flew before.
+const switched = on => `Object.assign(prefs.callouts, ${JSON.stringify(Object.fromEntries(["name", "time", "diff", "best"].map(k => [k, on.split(" ").includes(k)])))})`;
+async function lapSaid(t, on, laps, {dropped = [], rival = 0} = {}) {
   await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear();
-  await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; prefs.callouts.time = ${JSON.stringify(how)}; const laps = ${JSON.stringify(laps)}, all = flown;
+  await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; ${switched(on)}; const laps = ${JSON.stringify(laps)}, all = flown;
     let ms = Math.round(timerNow()) - 100; const list = [{boot: boot(), seat: 0, ms, n: 0, peak: 0}]; for (const l of [...laps].reverse()) list.unshift({...list[0], ms: ms -= l});
+    if (${rival}) list.unshift({...list[0], seat: 1, ms: ms - ${rival} - 50}, {...list[0], seat: 1, ms: ms - 50});
     passes.splice(0, passes.length, ...list); flownOf = null;
     flown = () => new Map([...all()].map(([who, l]) => [who, l.map((x, i) => ${JSON.stringify(dropped)}.includes(i - 1) ? {...x, lap: 0} : x)]));
     realAnnounce([list.at(-1)]); flown = all; }`);
@@ -464,6 +466,7 @@ const TESTS = {
       "Too cold to charge": [`p.cold = true; p.charge = "none"`, ""],
       "Too hot to charge": [`p.hot = true; p.charge = "none"`, "Move the timer out of the sun."],
       "The GPS is silent": [`tm.gps = {receiver: "silent"}`, "Restart the timer after the session."],
+      "Laps may be wrong for Pilot 1": [`st.detect.seats[0].state = "unsure"`, "See Detection."],
     }, gate = {
       "The base station does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
       "Receiver stopped": [`tm.receiver_stopped = true`, "Nothing is timed. Restart the timer."],
@@ -853,6 +856,69 @@ const TESTS = {
       const n = (await time()).mock.length; await t.js(`{ const real = Date.now, t0 = performance.now(); Date.now = () => real() + Math.round((performance.now() - t0) * 1000); }`); await again(); await until(`${at}: read`, () => t.js("clockAt > 0 && !clockBusy")); same(`${at}: nothing sent`, (await time()).mock.length, n); same(`${at}: no fault in the page`, t.errors, []);
     }));
   },
+  async "Detection: one choice of three, each with only what it uses, on the timer and over the gate link"() {
+    await Promise.all([[], ["--gate"]].map(async args => {
+      const i = serve(...args), at = args[0] || "timer", t = await open("modes" + at.replace(/\W/g, ""), {mock: i, path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.slots"));
+      await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=detect]')`)); await t.js(`document.querySelector('[data-goto=detect]').click()`);
+      const shown = () => t.js(`(q => ({mode: q("[data-detmode][aria-pressed=true]").map(e => e.dataset.detmode).join(), levels: q("[data-tstep]").length > 0, calibrate: q("[data-act=calall]").length > 0, follow: q("[data-det=adapt]").length > 0, own: q("[data-own]").length > 0,
+        fine: q("[data-dstep]").map(e => e.dataset.dstep).filter((x, i, a) => a.indexOf(x) === i).join()}))(s => [...$("detbox").querySelectorAll(s)])`);
+      const pick = async m => { await t.js(`document.querySelector('[data-detmode=${m}]').click()`); same(`${at}: ${m} shows at once`, (await shown()).mode, m); await until(`${at}: ${m} on the timer`, () => t.js(`st.detect.mode === "${m}" && detEdit.mode == null`)); };
+      const manual = {mode: "manual", levels: true, calibrate: false, follow: false, own: false, fine: "drop"}; same(`${at}: Manual from the start`, await shown(), manual);
+      await pick("auto"); same(`${at}: Auto`, await shown(), {mode: "auto", levels: false, calibrate: false, follow: false, own: false, fine: ""});
+      same(`${at}: nobody is known yet`, await t.js(`[...$("detbox").querySelectorAll(".det .vw")].every(e => /Learning|One more pass/.test(e.textContent))`), true);
+      await pick("tuned"); await t.js("renderDetect()"); same(`${at}: Auto with tuning`, await shown(), {mode: "tuned", levels: false, calibrate: true, follow: true, own: true, fine: "sens"});
+      await t.js(`document.querySelector("[data-act=calall]").click()`); await until(`${at}: it waits for a fly-through`, () => t.js("detCalibrating()"));
+      await until(`${at}: flown through`, () => t.js(`!detCalibrating() && st.detect.seats[0].cal === "done"`), 60000); await t.js("renderDetect()"); same(`${at}: what not to do now`, await t.js(`/Last done .*Don't carry a drone close/.test($("detbox").textContent)`), true);
+      await pick("manual"); same(`${at}: back in Manual`, await shown(), manual);
+      // Not while a round is staged or runs: the buttons are off, and the timer refuses.
+      await t.js(`command("cmd=start&delay=60000")`); await until(`${at}: the round`, () => t.js("racing()")); await t.js("renderDetect()");
+      same(`${at}: locked in a round`, await t.js(`[...document.querySelectorAll("[data-detmode]")].every(e => e.disabled)`), true);
+      await t.js(`document.querySelector("[data-detmode=auto]").disabled = false; document.querySelector("[data-detmode=auto]").click()`); await until(`${at}: the refusal`, () => t.js("detEdit.mode == null"), 25000); same(`${at}: unchanged`, await t.js("st.detect.mode"), "manual");
+      await t.js(`command("cmd=stop")`);
+      // Older firmware: only the level set by hand.
+      await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?old=1`, {method: "POST"}); await until(`${at}: older firmware`, () => t.js("(st.detect === undefined || 'detect' in st === false)")); await t.js("renderDetect()");
+      same(`${at}: older firmware`, await shown(), {mode: "", levels: true, calibrate: false, follow: false, own: false, fine: ""}); same(`${at}: the menu`, await t.js(`pageSum("detect")`), "Manual");
+    }));
+  },
+  async "Find channel: the drone held near the timer, on the timer and over the gate link"() {
+    await Promise.all([[], ["--gate"]].map(async args => {
+      const i = serve(...args), at = args[0] || "timer", t = await open("find" + at.replace(/\W/g, ""), {mock: i, path: "?mode=practice&quiet"}), air = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/find?${q}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!st.find && !!st.slots && !!st.race"));
+      const [ann, bo] = await t.js(`(() => { const p = [addPilot("Ann"), addPilot("Bo")]; pilotsChanged(); return p.map(x => x.id); })()`); await until(`${at}: channels`, () => t.js("hereNow().every(p => p.seat != null) && !touched.size && !seatWay"));
+      await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=pilots]')`)); await t.js(`document.querySelector('[data-goto=pilots]').click()`);
+      const box = () => t.js(`$("huntbox")?.textContent || ""`), press = q => t.js(`document.querySelector('${q}').click()`), more = id => press(`[data-pmore="${id}"]`), says = (what, re) => until(`${at}: ${what}`, async () => re.test(await box())).catch(async e => { throw Error(`${e.message}: ${await box()}`); });
+      const mhz = id => t.js(`(s => s?.on && s.mhz)(st.slots[profile("${id}").seat])`), over = () => until(`${at}: it no longer looks`, () => t.js(`!hunt && st.find.state === "off"`)), find = () => press("[data-hunt=start]");
+      await more(ann); await find(); await says("looking", /^Looking for Ann's drone.*\d s/); await says("a free channel", /^Found R3, 5732 MHzA8, B1, F1 look the same to the timer\.Use R3Use A8Use B1Use F1Cancel$/);
+      await press('[data-hunt="5732"]'); await until(`${at}: Ann on R3`, async () => await mhz(ann) === 5732); await over(); const was = await mhz(bo);
+      await more(bo); await find(); await says("another's channel", new RegExp(`Ann has it now, and gets ${await t.js(`label(${was})`)} instead`)); await press('[data-hunt="5732"]'); await until(`${at}: they swap`, async () => await mhz(bo) === 5732 && await mhz(ann) === was); await over();
+      await air("mhz=5740"); await find(); await says("the pilot's own goes first", /^Found R3Bo has that channel already.*Done$/); await press("[data-hunt=end]"); await over();
+      await air("mhz=5705"); await find(); await says("a channel the timer did not have", /^Found E1/); await press('[data-hunt="5705"]'); await until(`${at}: Bo on E1`, async () => await mhz(bo) === 5705); await over();
+      await air("mhz=5769,5880"); await find(); await says("two drones", /^Two drones heard.*Use R4Use R7Cancel$/); await press("[data-hunt=end]"); await over();
+      await air("s=2"); await find(); await says("nothing", /^No drone found.*Try againClose$/); await find(); await says("again", /^Looking/); await t.js(`location.hash = "signal"`); await over();
+      await t.js(`location.hash = "settings"; command("cmd=start&delay=60000")`); await until(`${at}: a round`, () => t.js("racing()")); await t.js("renderPilots()"); same(`${at}: not in a round`, await t.js(`document.querySelector("[data-hunt=start]").disabled`), true); await t.js(`command("cmd=stop")`);
+      await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?old=1`, {method: "POST"}); await until(`${at}: older firmware`, () => t.js("!st.find")); await t.js("renderPilots()"); same(`${at}: no button`, await t.js(`!!document.querySelector("[data-clip=remove]") && !document.querySelector("[data-hunt]")`), true); same(`${at}: no fault in the page`, t.errors, []);
+    }));
+  },
+  async "Auto with tuning: a weak fly-through is told of, until the passes are stronger"() {
+    const t = await open("weak", {mock: serve(), path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.slots && !!st.race")); await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=detect]')`));
+    await t.js(`document.querySelector('[data-goto=detect]').click(); command("cmd=detect&mode=tuned&adapt=0")`); await until("the quiet level", () => t.js(`st.detect.mode === "tuned" && !st.detect.adapt && st.detect.seats[0].floor != null`));
+    const said = () => t.js(`renderDetect(), [...$("detbox").querySelectorAll(".unsure")].map(e => e.textContent)`), weak = ["Weak fly-through. Fly closer and tune again."];
+    const top = async over => { const peak = await t.js(`st.detect.seats[0].floor + ${over}`); await t.js(`command("cmd=detect&seat=0&peak=${peak}")`); await until(`the top ${over} over`, () => t.js(`st.detect.seats[0].peak === ${peak}`)); };
+    same("before any fly-through", await said(), []); await top(800); same("12.5 dB over the quiet level", await said(), weak);
+    await t.js(`command("cmd=start&delay=60000")`); await until("a round", () => t.js("racing()")); same("not in a round", await said(), []); await t.js(`command("cmd=stop")`); await until("no round", () => t.js("!racing()")); same("after it", await said(), weak);
+    await top(1100); same("17 dB over", await said(), []); await top(800); same("weak again", await said(), weak);
+    for (const m of ["auto", "manual"]) { await t.js(`command("cmd=detect&mode=${m}")`); await until(m, () => t.js(`st.detect.mode === "${m}"`)); await top(800); same(`not in ${m}`, await said(), []); }
+    same("no fault in the page", t.errors, []);
+  },
+  async "Auto: a first pass that comes late counts, and is not read out as if it were new"() {
+    const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect"));
+    await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); await t.js("window.SEEN = passes.length; window.SINCE = timerNow()"); await t.clear();
+    await until("a pass held back", () => t.js("st.detect.seats.some(s => s.held === 1)"), 25000); await until("Pilot 1 known", () => t.js(`st.detect.seats[0].state === "ok"`), 40000);
+    await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?weak=0`, {method: "POST"}); await until("a weak pass is told of", () => t.js(`(v => v.word === "Ready" && /may still count/.test(v.say))(verdict(0, trigOf(0)))`));
+    const at = await t.js("passes.filter(p => p.seat === 0 && p.ms > SINCE).map(p => p.ms)"); if (at.length < 2 || at[1] - at[0] < 5000) throw Error(`the passes: ${at}`);
+    await until("the lap", async () => said(await t.heard()).some(x => /Pilot 1/.test(x))); await sleep(2500);
+    const own = said(await t.heard()).filter(x => /Pilot 1/.test(x)); same("read out once, with the lap", [own.length, /\d/.test(own[0].replace("Pilot 1", ""))], [1, true]);
+    same("counted as a lap", await t.js(`flown().get([...flown().keys()].find(k => flown().get(k).some(x => x.seat === 0))).filter(x => x.ms === ${at[1]})[0].lap`), at[1] - at[0]);
+  },
   async "a session of 40 rounds: those the timer no longer keeps count, and where they are missing it is said"() {
     const t = await open("forty", {mock: serve(), path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st.race")); await until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)"));
     // One lap each round, for whoever flies channel 1 and 2: the quickest in round 1, an even quicker one in the discarded round 2.
@@ -870,37 +936,75 @@ const TESTS = {
     // Another browser, that never saw them.
     await t.js(`localStorage.removeItem(ARCHIVE); older.is = ""; roundSel = "session"; renderTiming()`); same("said", await t.js(`$("lbsub").querySelector(".cut").textContent`), "Rounds 1–8 are not in this browser and not counted."); same("counted", (await look())[0], 32);
   },
-  async "each lap: the difference to the pilot's best, only improvements, or the time or the name alone"() {
+  async "each lap: every combination of the switches, in the browser's voice and the backup voice"() {
+    // Switches on: what is said of a first lap, of a slower one, and of a new best that is the fastest of all.
+    const ALL = {
+      "": ["", "", ""],
+      "name": ["Bruno", "Bruno", "Bruno"],
+      "time": ["12 4", "12 7", "12 4"],
+      "diff": ["12 4", "plus 0 3", "minus 0 3"],
+      "best": ["fastest lap", "", "fastest lap"],
+      "name time": ["Bruno, 12 4", "Bruno, 12 7", "Bruno, 12 4"],
+      "name diff": ["Bruno, 12 4", "Bruno, plus 0 3", "Bruno, minus 0 3"],
+      "name best": ["Bruno, fastest lap", "", "Bruno, fastest lap"],
+      "time diff": ["12 4", "12 7, plus 0 3", "12 4, minus 0 3"],
+      "time best": ["12 4, fastest lap", "12 7", "12 4, fastest lap"],
+      "diff best": ["12 4, fastest lap", "plus 0 3", "minus 0 3, fastest lap"],
+      "name time diff": ["Bruno, 12 4", "Bruno, 12 7, plus 0 3", "Bruno, 12 4, minus 0 3"],
+      "name time best": ["Bruno, 12 4, fastest lap", "Bruno, 12 7", "Bruno, 12 4, fastest lap"],
+      "name diff best": ["Bruno, 12 4, fastest lap", "Bruno, plus 0 3", "Bruno, minus 0 3, fastest lap"],
+      "time diff best": ["12 4, fastest lap", "12 7, plus 0 3", "12 4, minus 0 3, fastest lap"],
+      "name time diff best": ["Bruno, 12 4, fastest lap", "Bruno, 12 7, plus 0 3", "Bruno, 12 4, minus 0 3, fastest lap"],
+    }, LAPS = [[12400], [12400, 12700], [12700, 12400]];
+    const clips = words => words.replaceAll(",", "").replace("Bruno", "pilot_1").replace("fastest lap", "fastest_lap").replace(/\b[0-9]+/g, "n_$&");
+    const [voice, pack] = await Promise.all([open("switches"), open("packswitches", {voice: false})]);
+    await Promise.all([voice, pack].map(async t => {
+      await t.tap(); await until("ready", () => t.js(`performance.now() > 1500${t === pack ? " && !!pack" : ""}`));
+      for (const [on, want] of Object.entries(ALL)) for (const [i, laps] of LAPS.entries())
+        same(`${t === pack ? "backup: " : ""}${on || "none"}, lap ${laps.length} of ${laps}`, await lapSaid(t, on, laps), !want[i] ? "chime" : t === pack ? `backup ${clips(want[i])} + chime` : `chime + ${want[i]}`);
+    }));
+    // The pilot's own best, not the fastest of all.
+    same("own best", await lapSaid(voice, "name time diff best", [12700, 12400], {rival: 9000}), "chime + Bruno, 12 4, minus 0 3, personal best"); same("own best alone", await lapSaid(voice, "best", [12700, 12400], {rival: 9000}), "chime + personal best");
+    same("first, not the fastest", await lapSaid(voice, "name best", [12700], {rival: 9000}), "chime"); same("backup: own best", await lapSaid(pack, "diff best", [12700, 12400], {rival: 9000}), "backup minus n_0 n_3 personal_best + chime");
+    await pack.js("delete pack.meta.clips.minus; delete pack.meta.clips.personal_best"); same("a pack that lacks the words", await lapSaid(pack, "name time diff best", [12700, 12400], {rival: 9000}), "backup pilot_1 n_12 n_4 + chime");
+    await voice.js("prefs.callouts.chime = false"); same("no chime", await lapSaid(voice, "name best", [12400, 12700]), "");
+  },
+  async "each lap: how the difference is counted"() {
     const t = await open("difference"); await t.tap(); await until("a second", () => t.js("performance.now() > 1500")); const said = (...x) => lapSaid(t, ...x);
-    same("first", await said("diff", [12400]), "chime + Bruno, 12 4"); same("slower", await said("diff", [12400, 13000, 12700]), "chime + Bruno, 12 7, plus 0 3");
-    same("a new best", await said("diff", [12700, 13000, 12400]), "chime + Bruno, 12 4, minus 0 3"); same("as the times are said", await said("diff", [12449, 12451]), "chime + Bruno, 12 5, plus 0 1");
-    same("better by a hair", await said("diff", [12420, 12410]), "chime + Bruno, 12 4, minus 0 0"); same("a lap with a stop", await said("diff", [12400, 45000]), "chime + Bruno, 45 0");
-    same("the best was taken out", await said("diff", [9000, 12400, 12700], [0]), "chime + Bruno, 12 7, plus 0 3");
-    same("improvements: first", await said("best", [12400]), "chime + Bruno, 12 4"); same("improvements: slower", await said("best", [12400, 12700]), "chime"); same("improvements: better", await said("best", [12700, 12400]), "chime + Bruno, 12 4, minus 0 3");
-    same("the time", await said(true, [12700, 12400]), "chime + Bruno, fastest lap, 12 4"); same("the time, slower", await said(true, [12400, 12700]), "chime + Bruno, 12 7"); same("the name", await said(false, [12700, 12400]), "chime + Bruno");
-    await t.js("prefs.callouts.chime = false"); same("improvements without a chime", await said("best", [12400, 12700]), "");
+    same("to the best, not the last", await said("time diff", [12400, 13000, 12700]), "chime + 12 7, plus 0 3"); same("as the times are said", await said("time diff", [12449, 12451]), "chime + 12 5, plus 0 1");
+    same("better by a hair", await said("diff", [12420, 12410]), "chime + minus 0 0"); same("the best was taken out", await said("diff", [9000, 12400, 12700], {dropped: [0]}), "chime + plus 0 3");
+    same("a lap with a stop", await said("name time diff", [12400, 45000]), "chime + Bruno, 45 0"); same("a lap with a stop, only the difference", await said("name diff", [12400, 45000]), "chime");
   },
-  async "each lap: the difference in the backup voice, and in a pack that lacks the words"() {
-    const t = await open("packdiff", {voice: false}); await t.tap(); await until("the pack", () => t.js("!!pack && performance.now() > 1500"));
-    same("slower", await lapSaid(t, "diff", [12400, 12700]), "backup pilot_1 n_12 n_7 plus n_0 n_3 + chime"); same("improvements: slower", await lapSaid(t, "best", [12400, 12700]), "chime");
-    await t.js("delete pack.meta.clips.minus"); same("an older pack", await lapSaid(t, "best", [12700, 12400]), "backup pilot_1 n_12 n_4 + chime");
+  async "each lap: the switches in Settings, what the test says, and what an earlier version kept"() {
+    const t = await open("lapset", {mock: serve(), path: "?quiet#settings"}); await t.tap(); await until("the settings", () => t.js("!!$('lbr') || !!st?.slots")); await t.js("openPage('callouts')"); await until("the switches", () => t.js("document.querySelectorAll('.says [data-call]').length === 4"));
+    const now = () => t.js("[$('lapnote').textContent, pageSum('callouts')]"), flip = k => t.js(`document.querySelector('.says [data-call=${k}]').click()`);
+    const test = async () => { await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear(); await t.js("document.querySelector('[data-act=saytest]').click()"); await sleep(300); await until("silence", () => t.js("!queue.length && !calling && !trying")); return said(await t.heard()).join(" + "); };
+    same("at first", await now(), ["Pilot 1, 12 4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Pilot 1, 12 4, fastest lap");
+    await flip("name"); await flip("time"); await flip("diff"); same("two", await now(), ["minus 0 3, fastest lap", "Gap to best, new best"]); same("their test", await test(), "minus 0 3, fastest lap");
+    await flip("diff"); await flip("best"); same("none", await now(), ["Only the chime", "Only the chime"]); same("its test", await test(), "");
+    same("kept", await t.js("(c => [c.name, c.time, c.diff, c.best])(JSON.parse(localStorage.c5gate).callouts)"), [false, false, false, false]);
+    for (const [time, want] of [[true, [true, true, false, true]], [false, [true, false, false, false]]]) {
+      await t.js(`window.old = 1; savePrefs = () => {}; localStorage.c5gate = JSON.stringify({callouts: {on: true, time: ${time}, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}}); setTimeout(() => location.reload(), 0)`);
+      await until("the page again", async () => await t.js("!window.old && !!st?.slots").catch(() => false)); same(`lap times ${time} before`, await t.js("(c => [c.name, c.time, c.diff, c.best])(prefs.callouts)"), want);
+    }
   },
-  async "each lap in a race: the difference within the round, and only improvements"() {
-    const race = async (host, how) => {
-      const t = await open(host, {mock: serve(), path: "?mode=race"}); await t.tap(); await t.js(`prefs.callouts.time = ${JSON.stringify(how)}`);
+  async "each lap in a race: with its number, the difference within the round, and the last lap"() {
+    const race = async (host, on) => {
+      const t = await open(host, {mock: serve(), path: "?mode=race"}); await t.tap(); await t.js(switched(on));
       for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
       await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=0")`); await sleep(800); await t.clear(); await t.js("startRace(false)");
       await until("the result", async () => (await t.heard()).some(x => /Race finished/.test(x)), 70000);
-      return [(await t.heard()).filter(x => /^Pilot 1/.test(x)), await t.js("roundView(session().rounds.at(-1)).rows[0].laps")];
+      const heard = await t.heard(), from = heard.findIndex(x => /^go$|^tone$/i.test(x));
+      return [heard.slice(from + 1).filter(x => /lap|plus|minus|^Pilot 1/.test(x) && !/Race finished/.test(x)), await t.js("roundView(session().rounds.at(-1)).rows[0].laps")];
     };
-    const [[diff, laps], [best, laps2]] = await Promise.all([race("racediff", "diff"), race("racebest", "best")]);
-    const word = (l, i, of) => { const b = Math.min(...of.slice(0, i)), d = Math.abs(Math.round(l / 100) - Math.round(b / 100)); return i && d < 100 ? `, ${l < b ? "minus" : "plus"} ${Math.floor(d / 10)} ${d % 10}` : ""; };
+    const [[all, laps], [few, laps2]] = await Promise.all([race("raceall", "name time diff best"), race("racefew", "diff best")]);
     const time = l => `${Math.floor(Math.round(l / 100) / 10)} ${Math.round(l / 100) % 10}`, last = i => i === 1 ? ", last lap" : "";
-    same("difference", diff, laps.map((l, i) => `Pilot 1, lap ${i + 1}, ${time(l)}${word(l, i, laps)}${last(i)}`));
-    same("improvements", best, laps2.flatMap((l, i) => !i || l < Math.min(...laps2.slice(0, i)) ? [`Pilot 1, ${time(l)}${word(l, i, laps2)}${last(i)}`] : last(i) ? ["Pilot 1, last lap"] : []));
+    const more = (l, i, of) => { const b = Math.min(...of.slice(0, i)), d = Math.abs(Math.round(l / 100) - Math.round(b / 100)); return `${i && d < 100 ? `, ${l < b ? "minus" : "plus"} ${Math.floor(d / 10)} ${d % 10}` : ""}${l < b ? ", fastest lap" : ""}`; };
+    same("all", all, laps.map((l, i) => `Pilot 1, lap ${i + 1}, ${time(l)}${more(l, i, laps)}${last(i)}`));
+    same("difference and new best", few, laps2.map((l, i) => `${i ? "" : `, ${time(l)}`}${more(l, i, laps2)}${last(i)}`.slice(2)).filter(Boolean));
   },
   async "the screen is kept on by a film while laps are called, and not otherwise"() {
-    const t = await open("film", {mock: serve()}), playing = on => until(on ? "the film" : "no film", () => t.js(`(!!film && film.isConnected && !film.paused) === ${on}`), 5000);
+    const t = await open("film", {mock: serve()}), playing = on => until(on ? "the film" : "no film", () => t.js(on ? "!!film && film.isConnected && !film.paused && film.currentTime > 0" : "!film || !film.isConnected || film.paused"), 5000);
     await inFront(t); await t.js("passes.length = 0; prefs.session = {boot: boot(), from: 0, stops: []}; stopSession()"); await t.tap(); await sleep(600); await playing(false); same("https", await t.js("isSecureContext"), false);
     await t.js("prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}"); await playing(true);
     same("muted, and large enough for Chrome", await t.js("[film.muted, film.loop, film.clientHeight >= innerHeight * .9]"), [true, false, true]); same("under the page", await t.js("document.elementsFromPoint(700, 450).includes(film)"), false);
@@ -914,14 +1018,14 @@ const TESTS = {
   },
   async "the screen: in Safari the film has its silent sound and mixes with music; with https the browser's own lock"() {
     const s = await open("safari"), n = await open("lock"); await inFront(s); await inFront(n); await s.js(`Object.defineProperty(navigator, "audioSession", {value: {type: "auto"}}); film?.remove(); film = null; prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}`); same("before a tap", await s.js("film"), null);
-    await s.tap(); await until("the film", () => s.js("!!film && !film.paused")); same("sound", await s.js("[film.muted, navigator.audioSession.type]"), [false, "ambient"]);
+    await s.tap(); await until("the film", () => s.js("!!film && !film.paused && film.currentTime > 0")); same("sound", await s.js("[film.muted, navigator.audioSession.type]"), [false, "ambient"]);
     await n.js(`{ noWakeLock = false; window.LOCKS = []; Object.defineProperty(navigator, "wakeLock", {value: {request: async () => { LOCKS.push("on"); const l = {release: async () => { LOCKS.push("off"); l.onrelease(); }}; return l; }}}); prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}; }`);
     await sleep(900); same("held once", await n.js("LOCKS"), ["on"]); await n.js("prefs.callouts.on = false"); await sleep(600); same("let go", await n.js("LOCKS"), ["on", "off"]);
-    await n.js(`prefs.callouts.on = true; navigator.wakeLock.request = async () => { throw Error("low battery"); }`); await n.tap(); await sleep(600); await n.tap(); await until("the film instead", () => n.js("!!film && !film.paused"));
+    await n.js(`prefs.callouts.on = true; navigator.wakeLock.request = async () => { throw Error("low battery"); }`); await n.tap(); await sleep(600); await n.tap(); await until("the film instead", () => n.js("!!film && !film.paused && film.currentTime > 0"));
   },
   async "each lap: a best lap that was taken out by hand"() {
     const t = await open("takenout"); await t.tap(); await until("a second", () => t.js("performance.now() > 1500 && !trying"));
-    const go = async n => { await t.clear(); await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; prefs.callouts.time = "diff"; const now = Math.round(timerNow()) - 100;
+    const go = async n => { await t.clear(); await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; ${switched("name time diff")}; const now = Math.round(timerNow()) - 100;
       passes.splice(0, passes.length, ...[34100, 25100, 12700, 0].map(d => ({boot: boot(), seat: 0, ms: now - d, n: 0, peak: 0}))); flownOf = null; prefs.session = {boot: boot(), from: 0, stops: []};
       if (${n} != null) takeOut([passId(passes[${n}])], true); realAnnounce([passes.at(-1)]); }`); await until("silence", () => t.js("!queue.length && !calling")); return (await t.heard()).join(" + "); };
     same("all laps", await go(null), "chime + Bruno, 12 7, plus 3 7"); same("without the first pass", await go(0), "chime + Bruno, 12 7, plus 0 3"); same("without the second", await go(1), "chime + Bruno, 12 7, minus 8 7");
@@ -955,9 +1059,10 @@ try {
   await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
   // Chrome gives sound to 28 pages at most: twelve tests at a time (LANES= for another number), each closing its pages, the longest (the last) first.
   const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || ""));
-  // Those of the film go before them, one by one: Chrome loads none in a tab behind the others.
-  const films = left.filter(([name]) => name.startsWith("the screen")), rest = left.filter(x => !films.includes(x));
-  for (const [list, n] of [[films, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
+  // Those with a film or a finger go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
+  // seldom, so that a finger is heard late. A window of its own is no help while other tests open tabs in it.
+  const alone = left.filter(([name, test]) => name.startsWith("the screen") || /\.phone\(/.test(test)), rest = left.filter(x => !alone.includes(x));
+  for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
       try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }

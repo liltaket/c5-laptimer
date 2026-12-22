@@ -1,4 +1,4 @@
-// The time of day from the GPS and from pages (src/wall_time.cpp).
+// The time of day from the GPS, a time server and pages (src/wall_time.cpp).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -133,6 +133,48 @@ int main() {
         c.gps(90000000, kNoon + 89999000, 1);
         CHECK(is(c, 90000000, kNoon + 89999000) && c.from() == From::Gps);
         CHECK(says(c, "the GPS is -60000 ms from what a page said"));
+    }
+    {   // a time server: over a page's as the better one, under the GPS
+        Clock c;
+        c.ntp(1000, 0, 30);
+        CHECK(c.from() == From::None);
+        CHECK(post(c, 1000, 1000, kNoon + 100) == 200);
+        c.ntp(1000, kNoon, 30);
+        CHECK(is(c, 1000, kNoon) && c.from() == From::Ntp && quiet(c));
+        CHECK(c.api("GET", "", kRun, 1000, out, sizeof out, &n) == 200 && strstr(out, "\"from\":\"ntp\",\"error_ms\":30,"));
+        CHECK(post(c, 2000, 2000, kNoon + 1100) == 200 && is(c, 2000, kNoon + 1000) && c.from() == From::Ntp);
+        c.gps(3000, kNoon + 2005, 1);
+        c.ntp(3000, kNoon + 2000, 30);
+        CHECK(is(c, 3000, kNoon + 2005) && c.from() == From::Gps);
+        // The lock is lost: the server's once it is the better one, 29 ms or 725 s later.
+        c.ntp(720000, kNoon + 719000, 30);
+        CHECK(is(c, 720000, kNoon + 719005) && c.from() == From::Gps);
+        c.ntp(760000, kNoon + 759000, 30);
+        CHECK(is(c, 760000, kNoon + 759000) && c.from() == From::Ntp && quiet(c));
+    }
+    {   // the server is silent for hours: a page takes over once, not back and forth
+        Clock c;
+        unsigned changes = 0;
+        From last = From::Ntp;
+        for (int64_t t = 0; t <= 6 * 3600000LL; t += 7000) {
+            c.ntp(t, kNoon + t, 30 + (uint32_t)(t * walltime::kDriftPpm / 1000000));   // as ntp::utc() has it
+            if (t % 70000 == 0) CHECK(post(c, t, t, kNoon + t + 100) == 200);
+            if (c.from() != last) ++changes, last = c.from();
+        }
+        CHECK(changes == 1 && last == From::Page && quiet(c));
+    }
+    {   // a page with another time than the server: refused after it, corrected before it
+        Clock c;
+        c.ntp(1000, kNoon, 30);
+        CHECK(post(c, 1000, 1000, kNoon - 180000) == 409 && strstr(out, "this device's clock is 180 s behind a time server's"));
+        CHECK(!force(c, 1000, kNoon - 180000) && is(c, 1000, kNoon) && c.from() == From::Ntp && !quiet(c));
+        Clock d;
+        CHECK(force(d, 1000, kNoon - 180000));
+        d.ntp(1000, kNoon, 900);   // worse than what a page claims, but the page is wrong
+        CHECK(is(d, 1000, kNoon) && d.from() == From::Ntp);
+        CHECK(says(d, "the time server is +180000 ms from what a page said"));
+        d.gps(2000, kNoon + 11000, 1);
+        CHECK(d.from() == From::Gps && says(d, "the GPS is +10000 ms from the time held"));
     }
     printf("test_wall_time: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

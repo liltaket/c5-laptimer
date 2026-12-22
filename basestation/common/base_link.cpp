@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../firmware/src/detect_json.h"
 #include "../../firmware/src/power_logic.h"
 #include "../../firmware/src/race_json.h"
 #include "../../firmware/src/saving_logic.h"
@@ -121,7 +122,10 @@ const char* pageCommand(unsigned c) {
     case gate::kCmdSaving: return "the power saving settings";
     case gate::kCmdRaceFormat: return "the race format";
     case gate::kCmdRaceClear: return "forgetting the rounds";
+    case gate::kCmdDetect: return "the pass detection settings";
+    case gate::kCmdCalibrate: return "the calibration step";
     case gate::kCmdRestart: return "the restart";
+    case gate::kCmdFind: return "the search for a channel";
     default: return "a command";
     }
 }
@@ -129,7 +133,7 @@ const char* pageCommand(unsigned c) {
 
 // Its place in failed_: the command's own number, a seat change's by seat.
 unsigned Link::kindOf(uint8_t cmd, const uint8_t* args) {
-    return cmd == gate::kCmdSetSlot && args[0] < gate::kSeats ? gate::kCmdRestart + 1 + args[0] : cmd;
+    return cmd == gate::kCmdSetSlot && args[0] < gate::kSeats ? gate::kCmdLast + 1 + args[0] : cmd;
 }
 
 void Link::commandFailed(unsigned kind, gate::Refusal why) {
@@ -137,6 +141,7 @@ void Link::commandFailed(unsigned kind, gate::Refusal why) {
     for (const Failed& f : failed_) last = f.order > last ? f.order : last;
     failed_[kind].order = last + 1;
     failed_[kind].why = why;
+    if (kind == gate::kCmdFind) findEnded(), followFind_ = false;
     ++cmdFailed_;
 }
 
@@ -148,7 +153,7 @@ void Link::addError(char* out, size_t cap) const {
     out[0] = 0;
     if (!failed_[kind].order) return;
     char what[40];
-    if (kind > gate::kCmdRestart) snprintf(what, sizeof what, "the change of seat %u", kind - gate::kCmdRestart);
+    if (kind > gate::kCmdLast) snprintf(what, sizeof what, "the change of seat %u", kind - gate::kCmdLast);
     else snprintf(what, sizeof what, "%s", pageCommand(kind));
     if (failed_[kind].why == gate::Refusal::None) snprintf(out, cap, "the timer did not confirm %s", what);
     else snprintf(out, cap, "the timer refused %s: %s", what, gate::refusalText(failed_[kind].why));
@@ -233,6 +238,47 @@ void Link::storeRace(const gate::Reply& r) {
         syncedSum_ = fetchingSum_;
         fetchingSum_ = 0;
     }
+}
+
+// The next read of the pass detection, one page at a time.
+void Link::followDetect(uint32_t nowMs) {
+    if (quiet_ || !detectSum_ || detectSum_ == detectRead_ || queued(gate::kCmdGetDetect)) return;
+    for (uint8_t page = 0; page < gate::kSeats; page += gate::kSlotsPerReply)
+        if (detectSum_ != detectPend_ || !(detectPages_ & (1u << (page / gate::kSlotsPerReply)))) {
+            command(gate::kCmdGetDetect, &page, 1, nowMs);
+            return;
+        }
+}
+
+void Link::storeDetect(const gate::Reply& r) {
+    if (r.detectSum != detectPend_) detectPend_ = r.detectSum, detectPages_ = 0;
+    pending_.linked = r.detect.linked;
+    pending_.mode = r.detect.mode;
+    pending_.adapt = r.detect.adapt;
+    pending_.sens = r.detect.sens;
+    pending_.drop = r.detect.drop;
+    for (unsigned k = 0; k < gate::kSlotsPerReply; ++k) pending_.seats[r.first + k] = r.detect.seats[r.first + k];
+    detectPages_ |= (uint8_t)(1u << (r.first / gate::kSlotsPerReply));
+    if (detectPages_ != kAllPages) return;
+    detect_ = pending_;
+    detectRead_ = detectPend_;
+    // Newer than the status that asked for it: not to be read again.
+    detectSum_ = detectRead_;
+}
+
+// n stays: the page waits for a new one, which only the timer gives.
+void Link::findEnded() {
+    const uint8_t n = find_.n;
+    find_ = find::View();
+    find_.n = n;
+}
+
+void Link::followFind(uint32_t nowMs) {
+    if (quiet_ || !followFind_ || queued(gate::kCmdFind) || queued(gate::kCmdGetFind) ||
+        nowMs - findReadMs_ < kFindReadMs)
+        return;
+    findReadMs_ = nowMs;
+    command(gate::kCmdGetFind, nullptr, 0, nowMs);
 }
 
 // The refusal in a status: of one of this base station's commands, by its
@@ -412,6 +458,9 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         raceSum_ = syncedSum_ = fetchingSum_ = 0;
         pendRoundsCount_ = heldRounds_ = 0;
         pendHave_ = 0;
+        detectSum_ = detectRead_ = detectPend_ = detectPages_ = 0;
+        find_ = find::View();
+        followFind_ = false;
         dirCount_ = dirNext_ = 0;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         unsigned kept = 0;
@@ -484,10 +533,12 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         gps_ = r.gps;
         haveSaving_ = r.haveSaving;
         saving_ = r.saving;
+        detectSum_ = r.detectSum;
         memcpy(levels_, r.levels, sizeof levels_);
         haveRace_ = r.haveRace;
         if (r.haveRace) {
-            if (r.utcMs) wall_.gps(upMs_, (int64_t)r.utcMs, kGpsErrorMs);
+            if (r.utcMs && r.utcNtp) wall_.ntp(upMs_, (int64_t)r.utcMs, gate::kNtpErrorMs);
+            else if (r.utcMs) wall_.gps(upMs_, (int64_t)r.utcMs, kGpsErrorMs);
             raceSum_ = r.raceSum;
             if (raceSum_ != syncedSum_ && raceSum_ != fetchingSum_) {
                 fetchingSum_ = raceSum_;
@@ -523,8 +574,18 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     case lorapkt::kTypeGateRace:
         storeRace(r);
         break;
+    case lorapkt::kTypeGateDetect:
+        storeDetect(r);
+        break;
+    case lorapkt::kTypeGateFind:
+        if (!followFind_ || queued(gate::kCmdFind)) break;   // of a search that is no longer wanted
+        find_ = r.find;
+        followFind_ = find_.left != 0;
+        break;
     }
     followRace(nowMs);
+    followDetect(nowMs);
+    followFind(nowMs);
 }
 
 bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
@@ -559,8 +620,10 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.lifeMs = leftMs < kCmdExpireMs ? leftMs : kCmdExpireMs;
     q.page = page;
     q.thisBoot = leftMs != racejson::kNoLimit;
-    lastCmdMs_ = nowMs;
-    haveCmdMs_ = true;
+    if (c != gate::kCmdGetDetect) {   // the link's own re-read does not keep it at the fast pace
+        lastCmdMs_ = nowMs;
+        haveCmdMs_ = true;
+    }
     return true;
 }
 
@@ -681,6 +744,41 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         uint8_t a[gate::kSavingArgs];
         gate::savingArgs(v, a);
         ok = command(gate::kCmdSaving, a, sizeof a, nowMs, true);
+    } else if (!strcmp(name, "detect") || !strcmp(name, "calibrate")) {
+        if (!haveStatus_ || !detectRead_)
+            return error("the timer's pass detection is not known yet (or older firmware)", out, cap, len);
+        detect::Change change;
+        bool settings = !strcmp(name, "detect");
+        const char* why = settings ? detectjson::changeFromForm(form, &change)
+                                   // The timer knows whether its mode has one: a change may be on its way.
+                                   : detectjson::calibrationFromForm(form, detect::Mode::Tuned, seatsOn_, &change);
+        if (why) return error(why, out, cap, len);
+        if (change.notInRace()) {   // as the timer refuses it
+            if (lapRFRace_) return error("LiveTime runs a race: stop it first", out, cap, len);
+            if (roundOn()) return error("a round is staged or runs: stop it first", out, cap, len);
+        }
+        if (settings) {
+            uint8_t a[gate::kDetectArgs];
+            gate::detectArgs(change, a);
+            ok = command(gate::kCmdDetect, a, sizeof a, nowMs, true);
+        } else {
+            uint8_t a[gate::kCalibrateArgs];
+            gate::calibrateArgs(change, a);
+            ok = command(gate::kCmdCalibrate, a, sizeof a, nowMs, true);
+        }
+    } else if (!strcmp(name, "find")) {
+        bool on;
+        if (const char* why = find::fromForm(form, &on)) return error(why, out, cap, len);
+        if (!haveStatus_ || !detectRead_) return error("the timer does not look for channels (older firmware)", out, cap, len);
+        if (on && lapRFRace_) return error("LiveTime runs a race: stop it first", out, cap, len);
+        if (on && roundOn()) return error("a round is staged or runs: stop it first", out, cap, len);
+        uint8_t a = on;
+        ok = command(gate::kCmdFind, &a, 1, nowMs, true);
+        if (ok) {
+            findEnded();
+            followFind_ = on;
+            if (on) find_.state = find::State::Searching, find_.left = (uint8_t)(find::kSearchUs / 1000000);
+        }
     } else if (!strcmp(name, "poweroff")) {
         if (!haveStatus_ || !havePower_ || power_.source != hw::Source::Battery)
             return error("not on battery", out, cap, len);
@@ -787,6 +885,25 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     } else {
         j.add("\"slots\":null,");
     }
+    if (detectRead_) {
+        char part[detectjson::kPartCap];
+        if (!detectjson::settings(gate::commonSettings(detect_), part, sizeof part)) j.full = true;
+        j.add("\"detect\":{%s,\"seats\":[", part);
+        for (unsigned i = 0; i < gate::kSeats; ++i) {
+            detect::SeatView v = gate::seatView(detect_.seats[i]);
+            // Exactly the slot's t, by which the page tells that it is in force.
+            if (v.atThreshold && slotPages_ == kAllPages) v.enter = slots_[i].threshold;
+            if (!detectjson::seat(v, part, sizeof part)) j.full = true;
+            j.add("%s%s", i ? "," : "", part);
+        }
+        j.add("]},");
+    } else {
+        j.add("\"detect\":null,");
+    }
+    j.add("\"find\":");
+    if (detectRead_) j.written(j.full ? 0 : find::json(find_, j.out + j.n, j.cap - j.n));
+    else j.add("null");
+    j.add(",");
     if (raceFormat()) {
         j.add("\"race\":{");
         j.written(j.full ? 0 : racejson::state(session_, raceState_, nextMs_, j.out + j.n, j.cap - j.n));

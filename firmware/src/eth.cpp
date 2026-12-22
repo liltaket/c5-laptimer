@@ -30,6 +30,7 @@
 #include "hwapi.h"
 #include "leds.h"
 #include "lwip/sockets.h"
+#include "ntp.h"
 #include "power.h"
 #include "restart.h"
 #include "saving.h"
@@ -307,6 +308,7 @@ void watchTask(void*) {
             phyStep(now);
             dhcpStep(now);
         }
+        ntp::step(now, haveIp && !direct && ip.gw.addr ? ip.ip.addr : 0);   // a cable straight to a computer has no internet
         retryStep(now);
         const bool online = haveIp && serverUp;
         if (online && ip.ip.addr != shown) {
@@ -592,6 +594,7 @@ void retryStep(int64_t now) {
 
 void begin() {
     esp_netif_init();
+    ntp::begin();
     esp_event_loop_create_default();
     esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, onEthEvent, nullptr);
     esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, onGotIp, nullptr);

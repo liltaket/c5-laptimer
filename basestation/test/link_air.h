@@ -25,6 +25,9 @@ struct Timer {
     int restarts = 0;
     bool knowsRestart = true, stuckSeats = false;
     bool older = false;           // answers as a timer from before the race session
+    detect::Detector detector;    // the timer's own pass finder, as timing.cpp runs it
+    int detectReads = 0;
+    int findReads = 0;
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
@@ -77,7 +80,24 @@ struct Timer {
                 applyAtMs = state.nowMs + kApplyMs;
             }
         }
-        if (fresh && station.answers(q, state)) station.done(q);
+        detect::Change change;
+        if (fresh && gate::detectChange(q, change)) detector.apply(change, (uint64_t)state.nowMs * 1000);
+        detector.tick((uint64_t)state.nowMs * 1000);
+        if (fresh && q.cmd == gate::kCmdFind) {
+            const uint8_t n = state.find.n + (q.args[0] ? 1 : 0);
+            state.find = find::View();
+            state.find.n = n;
+            if (q.args[0]) state.find.state = find::State::Searching, state.find.left = 60;
+        }
+        detect::SeatView views[gate::kSeats];
+        for (unsigned i = 0; i < gate::kSeats; ++i) views[i] = detector.view(i);
+        state.detectCurrent = !older;
+        state.detect = gate::packDetect(detector.common(), views);
+        if (fresh && station.answers(q, state)) {
+            station.done(q);
+            if (q.cmd == gate::kCmdGetDetect) ++detectReads;
+            if (q.cmd == gate::kCmdGetFind) ++findReads;
+        }
         state.pollRssi = -80;
         session.step(state.nowMs, 0, lapRF != 0);
         static racelogic::Round rounds[racelogic::kRounds];
@@ -92,11 +112,11 @@ struct Timer {
         size_t m = station.reply(q, state, 1, out, sx::kMaxPayload);
         if (!older || !m) return m;
         // A timer from before: its status ends before the race part (7 bytes),
-        // the battery percent (1) and what came after (3), and it has no race replies.
+        // the battery percent (1) and what came after (4), and it has no race replies.
         lorapkt::Packet r;
         lorapkt::decode(out, m, r);
         if (r.type == lorapkt::kTypeGateRace) return 0;
-        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 11);
+        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 12);
         return lorapkt::encode(r.type, r.seq, r.body, r.len, out, sx::kMaxPayload);
     }
 };

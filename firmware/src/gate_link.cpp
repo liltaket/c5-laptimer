@@ -1,5 +1,7 @@
 #include "gate_link.h"
 
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "power_logic.h"
@@ -15,13 +17,18 @@ constexpr size_t kGpsBytes = 2;
 constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and milliseconds (2)
 constexpr size_t kBatPctBytes = 1;
 constexpr size_t kRefusedBytes = 3;   // the refused command's number, why, health
-constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08;   // health
+constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08, kUtcNtp = 0x10;   // health
+constexpr size_t kDetectSumBytes = 1;
 constexpr size_t kStatusBody =
     kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
-    kRefusedBytes;
+    kRefusedBytes + kDetectSumBytes;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
-constexpr size_t kBatPctStatusBytes = kStatusBody - kRefusedBytes;      // before the refused command
-constexpr size_t kRaceStatusEnd = kBatPctStatusBytes - kBatPctBytes;    // before the battery percent
+constexpr size_t kDetectSeatBytes = 7;
+constexpr size_t kDetectBody = kCommon + 2 + 3 + kSlotsPerReply * kDetectSeatBytes;
+constexpr size_t kFindBody = kCommon + 4 + 2 * 3;
+constexpr size_t kRefusedStatusBytes = kStatusBody - kDetectSumBytes;          // before detectSum
+constexpr size_t kBatPctStatusBytes = kRefusedStatusBytes - kRefusedBytes;     // before the refused command
+constexpr size_t kRaceStatusEnd = kBatPctStatusBytes - kBatPctBytes;           // before the battery percent
 constexpr size_t kSavingStatusBytes = kRaceStatusEnd - kRaceStatusBytes;   // before the race part
 constexpr size_t kPowerStatusBytes = kSavingStatusBytes - kSavingArgs;   // before the power saving settings
 constexpr size_t kPollLinkStatusBytes = kCommon + 11 + kSeats + 3;    // before the power
@@ -42,6 +49,7 @@ static_assert(lorapkt::kHeader + kCommon + 1 + kPassesPerReply * kPassBytes <= k
                   lorapkt::kHeader + kStatusBody <= kLongestReply &&
                   lorapkt::kHeader + kCommon + ota::kInfoBytes <= kLongestReply,
               "every reply within kLongestReply");
+static_assert(lorapkt::kHeader + kDetectBody <= kLongestReply, "a detect page within kLongestReply");
 static_assert(kSeats % kSlotsPerReply == 0, "whole slot pages");
 
 struct Out {
@@ -195,7 +203,139 @@ void readGps(In& i, hw::GpsBrief& g) {
     if (v != 255) g.inView.set(v);
 }
 
+// Wire units in 16s; a level keeps 0 for unknown.
+uint8_t level16(float v) { return isnan(v) ? 0 : (uint8_t)(v < 24 ? 1 : v >= 4072 ? 255 : (int)(v + 8) / 16); }
+float level(uint8_t v) { return v ? v * 16.0f : NAN; }
+
+void writeDetectSeat(Out& o, const DetectSeat& s) {
+    o.u8((uint8_t)((s.own ? 1 : 0) | (s.adapt ? 2 : 0) | (uint8_t)s.cal << 2));
+    o.u8((uint8_t)((uint8_t)s.state | s.held << 2));
+    o.u8(s.sens), o.u8(s.enter), o.u8(s.exit), o.u8(s.floor), o.u8(s.peak);
+}
+
+void readDetectSeat(In& i, DetectSeat& s) {
+    uint8_t flags = i.u8();
+    s.own = flags & 1;
+    s.adapt = flags & 2;
+    s.cal = (detect::Cal)((flags >> 2) & 3);
+    uint8_t found = i.u8();
+    s.state = (detect::SeatState)(found & 3);
+    s.held = (found >> 2) & 7;
+    s.sens = i.u8(), s.enter = i.u8(), s.exit = i.u8(), s.floor = i.u8(), s.peak = i.u8();
+}
+
 }  // namespace
+
+Detect packDetect(const detect::Common& common, const detect::SeatView (&views)[kSeats]) {
+    Detect d;
+    d.mode = common.mode;
+    d.linked = common.linked;
+    d.adapt = common.set.adapt;
+    d.sens = (uint8_t)((common.set.sens + 8) / 16);
+    d.drop = (uint8_t)((common.drop + 8) / 16);
+    for (unsigned k = 0; k < kSeats; ++k) {
+        const detect::SeatView& v = views[k];
+        DetectSeat& s = d.seats[k];
+        s.own = v.own;
+        s.state = v.state;
+        s.held = v.held;
+        s.adapt = v.set.adapt;
+        s.atThreshold = v.atThreshold;
+        s.cal = v.cal;
+        s.sens = (uint8_t)((v.set.sens + 8) / 16);
+        s.enter = level16(v.enter);
+        s.exit = level16(v.exit);
+        s.floor = level16(v.floor);
+        s.peak = level16(v.peak);
+    }
+    return d;
+}
+
+detect::Common commonSettings(const Detect& d) {
+    detect::Common c;
+    c.mode = d.mode;
+    c.linked = d.linked;
+    c.set.adapt = d.adapt;
+    c.set.sens = (uint16_t)(d.sens * 16);
+    c.drop = (uint16_t)(d.drop * 16);
+    return c;
+}
+
+detect::SeatView seatView(const DetectSeat& s) {
+    detect::SeatView v = {};
+    v.own = s.own;
+    v.state = s.state;
+    v.held = s.held;
+    v.set.adapt = s.adapt;
+    v.set.sens = (uint16_t)(s.sens * 16);
+    v.enter = level(s.enter);
+    v.exit = level(s.exit);
+    v.floor = level(s.floor);
+    v.peak = level(s.peak);
+    v.atThreshold = s.atThreshold;
+    v.cal = s.cal;
+    return v;
+}
+
+bool detectDiffers(const Detect& a, const Detect& b) {
+    if (a.mode != b.mode || a.linked != b.linked || a.adapt != b.adapt || a.sens != b.sens || a.drop != b.drop)
+        return true;
+    // 4 steps of 16 wire units are 1 dB.
+    auto moved = [](uint8_t x, uint8_t y) { return !x != !y || abs(x - y) > 4; };
+    for (unsigned k = 0; k < kSeats; ++k) {
+        const DetectSeat &p = a.seats[k], &q = b.seats[k];
+        if (p.atThreshold != q.atThreshold || p.own != q.own || p.state != q.state || p.held != q.held ||
+            p.adapt != q.adapt || p.cal != q.cal ||
+            p.sens != q.sens || moved(p.enter, q.enter) || moved(p.exit, q.exit) ||
+            moved(p.floor, q.floor) || moved(p.peak, q.peak))
+            return true;
+    }
+    return false;
+}
+
+void detectArgs(const detect::Change& c, uint8_t (&out)[kDetectArgs]) {
+    Out o{out};
+    o.u8((uint8_t)c.seat);
+    o.u8(c.has);
+    o.u8((uint8_t)((c.linked ? 1 : 0) | (c.own ? 2 : 0) | (c.adapt ? 4 : 0) | (uint8_t)c.mode << 3));
+    o.u16(c.sens);
+    o.u16(c.drop);
+    o.u16(c.peak);
+}
+
+void calibrateArgs(const detect::Change& c, uint8_t (&out)[kCalibrateArgs]) {
+    out[0] = c.seats;
+    out[1] = (uint8_t)c.step;
+}
+
+bool detectChange(const Poll& p, detect::Change& out) {
+    out = detect::Change();
+    In i{p.args};
+    if (p.cmd == kCmdCalibrate) {
+        if (p.argLen != kCalibrateArgs) return false;
+        out.calibrate = true;
+        out.seat = -1;
+        out.seats = i.u8();
+        uint8_t step = i.u8();
+        out.step = (detect::Step)step;
+        return out.seats && step <= (uint8_t)detect::Step::Cancel;
+    }
+    if (p.cmd != kCmdDetect || p.argLen != kDetectArgs) return false;
+    out.seat = (int8_t)i.u8();
+    out.has = i.u8();
+    uint8_t flags = i.u8();
+    out.linked = flags & 1;
+    out.own = flags & 2;
+    out.adapt = flags & 4;
+    uint8_t mode = flags >> 3;
+    out.mode = (detect::Mode)mode;
+    out.sens = i.u16();
+    out.drop = i.u16();
+    out.peak = i.u16();
+    // The finder refuses values out of range itself (detect::Detector::apply).
+    return out.seat >= -1 && out.seat < (int)kSeats && out.has && !(out.has & 0x80) &&
+           mode <= (uint8_t)detect::Mode::Tuned;
+}
 
 const char* refusalText(Refusal r) {
     switch (r) {
@@ -209,6 +349,7 @@ const char* refusalText(Refusal r) {
     case Refusal::PassesWaiting: return "it has passes the base station does not have yet";
     case Refusal::Failed: return "it did not work, try again";
     case Refusal::AnotherRound: return "another round has started since";
+    case Refusal::NotTuned: return "its pass detection is not in mode tuned";
     }
     return "for a reason this base station does not know";
 }
@@ -251,7 +392,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     out.race = i.u8();
     switch (in.type) {
     case lorapkt::kTypeGateStatus:
-        if (in.len < kStatusBody && in.len != kBatPctStatusBytes && in.len != kRaceStatusEnd && in.len != kSavingStatusBytes &&
+        if (in.len < kRefusedStatusBytes && in.len != kBatPctStatusBytes && in.len != kRaceStatusEnd && in.len != kSavingStatusBytes &&
             in.len != kPowerStatusBytes &&
             in.len != kPollLinkStatusBytes &&
             in.len != kSumStatusBytes &&
@@ -285,7 +426,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.power.batPct = hw::Opt<int>();
             if (pct <= 100 && out.power.batMv.known) out.power.batPct.set(pct);
         }
-        out.haveRefused = in.len >= kStatusBody;   // trailing bytes from newer timers are ignored
+        out.haveRefused = in.len >= kRefusedStatusBytes;
         if (out.haveRefused) {
             out.refusedSeq = i.u8();
             out.refused = (Refusal)i.u8();
@@ -293,7 +434,9 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             if (health & kReceiverKnown) out.receiverStopped.set(health & kReceiverStopped);
             out.resting = health & kResting;
             out.olderKept = health & kOlderKept;
+            out.utcNtp = health & kUtcNtp;
         }
+        if (in.len >= kStatusBody) out.detectSum = i.u8();   // trailing bytes from newer timers are ignored
         return true;
     case lorapkt::kTypeGateRace:
         if (in.len < kCommon + 2) return false;
@@ -315,6 +458,36 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             return false;
         for (unsigned k = 0; k < out.count; ++k) readRound(i, out.rounds[k]);
         return true;
+    case lorapkt::kTypeGateDetect: {
+        if (in.len != kDetectBody) return false;
+        out.first = i.u8();
+        if (out.first % kSlotsPerReply || out.first >= kSeats) return false;
+        out.detectSum = i.u8();
+        uint8_t flags = i.u8();
+        out.detect.linked = flags & 1;
+        uint8_t mode = (flags >> 1) & 3;
+        if (mode > (uint8_t)detect::Mode::Tuned) return false;
+        out.detect.mode = (detect::Mode)mode;
+        out.detect.adapt = flags & 8;
+        out.detect.sens = i.u8();
+        out.detect.drop = i.u8();
+        for (unsigned k = 0; k < kSlotsPerReply; ++k) {
+            DetectSeat& seat = out.detect.seats[out.first + k];
+            readDetectSeat(i, seat);
+            seat.atThreshold = flags >> (4 + k) & 1;
+        }
+        return out.detectSum != 0;
+    }
+    case lorapkt::kTypeGateFind: {
+        if (in.len != kFindBody) return false;
+        uint8_t state = i.u8();
+        out.find.n = i.u8();
+        out.find.left = i.u8();
+        out.find.count = i.u8();
+        for (find::Signal& g : out.find.signals) g.mhz = i.u16(), g.db = i.u8();
+        out.find.state = (find::State)state;
+        return state <= (uint8_t)find::State::None && out.find.count <= 2;
+    }
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
     case lorapkt::kTypeGateOta:
@@ -469,7 +642,8 @@ bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
 
 bool Station::answers(const Poll& p, const State& s) const {
     if (p.cmd == kCmdGetSlots) return s.slotsCurrent;
-    return p.cmd != kCmdGetRace || !waiting() || again();
+    if (p.cmd == kCmdGetDetect && !s.detectCurrent) return false;
+    return (p.cmd != kCmdGetRace && p.cmd != kCmdGetDetect && p.cmd != kCmdGetFind) || !waiting() || again();
 }
 
 size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap) {
@@ -488,10 +662,16 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     now.seatsSum = sum;
     now.raceStartMs = s.raceStartMs;
     now.raceSum = raceSum(s.session.changes);
+    if (s.detectCurrent && (!detectChanges_ || detectDiffers(detect_, s.detect))) {
+        detect_ = s.detect;
+        ++detectChanges_;
+    }
+    now.detectSum = detectChanges_ ? (uint8_t)(detectChanges_ % 255 + 1) : 0;
     now.refusedSeq = refusedSeq_;
     if (s.receiverStopped.known) now.health = (uint8_t)(kReceiverKnown | (s.receiverStopped.value ? kReceiverStopped : 0));
     if (s.resting) now.health |= kResting;
     if (olderKept_) now.health |= kOlderKept;
+    if (s.utcNtp) now.health |= kUtcNtp;
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
     if (otaCmd(p.cmd)) {
@@ -509,7 +689,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
             o.u16((uint16_t)((sl.mhz & 0x7FFF) | (sl.on ? 0x8000 : 0)));
             o.u16(sl.threshold);
         }
-    } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || statusLeft_))) {
+    } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || p.cmd == kCmdGetDetect || p.cmd == kCmdGetFind || statusLeft_))) {
         type = lorapkt::kTypeGatePasses;
         unsigned n = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
         o.u8((uint8_t)n);
@@ -520,6 +700,24 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
             o.u32(ps.ms);
             o.u16(ps.peak);
         }
+    } else if (p.cmd == kCmdGetDetect && s.detectCurrent && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
+               (first = p.args[0]) < kSeats) {
+        type = lorapkt::kTypeGateDetect;
+        o.u8(first);
+        o.u8(now.detectSum);
+        uint8_t at = 0;
+        for (unsigned k = 0; k < kSlotsPerReply; ++k) at |= (uint8_t)(detect_.seats[first + k].atThreshold << (4 + k));
+        o.u8((uint8_t)((detect_.linked ? 1 : 0) | (uint8_t)detect_.mode << 1 | (detect_.adapt ? 8 : 0) | at));
+        o.u8(detect_.sens);
+        o.u8(detect_.drop);
+        for (unsigned k = 0; k < kSlotsPerReply; ++k) writeDetectSeat(o, detect_.seats[first + k]);
+    } else if (p.cmd == kCmdGetFind) {
+        type = lorapkt::kTypeGateFind;
+        o.u8((uint8_t)s.find.state);
+        o.u8(s.find.n);
+        o.u8(s.find.left);
+        o.u8(s.find.count);
+        for (const find::Signal& g : s.find.signals) o.u16(g.mhz), o.u8(g.db);
     } else if (p.cmd == kCmdGetRace && p.argLen == 1 &&
                (p.args[0] == kRaceHeader || p.args[0] < s.session.count)) {
         type = lorapkt::kTypeGateRace;
@@ -559,6 +757,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8(refusedSeq_);
         o.u8((uint8_t)refused_);
         o.u8(now.health);
+        o.u8(now.detectSum);
     } else {
         type = lorapkt::kTypeGateIdle;
     }

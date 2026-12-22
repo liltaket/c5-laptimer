@@ -247,6 +247,31 @@ int main() {
         CHECK(!core.probe(1, &r) && core.failedDumps == failed + 1);
     }
 
+    // ---- measureAt: any frequency, also with no slot on, and the seats untouched ----
+    {
+        FakeRadio radio;
+        scan::Core core(radio, scan::kDefaultGain, true);
+        core.onSample = record;
+        got.clear();
+        float db = 0;
+        radio.level = 12;
+        CHECK(core.measureAt(5665, &db) && db == 12 && radio.tunedMhz == 5665 && got.empty());
+        CHECK(!core.measureAt(5925, &db) && !core.measureAt(5100, &db) && radio.hops.size() == 1);
+        const uint16_t one[8] = {0, 5800, 0, 0, 0, 0, 0, 0};
+        core.setFrequencies(one);
+        core.cycle(radio.clock);
+        CHECK(core.measureAt(5665, &db) && got.size() == 1);
+        core.cycle(radio.clock);
+        CHECK(radio.tunedMhz == 5800 && got.size() == 2 && got[1].rssi == got[0].rssi);
+        // Its failures do not stop the scan; a scan that has stopped is left alone.
+        radio.failMeasure = true;
+        for (int i = 0; i < 2 * scan::kFailsForErrRf; ++i) CHECK(!core.measureAt(5665, &db));
+        CHECK(core.state() == scan::State::Scan);
+        for (int i = 0; i < scan::kFailsForErrRf; ++i) core.cycle(radio.clock);
+        const size_t hops = radio.hops.size();
+        CHECK(core.state() == scan::State::ErrRf && !core.measureAt(5665, &db) && radio.hops.size() == hops);
+    }
+
     printf("scan core: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

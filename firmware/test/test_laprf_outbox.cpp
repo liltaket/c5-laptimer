@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "laprf_usb.h"
+#include "threshold_finder.h"
 
 namespace {
 
@@ -114,7 +115,7 @@ void passAt(laprf::Core& core, uint64_t t) {
 struct Rig {
     Outbox box;
     Port port{&box};
-    laprf::Core core{port};
+    TestCore core{port};
     Rig() { core.begin(0); }
 };
 
@@ -284,7 +285,7 @@ void passingSizeTests() {
         }
         void frequencies(const uint16_t*) override {}
     } port;
-    laprf::Core core(port);
+    TestCore core(port);
     core.begin(0, true, 0, 3200, true);
     core.setDecoderId(0x5A5B5C5Au);
     uint64_t t = 0x5A5B5C5A5B5C5AULL;

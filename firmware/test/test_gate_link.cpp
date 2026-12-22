@@ -110,6 +110,8 @@ static void testRoundTrip() {
     longer.body[longer.len++] = 0x07;
     CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
           r.power.batPct.value == state.power.batPct.value);
+    pkt.len -= 1;   // before detectSum: pass detection unknown
+    CHECK(decodeReply(pkt, r) && r.detectSum == 0 && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 3;   // before the refused command and the timer's health
     CHECK(decodeReply(pkt, r) && !r.haveRefused && !r.receiverStopped.known && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before the battery percent: from the voltage instead
@@ -395,7 +397,7 @@ static void testRefusalAndHealth() {
     for (unsigned k = 0; k < 256; ++k) CHECK(refusalText((Refusal)k)[0]);
 }
 
-// Waiting passes go before the race session: the command is not done until
+// Waiting passes go before the race session and pass detection: the command is not done until
 // its own reply goes out.
 // A start on its way while the timer restarted is not for the new start.
 static void testStartOfOtherBoot() {
@@ -417,6 +419,15 @@ static void testPassesBeforeRace() {
     p.ack = 1;
     st.accept(p);
     CHECK(st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGateRace);
+
+    // So with pass detection, which must also be known.
+    p.cmd = kCmdGetDetect;
+    p.args[0] = 0;
+    CHECK(!st.answers(p, s));
+    s.detectCurrent = true;
+    CHECK(st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGateDetect);
+    st.addPass(0, 2000, 900);
+    CHECK(!st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGatePasses);
 }
 
 // A base station that starts again names no boot: it gets the passes still
@@ -551,7 +562,11 @@ static void testRace() {
     s.session.changes = 301;
     Reply r = answer(st, poll(9, 0), s);
     CHECK(r.type == lorapkt::kTypeGateStatus && r.haveSaving && r.haveRace && r.raceSum == raceSum(301) &&
-          r.utcMs == s.utcMs);
+          r.utcMs == s.utcMs && !r.utcNtp);
+    s.utcNtp = true;
+    r = answer(st, poll(9, 0), s);
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.utcMs == s.utcMs && r.utcNtp && !r.resting && !r.olderKept);
+    s.utcNtp = false;
     CHECK(raceSum(254) == 255 && raceSum(255) == 1);   // never 0
     s.utcMs = 0;
     s.session.changes = 310;

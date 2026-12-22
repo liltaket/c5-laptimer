@@ -1,10 +1,10 @@
 idf_component_register(
-    SRCS "main.cpp" "radio.cpp" "dump.cpp" "meter.cpp" "scan_core.cpp" "timing.cpp" "rest.cpp" "saving.cpp"
+    SRCS "main.cpp" "radio.cpp" "dump.cpp" "meter.cpp" "scan_core.cpp" "channel_finder.cpp" "detect.cpp" "auto_finder.cpp" "pass_shape.cpp" "detect_json.cpp" "timing.cpp" "rest.cpp" "saving.cpp"
          "laprf_usb.cpp" "laprf_outbox.cpp" "laprf_tcp.cpp" "webui.cpp"
          "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp"
          "eth.cpp" "netname.cpp" "mdns.cpp" "power.cpp" "gps.cpp" "leds.cpp"
          "periph.cpp" "power_logic.cpp" "gps_nmea.cpp" "gps_ubx.cpp" "sx1281.cpp" "lora_air.cpp" "lora_packet.cpp" "gate_link.cpp" "lora.cpp" "hw_json.cpp"
-         "hwapi.cpp" "ledlab.cpp" "signals.cpp" "daylight.cpp" "race.cpp" "race_json.cpp" "form.cpp" "wall_time.cpp"
+         "hwapi.cpp" "ledlab.cpp" "signals.cpp" "daylight.cpp" "race.cpp" "race_json.cpp" "form.cpp" "wall_time.cpp" "ntp.cpp" "ntp_logic.cpp"
          "storage.cpp" "restart.cpp"
          "ota_proto.cpp" "ota_manifest.cpp" "ota_key.cpp" "ota_unpack.cpp" "ota_device.cpp" "ota_esp.cpp"
          "third_party/monocypher/monocypher.c" "third_party/monocypher/monocypher-ed25519.c"
@@ -20,3 +20,8 @@ idf_component_register(
 # run crashed.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_device_polling_transmit"
                       "-Wl,--wrap=esp_panic_handler")
+
+# ntp.cpp looks up one short name, and nothing else does: lwIP's own table, 4
+# names of 256 bytes, would take 1 kB of the static data below the dump bank.
+idf_component_get_property(lwip_lib lwip COMPONENT_LIB)
+target_compile_definitions(${lwip_lib} PRIVATE DNS_TABLE_SIZE=1 DNS_MAX_NAME_LENGTH=32)

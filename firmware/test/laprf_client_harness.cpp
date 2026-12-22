@@ -2,6 +2,7 @@
 // line is one control operation; emitted LapRF frames and tuning changes are
 // returned as TX/F lines, followed by END. No USB or radio is opened.
 #include "laprf_usb.h"
+#include "threshold_finder.h"
 
 #include <cstdlib>
 #include <iomanip>
@@ -58,7 +59,7 @@ int main(int argc, char** argv) {
     }
 
     TestPort port;
-    laprf::Core core(port);
+    TestCore core(port);
     if (liveTimeMode) core.begin(0, true, 5800, 2300, true);
     else core.begin(0);
     port.events.clear();  // Keep startup setup out of the command/reply stream.

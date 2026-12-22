@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "detect.h"
 #include "esp_http_server.h"
 #include "laprf_usb.h"
 #include "mdns.h"
@@ -121,13 +122,20 @@ bool set(const Settings& s, bool persist);
 namespace webui {
 void begin(httpd_handle_t server);   // registers / and /api/...
 // Scan task only:
-void publish(const laprf::Core& core, uint64_t nowUs);
-bool drain(laprf::Core& core, uint64_t nowUs);   // true if it handed over a setting or command
+void publish(const laprf::Core& core, const detect::Detector& detector, uint64_t nowUs);
+// True if it handed over a setting or command.
+bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs);
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
 // Any task. The seats as the scan task last published them; false before it
 // has. *current is false while a setting queued since then is not in them
 // yet.
 bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current);
+// Pass detection as last published, the same way; the mode with the changes
+// queued since then, so that a calibration can follow its mode at once.
+detect::Mode detectMode();
+bool detectSnapshot(detect::Common* common, detect::SeatView (&views)[laprf::kSeats], bool* current);
+// A pass finder change for the scan task; false if it cannot be queued now.
+bool queueChange(const detect::Change& c);
 // Any task. A seat change and then a save, queued for the scan task as the
 // page's POST /api/cmd cmd=slot is (seat 0-7, gain -1 unchanged); false if
 // the queue stayed full.
