@@ -83,38 +83,47 @@ void uploadWrite(const uint8_t* p, size_t n) {
     if (uploading && !error && !reader.feed(p, n)) error = reader.why();
 }
 
-void uploadEnd(uint32_t nowMs) {
-    if (!uploading) return;
+bool uploadEnd() {
+    if (!uploading) return false;
     uploading = false;
     if (!error && !reader.finish()) error = reader.why();
     if (!error) {
         slot.open = false;
-        esp_err_t e = esp_ota_end(slot.handle);   // checks the image as the bootloader will
-        if (e != ESP_OK) error = "the image does not check out on this board";
-        else if (esp_ota_set_boot_partition(slot.part) != ESP_OK) error = "the base station could not switch to it";
+        // Checks the image as the bootloader will.
+        if (esp_ota_end(slot.handle) != ESP_OK) error = "the image does not check out on this board";
     }
     if (error) {
         slot.abort();
         Serial.printf("# base station firmware refused: %s\n", error);
-        return;
+        return false;
     }
-    Serial.printf("# base station firmware %s written: restarting\n", reader.manifest().version);
+    Serial.printf("# base station firmware %s written\n", reader.manifest().version);
+    return true;
+}
+
+void uploadAborted(const char* why) {
+    if (!uploading) return;
+    uploading = false;
+    slot.abort();
+    drop(why);
+}
+
+void start(uint32_t nowMs) {
+    if (esp_ota_set_boot_partition(slot.part) != ESP_OK) return drop("the base station could not switch to it");
     restartDue = true;
     restartAt = nowMs + kRestartMs;
 }
 
-void uploadAborted() {
-    if (!uploading) return;
-    uploading = false;
-    error = "upload interrupted";
-    slot.abort();
+void drop(const char* why) {
+    error = why;
+    Serial.printf("# base station firmware dropped: %s\n", why);
 }
 
 const char* uploadError() { return error; }
 
 bool restarting() { return restartDue; }
 
-void describe(char* out, size_t cap) {
+void describe(bool waits, char* out, size_t cap) {
     const esp_app_desc_t* d = esp_app_get_description();
     char id[17];
     for (int k = 0; k < 8; ++k) snprintf(id + 2 * k, 3, "%02x", d->app_elf_sha256[k]);
@@ -122,8 +131,9 @@ void describe(char* out, size_t cap) {
     snprintf(version, sizeof version, "%s", d->version);
     for (char* c = version; *c; ++c)
         if (*c == '"' || *c == '\\' || (unsigned char)*c < 0x20) *c = '?';
-    snprintf(out, cap, "{\"version\":\"%s\",\"id\":\"%s\",\"on_trial\":%s,\"protocol\":%u}", version, id,
-             onTrial ? "true" : "false", (unsigned)gate::kProtocol);
+    snprintf(out, cap, "{\"version\":\"%s\",\"id\":\"%s\",\"on_trial\":%s,\"protocol\":%u,\"beside\":true,\"waits\":%s,\"refused\":%s%s%s}",
+             version, id, onTrial ? "true" : "false", (unsigned)gate::kProtocol, waits ? "true" : "false",
+             error ? "\"" : "", error ? error : "null", error ? "\"" : "");
 }
 
 }  // namespace selfFlash

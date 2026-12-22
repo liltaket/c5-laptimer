@@ -93,8 +93,10 @@ class DeltaFirst(unittest.TestCase):
                                  built=lambda *_: self.firmware(3, "c", 850_000),
                                  published=lambda _: ("head", latest, packages)), \
                 mock.patch.multiple(ota_package, load_private_key=Key, show=shown.append,
-                                    delta_payload=lambda base, new: bytes(delta_bytes)), \
-                mock.patch.dict(sys.modules, detools=mock.Mock()), mock.patch("builtins.print"):
+                                    patch_from=lambda base, new: os.urandom(delta_bytes),
+                                    smallest=ota_package.quick), \
+                mock.patch.dict(sys.modules, {m: mock.Mock() for m in ("detools", "zopfli", "zopfli.zlib")}), \
+                mock.patch("builtins.print"):
             ota_publish.publish(args)
         return [p[4].hex() for p in ota_package.parse(shown[0]) if p[0] == ota_package.KIND_DELTA]
 
