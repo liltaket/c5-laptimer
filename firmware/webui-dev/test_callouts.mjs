@@ -555,6 +555,26 @@ const TESTS = {
     await t.js(`sendSeats(() => { throw Error("a fault") }).catch(() => {}); 0`); await sleep(100);
     await press("[data-act=start]"); await until("the round", () => t.js("st.race.state === 'running'"));
   },
+  async "a timer that restarts by itself: said, a clean board, and the laps under Earlier sessions"() {
+    const t = await racer("restart", {min: 0, max: 0}), cut = () => t.js(`fetch("/mock/safe?on=0", {method: "POST"}).then(() => 1)`), card = () => t.js("alerts().find(x => x.id === 'restarted')?.text ?? null");
+    await t.js("window.first = boot(); startRace(false)"); await until("laps", () => t.js("session().state === 'running' && raceView().rows.some(r => r.n > 0)"), 30000);
+    await cut(); await until("the timer again", () => t.js("boot() !== first && online()"));
+    same("said", /Earlier sessions/.test(await card()), true); same("no lap on the board", await t.js(`[!/\\d\\.\\d/.test($("rows").textContent), document.querySelectorAll("#rtabs .live").length, document.querySelector("#panel .main").textContent]`), [true, 0, "Start round 1"]);
+    await t.js(`renderLink(); 0`); await until("the card", () => t.js(`!!document.querySelector("[data-act=earlier]")`)); await t.js(`document.querySelector("[data-act=earlier]").click()`);
+    same("the round that was cut", await t.js(`[...document.querySelectorAll(".arch li span:nth-child(2)")].map(e => e.textContent)`), ["1 round"]); same("its laps", await t.js("sessionCsv(earlier()[0]).trim().split('\\n').length > 1"), true); same("read", await card(), null);
+    // Practice, and one that was asked for.
+    await t.js("setMode('practice'); window.first = boot()"); await until("laps in Practice", () => t.js("practiceView().total > 1"), 30000); await cut(); await until("the timer again", () => t.js("boot() !== first && online()"));
+    same("said in Practice", /Earlier sessions/.test(await card()), true); same("kept", await t.js("earlier().map(d => d.rounds.length)"), [0, 1]); same("its CSV", await t.js("/^practice,/m.test(sessionCsv(earlier()[0]))"), true);
+    await t.js("restartAt = -Infinity; window.first = boot(); restartTimer()"); await until("the timer again", () => t.js("boot() !== first && online()")); same("asked for: not said", await card(), null);
+    // Practices leave the races their places.
+    same("places", await t.js(`(() => { for (let i = 0; i < 6; i++) archiveSession({key: "p" + i, saved: i, rank: "laps", rounds: [], pilots: [], passes: [[0, 1, 1]]}); return [archived().filter(d => !d.rounds.length).length, archived().filter(d => d.rounds.length).length]; })()`), [3, 1]);
+  },
+  async "a reload in a long practice keeps the laps the server no longer has"() {
+    const t = await open("long", {mock: serve()}); await until("the race", () => t.js("!!st.race")); const n = () => t.js("passes.filter(p => p.boot === boot() && p.seat === 0 && p.id == null).length");
+    await t.js("addPasses(Array.from({length: 300}, (_, i) => ({boot: boot(), seat: 0, ms: 1 + i * 10, peak: 0}))); 0"); same("before", await n(), 300);
+    await t.js("window.old = 1; setTimeout(() => location.reload(), 0)"); await until("the page again", async () => await t.js("!window.old && !!st?.slots").catch(() => false)); same("after", await n(), 300);
+    same("no race session of it", await t.js("archived().length"), 0);
+  },
   async "a fault in drawing ends no polling"() {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);

@@ -249,7 +249,7 @@ a.pr .v{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .wc{display:grid;grid-template-columns:18px minmax(0,1fr);gap:10px;padding:11px 13px;border:1px solid color-mix(in srgb,var(--k) 55%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--k) 7%,var(--bg));font-size:13px;line-height:1.4;color:var(--ink-2);--k:var(--warn)}
 .wc.bad{--k:var(--stop)}
 .wc svg{color:var(--k);margin-top:1px}
-.wc b{display:block;font-weight:600;color:var(--ink)} .wc p{margin:2px 0 0} .wc a{color:var(--ink);text-underline-offset:3px}
+.wc b{display:block;font-weight:600;color:var(--ink)} .wc p{margin:2px 0 0} .wc a{color:var(--ink);text-underline-offset:3px} .wc button.lnk{margin-left:0;padding-left:0}
 .spop .al{display:flex;flex-direction:column;gap:8px;padding:12px 12px}
 @media (min-width:1100px){
   .spop section{padding:14px 12px} .spop .al{padding:6px} .spop .wc{padding:10px 11px;gap:8px;font-size:12.5px}
@@ -1215,6 +1215,7 @@ async function refresh() {
     s = carry(s);
     next = s.next; st = s; gotAt = performance.now(); reading = !st.race && !raceless();
     if (online()) record();
+    const back = noteRestart();
     recall();
     watchSession();
     noteStart(); noteDropped(); noteSystems();
@@ -1226,6 +1227,7 @@ async function refresh() {
     if (arrange() && view === "settings") renderPilots();
     pushSeats();
     noteRounds(); keepSession(); giveBackMins();
+    if (back) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh);
   } catch (e) { if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
@@ -1244,7 +1246,7 @@ async function refresh() {
 // Passes in, each once and in the timer's order; gives back the new ones.
 function addPasses(list) {
   if (!list.length) return list;
-  const have = new Set(passes.map(p => `${p.boot}:${p.seat}:${p.ms}`)), fresh = list.filter(p => !have.has(`${p.boot}:${p.seat}:${p.ms}`));
+  const at = p => `${p.boot}:${p.seat}:${p.ms}`, have = new Set(passes.map(at)), fresh = list.filter(p => !have.has(at(p)) && have.add(at(p)));
   if (!fresh.length) return fresh;
   const b = fresh.at(-1).boot, now = [...passes, ...fresh];
   passes.splice(0, passes.length, ...now.filter(p => p.boot !== b), ...now.filter(p => p.boot === b).sort((x, y) => x.ms - y.ms));
@@ -2003,7 +2005,7 @@ function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff)
   const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
   return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: utc, rank: S.format.rank, rounds: S.rounds.filter(r => !r.pending).map(r => ({...r, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {}), ...(off[r.n] ? {off: true} : {}), short: isShort(r, b)})),
     pilots: ps.map(p => ({seat: p.seat, name: p.name, mhz: p.mhz, id: p.id, key: p.key})),
-    passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms, x.id])};
+    passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms, x.id]), ...(S.rounds.length ? {} : {minLap: prefs.minLap, maxLap: prefs.maxLap})};
 }
 // Kept in this browser. A copy kept before is added to, never cut: it can hold passes and rounds this page came too late for.
 function archiveSession(data) {
@@ -2019,7 +2021,8 @@ function archiveSession(data) {
     data = {...data, utcOff: data.utcOff ?? had.utcOff, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
     if (alike({...data, saved: 0}, {...had, saved: 0})) return;
   }
-  keepWrite(ARCHIVE, JSON.stringify([data, ...old.filter(d => d !== had)].slice(0, 20)));
+  let n = 0;   // a practice takes no more than three of the places
+  keepWrite(ARCHIVE, JSON.stringify([data, ...old.filter(d => d !== had)].filter(d => d.rounds.length || ++n <= 3).slice(0, 20)));
 }
 let arch = {text: "", list: []};
 function archived() {
@@ -2027,10 +2030,26 @@ function archived() {
   if (text !== arch.text) arch = {text, list: keepJson(ARCHIVE, [])};
   return arch.list;
 }
-const earlier = () => archived().filter(d => d.key !== sessKey() && d.rounds.some(r => r.end_ms != null && !r.off));   // the session that goes on is kept too, but it is not earlier
+// The session that goes on is kept too, but it is not earlier. A round that a restart of the timer cut short counts if
+// someone flew in it, and so does a practice.
+const earlier = () => archived().filter(d => d.key !== sessKey() && (d.rounds.length ? d.rounds.some(r => !r.off && (r.end_ms != null || d.passes.some(x => x[1] >= r.start))) : practiceOf(d)));
+// A practice kept without rounds, as one long round: {rd, laps}, or null when nobody flew a lap. Longer than the maximum lap is a landing.
+const practices = new WeakMap();
+function practiceOf(d) {
+  if (practices.has(d)) return practices.get(d);
+  const rd = {n: 0, final: false, end_by: "mins", mins: 1e6, laps: 0, holeshot: true, min_lap_ms: d.minLap || 0, start: 0, end_ms: null, who: Object.fromEntries(d.pilots.map(p => [p.seat, p]))};
+  const rows = roundView(rd, archCtx(d)).rows.map(r => ({...r, lapAt: r.lapAt.filter(l => l.ms <= (d.maxLap || Infinity))})), laps = rows.reduce((n, r) => n + r.lapAt.length, 0);
+  practices.set(d, laps ? {rd, rows, laps} : null); return practices.get(d);
+}
 // The session is kept as soon as a round has finished, and again when a late pass, a discarded round or a ranking changes it.
 let keptAs = "";
+const KEPT = "c5passes";   // {boot, list}: this timer start's passes as the page was left, for Practice after a reload
 function keepSession(leaving) {
+  if (leaving && boot()) {
+    const had = keepJson(KEPT, null), list = passes.filter(p => p.boot === boot()).map(p => [p.seat, p.ms, p.id]), have = new Set(list.map(([s, ms]) => `${s}:${ms}`));
+    if (had?.boot === boot()) list.push(...had.list.filter(([s, ms]) => !have.has(`${s}:${ms}`)));   // another tab may have more
+    if (list.length) keepWrite(KEPT, JSON.stringify({boot: boot(), list: list.sort((a, b) => a[1] - b[1]).slice(-PASSES_MAX)}));
+  }
   const S = session(); if (!st?.race || !S.rounds.length || behind && !leaving) return;
   const last = S.rounds.findLast(r => r.end_ms != null), first = S.rounds[0].start;
   if (!last && !leaving) return;
@@ -2040,12 +2059,13 @@ function keepSession(leaving) {
 }
 addEventListener("pagehide", () => { if (st) keepSession(true); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && st) keepSession(true); });   // a phone may end a hidden page without a word
-// After a reload: the passes of this session that this browser kept, for the timer no longer has them all.
+// After a reload: the passes since the timer started that this browser kept, for the timer no longer has them all.
 let recalled = "";
 function recall() {
-  const key = st.race && sessKey(); if (!key || key === recalled) return;
+  const key = boot() && sessKey(); if (!key || key === recalled) return;
   recalled = key;
-  if (addPasses((archived().find(d => d.key === key)?.passes || []).map(([seat, ms, id]) => ({boot: boot(), seat, ms, id, peak: 0}))).length && view === "timing") renderTiming();
+  const own = keepJson(KEPT, null);
+  if (addPasses([...own?.boot === boot() ? own.list : [], ...archived().find(d => d.key === key)?.passes || []].map(([seat, ms, id]) => ({boot: boot(), seat, ms, id, peak: 0}))).length && view === "timing") renderTiming();
 }
 const archCtx = d => ({passes: d.passes.map(([seat, ms]) => ({seat, ms, boot: 0})), pilots: d.pilots.map(p => ({key: `s${p.seat}`, ...p})), boot: 0, now: Infinity});
 // Every counted lap of a session, with UTC when the GPS gave the time.
@@ -2053,7 +2073,8 @@ function sessionCsv(d) {
   const ctx = archCtx(d);
   const q = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v;
   const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat,passes_missing"];
-  for (const rd of d.rounds) if (!rd.off) for (const r of roundView(rd, ctx).rows) r.lapAt.forEach((l, i) => lines.push([rd.n, rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
+  const views = d.rounds.length ? d.rounds.filter(rd => !rd.off).map(rd => roundView(rd, ctx)) : [practiceOf(d)].filter(Boolean);
+  for (const {rd, rows} of views) for (const r of rows) r.lapAt.forEach((l, i) => lines.push([rd.n || "practice", rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
     (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || "", rd.short ? 1 : 0].join(",")));
   return "\ufeff" + lines.join("\n") + "\n";   // the mark tells Excel that names are in UTF-8
 }
@@ -2061,7 +2082,7 @@ function download(name, text) {
   const a = Object.assign(document.createElement("a"), {href: URL.createObjectURL(new Blob([text], {type: "text/csv"})), download: name});
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-const csvName = d => `race-${d.utcOff != null && d.rounds[0] ? new Date(d.rounds[0].start + d.utcOff).toISOString().slice(0, 16).replace(/[:T]/g, "-") : new Date(d.saved).toISOString().slice(0, 10)}.csv`;
+const csvName = d => `${d.rounds.length ? "race" : "practice"}-${d.utcOff != null && d.rounds[0] ? new Date(d.rounds[0].start + d.utcOff).toISOString().slice(0, 16).replace(/[:T]/g, "-") : new Date(d.saved).toISOString().slice(0, 10)}.csv`;
 function newSession() {
   const S = session();
   if (S.local) { lastRace = null; roundSel = null; toast("New session started"); return renderTiming(); }
@@ -2192,10 +2213,25 @@ function syncRaceFlow(announceNow = true) {
     else if (view === "settings") renderRaceLocks();
   }
 }
+// The timer started again and nobody asked it to, as when its power went: the round or the practice is gone from it. The
+// page starts anew as well, and says where the laps are. True when it started again.
+let bootWas = null, backAt = -Infinity, restartAt = -Infinity;   // backAt: a restart that was waited for; restartAt: one that was not
+const RESTART_SAY_MS = 600000;
+function noteRestart() {
+  const b = boot(), was = bootWas; if (!b) return false;
+  bootWas = {boot: b, off: !!power()?.turning_off};
+  if (!was || was.boot === b) return false;
+  const asked = was.off || restarting || updating() || performance.now() - backAt < 20000;
+  if (!asked && (lastSess?.race.rounds.length || passes.some(p => p.boot === was.boot))) restartAt = performance.now();
+  roundSel = sheetSeat = zoomed = ending = null; return true;
+}
 // Seen on each answer: the GPS time, a session to keep before a timer restart or a new session loses it, and format/error updates.
 function watchSession() {
   if (lastSess && lastSess.boot !== boot()) {   // the timer restarted: its session is gone, this page still has it
-    archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff)); lastSess = null; utcOff = null;
+    archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff));
+    const cut = busyState(lastSess.state) && lineups[`${lastSess.boot}:${lastSess.race.session}`]?.r[lastSess.n]?.h;   // the heat that was up flies again
+    if (Number.isInteger(cut) && prefs.heats[cut]) { prefs.heatNext = cut; savePrefs(); }
+    lastSess = null; utcOff = null;
     prevEff = null;
   }
   if (st?.timer?.utc != null) utcOff = st.timer.utc - st.timer.now;
@@ -2217,7 +2253,7 @@ function watchSession() {
   const n = S.rounds.at(-1)?.n ?? 0;
   const prevFk = lastSess?.fk;
   const fk = JSON.stringify(S.format) + JSON.stringify(st.timer.laprf ?? null) + (st.cmd?.error || "");   // changed by another phone, LiveTime came or went, a command was lost
-  lastSess = {boot: boot(), n, state: S.state, race: S, pilots: racePilots(), utcOff, fk};
+  lastSess = {boot: boot(), n, state: S.state, race: S, pilots: S.rounds.length ? racePilots() : seatsOn().map(i => seatPilot(i)), utcOff, fk};
   if (newSess || (prevFk && prevFk !== fk)) {
     if (view === "timing" && mode === "race") renderTiming();
     else if (view === "settings") renderRaceLocks();
@@ -2296,7 +2332,7 @@ function drawSessionHead() {
       <span class="faint">${utcOff != null ? "Times in UTC from the GPS." : "No GPS time yet: the CSV has the timer's own times."}</span></div>
     ${before.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${before.map(d => {
       const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
-      return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${esc(d.key)}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
+      return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length ? `${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}` : `Practice, ${practiceOf(d).laps} laps`}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${esc(d.key)}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
 }
 const stepper = (attrs, val, what, least = false, most = false) => `<div class="step"><button ${attrs} data-d="-1" aria-label="Less ${what}" ${least ? "disabled" : ""}>−</button><span class="t">${val}</span><button ${attrs} data-d="1" aria-label="More ${what}" ${most ? "disabled" : ""}>+</button></div>`;
 // The race's large button stays where it is and changes what it does, so a double tap, or the finger still on it, would
@@ -2939,6 +2975,8 @@ function alerts() {
       if (modemDown()) add("modem", "bad", "The base station's radio has stopped", "Unplug it and plug it in again.");
       else add("link", "bad", "The timer is not heard", "Check that it is on, or move closer.");
     }
+    const ago = performance.now() - restartAt;
+    if (ago < RESTART_SAY_MS) add("restarted", "warn", "The timer restarted", earlier().length ? `The laps are in <button class="lnk" data-act="earlier">Earlier sessions</button>` : "", {float: ago < 60000, now: true});
     if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}, or it misses laps.`);
     if (dropped.n && performance.now() - dropped.at < DROPPED_MS) add("dropped", "warn", `${dropped.n} ${dropped.n > 1 ? "passes were" : "pass was"} lost`, "", {float: performance.now() - dropped.at < 60000});
     if (online() && pw) {
@@ -5217,7 +5255,7 @@ function renderRestart() {
 // The timer started again after an update: a new run.
 function restarted() {
   if (!awaitingRestart) return;
-  awaitingRestart = false; tmr = null; hw = null;
+  awaitingRestart = false; tmr = null; hw = null; backAt = performance.now();
   if (view === "settings") { renderSettings(); const m = $("fwmsg"); if (m) { m.textContent = "The timer is back after the update. Check the running firmware above."; m.className = "note ok"; } pollHw(); }
 }
 
@@ -5321,6 +5359,11 @@ document.addEventListener("click", e => {
     if (a === "start") startRace(false);
     else if (a === "final") startRace(true);
     else if (a === "abort") stopRace("abort");
+    else if (a === "earlier") {
+      restartAt = -Infinity; archOpen = true; roundSel = "session";
+      if (view === "timing" && mode === "race") renderTiming(); else document.querySelector("[data-nav=race]").click();
+      $("archbox")?.scrollIntoView({block: "center"}); renderLink();
+    }
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
     else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
