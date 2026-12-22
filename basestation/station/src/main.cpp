@@ -14,7 +14,8 @@
 //
 // Its own firmware (self_flash.h): POST /api/station/firmware uploads a
 // package, written into the other app slot, and the base station restarts
-// into it. GET /api/station says what it runs.
+// into it, next to the timer's update once that is done (self_turn.h).
+// GET /api/station says what it runs.
 //
 // The board's LED blinks cyan during either update (status_led.h).
 //
@@ -47,6 +48,7 @@
 #include "ota_update.h"
 #include "page.h"
 #include "self_flash.h"
+#include "self_turn.h"
 #include "status_led.h"
 #include "laprf_gate.h"
 #include "usb_guard.h"
@@ -88,6 +90,7 @@ public:
 
 base::Link station;
 base::Updater updater(station, ota::kPublicKey);
+selfUpdate::Turn turn;   // loop()'s: the base station's own new image
 otaStore::Store package;
 bool haveStore = false;
 const char* uploadError = nullptr;
@@ -294,9 +297,9 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         wifiMode = m;
         prefs.putUChar("wifi", (uint8_t)m);
     }
-    char net[128], repairs[96], laprf[160], firmware[128];
+    char net[128], repairs[96], laprf[160], firmware[240];
     usbNet::describe(net, sizeof net);
-    selfFlash::describe(firmware, sizeof firmware);
+    selfFlash::describe(turn.waits(), firmware, sizeof firmware);
     usbGuard::describe(repairs, sizeof repairs);
     laprfGate::describe(laprf, sizeof laprf);
     int n = snprintf(out, cap,
@@ -393,35 +396,58 @@ void uploadDone() {
 }
 
 // POST /api/station/firmware, a multipart upload: the base station's own
-// firmware into its other app slot; it restarts into it once the answer is out.
-// Not while the timer's update or a race runs: writing the flash holds both
-// tasks up, and the restart drops LapRF clients.
+// firmware into its other app slot; it restarts into it once the answer is
+// out, or, next to the timer's update, once the timer has kept its own
+// (self_turn.h). Not while a race runs or the timer's pieces are sent: each
+// flash erase holds both tasks up, and the restart drops LapRF clients.
 const char* selfRefused = nullptr;
+uint32_t selfFrom = 0;
+const char* selfAgainst(bool begins = false) {
+    Shared shared;
+    const char* race = station.raceHold();
+    return begins ? turn.begin(updater.step(), race) : turn.against(updater.step(), race);
+}
+// What is written and may start now does; one that may not is dropped.
+void selfStep(uint32_t now) {
+    selfUpdate::Turn::Go go;
+    const char* why = nullptr;
+    {
+        Shared shared;
+        go = turn.step(updater.step(), station.raceHold(), &why);
+        if (go == selfUpdate::Turn::Go::Drop) updater.note(now, "base station: its new image dropped, it stays as it is");
+        if (go == selfUpdate::Turn::Go::Start) updater.note(now, "base station: restarts into its new image");
+    }
+    if (go == selfUpdate::Turn::Go::Start) selfFlash::start(now);
+    if (go == selfUpdate::Turn::Go::Drop) selfFlash::drop(why);
+}
 void uploadFirmware() {
     HTTPUpload& u = web.upload();
     switch (u.status) {
-    case UPLOAD_FILE_START: {
-        Shared shared;
-        selfRefused = updater.active() ? "the timer's update is running" : station.raceHold();
+    case UPLOAD_FILE_START:
+        selfRefused = selfFlash::restarting() ? "it restarts into its new firmware" : selfAgainst(true);
+        selfFrom = millis();
         if (!selfRefused) selfFlash::uploadStart();
         break;
-    }
     case UPLOAD_FILE_WRITE:
+        if (!selfRefused && (selfRefused = selfAgainst())) selfFlash::uploadAborted(selfRefused);
         if (!selfRefused) selfFlash::uploadWrite(u.buf, u.currentSize);
         statusLed::tick(millis(), !selfRefused);   // the upload holds the loop
         break;
     case UPLOAD_FILE_END: {
-        if (selfRefused) break;
-        {   // one may have started during the upload
+        if (selfRefused || !selfFlash::uploadEnd()) break;
+        turn.written();
+        uint32_t now = millis();
+        char line[64];
+        snprintf(line, sizeof line, "base station: its new image written in %.1f s", (now - selfFrom) / 1000.0f);
+        {
             Shared shared;
-            selfRefused = updater.active() ? "the timer's update is running" : station.raceHold();
+            updater.note(now, line);
         }
-        if (selfRefused) selfFlash::uploadAborted();
-        else selfFlash::uploadEnd(millis());
+        selfStep(now);   // a race may have started, or the timer's update ended, during the upload
         break;
     }
     case UPLOAD_FILE_ABORTED:
-        if (!selfRefused) selfFlash::uploadAborted();
+        if (!selfRefused) selfFlash::uploadAborted("upload interrupted");
         break;
     }
 }
@@ -434,7 +460,7 @@ void firmwareDone() {
         snprintf(text, sizeof text, "{\"ok\":false,\"error\":\"%s\"}", why);
         web.send(400, "application/json", text);
     } else {
-        web.send(200, "application/json", "{\"ok\":true}");
+        web.send(200, "application/json", turn.waits() ? "{\"ok\":true,\"waits\":true}" : "{\"ok\":true,\"waits\":false}");
     }
 }
 
@@ -596,6 +622,7 @@ void loop() {
         modemReady = modemConfigured;
     }
     for (Line l; xQueueReceive(said, &l, 0);) Serial.printf("%s\n", l.text);
+    selfStep(now);
     selfFlash::loop(now, modemReady);
     statusLed::tick(now, updating || selfFlash::restarting());
     fromUsb();

@@ -103,6 +103,8 @@ public:
     size_t logText(char* out, size_t cap) const;
     void restoreLog(const char* text);
     uint32_t logSerial() const { return logSerial_; }
+    // A line about the base station's own update, which may go on next to this one (self_turn.h).
+    void note(uint32_t nowMs, const char* text) { log(nowMs, "%s", text); }
 
     // GET: the state; POST: action=start|cancel.
     int api(const char* method, const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);

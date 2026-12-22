@@ -266,8 +266,18 @@ Firmware → **Base station**. Each station build writes a signed
 timer's. The station writes it to its other app slot and restarts into it.
 It keeps the new firmware once it has run 30 s and set up the modem's radio.
 One that does not get that far is
-undone by the bootloader at its next restart. It refuses an upload while the
-timer's update or a race runs, also one that starts during the upload. The modem is not updated this way.
+undone by the bootloader at its next restart. It refuses an upload while a
+race runs, also one that starts during the upload. The modem is not updated this way.
+
+Writing it takes about 20 s (18.5 s measured), about as long as the timer
+needs once it has every piece. So the base station takes its own firmware
+from the timer's **Check** step on (not before: each flash erase holds its
+radio up for tens of ms), and restarts into it only once the timer's new
+firmware is kept. If that fails, or a race has started by then, it drops its
+own and stays as it is (`common/self_turn.h`). A power cut while it waits
+changes nothing either: it starts its old firmware. In `GET /api/station`,
+under `firmware`, `beside` says it can do this, `waits` that a written image
+waits for the timer, and `refused` why the last one was dropped.
 
 ## Offline voice pack and pilot clips (shared `spiffs` partition)
 

@@ -8,7 +8,9 @@
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {spawn} from "node:child_process";
-import {mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {deflateSync} from "node:zlib";
 import http from "node:http";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
@@ -17,6 +19,7 @@ const DIR = import.meta.dirname, PORT = 20000 + process.pid % 100 * 120, MOCK = 
 const page = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8");
 const end = page.lastIndexOf("}\n</script>");   // the page's script is one block: a way in for the test
 const PAGE = page.slice(0, end) + "window.X = c => eval(c); if (/quiet/.test(location.search)) { window.realAnnounce = announce; announce = () => {}; }\n" + page.slice(end);
+const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/", "/mock/published/");   // ?published: from the mock, not GitHub
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), "callouts-"));
 // A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
@@ -25,7 +28,7 @@ function serve(...args) {
   const i = mocks.length; tags.push("one");
   mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore"}));
   servers.push(http.createServer((req, res) => {
-    if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(PAGE);
+    if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE);
     req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy()));
   }).listen(PORT + i, "127.0.0.1"));
   return i;
@@ -34,7 +37,27 @@ serve();   // 0: for the tests that do not race
 const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
   `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
   "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore"});
+async function tidy() {   // Chrome writes to its profile, up to 170 MB, until it has ended
+  const gone = chrome.exitCode ?? chrome.signalCode ?? new Promise(r => chrome.once("exit", r)); chrome.kill(); mocks.forEach(m => m.kill()); await gone;
+  rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+}
 process.on("exit", () => { chrome.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
+for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
+process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
+// Update packages as firmware/tools/ota_package.py makes them, but not signed: the mock does not look.
+const OLD = "a31ed396d1626379", OLDER = "0b0b0b0b0b0b0b0b", NEW = "1111111111111111", GATE = "2222222222222222";   // the timer's build in the mock, one before it, and the new ones
+const PUB = join(profile, "published");
+function published() {
+  const image = Buffer.alloc(3000, 7); image.writeUInt16LE(9, 12);   // an ESP32-S3's
+  const part = (id, from, payload) => { const m = Buffer.alloc(196); m.write("C5U1"); m[4] = from ? 2 : 1; m.writeUInt32LE(image.length, 8); m.writeUInt32LE(payload.length, 12); createHash("sha512").update(image).digest().copy(m, 16, 0, 32); m.write(from || "", 84, "hex"); m.write(id, 92, "hex"); m.write("9.0.0", 100); return Buffer.concat([m, payload]); };
+  const pack = (...parts) => Buffer.concat([Buffer.from("C5UP"), Buffer.from([1, parts.length, 0, 0]), ...parts]), whole = deflateSync(image);
+  const timer = pack(part(NEW, "", Buffer.alloc(300000)), part(NEW, OLD, Buffer.alloc(40000)), part(NEW, OLDER, Buffer.alloc(30000))), gate = pack(part(GATE, "", whole));
+  mkdirSync(join(PUB, "packages"), {recursive: true}); writeFileSync(join(PUB, "packages", "timer.c5u"), timer); writeFileSync(join(PUB, "packages", "gate.c5u"), gate);
+  const v = {version: "9.0.0", date: "2026-12-22T00:00:00Z", notes: "One thing", protocol: 1};
+  writeFileSync(join(PUB, "latest.json"), JSON.stringify({...v, id: NEW, package: "packages/timer.c5u", bytes: timer.length, min_station_protocol: 1, history: [{...v, id: NEW}, {...v, version: "1.2.3", id: OLD}, {...v, version: "1.2.2", id: OLDER}],
+    parts: [{kind: "full", bytes: 300000}, {kind: "delta", from: OLD, bytes: 40000}, {kind: "delta", from: OLDER, bytes: 30000}], station: {...v, id: GATE, package: "packages/gate.c5u", bytes: gate.length, min_timer_protocol: 1, history: [{...v, id: GATE}]}}));
+}
+published();
 async function until(what, f, ms = 15000) {
   let why = "";
   for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const v = await Promise.resolve().then(f).catch(e => { why = e.message; }); if (v) return v; }
@@ -130,6 +153,17 @@ async function racer(host, {min = 2, max = 5, args = [], random, pace = 1, ...re
   await until("silence", () => t.js("!trying")).catch(() => {}); await t.js("HEARD.length = TIMES.length = SENT.length = 0");
   return t;
 }
+// The base station's page with an update for both devices.
+async function updater(host) {
+  const mock = serve("--gate", "--published", PUB), at = `http://127.0.0.1:${MOCK + mock}`, get = path => fetch(at + path).then(r => r.json()).catch(() => null);
+  await until("the mock", () => get("/api/ota")); for (const k of ["modem", "heard", "race", "github"]) await fetch(`${at}/mock/station?${k}_s=0.5`, {method: "POST"});
+  const t = await open(`update-${host}`, {mock, path: "?published#update"}), hero = () => t.js("$('uphero')?.innerText || ''"), station = async () => (await get("/api/station"))?.firmware ?? {}, ota = async () => await get("/api/ota") ?? {};
+  return {t, hero, station, ota, mock: what => fetch(`${at}/mock/${what}`, {method: "POST"}),
+    press: async () => { await until("Update both", () => t.js("!!$('upbtns')?.querySelector('[data-act=fwboth]:enabled')")); await t.js("document.querySelector('[data-act=fwboth]').click()"); },
+    both: async () => {
+      await until("both said to be new", async () => /Both the base station and the timer now run 9.0.0/.test(await hero()), 60000); await until("both new", async () => (await station()).id === GATE && (await ota()).timer?.id === NEW);
+    }};
+}
 // Anna on R1 and Erik on R2, the other channels off; SENT has the commands from then on.
 async function twoPilots(host, path) {
   const t = await open(host, {mock: serve(), path}); await t.tap();
@@ -213,6 +247,33 @@ const TESTS = {
     const old = await t.js(`{ const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - performance.now() - 200), n: 0, peak: 0}, age = timerNow() - p.ms; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); age < MAX_AGE_MS ? CALLED.length : "too old to tell" }`);
     same("said", old, 0);
   },
+  async "Update both: only the timer's part goes up, and the base station takes its own image meanwhile"() {
+    const u = await updater("both"); await u.mock("station?upload_s=5"); await u.press();
+    const at = await until("the base station's image", () => u.t.js("besidePct != null && ota.step"), 30000); same("while the timer checks and tries its own", ["verify", "reboot", "confirm"].includes(at), true);
+    same("no Cancel meanwhile", await u.t.js("document.querySelector('[data-act=upcancel]').disabled"), true); same("said", /The base station updates meanwhile/.test(await u.hero()), true);
+    await until("it is there", async () => (await u.station()).waits); same("one part went up", (({bytes, parts}) => ({bytes, parts}))((await u.ota()).package), {bytes: 8 + 196 + 40000, parts: [{kind: "delta", from: OLD, bytes: 40000}]});
+    same("still answered for", await u.t.js("reachable"), true); await u.both();
+  },
+  async "Update both: the timer goes back to its firmware, and the base station keeps its own too"() {
+    const u = await updater("back"), was = await u.station(); await u.press(); await until("the base station's image", async () => (await u.station()).waits, 30000);
+    await u.mock("ota?fail=confirm"); await until("the timer's end", async () => (await u.ota()).step === "failed"); await until("said", async () => /Not updated/.test(await u.hero())); await sleep(1500);
+    same("the base station", await u.station(), {...was, refused: "the timer did not keep its new firmware"}); same("the note", /The base station is left as it is/.test(await u.t.js("$('upnote').textContent")), true);
+    // Another build on the timer now: the package there has nothing for it, and is fetched again.
+    await u.mock(`ota?timer=${OLDER}`); await until("the timer's other build", () => u.t.js(`ota?.timer?.id === "${OLDER}" && !ota.timer.update_mode`)); await u.press(); await u.both(); same("its own part", (await u.ota()).package.parts, [{kind: "delta", from: OLDER, bytes: 30000}]);
+  },
+  async "Update both: a page loaded again while the base station's image waits goes on"() {
+    const u = await updater("again"); await u.press(); await until("the base station's image", async () => (await u.station()).waits, 30000); await u.t.js("location.reload()"); await sleep(500);
+    await until("the update again", async () => /of 2/.test(await u.hero())); await u.both();
+  },
+  async "Update both: a race that has begun when the timer is done keeps the base station's firmware, and it says so"() {
+    const u = await updater("race"), was = await u.station(); await u.press(); await until("the base station's image", async () => (await u.station()).waits, 30000); await u.mock("laprf?client=1&race=2");
+    await until("why not", () => u.t.js("/The timer now runs 9.0.0. The base station was not updated: LiveTime runs a race/i.test($('upnote').textContent)"), 30000); same("the base station", (await u.station()).id, was.id);
+    await u.mock("laprf?client=0&race=0"); await until("its own button", () => u.t.js("/^Update base station to 9.0.0/.test($('upbtns').textContent) && !$('upbtns').querySelector('.btn').disabled"));
+  },
+  async "Update both: an older base station gets its image after the timer"() {
+    const u = await updater("older"); await u.mock("station?beside=0"); await u.t.js("stn = null"); await until("an older one", () => u.t.js("stn?.firmware && !stn.firmware.beside")); await u.press();
+    await until("the timer is on trial", async () => (await u.ota()).step === "confirm", 30000); await sleep(1000); same("nothing sent meanwhile", await u.t.js("[ahead, besidePct, fwChain.beside ?? null]"), [null, null, null]); await u.both();
+  },
   async "a tab left open over a firmware update takes the new page"() {
     const mock = serve(), t = await open("update", {mock}); await t.js("window.before = 1; typeof openedTag === 'undefined' || openedTag"); await sleep(600);
     tags[mock] = "two"; await t.js("run = -1"); await until("the new page", async () => !await t.js("window.before").catch(() => 1), 5000);
@@ -255,7 +316,7 @@ const TESTS = {
   },
   async "start call: a latest delay of 1 is true, and of 0 there is only the tone"() {
     const t = await racer("one", {min: 0, max: 1}); await t.js("startRace(false)"); const times = await tone(t); same("said", times[0][0], "In less than 1."); inTime(times, 1);
-    const o = await racer("nodelay", {min: 0, max: 0}); await o.js("startRace(false)"); same("heard and tone", (await tone(o)).map(x => x[0]), ["tone"]); same("sent", await o.js("SENT"), ["cmd=start"]);
+    const o = await racer("nodelay", {min: 0, max: 0}); await o.js("startRace(false)"); same("heard and tone", (await tone(o)).map(x => x[0]), ["tone"]); same("sent", await o.js("SENT.map(x => x.replace(/&by=\\d+$/, ' in time'))"), ["cmd=start in time"]);
   },
   async "start call: earliest delay 0, the longest wait is still less than the number"() {
     const t = await racer("zero", {min: 0, max: 5, random: 0.9999}); await t.js("startRace(false)"); const times = await tone(t);
@@ -277,7 +338,7 @@ const TESTS = {
   },
   async "start call: callouts off, only the tone after the timer's own delay"() {
     const t = await racer("off"); await t.js("prefs.callouts.on = false; startRace(false)");
-    same("heard and tone", (await tone(t)).map(x => x[0]), ["tone"]); same("sent", await t.js("SENT"), ["cmd=start"]);
+    same("heard and tone", (await tone(t)).map(x => x[0]), ["tone"]); same("sent", await t.js("SENT.map(x => x.replace(/&by=\\d+$/, ' in time'))"), ["cmd=start in time"]);
   },
   async "a round stopped just as it starts: the next, with the same number, is called and has its tone"() {
     const t = await racer("again", {random: 0}); await t.js("startRace(false)"); await until("staged", () => t.js("session().state === 'staged'"));
@@ -424,23 +485,79 @@ const TESTS = {
   },
   async "a finger: the button that takes over from the one pressed is not pressed too"() {
     const t = await open("finger", {mock: serve(), path: "?mode=race&quiet"}); await t.phone(); const race = () => t.js("({state: session().state, rounds: session().rounds.length})");
-    await t.js(`command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=3&delay_max=3&auto=0")`); await until("the format", () => t.js("fmtNow().laps === 9"));
+    const delay = async s => { await t.js(`command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=${s}&delay_max=${s}&auto=0")`); await until("the format", () => t.js(`fmtNow().laps === 9 && fmtNow().delay_max === ${s}`)); };
+    const seen = () => until("the button on screen a while", () => t.js("performance.now() - mainAt > 800")); await delay(8);   // long enough for a slow computer
     // Start turns into Cancel start under a double tap, however slow; a tap that means it still cancels.
     for (const gap of [120, 300]) {
-      const at = await t.touch("[data-act=start]"); await sleep(gap); await t.touch(at);
-      await until("the start", async () => (await race()).state === "staged"); await sleep(1200); same(`a double tap, ${gap} ms`, (await race()).state, "staged");
-      await t.touch("[data-act=abort]"); await until("the start cancelled", async () => (await race()).state === "idle"); await until("Start again", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await sleep(900);
+      await seen(); const at = await t.touch("[data-act=start]"); await sleep(gap); await t.touch(at);
+      await until("the start", async () => (await race()).state === "staged"); await sleep(1200); same(`a double tap, ${gap} ms`, (await race()).state, "staged"); await seen();
+      await t.touch("[data-act=abort]"); await until("the start cancelled", async () => (await race()).state === "idle"); await until("Start again", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')"));
     }
     // A start that waited for its channels: the button said Cancel start all along, so it counts as soon as the round is staged.
-    await t.js(`{ const real = fetch; window.fetch = async (u, o) => { if (/cmd=slot/.test(o?.body || "")) await new Promise(r => setTimeout(r, 900)); return real(u, o); }; } flipUse(raceSeats()[0]);
+    await t.js(`{ const real = fetch; window.fetch = async (u, o) => { if (/cmd=slot/.test(o?.body || "")) await new Promise(r => setTimeout(r, 2000)); return real(u, o); }; } flipUse(raceSeats()[0]);
       window.SAID = []; new MutationObserver(() => { const b = $("panel").querySelector(".main")?.textContent; if (b !== SAID.at(-1)) SAID.push(b); }).observe($("panel"), {childList: true, subtree: true, characterData: true, attributes: true}); 0`);
-    await t.touch("[data-act=start]"); await until("the start after its channels", async () => (await race()).state === "staged" && await t.js("!!$('panel').querySelector('[data-act=abort]')")); await t.touch("[data-act=abort]");
-    await until("it cancelled", async () => (await race()).state === "idle", 2500); same("what the button said", (await t.js("SAID")).slice(0, 3), ["Cancel start", "Starting…", "Cancel start"]);
-    await until("Start once more", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await sleep(900);
+    await seen(); await t.touch("[data-act=start]"); await until("the start after its channels", async () => (await race()).state === "staged" && await t.js("!!$('panel').querySelector('[data-act=abort]')")); await t.touch("[data-act=abort]");
+    await until("it cancelled", async () => (await race()).state === "idle", 2500); same("what the button said", await t.js("SAID.slice(SAID.indexOf('Cancel start')).slice(0, 3)"), ["Cancel start", "Starting…", "Cancel start"]);
+    await until("Start once more", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await seen(); await delay(3);
     // Hold to stop turns into Start under the finger that holds it.
     const n = (await race()).rounds; await t.touch("[data-act=start]"); await until("the round", async () => (await race()).state === "running"); await sleep(900);
     await t.touch("[data-hold=stop]", 300); await sleep(600); same("let go too early", (await race()).state, "running");
     await t.touch("[data-hold=stop]", 1500); await sleep(1500); same("held, then let go", await race(), {state: "idle", rounds: n + 1});
+  },
+  async "a finger on a page that is busy: a tap counts from when the finger came down"() {
+    const i = serve(), t = await open("busy", {mock: i, path: "?mode=race&quiet"}); await t.phone(); const state = async () => (await (await fetch(`http://127.0.0.1:${MOCK + i}/api/state`)).json()).race.state;
+    await t.js(`window.busy = ms => { const t = performance.now(); while (performance.now() - t < ms); }; command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=9&delay_max=9&auto=0")`); await until("the format", () => t.js("fmtNow().delay_max === 9"));
+    const again = async () => { await until("the button on screen a while", () => t.js("performance.now() - mainAt > 800")); await t.touch("[data-act=abort]"); await until("the start cancelled", () => t.js("session().state === 'idle' && !!$('panel').querySelector('[data-act=start]:enabled') && performance.now() - mainAt > 800")); };
+    // Busy once Cancel start is on screen, and the second tap within that.
+    let at, quick = false;
+    for (let i = 0; i < 6 && !quick; i++) {   // on a slow computer the second tap can come too late to be one of a double tap
+      at = await t.touch("[data-act=start]"); const shown = await until("Cancel start", () => t.js("$('panel').querySelector('[data-act=abort]') && Number.isFinite(mainAt) && mainAt")), long = t.js("busy(1200)"); await sleep(100); await t.touch(at); await long; await sleep(600);
+      quick = await t.js(`pressAt - ${shown} < TURN_MS`);   // the start itself may still be on its way
+      const on = await until("staged, or called off", async () => await state() === "staged" ? "staged" : await t.js("!startWait && !raceSent && session().state === 'idle' && performance.now() - mainAt > 800") && "called off");
+      if (quick) same("busy after it is drawn", on, "staged"); if (on === "staged") await again();
+    }
+    same("a second tap within that", quick, true);
+    // Busy before it is: the finger still taps Start, however late.
+    await t.js(`{ const o = new MutationObserver(() => { if ($("panel").querySelector("[data-act=abort]")) { o.disconnect(); busy(2000); } }); o.observe($("panel"), {childList: true, subtree: true, attributes: true}); }`);
+    at = await t.touch("[data-act=start]"); await until("staged", async () => await state() === "staged"); await sleep(1200); await t.touch(at); await sleep(600);
+    same("busy before it is drawn", await state(), "staged"); await again();
+    // Hold to stop, let go early: the page hears of it late.
+    await t.js(`command("cmd=start&delay=0")`); await until("the round", () => t.js("!!$('panel').querySelector('[data-hold=stop]')")); at = await t.touch("[data-hold=stop]", 100); await sleep(600);
+    await Promise.all([t.touch(at, 300), sleep(100).then(() => t.js("busy(1500)"))]); await sleep(800); same("a short hold", await state(), "running");
+    await Promise.all([t.touch(at, 900), sleep(100).then(() => t.js("busy(1500)"))]); await until("a whole hold stops it", async () => await state() === "idle", 3000);
+    // Practice's Stop, twice.
+    const p = await open("busy-practice", {mock: serve()}); await p.phone(); await until("laps", () => p.js("practiceView().active")); await p.js("window.busy = ms => { const t = performance.now(); while (performance.now() - t < ms); }");
+    quick = false;
+    for (let i = 0; i < 6 && !quick; i++) {
+      await sleep(800); at = await p.touch("#p-stop"); await until("stopped", () => p.js("stoppedAt() != null")); const first = await p.js("lastPress.pstop"), long = p.js("busy(1200)"); await sleep(100); await p.touch(at); await long; await sleep(300);
+      quick = await p.js(`pressAt - ${first} < TURN_MS`); if (quick) same("stays stopped", await p.js("stoppedAt() != null"), true);
+    }
+    same("a second Stop within that", quick, true);
+  },
+  async "a finger on Starting…: Cancel start, back under it on a busy page, is not pressed"() {
+    const i = serve(), t = await open("starting", {mock: i, path: "?mode=race&quiet"}); await t.phone(); const main = act => t.js(`!!$("panel").querySelector(".main[data-act=${act}]:enabled") && performance.now() - mainAt > 800`);
+    await t.js(`command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=9&delay_max=9&auto=0")`); await until("the format", () => t.js("fmtNow().delay_max === 9"));
+    // Channels take 150 ms; the start is answered once the finger is down on Starting…, and the page is busy from when Cancel start is back.
+    await t.js(`{ const real = fetch, wait = ms => new Promise(r => setTimeout(r, ms)); let said = "";
+      window.fetch = async (u, o) => { const b = o?.body || ""; if (/cmd=slot/.test(b)) await wait(150); if (/cmd=start/.test(b)) { while (!window.down) await wait(5); await wait(50); } return real(u, o); };
+      document.addEventListener("pointerdown", e => { if (e.target.closest(".main")?.textContent === "Starting…") window.down = performance.now(); }, true);
+      document.addEventListener("click", e => { if (window.down) window.landed = e.target.closest(".main")?.dataset.act; }, true);
+      new MutationObserver(() => { const b = $("panel").querySelector(".main")?.textContent; if (b === said) return; if (b === "Cancel start" && said === "Starting…") { const t = performance.now(); while (performance.now() - t < 1300); } if (b === "Cancel start" && !window.shown) window.shown = performance.now(); said = b; }).observe($("panel"), {childList: true, subtree: true, characterData: true, attributes: true}); 0; }`);
+    let tried = false;
+    for (let n = 0; n < 8 && !tried; n++) {   // on a slow computer the second tap can come too late, or be over too soon
+      await until("Start", () => main("start")); await t.js("window.down = window.shown = window.landed = 0; flipUse(raceSeats()[0])"); const at = await t.touch("[data-act=start]");
+      await until("Starting…", () => t.js(`$("panel").querySelector(".main")?.textContent === "Starting…"`)); await t.touch(at, 250); await sleep(1700);
+      tried = await t.js(`landed === "abort" && down - shown < TURN_MS`); const on = await t.js("session().state");
+      if (tried) same("the start", on, "staged");
+      if (on === "staged") { await until("Cancel start", () => main("abort")); await t.touch("[data-act=abort]"); await until("idle", () => t.js("session().state === 'idle'")); }
+    }
+    same("a second tap that landed late", tried, true);
+    // A browser whose events have another clock: Start and Hold to stop work all the same.
+    for (const clock of ["Date.now()", "0"]) {
+      await t.js(`Object.defineProperty(Event.prototype, "timeStamp", {configurable: true, get: () => ${clock}}); command("cmd=start&delay=0")`); await until("the round", () => t.js("session().state === 'running'")); await sleep(800);
+      await t.touch("[data-hold=stop]", 1000); await until("held to stop", () => t.js("session().state === 'idle'"), 3000);
+      await until("Start", () => main("start")); await t.touch("[data-act=start]"); await until("the start", () => t.js("session().state === 'staged'"), 3000); await until("Cancel start", () => main("abort")); await t.touch("[data-act=abort]"); await until("idle", () => t.js("session().state === 'idle'"), 3000);
+    }
   },
   async "a phone: laps on screen in a race with heats, whole lap lists, solid buttons, room for the notch, and Back in Settings"() {
     const t = await open("phone", {mock: serve(), path: "?mode=race&quiet"}); await t.phone(); const top = s => t.js(`document.querySelector("${s}").getBoundingClientRect().top + scrollY`);
@@ -564,6 +681,7 @@ const TESTS = {
     await t.js(`{ const real = fetch; window.HOLD = /cmd=start/; window.HELD = 0; window.GIVEN = 0; window.fetch = (u, o) => !HOLD?.test(o?.body || "") ? real(u, o) : (HELD++, new Promise((_, no) => o.signal?.addEventListener("abort", () => { GIVEN++; no(o.signal.reason); }))); }`);
     await press("[data-act=start]"); await until("the request", () => t.js("HELD === 1")); await until("the page to say so", () => t.js("!raceSent"), 12000);
     same("given up", [await t.js("GIVEN"), await t.js("!$('toast').hidden"), await main()], [1, true, "Start round 1"]);
+    await t.js("HOLD = null; window.LATE = null; api('/api/cmd', SENT.at(-1)).catch(e => { LATE = e.message; }); 0"); await until("its answer, had it come through now", () => t.js("LATE")); same("too late for the timer", [await t.js("LATE"), await t.js("SENT.at(-1).replace(/\\d+/, 'T')")], ["the start came too late", "cmd=start&by=T"]);
     await t.js(`HOLD = null; command("cmd=start&delay=4000")`); await until("the round that came through all the same", async () => await main() === "Cancel start");
     await press("[data-act=abort]"); await until("idle", () => t.js("session().state === 'idle' && !raceSent && st.race.rounds.length === 0"));
     // The race's channels hang: Start can be called off, and does not go out later.
@@ -580,6 +698,22 @@ const TESTS = {
     // A fault among the channels blocks nothing after it.
     await t.js(`sendSeats(() => { throw Error("a fault") }).catch(() => {}); 0`); await sleep(100);
     await press("[data-act=start]"); await until("the round", () => t.js("st.race.state === 'running'"));
+  },
+  async "a stop names its round: held up on its way it spares the next, on the timer's page and the base station's"() {
+    await Promise.all([[], ["--gate"]].map(async args => {
+      const t = await racer(args.length ? "latestopgate" : "latestop", {args, min: 0, max: 0}), at = args.length ? "base station" : "timer", runs = n => until(`round ${n}`, () => t.js(`st.race.state === "running" && st.race.rounds.length === ${n}`));
+      await t.js("startRace(false)"); await runs(1); const first = await t.js("st.race.rounds[0].start");
+      await t.js("HOLDS.stop()"); await until("its end", () => t.js("st.race.state === 'idle' && !raceSent")); same(`${at}: names it`, await t.js("SENT.at(-1)"), `cmd=stop&start=${first}`);
+      await t.js("startRace(false)"); await runs(2); await t.js(`LATE = ""; FAILED = st.cmd?.failed || 0; raceCommand("cmd=stop&start=${first}", {act: "stop"})`);
+      await until(`${at}: why not`, () => t.js(args.length ? "st.cmd.failed > FAILED && /another round has started since/.test($('panel').textContent)" : "!$('toast').hidden && /another round has started since/.test($('toast').textContent)"));
+      await until("Hold to stop again", () => t.js("!!$('panel').querySelector('[data-hold=stop]:enabled')")); same(`${at}: it runs on`, await t.js("st.race.state"), "running");
+      await t.js("HOLDS.stop()"); await until("the second's end", () => t.js("st.race.state === 'idle' && !raceSent"));
+      // A countdown is not a round: its stop names none, and stops also the round it turns into.
+      await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=0&delay_max=0&auto=30")`); await until("auto-start", () => t.js("fmtNow().auto === 30")); await t.js("startRace(false)");
+      await until("the countdown", () => t.js("session().state === 'waiting'"), 40000); await t.js("document.querySelector('#panel [data-act=abort]').click()"); await until("it stopped", () => t.js("st.race.state === 'idle'")); same(`${at}: the countdown's stop`, await t.js("SENT.at(-1)"), "cmd=stop");
+      // A round the timer has not told of yet has no start to name.
+      await t.js("st.timer.race = 1; st.race.state = 'idle'; SENT.length = 0; stopRace('abort')"); same(`${at}: a round not told of yet`, await t.js("SENT"), ["cmd=stop"]);
+    }));
   },
   async "a timer that restarts by itself: said, a clean board, and the laps under Earlier sessions"() {
     const t = await racer("restart", {min: 0, max: 0}), cut = () => t.js(`fetch("/mock/safe?on=0", {method: "POST"}).then(() => 1)`), card = () => t.js("alerts().find(x => x.id === 'restarted')?.text ?? null");
@@ -710,7 +844,6 @@ try {
     });
   }));
 } finally {
-  const gone = new Promise(r => chrome.once("exit", r)); chrome.kill(); mocks.forEach(m => m.kill()); servers.forEach(s => { s.close(); s.closeAllConnections(); }); await gone;
-  rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+  servers.forEach(s => { s.close(); s.closeAllConnections(); }); await tidy();
 }
 console.log(failed ? `${failed} failed` : "All page tests passed"); process.exit(failed ? 1 : 0);

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "ota_update.h"
+#include "self_turn.h"
 #include "../../firmware/src/ota_device.h"
 
 static int checks = 0, fails = 0;
@@ -207,6 +208,11 @@ struct Air {
     unsigned lossPct = 0;           // each packet, either way
     bool deafFast = false;          // nothing gets through on a fast modulation
     bool deaf = false;              // nothing gets through at all (the timer's radio is off)
+    // The base station writes its own flash: each erase stops its code and
+    // its UART's interrupt this long, out of every period.
+    uint32_t eraseMs = 0, erasePeriodMs = 0;
+    static constexpr size_t kUartFifo = 128;   // what comes in meanwhile and is longer than this is lost
+    bool sentOwed = false, sentUpdate = false; // the modem's word on a packet, not read yet
     air::Modulation modem = air::kModulation;
     uint32_t modemAt = 0;
     bool modemSwitching = false;
@@ -244,8 +250,8 @@ struct Air {
         }
         if (down.on && now >= down.end) {
             down.on = false;
-            if (down.fromUpdate) updater.sendDone(true, now);
-            else link.sendDone(true, now);
+            sentOwed = true;
+            sentUpdate = down.fromUpdate;
             if (timerUp && !up.on && down.mod == timer.modulation() && !lost(down)) {
                 size_t m = timer.answer(down.data, down.n, up.data, now);
                 if (m) {
@@ -258,7 +264,14 @@ struct Air {
                 }
             }
         }
-        if (up.on && now >= up.end) {
+        bool erasing = eraseMs && now % erasePeriodMs < eraseMs;
+        if (sentOwed && !erasing) {
+            sentOwed = false;
+            if (sentUpdate) updater.sendDone(true, now);
+            else link.sendDone(true, now);
+        }
+        if (up.on && now >= up.end && erasing && up.n + 10 > kUartFifo) up.lost = true;
+        if (up.on && now >= up.end && !erasing) {
             up.on = false;
             if (up.mod == modem && !modemSwitching && !lost(up)) {
                 if (!updater.received(up.data, up.n, now)) link.received(up.data, up.n, -70, 9.5f, now);
@@ -268,6 +281,10 @@ struct Air {
         if (timerUp) {
             timer.device->tick(now);
             for (int i = 0; i < 2; ++i) timer.device->work();   // the worker task
+        }
+        if (erasing) {
+            ++now;
+            return;
         }
         updater.tick(now);
         // The base station hands the modem a frame: the update's while only
@@ -870,6 +887,224 @@ static void testCommandsRefusedDuringUpdate() {
     CHECK(start().empty());
 }
 
+// The page may send only the part the timer needs, cut out of the published
+// package: each part has its own signature. One for another image is no use.
+static void testOnePartPackage() {
+    auto part = [](unsigned want) {
+        size_t at = 8;
+        for (unsigned k = 0;; ++k) {
+            ota::Manifest m;
+            CHECK(ota::decode(package.data() + at, ota::kManifestBytes, m));
+            size_t n = ota::kManifestBytes + m.payloadSize;
+            if (k == want) {
+                Bytes b = {'C', '5', 'U', 'P', 1, 1, 0, 0};
+                b.insert(b.end(), package.begin() + at, package.begin() + at + n);
+                return b;
+            }
+            at += n;
+        }
+    };
+    for (unsigned k : {0u, 1u}) {   // the whole image, the changes
+        Timer t(3300);
+        Air a(t);
+        a.store.b = part(k);
+        loadAndStart(a);
+        a.runUpdate(400000);
+        CHECK(a.updater.step() == Step::Done && t.flash.image == newImage && !t.flash.trial);
+        CHECK(a.updater.sending()->kind == (k ? ota::Kind::Delta : ota::Kind::Full));
+    }
+    Timer t(3400, otherImage(0x51));
+    Air a(t);
+    a.store.b = part(1);
+    loadAndStart(a);
+    a.runUpdate(400000);
+    CHECK(a.updater.step() == Step::Failed && strstr(a.updater.error(), "no part for the image") && t.boots == 1);
+    a.store.b[8 + 40] ^= 1;
+    const char* why = nullptr;
+    CHECK(!a.updater.load(&a.store, &why));
+}
+
+// The base station's own image next to the timer's update, as main.cpp does
+// it: it comes in from a step on for ms, then waits its turn. The base
+// station's flash is busy meanwhile. What became of it, and when.
+struct Own {
+    selfUpdate::Turn turn;
+    const char* refused = nullptr;   // at the start, or while it came in
+    const char* why = nullptr;       // of a drop
+    unsigned starts = 0, drops = 0;
+    uint32_t startedAt = 0;
+    bool keptThen = false;           // at the start the timer had kept its image
+    void comeIn(Air& a, uint32_t ms, uint32_t eraseMs = 45, uint32_t periodMs = 65) {
+        refused = turn.begin(a.updater.step(), a.link.raceHold());
+        a.eraseMs = eraseMs;
+        a.erasePeriodMs = periodMs;
+        for (uint32_t end = a.now + ms; !refused && a.now < end;) {
+            a.step();
+            refused = turn.against(a.updater.step(), a.link.raceHold());
+        }
+        a.eraseMs = 0;
+        if (!refused) turn.written();
+    }
+    void run(Air& a, uint32_t ms) {
+        for (uint32_t end = a.now + ms; a.now < end;) {
+            a.step();
+            switch (turn.step(a.updater.step(), a.link.raceHold(), &why)) {
+            case selfUpdate::Turn::Go::Start:
+                ++starts;
+                startedAt = a.now;
+                keptThen = a.updater.step() == Step::Done && !a.timer.flash.trial && a.timer.flash.image == newImage;
+                break;
+            case selfUpdate::Turn::Go::Drop: ++drops; break;
+            default: break;
+            }
+        }
+    }
+};
+
+// The timer's trial is as long as without it, and the base station starts
+// its own image only once the timer's is kept.
+static void testOwnImageBeside() {
+    uint32_t alone = 0;
+    for (Step s : {Step::Idle, Step::Verify, Step::Reboot, Step::Confirm})   // Idle: without one
+        for (uint32_t ms : {3000u, 20000u, 40000u}) {
+            Timer t(2500);
+            Air a(t);
+            loadAndStart(a);
+            Own own;
+            uint32_t from = a.now;
+            if (s != Step::Idle) {
+                toStep(a, s);
+                own.comeIn(a, ms);
+                CHECK(!own.refused && own.turn.waits());
+                if (ms == 3000) CHECK(a.updater.active() && !t.flash.confirms);
+            }
+            a.runUpdate(400000);
+            CHECK(a.updater.step() == Step::Done && t.flash.image == newImage && !t.flash.trial);
+            if (s == Step::Idle) {
+                alone = a.now - from;
+                continue;
+            }
+            own.run(a, 100);
+            CHECK(own.starts == 1 && !own.drops && own.keptThen && !own.turn.waits());
+            uint32_t took = own.startedAt - from;
+            bool quick = took < alone + 1500 || ms > 15000;
+            if (!quick) printf("  %s, %u ms: %u ms, without %u\n", base::stepName(s), ms, took, alone);
+            CHECK(quick);
+        }
+    // A flash that takes its longest over every erase, and a poor link.
+    for (unsigned loss : {0u, 25u}) {
+        Timer t(2600);
+        Air a(t);
+        a.lossPct = loss;
+        loadAndStart(a);
+        toStep(a, Step::Verify);
+        Own own;
+        own.comeIn(a, 20000, 400, 420);
+        CHECK(!own.refused);
+        a.runUpdate(400000);
+        own.run(a, 100);
+        if (own.starts != 1) printf("  slow flash, %u %% lost: %s\n", loss, a.updater.error() ? a.updater.error() : "-");
+        CHECK(own.starts == 1 && own.keptThen);
+    }
+}
+
+// The timer's new image does not last, before or after the base station's
+// own is written: that one is never started.
+static void testOwnImageDropped() {
+    for (bool late : {false, true})
+        for (int how = 0; how < 4; ++how) {
+            Timer t(2700);
+            t.flash.rollBack = how == 0;   // the bootloader goes back at once
+            Air a(t);
+            loadAndStart(a);
+            toStep(a, how == 0 ? Step::Reboot : Step::Confirm);
+            Own own;
+            own.comeIn(a, 200);
+            CHECK(!own.refused && own.turn.waits());
+            if (late) own.run(a, 6000);
+            if (how == 1) t.reboot(a.now);              // it crashes on trial
+            if (how == 2) a.deaf = true;                // it runs, and is not heard again
+            if (how == 3) a.updater.cancel(a.now);
+            own.run(a, 100000);
+            if (a.updater.step() != Step::Failed) printf("  how %d, late %d: %s\n", how, late, base::stepName(a.updater.step()));
+            CHECK(a.updater.step() == Step::Failed);
+            CHECK(!own.starts && own.drops == 1 && !own.turn.waits());
+            CHECK(own.why && strstr(own.why, "did not keep"));
+            if (how < 2) CHECK(t.flash.image == oldImage);
+        }
+    // It fails while the image still comes in: the rest is refused.
+    Timer t(2800);
+    Air a(t);
+    loadAndStart(a);
+    toStep(a, Step::Confirm);
+    a.updater.cancel(a.now + 1);
+    Own own;
+    own.comeIn(a, 100);
+    CHECK(!own.refused);   // the timer's update is over: as without one
+    Timer t2(2900);
+    Air b(t2);
+    loadAndStart(b);
+    toStep(b, Step::Reboot);
+    t2.flash.rollBack = true;
+    Own own2;
+    own2.comeIn(b, 20000);
+    CHECK(own2.refused && strstr(own2.refused, "did not keep") && !own2.turn.waits());
+}
+
+// Not while pieces are sent, nor when an update starts or a race runs.
+static void testOwnImageRefused() {
+    Timer t(3000);
+    Air a(t);
+    loadAndStart(a);
+    for (Step s : {Step::Check, Step::Restart, Step::Prepare, Step::Fast, Step::Send}) {
+        toStep(a, s);
+        selfUpdate::Turn turn;
+        const char* why = turn.begin(s, nullptr);
+        CHECK(why && strstr(why, "update is running"));
+    }
+    selfUpdate::Turn turn;
+    const char* why = nullptr;
+    using Go = selfUpdate::Turn::Go;
+    CHECK(turn.step(Step::Done, nullptr, &why) == Go::No);           // nothing written
+    CHECK(!strcmp(turn.begin(Step::Idle, "a race is running"), "a race is running"));
+    CHECK(!turn.begin(Step::Idle, nullptr));                         // alone, as before
+    turn.written();
+    CHECK(turn.step(Step::Idle, nullptr, &why) == Go::Start && turn.step(Step::Idle, nullptr, &why) == Go::No);
+    CHECK(!turn.begin(Step::Idle, nullptr));
+    turn.written();
+    CHECK(turn.step(Step::Verify, nullptr, &why) == Go::Drop);       // the timer's update began after it
+    CHECK(!turn.begin(Step::Confirm, nullptr));
+    turn.written();
+    CHECK(turn.step(Step::Confirm, nullptr, &why) == Go::No && turn.waits());
+    CHECK(turn.step(Step::Done, "a race is running", &why) == Go::Drop && !strcmp(why, "a race is running"));
+    CHECK(!turn.begin(Step::Confirm, nullptr));
+    turn.written();
+    CHECK(turn.step(Step::Check, nullptr, &why) == Go::Drop);        // another update of the timer
+}
+
+// The base station loses its power with its own image written and waiting:
+// it starts as it was, knows of no image, and keeps the timer's.
+static void testPowerLostWhileWaiting() {
+    for (bool written : {false, true}) {
+        Timer t(3100);
+        Air a(t);
+        loadAndStart(a);
+        toStep(a, Step::Confirm);
+        Own own;
+        if (written) own.comeIn(a, 200);
+        else own.turn.begin(a.updater.step(), nullptr), a.run(200);   // half of it
+        CHECK(own.turn.waits() == written && t.flash.trial);
+        Air b(t);
+        b.now = a.now + 3000;
+        const char* why = nullptr;
+        CHECK(b.updater.load(&b.store, &why));
+        Own after;
+        after.run(b, 40000);
+        CHECK(!after.starts && !after.drops);
+        CHECK(t.flash.image == newImage && !t.flash.trial && t.flash.confirms == 1);
+    }
+}
+
 int main() {
     Bytes k = load("test_key.pub");
     memcpy(key, k.data(), sizeof key);
@@ -897,6 +1132,11 @@ int main() {
     testHoldEndsForRace();
     testModemRestartsInFast();
     testCommandsRefusedDuringUpdate();
+    testOnePartPackage();
+    testOwnImageBeside();
+    testOwnImageDropped();
+    testOwnImageRefused();
+    testPowerLostWhileWaiting();
     printf("test_ota_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
