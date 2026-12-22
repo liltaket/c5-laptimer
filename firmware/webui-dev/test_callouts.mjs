@@ -104,6 +104,7 @@ async function open(host, {kind = "ok", local = false, mock = 0, voice = true, p
     // A phone, and a finger on it: on the middle of what the selector finds, or again on a place it returned.
     // The page was loaded wide, where the view slides in; a tab behind others would never finish that.
     phone: async (width = 390, height = 844) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); await until("the phone's layout", () => js(`innerWidth === ${width} && narrow.matches === ${width <= 720}`)); await js(`$("main").getAnimations().forEach(a => a.finish())`); await sleep(300); },
+    insets: async insets => { await cdp("Emulation.setSafeAreaInsetsOverride", {insets}); await sleep(200); },
     touch: async (at, ms = 40) => {
       if (typeof at === "string") at = await until(at, () => js(`(() => { const e = document.querySelector(${JSON.stringify(at)}); e.scrollIntoView({block: "center"}); const r = e.getBoundingClientRect(), at = {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}; return e.contains(document.elementFromPoint(at.x, at.y)) && at; })()`));
       await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); return at;
@@ -421,6 +422,21 @@ const TESTS = {
     const n = (await race()).rounds; await t.touch("[data-act=start]"); await until("the round", async () => (await race()).state === "running"); await sleep(900);
     await t.touch("[data-hold=stop]", 300); await sleep(600); same("let go too early", (await race()).state, "running");
     await t.touch("[data-hold=stop]", 1500); await sleep(1500); same("held, then let go", await race(), {state: "idle", rounds: n + 1});
+  },
+  async "a phone: laps on screen in a race with heats, whole lap lists, solid buttons, room for the notch, and Back in Settings"() {
+    const t = await open("phone", {mock: serve(), path: "?mode=race&quiet"}); await t.phone(); const top = s => t.js(`document.querySelector("${s}").getBoundingClientRect().top + scrollY`);
+    await t.js(`{ prefs.profiles = []; for (const n of "Anna,Erik,Maximilian Andersson,Jo,Christoffer Lind,Sara,Wolfgang-Amadeus Mzt,Bo,Gustav,Ali".split(",")) addPilot(n); savePrefs(); arrange(); renderTiming(); }`);
+    same("before the first round: the heats, no empty board", await t.js(`[document.querySelectorAll(".heat").length, document.querySelector(".lb").hidden]`), [2, true]);
+    await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=1&delay_max=1&auto=0")`); await until("the format", () => t.js("fmtNow().laps === 3")); await t.js("startRace(false)");
+    await until("a lap", () => t.js("raceView().rows.some(r => r.n)"), 30000); const at = await top(".row"); same("the first row is on screen", at < 600, true); same("the heats come after it", await top("#heats") > at, true);
+    await t.js("sheetSeat = document.querySelector('.row').dataset.pseat; renderSheet()"); same("a lap is one line", await t.js(`[...document.querySelectorAll(".lapl li:not(.brk)")].every(li => new Set([...li.children].map(e => Math.round(e.getBoundingClientRect().top + e.offsetHeight / 2))).size === 1)`), true); await t.js("sheetSeat = null; renderSheet()");
+    await t.js("stopRace()"); await until("the end", () => t.js("session().state === 'idle' && !!document.querySelector('[data-act=start]')")); await sleep(500); same("the board stays where it was, below the result", await top("#heats") > await top(".row"), true);
+    same("what is off covers what is under it", await t.js(`(() => { const e = document.querySelector(".main"); e.disabled = true; const c = getComputedStyle(e); return [c.opacity, /rgba|\\/ 0?\\.\\d/.test(c.backgroundColor)]; })()`), ["1", false]);
+    const page = () => t.js(`$("setwrap").classList.contains("list") ? "list" : [...document.querySelectorAll(".spage")].find(e => !e.hidden).dataset.page`), go = async (what, code, want) => { await t.js(code); await until(what, async () => await page() === want); };
+    await t.js(`location.hash = "#settings"`); await until("Settings", () => t.js("!!$('setwrap')")); await go("a page", `document.querySelector("[data-goto=timer]").click()`, "timer"); await go("Back", "history.back()", "list");
+    await go("another page", `document.querySelector("[data-goto=callouts]").click()`, "callouts"); await go("the Settings tab", `$("setlink").click()`, "list"); await t.js("history.back()"); await until("Back to the race", () => t.js("view === 'timing'"));
+    await t.insets({top: 47, bottom: 34}); same("the bar clears the clock", await t.js(`document.querySelector(".gig").getBoundingClientRect().top >= 47`), true);
+    await t.phone(844, 390); await t.insets({left: 47, right: 47, bottom: 21}); same("on its side: the menu clears the notch, the status button is whole", await t.js(`(() => { const r = s => document.querySelector(s).getBoundingClientRect(); return [r(".tabs").left >= 47, r("#live").left >= 47, r("#live").bottom <= innerHeight - 21, r("#live").top >= r("#setlink").bottom]; })()`), [true, true, true, true]);
   },
   async "a finger: a session goes only when asked for once and for real"() {
     const r = await open("session", {mock: serve(), path: "?mode=race&quiet"}); await r.phone(); const rounds = () => r.js("session().rounds.length");

@@ -105,6 +105,7 @@
   --ink-2:light-dark(#4D4D4D,#A1A1A1);
   --ink-3:light-dark(#6E6E6E,#858585);   /* at least 4.5:1 on --bg and --line-2 */
   --line:light-dark(#EBEBEB,#1F1F1F);
+  --off:light-dark(#8F8F8F,#666);       /* a switch that is off: 3:1 on the page */
   --line-2:light-dark(#F3F3F3,#151515);
   --go:light-dark(#0B7F47,#2BC275);
   --stop:light-dark(#D42A21,#FF4F45);
@@ -182,7 +183,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   header{padding-top:calc(6px + env(safe-area-inset-top));padding-bottom:max(6px,env(safe-area-inset-bottom))}
   .brand{display:none} .snd,.touch .snd{height:36px;margin-bottom:2px}
   .tabs > *{height:44px;gap:1px}
-  .stat{flex-direction:row;flex-wrap:wrap;justify-content:center;padding:3px 1px} .si{padding:4px 0;width:28px} .si.no{width:0}
+  .stat{flex-direction:row;flex-wrap:wrap;justify-content:center;padding:3px 1px} .si{padding:4px 0;width:28px} .si.no{width:0} .si > span{transform:scale(.86)}
 }
 @media (max-width:720px){
   :root{--nav-w:0px}
@@ -273,6 +274,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .rtabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;background:var(--line-2);border-radius:10px;padding:3px}
 .rtabs button{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;font-size:13px;font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .rtabs button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line)}
+.touch .rtabs button{height:40px;padding:0 14px}
 .rtabs small{font-size:11px;color:var(--ink-3);margin-left:-2px}
 .rtabs .off{text-decoration:line-through;color:var(--ink-3)!important}
 .lnk{color:var(--ink);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;margin-left:6px;white-space:nowrap} .lnk:hover{text-decoration-color:currentColor} .touch .lnk{padding:8px 4px;margin:-8px 0 -8px 4px}
@@ -321,7 +323,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .step{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;height:32px;flex:none}
 .step button{width:30px;height:100%;font-size:15px;color:var(--ink-3)}
 .step span{min-width:52px;text-align:center;font-size:14px;color:var(--ink)}
-.sw{display:inline-flex;align-items:center;flex:none;width:34px;height:20px;border-radius:10px;background:var(--line);position:relative;transition:background .2s}
+.sw{display:inline-flex;align-items:center;flex:none;width:34px;height:20px;border-radius:10px;background:var(--off);position:relative;transition:background .2s}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .2s}
 .sw[aria-checked=true]{background:var(--ink)}
 .sw[aria-checked=true]::after{transform:translateX(14px);background:var(--bg)}
@@ -432,14 +434,14 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .heat li .free{color:var(--ink-3);font-weight:450} .heat li .free .chip{opacity:.45}
 .heat li [aria-pressed=true]{outline:2px solid var(--ink);outline-offset:-2px}
 @media (hover:hover){.heat li button:enabled:hover{background:var(--line-2)} .heat-go:enabled:hover{color:var(--ink);background:var(--line-2)}}
-.heat-go{align-self:center;justify-self:end;min-height:36px;margin-right:8px;padding:0 10px;border-radius:8px;font-size:13px;line-height:1.2;color:var(--ink-3)}
+.heat-go{align-self:center;justify-self:end;min-height:36px;margin-right:8px;padding:0 10px;border-radius:8px;font-size:13px;line-height:1.2;color:var(--ink-3)} .touch .heat-go{min-height:44px;padding:0 14px}
 .fin{list-style:none;margin:0;padding:0;display:grid;gap:7px} .fin li{display:flex;align-items:center;gap:10px;min-width:0;font-size:14px} .fin li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fin-k{margin:10px 0 8px!important}
 @media (max-width:720px){.who-head{padding:8px 14px} .whor{padding-left:14px;gap:10px} .who-add{padding:10px 14px} 
   .heat{grid-template-columns:56px minmax(0,1fr)} .heat-l{grid-row:span 2} .heat-l b{font-size:34px}
   .heat ul{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 4px 10px 8px} .heat li button{font-size:15.5px;padding-left:4px}
   .heat li button{grid-template-columns:34px minmax(0,1fr);gap:0 8px;font-size:15px;letter-spacing:-.02em} .heat li .chip{min-width:34px}
-  .heat-go{margin:-6px 6px 8px;min-height:40px} .rset{gap:12px 20px} .rset > [role=group]{order:1;flex:1 0 100%;flex-direction:column;align-items:stretch;gap:6px} .uses{display:grid;grid-template-columns:repeat(8,minmax(0,1fr))} .uses button{min-width:0;padding:0;height:40px}
+  .heat-go{margin:-6px 6px 8px} .rset{gap:12px 20px} .rset > [role=group]{order:1;flex:1 0 100%;flex-direction:column;align-items:stretch;gap:6px} .uses{display:grid;grid-template-columns:repeat(8,minmax(0,1fr))} .uses button{min-width:0;padding:0;height:40px}
   .rankrow{flex-wrap:wrap} .rankrow > div:has(#p-off:not(:empty)){flex:1 0 100%}}
 #s-callouts .inp,#s-callouts select{max-width:100%;min-width:0}
 #packStatus{overflow-wrap:anywhere}
@@ -619,7 +621,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 /* the signal over the last 30 s: the room level a grey floor, the trigger a line to drag, passes as dots */
 .scope{position:relative;height:150px;margin:0 -4px;cursor:ns-resize;user-select:none;-webkit-user-select:none}
 .scope canvas{display:block;width:100%;height:100%}
-.tl{position:absolute;right:4px;transform:translateY(-50%);height:24px;padding:0 9px;border-radius:12px;display:inline-flex;align-items:center;gap:6px;background:var(--ink);color:var(--bg);font-size:12.5px;font-weight:600;touch-action:none;cursor:ns-resize;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.tl{position:absolute;left:4px;transform:translateY(-50%);height:24px;padding:0 9px;border-radius:12px;display:inline-flex;align-items:center;gap:6px;background:var(--ink);color:var(--bg);font-size:12.5px;font-weight:600;touch-action:none;cursor:ns-resize;box-shadow:0 2px 8px rgba(0,0,0,.15)}
 .tl::before{content:"";width:8px;height:6px;background:linear-gradient(currentColor 0 0) top/100% 1.5px no-repeat,linear-gradient(currentColor 0 0) bottom/100% 1.5px no-repeat;opacity:.7}
 .tl::after{content:"";position:absolute;inset:-10px -6px}   /* a finger-sized grip */
 .scope.edit .tl{background:var(--fast)}
@@ -629,7 +631,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .sc-facts > span b{display:block;font-size:15px;font-weight:500;color:var(--ink);margin-top:1px}
 .sc-facts .sc-trig{margin-left:auto;display:flex;align-items:center;gap:10px}
 .sc-say{display:flex;align-items:center;gap:12px;min-height:34px;margin:0;padding-top:10px;border-top:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
-.sc-say span{flex:1;min-width:0}
+.sc-say span{flex:1;min-width:0} .sc-say:has(span:empty):not(:has(.btn:not([hidden]))){border-color:transparent}
 .sc-say .btn{flex:none}
 @media (max-width:720px){.sigs{grid-template-columns:minmax(0,1fr)} .scope{height:130px}}
 /* system */
@@ -1043,7 +1045,7 @@ const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : e
 const READING = "Reading the race from the timer…";
 const noChannelsYet = () => !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : reading ? READING : !st ? "Connecting…"
   : safeMode() ? `The timer is in safe mode, so nothing is timed. <a href="#settings" data-sec="restart">Restart it</a>.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
-const NO_CHANNELS = `No channels are on. <a href="#settings" data-sec="channels">Turn some on in Settings</a>.`;
+const noChannels = () => `No channels are on. ${hereNow().length ? `<a href="#settings" data-sec="channels">Turn some on in Settings</a>` : `<a href="#settings" data-sec="pilots">Add a pilot</a>`}.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 // ---------- what this page keeps in the browser ----------
@@ -1541,7 +1543,12 @@ function racePilots() {
   const who = heatsOn() ? {} : heatWho(0), named = new Set(Object.values(who).map(p => p.id));
   return seatsOn().map(seat => { const p = seatPilot(seat); return who[seat] ? {...p, ...who[seat], key: who[seat].id || `s${seat}`} : heatsOn() || named.has(p.id) ? {...p, id: "", name: chName(p.mhz), key: `s${seat}`} : p; });
 }
-const pilots = () => mode === "race" ? racePilots() : seatsOn().map(i => seatPilot(i));
+// Who is on each channel, for the signals and the panel. With heats: whoever flies now or next, once the timer has the race's channels.
+function pilots() {
+  if (mode !== "race" || heatsOn() && !prefs.raced && !inRound()) return seatsOn().map(i => seatPilot(i));
+  const S = session(), up = heatsOn() && ((busyState(S.state) && lineupOf(S.rounds.at(-1))?.s) || heatWho(prefs.heatNext));
+  return up ? racePilots().map(p => up[p.seat] ? {...p, id: up[p.seat].id, name: up[p.seat].name} : p) : racePilots();
+}
 // The final with heats: the best of the session, as many as there are channels. Each keeps their channel, or gets a free one.
 function finalWho() {
   if (!heatsOn()) return heatWho(0);
@@ -1690,7 +1697,7 @@ function raceSay(here, use, least) {
   const who = moving && profile(moving); if (who) return `<b>${esc(who.name)}</b>: tap the new place.`;
   const moved = hereNow().filter(p => p.seat != null && ![undefined, p.seat].includes(placeOf(p.id)?.s)).map(p => esc(p.name)), many = moved.length > 4;
   return [least > 1 && prefs.heats.length === least && `${here} pilots on ${use.length} channel${use.length > 1 ? "s" : ""} need at least ${least} heats.`,
-    moved.length ? `<b>${many ? `${moved.length} pilots` : andList(moved)}</b> ${moved.length > 1 ? "change" : "changes"} channel for the race.` : here && `Everyone keeps their own channel.${here > 1 ? " Tap a pilot to move them." : ""}`,
+    moved.length ? `<b>${many ? `${moved.length} pilots` : andList(moved)}</b> ${moved.length > 1 ? "change" : "changes"} channel for the race.` : here > 1 && "Tap a pilot to move them.",
     online() && jobsFor(use).length && "The timer switches to these channels at Start."].filter(Boolean).join(" ");
 }
 // A row per heat, all on the same columns, so that names stand in line whatever their length.
@@ -2214,7 +2221,7 @@ function roundTabs(S) {
   if (S.local || !S.rounds.length && !earlier().length) return "";   // a new session still reaches the ones kept before
   const sel = roundSel === "session" ? "session" : (shownRound(S)?.n ?? null);
   return `<div class="rtabs" role="group" aria-label="Round shown"><button data-round="session" aria-pressed="${sel === "session"}">Session</button>${S.rounds.map(r =>
-    `<button data-round="${r.n}" ${discarded(r) ? `class="off" aria-label="Round ${r.n}, discarded"` : ""} aria-pressed="${sel === r.n}">${r.final ? "Final" : `R${r.n}`}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live" aria-label="running"></i>` : ""}</button>`).join("")}</div>`;
+    `<button data-round="${r.n}" ${discarded(r) ? `class="off"` : ""} aria-label="${cap(roundSay(r, S))}${discarded(r) ? ", discarded" : r.end_ms == null ? ", running" : ""}" aria-pressed="${sel === r.n}">${r.final ? "Final" : r.n}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live"></i>` : ""}</button>`).join("")}</div>`;
 }
 function renderSessionHead() { keepFocus(drawSessionHead); }
 function drawSessionHead() {
@@ -2344,10 +2351,13 @@ function rowEl(p, cells = CELLS) {
 }
 function renderBoard() {
   const box = $("rows"); if (!box || view !== "timing" || mode !== "race") return;
-  const say = html => { morph(box, `<p class="empty">${html}</p>`); box.dataset.order = ""; };
+  const say = html => { morph(box, `<p class="empty">${html}</p>`); box.dataset.order = ""; }, S = session(), sess = roundSel === "session" && !S.local;
+  // Before the first round the heats above say it all: no board without a time on it.
+  const early = !sess && !!st?.slots && !S.reading && !S.rounds.length && !busyState(S.state) && raceSeats().length > 0 && hereNow().length > 0;
+  for (const e of [box.parentElement, $("lbh"), $("lbsub")]) e.hidden = early;
+  document.querySelector(".rankrow").hidden = early && !$("rtabs").firstElementChild;
   if (!st?.slots) return say(noChannelsYet());
-  if (!raceSeats().length) return say(NO_CHANNELS);
-  const S = session(), sess = roundSel === "session" && !S.local;
+  if (!raceSeats().length) return say(noChannels());
   const v = sess ? sessionView() : raceView(), rd = v.rd || {end_by: "laps", laps: 0};
   if (sess && !v.rounds) return say("No round has finished yet.");
   const first = new Map(); for (const [s, el] of rowEls) if (el.isConnected) first.set(s, el.getBoundingClientRect().top);
@@ -2570,7 +2580,7 @@ function tickPractice(fresh) {
   const wait = st?.slots ? hereNow().filter(p => p.seat == null).map(p => p.name) : [];
   morph($("p-wait"), wait.length ? `<b>${esc(wait.join(", "))}</b> ${wait.length > 1 ? "wait" : "waits"} for a channel: the timer hears 8 at a time.` : "");
   const msg = !st?.slots ? noChannelsYet()
-    : !v.rows.length ? NO_CHANNELS : "";
+    : !v.rows.length ? noChannels() : "";
   $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card
   if (msg) { if (box.dataset.msg !== msg) { box.innerHTML = `<p class="empty">${msg}</p>`; box.dataset.msg = msg; delete box.dataset.lay; pEls.clear(); } return; }
   // Tiles on a wide screen, and on a phone too for one or two pilots; a board for more. One can be large, the others small below.
@@ -2928,7 +2938,7 @@ function verdict(i, t) {
   if (pk == null) return {cls: "wait", word: "No pass yet", say: "Fly through the gate once to check the passes."};
   if (pk - floor < 4 * DB) return {cls: "bad", word: "Faint", say: "Passes barely rise. Check the video transmitter, its antenna and its channel."};
   if (pk - t < 3 * DB) return {cls: "check", word: "Weak passes", fix: Math.round(floor + (pk - floor) * 0.55), say: "Passes barely clear the trigger, so some may be missed."};
-  return {cls: "good", word: "Ready", say: "Passes clear the trigger well."};
+  return {cls: "good", word: "Ready", say: ""};
 }
 const sigSeen = new Map();          // seat -> its last pass shown, to light the card on a new one
 const sigEdit = {};                  // seat -> trigger level set here, until the timer reports it
@@ -2954,7 +2964,7 @@ function renderSignal() {
   $("main").innerHTML = `<div class="sig">
     <div class="sig-head"><div><h1>Signal</h1><p id="sigp"></p></div>
       <span class="sig-sum" id="sigsum"></span></div>
-    ${!st?.slots ? `<p class="empty">${noChannelsYet()}</p>` : !on.length ? `<p class="empty">${NO_CHANNELS}</p>`
+    ${!st?.slots ? `<p class="empty">${noChannelsYet()}</p>` : !on.length ? `<p class="empty">${noChannels()}</p>`
       : `<div class="sigs">${on.map(p => `<div class="sc" data-sc="${p.seat}" style="${hue(p.seat)}">
         <div class="sc-top">${chip(p.seat, p.mhz)}<b>${esc(p.name)}</b><small class="mhz t">${p.mhz} MHz</small><span class="vw wait" data-k="pill">…</span></div>
         <div class="scope" data-scope="${p.seat}"><canvas></canvas><span class="tl t" data-k="tl" role="slider" aria-label="${esc(p.name)} trigger level" tabindex="0"></span></div>
@@ -3207,8 +3217,7 @@ const saidElsewhere = new Map();   // callout: when another tab took it
 function elsewhere() { return !!speaker && speaker.id !== TAB; }
 // Who should speak: a tab the browser lets play sound (it has been tapped) before one in view.
 const rank = () => (navigator.userActivation?.hasBeenActive ?? true ? 2 : 0) + (document.hidden ? 0 : 1);
-const speaksNote = () => elsewhere() ? "Another tab in this browser speaks now. Tap here to move the sound to this one."
-  : "This tab speaks. With several tabs open, only the one last tapped does.";
+const speaksNote = () => elsewhere() ? "Another tab in this browser speaks now. Tap here to move the sound to this one." : "";
 function setSpeaker(s) { speaker = s; const el = $("speaks"); if (el) el.textContent = speaksNote(); drawSound(); }
 // The sound button: [class, words, what a tap does].
 function soundState() {
@@ -3952,6 +3961,12 @@ function openPage(id) {
   if (id === "detect") renderDetect();
   renderWifi(); renderBattery(); renderSaving();   // a hidden page's choices have no width to mark
 }
+// On a phone a page opened from the list is a step of its own, so the browser's Back returns to the list.
+function fromList(open) {
+  const list = setNarrow.matches && setList; open();
+  if (list && !setList) history.pushState({page: setPage}, "");
+}
+const toList = () => history.state?.page ? history.back() : closePage();
 function closePage() { setList = true; $("setwrap")?.classList.add("list"); scrollTo(0, 0); }
 function renderSettings() { keepFocus(drawSettings); }
 function drawSettings() {
@@ -3964,7 +3979,7 @@ function drawSettings() {
   $("main").innerHTML = `<div class="settings ${setList && setNarrow.matches ? "list" : ""}" id="setwrap">
     <nav class="snav" aria-label="Settings"><h1>Settings</h1><div class="snavl">${setPages().map(([id, t]) => `<button data-goto="${id}" aria-current="${id === setPage ? "page" : "false"}"><span class="ico" data-ico="${id}">${pageIcon(id)}</span><span class="nm"><b>${t}</b><small data-sum="${id}">${pageSum(id)}</small></span>${CHEV}</button>`).join("")}</div></nav>
     <div class="scontent"><button class="sback" data-act="setback"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Settings</button>
-    ${page("pilots", `<section class="sec" id="s-pilots"><h2>Pilots</h2><p>Switch on who flies today. Each gets a channel of their own: change it on their card in Practice. Heats are on the Race page. Kept in this browser.</p>
+    ${page("pilots", `<section class="sec" id="s-pilots"><h2>Pilots</h2><p>Switch on who flies today. Each gets a channel of their own. Heats are on the Race page. Kept in this browser.</p>
       <div class="card" id="pcard"><div id="profiles"></div>
       <form class="who-add" id="newPilot"><span class="inp"><input required maxlength="20" placeholder="Name" aria-label="New pilot name" autocomplete="off"></span>
         <button class="btn">Add pilot</button></form></div>
@@ -4113,7 +4128,7 @@ function renderDetect() {
   const fine = !D ? "" : `<details class="deep" id="detfine" ${detFine ? "open" : ""}><summary>Fine tuning</summary><div class="card" style="margin-top:8px">
     ${D.auto ? srow("Trigger point", "How far under a pass's peak it starts to count. More catches wide and high passes, but also pilots only flying near the gate.", stepper('data-dstep="sens"', dB(detVal("sens")), "trigger point")) : ""}
     ${srow("Pass end", "How far the signal must fall before the next pass can start. More counts a wobbling signal as one pass.", stepper('data-dstep="drop"', dB(detVal("drop")), "pass end"))}</div></details>`;
-  const list = !on.length ? `<p class="empty">${NO_CHANNELS}</p>` : `<div class="dets ${on.some(p => !autoOf(p.seat)) ? "hand" : ""}"><div class="dets-head"><b>Channels</b>
+  const list = !on.length ? `<p class="empty">${noChannels()}</p>` : `<div class="dets ${on.some(p => !autoOf(p.seat)) ? "hand" : ""}"><div class="dets-head"><b>Channels</b>
       ${D && nOwn ? `<button class="btn" data-act="shareall">Share all again</button>` : `<small>${D?.auto ? "Levels above each channel's quiet level" : "Set by hand, 1 dB a step"}</small>`}</div>
     ${on.map(p => { const i = p.seat, ds = D?.seats[i], fl = floorOf(i), pk = peakOf(i), t = trigOf(i), own = !!ds?.own;
       return `<div class="det ${own ? "own" : ""}" style="${hue(p.seat)}">
@@ -5188,7 +5203,7 @@ function render() {
   navSync();
   if (view === "timing") renderTiming();
   else if (view === "signal") renderSignal();
-  else { stn = null; tmr = null; setList = true; renderSettings(); pollHw(); otaPoll(); }
+  else { stn = null; tmr = null; const pg = setNarrow.matches && !gotoSec && history.state?.page; setList = !pg; if (pg) setPage = pg; renderSettings(); pollHw(); otaPoll(); }
   enter();
 }
 function setMode(m) {
@@ -5204,7 +5219,10 @@ function fromUrl() {
   view = v; mode = m; scrollTo(0, 0); render();
 }
 addEventListener("hashchange", fromUrl);
-addEventListener("popstate", fromUrl);
+addEventListener("popstate", () => {
+  const was = view; fromUrl(); if (was !== "settings" || view !== was || !setNarrow.matches) return;
+  if (history.state?.page) openPage(history.state.page); else if (!setList) closePage();
+});
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollHw(); });
 document.addEventListener("click", e => {
   const t = e.target, d = s => t.closest(s);
@@ -5220,6 +5238,7 @@ document.addEventListener("click", e => {
   if (d("[data-pact=rules]")) { rulesOpen = !rulesOpen; document.querySelector(".rulespop").hidden = !rulesOpen; d("[data-pact=rules]").setAttribute("aria-expanded", rulesOpen); return; }
   if ((el = d("[data-pseat]")) && mode === "practice") return zoomPilot(el.dataset.pseat);
   if (el) { sheetSeat = el.dataset.pseat; renderSheet(); return; }
+  if (d("#setlink") && view === "settings" && setNarrow.matches) { e.preventDefault(); if (!setList) toList(); return; }
   if ((el = d("[data-nav]"))) {   // the tabs, and the brand for the timing view
     e.preventDefault();
     const k = el.dataset.nav === "home" ? mode : el.dataset.nav;
@@ -5254,7 +5273,7 @@ document.addEventListener("click", e => {
     else if (a === "holeshot") setFormat({holeshot: !fmtNow().holeshot});
     else if (a === "discard") { draft = st.slots.map(s => ({...s})); renderPilots(); }
     else if (a === "shuffle") { moving = null; shuffleHeats(); renderTiming(); }
-    else if (a === "setback") closePage();
+    else if (a === "setback") toList();
     else if (a === "calall") calibrate("all", "floor");
     else if (a === "calfly") calibrate(pilots().map(p => p.seat).filter(i => st.detect.seats[i].cal === "failed"), "fly");
     else if (a === "calcancel") calibrate("all", "cancel");
@@ -5290,7 +5309,7 @@ document.addEventListener("click", e => {
   }
   if ((el = d("[data-sec]"))) {   // a link to a Settings section; the href goes to Settings
     leavePop();
-    if (view === "settings") { e.preventDefault(); showSec(el.dataset.sec, true); } else gotoSec = el.dataset.sec;
+    if (view === "settings") { e.preventDefault(); fromList(() => showSec(el.dataset.sec, true)); } else gotoSec = el.dataset.sec;
     return;
   }
   if ((el = d("[data-pwr]"))) { if (!el.disabled) sendSet("power", {charge: el.getAttribute("aria-checked") !== "true"}); return; }
@@ -5299,7 +5318,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-sav]"))) { if (!el.disabled) sendSet("saving", {[el.dataset.sav]: el.getAttribute("aria-checked") !== "true"}); return; }
   if ((el = d("[data-restmin]"))) { if (!el.disabled) sendSet("saving", {rest_min: +el.dataset.restmin}); return; }
   if ((el = d("[data-looks]"))) { if (!el.disabled) sendSet("saving", {looks_per_s: +el.dataset.looks}); return; }
-  if ((el = d("[data-goto]"))) { openPage(el.dataset.goto); return; }
+  if ((el = d("[data-goto]"))) { fromList(() => openPage(el.dataset.goto)); return; }
   if ((el = d("[data-det]"))) { detFlip(el.dataset.det, null, el.getAttribute("aria-checked") !== "true"); return; }
   if ((el = d("[data-dstep]"))) { detStep(el.dataset.dstep, el.dataset.dseat != null ? +el.dataset.dseat : null, +el.dataset.d); return; }
   if ((el = d("[data-own]"))) { detFlip("own", +el.dataset.own, el.getAttribute("aria-checked") !== "true"); return; }
