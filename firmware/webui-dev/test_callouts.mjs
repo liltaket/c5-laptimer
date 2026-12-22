@@ -995,9 +995,10 @@ try {
   await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
   // Chrome gives sound to 28 pages at most: twelve tests at a time (LANES= for another number), each closing its pages, the longest (the last) first.
   const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || ""));
-  // Those of the film go before them, one by one: Chrome loads none in a tab behind the others.
-  const films = left.filter(([name]) => name.startsWith("the screen")), rest = left.filter(x => !films.includes(x));
-  for (const [list, n] of [[films, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
+  // Those with a film or a finger go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
+  // seldom, so that a finger is heard late. A window of its own is no help while other tests open tabs in it.
+  const alone = left.filter(([name, test]) => name.startsWith("the screen") || /\.phone\(/.test(test)), rest = left.filter(x => !alone.includes(x));
+  for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
       try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
