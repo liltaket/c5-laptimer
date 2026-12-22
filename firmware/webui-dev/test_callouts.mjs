@@ -898,6 +898,17 @@ const TESTS = {
       await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?old=1`, {method: "POST"}); await until(`${at}: older firmware`, () => t.js("!st.find")); await t.js("renderPilots()"); same(`${at}: no button`, await t.js(`!!document.querySelector("[data-clip=remove]") && !document.querySelector("[data-hunt]")`), true); same(`${at}: no fault in the page`, t.errors, []);
     }));
   },
+  async "Auto with tuning: a weak fly-through is told of, until the passes are stronger"() {
+    const t = await open("weak", {mock: serve(), path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.slots && !!st.race")); await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=detect]')`));
+    await t.js(`document.querySelector('[data-goto=detect]').click(); command("cmd=detect&mode=tuned&adapt=0")`); await until("the quiet level", () => t.js(`st.detect.mode === "tuned" && !st.detect.adapt && st.detect.seats[0].floor != null`));
+    const said = () => t.js(`renderDetect(), [...$("detbox").querySelectorAll(".unsure")].map(e => e.textContent)`), weak = ["Weak fly-through. Fly closer and tune again."];
+    const top = async over => { const peak = await t.js(`st.detect.seats[0].floor + ${over}`); await t.js(`command("cmd=detect&seat=0&peak=${peak}")`); await until(`the top ${over} over`, () => t.js(`st.detect.seats[0].peak === ${peak}`)); };
+    same("before any fly-through", await said(), []); await top(800); same("12.5 dB over the quiet level", await said(), weak);
+    await t.js(`command("cmd=start&delay=60000")`); await until("a round", () => t.js("racing()")); same("not in a round", await said(), []); await t.js(`command("cmd=stop")`); await until("no round", () => t.js("!racing()")); same("after it", await said(), weak);
+    await top(1100); same("17 dB over", await said(), []); await top(800); same("weak again", await said(), weak);
+    for (const m of ["auto", "manual"]) { await t.js(`command("cmd=detect&mode=${m}")`); await until(m, () => t.js(`st.detect.mode === "${m}"`)); await top(800); same(`not in ${m}`, await said(), []); }
+    same("no fault in the page", t.errors, []);
+  },
   async "Auto: a first pass that comes late counts, and is not read out as if it were new"() {
     const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect"));
     await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); await t.js("window.SEEN = passes.length; window.SINCE = timerNow()"); await t.clear();

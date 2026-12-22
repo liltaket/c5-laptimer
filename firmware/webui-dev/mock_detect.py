@@ -144,6 +144,8 @@ class Detect:
                 s["own"] = vals["own"] != 0
             if "peak" in vals:
                 s["peak"] = vals["peak"] or None
+                if vals["peak"] or s["cal"] != "fly":
+                    s["cal"] = "done" if vals["peak"] else "idle"
             target = s["set"]
         elif vals.get("linked"):   # every seat back on the shared settings
             for s in self.seats:

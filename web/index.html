@@ -4493,6 +4493,7 @@ function calibrate(seats, step) {   // "all" or a list of seats
     watch("detect", () => step === "cancel" ? !detCalibrating() : JSON.stringify(st.detect?.seats.map(s => [s.cal, s.cal_at])) !== was, () => renderDetect()); renderDetect();
   }).catch(() => {});
 }
+const WEAK_FLY = 15 * DB;   // a fly-through whose top is less than this over the quiet level was far from the timer
 const CAL_WORD = {fly: "Waiting", done: "Done", failed: "No pass"};
 function renderDetect() {
   const box = $("detbox"); if (!box) return;
@@ -4529,7 +4530,7 @@ function renderDetect() {
         ${M !== "manual" ? `<span class="vw ${v.cls}">${D.mode === M ? word : "…"}</span>` : `<span class="nums t"><span>Trigger<b>${fl != null ? overDb(t, fl) : "…"}</b></span><span>Passes<b>${overDb(pk, fl)}</b></span></span>
         <span class="acts">${stepper(`data-tstep="${i}"`, overDb(t, fl), "trigger level, 1 dB a step")}</span>`}
         ${tuned ? `<span class="acts"><label class="owntog">Own ${sw(detVal("own", i), `data-own="${i}"`, `${esc(p.name)}: own settings`)}</label></span>` : ""}
-        ${ds?.state === "unsure" ? `<p class="unsure">${unsureSay()}</p>` : ""}</div>
+        ${tuned && D.mode === M && !held && ds.cal === "done" && ds.peak != null && ds.floor != null && ds.peak - ds.floor < WEAK_FLY ? `<p class="unsure">Weak fly-through. Fly closer and tune again.</p>` : ds?.state === "unsure" ? `<p class="unsure">${unsureSay()}</p>` : ""}</div>
         ${own ? `<div class="detown"><span>Weakest pass ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "weakest pass")}</span>
           <button class="btn" data-calseat="${i}" ${noCal}>New fly-through</button></div>` : ""}`; }).join("")}</div>`;
   const rules = !D ? `<p class="note">Newer timer firmware can also find the passes by itself.</p>` : M === "manual" ? "" : `<p class="note">Trigger levels, also LiveTime's, are not used.${tuned ? " A channel moved to another frequency needs a new fly-through." : ""}</p>`;
