@@ -274,11 +274,11 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .round .cols,.round .row{grid-template-columns:28px minmax(150px,1.8fr) minmax(56px,.8fr) 112px repeat(4,minmax(58px,.8fr))}
 .session .cols,.session .row{grid-template-columns:28px minmax(150px,1.6fr) minmax(170px,1.2fr) repeat(3,minmax(64px,.8fr))}
 /* the rounds of the session; a round still running carries a breathing dot */
-.rtabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;background:var(--line-2);border-radius:10px;padding:3px}
+.rtabs{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none;background:var(--line-2);border-radius:10px;padding:3px}
 .rtabs button{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;font-size:13px;font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .rtabs button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line)}
-.rtabs button[data-round=session]{position:sticky;left:0;z-index:1;box-shadow:0 0 0 1px var(--line),0 0 0 4px var(--line-2)}   /* in reach however many rounds there are */
-.rtabs button[data-round=session][aria-pressed=false]{background:var(--line-2);box-shadow:0 0 0 4px var(--line-2)}
+.rtabs button[data-round=session]{position:sticky;left:0;z-index:1;box-shadow:0 0 0 1px var(--line),0 0 0 2px var(--line-2),-4px 0 0 var(--line-2)}   /* in reach however many rounds there are */
+.rtabs button[data-round=session][aria-pressed=false]{background:var(--line-2);box-shadow:0 0 0 2px var(--line-2),-4px 0 0 var(--line-2)}
 .touch .rtabs button{height:40px;padding:0 14px}
 .rtabs small{font-size:11px;color:var(--ink-3);margin-left:-2px}
 .rtabs .off{text-decoration:line-through;color:var(--ink-3)!important}
@@ -696,6 +696,7 @@ details.deep[open] .kvl{animation:reveal .22s var(--ease)}
 /* firmware cards, the timer's (over the gate link) and the base station's: parts that keep their size in every state */
 .fwcard .pb-top b{font-size:28px;white-space:nowrap;flex:none}
 .fwcard .pb-top > span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* one line, or the card grows */
+@media (max-width:360px){.fwcard .pb-top b{font-size:20px}}   /* "Base station" and "Update available" side by side */
 .fwcard .pb-line > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fwcard .pb-line > span:last-child{flex:none;white-space:nowrap}
 .fwcard .pbar{transition:opacity .3s var(--ease)} .fwcard .pbar.off{opacity:0}
@@ -868,8 +869,8 @@ button,a,input,select,.row{touch-action:manipulation}
 .pgrid[data-n="1"] .t-head > b{font-size:22px}
 .pgrid[data-n="1"] .t-big b{font-size:clamp(72px,19cqi,190px)}
 .pgrid[data-n="1"] .t-laps{grid-area:laps;position:relative;z-index:2;display:block;height:0;min-height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;list-style:none;margin:0;padding:0 8px 0 0;font-size:15px}
-.t-laps li{display:grid;grid-template-columns:1fr auto 5ch;gap:14px;height:32px;align-items:center;border-top:1px solid var(--line-2)} .t-laps li:first-child{border-top:0}
-.t-laps em{font-style:normal;font-size:12.5px;color:var(--ink-3)} .t-laps li b{text-align:right} .t-laps .brk{font-size:12.5px;color:var(--ink-3)}
+.t-laps li{height:32px;border-top:1px solid var(--line-2)} .t-laps li > [data-lap]{display:grid;grid-template-columns:1fr auto 5ch;gap:14px;width:100%;height:100%;align-items:center;text-align:left} .touch .t-laps li{height:44px} .t-laps li:first-child{border-top:0}
+.t-laps em{font-style:normal;font-size:12.5px;color:var(--ink-3)} .t-laps li b{text-align:right} .t-laps .brk{display:flex;align-items:center;font-size:12.5px;color:var(--ink-3)}
 .t-laps li span{color:var(--ink-3);font-size:13px}
 .t-laps li b{font-weight:500}
 .t-laps li.pb b{color:var(--pb)} .t-laps li.fast b{color:var(--fast)}
@@ -923,6 +924,8 @@ button,a,input,select,.row{touch-action:manipulation}
 .sh-head b{font-size:22px;font-weight:600;letter-spacing:-.02em}
 .sh-head small:not(.chip){color:var(--ink-3);white-space:nowrap}
 .sh-head .x{flex:none}
+.sh-head + p{margin:10px 0 16px;color:var(--ink-2)}
+.joins{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px} .joins .btn{height:auto;min-height:76px;padding:12px 14px;white-space:normal;display:grid;gap:3px;align-content:center} .joins b{font-size:15px;font-weight:600} .joins span{font-size:14px;color:var(--ink-3)}
 .sh-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0 10px}
 .sh-stats span{font-size:12px;color:var(--ink-3)}
 .sh-stats b{display:block;font-size:20px;font-weight:550;color:var(--ink);letter-spacing:-.02em}
@@ -1595,15 +1598,17 @@ function flownBy(x, rounds) {
 // Everyone's passes in this practice session, by pilot: [{seat, ms, lap, part}]. A pass closer than the minimum lap to the
 // one before is dropped. lap is 0 for the start of a run: a gap longer than the maximum lap is a landing or a crash.
 // A pass while the session is stopped is nobody's, and the next one starts a run. part: how many stops and resumes came before.
-function flown() {
-  const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap].join();
+// One taken out by hand is left out, and named in the pilot's list.out.
+function flown(out = takenOut()) {
+  const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap, ...Object.keys(out)].join();
   if (flownOf?.is === is) return flownOf.by;
   const by = new Map(), S = session(), live = busyState(S.state) ? S.rounds.at(-1)?.n : null;
   const rounds = Object.entries(lineups).filter(([k]) => k.startsWith(`${boot()}:`)).flatMap(([k, L]) => Object.entries(L.r).flatMap(([n, r]) => r.end != null ? [r] : k === sessKey(S) && +n === live ? [{...r, end: Infinity}] : []));
   for (const x of passes) {
     const part = cuts.filter(c => c <= x.ms).length;
     if (x.boot !== boot() || x.ms < from || part % 2) continue;
-    const key = flownBy(x, rounds) || `s${x.seat}`, list = by.get(key) || by.set(key, []).get(key), last = list.at(-1), gap = last?.seat === x.seat && last.part === part ? x.ms - last.ms : null;
+    const key = flownBy(x, rounds) || `s${x.seat}`, list = by.get(key) || by.set(key, []).get(key), last = list.at(-1), id = passId(x), gap = last?.seat === x.seat && last.part === part ? x.ms - last.ms : null;
+    if (out[id]) { (list.out ||= []).push(id); continue; }
     if (gap != null && gap < prefs.minLap) continue;
     list.push({seat: x.seat, ms: x.ms, part, lap: gap != null && gap <= prefs.maxLap ? gap : 0});
   }
@@ -1753,9 +1758,18 @@ const sessionFrom = () => prefs.session.boot === boot() ? prefs.session.from : 0
 // When Practice was stopped and resumed, in turn, on the timer's clock: an odd number while it is stopped. A timer that restarted knows none.
 const stops = () => prefs.session.boot === boot() && prefs.session.stops || [];
 const stoppedAt = () => stops().length % 2 ? stops().at(-1) : null;
+// The passes taken out of Practice by hand, {"seat:ms": 1}, for as long as the timer runs. The timer still has them.
+const passId = x => `${x.seat}:${x.ms}`;
+const takenOut = () => prefs.session.boot === boot() && prefs.session.out || {};
+function takeOut(ids, out, say) {
+  const all = {...takenOut()}; for (const id of ids) if (out) all[id] = 1; else delete all[id];
+  prefs.session = {boot: boot(), from: sessionFrom(), stops: stops(), out: all}; savePrefs();
+  if (view === "timing") renderTiming();
+  if (say) { const b = boot(); toast(say, {act: "Undo", ms: 10000, run: () => { if (b === boot()) takeOut(ids, !out); }}); }
+}
 function stopSession() {
   const s = stops();
-  prefs.session = {boot: boot(), from: sessionFrom(), stops: [...s, Math.max(Math.round(timerNow()), s.at(-1) || 0)]};
+  prefs.session = {boot: boot(), from: sessionFrom(), stops: [...s, Math.max(Math.round(timerNow()), s.at(-1) || 0)], out: takenOut()};
   savePrefs(); tickPractice(true);
 }
 let ac;
@@ -2034,7 +2048,7 @@ function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff)
   const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
   return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: utc, rank: S.format.rank, rounds: S.rounds.filter(r => !r.pending).map(r => ({...r, off: undefined, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {}), ...(off[r.n] ?? r.off ? {off: true} : {}), short: isShort(r, b)})),
     pilots: ps.map(p => ({seat: p.seat, name: p.name, mhz: p.mhz, id: p.id, key: p.key})),
-    passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms, x.id]), ...(S.rounds.length ? {} : {minLap: prefs.minLap, maxLap: prefs.maxLap})};
+    passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms, x.id]), ...(S.rounds.length ? {} : {minLap: prefs.minLap, maxLap: prefs.maxLap, ...(prefs.session.boot === b ? {out: prefs.session.out} : {})})};
 }
 // Kept in this browser. A copy kept before is added to, never cut: it can hold passes and rounds this page came too late for.
 function archiveSession(data) {
@@ -2047,7 +2061,7 @@ function archiveSession(data) {
       if (!now) { if (r.end_ms != null) by.set(r.n, r); }   // the timer keeps the last 32 rounds
       else if (now.start === r.start) by.set(r.n, {...(r.who ? {who: r.who, heat: r.heat} : {}), ...now, end_ms: now.end_ms ?? r.end_ms, short: now.short && (r.end_ms == null || !!r.short)});
     }
-    data = {...data, utcOff: data.utcOff ?? had.utcOff, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
+    data = {...data, utcOff: data.utcOff ?? had.utcOff, out: data.out ?? had.out, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
     if (alike({...data, saved: 0}, {...had, saved: 0})) return;
   }
   let n = 0;   // a practice takes no more than three of the places
@@ -2068,7 +2082,7 @@ const practices = new WeakMap();
 function practiceOf(d) {
   if (practices.has(d)) return practices.get(d);
   const rd = {n: 0, final: false, end_by: "mins", mins: 1e6, laps: 0, holeshot: true, min_lap_ms: d.minLap || 0, start: 0, end_ms: null, who: Object.fromEntries(d.pilots.map(p => [p.seat, p]))};
-  const rows = roundView(rd, archCtx(d)).rows.map(r => ({...r, lapAt: r.lapAt.filter(l => l.ms <= (d.maxLap || Infinity))})), laps = rows.reduce((n, r) => n + r.lapAt.length, 0);
+  const rows = roundView(rd, archCtx({...d, passes: d.passes.filter(([seat, ms]) => !d.out?.[`${seat}:${ms}`])})).rows.map(r => ({...r, lapAt: r.lapAt.filter(l => l.ms <= (d.maxLap || Infinity))})), laps = rows.reduce((n, r) => n + r.lapAt.length, 0);
   practices.set(d, laps ? {rd, rows, laps} : null); return practices.get(d);
 }
 // The session is kept as soon as a round has finished, and again when a late pass, a discarded round or a ranking changes it.
@@ -2253,7 +2267,7 @@ function noteRestart() {
   if (!was || was.boot === b) return false;
   const asked = was.off || restarting || updating() || performance.now() - backAt < 20000;
   if (!asked && (lastSess?.race.rounds.length || passes.some(p => p.boot === was.boot))) restartAt = performance.now();
-  roundSel = sheetSeat = zoomed = ending = null; return true;
+  roundSel = sheetSeat = lapOpen = zoomed = ending = null; return true;
 }
 // Seen on each answer: the GPS time, a session to keep before a timer restart or a new session loses it, and format/error updates.
 function watchSession() {
@@ -2584,7 +2598,7 @@ function drawPractice() {
       <span class="sp"></span>
       <div class="sb-acts">
         <div class="rules"><button class="btn" data-pact="rules" aria-expanded="${rulesOpen}">Laps ${sec1(prefs.minLap)}–${prefs.maxLap / 1000} s</button>
-          <div class="rulespop" ${rulesOpen ? "" : "hidden"}><p>A pass sooner than the minimum is ignored. A gap longer than the maximum is a landing: the next pass starts a new run.</p>
+          <div class="rulespop" ${rulesOpen ? "" : "hidden"}><p>A pass sooner than the minimum is ignored. A gap longer than the maximum is a landing: the next pass starts a new run. A pass too many? Tap the lap in the pilot's list.</p>
             <div class="field"><span>Minimum lap</span>${stepper('data-cstep="minLap"', `${sec1(prefs.minLap)} s`, "minimum lap")}</div>
             <div class="field"><span>Maximum lap</span>${stepper('data-cstep="maxLap"', `${prefs.maxLap / 1000} s`, "maximum lap")}</div></div></div>
         <button class="btn" data-act="pstop" id="p-stop" hidden>Stop</button>
@@ -2595,7 +2609,7 @@ function drawPractice() {
       <div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">Best 3</button><button data-rank="laps">Laps</button></div></div>
     ${wide ? "" : `<div class="spot" id="spot"><span class="k" data-f="k"></span><span class="tag" data-f="tag"></span>
       <span class="nm"><small class="chip t" data-f="ch"></small><b data-f="nm"></b></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
-    <div id="pbody"></div><p class="p-wait" id="p-wait"></p></div>`;
+    <div id="pbody"></div><p class="p-wait" id="p-wait"></p></div><div id="psheet"></div>`;
   pEls.clear(); pSeen.clear();
   placeKnob("rankseg", `[data-rank="${rankBy}"]`);
   renderLink(); tickPractice(true);
@@ -2629,8 +2643,26 @@ function pilotEl(p, kind) {
 }
 // Every lap, the latest first, with the runs apart.
 function lapList(r) {
-  let n = 0;
-  return r.at.slice(1).map(x => x.lap ? `<li class="${x.lap === r.best ? (r.isFast ? "fast" : "pb") : ""}"><span>Lap ${++n}</span><em>${x.lap === r.best ? "best" : `+${((x.lap - r.best) / 1000).toFixed(2)}`}</em><b>${sec(x.lap)}</b></li>` : `<li class="brk">New run</li>`).reverse().join("");
+  let n = 0; const out = r.at.out?.length;
+  return r.at.slice(1).map(x => x.lap ? `<li class="${x.lap === r.best ? (r.isFast ? "fast" : "pb") : ""}"><button data-lap="${passId(x)}"><span>Lap ${++n}</span><em>${x.lap === r.best ? "best" : `+${((x.lap - r.best) / 1000).toFixed(2)}`}</em><b>${sec(x.lap)}</b></button></li>` : `<li class="brk">New run</li>`).reverse().join("")
+    + (out ? `<li class="brk">${out} pass${out > 1 ? "es" : ""} taken out<button class="lnk" data-putback="${esc(r.p.key)}">Put back</button></li>` : "");
+}
+// A pass too many makes two laps of one. A lap in the list opens to be joined with the one before it (the pass it began
+// with goes) or after it (the pass it ended with), each with the time it then has.
+let lapOpen = null, lapTurnAt = -Infinity;   // the pass its lap ended with; when the choice came or went
+function openLap(id) { lapOpen = id; lapTurnAt = Infinity; setTimeout(() => { lapTurnAt = performance.now(); }); renderSheet(); }
+function lapChoice(r, i, flying) {
+  const at = r.at, end = at[i], n = at.slice(0, i + 1).filter(x => x.lap).length, first = !at[i - 1].lap, last = !at[i + 1]?.lap, over = ms => `${sec(ms)} is over the maximum: neither counts`;
+  const without = (x, k, whole, gone) => {   // k: the lap it joins, and how long they are together; or what becomes of a lap with none beside it
+    const l = flown({...takenOut(), [passId(x)]: 1}).get(r.p.key), next = l.find(y => y.ms > x.ms), then = l.find(y => y.ms >= end.ms)?.lap;
+    if (next && !at.some(y => y.ms === next.ms)) return then && [x, `${x === end ? "End" : "Start"} at the next pass`, sec(then), `Lap ${n} is now ${sec(then)}`];   // one dropped for coming too soon after x
+    return k ? [x, `With lap ${k}`, then ? sec(then) : over(whole), `Lap ${n} joined with lap ${k}`] : gone && [x, ...gone, `Lap ${n} taken out`];
+  };
+  const all = [first ? without(at[i - 1], 0, 0, last && !flying ? null : ["Take it out", "The run starts after it"]) : without(at[i - 1], n - 1, end.ms - at[i - 2].ms),
+    last ? without(end, 0, 0, flying ? ["With the lap flown now", "It ends at the next pass"] : ["Take it out", "The last lap of the run"]) : without(end, n + 1, at[i + 1].ms - at[i - 1].ms)].filter(Boolean);
+  return `<div class="sh-head" style="${hue(r.p.seat)}">${chip(r.p.seat, r.p.mhz)}<b>Lap ${n}</b><b class="t">${sec(end.lap)}</b><button class="x" data-pact="close" aria-label="Close">✕</button></div>
+    <p>One pass too many? Join this lap with the one before or after.</p>
+    <div class="joins">${all.map(([x, what, then, say]) => `<button class="btn" data-join="${passId(x)}" data-say="${say}"><b>${what}</b><span class="t">${then}</span></button>`).join("")}</div>`;
 }
 function fillPilot(el, r, hit) {
   const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => { const c = f(k); if (c && c.textContent !== String(txt)) c.textContent = txt; };
@@ -2641,12 +2673,12 @@ function fillPilot(el, r, hit) {
   if (f("dl")) f("dl").className = `dl t ${dlc}`;
   f("cur")?.classList.toggle("idle", r.cur == null); f("best")?.classList.toggle("fast", !!r.isFast);
   f("pos").classList.toggle("p1", r.pos === 1);
-  const sk = `${r.at.length}|${r.best}|${r.isFast}`;
+  const sk = `${r.at.length}|${r.best}|${r.isFast}|${r.at.out || ""}`;
   if (el.dataset.sk !== sk) {
     el.dataset.sk = sk;
     if (f("spark")) f("spark").innerHTML = sparkBars(r);
     const list = f("laps");
-    if (list) { const down = list.scrollTop, h = list.scrollHeight; list.innerHTML = lapList(r); list.scrollTop = down && down + list.scrollHeight - h; }   // whoever has scrolled keeps their place
+    if (list) { const down = list.scrollTop, h = list.scrollHeight; keepFocus(() => { list.innerHTML = lapList(r); }); list.scrollTop = down && down + list.scrollHeight - h; }   // whoever has scrolled keeps their place
   }
   // This lap against the best: the bar fills in the pilot's colour and passes the mark when it is slower.
   const pace = f("pace");
@@ -2741,12 +2773,27 @@ function tickPractice(fresh) {
     if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], 450);
   }
   if (!tile && !one) fillSpot(v);
+  if (lapOpen) drawLap(v);
 }
 // One pilot's laps in the race, opened from their row, each with the place it was finished in.
-function renderSheet() { keepFocus(drawSheet); }
+function renderSheet() { keepFocus(mode === "practice" ? () => drawLap(practiceStats()) : drawSheet); }
+function closeSheets() { if (lapOpen) openLap(null); else { sheetSeat = null; renderSheet(); } }
+function showSheet(who, title, html) {
+  const box = $("psheet"), fresh = !box.firstElementChild, scroll = box.querySelector(".sh")?.scrollTop || 0;
+  box.innerHTML = `<div class="psheet ${fresh ? "in" : ""}"><div class="sh" role="dialog" aria-modal="true" aria-label="${title}"><div class="sh-grab"></div>${html}</div></div>`;
+  box.querySelector(".sh").scrollTop = scroll; box.dataset.who = who;
+  for (const el of document.querySelectorAll("header,.prac")) el.inert = true;   // the page behind it is out of reach
+  if (fresh) box.querySelector(".x").focus({preventScroll: true});
+}
+function drawLap(v) {
+  const box = $("psheet"), r = lapOpen && v.rows.find(r => r.at.some(x => x.lap && passId(x) === lapOpen)); if (!box) return;
+  if (!r) return closeSheet();   // or taken out in another tab
+  const i = r.at.findIndex(x => passId(x) === lapOpen), flying = i === r.at.length - 1 && stoppedAt() == null && r.cur != null && r.cur + r.at[i].lap <= prefs.maxLap, is = [r.at.map(passId), lapOpen, flying].join(); if (box.firstElementChild && box.dataset.is === is) return;
+  box.dataset.is = is; showSheet(r.p.key, `${esc(r.p.name)}'s lap`, lapChoice(r, i, flying));
+}
 function closeSheet() {
   const box = $("psheet"), who = box.dataset.who, open = !!box.firstElementChild;
-  sheetSeat = null; box.innerHTML = "";
+  sheetSeat = lapOpen = null; box.innerHTML = "";
   for (const el of document.querySelectorAll("header,.prac")) el.inert = false;
   if (open) document.querySelector(`[data-pseat="${CSS.escape(who)}"]`)?.focus({preventScroll: true});   // back to the pilot it was opened from
 }
@@ -2758,18 +2805,11 @@ function drawSheet() {
   if (!got) return closeSheet();
   const {r, items} = got;
   const L = items.filter(x => !x.brk).map(x => x.l), hi = Math.max(...L, 1), lo = Math.min(...L, hi);
-  const fresh = !box.firstElementChild, scroll = box.querySelector(".sh")?.scrollTop || 0;
-  box.innerHTML = `<div class="psheet ${fresh ? "in" : ""}"><div class="sh" role="dialog" aria-modal="true" aria-label="${esc(r.p.name)}'s laps">
-    <div class="sh-grab"></div>
-    <div class="sh-head" style="${hue(r.p.seat)}">${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b><small class="t">${r.p.mhz} MHz</small><button class="x" data-pact="close" aria-label="Close">✕</button></div>
+  showSheet(sheetSeat, `${esc(r.p.name)}'s laps`, `<div class="sh-head" style="${hue(r.p.seat)}">${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b><small class="t">${r.p.mhz} MHz</small><button class="x" data-pact="close" aria-label="Close">✕</button></div>
     <div class="sh-stats"><span>Laps<b class="t">${r.n}</b></span><span>Best<b class="t ${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span><span>Average<b class="t">${sec(r.avg)}</b></span><span>${r.any ? "Best 3" : "3 in a row"}<b class="t">${r.best3 ? sec(r.best3) : "–"}</b></span></div>
     <ul class="lapl">${items.length ? items.slice().reverse().map(x => x.brk ? `<li class="brk">${x.brk}</li>`
       : `<li><span class="ln t">Lap ${x.n}</span><span class="ln t">P${x.pos}</span><span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>`).join("")
-      : `<li class="brk">No laps yet.</li>`}</ul></div></div>`;
-  box.querySelector(".sh").scrollTop = scroll;
-  box.dataset.who = sheetSeat;
-  for (const el of document.querySelectorAll("header,.prac")) el.inert = true;   // the page behind it is out of reach
-  if (fresh) box.querySelector(".x").focus({preventScroll: true});
+      : `<li class="brk">No laps yet.</li>`}</ul>`);
 }
 function closeRules() { rulesOpen = false; const p = document.querySelector(".rulespop"); if (p) p.hidden = true; document.querySelector("[data-pact=rules]")?.setAttribute("aria-expanded", "false"); }
 
@@ -4802,7 +4842,7 @@ function openUpNotes(open) {
 const closeUpNotes = () => openUpNotes(false);
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  if (sheetSeat != null) { sheetSeat = null; renderSheet(); } else if (racePop) openRacePop(null); else if (rulesOpen) closeRules();
+  if (sheetSeat != null) closeSheets(); else if (racePop) openRacePop(null); else if (rulesOpen) closeRules();
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("upnotes") && !$("upnotes").hidden) closeUpNotes(); });
 // Stepper items for the current update mode (paired 6-step, base station 3-step, or timer 5-step).
@@ -5475,7 +5515,7 @@ const enter = () => motion($("main"), narrow.matches ? [{opacity: 0}, {opacity: 
 let viewWas = null;
 function render() {
   if (viewWas === "settings" && view !== "settings" && unsent() && !chSending) toast("Channel changes are not sent to the timer yet", {act: "Send", run: () => saveChannels().catch(() => {}), ms: 8000});
-  viewWas = view;
+  viewWas = view; sheetSeat = lapOpen = null; document.querySelector("header").inert = false;
   leavePop();
   navSync();
   if (view === "timing") renderTiming();
@@ -5501,6 +5541,8 @@ addEventListener("popstate", () => {
   if (history.state?.page) openPage(history.state.page); else if (!setList) closePage();
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollHw(); });
+// The second tap of a double tap is not for the choice that opened under it, nor for what is under one that closed.
+document.addEventListener("click", e => { if (e.isTrusted && (pressAt ?? performance.now()) - lapTurnAt < TURN_MS) { e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener("click", e => {
   const t = e.target, d = s => t.closest(s);
   let el;
@@ -5511,7 +5553,10 @@ document.addEventListener("click", e => {
   if ((el = d("[data-racepop]"))) return openRacePop(racePop === el.dataset.racepop ? null : el.dataset.racepop);
   if (racePop && !d(".rules")) openRacePop(null);
   if ($("upnotes") && !$("upnotes").hidden && !d("#upnotes") && !d("[data-act=upnotes]")) closeUpNotes();
-  if (t.classList.contains("psheet") || d("[data-pact=close]")) { sheetSeat = null; renderSheet(); return; }
+  if (t.classList.contains("psheet") || d("[data-pact=close]")) return closeSheets();
+  if ((el = d("[data-lap]"))) return openLap(el.dataset.lap);
+  if ((el = d("[data-join]"))) { openLap(null); return takeOut([el.dataset.join], true, el.dataset.say); }
+  if ((el = d("[data-putback]"))) return takeOut(flown().get(el.dataset.putback).out, false, "Put back");
   if (d("[data-pact=rules]")) { rulesOpen = !rulesOpen; document.querySelector(".rulespop").hidden = !rulesOpen; d("[data-pact=rules]").setAttribute("aria-expanded", rulesOpen); return; }
   if ((el = d("[data-pseat]")) && mode === "practice") return zoomPilot(el.dataset.pseat);
   if (el) { sheetSeat = el.dataset.pseat; renderSheet(); return; }
@@ -5542,12 +5587,12 @@ document.addEventListener("click", e => {
     else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
       unlockAudio(); if (prefs.raced) toPractice();
-      const wasActive = practiceView().active, before = prefs.session;
+      const wasActive = practiceView().active, before = {boot: boot(), from: sessionFrom(), stops: stops()};
       const lastBootMs = passes.reduce((m, p) => p.boot === boot() && p.ms > m ? p.ms : m, 0);
-      prefs.session = {boot: boot(), from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: []};
+      prefs.session = {boot: boot(), from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: [], out: takenOut()};
       savePrefs(); renderTiming();
       const sb = $("psbar"); if (sb) { sb.classList.remove("fresh"); void sb.offsetWidth; sb.classList.add("fresh"); }
-      if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { prefs.session = before; savePrefs(); if (view === "timing") renderTiming(); }});
+      if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { prefs.session = {...before, out: takenOut()}; savePrefs(); if (view === "timing") renderTiming(); }});
       else toast("Practice session started");
       playPracticeTone();
       if (prefs.callouts.on) say(wasActive ? "New session" : "Practice started", [wasActive ? "new_session" : "practice_started"]);
@@ -5643,7 +5688,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  if (sheetSeat != null) { sheetSeat = null; renderSheet(); }
+  if (sheetSeat != null || lapOpen) closeSheets();
   else if (moving && $("heats")) { moving = null; renderTiming(); }
   else if (zoomed && $("pbody") && !rulesOpen && !popOpen()) zoomPilot(zoomed);
   if (rulesOpen) closeRules();

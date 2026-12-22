@@ -223,6 +223,8 @@ public:
     const racelogic::Round& round(unsigned i) const { return rounds_[i]; }
     // Whether the session as held is the one the timer's last status named.
     bool raceCurrent() const { return haveRace_ && haveFormat_ && syncedSum_ == raceSum_; }
+    // It has changed, or is not read yet. Never with a timer that has none.
+    bool raceStale() const { return haveRace_ && !raceCurrent(); }
     unsigned pendingCommands() const { return cmdCount_; }
     uint32_t failedCommands() const { return cmdFailed_; }
     // How many changes to this seat the timer has confirmed.

@@ -17,6 +17,9 @@
 // into it, next to the timer's update once that is done (self_turn.h).
 // GET /api/station says what it runs.
 //
+// Pilots' lap times go to their goggles (common/goggles.h, GET and POST
+// /api/goggles) with the base station's own Wi-Fi radio (goggle_radio.h).
+//
 // The board's LED blinks cyan during either update (status_led.h).
 //
 // The modem, the link, the timer's update and the LapRF clients run in a
@@ -40,9 +43,13 @@
 
 #include "USB.h"
 #include "esp_mac.h"
+#include "esp_rom_md5.h"
 #include "tusb.h"
 
 #include "base_link.h"
+#include "goggle_radio.h"
+#include "goggles.h"
+#include "last_start.h"
 #include "modem_frame.h"
 #include "ota_store.h"
 #include "ota_update.h"
@@ -89,6 +96,7 @@ public:
 };
 
 base::Link station;
+goggles::Goggles laps;
 base::Updater updater(station, ota::kPublicKey);
 selfUpdate::Turn turn;   // loop()'s: the base station's own new image
 otaStore::Store package;
@@ -112,10 +120,12 @@ bool wasUp = false;
 volatile bool passthrough = false;
 Preferences prefs;
 constexpr char kLogKey[] = "otalog";   // the last update's log, kept across restarts
+constexpr char kGogglesKey[] = "goggles";   // goggles::Settings
 char logBuf[base::Updater::kLogText];
 uint32_t logSaved = 0;
 base::WifiMode wifiMode = base::WifiMode::Auto;
 bool wifiOn = false;
+bool gogglesOn = false;   // the Wi-Fi's station interface is, for them
 char ssid[24];
 uint32_t computerSeenMs = 0;   // last time a computer had the USB port
 volatile uint32_t wantedBaud = modem::kBaud;
@@ -267,22 +277,52 @@ String form() {
 // suspends it.
 bool computerThere() { return (bool)USB && !tud_suspended(); }
 
-// The Wi-Fi network up or down as the mode and the USB port say.
+// The Wi-Fi network up or down as the mode and the USB port say, and the
+// station interface on once a pilot has goggles.
 void applyWifi(uint32_t now) {
     bool there = computerThere();
     if (there) computerSeenMs = now;
-    bool want = base::wifiWanted(wifiMode, there ? 0 : now - computerSeenMs);
-    if (want == wifiOn) return;
-    wifiOn = want;
-    if (want) {
-        WiFi.mode(WIFI_AP);
-        WiFi.softAP(ssid, kWifiPassword);
-        Serial.printf("# Wi-Fi %s on at %s\n", ssid, WiFi.softAPIP().toString().c_str());
-    } else {
-        WiFi.softAPdisconnect(true);
-        WiFi.mode(WIFI_OFF);
-        Serial.printf("# Wi-Fi off\n");
+    bool want = base::wifiWanted(wifiMode, there ? 0 : now - computerSeenMs), wantGoggles;
+    {
+        Shared shared;
+        wantGoggles = laps.settings().any();
     }
+    if (want == wifiOn && wantGoggles == gogglesOn) return;
+    goggleRadio::stop();
+    if (wifiOn && !want) WiFi.softAPdisconnect(true);
+    WiFi.mode(want ? (wantGoggles ? WIFI_AP_STA : WIFI_AP) : (wantGoggles ? WIFI_STA : WIFI_OFF));
+    if (want && !wifiOn) WiFi.softAP(ssid, kWifiPassword, goggleRadio::kChannel);
+    if (want != wifiOn) {
+        if (want) Serial.printf("# Wi-Fi %s on at %s\n", ssid, WiFi.softAPIP().toString().c_str());
+        else Serial.printf("# Wi-Fi off\n");
+    }
+    if (wantGoggles) goggleRadio::start();
+    wifiOn = want;
+    gogglesOn = wantGoggles;
+}
+
+void md5(const uint8_t* data, size_t n, uint8_t* out) {
+    md5_context_t c;
+    esp_rom_md5_init(&c);
+    esp_rom_md5_update(&c, data, n);
+    esp_rom_md5_final(out, &c);
+}
+
+// /api/goggles (common/goggles.h).
+int gogglesApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
+    bool save;
+    int status = laps.api(method, form, station, millis(), md5, goggleRadio::state(), &save, out, cap, len);
+    if (save && prefs.putBytes(kGogglesKey, &laps.settings(), sizeof(goggles::Settings)) != sizeof(goggles::Settings)) {
+        *len = snprintf(out, cap, "{\"ok\":false,\"error\":\"the base station could not keep it: gone after a restart\"}");
+        return 500;
+    }
+    return status;
+}
+
+// goggle_radio.cpp's task asks for each packet.
+bool nextForGoggles(uint32_t round, goggles::Uid* to, uint8_t* data, size_t* n) {
+    Shared shared;
+    return laps.next(millis(), round, to, data, n);
 }
 
 // /api/station: GET the state, POST wifi=auto|on|off.
@@ -297,7 +337,8 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         wifiMode = m;
         prefs.putUChar("wifi", (uint8_t)m);
     }
-    char net[128], repairs[96], laprf[160], firmware[240];
+    char net[128], repairs[96], laprf[160], firmware[240], start[lastStart::kDescribe];
+    lastStart::describe(millis(), start, sizeof start);
     usbNet::describe(net, sizeof net);
     selfFlash::describe(turn.waits(), firmware, sizeof firmware);
     usbGuard::describe(repairs, sizeof repairs);
@@ -305,11 +346,11 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
     int n = snprintf(out, cap,
                      "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
                      "\"usb\":%s,\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
-                     "\"confirmed\":%s},\"firmware\":%s,\"package_room\":%lu}",
+                     "\"confirmed\":%s},\"firmware\":%s,\"start\":%s,\"package_room\":%lu}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
                      computerThere() ? "true" : "false", net, repairs, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
-                     modemConfigured ? "true" : "false", firmware,
+                     modemConfigured ? "true" : "false", firmware, start,
                      (unsigned long)(haveStore ? package.capacity() : 0));
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
     return 200;
@@ -319,6 +360,7 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
 int api(const char* method, const char* path, const char* form, size_t* len) {
     Shared shared;
     if (!strcmp(path, "/api/station")) return stationApi(method, form, answer, sizeof answer, len);
+    if (!strcmp(path, "/api/goggles")) return gogglesApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/ota")) return updater.api(method, form, millis(), answer, sizeof answer, len);
     return station.api(method, path, form, millis(), answer, sizeof answer, len);
 }
@@ -526,6 +568,7 @@ void radioStep() {
         if (!n) n = station.poll(now, pkt, sizeof pkt), owner = Tx::Link;
         if (n) {
             sendModem(modem::kTx, pkt, n);
+            if (owner == Tx::Link) goggleRadio::polling(air::airtimeUs(modemMod, n) / 1000);
             txOwner = owner;
             txAt = now;
         }
@@ -540,6 +583,7 @@ void radioStep() {
         say("# timer %s (boot %u)", up ? "connected" : "lost", station.boot());
     }
     laprfGate::loop(now);
+    laps.follow(station, now);
 }
 
 // Above loop(), on its core: it runs when it has work, whatever loop() does.
@@ -575,6 +619,11 @@ void setup() {
     uint8_t stored = prefs.getUChar("wifi", (uint8_t)base::WifiMode::Auto);
     wifiMode = stored <= (uint8_t)base::WifiMode::Off ? (base::WifiMode)stored : base::WifiMode::Auto;
     if (prefs.isKey(kLogKey) && prefs.getString(kLogKey, logBuf, sizeof logBuf)) updater.restoreLog(logBuf);
+    goggles::Settings kept;
+    size_t keptSize = prefs.isKey(kGogglesKey) ? prefs.getBytes(kGogglesKey, &kept, sizeof kept) : 0;
+    if (prefs.isKey(kGogglesKey) && !laps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
+    lastStart::begin();
+    goggleRadio::begin(nextForGoggles);
     // The network stack, which the web server needs whether or not the Wi-Fi
     // is on (WiFi.mode() starts it only when it turns the Wi-Fi on).
     Network.begin();
@@ -597,6 +646,7 @@ void setup() {
     web.on("/api/state", HTTP_GET, serveApi);
     web.on("/api/cmd", HTTP_POST, serveApi);
     web.on("/api/station", serveApi);
+    web.on("/api/goggles", serveApi);
     voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
     web.begin();
