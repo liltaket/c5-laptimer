@@ -28,7 +28,7 @@ def image(build, size):
 
 
 def publish(size, delta):
-    with mock.patch.object(ota_package, "delta_payload", lambda base, new: bytes(delta)):
+    with mock.patch.object(ota_package, "patch_from", lambda base, new: os.urandom(delta)):
         return ota_package.packages_to_publish(Key(), image(2, size), [image(1, 1000)])
 
 
