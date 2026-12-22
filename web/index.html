@@ -1487,7 +1487,7 @@ function takeSeat(id, seat) {
 // They can differ, and only what someone does on this page sends them: Practice's when the pilots change, and when
 // Practice is opened after a race; the race's at Start, which waits until the timer has them. Never while a round is
 // on, here or in LiveTime; while auto-start counts down only at Start. A page that was only opened sends nothing: it
-// says what is off instead.
+// says what is off instead. (But for a final it started itself just before: giveBackMins().)
 const PUSH_MS = 500, touched = new Set();   // channels that got or lost their pilot here, until the timer has heard
 let touchedAt = 0, startWait = null;        // {at, say}: Start was pressed, and the format or the race's channels are on their way
 let seatWay = null, seatLine = Promise.resolve();   // the channels being sent: one set at a time
@@ -1888,12 +1888,14 @@ async function formatIn() {
   while (fmtSent) if (!await (fmtSent.unsent ? sendFormat() : fmtSent.way)) return false;
   return true;
 }
-// A final in a timed format borrowed the minutes for its limit: the timed round's go back when it is over, or did not start.
+// A final in a timed format borrowed the minutes for its limit: the timed round's go back when it is over, or did not
+// start within a minute. Not when someone has gone on since, or long after: then the timer's format is left as it is.
 function giveBackMins(now) {
   const m = prefs.lentMins, S = session(); if (!m || S.reading || busyState(S.state)) return;
-  if (!now && !S.rounds.some(r => r.n === m.n && r.end_ms != null) && Date.now() - m.at < 60000) return;
+  const last = S.rounds.at(-1), n = last?.n || 0, age = Date.now() - m.at, flown = n === m.n && last.final, never = n === m.n - 1 && age < 600000;
+  if (!now && never && age < 60000) return;
   prefs.lentMins = null; savePrefs();
-  if (m.key === sessKey() && S.format.end_by === "mins" && S.format.mins === m.limit) setFormat({mins: m.mins});
+  if ((flown || never) && m.key === sessKey() && S.format.end_by === "mins" && S.format.mins === m.limit) setFormat({mins: m.mins});
 }
 // One round by the timer's rules: who is in, their counted laps, and the order (most laps, then who got there first).
 function roundView(rd, ctx = {passes, boot: boot(), now: timerNow()}) {

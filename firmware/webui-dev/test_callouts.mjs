@@ -479,6 +479,10 @@ const TESTS = {
     await press("[data-racepop=final]"); same("in the final", await t.js(`document.querySelector("[data-lstep]").parentElement.querySelector(".t").textContent`), "7 min");
     await press("[data-act=final]"); await round(2, true); same("the final", await t.js("(({final, laps, mins}) => [final, laps, mins])(st.race.rounds[1])"), [true, 3, 7]); same("the button keeps the timed round's", await t.js("fmtNow().mins"), 4);
     await t.js("stopRace()"); await round(2); await has("the timed round's minutes", {end_by: "mins", mins: 4});
+    // Closed during its final, and opened again: right after it the minutes go back, once others have flown on nothing is sent.
+    const left = async n => { await t.js(`command("cmd=format&mins=7")`); await has("the final's minutes", {mins: 7}); await t.js(`prefs.lentMins = {key: sessKey(), n: ${n}, at: Date.now() - 300000, mins: 4, limit: 7}; savePrefs()`); };
+    await left(2); await has("given back", {mins: 4}); await t.js("startRace(false)"); await round(3, true); await t.js("stopRace()"); await round(3);
+    await left(2); await until("forgotten", () => t.js("!prefs.lentMins && st.race.format.mins === 7")); await sleep(900); same("left as it is", await t.js("st.race.format.mins"), 7);
   },
   async "a format changed just before Start is the one that is flown"() {
     const t = await racer("quick", {min: 0, max: 0}); await t.js("setFormat({laps: 5}); startRace(false)");
