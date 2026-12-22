@@ -43,7 +43,7 @@ uint16_t channelFor(uint16_t mhz) {
 size_t json(const View& v, char* out, size_t cap) {
     size_t n = 0;
     auto add = [&](int w) { n = w < 0 || n >= cap || (size_t)w >= cap - n ? cap : n + (size_t)w; };
-    add(snprintf(out, cap, "{\"state\":\"%s\",\"left\":%u,\"signals\":[", stateName(v.state), v.left));
+    add(snprintf(out, cap, "{\"n\":%u,\"state\":\"%s\",\"left\":%u,\"signals\":[", v.n, stateName(v.state), v.left));
     for (unsigned i = 0; i < v.count && i < 2; ++i) {
         const uint16_t channel = channelFor(v.signals[i].mhz);
         if (n < cap)

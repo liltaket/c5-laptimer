@@ -141,7 +141,7 @@ void Link::commandFailed(unsigned kind, gate::Refusal why) {
     for (const Failed& f : failed_) last = f.order > last ? f.order : last;
     failed_[kind].order = last + 1;
     failed_[kind].why = why;
-    if (kind == gate::kCmdFind) find_ = find::View(), followFind_ = false;
+    if (kind == gate::kCmdFind) findEnded(), followFind_ = false;
     ++cmdFailed_;
 }
 
@@ -264,6 +264,13 @@ void Link::storeDetect(const gate::Reply& r) {
     detectRead_ = detectPend_;
     // Newer than the status that asked for it: not to be read again.
     detectSum_ = detectRead_;
+}
+
+// n stays: the page waits for a new one, which only the timer gives.
+void Link::findEnded() {
+    const uint8_t n = find_.n;
+    find_ = find::View();
+    find_.n = n;
 }
 
 void Link::followFind(uint32_t nowMs) {
@@ -760,7 +767,7 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         uint8_t a = on;
         ok = command(gate::kCmdFind, &a, 1, nowMs, true);
         if (ok) {
-            find_ = find::View();
+            findEnded();
             followFind_ = on;
             if (on) find_.state = find::State::Searching, find_.left = (uint8_t)(find::kSearchUs / 1000000);
         }

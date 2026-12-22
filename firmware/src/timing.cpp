@@ -132,6 +132,7 @@ find::Finder* finder = nullptr;    // in LP RAM when it has room, as the detecto
 portMUX_TYPE findLock = portMUX_INITIALIZER_UNLOCKED;
 enum class FindAsked : uint8_t { No, Start, Stop } findAsked = FindAsked::No;   // under findLock
 find::View findView;                                                             // under findLock
+uint8_t findCount = 0;   // searches since the start (find::View::n), under findLock
 
 // Takes what was asked and shows how it goes. True while it searches.
 bool followFind(uint64_t nowUs) {
@@ -143,7 +144,7 @@ bool followFind(uint64_t nowUs) {
     if (asked == FindAsked::Stop || (finder->active() && race::underWay())) finder->stop();
     const find::View v = finder->view(nowUs);
     portENTER_CRITICAL(&findLock);
-    if (findAsked == FindAsked::No) findView = v;
+    if (findAsked == FindAsked::No) findView = v, findView.n = findCount;
     portEXIT_CRITICAL(&findLock);
     return finder->active();
 }
@@ -244,6 +245,8 @@ void findChannel(bool on) {
     if (on) v.state = finder ? find::State::Searching : find::State::None;
     portENTER_CRITICAL(&findLock);
     if (finder) findAsked = on ? FindAsked::Start : FindAsked::Stop;
+    if (on && !++findCount) findCount = 1;
+    v.n = findCount;
     findView = v;
     portEXIT_CRITICAL(&findLock);
 }

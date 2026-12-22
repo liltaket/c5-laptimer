@@ -25,7 +25,7 @@ constexpr size_t kStatusBody =
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
 constexpr size_t kDetectSeatBytes = 8;
 constexpr size_t kDetectBody = kCommon + 2 + 3 + kSlotsPerReply * kDetectSeatBytes;
-constexpr size_t kFindBody = kCommon + 3 + 2 * 3;
+constexpr size_t kFindBody = kCommon + 4 + 2 * 3;
 constexpr size_t kRefusedStatusBytes = kStatusBody - kDetectSumBytes;          // before detectSum
 constexpr size_t kBatPctStatusBytes = kRefusedStatusBytes - kRefusedBytes;     // before the refused command
 constexpr size_t kRaceStatusEnd = kBatPctStatusBytes - kBatPctBytes;           // before the battery percent
@@ -487,6 +487,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     case lorapkt::kTypeGateFind: {
         if (in.len != kFindBody) return false;
         uint8_t state = i.u8();
+        out.find.n = i.u8();
         out.find.left = i.u8();
         out.find.count = i.u8();
         for (find::Signal& g : out.find.signals) g.mhz = i.u16(), g.db = i.u8();
@@ -718,6 +719,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     } else if (p.cmd == kCmdGetFind) {
         type = lorapkt::kTypeGateFind;
         o.u8((uint8_t)s.find.state);
+        o.u8(s.find.n);
         o.u8(s.find.left);
         o.u8(s.find.count);
         for (const find::Signal& g : s.find.signals) o.u16(g.mhz), o.u8(g.db);

@@ -44,8 +44,9 @@
 //                own, 1 adapt, 2-4 cal, 5-6 cal error; bits 0-1
 //                detect::SeatState, 2-4 passes held back; its own sens and
 //                drop / 16; enter, exit, floor, peak / 16 with 0 unknown}
-//   kTypeGateFind: the reply to kCmdGetFind: find::State, seconds left,
-//                signals (0-2), then 2 x {MHz (2), dB}, the strongest first
+//   kTypeGateFind: the reply to kCmdGetFind: find::State, which search
+//                (View::n), seconds left, signals (0-2), then 2 x {MHz (2),
+//                dB}, the strongest first
 //   kTypeIdle:   nothing more
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF

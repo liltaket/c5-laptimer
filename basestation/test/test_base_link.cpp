@@ -95,7 +95,9 @@ struct Timer {
         if (fresh && gate::detectChange(q, change)) detector.apply(change, (uint64_t)state.nowMs * 1000);
         detector.tick((uint64_t)state.nowMs * 1000);
         if (fresh && q.cmd == gate::kCmdFind) {
+            const uint8_t n = state.find.n + (q.args[0] ? 1 : 0);
             state.find = find::View();
+            state.find.n = n;
             if (q.args[0]) state.find.state = find::State::Searching, state.find.left = 60;
         }
         detect::SeatView views[gate::kSeats];
@@ -1206,11 +1208,11 @@ static void testFind() {
     a.api("POST", "/api/cmd", "cmd=find&on=1", &status);
     CHECK(status == 400);   // not known yet to be able to
     a.run(1500);
-    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"state\":\"off\",\"left\":0,\"signals\":[]}"));
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":0,\"state\":\"off\",\"left\":0,\"signals\":[]}"));
     a.run(3000);
     CHECK(t.findReads == 0);
     CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=1"), "\"ok\":true"));
-    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"state\":\"searching\",\"left\":60"));   // at once
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":0,\"state\":\"searching\",\"left\":60"));   // at once
     a.run(1500);
     CHECK(t.state.find.state == find::State::Searching && t.findReads >= 1);
     t.state.find.state = find::State::Found;
@@ -1219,7 +1221,7 @@ static void testFind() {
     t.state.find.left = 50;
     a.run(1500);
     CHECK(has(a.api("GET", "/api/state", ""),
-              "\"find\":{\"state\":\"found\",\"left\":50,\"signals\":[{\"mhz\":5769,\"db\":33,\"also\":[5760,5765,5771]}]}"));
+              "\"find\":{\"n\":1,\"state\":\"found\",\"left\":50,\"signals\":[{\"mhz\":5769,\"db\":33,\"also\":[5760,5765,5771]}]}"));
     // Over: what was found stays, and it is read no more.
     t.state.find.left = 0;
     a.run(1500);
@@ -1227,9 +1229,16 @@ static void testFind() {
     a.run(5000);
     CHECK(t.findReads == reads && has(a.api("GET", "/api/state", ""), "\"found\",\"left\":0"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=0"), "\"ok\":true"));
-    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"state\":\"off\""));
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":1,\"state\":\"off\""));
     a.run(1500);
     CHECK(t.state.find.state == find::State::Off);
+    // The next one: searching at once, a new n when the timer has begun it.
+    a.api("POST", "/api/cmd", "cmd=find&on=1");
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":1,\"state\":\"searching\""));
+    a.run(1500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":2,\"state\":\"searching\""));
+    a.api("POST", "/api/cmd", "cmd=find&on=0");
+    a.run(1500);
     // Not during a race.
     a.link.setLapRF(true, 2);
     CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=1"), "LiveTime runs a race"));

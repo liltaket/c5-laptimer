@@ -44,6 +44,7 @@ struct Signal {
     uint8_t db = 0;     // over the quiet channels
 };
 struct View {
+    uint8_t n = 0;      // which search since the start, from 1 (255 wraps to 1); 0 none yet
     State state = State::Off;
     uint8_t left = 0;   // seconds until it gives up, 0 when it is over
     uint8_t count = 0;
@@ -52,7 +53,7 @@ struct View {
 
 // The channel to propose for a signal.
 uint16_t channelFor(uint16_t mhz);
-// {"state":..,"left":..,"signals":[{"mhz":..,"db":..,"also":[..]}]}: mhz is
+// {"n":..,"state":..,"left":..,"signals":[{"mhz":..,"db":..,"also":[..]}]}: mhz is
 // channelFor's, also the other channels within kAlikeMhz. Returns the length,
 // 0 if it did not fit (never cut short).
 size_t json(const View& v, char* out, size_t cap);

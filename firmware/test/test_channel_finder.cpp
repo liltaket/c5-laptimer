@@ -215,14 +215,15 @@ void digital() {
 void text() {
     char out[find::kJsonCap];
     find::View v;
-    CHECK(find::json(v, out, sizeof out) && !strcmp(out, "{\"state\":\"off\",\"left\":0,\"signals\":[]}"));
+    CHECK(find::json(v, out, sizeof out) && !strcmp(out, "{\"n\":0,\"state\":\"off\",\"left\":0,\"signals\":[]}"));
     v.state = find::State::Close;
+    v.n = 255;
     v.left = 60;
     v.count = 2;
     v.signals[0] = {5806, 41};
     v.signals[1] = {5362, 33};
     CHECK(find::json(v, out, sizeof out) &&
-          !strcmp(out, "{\"state\":\"close\",\"left\":60,\"signals\":[{\"mhz\":5806,\"db\":41,\"also\":[5800,5805,5809]},"
+          !strcmp(out, "{\"n\":255,\"state\":\"close\",\"left\":60,\"signals\":[{\"mhz\":5806,\"db\":41,\"also\":[5800,5805,5809]},"
                        "{\"mhz\":5362,\"db\":33,\"also\":[]}]}"));
     CHECK(find::json(v, out, 60) == 0);   // never cut short
     // The longest there is fits.

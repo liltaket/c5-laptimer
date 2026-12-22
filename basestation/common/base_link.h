@@ -30,7 +30,8 @@
 //                             cmd=restart (the timer; not while a race runs)
 //
 // find in /api/state: the search for a channel (channel_finder.h), as started
-// from this base station; null from a timer without it.
+// from this base station; null from a timer without it. Its n changes once the
+// timer has begun the new search.
 // detect in /api/state: the timer's pass detection (detect_json.h), its
 // levels, sens and drop to 16 units (enter is exactly the slot's t while that
 // is what starts a pass) and cal_at always null over the link;
@@ -264,6 +265,7 @@ private:
     bool raceAsked() const;    // a read of the session still queued
     void followDetect(uint32_t nowMs);
     void storeDetect(const gate::Reply& r);
+    void findEnded();
     void followFind(uint32_t nowMs);
     bool queued(uint8_t cmd) const;
     bool roundOn() const;      // a round staged or running, or a start queued, and no stop queued
