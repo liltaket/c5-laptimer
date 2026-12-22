@@ -62,6 +62,8 @@ public:
     // good one any more (then start normally).
     bool startUpdate(const uint8_t* raw, uint32_t nowMs);
     bool updateMode() const { return updateMode_; }
+    // The running image is on trial. Of the task that calls tick().
+    bool onTrial() const { return onTrial_; }
 
     // LoRa task. A new update command (gate::kCmdOta*), carried out.
     void command(uint8_t cmd, const uint8_t* args, size_t n, uint32_t nowMs);

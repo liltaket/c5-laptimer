@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "hw_json.h"
+#include "keeper.h"
 #include "lora_air.h"
 
 #ifndef C5LT_LORA_TX
@@ -15,7 +16,6 @@
 #endif
 
 namespace lora {
-constexpr int kFreqMhz = 2482;
 // After eth::begin() (main.cpp says why): starts the LoRa task, which brings
 // the chip up and serves it.
 void begin();
@@ -26,6 +26,19 @@ bool beginUpdate(const uint8_t* manifest);
 // never blocks.
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
 void snapshot(hw::Lora& out);
+
+// Being paired (keeper.h), for the page and the lights. Never the key.
+struct Paired {
+    pairing::Keeper::Is is = pairing::Keeper::Is::Unpaired;
+    pairing::Keeper::Look look = pairing::Keeper::Look::None;
+    pairing::Row row;         // with Look::Row
+    uint32_t id = 0, openLeftMs = 0, khz = 0;   // khz: where the radio is
+};
+// False, and out as it starts, while the radio's task is not up.
+bool paired(Paired& out);
+// From the timer's own page. Null, or why not.
+const char* allowPairing(bool on);
+const char* forgetPair();
 
 struct TxTest {
     bool ok = false;

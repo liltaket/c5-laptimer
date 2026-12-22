@@ -84,6 +84,10 @@ public:
     // begin(), receive or transmit on. False, and unchanged, if invalid.
     bool setModulation(const air::Modulation& m);
     const air::Modulation& modulation() const { return modulation_; }
+    // The centre in kHz (kFrequencyHz unless set), used from then on too.
+    // Outside the band with the modulation set, nothing starts.
+    void setKhz(uint32_t khz) { khz_ = khz; }
+    uint32_t khz() const { return khz_; }
     // Reset, check the SPI link by writing and reading back a register, and
     // configure LoRa. Leaves the chip in standby with the front end off.
     bool begin();
@@ -125,6 +129,7 @@ private:
     bool ready_ = false;
     uint32_t crcErrors_ = 0, headerErrors_ = 0;
     air::Modulation modulation_ = air::kModulation;
+    uint32_t khz_ = kFrequencyHz / 1000;
 
     bool fail(const char* why);
     bool waitBusy();

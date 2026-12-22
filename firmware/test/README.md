@@ -25,6 +25,9 @@ it on every push.
 | `test_lora.cpp` | SX1281 driver against a simulated chip, LoRa packet header (`sx1281.cpp`, `lora_packet.cpp`) |
 | `test_lora_task.cpp` | the LoRa task: commands refused with the reason, a chip that stops receiving, update mode without a radio (`lora.cpp`, with `esp_idf_stub.h` for ESP-IDF) |
 | `test_gate_link.cpp` | the gate link: polls, pass acks and resends, commands once (`gate_link.cpp`) |
+| `test_seal.cpp` | the tags on a pair's packets: sessions, repeated and changed packets (`seal.cpp`) |
+| `test_pairing.cpp` | the key exchange, with packets lost, changed and somebody in between (`pairing.cpp`) |
+| `test_keeper.cpp` | what a timer hears unpaired, paired, opened and with a damaged record; random numbers; a POST's origin (`keeper.cpp`, `pair_record.cpp`, `rng.cpp`, `origin.h`) |
 | `test_gps.cpp` | NMEA parsing, the timer clock against the time pulse, UBX frames and the receiver setup (`gps_nmea.cpp`, `gps_ubx.cpp`) |
 | `test_power.cpp` | charger readings and the low-battery cut-off (`power_logic.cpp`) |
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |

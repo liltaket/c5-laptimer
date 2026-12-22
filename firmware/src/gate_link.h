@@ -139,7 +139,8 @@ enum Cmd : uint8_t {
     kCmdRestart = 15,    // restart normally; refused while a race runs or passes wait
     kCmdFind = 16,       // 1 starts the search for a channel, 0 ends it (channel_finder.h); refused during a race
     kCmdGetFind = 17,    // the reply is kTypeGateFind, after waiting passes
-    kCmdLast = kCmdGetFind,
+    kCmdUnpair = 18,     // forget the pair once this is answered (keeper.h); not done, so asked again, during a round
+    kCmdLast = kCmdUnpair,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state

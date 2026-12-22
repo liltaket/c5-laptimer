@@ -21,6 +21,8 @@ struct Chip {
     static constexpr int kStandby = 2, kRx = 5;   // the status byte's modes
     uint8_t regs[0x1000] = {};
     int mode = kStandby, resets = 0;
+    uint32_t steps = 0;   // the frequency's
+    uint32_t khz() const { return (uint32_t)(((uint64_t)steps * 52000 + (1 << 17)) >> 18); }
     uint16_t irq = 0;
     bool held = false, dead = false;
     std::vector<uint8_t> packet, buffer, sent;
@@ -40,6 +42,7 @@ struct Chip {
         case 0x15: r[2] = (uint8_t)(irq >> 8), r[3] = (uint8_t)irq; break;
         case 0x97: irq = 0; break;
         case 0x80: mode = kStandby; break;
+        case 0x86: steps = (uint32_t)(t[1] << 16 | t[2] << 8 | t[3]); break;
         case 0x82: mode = kRx; break;
         case 0x1A: buffer.assign(t + 2, t + n); break;
         case 0x83: sent = buffer, irq = 1, mode = kStandby; break;
@@ -69,6 +72,8 @@ static bool seatsBusy = false, onBattery = false, uploading = false, resting = f
 static const char* noRestart = nullptr;
 static uint8_t lapRF = 0;
 static racelogic::Session session;
+static hw::Source source = hw::Source::Poe;
+static std::vector<uint8_t> stored;   // the pair
 static uint32_t ms() { return (uint32_t)(nowUs / 1000); }
 namespace c5lt {
 uint16_t bootId() { return 77; }
@@ -122,7 +127,7 @@ bool detectSnapshot(detect::Common* common, detect::SeatView (&seats)[detect::kS
 }
 }
 namespace power {
-void snapshot(hw::Power& out) { out = hw::Power(); }
+void snapshot(hw::Power& out) { out = hw::Power(), out.source = source; }
 bool setSettings(const hw::PowerSettings& s) { return s.maxMa <= 1024; }
 bool turnOff() { return onBattery; }
 }
@@ -133,6 +138,15 @@ bool set(const hw::SavingSettings&) { return true; }
 namespace gps {
 void snapshot(hw::Gps& out) { out = hw::Gps(); }
 bool toUtcUs(int64_t, int64_t*) { return false; }
+}
+namespace pairesp {
+uint32_t timerId() { return 0x01020304; }
+size_t Store::load(uint8_t (&record)[pairing::kRecordBytes]) {
+    if (!stored.empty()) memcpy(record, stored.data(), stored.size());
+    return stored.size();
+}
+bool Store::save(const uint8_t* r, size_t n) { return stored.assign(r, r + n), true; }
+bool Store::erase() { return stored.clear(), true; }
 }
 namespace ntp { bool utc(int64_t, int64_t*, uint32_t*) { return false; } }
 
@@ -352,30 +366,49 @@ static void deafChip() {
     CHECK(!strcmp(l.state, "rx") && !l.error);
 }
 
-// Paired: answers its own base station only, and the rest of the task as
-// before.
-static void random(uint8_t* out, size_t n) {
-    static uint32_t x = 88172645u;
-    while (n--) x ^= x << 13, x ^= x >> 17, x ^= x << 5, *out++ = (uint8_t)x;
-}
+// Paired by a base station through the radio, then answers that one only, on
+// the pair's channel, and the rest of the task as before.
 static void paired() {
-    seal::Pair p;
-    p.net = 0x5A17;
-    random(p.key, sizeof p.key);
-    static seal::Timer timer(gate::kDefaultNet);
-    static seal::Base base(gate::kDefaultNet);
-    base.pair(p, random);
-    uint8_t out[sx::kMaxPayload], opened[sx::kMaxPayload];
-    size_t n;
-    // It has a session with the timer before it starts again...
+    pairing::Base base(rng::fill);
+    auto step = [&] {   // the base station's next packet, and what the timer says within a moment
+        uint8_t out[sx::kMaxPayload];
+        const size_t n = base.poll(ms(), out, sizeof out);
+        if (!n) return nowUs += 100000, (void)lora::poll(nowUs);
+        base.sendDone(ms());
+        std::vector<uint8_t> back = hears(out, n);
+        for (int i = 0; i < 8 && back.empty(); ++i) lora::poll(nowUs), nowUs += 100000, back = chip.sent;
+        lorapkt::Packet p;
+        if (lorapkt::decode(back.data(), back.size(), p)) base.received(p, -40, ms());
+        CHECK(chip.mode == Chip::kRx);
+    };
+    lora::Paired shown;
+    CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Unpaired && shown.khz == 2482000 && chip.khz() == 2482000);
+    base.find(ms());
+    for (int i = 0; i < 5; ++i) step();
+    CHECK(base.found() == 1 && base.at(0).id == 0x01020304 && base.at(0).no == pairing::No::None);
+    source = hw::Source::Battery;   // no power for its lights
+    base.start(base.at(0).id, ms());
+    step();
+    CHECK(base.refusal() == pairing::No::Battery);
+    source = hw::Source::Poe;
+    base.start(base.at(0).id, ms());
+    step(), step();
+    CHECK(base.state() == pairing::Base::State::Row);
+    CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::Row && shown.row == base.row());
+    base.add(base.pair(), base.id(), 3, ms());
+    step();
+    CHECK(base.state() == pairing::Base::State::Added && stored.size() == pairing::kRecordBytes);
+    run(200);
+    CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Paired && shown.khz == 2483200 && chip.khz() == 2483200);
+    // Nothing unsealed; a poll of a session it does not have asks for a hello.
+    static seal::Base sealed(gate::kDefaultNet);
+    sealed.pair(base.pair(), rng::fill);
     seal::Timer before(gate::kDefaultNet);
-    before.pair(p, random);
-    n = base.hello(out, sizeof out);
+    before.pair(base.pair(), rng::fill);
+    uint8_t out[sx::kMaxPayload], opened[sx::kMaxPayload];
+    size_t n = sealed.hello(out, sizeof out);
     CHECK(before.open(out, n, opened, &n) == seal::Timer::Got::Answer &&
-          base.open(opened, n, out, &n) == seal::Base::Got::Session);
-    timer.pair(p, random);
-    lora::sealed = &timer;
-    // ... which then hears nothing unsealed, and asks for a hello.
+          sealed.open(opened, n, out, &n) == seal::Base::Got::Session);
     gate::Poll q;
     q.net = gate::kDefaultNet;
     q.boot = boot;
@@ -384,17 +417,25 @@ static void paired() {
     q.argLen = 2;
     n = gate::encodePoll(q, 0, out, sizeof out);
     CHECK(hears(out, n).empty() && !race::active() && chip.mode == Chip::kRx);
-    n = base.close(out, n, opened, sizeof opened);
+    n = sealed.close(out, n, opened, sizeof opened);
     std::vector<uint8_t> back = hears(opened, n);
-    CHECK(!race::active() && base.open(back.data(), back.size(), out, &n) == seal::Base::Got::Ask);
-    n = base.hello(out, sizeof out);
+    CHECK(!race::active() && sealed.open(back.data(), back.size(), out, &n) == seal::Base::Got::Ask);
+    n = sealed.hello(out, sizeof out);
     back = hears(out, n);
-    CHECK(base.open(back.data(), back.size(), out, &n) == seal::Base::Got::Session && chip.mode == Chip::kRx);
-    pairedBase = &base;
+    CHECK(sealed.open(back.data(), back.size(), out, &n) == seal::Base::Got::Session && chip.mode == Chip::kRx);
+    pairedBase = &sealed;
     CHECK(ask().boot == boot);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::None && race::active());
+    CHECK(lora::allowPairing(true) && lora::forgetPair());   // not during a round
     ask(gate::kCmdRaceStop);
     CHECK(!race::active());
+    CHECK(!lora::allowPairing(true));
+    run(200);
+    CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::Open && chip.khz() == 2482000);
+    CHECK(ask().boot == boot);   // the pair holds meanwhile
+    CHECK(!lora::allowPairing(false));
+    run(200);
+    CHECK(chip.khz() == 2483200 && ask().boot == boot);
 }
 
 // Update mode takes no other command, and ends by itself, also when the
@@ -409,8 +450,14 @@ static void updateMode() {
     if (f) fclose(f);
     lora::radio.powerDown();
     free(lora::hal.buf);   // the timer starts again
+    delete lora::keeper;
     CHECK(lora::beginUpdate(manifest));
     run(2000);
+    CHECK(chip.khz() == 2482000 && lora::keeper->is() == pairing::Keeper::Is::Paired);   // the pair, on everybody's channel
+    uint8_t out[sx::kMaxPayload];
+    size_t n = pairedBase->hello(out, sizeof out);
+    std::vector<uint8_t> back = hears(out, n);
+    CHECK(pairedBase->open(back.data(), back.size(), out, &n) == seal::Base::Got::Session);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::Updating && !race::active());
     CHECK(refusal(gate::kCmdRestart) == gate::Refusal::Updating);
     chip.dead = true;
@@ -421,6 +468,8 @@ static void updateMode() {
 }
 
 int main() {
+    const uint8_t seed[rng::kSeed] = {7};
+    rng::seed(seed);
     lora::begin();
     run(1000);
     refusals();

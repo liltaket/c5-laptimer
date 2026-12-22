@@ -1,5 +1,6 @@
 #include "pairing.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "third_party/monocypher/monocypher-ed25519.h"
@@ -79,6 +80,14 @@ Row row(unsigned n) {
     return r;
 }
 
+void text(const Row& r, char (&out)[kRowText]) {
+    static const char* const kNames[] = {"red", "green", "blue", "white"};
+    size_t n = 0;
+    for (unsigned i = 0; i < kColours; ++i)
+        n += (size_t)snprintf(out + n, sizeof out - n, "%c\"%s\"", i ? ',' : '[', kNames[(unsigned)r.at[i]]);
+    snprintf(out + n, sizeof out - n, "]");
+}
+
 // ---- the timer's end ---------------------------------------------------------
 
 void Timer::forget() {
@@ -124,7 +133,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, No no
             tagOf(p.type, id_, channel, result_.pair.key, tag);
             if (same(tag, p.body + kId + 1, kTag)) {
                 channel_ = channel;
-                if (no == No::None) return Event::Store;
+                if (no == No::None || no == No::Battery) return Event::Store;   // the row has been seen
                 body[kId] = (uint8_t)no;
                 say(lorapkt::kTypePairNo, body, kId + 1, nowMs + kTurnMs);
                 return Event::None;
@@ -214,6 +223,7 @@ void Base::stop() {
     wipe();
     to(State::Idle);
     why_ = Why::None;
+    no_ = No::None;
 }
 
 void Base::fail(Why why) {
@@ -252,7 +262,7 @@ size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     if (state_ == State::Row && nowMs - rowMs_ >= kRowMs) fail(Why::Late);
     if (state_ == State::Exchanging && nowMs - startMs_ >= kTryMs) fail(Why::Silent);
     if (state_ != State::Finding && state_ != State::Exchanging && state_ != State::Adding) return 0;
-    if (sending_ && nowMs - sentMs_ < (left_ ? 0 : kLeaveMs) + waitMs_) return 0;
+    if (awaits(nowMs)) return 0;
     uint8_t body[kId + kKey], type;   // the longest
     static_assert(1 + kFound * kId <= sizeof body && kId + 1 + kTag <= sizeof body);
     size_t n = kId;
@@ -301,13 +311,13 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
         unsigned at = foundCount_++;   // the strongest first
         for (; at && found_[at - 1].rssi < rssi; --at) found_[at] = found_[at - 1];
         found_[at].id = id;
-        found_[at].no = p.body[kId] <= (uint8_t)No::Storage ? (No)p.body[kId] : No::Storage;
+        found_[at].no = p.body[kId] <= (uint8_t)kLastNo ? (No)p.body[kId] : No::Storage;
         found_[at].rssi = rssi;
         return;
     }
     if (state_ != State::Exchanging && state_ != State::Adding) return;
     if (isFor(p, lorapkt::kTypePairNo, kId + 1, id_)) {
-        no_ = p.body[kId] <= (uint8_t)No::Storage ? (No)p.body[kId] : No::Storage;
+        no_ = p.body[kId] <= (uint8_t)kLastNo ? (No)p.body[kId] : No::Storage;
         if (state_ == State::Exchanging) fail(Why::Refused);
         return;   // a pair to add stays pending: a round ends
     }

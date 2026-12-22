@@ -100,6 +100,7 @@ the computer an address; it stops as soon as another DHCP server answers
 | `http://<address>/` | web GUI |
 | `http://<address>/status` | firmware, network, LapRF client, battery, GPS and scan state |
 | `http://<address>/api/hw` | the board's peripherals as JSON (the web GUI's System view) |
+| `http://<address>/api/pair` | the base station this timer is paired with: whether there is one, opening it for another, forgetting it |
 | `http://<address>/log` | the log of this run and the ones before, crashes included |
 | `http://<address>/update` | firmware update |
 | TCP port 5403 | LapRF, one client at a time (LiveTime) |
@@ -215,6 +216,9 @@ For a minute after a pass, 11 to 15 stay at a low glow.
 | `src/gps.cpp`, `src/gps_nmea.cpp`, `src/gps_ubx.cpp` | GPS and its time pulse, and the receiver's setup at start |
 | `src/lora.cpp`, `src/sx1281.cpp`, `src/lora_packet.cpp` | the 2.4 GHz LoRa radio: receiving, a guarded transmit test |
 | `src/gate_link.cpp` | the wireless gate link to a base station ([`../basestation/`](../basestation/README.md)) |
+| `src/pairing.cpp`, `src/seal.cpp`, `src/keeper.cpp` | making a pair with a base station, the tags on its packets, and what a paired timer hears |
+| `src/pair_api.cpp`, `src/pair_esp.cpp`, `src/pair_record.cpp`, `src/rng.cpp` | `/api/pair`, the stored pair, random numbers |
+| `src/web_handler.cpp`, `src/origin.h` | registers the web server's pages and refuses a POST from another site's page |
 | `src/leds.cpp`, `src/signals.cpp`, `src/daylight.cpp`, `src/led_wire.h` | LEDs and buzzer, what they show, how bright by daylight, and the data line's timing |
 | `src/hwapi.cpp`, `src/hw_json.cpp` | `/api/hw` |
 | `src/ledlab.cpp` | `/ledlab`: light any LED at any level, with the estimated current and the temperature |

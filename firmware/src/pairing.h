@@ -59,9 +59,14 @@ struct Row {
 };
 // The n-th, n below kRows.
 Row row(unsigned n);
+// As JSON: ["red","blue",...].
+constexpr size_t kRowText = 2 + kColours * 8 + 1;
+void text(const Row& r, char (&out)[kRowText]);
 
 // Why a timer cannot be paired now.
-enum class No : uint8_t { None, Paired, Round, Trial, Storage };
+// Battery: its lights have no power, so it cannot show the row.
+enum class No : uint8_t { None, Paired, Round, Trial, Storage, Battery };
+constexpr No kLastNo = No::Battery;
 
 // What an exchange gives both ends.
 struct Result {
@@ -93,6 +98,8 @@ public:
     uint8_t channel() const { return channel_; }
     // Whether an exchange is going on or its row is to be seen.
     bool busy() const { return step_ != Step::Idle; }
+    bool shown() const { return step_ == Step::Shown; }
+    bool waits() const { return answerLen_; }   // an answer is still to go
     // An exchange going on is over and its key gone.
     void forget();
 
@@ -148,7 +155,9 @@ public:
     void received(const lorapkt::Packet& p, float rssi, uint32_t nowMs);
     // Where to send and listen now: while adding, by turns where unpaired
     // timers are and where the timer goes once it has the pair.
-    bool onNewChannel() const { return state_ == State::Adding && sends_ / kAddTurns % 2; }
+    bool onNewChannel(uint32_t nowMs) const {
+        return state_ == State::Adding && (sends_ - (awaits(nowMs) ? 1 : 0)) / kAddTurns % 2;
+    }
 
     State state() const { return state_; }
     Why why() const { return why_; }
@@ -181,6 +190,8 @@ private:
     Result result_;
     uint32_t startMs_ = 0, sentMs_ = 0, waitMs_ = 0, rowMs_ = 0;
     unsigned sends_ = 0;
+    // The last packet's answer may still come.
+    bool awaits(uint32_t nowMs) const { return sending_ && nowMs - sentMs_ < (left_ ? 0 : kLeaveMs) + waitMs_; }
     void to(State s) { state_ = s, sending_ = false, sends_ = 0; }
     void fail(Why why);
     void wipe();

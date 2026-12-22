@@ -19,6 +19,7 @@
 #include "lora.h"
 #include "meter.h"
 #include "ota_esp.h"
+#include "pair_esp.h"
 #include "periph.h"
 #include "race.h"
 #include "radio.h"
@@ -158,6 +159,7 @@ extern "C" void app_main(void) {
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     };
     heap("start");
+    pairesp::seedRandom();   // while nothing uses the ADC: power::begin() does
     storage::begin();   // before the modules below read their settings
     // The cells have no protection board: the charge limits and the
     // low-battery cut-off run in every mode, safe mode included.

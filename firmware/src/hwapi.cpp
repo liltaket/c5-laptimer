@@ -22,6 +22,7 @@
 #include "power.h"
 #include "saving.h"
 #include "timing.h"
+#include "web_handler.h"
 
 namespace hwapi {
 namespace {
@@ -145,19 +146,11 @@ esp_err_t postTest(httpd_req_t* req) {
     }
 }
 
-void add(httpd_handle_t server, const char* uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*)) {
-    httpd_uri_t u = {};
-    u.uri = uri;
-    u.method = method;
-    u.handler = handler;
-    if (httpd_register_uri_handler(server, &u) != ESP_OK) ESP_LOGE(kTag, "cannot register %s", uri);
-}
-
 }  // namespace
 
 void registerHandlers(httpd_handle_t server) {
-    add(server, "/api/hw", HTTP_GET, getHw);
-    add(server, "/api/hw/test", HTTP_POST, postTest);
+    webhandler::add(server, "/api/hw", HTTP_GET, getHw);
+    webhandler::add(server, "/api/hw/test", HTTP_POST, postTest);
 }
 
 }  // namespace hwapi

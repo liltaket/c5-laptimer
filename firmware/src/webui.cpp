@@ -34,6 +34,7 @@
 #include "laprf_tcp.h"
 #include "laprf_usb.h"
 #include "ntp.h"
+#include "pair_api.h"
 #include "power.h"
 #include "saving.h"
 #include "saving_logic.h"
@@ -45,6 +46,7 @@
 #include "wall_time.h"
 
 #include "webui_page.h"
+#include "web_handler.h"
 
 namespace webui {
 namespace {
@@ -580,14 +582,6 @@ esp_err_t testLeds(httpd_req_t* req) {
     return replyOk(req, true, "");
 }
 
-void addPage(httpd_handle_t server, const char* uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*)) {
-    httpd_uri_t u = {};
-    u.uri = uri;
-    u.method = method;
-    u.handler = handler;
-    if (httpd_register_uri_handler(server, &u) != ESP_OK) ESP_LOGE(kTag, "cannot register %s", uri);
-}
-
 }  // namespace
 
 void begin(httpd_handle_t server) {
@@ -613,18 +607,19 @@ void begin(httpd_handle_t server) {
     } else {
         ESP_LOGE(kTag, "no memory for passes and settings");
     }
-    addPage(server, "/", HTTP_GET, page);
-    addPage(server, "/api/state", HTTP_GET, state);
-    addPage(server, "/api/cmd", HTTP_POST, cmd);
-    addPage(server, "/api/time", HTTP_GET, timeOfDay);
-    addPage(server, "/api/time", HTTP_POST, timeOfDay);
-    addPage(server, "/api/timer", HTTP_GET, timerSettings);
-    addPage(server, "/api/passend", HTTP_POST, setPassEnd);
-    addPage(server, "/api/name", HTTP_POST, setName);
-    addPage(server, "/api/leds", HTTP_POST, setLeds);
-    addPage(server, "/api/leds/test", HTTP_POST, testLeds);
+    webhandler::add(server, "/", HTTP_GET, page);
+    webhandler::add(server, "/api/state", HTTP_GET, state);
+    webhandler::add(server, "/api/cmd", HTTP_POST, cmd);
+    webhandler::add(server, "/api/time", HTTP_GET, timeOfDay);
+    webhandler::add(server, "/api/time", HTTP_POST, timeOfDay);
+    webhandler::add(server, "/api/timer", HTTP_GET, timerSettings);
+    webhandler::add(server, "/api/passend", HTTP_POST, setPassEnd);
+    webhandler::add(server, "/api/name", HTTP_POST, setName);
+    webhandler::add(server, "/api/leds", HTTP_POST, setLeds);
+    webhandler::add(server, "/api/leds/test", HTTP_POST, testLeds);
     hwapi::registerHandlers(server);   // eth.cpp's max_uri_handlers must leave room
     ledlab::registerHandlers(server);
+    pairapi::registerHandlers(server);
 }
 
 // ---- scan task side ----

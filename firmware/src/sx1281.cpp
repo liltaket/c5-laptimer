@@ -134,10 +134,11 @@ bool Radio::setModulation(const air::Modulation& m) {
 }
 
 bool Radio::configure(uint8_t payloadLen) {
+    if (!air::inBand(khz_, modulation_)) return fail("frequency outside the band");
     const uint8_t stdby[] = {kSetStandby, kStandbyRc};
     const uint8_t reg[] = {kSetRegulatorMode, kRegulatorLdo};
     const uint8_t type[] = {kSetPacketType, kPacketLora};
-    uint32_t steps = (uint32_t)(((uint64_t)kFrequencyHz << 18) / 52000000u);
+    uint32_t steps = (uint32_t)((((uint64_t)khz_ * 1000) << 18) / 52000000u);
     const uint8_t freq[] = {kSetRfFrequency, (uint8_t)(steps >> 16), (uint8_t)(steps >> 8), (uint8_t)steps};
     const uint8_t base[] = {kSetBufferBaseAddress, 0x80, 0x00};
     const uint8_t mod[] = {kSetModulationParams, (uint8_t)(modulation_.sf << 4), bandwidthCode(modulation_.bwHz),
