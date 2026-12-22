@@ -54,6 +54,8 @@ that does not say, and cannot be restarted from here) and passes it had to drop:
     curl -X POST 'http://localhost:8081/mock/station?restart=1'   # it restarted: 1 s of "reading the race", its passes numbered anew
     curl -X POST 'http://localhost:8081/mock/station?restart=1&reading=3000&null=1'   # for 3 s, with race: null as older ones answer
     curl -X POST 'http://localhost:8081/mock/station?version=0.1.0-alpha.4%2Bgate&id=...'   # runs that build
+    # after its own update, seconds until its modem answers, the timer is heard, the race is read and GitHub is in reach:
+    curl -X POST 'http://localhost:8081/mock/station?modem_s=1.5&heard_s=4&race_s=5&github_s=6'
 
 With --gate it also runs the timer's firmware update (mock_ota.py, which
 says how to make one fail), and --published DIR stands in for GitHub.
@@ -445,6 +447,17 @@ class Board:
         self.restart_station()
         return None
 
+    def not_heard(self, modem):
+        """The base station's state from its start until it hears the timer."""
+        out = self.state(0)
+        link = {k: None for k in out["link"]}
+        link.update(up=False, sent=0, polls=0, replies=0, loss=0, lost_passes=0, idle=False, sf=10, bw_khz=406,
+                    snr_floor=-15.0, poll_ms=200, modem=out["link"]["modem"] if modem else "",
+                    to_timer={"loss": None, "rssi": None, "snr": None},
+                    from_timer={"loss": None, "rssi": None, "snr": None, "noise": None, "noise_peak": None})
+        return {"via": "gate", "run": self.base_run, "link": link, "timer": None, "slots": None, "race": None,
+                "race_mode": None, "cmd": out["cmd"], "passes": [], "next": 0}
+
     def hw_report(self):
         up = self.now_ms() // 1000
         out = {
@@ -571,6 +584,9 @@ class Handler(BaseHTTPRequestHandler):
         b = self.board
         url = urlparse(self.path)
         path = url.path
+        if b.station_next and b.offline():   # the base station restarts into its new firmware: nobody there
+            self.close_connection = True
+            return
         if path in PACK_LIMITS:
             ext = os.path.splitext(path)[1]
             with b.lock:
@@ -602,6 +618,9 @@ class Handler(BaseHTTPRequestHandler):
                                     b"/mock/published/", 1)
             self.send(200, page, "text/html; charset=utf-8")
         elif path.startswith("/mock/published/") and self.published:
+            if not self.ota.back("github"):   # no way there yet: the connection breaks
+                self.close_connection = True
+                return
             file = os.path.realpath(os.path.join(self.published, path[len("/mock/published/"):]))
             if not file.startswith(os.path.realpath(self.published) + os.sep) or not os.path.isfile(file):
                 return self.send(404, "404: Not Found", "text/plain")
@@ -618,8 +637,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             if b.offline():
                 return self.stall()
+            if not self.ota.back("heard"):
+                with b.lock:
+                    return self.send(200, json.dumps(b.not_heard(self.ota.back("modem"))))
             since = parse_qs(url.query).get("since", ["0"])[0]
-            if b.link_back <= time.monotonic() < b.reading[0] and not b.reading[1]:
+            if b.link_back <= time.monotonic() < b.reading[0] and not b.reading[1] or not self.ota.back("race"):
                 return self.send(503, json.dumps({"ok": False, "error": "reading the race from the timer", "reading": True}))
             with b.lock:
                 out = b.state(int(since) if since.isdigit() else 0)
@@ -754,6 +776,9 @@ class Handler(BaseHTTPRequestHandler):
             if q.get("restart", ["0"])[0] == "1":
                 with b.lock:
                     b.restart_station(int(q.get("reading", ["1000"])[0]), q.get("null", ["0"])[0] == "1")
+            for k in self.ota.back_s:
+                if f"{k}_s" in q:
+                    self.ota.back_s[k] = float(q[f"{k}_s"][0])
             if "version" in q:
                 b.station_fw = {"version": q["version"][0], "id": q.get("id", ["0123456789abcdef"])[0],
                                 "on_trial": False, "protocol": int(q.get("protocol", [str(b.station_fw.get("protocol", 1))])[0])}
@@ -808,6 +833,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.ok(False, why)
                 data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
                 why = b.station_flash(data) if data else "not an update package"
+                if why is None:
+                    self.ota.restarted(b.offline_until)
                 return self.ok(why is None, why or "")
             if path == "/api/station" and b.gate:
                 mode = self.form().get("wifi")

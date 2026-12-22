@@ -3879,8 +3879,8 @@ function systemSection() {
 }
 // ---------- firmware (base station + timer, kept in step) ----------
 // Both devices are published together in latest.json (firmware/tools/ota_publish.py). When both
-// have an update, the page updates the base station first, reloads into the new page, and then
-// updates the timer over the gate link. Either device can also be updated on its own or from a file.
+// have an update, the page updates the timer over the gate link and then the base station, and
+// reloads into the new page. Either device can also be updated on its own or from a file.
 const PUBLISHED = "https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/";
 // The timer update's steps (Updater::Step) in five the page shows, each with about how long it takes (s):
 // a small change took 27 s in all, a whole image about 2 minutes.
@@ -3894,11 +3894,14 @@ const upTakesS = (bytes, weak) => UP_PHASES.reduce((a, x) => a + x[2], 0) + upSe
 const UP_DOING = ["Preparing", "Connecting", "Sending", "Installing", "Finishing"];
 const ST_BACK_MS = 90000;   // the base station back after its restart, or the update counts as failed
 const ST_RATE = 60000;      // bytes a second an upload to the base station takes, flash writes counted
-const CHAIN_WAIT_MS = 30000;   // after the base station restarts, how long to wait for the timer to answer
-const CHAIN_TTL_MS = 5 * 60 * 1000;
+const CHAIN_WAIT_MS = 60000;   // after the base station restarts, how long to wait for the timer to answer
+const CHAIN_TTL_MS = 10 * 60 * 1000;
+const CHAIN_AGAIN_MS = 3000;   // what failed while it waits is tried again this soon
 let ota = null, otaFailed = false, otaT = 0;   // GET /api/ota, polled
+let modemOld = false;                          // the base station's modem says a version too old for updates
 let otaIn = false;                             // a poll is out: the one running schedules the next
 let pub = null, pubWhy = "Asking GitHub…";     // latest.json, or why there is none
+let pubIn = false;                             // latest.json is on its way
 let pubChecking = false;                       // manual Check in flight
 let upBusy = null;                             // timer action in flight: {what, pct}
 let stBusy = null;                             // base station action in flight: {what: download|upload|restart, pct, id, at}
@@ -3910,9 +3913,13 @@ let pubAt = 0;                                 // when latest.json was last aske
 let upAt = {k: -1, ms: 0};                     // the timer phase running, and since when (this page's clock)
 let upSeen = -1e9;                             // when an update last ran: the timer restarts for a while after it
 let upLeft = null;                             // the time left shown, eased so it does not jump about
-// Paired update (base station first, then timer): survives the reload after the base station restarts.
-let fwChain = null;   // {step: "station"|"wait"|"timer", version, timerId, stationVersion, resumedAt, waitAt, stS, tmS}
-let stJustUpdated = null;   // version text, set once after a standalone base station update reload
+// Both devices, one press. The timer first: its new firmware is kept only once the base station has heard it, so
+// the base station follows when the pair is known to work. The other way round only when it must be (stationFirst);
+// that one goes on after the reload, and so does one that a page from before began.
+let fwChain = null;   // {tmFirst, step: "station"|"wait"|"timer", began, version, timerId, stationVersion, resumedAt, waitAt, stS, tmS, pub, why, againAt}
+let fwRest = null;    // one that stopped before the timer got its update: its button goes on with it
+let stJustUpdated = null;   // version text, set once after a base station update's reload
+let stBoth = null;          // the timer's build when that was the second of both
 const build = id => id ? id.slice(0, 8) : "";
 const upSecs = s => s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 6) / 10} min`;
 const upAbout = s => s < 10 ? "a few seconds" : s < 60 ? `about ${Math.ceil(s / 5) * 5} s` : `about ${Math.ceil(s / 30) / 2} min`;
@@ -3948,6 +3955,7 @@ function fwMismatch() {
   return null;
 }
 // The published timer firmware requires a newer base station protocol than the one running now.
+const stationFirst = () => tmNeedsStationFirst() || stn?.package_room < tmPackage().bytes;
 const tmNeedsStationFirst = () => !!(pub && stn?.firmware && (pub.min_station_protocol || 1) > stProto());
 const stDiff = () => !!(stn?.firmware && pub?.station && stn.firmware.id !== pub.station.id);
 const stNeeds = () => !!(stDiff() && cmpVersion(stn.firmware.version, pub.station.version) < 0);
@@ -3979,7 +3987,7 @@ function upOutcome() {
 // The timer runs the base station's package for good.
 const upKept = () => { const t = ota?.timer; return !!t && t.id === ota.package?.id && !t.update_mode && !t.on_trial; };
 function saveChain(c) {
-  fwChain = c;
+  fwChain = c; fwRest = null;
   keepWrite("fwChain", c ? JSON.stringify(c) : null, true);
 }
 // Restore a paired update that just reloaded after the base station restarted, or a standalone notice.
@@ -3988,14 +3996,15 @@ function saveChain(c) {
     const raw = keepRead("fwChain", true);
     if (raw) {
       const c = JSON.parse(raw);
-      if (c?.step === "wait" && Date.now() - c.resumedAt < CHAIN_TTL_MS) {
-        fwChain = {...c, waitAt: performance.now()};
+      if ((c?.step === "wait" || c?.step === "timer") && Date.now() - c.resumedAt < CHAIN_TTL_MS) {
+        fwChain = {...c, step: "wait", waitAt: performance.now(), againAt: 0};
+        if (c.pub) pub = c.pub;   // what the update began with: GitHub may be out of reach just now
         view = "settings";
       } else keepWrite("fwChain", null, true);
     }
   } catch (e) { keepWrite("fwChain", null, true); }
   const v = keepRead("stUpdated", true);
-  if (v) { keepWrite("stUpdated", null, true); stJustUpdated = v; setTimeout(() => toast(`The base station now runs ${v}`), 800); }
+  if (v) { keepWrite("stUpdated", null, true); stJustUpdated = v; stBoth = keepRead("stBoth", true); keepWrite("stBoth", null, true); setTimeout(() => toast(`${stBoth ? "Both now run" : "The base station now runs"} ${v}`), 800); }
 }
 function updateSection() {
   return `<section class="sec" id="s-update"><h2>Firmware</h2>
@@ -4007,12 +4016,12 @@ function updateSection() {
       <details class="deep" id="uplogbox"><summary>Log</summary><pre class="uplog" id="uplog"></pre></details>
       <details class="deep" id="fwmanual"><summary>Individual updates &amp; files</summary>
         <div class="fwmanual" id="fwmanualbtns"></div>
-        <p class="note" style="margin-top:4px">Signed packages only. When updating both from files, flash the base station first.</p>
+        <p class="note" style="margin-top:4px">Signed packages only. When updating both from files, send the timer's first.</p>
         <label class="upfile">Base station, <b>basestation/station/.pio/build/s3/station.c5u</b><input type="file" id="stfile" accept=".c5u,application/octet-stream"></label>
         <label class="upfile">Timer, <b>firmware/.pio/build/c5laptimer/update.c5u</b><input type="file" id="upfile" accept=".c5u,application/octet-stream"></label></details>
       <details class="deep"><summary>How it works</summary>
-        <ol class="how"><li>When both have an update, the base station updates first and restarts.</li>
-          <li>The page reconnects and sends the timer's firmware over a faster gate link.</li>
+        <ol class="how"><li>When both have an update, the timer goes first. The base station follows once the new timer firmware has answered it.</li>
+          <li>The timer's firmware goes over a faster gate link. The page reloads when the base station has restarted.</li>
           <li>Each device keeps the new firmware only after it starts and answers; otherwise the old one comes back by itself.</li></ol></details></section>`;
 }
 // Where the timer update is: the phase, how far into it (0–1), and how far overall (0–1).
@@ -4060,35 +4069,35 @@ function upHero() {
   const hero = (label, word, cls, line, pct = null, right = "") => `<div class="pb-top"><span>${label}</span><b class="t ${cls}">${word}</b></div>
       <div class="pbar ${pct == null ? "off" : cls === "good" ? "chg" : cls === "bad" ? "low" : ""}"><i style="width:${(100 * Math.min(1, pct || 0)).toFixed(1)}%"></i></div>
       <div class="pb-line"><span>${line}</span><span class="t">${right}</span></div>`;
-  const pair = !!fwChain;
-  const stShare = pair ? (fwChain.stS || 20) / ((fwChain.stS || 20) + (fwChain.tmS || 45)) : 1;
+  const pair = !!fwChain, tmFirst = !!fwChain?.tmFirst, stS = fwChain?.stS || 20, tmS = fwChain?.tmS || 45, share = (tmFirst ? tmS : stS) / (stS + tmS);
+  // One device's own progress and time left, as a part of both.
+  const part = (f, second) => !pair ? f : second ? share + (1 - share) * f : share * f;
   // 1. Base station updating (alone or step 1 of a paired update)
   if (stBusy) {
-    const sp = stProgress(), all = pair ? sp.all * stShare : sp.all;
-    const left = pair ? sp.left + (fwChain.tmS || 45) : sp.left;
+    const sp = stProgress(), left = pair && !tmFirst ? sp.left + tmS : sp.left;
     const word = stBusy.what === "download" ? "Downloading" : stBusy.what === "upload" ? `Sending ${stBusy.pct || 0} %` : "Restarting";
-    const line = pair ? "Step 1: updating the base station, then the timer. Don't unplug either."
+    const line = pair && !tmFirst ? "Step 1: updating the base station, then the timer. Don't unplug either."
       : stBusy.what === "restart" ? "The page reloads by itself once the base station is back." : "Keep the base station plugged in.";
-    return hero(pair ? "Base station · 1 of 2" : "Base station", word, "", line, all, `${upAbout(left)} left`);
+    return hero(pair ? `Base station · ${tmFirst ? 2 : 1} of 2` : "Base station", word, "", line, part(sp.all, tmFirst), `${upAbout(left)} left`);
   }
-  // 2. Paired update: base station just restarted, waiting for the timer to reconnect
+  // 2. Both: waiting for the timer to be there, after the base station's restart or before it began
+  const tmLabel = pair ? `Timer · ${tmFirst ? 1 : 2} of 2` : "Timer", tmLine = tmFirst ? "Step 1: updating the timer, then the base station. Don't unplug either." : "Don't unplug the timer or the base station.";
   if (fwChain?.step === "wait") {
-    return hero("Timer · 2 of 2", "Waiting for timer", "",
-      `Base station updated to ${esc(fwChain.stationVersion)}. Waiting for the gate link to update the timer.`, stShare,
-      `${upAbout(fwChain.tmS || 45)} left`);
+    return hero(tmLabel, "Waiting for timer", "",
+      `${tmFirst ? "" : `Base station updated to ${esc(fwChain.stationVersion)}. `}${chainLack()?.[0] || "Trying again in a moment."}`, part(0, !tmFirst),
+      `${upAbout(tmFirst ? tmS + stS : tmS)} left`);
   }
   // 3. Timer updating (alone or step 2 of a paired update)
   if (o?.active || upBusy) {
     if (upBusy && !o?.active) {
       const word = upBusy.what === "download" ? "Downloading" : upBusy.what === "upload" ? `Uploading ${upBusy.pct || 0} %` : upBusy.what === "cancel" ? "Cancelling" : "Starting";
       const f = upBusy.what === "upload" ? .05 + .05 * (upBusy.pct || 0) / 100 : .04;
-      return hero(pair ? "Timer · 2 of 2" : "Timer", word, "", "Don't unplug the timer or the base station.", pair ? stShare + (1 - stShare) * f : f);
+      return hero(tmLabel, word, "", tmLine, part(f, !tmFirst));
     }
     const p = upProgress(), sending = p.k === 2 && sd?.total;
     upLeft = upLeft == null || p.left > upLeft * 1.3 ? p.left : Math.min(upLeft, upLeft + (p.left - upLeft) * .3);
-    const label = pair ? "Timer · 2 of 2" : p.k >= 0 ? `Step ${p.k + 1} of 5` : "Updating";
-    const all = pair ? stShare + (1 - stShare) * p.all : p.all;
-    return hero(label, sending ? `Sending ${Math.floor(100 * p.f)} %` : UP_DOING[p.k] || "Updating", "", "Don't unplug the timer or the base station.", all, `${upAbout(upLeft)} left`);
+    const label = pair ? tmLabel : p.k >= 0 ? `Step ${p.k + 1} of 5` : "Updating";
+    return hero(label, sending ? `Sending ${Math.floor(100 * p.f)} %` : UP_DOING[p.k] || "Updating", "", tmLine, part(p.all, !tmFirst), `${upAbout(tmFirst ? upLeft + stS : upLeft)} left`);
   }
   upLeft = null;
   // 4. Recent completion or failure
@@ -4106,7 +4115,7 @@ function upHero() {
       : t.on_trial ? `The timer tries ${upVersion(t)} and keeps it once it has run a while.` : `Nothing changed: the timer runs ${was} as before.`;
     return hero("Update", o.error === "cancelled" ? "Cancelled" : "Not updated", "check", line);
   }
-  if (stJustUpdated && stUpToDate() && tmUpToDate()) {
+  if (stJustUpdated && (stBoth ? (!t || t.id === stBoth) && !fwHasUpdate() : stUpToDate() && tmUpToDate())) {
     return hero("Firmware", "Updated", "good", `Both the base station and the timer now run ${esc(stJustUpdated)}.`, 1);
   }
   // 5. Initial loading
@@ -4122,7 +4131,7 @@ function upHero() {
   const sn = stNeeds(), tn = upNewer(), ver = vShort((tn ? pub : ps)?.version);
   if (sn && tn) {
     if (!o.link || !t) return hero("Both devices", "Update available", "", `${ver} is ready. Update base station now, timer once it is on.`);
-    return hero("Both devices", "Update available", "", `${ver} updates both: base station first, then timer.`);
+    return hero("Both devices", "Update available", "", `${ver} updates both: ${stationFirst() ? "base station first, then timer" : "timer first, then base station"}.`);
   }
   if (sn) {
     const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? "The timer does not answer." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
@@ -4134,7 +4143,8 @@ function upHero() {
     return hero("Timer", "Update available", "", `Only the timer. ${extra}`);
   }
   // 9. Up to date / test builds / offline / no timer
-  if (!o.modem_ok) return hero("Firmware", "Modem too old", "bad", "Flash the radio modem over USB first.");
+  if (modemOld) return hero("Firmware", "Modem too old", "bad", "Flash the radio modem over USB first.");
+  if (!o.modem_ok) return hero("Firmware", "Asking…", "wait", "Waiting for the base station's radio modem.");
   if (stUpToDate() && tmUpToDate()) return hero("Firmware", "Up to date", "good", `Both run the newest version.`);
   if (tmUpToDate() && !ps) return hero("Timer", "Up to date", "good", `Timer runs ${vShort(pub.version)}.`);
   if (stTest() || tmTest()) {
@@ -4272,15 +4282,18 @@ function fwStepper() {
   const p = o && o.step !== "idle" ? upProgress() : {phases: UP_PHASES.map(([name]) => ({name, state: "pending"})), k: -1, f: 0};
   const timerItems = p.phases.map((x, k) => ({name: x.name, state: x.state, f: k === p.k ? p.f : 0}));
   if (!pair) return {cls: "", items: timerItems};
-  if (stBusy) {
-    const sp = stProgress();
-    return {cls: "pair", items: [{name: "Base station", state: "active", f: sp.all}, ...UP_PHASES.map(([name]) => ({name, state: "pending", f: 0}))]};
-  }
+  // Both: the base station is one step beside the timer's five, before or after them.
+  const tmFirst = !!fwChain.tmFirst, all = state => UP_PHASES.map(([name]) => ({name, state, f: 0}));
+  const both = (station, timer) => ({cls: "pair", items: tmFirst ? [...timer, station] : [station, ...timer]});
+  const station = (state, f) => ({name: "Base station", state, f});
+  if (stBusy) return both(station("active", stProgress().all), all(tmFirst ? "done" : "pending"));
+  const other = station(tmFirst ? "pending" : "done", tmFirst ? 0 : 1);
   if (fwChain.step === "wait") {
-    const wf = Math.min(.7, (performance.now() - (fwChain.waitAt || performance.now())) / 15000);
-    return {cls: "pair", items: [{name: "Base station", state: "done", f: 1}, {name: "Prepare", state: "active", f: wf}, ...UP_PHASES.slice(1).map(([name]) => ({name, state: "pending", f: 0}))]};
+    const wf = Math.min(.7, (performance.now() - (fwChain.waitAt || performance.now())) / 15000), items = all("pending");
+    items[0] = {...items[0], state: "active", f: wf};
+    return both(other, items);
   }
-  return {cls: "pair", items: [{name: "Base station", state: "done", f: 1}, ...timerItems]};
+  return both(other, timerItems);
 }
 function syncFwDots() {
   const show = !direct() && !updating() && (fwHasUpdate() || !!fwMismatch());
@@ -4308,6 +4321,9 @@ function renderUpdate() {
   const getPub = !!(pub && t && t.id !== pub.id && o?.package?.id !== pub.id);
   const canBoth = !!(canSt && pub && tmReady() && t.id !== pub.id);
   const verb = (stTest() || tmTest()) && !fwHasUpdate() ? "Return" : "Update";
+  // A chain that stopped goes on with the timer, unless that has its firmware by now or GitHub has another.
+  const rest = !active && fwRest && t?.id !== fwRest.timerId && (!pub || pub.id === fwRest.timerId);
+  if (upMsg?.held && !held) upMsg = rest ? {text: `Base station updated to ${fwRest.stationVersion}. The timer is next.`, cls: ""} : null;
   let btns = "";
   if (stBusy) {
     const lbl = ({download: "Downloading…", upload: `Sending ${stBusy.pct || 0} %`, restart: "Restarting…"})[stBusy.what];
@@ -4324,6 +4340,8 @@ function renderUpdate() {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}>Continue</button><button class="btn" data-act="upcancel">Stop</button>`;
   } else if (failed && pkgFits && !canSt) {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}>Try again</button>`;
+  } else if (rest) {
+    btns = `<button class="btn dark" data-act="fwgo" ${held || modemOld ? "disabled" : ""}><span class="t">Update timer to ${fwRest.version}</span></button>`;
   } else if (canBoth && ((stNeeds() && upNewer()) || (stTest() && tmTest()))) {
     const ver = vShort(pub.version);
     btns = `<button class="btn dark" data-act="fwboth" ${held ? "disabled" : ""}><span class="t">${verb} both to ${ver}</span></button>`;
@@ -4349,7 +4367,7 @@ function renderUpdate() {
   morph($("fwmanualbtns"), mbtns);
   // Under the button: why a race holds it, why an update stopped, or status note.
   const why = failed && o.error !== "cancelled" ? `${esc((o.error || "it stopped").replace(/^./, c => c.toUpperCase()))}. ` : "";
-  const note = upMsg || (held && btns ? {text: held, cls: ""} : failed ? {text: `${why}${o.resumable ? "Continue goes on where it stopped." : "Try again, or keep using the timer as it is."}`, cls: ""} : null);
+  const note = upMsg || (held && btns ? {text: held, cls: ""} : failed ? {text: `${why}${stNeeds() ? "The base station is left as it is. " : ""}${o.resumable ? "Continue goes on where it stopped." : "Try again, or keep using the timer as it is."}`, cls: ""} : null);
   const n = $("upnote");
   n.textContent = note?.text || ""; n.className = `note ${note?.cls || ""}`;
   $("uplogbox").open = upLogOpen;
@@ -4362,52 +4380,81 @@ function renderUpdate() {
 }
 // Continue step 2 of a paired update once the restarted base station hears the timer again.
 function tickChain() {
-  if (!fwChain || fwChain.step !== "wait") return;
-  if (!pub && !pubAt) lookPublished();
-  const o = ota, t = o?.timer;
-  if (t && t.id === fwChain.timerId && !t.on_trial) {
-    const v = fwChain.version;
+  const c = fwChain, t = ota?.timer;
+  if (c?.step !== "wait") return;
+  if (pub?.id !== c.timerId && Date.now() - pubAt > CHAIN_AGAIN_MS) lookPublished();
+  if (t && t.id === c.timerId && !t.on_trial && !ota.active) {
+    if (c.tmFirst) return chainStation();
     saveChain(null);
-    upMsg = {text: `Both the base station and the timer now run ${v}.`, cls: "ok"};
-    renderUpdate();
-    return;
+    upMsg = {text: `Both the base station and the timer now run ${c.version}.`, cls: "ok"};
+    return renderUpdate();
   }
+  if (ota?.active && ota.package?.id === c.timerId) return saveChain({...c, step: "timer", began: true});   // it runs: the page was reloaded, or only the answer was lost
+  if (c.began && ota?.step === "failed") return saveChain(null);   // it ended while the page was away
   const held = updateBlock();
-  if (held || (o && !o.modem_ok)) {
-    const why = held || "the base station's modem is too old";
-    const sv = fwChain.stationVersion;
-    saveChain(null);
-    upMsg = {text: `Base station updated to ${sv}. Timer update paused: ${why}`, cls: ""};
-    renderUpdate();
-    return;
-  }
-  if (tmReady() && pub && pub.id === fwChain.timerId && !tmNeedsStationFirst()) {
-    saveChain({...fwChain, step: "timer"});
-    upGet();
-    return;
-  }
-  if (performance.now() - (fwChain.waitAt || 0) > CHAIN_WAIT_MS) {
-    const sv = fwChain.stationVersion;
-    saveChain(null);
-    upMsg = {text: `Base station updated to ${sv}. The timer did not answer in time: turn it on and press Update timer when ready.`, cls: ""};
-    renderUpdate();
-  }
+  if (held || modemOld) return chainStop(`Timer update paused: ${held || "the base station's modem is too old."}`, "", !!held);
+  const lack = chainLack();
+  if (!lack && performance.now() >= c.againAt) {
+    saveChain({...c, step: "timer", began: true});
+    if (ota.package?.id === pub.id) upStart(); else upGet();
+  } else if (performance.now() - c.waitAt > CHAIN_WAIT_MS) chainStop(lack ? lack[1] : c.why);
+}
+// What a waiting chain still lacks: [what the page says meanwhile, the reason to give when the time is up], or null.
+// After its start the base station hears its modem first, then the timer, then the race.
+function chainLack() {
+  if (!st || !stn || !ota || otaFailed) return ["Waiting for it to answer.", "It does not answer now."];
+  if (!ota.modem_ok) return ["Waiting for its radio modem.", "Its radio modem did not answer."];
+  if (!ota.link) return ["Waiting for the gate link to update the timer.", "The timer did not answer: turn it on and bring it closer."];
+  if (!ota.timer || ota.timer.on_trial) return ["Asking the timer what it runs.", "The timer did not say which firmware it keeps."];
+  if (reading) return ["Reading the race from the timer.", "The race could not be read from the timer."];
+  if (pub?.id !== fwChain.timerId) return ["Trying to reach GitHub.", pub ? "GitHub has another version now." : `${pubWhy}.`];
+  return tmNeedsStationFirst() ? ["The timer's update needs a newer base station.", "The timer's update needs a newer base station."] : null;
+}
+// The chain ends before the timer has its update: say why. With the base station done, the button goes on with the timer.
+function chainStop(why, cls = "", held = false) {
+  const c = fwChain;
+  saveChain(null); if (!c.tmFirst) fwRest = c;
+  upMsg = {text: c.tmFirst ? `${why} Nothing was updated.` : `Base station updated to ${c.stationVersion}. ${why}`, cls, held};
+  renderUpdate();
+}
+// A step failed in a way that can pass: the chain waits and tries it again.
+const chainAgain = why => saveChain({...fwChain, step: "wait", began: false, why, againAt: performance.now() + CHAIN_AGAIN_MS});
+const newChain = (step, tmFirst) => ({tmFirst, step, version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(pub.station.version),
+  stS: stEstS(), tmS: tmEstS(), pub, resumedAt: Date.now(), waitAt: performance.now(), againAt: 0});
+function fwBoth() {
+  if (stationFirst()) return stGet(true);
+  upMsg = null; stJustUpdated = null;
+  saveChain(newChain("wait", true)); tickChain(); renderUpdate();
+}
+// The timer runs its new firmware for good: now the base station.
+function chainStation() { saveChain({...fwChain, step: "station"}); stGet(true); }
+function chainGo() {
+  upMsg = null;
+  saveChain({...fwRest, step: "wait", waitAt: performance.now(), againAt: 0, resumedAt: Date.now()});
+  tickChain(); renderUpdate(); otaPoll();
+}
+// GET /api/ota. Until the modem has answered after a start, modem_ok is false and its text is empty: not known, not too old.
+async function askOta() {
+  const named = !!st?.link?.modem;
+  ota = await api("/api/ota");
+  otaFailed = false; modemOld = named && !ota.modem_ok;
 }
 // The update's state from the base station, and GitHub's newest when it is due.
 async function otaRead() {
   if (!stn && !stnBusy) loadStation();
-  // GitHub again each minute while settings are open, else each half hour: a release shows up without a reload
-  if (Date.now() - pubAt > (view === "settings" ? 60000 : 30 * 60000)) lookPublished(false);
-  try { ota = await api("/api/ota"); otaFailed = false; } catch (e) { otaFailed = true; }
+  // GitHub again each minute while settings are open (sooner while it was out of reach), else each half hour: a release shows up without a reload
+  if (!fwChain && Date.now() - pubAt > (view !== "settings" ? 30 * 60000 : pubWhy === "Could not reach GitHub" ? 10000 : 60000)) lookPublished(false);
+  try { await askOta(); } catch (e) { otaFailed = true; }
   if (ota?.active) { upSeen = performance.now(); upSawFor = ota.package?.id; }
   if (ota && ota.step !== "done" && ota.step !== "failed") upEndFor = undefined;
   else if (ota && upEndFor === undefined) upEndFor = ota.package?.id;
   if (upBusy?.what === "start" && (ota?.active || ota?.step === "failed")) upBusy = null;
   if (upBusy?.what === "cancel" && !ota?.active && !ota?.resumable) upBusy = null;
   if (fwChain?.step === "timer" && !upBusy && ota && !ota.active && (ota.step === "done" || ota.step === "failed")) {
-    const sv = fwChain.stationVersion;
-    saveChain(null);
-    if (ota.step === "failed") upMsg = {text: `Base station now runs ${sv}. Timer stayed on its previous firmware: ${ota.error || "update stopped"}.`, cls: ""};
+    const sv = fwChain.stationVersion, {tmFirst} = fwChain;
+    if (ota.step === "failed" || !tmFirst) saveChain(null);
+    else if (ota.timer?.id === fwChain.timerId && !ota.timer.on_trial) chainStation();
+    if (ota.step === "failed" && !tmFirst) upMsg = {text: `Base station now runs ${sv}. Timer stayed on its previous firmware: ${ota.error || "update stopped"}.`, cls: ""};
   }
   tickChain();
   renderUpdate();
@@ -4416,14 +4463,15 @@ async function otaPoll() {
   clearTimeout(otaT);
   if (otaIn) return;
   otaIn = true;
-  try { if (st && !direct()) await otaRead(); } catch (e) { console.error(e); }   // a fault in drawing it ends no polling
+  try { if ((st || fwChain) && !direct()) await otaRead(); } catch (e) { console.error(e); }   // a fault in drawing it ends no polling
   otaIn = false;
   // Soon while the page has no state yet, an update or chain runs, or the station still asks the timer what it runs.
   otaT = setTimeout(otaPoll, !st ? 300 : ota?.active || upBusy || fwChain || (view === "settings" && ota?.link && !ota.timer) ? 500
     : view === "settings" || ota?.resumable ? 2000 : 15000);
 }
 async function lookPublished(manual = false) {
-  pubAt = Date.now();
+  if (pubIn && !manual) return;
+  pubAt = Date.now(); pubIn = true;
   if (manual) { pubChecking = true; upMsg = null; renderUpdate(); }
   let ok = false;
   try {
@@ -4433,9 +4481,10 @@ async function lookPublished(manual = false) {
     else if (!r.ok) throw new Error();
     else { pub = await r.json(); pubWhy = ""; ok = true; }
   } catch (e) { if (!pub) pubWhy = "Could not reach GitHub"; }   // a newest already read stays: it was true a minute ago
+  pubIn = false;
   if (manual) {
     if (!direct()) {
-      try { ota = await api("/api/ota"); otaFailed = false; } catch (e) {}
+      try { await askOta(); } catch (e) {}
       try { stn = await api("/api/station"); } catch (e) {}
     }
     pubChecking = false;
@@ -4453,7 +4502,7 @@ function sendPackage(file) {
     x.upload.onprogress = ev => { if (ev.lengthComputable) { upBusy = {what: "upload", pct: Math.floor(100 * ev.loaded / ev.total)}; renderUpdate(); } };
     x.onloadend = () => {
       let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* below */ }
-      if (j?.ok) resolve(); else reject(new Error(j?.error ? `The base station refused it: ${j.error}` : "The upload did not finish. Try again."));
+      if (j?.ok) resolve(); else reject(j?.error ? Object.assign(new Error(`The base station refused it: ${j.error}`), {refused: true}) : new Error("The upload did not finish. Try again."));
     };
     const fd = new FormData(); fd.append("package", file, file.name || "update.c5u");
     upBusy = {what: "upload", pct: 0}; renderUpdate();
@@ -4464,8 +4513,8 @@ async function upStart() {
   upBusy = {what: "start"}; upMsg = null; renderUpdate();
   try { await api("/api/ota", "action=start"); } catch (e) {
     upBusy = null;
-    if (fwChain?.step === "timer") saveChain(null);
-    upMsg = {text: `${e.message.replace(/^./, c => c.toUpperCase())}.`, cls: "bad"};
+    const why = `${e.message.replace(/^./, c => c.toUpperCase())}.`;
+    if (fwChain) chainAgain(why); else upMsg = {text: why, cls: "bad"};
   }
   otaPoll();
 }
@@ -4480,13 +4529,13 @@ async function upGet() {
     const blob = await r.blob();
     if (blob.size !== p.bytes) throw new Error("The download came out the wrong size. Try again.");
     await sendPackage(new File([blob], "update.c5u"));
-    ota = await api("/api/ota");
+    await askOta();
     if (ota.package?.id !== pub.id) throw new Error("The base station holds another package than the one sent.");
   } catch (e) {
     upBusy = null;
-    const sv = fwChain?.stationVersion;
-    if (fwChain) saveChain(null);
-    upMsg = {text: sv ? `Base station updated to ${sv}. Timer update could not start: ${e.message}` : e.message, cls: "bad"};
+    if (!fwChain) upMsg = {text: e.message, cls: "bad"};
+    else if (e.refused) chainStop(`Timer update could not start: ${e.message}`, "bad");
+    else chainAgain(e.message);
     renderUpdate(); return;
   }
   upStart();
@@ -4503,12 +4552,6 @@ async function upCancel() {
   try { await api("/api/ota", "action=cancel"); } catch (e) { upBusy = null; upMsg = {text: e.message, cls: "bad"}; }
   otaPoll();
 }
-function fwCancelChain() {
-  const sv = fwChain?.stationVersion;
-  saveChain(null);
-  upMsg = {text: sv ? `Base station now runs ${sv}. Timer update cancelled.` : "Timer update cancelled.", cls: ""};
-  renderUpdate();
-}
 // A package's first manifest: the image's ELF id and version, or null (not a package).
 async function stPeek(file) {
   const b = new Uint8Array(await file.slice(0, 8 + 196).arrayBuffer());
@@ -4516,7 +4559,7 @@ async function stPeek(file) {
   const hex = [...b.slice(8 + 92, 8 + 100)].map(x => x.toString(16).padStart(2, "0")).join("");
   return {id: hex, version: new TextDecoder().decode(b.slice(8 + 100, 8 + 132)).replace(/\0.*$/s, "")};
 }
-async function stSend(file, chainAfter = false) {
+async function stSend(file) {
   const peek = await stPeek(file);
   if (!peek) throw new Error("That is not an update package.");
   if (peek.id === stn?.firmware?.id) throw new Error(`The base station already runs ${vShort(peek.version)}.`);
@@ -4539,11 +4582,11 @@ async function stSend(file, chainAfter = false) {
     renderUpdate();
     let s = null; try { s = await api("/api/station"); } catch (e) { continue; }
     if (s.firmware?.id === peek.id) {
-      if (chainAfter && pub) {
-        saveChain({step: "wait", version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(peek.version),
-          stS: stEstS(), tmS: tmEstS(), resumedAt: Date.now()});
-      } else {
-        keepWrite("stUpdated", vShort(peek.version), true);
+      const c = fwChain;
+      if (c && !c.tmFirst) saveChain({...c, step: "wait", resumedAt: Date.now()});
+      else {
+        saveChain(null);
+        keepWrite("stUpdated", vShort(peek.version), true); keepWrite("stBoth", c?.timerId || (tmUpToDate() && peek.id === pub.station?.id ? pub.id : null), true);
       }
       if (location.hash !== "#update") history.replaceState(null, "", `${location.pathname}${location.search}#update`);
       location.reload();
@@ -4553,9 +4596,9 @@ async function stSend(file, chainAfter = false) {
   }
   throw new Error("The base station has not come back. Check its USB cable or power.");
 }
-async function stGet(chainAfter = false) {
+async function stGet(both = false) {
   upMsg = null; stJustUpdated = null;
-  if (chainAfter) fwChain = {step: "station", version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(pub.station.version), stS: stEstS(), tmS: tmEstS()};
+  if (both && !fwChain) fwChain = newChain("station", false);
   stBusy = {what: "download"}; renderUpdate();
   try {
     const ps = pub.station;
@@ -4564,13 +4607,16 @@ async function stGet(chainAfter = false) {
     if (!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a few minutes.`);
     const blob = await r.blob();
     if (blob.size !== ps.bytes) throw new Error("The download came out the wrong size. Try again.");
-    await stSend(new File([blob], "station.c5u"), chainAfter);
-  } catch (e) { stBusy = null; if (chainAfter) saveChain(null); upMsg = {text: e.message, cls: "bad"}; renderUpdate(); }
+    await stSend(new File([blob], "station.c5u"));
+  } catch (e) {
+    const c = fwChain; stBusy = null; saveChain(null);
+    upMsg = {text: `${c?.tmFirst ? `The timer now runs ${c.version}. The base station was not updated: ` : ""}${e.message}`, cls: "bad"}; renderUpdate();
+  }
 }
 async function stFile(file) {
   if (!file) return;
   upMsg = null; stJustUpdated = null;
-  try { await stSend(file, false); } catch (e) { stBusy = null; upMsg = {text: e.message, cls: "bad"}; renderUpdate(); }
+  try { await stSend(file); } catch (e) { stBusy = null; upMsg = {text: e.message, cls: "bad"}; renderUpdate(); }
 }
 const langName = (() => { try { const d = new Intl.DisplayNames(["en"], {type: "language"}); return l => d.of(l.replace("_", "-")); } catch (e) { return l => l; } })();
 function renderVoices() {
@@ -4912,11 +4958,12 @@ document.addEventListener("click", e => {
     else if (a === "upstart") upStart();
     else if (a === "upget") upGet();
     else if (a === "upcancel") upCancel();
-    else if (a === "fwcancel") fwCancelChain();
+    else if (a === "fwcancel") chainStop("Timer update cancelled.");
+    else if (a === "fwgo") chainGo();
     else if (a === "upnotes") openUpNotes($("upnotes").hidden);
     else if (a === "fwcheck") lookPublished(true);
     else if (a === "stget") stGet(false);
-    else if (a === "fwboth") stGet(true);
+    else if (a === "fwboth") fwBoth();
     return;
   }
   if ((el = d("[data-sec]"))) {   // a link to a Settings section; the href goes to Settings
