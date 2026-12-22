@@ -165,6 +165,7 @@ struct Timer {
     explicit Timer(uint8_t seatMask, float threshold, bool usePlain = false) {
         core.setFinder(usePlain ? (laprf::PassFinder*)&plain : &detector);
         detector.begin();
+        detector.setMode(detect::Mode::Tuned);
         core.begin(0);
         uint16_t mhz[8] = {};
         for (int i = 0; i < 8; ++i)
@@ -551,6 +552,7 @@ void waitsByTheGate() {
     for (double below : {5.0, 8.0}) {
         detect::Detector d;
         d.begin();
+    d.setMode(detect::Mode::Tuned);
         CHECK(d.setPeak(0, (uint16_t)wireOf(32)));
         Trace t;
         t.points = {{0, 0}, {1, 0}, {5, 32 - below}, {59.6, 32 - below}, {60, 32}, {60.4, 0}};
@@ -572,6 +574,7 @@ void flyThroughOnly() {
     // beside the timer for 8 s, carried away, is not one; the pass after it is.
     detect::Detector d;
     d.begin();
+    d.setMode(detect::Mode::Tuned);
     d.calibrate(1, detect::Step::Floor, 0);
     Trace t;
     t.points = {{0, 0}, {3, 0}, {3.1, 48}, {11, 48}, {13, 0}};
@@ -586,6 +589,7 @@ void flyThroughOnly() {
     // the floor step, no fly-through to the next, and the pass still counts.
     detect::Detector burst;
     burst.begin();
+    burst.setMode(detect::Mode::Tuned);
     burst.calibrate(1, detect::Step::Floor, 0);
     Trace one;
     one.pass(9, 0, 30);
@@ -600,6 +604,7 @@ void flyThroughOnly() {
     // On beside the timer all along: never low, so it ends in a timeout.
     detect::Detector on;
     on.begin();
+    on.setMode(detect::Mode::Tuned);
     on.calibrate(1, detect::Step::Floor, 0);
     Trace beside;
     beside.points = {{0, 0}, {2.05, 0}, {2.1, 48}};
@@ -612,6 +617,7 @@ void flyThroughOnly() {
     // Seat 1's drone leaks into seat 2, 38 dB down: seat 2 waits for its own.
     detect::Detector two;
     two.begin();
+    two.setMode(detect::Mode::Tuned);
     two.calibrate(3, detect::Step::Floor, 0);
     Trace own, leak;
     own.pass(10, 0, 55);
@@ -632,6 +638,7 @@ void flyThroughOnly() {
 void startPoints() {
     detect::Detector d;
     d.begin();
+    d.setMode(detect::Mode::Tuned);
     feed(d, 0, 500, 0, 1);
     // No peak: the threshold, but never under the floor + 6 dB.
     CHECK(d.enter(0, 2300) == 2300);
@@ -641,12 +648,14 @@ void startPoints() {
     // A calibrated peak: sens under it, LiveTime's threshold no longer counts.
     CHECK(d.setPeak(0, 3000));
     CHECK(d.enter(0, 2300) == 3000 - detect::kDefaultSens && d.enter(0, 100) == d.enter(0, 2300));
-    // Auto off: LiveTime's threshold wins, and nothing clamps it.
-    detect::Settings manual;
-    manual.autoOn = false;
-    CHECK(d.setShared(manual));
+    // Manual: LiveTime's threshold, and nothing clamps it.
+    d.setMode(detect::Mode::Manual);
     CHECK(d.enter(0, 2300) == 2300 && d.enter(0, 300) == 300);
-    // The end never falls under the floor + 3 dB in auto.
+    // Auto: no level at all before it has learned.
+    d.setMode(detect::Mode::Auto);
+    CHECK(d.enter(0, 2300) == detect::kNoLevel && isnan(d.view(0).enter) && !d.view(0).atThreshold);
+    d.setMode(detect::Mode::Tuned);
+    // The end never falls under the floor + 3 dB.
     detect::Settings wide;
     wide.drop = 2000;
     CHECK(d.setShared(wide));
@@ -665,6 +674,7 @@ void startPoints() {
 void linkedAndOwn() {
     detect::Detector d;
     d.begin();
+    d.setMode(detect::Mode::Tuned);
     CHECK(d.linked());
     detect::Settings shared;
     shared.drop = 300;
@@ -693,6 +703,7 @@ void linkedAndOwn() {
 void floorCalibration() {
     detect::Detector d;
     d.begin();
+    d.setMode(detect::Mode::Tuned);
     d.calibrate(0x03, detect::Step::Floor, 1000000);
     CHECK(d.view(0).cal == detect::Cal::Floor);
     feed(d, 0, 470, 1, 3.1);
@@ -729,6 +740,7 @@ void floorCalibration() {
 void retuneForgets() {
     detect::Detector d;
     d.begin();
+    d.setMode(detect::Mode::Tuned);
     d.calibrate(1, detect::Step::Floor, 0);
     feed(d, 0, 470, 0, 2.1);
     CHECK(d.setPeak(0, 3000) && d.view(0).cal == detect::Cal::Done);
@@ -743,12 +755,13 @@ void storeRoundTrip() {
     {
         detect::Detector d(&store);
         d.begin();
-        CHECK(d.shared().drop == 640);
+        CHECK(d.shared().drop == 640 && d.mode() == detect::Mode::Manual);
+        d.setMode(detect::Mode::Tuned);
         d.tick(0);
         CHECK(store.blob.size() == detect::kStoredSize);
         detect::Settings own;
         own.sens = 900;
-        own.autoOn = false;
+        own.adapt = false;
         own.drop = 640;
         CHECK(d.setOwn(5, true) && d.setOwnSettings(5, own));
         d.calibrate(1 << 5, detect::Step::Floor, 0);
@@ -760,7 +773,8 @@ void storeRoundTrip() {
     detect::Detector d(&store);
     d.begin();
     detect::SeatView v = d.view(5);
-    CHECK(!d.linked() && d.shared().drop == 640 && v.own && v.set.sens == 900 && !v.set.autoOn);
+    CHECK(!d.linked() && d.shared().drop == 640 && v.own && v.set.sens == 900 && !v.set.adapt);
+    CHECK(d.mode() == detect::Mode::Tuned);
     CHECK(v.floor == 480 && v.peak == 2900 && v.cal == detect::Cal::Done && !v.hasCalAt);
     CHECK(d.view(0).cal == detect::Cal::Idle && isnan(d.view(0).peak));
 
@@ -768,7 +782,7 @@ void storeRoundTrip() {
     store.blob[10] ^= 1;
     store.legacy = -1;
     d.begin();
-    CHECK(d.linked() && d.shared().drop == detect::kDefaultDrop && !d.view(5).own);
+    CHECK(d.linked() && d.shared().drop == detect::kDefaultDrop && !d.view(5).own && d.mode() == detect::Mode::Manual);
 
     // No save while a race runs; it is made up for afterwards.
     const unsigned held = store.saves;
@@ -796,6 +810,7 @@ void storeRoundTrip() {
 void longPass() {
     detect::Detector d;
     d.begin();
+    d.setMode(detect::Mode::Tuned);
     laprf::PassFinder::Pass out;
     feed(d, 0, 470, 0, 1);
     uint64_t us = 1000000;
@@ -804,6 +819,157 @@ void longPass() {
     for (; us < 7000000 && !found; us += 1000) found = d.sample(0, 470, us, 2300, &out);
     CHECK(found && out.peakUs > 1000000 && out.peakUs < 6000000 && out.peak == 3006);
     CHECK(d.view(0).lastConfidence < detect::kLearnConfidence);   // that long: not a sure pass
+}
+
+// ---- the other modes ----
+
+// Manual is the plain threshold this timer had before (threshold_finder.h),
+// reading by reading.
+void manualIsPlain() {
+    Random random;
+    detect::Detector d;
+    d.begin();
+    CHECK(d.mode() == detect::Mode::Manual && d.linked());
+    ThresholdFinder plain;
+    CHECK(detect::kDefaultDrop == ThresholdFinder::kDrop);
+    double level = 500;
+    int passes = 0, differ = 0;
+    for (uint64_t us = 0; us < 600000000; us += 1000) {
+        level += 60 * random.gauss() + (random.uniform() < 0.002 ? 1500 * (random.uniform() - 0.5) : 0);
+        level = fmax(0, fmin(4092, level));
+        if (random.uniform() < 0.00002) {
+            const bool armed = random.uniform() < 0.5;
+            d.stop(0, armed);
+            plain.stop(0, armed);
+        }
+        const float threshold = 1500 + 500 * (us / 60000000 % 3);
+        const uint16_t wire = (uint16_t)((int)level & ~3);
+        laprf::PassFinder::Pass a = {}, b = {};
+        const bool x = d.sample(0, wire, us, threshold, &a), y = plain.sample(0, wire, us, threshold, &b);
+        passes += y;
+        differ += x != y || (x && (a.peakUs != b.peakUs || a.peak != b.peak));
+    }
+    CHECK(passes > 1000 && differ == 0);
+    // Its own drop: the shared set's.
+    detect::Settings s;
+    s.drop = 400;
+    CHECK(d.setShared(s) && d.setOwn(0, true) && d.setOwnSettings(0, detect::Settings()));
+    CHECK(d.view(0).enter == d.view(0).exit + 400 && d.view(0).atThreshold);
+}
+
+// Auto, whatever the threshold says: the first pass is held back until the
+// second, then both come with their own times, and the rest at once.
+void autoFromCold() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    CHECK(d.view(0).state == detect::SeatState::Off);
+    Trace t;
+    t.points = {{0, -3}};
+    for (int k = 0; k < 6; ++k) {
+        t.pass(5 + 10 * k, -3, 25);
+        t.pass(10 + 10 * k, -3, 12);   // elsewhere on the course
+    }
+    std::vector<Pass> found = play(d, t, 0, 14);
+    CHECK(found.empty() && d.view(0).state == detect::SeatState::Learning && d.view(0).held == 2);
+    CHECK(isnan(d.view(0).enter) && isnan(d.view(0).exit) && isnan(d.view(0).peak));
+    found = play(d, t, 14, 16.5);
+    CHECK(found.size() == 2 && d.view(0).state == detect::SeatState::Ok && d.view(0).held == 0);
+    CHECK(d.view(0).enter > wireOf(14) && d.view(0).enter < wireOf(20) && isnan(d.view(0).exit));
+    CHECK(fabs(d.view(0).peak - wireOf(25)) < 2 * kDb);
+    const std::vector<Pass> rest = play(d, t, 16.5, 60);
+    found.insert(found.end(), rest.begin(), rest.end());
+    CHECK(found.size() == 6);
+    for (size_t k = 0; k < found.size(); ++k) CHECK(fabs(found[k].us / 1e6 - (5 + 10 * k)) < 0.03);
+
+    // Another channel, or the mode chosen anew: from cold.
+    d.retuned(0);
+    CHECK(d.view(0).state == detect::SeatState::Off);
+    d.setMode(detect::Mode::Manual);
+    d.setMode(detect::Mode::Auto);
+    CHECK(play(d, t, 0, 14).empty() && d.view(0).held == 2);
+}
+
+// The VTX set 15 dB down: learned again, and the passes held back until then
+// all come. Humps that agree on nothing show as unsure.
+void autoLearnsAgain() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    Trace t;
+    t.points = {{0, -3}};
+    for (int k = 0; k < 14; ++k) t.pass(5 + 8 * k, -3, k < 5 ? 35 : 20);
+    std::vector<Pass> found = play(d, t, 0, 42);
+    CHECK(found.size() == 5 && d.view(0).state == detect::SeatState::Ok);
+    found = play(d, t, 42, 56);
+    CHECK(found.empty());
+    found = play(d, t, 56, 113);
+    CHECK(found.size() == 9 && fabs(found[0].us / 1e6 - 45) < 0.03 && d.view(0).state == detect::SeatState::Ok);
+
+    detect::Detector lost;
+    lost.begin();
+    lost.setMode(detect::Mode::Auto);
+    Trace odd;
+    odd.points = {{0, -3}};
+    for (int k = 0; k < 3; ++k) odd.pass(5 + 8 * k, -3, 35);
+    odd.pass(40, -3, 24);
+    odd.pass(50, -3, 10);
+    CHECK(play(lost, odd, 0, 45).size() == 3 && lost.view(0).state == detect::SeatState::Ok && lost.view(0).held == 1);
+    CHECK(play(lost, odd, 45, 55).empty() && lost.view(0).state == detect::SeatState::Unsure && lost.view(0).held == 2);
+}
+
+// A pass held back from before a LiveTime race is not handed to it.
+void autoBeforeLiveTime() {
+    for (bool race : {false, true}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(detect::Mode::Auto);
+        Trace t;
+        t.points = {{0, -3}};
+        for (int k = 0; k < 4; ++k) t.pass(5 + 10 * k, -3, 25);
+        laprf::PassFinder::Pass p;
+        std::vector<double> at;
+        for (uint64_t us = 0; us < 40000000; us += 2000) {
+            d.tick(us, true, race && us > 10000000);
+            if (d.sample(0, (uint16_t)wireOf(t.at(us / 1e6)), us, 2300, &p)) at.push_back(p.peakUs / 1e6);
+        }
+        CHECK(at.size() == (race ? 3u : 4u) && at.size() && fabs(at[0] - (race ? 15 : 5)) < 0.05);
+    }
+}
+
+// Manual and Tuned say so when they find other passes than there seem to be.
+void unsure() {
+    Trace t;
+    t.points = {{0, -3}};
+    for (int k = 0; k < 8; ++k) {
+        t.pass(5 + 10 * k, -3, 30);
+        t.pass(10 + 10 * k, -3, 15);
+    }
+    for (detect::Mode m : {detect::Mode::Manual, detect::Mode::Tuned})
+        for (float threshold : {(float)wireOf(22), (float)wireOf(40), (float)wireOf(8)}) {
+            detect::Detector d;
+            d.begin();
+            d.setMode(m);
+            laprf::PassFinder::Pass p;
+            for (uint64_t us = 0; us < 80000000; us += 2000)
+                d.sample(0, (uint16_t)wireOf(t.at(us / 1e6)), us, threshold, &p);
+            // Tuned lowers a start that is too high by itself, once it saw a pass; it never sees one here.
+            const bool right = threshold == (float)wireOf(22);
+            CHECK(d.view(0).state == (right ? detect::SeatState::Ok : detect::SeatState::Unsure));
+            CHECK(d.view(0).held == 0);
+        }
+}
+
+// Calibration belongs to Tuned; leaving it ends a step under way.
+void calibrationOnlyTuned() {
+    detect::Detector d;
+    d.begin();
+    CHECK(!d.calibrate(1, detect::Step::Floor, 0) && d.view(0).cal == detect::Cal::Idle);
+    CHECK(d.calibrate(1, detect::Step::Cancel, 0));
+    d.setMode(detect::Mode::Tuned);
+    CHECK(d.calibrate(1, detect::Step::Floor, 0) && d.view(0).cal == detect::Cal::Floor);
+    d.setMode(detect::Mode::Auto);
+    CHECK(d.view(0).cal == detect::Cal::Idle && !d.calibrate(1, detect::Step::Fly, 0));
 }
 
 }  // namespace
@@ -828,6 +994,12 @@ int main() {
     retuneForgets();
     storeRoundTrip();
     longPass();
+    manualIsPlain();
+    autoFromCold();
+    autoLearnsAgain();
+    autoBeforeLiveTime();
+    unsure();
+    calibrationOnlyTuned();
     printf("test_detect: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

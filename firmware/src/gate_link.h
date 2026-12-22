@@ -38,11 +38,12 @@
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeGateDetect: the reply to kCmdGetDetect: first seat, detectSum, the
-//                shared set (flags bit 0 linked, 1 auto, 2 adapt, 3-6 the
-//                seats that start a pass at their threshold; sens and
-//                drop / 16), then 4 x seat {flags bit 0 own, 1 auto, 2 adapt,
-//                3-5 cal, 6-7 cal error; its own sens and drop / 16; enter,
-//                exit, floor, peak / 16 with 0 unknown}
+//                common part (flags bit 0 linked, 1-2 detect::Mode, 3
+//                adapt, 4-7 the seats that start a pass at their threshold;
+//                the shared sens and drop / 16), then 4 x seat {flags bit 0
+//                own, 1 adapt, 2-4 cal, 5-6 cal error; bits 0-1
+//                detect::SeatState, 2-4 passes held back; its own sens and
+//                drop / 16; enter, exit, floor, peak / 16 with 0 unknown}
 //   kTypeIdle:   nothing more
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF
@@ -151,6 +152,7 @@ enum class Refusal : uint8_t {
     PassesWaiting,   // passes the base station does not have yet would be lost
     Failed,          // it did not work: may do so later
     AnotherRound,    // a stop, and another round is staged or runs than the one it names
+    NotTuned,        // a calibration, and pass detection is not in mode tuned
 };
 const char* refusalText(Refusal r);
 
@@ -192,19 +194,22 @@ uint8_t seatsSum(const Slot (&slots)[kSeats]);
 
 // Pass detection as it travels: levels, sens and drop in 16 wire units.
 struct DetectSeat {
-    bool own = false, autoOn = false, adapt = false;
+    bool own = false, adapt = false;
+    detect::SeatState state = detect::SeatState::Off;
+    uint8_t held = 0;
     bool atThreshold = false;   // detect::SeatView: enter is the seat's threshold, which the seats carry exactly
     detect::Cal cal = detect::Cal::Idle;
     detect::CalError error = detect::CalError::None;
     uint8_t sens = 0, drop = 0, enter = 0, exit = 0, floor = 0, peak = 0;   // a level of 0: unknown
 };
 struct Detect {
-    bool linked = false, autoOn = false, adapt = false;
+    detect::Mode mode = detect::Mode::Manual;
+    bool linked = false, adapt = false;
     uint8_t sens = 0, drop = 0;   // the shared set
     DetectSeat seats[kSeats];
 };
-Detect packDetect(bool linked, const detect::Settings& shared, const detect::SeatView (&views)[kSeats]);
-detect::Settings sharedSettings(const Detect& d);
+Detect packDetect(const detect::Common& common, const detect::SeatView (&views)[kSeats]);
+detect::Common commonSettings(const Detect& d);
 detect::SeatView seatView(const DetectSeat& s);
 // Whether b says something a page should hear of: a setting, a calibration
 // step, or a level more than 1 dB away.

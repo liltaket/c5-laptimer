@@ -229,8 +229,10 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         detect::Change c;
         if (!gate::detectChange(q, c)) {
             why = Refusal::BadArgs;
-        } else if (c.calibrate && c.step != detect::Step::Cancel && race::underWay()) {
+        } else if (c.notInRace() && race::underWay()) {
             why = race::lapRFRace() ? Refusal::LapRFRace : Refusal::RoundOn;
+        } else if (c.calibrate && c.step != detect::Step::Cancel && webui::detectMode() != detect::Mode::Tuned) {
+            why = Refusal::NotTuned;
         } else if (!webui::queueChange(c)) {
             ESP_LOGW(kTag, "gate: pass detection not changed yet (busy)");
             return false;
@@ -318,11 +320,11 @@ gate::State gateState(const sx::Packet& poll) {
         }
     }
     static detect::SeatView views[gate::kSeats];   // this task only
-    bool linked = false, detectCurrent = false;
-    detect::Settings shared;
-    if (webui::detectSnapshot(&linked, &shared, views, &detectCurrent) && detectCurrent) {
+    bool detectCurrent = false;
+    detect::Common common;
+    if (webui::detectSnapshot(&common, views, &detectCurrent) && detectCurrent) {
         s.detectCurrent = true;
-        s.detect = gate::packDetect(linked, shared, views);
+        s.detect = gate::packDetect(common, views);
     }
     return s;
 }

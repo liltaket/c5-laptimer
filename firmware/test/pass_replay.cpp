@@ -2,8 +2,10 @@
 // core and pass finder, so that pass detection settings can be compared on
 // the same real laps.
 //
-//   pass_replay <recording> [--sens dB] [--drop dB] [--peak seat=dB]... [--sweep]
+//   pass_replay <recording> [--mode manual|auto|tuned] [--sens dB] [--drop dB]
+//               [--peak seat=dB]... [--sweep]
 //
+// Without --mode it is tuned, which --sens, --peak and --sweep are for.
 // The recording's notes split it into parts and say how many passes each
 // should have (rssi_record.py lists them). --sweep counts the missed and
 // extra passes over a grid of settings.
@@ -182,12 +184,13 @@ struct Pending {
     uint16_t peak;
 } pending;
 
-std::vector<Found> replay(const Recording& r, uint16_t sens, uint16_t drop, const float* peaks) {
+std::vector<Found> replay(const Recording& r, detect::Mode mode, uint16_t sens, uint16_t drop, const float* peaks) {
     Port port;
     detect::Detector detector;
     laprf::Core core(port);
     core.setFinder(&detector);
     detector.begin();
+    detector.setMode(mode);
     detect::Settings set;
     set.sens = sens;
     set.drop = drop;
@@ -291,7 +294,7 @@ bool wireOption(const char* text, uint16_t low, uint16_t high, uint16_t* out) {
 }
 
 int usage() {
-    fprintf(stderr, "usage: pass_replay <recording> [--sens dB] [--drop dB] [--peak seat=dB]... [--sweep]\n");
+    fprintf(stderr, "usage: pass_replay <recording> [--mode manual|auto|tuned] [--sens dB] [--drop dB] [--peak seat=dB]... [--sweep]\n");
     return 2;
 }
 
@@ -302,11 +305,17 @@ int main(int argc, char** argv) {
     uint16_t sens = detect::kDefaultSens, drop = detect::kDefaultDrop;
     float peaks[kSeats] = {};
     bool sweep = false;
+    detect::Mode mode = detect::Mode::Tuned;
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i];
         const char* value = i + 1 < argc ? argv[i + 1] : "";
         if (option == "--sweep") sweep = true;
-        else if (option == "--sens" && wireOption(value, detect::kMinSens, detect::kMaxSens, &sens)) ++i;
+        else if (option == "--mode") {
+            if (!strcmp(value, "manual")) mode = detect::Mode::Manual;
+            else if (!strcmp(value, "auto")) mode = detect::Mode::Auto;
+            else if (strcmp(value, "tuned")) return usage();
+            ++i;
+        } else if (option == "--sens" && wireOption(value, detect::kMinSens, detect::kMaxSens, &sens)) ++i;
         else if (option == "--drop" && wireOption(value, detect::kMinDrop, detect::kMaxDrop, &drop)) ++i;
         else if (option == "--peak") {
             unsigned seat;
@@ -328,7 +337,7 @@ int main(int argc, char** argv) {
         for (int n : p.expected) scored = scored || n >= 0;
     }
     for (unsigned i = 0; i < kSeats; ++i)
-        if (r.on[i] && !fly && peaks[i] == 0)
+        if (mode == detect::Mode::Tuned && r.on[i] && !fly && peaks[i] == 0)
             fprintf(stderr, "seat %u: no \"fly\" note and no --peak: its passes start at the LapRF threshold\n", i + 1);
 
     if (sweep) {
@@ -343,7 +352,7 @@ int main(int argc, char** argv) {
         for (int s = 4; s <= 20; ++s) {
             printf("%8d dB", s);
             for (double d : drops) {
-                const Errors e = errors(r, replay(r, (uint16_t)(s * kDb), (uint16_t)(d * kDb), peaks));
+                const Errors e = errors(r, replay(r, detect::Mode::Tuned, (uint16_t)(s * kDb), (uint16_t)(d * kDb), peaks));
                 char cell[16];
                 snprintf(cell, sizeof cell, "%d+%d", e.missed, e.extra);
                 printf("%7s", cell);
@@ -352,8 +361,9 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    const std::vector<Found> found = replay(r, sens, drop, peaks);
-    printf("start %.1f dB under the peak, end %.1f dB under the start", sens / kDb, drop / kDb);
+    const std::vector<Found> found = replay(r, mode, sens, drop, peaks);
+    if (mode == detect::Mode::Tuned) printf("start %.1f dB under the peak, end %.1f dB under the start", sens / kDb, drop / kDb);
+    else printf("mode %s", detect::modeName(mode));
     details(r, found);
     if (scored) {
         const Errors e = errors(r, found);

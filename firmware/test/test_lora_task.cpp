@@ -107,9 +107,10 @@ bool seatSnapshot(laprf::SeatInfo* out, bool* current) {
 }
 bool queueSlot(unsigned, bool, uint16_t, uint16_t, int) { return !seatsBusy; }
 bool queueChange(const detect::Change&) { return !seatsBusy; }
-bool detectSnapshot(bool* linked, detect::Settings* shared, detect::SeatView (&seats)[detect::kSeats], bool* current) {
-    *linked = true;
-    *shared = detect::Settings();
+detect::Mode mode = detect::Mode::Tuned;
+detect::Mode detectMode() { return mode; }
+bool detectSnapshot(detect::Common* common, detect::SeatView (&seats)[detect::kSeats], bool* current) {
+    *common = detect::Common();
     for (auto& s : seats) s = detect::SeatView();
     return *current = true;
 }
@@ -203,6 +204,16 @@ static void refusals() {
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == Refusal::RoundOn);
     CHECK(refusal(gate::kCmdRaceClear) == Refusal::RoundOn);
     CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::RoundOn && refusal(gate::kCmdCalibrate, {1, 2}) == Refusal::None);
+    auto detectArgs = [](detect::Mode m) {
+        detect::Change c = {};
+        c.seat = -1;
+        c.has = detect::Change::kMode;
+        c.mode = m;
+        uint8_t a[gate::kDetectArgs];
+        gate::detectArgs(c, a);
+        return std::vector<uint8_t>(a, a + sizeof a);
+    };
+    CHECK(refusal(gate::kCmdDetect, detectArgs(detect::Mode::Auto)) == Refusal::RoundOn);
     uint8_t f[gate::kRaceFormatArgs];
     gate::raceFormatArgs(racelogic::Format(), f);
     std::vector<uint8_t> format(f, f + sizeof f);
@@ -221,6 +232,9 @@ static void refusals() {
     CHECK(refusal(gate::kCmdSetSlot, {9, 1, 0, 0, 0, 0, 255}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::None);
     CHECK(refusal(gate::kCmdCalibrate, {0, 0}) == Refusal::BadArgs);
+    webui::mode = detect::Mode::Auto;   // nothing to calibrate
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::NotTuned && refusal(gate::kCmdCalibrate, {1, 2}) == Refusal::None);
+    CHECK(refusal(gate::kCmdDetect, detectArgs(detect::Mode::Tuned)) == Refusal::None);
     CHECK(refusal(gate::kCmdDetect, {1}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdPower, {1}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdSaving, {1}) == Refusal::BadArgs);

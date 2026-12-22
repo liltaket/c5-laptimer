@@ -71,8 +71,7 @@ struct Command {
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 laprf::SeatInfo seats[kSlots];
 uint32_t minimumLapMs = 0;
-bool linked = true;
-detect::Settings shared;
+detect::Common common;
 detect::SeatView* views;        // kSlots, in begin()'s memory
 detect::SeatView* stateViews;   // kSlots: state()'s copy
 bool published = false;
@@ -221,10 +220,10 @@ private:
 
 // "detect": the pass finder's settings and each seat's calibration
 // (detect_json.h).
-void addDetect(Chunks& out, bool isLinked, const detect::Settings& set, const detect::SeatView* d) {
+void addDetect(Chunks& out, const detect::Common& c, const detect::SeatView* d) {
     out.add("\"detect\":{");
     char* at = out.reserve(detectjson::kPartCap);
-    size_t n = at ? detectjson::settings(isLinked, set, at, detectjson::kPartCap) : 0;
+    size_t n = at ? detectjson::settings(c, at, detectjson::kPartCap) : 0;
     out.wrote(n);
     out.add(",\"seats\":[");
     for (unsigned i = 0; i < kSlots; ++i) {
@@ -246,13 +245,12 @@ esp_err_t state(httpd_req_t* req) {
         since = strtol(v, nullptr, 10);
     laprf::SeatInfo s[kSlots];
     detect::SeatView* d = stateViews;   // one request at a time (as race::View below)
-    bool have, dLinked;
-    detect::Settings dShared;
+    bool have;
+    detect::Common dCommon;
     portENTER_CRITICAL(&lock);
     memcpy(s, seats, sizeof s);
     if (d) memcpy(d, views, kSlots * sizeof *d);
-    dLinked = linked;
-    dShared = shared;
+    dCommon = common;
     have = published;
     portEXIT_CRITICAL(&lock);
     uint8_t raceState;
@@ -303,7 +301,7 @@ esp_err_t state(httpd_req_t* req) {
             out.add("%s{\"on\":%s,\"mhz\":%u,\"t\":%.0f}", i ? "," : "", s[i].enabled ? "true" : "false",
                     s[i].frequency, (double)s[i].threshold);
         out.add("],");
-        if (d) addDetect(out, dLinked, dShared, d);
+        if (d) addDetect(out, dCommon, d);
         else out.add("\"detect\":null,");
     } else {
         out.add("\"seats\":null,\"levels\":null},\"slots\":null,\"detect\":null,");
@@ -355,7 +353,7 @@ esp_err_t timerSettings(httpd_req_t* req) {
     uint16_t drop;
     portENTER_CRITICAL(&lock);
     minLap = minimumLapMs;
-    drop = shared.drop;
+    drop = common.set.drop;
     portEXIT_CRITICAL(&lock);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -390,7 +388,7 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
 // cmd=saving[&rest=0|1][&rest_min=][&looks_per_s=][&eth_off=0|1]
 // [&gps_sleep=0|1], what is left out unchanged |
 // cmd=detect&... | cmd=calibrate&... (detect_json.h) | cmd=restart. A
-// calibration or restart not while a round is staged or runs.
+// calibration, another detection mode or a restart not while a race runs.
 
 // The seats that are on, as last published; 0 before then.
 uint8_t seatsOn() {
@@ -401,8 +399,6 @@ uint8_t seatsOn() {
     portEXIT_CRITICAL(&lock);
     return on;
 }
-
-bool startsCalibration(const detect::Change& c) { return c.calibrate && c.step != detect::Step::Cancel; }
 
 esp_err_t cmd(httpd_req_t* req) {
     char form[160], name[12];
@@ -458,8 +454,8 @@ esp_err_t cmd(httpd_req_t* req) {
     if (!strcmp(name, "detect") || !strcmp(name, "calibrate")) {
         detect::Change c;
         const char* why = !strcmp(name, "detect") ? detectjson::changeFromForm(form, &c)
-                                                  : detectjson::calibrationFromForm(form, seatsOn(), &c);
-        if (!why && startsCalibration(c)) why = race::underWay();
+                                                  : detectjson::calibrationFromForm(form, detectMode(), seatsOn(), &c);
+        if (!why && c.notInRace()) why = race::underWay();
         if (why) return replyOk(req, false, why);
         return replyOk(req, queueChange(c), "busy, try again");
     }
@@ -490,7 +486,8 @@ bool saveFrame() {
     return ok;
 }
 
-// drop=wire units: a pass ends this far below its start, in the shared set
+// drop=wire units: a pass ends this far below its start, in the shared set,
+// which Manual uses
 // (as cmd=detect&drop=). Saved at once.
 esp_err_t setPassEnd(httpd_req_t* req) {
     char form[48];
@@ -596,8 +593,7 @@ void publish(const laprf::Core& core, const detect::Detector& detector, uint64_t
     // arithmetic, short enough for the lock.
     for (unsigned i = 0; views && i < kSlots; ++i) views[i] = detector.view(i);
     minimumLapMs = core.minimumLapMs();
-    linked = detector.linked();
-    shared = detector.shared();
+    common = detector.common();
     published = true;
     framesShown = framesDrained;
     changesShown = changesDrained;
@@ -615,9 +611,9 @@ bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
     detect::Change change;
     while (changes && xQueueReceive(changes, &change, 0) == pdTRUE) {
         // The page's handler checked the ranges: a refusal here is a defect.
-        // A base station's calibration comes past no handler.
-        const char* why = startsCalibration(change) ? race::underWay() : nullptr;
-        if (why) ESP_LOGW(kTag, "calibration refused: %s", why);
+        // A race may have started since.
+        const char* why = change.notInRace() ? race::underWay() : nullptr;
+        if (why) ESP_LOGW(kTag, "pass detection not changed: %s", why);
         else if (!detector.apply(change, nowUs)) ESP_LOGE(kTag, "pass detection change refused (seat %d)", change.seat);
         else if (change.calibrate) ESP_LOGW(kTag, "calibrate seats 0x%02x: step %d", change.seats, (int)change.step);
         ++changesDrained;
@@ -636,12 +632,18 @@ bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current) {
     return have;
 }
 
-bool detectSnapshot(bool* isLinked, detect::Settings* set, detect::SeatView (&out)[laprf::kSeats], bool* current) {
+detect::Mode detectMode() {
+    portENTER_CRITICAL(&lock);
+    const detect::Mode m = common.mode;
+    portEXIT_CRITICAL(&lock);
+    return m;
+}
+
+bool detectSnapshot(detect::Common* c, detect::SeatView (&out)[laprf::kSeats], bool* current) {
     portENTER_CRITICAL(&lock);
     bool have = published && views;
     if (have) memcpy(out, views, sizeof out);
-    *isLinked = linked;
-    *set = shared;
+    *c = common;
     *current = changesShown == changesQueued.load();
     portEXIT_CRITICAL(&lock);
     return have;

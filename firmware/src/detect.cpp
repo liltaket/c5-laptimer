@@ -6,7 +6,7 @@
 namespace detect {
 namespace {
 
-constexpr uint8_t kStoredVersion = 1;
+constexpr uint8_t kStoredVersion = 2;
 constexpr uint16_t kNone = 0xFFFF;
 
 float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -23,16 +23,15 @@ uint16_t level16(bool has, float v) {
 }
 
 void putSettings(uint8_t* p, const Settings& s) {
-    p[0] = (uint8_t)((s.autoOn ? 1 : 0) | (s.adapt ? 2 : 0));
+    p[0] = s.adapt ? 1 : 0;
     put16(p + 1, s.sens);
     put16(p + 3, s.drop);
 }
 
 bool getSettings(const uint8_t* p, Settings* s) {
-    if (p[0] & ~3u) return false;
+    if (p[0] > 1) return false;
     Settings v;
-    v.autoOn = p[0] & 1;
-    v.adapt = p[0] & 2;
+    v.adapt = p[0];
     v.sens = get16(p + 1);
     v.drop = get16(p + 3);
     if (!v.valid()) return false;
@@ -41,6 +40,25 @@ bool getSettings(const uint8_t* p, Settings* s) {
 }
 
 }  // namespace
+
+const char* modeName(Mode m) {
+    switch (m) {
+    case Mode::Manual: return "manual";
+    case Mode::Auto: return "auto";
+    case Mode::Tuned: return "tuned";
+    }
+    return "manual";
+}
+
+const char* stateName(SeatState s) {
+    switch (s) {
+    case SeatState::Off: return nullptr;
+    case SeatState::Learning: return "learning";
+    case SeatState::Ok: return "ok";
+    case SeatState::Unsure: return "unsure";
+    }
+    return nullptr;
+}
 
 const char* calName(Cal c) {
     switch (c) {
@@ -63,34 +81,54 @@ const char* calErrorName(CalError e) {
 }
 
 void Detector::begin() {
-    linked_ = true;
-    shared_ = Settings{};
+    common_ = Common{};
     for (auto& s : seats_) s = Seat{};
     dirty_ = false;
     uint8_t blob[kStoredSize];
     if (store_ && store_->load(blob, sizeof blob) && restore(blob, sizeof blob)) return;
     uint16_t drop;
     if (store_ && store_->loadLegacyDrop(&drop) && drop >= kMinDrop && drop <= kMaxDrop) {
-        shared_.drop = drop;
+        common_.set.drop = drop;
         dirty_ = true;   // from now on in the new store
     }
 }
 
 const Settings& Detector::settings(unsigned seat) const {
-    if (seat >= kSeats || linked_ || !seats_[seat].own) return shared_;
+    if (seat >= kSeats || common_.linked || !seats_[seat].own) return common_.set;
     return seats_[seat].set;
 }
 
 void Detector::setLinked(bool linked) {
-    linked_ = linked;
+    common_.linked = linked;
     if (linked)
         for (auto& s : seats_) s.own = false;
     dirty_ = true;
 }
 
+void Detector::setMode(Mode m) {
+    if (m == common_.mode) return;
+    common_.mode = m;
+    for (auto& s : seats_) {
+        clear(s);
+        s.autoFinder.reset();
+        s.lastConfidence = 0;
+        if (s.cal == Cal::Floor || s.cal == Cal::Fly || s.cal == Cal::Failed) s.cal = settledCal(s);
+        s.error = CalError::None;
+    }
+    dirty_ = true;
+}
+
+// No pass under way, and the next one needs the signal low first.
+void Detector::clear(Seat& s) {
+    s.phase = Phase::Clear;
+    s.armed = false;
+    s.autoFinder.stop();
+    s.found = s.offLaps = 0;
+}
+
 bool Detector::setShared(const Settings& s) {
     if (!s.valid()) return false;
-    shared_ = s;
+    common_.set = s;
     dirty_ = true;
     return true;
 }
@@ -98,9 +136,9 @@ bool Detector::setShared(const Settings& s) {
 bool Detector::setOwn(unsigned seat, bool own) {
     if (seat >= kSeats) return false;
     Seat& s = seats_[seat];
-    if (own && !s.own) s.set = shared_;
+    if (own && !s.own) s.set = common_.set;
     s.own = own;
-    if (own) linked_ = false;
+    if (own) common_.linked = false;
     dirty_ = true;
     return true;
 }
@@ -127,7 +165,8 @@ Cal Detector::settledCal(const Seat& s) const {
     return s.hasCalFloor || s.hasCalPeak ? Cal::Done : Cal::Idle;
 }
 
-void Detector::calibrate(uint8_t seatMask, Step step, uint64_t nowUs) {
+bool Detector::calibrate(uint8_t seatMask, Step step, uint64_t nowUs) {
+    if (step != Step::Cancel && common_.mode != Mode::Tuned) return false;
     for (unsigned i = 0; i < kSeats; ++i) {
         if (!(seatMask & (1u << i))) continue;
         Seat& s = seats_[i];
@@ -143,6 +182,7 @@ void Detector::calibrate(uint8_t seatMask, Step step, uint64_t nowUs) {
         s.calMax = 0;
         if (step == Step::Fly) startFly(s, nowUs);
     }
+    return true;
 }
 
 void Detector::startFly(Seat& s, uint64_t tUs) {
@@ -161,22 +201,19 @@ float Detector::strongestOther(const Seat& s, uint64_t tUs) const {
 }
 
 bool Detector::apply(const Change& c, uint64_t nowUs) {
-    if (c.calibrate) {
-        calibrate(c.seats, c.step, nowUs);
-        return true;
-    }
+    if (c.calibrate) return calibrate(c.seats, c.step, nowUs);
+    if (c.has & Change::kMode) setMode(c.mode);
     if (c.has & Change::kLinked) setLinked(c.linked);
     bool ok = true;
     auto patch = [&c](Settings s) {
-        if (c.has & Change::kAuto) s.autoOn = c.autoOn;
         if (c.has & Change::kAdapt) s.adapt = c.adapt;
         if (c.has & Change::kSens) s.sens = c.sens;
         if (c.has & Change::kDrop) s.drop = c.drop;
         return s;
     };
-    const uint8_t setFields = Change::kAuto | Change::kAdapt | Change::kSens | Change::kDrop;
+    const uint8_t setFields = Change::kAdapt | Change::kSens | Change::kDrop;
     if (c.seat < 0) {
-        if (c.has & setFields) ok = setShared(patch(shared_));
+        if (c.has & setFields) ok = setShared(patch(common_.set));
         return ok;
     }
     const unsigned seat = (unsigned)c.seat;
@@ -188,7 +225,9 @@ bool Detector::apply(const Change& c, uint64_t nowUs) {
     return ok;
 }
 
-void Detector::tick(uint64_t nowUs, bool maySave) {
+void Detector::tick(uint64_t nowUs, bool maySave, bool liveTime) {
+    if (liveTime && !liveTime_) liveTimeUs_ = nowUs;
+    liveTime_ = liveTime;
     for (auto& s : seats_) {
         if (s.cal != Cal::Floor && s.cal != Cal::Fly) continue;
         if (nowUs < s.calStartUs) continue;
@@ -215,8 +254,9 @@ void Detector::tick(uint64_t nowUs, bool maySave) {
 }
 
 float Detector::enterFor(const Seat& s, float threshold) const {
+    if (common_.mode == Mode::Manual) return threshold;
+    if (common_.mode == Mode::Auto) return s.autoFinder.learned() ? s.autoFinder.lowestTop() : NAN;
     const Settings& set = settings((unsigned)(&s - seats_));
-    if (!set.autoOn) return threshold;
     float e = threshold;
     if (s.hasCalPeak || (s.hasPeak && s.peak - set.sens < threshold)) e = s.peak - set.sens;
     if (s.hasFloor && e < s.floor + kMinEnterOverFloor) e = s.floor + kMinEnterOverFloor;
@@ -224,14 +264,17 @@ float Detector::enterFor(const Seat& s, float threshold) const {
 }
 
 float Detector::exitFor(const Seat& s, float enter) const {
-    const Settings& set = settings((unsigned)(&s - seats_));
-    float x = enter - set.drop;
-    if (set.autoOn && s.hasFloor && x < s.floor + kMinExitOverFloor) x = s.floor + kMinExitOverFloor;
+    if (common_.mode == Mode::Auto) return NAN;
+    const bool tuned = common_.mode == Mode::Tuned;
+    float x = enter - (tuned ? settings((unsigned)(&s - seats_)).drop : common_.set.drop);
+    if (tuned && s.hasFloor && x < s.floor + kMinExitOverFloor) x = s.floor + kMinExitOverFloor;
     return x < 0 ? 0 : x;
 }
 
 float Detector::enter(unsigned seat, float threshold) const {
-    return seat < kSeats ? enterFor(seats_[seat], threshold) : threshold;
+    if (seat >= kSeats) return threshold;
+    const float e = enterFor(seats_[seat], threshold);
+    return isnan(e) ? kNoLevel : e;
 }
 
 SeatView Detector::view(unsigned seat) const {
@@ -240,15 +283,18 @@ SeatView Detector::view(unsigned seat) const {
     const Seat& s = seats_[seat];
     v.own = s.own;
     v.set = s.set;
+    v.state = stateOf(s);
+    v.held = common_.mode == Mode::Auto ? (uint8_t)s.autoFinder.held() : 0;
     if (s.sampled) {
         v.enter = enterFor(s, s.threshold);
         v.exit = exitFor(s, v.enter);
-        v.atThreshold = v.enter == s.threshold;
+        v.atThreshold = common_.mode != Mode::Auto && v.enter == s.threshold;
     } else {
         v.enter = v.exit = NAN;
     }
     v.floor = s.hasFloor ? s.floor : NAN;
-    v.peak = s.hasPeak ? s.peak : NAN;
+    if (common_.mode == Mode::Auto) v.peak = s.autoFinder.learned() ? s.autoFinder.usualTop() : NAN;
+    else v.peak = s.hasPeak ? s.peak : NAN;
     v.cal = s.cal;
     v.error = s.error;
     v.hasCalAt = s.hasCalAt;
@@ -337,68 +383,6 @@ void Detector::calibrationSample(Seat& s, float x, uint64_t tUs) {
     dirty_ = true;
 }
 
-void Detector::beginPoints(Seat& s, uint64_t tUs) {
-    s.count = s.pending = 0;
-    s.pendingUs = s.pendingLevel = 0;
-    s.stride = 1;
-    s.startUs = tUs;
-}
-
-// Keeps the readings within kTopUs of the highest; `outside` is the highest
-// level of those left out.
-void Detector::push(Seat& s, uint16_t level, uint64_t tUs) {
-    if (level > s.top) {
-        if (tUs - s.topUs > kTopUs) {
-            // Everything until now was the wait before the pass.
-            s.outside = s.top;
-            beginPoints(s, tUs);
-        }
-        s.top = level;
-        s.topUs = tUs;
-        unsigned old = 0;
-        while (old < s.count && s.startUs + s.pointUs[old] + kTopUs < tUs) {
-            if (s.pointLevel[old] > s.outside) s.outside = s.pointLevel[old];
-            ++old;
-        }
-        if (old) {
-            s.count -= old;
-            memmove(s.pointUs, s.pointUs + old, s.count * sizeof s.pointUs[0]);
-            memmove(s.pointLevel, s.pointLevel + old, s.count * sizeof s.pointLevel[0]);
-        }
-    } else if (tUs - s.topUs > kTopUs) {
-        if (level > s.outside) s.outside = level;
-        return;
-    }
-    const uint64_t at = tUs - s.startUs;
-    s.pendingUs += at > 0xFFFFFFFFull ? 0xFFFFFFFFull : at;
-    s.pendingLevel += level;
-    if (++s.pending >= s.stride) flushPoint(s);
-}
-
-// A point is the mean time and level of its readings: noise averages out of
-// the pass's shape instead of picking each point's time.
-void Detector::flushPoint(Seat& s) {
-    if (!s.pending) return;
-    const uint32_t us = (uint32_t)(s.pendingUs / s.pending);
-    const uint16_t level = (uint16_t)((s.pendingLevel + s.pending / 2) / s.pending);
-    s.pending = 0;
-    s.pendingUs = s.pendingLevel = 0;
-    if (s.count == kPoints) {
-        // Full: each pair becomes one point, and from now on a point takes
-        // twice as many readings.
-        for (unsigned i = 0; i < kPoints / 2; ++i) {
-            const unsigned a = 2 * i, b = a + 1;
-            s.pointLevel[i] = (uint16_t)((s.pointLevel[a] + s.pointLevel[b] + 1) / 2);
-            s.pointUs[i] = (uint32_t)(((uint64_t)s.pointUs[a] + s.pointUs[b]) / 2);
-        }
-        s.count = kPoints / 2;
-        s.stride *= 2;
-    }
-    s.pointLevel[s.count] = level;
-    s.pointUs[s.count] = us;
-    ++s.count;
-}
-
 void Detector::learn(Seat& s, float passPeak) {
     if (!s.hasPeak) {
         s.hasPeak = true;
@@ -410,82 +394,101 @@ void Detector::learn(Seat& s, float passPeak) {
 }
 
 bool Detector::finish(Seat& s, float enter, laprf::PassFinder::Pass* out) {
-    flushPoint(s);   // the last readings, short of a whole point
     const uint64_t span = s.endUs - s.passUs;
     s.phase = Phase::Clear;
-    if (span < kMinPassUs || !s.count) {
+    if (span < kMinPassUs) {
         // A touch of noise on the way up is no pass, and must not use up the
         // pass still to come: armed again at once.
         s.armed = true;
         return false;
     }
 
-    // The time: the centroid of the pass above its start, each point
-    // weighted by its height over the start. The whole shape counts, so the
-    // two lobes of a low pass weigh alike whichever reads higher. What was
-    // left out (push) cuts the shape off at its level on both sides, or that
-    // side would pull the time towards it. After a wait before the pass only
-    // the top counts: the way from there to the gate is slow, the way on is not.
-    // A pass barely over its start can have every averaged point under it:
-    // then its highest point.
-    const float topOnly = s.top - kTopDb;
-    const bool waited = s.outside > 0 && s.endUs - s.topUs < kTopUs;
-    const float cut = waited || s.outside > topOnly ? topOnly : s.outside;
-    const float base = cut > enter ? cut : enter;
-    double w = 0, wt = 0;
-    unsigned highest = 0;
-    for (unsigned i = 0; i < s.count; ++i) {
-        if (s.pointLevel[i] > s.pointLevel[highest]) highest = i;
-        const float above = (float)s.pointLevel[i] - base;
-        if (above <= 0) continue;
-        w += above;
-        wt += above * (double)s.pointUs[i];
-    }
-    const uint64_t peakUs = s.startUs + (w > 0 ? (uint64_t)llround(wt / w) : s.pointUs[highest]);
-
     // How sure: how far the top cleared the start, against what this seat's
     // passes usually clear it by.
     const Settings& set = settings((unsigned)(&s - seats_));
-    const float usual = set.autoOn && s.hasPeak ? (float)set.sens : 6 * kDb;
-    float c = 0.4f + 0.6f * clampf((s.top - enter) / usual, 0, 1);
+    const float usual = s.hasPeak ? (float)set.sens : 6 * kDb;
+    const float top = s.shape.top();
+    float c = 0.4f + 0.6f * clampf((top - enter) / usual, 0, 1);
     if (span < 2 * kMinPassUs) c *= 0.5f;
     if (span > kLongPassUs) c *= 0.5f;
     if (s.lobes > 2) c *= 0.8f;
     const uint8_t confidence = (uint8_t)lroundf(100 * c);
     s.lastConfidence = confidence;
-    if (set.adapt && confidence >= kLearnConfidence) learn(s, s.top);
 
-    out->peakUs = peakUs;
-    out->peak = (uint16_t)clampf(lroundf(s.top), 0, 0xFFFF);
+    out->peakUs = s.shape.time(enter, s.endUs);
+    out->peak = (uint16_t)top;
+    if (set.adapt && confidence >= kLearnConfidence) learn(s, top);
     return true;
 }
 
 bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshold, laprf::PassFinder::Pass* out) {
     if (seat >= kSeats) return false;
     Seat& s = seats_[seat];
-    const uint64_t dtUs = s.sampled && tUs > s.lastUs ? tUs - s.lastUs : 0;
+    const uint64_t sinceUs = s.sampled && tUs > s.lastUs ? tUs - s.lastUs : 0, dtUs = sinceUs > 200000 ? 200000 : sinceUs;
     s.sampled = true;
     s.lastUs = tUs;
     s.last = wire;
     s.threshold = threshold;
+    const bool tuned = common_.mode == Mode::Tuned;
+    if (!tuned && s.phase == Phase::Clear) trackFloor(s, wire, dtUs);   // to show it
+    if (common_.mode == Mode::Auto) return sampleAuto(s, wire, tUs, out);
+    const bool pass = tuned ? sampleTuned(s, wire, tUs, dtUs, out) : sampleManual(s, wire, tUs, out);
+    if (pass) {
+        // Two so close are one to the LapRF core (its minimum lap).
+        if (s.found < 0xFF && (!s.found || out->peakUs - s.foundUs > kSamePassUs)) ++s.found;
+        s.foundUs = out->peakUs;
+    }
+    s.autoFinder.sample(wire, tUs, strongestOther(s, tUs), nullptr);
+    AutoFinder::Pass seen;
+    if (s.autoFinder.next(&seen)) agree(s, seen);
+    return pass;
+}
+
+bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {
+    const float ex = exitFor(s, s.threshold);
+    if (s.phase == Phase::Crossing) {
+        if (wire > s.top) {
+            s.top = wire;
+            s.topFirstUs = s.topLastUs = tUs;
+        } else if (wire == s.top) {
+            s.topLastUs = tUs;
+        }
+        if (wire > ex) return false;
+        s.phase = Phase::Clear;
+        s.armed = true;
+        out->peakUs = s.topFirstUs + (s.topLastUs - s.topFirstUs) / 2;
+        out->peak = s.top;
+        return true;
+    }
+    if (wire <= ex) {
+        s.armed = true;
+    } else if (wire > s.threshold) {
+        if (s.armed) {
+            s.phase = Phase::Crossing;
+            s.top = wire;
+            s.topFirstUs = s.topLastUs = tUs;
+        }
+        s.armed = false;
+    }
+    return false;
+}
+
+bool Detector::sampleTuned(Seat& s, uint16_t wire, uint64_t tUs, uint64_t dtUs, laprf::PassFinder::Pass* out) {
     const float x = wire;
     calibrationSample(s, x, tUs);
-    const float e = enterFor(s, threshold);
+    const float e = enterFor(s, s.threshold);
     const float ex = exitFor(s, e);
-
     switch (s.phase) {
     case Phase::Clear:
-        trackFloor(s, x, dtUs > 200000 ? 200000 : dtUs);
+        trackFloor(s, x, dtUs);
         if (x <= ex) s.armed = true;
         if (!s.armed || x <= e) return false;
         s.phase = Phase::Crossing;
         s.armed = false;
-        s.passUs = s.endUs = s.topUs = tUs;
-        s.top = x;
-        s.outside = 0;
+        s.passUs = s.endUs = tUs;
         s.lobes = 1;
-        beginPoints(s, tUs);
-        push(s, wire, tUs);
+        s.shape.begin(tUs);
+        s.shape.push(wire, tUs);
         return false;
     case Phase::Crossing:
         if (x <= ex) {
@@ -493,13 +496,13 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
             s.endUs = tUs;
             return false;
         }
-        push(s, wire, tUs);
+        s.shape.push(wire, tUs);
         return false;
     case Phase::Holding:
         if (x > e) {
             s.phase = Phase::Crossing;
             ++s.lobes;
-            push(s, wire, tUs);
+            s.shape.push(wire, tUs);
             return false;
         }
         if (tUs - s.endUs < kMergeUs) return false;
@@ -509,10 +512,41 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
     return false;
 }
 
+bool Detector::sampleAuto(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {
+    s.autoFinder.sample(wire, tUs, strongestOther(s, tUs), &s.shape);
+    AutoFinder::Pass p;
+    if (!s.autoFinder.next(&p)) return false;
+    if (p.held && liveTime_ && p.us + kBeforeRaceUs < liveTimeUs_) return false;
+    out->peakUs = p.us;
+    out->peak = (uint16_t)p.top;
+    return true;
+}
+
+// The Auto finder saw a pass: whether the mode found exactly one for the lap
+// that ended with it. The passes it learned from come late, and judge none.
+void Detector::agree(Seat& s, const AutoFinder::Pass& p) {
+    const uint64_t apart = s.foundUs > p.us ? s.foundUs - p.us : p.us - s.foundUs;
+    const bool same = s.found && apart <= kSamePassUs;
+    if (!p.held) {
+        const unsigned before = s.found - (same ? 1 : 0);
+        if (before == 1) s.offLaps = 0;
+        else if (s.offLaps < kUnsureLaps) ++s.offLaps;
+    }
+    s.found = same ? 1 : 0;
+}
+
+SeatState Detector::stateOf(const Seat& s) const {
+    if (!s.sampled) return SeatState::Off;
+    if (common_.mode != Mode::Auto) return s.offLaps >= kUnsureLaps ? SeatState::Unsure : SeatState::Ok;
+    if (!s.autoFinder.learned()) return SeatState::Learning;
+    return s.autoFinder.lost(s.lastUs) ? SeatState::Unsure : SeatState::Ok;
+}
+
 void Detector::stop(unsigned seat, bool armed) {
     if (seat >= kSeats) return;
     seats_[seat].phase = Phase::Clear;
     seats_[seat].armed = armed;
+    seats_[seat].autoFinder.stop();
 }
 
 void Detector::forget(Seat& s) {
@@ -520,8 +554,8 @@ void Detector::forget(Seat& s) {
     s.cal = Cal::Idle;
     s.error = CalError::None;
     s.hasCalAt = false;
-    s.phase = Phase::Clear;
-    s.armed = false;
+    clear(s);
+    s.autoFinder.reset();
     s.sampled = false;
 }
 
@@ -536,8 +570,8 @@ void Detector::retuned(unsigned seat) {
 size_t Detector::serialize(uint8_t* out) const {
     size_t n = 0;
     out[n++] = kStoredVersion;
-    out[n++] = linked_ ? 1 : 0;
-    putSettings(out + n, shared_);
+    out[n++] = (uint8_t)((common_.linked ? 1 : 0) | (uint8_t)common_.mode << 1);
+    putSettings(out + n, common_.set);
     n += 5;
     for (const auto& s : seats_) {
         out[n++] = s.own ? 1 : 0;
@@ -553,7 +587,7 @@ size_t Detector::serialize(uint8_t* out) const {
 }
 
 bool Detector::restore(const uint8_t* in, size_t size) {
-    if (size != kStoredSize || in[0] != kStoredVersion || in[1] > 1) return false;
+    if (size != kStoredSize || in[0] != kStoredVersion || in[1] >> 1 > (uint8_t)Mode::Tuned) return false;
     if (get16(in + size - 2) != laprf::crc16Arc(in, size - 2)) return false;
     Settings shared;
     if (!getSettings(in + 2, &shared)) return false;
@@ -570,8 +604,9 @@ bool Detector::restore(const uint8_t* in, size_t size) {
         s.cal = settledCal(s);
         n += 10;
     }
-    linked_ = in[1];
-    shared_ = shared;
+    common_.mode = (Mode)(in[1] >> 1);
+    common_.linked = in[1] & 1;
+    common_.set = shared;
     for (unsigned i = 0; i < kSeats; ++i) seats_[i] = seats[i];
     return true;
 }

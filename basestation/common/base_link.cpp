@@ -251,7 +251,7 @@ void Link::followDetect(uint32_t nowMs) {
 void Link::storeDetect(const gate::Reply& r) {
     if (r.detectSum != detectPend_) detectPend_ = r.detectSum, detectPages_ = 0;
     pending_.linked = r.detect.linked;
-    pending_.autoOn = r.detect.autoOn;
+    pending_.mode = r.detect.mode;
     pending_.adapt = r.detect.adapt;
     pending_.sens = r.detect.sens;
     pending_.drop = r.detect.drop;
@@ -717,9 +717,10 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         detect::Change change;
         bool settings = !strcmp(name, "detect");
         const char* why = settings ? detectjson::changeFromForm(form, &change)
-                                   : detectjson::calibrationFromForm(form, seatsOn_, &change);
+                                   // The timer knows whether its mode has one: a change may be on its way.
+                                   : detectjson::calibrationFromForm(form, detect::Mode::Tuned, seatsOn_, &change);
         if (why) return error(why, out, cap, len);
-        if (change.calibrate && change.step != detect::Step::Cancel) {   // as the timer refuses it
+        if (change.notInRace()) {   // as the timer refuses it
             if (lapRFRace_) return error("LiveTime runs a race: stop it first", out, cap, len);
             if (roundOn()) return error("a round is staged or runs: stop it first", out, cap, len);
         }
@@ -840,7 +841,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     }
     if (detectRead_) {
         char part[detectjson::kPartCap];
-        if (!detectjson::settings(detect_.linked, gate::sharedSettings(detect_), part, sizeof part)) j.full = true;
+        if (!detectjson::settings(gate::commonSettings(detect_), part, sizeof part)) j.full = true;
         j.add("\"detect\":{%s,\"seats\":[", part);
         for (unsigned i = 0; i < gate::kSeats; ++i) {
             detect::SeatView v = gate::seatView(detect_.seats[i]);

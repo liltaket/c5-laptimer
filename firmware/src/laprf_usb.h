@@ -96,7 +96,7 @@ public:
     // The seat's frequency or gain changed: what it learned of the signal no
     // longer holds.
     virtual void retuned(unsigned seat) = 0;
-    // Where a pass starts now, wire units.
+    // Where a pass starts now, wire units; over the scale while no level does.
     virtual float enter(unsigned seat, float threshold) const = 0;
 };
 

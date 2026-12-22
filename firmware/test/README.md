@@ -14,6 +14,7 @@ it on every push.
 | `test_meter.cpp` | band-power meter and pilot filter (`meter.cpp`) |
 | `test_scan_core.cpp` | the scan over the LapRF seats (`scan_core.cpp`) |
 | `test_detect.cpp` | pass detection and calibration (`detect.cpp`), with simulated passes through the scan and LapRF cores |
+| `test_detect_modes.cpp` | the three detection modes on the same simulated flights (`flights.h`), missed and extra passes and lap errors |
 | `test_detect_json.cpp` | the `detect` JSON and its commands from a form (`detect_json.cpp`) |
 | `test_laprf_usb.cpp` | the LapRF endpoint (`laprf_usb.cpp`), finding passes with a plain threshold (`threshold_finder.h`) |
 | `test_laprf_outbox.cpp` | LapRF output queue and passing resend (`laprf_outbox.cpp`) |
@@ -41,10 +42,11 @@ finder:
 python3 tools/rssi_record.py <timer address> laps.txt
 .pio/test/pass_replay laps.txt --sens 10 --drop 2.5
 .pio/test/pass_replay laps.txt --sweep
+.pio/test/pass_replay laps.txt --mode auto
 ```
 
 The first shows every pass it finds, the second the missed and extra passes
-over a grid of settings.
+over a grid of settings, the third what another detection mode finds.
 
 ## Against third-party LapRF clients
 

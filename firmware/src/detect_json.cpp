@@ -42,9 +42,9 @@ bool ranged(const char* form, const char* key, long lo, long hi, uint16_t* value
 
 }  // namespace
 
-size_t settings(bool linked, const detect::Settings& s, char* out, size_t cap) {
-    return fitted(snprintf(out, cap, "\"linked\":%s,\"auto\":%s,\"adapt\":%s,\"sens\":%u,\"drop\":%u", boolText(linked),
-                           boolText(s.autoOn), boolText(s.adapt), s.sens, s.drop),
+size_t settings(const detect::Common& c, char* out, size_t cap) {
+    return fitted(snprintf(out, cap, "\"mode\":\"%s\",\"linked\":%s,\"adapt\":%s,\"sens\":%u,\"drop\":%u",
+                           detect::modeName(c.mode), boolText(c.linked), boolText(c.set.adapt), c.set.sens, c.set.drop),
                   cap);
 }
 
@@ -57,8 +57,11 @@ size_t seat(const detect::SeatView& v, char* out, size_t cap) {
         }
         n += (size_t)w;
     };
-    add(snprintf(out, cap, "{\"own\":%s,\"auto\":%s,\"adapt\":%s,\"sens\":%u,\"drop\":%u", boolText(v.own),
-                 boolText(v.set.autoOn), boolText(v.set.adapt), v.set.sens, v.set.drop));
+    const char* state = detect::stateName(v.state);
+    const char* quote = state ? "\"" : "";
+    add(snprintf(out, cap, "{\"state\":%s%s%s,\"held\":%u,\"own\":%s,\"adapt\":%s,\"sens\":%u,\"drop\":%u", quote,
+                 state ? state : "null", quote, v.held, boolText(v.own), boolText(v.set.adapt), v.set.sens,
+                 v.set.drop));
     if (n < cap) add(level(out + n, cap - n, "enter", v.enter));
     if (n < cap) add(level(out + n, cap - n, "exit", v.exit));
     if (n < cap) add(level(out + n, cap - n, "floor", v.floor));
@@ -86,9 +89,16 @@ const char* changeFromForm(const char* form, detect::Change* out) {
     }
     if (!flag(form, "linked", &c.linked, &c.has, detect::Change::kLinked) ||
         !flag(form, "own", &c.own, &c.has, detect::Change::kOwn) ||
-        !flag(form, "auto", &c.autoOn, &c.has, detect::Change::kAuto) ||
         !flag(form, "adapt", &c.adapt, &c.has, detect::Change::kAdapt))
-        return "linked, own, auto and adapt are 0 or 1";
+        return "linked, own and adapt are 0 or 1";
+    char mode[8];
+    if (form::text(form, "mode", mode, sizeof mode)) {
+        if (!strcmp(mode, "manual")) c.mode = detect::Mode::Manual;
+        else if (!strcmp(mode, "auto")) c.mode = detect::Mode::Auto;
+        else if (!strcmp(mode, "tuned")) c.mode = detect::Mode::Tuned;
+        else return "mode is manual, auto or tuned";
+        c.has |= detect::Change::kMode;
+    }
     if (!ranged(form, "sens", detect::kMinSens, detect::kMaxSens, &c.sens, &c.has, detect::Change::kSens))
         return "sens must be 64-2560";
     if (!ranged(form, "drop", detect::kMinDrop, detect::kMaxDrop, &c.drop, &c.has, detect::Change::kDrop))
@@ -100,7 +110,7 @@ const char* changeFromForm(const char* form, detect::Change* out) {
     return nullptr;
 }
 
-const char* calibrationFromForm(const char* form, uint8_t seatsOn, detect::Change* out) {
+const char* calibrationFromForm(const char* form, detect::Mode mode, uint8_t seatsOn, detect::Change* out) {
     char seat[8], step[8];
     if (!form::text(form, "seat", seat, sizeof seat) || !form::text(form, "step", step, sizeof step))
         return "need seat (0-7 or all) and step (floor, fly or cancel)";
@@ -111,6 +121,7 @@ const char* calibrationFromForm(const char* form, uint8_t seatsOn, detect::Chang
     else if (!strcmp(step, "fly")) c.step = detect::Step::Fly;
     else if (!strcmp(step, "cancel")) c.step = detect::Step::Cancel;
     else return "step is floor, fly or cancel";
+    if (c.step != detect::Step::Cancel && mode != detect::Mode::Tuned) return "only in mode tuned";
     if (!strcmp(seat, "all")) {
         c.seats = 0xFF;
     } else {

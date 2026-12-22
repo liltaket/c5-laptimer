@@ -23,7 +23,7 @@ constexpr size_t kStatusBody =
     kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
     kRefusedBytes + kDetectSumBytes;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
-constexpr size_t kDetectSeatBytes = 7;
+constexpr size_t kDetectSeatBytes = 8;
 constexpr size_t kDetectBody = kCommon + 2 + 3 + kSlotsPerReply * kDetectSeatBytes;
 constexpr size_t kRefusedStatusBytes = kStatusBody - kDetectSumBytes;          // before detectSum
 constexpr size_t kBatPctStatusBytes = kRefusedStatusBytes - kRefusedBytes;     // before the refused command
@@ -207,17 +207,18 @@ uint8_t level16(float v) { return isnan(v) ? 0 : (uint8_t)(v < 24 ? 1 : v >= 407
 float level(uint8_t v) { return v ? v * 16.0f : NAN; }
 
 void writeDetectSeat(Out& o, const DetectSeat& s) {
-    o.u8((uint8_t)((s.own ? 1 : 0) | (s.autoOn ? 2 : 0) | (s.adapt ? 4 : 0) | (uint8_t)s.cal << 3 |
-                   (uint8_t)s.error << 6));
+    o.u8((uint8_t)((s.own ? 1 : 0) | (s.adapt ? 2 : 0) | (uint8_t)s.cal << 2 | (uint8_t)s.error << 5));
+    o.u8((uint8_t)((uint8_t)s.state | s.held << 2));
     o.u8(s.sens), o.u8(s.drop), o.u8(s.enter), o.u8(s.exit), o.u8(s.floor), o.u8(s.peak);
 }
 
 bool readDetectSeat(In& i, DetectSeat& s) {
     uint8_t flags = i.u8();
     s.own = flags & 1;
-    s.autoOn = flags & 2;
-    s.adapt = flags & 4;
-    uint8_t cal = (flags >> 3) & 7, error = flags >> 6;
+    s.adapt = flags & 2;
+    uint8_t cal = (flags >> 2) & 7, error = (flags >> 5) & 3, found = i.u8();
+    s.state = (detect::SeatState)(found & 3);
+    s.held = (found >> 2) & 7;
     s.sens = i.u8(), s.drop = i.u8(), s.enter = i.u8(), s.exit = i.u8(), s.floor = i.u8(), s.peak = i.u8();
     if (cal > (uint8_t)detect::Cal::Failed || error > (uint8_t)detect::CalError::Timeout) return false;
     s.cal = (detect::Cal)cal;
@@ -227,18 +228,19 @@ bool readDetectSeat(In& i, DetectSeat& s) {
 
 }  // namespace
 
-Detect packDetect(bool linked, const detect::Settings& shared, const detect::SeatView (&views)[kSeats]) {
+Detect packDetect(const detect::Common& common, const detect::SeatView (&views)[kSeats]) {
     Detect d;
-    d.linked = linked;
-    d.autoOn = shared.autoOn;
-    d.adapt = shared.adapt;
-    d.sens = (uint8_t)((shared.sens + 8) / 16);
-    d.drop = (uint8_t)((shared.drop + 8) / 16);
+    d.mode = common.mode;
+    d.linked = common.linked;
+    d.adapt = common.set.adapt;
+    d.sens = (uint8_t)((common.set.sens + 8) / 16);
+    d.drop = (uint8_t)((common.set.drop + 8) / 16);
     for (unsigned k = 0; k < kSeats; ++k) {
         const detect::SeatView& v = views[k];
         DetectSeat& s = d.seats[k];
         s.own = v.own;
-        s.autoOn = v.set.autoOn;
+        s.state = v.state;
+        s.held = v.held;
         s.adapt = v.set.adapt;
         s.atThreshold = v.atThreshold;
         s.cal = v.cal;
@@ -253,19 +255,21 @@ Detect packDetect(bool linked, const detect::Settings& shared, const detect::Sea
     return d;
 }
 
-detect::Settings sharedSettings(const Detect& d) {
-    detect::Settings s;
-    s.autoOn = d.autoOn;
-    s.adapt = d.adapt;
-    s.sens = (uint16_t)(d.sens * 16);
-    s.drop = (uint16_t)(d.drop * 16);
-    return s;
+detect::Common commonSettings(const Detect& d) {
+    detect::Common c;
+    c.mode = d.mode;
+    c.linked = d.linked;
+    c.set.adapt = d.adapt;
+    c.set.sens = (uint16_t)(d.sens * 16);
+    c.set.drop = (uint16_t)(d.drop * 16);
+    return c;
 }
 
 detect::SeatView seatView(const DetectSeat& s) {
     detect::SeatView v = {};
     v.own = s.own;
-    v.set.autoOn = s.autoOn;
+    v.state = s.state;
+    v.held = s.held;
     v.set.adapt = s.adapt;
     v.set.sens = (uint16_t)(s.sens * 16);
     v.set.drop = (uint16_t)(s.drop * 16);
@@ -280,13 +284,14 @@ detect::SeatView seatView(const DetectSeat& s) {
 }
 
 bool detectDiffers(const Detect& a, const Detect& b) {
-    if (a.linked != b.linked || a.autoOn != b.autoOn || a.adapt != b.adapt || a.sens != b.sens || a.drop != b.drop)
+    if (a.mode != b.mode || a.linked != b.linked || a.adapt != b.adapt || a.sens != b.sens || a.drop != b.drop)
         return true;
     // 4 steps of 16 wire units are 1 dB.
     auto moved = [](uint8_t x, uint8_t y) { return !x != !y || abs(x - y) > 4; };
     for (unsigned k = 0; k < kSeats; ++k) {
         const DetectSeat &p = a.seats[k], &q = b.seats[k];
-        if (p.atThreshold != q.atThreshold || p.own != q.own || p.autoOn != q.autoOn || p.adapt != q.adapt || p.cal != q.cal || p.error != q.error ||
+        if (p.atThreshold != q.atThreshold || p.own != q.own || p.state != q.state || p.held != q.held ||
+            p.adapt != q.adapt || p.cal != q.cal || p.error != q.error ||
             p.sens != q.sens || p.drop != q.drop || moved(p.enter, q.enter) || moved(p.exit, q.exit) ||
             moved(p.floor, q.floor) || moved(p.peak, q.peak))
             return true;
@@ -298,7 +303,7 @@ void detectArgs(const detect::Change& c, uint8_t (&out)[kDetectArgs]) {
     Out o{out};
     o.u8((uint8_t)c.seat);
     o.u8(c.has);
-    o.u8((uint8_t)((c.linked ? 1 : 0) | (c.own ? 2 : 0) | (c.autoOn ? 4 : 0) | (c.adapt ? 8 : 0)));
+    o.u8((uint8_t)((c.linked ? 1 : 0) | (c.own ? 2 : 0) | (c.adapt ? 4 : 0) | (uint8_t)c.mode << 3));
     o.u16(c.sens);
     o.u16(c.drop);
     o.u16(c.peak);
@@ -327,13 +332,15 @@ bool detectChange(const Poll& p, detect::Change& out) {
     uint8_t flags = i.u8();
     out.linked = flags & 1;
     out.own = flags & 2;
-    out.autoOn = flags & 4;
-    out.adapt = flags & 8;
+    out.adapt = flags & 4;
+    uint8_t mode = flags >> 3;
+    out.mode = (detect::Mode)mode;
     out.sens = i.u16();
     out.drop = i.u16();
     out.peak = i.u16();
     // The finder refuses values out of range itself (detect::Detector::apply).
-    return out.seat >= -1 && out.seat < (int)kSeats && out.has && !(out.has & 0x80) && !(flags & ~0x0F);
+    return out.seat >= -1 && out.seat < (int)kSeats && out.has && !(out.has & 0x80) &&
+           mode <= (uint8_t)detect::Mode::Tuned;
 }
 
 const char* refusalText(Refusal r) {
@@ -348,6 +355,7 @@ const char* refusalText(Refusal r) {
     case Refusal::PassesWaiting: return "it has passes the base station does not have yet";
     case Refusal::Failed: return "it did not work, try again";
     case Refusal::AnotherRound: return "another round has started since";
+    case Refusal::NotTuned: return "its pass detection is not in mode tuned";
     }
     return "for a reason this base station does not know";
 }
@@ -462,14 +470,16 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         out.detectSum = i.u8();
         uint8_t flags = i.u8();
         out.detect.linked = flags & 1;
-        out.detect.autoOn = flags & 2;
-        out.detect.adapt = flags & 4;
+        uint8_t mode = (flags >> 1) & 3;
+        if (mode > (uint8_t)detect::Mode::Tuned) return false;
+        out.detect.mode = (detect::Mode)mode;
+        out.detect.adapt = flags & 8;
         out.detect.sens = i.u8();
         out.detect.drop = i.u8();
         for (unsigned k = 0; k < kSlotsPerReply; ++k) {
             DetectSeat& seat = out.detect.seats[out.first + k];
             if (!readDetectSeat(i, seat)) return false;
-            seat.atThreshold = flags >> (3 + k) & 1;
+            seat.atThreshold = flags >> (4 + k) & 1;
         }
         return out.detectSum != 0;
     }
@@ -690,8 +700,8 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8(first);
         o.u8(now.detectSum);
         uint8_t at = 0;
-        for (unsigned k = 0; k < kSlotsPerReply; ++k) at |= (uint8_t)(detect_.seats[first + k].atThreshold << (3 + k));
-        o.u8((uint8_t)((detect_.linked ? 1 : 0) | (detect_.autoOn ? 2 : 0) | (detect_.adapt ? 4 : 0) | at));
+        for (unsigned k = 0; k < kSlotsPerReply; ++k) at |= (uint8_t)(detect_.seats[first + k].atThreshold << (4 + k));
+        o.u8((uint8_t)((detect_.linked ? 1 : 0) | (uint8_t)detect_.mode << 1 | (detect_.adapt ? 8 : 0) | at));
         o.u8(detect_.sens);
         o.u8(detect_.drop);
         for (unsigned k = 0; k < kSlotsPerReply; ++k) writeDetectSeat(o, detect_.seats[first + k]);

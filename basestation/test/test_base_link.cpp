@@ -96,7 +96,7 @@ struct Timer {
         detect::SeatView views[gate::kSeats];
         for (unsigned i = 0; i < gate::kSeats; ++i) views[i] = detector.view(i);
         state.detectCurrent = !older;
-        state.detect = gate::packDetect(detector.linked(), detector.shared(), views);
+        state.detect = gate::packDetect(detector.common(), views);
         if (fresh && station.answers(q, state)) {
             station.done(q);
             if (q.cmd == gate::kCmdGetDetect) ++detectReads;
@@ -1140,12 +1140,24 @@ static void testDetect() {
     CHECK(t.state.slots[0].threshold == 1000);
     a.run(1500);
     s = a.api("GET", "/api/state", "");
-    CHECK(has(s, "\"detect\":{\"linked\":true,\"auto\":true,\"adapt\":true,\"sens\":640,\"drop\":160,\"seats\":[{\"own\":false"));
+    CHECK(has(s, "\"detect\":{\"mode\":\"manual\",\"linked\":true,\"adapt\":true,\"sens\":640,\"drop\":160,"
+               "\"seats\":[{\"state\":\"ok\",\"held\":0,\"own\":false"));
+    CHECK(has(s, "{\"state\":null,\"held\":0"));
     CHECK(has(s, "\"enter\":1000") && has(s, "\"cal\":\"idle\""));   // the seat's own threshold, not rounded
     CHECK(t.detectReads == 2);
     a.run(5000);
     CHECK(t.detectReads == 2);   // nothing changed
-    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&sens=800&drop=320"), "\"ok\":true"));
+    // Auto: no level starts a pass until it has learned, and it holds two back so far.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&mode=auto"), "\"ok\":true"));
+    a.run(1500);
+    for (int ms = 2000; ms < 11000; ms += 2) {   // a strong hump, then a weak one
+        const int level = ms > 4000 && ms < 4400 ? 2800 : ms > 8000 && ms < 8400 ? 1600 : 500;
+        CHECK(!t.detector.sample(0, (uint16_t)level, (uint64_t)ms * 1000, 1000, &found));
+    }
+    a.run(1500);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"mode\":\"auto\"") && has(s, "[{\"state\":\"learning\",\"held\":2,") && has(s, "\"enter\":null,\"exit\":null"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&mode=tuned&sens=800&drop=320"), "\"ok\":true"));
     a.run(1500);
     CHECK(t.detector.shared().sens == 800 && t.detector.shared().drop == 320);
     s = a.api("GET", "/api/state", "");
@@ -1153,7 +1165,7 @@ static void testDetect() {
     CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&seat=0&own=1&peak=2000"), "\"ok\":true"));
     a.run(1500);
     s = a.api("GET", "/api/state", "");
-    CHECK(has(s, "\"linked\":false") && has(s, "[{\"own\":true") && has(s, "\"peak\":2000"));
+    CHECK(has(s, "\"linked\":false") && has(s, "[{\"state\":\"ok\",\"held\":0,\"own\":true") && has(s, "\"mode\":\"tuned\"") && has(s, "\"peak\":2000"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=all&step=floor"), "\"ok\":true"));
     a.run(800);
     s = a.api("GET", "/api/state", "");
@@ -1161,7 +1173,7 @@ static void testDetect() {
     a.api("POST", "/api/cmd", "cmd=calibrate&seat=1&step=fly", &status);   // seat 2 is off
     CHECK(status == 400);
     // Not during a race, but one under way can be cancelled, and settings changed.
-    const char* const steps[] = {"cmd=calibrate&seat=0&step=floor", "cmd=calibrate&seat=0&step=fly"};
+    const char* const steps[] = {"cmd=calibrate&seat=0&step=floor", "cmd=calibrate&seat=0&step=fly", "cmd=detect&mode=auto"};
     a.link.setLapRF(true, 2);
     for (const char* step : steps) CHECK(has(a.api("POST", "/api/cmd", step), "LiveTime runs a race"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=0&step=cancel"), "\"ok\":true"));
