@@ -248,6 +248,9 @@ private:
         uint32_t startMs = 0;
         bool active(uint32_t nowMs, uint32_t lengthMs) const { return on && nowMs - startMs < lengthMs; }
         void start(uint32_t nowMs) { on = true, startMs = nowMs; }
+        void forget(uint32_t nowMs, uint32_t lengthMs) {   // startMs may be a little ahead
+            if ((int32_t)(nowMs - startMs) >= (int32_t)lengthMs) on = false;
+        }
     };
     // What a scene looks like, but for its movement: a change is a blend.
     struct Key {
@@ -259,6 +262,7 @@ private:
     struct Draw;
     bool holds(Scene s, uint32_t nowMs, const Status& status) const;
     Scene next(Scene after, uint32_t nowMs, const Status& status) const;
+    void forgetEnded(uint32_t nowMs);
     void nextPass(uint32_t atMs, const Look& look);
     void drawScene(Draw& d, Scene s, uint32_t sinceMs) const;
     void events(Ring& r, uint32_t nowMs) const;

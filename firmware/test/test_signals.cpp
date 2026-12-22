@@ -695,6 +695,34 @@ static void buzzer() {
     CHECK(tone(400) == 3400 && tone(200) == 0);
 }
 
+// The clock comes round after 49.7 days: what has ended stays ended.
+static void weeks() {
+    Sim m;
+    m.hard = true;
+    m.look.beep = true;
+    m.run(2000);
+    const sig::Frame idle = m.f;
+    const uint32_t beganMs = m.t;
+    m.p.pass(1, m.t), m.p.ready(m.t), m.p.selfTestBuzzer(m.t), m.p.raceState(1, m.t);
+    m.run(5000);
+    m.p.raceState(0, m.t);
+    m.run(5000);
+    m.p.selfTestLeds(m.t);
+    m.run(sig::kTestWalkMs + 1000);
+    m.p.lab(sig::Lab(), m.t);
+    m.run(sig::kLabMs + sig::kFlyingMs);
+    const uint32_t tookMs = m.t - beganMs;
+    for (uint32_t laterMs : {0x80000000u, 0u}) {   // half way round, and all the way
+        m.t = beganMs + laterMs;
+        while (m.t - (beganMs + laterMs) < tookMs) {
+            const uint32_t wait = m.p.render(m.t, m.look, m.status, m.f);
+            CHECK(wait == 500 && owner(m) == Scene::Idle && m.f.toneHz == 0);
+            CHECK(!memcmp(m.f.grb, idle.grb, sizeof idle.grb));
+            m.t += wait;
+        }
+    }
+}
+
 int main() {
     pairs();
     comesBack();
@@ -712,6 +740,7 @@ int main() {
     labAndSelfTest();
     colours();
     buzzer();
+    weeks();
     printf("test_signals: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

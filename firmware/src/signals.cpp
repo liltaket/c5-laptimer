@@ -441,8 +441,23 @@ uint32_t Player::master(uint32_t nowMs) const {
     return fading_ ? ease(part(nowMs - fadeMs_, kFadeInMs)) : kOne;
 }
 
+// Or it would be on again when the clock has come round, after 49.7 days.
+void Player::forgetEnded(uint32_t nowMs) {
+    ready_.forget(nowMs, kReadyMs);
+    testTones_.forget(nowMs, kTestTonesMs);
+    testWalk_.forget(nowMs, kTestWalkMs);
+    lab_.forget(nowMs, kLabMs);
+    start_.forget(nowMs, kStartToneMs);
+    stop_.forget(nowMs, kStopToneMs);
+    beep_.forget(nowMs, kPassBeepMs);
+    Layer* layers[] = {&pass_, &end_, &go_};
+    for (Layer* l : layers)
+        if (!l->on(nowMs)) l->clear();
+}
+
 uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, Frame& out) {
     out = Frame();
+    forgetEnded(nowMs);
     const uint32_t dt = begun_ ? (nowMs - lastMs_ < 40 ? nowMs - lastMs_ : 40) : 0;
     lastMs_ = nowMs;
     bool moving = false;
