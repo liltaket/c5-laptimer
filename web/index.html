@@ -161,10 +161,9 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .stat b{display:block;width:9px;height:9px;border-radius:50%;background:var(--go)}
 .stat b.down{background:var(--stop)} .stat b.wait{background:var(--warn)}
 .pw{display:inline-flex} .pw.cold .batt{color:var(--warn)}
-/* the browser wants a tap before it plays sound: a button above the status until then */
-.snd{display:flex;align-items:center;justify-content:center;gap:9px;height:40px;border:1px solid var(--line);border-radius:12px;font-size:13px;color:var(--ink-2)}
-.snd svg{flex:none;color:var(--warn)}
-.snd:not([hidden]){margin-top:auto}
+/* the sound, above the status: whether this tab speaks, a tap to mute it, or that the browser wants a tap first */
+.snd{margin-top:auto;display:flex;align-items:center;gap:11px;height:40px;padding:0 10px;border-radius:9px;font-size:14px;color:var(--ink-2);white-space:nowrap}
+.snd svg{flex:none} .snd.off{color:var(--ink-3)} .snd.ask svg{color:var(--warn)}
 /* the battery: its level inside, green while it charges, red when low */
 .batt{color:var(--ink)} .batt.chg{color:var(--go)} .pw.low .batt{color:var(--stop)}
 @media (min-width:721px) and (max-width:1099px){
@@ -175,8 +174,8 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;width:60px;height:56px;padding:0;font-size:11px}
   .stat{flex-direction:column;width:60px;padding:5px 4px}
   .si{flex:none;max-height:32px;padding:7px 0} .si.no{max-height:0;padding:0}
-  .snd{width:60px;height:44px} .snd span{display:none}
-  .snd:not([hidden]) + .dock .stat{margin-top:8px}
+  .snd{justify-content:center;width:60px;height:44px;padding:0} .snd span{display:none}
+  .stat{margin-top:8px}
   .si small{display:none}
 }
 @media (max-width:720px){
@@ -189,11 +188,10 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;height:56px;padding:0;border-radius:0;font-size:11px;font-weight:500;color:var(--ink-3)}
   .tabs [aria-current=page]{background:none;color:var(--ink)}
   .tabmark{display:none}
-  .stat{margin:0 0 0 auto;height:36px;padding:0 6px;border-radius:999px}
+  .stat{margin:0;height:36px;padding:0 6px;border-radius:999px}
   .si{flex:none;max-width:44px;padding:0 6px} .si.no{max-width:0;padding:0}
   .si small{display:none}
-  .snd{width:42px;height:36px;border-radius:999px} .snd span{display:none}
-  .snd:not([hidden]){margin:0 0 0 auto} .snd:not([hidden]) + .dock .stat{margin:0}
+  .snd{justify-content:center;width:40px;height:40px;margin:0 -4px 0 auto;padding:0;border-radius:999px} .snd span{display:none}
 }
 @media (max-width:360px){.brand .wm{display:none}}
 /* the status panel. On wide screens the button's own frame grows up in the sidebar, on a rail a drawer slides out from
@@ -517,7 +515,7 @@ a.heats-edit{display:block;width:max-content;margin:10px 0 0 auto;font-size:13px
 @media (min-width:1100px){
   header #banner{margin-top:auto;padding-top:8px}
   header > :not(.dock){flex-shrink:0}   /* the panel scrolls in the room that is left */
-  header .snd:not([hidden]){margin-top:8px} header .dock .stat{margin:0}
+  header .snd{margin:8px 0} header .dock .stat{margin:0}
   .banner{position:static;transform:none;width:100%;max-width:none}
   .banner .wc{box-shadow:none;padding:10px 11px;gap:8px;font-size:12.5px;animation:dockin .3s var(--ease)}
   .banner .wc + .wc{display:grid} .banner em.one{display:none} .banner em.two{display:inline}
@@ -954,7 +952,7 @@ button,a,input,select,.row{touch-action:manipulation}
     <a id="setlink" href="#settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></a>
   </nav>
   <div id="banner"></div>
-  <button class="snd" id="snd" aria-label="Tap for sound" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/></svg><span>Tap for sound</span></button>
+  <button class="snd" id="snd"></button>
   <div class="dock" id="dock">
     <button class="stat still" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="si no" data-si="batt"><span></span><small></small></span><span class="si" data-si="link"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span><span class="si no" data-si="lt"><span></span><small></small></span><span class="si no" data-si="rx"><span></span><small></small></span><span class="si no" data-si="gps"><span></span><small></small></span></button>
     <div class="grow"><div class="spop" id="pop"></div></div>
@@ -978,6 +976,11 @@ const $ = id => document.getElementById(id);
     img.onload = () => { const c = Object.assign(document.createElement("canvas"), {width: 180, height: 180}); c.getContext("2d").drawImage(img, 0, 0, 180, 180); link("apple-touch-icon", c.toDataURL("image/png")); };
     img.src = "data:image/svg+xml," + encodeURIComponent(mark(150, 0));
   } }
+const setIcon = d => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const soundIcon = (on, here = true) => setIcon(`<path d="M11 5 6.5 9H3v6h3.5L11 19z"/>${!on ? `<path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>` : here ? `<path d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/>` : ""}`);
+let soundBlocked = false;   // the browser plays nothing before a tap
+const TAB = Math.random().toString(36).slice(2);
+let speaker = null;         // the tab that speaks: {id, at: when it took over}, as far as this tab knows
 // Put new HTML into an element, changing only the text and attributes that differ: a panel that
 // updates several times a second then keeps its nodes, its scroll position and the tap under a finger.
 function morph(el, html) {
@@ -1069,9 +1072,10 @@ const saved = keepJson("c5gate", {});
 let prefsWas = copy(saved);   // as last read or written here
 const prefs = {...DEFAULTS, ...saved, race: {...DEFAULTS.race, ...(saved.race || {})},
   session: {...DEFAULTS.session, ...(saved.session || {})}, callouts: {...DEFAULTS.callouts, ...(saved.callouts || {})}};
+drawSound();
 function takePrefs(kept) {
   for (const k in kept) prefs[k] = merge(prefsWas[k], prefs[k], kept[k]);
-  prefsWas = {...prefsWas, ...copy(kept)};
+  prefsWas = {...prefsWas, ...copy(kept)}; drawSound();
 }
 function savePrefs() {
   takePrefs(keepJson("c5gate", {}));
@@ -2788,7 +2792,7 @@ async function voiceData(key, value) {
 const audio = () => ac ??= new (window.AudioContext || window.webkitAudioContext)();
 const decode = bytes => audio().decodeAudioData(bytes.slice(0)); // decoding detaches the input
 // A browser that wants a tap first gets a button that stays, not a message over the page.
-const voiceError = e => { console.warn(e); if (e.blocked) $("snd").hidden = false; else toast(e.message || "Could not load audio"); };
+const voiceError = e => { console.warn(e); if (e.blocked) { soundBlocked = true; drawSound(); } else toast(e.message || "Could not load audio"); };
 const profile = id => prefs.profiles.find(p => p.id === id);
 const slug = name => name.trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "_").replace(/^_+|_+$/g, "");
 const MAX_CLIP_BYTES = 16384;
@@ -2925,17 +2929,39 @@ async function putBoardPack({meta, bytes}) {
 // one is closed, stops answering, or is hidden while the other is not. Another device, or the timer's page beside
 // the base station's, cannot be reached from here. (navigator.locks would do, but needs https.)
 const chan = window.BroadcastChannel ? new BroadcastChannel("c5voice") : null;
-const TAB = Math.random().toString(36).slice(2), ANSWER_MS = 250, SETTLE_MS = 60, SAID_MS = 10000;
-let speaker = null;                // {id, at: when it took over}, as far as this tab knows
+const ANSWER_MS = 250, SETTLE_MS = 60, SAID_MS = 10000;
 let answered = null;               // called with true when the tab that speaks answers, with false when it gives way
 let settling = null;
 const saidElsewhere = new Map();   // callout: when another tab took it
-const elsewhere = () => !!speaker && speaker.id !== TAB;
+function elsewhere() { return !!speaker && speaker.id !== TAB; }
 // Who should speak: a tab the browser lets play sound (it has been tapped) before one in view.
 const rank = () => (navigator.userActivation?.hasBeenActive ?? true ? 2 : 0) + (document.hidden ? 0 : 1);
 const speaksNote = () => elsewhere() ? "Another tab in this browser speaks now. Tap here to move the sound to this one."
   : "This tab speaks. With several tabs open, only the one last tapped does.";
-function setSpeaker(s) { speaker = s; const el = $("speaks"); if (el) el.textContent = speaksNote(); }
+function setSpeaker(s) { speaker = s; const el = $("speaks"); if (el) el.textContent = speaksNote(); drawSound(); }
+// The sound button: [class, words, what a tap does].
+function soundState() {
+  return soundBlocked ? ["ask", "Tap for sound", "This browser plays no sound before a tap"]
+    : !prefs.callouts.on ? ["off", "Callouts off", "Switch voice callouts on"]
+    : elsewhere() ? ["off", "Another tab speaks", "Move the sound to this tab"]
+    : ["", "Callouts on", "Switch voice callouts off"];
+}
+function drawSound() {
+  const [cls, words, does] = soundState(), el = $("snd");
+  el.className = `snd ${cls}`; el.title = does; el.setAttribute("aria-label", `${words}. ${does}`);
+  morph(el, `${soundIcon(prefs.callouts.on && !soundBlocked, !elsewhere())}<span>${words}</span>`);
+  document.querySelector('[data-call="on"]')?.setAttribute("aria-checked", prefs.callouts.on);
+}
+function flipCallouts() {
+  prefs.callouts.on = !prefs.callouts.on; savePrefs();
+  if (!prefs.callouts.on) hush();
+}
+function tapSound(took) {   // took: the tap moved the sound here from another tab
+  if (soundBlocked) { soundBlocked = false; drawSound(); tone(880, 120, .1); return; }
+  if (!prefs.callouts.on || !took) flipCallouts();
+  if (!$("snd").querySelector("span").offsetWidth) toast(soundState()[1]);   // only its icon shows
+}
+let tookSpeech = false;            // the last tap or key moved the sound here
 function claimSpeech() {
   if (!chan || speaker?.id === TAB) return;
   setSpeaker({id: TAB, at: Math.max(Date.now(), (speaker?.at || 0) + 1)}); chan.postMessage({claim: speaker});
@@ -2956,7 +2982,8 @@ if (chan) {
     } else if (m.yours === TAB) answered?.(false);
     else if (m.bye && m.bye === speaker?.id) { setSpeaker(null); settleSpeech(); }
   };
-  addEventListener("pointerdown", claimSpeech, true); addEventListener("keydown", claimSpeech, true);
+  const touched = () => { tookSpeech = elsewhere(); claimSpeech(); };
+  addEventListener("pointerdown", touched, true); addEventListener("keydown", touched, true);
   addEventListener("pagehide", () => { if (speaker?.id === TAB) { setSpeaker(null); chan.postMessage({bye: TAB}); } });
   addEventListener("pageshow", () => settleSpeech());
   document.addEventListener("visibilitychange", () => { if (!document.hidden) settleSpeech(); });
@@ -3513,7 +3540,6 @@ let setPage = keepRead("setPage", true) || "pilots";   // the page open
 let setList = true;   // below 1000 px wide the list and a page take turns: the list first
 const setNarrow = matchMedia("(max-width:1000px)");
 setNarrow.addEventListener?.("change", () => $("setwrap")?.classList.toggle("list", setNarrow.matches && setList));
-const setIcon = d => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 // A page's picture in the list: what it is set to, where that can be drawn (who is on, the battery, the link).
 function pageIcon(id) {
   const p = power(), L = st?.link;
@@ -3521,7 +3547,7 @@ function pageIcon(id) {
     case "pilots": return st?.slots ? seatDots(upNow(), inAir()) : seatDots({});
     case "detect": return setIcon(`<path d="M3 18h4c3 0 3-12 5-12s2 12 5 12h4"/><path d="M3 11h4M17 11h4"/>`);
     case "race": return setIcon(`<path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>`);
-    case "callouts": return setIcon(`<path d="M11 5 6.5 9H3v6h3.5L11 19z"/>${prefs.callouts.on ? `<path d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/>` : `<path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>`}`);
+    case "callouts": return soundIcon(prefs.callouts.on);
     case "power": return battShown(p) ? `<span class="${online() ? "" : "si stale"}">${battMini(p)}</span>` : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
     case "link": return barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
     case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
@@ -4804,7 +4830,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) poll
 document.addEventListener("click", e => {
   const t = e.target, d = s => t.closest(s);
   let el;
-  if (!$("snd").hidden) { unlockAudio(); $("snd").hidden = true; if (d("#snd")) return tone(880, 120, .1); }   // any tap lets the browser play
+  if (d("#snd")) return tapSound(tookSpeech);
+  if (soundBlocked) { unlockAudio(); soundBlocked = false; drawSound(); }   // any tap lets the browser play
   if (!d("#dock")) leavePop();
   if (rulesOpen && !d(".rules")) closeRules();
   if ((el = d("[data-racepop]"))) return openRacePop(racePop === el.dataset.racepop ? null : el.dataset.racepop);
@@ -4896,7 +4923,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-own]"))) { detFlip("own", +el.dataset.own, el.getAttribute("aria-checked") !== "true"); return; }
   if ((el = d("[data-calseat]"))) { if (!el.disabled) calibrate(el.dataset.calseat, "floor"); return; }
   if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
-  if ((el = d("[data-call]"))) { const k = el.dataset.call; prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
+  if ((el = d("[data-call]"))) { const k = el.dataset.call; if (k === "on") return flipCallouts(); prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
   if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }
   if ((el = d("[data-tstep]"))) { const i = +el.dataset.tstep; setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + DB * +el.dataset.d, 700); return; }
   if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); return; }
