@@ -347,6 +347,7 @@ const TESTS = {
     same("quiet", (await rows(`tm.laprf = {client: false, race: 0}; tm.gps = {receiver: "ok", fix: false, in_view: 7}`)).rows, but({3: "LiveTime –", 4: "GPS Searching"}));
     same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "No battery"}));
     v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({1: "Gate link No link !"})]);
+    same("not heard since the start", (await rows("l.up = false; l.age = null; st.timer = st.slots = st.detect = st.race = null")).rows, ["Gate link No link !"]);
     if (!/last heard 3 min ago/.test(v.tips) || !/Charging from PoE/.test(v.tips)) throw Error(`The tips lack it: ${v.tips}`);
   },
   async "sound button: by the name, says what a press did, and asks when the browser wants a tap"() {

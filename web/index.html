@@ -2689,6 +2689,7 @@ function linkRow(L, q) {   // up to 3 % lost is as good as none, as in dirQualit
     `Gate link: ${q.word}${L.up ? `, ${lost || "no loss"}${ms && `, ${ms}`}` : q.cls === "bad" && L.age != null ? `, last heard ${heardAgo()}` : ""}`);
 }
 function rxRow() {
+  if (!st.slots) return "";   // the timer has not told its channels yet
   const on = pilots(), down = receiverDown(), works = direct() ? st.scanning : st.timer?.receiver_stopped === false, n = `${on.length} ${on.length > 1 ? "channels" : "channel"}`;
   const bars = on.map(p => { const lo = floorOf(p.seat), v = st.timer?.levels?.[p.seat], hi = Math.max(peakOf(p.seat) ?? 0, (lo ?? 0) + 12 * DB);
     return `<span style="${hue(p.seat)}"><i style="height:${lo == null || v == null ? 8 : Math.round(8 + 92 * Math.min(1, Math.max(0, (v - lo) / (hi - lo))))}%"></i></span>`; }).join("");
@@ -2736,7 +2737,7 @@ function renderLink() {
   const shown = all.filter(x => x.float && !held(x) && !(x.brief && !docked.matches && performance.now() - alertSeen.get(x.id) > ALERT_BRIEF_MS)).slice(0, 2);
   // The cards above the frame are not said again in it.
   const list = alertList(all.filter(x => !beside.matches || !shown.includes(x) && !(x.float && held(x))));
-  const systems = () => `${online() ? "" : `<section><p class="tip">Values from ${heardAgo()}</p></section>`}${battLine()}<section class="pl">${direct() ? "" : linkRow(L, linkQuality(L))}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${news.map(newsRow).join("")}</section>`;
+  const systems = () => `${online() || L?.age == null ? "" : `<section><p class="tip">Values from ${heardAgo()}</p></section>`}${battLine()}<section class="pl">${direct() ? "" : linkRow(L, linkQuality(L))}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${news.map(newsRow).join("")}</section>`;
   let rows = [], head = "", pop = `<h2>Status</h2>${list}`;
   if (!reachable || !st) {
     statusButton(`<b class="${reachable ? "wait" : "down"}"></b>`, reachable ? "Connecting" : "Offline", reachable ? "" : "bad");
