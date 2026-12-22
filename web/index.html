@@ -524,7 +524,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 @keyframes dockin{from{opacity:0;transform:translateY(6px)}}
 .cta[disabled],.btn[disabled]{opacity:.45;cursor:default}
 .cta.busy[disabled],.btn.busy[disabled]{opacity:.8;animation:busy .9s ease-in-out infinite alternate}   /* sent, waiting for the timer */
-@keyframes busy{to{opacity:.5}}
+@keyframes busy{to{opacity:.5}} @keyframes busyword{to{color:color-mix(in srgb,currentColor 55%,transparent)}}
 .chs{border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .chs-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 18px;flex-wrap:wrap}
 .chs-head .btns{flex-wrap:nowrap} .chs-head [data-act=discard]:disabled{visibility:hidden}
@@ -781,10 +781,11 @@ button,a,input,select,.row{touch-action:manipulation}
 .sb-clock b{display:block;min-width:3.2ch;font-size:40px;font-weight:600;letter-spacing:-.045em;line-height:1}
 .sb-stat b{display:block;font-size:22px;font-weight:550;letter-spacing:-.025em;line-height:1.1;white-space:nowrap}
 .sb-stat small{font-size:14px;color:var(--ink-3);font-weight:450;margin-left:6px;letter-spacing:0}
+.sb-stat.fastest{flex:1000 1 96px;min-width:0} .fastest b{overflow:hidden;text-overflow:ellipsis}   /* the name gets the room that is left: it moves nothing */
 .sb-acts{display:flex;gap:8px;align-items:center} #p-stop{min-width:80px} .touch #p-stop{min-width:96px}   /* as wide as Resume */
 /* the race's bar: the clock larger, and the next step beside it */
 .race .sb-clock b{font-size:56px;min-width:4.1ch} .race .sb-clock .ms{color:var(--ink-3)}
-.race .sb-clock b.w{min-width:0;font-size:44px;letter-spacing:-.035em;line-height:1.27;margin-top:-8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.race .sb-clock b.w{min-width:0;font-size:44px;letter-spacing:-.035em;line-height:1.27;margin-top:-8px;display:flex;gap:.25em;white-space:nowrap} .race .sb-clock b.w span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .race .sb-acts .cta{width:auto;padding:0 18px} .race .sb-acts .cta.main{padding:0 26px}
 .race .rulespop{width:348px} .race .rulespop .cta{width:100%;margin:6px 0 10px}
 .race .rankrow{flex-wrap:wrap} #rtabs{max-width:100%}
@@ -905,15 +906,14 @@ button,a,input,select,.row{touch-action:manipulation}
 .sh-grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 10px}
 .sh-head{display:flex;align-items:center;gap:12px}
 .sh-head b{font-size:22px;font-weight:600;letter-spacing:-.02em}
-.sh-head small:not(.chip){color:var(--ink-3)}
+.sh-head small:not(.chip){color:var(--ink-3);white-space:nowrap}
 .sh-head .x{margin-left:auto}
 .sh-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0 10px}
 .sh-stats span{font-size:12px;color:var(--ink-3)}
 .sh-stats b{display:block;font-size:20px;font-weight:550;color:var(--ink);letter-spacing:-.02em}
 .sh-stats b.fast{color:var(--fast)}
 .lapl{list-style:none;margin:0;padding:0}
-.lapl li{display:grid;grid-template-columns:52px 74px minmax(0,1fr) 64px;gap:12px;align-items:center;height:40px;border-bottom:1px solid var(--line-2);font-size:15px}
-.lapl.race li{grid-template-columns:48px 28px 74px minmax(0,1fr) 64px}
+.lapl li{display:grid;grid-template-columns:48px 28px 74px minmax(0,1fr) 64px;gap:12px;align-items:center;height:40px;border-bottom:1px solid var(--line-2);font-size:15px}
 .lapl li .ln{color:var(--ink-3);font-size:13px}
 .lapl li .bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--ink-3) 35%,transparent)}
 .lapl li .bar.pb{background:var(--pb)} .lapl li .bar.fast{background:var(--fast)}
@@ -932,6 +932,7 @@ button,a,input,select,.row{touch-action:manipulation}
   .race .sb-acts{flex-wrap:wrap} .race .sb-acts > .rules{flex:1 1 auto} .race .sb-acts .cta{width:100%;padding:0 12px} .race .sb-acts > .halt{flex:1 1 auto;width:auto}
   /* the next step stays over the tab bar, whatever is scrolled to */
   .race .sb-acts > .main{position:fixed;z-index:19;left:16px;bottom:calc(68px + env(safe-area-inset-bottom));width:calc(100% - 32px)} .race .sb-acts > .main:not(.go){background:var(--bg)}
+  .race .sb-acts > .main[disabled]{opacity:1;animation:none;color:var(--ink-3)} .race .sb-acts > .main.go[disabled]{background:color-mix(in srgb,var(--ink) 45%,var(--bg));color:var(--bg)} .race .sb-acts > .main.busy{animation:busyword .9s ease-in-out infinite alternate}   /* the list goes by under it */
   body:has(.race .main) .toast,body:has(.race .main) .banner{bottom:calc(130px + env(safe-area-inset-bottom))}
   .prac.race{padding-bottom:160px}
   .race .rulespop{width:calc(100vw - 32px)} .race .rules + .rules .rulespop{left:auto;right:0}
@@ -943,6 +944,8 @@ button,a,input,select,.row{touch-action:manipulation}
 }
 @media (hover:hover){.tile:hover,.mini:hover,.prow:hover{border-color:color-mix(in srgb,var(--ink-3) 50%,var(--line))}.prow:hover{background:var(--raise)}}
 .touch .tile:active{background:var(--raise)} .touch .prow:active{background:var(--raise)}
+/* little room: once a round is on the board, it comes before the heats */
+@media (max-width:720px),(max-height:500px){.race.flown{display:flex;flex-direction:column} .race.flown > *{flex:none} .race.flown > #heats{order:1}}
 /* phones: the status panel under the top bar, sticky things under it, the toast above the bottom bar */
 @media (max-width:720px){
   .spop{position:fixed;right:12px;top:60px;z-index:25;width:300px;max-height:calc(100vh - 140px);padding:4px 0;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.14)}
@@ -1661,6 +1664,7 @@ function renderHeats() {
   const S = session(), busy = busyState(S.state), locked = busy || S.state === "waiting" || startWait, here = hereNow().length;
   if (!st?.slots || S.reading) return morph(box, "");
   if (locked) moving = null;
+  $("panel").parentElement.classList.toggle("flown", !!S.rounds.length || busy);
   morph(box, (locked ? missSay() : raceSetup(here)) + (here && (heatsOn() || !locked) ? heatRows(S, busy) : ""));
 }
 function missSay() {
@@ -2236,7 +2240,7 @@ function renderPanel() {
   const S = session(), f = fmtNow(), linked = online(), lt = st?.timer?.laprf, ltRace = !!lt?.race, cur = S.rounds.at(-1);
   const nextN = (cur?.n || 0) + 1, name = roundSay(cur, S), nextHeat = heatsOn() ? `heat ${heatName(prefs.heatNext)}` : "", busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
   const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostLine("race") + lostLine("seat");
-  const stat = (k, id, v = "") => `<div class="sb-stat"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
+  const stat = (k, id, v = "") => `<div class="sb-stat ${id === "p-fast" ? "fastest" : ""}"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
   const bar = (left, acts) => {
     morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`);
@@ -2255,7 +2259,7 @@ function renderPanel() {
   const waiting = S.state === "waiting", done = !waiting && cur?.end_ms != null ? roundView(cur) : null, w = done?.rows[0], over = done && roundOver(done);
   const left = done && !S.local && discarded(cur) ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name}</span></span><b class="w">Discarded</b></div>`
     : done ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name} ${over ? "finished in" : "stopped at"} ${mmss(cur.end_ms - cur.start)}</span></span>
-      <b class="w">${w?.n ? `${esc(w.p.name)} ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
+      <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
     : clock("", !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
@@ -2426,7 +2430,7 @@ function drawPractice() {
     <div class="sbar" id="psbar">
       <div class="sb-clock"><span class="sb-k"><i class="dot" id="p-dot" hidden></i><span id="p-say">Practice session</span></span><b class="t" id="p-time">0:00</b></div>
       <div class="sb-stat"><span class="sb-k">Laps flown</span><b class="t" id="p-laps">0</b></div>
-      <div class="sb-stat"><span class="sb-k">Fastest lap</span><b class="t" id="p-fast">–</b></div>
+      <div class="sb-stat fastest"><span class="sb-k">Fastest lap</span><b class="t" id="p-fast">–</b></div>
       <span class="sp"></span>
       <div class="sb-acts">
         <div class="rules"><button class="btn" data-pact="rules" aria-expanded="${rulesOpen}">Laps ${sec1(prefs.minLap)}–${prefs.maxLap / 1000} s</button>
