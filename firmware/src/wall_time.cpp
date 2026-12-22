@@ -1,5 +1,6 @@
 #include "wall_time.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,8 +20,9 @@ bool number(const char* form, const char* key, int64_t* out) {
     char t[24];
     if (!form::text(form, key, t, sizeof t) || !t[0]) return false;
     char* end;
+    errno = 0;
     *out = strtoll(t, &end, 10);
-    return !*end;
+    return !*end && errno != ERANGE;
 }
 
 int reply(int status, int n, size_t cap, size_t* len) {
@@ -89,13 +91,13 @@ int Clock::api(const char* method, const char* form, uint32_t run, int64_t nowMs
         int64_t ofRun, at, utc, rtt, zone;
         long force = 0;
         form::integer(form, "force", &force);
-        if (!number(form, "tz", &zone) || size(zone) > kMaxZone) return error("tz must be -840 to 840 minutes");
+        if (!number(form, "tz", &zone) || zone < -kMaxZone || zone > kMaxZone) return error("tz must be -840 to 840 minutes");
         if (strstr(form, "utc=")) {
             if (!number(form, "run", &ofRun) || !number(form, "now", &at) || !number(form, "utc", &utc) ||
                 !number(form, "rtt", &rtt))
                 return error("need run, now, utc, rtt and tz");
             if (ofRun != run) return error("it has restarted since it was asked");
-            if (at > nowMs || nowMs - at > kMaxAgeMs) return error("now must be of the last minute");
+            if (at < 0 || at > nowMs || nowMs - at > kMaxAgeMs) return error("now must be of the last minute");
             if (utc < kEarliest || utc > kLatest) return error("this device's clock is not set");
             if (rtt < 0 || rtt > kMaxRttMs) return error("rtt must be 0-2000 ms");
             uint32_t its = kPageErrorMs + (uint32_t)rtt / 2;

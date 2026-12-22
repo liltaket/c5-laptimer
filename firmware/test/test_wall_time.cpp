@@ -64,6 +64,15 @@ int main() {
         CHECK(post(c, 5000, 5000, kNoon, 20, 841) == 400 && post(c, 5000, 5000, kNoon, 20, -841) == 400);
         for (const char* bad : {"", "now=1&utc=2&rtt=3&tz=4", "run=4220146488&now=5000&utc=x&rtt=1&tz=1", "run=4220146488&now=5000&utc=&rtt=1&tz=1"})
             CHECK(c.api("POST", bad, kRun, 5000, out, sizeof out, &n) == 400);
+        // Numbers past what 64 bits hold, and at their very end.
+        for (const char* bad : {"now=-9999999999999999999", "now=-9223372036854775808", "now=-1", "now=99999999999999999999"}) {
+            char form[160];
+            snprintf(form, sizeof form, "run=4220146488&%s&utc=1797940800000&rtt=20&tz=60", bad);
+            CHECK(c.api("POST", form, kRun, 5000, out, sizeof out, &n) == 400);
+        }
+        int tz;
+        for (const char* bad : {"tz=-9999999999999999999", "tz=-9223372036854775808", "tz=9223372036854775807"})
+            CHECK(c.api("POST", bad, kRun, 5000, out, sizeof out, &n) == 400 && !c.zone(&tz));
         CHECK(c.api("PUT", "", kRun, 5000, out, sizeof out, &n) == 400);
         CHECK(c.from() == From::None);
         c.gps(5000, 0, 1);   // a GPS that does not know the date
