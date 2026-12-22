@@ -1,4 +1,4 @@
-// Browser test of the spoken callouts, each heard once, of when the page sends channels and of a stopped practice. It runs web/index.html in headless Chrome against
+// Browser test of the spoken callouts, each heard once, of when the page sends channels, a stopped practice, the status panel and the sound button. It runs web/index.html in headless Chrome against
 // mock_server.py, with a stand-in for the browser's speech that behaves as Chrome's was measured to: tabs are
 // played one after the other, and a voice that needs the internet gives no event at all without it.
 //
@@ -325,6 +325,39 @@ const TESTS = {
     await a.js(`command("cmd=restart")`); await until("the timer's restart", () => a.js(`boot() !== prefs.session.boot && !!st?.slots`), 30000); await sleep(500);
     same("after a restart", (await now(a)).says, "Practice session");
     await until("its laps", () => a.js("practiceView().total > 0"), 50000); same("the button", (await now(a)).button, "Stop");
+  },
+  async "status panel: a value a row, in words only what is not as it should be"() {
+    const t = await open("panel", {mock: serve("--gate"), path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.link.from_timer"));
+    // What the panel shows for a changed state, and the tips, which screen readers get.
+    const rows = patch => t.js(`(() => { const was = st; st = copy(st); const tm = st.timer, p = tm.power, l = st.link; l.loss = 0; l.rtt_ms = 36; for (const d of [l.to_timer, l.from_timer]) Object.assign(d, {loss: 0, snr: l.snr_floor + 20});
+      Object.assign(p, {source: "poe", charge: "fast", bat_pct: 89, low: false, cold: false, hot: false, temp_c: 50}); tm.gps = {receiver: "ok", fix: true, sats: 9}; tm.laprf = {client: true, race: 0}; ${patch}; renderLink();
+      const seen = e => [...e.children].map(x => x.textContent).filter(Boolean).join(" ") + (e.querySelector(".v.warn,.v.bad,b.bad") ? " !" : "");
+      const out = {rows: [...document.querySelectorAll("#pop .tip,#pop .bl,#pop .pr:not([data-sys=fw])")].map(e => e.matches(".tip") ? e.textContent : seen(e)), bolt: !!document.querySelector("#pop .bl svg"), tick: !!document.querySelector("#pop [data-sys=lt] .v svg"), lv: document.querySelectorAll("#pop .lv i").length, tips: [...document.querySelectorAll("#pop [title]")].map(e => e.getAttribute("aria-label") || e.title).join(" | ")};
+      st = was; renderLink(); return out; })()`);
+    const normal = ["89%", "Gate link 36 ms", "5.8 GHz", "LiveTime", "GPS 9", "Temp 50°"], but = o => normal.map((x, i) => o[i] ?? x);
+    let v = await rows(""); same("normal", v.rows, normal); same("bolt, tick, levels", [v.bolt, v.tick, v.lv > 0], [true, true, true]);
+    v = await rows(`p.source = "battery"; p.charge = "none"; p.bat_pct = 12; p.low = true; tm.gps = {receiver: "silent"}; l.loss = 22; l.from_timer.loss = 22; ltGoneAt = performance.now(); tm.laprf = {client: false, race: 2}`);
+    same("trouble", v.rows, ["12% !", "Gate link 22 % lost !", "5.8 GHz", "LiveTime Gone !", "GPS Silent !", "Temp 50°"]); same("no bolt", v.bolt, false); await t.js("ltGoneAt = 0");
+    same("weak", (await rows("l.to_timer.snr = l.snr_floor + 1")).rows, but({1: "Gate link Weak !"}));
+    same("too hot", (await rows(`p.hot = true; p.charge = "none"; p.temp_c = 75`)).rows, but({5: "Temp 75°, too hot !"}));
+    same("too cold", (await rows(`p.cold = true; p.charge = "none"; p.temp_c = 20`)).rows, but({5: "Temp 20°, too cold !"}));
+    same("stopped", (await rows("tm.receiver_stopped = true")).rows, but({2: "5.8 GHz Stopped !"}));
+    same("no channel", (await rows("for (const s of st.slots) s.on = false")).rows, but({2: "5.8 GHz No channel"}));
+    same("resting", (await rows("tm.resting = true; tm.gps = {receiver: null}")).rows, but({2: "5.8 GHz Resting", 4: "GPS Asleep"}));
+    same("quiet", (await rows(`tm.laprf = {client: false, race: 0}; tm.gps = {receiver: "ok", fix: false, in_view: 7}`)).rows, but({3: "LiveTime –", 4: "GPS Searching"}));
+    same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "No battery"}));
+    v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({1: "Gate link No link !"})]);
+    if (!/last heard 3 min ago/.test(v.tips) || !/Charging from PoE/.test(v.tips)) throw Error(`The tips lack it: ${v.tips}`);
+  },
+  async "sound button: by the name, says what a press did, and asks when the browser wants a tap"() {
+    const t = await open("sound"), now = () => t.js(`({cls: $("snd").className.trim(), says: $("snd").getAttribute("aria-label").split(".")[0], toast: $("toast").hidden ? "" : $("toast").textContent})`), press = () => t.js(`$("snd").click()`);
+    await t.tap(); await until("the sound here", async () => (await now()).cls === "snd");
+    await press(); same("muted", await now(), {cls: "snd off", says: "Callouts off", toast: "Callouts off"}); same("the muted icon is not faint", await t.js(`getComputedStyle($("snd").firstElementChild).opacity`), "1");
+    await press(); same("on", await now(), {cls: "snd", says: "Callouts on", toast: "Callouts on"});
+    await t.js("soundBlocked = true; drawSound()"); same("asks", (await now()).says, "Tap for sound"); same("seen", (await now()).cls, "snd ask");
+    await press(); same("after the tap", await now(), {cls: "snd", says: "Callouts on", toast: "Callouts on"});
+    const at = await t.js(`(() => { document.querySelector(".wm b").textContent = "A very long name for a lap timer"; const a = $("snd").getBoundingClientRect(), b = document.querySelector(".wm").getBoundingClientRect(), h = document.querySelector("header").getBoundingClientRect(); return [a.left >= b.right, a.right < h.right, a.width >= 40, a.height >= 40]; })()`);
+    same("beside a long name, large enough", at, [true, true, true, true]);
   },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
