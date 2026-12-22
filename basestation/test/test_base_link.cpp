@@ -1068,6 +1068,55 @@ static void testDetect() {
     CHECK(has(a.api("POST", "/api/cmd", steps[0]), "\"ok\":true"));
 }
 
+// The search for a channel: started here, followed until it is over.
+static void testFind() {
+    Timer t(24);
+    Air a(&t);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":null"));
+    int status;
+    a.api("POST", "/api/cmd", "cmd=find&on=1", &status);
+    CHECK(status == 400);   // not known yet to be able to
+    a.run(1500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":0,\"state\":\"off\",\"left\":0,\"signals\":[]}"));
+    a.run(3000);
+    CHECK(t.findReads == 0);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=1"), "\"ok\":true"));
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":0,\"state\":\"searching\",\"left\":60"));   // at once
+    a.run(1500);
+    CHECK(t.state.find.state == find::State::Searching && t.findReads >= 1);
+    t.state.find.state = find::State::Found;
+    t.state.find.count = 1;
+    t.state.find.signals[0] = {5768, 33};
+    t.state.find.left = 50;
+    a.run(1500);
+    CHECK(has(a.api("GET", "/api/state", ""),
+              "\"find\":{\"n\":1,\"state\":\"found\",\"left\":50,\"signals\":[{\"mhz\":5769,\"db\":33,\"also\":[5760,5765,5771]}]}"));
+    // Over: what was found stays, and it is read no more.
+    t.state.find.left = 0;
+    a.run(1500);
+    int reads = t.findReads;
+    a.run(5000);
+    CHECK(t.findReads == reads && has(a.api("GET", "/api/state", ""), "\"found\",\"left\":0"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=0"), "\"ok\":true"));
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":1,\"state\":\"off\""));
+    a.run(1500);
+    CHECK(t.state.find.state == find::State::Off);
+    // The next one: searching at once, a new n when the timer has begun it.
+    a.api("POST", "/api/cmd", "cmd=find&on=1");
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":1,\"state\":\"searching\""));
+    a.run(1500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"find\":{\"n\":2,\"state\":\"searching\""));
+    a.api("POST", "/api/cmd", "cmd=find&on=0");
+    a.run(1500);
+    // Not during a race.
+    a.link.setLapRF(true, 2);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=1"), "LiveTime runs a race"));
+    a.link.setLapRF(false, 0);
+    a.api("POST", "/api/cmd", "cmd=start&delay=3000");
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=1"), "a round is staged or runs"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=0"), "\"ok\":true"));
+}
+
 // While what the detector shows changes all the time, it is read again and
 // again: a pass never waits for that.
 static void testPassBeforeDetect() {
@@ -1756,6 +1805,7 @@ static void testEveryLostCommand() {
 
 int main() {
     testDetect();
+    testFind();
     testPassBeforeDetect();
     testDetectOlderTimer();
     testConnectAndSlots();

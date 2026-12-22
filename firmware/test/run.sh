@@ -18,7 +18,7 @@ build() {
 }
 
 detect=(detect.cpp auto_finder.cpp pass_shape.cpp)
-tests=(test_meter test_scan_core test_detect test_detect_modes test_detect_json test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
+tests=(test_meter test_scan_core test_detect test_detect_modes test_detect_json test_channel_finder test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
        test_lora test_lora_task test_gate_link test_gps test_power test_signals test_daylight test_hw test_eth_power test_rest
        test_ota test_race test_wall_time test_ntp)
 build test_meter meter.cpp
@@ -26,6 +26,7 @@ build test_scan_core meter.cpp scan_core.cpp
 build test_detect "${detect[@]}" laprf_usb.cpp meter.cpp scan_core.cpp
 build test_detect_modes "${detect[@]}" laprf_usb.cpp meter.cpp
 build test_detect_json detect_json.cpp "${detect[@]}" laprf_usb.cpp form.cpp
+build test_channel_finder channel_finder.cpp form.cpp meter.cpp
 build test_laprf_usb laprf_usb.cpp
 build test_laprf_outbox laprf_usb.cpp laprf_outbox.cpp
 build test_boot_policy boot_policy.cpp

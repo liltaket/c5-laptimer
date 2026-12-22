@@ -35,6 +35,7 @@ enum Type : uint8_t {
     // 0x15 was a pass the timer sent without a poll.
     kTypeGateRace = 0x16,     // timer -> base: the race session (kCmdGetRace)
     kTypeGateDetect = 0x17,   // timer -> base: pass detection, a page of seats (kCmdGetDetect)
+    kTypeGateFind = 0x18,     // timer -> base: the search for a channel (kCmdGetFind)
     kTypeGateOta = 0x20,      // timer -> base: the update state (ota_proto.h)
     kTypeOtaData = 0x21,      // base -> timer: a piece of a firmware update
     kTypeOtaAck = 0x22,       // timer -> base: which pieces it holds

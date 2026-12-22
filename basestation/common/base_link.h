@@ -25,8 +25,13 @@
 //                             cmd=detect&... | cmd=calibrate&...
 //                             (firmware/src/detect_json.h; mode, and a step
 //                             other than cancel, not while a race runs) |
+//                             cmd=find&on=0|1 (firmware/src/channel_finder.h;
+//                             on not while a race runs) |
 //                             cmd=restart (the timer; not while a race runs)
 //
+// find in /api/state: the search for a channel (channel_finder.h), as started
+// from this base station; null from a timer without it. Its n changes once the
+// timer has begun the new search.
 // detect in /api/state: the timer's pass detection (detect_json.h), its
 // levels, sens and drop to 16 units (enter is exactly the slot's t while that
 // is what starts a pass) and cal_at always null over the link;
@@ -93,6 +98,7 @@ constexpr uint32_t kBusyAfterCmdMs = 60 * 1000;
 constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
+constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
 constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
 constexpr unsigned kPasses = 256;
@@ -270,6 +276,8 @@ private:
     bool raceAsked() const;    // a read of the session still queued
     void followDetect(uint32_t nowMs);
     void storeDetect(const gate::Reply& r);
+    void findEnded();
+    void followFind(uint32_t nowMs);
     bool queued(uint8_t cmd) const;
     bool roundOn() const;      // a round staged or running, or a start queued, and no stop queued
     void followRace(uint32_t nowMs);
@@ -389,7 +397,7 @@ private:
     struct Failed {
         uint32_t order = 0;   // 0: none
         gate::Refusal why = gate::Refusal::None;
-    } failed_[gate::kCmdRestart + 1 + gate::kSeats];
+    } failed_[gate::kCmdLast + 1 + gate::kSeats];
     static unsigned kindOf(uint8_t cmd, const uint8_t* args);
     void commandFailed(unsigned kind, gate::Refusal why);
     void addError(char* out, size_t cap) const;
@@ -413,6 +421,11 @@ private:
     uint8_t detectPend_ = 0;   // the sum of the pages in pending_
     uint8_t detectPages_ = 0;  // bit per page in pending_
     gate::Detect detect_, pending_;
+    // The search for a channel, read (kCmdGetFind) every kFindReadMs from the
+    // page's cmd=find until it is over.
+    find::View find_;
+    bool followFind_ = false;
+    uint32_t findReadMs_ = 0;
     // passes
     StoredPass passes_[kPasses];
     uint32_t nextN_ = 1;

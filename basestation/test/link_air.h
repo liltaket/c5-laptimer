@@ -27,6 +27,7 @@ struct Timer {
     bool older = false;           // answers as a timer from before the race session
     detect::Detector detector;    // the timer's own pass finder, as timing.cpp runs it
     int detectReads = 0;
+    int findReads = 0;
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
@@ -82,6 +83,12 @@ struct Timer {
         detect::Change change;
         if (fresh && gate::detectChange(q, change)) detector.apply(change, (uint64_t)state.nowMs * 1000);
         detector.tick((uint64_t)state.nowMs * 1000);
+        if (fresh && q.cmd == gate::kCmdFind) {
+            const uint8_t n = state.find.n + (q.args[0] ? 1 : 0);
+            state.find = find::View();
+            state.find.n = n;
+            if (q.args[0]) state.find.state = find::State::Searching, state.find.left = 60;
+        }
         detect::SeatView views[gate::kSeats];
         for (unsigned i = 0; i < gate::kSeats; ++i) views[i] = detector.view(i);
         state.detectCurrent = !older;
@@ -89,6 +96,7 @@ struct Timer {
         if (fresh && station.answers(q, state)) {
             station.done(q);
             if (q.cmd == gate::kCmdGetDetect) ++detectReads;
+            if (q.cmd == gate::kCmdGetFind) ++findReads;
         }
         state.pollRssi = -80;
         session.step(state.nowMs, 0, lapRF != 0);

@@ -8,6 +8,7 @@
 #include <new>
 
 #include "c5lt.h"
+#include "channel_finder.h"
 #include "laprf_tcp.h"
 #include "detect.h"
 #include "dump.h"
@@ -124,6 +125,38 @@ void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
     laprfCore.sample((uint8_t)slot, rssi, now - age);
 }
 
+// The search for a drone's channel. The finder is the scan task's; the
+// others ask for it and see its last view.
+constexpr int kFindReadings = 4;   // between two scan cycles: a seat is read a few ms later
+find::Finder* finder = nullptr;    // in LP RAM when it has room, as the detector
+portMUX_TYPE findLock = portMUX_INITIALIZER_UNLOCKED;
+enum class FindAsked : uint8_t { No, Start, Stop } findAsked = FindAsked::No;   // under findLock
+find::View findView;                                                             // under findLock
+uint8_t findCount = 0;   // searches since the start (find::View::n), under findLock
+
+// Takes what was asked and shows how it goes. True while it searches.
+bool followFind(uint64_t nowUs) {
+    portENTER_CRITICAL(&findLock);
+    const FindAsked asked = findAsked;
+    findAsked = FindAsked::No;
+    portEXIT_CRITICAL(&findLock);
+    if (asked == FindAsked::Start) finder->start(nowUs);
+    if (asked == FindAsked::Stop || (finder->active() && race::underWay())) finder->stop();
+    const find::View v = finder->view(nowUs);
+    portENTER_CRITICAL(&findLock);
+    if (findAsked == FindAsked::No) findView = v, findView.n = findCount;
+    portEXIT_CRITICAL(&findLock);
+    return finder->active();
+}
+
+void readChannels() {
+    for (int i = 0; i < kFindReadings; ++i) {
+        const uint16_t mhz = finder->next();
+        float db;
+        if (scanner->measureAt(mhz, &db)) finder->push(mhz, db, (uint64_t)esp_timer_get_time());
+    }
+}
+
 bool fed = false;        // LapRF bytes from a client since the last step
 
 std::atomic<bool> radioFault{false};   // written by the scan task
@@ -187,15 +220,21 @@ void begin(scan::RadioPort& radio, bool radioOk) {
     }
     detector = new (mem) detect::Detector(&detectStore);
     detector->begin();
+    mem = heap_caps_calloc_prefer(1, sizeof(find::Finder), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
+    if (mem) finder = new (mem) find::Finder();
+    else ESP_LOGE("timing", "no memory for the channel search");
     laprfCore.setFinder(detector);
     laprfCore.begin((uint64_t)esp_timer_get_time(), radioOk, kStartupMhz, kStartupThreshold, kLiveTimeMode);
     setRadioFault(!radioOk);
 }
 
 void step() {
+    const bool finding = finder && followFind((uint64_t)esp_timer_get_time());
+    if (finding) rest::activity(esp_timer_get_time());
     // Either race keeps the timer awake.
     if (rest::step(esp_timer_get_time(), raceRunning())) rest::look(*scanner, laprfCore);
     else scanner->cycle((uint32_t)esp_timer_get_time());
+    if (finding) readChannels();
     followRadio();
     fed = false;
     laprfCore.setClient(laprftcp::clientConnected(), (uint64_t)esp_timer_get_time());
@@ -211,6 +250,24 @@ void step() {
         saveFailures = detector->saveFailures();
         ESP_LOGE("timing", "pass detection settings not saved (%lu failures), trying again", (unsigned long)saveFailures);
     }
+}
+
+void findChannel(bool on) {
+    find::View v;
+    if (on) v.state = finder ? find::State::Searching : find::State::None;
+    portENTER_CRITICAL(&findLock);
+    if (finder) findAsked = on ? FindAsked::Start : FindAsked::Stop;
+    if (on && !++findCount) findCount = 1;
+    v.n = findCount;
+    findView = v;
+    portEXIT_CRITICAL(&findLock);
+}
+
+find::View channelFound() {
+    portENTER_CRITICAL(&findLock);
+    const find::View v = findView;
+    portEXIT_CRITICAL(&findLock);
+    return v;
 }
 
 bool raceRunning() { return race::active(); }

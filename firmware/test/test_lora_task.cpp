@@ -79,6 +79,9 @@ namespace eth { bool updating() { return uploading; } }
 namespace timing {
 bool scanning() { return ::scanning; }
 bool receiverStopped() { return ::receiverStopped; }
+find::View found;
+void findChannel(bool on) { found.state = on ? find::State::Searching : find::State::Off; }
+find::View channelFound() { return found; }
 }
 namespace rest { bool active() { return resting; } }
 namespace leds { void setUpdating(bool) {} void updateTick() {} }
@@ -218,6 +221,7 @@ static void refusals() {
         return std::vector<uint8_t>(a, a + sizeof a);
     };
     CHECK(refusal(gate::kCmdDetect, detectArgs(detect::Mode::Auto)) == Refusal::RoundOn);
+    CHECK(refusal(gate::kCmdFind, {1}) == Refusal::RoundOn && refusal(gate::kCmdFind, {0}) == Refusal::None);
     uint8_t f[gate::kRaceFormatArgs];
     gate::raceFormatArgs(racelogic::Format(), f);
     std::vector<uint8_t> format(f, f + sizeof f);
@@ -236,6 +240,9 @@ static void refusals() {
     CHECK(refusal(gate::kCmdSetSlot, {9, 1, 0, 0, 0, 0, 255}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::None);
     CHECK(refusal(gate::kCmdCalibrate, {0, 0}) == Refusal::BadArgs && refusal(gate::kCmdCalibrate, {1, 2}) == Refusal::BadArgs);
+    CHECK(refusal(gate::kCmdFind, {1}) == Refusal::None && timing::found.state == find::State::Searching);
+    CHECK(refusal(gate::kCmdFind, {2}) == Refusal::BadArgs && refusal(gate::kCmdFind) == Refusal::BadArgs);
+    CHECK(refusal(gate::kCmdFind, {0}) == Refusal::None && timing::found.state == find::State::Off);
     webui::mode = detect::Mode::Auto;   // nothing to calibrate
     CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::NotTuned && refusal(gate::kCmdCalibrate, {1, 1}) == Refusal::None);
     CHECK(refusal(gate::kCmdDetect, detectArgs(detect::Mode::Tuned)) == Refusal::None);
