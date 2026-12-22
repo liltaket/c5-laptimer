@@ -4,7 +4,8 @@ browser that cannot speak, and Norwegian, kept for later use.
 
 Each is one MP3 sprite and a JSON manifest of clip times, holding everything
 the page says: numbers, lap calls and race announcements. Numbers above 19 are
-composed from the tens and the ones. Variable bit rate: the base station keeps
+composed from the tens and the ones. go_live is the start of the clip go_live_5,
+up to its number, for the other numbers. Variable bit rate: the base station keeps
 the MP3 in 240 KiB (basestation/common/voice_flash.h; checked by
 basestation/test/test_voice_store.cpp).
 
@@ -74,8 +75,7 @@ VOICES = {
             "finished": "Finished!",
             "last_lap": "Last lap!",
             "arm_quads": "Arm your quads.",
-            "starting_less": "Starting in less than",
-            "starting_now": "Starting now.",
+            "go_live_5": "Arm your quads as we go live in less than five.",
             "final": "Final.",
             "time_up": "Time is up, finish your lap.",
             "start_cancelled": "Start cancelled.",
@@ -156,6 +156,16 @@ def trim_and_normalize(x: np.ndarray, sr: int, thresh_db: float = -44.0) -> np.n
     return y
 
 
+def before_last_word(x: np.ndarray, sr: int) -> int:
+    """The quietest point before the last word: where the voice closes for it."""
+    win = int(sr * 0.02)
+    a, b = len(x) - int(sr * 0.65), len(x) - int(sr * 0.30)
+    rms = [float(np.sqrt(np.mean(x[i:i + win] ** 2))) for i in range(a, b, win // 4)]
+    if min(rms) > 10 ** (-50.0 / 20.0):
+        raise SystemExit("No pause before the last word: build again")
+    return a + int(np.argmin(rms)) * (win // 4) + win // 2
+
+
 def first_hit(x: np.ndarray) -> int:
     hits = np.flatnonzero(np.abs(x) > (10 ** (-48.0 / 20.0)))
     return int(hits[0]) if len(hits) else 0
@@ -220,6 +230,9 @@ def build(vid: str, names: list[str], quality: float) -> None:
     out_mp3 = OUT_DIR / f"voice_{vid}.mp3"
     with tempfile.TemporaryDirectory() as td:
         spans, dur, nbytes = encode_sprite(wavs, sr, quality, out_mp3, Path(td))
+    if "go_live_5" in wavs:
+        start = spans["go_live_5"][0]
+        spans["go_live"] = [start, round(start + before_last_word(wavs["go_live_5"], sr) / sr, 3)]
     spans.setdefault("oh", spans["n_0"])   # where zero is also "oh", one recording
     manifest = {
         "id": vid,
