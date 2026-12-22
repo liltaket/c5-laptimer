@@ -1315,7 +1315,7 @@ const avgOf = laps => laps.length ? laps.reduce((a, b) => a + b, 0) / laps.lengt
 // channel or a name later never rewrites a result.
 // The rest of the page asks only practicePilots(), pilots(), racePilots(), roundPilots() and everyone(): these can move to the timer.
 const LINEUPS = "c5lineups";
-let lineups = keepJson(LINEUPS, {});   // "boot:session": {at, plan: the round this page asked for, r: {round n: {start, end, h, l, ran, s: {seat: {id, name, mhz}}}}}
+let lineups = keepJson(LINEUPS, {});   // "boot:session": {at, plan: the round this browser asked for, {n, at, a final's laps and s}, r: {round n: {start, end, f: a final, h, l, ran, s: {seat: {id, name, mhz}}}}}
 let lineupsWas = copy(lineups);        // as last read or written here
 let roundSeen = null;   // {key, n}: the newest round when this page last looked
 const heatsOn = () => prefs.heats?.length > 1;
@@ -1610,7 +1610,7 @@ const whoList = who => Object.entries(who).map(([seat, p]) => ({...p, seat: +sea
 // Who flew a round. With heats, one this page has no line-up for goes by its channels: it never guesses.
 function roundPilots(rd) {
   const L = lineupOf(rd);
-  return L ? whoList(L.s) : rd?.n && heatsOn() ? racePilots() : whoList(heatWho(rd?.n ? 0 : prefs.heatNext));   // before the first round: who is up
+  return L ? whoList(L.s) : rd?.n && !rd.guess && heatsOn() ? racePilots() : whoList(heatWho(rd?.n && !rd.guess ? 0 : prefs.heatNext));   // before the first round, or one is just about to start: who is up
 }
 // Everyone in today's race, with their heat.
 const everyone = () => prefs.heats.flatMap((x, h) => whoList(heatWho(h)).map(p => heatsOn() ? {...p, l: heatName(h)} : p));
@@ -1634,21 +1634,23 @@ function noteRounds() {
     delete L.r[n]; changed = true;
   }
   for (const rd of S.rounds) {
-    if (!Number.isFinite(rd.start)) continue;   // its start is not known yet
+    if (!Number.isFinite(rd.start) || rd.guess) continue;   // its start is not known yet, or whether it is a final
     if (rd.end_ms != null && rd.end_ms <= rd.start) {   // an older timer's start, cancelled
       if (L.r[rd.n] && !L.r[rd.n].ran) { if (prefs.heats[L.r[rd.n].h]) prefs.heatNext = L.r[rd.n].h; delete L.r[rd.n]; changed = true; }
       continue;
     }
     const rec = L.r[rd.n], ran = rd !== cur || rd.end_ms != null || S.state === "running" || S.state === "finishing";
     const again = rec && Math.abs(rec.start - rd.start) > 1500;   // this number was given out anew
-    if (rec && !again) {
+    const wrong = rec?.f != null && rec.f !== !!rd.final;   // someone else's round came before the one asked for here
+    if (wrong && prefs.heats[rec.h]) prefs.heatNext = rec.h;
+    if (rec && !again && !wrong) {
       if (ran && !rec.ran || rd.end_ms != null && rec.end !== rd.end_ms) { rec.ran = ran; rec.end = rd.end_ms ?? undefined; changed = true; }
       continue;
     }
     // With heats: only a round this page asked for, saw start, or that follows one it knows, for the heats go in order.
-    if (!rec && heatsOn() && !(L.plan === rd.n || L.r[rd.n - 1] || (roundSeen?.key === key && rd.n > roundSeen.n))) continue;
+    if (!rec && heatsOn() && !(L.plan?.n === rd.n || L.r[rd.n - 1] || (roundSeen?.key === key && rd.n > roundSeen.n))) continue;
     const h = rd.final || !heatsOn() ? null : again && !S.local && prefs.heats[rec.h] ? rec.h : prefs.heatNext;
-    L.r[rd.n] = {start: rd.start, h, l: h == null ? null : heatName(h), ran, end: rd.end_ms ?? undefined, s: rd.final ? finalWho() : heatWho(h ?? 0)};
+    L.r[rd.n] = {start: rd.start, f: !!rd.final, h, l: h == null ? null : heatName(h), ran, end: rd.end_ms ?? undefined, s: rd.final ? L.plan?.n === rd.n && L.plan.s || finalWho() : heatWho(h ?? 0)};
     if (h != null) prefs.heatNext = (h + 1) % prefs.heats.length;
     changed = true;
   }
@@ -1656,11 +1658,14 @@ function noteRounds() {
   if (changed) { L.at = Date.now(); lineups[key] = L; saveLineups(); savePrefs(); heatsMoved(); }
 }
 // Before the start goes out, so a reload in between still knows the round.
-function planRound() {
+function planRound(final) {
   const S = session(), key = sessKey(S), L = lineups[key] ||= {at: Date.now(), r: {}};
-  L.plan = S.local ? 1 : (S.rounds.at(-1)?.n || 0) + 1; if (S.local) delete L.r[1];
+  L.plan = {n: S.local ? 1 : (S.rounds.at(-1)?.n || 0) + 1, at: Date.now(), ...(final ? {laps: finalLaps, s: finalWho()} : {})};
+  if (S.local) delete L.r[1];
   saveLineups();
 }
+// What a tab of this browser asked for as round n, until the timer tells of the round itself.
+function askedFor(n) { const a = lineups[sessKey(st.race)]?.plan; return a?.n === n && Date.now() - a.at < 60000 ? a : null; }
 // Another tab of this browser changed the pilots or saw a round.
 addEventListener("storage", e => {
   if (e.key === ARCHIVE && st) { recalled = ""; recall(); }
@@ -1806,10 +1811,10 @@ function session() {
   if (st?.race) {
     const R = st.race, last = R.rounds.at(-1);
     if (rs > 0 && (!busyState(R.state) || !last || last.end_ms != null)) {
-      const f = R.format, isFinal = raceSent?.act === "start" && !!raceSent.final;
+      const f = R.format, n = (last?.n || 0) + 1, ask = askedFor(n), isFinal = !!ask?.laps;
       const syn = {
-        n: (last?.n || 0) + 1, final: isFinal, end_by: isFinal ? "laps" : f.end_by,
-        laps: isFinal ? (raceSent.laps || f.laps) : f.laps, mins: f.mins, holeshot: f.holeshot,
+        n, guess: !ask, final: isFinal, end_by: isFinal ? "laps" : f.end_by,
+        laps: isFinal ? ask.laps : f.laps, mins: f.mins, holeshot: f.holeshot,
         min_lap_ms: f.min_lap_ms, start: startNow(), end_ms: null, pending: true,
       };
       return {...R, state: rs === 2 || ripe ? "running" : "staged", rounds: [...R.rounds, syn]};
@@ -1976,8 +1981,8 @@ async function startRace(final) {
   planRound(final);
   const local = session().local, ms = planStartCall(final, fmtNow()) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
   const delay = ms != null ? `&delay=${ms}` : "";   // no call and no older timer: the timer draws
-  if (local) { lastRace = null; return raceCommand(`cmd=start${delay}`, {act: "start", final: false}); }
-  raceCommand(`cmd=start${final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start", final: !!final, laps: final ? finalLaps : 0});
+  if (local) { lastRace = null; return raceCommand(`cmd=start${delay}`, {act: "start"}); }
+  raceCommand(`cmd=start${final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start"});
 }
 const stopRace = (act = "stop") => raceCommand("cmd=stop", {act});
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
@@ -2187,7 +2192,10 @@ function watchSession() {
     const hadFinished = lastSess.race.rounds.some(r => r.end_ms != null);
     archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff));
     newSess = true;
-    roundSel = null; prefs.heatNext = 0; savePrefs();
+    roundSel = null;
+    const kept = keepJson(LINEUPS, null), key = `${boot()}:${S.session}`; if (kept) takeLineups(kept);
+    if (!lineups[key]) { lineups[key] = {at: Date.now(), r: {}}; saveLineups(); prefs.heatNext = 0; }   // else another tab saw it first, and may be some heats on
+    savePrefs();
     if (raceSent?.act === "session") {
       raceSent = null;
       toast(hadFinished ? "New session started (previous kept in this browser)" : "New session started");

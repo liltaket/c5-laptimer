@@ -494,6 +494,25 @@ const TESTS = {
     await b.js("takeSeat(prefs.profiles[0].id, 5)"); await settled(); same("its own goes off", await b.js("seatsOn().join()"), "0,1,5");
     await b.js("prefs.profiles[0].here = false; pilotsChanged()"); await settled(); same("removed", await b.js("seatsOn().join()"), "0,1");
   },
+  async "two tabs, heats: the final has its own pilots, and a late tab does not take the heats back"() {
+    const mock = serve(), path = "?mode=race&quiet", a = await open("late", {mock, path});
+    await a.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = [0, 1]; for (const n of ["Ann", "Bo", "Cy", "Di"]) addPilot(n); savePrefs(); arrange(); renderTiming(); }`);
+    await a.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=0&delay_max=0&auto=0")`); await until("the format", () => a.js("st.race.format.laps === 1"));
+    const b = await open("late", {mock, path}), fly = async n => { await a.js("startRace(false)"); await until(`round ${n}`, () => a.js(`session().state === "running" && st.race.rounds.length === ${n}`)); await a.js("stopRace()"); await until("its end", () => a.js("session().state === 'idle' && !raceSent")); };
+    const stop = t => until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)")), go = t => t.js("refreshing = false; loop()");
+    await fly(1); await until("heat B", () => b.js("prefs.heatNext === 1 && st.race.rounds.at(-1)?.end_ms != null"));
+    // The timer's quick answer: a round is on its way. That it is the final comes with the next. Here someone else asked for it.
+    await stop(b);
+    const who = await b.js(`(() => { const was = st, key = sessKey(), at = Math.round(timerNow()) + 3000, all = {...st.timer, race: 1, start: at}, r = {...st.race.rounds[0], n: 2, final: true, laps: 1, start: at, end_ms: null};
+      const n = () => Object.values(lineups[key].r[2]?.s || {}).map(p => p.name), out = [];
+      st = {...was, timer: all}; noteStart(); noteRounds(); out.push(n()); st = {...was, timer: all, race: {...was.race, state: "staged", rounds: [...was.race.rounds, r]}}; noteRounds(); out.push(n(), lineups[key].r[2].h, prefs.heatNext);
+      const best = Object.values(finalWho()).map(p => p.name); st = was; noteStart(); noteRounds(); return [out, best]; })()`);
+    same("nobody yet, then the final's; heat B is still next", who[0], [[], who[1], null, 1]);
+    // A tab that slept through New session, and heat A after it.
+    await a.js("newSession()"); await until("a new session", () => a.js("!session().rounds.length")); await fly(1); same("heat B is up", await a.js("prefs.heatNext"), 1);
+    await go(b); await until("the late tab's answer", () => b.js("st.race.session === " + "session().session && st.race.rounds.length === 1 && !refreshing")); await sleep(500);
+    same("and stays", [await a.js("prefs.heatNext"), await b.js("prefs.heatNext")], [1, 1]);
+  },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
     for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
