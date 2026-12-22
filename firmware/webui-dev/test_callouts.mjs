@@ -975,7 +975,7 @@ const TESTS = {
     same("difference and new best", few, laps2.map((l, i) => `${i ? "" : `, ${time(l)}`}${more(l, i, laps2)}${last(i)}`.slice(2)).filter(Boolean));
   },
   async "the screen is kept on by a film while laps are called, and not otherwise"() {
-    const t = await open("film", {mock: serve()}), playing = on => until(on ? "the film" : "no film", () => t.js(`(!!film && film.isConnected && !film.paused) === ${on}`), 5000);
+    const t = await open("film", {mock: serve()}), playing = on => until(on ? "the film" : "no film", () => t.js(on ? "!!film && film.isConnected && !film.paused && film.currentTime > 0" : "!film || !film.isConnected || film.paused"), 5000);
     await inFront(t); await t.js("passes.length = 0; prefs.session = {boot: boot(), from: 0, stops: []}; stopSession()"); await t.tap(); await sleep(600); await playing(false); same("https", await t.js("isSecureContext"), false);
     await t.js("prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}"); await playing(true);
     same("muted, and large enough for Chrome", await t.js("[film.muted, film.loop, film.clientHeight >= innerHeight * .9]"), [true, false, true]); same("under the page", await t.js("document.elementsFromPoint(700, 450).includes(film)"), false);
@@ -989,10 +989,10 @@ const TESTS = {
   },
   async "the screen: in Safari the film has its silent sound and mixes with music; with https the browser's own lock"() {
     const s = await open("safari"), n = await open("lock"); await inFront(s); await inFront(n); await s.js(`Object.defineProperty(navigator, "audioSession", {value: {type: "auto"}}); film?.remove(); film = null; prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}`); same("before a tap", await s.js("film"), null);
-    await s.tap(); await until("the film", () => s.js("!!film && !film.paused")); same("sound", await s.js("[film.muted, navigator.audioSession.type]"), [false, "ambient"]);
+    await s.tap(); await until("the film", () => s.js("!!film && !film.paused && film.currentTime > 0")); same("sound", await s.js("[film.muted, navigator.audioSession.type]"), [false, "ambient"]);
     await n.js(`{ noWakeLock = false; window.LOCKS = []; Object.defineProperty(navigator, "wakeLock", {value: {request: async () => { LOCKS.push("on"); const l = {release: async () => { LOCKS.push("off"); l.onrelease(); }}; return l; }}}); prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}; }`);
     await sleep(900); same("held once", await n.js("LOCKS"), ["on"]); await n.js("prefs.callouts.on = false"); await sleep(600); same("let go", await n.js("LOCKS"), ["on", "off"]);
-    await n.js(`prefs.callouts.on = true; navigator.wakeLock.request = async () => { throw Error("low battery"); }`); await n.tap(); await sleep(600); await n.tap(); await until("the film instead", () => n.js("!!film && !film.paused"));
+    await n.js(`prefs.callouts.on = true; navigator.wakeLock.request = async () => { throw Error("low battery"); }`); await n.tap(); await sleep(600); await n.tap(); await until("the film instead", () => n.js("!!film && !film.paused && film.currentTime > 0"));
   },
   async "each lap: a best lap that was taken out by hand"() {
     const t = await open("takenout"); await t.tap(); await until("a second", () => t.js("performance.now() > 1500 && !trying"));
