@@ -40,13 +40,14 @@ finder:
 
 ```sh
 python3 tools/rssi_record.py <timer address> laps.txt
-.pio/test/pass_replay laps.txt --sens 10 --drop 2.5
+.pio/test/pass_replay laps.txt --sens 8
 .pio/test/pass_replay laps.txt --sweep
 .pio/test/pass_replay laps.txt --mode auto
 ```
 
 The first shows every pass it finds, the second the missed and extra passes
-over a grid of settings, the third what another detection mode finds.
+in mode tuned and manual over their settings, the third what another
+detection mode finds.
 
 ## Against third-party LapRF clients
 

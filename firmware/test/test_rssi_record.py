@@ -63,7 +63,7 @@ def fly():
     recording = rssi_record.Recording(text)
     recording.seats(STATE)
     core("feed 0 " + rssi_record.stream_request(True).hex(" "))
-    notes = {1000: "floor", 4000: "fly", 8000: f"{LAPS} laps", 8000 + LAPS * LAP_S * 1000: "0 parked"}
+    notes = {1000: "fly", 8000: f"{LAPS} laps", 8000 + LAPS * LAP_S * 1000: "0 parked"}
     try:
         for ms in range(1, 10000 + LAPS * LAP_S * 1000):
             if ms in notes:
@@ -125,8 +125,9 @@ class Record(unittest.TestCase):
     def test_sweep(self):
         out = replay(self.text, "--sweep")
         self.assertEqual(out.returncode, 0, out.stderr)
+        # Every setting that is not next to the peak finds the laps: Tuned's own column first.
         row = next(line for line in out.stdout.splitlines() if line.strip().startswith("10 dB"))
-        self.assertEqual(row.split()[2:], ["0+0"] * 9)
+        self.assertEqual(row.split()[2:], ["0+0"] * 10)
 
     def test_replay_refuses_a_damaged_recording(self):
         self.assertEqual(replay("something else\n").returncode, 1)

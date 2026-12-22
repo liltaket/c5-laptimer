@@ -166,6 +166,13 @@ void pass(uint8_t seat, uint64_t atUs) {
     after(e);
 }
 
+void hold(uint8_t seats) {
+    portENTER_CRITICAL(&lock);
+    uint8_t e = session.hold(seats);
+    portEXIT_CRITICAL(&lock);
+    after(e);
+}
+
 void poll() {
     uint32_t r = esp_random();
     portENTER_CRITICAL(&lock);

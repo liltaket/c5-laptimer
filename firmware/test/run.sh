@@ -24,7 +24,7 @@ tests=(test_meter test_scan_core test_detect test_detect_modes test_detect_json 
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
 build test_detect "${detect[@]}" laprf_usb.cpp meter.cpp scan_core.cpp
-build test_detect_modes "${detect[@]}" laprf_usb.cpp
+build test_detect_modes "${detect[@]}" laprf_usb.cpp meter.cpp
 build test_detect_json detect_json.cpp "${detect[@]}" laprf_usb.cpp form.cpp
 build test_laprf_usb laprf_usb.cpp
 build test_laprf_outbox laprf_usb.cpp laprf_outbox.cpp

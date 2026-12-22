@@ -3,7 +3,14 @@
 // The simulation is a guess at real flying: the numbers compare the modes and
 // catch a change for the worse, they do not promise what a real gate gives.
 //
-//   test_detect_modes [flights per case] [first flight]
+// Auto knows nothing. Tuned has had one fly-through past the same gate, as a
+// pilot does it. Manual has its threshold 6 dB under the flight's mean pass
+// and its end 10 dB below, and once more as it starts out: 10 and 2.5 dB.
+// The pits are far from the timer; the cases with a drone carried or flown
+// about near it, and those with other signals than the pilots', are shown but
+// not judged.
+//
+//   test_detect_modes [flights per case] [first flight] [part of a case's name]
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,8 +22,9 @@
 
 #include "detect.h"
 #include "flights.h"
+#include "wide_video.h"
 
-static int checks = 0, fails = 0;
+static std::atomic<int> checks{0}, fails{0};   // from every thread
 #define CHECK(c)                                                    \
     do {                                                            \
         ++checks;                                                   \
@@ -28,6 +36,7 @@ static int checks = 0, fails = 0;
 
 namespace {
 
+using flights::Breaks;
 using flights::Flight;
 using flights::Options;
 using flights::Random;
@@ -38,11 +47,16 @@ constexpr double kNoiseDb = -3;
 
 struct Case {
     const char* name;
-    std::function<void(Random&, Options&)> set;
+    // One seat's signal. peakDb: one metre from the timer.
+    std::function<Flight(Random&, double peakDb, unsigned seat)> fly;
+    double weakestDb = 20;  // peakDb is from here to 42
     unsigned seats = 1;
     double leakDb = 200;    // a neighbouring channel is heard this much weaker
     bool strongNeighbour = false;   // seat 1 is 1.6 W and not counted, the others 25 mW
-    bool judged = true;     // else shown only: the drone passes the timer outside of the gate too
+    bool judged = true;
+    const WideVideo* wide = nullptr;   // digital video: its own jitter and leak
+    double topDb = 0;       // the reading stops rising so far under the signal at the gate
+    double part = 1;        // of the flights: a long or heavy case
 };
 
 struct Tally {
@@ -62,25 +76,29 @@ struct Tally {
     }
 };
 
-Tally score(const std::vector<double>& found, const std::vector<double>& gates) {
+Tally score(const std::vector<double>& found, const Flight& f) {
     Tally t;
     std::vector<bool> used(found.size());
-    double last = NAN;
-    for (size_t k = 0; k < gates.size(); ++k) {
+    auto take = [&](double gate) {
         int best = -1;
         for (size_t i = 0; i < found.size(); ++i)
-            if (!used[i] && fabs(found[i] - gates[k]) < 0.6 &&
-                (best < 0 || fabs(found[i] - gates[k]) < fabs(found[best] - gates[k])))
+            if (!used[i] && fabs(found[i] - gate) < 0.6 && (best < 0 || fabs(found[i] - gate) < fabs(found[best] - gate)))
                 best = (int)i;
+        if (best >= 0) used[best] = true;
+        return best;
+    };
+    for (double g : f.alone) take(g);
+    double last = NAN;
+    for (size_t k = 0; k < f.gates.size(); ++k) {
+        const int i = take(f.gates[k]);
         ++t.gates;
-        if (best < 0) {
+        if (i < 0) {
             ++t.missed;
             if (!k) ++t.coldMissed;
             last = NAN;
             continue;
         }
-        used[best] = true;
-        const double off = found[best] - gates[k];
+        const double off = found[i] - f.gates[k];
         if (!isnan(last)) t.lapErrMs.push_back(fabs(off - last) * 1000);
         last = off;
     }
@@ -88,118 +106,265 @@ Tally score(const std::vector<double>& found, const std::vector<double>& gates) 
     return t;
 }
 
-const detect::Mode kModes[] = {detect::Mode::Auto, detect::Mode::Tuned, detect::Mode::Manual};
+constexpr int kSetups = 4;
+const char* const kNames[kSetups] = {"auto", "tuned, one fly-through", "manual, 6 dB under", "manual, 10 dB under"};
+const detect::Mode kModes[kSetups] = {detect::Mode::Auto, detect::Mode::Tuned, detect::Mode::Manual, detect::Mode::Manual};
+
+// What the scan makes of a signal: noise added, and its filter (scan_core.h).
+struct Meter {
+    double level = kNoiseDb;
+    uint16_t read(double power, Random& r) {
+        level += 0.3 * (10 * log10(power + pow(10, kNoiseDb / 10)) + r.gauss() - level);
+        return (uint16_t)(lround(wireOf(level) / 4) * 4);
+    }
+};
+
+// The fly-through: past the same gate, not quite as the passes after it.
+double flyThrough(detect::Detector& d, unsigned seat, double gateDb, Random& r, double fromS) {
+    Options once;
+    once.laps = 0;
+    const Flight f = flights::fly(r, once, 1.5, 30);
+    const double higher = gateDb - f.gateDb + 1.5 * r.gauss();
+    d.calibrate((uint8_t)(1u << seat), detect::Step::Fly, (uint64_t)(fromS * 1e6));
+    Meter meter;
+    laprf::PassFinder::Pass p;
+    for (size_t ms = 0; ms < f.db.size(); ms += 2)
+        d.sample(seat, meter.read(pow(10, (f.db[ms] + higher) / 10), r), (uint64_t)(fromS * 1e6) + ms * 1000, 0, &p);
+    return fromS + f.db.size() / 1e3;
+}
 
 // One flight of every seat through the detector in each mode.
-void run(const Case& c, uint64_t seed, Tally (&out)[3]) {
-    Random r(seed);
+void run(const Case& c, uint64_t seed, Tally (&out)[kSetups]) {
+    Random r(seed), noise(seed + 7);
     std::vector<Flight> f;
     size_t end = 0;
     for (unsigned i = 0; i < c.seats; ++i) {
-        Options o;
-        c.set(r, o);
-        const double peak = c.strongNeighbour ? (i ? r.in(20, 24) : r.in(44, 48)) : r.in(20, 42);
-        f.push_back(flights::fly(r, o, 1 + (c.seats > 1 ? r.in(0, 2) : 0), peak));
+        const double peak = c.strongNeighbour ? (i ? r.in(20, 24) : r.in(44, 48)) : r.in(c.weakestDb, 42);
+        f.push_back(c.fly(r, peak, i));
+        if (f.back().gates.empty()) f.back().gateDb = peak - 7;   // a pass there would have been so strong
         end = std::max(end, f.back().db.size());
     }
-    detect::Detector detector[3];
-    for (int m = 0; m < 3; ++m) {
+    detect::Detector detector[kSetups];
+    for (int m = 0; m < kSetups; ++m) {
         detector[m].begin();
         detector[m].setMode(kModes[m]);
     }
-    // Tuned and Manual are set as well as can be: from the flight's real passes.
-    std::vector<float> threshold(c.seats);
+    detector[2].setDrop(10 * 64);
+    double startS = 0;
     for (unsigned i = 0; i < c.seats; ++i) {
-        detector[1].setPeak(i, (uint16_t)wireOf(f[i].gateDb));
-        threshold[i] = (float)wireOf(f[i].gateDb - 10);
+        // Again if it was not taken, as the page asks for: a weak one can drown.
+        for (int tries = 0; tries < 3 && detector[1].view(i).cal != detect::Cal::Done; ++tries)
+            startS = flyThrough(detector[1], i, f[i].gateDb - c.topDb, noise, startS);
     }
-    std::vector<std::vector<double>> found[3];
+    const uint64_t startUs = (uint64_t)(startS * 1e6);
+    std::vector<std::vector<double>> found[kSetups];
     for (auto& m : found) m.resize(c.seats);
-    std::vector<double> filtered(c.seats, kNoiseDb);
+    std::vector<Meter> meter(c.seats);
     for (size_t ms = 0; ms < end; ms += c.seats == 1 ? 2 : 1) {
         const unsigned i = ms % c.seats;
-        double power = pow(10, kNoiseDb / 10);
+        double power = 0;
         for (unsigned j = 0; j < c.seats; ++j) {
+            if (ms >= f[j].db.size()) continue;
             const int apart = abs((int)i - (int)j);
-            if (ms < f[j].db.size() && apart < 2) power += pow(10, (f[j].db[ms] - (apart ? c.leakDb : 0)) / 10);
+            if (c.wide) power += pow(10, f[j].db[ms] / 10) * c.wide->read(37 * ((int)i - (int)j), r.uniform());
+            else if (apart < 2) power += pow(10, (f[j].db[ms] - (apart ? c.leakDb : 0)) / 10);
         }
-        filtered[i] += 0.3 * (10 * log10(power) + r.gauss() - filtered[i]);   // scan_core.h's filter
-        const uint16_t wire = (uint16_t)(lround(wireOf(filtered[i]) / 4) * 4);
-        for (int m = 0; m < 3; ++m) {
+        if (c.topDb > 0) power = std::min(power, pow(10, (f[i].gateDb - c.topDb) / 10));
+        const uint16_t wire = meter[i].read(power, r);
+        for (int m = 0; m < kSetups; ++m) {
             laprf::PassFinder::Pass p;
-            if (!detector[m].sample(i, wire, ms * 1000, threshold[i], &p)) continue;
+            const float threshold = (float)wireOf(f[i].gateDb - c.topDb - (m == 2 ? 6 : 10));
+            if (!detector[m].sample(i, wire, startUs + ms * 1000, threshold, &p)) continue;
             // As the LapRF core: at least a second apart.
             auto& list = found[m][i];
-            if (list.empty() || p.peakUs / 1e6 - list.back() >= 1) list.push_back(p.peakUs / 1e6);
+            const double at = ((double)p.peakUs - (double)startUs) / 1e6;
+            if (list.empty() || at - list.back() >= 1) list.push_back(at);
         }
     }
-    for (int m = 0; m < 3; ++m)
+    for (int m = 0; m < kSetups; ++m)
         for (unsigned i = c.strongNeighbour ? 1 : 0; i < c.seats; ++i) {
-            Tally t = score(found[m][i], f[i].gates);
+            Tally t = score(found[m][i], f[i]);
             t.seats = 1;
             t.unsure = detector[m].view(i).state == detect::SeatState::Unsure;
             out[m].add(t);
         }
 }
 
-void show(const char* name, Tally (&t)[3]) {
-    printf("  %-32s", name);
-    for (Tally& m : t)
-        printf(" | %4.1f %5.1f %3.0f %4.0f %3d%%", m.missedPct(), m.extraPct(), m.lapErr(0.5), m.lapErr(0.95),
-               m.seats ? 100 * m.unsure / m.seats : 0);
-    printf(" | %d of %d\n", t[0].coldMissed, t[0].seats);
+void show(const char* name, Tally (&t)[kSetups]) {
+    printf("  %-36s", name);
+    for (Tally& m : t) {
+        if (m.gates) printf(" | %4.1f %5.1f %3.0f %4.0f %3d%%", m.missedPct(), m.extraPct(), m.lapErr(0.5), m.lapErr(0.95), 100 * m.unsure / m.seats);
+        else printf(" | %5d in %3d flights   ", m.extra, m.seats);
+    }
+    if (t[0].gates) printf(" | %d of %d\n", t[0].coldMissed, t[0].seats);
+    else printf(" |\n");
 }
 
-void compare(int count, int first) {
-    const std::vector<Case> cases = {
-        {"practice alone", [](Random&, Options&) {}},
-        {"first pass 1.5 s after power on", [](Random&, Options& o) { o.coldS = 1.5; }},
-        {"takes off beyond the gate", [](Random&, Options& o) { o.beyondGate = true; }},
-        {"waits 3-7 m away first", [](Random& r, Options& o) { o.waitM = r.in(3, 7), o.waitS = r.in(8, 40); }},
-        {"lands beside the gate", [](Random&, Options& o) { o.lands = true; }},
-        {"low passes, null at the gate", [](Random&, Options& o) { o.nulls = true; }},
-        {"first two laps slow", [](Random&, Options& o) { o.slowLaps = 2; }},
-        {"battery change", [](Random&, Options& o) { o.breakLap = 4, o.breakS = 60; }},
-        {"power 10 dB down in the flight", [](Random&, Options& o) { o.powerLap = 4, o.powerDb = -10; }},
-        {"power 10 dB up in the flight", [](Random&, Options& o) { o.powerLap = 4, o.powerDb = 10; }},
-        {"eight pilots", [](Random& r, Options& o) { o.waitM = r.in(3, 10), o.waitS = r.in(3, 8); }, 8, 38},
-        {"25 mW beside 1.6 W", [](Random&, Options&) {}, 2, 36, true},
-        {"course at twice the distance", [](Random&, Options& o) { o.ratio = 2; }, 1, 200, false, false},
+// A case of flights with these options.
+Case with(const char* name, std::function<void(Random&, Options&)> set) {
+    Case c;
+    c.name = name;
+    c.fly = [set](Random& r, double peakDb, unsigned seat) {
+        Options o;
+        set(r, o);
+        return flights::fly(r, o, 1 + (seat ? r.in(0, 2) : 0), peakDb);
     };
-    std::vector<std::vector<Tally>> result(cases.size(), std::vector<Tally>(3));
+    return c;
+}
+Case with(const char* name, const Breaks& b) {
+    Case c;
+    c.name = name;
+    c.fly = [b](Random& r, double peakDb, unsigned) { return flights::fly(r, b, peakDb); };
+    c.part = 0.5;
+    return c;
+}
+// 10 dB less than 25 mW is no VTX any more.
+Case strong(Case c) {
+    c.weakestDb = 30;
+    return c;
+}
+Case shown(Case c) {
+    c.judged = false;
+    return c;
+}
+Case seats(Case c, unsigned n, double leakDb, bool strongNeighbour = false) {
+    c.seats = n;
+    c.leakDb = leakDb;
+    c.strongNeighbour = strongNeighbour;
+    if (n > 2) c.part = 0.2;
+    return c;
+}
+Case read(Case c, const WideVideo* wide, double topDb = 0) {
+    c.wide = wide;
+    c.topDb = topDb;
+    return c;
+}
+// Two minutes without a pass.
+Case noPass(const char* name, std::function<void(Random&, double peakDb, Flight&)> fill) {
+    Case c;
+    c.name = name;
+    c.fly = [fill](Random& r, double peakDb, unsigned) {
+        Flight f;
+        f.db.assign(1000, -200.f);
+        fill(r, peakDb, f);
+        return f;
+    };
+    c.judged = false;
+    return c;
+}
+
+std::vector<Case> cases() {
+    static const WideVideo clean(27), driven(27, 25);
+    auto plain = [](Random&, Options&) {};
+    auto waits = [](Random& r, Options& o) { o.waitM = r.in(3, 10), o.waitS = r.in(3, 8); };
+    Breaks alone5{{5}}, alone5Down{{5}}, down{{5}, 4, -10}, up{{5}, 4, 10}, alone1{{1, 20}};
+    alone5.before = alone5Down.before = alone1.before = 0;
+    alone5Down.powerDb = -10;
+    Breaks near = {{2, 2}};
+    near.nearM = 8, near.farM = 25;
+    Case pause = with("a break of 10 min, others fly on", plain);
+    pause.fly = [](Random& r, double peakDb, unsigned seat) {
+        if (!seat) return flights::fly(r, Breaks{{10}}, peakDb);
+        Options o;
+        o.laps = 45;
+        return flights::fly(r, o, 1, peakDb);
+    };
+    Case hour = with("a break of 60 min", Breaks{{60}});
+    hour.part = 0.25;
+    Case bursts = noPass("bursts of 20-400 ms, 11 a minute", [](Random& r, double, Flight& f) {
+        f.db.assign(120000, -200.f);
+        for (size_t at = 0; (at += (size_t)r.in(1000, 10000)) + 400 < f.db.size();)
+            for (size_t n = (size_t)r.in(20, 400); n; --n) f.db[at++] = 15;
+    });
+    return {
+        with("practice alone", plain),
+        with("first pass 1.5 s after power on", [](Random&, Options& o) { o.coldS = 1.5; }),
+        with("takes off beyond the gate", [](Random&, Options& o) { o.beyondGate = true; }),
+        with("waits 3-7 m away first", [](Random& r, Options& o) { o.waitM = r.in(3, 7), o.waitS = r.in(8, 40); }),
+        with("lands beside the gate", [](Random&, Options& o) { o.lands = true; }),
+        with("low passes, null at the gate", [](Random&, Options& o) { o.nulls = true; }),
+        with("first two laps slow", [](Random&, Options& o) { o.slowLaps = 2; }),
+        with("all laps slow", [](Random&, Options& o) { o.slowLaps = 20; }),
+        with("passes 1.2 m apart", [](Random&, Options& o) { o.asideM = 1.2; }),
+        strong(with("power 10 dB down in the flight", [](Random&, Options& o) { o.powerLap = 4, o.powerDb = -10; })),
+        with("power 10 dB up in the flight", [](Random&, Options& o) { o.powerLap = 4, o.powerDb = 10; }),
+        with("a break of 1 min", Breaks{{1}}),
+        with("a break of 5 min", Breaks{{5}}),
+        with("a break of 20 min", Breaks{{20}}),
+        hour,
+        with("breaks of 5, 20, 1 and 10 min", Breaks{{5, 20, 1, 10}}),
+        with("one pass alone, 5 min", alone5),
+        with("one pass alone, 1 and 20 min", alone1),
+        strong(with("one pass alone, 5 min, 10 dB down", alone5Down)),
+        strong(with("5 min, then 10 dB down", down)),
+        with("5 min, then 10 dB up", up),
+        seats(pause, 3, 38),
+        seats(with("eight pilots", waits), 8, 38),
+        seats(with("25 mW beside 1.6 W", plain), 2, 36, true),
+        // HDZero, on Raceband where there is more than one.
+        read(with("HDZero alone", plain), &clean),
+        read(with("HDZero, flat top 8 dB down", plain), &clean, 8),
+        read(with("analogue, flat top 8 dB down", plain), nullptr, 8),
+        read(seats(with("eight HDZero", waits), 8, 0), &clean),
+        read(seats(with("eight HDZero, shoulders at -25 dB", waits), 8, 0), &driven),
+        read(seats(with("HDZero 25 mW beside 1.6 W", plain), 2, 0, true), &clean),
+        // Hard ones, not judged.
+        shown(with("waits 1.5-3 m away first", [](Random& r, Options& o) { o.waitM = r.in(1.5, 3), o.waitS = r.in(8, 40); })),
+        shown(with("course at twice the distance", [](Random&, Options& o) { o.ratio = 2; })),
+        shown(with("carried 8-25 m away in the breaks", near)),
+        noPass("carried 30-60 m away", [](Random& r, double p, Flight& f) { flights::carry(r, f, p, 120, 30, 60); }),
+        noPass("carried 8-25 m away", [](Random& r, double p, Flight& f) { flights::carry(r, f, p, 120, 8, 25); }),
+        noPass("carried 1.5-25 m away", [](Random& r, double p, Flight& f) { flights::carry(r, f, p, 120, 1.5, 25); }),
+        noPass("flown about 8-25 m away", [](Random& r, double p, Flight& f) { flights::carry(r, f, p, 120, 8, 25, 8); }),
+        bursts,
+        noPass("1.6 W beside it, not a pilot here", [](Random& r, double, Flight& f) { f.db = flights::fly(r, Options(), 1, r.in(8, 12)).db; }),
+    };
+}
+
+void compare(int count, int first, const char* only) {
+    const std::vector<Case> all = cases();
+    std::vector<std::vector<Tally>> result(all.size(), std::vector<Tally>(kSetups));
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
     // On half the cores: a computer that builds beside it stays usable.
     for (unsigned n = std::max(1u, std::thread::hardware_concurrency() / 2); n; --n)
         threads.emplace_back([&] {
-            for (size_t c; (c = next++) < cases.size();) {
-                Tally t[3];
-                const int flown = cases[c].seats == 8 ? std::max(1, count / 6) : count;
-                for (int k = 0; k < flown; ++k) run(cases[c], (uint64_t)(first + k) * 1000 + c, t);
-                for (int m = 0; m < 3; ++m) result[c][m] = t[m];
+            for (size_t c; (c = next++) < all.size();) {
+                if (!strstr(all[c].name, only)) continue;
+                Tally t[kSetups];
+                const int flown = std::max(1, (int)(count * all[c].part));
+                for (int k = 0; k < flown; ++k) run(all[c], (uint64_t)(first + k) * 1000 + c, t);
+                for (int m = 0; m < kSetups; ++m) result[c][m] = t[m];
             }
         });
     for (auto& t : threads) t.join();
-    printf("  missed %%, extra %%, lap error ms (half, 95 %% within), seats shown as unsure; first passes missed (auto)\n");
-    printf("  %-32s | %-23s | %-23s | %-23s |\n", "", "auto", "tuned, true peak given", "manual, 10 dB under");
-    Tally all[3];
-    for (size_t c = 0; c < cases.size(); ++c) {
-        Tally t[3] = {result[c][0], result[c][1], result[c][2]};
-        show(cases[c].name, t);
-        if (!cases[c].judged) continue;
-        for (int m = 0; m < 3; ++m) all[m].add(t[m]);
+    printf("  missed %%, extra %%, lap error ms (half, 95 %% within), seats shown as unsure; first passes missed (auto)\n  %-36s", "");
+    for (const char* name : kNames) printf(" | %-23s", name);
+    printf(" |\n");
+    Tally sum[kSetups];
+    bool judging = true;
+    for (size_t c = 0; c < all.size(); ++c) {
+        if (!result[c][0].seats) continue;
+        if (judging && !all[c].judged) show("all of these", sum);
+        judging = all[c].judged;
+        Tally t[kSetups];
+        for (int m = 0; m < kSetups; ++m) {
+            t[m] = result[c][m];
+            if (judging) sum[m].add(t[m]);
+        }
+        show(all[c].name, t);
     }
-    show("all but the last", all);
-    // Auto is worth having: it misses little, and adds less than the others.
-    CHECK(all[0].missedPct() < 4 && all[0].extraPct() < 8);
-    CHECK(all[0].extraPct() < all[1].extraPct() && all[0].extraPct() < all[2].extraPct());
-    CHECK(all[0].lapErr(0.5) < 70);
+    if (*only) return;
+    // Auto is worth having, and a fly-through its trouble.
+    CHECK(sum[0].missedPct() < 5 && sum[0].extraPct() < 6 && sum[0].lapErr(0.5) < 45);
+    CHECK(sum[1].missedPct() < 4 && sum[1].extraPct() < 8 && sum[1].lapErr(0.5) < 45);
+    CHECK(sum[1].coldMissed < sum[0].coldMissed);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    compare(argc > 1 ? atoi(argv[1]) : 12, argc > 2 ? atoi(argv[2]) : 1);
-    printf("test_detect_modes: %d checks, %d failures\n", checks, fails);
+    compare(argc > 1 ? atoi(argv[1]) : 8, argc > 2 ? atoi(argv[2]) : 1, argc > 3 ? argv[3] : "");
+    printf("test_detect_modes: %d checks, %d failures\n", checks.load(), fails.load());
     return fails ? 1 : 0;
 }

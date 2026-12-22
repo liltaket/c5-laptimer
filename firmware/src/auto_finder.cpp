@@ -9,38 +9,75 @@ namespace {
 constexpr float kDb = 64.0f;   // wire units per dB
 constexpr float kRise = 10 * kDb;
 constexpr float kReleaseUs = 85000;       // time constant of the level's fall
+constexpr uint64_t kShortestUs = 50000;   // shorter is no drone
 constexpr uint64_t kBelowUs = 300000;     // this long under the end: two lobes are one hump
 // A drone that lands beside the gate ends the hump too: this much down from
 // the top for so long, and so long after it.
 constexpr float kEased = 3 * kDb;
 constexpr uint64_t kEasedUs = 1000000, kEasedTopUs = 2000000;
 constexpr uint64_t kLevelUs = 5000000;    // never down: a VTX turned on, not a hump
+// Quick: this much lower kAwayUs and more from the top, before it and after.
+// A receiver that is saturated makes the top flat: it may last so long.
+constexpr float kQuick = 4 * kDb, kFlat = 1 * kDb;
+constexpr uint64_t kFlatUs = 1500000;
+constexpr uint64_t kPastUs = 170000, kAwayUs = 1000000;   // kPast of them
+constexpr float kSure = 2 * kDb;          // at most this much under the known top: a pass, quick or not
 constexpr float kAlike = 6 * kDb;
 constexpr uint64_t kApartUs = 2000000;    // passes at least this far apart, while learning
-constexpr float kUnder = 8 * kDb;
-constexpr float kUnderEarly = 4 * kDb;
 constexpr float kEarlyLap = 0.75f;
 constexpr float kFollow = 1.5f * kDb;     // the usual top moves at most this much a pass
 constexpr float kOver = 8 * kDb;          // two passes this much over it: it was wrong
-constexpr float kTimeOver = 10 * kDb;     // a pass is timed over this much under its top
 constexpr float kLeak = 30 * kDb;         // another seat this much stronger is what is heard
 constexpr float kLostLaps = 2.5f;
 constexpr float kLostUs = 20000000;
+constexpr uint64_t kLongestLapUs = 90000000;   // longer was a break
+constexpr float kWeak = 14 * kDb;         // a pass handed over late is at most this much under the usual top
+constexpr float kDueFrom = 0.6f, kDueTo = 1.4f;   // laps after the last pass
+constexpr float kEven = 1.5f;             // laps that differ less are alike
+
+// Whether three came about a lap apart.
+bool even(const AutoFinder::Hump* h) {
+    const float a = (float)(h[1].us - h[0].us), b = (float)(h[2].us - h[1].us);
+    return a < kEven * b && b < kEven * a;
+}
 
 float middle(float a, float b, float c) { return fmaxf(fminf(a, b), fminf(fmaxf(a, b), c)); }
 
 }  // namespace
 
-float AutoFinder::lowestTop() const { return usual_ - kUnder; }
-
 void AutoFinder::stop() { sampled_ = high_ = false; }
 
+void AutoFinder::know(float top) {
+    learned_ = true;
+    usual_ = top;
+    strong_ = 0;
+    count_ = releasing_ = 0;
+    ready_ = false;
+    passUs_ = 0;
+    lapUs_ = 0;
+}
+
 bool AutoFinder::lost(uint64_t nowUs) const {
-    return learned_ && !releasing_ && !ready_ && count_ >= 2 &&
+    return learned_ && !releasing_ && !ready_ && count_ >= 2 && nowUs - humps_[count_ - 1].us < kLongestLapUs &&
            (float)(nowUs - passUs_) > fmaxf(kLostLaps * lapUs_, kLostUs);
 }
 
-void AutoFinder::sample(uint16_t wire, uint64_t tUs, float other, Shape* shape) {
+// A weaker hump that came when a pass could be due.
+bool AutoFinder::due(const Hump& h) const {
+    return h.top >= usual_ - kWeak && (float)(h.us - passUs_) >= kDueFrom * lapUs_;
+}
+
+unsigned AutoFinder::held(uint64_t sinceUs, uint64_t nowUs) const {
+    const bool all = releasing_ || ready_ || !learned_ || lost(nowUs);
+    unsigned n = 0;
+    for (unsigned i = 0; i < count_; ++i) {
+        const Hump& h = humps_[i];
+        n += h.us >= sinceUs && (releasing_ || ready_ || nowUs - h.us < kLongestLapUs) && (all || due(h));
+    }
+    return n;
+}
+
+const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, float other, Shape* shape) {
     if (!sampled_) {
         sampled_ = true;
         last_[0] = last_[1] = wire;
@@ -58,18 +95,33 @@ void AutoFinder::sample(uint16_t wire, uint64_t tUs, float other, Shape* shape) 
 
     if (!high_) {
         if (level_ < low_) low_ = level_;
-        if (level_ <= low_ + kRise) return;
+        if (level_ <= low_ + kRise) return nullptr;
         high_ = true;
-        top_ = 0;
-        topUs_ = tUs;
+        top_ = older_ = before_ = after_ = 0;
+        topUs_ = pastUs_ = roseUs_ = tUs;
+        memset(past_, 0, sizeof past_);
         if (shape) shape->begin(tUs);
     }
     if (shape) shape->push((uint16_t)x, tUs);
+    if (tUs - pastUs_ >= kPastUs) {
+        pastUs_ = tUs;
+        pastAt_ = (uint8_t)((pastAt_ + 1) % kPast);
+        older_ = fmaxf(older_, past_[pastAt_]);
+        past_[pastAt_] = 0;
+    }
+    if (x > past_[pastAt_]) past_[pastAt_] = (uint16_t)x;
     if (x > top_) {
         top_ = x;
-        topUs_ = tUs;
+        topUs_ = flatUs_ = tUs;
         other_ = other;
+        before_ = older_;
+        after_ = 0;
         belowUs_ = easedUs_ = 0;
+    } else if (x >= top_ - kFlat) {
+        flatUs_ = tUs;
+        after_ = 0;
+    } else if (tUs - flatUs_ >= kAwayUs) {
+        after_ = fmaxf(after_, x);
     }
     if (level_ >= top_ - kRise) belowUs_ = 0;
     else if (!belowUs_) belowUs_ = tUs;
@@ -78,78 +130,118 @@ void AutoFinder::sample(uint16_t wire, uint64_t tUs, float other, Shape* shape) 
     const bool ended = belowUs_ && tUs - belowUs_ >= kBelowUs;
     const bool landed = easedUs_ && tUs - easedUs_ >= kEasedUs && tUs - topUs_ >= kEasedTopUs;
     const bool steady = tUs - topUs_ >= kLevelUs;
-    if (!ended && !landed && !steady) return;
+    if (!ended && !landed && !steady) return nullptr;
     high_ = false;
     low_ = level_;
-    if (!ended && !landed) return;
-    if (other > top_ + kLeak || other_ > top_ + kLeak) return;
-    hump({shape ? shape->time(top_ - kTimeOver, ended ? belowUs_ : tUs) : topUs_, top_});
+    if ((!ended && !landed) || (ended && belowUs_ - roseUs_ < kShortestUs)) return nullptr;
+    if (other > top_ + kLeak || other_ > top_ + kLeak) return nullptr;
+    ended_ = {shape ? shape->time() : topUs_, top_,
+              top_ - fmaxf(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs};
+    hump(ended_);
+    return &ended_;
 }
 
 void AutoFinder::counted(uint64_t us) {
-    if (passUs_) {
+    // A much longer lap missed a pass, or was a break.
+    if (passUs_ && us - passUs_ < kLongestLapUs) {
         const float lap = (float)(us - passUs_);
-        // A much longer one missed a pass, or was a break.
         if (lapUs_ == 0) lapUs_ = lap;
-        else if (lap < 1.5f * lapUs_) lapUs_ += (lap - lapUs_) / 4;
+        else if (lap < kEven * lapUs_) lapUs_ += (lap - lapUs_) / 4;
     }
     passUs_ = us;
 }
 
 void AutoFinder::keep(const Hump& h) {
+    // From before a break: another VTX power may hold now. A first pass as
+    // strong as this one was one, though.
+    if (count_ && h.us - humps_[count_ - 1].us > kLongestLapUs &&
+        (learned_ || fabsf(h.top - humps_[count_ - 1].top) > kAlike))
+        count_ = 0;
     if (count_ == kHeld) memmove(humps_, humps_ + 1, --count_ * sizeof humps_[0]);
     humps_[count_++] = h;
 }
 
 void AutoFinder::hump(const Hump& h) {
-    if (learned_) {
-        const bool early = lapUs_ > 0 && (float)(h.us - passUs_) < kEarlyLap * lapUs_;
-        if (h.top >= usual_ - (early ? kUnderEarly : kUnder)) {
-            if (h.top <= usual_ + kOver) {
-                usual_ += fmaxf(-kFollow, fminf(kFollow, (h.top - usual_) / 4));
-                strong_ = 0;
-            } else if (strong_ > 0) {
-                usual_ = fminf(h.top, strong_);
-                strong_ = 0;
-            } else {
-                strong_ = h.top;
-            }
-            counted(h.us);
-            count_ = 0;
-            keep(h);
-            ready_ = true;
-            return;
-        }
+    if (!learned_) {
+        if (!h.quick) return;
         keep(h);
-        if (!lost(h.us)) return;
-    } else {
-        keep(h);
+        learn(false);
+        return;
     }
-    learn();
+    // Before a lap is known, also after a fly-through: only what flew past, or
+    // came as close as the passes do.
+    if (lapUs_ == 0 && !h.quick && h.top < usual_ - kSure) return;
+    const bool early = lapUs_ > 0 && (float)(h.us - passUs_) < kEarlyLap * lapUs_;
+    if (h.top < usual_ - (early ? under_ / 2 : under_)) {
+        if (!h.quick) return;
+        keep(h);
+        if (follow_ && lost(h.us)) learn(true);
+        return;
+    }
+    if (!follow_) {
+    } else if (h.top <= usual_ + kOver) {
+        usual_ += fmaxf(-kFollow, fminf(kFollow, (h.top - usual_) / 4));
+        strong_ = 0;
+    } else if (strong_ > 0) {
+        usual_ = fminf(h.top, strong_);
+        strong_ = 0;
+    } else {
+        strong_ = h.top;
+    }
+    fill(h);
+    counted(h.us);
+    keep(h);
+    if (count_ > 1) releasing_ = count_;
+    else ready_ = true;
 }
 
-// Two or more humps as strong as the strongest are the passes.
-void AutoFinder::learn() {
-    float best = 0;
-    for (unsigned i = 0; i < count_; ++i) best = fmaxf(best, humps_[i].top);
-    Hump passes[kHeld];
+// h is a pass. Of those held back before it only the ones stay that came a
+// lap after the last pass, and a lap before h: passes too.
+void AutoFinder::fill(const Hump& h) {
     uint8_t n = 0;
-    float sum = 0;
-    for (unsigned i = 0; i < count_; ++i) {
-        const Hump& h = humps_[i];
-        if (h.top < best - kAlike || (n && h.us - passes[n - 1].us < kApartUs)) continue;
-        passes[n++] = h;
-        sum += h.top;
+    for (unsigned from = 0; lapUs_ > 0 && passUs_;) {
+        unsigned best = count_;
+        for (unsigned i = from; i < count_; ++i) {
+            const Hump& w = humps_[i];
+            if (due(w) && (float)(w.us - passUs_) <= kDueTo * lapUs_ && (float)(h.us - w.us) >= kDueFrom * lapUs_ &&
+                (best == count_ || w.top > humps_[best].top))
+                best = i;
+        }
+        if (best == count_) break;
+        humps_[n] = humps_[best];
+        counted(humps_[n++].us);
+        from = best + 1;
     }
-    if (n < 2) return;
-    learned_ = true;
-    usual_ = sum / n;
-    strong_ = 0;
-    memcpy(humps_, passes, n * sizeof humps_[0]);
-    count_ = releasing_ = n;
-    passUs_ = 0;
-    lapUs_ = 0;
-    for (unsigned i = 0; i < n; ++i) counted(passes[i].us);
+    count_ = n;
+}
+
+// Two or more humps as strong as the strongest are the passes. It takes three
+// at an even pace when another top was known, or when something stronger came
+// before them: a lone pass before the VTX was set down.
+void AutoFinder::learn(bool again) {
+    for (unsigned from = 0; count_ - from >= 2; again = true) {
+        unsigned best = from;
+        for (unsigned i = from; i < count_; ++i)
+            if (humps_[i].top > humps_[best].top) best = i;
+        Hump passes[kHeld];
+        uint8_t n = 0;
+        float sum = 0;
+        for (unsigned i = from; i < count_; ++i) {
+            const Hump& h = humps_[i];
+            if (h.top < humps_[best].top - kAlike || (n && h.us - passes[n - 1].us < kApartUs)) continue;
+            passes[n++] = h;
+            sum += h.top;
+        }
+        if (n < (again ? 3 : 2) || (again && !even(passes + n - 3))) {
+            from = best + 1;
+            continue;
+        }
+        know(sum / n);
+        memcpy(humps_, passes, n * sizeof humps_[0]);
+        count_ = releasing_ = n;
+        for (unsigned i = 0; i < n; ++i) counted(passes[i].us);
+        return;
+    }
 }
 
 bool AutoFinder::next(Pass* out) {

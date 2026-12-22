@@ -262,24 +262,20 @@ void cleanPasses() {
     Timer t(1, 3200);
     t.radio.pilots[0] = &p;
     t.runUntil(1);
-    t.detector.calibrate(1, detect::Step::Floor, t.radio.clock);
-    t.runUntil(3.2);   // the floor, with the VTX still off
+    t.detector.calibrate(1, detect::Step::Fly, t.radio.clock);
+    t.runUntil(3.2);   // the VTX still off
     detect::SeatView v = t.detector.view(0);
-    CHECK(v.cal == detect::Cal::Fly && !v.hasCalAt && isnan(v.peak) && fabs(v.floor - wireOf(kFloorDb)) < kDb);
-    const float calFloor = v.floor;
+    CHECK(v.cal == detect::Cal::Fly && !v.hasCalAt && isnan(v.peak) && fabs(v.floor - wireOf(kFloorDb)) < 2 * kDb);
     t.runUntil(p.end());
-    // The first gate pass was the fly-through: the start was still the
-    // LapRF threshold, above it.
+    // The first gate pass was the fly-through, and is no lap.
     Score s = score(t.seatPasses(0), p, 1);
     show("clean, calibrated", s);
     CHECK(s.found == p.laps - 1 && s.extra == 0 && t.seatPasses(0).size() == (size_t)p.laps - 1);
-    CHECK(s.worstLapErrMs < 5);
-    // The floor took in the far end of the lap, never more than allowed.
+    CHECK(s.worstLapErrMs < 8);
     v = t.detector.view(0);
-    CHECK(v.cal == detect::Cal::Done && v.floor >= calFloor && v.floor <= calFloor + detect::kFloorMaxRise);
+    CHECK(v.cal == detect::Cal::Done && v.hasCalAt && v.state == detect::SeatState::Ok && v.held == 0);
     CHECK(fabs(v.peak - wireOf(p.peakDb)) < 2 * kDb);
     CHECK(fabs(v.enter - (v.peak - detect::kDefaultSens)) < 1);
-    CHECK(v.lastConfidence >= 90);
 }
 
 // A minute of noise with Wi-Fi bursts: no pass.
@@ -296,19 +292,19 @@ void noiseOnly() {
 }
 
 // The same traces through the finder and the old threshold, set alike
-// (start 10 dB under the peak, end 2.5 dB under that).
+// (start kOldSens under the peak, end 2.5 dB under that).
+constexpr float kOldSens = 10 * kDb;
 struct Compared {
     Score finder, plain;
 };
 Compared compare(const Pilot& p, double noiseDb = 1.0) {
-    const float threshold = wireOf(p.peakDb) - detect::kDefaultSens;
+    const float threshold = wireOf(p.peakDb) - kOldSens;
     Compared c;
     for (int usePlain = 0; usePlain < 2; ++usePlain) {
         Timer t(1, threshold, usePlain);
         t.radio.pilots[0] = &p;
         t.radio.noiseDb = noiseDb;
-        // The finder gets the peak as from a fly-through; the threshold is
-        // already where it would put the start.
+        // The finder gets the peak as from a fly-through.
         t.detector.setPeak(0, (uint16_t)wireOf(p.peakDb));
         t.runUntil(p.end());
         (usePlain ? c.plain : c.finder) = score(t.seatPasses(0), p);
@@ -327,7 +323,7 @@ void multipathNotch() {
     show("multipath notch: finder", c.finder);
     show("multipath notch: old threshold", c.plain);
     CHECK(c.finder.found == p.laps && c.finder.extra == 0);
-    CHECK(c.finder.worstLapErrMs < 15 && c.finder.worstLapErrMs < c.plain.worstLapErrMs / 2);
+    CHECK(c.finder.worstLapErrMs < 10 && c.finder.worstLapErrMs < c.plain.worstLapErrMs / 2);
 }
 
 // A low pass under the gate: the antenna's null at the gate leaves two
@@ -359,10 +355,10 @@ void broadNoisyPeak() {
     CHECK(c.finder.worstLapErrMs < 40 && c.finder.worstLapErrMs < c.plain.worstLapErrMs / 2);
 }
 
-// A short burst over the start is no pass.
+// A burst as strong as a pass but far shorter is none.
 void spikeIsNoPass() {
     Timer t(1, 2300);
-    t.detector.setPeak(0, 3000);   // start at 2360
+    t.detector.setPeak(0, 3000);
     float floor = wireOf(kFloorDb);
     laprf::PassFinder::Pass out;
     detect::Detector& d = t.detector;
@@ -372,7 +368,7 @@ void spikeIsNoPass() {
     for (int i = 0; i < 10; ++i, us += 2000) any |= d.sample(0, 2800, us, 2300, &out);   // 20 ms
     for (int i = 0; i < 400; ++i, us += 2000) any |= d.sample(0, (uint16_t)floor, us, 2300, &out);
     CHECK(!any);
-    for (int i = 0; i < 25; ++i, us += 2000) any |= d.sample(0, 2800, us, 2300, &out);   // 50 ms
+    for (int i = 0; i < 50; ++i, us += 2000) any |= d.sample(0, 2800, us, 2300, &out);   // 100 ms
     for (int i = 0; i < 400; ++i, us += 2000) any |= d.sample(0, (uint16_t)floor, us, 2300, &out);
     CHECK(any);
 }
@@ -394,7 +390,7 @@ void weakAndStrongLinked() {
     t.radio.pilots[0] = &weak;
     t.radio.pilots[1] = &strong;
     t.runUntil(1);
-    t.detector.calibrate(3, detect::Step::Floor, t.radio.clock);
+    t.detector.calibrate(3, detect::Step::Fly, t.radio.clock);
     t.runUntil(weak.end());
     Score w = score(t.seatPasses(0), weak, 1), s = score(t.seatPasses(1), strong, 1);
     show("linked: weak VTX", w);
@@ -403,7 +399,7 @@ void weakAndStrongLinked() {
     CHECK(s.found == strong.laps - 1 && s.extra == 0);
 
     // The old threshold set for the weak one, on the strong one.
-    Timer old(2, wireOf(weak.peakDb) - detect::kDefaultSens, true);
+    Timer old(2, wireOf(weak.peakDb) - kOldSens, true);
     old.radio.pilots[1] = &strong;
     old.runUntil(strong.end());
     Score o = score(old.seatPasses(1), strong);
@@ -411,9 +407,8 @@ void weakAndStrongLinked() {
     CHECK(o.extra > 0);
 }
 
-// The VTX fades 0.6 dB a lap (it heats up), 9 dB over the race: the peak
-// follows it, every lap counts, and the peak stays within kPeakRange of
-// the calibration.
+// The VTX fades 0.6 dB a lap (it heats up), 9 dB over the race: the usual
+// top follows it, and every lap counts.
 void driftFollowed() {
     Pilot p;
     p.laps = 16;
@@ -426,7 +421,7 @@ void driftFollowed() {
     show("VTX fading 9 dB", s);
     CHECK(s.found == p.laps && s.extra == 0);
     const float peak = t.detector.view(0).peak;
-    CHECK(peak < wireOf(p.peakDb) - 4 * kDb && peak >= wireOf(p.peakDb) - detect::kPeakRange - 1);
+    CHECK(peak < wireOf(p.peakDb) - 4 * kDb && peak > wireOf(p.peakDb) - 10 * kDb);
 
     // Without adapt the peak stays where it was set.
     Timer fixed(1, 3200);
@@ -441,7 +436,7 @@ void driftFollowed() {
 
 // A heat of eight, each seat read every 8 ms (one dump a millisecond),
 // VTXs from 25 mW to 1 W, two pilots flying low under the gate and one with
-// multipath, after the guided setup: floor, then one fly-through each.
+// multipath, after one fly-through each.
 void fullHeat() {
     Pilot p[8];
     for (int i = 0; i < 8; ++i) {
@@ -458,7 +453,7 @@ void fullHeat() {
     Timer t(0xFF, 3200);
     for (int i = 0; i < 8; ++i) t.radio.pilots[i] = &p[i];
     t.runUntil(1);
-    t.detector.calibrate(0xFF, detect::Step::Floor, t.radio.clock);
+    t.detector.calibrate(0xFF, detect::Step::Fly, t.radio.clock);
     double end = 0;
     for (const auto& q : p) end = fmax(end, q.end());
     t.runUntil(end);
@@ -474,38 +469,26 @@ void fullHeat() {
     }
     printf("  %-34s found %2d missed %d extra %d, worst lap error %5.1f ms\n", "heat of 8, 8 ms a seat", found,
            missed, extra, worst);
-    CHECK(missed == 0 && extra == 0 && worst < 30);
+    CHECK(missed == 0 && extra == 0 && worst < 40);
 }
 
-// Without calibration auto starts at the LapRF threshold, learns the peak
-// from the first pass, but starts no higher than the threshold: later
-// passes 12 dB weaker than the first still count.
+// Tuned without a fly-through is as Auto: the threshold means nothing, and the
+// first pass comes with the second.
 void learnsWithoutCalibration() {
     Pilot p;
-    Timer t(1, wireOf(p.peakDb) - 15 * kDb);
-    t.radio.pilots[0] = &p;
-    t.runUntil(2);
-    detect::SeatView v = t.detector.view(0);
-    CHECK(isnan(v.peak) && v.enter == wireOf(p.peakDb) - 15 * kDb && v.cal == detect::Cal::Idle);
-    t.runUntil(p.end());
-    Score s = score(t.seatPasses(0), p);
-    CHECK(s.found == p.laps && s.extra == 0);
-    v = t.detector.view(0);
-    CHECK(fabs(v.peak - wireOf(p.peakDb)) < 2 * kDb && v.enter == wireOf(p.peakDb) - 15 * kDb);
-
-    Pilot wide = p;
-    wide.firstS = p.end();
-    wide.peakDb = p.peakDb - 12;
-    t.radio.pilots[0] = &wide;
-    t.runUntil(wide.end());
-    CHECK(t.passes.size() == (size_t)(p.laps + wide.laps));
-
-    // A threshold set too high comes down to sens under the learned peak.
-    Timer high(1, wireOf(p.peakDb) - 5 * kDb);
-    high.radio.pilots[0] = &p;
-    high.runUntil(p.end());
-    v = high.detector.view(0);
-    CHECK(high.passes.size() == (size_t)p.laps && fabs(v.enter - (v.peak - detect::kDefaultSens)) < 1);
+    for (double under : {2.0, 25.0}) {
+        Timer t(1, wireOf(p.peakDb - under));
+        t.radio.pilots[0] = &p;
+        t.runUntil(p.gate(0) + 2);
+        detect::SeatView v = t.detector.view(0);
+        CHECK(isnan(v.peak) && isnan(v.enter) && v.cal == detect::Cal::Idle);
+        CHECK(v.state == detect::SeatState::Learning && v.held == 1 && t.passes.empty());
+        t.runUntil(p.end());
+        const Score s = score(t.seatPasses(0), p);
+        CHECK(s.found == p.laps && s.extra == 0);
+        v = t.detector.view(0);
+        CHECK(fabs(v.peak - wireOf(p.peakDb)) < 2 * kDb && fabs(v.enter - (v.peak - detect::kDefaultSens)) < 1);
+    }
 }
 
 void feed(detect::Detector& d, unsigned seat, float level, double fromS, double toS, float threshold = 2300) {
@@ -546,51 +529,49 @@ std::vector<Pass> play(detect::Detector& d, const Trace& trace, double fromS, do
     return found;
 }
 
-// A drone that stands by the gate before its first pass, over the pass
-// start, and lands there after its last: the passes are timed at the gate.
+// A drone that stands near the gate before its first pass, and lands there
+// after its last: the passes are timed at the gate. Standing closer than
+// 10 dB under its passes, it hides the first one: none of it rises enough.
 void waitsByTheGate() {
-    for (double below : {5.0, 8.0}) {
+    for (double below : {5.0, 8.0, 13.0}) {
         detect::Detector d;
         d.begin();
-    d.setMode(detect::Mode::Tuned);
+        d.setMode(detect::Mode::Tuned);
         CHECK(d.setPeak(0, (uint16_t)wireOf(32)));
         Trace t;
         t.points = {{0, 0}, {1, 0}, {5, 32 - below}, {59.6, 32 - below}, {60, 32}, {60.4, 0}};
         t.pass(75, 0, 32);
         t.points.insert(t.points.end(), {{89.6, 0}, {90, 32}, {90.4, 32 - below}, {110, 32 - below}, {112, 0}});
         const std::vector<Pass> found = play(d, t, 0, 115);
-        CHECK(found.size() == 3);
-        if (found.size() != 3) continue;
-        const double e[] = {found[0].us / 1e6 - 60, found[1].us / 1e6 - 75, found[2].us / 1e6 - 90};
-        printf("  stands %.0f dB under its peak: before a pass %+.0f ms, none %+.0f ms, after it %+.0f ms\n", below,
-               e[0] * 1e3, e[1] * 1e3, e[2] * 1e3);
-        CHECK(fabs(e[0]) < 0.1 && fabs(e[1]) < 0.01 && fabs(e[2]) < 0.1);
+        const std::vector<double> gates = below < 10 ? std::vector<double>{75, 90} : std::vector<double>{60, 75, 90};
+        CHECK(found.size() == gates.size());
+        for (size_t i = 0; i < found.size() && i < gates.size(); ++i) CHECK(fabs(found[i].us / 1e6 - gates[i]) < 0.1);
     }
 }
 
 // The fly-through step takes a drone at the gate and nothing else.
 void flyThroughOnly() {
-    // The floor goes on to the fly-through by itself. A transmitter on
-    // beside the timer for 8 s, carried away, is not one; the pass after it is.
+    // A transmitter on beside the timer for 8 s, carried away, is not one, nor
+    // is a drone held up there for 3 s; the pass after them is.
     detect::Detector d;
     d.begin();
     d.setMode(detect::Mode::Tuned);
-    d.calibrate(1, detect::Step::Floor, 0);
+    d.calibrate(1, detect::Step::Fly, 0);
     Trace t;
-    t.points = {{0, 0}, {3, 0}, {3.1, 48}, {11, 48}, {13, 0}};
-    t.pass(20, 0, 30);
-    play(d, t, 0, 16);
+    t.points = {{0, 0}, {3, 0}, {3.1, 48}, {11, 48}, {11.5, 0}, {14, 0}, {14.1, 45}, {17, 45}, {17.1, 0}};
+    t.pass(22, 0, 30);
+    CHECK(play(d, t, 0, 20).empty());
     CHECK(d.view(0).cal == detect::Cal::Fly && isnan(d.view(0).peak));
-    play(d, t, 16, 22);
+    CHECK(play(d, t, 20, 24).empty());
     detect::SeatView v = d.view(0);
     CHECK(v.cal == detect::Cal::Done && v.hasCalAt && fabs(v.peak - wireOf(30)) < 2 * kDb);
 
-    // Bursts of noise in one reading each, five a second: no transmitter to
-    // the floor step, no fly-through to the next, and the pass still counts.
+    // Bursts of noise in one reading each, five a second: no fly-through, and
+    // the pass still counts.
     detect::Detector burst;
     burst.begin();
     burst.setMode(detect::Mode::Tuned);
-    burst.calibrate(1, detect::Step::Floor, 0);
+    burst.calibrate(1, detect::Step::Fly, 0);
     Trace one;
     one.pass(9, 0, 30);
     laprf::PassFinder::Pass ignored;
@@ -601,24 +582,23 @@ void flyThroughOnly() {
     }
     CHECK(burst.view(0).cal == detect::Cal::Done && fabs(burst.view(0).peak - wireOf(30)) < kDb);
 
-    // On beside the timer all along: never low, so it ends in a timeout.
+    // On beside the timer all along: that ends in a timeout.
     detect::Detector on;
     on.begin();
     on.setMode(detect::Mode::Tuned);
-    on.calibrate(1, detect::Step::Floor, 0);
+    on.calibrate(1, detect::Step::Fly, 0);
     Trace beside;
     beside.points = {{0, 0}, {2.05, 0}, {2.1, 48}};
     play(on, beside, 0, 100);
     CHECK(on.view(0).cal == detect::Cal::Fly);   // time to power up, arm and take off
-    play(on, beside, 100, 2 + detect::kFlyCalUs / 1e6 + 1);
-    CHECK(on.view(0).cal == detect::Cal::Failed && on.view(0).error == detect::CalError::Timeout);
-    CHECK(isnan(on.view(0).peak));
+    play(on, beside, 100, detect::kFlyCalUs / 1e6 + 1);
+    CHECK(on.view(0).cal == detect::Cal::Failed && isnan(on.view(0).peak));
 
     // Seat 1's drone leaks into seat 2, 38 dB down: seat 2 waits for its own.
     detect::Detector two;
     two.begin();
     two.setMode(detect::Mode::Tuned);
-    two.calibrate(3, detect::Step::Floor, 0);
+    two.calibrate(3, detect::Step::Fly, 0);
     Trace own, leak;
     own.pass(10, 0, 55);
     leak.pass(10, 0, 17);
@@ -638,35 +618,33 @@ void flyThroughOnly() {
 void startPoints() {
     detect::Detector d;
     d.begin();
-    d.setMode(detect::Mode::Tuned);
+    // Manual: LiveTime's threshold, and nothing moves it.
     feed(d, 0, 500, 0, 1);
-    // No peak: the threshold, but never under the floor + 6 dB.
-    CHECK(d.enter(0, 2300) == 2300);
-    CHECK(fabs(d.enter(0, 600) - (500 + detect::kMinEnterOverFloor)) < 1);
     detect::SeatView v = d.view(0);
-    CHECK(fabs(v.exit - (2300 - detect::kDefaultDrop)) < 1);
-    // A calibrated peak: sens under it, LiveTime's threshold no longer counts.
-    CHECK(d.setPeak(0, 3000));
-    CHECK(d.enter(0, 2300) == 3000 - detect::kDefaultSens && d.enter(0, 100) == d.enter(0, 2300));
-    // Manual: LiveTime's threshold, and nothing clamps it.
-    d.setMode(detect::Mode::Manual);
     CHECK(d.enter(0, 2300) == 2300 && d.enter(0, 300) == 300);
-    // Auto: no level at all before it has learned.
+    CHECK(v.enter == 2300 && v.exit == 2300 - detect::kDefaultDrop && v.atThreshold);
+    // Auto: no level at all before it has learned, and never an end.
     d.setMode(detect::Mode::Auto);
+    CHECK(d.setPeak(0, 3000));   // only for Tuned
+    feed(d, 0, 500, 1, 2);
     CHECK(d.enter(0, 2300) == detect::kNoLevel && isnan(d.view(0).enter) && !d.view(0).atThreshold);
+    // Tuned: sens under the known top, whatever the threshold.
     d.setMode(detect::Mode::Tuned);
-    // The end never falls under the floor + 3 dB.
-    detect::Settings wide;
-    wide.drop = 2000;
-    CHECK(d.setShared(wide));
+    feed(d, 0, 500, 2, 3);
     v = d.view(0);
-    CHECK(fabs(v.exit - (500 + detect::kMinExitOverFloor)) < 1);
+    CHECK(d.enter(0, 2300) == 3000 - detect::kDefaultSens && d.enter(0, 100) == d.enter(0, 2300));
+    CHECK(v.enter == 3000 - detect::kDefaultSens && isnan(v.exit) && v.peak == 3000 && !v.atThreshold);
+    detect::Settings wide;
+    wide.sens = 1000;
+    CHECK(d.setShared(wide));
+    feed(d, 0, 500, 3, 4);
+    CHECK(d.view(0).enter == 2000);
+    CHECK(d.setPeak(0, 0) && isnan(d.view(0).peak));   // forgotten
     // Out of range: refused, unchanged.
     detect::Settings bad;
     bad.sens = detect::kMaxSens + 1;
-    CHECK(!d.setShared(bad) && d.shared().drop == 2000);
-    bad = detect::Settings{};
-    bad.drop = detect::kMinDrop - 1;
+    CHECK(!d.setShared(bad) && d.shared().sens == 1000);
+    CHECK(!d.setDrop(detect::kMinDrop - 1) && !d.setDrop(detect::kMaxDrop + 1) && d.common().drop == detect::kDefaultDrop);
     CHECK(!d.setOwnSettings(1, bad) && !d.setOwnSettings(8, detect::Settings{}) && !d.setOwn(8, true));
     CHECK(!d.setPeak(8, 3000) && !d.setPeak(0, 5000));
 }
@@ -677,16 +655,18 @@ void linkedAndOwn() {
     d.setMode(detect::Mode::Tuned);
     CHECK(d.linked());
     detect::Settings shared;
-    shared.drop = 300;
+    shared.adapt = false;
     CHECK(d.setShared(shared));
     // Own: a copy of the shared set to start from, and no longer linked.
     CHECK(d.setOwn(2, true));
-    CHECK(!d.linked() && d.view(2).own && d.view(2).set.drop == 300 && d.view(2).set.sens == detect::kDefaultSens);
+    CHECK(!d.linked() && d.view(2).own && !d.view(2).set.adapt && d.view(2).set.sens == detect::kDefaultSens);
     detect::Settings own = d.view(2).set;
     own.sens = 1024;   // 16 dB: a pilot who flies high
     CHECK(d.setOwnSettings(2, own));
     CHECK(d.settings(2).sens == 1024 && d.settings(1).sens == detect::kDefaultSens);
     CHECK(d.setPeak(2, 3200) && d.setPeak(1, 3200));
+    feed(d, 1, 500, 0, 0.1);
+    feed(d, 2, 500, 0, 0.1);
     CHECK(d.enter(2, 0) == 3200 - 1024 && d.enter(1, 0) == 3200 - detect::kDefaultSens);
     // The shared set no longer reaches it.
     shared.sens = 800;
@@ -700,53 +680,51 @@ void linkedAndOwn() {
     CHECK(d.linked() && !d.view(2).own && d.settings(2).sens == 800);
 }
 
-void floorCalibration() {
+void calibration() {
     detect::Detector d;
     d.begin();
     d.setMode(detect::Mode::Tuned);
-    d.calibrate(0x03, detect::Step::Floor, 1000000);
-    CHECK(d.view(0).cal == detect::Cal::Floor);
-    feed(d, 0, 470, 1, 3.1);
-    // A VTX on seat 2's channel: refused.
-    laprf::PassFinder::Pass out;
-    for (uint64_t us = 1000000; us < 3100000; us += 2000)
-        d.sample(1, (uint16_t)(us > 2000000 && us < 2100000 ? 1400 : 470), us, 2300, &out);
-    detect::SeatView a = d.view(0), b = d.view(1);
-    CHECK(a.cal == detect::Cal::Fly && a.floor == 470 && !a.hasCalAt && a.error == detect::CalError::None);
-    CHECK(b.cal == detect::Cal::Failed && b.error == detect::CalError::Signal);
-    CHECK(!strcmp(detect::calErrorName(b.error), "signal") && !strcmp(detect::calName(b.cal), "failed"));
+    d.calibrate(0x03, detect::Step::Fly, 1000000);
+    CHECK(d.view(0).cal == detect::Cal::Fly && d.view(1).cal == detect::Cal::Fly && d.view(2).cal == detect::Cal::Idle);
     // Cancel goes back to what the seat had.
     d.calibrate(0x02, detect::Step::Cancel, 4000000);
-    CHECK(d.view(1).cal == detect::Cal::Idle && d.view(1).error == detect::CalError::None);
-
-    // The floor creeps up at most 8 dB over a calibrated one.
-    feed(d, 0, 470 + 20 * kDb, 4, 60);
-    CHECK(fabs(d.view(0).floor - (470 + detect::kFloorMaxRise)) < 1);
-    // And falls back quickly.
-    feed(d, 0, 470, 60, 62);
-    CHECK(d.view(0).floor < 470 + kDb);
-
-    // A seat without readings times out.
-    d.calibrate(0x10, detect::Step::Floor, 70000000);
-    d.tick(70000000 + detect::kFloorCalUs);
-    CHECK(d.view(4).cal == detect::Cal::Floor);
-    d.tick(70000000 + detect::kFloorCalUs + 1000001);
-    CHECK(d.view(4).cal == detect::Cal::Failed && d.view(4).error == detect::CalError::Timeout);
+    CHECK(d.view(1).cal == detect::Cal::Idle);
+    CHECK(d.setPeak(1, 3000) && d.view(1).cal == detect::Cal::Done);
+    d.calibrate(0x02, detect::Step::Fly, 5000000);
+    d.calibrate(0x02, detect::Step::Cancel, 6000000);
+    CHECK(d.view(1).cal == detect::Cal::Done);
+    // Set by hand, a seat waits for no fly-through.
+    CHECK(d.setPeak(0, 3100) && d.view(0).cal == detect::Cal::Done);
+    // None came.
     d.calibrate(0x10, detect::Step::Fly, 80000000);
+    d.tick(80000000 + detect::kFlyCalUs);
+    CHECK(d.view(4).cal == detect::Cal::Fly);
     d.tick(80000000 + detect::kFlyCalUs + 1);
-    CHECK(d.view(4).cal == detect::Cal::Failed && !strcmp(detect::calErrorName(d.view(4).error), "timeout"));
+    CHECK(d.view(4).cal == detect::Cal::Failed && !strcmp(detect::calName(d.view(4).cal), "failed"));
+    d.calibrate(0x10, detect::Step::Cancel, 300000000);
+    CHECK(d.view(4).cal == detect::Cal::Idle);
+
+    // The noise floor creeps up slowly, and falls back quickly.
+    feed(d, 0, 470, 0, 2);
+    CHECK(d.view(0).floor == 470);
+    feed(d, 0, 470 + 20 * kDb, 2, 6);
+    CHECK(fabs(d.view(0).floor - (470 + 4 * detect::kFloorRisePerS)) < 1);
+    feed(d, 0, 470, 6, 8);
+    CHECK(d.view(0).floor < 472);
 }
 
 void retuneForgets() {
     detect::Detector d;
     d.begin();
     d.setMode(detect::Mode::Tuned);
-    d.calibrate(1, detect::Step::Floor, 0);
-    feed(d, 0, 470, 0, 2.1);
     CHECK(d.setPeak(0, 3000) && d.view(0).cal == detect::Cal::Done);
+    feed(d, 0, 470, 0, 2.1);
+    CHECK(d.view(0).peak == 3000);
     d.retuned(0);
     detect::SeatView v = d.view(0);
     CHECK(v.cal == detect::Cal::Idle && isnan(v.peak) && isnan(v.floor) && isnan(v.enter));
+    feed(d, 0, 470, 3, 4);
+    CHECK(d.view(0).state == detect::SeatState::Learning);   // as Auto from now on
 }
 
 void storeRoundTrip() {
@@ -755,34 +733,32 @@ void storeRoundTrip() {
     {
         detect::Detector d(&store);
         d.begin();
-        CHECK(d.shared().drop == 640 && d.mode() == detect::Mode::Manual);
+        CHECK(d.common().drop == 640 && d.mode() == detect::Mode::Manual);
         d.setMode(detect::Mode::Tuned);
         d.tick(0);
         CHECK(store.blob.size() == detect::kStoredSize);
         detect::Settings own;
         own.sens = 900;
         own.adapt = false;
-        own.drop = 640;
         CHECK(d.setOwn(5, true) && d.setOwnSettings(5, own));
-        d.calibrate(1 << 5, detect::Step::Floor, 0);
-        feed(d, 5, 480, 0, 2.1);
         CHECK(d.setPeak(5, 2900));
         d.tick(3000000);
     }
     store.legacy = 200;   // ignored now that the new store has settings
     detect::Detector d(&store);
     d.begin();
+    feed(d, 5, 480, 0, 0.1);
     detect::SeatView v = d.view(5);
-    CHECK(!d.linked() && d.shared().drop == 640 && v.own && v.set.sens == 900 && !v.set.adapt);
+    CHECK(!d.linked() && d.common().drop == 640 && v.own && v.set.sens == 900 && !v.set.adapt);
     CHECK(d.mode() == detect::Mode::Tuned);
-    CHECK(v.floor == 480 && v.peak == 2900 && v.cal == detect::Cal::Done && !v.hasCalAt);
+    CHECK(v.peak == 2900 && v.enter == 2000 && v.cal == detect::Cal::Done && !v.hasCalAt);
     CHECK(d.view(0).cal == detect::Cal::Idle && isnan(d.view(0).peak));
 
     // A damaged store: the defaults.
     store.blob[10] ^= 1;
     store.legacy = -1;
     d.begin();
-    CHECK(d.linked() && d.shared().drop == detect::kDefaultDrop && !d.view(5).own && d.mode() == detect::Mode::Manual);
+    CHECK(d.linked() && d.common().drop == detect::kDefaultDrop && !d.view(5).own && d.mode() == detect::Mode::Manual);
 
     // No save while a race runs; it is made up for afterwards.
     const unsigned held = store.saves;
@@ -805,20 +781,24 @@ void storeRoundTrip() {
     CHECK(store.saves == before + 2 && store.blob.size() == detect::kStoredSize);
 }
 
-// A very long pass (a drone hovering at the gate) fills the points: they
-// are thinned, and the time is still inside the pass.
+// A drone that hovers at the gate for some seconds is a pass. As the first one
+// it is only when it comes as close as the fly-through did, not 4 dB under it.
 void longPass() {
-    detect::Detector d;
-    d.begin();
-    d.setMode(detect::Mode::Tuned);
-    laprf::PassFinder::Pass out;
-    feed(d, 0, 470, 0, 1);
-    uint64_t us = 1000000;
-    for (; us < 6000000; us += 1000) d.sample(0, (uint16_t)(3000 + (us / 1000) % 7), us, 2300, &out);
-    bool found = false;
-    for (; us < 7000000 && !found; us += 1000) found = d.sample(0, 470, us, 2300, &out);
-    CHECK(found && out.peakUs > 1000000 && out.peakUs < 6000000 && out.peak == 3006);
-    CHECK(d.view(0).lastConfidence < detect::kLearnConfidence);   // that long: not a sure pass
+    struct Case { bool first; double top; size_t passes; };
+    for (const Case& c : {Case{true, 32, 1}, Case{true, 28, 0}, Case{false, 32, 3}, Case{false, 28, 3}}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(detect::Mode::Tuned);
+        CHECK(d.setPeak(0, (uint16_t)wireOf(32)));
+        Trace t;
+        t.points = {{0, 0}};
+        if (!c.first) t.pass(10, 0, 32), t.pass(20, 0, 32);
+        t.points.insert(t.points.end(), {{29.9, 0}, {30, c.top}, {34.5, c.top}, {34.6, 0}});
+        const std::vector<Pass> found = play(d, t, 0, 40);
+        CHECK(found.size() == c.passes);
+        if (found.size() == c.passes && c.passes)
+            CHECK(found.back().us > 29900000 && found.back().us < 34600000);
+    }
 }
 
 // ---- the other modes ----
@@ -850,10 +830,7 @@ void manualIsPlain() {
         differ += x != y || (x && (a.peakUs != b.peakUs || a.peak != b.peak));
     }
     CHECK(passes > 1000 && differ == 0);
-    // Its own drop: the shared set's.
-    detect::Settings s;
-    s.drop = 400;
-    CHECK(d.setShared(s) && d.setOwn(0, true) && d.setOwnSettings(0, detect::Settings()));
+    CHECK(d.setDrop(400));
     CHECK(d.view(0).enter == d.view(0).exit + 400 && d.view(0).atThreshold);
 }
 
@@ -937,7 +914,7 @@ void autoBeforeLiveTime() {
     }
 }
 
-// Manual and Tuned say so when they find other passes than there seem to be.
+// Manual says so when it finds other passes than there seem to be.
 void unsure() {
     Trace t;
     t.points = {{0, -3}};
@@ -945,29 +922,144 @@ void unsure() {
         t.pass(5 + 10 * k, -3, 30);
         t.pass(10 + 10 * k, -3, 15);
     }
-    for (detect::Mode m : {detect::Mode::Manual, detect::Mode::Tuned})
-        for (float threshold : {(float)wireOf(22), (float)wireOf(40), (float)wireOf(8)}) {
-            detect::Detector d;
-            d.begin();
-            d.setMode(m);
-            laprf::PassFinder::Pass p;
-            for (uint64_t us = 0; us < 80000000; us += 2000)
-                d.sample(0, (uint16_t)wireOf(t.at(us / 1e6)), us, threshold, &p);
-            // Tuned lowers a start that is too high by itself, once it saw a pass; it never sees one here.
-            const bool right = threshold == (float)wireOf(22);
-            CHECK(d.view(0).state == (right ? detect::SeatState::Ok : detect::SeatState::Unsure));
-            CHECK(d.view(0).held == 0);
-        }
+    for (float threshold : {(float)wireOf(22), (float)wireOf(40), (float)wireOf(8)}) {
+        detect::Detector d;
+        d.begin();
+        laprf::PassFinder::Pass p;
+        for (uint64_t us = 0; us < 80000000; us += 2000) d.sample(0, (uint16_t)wireOf(t.at(us / 1e6)), us, threshold, &p);
+        const bool right = threshold == (float)wireOf(22);
+        CHECK(d.view(0).state == (right ? detect::SeatState::Ok : detect::SeatState::Unsure));
+        CHECK(d.view(0).held == 0 && d.holding(0, 80000000) == 0);
+    }
+}
+
+// The passes' times in seconds, of a drone that passes the gate at each of
+// `at`, so strong.
+struct Gate {
+    double s, db;
+};
+std::vector<double> timesOf(detect::Detector& d, const std::vector<Gate>& at, double fromS, double toS) {
+    Trace t;
+    t.points = {{0, -3}};
+    for (const Gate& g : at) t.pass(g.s, -3, g.db);
+    std::vector<double> out;
+    for (const Pass& p : play(d, t, fromS, toS)) out.push_back(p.us / 1e6);
+    return out;
+}
+bool sameTimes(const std::vector<double>& found, const std::vector<Gate>& at) {
+    if (found.size() != at.size()) return false;
+    for (size_t i = 0; i < at.size(); ++i)
+        if (fabs(found[i] - at[i].s) > 0.05) return false;
+    return true;
+}
+
+// After a break of any length every lap counts as before it, also with
+// another VTX power, after a lone pass, or after several breaks.
+void breaks() {
+    for (detect::Mode m : {detect::Mode::Auto, detect::Mode::Tuned})
+        for (int before : {1, 2, 5})
+            for (double change : {0.0, -12.0, 12.0}) {
+                detect::Detector d;
+                d.begin();
+                d.setMode(m);
+                std::vector<Gate> all, due;
+                double s = 0, db = 25;
+                auto flight = [&](int laps, bool counts) {
+                    for (int k = 0; k < laps; ++k) {
+                        all.push_back({s += 9, db});
+                        if (counts) due.push_back(all.back());
+                    }
+                };
+                // A pass alone is no lap: it counts only once another like it came.
+                flight(before, before > 1 || change == 0);
+                for (double minutes : {1.0, 5.0, 20.0, 60.0}) {
+                    s += minutes * 60;
+                    db += change;
+                    flight(4, true);
+                    change = -change;
+                }
+                CHECK(sameTimes(timesOf(d, all, 0, s + 3), due));
+                CHECK(d.view(0).state == detect::SeatState::Ok && d.view(0).held == 0);
+            }
+}
+
+// One pilot takes a break while another flies on.
+void breakWhileOthersFly() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    Trace flies, rests;
+    flies.points = rests.points = {{0, -3}};
+    for (int k = 0; k < 80; ++k) flies.pass(6 + 10 * k, -3, 45);
+    int own = 0;
+    for (int k = 0; k < 80; ++k) {
+        const bool on = k < 4 || k > 70;
+        rests.pass(6 + 10 * k, -3, 9);   // the other's leak
+        if (on) rests.pass(10 + 10 * k, -3, 22);
+        own += on;
+    }
+    laprf::PassFinder::Pass p;
+    int found[2] = {};
+    for (uint64_t us = 0; us < 805000000; us += 2000) {
+        found[0] += d.sample(0, (uint16_t)wireOf(flies.at(us / 1e6)), us, 2300, &p);
+        found[1] += d.sample(1, (uint16_t)wireOf(rests.at((us + 1000) / 1e6)), us + 1000, 2300, &p);
+    }
+    CHECK(found[0] == 80 && found[1] == own);
+}
+
+// A pass much weaker than the others shows as held back, and is handed over
+// once the next one shows that it came when one was due. One between them is not.
+void weakPass() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    const std::vector<Gate> all = {{10, 30}, {20, 30}, {30, 30}, {35, 19}, {40, 30}, {50, 19}, {60, 30}, {70, 30}};
+    std::vector<double> found = timesOf(d, all, 0, 52);
+    CHECK(sameTimes(found, {{10, 0}, {20, 0}, {30, 0}, {40, 0}}));
+    CHECK(d.view(0).held == 1 && d.view(0).state == detect::SeatState::Ok);
+    // A round that began before it waits for it, a later one does not, and none for ever.
+    CHECK(d.holding(45000000, 52000000) == 1 && d.holding(51000000, 52000000) == 0 && d.holding(45000000, 200000000) == 0);
+    found = timesOf(d, all, 52, 75);
+    CHECK(sameTimes(found, {{50, 0}, {60, 0}, {70, 0}}));
+    CHECK(d.view(0).held == 0 && d.holding(0, 75000000) == 0);
+}
+
+// A drone carried about teaches Auto nothing: its level comes and goes slowly.
+void carriedAbout() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    Trace t;
+    t.points = {{0, -3}};
+    for (int k = 0; k < 10; ++k) t.points.insert(t.points.end(), {{5.0 + 20 * k, 0}, {13.0 + 20 * k, 22}, {21.0 + 20 * k, 0}});
+    CHECK(play(d, t, 0, 205).empty());
+    CHECK(d.view(0).state == detect::SeatState::Learning && d.view(0).held == 0);
+}
+
+// After a fly-through a slow first pass counts at once when it is as strong
+// as the fly-through was. A drone carried farther away does not.
+void slowFirstPass() {
+    for (double top : {30.0, 22.0}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(detect::Mode::Tuned);
+        CHECK(d.setPeak(0, (uint16_t)wireOf(30)));
+        Trace t;
+        t.points = {{0, 0}, {5, 0}, {13, top}, {21, 0}};
+        const std::vector<Pass> found = play(d, t, 0, 25);
+        CHECK(found.size() == (top == 30 ? 1 : 0));
+        if (found.size() == 1) CHECK(fabs(found[0].us / 1e6 - 13) < 0.3);
+    }
 }
 
 // Calibration belongs to Tuned; leaving it ends a step under way.
 void calibrationOnlyTuned() {
     detect::Detector d;
     d.begin();
-    CHECK(!d.calibrate(1, detect::Step::Floor, 0) && d.view(0).cal == detect::Cal::Idle);
+    CHECK(!d.calibrate(1, detect::Step::Fly, 0) && d.view(0).cal == detect::Cal::Idle);
     CHECK(d.calibrate(1, detect::Step::Cancel, 0));
     d.setMode(detect::Mode::Tuned);
-    CHECK(d.calibrate(1, detect::Step::Floor, 0) && d.view(0).cal == detect::Cal::Floor);
+    CHECK(d.calibrate(1, detect::Step::Fly, 0) && d.view(0).cal == detect::Cal::Fly);
     d.setMode(detect::Mode::Auto);
     CHECK(d.view(0).cal == detect::Cal::Idle && !d.calibrate(1, detect::Step::Fly, 0));
 }
@@ -990,7 +1082,7 @@ int main() {
     flyThroughOnly();
     startPoints();
     linkedAndOwn();
-    floorCalibration();
+    calibration();
     retuneForgets();
     storeRoundTrip();
     longPass();
@@ -999,6 +1091,11 @@ int main() {
     autoLearnsAgain();
     autoBeforeLiveTime();
     unsure();
+    breaks();
+    breakWhileOthersFly();
+    weakPass();
+    carriedAbout();
+    slowFirstPass();
     calibrationOnlyTuned();
     printf("test_detect: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

@@ -58,7 +58,6 @@ struct Pass {
     uint32_t atMs;    // the peak, in milliseconds since boot
     uint16_t peak;
     uint8_t slot;
-    uint8_t confidence;
 };
 
 
@@ -83,6 +82,7 @@ uint32_t framesShown = 0;     // under lock
 std::atomic<uint32_t> changesQueued{0};   // pass finder changes, counted the same way
 uint32_t changesDrained = 0;              // scan task
 uint32_t changesShown = 0;                // under lock
+detect::Mode modeAsked;                   // under lock: the last one queued, while changes are not shown yet
 Pass* passes;            // ring, in begin()'s memory
 uint32_t nextPassId = 1;
 QueueHandle_t commands;
@@ -340,9 +340,9 @@ esp_err_t state(httpd_req_t* req) {
     }
     portEXIT_CRITICAL(&lock);
     for (unsigned i = 0; i < count; ++i)
-        out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u,\"conf\":%u}",
+        out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u}",
                 i ? "," : "", (unsigned long)list[i].id, boot, (unsigned long)list[i].id, list[i].slot,
-                (unsigned long)list[i].atMs, list[i].peak, list[i].confidence);
+                (unsigned long)list[i].atMs, list[i].peak);
     out.add("],\"next\":%lu}", (unsigned long)last);
     return out.finish();
 }
@@ -353,7 +353,7 @@ esp_err_t timerSettings(httpd_req_t* req) {
     uint16_t drop;
     portENTER_CRITICAL(&lock);
     minLap = minimumLapMs;
-    drop = common.set.drop;
+    drop = common.drop;
     portEXIT_CRITICAL(&lock);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -486,9 +486,8 @@ bool saveFrame() {
     return ok;
 }
 
-// drop=wire units: a pass ends this far below its start, in the shared set,
-// which Manual uses
-// (as cmd=detect&drop=). Saved at once.
+// drop=wire units: Manual's passes end this far below their start (as
+// cmd=detect&drop=). Saved at once.
 esp_err_t setPassEnd(httpd_req_t* req) {
     char form[48];
     long drop;
@@ -634,7 +633,7 @@ bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current) {
 
 detect::Mode detectMode() {
     portENTER_CRITICAL(&lock);
-    const detect::Mode m = common.mode;
+    const detect::Mode m = changesShown == changesQueued.load() ? common.mode : modeAsked;
     portEXIT_CRITICAL(&lock);
     return m;
 }
@@ -651,7 +650,11 @@ bool detectSnapshot(detect::Common* c, detect::SeatView (&out)[laprf::kSeats], b
 
 bool queueChange(const detect::Change& c) {
     if (!changes || xQueueSend(changes, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    portENTER_CRITICAL(&lock);
+    if (changesShown == changesQueued.load()) modeAsked = common.mode;
+    if (!c.calibrate && (c.has & detect::Change::kMode)) modeAsked = c.mode;
     ++changesQueued;
+    portEXIT_CRITICAL(&lock);
     return true;
 }
 
@@ -659,7 +662,7 @@ bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, i
     return seat0Based < kSlots && slotFrame(seat0Based + 1, on, mhz, threshold, gain) && saveFrame();
 }
 
-void pass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak, uint8_t confidence) {
+void pass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
     if (slot >= kSlots) return;
     portENTER_CRITICAL(&lock);
     if (passes) {
@@ -668,7 +671,6 @@ void pass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak, uint8_t confidence) 
         p.slot = slot;
         p.atMs = (uint32_t)(peakMonoUs / 1000);
         p.peak = peak;
-        p.confidence = confidence;
     }
     portEXIT_CRITICAL(&lock);
     leds::pass(slot);

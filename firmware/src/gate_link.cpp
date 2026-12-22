@@ -23,7 +23,7 @@ constexpr size_t kStatusBody =
     kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
     kRefusedBytes + kDetectSumBytes;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
-constexpr size_t kDetectSeatBytes = 8;
+constexpr size_t kDetectSeatBytes = 7;
 constexpr size_t kDetectBody = kCommon + 2 + 3 + kSlotsPerReply * kDetectSeatBytes;
 constexpr size_t kRefusedStatusBytes = kStatusBody - kDetectSumBytes;          // before detectSum
 constexpr size_t kBatPctStatusBytes = kRefusedStatusBytes - kRefusedBytes;     // before the refused command
@@ -207,23 +207,20 @@ uint8_t level16(float v) { return isnan(v) ? 0 : (uint8_t)(v < 24 ? 1 : v >= 407
 float level(uint8_t v) { return v ? v * 16.0f : NAN; }
 
 void writeDetectSeat(Out& o, const DetectSeat& s) {
-    o.u8((uint8_t)((s.own ? 1 : 0) | (s.adapt ? 2 : 0) | (uint8_t)s.cal << 2 | (uint8_t)s.error << 5));
+    o.u8((uint8_t)((s.own ? 1 : 0) | (s.adapt ? 2 : 0) | (uint8_t)s.cal << 2));
     o.u8((uint8_t)((uint8_t)s.state | s.held << 2));
-    o.u8(s.sens), o.u8(s.drop), o.u8(s.enter), o.u8(s.exit), o.u8(s.floor), o.u8(s.peak);
+    o.u8(s.sens), o.u8(s.enter), o.u8(s.exit), o.u8(s.floor), o.u8(s.peak);
 }
 
-bool readDetectSeat(In& i, DetectSeat& s) {
+void readDetectSeat(In& i, DetectSeat& s) {
     uint8_t flags = i.u8();
     s.own = flags & 1;
     s.adapt = flags & 2;
-    uint8_t cal = (flags >> 2) & 7, error = (flags >> 5) & 3, found = i.u8();
+    s.cal = (detect::Cal)((flags >> 2) & 3);
+    uint8_t found = i.u8();
     s.state = (detect::SeatState)(found & 3);
     s.held = (found >> 2) & 7;
-    s.sens = i.u8(), s.drop = i.u8(), s.enter = i.u8(), s.exit = i.u8(), s.floor = i.u8(), s.peak = i.u8();
-    if (cal > (uint8_t)detect::Cal::Failed || error > (uint8_t)detect::CalError::Timeout) return false;
-    s.cal = (detect::Cal)cal;
-    s.error = (detect::CalError)error;
-    return true;
+    s.sens = i.u8(), s.enter = i.u8(), s.exit = i.u8(), s.floor = i.u8(), s.peak = i.u8();
 }
 
 }  // namespace
@@ -234,7 +231,7 @@ Detect packDetect(const detect::Common& common, const detect::SeatView (&views)[
     d.linked = common.linked;
     d.adapt = common.set.adapt;
     d.sens = (uint8_t)((common.set.sens + 8) / 16);
-    d.drop = (uint8_t)((common.set.drop + 8) / 16);
+    d.drop = (uint8_t)((common.drop + 8) / 16);
     for (unsigned k = 0; k < kSeats; ++k) {
         const detect::SeatView& v = views[k];
         DetectSeat& s = d.seats[k];
@@ -244,9 +241,7 @@ Detect packDetect(const detect::Common& common, const detect::SeatView (&views)[
         s.adapt = v.set.adapt;
         s.atThreshold = v.atThreshold;
         s.cal = v.cal;
-        s.error = v.error;
         s.sens = (uint8_t)((v.set.sens + 8) / 16);
-        s.drop = (uint8_t)((v.set.drop + 8) / 16);
         s.enter = level16(v.enter);
         s.exit = level16(v.exit);
         s.floor = level16(v.floor);
@@ -261,7 +256,7 @@ detect::Common commonSettings(const Detect& d) {
     c.linked = d.linked;
     c.set.adapt = d.adapt;
     c.set.sens = (uint16_t)(d.sens * 16);
-    c.set.drop = (uint16_t)(d.drop * 16);
+    c.drop = (uint16_t)(d.drop * 16);
     return c;
 }
 
@@ -272,14 +267,12 @@ detect::SeatView seatView(const DetectSeat& s) {
     v.held = s.held;
     v.set.adapt = s.adapt;
     v.set.sens = (uint16_t)(s.sens * 16);
-    v.set.drop = (uint16_t)(s.drop * 16);
     v.enter = level(s.enter);
     v.exit = level(s.exit);
     v.floor = level(s.floor);
     v.peak = level(s.peak);
     v.atThreshold = s.atThreshold;
     v.cal = s.cal;
-    v.error = s.error;
     return v;
 }
 
@@ -291,8 +284,8 @@ bool detectDiffers(const Detect& a, const Detect& b) {
     for (unsigned k = 0; k < kSeats; ++k) {
         const DetectSeat &p = a.seats[k], &q = b.seats[k];
         if (p.atThreshold != q.atThreshold || p.own != q.own || p.state != q.state || p.held != q.held ||
-            p.adapt != q.adapt || p.cal != q.cal || p.error != q.error ||
-            p.sens != q.sens || p.drop != q.drop || moved(p.enter, q.enter) || moved(p.exit, q.exit) ||
+            p.adapt != q.adapt || p.cal != q.cal ||
+            p.sens != q.sens || moved(p.enter, q.enter) || moved(p.exit, q.exit) ||
             moved(p.floor, q.floor) || moved(p.peak, q.peak))
             return true;
     }
@@ -478,7 +471,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         out.detect.drop = i.u8();
         for (unsigned k = 0; k < kSlotsPerReply; ++k) {
             DetectSeat& seat = out.detect.seats[out.first + k];
-            if (!readDetectSeat(i, seat)) return false;
+            readDetectSeat(i, seat);
             seat.atThreshold = flags >> (4 + k) & 1;
         }
         return out.detectSum != 0;

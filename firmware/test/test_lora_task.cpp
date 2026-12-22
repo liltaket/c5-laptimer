@@ -106,8 +106,11 @@ bool seatSnapshot(laprf::SeatInfo* out, bool* current) {
     return *current = true;
 }
 bool queueSlot(unsigned, bool, uint16_t, uint16_t, int) { return !seatsBusy; }
-bool queueChange(const detect::Change&) { return !seatsBusy; }
 detect::Mode mode = detect::Mode::Tuned;
+bool queueChange(const detect::Change& c) {
+    if (!seatsBusy && !c.calibrate && (c.has & detect::Change::kMode)) mode = c.mode;   // detectMode() counts it at once
+    return !seatsBusy;
+}
 detect::Mode detectMode() { return mode; }
 bool detectSnapshot(detect::Common* common, detect::SeatView (&seats)[detect::kSeats], bool* current) {
     *common = detect::Common();
@@ -196,14 +199,14 @@ static void refusals() {
     CHECK(refusal(gate::kCmdRaceStart, {0xFF}) == Refusal::BadArgs);
     lapRF = 1;
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == Refusal::LapRFRace);
-    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::LapRFRace && refusal(gate::kCmdCalibrate, {1, 1}) == Refusal::LapRFRace);
-    CHECK(refusal(gate::kCmdCalibrate, {1, 2}) == Refusal::None);   // cancel
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::LapRFRace);
+    CHECK(refusal(gate::kCmdCalibrate, {1, 1}) == Refusal::None);   // cancel
     CHECK(refusal(gate::kCmdLapRFRace, {0}) == Refusal::None && !lapRF);
     CHECK(refusal(gate::kCmdLapRFRace, {3}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == Refusal::None);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == Refusal::RoundOn);
     CHECK(refusal(gate::kCmdRaceClear) == Refusal::RoundOn);
-    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::RoundOn && refusal(gate::kCmdCalibrate, {1, 2}) == Refusal::None);
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::RoundOn && refusal(gate::kCmdCalibrate, {1, 1}) == Refusal::None);
     auto detectArgs = [](detect::Mode m) {
         detect::Change c = {};
         c.seat = -1;
@@ -231,10 +234,11 @@ static void refusals() {
     CHECK(refusal(gate::kCmdRaceClear) == Refusal::None);
     CHECK(refusal(gate::kCmdSetSlot, {9, 1, 0, 0, 0, 0, 255}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::None);
-    CHECK(refusal(gate::kCmdCalibrate, {0, 0}) == Refusal::BadArgs);
+    CHECK(refusal(gate::kCmdCalibrate, {0, 0}) == Refusal::BadArgs && refusal(gate::kCmdCalibrate, {1, 2}) == Refusal::BadArgs);
     webui::mode = detect::Mode::Auto;   // nothing to calibrate
-    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::NotTuned && refusal(gate::kCmdCalibrate, {1, 2}) == Refusal::None);
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::NotTuned && refusal(gate::kCmdCalibrate, {1, 1}) == Refusal::None);
     CHECK(refusal(gate::kCmdDetect, detectArgs(detect::Mode::Tuned)) == Refusal::None);
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::None);   // right behind its mode
     CHECK(refusal(gate::kCmdDetect, {1}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdPower, {1}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdSaving, {1}) == Refusal::BadArgs);

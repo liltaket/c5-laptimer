@@ -10,8 +10,10 @@
 //   their lap; the round ends once all have, or kGraceMs after the time.
 // A pilot is in the round from their first counted pass. With a holeshot
 // that first pass only starts their clock; without, their first lap runs
-// from the start. A pass sooner than the minimum lap after the pilot's last
-// counted one (or after the start) is not counted, nor one before the start.
+// from the start. While the finder holds passes back that may make another
+// pilot one of the round (hold()), it does not end by its laps. A pass sooner
+// than the minimum lap after the pilot's last counted one (or after the
+// start) is not counted, nor one before the start.
 //
 // With auto-start on, the next round is staged `autoS` after a round ends
 // (not after a final).
@@ -156,13 +158,13 @@ public:
         // A pass is reported a little after its time: its own time decides.
         if (r.endBy == EndBy::Laps ? s.laps >= r.laps : (int32_t)(ms - (r.startMs + r.mins * 60000u)) >= 0)
             s.done = true;
-        if (!allDone()) return kNone;
-        // The latest finish, not this one: a slow pass is reported after a
-        // quicker one that finished later.
-        for (const SeatRun& o : seats_)
-            if (o.in && (int32_t)(o.lastMs - ms) > 0) ms = o.lastMs;
-        end(ms);
-        return kEnded;
+        return endIfDone();
+    }
+    // The seats (bit per seat) with passes from this round's time held back.
+    // Returns kEnded if the round waited only for them.
+    uint8_t hold(uint8_t seats) {
+        held_ = seats;
+        return state_ == State::Running || state_ == State::Finishing ? endIfDone() : (uint8_t)kNone;
     }
     // Moves the session on; call it often (every 100 ms is plenty). randomMs
     // is a fresh random number, for an auto-started round's delay. blocked:
@@ -227,13 +229,18 @@ private:
         uint16_t laps = 0;
         uint32_t lastMs = 0;
     };
-    bool allDone() const {
-        bool any = false;
-        for (const SeatRun& s : seats_) {
-            if (s.in && !s.done) return false;
-            any = any || s.in;
+    uint8_t endIfDone() {
+        // The latest finish, not the last one reported: a slow pass is
+        // reported after a quicker one that finished later.
+        const SeatRun* last = nullptr;
+        for (unsigned i = 0; i < kSeats; ++i) {
+            const SeatRun& s = seats_[i];
+            if (s.in ? !s.done : held_ >> i & 1) return kNone;
+            if (s.in && (!last || (int32_t)(s.lastMs - last->lastMs) > 0)) last = &s;
         }
-        return any;
+        if (!last) return kNone;
+        end(last->lastMs);
+        return kEnded;
     }
     void end(uint32_t ms) {
         Round& r = rounds_[count_ - 1];
@@ -250,6 +257,7 @@ private:
     unsigned count_ = 0;
     uint32_t nextN_ = 1;
     SeatRun seats_[kSeats];
+    uint8_t held_ = 0;
     uint32_t nextMs_ = 0, lastEnd_ = 0;
     uint32_t changes_ = 0;
     uint8_t id_ = 1;
