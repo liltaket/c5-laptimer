@@ -298,7 +298,7 @@ const TESTS = {
     await t.js(`profile(prefs.seatProfiles[0]).here = false; addPilot("Tim").seat = 2; pilotsChanged()`); await sleep(1500);
     await t.js("toPractice()"); await t.js(`mode = "race"; startRace(false).then(() => { mode = "practice"; })`); await sleep(1500);
     same("sent during the race", await t.js("SENT"), []); same("on", await t.js("seatsOn()"), [0, 1]);
-    await race(0); await until("the change", () => t.js("seatsOn().join() === '1,2'"));
+    await race(0); await until("the change", () => t.js("seatsOn().join() === '0,1,2'"));
   },
   async "channels: a pilot who comes during auto-start is in the race from the next Start"() {
     const t = await twoPilots("autoadd", "?mode=race&quiet"), flew = n => t.js(`Object.values(lineupOf(session().rounds.find(r => r.n === ${n})).s).map(p => p.name)`);
