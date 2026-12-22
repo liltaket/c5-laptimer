@@ -1706,11 +1706,10 @@ function raceCommand(body, meta = {}) {
 }
 function startRace(final) {
   roundSel = null; racePop = null; planRound();
-  if (session().local) {   // an older timer: the page picks the start delay
-    const r = prefs.race, delay = Math.round((r.delayMin + Math.random() * (r.delayMax - r.delayMin)) * 1000);
-    lastRace = null; return raceCommand(`cmd=start&delay=${delay}`, {act: "start", final: false});
-  }
-  raceCommand(final ? `cmd=start&final=1&laps=${finalLaps}` : "cmd=start", {act: "start", final: !!final, laps: final ? finalLaps : 0});   // the timer picks the format's delay
+  const f = fmtNow(), local = session().local, draw = Math.round((f.delay_min + Math.random() * (f.delay_max - f.delay_min)) * 1000);
+  const lead = planStartCall(final, f, draw), delay = lead != null || local ? `&delay=${draw + (lead ?? 0)}` : "";   // no call and no older timer: the timer draws
+  if (local) { lastRace = null; return raceCommand(`cmd=start${delay}`, {act: "start", final: false}); }
+  raceCommand(`cmd=start${final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start", final: !!final, laps: final ? finalLaps : 0});
 }
 const stopRace = (act = "stop") => raceCommand("cmd=stop", {act});
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
@@ -1784,7 +1783,7 @@ function newSession() {
 }
 // Race state transitions, start-tone timing, and voice announcements driven from one effective state.
 let prevEff = null;
-let stagedKey = "", goKey = "", finishKey = "", endedKey = "";
+let stagedKey = "", goKey = "", finishKey = "", endedKey = "", stagedAt = 0;   // stagedAt: the start of the round in stagedKey
 let autoWarnNext = null, startCueT = 0;
 let calledHeat = null;   // the heat the ten-second call named: not named again at the start
 const roundKeyOf = (S, rd) => rd ? `${boot()}:${S.session ?? 0}:${rd.n}` : "";
@@ -1840,7 +1839,7 @@ function syncRaceFlow(announceNow = true) {
     prevEff = {state: S.state, key, rd: cur};
     if (key) {
       if (S.state === "staged") {
-        stagedKey = key;
+        stagedKey = key; stagedAt = cur.start;
         cueStart(cur);
       } else if (S.state === "running") { stagedKey = goKey = key; }
       else if (S.state === "finishing") { stagedKey = goKey = finishKey = key; }
@@ -1849,17 +1848,15 @@ function syncRaceFlow(announceNow = true) {
     return;
   }
   const was = prevEff.state, changed = was !== S.state || prevEff.key !== key;
+  if (S.state !== "staged") idleAt = st.timer.now ?? 0;
+  if (S.state === "waiting") cueAutoCall(S);
   if (S.state === "staged" && cur) {
-    const waitMs = cur.start - timerNow();
     cueStart(cur);
-    if (key && stagedKey !== key && Number.isFinite(waitMs)) {
-      stagedKey = key;
-      if (announceNow && mode === "race" && prefs.callouts.on && waitMs >= 900) {
-        if (cur.final) say("Final, pilots ready", ["final_pilots_ready"]);
-        else if (waitMs >= 1500 && !(calledHeat && calledHeat === lineupOf(cur)?.l)) say(`${heatSay(cur) || `Round ${cur.n}, `}pilots ready`, ["round", cur.n, "pilots_ready"]);
-        else say("Pilots ready", ["pilots_ready"]);
-        calledHeat = null;
-      }
+    // Stopped just as it started, the timer takes the round back and gives its number to the next.
+    if (stagedKey === key && Number.isFinite(cur.start) && Math.abs(cur.start - stagedAt) > 1500) stagedKey = goKey = finishKey = endedKey = "";
+    if (key && stagedKey !== key && Number.isFinite(cur.start)) {
+      stagedKey = key; stagedAt = cur.start;
+      if (announceNow && mode === "race") callStaged(cur);
     }
   } else if (S.state === "running" && cur) {
     clearTimeout(startCueT);
@@ -1867,7 +1864,7 @@ function syncRaceFlow(announceNow = true) {
       goKey = key;
       const late = timerNow() - cur.start;
       if (announceNow && mode === "race" && late > -START_LATE_MS && late < START_LATE_MS) {
-        if (stagedKey === key) hush();   // "pilots ready" still being said
+        if (stagedKey === key) hush();   // nothing is said over the tone
         playStartTone();
       }
     }
@@ -1881,7 +1878,7 @@ function syncRaceFlow(announceNow = true) {
     }
   } else if (was === "staged" && S.state === "idle") {
     clearTimeout(startCueT);
-    stagedKey = ""; goKey = "";
+    stagedKey = ""; goKey = ""; clearTimeout(startCallT);
     if (announceNow && mode === "race") {
       playCancelTone();
       if (prefs.callouts.on) say("Start cancelled", ["start_cancelled"], {interrupt: true});
@@ -1895,6 +1892,11 @@ function syncRaceFlow(announceNow = true) {
     }
   } else if (!busyState(S.state)) {
     clearTimeout(startCueT);
+    if (was === "waiting" && S.state === "idle") {   // auto-start turned off, maybe after its call
+      clearTimeout(startCallT);
+      if (announceNow && mode === "race" && prefs.callouts.on && autoCalled && timerNow() - autoCalled.next < 3000) say("Start cancelled", ["start_cancelled"], {interrupt: true});
+      autoCalled = null;
+    }
   }
   const prevN = prevEff.rd?.n ?? 0;
   prevEff = {state: S.state, key, rd: cur};
@@ -2844,7 +2846,7 @@ const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json";
 // The backup voice, for a browser that cannot speak (firmware/webui-dev/voice-pack/build_pack.py),
 // pinned to the commit that added it. The page is served without it, so a browser with internet
 // fetches it once, keeps it and hands it to the base station.
-const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/9791b20594e3cff165c059d5b5aab494ae224b23/firmware/webui-dev/voice-pack/voice_";
+const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/b77f6b69edaa6667c6aeaf91e7fab8a78306aa74/firmware/webui-dev/voice-pack/voice_";
 const BACKUP_VOICE = "en";
 // What every pack must say: numbers are composed from these, and a pilot without a name is called by seat when there are no heats.
 const CORE_CLIPS = ["lap", ...Array.from({length: 8}, (_, i) => `pilot_${i + 1}`),
@@ -2896,9 +2898,11 @@ async function loadPack() {
   try {
     let onBoard = null;
     try { onBoard = await readPack(await fetchPack(PACK_JSON, PACK_MP3)); } catch (e) { console.warn(e); }
-    if (onBoard?.meta.id === BACKUP_VOICE) { pack = onBoard; return; }
+    const now = p => p?.meta.id === BACKUP_VOICE && !!p.meta.clips.arm_quads;   // an older one has no start call
+    if (now(onBoard)) { pack = onBoard; return; }
     try {
       const data = await githubVoice();
+      if (onBoard?.meta.id === BACKUP_VOICE && !now(data)) { pack = onBoard; return; }   // no newer one without internet
       pack = await readPack(data);
       boardPending = data;
     } catch (e) { if (!onBoard) throw e; console.warn(e); pack = onBoard; }
@@ -3041,7 +3045,8 @@ const voice = () => {
 if (canSpeak) {
   loadVoices(); speechSynthesis.addEventListener("voiceschanged", loadVoices);
 }
-// One utterance, resolved when it has been said, in full or in part, or was cancelled. It rejects only when nothing
+// One utterance, resolved when it has been said, in full or in part, or was cancelled; with its length in ms when the
+// browser told of its start and end. It rejects only when nothing
 // was heard, so that another voice can say it. Chrome gives no event at all for a voice that needs the internet
 // without it; "unsure" is a voice that never told of a start, in a browser that has never told of one.
 const START_MS = 6000;   // the speech of another page is let finish first
@@ -3055,15 +3060,16 @@ function speak(text, v = voice(), {volume = 1, startMs = START_MS} = {}) {
     u.rate = prefs.callouts.rate; u.volume = volume;
     speaking.add(u);
     let started = false, late, ends;
-    const done = err => {
+    const done = (err, ms) => {
       clearTimeout(late); clearInterval(ends); speaking.delete(u);
       if (err && started) console.warn(err);
-      err && !started ? reject(err) : resolve();
+      err && !started ? reject(err) : resolve(ms);
     };
     const giveUp = (ms, err) => { clearTimeout(late); late = setTimeout(() => { speechSynthesis.cancel(); done(err()); }, ms); };
     giveUp(startMs, () => Object.assign(Error("The voice is silent"), {unsure: !startsTold}));
     u.onstart = () => {
-      started = startsTold = true;
+      started = startsTold = true; const from = performance.now();
+      u.onend = () => done(null, performance.now() - from);
       giveUp(4000 + 120 * text.length / u.rate, () => Error("Speech did not finish"));
       ends = setInterval(() => { if (!speechSynthesis.speaking && !speechSynthesis.pending) done(); }, 250);   // some browsers do not tell of the end
     };
@@ -3221,7 +3227,11 @@ async function audioReady() {
 // The callout in the browser's voice, after the chime and the pilot's own recording if there is one. What has been
 // heard is noted on the job (rung, named), so that another voice only says the rest.
 async function browserCallout(job, v) {
-  if (job.text) return speak(job.text, v);
+  if (job.text) {
+    const ms = await speak(job.text, v);
+    if (job.start && ms) paces.set(paceKey(v), ms / (guessMs(job.text) / prefs.callouts.rate));
+    return;
+  }
   const {name, holeshot, fastest, lap, ms, finished, lastLap} = job, c = prefs.callouts, gen = hushed;
   const clip = job.named ? null : await clipOf(job), ring = c.chime && !job.rung;
   if (ring || clip) {
@@ -3240,7 +3250,8 @@ async function browserCallout(job, v) {
 async function callOut(job, over) {
   if (trying && !job.backup) await trying;
   for (let v; !job.backup && !over() && canSpeak && (v = voice());) {
-    try { return await browserCallout(job, v); }
+    const now = job.pick ? job.pick(v) : job; if (!now) return;
+    try { return await browserCallout(now, v); }
     catch (e) {
       if (e.blocked) throw e;
       console.warn(e); brokenVoice(v);
@@ -3252,11 +3263,12 @@ async function callOut(job, over) {
   if (over()) return;
   if (!pack) throw Error("No voice: this browser cannot speak, and the backup voice is not downloaded yet");
   await audioReady();
-  if (job.text) await playAnnouncement(job.parts, pack);
-  else await playPack(job, pack);
+  const now = job.pick ? job.pick(null) : job;
+  if (now?.parts) await playAnnouncement(now.parts, pack);
+  else if (now) await playPack(now, pack);
 }
 async function callout(job, age = 0) {
-  queue.push({job, at: job.text ? Infinity : performance.now() - age});
+  queue.push({job, at: job.text || job.pick ? Infinity : performance.now() - age});
   if (calling) return;
   calling = true;
   while (queue.length) {
@@ -3273,6 +3285,81 @@ function say(text, parts, {interrupt = false} = {}) {
   if (!canSpeak && !pack && !loadingPack) return;
   if (interrupt) { queue.length = 0; hush(); }
   callout({text, parts, key: `${roundKeyOf(session(), session().rounds.at(-1))}:${text}`});
+}
+// ---------- the start call ----------
+// "Arm your quads. Starting in less than 5.", and then the tone. The start is drawn between the format's earliest and
+// latest delay. The call must be over before the earliest start, and what it says must hold for the latest; and its words
+// and its moment never depend on the draw, so nobody learns the start from it. "Zero" is when the draw counts from:
+// - this page's own start: it adds the call's length to the delay it sends, so the call comes first and then the draw;
+// - auto-start: the time the timer has told of, so the call begins before it;
+// - a start from elsewhere: when the timer staged it, seen a poll later. Only "Arm your quads." may fit.
+const SEE_MS = 400, SEE_GATE_MS = 1500;   // until this page sees its own start staged, also over the gate link
+const VOICE_LAG_MS = 250, CALL_GAP_MS = 200, TRIED_MS = 800;   // TRIED_MS: Start is the first tap, so the voice is tried first
+let startPlan = null, startCallT = 0;
+let autoCalled = null;   // {next}: the automatic start that was called
+let idleAt = 0;          // the timer's clock when it was last seen without a staged round
+const paces = new Map(), paceKey = v => `${voiceKey(v)}|${prefs.callouts.rate}`;   // how slow a voice is against the guess, once it has said a call
+const guessMs = text => 450 + 57 * text.length;
+const speechMs = (text, v) => VOICE_LAG_MS + guessMs(text) / prefs.callouts.rate * (paces.get(paceKey(v)) ?? 1);
+// The length of the pack's clips for these parts, or null when it lacks one: an older pack has no start call.
+function packMs(parts) {
+  const keys = parts.flatMap(p => typeof p === "number" ? numberClips(p, pack.meta.clips) : p), spans = keys.map(k => pack.meta.clips[k]);
+  return spans.every(Boolean) ? spans.reduce((ms, [a, b]) => ms + (b - a) * 1000 / prefs.callouts.rate + 60, 50) : null;
+}
+const callMs = ({text, parts}, v) => v ? speechMs(text, v) : packMs(parts);
+// The call should end here, counted from zero: after it, so that "less than" the latest delay is true, but well before
+// the earliest start. With no earliest delay it ends before zero, and says a second more.
+const callEnd = min => min ? Math.min(min * 500, 600) : -500;
+// The calls that would do, the best first. known: the draw's zero is known, so the longest wait can be said.
+function startCalls(final, heat, {delay_min: min, delay_max: max}, known) {
+  const add = (a, b) => ({start: true, text: `${a.text} ${b.text}`, parts: [...a.parts, ...b.parts]});
+  const arm = {start: true, text: "Arm your quads.", parts: ["arm_quads"]};
+  const when = max <= 1 ? {text: "Starting now.", parts: ["starting_now"]} : {text: `Starting in less than ${min ? max : max + 1}.`, parts: ["starting_less", min ? max : max + 1]};
+  const who = final ? {text: "Final.", parts: ["final"]} : heat ? {text: `Heat ${heat}.`, parts: []} : null;
+  const calls = known ? [add(arm, when), arm] : [arm];
+  return [...calls.flatMap(c => who ? [add(who, c), c] : [c]), {start: true, text: arm.text, parts: [final ? "final_pilots_ready" : "pilots_ready"]}];
+}
+const canCall = () => prefs.callouts.on && (browserSpeaks() || !!pack);
+// How long the best call takes with the voice in use.
+function bestCallMs(calls) {
+  const v = canSpeak ? voice() : null;
+  for (const c of calls) { const ms = callMs(c, v); if (ms != null) return ms; }
+  return 0;
+}
+// Says the first call that is over by `end` (the timer's clock) when its turn comes, or none.
+function callStart(calls, end, key) {
+  callout({key: `${key}:start`, pick: v => calls.find(c => { const ms = callMs(c, v); return ms != null && timerNow() + ms <= end; })});
+}
+// Before this page's start is sent: how much later than drawn the round starts, in ms, to leave room for the call. Null: no call.
+function planStartCall(final, f, draw) {
+  startPlan = null;
+  if (!canCall()) return null;
+  const heat = heatsOn() && !final ? heatName(prefs.heatNext) : null, ms = bestCallMs(startCalls(final, heat, f, true));
+  startPlan = {draw, at: performance.now()};
+  return Math.max(0, Math.round((direct() ? SEE_MS : SEE_GATE_MS) + (trying ? TRIED_MS : 0) + ms - callEnd(f.delay_min)));
+}
+const callHeat = l => l && l !== calledHeat ? l : null;
+const lastEnd = (zero, min) => zero + (min ? min * 1000 - CALL_GAP_MS : -CALL_GAP_MS / 2);
+// A round is staged: its call, unless auto-start has called it already.
+function callStaged(rd) {
+  const f = fmtNow(), plan = startPlan, heat = callHeat(lineupOf(rd)?.l), key = roundKeyOf(session(), rd);
+  const called = autoCalled && rd.start >= autoCalled.next && rd.start - autoCalled.next < (f.delay_max + 3) * 1000;
+  startPlan = autoCalled = calledHeat = null; clearTimeout(startCallT);
+  if (called) return;
+  if (plan && performance.now() - plan.at < RACE_SENT_MS) {
+    const calls = startCalls(rd.final, heat, f, true), zero = rd.start - plan.draw, begin = zero + callEnd(f.delay_min) - bestCallMs(calls);
+    startCallT = setTimeout(callStart, Math.max(0, begin - timerNow()), calls, lastEnd(zero, f.delay_min), key);
+  } else callStart(startCalls(rd.final, heat, f, false), lastEnd(idleAt, f.delay_min), key);
+}
+// Auto-start counts down to the time it stages a round: the call is timed to it. Set anew on every answer.
+function cueAutoCall(S) {
+  clearTimeout(startCallT);
+  if (S.next == null || autoCalled?.next === S.next) return;
+  const f = fmtNow(), next = S.next, calls = () => startCalls(false, heatsOn() ? callHeat(heatName(prefs.heatNext)) : null, f, true);
+  startCallT = setTimeout(() => {
+    if (mode !== "race" || !canCall()) return;
+    autoCalled = {next}; callStart(calls(), lastEnd(next, f.delay_min), `${boot()}:${next}`);
+  }, Math.max(0, next + callEnd(f.delay_min) - bestCallMs(calls()) - timerNow()));
 }
 // Ten seconds before an automatic start: with heats which one, and who flies while that is quick to say.
 const MAX_NAMES_SAID = 4;
@@ -3638,7 +3725,7 @@ function raceSection() {
   if (S.reading) return `<section class="sec" id="s-start"><h2>Race</h2><p class="empty">${noChannelsYet()}</p></section>`;
   const num = (k, v, max, what, unit) => `<span class="inp num"><input type="number" min="0" max="${max}" step="1" value="${v}" data-rfmt="${k}" aria-label="${what}">${unit ? `<em>${unit}</em>` : ""}</span>`;
   return `<section class="sec" id="s-start"><h2>Race</h2><p>${S.local ? "Kept in this browser." : "Saved on the timer, the same for every phone."} Laps, minutes and rounds are set beside the race itself.</p>${S.local ? "" : `<p class="note bad" id="racelost" role="status">${esc(lostSay("race"))}</p>`}
-      ${group(srow("Start tone", "Sounds at a random moment after Start.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`),
+      ${group(srow("Start tone", "Sounds at a random moment after Start, once the callout is over.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`),
         S.local ? "" : srow("Shortest lap", "A pass sooner than this after the last one does not count.", num("min_lap_s", Math.round(f.min_lap_ms / 1000), 60, "Shortest lap", "s")))}
       <p class="note" id="racelock" hidden>Change these between rounds.</p></section>`;
 }
