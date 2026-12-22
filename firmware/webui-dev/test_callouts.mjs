@@ -521,6 +521,31 @@ const TESTS = {
     }
     same("a second Stop within that", quick, true);
   },
+  async "a finger on Starting…: Cancel start, back under it on a busy page, is not pressed"() {
+    const i = serve(), t = await open("starting", {mock: i, path: "?mode=race&quiet"}); await t.phone(); const main = act => t.js(`!!$("panel").querySelector(".main[data-act=${act}]:enabled") && performance.now() - mainAt > 800`);
+    await t.js(`command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=9&delay_max=9&auto=0")`); await until("the format", () => t.js("fmtNow().delay_max === 9"));
+    // Channels take 150 ms; the start is answered once the finger is down on Starting…, and the page is busy from when Cancel start is back.
+    await t.js(`{ const real = fetch, wait = ms => new Promise(r => setTimeout(r, ms)); let said = "";
+      window.fetch = async (u, o) => { const b = o?.body || ""; if (/cmd=slot/.test(b)) await wait(150); if (/cmd=start/.test(b)) { while (!window.down) await wait(5); await wait(50); } return real(u, o); };
+      document.addEventListener("pointerdown", e => { if (e.target.closest(".main")?.textContent === "Starting…") window.down = performance.now(); }, true);
+      document.addEventListener("click", e => { if (window.down) window.landed = e.target.closest(".main")?.dataset.act; }, true);
+      new MutationObserver(() => { const b = $("panel").querySelector(".main")?.textContent; if (b === said) return; if (b === "Cancel start" && said === "Starting…") { const t = performance.now(); while (performance.now() - t < 1300); } if (b === "Cancel start" && !window.shown) window.shown = performance.now(); said = b; }).observe($("panel"), {childList: true, subtree: true, characterData: true, attributes: true}); 0; }`);
+    let tried = false;
+    for (let n = 0; n < 8 && !tried; n++) {   // on a slow computer the second tap can come too late, or be over too soon
+      await until("Start", () => main("start")); await t.js("window.down = window.shown = window.landed = 0; flipUse(raceSeats()[0])"); const at = await t.touch("[data-act=start]");
+      await until("Starting…", () => t.js(`$("panel").querySelector(".main")?.textContent === "Starting…"`)); await t.touch(at, 250); await sleep(1700);
+      tried = await t.js(`landed === "abort" && down - shown < TURN_MS`); const on = await t.js("session().state");
+      if (tried) same("the start", on, "staged");
+      if (on === "staged") { await until("Cancel start", () => main("abort")); await t.touch("[data-act=abort]"); await until("idle", () => t.js("session().state === 'idle'")); }
+    }
+    same("a second tap that landed late", tried, true);
+    // A browser whose events have another clock: Start and Hold to stop work all the same.
+    for (const clock of ["Date.now()", "0"]) {
+      await t.js(`Object.defineProperty(Event.prototype, "timeStamp", {configurable: true, get: () => ${clock}}); command("cmd=start&delay=0")`); await until("the round", () => t.js("session().state === 'running'")); await sleep(800);
+      await t.touch("[data-hold=stop]", 1000); await until("held to stop", () => t.js("session().state === 'idle'"), 3000);
+      await until("Start", () => main("start")); await t.touch("[data-act=start]"); await until("the start", () => t.js("session().state === 'staged'"), 3000); await until("Cancel start", () => main("abort")); await t.touch("[data-act=abort]"); await until("idle", () => t.js("session().state === 'idle'"), 3000);
+    }
+  },
   async "a phone: laps on screen in a race with heats, whole lap lists, solid buttons, room for the notch, and Back in Settings"() {
     const t = await open("phone", {mock: serve(), path: "?mode=race&quiet"}); await t.phone(); const top = s => t.js(`document.querySelector("${s}").getBoundingClientRect().top + scrollY`);
     await t.js(`{ prefs.profiles = []; for (const n of "Anna,Erik,Maximilian Andersson,Jo,Christoffer Lind,Sara,Wolfgang-Amadeus Mzt,Bo,Gustav,Ali".split(",")) addPilot(n); savePrefs(); arrange(); renderTiming(); }`);

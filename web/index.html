@@ -2370,10 +2370,10 @@ const stepper = (attrs, val, what, least = false, most = false) => `<div class="
 // the screen: by when the finger came down, as a page that is busy hears of it late.
 const TURN_MS = 700;
 const meaning = el => el?.dataset.act || el?.dataset.hold || "";
-let mainIs = "", mainAt = -TURN_MS, pressOn = null, pressAt = 0, pressT = 0;
+let mainIs = "", mainAt = -TURN_MS, pressOn = null, pressAt = null, pressT = 0;   // pressAt: also when what was pressed had no meaning
 const lastPress = {};   // Practice's Stop and New session: when each was last pressed
 function misTap(el) {
-  const t = performance.now(), at = pressOn != null ? pressAt : t, a = meaning(el), again = ["pstop", "clear"].includes(a) && at - lastPress[a] < TURN_MS;
+  const t = performance.now(), at = pressAt ?? t, a = meaning(el), again = ["pstop", "clear"].includes(a) && at - lastPress[a] < TURN_MS;
   if (pressOn != null && pressOn !== a || el.matches("#panel .main") && at - mainAt < TURN_MS || again) return true;
   lastPress[a] = t; return false;
 }
@@ -5636,22 +5636,24 @@ document.addEventListener("change", e => {
   }
 });
 const HOLD_MS = 700;   // as the bar that fills the button
+// When a finger or key did it, which a busy page hears later; by the page's own clock where the browser's is another.
+const cameAt = e => { const now = performance.now(); return e.timeStamp <= now && now - e.timeStamp < 5000 ? e.timeStamp : now; };
 let holdT = 0, held = null;   // {el, at: when the finger came down}
 const HOLDS = {stop: () => stopRace("stop"), newsess: () => newSession()};
-function holdStart(e) { const h = e.target.closest?.("[data-hold]"); if (!h || h.disabled) return; unlockAudio(); letGo(); h.classList.add("holding"); held = {el: h, act: HOLDS[h.dataset.hold], at: e.timeStamp}; waitHold(HOLD_MS); }
+function holdStart(e) { const h = e.target.closest?.("[data-hold]"); if (!h || h.disabled) return; unlockAudio(); letGo(); h.classList.add("holding"); held = {el: h, act: HOLDS[h.dataset.hold], at: cameAt(e)}; waitHold(HOLD_MS); }
 // A page that was busy may not have heard yet that the finger is gone: then it waits a little more for that.
 function waitHold(ms) { const due = performance.now() + ms; holdT = setTimeout(() => performance.now() - due > 50 ? waitHold(100) : letGo(true), ms); }
 function letGo(done) { clearTimeout(holdT); const x = held; held = null; x?.el.classList.remove("holding"); if (x && done) x.act(); }
-const pressStart = e => { clearTimeout(pressT); pressAt = e.timeStamp; pressOn = meaning(e.target.closest?.("[data-act],[data-hold]")) || null; };
+const pressStart = e => { clearTimeout(pressT); pressAt = cameAt(e); pressOn = meaning(e.target.closest?.("[data-act],[data-hold]")) || null; };
 document.addEventListener("pointerdown", pressStart, true);
 document.addEventListener("keydown", e => { if (!e.repeat) pressStart(e); }, true);
-for (const ev of ["pointerup", "pointercancel", "keyup"]) document.addEventListener(ev, () => { clearTimeout(pressT); pressT = setTimeout(() => { pressOn = null; }, 500); }, true);   // its click comes after it
+for (const ev of ["pointerup", "pointercancel", "keyup"]) document.addEventListener(ev, () => { clearTimeout(pressT); pressT = setTimeout(() => { pressOn = pressAt = null; }, 500); }, true);   // its click comes after it
 document.addEventListener("pointerdown", holdStart);
 document.addEventListener("keydown", e => {
   if (!["Enter", " "].includes(e.key) || !e.target.closest?.("[data-hold]")) return;
   e.preventDefault(); if (!e.repeat) holdStart(e);
 });
-for (const ev of ["pointerup", "pointercancel", "keyup", "focusout"]) document.addEventListener(ev, e => letGo(/up$/.test(ev) && held && e.timeStamp - held.at >= HOLD_MS), true);
+for (const ev of ["pointerup", "pointercancel", "keyup", "focusout"]) document.addEventListener(ev, e => letGo(/up$/.test(ev) && held && cameAt(e) - held.at >= HOLD_MS), true);
 new ResizeObserver(() => { if (view === "timing" && mode === "practice") placeKnob("rankseg", `[data-rank="${rankBy}"]`); }).observe($("main"));
 
 render();
