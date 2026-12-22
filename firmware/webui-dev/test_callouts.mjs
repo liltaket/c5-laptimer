@@ -1,4 +1,4 @@
-// Browser test of the spoken callouts: each is heard once. It runs web/index.html in headless Chrome against
+// Browser test of the spoken callouts, each heard once, and of when the page sends channels. It runs web/index.html in headless Chrome against
 // mock_server.py, with a stand-in for the browser's speech that behaves as Chrome's was measured to: tabs are
 // played one after the other, and a voice that needs the internet gives no event at all without it.
 //
@@ -121,6 +121,16 @@ async function racer(host, {min = 2, max = 5, args = [], random, pace = 1, ...re
   await until("silence", () => t.js("!trying")).catch(() => {}); await t.js("HEARD.length = TIMES.length = SENT.length = 0");
   return t;
 }
+// Anna on R1 and Erik on R2, the other channels off; SENT has the commands from then on.
+async function twoPilots(host, path) {
+  const t = await open(host, {mock: serve(), path}); await t.tap();
+  for (let i = 0; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=${+(i < 2)}&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
+  await until("two channels", () => t.js("seatsOn().join() === '0,1'"));
+  await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = null; addPilot("Anna"); addPilot("Erik"); savePrefs(); arrange(); }`);
+  await t.js(`{ const send = command; window.SENT = []; command = body => { SENT.push(body); return send(body); }; }`);
+  return t;
+}
+const slotsSent = t => t.js("SENT.filter(x => /cmd=slot/.test(x)).length");
 const tone = (t, ms = 16000) => until("the tone", () => t.js(`TIMES.some(x => x[0] === "tone") && TIMES`), ms);
 const lap = `{seat: 0, id: "", name: "Bruno", ms: 12400, key: "lap"}`;
 const said = list => list.filter(x => x !== "chime");
@@ -275,6 +285,25 @@ const TESTS = {
     await until("the call", () => t.js("TIMES.some(x => /In less/.test(x[0]))"), 45000); await t.js(`command("cmd=format&auto=0")`); await sleep(5000);
     const last = (await t.js("TIMES")).map(x => x[0]); same("last", last.at(-2), "Start cancelled"); same("tone", last.includes("tone"), false);
   },
+  async "channels: a change during LiveTime's race goes out when it is over"() {
+    const t = await twoPilots("livetime", "?mode=practice&quiet"), race = on => t.js(`fetch("/mock/laprf?client=1&race=${on}", {method: "POST"}).then(() => 1)`);
+    await race(2); await until("LiveTime's race", () => t.js("st.timer.laprf.race === 2"));
+    await t.js(`profile(prefs.seatProfiles[0]).here = false; addPilot("Tim").seat = 2; pilotsChanged()`); await sleep(1500);
+    await t.js("toPractice()"); await t.js(`mode = "race"; startRace(false).then(() => { mode = "practice"; })`); await sleep(1500);
+    same("sent during the race", await t.js("SENT"), []); same("on", await t.js("seatsOn()"), [0, 1]);
+    await race(0); await until("the change", () => t.js("seatsOn().join() === '1,2'"));
+  },
+  async "channels: a pilot who comes during auto-start is in the race from the next Start"() {
+    const t = await twoPilots("autoadd", "?mode=race&quiet"), flew = n => t.js(`Object.values(lineupOf(session().rounds.find(r => r.n === ${n})).s).map(p => p.name)`);
+    const waiting = n => until(`the wait after round ${n}`, () => t.js(`session().state === "waiting" && session().rounds.at(-1).n === ${n}`), 40000);
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=1&delay_max=1&auto=11")`); await until("the format", () => t.js("st.race.format.auto === 11"));
+    await t.js("startRace(false)"); await until("round 1", () => t.js(`session().state === "running"`));
+    await t.js(`addPilot("Tim"); pilotsChanged(); renderTiming()`); const says = () => t.js(`$("heats").textContent`);
+    same("said", await says(), "Tim is not in the race until you press Start: R3 is off on the timer.");
+    await waiting(1); await waiting(2); same("round 2", await flew(2), ["Anna", "Erik"]); same("channels sent", await slotsSent(t), 0);
+    await t.js("startRace(false)"); await until("round 3", () => t.js(`session().rounds.at(-1).n === 3 && session().state === "running"`));
+    same("round 3", await flew(3), ["Anna", "Erik", "Tim"]); same("said then", await says(), ""); same("channels sent then", await slotsSent(t), 1);
+  },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
     for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
@@ -315,4 +344,4 @@ try {
   const gone = new Promise(r => chrome.once("exit", r)); chrome.kill(); mocks.forEach(m => m.kill()); servers.forEach(s => { s.close(); s.closeAllConnections(); }); await gone;
   rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
 }
-console.log(failed ? `${failed} failed` : "All callout tests passed"); process.exit(failed ? 1 : 0);
+console.log(failed ? `${failed} failed` : "All page tests passed"); process.exit(failed ? 1 : 0);

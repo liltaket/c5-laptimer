@@ -832,6 +832,7 @@ button,a,input,select,.row{touch-action:manipulation}
 .t-ch{position:relative;z-index:2;display:flex;flex:none} .t-ch select{position:absolute;inset:-9px -6px;width:calc(100% + 12px);opacity:0;font-size:16px;cursor:pointer}
 .t-ch .chip::after{content:"";width:4px;height:4px;margin:-2px 0 0 5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);opacity:.75}
 .t-ch:has(:focus-visible) .chip{outline:2px solid var(--ink);outline-offset:2px}
+@container (max-width:200px){.tile .t-head{gap:8px} .tile .t-head > b{font-size:15px}}
 .off > :not(.t-open,.t-head),.prow.off > :not(.pos,.pwho){opacity:.4}
 .t-pos{margin-left:auto;font-size:15px;font-weight:600;color:var(--ink-3);letter-spacing:-.01em}
 .t-pos.p1{color:var(--ink)}
@@ -873,7 +874,8 @@ button,a,input,select,.row{touch-action:manipulation}
 /* the others, small under the large one */
 .minis{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:12px} .minis:is([data-n="1"],[data-n="2"],[data-n="3"],[data-n="4"]){grid-template-columns:repeat(4,minmax(0,1fr))} .minis[data-n="5"]{grid-template-columns:repeat(5,minmax(0,1fr))} .minis[data-n="6"]{grid-template-columns:repeat(6,minmax(0,1fr))}
 .mini{min-width:0;padding:11px 11px 14px;border:1px solid var(--line);border-radius:14px;background:var(--bg);text-align:left;cursor:zoom-in}
-.mini .t-head{gap:7px} .mini .t-head > b{font-size:13.5px} .mini .t-pos{font-size:12.5px} .mini > b{display:block;margin:7px 0 9px;font-size:27px;font-weight:600;letter-spacing:-.04em;line-height:1.1} .mini .pace{display:block;height:4px} .mini .pace .mark{top:-3px;bottom:-3px}
+.mini .t-head{flex-wrap:wrap;height:auto;gap:7px} .mini .t-head > b{order:1;flex:0 0 100%;font-size:13.5px} .mini .t-pos{font-size:12.5px}   /* the name has a line of its own */
+.mini > b{display:block;margin:3px 0 9px;font-size:27px;font-weight:600;letter-spacing:-.04em;line-height:1.1} .mini .pace{display:block;height:4px} .mini .pace .mark{top:-3px;bottom:-3px}
 @container (max-width:780px){.minis{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
 .mini.hit{animation:flash 1.2s ease-out}
 #pbody{scroll-margin-top:72px} .pgrid + .pcols{margin-top:10px}
@@ -935,7 +937,7 @@ button,a,input,select,.row{touch-action:manipulation}
   .sb-acts .btn{width:100%}
   .race .sb-clock{max-width:100%} .race .sb-clock b{font-size:52px} .race .sb-clock b.w{font-size:34px}
   .race .sb-clock:has(.w){flex:1 0 100%}
-  .race .sb-acts{flex-wrap:wrap} .race .sb-acts > .rules{flex:1 1 auto} .race .sb-acts .cta{width:100%;padding:0 12px}
+  .race .sb-acts{flex-wrap:wrap} .race .sb-acts > .rules{flex:1 1 auto} .race .sb-acts .cta{width:100%;padding:0 12px} .race .sb-acts > .halt{flex:1 1 auto;width:auto}
   /* the next step stays over the tab bar, whatever is scrolled to */
   .race .sb-acts > .main{position:fixed;z-index:19;left:16px;bottom:calc(68px + env(safe-area-inset-bottom));width:calc(100% - 32px)} .race .sb-acts > .main:not(.go){background:var(--bg)}
   body:has(.race .main) .toast,body:has(.race .main) .banner{bottom:calc(130px + env(safe-area-inset-bottom))}
@@ -1468,21 +1470,23 @@ function takeSeat(id, seat) {
 // ---------- the timer's channels for Practice and for a race ----------
 // They can differ, and only what someone does on this page sends them: Practice's when the pilots change, and when
 // Practice is opened after a race; the race's at Start, which waits until the timer has them. Never while a round is
-// on or auto-start counts down. A page that was only opened sends nothing: it says what is off instead.
+// on, here or in LiveTime; while auto-start counts down only at Start. A page that was only opened sends nothing: it
+// says what is off instead.
 const PUSH_MS = 500, touched = new Set();   // channels that got or lost their pilot here, until the timer has heard
 let touchedAt = 0, startWait = false;       // startWait: Start was pressed, and the race's channels are on their way
 let seatWay = null, seatLine = Promise.resolve();   // the channels being sent: one set at a time
-const seatsLocked = () => { const s = session().state; return busyState(s) || s === "waiting"; };
+const inRound = () => busyState(session().state) || !!st?.timer?.laprf?.race;   // a round here, or LiveTime's
+const racing = () => inRound() || session().state === "waiting";
 // What differs from these channels on, the others off.
 const jobsFor = seats => { const f = mhzFor(seats); return slotsNow().flatMap((s, i) => { const on = seats.includes(i); return on !== s.on || on && f[i] !== s.mhz ? [{i, on, mhz: on ? f[i] : s.mhz}] : []; }); };
-// Sends channels, [{i, on, mhz}], once those before are through. True when the timer has them all.
+// Sends channels, [{i, on, mhz}], once those before are through, until a round starts. True when the timer has them all.
 function sendSeats(jobsNow) {
   return seatLine = seatLine.then(async () => {
     const jobs = jobsNow().sort((a, b) => a.on - b.on), has = ({i, on, mhz}) => { const x = slotsNow()[i]; return !!x && x.on === on && (!on || x.mhz === mhz); };
     if (!jobs.length) return true;
     seatWay = jobs; seatsMoved();
     const good = await (async () => {
-      try { for (const {i, on, mhz} of jobs) await command(`cmd=slot&seat=${i}&on=${+on}&mhz=${mhz}&t=${st.slots[i].t}`); } catch (e) { return false; }   // command() says why
+      try { for (const {i, on, mhz} of jobs) { if (inRound()) return false; await command(`cmd=slot&seat=${i}&on=${+on}&mhz=${mhz}&t=${st.slots[i].t}`); } } catch (e) { return false; }   // command() says why
       return new Promise(end => watch("seat", () => jobs.every(has), end, jobs.map(j => j.i)));
     })();
     seatWay = null; seatsMoved(); return good;
@@ -1493,13 +1497,13 @@ function seatsMoved() { if (view === "timing") { if (mode === "race") renderPane
 function pushSeats() {
   if (!touched.size) return;
   if (prefs.raced) return touched.clear();   // Practice's go out as a whole when it is opened
-  if (seatWay || !st?.slots || !online() || seatsLocked() || performance.now() - touchedAt < PUSH_MS - 50) return;
+  if (seatWay || !st?.slots || !online() || racing() || performance.now() - touchedAt < PUSH_MS - 50) return;
   const at = touchedAt, mine = new Set(touched);
-  sendSeats(() => jobsFor(practiceSeats()).filter(j => mine.has(j.i))).then(() => { if (at === touchedAt) { touched.clear(); seatsMoved(); } });
+  sendSeats(() => jobsFor(practiceSeats()).filter(j => mine.has(j.i))).then(() => { if (at === touchedAt && !inRound()) { touched.clear(); seatsMoved(); } });
 }
 // Practice's channels, all of them.
 async function toPractice() {
-  if (!st?.slots || !online() || seatsLocked()) return;
+  if (!st?.slots || !online() || racing()) return;
   const good = await sendSeats(() => jobsFor(practiceSeats()));
   if (prefs.raced) { if (good) prefs.raced = null; else Object.assign(prefs.raced, {on: seatsOn(), at: Date.now()}); savePrefs(); seatsMoved(); }
 }
@@ -1517,9 +1521,11 @@ async function toRace() {
 const seatPilot = (seat, mhz = slotsNow()[seat].mhz) => ({seat, on: !!slotsNow()[seat].on, mhz, name: prefs.names[seat], id: prefs.seatProfiles[seat], key: prefs.seatProfiles[seat] || `s${seat}`});
 // In Practice: everyone with a channel, also when the timer has it off, and the channels without a name.
 const practicePilots = () => { const seats = practiceSeats(), f = mhzFor(seats); return seats.map(i => seatPilot(i, f[i])); };
-// The line-up of a heat, as a round keeps it. With one heat a channel without a name flies too.
+// The race's channels that are off while auto-start or a round runs: they stay off until someone presses Start.
+const missing = () => { const s = session().state; return busyState(s) || s === "waiting" ? raceSeats().filter(i => !slotsNow()[i].on) : []; };
+// The line-up of a heat, as a round keeps it: those the timer hears. With one heat a channel without a name flies too.
 function heatWho(h) {
-  const seats = raceSeats(), f = mhzFor(seats), own = practiceSeats(), who = {};
+  const all = raceSeats(), f = mhzFor(all), deaf = missing(), seats = all.filter(i => !deaf.includes(i)), own = practiceSeats(), who = {};
   for (const s of seats) {
     const id = prefs.heats?.[h]?.[s];
     if (id) who[s] = {id, name: profile(id)?.name || chName(f[s]), mhz: f[s]};
@@ -1661,7 +1667,11 @@ function renderHeats() {
   const S = session(), busy = busyState(S.state), locked = busy || S.state === "waiting" || startWait, here = hereNow().length;
   if (!st?.slots || S.reading) return morph(box, "");
   if (locked) moving = null;
-  morph(box, (locked ? "" : raceSetup(here)) + (here && (heatsOn() || !locked) ? heatRows(S, busy) : ""));
+  morph(box, (locked ? missSay() : raceSetup(here)) + (here && (heatsOn() || !locked) ? heatRows(S, busy) : ""));
+}
+function missSay() {
+  const off = missing(), ids = off.flatMap(s => prefs.heats.flatMap(x => x[s] || [])); if (!ids.length) return "";
+  return `<p class="rsay" role="status"><b>${esc(andList(ids.map(id => profile(id)?.name)))}</b> ${ids.length > 1 ? "are" : "is"} not in the race until you press Start: ${andList(off.map(i => label(mhzFor(raceSeats())[i])))} ${off.length > 1 ? "are" : "is"} off on the timer.</p>`;
 }
 function raceSetup(here) {
   const use = raceSeats(), n = prefs.heats.length, least = heatsLeast();
@@ -1895,12 +1905,12 @@ function raceCommand(body, meta = {}) {
   });   // command() shows why
 }
 async function startRace(final) {
-  if (startWait) return;
+  if (startWait || inRound()) return;
   unlockAudio(); roundSel = null; racePop = null; moving = null;
   if (jobsFor(raceSeats()).length) { startWait = true; renderTiming(); }
   const good = await toRace();   // the race's channels first: the start does not go out before the timer has them
   if (startWait) { startWait = false; if (view === "timing" && mode === "race") renderTiming(); }
-  if (!good || mode !== "race" || busyState(session().state) || !online()) return;
+  if (!good || mode !== "race" || inRound() || !online()) return;
   planRound();
   const f = fmtNow(), local = session().local, ms = planStartCall(final, f) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
   const delay = ms != null ? `&delay=${ms}` : "";   // no call and no older timer: the timer draws
@@ -2454,7 +2464,7 @@ function lapList(r) {
 function fillPilot(el, r, hit) {
   const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => { const c = f(k); if (c && c.textContent !== String(txt)) c.textContent = txt; };
   const [dl, dlc] = deltaOf(r);
-  const off = !r.p.on && (seatWay || touched.size && !seatsLocked() ? el.classList.contains("prow") ? "…" : "Setting…" : "Off");   // the timer has the channel off
+  const off = !r.p.on && (seatWay || touched.size && !racing() ? el.classList.contains("prow") ? "…" : "Setting…" : "Off");   // the timer has the channel off
   put("pos", off || (el.classList.contains("prow") ? r.pos || "–" : r.pos ? `P${r.pos}` : "")); el.classList.toggle("off", !!off); put("n", r.n); put("last", sec(r.last)); put("dl", dl); put("cur", r.cur != null ? sec1(r.cur) : "–");
   put("best", sec(r.best)); put("avg", sec(r.avg)); put("best3", r.best3 ? sec(r.best3) : "–");
   if (f("dl")) f("dl").className = `dl t ${dlc}`;
@@ -2501,9 +2511,9 @@ function fillSpot(v) {
 const andList = a => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`;
 // What the timer's channels lack for Practice, and what does something about it.
 function offSay() {
-  const off = practicePilots().filter(p => p.id && !p.on); if (!off.length || seatWay || touched.size && !seatsLocked()) return esc(lostSay("seat"));
+  const off = practicePilots().filter(p => p.id && !p.on); if (!off.length || seatWay || touched.size && !racing()) return esc(lostSay("seat"));
   const who = esc(andList(off.map(p => p.name))), are = off.length > 1 ? "are" : "is";
-  return seatsLocked() ? `The race has the channels: ${who} ${are} not timed here until it is over.`
+  return racing() ? `The race has the channels: ${who} ${are} not timed here until it is over.`
     : `${esc(lostSay("seat"))} ${andList(off.map(p => label(p.mhz)))} ${are} off on the timer, so ${who} ${are} not timed. <button class="lnk" data-act="seatson" ${online() ? "" : "disabled"}>Turn on</button>`;
 }
 // One pilot large, with all their laps, and the others small below; the same pilot again: everyone alike.
@@ -3985,7 +3995,6 @@ const detEdit = {};   // "sens", "drop", "3.sens"…: a value set here until the
 const detUnsent = new Set();   // the keys of detEdit still to send: kept even when the timer's last report has the same value
 let detSendT = 0, detFine = false;   // detFine: its fine tuning is unfolded
 const DET_STEP = {sens: DB, drop: DB / 2}, DET_RANGE = {sens: [64, 2560], drop: [16, 2048]};
-const racing = () => busyState(session().state) || session().state === "waiting" || !!st?.timer?.laprf?.race;   // a round here, or LiveTime's
 const detCalibrating = () => !!st?.detect && (st.slots || []).some((x, i) => x.on && ["floor", "fly"].includes(st.detect.seats[i]?.cal));
 // A shared value (seat null) or a seat's own: the one set here, else the timer's.
 function detVal(k, seat) {
@@ -4901,7 +4910,7 @@ async function loadTimer() {
 // The timer's settings forms, sent like a form.
 const post = (path, data) => api(path, new URLSearchParams(data).toString());
 async function saveChannels() {
-  if (seatsLocked()) return toast("Channels cannot change during a race");
+  if (racing()) return toast("Channels cannot change during a race");
   const jobs = draft.map((d, i) => ({d, i})).filter(({i}) => seatEdited(i));
   const bad = jobs.find(({d}) => d.on && (d.mhz < MIN_MHZ || d.mhz > MAX_MHZ));
   if (bad) { toast(`Channel ${bad.i + 1}: ${bad.d.mhz} MHz is outside ${MIN_MHZ}-${MAX_MHZ}`); return; }
