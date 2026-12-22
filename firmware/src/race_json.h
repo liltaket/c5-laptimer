@@ -12,6 +12,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "race_logic.h"
 
@@ -28,5 +29,16 @@ constexpr size_t kPartCap = 256;   // always fits any of them
 // min_lap_ms, rank; what is left out stays as in f. Null if f is now valid,
 // else why not (a fixed text, safe in JSON).
 const char* fromForm(const char* form, racelogic::Format& f);
+
+// cmd=start's by: the last moment the start may be carried out, in ms on the
+// timer's clock (timer.now, which wraps at 2^32); one held up on its way does
+// not begin a round nobody expects. nowMs is that clock now. Null if there is
+// time left (in leftMs, kNoLimit without a by), else why not. A by further
+// ahead than kStartAheadMs is refused too: it is from before a restart.
+constexpr uint32_t kStartAheadMs = 30000;
+constexpr const char* kTooLate = "the start came too late";
+constexpr const char* kOtherClock = "the start's time does not fit the timer's clock: press Start again";
+constexpr uint32_t kNoLimit = UINT32_MAX;
+const char* startBy(const char* form, uint32_t nowMs, uint32_t* leftMs);
 
 }  // namespace racejson

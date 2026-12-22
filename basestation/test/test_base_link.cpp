@@ -285,6 +285,77 @@ static void testCommandExpires() {
     CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm the race start\""));
 }
 
+// A start with a last moment (by): none after it, wherever it was held up.
+static void testStartBy() {
+    int status;
+    char form[64];
+    auto by = [&](Air& a, int ms) {   // ms from now, on the clock the page is told
+        std::string s = a.api("GET", "/api/state", "");
+        size_t at = s.find("\"now\":");
+        unsigned long now = at == std::string::npos ? 0 : strtoul(s.c_str() + at + 6, nullptr, 10);
+        snprintf(form, sizeof form, "cmd=start&delay=2000&by=%lu", now + ms);
+        return form;
+    };
+    {
+        Timer t(61);
+        Air a(&t);
+        CHECK(has(a.api("POST", "/api/cmd", by(a, 8000), &status), "does not fit") && status == 400);   // no timer heard
+        a.run(1500);
+        // Held up between the page and the base station.
+        CHECK(has(a.api("POST", "/api/cmd", by(a, -500), &status), "too late") && status == 400);
+        CHECK(has(a.api("POST", "/api/cmd", by(a, 60000)), "press Start again\"}"));   // the clock of an earlier start
+        a.run(1000);
+        CHECK(t.starts == 0 && a.link.pendingCommands() == 0);
+        CHECK(has(a.api("POST", "/api/cmd", by(a, 8000)), "\"ok\":true"));
+        a.run(500);
+        CHECK(t.starts == 1 && t.lastDelay == 2000);
+    }
+    // Held up in the queue: none is carried out after its last moment, and
+    // it is told as not confirmed, whenever the link comes back.
+    for (air::Modulation m : {kFast, air::kModulation}) {
+        unsigned early = 0, late = 0;
+        for (unsigned k = 0; k < 130; ++k) {
+            // The link comes back at any time up to past the last moment,
+            // which falls anywhere in a cycle of polls.
+            const uint32_t limit = 1500 + 37 * k % 500, gone = 20 * k * limit / 2000;
+            Timer t(62);
+            Air a(&t, m);
+            a.run(4000);
+            a.loseUp = true;
+            CHECK(has(a.api("POST", "/api/cmd", by(a, (int)limit)), "\"ok\":true"));
+            const uint32_t last = a.now + limit;
+            uint32_t at = 0;
+            for (uint32_t i = 0; i < 4000; ++i) {
+                if (i == gone) a.loseUp = false;
+                a.run(1);
+                if (t.starts && !at) at = a.now;
+            }
+            CHECK(!at || at <= last);
+            ++(at ? early : late);
+            if (!at) CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm the race start\""));
+            CHECK(t.starts <= 1);
+            a.run(1500);
+            CHECK(t.starts == (at ? 1 : 0) && a.link.pendingCommands() == 0);
+        }
+        CHECK(early > 60 && late > 25);
+    }
+    // The timer restarts while one waits: it was not for the new start. One
+    // without a last moment is carried out as before.
+    for (bool limit : {true, false}) {
+        Timer t1(63), t2(64);
+        Air a(&t1);
+        a.run(1500);
+        a.loseUp = true;
+        CHECK(has(a.api("POST", "/api/cmd", limit ? by(a, 8000) : "cmd=start&delay=2000"), "\"ok\":true"));
+        a.run(300);
+        a.timer = &t2;
+        a.loseUp = false;
+        a.run(3000);
+        CHECK(a.link.boot() == 64 && t1.starts == 0 && t2.starts == (limit ? 0 : 1));
+        CHECK(a.link.failedCommands() == (limit ? 1u : 0u) && a.link.pendingCommands() == 0);
+    }
+}
+
 static void testTimerRestart() {
     Timer t1(100);
     Air a(&t1);
@@ -1647,6 +1718,7 @@ int main() {
     testPassesArriveOnceInOrder();
     testCommandsOnceWithLoss();
     testCommandExpires();
+    testStartBy();
     testTimerRestart();
     testApiRefusals();
     testManyPasses();

@@ -16,10 +16,11 @@
 //                             [&gps_sleep=0|1], what is left out unchanged
 //                             (firmware/src/saving_logic.h) |
 //                             cmd=start[&delay=ms][&final=1&laps=1-50]
-//                             (without delay the timer's format's random
-//                             one) | cmd=format&... | cmd=session |
+//                             [&by=] (without delay the timer's format's
+//                             random one; by is the last moment for it on
+//                             the timer's clock) | cmd=format&... |
+//                             cmd=session (all three firmware/src/race_json.h) |
 //                             cmd=restart (the timer; not while a race runs)
-//                             (firmware/src/race_json.h)
 //
 // cmd.error says why the last command of a kind was not carried out: the
 // timer did not confirm it, or refused it (an older timer does not say so).
@@ -152,7 +153,10 @@ public:
     // starts and stops, and update commands (ota_update.h), go ahead of
     // seat reads and changes not sent yet.
     // page: from the page, which cmd.error tells when it is not carried out.
-    bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs, bool page = false);
+    // leftMs: not sent later than that, nor to the timer after a restart
+    // (racejson::kNoLimit: up to kCmdExpireMs).
+    bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs, bool page = false,
+                 uint32_t leftMs = UINT32_MAX);
 
     // A firmware update (ota_update.h). While paused the link sends no polls
     // (the update has the air); while quiet it reads no seats by itself
@@ -234,7 +238,9 @@ private:
         uint8_t cmd, seq, argLen;
         uint8_t args[gate::kMaxArgs];
         uint32_t queuedMs;
+        uint32_t lifeMs;   // not sent later than this after queuedMs
         bool page;
+        bool thisBoot;     // not for the timer once it has restarted
     };
 
     void store(const gate::Pass& p);

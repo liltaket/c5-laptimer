@@ -298,7 +298,8 @@ public:
     // base station that has just started (it names no boot) gets the passes
     // still kept once more; while a race runs only those from raceFromMs
     // on, the last before it and any no base station has had, so that a new pass does not wait
-    // behind the old. The status says so (olderKept).
+    // behind the old. The status says so (olderKept). A race start naming
+    // another boot is not carried out.
     bool accept(const Poll& p, const uint32_t* raceFromMs = nullptr);
     // Whether the reply to p can be the one its command asks for: else the
     // command is not done yet, and the base station sends it again.

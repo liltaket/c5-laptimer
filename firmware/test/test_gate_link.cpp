@@ -397,6 +397,14 @@ static void testRefusalAndHealth() {
 
 // Waiting passes go before the race session: the command is not done until
 // its own reply goes out.
+// A start on its way while the timer restarted is not for the new start.
+static void testStartOfOtherBoot() {
+    Station st(kDefaultNet, 42);
+    CHECK(!st.accept(poll(41, 0, 5, kCmdRaceStart)));
+    CHECK(st.accept(poll(42, 0, 5, kCmdRaceStart)));
+    CHECK(st.accept(poll(41, 0, 5, kCmdRaceStop)));   // the others as before
+}
+
 static void testPassesBeforeRace() {
     Station st(kDefaultNet, 5);
     State s;
@@ -627,6 +635,7 @@ int main() {
     testSlots();
     testPower();
     testRefusalAndHealth();
+    testStartOfOtherBoot();
     testPassesBeforeRace();
     testKeptPassesAgain();
     testGps();

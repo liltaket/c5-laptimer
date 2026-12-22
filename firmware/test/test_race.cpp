@@ -279,8 +279,34 @@ static void json() {
     CHECK(!racejson::fromForm("cmd=format&holeshot=0&laps=10", f) && !f.holeshot && f.laps == 10);
 }
 
+// The last moment for a start, on the timer's clock.
+static void startBy() {
+    uint32_t left = 0;
+    auto why = [&](const char* form, uint32_t now) { return racejson::startBy(form, now, &left); };
+    auto is = [&](const char* form, uint32_t now, const char* text) {
+        const char* w = why(form, now);
+        return w && !strcmp(w, text);
+    };
+    CHECK(!why("cmd=start&delay=3000", 5000) && left == racejson::kNoLimit);   // an older page
+    CHECK(!why("cmd=start&by=13000", 5000) && left == 8000);
+    CHECK(!why("cmd=start&by=13000&delay=0", 13000) && left == 0);
+    CHECK(is("cmd=start&by=13000", 13001, racejson::kTooLate));
+    CHECK(is("cmd=start&by=13000", 40000000, racejson::kTooLate));
+    // The clock wraps after 49.7 days, and passes 2^31 halfway there.
+    CHECK(!why("cmd=start&by=4000", 4294963296u) && left == 8000);
+    CHECK(is("cmd=start&by=4294967295", 10, racejson::kTooLate));
+    CHECK(!why("cmd=start&by=2147487648", 2147479648u) && left == 8000);
+    // The timer restarted: its clock is far behind the one it was meant for.
+    CHECK(is("cmd=start&by=3600000", 4000, racejson::kOtherClock));
+    CHECK(!why("cmd=start&by=30000", 0) && is("cmd=start&by=30001", 0, racejson::kOtherClock));
+    const char* const kBad[] = {"by=", "by=-1", "by=1e4", "by=5000.5", "by=4294967296", "by=99999999999999"};
+    for (const char* bad : kBad)
+        CHECK(why(bad, 5000) && !is(bad, 5000, racejson::kTooLate) && left == racejson::kNoLimit);
+}
+
 int main() {
     json();
+    startBy();
     formats();
     lapsRound();
     noHoleshot();

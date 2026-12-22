@@ -271,7 +271,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     }
     // A command the timer has not confirmed in time is given up: carried
     // out late, a race start would be worse than not at all.
-    while (cmdCount_ && nowMs - cmds_[0].queuedMs > kCmdExpireMs) {
+    while (cmdCount_ && nowMs - cmds_[0].queuedMs > cmds_[0].lifeMs) {
         if (cmds_[0].page) commandFailed(kindOf(cmds_[0].cmd, cmds_[0].args), gate::Refusal::None);
         popCommand();
     }
@@ -391,7 +391,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
 
     if (r.boot != boot_) {
         // A timer start (or the first reply): its passes count from 1, and
-        // its last command number tells where ours go on.
+        // its last command number tells where ours go on. A start with a last
+        // moment on the old clock is not for this one.
         passesFrom1_ = boot_ != 0;
         boot_ = r.boot;
         lastId_ = 0;
@@ -414,7 +415,16 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         utcMs_ = 0;
         dirCount_ = dirNext_ = 0;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
-        for (unsigned i = 0; i < cmdCount_; ++i) cmds_[i].seq = 0;
+        unsigned kept = 0;
+        for (unsigned i = 0; i < cmdCount_; ++i) {
+            if (cmds_[i].thisBoot) {
+                commandFailed(kindOf(cmds_[i].cmd, cmds_[i].args), gate::Refusal::None);
+                continue;
+            }
+            cmds_[kept] = cmds_[i];
+            cmds_[kept++].seq = 0;
+        }
+        cmdCount_ = kept;
         if (!quiet_) {
             uint8_t page = 0;
             command(gate::kCmdGetSlots, &page, 1, nowMs);
@@ -524,7 +534,7 @@ bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
     return true;
 }
 
-bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bool page) {
+bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bool page, uint32_t leftMs) {
     nowMs = latest(nowMs);
     if (cmdCount_ == kCmds || n > gate::kMaxArgs) return false;
     // A race command goes ahead of seat reads and changes not sent yet, in
@@ -547,7 +557,9 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.argLen = n;
     if (n) memcpy(q.args, args, n);
     q.queuedMs = nowMs;
+    q.lifeMs = leftMs < kCmdExpireMs ? leftMs : kCmdExpireMs;
     q.page = page;
+    q.thisBoot = leftMs != racejson::kNoLimit;
     lastCmdMs_ = nowMs;
     haveCmdMs_ = true;
     return true;
@@ -576,11 +588,22 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
             return error("a final needs laps 1-50", out, cap, len);
         if (final && !raceFormat()) return error("the timer runs no finals (older firmware)", out, cap, len);
         if (lapRFRace_) return error("a LapRF client (LiveTime) runs a race", out, cap, len);
+        uint32_t left;
+        if (const char* why = racejson::startBy(form, timerMs_ + (nowMs - timerAtMs_), &left))
+            return error(why, out, cap, len);
+        if (left != racejson::kNoLimit) {
+            if (!haveStatus_) return error(racejson::kOtherClock, out, cap, len);
+            // Sent only while it still arrives in time: a poll is on the air
+            // no longer than the longest reply.
+            uint32_t airMs = replyWaitMs_ - kReplyTurnMs;
+            if (left < airMs) return error(racejson::kTooLate, out, cap, len);
+            left -= airMs;
+        }
         // Always an explicit delay, which every timer takes: the format's
         // random one, or the default format's from an older timer.
         if (delay < 0) delay = racelogic::delayFor(raceFormat() ? *raceFormat() : racelogic::Format(), random());
         uint8_t a[3] = {(uint8_t)delay, (uint8_t)(delay >> 8), (uint8_t)laps};
-        ok = command(gate::kCmdRaceStart, a, final ? 3 : 2, nowMs, true);
+        ok = command(gate::kCmdRaceStart, a, final ? 3 : 2, nowMs, true, left);
     } else if (!strcmp(name, "format")) {
         if (!raceFormat()) return error("the timer's race format is not known yet", out, cap, len);
         if (roundOn()) return error("a round is staged or runs: stop it first", out, cap, len);

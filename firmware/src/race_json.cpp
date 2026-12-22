@@ -91,4 +91,21 @@ const char* fromForm(const char* form, racelogic::Format& f) {
     return nullptr;
 }
 
+const char* startBy(const char* form, uint32_t nowMs, uint32_t* leftMs) {
+    *leftMs = kNoLimit;
+    char given[16];
+    if (!form::text(form, "by", given, sizeof given)) return nullptr;
+    // Not form::integer: a long has 31 bits on the timer, its clock 32.
+    uint64_t by = 0;
+    size_t n = strlen(given);
+    if (!n || strspn(given, "0123456789") != n) return "by must be a time on the timer's clock";
+    for (size_t i = 0; i < n; ++i) by = by * 10 + (uint64_t)(given[i] - '0');
+    if (by > UINT32_MAX) return "by must be a time on the timer's clock";
+    int32_t left = (int32_t)((uint32_t)by - nowMs);
+    if (left < 0) return kTooLate;
+    if ((uint32_t)left > kStartAheadMs) return kOtherClock;
+    *leftMs = (uint32_t)left;
+    return nullptr;
+}
+
 }  // namespace racejson
