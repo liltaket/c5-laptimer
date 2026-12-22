@@ -4137,19 +4137,20 @@ function renderRaceLocks() {
   if ($("racelost")) $("racelost").textContent = lostSay("race");
   renderUpdate();
 }
+const ownLamps = l => alike(l.pilot?.map(c => c.toUpperCase()), LAMPS);   // the timer flashes this page's colours
 function timerSections() {
   const l = tmr?.leds;
-  return `<section class="sec" id="s-timer"><h2>Timer</h2><p>Saved on the timer at once.</p>
+  return `<section class="sec" id="s-timer"><h2>Timer</h2>
       ${!tmr ? `<p class="empty">Asking the timer…</p>` : `
       <div class="card">${srow("Network name", `The timer answers at <b class="t">${esc(tmr.name)}.local</b> on the network.`, `<span class="btns"><span class="inp"><input id="tname" value="${esc(tmr.name)}" maxlength="32" style="width:150px;text-align:left" aria-label="Network name"></span><button class="btn" data-act="savename">Save</button></span>`)}
       ${srow("Minimum lap on the timer", "Set by a LapRF program such as LiveTime. This page uses its own minimum lap.", `<span class="t">${sec1(tmr.min_lap_ms)} s</span>`)}</div>`}</section>
-    <section class="sec" id="s-leds"><h2>LEDs and sound</h2><p>The timer flashes the channel's colour on a pass.${l && !alike(l.pilot?.map(c => c.toUpperCase()), LAMPS) ? " It has other colours now: Save LEDs sends those of this page." : ""}</p>
+    <section class="sec" id="s-leds"><h2>LEDs and sound</h2><p>The timer flashes the channel's colour on a pass. Saved on the timer at once.</p>
       ${!l ? `<p class="empty">Asking the timer…</p>` : `
       <div class="card">${srow("Brightness", null, `<span class="btns"><input type="range" min="0" max="100" value="${l.brightness}" id="lbr" aria-label="Brightness"><span class="t" id="lbrv" style="width:44px;text-align:right">${l.brightness} %</span></span>`)}
       ${srow("Idle colour", null, `<input type="color" id="lidle" value="${l.idle}" aria-label="Idle colour">`)}
       ${srow("Flash on a pass", null, `<span class="inp num"><input type="number" min="50" max="3000" step="50" value="${l.flashMs}" id="lflash"><em>ms</em></span>`)}
       ${srow("Beep on a pass", "The timer's own buzzer.", sw(l.beep, 'data-act="beep"', "Beep on a pass"))}
-      <div class="btns pad"><button class="btn dark" data-act="saveleds">Save LEDs</button><button class="btn" data-act="testleds">Test flash</button></div></div>`}</section>`;
+      <div class="btns pad"><button class="btn" data-act="testleds">Test flash</button><button class="btn" data-act="lamps" ${ownLamps(l) ? "hidden" : ""}>Use this page's colours</button></div></div>`}</section>`;
 }
 function restartSection() {   // hidden until the timer is known to take the command
   return `<section class="sec" id="s-restart" hidden><h2>Restart</h2>
@@ -4967,14 +4968,31 @@ async function saveChannels() {
 async function saveTimer(what) {
   try {
     if (what === "name") { await post("/api/name", {name: $("tname").value.trim().toLowerCase()}); tmr = null; toast("Name saved"); }
-    else if (what === "drop") { await post("/api/passend", {drop: tmr.drop}); toast("Pass end saved"); }
-    else {
-      const d = {brightness: $("lbr").value, idle: $("lidle").value, flashMs: $("lflash").value, beep: tmr.leds.beep ? 1 : 0};
-      LAMPS.forEach((c, i) => d[`p${i + 1}`] = c);
-      await post("/api/leds", d); tmr = null; toast("LEDs saved");
-    }
+    else { await post("/api/passend", {drop: tmr.drop}); toast("Pass end saved"); }
   } catch (e) { toast(e.message); }
   if (!tmr) loadTimer();
+}
+// The LEDs and the beep: each change goes out as it is made, on its own, and the timer keeps the rest. One made while
+// another is on its way follows it. If one is lost, the page goes back to what the timer has.
+let ledNext = null, ledHas = null;   // changes to send; what the timer has, while any are on their way
+async function saveLeds(change) {
+  const sending = !!ledHas; ledHas ||= {...tmr.leds};
+  Object.assign(tmr.leds, change); ledNext = {...ledNext, ...change}; showLeds();
+  if (sending) return;
+  try {
+    while (ledNext) {
+      const {pilot, beep, ...d} = ledNext, sent = ledNext; ledNext = null;
+      if (beep != null) d.beep = +beep;
+      pilot?.forEach((c, i) => d[`p${i + 1}`] = c);
+      await post("/api/leds", d); Object.assign(ledHas, sent);
+    }
+  } catch (e) { ledNext = null; if (tmr) Object.assign(tmr.leds, ledHas); toast(`Not saved: ${e.message}`); showLeds(); }
+  ledHas = null;
+}
+function showLeds() {   // in place: a colour picker stays open, and a name being typed stays typed
+  const l = tmr?.leds; if (!l || !$("lbr")) return;
+  $("lbr").value = l.brightness; $("lbrv").textContent = `${l.brightness} %`; $("lidle").value = l.idle; $("lflash").value = l.flashMs;
+  document.querySelector("[data-act=beep]").setAttribute("aria-checked", l.beep); document.querySelector("[data-act=lamps]").hidden = ownLamps(l);
 }
 
 // ---------- system (the timer's own page) ----------
@@ -5253,8 +5271,8 @@ document.addEventListener("click", e => {
     else if (a === "restartyes") { $("rsconfirm").hidden = true; restartTimer(); }
     else if (a === "savename") saveTimer("name");
     else if (a === "savedrop") saveTimer("drop");
-    else if (a === "saveleds") saveTimer("leds");
-    else if (a === "beep") { tmr.leds.beep = !tmr.leds.beep; el.setAttribute("aria-checked", tmr.leds.beep); }
+    else if (a === "lamps") saveLeds({pilot: LAMPS});
+    else if (a === "beep") saveLeds({beep: !tmr.leds.beep});
     else if (a === "testleds") post("/api/leds/test", {}).catch(e => toast(e.message));
     else if (a === "loraask") { $("loraconfirm").hidden = false; }
     else if (a === "lorano") { $("loraconfirm").hidden = true; }
@@ -5361,6 +5379,9 @@ document.addEventListener("change", e => {
     prefs.callouts[t.dataset.gap] = +t.value; savePrefs();
   }
   else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderPilots(); }
+  else if (t.id === "lbr") saveLeds({brightness: +t.value});
+  else if (t.id === "lidle") saveLeds({idle: t.value});
+  else if (t.id === "lflash") saveLeds({flashMs: Math.max(50, Math.min(3000, Math.round(+t.value) || tmr.leds.flashMs))});
   else if (t.id === "upfile") { upFile(t.files[0]); t.value = ""; }
   else if (t.id === "stfile") { stFile(t.files[0]); t.value = ""; }
   else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); brokenVoices.clear(); speechSynthesis.cancel(); testCallout(); }

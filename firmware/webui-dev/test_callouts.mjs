@@ -102,9 +102,10 @@ async function open(host, {kind = "ok", local = false, mock = 0, voice = true, p
   const page = {js, errors, heard: () => js("HEARD"), clear: () => js("HEARD.length = 0"),
     tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); },
     // A phone, and a finger on it: on the middle of what the selector finds, or again on a place it returned.
-    phone: async (width = 390, height = 844) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); await sleep(300); },
+    // The page was loaded wide, where the view slides in; a tab behind others would never finish that.
+    phone: async (width = 390, height = 844) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); await until("the phone's layout", () => js(`innerWidth === ${width} && narrow.matches === ${width <= 720}`)); await js(`$("main").getAnimations().forEach(a => a.finish())`); await sleep(300); },
     touch: async (at, ms = 40) => {
-      if (typeof at === "string") at = await js(`(() => { const e = document.querySelector(${JSON.stringify(at)}); if (!e) throw Error(${JSON.stringify(`No ${at}`)}); e.scrollIntoView({block: "center"}); const r = e.getBoundingClientRect(); return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}; })()`);
+      if (typeof at === "string") at = await until(at, () => js(`(() => { const e = document.querySelector(${JSON.stringify(at)}); e.scrollIntoView({block: "center"}); const r = e.getBoundingClientRect(), at = {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}; return e.contains(document.elementFromPoint(at.x, at.y)) && at; })()`));
       await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); return at;
     },
     close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
@@ -431,6 +432,18 @@ const TESTS = {
     let b = await t.touch("#p-stop"); await sleep(200); await t.touch(b); await sleep(300); same("stopped", await t.js("stoppedAt() != null"), true);
     await sleep(800); await t.touch("#p-stop"); await sleep(300); same("resumed", await t.js("stoppedAt() == null"), true); await sleep(800);
     b = await t.touch("#p-sessbtn"); await sleep(200); await t.touch(b); await sleep(300); same("Undo", await t.js(`/Undo/.test($("toast").textContent)`), true);
+  },
+  async "Settings: the LEDs and the beep are on the timer as soon as they are changed"() {
+    const t = await open("leds", {mock: serve(), path: "#settings"}); await until("the timer's settings", () => t.js("!!$('lbr')")); await t.js("openPage('timer')");
+    const leds = () => t.js(`api("/api/timer").then(x => { const {brightness, idle, flashMs, beep} = x.leds; return {brightness, idle, flashMs, beep}; })`), was = await leds(), set = (id, v) => t.js(`{ const e = $("${id}"); e.value = "${v}"; for (const n of ["input", "change"]) e.dispatchEvent(new Event(n, {bubbles: true})); }`);
+    const pilot = await t.js(`api("/api/timer").then(x => x.leds.pilot.join())`), arrives = async (what, want) => { await sleep(600); same(what, await leds(), want); };
+    await t.js(`document.querySelector("[data-act=beep]").click()`); await arrives("the beep", {...was, beep: !was.beep});
+    await set("lbr", 35); await set("lidle", "#112233"); await set("lflash", 9000); await arrives("three at once", {brightness: 35, idle: "#112233", flashMs: 3000, beep: !was.beep});
+    same("the time is one the timer takes", await t.js(`$("lflash").value`), "3000"); same("the pilots' colours are left alone", await t.js(`api("/api/timer").then(x => x.leds.pilot.join())`), pilot);
+    await t.js(`$("tname").value = "typing"; document.querySelector("[data-act=lamps]").click()`); await sleep(600);
+    same("this page's colours", await t.js(`api("/api/timer").then(x => x.leds.pilot.join().toUpperCase() === LAMPS.join())`), true); same("nothing more to offer, and the name being typed stays", await t.js(`[document.querySelector("[data-act=lamps]").hidden, $("tname").value]`), [true, "typing"]);
+    await t.js(`window.realFetch = fetch; window.fetch = (u, o) => /leds/.test(u) ? Promise.reject(Error("no network")) : realFetch(u, o); 0`); await set("lbr", 80); await sleep(900);
+    same("one that failed goes back", await t.js(`$("lbr").value`), "35"); same("and is said", await t.js(`!$("toast").hidden`), true);
   },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
