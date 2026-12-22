@@ -455,7 +455,8 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .heat li button{grid-template-columns:34px minmax(0,1fr);gap:0 8px;font-size:15px;letter-spacing:-.02em} .heat li .chip{min-width:34px}
   .heat-go{margin:-6px 6px 8px} .rset{gap:12px 20px} .rset > [role=group]{order:1;flex:1 0 100%;flex-direction:column;align-items:stretch;gap:6px} .uses{display:grid;grid-template-columns:repeat(8,minmax(0,1fr))} .uses button{min-width:0;padding:0;height:40px}
   .rankrow{flex-wrap:wrap} .rankrow > div:has(#p-off:not(:empty)){flex:1 0 100%}}
-#s-callouts .inp,#s-callouts select{max-width:100%;min-width:0} #s-callouts select{flex:1}
+#s-callouts .inp,#s-callouts select{max-width:100%;min-width:0}
+.says{display:grid;grid-template-columns:1fr 1fr;gap:2px 28px} .says label{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;font-size:14px}
 #packStatus{overflow-wrap:anywhere}
 
 
@@ -1097,7 +1098,7 @@ const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), mi
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0, stops: []},
                   profiles: [], seatProfiles: Array(8).fill(""), clipSeats: null, owned: null,   // see pilots, channels and heats
                   heats: null, heatNext: 0, heatsByHand: false, heatsWant: 0, raceUse: null, raced: null, lit: [], left: [],
-                  callouts: {on: true, time: true /* the lap time; "diff": and the difference; "best": only improvements; false: only the name */, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
+                  callouts: {on: true, name: true, time: true, diff: false, best: true, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
 // Several tabs of a browser share what is kept. Before a write, what another tab wrote since this one last read
 // it (was) is taken in: what only one of them changed stands, and what both changed is this tab's.
 const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b), copy = x => JSON.parse(JSON.stringify(x));
@@ -1120,7 +1121,7 @@ const saved = keepJson("c5gate", {});
 let prefsWas = copy(saved);   // as last read or written here
 let flownOf = null;           // everyone's laps in Practice, until something they come from changes
 const prefs = {...DEFAULTS, ...saved, race: {...DEFAULTS.race, ...(saved.race || {})},
-  session: {...DEFAULTS.session, ...(saved.session || {})}, callouts: {...DEFAULTS.callouts, ...(saved.callouts || {})}};
+  session: {...DEFAULTS.session, ...(saved.session || {})}, callouts: {...DEFAULTS.callouts, ...(saved.callouts?.time === false && {best: false}) /* before they were switches of their own, no time meant only the name */, ...(saved.callouts || {})}};
 drawSound(); orderLaps();
 // The longest lap is not below the shortest: the base station refuses that, and the pilots' channels sent with it.
 function shortestMax() { return Math.max(10000, Math.ceil(prefs.minLap / 10000) * 10000); }
@@ -3394,7 +3395,7 @@ const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json";
 // The backup voice, for a browser that cannot speak (firmware/webui-dev/voice-pack/build_pack.py),
 // pinned to the commit that added it. The page is served without it, so a browser with internet
 // fetches it once, keeps it and hands it to the base station.
-const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/4a5c85bb466ded1f118e6073d84a0962125965f3/firmware/webui-dev/voice-pack/voice_";
+const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/4e16c6a9d270e2dccea7b7edea40b42c1c9ac280/firmware/webui-dev/voice-pack/voice_";
 const BACKUP_VOICE = "en";
 // What every pack must say: numbers are composed from these, and a pilot without a name is called by seat when there are no heats.
 const CORE_CLIPS = ["lap", ...Array.from({length: 8}, (_, i) => `pilot_${i + 1}`),
@@ -3446,7 +3447,7 @@ async function loadPack() {
   try {
     let onBoard = null;
     try { onBoard = await readPack(await fetchPack(PACK_JSON, PACK_MP3)); } catch (e) { console.warn(e); }
-    const now = p => p?.meta.id === BACKUP_VOICE && !!p.meta.clips.plus;   // an older one lacks the start call or the difference
+    const now = p => p?.meta.id === BACKUP_VOICE && !!p.meta.clips.personal_best;   // an older one lacks some of the words
     if (now(onBoard)) { pack = onBoard; return; }
     try {
       const data = await githubVoice();
@@ -3723,11 +3724,10 @@ function numberClips(n, spans) {
   return [...String(n)].map(d => `n_${d}`);
 }
 // A lap callout as [clip or recording, gap after it in ms].
-function phrase({lap, ms, diff, holeshot, fastest, finished, lastLap}, sprite, pilot) {
+function phrase({lap, ms, diff, best, holeshot, finished, lastLap}, sprite, pilot) {
   const {pauseMs, decGapMs} = prefs.callouts, spans = sprite.meta.clips;
   const items = pilot ? [[pilot, pauseMs]] : [];
   const number = (n, gap) => numberClips(n, spans).forEach((k, i, a) => items.push([k, i === a.length - 1 ? gap : 15]));
-  if (fastest && spans.fastest_lap) items.push(["fastest_lap", pauseMs]);
   if (holeshot) items.push(["holeshot", 0]);
   if (lap != null) {
     if (spans[`lap_${lap}`]) items.push([`lap_${lap}`, pauseMs]);
@@ -3737,9 +3737,10 @@ function phrase({lap, ms, diff, holeshot, fastest, finished, lastLap}, sprite, p
     const gap = i === a.length - 1 ? after : i === a.length - 2 ? decGapMs : n === "oh" ? 15 : 25;
     if (n === "oh") items.push([n, gap]); else number(n, gap);
   });
-  const more = diff && spans[diff[0]];
-  if (ms != null) time(ms, more ? pauseMs : 25);
-  if (more) { items.push([diff[0], 25]); time(diff[1], 25); }
+  const more = diff && spans[diff[0]], praise = best && spans[best];
+  if (ms != null) time(ms, more || praise ? pauseMs : 25);
+  if (more) { items.push([diff[0], 25]); time(diff[1], praise ? pauseMs : 25); }
+  if (praise) items.push([best, pauseMs]);
   if (finished && spans.finished) items.push(["finished", 0]);
   if (lastLap && spans.last_lap) items.push(["last_lap", 0]);
   return items;
@@ -3822,7 +3823,7 @@ async function browserCallout(job, v) {
     if (job.start && ms) paces.set(paceKey(v), ms / (guessMs(job.text) / prefs.callouts.rate));
     return;
   }
-  const {name, holeshot, fastest, lap, ms, diff, finished, lastLap} = job, c = prefs.callouts, gen = hushed;
+  const c = prefs.callouts, gen = hushed;
   const clip = job.named ? null : await clipOf(job), ring = c.chime && !job.rung;
   if (ring || clip) {
     try {
@@ -3832,10 +3833,11 @@ async function browserCallout(job, v) {
       else await new Promise(r => setTimeout(r, (chime(ac.currentTime) - ac.currentTime) * 1000));
     } catch (e) { console.warn(e); }   // no audio: the voice says it all
   }
-  const words = [!job.named && name, holeshot && "holeshot", fastest && "fastest lap", lap != null && `lap ${lap}`,
-    ms != null && spoken(ms), diff && `${diff[0]} ${spoken(diff[1])}`, finished && "finished", lastLap && "last lap"].filter(Boolean);
+  const words = passWords(job);
   if (words.length && gen === hushed) await speak(words.join(", "), v);
 }
+const passWords = ({named, name, holeshot, lap, ms, diff, best, finished, lastLap}) => [!named && name, holeshot && "holeshot", lap != null && `lap ${lap}`,
+  ms != null && spoken(ms), diff && `${diff[0]} ${spoken(diff[1])}`, best && best.replace("_", " "), finished && "finished", lastLap && "last lap"].filter(Boolean);
 // Says the job with the first voice that works, unless it is over. Another voice follows only when nothing was heard.
 async function callOut(job, over) {
   if (trying && !job.backup) await trying;
@@ -3970,28 +3972,39 @@ function nextRoundText() {
   const names = whoList(heatWho(prefs.heatNext)).map(p => p.name);
   return `In 10 seconds, heat ${heatName(prefs.heatNext)}${names.length <= MAX_NAMES_SAID ? `: ${names.join(", ")}` : ""}`;
 }
-const LAP_SAYS = [[true, "Lap time"], ["diff", "Time and difference"], ["best", "Only improvements"], [false, "Only the name"]];
-const testCallout = backup => callout({seat: 0, id: prefs.seatProfiles[0], name: prefs.names[0], ms: 12400, diff: typeof prefs.callouts.time === "string" ? ["minus", 300] : null, test: true, backup});
+// The switches for what is said of each lap, in the order it is said.
+const LAP_SAYS = [["name", "Name"], ["time", "Lap time"], ["diff", "Gap to best"], ["best", "New best"]];
+const lapSample = () => { const c = prefs.callouts; return passJob({seat: 0, id: prefs.seatProfiles[0], name: prefs.names[0]}, {ms: c.time ? 12400 : null, diff: c.diff ? ["minus", 300] : null, best: c.best ? "fastest_lap" : null}); };
+const sampleNote = () => passWords(lapSample()).join(", ") || (prefs.callouts.chime ? "Only the chime" : "Nothing");
+const testCallout = backup => callout({...lapSample(), test: true, backup});
 
 // A lap time as the voice reads it: "12 4", never "12 point 4".
 const spoken = ms => timeWords(ms).map(w => w === "oh" && /^sv/i.test(voice()?.lang || "") ? "noll" : w).join(" ");
 // [whose, the pass as Practice counts it, the laps before it], or [] for one it drops.
 function passAt(p) { for (const [who, list] of flown()) { const i = list.findLastIndex(x => x.ms === p.ms && x.seat === p.seat); if (i >= 0) return [who, list[i], list.slice(0, i).map(x => x.lap)]; } return []; }
-// What is said of a lap's time, by the setting. The difference is to the pilot's best before it, between the times as they
-// are said: ["plus" | "minus", ms]. None on the first lap, nor for a lap with a stop in it. "minus" is always a new best.
+// What is said of a lap, by the switches. The difference is to the pilot's best before it, between the times as they are
+// said: ["plus" | "minus", ms]. The first lap has none: then the time is said, to compare the next with. Nor has a lap
+// with a stop in it.
 const MAX_DIFF_MS = 10000;
 function lapSays(ms, before, fastest) {
-  const how = prefs.callouts.time, best = Math.min(...before.filter(Boolean)), tenths = ms => Math.round(ms / 100) * 100;
-  if (!how || how === "best" && ms >= best) return {};
-  const off = Math.abs(tenths(ms) - tenths(best));
-  return {ms, fastest: how === true && fastest, diff: how !== true && off < MAX_DIFF_MS ? [ms < best ? "minus" : "plus", off] : null};
+  const c = prefs.callouts, was = Math.min(...before.filter(Boolean)), first = was === Infinity, tenths = ms => Math.round(ms / 100) * 100;
+  const off = Math.abs(tenths(ms) - tenths(was));
+  return {ms: c.time || c.diff && first ? ms : null, diff: c.diff && off < MAX_DIFF_MS ? [ms < was ? "minus" : "plus", off] : null,
+    best: !c.best ? null : fastest ? "fastest_lap" : !first && ms < was ? "personal_best" : null};
+}
+// The callout of a pass. With nothing to say of a lap there is only the chime, no name either, unless the name is all that
+// is wanted. All switches off: only the chime, whatever the pass.
+function passJob(who, says) {
+  const {name, ...rest} = Object.fromEntries(LAP_SAYS.map(([k]) => [k, prefs.callouts[k]])), more = Object.values(rest).some(Boolean);
+  if (!name && !more) return {named: true};
+  return {...who, ...says, named: !name || more && !Object.values(says).some(x => x != null && x !== false)};
 }
 // New passes: the pilot's name and lap, as the leaderboard counts it.
 function announce(list) {
   const c = prefs.callouts; if (!c.on || (!canSpeak && !pack && !loadingPack)) return;
   const now = timerNow(), S = session(), views = new Map();
   const viewFor = rd => views.get(rd) || views.set(rd, roundView(rd)).get(rd);
-  const fastest = mode === "practice" && c.time === true ? practiceView().fastest : 0;
+  const fastest = mode === "practice" && c.best ? practiceView().fastest : 0;
   for (const p of list) {
     const age = now - p.ms, seat = p.seat;
     if (p.boot !== boot() || age > MAX_AGE_MS || age > performance.now() || !st?.slots?.[seat]?.on) continue;   // or flown before this page was opened
@@ -4008,14 +4021,12 @@ function announce(list) {
         const last = r.done && lapNum === r.n, finished = last && !viewFor(rd).rows.every(x => x.done || !x.in);   // the one that ends the race: "Race finished" says it
         const lastLap = !last && rd.end_by === "laps" && rd.laps >= 2 && lapNum === rd.laps - 1;
         const says = lapSays(ms, r.laps.slice(0, lapIdx), r.isFast && r.best === ms);
-        if (c.time === "best" && !says.ms && !finished && !lastLap) callout({key, named: true}, age);   // only the chime: seen, and no better
-        else callout({key, seat, id, name, lap: c.time && c.time !== "best" ? lapNum : null, ...says, finished, lastLap}, age);
-      } else if (r.holeshotAt === p.ms) callout({key, seat, id, name, holeshot: true}, age);
+        callout({key, ...passJob({seat, id, name}, {lap: c.time ? lapNum : null, ...says, finished, lastLap})}, age);
+      } else if (r.holeshotAt === p.ms) callout({key, ...passJob({seat, id, name}, {holeshot: true})}, age);
     } else {
       const [who, x, before] = passAt(p); if (!x) continue;
       const lap = x.lap, id = profile(who) ? who : "", name = profile(who)?.name || prefs.names[seat];
-      const says = lap ? lapSays(lap, before, lap === fastest) : {};
-      callout(c.time === "best" && lap && !says.ms ? {key, named: true} : {key, seat, id, name, ...says}, age);
+      callout({key, ...passJob({seat, id, name}, lap ? lapSays(lap, before, lap === fastest) : {start: true})}, age);
     }
   }
 }
@@ -4276,7 +4287,7 @@ function pageSum(id) {
     case "pilots": return !st?.slots ? "" : chSending ? "Sending channels…" : unsent() ? "Channel changes not sent" : hereNow().length ? `${hereNow().length} here today` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
     case "detect": return !st || D === null ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
-    case "callouts": return c.on ? LAP_SAYS.find(x => x[0] === c.time)[1] : "Off";
+    case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
     case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : battWords(p).head;
     case "link": return st?.link ? linkQuality(st.link).word : "";
     case "update": return updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
@@ -4334,7 +4345,7 @@ function drawSettings() {
     ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device: keep the page open on the one with the speaker. While laps are called the page tries to keep the screen on: a locked phone says nothing. Saved in this browser.</p>
       <p class="note"><span id="speaks">${speaksNote()}</span> Another device with this page speaks too, and so does the ${direct() ? "base station's" : "timer's own"} page beside this one: switch voice callouts off there.</p>
       <div class="card">${srow("Voice callouts", "Race starts and finishes, and each lap.", sw(c.on, 'data-call="on"', "Voice callouts"))}
-      <div class="dep">${srow("For each lap", "The difference is to the pilot's best lap so far: in this practice session, or in this round.", `<span class="inp"><select id="lapsays" aria-label="Say for each lap">${LAP_SAYS.map(([v, t]) => `<option value="${v}" ${v === c.time ? "selected" : ""}>${t}</option>`).join("")}</select></span>`)}
+      <div class="dep">${srow("For each lap", esc(sampleNote()), `<div class="says">${LAP_SAYS.map(([k, t]) => `<label>${t}${sw(c[k], `data-call="${k}"`, t)}</label>`).join("")}</div>`, "lapnote")}
       ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}</div></div>
       <div class="card dep"><div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</div>
@@ -5753,7 +5764,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-own]"))) { detFlip("own", +el.dataset.own, el.getAttribute("aria-checked") !== "true"); return; }
   if ((el = d("[data-calseat]"))) { if (!el.disabled) calibrate(el.dataset.calseat, "floor"); return; }
   if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
-  if ((el = d("[data-call]"))) { const k = el.dataset.call; if (k === "on") return flipCallouts(); prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
+  if ((el = d("[data-call]"))) { const k = el.dataset.call; if (k === "on") return flipCallouts(); prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); $("lapnote").textContent = sampleNote(); return; }
   if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }
   if ((el = d("[data-tstep]"))) { const i = +el.dataset.tstep; setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + DB * +el.dataset.d, 700); return; }
   if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); return; }
@@ -5852,7 +5863,6 @@ document.addEventListener("change", e => {
   else if (t.id === "lflash") saveLeds({flashMs: Math.max(50, Math.min(3000, Math.round(+t.value) || tmr.leds.flashMs))});
   else if (t.id === "upfile") { upFile(t.files[0]); t.value = ""; }
   else if (t.id === "stfile") { stFile(t.files[0]); t.value = ""; }
-  else if (t.id === "lapsays") { prefs.callouts.time = LAP_SAYS[t.selectedIndex][0]; savePrefs(); }
   else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); brokenVoices.clear(); speechSynthesis.cancel(); testCallout(); }
   else if (t.dataset.rfmt) {
     const k = t.dataset.rfmt, f = fmtNow();
