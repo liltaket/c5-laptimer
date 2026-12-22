@@ -104,7 +104,7 @@ constexpr size_t kLongestReply = 62;
 enum Cmd : uint8_t {
     kCmdNone = 0,
     kCmdRaceStart = 1,   // delay ms (2) [, laps (1): a final]: the round starts that long after the command
-    kCmdRaceStop = 2,
+    kCmdRaceStop = 2,    // [the round's start ms (4): refused if another is staged or runs; an older timer stops any]
     kCmdSetSlot = 3,     // seat 0-7, on, MHz (2), threshold (2), gain (0-89, 255 unchanged); saved
     kCmdGetSlots = 4,    // first seat (0 or 4): the reply is kTypeSlots
     kCmdPower = 5,       // charge allowed (0/1), max mA (2), full mV (2); saved
@@ -140,6 +140,7 @@ enum class Refusal : uint8_t {
     Updating,        // in update mode only update commands are taken
     PassesWaiting,   // passes the base station does not have yet would be lost
     Failed,          // it did not work: may do so later
+    AnotherRound,    // a stop, and another round is staged or runs than the one it names
 };
 const char* refusalText(Refusal r);
 
@@ -265,6 +266,8 @@ bool setSlotArgs(const Poll& p, SetSlot& out);
 bool raceStartDelay(const Poll& p, uint16_t* ms);
 // A final's laps (1-50) from kCmdRaceStart, 0 for an ordinary round.
 uint8_t raceStartFinalLaps(const Poll& p);
+// The start of the round kCmdRaceStop is for; false if it names none.
+bool raceStopStart(const Poll& p, uint32_t* startMs);
 constexpr size_t kRaceFormatArgs = 9;
 void raceFormatArgs(const racelogic::Format& f, uint8_t (&out)[kRaceFormatArgs]);
 // The arguments of kCmdRaceFormat; false if out of range (racelogic::valid).
@@ -298,7 +301,8 @@ public:
     // base station that has just started (it names no boot) gets the passes
     // still kept once more; while a race runs only those from raceFromMs
     // on, the last before it and any no base station has had, so that a new pass does not wait
-    // behind the old. The status says so (olderKept).
+    // behind the old. The status says so (olderKept). A race start naming
+    // another boot is not carried out.
     bool accept(const Poll& p, const uint32_t* raceFromMs = nullptr);
     // Whether the reply to p can be the one its command asks for: else the
     // command is not done yet, and the base station sends it again.

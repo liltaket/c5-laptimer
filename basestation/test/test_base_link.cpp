@@ -70,7 +70,9 @@ struct Timer {
             if (!older && gate::raceFormatArgs(q, f) && !session.setFormat(f)) station.refuse(q, gate::Refusal::RoundOn);
             if (!older && q.cmd == gate::kCmdRaceClear && !session.clear()) station.refuse(q, gate::Refusal::RoundOn);
             if (!older && q.cmd == gate::kCmdLapRFRace && q.argLen == 1) lapRF = q.args[0], lapRFFromMs = state.nowMs;
-            if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped, session.stop(state.nowMs);
+            uint32_t start;
+            if (!older && gate::raceStopStart(q, &start) && session.anotherRound(start)) station.refuse(q, gate::Refusal::AnotherRound);
+            else if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped, session.stop(state.nowMs);
             if (q.cmd == gate::kCmdRestart && knowsRestart) ++restarts;
             else if (q.cmd == gate::kCmdRestart) station.refuse(q, gate::Refusal::Unknown);
             hw::PowerSettings ps;
@@ -283,6 +285,128 @@ static void testCommandExpires() {
     a.run(500);
     CHECK(t.starts == 0 && a.link.failedCommands() == 1 && a.link.pendingCommands() == 0);
     CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm the race start\""));
+}
+
+// A start with a last moment (by): none after it, wherever it was held up.
+static void testStartBy() {
+    int status;
+    char form[64];
+    auto by = [&](Air& a, int ms) {   // ms from now, on the clock the page is told
+        std::string s = a.api("GET", "/api/state", "");
+        size_t at = s.find("\"now\":");
+        unsigned long now = at == std::string::npos ? 0 : strtoul(s.c_str() + at + 6, nullptr, 10);
+        snprintf(form, sizeof form, "cmd=start&delay=2000&by=%lu", now + ms);
+        return form;
+    };
+    {
+        Timer t(61);
+        Air a(&t);
+        CHECK(has(a.api("POST", "/api/cmd", by(a, 8000), &status), "does not fit") && status == 400);   // no timer heard
+        a.run(1500);
+        // Held up between the page and the base station.
+        CHECK(has(a.api("POST", "/api/cmd", by(a, -500), &status), "too late") && status == 400);
+        CHECK(has(a.api("POST", "/api/cmd", by(a, 60000)), "press Start again\"}"));   // the clock of an earlier start
+        a.run(1000);
+        CHECK(t.starts == 0 && a.link.pendingCommands() == 0);
+        CHECK(has(a.api("POST", "/api/cmd", by(a, 8000)), "\"ok\":true"));
+        a.run(500);
+        CHECK(t.starts == 1 && t.lastDelay == 2000);
+    }
+    // Held up in the queue: none is carried out after its last moment, and
+    // it is told as not confirmed, whenever the link comes back.
+    for (air::Modulation m : {kFast, air::kModulation}) {
+        unsigned early = 0, late = 0;
+        for (unsigned k = 0; k < 130; ++k) {
+            // The link comes back at any time up to past the last moment,
+            // which falls anywhere in a cycle of polls.
+            const uint32_t limit = 1500 + 37 * k % 500, gone = 20 * k * limit / 2000;
+            Timer t(62);
+            Air a(&t, m);
+            a.run(4000);
+            a.loseUp = true;
+            CHECK(has(a.api("POST", "/api/cmd", by(a, (int)limit)), "\"ok\":true"));
+            const uint32_t last = a.now + limit;
+            uint32_t at = 0;
+            for (uint32_t i = 0; i < 4000; ++i) {
+                if (i == gone) a.loseUp = false;
+                a.run(1);
+                if (t.starts && !at) at = a.now;
+            }
+            CHECK(!at || at <= last);
+            ++(at ? early : late);
+            if (!at) CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm the race start\""));
+            CHECK(t.starts <= 1);
+            a.run(1500);
+            CHECK(t.starts == (at ? 1 : 0) && a.link.pendingCommands() == 0);
+        }
+        CHECK(early > 60 && late > 25);
+    }
+    // The timer restarts while one waits: it was not for the new start. One
+    // without a last moment is carried out as before.
+    for (bool limit : {true, false}) {
+        Timer t1(63), t2(64);
+        Air a(&t1);
+        a.run(1500);
+        a.loseUp = true;
+        CHECK(has(a.api("POST", "/api/cmd", limit ? by(a, 8000) : "cmd=start&delay=2000"), "\"ok\":true"));
+        a.run(300);
+        a.timer = &t2;
+        a.loseUp = false;
+        a.run(3000);
+        CHECK(a.link.boot() == 64 && t1.starts == 0 && t2.starts == (limit ? 0 : 1));
+        CHECK(a.link.failedCommands() == (limit ? 1u : 0u) && a.link.pendingCommands() == 0);
+    }
+}
+
+// A stop that names its round (start) and comes late spares the next one.
+static void testStopOfRound() {
+    char form[48];
+    auto stop = [&](unsigned long start) {
+        snprintf(form, sizeof form, "cmd=stop&start=%lu", start);
+        return form;
+    };
+    auto start = [](Air& a) {   // of the last round, as the page reads it
+        std::string s = a.api("GET", "/api/state", "");
+        size_t at = s.rfind("\"start\":");
+        return at == std::string::npos ? 0 : strtoul(s.c_str() + at + 8, nullptr, 10);
+    };
+    Timer t(65);
+    Air a(&t);
+    a.run(1500);
+    unsigned long first = 0;
+    for (int round = 0; round < 2; ++round) {
+        CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=2000"), "\"ok\":true"));
+        a.run(round ? 1000 : 4000);   // the second is still staged
+        unsigned long now = start(a);
+        CHECK(now == t.session.current()->startMs && now != first);
+        if (round) {
+            CHECK(has(a.api("POST", "/api/cmd", stop(first)), "\"ok\":true"));
+            a.run(500);
+            CHECK(t.session.state() == racelogic::State::Staging && t.stops == 1);
+            CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer refused the race stop: another round has started since\""));
+            a.run(2000);
+            a.api("POST", "/api/cmd", stop(first));
+            a.run(500);
+            CHECK(t.session.state() == racelogic::State::Running && t.stops == 1);
+        }
+        a.loseDownEvery = 2;   // its own round, however often it is sent
+        a.api("POST", "/api/cmd", stop(now));
+        a.run(1500);
+        a.loseDownEvery = 0;
+        a.run(500);
+        CHECK(t.session.state() == racelogic::State::Idle && t.stops == round + 1);
+        CHECK(has(a.api("GET", "/api/state", ""), "\"error\":null"));
+        first = now;
+    }
+    // Without a round, or one that cannot be read, any is stopped.
+    for (const char* any : {"cmd=stop", "cmd=stop&start=null"}) {
+        a.api("POST", "/api/cmd", "cmd=start&delay=0");
+        a.run(1000);
+        int before = t.stops;
+        a.api("POST", "/api/cmd", any);
+        a.run(500);
+        CHECK(t.stops == before + 1 && t.session.state() == racelogic::State::Idle);
+    }
 }
 
 static void testTimerRestart() {
@@ -1647,6 +1771,8 @@ int main() {
     testPassesArriveOnceInOrder();
     testCommandsOnceWithLoss();
     testCommandExpires();
+    testStartBy();
+    testStopOfRound();
     testTimerRestart();
     testApiRefusals();
     testManyPasses();
