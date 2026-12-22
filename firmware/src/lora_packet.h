@@ -43,6 +43,15 @@ enum Type : uint8_t {
     kTypeHello = 0x30,        // base -> timer: starts a session of a pair (seal.h)
     kTypeHelloBack = 0x31,    // timer -> base: the answer
     kTypeHelloAsk = 0x32,     // timer -> base: it has no session, please a hello
+    kTypePairFind = 0x40,     // pairing (pairing.h)
+    kTypePairHere = 0x41,
+    kTypePairStart = 0x42,
+    kTypePairKey = 0x43,
+    kTypePairOpen = 0x44,
+    kTypePairRow = 0x45,
+    kTypePairAdd = 0x46,
+    kTypePairDone = 0x47,
+    kTypePairNo = 0x48,
 };
 
 struct Packet {
