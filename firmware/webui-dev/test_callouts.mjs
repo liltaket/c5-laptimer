@@ -39,16 +39,17 @@ async function until(what, f, ms = 15000) {
   throw Error(`Timed out: ${what} ${why}`.trim());
 }
 
-// kind: ok, silent (no event at all), noend (starts, never ends), cut (fails after its start), fails (at once).
+// kind: ok, silent (no event at all), noend (starts, never ends), cut (fails after its start), fails (at once),
+// novoices (a list of voices only in a frame).
 const SPEECH = (kind, local) => `{
   const heard = window.HEARD = []; window.CANCELS = 0; window.TIMES = []; window.PACE = 1;
   class Speech extends EventTarget {
     speaking = false; pending = false; paused = false; q = [];
-    getVoices() { return [{name: "Google US English", voiceURI: "Google US English", lang: "en-US", localService: false}, ${local ? `{name: "Basic", voiceURI: "basic", lang: "en-US", localService: true}` : ""}]; }
+    getVoices() { return ${kind === "novoices"} && window === top ? [] : [{name: "Google US English", voiceURI: "Google US English", lang: "en-US", localService: false}, ${local ? `{name: "Basic", voiceURI: "basic", lang: "en-US", localService: true}` : ""}]; }
     speak(u) { this.q.push(u); if (!this.speaking) this.run(); }
     run() {
       const u = this.q[0]; this.speaking = !!u; if (!u) return;
-      const kind = u.voice?.localService ? "ok" : ${JSON.stringify(kind)}, next = f => { if (this.q[0] !== u) return; this.q.shift(); f(); this.run(); };
+      const kind = u.voice?.localService || ${kind === "novoices"} ? "ok" : ${JSON.stringify(kind)}, next = f => { if (this.q[0] !== u) return; this.q.shift(); f(); this.run(); };
       if (kind === "silent") return;
       if (kind === "fails") return setTimeout(next, 50, () => u.onerror?.({error: "network"}));
       setTimeout(() => {
@@ -123,7 +124,8 @@ const said = list => list.filter(x => x !== "chime");
 const TESTS = {
   async "two tabs: every pass once, from one of them"() {
     const path = "?mode=practice", a = await open("tabs", {path}), b = await open("tabs", {path}), tabs = [a, b];
-    for (const t of tabs) { await t.tap(); await t.clear(); await t.js("CALLED.length = 0"); }
+    for (const t of tabs) await t.tap();
+    await until("silence", () => b.js("!queue.length && !calling && !(HEARD.length = CALLED.length = 0)")); await a.clear();
     await sleep(16000);
     for (const t of tabs) await t.js("announce = () => {}");
     await until("silence", () => b.js("!queue.length && !calling"));
@@ -183,11 +185,11 @@ const TESTS = {
   },
   async "start call: the shortest wait"() {
     const t = await racer("shortest", {random: 0}); await t.js("startRace(false)");
-    const times = await tone(t); same("said", times[0][0], "Arm your quads. Starting in less than 5."); inTime(times, 5);
+    const times = await tone(t); same("said", times[0][0], "Arm your quads as we go live in less than 5."); inTime(times, 5);
   },
   async "start call: Start is the first tap, and the voice is slow to answer its first try"() {
     const t = await racer("first", {random: 0}); await t.js(`trying = new Promise(r => setTimeout(r, 1300)).then(() => { trying = null; }); startRace(false)`);
-    const times = await tone(t); same("said", times[0][0], "Arm your quads. Starting in less than 5."); inTime(times, 5);
+    const times = await tone(t); same("said", times[0][0], "Arm your quads as we go live in less than 5."); inTime(times, 5);
   },
   async "start call: the longest wait"() {
     const t = await racer("longest", {random: 0.9999}); await t.js("startRace(false)"); inTime(await tone(t), 5);
@@ -199,19 +201,29 @@ const TESTS = {
   async "start call: over the gate link, and in the backup voice"() {
     const t = await racer("gate", {random: 0, args: ["--gate"]}); await t.js("startRace(false)"); inTime(await tone(t), 5);
     const p = await racer("pack", {random: 0, voice: false}); await until("the pack", () => p.js("!!pack")); await p.js("startRace(false)"); await tone(p);
-    same("said", said(await p.heard()), ["backup arm_quads starting_less n_5"]);
+    same("said", said(await p.heard()), ["backup go_live_5"]);
     const o = await racer("oldpack", {random: 0, voice: false}); await until("the pack", () => o.js("!!pack"));
-    await o.js(`delete pack.meta.clips.arm_quads; pack.meta.clips.pilots_ready = [0.1, 0.8]; startRace(false)`); await tone(o);
+    await o.js(`delete pack.meta.clips.arm_quads; delete pack.meta.clips.go_live; delete pack.meta.clips.go_live_5; pack.meta.clips.pilots_ready = [0.1, 0.8]; startRace(false)`); await tone(o);
     same("an older pack", said(await o.heard()), ["backup pilots_ready"]);
   },
   async "start call: true words for every delay"() {
     const t = await open("words"), words = (min, max, known = true) => t.js(`startCalls(false, null, {delay_min: ${min}, delay_max: ${max}}, ${known})[0].text`);
     const got = await Promise.all([[0, 0], [0, 1], [1, 1], [0, 5], [5, 5], [2, 30], [2, 5, false]].map(x => words(...x)));
-    same("words", got, ["now", "now", "now", "in less than 6", "in less than 5", "in less than 30"].map(x => `Arm your quads. Starting ${x}.`).concat("Arm your quads."));
-    same("a final", await t.js(`startCalls(true, null, {delay_min: 2, delay_max: 5}, true)[0].text`), "Final. Arm your quads. Starting in less than 5.");
+    same("words", got, ["now", "now", "now", "in less than 5", "in less than 5", "in less than 30"].map(x => `Arm your quads as we go live ${x}.`).concat("Arm your quads."));
+    same("the pack's clips", await t.js(`[5, 7, 21].map(n => partClips(["go_live", n], {go_live_5: 1, n_7: 1}).map(x => x[0]).join(" "))`), ["go_live_5", "go_live n_7", "go_live n_20 n_1"]);
+    same("a final", await t.js(`startCalls(true, null, {delay_min: 2, delay_max: 5}, true)[0].text`), "Final. Arm your quads as we go live in less than 5.");
   },
   async "start call: no delay set, the call is still over first"() {
     const t = await racer("nodelay", {min: 0, max: 0}); await t.js("startRace(false)"); inTime(await tone(t), 1);
+  },
+  async "start call: earliest delay 0, the longest wait is still less than the number"() {
+    const t = await racer("zero", {min: 0, max: 5, random: 0.9999}); await t.js("startRace(false)"); const times = await tone(t);
+    same("said", times[0][0], "Arm your quads as we go live in less than 5."); inTime(times, 5);
+  },
+  async "a browser that tells this page of no voices: a frame is told of them"() {
+    const t = await open("novoices", {kind: "novoices"}); await t.tap(); await until("the voices", () => t.js("voices.length > 0"));
+    await until("the try", () => t.js("!trying")); await t.js(`callout(${lap})`); await until("silence", () => t.js("!queue.length && !calling"));
+    same("heard", said(await t.heard()), ["Bruno, 12 4"]);
   },
   async "start call: a page that only watches says the same for a short and a long wait"() {
     const t = await racer("watch", {min: 3, max: 6}), got = [];
@@ -264,7 +276,7 @@ const TESTS = {
     const heard = said(await t.heard()); same("heat A", heard.filter(x => /heat A/i.test(x)).length, 1);
     same("heat B", heard.filter(x => /heat B/i.test(x)).length, 1);
     const times = await t.js("TIMES"), tone = times.findLastIndex(x => x[0] === "tone");
-    same("the call for auto-start", times[tone - 2][0], "Arm your quads. Starting in less than 2."); inTime(times.slice(tone - 2, tone + 1), 2);
+    same("the call for auto-start", times[tone - 2][0], "Arm your quads as we go live in less than 2."); inTime(times.slice(tone - 2, tone + 1), 2);
   },
 };
 function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }
