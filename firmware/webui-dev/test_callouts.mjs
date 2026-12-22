@@ -7,7 +7,9 @@
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {spawn} from "node:child_process";
-import {mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {deflateSync} from "node:zlib";
 import http from "node:http";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
@@ -16,6 +18,7 @@ const DIR = import.meta.dirname, PORT = 20000 + process.pid % 100 * 120, MOCK = 
 const page = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8");
 const end = page.lastIndexOf("}\n</script>");   // the page's script is one block: a way in for the test
 const PAGE = page.slice(0, end) + "window.X = c => eval(c); if (/quiet/.test(location.search)) { window.realAnnounce = announce; announce = () => {}; }\n" + page.slice(end);
+const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/", "/mock/published/");   // ?published: from the mock, not GitHub
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), "callouts-"));
 // A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
@@ -24,7 +27,7 @@ function serve(...args) {
   const i = mocks.length; tags.push("one");
   mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore"}));
   servers.push(http.createServer((req, res) => {
-    if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(PAGE);
+    if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE);
     req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy()));
   }).listen(PORT + i, "127.0.0.1"));
   return i;
@@ -40,6 +43,20 @@ async function tidy() {   // Chrome writes to its profile, up to 170 MB, until i
 process.on("exit", () => { chrome.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
 for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
 process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
+// Update packages as firmware/tools/ota_package.py makes them, but not signed: the mock does not look.
+const OLD = "a31ed396d1626379", OLDER = "0b0b0b0b0b0b0b0b", NEW = "1111111111111111", GATE = "2222222222222222";   // the timer's build in the mock, one before it, and the new ones
+const PUB = join(profile, "published");
+function published() {
+  const image = Buffer.alloc(3000, 7); image.writeUInt16LE(9, 12);   // an ESP32-S3's
+  const part = (id, from, payload) => { const m = Buffer.alloc(196); m.write("C5U1"); m[4] = from ? 2 : 1; m.writeUInt32LE(image.length, 8); m.writeUInt32LE(payload.length, 12); createHash("sha512").update(image).digest().copy(m, 16, 0, 32); m.write(from || "", 84, "hex"); m.write(id, 92, "hex"); m.write("9.0.0", 100); return Buffer.concat([m, payload]); };
+  const pack = (...parts) => Buffer.concat([Buffer.from("C5UP"), Buffer.from([1, parts.length, 0, 0]), ...parts]), whole = deflateSync(image);
+  const timer = pack(part(NEW, "", Buffer.alloc(300000)), part(NEW, OLD, Buffer.alloc(40000)), part(NEW, OLDER, Buffer.alloc(30000))), gate = pack(part(GATE, "", whole));
+  mkdirSync(join(PUB, "packages"), {recursive: true}); writeFileSync(join(PUB, "packages", "timer.c5u"), timer); writeFileSync(join(PUB, "packages", "gate.c5u"), gate);
+  const v = {version: "9.0.0", date: "2026-12-22T00:00:00Z", notes: "One thing", protocol: 1};
+  writeFileSync(join(PUB, "latest.json"), JSON.stringify({...v, id: NEW, package: "packages/timer.c5u", bytes: timer.length, min_station_protocol: 1, history: [{...v, id: NEW}, {...v, version: "1.2.3", id: OLD}, {...v, version: "1.2.2", id: OLDER}],
+    parts: [{kind: "full", bytes: 300000}, {kind: "delta", from: OLD, bytes: 40000}, {kind: "delta", from: OLDER, bytes: 30000}], station: {...v, id: GATE, package: "packages/gate.c5u", bytes: gate.length, min_timer_protocol: 1, history: [{...v, id: GATE}]}}));
+}
+published();
 async function until(what, f, ms = 15000) {
   let why = "";
   for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const v = await Promise.resolve().then(f).catch(e => { why = e.message; }); if (v) return v; }
@@ -135,6 +152,17 @@ async function racer(host, {min = 2, max = 5, args = [], random, pace = 1, ...re
   await until("silence", () => t.js("!trying")).catch(() => {}); await t.js("HEARD.length = TIMES.length = SENT.length = 0");
   return t;
 }
+// The base station's page with an update for both devices.
+async function updater(host) {
+  const mock = serve("--gate", "--published", PUB), at = `http://127.0.0.1:${MOCK + mock}`, get = path => fetch(at + path).then(r => r.json()).catch(() => null);
+  await until("the mock", () => get("/api/ota")); for (const k of ["modem", "heard", "race", "github"]) await fetch(`${at}/mock/station?${k}_s=0.5`, {method: "POST"});
+  const t = await open(`update-${host}`, {mock, path: "?published#update"}), hero = () => t.js("$('uphero')?.innerText || ''"), station = async () => (await get("/api/station"))?.firmware ?? {}, ota = async () => await get("/api/ota") ?? {};
+  return {t, hero, station, ota, mock: what => fetch(`${at}/mock/${what}`, {method: "POST"}),
+    press: async () => { await until("Update both", () => t.js("!!$('upbtns')?.querySelector('[data-act=fwboth]:enabled')")); await t.js("document.querySelector('[data-act=fwboth]').click()"); },
+    both: async () => {
+      await until("both said to be new", async () => /Both the base station and the timer now run 9.0.0/.test(await hero()), 60000); await until("both new", async () => (await station()).id === GATE && (await ota()).timer?.id === NEW);
+    }};
+}
 // Anna on R1 and Erik on R2, the other channels off; SENT has the commands from then on.
 async function twoPilots(host, path) {
   const t = await open(host, {mock: serve(), path}); await t.tap();
@@ -205,6 +233,33 @@ const TESTS = {
     const t = await open("reload");
     const old = await t.js(`{ const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - performance.now() - 200), n: 0, peak: 0}, age = timerNow() - p.ms; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); age < MAX_AGE_MS ? CALLED.length : "too old to tell" }`);
     same("said", old, 0);
+  },
+  async "Update both: only the timer's part goes up, and the base station takes its own image meanwhile"() {
+    const u = await updater("both"); await u.mock("station?upload_s=5"); await u.press();
+    const at = await until("the base station's image", () => u.t.js("besidePct != null && ota.step"), 30000); same("while the timer checks and tries its own", ["verify", "reboot", "confirm"].includes(at), true);
+    same("no Cancel meanwhile", await u.t.js("document.querySelector('[data-act=upcancel]').disabled"), true); same("said", /The base station updates meanwhile/.test(await u.hero()), true);
+    await until("it is there", async () => (await u.station()).waits); same("one part went up", (({bytes, parts}) => ({bytes, parts}))((await u.ota()).package), {bytes: 8 + 196 + 40000, parts: [{kind: "delta", from: OLD, bytes: 40000}]});
+    same("still answered for", await u.t.js("reachable"), true); await u.both();
+  },
+  async "Update both: the timer goes back to its firmware, and the base station keeps its own too"() {
+    const u = await updater("back"), was = await u.station(); await u.press(); await until("the base station's image", async () => (await u.station()).waits, 30000);
+    await u.mock("ota?fail=confirm"); await until("the timer's end", async () => (await u.ota()).step === "failed"); await until("said", async () => /Not updated/.test(await u.hero())); await sleep(1500);
+    same("the base station", await u.station(), {...was, refused: "the timer did not keep its new firmware"}); same("the note", /The base station is left as it is/.test(await u.t.js("$('upnote').textContent")), true);
+    // Another build on the timer now: the package there has nothing for it, and is fetched again.
+    await u.mock(`ota?timer=${OLDER}`); await until("the timer's other build", () => u.t.js(`ota?.timer?.id === "${OLDER}" && !ota.timer.update_mode`)); await u.press(); await u.both(); same("its own part", (await u.ota()).package.parts, [{kind: "delta", from: OLDER, bytes: 30000}]);
+  },
+  async "Update both: a page loaded again while the base station's image waits goes on"() {
+    const u = await updater("again"); await u.press(); await until("the base station's image", async () => (await u.station()).waits, 30000); await u.t.js("location.reload()"); await sleep(500);
+    await until("the update again", async () => /of 2/.test(await u.hero())); await u.both();
+  },
+  async "Update both: a race that has begun when the timer is done keeps the base station's firmware, and it says so"() {
+    const u = await updater("race"), was = await u.station(); await u.press(); await until("the base station's image", async () => (await u.station()).waits, 30000); await u.mock("laprf?client=1&race=2");
+    await until("why not", () => u.t.js("/The timer now runs 9.0.0. The base station was not updated: LiveTime runs a race/i.test($('upnote').textContent)"), 30000); same("the base station", (await u.station()).id, was.id);
+    await u.mock("laprf?client=0&race=0"); await until("its own button", () => u.t.js("/^Update base station to 9.0.0/.test($('upbtns').textContent) && !$('upbtns').querySelector('.btn').disabled"));
+  },
+  async "Update both: an older base station gets its image after the timer"() {
+    const u = await updater("older"); await u.mock("station?beside=0"); await u.t.js("stn = null"); await until("an older one", () => u.t.js("stn?.firmware && !stn.firmware.beside")); await u.press();
+    await until("the timer is on trial", async () => (await u.ota()).step === "confirm", 30000); await sleep(1000); same("nothing sent meanwhile", await u.t.js("[ahead, besidePct, fwChain.beside ?? null]"), [null, null, null]); await u.both();
   },
   async "a tab left open over a firmware update takes the new page"() {
     const mock = serve(), t = await open("update", {mock}); await t.js("window.before = 1; typeof openedTag === 'undefined' || openedTag"); await sleep(600);

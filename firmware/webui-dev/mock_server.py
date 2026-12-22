@@ -51,6 +51,8 @@ that does not say, and cannot be restarted from here) and passes it had to drop:
     curl -X POST 'http://localhost:8081/mock/link?up=0&modem=0'   # the base station's own radio stopped
     curl -X POST 'http://localhost:8081/mock/station?old=1'       # firmware too old to update itself
     curl -X POST 'http://localhost:8081/mock/station?fail=1'      # a new firmware does not start
+    curl -X POST 'http://localhost:8081/mock/station?beside=0'    # older: takes none while the timer's update runs
+    curl -X POST 'http://localhost:8081/mock/station?upload_s=20' # an upload takes 20 s, and nothing else is answered then
     curl -X POST 'http://localhost:8081/mock/station?restart=1'   # it restarted: 1 s of "reading the race", its passes numbered anew
     curl -X POST 'http://localhost:8081/mock/station?restart=1&reading=3000&null=1'   # for 3 s, with race: null as older ones answer
     curl -X POST 'http://localhost:8081/mock/station?version=0.1.0-alpha.4%2Bgate&id=...'   # runs that build
@@ -223,6 +225,9 @@ class Board:
         self.station_old = False
         self.station_fail = False
         self.station_next = None   # (at, firmware): what the base station runs once it is back
+        # It takes its own image while the timer checks and tries its new one; /mock/station?beside=0: an older one.
+        self.station_beside, self.station_waits, self.station_refused = True, None, None
+        self.station_upload_s = 0.0   # /mock/station?upload_s=N: an upload takes this long, and nothing else is answered
         self.run = self.rng.randrange(1, 65536)
         self.resting = False   # gate, /mock/rest: None: a timer that does not say
         self.link_back = 0.0   # gate: the timer is away, restarting, until then
@@ -433,11 +438,14 @@ class Board:
             self.station_fw, self.station_next = self.station_next[1], None
         if not self.station_old:
             out["firmware"] = dict(self.station_fw)
+            if self.station_beside:
+                out["firmware"].update(beside=True, waits=self.station_waits is not None, refused=self.station_refused)
             out["package_room"] = ota_package.PACKAGE_ROOM
         return out
 
-    def station_flash(self, data):
-        """POST /api/station/firmware: what the base station checks, then its restart; None or why not."""
+    def station_flash(self, data, wait=False):
+        """POST /api/station/firmware: what the base station checks, then its restart, or (wait) that once the timer
+        has kept its new image (station_tick); None or why not."""
         try:
             parts = ota_package.parse(data)
             image = ota_package.whole_image(data)
@@ -447,10 +455,30 @@ class Board:
             return "firmware for another board (the timer's?)"
         new = {"version": parts[0][5].decode(), "id": parts[0][3].hex(), "on_trial": True,
                "protocol": self.station_fw.get("protocol", 1)}
+        self.station_waits, self.station_refused = new, None
+        if not wait:
+            self.station_restart()
+        return None
+
+    def station_restart(self):
+        new, self.station_waits = self.station_waits, None
         self.offline_until = time.monotonic() + 1 + 6
         self.station_next = (self.offline_until, dict(self.station_fw) if self.station_fail else new)
         self.restart_station()
-        return None
+
+    def station_tick(self, ota):
+        """An image that waits: the restart into it a second after the timer kept its own, or it is dropped."""
+        ota.advance()
+        if not self.station_waits or ota.step not in ("done", "failed"):
+            return
+        why = ("the timer did not keep its new firmware" if ota.step == "failed"
+               else "LiveTime runs a race" if self.laprf["race"]
+               else "a race is running" if self.session.state != "idle" else None)
+        if why:
+            self.station_waits, self.station_refused = None, why
+        elif time.monotonic() >= ota.step_start + mock_ota.SECONDS["confirm"] + 1:
+            self.station_restart()
+            ota.restarted(self.offline_until)
 
     def not_heard(self, modem):
         """The base station's state from its start until it hears the timer."""
@@ -589,6 +617,9 @@ class Handler(BaseHTTPRequestHandler):
         b = self.board
         url = urlparse(self.path)
         path = url.path
+        if b.gate:
+            with b.lock:
+                b.station_tick(self.ota)
         if b.station_next and b.offline():   # the base station restarts into its new firmware: nobody there
             self.close_connection = True
             return
@@ -778,6 +809,8 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(url.query)
             b.station_old = q.get("old", ["0"])[0] == "1"
             b.station_fail = q.get("fail", ["0"])[0] == "1"
+            b.station_beside = q.get("beside", ["1"])[0] == "1"
+            b.station_upload_s = float(q.get("upload_s", ["0"])[0])
             if q.get("restart", ["0"])[0] == "1":
                 with b.lock:
                     b.restart_station(int(q.get("reading", ["1000"])[0]), q.get("null", ["0"])[0] == "1")
@@ -830,17 +863,23 @@ class Handler(BaseHTTPRequestHandler):
                 if b.station_old:
                     return self.send(404, "Nothing matches the given URI", "text/plain")
                 st_ = b.session.state
-                why = ("the timer's update is running" if self.ota.step not in ("idle", "done", "failed")
+                late = b.station_beside and self.ota.step in ("verify", "reboot", "confirm")   # nothing left to send
+                why = ("the timer's update is running" if self.ota.step not in ("idle", "done", "failed") and not late
                        else "auto-start is counting down to the next round: stop it first" if st_ == "waiting"
                        else "LiveTime runs a race: stop it first" if b.laprf["race"]
                        else "a race is running" if st_ != "idle" else None)
                 if why:
                     return self.ok(False, why)
                 data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
-                why = b.station_flash(data) if data else "not an update package"
-                if why is None:
+                time.sleep(b.station_upload_s)   # with the lock: nothing else is answered
+                self.ota.advance()
+                late = late and self.ota.step != "done"
+                why = b.station_flash(data, wait=late) if data else "not an update package"
+                if why is None and late:
+                    b.station_tick(self.ota)
+                elif why is None:
                     self.ota.restarted(b.offline_until)
-                return self.ok(why is None, why or "")
+                return self.send(200, json.dumps({"ok": True, "waits": late})) if why is None else self.ok(False, why)
             if path == "/api/station" and b.gate:
                 mode = self.form().get("wifi")
                 if mode not in ("auto", "on", "off"):
