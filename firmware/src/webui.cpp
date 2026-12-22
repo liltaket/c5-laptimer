@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include <atomic>
+#include <new>
 
 #include "c5lt.h"
 #include "esp_heap_caps.h"
@@ -36,6 +37,7 @@
 #include "race_json.h"
 #include "restart.h"
 #include "timing.h"
+#include "wall_time.h"
 
 #include "webui_page.h"
 
@@ -73,6 +75,7 @@ uint32_t framesShown = 0;     // under lock
 Pass* passes;            // ring, in begin()'s memory
 uint32_t nextPassId = 1;
 QueueHandle_t commands;
+walltime::Clock* wall;   // in begin()'s memory; the web server's task only
 volatile int exitDropRequest = -1;   // from the page, for the scan task
 
 // ---- LapRF frames from the page ----
@@ -204,6 +207,33 @@ private:
     bool ok_ = true;
 };
 
+// The time of day now, from the GPS while it is locked, else as held.
+// Dates only: laps and rounds are on the timer's own clock.
+bool utcNow(int64_t nowUs, int64_t* utcMs) {
+    if (!wall) return false;
+    int64_t utcUs;
+    if (gps::toUtcUs(nowUs, &utcUs)) wall->gps(nowUs / 1000, utcUs / 1000, 1);
+    char text[80];
+    if (wall->news(text, sizeof text)) ESP_LOGW(kTag, "time: %s", text);
+    return wall->utc(nowUs / 1000, utcMs);
+}
+
+// GET and POST /api/time (wall_time.h).
+esp_err_t timeOfDay(httpd_req_t* req) {
+    char form[160] = "", out[256];
+    bool post = req->method == HTTP_POST;
+    if (post && !body(req, form, sizeof form)) return replyOk(req, false, "bad request");
+    int64_t nowUs = esp_timer_get_time(), utcMs;
+    utcNow(nowUs, &utcMs);
+    size_t n = 0;
+    int status = wall ? wall->api(post ? "POST" : "GET", form, c5lt::bootId(), nowUs / 1000, out, sizeof out, &n) : 500;
+    utcNow(nowUs, &utcMs);   // logs what came of it
+    if (status == 409) httpd_resp_set_status(req, "409 Conflict");
+    else if (status == 400) httpd_resp_set_status(req, "400 Bad Request");
+    else if (status != 200) return httpd_resp_send_500(req);
+    return sendJson(req, out, n);
+}
+
 // GET /api/state?since=N: the timer, its seats and the passes numbered above
 // N, as the base station answers (the page's header comment).
 esp_err_t state(httpd_req_t* req) {
@@ -234,11 +264,11 @@ esp_err_t state(httpd_req_t* req) {
     // there is no LoRa.
     out.add("{\"via\":\"timer\",\"run\":%u,\"link\":null,\"scan\":\"%s\",\"scanning\":%s,\"safe_mode\":%s,", boot,
             timing::scanStateName(), timing::scanning() ? "true" : "false", c5lt::safeMode() ? "true" : "false");
-    int64_t nowUs = esp_timer_get_time(), utcUs;
+    int64_t nowUs = esp_timer_get_time(), utcMs;
     out.add("\"timer\":{\"boot\":%u,\"race\":%u,\"now\":%lu,\"start\":%lu,", boot, raceState,
             (unsigned long)(nowUs / 1000), (unsigned long)startMs);
-    if (gps::toUtcUs(nowUs, &utcUs)) out.add("\"utc\":%lld,", (long long)(utcUs / 1000));
-    else out.add("\"utc\":null,");
+    if (utcNow(nowUs, &utcMs)) out.add("\"utc\":%lld,\"utc_from\":%s,", (long long)utcMs, walltime::fromJson(wall->from()));
+    else out.add("\"utc\":null,\"utc_from\":null,");
     out.add("\"laprf\":{\"client\":%s,\"race\":%u},", laprftcp::clientConnected() ? "true" : "false",
             race::lapRFRace());
     {
@@ -489,10 +519,12 @@ void begin(httpd_handle_t server) {
         Pass passes[kPasses];
         StaticQueue_t queue;
         uint8_t commands[kCommands * sizeof(Command)];
+        walltime::Clock wall;
     };
     Memory* m = (Memory*)heap_caps_calloc_prefer(1, sizeof(Memory), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
     if (m) {
         passes = m->passes;
+        wall = new (&m->wall) walltime::Clock;
         commands = xQueueCreateStatic(kCommands, sizeof(Command), m->commands, &m->queue);
     } else {
         ESP_LOGE(kTag, "no memory for passes and settings");
@@ -500,6 +532,8 @@ void begin(httpd_handle_t server) {
     addPage(server, "/", HTTP_GET, page);
     addPage(server, "/api/state", HTTP_GET, state);
     addPage(server, "/api/cmd", HTTP_POST, cmd);
+    addPage(server, "/api/time", HTTP_GET, timeOfDay);
+    addPage(server, "/api/time", HTTP_POST, timeOfDay);
     addPage(server, "/api/timer", HTTP_GET, timerSettings);
     addPage(server, "/api/passend", HTTP_POST, setPassEnd);
     addPage(server, "/api/name", HTTP_POST, setName);

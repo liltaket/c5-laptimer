@@ -622,7 +622,7 @@ static void testRaceSession() {
     CHECK(has(s, "\"rounds\":[]}") && has(s, "\"laprf\":{\"client\":false,\"race\":0}"));
     CHECK(a.link.raceCurrent());
     // UTC at timer.now, the time since the status added.
-    CHECK(has(s, "\"utc\":1797811200"));
+    CHECK(has(s, "\"utc\":1797811200") && has(s, "\"utc_from\":\"gps\""));
 
     // The format from the page, what is left out as the timer has it.
     int status;
@@ -675,11 +675,56 @@ static void testRaceSession() {
     a.run(1000);
     CHECK(a.link.roundCount() == 1 && a.link.round(0).n == 1);
 
-    // No GPS time: null.
+    // The GPS loses its lock: the time goes on.
+    a.run(1000);
     t.state.utcMs = 0;
     t.session.stop(t.state.nowMs);
-    a.run(1000);
-    CHECK(has(a.api("GET", "/api/state", ""), "\"utc\":null"));
+    int64_t before, after;
+    CHECK(a.link.wall().utc(a.now, &before));
+    a.run(3000);
+    CHECK(a.link.wall().utc(a.now, &after) && after - before == 3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"utc_from\":\"gps\""));
+}
+
+// The time of day from the page, when the timer has no GPS.
+static void testPageTime() {
+    Timer t(34);
+    Air a(&t);
+    a.run(1500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"utc\":null,\"utc_from\":null"));
+    int status;
+    std::string s = a.api("GET", "/api/time", "", &status);
+    unsigned long run;
+    long long now;
+    CHECK(status == 200 && sscanf(s.c_str(), "{\"run\":%lu,\"now\":%lld,", &run, &now) == 2);
+    a.run(4000);
+    char f[160];
+    snprintf(f, sizeof f, "run=%lu&now=%lld&utc=1797940800000&rtt=20&tz=60", run, now);
+    CHECK(has(a.api("POST", "/api/time", f, &status), "\"utc\":1797940804000,") && status == 200);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"utc\":1797940804000,\"utc_from\":\"page\""));
+    int64_t local;
+    CHECK(a.link.localTime(&local) && local == 1797940804000 + 3600000);
+    // The timer starts again: this clock goes on, and so does the time.
+    Timer t2(35);
+    a.timer = &t2;
+    a.run(5000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"utc\":1797940809000,"));
+    // A page with another time is told so, and its answer is not this one's.
+    snprintf(f, sizeof f, "run=%lu&now=%lld&utc=1797940000000&rtt=20&tz=60", run, now);
+    CHECK(has(a.api("POST", "/api/time", f, &status), "\"refused\":true") && status == 409);
+    // The GPS gets its lock: its time is the one.
+    t2.state.utcMs = 1797940811000ULL;
+    a.run(1500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"utc_from\":\"gps\""));
+
+    // The base station's clock turns over after 49 days: the time does not.
+    base::Link link;
+    char out[256];
+    size_t n;
+    CHECK(link.api("POST", "/api/time", "run=0&now=4294967290&utc=1797940800000&rtt=20&tz=60", UINT32_MAX - 5, out, sizeof out, &n) == 200);
+    CHECK(link.api("GET", "/api/time", "", 4000, out, sizeof out, &n) == 200);
+    CHECK(has(out, "\"now\":4294971296,\"utc\":1797940804006,"));
 }
 
 // A LapRF client's race at the base station: refused own starts, and the
@@ -1621,6 +1666,7 @@ int main() {
     testClockReadBefore();
     testIdlePace();
     testRaceSession();
+    testPageTime();
     testLapRFRace();
     testOlderTimer();
     testRaceRebuild();

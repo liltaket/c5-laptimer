@@ -584,6 +584,8 @@ void radioStep() {
     }
     laprfGate::loop(now);
     laps.follow(station, now);
+    char text[80];
+    if (station.wall().news(text, sizeof text)) say("# time: %s", text);
 }
 
 // Above loop(), on its core: it runs when it has work, whatever loop() does.
@@ -645,6 +647,7 @@ void setup() {
     web.on("/api/ota", serveApi);
     web.on("/api/state", HTTP_GET, serveApi);
     web.on("/api/cmd", HTTP_POST, serveApi);
+    web.on("/api/time", serveApi);
     web.on("/api/station", serveApi);
     web.on("/api/goggles", serveApi);
     voiceStore::registerHandlers(web);

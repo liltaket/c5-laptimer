@@ -412,7 +412,6 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         raceSum_ = syncedSum_ = fetchingSum_ = 0;
         pendRoundsCount_ = heldRounds_ = 0;
         pendHave_ = 0;
-        utcMs_ = 0;
         dirCount_ = dirNext_ = 0;
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         unsigned kept = 0;
@@ -488,7 +487,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         memcpy(levels_, r.levels, sizeof levels_);
         haveRace_ = r.haveRace;
         if (r.haveRace) {
-            utcMs_ = r.utcMs;
+            if (r.utcMs) wall_.gps(upMs_, (int64_t)r.utcMs, kGpsErrorMs);
             raceSum_ = r.raceSum;
             if (raceSum_ != syncedSum_ && raceSum_ != fetchingSum_) {
                 fetchingSum_ = raceSum_;
@@ -565,12 +564,20 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     return true;
 }
 
+bool Link::localTime(int64_t* ms) const {
+    int minutes;
+    if (!wall_.utc(upMs_, ms) || !wall_.zone(&minutes)) return false;
+    *ms += minutes * 60000LL;
+    return true;
+}
+
 int Link::api(const char* method, const char* path, const char* form, uint32_t nowMs, char* out, size_t cap,
               size_t* len) {
     nowMs = latest(nowMs);
     *len = 0;
     if (!strcmp(path, "/api/state") && !strcmp(method, "GET")) return state(form, nowMs, out, cap, len);
     if (!strcmp(path, "/api/cmd") && !strcmp(method, "POST")) return cmd(form, nowMs, out, cap, len);
+    if (!strcmp(path, "/api/time")) return wall_.api(method, form, run_, upMs_, out, cap, len);
     return reply(404, "{\"ok\":false,\"error\":\"no such API\"}", out, cap, len);
 }
 
@@ -752,9 +759,9 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         j.add(",\"saving\":");
         if (haveStatus_ && haveSaving_) j.saving(saving_);
         else j.add("null");
-        if (haveStatus_ && haveRace_ && utcMs_)
-            j.add(",\"utc\":%llu", (unsigned long long)(utcMs_ + (nowMs - timerAtMs_)));
-        else j.add(",\"utc\":null");
+        int64_t utc;
+        if (haveStatus_ && wall_.utc(upMs_, &utc)) j.add(",\"utc\":%lld,\"utc_from\":%s", (long long)utc, walltime::fromJson(wall_.from()));
+        else j.add(",\"utc\":null,\"utc_from\":null");
         if (haveStatus_ && receiverStopped_.known)
             j.add(",\"receiver_stopped\":%s", receiverStopped_.value ? "true" : "false");
         else j.add(",\"receiver_stopped\":null");
