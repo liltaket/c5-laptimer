@@ -1148,7 +1148,7 @@ static void testDetect() {
     CHECK(t.state.slots[0].threshold == 1000);
     a.run(1500);
     s = a.api("GET", "/api/state", "");
-    CHECK(has(s, "\"detect\":{\"mode\":\"manual\",\"linked\":true,\"adapt\":true,\"sens\":640,\"drop\":160,"
+    CHECK(has(s, "\"detect\":{\"mode\":\"manual\",\"linked\":true,\"adapt\":true,\"sens\":512,\"drop\":160,"
                "\"seats\":[{\"state\":\"ok\",\"held\":0,\"own\":false"));
     CHECK(has(s, "{\"state\":null,\"held\":0"));
     CHECK(has(s, "\"enter\":1000") && has(s, "\"cal\":\"idle\""));   // the seat's own threshold, not rounded
@@ -1167,21 +1167,23 @@ static void testDetect() {
     CHECK(has(s, "\"mode\":\"auto\"") && has(s, "[{\"state\":\"learning\",\"held\":2,") && has(s, "\"enter\":null,\"exit\":null"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&mode=tuned&sens=800&drop=320"), "\"ok\":true"));
     a.run(1500);
-    CHECK(t.detector.shared().sens == 800 && t.detector.shared().drop == 320);
+    CHECK(t.detector.shared().sens == 800 && t.detector.common().drop == 320);
     s = a.api("GET", "/api/state", "");
     CHECK(has(s, "\"sens\":800,\"drop\":320") && has(s, "\"error\":null"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&seat=0&own=1&peak=2000"), "\"ok\":true"));
     a.run(1500);
+    t.detector.sample(0, 500, 11000000, 1000, &found);
+    a.run(1500);
     s = a.api("GET", "/api/state", "");
     CHECK(has(s, "\"linked\":false") && has(s, "[{\"state\":\"ok\",\"held\":0,\"own\":true") && has(s, "\"mode\":\"tuned\"") && has(s, "\"peak\":2000"));
-    CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=all&step=floor"), "\"ok\":true"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=all&step=fly"), "\"ok\":true"));
     a.run(800);
     s = a.api("GET", "/api/state", "");
-    CHECK(has(s, "\"cal\":\"floor\""));
+    CHECK(has(s, "\"cal\":\"fly\""));
     a.api("POST", "/api/cmd", "cmd=calibrate&seat=1&step=fly", &status);   // seat 2 is off
     CHECK(status == 400);
     // Not during a race, but one under way can be cancelled, and settings changed.
-    const char* const steps[] = {"cmd=calibrate&seat=0&step=floor", "cmd=calibrate&seat=0&step=fly", "cmd=detect&mode=auto"};
+    const char* const steps[] = {"cmd=calibrate&seat=0&step=fly", "cmd=detect&mode=auto"};
     a.link.setLapRF(true, 2);
     for (const char* step : steps) CHECK(has(a.api("POST", "/api/cmd", step), "LiveTime runs a race"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=0&step=cancel"), "\"ok\":true"));
@@ -1248,7 +1250,7 @@ static void testFind() {
     CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=0"), "\"ok\":true"));
 }
 
-// The seats' levels move all the time, so pass detection is read again and
+// While what the detector shows changes all the time, it is read again and
 // again: a pass never waits for that.
 static void testPassBeforeDetect() {
     Timer t(23);
@@ -1257,7 +1259,9 @@ static void testPassBeforeDetect() {
     int reads = t.detectReads;
     uint32_t worst = 0;
     for (int i = 0; i < 20; ++i) {
-        t.detector.setPeak((unsigned)i % 8, (uint16_t)(2000 + 100 * i));
+        detect::Settings moved;
+        moved.sens = (uint16_t)(1600 + 16 * i);
+        t.detector.setShared(moved);
         a.run(50 * (uint32_t)(i % 8));
         uint32_t from = a.now, had = a.link.passCount();
         t.station.addPass(0, t.state.nowMs, 900);
@@ -1267,7 +1271,7 @@ static void testPassBeforeDetect() {
     }
     CHECK(t.detectReads > reads + 20 && worst < 1200);
     a.run(3000);
-    CHECK(has(a.api("GET", "/api/state", ""), "\"peak\":3904"));   // the last one, to 16 units
+    CHECK(has(a.api("GET", "/api/state", ""), "\"sens\":1904"));   // the last one
 }
 
 // A timer from before pass detection: the page is told there is none.

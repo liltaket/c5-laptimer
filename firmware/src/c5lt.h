@@ -125,13 +125,13 @@ void begin(httpd_handle_t server);   // registers / and /api/...
 void publish(const laprf::Core& core, const detect::Detector& detector, uint64_t nowUs);
 // True if it handed over a setting or command.
 bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs);
-// confidence: 0-100 (detect::SeatView::lastConfidence).
-void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak, uint8_t confidence);
+void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
 // Any task. The seats as the scan task last published them; false before it
 // has. *current is false while a setting queued since then is not in them
 // yet.
 bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current);
-// Pass detection as last published, the same way.
+// Pass detection as last published, the same way; the mode with the changes
+// queued since then, so that a calibration can follow its mode at once.
 detect::Mode detectMode();
 bool detectSnapshot(detect::Common* common, detect::SeatView (&views)[laprf::kSeats], bool* current);
 // A pass finder change for the scan task; false if it cannot be queued now.

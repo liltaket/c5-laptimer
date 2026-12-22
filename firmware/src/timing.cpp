@@ -179,10 +179,21 @@ void followRadio() {
 void onRaceState(uint8_t state) { race::setLapRFRace(state); }
 
 void onPass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
-    rest::activity((int64_t)peakMonoUs);
-    webui::pass(slot, peakMonoUs, peak, detector->view(slot).lastConfidence);
+    rest::activity(esp_timer_get_time());   // not its own time: it can have been held back
+    webui::pass(slot, peakMonoUs, peak);
     race::pass(slot, peakMonoUs);
     lora::pass(slot, peakMonoUs, peak);
+}
+
+// A round of laps waits for the seats whose passes are still held back.
+void holdRace(uint64_t nowUs) {
+    static uint8_t held = 0;
+    uint8_t state;
+    uint32_t startMs;
+    race::snapshot(&state, &startMs);
+    const uint64_t agoUs = (uint64_t)((uint32_t)(nowUs / 1000) - startMs) * 1000;
+    const uint8_t seats = state == gate::kRaceRunning ? detector->holding(nowUs > agoUs ? nowUs - agoUs : 0, nowUs) : 0;
+    if (seats != held) race::hold(held = seats);
 }
 
 void feed(uint8_t byte) {
@@ -231,6 +242,7 @@ void step() {
     const bool command = webui::drain(laprfCore, *detector, (uint64_t)esp_timer_get_time());
     if (fed || command) rest::activity(esp_timer_get_time());
     webui::publish(laprfCore, *detector, (uint64_t)esp_timer_get_time());
+    holdRace((uint64_t)esp_timer_get_time());
     laprfCore.tick((uint64_t)esp_timer_get_time());
     detector->tick((uint64_t)esp_timer_get_time(), !race::underWay(), race::lapRFRace() != 0);
     static uint32_t saveFailures = 0;

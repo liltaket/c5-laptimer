@@ -11,7 +11,6 @@ time: this refuses to push out a connected LiveTime unless told to
 (--replace).
 
 While it records, a line typed in ends with Enter and is stored as a note:
-    floor         every drone is off: replay calibrates the noise floor here
     fly           one fly-through each comes next: replay learns the peaks
     10 fast laps  ten passes on every seat come next
     1=10 2=8 race ten passes on seat 1 and eight on seat 2 come next

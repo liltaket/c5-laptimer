@@ -44,7 +44,7 @@ bool ranged(const char* form, const char* key, long lo, long hi, uint16_t* value
 
 size_t settings(const detect::Common& c, char* out, size_t cap) {
     return fitted(snprintf(out, cap, "\"mode\":\"%s\",\"linked\":%s,\"adapt\":%s,\"sens\":%u,\"drop\":%u",
-                           detect::modeName(c.mode), boolText(c.linked), boolText(c.set.adapt), c.set.sens, c.set.drop),
+                           detect::modeName(c.mode), boolText(c.linked), boolText(c.set.adapt), c.set.sens, c.drop),
                   cap);
 }
 
@@ -59,22 +59,16 @@ size_t seat(const detect::SeatView& v, char* out, size_t cap) {
     };
     const char* state = detect::stateName(v.state);
     const char* quote = state ? "\"" : "";
-    add(snprintf(out, cap, "{\"state\":%s%s%s,\"held\":%u,\"own\":%s,\"adapt\":%s,\"sens\":%u,\"drop\":%u", quote,
-                 state ? state : "null", quote, v.held, boolText(v.own), boolText(v.set.adapt), v.set.sens,
-                 v.set.drop));
+    add(snprintf(out, cap, "{\"state\":%s%s%s,\"held\":%u,\"own\":%s,\"adapt\":%s,\"sens\":%u", quote,
+                 state ? state : "null", quote, v.held, boolText(v.own), boolText(v.set.adapt), v.set.sens));
     if (n < cap) add(level(out + n, cap - n, "enter", v.enter));
     if (n < cap) add(level(out + n, cap - n, "exit", v.exit));
     if (n < cap) add(level(out + n, cap - n, "floor", v.floor));
     if (n < cap) add(level(out + n, cap - n, "peak", v.peak));
     if (n < cap) add(snprintf(out + n, cap - n, ",\"cal\":\"%s\"", detect::calName(v.cal)));
     if (n < cap) {
-        if (v.hasCalAt) add(snprintf(out + n, cap - n, ",\"cal_at\":%llu", (unsigned long long)(v.calAtUs / 1000)));
-        else add(snprintf(out + n, cap - n, ",\"cal_at\":null"));
-    }
-    if (n < cap) {
-        const char* e = detect::calErrorName(v.error);
-        if (e) add(snprintf(out + n, cap - n, ",\"cal_err\":\"%s\"}", e));
-        else add(snprintf(out + n, cap - n, ",\"cal_err\":null}"));
+        if (v.hasCalAt) add(snprintf(out + n, cap - n, ",\"cal_at\":%llu}", (unsigned long long)(v.calAtUs / 1000)));
+        else add(snprintf(out + n, cap - n, ",\"cal_at\":null}"));
     }
     return n < cap ? n : 0;
 }
@@ -105,6 +99,7 @@ const char* changeFromForm(const char* form, detect::Change* out) {
         return "drop must be 16-2048";
     if (!ranged(form, "peak", 0, 4095, &c.peak, &c.has, detect::Change::kPeak)) return "peak must be 0-4095";
     if (c.seat < 0 && (c.has & (detect::Change::kOwn | detect::Change::kPeak))) return "own and peak need a seat";
+    if (c.seat >= 0 && (c.has & detect::Change::kDrop)) return "drop is for all seats";
     if (!c.has) return "nothing to change";
     *out = c;
     return nullptr;
@@ -113,14 +108,13 @@ const char* changeFromForm(const char* form, detect::Change* out) {
 const char* calibrationFromForm(const char* form, detect::Mode mode, uint8_t seatsOn, detect::Change* out) {
     char seat[8], step[8];
     if (!form::text(form, "seat", seat, sizeof seat) || !form::text(form, "step", step, sizeof step))
-        return "need seat (0-7 or all) and step (floor, fly or cancel)";
+        return "need seat (0-7 or all) and step (fly or cancel)";
     detect::Change c = {};
     c.calibrate = true;
     c.seat = -1;
-    if (!strcmp(step, "floor")) c.step = detect::Step::Floor;
-    else if (!strcmp(step, "fly")) c.step = detect::Step::Fly;
+    if (!strcmp(step, "fly")) c.step = detect::Step::Fly;
     else if (!strcmp(step, "cancel")) c.step = detect::Step::Cancel;
-    else return "step is floor, fly or cancel";
+    else return "step is fly or cancel";
     if (c.step != detect::Step::Cancel && mode != detect::Mode::Tuned) return "only in mode tuned";
     if (!strcmp(seat, "all")) {
         c.seats = 0xFF;

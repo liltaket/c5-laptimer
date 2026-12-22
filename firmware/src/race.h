@@ -29,6 +29,8 @@ bool setFormat(const racelogic::Format& f);
 racelogic::Format format();
 // A pass from the LapRF core, at its time on the timer's clock.
 void pass(uint8_t seat, uint64_t atUs);
+// The seats with passes held back from the round that runs (Session::hold).
+void hold(uint8_t seats);
 // From the peripheral task, about every 100 ms: ends rounds on time,
 // auto-starts the next, saves a changed format.
 void poll();

@@ -5,10 +5,12 @@
 //   pass_replay <recording> [--mode manual|auto|tuned] [--sens dB] [--drop dB]
 //               [--peak seat=dB]... [--sweep]
 //
-// Without --mode it is tuned, which --sens, --peak and --sweep are for.
+// Without --mode it is tuned, which --sens and --peak are for; --drop is
+// Manual's, with the thresholds the recording has.
 // The recording's notes split it into parts and say how many passes each
 // should have (rssi_record.py lists them). --sweep counts the missed and
-// extra passes over a grid of settings.
+// extra passes in Tuned over sens, and in Manual with each threshold as far
+// under the passes Auto finds, over the pass end.
 //
 // A recorded point is the lowest, highest and mean of about 20 readings: they
 // are played back as one lowest, one highest and the rest level, so passes
@@ -69,7 +71,6 @@ bool fail(const char* what, size_t line) {
 // "10 fast laps": every seat; "1=10 2=8 race": those seats.
 void readNote(const std::string& text, const Recording& r, Part* p) {
     p->name = text;
-    if (text == "floor") p->step = detect::Step::Floor;
     if (text == "fly") p->step = detect::Step::Fly;
     std::istringstream words(text);
     std::string word;
@@ -169,7 +170,6 @@ struct Found {
     unsigned seat;
     double us;
     float peak, floor, enter;
-    uint8_t confidence;
     size_t part;
 };
 
@@ -184,17 +184,25 @@ struct Pending {
     uint16_t peak;
 } pending;
 
-std::vector<Found> replay(const Recording& r, detect::Mode mode, uint16_t sens, uint16_t drop, const float* peaks) {
+struct Setup {
+    detect::Mode mode = detect::Mode::Tuned;
+    uint16_t sens = detect::kDefaultSens, drop = detect::kDefaultDrop;
+    float peaks[kSeats] = {};
+    float thresholds[kSeats] = {};   // instead of the recording's, 0: as it is
+};
+
+// tops: the usual top of each seat's passes at the end, NaN not known.
+std::vector<Found> replay(const Recording& r, const Setup& setup, float* tops = nullptr) {
     Port port;
     detect::Detector detector;
     laprf::Core core(port);
     core.setFinder(&detector);
     detector.begin();
-    detector.setMode(mode);
+    detector.setMode(setup.mode);
     detect::Settings set;
-    set.sens = sens;
-    set.drop = drop;
+    set.sens = setup.sens;
     detector.setShared(set);
+    detector.setDrop(setup.drop);
     core.onPass = [](uint8_t, uint64_t us, uint16_t peak) { pending = {true, us, peak}; };
     // The timer's clock: the recording's, from one second before it.
     const double zero = r.ticks.front().endUs - 1e6;
@@ -203,11 +211,12 @@ std::vector<Found> replay(const Recording& r, detect::Mode mode, uint16_t sens, 
     uint8_t seatMask = 0;
     for (unsigned i = 0; i < kSeats; ++i) {
         uint8_t frame[128];
-        size_t n = laprf::rfSetupFrame((uint8_t)(i + 1), r.on[i], (uint16_t)r.mhz[i], r.threshold[i], -1, frame,
+        const float threshold = setup.thresholds[i] > 0 ? setup.thresholds[i] : r.threshold[i];
+        size_t n = laprf::rfSetupFrame((uint8_t)(i + 1), r.on[i], (uint16_t)r.mhz[i], threshold, -1, frame,
                                        sizeof frame);
         core.injectFrame(frame, n, 0);
         if (r.on[i]) seatMask |= (uint8_t)(1u << i);
-        if (r.on[i] && peaks[i] > 0) detector.setPeak(i, (uint16_t)peaks[i]);
+        if (r.on[i] && setup.peaks[i] > 0) detector.setPeak(i, (uint16_t)setup.peaks[i]);
     }
     std::vector<Found> found;
     size_t part = 0;
@@ -229,7 +238,7 @@ std::vector<Found> replay(const Recording& r, detect::Mode mode, uint16_t sens, 
                 core.sample((uint8_t)i, (uint16_t)lround(raw), clock(startUs + r.periodUs * (j + 0.5) / b.count));
                 if (!pending.any) continue;
                 const detect::SeatView v = detector.view(i);
-                Found f = {i, pending.us + zero, (float)pending.peak, v.floor, v.enter, v.lastConfidence, 0};
+                Found f = {i, pending.us + zero, (float)pending.peak, v.floor, v.enter, 0};
                 // The part the drone was at the gate in, not the one the pass ended in.
                 for (size_t p = 0; p < r.parts.size(); ++p)
                     if (r.parts[p].startUs <= f.us) f.part = p;
@@ -239,6 +248,7 @@ std::vector<Found> replay(const Recording& r, detect::Mode mode, uint16_t sens, 
         detector.tick(clock(k.endUs));
         core.tick(clock(k.endUs));
     }
+    for (unsigned i = 0; tops && i < kSeats; ++i) tops[i] = detector.view(i).peak;
     return found;
 }
 
@@ -276,9 +286,8 @@ void details(const Recording& r, const std::vector<Found>& found) {
                 if (f.part != p || f.seat != i) continue;
                 char lap[16] = "-";
                 if (!isnan(last)) snprintf(lap, sizeof lap, "%.2f", (f.us - last) / 1e6);
-                printf("    %8.2f s  lap %6s  peak %.1f dB, %.1f over the floor, start %.1f, confidence %u\n",
-                       (f.us - zero) / 1e6, lap, f.peak / kDb, (f.peak - f.floor) / kDb,
-                       f.enter / kDb, f.confidence);
+                printf("    %8.2f s  lap %6s  peak %.1f dB, %.1f over the floor, counts from %.1f\n",
+                       (f.us - zero) / 1e6, lap, f.peak / kDb, (f.peak - f.floor) / kDb, f.enter / kDb);
                 last = f.us;
             }
         }
@@ -302,27 +311,25 @@ int usage() {
 
 int main(int argc, char** argv) {
     const char* path = nullptr;
-    uint16_t sens = detect::kDefaultSens, drop = detect::kDefaultDrop;
-    float peaks[kSeats] = {};
+    Setup setup;
     bool sweep = false;
-    detect::Mode mode = detect::Mode::Tuned;
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i];
         const char* value = i + 1 < argc ? argv[i + 1] : "";
         if (option == "--sweep") sweep = true;
         else if (option == "--mode") {
-            if (!strcmp(value, "manual")) mode = detect::Mode::Manual;
-            else if (!strcmp(value, "auto")) mode = detect::Mode::Auto;
+            if (!strcmp(value, "manual")) setup.mode = detect::Mode::Manual;
+            else if (!strcmp(value, "auto")) setup.mode = detect::Mode::Auto;
             else if (strcmp(value, "tuned")) return usage();
             ++i;
-        } else if (option == "--sens" && wireOption(value, detect::kMinSens, detect::kMaxSens, &sens)) ++i;
-        else if (option == "--drop" && wireOption(value, detect::kMinDrop, detect::kMaxDrop, &drop)) ++i;
+        } else if (option == "--sens" && wireOption(value, detect::kMinSens, detect::kMaxSens, &setup.sens)) ++i;
+        else if (option == "--drop" && wireOption(value, detect::kMinDrop, detect::kMaxDrop, &setup.drop)) ++i;
         else if (option == "--peak") {
             unsigned seat;
             float db;
             if (sscanf(value, "%u=%f", &seat, &db) != 2 || seat < 1 || seat > kSeats || !(db > 0) || db > 63)
                 return usage();
-            peaks[seat - 1] = db * kDb;
+            setup.peaks[seat - 1] = db * kDb;
             ++i;
         } else if (option[0] != '-' && !path) path = argv[i];
         else return usage();
@@ -333,37 +340,51 @@ int main(int argc, char** argv) {
     bool scored = false;
     bool fly = false;
     for (const Part& p : r.parts) {
-        fly = fly || p.step == detect::Step::Fly || p.step == detect::Step::Floor;
+        fly = fly || p.step == detect::Step::Fly;
         for (int n : p.expected) scored = scored || n >= 0;
     }
     for (unsigned i = 0; i < kSeats; ++i)
-        if (mode == detect::Mode::Tuned && r.on[i] && !fly && peaks[i] == 0)
-            fprintf(stderr, "seat %u: no \"fly\" note and no --peak: its passes start at the LapRF threshold\n", i + 1);
+        if (setup.mode == detect::Mode::Tuned && r.on[i] && !fly && setup.peaks[i] == 0)
+            fprintf(stderr, "seat %u: no \"fly\" note and no --peak: as in mode auto\n", i + 1);
 
     if (sweep) {
         if (!scored) {
             fprintf(stderr, "no note says how many passes to expect\n");
             return 1;
         }
-        const double drops[] = {1, 1.5, 2, 2.5, 3, 4, 5, 6, 8};
-        printf("missed+extra passes\nsens \\ drop");
-        for (double d : drops) printf("%7.1f", d);
+        const double drops[] = {1, 2.5, 4, 5, 6, 8, 10, 12, 15};
+        Setup manual = setup, learn = setup;
+        manual.mode = detect::Mode::Manual;
+        learn.mode = detect::Mode::Auto;
+        setup.mode = detect::Mode::Tuned;
+        float tops[kSeats];
+        replay(r, learn, tops);
+        auto cell = [&r](const Setup& s) {
+            const Errors e = errors(r, replay(r, s));
+            char text[24];
+            snprintf(text, sizeof text, "%d+%d", e.missed, e.extra);
+            printf("%8s", text);
+        };
+        printf("missed+extra passes\nunder the top   tuned   manual, with the pass end\n%18s", "");
+        for (double d : drops) printf("%8.1f", d);
         printf(" dB\n");
-        for (int s = 4; s <= 20; ++s) {
-            printf("%8d dB", s);
+        for (int s = 4; s <= 20; s += 2) {
+            printf("%4d dB   ", s);
+            setup.sens = (uint16_t)(s * kDb);
+            cell(setup);
+            for (unsigned i = 0; i < kSeats; ++i) manual.thresholds[i] = isnan(tops[i]) ? 0 : tops[i] - s * kDb;
             for (double d : drops) {
-                const Errors e = errors(r, replay(r, detect::Mode::Tuned, (uint16_t)(s * kDb), (uint16_t)(d * kDb), peaks));
-                char cell[16];
-                snprintf(cell, sizeof cell, "%d+%d", e.missed, e.extra);
-                printf("%7s", cell);
+                manual.drop = (uint16_t)(d * kDb);
+                cell(manual);
             }
             printf("\n");
         }
         return 0;
     }
-    const std::vector<Found> found = replay(r, mode, sens, drop, peaks);
-    if (mode == detect::Mode::Tuned) printf("start %.1f dB under the peak, end %.1f dB under the start", sens / kDb, drop / kDb);
-    else printf("mode %s", detect::modeName(mode));
+    const std::vector<Found> found = replay(r, setup);
+    printf("mode %s", detect::modeName(setup.mode));
+    if (setup.mode == detect::Mode::Tuned) printf(", a pass is at most %.1f dB under the usual top", setup.sens / kDb);
+    if (setup.mode == detect::Mode::Manual) printf(", a pass ends %.1f dB under the threshold", setup.drop / kDb);
     details(r, found);
     if (scored) {
         const Errors e = errors(r, found);
