@@ -1144,6 +1144,16 @@ function carry(s) {
   for (const k of ["slots", "detect", "race"]) if (s[k] === null && (k !== "race" || s.race_mode !== false)) s[k] = st[k];
   return s;
 }
+// The page comes with the firmware. A tab left open over an update would go on with the old one, and call passes
+// beside a tab with the new: after a restart of the server it takes the new page. (The update's own tab does that itself.)
+const pageURL = performance.getEntriesByType("navigation")[0]?.name.split("#")[0] || "/";   // as it was opened, so the browser's copy is only checked
+const pageTag = async () => (await fetch(pageURL, {cache: "no-cache", signal: AbortSignal.timeout(READ_MS)})).headers.get("ETag");
+const openedTag = pageTag().catch(e => { console.warn(e); return null; });
+async function checkPage(tries = 3) {
+  if (stBusy) return;
+  try { const was = await openedTag, now = await pageTag(); if (was && now && was !== now) location.reload(); }
+  catch (e) { console.warn(e); if (tries > 1) setTimeout(checkPage, 5000, tries - 1); }
+}
 async function refresh() {
   const readWas = reading;
   try {
@@ -1151,7 +1161,7 @@ async function refresh() {
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
+      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); checkPage(); if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
     }
     reachable = true;
     const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
@@ -1505,6 +1515,7 @@ function unlockAudio() {
   try { if (audio().state === "suspended") ac.resume().catch(() => {}); } catch (e) {}
 }
 function tone(f, ms, vol = .08, delayMs = 0) {
+  if (elsewhere()) return;   // another tab makes the sound
   try {
     unlockAudio();
     const t0 = ac.currentTime + delayMs / 1000, end = t0 + ms / 1000;
@@ -1774,6 +1785,7 @@ function newSession() {
 let prevEff = null;
 let stagedKey = "", goKey = "", finishKey = "", endedKey = "";
 let autoWarnNext = null, startCueT = 0;
+let calledHeat = null;   // the heat the ten-second call named: not named again at the start
 const roundKeyOf = (S, rd) => rd ? `${boot()}:${S.session ?? 0}:${rd.n}` : "";
 // The result is said once every pass of the round is read. After a dropout they come in parts, oldest first,
 // and a word too early could name the wrong winner.
@@ -1792,7 +1804,8 @@ function sayResult(fresh) {
   if (mode !== "race") return;
   if (w?.n && roundOver(done)) {
     playFinishTone();
-    if (prefs.callouts.on) say(`${rd.final ? "Final" : "Race"} finished. ${w.p.name} wins`, [rd.final ? "final_finished" : "race_finished", w.p, "wins"]);
+    const over = rd.final ? "Final finished" : "Race finished", clip = rd.final ? "final_finished" : "race_finished", alone = done.rows.filter(r => r.in).length < 2;
+    if (prefs.callouts.on) say(alone ? over : `${over}. ${w.p.name} wins`, alone ? [clip] : [clip, w.p, "wins"]);
   } else {
     playCancelTone();
     if (prefs.callouts.on) say("Race stopped", ["race_stopped"]);
@@ -1842,8 +1855,9 @@ function syncRaceFlow(announceNow = true) {
       stagedKey = key;
       if (announceNow && mode === "race" && prefs.callouts.on && waitMs >= 900) {
         if (cur.final) say("Final, pilots ready", ["final_pilots_ready"]);
-        else if (waitMs >= 1500) say(`${heatSay(cur) || `Round ${cur.n}, `}pilots ready`, ["round", cur.n, "pilots_ready"]);
+        else if (waitMs >= 1500 && !(calledHeat && calledHeat === lineupOf(cur)?.l)) say(`${heatSay(cur) || `Round ${cur.n}, `}pilots ready`, ["round", cur.n, "pilots_ready"]);
         else say("Pilots ready", ["pilots_ready"]);
+        calledHeat = null;
       }
     }
   } else if (S.state === "running" && cur) {
@@ -2073,7 +2087,7 @@ function tickPanel() {
     ms = (S.next ?? now) - now;
     if (S.next != null && ms > 0 && ms <= 10500 && autoWarnNext !== S.next) {
       autoWarnNext = S.next;
-      if (prefs.callouts.on) say(nextRoundText(), ["next_round"]);
+      if (prefs.callouts.on) { say(nextRoundText(), ["next_round"]); calledHeat = heatsOn() ? heatName(prefs.heatNext) : null; }
     }
   } else ms = f.end_by === "mins" ? f.mins * 60000 : 0;
   const [a, b] = clockParts(ms); put("p-clock", `${a}<span class="ms">${b}</span>`);
@@ -2904,6 +2918,66 @@ async function putBoardPack({meta, bytes}) {
     if (!r.ok) throw Error(`Could not save ${url} on the board (HTTP ${r.status})`);
   }
 }
+// ---------- one tab speaks ----------
+// Browsers play the speech of several tabs one after the other, so two open tabs would say everything twice.
+// The tabs of one browser and address agree on one that makes sound: the one last tapped, or another once that
+// one is closed, stops answering, or is hidden while the other is not. Another device, or the timer's page beside
+// the base station's, cannot be reached from here. (navigator.locks would do, but needs https.)
+const chan = window.BroadcastChannel ? new BroadcastChannel("c5voice") : null;
+const TAB = Math.random().toString(36).slice(2), ANSWER_MS = 250, SETTLE_MS = 60, SAID_MS = 10000;
+let speaker = null;                // {id, at: when it took over}, as far as this tab knows
+let answered = null;               // called with true when the tab that speaks answers, with false when it gives way
+let settling = null;
+const saidElsewhere = new Map();   // callout: when another tab took it
+const elsewhere = () => !!speaker && speaker.id !== TAB;
+// Who should speak: a tab the browser lets play sound (it has been tapped) before one in view.
+const rank = () => (navigator.userActivation?.hasBeenActive ?? true ? 2 : 0) + (document.hidden ? 0 : 1);
+const speaksNote = () => elsewhere() ? "Another tab in this browser speaks now. Tap here to move the sound to this one."
+  : "This tab speaks. With several tabs open, only the one last tapped does.";
+function setSpeaker(s) { speaker = s; const el = $("speaks"); if (el) el.textContent = speaksNote(); }
+function claimSpeech() {
+  if (!chan || speaker?.id === TAB) return;
+  setSpeaker({id: TAB, at: Math.max(Date.now(), (speaker?.at || 0) + 1)}); chan.postMessage({claim: speaker});
+}
+if (chan) {
+  chan.onmessage = ({data: m}) => {
+    const mine = speaker?.id === TAB;
+    if (m.said) {
+      const now = performance.now();
+      for (const [k, t] of saidElsewhere) if (now - t > SAID_MS) saidElsewhere.delete(k);
+      saidElsewhere.set(m.said, now);
+    } else if (m.claim) {   // the latest wins, in every tab alike
+      if (!speaker || m.claim.at > speaker.at || m.claim.at === speaker.at && m.claim.id >= speaker.id) { setSpeaker(m.claim); answered?.(true); }
+      else if (mine) chan.postMessage({claim: speaker});
+    } else if (m.ask != null && mine) {
+      if (rank() >= m.ask) chan.postMessage({claim: speaker});
+      else { setSpeaker(null); chan.postMessage({yours: m.id}); }
+    } else if (m.yours === TAB) answered?.(false);
+    else if (m.bye && m.bye === speaker?.id) { setSpeaker(null); settleSpeech(); }
+  };
+  addEventListener("pointerdown", claimSpeech, true); addEventListener("keydown", claimSpeech, true);
+  addEventListener("pagehide", () => { if (speaker?.id === TAB) { setSpeaker(null); chan.postMessage({bye: TAB}); } });
+  addEventListener("pageshow", () => settleSpeech());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) settleSpeech(); });
+}
+// Ask who speaks; when nobody answers, this tab does.
+function settleSpeech() {
+  return settling ??= (async () => {
+    if (speaker?.id === TAB) return;
+    const taken = await new Promise(resolve => {
+      answered = resolve; setTimeout(resolve, ANSWER_MS, false); chan.postMessage({ask: rank(), id: TAB});
+    });
+    if (!taken) { claimSpeech(); await new Promise(resolve => setTimeout(resolve, SETTLE_MS)); }   // time for a tab that asked at the same moment
+  })().finally(() => { answered = settling = null; });
+}
+// True when this tab says the callout; the others are told, so that none says it after taking over.
+async function myTurn(key) {
+  if (!chan) return true;
+  if (speaker?.id !== TAB) await settleSpeech();
+  if (elsewhere() || performance.now() - saidElsewhere.get(key) < SAID_MS) return false;
+  chan.postMessage({said: key}); return true;
+}
+
 // ---------- callouts (spoken by this browser) ----------
 const canSpeak = !!window.speechSynthesis && !!window.SpeechSynthesisUtterance;
 // Apple's joke and sound-effect voices, which also call themselves English.
@@ -2917,14 +2991,16 @@ const voiceTier = v => { const id = `${voiceKey(v)} ${v.name}`;
   return ROBOTIC.test(v.name) ? 0 : /premium|natural|neural/i.test(id) ? 3 : /enhanced|^google/i.test(id) ? 2 : 1; };
 // Higher is better: natural first, then one that works without internet (there is none at the field), English.
 const voiceScore = v => voiceTier(v) * 100 + (v.localService ? 50 : 0) + (/^en/i.test(v.lang) ? 20 : 0) + (v.default ? 5 : 0);
-// The voices worth offering, best first: the natural English and Swedish ones,
-// or only the best basic ones when this device has nothing better.
-function listVoices() {
+// Every English and Swedish voice, best first.
+function rankedVoices() {
   const seen = new Set();
-  const all = (canSpeak ? speechSynthesis.getVoices() : [])
+  return (canSpeak ? speechSynthesis.getVoices() : [])
     .filter(v => /^(en|sv)/i.test(v.lang) && !NOVELTY.test(v.name) && !seen.has(voiceKey(v)) && seen.add(voiceKey(v)))
     .sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
-  const good = all.filter(v => voiceTier(v) >= 2);
+}
+// The voices worth offering: the natural ones, or only the best basic ones when this device has nothing better.
+function listVoices() {
+  const all = rankedVoices(), good = all.filter(v => voiceTier(v) >= 2);
   return good.length ? good.slice(0, 6) : all.slice(0, 2);
 }
 // Where this device keeps its better voices.
@@ -2937,10 +3013,14 @@ const VOICE_HELP = /iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouch
 let voices = [], speechUnlocked = false;
 const speaking = new Set();
 function loadVoices() { voices = listVoices(); if (view === "settings" && $("voice")) renderPack(); }
-// The chosen voice (saved by voiceURI; older pages saved the name), or the best one.
+// Voices that failed, and when; those that need the internet fail together.
+const brokenVoices = new Map(), brokenKey = v => v.localService ? voiceKey(v) : "internet";
+// The chosen voice (saved by voiceURI; older pages saved the name), or the best one, of those that work.
 const voice = () => {
   if (!voices.length && canSpeak) voices = listVoices();
-  return voices.find(v => voiceKey(v) === prefs.callouts.voice) || voices.find(v => v.name === prefs.callouts.voice) || voices[0];
+  const works = v => !brokenVoices.has(brokenKey(v));
+  return voices.find(v => voiceKey(v) === prefs.callouts.voice && works(v)) || voices.find(v => v.name === prefs.callouts.voice && works(v))
+    || voices.find(works) || (brokenVoices.size ? rankedVoices().find(works) : undefined);
 };
 {
   // iPhone, iPad and desktop browsers allow audio/speech only after a user gesture.
@@ -2952,10 +3032,7 @@ const voice = () => {
       src.connect(ac.destination); src.start();
     } catch (e) { console.warn(e); }
     queueMicrotask(() => {
-      if (canSpeak && !speechUnlocked && !speechSynthesis.speaking && !speechSynthesis.pending) {
-        speechUnlocked = true;
-        const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u);
-      }
+      if (canSpeak && !speechUnlocked && !speechSynthesis.speaking && !speechSynthesis.pending) tryVoice(voice());
     });
   };
   addEventListener("click", unlock, true); addEventListener("keydown", unlock, true);
@@ -2963,37 +3040,63 @@ const voice = () => {
 if (canSpeak) {
   loadVoices(); speechSynthesis.addEventListener("voiceschanged", loadVoices);
 }
-const localVoice = () => speechSynthesis.getVoices().filter(v => v.localService && !NOVELTY.test(v.name))
-  .sort((a, b) => voiceScore(b) - voiceScore(a))[0];
-// One utterance, resolved when it has been said or was cancelled.
-function speak(text, v = voice()) {
+// One utterance, resolved when it has been said, in full or in part, or was cancelled. It rejects only when nothing
+// was heard, so that another voice can say it. Chrome gives no event at all for a voice that needs the internet
+// without it; "unsure" is a voice that never told of a start, in a browser that has never told of one.
+const START_MS = 6000;   // the speech of another page is let finish first
+let startsTold = false;
+function speak(text, v = voice(), {volume = 1, startMs = START_MS} = {}) {
   return new Promise((resolve, reject) => {
     if (!canSpeak) return reject(Error("No browser speech available"));
     speechUnlocked = true;
     const u = new SpeechSynthesisUtterance(text);
     if (v) { u.voice = v; u.lang = v.lang; }
-    u.rate = prefs.callouts.rate;
+    u.rate = prefs.callouts.rate; u.volume = volume;
     speaking.add(u);
-    // Some browsers drop an utterance without any event: do not let it hold the queue.
-    const stuck = setTimeout(() => { speechSynthesis.cancel(); done(Error("Speech did not finish")); }, 4000 + 120 * text.length / u.rate);
-    const done = err => { clearTimeout(stuck); speaking.delete(u); err ? reject(err) : resolve(); };
+    let started = false, late, ends;
+    const done = err => {
+      clearTimeout(late); clearInterval(ends); speaking.delete(u);
+      if (err && started) console.warn(err);
+      err && !started ? reject(err) : resolve();
+    };
+    const giveUp = (ms, err) => { clearTimeout(late); late = setTimeout(() => { speechSynthesis.cancel(); done(err()); }, ms); };
+    giveUp(startMs, () => Object.assign(Error("The voice is silent"), {unsure: !startsTold}));
+    u.onstart = () => {
+      started = startsTold = true;
+      giveUp(4000 + 120 * text.length / u.rate, () => Error("Speech did not finish"));
+      ends = setInterval(() => { if (!speechSynthesis.speaking && !speechSynthesis.pending) done(); }, 250);   // some browsers do not tell of the end
+    };
     u.onend = () => done();
     u.onerror = e => {
       if (e.error === "canceled" || e.error === "interrupted") return done();
-      const local = !v?.localService && localVoice();
-      if (local) { clearTimeout(stuck); speaking.delete(u); speak(text, local).then(resolve, reject); }
-      else done(Object.assign(Error(`Browser speech failed (${e.error})`), {blocked: e.error === "not-allowed"}));
+      if (started) brokenVoice(v);   // cut off: the next callout takes another voice
+      done(Object.assign(Error(`Browser speech failed (${e.error})`), {blocked: e.error === "not-allowed"}));
     };
     if (speechSynthesis.paused) speechSynthesis.resume();   // Chrome can leave the queue paused
     speechSynthesis.speak(u);
   });
 }
 
-// The browser's own voice says everything; the pack is the backup for one that cannot: no speech at
-// all, no English or Swedish voice, or speech that has just failed (tried again after a minute).
-const SPEECH_RETRY_MS = 60000;
-let speechFailedAt = -Infinity;
-const browserSpeaks = () => canSpeak && !!voice() && performance.now() - speechFailedAt > SPEECH_RETRY_MS;
+// The browser's own voice says everything; the pack is the backup for one that cannot: no speech at all, or no
+// English or Swedish voice that works. A voice that failed is tried again in silence, never with a callout.
+const VOICE_RETRY_MS = 300000, TRY_MS = 3000;
+let trying = null;   // a silent try that callouts wait for
+const browserSpeaks = () => canSpeak && !!voice();
+function brokenVoice(v) {
+  if (!v || brokenVoices.has(brokenKey(v))) return;
+  brokenVoices.set(brokenKey(v), performance.now());
+  setTimeout(tryVoice, VOICE_RETRY_MS, v);
+  toast(voice() ? "The voice does not answer. Using another one." : "The browser's voice does not answer. Using the backup voice."); renderPack();
+}
+function tryVoice(v) {
+  return trying ??= speak(" ", v, {volume: 0, startMs: TRY_MS}).then(() => {
+    if (v && brokenVoices.delete(brokenKey(v))) renderPack();
+  }, e => {
+    if (e.blocked || !v) return;
+    if (brokenVoices.has(brokenKey(v))) setTimeout(tryVoice, VOICE_RETRY_MS, v); else brokenVoice(v);
+  }).finally(() => { trying = null; });
+}
+addEventListener("online", () => { const v = voices.find(v => !v.localService); if (v && brokenVoices.has("internet")) tryVoice(v); });
 
 // Schedule the entire phrase on the audio clock so short gaps survive a busy UI.
 let outdoor;
@@ -3063,7 +3166,7 @@ let hushed = 0;   // counts interrupts, so that what was cut off does not carry 
 function hush() {
   ++hushed;
   for (const src of sources) src.stop();
-  if (canSpeak) speechSynthesis.cancel();
+  if (speaking.size) speechSynthesis.cancel();   // it would also cut off another page's speech
 }
 function playAudio(items, ring = false, rate = 1, delayMs = 0) {
   return new Promise(resolve => {
@@ -3088,7 +3191,7 @@ async function pilotClip(who, sprite) {
 // Plays [clip, gap] items.
 const playItems = (items, sprite, ring = false) => playAudio(audioItems(items, sprite), ring, prefs.callouts.rate);
 async function playPack(job, sprite) {
-  await playItems(phrase(job, sprite, await pilotClip(job, sprite)), sprite, prefs.callouts.chime);
+  await playItems(phrase(job, sprite, job.named ? null : await pilotClip(job, sprite)), sprite, prefs.callouts.chime && !job.rung);
 }
 // An announcement: clip names, numbers and {seat, id, name} pilots. It ends before a pilot the pack cannot
 // name: "Race finished", without "wins".
@@ -3114,46 +3217,52 @@ async function audioReady() {
   if (audio().state !== "running") await Promise.race([ac.resume(), new Promise(r => setTimeout(r, 500))]);
   if (ac.state !== "running") throw Object.assign(Error("Audio is blocked until the page is tapped"), {blocked: true});
 }
-// The callout in the browser's voice, after the chime and the pilot's own recording if there is one.
-async function browserCallout(job) {
-  if (job.text) return speak(job.text);
+// The callout in the browser's voice, after the chime and the pilot's own recording if there is one. What has been
+// heard is noted on the job (rung, named), so that another voice only says the rest.
+async function browserCallout(job, v) {
+  if (job.text) return speak(job.text, v);
   const {name, holeshot, fastest, lap, ms, finished, lastLap} = job, c = prefs.callouts, gen = hushed;
-  const clip = await clipOf(job);
-  let said = name;
-  if (c.chime || clip) {
+  const clip = job.named ? null : await clipOf(job), ring = c.chime && !job.rung;
+  if (ring || clip) {
     try {
       await audioReady();
-      if (clip) { await playAudio([[clip, 0, clip.duration, c.pauseMs]], c.chime); said = null; }
+      job.rung = true;
+      if (clip) { job.named = true; await playAudio([[clip, 0, clip.duration, c.pauseMs]], ring); }
       else await new Promise(r => setTimeout(r, (chime(ac.currentTime) - ac.currentTime) * 1000));
     } catch (e) { console.warn(e); }   // no audio: the voice says it all
   }
-  const words = [said, holeshot && "holeshot", fastest && "fastest lap", lap != null && `lap ${lap}`,
+  const words = [!job.named && name, holeshot && "holeshot", fastest && "fastest lap", lap != null && `lap ${lap}`,
     ms != null && spoken(ms), finished && "finished", lastLap && "last lap"].filter(Boolean);
-  if (words.length && gen === hushed) await speak(words.join(", "));
+  if (words.length && gen === hushed) await speak(words.join(", "), v);
+}
+// Says the job with the first voice that works, unless it is over. Another voice follows only when nothing was heard.
+async function callOut(job, over) {
+  if (trying && !job.backup) await trying;
+  for (let v; !job.backup && !over() && canSpeak && (v = voice());) {
+    try { return await browserCallout(job, v); }
+    catch (e) {
+      if (e.blocked) throw e;
+      console.warn(e); brokenVoice(v);
+      if (e.unsure) return;   // it may have been heard
+    }
+  }
+  if (over()) return;
+  await initialAudio;
+  if (over()) return;
+  if (!pack) throw Error("No voice: this browser cannot speak, and the backup voice is not downloaded yet");
+  await audioReady();
+  if (job.text) await playAnnouncement(job.parts, pack);
+  else await playPack(job, pack);
 }
 async function callout(job, age = 0) {
   queue.push({job, at: job.text ? Infinity : performance.now() - age});
   if (calling) return;
   calling = true;
   while (queue.length) {
-    const {job, at} = queue.shift(), c = prefs.callouts;
-    const stale = () => performance.now() - at > MAX_AGE_MS;
+    const {job, at} = queue.shift(), gen = hushed, over = () => performance.now() - at > MAX_AGE_MS || gen !== hushed;   // too old, or interrupted
     try {
-      if (stale() || (!job.text && !job.test && !c.on)) continue;
-      if (!job.backup && browserSpeaks()) {
-        try { await browserCallout(job); continue; }
-        catch (e) {
-          if (e.blocked) throw e;
-          console.warn(e); speechFailedAt = performance.now();
-          toast("The browser's voice failed. Using the backup voice."); renderPack();
-        }
-      }
-      await initialAudio;
-      if (stale()) continue;
-      if (!pack) throw Error("No voice: this browser cannot speak, and the backup voice is not downloaded yet");
-      await audioReady();
-      if (job.text) await playAnnouncement(job.parts, pack);
-      else await playPack(job, pack);
+      if (over() || (!job.text && !job.test && !prefs.callouts.on)) continue;
+      if (job.test || await myTurn(job.key)) await callOut(job, over);
     } catch (e) { voiceError(e); }
   }
   calling = false;
@@ -3162,7 +3271,7 @@ async function callout(job, age = 0) {
 function say(text, parts, {interrupt = false} = {}) {
   if (!canSpeak && !pack && !loadingPack) return;
   if (interrupt) { queue.length = 0; hush(); }
-  callout({text, parts});
+  callout({text, parts, key: `${roundKeyOf(session(), session().rounds.at(-1))}:${text}`});
 }
 // Ten seconds before an automatic start: with heats which one, and who flies while that is quick to say.
 const MAX_NAMES_SAID = 4;
@@ -3183,7 +3292,8 @@ function announce(list) {
   const fastest = mode === "practice" && c.time ? practiceView().fastest : 0;
   for (const p of list) {
     const age = now - p.ms, seat = p.seat;
-    if (p.boot !== boot() || age > MAX_AGE_MS || !st?.slots?.[seat]?.on) continue;
+    if (p.boot !== boot() || age > MAX_AGE_MS || age > performance.now() || !st?.slots?.[seat]?.on) continue;   // or flown before this page was opened
+    const key = `${p.boot}:${seat}:${p.ms}`;
     if (mode === "race") {
       // Match the pass to its round even if this pass just ended the round.
       const rd = S.rounds.findLast(r => p.ms >= r.start && (r.end_ms == null || p.ms <= r.end_ms));
@@ -3193,15 +3303,15 @@ function announce(list) {
       const lapIdx = r.lapAt.findIndex(l => l.at === p.ms);
       if (lapIdx >= 0) {
         const ms = r.lapAt[lapIdx].ms, lapNum = lapIdx + 1;
-        const finished = r.done && lapNum === r.n;
-        const lastLap = !finished && rd.end_by === "laps" && rd.laps >= 2 && lapNum === rd.laps - 1;
-        callout({seat, id, name, lap: c.time ? lapNum : null, ms: c.time ? ms : null, fastest: c.time && r.isFast && r.best === ms, finished, lastLap}, age);
-      } else if (r.holeshotAt === p.ms) callout({seat, id, name, holeshot: true}, age);
+        const last = r.done && lapNum === r.n, finished = last && !viewFor(rd).rows.every(x => x.done || !x.in);   // the one that ends the race: "Race finished" says it
+        const lastLap = !last && rd.end_by === "laps" && rd.laps >= 2 && lapNum === rd.laps - 1;
+        callout({key, seat, id, name, lap: c.time ? lapNum : null, ms: c.time ? ms : null, fastest: c.time && r.isFast && r.best === ms, finished, lastLap}, age);
+      } else if (r.holeshotAt === p.ms) callout({key, seat, id, name, holeshot: true}, age);
     } else {
       const at = seatTimes(p.seat, sessionFrom(), p.ms);
       if (at.at(-1) !== p.ms) continue;
       const lap = at.length > 1 ? p.ms - at.at(-2) : 0, {id, name} = flyer(seat);
-      callout({seat, id, name, ms: c.time && lap && lap <= prefs.maxLap ? lap : null, fastest: !!lap && lap === fastest}, age);
+      callout({key, seat, id, name, ms: c.time && lap && lap <= prefs.maxLap ? lap : null, fastest: !!lap && lap === fastest}, age);
     }
   }
 }
@@ -3475,6 +3585,7 @@ function drawSettings() {
       <div id="detbox"></div></section>`)}
     ${page("race", raceSection())}
     ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device: keep the page open on the one with the speaker. Saved in this browser.</p>
+      <p class="note"><span id="speaks">${speaksNote()}</span> Another device with this page speaks too, and so does the ${direct() ? "base station's" : "timer's own"} page beside this one: switch voice callouts off there.</p>
       <div class="card">${srow("Voice callouts", "Race starts and finishes, and each lap.", sw(c.on, 'data-call="on"', "Voice callouts"))}
       <div class="dep">${srow("Say the lap time", "Off: only the name.", sw(c.time, 'data-call="time"', "Say the lap time"))}
       ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}</div></div>
@@ -4815,7 +4926,7 @@ document.addEventListener("change", e => {
   else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderPilots(); }
   else if (t.id === "upfile") { upFile(t.files[0]); t.value = ""; }
   else if (t.id === "stfile") { stFile(t.files[0]); t.value = ""; }
-  else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); speechSynthesis.cancel(); testCallout(); }
+  else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); brokenVoices.clear(); speechSynthesis.cancel(); testCallout(); }
   else if (t.dataset.rfmt) {
     const k = t.dataset.rfmt, f = fmtNow();
     if (k === "min_lap_s") setFormat({min_lap_ms: Math.max(0, Math.min(60, Math.round(+t.value || 0))) * 1000});
