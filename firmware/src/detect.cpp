@@ -1,0 +1,422 @@
+#include "detect.h"
+
+#include <math.h>
+#include <string.h>
+
+namespace detect {
+namespace {
+
+constexpr uint8_t kStoredVersion = 2;
+
+void put16(uint8_t* p, uint16_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+uint16_t get16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+
+void putSettings(uint8_t* p, const Settings& s) {
+    p[0] = s.adapt ? 1 : 0;
+    put16(p + 1, s.sens);
+}
+
+bool getSettings(const uint8_t* p, Settings* s) {
+    if (p[0] > 1) return false;
+    s->adapt = p[0];
+    s->sens = get16(p + 1);
+    return s->valid();
+}
+
+bool validDrop(uint16_t drop) { return drop >= kMinDrop && drop <= kMaxDrop; }
+
+}  // namespace
+
+const char* modeName(Mode m) {
+    switch (m) {
+    case Mode::Manual: return "manual";
+    case Mode::Auto: return "auto";
+    case Mode::Tuned: return "tuned";
+    }
+    return "manual";
+}
+
+const char* stateName(SeatState s) {
+    switch (s) {
+    case SeatState::Off: return nullptr;
+    case SeatState::Learning: return "learning";
+    case SeatState::Ok: return "ok";
+    case SeatState::Unsure: return "unsure";
+    }
+    return nullptr;
+}
+
+const char* calName(Cal c) {
+    switch (c) {
+    case Cal::Idle: return "idle";
+    case Cal::Fly: return "fly";
+    case Cal::Done: return "done";
+    case Cal::Failed: return "failed";
+    }
+    return "idle";
+}
+
+void Detector::begin() {
+    common_ = Common{};
+    for (auto& s : seats_) s = Seat{};
+    dirty_ = false;
+    uint8_t blob[kStoredSize];
+    if (store_ && store_->load(blob, sizeof blob) && restore(blob, sizeof blob)) return;
+    uint16_t drop;
+    if (store_ && store_->loadLegacyDrop(&drop) && validDrop(drop)) {
+        common_.drop = drop;
+        dirty_ = true;   // from now on in the new store
+    }
+}
+
+const Settings& Detector::settings(unsigned seat) const {
+    if (seat >= kSeats || common_.linked || !seats_[seat].own) return common_.set;
+    return seats_[seat].set;
+}
+
+void Detector::setLinked(bool linked) {
+    common_.linked = linked;
+    if (linked)
+        for (auto& s : seats_) s.own = false;
+    dirty_ = true;
+}
+
+void Detector::setMode(Mode m) {
+    if (m == common_.mode) return;
+    common_.mode = m;
+    for (auto& s : seats_) {
+        clear(s);
+        s.finder.reset();
+        if (s.cal != Cal::Done) s.cal = s.known ? Cal::Done : Cal::Idle;
+    }
+    dirty_ = true;
+}
+
+// No pass under way, and the next one needs the signal low first.
+void Detector::clear(Seat& s) {
+    s.crossing = s.armed = false;
+    s.finder.stop();
+    s.found = s.offLaps = 0;
+}
+
+bool Detector::setShared(const Settings& s) {
+    if (!s.valid()) return false;
+    common_.set = s;
+    dirty_ = true;
+    return true;
+}
+
+bool Detector::setDrop(uint16_t drop) {
+    if (!validDrop(drop)) return false;
+    common_.drop = drop;
+    dirty_ = true;
+    return true;
+}
+
+bool Detector::setOwn(unsigned seat, bool own) {
+    if (seat >= kSeats) return false;
+    Seat& s = seats_[seat];
+    if (own && !s.own) s.set = common_.set;
+    s.own = own;
+    if (own) common_.linked = false;
+    dirty_ = true;
+    return true;
+}
+
+bool Detector::setOwnSettings(unsigned seat, const Settings& s) {
+    if (seat >= kSeats || !s.valid()) return false;
+    seats_[seat].set = s;
+    dirty_ = true;
+    return true;
+}
+
+bool Detector::setPeak(unsigned seat, uint16_t wire) {
+    if (seat >= kSeats || wire > 4095) return false;
+    Seat& s = seats_[seat];
+    s.known = wire;
+    if (common_.mode == Mode::Tuned) s.finder.reset();
+    // Set by hand, it needs no fly-through.
+    if (s.cal != Cal::Fly || wire) s.cal = wire ? Cal::Done : Cal::Idle;
+    dirty_ = true;
+    return true;
+}
+
+bool Detector::calibrate(uint8_t seatMask, Step step, uint64_t nowUs) {
+    if (step != Step::Cancel && common_.mode != Mode::Tuned) return false;
+    for (unsigned i = 0; i < kSeats; ++i) {
+        if (!(seatMask & (1u << i))) continue;
+        Seat& s = seats_[i];
+        s.cal = step == Step::Fly ? Cal::Fly : s.known ? Cal::Done : Cal::Idle;
+        s.calStartUs = nowUs;
+    }
+    return true;
+}
+
+float Detector::strongestOther(const Seat& s, uint64_t tUs) const {
+    float level = 0;
+    for (const auto& o : seats_)
+        if (&o != &s && o.sampled && o.last > level && (tUs < o.lastUs || tUs - o.lastUs < kLeakFreshUs)) level = o.last;
+    return level;
+}
+
+bool Detector::apply(const Change& c, uint64_t nowUs) {
+    if (c.calibrate) return calibrate(c.seats, c.step, nowUs);
+    if (c.has & Change::kMode) setMode(c.mode);
+    if (c.has & Change::kLinked) setLinked(c.linked);
+    bool ok = true;
+    auto patch = [&c](Settings s) {
+        if (c.has & Change::kAdapt) s.adapt = c.adapt;
+        if (c.has & Change::kSens) s.sens = c.sens;
+        return s;
+    };
+    const uint8_t setFields = Change::kAdapt | Change::kSens;
+    if (c.has & Change::kDrop) ok = setDrop(c.drop);
+    if (c.seat < 0) {
+        if (c.has & setFields) ok = setShared(patch(common_.set)) && ok;
+        return ok;
+    }
+    const unsigned seat = (unsigned)c.seat;
+    if (seat >= kSeats) return false;
+    if (c.has & Change::kOwn) setOwn(seat, c.own);
+    // After own=1 copied the shared set.
+    if (c.has & setFields) ok = setOwnSettings(seat, patch(seats_[seat].set)) && ok;
+    if (c.has & Change::kPeak) ok = setPeak(seat, c.peak) && ok;
+    return ok;
+}
+
+void Detector::tick(uint64_t nowUs, bool maySave, bool liveTime) {
+    if (liveTime && !liveTime_) liveTimeUs_ = nowUs;
+    liveTime_ = liveTime;
+    for (auto& s : seats_)
+        if (s.cal == Cal::Fly && nowUs > s.calStartUs + kFlyCalUs) s.cal = Cal::Failed;
+    // A failed save stays due and is tried again kSaveRetryUs later.
+    if (dirty_ && maySave && store_ && (!saveFailed_ || nowUs - failedSaveUs_ >= kSaveRetryUs)) {
+        uint8_t blob[kStoredSize];
+        const size_t n = serialize(blob);
+        saveFailed_ = !store_->save(blob, n);
+        if (saveFailed_) {
+            failedSaveUs_ = nowUs;
+            ++saveFailures_;
+        } else {
+            dirty_ = false;
+        }
+    }
+}
+
+float Detector::exitFor(float threshold) const {
+    const float x = threshold - common_.drop;
+    return x < 0 ? 0 : x;
+}
+
+float Detector::enter(unsigned seat, float threshold) const {
+    if (seat >= kSeats || common_.mode == Mode::Manual) return threshold;
+    const AutoFinder& f = seats_[seat].finder;
+    return f.learned() ? f.lowestTop() : kNoLevel;
+}
+
+SeatView Detector::view(unsigned seat) const {
+    SeatView v = {};
+    if (seat >= kSeats) return v;
+    const Seat& s = seats_[seat];
+    v.own = s.own;
+    v.set = s.set;
+    v.state = stateOf(s);
+    const bool manual = common_.mode == Mode::Manual, learned = s.finder.learned();
+    v.enter = v.exit = NAN;
+    if (s.sampled && manual) {
+        v.enter = s.threshold;
+        v.exit = exitFor(s.threshold);
+        v.atThreshold = true;
+    } else if (s.sampled && learned) {
+        v.enter = s.finder.lowestTop();
+    }
+    v.held = manual ? 0 : (uint8_t)s.finder.held(0, s.lastUs);
+    v.floor = s.hasFloor ? s.floor : NAN;
+    v.peak = learned ? s.finder.usualTop() : NAN;
+    v.cal = s.cal;
+    v.hasCalAt = s.hasCalAt;
+    v.calAtUs = s.calAtUs;
+    return v;
+}
+
+uint8_t Detector::holding(uint64_t sinceUs, uint64_t nowUs) const {
+    uint8_t seats = 0;
+    if (common_.mode == Mode::Manual) return 0;
+    for (unsigned i = 0; i < kSeats; ++i)
+        if (seats_[i].finder.held(sinceUs, nowUs)) seats |= (uint8_t)(1u << i);
+    return seats;
+}
+
+void Detector::trackFloor(Seat& s, float x, uint64_t dtUs) {
+    if (!s.hasFloor) {
+        s.hasFloor = true;
+        s.floor = x;
+    } else if (x < s.floor) {
+        float k = (float)dtUs / kFloorFallUs;
+        s.floor += (x - s.floor) * (k > 1 ? 1 : k);
+    } else {
+        float up = kFloorRisePerS * (float)dtUs / 1e6f;
+        s.floor += x - s.floor < up ? x - s.floor : up;
+    }
+}
+
+bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshold, laprf::PassFinder::Pass* out) {
+    if (seat >= kSeats) return false;
+    Seat& s = seats_[seat];
+    const uint64_t sinceUs = s.sampled && tUs > s.lastUs ? tUs - s.lastUs : 0, dtUs = sinceUs > 200000 ? 200000 : sinceUs;
+    s.sampled = true;
+    s.lastUs = tUs;
+    s.last = wire;
+    s.threshold = threshold;
+    if (!s.crossing) trackFloor(s, wire, dtUs);
+    if (common_.mode != Mode::Manual) return sampleFinder(s, wire, tUs, out);
+    const bool pass = sampleManual(s, wire, tUs, out);
+    if (pass) {
+        // Two so close are one to the LapRF core (its minimum lap).
+        if (s.found < 0xFF && (!s.found || out->peakUs - s.foundUs > kSamePassUs)) ++s.found;
+        s.foundUs = out->peakUs;
+    }
+    s.finder.sample(wire, tUs, strongestOther(s, tUs), nullptr);
+    AutoFinder::Pass seen;
+    if (s.finder.next(&seen)) agree(s, seen);
+    return pass;
+}
+
+bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {
+    const float ex = exitFor(s.threshold);
+    if (s.crossing) {
+        if (wire > s.top) {
+            s.top = wire;
+            s.topFirstUs = s.topLastUs = tUs;
+        } else if (wire == s.top) {
+            s.topLastUs = tUs;
+        }
+        if (wire > ex) return false;
+        s.crossing = false;
+        s.armed = true;
+        out->peakUs = s.topFirstUs + (s.topLastUs - s.topFirstUs) / 2;
+        out->peak = s.top;
+        return true;
+    }
+    if (wire <= ex) {
+        s.armed = true;
+    } else if (wire > s.threshold) {
+        if (s.armed) {
+            s.crossing = true;
+            s.top = wire;
+            s.topFirstUs = s.topLastUs = tUs;
+        }
+        s.armed = false;
+    }
+    return false;
+}
+
+bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {
+    const bool tuned = common_.mode == Mode::Tuned;
+    if (tuned) {
+        const Settings& set = settings((unsigned)(&s - seats_));
+        s.finder.setRules(set.sens, set.adapt);
+        if (s.known && !s.finder.learned()) s.finder.know(s.known);
+    }
+    const AutoFinder::Hump* hump = s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape);
+    // The fly-through: not a drone held up beside the timer, or carried past.
+    if (hump && s.cal == Cal::Fly && hump->quick && hump->us >= s.calStartUs) {
+        s.known = (uint16_t)hump->top;
+        s.finder.know(s.known);
+        s.cal = Cal::Done;
+        s.hasCalAt = true;
+        s.calAtUs = tUs;
+        dirty_ = true;
+    }
+    AutoFinder::Pass p;
+    if (!s.finder.next(&p)) return false;
+    if (p.held && liveTime_ && p.us + kBeforeRaceUs < liveTimeUs_) return false;
+    out->peakUs = p.us;
+    out->peak = (uint16_t)p.top;
+    return true;
+}
+
+// The Auto finder saw a pass: whether the mode found exactly one for the lap
+// that ended with it. Those it held back come late, and judge none.
+void Detector::agree(Seat& s, const AutoFinder::Pass& p) {
+    const uint64_t apart = s.foundUs > p.us ? s.foundUs - p.us : p.us - s.foundUs;
+    const bool same = s.found && apart <= kSamePassUs;
+    if (!p.held) {
+        const unsigned before = s.found - (same ? 1 : 0);
+        if (before == 1) s.offLaps = 0;
+        else if (s.offLaps < kUnsureLaps) ++s.offLaps;
+    }
+    if (!p.held || same || s.foundUs < p.us) s.found = same ? 1 : 0;   // else it was a later pass's
+}
+
+SeatState Detector::stateOf(const Seat& s) const {
+    if (!s.sampled) return SeatState::Off;
+    if (common_.mode == Mode::Manual) return s.offLaps >= kUnsureLaps ? SeatState::Unsure : SeatState::Ok;
+    if (!s.finder.learned()) return SeatState::Learning;
+    return s.finder.lost(s.lastUs) ? SeatState::Unsure : SeatState::Ok;
+}
+
+void Detector::stop(unsigned seat, bool armed) {
+    if (seat >= kSeats) return;
+    seats_[seat].crossing = false;
+    seats_[seat].armed = armed;
+    seats_[seat].finder.stop();
+}
+
+void Detector::retuned(unsigned seat) {
+    if (seat >= kSeats) return;
+    Seat& s = seats_[seat];
+    if (s.known) dirty_ = true;
+    s.known = 0;
+    s.cal = Cal::Idle;
+    s.hasCalAt = s.hasFloor = s.sampled = false;
+    clear(s);
+    s.finder.reset();
+}
+
+size_t Detector::serialize(uint8_t* out) const {
+    size_t n = 0;
+    out[n++] = kStoredVersion;
+    out[n++] = (uint8_t)((common_.linked ? 1 : 0) | (uint8_t)common_.mode << 1);
+    putSettings(out + n, common_.set);
+    n += 3;
+    put16(out + n, common_.drop);
+    n += 2;
+    for (const auto& s : seats_) {
+        out[n++] = s.own ? 1 : 0;
+        putSettings(out + n, s.set);
+        n += 3;
+        put16(out + n, s.known);
+        n += 2;
+    }
+    put16(out + n, laprf::crc16Arc(out, n));
+    return n + 2;
+}
+
+bool Detector::restore(const uint8_t* in, size_t size) {
+    if (size != kStoredSize || in[0] != kStoredVersion || in[1] >> 1 > (uint8_t)Mode::Tuned) return false;
+    if (get16(in + size - 2) != laprf::crc16Arc(in, size - 2)) return false;
+    Common common;
+    common.mode = (Mode)(in[1] >> 1);
+    common.linked = in[1] & 1;
+    common.drop = get16(in + 5);
+    if (!getSettings(in + 2, &common.set) || !validDrop(common.drop)) return false;
+    Seat seats[kSeats];
+    size_t n = 7;
+    for (auto& s : seats) {
+        if (in[n] > 1 || !getSettings(in + n + 1, &s.set)) return false;
+        s.own = in[n];
+        s.known = get16(in + n + 4);
+        if (s.known > 4095) return false;
+        if (s.known) s.cal = Cal::Done;
+        n += 6;
+    }
+    common_ = common;
+    for (unsigned i = 0; i < kSeats; ++i) seats_[i] = seats[i];
+    return true;
+}
+
+}  // namespace detect

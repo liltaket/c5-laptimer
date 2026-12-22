@@ -7,7 +7,10 @@
 // The LapRF core belongs to the scan task. The page never touches it: the
 // scan task publishes a snapshot ten times a second (publish), and settings
 // from the page go into a queue as ordinary LapRF frames that the scan task
-// hands to the core (drain). LiveTime then sees the same configuration.
+// hands to the core (drain). LiveTime then sees the same configuration. The
+// pass finder's settings and calibration steps (cmd=detect, cmd=calibrate)
+// go the same way, as changes the scan task applies to the finder.
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +20,7 @@
 #include <new>
 
 #include "c5lt.h"
+#include "detect_json.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -50,6 +54,7 @@ constexpr unsigned kSlots = laprf::kSeats;
 constexpr unsigned kPasses = 512;         // kept for the page: a session of rounds
 constexpr unsigned kPassesPerAnswer = 32;
 constexpr unsigned kCommands = 4;   // settings from the page waiting for the scan task
+constexpr unsigned kChanges = 4;     // pass finder changes from the page
 
 struct Pass {
     uint32_t id;      // from 1 in each start (c5lt::bootId())
@@ -57,6 +62,8 @@ struct Pass {
     uint16_t peak;
     uint8_t slot;
 };
+
+
 
 struct Command {
     uint8_t size;
@@ -66,18 +73,25 @@ struct Command {
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 laprf::SeatInfo seats[kSlots];
 uint32_t minimumLapMs = 0;
-uint16_t exitDrop = 0;
+detect::Common common;
+detect::SeatView* views;        // kSlots, in begin()'s memory
+detect::SeatView* stateViews;   // kSlots: state()'s copy
 bool published = false;
 // Frames queued for the scan task, handed to the core, and shown in the
 // snapshot: the seats are current when the last equals the first.
 std::atomic<uint32_t> framesQueued{0};
 uint32_t framesDrained = 0;   // scan task
 uint32_t framesShown = 0;     // under lock
+std::atomic<uint32_t> changesQueued{0};   // pass finder changes, counted the same way
+uint32_t changesDrained = 0;              // scan task
+uint32_t changesShown = 0;                // under lock
+detect::Mode modeAsked;                   // under lock: the last one queued, while changes are not shown yet
 Pass* passes;            // ring, in begin()'s memory
 uint32_t nextPassId = 1;
 QueueHandle_t commands;
+QueueHandle_t changes;   // detect::Change, for the scan task
+bool changedDetect = false;   // scan task: publish at once
 walltime::Clock* wall;   // in begin()'s memory; the web server's task only
-volatile int exitDropRequest = -1;   // from the page, for the scan task
 
 // ---- LapRF frames from the page ----
 
@@ -208,6 +222,23 @@ private:
     bool ok_ = true;
 };
 
+// "detect": the pass finder's settings and each seat's calibration
+// (detect_json.h).
+void addDetect(Chunks& out, const detect::Common& c, const detect::SeatView* d) {
+    out.add("\"detect\":{");
+    char* at = out.reserve(detectjson::kPartCap);
+    size_t n = at ? detectjson::settings(c, at, detectjson::kPartCap) : 0;
+    out.wrote(n);
+    out.add(",\"seats\":[");
+    for (unsigned i = 0; i < kSlots; ++i) {
+        if (i) out.add(",");
+        at = out.reserve(detectjson::kPartCap);
+        n = at ? detectjson::seat(d[i], at, detectjson::kPartCap) : 0;
+        out.wrote(n);
+    }
+    out.add("]},");
+}
+
 // The time of day now, from the GPS while it is locked, a time server, or as
 // held.
 // Dates only: laps and rounds are on the timer's own clock.
@@ -247,9 +278,13 @@ esp_err_t state(httpd_req_t* req) {
         httpd_query_key_value(query, "since", v, sizeof v) == ESP_OK)
         since = strtol(v, nullptr, 10);
     laprf::SeatInfo s[kSlots];
+    detect::SeatView* d = stateViews;   // one request at a time (as race::View below)
     bool have;
+    detect::Common dCommon;
     portENTER_CRITICAL(&lock);
     memcpy(s, seats, sizeof s);
+    if (d) memcpy(d, views, kSlots * sizeof *d);
+    dCommon = common;
     have = published;
     portEXIT_CRITICAL(&lock);
     uint8_t raceState;
@@ -300,8 +335,10 @@ esp_err_t state(httpd_req_t* req) {
             out.add("%s{\"on\":%s,\"mhz\":%u,\"t\":%.0f}", i ? "," : "", s[i].enabled ? "true" : "false",
                     s[i].frequency, (double)s[i].threshold);
         out.add("],");
+        if (d) addDetect(out, dCommon, d);
+        else out.add("\"detect\":null,");
     } else {
-        out.add("\"seats\":null,\"levels\":null},\"slots\":null,");
+        out.add("\"seats\":null,\"levels\":null},\"slots\":null,\"detect\":null,");
     }
     {
         static race::View v;   // too big for the server task's stack; one request at a time
@@ -337,9 +374,9 @@ esp_err_t state(httpd_req_t* req) {
     }
     portEXIT_CRITICAL(&lock);
     for (unsigned i = 0; i < count; ++i)
-        out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u}", i ? "," : "",
-                (unsigned long)list[i].id, boot, (unsigned long)list[i].id, list[i].slot, (unsigned long)list[i].atMs,
-                list[i].peak);
+        out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u}",
+                i ? "," : "", (unsigned long)list[i].id, boot, (unsigned long)list[i].id, list[i].slot,
+                (unsigned long)list[i].atMs, list[i].peak);
     out.add("],\"next\":%lu}", (unsigned long)last);
     return out.finish();
 }
@@ -350,7 +387,7 @@ esp_err_t timerSettings(httpd_req_t* req) {
     uint16_t drop;
     portENTER_CRITICAL(&lock);
     minLap = minimumLapMs;
-    drop = exitDrop;
+    drop = common.drop;
     portEXIT_CRITICAL(&lock);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -383,8 +420,19 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
 // seat command is (gate::setSlotArgs) | cmd=power[&charge=0|1][&max_ma=]
 // [&full_mv=], what is left out unchanged | cmd=poweroff, on battery only |
 // cmd=saving[&rest=0|1][&rest_min=][&looks_per_s=][&eth_off=0|1]
-// [&gps_sleep=0|1], what is left out unchanged | cmd=restart, not while a
-// round is staged or runs.
+// [&gps_sleep=0|1], what is left out unchanged |
+// cmd=detect&... | cmd=calibrate&... (detect_json.h) | cmd=restart. A
+// calibration, another detection mode or a restart not while a race runs.
+
+// The seats that are on, as last published; 0 before then.
+uint8_t seatsOn() {
+    uint8_t on = 0;
+    portENTER_CRITICAL(&lock);
+    for (unsigned i = 0; i < kSlots; ++i)
+        if (published && seats[i].enabled) on |= (uint8_t)(1u << i);
+    portEXIT_CRITICAL(&lock);
+    return on;
+}
 
 esp_err_t cmd(httpd_req_t* req) {
     char form[160], name[12];
@@ -437,6 +485,14 @@ esp_err_t cmd(httpd_req_t* req) {
         if (intField(form, "gps_sleep", &n)) v.gpsSleep = n != 0;
         return replyOk(req, saving::set(v), saving::kRange);
     }
+    if (!strcmp(name, "detect") || !strcmp(name, "calibrate")) {
+        detect::Change c;
+        const char* why = !strcmp(name, "detect") ? detectjson::changeFromForm(form, &c)
+                                                  : detectjson::calibrationFromForm(form, detectMode(), seatsOn(), &c);
+        if (!why && c.notInRace()) why = race::underWay();
+        if (why) return replyOk(req, false, why);
+        return replyOk(req, queueChange(c), "busy, try again");
+    }
     if (strcmp(name, "slot")) return replyOk(req, false, "unknown cmd");
     long seat, on, mhz, t, g = 255;
     if (!intField(form, "seat", &seat) || !intField(form, "on", &on) || !intField(form, "mhz", &mhz) ||
@@ -464,15 +520,19 @@ bool saveFrame() {
     return ok;
 }
 
-// drop=wire units: a pass ends this far below the threshold. Saved at once.
+// drop=wire units: Manual's passes end this far below their start (as
+// cmd=detect&drop=). Saved at once.
 esp_err_t setPassEnd(httpd_req_t* req) {
     char form[48];
     long drop;
     if (!body(req, form, sizeof form) || !intField(form, "drop", &drop))
         return replyOk(req, false, "need drop");
-    if (drop < laprf::kMinExitDrop || drop > laprf::kMaxExitDrop) return replyOk(req, false, "value out of range");
-    exitDropRequest = (int)drop;
-    return replyOk(req, true, "");
+    if (drop < detect::kMinDrop || drop > detect::kMaxDrop) return replyOk(req, false, "value out of range");
+    detect::Change c = {};
+    c.seat = -1;
+    c.has = detect::Change::kDrop;
+    c.drop = (uint16_t)drop;
+    return replyOk(req, queueChange(c), "busy, try again");
 }
 
 // name=<network name>: the timer answers at <name>.local.
@@ -523,6 +583,9 @@ void begin(httpd_handle_t server) {
         Pass passes[kPasses];
         StaticQueue_t queue;
         uint8_t commands[kCommands * sizeof(Command)];
+        StaticQueue_t changeQueue;
+        uint8_t changes[kChanges * sizeof(detect::Change)];
+        detect::SeatView views[kSlots], stateViews[kSlots];
         walltime::Clock wall;
     };
     Memory* m = (Memory*)heap_caps_calloc_prefer(1, sizeof(Memory), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
@@ -530,6 +593,9 @@ void begin(httpd_handle_t server) {
         passes = m->passes;
         wall = new (&m->wall) walltime::Clock;
         commands = xQueueCreateStatic(kCommands, sizeof(Command), m->commands, &m->queue);
+        changes = xQueueCreateStatic(kChanges, sizeof(detect::Change), m->changes, &m->changeQueue);
+        views = m->views;
+        stateViews = m->stateViews;
     } else {
         ESP_LOGE(kTag, "no memory for passes and settings");
     }
@@ -549,23 +615,29 @@ void begin(httpd_handle_t server) {
 
 // ---- scan task side ----
 
-void publish(const laprf::Core& core, uint64_t nowUs) {
+void publish(const laprf::Core& core, const detect::Detector& detector, uint64_t nowUs) {
     static uint64_t next = 0;
-    bool changed = framesDrained != framesShown;   // read by the scan task only, which writes both
+    // Read by the scan task only, which writes them.
+    bool changed = framesDrained != framesShown || changesDrained != changesShown || changedDetect;
     if (nowUs < next && !changed) return;
     next = nowUs + 100000;
+    changedDetect = false;
     laprf::SeatInfo s[kSlots];
     for (unsigned i = 0; i < kSlots; ++i) s[i] = core.seatInfo(i);
     portENTER_CRITICAL(&lock);
     memcpy(seats, s, sizeof s);
+    // Straight into the shared copy: a view is a few dozen bytes of
+    // arithmetic, short enough for the lock.
+    for (unsigned i = 0; views && i < kSlots; ++i) views[i] = detector.view(i);
     minimumLapMs = core.minimumLapMs();
-    exitDrop = core.exitDrop();
+    common = detector.common();
     published = true;
     framesShown = framesDrained;
+    changesShown = changesDrained;
     portEXIT_CRITICAL(&lock);
 }
 
-bool drain(laprf::Core& core, uint64_t nowUs) {
+bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
     bool any = false;
     Command c;
     while (commands && xQueueReceive(commands, &c, 0) == pdTRUE) {
@@ -573,11 +645,17 @@ bool drain(laprf::Core& core, uint64_t nowUs) {
         ++framesDrained;
         any = true;
     }
-    int drop = exitDropRequest;
-    if (drop >= 0) {
-        exitDropRequest = -1;
+    detect::Change change;
+    while (changes && xQueueReceive(changes, &change, 0) == pdTRUE) {
+        // The page's handler checked the ranges: a refusal here is a defect.
+        // A race may have started since.
+        const char* why = change.notInRace() ? race::underWay() : nullptr;
+        if (why) ESP_LOGW(kTag, "pass detection not changed: %s", why);
+        else if (!detector.apply(change, nowUs)) ESP_LOGE(kTag, "pass detection change refused (seat %d)", change.seat);
+        else if (change.calibrate) ESP_LOGW(kTag, "calibrate seats 0x%02x: step %d", change.seats, (int)change.step);
+        ++changesDrained;
+        changedDetect = true;
         any = true;
-        if (!core.setExitDrop((uint16_t)drop, true)) ESP_LOGW(kTag, "pass end %d: not saved", drop);
     }
     return any;
 }
@@ -589,6 +667,33 @@ bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current) {
     *current = framesShown == framesQueued.load();
     portEXIT_CRITICAL(&lock);
     return have;
+}
+
+detect::Mode detectMode() {
+    portENTER_CRITICAL(&lock);
+    const detect::Mode m = changesShown == changesQueued.load() ? common.mode : modeAsked;
+    portEXIT_CRITICAL(&lock);
+    return m;
+}
+
+bool detectSnapshot(detect::Common* c, detect::SeatView (&out)[laprf::kSeats], bool* current) {
+    portENTER_CRITICAL(&lock);
+    bool have = published && views;
+    if (have) memcpy(out, views, sizeof out);
+    *c = common;
+    *current = changesShown == changesQueued.load();
+    portEXIT_CRITICAL(&lock);
+    return have;
+}
+
+bool queueChange(const detect::Change& c) {
+    if (!changes || xQueueSend(changes, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    portENTER_CRITICAL(&lock);
+    if (changesShown == changesQueued.load()) modeAsked = common.mode;
+    if (!c.calibrate && (c.has & detect::Change::kMode)) modeAsked = c.mode;
+    ++changesQueued;
+    portEXIT_CRITICAL(&lock);
+    return true;
 }
 
 bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain) {

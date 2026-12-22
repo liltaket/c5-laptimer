@@ -30,13 +30,22 @@
 //                stand still), bit 3 the timer keeps passes from before the
 //                race that the base station, started during it, was not
 //                given, bit 4 the UTC is from a time server, to kNtpErrorMs,
-//                and not from the GPS. Older timers stop before any of
-//                these, and newer timers may append more bytes after it (ignored by older
-//                base stations that accept longer status packets).
+//                and not from the GPS; then detectSum (changes when pass
+//                detection does, 1-255, 0 unknown). Older timers stop before
+//                any of these, and newer timers may append more bytes after it
+//                (ignored by older base stations that accept longer status
+//                packets).
 //                Base stations from before the race session refuse longer
 //                statuses: update such a one before the timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
+//   kTypeGateDetect: the reply to kCmdGetDetect: first seat, detectSum, the
+//                common part (flags bit 0 linked, 1-2 detect::Mode, 3
+//                adapt, 4-7 the seats that start a pass at their threshold;
+//                the shared sens and drop / 16), then 4 x seat {flags bit 0
+//                own, 1 adapt, 2-3 detect::Cal; bits 0-1
+//                detect::SeatState, 2-4 passes held back; its own sens / 16;
+//                enter, exit, floor, peak / 16 with 0 unknown}
 //   kTypeIdle:   nothing more
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF
@@ -77,6 +86,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "detect.h"
 #include "hw_json.h"
 #include "lora_packet.h"
 #include "ota_proto.h"
@@ -99,7 +109,7 @@ constexpr uint32_t kNtpErrorMs = 150;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 52;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 53;   // a status, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.
 constexpr size_t kLongestReply = 62;
@@ -118,7 +128,9 @@ enum Cmd : uint8_t {
     kCmdLapRFRace = 10,  // a LapRF client's race state at the base station (0 stopped, 1-2 running), told
                          // again while it runs: forgotten after kLapRFRaceForgetMs without word
     kCmdGetRace = 11,    // first (kRaceHeader or a round index): the reply is kTypeGateRace, after waiting passes
-    // 12-14: pass detection
+    kCmdGetDetect = 12,  // first seat (0 or 4): the reply is kTypeGateDetect, after waiting passes
+    kCmdDetect = 13,     // a detect::Change to the settings (detectArgs)
+    kCmdCalibrate = 14,  // seats (bit each), detect::Step
     kCmdRestart = 15,    // restart normally; refused while a race runs or passes wait
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
@@ -144,6 +156,7 @@ enum class Refusal : uint8_t {
     PassesWaiting,   // passes the base station does not have yet would be lost
     Failed,          // it did not work: may do so later
     AnotherRound,    // a stop, and another round is staged or runs than the one it names
+    NotTuned,        // a calibration, and pass detection is not in mode tuned
 };
 const char* refusalText(Refusal r);
 
@@ -183,6 +196,28 @@ struct Slot {
 // LapRF) shows in the status, and the base reads the seats again.
 uint8_t seatsSum(const Slot (&slots)[kSeats]);
 
+// Pass detection as it travels: levels, sens and drop in 16 wire units.
+struct DetectSeat {
+    bool own = false, adapt = false;
+    detect::SeatState state = detect::SeatState::Off;
+    uint8_t held = 0;
+    bool atThreshold = false;   // detect::SeatView: enter is the seat's threshold, which the seats carry exactly
+    detect::Cal cal = detect::Cal::Idle;
+    uint8_t sens = 0, enter = 0, exit = 0, floor = 0, peak = 0;   // a level of 0: unknown
+};
+struct Detect {
+    detect::Mode mode = detect::Mode::Manual;
+    bool linked = false, adapt = false;
+    uint8_t sens = 0, drop = 0;   // detect::Common
+    DetectSeat seats[kSeats];
+};
+Detect packDetect(const detect::Common& common, const detect::SeatView (&views)[kSeats]);
+detect::Common commonSettings(const Detect& d);
+detect::SeatView seatView(const DetectSeat& s);
+// Whether b says something a page should hear of: a setting, a calibration
+// step, or a level more than 1 dB away.
+bool detectDiffers(const Detect& a, const Detect& b);
+
 // What the timer reports; filled by the caller for each reply.
 struct State {
     uint32_t nowMs = 0, raceStartMs = 0;
@@ -199,6 +234,10 @@ struct State {
     hw::Power power;
     hw::GpsBrief gps;
     hw::SavingSettings saving;
+    // False while pass detection is unknown or a change to it is not applied
+    // yet: a request for it is then left unanswered, and the base asks again.
+    bool detectCurrent = false;
+    Detect detect;
     ota::Info ota;   // the answer to an update command
     RaceView session;
     uint64_t utcMs = 0;   // UTC at nowMs, 0 unknown
@@ -236,6 +275,10 @@ struct Reply {
     bool resting = false;
     bool olderKept = false;
     bool utcNtp = false;
+    // kTypeStatus and kTypeGateDetect; 0: unknown, or an older timer
+    uint8_t detectSum = 0;
+    // kTypeGateDetect (first below): the shared set and seats from first
+    Detect detect;
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];
@@ -273,6 +316,13 @@ bool raceStartDelay(const Poll& p, uint16_t* ms);
 uint8_t raceStartFinalLaps(const Poll& p);
 // The start of the round kCmdRaceStop is for; false if it names none.
 bool raceStopStart(const Poll& p, uint32_t* startMs);
+constexpr size_t kDetectArgs = 9;
+void detectArgs(const detect::Change& c, uint8_t (&out)[kDetectArgs]);
+// The arguments of kCmdDetect or kCmdCalibrate as the change to apply; false
+// if not one of them or out of range.
+bool detectChange(const Poll& p, detect::Change& out);
+constexpr size_t kCalibrateArgs = 2;
+void calibrateArgs(const detect::Change& c, uint8_t (&out)[kCalibrateArgs]);
 constexpr size_t kRaceFormatArgs = 9;
 void raceFormatArgs(const racelogic::Format& f, uint8_t (&out)[kRaceFormatArgs]);
 // The arguments of kCmdRaceFormat; false if out of range (racelogic::valid).
@@ -320,9 +370,9 @@ public:
         refused_ = why;
     }
     // The reply to p: the update state to an update command, slots if
-    // asked for and current, else waiting passes, else the race session if
-    // asked for, else status when due, else idle. Passes given again come
-    // after the race session and a status with news.
+    // asked for and current, else waiting passes, else the race session or
+    // pass detection if asked for, else status when due, else idle. Passes given again come
+    // after those two and a status with news.
     size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap);
 
     unsigned waiting() const { return (uint16_t)(next_ - first_); }
@@ -346,14 +396,20 @@ private:
     Pass kept_[kKept];
     // What the last status said that the base acts on, and when it is due.
     struct Said {
-        uint8_t race = 0xFF, seatsOn = 0, seatsSum = 0, raceSum = 0, refusedSeq = 0, health = 0;
+        uint8_t race = 0xFF, seatsOn = 0, seatsSum = 0, raceSum = 0, refusedSeq = 0, health = 0, detectSum = 0;
         uint32_t raceStartMs = 0;
         bool operator!=(const Said& o) const {
             return race != o.race || seatsOn != o.seatsOn || seatsSum != o.seatsSum || raceSum != o.raceSum ||
-                   raceStartMs != o.raceStartMs || refusedSeq != o.refusedSeq || health != o.health;
+                   raceStartMs != o.raceStartMs || refusedSeq != o.refusedSeq || health != o.health ||
+                   detectSum != o.detectSum;
         }
     } said_;
     unsigned statusLeft_ = 0, sinceStatus_ = 0;
+    // Pass detection as last reported: held until it differs enough
+    // (detectDiffers), so the noise floor's wander does not make the base
+    // station read it again and again.
+    Detect detect_;
+    uint32_t detectChanges_ = 0;   // 0: none held yet
 };
 
 }  // namespace gate

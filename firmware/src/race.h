@@ -29,6 +29,8 @@ bool setFormat(const racelogic::Format& f);
 racelogic::Format format();
 // A pass from the LapRF core, at its time on the timer's clock.
 void pass(uint8_t seat, uint64_t atUs);
+// The seats with passes held back from the round that runs (Session::hold).
+void hold(uint8_t seats);
 // From the peripheral task, about every 100 ms: ends rounds on time,
 // auto-starts the next, saves a changed format.
 void poll();
@@ -45,6 +47,10 @@ uint8_t lapRFRace();
 // A LapRF client's race, or a session with a round staged, running or
 // auto-started next: the timer stays awake and takes no update.
 bool active();
+
+// Why this is no time to stall the scan or change how passes are found: a
+// round is staged or runs, or a LapRF client's race does. Null if none does.
+const char* underWay();
 
 // As gate::Race (staged, running, else stopped) and the current round's
 // start in milliseconds since boot (0 before one).

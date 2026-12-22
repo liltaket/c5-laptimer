@@ -13,7 +13,10 @@ it on every push.
 |---|---|
 | `test_meter.cpp` | band-power meter and pilot filter (`meter.cpp`) |
 | `test_scan_core.cpp` | the scan over the LapRF seats (`scan_core.cpp`) |
-| `test_laprf_usb.cpp` | the LapRF endpoint (`laprf_usb.cpp`) |
+| `test_detect.cpp` | pass detection and calibration (`detect.cpp`), with simulated passes through the scan and LapRF cores |
+| `test_detect_modes.cpp` | the three detection modes on the same simulated flights (`flights.h`), missed and extra passes and lap errors |
+| `test_detect_json.cpp` | the `detect` JSON and its commands from a form (`detect_json.cpp`) |
+| `test_laprf_usb.cpp` | the LapRF endpoint (`laprf_usb.cpp`), finding passes with a plain threshold (`threshold_finder.h`) |
 | `test_laprf_outbox.cpp` | LapRF output queue and passing resend (`laprf_outbox.cpp`) |
 | `test_boot_policy.cpp` | keeping a new image, safe mode, restarts (`boot_policy.cpp`) |
 | `test_direct_dhcp.cpp` | direct-cable DHCP mode (`direct_dhcp.cpp`) |
@@ -28,6 +31,25 @@ it on every push.
 | `test_wall_time.cpp` | the time of day: which source is trusted, for how long, and `/api/time` |
 | `test_ntp.cpp` | the time server's answers, when it is asked, and the time held in between (`ntp_logic.cpp`) |
 | `test_race.cpp` | the timer's own race: laps, the end of a round, auto-start (`race_logic.h`) |
+| `test_rssi_record.py` | recording a timer's signal and replaying it (`tools/rssi_record.py`, `pass_replay.cpp`) |
+
+## Real laps
+
+`tools/rssi_record.py` records the signal of a timer while drones fly, with
+notes on how many passes to expect; it also works on released firmware.
+`pass_replay` (built by `run.sh`) runs the recording through the timer's pass
+finder:
+
+```sh
+python3 tools/rssi_record.py <timer address> laps.txt
+.pio/test/pass_replay laps.txt --sens 8
+.pio/test/pass_replay laps.txt --sweep
+.pio/test/pass_replay laps.txt --mode auto
+```
+
+The first shows every pass it finds, the second the missed and extra passes
+in mode tuned and manual over their settings, the third what another
+detection mode finds.
 
 ## Against third-party LapRF clients
 

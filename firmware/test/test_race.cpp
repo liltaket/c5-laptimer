@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "race_json.h"
 #include "race_logic.h"
 
@@ -143,6 +145,37 @@ static void timedRound() {
     CHECK(s.step(160000 + racelogic::kGraceMs - 1, 0, false) == racelogic::kNone);
     CHECK(s.step(160000 + racelogic::kGraceMs, 0, false) == racelogic::kEnded);
     CHECK(s.roundCount() == 1);
+}
+
+// A pilot whose passes are held back (detect.h, Auto) is not in the round yet,
+// and it waits for them; not for ever, and not once they came to nothing.
+static void heldBack() {
+    for (bool pass : {true, false}) {
+        Session s;
+        s.setFormat(laps(1));
+        s.start(0, 0);
+        s.step(0, 0, false);
+        CHECK(s.hold(2) == racelogic::kNone && s.state() == State::Running);   // nobody in it
+        s.pass(0, 1000);
+        CHECK(s.pass(0, 11000) == racelogic::kNone && s.state() == State::Running);
+        if (pass) {
+            s.pass(1, 3000);
+            CHECK(s.hold(0) == racelogic::kNone);   // in it now
+            CHECK(s.pass(1, 14000) == racelogic::kEnded && s.round(0).endMs == 14000 && s.laps(1) == 1);
+        } else {
+            CHECK(s.hold(4) == racelogic::kNone);
+            CHECK(s.hold(0) == racelogic::kEnded && s.round(0).endMs == 11000 && s.state() == State::Idle);
+            CHECK(s.hold(2) == racelogic::kNone && s.hold(0) == racelogic::kNone);   // no round
+        }
+    }
+    Session s;
+    s.setFormat(laps(1));
+    s.start(0, 0);
+    s.step(0, 0, false);
+    s.hold(2);
+    s.pass(0, 1000);
+    s.pass(0, 11000);
+    CHECK(s.step(120000, 0, false) == racelogic::kEnded && s.round(0).endMs == 120000);   // the format's limit
 }
 
 // Auto-start stages the next round after the pause, with a delay in the
@@ -336,6 +369,7 @@ int main() {
     noHoleshot();
     lapsLimit();
     timedRound();
+    heldBack();
     autoStart();
     stopAndKeep();
     printf("test_race: %d checks, %d failed\n", checks, fails);

@@ -11,11 +11,6 @@ constexpr size_t kMaxFrameSize = 512;
 constexpr uint64_t kFrameTimeoutUs = 100000;
 constexpr size_t kStoredConfigurationSize = 102;
 constexpr uint16_t kNeutralGain = 59;
-// A pass ends when the signal falls this far below the threshold, in wire
-// units (64 per dB with the default map). Bigger rides out the dips of a
-// fading signal (indoors) without ending the pass early.
-constexpr uint16_t kDefaultExitDrop = 160;   // 2.5 dB
-constexpr uint16_t kMinExitDrop = 16, kMaxExitDrop = 2048;
 // A client's race is forgotten this long after its connection ended.
 constexpr uint32_t kRaceForgetMs = 90000;
 
@@ -33,15 +28,6 @@ public:
     // receive gain), at start and whenever one changes. The port sets the
     // radio's real receive gain from it.
     virtual void gains(const uint16_t* gain) { (void)gain; }
-    // Optional store for the pass-end drop (exitDrop()).
-    virtual bool loadExitDrop(uint16_t* wire) {
-        (void)wire;
-        return false;
-    }
-    virtual bool saveExitDrop(uint16_t wire) {
-        (void)wire;
-        return false;
-    }
     // Optional persistent settings store. Implementations must report false
     // when the stored blob is missing, has a different size, or cannot be
     // read/written. Existing ports remain valid without storage support.
@@ -90,12 +76,37 @@ size_t rfSetupFrame(uint8_t slot1Based, bool enabled, uint16_t mhz, float thresh
 // Saves the RF settings, like LiveTime's Save (settings record, tag 0x25).
 size_t saveFrame(uint8_t* out, size_t cap);
 
+// Finds passes in the seats' signal (detect.h on the timer). The core hands
+// it every reading of an enabled seat and reports what it finds; without
+// one the core finds no passes itself (a base station, whose passes come
+// over its radio link through reportPass).
+class PassFinder {
+public:
+    struct Pass {
+        uint64_t peakUs;   // monotonic
+        uint16_t peak;     // wire units
+    };
+    virtual ~PassFinder() {}
+    // One reading (wire units) at tUs; threshold: the seat's LapRF threshold.
+    // True with a finished pass in *out.
+    virtual bool sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshold, Pass* out) = 0;
+    // Drops a pass under way. armed: a new one may start at once; else only
+    // after the signal has fallen below a pass's end.
+    virtual void stop(unsigned seat, bool armed) = 0;
+    // The seat's frequency or gain changed: what it learned of the signal no
+    // longer holds.
+    virtual void retuned(unsigned seat) = 0;
+    // Where a pass starts now, wire units; over the scale while no level does.
+    virtual float enter(unsigned seat, float threshold) const = 0;
+};
+
 // Read-only view of one receiver slot, for a local display.
 struct SeatInfo {
     bool enabled;
     uint8_t band, channel;
     uint16_t frequency, gain;
-    float threshold;
+    float threshold;   // the LapRF threshold, as a client set it
+    float enter;       // where a pass starts now (the finder's, else threshold)
     uint16_t rssi;
     uint32_t passCount;
 };
@@ -121,10 +132,8 @@ public:
     bool timeSet() const { return timeSet_; }
     SeatInfo seatInfo(unsigned slot0Based) const;
     uint32_t minimumLapMs() const { return minimumLapMs_; }
-    uint16_t exitDrop() const { return exitDrop_; }
-    // kMinExitDrop..kMaxExitDrop; false (and no change) outside. persist
-    // also saves it through the port.
-    bool setExitDrop(uint16_t wire, bool persist);
+    // May stay null (no passes from sample()). Set before begin().
+    void setFinder(PassFinder* finder) { finder_ = finder; }
     // Handles one complete escaped frame from a local source (a web page)
     // exactly as if it had arrived on the port, without disturbing a frame
     // the port's client is part way through. Replies go to the port.
@@ -149,8 +158,6 @@ public:
 private:
     struct Seat {
         bool enabled = true;
-        bool crossing = false;
-        bool armed = true;
         bool sampled = false;
         uint8_t band = 2;       // FREBAL: Raceband
         uint8_t channel = 1;
@@ -158,11 +165,8 @@ private:
         uint16_t frequency = 5658;
         float threshold = 3200.0f;  // 800 raw scanner units in 4x wire units
         uint16_t rssi = 0;
-        uint16_t peak = 0;
         uint64_t sampleUs = 0;
         uint64_t settleStartUs = 0;   // its last change: no pass for a moment
-        uint64_t crossingPeakFirstUs = 0;
-        uint64_t crossingPeakLastUs = 0;
         uint64_t lastPassMonoUs = 0;
         bool hasLastPass = false;
         uint32_t passCount = 0;
@@ -173,6 +177,7 @@ private:
     };
 
     Port& port_;
+    PassFinder* finder_ = nullptr;
     Seat seats_[kSeats];
     Counters counters_;
     uint8_t input_[kMaxFrameSize] = {};
@@ -189,7 +194,6 @@ private:
     uint16_t statusIntervalMs_ = 1000;
     uint32_t rssiIntervalMs_ = 1000;
     uint32_t minimumLapMs_ = 1000;
-    uint16_t exitDrop_ = kDefaultExitDrop;
     uint64_t lastByteUs_ = 0;
     bool client_ = true;
     uint64_t clientGoneUs_ = 0;

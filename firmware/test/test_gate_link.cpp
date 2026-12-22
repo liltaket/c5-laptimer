@@ -110,6 +110,8 @@ static void testRoundTrip() {
     longer.body[longer.len++] = 0x07;
     CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
           r.power.batPct.value == state.power.batPct.value);
+    pkt.len -= 1;   // before detectSum: pass detection unknown
+    CHECK(decodeReply(pkt, r) && r.detectSum == 0 && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 3;   // before the refused command and the timer's health
     CHECK(decodeReply(pkt, r) && !r.haveRefused && !r.receiverStopped.known && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before the battery percent: from the voltage instead
@@ -395,7 +397,7 @@ static void testRefusalAndHealth() {
     for (unsigned k = 0; k < 256; ++k) CHECK(refusalText((Refusal)k)[0]);
 }
 
-// Waiting passes go before the race session: the command is not done until
+// Waiting passes go before the race session and pass detection: the command is not done until
 // its own reply goes out.
 // A start on its way while the timer restarted is not for the new start.
 static void testStartOfOtherBoot() {
@@ -417,6 +419,15 @@ static void testPassesBeforeRace() {
     p.ack = 1;
     st.accept(p);
     CHECK(st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGateRace);
+
+    // So with pass detection, which must also be known.
+    p.cmd = kCmdGetDetect;
+    p.args[0] = 0;
+    CHECK(!st.answers(p, s));
+    s.detectCurrent = true;
+    CHECK(st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGateDetect);
+    st.addPass(0, 2000, 900);
+    CHECK(!st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGatePasses);
 }
 
 // A base station that starts again names no boot: it gets the passes still

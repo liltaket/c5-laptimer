@@ -95,6 +95,7 @@ bool clear() { return session.clear(); }
 bool setFormat(const racelogic::Format& f) { return session.setFormat(f); }
 void setLinkLapRFRace(uint8_t state) { lapRF = state; }
 uint8_t lapRFRace() { return lapRF; }
+const char* underWay() { return lapRF || session.busy() ? "a race" : nullptr; }
 bool active() { return lapRF || session.state() != racelogic::State::Idle; }
 void snapshot(uint8_t* state, uint32_t* startMs) { *state = 0, *startMs = 0; }
 void view(View& out) { out = View(); }
@@ -105,6 +106,17 @@ bool seatSnapshot(laprf::SeatInfo* out, bool* current) {
     return *current = true;
 }
 bool queueSlot(unsigned, bool, uint16_t, uint16_t, int) { return !seatsBusy; }
+detect::Mode mode = detect::Mode::Tuned;
+bool queueChange(const detect::Change& c) {
+    if (!seatsBusy && !c.calibrate && (c.has & detect::Change::kMode)) mode = c.mode;   // detectMode() counts it at once
+    return !seatsBusy;
+}
+detect::Mode detectMode() { return mode; }
+bool detectSnapshot(detect::Common* common, detect::SeatView (&seats)[detect::kSeats], bool* current) {
+    *common = detect::Common();
+    for (auto& s : seats) s = detect::SeatView();
+    return *current = true;
+}
 }
 namespace power {
 void snapshot(hw::Power& out) { out = hw::Power(); }
@@ -188,11 +200,24 @@ static void refusals() {
     CHECK(refusal(gate::kCmdRaceStart, {0xFF}) == Refusal::BadArgs);
     lapRF = 1;
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == Refusal::LapRFRace);
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::LapRFRace);
+    CHECK(refusal(gate::kCmdCalibrate, {1, 1}) == Refusal::None);   // cancel
     CHECK(refusal(gate::kCmdLapRFRace, {0}) == Refusal::None && !lapRF);
     CHECK(refusal(gate::kCmdLapRFRace, {3}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == Refusal::None);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == Refusal::RoundOn);
     CHECK(refusal(gate::kCmdRaceClear) == Refusal::RoundOn);
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::RoundOn && refusal(gate::kCmdCalibrate, {1, 1}) == Refusal::None);
+    auto detectArgs = [](detect::Mode m) {
+        detect::Change c = {};
+        c.seat = -1;
+        c.has = detect::Change::kMode;
+        c.mode = m;
+        uint8_t a[gate::kDetectArgs];
+        gate::detectArgs(c, a);
+        return std::vector<uint8_t>(a, a + sizeof a);
+    };
+    CHECK(refusal(gate::kCmdDetect, detectArgs(detect::Mode::Auto)) == Refusal::RoundOn);
     uint8_t f[gate::kRaceFormatArgs];
     gate::raceFormatArgs(racelogic::Format(), f);
     std::vector<uint8_t> format(f, f + sizeof f);
@@ -209,6 +234,13 @@ static void refusals() {
     CHECK(refusal(gate::kCmdRaceFormat, {1}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdRaceClear) == Refusal::None);
     CHECK(refusal(gate::kCmdSetSlot, {9, 1, 0, 0, 0, 0, 255}) == Refusal::BadArgs);
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::None);
+    CHECK(refusal(gate::kCmdCalibrate, {0, 0}) == Refusal::BadArgs && refusal(gate::kCmdCalibrate, {1, 2}) == Refusal::BadArgs);
+    webui::mode = detect::Mode::Auto;   // nothing to calibrate
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::NotTuned && refusal(gate::kCmdCalibrate, {1, 1}) == Refusal::None);
+    CHECK(refusal(gate::kCmdDetect, detectArgs(detect::Mode::Tuned)) == Refusal::None);
+    CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::None);   // right behind its mode
+    CHECK(refusal(gate::kCmdDetect, {1}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdPower, {1}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdSaving, {1}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdPowerOff) == Refusal::NotOnBattery);

@@ -27,6 +27,11 @@ uint8_t lapRF = 0;   // either's, what the rounds wait for
 bool unsaved = false;
 esp_timer_handle_t startTimer;
 
+const char* const kLapRFRuns = "a LapRF client (LiveTime) runs a race";
+const char* const kRoundRuns = "a round is staged or runs";
+// With the lock held.
+const char* blockedBy() { return lapRF ? kLapRFRuns : session.busy() ? kRoundRuns : nullptr; }
+
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 // What a step of the session did, outside the lock.
@@ -58,8 +63,7 @@ void armStart(uint32_t startMs) {
 void save() {
     portENTER_CRITICAL(&lock);
     Stored s = {kStoredVersion, session.format()};
-    bool idle = session.state() == racelogic::State::Idle || session.state() == racelogic::State::Waiting;
-    bool toSave = unsaved && idle;   // a flash write stalls the scan: never during a round
+    bool toSave = unsaved && !blockedBy();   // a flash write stalls the scan
     portEXIT_CRITICAL(&lock);
     if (!toSave) return;
     nvs_handle_t h;
@@ -105,13 +109,9 @@ const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
     const char* why = nullptr;
     portENTER_CRITICAL(&lock);
     uint32_t delay = delayMs < 0 ? racelogic::delayFor(session.format(), random) : (uint32_t)delayMs;
-    if (lapRF) why = "a LapRF client (LiveTime) runs a race";
-    else if (!session.start(nowMs(), delay, final, finalLaps))
-        why = session.state() == racelogic::State::Staging || session.state() == racelogic::State::Running ||
-                      session.state() == racelogic::State::Finishing
-                  ? "a round is staged or runs"
-                  : "delay 0-60000 ms, final laps 1-50";
-    else startMs = session.current()->startMs;
+    why = blockedBy();
+    if (!why && !session.start(nowMs(), delay, final, finalLaps)) why = "delay 0-60000 ms, final laps 1-50";
+    if (!why) startMs = session.current()->startMs;
     portEXIT_CRITICAL(&lock);
     if (why) return why;
     armStart(startMs);
@@ -166,6 +166,13 @@ void pass(uint8_t seat, uint64_t atUs) {
     after(e);
 }
 
+void hold(uint8_t seats) {
+    portENTER_CRITICAL(&lock);
+    uint8_t e = session.hold(seats);
+    portEXIT_CRITICAL(&lock);
+    after(e);
+}
+
 void poll() {
     uint32_t r = esp_random();
     portENTER_CRITICAL(&lock);
@@ -216,6 +223,13 @@ bool active() {
     bool a = lapRF || session.state() != racelogic::State::Idle;
     portEXIT_CRITICAL(&lock);
     return a;
+}
+
+const char* underWay() {
+    portENTER_CRITICAL(&lock);
+    const char* why = blockedBy();
+    portEXIT_CRITICAL(&lock);
+    return why;
 }
 
 void snapshot(uint8_t* state, uint32_t* startMs) {

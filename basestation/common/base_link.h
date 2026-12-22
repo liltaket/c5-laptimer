@@ -22,7 +22,15 @@
 //                             random one; by is the last moment for it on
 //                             the timer's clock) | cmd=format&... |
 //                             cmd=session (all three firmware/src/race_json.h) |
+//                             cmd=detect&... | cmd=calibrate&...
+//                             (firmware/src/detect_json.h; mode, and a step
+//                             other than cancel, not while a race runs) |
 //                             cmd=restart (the timer; not while a race runs)
+//
+// detect in /api/state: the timer's pass detection (detect_json.h), its
+// levels, sens and drop to 16 units (enter is exactly the slot's t while that
+// is what starts a pass) and cal_at always null over the link;
+// null from an older timer or before it is read.
 //
 // cmd.error says why the last command of a kind was not carried out: the
 // timer did not confirm it, or refused it (an older timer does not say so).
@@ -93,7 +101,7 @@ constexpr unsigned kPasses = 256;
 // just started, once there is no race and no pass for this long.
 constexpr uint32_t kOlderAfterMs = 60000;
 constexpr unsigned kPassesPerAnswer = 64;
-constexpr unsigned kCmds = 6;
+constexpr unsigned kCmds = 7;
 constexpr uint32_t kReadingMs = 15000;      // a timer just heard: its race is read within this
 constexpr uint32_t kNoiseStaleMs = 10000;   // the modem's last noise reading, shown this long
 
@@ -260,6 +268,8 @@ private:
     void popCommand();
     bool slotsAsked() const;   // a seat read or change still queued
     bool raceAsked() const;    // a read of the session still queued
+    void followDetect(uint32_t nowMs);
+    void storeDetect(const gate::Reply& r);
     bool queued(uint8_t cmd) const;
     bool roundOn() const;      // a round staged or running, or a start queued, and no stop queued
     void followRace(uint32_t nowMs);
@@ -396,6 +406,13 @@ private:
     ota::Info ota_;
     uint32_t otaReplies_ = 0;
     uint16_t otaBoot_ = 0;
+    // the timer's pass detection (kCmdGetDetect): published once both pages
+    // of one detectSum are in
+    uint8_t detectSum_ = 0;    // as the last status said, 0: an older timer, or unknown yet
+    uint8_t detectRead_ = 0;   // the sum detect_ was read for, 0 none
+    uint8_t detectPend_ = 0;   // the sum of the pages in pending_
+    uint8_t detectPages_ = 0;  // bit per page in pending_
+    gate::Detect detect_, pending_;
     // passes
     StoredPass passes_[kPasses];
     uint32_t nextN_ = 1;

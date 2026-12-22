@@ -379,10 +379,10 @@ static void testClockReadBefore() {
     size_t n = link.poll(now, out, sizeof out);
     CHECK(n > 0);
     link.sendDone(true, now + 100);
-    size_t m = t.answer(out, n, answer);   // the timer's first answer: the base asks for the seats and the session
+    size_t m = t.answer(out, n, answer);   // the timer's first answer: the base asks for the seats, session and detection
     link.received(answer, m, -60, 8, now + 250);
-    CHECK(link.pendingCommands() == 3);
-    CHECK(link.poll(now + 249, out, sizeof out) == 0 && link.pendingCommands() == 3 && link.failedCommands() == 0);
+    CHECK(link.pendingCommands() == 4);
+    CHECK(link.poll(now + 249, out, sizeof out) == 0 && link.pendingCommands() == 4 && link.failedCommands() == 0);
     n = link.poll(now + 250 + base::kPollGapMs, out, sizeof out);
     lorapkt::Packet pkt;
     gate::Poll q;
@@ -998,6 +998,108 @@ static void testRaceAtomicSnapshot() {
         }
     }
     CHECK(sawStaged2 && !badSnapshot && a.link.roundCount() == 2);
+}
+
+// The page's pass detection on the base station: read from the timer, set
+// there, and read again only when it changes.
+static void testDetect() {
+    Timer t(21);
+    Air a(&t);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"detect\":null"));
+    int status;
+    a.api("POST", "/api/cmd", "cmd=detect&sens=800", &status);
+    CHECK(status == 400);
+    laprf::PassFinder::Pass found;   // one reading, so seat 1 has levels
+    t.detector.sample(0, 500, 1000000, 1000, &found);
+    CHECK(t.state.slots[0].threshold == 1000);
+    a.run(1500);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"detect\":{\"mode\":\"manual\",\"linked\":true,\"adapt\":true,\"sens\":512,\"drop\":160,"
+               "\"seats\":[{\"state\":\"ok\",\"held\":0,\"own\":false"));
+    CHECK(has(s, "{\"state\":null,\"held\":0"));
+    CHECK(has(s, "\"enter\":1000") && has(s, "\"cal\":\"idle\""));   // the seat's own threshold, not rounded
+    CHECK(t.detectReads == 2);
+    a.run(5000);
+    CHECK(t.detectReads == 2);   // nothing changed
+    // Auto: no level starts a pass until it has learned, and it holds two back so far.
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&mode=auto"), "\"ok\":true"));
+    a.run(1500);
+    for (int ms = 2000; ms < 11000; ms += 2) {   // a strong hump, then a weak one
+        const int level = ms > 4000 && ms < 4400 ? 2800 : ms > 8000 && ms < 8400 ? 1600 : 500;
+        CHECK(!t.detector.sample(0, (uint16_t)level, (uint64_t)ms * 1000, 1000, &found));
+    }
+    a.run(1500);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"mode\":\"auto\"") && has(s, "[{\"state\":\"learning\",\"held\":2,") && has(s, "\"enter\":null,\"exit\":null"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&mode=tuned&sens=800&drop=320"), "\"ok\":true"));
+    a.run(1500);
+    CHECK(t.detector.shared().sens == 800 && t.detector.common().drop == 320);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"sens\":800,\"drop\":320") && has(s, "\"error\":null"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&seat=0&own=1&peak=2000"), "\"ok\":true"));
+    a.run(1500);
+    t.detector.sample(0, 500, 11000000, 1000, &found);
+    a.run(1500);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"linked\":false") && has(s, "[{\"state\":\"ok\",\"held\":0,\"own\":true") && has(s, "\"mode\":\"tuned\"") && has(s, "\"peak\":2000"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=all&step=fly"), "\"ok\":true"));
+    a.run(800);
+    s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"cal\":\"fly\""));
+    a.api("POST", "/api/cmd", "cmd=calibrate&seat=1&step=fly", &status);   // seat 2 is off
+    CHECK(status == 400);
+    // Not during a race, but one under way can be cancelled, and settings changed.
+    const char* const steps[] = {"cmd=calibrate&seat=0&step=fly", "cmd=detect&mode=auto"};
+    a.link.setLapRF(true, 2);
+    for (const char* step : steps) CHECK(has(a.api("POST", "/api/cmd", step), "LiveTime runs a race"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=0&step=cancel"), "\"ok\":true"));
+    a.link.setLapRF(false, 0);
+    a.api("POST", "/api/cmd", "cmd=start&delay=3000");
+    for (const char* step : steps) CHECK(has(a.api("POST", "/api/cmd", step), "a round is staged or runs"));
+    a.run(1500);
+    for (const char* step : steps) CHECK(has(a.api("POST", "/api/cmd", step), "a round is staged or runs"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=calibrate&seat=0&step=cancel"), "\"ok\":true"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=detect&sens=640"), "\"ok\":true"));
+    a.run(1500);
+    CHECK(t.detector.shared().sens == 640);
+    a.api("POST", "/api/cmd", "cmd=stop");
+    a.run(1500);
+    CHECK(has(a.api("POST", "/api/cmd", steps[0]), "\"ok\":true"));
+}
+
+// While what the detector shows changes all the time, it is read again and
+// again: a pass never waits for that.
+static void testPassBeforeDetect() {
+    Timer t(23);
+    Air a(&t, air::kModulation);
+    a.run(8000);
+    int reads = t.detectReads;
+    uint32_t worst = 0;
+    for (int i = 0; i < 20; ++i) {
+        detect::Settings moved;
+        moved.sens = (uint16_t)(1600 + 16 * i);
+        t.detector.setShared(moved);
+        a.run(50 * (uint32_t)(i % 8));
+        uint32_t from = a.now, had = a.link.passCount();
+        t.station.addPass(0, t.state.nowMs, 900);
+        while (a.link.passCount() == had && a.now - from < 9000) a.run(1);
+        if (a.now - from > worst) worst = a.now - from;
+        a.run(1500);
+    }
+    CHECK(t.detectReads > reads + 20 && worst < 1200);
+    a.run(3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"sens\":1904"));   // the last one
+}
+
+// A timer from before pass detection: the page is told there is none.
+static void testDetectOlderTimer() {
+    Timer t(22);
+    t.older = true;
+    Air a(&t);
+    a.run(1500);
+    std::string s = a.api("GET", "/api/state", "");
+    CHECK(has(s, "\"detect\":null") && t.detectReads == 0);
 }
 
 // A session with n ended rounds, numbered 1 to n.
@@ -1653,6 +1755,9 @@ static void testEveryLostCommand() {
 }
 
 int main() {
+    testDetect();
+    testPassBeforeDetect();
+    testDetectOlderTimer();
     testConnectAndSlots();
     testSlotsReadAgain();
     testPassesArriveOnceInOrder();

@@ -1,13 +1,17 @@
 #include "timing.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <atomic>
+#include <new>
 
 #include "c5lt.h"
 #include "laprf_tcp.h"
+#include "detect.h"
 #include "dump.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
@@ -41,21 +45,6 @@ struct LaprfPort : laprf::Port {
     void gains(const uint16_t* gain) override {
         for (unsigned i = 0; i < laprf::kSeats; ++i)
             scanner->setSlotGain((int)i, laprf::receiveGain(gain[i], scan::kDefaultGain, scanner->gainMax()));
-    }
-    bool loadExitDrop(uint16_t* wire) override {
-        nvs_handle_t handle;
-        if (nvs_open("laprf", NVS_READONLY, &handle) != ESP_OK) return false;
-        bool ok = nvs_get_u16(handle, "exitdrop", wire) == ESP_OK;
-        nvs_close(handle);
-        return ok;
-    }
-    bool saveExitDrop(uint16_t wire) override {
-        nvs_handle_t handle;
-        if (nvs_open("laprf", NVS_READWRITE, &handle) != ESP_OK) return false;
-        esp_err_t result = nvs_set_u16(handle, "exitdrop", wire);
-        if (result == ESP_OK) result = nvs_commit(handle);
-        nvs_close(handle);
-        return result == ESP_OK;
     }
     bool loadConfiguration(uint8_t* data, size_t size) override {
         if (size != laprf::kStoredConfigurationSize) return false;
@@ -97,6 +86,37 @@ struct LaprfPort : laprf::Port {
 } laprfPort;
 laprf::Core laprfCore(laprfPort);
 
+// The pass finder's settings and calibration, in the LapRF core's NVS space.
+struct DetectStore : detect::Store {
+    bool load(uint8_t* data, size_t size) override {
+        nvs_handle_t handle;
+        if (nvs_open("laprf", NVS_READONLY, &handle) != ESP_OK) return false;
+        size_t got = size;
+        bool ok = nvs_get_blob(handle, "detect", data, &got) == ESP_OK && got == size;
+        nvs_close(handle);
+        return ok;
+    }
+    bool save(const uint8_t* data, size_t size) override {
+        nvs_handle_t handle;
+        if (nvs_open("laprf", NVS_READWRITE, &handle) != ESP_OK) return false;
+        esp_err_t result = nvs_set_blob(handle, "detect", data, size);
+        if (result == ESP_OK) result = nvs_commit(handle);
+        nvs_close(handle);
+        return result == ESP_OK;
+    }
+    // The pass end the page set before the finder existed (/api/passend).
+    bool loadLegacyDrop(uint16_t* wire) override {
+        nvs_handle_t handle;
+        if (nvs_open("laprf", NVS_READONLY, &handle) != ESP_OK) return false;
+        bool ok = nvs_get_u16(handle, "exitdrop", wire) == ESP_OK;
+        nvs_close(handle);
+        return ok;
+    }
+} detectStore;
+// In LP RAM when it has room (begin()): the main SRAM under the dump bank
+// has no room left for it.
+detect::Detector* detector = nullptr;
+
 // The scan's 32-bit microsecond time, extended to the 64-bit clock.
 void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
     const uint64_t now = (uint64_t)esp_timer_get_time();
@@ -126,10 +146,21 @@ void followRadio() {
 void onRaceState(uint8_t state) { race::setLapRFRace(state); }
 
 void onPass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
-    rest::activity((int64_t)peakMonoUs);
+    rest::activity(esp_timer_get_time());   // not its own time: it can have been held back
     webui::pass(slot, peakMonoUs, peak);
     race::pass(slot, peakMonoUs);
     lora::pass(slot, peakMonoUs, peak);
+}
+
+// A round of laps waits for the seats whose passes are still held back.
+void holdRace(uint64_t nowUs) {
+    static uint8_t held = 0;
+    uint8_t state;
+    uint32_t startMs;
+    race::snapshot(&state, &startMs);
+    const uint64_t agoUs = (uint64_t)((uint32_t)(nowUs / 1000) - startMs) * 1000;
+    const uint8_t seats = state == gate::kRaceRunning ? detector->holding(nowUs > agoUs ? nowUs - agoUs : 0, nowUs) : 0;
+    if (seats != held) race::hold(held = seats);
 }
 
 void feed(uint8_t byte) {
@@ -148,6 +179,15 @@ void begin(scan::RadioPort& radio, bool radioOk) {
     laprfCore.setDecoderId(laprf::decoderIdFromMac(mac));
     laprfCore.onPass = onPass;
     laprfCore.onRaceState = onRaceState;
+    void* mem = heap_caps_calloc_prefer(1, sizeof(detect::Detector), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
+    if (!mem) {
+        // Without it no pass is ever found: never run like that.
+        ESP_LOGE("timing", "no memory for pass detection");
+        abort();
+    }
+    detector = new (mem) detect::Detector(&detectStore);
+    detector->begin();
+    laprfCore.setFinder(detector);
     laprfCore.begin((uint64_t)esp_timer_get_time(), radioOk, kStartupMhz, kStartupThreshold, kLiveTimeMode);
     setRadioFault(!radioOk);
 }
@@ -160,10 +200,17 @@ void step() {
     fed = false;
     laprfCore.setClient(laprftcp::clientConnected(), (uint64_t)esp_timer_get_time());
     laprftcp::drain(feed);
-    const bool command = webui::drain(laprfCore, (uint64_t)esp_timer_get_time());
+    const bool command = webui::drain(laprfCore, *detector, (uint64_t)esp_timer_get_time());
     if (fed || command) rest::activity(esp_timer_get_time());
-    webui::publish(laprfCore, (uint64_t)esp_timer_get_time());
+    webui::publish(laprfCore, *detector, (uint64_t)esp_timer_get_time());
+    holdRace((uint64_t)esp_timer_get_time());
     laprfCore.tick((uint64_t)esp_timer_get_time());
+    detector->tick((uint64_t)esp_timer_get_time(), !race::underWay(), race::lapRFRace() != 0);
+    static uint32_t saveFailures = 0;
+    if (detector->saveFailures() != saveFailures) {
+        saveFailures = detector->saveFailures();
+        ESP_LOGE("timing", "pass detection settings not saved (%lu failures), trying again", (unsigned long)saveFailures);
+    }
 }
 
 bool raceRunning() { return race::active(); }
