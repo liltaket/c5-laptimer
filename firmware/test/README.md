@@ -14,8 +14,8 @@ it on every push.
 | `test_meter.cpp` | band-power meter and pilot filter (`meter.cpp`) |
 | `test_scan_core.cpp` | the scan over the LapRF seats (`scan_core.cpp`) |
 | `test_detect.cpp` | pass detection and calibration (`detect.cpp`), with simulated passes through the scan and LapRF cores |
-| `test_detect_modes.cpp` | the three detection modes on the same simulated flights (`flights.h`), missed and extra passes and lap errors |
-| `test_channel_finder.cpp` | the search for a drone's channel (`channel_finder.cpp`), with simulated transmitters |
+| `test_detect_modes.cpp` | the three detection modes on the same simulated flights (`flights.h`), analogue and HDZero, missed and extra passes and lap errors |
+| `test_channel_finder.cpp` | the search for a drone's channel (`channel_finder.cpp`), with simulated analogue and digital transmitters (`wide_video.h`) |
 | `test_detect_json.cpp` | the `detect` JSON and its commands from a form (`detect_json.cpp`) |
 | `test_laprf_usb.cpp` | the LapRF endpoint (`laprf_usb.cpp`), finding passes with a plain threshold (`threshold_finder.h`) |
 | `test_laprf_outbox.cpp` | LapRF output queue and passing resend (`laprf_outbox.cpp`) |

@@ -122,24 +122,27 @@ unsigned Finder::strongest(int awayFrom) const {
     return best;
 }
 
-// Between the hump's two edges; at the end of the range, or next to a gap in
-// it, there is no edge to go by: then its strongest channel.
-float Finder::middleOf(unsigned top) const {
+// Where the hump of this channel ends below it (step -1) or above it (1).
+// 0 at the end of the range or next to a gap in it: no edge to go by.
+float Finder::edgeOf(unsigned top, int step) const {
     const float edge = levels_[top].db - kEdgeDb;
-    float side[2];
-    for (int s = 0; s < 2; ++s) {
-        const int step = s ? 1 : -1;
-        int i = (int)top;
-        for (;; i += step) {
-            const int j = i + step;
-            if (j < 0 || j >= (int)count_ || abs(levels_[j].mhz - levels_[i].mhz) >= kApartMhz) return levels_[top].mhz;
-            if (levels_[j].db > edge) continue;
-            const float part = (levels_[i].db - edge) / (levels_[i].db - levels_[j].db);
-            side[s] = levels_[i].mhz + part * ((float)levels_[j].mhz - levels_[i].mhz);
-            break;
-        }
+    for (int i = (int)top;; i += step) {
+        const int j = i + step;
+        if (j < 0 || j >= (int)count_ || abs(levels_[j].mhz - levels_[i].mhz) >= kApartMhz) return 0;
+        if (levels_[j].db > edge) continue;
+        const float part = (levels_[i].db - edge) / (levels_[i].db - levels_[j].db);
+        return levels_[i].mhz + part * ((float)levels_[j].mhz - levels_[i].mhz);
     }
-    return (side[0] + side[1]) / 2;
+}
+
+// The middle of the signal with this top; from the hump's outer edge when it
+// shares the hump with another one. Without an edge its strongest channel.
+uint16_t Finder::middleOf(unsigned top) const {
+    const float low = edgeOf(top, -1), high = edgeOf(top, 1);
+    if (!low || !high) return levels_[top].mhz;
+    if (high - low <= kWidestMhz) return (uint16_t)lroundf((low + high) / 2);
+    const bool upper = high - levels_[top].mhz < levels_[top].mhz - low;
+    return (uint16_t)lroundf(upper ? high - kHalfMhz : low + kHalfMhz);
 }
 
 void Finder::judge(uint64_t nowUs) {
@@ -157,12 +160,12 @@ void Finder::judge(uint64_t nowUs) {
         heardMhz_ = 0;
         return;
     }
-    const uint16_t mhz = (uint16_t)lroundf(middleOf(first));
+    const uint16_t mhz = middleOf(first);
     view_.signals[view_.count++] = {mhz, over(first)};
     const unsigned second = strongest(mhz);
     const bool close = second < count_ && levels_[second].db > levels_[first].db - kClearDb &&
                        levels_[second].db >= quiet + kHeardDb;
-    if (close) view_.signals[view_.count++] = {(uint16_t)lroundf(middleOf(second)), over(second)};
+    if (close) view_.signals[view_.count++] = {middleOf(second), over(second)};
     if (close || abs(mhz - heardMhz_) > kSameMhz) {
         heardMhz_ = close ? 0 : mhz;
         sinceUs_ = nowUs;

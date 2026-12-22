@@ -29,6 +29,9 @@ constexpr float kHeardDb = 15;
 constexpr float kClearDb = 10;
 constexpr float kEdgeDb = 6;      // a hump's edges are so far under its top
 constexpr int kApartMhz = 30;     // nearer than this it is the same signal
+// Digital video 27 MHz wide reads about 36 MHz wide. A hump wider than
+// kWidestMhz is two signals on neighbouring channels.
+constexpr int kWidestMhz = 52, kHalfMhz = 18;
 constexpr int kSameMhz = 5;       // a signal that moves less has not moved
 constexpr int kProposeMhz = 6;    // a Raceband channel this near goes first
 constexpr int kAlikeMhz = 10;
@@ -86,7 +89,8 @@ private:
 
     void judge(uint64_t nowUs);
     unsigned strongest(int awayFrom) const;
-    float middleOf(unsigned top) const;
+    float edgeOf(unsigned top, int step) const;
+    uint16_t middleOf(unsigned top) const;
 };
 
 }  // namespace find

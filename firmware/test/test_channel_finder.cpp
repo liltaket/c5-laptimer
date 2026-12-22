@@ -1,14 +1,16 @@
 // PC tests for the search for a drone's channel (src/channel_finder.h), with
-// simulated transmitters. Their shape over the frequencies is an assumption
-// about analogue video seen through the meter, not measured.
+// simulated transmitters. The shape of analogue video over the frequencies is
+// an assumption; digital video comes from wide_video.h.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "channel_finder.h"
+#include "wide_video.h"
 
 static int checks = 0, fails = 0;
 #define CHECK(c)                                                    \
@@ -25,6 +27,7 @@ namespace {
 struct Transmitter {
     double mhz, db;     // over the noise
     double fromS = 0;   // turned on then
+    const WideVideo* wide = nullptr;   // digital; else analogue
 };
 
 // The air: noise at -3 dB, transmitters, and Wi-Fi bursts over one channel.
@@ -42,6 +45,10 @@ struct Air {
         double power = 1;
         for (const Transmitter& t : on) {
             if (s < t.fromS) continue;
+            if (t.wide) {
+                power += pow(10, t.db / 10) * t.wide->read(mhz - t.mhz, uniform());
+                continue;
+            }
             const double off = (mhz - t.mhz) / 9;
             power += pow(10, (t.db - fmin(3 * off * off, 38)) / 10);
         }
@@ -140,6 +147,71 @@ void twoSignals() {
     CHECK(v.state == find::State::Found && find::channelFor(v.signals[0].mhz) == 5695);
 }
 
+// HDZero's channels: Raceband, E1, F1, F2, F4, and L1-L8 with the low band
+// unlocked (its goggle and VTX manuals).
+void digital() {
+    std::vector<uint16_t> all = {5705, 5740, 5760, 5800};
+    for (unsigned band : {channels::kRaceband, 5u}) all.insert(all.end(), channels::kMhz[band], channels::kMhz[band] + 8);
+    static const struct {
+        const char* name;
+        WideVideo video;
+    } kinds[] = {{"27 MHz", WideVideo(27)},
+                 {"17 MHz", WideVideo(17)},
+                 {"40 MHz", WideVideo(40)},
+                 {"27 MHz with shoulders", WideVideo(27, 25)},
+                 {"27 MHz, clipping", WideVideo(27, 25, 700)}};
+    for (const auto& kind : kinds) {
+        int found = 0, tried = 0, one = 0, off = 0;
+        for (uint16_t mhz : all)
+            for (double db : {22.0, 45.0}) {
+                find::Finder f;
+                f.start(0);
+                Air air;
+                air.seed += mhz;
+                air.on = {{(double)mhz, db, 0, &kind.video}};
+                const find::View v = search(f, air, 0, 4);
+                ++tried;
+                one += v.state == find::State::Found && v.count == 1;
+                found += v.state == find::State::Found && names(v, mhz);
+                off = std::max(off, abs(v.signals[0].mhz - mhz));
+                // Its own Raceband channel is the one proposed.
+                for (uint16_t r : channels::kMhz[channels::kRaceband])
+                    if (r == mhz) CHECK(find::channelFor(v.signals[0].mhz) == mhz);
+            }
+        printf("  %-22s one signal %d, right channel %d of %d, at most %d MHz off\n", kind.name, one, found, tried, off);
+        CHECK(one == tried && found == tried);
+    }
+    // Two on neighbouring channels are two, not one between them: about where
+    // they are, and never a sure answer that is wrong.
+    int pairs = 0, right = 0;
+    for (const auto& kind : kinds) {
+        if (&kind == &kinds[2]) continue;   // wider than HDZero sends
+        for (double less : {0.0, 3.0, 5.0, 6.0, 7.0, 8.0, 14.0})
+            for (unsigned i = 0; i < 7; ++i)
+                for (bool up : {false, true}) {
+                    const uint16_t* r = channels::kMhz[channels::kRaceband];
+                    const uint16_t near = r[up ? i + 1 : i], far = r[up ? i : i + 1];
+                    find::Finder f;
+                    f.start(0);
+                    Air air;
+                    air.seed += i;
+                    air.on = {{(double)near, 35, 0, &kind.video}, {(double)far, 35 - less, 0, &kind.video}};
+                    const find::View v = search(f, air, 0, 4);
+                    if (less > 12) {
+                        CHECK(v.state == find::State::Found && find::channelFor(v.signals[0].mhz) == near);
+                        continue;
+                    }
+                    ++pairs;
+                    right += names(v, near) && names(v, far);
+                    const int a = std::min(v.signals[0].mhz, v.signals[1].mhz);
+                    const int b = std::max(v.signals[0].mhz, v.signals[1].mhz);
+                    CHECK(v.state == find::State::Close && abs(a - r[i]) <= 12 && abs(b - r[i + 1]) <= 12);
+                }
+    }
+    printf("  two on neighbouring channels: both named in %d of %d\n", right, pairs);
+    CHECK(right > pairs * 95 / 100);
+}
+
 void text() {
     char out[find::kJsonCap];
     find::View v;
@@ -175,6 +247,7 @@ int main() {
     quietThenOn();
     givesUp();
     twoSignals();
+    digital();
     text();
     printf("test_channel_finder: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

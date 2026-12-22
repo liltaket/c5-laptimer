@@ -15,6 +15,7 @@
 
 #include "detect.h"
 #include "flights.h"
+#include "wide_video.h"
 
 static int checks = 0, fails = 0;
 #define CHECK(c)                                                    \
@@ -43,6 +44,8 @@ struct Case {
     double leakDb = 200;    // a neighbouring channel is heard this much weaker
     bool strongNeighbour = false;   // seat 1 is 1.6 W and not counted, the others 25 mW
     bool judged = true;     // else shown only: the drone passes the timer outside of the gate too
+    const WideVideo* wide = nullptr;   // digital video: its own jitter and leak
+    double topDb = 0;       // the reading stops rising so far under the signal at the gate
 };
 
 struct Tally {
@@ -121,8 +124,14 @@ void run(const Case& c, uint64_t seed, Tally (&out)[3]) {
         double power = pow(10, kNoiseDb / 10);
         for (unsigned j = 0; j < c.seats; ++j) {
             const int apart = abs((int)i - (int)j);
+            if (c.wide) {
+                if (ms < f[j].db.size())
+                    power += pow(10, f[j].db[ms] / 10) * c.wide->read(37 * ((int)i - (int)j), r.uniform());
+                continue;
+            }
             if (ms < f[j].db.size() && apart < 2) power += pow(10, (f[j].db[ms] - (apart ? c.leakDb : 0)) / 10);
         }
+        if (c.topDb > 0) power = std::min(power, pow(10, (f[i].gateDb - c.topDb) / 10));
         filtered[i] += 0.3 * (10 * log10(power) + r.gauss() - filtered[i]);   // scan_core.h's filter
         const uint16_t wire = (uint16_t)(lround(wireOf(filtered[i]) / 4) * 4);
         for (int m = 0; m < 3; ++m) {
@@ -143,7 +152,7 @@ void run(const Case& c, uint64_t seed, Tally (&out)[3]) {
 }
 
 void show(const char* name, Tally (&t)[3]) {
-    printf("  %-32s", name);
+    printf("  %-34s", name);
     for (Tally& m : t)
         printf(" | %4.1f %5.1f %3.0f %4.0f %3d%%", m.missedPct(), m.extraPct(), m.lapErr(0.5), m.lapErr(0.95),
                m.seats ? 100 * m.unsure / m.seats : 0);
@@ -151,6 +160,7 @@ void show(const char* name, Tally (&t)[3]) {
 }
 
 void compare(int count, int first) {
+    static const WideVideo clean(27), driven(27, 25);
     const std::vector<Case> cases = {
         {"practice alone", [](Random&, Options&) {}},
         {"first pass 1.5 s after power on", [](Random&, Options& o) { o.coldS = 1.5; }},
@@ -165,6 +175,13 @@ void compare(int count, int first) {
         {"eight pilots", [](Random& r, Options& o) { o.waitM = r.in(3, 10), o.waitS = r.in(3, 8); }, 8, 38},
         {"25 mW beside 1.6 W", [](Random&, Options&) {}, 2, 36, true},
         {"course at twice the distance", [](Random&, Options& o) { o.ratio = 2; }, 1, 200, false, false},
+        // HDZero, on Raceband where there is more than one.
+        {"HDZero alone", [](Random&, Options&) {}, 1, 0, false, true, &clean},
+        {"HDZero, flat top 8 dB down", [](Random&, Options&) {}, 1, 0, false, true, &clean, 8},
+        {"analogue, flat top 8 dB down", [](Random&, Options&) {}, 1, 200, false, true, nullptr, 8},
+        {"eight HDZero", [](Random& r, Options& o) { o.waitM = r.in(3, 10), o.waitS = r.in(3, 8); }, 8, 0, false, true, &clean},
+        {"eight HDZero, shoulders at -25 dB", [](Random& r, Options& o) { o.waitM = r.in(3, 10), o.waitS = r.in(3, 8); }, 8, 0, false, true, &driven},
+        {"HDZero 25 mW beside 1.6 W", [](Random&, Options&) {}, 2, 0, true, true, &clean},
     };
     std::vector<std::vector<Tally>> result(cases.size(), std::vector<Tally>(3));
     std::atomic<size_t> next{0};
@@ -181,7 +198,7 @@ void compare(int count, int first) {
         });
     for (auto& t : threads) t.join();
     printf("  missed %%, extra %%, lap error ms (half, 95 %% within), seats shown as unsure; first passes missed (auto)\n");
-    printf("  %-32s | %-23s | %-23s | %-23s |\n", "", "auto", "tuned, true peak given", "manual, 10 dB under");
+    printf("  %-34s | %-23s | %-23s | %-23s |\n", "", "auto", "tuned, true peak given", "manual, 10 dB under");
     Tally all[3];
     for (size_t c = 0; c < cases.size(); ++c) {
         Tally t[3] = {result[c][0], result[c][1], result[c][2]};
