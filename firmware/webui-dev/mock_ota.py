@@ -33,6 +33,10 @@ class Ota:
         self.package = None   # {"version", "id", "bytes", "parts"}
         self.link = True
         self.modem_ok = True
+        # After the base station's own update, seconds from when it answers again until its modem has named itself, the
+        # timer is heard, the race is read, and the computer reaches GitHub (the base station is one of its network cards).
+        self.back_at = float("-inf")
+        self.back_s = {"modem": 1.5, "heard": 4.0, "race": 5.0, "github": 6.0}
         self.fail_at = None
         self.step = "idle"
         self.error = None
@@ -63,14 +67,14 @@ class Ota:
             return "an update is running"
         if not self.package:
             return "no package loaded"
-        if not self.link:
+        if not self.link or not self.back("heard"):
             return "no link to the timer"
         if self.held:
             self.from_bytes, self.held, self.error, self.failed_at = self.held[1], None, None, None
             self.step, self.step_start = "prepare", time.monotonic()
             self.say(f"started again: going on from {self.from_bytes} bytes")
             return None
-        if not self.modem_ok:
+        if not self.modem_ok or not self.back("modem"):
             return "the base station's modem is too old for updates: flash it"
         self.start = self.step_start = time.monotonic()
         self.log, self.error, self.failed_at, self.from_bytes = [], None, None, 0
@@ -95,6 +99,14 @@ class Ota:
             self.held, self.from_bytes = (time.monotonic() + HOLD_S, done), done
         else:
             self.timer["update_mode"] = False
+
+    def restarted(self, back_at):
+        """The base station answers again at back_at: the update's state is gone, the package stays (it is in flash)."""
+        self.step, self.error, self.failed_at, self.held, self.part, self.log = "idle", None, None, None, None, []
+        self.back_at = back_at
+
+    def back(self, what):
+        return time.monotonic() >= self.back_at + self.back_s[what]
 
     def blocks(self):
         """The update has the radio, or waits to go on: no polls and no commands meanwhile."""
@@ -158,9 +170,9 @@ class Ota:
                     "asks": 1, "fallbacks": 0, "heard": pieces, "bad_crc": 0, "lost": 0}
         return {
             "package": self.package,
-            "timer": dict(self.timer) if self.link else None,
-            "link": self.link and self.step not in ("restart", "reboot") and not self.held,
-            "modem_ok": self.modem_ok,
+            "timer": dict(self.timer) if self.link and self.back("heard") else None,
+            "link": self.link and self.back("heard") and self.step not in ("restart", "reboot") and not self.held,
+            "modem_ok": self.modem_ok and self.back("modem"),
             "protocol": self.protocol,
             "step": self.step,
             "active": self.step not in ("idle", "done", "failed"),

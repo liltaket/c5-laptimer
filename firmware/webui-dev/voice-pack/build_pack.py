@@ -4,7 +4,9 @@ browser that cannot speak, and Norwegian, kept for later use.
 
 Each is one MP3 sprite and a JSON manifest of clip times, holding everything
 the page says: numbers, lap calls and race announcements. Numbers above 19 are
-composed from the tens and the ones. Variable bit rate: the base station keeps
+composed from the tens and the ones. The start call, "In less than five.", is
+one recording for each number up to 10: a number put in afterwards is louder and
+higher. in_less, for the numbers above, is the start of in_less_5. Variable bit rate: the base station keeps
 the MP3 in 240 KiB (basestation/common/voice_flash.h; checked by
 basestation/test/test_voice_store.cpp).
 
@@ -67,15 +69,14 @@ VOICES = {
         "tens": "twenty thirty forty fifty sixty seventy eighty ninety",
         "pilot": "Pilot",
         "lap": "Lap",
+        "in_less": "In less than",
         "phrases": {
             "oh": "Oh.",
             "holeshot": "Holeshot!",
             "fastest_lap": "Fastest lap!",
             "finished": "Finished!",
             "last_lap": "Last lap!",
-            "pilots_ready": "Pilots ready.",
-            "final_pilots_ready": "Final, pilots ready.",
-            "round": "Round.",
+            "final": "Final.",
             "time_up": "Time is up, finish your lap.",
             "start_cancelled": "Start cancelled.",
             "race_stopped": "Race stopped.",
@@ -99,6 +100,9 @@ def build_vocab(voice: dict, names: list[str]) -> dict[str, str]:
     clips["lap"] = f"{voice['lap']}."
     for i in range(1, 11):
         clips[f"lap_{i}"] = f"{voice['lap']} {numbers[i]}."
+    if "in_less" in voice:
+        for i in range(1, 11):
+            clips[f"in_less_{i}"] = f"{voice['in_less']} {numbers[i]}."
     clips.update(voice["phrases"])
     for nm in names:
         clean = nm.strip()
@@ -153,6 +157,16 @@ def trim_and_normalize(x: np.ndarray, sr: int, thresh_db: float = -44.0) -> np.n
     if fo > 1:
         y[-fo:] *= np.linspace(1.0, 0.0, fo, dtype=np.float32)
     return y
+
+
+def before_last_word(x: np.ndarray, sr: int) -> int:
+    """The quietest point before the last word: where the voice closes for it."""
+    win = int(sr * 0.02)
+    a, b = len(x) - int(sr * 0.65), len(x) - int(sr * 0.30)
+    rms = [float(np.sqrt(np.mean(x[i:i + win] ** 2))) for i in range(a, b, win // 4)]
+    if min(rms) > 10 ** (-50.0 / 20.0):
+        raise SystemExit("No pause before the last word: build again")
+    return a + int(np.argmin(rms)) * (win // 4) + win // 2
 
 
 def first_hit(x: np.ndarray) -> int:
@@ -219,6 +233,9 @@ def build(vid: str, names: list[str], quality: float) -> None:
     out_mp3 = OUT_DIR / f"voice_{vid}.mp3"
     with tempfile.TemporaryDirectory() as td:
         spans, dur, nbytes = encode_sprite(wavs, sr, quality, out_mp3, Path(td))
+    if "in_less_5" in wavs:
+        start = spans["in_less_5"][0]
+        spans["in_less"] = [start, round(start + before_last_word(wavs["in_less_5"], sr) / sr, 3)]
     spans.setdefault("oh", spans["n_0"])   # where zero is also "oh", one recording
     manifest = {
         "id": vid,

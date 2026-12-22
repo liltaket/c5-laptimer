@@ -1,0 +1,318 @@
+// Browser test of the spoken callouts: each is heard once. It runs web/index.html in headless Chrome against
+// mock_server.py, with a stand-in for the browser's speech that behaves as Chrome's was measured to: tabs are
+// played one after the other, and a voice that needs the internet gives no event at all without it.
+//
+//     node firmware/webui-dev/test_callouts.mjs [another index.html [part of a name]]     (Node 22 or later, Google Chrome)
+//
+// The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
+import {AsyncLocalStorage} from "node:async_hooks";
+import {spawn} from "node:child_process";
+import {mkdtempSync, readFileSync, rmSync} from "node:fs";
+import http from "node:http";
+import {tmpdir} from "node:os";
+import {join, resolve} from "node:path";
+
+const DIR = import.meta.dirname, PORT = 20000 + process.pid % 150 * 80, MOCK = PORT + 40, DEBUG = PORT + 79;
+const page = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8");
+const end = page.lastIndexOf("}\n</script>");   // the page's script is one block: a way in for the test
+const PAGE = page.slice(0, end) + "window.X = c => eval(c); if (/quiet/.test(location.search)) { window.realAnnounce = announce; announce = () => {}; }\n" + page.slice(end);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const profile = mkdtempSync(join(tmpdir(), "callouts-"));
+// A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
+const mocks = [], servers = [], tags = [];
+function serve(...args) {
+  const i = mocks.length; tags.push("one");
+  mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore"}));
+  servers.push(http.createServer((req, res) => {
+    if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(PAGE);
+    req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy()));
+  }).listen(PORT + i, "127.0.0.1"));
+  return i;
+}
+serve();   // 0: for the tests that do not race
+const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
+  `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+  "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore"});
+process.on("exit", () => { chrome.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
+async function until(what, f, ms = 15000) {
+  let why = "";
+  for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const v = await Promise.resolve().then(f).catch(e => { why = e.message; }); if (v) return v; }
+  throw Error(`Timed out: ${what} ${why}`.trim());
+}
+
+// kind: ok, silent (no event at all), noend (starts, never ends), cut (fails after its start), fails (at once),
+// novoices (a list of voices only in a frame), twice (tells of its start twice).
+const SPEECH = (kind, local) => `{
+  const heard = window.HEARD = []; window.CANCELS = 0; window.TIMES = []; window.PACE = 1;
+  class Speech extends EventTarget {
+    speaking = false; pending = false; paused = false; q = [];
+    getVoices() { return ${kind === "novoices"} && window === top ? [] : [{name: "Google US English", voiceURI: "Google US English", lang: "en-US", localService: false}, ${local ? `{name: "Basic", voiceURI: "basic", lang: "en-US", localService: true}` : ""}]; }
+    speak(u) { this.q.push(u); if (!this.speaking) this.run(); }
+    run() {
+      const u = this.q[0]; this.speaking = !!u; if (!u) return;
+      const kind = u.voice?.localService || ${kind === "novoices"} ? "ok" : ${JSON.stringify(kind)}, next = f => { if (this.q[0] !== u) return; this.q.shift(); f(); this.run(); };
+      if (kind === "silent") return;
+      if (kind === "fails") return setTimeout(next, 50, () => u.onerror?.({error: "network"}));
+      setTimeout(() => {
+        if (this.q[0] !== u) return;
+        if (u.volume) { heard.push(u.text); TIMES.push([u.text, performance.now()]); } u.onstart?.({});
+        if (kind === "twice") setTimeout(() => u.onstart?.({}), 400);
+        if (kind === "cut") setTimeout(next, 200, () => u.onerror?.({error: "network"}));
+        else if (kind === "ok" || kind === "twice" || !u.volume) setTimeout(next, /In less/.test(u.text) ? PACE * (450 + 55 * u.text.length) : 40 * u.text.length, () => { if (u.volume) TIMES.push(["end", performance.now()]); u.onend?.({}); });
+      }, 100);
+    }
+    cancel() { CANCELS++; const u = this.q[0]; this.q = []; this.speaking = false; if (u && ${JSON.stringify(kind)} !== "silent") setTimeout(() => u.onerror?.({error: "interrupted"})); }
+    resume() {}
+  }
+  Object.defineProperty(window, "speechSynthesis", {value: new Speech()});
+  window.SpeechSynthesisUtterance = class { volume = 1; constructor(text) { this.text = text; } };
+}`;
+// What the page plays itself: the backup voice's clips, a pilot's recording and the chime.
+const LISTEN = `{
+  const items = audioItems, play = playAudio, ring = chime, call = callout, sound = tone; window.CALLED = [];
+  audioItems = (list, pack) => { const keys = list.map(x => x[0]).filter(k => typeof k === "string"); if (keys.length) HEARD.push("backup " + keys.join(" ")); return items(list, pack); };
+  playAudio = (list, ...rest) => { for (const x of list) if (x[0] !== pack?.buffer) HEARD.push("recording"); return play(list, ...rest); };
+  chime = t => { HEARD.push("chime"); return ring(t); };
+  tone = (hz, ms, ...rest) => { if (hz === 880 && ms === 650) TIMES.push(["tone", performance.now()]); return sound(hz, ms, ...rest); };   // the start tone
+  callout = (job, age) => { if (!job.text) CALLED.push(job.name + " " + job.ms); return call(job, age); };
+}`;
+const opened = new AsyncLocalStorage();   // the pages of the test that runs
+async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet"} = {}) {
+  const url = `http://${host}.test:${PORT + mock}/${path}`;
+  const target = await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json/new?about:blank`, {method: "PUT"}).then(r => r.json()));
+  const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
+  let id = 0; const waiting = new Map(), errors = [];
+  const cdp = (method, params = {}) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({id, method, params})); });
+  ws.onmessage = ({data}) => {
+    const m = JSON.parse(data);
+    if (m.id) waiting.get(m.id)(m);
+    else if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description);
+  };
+  const js = async code => {
+    const m = await cdp("Runtime.evaluate", {expression: `window.X(${JSON.stringify(code)})`, awaitPromise: true, returnByValue: true});
+    if (m.result.exceptionDetails) throw Error(m.result.exceptionDetails.exception?.description);
+    return m.result.result.value;
+  };
+  await cdp("Runtime.enable"); await cdp("Page.enable");
+  await cdp("Page.addScriptToEvaluateOnNewDocument", {source: voice ? SPEECH(kind, local) : SPEECH(kind, local) + `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`});
+  await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
+  await cdp("Page.navigate", {url});
+  await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
+  await js(LISTEN); await js("initialAudio.then(() => 1)");
+  const page = {js, errors, heard: () => js("HEARD"), clear: () => js("HEARD.length = 0"),
+    tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); },
+    close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
+  opened.getStore().push(page); return page;
+}
+// The start call: over before the tone, which comes within what it said. Tells the time between them.
+function inTime(times, less) {
+  const [[text, from], [end, over], [tone, at]] = times, gap = at - over;
+  if (end !== "end" || tone !== "tone") throw Error(`Not a whole call and then the tone: ${JSON.stringify(times)}`);
+  if (gap < 200 || gap > less * 1000) throw Error(`The tone came ${Math.round(gap)} ms after "${text}"`);
+  console.log(`      ${text} (${((over - from) / 1000).toFixed(1)} s) Tone ${(gap / 1000).toFixed(1)} s later`);
+}
+async function racer(host, {min = 2, max = 5, args = [], random, pace = 1, ...rest} = {}) {
+  const t = await open(host, {mock: serve(...args), path: "?mode=race&quiet", ...rest}); await t.tap();
+  await until("the race", () => t.js("!!st.race"));
+  await t.js(`PACE = ${pace}; { const send = command; window.SENT = []; command = body => { SENT.push(body); return send(body); }; }`);
+  if (random != null) await t.js(`Math.random = () => ${random}`);
+  await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=${min}&delay_max=${max}&auto=0")`);
+  await until("the format", () => t.js(`st.race.format.delay_max === ${max} && st.race.format.delay_min === ${min}`));
+  await until("silence", () => t.js("!trying")).catch(() => {}); await t.js("HEARD.length = TIMES.length = SENT.length = 0");
+  return t;
+}
+const tone = (t, ms = 16000) => until("the tone", () => t.js(`TIMES.some(x => x[0] === "tone") && TIMES`), ms);
+const lap = `{seat: 0, id: "", name: "Bruno", ms: 12400, key: "lap"}`;
+const said = list => list.filter(x => x !== "chime");
+
+const TESTS = {
+  async "two tabs: every pass once, from one of them"() {
+    const path = "?mode=practice", a = await open("tabs", {path}), b = await open("tabs", {path}), tabs = [a, b];
+    for (const t of tabs) await t.tap();
+    await until("silence", () => b.js("!queue.length && !calling && !(HEARD.length = CALLED.length = 0)")); await a.clear();
+    await sleep(16000);
+    for (const t of tabs) await t.js("announce = () => {}");
+    await until("silence", () => b.js("!queue.length && !calling"));
+    const heard = (await Promise.all(tabs.map(t => t.heard()))).map(said), called = await b.js("CALLED");
+    if (called.length < 3) throw Error(`Only ${called.length} passes: too few to tell`);
+    if (heard.flat().length !== called.length) throw Error(`${called.length} passes, heard ${JSON.stringify(heard)}`);
+    same("the tab last tapped speaks", heard[0].length, 0);
+  },
+  async "another tab takes over when the one that speaks is closed, or stops answering"() {
+    const [a, b, c] = [await open("close"), await open("close"), await open("close")], n = async t => said(await t.heard()).length;
+    for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
+    const all = (key, tabs) => Promise.all(tabs.map(t => t.js(`callout({...${lap}, key: "${key}"})`)));
+    await all("one", [a, b, c]); same("all open", [await n(a), await n(b), await n(c)], [0, 0, 1]);
+    await c.close(); await sleep(600);
+    await all("two", [a, b]); same("one closed", await n(a) + await n(b), 1);
+    const [dead, left] = await n(a) ? [a, b] : [b, a];
+    await dead.js("chan.onmessage = null"); await left.js(`callout({...${lap}, key: "three"})`);
+    same("no answer", await n(left), 1);
+  },
+  async "a pass said just before another tab was tapped is not said there"() {
+    const a = await open("moved"), b = await open("moved");
+    for (const t of [a, b]) { await t.tap(); await t.clear(); }
+    await b.js(`callout(${lap})`); await a.tap(); await a.js(`callout(${lap})`);
+    same("heard", said([...await a.heard(), ...await b.heard()]).length, 1);
+  },
+  async "a voice that needs the internet, without it: the backup says each callout once, in time"() {
+    const t = await open("offline", {kind: "silent"}); await t.tap(); await t.clear();
+    await t.js(`callout(${lap})`); await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`);
+    same("heard", said(await t.heard()), ["backup pilot_1 n_12 n_4", "backup race_stopped"]);
+  },
+  async "a voice that starts and never tells of its end is not repeated"() {
+    const t = await open("noend", {kind: "noend"}); await t.tap(); await sleep(400);
+    await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`); same("heard", said(await t.heard()), ["Race stopped"]);
+  },
+  async "a voice cut off half way is not repeated, and the next callout takes another"() {
+    const t = await open("cut", {kind: "cut", local: true});
+    await t.js(`callout(${lap})`); same("heard", said(await t.heard()), ["Bruno, 12 4"]);
+    await t.js(`callout({...${lap}, key: "next"})`); same("then", said(await t.heard()), ["Bruno, 12 4", "Bruno, 12 4"]);
+    same("the voice in use", await t.js("voice().name"), "Basic");
+  },
+  async "after a recorded name, the backup voice says only the rest"() {
+    const t = await open("recorded", {kind: "fails"}); await t.tap(); await until("the backup voice", () => t.js("ac.state === 'running' && !!pack")); await t.clear();
+    await t.js(`if (typeof brokenVoices !== "undefined") brokenVoices.clear(); clips.set("rec", {buffer: audio().createBuffer(1, 2400, 24000)})`);
+    await t.js(`callout({...${lap}, id: "rec"})`); same("heard", (await t.heard()).sort(), ["backup n_12 n_4", "chime", "recording"]);
+  },
+  async "a tab with nothing to say does not cut off another page's speech"() {
+    const t = await open("hush"); await t.js("queue.length = 0; speaking.clear(); CANCELS = 0; hush()"); same("cancelled", await t.js("CANCELS"), 0);
+  },
+  async "a pass flown before the page was opened is not said"() {
+    const t = await open("reload");
+    const old = await t.js(`{ const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - performance.now() - 200), n: 0, peak: 0}, age = timerNow() - p.ms; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); age < MAX_AGE_MS ? CALLED.length : "too old to tell" }`);
+    same("said", old, 0);
+  },
+  async "a tab left open over a firmware update takes the new page"() {
+    const mock = serve(), t = await open("update", {mock}); await t.js("window.before = 1; typeof openedTag === 'undefined' || openedTag"); await sleep(600);
+    tags[mock] = "two"; await t.js("run = -1"); await until("the new page", async () => !await t.js("window.before").catch(() => 1), 5000);
+  },
+  async "start call: the shortest wait"() {
+    const t = await racer("shortest", {random: 0}); await t.js("startRace(false)");
+    const times = await tone(t); same("said", times[0][0], "In less than 5."); inTime(times, 5);
+  },
+  async "start call: Start is the first tap, and the voice is slow to answer its first try"() {
+    const t = await racer("first", {random: 0}); await t.js(`trying = new Promise(r => setTimeout(r, 1300)).then(() => { trying = null; }); startRace(false)`);
+    const times = await tone(t); same("said", times[0][0], "In less than 5."); inTime(times, 5);
+  },
+  async "start call: the longest wait"() {
+    const t = await racer("longest", {random: 0.9999}); await t.js("startRace(false)"); inTime(await tone(t), 5);
+  },
+  async "start call: a slow voice, first and second time"() {
+    const t = await racer("slow", {random: 0, pace: 1.3}); await t.js("startRace(false)"); inTime(await tone(t), 5);
+    await t.js("stopRace()"); await until("the stop", () => t.js("!raceState() && !queue.length && !calling")); await t.js("TIMES.length = 0; startRace(false)"); inTime(await tone(t), 5);
+  },
+  async "start call: over the gate link, and in the backup voice"() {
+    const t = await racer("gate", {random: 0, args: ["--gate"]}); await t.js("startRace(false)"); inTime(await tone(t), 5);
+    const p = await racer("pack", {random: 0, voice: false}); await until("the pack", () => p.js("!!pack")); await p.js("startRace(false)"); await tone(p);
+    same("said", said(await p.heard()), ["backup in_less_5"]);
+    const o = await racer("oldpack", {random: 0, voice: false}); await until("the pack", () => o.js("!!pack"));
+    await o.js(`delete pack.meta.clips.in_less; delete pack.meta.clips.in_less_5; pack.meta.clips.pilots_ready = [0.1, 0.8]; startRace(false)`); await tone(o);
+    same("an older pack", said(await o.heard()), ["backup pilots_ready"]);
+  },
+  async "start call: true words for every delay"() {
+    const t = await open("words"), words = (max, final = false, heat = null) => t.js(`startCalls(${final}, ${JSON.stringify(heat)}, {delay_max: ${max}})[0]?.text ?? "nothing"`);
+    same("words", await Promise.all([words(0), words(1), words(30), words(5, true), words(5, false, "B")]), ["nothing", "In less than 1.", "In less than 30.", "Final. In less than 5.", "Heat B. In less than 5."]);
+    same("the pack's clips", await t.js(`[5, 12, 21].map(n => partClips(["in_less", n], {in_less_5: 1, n_12: 1}).map(x => x[0]).join(" "))`), ["in_less_5", "in_less n_12", "in_less n_20 n_1"]);
+  },
+  async "start call: it does not wait for what is being said"() {
+    const t = await racer("busy", {random: 0}); await t.js("startRace(false)"); await t.js(`say("Race stopped, and a good deal more to say about it, for several seconds", ["race_stopped"])`);
+    const times = await tone(t), i = times.findIndex(x => x[0] === "In less than 5."); if (i < 0) throw Error(`No call: ${JSON.stringify(times)}`); inTime(times.slice(i), 5);
+  },
+  async "start call: a voice that tells of its start twice is timed from the first"() {
+    const t = await racer("twice", {random: 0, kind: "twice"}); await t.js("startRace(false)"); inTime(await tone(t), 5);
+    const ms = await t.js("speechMs('In less than 5.', voice())"); if (ms < 1400) throw Error(`Taken to last ${ms} ms`);
+  },
+  async "start call: a latest delay of 1 is true, and of 0 there is only the tone"() {
+    const t = await racer("one", {min: 0, max: 1}); await t.js("startRace(false)"); const times = await tone(t); same("said", times[0][0], "In less than 1."); inTime(times, 1);
+    const o = await racer("nodelay", {min: 0, max: 0}); await o.js("startRace(false)"); same("heard and tone", (await tone(o)).map(x => x[0]), ["tone"]); same("sent", await o.js("SENT"), ["cmd=start"]);
+  },
+  async "start call: earliest delay 0, the longest wait is still less than the number"() {
+    const t = await racer("zero", {min: 0, max: 5, random: 0.9999}); await t.js("startRace(false)"); const times = await tone(t);
+    same("said", times[0][0], "In less than 5."); inTime(times, 5);
+  },
+  async "a browser that tells this page of no voices: a frame is told of them"() {
+    const t = await open("novoices", {kind: "novoices"}); await t.tap(); await until("the voices", () => t.js("voices.length > 0"));
+    await until("the try", () => t.js("!trying")); await t.js(`callout(${lap})`); await until("silence", () => t.js("!queue.length && !calling"));
+    same("heard", said(await t.heard()), ["Bruno, 12 4"]);
+  },
+  async "start call: a page that only watches says the same for a short and a long wait"() {
+    const t = await racer("watch", {min: 3, max: 6}), got = [];
+    for (const delay of [3000, 6000]) {
+      await t.js(`TIMES.length = 0; fetch("/api/cmd", {method: "POST", body: "cmd=start&delay=${delay}"}).then(() => 1)`); const times = await tone(t);
+      got.push(times[0][0]); inTime(times, 6);
+      await t.js("stopRace()"); await until("the stop", () => t.js("!raceState() && !queue.length && !calling"));
+    }
+    same("said", got, ["In less than 6.", "In less than 6."]);
+  },
+  async "start call: callouts off, only the tone after the timer's own delay"() {
+    const t = await racer("off"); await t.js("prefs.callouts.on = false; startRace(false)");
+    same("heard and tone", (await tone(t)).map(x => x[0]), ["tone"]); same("sent", await t.js("SENT"), ["cmd=start"]);
+  },
+  async "a round stopped just as it starts: the next, with the same number, is called and has its tone"() {
+    const t = await racer("again", {random: 0}); await t.js("startRace(false)"); await until("staged", () => t.js("session().state === 'staged'"));
+    // Between two answers the page starts the round by its own clock, while the timer has just taken it back.
+    await t.js(`refreshing = true; new Promise(r => setTimeout(r, goAt - timerNow() - 60)).then(() => fetch("/api/cmd", {method: "POST", body: "cmd=stop"})).then(() => 1)`);
+    await tone(t); await t.js("refreshing = false; loop()"); await until("the stop", () => t.js("!raceState() && !queue.length && !calling"));
+    await t.js("TIMES.length = 0; startRace(false)"); inTime(await tone(t), 5);
+    same("round", await t.js("session().rounds.at(-1).n"), 1);
+  },
+  async "start call: a cancelled start is not called, nor its tone played"() {
+    const t = await racer("cancel", {random: 0}); await t.js("startRace(false)"); await until("staged", () => t.js("session().state === 'staged'"));
+    await sleep(700); await t.js(`stopRace("abort")`); await sleep(5000);
+    const last = (await t.js("TIMES")).filter(x => x[0] !== "end").map(x => x[0]); same("last", last.at(-1), "Start cancelled"); same("tone", last.includes("tone"), false);
+  },
+  async "start call: auto-start with an earliest delay of 0 has only the tone"() {
+    const t = await open("autozero", {mock: serve(), path: "?mode=race"}); await t.tap();
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=0&delay_max=3&auto=10")`);
+    await until("the format", () => t.js("st.race.format.delay_max === 3")); await t.js("startRace(false)"); await tone(t); await t.js("TIMES.length = 0"); await tone(t, 50000);
+    same("start calls", (await t.js("TIMES")).filter(x => /In less/.test(x[0])).length, 0);
+  },
+  async "start call: auto-start turned off during its call says so, and no tone comes"() {
+    const t = await open("autooff", {mock: serve(), path: "?mode=race"}); await t.tap();
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=10")`);
+    await sleep(800); await t.js("startRace(false)"); await tone(t); await t.js("TIMES.length = 0");
+    await until("the call", () => t.js("TIMES.some(x => /In less/.test(x[0]))"), 45000); await t.js(`command("cmd=format&auto=0")`); await sleep(5000);
+    const last = (await t.js("TIMES")).map(x => x[0]); same("last", last.at(-2), "Start cancelled"); same("tone", last.includes("tone"), false);
+  },
+  async "one pilot alone: the end of the race is said once"() {
+    const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
+    for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=0")`);
+    await sleep(800); await t.clear(); await t.js("startRace(false)");
+    await until("the result", async () => (await t.heard()).some(x => /Race finished/.test(x)), 40000); await sleep(1500);
+    const heard = said(await t.heard()); same("finished", heard.join(". ").match(/finished/g).length, 1);
+    same("Pilot 1", heard.join(". ").match(/Pilot 1|Pilots? \d/g)?.length, 1);
+  },
+  async "auto-start with heats: the next heat is named once"() {
+    const t = await open("heats", {mock: serve(), path: "?mode=race"}); await t.tap();
+    await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.parked = {}; for (const n of "Anna Erik Tim Leo Sara Jonas Maja Olle".split(" ")) addPilot(n); savePrefs(); arrange(); }`);
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=11")`);
+    await sleep(800); await t.clear(); await t.js("startRace(false)");
+    await until("the second start", async () => (await t.js("TIMES")).filter(x => x[0] === "tone").length > 1, 50000);
+    const heard = said(await t.heard()); same("heat A", heard.filter(x => /heat A/i.test(x)).length, 1);
+    same("heat B", heard.filter(x => /heat B/i.test(x)).length, 1);
+    const times = await t.js("TIMES"), tone = times.findLastIndex(x => x[0] === "tone");
+    same("the call for auto-start", times[tone - 2][0], "In less than 2."); inTime(times.slice(tone - 2, tone + 1), 2);
+  },
+};
+function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }
+
+const wanted = process.argv[3];   // part of a test's name: run only those
+let failed = 0;
+try {
+  await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
+  // Chrome gives sound to 28 pages at most: twelve tests at a time, each closing its pages, the longest (the last) first.
+  const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || ""));
+  await Promise.all(Array.from({length: 12}, async () => {
+    for (let next; (next = left.pop());) await opened.run([], async () => {
+      const [name, test] = next;
+      try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
+      await Promise.all(opened.getStore().map(t => t.close()));
+    });
+  }));
+} finally {
+  const gone = new Promise(r => chrome.once("exit", r)); chrome.kill(); mocks.forEach(m => m.kill()); servers.forEach(s => { s.close(); s.closeAllConnections(); }); await gone;
+  rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+}
+console.log(failed ? `${failed} failed` : "All callout tests passed"); process.exit(failed ? 1 : 0);

@@ -161,10 +161,9 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .stat b{display:block;width:9px;height:9px;border-radius:50%;background:var(--go)}
 .stat b.down{background:var(--stop)} .stat b.wait{background:var(--warn)}
 .pw{display:inline-flex} .pw.cold .batt{color:var(--warn)}
-/* the browser wants a tap before it plays sound: a button above the status until then */
-.snd{display:flex;align-items:center;justify-content:center;gap:9px;height:40px;border:1px solid var(--line);border-radius:12px;font-size:13px;color:var(--ink-2)}
-.snd svg{flex:none;color:var(--warn)}
-.snd:not([hidden]){margin-top:auto}
+/* the sound, above the status: whether this tab speaks, a tap to mute it, or that the browser wants a tap first */
+.snd{margin-top:auto;display:flex;align-items:center;gap:11px;height:40px;padding:0 10px;border-radius:9px;font-size:14px;color:var(--ink-2);white-space:nowrap}
+.snd svg{flex:none} .snd.off{color:var(--ink-3)} .snd.ask svg{color:var(--warn)}
 /* the battery: its level inside, green while it charges, red when low */
 .batt{color:var(--ink)} .batt.chg{color:var(--go)} .pw.low .batt{color:var(--stop)}
 @media (min-width:721px) and (max-width:1099px){
@@ -175,8 +174,8 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;width:60px;height:56px;padding:0;font-size:11px}
   .stat{flex-direction:column;width:60px;padding:5px 4px}
   .si{flex:none;max-height:32px;padding:7px 0} .si.no{max-height:0;padding:0}
-  .snd{width:60px;height:44px} .snd span{display:none}
-  .snd:not([hidden]) + .dock .stat{margin-top:8px}
+  .snd{justify-content:center;width:60px;height:44px;padding:0} .snd span{display:none}
+  .stat{margin-top:8px}
   .si small{display:none}
 }
 @media (max-width:720px){
@@ -189,11 +188,10 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;height:56px;padding:0;border-radius:0;font-size:11px;font-weight:500;color:var(--ink-3)}
   .tabs [aria-current=page]{background:none;color:var(--ink)}
   .tabmark{display:none}
-  .stat{margin:0 0 0 auto;height:36px;padding:0 6px;border-radius:999px}
+  .stat{margin:0;height:36px;padding:0 6px;border-radius:999px}
   .si{flex:none;max-width:44px;padding:0 6px} .si.no{max-width:0;padding:0}
   .si small{display:none}
-  .snd{width:42px;height:36px;border-radius:999px} .snd span{display:none}
-  .snd:not([hidden]){margin:0 0 0 auto} .snd:not([hidden]) + .dock .stat{margin:0}
+  .snd{justify-content:center;width:40px;height:40px;margin:0 -4px 0 auto;padding:0;border-radius:999px} .snd span{display:none}
 }
 @media (max-width:360px){.brand .wm{display:none}}
 /* the status panel. On wide screens the button's own frame grows up in the sidebar, on a rail a drawer slides out from
@@ -375,7 +373,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .spage > .sec:first-child > h2{font-size:24px;letter-spacing:-.02em;line-height:1.25;margin-bottom:6px}
 #setlink{position:relative}
 #setlink.has-up::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none;margin-left:auto}
-@media (max-width:1000px){#setlink.has-up::after{position:absolute;top:8px;right:calc(50% - 14px);margin:0}}
+@media (max-width:1099px){#setlink.has-up::after{position:absolute;top:8px;right:calc(50% - 14px);margin:0}}
 .scontent{max-width:740px}
 .sec{padding-top:36px;scroll-margin-top:24px}
 .sec > h2{font-size:16px;margin-bottom:4px}
@@ -517,7 +515,7 @@ a.heats-edit{display:block;width:max-content;margin:10px 0 0 auto;font-size:13px
 @media (min-width:1100px){
   header #banner{margin-top:auto;padding-top:8px}
   header > :not(.dock){flex-shrink:0}   /* the panel scrolls in the room that is left */
-  header .snd:not([hidden]){margin-top:8px} header .dock .stat{margin:0}
+  header .snd{margin:8px 0} header .dock .stat{margin:0}
   .banner{position:static;transform:none;width:100%;max-width:none}
   .banner .wc{box-shadow:none;padding:10px 11px;gap:8px;font-size:12.5px;animation:dockin .3s var(--ease)}
   .banner .wc + .wc{display:grid} .banner em.one{display:none} .banner em.two{display:inline}
@@ -954,7 +952,7 @@ button,a,input,select,.row{touch-action:manipulation}
     <a id="setlink" href="#settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></a>
   </nav>
   <div id="banner"></div>
-  <button class="snd" id="snd" aria-label="Tap for sound" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/></svg><span>Tap for sound</span></button>
+  <button class="snd" id="snd"></button>
   <div class="dock" id="dock">
     <button class="stat still" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="si no" data-si="batt"><span></span><small></small></span><span class="si" data-si="link"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span><span class="si no" data-si="lt"><span></span><small></small></span><span class="si no" data-si="rx"><span></span><small></small></span><span class="si no" data-si="gps"><span></span><small></small></span></button>
     <div class="grow"><div class="spop" id="pop"></div></div>
@@ -978,6 +976,11 @@ const $ = id => document.getElementById(id);
     img.onload = () => { const c = Object.assign(document.createElement("canvas"), {width: 180, height: 180}); c.getContext("2d").drawImage(img, 0, 0, 180, 180); link("apple-touch-icon", c.toDataURL("image/png")); };
     img.src = "data:image/svg+xml," + encodeURIComponent(mark(150, 0));
   } }
+const setIcon = d => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const soundIcon = (on, here = true) => setIcon(`<path d="M11 5 6.5 9H3v6h3.5L11 19z"/>${!on ? `<path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>` : here ? `<path d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/>` : ""}`);
+let soundBlocked = false;   // the browser plays nothing before a tap
+const TAB = Math.random().toString(36).slice(2);
+let speaker = null;         // the tab that speaks: {id, at: when it took over}, as far as this tab knows
 // Put new HTML into an element, changing only the text and attributes that differ: a panel that
 // updates several times a second then keeps its nodes, its scroll position and the tap under a finger.
 function morph(el, html) {
@@ -1012,7 +1015,7 @@ const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : e
 // Where there is nothing to show because no channel is on: a way straight to the channels.
 // Before the timer's channels arrive: say only what is known.
 const READING = "Reading the race from the timer…";
-const noChannelsYet = () => reading ? READING : !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : !st ? "Connecting…"
+const noChannelsYet = () => !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : reading ? READING : !st ? "Connecting…"
   : safeMode() ? `The timer is in safe mode, so nothing is timed. <a href="#settings" data-sec="restart">Restart it</a>.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
 const NO_CHANNELS = `No channels are on. <a href="#settings" data-sec="channels">Turn some on in Settings</a>.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1069,9 +1072,10 @@ const saved = keepJson("c5gate", {});
 let prefsWas = copy(saved);   // as last read or written here
 const prefs = {...DEFAULTS, ...saved, race: {...DEFAULTS.race, ...(saved.race || {})},
   session: {...DEFAULTS.session, ...(saved.session || {})}, callouts: {...DEFAULTS.callouts, ...(saved.callouts || {})}};
+drawSound();
 function takePrefs(kept) {
   for (const k in kept) prefs[k] = merge(prefsWas[k], prefs[k], kept[k]);
-  prefsWas = {...prefsWas, ...copy(kept)};
+  prefsWas = {...prefsWas, ...copy(kept)}; drawSound();
 }
 function savePrefs() {
   takePrefs(keepJson("c5gate", {}));
@@ -1086,9 +1090,10 @@ let behind = false;                // more passes wait at the server than one an
 const direct = () => st?.via === "timer";             // the timer's own page, not over the gate link
 const server = () => !st ? "the page's server" : direct() ? "the timer" : "the base station";
 // Over the gate link the race is read a moment after the timer is heard: race is null until then, and race_mode is
-// false only for a timer too old to have one. A base station that has just started answers "reading" meanwhile.
+// false only for a timer too old to have one. A base station that has just started answers "reading" meanwhile, and until
+// the first answer the page does not know the race either: nothing can be set that would be lost.
 const raceless = () => !st?.race && (direct() || st?.race_mode === false);
-let reading = false;
+let reading = true;
 const online = () => reachable && !!st && (direct() || !!st.link?.up);   // the timer can be reached now
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
 // A start that failed leaves the timer in safe mode at the next one: no scanning and no LoRa. Older firmware does not say.
@@ -1144,14 +1149,24 @@ function carry(s) {
   for (const k of ["slots", "detect", "race"]) if (s[k] === null && (k !== "race" || s.race_mode !== false)) s[k] = st[k];
   return s;
 }
+// The page comes with the firmware. A tab left open over an update would go on with the old one, and call passes
+// beside a tab with the new: after a restart of the server it takes the new page. (The update's own tab does that itself.)
+const pageURL = performance.getEntriesByType("navigation")[0]?.name.split("#")[0] || "/";   // as it was opened, so the browser's copy is only checked
+const pageTag = async () => (await fetch(pageURL, {cache: "no-cache", signal: AbortSignal.timeout(READ_MS)})).headers.get("ETag");
+const openedTag = pageTag().catch(e => { console.warn(e); return null; });
+async function checkPage(tries = 3) {
+  if (stBusy) return;
+  try { const was = await openedTag, now = await pageTag(); if (was && now && was !== now) location.reload(); }
+  catch (e) { console.warn(e); if (tries > 1) setTimeout(checkPage, 5000, tries - 1); }
+}
 async function refresh() {
-  const readWas = reading;
+  const readWas = reading, first = !st;
   try {
     let s = await api(`/api/state?since=${next}`);
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
+      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); checkPage(); if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
     }
     reachable = true;
     const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
@@ -1181,7 +1196,7 @@ async function refresh() {
     if (view === "timing" && mode === "race") renderTiming();
   }
   checkRestart(); renderRestart();
-  if (reading !== readWas) { if (view === "timing") renderTiming(); else if (view === "settings") renderSettings(); }
+  if (reading !== readWas && !first) { if (view === "timing") renderTiming(); else if (view === "settings") renderSettings(); }   // loop() draws the first answer
   if (online() !== wasOnline) { wasOnline = online(); if (view === "timing") { if (mode === "race") renderPanel(); else tickPractice(); } }   // Start/New session follow whether the timer can be reached
   if (view === "timing" && mode === "race" && $("panel")?.dataset.rx !== String(receiverDown())) renderPanel();
   renderLink(); renderBattery(); renderSaving();
@@ -1505,6 +1520,7 @@ function unlockAudio() {
   try { if (audio().state === "suspended") ac.resume().catch(() => {}); } catch (e) {}
 }
 function tone(f, ms, vol = .08, delayMs = 0) {
+  if (elsewhere()) return;   // another tab makes the sound
   try {
     unlockAudio();
     const t0 = ac.currentTime + delayMs / 1000, end = t0 + ms / 1000;
@@ -1694,11 +1710,10 @@ function raceCommand(body, meta = {}) {
 }
 function startRace(final) {
   roundSel = null; racePop = null; planRound();
-  if (session().local) {   // an older timer: the page picks the start delay
-    const r = prefs.race, delay = Math.round((r.delayMin + Math.random() * (r.delayMax - r.delayMin)) * 1000);
-    lastRace = null; return raceCommand(`cmd=start&delay=${delay}`, {act: "start", final: false});
-  }
-  raceCommand(final ? `cmd=start&final=1&laps=${finalLaps}` : "cmd=start", {act: "start", final: !!final, laps: final ? finalLaps : 0});   // the timer picks the format's delay
+  const f = fmtNow(), local = session().local, ms = planStartCall(final, f) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
+  const delay = ms != null ? `&delay=${ms}` : "";   // no call and no older timer: the timer draws
+  if (local) { lastRace = null; return raceCommand(`cmd=start${delay}`, {act: "start", final: false}); }
+  raceCommand(`cmd=start${final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start", final: !!final, laps: final ? finalLaps : 0});
 }
 const stopRace = (act = "stop") => raceCommand("cmd=stop", {act});
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
@@ -1772,8 +1787,9 @@ function newSession() {
 }
 // Race state transitions, start-tone timing, and voice announcements driven from one effective state.
 let prevEff = null;
-let stagedKey = "", goKey = "", finishKey = "", endedKey = "";
+let stagedKey = "", goKey = "", finishKey = "", endedKey = "", stagedAt = 0;   // stagedAt: the start of the round in stagedKey
 let autoWarnNext = null, startCueT = 0;
+let calledHeat = null;   // the heat the ten-second call named: not named again at the start
 const roundKeyOf = (S, rd) => rd ? `${boot()}:${S.session ?? 0}:${rd.n}` : "";
 // The result is said once every pass of the round is read. After a dropout they come in parts, oldest first,
 // and a word too early could name the wrong winner.
@@ -1792,7 +1808,8 @@ function sayResult(fresh) {
   if (mode !== "race") return;
   if (w?.n && roundOver(done)) {
     playFinishTone();
-    if (prefs.callouts.on) say(`${rd.final ? "Final" : "Race"} finished. ${w.p.name} wins`, [rd.final ? "final_finished" : "race_finished", w.p, "wins"]);
+    const over = rd.final ? "Final finished" : "Race finished", clip = rd.final ? "final_finished" : "race_finished", alone = done.rows.filter(r => r.in).length < 2;
+    if (prefs.callouts.on) say(alone ? over : `${over}. ${w.p.name} wins`, alone ? [clip] : [clip, w.p, "wins"]);
   } else {
     playCancelTone();
     if (prefs.callouts.on) say("Race stopped", ["race_stopped"]);
@@ -1826,7 +1843,7 @@ function syncRaceFlow(announceNow = true) {
     prevEff = {state: S.state, key, rd: cur};
     if (key) {
       if (S.state === "staged") {
-        stagedKey = key;
+        stagedKey = key; stagedAt = cur.start;
         cueStart(cur);
       } else if (S.state === "running") { stagedKey = goKey = key; }
       else if (S.state === "finishing") { stagedKey = goKey = finishKey = key; }
@@ -1835,16 +1852,15 @@ function syncRaceFlow(announceNow = true) {
     return;
   }
   const was = prevEff.state, changed = was !== S.state || prevEff.key !== key;
+  if (S.state !== "staged") idleAt = st.timer.now ?? 0;
+  if (S.state === "waiting") cueAutoCall(S);
   if (S.state === "staged" && cur) {
-    const waitMs = cur.start - timerNow();
     cueStart(cur);
-    if (key && stagedKey !== key && Number.isFinite(waitMs)) {
-      stagedKey = key;
-      if (announceNow && mode === "race" && prefs.callouts.on && waitMs >= 900) {
-        if (cur.final) say("Final, pilots ready", ["final_pilots_ready"]);
-        else if (waitMs >= 1500) say(`${heatSay(cur) || `Round ${cur.n}, `}pilots ready`, ["round", cur.n, "pilots_ready"]);
-        else say("Pilots ready", ["pilots_ready"]);
-      }
+    // Stopped just as it started, the timer takes the round back and gives its number to the next.
+    if (stagedKey === key && Number.isFinite(cur.start) && Math.abs(cur.start - stagedAt) > 1500) stagedKey = goKey = finishKey = endedKey = "";
+    if (key && stagedKey !== key && Number.isFinite(cur.start)) {
+      stagedKey = key; stagedAt = cur.start;
+      if (announceNow && mode === "race") callStaged(cur);
     }
   } else if (S.state === "running" && cur) {
     clearTimeout(startCueT);
@@ -1852,7 +1868,7 @@ function syncRaceFlow(announceNow = true) {
       goKey = key;
       const late = timerNow() - cur.start;
       if (announceNow && mode === "race" && late > -START_LATE_MS && late < START_LATE_MS) {
-        if (stagedKey === key) hush();   // "pilots ready" still being said
+        if (stagedKey === key) hush();   // nothing is said over the tone
         playStartTone();
       }
     }
@@ -1866,7 +1882,7 @@ function syncRaceFlow(announceNow = true) {
     }
   } else if (was === "staged" && S.state === "idle") {
     clearTimeout(startCueT);
-    stagedKey = ""; goKey = "";
+    stagedKey = ""; goKey = ""; clearTimeout(startCallT);
     if (announceNow && mode === "race") {
       playCancelTone();
       if (prefs.callouts.on) say("Start cancelled", ["start_cancelled"], {interrupt: true});
@@ -1880,6 +1896,11 @@ function syncRaceFlow(announceNow = true) {
     }
   } else if (!busyState(S.state)) {
     clearTimeout(startCueT);
+    if (was === "waiting" && S.state === "idle") {   // auto-start turned off, maybe after its call
+      clearTimeout(startCallT);
+      if (announceNow && mode === "race" && prefs.callouts.on && autoCalled && timerNow() - autoCalled.next < 3000) say("Start cancelled", ["start_cancelled"], {interrupt: true});
+      autoCalled = null;
+    }
   }
   const prevN = prevEff.rd?.n ?? 0;
   prevEff = {state: S.state, key, rd: cur};
@@ -2003,7 +2024,7 @@ function renderPanel() {
   const stat = (k, id, v = "") => `<div class="sb-stat"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
   const bar = (left, acts) => { morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`); };
-  if (S.reading) { bar(clock("", linked || !st ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
+  if (S.reading) { bar(clock("", linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
   if (busyState(S.state)) {
     racePop = null;
     const staged = S.state === "staged";
@@ -2073,7 +2094,7 @@ function tickPanel() {
     ms = (S.next ?? now) - now;
     if (S.next != null && ms > 0 && ms <= 10500 && autoWarnNext !== S.next) {
       autoWarnNext = S.next;
-      if (prefs.callouts.on) say(nextRoundText(), ["next_round"]);
+      if (prefs.callouts.on) { say(nextRoundText(), ["next_round"]); calledHeat = heatsOn() ? heatName(prefs.heatNext) : null; }
     }
   } else ms = f.end_by === "mins" ? f.mins * 60000 : 0;
   const [a, b] = clockParts(ms); put("p-clock", `${a}<span class="ms">${b}</span>`);
@@ -2773,7 +2794,7 @@ async function voiceData(key, value) {
 const audio = () => ac ??= new (window.AudioContext || window.webkitAudioContext)();
 const decode = bytes => audio().decodeAudioData(bytes.slice(0)); // decoding detaches the input
 // A browser that wants a tap first gets a button that stays, not a message over the page.
-const voiceError = e => { console.warn(e); if (e.blocked) $("snd").hidden = false; else toast(e.message || "Could not load audio"); };
+const voiceError = e => { console.warn(e); if (e.blocked) { soundBlocked = true; drawSound(); } else toast(e.message || "Could not load audio"); };
 const profile = id => prefs.profiles.find(p => p.id === id);
 const slug = name => name.trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "_").replace(/^_+|_+$/g, "");
 const MAX_CLIP_BYTES = 16384;
@@ -2829,7 +2850,7 @@ const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json";
 // The backup voice, for a browser that cannot speak (firmware/webui-dev/voice-pack/build_pack.py),
 // pinned to the commit that added it. The page is served without it, so a browser with internet
 // fetches it once, keeps it and hands it to the base station.
-const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/9791b20594e3cff165c059d5b5aab494ae224b23/firmware/webui-dev/voice-pack/voice_";
+const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/db067edd2be4a193800df1bf19142d3f09f5c9d0/firmware/webui-dev/voice-pack/voice_";
 const BACKUP_VOICE = "en";
 // What every pack must say: numbers are composed from these, and a pilot without a name is called by seat when there are no heats.
 const CORE_CLIPS = ["lap", ...Array.from({length: 8}, (_, i) => `pilot_${i + 1}`),
@@ -2881,9 +2902,11 @@ async function loadPack() {
   try {
     let onBoard = null;
     try { onBoard = await readPack(await fetchPack(PACK_JSON, PACK_MP3)); } catch (e) { console.warn(e); }
-    if (onBoard?.meta.id === BACKUP_VOICE) { pack = onBoard; return; }
+    const now = p => p?.meta.id === BACKUP_VOICE && !!p.meta.clips.in_less;   // an older one has no start call
+    if (now(onBoard)) { pack = onBoard; return; }
     try {
       const data = await githubVoice();
+      if (onBoard?.meta.id === BACKUP_VOICE && !now(data)) { pack = onBoard; return; }   // no newer one without internet
       pack = await readPack(data);
       boardPending = data;
     } catch (e) { if (!onBoard) throw e; console.warn(e); pack = onBoard; }
@@ -2904,6 +2927,89 @@ async function putBoardPack({meta, bytes}) {
     if (!r.ok) throw Error(`Could not save ${url} on the board (HTTP ${r.status})`);
   }
 }
+// ---------- one tab speaks ----------
+// Browsers play the speech of several tabs one after the other, so two open tabs would say everything twice.
+// The tabs of one browser and address agree on one that makes sound: the one last tapped, or another once that
+// one is closed, stops answering, or is hidden while the other is not. Another device, or the timer's page beside
+// the base station's, cannot be reached from here. (navigator.locks would do, but needs https.)
+const chan = window.BroadcastChannel ? new BroadcastChannel("c5voice") : null;
+const ANSWER_MS = 250, SETTLE_MS = 60, SAID_MS = 10000;
+let answered = null;               // called with true when the tab that speaks answers, with false when it gives way
+let settling = null;
+const saidElsewhere = new Map();   // callout: when another tab took it
+function elsewhere() { return !!speaker && speaker.id !== TAB; }
+// Who should speak: a tab the browser lets play sound (it has been tapped) before one in view.
+const rank = () => (navigator.userActivation?.hasBeenActive ?? true ? 2 : 0) + (document.hidden ? 0 : 1);
+const speaksNote = () => elsewhere() ? "Another tab in this browser speaks now. Tap here to move the sound to this one."
+  : "This tab speaks. With several tabs open, only the one last tapped does.";
+function setSpeaker(s) { speaker = s; const el = $("speaks"); if (el) el.textContent = speaksNote(); drawSound(); }
+// The sound button: [class, words, what a tap does].
+function soundState() {
+  return soundBlocked ? ["ask", "Tap for sound", "This browser plays no sound before a tap"]
+    : !prefs.callouts.on ? ["off", "Callouts off", "Switch voice callouts on"]
+    : elsewhere() ? ["off", "Another tab speaks", "Move the sound to this tab"]
+    : ["", "Callouts on", "Switch voice callouts off"];
+}
+function drawSound() {
+  const [cls, words, does] = soundState(), el = $("snd");
+  el.className = `snd ${cls}`; el.title = does; el.setAttribute("aria-label", `${words}. ${does}`);
+  morph(el, `${soundIcon(prefs.callouts.on && !soundBlocked, !elsewhere())}<span>${words}</span>`);
+  document.querySelector('[data-call="on"]')?.setAttribute("aria-checked", prefs.callouts.on);
+}
+function flipCallouts() {
+  prefs.callouts.on = !prefs.callouts.on; savePrefs();
+  if (!prefs.callouts.on) hush();
+}
+function tapSound(took) {   // took: the tap moved the sound here from another tab
+  if (soundBlocked) { soundBlocked = false; drawSound(); tone(880, 120, .1); return; }
+  if (!prefs.callouts.on || !took) flipCallouts();
+  if (!$("snd").querySelector("span").offsetWidth) toast(soundState()[1]);   // only its icon shows
+}
+let tookSpeech = false;            // the last tap or key moved the sound here
+function claimSpeech() {
+  if (!chan || speaker?.id === TAB) return;
+  setSpeaker({id: TAB, at: Math.max(Date.now(), (speaker?.at || 0) + 1)}); chan.postMessage({claim: speaker});
+}
+if (chan) {
+  chan.onmessage = ({data: m}) => {
+    const mine = speaker?.id === TAB;
+    if (m.said) {
+      const now = performance.now();
+      for (const [k, t] of saidElsewhere) if (now - t > SAID_MS) saidElsewhere.delete(k);
+      saidElsewhere.set(m.said, now);
+    } else if (m.claim) {   // the latest wins, in every tab alike
+      if (!speaker || m.claim.at > speaker.at || m.claim.at === speaker.at && m.claim.id >= speaker.id) { setSpeaker(m.claim); answered?.(true); }
+      else if (mine) chan.postMessage({claim: speaker});
+    } else if (m.ask != null && mine) {
+      if (rank() >= m.ask) chan.postMessage({claim: speaker});
+      else { setSpeaker(null); chan.postMessage({yours: m.id}); }
+    } else if (m.yours === TAB) answered?.(false);
+    else if (m.bye && m.bye === speaker?.id) { setSpeaker(null); settleSpeech(); }
+  };
+  const touched = () => { tookSpeech = elsewhere(); claimSpeech(); };
+  addEventListener("pointerdown", touched, true); addEventListener("keydown", touched, true);
+  addEventListener("pagehide", () => { if (speaker?.id === TAB) { setSpeaker(null); chan.postMessage({bye: TAB}); } });
+  addEventListener("pageshow", () => settleSpeech());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) settleSpeech(); });
+}
+// Ask who speaks; when nobody answers, this tab does.
+function settleSpeech() {
+  return settling ??= (async () => {
+    if (speaker?.id === TAB) return;
+    const taken = await new Promise(resolve => {
+      answered = resolve; setTimeout(resolve, ANSWER_MS, false); chan.postMessage({ask: rank(), id: TAB});
+    });
+    if (!taken) { claimSpeech(); await new Promise(resolve => setTimeout(resolve, SETTLE_MS)); }   // time for a tab that asked at the same moment
+  })().finally(() => { answered = settling = null; });
+}
+// True when this tab says the callout; the others are told, so that none says it after taking over.
+async function myTurn(key) {
+  if (!chan) return true;
+  if (speaker?.id !== TAB) await settleSpeech();
+  if (elsewhere() || performance.now() - saidElsewhere.get(key) < SAID_MS) return false;
+  chan.postMessage({said: key}); return true;
+}
+
 // ---------- callouts (spoken by this browser) ----------
 const canSpeak = !!window.speechSynthesis && !!window.SpeechSynthesisUtterance;
 // Apple's joke and sound-effect voices, which also call themselves English.
@@ -2917,14 +3023,25 @@ const voiceTier = v => { const id = `${voiceKey(v)} ${v.name}`;
   return ROBOTIC.test(v.name) ? 0 : /premium|natural|neural/i.test(id) ? 3 : /enhanced|^google/i.test(id) ? 2 : 1; };
 // Higher is better: natural first, then one that works without internet (there is none at the field), English.
 const voiceScore = v => voiceTier(v) * 100 + (v.localService ? 50 : 0) + (/^en/i.test(v.lang) ? 20 : 0) + (v.default ? 5 : 0);
-// The voices worth offering, best first: the natural English and Swedish ones,
-// or only the best basic ones when this device has nothing better.
-function listVoices() {
+// Chrome tells the first page after it was installed that it has no voices, and never of the ones it then gets: a new
+// frame in the page is told of them, and they work here.
+let voiceFrame = null;
+const browserVoices = () => { const own = speechSynthesis.getVoices(); return own.length || !voiceFrame ? own : voiceFrame.contentWindow.speechSynthesis.getVoices(); };
+function askInFrame() {
+  if (speechSynthesis.getVoices().length) return;
+  voiceFrame = document.createElement("iframe"); voiceFrame.hidden = true; document.body.append(voiceFrame);
+  voiceFrame.contentWindow.speechSynthesis.addEventListener("voiceschanged", loadVoices); loadVoices();
+}
+// Every English and Swedish voice, best first.
+function rankedVoices() {
   const seen = new Set();
-  const all = (canSpeak ? speechSynthesis.getVoices() : [])
+  return (canSpeak ? browserVoices() : [])
     .filter(v => /^(en|sv)/i.test(v.lang) && !NOVELTY.test(v.name) && !seen.has(voiceKey(v)) && seen.add(voiceKey(v)))
     .sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
-  const good = all.filter(v => voiceTier(v) >= 2);
+}
+// The voices worth offering: the natural ones, or only the best basic ones when this device has nothing better.
+function listVoices() {
+  const all = rankedVoices(), good = all.filter(v => voiceTier(v) >= 2);
   return good.length ? good.slice(0, 6) : all.slice(0, 2);
 }
 // Where this device keeps its better voices.
@@ -2937,10 +3054,14 @@ const VOICE_HELP = /iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouch
 let voices = [], speechUnlocked = false;
 const speaking = new Set();
 function loadVoices() { voices = listVoices(); if (view === "settings" && $("voice")) renderPack(); }
-// The chosen voice (saved by voiceURI; older pages saved the name), or the best one.
+// Voices that failed, and when; those that need the internet fail together.
+const brokenVoices = new Map(), brokenKey = v => v.localService ? voiceKey(v) : "internet";
+// The chosen voice (saved by voiceURI; older pages saved the name), or the best one, of those that work.
 const voice = () => {
   if (!voices.length && canSpeak) voices = listVoices();
-  return voices.find(v => voiceKey(v) === prefs.callouts.voice) || voices.find(v => v.name === prefs.callouts.voice) || voices[0];
+  const works = v => !brokenVoices.has(brokenKey(v));
+  return voices.find(v => voiceKey(v) === prefs.callouts.voice && works(v)) || voices.find(v => v.name === prefs.callouts.voice && works(v))
+    || voices.find(works) || (brokenVoices.size ? rankedVoices().find(works) : undefined);
 };
 {
   // iPhone, iPad and desktop browsers allow audio/speech only after a user gesture.
@@ -2952,48 +3073,75 @@ const voice = () => {
       src.connect(ac.destination); src.start();
     } catch (e) { console.warn(e); }
     queueMicrotask(() => {
-      if (canSpeak && !speechUnlocked && !speechSynthesis.speaking && !speechSynthesis.pending) {
-        speechUnlocked = true;
-        const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u);
-      }
+      if (canSpeak && !speechUnlocked && !speechSynthesis.speaking && !speechSynthesis.pending) tryVoice(voice());
     });
   };
   addEventListener("click", unlock, true); addEventListener("keydown", unlock, true);
 }
 if (canSpeak) {
   loadVoices(); speechSynthesis.addEventListener("voiceschanged", loadVoices);
+  setTimeout(askInFrame, 500);
 }
-const localVoice = () => speechSynthesis.getVoices().filter(v => v.localService && !NOVELTY.test(v.name))
-  .sort((a, b) => voiceScore(b) - voiceScore(a))[0];
-// One utterance, resolved when it has been said or was cancelled.
-function speak(text, v = voice()) {
+// One utterance, resolved when it has been said, in full or in part, or was cancelled; with its length in ms when the
+// browser told of its start and end. It rejects only when nothing
+// was heard, so that another voice can say it. Chrome gives no event at all for a voice that needs the internet
+// without it; "unsure" is a voice that never told of a start, in a browser that has never told of one.
+const START_MS = 6000;   // the speech of another page is let finish first
+let startsTold = false;
+function speak(text, v = voice(), {volume = 1, startMs = START_MS} = {}) {
   return new Promise((resolve, reject) => {
     if (!canSpeak) return reject(Error("No browser speech available"));
     speechUnlocked = true;
     const u = new SpeechSynthesisUtterance(text);
     if (v) { u.voice = v; u.lang = v.lang; }
-    u.rate = prefs.callouts.rate;
+    u.rate = prefs.callouts.rate; u.volume = volume;
     speaking.add(u);
-    // Some browsers drop an utterance without any event: do not let it hold the queue.
-    const stuck = setTimeout(() => { speechSynthesis.cancel(); done(Error("Speech did not finish")); }, 4000 + 120 * text.length / u.rate);
-    const done = err => { clearTimeout(stuck); speaking.delete(u); err ? reject(err) : resolve(); };
+    let started = false, late, ends;
+    const done = (err, ms) => {
+      clearTimeout(late); clearInterval(ends); speaking.delete(u);
+      if (err && started) console.warn(err);
+      err && !started ? reject(err) : resolve(ms);
+    };
+    const giveUp = (ms, err) => { clearTimeout(late); late = setTimeout(() => { speechSynthesis.cancel(); done(err()); }, ms); };
+    giveUp(startMs, () => Object.assign(Error("The voice is silent"), {unsure: !startsTold}));
+    u.onstart = () => {
+      if (started) return;   // Chrome tells of a second start when its internet voice stalls
+      started = startsTold = true; const from = performance.now();
+      u.onend = () => done(null, performance.now() - from);
+      giveUp(4000 + 120 * text.length / u.rate, () => Error("Speech did not finish"));
+      ends = setInterval(() => { if (!speechSynthesis.speaking && !speechSynthesis.pending) done(); }, 250);   // some browsers do not tell of the end
+    };
     u.onend = () => done();
     u.onerror = e => {
       if (e.error === "canceled" || e.error === "interrupted") return done();
-      const local = !v?.localService && localVoice();
-      if (local) { clearTimeout(stuck); speaking.delete(u); speak(text, local).then(resolve, reject); }
-      else done(Object.assign(Error(`Browser speech failed (${e.error})`), {blocked: e.error === "not-allowed"}));
+      if (started) brokenVoice(v);   // cut off: the next callout takes another voice
+      done(Object.assign(Error(`Browser speech failed (${e.error})`), {blocked: e.error === "not-allowed"}));
     };
     if (speechSynthesis.paused) speechSynthesis.resume();   // Chrome can leave the queue paused
     speechSynthesis.speak(u);
   });
 }
 
-// The browser's own voice says everything; the pack is the backup for one that cannot: no speech at
-// all, no English or Swedish voice, or speech that has just failed (tried again after a minute).
-const SPEECH_RETRY_MS = 60000;
-let speechFailedAt = -Infinity;
-const browserSpeaks = () => canSpeak && !!voice() && performance.now() - speechFailedAt > SPEECH_RETRY_MS;
+// The browser's own voice says everything; the pack is the backup for one that cannot: no speech at all, or no
+// English or Swedish voice that works. A voice that failed is tried again in silence, never with a callout.
+const VOICE_RETRY_MS = 300000, TRY_MS = 3000;
+let trying = null;   // a silent try that callouts wait for
+const browserSpeaks = () => canSpeak && !!voice();
+function brokenVoice(v) {
+  if (!v || brokenVoices.has(brokenKey(v))) return;
+  brokenVoices.set(brokenKey(v), performance.now());
+  setTimeout(tryVoice, VOICE_RETRY_MS, v);
+  toast(voice() ? "The voice does not answer. Using another one." : "The browser's voice does not answer. Using the backup voice."); renderPack();
+}
+function tryVoice(v) {
+  return trying ??= speak(" ", v, {volume: 0, startMs: TRY_MS}).then(() => {
+    if (v && brokenVoices.delete(brokenKey(v))) renderPack();
+  }, e => {
+    if (e.blocked || !v) return;
+    if (brokenVoices.has(brokenKey(v))) setTimeout(tryVoice, VOICE_RETRY_MS, v); else brokenVoice(v);
+  }).finally(() => { trying = null; });
+}
+addEventListener("online", () => { const v = voices.find(v => !v.localService); if (v && brokenVoices.has("internet")) tryVoice(v); });
 
 // Schedule the entire phrase on the audio clock so short gaps survive a busy UI.
 let outdoor;
@@ -3063,7 +3211,7 @@ let hushed = 0;   // counts interrupts, so that what was cut off does not carry 
 function hush() {
   ++hushed;
   for (const src of sources) src.stop();
-  if (canSpeak) speechSynthesis.cancel();
+  if (speaking.size) speechSynthesis.cancel();   // it would also cut off another page's speech
 }
 function playAudio(items, ring = false, rate = 1, delayMs = 0) {
   return new Promise(resolve => {
@@ -3088,15 +3236,21 @@ async function pilotClip(who, sprite) {
 // Plays [clip, gap] items.
 const playItems = (items, sprite, ring = false) => playAudio(audioItems(items, sprite), ring, prefs.callouts.rate);
 async function playPack(job, sprite) {
-  await playItems(phrase(job, sprite, await pilotClip(job, sprite)), sprite, prefs.callouts.chime);
+  await playItems(phrase(job, sprite, job.named ? null : await pilotClip(job, sprite)), sprite, prefs.callouts.chime && !job.rung);
 }
-// An announcement: clip names, numbers and {seat, id, name} pilots. It ends before a pilot the pack cannot
+// The clips of a part that is not a pilot, as [clip, gap after it in ms]. [words, number] is one sentence: a clip of all
+// of it if the pack has one, or else the words, which end where the voice pauses for the number, and the number.
+function partClips(part, spans) {
+  if (!Array.isArray(part)) return [[part, 60]];
+  const [words, n] = part, whole = `${words}_${n}`, keys = spans[whole] ? [whole] : [words, ...numberClips(n, spans)];
+  return keys.map((k, i) => [k, i === keys.length - 1 ? 60 : i && 15]);
+}
+// An announcement: clip names, [words, number] and {seat, id, name} pilots. It ends before a pilot the pack cannot
 // name: "Race finished", without "wins".
 async function playAnnouncement(parts, sprite) {
   const items = [];
   for (const part of parts) {
-    if (typeof part === "string") items.push([part, 60]);
-    else if (typeof part === "number") numberClips(part, sprite.meta.clips).forEach(k => items.push([k, 60]));
+    if (typeof part === "string" || Array.isArray(part)) items.push(...partClips(part, sprite.meta.clips));
     else {
       const clip = await pilotClip(part, sprite);
       if (!clip) break;
@@ -3114,46 +3268,58 @@ async function audioReady() {
   if (audio().state !== "running") await Promise.race([ac.resume(), new Promise(r => setTimeout(r, 500))]);
   if (ac.state !== "running") throw Object.assign(Error("Audio is blocked until the page is tapped"), {blocked: true});
 }
-// The callout in the browser's voice, after the chime and the pilot's own recording if there is one.
-async function browserCallout(job) {
-  if (job.text) return speak(job.text);
+// The callout in the browser's voice, after the chime and the pilot's own recording if there is one. What has been
+// heard is noted on the job (rung, named), so that another voice only says the rest.
+async function browserCallout(job, v) {
+  if (job.text) {
+    const ms = await speak(job.text, v);
+    if (job.start && ms) paces.set(paceKey(v), ms / (guessMs(job.text) / prefs.callouts.rate));
+    return;
+  }
   const {name, holeshot, fastest, lap, ms, finished, lastLap} = job, c = prefs.callouts, gen = hushed;
-  const clip = await clipOf(job);
-  let said = name;
-  if (c.chime || clip) {
+  const clip = job.named ? null : await clipOf(job), ring = c.chime && !job.rung;
+  if (ring || clip) {
     try {
       await audioReady();
-      if (clip) { await playAudio([[clip, 0, clip.duration, c.pauseMs]], c.chime); said = null; }
+      job.rung = true;
+      if (clip) { job.named = true; await playAudio([[clip, 0, clip.duration, c.pauseMs]], ring); }
       else await new Promise(r => setTimeout(r, (chime(ac.currentTime) - ac.currentTime) * 1000));
     } catch (e) { console.warn(e); }   // no audio: the voice says it all
   }
-  const words = [said, holeshot && "holeshot", fastest && "fastest lap", lap != null && `lap ${lap}`,
+  const words = [!job.named && name, holeshot && "holeshot", fastest && "fastest lap", lap != null && `lap ${lap}`,
     ms != null && spoken(ms), finished && "finished", lastLap && "last lap"].filter(Boolean);
-  if (words.length && gen === hushed) await speak(words.join(", "));
+  if (words.length && gen === hushed) await speak(words.join(", "), v);
+}
+// Says the job with the first voice that works, unless it is over. Another voice follows only when nothing was heard.
+async function callOut(job, over) {
+  if (trying && !job.backup) await trying;
+  for (let v; !job.backup && !over() && canSpeak && (v = voice());) {
+    const now = job.pick ? job.pick(v) : job; if (!now) return;
+    try { return await browserCallout(now, v); }
+    catch (e) {
+      if (e.blocked) throw e;
+      console.warn(e); brokenVoice(v);
+      if (e.unsure) return;   // it may have been heard
+    }
+  }
+  if (over()) return;
+  await initialAudio;
+  if (over()) return;
+  if (!pack) throw Error("No voice: this browser cannot speak, and the backup voice is not downloaded yet");
+  await audioReady();
+  const now = job.pick ? job.pick(null) : job;
+  if (now?.parts) await playAnnouncement(now.parts, pack);
+  else if (now) await playPack(now, pack);
 }
 async function callout(job, age = 0) {
-  queue.push({job, at: job.text ? Infinity : performance.now() - age});
+  queue.push({job, at: job.text || job.pick ? Infinity : performance.now() - age});
   if (calling) return;
   calling = true;
   while (queue.length) {
-    const {job, at} = queue.shift(), c = prefs.callouts;
-    const stale = () => performance.now() - at > MAX_AGE_MS;
+    const {job, at} = queue.shift(), gen = hushed, over = () => performance.now() - at > MAX_AGE_MS || gen !== hushed;   // too old, or interrupted
     try {
-      if (stale() || (!job.text && !job.test && !c.on)) continue;
-      if (!job.backup && browserSpeaks()) {
-        try { await browserCallout(job); continue; }
-        catch (e) {
-          if (e.blocked) throw e;
-          console.warn(e); speechFailedAt = performance.now();
-          toast("The browser's voice failed. Using the backup voice."); renderPack();
-        }
-      }
-      await initialAudio;
-      if (stale()) continue;
-      if (!pack) throw Error("No voice: this browser cannot speak, and the backup voice is not downloaded yet");
-      await audioReady();
-      if (job.text) await playAnnouncement(job.parts, pack);
-      else await playPack(job, pack);
+      if (over() || (!job.text && !job.test && !prefs.callouts.on)) continue;
+      if (job.test || await myTurn(job.key)) await callOut(job, over);
     } catch (e) { voiceError(e); }
   }
   calling = false;
@@ -3162,7 +3328,94 @@ async function callout(job, age = 0) {
 function say(text, parts, {interrupt = false} = {}) {
   if (!canSpeak && !pack && !loadingPack) return;
   if (interrupt) { queue.length = 0; hush(); }
-  callout({text, parts});
+  callout({text, parts, key: `${roundKeyOf(session(), session().rounds.at(-1))}:${text}`});
+}
+// ---------- the start call ----------
+// "In less than 5.", and then the tone. The start is drawn between the format's earliest and latest delay. The call must be
+// over before the earliest start, and what it says must hold for the latest; and its words and its moment never depend on
+// the draw, so nobody learns the start from it. "Zero" is when the draw counts from:
+// - this page's own start: it adds to the delay it sends what the call needs, so that it ends before the earliest start.
+//   An earliest delay of 0 is drawn from 1 s, as zero is a little before the call ends;
+// - auto-start: the time the timer has told of, so the call can begin before it. The timer draws: with an earliest delay
+//   of 0 the call must end before zero, and the latest start is then further away than its number, so there is no call;
+// - a start from elsewhere: when the timer staged it, seen a poll later. The call is said if it still fits.
+// With a latest delay of 0 there is nothing to say.
+const SEE_MS = 400, SEE_GATE_MS = 1500;   // until this page sees its own start staged, also over the gate link
+const VOICE_LAG_MS = 250, CALL_GAP_MS = 200, OWN_MIN_S = 1;
+const TRIED_MS = 500;   // Start is the first tap: the voice is tried first, which took Chrome 0.4 to 1.2 s
+let startPlan = null, startCallT = 0;
+let autoCalled = null;   // {next}: the automatic start that was called
+let idleAt = 0;          // the timer's clock when it was last seen without a staged round
+const paces = new Map(), paceKey = v => `${voiceKey(v)}|${prefs.callouts.rate}`;   // how slow a voice is against the guess, once it has said a call
+const guessMs = text => 450 + 57 * text.length;
+const speechMs = (text, v) => VOICE_LAG_MS + guessMs(text) / prefs.callouts.rate * (paces.get(paceKey(v)) ?? 1);
+// The length of the pack's clips for these parts, or null when it lacks one: an older pack has no start call.
+function packMs(parts) {
+  const items = parts.flatMap(p => partClips(p, pack.meta.clips)).map(([k, gap]) => [pack.meta.clips[k], gap]);
+  return items.every(([span]) => span) ? items.reduce((ms, [[a, b], gap]) => ms + (b - a) * 1000 / prefs.callouts.rate + gap, 50) : null;
+}
+const callMs = ({text, parts}, v) => v ? speechMs(text, v) : packMs(parts);
+// The call should end here, counted from zero: after it, so that "less than" the latest delay is true, and with SLACK_MS to
+// spare before the earliest start when that is 2 s or more. Chrome's voice was seen to stall, and the page to see the
+// staged round, a second late.
+const SLACK_MS = 1200, callEnd = (min, soonest = 1000) => Math.min(Math.max(500, min * 1000 - CALL_GAP_MS - SLACK_MS), soonest);
+// The calls that would do, the best first. The last is for an older voice pack.
+function startCalls(final, heat, {delay_max: max}) {
+  if (!max) return [];
+  const call = {start: true, text: `In less than ${max}.`, parts: [["in_less", max]]};
+  const who = final ? {text: "Final.", parts: ["final"]} : heat ? {text: `Heat ${heat}.`, parts: []} : null;
+  return [...who ? [{start: true, text: `${who.text} ${call.text}`, parts: [...who.parts, ...call.parts]}] : [], call,
+    {...call, parts: [final ? "final_pilots_ready" : "pilots_ready"]}];
+}
+const canCall = () => prefs.callouts.on && (browserSpeaks() || !!pack);
+// How long the best call takes with the voice in use.
+function bestCallMs(calls) {
+  const v = canSpeak ? voice() : null;
+  for (const c of calls) { const ms = callMs(c, v); if (ms != null) return ms; }
+  return 0;
+}
+// Says the first call that is over by `end` (the timer's clock), or none. It does not wait for what is being said, which
+// the tone would cut off anyway.
+function callStart(calls, end, key) {
+  if (!calls.length) return;
+  queue.length = 0; if (calling) hush();
+  callout({key: `${key}:start`, pick: v => calls.find(c => { const ms = callMs(c, v); return ms != null && timerNow() + ms <= end; })});
+}
+const drawDelay = (min, max) => Math.round((min + Math.random() * (max - min)) * 1000);
+// Before this page's start is sent: its delay in ms, with room for the call before the draw. Null: no call.
+function planStartCall(final, f) {
+  startPlan = null;
+  if (!canCall()) return null;
+  const min = Math.max(OWN_MIN_S, f.delay_min), draw = drawDelay(min, Math.max(min, f.delay_max));
+  const heat = heatsOn() && !final ? heatName(prefs.heatNext) : null, ms = bestCallMs(startCalls(final, heat, f));
+  if (!ms) return null;
+  const soonest = (direct() ? SEE_MS : SEE_GATE_MS) + (trying ? TRIED_MS : 0) + ms, end = callEnd(min, soonest);
+  startPlan = {draw, min, end, at: performance.now()};
+  return draw + Math.round(soonest - end);
+}
+const callHeat = l => l && l !== calledHeat ? l : null;
+const lastEnd = (zero, min) => zero + min * 1000 - CALL_GAP_MS;
+// A round is staged: its call, unless auto-start has called it already.
+function callStaged(rd) {
+  const f = fmtNow(), plan = startPlan, heat = callHeat(lineupOf(rd)?.l), key = roundKeyOf(session(), rd);
+  const called = autoCalled && rd.start >= autoCalled.next && rd.start - autoCalled.next < (f.delay_max + 3) * 1000;
+  startPlan = autoCalled = calledHeat = null; clearTimeout(startCallT);
+  if (called) return;
+  if (plan && performance.now() - plan.at < RACE_SENT_MS) {
+    const calls = startCalls(rd.final, heat, f), zero = rd.start - plan.draw, begin = zero + plan.end - bestCallMs(calls);
+    startCallT = setTimeout(callStart, Math.max(0, begin - timerNow()), calls, lastEnd(zero, plan.min), key);
+  } else callStart(startCalls(rd.final, heat, f), lastEnd(idleAt, f.delay_min), key);
+}
+// Auto-start counts down to the time it stages a round: the call is timed to it. Set anew on every answer.
+function cueAutoCall(S) {
+  clearTimeout(startCallT);
+  const f = fmtNow();
+  if (S.next == null || autoCalled?.next === S.next || !f.delay_min) return;
+  const next = S.next, calls = () => startCalls(false, heatsOn() ? callHeat(heatName(prefs.heatNext)) : null, f);
+  startCallT = setTimeout(() => {
+    if (mode !== "race" || !canCall()) return;
+    autoCalled = {next}; callStart(calls(), lastEnd(next, f.delay_min), `${boot()}:${next}`);
+  }, Math.max(0, next + callEnd(f.delay_min) - bestCallMs(calls()) - timerNow()));
 }
 // Ten seconds before an automatic start: with heats which one, and who flies while that is quick to say.
 const MAX_NAMES_SAID = 4;
@@ -3183,7 +3436,8 @@ function announce(list) {
   const fastest = mode === "practice" && c.time ? practiceView().fastest : 0;
   for (const p of list) {
     const age = now - p.ms, seat = p.seat;
-    if (p.boot !== boot() || age > MAX_AGE_MS || !st?.slots?.[seat]?.on) continue;
+    if (p.boot !== boot() || age > MAX_AGE_MS || age > performance.now() || !st?.slots?.[seat]?.on) continue;   // or flown before this page was opened
+    const key = `${p.boot}:${seat}:${p.ms}`;
     if (mode === "race") {
       // Match the pass to its round even if this pass just ended the round.
       const rd = S.rounds.findLast(r => p.ms >= r.start && (r.end_ms == null || p.ms <= r.end_ms));
@@ -3193,15 +3447,15 @@ function announce(list) {
       const lapIdx = r.lapAt.findIndex(l => l.at === p.ms);
       if (lapIdx >= 0) {
         const ms = r.lapAt[lapIdx].ms, lapNum = lapIdx + 1;
-        const finished = r.done && lapNum === r.n;
-        const lastLap = !finished && rd.end_by === "laps" && rd.laps >= 2 && lapNum === rd.laps - 1;
-        callout({seat, id, name, lap: c.time ? lapNum : null, ms: c.time ? ms : null, fastest: c.time && r.isFast && r.best === ms, finished, lastLap}, age);
-      } else if (r.holeshotAt === p.ms) callout({seat, id, name, holeshot: true}, age);
+        const last = r.done && lapNum === r.n, finished = last && !viewFor(rd).rows.every(x => x.done || !x.in);   // the one that ends the race: "Race finished" says it
+        const lastLap = !last && rd.end_by === "laps" && rd.laps >= 2 && lapNum === rd.laps - 1;
+        callout({key, seat, id, name, lap: c.time ? lapNum : null, ms: c.time ? ms : null, fastest: c.time && r.isFast && r.best === ms, finished, lastLap}, age);
+      } else if (r.holeshotAt === p.ms) callout({key, seat, id, name, holeshot: true}, age);
     } else {
       const at = seatTimes(p.seat, sessionFrom(), p.ms);
       if (at.at(-1) !== p.ms) continue;
       const lap = at.length > 1 ? p.ms - at.at(-2) : 0, {id, name} = flyer(seat);
-      callout({seat, id, name, ms: c.time && lap && lap <= prefs.maxLap ? lap : null, fastest: !!lap && lap === fastest}, age);
+      callout({key, seat, id, name, ms: c.time && lap && lap <= prefs.maxLap ? lap : null, fastest: !!lap && lap === fastest}, age);
     }
   }
 }
@@ -3402,7 +3656,6 @@ let setPage = keepRead("setPage", true) || "pilots";   // the page open
 let setList = true;   // below 1000 px wide the list and a page take turns: the list first
 const setNarrow = matchMedia("(max-width:1000px)");
 setNarrow.addEventListener?.("change", () => $("setwrap")?.classList.toggle("list", setNarrow.matches && setList));
-const setIcon = d => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 // A page's picture in the list: what it is set to, where that can be drawn (who is on, the battery, the link).
 function pageIcon(id) {
   const p = power(), L = st?.link;
@@ -3410,7 +3663,7 @@ function pageIcon(id) {
     case "pilots": return st?.slots ? seatDots(upNow(), inAir()) : seatDots({});
     case "detect": return setIcon(`<path d="M3 18h4c3 0 3-12 5-12s2 12 5 12h4"/><path d="M3 11h4M17 11h4"/>`);
     case "race": return setIcon(`<path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>`);
-    case "callouts": return setIcon(`<path d="M11 5 6.5 9H3v6h3.5L11 19z"/>${prefs.callouts.on ? `<path d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/>` : `<path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>`}`);
+    case "callouts": return soundIcon(prefs.callouts.on);
     case "power": return battShown(p) ? `<span class="${online() ? "" : "si stale"}">${battMini(p)}</span>` : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
     case "link": return barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
     case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
@@ -3475,6 +3728,7 @@ function drawSettings() {
       <div id="detbox"></div></section>`)}
     ${page("race", raceSection())}
     ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device: keep the page open on the one with the speaker. Saved in this browser.</p>
+      <p class="note"><span id="speaks">${speaksNote()}</span> Another device with this page speaks too, and so does the ${direct() ? "base station's" : "timer's own"} page beside this one: switch voice callouts off there.</p>
       <div class="card">${srow("Voice callouts", "Race starts and finishes, and each lap.", sw(c.on, 'data-call="on"', "Voice callouts"))}
       <div class="dep">${srow("Say the lap time", "Off: only the name.", sw(c.time, 'data-call="time"', "Say the lap time"))}
       ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}</div></div>
@@ -3523,10 +3777,10 @@ function savingSection() {
 // The race format's quieter half; the panel beside the race board has the rest.
 function raceSection() {
   const S = session(), f = fmtNow();
-  if (S.reading) return `<section class="sec" id="s-start"><h2>Race</h2><p class="empty">${READING}</p></section>`;
+  if (S.reading) return `<section class="sec" id="s-start"><h2>Race</h2><p class="empty">${noChannelsYet()}</p></section>`;
   const num = (k, v, max, what, unit) => `<span class="inp num"><input type="number" min="0" max="${max}" step="1" value="${v}" data-rfmt="${k}" aria-label="${what}">${unit ? `<em>${unit}</em>` : ""}</span>`;
   return `<section class="sec" id="s-start"><h2>Race</h2><p>${S.local ? "Kept in this browser." : "Saved on the timer, the same for every phone."} Laps, minutes and rounds are set beside the race itself.</p>${S.local ? "" : `<p class="note bad" id="racelost" role="status">${esc(lostSay("race"))}</p>`}
-      ${group(srow("Start tone", "Sounds at a random moment after Start.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`),
+      ${group(srow("Start tone", "Sounds at a random moment after Start, once the callout is over.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`),
         S.local ? "" : srow("Shortest lap", "A pass sooner than this after the last one does not count.", num("min_lap_s", Math.round(f.min_lap_ms / 1000), 60, "Shortest lap", "s")))}
       <p class="note" id="racelock" hidden>Change these between rounds.</p></section>`;
 }
@@ -3680,8 +3934,8 @@ function systemSection() {
 }
 // ---------- firmware (base station + timer, kept in step) ----------
 // Both devices are published together in latest.json (firmware/tools/ota_publish.py). When both
-// have an update, the page updates the base station first, reloads into the new page, and then
-// updates the timer over the gate link. Either device can also be updated on its own or from a file.
+// have an update, the page updates the timer over the gate link and then the base station, and
+// reloads into the new page. Either device can also be updated on its own or from a file.
 const PUBLISHED = "https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/";
 // The timer update's steps (Updater::Step) in five the page shows, each with about how long it takes (s):
 // a small change took 27 s in all, a whole image about 2 minutes.
@@ -3695,11 +3949,14 @@ const upTakesS = (bytes, weak) => UP_PHASES.reduce((a, x) => a + x[2], 0) + upSe
 const UP_DOING = ["Preparing", "Connecting", "Sending", "Installing", "Finishing"];
 const ST_BACK_MS = 90000;   // the base station back after its restart, or the update counts as failed
 const ST_RATE = 60000;      // bytes a second an upload to the base station takes, flash writes counted
-const CHAIN_WAIT_MS = 30000;   // after the base station restarts, how long to wait for the timer to answer
-const CHAIN_TTL_MS = 5 * 60 * 1000;
+const CHAIN_WAIT_MS = 60000;   // after the base station restarts, how long to wait for the timer to answer
+const CHAIN_TTL_MS = 10 * 60 * 1000;
+const CHAIN_AGAIN_MS = 3000;   // what failed while it waits is tried again this soon
 let ota = null, otaFailed = false, otaT = 0;   // GET /api/ota, polled
+let modemOld = false;                          // the base station's modem says a version too old for updates
 let otaIn = false;                             // a poll is out: the one running schedules the next
 let pub = null, pubWhy = "Asking GitHub…";     // latest.json, or why there is none
+let pubIn = false;                             // latest.json is on its way
 let pubChecking = false;                       // manual Check in flight
 let upBusy = null;                             // timer action in flight: {what, pct}
 let stBusy = null;                             // base station action in flight: {what: download|upload|restart, pct, id, at}
@@ -3711,9 +3968,13 @@ let pubAt = 0;                                 // when latest.json was last aske
 let upAt = {k: -1, ms: 0};                     // the timer phase running, and since when (this page's clock)
 let upSeen = -1e9;                             // when an update last ran: the timer restarts for a while after it
 let upLeft = null;                             // the time left shown, eased so it does not jump about
-// Paired update (base station first, then timer): survives the reload after the base station restarts.
-let fwChain = null;   // {step: "station"|"wait"|"timer", version, timerId, stationVersion, resumedAt, waitAt, stS, tmS}
-let stJustUpdated = null;   // version text, set once after a standalone base station update reload
+// Both devices, one press. The timer first: its new firmware is kept only once the base station has heard it, so
+// the base station follows when the pair is known to work. The other way round only when it must be (stationFirst);
+// that one goes on after the reload, and so does one that a page from before began.
+let fwChain = null;   // {tmFirst, step: "station"|"wait"|"timer", began, version, timerId, stationVersion, resumedAt, waitAt, stS, tmS, pub, why, againAt}
+let fwRest = null;    // one that stopped before the timer got its update: its button goes on with it
+let stJustUpdated = null;   // version text, set once after a base station update's reload
+let stBoth = null;          // the timer's build when that was the second of both
 const build = id => id ? id.slice(0, 8) : "";
 const upSecs = s => s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 6) / 10} min`;
 const upAbout = s => s < 10 ? "a few seconds" : s < 60 ? `about ${Math.ceil(s / 5) * 5} s` : `about ${Math.ceil(s / 30) / 2} min`;
@@ -3749,6 +4010,7 @@ function fwMismatch() {
   return null;
 }
 // The published timer firmware requires a newer base station protocol than the one running now.
+const stationFirst = () => tmNeedsStationFirst() || stn?.package_room < tmPackage().bytes;
 const tmNeedsStationFirst = () => !!(pub && stn?.firmware && (pub.min_station_protocol || 1) > stProto());
 const stDiff = () => !!(stn?.firmware && pub?.station && stn.firmware.id !== pub.station.id);
 const stNeeds = () => !!(stDiff() && cmpVersion(stn.firmware.version, pub.station.version) < 0);
@@ -3780,7 +4042,7 @@ function upOutcome() {
 // The timer runs the base station's package for good.
 const upKept = () => { const t = ota?.timer; return !!t && t.id === ota.package?.id && !t.update_mode && !t.on_trial; };
 function saveChain(c) {
-  fwChain = c;
+  fwChain = c; fwRest = null;
   keepWrite("fwChain", c ? JSON.stringify(c) : null, true);
 }
 // Restore a paired update that just reloaded after the base station restarted, or a standalone notice.
@@ -3789,14 +4051,15 @@ function saveChain(c) {
     const raw = keepRead("fwChain", true);
     if (raw) {
       const c = JSON.parse(raw);
-      if (c?.step === "wait" && Date.now() - c.resumedAt < CHAIN_TTL_MS) {
-        fwChain = {...c, waitAt: performance.now()};
+      if ((c?.step === "wait" || c?.step === "timer") && Date.now() - c.resumedAt < CHAIN_TTL_MS) {
+        fwChain = {...c, step: "wait", waitAt: performance.now(), againAt: 0};
+        if (c.pub) pub = c.pub;   // what the update began with: GitHub may be out of reach just now
         view = "settings";
       } else keepWrite("fwChain", null, true);
     }
   } catch (e) { keepWrite("fwChain", null, true); }
   const v = keepRead("stUpdated", true);
-  if (v) { keepWrite("stUpdated", null, true); stJustUpdated = v; setTimeout(() => toast(`The base station now runs ${v}`), 800); }
+  if (v) { keepWrite("stUpdated", null, true); stJustUpdated = v; stBoth = keepRead("stBoth", true); keepWrite("stBoth", null, true); setTimeout(() => toast(`${stBoth ? "Both now run" : "The base station now runs"} ${v}`), 800); }
 }
 function updateSection() {
   return `<section class="sec" id="s-update"><h2>Firmware</h2>
@@ -3808,12 +4071,12 @@ function updateSection() {
       <details class="deep" id="uplogbox"><summary>Log</summary><pre class="uplog" id="uplog"></pre></details>
       <details class="deep" id="fwmanual"><summary>Individual updates &amp; files</summary>
         <div class="fwmanual" id="fwmanualbtns"></div>
-        <p class="note" style="margin-top:4px">Signed packages only. When updating both from files, flash the base station first.</p>
+        <p class="note" style="margin-top:4px">Signed packages only. When updating both from files, send the timer's first.</p>
         <label class="upfile">Base station, <b>basestation/station/.pio/build/s3/station.c5u</b><input type="file" id="stfile" accept=".c5u,application/octet-stream"></label>
         <label class="upfile">Timer, <b>firmware/.pio/build/c5laptimer/update.c5u</b><input type="file" id="upfile" accept=".c5u,application/octet-stream"></label></details>
       <details class="deep"><summary>How it works</summary>
-        <ol class="how"><li>When both have an update, the base station updates first and restarts.</li>
-          <li>The page reconnects and sends the timer's firmware over a faster gate link.</li>
+        <ol class="how"><li>When both have an update, the timer goes first. The base station follows once the new timer firmware has answered it.</li>
+          <li>The timer's firmware goes over a faster gate link. The page reloads when the base station has restarted.</li>
           <li>Each device keeps the new firmware only after it starts and answers; otherwise the old one comes back by itself.</li></ol></details></section>`;
 }
 // Where the timer update is: the phase, how far into it (0–1), and how far overall (0–1).
@@ -3861,35 +4124,35 @@ function upHero() {
   const hero = (label, word, cls, line, pct = null, right = "") => `<div class="pb-top"><span>${label}</span><b class="t ${cls}">${word}</b></div>
       <div class="pbar ${pct == null ? "off" : cls === "good" ? "chg" : cls === "bad" ? "low" : ""}"><i style="width:${(100 * Math.min(1, pct || 0)).toFixed(1)}%"></i></div>
       <div class="pb-line"><span>${line}</span><span class="t">${right}</span></div>`;
-  const pair = !!fwChain;
-  const stShare = pair ? (fwChain.stS || 20) / ((fwChain.stS || 20) + (fwChain.tmS || 45)) : 1;
+  const pair = !!fwChain, tmFirst = !!fwChain?.tmFirst, stS = fwChain?.stS || 20, tmS = fwChain?.tmS || 45, share = (tmFirst ? tmS : stS) / (stS + tmS);
+  // One device's own progress and time left, as a part of both.
+  const part = (f, second) => !pair ? f : second ? share + (1 - share) * f : share * f;
   // 1. Base station updating (alone or step 1 of a paired update)
   if (stBusy) {
-    const sp = stProgress(), all = pair ? sp.all * stShare : sp.all;
-    const left = pair ? sp.left + (fwChain.tmS || 45) : sp.left;
+    const sp = stProgress(), left = pair && !tmFirst ? sp.left + tmS : sp.left;
     const word = stBusy.what === "download" ? "Downloading" : stBusy.what === "upload" ? `Sending ${stBusy.pct || 0} %` : "Restarting";
-    const line = pair ? "Step 1: updating the base station, then the timer. Don't unplug either."
+    const line = pair && !tmFirst ? "Step 1: updating the base station, then the timer. Don't unplug either."
       : stBusy.what === "restart" ? "The page reloads by itself once the base station is back." : "Keep the base station plugged in.";
-    return hero(pair ? "Base station · 1 of 2" : "Base station", word, "", line, all, `${upAbout(left)} left`);
+    return hero(pair ? `Base station · ${tmFirst ? 2 : 1} of 2` : "Base station", word, "", line, part(sp.all, tmFirst), `${upAbout(left)} left`);
   }
-  // 2. Paired update: base station just restarted, waiting for the timer to reconnect
+  // 2. Both: waiting for the timer to be there, after the base station's restart or before it began
+  const tmLabel = pair ? `Timer · ${tmFirst ? 1 : 2} of 2` : "Timer", tmLine = tmFirst ? "Step 1: updating the timer, then the base station. Don't unplug either." : "Don't unplug the timer or the base station.";
   if (fwChain?.step === "wait") {
-    return hero("Timer · 2 of 2", "Waiting for timer", "",
-      `Base station updated to ${esc(fwChain.stationVersion)}. Waiting for the gate link to update the timer.`, stShare,
-      `${upAbout(fwChain.tmS || 45)} left`);
+    return hero(tmLabel, "Waiting for timer", "",
+      `${tmFirst ? "" : `Base station updated to ${esc(fwChain.stationVersion)}. `}${chainLack()?.[0] || "Trying again in a moment."}`, part(0, !tmFirst),
+      `${upAbout(tmFirst ? tmS + stS : tmS)} left`);
   }
   // 3. Timer updating (alone or step 2 of a paired update)
   if (o?.active || upBusy) {
     if (upBusy && !o?.active) {
       const word = upBusy.what === "download" ? "Downloading" : upBusy.what === "upload" ? `Uploading ${upBusy.pct || 0} %` : upBusy.what === "cancel" ? "Cancelling" : "Starting";
       const f = upBusy.what === "upload" ? .05 + .05 * (upBusy.pct || 0) / 100 : .04;
-      return hero(pair ? "Timer · 2 of 2" : "Timer", word, "", "Don't unplug the timer or the base station.", pair ? stShare + (1 - stShare) * f : f);
+      return hero(tmLabel, word, "", tmLine, part(f, !tmFirst));
     }
     const p = upProgress(), sending = p.k === 2 && sd?.total;
     upLeft = upLeft == null || p.left > upLeft * 1.3 ? p.left : Math.min(upLeft, upLeft + (p.left - upLeft) * .3);
-    const label = pair ? "Timer · 2 of 2" : p.k >= 0 ? `Step ${p.k + 1} of 5` : "Updating";
-    const all = pair ? stShare + (1 - stShare) * p.all : p.all;
-    return hero(label, sending ? `Sending ${Math.floor(100 * p.f)} %` : UP_DOING[p.k] || "Updating", "", "Don't unplug the timer or the base station.", all, `${upAbout(upLeft)} left`);
+    const label = pair ? tmLabel : p.k >= 0 ? `Step ${p.k + 1} of 5` : "Updating";
+    return hero(label, sending ? `Sending ${Math.floor(100 * p.f)} %` : UP_DOING[p.k] || "Updating", "", tmLine, part(p.all, !tmFirst), `${upAbout(tmFirst ? upLeft + stS : upLeft)} left`);
   }
   upLeft = null;
   // 4. Recent completion or failure
@@ -3907,7 +4170,7 @@ function upHero() {
       : t.on_trial ? `The timer tries ${upVersion(t)} and keeps it once it has run a while.` : `Nothing changed: the timer runs ${was} as before.`;
     return hero("Update", o.error === "cancelled" ? "Cancelled" : "Not updated", "check", line);
   }
-  if (stJustUpdated && stUpToDate() && tmUpToDate()) {
+  if (stJustUpdated && (stBoth ? (!t || t.id === stBoth) && !fwHasUpdate() : stUpToDate() && tmUpToDate())) {
     return hero("Firmware", "Updated", "good", `Both the base station and the timer now run ${esc(stJustUpdated)}.`, 1);
   }
   // 5. Initial loading
@@ -3923,7 +4186,7 @@ function upHero() {
   const sn = stNeeds(), tn = upNewer(), ver = vShort((tn ? pub : ps)?.version);
   if (sn && tn) {
     if (!o.link || !t) return hero("Both devices", "Update available", "", `${ver} is ready. Update base station now, timer once it is on.`);
-    return hero("Both devices", "Update available", "", `${ver} updates both: base station first, then timer.`);
+    return hero("Both devices", "Update available", "", `${ver} updates both: ${stationFirst() ? "base station first, then timer" : "timer first, then base station"}.`);
   }
   if (sn) {
     const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? "The timer does not answer." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
@@ -3935,7 +4198,8 @@ function upHero() {
     return hero("Timer", "Update available", "", `Only the timer. ${extra}`);
   }
   // 9. Up to date / test builds / offline / no timer
-  if (!o.modem_ok) return hero("Firmware", "Modem too old", "bad", "Flash the radio modem over USB first.");
+  if (modemOld) return hero("Firmware", "Modem too old", "bad", "Flash the radio modem over USB first.");
+  if (!o.modem_ok) return hero("Firmware", "Asking…", "wait", "Waiting for the base station's radio modem.");
   if (stUpToDate() && tmUpToDate()) return hero("Firmware", "Up to date", "good", `Both run the newest version.`);
   if (tmUpToDate() && !ps) return hero("Timer", "Up to date", "good", `Timer runs ${vShort(pub.version)}.`);
   if (stTest() || tmTest()) {
@@ -4073,15 +4337,18 @@ function fwStepper() {
   const p = o && o.step !== "idle" ? upProgress() : {phases: UP_PHASES.map(([name]) => ({name, state: "pending"})), k: -1, f: 0};
   const timerItems = p.phases.map((x, k) => ({name: x.name, state: x.state, f: k === p.k ? p.f : 0}));
   if (!pair) return {cls: "", items: timerItems};
-  if (stBusy) {
-    const sp = stProgress();
-    return {cls: "pair", items: [{name: "Base station", state: "active", f: sp.all}, ...UP_PHASES.map(([name]) => ({name, state: "pending", f: 0}))]};
-  }
+  // Both: the base station is one step beside the timer's five, before or after them.
+  const tmFirst = !!fwChain.tmFirst, all = state => UP_PHASES.map(([name]) => ({name, state, f: 0}));
+  const both = (station, timer) => ({cls: "pair", items: tmFirst ? [...timer, station] : [station, ...timer]});
+  const station = (state, f) => ({name: "Base station", state, f});
+  if (stBusy) return both(station("active", stProgress().all), all(tmFirst ? "done" : "pending"));
+  const other = station(tmFirst ? "pending" : "done", tmFirst ? 0 : 1);
   if (fwChain.step === "wait") {
-    const wf = Math.min(.7, (performance.now() - (fwChain.waitAt || performance.now())) / 15000);
-    return {cls: "pair", items: [{name: "Base station", state: "done", f: 1}, {name: "Prepare", state: "active", f: wf}, ...UP_PHASES.slice(1).map(([name]) => ({name, state: "pending", f: 0}))]};
+    const wf = Math.min(.7, (performance.now() - (fwChain.waitAt || performance.now())) / 15000), items = all("pending");
+    items[0] = {...items[0], state: "active", f: wf};
+    return both(other, items);
   }
-  return {cls: "pair", items: [{name: "Base station", state: "done", f: 1}, ...timerItems]};
+  return both(other, timerItems);
 }
 function syncFwDots() {
   const show = !direct() && !updating() && (fwHasUpdate() || !!fwMismatch());
@@ -4109,6 +4376,9 @@ function renderUpdate() {
   const getPub = !!(pub && t && t.id !== pub.id && o?.package?.id !== pub.id);
   const canBoth = !!(canSt && pub && tmReady() && t.id !== pub.id);
   const verb = (stTest() || tmTest()) && !fwHasUpdate() ? "Return" : "Update";
+  // A chain that stopped goes on with the timer, unless that has its firmware by now or GitHub has another.
+  const rest = !active && fwRest && t?.id !== fwRest.timerId && (!pub || pub.id === fwRest.timerId);
+  if (upMsg?.held && !held) upMsg = rest ? {text: `Base station updated to ${fwRest.stationVersion}. The timer is next.`, cls: ""} : null;
   let btns = "";
   if (stBusy) {
     const lbl = ({download: "Downloading…", upload: `Sending ${stBusy.pct || 0} %`, restart: "Restarting…"})[stBusy.what];
@@ -4125,6 +4395,8 @@ function renderUpdate() {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}>Continue</button><button class="btn" data-act="upcancel">Stop</button>`;
   } else if (failed && pkgFits && !canSt) {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}>Try again</button>`;
+  } else if (rest) {
+    btns = `<button class="btn dark" data-act="fwgo" ${held || modemOld ? "disabled" : ""}><span class="t">Update timer to ${fwRest.version}</span></button>`;
   } else if (canBoth && ((stNeeds() && upNewer()) || (stTest() && tmTest()))) {
     const ver = vShort(pub.version);
     btns = `<button class="btn dark" data-act="fwboth" ${held ? "disabled" : ""}><span class="t">${verb} both to ${ver}</span></button>`;
@@ -4150,7 +4422,7 @@ function renderUpdate() {
   morph($("fwmanualbtns"), mbtns);
   // Under the button: why a race holds it, why an update stopped, or status note.
   const why = failed && o.error !== "cancelled" ? `${esc((o.error || "it stopped").replace(/^./, c => c.toUpperCase()))}. ` : "";
-  const note = upMsg || (held && btns ? {text: held, cls: ""} : failed ? {text: `${why}${o.resumable ? "Continue goes on where it stopped." : "Try again, or keep using the timer as it is."}`, cls: ""} : null);
+  const note = upMsg || (held && btns ? {text: held, cls: ""} : failed ? {text: `${why}${stNeeds() ? "The base station is left as it is. " : ""}${o.resumable ? "Continue goes on where it stopped." : "Try again, or keep using the timer as it is."}`, cls: ""} : null);
   const n = $("upnote");
   n.textContent = note?.text || ""; n.className = `note ${note?.cls || ""}`;
   $("uplogbox").open = upLogOpen;
@@ -4163,52 +4435,81 @@ function renderUpdate() {
 }
 // Continue step 2 of a paired update once the restarted base station hears the timer again.
 function tickChain() {
-  if (!fwChain || fwChain.step !== "wait") return;
-  if (!pub && !pubAt) lookPublished();
-  const o = ota, t = o?.timer;
-  if (t && t.id === fwChain.timerId && !t.on_trial) {
-    const v = fwChain.version;
+  const c = fwChain, t = ota?.timer;
+  if (c?.step !== "wait") return;
+  if (pub?.id !== c.timerId && Date.now() - pubAt > CHAIN_AGAIN_MS) lookPublished();
+  if (t && t.id === c.timerId && !t.on_trial && !ota.active) {
+    if (c.tmFirst) return chainStation();
     saveChain(null);
-    upMsg = {text: `Both the base station and the timer now run ${v}.`, cls: "ok"};
-    renderUpdate();
-    return;
+    upMsg = {text: `Both the base station and the timer now run ${c.version}.`, cls: "ok"};
+    return renderUpdate();
   }
+  if (ota?.active && ota.package?.id === c.timerId) return saveChain({...c, step: "timer", began: true});   // it runs: the page was reloaded, or only the answer was lost
+  if (c.began && ota?.step === "failed") return saveChain(null);   // it ended while the page was away
   const held = updateBlock();
-  if (held || (o && !o.modem_ok)) {
-    const why = held || "the base station's modem is too old";
-    const sv = fwChain.stationVersion;
-    saveChain(null);
-    upMsg = {text: `Base station updated to ${sv}. Timer update paused: ${why}`, cls: ""};
-    renderUpdate();
-    return;
-  }
-  if (tmReady() && pub && pub.id === fwChain.timerId && !tmNeedsStationFirst()) {
-    saveChain({...fwChain, step: "timer"});
-    upGet();
-    return;
-  }
-  if (performance.now() - (fwChain.waitAt || 0) > CHAIN_WAIT_MS) {
-    const sv = fwChain.stationVersion;
-    saveChain(null);
-    upMsg = {text: `Base station updated to ${sv}. The timer did not answer in time: turn it on and press Update timer when ready.`, cls: ""};
-    renderUpdate();
-  }
+  if (held || modemOld) return chainStop(`Timer update paused: ${held || "the base station's modem is too old."}`, "", !!held);
+  const lack = chainLack();
+  if (!lack && performance.now() >= c.againAt) {
+    saveChain({...c, step: "timer", began: true});
+    if (ota.package?.id === pub.id) upStart(); else upGet();
+  } else if (performance.now() - c.waitAt > CHAIN_WAIT_MS) chainStop(lack ? lack[1] : c.why);
+}
+// What a waiting chain still lacks: [what the page says meanwhile, the reason to give when the time is up], or null.
+// After its start the base station hears its modem first, then the timer, then the race.
+function chainLack() {
+  if (!st || !stn || !ota || otaFailed) return ["Waiting for it to answer.", "It does not answer now."];
+  if (!ota.modem_ok) return ["Waiting for its radio modem.", "Its radio modem did not answer."];
+  if (!ota.link) return ["Waiting for the gate link to update the timer.", "The timer did not answer: turn it on and bring it closer."];
+  if (!ota.timer || ota.timer.on_trial) return ["Asking the timer what it runs.", "The timer did not say which firmware it keeps."];
+  if (reading) return ["Reading the race from the timer.", "The race could not be read from the timer."];
+  if (pub?.id !== fwChain.timerId) return ["Trying to reach GitHub.", pub ? "GitHub has another version now." : `${pubWhy}.`];
+  return tmNeedsStationFirst() ? ["The timer's update needs a newer base station.", "The timer's update needs a newer base station."] : null;
+}
+// The chain ends before the timer has its update: say why. With the base station done, the button goes on with the timer.
+function chainStop(why, cls = "", held = false) {
+  const c = fwChain;
+  saveChain(null); if (!c.tmFirst) fwRest = c;
+  upMsg = {text: c.tmFirst ? `${why} Nothing was updated.` : `Base station updated to ${c.stationVersion}. ${why}`, cls, held};
+  renderUpdate();
+}
+// A step failed in a way that can pass: the chain waits and tries it again.
+const chainAgain = why => saveChain({...fwChain, step: "wait", began: false, why, againAt: performance.now() + CHAIN_AGAIN_MS});
+const newChain = (step, tmFirst) => ({tmFirst, step, version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(pub.station.version),
+  stS: stEstS(), tmS: tmEstS(), pub, resumedAt: Date.now(), waitAt: performance.now(), againAt: 0});
+function fwBoth() {
+  if (stationFirst()) return stGet(true);
+  upMsg = null; stJustUpdated = null;
+  saveChain(newChain("wait", true)); tickChain(); renderUpdate();
+}
+// The timer runs its new firmware for good: now the base station.
+function chainStation() { saveChain({...fwChain, step: "station"}); stGet(true); }
+function chainGo() {
+  upMsg = null;
+  saveChain({...fwRest, step: "wait", waitAt: performance.now(), againAt: 0, resumedAt: Date.now()});
+  tickChain(); renderUpdate(); otaPoll();
+}
+// GET /api/ota. Until the modem has answered after a start, modem_ok is false and its text is empty: not known, not too old.
+async function askOta() {
+  const named = !!st?.link?.modem;
+  ota = await api("/api/ota");
+  otaFailed = false; modemOld = named && !ota.modem_ok;
 }
 // The update's state from the base station, and GitHub's newest when it is due.
 async function otaRead() {
   if (!stn && !stnBusy) loadStation();
-  // GitHub again each minute while settings are open, else each half hour: a release shows up without a reload
-  if (Date.now() - pubAt > (view === "settings" ? 60000 : 30 * 60000)) lookPublished(false);
-  try { ota = await api("/api/ota"); otaFailed = false; } catch (e) { otaFailed = true; }
+  // GitHub again each minute while settings are open (sooner while it was out of reach), else each half hour: a release shows up without a reload
+  if (!fwChain && Date.now() - pubAt > (view !== "settings" ? 30 * 60000 : pubWhy === "Could not reach GitHub" ? 10000 : 60000)) lookPublished(false);
+  try { await askOta(); } catch (e) { otaFailed = true; }
   if (ota?.active) { upSeen = performance.now(); upSawFor = ota.package?.id; }
   if (ota && ota.step !== "done" && ota.step !== "failed") upEndFor = undefined;
   else if (ota && upEndFor === undefined) upEndFor = ota.package?.id;
   if (upBusy?.what === "start" && (ota?.active || ota?.step === "failed")) upBusy = null;
   if (upBusy?.what === "cancel" && !ota?.active && !ota?.resumable) upBusy = null;
   if (fwChain?.step === "timer" && !upBusy && ota && !ota.active && (ota.step === "done" || ota.step === "failed")) {
-    const sv = fwChain.stationVersion;
-    saveChain(null);
-    if (ota.step === "failed") upMsg = {text: `Base station now runs ${sv}. Timer stayed on its previous firmware: ${ota.error || "update stopped"}.`, cls: ""};
+    const sv = fwChain.stationVersion, {tmFirst} = fwChain;
+    if (ota.step === "failed" || !tmFirst) saveChain(null);
+    else if (ota.timer?.id === fwChain.timerId && !ota.timer.on_trial) chainStation();
+    if (ota.step === "failed" && !tmFirst) upMsg = {text: `Base station now runs ${sv}. Timer stayed on its previous firmware: ${ota.error || "update stopped"}.`, cls: ""};
   }
   tickChain();
   renderUpdate();
@@ -4217,14 +4518,15 @@ async function otaPoll() {
   clearTimeout(otaT);
   if (otaIn) return;
   otaIn = true;
-  try { if (st && !direct()) await otaRead(); } catch (e) { console.error(e); }   // a fault in drawing it ends no polling
+  try { if ((st || fwChain) && !direct()) await otaRead(); } catch (e) { console.error(e); }   // a fault in drawing it ends no polling
   otaIn = false;
   // Soon while the page has no state yet, an update or chain runs, or the station still asks the timer what it runs.
   otaT = setTimeout(otaPoll, !st ? 300 : ota?.active || upBusy || fwChain || (view === "settings" && ota?.link && !ota.timer) ? 500
     : view === "settings" || ota?.resumable ? 2000 : 15000);
 }
 async function lookPublished(manual = false) {
-  pubAt = Date.now();
+  if (pubIn && !manual) return;
+  pubAt = Date.now(); pubIn = true;
   if (manual) { pubChecking = true; upMsg = null; renderUpdate(); }
   let ok = false;
   try {
@@ -4234,9 +4536,10 @@ async function lookPublished(manual = false) {
     else if (!r.ok) throw new Error();
     else { pub = await r.json(); pubWhy = ""; ok = true; }
   } catch (e) { if (!pub) pubWhy = "Could not reach GitHub"; }   // a newest already read stays: it was true a minute ago
+  pubIn = false;
   if (manual) {
     if (!direct()) {
-      try { ota = await api("/api/ota"); otaFailed = false; } catch (e) {}
+      try { await askOta(); } catch (e) {}
       try { stn = await api("/api/station"); } catch (e) {}
     }
     pubChecking = false;
@@ -4254,7 +4557,7 @@ function sendPackage(file) {
     x.upload.onprogress = ev => { if (ev.lengthComputable) { upBusy = {what: "upload", pct: Math.floor(100 * ev.loaded / ev.total)}; renderUpdate(); } };
     x.onloadend = () => {
       let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* below */ }
-      if (j?.ok) resolve(); else reject(new Error(j?.error ? `The base station refused it: ${j.error}` : "The upload did not finish. Try again."));
+      if (j?.ok) resolve(); else reject(j?.error ? Object.assign(new Error(`The base station refused it: ${j.error}`), {refused: true}) : new Error("The upload did not finish. Try again."));
     };
     const fd = new FormData(); fd.append("package", file, file.name || "update.c5u");
     upBusy = {what: "upload", pct: 0}; renderUpdate();
@@ -4265,8 +4568,8 @@ async function upStart() {
   upBusy = {what: "start"}; upMsg = null; renderUpdate();
   try { await api("/api/ota", "action=start"); } catch (e) {
     upBusy = null;
-    if (fwChain?.step === "timer") saveChain(null);
-    upMsg = {text: `${e.message.replace(/^./, c => c.toUpperCase())}.`, cls: "bad"};
+    const why = `${e.message.replace(/^./, c => c.toUpperCase())}.`;
+    if (fwChain) chainAgain(why); else upMsg = {text: why, cls: "bad"};
   }
   otaPoll();
 }
@@ -4281,13 +4584,13 @@ async function upGet() {
     const blob = await r.blob();
     if (blob.size !== p.bytes) throw new Error("The download came out the wrong size. Try again.");
     await sendPackage(new File([blob], "update.c5u"));
-    ota = await api("/api/ota");
+    await askOta();
     if (ota.package?.id !== pub.id) throw new Error("The base station holds another package than the one sent.");
   } catch (e) {
     upBusy = null;
-    const sv = fwChain?.stationVersion;
-    if (fwChain) saveChain(null);
-    upMsg = {text: sv ? `Base station updated to ${sv}. Timer update could not start: ${e.message}` : e.message, cls: "bad"};
+    if (!fwChain) upMsg = {text: e.message, cls: "bad"};
+    else if (e.refused) chainStop(`Timer update could not start: ${e.message}`, "bad");
+    else chainAgain(e.message);
     renderUpdate(); return;
   }
   upStart();
@@ -4304,12 +4607,6 @@ async function upCancel() {
   try { await api("/api/ota", "action=cancel"); } catch (e) { upBusy = null; upMsg = {text: e.message, cls: "bad"}; }
   otaPoll();
 }
-function fwCancelChain() {
-  const sv = fwChain?.stationVersion;
-  saveChain(null);
-  upMsg = {text: sv ? `Base station now runs ${sv}. Timer update cancelled.` : "Timer update cancelled.", cls: ""};
-  renderUpdate();
-}
 // A package's first manifest: the image's ELF id and version, or null (not a package).
 async function stPeek(file) {
   const b = new Uint8Array(await file.slice(0, 8 + 196).arrayBuffer());
@@ -4317,7 +4614,7 @@ async function stPeek(file) {
   const hex = [...b.slice(8 + 92, 8 + 100)].map(x => x.toString(16).padStart(2, "0")).join("");
   return {id: hex, version: new TextDecoder().decode(b.slice(8 + 100, 8 + 132)).replace(/\0.*$/s, "")};
 }
-async function stSend(file, chainAfter = false) {
+async function stSend(file) {
   const peek = await stPeek(file);
   if (!peek) throw new Error("That is not an update package.");
   if (peek.id === stn?.firmware?.id) throw new Error(`The base station already runs ${vShort(peek.version)}.`);
@@ -4340,11 +4637,12 @@ async function stSend(file, chainAfter = false) {
     renderUpdate();
     let s = null; try { s = await api("/api/station"); } catch (e) { continue; }
     if (s.firmware?.id === peek.id) {
-      if (chainAfter && pub) {
-        saveChain({step: "wait", version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(peek.version),
-          stS: stEstS(), tmS: tmEstS(), resumedAt: Date.now()});
-      } else {
-        keepWrite("stUpdated", vShort(peek.version), true);
+      const c = fwChain;
+      // Kept for the page that comes, not begun here: this one goes on until the base station has answered with it.
+      if (c && !c.tmFirst) keepWrite("fwChain", JSON.stringify({...c, step: "wait", resumedAt: Date.now()}), true);
+      else {
+        saveChain(null);
+        keepWrite("stUpdated", vShort(peek.version), true); keepWrite("stBoth", c?.timerId || (tmUpToDate() && peek.id === pub.station?.id ? pub.id : null), true);
       }
       if (location.hash !== "#update") history.replaceState(null, "", `${location.pathname}${location.search}#update`);
       location.reload();
@@ -4354,9 +4652,9 @@ async function stSend(file, chainAfter = false) {
   }
   throw new Error("The base station has not come back. Check its USB cable or power.");
 }
-async function stGet(chainAfter = false) {
+async function stGet(both = false) {
   upMsg = null; stJustUpdated = null;
-  if (chainAfter) fwChain = {step: "station", version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(pub.station.version), stS: stEstS(), tmS: tmEstS()};
+  if (both && !fwChain) fwChain = newChain("station", false);
   stBusy = {what: "download"}; renderUpdate();
   try {
     const ps = pub.station;
@@ -4365,13 +4663,16 @@ async function stGet(chainAfter = false) {
     if (!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a few minutes.`);
     const blob = await r.blob();
     if (blob.size !== ps.bytes) throw new Error("The download came out the wrong size. Try again.");
-    await stSend(new File([blob], "station.c5u"), chainAfter);
-  } catch (e) { stBusy = null; if (chainAfter) saveChain(null); upMsg = {text: e.message, cls: "bad"}; renderUpdate(); }
+    await stSend(new File([blob], "station.c5u"));
+  } catch (e) {
+    const c = fwChain; stBusy = null; saveChain(null);
+    upMsg = {text: `${c?.tmFirst ? `The timer now runs ${c.version}. The base station was not updated: ` : ""}${e.message}`, cls: "bad"}; renderUpdate();
+  }
 }
 async function stFile(file) {
   if (!file) return;
   upMsg = null; stJustUpdated = null;
-  try { await stSend(file, false); } catch (e) { stBusy = null; upMsg = {text: e.message, cls: "bad"}; renderUpdate(); }
+  try { await stSend(file); } catch (e) { stBusy = null; upMsg = {text: e.message, cls: "bad"}; renderUpdate(); }
 }
 const langName = (() => { try { const d = new Intl.DisplayNames(["en"], {type: "language"}); return l => d.of(l.replace("_", "-")); } catch (e) { return l => l; } })();
 function renderVoices() {
@@ -4646,7 +4947,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) poll
 document.addEventListener("click", e => {
   const t = e.target, d = s => t.closest(s);
   let el;
-  if (!$("snd").hidden) { unlockAudio(); $("snd").hidden = true; if (d("#snd")) return tone(880, 120, .1); }   // any tap lets the browser play
+  if (d("#snd")) return tapSound(tookSpeech);
+  if (soundBlocked) { unlockAudio(); soundBlocked = false; drawSound(); }   // any tap lets the browser play
   if (!d("#dock")) leavePop();
   if (rulesOpen && !d(".rules")) closeRules();
   if ((el = d("[data-racepop]"))) return openRacePop(racePop === el.dataset.racepop ? null : el.dataset.racepop);
@@ -4713,11 +5015,12 @@ document.addEventListener("click", e => {
     else if (a === "upstart") upStart();
     else if (a === "upget") upGet();
     else if (a === "upcancel") upCancel();
-    else if (a === "fwcancel") fwCancelChain();
+    else if (a === "fwcancel") chainStop("Timer update cancelled.");
+    else if (a === "fwgo") chainGo();
     else if (a === "upnotes") openUpNotes($("upnotes").hidden);
     else if (a === "fwcheck") lookPublished(true);
     else if (a === "stget") stGet(false);
-    else if (a === "fwboth") stGet(true);
+    else if (a === "fwboth") fwBoth();
     return;
   }
   if ((el = d("[data-sec]"))) {   // a link to a Settings section; the href goes to Settings
@@ -4737,7 +5040,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-own]"))) { detFlip("own", +el.dataset.own, el.getAttribute("aria-checked") !== "true"); return; }
   if ((el = d("[data-calseat]"))) { if (!el.disabled) calibrate(el.dataset.calseat, "floor"); return; }
   if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
-  if ((el = d("[data-call]"))) { const k = el.dataset.call; prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
+  if ((el = d("[data-call]"))) { const k = el.dataset.call; if (k === "on") return flipCallouts(); prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); return; }
   if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }
   if ((el = d("[data-tstep]"))) { const i = +el.dataset.tstep; setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + DB * +el.dataset.d, 700); return; }
   if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); return; }
@@ -4815,7 +5118,7 @@ document.addEventListener("change", e => {
   else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderPilots(); }
   else if (t.id === "upfile") { upFile(t.files[0]); t.value = ""; }
   else if (t.id === "stfile") { stFile(t.files[0]); t.value = ""; }
-  else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); speechSynthesis.cancel(); testCallout(); }
+  else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); brokenVoices.clear(); speechSynthesis.cancel(); testCallout(); }
   else if (t.dataset.rfmt) {
     const k = t.dataset.rfmt, f = fmtNow();
     if (k === "min_lap_s") setFormat({min_lap_ms: Math.max(0, Math.min(60, Math.round(+t.value || 0))) * 1000});
