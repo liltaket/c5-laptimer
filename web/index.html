@@ -1121,9 +1121,13 @@ let prefsWas = copy(saved);   // as last read or written here
 let flownOf = null;           // everyone's laps in Practice, until something they come from changes
 const prefs = {...DEFAULTS, ...saved, race: {...DEFAULTS.race, ...(saved.race || {})},
   session: {...DEFAULTS.session, ...(saved.session || {})}, callouts: {...DEFAULTS.callouts, ...(saved.callouts || {})}};
-drawSound();
+drawSound(); orderLaps();
+// The longest lap is not below the shortest: the base station refuses that, and the pilots' channels sent with it.
+function shortestMax() { return Math.max(10000, Math.ceil(prefs.minLap / 10000) * 10000); }
+function orderLaps() { if (prefs.maxLap < prefs.minLap) prefs.maxLap = shortestMax(); }
 function takePrefs(kept) {
   for (const k in kept) prefs[k] = merge(prefsWas[k], prefs[k], kept[k]);
+  orderLaps();
   prefsWas = {...prefsWas, ...copy(kept)}; flownOf = null; drawSound();
 }
 function savePrefs() {
@@ -1503,7 +1507,7 @@ function takeSeat(id, seat) {
 // ---------- the time of day, for the dates in exports, never for laps ----------
 // Without a GPS the device takes it from a page: which UTC it was when its own clock said `now`. Of five answers the
 // quickest is used, as read in its middle, and none during which this device's clock was set.
-const CLOCK_EVERY_MS = 600000, CLOCK_READS = 5;
+const CLOCK_EVERY_MS = 600000, CLOCK_AGAIN_MS = 30000, CLOCK_READS = 5;   // again: after a failure
 let clockAt = -Infinity, clockBusy = false, clockNo = "", clockMine = false;   // clockNo: why this device's clock was refused; clockMine: it was taken
 async function giveTime(force) {
   if (clockBusy) return;
@@ -1518,8 +1522,11 @@ async function giveTime(force) {
     const tz = -new Date().getTimezoneOffset();   // for the clock in the goggles, whoever has the time
     if (best) await api("/api/time", new URLSearchParams(best.j.from === "gps" ? {tz} : {run: best.j.run, now: best.j.now, utc: best.utc, rtt: Math.round(best.rtt), tz, ...(force ? {force: 1} : {})}).toString(), AbortSignal.timeout(LOST_MS));
     if (best) clockNo = "", clockMine = true;
-  } catch (e) { if (e.refused) clockNo = e.message, clockMine = false; else if (e.name !== "SyntaxError") console.warn(e); }   // SyntaxError: older firmware's 404 is no JSON
-  clockBusy = false; if (clockNo !== was && view === "timing" && mode === "race") renderSessionHead();
+  } catch (e) {
+    if (e.refused) clockNo = e.message, clockMine = false;
+    else if (e.name !== "SyntaxError") { console.warn(e); clockAt = performance.now() - CLOCK_EVERY_MS + CLOCK_AGAIN_MS; }   // SyntaxError: older firmware's 404 is no JSON
+  }
+  clockBusy = false; if (clockNo !== was && $("sessfoot")) renderSessionHead();
 }
 // What the timer's clock says, in this browser's time zone, and where it has it from: a wrong one shows.
 function clockText() {
@@ -2459,7 +2466,7 @@ function drawSessionHead() {
   $("sessfoot").innerHTML = `<div class="sess-acts"><button class="btn" data-act="csv" ${S.rounds.some(r => r.end_ms != null) ? "" : "disabled"}>Export CSV</button>${clearing
     ? `<button class="btn busy" disabled>Starting new session…</button>`
     : `<button class="btn" data-hold="newsess" ${busyState(S.state) || !S.rounds.length ? "disabled" : ""}>Hold for new session</button>`}
-      <span class="faint"><span data-clock>${clockText()}</span> The CSV has ${utcOff != null ? "UTC" : "its own times"}.</span>${clockNo ? `<span class="faint">${esc(cap(clockNo))}. <button class="lnk" data-act="clock">Use this device's clock</button></span>` : ""}</div>
+      <span class="faint"><span data-clock>${clockText()}</span> The CSV has ${utcOff != null ? "UTC" : "the timer's own times"}.</span>${clockNo ? `<span class="faint">${esc(cap(clockNo))}. <button class="lnk" data-act="clock">Use this device's clock</button></span>` : ""}</div>
     ${before.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${before.map(d => {
       const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
       return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length ? `${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}` : `Practice, ${practiceOf(d).laps} laps`}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${esc(d.key)}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
@@ -5768,7 +5775,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-off]"))) { const n = +el.dataset.off; discardRound(n, !discarded(session().rounds.find(r => r.n === n))); return; }
   if ((el = d("[data-arch]"))) { const dd = archived().find(x => x.key === el.dataset.arch); if (dd) download(csvName(dd), sessionCsv(dd)); return; }
   if ((el = d("[data-cstep]"))) {
-    const k = el.dataset.cstep, [lo, hi, step] = k === "minLap" ? [1000, 60000, 500] : [10000, 600000, 10000];
+    const k = el.dataset.cstep, [lo, hi, step] = k === "minLap" ? [1000, Math.min(60000, prefs.maxLap), 500] : [shortestMax(), 600000, 10000];
     prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); gogDo.add("best"); renderTiming(); return;
   }
   if ((el = d("[data-chon]"))) { const x = draft[+el.dataset.chon]; x.on = !x.on; renderPilots(); return; }
