@@ -535,6 +535,26 @@ const TESTS = {
       document.querySelector("#rows .row").click(); return document.querySelector(".sh-stats span:last-child").textContent; })()`);
     same("ranked by the best three", await sheet("best3"), "Best 315.00"); same("else", await sheet("best"), "3 in a row19.00");
   },
+  async "a start that gets no answer: given up when the page says so, called off while channels are set, and shown if it came through"() {
+    const t = await racer("stalled", {min: 0, max: 0}), main = () => t.js(`document.querySelector("#panel .main").textContent`), press = sel => t.js(`document.querySelector(${JSON.stringify(sel)}).click()`);
+    // What it is told to hold gets no answer: the connection stays open. GIVEN: those the page gave up.
+    await t.js(`{ const real = fetch; window.HOLD = /cmd=start/; window.HELD = 0; window.GIVEN = 0; window.fetch = (u, o) => !HOLD?.test(o?.body || "") ? real(u, o) : (HELD++, new Promise((_, no) => o.signal?.addEventListener("abort", () => { GIVEN++; no(o.signal.reason); }))); }`);
+    await press("[data-act=start]"); await until("the request", () => t.js("HELD === 1")); await until("the page to say so", () => t.js("!raceSent"), 12000);
+    same("given up", [await t.js("GIVEN"), await t.js("!$('toast').hidden"), await main()], [1, true, "Start round 1"]);
+    await t.js(`HOLD = null; command("cmd=start&delay=4000")`); await until("the round that came through all the same", async () => await main() === "Cancel start");
+    await press("[data-act=abort]"); await until("idle", () => t.js("session().state === 'idle' && !raceSent && st.race.rounds.length === 0"));
+    // The race's channels hang: Start can be called off, and does not go out later.
+    await t.js(`HOLD = /cmd=slot/; HELD = GIVEN = 0; SENT.length = 0; flipUse(raceSeats()[0])`); await press("[data-act=start]"); await until("the channels on their way", () => t.js("HELD === 1"));
+    same("while it waits", [await main(), await t.js("$('p-state').textContent")], ["Cancel start", "Setting channels"]);
+    await press("[data-act=abort]"); same("called off", await main(), "Start round 1");
+    await until("the channels given up", () => t.js("GIVEN === 1 && !seatWay"), 14000); await sleep(500); same("no start", await t.js("SENT.some(x => /start|stop/.test(x))"), false);
+    // The answers stop while the format is on its way: the start is dropped, and does not go out when they are back.
+    await t.js(`HOLD = null; prefs.raceUse = null; savePrefs(); arrange(); SENT.length = 0; { const real = fetch; window.DEAF = true; window.fetch = (u, o) => DEAF && /state/.test(u) ? Promise.reject(Error("no network")) : real(u, o); } setFormat({laps: 4}); startRace(false); 0`);
+    await until("the start dropped", () => t.js("!startWait"), 25000); await t.js("DEAF = false"); await until("the answers again", () => t.js("online() && !fmtSent")); await sleep(500); same("no late start", await t.js("SENT.filter(x => /start/.test(x))"), []);
+    // A fault among the channels blocks nothing after it.
+    await t.js(`sendSeats(() => { throw Error("a fault") }).catch(() => {}); 0`); await sleep(100);
+    await press("[data-act=start]"); await until("the round", () => t.js("st.race.state === 'running'"));
+  },
   async "a fault in drawing ends no polling"() {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);

@@ -1159,18 +1159,21 @@ let lastRace = null;               // {boot, t0, tEnd}: the race shown once it h
 let prevRace = -1, wasOnline = null;
 
 const READ_MS = 4000;   // a read that takes longer counts as no answer, so a silent timer does not still look online
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}   // commands are never cut short: they could run twice
-    : {method: "POST", body, headers: {"Content-Type": "text/plain"}})
+async function api(path, body, signal) {
+  const r = await fetch(path, body === undefined ? {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}
+    : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(e => { throw e.name === "TimeoutError" ? new Error("No answer") : e; });
   const j = await r.json();
   if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), {reading: !!j.reading});
   return j;
 }
-async function command(body) {
+// Given up after LOST_MS without an answer, so that nothing waits for it for ever; a race's command when the page says it
+// failed (given). It can have reached the timer even so: what the timer then tells is what the page shows.
+async function command(body, given) {
+  const signal = given || AbortSignal.timeout(LOST_MS);
   for (let tries = 0; tries < 20; tries++) {
-    try { return await api("/api/cmd", body); }
-    catch (e) { if (!/too many|busy/.test(e.message)) { toast(e.message); throw e; } await new Promise(r => setTimeout(r, 300)); }
+    try { return await api("/api/cmd", body, signal); }
+    catch (e) { if (!/too many|busy/.test(e.message)) { if (!given?.aborted) toast(e.message); throw e; } await new Promise(r => setTimeout(r, 300)); }
   }
   toast("Busy: try again in a moment"); throw new Error("busy");
 }
@@ -1226,8 +1229,9 @@ async function refresh() {
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh);
   } catch (e) { if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
+  if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
-    raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link.");
+    raceSent.end.abort(); raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link.");
     if (view === "timing" && mode === "race") renderTiming();
   }
   checkRestart(); renderRestart();
@@ -1483,7 +1487,7 @@ function takeSeat(id, seat) {
 // on, here or in LiveTime; while auto-start counts down only at Start. A page that was only opened sends nothing: it
 // says what is off instead.
 const PUSH_MS = 500, touched = new Set();   // channels that got or lost their pilot here, until the timer has heard
-let touchedAt = 0, startWait = "";          // startWait: Start was pressed, and the format or the race's channels are on their way: what its button says
+let touchedAt = 0, startWait = null;        // {at, say}: Start was pressed, and the format or the race's channels are on their way
 let seatWay = null, seatLine = Promise.resolve();   // the channels being sent: one set at a time
 const inRound = () => busyState(session().state) || !!st?.timer?.laprf?.race;   // a round here, or LiveTime's
 const racing = () => inRound() || session().state === "waiting";
@@ -1491,7 +1495,7 @@ const racing = () => inRound() || session().state === "waiting";
 const jobsFor = seats => { const f = mhzFor(seats); return slotsNow().flatMap((s, i) => { const on = seats.includes(i) || s.on && prefs.left.includes(i); return on !== s.on || seats.includes(i) && f[i] !== s.mhz ? [{i, on, mhz: on ? f[i] : s.mhz}] : []; }); };
 // Sends channels, [{i, on, mhz}], once those before are through, until a round starts. True when the timer has them all.
 function sendSeats(jobsNow) {
-  return seatLine = seatLine.then(async () => {
+  return seatLine = seatLine.then(async () => { try {
     const jobs = jobsNow().sort((a, b) => a.on - b.on), has = ({i, on, mhz}) => { const x = slotsNow()[i]; return !!x && x.on === on && (!on || x.mhz === mhz); };
     if (!jobs.length) return true;
     seatWay = jobs; seatsMoved();
@@ -1500,7 +1504,7 @@ function sendSeats(jobsNow) {
       return new Promise(end => watch("seat", () => jobs.every(has), end, jobs.map(j => j.i)));
     })();
     seatWay = null; seatsMoved(); return good;
-  });
+  } catch (e) { console.error(e); seatWay = null; return false; } });   // such as a timer that came back in safe mode: the next set still goes
 }
 // Turned on by this browser, unless it only comes back on after a race.
 function lit(i) { if (!prefs.raced?.was?.includes(i) && !prefs.lit.includes(i)) { prefs.lit = [...prefs.lit, i]; savePrefs(); } }
@@ -1958,14 +1962,18 @@ function sessionView(S = {...session(), format: fmtNow()}, ctx) {
 }
 function raceCommand(body, meta = {}) {
   unlockAudio();
-  raceSent = {at: performance.now(), failed: st?.cmd?.failed || 0, ...meta};
+  const sent = raceSent = {at: performance.now(), failed: st?.cmd?.failed || 0, end: new AbortController(), ...meta};
   if (meta.act === "session") { if (view === "timing" && mode === "race" && roundSel === "session") renderSessionHead(); }
   else renderPanel();
-  command(body).then(() => pokeRefresh(), () => {
+  command(body, sent.end.signal).then(() => pokeRefresh(), () => {
+    if (raceSent !== sent) return;
     raceSent = null;
     if (view === "timing" && mode === "race") { if (meta.act === "session" && roundSel === "session") renderSessionHead(); else renderPanel(); }
   });   // command() shows why
 }
+// Start was pressed and has not gone out: called off, or too late to be a surprise.
+const START_WAIT_MS = 20000;
+function dropStart(say) { startWait = null; if (say) toast(say, {ms: 6000}); if (view === "timing" && mode === "race") renderTiming(); }
 async function startRace(final) {
   if (startWait || inRound()) return;
   unlockAudio(); roundSel = null; racePop = null; moving = null;
@@ -1976,17 +1984,20 @@ async function startRace(final) {
     setFormat({mins: limit});
   }
   const seats = jobsFor(raceSeats()).length;
-  if (fmtSent || seats) { startWait = seats ? "Setting channels…" : "Starting…"; renderTiming(); }
-  const good = await formatIn() && await toRace();   // the format and the race's channels first: the start does not go out before the timer has them
-  if (startWait) { startWait = ""; if (view === "timing" && mode === "race") renderTiming(); }
-  if (!good || mode !== "race" || inRound() || !online()) return;
+  const wait = startWait = {at: performance.now(), say: seats ? "Setting channels" : "Starting"}, show = () => { if (startWait === wait && view === "timing" && mode === "race") renderTiming(); };
+  if (fmtSent || seats) show(); else setTimeout(show, 300);   // or behind a change made before
+  let good = false;
+  try { good = await formatIn() && await toRace(); } catch (e) { console.error(e); }   // the format and the race's channels first: the start does not go out before the timer has them
+  if (startWait !== wait) return;
+  dropStart();
+  if (!good || mode !== "race" || inRound() || !online() || !raceSeats().length) return;
   planRound(final);
   const local = session().local, ms = planStartCall(final, fmtNow()) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
   const delay = ms != null ? `&delay=${ms}` : "";   // no call and no older timer: the timer draws
   if (local) { lastRace = null; return raceCommand(`cmd=start${delay}`, {act: "start"}); }
   raceCommand(`cmd=start${final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start"});
 }
-const stopRace = (act = "stop") => raceCommand("cmd=stop", {act});
+const stopRace = (act = "stop") => startWait ? dropStart() : raceCommand("cmd=stop", {act});
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
 function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff) {
   const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
@@ -2323,7 +2334,7 @@ function renderPanel() {
   }
   // Idle, or waiting for auto-start: the last round's result, then the format and the next start.
   const waiting = S.state === "waiting", done = !waiting && cur?.end_ms != null ? roundView(cur) : null, w = done?.rows[0], over = done && roundOver(done);
-  const left = done && !S.local && discarded(cur) ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name}</span></span><b class="w">Discarded</b></div>`
+  const left = startWait ? clock("wait", startWait.say) : done && !S.local && discarded(cur) ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name}</span></span><b class="w">Discarded</b></div>`
     : done ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name} ${byLimit(cur) ? `ended at the ${cur.mins} min limit` : `${over ? "finished in" : "stopped at"} ${mmss(cur.end_ms - cur.start)}`}</span></span>
       <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
@@ -2346,8 +2357,8 @@ function renderPanel() {
     ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>${limitField(f.end_by === "laps" ? f.mins : limitMins())}${heatsOn() && racePop === "final" ? `
       <p class="fin-k">The best ${Object.keys(finalWho()).length} of the session</p><ul class="fin">${whoList(finalWho()).map(p => `<li>${chip(p.seat, p.mhz)}<span>${esc(p.name)}</span>${p.moved ? `<small>new channel</small>` : ""}</li>`).join("")}</ul>` : ""}
       <button class="cta go" data-act="final" ${canStart ? "" : "disabled"}>Start the final</button>`) : ""}
-    ${waiting ? (busyAct?.act === "abort" ? `<button class="cta halt busy" disabled>Stopping…</button>` : `<button class="cta halt" data-act="abort">Stop countdown</button>`) : ""}
-    ${starting || startWait ? `<button class="cta go busy main" disabled>${startWait || "Starting…"}</button>`
+    ${waiting && !startWait ? (busyAct?.act === "abort" ? `<button class="cta halt busy" disabled>Stopping…</button>` : `<button class="cta halt" data-act="abort">Stop countdown</button>`) : ""}
+    ${startWait ? `<button class="cta ghost main" data-act="abort">Cancel start</button>` : starting ? `<button class="cta go busy main" disabled>Starting…</button>`
       : `<button class="cta go main" data-act="start" ${canStart ? "" : "disabled"}>${waiting ? "Start now" : nextHeat ? `Start ${nextHeat}` : S.local ? "Start race" : `Start round ${nextN}`}</button>`}`);
   if (racePop === "format") placeFormat();
   tickPanel();
