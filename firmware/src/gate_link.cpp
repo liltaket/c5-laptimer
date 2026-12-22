@@ -15,7 +15,7 @@ constexpr size_t kGpsBytes = 2;
 constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and milliseconds (2)
 constexpr size_t kBatPctBytes = 1;
 constexpr size_t kRefusedBytes = 3;   // the refused command's number, why, health
-constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08;   // health
+constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08, kUtcNtp = 0x10;   // health
 constexpr size_t kStatusBody =
     kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
     kRefusedBytes;
@@ -293,6 +293,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             if (health & kReceiverKnown) out.receiverStopped.set(health & kReceiverStopped);
             out.resting = health & kResting;
             out.olderKept = health & kOlderKept;
+            out.utcNtp = health & kUtcNtp;
         }
         return true;
     case lorapkt::kTypeGateRace:
@@ -492,6 +493,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     if (s.receiverStopped.known) now.health = (uint8_t)(kReceiverKnown | (s.receiverStopped.value ? kReceiverStopped : 0));
     if (s.resting) now.health |= kResting;
     if (olderKept_) now.health |= kOlderKept;
+    if (s.utcNtp) now.health |= kUtcNtp;
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
     if (otaCmd(p.cmd)) {

@@ -119,6 +119,7 @@ namespace gps {
 void snapshot(hw::Gps& out) { out = hw::Gps(); }
 bool toUtcUs(int64_t, int64_t*) { return false; }
 }
+namespace ntp { bool utc(int64_t, int64_t*, uint32_t*) { return false; } }
 
 static int updateRestarts = 0, normalRestarts = 0;
 struct Platform : ota::Platform {

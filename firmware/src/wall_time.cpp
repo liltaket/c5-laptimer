@@ -32,7 +32,7 @@ int reply(int status, int n, size_t cap, size_t* len) {
 
 }  // namespace
 
-const char* fromJson(From f) { return f == From::Gps ? "\"gps\"" : f == From::Page ? "\"page\"" : "null"; }
+const char* fromJson(From f) { return f == From::Gps ? "\"gps\"" : f == From::Ntp ? "\"ntp\"" : f == From::Page ? "\"page\"" : "null"; }
 
 bool Clock::utc(int64_t nowMs, int64_t* utcMs) const {
     if (from_ == From::None) return false;
@@ -65,15 +65,25 @@ void Clock::gps(int64_t nowMs, int64_t utcMs, uint32_t errorMs) {
     if (utcMs < kEarliest || utcMs > kLatest) return;
     int64_t off = from_ == From::None ? 0 : utcMs - held(nowMs);
     if (from_ != From::None && clearly(off, nowMs, errorMs)) {
-        news_ = from_ == From::Gps ? News::GpsJumped : News::GpsOverPage;
+        news_ = from_ == From::Page ? News::GpsOverPage : News::GpsJumped;
         newsOff_ = off;
     }
     take(From::Gps, nowMs, utcMs, errorMs);
 }
 
+void Clock::ntp(int64_t nowMs, int64_t utcMs, uint32_t errorMs) {
+    if (utcMs < kEarliest || utcMs > kLatest) return;
+    int64_t off = from_ == From::None ? 0 : utcMs - held(nowMs);
+    bool wrong = from_ == From::Page && clearly(off, nowMs, errorMs);
+    if ((from_ == From::Gps || from_ == From::Page) && !wrong && errorMs >= this->errorMs(nowMs)) return;
+    if (wrong) news_ = News::NtpOverPage, newsOff_ = off;
+    take(From::Ntp, nowMs, utcMs, errorMs);
+}
+
 bool Clock::news(char* out, size_t cap) {
     const char* what = news_ == News::GpsOverPage ? "the GPS is %+lld ms from what a page said"
-                       : news_ == News::GpsJumped ? "the GPS is %+lld ms from what it said"
+                       : news_ == News::GpsJumped ? "the GPS is %+lld ms from the time held"
+                       : news_ == News::NtpOverPage ? "the time server is %+lld ms from what a page said"
                        : news_ == News::Taken     ? "a page's clock is %+lld ms from the one before, taken"
                        : news_ == News::Refused   ? "a page's clock is %+lld ms from the one held, refused"
                                                   : nullptr;
@@ -103,7 +113,7 @@ int Clock::api(const char* method, const char* form, uint32_t run, int64_t nowMs
             uint32_t its = kPageErrorMs + (uint32_t)rtt / 2;
             int64_t off = from_ == From::None ? 0 : utc - held(at);
             bool other = from_ != From::None && clearly(off, nowMs, its);
-            if (other && (from_ == From::Gps || (!force && (forced_ || nowMs - setAt_ < kStandsMs)))) {
+            if (other && (from_ != From::Page || (!force && (forced_ || nowMs - setAt_ < kStandsMs)))) {
                 if (size(off - refusedOff_) > kClearMs) news_ = News::Refused, newsOff_ = off;
                 refusedOff_ = off;
                 return reply(409,
@@ -111,7 +121,7 @@ int Clock::api(const char* method, const char* form, uint32_t run, int64_t nowMs
                                       "{\"ok\":false,\"refused\":true,\"off_ms\":%lld,\"error\":\"this device's clock is "
                                       "%lld s %s %s\"}",
                                       (long long)off, (long long)((size(off) + 500) / 1000), off < 0 ? "behind" : "ahead of",
-                                      from_ == From::Gps ? "the GPS time" : "another device's"),
+                                      from_ == From::Gps ? "the GPS time" : from_ == From::Ntp ? "a time server's" : "another device's"),
                              cap, len);
             }
             if (other) news_ = News::Taken, newsOff_ = off;

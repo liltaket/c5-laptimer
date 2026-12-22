@@ -29,6 +29,7 @@
 #include "gps.h"
 #include "laprf_tcp.h"
 #include "laprf_usb.h"
+#include "ntp.h"
 #include "power.h"
 #include "saving.h"
 #include "saving_logic.h"
@@ -207,12 +208,15 @@ private:
     bool ok_ = true;
 };
 
-// The time of day now, from the GPS while it is locked, else as held.
+// The time of day now, from the GPS while it is locked, a time server, or as
+// held.
 // Dates only: laps and rounds are on the timer's own clock.
 bool utcNow(int64_t nowUs, int64_t* utcMs) {
     if (!wall) return false;
     int64_t utcUs;
     if (gps::toUtcUs(nowUs, &utcUs)) wall->gps(nowUs / 1000, utcUs / 1000, 1);
+    uint32_t errorMs;
+    if (ntp::utc(nowUs, utcMs, &errorMs)) wall->ntp(nowUs / 1000, *utcMs, errorMs);
     char text[80];
     if (wall->news(text, sizeof text)) ESP_LOGW(kTag, "time: %s", text);
     return wall->utc(nowUs / 1000, utcMs);

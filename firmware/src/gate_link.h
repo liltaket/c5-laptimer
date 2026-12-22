@@ -29,8 +29,9 @@
 //                has stopped, bit 2 the timer rests (rest.h: the levels
 //                stand still), bit 3 the timer keeps passes from before the
 //                race that the base station, started during it, was not
-//                given. Older timers stop before any of these, and newer
-//                timers may append more bytes after it (ignored by older
+//                given, bit 4 the UTC is from a time server, to kNtpErrorMs,
+//                and not from the GPS. Older timers stop before any of
+//                these, and newer timers may append more bytes after it (ignored by older
 //                base stations that accept longer status packets).
 //                Base stations from before the race session refuse longer
 //                statuses: update such a one before the timer.
@@ -93,6 +94,8 @@ constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
 constexpr unsigned kRoundsPerReply = 3;
 constexpr uint32_t kLapRFRaceForgetMs = 90000;
+// Of a time server's time in a status. Under walltime::kPageErrorMs, or a page would take over between two.
+constexpr uint32_t kNtpErrorMs = 150;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
@@ -199,6 +202,7 @@ struct State {
     ota::Info ota;   // the answer to an update command
     RaceView session;
     uint64_t utcMs = 0;   // UTC at nowMs, 0 unknown
+    bool utcNtp = false;  // from a time server, not the GPS
     hw::Opt<bool> receiverStopped;   // the 5.8 GHz receiver: no pass can be seen
     bool resting = false;            // rest::active()
 };
@@ -225,12 +229,13 @@ struct Reply {
     bool haveRace = false;          // the two below; not from an older timer
     uint8_t raceSum = 0;
     uint64_t utcMs = 0;             // UTC at nowMs, 0 unknown
-    bool haveRefused = false;       // the four below; not from an older timer
+    bool haveRefused = false;       // the ones below; not from an older timer
     uint8_t refusedSeq = 0;         // the last command refused, 0 none
     Refusal refused = Refusal::None;
     hw::Opt<bool> receiverStopped;
     bool resting = false;
     bool olderKept = false;
+    bool utcNtp = false;
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];

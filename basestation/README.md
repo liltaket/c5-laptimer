@@ -152,7 +152,7 @@ rounds, `firmware/src/race_logic.h`) are the timer's own and are set over the
 link.
 The base station reads the session in pages whenever the timer's status
 says it changed. Lap times come from the timer's clock, not from when
-packets arrive; `timer.utc` gives the time of day from the timer's GPS.
+packets arrive; `timer.utc` gives the time of day.
 
 **Update the timer first, then the base station.** The timer keeps its new
 firmware only once the base station has heard it run, and goes back to the
@@ -165,9 +165,16 @@ page loses the timer's battery, GPS and race state.
 ## The time of day
 
 Exports have dates, so the base station and the timer need UTC. It comes from
-the timer's GPS while that is locked, and otherwise from the computer or phone
-with the page (`/api/time`, `../firmware/src/wall_time.h`). It is not kept over
-a restart, and is null until a source has it. Laps and rounds never use it.
+the timer's GPS while that is locked, from a time server when the timer's cable
+has internet, and otherwise from the computer or phone with the page
+(`/api/time`, `../firmware/src/wall_time.h`). `timer.utc_from` says which. It is
+not kept over a restart, and is null until a source has it. Laps and rounds
+never use it.
+
+The timer asks the time server its router names over DHCP, else
+`time.cloudflare.com`, every half hour and never during a round
+(`../firmware/src/ntp_logic.h`). The base station has no internet of its own and
+gets the time over the link.
 
 ## Lap times in goggles
 

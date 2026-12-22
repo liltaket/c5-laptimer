@@ -33,7 +33,8 @@
 // timer had to drop before this base station got them.
 //
 // timer.utc is UTC at timer.now, or null, and timer.utc_from says where it
-// comes from: "gps", the timer's, or "page", GET and POST /api/time
+// comes from: "gps" or "ntp" (a time server), the timer's, or "page", GET and
+// POST /api/time
 // (firmware/src/wall_time.h, against this base station's clock); timer.laprf
 // this base station's LapRF client (laprf_gate.h); race the timer's race
 // session as the timer reports it (firmware/src/race_json.h), null from an

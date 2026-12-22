@@ -74,6 +74,8 @@ CONFIG_LWIP_TCP_WND_DEFAULT=2880
 # Nothing uses IPv6: LiveTime connects over IPv4 and the name responder
 # (netname.cpp) only answers A records.
 CONFIG_LWIP_IPV6=n
+# The router is asked which time server to use (src/ntp.cpp).
+CONFIG_LWIP_DHCP_GET_NTP_SRV=y
 # The default 2304 overflowed when DHCP finished during radio start-up
 # (test firmware, December 2026).
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096

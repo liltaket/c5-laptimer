@@ -710,11 +710,20 @@ static void testPageTime() {
     a.timer = &t2;
     a.run(5000);
     CHECK(has(a.api("GET", "/api/state", ""), "\"utc\":1797940809000,"));
+    // The timer has it from a time server: over the page's, which stays out.
+    t2.state.utcMs = 1797940809050ULL;
+    t2.state.utcNtp = true;
+    a.run(1500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"utc_from\":\"ntp\""));
+    CHECK(has(a.api("GET", "/api/time", ""), "\"from\":\"ntp\",\"error_ms\":150,"));
+    snprintf(f, sizeof f, "run=%lu&now=%lld&utc=1797940800000&rtt=20&tz=60", run, now);
+    CHECK(has(a.api("POST", "/api/time", f, &status), "\"from\":\"ntp\"") && status == 200);
     // A page with another time is told so, and its answer is not this one's.
     snprintf(f, sizeof f, "run=%lu&now=%lld&utc=1797940000000&rtt=20&tz=60", run, now);
     CHECK(has(a.api("POST", "/api/time", f, &status), "\"refused\":true") && status == 409);
     // The GPS gets its lock: its time is the one.
     t2.state.utcMs = 1797940811000ULL;
+    t2.state.utcNtp = false;
     a.run(1500);
     CHECK(has(a.api("GET", "/api/state", ""), "\"utc_from\":\"gps\""));
 

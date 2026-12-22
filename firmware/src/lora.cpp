@@ -52,6 +52,7 @@
 #include "lora_packet.h"
 #include "gps.h"
 #include "ota_device.h"
+#include "ntp.h"
 #include "ota_esp.h"
 #include "ota_proto.h"
 #include "power.h"
@@ -262,7 +263,12 @@ gate::State gateState(const sx::Packet& poll) {
     int64_t nowUs = esp_timer_get_time(), utcUs;
     s.nowMs = (uint32_t)(nowUs / 1000);
     race::snapshot(&s.race, &s.raceStartMs);
+    int64_t utcMs;
+    uint32_t errorMs;
     if (gps::toUtcUs((int64_t)s.nowMs * 1000, &utcUs) && utcUs > 0) s.utcMs = (uint64_t)(utcUs / 1000);
+    // As good as the base station takes it for: older, and it is left out.
+    else if (ntp::utc((int64_t)s.nowMs * 1000, &utcMs, &errorMs) && errorMs <= gate::kNtpErrorMs)
+        s.utcMs = (uint64_t)utcMs, s.utcNtp = true;
     static race::View session;   // this task only
     race::view(session);
     s.session.state = session.state;

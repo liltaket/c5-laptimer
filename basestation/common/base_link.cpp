@@ -487,7 +487,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         memcpy(levels_, r.levels, sizeof levels_);
         haveRace_ = r.haveRace;
         if (r.haveRace) {
-            if (r.utcMs) wall_.gps(upMs_, (int64_t)r.utcMs, kGpsErrorMs);
+            if (r.utcMs && r.utcNtp) wall_.ntp(upMs_, (int64_t)r.utcMs, gate::kNtpErrorMs);
+            else if (r.utcMs) wall_.gps(upMs_, (int64_t)r.utcMs, kGpsErrorMs);
             raceSum_ = r.raceSum;
             if (raceSum_ != syncedSum_ && raceSum_ != fetchingSum_) {
                 fetchingSum_ = raceSum_;

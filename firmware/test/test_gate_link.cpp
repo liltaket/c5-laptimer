@@ -551,7 +551,11 @@ static void testRace() {
     s.session.changes = 301;
     Reply r = answer(st, poll(9, 0), s);
     CHECK(r.type == lorapkt::kTypeGateStatus && r.haveSaving && r.haveRace && r.raceSum == raceSum(301) &&
-          r.utcMs == s.utcMs);
+          r.utcMs == s.utcMs && !r.utcNtp);
+    s.utcNtp = true;
+    r = answer(st, poll(9, 0), s);
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.utcMs == s.utcMs && r.utcNtp && !r.resting && !r.olderKept);
+    s.utcNtp = false;
     CHECK(raceSum(254) == 255 && raceSum(255) == 1);   // never 0
     s.utcMs = 0;
     s.session.changes = 310;

@@ -26,6 +26,7 @@ it on every push.
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |
 | `test_hw.cpp` | the `/api/hw` JSON and test requests (`hw_json.cpp`) |
 | `test_wall_time.cpp` | the time of day: which source is trusted, for how long, and `/api/time` |
+| `test_ntp.cpp` | the time server's answers, when it is asked, and the time held in between (`ntp_logic.cpp`) |
 | `test_race.cpp` | the timer's own race: laps, the end of a round, auto-start (`race_logic.h`) |
 
 ## Against third-party LapRF clients
