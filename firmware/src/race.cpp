@@ -119,7 +119,14 @@ const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
     return nullptr;
 }
 
-void stop() {
+bool stop(const uint32_t* startMs) {
+    portENTER_CRITICAL(&lock);
+    bool another = startMs && session.anotherRound(*startMs);
+    portEXIT_CRITICAL(&lock);
+    if (another) {
+        ESP_LOGW(kTag, "a stop for another round came too late");
+        return false;
+    }
     if (startTimer) esp_timer_stop(startTimer);
     portENTER_CRITICAL(&lock);
     bool ran = session.state() == racelogic::State::Running || session.state() == racelogic::State::Finishing;
@@ -127,6 +134,7 @@ void stop() {
     portEXIT_CRITICAL(&lock);
     if (ran) leds::raceState(0);
     ESP_LOGW(kTag, "race stopped");
+    return true;
 }
 
 bool clear() {

@@ -208,9 +208,11 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
             race::setLinkLapRFRace(q.args[0]);
         }
         break;
-    case gate::kCmdRaceStop:
-        race::stop();
+    case gate::kCmdRaceStop: {
+        uint32_t start;
+        if (!race::stop(gate::raceStopStart(q, &start) ? &start : nullptr)) why = Refusal::AnotherRound;
         break;
+    }
     case gate::kCmdSetSlot: {
         gate::SetSlot a;
         if (!gate::setSlotArgs(q, a)) {

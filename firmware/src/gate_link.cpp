@@ -208,6 +208,7 @@ const char* refusalText(Refusal r) {
     case Refusal::Updating: return "its firmware is being updated";
     case Refusal::PassesWaiting: return "it has passes the base station does not have yet";
     case Refusal::Failed: return "it did not work, try again";
+    case Refusal::AnotherRound: return "another round has started since";
     }
     return "for a reason this base station does not know";
 }
@@ -408,6 +409,13 @@ bool raceStartDelay(const Poll& p, uint16_t* ms) {
 }
 
 uint8_t raceStartFinalLaps(const Poll& p) { return p.cmd == kCmdRaceStart && p.argLen == 3 ? p.args[2] : 0; }
+
+bool raceStopStart(const Poll& p, uint32_t* startMs) {
+    if (p.cmd != kCmdRaceStop || p.argLen != 4) return false;
+    In i{p.args};
+    *startMs = i.u32();
+    return true;
+}
 
 void raceFormatArgs(const racelogic::Format& f, uint8_t (&out)[kRaceFormatArgs]) {
     Out o{out};

@@ -17,8 +17,10 @@ bool begin();   // before lora::begin() and the web server: reads the saved form
 // timer, not at the next poll. A final is first to finalLaps laps. Null on
 // success, else why not (a fixed text, safe in JSON).
 const char* start(int32_t delayMs, bool final = false, uint8_t finalLaps = 0);
-// Ends the round now (or calls off a staged one) and stops auto-start.
-void stop();
+// Ends the round now (or calls off a staged one) and stops auto-start. With
+// startMs only the round that starts then: false, and nothing done, if
+// another one is staged or runs.
+bool stop(const uint32_t* startMs = nullptr);
 // Forgets the session's rounds; false while one is staged or runs.
 bool clear();
 // False if out of range or a round is staged or runs. Saved by poll(),

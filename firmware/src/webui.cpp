@@ -342,7 +342,8 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
 }
 
 // POST /api/cmd: cmd=start[&delay=ms][&final=1&laps=1-50][&by=] (without
-// delay the format's random delay; not after by, race_json.h) | cmd=stop |
+// delay the format's random delay; not after by, race_json.h) |
+// cmd=stop[&start=] (of the round it is for, race_json.h) |
 // cmd=format&... (race_json.h) | cmd=session (forgets the rounds) |
 // cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89], checked as a base station's
 // seat command is (gate::setSlotArgs) | cmd=power[&charge=0|1][&max_ma=]
@@ -375,8 +376,9 @@ esp_err_t cmd(httpd_req_t* req) {
     }
     if (!strcmp(name, "session")) return replyOk(req, race::clear(), "not while a round is staged or runs");
     if (!strcmp(name, "stop")) {
-        race::stop();
-        return replyOk(req, true, "");
+        uint32_t start;
+        bool ok = race::stop(racejson::stopStart(form, &start) ? &start : nullptr);
+        return replyOk(req, ok, ok ? "" : racejson::kAnotherRound);
     }
     if (!strcmp(name, "power")) {
         hw::PowerSettings ps = power::getSettings();

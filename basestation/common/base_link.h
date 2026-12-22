@@ -6,7 +6,9 @@
 //
 //   GET  /api/state?since=N   link, timer, seats, and the passes numbered
 //                             above N (at most kPassesPerAnswer)
-//   POST /api/cmd             cmd=start&delay=ms | cmd=stop |
+//   POST /api/cmd             cmd=start&delay=ms |
+//                             cmd=stop[&start=] (of the round it is for,
+//                             firmware/src/race_json.h) |
 //                             cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89] |
 //                             cmd=power[&charge=0|1][&max_ma=][&full_mv=] |
 //                             cmd=poweroff (only while the timer runs on

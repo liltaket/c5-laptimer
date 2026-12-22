@@ -41,4 +41,10 @@ constexpr const char* kOtherClock = "the start's time does not fit the timer's c
 constexpr uint32_t kNoLimit = UINT32_MAX;
 const char* startBy(const char* form, uint32_t nowMs, uint32_t* leftMs);
 
+// cmd=stop's start: the start of the round it is for, as in rounds, so that
+// one held up on its way does not stop the next round. False if left out or
+// unreadable: then it stops whatever runs.
+bool stopStart(const char* form, uint32_t* startMs);
+constexpr const char* kAnotherRound = "another round has started since";
+
 }  // namespace racejson

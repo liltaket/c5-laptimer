@@ -622,7 +622,10 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
         if (haveStatus_ && !resting_.known) return error("the timer cannot be restarted from here (older firmware)", out, cap, len);
         ok = command(gate::kCmdRestart, nullptr, 0, nowMs, true);
     } else if (!strcmp(name, "stop")) {
-        ok = command(gate::kCmdRaceStop, nullptr, 0, nowMs, true);
+        uint32_t s = 0;
+        bool named = racejson::stopStart(form, &s);
+        uint8_t a[4] = {(uint8_t)s, (uint8_t)(s >> 8), (uint8_t)(s >> 16), (uint8_t)(s >> 24)};
+        ok = command(gate::kCmdRaceStop, a, named ? 4 : 0, nowMs, true);   // the timer knows which round runs
     } else if (!strcmp(name, "slot")) {
         long seat, on, mhz, t, g = 255;
         if (!formInt(form, "seat", &seat) || !formInt(form, "on", &on) || !formInt(form, "mhz", &mhz) ||

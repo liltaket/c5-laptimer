@@ -11,6 +11,17 @@ namespace {
 using racelogic::EndBy;
 using racelogic::Rank;
 
+// A time on the timer's clock. Not form::integer: a long has 31 bits on the
+// timer, its clock 32.
+bool clockTime(const char* text, uint32_t* out) {
+    size_t n = strlen(text);
+    if (!n || n > 10 || strspn(text, "0123456789") != n) return false;
+    uint64_t v = 0;
+    for (size_t i = 0; i < n; ++i) v = v * 10 + (uint64_t)(text[i] - '0');
+    *out = (uint32_t)v;
+    return v <= UINT32_MAX;
+}
+
 size_t done(int n, size_t cap) { return n < 0 || (size_t)n >= cap ? 0 : (size_t)n; }
 
 const char* endName(EndBy e) { return e == EndBy::Time ? "mins" : "laps"; }
@@ -95,17 +106,18 @@ const char* startBy(const char* form, uint32_t nowMs, uint32_t* leftMs) {
     *leftMs = kNoLimit;
     char given[16];
     if (!form::text(form, "by", given, sizeof given)) return nullptr;
-    // Not form::integer: a long has 31 bits on the timer, its clock 32.
-    uint64_t by = 0;
-    size_t n = strlen(given);
-    if (!n || strspn(given, "0123456789") != n) return "by must be a time on the timer's clock";
-    for (size_t i = 0; i < n; ++i) by = by * 10 + (uint64_t)(given[i] - '0');
-    if (by > UINT32_MAX) return "by must be a time on the timer's clock";
-    int32_t left = (int32_t)((uint32_t)by - nowMs);
+    uint32_t by;
+    if (!clockTime(given, &by)) return "by must be a time on the timer's clock";
+    int32_t left = (int32_t)(by - nowMs);
     if (left < 0) return kTooLate;
     if ((uint32_t)left > kStartAheadMs) return kOtherClock;
     *leftMs = (uint32_t)left;
     return nullptr;
+}
+
+bool stopStart(const char* form, uint32_t* startMs) {
+    char given[16];
+    return form::text(form, "start", given, sizeof given) && clockTime(given, startMs);
 }
 
 }  // namespace racejson

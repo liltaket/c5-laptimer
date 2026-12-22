@@ -70,7 +70,9 @@ struct Timer {
             if (!older && gate::raceFormatArgs(q, f) && !session.setFormat(f)) station.refuse(q, gate::Refusal::RoundOn);
             if (!older && q.cmd == gate::kCmdRaceClear && !session.clear()) station.refuse(q, gate::Refusal::RoundOn);
             if (!older && q.cmd == gate::kCmdLapRFRace && q.argLen == 1) lapRF = q.args[0], lapRFFromMs = state.nowMs;
-            if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped, session.stop(state.nowMs);
+            uint32_t start;
+            if (!older && gate::raceStopStart(q, &start) && session.anotherRound(start)) station.refuse(q, gate::Refusal::AnotherRound);
+            else if (q.cmd == gate::kCmdRaceStop) ++stops, state.race = gate::kRaceStopped, session.stop(state.nowMs);
             if (q.cmd == gate::kCmdRestart && knowsRestart) ++restarts;
             else if (q.cmd == gate::kCmdRestart) station.refuse(q, gate::Refusal::Unknown);
             hw::PowerSettings ps;
@@ -353,6 +355,57 @@ static void testStartBy() {
         a.run(3000);
         CHECK(a.link.boot() == 64 && t1.starts == 0 && t2.starts == (limit ? 0 : 1));
         CHECK(a.link.failedCommands() == (limit ? 1u : 0u) && a.link.pendingCommands() == 0);
+    }
+}
+
+// A stop that names its round (start) and comes late spares the next one.
+static void testStopOfRound() {
+    char form[48];
+    auto stop = [&](unsigned long start) {
+        snprintf(form, sizeof form, "cmd=stop&start=%lu", start);
+        return form;
+    };
+    auto start = [](Air& a) {   // of the last round, as the page reads it
+        std::string s = a.api("GET", "/api/state", "");
+        size_t at = s.rfind("\"start\":");
+        return at == std::string::npos ? 0 : strtoul(s.c_str() + at + 8, nullptr, 10);
+    };
+    Timer t(65);
+    Air a(&t);
+    a.run(1500);
+    unsigned long first = 0;
+    for (int round = 0; round < 2; ++round) {
+        CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=2000"), "\"ok\":true"));
+        a.run(round ? 1000 : 4000);   // the second is still staged
+        unsigned long now = start(a);
+        CHECK(now == t.session.current()->startMs && now != first);
+        if (round) {
+            CHECK(has(a.api("POST", "/api/cmd", stop(first)), "\"ok\":true"));
+            a.run(500);
+            CHECK(t.session.state() == racelogic::State::Staging && t.stops == 1);
+            CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer refused the race stop: another round has started since\""));
+            a.run(2000);
+            a.api("POST", "/api/cmd", stop(first));
+            a.run(500);
+            CHECK(t.session.state() == racelogic::State::Running && t.stops == 1);
+        }
+        a.loseDownEvery = 2;   // its own round, however often it is sent
+        a.api("POST", "/api/cmd", stop(now));
+        a.run(1500);
+        a.loseDownEvery = 0;
+        a.run(500);
+        CHECK(t.session.state() == racelogic::State::Idle && t.stops == round + 1);
+        CHECK(has(a.api("GET", "/api/state", ""), "\"error\":null"));
+        first = now;
+    }
+    // Without a round, or one that cannot be read, any is stopped.
+    for (const char* any : {"cmd=stop", "cmd=stop&start=null"}) {
+        a.api("POST", "/api/cmd", "cmd=start&delay=0");
+        a.run(1000);
+        int before = t.stops;
+        a.api("POST", "/api/cmd", any);
+        a.run(500);
+        CHECK(t.stops == before + 1 && t.session.state() == racelogic::State::Idle);
     }
 }
 
@@ -1719,6 +1772,7 @@ int main() {
     testCommandsOnceWithLoss();
     testCommandExpires();
     testStartBy();
+    testStopOfRound();
     testTimerRestart();
     testApiRefusals();
     testManyPasses();

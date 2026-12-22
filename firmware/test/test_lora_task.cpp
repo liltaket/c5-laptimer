@@ -86,7 +86,11 @@ namespace race {
 const char* start(int32_t delay, bool final, uint8_t laps) {
     return !lapRF && session.start(ms(), (uint32_t)delay, final, laps) ? nullptr : "refused";
 }
-void stop() { session.stop(ms()); }
+bool stop(const uint32_t* startMs) {
+    if (startMs && session.anotherRound(*startMs)) return false;
+    session.stop(ms());
+    return true;
+}
 bool clear() { return session.clear(); }
 bool setFormat(const racelogic::Format& f) { return session.setFormat(f); }
 void setLinkLapRFRace(uint8_t state) { lapRF = state; }
@@ -193,7 +197,13 @@ static void refusals() {
     std::vector<uint8_t> format(f, f + sizeof f);
     CHECK(refusal(gate::kCmdRaceFormat, format) == Refusal::RoundOn);
     CHECK(refusal(gate::kCmdRestart) == Refusal::RoundOn);
-    CHECK(refusal(gate::kCmdRaceStop) == Refusal::None);
+    uint32_t start = session.current()->startMs, other = start - 1;
+    auto bytes = [](uint32_t v) { return std::vector<uint8_t>{(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)}; };
+    CHECK(refusal(gate::kCmdRaceStop, bytes(other)) == Refusal::AnotherRound && race::active());
+    CHECK(refusal(gate::kCmdRaceStop, bytes(start)) == Refusal::None && !race::active());
+    CHECK(refusal(gate::kCmdRaceStop, bytes(other)) == Refusal::None);   // nothing to spare
+    CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == Refusal::None);
+    CHECK(refusal(gate::kCmdRaceStop) == Refusal::None && !race::active());   // names no round: any
     CHECK(refusal(gate::kCmdRaceFormat, format) == Refusal::None);
     CHECK(refusal(gate::kCmdRaceFormat, {1}) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdRaceClear) == Refusal::None);

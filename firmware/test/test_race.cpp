@@ -229,6 +229,22 @@ static void stopAndKeep() {
     }
     CHECK(s.roundCount() == racelogic::kRounds);
     CHECK(s.round(0).n == 5 && s.current()->n == racelogic::kRounds + 4);
+    // A stop that names its round spares another one staged, running or finishing.
+    Session r;
+    Format f = laps(1, false);
+    f.autoS = 10;
+    r.setFormat(f);
+    CHECK(!r.anotherRound(0) && !r.anotherRound(5000));   // no round
+    r.start(1000, 4000);
+    CHECK(!r.anotherRound(5000) && r.anotherRound(4999));
+    r.step(5000, 0, false);
+    CHECK(r.state() == State::Running && !r.anotherRound(5000) && r.anotherRound(0));
+    r.pass(0, 15000);
+    for (uint32_t t = 15000; r.state() != State::Waiting && t < 200000; t += 100) r.step(t, 0, false);
+    CHECK(r.state() == State::Waiting && !r.anotherRound(5000) && !r.anotherRound(1));   // a countdown is stopped by any
+    for (uint32_t t = r.nextMs(); r.state() == State::Waiting; t += 100) r.step(t, 0, false);
+    CHECK(r.anotherRound(5000) && !r.anotherRound(r.current()->startMs));
+
     uint8_t id = s.id();
     CHECK(s.clear() && s.roundCount() == 0 && s.id() == (uint8_t)(id + 1));
     s.start(0, 0);
@@ -302,6 +318,14 @@ static void startBy() {
     const char* const kBad[] = {"by=", "by=-1", "by=1e4", "by=5000.5", "by=4294967296", "by=99999999999999"};
     for (const char* bad : kBad)
         CHECK(why(bad, 5000) && !is(bad, 5000, racejson::kTooLate) && left == racejson::kNoLimit);
+
+    // The round a stop is for; what cannot be read names none.
+    uint32_t start = 7;
+    CHECK(!racejson::stopStart("cmd=stop", &start));
+    CHECK(racejson::stopStart("cmd=stop&start=4294967295", &start) && start == 4294967295u);
+    CHECK(racejson::stopStart("cmd=stop&start=0", &start) && start == 0);
+    const char* const kNone[] = {"cmd=stop&start=", "cmd=stop&start=null", "cmd=stop&start=5000.5", "cmd=stop&start=4294967296"};
+    for (const char* none : kNone) CHECK(!racejson::stopStart(none, &start));
 }
 
 int main() {
