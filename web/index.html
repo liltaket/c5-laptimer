@@ -25,7 +25,8 @@
                  noise floor in dBm, mean and highest per half second, or null},
           timer: {boot, race (0 stopped, 1 waiting for the start, 2 running),
                   now, start (ms on the timer's clock), seats (bit per seat on),
-                  utc: UTC ms at `now` while the GPS time is locked, else null,
+                  utc: UTC ms at `now`, or null while not known, utc_from: "gps" | "ntp" | "page" | null (left out by older
+                    firmware, that has only the GPS's),
                   laprf: {client (a LapRF client such as LiveTime is connected), race},
                   receiver_stopped (over the gate link: the 5.8 GHz receiver is at fault, null from
                     an older timer), resting (likewise: the timer rests to save power, and the levels stand still),
@@ -87,6 +88,7 @@
                     cmd=detect&seat=N[&own=0|1][&auto=][&adapt=][&sens=][&drop=][&peak=] (a seat's own) |
                     cmd=calibrate&seat=N|all&step=floor|fly|cancel (floor and fly on seats that are on and
                       not in a race; floor goes on to fly by itself, and fly alone keeps the quiet level)
+  GET and POST /api/time (firmware/src/wall_time.h): the time of day, see giveTime().
   Optional audio: GET /voice/pack.json and /voice/pack.mp3 (PUT on the base station),
   GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KiB).
   Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
@@ -1177,7 +1179,7 @@ async function api(path, body, signal) {
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(e => { throw e.name === "TimeoutError" ? new Error("No answer") : e; });
   const j = await r.json();
-  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), {reading: !!j.reading});
+  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused});
   return j;
 }
 // Given up after LOST_MS without an answer, so that nothing waits for it for ever; a race's command when the page says it
@@ -1216,7 +1218,7 @@ async function refresh() {
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); checkPage(); gog = null; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
+      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); checkPage(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
     }
     reachable = true;
     const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
@@ -1240,6 +1242,7 @@ async function refresh() {
     if (arrange() && view === "settings") renderPilots();
     pushSeats();
     noteRounds(); keepSession(); giveBackMins();
+    if (performance.now() - clockAt > CLOCK_EVERY_MS && !updating()) giveTime();
     if (gog !== null) syncGog(); else if (performance.now() > gogWait) askGog();
     if (back) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
@@ -1254,7 +1257,7 @@ async function refresh() {
   if (reading !== readWas && !first) { if (view === "timing") renderTiming(); else if (view === "settings") renderSettings(); }   // loop() draws the first answer
   if (online() !== wasOnline) { wasOnline = online(); if (view === "timing") { if (mode === "race") renderPanel(); else tickPractice(); } }   // Start/New session follow whether the timer can be reached
   if (view === "timing" && mode === "race" && $("panel")?.dataset.rx !== String(receiverDown())) renderPanel();
-  renderLink(); renderBattery(); renderSaving();
+  renderLink(); renderBattery(); renderSaving(); tickClock();
 }
 
 // Passes in, each once and in the timer's order; gives back the new ones.
@@ -1496,6 +1499,36 @@ function takeSeat(id, seat) {
   if (!heatsOn()) prefs.heatsByHand = false;   // the race follows
   p.seat = seat; pilotsChanged();
 }
+
+// ---------- the time of day, for the dates in exports, never for laps ----------
+// Without a GPS the device takes it from a page: which UTC it was when its own clock said `now`. Of five answers the
+// quickest is used, as read in its middle, and none during which this device's clock was set.
+const CLOCK_EVERY_MS = 600000, CLOCK_READS = 5;
+let clockAt = -Infinity, clockBusy = false, clockNo = "", clockMine = false;   // clockNo: why this device's clock was refused; clockMine: it was taken
+async function giveTime(force) {
+  if (clockBusy) return;
+  clockBusy = true; clockAt = performance.now(); const was = clockNo;
+  try {
+    let best = null;
+    for (let i = 0; i < CLOCK_READS; i++) {
+      const d0 = Date.now(), t0 = performance.now(), j = await api("/api/time"), rtt = performance.now() - t0, d1 = Date.now();
+      if (Math.abs(d1 - d0 - rtt) < 20 && !(best?.rtt <= rtt)) best = {j, rtt, utc: Math.round((d0 + d1) / 2)};
+      if (j.from === "gps") break;
+    }
+    const tz = -new Date().getTimezoneOffset();   // for the clock in the goggles, whoever has the time
+    if (best) await api("/api/time", new URLSearchParams(best.j.from === "gps" ? {tz} : {run: best.j.run, now: best.j.now, utc: best.utc, rtt: Math.round(best.rtt), tz, ...(force ? {force: 1} : {})}).toString(), AbortSignal.timeout(LOST_MS));
+    if (best) clockNo = "", clockMine = true;
+  } catch (e) { if (e.refused) clockNo = e.message, clockMine = false; else if (e.name !== "SyntaxError") console.warn(e); }   // SyntaxError: older firmware's 404 is no JSON
+  clockBusy = false; if (clockNo !== was && view === "timing" && mode === "race") renderSessionHead();
+}
+// What the timer's clock says, in this browser's time zone, and where it has it from: a wrong one shows.
+function clockText() {
+  if (utcOff == null) return "The timer does not know the time of day.";
+  const at = new Date(timerNow() + utcOff), day = at.toDateString() === new Date().toDateString() ? "" : `${at.toLocaleDateString([], {dateStyle: "medium"})} `;
+  return `The timer's clock: ${day}${at.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}, from ${{ntp: "the internet", page: clockMine ? "this device" : "another device"}[st?.timer?.utc_from] || "the GPS"}.`;
+}
+const tickClock = () => { for (const e of document.querySelectorAll("[data-clock]")) { const t = clockText(); if (e.textContent !== t) e.textContent = t; } };
+document.addEventListener("visibilitychange", () => { if (!document.hidden) clockAt = -Infinity; });   // given with the next answer
 
 // ---------- lap times in the pilots' goggles ----------
 // The base station works them out and sends them, so no page has to be open. It is told who flies where, and only by a
@@ -1880,7 +1913,7 @@ const form = v => new URLSearchParams(Object.entries(v).map(([k, x]) => [k, type
 let fmtSent = null, fmtT = 0;          // format fields sent and not reported back yet
 let roundSel = null;                   // the round shown: null the latest, a round's n, or "session"
 let finalLaps = 0;                     // the final's laps being chosen
-let utcOff = null;                     // UTC ms minus the timer's ms, while the GPS gives the time
+let utcOff = null;                     // UTC ms minus the timer's ms, once the time of day is known
 let lastSess = null;                   // {boot, race}: the session last seen, to keep it when the timer restarts
 const busyState = s => s === "staged" || s === "running" || s === "finishing";
 // Effective race session: blends the fast timer.race/timer.start signal into
@@ -2322,7 +2355,7 @@ function noteRestart() {
   if (!asked && (lastSess?.race.rounds.length || passes.some(p => p.boot === was.boot))) restartAt = performance.now();
   roundSel = sheetSeat = lapOpen = zoomed = ending = null; return true;
 }
-// Seen on each answer: the GPS time, a session to keep before a timer restart or a new session loses it, and format/error updates.
+// Seen on each answer: the time of day, a session to keep before a timer restart or a new session loses it, and format/error updates.
 function watchSession() {
   if (lastSess && lastSess.boot !== boot()) {   // the timer restarted: its session is gone, this page still has it
     archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff));
@@ -2426,7 +2459,7 @@ function drawSessionHead() {
   $("sessfoot").innerHTML = `<div class="sess-acts"><button class="btn" data-act="csv" ${S.rounds.some(r => r.end_ms != null) ? "" : "disabled"}>Export CSV</button>${clearing
     ? `<button class="btn busy" disabled>Starting new session…</button>`
     : `<button class="btn" data-hold="newsess" ${busyState(S.state) || !S.rounds.length ? "disabled" : ""}>Hold for new session</button>`}
-      <span class="faint">${utcOff != null ? "Times in UTC from the GPS." : "No GPS time yet: the CSV has the timer's own times."}</span></div>
+      <span class="faint"><span data-clock>${clockText()}</span> The CSV has ${utcOff != null ? "UTC" : "its own times"}.</span>${clockNo ? `<span class="faint">${esc(cap(clockNo))}. <button class="lnk" data-act="clock">Use this device's clock</button></span>` : ""}</div>
     ${before.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${before.map(d => {
       const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
       return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length ? `${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}` : `Practice, ${practiceOf(d).laps} laps`}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${esc(d.key)}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
@@ -4252,7 +4285,7 @@ function drawSettings() {
       ${srow("Turn off the timer", "", `<button class="btn danger" data-act="poweroff">Turn off…</button>`, "offnote")}</div>
       <div class="confirm" id="offconfirm" hidden><p><b>Turn the timer off?</b> It goes dark in 10–15 s. Plugging in power turns it on again: nothing on this page can.</p>
         <div class="btns"><button class="btn danger" data-act="poweroffyes">Turn off</button><button class="btn" data-act="poweroffno">Cancel</button></div></div></section>`)}
-    ${direct() ? page("timer", timerSections()) + page("system", systemSection()) : page("link", `    <section class="sec" id="s-link"><h2>Connection</h2><p>The base station asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div>
+    ${direct() ? page("timer", timerSections()) + page("system", systemSection()) : page("link", `    <section class="sec" id="s-link"><h2>Connection</h2><p>The base station asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div><p class="note" data-clock>${clockText()}</p>
       <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>
     <section class="sec" id="s-wifi"><h2>Phones and tablets</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the base station opens its own Wi-Fi.</p>
       ${group(srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote"))}</section>`) + page("update", updateSection())}
@@ -4410,7 +4443,7 @@ function restartSection() {   // hidden until the timer is known to take the com
       <p class="note" id="rsmsg" role="status"></p></section>`;
 }
 function systemSection() {
-  return `<section class="sec" id="s-system"><h2>System</h2><p id="hwmsg">Loading the hardware report…</p>
+  return `<section class="sec" id="s-system"><h2>System</h2><p data-clock>${clockText()}</p><p id="hwmsg">Loading the hardware report…</p>
       <div class="card"><div class="facts" id="hwsum"></div></div>
       <div class="hwgrid" id="hwgrid" style="margin-top:14px"></div>
     </section>
@@ -5578,6 +5611,7 @@ document.addEventListener("click", e => {
       $("archbox")?.scrollIntoView({block: "center"}); renderLink();
     }
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
+    else if (a === "clock") giveTime(true);
     else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
       unlockAudio(); if (prefs.raced) toPractice();
