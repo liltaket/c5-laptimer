@@ -418,6 +418,12 @@ const TESTS = {
       await until("the start", async () => (await race()).state === "staged"); await sleep(1200); same(`a double tap, ${gap} ms`, (await race()).state, "staged");
       await t.touch("[data-act=abort]"); await until("the start cancelled", async () => (await race()).state === "idle"); await until("Start again", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await sleep(900);
     }
+    // A start that waited for its channels: the button said Cancel start all along, so it counts as soon as the round is staged.
+    await t.js(`{ const real = fetch; window.fetch = async (u, o) => { if (/cmd=slot/.test(o?.body || "")) await new Promise(r => setTimeout(r, 900)); return real(u, o); }; } flipUse(raceSeats()[0]);
+      window.SAID = []; new MutationObserver(() => { const b = $("panel").querySelector(".main")?.textContent; if (b !== SAID.at(-1)) SAID.push(b); }).observe($("panel"), {childList: true, subtree: true, characterData: true, attributes: true}); 0`);
+    await t.touch("[data-act=start]"); await until("the start after its channels", async () => (await race()).state === "staged" && await t.js("!!$('panel').querySelector('[data-act=abort]')")); await t.touch("[data-act=abort]");
+    await until("it cancelled", async () => (await race()).state === "idle", 2500); same("what the button said", (await t.js("SAID")).slice(0, 3), ["Cancel start", "Starting…", "Cancel start"]);
+    await until("Start once more", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await sleep(900);
     // Hold to stop turns into Start under the finger that holds it.
     const n = (await race()).rounds; await t.touch("[data-act=start]"); await until("the round", async () => (await race()).state === "running"); await sleep(900);
     await t.touch("[data-hold=stop]", 300); await sleep(600); same("let go too early", (await race()).state, "running");

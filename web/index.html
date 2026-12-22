@@ -2009,13 +2009,14 @@ async function startRace(final) {
   let good = false;
   try { good = await formatIn() && await toRace(); } catch (e) { console.error(e); }   // the format and the race's channels first: the start does not go out before the timer has them
   if (startWait !== wait) return;
-  dropStart();
-  if (!good || mode !== "race" || inRound() || !online() || !raceSeats().length) return;
+  if (!good || mode !== "race" || inRound() || !online() || !raceSeats().length) return dropStart();
+  startWait = null;   // drawn when the start is sent, so that the button does not say Start in between
   planRound(final);
   const local = session().local, ms = planStartCall(final, fmtNow()) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
   const delay = ms != null ? `&delay=${ms}` : "";   // no call and no older timer: the timer draws
-  if (local) { lastRace = null; return raceCommand(`cmd=start${delay}`, {act: "start"}); }
-  raceCommand(`cmd=start${final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start"});
+  if (local) lastRace = null;
+  raceCommand(`cmd=start${!local && final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start"});
+  if (view === "timing") renderTiming();
 }
 function stopRace(act = "stop") {
   if (startWait) { dropStart(); if (!inRound()) return; }   // a round that someone else started meanwhile is stopped as well
@@ -2361,7 +2362,7 @@ const stepper = (attrs, val, what, least = false, most = false) => `<div class="
 // press what came in its place. A press counts for what the button said when it began, and not in its first moment.
 const TURN_MS = 700;
 const meaning = el => el?.dataset.act || el?.dataset.hold || "";
-let mainIs = null, mainAt = -TURN_MS, pressOn = null, pressT = 0;
+let mainIs = "", mainAt = -TURN_MS, pressOn = null, pressT = 0;
 const lastPress = {};   // Practice's Stop and New session: when each was last pressed
 function misTap(el) {
   const t = performance.now(), a = meaning(el), again = ["pstop", "clear"].includes(a) && t - lastPress[a] < TURN_MS;
@@ -2379,7 +2380,7 @@ function renderPanel() {
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
   const bar = (left, acts) => {
     morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`);
-    const main = P.querySelector(".main"), now = main && meaning(main); if (now !== mainIs) { if (mainIs != null) mainAt = performance.now(); mainIs = now; }
+    const main = P.querySelector(".main"), now = main && meaning(main); if (now && now !== mainIs) { if (mainIs) mainAt = performance.now(); mainIs = now; }   // busy in between, and back to the same: no new button
   };
   if (S.reading) { bar(clock("", linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
   if (busyState(S.state)) {
