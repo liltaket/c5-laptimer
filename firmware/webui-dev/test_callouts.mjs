@@ -12,7 +12,7 @@ import http from "node:http";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
-const DIR = import.meta.dirname, PORT = 20000 + process.pid % 150 * 80, MOCK = PORT + 40, DEBUG = PORT + 79;
+const DIR = import.meta.dirname, PORT = 20000 + process.pid % 100 * 120, MOCK = PORT + 59, DEBUG = PORT + 118;   // room for 59 mocks
 const page = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8");
 const end = page.lastIndexOf("}\n</script>");   // the page's script is one block: a way in for the test
 const PAGE = page.slice(0, end) + "window.X = c => eval(c); if (/quiet/.test(location.search)) { window.realAnnounce = announce; announce = () => {}; }\n" + page.slice(end);
