@@ -21,7 +21,7 @@ flags=(-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno
     ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp ../firmware/src/ota_manifest.cpp ../firmware/src/ota_unpack.cpp ../firmware/src/ota_device.cpp \
     ../firmware/src/third_party/monocypher/monocypher.c ../firmware/src/third_party/monocypher/monocypher-ed25519.c \
     ../firmware/test/third_party/miniz/miniz_tinfl.c \
-    test/test_ota_link.cpp -o "$out/test_ota_link"
+    ../firmware/src/laprf_usb.cpp test/test_ota_link.cpp -o "$out/test_ota_link"
 "$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz common/self_update.cpp \
     ../firmware/src/ota_manifest.cpp ../firmware/src/ota_unpack.cpp ../firmware/src/ota_proto.cpp ../firmware/src/lora_packet.cpp ../firmware/src/lora_air.cpp \
     ../firmware/src/third_party/monocypher/monocypher.c ../firmware/src/third_party/monocypher/monocypher-ed25519.c \

@@ -19,6 +19,8 @@
 //   when one was due, it was a pass, and is handed over before that.
 // - When no hump has counted for some laps, but others keep coming, alike and
 //   a lap apart, those are the passes now (another VTX power, a moved timer).
+//   Far under a top that was given (kNear) it takes one more: a drone that
+//   flies about farther away can look like that for a while.
 //
 // The numbers come from simulated flights (test/test_detect_modes.cpp), not
 // from real ones.
@@ -48,7 +50,7 @@ public:
     // under: see above. follow false: the usual top stays once it is known.
     void setRules(float under, bool follow) { under_ = under, follow_ = follow; }
     // The passes' usual top is known: they count from the next one on.
-    void know(float top);
+    void know(float top) { settle(top), given_ = top; }
     // One reading in wire units. other: the strongest other seat now, whose
     // drone may be what is heard here. shape: takes the hump's points for a
     // better time, may be null. The hump that ended with it, or null.
@@ -88,7 +90,9 @@ private:
     float before_ = 0, after_ = 0;   // the highest long before the top, and long after it
     // The passes so far.
     float usual_ = 0;
-    float strong_ = 0;   // the last pass's top while far over the usual one, else 0
+    float given_ = 0;    // the top from know(), 0 none
+    float strong_ = 0;   // the top of one of the last two passes that was far over the usual one, else 0
+    bool strongLast_ = false;   // it was the last one
     uint64_t passUs_ = 0;
     float lapUs_ = 0;    // the usual lap, 0 unknown
     Hump ended_ = {};
@@ -96,9 +100,10 @@ private:
     uint8_t count_ = 0, releasing_ = 0;
     bool ready_ = false;       // humps_[0] counts by itself
 
+    void settle(float top);
     void hump(const Hump& h);
     void keep(const Hump& h);
-    void learn(bool again);
+    bool learn(bool again);   // true: found the passes among those held back
     void fill(const Hump& h);
     void counted(uint64_t us);
     bool due(const Hump& h) const;

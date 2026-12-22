@@ -1052,6 +1052,57 @@ void slowFirstPass() {
     }
 }
 
+// A fly-through much weaker or stronger than the passes, on a course that comes
+// near once more in every lap, 16 dB under the gate: the passes put it right.
+void badFlyThrough() {
+    std::vector<Gate> laps, all;
+    for (int k = 0; k < 10; ++k) {
+        laps.push_back({15.0 + 10 * k, 30});
+        all.push_back(laps.back());
+        all.push_back({20.0 + 10 * k, 14});
+    }
+    for (double top : {12.0, 45.0}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(detect::Mode::Tuned);
+        CHECK(d.setPeak(0, (uint16_t)wireOf(top)));
+        std::vector<double> found = timesOf(d, all, 0, 120);
+        // The rise after the first pass is as strong as the weak fly-through.
+        if (top < 30 && found.size() > 1 && fabs(found[1] - 20) < 0.05) found.erase(found.begin() + 1);
+        CHECK(sameTimes(found, laps));
+        CHECK(fabs(d.view(0).peak - wireOf(30)) < 2 * kDb);
+    }
+}
+
+// A fly-through somewhat too strong: the laps are held back until one is near
+// enough to it. Then all of them count, and those after them at once.
+void strongFlyThrough() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Tuned);
+    CHECK(d.setPeak(0, (uint16_t)wireOf(39)));
+    const std::vector<Gate> all = {{8, 33}, {15, 29.5}, {22, 29}, {29, 33}, {36, 29.5}, {43, 29.5}, {50, 30}};
+    CHECK(sameTimes(timesOf(d, all, 0, 31), {{8, 0}, {15, 0}, {22, 0}, {29, 0}}));
+    CHECK(sameTimes(timesOf(d, all, 31, 52), {{36, 0}, {43, 0}, {50, 0}}));
+}
+
+// Three rises alike and a lap apart, far under the fly-through: a drone that
+// flies about there, no passes. Four are: the VTX has another power.
+void farUnderTheFlyThrough() {
+    for (double under : {9.0, 15.0}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(detect::Mode::Tuned);
+        CHECK(d.setPeak(0, (uint16_t)wireOf(35)));
+        std::vector<Gate> all;
+        for (int k = 0; k < 6; ++k) all.push_back({10.0 + 10 * k, 35 - under});
+        const std::vector<Gate> three(all.begin(), all.begin() + 3);
+        CHECK(sameTimes(timesOf(d, all, 0, 32), under < 10 ? three : std::vector<Gate>()));
+        CHECK(d.view(0).held == (under < 10 ? 0 : 3));
+        CHECK(timesOf(d, all, 32, 62).size() == (under < 10 ? 3 : 6));
+    }
+}
+
 // Calibration belongs to Tuned; leaving it ends a step under way.
 void calibrationOnlyTuned() {
     detect::Detector d;
@@ -1096,6 +1147,9 @@ int main() {
     weakPass();
     carriedAbout();
     slowFirstPass();
+    badFlyThrough();
+    strongFlyThrough();
+    farUnderTheFlyThrough();
     calibrationOnlyTuned();
     printf("test_detect: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
