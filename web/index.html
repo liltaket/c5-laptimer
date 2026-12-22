@@ -317,6 +317,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 
 .dot{width:7px;height:7px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}   /* a live race breathes */
 .dot.wait{background:var(--warn);animation-duration:.8s}
+.dot.still{background:var(--ink-3);animation:none}
 @keyframes beat{50%{opacity:.35}}
 .field{display:flex;align-items:center;justify-content:space-between;gap:12px;height:52px;border-bottom:1px solid var(--line-2);font-size:14px;color:var(--ink-2)}
 .field > span:first-child{white-space:nowrap}
@@ -790,7 +791,7 @@ button,a,input,select,.row{touch-action:manipulation}
 .sb-clock b{display:block;min-width:3.2ch;font-size:40px;font-weight:600;letter-spacing:-.045em;line-height:1}
 .sb-stat b{display:block;font-size:22px;font-weight:550;letter-spacing:-.025em;line-height:1.1;white-space:nowrap}
 .sb-stat small{font-size:14px;color:var(--ink-3);font-weight:450;margin-left:6px;letter-spacing:0}
-.sb-acts{display:flex;gap:8px;align-items:center}
+.sb-acts{display:flex;gap:8px;align-items:center} #p-stop{min-width:80px} .touch #p-stop{min-width:96px}   /* as wide as Resume */
 /* the race's bar: the clock larger, and the next step beside it */
 .race .sb-clock b{font-size:56px;min-width:4.1ch} .race .sb-clock .ms{color:var(--ink-3)}
 .race .sb-clock b.w{min-width:0;font-size:44px;letter-spacing:-.035em;line-height:1.27;margin-top:-8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -935,6 +936,7 @@ button,a,input,select,.row{touch-action:manipulation}
   .sb-acts{width:100%}
   .sb-acts > *{flex:1}
   .sb-acts .btn{width:100%}
+  #psbar .sb-acts{flex-wrap:wrap} #psbar .sb-acts > *{flex:1 1 auto;width:auto} #psbar .sb-acts > .btn,#psbar .rules > .btn{padding:0 10px} #psbar #p-stop{flex:none;min-width:0;width:84px}
   .race .sb-clock{max-width:100%} .race .sb-clock b{font-size:52px} .race .sb-clock b.w{font-size:34px}
   .race .sb-clock:has(.w){flex:1 0 100%}
   .race .sb-acts{flex-wrap:wrap} .race .sb-acts > .rules{flex:1 1 auto} .race .sb-acts .cta{width:100%;padding:0 12px} .race .sb-acts > .halt{flex:1 1 auto;width:auto}
@@ -1074,7 +1076,7 @@ const LAMPS = ["#FF0000", "#FF5000", "#FFB000", "#00FF00", "#00FFA0", "#0050FF",
 const hue = seat => `--c:${COLORS[seat]};--on:${seat === 0 || seat === 6 ? "#fff" : "#111"}`;
 const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return `${mhz}`; };
 const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), minLap: 4000, maxLap: 60000,
-                  race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0},
+                  race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0, stops: []},
                   profiles: [], seatProfiles: Array(8).fill(""), clipSeats: null, owned: null,   // see pilots, channels and heats
                   heats: null, heatNext: 0, heatsByHand: false, heatsWant: 0, raceUse: null, raced: null,
                   callouts: {on: true, time: true, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
@@ -1563,18 +1565,20 @@ function flownBy(x, rounds) {
   const id = now[x.seat] || log.slice(k).find(o => o.s[x.seat])?.s[x.seat] || "";
   return id && (now[x.seat] || !now.includes(id)) ? id : "";
 }
-// Everyone's passes in this practice session, by pilot: [{seat, ms, lap}]. A pass closer than the minimum lap to the
+// Everyone's passes in this practice session, by pilot: [{seat, ms, lap, part}]. A pass closer than the minimum lap to the
 // one before is dropped. lap is 0 for the start of a run: a gap longer than the maximum lap is a landing or a crash.
+// A pass while the session is stopped is nobody's, and the next one starts a run. part: how many stops and resumes came before.
 function flown() {
-  const from = sessionFrom(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap].join();
+  const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap].join();
   if (flownOf?.is === is) return flownOf.by;
   const by = new Map(), S = session(), live = busyState(S.state) ? S.rounds.at(-1)?.n : null;
   const rounds = Object.entries(lineups).filter(([k]) => k.startsWith(`${boot()}:`)).flatMap(([k, L]) => Object.entries(L.r).flatMap(([n, r]) => r.end != null ? [r] : k === sessKey(S) && +n === live ? [{...r, end: Infinity}] : []));
   for (const x of passes) {
-    if (x.boot !== boot() || x.ms < from) continue;
-    const key = flownBy(x, rounds) || `s${x.seat}`, list = by.get(key) || by.set(key, []).get(key), last = list.at(-1), gap = last?.seat === x.seat ? x.ms - last.ms : null;
+    const part = cuts.filter(c => c <= x.ms).length;
+    if (x.boot !== boot() || x.ms < from || part % 2) continue;
+    const key = flownBy(x, rounds) || `s${x.seat}`, list = by.get(key) || by.set(key, []).get(key), last = list.at(-1), gap = last?.seat === x.seat && last.part === part ? x.ms - last.ms : null;
     if (gap != null && gap < prefs.minLap) continue;
-    list.push({seat: x.seat, ms: x.ms, lap: gap != null && gap <= prefs.maxLap ? gap : 0});
+    list.push({seat: x.seat, ms: x.ms, part, lap: gap != null && gap <= prefs.maxLap ? gap : 0});
   }
   flownOf = {is, by}; return by;
 }
@@ -1713,6 +1717,14 @@ const HASH_VIEWS = {"#settings": "settings", "#signal": "signal", "#update": "se
 let view = HASH_VIEWS[location.hash] || "timing";
 let rankBy = "best";
 const sessionFrom = () => prefs.session.boot === boot() ? prefs.session.from : 0;
+// When Practice was stopped and resumed, in turn, on the timer's clock: an odd number while it is stopped. A timer that restarted knows none.
+const stops = () => prefs.session.boot === boot() && prefs.session.stops || [];
+const stoppedAt = () => stops().length % 2 ? stops().at(-1) : null;
+function stopSession() {
+  const s = stops();
+  prefs.session = {boot: boot(), from: sessionFrom(), stops: [...s, Math.max(Math.round(timerNow()), s.at(-1) || 0)]};
+  savePrefs(); tickPractice(true);
+}
 let ac;
 function unlockAudio() {
   try { if (audio().state === "suspended") ac.resume().catch(() => {}); } catch (e) {}
@@ -1741,7 +1753,7 @@ let raceSent = null;
 const RACE_SENT_MS = 8000;
 
 function practiceView() {
-  const t = timerNow(), from = sessionFrom(), by = flown(); let fastest = 0, fast = null, total = 0, first = Infinity;
+  const t = stoppedAt() ?? timerNow(), from = sessionFrom(), by = flown(); let fastest = 0, fast = null, total = 0, first = Infinity;
   const rows = practicePilots().map(p => {
     const at = by.get(p.key) || [], laps = at.flatMap(x => x.lap || []);
     if (at.length) first = Math.min(first, at[0].ms);
@@ -1753,8 +1765,8 @@ function practiceView() {
   const key = {best: r => r.best || 1e12, best3: r => r.best3 || 1e12, laps: r => -r.n}[rankBy];
   rows.sort((a, b) => key(a) - key(b) || (a.best || 1e12) - (b.best || 1e12));
   rows.forEach((r, i) => { r.pos = key(r) < 1e12 && (rankBy !== "laps" || r.n) ? i + 1 : 0; r.isFast = r.p === fast; });
-  const active = from > 0 || first < Infinity;
-  const time = from > 0 ? Math.max(0, t - from) : first < Infinity ? Math.max(0, t - first) : 0;
+  const start = from || first, active = start < Infinity, S = stops(); let time = active ? Math.max(0, t - start) : 0;
+  for (let i = 1; i < S.length; i += 2) time -= Math.max(0, S[i] - Math.max(S[i - 1], start));
   return {rows, fastest, fast, total, time, active};
 }
 // ---------- the race session ----------
@@ -2385,10 +2397,10 @@ let zoomed = null;           // the pilot who is large, in Practice
 const pEls = new Map();      // pilot: their tile, small card or board row
 const pSeen = new Map();     // pilot: their last pass shown, to flash the pilots who just passed
 function practiceStats() {
-  const v = practiceView(), t = timerNow();
+  const v = practiceView(), t = stoppedAt() ?? timerNow(), part = stops().length >> 1 << 1;
   for (const r of v.rows) {
     r.lastAt = r.at.at(-1)?.ms ?? null;
-    r.cur = r.lastAt != null && t - r.lastAt <= prefs.maxLap ? t - r.lastAt : null;
+    r.cur = r.at.at(-1)?.part === part && t - r.lastAt <= prefs.maxLap ? t - r.lastAt : null;
     const prev = r.laps.slice(0, -1), prevBest = prev.length ? Math.min(...prev) : 0;
     r.fastLast = !!r.last && r.last === v.fastest;
     r.pb = !!r.last && (!prevBest || r.last < prevBest);
@@ -2408,7 +2420,7 @@ function drawPractice() {
   const wide = !narrow.matches;
   $("main").innerHTML = `<div class="prac">
     <div class="sbar" id="psbar">
-      <div class="sb-clock"><span class="sb-k"><i class="dot" id="p-dot" hidden></i>Practice session</span><b class="t" id="p-time">0:00</b></div>
+      <div class="sb-clock"><span class="sb-k"><i class="dot" id="p-dot" hidden></i><span id="p-say">Practice session</span></span><b class="t" id="p-time">0:00</b></div>
       <div class="sb-stat"><span class="sb-k">Laps flown</span><b class="t" id="p-laps">0</b></div>
       <div class="sb-stat"><span class="sb-k">Fastest lap</span><b class="t" id="p-fast">–</b></div>
       <span class="sp"></span>
@@ -2417,6 +2429,7 @@ function drawPractice() {
           <div class="rulespop" ${rulesOpen ? "" : "hidden"}><p>A pass sooner than the minimum is ignored. A gap longer than the maximum is a landing: the next pass starts a new run.</p>
             <div class="field"><span>Minimum lap</span>${stepper('data-cstep="minLap"', `${sec1(prefs.minLap)} s`, "minimum lap")}</div>
             <div class="field"><span>Maximum lap</span>${stepper('data-cstep="maxLap"', `${prefs.maxLap / 1000} s`, "maximum lap")}</div></div></div>
+        <button class="btn" data-act="pstop" id="p-stop" hidden>Stop</button>
         <button class="btn dark" data-act="clear" id="p-sessbtn" ${online() ? "" : "disabled"}>Start session</button>
       </div>
     </div>
@@ -2526,17 +2539,18 @@ function zoomPilot(key) {
 // Ten times a second: the session numbers and running laps; tiles, rows and the latest pass when a pass came in.
 function tickPractice(fresh) {
   const box = $("pbody"); if (view !== "timing" || mode !== "practice" || !box) return;
-  const v = practiceStats();
+  const v = practiceStats(), stopped = stoppedAt() != null;
   $("p-time").textContent = clockParts(v.time)[0]; $("p-laps").textContent = v.total;
   $("p-fast").innerHTML = v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(v.fast.name)}</small>` : "–";
-  const dot = $("p-dot"); if (dot) dot.hidden = !v.active;
-  const btn = $("p-sessbtn");
+  const dot = $("p-dot"); if (dot) { dot.hidden = !v.active; dot.classList.toggle("still", stopped); }
+  morph($("p-say"), `Practice ${stopped ? "stopped" : "session"}`);
+  const btn = $("p-sessbtn"), stop = $("p-stop"); stop.hidden = !v.active; stop.disabled = !online(); morph(stop, stopped ? "Resume" : "Stop");
   if (btn) {
     btn.disabled = !online();
     const lbl = v.active ? "New session" : "Start session";
     if (btn.textContent !== lbl) btn.textContent = lbl;
   }
-  morph($("p-off"), st?.slots ? offSay() : "");
+  morph($("p-off"), st?.slots ? [stopped && "Stopped: laps do not count until you press Resume.", offSay()].filter(Boolean).join(" ") : "");
   const wait = st?.slots ? hereNow().filter(p => p.seat == null).map(p => p.name) : [];
   morph($("p-wait"), wait.length ? `<b>${esc(wait.join(", "))}</b> ${wait.length > 1 ? "wait" : "waits"} for a channel: the timer hears 8 at a time.` : "");
   const msg = !st?.slots ? noChannelsYet()
@@ -5179,11 +5193,12 @@ document.addEventListener("click", e => {
     else if (a === "abort") stopRace("abort");
     else if (a === "newsess") newSession();
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
+    else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
       unlockAudio(); if (prefs.raced) toPractice();
       const wasActive = practiceView().active, before = prefs.session;
       const lastBootMs = passes.reduce((m, p) => p.boot === boot() && p.ms > m ? p.ms : m, 0);
-      prefs.session = {boot: boot(), from: Math.max(1, Math.round(timerNow()), lastBootMs + 1)};
+      prefs.session = {boot: boot(), from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: []};
       savePrefs(); renderTiming();
       const sb = $("psbar"); if (sb) { sb.classList.remove("fresh"); void sb.offsetWidth; sb.classList.add("fresh"); }
       if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { prefs.session = before; savePrefs(); if (view === "timing") renderTiming(); }});

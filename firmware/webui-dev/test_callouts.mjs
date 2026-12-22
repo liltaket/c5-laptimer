@@ -1,4 +1,4 @@
-// Browser test of the spoken callouts, each heard once, and of when the page sends channels. It runs web/index.html in headless Chrome against
+// Browser test of the spoken callouts, each heard once, of when the page sends channels and of a stopped practice. It runs web/index.html in headless Chrome against
 // mock_server.py, with a stand-in for the browser's speech that behaves as Chrome's was measured to: tabs are
 // played one after the other, and a voice that needs the internet gives no event at all without it.
 //
@@ -303,6 +303,28 @@ const TESTS = {
     await waiting(1); await waiting(2); same("round 2", await flew(2), ["Anna", "Erik"]); same("channels sent", await slotsSent(t), 0);
     await t.js("startRace(false)"); await until("round 3", () => t.js(`session().rounds.at(-1).n === 3 && session().state === "running"`));
     same("round 3", await flew(3), ["Anna", "Erik", "Tim"]); same("said then", await says(), ""); same("channels sent then", await slotsSent(t), 1);
+  },
+  async "practice: stopped, nothing counts, in every tab and after a reload; resumed, no lap spans the stop"() {
+    const mock = serve(), path = "?mode=practice", a = await open("stop", {mock, path}), b = await open("stop", {mock, path}); await a.tap();
+    const now = t => t.js(`({time: Math.floor(practiceView().time / 1000), total: practiceView().total, stopped: stoppedAt() != null, says: $("p-say").textContent, button: $("p-stop").textContent, cur: practiceStats().rows.map(r => r.cur)})`);
+    const passed = (since, n) => a.js(`{ const k = {}; for (const p of passes) if (p.boot === boot() && p.ms > ${since}) k[p.seat] = (k[p.seat] || 0) + 1; Object.values(k).filter(x => x >= ${n}).length > 1; }`);
+    await until("laps", () => a.js("practiceView().total > 1"), 40000); await a.js(`$("p-stop").click()`);
+    const stop = await a.js("stoppedAt()"); await sleep(1500); const was = await now(a);   // a pass from just before the stop may still have been on its way
+    same("stopped", [was.stopped, was.says, was.button], [true, "Practice stopped", "Resume"]); await a.js("CALLED.length = 0");
+    await until("passes during the stop", () => passed(stop, 1), 40000); await sleep(500);
+    same("after passes", await now(a), was); same("callouts", (await a.js("CALLED")).concat(await b.js(`CALLED.filter(() => stoppedAt() == null)`)), []);
+    same("the other tab", await now(b), was); await b.js("location.reload()"); await sleep(1500);
+    await until("the reload", () => b.js("!!st?.slots && practiceView().total > 0")); same("after a reload", await now(b), was);
+    await b.js(`$("p-stop").click()`); await until("resumed in both", async () => !(await now(a)).stopped); const go = await b.js("stops().at(-1)");
+    same("no lap runs yet", (await now(a)).cur.filter(x => x != null), []);
+    await until("laps after it", () => passed(go, 2), 60000); await sleep(300);
+    const [got, want, time] = await a.js(`{ const by = i => passes.filter(p => p.boot === boot() && p.seat === i).map(p => p.ms), laps = l => l.slice(1).map((x, i) => x - l[i]).filter(x => x >= prefs.minLap && x <= prefs.maxLap);
+      const rows = practiceView().rows; [rows.map(r => r.laps), rows.map(r => [...laps(by(r.p.seat).filter(x => x < ${stop})), ...laps(by(r.p.seat).filter(x => x > ${go}))]), practiceView().time - (timerNow() - Math.min(...passes.filter(p => p.boot === boot()).map(p => p.ms)))]; }`);
+    same("laps", got, want); if (Math.abs(time + go - stop) > 50) throw Error(`The time is ${time} ms off the clock, stopped for ${go - stop}`);
+    await a.js(`$("p-stop").click()`); same("stopped again", (await now(a)).stopped, true);
+    await a.js(`command("cmd=restart")`); await until("the timer's restart", () => a.js(`boot() !== prefs.session.boot && !!st?.slots`), 30000); await sleep(500);
+    same("after a restart", (await now(a)).says, "Practice session");
+    await until("its laps", () => a.js("practiceView().total > 0"), 50000); same("the button", (await now(a)).button, "Stop");
   },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
