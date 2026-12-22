@@ -6,7 +6,7 @@ per voice, for a browser that cannot speak.
 
 | Files | Voice | Model and licence |
 |---|---|---|
-| `voice_en.*` (163 KiB) | English (US), the backup voice | Piper `en_US-joe-medium`, trained on a CC0 dataset |
+| `voice_en.*` (167 KiB) | English (US), the backup voice | Piper `en_US-joe-medium`, trained on a CC0 dataset |
 | `voice_no.*` (174 KiB) | Norwegian, not used; kept for later | Piper `no_NO-talesyntese-medium`, trained on a CC0 dataset |
 
 `build_pack.py` makes them (`--voices`, and `--names` to bake in pilot names).
