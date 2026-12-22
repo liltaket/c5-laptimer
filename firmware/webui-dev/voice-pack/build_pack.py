@@ -72,6 +72,8 @@ VOICES = {
         "in_less": "In less than",
         "phrases": {
             "oh": "Oh.",
+            "plus": "Plus.",
+            "minus": "Minus.",
             "holeshot": "Holeshot!",
             "fastest_lap": "Fastest lap!",
             "finished": "Finished!",
