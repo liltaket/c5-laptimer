@@ -457,7 +457,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .rankrow{flex-wrap:wrap} .rankrow > div:has(#p-off:not(:empty)){flex:1 0 100%}}
 #s-callouts .inp,#s-callouts select{max-width:100%;min-width:0}
 .says{display:grid;grid-template-columns:1fr 1fr;gap:2px 28px} .says label{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;font-size:14px}
-#packStatus{overflow-wrap:anywhere}
+#packStatus{overflow-wrap:anywhere} #speaks:empty{display:none}
 
 
 
@@ -4342,8 +4342,8 @@ function drawSettings() {
     ${page("detect", `<section class="sec" id="s-detect"><h2>Detection</h2><p>How the timer decides that a pilot passed the gate. Saved on the timer${direct() ? "" : ", over the gate link"}.</p>
       <div id="detbox"></div></section>`)}
     ${page("race", raceSection())}
-    ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device: keep the page open on the one with the speaker. While laps are called the page tries to keep the screen on: a locked phone says nothing. Saved in this browser.</p>
-      <p class="note"><span id="speaks">${speaksNote()}</span> Another device with this page speaks too, and so does the ${direct() ? "base station's" : "timer's own"} page beside this one: switch voice callouts off there.</p>
+    ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device. Keep the page open.</p>
+      <p class="note" id="speaks">${speaksNote()}</p>
       <div class="card">${srow("Voice callouts", "Race starts and finishes, and each lap.", sw(c.on, 'data-call="on"', "Voice callouts"))}
       <div class="dep">${srow("For each lap", esc(sampleNote()), `<div class="says">${LAP_SAYS.map(([k, t]) => `<label>${t}${sw(c[k], `data-call="${k}"`, t)}</label>`).join("")}</div>`, "lapnote")}
       ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}</div></div>
