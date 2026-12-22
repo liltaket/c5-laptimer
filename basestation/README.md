@@ -162,6 +162,13 @@ station (`min_station_protocol` in `latest.json`), and for a base station
 from before the race session: it refuses the newer timer's status, so its
 page loses the timer's battery, GPS and race state.
 
+## The time of day
+
+Exports have dates, so the base station and the timer need UTC. It comes from
+the timer's GPS while that is locked, and otherwise from the computer or phone
+with the page (`/api/time`, `../firmware/src/wall_time.h`). It is not kept over
+a restart, and is null until a source has it. Laps and rounds never use it.
+
 ## Lap times in goggles
 
 HDZero goggles with an ExpressLRS Backpack (1.3.0 or newer) can show a pilot's
@@ -177,6 +184,9 @@ Until a pilot has one, nothing is sent and this part of the radio is off.
 - `/api/goggles` sets it (`common/goggles.h`): a UID or phrase for a pilot,
   who flies on which seat, the row the text is on, and the shortest and
   longest lap outside rounds. A seat without a named pilot gets nothing.
+- The goggles' clock is set too, for the dates of their recordings. Backpack
+  1.5.9 and older ignore this. It needs one with ExpressLRS/Backpack#231,
+  which is not merged.
 - The flight controller's own text covers ours, so pick a row it leaves
   empty (0 to 17).
 - A Backpack acknowledges a packet, but so does a transmitter's Backpack

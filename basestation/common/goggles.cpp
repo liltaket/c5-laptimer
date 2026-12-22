@@ -38,10 +38,10 @@ uint8_t crc8(uint8_t crc, uint8_t byte) {   // DVB-S2, as MSP v2 has it
 }
 
 // One MSP v2 command, appended.
-bool command(const uint8_t* payload, size_t n, uint8_t* out, size_t cap, size_t* at) {
+bool command(uint16_t function, const uint8_t* payload, size_t n, uint8_t* out, size_t cap, size_t* at) {
     if (n > kMaxPayload || *at + 9 + n > cap) return false;
     uint8_t* p = out + *at;
-    const uint8_t head[8] = {'$', 'X', '<', 0, (uint8_t)kSetOsd, (uint8_t)(kSetOsd >> 8), (uint8_t)n, 0};
+    const uint8_t head[8] = {'$', 'X', '<', 0, (uint8_t)function, (uint8_t)(function >> 8), (uint8_t)n, 0};
     memcpy(p, head, sizeof head);
     memcpy(p + sizeof head, payload, n);
     uint8_t crc = 0;
@@ -95,13 +95,27 @@ size_t frame(unsigned row, const char* text, uint8_t* out, size_t cap) {
     size_t n = strlen(text), at = 0;
     if (row >= kRows || n > kTextLen) return 0;
     const uint8_t clear = 2, draw = 4;
-    if (!command(&clear, 1, out, cap, &at)) return 0;
+    if (!command(kSetOsd, &clear, 1, out, cap, &at)) return 0;
     if (n) {
         uint8_t write[4 + kTextLen] = {3, (uint8_t)row, (uint8_t)((kCols - n) / 2), 0};
         memcpy(write + 4, text, n);
-        if (!command(write, 4 + n, out, cap, &at)) return 0;
+        if (!command(kSetOsd, write, 4 + n, out, cap, &at)) return 0;
     }
-    return command(&draw, 1, out, cap, &at) ? at : 0;
+    return command(kSetOsd, &draw, 1, out, cap, &at) ? at : 0;
+}
+
+size_t clockFrame(int64_t localMs, uint8_t* out, size_t cap) {
+    int64_t s = (localMs + 500) / 1000, days = s / 86400;
+    unsigned second = (unsigned)(s % 86400), year = 1970, month = 0;
+    auto leap = [](unsigned y) { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0); };
+    for (; days >= 365 + leap(year); ++year) days -= 365 + leap(year);
+    static const uint8_t kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    auto length = [&] { return kDays[month] + (month == 1 && leap(year)); };
+    for (; days >= length(); ++month) days -= length();
+    const uint8_t p[6] = {(uint8_t)(year - 1900),       (uint8_t)month,              (uint8_t)(days + 1),
+                          (uint8_t)(second / 3600), (uint8_t)(second / 60 % 60), (uint8_t)(second % 60)};
+    size_t n = 0;
+    return command(kSetClock, p, sizeof p, out, cap, &n) ? n : 0;
 }
 
 uint32_t hundredths(uint32_t ms) {
@@ -163,7 +177,8 @@ const char* Goggles::change(const char* form, const base::Link& link, uint32_t n
     bool changed = false, moved[gate::kSeats] = {};
     char text[2 * kMaxPhrase + 1];
     long v, w;
-    int tested = -1, renewed = -1;
+    int tested = -1, renewed = -1, corrected = -1;
+    uint32_t bestMs = 0;
     bool known = false;
     if (form::text(form, "pilot", text, sizeof text)) {
         char id[kIdLen + 1];
@@ -197,8 +212,13 @@ const char* Goggles::change(const char* form, const base::Link& link, uint32_t n
         } else if (form::integer(form, "test", &v) && v == 1) {
             if (at < 0) return "this pilot has no goggles set";
             tested = at;
+        } else if (form::integer(form, "best", &v)) {
+            if (at < 0) return "this pilot has no goggles set";
+            if (v < 0 || v > kMaxLapMs) return "best must be 0 to 3600000 ms";
+            corrected = at;
+            bestMs = (uint32_t)v;
         } else {
-            return "give uid, phrase, forget or test with a pilot";
+            return "give uid, phrase, forget, test or best with a pilot";
         }
         known = true;
     }
@@ -211,8 +231,9 @@ const char* Goggles::change(const char* form, const base::Link& link, uint32_t n
             if (n > kIdLen || p[n] != (i + 1 < gate::kSeats ? ',' : 0)) return "seats is eight pilot ids with commas between";
             memcpy(id, p, n);
             id[n] = 0;
-            if (n && !validId(id)) return "not a pilot id";
             p += n + 1;
+            if (!strcmp(id, "*")) continue;
+            if (n && !validId(id)) return "not a pilot id";
             int8_t pilot = (int8_t)(n ? to.find(id) : -1);
             if (to.seats[i].pilot == pilot) continue;
             to.seats[i] = Settings::Seat{};
@@ -228,23 +249,43 @@ const char* Goggles::change(const char* form, const base::Link& link, uint32_t n
         known = true;
     }
     if (form::integer(form, "min_lap", &v) && form::integer(form, "max_lap", &w)) {
-        if (v < 1 || v > w || w > 3600000) return "min_lap must be 1 ms or more, and max_lap not below it";
+        if (v < 1 || v > w || w > kMaxLapMs) return "min_lap must be 1 ms or more, and max_lap not below it";
         changed |= to.minLapMs != (uint32_t)v || to.maxLapMs != (uint32_t)w;
         to.minLapMs = (uint32_t)v;
         to.maxLapMs = (uint32_t)w;
         known = true;
     }
-    bool fresh = form::integer(form, "fresh", &v) && v == 1;
-    if (!known && !fresh) return "nothing to change";
+    bool fresh[kPilots] = {};
+    char ids[kPilots * (kIdLen + 1)];
+    if (form::text(form, "fresh", ids, sizeof ids)) {
+        bool all = !strcmp(ids, "1");
+        for (bool& f : fresh) f = all;
+        for (char *p = ids, *comma; !all; p = comma + 1) {
+            comma = strchr(p, ',');
+            if (comma) *comma = 0;
+            if (!validId(p)) return "fresh is 1 or pilot ids with commas between";
+            int at = to.find(p);
+            if (at >= 0) fresh[at] = true;
+            if (!comma) break;
+        }
+        known = true;
+    }
+    if (!known) return "nothing to change";
 
     s_ = to;
     if (renewed >= 0) best_[renewed] = 0, screens_[renewed] = Screen{};
-    if (fresh) memset(best_, 0, sizeof best_);
+    if (corrected >= 0) best_[corrected] = bestMs;
+    for (unsigned i = 0; i < kPilots; ++i) if (fresh[i]) best_[i] = 0;
     for (unsigned i = 0; i < gate::kSeats; ++i) {
         if (moved[i]) {
             assignedMs_[i] = nowMs;
             runs_[i] = Run{};
             rounds_[i] = InRound{};
+        } else if (int at = s_.seats[i].pilot; at >= 0 && fresh[at]) {
+            uint32_t offset;
+            runs_[i] = Run{};
+            runs_[i].haveFrom = link.toLocalMs(0, &offset);
+            if (runs_[i].haveFrom) runs_[i].fromMs = nowMs - offset;
         }
         place(s_.seats[i], link);
     }
@@ -286,6 +327,8 @@ int Goggles::api(const char* method, const char* form, const base::Link& link, u
 }
 
 void Goggles::follow(const base::Link& link, uint32_t nowMs) {
+    haveLocal_ = link.localTime(&localMs_);
+    localAtMs_ = nowMs;
     if (!link.boot() || !link.haveStatus()) return;
     if (run_ != link.passRun() || boot_ != link.boot()) {
         // The passes come again from the start, or the timer has started again.
@@ -317,7 +360,8 @@ void Goggles::pass(const base::Link& link, const gate::Pass& p, uint32_t nowMs) 
     // Outside rounds, by the page's limits. A round's passes count here too.
     Run& run = runs_[p.seat];
     uint32_t gap = p.ms - run.lastMs;
-    if (!run.on || gap >= s_.minLapMs) {
+    bool before = run.haveFrom && !within(p.ms, run.fromMs);   // the new session: a pass that came late
+    if (!before && (!run.on || gap >= s_.minLapMs)) {
         if (run.on && gap <= s_.maxLapMs) {
             uint32_t& b = best_[seat.pilot];
             lap = gap;
@@ -372,7 +416,16 @@ bool Goggles::next(uint32_t nowMs, uint32_t round, Uid* to, uint8_t* out, size_t
             s.text[0] = 0;
             s.sends = kSends;
         }
-        if (!s.sends || (s.haveRound && s.round == round)) continue;
+        if (s.haveRound && s.round == round) continue;
+        if (!s.sends && haveLocal_ && (!s.haveClock || nowMs - s.clockMs >= kClockEveryMs)) {
+            *n = clockFrame(localMs_ + (nowMs - localAtMs_), out, kMaxFrame);
+            *to = s_.pilots[i].uid;
+            s.clockMs = nowMs;
+            s.haveClock = s.haveRound = true;
+            s.round = round;
+            return *n > 0;
+        }
+        if (!s.sends) continue;
         *n = frame(s_.row, s.text, out, kMaxFrame);
         *to = s_.pilots[i].uid;
         if (s.text[0] && !s.shown) s.shown = true, s.shownMs = nowMs;

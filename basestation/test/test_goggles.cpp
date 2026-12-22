@@ -20,7 +20,8 @@ using namespace goggles;
 // Goggles: what a packet does to the text layer and what is drawn of it.
 struct Screen {
     std::string layer[kRows], drawn[kRows];
-    int packets = 0;
+    int packets = 0, clocks = 0;
+    std::string clock;
     bool good = true;
     Screen() { for (auto& r : layer) r.assign(kCols, ' '); for (auto& r : drawn) r.assign(kCols, ' '); }
     static uint8_t crc(const uint8_t* p, size_t n) {
@@ -34,11 +35,16 @@ struct Screen {
     void take(const uint8_t* p, size_t n) {
         ++packets;
         while (n) {
-            if (n < 9 || p[0] != '$' || p[1] != 'X' || p[2] != '<' || p[3] || (p[4] | p[5] << 8) != 0x00B6) { good = false; return; }
+            int function = n < 9 ? 0 : p[4] | p[5] << 8;
+            if (n < 9 || p[0] != '$' || p[1] != 'X' || p[2] != '<' || p[3] || (function != 0x00B6 && function != 0x030E)) { good = false; return; }
             size_t len = p[6] | p[7] << 8;
             if (len > 64 || n < 9 + len || crc(p + 3, 5 + len) != p[8 + len]) { good = false; return; }
             const uint8_t* q = p + 8;
-            if (q[0] == 2) for (auto& r : layer) r.assign(kCols, ' ');
+            if (function == 0x030E) {
+                char t[40];
+                snprintf(t, sizeof t, "%d-%02d-%02d %02d:%02d:%02d", q[0] + 1900, q[1] + 1, q[2], q[3], q[4], q[5]);
+                clock = t, ++clocks, good &= len == 6;
+            } else if (q[0] == 2) for (auto& r : layer) r.assign(kCols, ' ');
             else if (q[0] == 3 && len > 4 && q[1] < kRows && q[2] + len - 4 <= kCols && !q[3]) layer[q[1]].replace(q[2], len - 4, (const char*)q + 4, len - 4);
             else if (q[0] == 4) for (unsigned i = 0; i < kRows; ++i) drawn[i] = layer[i];
             else good = false;
@@ -201,8 +207,44 @@ static void testPractice() {
     b.pass(0);
     b.run(600);
     SAME(b.seen(1), "4:10.00 +0.50");   // the best is still there
+    b.run(3000);
+    b.a.loseDown = true;            // a pass from before the new session that comes after it
+    b.pass(0);
+    b.run(1000);
     b.api("POST", "fresh=1");
     CHECK(!b.saved);
+    b.a.loseDown = false;
+    b.run(8400);
+    b.pass(0);                      // the first of the session: no lap
+    b.run(600);
+    SAME(b.seen(1), "");
+    b.run(9400);
+    b.pass(0);
+    b.run(600);
+    SAME(b.seen(1), "4:10.00");
+    // A lap was taken out, and the best is another.
+    b.api("POST", "pilot=anna&best=12000");
+    CHECK(!b.saved);
+    b.run(9400);
+    b.pass(0);
+    b.run(600);
+    SAME(b.seen(1), "4:10.00 -2.00");
+    b.api("POST", "pilot=anna&best=0");
+    b.run(9400);
+    b.pass(0);
+    b.run(600);
+    SAME(b.seen(1), "4:10.00");
+    // A new session for others only, then for her.
+    b.api("POST", "fresh=bo,stranger");
+    b.run(9400);
+    b.pass(0);
+    b.run(600);
+    SAME(b.seen(1), "4:10.00 +0.00");
+    b.api("POST", "fresh=bo,anna");
+    b.run(9400);
+    b.pass(0);
+    b.run(600);
+    SAME(b.seen(1), "");
     b.run(9400);
     b.pass(0);
     b.run(600);
@@ -239,6 +281,14 @@ static void testSeats() {
     b.pass(0);
     b.run(600);
     SAME(b.seen(2), "4:7.00 -1.00");
+    // Another phone's pilots, which this one leaves where they are.
+    b.api("POST", "seats=*,*,*,*,*,*,*,anna");
+    CHECK(b.api("GET", "").find("\"seats\":[\"bo\",null,null,null,null,null,null,\"anna\"]") != std::string::npos);
+    b.run(6000);
+    b.pass(0);
+    b.run(600);
+    SAME(b.seen(2), "4:6.60 -0.40");
+    b.api("POST", "seats=*,*,*,*,*,*,*,");
     // A pilot the base station knows nothing of, and nobody.
     b.run(6000);
     b.api("POST", "seats=stranger,,,,,,,");
@@ -409,6 +459,54 @@ static void testLossAndTwo() {
     CHECK(b.g.next(b.a.now, 5001, &to, p, &n) && !b.g.next(b.a.now, 5002, &to, p, &n));
 }
 
+// The goggles' clock.
+static void testClock() {
+    auto at = [](int64_t ms) {
+        Screen s;
+        uint8_t p[kMaxFrame];
+        size_t n = clockFrame(ms, p, sizeof p);
+        CHECK(n == 15);
+        s.take(p, n);
+        CHECK(s.good && s.clocks == 1);
+        return s.clock;
+    };
+    SAME(at(0), "1970-01-01 00:00:00");
+    SAME(at(1797940800000LL), "2026-12-22 12:00:00");
+    SAME(at(1798761599499LL), "2026-12-31 23:59:59");
+    SAME(at(1798761599500LL), "2027-01-01 00:00:00");
+    SAME(at(1835438400000LL), "2028-02-29 12:00:00");
+    SAME(at(1835524800000LL), "2028-03-01 12:00:00");
+    SAME(at(4102444799000LL), "2099-12-31 23:59:59");
+
+    Base b;
+    const std::string anna("\2\0\0\0\0\1", 6);
+    b.run(3000);
+    b.api("POST", "pilot=anna&uid=2,0,0,0,0,1");
+    b.run(3000);
+    CHECK(b.screens[anna].clocks == 0);   // the time is not known
+    char f[160], out[256];
+    size_t n;
+    CHECK(b.a.link.api("GET", "/api/time", "", b.a.now, out, sizeof out, &n) == 200);
+    unsigned long run;
+    long long now;
+    CHECK(sscanf(out, "{\"run\":%lu,\"now\":%lld,\"utc\":null", &run, &now) == 2);
+    snprintf(f, sizeof f, "run=%lu&now=%lld&utc=1797940800000&rtt=20&tz=60", run, now);
+    CHECK(b.a.link.api("POST", "/api/time", f, b.a.now, out, sizeof out, &n) == 200);
+    b.run(3000);
+    CHECK(b.screens[anna].clocks == 1 && b.screens[anna].good && b.screens[anna].clock.substr(0, 17) == "2026-12-22 13:00:");
+    b.run(kClockEveryMs - 5000);
+    CHECK(b.screens[anna].clocks == 1);
+    b.run(8000);
+    CHECK(b.screens[anna].clocks == 2 && b.screens[anna].clock.substr(0, 17) == "2026-12-22 13:10:");
+    // A lap goes first.
+    b.api("POST", "seats=anna,,,,,,,");
+    b.pass(0);
+    b.run(10000);
+    b.pass(0);
+    b.run(600);
+    SAME(b.seen(1), "4:10.00");
+}
+
 static void testApi() {
     Base b;
     SAME(b.api("GET", ""), "{\"row\":4,\"min_lap\":4000,\"max_lap\":60000,\"pilots\":[],\"seats\":[null,null,null,null,null,null,null,null],"
@@ -416,7 +514,7 @@ static void testApi() {
     CHECK(!b.g.settings().any());
     for (const char* bad : {"", "row=18", "row=-1", "pilot=anna", "pilot=an na&uid=2,0,0,0,0,1", "pilot=&uid=2,0,0,0,0,1", "pilot=anna&uid=2,0,0",
                             "pilot=anna&phrase=zz", "pilot=anna&test=1", "min_lap=0&max_lap=5", "min_lap=9&max_lap=5", "min_lap=9", "seats=a,b",
-                            "seats=,,,,,,,,", "seats=,,,,,,,a\"b", "pilot=0123456789012345678901234&uid=2,0,0,0,0,1", "nonsense=1"}) {
+                            "seats=,,,,,,,,", "seats=,,,,,,,a\"b", "pilot=0123456789012345678901234&uid=2,0,0,0,0,1", "nonsense=1", "pilot=anna&best=5", "fresh=", "fresh=a,,b", "fresh=a b", "seats=*,*", "seats=**,,,,,,,"}) {
         std::string s = b.api("POST", bad, 400);
         CHECK(s.find("\"ok\":false") != std::string::npos && !b.saved);
     }
@@ -475,6 +573,7 @@ int main() {
     testLateAndRestarts();
     testNamedBeforeTimer();
     testLossAndTwo();
+    testClock();
     testApi();
     printf("test_goggles: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

@@ -11,6 +11,11 @@
 // writes a character, that one is shown. One ESP-NOW packet holds all three
 // commands, so a text comes whole or not at all.
 //
+// The goggles' clock, for the dates of recordings: kSetClock with the local
+// time, now and then, once a page has given its time zone. Backpack 1.5.9
+// and older ignore it over the air; one with ExpressLRS/Backpack#231, which
+// is not merged, hands it on.
+//
 // The UID is the start of the MD5 of the binding phrase, as ExpressLRS makes
 // it, and is shown on the goggles' Connections page. It is all that is kept,
 // and the API says only that a pilot has one.
@@ -24,10 +29,15 @@
 //                       got them.
 //   POST /api/goggles   what is given, all of it or, with an error, none:
 //                       pilot=<id> and one of uid=a,b,c,d,e,f |
-//                         phrase=<UTF-8 bytes in hex> | forget=1 | test=1
-//                       seats=<id>,<id>,... (8, empty for nobody)
+//                         phrase=<UTF-8 bytes in hex> | forget=1 | test=1 |
+//                         best=<ms> (outside rounds, 0 none: a lap was
+//                         taken out)
+//                       seats=<id>,<id>,... (8, empty for nobody, * as it
+//                         is; naming the pilot a seat has changes nothing)
 //                       row=0-17 | min_lap=&max_lap= (ms) |
-//                       fresh=1 (a new session: bests start again)
+//                       fresh=1 or <id>,<id>,... (a new session: all bests,
+//                         or theirs, start again, and the first pass from
+//                         now on is no lap; a round goes on)
 //
 // A pilot id is the page's own, kIdLen letters, digits, - and _ at most. A
 // seat whose pilot the page has not named gets nothing, and only passes made
@@ -46,7 +56,7 @@
 namespace goggles {
 
 constexpr unsigned kRows = 18, kCols = 50;
-constexpr uint16_t kSetOsd = 0x00B6;
+constexpr uint16_t kSetOsd = 0x00B6, kSetClock = 0x030E;
 constexpr size_t kMaxPayload = 64;        // a longer one runs over the Backpack's buffer
 constexpr unsigned kPilots = 16;
 constexpr unsigned kIdLen = 24;
@@ -55,7 +65,9 @@ constexpr size_t kMaxFrame = 3 * 9 + 1 + 4 + kTextLen + 1;   // clear, write and
 constexpr uint32_t kShowMs = 5000;        // on the screen
 constexpr uint32_t kLateMs = 5000;        // a lap that comes later than this after its pass is not shown
 constexpr unsigned kSends = 2;            // each text and each clear, in different polls
+constexpr uint32_t kClockEveryMs = 10 * 60000;
 constexpr size_t kMaxPhrase = 64;
+constexpr long kMaxLapMs = 3600000;
 
 struct Uid {
     uint8_t b[6] = {};
@@ -74,6 +86,9 @@ bool phraseUid(const char* hex, Md5 md5, Uid* out);
 // The packet that shows text in the middle of the row, or, with an empty
 // one, clears it. Returns its size, 0 if it does not fit.
 size_t frame(unsigned row, const char* text, uint8_t* out, size_t cap);
+
+// The packet that sets the clock to a local time, ms since 1970.
+size_t clockFrame(int64_t localMs, uint8_t* out, size_t cap);
 
 // A time in hundredths of a second, rounded as the page does.
 uint32_t hundredths(uint32_t ms);
@@ -133,6 +148,8 @@ private:
     struct Run {          // a seat, outside rounds
         bool on = false;
         uint32_t lastMs = 0;
+        bool haveFrom = false;   // a new session began at fromMs, on the timer's clock
+        uint32_t fromMs = 0;
     };
     struct InRound {      // a seat, in the round that started at startMs
         bool any = false;
@@ -148,6 +165,8 @@ private:
         uint32_t shownMs = 0;
         uint32_t round = 0;     // of its last packet
         bool haveRound = false;
+        uint32_t clockMs = 0;   // when the clock was last sent
+        bool haveClock = false;
     };
     const char* change(const char* form, const base::Link& link, uint32_t nowMs, Md5 md5, bool* save);
     void place(Settings::Seat& seat, const base::Link& link) const;
@@ -162,6 +181,9 @@ private:
     Screen screens_[kPilots];
     uint32_t run_ = 0, next_ = 1;
     uint16_t boot_ = 0;
+    bool haveLocal_ = false;
+    int64_t localMs_ = 0;      // the time of day at localAtMs_
+    uint32_t localAtMs_ = 0;
 };
 
 }  // namespace goggles
