@@ -1,4 +1,4 @@
-// Browser test of the spoken callouts, each heard once, of when the page sends channels, a stopped practice, the status panel and the sound button. It runs web/index.html in headless Chrome against
+// Browser test of the spoken callouts, each heard once, of when the page sends channels, a stopped practice, the status panel, the warnings and the sound button. It runs web/index.html in headless Chrome against
 // mock_server.py, with a stand-in for the browser's speech that behaves as Chrome's was measured to: tabs are
 // played one after the other, and a voice that needs the internet gives no event at all without it.
 //
@@ -349,6 +349,48 @@ const TESTS = {
     v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({1: "Gate link No link !"})]);
     same("not heard since the start", (await rows("l.up = false; l.age = null; st.timer = st.slots = st.detect = st.race = null")).rows, ["Gate link No link !"]);
     if (!/last heard 3 min ago/.test(v.tips) || !/Charging from PoE/.test(v.tips)) throw Error(`The tips lack it: ${v.tips}`);
+  },
+  async "warnings: what is wrong, and at most two lines on what to do"() {
+    // Every warning there is, drawn above the status button: its title, its advice, and the lines the advice takes.
+    const cards = (t, patch) => t.js(`(() => { const was = [st, reachable, keepBad, ltGoneAt, dropped, sentWas, sentAt, fwMismatch]; st = copy(st); const tm = st.timer, p = tm.power, l = st.link;
+      Object.assign(p, {source: "poe", charge: "fast", bat_pct: 89, low: false, cold: false, hot: false, faults: 0}); tm.gps = {receiver: "ok", fix: true, sats: 9}; if (l) for (const d of [l.to_timer, l.from_timer]) Object.assign(d, {loss: 0, snr: l.snr_floor + 20});
+      ${patch}; const b = $("banner"), html = b.innerHTML, hidden = b.hidden; b.hidden = false; b.innerHTML = alerts().filter(x => x.lvl !== "info").map(x => alertCard(x)).join("");
+      const out = [...b.querySelectorAll(".wc")].map(e => { const p = e.querySelector("p"); return {title: e.querySelector("b").textContent, text: p?.textContent || "", lines: p ? Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)) : 0, wide: Math.round(b.getBoundingClientRect().width)}; });
+      b.innerHTML = html; b.hidden = hidden; [st, reachable, keepBad, ltGoneAt, dropped, sentWas, sentAt, fwMismatch] = was; alertSeen.clear(); return out; })()`);
+    const all = {
+      "This browser's storage is full": [`keepBad = "full"`, "Free some space, or new results are lost."],
+      "This browser saves nothing": [`keepBad = "blocked"`, "Allow site data, or new results are lost."],
+      "Timer turning off": [`p.turning_off = true`, "Plug in power to turn it on again."],
+      "LiveTime is gone": [`ltGoneAt = performance.now()`, {gate: "Reconnect it within 1 min, or it misses laps.", timer: "Reconnect it within 30 s, or it misses laps."}],
+      "3 passes were lost": [`dropped = {n: 3, at: performance.now()}`, ""],
+      "Timer battery low": [`p.source = "battery"; p.low = true`, "Plug in power, or timing stops."],
+      "Too cold to charge": [`p.cold = true; p.charge = "none"`, ""],
+      "Too hot to charge": [`p.hot = true; p.charge = "none"`, "Move the timer out of the sun."],
+      "The GPS is silent": [`tm.gps = {receiver: "silent"}`, "Restart the timer between races."],
+    }, gate = {
+      "The base station does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
+      "Receiver stopped": [`tm.receiver_stopped = true`, "Nothing is timed. Restart the timer."],
+      "The base station's radio has stopped": [`l.up = false; l.polls = 9; sentWas = l.sent; sentAt = -1e6`, "Unplug it and plug it in again."],
+      "The timer is not heard": [`l.up = false; l.polls = 9; sentAt = performance.now()`, "Check that it is on, or move closer."],
+      "The gate link is weak": [`l.to_timer.snr = l.snr_floor + 1`, "Raise the antennas."],
+      "Firmware mismatch": [`fwMismatch = () => ({who: "station"})`, "Update the base station."],
+    }, timer = {
+      "The timer does not answer": [`reachable = false`, "Check its cable and power."],
+      "The timer is in safe mode": [`st.safe_mode = true`, "Nothing is timed. Restart it."],
+      "Receiver stopped": [`st.scanning = false`, "Nothing is timed. Restart the timer."],
+    };
+    for (const [name, own, args] of [["gate", gate, ["--gate"]], ["timer", timer, []]]) {
+      const t = await open(`cards-${name}`, {mock: serve(...args)}); await until("the timer", () => t.js("online() && !!st.detect && !!power()"));
+      for (const [title, [patch, text]] of Object.entries({...all, ...own})) {
+        const got = await cards(t, patch); same(`${name}, ${title}`, got.map(c => [c.title, c.text]), [[title, text[name] ?? text]]);
+        if (got[0].lines > 2 || got[0].wide > 220) throw Error(`${name}, ${title}: ${got[0].lines} lines at ${got[0].wide} px`);
+      }
+      // The charger's faults: the worst by name, the others under Settings.
+      for (const [f, text] of [[8, "Battery voltage too high."], [0x10, "Input voltage out of range."], [0x20, "Too hot, charging stopped."], [0x30, "Charging took too long."], [0x40, "5 V boost for the LEDs overloaded."], [6, "Thermistor reads hot."], [0x80, "Watchdog ran out."], [0x48, "Battery voltage too high, and 1 more."], [1, "Code 0x01."]]) {
+        const got = await cards(t, `p.faults = ${f}`); same(`${name}, charger ${f}`, got.map(c => [c.title, c.text]), [["Charger fault", text]]);
+        if (got[0].lines > 2) throw Error(`${name}, charger ${f}: ${got[0].lines} lines`);
+      }
+    }
   },
   async "sound button: by the name, says what a press did, and asks when the browser wants a tap"() {
     const t = await open("sound"), now = () => t.js(`({cls: $("snd").className.trim(), says: $("snd").getAttribute("aria-label").split(".")[0], toast: $("toast").hidden ? "" : $("toast").textContent})`), press = () => t.js(`$("snd").click()`);

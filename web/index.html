@@ -245,7 +245,7 @@ a.pr .v{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .wc b{display:block;font-weight:600;color:var(--ink)} .wc p{margin:2px 0 0} .wc a{color:var(--ink);text-underline-offset:3px}
 .spop .al{display:flex;flex-direction:column;gap:8px;padding:12px 12px}
 @media (min-width:1100px){
-  .spop section{padding:14px 12px} .spop .al{padding:10px} .spop .wc{padding:10px 11px;gap:8px;font-size:12.5px}
+  .spop section{padding:14px 12px} .spop .al{padding:6px} .spop .wc{padding:10px 11px;gap:8px;font-size:12.5px}
   .lv{gap:3px} .lv span{width:6px}
 }
 .seg{display:inline-flex;position:relative;background:var(--line-2);border-radius:10px;padding:3px}
@@ -2794,7 +2794,7 @@ const ALERT_HOLD_MS = 3000, ALERT_BRIEF_MS = 12000;
 const docked = matchMedia("(min-width:1100px)");   // in the sidebar: the warnings above the status button's frame, over nothing
 const beside = matchMedia("(min-width:1100px) and (min-height:681px)");   // and with room for them while the panel is open
 for (const m of [docked, beside]) m.addEventListener("change", () => renderLink());
-const alertCard = (x, more = "") => `<div class="wc ${x.lvl}">${icon(SYS.warn, 18)}<div><b>${x.title}${more}</b><p>${x.text}</p></div></div>`;
+const alertCard = (x, more = "") => `<div class="wc ${x.lvl}">${icon(SYS.warn, 18)}<div><b>${x.title}${more}</b>${x.text ? `<p>${x.text}</p>` : ""}</div></div>`;
 // LiveTime dropped out of its own heat: the timer keeps that heat for 90 s, for LiveTime to come back to.
 const LT_GONE_MS = 300000;
 let ltGoneAt = 0;
@@ -2810,45 +2810,47 @@ function noteSystems() {
   if (n !== sentWas || st.link?.up || updating()) { sentWas = n ?? null; sentAt = performance.now(); }
 }
 const alertSeen = new Map();   // alert id: when it was first seen, while it lasts
-// The charger's fault register (BQ25895 REG0C) in words.
-const CHARGE_FAULT = {1: "its input voltage is out of range", 2: "it got too hot and stopped charging", 3: "the battery took too long to charge"};
+// The charger's fault register (BQ25895 REG0C) in words, the one that matters most first.
+const CHARGE_FAULT = {1: "input voltage out of range", 2: "too hot, charging stopped", 3: "charging took too long"};
 const NTC_FAULT = {2: "warm", 3: "cool", 5: "cold", 6: "hot"};
 function chargerFaults(f) {
   const out = [];
-  if (f & 0x40) out.push("the 5 V boost for the LEDs is overloaded");
+  if (f & 0x08) out.push("battery voltage too high");
   if ((f >> 4) & 3) out.push(CHARGE_FAULT[(f >> 4) & 3]);
-  if (f & 0x08) out.push("the battery voltage is too high");
-  if (NTC_FAULT[f & 7]) out.push(`its thermistor input reads ${NTC_FAULT[f & 7]}`);
-  if (f & 0x80) out.push("its watchdog ran out");
-  return out;
+  if (f & 0x40) out.push("5 V boost for the LEDs overloaded");
+  if (NTC_FAULT[f & 7]) out.push(`thermistor reads ${NTC_FAULT[f & 7]}`);
+  if (f & 0x80) out.push("watchdog ran out");
+  return out.length ? out : [`code 0x${f.toString(16).toUpperCase().padStart(2, "0")}`];
 }
+const toSettings = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
+// What is wrong is the title; the text is what to do now, in a few words, or left out. Why it happened belongs in Settings.
 function alerts() {
   const out = [], add = (id, lvl, title, text, o = {}) => out.push({id, lvl, title, text, float: lvl === "bad", ...o});
   const pw = power(), name = server()[0].toUpperCase() + server().slice(1);
-  if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser keeps nothing for this page", `${keepBad === "full" ? "Free some space in it" : "Allow site data for this page"}: until then new names, heats and results are gone when the page closes.`, {float: true, now: true});
+  if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser saves nothing", `${keepBad === "full" ? "Free some space" : "Allow site data"}, or new results are lost.`, {float: true, now: true});
   if (!reachable && restarting) return out;   // away on purpose
-  if (!reachable) add("server", "bad", `${name} does not answer`, `This page stands still. The timer goes on timing and keeps the passes. ${direct() ? "Check its cable and power." : "Check its cable, or that you are on its Wi-Fi."}`);
+  if (!reachable) add("server", "bad", `${name} does not answer`, direct() ? "Check its cable and power." : "Check its cable and your Wi-Fi.");
   else if (st) {
-    if (pw?.turning_off) add("off", "warn", "The timer is turning off", "It goes dark in 10–15 s; plugging in power turns it on again.", {float: true, now: true});
-    if (safeMode()) add("safe", "bad", "The timer is in safe mode", `Its last start failed, so nothing is timed, and LoRa and GPS are off. It tries a normal start by itself after 10 minutes, or <a href="#settings" data-sec="restart">restart it now</a>. The <a href="/log">log</a> says why it failed.`);
-    else if (receiverDown()) add("scan", "bad", "The 5.8 GHz receiver has stopped", `No passes are timed. ${canRestart() ? `<a href="#settings" data-sec="restart">Restart the timer</a>.` : "Turn the timer off and on again."}${direct() ? ` If it stays, the log under <a href="#settings" data-sec="system">System</a> says more (${esc(st.scan)}).` : ""}`);
+    if (pw?.turning_off) add("off", "warn", "Timer turning off", "Plug in power to turn it on again.", {float: true, now: true});
+    if (safeMode()) add("safe", "bad", "The timer is in safe mode", `Nothing is timed. ${toSettings("restart", "Restart it")}.`);
+    else if (receiverDown()) add("scan", "bad", "Receiver stopped", `Nothing is timed. ${canRestart() ? `${toSettings("restart", "Restart the timer")}.` : "Turn the timer off and on."}`);
     if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting) {
-      if (modemDown()) add("modem", "bad", "The base station's radio has stopped", "It cannot hear the timer. New laps wait in the timer until it can. Unplug the base station and plug it in again.");
-      else add("link", "bad", "The timer is not heard", "New laps wait in the timer until it is back. Check that it is on, or move the base station closer.");
+      if (modemDown()) add("modem", "bad", "The base station's radio has stopped", "Unplug it and plug it in again.");
+      else add("link", "bad", "The timer is not heard", "Check that it is on, or move closer.");
     }
-    if (ltGone()) add("lt", "bad", "LiveTime is gone", `It lost its connection during a heat and gets no laps now. Connect it again within ${direct() ? "30 s" : "a minute"}, and it gets the ones it missed.`);
-    if (dropped.n && performance.now() - dropped.at < DROPPED_MS) add("dropped", "warn", `${dropped.n} ${dropped.n > 1 ? "passes were" : "pass was"} lost`, "The timer was out of reach for too long and dropped its oldest passes. Laps from then are missing.", {float: performance.now() - dropped.at < 60000});
+    if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}, or it misses laps.`);
+    if (dropped.n && performance.now() - dropped.at < DROPPED_MS) add("dropped", "warn", `${dropped.n} ${dropped.n > 1 ? "passes were" : "pass was"} lost`, "", {float: performance.now() - dropped.at < 60000});
     if (online() && pw) {
-      if (pw.low && !pw.turning_off) add("low", "bad", `The timer's battery is low${pw.bat_mv != null ? ` (${volt2(pw.bat_mv)})` : ""}`, "It turns itself off at 3.3 V, and then nothing is timed. Plug in power before the next round.");
-      if (pw.faults) add("fault", "bad", "The charger reports a fault", `${(chargerFaults(pw.faults).join("; ").replace(/^./, c => c.toUpperCase()) || `Code 0x${pw.faults.toString(16).toUpperCase().padStart(2, "0")}`)}.`);
-      if (tempHeld(pw) && pw.cold) add("cold", "warn", "Too cold to charge", "Laps are timed as usual, but the battery does not fill. Charging goes on when the timer has warmed up.", {float: true, brief: true});
-      if (tempHeld(pw) && pw.hot) add("hot", "warn", "Too hot to charge", "Laps are timed as usual, but the battery does not fill. Move the timer out of the sun.", {float: true, brief: true});
+      if (pw.low && !pw.turning_off) add("low", "bad", "Timer battery low", "Plug in power, or timing stops.");
+      if (pw.faults) { const [f, ...more] = chargerFaults(pw.faults); add("fault", "bad", "Charger fault", `${cap(f)}${more.length ? `, and ${more.length} more` : ""}.`); }
+      if (tempHeld(pw) && pw.cold) add("cold", "warn", "Too cold to charge", "", {float: true, brief: true});
+      if (tempHeld(pw) && pw.hot) add("hot", "warn", "Too hot to charge", "Move the timer out of the sun.", {float: true, brief: true});
     }
-    if (online() && st.timer?.gps?.receiver === "silent") add("gps", "warn", "The GPS is silent", "Lap times are not affected, but exported results get no clock time. Restarting the timer may bring it back.", {float: true, brief: true});
-    if (!direct() && st.link?.up && !updating()) { const q = linkQuality(st.link); if (q.cls === "check") add("weak", "warn", "The gate link is weak", q.tip); }
+    if (online() && st.timer?.gps?.receiver === "silent") add("gps", "warn", "The GPS is silent", `${canRestart() ? toSettings("restart", "Restart the timer") : "Restart the timer"} between races.`, {float: true, brief: true});
+    if (!direct() && st.link?.up && !updating() && linkQuality(st.link).cls === "check") add("weak", "warn", "The gate link is weak", "Raise the antennas.");
     if (!direct() && !updating()) {
       const mm = fwMismatch();
-      if (mm) add("proto", "warn", "Firmware mismatch", `${mm.text} <a href="#settings" data-sec="update">Update in Settings</a>.`, {float: true});
+      if (mm) add("proto", "warn", "Firmware mismatch", `${toSettings("update", `Update the ${mm.who === "station" ? "base station" : "timer"}`)}.`, {float: true});
       else if (fwHasUpdate()) {
         const who = stNeeds() && upNewer() ? "the base station and timer" : stNeeds() ? "the base station" : "the timer";
         add("firmware", "info", `New firmware for ${who}`, vShort((upNewer() ? pub : pub?.station)?.version));
@@ -3729,7 +3731,7 @@ function battIcon(pct, charging) {
 function battWords(p) {
   const src = SOURCE[p.source] || "outside power";
   const head = battShown(p) ? `${p.bat_pct}%` : p.battery === false ? "No battery" : "Full, or not fitted";
-  const doing = p.source === "battery" ? (p.low ? "Low: plug in power soon" : "On battery")
+  const doing = p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : "On battery")
     : p.battery === false ? `On ${src}` : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
     : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}${p.throttled ? ", slowed: the charger is warm" : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
   const word = p.source === "battery" ? (p.low ? "Low" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
@@ -3741,9 +3743,9 @@ function renderBattery() {
   const ps = setNow("power"), live = online() && !!p;
   // The same words and bar as the status panel, then what the charger is doing.
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
-    : `${live ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="hero">${battHero(p)}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
+    : `${live ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="hero">${battHero(p)}${p.faults ? `<p style="margin:6px 0 0;font-size:13px">Charger fault: ${chargerFaults(p.faults).join("; ")}.</p>` : ""}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
       <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown")}
-        ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? `fault 0x${p.faults.toString(16).toUpperCase().padStart(2, "0")}` : p.charge_ma ? `${p.charge_ma} mA` : "")}
+        ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
         ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, p.cold || p.hot ? "warn" : "", p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
         ${p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>`);
   $("bstat").classList.toggle("stale", !!p && !live);
@@ -4989,7 +4991,7 @@ function renderHw() {
   }).join("");
   const P = hw?.power, G = hw?.gps, E = hw?.eth, R = hw?.lora;
   morph($("hwsum"), !hw ? stFact("Hardware", "unk", "Loading…") : [
-    stFact("5.8 GHz receiver", receiverDown() ? "bad" : "", receiverWord(), hw.sys?.scan_per_s != null ? `${hw.sys.scan_per_s} readings/s` : ""),
+    stFact("5.8 GHz receiver", receiverDown() ? "bad" : "", receiverWord(), receiverDown() ? safeMode() ? "safe mode" : esc(st.scan) : hw.sys?.scan_per_s != null ? `${hw.sys.scan_per_s} readings/s` : ""),
     stFact("Power", P?.faults || P?.low ? "bad" : P?.cold || P?.hot ? "warn" : P ? "" : "unk", P?.source ? SOURCE[P.source] || P.source : "Unknown",
       P?.faults ? "charger fault" : P?.low ? "battery low" : P?.cold ? "too cold to charge" : P?.hot ? "too hot to charge" : P?.battery && P.bat_pct != null ? `battery ${P.bat_pct} %` : ""),
     safeMode() ? stFact("GPS", "unk", "Off", "safe mode") : stFact("GPS", !G ? "unk" : G.nmea_age_ms == null || G.nmea_age_ms > 3000 ? "bad" : G.fix ? "" : "warn",
@@ -5084,7 +5086,8 @@ function renderRestart() {
   if (!$("rsmsg")) return;
   $("s-restart").hidden = !canRestart();
   $("rsmsg").textContent = restartSay.text; $("rsmsg").className = `note ${restartSay.cls}`;
-  $("rsnote").textContent = racing() ? "Wait until the race is over." : "It is away for a few seconds. Its settings stay.";
+  $("rsnote").textContent = racing() ? "Wait until the race is over."
+    : safeMode() ? "Its last start failed; the log below says why. It tries again by itself after 10 minutes." : "It is away for a few seconds. Its settings stay.";
   $("rsgo").disabled = !!restarting || !online() || racing();
 }
 // The timer started again after an update: a new run.
