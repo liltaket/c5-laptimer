@@ -6,7 +6,7 @@ per voice, for a browser that cannot speak.
 
 | Files | Voice | Model and licence |
 |---|---|---|
-| `voice_en.*` (163 KiB) | English (US), the backup voice | Piper `en_US-joe-medium`, trained on a CC0 dataset |
+| `voice_en.*` (200 KiB) | English (US), the backup voice | Piper `en_US-joe-medium`, trained on a CC0 dataset |
 | `voice_no.*` (174 KiB) | Norwegian, not used; kept for later | Piper `no_NO-talesyntese-medium`, trained on a CC0 dataset |
 
 `build_pack.py` makes them (`--voices`, and `--names` to bake in pilot names).
@@ -23,5 +23,8 @@ comes from the base station (`GET /voice/pack.{json,mp3}`, kept in flash:
 GitHub: the browser keeps it and hands it to the station. The download is pinned to the
 commit that added the files (`VOICE_PACKS` in `web/index.html`): move the pin
 after rebuilding a pack. `BACKUP_VOICE` there picks which one.
+
+A pilot without a recording is "pilot 3", by channel. With heats that number would be
+another person each round, so the pack then gives the lap without a name.
 
 The timer buzzer stays off.

@@ -1,4 +1,4 @@
-# PC tests of the timer firmware and the base station (no hardware,
+# PC tests of the timer firmware, the base station and the web page (no hardware,
 # ESP-IDF or PlatformIO needed), the timer firmware's build, which also
 # checks that static data stays clear of the I/Q dump bank
 # (firmware/check_sram.py), and the base station's two builds.
@@ -21,6 +21,11 @@ jobs:
         run: bash firmware/test/run.sh
       - name: Base station PC tests
         run: bash basestation/test/run.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Web page tests (headless Chrome)
+        run: node firmware/webui-dev/test_callouts.mjs
 
   firmware-build:
     runs-on: ubuntu-latest

@@ -1,0 +1,652 @@
+// Browser test of the spoken callouts, each heard once, of when the page sends channels, a stopped practice, the status panel, the warnings and the sound button. It runs web/index.html in headless Chrome against
+// mock_server.py, with a stand-in for the browser's speech that behaves as Chrome's was measured to: tabs are
+// played one after the other, and a voice that needs the internet gives no event at all without it.
+//
+//     node firmware/webui-dev/test_callouts.mjs [another index.html [part of a name]]     (Node 22 or later, Google Chrome)
+//
+// The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
+import {AsyncLocalStorage} from "node:async_hooks";
+import {spawn} from "node:child_process";
+import {mkdtempSync, readFileSync, rmSync} from "node:fs";
+import http from "node:http";
+import {tmpdir} from "node:os";
+import {join, resolve} from "node:path";
+
+const DIR = import.meta.dirname, PORT = 20000 + process.pid % 100 * 120, MOCK = PORT + 59, DEBUG = PORT + 118;   // room for 59 mocks
+const page = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8");
+const end = page.lastIndexOf("}\n</script>");   // the page's script is one block: a way in for the test
+const PAGE = page.slice(0, end) + "window.X = c => eval(c); if (/quiet/.test(location.search)) { window.realAnnounce = announce; announce = () => {}; }\n" + page.slice(end);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const profile = mkdtempSync(join(tmpdir(), "callouts-"));
+// A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
+const mocks = [], servers = [], tags = [];
+function serve(...args) {
+  const i = mocks.length; tags.push("one");
+  mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore"}));
+  servers.push(http.createServer((req, res) => {
+    if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(PAGE);
+    req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy()));
+  }).listen(PORT + i, "127.0.0.1"));
+  return i;
+}
+serve();   // 0: for the tests that do not race
+const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
+  `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+  "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore"});
+process.on("exit", () => { chrome.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
+async function until(what, f, ms = 15000) {
+  let why = "";
+  for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const v = await Promise.resolve().then(f).catch(e => { why = e.message; }); if (v) return v; }
+  throw Error(`Timed out: ${what} ${why}`.trim());
+}
+
+// kind: ok, silent (no event at all), noend (starts, never ends), cut (fails after its start), fails (at once),
+// novoices (a list of voices only in a frame), twice (tells of its start twice).
+const SPEECH = (kind, local) => `{
+  const heard = window.HEARD = []; window.CANCELS = 0; window.TIMES = []; window.PACE = 1;
+  class Speech extends EventTarget {
+    speaking = false; pending = false; paused = false; q = [];
+    getVoices() { return ${kind === "novoices"} && window === top ? [] : [{name: "Google US English", voiceURI: "Google US English", lang: "en-US", localService: false}, ${local ? `{name: "Basic", voiceURI: "basic", lang: "en-US", localService: true}` : ""}]; }
+    speak(u) { this.q.push(u); if (!this.speaking) this.run(); }
+    run() {
+      const u = this.q[0]; this.speaking = !!u; if (!u) return;
+      const kind = u.voice?.localService || ${kind === "novoices"} ? "ok" : ${JSON.stringify(kind)}, next = f => { if (this.q[0] !== u) return; this.q.shift(); f(); this.run(); };
+      if (kind === "silent") return;
+      if (kind === "fails") return setTimeout(next, 50, () => u.onerror?.({error: "network"}));
+      setTimeout(() => {
+        if (this.q[0] !== u) return;
+        if (u.volume) { heard.push(u.text); TIMES.push([u.text, performance.now()]); } u.onstart?.({});
+        if (kind === "twice") setTimeout(() => u.onstart?.({}), 400);
+        if (kind === "cut") setTimeout(next, 200, () => u.onerror?.({error: "network"}));
+        else if (kind === "ok" || kind === "twice" || !u.volume) setTimeout(next, /In less/.test(u.text) ? PACE * (450 + 55 * u.text.length) : 40 * u.text.length, () => { if (u.volume) TIMES.push(["end", performance.now()]); u.onend?.({}); });
+      }, 100);
+    }
+    cancel() { CANCELS++; const u = this.q[0]; this.q = []; this.speaking = false; if (u && ${JSON.stringify(kind)} !== "silent") setTimeout(() => u.onerror?.({error: "interrupted"})); }
+    resume() {}
+  }
+  Object.defineProperty(window, "speechSynthesis", {value: new Speech()});
+  window.SpeechSynthesisUtterance = class { volume = 1; constructor(text) { this.text = text; } };
+}`;
+// What the page plays itself: the backup voice's clips, a pilot's recording and the chime.
+const LISTEN = `{
+  const items = audioItems, play = playAudio, ring = chime, call = callout, sound = tone; window.CALLED = [];
+  audioItems = (list, pack) => { const keys = list.map(x => x[0]).filter(k => typeof k === "string"); if (keys.length) HEARD.push("backup " + keys.join(" ")); return items(list, pack); };
+  playAudio = (list, ...rest) => { for (const x of list) if (x[0] !== pack?.buffer) HEARD.push("recording"); return play(list, ...rest); };
+  chime = t => { HEARD.push("chime"); return ring(t); };
+  tone = (hz, ms, ...rest) => { if (hz === 880 && ms === 650) TIMES.push(["tone", performance.now()]); return sound(hz, ms, ...rest); };   // the start tone
+  callout = (job, age) => { if (!job.text) CALLED.push(job.name + " " + job.ms); return call(job, age); };
+}`;
+const opened = new AsyncLocalStorage();   // the pages of the test that runs
+async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet"} = {}) {
+  const url = `http://${host}.test:${PORT + mock}/${path}`;
+  const target = await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json/new?about:blank`, {method: "PUT"}).then(r => r.json()));
+  const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
+  let id = 0; const waiting = new Map(), errors = [];
+  const cdp = (method, params = {}) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({id, method, params})); });
+  ws.onmessage = ({data}) => {
+    const m = JSON.parse(data);
+    if (m.id) waiting.get(m.id)(m);
+    else if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description);
+  };
+  const js = async code => {
+    const m = await cdp("Runtime.evaluate", {expression: `window.X(${JSON.stringify(code)})`, awaitPromise: true, returnByValue: true});
+    if (m.result.exceptionDetails) throw Error(m.result.exceptionDetails.exception?.description);
+    return m.result.result.value;
+  };
+  await cdp("Runtime.enable"); await cdp("Page.enable");
+  await cdp("Page.addScriptToEvaluateOnNewDocument", {source: voice ? SPEECH(kind, local) : SPEECH(kind, local) + `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`});
+  await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
+  await cdp("Page.navigate", {url});
+  await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
+  await js(LISTEN); await js("initialAudio.then(() => 1)");
+  const page = {js, errors, heard: () => js("HEARD"), clear: () => js("HEARD.length = 0"),
+    tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); },
+    // A phone, and a finger on it: on the middle of what the selector finds, or again on a place it returned.
+    // The page was loaded wide, where the view slides in; a tab behind others would never finish that.
+    phone: async (width = 390, height = 844) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); await until("the phone's layout", () => js(`innerWidth === ${width} && narrow.matches === ${width <= 720}`)); await js(`$("main").getAnimations().forEach(a => a.finish())`); await sleep(300); },
+    insets: async insets => { await cdp("Emulation.setSafeAreaInsetsOverride", {insets}); await sleep(200); },
+    touch: async (at, ms = 40) => {
+      if (typeof at === "string") at = await until(at, () => js(`(() => { const e = document.querySelector(${JSON.stringify(at)}); e.scrollIntoView({block: "center"}); const r = e.getBoundingClientRect(), at = {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}; return e.contains(document.elementFromPoint(at.x, at.y)) && at; })()`));
+      await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); return at;
+    },
+    close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
+  opened.getStore().push(page); return page;
+}
+// The start call: over before the tone, which comes within what it said. Tells the time between them.
+function inTime(times, less) {
+  const [[text, from], [end, over], [tone, at]] = times, gap = at - over;
+  if (end !== "end" || tone !== "tone") throw Error(`Not a whole call and then the tone: ${JSON.stringify(times)}`);
+  if (gap < 200 || gap > less * 1000) throw Error(`The tone came ${Math.round(gap)} ms after "${text}"`);
+  console.log(`      ${text} (${((over - from) / 1000).toFixed(1)} s) Tone ${(gap / 1000).toFixed(1)} s later`);
+}
+async function racer(host, {min = 2, max = 5, args = [], random, pace = 1, ...rest} = {}) {
+  const t = await open(host, {mock: serve(...args), path: "?mode=race&quiet", ...rest}); await t.tap();
+  await until("the race", () => t.js("!!st.race"));
+  await t.js(`PACE = ${pace}; { const send = command; window.SENT = []; command = (body, ...more) => { SENT.push(body); return send(body, ...more); }; }`);
+  if (random != null) await t.js(`Math.random = () => ${random}`);
+  await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=${min}&delay_max=${max}&auto=0")`);
+  await until("the format", () => t.js(`st.race.format.delay_max === ${max} && st.race.format.delay_min === ${min}`));
+  await until("silence", () => t.js("!trying")).catch(() => {}); await t.js("HEARD.length = TIMES.length = SENT.length = 0");
+  return t;
+}
+// Anna on R1 and Erik on R2, the other channels off; SENT has the commands from then on.
+async function twoPilots(host, path) {
+  const t = await open(host, {mock: serve(), path}); await t.tap();
+  for (let i = 0; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=${+(i < 2)}&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
+  await until("two channels", () => t.js("seatsOn().join() === '0,1'"));
+  await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = null; addPilot("Anna"); addPilot("Erik"); savePrefs(); arrange(); }`);
+  await t.js(`{ const send = command; window.SENT = []; command = (body, ...more) => { SENT.push(body); return send(body, ...more); }; }`);
+  return t;
+}
+const slotsSent = t => t.js("SENT.filter(x => /cmd=slot/.test(x)).length");
+const tone = (t, ms = 16000) => until("the tone", () => t.js(`TIMES.some(x => x[0] === "tone") && TIMES`), ms);
+const lap = `{seat: 0, id: "", name: "Bruno", ms: 12400, key: "lap"}`;
+const said = list => list.filter(x => x !== "chime");
+
+const TESTS = {
+  async "two tabs: every pass once"() {   // by either: on a busy computer the silent tab may take over; who speaks is the next test's
+    const path = "?mode=practice", a = await open("tabs", {path}), b = await open("tabs", {path}), tabs = [a, b];
+    for (const t of tabs) await t.tap();
+    await until("silence", () => b.js("!queue.length && !calling && !(HEARD.length = CALLED.length = 0)")); await a.clear();
+    await sleep(16000);
+    for (const t of tabs) await t.js("announce = () => {}");
+    await until("silence", () => b.js("!queue.length && !calling"));
+    const heard = (await Promise.all(tabs.map(t => t.heard()))).map(said), called = await b.js("CALLED");
+    if (called.length < 3) throw Error(`Only ${called.length} passes: too few to tell`);
+    if (heard.flat().length !== called.length) throw Error(`${called.length} passes, heard ${JSON.stringify(heard)}`);
+  },
+  async "another tab takes over when the one that speaks is closed, or stops answering"() {
+    const [a, b, c] = [await open("close"), await open("close"), await open("close")], n = async t => said(await t.heard()).length;
+    for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
+    const all = (key, tabs) => Promise.all(tabs.map(t => t.js(`callout({...${lap}, key: "${key}"})`)));
+    await all("one", [a, b, c]); same("all open", [await n(a), await n(b), await n(c)], [0, 0, 1]);
+    await c.close(); await sleep(600);
+    await all("two", [a, b]); same("one closed", await n(a) + await n(b), 1);
+    const [dead, left] = await n(a) ? [a, b] : [b, a];
+    await dead.js("chan.onmessage = null"); await left.js(`callout({...${lap}, key: "three"})`);
+    same("no answer", await n(left), 1);
+  },
+  async "a pass said just before another tab was tapped is not said there"() {
+    const a = await open("moved"), b = await open("moved");
+    for (const t of [a, b]) { await t.tap(); await t.clear(); }
+    await b.js(`callout(${lap})`); await a.tap(); await a.js(`callout(${lap})`);
+    same("heard", said([...await a.heard(), ...await b.heard()]).length, 1);
+  },
+  async "a voice that needs the internet, without it: the backup says each callout once, in time"() {
+    const t = await open("offline", {kind: "silent"}); await t.tap(); await t.clear();
+    await t.js(`callout(${lap})`); await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`);
+    same("heard", said(await t.heard()), ["backup pilot_1 n_12 n_4", "backup race_stopped"]);
+  },
+  async "a voice that starts and never tells of its end is not repeated"() {
+    const t = await open("noend", {kind: "noend"}); await t.tap(); await sleep(400);
+    await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`); same("heard", said(await t.heard()), ["Race stopped"]);
+  },
+  async "a voice cut off half way is not repeated, and the next callout takes another"() {
+    const t = await open("cut", {kind: "cut", local: true});
+    await t.js(`callout(${lap})`); same("heard", said(await t.heard()), ["Bruno, 12 4"]);
+    await t.js(`callout({...${lap}, key: "next"})`); same("then", said(await t.heard()), ["Bruno, 12 4", "Bruno, 12 4"]);
+    same("the voice in use", await t.js("voice().name"), "Basic");
+  },
+  async "after a recorded name, the backup voice says only the rest"() {
+    const t = await open("recorded", {kind: "fails"}); await t.tap(); await until("the backup voice", () => t.js("ac.state === 'running' && !!pack")); await t.clear();
+    await t.js(`if (typeof brokenVoices !== "undefined") brokenVoices.clear(); clips.set("rec", {buffer: audio().createBuffer(1, 2400, 24000)})`);
+    await t.js(`callout({...${lap}, id: "rec"})`); same("heard", (await t.heard()).sort(), ["backup n_12 n_4", "chime", "recording"]);
+  },
+  async "a tab with nothing to say does not cut off another page's speech"() {
+    const t = await open("hush"); await t.js("queue.length = 0; speaking.clear(); CANCELS = 0; hush()"); same("cancelled", await t.js("CANCELS"), 0);
+  },
+  async "a pass flown before the page was opened is not said"() {
+    const t = await open("reload");
+    const old = await t.js(`{ const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - performance.now() - 200), n: 0, peak: 0}, age = timerNow() - p.ms; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); age < MAX_AGE_MS ? CALLED.length : "too old to tell" }`);
+    same("said", old, 0);
+  },
+  async "a tab left open over a firmware update takes the new page"() {
+    const mock = serve(), t = await open("update", {mock}); await t.js("window.before = 1; typeof openedTag === 'undefined' || openedTag"); await sleep(600);
+    tags[mock] = "two"; await t.js("run = -1"); await until("the new page", async () => !await t.js("window.before").catch(() => 1), 5000);
+  },
+  async "start call: the shortest wait"() {
+    const t = await racer("shortest", {random: 0}); await t.js("startRace(false)");
+    const times = await tone(t); same("said", times[0][0], "In less than 5."); inTime(times, 5);
+  },
+  async "start call: Start is the first tap, and the voice is slow to answer its first try"() {
+    const t = await racer("first", {random: 0}); await t.js(`trying = new Promise(r => setTimeout(r, 1300)).then(() => { trying = null; }); startRace(false)`);
+    const times = await tone(t); same("said", times[0][0], "In less than 5."); inTime(times, 5);
+  },
+  async "start call: the longest wait"() {
+    const t = await racer("longest", {random: 0.9999}); await t.js("startRace(false)"); inTime(await tone(t), 5);
+  },
+  async "start call: a slow voice, first and second time"() {
+    const t = await racer("slow", {random: 0, pace: 1.3}); await t.js("startRace(false)"); inTime(await tone(t), 5);
+    await t.js("stopRace()"); await until("the stop", () => t.js("!raceState() && !queue.length && !calling")); await t.js("TIMES.length = 0; startRace(false)"); inTime(await tone(t), 5);
+  },
+  async "start call: over the gate link, and in the backup voice"() {
+    const t = await racer("gate", {random: 0, args: ["--gate"]}); await t.js("startRace(false)"); inTime(await tone(t), 5);
+    const p = await racer("pack", {random: 0, voice: false}); await until("the pack", () => p.js("!!pack")); await p.js("startRace(false)"); await tone(p);
+    same("said", said(await p.heard()), ["backup in_less_5"]);
+    const o = await racer("oldpack", {random: 0, voice: false}); await until("the pack", () => o.js("!!pack"));
+    await o.js(`delete pack.meta.clips.in_less; delete pack.meta.clips.in_less_5; pack.meta.clips.pilots_ready = [0.1, 0.8]; startRace(false)`); await tone(o);
+    same("an older pack", said(await o.heard()), ["backup pilots_ready"]);
+  },
+  async "start call: true words for every delay"() {
+    const t = await open("words"), words = (max, final = false, heat = null) => t.js(`startCalls(${final}, ${JSON.stringify(heat)}, {delay_max: ${max}})[0]?.text ?? "nothing"`);
+    same("words", await Promise.all([words(0), words(1), words(30), words(5, true), words(5, false, "B")]), ["nothing", "In less than 1.", "In less than 30.", "Final. In less than 5.", "Heat B. In less than 5."]);
+    same("the pack's clips", await t.js(`[5, 12, 21].map(n => partClips(["in_less", n], {in_less_5: 1, n_12: 1}).map(x => x[0]).join(" "))`), ["in_less_5", "in_less n_12", "in_less n_20 n_1"]);
+  },
+  async "start call: it does not wait for what is being said"() {
+    const t = await racer("busy", {random: 0}); await t.js("startRace(false)"); await t.js(`say("Race stopped, and a good deal more to say about it, for several seconds", ["race_stopped"])`);
+    const times = await tone(t), i = times.findIndex(x => x[0] === "In less than 5."); if (i < 0) throw Error(`No call: ${JSON.stringify(times)}`); inTime(times.slice(i), 5);
+  },
+  async "start call: a voice that tells of its start twice is timed from the first"() {
+    const t = await racer("twice", {random: 0, kind: "twice"}); await t.js("startRace(false)"); inTime(await tone(t), 5);
+    const ms = await t.js("speechMs('In less than 5.', voice())"); if (ms < 1400) throw Error(`Taken to last ${ms} ms`);
+  },
+  async "start call: a latest delay of 1 is true, and of 0 there is only the tone"() {
+    const t = await racer("one", {min: 0, max: 1}); await t.js("startRace(false)"); const times = await tone(t); same("said", times[0][0], "In less than 1."); inTime(times, 1);
+    const o = await racer("nodelay", {min: 0, max: 0}); await o.js("startRace(false)"); same("heard and tone", (await tone(o)).map(x => x[0]), ["tone"]); same("sent", await o.js("SENT"), ["cmd=start"]);
+  },
+  async "start call: earliest delay 0, the longest wait is still less than the number"() {
+    const t = await racer("zero", {min: 0, max: 5, random: 0.9999}); await t.js("startRace(false)"); const times = await tone(t);
+    same("said", times[0][0], "In less than 5."); inTime(times, 5);
+  },
+  async "a browser that tells this page of no voices: a frame is told of them"() {
+    const t = await open("novoices", {kind: "novoices"}); await t.tap(); await until("the voices", () => t.js("voices.length > 0"));
+    await until("the try", () => t.js("!trying")); await t.js(`callout(${lap})`); await until("silence", () => t.js("!queue.length && !calling"));
+    same("heard", said(await t.heard()), ["Bruno, 12 4"]);
+  },
+  async "start call: a page that only watches says the same for a short and a long wait"() {
+    const t = await racer("watch", {min: 3, max: 6}), got = [];
+    for (const delay of [3000, 6000]) {
+      await t.js(`TIMES.length = 0; fetch("/api/cmd", {method: "POST", body: "cmd=start&delay=${delay}"}).then(() => 1)`); const times = await tone(t);
+      got.push(times[0][0]); inTime(times, 6);
+      await t.js("stopRace()"); await until("the stop", () => t.js("!raceState() && !queue.length && !calling"));
+    }
+    same("said", got, ["In less than 6.", "In less than 6."]);
+  },
+  async "start call: callouts off, only the tone after the timer's own delay"() {
+    const t = await racer("off"); await t.js("prefs.callouts.on = false; startRace(false)");
+    same("heard and tone", (await tone(t)).map(x => x[0]), ["tone"]); same("sent", await t.js("SENT"), ["cmd=start"]);
+  },
+  async "a round stopped just as it starts: the next, with the same number, is called and has its tone"() {
+    const t = await racer("again", {random: 0}); await t.js("startRace(false)"); await until("staged", () => t.js("session().state === 'staged'"));
+    // Between two answers the page starts the round by its own clock, while the timer has just taken it back.
+    await t.js(`refreshing = true; new Promise(r => setTimeout(r, goAt - timerNow() - 60)).then(() => fetch("/api/cmd", {method: "POST", body: "cmd=stop"})).then(() => 1)`);
+    await tone(t); await t.js("refreshing = false; loop()"); await until("the stop", () => t.js("!raceState() && !queue.length && !calling"));
+    await t.js("TIMES.length = 0; startRace(false)"); inTime(await tone(t), 5);
+    same("round", await t.js("session().rounds.at(-1).n"), 1);
+  },
+  async "start call: a cancelled start is not called, nor its tone played"() {
+    const t = await racer("cancel", {random: 0}); await t.js("startRace(false)"); await until("staged", () => t.js("session().state === 'staged'"));
+    await sleep(700); await t.js(`stopRace("abort")`); await sleep(5000);
+    const last = (await t.js("TIMES")).filter(x => x[0] !== "end").map(x => x[0]); same("last", last.at(-1), "Start cancelled"); same("tone", last.includes("tone"), false);
+  },
+  async "start call: auto-start with an earliest delay of 0 has only the tone"() {
+    const t = await open("autozero", {mock: serve(), path: "?mode=race"}); await t.tap();
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=0&delay_max=3&auto=10")`);
+    await until("the format", () => t.js("st.race.format.delay_max === 3")); await t.js("startRace(false)"); await tone(t); await t.js("TIMES.length = 0"); await tone(t, 50000);
+    same("start calls", (await t.js("TIMES")).filter(x => /In less/.test(x[0])).length, 0);
+  },
+  async "start call: auto-start turned off during its call says so, and no tone comes"() {
+    const t = await open("autooff", {mock: serve(), path: "?mode=race"}); await t.tap();
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=10")`);
+    await sleep(800); await t.js("startRace(false)"); await tone(t); await t.js("TIMES.length = 0");
+    await until("the call", () => t.js("TIMES.some(x => /In less/.test(x[0]))"), 45000); await t.js(`command("cmd=format&auto=0")`); await sleep(5000);
+    const last = (await t.js("TIMES")).map(x => x[0]); same("last", last.at(-2), "Start cancelled"); same("tone", last.includes("tone"), false);
+  },
+  async "channels: a change during LiveTime's race goes out when it is over"() {
+    const t = await twoPilots("livetime", "?mode=practice&quiet"), race = on => t.js(`fetch("/mock/laprf?client=1&race=${on}", {method: "POST"}).then(() => 1)`);
+    await race(2); await until("LiveTime's race", () => t.js("st.timer.laprf.race === 2"));
+    await t.js(`profile(prefs.seatProfiles[0]).here = false; addPilot("Tim").seat = 2; pilotsChanged()`); await sleep(1500);
+    await t.js("toPractice()"); await t.js(`mode = "race"; startRace(false).then(() => { mode = "practice"; })`); await sleep(1500);
+    same("sent during the race", await t.js("SENT"), []); same("on", await t.js("seatsOn()"), [0, 1]);
+    await race(0); await until("the change", () => t.js("seatsOn().join() === '0,1,2'"));
+  },
+  async "channels: a pilot who comes during auto-start is in the race from the next Start"() {
+    const t = await twoPilots("autoadd", "?mode=race&quiet"), flew = n => t.js(`Object.values(lineupOf(session().rounds.find(r => r.n === ${n})).s).map(p => p.name)`);
+    const waiting = n => until(`the wait after round ${n}`, () => t.js(`session().state === "waiting" && session().rounds.at(-1).n === ${n}`), 40000);
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=1&delay_max=1&auto=11")`); await until("the format", () => t.js("st.race.format.auto === 11"));
+    await t.js("startRace(false)"); await until("round 1", () => t.js(`session().state === "running"`));
+    await t.js(`addPilot("Tim"); pilotsChanged(); renderTiming()`); const says = () => t.js(`$("heats").textContent`);
+    same("said", await says(), "Tim is not in the race until you press Start: R3 is off on the timer.");
+    await waiting(1); await waiting(2); same("round 2", await flew(2), ["Anna", "Erik"]); same("channels sent", await slotsSent(t), 0);
+    await t.js("startRace(false)"); await until("round 3", () => t.js(`session().rounds.at(-1).n === 3 && session().state === "running"`));
+    same("round 3", await flew(3), ["Anna", "Erik", "Tim"]); same("said then", await says(), ""); same("channels sent then", await slotsSent(t), 1);
+  },
+  async "practice: stopped, nothing counts, in every tab and after a reload; resumed, no lap spans the stop"() {
+    const mock = serve(), path = "?mode=practice", a = await open("stop", {mock, path}), b = await open("stop", {mock, path}); await a.tap();
+    const now = t => t.js(`({time: Math.floor(practiceView().time / 1000), total: practiceView().total, stopped: stoppedAt() != null, says: $("p-say").textContent, button: $("p-stop").textContent, cur: practiceStats().rows.map(r => r.cur)})`);
+    const passed = (since, n) => a.js(`{ const k = {}; for (const p of passes) if (p.boot === boot() && p.ms > ${since}) k[p.seat] = (k[p.seat] || 0) + 1; Object.values(k).filter(x => x >= ${n}).length > 1; }`);
+    await until("laps", () => a.js("practiceView().total > 1"), 40000); await a.js(`$("p-stop").click()`);
+    const stop = await a.js("stoppedAt()"); await sleep(1500); const was = await now(a);   // a pass from just before the stop may still have been on its way
+    same("stopped", [was.stopped, was.says, was.button], [true, "Practice stopped", "Resume"]); await a.js("CALLED.length = 0");
+    await until("passes during the stop", () => passed(stop, 1), 40000); await sleep(500);
+    same("after passes", await now(a), was); same("callouts", (await a.js("CALLED")).concat(await b.js(`CALLED.filter(() => stoppedAt() == null)`)), []);
+    same("the other tab", await now(b), was); await b.js("location.reload()"); await sleep(1500);
+    await until("the reload", () => b.js("!!st?.slots && practiceView().total > 0")); same("after a reload", await now(b), was);
+    await b.js(`$("p-stop").click()`); await until("resumed in both", async () => !(await now(a)).stopped); const go = await b.js("stops().at(-1)");
+    same("no lap runs yet", (await now(a)).cur.filter(x => x != null), []);
+    await until("laps after it", () => passed(go, 2), 60000); await sleep(300);
+    const [got, want, time] = await a.js(`{ const by = i => passes.filter(p => p.boot === boot() && p.seat === i).map(p => p.ms), laps = l => l.slice(1).map((x, i) => x - l[i]).filter(x => x >= prefs.minLap && x <= prefs.maxLap);
+      const rows = practiceView().rows; [rows.map(r => r.laps), rows.map(r => [...laps(by(r.p.seat).filter(x => x < ${stop})), ...laps(by(r.p.seat).filter(x => x > ${go}))]), practiceView().time - (timerNow() - Math.min(...passes.filter(p => p.boot === boot()).map(p => p.ms)))]; }`);
+    same("laps", got, want); if (Math.abs(time + go - stop) > 50) throw Error(`The time is ${time} ms off the clock, stopped for ${go - stop}`);
+    await a.js(`$("p-stop").click()`); same("stopped again", (await now(a)).stopped, true);
+    await a.js(`command("cmd=restart")`); await until("the timer's restart", () => a.js(`boot() !== prefs.session.boot && !!st?.slots`), 30000); await sleep(500);
+    same("after a restart", (await now(a)).says, "Practice session");
+    await until("its laps", () => a.js("practiceView().total > 0"), 50000); same("the button", (await now(a)).button, "Stop");
+  },
+  async "status panel: a value a row, in words only what is not as it should be"() {
+    const t = await open("panel", {mock: serve("--gate"), path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.link.from_timer"));
+    // What the panel shows for a changed state, and the tips, which screen readers get.
+    const rows = patch => t.js(`(() => { const was = st; st = copy(st); const tm = st.timer, p = tm.power, l = st.link; l.loss = 0; l.rtt_ms = 36; for (const d of [l.to_timer, l.from_timer]) Object.assign(d, {loss: 0, snr: l.snr_floor + 20});
+      Object.assign(p, {source: "poe", charge: "fast", bat_pct: 89, low: false, cold: false, hot: false, temp_c: 50}); tm.gps = {receiver: "ok", fix: true, sats: 9}; tm.laprf = {client: true, race: 0}; ${patch}; renderLink();
+      const seen = e => [...e.children].map(x => x.textContent).filter(Boolean).join(" ") + (e.querySelector(".v.warn,.v.bad,b.bad") ? " !" : "");
+      const out = {rows: [...document.querySelectorAll("#pop .tip,#pop .bl,#pop .pr:not([data-sys=fw])")].map(e => e.matches(".tip") ? e.textContent : seen(e)), bolt: !!document.querySelector("#pop .bl svg"), tick: !!document.querySelector("#pop [data-sys=lt] .v svg"), lv: document.querySelectorAll("#pop .lv i").length, tips: [...document.querySelectorAll("#pop [title]")].map(e => e.getAttribute("aria-label") || e.title).join(" | ")};
+      st = was; renderLink(); return out; })()`);
+    const normal = ["89%", "Gate link 36 ms", "5.8 GHz", "LiveTime", "GPS 9", "Temp 50°"], but = o => normal.map((x, i) => o[i] ?? x);
+    let v = await rows(""); same("normal", v.rows, normal); same("bolt, tick, levels", [v.bolt, v.tick, v.lv > 0], [true, true, true]);
+    v = await rows(`p.source = "battery"; p.charge = "none"; p.bat_pct = 12; p.low = true; tm.gps = {receiver: "silent"}; l.loss = 22; l.from_timer.loss = 22; ltGoneAt = performance.now(); tm.laprf = {client: false, race: 2}`);
+    same("trouble", v.rows, ["12% !", "Gate link 22 % lost !", "5.8 GHz", "LiveTime Gone !", "GPS Silent !", "Temp 50°"]); same("no bolt", v.bolt, false); await t.js("ltGoneAt = 0");
+    same("weak", (await rows("l.to_timer.snr = l.snr_floor + 1")).rows, but({1: "Gate link Weak !"}));
+    same("too hot", (await rows(`p.hot = true; p.charge = "none"; p.temp_c = 75`)).rows, but({5: "Temp 75°, too hot !"}));
+    same("too cold", (await rows(`p.cold = true; p.charge = "none"; p.temp_c = 20`)).rows, but({5: "Temp 20°, too cold !"}));
+    same("stopped", (await rows("tm.receiver_stopped = true")).rows, but({2: "5.8 GHz Stopped !"}));
+    same("no channel", (await rows("for (const s of st.slots) s.on = false")).rows, but({2: "5.8 GHz No channel"}));
+    same("resting", (await rows("tm.resting = true; tm.gps = {receiver: null}")).rows, but({2: "5.8 GHz Resting", 4: "GPS Asleep"}));
+    same("quiet", (await rows(`tm.laprf = {client: false, race: 0}; tm.gps = {receiver: "ok", fix: false, in_view: 7}`)).rows, but({3: "LiveTime –", 4: "GPS Searching"}));
+    same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "No battery"}));
+    v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({1: "Gate link No link !"})]);
+    same("not heard since the start", (await rows("l.up = false; l.age = null; st.timer = st.slots = st.detect = st.race = null")).rows, ["Gate link No link !"]);
+    if (!/last heard 3 min ago/.test(v.tips) || !/Charging from PoE/.test(v.tips)) throw Error(`The tips lack it: ${v.tips}`);
+  },
+  async "warnings: what is wrong, and at most two lines on what to do"() {
+    // Every warning there is, drawn above the status button: its title, its advice, and the lines the advice takes.
+    const cards = (t, patch) => t.js(`(() => { const was = [st, reachable, keepBad, ltGoneAt, dropped, sentWas, sentAt, fwMismatch]; st = copy(st); const tm = st.timer, p = tm.power, l = st.link;
+      Object.assign(p, {source: "poe", charge: "fast", bat_pct: 89, low: false, cold: false, hot: false, faults: 0}); tm.gps = {receiver: "ok", fix: true, sats: 9}; if (l) for (const d of [l.to_timer, l.from_timer]) Object.assign(d, {loss: 0, snr: l.snr_floor + 20});
+      ${patch}; const b = $("banner"), html = b.innerHTML, hidden = b.hidden; b.hidden = false; b.innerHTML = alerts().filter(x => x.lvl !== "info").map(x => alertCard(x)).join("");
+      const out = [...b.querySelectorAll(".wc")].map(e => { const p = e.querySelector("p"); return {title: e.querySelector("b").textContent, text: p?.textContent || "", lines: p ? Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)) : 0, wide: Math.round(b.getBoundingClientRect().width)}; });
+      b.innerHTML = html; b.hidden = hidden; [st, reachable, keepBad, ltGoneAt, dropped, sentWas, sentAt, fwMismatch] = was; alertSeen.clear(); return out; })()`);
+    const all = {
+      "This browser's storage is full": [`keepBad = "full"`, "Free some space, or new results are lost."],
+      "This browser saves nothing": [`keepBad = "blocked"`, "Allow site data, or new results are lost."],
+      "Timer turning off": [`p.turning_off = true`, "Plug in power to turn it on again."],
+      "LiveTime is gone": [`ltGoneAt = performance.now()`, {gate: "Reconnect it within 1 min, or it misses laps.", timer: "Reconnect it within 30 s, or it misses laps."}],
+      "3 passes were lost": [`dropped = {n: 3, at: performance.now()}`, ""],
+      "Timer battery low": [`p.source = "battery"; p.low = true`, "Plug in power, or timing stops."],
+      "Too cold to charge": [`p.cold = true; p.charge = "none"`, ""],
+      "Too hot to charge": [`p.hot = true; p.charge = "none"`, "Move the timer out of the sun."],
+      "The GPS is silent": [`tm.gps = {receiver: "silent"}`, "Restart the timer after the session."],
+    }, gate = {
+      "The base station does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
+      "Receiver stopped": [`tm.receiver_stopped = true`, "Nothing is timed. Restart the timer."],
+      "The base station's radio has stopped": [`l.up = false; l.polls = 9; sentWas = l.sent; sentAt = -1e6`, "Unplug it and plug it in again."],
+      "The timer is not heard": [`l.up = false; l.polls = 9; sentAt = performance.now()`, "Check that it is on, or move closer."],
+      "The gate link is weak": [`l.to_timer.snr = l.snr_floor + 1`, "Raise the antennas."],
+      "Firmware mismatch": [`fwMismatch = () => ({who: "station"})`, "Update the base station."],
+    }, timer = {
+      "The timer does not answer": [`reachable = false`, "Check its cable and power."],
+      "The timer is in safe mode": [`st.safe_mode = true`, "Nothing is timed. Restart it."],
+      "Receiver stopped": [`st.scanning = false`, "Nothing is timed. Restart the timer."],
+    };
+    for (const [name, own, args] of [["gate", gate, ["--gate"]], ["timer", timer, []]]) {
+      const t = await open(`cards-${name}`, {mock: serve(...args)}); await until("the timer", () => t.js("online() && !!st.detect && !!power()"));
+      for (const [title, [patch, text]] of Object.entries({...all, ...own})) {
+        const got = await cards(t, patch); same(`${name}, ${title}`, got.map(c => [c.title, c.text]), [[title, text[name] ?? text]]);
+        if (got[0].lines > 2 || got[0].wide > 220) throw Error(`${name}, ${title}: ${got[0].lines} lines at ${got[0].wide} px`);
+      }
+      // The charger's faults: the worst by name, the others under Settings.
+      for (const [f, text] of [[8, "Battery voltage too high."], [0x10, "Input voltage out of range."], [0x20, "Too hot, charging stopped."], [0x30, "Charging took too long."], [0x40, "5 V boost for the LEDs overloaded."], [6, "Thermistor reads hot."], [0x80, "Watchdog ran out."], [0x48, "Battery voltage too high, and 1 more."], [1, "Code 0x01."]]) {
+        const got = await cards(t, `p.faults = ${f}`); same(`${name}, charger ${f}`, got.map(c => [c.title, c.text]), [["Charger fault", text]]);
+        if (got[0].lines > 2) throw Error(`${name}, charger ${f}: ${got[0].lines} lines`);
+      }
+    }
+  },
+  async "sound button: by the name, says what a press did, and asks when the browser wants a tap"() {
+    const t = await open("sound"), now = () => t.js(`({cls: $("snd").className.trim(), says: $("snd").getAttribute("aria-label").split(".")[0], toast: $("toast").hidden ? "" : $("toast").textContent})`), press = () => t.js(`$("snd").click()`);
+    await t.tap(); await until("the sound here", async () => (await now()).cls === "snd");
+    await press(); same("muted", await now(), {cls: "snd off", says: "Callouts off", toast: "Callouts off"}); same("the muted icon is not faint", await t.js(`getComputedStyle($("snd").firstElementChild).opacity`), "1");
+    await press(); same("on", await now(), {cls: "snd", says: "Callouts on", toast: "Callouts on"});
+    await t.js("soundBlocked = true; drawSound()"); same("asks", (await now()).says, "Tap for sound"); same("seen", (await now()).cls, "snd ask");
+    await press(); same("after the tap", await now(), {cls: "snd", says: "Callouts on", toast: "Callouts on"});
+    const at = await t.js(`(() => { document.querySelector(".wm b").textContent = "A very long name for a lap timer"; const a = $("snd").getBoundingClientRect(), b = document.querySelector(".wm").getBoundingClientRect(), h = document.querySelector("header").getBoundingClientRect(); return [a.left >= b.right, a.right < h.right, a.width >= 40, a.height >= 40]; })()`);
+    same("beside a long name, large enough", at, [true, true, true, true]);
+  },
+  async "a finger: the button that takes over from the one pressed is not pressed too"() {
+    const t = await open("finger", {mock: serve(), path: "?mode=race&quiet"}); await t.phone(); const race = () => t.js("({state: session().state, rounds: session().rounds.length})");
+    await t.js(`command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=3&delay_max=3&auto=0")`); await until("the format", () => t.js("fmtNow().laps === 9"));
+    // Start turns into Cancel start under a double tap, however slow; a tap that means it still cancels.
+    for (const gap of [120, 300]) {
+      const at = await t.touch("[data-act=start]"); await sleep(gap); await t.touch(at);
+      await until("the start", async () => (await race()).state === "staged"); await sleep(1200); same(`a double tap, ${gap} ms`, (await race()).state, "staged");
+      await t.touch("[data-act=abort]"); await until("the start cancelled", async () => (await race()).state === "idle"); await until("Start again", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await sleep(900);
+    }
+    // A start that waited for its channels: the button said Cancel start all along, so it counts as soon as the round is staged.
+    await t.js(`{ const real = fetch; window.fetch = async (u, o) => { if (/cmd=slot/.test(o?.body || "")) await new Promise(r => setTimeout(r, 900)); return real(u, o); }; } flipUse(raceSeats()[0]);
+      window.SAID = []; new MutationObserver(() => { const b = $("panel").querySelector(".main")?.textContent; if (b !== SAID.at(-1)) SAID.push(b); }).observe($("panel"), {childList: true, subtree: true, characterData: true, attributes: true}); 0`);
+    await t.touch("[data-act=start]"); await until("the start after its channels", async () => (await race()).state === "staged" && await t.js("!!$('panel').querySelector('[data-act=abort]')")); await t.touch("[data-act=abort]");
+    await until("it cancelled", async () => (await race()).state === "idle", 2500); same("what the button said", (await t.js("SAID")).slice(0, 3), ["Cancel start", "Starting…", "Cancel start"]);
+    await until("Start once more", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await sleep(900);
+    // Hold to stop turns into Start under the finger that holds it.
+    const n = (await race()).rounds; await t.touch("[data-act=start]"); await until("the round", async () => (await race()).state === "running"); await sleep(900);
+    await t.touch("[data-hold=stop]", 300); await sleep(600); same("let go too early", (await race()).state, "running");
+    await t.touch("[data-hold=stop]", 1500); await sleep(1500); same("held, then let go", await race(), {state: "idle", rounds: n + 1});
+  },
+  async "a phone: laps on screen in a race with heats, whole lap lists, solid buttons, room for the notch, and Back in Settings"() {
+    const t = await open("phone", {mock: serve(), path: "?mode=race&quiet"}); await t.phone(); const top = s => t.js(`document.querySelector("${s}").getBoundingClientRect().top + scrollY`);
+    await t.js(`{ prefs.profiles = []; for (const n of "Anna,Erik,Maximilian Andersson,Jo,Christoffer Lind,Sara,Wolfgang-Amadeus Mzt,Bo,Gustav,Ali".split(",")) addPilot(n); savePrefs(); arrange(); renderTiming(); }`);
+    same("before the first round: the heats, no empty board", await t.js(`[document.querySelectorAll(".heat").length, document.querySelector(".lb").hidden]`), [2, true]);
+    await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=1&delay_max=1&auto=0")`); await until("the format", () => t.js("fmtNow().laps === 3")); await t.js("startRace(false)");
+    await until("a lap", () => t.js("raceView().rows.some(r => r.n)"), 30000); const at = await top(".row"); same("the first row is on screen", at < 600, true); same("the heats come after it", await top("#heats") > at, true);
+    await t.js("sheetSeat = document.querySelector('.row').dataset.pseat; renderSheet()"); same("a lap is one line", await t.js(`[...document.querySelectorAll(".lapl li:not(.brk)")].every(li => new Set([...li.children].map(e => Math.round(e.getBoundingClientRect().top + e.offsetHeight / 2))).size === 1)`), true); await t.js("sheetSeat = null; renderSheet()");
+    await t.js("stopRace()"); await until("the end", () => t.js("session().state === 'idle' && !!document.querySelector('[data-act=start]')")); await sleep(500); same("the board stays where it was, below the result", await top("#heats") > await top(".row"), true);
+    same("what is off covers what is under it", await t.js(`(() => { const e = document.querySelector(".main"); e.disabled = true; const c = getComputedStyle(e); return [c.opacity, /rgba|\\/ 0?\\.\\d/.test(c.backgroundColor)]; })()`), ["1", false]);
+    const page = () => t.js(`$("setwrap").classList.contains("list") ? "list" : [...document.querySelectorAll(".spage")].find(e => !e.hidden).dataset.page`), go = async (what, code, want) => { await t.js(code); await until(what, async () => await page() === want); };
+    await t.js(`location.hash = "#settings"`); await until("Settings", () => t.js("!!$('setwrap')")); await go("a page", `document.querySelector("[data-goto=timer]").click()`, "timer"); await go("Back", "history.back()", "list");
+    await go("another page", `document.querySelector("[data-goto=callouts]").click()`, "callouts"); await go("the Settings tab", `$("setlink").click()`, "list"); await t.js("history.back()"); await until("Back to the race", () => t.js("view === 'timing'"));
+    await t.insets({top: 47, bottom: 34}); same("the bar clears the clock", await t.js(`document.querySelector(".gig").getBoundingClientRect().top >= 47`), true);
+    await t.phone(844, 390); await t.insets({left: 47, right: 47, bottom: 21}); same("on its side: the menu clears the notch, the status button is whole", await t.js(`(() => { const r = s => document.querySelector(s).getBoundingClientRect(); return [r(".tabs").left >= 47, r("#live").left >= 47, r("#live").bottom <= innerHeight - 21, r("#live").top >= r("#setlink").bottom]; })()`), [true, true, true, true]);
+  },
+  async "a finger: a session goes only when asked for once and for real"() {
+    const r = await open("session", {mock: serve(), path: "?mode=race&quiet"}); await r.phone(); const rounds = () => r.js("session().rounds.length");
+    await r.js(`command("cmd=start&delay=300")`); await until("a round", () => r.js("session().state === 'running'")); await sleep(500); await r.js("stopRace()"); await until("its end", () => r.js("session().state === 'idle' && session().rounds.length === 1"));
+    await r.touch("[data-round=session]"); await sleep(300); const at = await r.touch("#sessfoot .btn:last-of-type"); await sleep(1200); same("a tap clears nothing", await rounds(), 1);
+    await r.touch(at, 1000); await until("a new session", async () => await rounds() === 0);
+    // Practice: the second tap of a double tap neither resumes what the first stopped, nor takes away its Undo.
+    const t = await open("practice-taps", {mock: serve()}); await t.phone(); await until("laps", () => t.js("practiceView().active"));
+    let b = await t.touch("#p-stop"); await sleep(200); await t.touch(b); await sleep(300); same("stopped", await t.js("stoppedAt() != null"), true);
+    await sleep(800); await t.touch("#p-stop"); await sleep(300); same("resumed", await t.js("stoppedAt() == null"), true); await sleep(800);
+    b = await t.touch("#p-sessbtn"); await sleep(200); await t.touch(b); await sleep(300); same("Undo", await t.js(`/Undo/.test($("toast").textContent)`), true);
+  },
+  async "Settings: the LEDs and the beep are on the timer as soon as they are changed"() {
+    const t = await open("leds", {mock: serve(), path: "#settings"}); await until("the timer's settings", () => t.js("!!$('lbr')")); await t.js("openPage('timer')");
+    const leds = () => t.js(`api("/api/timer").then(x => { const {brightness, idle, flashMs, beep} = x.leds; return {brightness, idle, flashMs, beep}; })`), was = await leds(), set = (id, v) => t.js(`{ const e = $("${id}"); e.value = "${v}"; for (const n of ["input", "change"]) e.dispatchEvent(new Event(n, {bubbles: true})); }`);
+    const pilot = await t.js(`api("/api/timer").then(x => x.leds.pilot.join())`), arrives = async (what, want) => { await sleep(600); same(what, await leds(), want); };
+    await t.js(`document.querySelector("[data-act=beep]").click()`); await arrives("the beep", {...was, beep: !was.beep});
+    await set("lbr", 35); await set("lidle", "#112233"); await set("lflash", 9000); await arrives("three at once", {brightness: 35, idle: "#112233", flashMs: 3000, beep: !was.beep});
+    same("the time is one the timer takes", await t.js(`$("lflash").value`), "3000"); same("the pilots' colours are left alone", await t.js(`api("/api/timer").then(x => x.leds.pilot.join())`), pilot);
+    await t.js(`$("tname").value = "typing"; document.querySelector("[data-act=lamps]").click()`); await sleep(600);
+    same("this page's colours", await t.js(`api("/api/timer").then(x => x.leds.pilot.join().toUpperCase() === LAMPS.join())`), true); same("nothing more to offer, and the name being typed stays", await t.js(`[document.querySelector("[data-act=lamps]").hidden, $("tname").value]`), [true, "typing"]);
+    await t.js(`window.realFetch = fetch; window.fetch = (u, o) => /leds/.test(u) ? Promise.reject(Error("no network")) : realFetch(u, o); 0`); await set("lbr", 80); await sleep(900);
+    same("one that failed goes back", await t.js(`$("lbr").value`), "35"); same("and is said", await t.js(`!$("toast").hidden`), true);
+  },
+  async "a round by laps: its time limit is shown, and apart from a timed round's minutes"() {
+    const t = await racer("limit", {min: 0, max: 0}), press = sel => t.js(`document.querySelector(${JSON.stringify(sel)}).click()`), button = () => t.js(`document.querySelector("[data-racepop=format]").textContent`);
+    const has = (what, v) => until(what, () => t.js(`Object.entries(${JSON.stringify(v)}).every(([k, x]) => st.race.format[k] === x) && !fmtSent`));
+    same("the timer's own, short", await button(), "First to 3 laps, max 2 min"); same("nothing sent by looking", await t.js("SENT"), []);
+    await press("[data-racepop=format]"); await press("[data-fmt=mins]"); await has("a timed round", {end_by: "mins", mins: 2});
+    for (let i = 0; i < 2; i++) await press("[data-rstep][data-d='1']"); await has("four minutes", {mins: 4});
+    await press("[data-fmt=laps]"); await has("the limit nobody chose", {end_by: "laps", mins: 10}); same("not short", await button(), "First to 3 laps");
+    for (let i = 0; i < 3; i++) await press("[data-lstep][data-d='-1']"); await has("a limit of seven", {mins: 7}); same("short", await button(), "First to 3 laps, max 7 min");
+    await press("[data-fmt=mins]"); await has("the four minutes again", {end_by: "mins", mins: 4});
+    // Ended by the limit, nobody through. In one go, before the next answer.
+    same("why it ended", await t.js(`(() => { const was = st.race, flown = passes.splice(0), now = Math.round(timerNow()), r = {n: 1, final: false, end_by: "laps", laps: 3, mins: 2, holeshot: false, min_lap_ms: 3000, start: now - 130000};
+      const say = end_ms => { st.race = {...was, state: "idle", rounds: [{...r, end_ms}]}; renderPanel(); return $("p-state").textContent; }, out = [say(now - 10000), say(now - 50000)]; st.race = was; passes.push(...flown); renderPanel(); return out; })()`), ["Round 1 ended at the 2 min limit", "Round 1 stopped at 1:20.0"]);
+    // The final has the limit, and the timed round its minutes back after it.
+    const round = (n, running) => until(`round ${n}`, () => t.js(`session().state === "${running ? "running" : "idle"}" && !raceSent && st.race.rounds.length === ${n}`));
+    await t.js("startRace(false)"); await round(1, true); await t.js("stopRace()"); await round(1);
+    await press("[data-racepop=final]"); same("in the final", await t.js(`document.querySelector("[data-lstep]").parentElement.querySelector(".t").textContent`), "7 min");
+    await press("[data-act=final]"); await round(2, true); same("the final", await t.js("(({final, laps, mins}) => [final, laps, mins])(st.race.rounds[1])"), [true, 3, 7]); same("the button keeps the timed round's", await t.js("fmtNow().mins"), 4);
+    await t.js("stopRace()"); await round(2); await has("the timed round's minutes", {end_by: "mins", mins: 4});
+    // Closed during its final, and opened again: right after it the minutes go back, once others have flown on nothing is sent.
+    const left = async n => { await t.js(`command("cmd=format&mins=7")`); await has("the final's minutes", {mins: 7}); await t.js(`prefs.lentMins = {key: sessKey(), n: ${n}, at: Date.now() - 300000, mins: 4, limit: 7}; savePrefs()`); };
+    await left(2); await has("given back", {mins: 4}); await t.js("startRace(false)"); await round(3, true); await t.js("stopRace()"); await round(3);
+    await left(2); await until("forgotten", () => t.js("!prefs.lentMins && st.race.format.mins === 7")); await sleep(900); same("left as it is", await t.js("st.race.format.mins"), 7);
+  },
+  async "a format changed just before Start is the one that is flown"() {
+    const t = await racer("quick", {min: 0, max: 0}); await t.js("setFormat({laps: 5}); startRace(false)");
+    await until("the round", () => t.js("st.race.state === 'running'")); same("laps", await t.js("st.race.rounds[0].laps"), 5);
+  },
+  async "a second phone: moving or removing its pilot leaves on what it did not turn on"() {
+    const mock = serve(), a = await open("phone-a", {mock}), on = () => a.js("seatsOn().join()");
+    for (let i = 0; i < 8; i++) await a.js(`command("cmd=slot&seat=${i}&on=${+(i < 2)}&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
+    await until("two channels", async () => await on() === "0,1"); await a.js(`prefs.profiles = []; addPilot("Ann"); addPilot("Bo"); pilotsChanged()`);
+    const b = await open("phone-b", {mock}); await b.js(`prefs.profiles = []; addPilot("Zed"); pilotsChanged()`); same("Zed's", await b.js("prefs.profiles[0].seat"), 0);
+    const settled = () => until("the channels", () => b.js("!touched.size && !seatWay"));
+    await settled(); await b.js("takeSeat(prefs.profiles[0].id, 4)"); await settled(); same("moved", await on().then(() => b.js("seatsOn().join()")), "0,1,4"); same("the page no longer counts it", await b.js("practicePilots().map(p => p.name).join()"), "Pilot 2,Zed");
+    await b.js("takeSeat(prefs.profiles[0].id, 5)"); await settled(); same("its own goes off", await b.js("seatsOn().join()"), "0,1,5");
+    await b.js("prefs.profiles[0].here = false; pilotsChanged()"); await settled(); same("removed", await b.js("seatsOn().join()"), "0,1");
+  },
+  async "two tabs, heats: the final has its own pilots, and a late tab does not take the heats back"() {
+    const mock = serve(), path = "?mode=race&quiet", a = await open("late", {mock, path});
+    await a.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = [0, 1]; for (const n of ["Ann", "Bo", "Cy", "Di"]) addPilot(n); savePrefs(); arrange(); renderTiming(); }`);
+    await a.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=0&delay_max=0&auto=0")`); await until("the format", () => a.js("st.race.format.laps === 1"));
+    const b = await open("late", {mock, path}), fly = async n => { await a.js("startRace(false)"); await until(`round ${n}`, () => a.js(`session().state === "running" && st.race.rounds.length === ${n}`)); await a.js("stopRace()"); await until("its end", () => a.js("session().state === 'idle' && !raceSent")); };
+    const stop = t => until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)")), go = t => t.js("refreshing = false; loop()");
+    await fly(1); await until("heat B", () => b.js("prefs.heatNext === 1 && st.race.rounds.at(-1)?.end_ms != null"));
+    // The timer's quick answer: a round is on its way. That it is the final comes with the next. Here someone else asked for it.
+    await stop(b);
+    const who = await b.js(`(() => { const was = st, key = sessKey(), at = Math.round(timerNow()) + 3000, all = {...st.timer, race: 1, start: at}, r = {...st.race.rounds[0], n: 2, final: true, laps: 1, start: at, end_ms: null};
+      const n = () => Object.values(lineups[key].r[2]?.s || {}).map(p => p.name), out = [];
+      st = {...was, timer: all}; noteStart(); noteRounds(); out.push(n()); st = {...was, timer: all, race: {...was.race, state: "staged", rounds: [...was.race.rounds, r]}}; noteRounds(); out.push(n(), lineups[key].r[2].h, prefs.heatNext);
+      const best = Object.values(finalWho()).map(p => p.name); st = was; noteStart(); noteRounds(); return [out, best]; })()`);
+    same("nobody yet, then the final's; heat B is still next", who[0], [[], who[1], null, 1]);
+    // A tab that slept through New session, and heat A after it.
+    await a.js("newSession()"); await until("a new session", () => a.js("!session().rounds.length")); await fly(1); same("heat B is up", await a.js("prefs.heatNext"), 1);
+    await go(b); await until("the late tab's answer", () => b.js("st.race.session === " + "session().session && st.race.rounds.length === 1 && !refreshing")); await sleep(500);
+    same("and stays", [await a.js("prefs.heatNext"), await b.js("prefs.heatNext")], [1, 1]);
+  },
+  async "Practice: three in a row are from one run, and a heat's laps after its round are nobody's"() {
+    const t = await twoPilots("runs", "?mode=practice&quiet"), fly = (seat, gaps) => t.js(`{ let ms = Math.max(Math.round(timerNow()), passes.at(-1)?.ms || 0) + 1; addPasses(${JSON.stringify(gaps)}.map(g => ({boot: boot(), seat: ${seat}, ms: ms += g, peak: 0}))); }`);
+    const stop = () => until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)")), anna = k => t.js(`practiceView().rows.find(r => r.p.name === "Anna").${k}`);
+    await stop(); await t.js("prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}");
+    await fly(0, [1000, 10000, 10000, 90000, 10000, 20000, 20000, 20000]); same("best 3", await anna("best3"), 50000);
+    same("two and one: none", await t.js("[best3Of([1000, 1000, 0, 1000]), best3Of([3, 2, 1])]"), [0, 6]);
+    // Four in two heats on the two channels; then a pass on Anna's after the round.
+    await t.js("refreshing = false; prefs.session = {boot: boot(), from: Math.round(timerNow()) + 200000, stops: []}; addPilot('Cy'); addPilot('Di'); pilotsChanged(); prefs.raceUse = [0, 1]; arrange(); setMode('race'); loop()");
+    await until("the four channels", () => t.js("!touched.size && !seatWay && seatsOn().length === 4")); same("heats", await t.js("prefs.heats.length"), 2);
+    await t.js("startRace(false)"); await until("the round", () => t.js("session().state === 'running'")); await t.js("stopRace()"); await until("its end", () => t.js("session().state === 'idle' && !raceSent"));
+    await stop(); await t.js("prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}; passes.length = 0; flownOf = null"); await fly(0, [100, 10000, 10000]);
+    same("laps after the round", await anna("n"), 0);
+    await t.js("refreshing = false; loop(); setMode('practice'); toPractice()"); await until("Practice's channels", () => t.js("!prefs.raced && seatsOn().length === 4"));
+    await stop(); await t.js("passes.length = 0; flownOf = null"); await fly(0, [0, 5000, 5000]); same("laps in Practice", await anna("n"), 2);
+  },
+  async "a pilot's laps in the race: the best three are what the session is ranked by, or in a row"() {
+    const t = await open("sheet", {mock: serve(), path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st.race")); await until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)"));
+    const sheet = rank => t.js(`(() => { const start = Math.round(timerNow()) - 90000; passes.length = 0; flownOf = null; let ms = start; addPasses([5000, 9000, 5000, 9000, 5000].map(g => ({boot: boot(), seat: 0, ms: ms += g, peak: 0})));
+      st.race = {...st.race, state: "idle", format: {...st.race.format, rank: "${rank}"}, rounds: [{n: 1, final: false, end_by: "laps", laps: 5, mins: 10, holeshot: false, min_lap_ms: 0, start, end_ms: ms}]}; roundSel = null; renderTiming();
+      document.querySelector("#rows .row").click(); return document.querySelector(".sh-stats span:last-child").textContent; })()`);
+    same("ranked by the best three", await sheet("best3"), "Best 315.00"); same("else", await sheet("best"), "3 in a row19.00");
+  },
+  async "a start that gets no answer: given up when the page says so, called off while channels are set, and shown if it came through"() {
+    const t = await racer("stalled", {min: 0, max: 0}), main = () => t.js(`document.querySelector("#panel .main").textContent`), press = sel => t.js(`document.querySelector(${JSON.stringify(sel)}).click()`);
+    // What it is told to hold gets no answer: the connection stays open. GIVEN: those the page gave up.
+    await t.js(`{ const real = fetch; window.HOLD = /cmd=start/; window.HELD = 0; window.GIVEN = 0; window.fetch = (u, o) => !HOLD?.test(o?.body || "") ? real(u, o) : (HELD++, new Promise((_, no) => o.signal?.addEventListener("abort", () => { GIVEN++; no(o.signal.reason); }))); }`);
+    await press("[data-act=start]"); await until("the request", () => t.js("HELD === 1")); await until("the page to say so", () => t.js("!raceSent"), 12000);
+    same("given up", [await t.js("GIVEN"), await t.js("!$('toast').hidden"), await main()], [1, true, "Start round 1"]);
+    await t.js(`HOLD = null; command("cmd=start&delay=4000")`); await until("the round that came through all the same", async () => await main() === "Cancel start");
+    await press("[data-act=abort]"); await until("idle", () => t.js("session().state === 'idle' && !raceSent && st.race.rounds.length === 0"));
+    // The race's channels hang: Start can be called off, and does not go out later.
+    await t.js(`HOLD = /cmd=slot/; HELD = GIVEN = 0; SENT.length = 0; flipUse(raceSeats()[0])`); await press("[data-act=start]"); await until("the channels on their way", () => t.js("HELD === 1"));
+    same("while it waits", [await main(), await t.js("$('p-state').textContent")], ["Cancel start", "Setting channels"]);
+    await press("[data-act=abort]"); same("called off", await main(), "Start round 1"); same("and nothing stopped", await t.js("SENT.some(x => /stop/.test(x))"), false);
+    // Someone else's round starts while this page's own start waits: Stop stops it.
+    await press("[data-act=start]"); await t.js(`command("cmd=start&delay=0")`); await until("their round", async () => await main() === "Hold to stop"); same("still waiting", await t.js("!!startWait"), true);
+    await t.js("HOLDS.stop()"); await until("their round stopped", () => t.js("st.race.state === 'idle' && st.race.rounds.length === 1 && !startWait")); await t.js("SENT.length = 0");
+    await until("the channels given up", () => t.js("GIVEN > 0 && !seatWay"), 25000); await sleep(500); same("no start", await t.js("SENT.some(x => /start|stop/.test(x))"), false);
+    // The answers stop while the format is on its way: the start is dropped, and does not go out when they are back.
+    await t.js(`HOLD = null; prefs.raceUse = null; savePrefs(); arrange(); SENT.length = 0; { const real = fetch; window.DEAF = true; window.fetch = (u, o) => DEAF && /state/.test(u) ? Promise.reject(Error("no network")) : real(u, o); } setFormat({laps: 4}); startRace(false); 0`);
+    await until("the start dropped", () => t.js("!startWait"), 25000); await t.js("DEAF = false"); await until("the answers again", () => t.js("online() && !fmtSent")); await sleep(500); same("no late start", await t.js("SENT.filter(x => /start/.test(x))"), []);
+    // A fault among the channels blocks nothing after it.
+    await t.js(`sendSeats(() => { throw Error("a fault") }).catch(() => {}); 0`); await sleep(100);
+    await press("[data-act=start]"); await until("the round", () => t.js("st.race.state === 'running'"));
+  },
+  async "a timer that restarts by itself: said, a clean board, and the laps under Earlier sessions"() {
+    const t = await racer("restart", {min: 0, max: 0}), cut = () => t.js(`fetch("/mock/safe?on=0", {method: "POST"}).then(() => 1)`), card = () => t.js("alerts().find(x => x.id === 'restarted')?.text ?? null");
+    await t.js("window.first = boot(); startRace(false)"); await until("laps", () => t.js("session().state === 'running' && raceView().rows.some(r => r.n > 0)"), 30000);
+    await cut(); await until("the timer again", () => t.js("boot() !== first && online()"));
+    same("said", /Earlier sessions/.test(await card()), true); same("no lap on the board", await t.js(`[!/\\d\\.\\d/.test($("rows").textContent), document.querySelectorAll("#rtabs .live").length, document.querySelector("#panel .main").textContent]`), [true, 0, "Start round 1"]);
+    await t.js(`renderLink(); 0`); await until("the card", () => t.js(`!!document.querySelector("[data-act=earlier]")`)); await t.js(`document.querySelector("[data-act=earlier]").click()`);
+    same("the round that was cut", await t.js(`[...document.querySelectorAll(".arch li span:nth-child(2)")].map(e => e.textContent)`), ["1 round"]); same("its laps", await t.js("sessionCsv(earlier()[0]).trim().split('\\n').length > 1"), true); same("read", await card(), null);
+    // Practice, and one that was asked for.
+    await t.js("setMode('practice'); window.first = boot()"); await until("laps in Practice", () => t.js("practiceView().total > 1"), 30000); await cut(); await until("the timer again", () => t.js("boot() !== first && online()"));
+    same("said in Practice", /Earlier sessions/.test(await card()), true); same("kept", await t.js("earlier().map(d => d.rounds.length)"), [0, 1]); same("its CSV", await t.js("/^practice,/m.test(sessionCsv(earlier()[0]))"), true);
+    await t.js("restartAt = -Infinity; window.first = boot(); restartTimer()"); await until("the timer again", () => t.js("boot() !== first && online()")); same("asked for: not said", await card(), null);
+    // Practices leave the races their places.
+    same("places", await t.js(`(() => { for (let i = 0; i < 6; i++) archiveSession({key: "p" + i, saved: i, rank: "laps", rounds: [], pilots: [], passes: [[0, 1, 1]]}); return [archived().filter(d => !d.rounds.length).length, archived().filter(d => d.rounds.length).length]; })()`), [3, 1]);
+  },
+  async "a reload in a long practice keeps the laps the server no longer has"() {
+    const t = await open("long", {mock: serve()}); await until("the race", () => t.js("!!st.race")); const n = () => t.js("passes.filter(p => p.boot === boot() && p.seat === 0 && p.id == null).length");
+    await t.js("addPasses(Array.from({length: 300}, (_, i) => ({boot: boot(), seat: 0, ms: 1 + i * 10, peak: 0}))); 0"); same("before", await n(), 300);
+    await t.js("window.old = 1; setTimeout(() => location.reload(), 0)"); await until("the page again", async () => await t.js("!window.old && !!st?.slots").catch(() => false)); same("after", await n(), 300);
+    same("no race session of it", await t.js("archived().length"), 0);
+  },
+  async "a fault in drawing ends no polling"() {
+    const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
+    same("answers since", await t.js("gotAt - at > 500"), true);
+  },
+  async "a session of 40 rounds: those the timer no longer keeps count, and where they are missing it is said"() {
+    const t = await open("forty", {mock: serve(), path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st.race")); await until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)"));
+    // One lap each round, for whoever flies channel 1 and 2: the quickest in round 1, an even quicker one in the discarded round 2.
+    await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = [0, 1]; for (const n of ["Ann", "Bo", "Cy", "Di"]) addPilot(n); savePrefs(); arrange(); passes.length = 0; flownOf = null;
+      window.ALL = []; window.show = n => { st.race = {...st.race, state: "idle", format: {...st.race.format, rank: "best"}, rounds: ALL.slice(0, n).slice(-32)}; noteRounds(); keepSession(); };
+      roundSeen = {key: sessKey(), n: 0};
+      for (let n = 1; n <= 40; n++) { const start = 1000 + n * 20000, ms = n === 1 ? 5000 : n === 2 ? 4000 : 9000 + n; addPasses([0, 1].map(seat => ({boot: boot(), seat, ms: start + ms + seat * 100, peak: 0})));
+        ALL.push({n, final: false, end_by: "laps", laps: 1, mins: 10, holeshot: false, min_lap_ms: 0, start, end_ms: start + ms + 100}); show(n); if (n === 2) discardRound(2, true); } renderTiming(); }`);
+    const look = () => t.js(`(() => { const v = sessionView(); return [v.rounds, v.rows[0].p.name, v.rows[0].best, v.rows.map(r => r.rounds).join()]; })()`);
+    const first = await t.js("lineups[sessKey()].r[1].s[0].name"), all = [39, first, 5000, "20,20,19,19"]; same("the session", await look(), all);
+    same("the CSV", await t.js(`(L => [L.length - 1, L[1].split(",").slice(0, 3).join()])(sessionCsv(sessionData()).trim().split("\\n"))`), [78, `1,0,${first}`]);
+    same("the final has the quickest", await t.js(`Object.values(finalWho()).some(p => p.name === ${JSON.stringify(first)})`), true); same("nothing missing", await t.js("lostRounds(session())"), "");
+    await t.js(`roundSel = 1; renderTiming()`); same("round 1 can be opened", await t.js(`[$("lbh").textContent, document.querySelectorAll("#rows .row").length]`), ["Round 1", 2]);
+    await t.js("roundSel = 2; renderTiming(); document.querySelector('[data-off]').click()"); same("round 2 counts again", (await look()).slice(0, 3), [40, await t.js("lineups[sessKey()].r[2].s[0].name"), 4000]);
+    // Another browser, that never saw them.
+    await t.js(`localStorage.removeItem(ARCHIVE); older.is = ""; roundSel = "session"; renderTiming()`); same("said", await t.js(`$("lbsub").querySelector(".cut").textContent`), "Rounds 1–8 are not in this browser and not counted."); same("counted", (await look())[0], 32);
+  },
+  async "one pilot alone: the end of the race is said once"() {
+    const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
+    for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=0")`);
+    await sleep(800); await t.clear(); await t.js("startRace(false)");
+    await until("the result", async () => (await t.heard()).some(x => /Race finished/.test(x)), 40000); await sleep(1500);
+    const heard = said(await t.heard()); same("finished", heard.join(". ").match(/finished/g).length, 1);
+    same("Pilot 1", heard.join(". ").match(/Pilot 1|Pilots? \d/g)?.length, 1);
+  },
+  async "auto-start with heats: the next heat is named once"() {
+    const t = await open("heats", {mock: serve(), path: "?mode=race"}); await t.tap();
+    await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = [0, 1, 3, 6]; for (const n of "Anna Erik Tim Leo Sara Jonas Maja Olle".split(" ")) addPilot(n); savePrefs(); arrange(); }`);
+    await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=11")`);
+    await sleep(800); await t.clear(); await t.js("startRace(false)");
+    await until("the second start", async () => (await t.js("TIMES")).filter(x => x[0] === "tone").length > 1, 50000);
+    const heard = said(await t.heard()); same("heat A", heard.filter(x => /heat A/i.test(x)).length, 1);
+    same("heat B", heard.filter(x => /heat B/i.test(x)).length, 1);
+    const times = await t.js("TIMES"), tone = times.findLastIndex(x => x[0] === "tone");
+    same("the call for auto-start", times[tone - 2][0], "In less than 2."); inTime(times.slice(tone - 2, tone + 1), 2);
+  },
+};
+function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }
+
+const wanted = process.argv[3];   // part of a test's name: run only those
+let failed = 0;
+try {
+  await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
+  // Chrome gives sound to 28 pages at most: twelve tests at a time, each closing its pages, the longest (the last) first.
+  const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || ""));
+  await Promise.all(Array.from({length: 12}, async () => {
+    for (let next; (next = left.pop());) await opened.run([], async () => {
+      const [name, test] = next;
+      try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
+      await Promise.all(opened.getStore().map(t => t.close()));
+    });
+  }));
+} finally {
+  const gone = new Promise(r => chrome.once("exit", r)); chrome.kill(); mocks.forEach(m => m.kill()); servers.forEach(s => { s.close(); s.closeAllConnections(); }); await gone;
+  rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+}
+console.log(failed ? `${failed} failed` : "All page tests passed"); process.exit(failed ? 1 : 0);

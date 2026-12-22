@@ -229,6 +229,22 @@ static void stopAndKeep() {
     }
     CHECK(s.roundCount() == racelogic::kRounds);
     CHECK(s.round(0).n == 5 && s.current()->n == racelogic::kRounds + 4);
+    // A stop that names its round spares another one staged, running or finishing.
+    Session r;
+    Format f = laps(1, false);
+    f.autoS = 10;
+    r.setFormat(f);
+    CHECK(!r.anotherRound(0) && !r.anotherRound(5000));   // no round
+    r.start(1000, 4000);
+    CHECK(!r.anotherRound(5000) && r.anotherRound(4999));
+    r.step(5000, 0, false);
+    CHECK(r.state() == State::Running && !r.anotherRound(5000) && r.anotherRound(0));
+    r.pass(0, 15000);
+    for (uint32_t t = 15000; r.state() != State::Waiting && t < 200000; t += 100) r.step(t, 0, false);
+    CHECK(r.state() == State::Waiting && !r.anotherRound(5000) && !r.anotherRound(1));   // a countdown is stopped by any
+    for (uint32_t t = r.nextMs(); r.state() == State::Waiting; t += 100) r.step(t, 0, false);
+    CHECK(r.anotherRound(5000) && !r.anotherRound(r.current()->startMs));
+
     uint8_t id = s.id();
     CHECK(s.clear() && s.roundCount() == 0 && s.id() == (uint8_t)(id + 1));
     s.start(0, 0);
@@ -279,8 +295,42 @@ static void json() {
     CHECK(!racejson::fromForm("cmd=format&holeshot=0&laps=10", f) && !f.holeshot && f.laps == 10);
 }
 
+// The last moment for a start, on the timer's clock.
+static void startBy() {
+    uint32_t left = 0;
+    auto why = [&](const char* form, uint32_t now) { return racejson::startBy(form, now, &left); };
+    auto is = [&](const char* form, uint32_t now, const char* text) {
+        const char* w = why(form, now);
+        return w && !strcmp(w, text);
+    };
+    CHECK(!why("cmd=start&delay=3000", 5000) && left == racejson::kNoLimit);   // an older page
+    CHECK(!why("cmd=start&by=13000", 5000) && left == 8000);
+    CHECK(!why("cmd=start&by=13000&delay=0", 13000) && left == 0);
+    CHECK(is("cmd=start&by=13000", 13001, racejson::kTooLate));
+    CHECK(is("cmd=start&by=13000", 40000000, racejson::kTooLate));
+    // The clock wraps after 49.7 days, and passes 2^31 halfway there.
+    CHECK(!why("cmd=start&by=4000", 4294963296u) && left == 8000);
+    CHECK(is("cmd=start&by=4294967295", 10, racejson::kTooLate));
+    CHECK(!why("cmd=start&by=2147487648", 2147479648u) && left == 8000);
+    // The timer restarted: its clock is far behind the one it was meant for.
+    CHECK(is("cmd=start&by=3600000", 4000, racejson::kOtherClock));
+    CHECK(!why("cmd=start&by=30000", 0) && is("cmd=start&by=30001", 0, racejson::kOtherClock));
+    const char* const kBad[] = {"by=", "by=-1", "by=1e4", "by=5000.5", "by=4294967296", "by=99999999999999"};
+    for (const char* bad : kBad)
+        CHECK(why(bad, 5000) && !is(bad, 5000, racejson::kTooLate) && left == racejson::kNoLimit);
+
+    // The round a stop is for; what cannot be read names none.
+    uint32_t start = 7;
+    CHECK(!racejson::stopStart("cmd=stop", &start));
+    CHECK(racejson::stopStart("cmd=stop&start=4294967295", &start) && start == 4294967295u);
+    CHECK(racejson::stopStart("cmd=stop&start=0", &start) && start == 0);
+    const char* const kNone[] = {"cmd=stop&start=", "cmd=stop&start=null", "cmd=stop&start=5000.5", "cmd=stop&start=4294967296"};
+    for (const char* none : kNone) CHECK(!racejson::stopStart(none, &start));
+}
+
 int main() {
     json();
+    startBy();
     formats();
     lapsRound();
     noHoleshot();

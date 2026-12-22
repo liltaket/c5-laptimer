@@ -163,7 +163,7 @@ static void passFlashAndBeep() {
     p.pass(1, 20000);
     p.render(20050, look(false), s, f);
     CHECK(f.toneHz == 0);   // beep off
-    p.pass(7, 30000);       // no colour for slot 7: the first pilot's
+    p.pass(7, 30000);       // no colour for slot 7: the first channel's
     p.render(30100, look(), s, f);
     CHECK(all(f, sig::kMaxLevel, 0, 0));
 }

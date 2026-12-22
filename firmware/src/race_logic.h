@@ -117,6 +117,8 @@ public:
         ++changes_;
         return true;
     }
+    // Whether a round is staged or runs that does not start at startMs.
+    bool anotherRound(uint32_t startMs) const { return busy() && current()->startMs != startMs; }
     // Ends the round now, or calls off one not started yet; stops auto-start.
     void stop(uint32_t nowMs) {
         if (state_ == State::Staging) {

@@ -19,6 +19,10 @@ a 5.8 GHz receiver fault (back with ?state=scanning):
 
     curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
 
+the timer in safe mode after a failed start (cmd=restart leaves it; ?on=old: firmware that does not know either; ?on=stuck: the next restart never comes back):
+
+    curl -X POST 'http://localhost:8080/mock/safe?on=1'
+
 and the timer's power: source poe, usb or battery, the battery voltage, no
 battery fitted, a full one not seen since power came on (battery null), or
 the timer's chip temperature (charging held off below 25 C until 28 C, and
@@ -37,26 +41,62 @@ and the timer's GPS (searching at first, a fix after a minute):
 
     curl -X POST 'http://localhost:8080/mock/gps?state=fix'      # or search, setup, silent
 
-and, with --gate, the base station resting (a poll about every 2 s):
+and, with --gate, the base station polling slowly (about every 2 s), the timer resting (?on=old: a timer
+that does not say, and cannot be restarted from here) and passes it had to drop:
 
     curl -X POST 'http://localhost:8081/mock/idle?on=1'
+    curl -X POST 'http://localhost:8081/mock/rest?on=1'           # until a command
+    curl -X POST 'http://localhost:8081/mock/drop?n=3'
+    curl -X POST 'http://localhost:8081/mock/link?up=0'           # the timer is out of reach (it goes on timing)
+    curl -X POST 'http://localhost:8081/mock/link?up=0&modem=0'   # the base station's own radio stopped
     curl -X POST 'http://localhost:8081/mock/station?old=1'       # firmware too old to update itself
     curl -X POST 'http://localhost:8081/mock/station?fail=1'      # a new firmware does not start
+    curl -X POST 'http://localhost:8081/mock/station?restart=1'   # it restarted: 1 s of "reading the race", its passes numbered anew
+    curl -X POST 'http://localhost:8081/mock/station?restart=1&reading=3000&null=1'   # for 3 s, with race: null as older ones answer
     curl -X POST 'http://localhost:8081/mock/station?version=0.1.0-alpha.4%2Bgate&id=...'   # runs that build
+    # after its own update, seconds until its modem answers, the timer is heard, the race is read and GitHub is in reach:
+    curl -X POST 'http://localhost:8081/mock/station?modem_s=1.5&heard_s=4&race_s=5&github_s=6'
 
 With --gate it also runs the timer's firmware update (mock_ota.py, which
 says how to make one fail), and --published DIR stands in for GitHub.
-And a LapRF client (LiveTime) connected, and running its race (0, 1 staged, 2 running):
+And a LapRF client (LiveTime) connected, and running its race (0, 1 staged, 2 running). client=0&race=2: its
+connection was lost during it (the timer keeps the race for 90 s):
 
     curl -X POST 'http://localhost:8080/mock/laprf?client=1&race=2'
 
-and, with --gate, a race command the timer never confirmed (start, stop, format or
-session; none clears it), named in cmd.error until one of its kind goes through:
+and, with --gate, a command the timer never confirmed (start, stop, format, session,
+slot, power, poweroff, saving, detect, calibrate or restart; none clears it), named in cmd.error
+until one of its kind goes through. With next=1 the next one of its kind is lost on the
+way instead: it is answered as sent and named a moment later. refuse= is the timer's
+reason not to do it:
 
     curl -X POST 'http://localhost:8081/mock/lost?cmd=session'
+    curl -X POST 'http://localhost:8081/mock/lost?cmd=slot&next=1'
+    curl -X POST 'http://localhost:8081/mock/lost?cmd=power&next=1&refuse=a%20value%20is%20out%20of%20range'
+
+a start whose race state comes before its start time and its round, ms ahead:
+
+    curl -X POST 'http://localhost:8081/mock/late?ms=1500'
+
+and a timer from before the race sessions (race: null, race_mode false; ?old=0 back):
+
+    curl -X POST 'http://localhost:8081/mock/race?old=1'
+
+The timer keeps 512 passes and the base station 256, so a page opened late misses some.
 
 The timer's race session (rounds, format, auto-start) follows src/race_logic.h,
 in mock_race.py beside this file.
+
+Pass detection (Settings > Detection: automatic triggers, calibration, a seat's own
+settings) is in mock_detect.py; it stands in for firmware still being written, and
+/mock/detect?old=1 answers as firmware without it does (no `detect` key), ?old=0 back:
+
+    curl -X POST 'http://localhost:8080/mock/detect?old=1'
+    curl -X POST 'http://localhost:8080/mock/detect?fly_ms=20000'   # give up a fly-through sooner than after 3 minutes
+
+/mock/signal holds a seat's signal up for a while, as a drone turned on beside the timer:
+
+    curl -X POST 'http://localhost:8080/mock/signal?seat=0&level=3600&s=8'
 
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
@@ -77,9 +117,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I t
 import mock_ota  # noqa: E402
 from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
+import mock_detect  # noqa: E402
+from mock_detect import Detect  # noqa: E402
 
-# The race commands a base station names when the timer never confirmed one (base_link.cpp pageCommand).
-LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds"}
+# How a base station names a command the timer never confirmed (base_link.cpp pageCommand); a seat change by its seat.
+LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds",
+        "slot": "the change of seat 1", "power": "the power settings", "poweroff": "turning off", "saving": "the power saving settings",
+        "detect": "the pass detection settings", "calibrate": "the calibration step", "restart": "the restart"}
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 VOICE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-pack", "voice_en")
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
@@ -93,6 +137,11 @@ LIVE_RELOAD = b"""<script>{let v=null;setInterval(async()=>{try{const t=await (a
 if(v!==null&&t!==v)location.reload();v=t}catch(e){}},700)}</script>
 """
 BOOT_S = 227          # the board has been up this long when the mock starts
+
+
+def lost_text(what, why, seat=""):
+    name = f"the change of seat {int(seat) + 1}" if what == "slot" and seat.isdigit() else LOST[what]
+    return f"the timer refused {name}: {why}" if why else f"the timer did not confirm {name}"
 
 
 class Pilot:
@@ -139,9 +188,28 @@ class Board:
         self.idle = False       # /mock/idle: the base station polls about every 2 s
         self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
         self.gps_t0 = time.monotonic()
+        self.old_safe = False   # /mock/safe?on=old: firmware without safe_mode and cmd=restart
+        self.stuck = False      # /mock/safe?on=stuck: the next cmd=restart never comes back
         self.boot()
 
+    def restart_timer(self):
+        if self.gate:   # the base station goes on; the timer is away, then new
+            base, self.link_back = self.base_run, time.monotonic() + 6
+            dropped, fw, back = self.dropped, self.station_fw, self.link_back
+            self.boot()
+            self.base_run, self.dropped, self.station_fw, self.link_back = base, dropped, fw, back
+            self.reading = (back + 1, False)
+            self.passes.clear()
+            self.t0, self.sim_ms = time.monotonic(), 0
+            return
+        self.boot()
+        self.passes.clear()
+        self.t0 = time.monotonic()   # uptime starts again
+        self.sim_ms = 0
+        self.offline_until = time.monotonic() + 6
+
     def boot(self):
+        self.safe = False
         self.t0 = time.monotonic() - BOOT_S
         self.sim_ms = 0
         self.offline_until = 0.0
@@ -151,9 +219,22 @@ class Board:
         self.station_fail = False
         self.station_next = None   # (at, firmware): what the base station runs once it is back
         self.run = self.rng.randrange(1, 65536)
+        self.resting = False   # gate, /mock/rest: None: a timer that does not say
+        self.link_back = 0.0   # gate: the timer is away, restarting, until then
+        self.dropped = 0       # gate, /mock/drop
+        self.unheard = None    # gate, /mock/link: (since, the last answer heard, whether the modem still sends)
+        self.base_run = self.run   # the base station's own start: another one after it restarts
         self.session = Session()   # in the timer's RAM: gone after a restart
         self.laprf = {"client": False, "race": 0}
-        self.cmd_lost = None   # gate: the race command the timer never confirmed, kept until one of its kind goes through
+        self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
+        # gate: the command that failed last, kept until one of its kind goes through, and how many did.
+        self.cmd_lost, self.cmd_error, self.cmd_failed = None, None, 0
+        self.lose = {}         # /mock/lost?next=1: command -> the timer's reason, or None for one never confirmed
+        self.losing = []       # (at, command, text): given up at that time
+        self.late_ms, self.late = 0, None   # /mock/late: how long, and (until, the old start, the old race)
+        self.old_race = False
+        self.reading = (0.0, False)         # a base station that restarted: until when it reads the race, and whether it says null
+        self.first_n = 1       # gate: the pass its number 1 is
         self.name = "001"
         self.drop = 256
         self.min_lap = MIN_LAP_MS
@@ -165,6 +246,8 @@ class Board:
             self.slots[i]["on"] = 1
             self.pilots[i] = Pilot(self.rng, lap, floor, peak)
         self.slots[3]["t"] = 3300
+        self.detect = Detect(SEATS)   # in the timer's flash, but a restart of the mock starts it again
+        self.held = {}   # /mock/signal: seat -> (level, until sim_ms)
         self.crossing = [None] * SEATS   # (peak, peak_ms) while above the threshold
         self.last_pass = [0] * SEATS
         self.passes = []
@@ -188,16 +271,22 @@ class Board:
             for i, p in self.pilots.items():
                 s = self.slots[i]
                 r = p.rssi(t)
-                if not s["on"]:
+                level, until = self.held.get(i, (0, 0))
+                if self.sim_ms < until:
+                    r = max(r, level)
+                if not s["on"] or self.resting:
                     continue
                 s["r"] = r
+                d = self.detect
+                d.sample(i, r, self.sim_ms)
+                enter = d.enter(i, s["t"])   # automatic: below the seat's peak; else the hand-set trigger
                 c = self.crossing[i]
                 if c is None:
-                    if r >= s["t"]:
+                    if r >= enter:
                         self.crossing[i] = (r, self.sim_ms)
                 elif r > c[0]:
                     self.crossing[i] = (r, self.sim_ms)
-                elif r < s["t"] - self.drop:
+                elif r < d.exit(i, s["t"]):
                     self.crossing[i] = None
                     self.pass_(i, c[1], c[0])
             if self.sim_ms % 100 == 0:
@@ -208,10 +297,24 @@ class Board:
         if last and at - last < self.min_lap:
             return
         self.last_pass[i] = at
-        self.passes.append({"n": self.next_id, "boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak})
+        enter = self.detect.enter(i, self.slots[i]["t"])
+        conf = max(0, min(100, 40 + (peak - enter) * 6 // 64))   # how clearly it cleared the trigger, as the firmware's 0-100
+        self.detect.pass_(i, peak, conf)
+        self.passes.append({"boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak, "conf": conf})
         self.next_id += 1
-        self.passes = self.passes[-512:]
+        self.passes = self.passes[-256 if self.gate else -512:]
         self.session.pass_(i, at)
+
+    def restart_station(self, reading_ms=1000, null=False):
+        """The base station starts again: it reads the race, and numbers the passes the timer keeps from 1."""
+        self.base_run += 1
+        self.reading = (time.monotonic() + reading_ms / 1000, null)
+        self.first_n = self.passes[0]["id"] if self.passes else self.next_id
+        self.cmd_lost, self.cmd_error, self.cmd_failed, self.losing = None, None, 0, []
+
+    def lost(self, what, text):
+        self.cmd_lost, self.cmd_error = what, text
+        self.cmd_failed += 1
 
     def offline(self):
         return time.monotonic() < self.offline_until
@@ -221,6 +324,8 @@ class Board:
         state = self.gps_state or ("fix" if time.monotonic() - self.gps_t0 > 60 else "search")
         if state == "silent":
             return {"fix": False, "sats": None, "in_view": None, "receiver": "silent"}
+        if self.resting and self.saving["gps_sleep"]:   # it sleeps with the timer
+            return {"fix": False, "sats": None, "in_view": None, "receiver": None}
         fix = state == "fix"
         return {"fix": fix, "sats": 9 if fix else 0, "in_view": 12 if fix else 7, "receiver": "setup" if state == "setup" else "ok",
                 **({"lat": 59.33, "lon": 18.07} if fix else {})}
@@ -265,21 +370,25 @@ class Board:
 
     def state(self, since):
         self.advance()
+        for x in [x for x in self.losing if time.monotonic() >= x[0]]:
+            self.losing.remove(x)
+            self.lost(*x[1:])
         now = self.now_ms()
         self.polls += 5
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
-        out = {"via": "gate" if self.gate else "timer", "run": self.run, "link": None,
+        out = {"via": "gate" if self.gate else "timer", "run": self.base_run, "link": None,
                "timer": {"boot": self.run, "race": self.session.timer_race(), "now": now,
                          "start": self.session.rounds[-1]["start"] if self.session.rounds else 0, "seats": seats,
                          "utc": int(time.time() * 1000) if self.gps()["fix"] else None, "laprf": dict(self.laprf),
                          "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps(), "saving": dict(self.saving)},
-               "race": self.session.json(),
+               "race": None if self.old_race else self.session.json(),
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
-               "cmd": {"pending": 0, "failed": 1 if self.cmd_lost else 0,
-                       "error": f"the timer did not confirm {LOST[self.cmd_lost]}" if self.cmd_lost else None}}
+               "cmd": {"pending": len(self.losing), "failed": self.cmd_failed, "error": self.cmd_error}}
+        if not self.old_detect:   # older firmware leaves `detect` out
+            out["detect"] = self.detect.json([s["t"] for s in self.slots])
         if self.gate:
             rssi = -62 + self.rng.randint(-2, 2)
-            out["link"] = {"up": True, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
+            out["link"] = {"up": True, "sent": self.polls, "lost_passes": self.dropped, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
                            "loss": self.rng.choice((0, 0, 0, 1)), "rtt_ms": 36, "polls": self.polls,
                            "replies": self.polls - self.polls // 300,
                            "to_timer": {"loss": self.rng.choice((0, 0, 4, 9)), "rssi": rssi - 8, "snr": 3.5},
@@ -287,12 +396,26 @@ class Board:
                                           "noise": -105 + self.rng.randint(-1, 1), "noise_peak": -98 + self.rng.randint(-2, 2)},
                            "sf": 10, "bw_khz": 406, "snr_floor": -15.0, "poll_ms": 2220 if self.idle else self.rng.randint(200, 350),
                            "modem": "c5-gate-modem 5 radio 0, 2482000 kHz, SF10 406 kHz wide, -8 dBm"}
+            out["race_mode"] = not self.old_race
+            out["timer"]["receiver_stopped"] = seats != 0 and self.scan_state != "scanning"
+            out["timer"]["resting"] = self.resting
+            if self.late and time.monotonic() < self.late[0] and out["timer"]["race"] == 1:
+                out["timer"]["start"], out["race"] = self.late[1:]
+            if time.monotonic() < self.reading[0]:   # only with ?null=1: else the answer is a 503
+                out["race"] = None
+                del out["race_mode"]
         else:
             out["scan"] = self.scan_state
-            out["scanning"] = self.scan_state == "scanning"
-        sent = [p for p in self.passes if p["n"] > since][:32]
+            out["scanning"] = self.scan_state == "scanning" and not self.safe
+            if not self.old_safe:
+                out["safe_mode"] = self.safe
+            if self.safe:
+                out["timer"].update(seats=None, levels=None, gps={"fix": False, "sats": None, "in_view": None, "receiver": None})
+                out["slots"] = out["detect"] = None
+        off = self.first_n - 1
+        sent = [dict(p, n=p["id"] - off) for p in self.passes if p["id"] - off > max(since, 0)][:64 if self.gate else 32]
         out["passes"] = sent
-        out["next"] = sent[-1]["n"] if sent else min(since, self.next_id - 1)
+        out["next"] = sent[-1]["n"] if sent else min(since, self.next_id - 1 - off)
         return out
 
     def timer_settings(self):
@@ -321,11 +444,23 @@ class Board:
                "protocol": self.station_fw.get("protocol", 1)}
         self.offline_until = time.monotonic() + 1 + 6
         self.station_next = (self.offline_until, dict(self.station_fw) if self.station_fail else new)
+        self.restart_station()
         return None
+
+    def not_heard(self, modem):
+        """The base station's state from its start until it hears the timer."""
+        out = self.state(0)
+        link = {k: None for k in out["link"]}
+        link.update(up=False, sent=0, polls=0, replies=0, loss=0, lost_passes=0, idle=False, sf=10, bw_khz=406,
+                    snr_floor=-15.0, poll_ms=200, modem=out["link"]["modem"] if modem else "",
+                    to_timer={"loss": None, "rssi": None, "snr": None},
+                    from_timer={"loss": None, "rssi": None, "snr": None, "noise": None, "noise_peak": None})
+        return {"via": "gate", "run": self.base_run, "link": link, "timer": None, "slots": None, "race": None,
+                "race_mode": None, "cmd": out["cmd"], "passes": [], "next": 0}
 
     def hw_report(self):
         up = self.now_ms() // 1000
-        return {
+        out = {
             "power": self.power(),
             "saving": dict(self.saving),
             "gps": {"fix": False, "sats": 0, "in_view": 7,
@@ -339,6 +474,13 @@ class Board:
                     "fw": "1.2.3-laprf.eth.2", "built": "Dec 19 2026 20:11:55", "image": "9f3a61c0", "slot": "ota_1", "reset": "restart",
                     "scan_per_s": 1000},
         }
+        if self.safe:   # GPS, LoRa and the scan were never started
+            out["gps"] = {"fix": False, "sats": None, "in_view": None, "in_view_by": dict.fromkeys(out["gps"]["in_view_by"]),
+                          "utc": None, "pps": 0, "pps_age_ms": None, "ppm": None, "nmea_age_ms": None, "bad_sentences": 0,
+                          "baud": 0, "setup": "pending"}
+            out["lora"].update(present=False, state="off", freq_mhz=None, noise_dbm=None)
+            out["sys"]["scan_per_s"] = None
+        return out
 
 
 def colour(v):
@@ -442,6 +584,9 @@ class Handler(BaseHTTPRequestHandler):
         b = self.board
         url = urlparse(self.path)
         path = url.path
+        if b.station_next and b.offline():   # the base station restarts into its new firmware: nobody there
+            self.close_connection = True
+            return
         if path in PACK_LIMITS:
             ext = os.path.splitext(path)[1]
             with b.lock:
@@ -473,6 +618,9 @@ class Handler(BaseHTTPRequestHandler):
                                     b"/mock/published/", 1)
             self.send(200, page, "text/html; charset=utf-8")
         elif path.startswith("/mock/published/") and self.published:
+            if not self.ota.back("github"):   # no way there yet: the connection breaks
+                self.close_connection = True
+                return
             file = os.path.realpath(os.path.join(self.published, path[len("/mock/published/"):]))
             if not file.startswith(os.path.realpath(self.published) + os.sep) or not os.path.isfile(file):
                 return self.send(404, "404: Not Found", "text/plain")
@@ -489,10 +637,23 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             if b.offline():
                 return self.stall()
+            if not self.ota.back("heard"):
+                with b.lock:
+                    return self.send(200, json.dumps(b.not_heard(self.ota.back("modem"))))
             since = parse_qs(url.query).get("since", ["0"])[0]
+            if b.link_back <= time.monotonic() < b.reading[0] and not b.reading[1] or not self.ota.back("race"):
+                return self.send(503, json.dumps({"ok": False, "error": "reading the race from the timer", "reading": True}))
             with b.lock:
                 out = b.state(int(since) if since.isdigit() else 0)
-            if out["link"] and self.ota.step not in ("idle", "done", "failed"):
+            if b.unheard:   # what was heard last; LiveTime is connected to the base station itself
+                since, was, sends = b.unheard
+                gone = time.monotonic() - since
+                out = dict(was, timer=dict(was["timer"], laprf=dict(b.laprf)),
+                           link=dict(was["link"], up=False, age=int(1000 * gone), sent=was["link"]["sent"] + (int(gone) if sends else 0)))
+            if time.monotonic() < b.link_back:   # restarting: the base station still has what it last heard
+                out = dict(b.before)
+                out["link"] = dict(out["link"], up=False, age=int(1000 * (6 - b.link_back + time.monotonic())))
+            if out["link"] and self.ota.blocks():
                 out["link"]["up"] = False   # the update has the radio: the gate link polls nothing meanwhile
             self.send(200, json.dumps(out))
         elif path == "/api/timer" and not b.gate:
@@ -563,10 +724,47 @@ class Handler(BaseHTTPRequestHandler):
                 if "protocol" in q:
                     self.ota.timer["protocol"] = int(q["protocol"])
             return self.send(200, "ota mock set\n", "text/plain")
-        if path == "/mock/lost" and b.gate:   # ?cmd=start|stop|format|session, or none to clear
-            c = parse_qs(url.query).get("cmd", [""])[0]
-            b.cmd_lost = c if c in LOST else None
-            return self.send(200, f"lost {b.cmd_lost}\n", "text/plain")
+        if path == "/mock/detect":   # ?old=1: firmware without automatic detection (no `detect`), ?old=0 back
+            q = parse_qs(url.query)
+            b.old_detect = q.get("old", ["0"])[0] == "1"
+            b.detect.fly_ms = int(q.get("fly_ms", [mock_detect.FLY_MS])[0])
+            return self.send(200, f"old {b.old_detect}\n", "text/plain")
+        if path == "/mock/lost" and b.gate:   # ?cmd=, or none to clear; &next=1: the next one is lost on the way
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            c, why = q.get("cmd"), q.get("refuse")
+            if c not in LOST:
+                b.cmd_lost, b.cmd_error, b.lose = None, None, {}
+            elif q.get("next") == "1":
+                b.lose[c] = why
+            else:
+                b.lost(c, lost_text(c, why))
+            return self.send(200, f"lost {b.cmd_lost}, next {b.lose}\n", "text/plain")
+        if path == "/mock/late" and b.gate:
+            b.late_ms = int(parse_qs(url.query).get("ms", ["0"])[0])
+            return self.send(200, f"late {b.late_ms} ms\n", "text/plain")
+        if path == "/mock/race":
+            b.old_race = parse_qs(url.query).get("old", ["0"])[0] == "1"
+            return self.send(200, f"old {b.old_race}\n", "text/plain")
+        if path == "/mock/link" and b.gate:
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                b.unheard = None if q.get("up", "1") != "0" else (time.monotonic(), b.state(0), q.get("modem", "1") != "0")
+            return self.send(200, f"heard {b.unheard is None}\n", "text/plain")
+        if path == "/mock/rest" and b.gate:
+            on = parse_qs(url.query).get("on", ["1"])[0]
+            b.resting = None if on == "old" else on == "1"
+            return self.send(200, f"resting {b.resting}\n", "text/plain")
+        if path == "/mock/drop" and b.gate:
+            n = int(parse_qs(url.query).get("n", ["3"])[0])
+            with b.lock:
+                b.next_id += n
+                b.dropped += n
+            return self.send(200, f"dropped {b.dropped}\n", "text/plain")
+        if path == "/mock/signal":
+            q = {k: float(v[0]) for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                b.held[int(q.get("seat", 0))] = (int(q.get("level", 3600)), b.sim_ms + 1000 * q.get("s", 8))
+            return self.send(200, "held\n", "text/plain")
         if path == "/mock/laprf":
             q = parse_qs(url.query)
             b.laprf = {"client": q.get("client", ["1"])[0] != "0", "race": int(q.get("race", ["0"])[0])}
@@ -575,6 +773,12 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(url.query)
             b.station_old = q.get("old", ["0"])[0] == "1"
             b.station_fail = q.get("fail", ["0"])[0] == "1"
+            if q.get("restart", ["0"])[0] == "1":
+                with b.lock:
+                    b.restart_station(int(q.get("reading", ["1000"])[0]), q.get("null", ["0"])[0] == "1")
+            for k in self.ota.back_s:
+                if f"{k}_s" in q:
+                    self.ota.back_s[k] = float(q[f"{k}_s"][0])
             if "version" in q:
                 b.station_fw = {"version": q["version"][0], "id": q.get("id", ["0123456789abcdef"])[0],
                                 "on_trial": False, "protocol": int(q.get("protocol", [str(b.station_fw.get("protocol", 1))])[0])}
@@ -585,6 +789,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/idle":
             b.idle = parse_qs(url.query).get("on", ["1"])[0] != "0"
             return self.send(200, f"idle {b.idle}\n", "text/plain")
+        if path == "/mock/safe" and not b.gate:
+            on = parse_qs(url.query).get("on", ["1"])[0]
+            with b.lock:
+                b.restart_timer()
+                b.offline_until, b.safe, b.old_safe, b.stuck = 0.0, on in ("1", "stuck"), on == "old", on == "stuck"
+            return self.send(200, f"safe {on}\n", "text/plain")
         if path == "/mock/scan":
             b.scan_state = parse_qs(url.query).get("state", ["scanning"])[0]
             return self.send(200, f"scan {b.scan_state}\n", "text/plain")
@@ -623,6 +833,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.ok(False, why)
                 data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
                 why = b.station_flash(data) if data else "not an update package"
+                if why is None:
+                    self.ota.restarted(b.offline_until)
                 return self.ok(why is None, why or "")
             if path == "/api/station" and b.gate:
                 mode = self.form().get("wifi")
@@ -711,11 +923,21 @@ class Handler(BaseHTTPRequestHandler):
     def cmd(self, f):
         """POST /api/cmd, checked like gate::setSlotArgs."""
         b = self.board
+        if b.gate and self.ota.blocks():
+            return self.ok(False, "the timer's firmware is being updated")
         what = f.get("cmd")
-        if what in LOST:
+        if b.gate and what in b.lose:   # taken by the base station, never carried out by the timer
+            b.losing.append((time.monotonic() + 1.2, what, lost_text(what, b.lose.pop(what), f.get("seat", ""))))
+            return self.ok()
+        if b.resting:   # a command wakes it
+            b.resting = False
+        if b.cmd_lost == what:   # one of its kind goes through
+            b.cmd_lost, b.cmd_error = None, None
+        if what in ("start", "stop", "format", "session"):
+            before = (b.session.rounds[-1]["start"] if b.session.rounds else 0, b.session.json())
             good, why = self.race_cmd(b, what, f)
-            if good and b.cmd_lost == what:   # one of its kind went through
-                b.cmd_lost = None
+            if good and what == "start" and b.late_ms:
+                b.late = (time.monotonic() + b.late_ms / 1000, *before)
             return self.ok(good, why)
         if what == "power":   # what is left out stays; 64 mA and 16 mV steps, rounded down
             ps = dict(b.psettings)
@@ -746,6 +968,46 @@ class Handler(BaseHTTPRequestHandler):
             if not (1 <= sv["rest_min"] <= 240 and 1 <= sv["looks_per_s"] <= 8):
                 return self.ok(False, "rest_min must be 1-240, looks_per_s 1-8")
             b.saving = sv
+            return self.ok()
+        if what in ("detect", "calibrate") and b.old_detect:
+            return self.ok(False, "unknown cmd")
+        if what == "detect":
+            err = b.detect.set(f)
+            return self.ok(err is None, err or "")
+        if what == "calibrate":   # seat=N|all, step=floor|fly|cancel
+            seat, step = f.get("seat"), f.get("step")
+            if seat is None or step not in ("floor", "fly", "cancel"):
+                return self.ok(False, "need seat (0-7 or all) and step (floor, fly or cancel)")
+            if seat != "all" and not (seat.isdigit() and int(seat) < SEATS):
+                return self.ok(False, "seat must be 0-7 or all")
+            seats = range(SEATS) if seat == "all" else [int(seat)]
+            if step != "cancel":   # floor and fly only on the seats that are on
+                seats = [i for i in seats if b.slots[i]["on"]]
+                if not seats:
+                    return self.ok(False, "no such seat is on")
+                why = (("LiveTime runs a race" if b.gate else "a LapRF client (LiveTime) runs a race") if b.laprf["race"]
+                       else "a round is staged or runs" if b.session.busy() else None)
+                if why:
+                    return self.ok(False, why + (": stop it first" if b.gate else ""))
+            b.detect.calibrate(seats, step, b.sim_ms)
+            return self.ok()
+        if what == "restart" and (b.gate or not b.old_safe):
+            if b.gate:
+                why = ("a race is running" if b.session.busy() else "LiveTime runs a race: stop it first" if b.laprf["race"]
+                       else "auto-start is counting down to the next round: stop it first" if b.session.state == "waiting"
+                       else "the timer cannot be restarted from here (older firmware)" if b.resting is None else None)
+            else:
+                why = "not while a round is staged or runs" if b.session.busy() else None
+            if why:
+                return self.ok(False, why)
+
+            def restart():
+                with b.lock:
+                    b.before = b.state(0) if b.gate else None
+                    b.restart_timer()
+                    if b.stuck:
+                        b.offline_until = float("inf")
+            threading.Timer(1, restart).start()
             return self.ok()
         if what == "poweroff":
             if b.source != "battery":
@@ -787,11 +1049,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, "OK: c5-laptimer 1.2.4-mock (Dec 19 2026 21:00:00) written to ota_0, restarting. "
                        "It is kept only if it gets back on the network.\n", "text/plain; charset=utf-8")
         with b.lock:
-            b.boot()
-            b.passes.clear()
-            b.t0 = time.monotonic()   # uptime starts again
-            b.sim_ms = 0
-            b.offline_until = time.monotonic() + 6
+            b.restart_timer()
 
 
 def main():

@@ -34,7 +34,7 @@
 //                and newer timers may append more bytes after it (ignored by
 //                older base stations that accept longer status packets).
 //                Base stations from before the race session refuse longer
-//                statuses: update the base station before the timer.
+//                statuses: update such a one before the timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeGateDetect: the reply to kCmdGetDetect: first seat, detectSum, the
@@ -112,7 +112,7 @@ constexpr size_t kLongestReply = 62;
 enum Cmd : uint8_t {
     kCmdNone = 0,
     kCmdRaceStart = 1,   // delay ms (2) [, laps (1): a final]: the round starts that long after the command
-    kCmdRaceStop = 2,
+    kCmdRaceStop = 2,    // [the round's start ms (4): refused if another is staged or runs; an older timer stops any]
     kCmdSetSlot = 3,     // seat 0-7, on, MHz (2), threshold (2), gain (0-89, 255 unchanged); saved
     kCmdGetSlots = 4,    // first seat (0 or 4): the reply is kTypeSlots
     kCmdPower = 5,       // charge allowed (0/1), max mA (2), full mV (2); saved
@@ -150,6 +150,7 @@ enum class Refusal : uint8_t {
     Updating,        // in update mode only update commands are taken
     PassesWaiting,   // passes the base station does not have yet would be lost
     Failed,          // it did not work: may do so later
+    AnotherRound,    // a stop, and another round is staged or runs than the one it names
 };
 const char* refusalText(Refusal r);
 
@@ -303,6 +304,8 @@ bool setSlotArgs(const Poll& p, SetSlot& out);
 bool raceStartDelay(const Poll& p, uint16_t* ms);
 // A final's laps (1-50) from kCmdRaceStart, 0 for an ordinary round.
 uint8_t raceStartFinalLaps(const Poll& p);
+// The start of the round kCmdRaceStop is for; false if it names none.
+bool raceStopStart(const Poll& p, uint32_t* startMs);
 constexpr size_t kDetectArgs = 9;
 void detectArgs(const detect::Change& c, uint8_t (&out)[kDetectArgs]);
 // The arguments of kCmdDetect or kCmdCalibrate as the change to apply; false
@@ -341,9 +344,10 @@ public:
     // A poll for this network: takes its ack. True if its command is new
     // and must be carried out now (then call done(), even if it failed). A
     // base station that has just started (it names no boot) gets the passes
-    // still kept once more; while a race runs only those from raceFromMs on
-    // and any no base station has had, so that a new pass does not wait
-    // behind the old. The status says so (olderKept).
+    // still kept once more; while a race runs only those from raceFromMs
+    // on, the last before it and any no base station has had, so that a new pass does not wait
+    // behind the old. The status says so (olderKept). A race start naming
+    // another boot is not carried out.
     bool accept(const Poll& p, const uint32_t* raceFromMs = nullptr);
     // Whether the reply to p can be the one its command asks for: else the
     // command is not done yet, and the base station sends it again.

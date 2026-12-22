@@ -134,17 +134,32 @@ settings and hardware. Its Signal view shows each channel's 5.8 GHz level
 against its trigger level, and the link button in the header rates the gate
 link as strong, good, weak or no link.
 
-The page keeps pilot names and colours in the browser; the seats (on,
-frequency, trigger level) and the race session (its format and rounds,
-`firmware/src/race_logic.h`) are the timer's own and are set over the link.
+The page keeps the pilots in the browser: their names, who is here today, the
+channel each has in Practice (up to eight, the rest wait for one), and the
+heats and channels of the race. It also keeps who flew each round, so results
+follow the pilot when a heat changes later.
+
+Practice and the race can use different channels. The page sends Practice's
+when a pilot or their channel is changed and when Practice is opened after a
+race, and the race's at Start, which waits until the timer has them. It sends
+none during a round, and none because it was only opened. Another device has
+its own pilots and heats, and a start or a change there sends that device's
+channels: run the race from one device, and read the results there.
+
+The seats (on, frequency, trigger level) and the race session (its format and
+rounds, `firmware/src/race_logic.h`) are the timer's own and are set over the
+link.
 The base station reads the session in pages whenever the timer's status
 says it changed. Lap times come from the timer's clock, not from when
 packets arrive; `timer.utc` gives the time of day from the timer's GPS.
 
-**Update the base station before the timer.** A base station from before
-the race session refuses the newer timer's status: passes and commands
-still work, but its page loses the timer's battery, GPS and race state. A
-new base station works with an older timer.
+**Update the timer first, then the base station.** The timer keeps its new
+firmware only once the base station has heard it run, and goes back to the
+old one by itself otherwise. The base station can always be reached over
+USB. The other way round only for a release whose timer needs a newer base
+station (`min_station_protocol` in `latest.json`), and for a base station
+from before the race session: it refuses the newer timer's status, so its
+page loses the timer's battery, GPS and race state.
 
 ## Updating the timer over the link
 
@@ -218,7 +233,9 @@ branch `firmware-updates`: `latest.json`
 and the last four packages under `packages/`, named by build, which the
 page reads from raw.githubusercontent.com (GitHub's release downloads
 cannot be fetched by a page, and raw files may be up to five minutes old).
-Without `--push` it only shows what it would publish.
+Without `--push` it only shows what it would publish. When the changes from
+every version do not fit, the newest go first; `--delta-first <build>` puts
+another version first, and publishes nothing if its changes do not fit.
 
 The firmware build signs the package with a private key kept outside the
 repository (`~/.config/c5-laptimer/ota-signing-key`, or `C5LT_OTA_KEY`);

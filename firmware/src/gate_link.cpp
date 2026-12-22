@@ -347,6 +347,7 @@ const char* refusalText(Refusal r) {
     case Refusal::Updating: return "its firmware is being updated";
     case Refusal::PassesWaiting: return "it has passes the base station does not have yet";
     case Refusal::Failed: return "it did not work, try again";
+    case Refusal::AnotherRound: return "another round has started since";
     }
     return "for a reason this base station does not know";
 }
@@ -567,6 +568,13 @@ bool raceStartDelay(const Poll& p, uint16_t* ms) {
 
 uint8_t raceStartFinalLaps(const Poll& p) { return p.cmd == kCmdRaceStart && p.argLen == 3 ? p.args[2] : 0; }
 
+bool raceStopStart(const Poll& p, uint32_t* startMs) {
+    if (p.cmd != kCmdRaceStop || p.argLen != 4) return false;
+    In i{p.args};
+    *startMs = i.u32();
+    return true;
+}
+
 void raceFormatArgs(const racelogic::Format& f, uint8_t (&out)[kRaceFormatArgs]) {
     Out o{out};
     writeFormat(o, f);
@@ -595,7 +603,11 @@ bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
     if (!p.boot) {   // just started: what it confirmed before is still in kept_
         first_ = (uint16_t)(next_ - (full_ ? kKept : next_ - 1u));
         olderKept_ = false;
-        while (raceFromMs && again() && (int32_t)(kept_[first_ % kKept].ms - *raceFromMs) < 0) ++first_, olderKept_ = true;
+        // The last one before the race goes along: it shows that none of the race is missing.
+        auto before = [&](uint16_t id) { return (int32_t)(kept_[id % kKept].ms - *raceFromMs) < 0; };
+        while (raceFromMs && waiting() > 1 && (int16_t)(confirmed_ - first_) > 0 && before(first_) &&
+               before((uint16_t)(first_ + 1)))
+            ++first_, olderKept_ = true;
         statusLeft_ = 2;
     }
     if (p.boot == boot_) {
@@ -607,6 +619,9 @@ bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
             if ((int16_t)(first_ - 1 - confirmed_) > 0) confirmed_ = (uint16_t)(first_ - 1);
         }
     }
+    // A start sent before this boot was heard is not for it: a base station
+    // that still wants it sends it again, now naming this boot.
+    if (p.cmd == kCmdRaceStart && p.boot && p.boot != boot_) return false;
     return p.cmd != kCmdNone && p.cmdSeq != 0 && p.cmdSeq != cmdAck_;
 }
 

@@ -380,9 +380,10 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
     return ok;
 }
 
-// POST /api/cmd: cmd=start[&delay=ms][&final=1&laps=1-50] (without delay
-// the format's random delay) | cmd=stop | cmd=format&... (race_json.h) |
-// cmd=session (forgets the rounds) |
+// POST /api/cmd: cmd=start[&delay=ms][&final=1&laps=1-50][&by=] (without
+// delay the format's random delay; not after by, race_json.h) |
+// cmd=stop[&start=] (of the round it is for, race_json.h) |
+// cmd=format&... (race_json.h) | cmd=session (forgets the rounds) |
 // cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89], checked as a base station's
 // seat command is (gate::setSlotArgs) | cmd=power[&charge=0|1][&max_ma=]
 // [&full_mv=], what is left out unchanged | cmd=poweroff, on battery only |
@@ -414,7 +415,9 @@ esp_err_t cmd(httpd_req_t* req) {
         intField(form, "final", &final);
         if (final && (!intField(form, "laps", &laps) || laps < 1 || laps > 50))
             return replyOk(req, false, "a final needs laps 1-50");
-        const char* why = race::start((int32_t)delay, final != 0, (uint8_t)laps);
+        uint32_t left;
+        const char* why = racejson::startBy(form, (uint32_t)(esp_timer_get_time() / 1000), &left);
+        if (!why) why = race::start((int32_t)delay, final != 0, (uint8_t)laps);
         return replyOk(req, !why, why);
     }
     if (!strcmp(name, "format")) {
@@ -425,8 +428,9 @@ esp_err_t cmd(httpd_req_t* req) {
     }
     if (!strcmp(name, "session")) return replyOk(req, race::clear(), "not while a round is staged or runs");
     if (!strcmp(name, "stop")) {
-        race::stop();
-        return replyOk(req, true, "");
+        uint32_t start;
+        bool ok = race::stop(racejson::stopStart(form, &start) ? &start : nullptr);
+        return replyOk(req, ok, ok ? "" : racejson::kAnotherRound);
     }
     if (!strcmp(name, "power")) {
         hw::PowerSettings ps = power::getSettings();
