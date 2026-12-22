@@ -917,7 +917,7 @@ button,a,input,select,.row{touch-action:manipulation}
 .sh-head{display:flex;align-items:center;gap:12px}
 .sh-head b{font-size:22px;font-weight:600;letter-spacing:-.02em}
 .sh-head small:not(.chip){color:var(--ink-3);white-space:nowrap}
-.sh-head .x{margin-left:auto}
+.sh-head .x{flex:none}
 .sh-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0 10px}
 .sh-stats span{font-size:12px;color:var(--ink-3)}
 .sh-stats b{display:block;font-size:20px;font-weight:550;color:var(--ink);letter-spacing:-.02em}
@@ -2292,7 +2292,7 @@ const stepper = (attrs, val, what, least = false, most = false) => `<div class="
 // press what came in its place. A press counts for what the button said when it began, and not in its first moment.
 const TURN_MS = 700;
 const meaning = el => el?.dataset.act || el?.dataset.hold || "";
-let mainIs = "", mainAt = 0, pressOn = null, pressT = 0;
+let mainIs = null, mainAt = -TURN_MS, pressOn = null, pressT = 0;
 const lastPress = {};   // Practice's Stop and New session: when each was last pressed
 function misTap(el) {
   const t = performance.now(), a = meaning(el), again = ["pstop", "clear"].includes(a) && t - lastPress[a] < TURN_MS;
@@ -2310,7 +2310,7 @@ function renderPanel() {
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
   const bar = (left, acts) => {
     morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`);
-    const now = meaning(P.querySelector(".main")); if (now !== mainIs) { mainIs = now; mainAt = performance.now(); }
+    const now = meaning(P.querySelector(".main")); if (now !== mainIs) { if (mainIs != null) mainAt = performance.now(); mainIs = now; }
   };
   if (S.reading) { bar(clock("", linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
   if (busyState(S.state)) {
