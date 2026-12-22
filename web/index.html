@@ -164,7 +164,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 /* the browser wants a tap before it plays sound: a button above the status until then */
 .snd{display:flex;align-items:center;justify-content:center;gap:9px;height:40px;border:1px solid var(--line);border-radius:12px;font-size:13px;color:var(--ink-2)}
 .snd svg{flex:none;color:var(--warn)}
-.snd:not([hidden]){margin-top:auto} .snd:not([hidden]) + .stat{margin-top:8px}
+.snd:not([hidden]){margin-top:auto}
 /* the battery: its level inside, green while it charges, red when low */
 .batt{color:var(--ink)} .batt.chg{color:var(--go)} .pw.low .batt{color:var(--stop)}
 @media (min-width:721px) and (max-width:1099px){
@@ -176,6 +176,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .stat{flex-direction:column;width:60px;padding:5px 4px}
   .si{flex:none;max-height:32px;padding:7px 0} .si.no{max-height:0;padding:0}
   .snd{width:60px;height:44px} .snd span{display:none}
+  .snd:not([hidden]) + .dock .stat{margin-top:8px}
   .si small{display:none}
 }
 @media (max-width:720px){
@@ -192,11 +193,31 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .si{flex:none;max-width:44px;padding:0 6px} .si.no{max-width:0;padding:0}
   .si small{display:none}
   .snd{width:42px;height:36px;border-radius:999px} .snd span{display:none}
-  .snd:not([hidden]){margin:0 0 0 auto} .snd:not([hidden]) + .stat{margin:0}
+  .snd:not([hidden]){margin:0 0 0 auto} .snd:not([hidden]) + .dock .stat{margin:0}
 }
 @media (max-width:360px){.brand .wm{display:none}}
-/* the status panel */
-.spop{position:fixed;left:calc(var(--nav-w) + 10px);bottom:16px;z-index:25;max-height:calc(100vh - 32px);overflow:auto;width:300px;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.14);padding:4px 0;font-size:13px}
+/* the status panel. On wide screens the button's own frame grows up in the sidebar, on a rail a drawer slides out from
+   behind it, and on a phone it hangs from the top bar */
+.dock{display:contents}
+.spop{overflow-y:auto;background:var(--bg);font-size:13px}
+.spop h2{display:none}
+@media (min-width:1100px){
+  .dock{display:flex;flex-direction:column-reverse;min-height:64px;margin-top:8px;border:1px solid var(--line);border-radius:12px;transition:background .3s var(--ease)}
+  .dock .stat{flex:none;height:62px;position:relative;border:0;border-radius:11px}
+  .stat::before{content:"";position:absolute;left:12px;right:12px;top:0;height:1px;background:var(--line);opacity:0;transition:opacity .2s}
+  .grow{display:grid;grid-template-rows:0fr;min-height:0;visibility:hidden;transition:grid-template-rows .36s var(--ease),visibility .36s}
+  .spop{min-height:0;border-radius:11px 11px 0 0;background:none;opacity:0;transition:opacity .2s}
+  .dock.open{background:var(--raise)} .open .stat::before{opacity:1}
+  .open .grow{grid-template-rows:1fr;visibility:visible} .open .spop{opacity:1;transition:opacity .28s .08s;animation:growing .36s}
+}
+@keyframes growing{from,to{overflow:hidden}}   /* no scroll bar while it grows */
+@media (min-width:721px) and (max-width:1099px){
+  .grow{position:fixed;left:var(--nav-w);top:0;bottom:0;width:300px;overflow:hidden;visibility:hidden;transition:visibility .34s}
+  .spop{display:flex;flex-direction:column;height:100%;padding:18px 2px calc(10px + env(safe-area-inset-bottom));border-right:1px solid var(--line);transform:translateX(-100%);transition:transform .34s var(--ease)}
+  .spop h2{display:block;margin:0;padding:0 14px 12px;font-size:17px;letter-spacing:-.015em}
+  .open .grow{visibility:visible} .open .spop{transform:none}
+  .open .stat{background:var(--line-2)}
+}
 .spop section{padding:12px 14px}
 .spop section + section{border-top:1px solid var(--line-2)}
 .spop h4{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;font-size:13px;font-weight:600}
@@ -230,6 +251,15 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .spop .al{display:flex;flex-direction:column;gap:8px;padding:12px 12px}
 .spop .more{display:flex;justify-content:space-between;padding:10px 14px 8px;border-top:1px solid var(--line-2);font-size:12.5px}
 .spop .more a{color:var(--ink-2);text-decoration:none}
+@media (min-width:721px) and (max-width:1099px){.spop .more{margin-top:auto}}
+@media (min-width:1100px){
+  .spop .pb{padding:13px 12px 11px} .spop .pb-top{font-size:12.5px} .spop .pb-top b{font-size:24px} .spop .pb-top b.w{font-size:14px} .spop .pb-line{font-size:12px} .spop .pb-line .t{display:none}
+  .spop .pl{padding:2px 12px} .spop .al{padding:10px} .spop .wc{padding:10px 11px;gap:8px;font-size:12.5px}
+  .pr{grid-template-columns:20px minmax(0,1fr) auto;gap:9px;min-height:42px;padding:4px 0;font-size:12.5px;white-space:nowrap} .pr small{font-size:11.5px;overflow:hidden;text-overflow:ellipsis} .pr .v{font-size:12px}
+  .lv{gap:3px;height:20px} .lv span{width:6px}
+  a.pr{color:inherit;text-decoration:none} a.pr .v{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+  .spop .more{padding:9px 12px;font-size:12px}
+}
 .seg{display:inline-flex;position:relative;background:var(--line-2);border-radius:10px;padding:3px}
 .seg button{position:relative;z-index:1;padding:6px 14px;border-radius:7px;font-size:14px;font-weight:500;color:var(--ink-2);transition:color .2s;white-space:nowrap}
 .seg button[aria-pressed=true]{color:var(--ink)}
@@ -479,14 +509,15 @@ a.heats-edit{display:block;width:max-content;margin:10px 0 0 auto;font-size:13px
 .banner .wc{box-shadow:0 12px 40px rgba(0,0,0,.18);animation:bannerin .25s ease-out}
 .banner .wc + .wc{display:none}
 .banner em{font-style:normal;font-size:12px;font-weight:550;color:var(--ink-3)} .banner em.two{display:none}
-body:has(#pop:not([hidden])) .banner{display:none}   /* the open status panel lists it */
+@media (max-width:1099px),(max-height:680px){body:has(.dock.open) .banner{display:none}}   /* the open status panel lists it */
 @keyframes bannerin{from{opacity:0;transform:translateY(8px)}}
 @media (max-width:720px){.banner{bottom:calc(72px + env(safe-area-inset-bottom))}}
-@media (min-width:1100px) and (max-height:680px){.banner .wc p{display:none}}   /* no room: the panel has the rest */
+@media (min-width:1100px) and (max-height:680px){.banner .wc p{display:none}}   /* little room: the panel has the rest */
 /* beside the sidebar the warnings sit in it, just above the status button it opens */
 @media (min-width:1100px){
-  header #banner{margin-top:auto}
-  header .snd:not([hidden]),header .stat{margin-top:8px}
+  header #banner{margin-top:auto;padding-top:8px}
+  header > :not(.dock){flex-shrink:0}   /* the panel scrolls in the room that is left */
+  header .snd:not([hidden]){margin-top:8px} header .dock .stat{margin:0}
   .banner{position:static;transform:none;width:100%;max-width:none}
   .banner .wc{box-shadow:none;padding:10px 11px;gap:8px;font-size:12.5px;animation:dockin .3s var(--ease)}
   .banner .wc + .wc{display:grid} .banner em.one{display:none} .banner em.two{display:inline}
@@ -901,7 +932,8 @@ button,a,input,select,.row{touch-action:manipulation}
 .touch .tile:active{background:var(--raise)} .touch .prow:active{background:var(--raise)}
 /* phones: the status panel under the top bar, sticky things under it, the toast above the bottom bar */
 @media (max-width:720px){
-  .spop{left:auto;right:12px;top:60px;bottom:auto;max-height:calc(100vh - 140px)}
+  .spop{position:fixed;right:12px;top:60px;z-index:25;width:300px;max-height:calc(100vh - 140px);padding:4px 0;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.14)}
+  .dock:not(.open) .spop{display:none}
   .sec{scroll-margin-top:110px}
   .toast{bottom:calc(76px + env(safe-area-inset-bottom))}
 }
@@ -923,9 +955,11 @@ button,a,input,select,.row{touch-action:manipulation}
   </nav>
   <div id="banner"></div>
   <button class="snd" id="snd" aria-label="Tap for sound" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/></svg><span>Tap for sound</span></button>
-  <button class="stat still" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="si no" data-si="batt"><span></span><small></small></span><span class="si" data-si="link"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span><span class="si no" data-si="lt"><span></span><small></small></span><span class="si no" data-si="rx"><span></span><small></small></span><span class="si no" data-si="gps"><span></span><small></small></span></button>
+  <div class="dock" id="dock">
+    <button class="stat still" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="si no" data-si="batt"><span></span><small></small></span><span class="si" data-si="link"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span><span class="si no" data-si="lt"><span></span><small></small></span><span class="si no" data-si="rx"><span></span><small></small></span><span class="si no" data-si="gps"><span></span><small></small></span></button>
+    <div class="grow"><div class="spop" id="pop"></div></div>
+  </div>
 </header>
-<div class="spop" id="pop" hidden></div>
 <main class="page" id="main"></main>
 <div id="toast" class="toast" role="status" hidden></div>
 
@@ -2384,75 +2418,77 @@ function battHero(p) {
     <div class="pb-line"><span>${w.doing}</span>${p.bat_mv != null ? `<span class="t">${volt2(p.bat_mv)}</span>` : ""}</div>`;
 }
 const heardAgo = () => { const s = (st?.link?.age ?? 0) / 1000; return s < 90 ? `${Math.max(1, Math.round(s))} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
-const oldNote = () => online() ? "" : `<p class="tip">The timer is not heard. These values are from ${heardAgo()}.</p>`;
+const oldNote = () => online() ? "" : `<p class="tip">${docked.matches ? "Values" : "The timer is not heard. These values are"} from ${heardAgo()}.</p>`;
 function battSection() { const p = power(); return p ? `<section class="pb ${online() ? "" : "stale"}">${oldNote()}${battHero(p)}</section>` : ""; }
 // One fact under a card's hero: a label, a value, and a line under it when there is one.
 const fact = (label, value, cls = "", under = "") => `<div><small>${label}</small><b class="${cls}">${value}</b>${under ? `<span>${under}</span>` : ""}</div>`;
 const stFact = (label, cls, word, under = "") => fact(label, `<i class="st ${cls}"></i>${word}`, "", under);
-// The panel's systems, a row each: a live icon, the state in a few words and one live value. What the timer does not report is left out.
+// The panel's systems, a row each: a live icon, the state in a few words and one live value. What the timer does not report is
+// left out. short(): the words for the sidebar's narrow column, and for the wider panel elsewhere.
+const short = (narrowWord, word) => docked.matches ? narrowWord : word;
 const sysRow = (id, cls, svg, name, say, value = "", old = false) => `<div class="pr ${old ? "old" : ""}" data-sys="${id}"><span class="ic ${cls}">${svg}</span><span>${name}<small class="${cls === "ok" ? "" : cls}">${say}</small></span><span class="v t">${value}</span></div>`;
 function linkRow(L, q) {
-  const say = !L.up ? (q.cls === "bad" && L.age != null ? `Last heard ${heardAgo()}` : q.word) : `${q.word}, ${L.loss ? `${L.loss} % lost` : "no loss"}`;
+  const say = !L.up ? (q.cls === "bad" && L.age != null ? `Last heard ${heardAgo()}` : q.word) : L.loss ? short("", `${q.word}, `) + `${L.loss} % lost` : `${q.word}, no loss`;
   return sysRow("link", q.cls === "good" ? "ok" : q.cls === "bad" ? "bad" : q.cls === "check" ? "warn" : "", barsIcon(L.up ? Math.min(q.to, q.from) : 0), "Gate link", say, L.up && L.rtt_ms != null ? `${L.rtt_ms} ms` : "");
 }
 function rxRow() {
   const on = pilots(), old = !online(), down = receiverDown(), works = direct() ? st.scanning : st.timer?.receiver_stopped === false, n = `${on.length} ${on.length > 1 ? "channels" : "channel"}`;
   const bars = on.map(p => { const lo = floorOf(p.seat), v = st.timer?.levels?.[p.seat], hi = Math.max(peakOf(p.seat) ?? 0, (lo ?? 0) + 12 * DB);
     return `<span style="--c:${p.c}"><i style="height:${down || lo == null || v == null ? 8 : Math.round(8 + 92 * Math.min(1, Math.max(0, (v - lo) / (hi - lo))))}%"></i></span>`; }).join("");
-  const say = safeMode() ? "Safe mode" : down ? "Stopped" : !on.length ? "No channel on" : resting() ? "Resting" : works ? `Scanning ${n}` : `${n} on`;   // an older timer does not say that it scans
-  return sysRow("rx", down ? "bad" : works && on.length && !resting() ? "ok" : "", icon(SYS.rx), "5.8 GHz receiver", say, on.length ? `<span class="lv ${down ? "down" : ""}">${bars}</span>` : "", old);
+  const say = safeMode() ? "Safe mode" : down ? "Stopped" : !on.length ? "No channel on" : resting() ? "Resting" : short(n, works ? `Scanning ${n}` : `${n} on`);   // an older timer does not say that it scans
+  return sysRow("rx", down ? "bad" : works && on.length && !resting() ? "ok" : "", icon(SYS.rx), short("5.8 GHz", "5.8 GHz receiver"), say, on.length ? `<span class="lv ${down ? "down" : ""}">${bars}</span>` : "", old);
 }
 function ltRow() {
   const lt = st.timer?.laprf; if (!lt) return "";
   const gone = !lt.client && ltGone();
-  return sysRow("lt", lt.client ? "ok" : gone ? "bad" : "", icon(lt.client ? SYS.lt : SYS.ltoff), "LiveTime", lt.client ? "Connected" : gone ? "Gone during its heat" : "Not connected", lt.client ? (lt.race ? "Race running" : "No race") : "", direct() && !online());
+  return sysRow("lt", lt.client ? "ok" : gone ? "bad" : "", icon(lt.client ? SYS.lt : SYS.ltoff), "LiveTime", lt.client ? short(lt.race ? "Race running" : "Connected", "Connected") : gone ? "Gone during its heat" : "Not connected", lt.client ? short("", lt.race ? "Race running" : "No race") : "", direct() && !online());
 }
 function gpsRow() {
   const g = st.timer?.gps, asleep = !g?.receiver && resting(), old = !online(); if (!g || (!g.receiver && !asleep)) return "";
-  const [cls, say, value] = asleep ? ["", "Asleep while the timer rests", ""] : g.receiver === "silent" ? ["warn", "Silent", ""]
+  const [cls, say, value] = asleep ? ["", short("Asleep", "Asleep while the timer rests"), ""] : g.receiver === "silent" ? ["warn", "Silent", ""]
     : g.fix ? ["ok", "Fix", g.sats != null ? `${g.sats} satellites` : ""] : ["", g.receiver === "setup" ? "Setting up" : "Searching", g.in_view != null ? `${g.in_view} in view` : ""];
   return sysRow("gps", cls, icon(SYS.gps), "GPS", say, value, old);
 }
 function tempRow() {
   const p = power(); if (p?.temp_c == null) return "";
   const held = tempHeld(p);
-  return sysRow("temp", held ? "warn" : "", icon(SYS.temp), "Inside the timer", held ? (p.cold ? "Too cold to charge" : "Too hot to charge") : "Chip temperature", `${Math.round(p.temp_c)} °C`, !online());
+  return sysRow("temp", held ? "warn" : "", icon(SYS.temp), "Inside the timer", held ? `Too ${p.cold ? "cold" : "hot"}${short("", " to charge")}` : "Chip temperature", `${Math.round(p.temp_c)} °C`, !online());
 }
-// Beside the sidebar the status panel opens up from the bottom, then keeps its top edge while it
-// stays open: a status line that grows or shrinks moves only its foot. On a phone it hangs from the top bar.
-function placePop() {
-  const p = $("pop"); p.style.top = p.style.bottom = p.style.maxHeight = "";
-  if (p.hidden || narrow.matches) return;
-  const top = Math.max(16, innerHeight - 16 - p.offsetHeight);
-  p.style.top = `${top}px`; p.style.bottom = "auto"; p.style.maxHeight = `${innerHeight - 16 - top}px`;
-}
-// A height change alone (Safari's toolbars growing and shrinking while the page scrolls) keeps the
-// panel where it is; only a new width (turning the iPad) places it again.
-let popW = innerWidth;
-addEventListener("resize", () => { if (innerWidth !== popW) { popW = innerWidth; placePop(); } });
+// In the sidebar the panel covers nothing, so it stays open until its button or Escape closes it. Elsewhere it lies over
+// the page: a click outside it, or scrolling the page behind it, closes it too.
 let popY = 0;
+const popOpen = () => $("dock").classList.contains("open");
 function openPop(open) {
-  const p = $("pop"); p.hidden = !open; $("live").setAttribute("aria-expanded", open);
-  if (open) { popY = scrollY; placePop(); motion(p, [{opacity: 0, transform: "translateY(6px) scale(.98)"}, {opacity: 1, transform: "none"}], 180); }
+  if (open === popOpen()) return;
+  const p = $("pop"); if (!open && p.contains(document.activeElement)) $("live").focus({preventScroll: true});
+  $("dock").classList.toggle("open", open); $("live").setAttribute("aria-expanded", open);
+  if (!open) return;
+  popY = scrollY; p.scrollTop = 0;
+  if (narrow.matches) motion(p, [{opacity: 0, transform: "translateY(6px) scale(.98)"}, {opacity: 1, transform: "none"}], 180);
 }
-// Scrolling the page behind it closes the panel (scrolling inside it does not reach here).
-addEventListener("scroll", () => { if (!$("pop").hidden && Math.abs(scrollY - popY) > 8) openPop(false); }, {passive: true});
+const leavePop = () => { if (!docked.matches) openPop(false); };
+addEventListener("scroll", () => { if (Math.abs(scrollY - popY) > 8) leavePop(); }, {passive: true});
 const receiverWord = () => receiverDown() ? "Stopped" : st?.scanning ? "Scanning" : "No channel on";
 function renderLink() {
   const L = st?.link, more = `<div class="more"><a href="#settings" data-sec="battery">Battery settings</a><a href="#settings" data-sec="${direct() ? "system" : "link"}">Diagnostics</a></div>`;
   navSync();
-  let rows = [], head = "", pop;
+  const b = $("banner"), found = alerts(), all = found.filter(x => x.lvl !== "info"), news = found.filter(x => x.lvl === "info"), held = x => !x.now && performance.now() - alertSeen.get(x.id) < ALERT_HOLD_MS;
+  const shown = all.filter(x => x.float && !held(x) && !(x.brief && !docked.matches && performance.now() - alertSeen.get(x.id) > ALERT_BRIEF_MS)).slice(0, 2);
+  // The cards above the frame are not said again in it.
+  const list = alertList(all.filter(x => !beside.matches || !shown.includes(x) && !(x.float && held(x))));
+  const foot = `${docked.matches ? news.map(newsRow).join("") : ""}</section>${docked.matches ? "" : alertList(news)}${more}`;
+  let rows = [], head = "", pop = `<h2>Status</h2>${list}`;
   if (!reachable || !st) {
     statusButton(`<b class="${reachable ? "wait" : "down"}"></b>`, reachable ? "Connecting" : "Offline", reachable ? "" : "bad");
-    pop = `${alertList()}<section><h4>${server()[0].toUpperCase()}${server().slice(1)}<span class="pill ${reachable ? "wait" : "bad"}">${reachable ? "Connecting" : "Offline"}</span></h4>
-      <p class="tip">${reachable ? "Waiting for its first answer." : "It does not answer. Check its cable or Wi-Fi."}</p></section>`;
+    pop += `<section><h4>${server()[0].toUpperCase()}${server().slice(1)}<span class="pill ${reachable ? "wait" : "bad"}">${reachable ? "Connecting" : "Offline"}</span></h4>
+      ${!reachable ? "" : `<p class="tip">Waiting for its first answer.</p>`}</section>`;
   } else if (direct()) {
     statusButton(`<b></b>`, "Online", "");
-    pop = `${alertList()}${battSection()}<section class="pl">${rxRow()}${ltRow()}${gpsRow()}${tempRow()}</section>${alertList(true)}${more}`;
+    pop += `${battSection()}<section class="pl">${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${foot}`;
   } else {
     const q = linkQuality(L), nz = L.from_timer?.noise;
     statusButton(barsIcon(L.up ? Math.min(q.to, q.from) : 0), q.word, q.cls === "check" ? "warn" : q.cls === "bad" ? "bad" : "");
-    pop = `${alertList()}${battSection()}<section class="pl">${linkRow(L, q)}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}</section>${alertList(true)}${more}`;
+    pop += `${battSection()}<section class="pl">${linkRow(L, q)}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${foot}`;
     // Settings: the link in a word, each way as a fact, the rest folded away.
     const way = (name, d) => !d || d.rssi == null ? fact(name, "–")
       : fact(name, `${barsIcon(dirQuality(d, L.snr_floor))}${d.loss != null ? `${d.loss} % lost` : `${d.rssi} dBm`}`, "", `${d.rssi} dBm${d.snr != null ? `, SNR ${d.snr} dB` : ""}`);
@@ -2475,8 +2511,6 @@ function renderLink() {
     morph($("linkinfo"), head || `<p class="faint" style="margin:0;padding:16px 18px">Waiting for the base station…</p>`);
     morph($("linkrows"), rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join(""));
   }
-  const b = $("banner"), all = alerts().filter(x => x.lvl !== "info"), shown = all.filter(x => { const t = performance.now() - alertSeen.get(x.id);
-    return x.float && (x.now || t >= ALERT_HOLD_MS) && !(x.brief && !docked.matches && t > ALERT_BRIEF_MS); }).slice(0, 2);
   const more1 = all.length - 1, more2 = all.length - shown.length;
   if (b) morph(b, !shown.length ? "" : `<div class="banner" role="alert" data-alerts>${shown.map((x, i) => alertCard(x, i ? "" : `${more1 > 0 ? ` <em class="one">+${more1}</em>` : ""}${more2 > 0 ? ` <em class="two">+${more2}</em>` : ""}`)).join("")}</div>`);
 }
@@ -2492,11 +2526,13 @@ function noteDropped() {
 
 // ---------- alerts ----------
 // Everything that needs someone's attention, worst first. Those that float show over the page
-// (the worst one, or two above the status button on a computer, and how many more); all of them head the
-// status panel. Where they cover the page, a mild one (brief) folds into the button after a while. A floating alert waits
+// (the worst one, or two above the status button on a computer, and how many more); those not shown there
+// head the status panel. Where they cover the page, a mild one (brief) folds into the button after a while. A floating alert waits
 // ALERT_HOLD_MS, so a blip (a poll that missed, a fault latched while unplugging) does not flash by.
 const ALERT_HOLD_MS = 3000, ALERT_BRIEF_MS = 12000;
-const docked = matchMedia("(min-width:1100px)");   // beside the sidebar: above the status button, over nothing
+const docked = matchMedia("(min-width:1100px)");   // in the sidebar: the warnings above the status button's frame, over nothing
+const beside = matchMedia("(min-width:1100px) and (min-height:681px)");   // and with room for them while the panel is open
+for (const m of [docked, beside]) m.addEventListener("change", () => renderLink());
 const alertCard = (x, more = "") => `<div class="wc ${x.lvl}">${icon(x.lvl === "info" ? SYS.info : SYS.warn, 18)}<div><b>${x.title}${more}</b><p>${x.text}</p></div></div>`;
 // LiveTime dropped out of its own heat: the timer keeps that heat for 90 s, for LiveTime to come back to.
 const LT_GONE_MS = 300000;
@@ -2555,7 +2591,7 @@ function alerts() {
       else if (fwHasUpdate()) {
         const who = stNeeds() && upNewer() ? "the base station and timer" : stNeeds() ? "the base station" : "the timer";
         const ver = vShort((upNewer() ? pub : pub?.station)?.version);
-        add("firmware", "info", `New firmware for ${who}`, `${ver} is ready. <a href="#settings" data-sec="update">Update in Settings</a>.`, {float: false});
+        add("firmware", "info", `New firmware for ${who}`, `${ver} is ready. <a href="#settings" data-sec="update">Update in Settings</a>.`, {float: false, who: upNewer() ? stNeeds() ? "For both" : "Timer" : "Base station"});
       }
     }
   }
@@ -2564,7 +2600,9 @@ function alerts() {
   for (const x of out) if (!alertSeen.has(x.id)) alertSeen.set(x.id, t);
   const rank = {bad: 0, warn: 1, info: 2}; return out.sort((x, y) => rank[x.lvl] - rank[y.lvl]);
 }
-const alertList = info => { const a = alerts().filter(x => (x.lvl === "info") === !!info); return a.length ? `<section class="al">${a.map(x => alertCard(x)).join("")}</section>` : ""; };
+const alertList = a => a.length ? `<section class="al">${a.map(x => alertCard(x)).join("")}</section>` : "";
+// Newer firmware is news, not a warning: last in the panel, a row in the sidebar and a card elsewhere.
+const newsRow = x => `<a class="pr" href="#settings" data-sec="update" data-sys="fw"><span class="ic">${icon(SYS.info, 18)}</span><span>New firmware<small>${x.who}</small></span><span class="v">Update</span></a>`;
 
 // ---------- signal (5.8 GHz) ----------
 const DB = 64;                       // LapRF signal units per dB
@@ -4583,7 +4621,7 @@ let viewWas = null;
 function render() {
   if (viewWas === "settings" && view !== "settings" && unsent() && !chSending) toast("Channel changes are not sent to the timer yet", {act: "Send", run: () => saveChannels().catch(() => {}), ms: 8000});
   viewWas = view;
-  openPop(false);
+  leavePop();
   navSync();
   if (view === "timing") renderTiming();
   else if (view === "signal") renderSignal();
@@ -4609,6 +4647,7 @@ document.addEventListener("click", e => {
   const t = e.target, d = s => t.closest(s);
   let el;
   if (!$("snd").hidden) { unlockAudio(); $("snd").hidden = true; if (d("#snd")) return tone(880, 120, .1); }   // any tap lets the browser play
+  if (!d("#dock")) leavePop();
   if (rulesOpen && !d(".rules")) closeRules();
   if ((el = d("[data-racepop]"))) return openRacePop(racePop === el.dataset.racepop ? null : el.dataset.racepop);
   if (racePop && !d(".rules")) openRacePop(null);
@@ -4682,7 +4721,7 @@ document.addEventListener("click", e => {
     return;
   }
   if ((el = d("[data-sec]"))) {   // a link to a Settings section; the href goes to Settings
-    openPop(false);
+    leavePop();
     if (view === "settings") { e.preventDefault(); showSec(el.dataset.sec, true); } else gotoSec = el.dataset.sec;
     return;
   }
@@ -4726,15 +4765,14 @@ document.addEventListener("click", e => {
   if ((el = d("[data-pmore]"))) { pilotOpen = pilotOpen === el.dataset.pmore ? null : el.dataset.pmore; renderPilots(); return; }
   if ((el = d("[data-spot]"))) { tapSpot(el.dataset.spot); return; }
   if ((el = d("[data-heatgo]"))) { prefs.heatNext = +el.dataset.heatgo; savePrefs(); renderTiming(); return; }
-  if (d("#live")) { openPop($("pop").hidden); return; }
+  if (d("#live")) { openPop(!popOpen()); return; }
   if (d("[data-alerts]")) { openPop(true); return; }
-  if (!d("#pop")) openPop(false);
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (sheetSeat != null) { sheetSeat = null; renderSheet(); }
   if (rulesOpen) closeRules();
-  if (!$("pop").hidden) openPop(false);
+  openPop(false);
 });
 document.addEventListener("input", e => {
   const t = e.target;
