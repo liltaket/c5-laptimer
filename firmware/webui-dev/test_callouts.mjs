@@ -101,6 +101,12 @@ async function open(host, {kind = "ok", local = false, mock = 0, voice = true, p
   await js(LISTEN); await js("initialAudio.then(() => 1)");
   const page = {js, errors, heard: () => js("HEARD"), clear: () => js("HEARD.length = 0"),
     tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); },
+    // A phone, and a finger on it: on the middle of what the selector finds, or again on a place it returned.
+    phone: async (width = 390, height = 844) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); await sleep(300); },
+    touch: async (at, ms = 40) => {
+      if (typeof at === "string") at = await js(`(() => { const e = document.querySelector(${JSON.stringify(at)}); if (!e) throw Error(${JSON.stringify(`No ${at}`)}); e.scrollIntoView({block: "center"}); const r = e.getBoundingClientRect(); return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)}; })()`);
+      await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); return at;
+    },
     close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
   opened.getStore().push(page); return page;
 }
@@ -400,6 +406,31 @@ const TESTS = {
     await press(); same("after the tap", await now(), {cls: "snd", says: "Callouts on", toast: "Callouts on"});
     const at = await t.js(`(() => { document.querySelector(".wm b").textContent = "A very long name for a lap timer"; const a = $("snd").getBoundingClientRect(), b = document.querySelector(".wm").getBoundingClientRect(), h = document.querySelector("header").getBoundingClientRect(); return [a.left >= b.right, a.right < h.right, a.width >= 40, a.height >= 40]; })()`);
     same("beside a long name, large enough", at, [true, true, true, true]);
+  },
+  async "a finger: the button that takes over from the one pressed is not pressed too"() {
+    const t = await open("finger", {mock: serve(), path: "?mode=race&quiet"}); await t.phone(); const race = () => t.js("({state: session().state, rounds: session().rounds.length})");
+    await t.js(`command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=3&delay_max=3&auto=0")`); await until("the format", () => t.js("fmtNow().laps === 9"));
+    // Start turns into Cancel start under a double tap, however slow; a tap that means it still cancels.
+    for (const gap of [120, 300]) {
+      const at = await t.touch("[data-act=start]"); await sleep(gap); await t.touch(at);
+      await until("the start", async () => (await race()).state === "staged"); await sleep(1200); same(`a double tap, ${gap} ms`, (await race()).state, "staged");
+      await t.touch("[data-act=abort]"); await until("the start cancelled", async () => (await race()).state === "idle"); await until("Start again", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await sleep(900);
+    }
+    // Hold to stop turns into Start under the finger that holds it.
+    const n = (await race()).rounds; await t.touch("[data-act=start]"); await until("the round", async () => (await race()).state === "running"); await sleep(900);
+    await t.touch("[data-hold=stop]", 300); await sleep(600); same("let go too early", (await race()).state, "running");
+    await t.touch("[data-hold=stop]", 1500); await sleep(1500); same("held, then let go", await race(), {state: "idle", rounds: n + 1});
+  },
+  async "a finger: a session goes only when asked for once and for real"() {
+    const r = await open("session", {mock: serve(), path: "?mode=race&quiet"}); await r.phone(); const rounds = () => r.js("session().rounds.length");
+    await r.js(`command("cmd=start&delay=300")`); await until("a round", () => r.js("session().state === 'running'")); await sleep(500); await r.js("stopRace()"); await until("its end", () => r.js("session().state === 'idle' && session().rounds.length === 1"));
+    await r.touch("[data-round=session]"); await sleep(300); const at = await r.touch("#sessfoot .btn:last-of-type"); await sleep(1200); same("a tap clears nothing", await rounds(), 1);
+    await r.touch(at, 1000); await until("a new session", async () => await rounds() === 0);
+    // Practice: the second tap of a double tap neither resumes what the first stopped, nor takes away its Undo.
+    const t = await open("practice-taps", {mock: serve()}); await t.phone(); await until("laps", () => t.js("practiceView().active"));
+    let b = await t.touch("#p-stop"); await sleep(200); await t.touch(b); await sleep(300); same("stopped", await t.js("stoppedAt() != null"), true);
+    await sleep(800); await t.touch("#p-stop"); await sleep(300); same("resumed", await t.js("stoppedAt() == null"), true); await sleep(800);
+    b = await t.touch("#p-sessbtn"); await sleep(200); await t.touch(b); await sleep(300); same("Undo", await t.js(`/Undo/.test($("toast").textContent)`), true);
   },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();

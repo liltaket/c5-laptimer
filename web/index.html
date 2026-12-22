@@ -324,10 +324,10 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .btn,.stat,.tabs > :not(.tabmark){transition:transform .1s,background .15s,color .15s} .btn:active,.stat:active,.tabs > :not(.tabmark):active{transform:scale(.97)}
 .cta.go{background:var(--ink);color:var(--bg)}
 .cta.ghost{border:1px solid var(--line)}
-.cta.hold{position:relative;overflow:hidden;border:1px solid color-mix(in srgb,var(--stop) 40%,var(--line));color:var(--stop);user-select:none;-webkit-user-select:none;touch-action:none}
+[data-hold]{position:relative;overflow:hidden;border:1px solid color-mix(in srgb,var(--stop) 40%,var(--line));color:var(--stop);user-select:none;-webkit-user-select:none;touch-action:none}
 .cta.halt{border:1px solid color-mix(in srgb,var(--stop) 40%,var(--line));color:var(--stop)}   /* the countdown keeps the timer busy: stopping it is plain to see */
-.cta.hold::before{content:"";position:absolute;inset:0;background:var(--stop);transform:scaleX(0);transform-origin:left;opacity:.12}
-.cta.hold.holding::before{transform:scaleX(1);transition:transform .7s linear}
+[data-hold]::before{content:"";position:absolute;inset:0;background:var(--stop);transform:scaleX(0);transform-origin:left;opacity:.12}
+[data-hold].holding::before{transform:scaleX(1);transition:transform .7s linear}
 /* LiveTime holds the timer: said once above the panel */
 .lt{display:flex;align-items:center;gap:8px;margin:0;padding-top:20px;font-size:13px;color:var(--ink-2)}
 .lt i{width:6px;height:6px;border-radius:50%;background:var(--go)}
@@ -452,7 +452,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   /* hover keeps each button's own colours, a shade deeper; a disabled one does not answer */
   .cta.ghost:not([disabled]):hover,.btn:not([disabled]):hover,.x:hover{background:var(--line-2)}
   .btn.dark:not([disabled]):hover,.cta.go:not([disabled]):hover{background:color-mix(in srgb,var(--ink) 84%,var(--bg));border-color:transparent}
-  .btn.danger:not([disabled]):hover,.cta.halt:not([disabled]):hover,.cta.hold:not([disabled]):hover{background:color-mix(in srgb,var(--stop) 7%,var(--bg))}
+  .btn.danger:not([disabled]):hover,.cta.halt:not([disabled]):hover,[data-hold]:not([disabled]):hover{background:color-mix(in srgb,var(--stop) 7%,var(--bg))}
 }
 
 @keyframes up{from{opacity:0;transform:translate(-50%,10px)}}
@@ -785,7 +785,7 @@ button,a,input,select,.row{touch-action:manipulation}
 /* the race's bar: the clock larger, and the next step beside it */
 .race .sb-clock b{font-size:56px;min-width:4.1ch} .race .sb-clock .ms{color:var(--ink-3)}
 .race .sb-clock b.w{min-width:0;font-size:44px;letter-spacing:-.035em;line-height:1.27;margin-top:-8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.race .sb-acts .cta{width:auto;padding:0 18px} .race .sb-acts .cta.main,.race .sb-acts .cta.hold{padding:0 26px}
+.race .sb-acts .cta{width:auto;padding:0 18px} .race .sb-acts .cta.main{padding:0 26px}
 .race .rulespop{width:348px} .race .rulespop .cta{width:100%;margin:6px 0 10px}
 .race .rankrow{flex-wrap:wrap} #rtabs{max-width:100%}
 .rankrow p{margin:2px 0 0;font-size:14px;color:var(--ink-2)} .rankrow p:empty{display:none}
@@ -1717,7 +1717,7 @@ function stopSession() {
 }
 let ac;
 function unlockAudio() {
-  try { if (audio().state === "suspended") ac.resume().catch(() => {}); } catch (e) {}
+  try { if (audio().state !== "running") ac.resume().catch(() => {}); } catch (e) {}
 }
 function tone(f, ms, vol = .08, delayMs = 0) {
   if (elsewhere()) return;   // another tab makes the sound
@@ -2211,13 +2211,24 @@ function drawSessionHead() {
   placeKnob("rankseg2", `[data-srank="${fmtNow().rank}"]`);
   $("sessfoot").innerHTML = `<div class="sess-acts"><button class="btn" data-act="csv" ${S.rounds.some(r => r.end_ms != null) ? "" : "disabled"}>Export CSV</button>${clearing
     ? `<button class="btn busy" disabled>Starting new session…</button>`
-    : `<button class="btn" data-act="newsess" ${busyState(S.state) || !S.rounds.length ? "disabled" : ""}>New session</button>`}
+    : `<button class="btn" data-hold="newsess" ${busyState(S.state) || !S.rounds.length ? "disabled" : ""}>Hold for new session</button>`}
       <span class="faint">${utcOff != null ? "Times in UTC from the GPS." : "No GPS time yet: the CSV has the timer's own times."}</span></div>
     ${before.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${before.map(d => {
       const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
       return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${esc(d.key)}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
 }
 const stepper = (attrs, val, what, least = false, most = false) => `<div class="step"><button ${attrs} data-d="-1" aria-label="Less ${what}" ${least ? "disabled" : ""}>−</button><span class="t">${val}</span><button ${attrs} data-d="1" aria-label="More ${what}" ${most ? "disabled" : ""}>+</button></div>`;
+// The race's large button stays where it is and changes what it does, so a double tap, or the finger still on it, would
+// press what came in its place. A press counts for what the button said when it began, and not in its first moment.
+const TURN_MS = 700;
+const meaning = el => el?.dataset.act || el?.dataset.hold || "";
+let mainIs = "", mainAt = 0, pressOn = null, pressT = 0;
+const lastPress = {};   // Practice's Stop and New session: when each was last pressed
+function misTap(el) {
+  const t = performance.now(), a = meaning(el), again = ["pstop", "clear"].includes(a) && t - lastPress[a] < TURN_MS;
+  if (pressOn != null && pressOn !== a || el.matches("#panel .main") && t - mainAt < TURN_MS || again) return true;
+  lastPress[a] = t; return false;
+}
 function renderPanel() {
   const P = $("panel"); if (!P || view !== "timing" || mode !== "race") return;
   renderHeats();
@@ -2227,14 +2238,17 @@ function renderPanel() {
   const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostLine("race") + lostLine("seat");
   const stat = (k, id, v = "") => `<div class="sb-stat"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
-  const bar = (left, acts) => { morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`); };
+  const bar = (left, acts) => {
+    morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`);
+    const now = meaning(P.querySelector(".main")); if (now !== mainIs) { mainIs = now; mainAt = performance.now(); }
+  };
   if (S.reading) { bar(clock("", linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
   if (busyState(S.state)) {
     racePop = null;
     const staged = S.state === "staged";
     bar(clock(staged ? "wait" : "go", staged ? `${name}: waiting for the start tone` : name) + (staged ? "" : stat("Lap", "p-lap") + stat("Fastest lap", "p-fast")),
       busyAct ? `<button class="cta ghost busy main" disabled>${staged ? "Cancelling…" : "Stopping…"}</button>`
-        : staged ? `<button class="cta ghost main" data-act="abort">Cancel start</button>` : `<button class="cta hold main" data-hold="stop">Hold to stop</button>`);
+        : staged ? `<button class="cta ghost main" data-act="abort">Cancel start</button>` : `<button class="cta main" data-hold="stop">Hold to stop</button>`);
     return tickPanel();
   }
   // Idle, or waiting for auto-start: the last round's result, then the format and the next start.
@@ -2260,7 +2274,7 @@ function renderPanel() {
     ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>${heatsOn() && racePop === "final" ? `
       <p class="fin-k">The best ${Object.keys(finalWho()).length} of the session</p><ul class="fin">${whoList(finalWho()).map(p => `<li>${chip(p.seat, p.mhz)}<span>${esc(p.name)}</span>${p.moved ? `<small>new channel</small>` : ""}</li>`).join("")}</ul>` : ""}
       <button class="cta go" data-act="final" ${canStart ? "" : "disabled"}>Start the final</button>`) : ""}
-    ${waiting ? (busyAct?.act === "abort" ? `<button class="cta halt busy" disabled>Stopping…</button>` : `<button class="cta halt" data-act="abort">Stop auto-start</button>`) : ""}
+    ${waiting ? (busyAct?.act === "abort" ? `<button class="cta halt busy" disabled>Stopping…</button>` : `<button class="cta halt" data-act="abort">Stop countdown</button>`) : ""}
     ${starting || startWait ? `<button class="cta go busy main" disabled>${startWait ? "Setting channels…" : "Starting…"}</button>`
       : `<button class="cta go main" data-act="start" ${canStart ? "" : "disabled"}>${waiting ? "Start now" : nextHeat ? `Start ${nextHeat}` : S.local ? "Start race" : `Start round ${nextN}`}</button>`}`);
   if (racePop === "format") placeFormat();
@@ -5188,12 +5202,11 @@ document.addEventListener("click", e => {
   }
   if ((el = d("[data-clip]"))) { clipAction(el).catch(voiceError); return; }
   if ((el = d("[data-act]"))) {
-    if (el.disabled) return;
+    if (el.disabled || e.isTrusted && misTap(el)) return;
     const a = el.dataset.act;
     if (a === "start") startRace(false);
     else if (a === "final") startRace(true);
     else if (a === "abort") stopRace("abort");
-    else if (a === "newsess") newSession();
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
     else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
@@ -5349,7 +5362,12 @@ document.addEventListener("change", e => {
   }
 });
 let holdT = 0;
-function holdStart(e) { const h = e.target.closest?.("[data-hold]"); if (!h) return; unlockAudio(); clearTimeout(holdT); h.classList.add("holding"); holdT = setTimeout(() => { h.classList.remove("holding"); stopRace("stop"); }, 700); }
+const HOLDS = {stop: () => stopRace("stop"), newsess: () => newSession()};
+function holdStart(e) { const h = e.target.closest?.("[data-hold]"); if (!h || h.disabled) return; const act = HOLDS[h.dataset.hold]; unlockAudio(); clearTimeout(holdT); h.classList.add("holding"); holdT = setTimeout(() => { h.classList.remove("holding"); act(); }, 700); }
+const pressStart = e => { clearTimeout(pressT); pressOn = meaning(e.target.closest?.("[data-act],[data-hold]")) || null; };
+document.addEventListener("pointerdown", pressStart, true);
+document.addEventListener("keydown", e => { if (!e.repeat) pressStart(e); }, true);
+for (const ev of ["pointerup", "pointercancel", "keyup"]) document.addEventListener(ev, () => { clearTimeout(pressT); pressT = setTimeout(() => { pressOn = null; }, 500); }, true);   // its click comes after it
 document.addEventListener("pointerdown", holdStart);
 document.addEventListener("keydown", e => {
   if (!["Enter", " "].includes(e.key) || !e.target.closest?.("[data-hold]")) return;
