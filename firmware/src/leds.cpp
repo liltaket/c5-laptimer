@@ -53,7 +53,7 @@ enum : uint8_t {
     kLab = 0xFC,     // the lab frame in labNext
     kLabOff = 0xFD,
     kWake = 0xFE,    // draw now: the lights mode changed
-    kFlash = 0xFF,   // test(): a pass flash in the first pilot's colour
+    kFlash = 0xFF,   // test(): a pass flash in the first channel's colour
 };
 
 rmt_channel_handle_t channel;
@@ -405,13 +405,15 @@ void post(uint8_t e) {
 }
 
 void defaults(Settings& s) {
-    static const uint8_t kPilotColours[kPilots][3] = {
-        {255, 0, 0}, {0, 255, 0}, {0, 80, 255}, {255, 200, 0},
-        {255, 0, 255}, {0, 255, 255}, {255, 100, 0}, {255, 255, 255}};
+    // By channel, 1 to 8: red, orange, yellow, green, teal, blue, violet, pink.
+    // The web page's LAMPS has the same list.
+    static const uint8_t kChannelColours[kPilots][3] = {
+        {255, 0, 0}, {255, 80, 0}, {255, 176, 0}, {0, 255, 0},
+        {0, 255, 160}, {0, 80, 255}, {110, 0, 255}, {255, 0, 120}};
     s = Settings();
     s.brightness = 100;
     s.idle[0] = 0, s.idle[1] = 0, s.idle[2] = 255;
-    memcpy(s.pilot, kPilotColours, sizeof s.pilot);
+    memcpy(s.pilot, kChannelColours, sizeof s.pilot);
     s.flashMs = 400;
     s.beep = false;
 }

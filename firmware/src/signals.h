@@ -78,7 +78,7 @@ struct Look {
     uint8_t maxLevel = kMaxLevel;   // daylight::maxLevel()
     uint16_t budgetMa = kBudgetMa;  // the current limit: kBudgetMa or kBudgetMaPoe
     uint8_t idle[3] = {0, 0, 255};
-    const uint8_t (*pilot)[3] = nullptr;   // pilots colours, RGB
+    const uint8_t (*pilot)[3] = nullptr;   // a colour per channel, RGB
     int pilots = 0;
     uint16_t flashMs = 400;
     bool beep = false;
