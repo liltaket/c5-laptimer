@@ -33,7 +33,12 @@ serve();   // 0: for the tests that do not race
 const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
   `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
   "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore"});
+async function tidy() {   // Chrome writes to its profile, up to 170 MB, until it has ended
+  const gone = chrome.exitCode ?? chrome.signalCode ?? new Promise(r => chrome.once("exit", r)); chrome.kill(); mocks.forEach(m => m.kill()); await gone;
+  rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+}
 process.on("exit", () => { chrome.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
+for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
 async function until(what, f, ms = 15000) {
   let why = "";
   for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const v = await Promise.resolve().then(f).catch(e => { why = e.message; }); if (v) return v; }
@@ -646,7 +651,6 @@ try {
     });
   }));
 } finally {
-  const gone = new Promise(r => chrome.once("exit", r)); chrome.kill(); mocks.forEach(m => m.kill()); servers.forEach(s => { s.close(); s.closeAllConnections(); }); await gone;
-  rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+  servers.forEach(s => { s.close(); s.closeAllConnections(); }); await tidy();
 }
 console.log(failed ? `${failed} failed` : "All page tests passed"); process.exit(failed ? 1 : 0);
