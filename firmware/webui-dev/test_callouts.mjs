@@ -4,6 +4,7 @@
 //
 //     node firmware/webui-dev/test_callouts.mjs [another index.html [part of a name]]     (Node 22 or later, Google Chrome)
 //
+// JOBS=4 before it runs at most four tests at a time.
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {spawn} from "node:child_process";
@@ -137,6 +138,18 @@ async function twoPilots(host, path) {
   await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = null; addPilot("Anna"); addPilot("Erik"); savePrefs(); arrange(); }`);
   await t.js(`{ const send = command; window.SENT = []; command = (body, ...more) => { SENT.push(body); return send(body, ...more); }; }`);
   return t;
+}
+// Chrome hides a tab behind the others, and a hidden page lets the screen go: as if this one were in front.
+const inFront = t => t.js(`Object.defineProperty(document, "hidden", {get: () => !!window.BEHIND})`);
+// What is said of the last of these laps of the first pilot, flown just now, with a setting for each lap. dropped: laps the session leaves out.
+async function lapSaid(t, how, laps, dropped = []) {
+  await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear();
+  await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; prefs.callouts.time = ${JSON.stringify(how)}; const laps = ${JSON.stringify(laps)}, all = flown;
+    let ms = Math.round(timerNow()) - 100; const list = [{boot: boot(), seat: 0, ms, n: 0, peak: 0}]; for (const l of [...laps].reverse()) list.unshift({...list[0], ms: ms -= l});
+    passes.splice(0, passes.length, ...list); flownOf = null;
+    flown = () => new Map([...all()].map(([who, l]) => [who, l.map((x, i) => ${JSON.stringify(dropped)}.includes(i - 1) ? {...x, lap: 0} : x)]));
+    realAnnounce([list.at(-1)]); flown = all; }`);
+  await until("silence", () => t.js("!queue.length && !calling")); return (await t.heard()).join(" + ");
 }
 const slotsSent = t => t.js("SENT.filter(x => /cmd=slot/.test(x)).length");
 const tone = (t, ms = 16000) => until("the tone", () => t.js(`TIMES.some(x => x[0] === "tone") && TIMES`), ms);
@@ -609,6 +622,55 @@ const TESTS = {
     // Another browser, that never saw them.
     await t.js(`localStorage.removeItem(ARCHIVE); older.is = ""; roundSel = "session"; renderTiming()`); same("said", await t.js(`$("lbsub").querySelector(".cut").textContent`), "Rounds 1–8 are not in this browser and not counted."); same("counted", (await look())[0], 32);
   },
+  async "each lap: the difference to the pilot's best, only improvements, or the time or the name alone"() {
+    const t = await open("difference"); await t.tap(); await until("a second", () => t.js("performance.now() > 1500")); const said = (...x) => lapSaid(t, ...x);
+    same("first", await said("diff", [12400]), "chime + Bruno, 12 4"); same("slower", await said("diff", [12400, 13000, 12700]), "chime + Bruno, 12 7, plus 0 3");
+    same("a new best", await said("diff", [12700, 13000, 12400]), "chime + Bruno, 12 4, minus 0 3"); same("as the times are said", await said("diff", [12449, 12451]), "chime + Bruno, 12 5, plus 0 1");
+    same("better by a hair", await said("diff", [12420, 12410]), "chime + Bruno, 12 4, minus 0 0"); same("a lap with a stop", await said("diff", [12400, 45000]), "chime + Bruno, 45 0");
+    same("the best was taken out", await said("diff", [9000, 12400, 12700], [0]), "chime + Bruno, 12 7, plus 0 3");
+    same("improvements: first", await said("best", [12400]), "chime + Bruno, 12 4"); same("improvements: slower", await said("best", [12400, 12700]), "chime"); same("improvements: better", await said("best", [12700, 12400]), "chime + Bruno, 12 4, minus 0 3");
+    same("the time", await said(true, [12700, 12400]), "chime + Bruno, fastest lap, 12 4"); same("the time, slower", await said(true, [12400, 12700]), "chime + Bruno, 12 7"); same("the name", await said(false, [12700, 12400]), "chime + Bruno");
+    await t.js("prefs.callouts.chime = false"); same("improvements without a chime", await said("best", [12400, 12700]), "");
+  },
+  async "each lap: the difference in the backup voice, and in a pack that lacks the words"() {
+    const t = await open("packdiff", {voice: false}); await t.tap(); await until("the pack", () => t.js("!!pack && performance.now() > 1500"));
+    same("slower", await lapSaid(t, "diff", [12400, 12700]), "backup pilot_1 n_12 n_7 plus n_0 n_3 + chime"); same("improvements: slower", await lapSaid(t, "best", [12400, 12700]), "chime");
+    await t.js("delete pack.meta.clips.minus"); same("an older pack", await lapSaid(t, "best", [12700, 12400]), "backup pilot_1 n_12 n_4 + chime");
+  },
+  async "each lap in a race: the difference within the round, and only improvements"() {
+    const race = async (host, how) => {
+      const t = await open(host, {mock: serve(), path: "?mode=race"}); await t.tap(); await t.js(`prefs.callouts.time = ${JSON.stringify(how)}`);
+      for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
+      await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=0")`); await sleep(800); await t.clear(); await t.js("startRace(false)");
+      await until("the result", async () => (await t.heard()).some(x => /Race finished/.test(x)), 70000);
+      return [(await t.heard()).filter(x => /^Pilot 1/.test(x)), await t.js("roundView(session().rounds.at(-1)).rows[0].laps")];
+    };
+    const [[diff, laps], [best, laps2]] = await Promise.all([race("racediff", "diff"), race("racebest", "best")]);
+    const word = (l, i, of) => { const b = Math.min(...of.slice(0, i)), d = Math.abs(Math.round(l / 100) - Math.round(b / 100)); return i && d < 100 ? `, ${l < b ? "minus" : "plus"} ${Math.floor(d / 10)} ${d % 10}` : ""; };
+    const time = l => `${Math.floor(Math.round(l / 100) / 10)} ${Math.round(l / 100) % 10}`, last = i => i === 1 ? ", last lap" : "";
+    same("difference", diff, laps.map((l, i) => `Pilot 1, lap ${i + 1}, ${time(l)}${word(l, i, laps)}${last(i)}`));
+    same("improvements", best, laps2.flatMap((l, i) => !i || l < Math.min(...laps2.slice(0, i)) ? [`Pilot 1, ${time(l)}${word(l, i, laps2)}${last(i)}`] : last(i) ? ["Pilot 1, last lap"] : []));
+  },
+  async "the screen is kept on by a film while laps are called, and not otherwise"() {
+    const t = await open("film", {mock: serve()}), playing = on => until(on ? "the film" : "no film", () => t.js(`(!!film && film.isConnected && !film.paused) === ${on}`), 5000);
+    await inFront(t); await t.js("passes.length = 0; prefs.session = {boot: boot(), from: 0, stops: []}; stopSession()"); await t.tap(); await sleep(600); await playing(false); same("https", await t.js("isSecureContext"), false);
+    await t.js("prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}"); await playing(true);
+    same("muted, and large enough for Chrome", await t.js("[film.muted, film.loop, film.clientHeight >= innerHeight * .9]"), [true, false, true]); same("under the page", await t.js("document.elementsFromPoint(700, 450).includes(film)"), false);
+    await until("its length", () => t.js("film.duration > 50")); await t.js("film.currentTime = film.duration - .3"); await until("its second round", () => t.js("film.currentTime < 20 && !film.paused"));
+    await t.js("flipCallouts()"); await playing(false); await t.js("flipCallouts()"); await playing(true);
+    await t.js("stopSession()"); await playing(false);
+    await t.js("prefs.session = {boot: boot(), from: Math.round(timerNow() - CALM_MS) - 9e6, stops: []}; passes.length = 0; refreshing = true; tendScreen()"); same("left on for long", await t.js("callsLaps()"), false); await t.js("refreshing = false; loop()");
+    await t.js(`mode = "race"; startRace(false)`); await playing(true); await t.js("stopRace()"); await playing(false);
+    await t.js(`window.BEHIND = true; prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}; mode = "practice"`); await sleep(600); await playing(false);
+    await t.js("window.BEHIND = false; ranAt -= 60000"); await playing(true); await until("the word of it", () => t.js(`/slept for 6[0-9] s: no callouts/.test(document.body.textContent)`), 3000);
+  },
+  async "the screen: in Safari the film has its silent sound and mixes with music; with https the browser's own lock"() {
+    const s = await open("safari"), n = await open("lock"); await inFront(s); await inFront(n); await s.js(`Object.defineProperty(navigator, "audioSession", {value: {type: "auto"}}); film?.remove(); film = null; prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}`); same("before a tap", await s.js("film"), null);
+    await s.tap(); await until("the film", () => s.js("!!film && !film.paused")); same("sound", await s.js("[film.muted, navigator.audioSession.type]"), [false, "ambient"]);
+    await n.js(`{ noWakeLock = false; window.LOCKS = []; Object.defineProperty(navigator, "wakeLock", {value: {request: async () => { LOCKS.push("on"); const l = {release: async () => { LOCKS.push("off"); l.onrelease(); }}; return l; }}}); prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}; }`);
+    await sleep(900); same("held once", await n.js("LOCKS"), ["on"]); await n.js("prefs.callouts.on = false"); await sleep(600); same("let go", await n.js("LOCKS"), ["on", "off"]);
+    await n.js(`prefs.callouts.on = true; navigator.wakeLock.request = async () => { throw Error("low battery"); }`); await n.tap(); await sleep(600); await n.tap(); await until("the film instead", () => n.js("!!film && !film.paused"));
+  },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
     for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
@@ -638,8 +700,10 @@ try {
   await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
   // Chrome gives sound to 28 pages at most: twelve tests at a time, each closing its pages, the longest (the last) first.
   const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || ""));
-  await Promise.all(Array.from({length: 12}, async () => {
-    for (let next; (next = left.pop());) await opened.run([], async () => {
+  // Those of the film go before them, one by one: Chrome loads none in a tab behind the others.
+  const films = left.filter(([name]) => name.startsWith("the screen")), rest = left.filter(x => !films.includes(x));
+  for (const [list, n] of [[films, 1], [rest, +process.env.JOBS || 12]]) await Promise.all(Array.from({length: n}, async () => {
+    for (let next; (next = list.pop());) await opened.run([], async () => {
       const [name, test] = next;
       try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
       await Promise.all(opened.getStore().map(t => t.close()));
