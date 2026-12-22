@@ -976,7 +976,7 @@ const TESTS = {
     same("a lap with a stop", await said("name time diff", [12400, 45000]), "chime + Bruno, 45 0"); same("a lap with a stop, only the difference", await said("name diff", [12400, 45000]), "chime");
   },
   async "each lap: the switches in Settings, what the test says, and what an earlier version kept"() {
-    const t = await open("lapset", {mock: serve(), path: "#settings"}); await t.tap(); await until("the settings", () => t.js("!!$('lbr') || !!st?.slots")); await t.js("openPage('callouts')"); await until("the switches", () => t.js("document.querySelectorAll('.says [data-call]').length === 4"));
+    const t = await open("lapset", {mock: serve(), path: "?quiet#settings"}); await t.tap(); await until("the settings", () => t.js("!!$('lbr') || !!st?.slots")); await t.js("openPage('callouts')"); await until("the switches", () => t.js("document.querySelectorAll('.says [data-call]').length === 4"));
     const now = () => t.js("[$('lapnote').textContent, pageSum('callouts')]"), flip = k => t.js(`document.querySelector('.says [data-call=${k}]').click()`);
     const test = async () => { await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear(); await t.js("document.querySelector('[data-act=saytest]').click()"); await sleep(300); await until("silence", () => t.js("!queue.length && !calling && !trying")); return said(await t.heard()).join(" + "); };
     same("at first", await now(), ["Pilot 1, 12 4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Pilot 1, 12 4, fastest lap");
