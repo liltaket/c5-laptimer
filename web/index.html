@@ -60,6 +60,10 @@
                           peak (its passes' usual top, null while not known), cal: "idle" | "fly" | "done" | "failed" (no
                           fly-through came), cal_at (ms on the timer's clock, null since a restart); a new frequency or
                           gain forgets the fly-through}]},
+          find: the search for a drone's channel (firmware/src/channel_finder.h); left out by older firmware, null until read:
+                {n: which search, a new one after each cmd=find&on=1, state: "off" | "searching" | "found" (it can still
+                 change) | "close" (two signals nearly as strong) | "none", left: s until it gives up, signals: [{mhz (the
+                 channel to propose), db (over the quiet channels), also: [channels it cannot be told from]}], the strongest first}
           passes: [{n, boot, id, seat, ms, peak}] numbered above N, one held back with a higher n than later ones (the timer keeps 512,
                 the base station 256; at most 32 or 64 an answer), next,
           race: the timer's session of rounds (null from an older timer; over the gate link
@@ -88,7 +92,8 @@
                       the gate link with resting, and not while passes wait) |
                     cmd=detect[&mode=] (not in a race)[&linked=1][&adapt=0|1][&sens=][&drop=] (for every seat) |
                     cmd=detect&seat=N[&own=0|1][&adapt=][&sens=][&peak=] (a seat's own) |
-                    cmd=calibrate&seat=N|all&step=fly|cancel (fly: in mode tuned, on seats that are on, not in a race)
+                    cmd=calibrate&seat=N|all&step=fly|cancel (fly: in mode tuned, on seats that are on, not in a race) |
+                    cmd=find&on=0|1 (on: not in a race)
   GET and POST /api/time (firmware/src/wall_time.h): the time of day, see giveTime().
   Optional audio: GET /voice/pack.json and /voice/pack.mp3 (PUT on the base station),
   GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KiB).
@@ -423,6 +428,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .whor.out .inp input{color:var(--ink-3);font-weight:450} .whor .at small:not(.chip){font-size:13px;color:var(--ink-3)}
 .whor .x{width:32px;height:32px;border-radius:8px;color:var(--ink-3);font-size:18px;line-height:1}
 #gogform{display:flex;gap:8px;flex:1 0 100%} #gogform .inp{flex:1;max-width:360px;border-color:var(--line);background:var(--bg)} #gogform input{font-weight:400}
+#huntbox{flex:1 0 100%;padding:14px 16px;border:1px solid var(--line);border-radius:12px} #huntbox b{font-weight:500} #huntbox p{margin:2px 0 12px}
 .who-more{grid-column:1/-1;padding:4px 8px 8px 0} .who-more p{flex:1 0 100%;margin:0;font-size:13px;color:var(--ink-3)}
 .who-add{display:flex;gap:8px;padding:10px 18px;box-shadow:0 -1px 0 var(--line-2)} .who-add .inp{flex:1;min-width:0}
 .ch-who{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .ch-who i{font-style:normal;font-weight:450;color:var(--ink-3)}
@@ -1296,7 +1302,7 @@ const isShort = (rd, b = boot()) => rd.short ?? gaps(b).some(([from, to]) => fro
 // A setting sent is watched until the timer reports it. One that is refused or lost goes back to what the timer
 // has, and that is said beside it. The base station names what failed in cmd.error until one of its kind goes through.
 const LOST_MS = 10000;   // the base station gives a command up after 5 s
-const ABOUT = {race: /race|rounds/, power: /the power settings|turning off/, saving: /power saving/, seat: /seat/, detect: /detection|calibration/, restart: /restart/};
+const ABOUT = {race: /race|rounds/, power: /the power settings|turning off/, saving: /power saving/, seat: /seat/, detect: /detection|calibration/, restart: /restart/, find: /search for a channel/};
 const onWay = [];        // {about, seats, at, failed, has: the timer has it, end(good)}
 const notSaved = {};     // about: {text, at}
 function watch(about, has, end, seats = null) {
@@ -4204,6 +4210,7 @@ function renderPilots() {
       <span class="inp"><input value="${name}" data-field="name" maxlength="20" aria-label="Pilot name" autocomplete="off"></span>
       <button class="x" data-pmore="${id}" aria-expanded="${open}" aria-label="More for ${name}">⋯</button>
       ${open ? `<div class="who-more btns" data-more>
+        ${st?.find && !hunt ? `<button class="btn" data-hunt="start" ${racing() ? `disabled title="Not during a race"` : ""}>Find channel</button>` : ""}${hunt?.id === p.id ? huntBox(p) : ""}
         <input type="file" accept="audio/*" hidden><button class="btn" data-clip="pick">${has ? "Replace recording" : "Add recording"}</button>
         ${has ? `<button class="btn" data-clip="play">Play</button><button class="btn" data-clip="clear">Delete recording</button>` : ""}
         ${!gog ? "" : gog.pilots.includes(p.id) ? `<button class="btn" data-gog="test">Test goggles</button><button class="btn" data-gog="forget">Remove goggles</button>`
@@ -4216,6 +4223,41 @@ function renderPilots() {
   morph($("gogbox"), !gogMine().length ? "" : `<div class="card">${srow("Lap times in goggles", "The line they are shown on, for every pilot.", stepper("data-gogrow", gog.row + 1, "line", gog.row < 1, gog.row > 16))}</div>${gog.radio.error ? `<p class="note bad" role="alert">${esc(cap(gog.radio.error))}</p>` : ""}`);
   renderChannels();
   for (const i of document.querySelectorAll("#profiles [data-field]")) if (i !== document.activeElement) i.value = i.defaultValue;
+}
+// ---------- a drone's channel, found by its signal ----------
+// Held near the timer, a drone is the strongest signal there. The timer only proposes; it cannot tell channels a few MHz
+// apart from each other, so the pilot's own goes first.
+let hunt = null;   // {id: the pilot, n: the search before this one}
+function huntBox(p) {
+  const F = st.find, own = p.here && p.seat != null ? slotsNow()[p.seat]?.mhz : null, state = F?.n !== hunt.n ? F?.state : "searching";
+  const best = s => s.also.includes(own) ? own : s.mhz, use = (mhz, dark) => `<button class="btn ${dark ? "dark" : ""}" data-hunt="${mhz}" ${racing() ? "disabled" : ""}>Use ${label(mhz)}</button>`;
+  const say = (head, text, btns, end = "Cancel") => `<div id="huntbox"><b role="status">${head}</b><p>${text}</p><div class="btns">${btns}<button class="btn" data-hunt="end">${end}</button></div></div>`;
+  if (state === "found") {
+    const s = F.signals[0], mhz = best(s), like = [s.mhz, ...s.also].filter(x => x !== mhz), seat = slotsNow().findIndex(x => x.mhz === mhz), other = profile(prefs.seatProfiles[seat]);
+    const alike = like.length ? ` ${like.map(label).join(", ")} look${like.length > 1 ? "" : "s"} the same to the timer.` : "";
+    return mhz === own ? say(`Found ${label(mhz)}`, `${esc(p.name)} has that channel already.${alike}`, like.map(x => use(x)).join(""), "Done")
+      : say(`Found ${label(mhz)}, ${mhz} MHz`, `${other && other !== p ? `${esc(other.name)} has it now, and gets ${own ? label(own) : "another"} instead.` : ""}${alike}`.trim(), use(mhz, true) + like.map(x => use(x)).join(""));
+  }
+  if (state === "close") return say("Two drones heard", "Hold yours closer to the timer, or turn the other one's video off.", F.signals.map(s => use(best(s))).join(""));
+  if (state === "searching") return say(`Looking for ${esc(p.name)}'s drone…`, `Turn its video on and hold it close to the timer, the other drones off or far away.${F?.left ? ` <span class="t">${F.left} s</span>` : ""}`, "");
+  return say("No drone found", "Is its video on? Hold it closer to the timer.", `<button class="btn dark" data-hunt="start" ${racing() ? "disabled" : ""}>Try again</button>`, "Close");
+}
+async function startHunt(id) {
+  const h = hunt = {id, n: st.find.n}, lost = () => { if (hunt === h) { hunt = null; renderPilots(); } }; renderPilots();
+  try { await command("cmd=find&on=1"); } catch (e) { return lost(); }   // command() said why
+  watch("find", () => hunt !== h || st.find?.n !== h.n, good => { if (!good) lost(); });
+}
+function endHunt() { hunt = null; command("cmd=find&on=0").catch(() => {}); if (view === "settings") renderPilots(); }
+// A channel the timer has goes with its seat, and whoever flew there takes this pilot's. Another one is set on the pilot's seat.
+async function takeFound(mhz) {
+  const p = profile(hunt.id); endHunt(); if (!p) return;
+  const seat = p.here && slotsNow()[p.seat]?.mhz === mhz ? p.seat : slotsNow().findIndex(s => s.mhz === mhz);
+  if (!p.here) { p.here = true; p.seat = null; }
+  if (seat >= 0 && prefs.seatProfiles[seat]) takeSeat(p.id, seat); else { if (seat >= 0) p.seat = seat; pilotsChanged(); }
+  renderPilots(); if (seat >= 0) return;
+  if (p.seat == null) return toast("All eight channels are taken: someone has to leave first");
+  if (await sendSeats(() => [{i: p.seat, on: true, mhz}])) toast(`${p.name} is on ${label(mhz)}`);
+  if (view === "settings") renderPilots();
 }
 function renderChannels() {
   const box = $("chbox");
@@ -5796,6 +5838,7 @@ document.addEventListener("click", e => {
     else setGog({pilot, [how]: 1}, how === "test" ? "Sent. The goggles should show LAP TIMES HERE." : "Goggles removed");
     return;
   }
+  if ((el = d("[data-hunt]"))) { const how = el.dataset.hunt; if (how === "start") startHunt(pilotOpen); else if (how === "end") endHunt(); else takeFound(+how); return; }
   if ((el = d("[data-gogrow]"))) { gog.row += +el.dataset.d; renderPilots(); setGog({row: gog.row}); return; }
   if ((el = d("[data-spot]"))) { tapSpot(el.dataset.spot); return; }
   if ((el = d("[data-nheat]"))) { moving = null; setHeats(prefs.heats.length + +el.dataset.d); renderTiming(); return; }
@@ -5914,6 +5957,7 @@ async function loop() {
     tickSignal();
     tickSetNav();
     if (view === "settings" && setPage === "detect") renderDetect();
+    if (hunt) { if ($("huntbox")?.offsetParent) renderPilots(); else endHunt(); }   // left: the timer need not look any more
     loopSaid = "";
   } catch (e) {   // a fault in drawing ends no polling; the same one is logged once
     if (loopSaid !== `${e}`) console.error(e);

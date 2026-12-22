@@ -880,6 +880,24 @@ const TESTS = {
       same(`${at}: older firmware`, await shown(), {mode: "", levels: true, calibrate: false, follow: false, own: false, fine: ""}); same(`${at}: the menu`, await t.js(`pageSum("detect")`), "Manual");
     }));
   },
+  async "Find channel: the drone held near the timer, on the timer and over the gate link"() {
+    await Promise.all([[], ["--gate"]].map(async args => {
+      const i = serve(...args), at = args[0] || "timer", t = await open("find" + at.replace(/\W/g, ""), {mock: i, path: "?mode=practice&quiet"}), air = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/find?${q}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!st.find && !!st.slots && !!st.race"));
+      const [ann, bo] = await t.js(`(() => { const p = [addPilot("Ann"), addPilot("Bo")]; pilotsChanged(); return p.map(x => x.id); })()`); await until(`${at}: channels`, () => t.js("hereNow().every(p => p.seat != null) && !touched.size && !seatWay"));
+      await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=pilots]')`)); await t.js(`document.querySelector('[data-goto=pilots]').click()`);
+      const box = () => t.js(`$("huntbox")?.textContent || ""`), press = q => t.js(`document.querySelector('${q}').click()`), more = id => press(`[data-pmore="${id}"]`), says = (what, re) => until(`${at}: ${what}`, async () => re.test(await box())).catch(async e => { throw Error(`${e.message}: ${await box()}`); });
+      const mhz = id => t.js(`(s => s?.on && s.mhz)(st.slots[profile("${id}").seat])`), over = () => until(`${at}: it no longer looks`, () => t.js(`!hunt && st.find.state === "off"`)), find = () => press("[data-hunt=start]");
+      await more(ann); await find(); await says("looking", /^Looking for Ann's drone.*\d s/); await says("a free channel", /^Found R3, 5732 MHzA8, B1, F1 look the same to the timer\.Use R3Use A8Use B1Use F1Cancel$/);
+      await press('[data-hunt="5732"]'); await until(`${at}: Ann on R3`, async () => await mhz(ann) === 5732); await over(); const was = await mhz(bo);
+      await more(bo); await find(); await says("another's channel", new RegExp(`Ann has it now, and gets ${await t.js(`label(${was})`)} instead`)); await press('[data-hunt="5732"]'); await until(`${at}: they swap`, async () => await mhz(bo) === 5732 && await mhz(ann) === was); await over();
+      await air("mhz=5740"); await find(); await says("the pilot's own goes first", /^Found R3Bo has that channel already.*Done$/); await press("[data-hunt=end]"); await over();
+      await air("mhz=5705"); await find(); await says("a channel the timer did not have", /^Found E1/); await press('[data-hunt="5705"]'); await until(`${at}: Bo on E1`, async () => await mhz(bo) === 5705); await over();
+      await air("mhz=5769,5880"); await find(); await says("two drones", /^Two drones heard.*Use R4Use R7Cancel$/); await press("[data-hunt=end]"); await over();
+      await air("s=2"); await find(); await says("nothing", /^No drone found.*Try againClose$/); await find(); await says("again", /^Looking/); await t.js(`location.hash = "signal"`); await over();
+      await t.js(`location.hash = "settings"; command("cmd=start&delay=60000")`); await until(`${at}: a round`, () => t.js("racing()")); await t.js("renderPilots()"); same(`${at}: not in a round`, await t.js(`document.querySelector("[data-hunt=start]").disabled`), true); await t.js(`command("cmd=stop")`);
+      await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?old=1`, {method: "POST"}); await until(`${at}: older firmware`, () => t.js("!st.find")); await t.js("renderPilots()"); same(`${at}: no button`, await t.js(`!!document.querySelector("[data-clip=remove]") && !document.querySelector("[data-hunt]")`), true); same(`${at}: no fault in the page`, t.errors, []);
+    }));
+  },
   async "Auto: a first pass that comes late counts, and is not read out as if it were new"() {
     const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect"));
     await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); await t.js("window.SEEN = passes.length; window.SINCE = timerNow()"); await t.clear();
