@@ -44,6 +44,8 @@
 //                own, 1 adapt, 2-4 cal, 5-6 cal error; bits 0-1
 //                detect::SeatState, 2-4 passes held back; its own sens and
 //                drop / 16; enter, exit, floor, peak / 16 with 0 unknown}
+//   kTypeGateFind: the reply to kCmdGetFind: find::State, seconds left,
+//                signals (0-2), then 2 x {MHz (2), dB}, the strongest first
 //   kTypeIdle:   nothing more
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF
@@ -84,6 +86,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "channel_finder.h"
 #include "detect.h"
 #include "hw_json.h"
 #include "lora_packet.h"
@@ -128,6 +131,9 @@ enum Cmd : uint8_t {
     kCmdDetect = 13,     // a detect::Change to the settings (detectArgs)
     kCmdCalibrate = 14,  // seats (bit each), detect::Step
     kCmdRestart = 15,    // restart normally; refused while a race runs or passes wait
+    kCmdFind = 16,       // 1 starts the search for a channel, 0 ends it (channel_finder.h); refused during a race
+    kCmdGetFind = 17,    // the reply is kTypeGateFind, after waiting passes
+    kCmdLast = kCmdGetFind,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
@@ -235,6 +241,7 @@ struct State {
     // yet: a request for it is then left unanswered, and the base asks again.
     bool detectCurrent = false;
     Detect detect;
+    find::View find;
     ota::Info ota;   // the answer to an update command
     RaceView session;
     uint64_t utcMs = 0;   // UTC at nowMs, 0 unknown
@@ -274,6 +281,8 @@ struct Reply {
     uint8_t detectSum = 0;
     // kTypeGateDetect (first below): the shared set and seats from first
     Detect detect;
+    // kTypeGateFind
+    find::View find;
     // kTypePasses
     uint8_t count = 0;
     Pass passes[kPassesPerReply];

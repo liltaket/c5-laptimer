@@ -307,6 +307,12 @@ esp_err_t state(httpd_req_t* req) {
         out.add("\"seats\":null,\"levels\":null},\"slots\":null,\"detect\":null,");
     }
     {
+        out.add("\"find\":");
+        char* at = out.reserve(find::kJsonCap);
+        out.wrote(at ? find::json(timing::channelFound(), at, find::kJsonCap) : 0);
+        out.add(",");
+    }
+    {
         static race::View v;   // too big for the server task's stack; one request at a time
         race::view(v);
         out.add("\"race\":{");
@@ -387,7 +393,8 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
 // [&full_mv=], what is left out unchanged | cmd=poweroff, on battery only |
 // cmd=saving[&rest=0|1][&rest_min=][&looks_per_s=][&eth_off=0|1]
 // [&gps_sleep=0|1], what is left out unchanged |
-// cmd=detect&... | cmd=calibrate&... (detect_json.h) | cmd=restart. A
+// cmd=detect&... | cmd=calibrate&... (detect_json.h) | cmd=find&on=0|1
+// (channel_finder.h; on not while a race runs) | cmd=restart. A
 // calibration, another detection mode or a restart not while a race runs.
 
 // The seats that are on, as last published; 0 before then.
@@ -458,6 +465,13 @@ esp_err_t cmd(httpd_req_t* req) {
         if (!why && c.notInRace()) why = race::underWay();
         if (why) return replyOk(req, false, why);
         return replyOk(req, queueChange(c), "busy, try again");
+    }
+    if (!strcmp(name, "find")) {
+        bool on;
+        const char* why = find::fromForm(form, &on);
+        if (!why && on) why = race::underWay();
+        if (!why) timing::findChannel(on);
+        return replyOk(req, !why, why);
     }
     if (strcmp(name, "slot")) return replyOk(req, false, "unknown cmd");
     long seat, on, mhz, t, g = 255;

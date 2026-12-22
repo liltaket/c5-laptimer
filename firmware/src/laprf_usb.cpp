@@ -3,6 +3,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "channels.h"
+
 namespace laprf {
 namespace {
 
@@ -75,21 +77,12 @@ void putFloat(uint8_t* p, float value) {
 }
 
 uint16_t clampFrequency(uint16_t frequency) {
-    return frequency >= 5180 && frequency <= 5917 ? frequency : 0;
+    return frequency >= channels::kMinMhz && frequency <= channels::kMaxMhz ? frequency : 0;
 }
 
 bool resolveBandChannel(uint8_t band, uint8_t channel, uint16_t* frequency) {
-    static const uint16_t bands[6][8] = {
-        // FREBAL order: F, R, E, B, A, L.
-        {5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880},
-        {5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917},
-        {5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945},
-        {5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866},
-        {5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725},
-        {5362, 5399, 5436, 5473, 5510, 5547, 5584, 5621},
-    };
     if (band < 1 || band > 6 || channel < 1 || channel > 8) return false;
-    *frequency = bands[band - 1][channel - 1];
+    *frequency = channels::kMhz[band - 1][channel - 1];
     return true;
 }
 

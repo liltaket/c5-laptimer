@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "channel_finder.h"
 #include "scan_core.h"
 
 namespace timing {
@@ -28,6 +29,11 @@ bool scanning();
 // Its name ("scanning", "RADIO FAULT", "idle (no frequency)", or "starting"
 // before the scan exists). A fixed text: safe in JSON.
 const char* scanStateName();
+// Starts (over) or ends the search for a drone's channel (channel_finder.h).
+// It ends by itself when a race starts. Any task.
+void findChannel(bool on);
+// How it goes, any task: searching at once after findChannel(true).
+find::View channelFound();
 // For the status page.
 size_t describe(char* out, size_t cap);
 

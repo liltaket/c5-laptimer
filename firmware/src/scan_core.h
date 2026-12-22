@@ -11,12 +11,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "channels.h"
 #include "meter.h"
 
 namespace scan {
 
 // Up to Raceband R8 (5917), the highest frequency checked with a carrier.
-constexpr int kMinMhz = 5180, kMaxMhz = 5917;
+constexpr int kMinMhz = channels::kMinMhz, kMaxMhz = channels::kMaxMhz;
 constexpr int kSlots = 8;
 // The receive gain index the scan starts with, and the one LapRF's neutral
 // gain stands for (FPVGate C5MK's default).
@@ -71,6 +72,9 @@ public:
     // onSample (rest_logic.h: rest looks). False if the slot is off, the
     // scan is not running or the dump failed.
     bool probe(int slot, uint16_t* rssi);
+    // One reading at any frequency, in dB, between cycles: the next cycle
+    // tunes back by itself. False with the radio at fault or a failed dump.
+    bool measureAt(uint16_t mhz, float* db);
 
     // dB -> 0..1023 (kDbLo maps to 0, kDbHi to 1023), clamped.
     static uint16_t rssiFromDb(float db);

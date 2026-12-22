@@ -25,6 +25,7 @@ constexpr size_t kStatusBody =
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
 constexpr size_t kDetectSeatBytes = 8;
 constexpr size_t kDetectBody = kCommon + 2 + 3 + kSlotsPerReply * kDetectSeatBytes;
+constexpr size_t kFindBody = kCommon + 3 + 2 * 3;
 constexpr size_t kRefusedStatusBytes = kStatusBody - kDetectSumBytes;          // before detectSum
 constexpr size_t kBatPctStatusBytes = kRefusedStatusBytes - kRefusedBytes;     // before the refused command
 constexpr size_t kRaceStatusEnd = kBatPctStatusBytes - kBatPctBytes;           // before the battery percent
@@ -483,6 +484,15 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         }
         return out.detectSum != 0;
     }
+    case lorapkt::kTypeGateFind: {
+        if (in.len != kFindBody) return false;
+        uint8_t state = i.u8();
+        out.find.left = i.u8();
+        out.find.count = i.u8();
+        for (find::Signal& g : out.find.signals) g.mhz = i.u16(), g.db = i.u8();
+        out.find.state = (find::State)state;
+        return state <= (uint8_t)find::State::None && out.find.count <= 2;
+    }
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
     case lorapkt::kTypeGateOta:
@@ -638,7 +648,7 @@ bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
 bool Station::answers(const Poll& p, const State& s) const {
     if (p.cmd == kCmdGetSlots) return s.slotsCurrent;
     if (p.cmd == kCmdGetDetect && !s.detectCurrent) return false;
-    return (p.cmd != kCmdGetRace && p.cmd != kCmdGetDetect) || !waiting() || again();
+    return (p.cmd != kCmdGetRace && p.cmd != kCmdGetDetect && p.cmd != kCmdGetFind) || !waiting() || again();
 }
 
 size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap) {
@@ -683,7 +693,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
             o.u16((uint16_t)((sl.mhz & 0x7FFF) | (sl.on ? 0x8000 : 0)));
             o.u16(sl.threshold);
         }
-    } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || p.cmd == kCmdGetDetect || statusLeft_))) {
+    } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || p.cmd == kCmdGetDetect || p.cmd == kCmdGetFind || statusLeft_))) {
         type = lorapkt::kTypeGatePasses;
         unsigned n = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
         o.u8((uint8_t)n);
@@ -705,6 +715,12 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8(detect_.sens);
         o.u8(detect_.drop);
         for (unsigned k = 0; k < kSlotsPerReply; ++k) writeDetectSeat(o, detect_.seats[first + k]);
+    } else if (p.cmd == kCmdGetFind) {
+        type = lorapkt::kTypeGateFind;
+        o.u8((uint8_t)s.find.state);
+        o.u8(s.find.left);
+        o.u8(s.find.count);
+        for (const find::Signal& g : s.find.signals) o.u16(g.mhz), o.u8(g.db);
     } else if (p.cmd == kCmdGetRace && p.argLen == 1 &&
                (p.args[0] == kRaceHeader || p.args[0] < s.session.count)) {
         type = lorapkt::kTypeGateRace;

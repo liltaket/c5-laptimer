@@ -239,6 +239,11 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         }
         break;
     }
+    case gate::kCmdFind:
+        if (q.argLen != 1 || q.args[0] > 1) why = Refusal::BadArgs;
+        else if (q.args[0] && race::underWay()) why = race::lapRFRace() ? Refusal::LapRFRace : Refusal::RoundOn;
+        else timing::findChannel(q.args[0] != 0);
+        break;
     case gate::kCmdPower: {
         hw::PowerSettings ps;
         if (!gate::powerArgs(q, ps) || !power::setSettings(ps)) why = Refusal::BadArgs;
@@ -260,6 +265,7 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
     case gate::kCmdGetSlots:   // the reply answers these
     case gate::kCmdGetRace:
     case gate::kCmdGetDetect:
+    case gate::kCmdGetFind:
         break;
     default:
         if (!gate::otaCmd(q.cmd)) {
@@ -319,6 +325,7 @@ gate::State gateState(const sx::Packet& poll) {
             if (seats[i].enabled) s.seatsOn |= (uint8_t)(1u << i);
         }
     }
+    s.find = timing::channelFound();
     static detect::SeatView views[gate::kSeats];   // this task only
     bool detectCurrent = false;
     detect::Common common;
