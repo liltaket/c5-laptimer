@@ -880,6 +880,35 @@ const TESTS = {
       same(`${at}: older firmware`, await shown(), {mode: "", levels: true, calibrate: false, follow: false, own: false, fine: ""}); same(`${at}: the menu`, await t.js(`pageSum("detect")`), "Manual");
     }));
   },
+  async "Find channel: the drone held near the timer, on the timer and over the gate link"() {
+    await Promise.all([[], ["--gate"]].map(async args => {
+      const i = serve(...args), at = args[0] || "timer", t = await open("find" + at.replace(/\W/g, ""), {mock: i, path: "?mode=practice&quiet"}), air = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/find?${q}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!st.find && !!st.slots && !!st.race"));
+      const [ann, bo] = await t.js(`(() => { const p = [addPilot("Ann"), addPilot("Bo")]; pilotsChanged(); return p.map(x => x.id); })()`); await until(`${at}: channels`, () => t.js("hereNow().every(p => p.seat != null) && !touched.size && !seatWay"));
+      await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=pilots]')`)); await t.js(`document.querySelector('[data-goto=pilots]').click()`);
+      const box = () => t.js(`$("huntbox")?.textContent || ""`), press = q => t.js(`document.querySelector('${q}').click()`), more = id => press(`[data-pmore="${id}"]`), says = (what, re) => until(`${at}: ${what}`, async () => re.test(await box())).catch(async e => { throw Error(`${e.message}: ${await box()}`); });
+      const mhz = id => t.js(`(s => s?.on && s.mhz)(st.slots[profile("${id}").seat])`), over = () => until(`${at}: it no longer looks`, () => t.js(`!hunt && st.find.state === "off"`)), find = () => press("[data-hunt=start]");
+      await more(ann); await find(); await says("looking", /^Looking for Ann's drone.*\d s/); await says("a free channel", /^Found R3, 5732 MHzA8, B1, F1 look the same to the timer\.Use R3Use A8Use B1Use F1Cancel$/);
+      await press('[data-hunt="5732"]'); await until(`${at}: Ann on R3`, async () => await mhz(ann) === 5732); await over(); const was = await mhz(bo);
+      await more(bo); await find(); await says("another's channel", new RegExp(`Ann has it now, and gets ${await t.js(`label(${was})`)} instead`)); await press('[data-hunt="5732"]'); await until(`${at}: they swap`, async () => await mhz(bo) === 5732 && await mhz(ann) === was); await over();
+      await air("mhz=5740"); await find(); await says("the pilot's own goes first", /^Found R3Bo has that channel already.*Done$/); await press("[data-hunt=end]"); await over();
+      await air("mhz=5705"); await find(); await says("a channel the timer did not have", /^Found E1/); await press('[data-hunt="5705"]'); await until(`${at}: Bo on E1`, async () => await mhz(bo) === 5705); await over();
+      await air("mhz=5769,5880"); await find(); await says("two drones", /^Two drones heard.*Use R4Use R7Cancel$/); await press("[data-hunt=end]"); await over();
+      await air("s=2"); await find(); await says("nothing", /^No drone found.*Try againClose$/); await find(); await says("again", /^Looking/); await t.js(`location.hash = "signal"`); await over();
+      await t.js(`location.hash = "settings"; command("cmd=start&delay=60000")`); await until(`${at}: a round`, () => t.js("racing()")); await t.js("renderPilots()"); same(`${at}: not in a round`, await t.js(`document.querySelector("[data-hunt=start]").disabled`), true); await t.js(`command("cmd=stop")`);
+      await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?old=1`, {method: "POST"}); await until(`${at}: older firmware`, () => t.js("!st.find")); await t.js("renderPilots()"); same(`${at}: no button`, await t.js(`!!document.querySelector("[data-clip=remove]") && !document.querySelector("[data-hunt]")`), true); same(`${at}: no fault in the page`, t.errors, []);
+    }));
+  },
+  async "Auto with tuning: a weak fly-through is told of, until the passes are stronger"() {
+    const t = await open("weak", {mock: serve(), path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.slots && !!st.race")); await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=detect]')`));
+    await t.js(`document.querySelector('[data-goto=detect]').click(); command("cmd=detect&mode=tuned&adapt=0")`); await until("the quiet level", () => t.js(`st.detect.mode === "tuned" && !st.detect.adapt && st.detect.seats[0].floor != null`));
+    const said = () => t.js(`renderDetect(), [...$("detbox").querySelectorAll(".unsure")].map(e => e.textContent)`), weak = ["Weak fly-through. Fly closer and tune again."];
+    const top = async over => { const peak = await t.js(`st.detect.seats[0].floor + ${over}`); await t.js(`command("cmd=detect&seat=0&peak=${peak}")`); await until(`the top ${over} over`, () => t.js(`st.detect.seats[0].peak === ${peak}`)); };
+    same("before any fly-through", await said(), []); await top(800); same("12.5 dB over the quiet level", await said(), weak);
+    await t.js(`command("cmd=start&delay=60000")`); await until("a round", () => t.js("racing()")); same("not in a round", await said(), []); await t.js(`command("cmd=stop")`); await until("no round", () => t.js("!racing()")); same("after it", await said(), weak);
+    await top(1100); same("17 dB over", await said(), []); await top(800); same("weak again", await said(), weak);
+    for (const m of ["auto", "manual"]) { await t.js(`command("cmd=detect&mode=${m}")`); await until(m, () => t.js(`st.detect.mode === "${m}"`)); await top(800); same(`not in ${m}`, await said(), []); }
+    same("no fault in the page", t.errors, []);
+  },
   async "Auto: a first pass that comes late counts, and is not read out as if it were new"() {
     const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect"));
     await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); await t.js("window.SEEN = passes.length; window.SINCE = timerNow()"); await t.clear();
@@ -947,7 +976,7 @@ const TESTS = {
     same("a lap with a stop", await said("name time diff", [12400, 45000]), "chime + Bruno, 45 0"); same("a lap with a stop, only the difference", await said("name diff", [12400, 45000]), "chime");
   },
   async "each lap: the switches in Settings, what the test says, and what an earlier version kept"() {
-    const t = await open("lapset", {mock: serve(), path: "#settings"}); await t.tap(); await until("the settings", () => t.js("!!$('lbr') || !!st?.slots")); await t.js("openPage('callouts')"); await until("the switches", () => t.js("document.querySelectorAll('.says [data-call]').length === 4"));
+    const t = await open("lapset", {mock: serve(), path: "?quiet#settings"}); await t.tap(); await until("the settings", () => t.js("!!$('lbr') || !!st?.slots")); await t.js("openPage('callouts')"); await until("the switches", () => t.js("document.querySelectorAll('.says [data-call]').length === 4"));
     const now = () => t.js("[$('lapnote').textContent, pageSum('callouts')]"), flip = k => t.js(`document.querySelector('.says [data-call=${k}]').click()`);
     const test = async () => { await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear(); await t.js("document.querySelector('[data-act=saytest]').click()"); await sleep(300); await until("silence", () => t.js("!queue.length && !calling && !trying")); return said(await t.heard()).join(" + "); };
     same("at first", await now(), ["Pilot 1, 12 4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Pilot 1, 12 4, fastest lap");

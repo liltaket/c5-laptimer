@@ -97,6 +97,13 @@ settings) is in mock_detect.py; ?unsure= names the seats whose passes it cannot 
     curl -X POST 'http://localhost:8080/mock/detect?old=1'
     curl -X POST 'http://localhost:8080/mock/detect?fly_ms=20000'   # give up a fly-through sooner than after 3 minutes
 
+The search for a drone's channel is in mock_find.py. What transmits near the timer, two that are
+nearly as strong, or nothing and a search of 5 s:
+
+    curl -X POST 'http://localhost:8080/mock/find?mhz=5769'
+    curl -X POST 'http://localhost:8080/mock/find?mhz=5769,5880'
+    curl -X POST 'http://localhost:8080/mock/find?s=5'
+
 Lap times in goggles (/api/goggles, base station only) are in mock_goggles.py, which only keeps
 what it is told. An error of its radio, and a base station without it:
 
@@ -132,13 +139,15 @@ import mock_ota  # noqa: E402
 from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
 import mock_detect  # noqa: E402
+import mock_find  # noqa: E402
 from mock_detect import Detect  # noqa: E402
+from mock_find import Finder  # noqa: E402
 from mock_goggles import Goggles  # noqa: E402
 
 # How a base station names a command the timer never confirmed (base_link.cpp pageCommand); a seat change by its seat.
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds",
         "slot": "the change of seat 1", "power": "the power settings", "poweroff": "turning off", "saving": "the power saving settings",
-        "detect": "the pass detection settings", "calibrate": "the calibration step", "restart": "the restart"}
+        "detect": "the pass detection settings", "calibrate": "the calibration step", "restart": "the restart", "find": "the search for a channel"}
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 VOICE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-pack", "voice_en")
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
@@ -252,6 +261,7 @@ class Board:
         self.goggles = getattr(self, "goggles", None) or Goggles()   # in the base station's flash
         self.wall = {"gps": getattr(self, "wall", {"gps": True})["gps"], "off": None, "tz": None, "asked": []}   # the time of day, from the GPS or a page
         self.old_goggles = getattr(self, "old_goggles", False)
+        self.finder = Finder(self.gate)
         self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
         # gate: the command that failed last, kept until one of its kind goes through, and how many did.
         self.cmd_lost, self.cmd_error, self.cmd_failed = None, None, 0
@@ -441,6 +451,7 @@ class Board:
                "cmd": {"pending": len(self.losing), "failed": self.cmd_failed, "error": self.cmd_error}}
         if not self.old_detect:   # older firmware leaves `detect` out
             out["detect"] = self.detect.json(self.slots)
+            out["find"] = self.finder.json()
         if self.gate:
             rssi = -62 + self.rng.randint(-2, 2)
             out["link"] = {"up": True, "sent": self.polls, "lost_passes": self.dropped, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
@@ -818,6 +829,11 @@ class Handler(BaseHTTPRequestHandler):
             b.detect.unsure, b.detect.weak = ({int(x) for x in q.get(k, [""])[0].split(",") if x} for k in ("unsure", "weak"))
             b.detect.fly_ms = int(q.get("fly_ms", [mock_detect.FLY_MS])[0])
             return self.send(200, f"old {b.old_detect}\n", "text/plain")
+        if path == "/mock/find":   # ?mhz=5732 or two with a comma, or none: the signals near the timer; &s=: give up after so long
+            q = parse_qs(url.query)
+            b.finder.air = [int(x) for x in q.get("mhz", [""])[0].split(",") if x]
+            b.finder.search_s = float(q.get("s", [mock_find.SEARCH_S])[0])
+            return self.send(200, "find mock set\n", "text/plain")
         if path == "/mock/clock":   # ?gps=0: a board without a GPS, whose time comes from the page; ?off=<s>: another page's clock, so far ahead
             q = parse_qs(url.query)
             b.wall["gps"] = q.get("gps", ["1"])[0] == "1"
@@ -1098,12 +1114,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(False, "rest_min must be 1-240, looks_per_s 1-8")
             b.saving = sv
             return self.ok()
-        if what in ("detect", "calibrate") and b.old_detect:
+        if what in ("detect", "calibrate", "find") and b.old_detect:
             return self.ok(False, "unknown cmd")
         in_race = (("LiveTime runs a race" if b.gate else "a LapRF client (LiveTime) runs a race") if b.laprf["race"]
                    else "a round is staged or runs" if b.session.busy() else None)
         if in_race and b.gate:
             in_race += ": stop it first"
+        if what == "find":
+            if f.get("on") not in ("0", "1"):
+                return self.ok(False, "need on (0 or 1)")
+            if f["on"] == "1" and in_race:
+                return self.ok(False, in_race)
+            b.finder.set(f["on"] == "1")
+            return self.ok()
         if what == "detect":
             if "mode" in f and in_race:
                 return self.ok(False, in_race)
