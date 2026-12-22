@@ -39,6 +39,7 @@ async function tidy() {   // Chrome writes to its profile, up to 170 MB, until i
 }
 process.on("exit", () => { chrome.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
 for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
+process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
 async function until(what, f, ms = 15000) {
   let why = "";
   for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const v = await Promise.resolve().then(f).catch(e => { why = e.message; }); if (v) return v; }
@@ -416,23 +417,54 @@ const TESTS = {
   },
   async "a finger: the button that takes over from the one pressed is not pressed too"() {
     const t = await open("finger", {mock: serve(), path: "?mode=race&quiet"}); await t.phone(); const race = () => t.js("({state: session().state, rounds: session().rounds.length})");
-    await t.js(`command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=3&delay_max=3&auto=0")`); await until("the format", () => t.js("fmtNow().laps === 9"));
+    const delay = async s => { await t.js(`command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=${s}&delay_max=${s}&auto=0")`); await until("the format", () => t.js(`fmtNow().laps === 9 && fmtNow().delay_max === ${s}`)); };
+    const seen = () => until("the button on screen a while", () => t.js("performance.now() - mainAt > 800")); await delay(8);   // long enough for a slow computer
     // Start turns into Cancel start under a double tap, however slow; a tap that means it still cancels.
     for (const gap of [120, 300]) {
-      const at = await t.touch("[data-act=start]"); await sleep(gap); await t.touch(at);
-      await until("the start", async () => (await race()).state === "staged"); await sleep(1200); same(`a double tap, ${gap} ms`, (await race()).state, "staged");
-      await t.touch("[data-act=abort]"); await until("the start cancelled", async () => (await race()).state === "idle"); await until("Start again", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await sleep(900);
+      await seen(); const at = await t.touch("[data-act=start]"); await sleep(gap); await t.touch(at);
+      await until("the start", async () => (await race()).state === "staged"); await sleep(1200); same(`a double tap, ${gap} ms`, (await race()).state, "staged"); await seen();
+      await t.touch("[data-act=abort]"); await until("the start cancelled", async () => (await race()).state === "idle"); await until("Start again", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')"));
     }
     // A start that waited for its channels: the button said Cancel start all along, so it counts as soon as the round is staged.
-    await t.js(`{ const real = fetch; window.fetch = async (u, o) => { if (/cmd=slot/.test(o?.body || "")) await new Promise(r => setTimeout(r, 900)); return real(u, o); }; } flipUse(raceSeats()[0]);
+    await t.js(`{ const real = fetch; window.fetch = async (u, o) => { if (/cmd=slot/.test(o?.body || "")) await new Promise(r => setTimeout(r, 2000)); return real(u, o); }; } flipUse(raceSeats()[0]);
       window.SAID = []; new MutationObserver(() => { const b = $("panel").querySelector(".main")?.textContent; if (b !== SAID.at(-1)) SAID.push(b); }).observe($("panel"), {childList: true, subtree: true, characterData: true, attributes: true}); 0`);
-    await t.touch("[data-act=start]"); await until("the start after its channels", async () => (await race()).state === "staged" && await t.js("!!$('panel').querySelector('[data-act=abort]')")); await t.touch("[data-act=abort]");
-    await until("it cancelled", async () => (await race()).state === "idle", 2500); same("what the button said", (await t.js("SAID")).slice(0, 3), ["Cancel start", "Starting…", "Cancel start"]);
-    await until("Start once more", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await sleep(900);
+    await seen(); await t.touch("[data-act=start]"); await until("the start after its channels", async () => (await race()).state === "staged" && await t.js("!!$('panel').querySelector('[data-act=abort]')")); await t.touch("[data-act=abort]");
+    await until("it cancelled", async () => (await race()).state === "idle", 2500); same("what the button said", await t.js("SAID.slice(SAID.indexOf('Cancel start')).slice(0, 3)"), ["Cancel start", "Starting…", "Cancel start"]);
+    await until("Start once more", () => t.js("!!$('panel').querySelector('[data-act=start]:enabled')")); await seen(); await delay(3);
     // Hold to stop turns into Start under the finger that holds it.
     const n = (await race()).rounds; await t.touch("[data-act=start]"); await until("the round", async () => (await race()).state === "running"); await sleep(900);
     await t.touch("[data-hold=stop]", 300); await sleep(600); same("let go too early", (await race()).state, "running");
     await t.touch("[data-hold=stop]", 1500); await sleep(1500); same("held, then let go", await race(), {state: "idle", rounds: n + 1});
+  },
+  async "a finger on a page that is busy: a tap counts from when the finger came down"() {
+    const i = serve(), t = await open("busy", {mock: i, path: "?mode=race&quiet"}); await t.phone(); const state = async () => (await (await fetch(`http://127.0.0.1:${MOCK + i}/api/state`)).json()).race.state;
+    await t.js(`window.busy = ms => { const t = performance.now(); while (performance.now() - t < ms); }; command("cmd=format&end_by=laps&laps=9&holeshot=0&min_lap_ms=3000&delay_min=9&delay_max=9&auto=0")`); await until("the format", () => t.js("fmtNow().delay_max === 9"));
+    const again = async () => { await until("the button on screen a while", () => t.js("performance.now() - mainAt > 800")); await t.touch("[data-act=abort]"); await until("the start cancelled", () => t.js("session().state === 'idle' && !!$('panel').querySelector('[data-act=start]:enabled') && performance.now() - mainAt > 800")); };
+    // Busy once Cancel start is on screen, and the second tap within that.
+    let at, quick = false;
+    for (let i = 0; i < 6 && !quick; i++) {   // on a slow computer the second tap can come too late to be one of a double tap
+      at = await t.touch("[data-act=start]"); const shown = await until("Cancel start", () => t.js("$('panel').querySelector('[data-act=abort]') && Number.isFinite(mainAt) && mainAt")), long = t.js("busy(1200)"); await sleep(100); await t.touch(at); await long; await sleep(600);
+      quick = await t.js(`pressAt - ${shown} < TURN_MS`);   // the start itself may still be on its way
+      const on = await until("staged, or called off", async () => await state() === "staged" ? "staged" : await t.js("!startWait && !raceSent && session().state === 'idle' && performance.now() - mainAt > 800") && "called off");
+      if (quick) same("busy after it is drawn", on, "staged"); if (on === "staged") await again();
+    }
+    same("a second tap within that", quick, true);
+    // Busy before it is: the finger still taps Start, however late.
+    await t.js(`{ const o = new MutationObserver(() => { if ($("panel").querySelector("[data-act=abort]")) { o.disconnect(); busy(2000); } }); o.observe($("panel"), {childList: true, subtree: true, attributes: true}); }`);
+    at = await t.touch("[data-act=start]"); await until("staged", async () => await state() === "staged"); await sleep(1200); await t.touch(at); await sleep(600);
+    same("busy before it is drawn", await state(), "staged"); await again();
+    // Hold to stop, let go early: the page hears of it late.
+    await t.js(`command("cmd=start&delay=0")`); await until("the round", () => t.js("!!$('panel').querySelector('[data-hold=stop]')")); at = await t.touch("[data-hold=stop]", 100); await sleep(600);
+    await Promise.all([t.touch(at, 300), sleep(100).then(() => t.js("busy(1500)"))]); await sleep(800); same("a short hold", await state(), "running");
+    await Promise.all([t.touch(at, 900), sleep(100).then(() => t.js("busy(1500)"))]); await until("a whole hold stops it", async () => await state() === "idle", 3000);
+    // Practice's Stop, twice.
+    const p = await open("busy-practice", {mock: serve()}); await p.phone(); await until("laps", () => p.js("practiceView().active")); await p.js("window.busy = ms => { const t = performance.now(); while (performance.now() - t < ms); }");
+    quick = false;
+    for (let i = 0; i < 6 && !quick; i++) {
+      await sleep(800); at = await p.touch("#p-stop"); await until("stopped", () => p.js("stoppedAt() != null")); const first = await p.js("lastPress.pstop"), long = p.js("busy(1200)"); await sleep(100); await p.touch(at); await long; await sleep(300);
+      quick = await p.js(`pressAt - ${first} < TURN_MS`); if (quick) same("stays stopped", await p.js("stoppedAt() != null"), true);
+    }
+    same("a second Stop within that", quick, true);
   },
   async "a phone: laps on screen in a race with heats, whole lap lists, solid buttons, room for the notch, and Back in Settings"() {
     const t = await open("phone", {mock: serve(), path: "?mode=race&quiet"}); await t.phone(); const top = s => t.js(`document.querySelector("${s}").getBoundingClientRect().top + scrollY`);

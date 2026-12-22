@@ -2365,14 +2365,15 @@ function drawSessionHead() {
 }
 const stepper = (attrs, val, what, least = false, most = false) => `<div class="step"><button ${attrs} data-d="-1" aria-label="Less ${what}" ${least ? "disabled" : ""}>−</button><span class="t">${val}</span><button ${attrs} data-d="1" aria-label="More ${what}" ${most ? "disabled" : ""}>+</button></div>`;
 // The race's large button stays where it is and changes what it does, so a double tap, or the finger still on it, would
-// press what came in its place. A press counts for what the button said when it began, and not in its first moment.
+// press what came in its place. A press counts for what the button said when it began, and not in its first moment on
+// the screen: by when the finger came down, as a page that is busy hears of it late.
 const TURN_MS = 700;
 const meaning = el => el?.dataset.act || el?.dataset.hold || "";
-let mainIs = "", mainAt = -TURN_MS, pressOn = null, pressT = 0;
+let mainIs = "", mainAt = -TURN_MS, pressOn = null, pressAt = 0, pressT = 0;
 const lastPress = {};   // Practice's Stop and New session: when each was last pressed
 function misTap(el) {
-  const t = performance.now(), a = meaning(el), again = ["pstop", "clear"].includes(a) && t - lastPress[a] < TURN_MS;
-  if (pressOn != null && pressOn !== a || el.matches("#panel .main") && t - mainAt < TURN_MS || again) return true;
+  const t = performance.now(), at = pressOn != null ? pressAt : t, a = meaning(el), again = ["pstop", "clear"].includes(a) && at - lastPress[a] < TURN_MS;
+  if (pressOn != null && pressOn !== a || el.matches("#panel .main") && at - mainAt < TURN_MS || again) return true;
   lastPress[a] = t; return false;
 }
 function renderPanel() {
@@ -2386,7 +2387,7 @@ function renderPanel() {
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
   const bar = (left, acts) => {
     morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`);
-    const main = P.querySelector(".main"), now = main && meaning(main); if (now && now !== mainIs) { if (mainIs) mainAt = performance.now(); mainIs = now; }   // busy in between, and back to the same: no new button
+    const main = P.querySelector(".main"), now = main && meaning(main); if (now && now !== mainIs) { if (mainIs) { mainAt = Infinity; setTimeout(() => { mainAt = performance.now(); }); } mainIs = now; }   // busy in between, and back to the same: no new button
   };
   if (S.reading) { bar(clock("", linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
   if (busyState(S.state)) {
@@ -5557,10 +5558,14 @@ document.addEventListener("change", e => {
     }
   }
 });
-let holdT = 0;
+const HOLD_MS = 700;   // as the bar that fills the button
+let holdT = 0, held = null;   // {el, at: when the finger came down}
 const HOLDS = {stop: () => stopRace("stop"), newsess: () => newSession()};
-function holdStart(e) { const h = e.target.closest?.("[data-hold]"); if (!h || h.disabled) return; const act = HOLDS[h.dataset.hold]; unlockAudio(); clearTimeout(holdT); h.classList.add("holding"); holdT = setTimeout(() => { h.classList.remove("holding"); act(); }, 700); }
-const pressStart = e => { clearTimeout(pressT); pressOn = meaning(e.target.closest?.("[data-act],[data-hold]")) || null; };
+function holdStart(e) { const h = e.target.closest?.("[data-hold]"); if (!h || h.disabled) return; unlockAudio(); letGo(); h.classList.add("holding"); held = {el: h, act: HOLDS[h.dataset.hold], at: e.timeStamp}; waitHold(HOLD_MS); }
+// A page that was busy may not have heard yet that the finger is gone: then it waits a little more for that.
+function waitHold(ms) { const due = performance.now() + ms; holdT = setTimeout(() => performance.now() - due > 50 ? waitHold(100) : letGo(true), ms); }
+function letGo(done) { clearTimeout(holdT); const x = held; held = null; x?.el.classList.remove("holding"); if (x && done) x.act(); }
+const pressStart = e => { clearTimeout(pressT); pressAt = e.timeStamp; pressOn = meaning(e.target.closest?.("[data-act],[data-hold]")) || null; };
 document.addEventListener("pointerdown", pressStart, true);
 document.addEventListener("keydown", e => { if (!e.repeat) pressStart(e); }, true);
 for (const ev of ["pointerup", "pointercancel", "keyup"]) document.addEventListener(ev, () => { clearTimeout(pressT); pressT = setTimeout(() => { pressOn = null; }, 500); }, true);   // its click comes after it
@@ -5569,7 +5574,7 @@ document.addEventListener("keydown", e => {
   if (!["Enter", " "].includes(e.key) || !e.target.closest?.("[data-hold]")) return;
   e.preventDefault(); if (!e.repeat) holdStart(e);
 });
-for (const ev of ["pointerup", "pointercancel", "keyup", "focusout"]) document.addEventListener(ev, () => { clearTimeout(holdT); document.querySelectorAll(".holding").forEach(h => h.classList.remove("holding")); }, true);
+for (const ev of ["pointerup", "pointercancel", "keyup", "focusout"]) document.addEventListener(ev, e => letGo(/up$/.test(ev) && held && e.timeStamp - held.at >= HOLD_MS), true);
 new ResizeObserver(() => { if (view === "timing" && mode === "practice") placeKnob("rankseg", `[data-rank="${rankBy}"]`); }).observe($("main"));
 
 render();
