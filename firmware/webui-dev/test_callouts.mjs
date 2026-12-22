@@ -122,7 +122,7 @@ function inTime(times, less) {
 async function racer(host, {min = 2, max = 5, args = [], random, pace = 1, ...rest} = {}) {
   const t = await open(host, {mock: serve(...args), path: "?mode=race&quiet", ...rest}); await t.tap();
   await until("the race", () => t.js("!!st.race"));
-  await t.js(`PACE = ${pace}; { const send = command; window.SENT = []; command = body => { SENT.push(body); return send(body); }; }`);
+  await t.js(`PACE = ${pace}; { const send = command; window.SENT = []; command = (body, ...more) => { SENT.push(body); return send(body, ...more); }; }`);
   if (random != null) await t.js(`Math.random = () => ${random}`);
   await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=${min}&delay_max=${max}&auto=0")`);
   await until("the format", () => t.js(`st.race.format.delay_max === ${max} && st.race.format.delay_min === ${min}`));
@@ -135,7 +135,7 @@ async function twoPilots(host, path) {
   for (let i = 0; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=${+(i < 2)}&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
   await until("two channels", () => t.js("seatsOn().join() === '0,1'"));
   await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = null; addPilot("Anna"); addPilot("Erik"); savePrefs(); arrange(); }`);
-  await t.js(`{ const send = command; window.SENT = []; command = body => { SENT.push(body); return send(body); }; }`);
+  await t.js(`{ const send = command; window.SENT = []; command = (body, ...more) => { SENT.push(body); return send(body, ...more); }; }`);
   return t;
 }
 const slotsSent = t => t.js("SENT.filter(x => /cmd=slot/.test(x)).length");
@@ -534,6 +534,10 @@ const TESTS = {
       st.race = {...st.race, state: "idle", format: {...st.race.format, rank: "${rank}"}, rounds: [{n: 1, final: false, end_by: "laps", laps: 5, mins: 10, holeshot: false, min_lap_ms: 0, start, end_ms: ms}]}; roundSel = null; renderTiming();
       document.querySelector("#rows .row").click(); return document.querySelector(".sh-stats span:last-child").textContent; })()`);
     same("ranked by the best three", await sheet("best3"), "Best 315.00"); same("else", await sheet("best"), "3 in a row19.00");
+  },
+  async "a fault in drawing ends no polling"() {
+    const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
+    same("answers since", await t.js("gotAt - at > 500"), true);
   },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();

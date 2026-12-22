@@ -4190,7 +4190,7 @@ function renderDetect() {
         <span class="meter" aria-hidden="true">${fl != null ? `<i class="fl" style="width:${pos(fl)}"></i>` : ""}<i class="en" style="left:${pos(t)}"></i>${pk != null ? `<i class="pk" style="left:${pos(pk)}"></i>` : ""}</span>
         <span class="nums t"><span>Trigger<b>${fl != null ? overDb(t, fl) : "…"}</b></span><span>Passes<b>${overDb(pk, fl)}</b></span></span>
         <span class="acts">${autoOf(i) ? "" : stepper(`data-tstep="${i}"`, overDb(t, fl), "trigger level, 1 dB a step")}
-          ${D ? `<label class="owntog">Own ${sw(D && detVal("own", i), `data-own="${i}"`, `${p.name}: own settings`)}</label>` : ""}</span></div>
+          ${D ? `<label class="owntog">Own ${sw(D && detVal("own", i), `data-own="${i}"`, `${esc(p.name)}: own settings`)}</label>` : ""}</span></div>
         ${own ? `<div class="detown">${ds.auto ? `<span>Trigger point ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "trigger point")}</span>` : ""}
           <span>Pass end ${stepper(`data-dstep="drop" data-dseat="${i}"`, dB(detVal("drop", i)), "pass end")}</span>
           <button class="btn" data-calseat="${i}" ${noCal}>Calibrate ${esc(p.name)}</button></div>` : ""}`; }).join("")}</div>`;
@@ -4737,7 +4737,7 @@ function renderUpdate() {
   }
   morph($("fwmanualbtns"), mbtns);
   // Under the button: why a race holds it, why an update stopped, or status note.
-  const why = failed && o.error !== "cancelled" ? `${esc((o.error || "it stopped").replace(/^./, c => c.toUpperCase()))}. ` : "";
+  const why = failed && o.error !== "cancelled" ? `${cap(o.error || "it stopped")}. ` : "";
   const note = upMsg || (held && btns ? {text: held, cls: ""} : failed ? {text: `${why}${stNeeds() ? "The base station is left as it is. " : ""}${o.resumable ? "Continue goes on where it stopped." : "Try again, or keep using the timer as it is."}`, cls: ""} : null);
   const n = $("upnote");
   n.textContent = note?.text || ""; n.className = `note ${note?.cls || ""}`;
@@ -5493,7 +5493,7 @@ render();
 otaPoll();
 const initialAudio = Promise.all([loadPack(), ...prefs.profiles.map(p => loadPilot(p).catch(voiceError))]);
 initialAudio.then(renderPilots);
-let lastSlots = "", lastVia = null, loopT = 0, refreshing = false;
+let lastSlots = "", lastVia = null, loopT = 0, refreshing = false, loopSaid = "";
 async function loop() {
   clearTimeout(loopT);
   if (refreshing) return;
@@ -5510,6 +5510,10 @@ async function loop() {
     tickSignal();
     tickSetNav();
     if (view === "settings" && setPage === "detect") renderDetect();
+    loopSaid = "";
+  } catch (e) {   // a fault in drawing ends no polling; the same one is logged once
+    if (loopSaid !== `${e}`) console.error(e);
+    loopSaid = `${e}`;
   } finally { refreshing = false; }
   loopT = setTimeout(loop, raceSent ? 100 : 250);
 }
