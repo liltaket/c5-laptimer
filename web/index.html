@@ -4630,7 +4630,8 @@ async function stSend(file) {
     let s = null; try { s = await api("/api/station"); } catch (e) { continue; }
     if (s.firmware?.id === peek.id) {
       const c = fwChain;
-      if (c && !c.tmFirst) saveChain({...c, step: "wait", resumedAt: Date.now()});
+      // Kept for the page that comes, not begun here: this one goes on until the base station has answered with it.
+      if (c && !c.tmFirst) keepWrite("fwChain", JSON.stringify({...c, step: "wait", resumedAt: Date.now()}), true);
       else {
         saveChain(null);
         keepWrite("stUpdated", vShort(peek.version), true); keepWrite("stBoth", c?.timerId || (tmUpToDate() && peek.id === pub.station?.id ? pub.id : null), true);
