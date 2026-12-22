@@ -89,10 +89,11 @@ The timer keeps 512 passes and the base station 256, so a page opened late misse
 The timer's race session (rounds, format, auto-start) follows src/race_logic.h,
 in mock_race.py beside this file.
 
-Pass detection (Settings > Detection: automatic triggers, calibration, a seat's own
-settings) is in mock_detect.py; it stands in for firmware still being written, and
-/mock/detect?old=1 answers as firmware without it does (no `detect` key), ?old=0 back:
+Pass detection (Settings > Detection: its three modes, the fly-through, a seat's own
+settings) is in mock_detect.py; ?unsure= names the seats whose passes it cannot sort out,
+?weak= those with a weak pass that may still count, and /mock/detect?old=1 answers as firmware without it does (no `detect` key), ?old=0 back:
 
+    curl -X POST 'http://localhost:8080/mock/detect?unsure=0,3&weak=1'
     curl -X POST 'http://localhost:8080/mock/detect?old=1'
     curl -X POST 'http://localhost:8080/mock/detect?fly_ms=20000'   # give up a fly-through sooner than after 3 minutes
 
@@ -273,7 +274,7 @@ class Board:
         self.slots[3]["t"] = 3300
         self.detect = Detect(SEATS)   # in the timer's flash, but a restart of the mock starts it again
         self.held = {}   # /mock/signal: seat -> (level, until sim_ms)
-        self.crossing = [None] * SEATS   # (peak, peak_ms) while above the threshold
+        self.crossing = [None] * SEATS   # (peak, peak_ms, since ms) while above the threshold
         self.last_pass = [0] * SEATS
         self.passes = []
         self.next_id = 1
@@ -304,28 +305,29 @@ class Board:
                 s["r"] = r
                 d = self.detect
                 d.sample(i, r, self.sim_ms)
-                enter = d.enter(i, s["t"])   # automatic: below the seat's peak; else the hand-set trigger
+                enter, leave = d.span(i, s["t"])
                 c = self.crossing[i]
                 if c is None:
                     if r >= enter:
-                        self.crossing[i] = (r, self.sim_ms)
+                        self.crossing[i] = (r, self.sim_ms, self.sim_ms)
                 elif r > c[0]:
-                    self.crossing[i] = (r, self.sim_ms)
-                elif r < d.exit(i, s["t"]):
+                    self.crossing[i] = (r, self.sim_ms, c[2])
+                elif r < leave:
                     self.crossing[i] = None
-                    self.pass_(i, c[1], c[0])
+                    self.pass_(i, c[1], c[0], self.sim_ms - c[2])
             if self.sim_ms % 100 == 0:
                 self.session.step(self.sim_ms, self.rng.randrange(1 << 30), self.laprf["race"] != 0)
 
-    def pass_(self, i, at, peak):
+    def pass_(self, i, at, peak, long_ms):
         last = self.last_pass[i]
         if last and at - last < self.min_lap:
             return
         self.last_pass[i] = at
-        enter = self.detect.enter(i, self.slots[i]["t"])
-        conf = max(0, min(100, 40 + (peak - enter) * 6 // 64))   # how clearly it cleared the trigger, as the firmware's 0-100
-        self.detect.pass_(i, peak, conf)
-        self.passes.append({"boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak, "conf": conf})
+        for at, peak in self.detect.found(i, at, peak, long_ms):   # auto hands the first one over late
+            self.report(i, at, peak)
+
+    def report(self, i, at, peak):
+        self.passes.append({"boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak})
         self.next_id += 1
         self.passes = self.passes[-256 if self.gate else -512:]
         self.session.pass_(i, at)
@@ -438,7 +440,7 @@ class Board:
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
                "cmd": {"pending": len(self.losing), "failed": self.cmd_failed, "error": self.cmd_error}}
         if not self.old_detect:   # older firmware leaves `detect` out
-            out["detect"] = self.detect.json([s["t"] for s in self.slots])
+            out["detect"] = self.detect.json(self.slots)
         if self.gate:
             rssi = -62 + self.rng.randint(-2, 2)
             out["link"] = {"up": True, "sent": self.polls, "lost_passes": self.dropped, "idle": self.idle, "age": self.rng.randint(20, 2300 if self.idle else 180), "rssi": rssi, "snr": 9,
@@ -813,6 +815,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/detect":   # ?old=1: firmware without automatic detection (no `detect`), ?old=0 back
             q = parse_qs(url.query)
             b.old_detect = q.get("old", ["0"])[0] == "1"
+            b.detect.unsure, b.detect.weak = ({int(x) for x in q.get(k, [""])[0].split(",") if x} for k in ("unsure", "weak"))
             b.detect.fly_ms = int(q.get("fly_ms", [mock_detect.FLY_MS])[0])
             return self.send(200, f"old {b.old_detect}\n", "text/plain")
         if path == "/mock/clock":   # ?gps=0: a board without a GPS, whose time comes from the page; ?off=<s>: another page's clock, so far ahead
@@ -1097,24 +1100,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.ok()
         if what in ("detect", "calibrate") and b.old_detect:
             return self.ok(False, "unknown cmd")
+        in_race = (("LiveTime runs a race" if b.gate else "a LapRF client (LiveTime) runs a race") if b.laprf["race"]
+                   else "a round is staged or runs" if b.session.busy() else None)
+        if in_race and b.gate:
+            in_race += ": stop it first"
         if what == "detect":
+            if "mode" in f and in_race:
+                return self.ok(False, in_race)
             err = b.detect.set(f)
             return self.ok(err is None, err or "")
-        if what == "calibrate":   # seat=N|all, step=floor|fly|cancel
+        if what == "calibrate":   # seat=N|all, step=fly|cancel
             seat, step = f.get("seat"), f.get("step")
-            if seat is None or step not in ("floor", "fly", "cancel"):
-                return self.ok(False, "need seat (0-7 or all) and step (floor, fly or cancel)")
+            if seat is None or step not in ("fly", "cancel"):
+                return self.ok(False, "need seat (0-7 or all) and step (fly or cancel)")
             if seat != "all" and not (seat.isdigit() and int(seat) < SEATS):
                 return self.ok(False, "seat must be 0-7 or all")
             seats = range(SEATS) if seat == "all" else [int(seat)]
-            if step != "cancel":   # floor and fly only on the seats that are on
+            if step != "cancel":   # fly only on the seats that are on
                 seats = [i for i in seats if b.slots[i]["on"]]
                 if not seats:
                     return self.ok(False, "no such seat is on")
-                why = (("LiveTime runs a race" if b.gate else "a LapRF client (LiveTime) runs a race") if b.laprf["race"]
-                       else "a round is staged or runs" if b.session.busy() else None)
-                if why:
-                    return self.ok(False, why + (": stop it first" if b.gate else ""))
+                if in_race:
+                    return self.ok(False, in_race)
+                if b.detect.mode != "tuned":
+                    return self.ok(False, "its pass detection is not in mode tuned" if b.gate else "only in mode tuned")
             b.detect.calibrate(seats, step, b.sim_ms)
             return self.ok()
         if what == "restart" and (b.gate or not b.old_safe):
