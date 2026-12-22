@@ -16,10 +16,11 @@ images it built and puts deltas from them in
 .pio/build/<env>/update.c5u.
 
 Package: "C5UP", version (1), count (1), 2 reserved bytes, then count x
-(manifest, payload). Needs: cryptography (in PlatformIO's Python), and
-detools for deltas.
+(manifest, payload). Needs: cryptography (in PlatformIO's Python),
+detools for deltas, and zopfli to publish.
 """
 import argparse
+import functools
 import hashlib
 import os
 import re
@@ -132,26 +133,35 @@ def manifest(key, kind, image, payload, base=None):
     return body + key.sign(body)
 
 
-def full_payload(image):
-    return zlib.compress(image, 9)
+def quick(data):
+    return zlib.compress(data, 9)
 
 
-def delta_payload(base, image):
+@functools.lru_cache(maxsize=2 * MAX_PARTS)   # the same part goes into several tries
+def smallest(data):
+    """A zlib stream like quick()'s, some percent smaller for seconds of work:
+    for what is published, where it can decide whether a delta fits."""
+    import zopfli.zlib
+
+    return zopfli.zlib.compress(data, numiterations=5)
+
+
+def patch_from(base, image):
     import io
 
     import detools
 
     patch = io.BytesIO()
     detools.create_patch(io.BytesIO(base), io.BytesIO(image), patch, compression="none")
-    return zlib.compress(patch.getvalue(), 9)
+    return patch.getvalue()
 
 
-def package(key, image, bases=()):
+def package(key, image, bases=(), pack=quick):
     """The package: the whole image, then a delta from each base image."""
     if len(image) > SLOT_BYTES:
         raise Error("image larger than the app slot")
     parts = []
-    payload = full_payload(image)
+    payload = pack(image)
     parts.append(manifest(key, KIND_FULL, image, payload) + payload)
     seen = {app_info(image)[0]}
     for base in bases:
@@ -159,14 +169,14 @@ def package(key, image, bases=()):
         if base_id in seen:
             continue
         seen.add(base_id)
-        payload = delta_payload(base, image)
+        payload = pack(patch_from(base, image))
         parts.append(manifest(key, KIND_DELTA, image, payload, base) + payload)
     if len(parts) > MAX_PARTS:
         raise Error(f"{len(parts)} parts, more than the base station takes ({MAX_PARTS})")
     return PACKAGE_MAGIC + bytes([PACKAGE_VERSION, len(parts), 0, 0]) + b"".join(parts)
 
 
-def package_fitting(key, image, bases=(), room=PACKAGE_ROOM):
+def package_fitting(key, image, bases=(), room=PACKAGE_ROOM, pack=quick):
     """package() with the deltas from as many of the bases (newest first) as
     fit the base station, in parts and in bytes; Error if even the whole
     image alone does not."""
@@ -179,7 +189,7 @@ def package_fitting(key, image, bases=(), room=PACKAGE_ROOM):
             unique.append(base)
     bases = unique[:MAX_PARTS - 1]
     while True:
-        data = package(key, image, bases)
+        data = package(key, image, bases, pack)
         if len(data) <= room or not bases:
             break
         bases.pop()   # the oldest delta out
@@ -188,14 +198,14 @@ def package_fitting(key, image, bases=(), room=PACKAGE_ROOM):
     return data
 
 
-def packages_to_publish(key, image, bases=()):
+def packages_to_publish(key, image, bases=(), pack=quick):
     """(package, larger): latest.json's "package", which every base station in
     use takes, and a larger one with deltas for those that have the room, or
     None when one package serves both."""
-    data = package_fitting(key, image, bases)
+    data = package_fitting(key, image, bases, pack=pack)
     if len(data) <= ALPHA9_ROOM:
         return data, None
-    whole = package(key, image)
+    whole = package(key, image, pack=pack)
     if len(whole) <= ALPHA9_ROOM:
         return whole, data
     return data, None
