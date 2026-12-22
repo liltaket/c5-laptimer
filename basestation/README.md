@@ -53,7 +53,8 @@ link is built so that it still feels immediate:
   waiting.
 - With nothing happening the timer answers with a short packet; its status
   comes every fourth time or right after it changed. While it does not
-  answer at all the base station polls once a second.
+  answer at all the base station polls once a second, and a paired one also
+  looks for it at 2482.0 MHz.
 - Neither end counts its time on the air: Sweden sets no limit on it here.
 - The timer keeps the last 256 passes until the base station confirms them,
   so a minute or more without the link loses none. What it had to drop is
@@ -87,8 +88,32 @@ The formats are in [`firmware/src/gate_link.h`](../firmware/src/gate_link.h)
 [`common/base_link.h`](common/base_link.h), and the UART frames to the modem
 in [`common/modem_frame.h`](common/modem_frame.h).
 
-There is no authentication yet: anyone who sends polls with the network id
-can start races and change the timer's seats.
+## Pairing
+
+A timer fresh from the bench answers every base station, and anyone near can
+start its races. Paired, it hears one base station only, and that one only
+this timer.
+
+- `POST /api/pair do=find` lists the timers near. `do=blink&id=` shows four
+  colours on that timer's ring and in `GET /api/pair`. If they are the same,
+  `do=add` within 20 s makes the two a pair. Somebody in between would show
+  as other colours (all but about 1 time in 150, once per try).
+- Both keep a key (`../firmware/src/pairing.h`: X25519). Every packet has a
+  tag made with it (`../firmware/src/seal.h`), so nobody else can send a
+  command, change one or repeat an old one. The packets are not secret: laps
+  and settings can be read by whoever listens. Pieces of an update have no
+  tag, as the image itself is signed. The key is in no log and no answer.
+- A pair moves to the quietest of 2481.4, 2482.6 and 2483.2 MHz, chosen once.
+  Unpaired timers, pairing and updates use 2482.0 MHz. Two pairs on the same
+  channel take turns.
+- `do=forget` ends the pair at both ends. `alone=1` ends it here only, for a
+  timer that is gone.
+- A paired timer is taken over only after `do=open` on its own page
+  (`/api/pair` there), for two minutes. That needs its cable.
+- No pairing during a round, during an update or while a new image is on
+  trial, nor while the timer runs on its battery.
+
+Tested on a PC with the code of both ends, not on the hardware yet.
 
 ## Using it
 
@@ -360,7 +385,7 @@ confirms `304 Not Modified` against the returned `ETag`.
 ## Building and flashing
 
 ```sh
-bash test/run.sh                    # PC tests: link logic and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles
+bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles
 cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
 cd modem && pio run                 # ESP8285
 ```

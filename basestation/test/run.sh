@@ -12,6 +12,8 @@ flags=(-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno
        -I common)
 # Sealed packets, and the cryptography under them.
 seal=(../firmware/src/seal.cpp ../firmware/src/third_party/monocypher/monocypher.c ../firmware/src/third_party/monocypher/monocypher-ed25519.c)
+# Both ends of pairing.
+pair=(../firmware/src/pairing.cpp ../firmware/src/pair_record.cpp ../firmware/src/keeper.cpp)
 
 "$CXX" "${flags[@]}" common/modem_frame.cpp ../firmware/src/lora_air.cpp test/test_modem_frame.cpp -o "$out/test_modem_frame"
 "$CXX" "${flags[@]}" common/base_link.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
@@ -20,7 +22,10 @@ seal=(../firmware/src/seal.cpp ../firmware/src/third_party/monocypher/monocypher
 "$CXX" "${flags[@]}" common/base_link.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_paired_link.cpp -o "$out/test_paired_link"
-"$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz common/ota_update.cpp common/base_link.cpp \
+"$CXX" "${flags[@]}" common/pairs.cpp "${pair[@]}" common/base_link.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
+    ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
+    ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_pairs.cpp -o "$out/test_pairs"
+"$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz common/ota_update.cpp common/pairs.cpp "${pair[@]}" common/base_link.cpp \
     ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp ../firmware/src/ota_manifest.cpp ../firmware/src/ota_unpack.cpp ../firmware/src/ota_device.cpp \
@@ -39,6 +44,7 @@ seal=(../firmware/src/seal.cpp ../firmware/src/third_party/monocypher/monocypher
 "$out/test_modem_frame"
 "$out/test_base_link"
 "$out/test_paired_link"
+"$out/test_pairs"
 "$out/test_ota_link"
 "$out/test_self_update"
 "$out/test_goggles"

@@ -97,6 +97,7 @@ constexpr uint32_t kIdleGapMs = 2000;
 constexpr uint32_t kBusyAfterPassMs = 5 * 60 * 1000;
 constexpr uint32_t kBusyAfterCmdMs = 60 * 1000;
 constexpr uint32_t kSearchGapMs = 1000;
+constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
@@ -177,6 +178,14 @@ public:
         endMs_ = nowMs;
         ++sendFails_;
     }
+    // Whether that command still waits for the timer; and whether the last one
+    // from the page was given up or refused.
+    bool waits(uint8_t cmd) const { return queued(cmd); }
+    bool failed(uint8_t cmd) const { return failed_[cmd].order; }
+    // Polls lost in a row; and whether the last one's answer may still come,
+    // so the radio stays where it is.
+    unsigned silent() const { return silent_; }
+    bool awaiting() const { return awaiting_; }
     void setModem(const char* info);
     // The modem's receiver noise (modem_frame.h: kNoise), dBm.
     void noise(int8_t meanDbm, int8_t peakDbm, uint32_t nowMs) {
@@ -218,6 +227,8 @@ public:
     // From an update's start to its end: the page's commands are refused, as
     // the timer in update mode times nothing and restarts before it is over.
     void updating(bool on) { updating_ = on; }
+    // The timer may be on either of two channels (pairs.h): a quicker search.
+    void seeking(bool on) { seeking_ = on; }
     void heardUpdate(uint32_t nowMs) {
         nowMs = latest(nowMs);
         lastReplyMs_ = endMs_ = nowMs;
@@ -398,6 +409,7 @@ private:
     uint8_t lapRFRace_ = 0;
     uint32_t random_ = 1;
     // the link
+    bool seeking_ = false;
     bool awaiting_ = false, sentDone_ = false;
     uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
     bool lastReplyIdle_ = false;   // the last reply came while idle: its link-lost time is longer

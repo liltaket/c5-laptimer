@@ -94,6 +94,13 @@ public:
     bool received(const uint8_t* data, size_t n, uint32_t nowMs);
     // The modulation the modem should run, and the one it confirmed.
     const air::Modulation& modemWanted() const { return want_; }
+    // The timer has left its pair's channel for everybody's, as far as this
+    // one knows (pairs.h): from its restart into update mode until it keeps
+    // the new image.
+    bool away() const;
+    // It may have moved without this one hearing of it: during an update, and
+    // for a while after one ended.
+    bool moving(uint32_t nowMs) const { return tookPart_ && nowMs - partMs_ < kMovingMs; }
     void modemConfigured(const air::Modulation& m) { modemHas_ = m; }
 
     // The log of the last update, to be kept across restarts: its lines,
@@ -160,6 +167,9 @@ private:
     unsigned peeks_ = 0;
     uint8_t oldId_[ota::kIdBytes] = {};
     bool aborted_ = false;
+    static constexpr uint32_t kMovingMs = 30000;
+    bool tookPart_ = false;      // active or held, last at partMs_
+    uint32_t partMs_ = 0;
     bool held_ = false;          // the timer waits in update mode, for the part heldRaw_ is of, since heldMs_
     uint32_t heldMs_ = 0;
     uint8_t heldRaw_[ota::kManifestBytes] = {};

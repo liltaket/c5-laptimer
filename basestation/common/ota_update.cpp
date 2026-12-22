@@ -320,6 +320,13 @@ void Updater::fail(uint32_t nowMs, const char* why, bool hold) {
     link_.updating(false);
 }
 
+bool Updater::away() const {
+    const ota::Info& i = link_.otaInfo();
+    return (step_ == Step::Restart && i.state == ota::State::Restarting) ||
+           (active() && step_ != Step::Check && step_ != Step::Restart) ||
+           (i.updateMode && link_.otaBoot() == link_.boot());   // also after it failed, until it leaves
+}
+
 void Updater::toSlow(uint32_t) {
     onAir_ = txBusy_ = waitAck_ = wantReq_ = false;
     queued_ = at_ = 0;
@@ -467,6 +474,7 @@ void Updater::sendStep(uint32_t nowMs) {
 }
 
 void Updater::tick(uint32_t nowMs) {
+    if (active() || held_) tookPart_ = true, partMs_ = nowMs;
     // The link polls again once the modem is back on the link's modulation.
     if (!onAir_ && link_.paused() && modemHas_ == want_) link_.pause(false);
     if (!onAir_ && !active() && !(want_ == air::kModulation)) want_ = air::kModulation;

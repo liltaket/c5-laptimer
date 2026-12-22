@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "ota_update.h"
+#include "pairs.h"
+#include "../../firmware/src/keeper.h"
 #include "self_turn.h"
 #include "../../firmware/src/ota_device.h"
 
@@ -56,6 +58,27 @@ static seal::Pair thePair() {
     for (size_t i = 0; i < sizeof p.key; ++i) p.key[i] = (uint8_t)(3 * i + 1);
     return p;
 }
+constexpr uint32_t kId = 7;
+static const Bytes& theRecord() {
+    static Bytes b;
+    if (b.empty()) {
+        pairing::Record r;
+        r.pair = thePair();
+        r.id = kId;
+        r.channel = 2;
+        uint8_t out[pairing::kRecordBytes];
+        pairing::write(r, out);
+        b.assign(out, out + sizeof out);
+    }
+    return b;
+}
+struct NoStore : pairing::Store {   // an update stores nothing of a pair
+    bool save(const uint8_t*, size_t) override { return false; }
+    bool erase() override { return false; }
+};
+struct NoKeep : base::Pairs::Keep {
+    bool save(base::Pairs::Slot, const uint8_t*, size_t) override { return false; }
+};
 static void random(uint8_t* out, size_t n) {
     while (n--) *out++ = (uint8_t)(rnd() >> 11);
 }
@@ -132,7 +155,8 @@ struct Timer {
     uint16_t bootNo;
     std::unique_ptr<gate::Station> station;
     std::unique_ptr<ota::Device> device;
-    std::unique_ptr<seal::Timer> sealed;   // a paired timer's, as lora.cpp has it
+    NoStore store;
+    std::unique_ptr<pairing::Keeper> keeper;   // as lora.cpp has it
     gate::State state;
     uint32_t downUntil = 0;
     int boots = 1;
@@ -144,7 +168,8 @@ struct Timer {
     }
     void start(bool updateMode, uint32_t now) {
         station.reset(new gate::Station(gate::kDefaultNet, bootNo));
-        if (paired) sealed.reset(new seal::Timer(gate::kDefaultNet)), sealed->pair(thePair(), random);
+        keeper.reset(new pairing::Keeper(kId, gate::kDefaultNet, random, store));
+        if (paired) keeper->begin(theRecord().data(), theRecord().size());
         device.reset();   // frees the old ring first
         device.reset(new ota::Device(flash, key));
         state = gate::State();
@@ -177,17 +202,17 @@ struct Timer {
         return device->fast(&m) ? m : air::kModulation;
     }
     size_t answer(const uint8_t* data, size_t n, uint8_t* out, uint32_t now) {
-        if (!sealed) return plainAnswer(data, n, out, now);
         uint8_t plain[sx::kMaxPayload], reply[sx::kMaxPayload];
         size_t m;
-        switch (sealed->open(data, n, plain, &m)) {
-        case seal::Timer::Got::Answer: memcpy(out, plain, m); return m;
-        case seal::Timer::Got::Packet: break;
-        default: return 0;
+        switch (keeper->open(data, n, plain, &m, pairing::No::None, now)) {
+        case pairing::Keeper::Got::Send: memcpy(out, plain, m); return m;
+        case pairing::Keeper::Got::Packet: break;
+        case pairing::Keeper::Got::Nothing: return 0;
         }
         n = plainAnswer(plain, m, reply, now);
-        return n ? sealed->close(reply, n, out, sx::kMaxPayload) : 0;
+        return n ? keeper->close(reply, n, out, sx::kMaxPayload) : 0;
     }
+    uint32_t khz(uint32_t now) const { return pairing::khz(keeper->channel(device->updateMode() || device->onTrial(), now)); }
     size_t plainAnswer(const uint8_t* data, size_t n, uint8_t* out, uint32_t now) {
         state.nowMs = now;
         state.race = flash.racing ? gate::kRaceRunning : gate::kRaceStopped;
@@ -228,7 +253,10 @@ struct Air {
     };
     base::Link link;
     base::Updater updater;
+    NoKeep keep;
+    base::Pairs pairs{link, random, keep};
     Timer& timer;
+    uint32_t modemKhz = 0, wantKhz = 0, timerKhz = 0;   // where each radio is
     MemStore store;
     uint32_t now = 1000;
     unsigned lossPct = 0;           // each packet, either way
@@ -254,7 +282,8 @@ struct Air {
 
     explicit Air(Timer& t) : updater(link, key), timer(t) {
         link.setModem("c5-gate-modem 6 (sx1280)");
-        if (paired) link.pair(thePair(), random);
+        if (paired) pairs.begin(theRecord().data(), theRecord().size(), nullptr, 0, now);
+        modemKhz = pairs.khz(false, false, false, now);
         store.b = package;
     }
     uint32_t airMs(const air::Modulation& m, size_t n) const { return air::airtimeUs(m, n) / 1000 + 1; }
@@ -265,21 +294,24 @@ struct Air {
     void step() {
         timer.state.nowMs = now;
         bool timerUp = now >= timer.downUntil;
-        // The modem follows the update's wish.
-        if (!(updater.modemWanted() == modem) && !modemSwitching && !down.on && uart.empty()) {
+        // The timer's radio follows between its packets, the modem likewise.
+        if (!up.on) timerKhz = timer.khz(now);
+        if (!modemSwitching && !down.on && uart.empty() && !sentOwed) wantKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(), updater.moving(now), now);
+        if ((!(updater.modemWanted() == modem) || wantKhz != modemKhz) && !modemSwitching && !down.on && uart.empty()) {
             modemSwitching = true;
             modemAt = now + kModemMs;
         }
         if (modemSwitching && now >= modemAt) {
             modemSwitching = false;
             modem = updater.modemWanted();
+            modemKhz = wantKhz;
             updater.modemConfigured(modem);
         }
         if (down.on && now >= down.end) {
             down.on = false;
             sentOwed = true;
             sentUpdate = down.fromUpdate;
-            if (timerUp && !up.on && down.mod == timer.modulation() && !lost(down)) {
+            if (timerUp && !up.on && down.mod == timer.modulation() && modemKhz == timerKhz && !lost(down)) {
                 size_t m = timer.answer(down.data, down.n, up.data, now);
                 if (m) {
                     up.n = m;
@@ -300,7 +332,7 @@ struct Air {
         if (up.on && now >= up.end && erasing && up.n + 10 > kUartFifo) up.lost = true;
         if (up.on && now >= up.end && !erasing) {
             up.on = false;
-            if (up.mod == modem && !modemSwitching && !lost(up)) {
+            if (up.mod == modem && modemKhz == timerKhz && !modemSwitching && !lost(up)) {
                 if (!updater.received(up.data, up.n, now)) link.received(up.data, up.n, -70, 9.5f, now);
             }
         }

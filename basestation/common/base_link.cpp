@@ -172,6 +172,7 @@ const char* pageCommand(unsigned c) {
     case gate::kCmdCalibrate: return "the calibration step";
     case gate::kCmdRestart: return "the restart";
     case gate::kCmdFind: return "the search for a channel";
+    case gate::kCmdUnpair: return "forgetting the pair";
     default: return "a command";
     }
 }
@@ -371,7 +372,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     // while idle (a command still at once), and while no timer answers.
     // A search beside another set goes in pairs: if the first collides with
     // its packets, it makes room for the second.
-    uint32_t gap = resync_ || helloNow_ || searchAgain(nowMs) ? kPollGapMs : !linkUp(nowMs) ? kSearchGapMs : (busy(nowMs) || cmdCount_) ? kPollGapMs : kIdleGapMs;
+    uint32_t gap = resync_ || helloNow_ || searchAgain(nowMs) ? kPollGapMs : !linkUp(nowMs) ? (seeking_ ? kSeekGapMs : kSearchGapMs) : (busy(nowMs) || cmdCount_) ? kPollGapMs : kIdleGapMs;
     gap += apartMs_;
     if (polls_ && nowMs - endMs_ < gap) return 0;
     if (nowMs - holdAtMs_ < holdMs_ && nowMs - endMs_ < gap + kTurnMs) return 0;
@@ -490,6 +491,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         if (got == seal::Base::Got::Ask) {   // it started again: a hello now
             awaiting_ = false;
             endMs_ = nowMs;
+            silent_ = 0;
             helloNow_ = true;
             return;
         }
