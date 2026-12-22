@@ -471,6 +471,7 @@ void Updater::tick(uint32_t nowMs) {
     if (!onAir_ && link_.paused() && modemHas_ == want_) link_.pause(false);
     if (!onAir_ && !active() && !(want_ == air::kModulation)) want_ = air::kModulation;
     const ota::Info& i = link_.otaInfo();
+    bool up;
     switch (step_) {
     case Step::Check:
         check(nowMs);
@@ -540,9 +541,10 @@ void Updater::tick(uint32_t nowMs) {
         break;
     case Step::Confirm:
         if (link_.boot() != bootAtStep_) return fail(nowMs, "the new image restarted before it was kept");
-        if (nowMs - stepMs_ < kSettleMs || !link_.linkUp(nowMs)) break;
-        askUntilTaken(gate::kCmdOtaConfirm, nullptr, 0, nowMs);
-        if (askInfo(nowMs) && link_.otaBoot() == link_.boot() && (i.confirmed || !i.onTrial)) {
+        if (nowMs - stepMs_ < kSettleMs) break;
+        up = link_.linkUp(nowMs);
+        if (up) askUntilTaken(gate::kCmdOtaConfirm, nullptr, 0, nowMs);
+        if (up && askInfo(nowMs) && link_.otaBoot() == link_.boot() && (i.confirmed || !i.onTrial)) {
             log(nowMs, "new image kept: update done");
             step_ = Step::Done;
             link_.quiet(false);
