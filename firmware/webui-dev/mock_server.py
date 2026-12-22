@@ -96,6 +96,12 @@ settings) is in mock_detect.py; it stands in for firmware still being written, a
     curl -X POST 'http://localhost:8080/mock/detect?old=1'
     curl -X POST 'http://localhost:8080/mock/detect?fly_ms=20000'   # give up a fly-through sooner than after 3 minutes
 
+Lap times in goggles (/api/goggles, base station only) are in mock_goggles.py, which only keeps
+what it is told. An error of its radio, and a base station without it:
+
+    curl -X POST 'http://localhost:8081/mock/goggles?error=the+radio+did+not+start'
+    curl -X POST 'http://localhost:8081/mock/goggles?old=1'
+
 /mock/signal holds a seat's signal up for a while, as a drone turned on beside the timer:
 
     curl -X POST 'http://localhost:8080/mock/signal?seat=0&level=3600&s=8'
@@ -121,6 +127,7 @@ from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
 import mock_detect  # noqa: E402
 from mock_detect import Detect  # noqa: E402
+from mock_goggles import Goggles  # noqa: E402
 
 # How a base station names a command the timer never confirmed (base_link.cpp pageCommand); a seat change by its seat.
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds",
@@ -236,6 +243,8 @@ class Board:
         self.base_run = self.run   # the base station's own start: another one after it restarts
         self.session = Session()   # in the timer's RAM: gone after a restart
         self.laprf = {"client": False, "race": 0}
+        self.goggles = getattr(self, "goggles", None) or Goggles()   # in the base station's flash
+        self.old_goggles = getattr(self, "old_goggles", False)
         self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
         # gate: the command that failed last, kept until one of its kind goes through, and how many did.
         self.cmd_lost, self.cmd_error, self.cmd_failed = None, None, 0
@@ -695,6 +704,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/timer" and not b.gate:
             with b.lock:
                 self.send(200, json.dumps(b.timer_settings()))
+        elif path == "/api/goggles" and b.gate and not b.old_goggles:
+            with b.lock:
+                self.send(200, json.dumps(b.goggles.json()))
         elif path == "/api/station" and b.gate:
             with b.lock:
                 self.send(200, json.dumps(b.station()))
@@ -765,6 +777,11 @@ class Handler(BaseHTTPRequestHandler):
             b.old_detect = q.get("old", ["0"])[0] == "1"
             b.detect.fly_ms = int(q.get("fly_ms", [mock_detect.FLY_MS])[0])
             return self.send(200, f"old {b.old_detect}\n", "text/plain")
+        if path == "/mock/goggles" and b.gate:   # ?error=text or none; ?old=1: a base station without /api/goggles, ?old=0 back
+            q = parse_qs(url.query)
+            b.old_goggles = q.get("old", ["0"])[0] == "1"
+            b.goggles.error = q.get("error", [None])[0]
+            return self.send(200, "goggles mock set\n", "text/plain")
         if path == "/mock/lost" and b.gate:   # ?cmd=, or none to clear; &next=1: the next one is lost on the way
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             c, why = q.get("cmd"), q.get("refuse")
@@ -880,6 +897,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif why is None:
                     self.ota.restarted(b.offline_until)
                 return self.send(200, json.dumps({"ok": True, "waits": late})) if why is None else self.ok(False, why)
+            if path == "/api/goggles" and b.gate and not b.old_goggles:
+                why = b.goggles.change(self.form())
+                return self.ok(why is None, why or "")
             if path == "/api/station" and b.gate:
                 mode = self.form().get("wifi")
                 if mode not in ("auto", "on", "off"):

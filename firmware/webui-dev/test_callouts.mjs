@@ -779,6 +779,39 @@ const TESTS = {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);
   },
+  async "goggles: a pilot's phrase goes to the base station alone, which is told who flies where"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, tell = body => fetch(`${at}/api/goggles`, {method: "POST", body}).then(r => r.json()), has = () => fetch(`${at}/api/goggles`).then(r => r.json());
+    // Another phone's pilot is there already.
+    await until("the mock", has);
+    same("the other phone", await tell("pilot=other-1&uid=1,2,3,4,5,6"), {ok: true}); await tell("seats=,,,,,,,other-1");
+    const t = await open("goggles", {mock: i, path: "?mode=practice&quiet"}); await until("asked", () => t.js("!!gog && online() && !!st.race")); await sleep(1500);
+    same("nothing sent without a pilot of its own", (await has()).mock.asked.length, 2);
+    const ann = await t.js(`(() => { const p = addPilot("Ann"); addPilot("Bo"); pilotsChanged(); return p.id; })()`); await until("a channel", () => t.js(`prefs.seatProfiles.includes(${JSON.stringify(ann)})`)); const seat = await t.js(`prefs.seatProfiles.indexOf(${JSON.stringify(ann)})`);
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=pilots]')`)); await t.js(`document.querySelector('[data-goto=pilots]').click(); document.querySelector('[data-pmore="${ann}"]').click()`);
+    same("no card before it is used", await t.js(`$("gogbox").textContent`), "");
+    await t.js(`document.querySelector("[data-gog=add]").click()`); const phrase = "sju & sjö = 7";
+    await t.js(`{ const f = $("gogform"), x = f.querySelector("input"); x.value = ${JSON.stringify(phrase)}; x.dispatchEvent(new Event("change", {bubbles: true})); renderPilots(); gogBusy = true; setTimeout(() => { gogBusy = false; }, 700); f.requestSubmit(); }`);
+    await until("the phrase there, also sent while the page sends something itself", async () => (await has()).mock.given[ann] === phrase); await until("the buttons", () => t.js(`!!document.querySelector("[data-gog=test]")`));
+    same("the pilot keeps the name", await t.js(`profile(${JSON.stringify(ann)}).name`), "Ann"); same("the phrase is not in the browser", await t.js(`JSON.stringify({...localStorage, ...sessionStorage}).includes("sju")`), false);
+    const seats = id => Array.from({length: 8}, (_, i) => i === 7 ? "other-1" : i === seat ? id : null), names = (what, id) => until(what, async () => JSON.stringify((await has()).seats) === JSON.stringify(seats(id)));
+    await names("Ann named, the other phone's pilot left alone", ann); same("the page's lap limits", await t.js("[prefs.minLap, prefs.maxLap]"), await has().then(x => [x.min_lap, x.max_lap]));
+    await t.js(`document.querySelector("[data-gog=test]").click()`); await until("the test", async () => (await has()).mock.asked.some(x => x.test && x.pilot === ann)); await until("no more", () => t.js("!gogBusy"));
+    await t.js(`document.querySelector('[data-gogrow][data-d="1"]').click(); document.querySelector('[data-gogrow][data-d="1"]').click()`); await until("two lines down", async () => (await has()).row === 6);
+    await until("all sent", () => t.js("!gogBusy && !gogDo.size")); const calm = (await has()).mock.asked.length; await sleep(2000); same("nothing sent while nothing changes", (await has()).mock.asked.length, calm);
+    // Practice stopped and resumed, a new session, and a lap taken out.
+    await t.js("stopSession()"); await names("nobody while Practice is stopped", null); await t.js("stopSession()"); await names("Ann again", ann);
+    await t.js(`location.hash = ""; mode = "practice"; view = "timing"; renderTiming(); $("p-sessbtn").click()`); await until("a new session", async () => (await has()).mock.asked.some(x => x.fresh === ann));
+    await t.js(`{ const t0 = timerNow(); addPasses([[0, 0], [1, 9000], [2, 15000]].map(([n, ms]) => ({boot: boot(), seat: ${seat}, ms: Math.round(t0) + 100 + ms, peak: 0}))); prefs.session.from = Math.round(t0); flownOf = null; takeOut([\`${seat}:\${Math.round(t0) + 9100}\`], true); }`);
+    await until("the best that is left", async () => (await has()).mock.best[ann] === 15000);
+    // The minimum lap, a race with heats, and a radio that failed.
+    await t.js(`{ prefs.minLap = 5000; savePrefs(); }`); await until("the minimum lap", async () => (await has()).min_lap === 5000);
+    await t.js("setHeats(2)"); const up = await t.js(`heatWho(prefs.heatNext)[Object.keys(heatWho(prefs.heatNext))[0]].id`), where = await t.js(`+Object.keys(heatWho(prefs.heatNext))[0]`);
+    await t.js(`{ mode = "race"; startRace(false); }`); await until("only who flies in this heat", async () => { const x = (await has()).seats; return await t.js("inRound()") && x[where] === (up === ann ? ann : null) && x.filter(y => y === ann).length === +(up === ann) && x[7] === "other-1"; });
+    await fetch(`${at}/mock/goggles?error=${encodeURIComponent("the radio did not start")}`, {method: "POST"}); await t.js(`location.hash = "settings"`); await until("its error", () => t.js(`$("gogbox")?.querySelector(".bad")?.textContent === "The radio did not start"`));
+    await t.js(`setGog({pilot: ${JSON.stringify(ann)}, forget: 1})`); await until("forgotten", async () => !(await has()).pilots.includes(ann));
+    // Older firmware, and the timer itself: no button.
+    await fetch(`${at}/mock/goggles?old=1`, {method: "POST"}); await t.js("gog = null"); await until("none", () => t.js("gog === false")); await t.js(`pilotOpen = ${JSON.stringify(ann)}; renderPilots()`); same("no button", await t.js(`[!!document.querySelector("[data-clip=remove]"), !!document.querySelector("[data-gog]")]`), [true, false]);
+  },
   async "a session of 40 rounds: those the timer no longer keeps count, and where they are missing it is said"() {
     const t = await open("forty", {mock: serve(), path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st.race")); await until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)"));
     // One lap each round, for whoever flies channel 1 and 2: the quickest in round 1, an even quicker one in the discarded round 2.
