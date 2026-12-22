@@ -1304,7 +1304,8 @@ const sec = ms => ms ? (ms / 1000).toFixed(2) : "–";
 const sec1 = ms => (ms / 1000).toFixed(1);
 function clockParts(ms) { ms = Math.max(0, ms); const m = Math.floor(ms / 60000), s = Math.floor(ms % 60000 / 1000), d = Math.floor(ms % 1000 / 100); return [`${m}:${String(s).padStart(2, "0")}`, `.${d}`]; }
 const mmss = ms => clockParts(ms).join("");
-const best3Of = laps => { let b = 0; for (let i = 2; i < laps.length; i++) { const s = laps[i] + laps[i - 1] + laps[i - 2]; if (!b || s < b) b = s; } return b; };
+const fast3 = laps => laps.length < 3 ? 0 : laps.slice().sort((a, b) => a - b).slice(0, 3).reduce((a, b) => a + b);
+const best3Of = laps => { let b = 0; for (let i = 2; i < laps.length; i++) { const l = laps.slice(i - 2, i + 1), s = l[0] + l[1] + l[2]; if (l.every(Boolean) && (!b || s < b)) b = s; } return b; };   // in a row: a 0 is the start of a new run
 const avgOf = laps => laps.length ? laps.reduce((a, b) => a + b, 0) / laps.length : 0;
 // ---------- pilots, channels and heats ----------
 // Everyone saved here is a person (prefs.profiles), and `here` says who flies today. In Practice each of them has a
@@ -1516,7 +1517,7 @@ function pushSeats() {
 async function toPractice() {
   if (!st?.slots || !online() || racing()) return;
   const good = await sendSeats(() => jobsFor(practiceSeats()));
-  if (prefs.raced) { if (good) prefs.raced = null; else Object.assign(prefs.raced, {on: seatsOn(), at: Date.now()}); savePrefs(); seatsMoved(); }
+  if (prefs.raced) { if (good) { prefs.raced = null; noteOwners(); } else Object.assign(prefs.raced, {on: seatsOn(), at: Date.now()}); savePrefs(); seatsMoved(); }
 }
 // The race's. True when the timer has them.
 async function toRace() {
@@ -1524,7 +1525,7 @@ async function toRace() {
   if (!own) prefs.raced = {bare: prefs.raced?.bare || bareSeats(), was: prefs.raced?.was || seatsOn(), on: use, at: Date.now()};
   noteOwners(); savePrefs();
   const good = await sendSeats(() => jobsFor(use));
-  if (prefs.raced) { if (good && own) prefs.raced = null; else Object.assign(prefs.raced, {on: seatsOn(), at: Date.now()}); savePrefs(); }
+  if (prefs.raced) { if (good && own) { prefs.raced = null; noteOwners(); } else Object.assign(prefs.raced, {on: seatsOn(), at: Date.now()}); savePrefs(); }
   return good;
 }
 
@@ -1564,18 +1565,19 @@ function finalWho() {
   for (const r of late) put(r, on.find(k => !who[k]), {moved: true});
   return who;
 }
-// Who had which channel in Practice, since the timer started: laps already flown stay with who flew them.
+// Who had which channel in Practice, since the timer started: laps already flown stay with who flew them. While the
+// timer has the channels of a race with heats, they are nobody's (null) but in a round.
 function noteOwners() {
-  const b = boot(), s = [...prefs.seatProfiles]; if (b == null) return;
+  const b = boot(), s = prefs.raced && heatsOn() ? prefs.seatProfiles.map(() => null) : [...prefs.seatProfiles]; if (b == null) return;
   const log = prefs.owned?.boot === b ? prefs.owned.log : [];
-  if (!alike(log.at(-1)?.s, s)) prefs.owned = {boot: b, log: [...log.slice(-99), {at: log.length ? Math.round(timerNow()) : 0, s}]};
+  if (!alike(log.at(-1)?.s, s)) flownOf = null, prefs.owned = {boot: b, log: [...log.slice(-99), {at: log.length ? Math.round(timerNow()) : 0, s}]};
 }
 // Whose pass this is: in a round its line-up's, else whoever had the channel. A pass on a channel without a name is
 // the first pilot's who got it after, unless they flew on another one then. "" for nobody known.
 function flownBy(x, rounds) {
   const rd = rounds.find(r => x.ms >= r.start && x.ms <= r.end), log = prefs.owned?.boot === boot() ? prefs.owned.log : [];
   if (rd?.s[x.seat]) return rd.s[x.seat].id;
-  const k = Math.max(0, log.findLastIndex(o => o.at <= x.ms)), now = log[k]?.s; if (!now) return "";
+  const k = Math.max(0, log.findLastIndex(o => o.at <= x.ms)), now = log[k]?.s; if (!now || now[x.seat] === null) return "";
   const id = now[x.seat] || log.slice(k).find(o => o.s[x.seat])?.s[x.seat] || "";
   return id && (now[x.seat] || !now.includes(id)) ? id : "";
 }
@@ -1780,7 +1782,7 @@ function practiceView() {
     const best = laps.length ? Math.min(...laps) : 0;
     if (best && (!fastest || best < fastest)) { fastest = best; fast = p; }
     total += laps.length;
-    return {p, at, laps, n: laps.length, best, best3: best3Of(laps), avg: avgOf(laps), last: laps.at(-1) || 0};
+    return {p, at, laps, n: laps.length, best, best3: best3Of(at.map(x => x.lap)), avg: avgOf(laps), last: laps.at(-1) || 0};
   });
   const key = {best: r => r.best || 1e12, best3: r => r.best3 || 1e12, laps: r => -r.n}[rankBy];
   rows.sort((a, b) => key(a) - key(b) || (a.best || 1e12) - (b.best || 1e12));
@@ -1939,7 +1941,7 @@ function sessionView(S = {...session(), format: fmtNow()}, ctx) {
   }
   for (const p of ctx ? S.rounds.some(r => r.who) ? [] : ctx.pilots : everyone()) if (by.has(p.key)) by.get(p.key).p = p; else by.set(p.key, {p, rounds: 0, top: null, laps: [], best3c: 0});
   const rows = [...by.values()].map(a => {
-    const sorted = a.laps.slice().sort((x, y) => x - y), best = sorted[0] || 0, best3 = sorted.length >= 3 ? sorted[0] + sorted[1] + sorted[2] : 0;
+    const best = a.laps.length ? Math.min(...a.laps) : 0, best3 = fast3(a.laps);
     const val = rank === "laps" ? (a.top?.n ? a.top : null) : rank === "best" ? best || null : rank === "best3c" ? a.best3c || null : best3 || null;
     return {p: a.p, rounds: a.rounds, best, laps: a.laps.length, val};
   });
@@ -2459,7 +2461,8 @@ function raceLaps(who) {
     isFast = isFast || !sess && r.isFast;
   }
   p ||= (sess ? everyone() : roundPilots(one)).find(x => x.key === who);
-  return p && {r: {p, n: all.length, best: all.length ? Math.min(...all) : 0, avg: avgOf(all), best3, isFast}, items};
+  const any = fmtNow().rank === "best3";   // what the session is ranked by: any three laps
+  return p && {r: {p, n: all.length, best: all.length ? Math.min(...all) : 0, avg: avgOf(all), best3: any ? fast3(all) : best3, any, isFast}, items};
 }
 
 // ---------- practice view ----------
@@ -2681,7 +2684,7 @@ function drawSheet() {
   box.innerHTML = `<div class="psheet ${fresh ? "in" : ""}"><div class="sh" role="dialog" aria-modal="true" aria-label="${esc(r.p.name)}'s laps">
     <div class="sh-grab"></div>
     <div class="sh-head" style="${hue(r.p.seat)}">${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b><small class="t">${r.p.mhz} MHz</small><button class="x" data-pact="close" aria-label="Close">✕</button></div>
-    <div class="sh-stats"><span>Laps<b class="t">${r.n}</b></span><span>Best<b class="t ${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span><span>Average<b class="t">${sec(r.avg)}</b></span><span>Best 3<b class="t">${r.best3 ? sec(r.best3) : "–"}</b></span></div>
+    <div class="sh-stats"><span>Laps<b class="t">${r.n}</b></span><span>Best<b class="t ${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span><span>Average<b class="t">${sec(r.avg)}</b></span><span>${r.any ? "Best 3" : "3 in a row"}<b class="t">${r.best3 ? sec(r.best3) : "–"}</b></span></div>
     <ul class="lapl">${items.length ? items.slice().reverse().map(x => x.brk ? `<li class="brk">${x.brk}</li>`
       : `<li><span class="ln t">Lap ${x.n}</span><span class="ln t">P${x.pos}</span><span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>`).join("")
       : `<li class="brk">No laps yet.</li>`}</ul></div></div>`;

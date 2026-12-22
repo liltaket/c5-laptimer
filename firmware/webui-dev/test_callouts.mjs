@@ -513,6 +513,28 @@ const TESTS = {
     await go(b); await until("the late tab's answer", () => b.js("st.race.session === " + "session().session && st.race.rounds.length === 1 && !refreshing")); await sleep(500);
     same("and stays", [await a.js("prefs.heatNext"), await b.js("prefs.heatNext")], [1, 1]);
   },
+  async "Practice: three in a row are from one run, and a heat's laps after its round are nobody's"() {
+    const t = await twoPilots("runs", "?mode=practice&quiet"), fly = (seat, gaps) => t.js(`{ let ms = Math.max(Math.round(timerNow()), passes.at(-1)?.ms || 0) + 1; addPasses(${JSON.stringify(gaps)}.map(g => ({boot: boot(), seat: ${seat}, ms: ms += g, peak: 0}))); }`);
+    const stop = () => until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)")), anna = k => t.js(`practiceView().rows.find(r => r.p.name === "Anna").${k}`);
+    await stop(); await t.js("prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}");
+    await fly(0, [1000, 10000, 10000, 90000, 10000, 20000, 20000, 20000]); same("best 3", await anna("best3"), 50000);
+    same("two and one: none", await t.js("[best3Of([1000, 1000, 0, 1000]), best3Of([3, 2, 1])]"), [0, 6]);
+    // Four in two heats on the two channels; then a pass on Anna's after the round.
+    await t.js("refreshing = false; prefs.session = {boot: boot(), from: Math.round(timerNow()) + 200000, stops: []}; addPilot('Cy'); addPilot('Di'); pilotsChanged(); prefs.raceUse = [0, 1]; arrange(); setMode('race'); loop()");
+    await until("the four channels", () => t.js("!touched.size && !seatWay && seatsOn().length === 4")); same("heats", await t.js("prefs.heats.length"), 2);
+    await t.js("startRace(false)"); await until("the round", () => t.js("session().state === 'running'")); await t.js("stopRace()"); await until("its end", () => t.js("session().state === 'idle' && !raceSent"));
+    await stop(); await t.js("prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}; passes.length = 0; flownOf = null"); await fly(0, [100, 10000, 10000]);
+    same("laps after the round", await anna("n"), 0);
+    await t.js("refreshing = false; loop(); setMode('practice'); toPractice()"); await until("Practice's channels", () => t.js("!prefs.raced && seatsOn().length === 4"));
+    await stop(); await t.js("passes.length = 0; flownOf = null"); await fly(0, [0, 5000, 5000]); same("laps in Practice", await anna("n"), 2);
+  },
+  async "a pilot's laps in the race: the best three are what the session is ranked by, or in a row"() {
+    const t = await open("sheet", {mock: serve(), path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st.race")); await until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)"));
+    const sheet = rank => t.js(`(() => { const start = Math.round(timerNow()) - 90000; passes.length = 0; flownOf = null; let ms = start; addPasses([5000, 9000, 5000, 9000, 5000].map(g => ({boot: boot(), seat: 0, ms: ms += g, peak: 0})));
+      st.race = {...st.race, state: "idle", format: {...st.race.format, rank: "${rank}"}, rounds: [{n: 1, final: false, end_by: "laps", laps: 5, mins: 10, holeshot: false, min_lap_ms: 0, start, end_ms: ms}]}; roundSel = null; renderTiming();
+      document.querySelector("#rows .row").click(); return document.querySelector(".sh-stats span:last-child").textContent; })()`);
+    same("ranked by the best three", await sheet("best3"), "Best 315.00"); same("else", await sheet("best"), "3 in a row19.00");
+  },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
     for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
