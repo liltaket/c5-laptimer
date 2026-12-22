@@ -354,6 +354,19 @@ static void otherStarts() {
     m.mark();
     m.run(3000);   // past the staged start: no second green
     CHECK(m.high < 0.3);
+    // Its race over before the staged start: no green then either.
+    m.p.raceState(0, m.t);
+    m.run(3000);
+    m.p.raceStaged(m.t + 6000);
+    m.run(1000);
+    m.p.raceState(1, m.t);
+    m.run(1000);
+    m.p.raceState(0, m.t);
+    m.run(1500);
+    for (int i = 0; i < 500; ++i) {
+        m.run(kSliceMs);
+        CHECK(owner(m) == Scene::Idle && seg(m.f, 0).g == 0);
+    }
 }
 
 static void passes() {

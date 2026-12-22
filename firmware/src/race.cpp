@@ -100,6 +100,18 @@ bool begin() {
     return false;
 }
 
+// The LEDs learn that a round is staged. A stop, or LiveTime, may have ended
+// it from another task meanwhile, and told them so before this did.
+static void showStaged(uint32_t startMs) {
+    leds::raceStaged(startMs);
+    portENTER_CRITICAL(&lock);
+    const racelogic::State s = session.state();
+    const bool gone = lapRF || (s != racelogic::State::Staging && s != racelogic::State::Running &&
+                                s != racelogic::State::Finishing);
+    portEXIT_CRITICAL(&lock);
+    if (gone) leds::raceCalledOff();
+}
+
 const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
     uint32_t startMs = 0, random = esp_random();
     const char* why = nullptr;
@@ -114,7 +126,7 @@ const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
     else startMs = session.current()->startMs;
     portEXIT_CRITICAL(&lock);
     if (why) return why;
-    leds::raceStaged(startMs);
+    showStaged(startMs);
     armStart(startMs);
     ESP_LOGW(kTag, "%s starts in %lu ms", final ? "final" : "round", (unsigned long)(startMs - nowMs()));
     return nullptr;
@@ -177,7 +189,7 @@ void poll() {
     portEXIT_CRITICAL(&lock);
     after(e);
     if (e & racelogic::kStaged) {
-        leds::raceStaged(startMs);
+        showStaged(startMs);
         armStart(startMs);
         ESP_LOGW(kTag, "next round staged");
     }
