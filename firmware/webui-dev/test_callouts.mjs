@@ -583,6 +583,23 @@ const TESTS = {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);
   },
+  async "a session of 40 rounds: those the timer no longer keeps count, and where they are missing it is said"() {
+    const t = await open("forty", {mock: serve(), path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st.race")); await until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)"));
+    // One lap each round, for whoever flies channel 1 and 2: the quickest in round 1, an even quicker one in the discarded round 2.
+    await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = [0, 1]; for (const n of ["Ann", "Bo", "Cy", "Di"]) addPilot(n); savePrefs(); arrange(); passes.length = 0; flownOf = null;
+      window.ALL = []; window.show = n => { st.race = {...st.race, state: "idle", format: {...st.race.format, rank: "best"}, rounds: ALL.slice(0, n).slice(-32)}; noteRounds(); keepSession(); };
+      roundSeen = {key: sessKey(), n: 0};
+      for (let n = 1; n <= 40; n++) { const start = 1000 + n * 20000, ms = n === 1 ? 5000 : n === 2 ? 4000 : 9000 + n; addPasses([0, 1].map(seat => ({boot: boot(), seat, ms: start + ms + seat * 100, peak: 0})));
+        ALL.push({n, final: false, end_by: "laps", laps: 1, mins: 10, holeshot: false, min_lap_ms: 0, start, end_ms: start + ms + 100}); show(n); if (n === 2) discardRound(2, true); } renderTiming(); }`);
+    const look = () => t.js(`(() => { const v = sessionView(); return [v.rounds, v.rows[0].p.name, v.rows[0].best, v.rows.map(r => r.rounds).join()]; })()`);
+    const first = await t.js("lineups[sessKey()].r[1].s[0].name"), all = [39, first, 5000, "20,20,19,19"]; same("the session", await look(), all);
+    same("the CSV", await t.js(`(L => [L.length - 1, L[1].split(",").slice(0, 3).join()])(sessionCsv(sessionData()).trim().split("\\n"))`), [78, `1,0,${first}`]);
+    same("the final has the quickest", await t.js(`Object.values(finalWho()).some(p => p.name === ${JSON.stringify(first)})`), true); same("nothing missing", await t.js("lostRounds(session())"), "");
+    await t.js(`roundSel = 1; renderTiming()`); same("round 1 can be opened", await t.js(`[$("lbh").textContent, document.querySelectorAll("#rows .row").length]`), ["Round 1", 2]);
+    await t.js("roundSel = 2; renderTiming(); document.querySelector('[data-off]').click()"); same("round 2 counts again", (await look()).slice(0, 3), [40, await t.js("lineups[sessKey()].r[2].s[0].name"), 4000]);
+    // Another browser, that never saw them.
+    await t.js(`localStorage.removeItem(ARCHIVE); older.is = ""; roundSel = "session"; renderTiming()`); same("said", await t.js(`$("lbsub").querySelector(".cut").textContent`), "Rounds 1–8 are not in this browser and not counted."); same("counted", (await look())[0], 32);
+  },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
     for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
