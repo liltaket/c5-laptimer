@@ -81,8 +81,9 @@
 // in each boot (boot is a random nonzero number per start); the timer sends
 // the oldest ones newer than the poll's ack until the base has them all.
 //
-// No authentication yet: anyone who speaks this on the network id can start
-// a race. No ESP-IDF here: test/test_gate_link.cpp; the base station
+// Of itself without authentication: anyone who speaks this on the network id
+// can start a race. A pair's packets are sealed below this (seal.h).
+// No ESP-IDF here: test/test_gate_link.cpp; the base station
 // (basestation/) builds this file too.
 #pragma once
 
@@ -111,7 +112,7 @@ constexpr uint32_t kLapRFRaceForgetMs = 90000;
 // Of a time server's time in a status. Under walltime::kPageErrorMs, or a page would take over between two.
 constexpr uint32_t kNtpErrorMs = 150;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
-constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
+constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8 - 4;   // 4: a sealed packet's tag (seal.h)
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
 constexpr size_t kStatusBytes = lorapkt::kHeader + 53;   // a status, on the air
 // The longest reply, on the air: what the base station waits for. Polls

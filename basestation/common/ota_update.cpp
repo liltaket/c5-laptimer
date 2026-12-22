@@ -643,6 +643,7 @@ size_t Updater::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         else highest_ = piece + 1u;
         lastWantsAck_ = d.ackNow;
     }
+    n = link_.close(out, n, cap);
     if (n) txBusy_ = true;
     return n;
 }
@@ -653,14 +654,18 @@ void Updater::sendDone(bool ok, uint32_t nowMs) {
     txBusy_ = false;
     if (lastWantsAck_) {
         waitAck_ = true;
-        ackDueMs_ = nowMs + air::airtimeUs(want_, lorapkt::kHeader + ota::kAckBody) / 1000 + 1 + kAckTurnMs;
+        ackDueMs_ = nowMs + air::airtimeUs(want_, lorapkt::kHeader + ota::kAckBody + seal::kTagBytes) / 1000 + 1 + kAckTurnMs;
     }
 }
 
 bool Updater::received(const uint8_t* data, size_t n, uint32_t nowMs) {
+    // The type stands open in a sealed packet too; the rest is the link's.
+    if (n < lorapkt::kHeader || data[2] != lorapkt::kTypeOtaAck) return false;
+    uint8_t plain[sx::kMaxPayload];
+    size_t m;
     lorapkt::Packet pkt;
     ota::Ack a;
-    if (!lorapkt::decode(data, n, pkt) || pkt.type != lorapkt::kTypeOtaAck) return false;
+    if (!link_.open(data, n, plain, &m) || !lorapkt::decode(plain, m, pkt)) return false;
     if (!ota::decodeAck(pkt, a) || a.net != gate::kDefaultNet || a.boot != link_.boot() || !onAir_) return true;
     link_.heardUpdate(nowMs);
     if (acks_) {   // the timer's counts since its last ack (a few dozen at most: no wrap)

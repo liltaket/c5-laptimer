@@ -497,7 +497,7 @@ static void testRefused() {
     uint8_t buf[sx::kMaxPayload];
     CHECK(encodePoll(p, 0, buf, sizeof buf) == 0);
     p.argLen = kMaxArgs;
-    CHECK(encodePoll(p, 0, buf, sizeof buf) == sx::kMaxPayload);
+    CHECK(encodePoll(p, 0, buf, sizeof buf) == sx::kMaxPayload - 4);   // room for a tag (seal.h)
 
     // A packet of another type, a short one, or network 0 is not a poll.
     lorapkt::Packet pkt;

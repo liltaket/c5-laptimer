@@ -76,6 +76,7 @@
 
 #include "../../firmware/src/form.h"
 #include "../../firmware/src/gate_link.h"   // the timer's end of the link, shared
+#include "../../firmware/src/seal.h"
 #include "../../firmware/src/wall_time.h"
 
 namespace base {
@@ -100,6 +101,24 @@ constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's star
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
+constexpr unsigned kSilentPolls = 8;     // so many lost in a row: say hello (a timer that started again asks for it)
+// Another set on the same channel (only a paired link looks): the two take
+// turns. A poll heard keeps this one quiet until its reply is over; then this
+// one goes, within kApartMs, and leaves the other as much time to start after
+// its own. A poll lost may be a collision, so the next waits a random time,
+// or both would send at the same moment again and again, and after the next
+// reply there is room for another set to be heard. On a link that is just poor
+// both cost time: the wait only from the second in a row unless others are
+// there, the room once in kRoomMs. Another set holds a
+// poll up for kTurnMs at most: some air for one that never gets its turn,
+// beside one that knows no turns (an older one's).
+constexpr uint32_t kOthersMs = 5000;      // heard this recently, they are still there
+constexpr uint32_t kRoomMs = 2000;
+constexpr uint32_t kApartMs = 60;
+constexpr uint32_t kListenMs = 150;       // longer than their poll: not on top of it
+constexpr uint32_t kCollidedMs = 300;     // at most; with others there, for each poll lost in a row
+constexpr unsigned kCollidedPolls = 3;    // up to so many
+constexpr uint32_t kTurnMs = 1000;
 constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
 constexpr unsigned kPasses = 256;
 // A base station that starts during a race is given only the race's passes, so
@@ -119,7 +138,18 @@ struct StoredPass {
 
 class Link {
 public:
-    explicit Link(uint16_t net = gate::kDefaultNet) : net_(net) { setModulation(air::kModulation); }
+    explicit Link(uint16_t net = gate::kDefaultNet) : net_(net), seal_(net) { setModulation(air::kModulation); }
+
+    // The timer this link is paired with: from now on every packet is
+    // sealed (seal.h) and no other timer is heard. unpair(): any timer
+    // again, unsealed.
+    void pair(const seal::Pair& p, seal::Random random);
+    void unpair();
+    bool paired() const { return seal_.paired(); }
+    // For the update, whose packets go beside the polls (ota_update.h):
+    // sealed in place, its size or 0; opened into out.
+    size_t close(uint8_t* packet, size_t n, size_t cap);
+    bool open(const uint8_t* data, size_t n, uint8_t* out, size_t* m);
 
     // The link's modulation, which the poll timing follows.
     void setModulation(const air::Modulation& m);
@@ -308,6 +338,20 @@ private:
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     uint16_t net_;
+    seal::Base seal_;
+    unsigned silent_ = 0;    // polls lost in a row
+    bool haveOthers_ = false;
+    uint32_t othersMs_ = 0;  // when another set was heard last
+    uint32_t holdMs_ = 0, holdAtMs_ = 0;   // the others' turn: no packet for holdMs_ from holdAtMs_
+    uint32_t apartMs_ = 0;   // added to the gap after a poll lost
+    bool makeRoom_ = false;  // a poll was lost since the last reply
+    uint32_t roomAtMs_ = 0;  // when room was made last
+    void hold(uint32_t ms, uint32_t nowMs) { holdMs_ = ms, holdAtMs_ = nowMs; }
+    bool othersThere(uint32_t nowMs) const { return haveOthers_ && nowMs - othersMs_ < kOthersMs; }
+    bool searchAgain(uint32_t nowMs) const { return paired() && othersThere(nowMs) && !linkUp(nowMs) && silent_ % 2; }
+    void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);
+    bool helloNow_ = false;  // the timer asked for one
+    bool resync_ = false;    // a new session: no command until a reply tells the timer's last command number
     air::Modulation mod_;
     uint32_t replyWaitMs_ = 0, linkLostMs_ = 0;
     // the timer

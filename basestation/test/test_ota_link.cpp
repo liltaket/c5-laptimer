@@ -3,7 +3,7 @@
 // end (firmware/src/gate_link.cpp, ota_device.cpp) over a simulated air.
 // Each packet goes out on its sender's modulation and is heard only by a
 // receiver on the same one; a radio that sends hears nothing; packets can
-// be lost. The timer restarts as the platform asks: into update mode, into
+// be lost. All of it once with any timer and once with a paired one (seal.h). The timer restarts as the platform asks: into update mode, into
 // the new image, or back into the old one. The package and the key are the
 // test fixtures (firmware/test/fixtures/ota/make_fixtures.py).
 #include <stdio.h>
@@ -46,6 +46,18 @@ static uint32_t rnd() {
     static uint32_t x = 2463534242u;
     x ^= x << 13, x ^= x >> 17, x ^= x << 5;
     return x;
+}
+
+// The timer and the base station are a pair.
+static bool paired = false;
+static seal::Pair thePair() {
+    seal::Pair p;
+    p.net = 0x4711;
+    for (size_t i = 0; i < sizeof p.key; ++i) p.key[i] = (uint8_t)(3 * i + 1);
+    return p;
+}
+static void random(uint8_t* out, size_t n) {
+    while (n--) *out++ = (uint8_t)(rnd() >> 11);
 }
 
 static const uint8_t* elfId(const Bytes& image) { return image.data() + 176; }
@@ -120,6 +132,7 @@ struct Timer {
     uint16_t bootNo;
     std::unique_ptr<gate::Station> station;
     std::unique_ptr<ota::Device> device;
+    std::unique_ptr<seal::Timer> sealed;   // a paired timer's, as lora.cpp has it
     gate::State state;
     uint32_t downUntil = 0;
     int boots = 1;
@@ -131,6 +144,7 @@ struct Timer {
     }
     void start(bool updateMode, uint32_t now) {
         station.reset(new gate::Station(gate::kDefaultNet, bootNo));
+        if (paired) sealed.reset(new seal::Timer(gate::kDefaultNet)), sealed->pair(thePair(), random);
         device.reset();   // frees the old ring first
         device.reset(new ota::Device(flash, key));
         state = gate::State();
@@ -163,6 +177,18 @@ struct Timer {
         return device->fast(&m) ? m : air::kModulation;
     }
     size_t answer(const uint8_t* data, size_t n, uint8_t* out, uint32_t now) {
+        if (!sealed) return plainAnswer(data, n, out, now);
+        uint8_t plain[sx::kMaxPayload], reply[sx::kMaxPayload];
+        size_t m;
+        switch (sealed->open(data, n, plain, &m)) {
+        case seal::Timer::Got::Answer: memcpy(out, plain, m); return m;
+        case seal::Timer::Got::Packet: break;
+        default: return 0;
+        }
+        n = plainAnswer(plain, m, reply, now);
+        return n ? sealed->close(reply, n, out, sx::kMaxPayload) : 0;
+    }
+    size_t plainAnswer(const uint8_t* data, size_t n, uint8_t* out, uint32_t now) {
         state.nowMs = now;
         state.race = flash.racing ? gate::kRaceRunning : gate::kRaceStopped;
         lorapkt::Packet pkt;
@@ -228,6 +254,7 @@ struct Air {
 
     explicit Air(Timer& t) : updater(link, key), timer(t) {
         link.setModem("c5-gate-modem 6 (sx1280)");
+        if (paired) link.pair(thePair(), random);
         store.b = package;
     }
     uint32_t airMs(const air::Modulation& m, size_t n) const { return air::airtimeUs(m, n) / 1000 + 1; }
@@ -297,8 +324,7 @@ struct Air {
             size_t n = updater.poll(now, h.p.data, sizeof h.p.data);
             h.p.fromUpdate = n > 0;
             if (n) {
-                lorapkt::Packet p;
-                if (lorapkt::decode(h.p.data, n, p) && p.type == lorapkt::kTypeOtaData) ++piecesOnAir;
+                if (h.p.data[2] == lorapkt::kTypeOtaData) ++piecesOnAir;
             } else if (!anyInFlight) {
                 n = link.poll(now, h.p.data, sizeof h.p.data);
             }
@@ -391,6 +417,8 @@ static void testDeltaUpdate(unsigned loss) {
     // The link is the link's again.
     CHECK(a.updater.modemWanted() == air::kModulation && a.modem == air::kModulation && !a.link.paused());
     a.run(3000);
+    // On a poor link any one moment may be a silent one.
+    for (uint32_t end = a.now + (loss ? 10000 : 0); a.now < end && !a.link.linkUp(a.now);) a.step();
     CHECK(a.link.linkUp(a.now) && a.link.boot() == t.bootNo);
     std::string s = a.api("GET", "");
     CHECK(has(s, "\"step\":\"done\"") && has(s, "\"error\":null") && has(s, "\"part\":\"delta\""));
@@ -1111,32 +1139,36 @@ int main() {
     oldImage = load("old.bin");
     newImage = load("new.bin");
     package = load("update.c5u");
-    testDeltaUpdate(0);
-    testDeltaUpdate(25);
-    testFullUpdate();
-    testPiecePace();
-    testFastDropsMidway();
-    testNoFastLink();
-    testTimerSilentMidway();
-    testStartAfterStall();
-    testRolledBack();
-    testRefusals();
-    testCancel();
-    testKeptAfterStop();
-    testLogKept();
-    testGapInAnyStep();
-    testLastAckLost();
-    testTimerRestarts();
-    testGoesOn();
-    testStationRestarts();
-    testHoldEndsForRace();
-    testModemRestartsInFast();
-    testCommandsRefusedDuringUpdate();
-    testOnePartPackage();
-    testOwnImageBeside();
-    testOwnImageDropped();
-    testOwnImageRefused();
-    testPowerLostWhileWaiting();
+    for (bool p : {false, true}) {
+        paired = p;
+        testDeltaUpdate(0);
+        testDeltaUpdate(25);
+        testFullUpdate();
+        testPiecePace();
+        testFastDropsMidway();
+        testNoFastLink();
+        testTimerSilentMidway();
+        testStartAfterStall();
+        testRolledBack();
+        testRefusals();
+        testCancel();
+        testKeptAfterStop();
+        testLogKept();
+        testGapInAnyStep();
+        testLastAckLost();
+        testTimerRestarts();
+        testGoesOn();
+        testStationRestarts();
+        testHoldEndsForRace();
+        testModemRestartsInFast();
+        testCommandsRefusedDuringUpdate();
+        testOnePartPackage();
+        testOwnImageBeside();
+        testOwnImageDropped();
+        testOwnImageRefused();
+        testPowerLostWhileWaiting();
+        if (fails) return printf("test_ota_link: %d failed, paired %d\n", fails, p), 1;
+    }
     printf("test_ota_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

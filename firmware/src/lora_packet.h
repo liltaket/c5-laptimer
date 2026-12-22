@@ -40,6 +40,9 @@ enum Type : uint8_t {
     kTypeOtaData = 0x21,      // base -> timer: a piece of a firmware update
     kTypeOtaAck = 0x22,       // timer -> base: which pieces it holds
     kTypeOtaAckReq = 0x23,    // base -> timer: send an ack now
+    kTypeHello = 0x30,        // base -> timer: starts a session of a pair (seal.h)
+    kTypeHelloBack = 0x31,    // timer -> base: the answer
+    kTypeHelloAsk = 0x32,     // timer -> base: it has no session, please a hello
 };
 
 struct Packet {

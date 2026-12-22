@@ -60,6 +60,7 @@
 #include "rest.h"
 #include "restart.h"
 #include "saving.h"
+#include "seal.h"
 #include "sx1281.h"
 #include "timing.h"
 
@@ -149,6 +150,7 @@ int64_t startedUs, retryUs = kRetryFirstUs;   // the last start, and the wait af
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
 ota::Device* device;
+seal::Timer* sealed;   // of a paired timer: nothing unsealed is heard or said
 bool updateMode;
 constexpr uint32_t kWorkerStack = 6144;   // the inflater, SHA-512 and esp_ota_write
 float noiseSum;
@@ -398,6 +400,14 @@ void send(const uint8_t* out, size_t n) {
     }
     rxDone = false;
 }
+
+// The same for a reply or an ack, sealed if this timer is paired.
+void answerWith(uint8_t* out, size_t n) {
+    if (!sealed) return send(out, n);
+    uint8_t air[sx::kMaxPayload];
+    n = sealed->close(out, n, air, sizeof air);
+    if (n) send(air, n);
+}
 #endif
 
 // A poll for this timer: its command carried out once, and the reply sent.
@@ -432,7 +442,7 @@ bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
     portENTER_CRITICAL(&stationLock);
     size_t n = station->reply(q, s, txSeq++, out, sizeof out);
     portEXIT_CRITICAL(&stationLock);
-    send(out, n);
+    answerWith(out, n);
 #endif
     lastAnswerUs = esp_timer_get_time();
     answered = true;
@@ -461,7 +471,7 @@ bool update(const lorapkt::Packet& d) {
         uint8_t out[sx::kMaxPayload];
         ota::Ack a = device->ack(station->net(), station->boot());
         a.badCrc = (uint8_t)radio.crcErrors();   // since the start: update mode's
-        send(out, ota::encodeAck(a, txSeq++, out, sizeof out));
+        answerWith(out, ota::encodeAck(a, txSeq++, out, sizeof out));
     }
 #endif
     answered = due;
@@ -490,7 +500,22 @@ void receive() {
         shown.lastSnr = p.snrDb;
         shown.haveRssi = true;
         lorapkt::Packet d;
-        if (!lorapkt::decode(p.data, p.len, d)) continue;
+        if (sealed) {
+            uint8_t plain[sx::kMaxPayload];
+            size_t n;
+            const seal::Timer::Got what = sealed->open(p.data, p.len, plain, &n);
+#if C5LT_LORA_TX
+            if (what == seal::Timer::Got::Answer) {
+                send(plain, n);
+                answered = true;
+                lastAnswerUs = esp_timer_get_time();
+                return;   // receiving again after it
+            }
+#endif
+            if (what != seal::Timer::Got::Packet || !lorapkt::decode(plain, n, d)) continue;
+        } else if (!lorapkt::decode(p.data, p.len, d)) {
+            continue;
+        }
         ++shown.ours;
         if (update(d)) {
             if (answered) return;   // receiving again after the ack

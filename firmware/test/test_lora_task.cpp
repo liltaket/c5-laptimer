@@ -164,7 +164,19 @@ static void run(uint32_t forMs) {
     for (int64_t end = nowUs + (int64_t)forMs * 1000; nowUs < end; nowUs += 100000) lora::poll(nowUs);
 }
 
-// A poll with a command, and the timer's reply to it (none if deaf).
+// What the timer sends back to a packet, or nothing.
+static std::vector<uint8_t> hears(const uint8_t* data, size_t n) {
+    chip.sent.clear();
+    chip.packet.assign(data, data + n);
+    chip.irq |= 0x0002;
+    lora::poll(nowUs);
+    nowUs += 100000;
+    return chip.sent;
+}
+
+// A poll with a command, and the timer's reply to it (none if deaf); sealed
+// if there is a pair.
+static seal::Base* pairedBase = nullptr;
 static uint8_t seq = 0;
 static uint16_t boot = 77;   // the timer boot polls name
 static gate::Reply ask(uint8_t cmd = gate::kCmdNone, std::vector<uint8_t> args = {}, uint16_t ack = 0) {
@@ -176,17 +188,21 @@ static gate::Reply ask(uint8_t cmd = gate::kCmdNone, std::vector<uint8_t> args =
     q.cmdSeq = cmd ? ++seq : 0;
     q.argLen = (uint8_t)args.size();
     for (size_t i = 0; i < args.size(); ++i) q.args[i] = args[i];
-    uint8_t out[sx::kMaxPayload];
+    uint8_t out[sx::kMaxPayload], over[sx::kMaxPayload];
     size_t n = gate::encodePoll(q, 0, out, sizeof out);
     gate::Reply r;
-    chip.sent.clear();
     if (chip.mode != Chip::kRx) return r;
-    chip.packet.assign(out, out + n);
-    chip.irq |= 0x0002;
-    lora::poll(nowUs);
-    nowUs += 100000;
+    std::vector<uint8_t> back;
+    if (pairedBase) {
+        n = pairedBase->close(out, n, over, sizeof over);
+        back = hears(over, n);
+        CHECK(pairedBase->open(back.data(), back.size(), out, &n) == seal::Base::Got::Packet);
+        back.assign(out, out + n);
+    } else {
+        back = hears(out, n);
+    }
     lorapkt::Packet pkt;
-    CHECK(lorapkt::decode(chip.sent.data(), chip.sent.size(), pkt) && gate::decodeReply(pkt, r));
+    CHECK(lorapkt::decode(back.data(), back.size(), pkt) && gate::decodeReply(pkt, r));
     CHECK(!cmd || r.cmdAck == seq || cmd == gate::kCmdSetSlot);
     return r;
 }
@@ -336,6 +352,51 @@ static void deafChip() {
     CHECK(!strcmp(l.state, "rx") && !l.error);
 }
 
+// Paired: answers its own base station only, and the rest of the task as
+// before.
+static void random(uint8_t* out, size_t n) {
+    static uint32_t x = 88172645u;
+    while (n--) x ^= x << 13, x ^= x >> 17, x ^= x << 5, *out++ = (uint8_t)x;
+}
+static void paired() {
+    seal::Pair p;
+    p.net = 0x5A17;
+    random(p.key, sizeof p.key);
+    static seal::Timer timer(gate::kDefaultNet);
+    static seal::Base base(gate::kDefaultNet);
+    base.pair(p, random);
+    uint8_t out[sx::kMaxPayload], opened[sx::kMaxPayload];
+    size_t n;
+    // It has a session with the timer before it starts again...
+    seal::Timer before(gate::kDefaultNet);
+    before.pair(p, random);
+    n = base.hello(out, sizeof out);
+    CHECK(before.open(out, n, opened, &n) == seal::Timer::Got::Answer &&
+          base.open(opened, n, out, &n) == seal::Base::Got::Session);
+    timer.pair(p, random);
+    lora::sealed = &timer;
+    // ... which then hears nothing unsealed, and asks for a hello.
+    gate::Poll q;
+    q.net = gate::kDefaultNet;
+    q.boot = boot;
+    q.cmd = gate::kCmdRaceStart;
+    q.cmdSeq = ++seq;
+    q.argLen = 2;
+    n = gate::encodePoll(q, 0, out, sizeof out);
+    CHECK(hears(out, n).empty() && !race::active() && chip.mode == Chip::kRx);
+    n = base.close(out, n, opened, sizeof opened);
+    std::vector<uint8_t> back = hears(opened, n);
+    CHECK(!race::active() && base.open(back.data(), back.size(), out, &n) == seal::Base::Got::Ask);
+    n = base.hello(out, sizeof out);
+    back = hears(out, n);
+    CHECK(base.open(back.data(), back.size(), out, &n) == seal::Base::Got::Session && chip.mode == Chip::kRx);
+    pairedBase = &base;
+    CHECK(ask().boot == boot);
+    CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::None && race::active());
+    ask(gate::kCmdRaceStop);
+    CHECK(!race::active());
+}
+
 // Update mode takes no other command, and ends by itself, also when the
 // radio does not start.
 static void updateMode() {
@@ -365,6 +426,7 @@ int main() {
     refusals();
     startsInRace();
     deafChip();
+    paired();
     updateMode();
     printf("test_lora_task: %d checks, %d failed\n", checks, fails);
     return fails != 0;

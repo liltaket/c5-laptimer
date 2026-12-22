@@ -64,9 +64,49 @@ void Link::setModem(const char* info) {
 
 void Link::setModulation(const air::Modulation& m) {
     mod_ = m;
-    uint32_t maxAirMs = air::airtimeUs(m, gate::kLongestReply) / 1000 + 1;
+    uint32_t maxAirMs = air::airtimeUs(m, gate::kLongestReply + (paired() ? seal::kTagBytes : 0)) / 1000 + 1;
     replyWaitMs_ = maxAirMs + kReplyTurnMs;
     linkLostMs_ = 4 * (2 * maxAirMs + kReplyTurnMs) > kLinkLostMs ? 4 * (2 * maxAirMs + kReplyTurnMs) : kLinkLostMs;
+}
+
+void Link::pair(const seal::Pair& p, seal::Random random) {
+    seal_.pair(p, random);
+    silent_ = 0;
+    if (cmdCount_) cmds_[0].seq = 0;   // numbered anew: the timer may have had another base station
+    setModulation(mod_);   // the replies are longer
+}
+
+void Link::unpair() {
+    seal_.unpair();
+    resync_ = helloNow_ = false;
+    setModulation(mod_);
+}
+
+// Another set's packet, or noise. The type stands open in every version.
+void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
+    ++foreign_;
+    if (!paired() || n < lorapkt::kHeader || data[0] != lorapkt::kMagic) return;
+    haveOthers_ = true;
+    othersMs_ = nowMs;
+    const bool asks = data[2] == lorapkt::kTypeGatePoll || data[2] == lorapkt::kTypeHello;
+    hold((asks ? replyWaitMs_ : 0) + random() % kApartMs, nowMs);
+}
+
+size_t Link::close(uint8_t* packet, size_t n, size_t cap) {
+    if (!paired() || !n) return n;
+    uint8_t sealed[sx::kMaxPayload];
+    const size_t m = seal_.close(packet, n, sealed, sizeof sealed);
+    if (m > cap) return 0;
+    memcpy(packet, sealed, m);
+    return m;
+}
+
+bool Link::open(const uint8_t* data, size_t n, uint8_t* out, size_t* m) {
+    if (paired()) return seal_.open(data, n, out, m) == seal::Base::Got::Packet;
+    if (n > sx::kMaxPayload) return false;
+    memcpy(out, data, n);
+    *m = n;
+    return true;
 }
 
 void Link::countDirections(const gate::Reply& r) {
@@ -91,6 +131,12 @@ void Link::countDirections(const gate::Reply& r) {
 void Link::lostPoll(uint32_t nowMs) {
     awaiting_ = false;
     endMs_ = nowMs;
+    ++silent_;
+    if (paired()) {
+        makeRoom_ = true;
+        const unsigned times = !othersThere(nowMs) ? silent_ > 1 : silent_ < kCollidedPolls ? silent_ : kCollidedPolls;
+        apartMs_ = searchAgain(nowMs) ? kListenMs + random() % kApartMs : times ? random() % (kCollidedMs * times) : 0;
+    }
     ++lost_;
     lossBits_ = (lossBits_ << 1) | 1;
     if (lossSeen_ < 32) ++lossSeen_;
@@ -323,8 +369,26 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     }
     // The next poll as soon as the last is answered or given up; slower
     // while idle (a command still at once), and while no timer answers.
-    uint32_t gap = !linkUp(nowMs) ? kSearchGapMs : (busy(nowMs) || cmdCount_) ? kPollGapMs : kIdleGapMs;
+    // A search beside another set goes in pairs: if the first collides with
+    // its packets, it makes room for the second.
+    uint32_t gap = resync_ || helloNow_ || searchAgain(nowMs) ? kPollGapMs : !linkUp(nowMs) ? kSearchGapMs : (busy(nowMs) || cmdCount_) ? kPollGapMs : kIdleGapMs;
+    gap += apartMs_;
     if (polls_ && nowMs - endMs_ < gap) return 0;
+    if (nowMs - holdAtMs_ < holdMs_ && nowMs - endMs_ < gap + kTurnMs) return 0;
+
+    auto sent = [&](size_t n) {
+        awaiting_ = true;
+        sentDone_ = false;
+        if (polls_) cycleMs_ = nowMs - sentMs_;
+        sentMs_ = nowMs;
+        ++polls_;
+        helloNow_ = false;
+        return n;
+    };
+    // In silence every kSilentPolls-th packet is a hello, should the two ends
+    // ever hold different sessions. On a poor link this one still holds.
+    if (paired() && (seal_.needsHello() || (silent_ && silent_ % kSilentPolls == 0)))
+        return sent(seal_.hello(out, cap));
 
     if (olderDue(nowMs)) passesFromStart();
     gate::Poll p;
@@ -333,7 +397,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     p.ack = lastId_;
     // Commands wait for the first reply: it tells which sequence numbers the
     // timer has already used.
-    if (cmdCount_ && boot_) {
+    if (cmdCount_ && boot_ && !resync_) {
         Cmd& c = cmds_[0];
         if (!c.seq) {
             // Not the number the timer names in its last refusal, which
@@ -347,15 +411,10 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         p.argLen = c.argLen;
         memcpy(p.args, c.args, c.argLen);
     }
-    size_t n = gate::encodePoll(p, seq_, out, cap);
+    size_t n = close(out, gate::encodePoll(p, seq_, out, cap), cap);
     if (!n) return 0;
     ++seq_;
-    awaiting_ = true;
-    sentDone_ = false;
-    if (polls_) cycleMs_ = nowMs - sentMs_;
-    sentMs_ = nowMs;
-    ++polls_;
-    return n;
+    return sent(n);
 }
 
 bool Link::olderDue(uint32_t nowMs) const {
@@ -415,12 +474,39 @@ const StoredPass* Link::pass(uint32_t n) const {
 
 void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs) {
     nowMs = latest(nowMs);
+    uint8_t plain[sx::kMaxPayload];
+    size_t m;
+    if (paired()) {
+        const seal::Base::Got got = seal_.open(data, n, plain, &m);
+        if (got == seal::Base::Got::Session) {   // the first poll in it goes now
+            awaiting_ = false;
+            endMs_ = nowMs;
+            silent_ = 0;
+            // After a moment's silence the numbers go on: nobody else can have
+            // had the timer, and one that started again has a new boot number.
+            resync_ = !replies_ || nowMs - lastReplyMs_ >= kCmdExpireMs;
+            return;
+        }
+        if (got == seal::Base::Got::Ask) {   // it started again: a hello now
+            awaiting_ = false;
+            endMs_ = nowMs;
+            helloNow_ = true;
+            return;
+        }
+        if (got != seal::Base::Got::Packet) return hearOthers(data, n, nowMs);
+        data = plain, n = m;
+    }
     lorapkt::Packet pkt;
     gate::Reply r;
-    if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_) {
-        ++foreign_;
-        return;
+    if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_)
+        return hearOthers(data, n, nowMs);
+    silent_ = 0;
+    apartMs_ = 0;
+    if (othersThere(nowMs) || (makeRoom_ && nowMs - roomAtMs_ >= kRoomMs)) {   // their poll is heard once it is over
+        roomAtMs_ = nowMs;
+        hold(kApartMs + air::airtimeUs(mod_, gate::kPollBytes + seal::kTagBytes) / 1000 + kReplyTurnMs, nowMs);
     }
+    makeRoom_ = false;
     if (awaiting_) {
         lossBits_ <<= 1;
         if (lossSeen_ < 32) ++lossSeen_;
@@ -481,6 +567,13 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         }
     }
     race_ = r.race;
+    if (resync_) {
+        // Another base station may have had the timer meanwhile: a command
+        // it has not confirmed gets a number it has not seen.
+        resync_ = false;
+        nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
+        if (cmdCount_ && cmds_[0].seq != r.cmdAck) cmds_[0].seq = 0;
+    }
     if (cmdCount_ && cmds_[0].seq && r.cmdAck == cmds_[0].seq) {
         Cmd done = cmds_[0];
         popCommand();
