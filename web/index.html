@@ -73,7 +73,9 @@
          A new run starts the numbers again: ask from 0.
          The timer alone also has scan and scanning (its 5.8 GHz receiver) and safe_mode (true: the start
          before failed, so nothing scans, slots is null, and LoRa and GPS are off; left out by older firmware).
-    POST /api/cmd   cmd=start[&delay=ms][&final=1&laps=N] (no delay: the format's random one) | cmd=stop |
+    POST /api/cmd   cmd=start[&delay=ms][&final=1&laps=N][&by=] (no delay: the format's random one;
+                      by: not after this time on the timer's clock) | cmd=stop[&start=] (only the round that
+                      starts then) |
                     cmd=format&<any format field> (not while a round runs) | cmd=session (forget the rounds) |
                     cmd=slot&seat=0-7&on=0|1&mhz=&t=[&g=0-89] |
                     cmd=power[&charge=0|1][&max_ma=256-1024][&full_mv=4000-4208] |
@@ -2014,13 +2016,17 @@ async function startRace(final) {
   planRound(final);
   const local = session().local, ms = planStartCall(final, fmtNow()) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
   const delay = ms != null ? `&delay=${ms}` : "";   // no call and no older timer: the timer draws
+  // Not carried out after the page has given it up: the last moment for it, on the timer's clock, which wraps at 2^32.
+  const by = st.timer.now != null ? `&by=${Math.round(timerNow() + RACE_SENT_MS) % 2 ** 32}` : "";
   if (local) lastRace = null;
-  raceCommand(`cmd=start${!local && final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start"});
+  raceCommand(`cmd=start${!local && final ? `&final=1&laps=${finalLaps}` : ""}${delay}${by}`, {act: "start"});
   if (view === "timing") renderTiming();
 }
 function stopRace(act = "stop") {
   if (startWait) { dropStart(); if (!inRound()) return; }   // a round that someone else started meanwhile is stopped as well
-  raceCommand("cmd=stop", {act});
+  // It names its round, so that one held up on its way spares the next; not one the timer has not told of yet, nor a countdown.
+  const S = session(), cur = S.rounds.at(-1);
+  raceCommand(`cmd=stop${busyState(S.state) && cur && !cur.pending && !S.local ? `&start=${cur.start}` : ""}`, {act});
 }
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
 function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff) {

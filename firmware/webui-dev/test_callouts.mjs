@@ -247,7 +247,7 @@ const TESTS = {
   },
   async "start call: a latest delay of 1 is true, and of 0 there is only the tone"() {
     const t = await racer("one", {min: 0, max: 1}); await t.js("startRace(false)"); const times = await tone(t); same("said", times[0][0], "In less than 1."); inTime(times, 1);
-    const o = await racer("nodelay", {min: 0, max: 0}); await o.js("startRace(false)"); same("heard and tone", (await tone(o)).map(x => x[0]), ["tone"]); same("sent", await o.js("SENT"), ["cmd=start"]);
+    const o = await racer("nodelay", {min: 0, max: 0}); await o.js("startRace(false)"); same("heard and tone", (await tone(o)).map(x => x[0]), ["tone"]); same("sent", await o.js("SENT.map(x => x.replace(/&by=\\d+$/, ' in time'))"), ["cmd=start in time"]);
   },
   async "start call: earliest delay 0, the longest wait is still less than the number"() {
     const t = await racer("zero", {min: 0, max: 5, random: 0.9999}); await t.js("startRace(false)"); const times = await tone(t);
@@ -269,7 +269,7 @@ const TESTS = {
   },
   async "start call: callouts off, only the tone after the timer's own delay"() {
     const t = await racer("off"); await t.js("prefs.callouts.on = false; startRace(false)");
-    same("heard and tone", (await tone(t)).map(x => x[0]), ["tone"]); same("sent", await t.js("SENT"), ["cmd=start"]);
+    same("heard and tone", (await tone(t)).map(x => x[0]), ["tone"]); same("sent", await t.js("SENT.map(x => x.replace(/&by=\\d+$/, ' in time'))"), ["cmd=start in time"]);
   },
   async "a round stopped just as it starts: the next, with the same number, is called and has its tone"() {
     const t = await racer("again", {random: 0}); await t.js("startRace(false)"); await until("staged", () => t.js("session().state === 'staged'"));
@@ -556,6 +556,7 @@ const TESTS = {
     await t.js(`{ const real = fetch; window.HOLD = /cmd=start/; window.HELD = 0; window.GIVEN = 0; window.fetch = (u, o) => !HOLD?.test(o?.body || "") ? real(u, o) : (HELD++, new Promise((_, no) => o.signal?.addEventListener("abort", () => { GIVEN++; no(o.signal.reason); }))); }`);
     await press("[data-act=start]"); await until("the request", () => t.js("HELD === 1")); await until("the page to say so", () => t.js("!raceSent"), 12000);
     same("given up", [await t.js("GIVEN"), await t.js("!$('toast').hidden"), await main()], [1, true, "Start round 1"]);
+    await t.js("HOLD = null; window.LATE = null; api('/api/cmd', SENT.at(-1)).catch(e => { LATE = e.message; }); 0"); await until("its answer, had it come through now", () => t.js("LATE")); same("too late for the timer", [await t.js("LATE"), await t.js("SENT.at(-1).replace(/\\d+/, 'T')")], ["the start came too late", "cmd=start&by=T"]);
     await t.js(`HOLD = null; command("cmd=start&delay=4000")`); await until("the round that came through all the same", async () => await main() === "Cancel start");
     await press("[data-act=abort]"); await until("idle", () => t.js("session().state === 'idle' && !raceSent && st.race.rounds.length === 0"));
     // The race's channels hang: Start can be called off, and does not go out later.
@@ -572,6 +573,22 @@ const TESTS = {
     // A fault among the channels blocks nothing after it.
     await t.js(`sendSeats(() => { throw Error("a fault") }).catch(() => {}); 0`); await sleep(100);
     await press("[data-act=start]"); await until("the round", () => t.js("st.race.state === 'running'"));
+  },
+  async "a stop names its round: held up on its way it spares the next, on the timer's page and the base station's"() {
+    await Promise.all([[], ["--gate"]].map(async args => {
+      const t = await racer(args.length ? "latestopgate" : "latestop", {args, min: 0, max: 0}), at = args.length ? "base station" : "timer", runs = n => until(`round ${n}`, () => t.js(`st.race.state === "running" && st.race.rounds.length === ${n}`));
+      await t.js("startRace(false)"); await runs(1); const first = await t.js("st.race.rounds[0].start");
+      await t.js("HOLDS.stop()"); await until("its end", () => t.js("st.race.state === 'idle' && !raceSent")); same(`${at}: names it`, await t.js("SENT.at(-1)"), `cmd=stop&start=${first}`);
+      await t.js("startRace(false)"); await runs(2); await t.js(`LATE = ""; FAILED = st.cmd?.failed || 0; raceCommand("cmd=stop&start=${first}", {act: "stop"})`);
+      await until(`${at}: why not`, () => t.js(args.length ? "st.cmd.failed > FAILED && /another round has started since/.test($('panel').textContent)" : "!$('toast').hidden && /another round has started since/.test($('toast').textContent)"));
+      await until("Hold to stop again", () => t.js("!!$('panel').querySelector('[data-hold=stop]:enabled')")); same(`${at}: it runs on`, await t.js("st.race.state"), "running");
+      await t.js("HOLDS.stop()"); await until("the second's end", () => t.js("st.race.state === 'idle' && !raceSent"));
+      // A countdown is not a round: its stop names none, and stops also the round it turns into.
+      await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=0&delay_max=0&auto=30")`); await until("auto-start", () => t.js("fmtNow().auto === 30")); await t.js("startRace(false)");
+      await until("the countdown", () => t.js("session().state === 'waiting'"), 40000); await t.js("document.querySelector('#panel [data-act=abort]').click()"); await until("it stopped", () => t.js("st.race.state === 'idle'")); same(`${at}: the countdown's stop`, await t.js("SENT.at(-1)"), "cmd=stop");
+      // A round the timer has not told of yet has no start to name.
+      await t.js("st.timer.race = 1; st.race.state = 'idle'; SENT.length = 0; stopRace('abort')"); same(`${at}: a round not told of yet`, await t.js("SENT"), ["cmd=stop"]);
+    }));
   },
   async "a timer that restarts by itself: said, a clean board, and the laps under Earlier sessions"() {
     const t = await racer("restart", {min: 0, max: 0}), cut = () => t.js(`fetch("/mock/safe?on=0", {method: "POST"}).then(() => 1)`), card = () => t.js("alerts().find(x => x.id === 'restarted')?.text ?? null");

@@ -144,6 +144,11 @@ def lost_text(what, why, seat=""):
     return f"the timer refused {name}: {why}" if why else f"the timer did not confirm {name}"
 
 
+def clock_time(text):
+    """A time on the timer's clock, as race_json.cpp clockTime."""
+    return text.isascii() and text.isdigit() and len(text) <= 10 and int(text) < 1 << 32
+
+
 class Pilot:
     def __init__(self, rng, lap_s, floor, peak):
         self.rng = rng
@@ -902,6 +907,15 @@ class Handler(BaseHTTPRequestHandler):
                 return False, "a LapRF client (LiveTime) runs a race"
             if se.busy():
                 return False, "a round is staged or running"
+            by = f.get("by")   # as race_json.cpp startBy
+            if by is not None:
+                if not clock_time(by):
+                    return False, "by must be a time on the timer's clock"
+                left = (int(by) - b.now_ms() + (1 << 31)) % (1 << 32) - (1 << 31)
+                if left < 0:
+                    return False, "the start came too late"
+                if left > 30000:
+                    return False, "the start's time does not fit the timer's clock: press Start again"
             d = f.get("delay")
             delay = se.delay_for(b.rng.randrange(1 << 30)) if d is None else int(d) if d.isdigit() else -1
             final = f.get("final") == "1"
@@ -910,6 +924,13 @@ class Handler(BaseHTTPRequestHandler):
                 return False, "delay must be 0-60000 ms, a final's laps 1-50"
             return True, ""
         if what == "stop":
+            start = f.get("start", "")   # of the round it is for, as race_json.cpp stopStart
+            if clock_time(start) and se.busy() and se.rounds[-1]["start"] != int(start):
+                why = "another round has started since"
+                if not b.gate:
+                    return False, why
+                b.losing.append((time.monotonic() + 0.3, what, lost_text(what, why, "")))   # the timer says it over the radio
+                return True, ""
             se.stop(b.now_ms())
             return True, ""
         if se.busy():   # format and session wait for the round
