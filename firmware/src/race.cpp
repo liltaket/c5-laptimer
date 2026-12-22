@@ -109,9 +109,7 @@ bool begin() {
 static void showStaged(uint32_t startMs) {
     leds::raceStaged(startMs);
     portENTER_CRITICAL(&lock);
-    const racelogic::State s = session.state();
-    const bool gone = lapRF || (s != racelogic::State::Staging && s != racelogic::State::Running &&
-                                s != racelogic::State::Finishing);
+    const bool gone = lapRF || !session.busy();
     portEXIT_CRITICAL(&lock);
     if (gone) leds::raceCalledOff();
 }
