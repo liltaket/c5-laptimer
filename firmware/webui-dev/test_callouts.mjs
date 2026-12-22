@@ -286,7 +286,7 @@ const TESTS = {
   },
   async "auto-start with heats: the next heat is named once"() {
     const t = await open("heats", {mock: serve(), path: "?mode=race"}); await t.tap();
-    await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.parked = {}; for (const n of "Anna Erik Tim Leo Sara Jonas Maja Olle".split(" ")) addPilot(n); savePrefs(); arrange(); }`);
+    await t.js(`{ prefs.profiles = []; prefs.heats = [{}]; prefs.raceUse = [0, 1, 3, 6]; for (const n of "Anna Erik Tim Leo Sara Jonas Maja Olle".split(" ")) addPilot(n); savePrefs(); arrange(); }`);
     await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=11")`);
     await sleep(800); await t.clear(); await t.js("startRace(false)");
     await until("the second start", async () => (await t.js("TIMES")).filter(x => x[0] === "tone").length > 1, 50000);
