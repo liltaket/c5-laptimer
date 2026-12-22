@@ -50,15 +50,17 @@
                 command the timer never confirmed or refused, named, until one of its kind goes through)},
           detect: pass detection (firmware/src/detect_json.h); left out by older firmware, null until
                 the timer has published its seats (levels in LapRF units, 64 per dB):
-                {linked (no seat has its own settings), auto, adapt, sens (a pass starts this far under
-                 the seat's peak), drop (and ends this far under that),
-                 seats: [{own, auto, adapt, sens, drop (its own set), enter, exit, floor (quiet level),
-                          peak (null while not known), cal: "idle" | "floor" | "fly" | "done" | "failed",
-                          cal_at (ms on the timer's clock, null since a restart), a new frequency or gain
-                          forgets the seat's calibration,
-                          cal_err: "signal" | "timeout" | null}]},
-                enter is never above the slot's t while the peak is only learned from passes, not calibrated or typed in
-          passes: [{n, boot, id, seat, ms, peak, conf (0-100, newer firmware)}] numbered above N (the timer keeps 512,
+                {mode: "manual" (a pass starts at the slot's t and ends drop under it) | "auto" (nothing to set) |
+                 "tuned" (as auto, but a fly-through tells how strong a pass is), linked (no seat has its own settings),
+                 adapt (that follows the passes), sens (how far under it a pass may be; both tuned only), drop (manual only),
+                 seats: [{state: "ok" | "learning" (its first passes are held back until they are sure, and come late with
+                          the times they happened) | "unsure" (passes it cannot sort out) | null (no readings),
+                          held (passes held back), own, adapt, sens (its own set), enter (manual: the trigger, else the
+                          lowest top that counts, null while learning), exit (manual only), floor (quiet level),
+                          peak (its passes' usual top, null while not known), cal: "idle" | "fly" | "done" | "failed" (no
+                          fly-through came), cal_at (ms on the timer's clock, null since a restart); a new frequency or
+                          gain forgets the fly-through}]},
+          passes: [{n, boot, id, seat, ms, peak}] numbered above N, one held back with a higher n than later ones (the timer keeps 512,
                 the base station 256; at most 32 or 64 an answer), next,
           race: the timer's session of rounds (null from an older timer; over the gate link
                 it can lag a second or two, and is null until it is read: race_mode is then
@@ -84,10 +86,9 @@
                     cmd=poweroff (only on battery) |
                     cmd=restart (the timer, after 1 s; not in a round or an update; with safe_mode, over
                       the gate link with resting, and not while passes wait) |
-                    cmd=detect[&linked=1][&auto=0|1][&adapt=0|1][&sens=][&drop=] (the shared settings) |
-                    cmd=detect&seat=N[&own=0|1][&auto=][&adapt=][&sens=][&drop=][&peak=] (a seat's own) |
-                    cmd=calibrate&seat=N|all&step=floor|fly|cancel (floor and fly on seats that are on and
-                      not in a race; floor goes on to fly by itself, and fly alone keeps the quiet level)
+                    cmd=detect[&mode=] (not in a race)[&linked=1][&adapt=0|1][&sens=][&drop=] (for every seat) |
+                    cmd=detect&seat=N[&own=0|1][&adapt=][&sens=][&peak=] (a seat's own) |
+                    cmd=calibrate&seat=N|all&step=fly|cancel (fly: in mode tuned, on seats that are on, not in a race)
   GET and POST /api/time (firmware/src/wall_time.h): the time of day, see giveTime().
   Optional audio: GET /voice/pack.json and /voice/pack.mp3 (PUT on the base station),
   GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KiB).
@@ -292,7 +293,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .rtabs .live{width:6px;height:6px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}
 .sess-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px}
 #sesshead .seg{min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}
-#sessfoot{margin-top:18px} #sessfoot .sess-acts span{font-size:13px}
+#sessfoot{margin-top:18px} #sessfoot .sess-acts span{font-size:13px} #sessfoot .lnk{margin-left:0;padding-left:0}
 .arch{list-style:none;margin:4px 0 0;padding:0}
 .arch li{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;align-items:center;gap:14px;height:44px;border-bottom:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
 .arch li span:first-child{color:var(--ink)}
@@ -392,6 +393,10 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .srow > span > b{display:block;font-weight:500;font-size:14px}
 .srow > span small{display:block;color:var(--ink-3);font-size:13px;line-height:1.45;margin-top:1px;max-width:52ch}
 .srow > span small:empty{display:none}
+/* one of a few choices, each with a word about it */
+.srow.pick{width:100%;text-align:left} .srow.pick[disabled]{opacity:.5;cursor:default}
+.srow.pick > i{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line);transition:box-shadow .18s}
+.srow.pick[aria-pressed=true] > i{box-shadow:inset 0 0 0 6px var(--ink)}
 .sec > h2 + .card{margin-top:12px}
 .card + .card,.card + .note + .card{margin-top:14px}
 .card > .note,.card > .empty,.card .btns.pad{padding:12px 18px;margin:0;box-shadow:0 -1px 0 var(--line-2)}
@@ -517,7 +522,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .row .sub b.fast{color:var(--fast)}
   .srow{grid-template-columns:1fr;gap:10px}
   .srow > .seg{display:flex} .srow > .seg button{flex:1;padding-left:4px;padding-right:4px}
-  .srow{padding:12px 16px} .srow:has(> .sw,> .step,> .btn,> .num,> .range,> .t,> input[type=color]){grid-template-columns:minmax(0,1fr) auto;gap:16px}   /* what is small stays beside its words */
+  .srow{padding:12px 16px} .srow:has(> .sw,> i,> .step,> .btn,> .num,> .range,> .t,> input[type=color]){grid-template-columns:minmax(0,1fr) auto;gap:16px}   /* what is small stays beside its words */
   .arch li{grid-template-columns:minmax(0,1fr) auto;height:auto;padding:10px 0;row-gap:2px} .arch li span:nth-child(2){grid-row:2}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -567,7 +572,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .dets{container-type:inline-size;border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:14px}
 .dets-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:10px 16px;border-bottom:1px solid var(--line)}
 .dets-head b{font-weight:500} .dets-head small{color:var(--ink-3);font-size:13px}
-.det{display:grid;grid-template-columns:minmax(120px,1fr) minmax(110px,1.3fr) 146px auto;gap:18px;align-items:center;min-height:58px;padding:10px 16px;border-bottom:1px solid var(--line-2)}
+.det{display:grid;grid-template-columns:minmax(120px,1fr) minmax(110px,1.3fr) 146px auto;gap:6px 18px;align-items:center;min-height:58px;padding:10px 16px;border-bottom:1px solid var(--line-2)}
 .det:last-child,.detown:last-child{border-bottom:0}
 .det .who{display:flex;align-items:center;gap:8px;min-width:0}
 .det .who b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -579,7 +584,9 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .det .nums{display:flex;gap:16px;font-size:12px;color:var(--ink-3)}
 .det .nums b{display:block;color:var(--ink);font-weight:500;font-size:14px}
 .det .acts{display:flex;align-items:center;justify-content:flex-end;gap:14px}
-.dets.hand .acts{min-width:198px}   /* some rows have a stepper: every meter keeps the same scale */
+.dets.auto .det{grid-template-columns:minmax(120px,1fr) minmax(110px,1.6fr) 110px} .dets.tuned .det{grid-template-columns:minmax(120px,1fr) minmax(110px,1.6fr) 110px auto} .det .vw{text-align:right}
+.dets.manual .acts{min-width:120px}   /* every meter keeps the same scale */
+.det .unsure{grid-column:1 / -1;order:5;margin:0;font-size:13px;color:var(--warn)}
 .owntog{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
 .detown{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:2px 16px 14px 34px;border-bottom:1px solid var(--line-2);font-size:13px;color:var(--ink-2)}
 .detown > span{display:inline-flex;align-items:center;gap:10px}
@@ -589,17 +596,12 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .det .meter{grid-column:1 / -1;order:3}
   .det .nums{order:2;justify-content:flex-end}
   .det .acts{grid-column:1 / -1;order:4}
-  .dets:not(.hand) .meter{grid-column:1} .dets:not(.hand) .acts{grid-column:2}   /* nothing to step: the switch fits beside the scale */
+  .dets.auto .det,.dets.tuned .det{grid-template-columns:minmax(0,1fr) auto} .det .vw{order:2}
+  .dets.tuned .meter{grid-column:1} .dets.tuned .acts{grid-column:2}   /* nothing to step: the switch fits beside the scale */
   .detown{padding-left:16px}
 }
 .calib{padding:16px 18px;box-shadow:0 -1px 0 var(--line-2)}
-.calsteps{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:12px}
-.calsteps li{display:flex;gap:12px;align-items:flex-start;color:var(--ink-3)}
-.calsteps li > i{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);flex:none;margin-top:3px;transition:background .3s,border-color .3s}
-.calsteps li.now{color:var(--ink)} .calsteps li.now > i{border-color:var(--ink);animation:beat 1.4s ease-in-out infinite}
-.calsteps li.done > i{background:var(--go);border-color:var(--go)}
-.calsteps li.failed{color:var(--ink)} .calsteps li.failed > i{background:var(--stop);border-color:var(--stop)}
-.calsteps b{display:block;font-weight:500;color:inherit} .calsteps small{color:var(--ink-3);font-size:13px}
+.calib > b{font-weight:500} .calib > p{margin:2px 0 14px;color:var(--ink-3);font-size:13px}
 .calseats{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
 .calseats span{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:999px;background:var(--line-2);font-size:13px}
 .calseats span > i{width:8px;height:8px;border-radius:50%;background:var(--c)}
@@ -1283,7 +1285,7 @@ function gaps(b) {
   const mine = passes.filter(p => p.boot === b && p.id != null), last = mine.at(-1)?.id, back = p => last - p.id << 16 >> 16;
   const list = []; let was = null;
   for (const p of mine.sort((x, y) => back(y) - back(x))) {
-    if (was ? back(was) - back(p) > 1 : p.id !== 1) list.push([was?.ms ?? 0, p.ms]);
+    if (was ? back(was) - back(p) > 1 : p.id !== 1) list.push([Math.min(was?.ms ?? 0, p.ms), Math.max(was?.ms ?? 0, p.ms)]);
     was = p;
   }
   gapsOf = {boot: b, list}; return list;
@@ -3150,6 +3152,8 @@ function alerts() {
       if (tempHeld(pw) && pw.cold) add("cold", "warn", "Too cold to charge", "", {float: true, brief: true});
       if (tempHeld(pw) && pw.hot) add("hot", "warn", "Too hot to charge", "Move the timer out of the sun.", {float: true, brief: true});
     }
+    const un = online() && st.slots ? unsureSeats() : [];
+    if (un.length) add("unsure", "warn", `Laps may be wrong for ${un.length > 1 ? `${un.length} pilots` : esc(un[0].name)}`, `See ${toSettings("detect", "Detection")}.`, {float: true, brief: true});
     if (online() && st.timer?.gps?.receiver === "silent") add("gps", "warn", "The GPS is silent", `${canRestart() ? toSettings("restart", "Restart the timer") : "Restart the timer"} after the session.`, {float: true, brief: true});
     if (!direct() && st.link?.up && !updating() && linkQuality(st.link).cls === "check") add("weak", "warn", "The gate link is weak", "Raise the antennas.");
     if (!direct() && !updating()) {
@@ -3193,13 +3197,22 @@ const dB = x => `${(x / DB).toFixed(1)} dB`;
 // Levels as the page says them: dB over the channel's quiet level, the same on Signal and in Settings.
 const overDb = (v, floor) => v == null || floor == null ? "–" : `${v < floor ? "−" : "+"}${dB(Math.abs(v - floor))}`;
 const floorOf = i => st.detect?.seats[i].floor ?? roomLevel(i), peakOf = i => st.detect?.seats[i].peak ?? passPeak(i);
-// A seat triggers by itself once automatic (shared or its own) and it knows its peak; else at its hand-set level.
-// A peak only learned from passes never lifts the start over the hand-set level: that one counts until the seat is calibrated.
-const autoOn = i => { const D = st.detect, s = D?.seats[i]; return !!D && (s.own ? s.auto : D.auto); };
-const autoOf = i => { const s = st.detect?.seats[i]; return autoOn(i) && s.enter != null && s.peak != null && s.enter !== st.slots[i].t; };
-const trigOf = i => autoOf(i) ? st.detect.seats[i].enter : sigEdit[i] ?? st.slots[i].t;
+// How the timer finds passes, one mode for every channel. Older firmware has only the level set by hand.
+const MODES = {manual: ["Manual", "You set the trigger level."], auto: ["Auto (beta)", "Nothing to set. It learns from each pilot's first passes."], tuned: ["Auto with tuning", "One fly-through first, then adjust."]};
+const detMode = () => st.detect?.mode ?? "manual";
+const byHand = () => detMode() === "manual";   // else the timer sets each level
+const trigOf = i => byHand() ? sigEdit[i] ?? st.slots[i].t : st.detect.seats[i].enter;   // null: not learned yet
+const unsureSeats = () => pilots().filter(p => st.detect?.seats[p.seat].state === "unsure");
+const UNSURE = {cls: "check", word: "Unsure"}, unsureSay = () => ({manual: "Laps may be missed or counted twice. Check the trigger.", auto: "Laps may be missed. If this stays, use Manual.", tuned: "Laps may be missed or counted twice. Try a new fly-through."})[detMode()];
 // Is this trigger level good, and what to change if not.
 function verdict(i, t) {
+  const s = st.detect?.seats[i], v = byHand() ? levelVerdict(i, t) : {cls: "good", word: "Ready", say: ""};
+  if (s?.state === "unsure" && v.fix == null) return {...UNSURE, say: unsureSay()};   // a level to change to says more
+  if (byHand() || s.state === "ok") return s?.held ? {...v, say: "A weak pass was seen. It may still count."} : v;
+  return s.state !== "learning" ? {cls: "wait", word: "Measuring", say: ""}
+    : {cls: "wait", word: "Learning", say: s.held ? "Pass seen. It counts once the next one confirms it." : "Fly through the gate to teach it."};
+}
+function levelVerdict(i, t) {
   const floor = floorOf(i), pk = peakOf(i);
   if (floor == null) return {cls: "wait", word: "Measuring", say: "Measuring the quiet level…"};
   if (t - floor < 2 * DB) return {cls: "bad", word: "Too low", fix: Math.round(floor + 6 * DB), say: "Too close to the quiet level: it may count passes nobody flew."};
@@ -3245,19 +3258,18 @@ function renderSignal() {
 // The scale of one scope: the trace, the room, the passes and the trigger, with room around them.
 function scopeScale(i, t) {
   if (sigDrag?.i === i) return sigDrag;
-  const vals = hist[i].map(x => x.v).concat([t, peakOf(i) ?? t, floorOf(i) ?? t]);
+  const vals = hist[i].map(x => x.v).concat([t, peakOf(i), floorOf(i)].filter(v => v != null));
   return {lo: Math.max(0, Math.min(...vals) - 3 * DB), hi: Math.min(4096, Math.max(...vals) + 3 * DB)};
 }
 function tickSignal() {
   if (view !== "signal") return;
   // The canvas needs plain colours, not light-dark(): let the browser resolve them.
   const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), color = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
-  const tally = {good: 0, all: 0, worst: ""}; let nAuto = 0;
+  const tally = {good: 0, all: 0, worst: ""}; const auto = !byHand();
   for (const el of document.querySelectorAll("[data-sc]")) {
     const i = +el.dataset.sc, slot = st?.slots?.[i]; if (!slot) continue;
     if (sigEdit[i] === slot.t && sigDrag?.i !== i) delete sigEdit[i];   // the timer has it now
-    const auto = autoOf(i), t = trigOf(i), h = hist[i], room = floorOf(i), pk = peakOf(i), v = sigLost[i] ? {...verdict(i, t), cls: "bad", word: "Not saved", say: "The new trigger did not reach the timer. It still uses this one: set it again."} : verdict(i, t), lvl = overDb(t, room);
-    if (auto) nAuto++;
+    const t = trigOf(i), h = hist[i], room = floorOf(i), pk = peakOf(i), v = sigLost[i] ? {...verdict(i, t), cls: "bad", word: "Not saved", say: "The new trigger did not reach the timer. It still uses this one: set it again."} : verdict(i, t), lvl = overDb(t, room);
     const k = n => el.querySelector(`[data-k=${n}]`);
     tally.all++; if (v.cls === "good") tally.good++; if (v.cls === "bad" || (v.cls === "check" && tally.worst !== "bad")) tally.worst = v.cls;
     k("pill").className = `vw ${v.cls}`; k("pill").textContent = sigEdit[i] != null && sigDrag?.i !== i ? "Sending…" : v.word; el.dataset.v = v.cls;
@@ -3266,7 +3278,7 @@ function tickSignal() {
     sigSeen.set(i, last);
     k("say").textContent = v.say; el.querySelector(".step span").textContent = lvl;
     k("hand").hidden = auto; k("trig").textContent = lvl; k("peak").textContent = pk != null ? overDb(pk, room) : "–";
-    k("clear").textContent = pk != null ? (pk > t ? dB(pk - t) : "Below it") : "No pass yet";
+    k("clear").textContent = t == null ? "–" : pk != null ? (pk > t ? dB(pk - t) : "Below it") : "No pass yet";
     const fix = k("fix"); fix.hidden = auto || v.fix == null || v.fix === t; if (v.fix != null) { fix.textContent = `Set to ${overDb(v.fix, room)}`; fix.dataset.val = v.fix; }
     // the scope
     const sc = el.querySelector(".scope"), cv = sc.querySelector("canvas");
@@ -3275,7 +3287,7 @@ function tickSignal() {
     const {lo, hi} = scopeScale(i, t), now = performance.now();
     const x = at => w - (now - at) / HIST_MS * w, y = val => hgt - 6 - (val - lo) / Math.max(1, hi - lo) * (hgt - 12);
     sc.dataset.lo = lo; sc.dataset.hi = hi; sc.classList.toggle("edit", !auto && sigEdit[i] != null); sc.classList.toggle("auto", auto);
-    k("tl").style.top = `${y(t)}px`; k("tl").textContent = lvl; k("tl").setAttribute("aria-valuenow", t); k("tl").setAttribute("aria-valuetext", lvl); k("tl").setAttribute("aria-disabled", auto);
+    k("tl").hidden = t == null; k("tl").style.top = `${y(t)}px`; k("tl").textContent = lvl; k("tl").setAttribute("aria-valuenow", t); k("tl").setAttribute("aria-valuetext", lvl); k("tl").setAttribute("aria-disabled", auto);
     const g = cv.getContext("2d"), c = el.style.getPropertyValue("--c");
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
     const x0 = h.length ? Math.max(0, x(h[0].at)) : w;   // nothing drawn before the page started listening
@@ -3287,15 +3299,16 @@ function tickSignal() {
       g.beginPath(); h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v)));
       g.strokeStyle = c; g.lineWidth = 1.8; g.lineJoin = "round"; g.stroke();
     }
-    g.strokeStyle = sigEdit[i] != null ? color("--fast") : color("--ink"); g.lineWidth = 1.5;
-    g.beginPath(); g.moveTo(0, Math.round(y(t)) + .5); g.lineTo(w, Math.round(y(t)) + .5); g.stroke();
+    if (t != null) {
+      g.strokeStyle = sigEdit[i] != null ? color("--fast") : color("--ink"); g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(0, Math.round(y(t)) + .5); g.lineTo(w, Math.round(y(t)) + .5); g.stroke();
+    }
     for (const p of passes) if (p.boot === boot() && p.seat === i && p.peak) {
       const at = gotAt + (p.ms - st.timer.now); if (now - at >= HIST_MS || x(at) < x0) continue;
       g.beginPath(); g.arc(x(at), y(p.peak), 4.5, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = color("--bg"); g.stroke();
     }
   }
-  if ($("sigp")) morph($("sigp"), resting() ? `The timer rests to save power, so the levels stand still. A video transmitter turned on at the gate wakes it. <a href="#settings" data-sec="saving">Power saving</a>` : `Each pilot's video signal at the gate, in dB over its quiet level. A pass counts when it rises above the line. ${!nAuto ? "Drag the line to set the trigger."
-    : nAuto === tally.all ? `The timer sets the line from the passes. Change that in <a href="#settings" data-sec="detect">Detection</a>.` : "Channels on automatic set theirs from the passes; drag the others."}`);
+  if ($("sigp")) morph($("sigp"), resting() ? `The timer rests to save power, so the levels stand still. A video transmitter turned on at the gate wakes it. <a href="#settings" data-sec="saving">Power saving</a>` : `Each pilot's video signal at the gate, in dB over its quiet level. A pass counts when it rises above the line. ${auto ? `The timer sets the line. Change that in ${toSettings("detect", "Detection")}.` : "Drag the line to set the trigger."}`);
   const sum = $("sigsum");
   if (sum && resting()) { sum.className = "sig-sum wait"; sum.textContent = "Resting"; }
   else if (sum) { sum.className = `sig-sum ${tally.all && tally.good === tally.all ? "good" : tally.worst}`;
@@ -3304,7 +3317,7 @@ function tickSignal() {
 // Drag the trigger line: anywhere on the scope with a mouse, by its handle with a finger (so the page still scrolls).
 document.addEventListener("pointerdown", e => {
   const sc = e.target.closest?.("[data-scope]"); if (!sc || (e.pointerType !== "mouse" && !e.target.closest(".tl"))) return;
-  const i = +sc.dataset.scope; if (autoOf(i)) return;   // the timer moves this one
+  const i = +sc.dataset.scope; if (!byHand()) return;
   e.preventDefault();
   sigDrag = {i, lo: +sc.dataset.lo, hi: +sc.dataset.hi, sc, id: e.pointerId}; sc.setPointerCapture(e.pointerId);
   const move = ev => { const r = sc.getBoundingClientRect(), hgt = r.height;
@@ -3315,7 +3328,7 @@ document.addEventListener("pointerdown", e => {
 });
 document.addEventListener("keydown", e => {   // the handle as a slider: arrows move it 1 dB
   const tl = e.target.closest?.(".tl"); if (!tl || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
-  e.preventDefault(); const i = +tl.closest("[data-scope]").dataset.scope; if (autoOf(i)) return;
+  e.preventDefault(); const i = +tl.closest("[data-scope]").dataset.scope; if (!byHand()) return;
   setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + (e.key === "ArrowUp" ? DB : -DB), 700);
 });
 
@@ -4285,7 +4298,7 @@ function pageSum(id) {
   const on = (st?.slots || []).filter(x => x.on), D = st?.detect, c = prefs.callouts, p = power(), f = fmtNow();
   switch (id) {
     case "pilots": return !st?.slots ? "" : chSending ? "Sending channels…" : unsent() ? "Channel changes not sent" : hereNow().length ? `${hereNow().length} here today` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
-    case "detect": return !st || D === null ? "" : !D ? "Set by hand" : detCalibrating() ? "Calibrating…" : `${D.auto ? "Automatic" : "By hand"}${D.linked ? "" : `, ${D.seats.filter((x, i) => x.own && st.slots[i]?.on).length} own`}`;
+    case "detect": return !st || D === null ? "" : detCalibrating() ? "Waiting for a fly-through" : MODES[detMode()][0];
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
     case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : battWords(p).head;
@@ -4404,7 +4417,7 @@ const detEdit = {};   // "sens", "drop", "3.sens"…: a value set here until the
 const detUnsent = new Set();   // the keys of detEdit still to send: kept even when the timer's last report has the same value
 let detSendT = 0, detFine = false;   // detFine: its fine tuning is unfolded
 const DET_STEP = {sens: DB, drop: DB / 2}, DET_RANGE = {sens: [64, 2560], drop: [16, 2048]};
-const detCalibrating = () => !!st?.detect && (st.slots || []).some((x, i) => x.on && ["floor", "fly"].includes(st.detect.seats[i]?.cal));
+const detCalibrating = () => st?.detect?.mode === "tuned" && (st.slots || []).some((x, i) => x.on && st.detect.seats[i]?.cal === "fly");
 // A shared value (seat null) or a seat's own: the one set here, else the timer's.
 function detVal(k, seat) {
   const D = st.detect, key = seat == null ? k : `${seat}.${k}`, have = seat == null ? D[k] : D.seats[seat][k];
@@ -4438,7 +4451,7 @@ function calibrate(seats, step) {   // "all" or a list of seats
     watch("detect", () => step === "cancel" ? !detCalibrating() : JSON.stringify(st.detect?.seats.map(s => [s.cal, s.cal_at])) !== was, () => renderDetect()); renderDetect();
   }).catch(() => {});
 }
-const calWord = (c, err) => ({floor: "Listening", fly: "Fly through", done: "Done", failed: err === "signal" ? "Transmitter on" : "No pass"})[c] || "";
+const CAL_WORD = {fly: "Waiting", done: "Done", failed: "No pass"};
 function renderDetect() {
   const box = $("detbox"); if (!box) return;
   if (!st?.slots) return morph(box, `<p class="empty">${noChannelsYet()}</p>`);
@@ -4449,53 +4462,37 @@ function renderDetect() {
   const vals = on.flatMap(p => [floorOf(p.seat), trigOf(p.seat), peakOf(p.seat)]).filter(v => v != null);
   const lo = vals.length ? Math.min(...vals) - 3 * DB : 0, hi = vals.length ? Math.max(...vals) + 2 * DB : 4096;
   const pos = v => `${(100 * Math.min(1, Math.max(0, (v - lo) / Math.max(1, hi - lo)))).toFixed(1)}%`;
-  const cal = detCalibrating(), calSeats = D ? on.filter(p => D.seats[p.seat].cal !== "idle") : [];
-  const nOwn = D ? on.filter(p => D.seats[p.seat].own).length : 0, nHand = on.filter(p => autoOn(p.seat) && !autoOf(p.seat)).length;
-  const word = !D ? "By hand" : cal ? "Calibrating" : D.auto ? "Automatic" : "By hand";
-  const line = !D ? "This timer's firmware triggers each channel at a level you set below. The Signal page shows it live."
-    : cal ? "Follow the steps below. The triggers change once each pilot has flown through."
-    : D.auto ? `Set from each channel's own passes, so weak and strong transmitters both count.${nHand ? ` ${nHand} ${nHand > 1 ? "channels use their" : "channel uses its"} hand-set level until calibrated.` : ""}${nOwn ? ` ${nOwn} ${nOwn > 1 ? "channels have" : "channel has"} its own settings.` : ""}`
-    : "Each channel triggers at a level you set. Turn on automatic to have the timer set them from the passes.";
+  const M = D ? detVal("mode") : "manual", tuned = M === "tuned", cal = detCalibrating(), calSeats = D && tuned ? on.filter(p => D.seats[p.seat].cal !== "idle") : [];   // M: as chosen here, also before the timer has it
+  const nOwn = tuned ? on.filter(p => D.seats[p.seat].own).length : 0;
   const lastCal = D ? Math.max(0, ...on.map(p => D.seats[p.seat].cal_at || 0)) : 0;
-  const hero = `<div class="hero"><div class="pb-top"><span>Triggers</span><b class="${D?.auto && !cal ? "good" : ""}">${word}</b></div>
-      <div class="pb-line"><span>${line}</span></div></div>
-      ${D ? `<div class="facts">${D.auto ? fact("Starts under the peak", dB(detVal("sens"))) : fact("A pass starts", "At a set level")}
-        ${fact("Ends below that", dB(detVal("drop")))}${fact("Calibrated", lastCal ? ago(lastCal) : "Not yet")}</div>` : ""}`;
-  const held = racing(), noCal = cal || held ? "disabled" : "";   // new triggers in the middle of a round would change who is counted
-  const missed = calSeats.filter(p => D.seats[p.seat].cal === "failed"), again = missed.every(p => D.seats[p.seat].cal_err === "timeout" && D.seats[p.seat].floor != null);   // again: the quiet level is known, only the fly-through is missing
-  const steps = !cal && !calSeats.some(p => D.seats[p.seat].cal === "failed") ? "" : (() => {
-    const failed = err => calSeats.some(p => D.seats[p.seat].cal === "failed" && D.seats[p.seat].cal_err === err);
-    const st1 = calSeats.some(p => D.seats[p.seat].cal === "floor") ? "now" : failed("signal") ? "failed" : "done";
-    const st2 = st1 === "now" ? "" : calSeats.some(p => D.seats[p.seat].cal === "fly") ? "now" : failed("timeout") ? "failed" : "done";
-    return `<div class="calib"><ol class="calsteps">
-        <li class="${st1}"><i></i><span><b>Quiet level</b><small>Video transmitters off, or the drones far from the gate. Takes 2 s.</small></span></li>
-        <li class="${st2}"><i></i><span><b>Fly through</b><small>Each pilot flies through the gate once within three minutes, at race speed and height. A drone turned on or carried near the timer does not count.</small></span></li></ol>
-      <div class="calseats">${calSeats.map(p => { const c = D.seats[p.seat].cal; return `<span class="${c}" style="${hue(p.seat)}"><i></i>${esc(p.name)}<em>${calWord(c, D.seats[p.seat].cal_err)}</em></span>`; }).join("")}</div>
-      <div class="btns">${cal ? `<button class="btn" data-act="calcancel">Cancel</button>` : again ? `<button class="btn" data-act="calfly" ${noCal}>Try the fly-through again</button><button class="btn" data-act="calall" ${noCal}>Start over</button>` : `<button class="btn" data-act="calall" ${noCal}>Try again</button>`}</div></div>`;
-  })();
-  const calRow = !D || steps ? "" : srow("Calibrate", held ? "Wait until the race is over." : "Turn all video transmitters off first. It listens for 2 s, then each pilot turns theirs on and flies through the gate once.", `<button class="btn dark" data-act="calall" ${on.length && !held ? "" : "disabled"}>Calibrate</button>`);
-  const rows = D ? `<div class="card">
-    ${srow("Automatic trigger", "Set from each channel's passes. Off: set by hand.", sw(detVal("auto"), 'data-det="auto"', "Automatic trigger"))}
-    ${srow("Follow the passes", "Keeps up when a pilot flies higher or a battery runs down.", sw(detVal("adapt"), `data-det="adapt" ${D.auto ? "" : "disabled"}`, "Follow the passes"))}</div>`
-    : direct() && tmr ? group(srow("Pass end", "A pass ends when the signal falls this far below the trigger level. Larger counts a wobbling signal as one pass.", `<span class="btns">${stepper('data-dropstep', `${(tmr.drop / DB).toFixed(2)} dB`, "pass end")}<button class="btn" data-act="savedrop">Save</button></span>`)) : "";
-  const fine = !D ? "" : `<details class="deep" id="detfine" ${detFine ? "open" : ""}><summary>Fine tuning</summary><div class="card" style="margin-top:8px">
-    ${D.auto ? srow("Trigger point", "How far under a pass's peak it starts to count. More catches wide and high passes, but also pilots only flying near the gate.", stepper('data-dstep="sens"', dB(detVal("sens")), "trigger point")) : ""}
-    ${srow("Pass end", "How far the signal must fall before the next pass can start. More counts a wobbling signal as one pass.", stepper('data-dstep="drop"', dB(detVal("drop")), "pass end"))}</div></details>`;
-  const list = !on.length ? `<p class="empty">${noChannels()}</p>` : `<div class="dets ${on.some(p => !autoOf(p.seat)) ? "hand" : ""}"><div class="dets-head"><b>Channels</b>
-      ${D && nOwn ? `<button class="btn" data-act="shareall">Share all again</button>` : `<small>${D?.auto ? "Levels above each channel's quiet level" : "Set by hand, 1 dB a step"}</small>`}</div>
-    ${on.map(p => { const i = p.seat, ds = D?.seats[i], fl = floorOf(i), pk = peakOf(i), t = trigOf(i), own = !!ds?.own;
+  const held = racing(), noCal = cal || held || D?.mode !== "tuned" ? "disabled" : "";   // new triggers in the middle of a round would change who is counted
+  const missed = calSeats.some(p => D.seats[p.seat].cal === "failed");
+  const steps = !cal && !missed ? "" : `<div class="calib"><b>Fly through the gate once</b><p>${cal ? "Each pilot, within three minutes, at race speed and height." : "Nobody was seen on some channels."}</p>
+      <div class="calseats">${calSeats.map(p => { const c = D.seats[p.seat].cal; return `<span class="${c}" style="${hue(p.seat)}"><i></i>${esc(p.name)}<em>${CAL_WORD[c]}</em></span>`; }).join("")}</div>
+      <div class="btns">${cal ? `<button class="btn" data-act="calcancel">Cancel</button>` : `<button class="btn" data-act="calfly" ${noCal}>Try those again</button>`}</div></div>`;
+  const modes = !D ? "" : `<div class="card" role="group" aria-label="Pass detection">${Object.entries(MODES).map(([k, [name, note]]) =>
+    `<button class="srow pick" data-detmode="${k}" aria-pressed="${M === k}" ${held ? "disabled" : ""}><span><b>${name}</b><small>${note}</small></span><i></i></button>`).join("")}</div>${held ? `<p class="note">Change this when the race is over.</p>` : ""}`;
+  const calRow = !tuned ? "" : `<div class="card">${steps || srow("Fly-through", held ? "Wait until the race is over." : lastCal ? `Last done ${ago(lastCal)}. Don't carry a drone close to the timer now: it can count as a pass.` : "Each pilot flies through the gate once, so the timer knows their signal at once.", `<button class="btn dark" data-act="calall" ${on.length && !noCal ? "" : "disabled"}>Start</button>`)}
+    ${srow("Follow the passes", "Keeps up when a pilot flies higher or a battery runs down.", sw(detVal("adapt"), 'data-det="adapt"', "Follow the passes"))}</div>`;
+  const older = D || !direct() || !tmr ? "" : group(srow("Pass end", "A pass ends when the signal falls this far below the trigger level. Larger counts a wobbling signal as one pass.", `<span class="btns">${stepper('data-dropstep', `${(tmr.drop / DB).toFixed(2)} dB`, "pass end")}<button class="btn" data-act="savedrop">Save</button></span>`));
+  const fine = !D || M === "auto" ? "" : `<details class="deep" id="detfine" ${detFine ? "open" : ""}><summary>Fine tuning</summary><div class="card" style="margin-top:8px">
+    ${tuned ? srow("Weakest pass", "How far under a pilot's usual pass one still counts. More catches wide and high passes, but also flying near the gate.", stepper('data-dstep="sens"', dB(detVal("sens")), "weakest pass"))
+      : srow("Pass end", "How far the signal must fall before the next pass can start. More counts a wobbling signal as one pass.", stepper('data-dstep="drop"', dB(detVal("drop")), "pass end"))}</div></details>`;
+  const list = !on.length ? `<p class="empty">${noChannels()}</p>` : `<div class="dets ${M}"><div class="dets-head"><b>Channels</b>
+      ${nOwn ? `<button class="btn" data-act="shareall">Share all again</button>` : `<small>${M === "manual" ? "Set by hand, 1 dB a step" : ""}</small>`}</div>
+    ${on.map(p => { const i = p.seat, ds = D?.seats[i], fl = floorOf(i), pk = peakOf(i), t = trigOf(i), own = tuned && ds.own, v = verdict(i, t), word = ds?.held && ds.state === "learning" ? "One more pass" : v.word;
       return `<div class="det ${own ? "own" : ""}" style="${hue(p.seat)}">
         <span class="who">${chip(p.seat, p.mhz)}<b>${esc(p.name)}</b></span>
-        <span class="meter" aria-hidden="true">${fl != null ? `<i class="fl" style="width:${pos(fl)}"></i>` : ""}<i class="en" style="left:${pos(t)}"></i>${pk != null ? `<i class="pk" style="left:${pos(pk)}"></i>` : ""}</span>
-        <span class="nums t"><span>Trigger<b>${fl != null ? overDb(t, fl) : "…"}</b></span><span>Passes<b>${overDb(pk, fl)}</b></span></span>
-        <span class="acts">${autoOf(i) ? "" : stepper(`data-tstep="${i}"`, overDb(t, fl), "trigger level, 1 dB a step")}
-          ${D ? `<label class="owntog">Own ${sw(D && detVal("own", i), `data-own="${i}"`, `${esc(p.name)}: own settings`)}</label>` : ""}</span></div>
-        ${own ? `<div class="detown">${ds.auto ? `<span>Trigger point ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "trigger point")}</span>` : ""}
-          <span>Pass end ${stepper(`data-dstep="drop" data-dseat="${i}"`, dB(detVal("drop", i)), "pass end")}</span>
-          <button class="btn" data-calseat="${i}" ${noCal}>Calibrate ${esc(p.name)}</button></div>` : ""}`; }).join("")}</div>`;
-  const rules = D ? `<p class="note">A channel moved to another frequency is calibrated again. ${D.auto ? "Once a channel is calibrated, LiveTime's trigger levels no longer move its trigger." : ""}</p>` : "";
+        <span class="meter" aria-hidden="true">${fl != null ? `<i class="fl" style="width:${pos(fl)}"></i>` : ""}${t != null ? `<i class="en" style="left:${pos(t)}"></i>` : ""}${pk != null ? `<i class="pk" style="left:${pos(pk)}"></i>` : ""}</span>
+        ${M !== "manual" ? `<span class="vw ${v.cls}">${D.mode === M ? word : "…"}</span>` : `<span class="nums t"><span>Trigger<b>${fl != null ? overDb(t, fl) : "…"}</b></span><span>Passes<b>${overDb(pk, fl)}</b></span></span>
+        <span class="acts">${stepper(`data-tstep="${i}"`, overDb(t, fl), "trigger level, 1 dB a step")}</span>`}
+        ${tuned ? `<span class="acts"><label class="owntog">Own ${sw(detVal("own", i), `data-own="${i}"`, `${esc(p.name)}: own settings`)}</label></span>` : ""}
+        ${ds?.state === "unsure" ? `<p class="unsure">${unsureSay()}</p>` : ""}</div>
+        ${own ? `<div class="detown"><span>Weakest pass ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "weakest pass")}</span>
+          <button class="btn" data-calseat="${i}" ${noCal}>New fly-through</button></div>` : ""}`; }).join("")}</div>`;
+  const rules = !D ? `<p class="note">Newer timer firmware can also find the passes by itself.</p>` : M === "manual" ? "" : `<p class="note">Trigger levels, also LiveTime's, are not used.${tuned ? " A channel moved to another frequency needs a new fly-through." : ""}</p>`;
   const way = onWay.some(w => w.about === "detect") && !direct() ? `<p class="note">Sending to the timer over the gate link…</p>` : lostLine("detect") || lostLine("seat");
-  morph(box, `<div class="card">${hero}${way}${steps}${calRow}</div>${rows}${list}${rules}${fine}`);
+  morph(box, `${modes}${way}${calRow}${older}${list}${rules}${fine}`);
 }
 // What a round or a countdown locks in Settings: the race fields, and an update of the timer.
 function renderRaceLocks() {
@@ -5714,7 +5711,7 @@ document.addEventListener("click", e => {
     else if (a === "discard") { draft = st.slots.map(s => ({...s})); renderPilots(); }
     else if (a === "shuffle") { moving = null; shuffleHeats(); renderTiming(); }
     else if (a === "setback") toList();
-    else if (a === "calall") calibrate("all", "floor");
+    else if (a === "calall") calibrate("all", "fly");
     else if (a === "calfly") calibrate(pilots().map(p => p.seat).filter(i => st.detect.seats[i].cal === "failed"), "fly");
     else if (a === "calcancel") calibrate("all", "cancel");
     else if (a === "shareall") sendDet("cmd=detect&linked=1", "linked", detEdit.linked = true);
@@ -5760,9 +5757,10 @@ document.addEventListener("click", e => {
   if ((el = d("[data-looks]"))) { if (!el.disabled) sendSet("saving", {looks_per_s: +el.dataset.looks}); return; }
   if ((el = d("[data-goto]"))) { fromList(() => openPage(el.dataset.goto)); return; }
   if ((el = d("[data-det]"))) { detFlip(el.dataset.det, null, el.getAttribute("aria-checked") !== "true"); return; }
+  if ((el = d("[data-detmode]"))) { const v = el.dataset.detmode; if (!el.disabled && v !== detVal("mode")) { detEdit.mode = v; renderDetect(); sendDet(`cmd=detect&mode=${v}`, "mode", v); } return; }
   if ((el = d("[data-dstep]"))) { detStep(el.dataset.dstep, el.dataset.dseat != null ? +el.dataset.dseat : null, +el.dataset.d); return; }
   if ((el = d("[data-own]"))) { detFlip("own", +el.dataset.own, el.getAttribute("aria-checked") !== "true"); return; }
-  if ((el = d("[data-calseat]"))) { if (!el.disabled) calibrate(el.dataset.calseat, "floor"); return; }
+  if ((el = d("[data-calseat]"))) { if (!el.disabled) calibrate(el.dataset.calseat, "fly"); return; }
   if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
   if ((el = d("[data-call]"))) { const k = el.dataset.call; if (k === "on") return flipCallouts(); prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); $("lapnote").textContent = sampleNote(); return; }
   if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }

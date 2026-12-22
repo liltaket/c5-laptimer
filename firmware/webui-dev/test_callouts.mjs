@@ -466,6 +466,7 @@ const TESTS = {
       "Too cold to charge": [`p.cold = true; p.charge = "none"`, ""],
       "Too hot to charge": [`p.hot = true; p.charge = "none"`, "Move the timer out of the sun."],
       "The GPS is silent": [`tm.gps = {receiver: "silent"}`, "Restart the timer after the session."],
+      "Laps may be wrong for Pilot 1": [`st.detect.seats[0].state = "unsure"`, "See Detection."],
     }, gate = {
       "The base station does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
       "Receiver stopped": [`tm.receiver_stopped = true`, "Nothing is timed. Restart the timer."],
@@ -854,6 +855,40 @@ const TESTS = {
       // A clock that is set in the middle of the reading is not used.
       const n = (await time()).mock.length; await t.js(`{ const real = Date.now, t0 = performance.now(); Date.now = () => real() + Math.round((performance.now() - t0) * 1000); }`); await again(); await until(`${at}: read`, () => t.js("clockAt > 0 && !clockBusy")); same(`${at}: nothing sent`, (await time()).mock.length, n); same(`${at}: no fault in the page`, t.errors, []);
     }));
+  },
+  async "Detection: one choice of three, each with only what it uses, on the timer and over the gate link"() {
+    await Promise.all([[], ["--gate"]].map(async args => {
+      const i = serve(...args), at = args[0] || "timer", t = await open("modes" + at.replace(/\W/g, ""), {mock: i, path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.slots"));
+      await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=detect]')`)); await t.js(`document.querySelector('[data-goto=detect]').click()`);
+      const shown = () => t.js(`(q => ({mode: q("[data-detmode][aria-pressed=true]").map(e => e.dataset.detmode).join(), levels: q("[data-tstep]").length > 0, calibrate: q("[data-act=calall]").length > 0, follow: q("[data-det=adapt]").length > 0, own: q("[data-own]").length > 0,
+        fine: q("[data-dstep]").map(e => e.dataset.dstep).filter((x, i, a) => a.indexOf(x) === i).join()}))(s => [...$("detbox").querySelectorAll(s)])`);
+      const pick = async m => { await t.js(`document.querySelector('[data-detmode=${m}]').click()`); same(`${at}: ${m} shows at once`, (await shown()).mode, m); await until(`${at}: ${m} on the timer`, () => t.js(`st.detect.mode === "${m}" && detEdit.mode == null`)); };
+      const manual = {mode: "manual", levels: true, calibrate: false, follow: false, own: false, fine: "drop"}; same(`${at}: Manual from the start`, await shown(), manual);
+      await pick("auto"); same(`${at}: Auto`, await shown(), {mode: "auto", levels: false, calibrate: false, follow: false, own: false, fine: ""});
+      same(`${at}: nobody is known yet`, await t.js(`[...$("detbox").querySelectorAll(".det .vw")].every(e => /Learning|One more pass/.test(e.textContent))`), true);
+      await pick("tuned"); await t.js("renderDetect()"); same(`${at}: Auto with tuning`, await shown(), {mode: "tuned", levels: false, calibrate: true, follow: true, own: true, fine: "sens"});
+      await t.js(`document.querySelector("[data-act=calall]").click()`); await until(`${at}: it waits for a fly-through`, () => t.js("detCalibrating()"));
+      await until(`${at}: flown through`, () => t.js(`!detCalibrating() && st.detect.seats[0].cal === "done"`), 60000); await t.js("renderDetect()"); same(`${at}: what not to do now`, await t.js(`/Last done .*Don't carry a drone close/.test($("detbox").textContent)`), true);
+      await pick("manual"); same(`${at}: back in Manual`, await shown(), manual);
+      // Not while a round is staged or runs: the buttons are off, and the timer refuses.
+      await t.js(`command("cmd=start&delay=60000")`); await until(`${at}: the round`, () => t.js("racing()")); await t.js("renderDetect()");
+      same(`${at}: locked in a round`, await t.js(`[...document.querySelectorAll("[data-detmode]")].every(e => e.disabled)`), true);
+      await t.js(`document.querySelector("[data-detmode=auto]").disabled = false; document.querySelector("[data-detmode=auto]").click()`); await until(`${at}: the refusal`, () => t.js("detEdit.mode == null"), 25000); same(`${at}: unchanged`, await t.js("st.detect.mode"), "manual");
+      await t.js(`command("cmd=stop")`);
+      // Older firmware: only the level set by hand.
+      await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?old=1`, {method: "POST"}); await until(`${at}: older firmware`, () => t.js("(st.detect === undefined || 'detect' in st === false)")); await t.js("renderDetect()");
+      same(`${at}: older firmware`, await shown(), {mode: "", levels: true, calibrate: false, follow: false, own: false, fine: ""}); same(`${at}: the menu`, await t.js(`pageSum("detect")`), "Manual");
+    }));
+  },
+  async "Auto: a first pass that comes late counts, and is not read out as if it were new"() {
+    const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect"));
+    await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); await t.js("window.SEEN = passes.length; window.SINCE = timerNow()"); await t.clear();
+    await until("a pass held back", () => t.js("st.detect.seats.some(s => s.held === 1)"), 25000); await until("Pilot 1 known", () => t.js(`st.detect.seats[0].state === "ok"`), 40000);
+    await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?weak=0`, {method: "POST"}); await until("a weak pass is told of", () => t.js(`(v => v.word === "Ready" && /may still count/.test(v.say))(verdict(0, trigOf(0)))`));
+    const at = await t.js("passes.filter(p => p.seat === 0 && p.ms > SINCE).map(p => p.ms)"); if (at.length < 2 || at[1] - at[0] < 5000) throw Error(`the passes: ${at}`);
+    await until("the lap", async () => said(await t.heard()).some(x => /Pilot 1/.test(x))); await sleep(2500);
+    const own = said(await t.heard()).filter(x => /Pilot 1/.test(x)); same("read out once, with the lap", [own.length, /\d/.test(own[0].replace("Pilot 1", ""))], [1, true]);
+    same("counted as a lap", await t.js(`flown().get([...flown().keys()].find(k => flown().get(k).some(x => x.seat === 0))).filter(x => x.ms === ${at[1]})[0].lap`), at[1] - at[0]);
   },
   async "a session of 40 rounds: those the timer no longer keeps count, and where they are missing it is said"() {
     const t = await open("forty", {mock: serve(), path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st.race")); await until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)"));
