@@ -484,6 +484,16 @@ const TESTS = {
     const t = await racer("quick", {min: 0, max: 0}); await t.js("setFormat({laps: 5}); startRace(false)");
     await until("the round", () => t.js("st.race.state === 'running'")); same("laps", await t.js("st.race.rounds[0].laps"), 5);
   },
+  async "a second phone: moving or removing its pilot leaves on what it did not turn on"() {
+    const mock = serve(), a = await open("phone-a", {mock}), on = () => a.js("seatsOn().join()");
+    for (let i = 0; i < 8; i++) await a.js(`command("cmd=slot&seat=${i}&on=${+(i < 2)}&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
+    await until("two channels", async () => await on() === "0,1"); await a.js(`prefs.profiles = []; addPilot("Ann"); addPilot("Bo"); pilotsChanged()`);
+    const b = await open("phone-b", {mock}); await b.js(`prefs.profiles = []; addPilot("Zed"); pilotsChanged()`); same("Zed's", await b.js("prefs.profiles[0].seat"), 0);
+    const settled = () => until("the channels", () => b.js("!touched.size && !seatWay"));
+    await settled(); await b.js("takeSeat(prefs.profiles[0].id, 4)"); await settled(); same("moved", await on().then(() => b.js("seatsOn().join()")), "0,1,4"); same("the page no longer counts it", await b.js("practicePilots().map(p => p.name).join()"), "Pilot 2,Zed");
+    await b.js("takeSeat(prefs.profiles[0].id, 5)"); await settled(); same("its own goes off", await b.js("seatsOn().join()"), "0,1,5");
+    await b.js("prefs.profiles[0].here = false; pilotsChanged()"); await settled(); same("removed", await b.js("seatsOn().join()"), "0,1");
+  },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
     for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);

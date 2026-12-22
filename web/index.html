@@ -1081,7 +1081,7 @@ const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f
 const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), minLap: 4000, maxLap: 60000,
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0, stops: []},
                   profiles: [], seatProfiles: Array(8).fill(""), clipSeats: null, owned: null,   // see pilots, channels and heats
-                  heats: null, heatNext: 0, heatsByHand: false, heatsWant: 0, raceUse: null, raced: null,
+                  heats: null, heatNext: 0, heatsByHand: false, heatsWant: 0, raceUse: null, raced: null, lit: [], left: [],
                   callouts: {on: true, time: true, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
 // Several tabs of a browser share what is kept. Before a write, what another tab wrote since this one last read
 // it (was) is taken in: what only one of them changed stands, and what both changed is this tab's.
@@ -1325,8 +1325,9 @@ const slotsNow = () => st?.slots || [], seatsOn = () => slotsNow().flatMap((s, i
 const hereNow = () => prefs.profiles.filter(p => p.here);
 const placeOf = id => { for (const [h, seats] of prefs.heats.entries()) for (const s in seats) if (seats[s] === id) return {h, s: +s}; return null; };
 // The channels that are on without a pilot of their own: whoever flies there has no name yet. While the timer has a
-// race's channels, those that were on before it. One just left goes off, and is not one of them.
-const bareSeats = () => (prefs.raced?.bare || seatsOn()).filter(i => !prefs.seatProfiles[i] && !touched.has(i));
+// race's channels, those that were on before it. One just left is not one of them: it goes off if this browser turned it
+// on (prefs.lit). If it was on already it can be somebody's on another phone, and stays on (prefs.left).
+const bareSeats = () => (prefs.raced?.bare || seatsOn()).filter(i => !prefs.seatProfiles[i] && !touched.has(i) && !prefs.left.includes(i));
 const practiceSeats = () => { const bare = bareSeats(); return slotsNow().flatMap((_, i) => prefs.seatProfiles[i] || bare.includes(i) ? [i] : []); };
 const raceSeats = () => prefs.raceUse?.filter(i => slotsNow()[i]) || practiceSeats();
 // The frequency each of these channels has: the timer's, but where two are the same, the later one gets the first in Raceband that is free.
@@ -1396,19 +1397,21 @@ function takeOldLineUp() {
 // Bring the channels and the heats in step with who is here. True when it changed something.
 function arrange() {
   if (!st?.slots) return false;
-  const KEYS = ["heats", "heatNext", "heatsByHand", "names", "seatProfiles", "clipSeats", "profiles", "owned", "raceUse", "raced"], shot = () => JSON.stringify(KEYS.map(k => prefs[k])), was = shot();
+  const KEYS = ["heats", "heatNext", "heatsByHand", "names", "seatProfiles", "clipSeats", "profiles", "owned", "raceUse", "raced", "lit", "left"], shot = () => JSON.stringify(KEYS.map(k => prefs[k])), was = shot();
   const old = !prefs.clipSeats; if (old) takeOldLineUp();
   if (prefs.raced && !seatWay && Date.now() - prefs.raced.at > 15000 && !alike(seatsOn(), prefs.raced.on)) prefs.raced = null;   // changed from elsewhere since
+  if (!prefs.raced && !seatWay) prefs.lit = prefs.lit.filter(i => slotsNow()[i].on);
   // A channel for everyone here. Who had it keeps it; the free ones that are on go first.
   const owner = {}, here = hereNow(), late = [];
   for (const p of [...here].sort((a, b) => (prefs.seatProfiles[b.seat] === b.id) - (prefs.seatProfiles[a.seat] === a.id))) if (p.seat != null && !owner[p.seat]) owner[p.seat] = p.id; else late.push(p);
-  const bare = bareSeats(), free = slotsNow().map((_, i) => i).filter(i => !owner[i]).sort((a, b) => bare.includes(b) - bare.includes(a) || a - b);
+  const bare = bareSeats(), free = slotsNow().map((_, i) => i).filter(i => !owner[i]).sort((a, b) => bare.includes(b) - bare.includes(a) || prefs.left.includes(a) - prefs.left.includes(b) || a - b);
   for (const p of here) if (late.includes(p)) { p.seat = free.shift() ?? null; if (p.seat != null) owner[p.seat] = p.id; }
   slotsNow().forEach((_, i) => {
     const id = owner[i] || "", p = profile(id);
     if (p && !prefs.seatProfiles[i]) claimRounds(i, p);
     prefs.seatProfiles[i] = id; prefs.names[i] = p?.name || `Pilot ${i + 1}`;
   });
+  prefs.left = prefs.left.filter(i => slotsNow()[i].on && !prefs.seatProfiles[i]);
   noteOwners();
   const use = raceSeats();
   if (use.length) {
@@ -1461,7 +1464,8 @@ function addPilot(name) {
 // The pilots or their channels were changed on this page: kept, and what it means for the timer's channels is sent.
 function pilotsChanged() {
   const was = [...prefs.seatProfiles]; savePrefs(); arrange();
-  prefs.seatProfiles.forEach((id, i) => { if (!!id !== !!was[i]) { touched.add(i); touchedAt = performance.now(); } });
+  prefs.seatProfiles.forEach((id, i) => { if (!!id !== !!was[i]) { touched.add(i); touchedAt = performance.now(); if (!id && slotsNow()[i]?.on && !prefs.lit.includes(i)) prefs.left.push(i); } });
+  savePrefs(); if (prefs.left.length) arrange();
   setTimeout(pushSeats, PUSH_MS);
 }
 // Another channel in Practice; whoever has it takes theirs.
@@ -1482,8 +1486,8 @@ let touchedAt = 0, startWait = "";          // startWait: Start was pressed, and
 let seatWay = null, seatLine = Promise.resolve();   // the channels being sent: one set at a time
 const inRound = () => busyState(session().state) || !!st?.timer?.laprf?.race;   // a round here, or LiveTime's
 const racing = () => inRound() || session().state === "waiting";
-// What differs from these channels on, the others off.
-const jobsFor = seats => { const f = mhzFor(seats); return slotsNow().flatMap((s, i) => { const on = seats.includes(i); return on !== s.on || on && f[i] !== s.mhz ? [{i, on, mhz: on ? f[i] : s.mhz}] : []; }); };
+// What differs from these channels on, the others off but for those left on.
+const jobsFor = seats => { const f = mhzFor(seats); return slotsNow().flatMap((s, i) => { const on = seats.includes(i) || s.on && prefs.left.includes(i); return on !== s.on || seats.includes(i) && f[i] !== s.mhz ? [{i, on, mhz: on ? f[i] : s.mhz}] : []; }); };
 // Sends channels, [{i, on, mhz}], once those before are through, until a round starts. True when the timer has them all.
 function sendSeats(jobsNow) {
   return seatLine = seatLine.then(async () => {
@@ -1491,12 +1495,14 @@ function sendSeats(jobsNow) {
     if (!jobs.length) return true;
     seatWay = jobs; seatsMoved();
     const good = await (async () => {
-      try { for (const {i, on, mhz} of jobs) { if (inRound()) return false; await command(`cmd=slot&seat=${i}&on=${+on}&mhz=${mhz}&t=${st.slots[i].t}`); } } catch (e) { return false; }   // command() says why
+      try { for (const {i, on, mhz} of jobs) { if (inRound()) return false; const dark = !st.slots[i].on; await command(`cmd=slot&seat=${i}&on=${+on}&mhz=${mhz}&t=${st.slots[i].t}`); if (on && dark) lit(i); } } catch (e) { return false; }   // command() says why
       return new Promise(end => watch("seat", () => jobs.every(has), end, jobs.map(j => j.i)));
     })();
     seatWay = null; seatsMoved(); return good;
   });
 }
+// Turned on by this browser, unless it only comes back on after a race.
+function lit(i) { if (!prefs.raced?.was?.includes(i) && !prefs.lit.includes(i)) { prefs.lit = [...prefs.lit, i]; savePrefs(); } }
 function seatsMoved() { if (view === "timing") { if (mode === "race") renderPanel(); else tickPractice(); } else if (view === "settings") renderPilots(); }
 // Called after a change and on every answer, so one made during a round goes out when it is over.
 function pushSeats() {
@@ -1514,9 +1520,9 @@ async function toPractice() {
 }
 // The race's. True when the timer has them.
 async function toRace() {
-  const use = raceSeats(), own = alike(use, practiceSeats());
-  if (!own) prefs.raced = {bare: prefs.raced?.bare || bareSeats(), on: use, at: Date.now()};
-  savePrefs();
+  const use = raceSeats(), own = alike(use, practiceSeats()) && !heatsOn();
+  if (!own) prefs.raced = {bare: prefs.raced?.bare || bareSeats(), was: prefs.raced?.was || seatsOn(), on: use, at: Date.now()};
+  noteOwners(); savePrefs();
   const good = await sendSeats(() => jobsFor(use));
   if (prefs.raced) { if (good && own) prefs.raced = null; else Object.assign(prefs.raced, {on: seatsOn(), at: Date.now()}); savePrefs(); }
   return good;
