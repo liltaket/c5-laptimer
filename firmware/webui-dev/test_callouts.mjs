@@ -550,8 +550,11 @@ const TESTS = {
     // The race's channels hang: Start can be called off, and does not go out later.
     await t.js(`HOLD = /cmd=slot/; HELD = GIVEN = 0; SENT.length = 0; flipUse(raceSeats()[0])`); await press("[data-act=start]"); await until("the channels on their way", () => t.js("HELD === 1"));
     same("while it waits", [await main(), await t.js("$('p-state').textContent")], ["Cancel start", "Setting channels"]);
-    await press("[data-act=abort]"); same("called off", await main(), "Start round 1");
-    await until("the channels given up", () => t.js("GIVEN === 1 && !seatWay"), 14000); await sleep(500); same("no start", await t.js("SENT.some(x => /start|stop/.test(x))"), false);
+    await press("[data-act=abort]"); same("called off", await main(), "Start round 1"); same("and nothing stopped", await t.js("SENT.some(x => /stop/.test(x))"), false);
+    // Someone else's round starts while this page's own start waits: Stop stops it.
+    await press("[data-act=start]"); await t.js(`command("cmd=start&delay=0")`); await until("their round", async () => await main() === "Hold to stop"); same("still waiting", await t.js("!!startWait"), true);
+    await t.js("HOLDS.stop()"); await until("their round stopped", () => t.js("st.race.state === 'idle' && st.race.rounds.length === 1 && !startWait")); await t.js("SENT.length = 0");
+    await until("the channels given up", () => t.js("GIVEN > 0 && !seatWay"), 25000); await sleep(500); same("no start", await t.js("SENT.some(x => /start|stop/.test(x))"), false);
     // The answers stop while the format is on its way: the start is dropped, and does not go out when they are back.
     await t.js(`HOLD = null; prefs.raceUse = null; savePrefs(); arrange(); SENT.length = 0; { const real = fetch; window.DEAF = true; window.fetch = (u, o) => DEAF && /state/.test(u) ? Promise.reject(Error("no network")) : real(u, o); } setFormat({laps: 4}); startRace(false); 0`);
     await until("the start dropped", () => t.js("!startWait"), 25000); await t.js("DEAF = false"); await until("the answers again", () => t.js("online() && !fmtSent")); await sleep(500); same("no late start", await t.js("SENT.filter(x => /start/.test(x))"), []);

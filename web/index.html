@@ -2017,7 +2017,10 @@ async function startRace(final) {
   if (local) { lastRace = null; return raceCommand(`cmd=start${delay}`, {act: "start"}); }
   raceCommand(`cmd=start${final ? `&final=1&laps=${finalLaps}` : ""}${delay}`, {act: "start"});
 }
-const stopRace = (act = "stop") => startWait ? dropStart() : raceCommand("cmd=stop", {act});
+function stopRace(act = "stop") {
+  if (startWait) { dropStart(); if (!inRound()) return; }   // a round that someone else started meanwhile is stopped as well
+  raceCommand("cmd=stop", {act});
+}
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
 function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff) {
   const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
