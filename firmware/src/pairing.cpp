@@ -297,12 +297,24 @@ void Base::start(uint32_t id, uint32_t nowMs) {
     to(State::Exchanging);
 }
 
+// It may be somebody's from now on, whatever the search heard.
+void Base::adding() {
+    for (unsigned i = 0; i < foundCount_; ++i)
+        if (found_[i].id == id_) found_[i].owned = true, found_[i].no = No::Paired;
+    to(State::Adding);
+}
+
+// So that these never keep in step with somebody's polls and meet them all.
+uint32_t Base::spread() {
+    uint8_t more;
+    random_(&more, 1);
+    return 2 * more;
+}
+
 bool Base::add(uint8_t channel, uint32_t nowMs) {
     if (!rowLeftMs(nowMs)) return false;
     channel_ = channel;
-    for (unsigned i = 0; i < foundCount_; ++i)   // no longer as it was found
-        if (found_[i].id == id_) found_[i].owned = true, found_[i].no = No::Paired;
-    to(State::Adding);
+    adding();
     return true;
 }
 
@@ -312,7 +324,7 @@ void Base::resume(const seal::Pair& p, uint32_t id, uint8_t channel, uint32_t no
     id_ = id;
     channel_ = channel;
     startMs_ = nowMs;
-    to(State::Adding);
+    adding();
 }
 
 uint8_t Base::channel(uint32_t nowMs) const {
@@ -354,7 +366,7 @@ size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         gate::Poll q;
         gate::askOlder(q);
         const size_t size = gate::encodePoll(q, 0, out, cap);
-        if (size) sent(nowMs, air::airtimeUs(air::kModulation, gate::kSlotsBytes) / 1000 + kReplyMs);
+        if (size) sent(nowMs, air::airtimeUs(air::kModulation, gate::kSlotsBytes) / 1000 + kReplyMs + spread());
         return size;
     }
     uint8_t body[kId + kKey], type;   // the longest
@@ -367,10 +379,7 @@ size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         body[0] = kAnswers;
         for (unsigned i = 0; i < foundCount_; ++i) put32(body + 1 + kId * i, found_[i].id);
         n = 1 + kId * foundCount_;
-        // Never in step with somebody's polls, or all of these meet them.
-        uint8_t more;
-        random_(&more, 1);
-        waitMs = kAnswers * kAnswerMs + kReplyMs - kAnswerMs + 2 * more;
+        waitMs = kAnswers * kAnswerMs + kReplyMs - kAnswerMs + spread();
     } else if (state_ == State::Adding) {
         type = lorapkt::kTypePairAdd;
         uint8_t tag[kTag];

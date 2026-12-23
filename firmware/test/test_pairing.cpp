@@ -242,7 +242,11 @@ static void asksAfter() {
         w.base->find(w.now);
         const uint32_t from = w.now;
         unsigned asked = 0;
+        std::set<uint32_t> apart;   // by chance, or somebody's polls meet them all
+        uint32_t last = 0;
         while (asks(w)) {
+            if (last) apart.insert(w.now - last);
+            last = w.now;
             CHECK(w.now - from >= pairing::kFindMs && w.base->channel(w.now) == 0);
             if (++asked > answers) continue;
             w.run(200);
@@ -252,7 +256,7 @@ static void asksAfter() {
             CHECK(lorapkt::decode(out, lorapkt::encode(lorapkt::kTypeGateSlots, 0, body, sizeof body, out, sizeof out), p));
             w.base->received(p, -60, w.now);
         }
-        CHECK(asked == (answers < 2 ? 6 : 2) && w.base->older() == (answers == 2));
+        CHECK(asked == (answers < 2 ? 6 : 2) && w.base->older() == (answers == 2) && (answers || apart.size() > 3));
         CHECK(w.base->state() == Base::State::Idle && w.now - from <= pairing::kFindMs + pairing::kFindOlderMs);
     }
     Gate g(7);
