@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Past } from "../worker/wire";
-import { DORMANT, HISTORIES_MAX, HISTORY_LAPS, HISTORY_ROWS_DAY, SESSION_LAPS, UNUSED } from "../worker/limits";
+import { HISTORIES_MAX, HISTORY_LAPS, HISTORY_ROWS_DAY, SESSION_LAPS } from "../worker/limits";
 import { keeper, lap, newCaller, Page, post, set, T0, view } from "./tools";
 
 const DAY = 86_400_000, home = { k: "home", name: "Backyard", place: 1 };
@@ -74,12 +74,8 @@ describe("its keys", () => {
 });
 
 describe("its bounds", () => {
-  it("deletes at once, and after two years without use; an empty one after a month", async () => {
-    const gone = async (h: Kept, change: (x: any) => void) => { await runInDurableObject(stub(h), async (_, s) => { const x = s.storage.kv.get("head") as any; change(x); s.storage.kv.put("head", x); await s.storage.setAlarm(Date.now() + 60_000); }); await runDurableObjectAlarm(stub(h)); return (await ask(h.id, "look", { key: h.key })).status; };
-    const a = await open(), b = await open(), c = await open(); await push(b, 1, { put: [lap(1)] });
-    expect((await ask(a.id, "erase", { key: a.key })).status).toBe(200); expect((await ask(a.id, "look", { key: a.key })).status).toBe(404);
-    expect(await gone(b, x => { x.opened -= UNUSED + 1; x.used -= UNUSED + 1; })).toBe(200); expect(await gone(b, x => { x.used -= DORMANT + 1; })).toBe(404);
-    expect(await gone(c, x => { x.opened -= UNUSED + 1; x.used -= UNUSED + 1; })).toBe(404);
+  it("is deleted at once", async () => {
+    const h = await open(); expect((await ask(h.id, "erase", { key: h.key })).status).toBe(200); expect((await ask(h.id, "look", { key: h.key })).status).toBe(404);
   });
   it("takes no more than it has room for, and nothing of a batch that is too much", async () => {
     const h = await open(), put = Array.from({ length: 100 }, (_, i) => lap(i));
@@ -91,10 +87,10 @@ describe("its bounds", () => {
     expect((await push(h, SESSION_LAPS / 100 + 1, { put: [lap(99_999)] })).body.error).toBe("full");
   });
   it("there are only so many", async () => {
-    const all = env.COUNT.getByName("histories"), n = await runInDurableObject(all, (_, s) => { const x = s.storage.kv.get("opened") as any; s.storage.kv.put("opened", { ...x, all: HISTORIES_MAX - 1 }); return x.all; });
+    const fill = (f: string) => runInDurableObject(env.COUNT.getByName("all"), (_, s) => { s.storage.sql.exec(f); });
+    await fill(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${HISTORIES_MAX} - 1 - (SELECT count(*) FROM there WHERE sort = 'history')) INSERT INTO there SELECT 'x' || i, 'history', 9e15 FROM n`);
     const h = await open(); expect((await post("/api/history", { v: 1 })).status).toBe(503);
-    await ask(h.id, "erase", { key: h.key }); await open();
-    await runInDurableObject(all, (_, s) => { const x = s.storage.kv.get("opened") as any; s.storage.kv.put("opened", { ...x, all: n }); });
+    await ask(h.id, "erase", { key: h.key }); await open(); await fill(`DELETE FROM there WHERE o LIKE 'x%'`);
   });
   it("a year of flying takes little room", async () => {
     const h = await open(); let n = 0; await runInDurableObject(stub(h), (_, s) => { s.storage.kv.put("head", s.storage.kv.get("head")); });

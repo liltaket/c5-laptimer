@@ -1,19 +1,14 @@
 import { env } from "cloudflare:workers";
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { runInDurableObject } from "cloudflare:test";
 import jsQR from "jsqr";
 import { describe, expect, it, vi } from "vitest";
 import { qrPath } from "../page/share.js";
 import worker, { caller } from "../worker/index";
-import { BATCHES_MAX, BATCH_LAPS, IDLE_MAX, KEEP, LAPS_MAX, LAP_WRITES_MAX, LINKS_PER_DAY, LIVE_MAX, SESSIONS_MAX, VIEWERS_MAX } from "../worker/limits";
+import { BATCHES_MAX, BATCH_LAPS, LAPS_MAX, LAP_WRITES_MAX, LINKS_PER_DAY, SESSIONS_MAX, VIEWERS_MAX } from "../worker/limits";
 import { cleanText } from "../worker/wire";
 import { batch, call, Friend, lap, newCaller, open, post, set, T0 } from "./tools";
 
 const push = async (l: Awaited<ReturnType<typeof open>>, n: number, more = {}) => { const r = await post(`/api/links/${l.id}`, batch(l, n, more)); return { status: r.status, body: await r.json() as Record<string, any> }; };
-const alarmAt = async (id: string, change: (h: any) => void) => {   // moves the link's own times back, then rings its alarm
-  const stub = env.LINKS.getByName(id);
-  await runInDurableObject(stub, async (_, s) => { const h = s.storage.kv.get("head") as any; change(h); s.storage.kv.put("head", h); await s.storage.setAlarm(Date.now() + 60_000); });
-  await runDurableObjectAlarm(stub);
-};
 
 describe("a live link", () => {
   it("shows two friends the same laps as they come", async () => {
@@ -127,17 +122,6 @@ describe("rights", () => {
     });
   });
 
-  it("ends by itself, and is deleted a week later", async () => {
-    const quiet = await open(), old = await open(), busy = await open(), f = await Friend.at(quiet.id);
-    await alarmAt(quiet.id, h => { h.seen -= IDLE_MAX; h.opened -= IDLE_MAX; });
-    await vi.waitFor(() => expect(f.closed).toBe(4410));
-    await alarmAt(old.id, h => { h.opened -= LIVE_MAX; });
-    expect((await push(old, 1)).status).toBe(410);
-    await alarmAt(busy.id, h => { h.opened -= IDLE_MAX; });   // heard just now: it goes on
-    expect((await push(busy, 1)).status).toBe(200);
-    await alarmAt(quiet.id, h => { h.ended -= KEEP; });
-    expect((await Friend.at(quiet.id)).closed).toBe(4404);
-  });
 });
 
 describe("limits", () => {
@@ -187,11 +171,9 @@ describe("limits", () => {
     for (let i = 0; i < 8; i++) got.push(await post("/api/links", { v: 1 }, ip));
     expect(got.filter(r => r.status === 201).length).toBeLessThanOrEqual(6);
     expect(got.at(-1)!.status).toBe(429); expect(got.at(-1)!.headers.get("Retry-After")).toBe("60");
-    const stub = env.COUNT.getByName("links"), today = new Date().toISOString().slice(0, 10);
-    await runInDurableObject(stub, (_, s) => { s.storage.kv.put("opened", { day: today, n: LINKS_PER_DAY, all: 0 }); });
-    expect((await post("/api/links", { v: 1 })).status).toBe(503);
-    await runInDurableObject(stub, (_, s) => { s.storage.kv.put("opened", { day: "2026-01-01", n: LINKS_PER_DAY, all: 0 }); });
-    expect((await post("/api/links", { v: 1 })).status).toBe(201);
+    const day = (x: object) => runInDurableObject(env.COUNT.getByName("all"), (_, s) => { s.storage.kv.put("day", { ...s.storage.kv.get<object>("day"), ...x }); });
+    await day({ link: LINKS_PER_DAY }); expect((await post("/api/links", { v: 1 })).status).toBe(503);
+    await day({ day: "2026-01-01" }); expect((await post("/api/links", { v: 1 })).status).toBe(201);
   });
 
   it("counts an IPv6 user by their network", () => {

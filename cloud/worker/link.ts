@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { Kept } from "./kept";
 import { BATCHES_MAX, IDLE_MAX, KEEP, LAPS_MAX, LAP_WRITES_MAX, LIVE_MAX, SESSIONS_MAX, VIEWERS_MAX, VIEWER_SILENT } from "./limits";
 import { type Batch, CLOSE, type Lap, type News, type Session } from "./wire";
 
@@ -18,23 +18,19 @@ const no = (status: number, why: string, n?: number): Answer => ({ ok: false, st
 const digest = (key: string) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
 
 /** One live link: its laps, its viewers, and when it ends. Nothing is stored before open(). */
-export class Link extends DurableObject<Env> {
+export class Link extends Kept<Head> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
-
-  private get kv() { return this.ctx.storage.kv; }
-  private get sql() { return this.ctx.storage.sql; }
-  private head() { return this.kv.get<Head>("head"); }
 
   async open(key: string): Promise<{ ends: number; gone: number }> {
     const hash = await digest(key), now = Date.now();
     if (this.head()) throw new Error("this link exists already");
     this.sql.exec(`CREATE TABLE lap (id TEXT PRIMARY KEY, s TEXT NOT NULL, p TEXT NOT NULL, ms INTEGER NOT NULL, at INTEGER NOT NULL, r TEXT NOT NULL) WITHOUT ROWID`);
     this.sql.exec(`CREATE TABLE session (s TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID`);
-    this.kv.put<Head>("head", { key: hash, opened: now, seen: now, ended: null, n: 0, tag: "", off: null, s: "", laps: 0, writes: 0, sessions: 0 });
-    await this.ctx.storage.setAlarm(now + IDLE_MAX);
+    this.keep({ key: hash, opened: now, seen: now, ended: null, n: 0, tag: "", off: null, s: "", laps: 0, writes: 0, sessions: 0 });
+    await this.wake();
     return { ends: now + LIVE_MAX, gone: now + LIVE_MAX + KEEP };
   }
 
@@ -45,6 +41,7 @@ export class Link extends DurableObject<Env> {
     const was = this.head();
     if (!was) return no(404, "gone");
     if (!await this.mine(b.key, was)) return no(403, "key");
+    await this.aged();
     const h = this.head();   // read again: another batch may have come in while the key was checked
     if (!h) return no(404, "gone");
     if (b.n === h.n && b.tag === h.tag) return this.taken(h);   // before "ended": the answer to the last batch may have been lost
@@ -81,7 +78,7 @@ export class Link extends DurableObject<Env> {
     if (b.set) h.s = b.set.s;
     Object.assign(h, { seen: now, n: b.n, tag: b.tag, laps: count, writes: h.writes + b.put.length + b.del.length });
     if (b.end) h.ended = now;
-    this.kv.put("head", h);
+    this.keep(h);
 
     const put = b.put.filter(l => l.s === h.s);
     this.tell(moved ? this.all(h) : { t: "news", now, off: h.off, seen: now, ...(b.set ? { set: b.set } : {}), ...(put.length ? { put } : {}), ...(b.del.length ? { del: b.del } : {}) });
@@ -100,31 +97,22 @@ export class Link extends DurableObject<Env> {
     return { ok: true, n: 0, ends: 0, watching: 0 };
   }
 
-  private async forget() {
+  protected override async forget() {
     for (const ws of this.ctx.getWebSockets()) ws.close(CLOSE.gone, "gone");
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
+    await super.forget();
   }
 
   private async close(h: Head) {
     this.tell({ t: "end", ended: h.ended! });
     for (const ws of this.ctx.getWebSockets()) ws.close(CLOSE.ended, "ended");
-    await this.ctx.storage.setAlarm(h.ended! + KEEP);
+    await this.wake();
   }
 
-  /** Ends a link nobody has sent to for a while, or that is too old, and deletes one that ended a week ago. */
-  override async alarm() {
-    const h = this.head(), now = Date.now();
-    if (!h) return;
-    if (h.ended !== null) {
-      if (now >= h.ended + KEEP) await this.forget(); else await this.ctx.storage.setAlarm(h.ended + KEEP);
-      return;
-    }
-    const due = Math.min(h.seen + IDLE_MAX, h.opened + LIVE_MAX);
-    if (now < due) return void await this.ctx.storage.setAlarm(due);
-    h.ended = now;
-    this.kv.put("head", h);
-    await this.close(h);
+  /** A link nobody has sent to for a while, or that is too old, ends; one that ended a week ago is deleted. */
+  protected due(h: Head) { return h.ended === null ? Math.min(h.seen + IDLE_MAX, h.opened + LIVE_MAX) : h.ended + KEEP; }
+  protected async ripe(h: Head) {
+    if (h.ended !== null) return this.forget();
+    h.ended = this.due(h); this.keep(h); await this.close(h);
   }
 
   // ---------- viewers ----------
@@ -152,6 +140,7 @@ export class Link extends DurableObject<Env> {
 
   /** A viewer connects and gets all there is; then what is new, as it comes. It can only listen. */
   override async fetch(): Promise<Response> {
+    await this.aged();
     const { 0: client, 1: server } = new WebSocketPair();
     const h = this.head();
     if (h && h.ended === null) this.dropSilent();

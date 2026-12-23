@@ -1,5 +1,6 @@
 // What one link, and the whole server, may use. They bound the cost: see README.md.
-const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const MIN = 60_000, HOUR = 60 * MIN;
+export const DAY = 24 * HOUR;
 
 export const BODY_MAX = 48 * 1024;        // bytes in one request
 export const BATCH_LAPS = 100;            // laps put or taken out in one request
@@ -16,6 +17,9 @@ export const LIVE_MAX = 12 * HOUR;        // a link ends this long after it was 
 export const IDLE_MAX = 3 * HOUR;         // or this long after the pilot's page was last heard
 export const KEEP = 7 * DAY;              // an ended link can still be read, then everything is deleted
 export const VIEWER_SILENT = 2 * MIN;     // a viewer that has not pinged for so long has left
+
+export const ALARM_AGAIN = HOUR;          // after a deletion that failed
+export const SWEEP = 300;                 // looked at in one day, of those whose alarm was lost
 
 // A history: kept until its pilot deletes it, so all of them together are bounded too.
 export const HISTORIES_PER_DAY = 100;

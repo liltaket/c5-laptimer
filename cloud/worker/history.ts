@@ -1,5 +1,5 @@
-import { DurableObject } from "cloudflare:workers";
-import { DONGLES_MAX, DORMANT, HISTORY_LAPS, HISTORY_ROWS_DAY, HISTORY_SESSIONS, RECOVERIES_MAX, SESSION_LAPS, TRACKS_MAX, UNUSED } from "./limits";
+import { Kept } from "./kept";
+import { DAY, DONGLES_MAX, DORMANT, HISTORY_LAPS, HISTORY_ROWS_DAY, HISTORY_SESSIONS, RECOVERIES_MAX, SESSION_LAPS, TRACKS_MAX, UNUSED } from "./limits";
 import type { Change, Kind, Note, Past } from "./wire";
 
 interface Key { h: string; kind: Kind; for?: string }   // SHA-256 as hex; `for`: the key it takes the place of when first used
@@ -16,11 +16,7 @@ const same = (a: string, b: string) => crypto.subtle.timingSafeEqual(new TextEnc
 export const secret = () => crypto.getRandomValues(new Uint8Array(32)).toBase64({ alphabet: "base64url", omitPadding: true });
 
 /** One pilot's history, or that of all who share a dongle. */
-export class History extends DurableObject<Env> {
-  private get sql() { return this.ctx.storage.sql; }
-  private head() { return this.ctx.storage.kv.get<Head>("head"); }
-  private keep(h: Head) { this.ctx.storage.kv.put("head", h); }
-
+export class History extends Kept<Head> {
   async open(key: string, recovery: string) {
     const keys: Key[] = [{ h: await digest(key), kind: "dongle" }, { h: await digest(recovery), kind: "recovery" }], now = Date.now();
     if (this.head()) throw new Error("this history exists already");
@@ -28,12 +24,12 @@ export class History extends DurableObject<Env> {
     this.sql.exec(`CREATE TABLE session (s TEXT PRIMARY KEY, track TEXT NOT NULL, place INTEGER NOT NULL, who TEXT NOT NULL) WITHOUT ROWID`);
     this.sql.exec(`CREATE TABLE flown (s TEXT NOT NULL, p TEXT NOT NULL, laps TEXT NOT NULL, PRIMARY KEY (s, p)) WITHOUT ROWID`);
     this.keep({ opened: now, used: now, n: 0, tag: "", laps: 0, sessions: 0, day: "", rows: 0, keys });
-    await this.ctx.storage.setAlarm(now + UNUSED);
+    await this.wake();
   }
 
   /** The head and the key it was asked with. A key made to replace another does so now that it is known to have arrived. */
   private async enter(key: string): Promise<{ h: Head; me: Key } | Fail> {
-    const hash = await digest(key), h = this.head();
+    const hash = await digest(key); await this.aged(); const h = this.head();
     if (!h) return no(404, "gone");
     const me = h.keys.find(k => same(k.h, hash));
     if (!me) return no(403, "key");
@@ -149,14 +145,6 @@ export class History extends DurableObject<Env> {
     const in_ = await this.enter(key); if ("ok" in in_) return in_;
     await this.forget(); return { ok: true };
   }
-  private async forget() {
-    await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll();
-    await this.env.COUNT.getByName("histories").back();
-  }
-  override async alarm() {
-    const h = this.head(); if (!h) return;
-    const due = h.laps ? h.used + DORMANT : Math.max(h.opened, h.used) + UNUSED;
-    if (Date.now() >= due) await this.forget(); else await this.ctx.storage.setAlarm(due);
-  }
+  protected due(h: Head) { return h.laps ? h.used + DORMANT : Math.max(h.opened, h.used) + UNUSED; }
+  protected ripe() { return this.forget(); }
 }
-const DAY = 86_400_000;

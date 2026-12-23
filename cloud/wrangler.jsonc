@@ -21,6 +21,8 @@
     { "name": "SEND_RATE", "namespace_id": "5102", "simple": { "limit": 90, "period": 60 } },
     { "name": "WATCH_RATE", "namespace_id": "5103", "simple": { "limit": 60, "period": 60 } }
   ],
+  // Just after midnight UTC, when the free plan's day begins.
+  "triggers": { "crons": ["17 0 * * *"] },
   // "1": the API answers nothing but "closed", and everything stays stored. Set by tools/deploy.mjs --close.
   "vars": { "CLOSED": "" },
   "limits": { "cpu_ms": 200 },

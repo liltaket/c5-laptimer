@@ -2,7 +2,7 @@
 // internet of its own) opens a link and sends laps to it; friends follow them at /l#<id>. README.md has the contract.
 import { encode } from "uqr";
 import { type Fail, secret } from "./history";
-import { BODY_MAX, HISTORIES_MAX, HISTORIES_PER_DAY, LINKS_PER_DAY } from "./limits";
+import { BODY_MAX, KEEP, LIVE_MAX, UNUSED } from "./limits";
 import { Refused, isLinkId, readBatch, readChange, readKey, readNote } from "./wire";
 export { Count } from "./count";
 export { History } from "./history";
@@ -47,8 +47,9 @@ async function history(req: Request, env: Env, url: URL, from: string, id: strin
   if (id === undefined) {
     await limited(env.OPEN_RATE, from);
     if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
-    if (!await env.COUNT.getByName("histories").take(HISTORIES_PER_DAY, HISTORIES_MAX)) throw new Refused(503, "full today");
-    const id = token(16), key = secret(), recovery = secret(); await env.HISTORIES.getByName(id).open(key, recovery);
+    const id = token(16), key = secret(), recovery = secret(), past = env.HISTORIES.getByName(id);
+    if (!await env.COUNT.getByName("all").open("history", past.id.toString(), Date.now() + UNUSED)) throw new Refused(503, "full today");
+    await past.open(key, recovery);
     return answer(201, { id, key, url: link(id, recovery) });
   }
   if (!isLinkId(id)) throw new Refused(404, "gone");
@@ -78,8 +79,9 @@ async function api(req: Request, env: Env): Promise<Response> {
     if (req.method !== "POST") throw new Refused(405, "method");
     await limited(env.OPEN_RATE, from);
     if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
-    if (!await env.COUNT.getByName("links").take(LINKS_PER_DAY)) throw new Refused(503, "full today");
-    const link = token(16), key = token(32), { ends, gone } = await env.LINKS.getByName(link).open(key);
+    const link = token(16), key = token(32), stub = env.LINKS.getByName(link);
+    if (!await env.COUNT.getByName("all").open("link", stub.id.toString(), Date.now() + LIVE_MAX + KEEP)) throw new Refused(503, "full today");
+    const { ends, gone } = await stub.open(key);
     const page = `${url.origin}/l#${link}`;
     return answer(201, { id: link, key, url: page, qr: qrRows(page), ends, gone });
   }
@@ -110,4 +112,6 @@ export default {
       return answer(500, { error: "fault" });
     }
   },
+  /** Once a day, also while closed: what should be gone is gone. */
+  async scheduled(_, env) { await env.COUNT.getByName("all").sweep(); },
 } satisfies ExportedHandler<Env>;

@@ -142,13 +142,16 @@ Batches are numbered. One that is sent again is answered again and counts once; 
 
 - Pilots' names and channels, laps with their time, and rounds.
 - When the link was opened, last heard and ended, and the SHA-256 of its key.
-- How many links were opened today.
+- How many links and histories were opened today, the internal number of each, and when it should be gone.
 
 - A history: the chosen pilots' names, laps with their time, tracks' names, and hashes of its keys. It stays until the
   pilot deletes it, or two years after it was last used; one that never got a lap, 30 days.
 
 Nothing before the pilot shares or keeps. A link ends when the pilot ends it, 3 hours after the page was last heard, or 12 hours after
-it was opened. Seven days later all of it is deleted; the pilot can delete it at once. IP addresses are used to limit how
+it was opened. Seven days later all of it is deleted; the pilot can delete it at once.
+
+Age is looked at with every request for a link or a history, by its own alarm, and once a day (`crons`) for those nobody
+visits whose alarm was lost. One that could not be deleted is tried again an hour later. IP addresses are used to limit how
 often somebody may ask and are not stored by this code. No accounts, cookies or statistics.
 
 If the browser's storage is cleared while a link is live, the pilot can no longer end or delete it: it does so itself.
