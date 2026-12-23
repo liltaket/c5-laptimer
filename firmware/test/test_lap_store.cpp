@@ -1,6 +1,8 @@
 // The laps on flash (src/lap_store.h).
 #include "lap_store.h"
 
+#include "channels.h"
+
 #include <stdio.h>
 
 #include <algorithm>
@@ -17,7 +19,7 @@ static int checks = 0, fails = 0;
 
 static std::mt19937 rnd(5);
 
-static Record lap(uint32_t n, uint16_t start = 77) { return passRecord(start, (uint16_t)n, n % 8, 1000 * n + 7, (uint16_t)(500 + n % 3000)); }
+static Record lap(uint32_t n, uint16_t start = 77) { return passRecord(start, (uint16_t)n, n % 8, 1000 * n + 7, (uint16_t)(500 + n % 3000), (uint16_t)(n % 9 ? 5180 + n % 738 : 0)); }
 
 // All given out, the oldest first.
 static std::vector<Record> all(Store& s) {
@@ -38,6 +40,18 @@ static bool same(const std::vector<Record>& v, uint32_t from, uint32_t to) {
         if (!(v[i] == lap(from + i))) return false;
     return true;
 }
+// A pass's channel and signal share their bits: every channel the receiver
+// takes, and any signal.
+static void channel() {
+    for (unsigned mhz = channels::kMinMhz; mhz <= channels::kMaxMhz; ++mhz)
+        for (unsigned peak : {0u, 1u, 900u, 4092u, 4095u}) {
+            const Record r = passRecord(77, 5, 7, 1234, (uint16_t)peak, (uint16_t)mhz);
+            CHECK(mhzOf(r) == mhz && peakOf(r) == peak && r.low == 7 && r.ms == 1234 && r.number == 5);
+        }
+    CHECK(mhzOf(passRecord(77, 5, 7, 1234, 4095, 0)) == 0 && peakOf(passRecord(77, 5, 7, 1234, 65535, 5658)) == 4095);
+    CHECK(mhzOf(passRecord(77, 5, 7, 1234, 65535, 5658)) == 5658);
+}
+
 static void ahead(Store& s, unsigned n) {
     while (s.wantsErase(n)) CHECK(s.eraseOne());
 }
@@ -369,6 +383,7 @@ static void inside() {
 }
 
 int main() {
+    channel();
     keeps();
     kinds();
     full();

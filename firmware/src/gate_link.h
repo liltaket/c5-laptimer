@@ -43,11 +43,13 @@
 //                Base stations from before the race session refuse longer
 //                statuses: update such a one before the timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
-//   kTypeGateSaved: the reply to kCmdGetSaved. The place asked for (4), the
-//       area's id with bit 14 clearing and 15 missing (2), the place of the
-//       first record (4), their start (2), then the records, up to the end:
-//       kind << 4 | low (1), number (2), ms (4), value (2) and, but for a
-//       pass, more (1), all as in lap_store.h.
+//   kTypeGateSaved: the reply to kCmdGetSaved. The area's id with bit 14
+//       clearing and 15 missing (2), the place of the first record (4), how
+//       far below the place asked for it is (2, up to 65535; 0: the newest
+//       were asked for), their start (2), then the records, up to the end:
+//       kind << 4 | low (1), more (1), number (2), ms (4), value (2), all as
+//       in lap_store.h. Without any, the place asked for comes instead of
+//       the first one's.
 //   kTypeGateOlder: the reply to kCmdGetOlder, like kTypePasses: those kept
 //                just before that id. Fewer than kPassesPerReply: no more kept
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
@@ -163,7 +165,8 @@ enum Cmd : uint8_t {
     kCmdGetOlder = 21,   // a pass id (2): the reply is kTypeGateOlder, after waiting passes
     kCmdGetSaved = 22,   // a place (4), 0: the newest: the reply is kTypeGateSaved, once no pass waits. Not a borrower's
     kCmdClearSaved = 23, // the area's id (2), a place (4): forget the saved laps up to it. Not a borrower's, nor in a race
-    kCmdLast = kCmdClearSaved,
+    kCmdTime = 24,       // the timer's boot (2) and ms (4), UTC then in seconds (4), walltime::From: only for the date of its saved laps. Not a borrower's
+    kCmdLast = kCmdTime,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
@@ -226,6 +229,10 @@ bool savedArgs(const Poll& p, laps::Place* before);
 constexpr size_t kClearSavedArgs = 6;
 void clearSavedArgs(uint16_t area, laps::Place upTo, uint8_t (&out)[kClearSavedArgs]);
 bool clearSavedArgs(const Poll& p, uint16_t* area, laps::Place* upTo);
+// Of kCmdTime, from and to a Kind::Date record.
+constexpr size_t kTimeArgs = 11;
+void timeArgs(const laps::Record& date, uint8_t (&out)[kTimeArgs]);
+bool timeArgs(const Poll& p, laps::Record* date);
 
 // The timer's race session, for kTypeGateRace and the status.
 struct RaceView {
@@ -245,6 +252,7 @@ struct Pass {
     uint8_t seat = 0;
     uint32_t ms = 0;
     uint16_t peak = 0;
+    uint16_t mhz = 0;   // the seat's channel then, at the timer alone: not in a reply
 };
 
 struct Slot {
@@ -435,7 +443,7 @@ public:
     // and those of the loan it has not had.
     void serve(bool lent);
     // A pass from the timing chain. When kKept passes wait, the oldest goes.
-    void addPass(uint8_t seat, uint32_t ms, uint16_t peak);
+    void addPass(uint8_t seat, uint32_t ms, uint16_t peak, uint16_t mhz = 0);
     // A poll for this network: takes its ack. True if its command is new
     // and must be carried out now (then call done(), even if it failed). A
     // base station that has just started (it names no boot) gets the newest

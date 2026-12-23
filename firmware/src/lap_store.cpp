@@ -2,11 +2,15 @@
 
 #include <string.h>
 
+#include "channels.h"
+
 namespace laps {
 namespace {
 
 constexpr uint8_t kMagic[4] = {'C', '5', 'L', 'P'};
 constexpr unsigned kTries = 3;   // places a record is written to before it fails
+constexpr unsigned kMhzOver = 4096;
+static_assert(channels::kMinMhz > kMhzOver && channels::kMaxMhz < 2 * kMhzOver, "a channel is this and 12 bits");
 
 void put16(uint8_t* p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8); }
 void put32(uint8_t* p, uint32_t v) { put16(p, v), put16(p + 2, v >> 16); }
@@ -326,15 +330,24 @@ bool Store::has(uint16_t start) {
     return found;
 }
 
-Record passRecord(uint16_t start, uint16_t id, uint8_t seat, uint32_t ms, uint16_t peak) {
+Record passRecord(uint16_t start, uint16_t id, uint8_t seat, uint32_t ms, uint16_t peak, uint16_t mhz) {
     Record r;
     r.kind = Kind::Pass;
     r.low = seat;
     r.start = start;
     r.number = id;
-    r.value = peak;
+    const unsigned mhz12 = mhz & kMhzOver ? mhz & 0xFFF : 0;
+    r.value = (uint16_t)((peak < 0xFFF ? peak : 0xFFF) | mhz12 << 12);
+    r.more = (uint8_t)(mhz12 >> 4);
     r.ms = ms;
     return r;
+}
+
+uint16_t peakOf(const Record& r) { return r.value & 0xFFF; }
+
+uint16_t mhzOf(const Record& r) {
+    const unsigned mhz12 = (unsigned)r.more << 4 | r.value >> 12;
+    return (uint16_t)(mhz12 ? kMhzOver | mhz12 : 0);
 }
 
 Record loanRecord(uint16_t start, uint32_t ms, bool lent) {
@@ -387,5 +400,10 @@ bool dateRecord(uint16_t start, uint32_t nowMs, int64_t utcMs, uint8_t source, R
 }
 
 int64_t utcOf(const Record& d) { return (int64_t)(d.number | (uint32_t)d.value << 16) * 1000; }
+
+int64_t apart(const Record& a, const Record& b) {
+    const int64_t d = (utcOf(a) - a.ms) - (utcOf(b) - b.ms);
+    return d < 0 ? -d : d;
+}
 
 }  // namespace laps

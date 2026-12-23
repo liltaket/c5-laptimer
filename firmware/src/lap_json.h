@@ -8,13 +8,14 @@
 //          forget them and not all are gone yet, failures, area, newest: the
 //          place of the last one, which a clear is to name}
 // record: {at: where it is, boot, and one of
-//          n, seat, ms, peak                          a pass
+//          n, seat, ms, peak, mhz                     a pass; mhz: the seat's channel then, 0 if not known
 //          round, start, final, end_by, laps, mins,
 //          holeshot, min_lap_ms                       a round began
 //          round, end                                 and ended
 //          lent: true or false, ms                    a loan began or ended; a start begins without one
 //          cleared                                    all up to that place forgotten
-//          utc, ms, from}                             UTC in ms at ms on the timer's clock
+//          utc, ms, from}                             UTC in ms at ms on the timer's clock. The last
+//                                                     one of a boot counts, for all its laps
 #pragma once
 
 #include <stddef.h>

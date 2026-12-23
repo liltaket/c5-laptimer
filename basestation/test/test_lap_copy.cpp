@@ -29,7 +29,7 @@ struct Timer {
         while (laps--) {
             if (!store.room()) CHECK(store.eraseOne());
             ++n;
-            CHECK(store.write(passRecord(start, (uint16_t)n, n % 8, n * 1000, 900)) == Store::Wrote::Yes);
+            CHECK(store.write(passRecord(start, (uint16_t)n, n % 8, n * 1000, 900, 5658)) == Store::Wrote::Yes);
         }
     }
     void clear(Place to) {

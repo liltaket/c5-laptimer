@@ -5,13 +5,6 @@ namespace {
 
 constexpr uint32_t kDateEveryMs = 60000;   // how often the time is looked at
 constexpr uint32_t kFailedGapMs = 10000;   // each try costs places
-constexpr int64_t kDateMovedMs = 2000;     // saved again when it moved more
-
-// How far two dates of one start are from saying the same.
-int64_t apart(const Record& a, const Record& b) {
-    const int64_t d = (utcOf(a) - a.ms) - (utcOf(b) - b.ms);
-    return d < 0 ? -d : d;
-}
 
 }  // namespace
 
@@ -52,7 +45,9 @@ bool Saver::writeOne(uint32_t nowMs, Source& from) {
     }
     if (nowMs - dateAskedMs_ < kDateEveryMs && dateAskedMs_) return false;
     dateAskedMs_ = nowMs;
-    if (!from.date(&r) || (haveDate_ && r.more == date_.more && apart(r, date_) <= kDateMovedMs)) return false;
+    if (!from.date(&r)) return false;
+    // One that is better, or was corrected: the last of a start counts.
+    if (haveDate_ && (r.more < date_.more || (r.more == date_.more && apart(r, date_) <= kDateMovedMs))) return false;
     if (put(r)) haveDate_ = true, date_ = r;
     else dateAskedMs_ = 0;
     return true;

@@ -147,7 +147,7 @@ void onPass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
     rest::activity(esp_timer_get_time());   // not its own time: it can have been held back
     webui::pass(slot, peakMonoUs, peak);
     race::pass(slot, peakMonoUs);
-    lora::pass(slot, peakMonoUs, peak);
+    lora::pass(slot, peakMonoUs, peak, scanner->frequency(slot));
 }
 
 // A round of laps waits for the seats whose passes are still held back.

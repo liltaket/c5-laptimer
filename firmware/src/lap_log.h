@@ -30,6 +30,10 @@ bool works();
 // Any task: a page of them for the link. False: something is written or erased
 // now, ask again.
 bool page(laps::Place before, gate::SavedPage* out);
+// Any task: what time it is (a Kind::Date record), from a page or the base
+// station. For the date of the laps, while neither the GPS nor a time server
+// tells this timer.
+void told(const laps::Record& date);
 // Any task but the scan and the radio's: they may wait for an erase.
 laps::Saved saved();
 // The newest saved before *at (0: of all), and where it is in *at. False if

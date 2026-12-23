@@ -271,7 +271,11 @@ esp_err_t timeOfDay(httpd_req_t* req) {
     utcNow(nowUs, &utcMs);
     size_t n = 0;
     int status = wall ? wall->api(post ? "POST" : "GET", form, c5lt::bootId(), nowUs / 1000, out, sizeof out, &n) : 500;
-    utcNow(nowUs, &utcMs);   // logs what came of it
+    const bool known = utcNow(nowUs, &utcMs);   // logs what came of it
+    laps::Record date;
+    if (post && status == 200 && known &&
+        laps::dateRecord(c5lt::bootId(), (uint32_t)(nowUs / 1000), utcMs, (uint8_t)wall->from(), &date))
+        laplog::told(date);
     if (status == 409) httpd_resp_set_status(req, "409 Conflict");
     else if (status == 400) httpd_resp_set_status(req, "400 Bad Request");
     else if (status != 200) return httpd_resp_send_500(req);

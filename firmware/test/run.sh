@@ -63,7 +63,7 @@ for h in driver/gpio.h driver/spi_master.h esp_heap_caps.h esp_http_server.h esp
 done
 "$CXX" "${flags[@]}" -I "$out/stub" -I test -I test/third_party/miniz src/sx1281.cpp src/gate_link.cpp src/hw_json.cpp \
     src/timer_end.cpp src/lora_packet.cpp src/seal.cpp src/pairing.cpp src/pair_record.cpp src/keeper.cpp src/rng.cpp src/lora_air.cpp src/power_logic.cpp src/ota_manifest.cpp src/ota_proto.cpp src/ota_unpack.cpp \
-    src/ota_device.cpp src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c \
+    src/ota_device.cpp src/lap_store.cpp src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c \
     test/third_party/miniz/miniz_tinfl.c test/test_lora_task.cpp -o "$out/test_lora_task"
 # A pair in the settings storage, at both ends (test/nvs_stub.h).
 for h in bootloader_random.h esp_log.h esp_mac.h esp_random.h esp_rom_sys.h nvs.h; do

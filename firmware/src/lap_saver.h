@@ -72,7 +72,7 @@ public:
     // held), once it has begun; and when that at startMs ended, once it has.
     virtual bool roundAfter(const uint32_t* afterMs, Record* out) = 0;
     virtual bool roundEnd(uint32_t startMs, Record* out) = 0;
-    // The time of day, if it is known.
+    // The time of day, if it is known. The larger its source (more), the better.
     virtual bool date(Record* out) = 0;
     // Whether somebody borrows the timer now.
     virtual bool lent() = 0;

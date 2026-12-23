@@ -287,6 +287,11 @@ the newest of them, at least 1,250, so they are there when the timer is not
 - `GET /api/laps` says how many are here, and whether that is `all` the timer
   has. `?before=0` gives the newest 40, `?before=<at>` those before that one.
   `{"gap":true}` between two says that laps are missing there.
+- Each pass says the channel its seat was on (`mhz`, 0 if not known).
+- The laps of one start of the timer (`boot`) are dated by the last `utc` of that
+  `boot`, and `from` says whose time it is. A timer with neither GPS nor a time
+  server gets it from the page (`"page"`), over the link too. Without any there
+  is no date.
 - `POST /api/laps` with `clear=<newest>`, as `GET` told it, forgets every lap up
   to that one, on the timer first and then here. `clearing` stays true
   until they are overwritten in both.

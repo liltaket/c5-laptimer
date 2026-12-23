@@ -170,6 +170,8 @@ bool works() { return false; }
 laps::Place newest() { return 0; }
 bool page(laps::Place, gate::SavedPage*) { return false; }
 void clear(laps::Place) {}
+laps::Record date;
+void told(const laps::Record& d) { date = d; }
 }  // namespace laplog
 
 static int updateRestarts = 0, normalRestarts = 0;
@@ -306,6 +308,16 @@ static void refusals() {
     onBattery = true;
     CHECK(refusal(gate::kCmdPowerOff) == Refusal::None);
     CHECK(refusal(200) == Refusal::Unknown);
+    // The time for the saved laps: of this start only.
+    laps::Record date;
+    uint8_t args[gate::kTimeArgs];
+    auto tell = [&](uint16_t boot, uint8_t from) {
+        laps::dateRecord(boot, 5000, 1798012345000, from, &date);
+        gate::timeArgs(date, args);
+        return refusal(gate::kCmdTime, {args, args + sizeof args});
+    };
+    CHECK(tell((uint16_t)(c5lt::bootId() + 1), 1) == Refusal::BadArgs && tell(c5lt::bootId(), 0) == Refusal::BadArgs);
+    CHECK(laplog::date.kind == laps::Kind::None && tell(c5lt::bootId(), 1) == Refusal::None && laplog::date == date);
     CHECK(refusal(gate::kCmdRestart) == Refusal::None);
     uploading = true;
     CHECK(refusal(gate::kCmdRestart) == Refusal::Updating);
@@ -314,7 +326,9 @@ static void refusals() {
     CHECK(refusal(gate::kCmdRestart) == Refusal::Failed);
     noRestart = nullptr;
     // A pass the base station has not had: not lost to a restart.
-    lora::pass(0, 1000000, 900);
+    lora::pass(0, 1000000, 900, 5658);
+    gate::Pass kept;
+    CHECK(lora::keptPass(1, &kept) && kept.mhz == 5658 && kept.ms == 1000);
     gate::Reply r = ask(gate::kCmdRestart);
     CHECK(r.type == lorapkt::kTypeGatePasses && r.count == 1);
     ask(gate::kCmdNone, {}, r.passes[0].id);
@@ -359,10 +373,10 @@ static void startsInRace() {
         return r.olderKept;
     };
     ask(gate::kCmdNone, {}, 1);
-    lora::pass(1, nowUs, 900);
+    lora::pass(1, nowUs, 900, 5658);
     run(10000);
     CHECK(ask(gate::kCmdLapRFRace, {2}).cmdAck == seq);
-    lora::pass(2, nowUs, 900);
+    lora::pass(2, nowUs, 900, 5658);
     ask(gate::kCmdNone, {}, 3);
     gate::Reply r = starts();
     CHECK(r.count == 2 && r.passes[0].id == 2);   // the last before it too

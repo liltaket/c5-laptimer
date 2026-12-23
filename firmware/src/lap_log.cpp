@@ -26,6 +26,8 @@ laps::Quiet theQuiet;
 std::atomic<laps::Saver*> saver{nullptr};
 std::atomic<laps::Place> newestPlace{0};
 SemaphoreHandle_t lock;   // around the saver, but for its askClear()
+portMUX_TYPE toldLock = portMUX_INITIALIZER_UNLOCKED;
+laps::Record toldDate;   // under toldLock; Kind::None: nobody has
 
 class Timer : public laps::Source {
     uint16_t nextPass() override {
@@ -35,7 +37,7 @@ class Timer : public laps::Source {
     bool pass(uint16_t number, laps::Record* out) override {
         gate::Pass p;
         if (!lora::keptPass(number, &p)) return false;
-        *out = laps::passRecord(c5lt::bootId(), p.id, p.seat, p.ms, p.peak);
+        *out = laps::passRecord(c5lt::bootId(), p.id, p.seat, p.ms, p.peak, p.mhz);
         return true;
     }
     bool roundAfter(const uint32_t* afterMs, laps::Record* out) override {
@@ -57,7 +59,12 @@ class Timer : public laps::Source {
         walltime::From from = walltime::From::Gps;
         if (gps::toUtcUs(nowUs, &utc)) utc /= 1000;
         else if (ntp::utc(nowUs, &utc, &errorMs)) from = walltime::From::Ntp;
-        else return false;
+        else {
+            portENTER_CRITICAL(&toldLock);
+            *out = toldDate;
+            portEXIT_CRITICAL(&toldLock);
+            return out->kind == laps::Kind::Date;
+        }
         return laps::dateRecord(c5lt::bootId(), (uint32_t)(nowUs / 1000), utc, (uint8_t)from, out);
     }
     bool lent() override { return lora::lent(); }
@@ -136,6 +143,12 @@ bool page(laps::Place before, gate::SavedPage* out) {
     out->count = (uint8_t)s->store().run(before, out->records, gate::kSavedPerReply, &out->first);
     xSemaphoreGive(lock);
     return true;
+}
+
+void told(const laps::Record& date) {
+    portENTER_CRITICAL(&toldLock);
+    toldDate = date;
+    portEXIT_CRITICAL(&toldLock);
 }
 
 laps::Saved saved() {

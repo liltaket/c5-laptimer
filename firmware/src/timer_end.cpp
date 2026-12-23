@@ -98,8 +98,8 @@ bool TimerEnd::execute(const gate::Poll& q, Refusal& why, uint32_t nowMs) {
         why = Refusal::Borrowed;
         return true;
     }
-    // The laps on its flash are its owner's.
-    if (keeper_.lent() && (q.cmd == gate::kCmdGetSaved || q.cmd == gate::kCmdClearSaved)) {
+    // The laps on its flash are its owner's, and so is their date.
+    if (keeper_.lent() && (q.cmd == gate::kCmdGetSaved || q.cmd == gate::kCmdClearSaved || q.cmd == gate::kCmdTime)) {
         why = Refusal::Borrowed;
         return true;
     }

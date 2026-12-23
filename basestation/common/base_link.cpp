@@ -111,6 +111,7 @@ void Link::forgetStart() {
     olderKept_ = givesOlder_ = olderRead_ = false;
     givesSaved_ = savedRead_ = savedClearing_ = savedMissing_ = false;
     savedAsk_ = 0;
+    told_ = laps::Record();
     haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveHeard_ = haveUpSnr_ = false;
     haveRace_ = haveFormat_ = needHeader_ = false;
     raceSum_ = syncedSum_ = fetchingSum_ = 0;
@@ -445,6 +446,7 @@ void Link::tellFailed(Cmd& c) {
 }
 
 void Link::giveUp(unsigned i) {
+    if (cmds_[i].cmd == gate::kCmdTime) told_ = laps::Record();
     tellFailed(cmds_[i]);
     popCommand(i);
 }
@@ -559,7 +561,18 @@ bool Link::savedDue(uint32_t nowMs) const {
 }
 
 void Link::storeSaved(const gate::Reply& r, uint32_t nowMs) {
-    if (!copy_ || r.saved.before != savedAsk_) return;   // to an earlier question
+    if (!copy_) return;
+    if (savedArea_ && r.saved.area != savedArea_) {
+        // The timer has begun anew. A place of the area before says nothing in
+        // this one: they are read from the newest.
+        const bool older = savedAsk_;
+        savedArea_ = r.saved.area;
+        clearTo_ = 0;
+        savedAsk_ = 0;
+        savedRead_ = false;
+        if (older) return;
+    }
+    if (r.saved.before != savedAsk_) return;   // to an earlier question
     if (!savedAsk_) savedFor_ = savedAt_, savedRead_ = false;
     savedArea_ = r.saved.area;
     savedClearing_ = r.saved.clearing;
@@ -569,6 +582,20 @@ void Link::storeSaved(const gate::Reply& r, uint32_t nowMs) {
     savedRead_ = !next.ask;
     savedMs_ = nowMs;
     if (clearTo_ && copy_->forgotten(savedArea_) >= clearTo_) clearTo_ = 0;
+}
+
+// A timer with neither GPS nor a time server learns the time here, for the
+// date of the laps on its flash: once in each of its starts, and again if it
+// was another.
+void Link::followTime(uint32_t nowMs) {
+    int64_t utc;
+    laps::Record date;
+    if (!givesSaved_ || !haveStatus_ || knowsTime_ || quiet_ || updating_ || cmdCount_ || raceHold() || !wall_.utc(upMs_, &utc)) return;
+    if (!laps::dateRecord(boot_, timerMs_ + (nowMs - timerAtMs_), utc, (uint8_t)wall_.from(), &date)) return;
+    if (told_.kind == laps::Kind::Date && laps::apart(told_, date) <= laps::kDateMovedMs) return;
+    uint8_t args[gate::kTimeArgs];
+    gate::timeArgs(date, args);
+    if (command(gate::kCmdTime, args, sizeof args, nowMs)) told_ = date;
 }
 
 bool Link::savedClearing() const { return clearTo_ || savedClearing_ || (copy_ && copy_->forgetting()); }
@@ -799,6 +826,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         givesOlder_ = r.givesOlder;
         givesSaved_ = r.givesSaved;
         savedAt_ = r.savedAt;
+        knowsTime_ = r.utcMs;
         olderKept_ = r.olderKept && !olderRead_;
         if (!olderKept_) olderIn();   // it has no more of them
         turns().told(place_, r.neighbours);
@@ -869,6 +897,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     followDetect(nowMs);
     followFind(nowMs);
     followOlder(nowMs);
+    followTime(nowMs);
 }
 
 bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {

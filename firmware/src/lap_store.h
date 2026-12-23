@@ -12,7 +12,9 @@
 // or read back wrong fails it, and is passed over.
 //
 //   kind          number         ms            value              low     more
-//   Pass          its number     its peak      peak signal        seat    0
+//   Pass          its number     its peak      peak signal |      seat    MHz bits
+//                                             MHz bits 0-3 << 12         4-11
+//                 (4096 is added to those 12 bits; all 0: the channel is not known)
 //   RoundStart    the round's    its start     minLapDs |         rules   laps
 //                                              mins << 10        (1 timed, 2 holeshot, 4 final)
 //   RoundEnd      the round's    its end       0                  0       0
@@ -170,12 +172,19 @@ private:
 };
 
 // A pass, a round and a time as records, and back.
-Record passRecord(uint16_t start, uint16_t id, uint8_t seat, uint32_t ms, uint16_t peak);
+// mhz: the seat's channel then, 0 if not known.
+Record passRecord(uint16_t start, uint16_t id, uint8_t seat, uint32_t ms, uint16_t peak, uint16_t mhz);
+uint16_t peakOf(const Record& pass);
+uint16_t mhzOf(const Record& pass);
 Record loanRecord(uint16_t start, uint32_t ms, bool lent);
 Record roundRecord(uint16_t start, const racelogic::Round& r, bool end);
 racelogic::Round roundOf(const Record& roundStart);   // all but its end
 // utcMs at nowMs; source: walltime::From. False before 1970 or after 2106.
 bool dateRecord(uint16_t start, uint32_t nowMs, int64_t utcMs, uint8_t source, Record* out);
 int64_t utcOf(const Record& date);   // ms since 1970 at date.ms
+// How far two dates of one start are from saying the same; more than
+// kDateMovedMs is another time.
+constexpr int64_t kDateMovedMs = 2000;
+int64_t apart(const Record& a, const Record& b);
 
 }  // namespace laps

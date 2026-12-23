@@ -25,7 +25,7 @@ void begin();
 bool beginUpdate(const uint8_t* manifest);
 // A pass for the base station, from the scan task (laprf::Core::onPass):
 // never blocks.
-void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
+void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak, uint16_t mhz);
 // The passes of this start that are kept for a base station (gate_link.h):
 // the number of the next one, 0 before begin(), and one of them, false once
 // it is no longer kept. Any task.

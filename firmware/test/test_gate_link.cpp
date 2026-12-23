@@ -489,7 +489,7 @@ static void testSavedLaps() {
     SavedPage page;
     page.before = 0x01020304, page.area = laps::kAreas, page.first = 0x01020303, page.clearing = true;
     page.count = 4;
-    for (unsigned i = 0; i < 4; ++i) page.records[i] = laps::passRecord(4242, (uint16_t)(60000 + i), (uint8_t)(i * 2), 0xFEDCBA00 + i, (uint16_t)(4095 - i));
+    for (unsigned i = 0; i < 4; ++i) page.records[i] = laps::passRecord(4242, (uint16_t)(60000 + i), (uint8_t)(i * 2), 0xFEDCBA00 + i, (uint16_t)(4095 - i), (uint16_t)(5917 - i));
     s.saved = &page;
     Poll p = poll(77, 0, 9, kCmdGetSaved);
     p.argLen = 4;
@@ -515,10 +515,10 @@ static void testSavedLaps() {
     CHECK(st.answers(p, s));
     size_t size;
     r = reply(&size);
-    CHECK(r.type == lorapkt::kTypeGateSaved && size == 60 && r.saved.before == page.before && r.saved.area == laps::kAreas && r.saved.first == page.first);
+    CHECK(r.type == lorapkt::kTypeGateSaved && size == kLongestReply && r.saved.before == page.before && r.saved.area == laps::kAreas && r.saved.first == page.first);
     CHECK(r.saved.clearing && !r.saved.missing && r.saved.count == 4);
     for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
-    // The others have a byte more: as many as fit.
+    // The others are as long.
     racelogic::Round round;
     round.n = 3, round.laps = 50, round.startMs = 7;
     page.clearing = false, page.missing = true;
@@ -526,17 +526,26 @@ static void testSavedLaps() {
     r = reply(&size);
     CHECK(r.saved.count == 4 && size == kLongestReply && !r.saved.clearing && r.saved.missing);
     for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
-    page.records[0] = page.records[1];
-    r = reply(&size);
-    CHECK(r.saved.count == 3 && size <= kLongestReply && r.saved.records[2] == page.records[2]);
-    page.count = 0, page.first = 0;
+    // Far below the place asked for, from further than can be said (its laps
+    // began anew: never the place asked for), and the newest.
+    page.before = page.first + 0xFFFE;
+    CHECK(reply().saved.before == page.before);
+    page.before = page.first + 0x123456;
+    CHECK(reply().saved.before == page.first + 0xFFFF);
+    page.before = 0;
     r = reply();
-    CHECK(r.type == lorapkt::kTypeGateSaved && !r.saved.count);
+    CHECK(!r.saved.before && r.saved.first == page.first && r.saved.count == 4);
+    // None before it, and none at all.
+    page.count = 0, page.first = 0, page.before = 0x01020304;
+    r = reply();
+    CHECK(r.type == lorapkt::kTypeGateSaved && !r.saved.count && r.saved.before == page.before && !r.saved.first);
+    page.before = 0;
+    CHECK(!reply().saved.before);
     // Not read: whatever else it has, and the command stays.
     s.saved = nullptr;
     CHECK(!st.answers(p, s) && reply().type != lorapkt::kTypeGateSaved);
     // Garbage in it.
-    page.records[0] = laps::passRecord(4242, 1, 2, 3, 4);
+    page.records[0] = laps::passRecord(4242, 1, 2, 3, 4, 5658);
     page.count = 1, page.first = 5, page.before = 6;
     s.saved = &page;
     uint8_t air[sx::kMaxPayload];
@@ -547,7 +556,8 @@ static void testSavedLaps() {
         q.body[at] = v;
         return !decodeReply(q, r);
     };
-    CHECK(decodeReply(pkt, r) && bad(6, 5) && bad(12, 0) && bad(12, 255) && bad(18, 0) && bad(18, 0x80) && bad(18, 0x10) == false);
+    // Its area, first place, how far above it was asked, and the record's kind.
+    CHECK(decodeReply(pkt, r) && r.saved.before == 6 && bad(8, 0) && bad(8, 255) && bad(16, 0) && bad(16, 0x80) && bad(16, 0x10) == false);
     --pkt.len;
     CHECK(!decodeReply(pkt, r));
     uint8_t args[kClearSavedArgs];
@@ -557,6 +567,20 @@ static void testSavedLaps() {
     uint16_t area;
     laps::Place to;
     CHECK(clearSavedArgs(p, &area, &to) && area == 0x1234 && to == 0xCAFEBABE && !savedArgs(p, &to));
+    // The time for them.
+    laps::Record date, got;
+    CHECK(laps::dateRecord(4242, 0xFEDCBA98, 1798012345678, 1, &date));
+    uint8_t time[kTimeArgs];
+    timeArgs(date, time);
+    p.cmd = kCmdTime, p.argLen = sizeof time;
+    memcpy(p.args, time, sizeof time);
+    CHECK(timeArgs(p, &got) && got == date);
+    for (uint8_t from : {0, 4, 255}) {
+        p.args[kTimeArgs - 1] = from;
+        CHECK(!timeArgs(p, &got));
+    }
+    p.args[kTimeArgs - 1] = 3;
+    CHECK(timeArgs(p, &got) && --p.argLen && !timeArgs(p, &got));
 }
 
 // The newest first, and those before them when asked for.

@@ -6,6 +6,7 @@
 
 #include "power_logic.h"
 #include "saving_logic.h"
+#include "wall_time.h"
 
 namespace gate {
 namespace {
@@ -31,8 +32,8 @@ static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status 
 constexpr size_t kDetectSeatBytes = 7;
 constexpr size_t kDetectBody = kCommon + 2 + 3 + kSlotsPerReply * kDetectSeatBytes;
 constexpr size_t kFindBody = kCommon + 4 + 2 * 3;
-constexpr size_t kSavedBody = kCommon + 4 + 2 + 4 + 2;   // and the records
-constexpr size_t kSavedPassBytes = 9, kSavedOtherBytes = 10;
+constexpr size_t kSavedBody = kCommon + 2 + 4 + 2 + 2;   // and the records
+constexpr size_t kSavedBytes = 10;
 constexpr uint16_t kSavedClearing = 0x4000, kSavedMissing = 0x8000;
 static_assert(laps::kAreas < kSavedClearing, "an area's id leaves room for these");
 constexpr size_t kCanStatusBytes = kStatusBody - kSavedAtBytes;                // before the saved laps' place
@@ -61,7 +62,8 @@ static_assert(lorapkt::kHeader + kCommon + 1 + kPassesPerReply * kPassBytes <= k
                   lorapkt::kHeader + kStatusBody <= kLongestReply &&
                   lorapkt::kHeader + kCommon + ota::kInfoBytes <= kLongestReply,
               "every reply within kLongestReply");
-static_assert(lorapkt::kHeader + kSavedBody + kSavedPerReply * kSavedPassBytes <= kLongestReply, "a page of saved laps too");
+static_assert(lorapkt::kHeader + kSavedBody + kSavedPerReply * kSavedBytes <= kLongestReply, "a page of saved laps too");
+static_assert(laps::kMaxBlocks * 256 <= 0xFFFF, "how far apart two places of an area can be");
 static_assert(lorapkt::kHeader + kDetectBody <= kLongestReply, "a detect page within kLongestReply");
 static_assert(kSeats % kSlotsPerReply == 0, "whole slot pages");
 
@@ -532,28 +534,32 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     case lorapkt::kTypeGateSaved: {
         if (in.len < kSavedBody) return false;
         SavedPage& s = out.saved;
-        s.before = i.u32();
         const uint16_t area = i.u16();
         s.area = area & laps::kAreas;
         s.clearing = area & kSavedClearing;
         s.missing = area & kSavedMissing;
         s.first = i.u32();
-        const uint16_t start = i.u16();
+        const uint16_t above = i.u16(), start = i.u16();
         while (i.n < in.len) {
             const uint8_t kind = in.body[i.n] >> 4;
             if (s.count == kSavedPerReply || kind < (uint8_t)laps::Kind::Pass || kind > (uint8_t)laps::Kind::LoanEnd ||
-                in.len - i.n < (kind == (uint8_t)laps::Kind::Pass ? kSavedPassBytes : kSavedOtherBytes))
+                in.len - i.n < kSavedBytes)
                 return false;
             laps::Record& r = s.records[s.count++];
             r.kind = (laps::Kind)kind;
             r.low = i.u8() & 15;
+            r.more = i.u8();
             r.start = start;
             r.number = i.u16();
             r.ms = i.u32();
             r.value = i.u16();
-            if (r.kind != laps::Kind::Pass) r.more = i.u8();
         }
-        return s.area && (!s.count || (s.first && s.first % 256 < laps::kPerBlock && (!s.before || s.first < s.before)));
+        if (!s.count) {
+            s.before = s.first, s.first = 0;
+            return s.area && !above;
+        }
+        s.before = above ? s.first + above : 0;
+        return s.area && s.first && s.first % 256 < laps::kPerBlock && (!above || s.before > s.first);
     }
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
@@ -694,7 +700,29 @@ bool clearSavedArgs(const Poll& p, uint16_t* area, laps::Place* upTo) {
     return true;
 }
 
-void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
+void timeArgs(const laps::Record& date, uint8_t (&out)[kTimeArgs]) {
+    Out o{out};
+    o.u16(date.start);
+    o.u32(date.ms);
+    o.u16(date.number);
+    o.u16(date.value);
+    o.u8(date.more);
+}
+
+bool timeArgs(const Poll& p, laps::Record* date) {
+    if (p.cmd != kCmdTime || p.argLen != kTimeArgs) return false;
+    In i{p.args};
+    *date = laps::Record();
+    date->kind = laps::Kind::Date;
+    date->start = i.u16();
+    date->ms = i.u32();
+    date->number = i.u16();
+    date->value = i.u16();
+    date->more = i.u8();
+    return date->more >= (uint8_t)walltime::From::Page && date->more <= (uint8_t)walltime::From::Gps;
+}
+
+void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak, uint16_t mhz) {
     if (waiting() == kKept) {
         if ((int16_t)(first_ - confirmed_) > 0) ++dropped_;
         ++first_;
@@ -705,6 +733,7 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
     p.seat = seat;
     p.ms = ms;
     p.peak = peak;
+    p.mhz = mhz;
     if (from_ == oldest()) since_ = false;
 }
 
@@ -853,19 +882,18 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     } else if (p.cmd == kCmdGetSaved && s.saved && !statusLeft_) {
         type = lorapkt::kTypeGateSaved;
         const SavedPage& v = *s.saved;
-        o.u32(v.before);
+        const laps::Place above = v.count && v.before ? v.before - v.first : 0;
         o.u16((uint16_t)(v.area | (v.clearing ? kSavedClearing : 0) | (v.missing ? kSavedMissing : 0)));
-        o.u32(v.first);
+        o.u32(v.count ? v.first : v.before);
+        o.u16((uint16_t)(above < 0xFFFF ? above : 0xFFFF));
         o.u16(v.count ? v.records[0].start : 0);
         for (unsigned k = 0; k < v.count; ++k) {
             const laps::Record& r = v.records[k];
-            const bool pass = r.kind == laps::Kind::Pass;
-            if (lorapkt::kHeader + o.n + (pass ? kSavedPassBytes : kSavedOtherBytes) > kLongestReply) break;   // asked for next
             o.u8((uint8_t)((uint8_t)r.kind << 4 | (r.low & 15)));
+            o.u8(r.more);
             o.u16(r.number);
             o.u32(r.ms);
             o.u16(r.value);
-            if (!pass) o.u8(r.more);
         }
     } else if (p.cmd == kCmdGetDetect && s.detectCurrent && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
                (first = p.args[0]) < kSeats) {

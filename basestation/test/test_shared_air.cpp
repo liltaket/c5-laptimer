@@ -319,7 +319,7 @@ static void testSaved(int bases, unsigned loss) {
             p->link.keepLaps(p->copy);
             CHECK(p->timer->store.begin(p->timer->flash, ++area));
             while (p->timer->store.wantsErase(4)) p->timer->store.eraseOne();
-            for (uint32_t i = 1; i <= 600; ++i) p->timer->store.write(laps::passRecord(7, (uint16_t)i, 1, i * 4000, 900));
+            for (uint32_t i = 1; i <= 600; ++i) p->timer->store.write(laps::passRecord(7, (uint16_t)i, 1, i * 4000, 900, 5658));
         }
         CHECK(a.linked(120000));
         auto tick = [&](uint32_t ms) {
@@ -348,7 +348,7 @@ static void testSaved(int bases, unsigned loss) {
         for (auto& p : a.pairs) {
             CHECK(p->link.linkUp(a.now) && (!saved || p->copy.whole(p->timer->store.area())));
             p->timer->asked = 0;
-            for (uint32_t i = 1; saved && i <= 40; ++i) p->timer->store.write(laps::passRecord(7, (uint16_t)(600 + i), 1, i * 4000, 900));
+            for (uint32_t i = 1; saved && i <= 40; ++i) p->timer->store.write(laps::passRecord(7, (uint16_t)(600 + i), 1, i * 4000, 900, 5658));
         }
         a.round(200000);   // with new ones to read, but not now
         a.never();

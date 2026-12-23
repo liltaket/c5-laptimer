@@ -34,7 +34,8 @@ size_t record(laps::Place at, const laps::Record& r, char* out, size_t cap) {
     const unsigned long place = at, ms = r.ms;
     switch (r.kind) {
         case laps::Kind::Pass:
-            return print(out, cap, "{\"at\":%lu,\"boot\":%u,\"n\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u}", place, r.start, r.number, r.low, ms, r.value);
+            return print(out, cap, "{\"at\":%lu,\"boot\":%u,\"n\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u,\"mhz\":%u}", place, r.start, r.number,
+                         r.low, ms, laps::peakOf(r), laps::mhzOf(r));
         case laps::Kind::RoundStart: {
             const racelogic::Round round = laps::roundOf(r);
             return print(out, cap,

@@ -28,7 +28,7 @@ struct Timer : Source {
     uint32_t ms = 0;
 
     void fly(uint8_t seat = 1) {
-        held[next] = passRecord(start, next, seat, ms, 900);
+        held[next] = passRecord(start, next, seat, ms, 900, 5658);
         held.erase((uint16_t)(next - kKept));
         ++next;
     }
@@ -169,7 +169,8 @@ static void rounds() {
     CHECK(count(all(again.store()), Kind::RoundStart) == 3 && all(again.store()).back().start == 12);
 }
 
-// Once when it is known, and again when it is another or from another source.
+// Once when it is known, and again when it is another or from a better source:
+// the last of a start counts.
 static void dates() {
     FakeFlash f(32);
     Saver s;
@@ -188,9 +189,20 @@ static void dates() {
     t.utcAtStart += 1500;
     run(s, t, 600000);
     CHECK(count(all(s.store()), Kind::Date) == 2);
-    t.source = 2;
+    t.source = 2, t.utcAtStart += 60000;   // the GPS lost its lock, and somebody else says another time
     run(s, t, 600000);
-    CHECK(count(all(s.store()), Kind::Date) == 3);
+    CHECK(count(all(s.store()), Kind::Date) == 2);
+    Timer u;   // a page's time first, then the GPS's
+    u.start = 12, u.source = 1, u.utcAtStart = 1798012345678;
+    s.started(12);
+    Saver again;
+    again.begin(f, 4711);
+    again.started(12);
+    run(again, u, 120000);
+    u.source = 3;
+    run(again, u, 120000);
+    const auto v = all(again.store());
+    CHECK(count(v, Kind::Date) == 4 && v[2].more == 1 && v[3].more == 3 && v[3].start == 12);
 }
 
 // A loan's two ends, each start by itself.
@@ -357,7 +369,7 @@ static void quiet() {
 static void json() {
     char out[lapjson::kPartCap];
     auto is = [&](size_t n, const char* want) { return n == strlen(want) && !strcmp(out, want); };
-    CHECK(is(lapjson::record(300, passRecord(77, 5, 6, 12345, 900), out, sizeof out), "{\"at\":300,\"boot\":77,\"n\":5,\"seat\":6,\"ms\":12345,\"peak\":900}"));
+    CHECK(is(lapjson::record(300, passRecord(77, 5, 6, 12345, 900, 5917), out, sizeof out), "{\"at\":300,\"boot\":77,\"n\":5,\"seat\":6,\"ms\":12345,\"peak\":900,\"mhz\":5917}"));
     racelogic::Round round;
     round.n = 3, round.final = true, round.endBy = racelogic::EndBy::Time, round.laps = 50, round.mins = 30, round.holeshot = true;
     round.minLapDs = 600, round.startMs = 1000, round.endMs = 2000;

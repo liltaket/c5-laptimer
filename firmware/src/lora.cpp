@@ -260,6 +260,12 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         if (!gate::savingArgs(q, v) || !saving::set(v)) why = Refusal::BadArgs;
         break;
     }
+    case gate::kCmdTime: {
+        laps::Record date;
+        if (!gate::timeArgs(q, &date) || date.start != c5lt::bootId()) why = Refusal::BadArgs;
+        else laplog::told(date);
+        break;
+    }
     case gate::kCmdPowerOff:
         if (!power::turnOff()) why = Refusal::NotOnBattery;
         break;
@@ -793,10 +799,10 @@ TxTest txTest() {
 #endif
 }
 
-void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak) {
+void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak, uint16_t mhz) {
     if (!station) return;
     portENTER_CRITICAL(&stationLock);
-    station->addPass(slot0Based, (uint32_t)(peakMonoUs / 1000), peak);
+    station->addPass(slot0Based, (uint32_t)(peakMonoUs / 1000), peak, mhz);
     portEXIT_CRITICAL(&stationLock);
 }
 

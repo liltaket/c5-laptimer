@@ -405,6 +405,7 @@ private:
     bool olderDue(uint32_t nowMs) const;
     bool savedDue(uint32_t nowMs) const;
     void storeSaved(const gate::Reply& r, uint32_t nowMs);
+    void followTime(uint32_t nowMs);
     uint8_t takeSeq();
     uint16_t savedArea() const { return savedArea_ ? savedArea_ : copy_ ? copy_->onlyArea() : 0; }
     bool savedClearing() const;
@@ -567,6 +568,8 @@ private:
     uint32_t savedMs_ = 0;       // when it last answered so
     uint16_t savedArea_ = 0;     // 0: this timer has not said
     bool savedClearing_ = false, savedMissing_ = false;   // as it said last
+    bool knowsTime_ = false;     // the timer does, by its last status
+    laps::Record told_;          // the time it was told, for the date of its laps; Kind::None: not yet
     laps::Place clearTo_ = 0;    // the page asked for it, and it has not come back from the timer
     // updates
     bool paused_ = false, quiet_ = false, updating_ = false;
