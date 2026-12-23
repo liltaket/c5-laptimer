@@ -1046,9 +1046,9 @@ class Handler(BaseHTTPRequestHandler):
                 why, restarts = b.sim.change(self.form(), b.goggles.pilots, against)
                 return self.ok(False, why) if why else self.send(200, json.dumps({"ok": True, "restarting": restarts}))
             if path == "/api/cmd":
-                if b.gate and b.pair.radio():
+                if b.gate and (b.pair.radio() or b.pair.step == "forgetting"):
                     self.body()
-                    return self.ok(False, "a timer is being paired")
+                    return self.ok(False, "a timer is being paired" if b.pair.radio() else "a timer is being forgotten")
                 return self.cmd(self.form())
             if path == "/api/ota" and b.gate:
                 f = self.form()

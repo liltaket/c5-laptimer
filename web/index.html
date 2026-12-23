@@ -1243,7 +1243,7 @@ const server = () => !st ? "the page's server" : direct() ? "the timer" : "the d
 // the first answer the page does not know the race either: nothing can be set that would be lost.
 const raceless = () => !st?.race && (direct() || st?.race_mode === false);
 let reading = true;
-const online = () => reachable && !!st && !flying() && (direct() || !!st.link?.up);   // the timer can be reached now
+const online = () => reachable && !!st && !flying() && tieStep() !== "forgetting" && (direct() || !!st.link?.up);   // the timer can be reached now, and is not being forgotten: the link is another one's after that
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
 // A start that failed leaves the timer in safe mode at the next one: no scanning and no LoRa. Older firmware does not say.
 const safeMode = () => direct() && st.safe_mode === true;
@@ -2666,7 +2666,7 @@ function renderPanel() {
       <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
-    : clock("", flying() ? "The timer goes on counting" : !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
+    : clock("", flying() ? "The timer goes on counting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${hereNow().length}<small>in ${prefs.heats.length} heats</small>` : Object.keys(heatWho(0)).length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
   const canStart = linked && !receiverDown() && raceSeats().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
   const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
@@ -4828,15 +4828,26 @@ const TIE_ASK = {
   alone: t => t.borrowed ? ["The timer did not answer", "Forget it here anyway? The timer keeps this dongle until its owner takes it back or it is lent again.", "Forget"]
     : ["The timer did not answer", "Forget it here anyway? Its owner must then be removed on the timer's own page, over its cable.", "Forget"],
   giveup: () => ["Give it up?", "If the timer did add this dongle, remove the owner on the timer's own page before the next try.", "Give up"],
+  anew: t => ["Pair with it again?", `Its old key${t.name ? " and name" : ""} here ${t.name ? "are" : "is"} gone after that. If the timer still has its owner, it can then only be freed on its own page, over its cable.`, "Pair again"],
   damaged: () => ["Forget what cannot be read?", "The timer keeps this dongle as its owner: remove it on the timer's own page, over its cable, then add it again.", "Forget"]};
 const TIE_SEND = {forget: id => `do=forget&id=${id}`, alone: id => `do=forget&alone=1&id=${id}`, take: id => `do=take&id=${id}`, use: id => `do=use&id=${id}`, giveup: () => "do=cancel&alone=1", damaged: () => "do=forget&damaged=1"};
 async function tieGo(act, id) {
   const t = tieOf(id), q = TIE_ASK[act]?.(t);
   if (q && !(tieSure?.act === act && tieSure.id === id)) { tieSure = {act, id}; return drawTies(); }
-  tieSure = null; tieWhy = ""; if (!await tieDo(TIE_SEND[act](id)) || !/take|forget/.test(act)) return;
+  tieSure = null; tieWhy = ""; if (act === "anew") return tieAnew(id);
+  const good = await tieDo(TIE_SEND[act](id)); if (good && act === "giveup" && tieSub) return seekTimers();
+  if (!good || !/take|forget/.test(act)) return;
   while (/taking|forgetting/.test(tieStep())) { await new Promise(r => setTimeout(r, 400)); await askTies(); }
   if (tieStep() !== "failed") return;
   tieWhy = ties.why ? `${cap(ties.why)}.` : ""; if (act === "forget" && tieOf(id) && (t.borrowed || t.kept === false)) tieSure = {act: "alone", id}; drawTies();   // one that is kept would be nobody's for ever
+}
+// The dongle takes no new key over one it holds, whatever a search hears: that one is forgotten here, and the timer looked for anew.
+async function tieAnew(id) {
+  if (!await tieDo(`do=forget&alone=1&id=${id}`) || !await tieDo("do=find")) return;
+  for (; tieSub; await new Promise(r => setTimeout(r, 300)), await askTies()) {
+    if (tieFound().some(f => f.id === id && /free|borrow/.test(f.state))) return TIE.blink(id);
+    if (tieStep() !== "finding") return;   // the list says what there is
+  }
 }
 function tieAsked(id) { const q = tieSure?.id === id && TIE_ASK[tieSure.act](tieOf(id)); return q ? tieAsk(...q) : ""; }   // what was asked can have settled itself
 let linkFacts = "";   // of the link, as renderLink() has it
@@ -4847,7 +4858,7 @@ function tieHero(t) {   // the timer in use, or the one that anybody can use
   if (t?.lent) return `<div class="card">${head}${tieRow(SWAP, esc(cap(lentTo(t))), t.lent.round ? "Has borrowed it, and is in a round" : "Has borrowed it", tieStep() === "taking" ? `<small>Asking the timer${SEEK}</small>${tieBtn("Cancel", "stop")}` : tieBtn("Take back", "take", t.id, {off}))}${why}${tieAsked(t.id)}</div>`;
   const facts = `<div class="facts ${flying() ? "old" : ""}">${p?.bat_pct == null ? "" : fact("Battery", `<span class="pw">${battIcon(p.bat_pct, charging(p))}</span>${p.bat_pct} %`, "", charging(p) ? "Charging" : "On battery")}${linkFacts}</div>`;
   const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
-  const whose = !t ? tieRow(setIcon(`<path d="M8 11V7.500a4 4 0 0 1 7.700-1.500"/><rect x="5" y="10.500" width="14" height="10" rx="2.600"/>`), "No owner", "Anybody's dongle can use it", tieBtn("Make it yours", "first", "", {dark: true, off}))
+  const whose = !t ? tieRow(setIcon(`<path d="M8 11V7.500a4 4 0 0 1 7.700-1.500"/><rect x="5" y="10.500" width="14" height="10" rx="2.600"/>`), "No owner", "Anybody's dongle can use it", ties.pending ? "" : tieBtn("Make it yours", "first", "", {dark: true, off}))
     : t.borrowed ? tieRow(SWAP, esc(t.owner || "Its owner"), "Owner, lent to you", forget("Give back"))
     : tieRow(SHUT, `${esc(ties.owner || "This dongle")}${tieFar() ? "" : ` <button type="button" class="edit" data-tie="edit" data-id="owner" aria-label="Change your name">${PEN}</button>`}`, t.kept === false ? "Owner for now" : "Owner", forget("Remove owner")) + (tieEdit === "owner" ? tieForm("owner", ties.owner, "Your name") : "")
       + (t.kept === false && keepRead("keepLater", true) !== t.id ? `<div class="keeper"><p>To make it final, press <b>Keep this owner</b> on the timer's page, over its cable.</p>${tieBtn("Later", "later", t.id)}</div>` : "");
@@ -4859,33 +4870,37 @@ function tieOther(t) {
     `${t.borrowed ? tieBtn("Give back", "forget", t.id, {off}) : ""}${t.lent ? tieBtn("Take back", "take", t.id, {off}) : tieBtn("Use", "use", t.id, {off})}`) + tieAsked(t.id);
 }
 const tieFound = () => (ties.found || []).slice().sort((a, b) => b.rssi - a.rssi);
-// A timer from before pairing answers a dongle without a timer, but no search. ties.older: one was heard near by.
-const tieOld = () => ties.older ? `The timer near by needs new firmware first: ${toSettings("update", "Firmware")}.` : heardBefore ? `The timer that answers this dongle was not found. It probably needs new firmware first: ${toSettings("update", "Firmware")}.` : "";
+// A timer from before pairing answers a dongle without a timer, but no search. ties.older: there may be one near by, a guess.
+const tieOld = () => ties.older ? `There may be an older timer near. It needs new firmware first: ${toSettings("update", "Firmware")}.` : heardBefore ? `The timer that answers this dongle was not found. It probably needs new firmware first: ${toSettings("update", "Firmware")}.` : "";
 let heardBefore = false;   // it was linked, to a timer it has not paired with, when the search began
 function tieSearch() {
   const on = tieStep() === "finding", off = tieHeld(), rows = tieFound().map(f => {
-    const q = barsIcon(f.rssi > -75 ? 3 : f.rssi > -100 ? 2 : 1), name = f.owner ? `${esc(f.owner)}'s timer` : f.state === "free" ? "New timer" : "Somebody's timer";
-    if (f.state === "mine") return tieRow(tieMark(), tieOf(f.id) ? esc(tieName(tieOf(f.id))) : name, "In your list already", q);
-    if (f.state !== "locked") return tieRow(tieMark(), name, f.no ? esc(cap(f.no)) : f.state === "free" ? "Free" : "Ready to borrow", q + tieBtn("Blink", "blink", f.id, {dark: true, off}));
+    const q = barsIcon(f.rssi > -75 ? 3 : f.rssi > -100 ? 2 : 1), t = tieOf(f.id), name = f.owner ? `${esc(f.owner)}'s timer` : f.state === "free" ? "New timer" : "Somebody's timer";
+    if (f.state === "mine") return tieRow(tieMark(), t ? esc(tieName(t)) : name, "In your list already", q);
+    if (t && f.state !== "locked") return t.borrowed && f.state === "borrow" ? tieRow(tieMark(), esc(tieName(t)), `Ready to borrow again. The old loan${t.name ? " and the name you gave it" : ""} here ${t.name ? "are" : "is"} gone then.`, q + (ties.pending ? "" : tieBtn("Borrow again", "renew", f.id, {dark: true, off})))
+      : tieRow(tieMark(), esc(tieName(t)), "In your list already", q + (ties.pending ? "" : tieBtn("Pair again", "anew", f.id, {off}))) + tieAsked(f.id);
+    if (f.state !== "locked") return tieRow(tieMark(), name, f.no ? esc(cap(f.no)) : f.state === "free" ? "Free" : "Ready to borrow", q + (ties.pending ? "" : tieBtn("Blink", "blink", f.id, {dark: true, off})));
     const open = tieHow === f.id;
-    return `<button type="button" class="tm" data-tie="how" data-id="${f.id}" aria-expanded="${open}">${tieMark(true)}<span><b>${name}</b></span><span class="r">${q}</span></button>${open ? `<p class="how">${tieOf(f.id) ? "Its owner may have taken it back. To borrow it again" : "To borrow it"}, plug a cable into the timer and press Pair with a dongle on its page.</p>` : ""}`;
+    return `<button type="button" class="tm" data-tie="how" data-id="${f.id}" aria-expanded="${open}">${tieMark(true)}<span><b>${name}</b></span><span class="r">${q}</span></button>${open ? `<p class="how">${t ? "Its owner may have taken it back. To borrow it again" : "To borrow it"}, plug a cable into the timer and press Pair with a dongle on its page.</p>` : ""}`;
   }).join("");
-  return `<h2>Add timer${on ? SEEK : ""}</h2><div class="card">${rows || `<p class="empty" style="padding:16px 18px" role="status">${on ? "Searching…" : !ties.timers.length && tieOld() || "No timer found. Turn it on and bring it closer."}</p>`}</div>
-    ${ties.older && ties.timers.length ? `<div class="card"><div class="sure" role="status"><p><b>A timer near by needs new firmware</b>This dongle cannot reach it while it has a timer. Update it over its own cable. Or remove the timer here first, then update and pair again.</p></div></div>` : ""}
+  return `<h2>Add timer${on ? SEEK : ""}</h2>${tiePending(off)}<div class="card">${rows || `<p class="empty" style="padding:16px 18px" role="status">${on ? "Searching…" : !ties.timers.length && tieOld() || "No timer found. Turn it on and bring it closer."}</p>`}</div>
+    ${ties.older && ties.timers.length ? `<div class="card"><div class="sure" role="status"><p><b>There may be an older timer near</b>It needs new firmware, and this dongle cannot reach it while it has a timer. Update it over its own cable. Or remove the timer here first, then update and pair again.</p></div></div>` : ""}
     <div class="addrow">${on ? "" : tieBtn("Search again", "search", "", {off})}${tieBtn(on ? "Cancel" : "Back", "home")}</div>`;
 }
+const tieWarn = (title, text, btns) => `<div class="card"><div class="sure"><p><b>${title}</b>${text}</p><div>${btns}</div></div></div>`;
+// One that may have been added stands in the way of every other, until it is.
+const tiePending = off => !ties.pending ? "" : tieStep() === "adding" ? tieWarn(`Adding the timer${SEEK}`, esc(ties.why ? `${cap(ties.why)}.` : ""), "") : tieSure?.act === "giveup" ? `<div class="card">${tieAsk(...TIE_ASK.giveup())}</div>` : tieWarn("A timer may have been added", "It did not answer in time. Turn it on and try again.", tieBtn("Add again", "again", "", {dark: true, off}) + tieBtn("Give up", "giveup", "", {off}));
 function drawTies() {
   if (view !== "settings") return; if (direct()) return drawDongle();
   const el = $("mytimers"); if (!el || !ties) return; if (looksAsked === null) askLooks();
   if (tieFar()) { tieSub = ""; tieSure = tieEdit = null; }
   if (tieSub) return morph(el, tieSearch());
   const T = ties.timers, use = inUse(), off = tieHeld() || tieBusy(), rest = T.filter(t => t !== use);
-  const warn = (title, text, btns) => `<div class="card"><div class="sure"><p><b>${title}</b>${text}</p><div>${btns}</div></div></div>`;
   morph(el, `<h2>${T.length > 1 ? "Timers" : "Timer"}</h2>
-    ${ties.damaged ? tieSure?.act === "damaged" ? `<div class="card">${tieAsk(...TIE_ASK.damaged())}</div>` : warn(ties.damaged > 1 ? `${ties.damaged} timers cannot be read` : "A timer cannot be read", "What this dongle had stored about it is damaged.", tieBtn("Forget", "damaged", "", {off})) : ""}
-    ${!ties.pending ? "" : tieStep() === "adding" ? warn(`Adding the timer${SEEK}`, esc(ties.why ? `${cap(ties.why)}.` : ""), "") : tieSure?.act === "giveup" ? `<div class="card">${tieAsk(...TIE_ASK.giveup())}</div>` : warn("A timer may have been added", "It did not answer in time. Turn it on and try again.", tieBtn("Add again", "again", "", {dark: true, off}) + tieBtn("Give up", "giveup", "", {off}))}
+    ${ties.damaged ? tieSure?.act === "damaged" ? `<div class="card">${tieAsk(...TIE_ASK.damaged())}</div>` : tieWarn(ties.damaged > 1 ? `${ties.damaged} timers cannot be read` : "A timer cannot be read", "What this dongle had stored about it is damaged.", tieBtn("Forget", "damaged", "", {off})) : ""}
+    ${tiePending(off)}
     ${ties.state === "damaged" ? "" : tieHero(use)}${rest.length ? `<div class="card">${rest.map(tieOther).join("")}</div>` : ""}
-    <div class="addrow">${tieFar() ? `<p class="note" style="margin:0">To add or change a timer, plug the dongle into a computer and open this page there.</p>` : T.length >= 8 ? `<p class="note" style="margin:0">Eight timers is the most.</p>` : T.length || ties.damaged || ties.pending ? tieBtn("Add timer", "search", "", {off}) : ""}${tieHeld() && !tieFar() ? `<p class="note" style="margin:0">${flying() ? "Not while the simulator is on." : updating() ? "Not during an update." : "Not during a round."}</p>` : ""}</div>`);
+    <div class="addrow">${tieFar() ? `<p class="note" style="margin:0">To add or change a timer, plug the dongle into a computer and open this page there.</p>` : T.length >= 8 ? `<p class="note" style="margin:0">Eight timers is the most.</p>` : !ties.pending && (T.length || ties.damaged) ? tieBtn("Add timer", "search", "", {off}) : ""}${tieHeld() && !tieFar() ? `<p class="note" style="margin:0">${flying() ? "Not while the simulator is on." : updating() ? "Not during an update." : "Not during a round."}</p>` : ""}</div>`);
 }
 async function seekTimers() { tieSub = "search"; tieHow = ""; tieSure = tieEdit = null; heardBefore = !!st?.link?.up && !inUse(); drawTies(); await tieDo("do=find"); }
 function endSeek() { tieSub = ""; if (tieStep() === "finding") tieDo("do=cancel"); drawTies(); }   // the link waits for the search
@@ -4954,7 +4969,7 @@ async function pairSeek() {
   const none = text => { stage().className = "stage stopped"; pairSay("No timer found", "Search again", "seek", {mid: pairLine(text), no: ["Close", "shut"]}); };
   if (!await tieDo("do=find")) return pairLive(r) && none("");
   for (let since = 0; pairLive(r); await pause(300), await askTies()) {
-    const free = tieFound().filter(f => f.state === "free"), over = tieStep() !== "finding"; if (free.length) since ||= performance.now();
+    const free = tieFound().filter(f => f.state === "free" && !tieOf(f.id)), over = tieStep() !== "finding"; if (free.length) since ||= performance.now();
     if (!free.length ? !over : !over && performance.now() - since < 1500) continue;
     if (free.length) { $("pair").timer = free[0].id; return pairAsk(); }
     if (!tieFound().length) return none(tieOld() || "Turn it on and bring it closer.");
@@ -4968,7 +4983,10 @@ function pairAsk(note) {   // step 1
 const pairWhy = () => ties.why ? `${cap(ties.why)}.` : "The timer does not answer.";
 async function pairBlink() {   // step 2: the keys are exchanged, then both ends show the colours
   const r = ++pairRun, o = $("pair"), s = stage(), from = o.from; s.className = "stage busy"; pairWait();
-  if (!await tieDo(`do=blink&id=${o.timer}`)) return pairLive(r) && pairAsk();
+  if (!await tieDo(`do=blink&id=${o.timer}`)) {
+    if (!pairLive(r)) return; if (!tieOf(o.timer) && !ties.pending) return pairAsk();
+    closePair(); await toTimers(); if (tieOf(o.timer) && !ties.pending) tieSub = "search"; return drawTies();   // held already, or another one pending: the way on is there
+  }
   for (const t0 = performance.now(); pairLive(r) && tieStep() !== "row"; await pause(250), await askTies()) {
     if (tieStep() !== "exchanging") return pairAsk(pairWhy());
     if (performance.now() - t0 > 3000 && !o.querySelector(".line")) o.querySelector(".mid").innerHTML = pairLine("It can take up to 15 seconds.");
@@ -5097,7 +5115,7 @@ const TIE = {
   first: () => openPair(), blink: id => { const f = tieFound().find(x => x.id === id); $("pair") ? pairBlink() : openPair(id, f?.state === "borrow" ? f.owner || "somebody" : ""); }, seek: () => { if ($("pair").from === undefined) return pairSeek(); closePair(); toTimers().then(seekTimers); },   // from the list: back to it
   add: pairAdd, no: () => pairNo(), giveup: () => $("pair") ? pairNo(true) : tieGo("giveup", ""), shut: closePair, land: pairLand,
   search: seekTimers, home: endSeek, how: id => { tieHow = tieHow === id ? "" : id; drawTies(); }, again: () => tieDo("do=add"), stop: () => tieDo("do=cancel"),
-  use: id => tieGo("use", id), take: id => tieGo("take", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""),
+  use: id => tieGo("use", id), take: id => tieGo("take", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""), anew: id => tieGo("anew", id), renew: tieAnew,
   later: id => { keepWrite("keepLater", id, true); drawTies(); }, edit: id => { tieEdit = tieEdit === id ? null : id; drawTies(); $("tieform")?.querySelector("input").focus(); },
   unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
   ask: act => { tieSure = {act, id: ""}; drawTies(); }, open: () => tieDo("do=open"), close: () => tieDo("do=close")};

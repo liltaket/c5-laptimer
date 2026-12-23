@@ -34,7 +34,8 @@ class Dongle:
         self.scene("new")
 
     def scene(self, name):
-        """What it holds and what is around: new, one, fresh, borrowed, lent, many, full, damaged, pending, or none around."""
+        """What it holds and what is around: new, one, fresh, borrowed, lent, many, full, damaged, pending, again (the borrowed one
+        is open for a loan again), freed (its own says that it has no owner), or none around."""
         self.owner, self.timers, self.use, self.pending, self.damaged = "", [], None, None, 0
         self.around = [{"id": self.MINE, "rssi": -48, "state": "free", "no": None, "owner": ""}]
         self.step, self.why, self.at, self.target, self.row, self.found = "idle", None, 0.0, None, None, []
@@ -48,14 +49,16 @@ class Dongle:
             self.owner, self.around = "Bruno", [{"id": "0C0C0C0C", "rssi": -55, "state": "free", "no": None, "owner": ""}, kalles]
             borrowed = timer("77E0A102", "Kalle", True)
             self.timers = {
-                "borrowed": [borrowed], "lent": [timer(self.MINE, to="Alex", kept=True)], "lentround": [timer(self.MINE, to="Alex", round=True, kept=True)],
+                "borrowed": [borrowed], "again": [timer(self.MINE, kept=True), borrowed], "lent": [timer(self.MINE, to="Alex", kept=True)], "lentround": [timer(self.MINE, to="Alex", round=True, kept=True)],
                 "many": [timer(self.MINE, name="Start gate", kept=True), borrowed, timer("5D5D5D5D", name="Back field", to="Ann", kept=True)],
                 "full": [timer(self.MINE, name="Start gate", kept=True)] + [timer(f"0000000{i}", name=f"Gate {i}", kept=True) for i in range(2, 9)],
             }.get(name, [timer(self.MINE, kept=name != "fresh")])
             self.use = self.timers[0]["id"]
             if name == "pending":
                 self.pending = "0C0C0C0C"
-            if name == "borrow":   # Kalle has opened his for somebody
+            if name == "freed":
+                self.around.append({"id": self.MINE, "rssi": -48, "state": "free", "no": None, "owner": ""})
+            if name in ("borrow", "again"):   # Kalle has opened his for somebody
                 kalles.update(state="borrow", no=None)
 
     def held(self, id):
@@ -87,9 +90,6 @@ class Dongle:
                 self.fail = None
                 return self.ends(fails)
             near = next((f for f in self.around if f["id"] == self.pending), {"owner": ""})
-            old = self.held(self.pending)
-            if old:
-                self.timers.remove(old)
             self.timers.append(timer(self.pending, near["owner"], bool(near["owner"])))
             self.around = [f for f in self.around if f["id"] != self.pending]
             self.follow_timer(self.pending)
@@ -167,10 +167,12 @@ class Dongle:
             self.found, self.heard_older = [], False
             self.go("finding")
         elif do == "blink":
-            if len(self.timers) >= 8 and not self.held(id):
+            if self.held(id):
+                return "this base station has it already: use it, or forget it here first"
+            if len(self.timers) >= 8:
                 return "it holds eight timers, the most it can: forget one first"
-            if self.pending not in (None, id):
-                return "another timer may have been added: add it again or give it up first"
+            if self.pending:
+                return "a timer may have been added: add it again or give it up first"
             self.target = id
             self.go("exchanging")
         elif do == "forget" and f.get("damaged"):

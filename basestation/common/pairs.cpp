@@ -270,7 +270,6 @@ void Pairs::add(uint32_t nowMs) {
         made.borrowed = f->owned;   // a new owner is not kept yet
         if (f->owned) snprintf(made.owner, sizeof made.owner, "%s", f->owner);
     }
-    if (const unsigned k = placeOf(made.record.id); k < kTimers) memcpy(made.name, held_[k].name, sizeof made.name);
     if (save(kPending, made)) {
         pending() = made;
         adding_ = true;
@@ -372,15 +371,12 @@ const char* Pairs::name(const char* form) {
 }
 
 const char* Pairs::blink(uint32_t id, uint32_t nowMs) {
-    const unsigned k = placeOf(id);
-    const pairing::Found* f = foundOf(id);
-    // The pair held would be lost to the new one: a loan in place of what is
-    // its own.
-    if (k < kTimers && !held_[k].borrowed && !(f && !f->owned)) return "this base station has it already: use it, or forget it here first";
-    if (k == kTimers && emptyPlace() == kTimers) return "it holds eight timers, the most it can: forget one first";
-    // Nobody else has the pending pair's key: the timer may hold it and be this
-    // one's. Not if it was found without an owner since.
-    if (pending().is == Held::Is::Good && (id != pending().record.id || !f || f->owned)) return "a timer may have been added: add it again or give it up first";
+    // A new pair takes the place of the one held or pending, and nobody else
+    // has that key. Whoever is at the page gives it up, never the search: what
+    // it heard, as that the timer is free, may be somebody else's word.
+    if (placeOf(id) < kTimers) return "this base station has it already: use it, or forget it here first";
+    if (emptyPlace() == kTimers) return "it holds eight timers, the most it can: forget one first";
+    if (pending().is == Held::Is::Good) return "a timer may have been added: add it again or give it up first";
     exchange_.start(id, nowMs);
     return nullptr;
 }
@@ -416,9 +412,7 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
     if (is("name")) return this->name(form);
     if (!is("add") && !is("find") && !is("blink") && !is("use") && !is("take") && !is("forget"))
         return "need do=find, blink, add, cancel, use, take, forget, name or owner";
-    // A round counts while the timer answers. What one said that is gone, off
-    // or taken back would hold all this up for ever.
-    if (!hold && link_.linkUp(nowMs)) hold = link_.raceHold();
+    if (!hold) hold = link_.raceHold(nowMs);
     if (hold) return hold;
     if (adding_) return "a timer is still being added";
     if (forgetting_ || taking_) return "the timer is still being asked";
