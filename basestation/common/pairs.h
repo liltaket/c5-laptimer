@@ -26,8 +26,10 @@
 //          "step":"idle|finding|exchanging|row|adding|added|taking|forgetting|failed","why":null or a text,
 //          "timers":[{"id":"1A2B3C4D","name":"Back field","use":true,"borrowed":false,"kept":true,"owner":"","lent":null or {"to":"Alex","round":false,"age_s":3}}],
 //          "found":[{"id":"1A2B3C4D","rssi":-60,"state":"free|borrow|locked|mine","no":null or a text,"owner":""}],
-//          "older":false,"row":["red","blue","white","blue"] or null,"left_s":20}
+//          "older":false,"row":["red","blue","white","blue"] or null,"row_ms":4210,"left_s":15}
 //         usb: whether this came over the cable, and a POST would be taken;
+//         row_ms: how long the timer has shown its row, for a page that blinks in
+//         step with it (kRowLeadMs in signals.h), 0 without one;
 //         older: there may be a timer near with firmware from before pairing, which
 //         this one does not reach while it has a pair. A guess: one may be missed,
 //         or somebody else's answer taken for it;

@@ -2,11 +2,11 @@
 # Builds and runs the PC tests of the base station: its link logic against
 # the timer's own gate link code, paired and not, and many of them on one
 # channel, the modem's UART frames, its own update, lap times for goggles,
-# when the Wi-Fi is on, how a stuck USB endpoint looks, and the simulator
-# receiver: its radio protocol against the vectors in elrs_vectors/, its
-# clock, the game controller, and the receiver board's whole program on a
-# virtual board. Warnings are errors; address and undefined-behaviour
-# sanitizers on.
+# when the Wi-Fi is on, the web server's silent connections, how a stuck USB
+# endpoint looks, and the simulator receiver: its radio protocol against the
+# vectors in elrs_vectors/, its clock, the game controller, and the receiver
+# board's whole program on a virtual board. Warnings are errors; address and
+# undefined-behaviour sanitizers on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=.pio/test
@@ -47,6 +47,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
     ../firmware/src/laprf_usb.cpp test/test_goggles.cpp -o "$out/test_goggles"
 "$CXX" "${flags[@]}" test/test_erase_ahead.cpp -o "$out/test_erase_ahead"
 "$CXX" "${flags[@]}" common/wifi_policy.cpp test/test_wifi_policy.cpp -o "$out/test_wifi_policy"
+"$CXX" "${flags[@]}" test/test_silent_clients.cpp -o "$out/test_silent_clients"
 "$CXX" "${flags[@]}" common/usb_stuck.cpp test/test_usb_stuck.cpp -o "$out/test_usb_stuck"
 "$CXX" "${flags[@]}" common/voice_flash.cpp test/test_voice_store.cpp -o "$out/test_voice_store"
 "$CXX" "${flags[@]}" common/elrs_air.cpp common/elrs_follow.cpp test/test_elrs.cpp -o "$out/test_elrs"
@@ -67,6 +68,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
 "$out/test_erase_ahead"
 "$out/test_goggles"
 "$out/test_wifi_policy"
+"$out/test_silent_clients"
 "$out/test_usb_stuck"
 "$out/test_voice_store"
 "$out/test_elrs"

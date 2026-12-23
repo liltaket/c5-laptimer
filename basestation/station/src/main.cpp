@@ -73,6 +73,7 @@
 #include "../../../firmware/src/rng.h"
 #include "self_flash.h"
 #include "self_turn.h"
+#include "silent_clients.h"
 #include "sim_mode.h"
 #include "sim_usb.h"
 #include "status_led.h"
@@ -132,7 +133,39 @@ bool haveStore = false;
 constexpr char kNoFile[] = "send the file as a multipart form";
 const char* uploadError = kNoFile;
 modem::Parser parser;
-WebServer web(80);
+// The library's server, which waits for the request of one connection at a
+// time; here the one with a request comes first (common/silent_clients.h).
+class Web : public WebServer {
+public:
+    using WebServer::WebServer;
+    void begin(uint16_t port) override {
+        // As many as a browser opens at once: one that finds no room tries
+        // again after 1 s. Not more, for two pages: lwIP's own queue has 6
+        // places, and what does not fit there is refused.
+        static_assert(Clients::kPlaces <= CONFIG_LWIP_TCP_ACCEPTMBOX_SIZE);
+        _server = NetworkServer(port, Clients::kPlaces);
+        WebServer::begin(port);
+    }
+    void handleClient() override {
+        if (_currentStatus == HC_NONE) {
+            const uint32_t now = millis();
+            clients_.take([this] { return _server.accept(); }, now);
+            _currentClient = clients_.next(now);
+            if (!_currentClient) {
+                delay(1);   // as the library's does
+                return;
+            }
+            _currentStatus = HC_WAIT_READ;
+            _statusChange = now;
+        }
+        WebServer::handleClient();
+    }
+
+private:
+    using Clients = base::SilentClients<NetworkClient>;
+    Clients clients_;
+};
+Web web;
 char answer[kAnswer];
 char usbLine[256];
 size_t usbLen = 0;
@@ -904,7 +937,7 @@ void setup() {
     web.on("/api/sim", serveApi);
     voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
-    web.begin();
+    web.begin(80);
     Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
     if (simUsb::controller()) {
         simTask = simUsb::begin();
