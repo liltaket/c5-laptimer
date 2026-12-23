@@ -40,6 +40,7 @@ npm run deploy -- <account id> --remove     # the server and everything stored, 
 - It is done when `/api/state` answers with that very commit, open or closed, three times in a row.
 - Whatever wrangler would ask about takes a terminal: `--back`, `--remove`, and any deploy to a domain of its own.
 - The first deploy makes up the secret `CODES` (see "What is stored"). Only Cloudflare has it. Without it the server stays closed.
+- Stopped halfway, by Ctrl-C too, it takes its temporary folder away, with the secret of a first deploy in it.
 - `--dry-run` with any of them changes nothing.
 - The subdomain is chosen once, under Workers in Cloudflare's dashboard, before the first deploy.
 - For a domain of its own, which must be a zone in the same account, write it as `address` and deploy.
@@ -51,6 +52,12 @@ npm run deploy -- <account id> --remove     # the server and everything stored, 
 - On the paid plan, set a spending limit for Durable Objects first. `limits.cpu_ms` belongs to that plan; the free one stops at
   10 ms anyway.
 - `npm run dev` needs a line `CODES=` with 32 characters or more in `.dev.vars`.
+
+### Histories are closed
+
+Only live links and pack reports are open. `HISTORY` in `wrangler.jsonc` is empty, so every request for a history gets 503 `closed`,
+and none can be made. `"open"` opens them, and nothing else does. The line about histories on the start page (`site/index.html`)
+comes with it, in the same commit: a test sees to that. The tests and the prototype run with histories open.
 
 ## For the timer's page
 
@@ -146,10 +153,10 @@ The page sends JSON as `text/plain`, so the browser does not ask first with a se
 | `POST /api/history/:id/change` `{key, track, move, drop, forget}` | a track's name, a session's track, `{s, name, from, to}`: one pilot's laps in a session to delete, or a pilot |
 | `POST /api/history/:id/renew` `{key, what}` | a new key: `dongle`, or with a recovery key also `recovery`, and `all`, which stops every other key |
 | `POST /api/history/:id/erase` `{key}` | 200 |
-| `GET /api/state` | `{state, commit}`: `open`, `closed` or `no secret`, and what runs |
+| `GET /api/state` | `{state, commit, history}`: `open`, `closed` or `no secret`, what runs, and whether histories are `open` or `closed` |
 
 400 not understood, 403 wrong key, 404 gone, 409 another number expected (`n` is the last one taken), 410 ended, 413 too
-large or full, 429 too often, 503 closed, or no more room today.
+large or full, 429 too often, 503 closed (all of it, or histories), or no more room today.
 
 `del` says where a lap is: `{id, s, p}`. It is taken out before `put` is put in.
 

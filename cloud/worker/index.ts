@@ -73,10 +73,14 @@ async function history(req: Request, env: Env, url: URL, from: From, id: string 
 /** Without its secret the server stays closed: the codes of addresses would lead back to them. */
 const state = (env: Env) => (env.CODES as string | undefined ?? "").length < 32 ? "no secret" : env.CLOSED as string ? "closed" : "open";
 
+/** Histories have a switch of their own, and are closed unless it says otherwise. */
+const histories = (env: Env) => env.HISTORY as string | undefined === "open";
+
 async function api(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url), [, , what, id, act, ...rest] = url.pathname.split("/"), is = state(env);
-  if (what === "state" && id === undefined) return answer(200, { state: is, commit: env.COMMIT });   // what tools/deploy.mjs waits for
+  if (what === "state" && id === undefined) return answer(200, { state: is, commit: env.COMMIT, history: is === "open" && histories(env) ? "open" : "closed" });   // what tools/deploy.mjs waits for
   if (is !== "open") { if (is !== "closed") console.error("The secret CODES is missing or short"); throw new Refused(503, "closed"); }
+  if (what === "history" && !histories(env)) throw new Refused(503, "closed");
   const from = caller(req.headers.get("CF-Connecting-IP") ?? "local");
   if (what === "history" && !rest.length) return history(req, env, url, from, id, act);
   if (what !== "links" || rest.length) throw new Refused(404, "no such address");

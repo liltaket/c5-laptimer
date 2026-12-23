@@ -95,8 +95,17 @@ describe("closed", () => {
     const r = await ask("1"); expect([r.status, r.headers.get("Retry-After"), await r.json()]).toEqual([503, "60", { error: "closed" }]);
     const past = await (await post("/api/history", { v: 1 })).json() as { id: string; key: string }, body = JSON.stringify({ v: 1, key: past.key }), to = (path: string, more: object) => worker.fetch!(new Request(`https://laps.example${path}`, { method: "POST", body }) as any, { ...env, ...more } as any);
     for (const more of [{ CLOSED: "1" }, { CODES: "" }, { CODES: undefined }, { CODES: "short" }]) for (const path of ["/api/links", "/api/history", `/api/history/${past.id}`, `/api/history/${past.id}/look`, `/api/history/${past.id}/erase`]) { const r = await to(path, more); expect([path, r.status, await r.json()]).toEqual([path, 503, { error: "closed" }]); }
-    const state = async (more: object) => (await to("/api/state", { COMMIT: "abc", ...more })).json(); expect([await state({}), await state({ CLOSED: "1" }), await state({ CODES: "" })]).toEqual(["open", "closed", "no secret"].map(state => ({ state, commit: "abc" })));
+    const state = async (more: object) => (await to("/api/state", { COMMIT: "abc", ...more })).json(); expect([await state({}), await state({ CLOSED: "1" }), await state({ CODES: "" })]).toEqual(["open", "closed", "no secret"].map(state => ({ state, commit: "abc", history: state === "open" ? "open" : "closed" })));
     expect((await ask("")).status).toBe(200); expect((await post(`/api/history/${past.id}/look`, { key: past.key })).status).toBe(200);
+  });
+  it("for histories alone: every request for one, unless it is said that they are open, while links go on", async () => {
+    const past = await (await post("/api/history", { v: 1 })).json() as { id: string; key: string }, one = `/api/history/${past.id}`;
+    const to = (path: string, HISTORY: unknown, method = "POST") => worker.fetch!(new Request(`https://laps.example${path}`, { method, ...(method === "POST" ? { body: JSON.stringify({ v: 1, key: past.key, what: "dongle", n: 1, tag: "a", now: 1, forget: "Ada" }) } : {}) }) as any, { ...env, HISTORY } as any);
+    for (const is of ["", undefined, "1", "closed", "Open"]) {
+      for (const path of ["/api/history", one, ...["look", "change", "renew", "erase", "else", "look/more"].map(x => `${one}/${x}`), "/api/history/none"]) for (const how of ["POST", "GET"]) { const r = await to(path, is, how); expect([path, how, r.status, r.headers.get("Retry-After"), await r.json()]).toEqual([path, how, 503, "60", { error: "closed" }]); }
+      expect(await (await to("/api/state", is, "GET")).json()).toMatchObject({ state: "open", history: "closed" }); expect((await to("/api/links", is)).status).toBe(201);
+    }
+    expect(await (await post(`${one}/look`, { key: past.key })).json()).toMatchObject({ you: "dongle" });   // nothing was done to it
   });
 });
 

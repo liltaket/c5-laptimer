@@ -8,7 +8,7 @@ const ok = what => console.log("ok  ", what);
 /** A friend: every message, and why it was closed. */
 const friend = id => new Promise((done, no) => {
   const f = {news: [], closed: null, waiting: []}, ws = new WebSocket(`${base.replace(/^http/, "ws")}/api/links/${id}/live`), tell = () => { for (const w of f.waiting) w(); };
-  f.until = async (what, is) => { const t = Date.now(); while (!is(f)) { if (Date.now() - t > 10000) assert.fail(`${what}: ${JSON.stringify(f.news).slice(0, 300)} ${f.closed}`); await new Promise(r => { f.waiting = [r]; setTimeout(r, 500); }); } };
+  f.until = async (what, is, ms = 10000) => { const t = Date.now(); while (!is(f)) { if (Date.now() - t > ms) assert.fail(`${what}: ${JSON.stringify(f.news).slice(0, 300)} ${f.closed}`); await new Promise(r => { f.waiting = [r]; setTimeout(r, 500); }); } };
   ws.onmessage = e => { f.news.push(JSON.parse(e.data)); tell(); done(f); }; ws.onclose = e => { f.closed = e.code; tell(); done(f); }; ws.onerror = () => { if (!f.news.length && f.closed === null) no(new Error("no connection for a friend")); }; f.leave = () => ws.close();
 });
 
@@ -33,17 +33,26 @@ try {
   const late = await friend(id); assert.deepEqual(late.news[0].laps.map(l => l.id), ["check:2"]); late.leave(); ok("a repeat counts once, a lap can be taken out, a late friend sees what is left");
   assert.equal((await post(`/api/links/${id}`, {...batch(3), key: "A".repeat(43)})).status, 403); assert.equal((await post(`/api/links/${id}`, "x".repeat(100000))).status, 413); ok("another key and a large request are refused");
   assert.equal((await post(`/api/links/${id}/erase`, {key})).status, 200); there = false;
-  await a.until("told that it is gone", f => f.closed === 4404); assert.equal((await friend(id)).closed, 4404); ok("deleted");
+  // It is told at once, but Node says so only when the connection is down too, or after ten seconds.
+  await a.until("told that it is gone", f => f.closed === 4404, 30000); assert.equal((await friend(id)).closed, 4404); ok("deleted");
 } finally { if (there) console.log("deleting the link after a failure:", (await post(`/api/links/${id}/erase`, {key})).status); }
 
-const kept = await post("/api/history", {v: 1}); assert.equal(kept.status, 201, JSON.stringify(kept.body));
-const h = `/api/history/${kept.body.id}`, own = {key: kept.body.key}; there = true;
-try {
-  assert.match(kept.body.url, new RegExp(`^${base}/h#`)); const now = Date.now(), set = {s: "check", kind: "practice", max: 60000, rounds: [], pilots: [{k: "a", name: "Check", ch: "R1", c: 0}], track: {k: "t", name: "Check", place: 1}};
-  assert.equal((await post(h, {v: 1, ...own, n: 1, tag: "t", now, set, put: [{id: "check:1", s: "check", p: "a", ms: 12000, at: now, r: ""}], del: []})).status, 200);
-  assert.deepEqual((await post(`${h}/look`, {key: kept.body.url.split(".").pop()})).body.sessions, [{s: "check", track: "t", place: 1, pilots: [{name: "Check", runs: [{at: now, laps: [12000]}]}]}]); assert.equal((await post(`${h}/look`, {key: "A".repeat(43)})).status, 403); assert.equal((await post(`${h}/renew`, {...own, what: "recovery"})).status, 403); ok("a history, read with its recovery link and with no other key; the dongle's key makes no recovery link");
-  assert.equal((await post(`${h}/erase`, own)).status, 200); there = false; assert.equal((await post(`${h}/look`, own)).status, 404); ok("deleted");
-} finally { if (there) console.log("deleting the history after a failure:", (await post(`${h}/erase`, own)).status); }
+/** A history, or that there is none to be had: what the server says, it must do. */
+async function histories(open) {
+  if (!open) {
+    for (const path of ["", `/${"A".repeat(22)}`, ...["look", "change", "renew", "erase"].map(x => `/${"A".repeat(22)}/${x}`)]) { const r = await post(`/api/history${path}`, {v: 1}); assert.deepEqual([path, r.status, r.body], [path, 503, {error: "closed"}]); }
+    return ok("histories are closed");
+  }
+  const kept = await post("/api/history", {v: 1}); assert.equal(kept.status, 201, JSON.stringify(kept.body));
+  const h = `/api/history/${kept.body.id}`, own = {key: kept.body.key}; let there = true;
+  try {
+    assert.match(kept.body.url, new RegExp(`^${base}/h#`)); const now = Date.now(), set = {s: "check", kind: "practice", max: 60000, rounds: [], pilots: [{k: "a", name: "Check", ch: "R1", c: 0}], track: {k: "t", name: "Check", place: 1}};
+    assert.equal((await post(h, {v: 1, ...own, n: 1, tag: "t", now, set, put: [{id: "check:1", s: "check", p: "a", ms: 12000, at: now, r: ""}], del: []})).status, 200);
+    assert.deepEqual((await post(`${h}/look`, {key: kept.body.url.split(".").pop()})).body.sessions, [{s: "check", track: "t", place: 1, pilots: [{name: "Check", runs: [{at: now, laps: [12000]}]}]}]); assert.equal((await post(`${h}/look`, {key: "A".repeat(43)})).status, 403); assert.equal((await post(`${h}/renew`, {...own, what: "recovery"})).status, 403); ok("a history, read with its recovery link and with no other key; the dongle's key makes no recovery link");
+    assert.equal((await post(`${h}/erase`, own)).status, 200); there = false; assert.equal((await post(`${h}/look`, own)).status, 404); ok("deleted");
+  } finally { if (there) console.log("deleting the history after a failure:", (await post(`${h}/erase`, own)).status); }
+}
+const state = await (await fetch(`${base}/api/state`)).json(); assert.equal(state.state, "open"); await histories(state.history === "open");
 
 if (limits) {   // asks for a link that does not exist, so nothing is stored
   const got = []; for (let i = 0; i < 12; i++) got.push(...await Promise.all(Array.from({length: 20}, () => post(`/api/links/${"A".repeat(22)}`, {}).then(r => r.status))));

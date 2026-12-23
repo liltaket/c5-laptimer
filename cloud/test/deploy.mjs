@@ -1,7 +1,7 @@
 // tools/deploy.mjs over a stand-in for Cloudflare's API, which writes down what it is asked. Nothing leaves this computer.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,29 +14,34 @@ const quote = x => `'${x.replaceAll("'", `'\\''`)}'`;
 
 /** Runs the command with this in the local file (none: no file) and says how it ended, all it wrote, and what Cloudflare was asked.
  * `runs`: what has been deployed there, the latest last. `live`: what the address answers, given that; else as Cloudflare would.
- * `tty`: a person at a terminal, who types this. */
-async function deploy(local, args, {runs = [], live, tty} = {}) {
-  const home = mkdtempSync(join(tmpdir(), "home-")), asked = [], accounts = [{id: OURS, name: "Laps"}, {id: THEIRS, name: "Somebody else"}], A = `/accounts/${OURS}`, up = runs.map(r => ({secret: true, ...r}));
+ * `tty`: a person at a terminal, who types this. `by`: what the server was last changed with. `fails`: what Cloudflare answers with a fault.
+ * `kill`: the signal that comes while the new version is on its way. `made`: how many times a secret was sent. `lies`: the secrets left in
+ * the temporary folder, when the signal came and at the end. */
+async function deploy(local, args, {runs = [], live, tty, by = "wrangler", fails, kill} = {}) {
+  const home = mkdtempSync(join(tmpdir(), "home-")), tmp = join(home, "tmp"), lies = [], secrets = () => readdirSync(tmp, {recursive: true}).filter(f => f.endsWith("secrets.json")).length; let made = 0, child; mkdirSync(tmp);
+  const asked = [], accounts = [{id: OURS, name: "Laps"}, {id: THEIRS, name: "Somebody else"}], A = `/accounts/${OURS}`, up = runs.map(r => ({secret: true, ...r}));
   const version = (r, i) => ({id: `v${i}`, number: i + 1, metadata: {created_on: `2026-12-0${i + 1}T10:00:00Z`, author_email: "n@example.com"}, annotations: {}, resources: {bindings: [{name: "COMMIT", type: "plain_text", text: r.commit}, {name: "CLOSED", type: "plain_text", text: r.closed ? "1" : ""}], script: {etag: "e"}, script_runtime: {}}});
   const api = http.createServer((req, res) => {
     const path = new URL(req.url, "http://x").pathname, parts = []; req.on("data", d => parts.push(d)); req.on("end", () => void answer().catch(e => { console.error(e); res.destroy(); }));
     const answer = async () => {
       const send = (status, body) => { res.writeHead(status, {"Content-Type": "application/json"}); res.end(JSON.stringify(body)); }, last = up.at(-1);
       if (path.startsWith("/live/")) { if (path !== "/live/api/state") return send(404, {}); const [status, body] = live?.(last) ?? (last ? [200, {state: last.closed ? "closed" : last.secret ? "open" : "no secret", commit: last.commit}] : [404, {}]); return send(status, body); }
-      asked.push(`${req.method} ${path}`); let result = {"/user": {email: "nobody@example.com"}, "/accounts": accounts, "/memberships": accounts.map(account => ({account})), "/user/tokens/verify": {status: "active"}}[path];
+      asked.push(`${req.method} ${path}`); if (fails?.test(path)) return send(500, {success: false, result: null, errors: [{code: 10013, message: "An unknown error has occurred."}], messages: []}); let result = {"/user": {email: "nobody@example.com"}, "/accounts": accounts, "/memberships": accounts.map(account => ({account})), "/user/tokens/verify": {status: "active"}}[path];
       const script = path.includes(`/workers/scripts/${WORKER}`) || path.includes(`/workers/services/${WORKER}`) || path.includes(`/workers/workers/${WORKER}`);
       if (path === `${A}/workers/subdomain`) result = {subdomain: "laps"};
       else if (path.startsWith(A) && req.method === "PUT" && path.endsWith(`/scripts/${WORKER}`) || req.method === "POST" && path.endsWith(`/scripts/${WORKER}/versions`)) {
         const form = await new Response(Buffer.concat(parts), {headers: {"Content-Type": req.headers["content-type"]}}).formData(), {bindings} = JSON.parse(form.get("metadata")), of = n => bindings.find(b => b.name === n);
+        if (of("CODES")?.text) made++; if (kill) { lies.push(secrets()); child.kill(kill); return; }   // and no answer
         up.push({commit: of("COMMIT").text, closed: (of("CLOSED")?.text ?? "") !== "", secret: of("CODES")?.text ? of("CODES").text.length >= 32 : !!last?.secret}); result = {...version(up.at(-1), up.length - 1), deployment_id: "d", startup_time_ms: 5, tag: "t"};
       }
       else if (path.endsWith("/assets-upload-session")) result = {jwt: "x", buckets: []};
+      else if (path.endsWith("/schedules")) result = {schedules: []}; else if (path.endsWith("/bindings")) result = [{name: "EXTRA", type: "plain_text", text: "x"}];
       else if (path.endsWith("/scripts") || path.endsWith("/domains/records") || path.endsWith("/zones") || path.endsWith("/namespaces") || path.includes("/by-consumer/")) result = [];
       else if (script && last) {
         if (req.method === "DELETE") up.length = 0;
         result = path.endsWith("/references") ? {services: {incoming: []}} : path.endsWith("/deployments") ? {deployments: up.map((_, i) => ({id: `d${i}`, created_on: `2026-12-0${i + 1}T10:00:00Z`, source: "wrangler", strategy: "percentage", author_email: "n@example.com", annotations: {}, versions: [{version_id: `v${i}`, percentage: 100}]})).reverse()}
-          : /\/versions\/v\d$/.test(path) ? version(up[+path.at(-1)], +path.at(-1)) : path.endsWith("/versions") ? {items: up.map(version)} : /\/(secrets|routes|schedules|queues)$/.test(path) ? [] : path.endsWith("/subdomain") ? {enabled: true, previews_enabled: false}
-          : path.endsWith("/domains/changeset") ? {added: [], removed: [], updated: [], conflicting: []} : {id: "x", name: WORKER, subdomain: {enabled: true, previews_enabled: false}, references: {domains: []}, default_environment: {script: {tag: "t", tags: [], migration_tag: "v2", last_deployed_from: "wrangler"}}};
+          : /\/versions\/v\d$/.test(path) ? version(up[+path.at(-1)], +path.at(-1)) : path.endsWith("/versions") ? {items: up.map(version)} : /\/(secrets|routes|queues)$/.test(path) ? [] : path.endsWith("/subdomain") ? {enabled: true, previews_enabled: false}
+          : path.endsWith("/domains/changeset") ? {added: [], removed: [], updated: [], conflicting: []} : {id: "x", name: WORKER, subdomain: {enabled: true, previews_enabled: false}, references: {domains: []}, default_environment: {script: {tag: "t", tags: [], migration_tag: "v2", last_deployed_from: by}}};
       } else if (script && path.endsWith("/subdomain") && req.method === "POST") result = {enabled: true, previews_enabled: false};
       send(result ? 200 : 404, {success: !!result, result: result ?? null, errors: result ? [] : [{code: 10007, message: "This Worker does not exist on your account."}], messages: [], result_info: {page: 1, per_page: 50, count: 1, total_count: 1, total_pages: 1}});
     };
@@ -46,10 +51,10 @@ async function deploy(local, args, {runs = [], live, tty} = {}) {
     const url = `http://127.0.0.1:${api.address().port}`, bin = join(home, "bin"); mkdirSync(bin); writeFileSync(join(bin, "npm"), "#!/bin/sh\necho checked\n", {mode: 0o755});   // npm run check would run this file again
     if (local) { mkdirSync(join(home, ".config/c5-laptimer"), {recursive: true}); writeFileSync(join(home, ".config/c5-laptimer/cloud.json"), JSON.stringify(local)); }
     const away = `data:text/javascript,${encodeURIComponent(`const f = fetch; globalThis.fetch = (u, o) => f(String(u).replace(${JSON.stringify(`https://${local?.address}`)}, ${JSON.stringify(`${url}/live`)}), o);`)}`;
-    const {CLOUDFLARE_ACCOUNT_ID: _, ...rest} = process.env, env = {...rest, PATH: `${bin}:${rest.PATH}`, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), CLOUDFLARE_API_BASE_URL: url, CLOUDFLARE_API_TOKEN: "none", WRANGLER_SEND_METRICS: "false", NODE_OPTIONS: `--import=${away}`};
-    const child = tty === undefined ? spawn("node", ["tools/deploy.mjs", ...args], {cwd, env, stdio: ["ignore", "pipe", "pipe"]}) : spawn("script", ["-qec", ["node", "tools/deploy.mjs", ...args].map(quote).join(" "), "/dev/null"], {cwd, env, stdio: ["pipe", "pipe", "pipe"]});
+    const {CLOUDFLARE_ACCOUNT_ID: _, ...rest} = process.env, env = {...rest, PATH: `${bin}:${rest.PATH}`, HOME: home, TMPDIR: tmp, XDG_CONFIG_HOME: join(home, ".config"), CLOUDFLARE_API_BASE_URL: url, CLOUDFLARE_API_TOKEN: "none", WRANGLER_SEND_METRICS: "false", NODE_OPTIONS: `--import=${away}`};
+    child = tty === undefined ? spawn("node", ["tools/deploy.mjs", ...args], {cwd, env, stdio: ["ignore", "pipe", "pipe"]}) : spawn("script", ["-qec", ["node", "tools/deploy.mjs", ...args].map(quote).join(" "), "/dev/null"], {cwd, env, stdio: ["pipe", "pipe", "pipe"]});
     let text = "", typed = false; for (const s of [child.stdout, child.stderr]) s.on("data", d => { text += d; if (tty !== undefined && !typed && /\(y\/n\)/i.test(text)) { typed = true; child.stdin.write(`${tty}\n`); } });
-    return {code: await new Promise(r => child.on("close", r)), text, asked, up};
+    const code = await new Promise(r => child.on("close", r)); lies.push(secrets()); return {code, text, asked, up, made, lies};
   } finally { api.close(); api.closeAllConnections(); rmSync(home, {recursive: true, force: true}); }
 }
 const ours = {account: OURS, name: "Laps", address: ADDRESS}, ACTS = [[], ["--close"], ["--back"], ["--remove"]], own = {...ours, address: "laps.example.com"};
@@ -98,8 +103,26 @@ test("going back keeps a closed server closed, and asks first", async () => {
   const r = await deploy(ours, [OURS, "--back"], {runs, tty: "y"}); assert.equal(r.code, 0, r.text); assert.deepEqual(r.up.at(-1), {commit: old, closed: true, secret: true});
 });
 test("the first deploy makes up the secret, which is not shown, and is open only when the server says so", async () => {
-  const {code, text, up} = await deploy(ours, [OURS], {}); if (git("status", "--porcelain", "--", ".")) { assert.match(text, /Commit first/); return; }   // while something is being changed
+  const {code, text, up, made} = await deploy(ours, [OURS], {}); if (git("status", "--porcelain", "--", ".")) { assert.match(text, /Commit first/); return; }   // while something is being changed
   assert.deepEqual(up, [{commit: HEAD, closed: false, secret: true}]); assert.match(text, new RegExp(`is open, commit ${HEAD}`)); assert.doesNotMatch(text, /[\w-]{43}/); assert.equal(code, 1); assert.match(text, /Stopped: node tools\/live-check\.mjs failed/);   // there are no pages to look at here
+  const later = await deploy(ours, [OURS], {runs: [{commit: git("rev-parse", "--short=12", "HEAD~1"), closed: false}]}); assert.deepEqual([made, later.up.length, later.made], [1, 2, 0], later.text);   // a new one would make the day's codes new
+});
+test("the secret of the first deploy is gone from this computer, also when it is stopped halfway", async () => {
+  if (git("status", "--porcelain", "--", ".")) return;   // while something is being changed
+  await Promise.all(["SIGINT", "SIGTERM", "SIGHUP"].map(async kill => { const r = await deploy(ours, [OURS], {kill}); assert.deepEqual([r.code, r.made, r.lies], [1, 1, [1, 0]], r.text); assert.match(r.text, new RegExp(`Stopped by ${kill}`)); }));
+});
+test("a server that somebody has changed in the dashboard is not written over", async () => {
+  const r = await deploy(ours, [OURS, "--close"], {runs: [{commit: HEAD, closed: false}], by: "dash"}); assert.equal(r.code, 1, r.text); assert.match(r.text, /EXTRA/); assert.match(r.text, /Aborting the upload operation because of conflicts/); assert.deepEqual(changed(r), []);
+});
+test("a question that Cloudflare could not answer is not an answer", async () => {
+  for (const act of [[], ["--close"]]) { const r = await deploy(ours, [OURS, ...act], {runs: [{commit: HEAD, closed: false}], fails: /\/(deployments|versions)/}); assert.equal(r.code, 1, r.text); assert.match(r.text, /did not answer wrangler deployments/); assert.deepEqual([r.made, changed(r)], [0, []]); }
+});
+test("another address than the one in the file is noticed at once", async () => {
+  const r = await deploy({...ours, address: `${WORKER}.other.workers.dev`}, [OURS, "--close"], {runs: [{commit: HEAD, closed: false}]}); assert.equal(r.code, 1, r.text); assert.match(r.text, new RegExp(`The server is at .*${ADDRESS.replaceAll(".", "\\.")}, not at`));
+});
+test("histories are open only where the start page says how long they are kept", () => {
+  const read = f => readFileSync(new URL(`../${f}`, import.meta.url), "utf8"), is = /"HISTORY": "([^"]*)"/.exec(read("wrangler.jsonc"))[1];
+  assert.equal(/histor/i.test(read("site/index.html")), is === "open"); for (const page of ["l.html", "live.js", "r.html", "report.js"]) assert.doesNotMatch(read(`site/${page}`).replaceAll("history.replaceState", ""), /histor/i, page);
 });
 test("without a terminal nothing is done that wrangler would ask about", async () => {
   await Promise.all([[ours, "--remove"], [ours, "--back"], [own], [own, "--close"], [own, "--back"]].map(async ([local, ...act]) => { const r = await deploy(local, [OURS, ...act], {runs: [{commit: HEAD, closed: false}]}); assert.equal(r.code, 1, r.text); assert.match(r.text, /Only by hand/); assert.deepEqual(r.asked, []); }));

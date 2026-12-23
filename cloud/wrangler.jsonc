@@ -27,7 +27,8 @@
   "secrets": { "required": ["CODES"] },
   // CLOSED "1": the API answers nothing but "closed", and everything stays stored. COMMIT: what runs. tools/deploy.mjs sets both.
   // ROOM multiplies what may be used in a day (A_DAY): "1" stays well inside Cloudflare's free plan.
-  "vars": { "CLOSED": "", "COMMIT": "", "ROOM": "1" },
+  // HISTORY: only "open" lets anybody have a history. Anything else: every request for one is answered "closed".
+  "vars": { "CLOSED": "", "COMMIT": "", "ROOM": "1", "HISTORY": "" },
   // Logs would hold the addresses and link ids of requests, also those the server writes itself: off. Cloudflare counts failures all the same.
   "observability": { "enabled": false }
 }
