@@ -118,6 +118,7 @@ fails, how long the row stands, and a base station or a timer without it:
     curl -X POST 'http://localhost:8081/mock/pair?scene=many'
     curl -X POST 'http://localhost:8081/mock/pair?fail=exchanging&why=the+timer+does+not+answer'   # or adding, taking, forgetting
     curl -X POST 'http://localhost:8081/mock/pair?row_s=5'
+    curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
     curl -X POST 'http://localhost:8080/mock/pair?old=1'
 
 and the timer's own: somebody's dongle that asks it for a row, then adds it or not; whose it is, and who has borrowed it:
@@ -160,6 +161,7 @@ from mock_detect import Detect  # noqa: E402
 from mock_find import Finder  # noqa: E402
 from mock_goggles import Goggles  # noqa: E402
 import mock_pair  # noqa: E402
+import page_files  # noqa: E402 (firmware/tools, as ota_package)
 
 # How a base station names a command the timer never confirmed (base_link.cpp pageCommand); a seat change by its seat.
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds",
@@ -167,6 +169,7 @@ LOST = {"start": "the race start", "stop": "the race stop", "format": "the race 
         "detect": "the pass detection settings", "calibrate": "the calibration step", "restart": "the restart", "find": "the search for a channel"}
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 VOICE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice-pack", "voice_en")
+LOOKS = os.path.join(os.path.dirname(PAGE), "timer")   # what the page loads when it needs it (firmware/tools/page_files.py)
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prototype")   # throwaway design studies
 MAX_CLIP_BYTES = 16384
 PACK_LIMITS = {"/voice/pack.mp3": 245760, "/voice/pack.json": None}
@@ -756,13 +759,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, "404: Not Found", "text/plain")
             with open(file, "rb") as f:
                 self.send(200, f.read(), "application/octet-stream", [("Access-Control-Allow-Origin", "*")])
+        elif path.startswith("/timer/") and b.gate and b.pair.picture:
+            try:
+                kind, data = {p: (k, d) for p, k, d in page_files.page_files()}[path]
+            except page_files.Error as e:
+                print(e, file=sys.stderr)
+                return self.send(404, "404: Not Found", "text/plain")
+            except KeyError:
+                return self.send(404, "404: Not Found", "text/plain")
+            self.send(200, data, kind, cache="max-age=31536000, immutable")
         elif path == "/api/ota" and b.gate:
             with b.lock:
                 self.send(200, json.dumps(self.ota.state()))
         elif path == "/update" and b.gate:
             self.send(302, "", "text/plain", [("Location", "/#update")])
         elif path == "/mock/page-version" and self.live:
-            files = [PAGE] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
+            files = [PAGE] + [os.path.join(LOOKS, f) for f in os.listdir(LOOKS)] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
             self.send(200, str(max(os.stat(f).st_mtime_ns for f in files)), "text/plain; charset=utf-8")
         elif path == "/api/state":
             if b.offline():
@@ -898,6 +910,7 @@ class Handler(BaseHTTPRequestHandler):
                 if "old" in q:
                     p.old = q["old"] == "1"
                 if b.gate:
+                    p.picture = q.get("picture", "1") == "1"
                     if "scene" in q:
                         p.scene(q["scene"])
                     if "fail" in q:

@@ -844,11 +844,12 @@ const TESTS = {
   },
   async "pairing: the first timer, from the search to its owner's name, and the way out"() {
     const {t, pair, said, press} = await tied("first"); same("nothing asked of the dongle", (await pair()).mock, []); same("no owner yet", /No owner/.test(await t.js(`$("mytimers").textContent`)), true);
-    await press("first"); await said("Is this your timer?"); await press("blink"); await said("Same on the timer?"); same("the timer's colours, in its order", (await t.js(`[...document.querySelectorAll("#pair .keys span")].map(e => e.textContent)`)).map(x => x.toLowerCase()), (await pair()).row);
+    await press("first"); same("the timer's own picture, which turns", await until("it comes", () => t.js(`$("pair")?.querySelector(".tim.real.turning > canvas.gl") && $("pair").querySelector(".off").naturalWidth > 600`)), true);
+    await said("Is this your timer?"); await until("it stands", () => t.js(`!$("pair").querySelector("canvas")`)); await press("blink"); await said("Same on the timer?"); same("the timer's colours, in its order", (await t.js(`[...document.querySelectorAll("#pair .keys span")].map(e => e.textContent)`)).map(x => x.toLowerCase()), (await pair()).row);
     // Left: neither end goes on with it.
     await t.js(`document.querySelector("[data-nav=signal]").click()`); await until("called off", async () => (await pair()).step === "idle"); same("gone", await t.js(`!!$("pair")`), false);
     await t.js(`location.hash = "settings"`); await until("the card", () => t.js(`!!document.querySelector("[data-tie=first]")`)); await press("first"); await said("Is this your timer?"); await press("blink"); await said("Same on the timer?");
-    await t.js(`window.SEEN = []; setInterval(() => { const o = $("pair"), white = o?.querySelector(".mine.on"); if (white) SEEN.push(o.querySelectorAll(".pnow").length); }, 20)`); await press("add"); await until("yours", () => t.js(`!!$("pairname")`));
+    await t.js(`window.SEEN = []; setInterval(() => { const o = $("pair"), white = o?.querySelector(".mine.on"); if (white) SEEN.push(o.querySelectorAll(".pnow").length); }, 20)`); await press("add"); await until("yours", () => t.js(`!!$("pairname")`)); same("no fault on the way", t.errors, []);
     same("no colour left as the light turns white", await t.js("SEEN.some(n => n)"), false); same("not without a name", await t.js(`$("pairname").querySelector(".go").disabled`), true);
     await t.js(`{ const i = $("pairname").querySelector("input"); i.value = 'Åsa "Å" & co, the owner of it'; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairname").requestSubmit(); }`); await said("Lap times in your goggles");
     same("what a name may be: 24 bytes", [(await pair()).owner, Buffer.byteLength((await pair()).owner)], ["Åsa 'Å' + co, the owne", 24]); same("a pilot too", await t.js("hereNow().map(p => p.name)"), ["Åsa 'Å' + co, the owne"]);
@@ -862,6 +863,12 @@ const TESTS = {
     await press("blink"); await said("Same on the timer?"); await press("add"); await said("The timer did not say yes"); same("kept meanwhile", (await pair()).pending, "1A2B3C4D"); await t.js("closePair()");
     await until("said in Settings", () => t.js(`/may have been added/.test($("mytimers").textContent)`)); await press("giveup"); await sleep(300); same("asked first", (await pair()).pending, "1A2B3C4D"); await press("unsure"); await press("again"); await until("added", async () => (await pair()).state === "paired");
     await set("scene=none&find_s=1"); await until("empty", () => t.js(`/No owner/.test($("mytimers").textContent) && online()`)); await press("first"); await said("No timer found"); same("a timer from before pairing", /probably needs new firmware/.test(await text()), true);
+  },
+  async "pairing: without the timer's picture there is a drawing of it"() {
+    const {t, set, said, press} = await tied("drawn", "new", "picture=0"), kinds = () => t.js(`[...document.querySelectorAll("#pair .tim")].map(e => e.className + (e.querySelector(".tdraw") ? " drawn" : ""))`);
+    await until("it did not come", () => t.js("looksAsked === false")); await press("first"); await said("Is this your timer?"); same("drawn", await kinds(), ["tim drawn"]);
+    await set("picture=1"); await press("blink"); await said("Same on the timer?"); await until("its light", () => t.js(`getComputedStyle(document.querySelector("#pair .lit")).opacity > .5`));
+    await t.js("closePair()"); await until("called off", () => t.js(`!tieBusy() && !!document.querySelector("[data-tie=first]")`)); await press("first"); await said("Is this your timer?"); same("asked for again the next time", await kinds(), ["tim real"]);
   },
   async "pairing: several timers, each with its own channels, and a loan that ends"() {
     const {t, pair, set, press} = await tied("several", "many"), text = () => t.js(`$("mytimers").textContent`), id = "77E0A102", settled = () => until("heard", () => t.js("online() && !!st.slots && !tieBusy()"));
@@ -1163,7 +1170,7 @@ try {
   const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || ""));
   // Those with a film, a finger or a movement that is waited for go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
   // seldom, so that a finger is heard late. A window of its own is no help while other tests open tabs in it.
-  const alone = left.filter(([name, test]) => /^the screen|^pairing: the first/.test(name) || /\.phone\(/.test(test)), rest = left.filter(x => !alone.includes(x));
+  const alone = left.filter(([name, test]) => /^the screen|^pairing: (the first|without)/.test(name) || /\.phone\(/.test(test)), rest = left.filter(x => !alone.includes(x));
   for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;

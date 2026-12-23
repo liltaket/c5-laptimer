@@ -41,6 +41,8 @@ js("return and a regular expression", "f = () => { return /  \\/\\//.test(a.of /
 ok("a string without an end is refused", cut("<script>a = 'x\n';</script>") === null);
 ok("a <pre> in the markup is refused", cut("<pre>\n  x</pre>") === null);
 ok("styles", cut(`<style>\n  a b/* x */ {c: "/* d */"} /* e */\n\n  f/**/g{}\n</style>`) === `<style>\na b {c: "/* d */"}\nf/**/g{}\n</style>`);
+let named = ""; try { execFileSync("python3", [join(DIR, "../tools/page_files.py")], {stdio: "pipe"}); } catch (e) { named = String(e.stderr); }
+ok("web/timer/ is loaded by the name of what is in it", !named, named);
 rmSync(tmp, {recursive: true});
 console.log(failed ? `${failed} failed` : "The cut page is the same page");
 process.exit(failed ? 1 : 0);

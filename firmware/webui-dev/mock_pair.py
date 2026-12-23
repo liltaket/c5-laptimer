@@ -24,6 +24,7 @@ class Dongle:
     def __init__(self, other):
         self.other = other     # called when another timer is followed
         self.old = False       # firmware without pairing
+        self.picture = True    # the files of web/timer/ are served
         self.find_s, self.key_s, self.row_s, self.add_s, self.take_s = 6, 1.2, 20, 1.5, 3
         self.fail = None       # {step: why}: the next exchanging, adding, taking or forgetting ends so
         self.asked = []

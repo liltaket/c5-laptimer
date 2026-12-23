@@ -4845,7 +4845,7 @@ function tieSearch() {
 }
 function drawTies() {
   if (view !== "settings") return; if (direct()) return drawDongle();
-  const el = $("mytimers"); if (!el || !ties) return;
+  const el = $("mytimers"); if (!el || !ties) return; if (looksAsked === null) askLooks();
   if (tieSub) return morph(el, tieSearch());
   const T = ties.timers, use = inUse(), off = tieHeld() || tieBusy(), rest = T.filter(t => t !== use);
   const warn = (title, text, btns) => `<div class="card"><div class="sure"><p><b>${title}</b>${text}</p><div>${btns}</div></div></div>`;
@@ -4882,20 +4882,27 @@ const pairLive = r => r === pairRun, pause = ms => new Promise(r => setTimeout(r
 const slide = (el, frames, o = {}) => calm.matches || !el ? null : el.animate(frames, {duration: PAIR_MOVE, easing: "cubic-bezier(.3,.7,.2,1)", fill: "backwards", ...o});
 const fadeIn = (el, delay = 0) => el.animate([{opacity: 0, offset: 0}], {duration: PAIR_FADE, delay: calm.matches ? 0 : delay, easing: "ease-out", fill: "backwards"});
 const riseIn = (el, delay) => { fadeIn(el, delay); slide(el, [{transform: "translateY(12px)"}, {transform: "none"}], {delay}); };
-const TIMER = `<div class="tim"><i class="haze"></i><svg class="tdraw" viewBox="-54 -54 108 108" aria-hidden="true"><g transform="rotate(-90)"><path class="case" d="${CASE}"/><path class="lid" d="${LID}"/><path class="lit" fill="currentColor" d="${LID}"/></g></svg></div>`;
+// The timer drawn, and how it looks for real and turns: web/timer/, loaded once there are timers to show. Where that does
+// not come, the drawing stands. What it is stays the same through one pairing.
+const DRAWN = `<div class="tim"><i class="haze"></i><svg class="tdraw" viewBox="-54 -54 108 108" aria-hidden="true"><g transform="rotate(-90)"><path class="case" d="${CASE}"/><path class="lid" d="${LID}"/><path class="lit" fill="currentColor" d="${LID}"/></g></svg></div>`;
+let looks = null, looksAsked = null;   // looksAsked: false when it did not come
+const askLooks = () => looksAsked ||= import("/timer/8868bb85/timer.js").then(m => m.picture({calm: () => calm.matches, mark: "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 800 800">${document.querySelector(".brand .gig").innerHTML}</svg>`)}))
+  .then(p => { looks = p; }).catch(e => { console.warn(e); looksAsked = false; });
+const timerPic = () => $("pair").looks?.html || DRAWN;
 const SOUND = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.500 9H3v6h3.500L11 19z"/><path class="w" d="M15 9.200a4 4 0 0 1 0 5.600M17.800 6.500a8 8 0 0 1 0 11"/></svg><u></u>`;
 const RADIO = setIcon(`<path d="M17.500 7 20 2.500M6.500 7h11a4 4 0 0 1 4 3.700l.6 6.200a2.600 2.600 0 0 1-4.800 1.600L15.800 16H8.200l-1.500 2.500a2.600 2.600 0 0 1-4.800-1.600l.6-6.200A4 4 0 0 1 6.500 7z"/><path d="M8 13V10.500M16 13l1.500-2"/>`);
 const stage = () => document.querySelector("#pair .stage");
 // id: the timer, or none: the nearest one is looked for. from: whose it is, when it is to be borrowed.
-function openPair(id, from) {
+async function openPair(id, from) {
+  const r = ++pairRun; if (!looks) await Promise.race([askLooks(), pause(500)]); if (!pairLive(r)) return;
   $("pair")?.remove();
-  const o = document.body.appendChild(Object.assign(document.createElement("div"), {id: "pair", innerHTML: `<div class="pfl"><div class="stage">${TIMER}</div><div class="say"><h1 aria-live="polite"></h1><div class="mid"></div><div class="pacts"><button class="cta ghost" tabindex="-1"></button><button class="cta go"></button></div></div></div>`}));
-  o.setAttribute("role", "region"); o.setAttribute("aria-label", "Pair a timer"); Object.assign(o, {timer: id, from});
+  const o = document.body.appendChild(Object.assign(document.createElement("div"), {id: "pair", innerHTML: `<div class="pfl"><div class="stage">${looks?.html || DRAWN}</div><div class="say"><h1 aria-live="polite"></h1><div class="mid"></div><div class="pacts"><button class="cta ghost" tabindex="-1"></button><button class="cta go"></button></div></div></div>`}));
+  o.setAttribute("role", "region"); o.setAttribute("aria-label", "Pair a timer"); Object.assign(o, {timer: id, from, looks, came: looks?.comes(o.querySelector(".tim"))});
   if (id) { pairAsk(); pairBlink(); } else pairSeek();
   o.querySelector(".go").focus({preventScroll: true});
 }
 function closePair() {   // a pair being added goes on without the page
-  if (!$("pair")) return; ++pairRun; $("pair").remove(); if (/finding|exchanging|row/.test(tieStep())) tieDo("do=cancel");
+  ++pairRun; if (!$("pair")) return; $("pair").remove(); if (/finding|exchanging|row/.test(tieStep())) tieDo("do=cancel");
 }
 // What stays stays where it is, and what is between grows or shrinks. no: [text, what it does].
 function pairSay(title, go, act, {mid = "", no, off} = {}) {
@@ -4942,7 +4949,7 @@ function showRow(r, row, long) {
   pairSay("Same on the timer?", "Add", "add", {no: ["No", "no"], mid: tieKeys(row, SOUND) + (o.from ? pairLine("No light on the timer? Look at its page.") : "")});
   const keys = [...o.querySelectorAll(".keys span")]; keys.forEach(k => k.querySelector("u").animate([{transform: "scaleX(1)"}, {transform: "scaleX(0)"}], {duration: long * 1000, fill: "forwards"}));   // the time that is left, in the colour that is on
   (async () => {   // a turn takes 5 s, as on the timer
-    await pause(PAIR_MOVE);
+    await Promise.all([pause(PAIR_MOVE), o.came]);   // it stands still before the colours come
     while (pairLive(r)) {
       for (let i = 0; i < 4 && pairLive(r); i++) {
         s.querySelector(".tim").style.color = TONES[row[i]][1]; s.classList.add("on"); keys[i].classList.add("pnow", "beep");
@@ -4985,17 +4992,17 @@ function flip(a, b, el) {   // el, whose part now fills b, as if that part fille
 }
 function pairPlate() {   // the timer stays where it is; everything around it changes hands
   const o = $("pair"), named = !!ties.owner, was = o.querySelector(".stage .tim"), from = was.getBoundingClientRect(), p = document.createElement("div"); p.className = "plate";
-  p.innerHTML = `<div class="pbg"></div><div class="pic">${TIMER}</div><form class="words" id="pairname"><p>${SHUT}This timer is yours</p><label class="name"><input maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" aria-label="${named ? "The timer's name" : "Your name"}" placeholder="${named ? "Name it" : "Your name"}">${PEN}</label><button class="cta go">Done</button></form>`;
+  p.innerHTML = `<div class="pbg"></div><div class="pic">${timerPic()}</div><form class="words" id="pairname"><p>${SHUT}This timer is yours</p><label class="name"><input maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" aria-label="${named ? "The timer's name" : "Your name"}" placeholder="${named ? "Name it" : "Your name"}">${PEN}</label><button class="cta go">Done</button></form>`;
   o.append(p); fitName();
   const box = p.getBoundingClientRect(), big = p.querySelector(".tim"), bg = p.querySelector(".pbg"), to = big.getBoundingClientRect(), x = from.x + from.width / 2 - box.x, y = from.y + from.height / 2 - box.y, soft = 260, far = Math.hypot(box.width, box.height) + soft;   // from the middle of the timer
   if (calm.matches) fadeIn(p); else { bg.style.maskImage = bg.style.webkitMaskImage = `radial-gradient(circle at ${x}px ${y}px,#000 calc(var(--q) - ${soft}px),transparent var(--q))`; slide(bg, [{"--q": "0px"}, {"--q": `${far}px`}], {duration: 1000, easing: "cubic-bezier(.5,.05,.2,1)", fill: "both"}).finished.then(() => { bg.style.maskImage = bg.style.webkitMaskImage = ""; }); }   // it grows like light, without an edge
-  was.classList.add("gone"); stage().classList.remove("on"); slide(big, [{transform: flip(from, to, big)}, {transform: "none"}], {duration: 1100}); slide(p.querySelector(".sh"), [{transform: "translateY(-3px)"}, {transform: "none"}], {delay: 900, duration: 300});
+  was.classList.add("gone"); stage().classList.remove("on"); slide(big, [{transform: flip(from, to, big)}, {transform: "none"}], {duration: 1100}); slide(p.querySelector(".sh"), [{transform: "translateY(-3px)"}, {transform: "none"}], {delay: 900, duration: 300}); o.looks?.shows(big);
   [...p.querySelector(".words").children].forEach((e, i) => riseIn(e, 560 + i * 90));
   if (matchMedia("(hover:hover)").matches) p.querySelector("input").focus({preventScroll: true});   // on a phone the keyboard would hide the moment
 }
 function pairLent(t) {   // somebody else's: no plate in the other colour, no lock, no name to give
   const o = $("pair"), was = o.querySelector(".stage .tim").getBoundingClientRect(), p = document.createElement("div"); p.className = "plate lent";
-  p.innerHTML = `<div class="pbg"></div><div class="pic">${TIMER}</div><div class="words"><p>${SWAP}Borrowed from</p><h1 class="whose">${esc(t.owner || "its owner")}</h1><button class="cta go" data-tie="land">Done</button></div>`;
+  p.innerHTML = `<div class="pbg"></div><div class="pic">${timerPic()}</div><div class="words"><p>${SWAP}Borrowed from</p><h1 class="whose">${esc(t.owner || "its owner")}</h1><button class="cta go" data-tie="land">Done</button></div>`;
   o.append(p); fitName(); const tim = p.querySelector(".tim"); p.animate([{opacity: 0}, {opacity: 1}], {duration: 700, easing: "ease-out"}); slide(tim, [{transform: flip(was, tim.getBoundingClientRect(), tim)}, {transform: "none"}], {duration: 900});
   [...p.querySelector(".words").children].forEach((e, i) => riseIn(e, 420 + i * 90));
 }
@@ -5025,7 +5032,7 @@ function pairGoggles(me) {   // step 4, only if they want it: lap times in the g
   p.querySelector(".words").replaceWith(f);
   const pic = p.querySelector(".pic"); old.remove(); pic.innerHTML = `<svg class="goggle" viewBox="-64 -60 128 120" aria-hidden="true"><defs><linearGradient id="g1" x2=".35" y2="1"><stop stop-color="#4A4B50"/><stop offset="1" stop-color="#1B1C1F"/></linearGradient><linearGradient id="g2" x2=".6" y2="1"><stop stop-color="#E4E5E8"/><stop offset=".45" stop-color="#8A8C92"/><stop offset="1" stop-color="#4A4B50"/></linearGradient><linearGradient id="g3" x2=".5" y2="1"><stop stop-color="#0E0F11"/><stop offset="1" stop-color="#1F2023"/></linearGradient></defs>
     <path d="M-41 -12 -55 -8V5L-41 9ZM41 -12 55 -8V5L41 9Z" fill="#2A2B2E"/><path d="${GOGGLES}" fill="url(#g1)" stroke="url(#g2)" stroke-width="1.1"/><path d="M-30 -17.5H30A6.5 6.5 0 0 1 36.5 -11V5A9.5 9.5 0 0 1 27 14.5H17.5C11.5 14.5 8 7 0 7S-11.5 14.5 -17.5 14.5H-27A9.5 9.5 0 0 1 -36.5 5V-11A6.5 6.5 0 0 1 -30 -17.5Z" fill="url(#g3)"/><text y="1">24.61</text></svg>`;
-  const chip = Object.assign(document.createElement("div"), {className: "pchip", innerHTML: `${TIMER}<span>${esc(ties.owner)}</span>`}); p.append(chip);
+  const chip = Object.assign(document.createElement("div"), {className: "pchip", innerHTML: `${timerPic()}<span>${esc(ties.owner)}</span>`}); p.append(chip);
   const mk = chip.querySelector(".tim"), to = mk.getBoundingClientRect(), box = p.getBoundingClientRect(); fadeIn(chip.lastElementChild, 540);
   if (to.width && !calm.matches) {   // the large one goes there itself, so it stays sharp on the way; the small one then takes its place
     p.append(old); Object.assign(old.style, {inset: "auto", margin: 0, left: `${from.x - box.x}px`, top: `${from.y - box.y}px`, width: `${from.width}px`}); mk.style.visibility = "hidden";
