@@ -76,44 +76,52 @@ int main() {
     {
         uint8_t out[mdns::kMaxAnswer];
         size_t n = mdns::buildAnswer(out, "001", kIp, 0x1234, false);
-        CHECK(n == 12 + 11 + 14);
-        CHECK(get16(out) == 0 && get16(out + 2) == 0x8400 && get16(out + 4) == 0 && get16(out + 6) == 1);
+        CHECK(n == 12 + 11 + 14 + 11 + 10 + 11 + 3);
+        CHECK(get16(out) == 0 && get16(out + 2) == 0x8400 && get16(out + 4) == 0 && get16(out + 6) == 1 && get16(out + 8) == 0 && get16(out + 10) == 1);
         static const uint8_t kName[] = {3, '0', '0', '1', 5, 'l', 'o', 'c', 'a', 'l', 0};
         CHECK(memcmp(out + 12, kName, sizeof kName) == 0);
         const uint8_t* rr = out + 12 + sizeof kName;
         CHECK(get16(rr) == 1 && get16(rr + 2) == 0x8001);   // A, IN with cache flush
         CHECK(rr[4] == 0 && rr[5] == 0 && rr[6] == 0 && rr[7] == 120 && get16(rr + 8) == 4);
         CHECK(rr[10] == 192 && rr[11] == 168 && rr[12] == 1 && rr[13] == 10);
+        // NSEC: of all types, the name has only A.
+        rr += 14;
+        CHECK(memcmp(rr, kName, sizeof kName) == 0);
+        rr += sizeof kName;
+        CHECK(get16(rr) == 47 && get16(rr + 2) == 0x8001 && rr[7] == 120 && get16(rr + 8) == sizeof kName + 3);
+        CHECK(memcmp(rr + 10, kName, sizeof kName) == 0);
+        rr += 10 + sizeof kName;
+        CHECK(rr[0] == 0 && rr[1] == 1 && rr[2] == 0x40 && rr + 3 == out + n);
 
         // Legacy: the query's ID, its question, no cache flush.
         n = mdns::buildAnswer(out, "001", kIp, 0x1234, true);
         CHECK(n == 12 + 11 + 4 + 11 + 14);
-        CHECK(get16(out) == 0x1234 && get16(out + 4) == 1 && get16(out + 6) == 1);
+        CHECK(get16(out) == 0x1234 && get16(out + 4) == 1 && get16(out + 6) == 1 && get16(out + 10) == 0);
         CHECK(memcmp(out + 12, kName, sizeof kName) == 0 && get16(out + 23) == 1 && get16(out + 25) == 1);
         CHECK(get16(out + 27 + sizeof kName + 2) == 1);   // the answer's class: IN only
 
         // The longest name fits kMaxAnswer exactly.
-        CHECK(mdns::buildAnswer(out, std::string(32, 'a').c_str(), kIp, 1, true) == mdns::kMaxAnswer);
+        CHECK(mdns::buildAnswer(out, std::string(32, 'a').c_str(), kIp, 1, false) == mdns::kMaxAnswer);
     }
 
     // ---- queries ----
     {
         Bytes q = query("001.local", 1, 1);
-        mdns::Asked a = mdns::asked(q.data(), q.size(), "001");
+        mdns::Asked a = mdns::asked(q.data(), q.size(), "001", false);
         CHECK(a.answer && !a.unicast && a.id == 0x1234);
         q = query("001.LOCAL", 255, 0x8001);   // ANY, upper case, QU bit
-        a = mdns::asked(q.data(), q.size(), "001");
+        a = mdns::asked(q.data(), q.size(), "001", false);
         CHECK(a.answer && a.unicast);
-        q = query("001.local", 28, 1);   // AAAA: no IPv6 here
-        CHECK(!mdns::asked(q.data(), q.size(), "001").answer);
+        q = query("001.local", 28, 1);   // AAAA: told that there is no IPv6 here
+        CHECK(mdns::asked(q.data(), q.size(), "001", false).answer && !mdns::asked(q.data(), q.size(), "001", true).answer);
         q = query("001.local", 1, 3);    // another class
-        CHECK(!mdns::asked(q.data(), q.size(), "001").answer);
+        CHECK(!mdns::asked(q.data(), q.size(), "001", false).answer);
         q = query("002.local", 1, 1);
-        CHECK(!mdns::asked(q.data(), q.size(), "001").answer);
+        CHECK(!mdns::asked(q.data(), q.size(), "001", false).answer);
         q = query("001.local", 1, 1);
         q[2] = 0x84;   // a response, not a query
-        CHECK(!mdns::asked(q.data(), q.size(), "001").answer);
-        CHECK(!mdns::asked(q.data(), 11, "001").answer);   // shorter than a header
+        CHECK(!mdns::asked(q.data(), q.size(), "001", false).answer);
+        CHECK(!mdns::asked(q.data(), 11, "001", false).answer);   // shorter than a header
 
         // Two questions, the second for us through a compression pointer
         // to the first one's ".local".
@@ -127,13 +135,13 @@ int main() {
         two.push_back(12 + 6);   // "local" inside the first name
         add16(two, 1);
         add16(two, 1);
-        a = mdns::asked(two.data(), two.size(), "001");
+        a = mdns::asked(two.data(), two.size(), "001", false);
         CHECK(a.answer && a.id == 7);
 
         // Cut short anywhere: never an answer, never a read past the end.
         Bytes full = query("001.local", 1, 1);
         bool none = true;
-        for (size_t len = 0; len < full.size(); ++len) none = none && !mdns::asked(full.data(), len, "001").answer;
+        for (size_t len = 0; len < full.size(); ++len) none = none && !mdns::asked(full.data(), len, "001", false).answer;
         CHECK(none);
     }
 

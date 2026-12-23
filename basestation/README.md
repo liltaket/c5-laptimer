@@ -95,7 +95,8 @@ can start races and change the timer's seats.
 - **On a computer or tablet over USB:** the base station is also a USB
   network adapter (CDC-NCM, built into macOS, iPadOS, Linux and Windows 11),
   listed as "C5 Gate". A Mac with Apple silicon asks once whether to allow
-  the accessory. Plug it in and open <http://192.168.7.1>. Its DHCP server gives
+  the accessory. Plug it in and open <http://laptimer.local>
+  or <http://192.168.7.1>. Its DHCP server gives
   the computer 192.168.7.2 and up with no router and no DNS server, so the
   computer keeps using its own internet connection. Tested on macOS: one
   page polling four times a second answers within 60 ms. Under heavy

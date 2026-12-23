@@ -7,7 +7,7 @@
 namespace mdns {
 namespace {
 
-constexpr uint16_t kTypeA = 1, kTypeAny = 255, kClassIn = 1;
+constexpr uint16_t kTypeA = 1, kTypeAaaa = 28, kTypeNsec = 47, kTypeAny = 255, kClassIn = 1;
 constexpr uint16_t kCacheFlush = 0x8000, kUnicastReply = 0x8000;
 
 // <name>.local as DNS labels.
@@ -28,6 +28,17 @@ void put16(uint8_t* p, uint16_t v) {
     p[1] = (uint8_t)v;
 }
 uint16_t get16(const uint8_t* p) { return (uint16_t)(p[0] << 8 | p[1]); }
+
+// A record up to its data; returns its size.
+size_t putRecord(uint8_t* out, const char* n, uint16_t type, uint16_t cls, size_t dataSize) {
+    const size_t k = encodeName(n, out);
+    put16(out + k, type);
+    put16(out + k + 2, cls);
+    put16(out + k + 4, (uint16_t)(kTtl >> 16));
+    put16(out + k + 6, (uint16_t)kTtl);
+    put16(out + k + 8, (uint16_t)dataSize);
+    return k + 10;
+}
 
 }  // namespace
 
@@ -65,7 +76,7 @@ bool readName(const uint8_t* msg, size_t size, size_t* pos, char* out, size_t ca
     return false;
 }
 
-Asked asked(const uint8_t* msg, size_t size, const char* name) {
+Asked asked(const uint8_t* msg, size_t size, const char* name, bool legacy) {
     Asked a;
     if (size < 12 || (msg[2] & 0x80)) return a;   // too short, or a response
     a.id = get16(msg);
@@ -77,7 +88,7 @@ Asked asked(const uint8_t* msg, size_t size, const char* name) {
         if (!readName(msg, size, &pos, q, sizeof q) || pos + 4 > size) break;
         uint16_t type = get16(msg + pos), cls = get16(msg + pos + 2);
         pos += 4;
-        if ((type == kTypeA || type == kTypeAny) && (cls & 0x7FFF) == kClassIn && !strcmp(q, want)) {
+        if ((type == kTypeA || type == kTypeAny || (type == kTypeAaaa && !legacy)) && (cls & 0x7FFF) == kClassIn && !strcmp(q, want)) {
             a.answer = true;
             a.unicast = a.unicast || (cls & kUnicastReply);
         }
@@ -91,6 +102,7 @@ size_t buildAnswer(uint8_t* out, const char* n, uint32_t ip, uint16_t id, bool l
     put16(out + 2, 0x8400);   // response, authoritative
     put16(out + 4, legacy ? 1 : 0);
     put16(out + 6, 1);
+    put16(out + 10, legacy ? 0 : 1);
     size_t k = 12;
     if (legacy) {
         k += encodeName(n, out + k);
@@ -98,16 +110,16 @@ size_t buildAnswer(uint8_t* out, const char* n, uint32_t ip, uint16_t id, bool l
         put16(out + k + 2, kClassIn);
         k += 4;
     }
+    const uint16_t cls = legacy ? kClassIn : (uint16_t)(kClassIn | kCacheFlush);
+    k += putRecord(out + k, n, kTypeA, cls, 4);
+    memcpy(out + k, &ip, 4);   // already network order
+    k += 4;
+    if (legacy) return k;
+    // Of the types up to 7, one byte of them, only A.
+    k += putRecord(out + k, n, kTypeNsec, cls, strlen(n) + 8 + 3);
     k += encodeName(n, out + k);
-    put16(out + k, kTypeA);
-    put16(out + k + 2, legacy ? kClassIn : (uint16_t)(kClassIn | kCacheFlush));
-    out[k + 4] = (uint8_t)(kTtl >> 24);
-    out[k + 5] = (uint8_t)(kTtl >> 16);
-    out[k + 6] = (uint8_t)(kTtl >> 8);
-    out[k + 7] = (uint8_t)kTtl;
-    put16(out + k + 8, 4);
-    memcpy(out + k + 10, &ip, 4);   // already network order
-    return k + 14;
+    out[k] = 0, out[k + 1] = 1, out[k + 2] = 0x80 >> kTypeA;
+    return k + 3;
 }
 
 }  // namespace mdns
