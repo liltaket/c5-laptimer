@@ -102,8 +102,8 @@ void requests() {
     CHECK(s.revOf("p/a") == 1 && s.revOf("seat/1") == 2 && s.revOf("seat/0") == 3);
     CHECK(s.items()["seat/0"] == "\"c\"" && s.items().size() == 3);
     // The same again, or nothing to take away: no change.
-    CHECK(s.post("seat/0\t\"c\"\nnone\t\n\n") == 200 && s.has("-3\""));
-    CHECK(s.post("seat/0\t") == 200 && s.has("-4\"") && !s.items().count("seat/0"));
+    CHECK(s.post("seat/0\t\"c\"\nnone\t\n\n") == 200 && strstr(s.out, "\"was\":\"00000011-3\"}") && s.has("-3\""));
+    CHECK(s.post("seat/0\t") == 200 && strstr(s.out, "\"was\":\"00000011-3\"}") && s.has("-4\"") && !s.items().count("seat/0"));
     // One bad line, and none is taken.
     const Items before = s.items();
     for (const char* bad : {"x\t1\ny", "x\t1\n\t2", "x\t1\ny z\t2", "x\t1\ny\t2\x01", "x\t1\ny\t2\t3", "x\t1\nåsa\t2"}) CHECK(s.post(bad) == 400);

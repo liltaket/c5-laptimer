@@ -145,12 +145,13 @@ bool Kept::blank(uint32_t block) {
 
 void Kept::tag(char out[kTagLen]) const { snprintf(out, kTagLen, "%08lx-%lu", (unsigned long)run_, (unsigned long)rev_); }
 
-size_t Kept::head(char out[kHeadLen], bool ok) const {
+size_t Kept::head(char out[kHeadLen], const char* was) const {
     char t[kTagLen];
     tag(t);
-    return (size_t)snprintf(out, kHeadLen, "{%s\"store\":\"%08lx\",\"tag\":\"%s\",\"rev\":%lu,\"from\":%lu,\"used\":%u,\"max\":%u,\"saved\":%s,\"error\":%s}",
-                            ok ? "\"ok\":true," : "", (unsigned long)store_, t, (unsigned long)rev_, (unsigned long)from_, (unsigned)used_, (unsigned)kMax,
-                            saved_ ? "true" : "false", failed_ && !saved_ ? "\"the dongle could not store it: gone after a restart\"" : "null");
+    return (size_t)snprintf(out, kHeadLen, "{%s\"store\":\"%08lx\",\"tag\":\"%s\",\"rev\":%lu,\"from\":%lu,\"used\":%u,\"max\":%u,\"saved\":%s,\"error\":%s%s%s%s}",
+                            was ? "\"ok\":true," : "", (unsigned long)store_, t, (unsigned long)rev_, (unsigned long)from_, (unsigned)used_, (unsigned)kMax,
+                            saved_ ? "true" : "false", failed_ && !saved_ ? "\"the dongle could not store it: gone after a restart\"" : "null",
+                            was ? ",\"was\":\"" : "", was ? was : "", was ? "\"" : "");
 }
 
 bool Kept::item(size_t* at, Item* out) const { return readItem(items_, used_, *at, out, at); }
@@ -195,12 +196,14 @@ int Kept::change(const char* store, const char* body, size_t n, uint8_t* work, u
         snprintf(out, kHeadLen, "{\"ok\":false,\"error\":\"no room\",\"over\":%u}", (unsigned)(used > kMax ? used - kMax : 0));
         return 413;
     }
+    char was[kTagLen];
+    tag(was);
     if (changed) {
         memcpy(items_, work, used);
         used_ = used;
         changedNow(nowMs);
     }
-    head(out, true);
+    head(out, was);
     return 200;
 }
 

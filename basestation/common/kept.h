@@ -13,8 +13,10 @@
 //        from flash at this start. saved: all of it is in flash.
 //   POST /api/kept?store=<store>   text/plain: lines of key, tab, value;
 //        without a value the key goes. All lines or none. 200 and the line of
-//        JSON; 400 a line it cannot take, or a key that is not the page's to
-//        write (kOwn); 409 another store; 413 no room.
+//        JSON with "ok" and "was", the tag before it: if that is not the one
+//        a page has read, somebody else wrote too. 400 a line it cannot take,
+//        or a key that is not the page's to write (kOwn); 409 another store;
+//        413 no room.
 //
 // The last write of a key stands. Revs go on from the saved one, so after a
 // power cut one can come again: tag() has a number of this start before it.
@@ -45,7 +47,7 @@ constexpr const char* kOwn[] = {"course"};   // checked and written by the base 
 constexpr uint32_t kCalmMs = 5000;          // a save waits for this long without a change
 constexpr uint32_t kLongestMs = 60000;      // but no longer than this
 constexpr uint32_t kFailedMs = 10000;       // until it is tried again
-constexpr size_t kTagLen = 20, kHeadLen = 240;   // tag() and head(), with the 0
+constexpr size_t kTagLen = 20, kHeadLen = 280;   // tag() and head(), with the 0
 
 class Kept {
 public:
@@ -56,7 +58,7 @@ public:
     bool works() const { return flash_; }
 
     void tag(char out[kTagLen]) const;
-    size_t head(char out[kHeadLen], bool ok = false) const;   // the line of JSON, without its end
+    size_t head(char out[kHeadLen], const char* was = nullptr) const;   // the line of JSON, without its end. was: the tag before a POST
     struct Item {
         uint32_t rev;
         const char *key, *value;
