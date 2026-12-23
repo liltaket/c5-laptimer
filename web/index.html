@@ -112,7 +112,7 @@
   GET /api/ota (its state; resumable: the link failed and the timer waits up to a
   minute, start goes on where it stopped), POST /api/ota action=start|cancel, and
   POST /api/ota/package (the package as a multipart file field). Its /update
-  opens Settings at "Firmware" (#update).
+  opens Settings at "Update" (#update).
 -->
 <style>
 :root{
@@ -367,21 +367,25 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .snav{position:sticky;top:32px;align-self:start;display:flex;flex-direction:column;gap:2px}
 .snavl{display:flex;flex-direction:column;gap:2px}
 .snav h1{font-size:24px;letter-spacing:-.02em;line-height:1.25;margin:0 0 16px 10px}
-.snav button{display:flex;align-items:center;gap:12px;text-align:left;padding:8px 10px;border-radius:10px;color:var(--ink-2)}
+.snavl button{display:flex;align-items:center;gap:12px;text-align:left;padding:8px 10px;border-radius:10px;color:var(--ink-2)}
 /* each page's own state as a small picture, drawn as in the status button: the battery, the bars, who is on */
 .snav .ico{display:flex;align-items:center;justify-content:center;flex:none;width:30px;height:20px;color:var(--ink-2)}
-.snav button[aria-current=page] .ico{color:var(--ink)}
+.snavl button[aria-current=page] .ico{color:var(--ink)}
 .seats{display:grid;grid-template-columns:repeat(4,5px);gap:3px}
 .seats i{width:5px;height:5px;border-radius:50%;background:var(--c,var(--line))}
 .seats .air{animation:beat 1.6s ease-in-out infinite}
-.snav button > .nm{display:flex;flex-direction:column;flex:1;min-width:0}
-.snav button b{font-weight:500;font-size:14px;color:var(--ink)}
-.snav button small{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.5em}
-.snav button[aria-current=page]{background:var(--line-2)}
-.snav button[aria-current=page] small{color:var(--ink-2)}   /* the faint grey would sink into the grey under it */
-.snav button[aria-current=page] .seats i:not([style]){background:color-mix(in srgb,var(--ink-3) 45%,transparent)}
+.snavl button > .nm{display:flex;flex-direction:column;flex:1;min-width:0}
+.snavl button b{font-weight:500;font-size:14px;color:var(--ink)}
+.snavl button small{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.5em}
+.snavl button[aria-current=page]{background:var(--line-2)}
+.snavl button[aria-current=page] small{color:var(--ink-2)}   /* the faint grey would sink into the grey under it */
+.snavl button[aria-current=page] .seats i:not([style]){background:color-mix(in srgb,var(--ink-3) 45%,transparent)}
+.settings:not(.expert) .xp{display:none}
+.xprow{display:flex;align-items:center;gap:12px;margin:14px 0 6px;padding:14px 10px 6px;border-top:1px solid var(--line)}
+.xprow > span{flex:1} .xprow b{display:block;font-weight:500;font-size:14px} .xprow small{font-size:12.5px;color:var(--ink-3)}
+.xsay{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:6px 10px 0;font-size:13px} .xsay:empty{display:none}
 .snav .chev{display:none;flex:none;order:2;color:var(--ink-3)}
-.snav button.has-up::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none;order:1}
+.snavl button.has-up::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none;order:1}
 .sback{display:none}
 .spage > .sec:first-child{padding-top:0}
 .spage > .sec:first-child > h2{font-size:24px;letter-spacing:-.02em;line-height:1.25;margin-bottom:6px}
@@ -476,8 +480,8 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 /* hover only where something can hover: a tap must not leave a highlight behind */
 @media (hover:hover){
   .ch .inp:hover:not(:focus-within){border-color:var(--line)}
-  .snav button:hover{background:var(--line-2);color:var(--ink)}
-  .snav button:hover small{color:var(--ink-2)}
+  .snavl button:hover{background:var(--line-2);color:var(--ink)}
+  .snavl button:hover small{color:var(--ink-2)}
   .tabs > :hover{background:var(--line-2);color:var(--ink)}
   .stat:hover{background:var(--line-2);color:var(--ink)}
   .stat:hover .si small:not(.warn):not(.bad){color:var(--ink-2)}   /* the grey under it would swallow the faint words */
@@ -506,13 +510,14 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .settings.list .scontent,.settings:not(.list) .snav{display:none}
   .snav{position:static;gap:0;max-width:740px}
   .snav h1{margin:0 0 14px}
+  .xprow{margin:14px 0;padding:12px 16px;border:1px solid var(--line);border-radius:16px} .xprow b{font-size:15.5px} .xsay{padding:0 16px;gap:10px;font-size:14px}
   .snavl{gap:0;border:1px solid var(--line);border-radius:16px;overflow:hidden}
-  .snav button{width:100%;min-height:56px;padding:12px 16px;border-radius:0;box-shadow:0 -1px 0 var(--line-2)}
-  .snav button[aria-current=page]{background:none}
-  .snav button[aria-current=page] .ico{color:var(--ink-2)} .snav button[aria-current=page] small{color:var(--ink-3)}
-  .snav button > .nm{flex-direction:row;align-items:baseline;justify-content:space-between;gap:16px}
-  .snav button b{font-size:15.5px;flex:none}
-  .snav button small{font-size:14px;min-height:0}
+  .snavl button{width:100%;min-height:56px;padding:12px 16px;border-radius:0;box-shadow:0 -1px 0 var(--line-2)}
+  .snavl button[aria-current=page]{background:none}
+  .snavl button[aria-current=page] .ico{color:var(--ink-2)} .snavl button[aria-current=page] small{color:var(--ink-3)}
+  .snavl button > .nm{flex-direction:row;align-items:baseline;justify-content:space-between;gap:16px}
+  .snavl button b{font-size:15.5px;flex:none}
+  .snavl button small{font-size:14px;min-height:0}
   .snav .chev{display:block}
   .sback{display:inline-flex;align-items:center;gap:2px;height:36px;margin:0 0 14px -8px;padding:0 10px 0 4px;border-radius:10px;color:var(--ink-2);font-size:15px}
 }
@@ -705,8 +710,7 @@ details.deep summary{display:flex;align-items:center;gap:8px;padding:6px 0;list-
 details.deep summary::-webkit-details-marker{display:none}
 details.deep summary::before{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);margin:0 1px 0 2px;transition:transform .15s}
 details.deep[open] summary::before{transform:rotate(45deg)}
-details.deep .kvl{padding:6px 0 2px}
-details.deep[open] .kvl{animation:reveal .22s var(--ease)}
+.card .kvl{padding:10px 18px}
 @keyframes reveal{from{opacity:0;transform:translateY(-4px)}}
 /* firmware cards, the timer's (over the gate link) and the base station's: parts that keep their size in every state */
 .fwcard .pb-top b{font-size:28px;white-space:nowrap;flex:none}
@@ -784,13 +788,13 @@ button,a,input,select,.row{touch-action:manipulation}
 .touch .sw::after{width:27px;height:27px}
 .touch .sw[aria-checked=true]::after{transform:translateX(20px)}
 .touch .cta{height:52px;font-size:16px;border-radius:12px}
-.touch .cta.ghost:active,.touch .btn:active,.touch .x:active,.touch .stat:active,.touch .tabs > :active,.touch .snav button:active{background:var(--line-2)}
+.touch .cta.ghost:active,.touch .btn:active,.touch .x:active,.touch .stat:active,.touch .tabs > :active,.touch .snavl button:active{background:var(--line-2)}
 .touch .btn{height:44px;padding:0 18px;font-size:15px;border-radius:10px}
 .touch .inp{height:44px;border-radius:10px}
 .touch .inp input,.touch .inp select{font-size:16px}
 .touch .inp em{font-size:14px}
 .touch .field{height:60px;font-size:15px}
-@media (min-width:1001px){.touch .snav button{padding:11px 12px}}
+@media (min-width:1001px){.touch .snavl button{padding:11px 12px}}
 .touch .srow{min-height:64px}
 .touch .srow > span > b{font-size:15px}
 .touch .ch{grid-template-columns:52px 42px minmax(0,1fr) 136px}
@@ -1230,7 +1234,8 @@ const DEFAULTS = {names: Array.from({length: 8}, (_, i) => `Pilot ${i + 1}`), mi
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0, stops: []},
                   profiles: [], seatProfiles: Array(8).fill(""), clipSeats: null, owned: null,   // see pilots, channels and heats
                   heats: null, heatNext: 0, heatsByHand: false, heatsWant: 0, raceUse: null, raced: null, lit: [], left: [],
-                  callouts: {on: true, name: true, time: true, diff: false, best: true, voice: "", rate: 1, chime: true, dsp: false, decGapMs: 30, pauseMs: 120}};
+                  callouts: {on: true, name: true, time: true, diff: false, best: true, voice: "", rate: 1, chime: true, dsp: false},
+                  expert: false};   // all of the settings are shown
 // Several tabs of a browser share what is kept. Before a write, what another tab wrote since this one last read
 // it (was) is taken in: what only one of them changed stands, and what both changed is this tab's.
 const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b), copy = x => JSON.parse(JSON.stringify(x));
@@ -2044,7 +2049,7 @@ function tapSpot(spot) {
 
 // ---------- session ----------
 let mode = new URLSearchParams(location.search).get("mode") === "race" ? "race" : "practice";
-const HASH_VIEWS = {"#settings": "settings", "#signal": "signal", "#update": "settings"};   // #update: Settings at Firmware
+const HASH_VIEWS = {"#settings": "settings", "#signal": "signal", "#update": "settings"};   // #update: Settings at Update
 let view = HASH_VIEWS[location.hash] || "timing";
 let rankBy = "best";
 const sessionFrom = () => prefs.session.boot === boot() ? prefs.session.from : 0;
@@ -4074,9 +4079,10 @@ function numberClips(n, spans) {
   if (n < 100) return [`n_${n - n % 10}`, `n_${n % 10}`];
   return [...String(n)].map(d => `n_${d}`);
 }
+const NAME_GAP_MS = 120;
 // A lap callout as [clip or recording, gap after it in ms].
 function phrase({lap, ms, diff, best, holeshot, finished, lastLap}, sprite, pilot) {
-  const {pauseMs, decGapMs} = prefs.callouts, spans = sprite.meta.clips;
+  const spans = sprite.meta.clips, pauseMs = NAME_GAP_MS, decGapMs = 30;   // after the name, and before the tenths
   const items = pilot ? [[pilot, pauseMs]] : [];
   const number = (n, gap) => numberClips(n, spans).forEach((k, i, a) => items.push([k, i === a.length - 1 ? gap : 15]));
   if (holeshot) items.push(["holeshot", 0]);
@@ -4180,7 +4186,7 @@ async function browserCallout(job, v) {
     try {
       await audioReady();
       job.rung = true;
-      if (clip) { job.named = true; await playAudio([[clip, 0, clip.duration, c.pauseMs]], ring); }
+      if (clip) { job.named = true; await playAudio([[clip, 0, clip.duration, NAME_GAP_MS]], ring); }
       else await new Promise(r => setTimeout(r, (chime(ac.currentTime) - ac.currentTime) * 1000));
     } catch (e) { console.warn(e); }   // no audio: the voice says it all
   }
@@ -4546,7 +4552,7 @@ async function readModes(from) {
   // The day before was empty, and the one shown instead is not read to its start yet.
   const first = modeLog.items.findLast(x => x.utc != null)?.utc; if (modeLog.more && dayStart != null && dayBox && dayBox.day < dayStart && first >= dayBox.day) readModes(dayBox.day);
 }
-function seeDay() { if (setPage === "power" && !flying() && performance.now() - modeLogAt > DAY_AGAIN) readModes(dayStart); else drawDay(); }
+function seeDay() { if (setPage === pageOf("battery") && !flying() && performance.now() - modeLogAt > DAY_AGAIN) readModes(dayStart); else drawDay(); }
 // Its stretches and battery readings, oldest first, with their times in ms.
 function dayParts() {
   const spans = [], batt = []; let was = null;
@@ -4623,6 +4629,7 @@ function renderSaving() {
     b.setAttribute("aria-checked", !!s[b.dataset.sav]);
     b.disabled = !live || (b.dataset.sav === "gps_sleep" && !s.rest);   // only matters while it rests
   }
+  $("savrare").hidden &&= s.looks_per_s === 4 && s.gps_sleep !== false && s.eth_off !== false;   // nobody needs to change these: they are here to be put back
   document.querySelectorAll("[data-restmin],[data-looks]").forEach(b => b.disabled = !live || !s.rest);
   segKnob("restseg", `[data-restmin="${s.rest_min}"]`); segKnob("lookseg", `[data-looks="${s.looks_per_s}"]`);
   $("restnote").textContent = !REST_MINS.includes(s.rest_min) ? `Now ${s.rest_min} min, set elsewhere.` : resting() ? "Resting now." : "Without a race, pass or command.";
@@ -4665,7 +4672,7 @@ function renderPilots() {
           <p>HDZero goggles show each lap and the gap to the best. Type the six UID numbers from their Connections page, or the ExpressLRS binding phrase. Only the UID is saved, in the dongle.</p>` : ""}
         <p>A recording of up to 16 KiB is played instead of the name in the callouts.</p></div>` : ""}</div>`;
   }).join(""));
-  morph($("gogbox"), !gogMine().length ? "" : `<div class="card">${srow("Lap times in goggles", "The line they are shown on, for every pilot.", stepper("data-gogrow", gog.row + 1, "line", gog.row < 1, gog.row > 16))}</div>${gog.radio.error ? `<p class="note bad" role="alert">${esc(cap(gog.radio.error))}</p>` : ""}`);
+  morph($("gogbox"), !gogMine().length ? "" : `<div class="card xp">${srow("Lap times in goggles", "The line they are shown on, for every pilot.", stepper("data-gogrow", gog.row + 1, "line", gog.row < 1, gog.row > 16))}</div>${gog.radio.error ? `<p class="note bad" role="alert">${esc(cap(gog.radio.error))}</p>` : ""}`);
   renderChannels();
   for (const i of document.querySelectorAll("#profiles [data-field]")) if (i !== document.activeElement) i.value = i.defaultValue;
 }
@@ -4753,16 +4760,34 @@ function renderPack() {
     `${pack.meta.name || "Voice pack"} · ${pack.size} KiB${pack.meta.credit ? ` · ${pack.meta.credit}` : ""}` :
     "Not downloaded yet: it needs internet once";
   $("testBackup").disabled = !pack;
-  $("packControls").hidden = browserSpeaks();
+  $("packControls").hidden = browserSpeaks(); $("callmore").classList.toggle("xp", browserSpeaks());   // where the browser cannot speak it is the voice
   renderVoices();
 }
 // Settings is a short list of pages: each opens on its own, and the list says what it is set to now.
 // An old link to a section (data-sec="battery") opens the page that holds it.
-function setPages() {
-  return [["pilots", "Pilots"], ["detect", "Detection"], ["race", "Race"], ["callouts", "Callouts"], ["power", "Battery and power"],
-    ...(direct() ? [...(ties === false ? [] : [["dongle", "Dongle"]]), ["timer", "Timer"], ["system", "System"]] : [["link", !ties ? "Connection" : ties.timers.length > 1 ? "Timers" : "Timer"], ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Firmware"]])];
+const timerPage = () => ["link", !ties ? "Connection" : ties.timers.length > 1 ? "Timers" : "Timer"];
+const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"],
+  ...(direct() ? [["timer", "Timer"], ...(ties === false ? [] : [["dongle", "Dongle"]])] : [timerPage(), ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Update"]])];
+// What nobody needs on an ordinary day is shown with Expert on (prefs.expert), and is .xp in the pages above. Hidden never
+// means changed: what is set stays, and hiddenSays() tells of it. A link to something hidden shows all until Settings is left.
+const expertPages = () => [["channels", "Channels"], ["detect", "Detection"], ["race", "Race"], ["power", "Power"], ...(direct() ? [["system", "System"]] : [])];
+let lentExpert = false;
+const expert = () => prefs.expert || lentExpert, allPages = () => [...dayPages(), ...expertPages()], setPages = () => expert() ? allPages() : dayPages();
+const pageOf = id => ({start: "race", saving: "power", wifi: "link", leds: "timer", restart: direct() ? "system" : "power", battery: direct() ? "timer" : "link", pair: direct() ? "dongle" : "link"})[id] || id;
+const isHidden = id => !expert() && (/^(wifi|leds)$/.test(id) || !dayPages().some(([p]) => p === pageOf(id)));
+// What is set to something of its own where it is not seen now, and matters for the laps or the battery.
+function hiddenSays() {
+  const D = st?.detect, f = session().local || reading ? null : fmtNow(), pw = setNow("power"), sv = setNow("saving"), says = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
+  return expert() ? "" : [unsent() && says("channels", "Channel changes not sent"), D && D.mode !== "manual" && says("detect", `Detection: ${MODES[D.mode]?.[0] ?? D.mode}`),
+    f && f.min_lap_ms !== 3000 && says("race", `Shortest race lap: ${f.min_lap_ms / 1000} s`), pw && !pw.charge && says("power", "Charging is off"),
+    sv && !sv.rest && says("saving", "Never rests when idle"), stn?.wifi?.mode === "off" && says("wifi", "The dongle's Wi-Fi is off")].filter(Boolean).join("");
 }
-const PAGE_OF = {channels: "pilots", start: "race", battery: "power", saving: "power", restart: "system", wifi: "link", leds: "timer"};
+function flipExpert() {
+  prefs.expert = !expert(); lentExpert = false; savePrefs();
+  $("setwrap").classList.toggle("expert", prefs.expert); document.querySelector("[data-act=expert]").setAttribute("aria-checked", prefs.expert);
+  if (!setPages().some(([p]) => p === setPage)) { if (setNarrow.matches) keepWrite("setPage", setPage = "pilots", true); else openPage("pilots"); }
+  tickSetNav(); renderDetect(); renderWifi(); renderBattery(); renderSaving();   // what was hidden had no width
+}
 let setPage = keepRead("setPage", true) || "pilots";   // the page open
 let setList = true;   // below 1000 px wide the list and a page take turns: the list first
 const setNarrow = matchMedia("(max-width:1000px)");
@@ -4775,12 +4800,12 @@ function pageIcon(id) {
     case "detect": return setIcon(`<path d="M3 18h4c3 0 3-12 5-12s2 12 5 12h4"/><path d="M3 11h4M17 11h4"/>`);
     case "race": return setIcon(`<path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>`);
     case "callouts": return soundIcon(prefs.callouts.on);
-    case "power": return p ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
-    case "link": return barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
+    case "channels": return setIcon(`<path d="M12 21v-9M8.500 8.500a5 5 0 0 1 7 0M5.500 5.500a9.200 9.200 0 0 1 13 0"/>`);
+    case "power": return setIcon(`<path d="M13 3 5.500 13.500H12L11 21l7.500-10.500H12z"/>`);
+    case "link": case "timer": return p ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
     case "sim": return simIcon();
     case "dongle": return setIcon(`<rect x="8" y="9" width="8" height="12" rx="2"/><path d="M10 9V4h4v5"/>`);
     case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
-    case "timer": return setIcon(`<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>`);
     default: return setIcon(`<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M10 6.5V3M14 6.5V3M10 21v-3.5M14 21v-3.5M6.5 10H3M6.5 14H3M21 10h-3.5M21 14h-3.5"/>`);
   }
 }
@@ -4789,16 +4814,17 @@ const CHEV = `<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill=
 function pageSum(id) {
   const on = (st?.slots || []).filter(x => x.on), D = st?.detect, c = prefs.callouts, p = power(), f = fmtNow();
   switch (id) {
-    case "pilots": return !st?.slots ? "" : chSending ? "Sending channels…" : unsent() ? "Channel changes not sent" : hereNow().length ? `${hereNow().length} here today` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
+    case "channels": return !st?.slots ? "" : chSending ? "Sending…" : unsent() ? "Changes not sent" : `${on.length} of 8 on`;
+    case "pilots": return !st?.slots ? "" : hereNow().length ? `${hereNow().length} here today` : on.length ? `${on.length} on: ${(st.slots.map((x, i) => x.on ? esc(prefs.names[i]) : null).filter(Boolean)).join(", ")}` : "None on";
     case "detect": return !st || D === null ? "" : detCalibrating() ? "Waiting for a fly-through" : MODES[detMode()][0];
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
-    case "power": return !p ? "" : timerOff() ? "Off" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : resting() ? ", resting" : ""}` : battWords(p).head;
+    case "power": { const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rests after ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
     case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
     case "sim": return flying() ? simWord() : simOld() ? "Needs newer firmware" : "Off";
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
     case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : listOld() ? "Newer than listed" : stTest() || tmTest() ? "Test build" : "";
-    case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
+    case "timer": return p ? battWords(p).word : "";
     case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
     default: return "";
   }
@@ -4806,7 +4832,8 @@ function pageSum(id) {
 function tickSetNav() {
   if (view !== "settings") return;
   document.querySelectorAll("[data-sum]").forEach(e => morph(e, pageSum(e.dataset.sum)));
-  for (const [id, t] of setPages()) setText(document.querySelector(`.snav [data-goto="${id}"] b`), t);
+  morph($("xsay"), hiddenSays());
+  for (const [id, t] of allPages()) setText(document.querySelector(`.snav [data-goto="${id}"] b`), t);
   document.querySelectorAll("[data-ico]").forEach(e => morph(e, pageIcon(e.dataset.ico)));
 }
 function openPage(id) {
@@ -4833,19 +4860,23 @@ function drawSettings() {
   if (st && direct() && !tmr && !tmrBusy) loadTimer();
   if ((st || flying()) && !direct() && !stn && !stnBusy) loadStation();
   if (gog) askGog();   // its radio can have failed since
+  if (gotoSec && isHidden(gotoSec)) lentExpert = true;
   if (!setPages().some(([p]) => p === setPage)) setPage = setPages()[0][0];
   const c = prefs.callouts, via = direct() ? "on the timer" : "on the timer over the gate link";
+  const nav = pages => pages.map(([id, t]) => `<button data-goto="${id}" aria-current="${id === setPage ? "page" : "false"}"><span class="ico" data-ico="${id}">${pageIcon(id)}</span><span class="nm"><b>${t}</b><small data-sum="${id}">${pageSum(id)}</small></span>${CHEV}</button>`).join("");
   const page = (id, html) => `<div class="spage" data-page="${id}" ${id === setPage ? "" : "hidden"}>${html}</div>`;
-  $("main").innerHTML = `<div class="settings ${setList && setNarrow.matches ? "list" : ""}" id="setwrap">
-    <nav class="snav" aria-label="Settings"><h1>Settings</h1><div class="snavl">${setPages().map(([id, t]) => `<button data-goto="${id}" aria-current="${id === setPage ? "page" : "false"}"><span class="ico" data-ico="${id}">${pageIcon(id)}</span><span class="nm"><b>${t}</b><small data-sum="${id}">${pageSum(id)}</small></span>${CHEV}</button>`).join("")}</div></nav>
+  $("main").innerHTML = `<div class="settings ${setList && setNarrow.matches ? "list" : ""} ${expert() ? "expert" : ""}" id="setwrap">
+    <nav class="snav" aria-label="Settings"><h1>Settings</h1><div class="snavl">${nav(dayPages())}</div>
+      <div class="xprow"><span><b>Expert</b><small>Every setting</small></span>${sw(expert(), 'data-act="expert"', "Expert: every setting")}</div>
+      <div class="snavl xp">${nav(expertPages())}</div><div class="xsay" id="xsay">${hiddenSays()}</div></nav>
     <div class="scontent"><button class="sback" data-act="setback"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Settings</button>
     ${page("pilots", `<section class="sec" id="s-pilots"><h2>Pilots</h2><p>Switch on who flies today. Each gets a channel of their own. Heats are on the Race page. Kept in this browser.</p>
       <div class="card" id="pcard"><div id="profiles"></div>
       <form class="who-add" id="newPilot"><span class="inp"><input required maxlength="20" placeholder="Name" aria-label="New pilot name" autocomplete="off"></span>
         <button class="btn">Add pilot</button></form></div>
       <div id="gogbox"></div>
-    </section>
-    <section class="sec" id="s-channels"><h2>Channels</h2><p>The frequency of each channel. One with a pilot is on while they are here. Saved ${via}.</p>
+    </section>`)}
+    ${page("channels", `<section class="sec" id="s-channels"><h2>Channels</h2><p>The frequency of each channel. One with a pilot is on while they are here. Saved ${via}.</p>
       <div id="chbox"></div></section>`)}
     ${page("detect", `<section class="sec" id="s-detect"><h2>Detection</h2><p>How the timer decides that a pilot passed the gate. Saved on the timer${direct() ? "" : ", over the gate link"}.</p>
       <div id="detbox"></div></section>`)}
@@ -4857,35 +4888,37 @@ function drawSettings() {
       ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}</div></div>
       <div class="card dep"><div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</div>
-      <details class="deep" id="callmore"><summary>Backup voice</summary>
+      <details class="deep ${browserSpeaks() ? "xp" : ""}" id="callmore"><summary>Backup voice</summary>
         <p class="note">Used only when this browser cannot speak. It is downloaded once with internet and ${direct() ? "kept in this browser" : "kept on the dongle"}.</p>
         <div class="card" style="margin-top:12px">${srow("Backup voice", "", `<button class="btn" id="testBackup" data-act="testbackup">Test</button>`, "packStatus")}
         <div id="packControls">
           ${srow("Outdoor mode", "Make speech clearer in noisy places.", sw(c.dsp, 'data-call="dsp"', "Outdoor mode"))}
-          ${[["decGapMs", "Pause before tenths"], ["pauseMs", "Pause after name"]].map(([key, title]) =>
-            srow(title, null, `<span class="inp num"><input type="number" min="0" max="1000" step="5" value="${c[key]}" data-gap="${key}" aria-label="${title}"><em>ms</em></span>`)).join("")}
         </div></div></details>
     </section>`)}
-    ${page("power", `    <section class="sec" id="s-battery"><h2>Battery and power</h2><p>Saved on the timer${direct() ? "" : ". Over the gate link a change shows here after a couple of seconds"}.</p>
-      <div class="card" id="bstat"></div>
-      <div class="card dayc" id="day" hidden></div>
+    ${page("power", `<section class="sec" id="s-power"><h2>Power</h2><p>Saved ${via}.</p>
       <div class="card">${srow("Charging", "Off: the battery is left as it is on outside power.", sw(false, 'data-pwr="charge"', "Charging"))}
       ${srow("Charge current", "", `<div class="seg sm" id="maseg" role="group" aria-label="Charge current"><i></i>${CURRENTS.map(m => `<button data-ma="${m}">${m} mA</button>`).join("")}</div>`, "manote")}
       ${srow("Charge to", "", `<div class="seg sm" id="fullseg" role="group" aria-label="Charge to"><i></i>${FULLS.map(([v, t]) => `<button data-full="${v}">${t}</button>`).join("")}</div>`, "fullnote")}</div>
       <p class="note hold" id="pwsending" role="status"></p></section>
     ${savingSection()}
-    ${direct() ? "" : restartSection()}
-    <section class="sec" id="s-off"><div class="card">
-      ${srow("Turn off the timer", "", `<button class="btn danger" data-act="poweroff">Turn off…</button>`, "offnote")}</div>
-      <div class="confirm" id="offconfirm" hidden><p><b>Turn the timer off?</b> It goes dark in 10–15 s. Plugging in power turns it on again: nothing on this page can.</p>
-        <div class="btns"><button class="btn danger" data-act="poweroffyes">Turn off</button><button class="btn" data-act="poweroffno">Cancel</button></div></div></section>`)}
-    ${direct() ? page("dongle", `<section class="sec" id="dongles"></section>`) + page("timer", timerSections()) + page("system", systemSection()) : page("link", `    ${ties ? `<section class="sec" id="mytimers"></section><section class="sec" id="s-link" style="padding-top:4px">` : `<section class="sec" id="s-link"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div>`}<p class="note" data-clock>${clockText()}</p>
-      <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>
-    <section class="sec" id="s-wifi"><h2>Phones and tablets</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the dongle opens its own Wi-Fi.</p>
+    ${direct() ? "" : restartSection()}`)}
+    ${direct() ? page("dongle", `<section class="sec" id="dongles"></section>`) + page("timer", batterySections("Timer") + timerSections()) + page("system", systemSection()) : page("link", `${ties ? `<section class="sec" id="mytimers"></section>` : `<section class="sec"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div></section>`}
+    ${batterySections("Battery")}
+    <section class="sec xp" id="s-link"><h2>Link</h2><div class="card"><dl class="kvl" id="linkrows"></dl></div><p class="note" data-clock>${clockText()}</p></section>
+    <section class="sec xp" id="s-wifi"><h2>Phones and tablets</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the dongle opens its own Wi-Fi.</p>
       ${group(srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote"))}</section>`) + page("sim", `<section class="sec" id="s-sim"></section>`) + page("update", updateSection())}
   </div></div>`;
   renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawSimSet();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
+}
+// The timer's battery, how it spent the day, and the way to turn it off.
+function batterySections(title) {
+  return `<section class="sec" id="s-battery"><h2>${title}</h2><div class="card" id="bstat"></div>
+      <div class="card dayc" id="day" hidden></div></section>
+    <section class="sec" id="s-off"><div class="card">
+      ${srow("Turn off the timer", "", `<button class="btn danger" data-act="poweroff">Turn off…</button>`, "offnote")}</div>
+      <div class="confirm" id="offconfirm" hidden><p><b>Turn the timer off?</b> It goes dark in 10–15 s. Plugging in power turns it on again: nothing on this page can.</p>
+        <div class="btns"><button class="btn danger" data-act="poweroffyes">Turn off</button><button class="btn" data-act="poweroffno">Cancel</button></div></div></section>`;
 }
 function savingSection() {
   return `<section class="sec" id="s-saving"><h2>Power saving</h2><p>On battery with no network cable, the timer rests when nothing happens: no scanning, no LEDs. A video transmitter, a command, a race or power wakes it.</p>
@@ -4893,9 +4926,9 @@ function savingSection() {
       <div id="savrows" hidden><div class="card">
       ${srow("Rest when idle", null, sw(false, 'data-sav="rest"', "Rest when idle"))}
       ${srow("Rest after", "", `<div class="seg sm" id="restseg" role="group" aria-label="Rest after"><i></i>${REST_MINS.map(m => `<button data-restmin="${m}">${m} min</button>`).join("")}</div>`, "restnote")}
-      ${srow("Checks while resting", "", `<div class="seg sm" id="lookseg" role="group" aria-label="Checks per second while resting"><i></i>${LOOKS.map(n => `<button data-looks="${n}">${n}/s</button>`).join("")}</div>`, "looksnote")}
+      <div id="savrare" hidden>${srow("Checks while resting", "", `<div class="seg sm" id="lookseg" role="group" aria-label="Checks per second while resting"><i></i>${LOOKS.map(n => `<button data-looks="${n}">${n}/s</button>`).join("")}</div>`, "looksnote")}
       ${srow("GPS sleeps while resting", "It takes a while to find its position again after waking.", sw(false, 'data-sav="gps_sleep"', "GPS sleeps while resting"))}
-      ${srow("Network port off on battery", "Powers the Ethernet port down while no cable is in.", sw(false, 'data-sav="eth_off"', "Network port off on battery"))}</div>
+      ${srow("Network port off on battery", "Powers the Ethernet port down while no cable is in.", sw(false, 'data-sav="eth_off"', "Network port off on battery"))}</div></div>
       <p class="note hold" id="savsending" role="status"></p></div></section>`;
 }
 // The race format's quieter half; the panel beside the race board has the rest.
@@ -5002,15 +5035,14 @@ function renderRaceLocks() {
 const ownLamps = l => alike(l.pilot?.map(c => c.toUpperCase()), LAMPS);   // the timer flashes this page's colours
 function timerSections() {
   const l = tmr?.leds;
-  return `<section class="sec" id="s-timer"><h2>Timer</h2>
+  return `<section class="sec xp" id="s-timer"><h2>Network</h2>
       ${!tmr ? `<p class="empty">Asking the timer…</p>` : `
       <div class="card">${srow("Network name", `The timer answers at <b class="t">${esc(tmr.name)}.local</b> on the network.`, `<span class="btns"><span class="inp"><input id="tname" value="${esc(tmr.name)}" maxlength="32" style="width:150px;text-align:left" aria-label="Network name"></span><button class="btn" data-act="savename">Save</button></span>`)}
-      ${srow("Minimum lap on the timer", "Set by a LapRF program such as LiveTime. This page uses its own minimum lap.", `<span class="t">${sec1(tmr.min_lap_ms)} s</span>`)}</div>`}</section>
-    <section class="sec" id="s-leds"><h2>LEDs and sound</h2><p>The timer flashes the channel's colour on a pass. Saved on the timer at once.</p>
+</div>`}</section>
+    <section class="sec xp" id="s-leds"><h2>LEDs and sound</h2><p>The timer flashes the channel's colour on a pass. Saved on the timer at once.</p>
       ${!l ? `<p class="empty">Asking the timer…</p>` : `
       <div class="card">${srow("Brightness", null, `<span class="btns"><input type="range" min="0" max="100" value="${l.brightness}" id="lbr" aria-label="Brightness"><span class="t" id="lbrv" style="width:44px;text-align:right">${l.brightness} %</span></span>`)}
       ${srow("Idle colour", null, `<input type="color" id="lidle" value="${l.idle}" aria-label="Idle colour">`)}
-      ${srow("Flash on a pass", null, `<span class="inp num"><input type="number" min="50" max="3000" step="50" value="${l.flashMs}" id="lflash"><em>ms</em></span>`)}
       ${srow("Beep on a pass", "The timer's own buzzer.", sw(l.beep, 'data-act="beep"', "Beep on a pass"))}
       <div class="btns pad"><button class="btn" data-act="testleds">Test flash</button><button class="btn" data-act="lamps" ${ownLamps(l) ? "hidden" : ""}>Use this page's colours</button></div></div>`}</section>`;
 }
@@ -5176,11 +5208,11 @@ async function ownDrop() {
 }
 let linkFacts = "";   // of the link, as renderLink() has it
 function tieHero(t) {   // the timer in use, or the one that anybody can use
-  const L = st?.link, q = linkQuality(L), p = power(), off = tieHeld() || tieBusy(), many = ties.timers.length > 1;
+  const L = st?.link, q = linkQuality(L), off = tieHeld() || tieBusy(), many = ties.timers.length > 1;
   const head = `<div class="hero"><div class="pb-top"><span class="pown">${tieMark()}<span>${t ? esc(tieName(t)) : "Timer"}${many ? `<span class="inuse">In use</span>` : ""}</span>${t && !tieFar() ? `<button type="button" class="edit" data-tie="edit" data-id="${t.id}" aria-label="Rename">${PEN}</button>` : ""}</span>${t?.lent ? "" : `<b class="${q.cls}">${barsIcon(L?.up ? Math.min(q.to, q.from) : 0)}${q.word}</b>`}</div></div>${t && tieEdit === t.id ? tieForm(t.id, t.name || "", "The timer's name") : ""}`;
   const why = tieWhy && !tieSure ? `<p class="note bad" role="alert" style="margin:0;padding:0 18px 14px">${esc(tieWhy)}</p>` : "";
   if (t?.lent) return `<div class="card">${head}${tieRow(SWAP, esc(cap(lentTo(t))), t.lent.round ? "Has borrowed it, and is in a round" : "Has borrowed it", tieStep() === "taking" ? `<small>Asking the timer${SEEK}</small>${tieBtn("Cancel", "stop")}` : tieBtn("Take back", "take", t.id, {off}))}${why}${tieAsked(t.id)}</div>`;
-  const facts = `<div class="facts ${flying() ? "old" : ""}">${!p ? "" : fact("Battery", `<span class="pm ${modeCls(p)}">${modeRing(p)}</span>${battWords(p).word}`)}${linkFacts}</div>`;
+  const facts = `<div class="facts xp ${flying() ? "old" : ""}">${linkFacts}</div>`;
   const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
   const whose = !t ? tieRow(setIcon(`<path d="M8 11V7.500a4 4 0 0 1 7.700-1.500"/><rect x="5" y="10.500" width="14" height="10" rx="2.600"/>`), "No owner", "Anybody's dongle can use it", ties.pending ? "" : tieBtn("Make it yours", "first", "", {dark: true, off}))
     : t.borrowed ? tieRow(SWAP, esc(t.owner || "Its owner"), "Owner, lent to you", forget("Give back"))
@@ -5195,7 +5227,7 @@ function tieOther(t) {
 }
 const tieFound = () => (ties.found || []).slice().sort((a, b) => b.rssi - a.rssi);
 // A timer from before pairing answers a dongle without a timer, but no search. ties.older: there may be one near by, a guess.
-const tieOld = () => ties.older ? `There may be an older timer near. It needs new firmware first: ${toSettings("update", "Firmware")}.` : heardBefore ? `The timer that answers this dongle was not found. It probably needs new firmware first: ${toSettings("update", "Firmware")}.` : "";
+const tieOld = () => ties.older ? `There may be an older timer near. It needs new firmware first: ${toSettings("update", "Update")}.` : heardBefore ? `The timer that answers this dongle was not found. It probably needs new firmware first: ${toSettings("update", "Update")}.` : "";
 let tieSeeks = false;      // a search is asked for: what the last one found is not the answer
 let heardBefore = false;   // it was linked, to a timer it has not paired with, when the search began
 function tieSearch() {
@@ -5832,14 +5864,14 @@ function saveChain(c) {
   if (v) { keepWrite("stUpdated", null, true); stJustUpdated = v; stBoth = keepRead("stBoth", true); keepWrite("stBoth", null, true); setTimeout(() => toast(`${stBoth ? "Both now run" : "The dongle now runs"} ${v}`), 800); }
 }
 function updateSection() {
-  return `<section class="sec" id="s-update"><h2>Firmware</h2>
+  return `<section class="sec" id="s-update"><h2>Update</h2>
       <p>Keep both powered and nearby while updating.</p>
       <div class="upwrap"><div class="card fwcard" id="upcard"><div class="hero" id="uphero"></div><div class="upslot"><div class="facts fwfacts" id="upfacts"></div><ol class="upphases" id="upphases"></ol></div></div>
         <div class="upbtns" id="upbtns"></div>
         <p class="note" id="upnote" role="status"></p>
         <div class="uppop" id="upnotes" role="dialog" aria-label="What is new" hidden></div></div>
       <details class="deep" id="uplogbox"><summary>Log</summary><pre class="uplog" id="uplog"></pre></details>
-      <details class="deep" id="fwmanual"><summary>Individual updates &amp; files</summary>
+      <details class="deep xp" id="fwmanual"><summary>Individual updates &amp; files</summary>
         <div class="fwmanual" id="fwmanualbtns"></div>
         <p class="note" style="margin-top:4px">Signed packages only. When updating both from files, send the timer's first.</p>
         <label class="upfile"><span>Dongle, <b>station.c5u</b></span><input type="file" id="stfile" accept=".c5u,application/octet-stream"></label>
@@ -6582,7 +6614,7 @@ async function saveLeds(change) {
 }
 function showLeds() {   // in place: a colour picker stays open, and a name being typed stays typed
   const l = tmr?.leds; if (!l || !$("lbr")) return;
-  $("lbr").value = l.brightness; $("lbrv").textContent = `${l.brightness} %`; $("lidle").value = l.idle; $("lflash").value = l.flashMs;
+  $("lbr").value = l.brightness; $("lbrv").textContent = `${l.brightness} %`; $("lidle").value = l.idle;
   document.querySelector("[data-act=beep]").setAttribute("aria-checked", l.beep); document.querySelector("[data-act=lamps]").hidden = ownLamps(l);
 }
 
@@ -6745,7 +6777,8 @@ let gotoSec = location.hash === "#update" || fwChain ? "update" : null;   // the
 // settings and hardware report arrive a moment later), for 3 s or until the user scrolls.
 let pinSec = null;
 function showSec(id, smooth) {
-  const pg = id === "restart" && !direct() ? "power" : id === "pair" ? direct() ? "dongle" : "link" : PAGE_OF[id] || id;   // the base station has no System page
+  if (isHidden(id)) { gotoSec = id; return renderSettings(); }   // draws all of it, and comes back here
+  const pg = pageOf(id);
   openPage(pg);
   if (id !== "update") $(`s-${id}`)?.querySelectorAll("details.deep").forEach(d => { d.open = true; });   // a link here asks for the details (not the update's: its card says it)
   if (id === pg) return;   // the page itself: its top
@@ -6776,6 +6809,7 @@ addEventListener("resize", () => { $("tabmark").style.height = navIs = ""; navSy
 const enter = () => motion($("main"), narrow.matches ? [{opacity: 0}, {opacity: 1}] : [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}], 200);   // on a phone Start is fixed inside it, and would jump
 let viewWas = null;
 function render() {
+  if (view !== "settings") lentExpert = false;
   if (viewWas === "settings" && view !== "settings" && unsent() && !chSending) toast("Channel changes are not sent to the timer yet", {act: "Send", run: () => saveChannels().catch(() => {}), ms: 8000});
   if (!landing) closePair();
   viewWas = view; sheetSeat = lapOpen = null; document.querySelector("header").inert = false;
@@ -6845,6 +6879,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-act]"))) {
     if (el.disabled || e.isTrusted && misTap(el)) return;
     const a = el.dataset.act;
+    if (a === "expert") return flipExpert();
     if (a === "start") startRace(false);
     else if (a === "final") startRace(true);
     else if (a === "abort") stopRace("abort");
@@ -7035,7 +7070,6 @@ document.addEventListener("change", e => {
   else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderPilots(); }
   else if (t.id === "lbr") saveLeds({brightness: +t.value});
   else if (t.id === "lidle") saveLeds({idle: t.value});
-  else if (t.id === "lflash") saveLeds({flashMs: Math.max(50, Math.min(3000, Math.round(+t.value) || tmr.leds.flashMs))});
   else if (t.id === "upfile") { upFile(t.files[0]); t.value = ""; }
   else if (t.id === "stfile") { stFile(t.files[0]); t.value = ""; }
   else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); brokenVoices.clear(); speechSynthesis.cancel(); testCallout(); }
