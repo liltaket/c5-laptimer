@@ -22,7 +22,12 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
         return h;
     }
     lorapkt::Packet d;
-    if (got == pairing::Keeper::Got::Nothing || !lorapkt::decode(out, m, d)) return h;
+    if (got == pairing::Keeper::Got::Nothing || !lorapkt::decode(out, m, d)) {
+        rest_.guard(true);
+        station_.overhear(air, n, nowMs);
+        rest_.guard(false);
+        return h;
+    }
     h.ours = true;
     gate::Poll q;
     uint8_t reply[sx::kMaxPayload];

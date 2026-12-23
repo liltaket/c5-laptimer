@@ -135,8 +135,16 @@ given back.
   itself is signed.
 - **Channels.** A pair moves to the quietest of 2481.4, 2482.6 and
   2483.2 MHz, chosen once. Unpaired timers, pairing and updates use
-  2482.0 MHz. Two sets on one channel take turns, and more than two share it
-  badly. A base station with firmware from before pairing takes no turns.
+  2482.0 MHz.
+- **Sharing a channel.** Base stations in range of each other take turns, in
+  an order each works out from what it hears (`common/turns.h`). Up to four
+  sets and eight timers on a channel work well, just slower. Base stations
+  that cannot hear each other, but share a channel, lose more. A base station
+  with firmware from before pairing takes no turns. While timers
+  answer another one's search a base station keeps quiet, except in a round,
+  during an update and for a command.
+- **Commands** wait up to 15 s for the timer, a race start 5 s. The page shows
+  what is on its way, and what was not confirmed (`cmd` in `/api/state`).
 - **The owner's name.** `do=owner&name=` gives the timer a name of up to 24
   bytes, "" for none. It is sent openly: whoever searches sees whose timer it is.
 - `do=forget` ends the pair at both ends. `alone=1` ends it here only, for a

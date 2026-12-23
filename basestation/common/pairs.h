@@ -165,6 +165,7 @@ private:
     bool away_ = false;
     unsigned lookedFrom_ = 0;     // Link::silent() at the last change
     uint32_t khz_ = pairing::khz(0);
+    uint32_t choose(bool fast, bool away, bool moving, uint32_t nowMs);
     bool paired() const { return use_ < kTimers; }
     unsigned damaged() const;
     unsigned placeOf(uint32_t id) const;   // kTimers: it is not held

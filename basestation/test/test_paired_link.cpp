@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "base_link.h"
+#include "../../firmware/src/pairing.h"
 
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -390,6 +391,34 @@ static void numberMovedOn() {
     CHECK(!s.link.failedCommands());
 }
 
+// Another base station's search, heard while the link is idle: this one keeps
+// quiet while timers answer it, but not in a round, nor with a command to send.
+static void besideASearch() {
+    const seal::Pair p = newPair();
+    Timer t(600, &p);
+    World w;
+    Set& s = w.add(&t, &p);
+    CHECK(w.linked(0));
+    enum Does { Nothing, Races, Commands };
+    for (Does does : {Nothing, Races, Commands, Nothing}) {
+        t.state.race = does == Races ? gate::kRaceRunning : gate::kRaceStopped;
+        w.run(does == Races ? 5000 : 62000);
+        auto idle = [&] { return w.air.empty() && !s.link.awaiting(); };
+        while (!idle()) w.step();
+        const uint8_t body[1] = {pairing::kAnswers};
+        uint8_t find[sx::kMaxPayload];
+        s.link.received(find, lorapkt::encode(lorapkt::kTypePairFind, 0, body, sizeof body, find, sizeof find), -60, 9, w.now);
+        if (does == Commands) s.command(77, w.now);
+        const uint32_t heard = w.now;
+        while (!s.link.awaiting() && w.now - heard < 5000) w.step();
+        if (does == Nothing) CHECK(w.now - heard >= pairing::kAnswers * pairing::kAnswerMs);
+        else CHECK(w.now - heard < 500);
+        w.run(2000);
+        CHECK(s.link.linkUp(w.now));
+    }
+    CHECK(t.done[77] == 1);
+}
+
 int main() {
     poorLink(0, 0);
     poorLink(0, 400);
@@ -400,6 +429,7 @@ int main() {
     commandAcrossStart();
     anotherTimer();
     numberMovedOn();
+    besideASearch();
     printf("test_paired_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

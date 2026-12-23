@@ -18,6 +18,8 @@ constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and millise
 constexpr size_t kBatPctBytes = 1;
 constexpr size_t kRefusedBytes = 3;   // the refused command's number, why, health
 constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08, kUtcNtp = 0x10;   // health
+constexpr unsigned kNeighbourShift = 5;
+constexpr size_t kCommonOnAir = lorapkt::kHeader + 2;   // the net, in every packet
 constexpr size_t kDetectSumBytes = 1;
 constexpr uint8_t kGivesOlder = 0x01;   // can
 constexpr size_t kCanBytes = 1;
@@ -460,6 +462,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.resting = health & kResting;
             out.olderKept = health & kOlderKept;
             out.utcNtp = health & kUtcNtp;
+            out.neighbours = health >> kNeighbourShift;
         }
         if (in.len >= kDetectStatusBytes) out.detectSum = i.u8();
         if (in.len >= kStatusBody) out.givesOlder = i.u8() & kGivesOlder;   // trailing bytes from newer timers are ignored
@@ -645,6 +648,29 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
     p.peak = peak;
 }
 
+uint16_t netOnAir(const uint8_t* air, size_t n) {
+    if (n < kCommonOnAir || air[0] != lorapkt::kMagic || air[2] < lorapkt::kTypeGatePoll || air[2] >= lorapkt::kTypePairFind) return 0;
+    const uint16_t net = (uint16_t)(air[lorapkt::kHeader] | air[lorapkt::kHeader + 1] << 8);
+    lorapkt::Packet p;
+    Poll q;
+    if (net == kDefaultNet && lorapkt::decode(air, n, p) && decodePoll(p, q) && asksOlder(q)) return 0;
+    return net;
+}
+
+void Station::overhear(const uint8_t* air, size_t n, uint32_t nowMs) {
+    const uint16_t net = netOnAir(air, n);
+    if (!net) return;
+    auto* at = &others_[0];
+    for (auto& o : others_) {
+        if (o.net == net) {
+            at = &o;
+            break;
+        }
+        if (at->net && (!o.net || nowMs - o.ms > nowMs - at->ms)) at = &o;
+    }
+    *at = {net, nowMs};
+}
+
 bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
     if (!p.boot) {   // just started: what it confirmed before is still in kept_
         first_ = oldest();
@@ -721,6 +747,9 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     if (s.resting) now.health |= kResting;
     if (olderKept_) now.health |= kOlderKept;
     if (s.utcNtp) now.health |= kUtcNtp;
+    unsigned neighbours = 0;
+    for (const auto& o : others_) neighbours += o.net && s.nowMs - o.ms < kNeighbourMs;
+    now.health |= (uint8_t)(neighbours << kNeighbourShift);
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
     if (otaCmd(p.cmd)) {

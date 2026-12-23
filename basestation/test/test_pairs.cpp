@@ -171,6 +171,7 @@ struct Set {   // a base station, as its main.cpp has it
     uint32_t khz = pairing::khz(0);
     bool cable = true, trial = false;   // over USB, and its own new firmware not kept yet
     bool fast = false, sending = false;
+    int answers = 0;   // of timers, to the link
     explicit Set(uint32_t now) { start(now); }
     void start(uint32_t now) {
         link.reset(new base::Link);
@@ -230,7 +231,9 @@ struct World {
             for (size_t k = 0; k < sets.size(); ++k) {
                 Set& s = *sets[k];
                 if (p.sender == (int)k || s.khz != p.khz || s.sending || lost()) continue;
-                if (!s.pairs->received(p.data.data(), p.data.size(), -60, now)) s.link->received(p.data.data(), p.data.size(), -60, 9, now);
+                if (s.pairs->received(p.data.data(), p.data.size(), -60, now)) continue;
+                s.answers += p.sender >= 100;
+                s.link->received(p.data.data(), p.data.size(), -60, 9, now);
             }
             for (size_t k = 0; k < timers.size(); ++k) {
                 Timer& t = *timers[k];
@@ -555,9 +558,15 @@ static void neighbours() {
     CHECK(t.store.owner == "Kim");
     const std::string kims = "{\"id\":\"00000007\",\"rssi\":-60,\"state\":\"locked\",\"no\":\"it has an owner: they can open it for you on its own page\",\"owner\":\"Kim\"}";
     w.run(62000);   // a link in use leaves no room for a search
-    w.post(b, "do=find");
-    CHECK(w.until(b, kims.c_str(), pairing::kFindMs));
-    CHECK(w.until(b, "\"step\":\"idle\"", pairing::kFindMs + pairing::kFindOlderMs) && has(w.get(b), kims.c_str()));   // the search ends by itself
+    // One search in thirty misses a timer that answers its own base station
+    // meanwhile: whoever looks for it looks again.
+    bool seen = false;
+    for (int i = 0; i < 3 && !seen; ++i) {
+        w.post(b, "do=find");
+        CHECK(w.until(b, "\"step\":\"idle\"", pairing::kFindMs + pairing::kFindOlderMs));   // the search ends by itself
+        seen = has(w.get(b), kims.c_str());
+    }
+    CHECK(seen);
     CHECK(w.linked(b, u, 20000) && w.linked(a, t, 5000));
     w.post(b, "do=forget");
     CHECK(w.until(b, "\"state\":\"unpaired\"", 10000));
@@ -567,6 +576,43 @@ static void neighbours() {
     CHECK(w.until(a, "\"state\":\"unpaired\"", 10000));
     w.run(62000);   // it uses the timer without a pair now
     CHECK(w.pair(b, t) && w.linked(b, t, 20000));
+}
+
+// How many answers a race's link gets in each 5 s, from now on.
+static std::vector<int> pace(World& w, Set& s, int times) {
+    std::vector<int> v;
+    for (int i = 0; i < times; ++i) {
+        const int before = s.answers;
+        w.run(5000);
+        v.push_back(s.answers - before);
+        printf(" %d", v.back());
+    }
+    return v;
+}
+
+// The packets of a pairing are no other set's: the link has its full pace
+// right after its own, and beside somebody's search it only loses to
+// collisions.
+static void paceBesidePairing() {
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    Set& a = w.add();
+    CHECK(w.pair(a, t) && w.linked(a, t, 20000));
+    t.inRound = true;
+    w.run(1000);
+    printf("  answers in 5 s of a race, after its pairing:");
+    const std::vector<int> after = pace(w, a, 8);
+    Set& b = w.add();
+    w.post(b, "do=find");
+    printf("; beside a search:");
+    const std::vector<int> beside = pace(w, a, 6);
+    printf("\n");
+    int first = 0, last = 0, searched = 0;
+    for (int i = 0; i < 4; ++i) first += after[i], last += after[4 + i];
+    for (int i = 0; i < 6; ++i) searched += beside[i];
+    CHECK(last >= 4 * 15 && first * 10 >= last * 9);
+    CHECK(searched * 4 * 10 >= last * 6 * 7);
 }
 
 // The timer has stored the pair, but nothing of it comes back, and the owner
@@ -960,7 +1006,8 @@ static void loans(unsigned loss) {
     // The borrower's radio alone: not once it is taken back, nor after a start.
     CHECK(w.lend(t, b));
     w.post(a, "do=take");
-    CHECK(w.linked(a, t, 60000));
+    for (uint32_t end = w.now + 60000; w.now < end && t.keeper->lent();) w.step();   // its link may still count as up from before
+    CHECK(!t.keeper->lent() && w.linked(a, t, 60000));
     const int before = t.done[99];
     const uint8_t cmd[7] = {0, 1, 0x1A, 99, 0x84, 0x03, 255};
     b.link->command(gate::kCmdSetSlot, cmd, sizeof cmd, w.now, true);
@@ -1193,6 +1240,7 @@ int main() {
     restarts();
     finds();
     neighbours();
+    paceBesidePairing();
     doneLost();
     addedWhileLent();
     storedLate();

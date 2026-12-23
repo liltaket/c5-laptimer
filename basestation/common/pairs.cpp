@@ -300,6 +300,12 @@ bool Pairs::drop(unsigned place) {
 
 uint32_t Pairs::khz(bool fast, bool away, bool moving, uint32_t nowMs) {
     follow(nowMs);
+    const uint32_t khz = choose(fast, away, moving, nowMs);
+    link_.tuned(khz, nowMs);
+    return khz;
+}
+
+uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     link_.seeking(paired() && moving);
     if (active()) {
         if (exchange_.state() == State::Row && listenOn_ < pairing::kChannels) return khz_ = pairing::khz(listenOn_);
