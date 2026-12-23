@@ -56,6 +56,7 @@ export class Page {
   timers: { at: number; fn: () => void }[] = []; states: State[] = [];
   net: "on" | "off" | "deaf" = "on";      // deaf: the request arrives, its answer does not
   sent: any[] = []; ip = newCaller(); failing = "";
+  held: Promise<void> | null = null;      // answers come only after this
   private under = 0;                      // requests not answered yet
   share: ReturnType<typeof makeShare> = this.load();
   kind: "links" | "history" = "links";
@@ -69,6 +70,7 @@ export class Page {
         if (new URL(url as string).pathname === this.failing) return new Response('{"error":"fault"}', { status: 500 });
         const body = JSON.parse(init!.body as string); this.sent.push(body);
         const r = await post(new URL(url as string).pathname, body, this.ip);
+        await this.held;
         if (this.net === "deaf") throw new TypeError("network lost");
         return r;
       } finally { this.under--; } },

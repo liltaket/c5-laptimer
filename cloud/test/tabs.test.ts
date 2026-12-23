@@ -91,6 +91,16 @@ describe("the clock", () => {
   });
 });
 
+describe("an answer that comes after another tab is done", () => {
+  const late = async (act: (b: Page) => void) => {
+    const { a, b, id } = await flying(); let let_go = () => {}; a.held = new Promise(ok => { let_go = ok; });
+    a.share.sync(view(a, [1, 2])); underWay(a); b.time = a.time; act(b); await b.pass(20_000); const was = a.store.get("c5share") ?? null, step = b.state.step;
+    let_go(); await a.pass(500); expect(a.store.get("c5share") ?? null).toBe(was); expect([a.state.step, b.state.step]).toEqual([step, step]); return { a, b, id, step };
+  };
+  it("does not bring back a deleted link", async () => { const { a, id, step } = await late(b => b.share.erase()); expect(step).toBe("off"); expect(a.store.get("c5share")).toBeUndefined(); expect((await Friend.at(id)).closed).toBe(4404); });
+  it("does not open an ended one again", async () => { const { step } = await late(b => b.share.end()); expect(step).toBe("ended"); });
+});
+
 describe("an earlier link", () => {
   it("can be deleted after a new one is shared, also from a link that stopped", async () => {
     const { a, id } = await flying(); a.share.end(); await a.pass(2000);
