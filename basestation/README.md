@@ -193,7 +193,8 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   `usb_repairs` in `/api/station`. So it does when the network has been
   silent for 3 s while the computer keeps sending; `registers` there are the
   controller's just before the last such restart. `start` says why it last started
-  and where it last crashed, if it has. Its `unused_called` is empty, or names
+  and where it last crashed, if it has; its `fault` is what both cores were
+  doing at the last crash or watchdog restart, kept without power too. Its `unused_called` is empty, or names
   what was called of the library parts the image leaves out
   (`station/src/unused_parts.cpp`): worth a bug report.
 - **In LiveTime or another LapRF program:** the base station answers as a

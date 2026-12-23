@@ -27,6 +27,7 @@ namespace {
 
 // The controller's registers (ESP32-S3 TRM, USB OTG).
 constexpr uint32_t kBase = 0x60080000;
+constexpr uint32_t kGintsts = 0x014, kGintmsk = 0x018, kDaint = 0x818;
 constexpr uint32_t kGrstctl = 0x010, kDieptxf0 = 0x028, kDieptxf1 = 0x104, kDsts = 0x808, kDiepempmsk = 0x834;
 constexpr uint32_t kAhbIdle = 1u << 31, kTxFlush = 1u << 5, kAllTxFifos = 0x10u << 6;
 inline volatile uint32_t& reg(uint32_t off) { return *reinterpret_cast<volatile uint32_t*>(kBase + off); }
@@ -34,6 +35,7 @@ inline uint32_t inCtl(int ep) { return 0x900 + 0x20 * ep; }
 inline uint32_t inInt(int ep) { return 0x908 + 0x20 * ep; }
 inline uint32_t inTsiz(int ep) { return 0x910 + 0x20 * ep; }
 inline uint32_t inFifoFree(int ep) { return 0x918 + 0x20 * ep; }
+constexpr uint32_t kOut0Ctl = 0xB00, kOut0Int = 0xB08;
 
 // TX FIFOs: start and depth in words, by FIFO number, all above the receive
 // FIFO (62 words with these endpoints) and below 200. Endpoint n uses FIFO
@@ -97,9 +99,15 @@ const char* whyName(uint32_t why) {
     esp_restart();
 }
 
+RTC_NOINIT_ATTR uint32_t inside;   // kInside while TinyUSB's interrupt runs
+constexpr uint32_t kInside = 0x494E5349;
+bool wasInside;   // at the last restart
+
 void lockedHandler(void* arg) {
     portENTER_CRITICAL_ISR(&lock);
+    inside = kInside;
     usbHandler(arg);
+    inside = 0;
     portEXIT_CRITICAL_ISR(&lock);
 }
 
@@ -133,6 +141,8 @@ extern "C" esp_err_t __wrap_esp_intr_alloc(int source, int flags, intr_handler_t
                                            intr_handle_t* ret) {
     if (source != ETS_USB_INTR_SOURCE) return __real_esp_intr_alloc(source, flags, handler, arg, ret);
     usbHandler = handler;
+    wasInside = inside == kInside;
+    inside = 0;
     return __real_esp_intr_alloc(source, flags, lockedHandler, arg, ret);
 }
 
@@ -204,6 +214,16 @@ void poll(uint32_t now) {
         else if (now - unmountedAt > kGoneMs) restart(Why::Gone);
     }
 }
+
+void read(Registers* r) {
+    r->inside = inside == kInside;
+    r->gintsts = reg(kGintsts), r->gintmsk = reg(kGintmsk), r->daint = reg(kDaint);
+    r->grstctl = reg(kGrstctl), r->dsts = reg(kDsts), r->diepempmsk = reg(kDiepempmsk);
+    r->in0Ctl = reg(inCtl(0)), r->in0Int = reg(inInt(0)), r->in0Tsiz = reg(inTsiz(0));
+    r->out0Ctl = reg(kOut0Ctl), r->out0Int = reg(kOut0Int);
+}
+
+uint32_t insideAtRestart() { return wasInside; }
 
 size_t describe(char* out, size_t cap) {
     bool any = restarts.magic == kMagic;

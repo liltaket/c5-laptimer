@@ -30,4 +30,14 @@ void poll(uint32_t nowMs);
 // The repairs as a JSON object, for /api/station.
 size_t describe(char* out, size_t cap);
 
+// The controller at a fault (last_start.h), in the order it is shown.
+struct Registers {
+    uint32_t inside;   // 1: TinyUSB's interrupt was running, which has waits without an end
+    uint32_t gintsts, gintmsk, daint, grstctl, dsts, diepempmsk;
+    uint32_t in0Ctl, in0Int, in0Tsiz, out0Ctl, out0Int;
+};
+void read(Registers* r);   // from the panic handler
+// Whether the last restart cut TinyUSB's interrupt off.
+uint32_t insideAtRestart();
+
 }  // namespace usbGuard

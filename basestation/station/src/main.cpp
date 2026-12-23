@@ -385,7 +385,8 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         wifiMode = m;
         prefs.putUChar("wifi", (uint8_t)m);
     }
-    char net[128], repairs[224], laprf[160], firmware[240], start[lastStart::kDescribe];
+    char net[128], repairs[224], laprf[160], firmware[240];
+    static char start[lastStart::kDescribe];   // large for the stack; api() holds the lock
     lastStart::describe(millis(), start, sizeof start);
     usbNet::describe(net, sizeof net);
     selfFlash::describe(turn.waits(), firmware, sizeof firmware);
