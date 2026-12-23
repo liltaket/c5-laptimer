@@ -191,7 +191,7 @@ void Link::lostPoll(uint32_t nowMs) {
     turns().ended(place_, false, nowMs);
     // Two that search at the same pace would meet each time.
     const unsigned places = turns().places(nowMs);
-    searchMs_ = places ? kSearchGapMs + random() % (places * kSearchGapMs) : kSearchGapMs / 2 + random() % kSearchGapMs;
+    searchMs_ = places ? kSearchGapMs + random() % (places * kSearchGapMs) : kSearchGapMs * 7 / 8 + random() % (kSearchGapMs / 4);
     ++lost_;
     lossBits_ = (lossBits_ << 1) | 1;
     if (lossSeen_ < 32) ++lossSeen_;

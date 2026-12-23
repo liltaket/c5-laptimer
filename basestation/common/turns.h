@@ -10,11 +10,13 @@
 // kSkips turns in a row go by (an idle set) is left out, but offered one
 // every kOfferMs.
 //
-// The ring has one place more, net 0: a guest's, offered every kGuestMs, by a
-// base station on its own only for kMetMs after a poll without an answer.
-// Everybody hears the pause, and knows when the next will be. Whoever is not in the ring takes that one, or waits for
-// silence. A base station that has a place gives it to another timer of its
-// own instead.
+// The ring has one place more, net 0: a guest's, offered every kGuestMs.
+// Everybody hears the pause, and knows when the next will be. A base station
+// on its own offers it only for kMetMs after a poll without an answer. Whoever
+// is not in the ring takes that turn, or waits for silence. Where none is
+// offered it runs over a poll now and then, until one is. Newcomers that met
+// each let some of the guest's turns go by. A base station that has a place
+// already gives it to another timer of its own instead.
 //
 // Two whose polls met both hear nothing, and wait just as long: they go on in
 // the order of their nets, after the next in the ring.
@@ -23,6 +25,8 @@
 // timer in range of both does, and says how many it hears besides its own
 // (gate_link.h): for each its base station does not hear itself, it stays
 // silent for kUnheardMs after every answer.
+//
+// The ring is that of one channel: on another one it is learned anew.
 //
 // No Arduino or ESP-IDF here: test/test_shared_air.cpp.
 #pragma once
@@ -57,9 +61,6 @@ public:
     // somebody lately it listens first.
     void tune(uint32_t khz, uint32_t nowMs);
 
-#ifdef TUNE
-    static uint32_t kSlotMs, kShortMs, kLateMs, kThereMs, kOfferMs, kSkips, kGuestMs, kUnheardMs, kJitterMs, kGuestSlotMs;
-#else
     static constexpr uint32_t kSlotMs = 400;    // a poll and its answer, and the time to have heard one of them
     static constexpr uint32_t kShortMs = 160;   // the longest poll, and the time to have heard it
     static constexpr uint32_t kLateMs = 15;     // later than this into its slot nobody starts
@@ -69,7 +70,6 @@ public:
     static constexpr uint32_t kGuestMs = 2000;
     static constexpr uint32_t kGuestSlotMs = 300;   // a hello and its answer: not everybody may hear the hello
     static constexpr uint32_t kUnheardMs = 600, kJitterMs = 100;
-#endif
 
 private:
     static constexpr unsigned kPlaces = 24;
