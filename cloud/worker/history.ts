@@ -1,143 +1,141 @@
-import { Kept } from "./kept";
-import { DAY, DONGLES_MAX, DORMANT, HISTORY_LAPS, HISTORY_ROWS_DAY, HISTORY_SESSIONS, RECOVERIES_MAX, SESSION_LAPS, TRACKS_MAX, UNUSED } from "./limits";
-import type { Change, Kind, Note, Past } from "./wire";
+import { type From, Kept } from "./kept";
+import { Full, Laps } from "./laps";
+import { DONGLES_MAX, DORMANT, HISTORY_LAPS, HISTORY_SESSIONS, RECOVERIES_MAX, ROWS_OPEN, TRACKS_MAX, UNUSED } from "./limits";
+import type { Change, Kind, Lap, Note, Past } from "./wire";
 
 interface Key { h: string; kind: Kind; for?: string }   // SHA-256 as hex; `for`: the key it takes the place of when first used
-interface Head { opened: number; used: number; n: number; tag: string; laps: number; sessions: number; day: string; rows: number; keys: Key[] }
-/** A pilot's laps in a session, by lap id: when it ended (UTC, ms), how long it took. One row, so that a day costs few writes. */
-type Laps = Record<string, [number, number]>;
+interface Head { opened: number; used: number; n: number; tag: string; laps: number; sessions: number; keys: Key[]; left: number }
 
 export type Fail = { ok: false; status: number; why: string; n?: number };
 const no = (status: number, why: string, n?: number): Fail => ({ ok: false, status, why, ...(n === undefined ? {} : { n }) });
 
-class Full extends Error {}
 const digest = async (key: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))).toHex();
 const same = (a: string, b: string) => crypto.subtle.timingSafeEqual(new TextEncoder().encode(a), new TextEncoder().encode(b));
 export const secret = () => crypto.getRandomValues(new Uint8Array(32)).toBase64({ alphabet: "base64url", omitPadding: true });
 
+/** A pass over the gate, whichever session shows it. */
+const pass = (name: string, l: Lap) => `${name.toLowerCase()} ${l.at}`;
+/** The names in a session, by the pilot's key. */
+const names = (who: string | undefined) => new Map(Object.entries(JSON.parse(who ?? "{}") as Record<string, string>));
+const text = (who: Map<string, string>) => JSON.stringify(Object.fromEntries(who));
+
 /** One pilot's history, or that of all who share a dongle. */
 export class History extends Kept<Head> {
+  private readonly laps = new Laps(this.run);
+
   async open(key: string, recovery: string) {
     const keys: Key[] = [{ h: await digest(key), kind: "dongle" }, { h: await digest(recovery), kind: "recovery" }], now = Date.now();
     if (this.head()) throw new Error("this history exists already");
-    this.sql.exec(`CREATE TABLE track (k TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID`);
-    this.sql.exec(`CREATE TABLE session (s TEXT PRIMARY KEY, track TEXT NOT NULL, place INTEGER NOT NULL, who TEXT NOT NULL) WITHOUT ROWID`);
-    this.sql.exec(`CREATE TABLE flown (s TEXT NOT NULL, p TEXT NOT NULL, laps TEXT NOT NULL, PRIMARY KEY (s, p)) WITHOUT ROWID`);
-    this.keep({ opened: now, used: now, n: 0, tag: "", laps: 0, sessions: 0, day: "", rows: 0, keys });
+    this.laps.make();
+    this.run(`CREATE TABLE track (k TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID`);
+    this.run(`CREATE TABLE session (s TEXT PRIMARY KEY, track TEXT NOT NULL, place INTEGER NOT NULL, who TEXT NOT NULL) WITHOUT ROWID`);
+    this.keep({ opened: now, used: now, n: 0, tag: "", laps: 0, sessions: 0, keys, left: ROWS_OPEN });
     await this.wake();
   }
 
-  /** The head and the key it was asked with. A key made to replace another does so now that it is known to have arrived. */
-  private async enter(key: string): Promise<{ h: Head; me: Key } | Fail> {
+  /** The head and the key it was asked with. A key made to replace another does so now that it is known to have arrived.
+   * Without `from` it costs nothing. */
+  private async enter(key: string, from?: From): Promise<{ h: Head; me: Key } | Fail> {
     const hash = await digest(key); await this.aged(); const h = this.head();
     if (!h) return no(404, "gone");
     const me = h.keys.find(k => same(k.h, hash));
     if (!me) return no(403, "key");
+    if (from && h.left <= 0) return await this.buy(from) ? this.enter(key, from) : no(503, "full today");
     if (me.for !== undefined) { h.keys = h.keys.filter(k => k.h !== me.for); delete me.for; this.keep(h); }
     return { h, me };
   }
-  /** Counts what is about to be written today. */
-  private spend(h: Head, rows: number) {
-    const day = new Date().toISOString().slice(0, 10);
-    if (h.day !== day) { h.day = day; h.rows = 0; }
-    if (h.rows + rows > HISTORY_ROWS_DAY) return false;
-    h.rows += rows; h.used = Date.now(); return true;
+  /** Does it whole or not at all, and keeps the head. */
+  private whole(h: Head, f: () => void): Fail | null {
+    try { this.ctx.storage.transactionSync(() => { f(); h.used = Date.now(); this.keep(h); }); return null; }
+    catch (e) { if (!(e instanceof Full)) throw e; this.settle(); return no(413, "full"); }
   }
-
   /** Takes one batch, once, as a live link does. */
-  async push(b: Note): Promise<{ ok: true; n: number } | Fail> {
-    const in_ = await this.enter(b.key); if ("ok" in in_) return in_;
+  async push(b: Note, from: From): Promise<{ ok: true; n: number } | Fail> {
+    const in_ = await this.enter(b.key, from); if ("ok" in in_) return in_;
     const { h } = in_;
     if (b.n === h.n && b.tag === h.tag) return { ok: true, n: h.n };
     if (b.n !== h.n + 1) return no(409, "order", h.n);
-    try { this.ctx.storage.transactionSync(() => {   // whole or not at all
-      const rows = new Map<string, { s: string; p: string; laps: Laps }>(), at = (s: string, p: string) => `${s} ${p}`;
-      const row = (s: string, p: string) => {
-        const had = rows.get(at(s, p)); if (had) return had;
-        const text = this.sql.exec<{ laps: string }>(`SELECT laps FROM flown WHERE s = ? AND p = ?`, s, p).toArray()[0]?.laps, r = { s, p, laps: text ? JSON.parse(text) as Laps : {} };
-        rows.set(at(s, p), r); return r;
-      };
-      for (const id of b.del) for (const { s, p } of this.sql.exec<{ s: string; p: string }>(`SELECT s, p FROM flown WHERE instr(laps, ?)`, `"${id}":`).toArray()) { const r = row(s, p); if (id in r.laps) { delete r.laps[id]; h.laps--; } }
-      for (const l of b.put) { const r = row(l.s, l.p); if (!(l.id in r.laps)) h.laps++; r.laps[l.id] = [l.at, l.ms]; }
-      const sessions = new Set([...b.put.map(l => l.s), ...(b.set ? [b.set.s] : [])]);
-      if (h.laps > HISTORY_LAPS || [...rows.values()].some(r => Object.keys(r.laps).length > SESSION_LAPS) || !this.spend(h, 2 + rows.size + sessions.size)) throw new Full();
-      if (b.track) {
-        const known = this.sql.exec<{ name: string }>(`SELECT name FROM track WHERE k = ?`, b.track.k).toArray()[0];
-        if (!known) {   // a name changed on the history's page stays as it is there
-          if (this.sql.exec(`SELECT k FROM track`).toArray().length >= TRACKS_MAX) throw new Full();
-          this.sql.exec(`INSERT INTO track (k, name) VALUES (?, ?)`, b.track.k, b.track.name);
-        }
-      }
-      for (const s of sessions) {
-        const had = this.sql.exec<{ track: string; place: number; who: string }>(`SELECT track, place, who FROM session WHERE s = ?`, s).toArray()[0], set = b.set?.s === s ? b.set : null;
-        if (!had && ++h.sessions > HISTORY_SESSIONS) throw new Full();
-        if (had && !set) continue;
-        const who = { ...(had ? JSON.parse(had.who) as Record<string, string> : {}), ...Object.fromEntries(set?.pilots.map(p => [p.k, p.name]) ?? []) };
+    return this.whole(h, () => {
+      const had = new Map<string, { track: string; place: number; who: string } | undefined>();
+      const get = (s: string) => { if (!had.has(s)) had.set(s, this.run<{ track: string; place: number; who: string }>(`SELECT track, place, who FROM session WHERE s = ?`, s)[0]); return had.get(s); };
+      const who = (s: string) => new Map([...names(get(s)?.who), ...(b.set?.s === s ? b.set.pilots.map(p => [p.k, p.name] as const) : [])]);
+      const put = b.put; h.laps += this.laps.change(b.del, put.map(l => ({ ...l, r: "" })));
+      if (h.laps > HISTORY_LAPS) throw new Full();
+      for (const s of new Set([...put.map(l => l.s), ...(b.set ? [b.set.s] : [])])) {
+        const was = get(s), set = b.set?.s === s ? b.set : null;
+        if (was && !set) continue;
+        if (!was && ++h.sessions > HISTORY_SESSIONS) throw new Full();
+        const now = who(s);
         // A track given to a day afterwards is not lost because the timer's page still says none.
-        const [track, place] = set && b.track ? [b.track.k, b.track.place] : [had?.track ?? "", had?.place ?? 1], text = JSON.stringify(who);
-        if (!had || had.who !== text || had.track !== track || had.place !== place) this.sql.exec(`INSERT OR REPLACE INTO session (s, track, place, who) VALUES (?, ?, ?, ?)`, s, track, place, text);
+        const [track, place] = set && b.track ? [b.track.k, b.track.place] : [was?.track ?? "", was?.place ?? 1], is = text(now);
+        if (!was || was.who !== is || was.track !== track || was.place !== place) this.run(`INSERT OR REPLACE INTO session (s, track, place, who) VALUES (?, ?, ?, ?)`, s, track, place, is);
       }
-      for (const r of rows.values()) {
-        if (Object.keys(r.laps).length) this.sql.exec(`INSERT OR REPLACE INTO flown (s, p, laps) VALUES (?, ?, ?)`, r.s, r.p, JSON.stringify(r.laps));
-        else this.sql.exec(`DELETE FROM flown WHERE s = ? AND p = ?`, r.s, r.p);
-      }
-      h.n = b.n; h.tag = b.tag; this.keep(h);
-    }); } catch (e) { if (e instanceof Full) return no(413, "full"); throw e; }
-    return { ok: true, n: h.n };
+      if (b.track && !this.run(`SELECT 1 FROM track WHERE k = ?`, b.track.k).length) this.track(b.track.k, b.track.name);   // a name changed on the history's page stays as it is there
+      h.n = b.n; h.tag = b.tag;
+    }) ?? { ok: true, n: h.n };
+  }
+  private track(k: string, name: string) {
+    this.run(`INSERT OR REPLACE INTO track (k, name) VALUES (?, ?)`, k, name);
+    if (this.run(`SELECT k FROM track`).length > TRACKS_MAX) throw new Full();
   }
 
-  async look(key: string): Promise<{ ok: true; past: Past } | Fail> {
-    const in_ = await this.enter(key); if ("ok" in in_) return in_;
-    if (Date.now() - in_.h.used > DAY) { in_.h.used = Date.now(); this.keep(in_.h); }
-    const flown = new Map<string, { p: string; laps: string }[]>();
-    for (const r of this.sql.exec<{ s: string; p: string; laps: string }>(`SELECT s, p, laps FROM flown`)) { const l = flown.get(r.s) ?? []; l.push(r); flown.set(r.s, l); }
+  async look(key: string, from: From): Promise<{ ok: true; past: Past } | Fail> {
+    const in_ = await this.enter(key, from); if ("ok" in in_) return in_;
+    const flown = new Map<string, { p: string; laps: Lap[] }[]>();
+    for (const x of this.laps.each()) { const l = flown.get(x.s) ?? []; l.push(x); flown.set(x.s, l); }
     const seen = new Set<string>();   // a round's laps are also in the practice around it, when the page showed both: they count once
-    const sessions = this.sql.exec<{ s: string; track: string; place: number; who: string }>(`SELECT s, track, place, who FROM session ORDER BY s DESC`).toArray().map(x => {   // "r…" before "p…"
-      const who = JSON.parse(x.who) as Record<string, string>;
+    const sessions = this.run<{ s: string; track: string; place: number; who: string }>(`SELECT s, track, place, who FROM session ORDER BY s DESC`).map(x => {   // "r…" before "p…"
+      const who = names(x.who);
       return { s: x.s, track: x.track, place: x.place, pilots: (flown.get(x.s) ?? []).flatMap(({ p, laps }) => {
-        const name = who[p] ?? "", mine = Object.values(JSON.parse(laps) as Laps).filter(([at]) => { const k = `${name.toLowerCase()} ${at}`; return !seen.has(k) && seen.add(k); }).sort((a, b) => a[0] - b[0]);
-        const runs: number[][] = []; mine.forEach(([at, ms], i) => { if (!i || Math.abs(at - ms - mine[i - 1]![0]) >= 50) runs.push([]); runs.at(-1)!.push(ms); });
-        return mine.length ? [{ name, at: mine[0]![0], runs }] : [];
+        const name = who.get(p) ?? "", mine = laps.filter(l => { const k = pass(name, l); return !seen.has(k) && seen.add(k); });
+        const runs: number[][] = []; mine.forEach((l, i) => { if (!i || Math.abs(l.at - l.ms - mine[i - 1]!.at) >= 50) runs.push([]); runs.at(-1)!.push(l.ms); });
+        return mine.length ? [{ name, at: mine[0]!.at, runs }] : [];
       }) };
     }).filter(x => x.pilots.length).sort((a, b) => b.pilots[0]!.at - a.pilots[0]!.at);
-    return { ok: true, past: { you: in_.me.kind, tracks: this.sql.exec<{ k: string; name: string }>(`SELECT k, name FROM track ORDER BY name`).toArray().map(t => ({ ...t, place: 1 })), sessions } };
+    const tracks = this.run<{ k: string; name: string }>(`SELECT k, name FROM track ORDER BY name`).map(t => ({ ...t, place: 1 }));
+    in_.h.used = Date.now(); this.keep(in_.h);
+    return { ok: true, past: { you: in_.me.kind, tracks, sessions } };
   }
 
   /** What the pilot changes on the history's page. */
-  async change(key: string, c: Change): Promise<{ ok: true } | Fail> {
-    const in_ = await this.enter(key); if ("ok" in in_) return in_;
-    const { h } = in_, all = this.sql.exec<{ s: string; who: string }>(`SELECT s, who FROM session`).toArray();
-    const forget = c.forget === null ? [] : all.flatMap(x => { const who = JSON.parse(x.who) as Record<string, string>, mine = Object.keys(who).filter(k => who[k]!.toLowerCase() === c.forget!.toLowerCase()); return mine.length ? [{ s: x.s, who, mine }] : []; });
-    const known = new Set(all.map(x => x.s)), move = c.move.filter(m => known.has(m.s)), drop = c.drop.filter(s => known.has(s));
-    return this.ctx.storage.transactionSync(() => {
-      const rows = 1 + (c.track ? 1 : 0) + move.length + drop.length * 9 + forget.reduce((n, f) => n + 1 + f.mine.length, 0);
-      if (!this.spend(h, rows)) return no(413, "full");
-      if (c.track) {
-        if (!this.sql.exec(`SELECT 1 FROM track WHERE k = ?`, c.track.k).toArray().length && this.sql.exec(`SELECT k FROM track`).toArray().length >= TRACKS_MAX) return no(413, "full");
-        this.sql.exec(`INSERT OR REPLACE INTO track (k, name) VALUES (?, ?)`, c.track.k, c.track.name);
+  async change(key: string, c: Change, from: From): Promise<{ ok: true } | Fail> {
+    const in_ = await this.enter(key, from); if ("ok" in in_) return in_;
+    const { h } = in_;
+    return this.whole(h, () => {
+      if (c.track) this.track(c.track.k, c.track.name);
+      for (const m of c.move) this.run(`UPDATE session SET track = ?, place = ? WHERE s = ?`, m.track, m.place, m.s);
+      if (!c.drop.length && c.forget === null) return;
+      const all = this.run<{ s: string; who: string }>(`SELECT s, who FROM session`).map(x => ({ s: x.s, who: names(x.who) })), who = new Map(all.map(x => [x.s, x.who]));
+      const drop = new Set(c.drop.filter(s => who.has(s))), out: Lap[] = [];
+      if (drop.size) {
+        for (const s of drop) for (const x of this.laps.each(s)) out.push(...x.laps);
+        for (const s of drop) { this.run(`DELETE FROM session WHERE s = ?`, s); h.sessions--; }
       }
-      for (const m of move) this.sql.exec(`UPDATE session SET track = ?, place = ? WHERE s = ?`, m.track, m.place, m.s);
-      const out = (where: string, ...x: string[]) => { for (const r of this.sql.exec<{ laps: string }>(`SELECT laps FROM flown WHERE ${where}`, ...x).toArray()) h.laps -= Object.keys(JSON.parse(r.laps)).length; this.sql.exec(`DELETE FROM flown WHERE ${where}`, ...x); };
-      for (const s of drop) { out(`s = ?`, s); this.sql.exec(`DELETE FROM session WHERE s = ?`, s); h.sessions--; }
-      for (const f of forget) { for (const k of f.mine) { out(`s = ? AND p = ?`, f.s, k); delete f.who[k]; } this.sql.exec(`UPDATE session SET who = ? WHERE s = ?`, JSON.stringify(f.who), f.s); }
-      this.keep(h);
-      return { ok: true };
-    });
+      if (c.forget !== null) {
+        const name = c.forget.toLowerCase();
+        for (const x of all) {
+          const mine = [...x.who].filter(([, n]) => n.toLowerCase() === name).map(([k]) => k); if (!mine.length || drop.has(x.s)) continue;
+          for (const y of this.laps.each(x.s)) if (mine.includes(y.p)) out.push(...y.laps);
+          for (const k of mine) x.who.delete(k);
+          this.run(`UPDATE session SET who = ? WHERE s = ?`, text(x.who), x.s);
+        }
+      }
+      h.laps += this.laps.change([...new Map(out.map(l => [`${l.s} ${l.p} ${l.id}`, l])).values()], []);
+    }) ?? { ok: true };
   }
 
   /** A new key. "dongle": for a dongle, in place of the one asked with if that was a dongle's. "recovery": one more link.
    * "all": both, and every other key stops working. Only a recovery link can do that, so whoever has the dongle cannot shut its owner out. */
-  async renew(key: string, what: Kind | "all"): Promise<{ ok: true; key?: string; recovery?: string } | Fail> {
-    const a = secret(), b = secret(), ha = await digest(a), hb = await digest(b), in_ = await this.enter(key); if ("ok" in in_) return in_;
+  async renew(key: string, what: Kind | "all", from: From): Promise<{ ok: true; key?: string; recovery?: string } | Fail> {
+    const a = secret(), b = secret(), ha = await digest(a), hb = await digest(b), in_ = await this.enter(key, from); if ("ok" in in_) return in_;
     const { h, me } = in_, count = (kind: Kind) => h.keys.filter(k => k.kind === kind && k.for === undefined).length;
     if (what === "all" && me.kind !== "recovery") return no(403, "recovery");
     if (what === "dongle" && me.kind === "recovery" && count("dongle") >= DONGLES_MAX || what === "recovery" && count("recovery") >= RECOVERIES_MAX) return no(413, "full");
-    if (!this.spend(h, 1)) return no(413, "full");
     if (what === "all") h.keys = [{ h: ha, kind: "dongle" }, { h: hb, kind: "recovery" }];
     else if (what === "recovery") h.keys.push({ h: hb, kind: "recovery" });
     else if (me.kind === "recovery") h.keys.push({ h: ha, kind: "dongle" });
     else h.keys = [...h.keys.filter(k => k.for !== me.h), { h: ha, kind: "dongle", for: me.h }];   // the old one works until the new one has arrived
-    this.keep(h);
+    h.used = Date.now(); this.keep(h);
     return { ok: true, ...(what === "recovery" ? {} : { key: a }), ...(what === "dongle" ? {} : { recovery: b }) };
   }
 

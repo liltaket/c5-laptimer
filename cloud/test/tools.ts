@@ -6,8 +6,8 @@ import type { News } from "../worker/wire";
 
 export const BASE = "https://laps.example";
 let caller = 0;
-/** Each user of the server from their own address, or the rate limits would stop the tests. */
-export const newCaller = () => `10.1.${caller >> 8}.${caller++ & 255}`;
+/** Each user of the server from their own network, or the limits would stop the tests. */
+export const newCaller = () => `10.${++caller >> 8}.${caller & 255}.1`;
 export const call = (path: string, init: RequestInit = {}, ip = newCaller()) =>
   exports.default.fetch(new Request(BASE + path, { ...init, headers: { ...init.headers, "CF-Connecting-IP": ip } }));
 export const post = (path: string, body: unknown, ip?: string) => call(path, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }, ip);
@@ -20,20 +20,22 @@ export async function open(): Promise<Opened> {
 }
 export const T0 = 1_790_000_000_000;
 export const lap = (n: number, more = {}) => ({ id: `7.0:${n}`, s: "p7.0", p: "ada", ms: 12_000 + n, at: T0 + n * 13_000, r: "", ...more });
+/** Where it is, to take it out. */
+export const at = (l: { id: string; s: string; p: string }) => ({ id: l.id, s: l.s, p: l.p });
 export const set = (more = {}) => ({ s: "p7.0", kind: "practice", max: 60_000, rounds: [], pilots: [{ k: "ada", name: "Ada", ch: "R1", c: 0 }], ...more });
 export const batch = (l: Opened, n: number, more = {}) => ({ v: 1, key: l.key, n, tag: `t${n}`, now: T0 + 1_000_000, put: [], del: [], ...more });
 
 /** A friend's phone: what it has been sent, and what it would show after it. */
 export class Friend {
-  news: News[] = []; closed: number | null = null; laps = new Map<string, number>(); ended: number | null = null; name = "";
+  news: News[] = []; closed: number | null = null; laps = new Map<string, number>(); who = new Map<string, string>(); ended: number | null = null; name = "";
   constructor(readonly ws: WebSocket) {
     ws.addEventListener("message", e => {
       if (e.data === "pong") return;
       const m = JSON.parse(e.data as string) as News; this.news.push(m);
       if (m.t === "end") { this.ended = m.ended; return; }
       if (m.t === "all") { this.laps.clear(); this.ended = m.ended; }
-      for (const id of (m.t === "news" && m.del) || []) this.laps.delete(id);
-      for (const l of (m.t === "all" ? m.laps : m.put) ?? []) this.laps.set(l.id, l.ms);
+      for (const d of (m.t === "news" && m.del) || []) if (this.who.get(d.id) === d.p) this.laps.delete(d.id);
+      for (const l of (m.t === "all" ? m.laps : m.put) ?? []) { this.laps.set(l.id, l.ms); this.who.set(l.id, l.p); }
       if (m.set) this.name = m.set.pilots[0]?.name ?? "";
     });
     ws.addEventListener("close", e => { this.closed = e.code; });

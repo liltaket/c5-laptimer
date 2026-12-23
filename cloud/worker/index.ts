@@ -2,6 +2,7 @@
 // internet of its own) opens a link and sends laps to it; friends follow them at /l#<id>. README.md has the contract.
 import { encode } from "uqr";
 import { type Fail, secret } from "./history";
+import type { From } from "./kept";
 import { BODY_MAX, KEEP, LIVE_MAX, UNUSED } from "./limits";
 import { Refused, isLinkId, readBatch, readChange, readKey, readNote } from "./wire";
 export { Count } from "./count";
@@ -26,11 +27,12 @@ async function readBody(req: Request): Promise<unknown> {
   try { return JSON.parse(await new Blob(parts).text()); } catch { throw new Refused(400, "bad", { what: "json" }); }
 }
 
-/** Who is asking, for the rate limits only: used now, stored nowhere. An IPv6 user has a whole /64. */
-export function caller(ip: string): string {
-  if (!ip.includes(":")) return ip;
+/** Who is asking, for the limits only: the address (an IPv6 user has a whole /64) and the network around it. */
+export function caller(ip: string): From {
+  if (!ip.includes(":")) return [ip, ip.split(".").slice(0, 3).join(".")];
   const [head = "", tail] = ip.split("::"), a = head.split(":").filter(Boolean), b = tail?.split(":").filter(Boolean) ?? [];
-  return [...a, ...Array(tail === undefined ? 0 : Math.max(0, 8 - a.length - b.length)).fill("0"), ...b].slice(0, 4).join(":");
+  const all = [...a, ...Array(tail === undefined ? 0 : Math.max(0, 8 - a.length - b.length)).fill("0"), ...b];
+  return [all.slice(0, 4).join(":"), all.slice(0, 3).join(":")];
 }
 
 /** The QR code as rows of hex, the first dot in the highest bit: the page draws it itself. */
@@ -39,16 +41,16 @@ export function qrRows(text: string): { n: number; rows: string[] } {
   return { n: size, rows: data.map(row => { let x = 0n; for (const dot of row) x = x << 1n | (dot ? 1n : 0n); return x.toString(16); }) };
 }
 
-async function limited(rate: RateLimit, key: string) { if (!(await rate.limit({ key })).success) throw new Refused(429, "busy"); }
+async function limited(rate: RateLimit, [key]: From) { if (!(await rate.limit({ key })).success) throw new Refused(429, "busy"); }
 
-async function history(req: Request, env: Env, url: URL, from: string, id: string | undefined, act: string | undefined): Promise<Response> {
+async function history(req: Request, env: Env, url: URL, from: From, id: string | undefined, act: string | undefined): Promise<Response> {
   if (req.method !== "POST") throw new Refused(405, "method");
   const link = (id: string, key: string) => `${url.origin}/h#${id}.${key}`;
   if (id === undefined) {
     await limited(env.OPEN_RATE, from);
     if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
     const id = token(16), key = secret(), recovery = secret(), past = env.HISTORIES.getByName(id);
-    if (!await env.COUNT.getByName("all").open("history", past.id.toString(), Date.now() + UNUSED)) throw new Refused(503, "full today");
+    if (!await env.COUNT.getByName("all").open("history", past.id.toString(), Date.now() + UNUSED, from)) throw new Refused(503, "full today");
     await past.open(key, recovery);
     return answer(201, { id, key, url: link(id, recovery) });
   }
@@ -56,14 +58,14 @@ async function history(req: Request, env: Env, url: URL, from: string, id: strin
   await limited(act === undefined ? env.SEND_RATE : env.WATCH_RATE, from);
   const body = await readBody(req) as { key?: unknown; what?: unknown } | null, past = env.HISTORIES.getByName(id);
   const ok = <T extends { ok: boolean }>(r: T): Exclude<T, Fail> => { if (!r.ok) { const f = r as unknown as Fail; throw new Refused(f.status, f.why, f.n === undefined ? {} : { n: f.n }); } return r as Exclude<T, Fail>; };
-  if (act === undefined) return answer(200, { n: ok(await past.push(readNote(body))).n });
+  if (act === undefined) return answer(200, { n: ok(await past.push(readNote(body), from)).n });
   const key = readKey(body?.key);
-  if (act === "look") return answer(200, ok(await past.look(key)).past);
-  if (act === "change") { ok(await past.change(key, readChange(body))); return answer(200, {}); }
+  if (act === "look") return answer(200, ok(await past.look(key, from)).past);
+  if (act === "change") { ok(await past.change(key, readChange(body), from)); return answer(200, {}); }
   if (act === "erase") { ok(await past.erase(key)); return answer(200, {}); }
   if (act === "renew") {
     const what = body?.what; if (what !== "dongle" && what !== "recovery" && what !== "all") throw new Refused(400, "bad", { what: "what" });
-    const r = ok(await past.renew(key, what)); return answer(200, { ...(r.key ? { key: r.key } : {}), ...(r.recovery ? { url: link(id, r.recovery) } : {}) });
+    const r = ok(await past.renew(key, what, from)); return answer(200, { ...(r.key ? { key: r.key } : {}), ...(r.recovery ? { url: link(id, r.recovery) } : {}) });
   }
   throw new Refused(404, "no such address");
 }
@@ -80,7 +82,7 @@ async function api(req: Request, env: Env): Promise<Response> {
     await limited(env.OPEN_RATE, from);
     if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
     const link = token(16), key = token(32), stub = env.LINKS.getByName(link);
-    if (!await env.COUNT.getByName("all").open("link", stub.id.toString(), Date.now() + LIVE_MAX + KEEP)) throw new Refused(503, "full today");
+    if (!await env.COUNT.getByName("all").open("link", stub.id.toString(), Date.now() + LIVE_MAX + KEEP, from)) throw new Refused(503, "full today");
     const { ends, gone } = await stub.open(key);
     const page = `${url.origin}/l#${link}`;
     return answer(201, { id: link, key, url: page, qr: qrRows(page), ends, gone });
@@ -97,7 +99,7 @@ async function api(req: Request, env: Env): Promise<Response> {
   if (act !== undefined && act !== "erase") throw new Refused(404, "no such address");
   await limited(env.SEND_RATE, from);
   const body = await readBody(req);
-  const res = act === "erase" ? await link.erase(readKey((body as { key?: unknown } | null)?.key)) : await link.push(readBatch(body));
+  const res = act === "erase" ? await link.erase(readKey((body as { key?: unknown } | null)?.key)) : await link.push(readBatch(body), from);
   if (!res.ok) throw new Refused(res.status, res.why, res.n === undefined ? {} : { n: res.n });
   return answer(200, { n: res.n, ends: res.ends, watching: res.watching });
 }
@@ -107,7 +109,7 @@ export default {
     if (!new URL(req.url).pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...HEADERS, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400" } });
     try { return await api(req, env); } catch (e) {
-      if (e instanceof Refused) return answer(e.status, { error: e.why, ...e.more }, e.status === 429 || e.status === 503 ? { "Retry-After": "60" } : {});
+      if (e instanceof Refused) return answer(e.status, { error: e.why, ...e.more }, e.status === 429 || e.status === 503 ? { "Retry-After": e.why === "full today" ? "600" : "60" } : {});
       console.error(e);
       return answer(500, { error: "fault" });
     }

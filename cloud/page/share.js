@@ -27,7 +27,7 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
   // what still has to go up (put, del, sets), the batch on its way (out), which stays the same until it is answered, and the keys of earlier links (old).
   const fresh = (/** @type {{id: string, key: string, gone: number, erase?: boolean}[]} */ old = []) => ({step: /** @type {State["step"]} */ ("off"), id: "", key: "", url: "", qr: /** @type {State["qr"]} */ (null), ends: 0, gone: 0, n: 0, why: "",
     clock: {boot: /** @type {string|number} */ (""), base: 0}, known: /** @type {Record<string, [string, string, number, number]>} */ ({}), put: /** @type {Record<string, any>} */ ({}),
-    del: /** @type {string[]} */ ([]), sets: /** @type {any[]} */ ([]), told: "", out: /** @type {any} */ (null), old});
+    del: /** @type {{id: string, s: string, p: string}[]} */ ([]), sets: /** @type {any[]} */ ([]), told: "", out: /** @type {any} */ (null), old});
   let k = load(), busy = false, soon = false, tries = 0, since = 0, sentAt = -Infinity, watching = 0, timer = 0, heard = /** @type {{timer: number, at: number}|null} */ (null);
   let wish = /** @type {(() => boolean)|null} */ (null);   // what the pilot asked for in this tab; it answers true while it is not done
 
@@ -150,15 +150,17 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
       const set = {s, kind: v.kind, ...(v.track ? {track: v.track} : {}), max: v.max, pilots: v.pilots, rounds: v.rounds.map(r => ({...r, start: t(r.start), end: r.end == null ? null : t(r.end)}))};
       // Where the page lacks passes it cannot tell a lap that was taken out from one it does not see.
       const sure = (/** @type {[string, string, number, number]} */ l) => !(v.holes || []).some(([from, to]) => l[2] < to && l[3] > from);
+      const by = (/** @type {[string, string, number, number]} */ l) => l[1].split(" ")[0];
       let news = false;
       if (JSON.stringify(set) !== k.told) { k.told = JSON.stringify(set); k.sets = [...k.sets.filter((/** @type {any} */ x) => x.s !== s), set]; news = true; }
       for (const l of v.laps) {
         const is = `${l.p} ${l.ms} ${l.r || ""}`, was = k.known[l.id]; here.add(l.id);
         if (was && was[0] === s && (was[1] === is || !sure([s, is, l.at - l.ms, l.at]))) continue;
-        k.known[l.id] = [s, is, l.at - l.ms, l.at]; k.put[l.id] = {id: l.id, s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || ""}; k.del = k.del.filter((/** @type {string} */ id) => id !== l.id); news = true;
+        if (was && (kind === "links" ? was[0] !== s || by(was) !== l.p : was[0] === s && by(was) !== l.p)) k.del.push({id: l.id, s: was[0], p: by(was)});   // it was somebody else's, or another session's
+        k.known[l.id] = [s, is, l.at - l.ms, l.at]; k.put[l.id] = {id: l.id, s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || ""}; k.del = k.del.filter((/** @type {any} */ d) => d.id !== l.id || d.s !== s || d.p !== l.p); news = true;
       }
       for (const id in k.known) if (k.known[id][0] !== s) { if (kind !== "links" && !k.put[id]) delete k.known[id]; }   // years of laps are not kept here
-        else if (!here.has(id) && who.has(k.known[id][1].split(" ")[0]) && sure(k.known[id])) { delete k.known[id]; delete k.put[id]; k.del.push(id); news = true; }
+        else if (!here.has(id) && who.has(by(k.known[id])) && sure(k.known[id])) { k.del.push({id, s, p: by(k.known[id])}); delete k.known[id]; delete k.put[id]; news = true; }
       if (!news) return;
       keep(); tell();
       if (!busy && !tries) plan(Math.max(0, sentAt + gap - tick()));   // after a failure the next try is already planned

@@ -124,7 +124,9 @@ The page sends JSON as `text/plain`, so the browser does not ask first with a se
 | `POST /api/history/:id/erase` `{key}` | 200 |
 
 400 not understood, 403 wrong key, 404 gone, 409 another number expected (`n` is the last one taken), 410 ended, 413 too
-large or full, 429 too often, 503 no more links today.
+large or full, 429 too often, 503 closed, or no more room today.
+
+`del` says where a lap is: `{id, s, p}`. It is taken out before `put` is put in.
 
 Batches are numbered. One that is sent again is answered again and counts once; it does not change until it is answered.
 
@@ -143,6 +145,8 @@ Batches are numbered. One that is sent again is answered again and counts once; 
 - Pilots' names and channels, laps with their time, and rounds.
 - When the link was opened, last heard and ended, and the SHA-256 of its key.
 - How many links and histories were opened today, the internal number of each, and when it should be gone.
+- Until midnight UTC, how much each address and its network has used today, under a code of four characters that many thousand
+  addresses share. The code is made with a random value that changes each day. The address itself is never stored.
 
 - A history: the chosen pilots' names, laps with their time, tracks' names, and hashes of its keys. It stays until the
   pilot deletes it, or two years after it was last used; one that never got a lap, 30 days.
@@ -151,18 +155,32 @@ Nothing before the pilot shares or keeps. A link ends when the pilot ends it, 3 
 it was opened. Seven days later all of it is deleted; the pilot can delete it at once.
 
 Age is looked at with every request for a link or a history, by its own alarm, and once a day (`crons`) for those nobody
-visits whose alarm was lost. One that could not be deleted is tried again an hour later. IP addresses are used to limit how
-often somebody may ask and are not stored by this code. No accounts, cookies or statistics.
+visits whose alarm was lost. One that could not be deleted is tried again an hour later. No accounts, cookies or statistics.
 
 If the browser's storage is cleared while a link is live, the pilot can no longer end or delete it: it does so itself.
 
 ## Limits
 
-All in `worker/limits.ts`. A link: 2,000 laps, 5,000 requests, 50 friends at once. A request: 48 KiB and 100 laps. The server:
-500 new links a day. From one address, a minute: 5 new links, 90 requests, 60 connections (`wrangler.jsonc`; Cloudflare counts
-these for each of its locations, and not exactly).
+All in `worker/limits.ts`. A link: 2,000 laps, 5,000 requests, 50 friends at once. A request: 96 KiB and 100 laps. A history:
+40,000 laps, 100 tracks, 4 dongles and 3 recovery links; 1,000 histories in all. 9,600 laps take about 0.4 MB. A full link
+stops with `full`; sharing again makes a new one.
 
-A history: 40,000 laps, 100 tracks, 5,000 rows written a day, 4 dongles and 3 recovery links. 100 new ones a day, 2,000 in
-all. 9,600 laps take about 0.4 MB.
+In a day (`A_DAY`):
 
-The most a link can write is about 16,000 rows. A full link stops with `full`; sharing again makes a new one.
+| | Everybody | One address | Its network |
+|---|---|---|---|
+| New links | 500 | 20 | 60 |
+| New histories | 100 | 5 | 15 |
+| Rows written | 40,000 | 8,000 | 16,000 |
+
+- An address is an IPv4 address or an IPv6 /64, its network the /24 or /48 around it.
+- 50 rows read count as one written. An evening with 8 pilots and 768 laps took 2,900 in a test, history included.
+- When it is used up the server answers 503, and laps wait in the browser until midnight UTC. Ending and deleting still work.
+- Cloudflare's free plan gives an account 100,000 rows written a day, for everything in it: this server stops before that.
+- On the paid plan, raise all of it with the variable `ROOM`.
+
+From one address, a minute: 5 new links, 90 requests, 60 connections (`wrangler.jsonc`; Cloudflare counts these for each of its
+locations, and not exactly).
+
+**Not limited here:** the free plan also gives an account 100,000 requests a day, and one that is refused counts too. Only a
+rule in front of the Worker stops those: one rate-limiting rule for the zone, by address, at most 10 requests in 10 seconds.

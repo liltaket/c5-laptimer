@@ -24,8 +24,8 @@
   // Just after midnight UTC, when the free plan's day begins.
   "triggers": { "crons": ["17 0 * * *"] },
   // "1": the API answers nothing but "closed", and everything stays stored. Set by tools/deploy.mjs --close.
-  "vars": { "CLOSED": "" },
-  "limits": { "cpu_ms": 200 },
+  // ROOM multiplies what may be used in a day (A_DAY): "1" stays well inside Cloudflare's free plan.
+  "vars": { "CLOSED": "", "ROOM": "1" },
   // Request logs would hold addresses and link ids: off. Errors are counted by Cloudflare's own metrics.
   "observability": { "enabled": false }
 }

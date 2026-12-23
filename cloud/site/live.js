@@ -58,7 +58,7 @@ function take(m) {
   if (m.t === "all") { got.laps.clear(); got.ended = m.ended; got.set = m.set; for (const l of m.laps) got.laps.set(l.id, l); awake(); }
   else {
     if (m.set) { const n = m.set.rounds.length; if (n > (got.set?.rounds.length ?? 0)) pick = ""; got.set = m.set; }
-    for (const id of m.del ?? []) got.laps.delete(id);
+    for (const d of m.del ?? []) if (got.laps.get(d.id)?.p === d.p) got.laps.delete(d.id);
     for (const l of m.put ?? []) { if (!got.laps.has(l.id)) hits.add(l.p); got.laps.set(l.id, l); }
   }
   draw();

@@ -2,8 +2,8 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Past } from "../worker/wire";
-import { HISTORIES_MAX, HISTORY_LAPS, HISTORY_ROWS_DAY, SESSION_LAPS } from "../worker/limits";
-import { keeper, lap, newCaller, Page, post, set, T0, view } from "./tools";
+import { HISTORIES_MAX, HISTORY_LAPS, SESSION_LAPS } from "../worker/limits";
+import { at, keeper, lap, newCaller, Page, post, set, T0, view } from "./tools";
 
 const DAY = 86_400_000, home = { k: "home", name: "Backyard", place: 1 };
 interface Kept { id: string; key: string; url: string }
@@ -17,8 +17,8 @@ const stub = (h: Kept) => env.HISTORIES.getByName(h.id);
 describe("a history", () => {
   it("keeps sessions with their track, runs apart, the latest first", async () => {
     const h = await open();
-    const at = (n: number, extra = 0) => ({ at: T0 + 12_000 * n + extra, ms: 12_000 });
-    await push(h, 1, { set: { ...set({ s: "a" }), track: home }, put: [lap(1, { s: "a", ...at(1) }), lap(2, { s: "a", ...at(2) }), lap(4, { s: "a", ...at(4, 60_000) })] });
+    const when = (n: number, extra = 0) => ({ at: T0 + 12_000 * n + extra, ms: 12_000 });
+    await push(h, 1, { set: { ...set({ s: "a" }), track: home }, put: [lap(1, { s: "a", ...when(1) }), lap(2, { s: "a", ...when(2) }), lap(4, { s: "a", ...when(4, 60_000) })] });
     await push(h, 2, { set: { ...set({ s: "b" }), track: { ...home, place: 2 } }, put: [lap(9, { s: "b", at: T0 + 2 * DAY, ms: 11_000 })] });
     expect(await look(h)).toEqual({ you: "dongle", tracks: [home], sessions: [
       { s: "b", track: "home", place: 2, pilots: [{ name: "Ada", at: T0 + 2 * DAY, runs: [[11_000]] }] },
@@ -30,7 +30,7 @@ describe("a history", () => {
     expect(await push(h, 1, { tag: "x" })).toEqual({ status: 409, body: { error: "order", n: 1 } });
     await push(h, 2, { set: set({ s: "r1", kind: "race" }), put: [lap(2, { id: "7.1.0:2", s: "r1", r: "1" })] });   // the same pass, seen as a round
     expect((await look(h)).sessions.map(s => [s.s, s.pilots.flatMap(p => p.runs.flat()).length])).toEqual([["r1", 1], ["p1", 1]]);
-    await push(h, 3, { del: ["7.0:1", "never"] }); expect((await look(h)).sessions.map(s => s.s)).toEqual(["r1"]);
+    await push(h, 3, { del: [at(lap(1, { s: "p1" })), at(lap(77))] }); expect((await look(h)).sessions.map(s => s.s)).toEqual(["r1"]);
   });
   it("changes a track, a session's track, and forgets a session or a pilot", async () => {
     const h = await open(), two = [{ k: "ada", name: "Ada", ch: "R1", c: 0 }, { k: "nils", name: "Nils", ch: "R2", c: 1 }];
@@ -81,8 +81,7 @@ describe("its bounds", () => {
     const h = await open(), put = Array.from({ length: 100 }, (_, i) => lap(i));
     const head = (f: (x: any) => void) => runInDurableObject(stub(h), (_, s) => { const x = s.storage.kv.get("head") as any; f(x); s.storage.kv.put("head", x); });
     await head(x => { x.laps = HISTORY_LAPS - 50; }); expect((await push(h, 1, { set: { ...set(), track: home }, put })).body.error).toBe("full"); expect((await look(h)).tracks).toEqual([]);
-    await head(x => { x.laps = 0; x.rows = HISTORY_ROWS_DAY; x.day = new Date().toISOString().slice(0, 10); }); expect((await push(h, 1, { put })).body.error).toBe("full");
-    await head(x => { x.day = "2026-01-01"; }); expect((await push(h, 1, { put })).status).toBe(200);
+    await head(x => { x.laps = 0; }); expect((await push(h, 1, { put })).status).toBe(200);
     for (let n = 2; n <= SESSION_LAPS / 100; n++) await push(h, n, { put: put.map((_, i) => lap(n * 100 + i)) });
     expect((await push(h, SESSION_LAPS / 100 + 1, { put: [lap(99_999)] })).body.error).toBe("full");
   });
@@ -93,8 +92,8 @@ describe("its bounds", () => {
     await ask(h.id, "erase", { key: h.key }); await open(); await fill(`DELETE FROM there WHERE o LIKE 'x%'`);
   });
   it("a year of flying takes little room", async () => {
-    const h = await open(); let n = 0; await runInDurableObject(stub(h), (_, s) => { s.storage.kv.put("head", s.storage.kv.get("head")); });
-    for (let d = 0; d < 48; d++) { await runInDurableObject(stub(h), (_, s) => { const x = s.storage.kv.get("head") as any; x.rows = 0; s.storage.kv.put("head", x); }); for (let b = 0; b < 2; b++) await push(h, ++n, { set: { ...set({ s: `p7.0.${d}` }), track: home }, put: Array.from({ length: 100 }, (_, i) => lap(i, { id: `31234.3:${d * 1e6 + b * 1e5 + i * 997 + 1e6}`, s: `p7.0.${d}`, at: T0 + d * DAY + (b * 100 + i) * 13_000 })) }); }
+    const h = await open(); let n = 0; 
+    for (let d = 0; d < 48; d++) { for (let b = 0; b < 2; b++) await push(h, ++n, { set: { ...set({ s: `p7.0.${d}` }), track: home }, put: Array.from({ length: 100 }, (_, i) => lap(i, { id: `31234.3:${d * 1e6 + b * 1e5 + i * 997 + 1e6}`, s: `p7.0.${d}`, at: T0 + d * DAY + (b * 100 + i) * 13_000 })) }); }
     const [size, laps] = await runInDurableObject(stub(h), (_, s) => [s.storage.sql.databaseSize, (s.storage.kv.get("head") as any).laps]);
     console.log(`${laps} laps in ${Math.round(size / 1024)} KiB`); expect(laps).toBe(9600); expect(size).toBeLessThan(1_000_000);
     expect(JSON.stringify(await look(h)).length).toBeLessThan(100_000);

@@ -20,7 +20,7 @@ async function ask(act, body = {}) {
 /** What the pilot does, then the page as the server has it. @param {() => Promise<unknown>} f */
 async function act(f) {
   failed = ""; armed = "";
-  try { await f(); if (own) past = await ask("look"); } catch (e) { const why = /** @type {any} */ (e).why; if (why === "key" || why === "gone") return blank(why); console.error(e); failed = why === "full" ? "The history is full" : why === "busy" ? "Too often. Wait a minute." : "Not saved. Try again."; }
+  try { await f(); if (own) past = await ask("look"); } catch (e) { const why = /** @type {any} */ (e).why; if (why === "key" || why === "gone") return blank(why); console.error(e); failed = why === "full today" ? "No more room today. Try again tomorrow." : why === "full" ? "The history is full" : why === "busy" ? "Too often. Wait a minute." : "Not saved. Try again."; }
   draw();
 }
 /** @param {string} why */

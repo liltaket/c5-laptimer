@@ -1,13 +1,30 @@
 import { DurableObject } from "cloudflare:workers";
-import { ALARM_AGAIN } from "./limits";
+import { ALARM_AGAIN, READS, ROWS_CHUNK } from "./limits";
+
+/** Who asks: their address, and the network it is in. Never stored. */
+export type From = readonly [address: string, network: string];
+export type Run = <T extends Record<string, SqlStorageValue>>(query: string, ...x: SqlStorageValue[]) => T[];
 
 /** Something that is kept for a while and then deleted. Its age is looked at whenever somebody asks for it, when its own
  * alarm rings, and once a day by Count, which knows of all there are: so no lost alarm keeps it alive. */
-export abstract class Kept<Head> extends DurableObject<Env> {
+export abstract class Kept<Head extends { left: number }> extends DurableObject<Env> {
   protected get kv() { return this.ctx.storage.kv; }
-  protected get sql() { return this.ctx.storage.sql; }
   protected head() { return this.kv.get<Head>("head"); }
-  protected keep(h: Head) { this.kv.put("head", h); }
+
+  // What is written and read is counted, and paid for from what the whole server may use in a day, a piece at a time:
+  // `left` in the head is what remains of the last piece. The last request may use a little more; the next one makes up for it.
+  private used = 0;
+  protected readonly run: Run = <T extends Record<string, SqlStorageValue>>(query: string, ...x: SqlStorageValue[]) => { const c = this.ctx.storage.sql.exec<T>(query, ...x), all = c.toArray(); this.used += c.rowsWritten + c.rowsRead / READS; return all; };
+  protected keep(h: Head) { h.left -= Math.ceil(this.used) + 1; this.used = 0; this.kv.put("head", h); }
+  /** For a request that changed nothing but has read a lot. */
+  protected settle() { const h = this.head(); if (h) this.keep(h); }
+  /** False: no more today. Read head() again after it. */
+  protected async buy(from: From): Promise<boolean> {
+    const h = this.head(), n = ROWS_CHUNK - Math.min(0, h?.left ?? 0);
+    if (!await this.env.COUNT.getByName("all").rows(n, from)) return false;
+    const now = this.head(); if (now) { now.left += n; this.keep(now); }
+    return true;
+  }
 
   /** When its age next asks for something, */
   protected abstract due(h: Head): number;

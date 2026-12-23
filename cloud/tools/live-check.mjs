@@ -29,9 +29,9 @@ try {
   const a = await friend(id), sent = Date.now();
   assert.equal((await post(`/api/links/${id}`, batch(1, {set, put: [lap(1), lap(2)]}))).status, 200);
   await a.until("the laps", f => f.news.some(m => m.laps?.length === 2)); ok(`laps reach a friend, ${Date.now() - sent} ms`);
-  assert.equal((await post(`/api/links/${id}`, batch(1, {set, put: [lap(1), lap(2)]}))).status, 200); assert.equal((await post(`/api/links/${id}`, batch(2, {del: ["check:1"]}))).status, 200);
+  assert.equal((await post(`/api/links/${id}`, batch(1, {set, put: [lap(1), lap(2)]}))).status, 200); assert.equal((await post(`/api/links/${id}`, batch(2, {del: [{id: "check:1", s: "check", p: "a"}]}))).status, 200);
   const late = await friend(id); assert.deepEqual(late.news[0].laps.map(l => l.id), ["check:2"]); late.leave(); ok("a repeat counts once, a lap can be taken out, a late friend sees what is left");
-  assert.equal((await post(`/api/links/${id}`, {...batch(3), key: "A".repeat(43)})).status, 403); assert.equal((await post(`/api/links/${id}`, "x".repeat(60000))).status, 413); ok("another key and a large request are refused");
+  assert.equal((await post(`/api/links/${id}`, {...batch(3), key: "A".repeat(43)})).status, 403); assert.equal((await post(`/api/links/${id}`, "x".repeat(100000))).status, 413); ok("another key and a large request are refused");
   assert.equal((await post(`/api/links/${id}/erase`, {key})).status, 200); there = false;
   await a.until("told that it is gone", f => f.closed === 4404); assert.equal((await friend(id)).closed, 4404); ok("deleted");
 } finally { if (there) console.log("deleting the link after a failure:", (await post(`/api/links/${id}/erase`, {key})).status); }

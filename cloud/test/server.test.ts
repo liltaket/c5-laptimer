@@ -3,10 +3,10 @@ import { runInDurableObject } from "cloudflare:test";
 import jsQR from "jsqr";
 import { describe, expect, it, vi } from "vitest";
 import { qrPath } from "../page/share.js";
-import worker, { caller } from "../worker/index";
-import { BATCHES_MAX, BATCH_LAPS, LAPS_MAX, LAP_WRITES_MAX, LINKS_PER_DAY, SESSIONS_MAX, VIEWERS_MAX } from "../worker/limits";
+import worker from "../worker/index";
+import { BATCHES_MAX, BATCH_LAPS, LAPS_MAX, SESSIONS_MAX, VIEWERS_MAX } from "../worker/limits";
 import { cleanText } from "../worker/wire";
-import { batch, call, Friend, lap, newCaller, open, post, set, T0 } from "./tools";
+import { at, batch, call, Friend, lap, newCaller, open, post, set, T0 } from "./tools";
 
 const push = async (l: Awaited<ReturnType<typeof open>>, n: number, more = {}) => { const r = await post(`/api/links/${l.id}`, batch(l, n, more)); return { status: r.status, body: await r.json() as Record<string, any> }; };
 
@@ -45,10 +45,16 @@ describe("a live link", () => {
     expect((await Friend.at(l.id)).laps.size).toBe(1);
   });
 
+  it("gives a lap to another pilot, in any order it is told", async () => {
+    const l = await open(), f = await Friend.at(l.id), mine = lap(1), other = { ...lap(1), p: "nils" };
+    await push(l, 1, { set: set(), put: [mine] }); await push(l, 2, { put: [other] }); await push(l, 3, { del: [at(mine)] });
+    await vi.waitFor(() => expect(f.news.length).toBe(4)); expect([...f.who]).toEqual([["7.0:1", "nils"]]); expect(f.laps.size).toBe(1); expect((await Friend.at(l.id)).news[0]).toMatchObject({ laps: [other] });
+  });
+
   it("takes a lap out, and moves to a new session whole", async () => {
     const l = await open(), f = await Friend.at(l.id);
     await push(l, 1, { set: set(), put: [lap(1), lap(2)] });
-    await push(l, 2, { del: ["7.0:1", "never-there"] });
+    await push(l, 2, { del: [at(lap(1)), at(lap(77))] });
     await vi.waitFor(() => expect([...f.laps.keys()]).toEqual(["7.0:2"]));
     await push(l, 3, { set: set({ s: "p7.500" }), put: [lap(5, { s: "p7.500" })] });
     await vi.waitFor(() => expect([...f.laps.keys()]).toEqual(["7.0:5"]));
@@ -117,7 +123,7 @@ describe("rights", () => {
     expect((await push(l, 2, { put: [lap(2)] })).status).toBe(404);
     await runInDurableObject(env.LINKS.getByName(l.id), async (_, s) => {
       expect([...s.storage.kv.list()]).toEqual([]);
-      expect(s.storage.sql.exec("SELECT name FROM sqlite_master WHERE name IN ('lap', 'session')").toArray()).toEqual([]);
+      expect(s.storage.sql.exec("SELECT name FROM sqlite_master WHERE name IN ('flown', 'session')").toArray()).toEqual([]);
       expect(await s.storage.getAlarm()).toBeNull();
     });
   });
@@ -127,8 +133,8 @@ describe("rights", () => {
 describe("limits", () => {
   it("too large, too many or malformed is refused whole", async () => {
     const l = await open();
-    expect((await post(`/api/links/${l.id}`, "x".repeat(60_000))).status).toBe(413);
-    const drip = new ReadableStream({ start(c) { for (let i = 0; i < 60; i++) c.enqueue(new Uint8Array(1000)); c.close(); } });   // without saying how long it is
+    expect((await post(`/api/links/${l.id}`, "x".repeat(100_000))).status).toBe(413);
+    const drip = new ReadableStream({ start(c) { for (let i = 0; i < 100; i++) c.enqueue(new Uint8Array(1000)); c.close(); } });   // without saying how long it is
     expect((await call(`/api/links/${l.id}`, { method: "POST", body: drip })).status).toBe(413);
     expect((await push(l, 1, { put: Array.from({ length: BATCH_LAPS + 1 }, (_, i) => lap(i + 1)) })).status).toBe(400);
     for (const wrong of [{ v: 2 }, { n: 0 }, { now: 5 }, { put: [lap(1, { ms: -1 })] }, { put: [lap(1, { id: "a b" })] }, { put: [lap(1, { at: "x" })] }, { put: {} }, { set: set({ kind: "x" }) }, { set: set({ pilots: [{ k: "a", name: 5, ch: "", c: 0 }] }) }, { put: [null] }])
@@ -147,10 +153,8 @@ describe("limits", () => {
     expect((await Friend.at(l.id)).laps.size).toBe(1);   // none of the batch
     expect((await push(l, 2, { put: [lap(1), lap(2)] })).status).toBe(200);   // one is there already: it takes no room
     expect((await push(l, 3, { put: [lap(3)] })).status).toBe(413);
-    expect((await push(l, 3, { put: [lap(3)], del: ["7.0:1"] })).status).toBe(200);
-    await head(h => { h.laps = 2; h.writes = LAP_WRITES_MAX; });
-    expect((await push(l, 4, { put: [lap(4)] })).status).toBe(413);
-    await head(h => { h.writes = 0; h.sessions = SESSIONS_MAX; });
+    expect((await push(l, 3, { put: [lap(3)], del: [at(lap(1))] })).status).toBe(200);
+    await head(h => { h.laps = 2; h.sessions = SESSIONS_MAX; });
     expect((await push(l, 4, { set: set({ s: "p8.0" }) })).status).toBe(413);
     expect((await push(l, 4, { set: set() })).status).toBe(200);
     await head(h => { h.n = BATCHES_MAX; });
@@ -166,21 +170,11 @@ describe("limits", () => {
     await vi.waitFor(() => expect(all.filter(x => x.closed !== null).length).toBe(1));
   });
 
-  it("one address opens a few links a minute, and all together so many a day", async () => {
+  it("one address opens a few links a minute", async () => {
     const ip = newCaller(), got = [];
     for (let i = 0; i < 8; i++) got.push(await post("/api/links", { v: 1 }, ip));
     expect(got.filter(r => r.status === 201).length).toBeLessThanOrEqual(6);
     expect(got.at(-1)!.status).toBe(429); expect(got.at(-1)!.headers.get("Retry-After")).toBe("60");
-    const day = (x: object) => runInDurableObject(env.COUNT.getByName("all"), (_, s) => { s.storage.kv.put("day", { ...s.storage.kv.get<object>("day"), ...x }); });
-    await day({ link: LINKS_PER_DAY }); expect((await post("/api/links", { v: 1 })).status).toBe(503);
-    await day({ day: "2026-01-01" }); expect((await post("/api/links", { v: 1 })).status).toBe(201);
-  });
-
-  it("counts an IPv6 user by their network", () => {
-    expect(caller("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2");
-    expect(caller("2001:db8::6")).toBe("2001:db8:0:0");
-    expect(caller("::1")).toBe("0:0:0:0");
-    expect(caller("192.0.2.7")).toBe("192.0.2.7");
   });
 });
 

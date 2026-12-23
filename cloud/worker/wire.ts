@@ -11,8 +11,11 @@ export interface Session { s: string; kind: "practice" | "race"; pilots: Pilot[]
 /** A lap. `at`: when it ended, ms on the timer's clock moved to about UTC. `r`: its round, "" in practice. */
 export interface Lap { id: string; s: string; p: string; ms: number; at: number; r: string }
 
+/** Where a lap is: its id, session and pilot. */
+export type Place = Pick<Lap, "id" | "s" | "p">;
+
 /** One request from the pilot's page. `n` counts them from 1, `tag` tells two pages with the same `n` apart. */
-export interface Batch { key: string; n: number; tag: string; now: number; set: Session | null; put: Lap[]; del: string[]; end: boolean }
+export interface Batch { key: string; n: number; tag: string; now: number; set: Session | null; put: Lap[]; del: Place[]; end: boolean }
 
 /** A track, named by the pilot. `place` goes up when the timer is moved: laps are only compared within one. */
 export interface Track { k: string; name: string; place: number }
@@ -79,7 +82,7 @@ export function readBatch(x: unknown): Batch {
   return {
     key: readKey(o.key), n: int(o.n, 1, 1_000_000, "n"), tag: id(o.tag, "tag"), now: time(o.now, "now"),
     set: o.set === undefined || o.set === null ? null : readSession(o.set),
-    put: list(o.put, BATCH_LAPS, "put").map(readLap), del: list(o.del, BATCH_LAPS, "del").map(y => id(y, "del")), end: o.end === true,
+    put: list(o.put, BATCH_LAPS, "put").map(readLap), del: list(o.del, BATCH_LAPS, "del").map(y => { const d = obj(y, "del"); return { id: id(d.id, "del.id"), s: id(d.s, "del.s"), p: id(d.p, "del.p") }; }), end: o.end === true,
   };
 }
 
@@ -104,10 +107,10 @@ export function readChange(x: unknown): Change {
 export const readKey = (x: unknown): string => typeof x === "string" && /^[\w-]{43}$/.test(x) ? x : bad("key");
 export const isLinkId = (x: string): boolean => /^[\w-]{22}$/.test(x);
 
-/** To a viewer, as JSON over its WebSocket. Times on the server's clock: add `off` to `Lap.at`. */
+/** To a viewer, as JSON over its WebSocket. First take out `del`, then put in `put`. Times on the server's clock: add `off` to `Lap.at`. */
 export type News =
   | { t: "all"; now: number; off: number; seen: number; ended: number | null; set: Session | null; laps: Lap[] }
-  | { t: "news"; now: number; off: number; seen: number; set?: Session; put?: Lap[]; del?: string[] }
+  | { t: "news"; now: number; off: number; seen: number; set?: Session; put?: Lap[]; del?: Pick<Lap, "id" | "p">[] }
   | { t: "end"; ended: number };
 /** Why the server closed a viewer's socket. */
 export const CLOSE = { ended: 4410, gone: 4404, full: 4429, talk: 4400 } as const;
