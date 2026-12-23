@@ -585,16 +585,6 @@ bool overUsb() {
     return usbNet::on(c.localIP()) && usbNet::on(c.remoteIP());
 }
 
-void serveApi() {
-    size_t len;
-    if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
-    const char* method = web.method() == HTTP_POST ? "POST" : "GET";
-    int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
-    sendTag();
-    web.sendHeader("Cache-Control", "no-store");
-    web.send(status, "application/json", String(answer).substring(0, len));
-}
-
 // X-Kept: a page that has read another one reads /api/kept again.
 void sendTag() {
     char tag[kept::kTagLen];
@@ -604,6 +594,16 @@ void sendTag() {
         keptItems.tag(tag);
     }
     web.sendHeader("X-Kept", tag);
+}
+
+void serveApi() {
+    size_t len;
+    if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
+    const char* method = web.method() == HTTP_POST ? "POST" : "GET";
+    int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
+    sendTag();
+    web.sendHeader("Cache-Control", "no-store");
+    web.send(status, "application/json", String(answer).substring(0, len));
 }
 
 // /api/kept (common/kept.h). Its texts are too long for `answer`.
