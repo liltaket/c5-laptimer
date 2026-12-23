@@ -350,6 +350,11 @@ curl -d 'controller=0' http://192.168.7.1/api/sim   # no controller any more
   (`controller=1` puts it in without turning the mode on). With the
   controller the USB product id is 0x4005 instead of 0x0002, so Windows
   gives the serial port a new COM number.
+- **A Mac holds the whole dongle back when it first meets the controller**
+  while it is locked, or until the question about the accessory is answered:
+  then the network and the page are gone too. Keep it unlocked and press
+  Allow. If the page does not come back within some seconds, plug the dongle
+  in again.
 - **It stays on until it is turned off or the power is cut.** After a restart
   that nobody asked for, a crash or one that repairs the USB, the base
   station goes back to the same pilot by itself, and `came_back` counts it.
