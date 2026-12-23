@@ -78,6 +78,7 @@ private:
     uint64_t roseUs_ = 0, topUs_ = 0, belowUs_ = 0, easedUs_ = 0;
     uint64_t pastUs_ = 0;         // when past_[pastAt_] began
     uint64_t flatUs_ = 0;         // the last reading as high as the top
+    uint64_t nearUs_ = 0;         // the last reading within kNearTop of it
     // The passes so far.
     uint64_t passUs_ = 0;
     Hump humps_[kHeld] = {};   // held back, the oldest first

@@ -60,6 +60,8 @@ struct Case {
     double part = 1;        // of the flights: a long or heavy case
 };
 
+const char* const kShortBursts = "bursts of 3-45 ms, 20 a minute";
+
 struct Tally {
     int gates = 0, missed = 0, extra = 0, coldMissed = 0, seats = 0, unsure = 0;
     std::vector<double> lapErrMs;
@@ -281,6 +283,12 @@ std::vector<Case> cases() {
         for (size_t at = 0; (at += (size_t)r.in(1000, 10000)) + 400 < f.db.size();)
             for (size_t n = (size_t)r.in(20, 400); n; --n) f.db[at++] = 15;
     });
+    // As high as a timer standing still has heard, 16 dB over the noise.
+    Case shortBursts = noPass(kShortBursts, [](Random& r, double, Flight& f) {
+        f.db.assign(120000, -200.f);
+        for (size_t at = 0; (at += (size_t)r.in(1000, 5000)) + 45 < f.db.size();)
+            for (size_t n = (size_t)r.in(3, 45); n; --n) f.db[at++] = 13;
+    });
     return {
         with("practice alone", plain),
         with("first pass 1.5 s after power on", [](Random&, Options& o) { o.coldS = 1.5; }),
@@ -327,6 +335,7 @@ std::vector<Case> cases() {
         noPass("carried 1.5-25 m away", [](Random& r, double p, Flight& f) { flights::carry(r, f, p, 120, 1.5, 25); }),
         noPass("flown about 8-25 m away", [](Random& r, double p, Flight& f) { flights::carry(r, f, p, 120, 8, 25, 8); }),
         bursts,
+        shortBursts,
         noPass("1.6 W beside it, not a pilot here", [](Random& r, double, Flight& f) { f.db = flights::fly(r, Options(), 1, r.in(8, 12)).db; }),
     };
 }
@@ -369,6 +378,9 @@ void compare(int count, int first, const char* only) {
     CHECK(sum[0].missedPct() < 5 && sum[0].extraPct() < 6 && sum[0].lapErr(0.5) < 45);
     CHECK(sum[1].missedPct() < 4 && sum[1].extraPct() < 8 && sum[1].lapErr(0.5) < 45);
     CHECK(sum[1].coldMissed < sum[0].coldMissed);
+    // Too short for a drone: next to none count.
+    for (size_t c = 0; c < all.size(); ++c)
+        if (all[c].name == kShortBursts) CHECK(result[c][0].extra <= count / 4 && result[c][1].extra <= count / 4);
 }
 
 }  // namespace
