@@ -63,7 +63,8 @@ struct Pair {
     uint32_t read = 0, twice = 0;
     bool waits = false;                    // a command
     uint8_t mark = 0;
-    uint32_t atMs = 0, doneMs = 0, failed = 0, late = 0;
+    uint32_t atMs = 0, doneMs = 0, failed = 0;
+    unsigned wrong = 0;                    // told as failed, though carried out: the link takes that back
 };
 
 struct Air {
@@ -83,7 +84,7 @@ struct Air {
     std::vector<Packet> packets;
     // What came of it.
     std::vector<uint32_t> laps, cmds;
-    unsigned failed = 0, both = 0, neither = 0, twice = 0;
+    unsigned failed = 0, neither = 0, twice = 0;
     double upMs = 0, downMs = 0;
 
     Air(int bases, int timers, unsigned lossPct, bool hide = false, uint32_t spreadMs = 8000) : loss(lossPct), hidden(hide) {
@@ -168,9 +169,8 @@ struct Air {
         if (times && !p.doneMs) p.doneMs = now;
         if (p.link.waits(gate::kCmdSetSlot)) return;
         p.waits = false;
-        // Told as failed, and not taken back.
-        const bool told = p.link.failedCommands() - p.failed > p.link.lateCommands() - p.late;
-        both += times && told;
+        const bool told = p.link.failedCommands() != p.failed;
+        p.wrong += times && told;
         neither += !times && !told;
         twice += times > 1;
         failed += !times;
@@ -209,7 +209,7 @@ struct Air {
                 p.mark = (uint8_t)(p.mark % 250 + 1);
                 p.timer->done[p.mark] = 0;
                 const uint8_t a[7] = {0, 1, 0x1A, p.mark, 0x84, 0x03, 255};
-                p.failed = p.link.failedCommands(), p.late = p.link.lateCommands();
+                p.failed = p.link.failedCommands();
                 CHECK(p.link.command(gate::kCmdSetSlot, a, sizeof a, now, true));
                 p.waits = true, p.atMs = now, p.doneMs = 0;
             }
@@ -221,8 +221,8 @@ struct Air {
         return v.empty() ? 0 : v[std::min(v.size() - 1, (size_t)(part * (double)v.size()))] / 1000.;
     }
     void never() {   // what holds on any air
-        CHECK(!both && !neither && !twice);
-        for (auto& p : pairs) CHECK(p->passes.empty() && !p->twice && !p->link.lostPasses() && !p->waits);
+        CHECK(!neither && !twice);
+        for (auto& p : pairs) CHECK(p->passes.empty() && !p->twice && !p->link.lostPasses() && !p->waits && p->wrong == p->link.lateCommands());
     }
     void print(const char* what) {
         printf("  %-34s laps %.1f s, 95 %% %.1f s; commands 95 %% %.1f s, %u of %zu failed; links down %.2f %%\n", what, at(laps, .5),

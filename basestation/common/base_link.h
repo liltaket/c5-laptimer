@@ -184,9 +184,13 @@ public:
         turns_->ended(place_, false, nowMs);
         ++sendFails_;
     }
-    // Whether that command still waits for the timer; and whether the last one
-    // from the page was given up or refused.
-    bool waits(uint8_t cmd) const { return queued(cmd); }
+    // Whether that command still waits for the timer, and has not been told as
+    // failed; and whether the last one from the page was given up or refused.
+    bool waits(uint8_t cmd) const {
+        for (unsigned i = 0; i < cmdCount_; ++i)
+            if (cmds_[i].cmd == cmd && !cmds_[i].told) return true;
+        return false;
+    }
     bool failed(uint8_t cmd) const { return failed_[cmd].order; }
     // Polls lost in a row; and whether the last one's answer may still come,
     // so the radio stays where it is.
