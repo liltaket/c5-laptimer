@@ -467,6 +467,7 @@ const TESTS = {
       "Too hot to charge": [`p.hot = true; p.charge = "none"`, "Move the timer out of the sun."],
       "The GPS is silent": [`tm.gps = {receiver: "silent"}`, "Restart the timer after the session."],
       "Laps may be wrong for Pilot 1": [`st.detect.seats[0].state = "unsure"`, "See Detection."],
+      "No laps for Pilot 1": [`Object.assign(st.detect.seats[0], {floor: 592, enter: 556, exit: 396, state: "unsure"}); st.slots[0].t = 556`, "The trigger is below the noise. Set level"],
     }, gate = {
       "The base station does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
       "Receiver stopped": [`tm.receiver_stopped = true`, "Nothing is timed. Restart the timer."],
@@ -908,6 +909,23 @@ const TESTS = {
     await top(1100); same("17 dB over", await said(), []); await top(800); same("weak again", await said(), weak);
     for (const m of ["auto", "manual"]) { await t.js(`command("cmd=detect&mode=${m}")`); await until(m, () => t.js(`st.detect.mode === "${m}"`)); await top(800); same(`not in ${m}`, await said(), []); }
     same("no fault in the page", t.errors, []);
+  },
+  async "a trigger under the noise: said on the channel and above the page, and set with one press"() {
+    const i = serve(), t = await open("under", {mock: i, path: "?mode=practice&quiet"}); await until("the quiet levels", () => t.js("online() && !!st.slots && pilots().every(p => st.detect?.seats[p.seat].floor != null)"));
+    const set = async (seat, lvl) => { await t.js(`command("cmd=slot&seat=${seat}&on=1&mhz=" + st.slots[${seat}].mhz + "&t=${lvl}")`); await until(`the level of ${seat}`, () => t.js(`st.slots[${seat}].t === ${lvl} && st.detect.seats[${seat}].exit === ${lvl} - st.detect.drop`)); };
+    const card = () => t.js(`alerts().filter(x => x.id === "under" || x.id === "unsure").map(x => [x.title, x.text.replace(/<[^>]*>/g, "")])`), word = seat => t.js(`(v => [v.word, v.say])(verdict(${seat}, trigOf(${seat})))`), quiet = seat => t.js(`st.detect.seats[${seat}].floor`), sent = () => t.js("SENT.filter(x => /cmd=slot/.test(x)).length");
+    await t.js(`{ const send = command; window.SENT = []; command = (body, ...more) => { SENT.push(body); return send(body, ...more); }; }`);
+    same("nothing at first", await card(), []); const was = await t.js("st.slots[2].t");
+    await set(0, await quiet(0) - 36); await set(1, await quiet(1) - 36); await t.js("SENT.length = 0");
+    same("above the page", await card(), [["No laps for 2 pilots", "The trigger is below the noise. Set levels"]]); await until("its card", () => t.js(`!!$("banner").querySelector("[data-act=setlevels]")`)); same("on the channel", await word(0), ["No laps", "Below the noise: no laps are counted."]); same("not on another", (await word(2))[0] !== "No laps", true);
+    await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?unsure=0,1`, {method: "POST"}); await until("the timer unsure too", () => t.js(`st.detect.seats[0].state === "unsure"`)); same("said once", (await card()).length, 1); same("and it says what is wrong", await word(0), ["No laps", "Below the noise: no laps are counted."]);
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=detect]')`)); await t.js(`document.querySelector('[data-goto=detect]').click()`);
+    const said = () => t.js(`renderDetect(), [...$("detbox").querySelectorAll(".unsure")].map(e => e.textContent.replace(/[\\d.]+ dB/, "N dB"))`), line = "Below the noise: no laps are counted. Set to +N dB"; same("in Detection", await said(), [line, line]);
+    await sleep(1500); same("nothing is set without a press", await sent(), 0);
+    await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?unsure=`, {method: "POST"}); await t.js(`$("banner").querySelector("[data-act=setlevels]").click()`); same("gone at once", await card(), []); await until("both set", () => t.js("[0, 1].every(s => st.slots[s].t - quietOf(s) > 300 && sigEdit[s] == null)")); same("one command for each", await sent(), 2); same("the others as they were", await t.js("st.slots[2].t"), was); same("and still gone", await card(), []);
+    await set(0, await quiet(0) + 60); same("over the noise, but its end is not", (await word(0))[0], "No laps"); await t.js(`command("cmd=detect&drop=16")`); await until("a shorter end", () => t.js("st.detect.drop === 16")); same("both over it", (await word(0))[0], "Too low");
+    await set(0, await quiet(0) - 36); same("under the noise again", await t.js("underNoise(0)"), true); await t.js("hist[0] = Array.from({length: 30}, () => ({at: performance.now(), v: 100})); 0"); same("the lower quiet level counts", await t.js("[quietOf(0), underNoise(0), quietFix(0)]"), [100, false, 484]); await t.js(`command("cmd=detect&drop=640")`); await until("a long way down", () => t.js("st.detect.drop === 640")); same("and the end still clears it", await t.js("[quietFix(0), underNoise(0, quietFix(0))]"), [868, false]); await t.js(`command("cmd=detect&drop=160")`); await until("back", () => t.js("st.detect.drop === 160"));
+    await set(1, await quiet(1) - 36); await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); same("not in Auto", await card(), []); same("no fault in the page", t.errors, []);
   },
   async "Auto: a first pass that comes late counts, and is not read out as if it were new"() {
     const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect"));
