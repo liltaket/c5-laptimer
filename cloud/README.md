@@ -21,20 +21,31 @@ Not deployed anywhere. `wrangler.jsonc` has no address, and publishes none.
 
 ## Putting it on an address
 
-The address must be in a zone of the Cloudflare account. Log in once with `npx wrangler login`.
+Everything goes through one command, which can only reach the account it is told. Log in once with `npx wrangler login`, and
+write by hand which account and address are meant, in `~/.config/c5-laptimer/cloud.json`:
 
 ```
-export CLOUDFLARE_ACCOUNT_ID=…
-npm run deploy -- laps.example.com             # check, deploy, then try the address with laps that are deleted after
-npm run deploy -- laps.example.com --close     # answers "closed", keeps everything; deploy again to open
-npx wrangler rollback                          # the version before
-npx wrangler delete                            # the server and everything stored, for good
+{"account": "<account id>", "name": "<the account's name>", "address": "c5-laptimer-cloud.<subdomain>.workers.dev"}
 ```
 
+```
+npm run deploy -- <account id>              # check, deploy, then try the address with laps that are deleted after
+npm run deploy -- <account id> --close      # answers "closed", keeps everything; deploy again to open
+npm run deploy -- <account id> --back       # the version before
+npm run deploy -- <account id> --remove     # the server and everything stored, for good; only in a terminal
+```
+
+- It shows the account's name and the address. It stops, with nothing done, if the id or the name is not the one in the file.
+- `--dry-run` with any of them changes nothing.
+- The subdomain is chosen once, under Workers in Cloudflare's dashboard, before the first deploy.
+- For a domain of its own, which must be a zone in the same account, write it as `address` and deploy.
+- **The address at workers.dev is never turned off.** Links and recovery links to it are out there, and one server answers at
+  every address with the same laps. So never change the account, its subdomain or the server's name after the first link.
 - The timer's page takes "closed" as a busy server: laps wait in the browser.
-- `rollback` cannot go back past a new entry in `migrations`, and never touches what is stored.
+- `--back` cannot go past a new entry in `migrations`, and never touches what is stored.
 - `node tools/live-check.mjs https://…` tries an address at any time. It takes one of the day's links.
-- On the paid plan, set a spending limit for Durable Objects first.
+- On the paid plan, set a spending limit for Durable Objects first. `limits.cpu_ms` works only there: the free plan refuses
+  the deploy, and stops at 10 ms anyway.
 
 ## For the timer's page
 
@@ -187,5 +198,6 @@ From one address, a minute: 5 new links, 90 requests, 60 connections (`wrangler.
 locations, and not exactly).
 
 **Not limited here:** the free plan also gives an account 100,000 requests a day, and one that is refused counts too. Only a
-rule in front of the Worker stops those: one rate-limiting rule for the zone, on `/api/`, by address, at most 10 in 10
-seconds. Two such addresses together still reach the ceiling.
+rule in front of the server stops those, and a rule needs a zone: at workers.dev there can be none. On a domain of its own it
+is one rate-limiting rule, on `/api/`, by address, at most 10 in 10 seconds. Two such addresses together still reach the
+ceiling, and the address at workers.dev is not behind it. So keep the server in an account with nothing else in it.
