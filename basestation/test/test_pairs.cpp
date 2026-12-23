@@ -1444,9 +1444,13 @@ static void savedLaps(unsigned loss) {
     // An older timer has none: said so, and nothing is asked.
     w.run(120000);
     CHECK(has(get(a, ""), "{\"saved\":{\"works\":true,\"laps\":0,\"all\":false,\"clearing\":false,\"area\":0,\"newest\":0}}"));
-    CHECK(has(post(a, "clear=5", 400), "does not answer"));
+    CHECK(has(post(a, "clear=5", 400), "the timer saves no laps"));
     t.laps = &store;
     t.notNow = 3;
+    // It says that it has them before they are read: how many are not known.
+    std::string why;
+    for (const uint32_t end = w.now + 60000; w.now < end && !has(why, "not read yet"); w.run(100)) why = post(a, "clear=5", 400);
+    CHECK(has(why, "the timer's laps are not read yet"));
     CHECK(until(a, "\"laps\":100,\"all\":true,\"clearing\":false,\"area\":41,", 300000));
     const std::string newest = get(a, "before=0");
     char text[80];
@@ -1476,6 +1480,7 @@ static void savedLaps(unsigned loss) {
     CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
     a.start(w.now);
     CHECK(has(get(a, ""), "\"laps\":21,\"all\":false") && has(get(a, "before=0"), "\"n\":121,"));
+    CHECK(has(post(a, "clear=5", 400), "does not answer"));
     CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
     // Whoever borrows it gets none of them, and cannot forget them either.
     Set& b = w.add();

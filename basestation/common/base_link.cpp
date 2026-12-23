@@ -1081,8 +1081,10 @@ int Link::clearSaved(const char* form, uint32_t nowMs, char* out, size_t cap, si
     if (lent_.on) return error("the timer is lent: take it back first", out, cap, len);
     if (borrowed()) return error("the timer is borrowed: only its owner may", out, cap, len);
     // The timer has them too, and would give them again.
-    if (!linkUp(nowMs) || !givesSaved_ || !savedArea_) return error("the timer does not answer, and it has them too", out, cap, len);
+    if (!linkUp(nowMs) || !haveStatus_) return error("the timer does not answer, and it has them too", out, cap, len);
+    if (!givesSaved_) return error("the timer saves no laps", out, cap, len);
     if (roundOn() || lapRFRace_) return error("a round is staged or runs: stop it first", out, cap, len);
+    if (copy_ && copy_->works() && !savedArea_) return error("the timer's laps are not read yet: try again in a minute", out, cap, len);
     if (!copy_ || (laps::Place)to > copy_->newest(savedArea_)) return error("clear=<newest> is newer than any here", out, cap, len);
     uint8_t a[gate::kClearSavedArgs];
     gate::clearSavedArgs(savedArea_, (laps::Place)to, a);
