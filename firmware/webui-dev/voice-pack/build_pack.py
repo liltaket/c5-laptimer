@@ -6,9 +6,8 @@ Each is one MP3 sprite and a JSON manifest of clip times, holding everything
 the page says: numbers, lap calls and race announcements. Numbers above 19 are
 composed from the tens and the ones. The start call, "In less than five.", is
 one recording for each number up to 10: a number put in afterwards is louder and
-higher. in_less, for the numbers above, is the start of in_less_5. Variable bit rate: the base station keeps
-the MP3 in 240 KiB (basestation/common/voice_flash.h; checked by
-basestation/test/test_voice_store.cpp).
+higher. in_less, for the numbers above, is the start of in_less_5. Variable bit rate: an MP3 over
+MAX_MP3 is refused, and the one there was stays.
 
 The models (<model>.onnx and .onnx.json) go in ~/.cache/piper-voices, from
 huggingface.co/rhasspy/piper-voices.
@@ -19,6 +18,7 @@ Usage:
 """
 import argparse
 import json
+import shutil
 import subprocess
 import tempfile
 import wave
@@ -30,6 +30,7 @@ from piper import PiperVoice
 OUT_DIR = Path(__file__).resolve().parent
 MODEL_DIR = Path.home() / ".cache" / "piper-voices"
 TENS = range(20, 100, 10)
+MAX_MP3 = 52 * 4096   # the base station's room for it, in flash blocks (basestation/common/voice_flash.h)
 
 VOICES = {
     "no": {
@@ -235,7 +236,12 @@ def build(vid: str, names: list[str], quality: float) -> None:
 
     out_mp3 = OUT_DIR / f"voice_{vid}.mp3"
     with tempfile.TemporaryDirectory() as td:
-        spans, dur, nbytes = encode_sprite(wavs, sr, quality, out_mp3, Path(td))
+        made = Path(td) / out_mp3.name
+        spans, dur, nbytes = encode_sprite(wavs, sr, quality, made, Path(td))
+        if nbytes > MAX_MP3:
+            raise SystemExit(f"{out_mp3.name} not written: {nbytes:,} B is {nbytes - MAX_MP3:,} more than the base station "
+                             f"keeps ({MAX_MP3:,}). Use fewer words or a higher --quality")
+        shutil.copyfile(made, out_mp3)
     if "in_less_5" in wavs:
         start = spans["in_less_5"][0]
         spans["in_less"] = [start, round(start + before_last_word(wavs["in_less_5"], sr) / sr, 3)]
@@ -254,7 +260,8 @@ def build(vid: str, names: list[str], quality: float) -> None:
         "clips": spans,
     }
     (OUT_DIR / f"voice_{vid}.json").write_text(json.dumps(manifest, separators=(",", ":"), ensure_ascii=False))
-    print(f"Wrote {out_mp3.name}: {nbytes:,} B ({nbytes/1024:.1f} KiB), {dur:.1f}s, {len(spans)} clips")
+    print(f"Wrote {out_mp3.name}: {nbytes:,} B ({nbytes/1024:.1f} KiB), {dur:.1f}s, {len(spans)} clips, "
+          f"{MAX_MP3 - nbytes:,} B left")
 
 
 def main() -> None:
