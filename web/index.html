@@ -1289,7 +1289,7 @@ async function checkPage(tries = 3) {
   catch (e) { console.warn(e); if (tries > 1) setTimeout(checkPage, 5000, tries - 1); }
 }
 async function refresh() {
-  const readWas = reading, first = !st, whose = follows;
+  const readWas = reading, first = !st, whose = follows, older = st?.older_coming;
   try {
     let s = await api(`/api/state?since=${next}`);
     if (s.run === run && whose !== follows) return;
@@ -1323,7 +1323,7 @@ async function refresh() {
     noteRounds(); keepSession(); giveBackMins();
     if (performance.now() - clockAt > CLOCK_EVERY_MS && !updating()) giveTime();
     if (gog !== null) syncGog(); else if (performance.now() > gogWait) askGog();
-    if (back) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
+    if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh);
   } catch (e) { if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
@@ -2562,8 +2562,8 @@ function renderTiming() {
   morph($("cols"), (sess ? ["", "Pilot", rankName, f.rank === "best" ? "Laps" : "Best lap", "Rounds", "Gap"] : ["", "Pilot", "This lap", "Last lap", "Best", "Average", "Total", "Gap"]).map(h => `<span>${h}</span>`).join(""));
   $("lbh").textContent = sess ? "Session" : rd ? roundName(rd, S) : "Leaderboard";
   const sub = sess ? RANK_SAY[f.rank] : rd ? `${cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`)}. ${rd.end_by === "laps" ? "Placed by who gets there first." : "Placed by laps, then by who got there first."}` : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "", off = !sess && !S.local && discarded(rd);
-  const cut = sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r) && isShort(r)) : rd && Number.isFinite(rd.start) && isShort(rd) ? [rd] : [];
-  morph($("lbsub"), `${cut.length ? `<b class="cut">${sess ? `Round ${cut.map(r => r.n).join(", ")}: some` : "Some"} passes did not reach this page, so laps may be too few.</b> ` : ""}${sess && lostRounds(S) ? `<b class="cut">${lostSayRounds(S)}</b> ` : ""}${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && !S.local && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
+  const cut = sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r) && isShort(r)) : rd && Number.isFinite(rd.start) && isShort(rd) ? [rd] : [], coming = !S.local && st?.older_coming && cut.some(r => r.short == null);   // coming: the dongle has started again and has the newest passes, so far
+  morph($("lbsub"), `${coming ? "Earlier passes are still being read. " : cut.length ? `<b class="cut">${sess ? `Round ${cut.map(r => r.n).join(", ")}: some` : "Some"} passes did not reach this page, so laps may be too few.</b> ` : ""}${sess && lostRounds(S) ? `<b class="cut">${lostSayRounds(S)}</b> ` : ""}${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && !S.local && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
   morph($("rtabs"), roundTabs(S));
   const tabs = $("rtabs").firstElementChild;   // many rounds scroll; the newest is in view
   if (tabs && tabs.dataset.n !== String(S.rounds.length)) { tabs.dataset.n = S.rounds.length; tabs.scrollLeft = tabs.scrollWidth; }

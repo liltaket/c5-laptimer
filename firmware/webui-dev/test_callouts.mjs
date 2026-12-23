@@ -916,6 +916,17 @@ const TESTS = {
     await set("scene=pending&older=0"); await until("the card", async () => /may have been added/.test(await text())); same("idle", (await pair()).step, "idle"); await press("again"); await until("added", async () => (await pair()).pending === null && (await pair()).timers.length === 2);
     await set("scene=one&fail=adding&why=the+pair+could+not+be+stored&find_s=1"); await press("search"); await press("blink", "0C0C0C0C"); await said("Same on the timer?"); await press("add"); await said("The timer did not say yes"); same("why it was not stored", /The pair could not be stored/.test(await t.js(`document.querySelector("#pair .mid").textContent`)), true); await t.js("closePair()"); await until("the same card", async () => /may have been added/.test(await text()));
   },
+  async "passes: while a dongle that has started again still reads the older ones, none is called lost"() {
+    let t; const i = serve("--gate"), path = "?mode=race&quiet", was = await open("older", {mock: i, path}), sub = () => t.js(`[$("lbsub").textContent, !!$("lbsub").querySelector(".cut")]`), n = () => t.js("passesFrom(0).length");
+    await until("the race", () => was.js("!!st.race")); await was.js(`command("cmd=start&delay=0")`); await until("a round with laps", () => was.js(`session().rounds.some(r => passesFrom(r.start).length > 8)`), 60000); const had = await was.js("passesFrom(0).length");
+    // A phone that opens the page for the first time: it has no passes of its own.
+    await fetch(`http://127.0.0.1:${MOCK + i}/mock/station?restart=1&reading=0&older_s=8`, {method: "POST"}); t = await open("older2", {mock: i, path});
+    await until("said as it is", async () => /^Earlier passes are still being read/.test((await sub())[0])); same("nothing lost, and fewer than before", [(await sub())[1], await n() < had], [false, true]);
+    await until("all of them", async () => await n() >= had); await until("nothing said", async () => !/Earlier|did not reach/.test((await sub())[0]));
+    // Read to the end, and some are gone for good.
+    await t.js(`{ const real = api; api = async (path, ...a) => { const r = await real(path, ...a); if (/state/.test(path) && window.OLDER != null) r.older_coming = OLDER; return r; }; window.OLDER = true; }`); await until("being read", () => t.js("st.older_coming === true")); await t.js(`passes.splice(passes.indexOf(passesFrom(shownRound(session()).start)[2]), 2); gapsOf = null; renderTiming()`);
+    same("not yet", await sub().then(([text, cut]) => [/^Earlier passes/.test(text), cut]), [true, false]); await t.js("OLDER = false"); await until("then said", async () => (await sub())[1]);
+  },
   async "pairing: a timer that is held already is paired again only after its old key is given up, and none past one that is pending"() {
     const {t, pair, set, said, press} = await tied("again", "again", "find_s=2"), text = () => t.js(`$("mytimers").textContent`), sent = async () => (await pair()).mock.map(x => [x.do, x.alone, x.id].filter(Boolean).join(" "));
     // Borrowed last week, and open for a loan again: one press.
