@@ -73,12 +73,21 @@ static const Bytes& theRecord() {
     return b;
 }
 struct NoStore : pairing::Store {   // an update stores nothing of a pair
-    bool save(const uint8_t*, size_t) override { return false; }
-    bool saveOwner(const char*) override { return true; }
-    bool erase() override { return false; }
+    bool save(pairing::Slot, const uint8_t*, size_t) override { return false; }
+    bool saveName(pairing::Slot, const char*) override { return true; }
+    bool keep() override { return false; }
+    bool erase(pairing::Slot) override { return true; }
 };
-struct NoKeep : base::Pairs::Keep {
-    bool save(base::Pairs::Slot, const uint8_t*, size_t) override { return false; }
+struct OnePair : base::Pairs::Keep {   // if the test is of a paired set
+    size_t load(unsigned place, uint8_t (&out)[base::Pairs::kStored]) override {
+        if (place || !paired) return 0;
+        memcpy(out, theRecord().data(), theRecord().size());
+        return sizeof out;
+    }
+    bool save(unsigned, const uint8_t*, size_t) override { return true; }
+    uint8_t loadUse() override { return 0; }
+    bool saveUse(uint8_t) override { return true; }
+    void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) override { name[0] = 0; }
     bool saveOwner(const char*) override { return false; }
 };
 static void random(uint8_t* out, size_t n) {
@@ -168,10 +177,12 @@ struct Timer {
         flash.image = image;
         start(false, 0);
     }
+    bool isBorrowed = false;   // the base station here is not its owner's
     void start(bool updateMode, uint32_t now) {
         station.reset(new gate::Station(gate::kDefaultNet, bootNo));
         keeper.reset(new pairing::Keeper(kId, gate::kDefaultNet, random, store));
-        if (paired) keeper->begin(theRecord().data(), theRecord().size(), "", false);
+        const pairing::Keeper::Stored theirs{theRecord().data(), theRecord().size(), "", false}, broken{theRecord().data(), 1, "", false};
+        if (paired) keeper->begin(isBorrowed ? broken : theirs, isBorrowed ? theirs : pairing::Keeper::Stored());
         device.reset();   // frees the old ring first
         device.reset(new ota::Device(flash, key));
         state = gate::State();
@@ -209,12 +220,13 @@ struct Timer {
         switch (keeper->open(data, n, plain, &m, pairing::No::None, device->updateMode(), now)) {
         case pairing::Keeper::Got::Send: memcpy(out, plain, m); return m;
         case pairing::Keeper::Got::Packet: break;
+        case pairing::Keeper::Got::Call:
         case pairing::Keeper::Got::Nothing: return 0;
         }
         n = plainAnswer(plain, m, reply, now);
         return n ? keeper->close(reply, n, out, sx::kMaxPayload) : 0;
     }
-    uint32_t khz() const { return pairing::khz(keeper->channel(device->updateMode() || device->onTrial())); }
+    uint32_t khz(uint32_t now) { return pairing::khz(keeper->channel(device->updateMode() || device->onTrial(), now)); }
     size_t plainAnswer(const uint8_t* data, size_t n, uint8_t* out, uint32_t now) {
         state.nowMs = now;
         state.race = flash.racing ? gate::kRaceRunning : gate::kRaceStopped;
@@ -255,7 +267,7 @@ struct Air {
     };
     base::Link link;
     base::Updater updater;
-    NoKeep keep;
+    OnePair keep;
     base::Pairs pairs{link, random, keep};
     Timer& timer;
     uint32_t modemKhz = 0, wantKhz = 0, timerKhz = 0;   // where each radio is
@@ -284,7 +296,7 @@ struct Air {
 
     explicit Air(Timer& t) : updater(link, key), timer(t) {
         link.setModem("c5-gate-modem 6 (sx1280)");
-        if (paired) pairs.begin(theRecord().data(), theRecord().size(), nullptr, 0, "", now);
+        pairs.begin(now);
         modemKhz = pairs.khz(false, false, false, now);
         store.b = package;
     }
@@ -297,7 +309,7 @@ struct Air {
         timer.state.nowMs = now;
         bool timerUp = now >= timer.downUntil;
         // The timer's radio follows between its packets, the modem likewise.
-        if (!up.on) timerKhz = timer.khz();
+        if (!up.on) timerKhz = timer.khz(now);
         if (!modemSwitching && !down.on && uart.empty() && !sentOwed) wantKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(), updater.moving(now), now);
         if ((!(updater.modemWanted() == modem) || wantKhz != modemKhz) && !modemSwitching && !down.on && uart.empty()) {
             modemSwitching = true;
@@ -625,6 +637,19 @@ static void testRefusals() {
         a.runUpdate(60000);
         CHECK(a.updater.step() == base::Updater::Step::Failed && strstr(a.updater.error(), "race"));
         CHECK(t.boots == 1 && t.flash.kept.empty());
+    }
+    // Borrowed: only its owner's base station updates it.
+    if (paired) {
+        Timer t(620);
+        t.isBorrowed = true;
+        t.start(false, 0);
+        Air a(t);
+        const char* why = nullptr;
+        CHECK(a.updater.load(&a.store, &why));
+        for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
+        CHECK(a.link.linkUp(a.now) && a.link.borrowed() && !a.updater.start(a.now, &why) && strstr(why, "borrowed"));
+        for (uint32_t end = a.now + 5000; a.now < end;) a.step();
+        CHECK(a.link.otaKnown() && !a.updater.active());   // what it runs is known all the same
     }
     // LiveTime runs a race at this base station: refused with that reason.
     {

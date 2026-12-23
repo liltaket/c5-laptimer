@@ -64,7 +64,7 @@ done
     src/ota_device.cpp src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c \
     test/third_party/miniz/miniz_tinfl.c test/test_lora_task.cpp -o "$out/test_lora_task"
 # A pair in the settings storage, at both ends (test/nvs_stub.h).
-for h in bootloader_random.h esp_log.h esp_mac.h esp_random.h esp_rom_sys.h esp_system.h nvs.h; do
+for h in bootloader_random.h esp_log.h esp_mac.h esp_random.h esp_rom_sys.h nvs.h; do
     mkdir -p "$out/nvs"
     echo '#include "nvs_stub.h"' > "$out/nvs/$h"
 done

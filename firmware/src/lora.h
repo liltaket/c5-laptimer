@@ -29,20 +29,21 @@ void snapshot(hw::Lora& out);
 
 // Being paired (keeper.h), for the page and the lights. Never the key.
 struct Paired {
-    pairing::Keeper::Is is = pairing::Keeper::Is::Unpaired;
+    pairing::Keeper::Is is = pairing::Keeper::Is::Unowned;
     pairing::Keeper::Look look = pairing::Keeper::Look::None;
     pairing::Row row;         // with Look::Row
-    char owner[pairing::kOwnerBytes + 1] = "";
+    char owner[pairing::kOwnerBytes + 1] = "", borrower[pairing::kOwnerBytes + 1] = "";
+    bool kept = false, lent = false;
+    unsigned made = 0;   // pairs since the start
     uint32_t id = 0, khz = 0;   // khz: where the radio is
-    uint32_t openLeftMs = 0, unlockedLeftMs = 0, rowLeftMs = 0;
+    uint32_t openLeftMs = 0, rowLeftMs = 0;
 };
 // False, and out as it starts, while the radio's task is not up.
 bool paired(Paired& out);
-// Null, or why somebody with a cable may not install firmware now: the timer
-// is somebody's (keeper.h).
-const char* cableMayNot();
-// From the timer's own page. Null, or why not.
-const char* forgetPair();
+// From the timer's own page (keeper.h: openUp, shut, keep, remove). Null, or
+// why not.
+enum class Pair : uint8_t { Open, Close, Keep, Remove };
+const char* pairFromPage(Pair what);
 
 struct TxTest {
     bool ok = false;

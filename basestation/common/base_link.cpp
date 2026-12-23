@@ -72,6 +72,9 @@ void Link::setModulation(const air::Modulation& m) {
 
 void Link::pair(const seal::Pair& p, seal::Random random) {
     seal_.pair(p, random);
+    ++timerNo_;
+    lent_ = Lent();
+    taking_ = false;
     forgetTimer();
     turns().forget(place_);
     place_ = p.net;
@@ -83,15 +86,52 @@ void Link::pair(const seal::Pair& p, seal::Random random) {
 void Link::forgetTimer() {
     while (cmdCount_) giveUp(0);
     passesFromStart();
+    forgetStart();
     boot_ = 0;
-    haveStatus_ = haveOffset_ = false;
+    race_ = gate::kRaceStopped;
+    ota_ = ota::Info();
+    otaBoot_ = 0;
     awaiting_ = false;
     turns().dropped(place_);
     silent_ = 0;
 }
 
+// All that is known of the timer's start before.
+void Link::forgetStart() {
+    lastId_ = 0;
+    memset(done_, 0, sizeof done_);
+    refusedSeen_ = 0;
+    slotPages_ = slotsStale_ = 0;
+    olderKept_ = false;
+    haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveHeard_ = haveUpSnr_ = false;
+    haveRace_ = haveFormat_ = needHeader_ = false;
+    raceSum_ = syncedSum_ = fetchingSum_ = 0;
+    pendRoundsCount_ = heldRounds_ = 0;
+    pendHave_ = 0;
+    detectSum_ = detectRead_ = detectPend_ = detectPages_ = 0;
+    find_ = find::View();
+    followFind_ = false;
+    dirCount_ = dirNext_ = 0;
+}
+
+// What this one held is over: the timer's next rounds and passes are theirs.
+void Link::heardLent(const gate::Reply& r, uint32_t nowMs) {
+    if (!lent_.on) forgetTimer();
+    awaiting_ = resync_ = false;   // no command waits for it
+    endMs_ = nowMs;
+    turns().ended(place_, true, nowMs);
+    silent_ = 0;
+    lent_.on = true;
+    lent_.round = r.race != gate::kRaceStopped;
+    lent_.atMs = nowMs;
+    memcpy(lent_.to, r.lentTo, sizeof lent_.to);
+}
+
 void Link::unpair() {
     seal_.unpair();
+    ++timerNo_;
+    lent_ = Lent();
+    taking_ = false;
     forgetTimer();
     turns().forget(place_);
     place_ = net_;
@@ -188,7 +228,6 @@ const char* pageCommand(unsigned c) {
     case gate::kCmdRestart: return "the restart";
     case gate::kCmdFind: return "the search for a channel";
     case gate::kCmdUnpair: return "forgetting the pair";
-    case gate::kCmdUnlock: return "unlocking it";
     case gate::kCmdOwner: return "the owner's name";
     default: return "a command";
     }
@@ -413,10 +452,14 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
 
     // The next poll as soon as the last is answered or given up; slower
     // while idle (a command still at once), and while no timer answers.
+    // Beside others a lost poll is most often one that met theirs.
     const unsigned others = turns().others(nowMs);
-    const uint32_t gap = resync_ || helloNow_ || (others && silent_ && silent_ < kAskInTurn) ? kPollGapMs
-                         : !linkUp(nowMs) ? (seeking_ ? kSeekGapMs : searchMs_)
-                         : busy(nowMs) || cmdCount_ ? kPollGapMs : kIdleGapMs + others * kCrowdMs;
+    const uint32_t gap = resync_ || helloNow_ || taking_                 ? kPollGapMs
+                         : lent_.on                                      ? (silent_ ? kSeekGapMs : kLentGapMs)
+                         : others && silent_ && silent_ < kAskInTurn     ? kPollGapMs
+                         : !linkUp(nowMs)                                ? (seeking_ ? kSeekGapMs : searchMs_)
+                         : busy(nowMs) || cmdCount_                      ? kPollGapMs
+                                                                         : kIdleGapMs + others * kCrowdMs;
     if (polls_ && nowMs - endMs_ < gap) return 0;
     if (!turns().mine(place_, nowMs)) return 0;
 
@@ -439,8 +482,12 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     p.boot = fromStart_ ? 0 : boot_;
     p.ack = lastId_;
     // Commands wait for the first reply: it tells which sequence numbers the
-    // timer has already used.
-    if (cmdCount_ && boot_ && !resync_) {
+    // timer has already used. Taking it back does not: no matter if this is
+    // the number of the last one it has had.
+    if (taking_) {
+        p.cmdSeq = nextSeq_;
+        p.cmd = gate::kCmdTake;
+    } else if (cmdCount_ && boot_ && !resync_) {
         Cmd& c = cmds_[0];
         if (!c.seq) {
             // Not the number the timer names in its last refusal, which
@@ -549,6 +596,9 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     gate::Reply r;
     if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_)
         return hearOthers(data, n, nowMs);
+    if (r.type == lorapkt::kTypeGateLent) return heardLent(r, nowMs);
+    lent_ = Lent();
+    taking_ = false;
     silent_ = 0;
     turns().ended(place_, true, nowMs);
     if (awaiting_) {
@@ -571,27 +621,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         // moment on the old clock is not for this one.
         passesFrom1_ = boot_ != 0;
         boot_ = r.boot;
-        lastId_ = 0;
-        memset(done_, 0, sizeof done_);
-        refusedSeen_ = 0;
-        slotPages_ = slotsStale_ = 0;
-        olderKept_ = false;
         bootAtMs_ = nowMs;
-        haveStatus_ = false;
-        haveLevels_ = false;
-        havePower_ = false;
-        haveSaving_ = false;
-        haveOffset_ = false;
-        haveHeard_ = false;
-        haveUpSnr_ = false;
-        haveRace_ = haveFormat_ = needHeader_ = false;
-        raceSum_ = syncedSum_ = fetchingSum_ = 0;
-        pendRoundsCount_ = heldRounds_ = 0;
-        pendHave_ = 0;
-        detectSum_ = detectRead_ = detectPend_ = detectPages_ = 0;
-        find_ = find::View();
-        followFind_ = false;
-        dirCount_ = dirNext_ = 0;
+        forgetStart();
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         unsigned kept = 0;
         for (unsigned i = 0; i < cmdCount_; ++i) {
@@ -762,9 +793,8 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     if (n) memcpy(q.args, args, n);
     q.queuedMs = nowMs;
     // The link's own reads are asked again anyway, and would hold up the rest.
-    // Unlocking lets others in, so not late either.
     const bool reads = c == gate::kCmdGetSlots || c == gate::kCmdGetRace || c == gate::kCmdGetDetect || c == gate::kCmdGetFind;
-    const uint32_t expire = reads || c == gate::kCmdRaceStart || c == gate::kCmdUnpair || c == gate::kCmdUnlock || gate::otaCmd(c) ? kCmdExpireMs : kCmdPatienceMs;
+    const uint32_t expire = reads || c == gate::kCmdRaceStart || c == gate::kCmdUnpair || gate::otaCmd(c) ? kCmdExpireMs : kCmdPatienceMs;
     q.lifeMs = leftMs < expire ? leftMs : expire;
     q.page = page;
     q.told = false;
@@ -797,6 +827,7 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
     char name[12];
     if (!formText(form, "cmd", name, sizeof name)) return error("need cmd", out, cap, len);
     if (updating_) return error("the timer's firmware is being updated", out, cap, len);
+    if (lent_.on) return error("the timer is lent: take it back first", out, cap, len);
     bool ok;
     if (!strcmp(name, "start")) {
         long delay = -1, final = 0, laps = 0;

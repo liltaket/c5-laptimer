@@ -65,7 +65,6 @@
 #include "pairs.h"
 #include "../../../firmware/src/origin.h"
 #include "../../../firmware/src/rng.h"
-#include "../../../firmware/src/third_party/monocypher/monocypher.h"
 #include "self_flash.h"
 #include "self_turn.h"
 #include "status_led.h"
@@ -668,13 +667,7 @@ void setup() {
     goggles::Settings kept;
     size_t keptSize = prefs.isKey(kGogglesKey) ? prefs.getBytes(kGogglesKey, &kept, sizeof kept) : 0;
     if (prefs.isKey(kGogglesKey) && !laps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
-    uint8_t pair[pairing::kRecordBytes] = {}, pending[pairing::kRecordBytes] = {};
-    char owner[pairing::kOwnerBytes + 1];
-    pairStore.loadOwner(owner);
-    const size_t pairSize = pairStore.load(base::Pairs::Slot::Pair, pair);
-    pairs.begin(pair, pairSize, pending, pairStore.load(base::Pairs::Slot::Pending, pending), owner, millis());
-    crypto_wipe(pair, sizeof pair);
-    crypto_wipe(pending, sizeof pending);
+    pairs.begin(millis());
     lastStart::begin();
     goggleRadio::begin(nextForGoggles);
     // The network stack, which the web server needs whether or not the Wi-Fi

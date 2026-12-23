@@ -642,6 +642,25 @@ static void testRace() {
     CHECK(!decodeReply(pkt, r));
 }
 
+// Who borrows a timer, as its owner's base station hears it.
+static void testLent() {
+    uint8_t out[sx::kMaxPayload];
+    lorapkt::Packet pkt;
+    for (const char* name : {"", "Alex", "123456789012345678901234", "1234567890123456789012345"}) {
+        const size_t n = encodeLent(kDefaultNet, 77, kRaceRunning, name, 5, out, sizeof out);
+        Reply r;
+        CHECK(n && n <= kLongestReply && lorapkt::decode(out, n, pkt) && decodeReply(pkt, r));
+        CHECK(r.type == lorapkt::kTypeGateLent && r.net == kDefaultNet && r.boot == 77 && r.race == kRaceRunning && !r.cmdAck);
+        CHECK(!strncmp(r.lentTo, name, kLentName) && strlen(r.lentTo) <= kLentName);
+    }
+    Reply r;
+    pkt.len = 6 + kLentName + 1;   // a longer name than there is
+    CHECK(!decodeReply(pkt, r));
+    pkt.len = 5;
+    CHECK(!decodeReply(pkt, r));
+    for (int k = 0; k <= (int)Refusal::Borrowed; ++k) CHECK(k == 0 || strlen(refusalText((Refusal)k)) > 4);
+}
+
 int main() {
     testRoundTrip();
     testPassesAckAndResend();
@@ -657,6 +676,7 @@ int main() {
     testGps();
     testRefused();
     testRace();
+    testLent();
     printf("test_gate_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

@@ -186,6 +186,8 @@ bool Updater::modemOk() const {
 bool Updater::start(uint32_t nowMs, const char** why) {
     if (active()) return *why = "an update is running", false;
     if (!store_) return *why = "no package loaded", false;
+    if (link_.lent().on) return *why = "the timer is lent: take it back first", false;
+    if (link_.borrowed()) return *why = "the timer is borrowed: only its owner's base station updates it", false;
     if (!link_.linkUp(nowMs) && !link_.heardWithin(nowMs, kStartHeardMs)) return *why = "no link to the timer", false;
     if (!modemOk()) return *why = "the base station's modem is too old for updates: flash it", false;
     if (held_) {
@@ -474,6 +476,13 @@ void Updater::sendStep(uint32_t nowMs) {
 }
 
 void Updater::tick(uint32_t nowMs) {
+    if (timerNo_ != link_.timerNo()) {   // another timer, which may be at its same start
+        timerNo_ = link_.timerNo();
+        if (active()) fail(nowMs, "the base station follows another timer now");
+        endHold(nowMs);
+        abortOwed_ = false;
+        peekedBoot_ = trialBoot_ = 0;
+    }
     if (active() || held_) tookPart_ = true, partMs_ = nowMs;
     // The link polls again once the modem is back on the link's modulation.
     if (!onAir_ && link_.paused() && modemHas_ == want_) link_.pause(false);
@@ -583,7 +592,7 @@ void Updater::tick(uint32_t nowMs) {
             abortOwed_ = false;
         else if (link_.linkUp(nowMs) && !link_.pendingCommands() && nowMs - askMs_ >= kAbortAgainMs)
             ask(gate::kCmdOtaAbort, nullptr, 0, nowMs);
-    } else if (link_.otaReplies() && link_.otaBoot() == link_.boot() && i.updateMode) {
+    } else if (link_.otaKnown() && i.updateMode) {
         // This base station restarted during an update: the timer would wait
         // for it until its own time limit, and time nothing.
         log(nowMs, "timer in update mode from before: told to leave it");
@@ -766,7 +775,7 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
         j.add("null,");
     }
     j.add("\"timer\":");
-    if (link_.otaReplies() && link_.otaBoot() == link_.boot()) {
+    if (link_.otaKnown()) {
         const ota::Info& i = link_.otaInfo();
         hex(i.id, ota::kIdBytes, id);
         char version[ota::kInfoVersion + 1];

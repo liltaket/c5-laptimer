@@ -92,16 +92,35 @@ in [`common/modem_frame.h`](common/modem_frame.h).
 
 A timer fresh from the bench answers every base station, and anyone near can
 start its races. Paired, it hears one base station only, and that one only
-this timer.
+the timers it is paired with. The first base station a timer is paired with
+owns it. With any other it is borrowed, until its owner takes it back or it is
+given back.
 
-- **Pairing.** Plug the timer's cable in: it can be paired for the next ten
-  minutes. `POST /api/pair do=find` lists the timers near, for 30 s.
-  `do=blink&id=` picks four colours (red, yellow, blue, white), shown in
-  `GET /api/pair` and on that timer's ring. If they are the same, `do=add`
-  within 20 s makes the two a pair, but not before the ring has shown all
-  four once, 5 s. Somebody in between would show as other colours, all but
-  1 time in 256. A try that nobody could compare holds the next one off for
-  50 s.
+- **The first pairing.** Plug the timer's cable in, for its lights.
+  `POST /api/pair do=find` lists the timers near, for 30 s. `do=blink&id=`
+  picks four colours (red, yellow, blue, white), shown in `GET /api/pair` and
+  on that timer's ring. If they are the same, `do=add` within 20 s makes the
+  two a pair, but not before the ring has shown all four once, 5 s. Somebody
+  in between would show as other colours, all but 1 time in 256. A try that
+  nobody could compare holds the next one off for 90 s.
+- **Keep this owner.** The timer cannot tell its owner from somebody else who
+  pairs first. So its own page can remove the owner (`POST /api/pair
+  do=remove` on the timer) until it has once been told `do=keep`. After that
+  only the owner's base station can.
+- **Lending it.** `do=open` on the timer's own page opens it for one more
+  pairing, for ten minutes at most. The page shows the colours too, for 60 s,
+  so it works with dark lights. That base station then runs races and
+  changes settings as the owner's does, but does not update the timer. It
+  takes the place of a borrower before it.
+- **Taking it back.** `do=take` on the owner's base station, also during a
+  round. A lent timer listens there for 0.8 s in every ten, so it takes about
+  10 s, up to a minute on a poor link. Meanwhile `lent` says who has it.
+  `do=forget` on the borrower's gives it back.
+- **The cable is the whole network.** Whoever can open the timer's own page
+  can lend it out, and remove an owner who is not kept. On a shared network
+  that is everybody on it.
+- **Several timers.** A base station holds eight, its own and borrowed, and
+  follows the one chosen with `do=use&id=`.
 - **The key.** Both ends make it together (`../firmware/src/pairing.h`:
   X25519), and it is in no log and no answer. Every packet has a tag made with
   it (`../firmware/src/seal.h`), so nobody else can send a command, change one
@@ -120,20 +139,17 @@ this timer.
   what is on its way, and what was not confirmed (`cmd` in `/api/state`).
 - **The owner's name.** `do=owner&name=` gives the timer a name of up to 24
   bytes, "" for none. It is sent openly: whoever searches sees whose timer it is.
-- **A timer with an owner stays theirs.** Nobody else can add it. Its own page
-  forgets the pair, and takes new firmware over the network, only for ten
-  minutes after `do=unlock` here.
 - `do=forget` ends the pair at both ends. `alone=1` ends it here only, for a
   timer that is gone.
-- **A base station that is gone.** With a battery in the timer, put its USB
-  plug in, out and in again within 20 s: it forgets the pair. The plug is
-  inside the case.
+- **A base station that is gone.** An owner who is not kept is removed on the
+  timer's page. A kept one stays until the timer's storage is erased over the
+  USB plug inside the case, but the timer can be lent to the new base station.
 - **Add without an answer.** The base station keeps the key as `pending`,
   since the timer may have stored it. `do=add` tries again, and
   `do=cancel&alone=1` gives it up.
 - No pairing during a round, during an update or while either end's new
-  image is on trial, nor while the timer runs on its battery. A timer whose base station
-  polls it without pause may not be found by another one.
+  image is on trial. A timer whose base station polls it without pause may not
+  be found by another one.
 
 Tested on a PC with the code of both ends, not on the hardware yet.
 

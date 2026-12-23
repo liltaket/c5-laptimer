@@ -51,6 +51,9 @@
 //                (View::n), seconds left, signals (0-2), then 2 x {MHz (2),
 //                dB}, the strongest first
 //   kTypeIdle:   nothing more
+//   kTypeGateLent: the reply to its owner while somebody borrows the timer:
+//                their name, up to kLentName bytes. cmdAck is 0: the
+//                commands are theirs
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF
 //                the session's number, state (racelogic::State), format
@@ -141,9 +144,9 @@ enum Cmd : uint8_t {
     kCmdRestart = 15,    // restart normally; refused while a race runs or passes wait
     kCmdFind = 16,       // 1 starts the search for a channel, 0 ends it (channel_finder.h); refused during a race
     kCmdGetFind = 17,    // the reply is kTypeGateFind, after waiting passes
-    kCmdUnpair = 18,     // forget the pair once this is answered (keeper.h); not done, so asked again, during a round
-    kCmdUnlock = 19,     // for a while somebody with a cable may forget the pair and install firmware (keeper.h)
-    kCmdOwner = 20,      // the owner's name (0 to pairing::kOwnerBytes bytes); saved
+    kCmdUnpair = 18,     // forget this pair once this is answered (keeper.h): its owner's, or a loan given back; not done, so asked again, during a round
+    kCmdTake = 19,       // its owner takes the timer back from the one who borrows it (keeper.h); nothing to do if nobody does
+    kCmdOwner = 20,      // the name of whoever has this base station (0 to pairing::kOwnerBytes bytes); saved
     kCmdLast = kCmdOwner,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
@@ -170,6 +173,7 @@ enum class Refusal : uint8_t {
     Failed,          // it did not work: may do so later
     AnotherRound,    // a stop, and another round is staged or runs than the one it names
     NotTuned,        // a calibration, and pass detection is not in mode tuned
+    Borrowed,        // only its owner may (keeper.h)
 };
 const char* refusalText(Refusal r);
 
@@ -230,6 +234,9 @@ detect::SeatView seatView(const DetectSeat& s);
 // Whether b says something a page should hear of: a setting, a calibration
 // step, or a level more than 1 dB away.
 bool detectDiffers(const Detect& a, const Detect& b);
+
+// The name in a kTypeGateLent, at most (pairing::kOwnerBytes).
+constexpr size_t kLentName = 24;
 
 // What the timer reports; filled by the caller for each reply.
 struct State {
@@ -304,6 +311,8 @@ struct Reply {
     Slot slots[kSlotsPerReply];
     // kTypeGateOta
     ota::Info ota;
+    // kTypeGateLent: who borrows it, by the name they gave, "" without one
+    char lentTo[kLentName + 1] = "";
     // kTypeGateRace: the session (first kRaceHeader) or rounds from index first
     uint8_t session = 0;
     racelogic::State raceState = racelogic::State::Idle;
@@ -318,6 +327,7 @@ size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap);
 // False for a packet that is not a reply of this format.
 bool decodeReply(const lorapkt::Packet& in, Reply& out);
 // Timer side.
+size_t encodeLent(uint16_t net, uint16_t boot, uint8_t race, const char* to, uint16_t seq, uint8_t* out, size_t cap);
 bool decodePoll(const lorapkt::Packet& in, Poll& out);
 
 struct SetSlot {

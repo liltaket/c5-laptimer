@@ -3,11 +3,11 @@
 //
 //   kTypePairFind   base -> all: room for answers, the timers heard already
 //   kTypePairHere   timer -> base, after a random wait: its number, whether it
-//                   can be paired now, and its owner's name if it has one
+//                   can be paired now and has an owner, and their name
 //   kTypePairStart  base -> timer: the hash of the base station's public key
 //   kTypePairKey    timer -> base: the timer's public key
 //   kTypePairOpen   base -> timer: the public key the hash was of
-//   kTypePairRow    timer -> base: it shows the row of colours
+//   kTypePairRow    timer -> base: it shows the row of colours, for so many seconds
 //   kTypePairAdd    base -> timer: keep the key; the channel from now on
 //   kTypePairDone   timer -> base: kept
 //   kTypePairNo     timer -> base: not now, and why
@@ -27,9 +27,8 @@
 // every row that does not fit. The person compares the rows before they press
 // Add, and an Add before the row was shown once through counts for nothing.
 //
-// The timer cannot tell its owner from somebody else who comes first. That
-// is why it can be paired only for a while after its power came on
-// (keeper.h).
+// The timer cannot tell its owner from somebody else who comes first: whoever
+// has it in their hands can (keeper.h).
 //
 // Add leaves neither end behind: the base station stores the pair, then
 // repeats Add until the timer has stored it too and says so. The timer
@@ -52,9 +51,10 @@ namespace pairing {
 constexpr uint32_t kEveryMs = 10000;       // from one exchange to the next
 constexpr uint32_t kExchangeMs = 15000;    // for the base station's key after its hash: as long as that one tries
 constexpr uint32_t kTurnMs = 5000;         // the lights are to show the whole row once in this time
-constexpr uint32_t kUnseenMs = 50000;      // from an exchange whose row was not to be seen to the next
-constexpr uint32_t kRowMs = 20000;         // the row on the page
-constexpr uint32_t kAddMs = 35000;         // a timer waits for Add, longer than the page shows the row
+constexpr uint32_t kUnseenMs = 90000;      // from an exchange whose row was not to be seen to the next
+constexpr uint32_t kRowMs = 20000;         // the row can be compared
+constexpr uint32_t kRowPageMs = 60000;     // from page to page, on computers that may be apart
+constexpr uint32_t kAddMoreMs = 15000;     // a timer waits for Add longer than the row is shown
 constexpr unsigned kFound = 8;             // timers in one search
 constexpr unsigned kAnswers = 5;           // rooms for answers after one kTypePairFind
 constexpr uint32_t kAnswerMs = 190;        // one answer's, longer than it takes with the longest name
@@ -62,7 +62,6 @@ constexpr uint32_t kHereMs = 2000;         // from one answer of a timer to the 
 constexpr uint32_t kFindMs = 30000;        // a search ends by itself: the link is silent meanwhile
 constexpr unsigned kChannels = 4;          // 0: everybody's (pair_record.h)
 constexpr size_t kOwnerBytes = 24;         // an owner's name, UTF-8
-constexpr uint32_t kUnlockMs = 10 * 60 * 1000;   // the timer's own page may do more for so long (keeper.h)
 
 // One in the row. No green: many cannot tell it from red.
 enum class Colour : uint8_t { Red, Yellow, Blue, White };
@@ -88,12 +87,11 @@ bool goodName(const char* name);
 // Why a timer cannot be paired now.
 enum class No : uint8_t {
     None,
-    Paired,
+    Paired,   // it has an owner, and nobody has opened it for a borrower
     Round,
     Trial,
     Storage,
     Dark,     // its lights have no power to show the row
-    Closed,   // too long after its power came on
     Busy,     // it shows a row to another base station
     Soon,     // kUnseenMs are not over
 };
@@ -118,9 +116,11 @@ public:
         Store,       // store pair() and channel(), then stored()
     };
     // A packet heard. kept: the pair this timer holds and its channel, or
-    // null; owner: its owner's name, or ""; no: whether it may be paired now.
-    // What to send comes from send().
-    Event hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8_t keptChannel, const char* owner, No no, uint32_t nowMs);
+    // null; owned: it has an owner, with this name or ""; no: whether it may be
+    // paired now; rowMs: how long a new row is shown. What to send comes from
+    // send().
+    Event hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8_t keptChannel, bool owned, const char* owner, No no,
+               uint32_t rowMs, uint32_t nowMs);
     // After Event::Store: whether the pair is stored, which the base station is told.
     void stored(bool ok, uint32_t nowMs);
     // Often: an answer that is due, its size or 0. *event: Abandoned, or None.
@@ -129,10 +129,10 @@ public:
     const seal::Pair& pair() const { return result_.pair; }
     uint8_t channel() const { return channel_; }
     // Whether an exchange is going on; how long its row is still to be seen,
-    // as long as on the page. Add may come a little later.
+    // as long as at the base station. Add may come a little later.
     bool busy() const { return step_ != Step::Idle; }
     uint32_t rowLeftMs(uint32_t nowMs) const {
-        return step_ == Step::Shown && nowMs - shownMs_ < kRowMs ? kRowMs - (nowMs - shownMs_) : 0;
+        return step_ == Step::Shown && nowMs - shownMs_ < rowForMs_ ? rowForMs_ - (nowMs - shownMs_) : 0;
     }
     bool waits() const { return answerLen_; }   // an answer is still to go
     // An exchange going on is over and its key gone.
@@ -145,7 +145,7 @@ private:
     Step step_ = Step::Idle;
     uint32_t startMs_ = 0;   // of the last exchange; the timer's own start counts as one
     uint32_t nextMs_ = kEveryMs;   // from it to the next
-    uint32_t shownMs_ = 0;
+    uint32_t shownMs_ = 0, rowForMs_ = 0;
     uint32_t hereMs_ = 0 - kHereMs;
     uint8_t hash_[32] = {}, secret_[32] = {}, public_[32] = {};
     Result result_;
@@ -157,12 +157,13 @@ private:
         return nowMs - startMs_ < nextMs_ && nextMs_ - (nowMs - startMs_) > kEveryMs ? No::Soon : No::None;
     }
     void say(uint8_t type, const uint8_t* body, size_t n, uint32_t atMs);
-    void sayTagged(uint8_t type, const uint8_t (&key)[seal::kKeyBytes], uint32_t atMs);
+    void sayTagged(uint8_t type, uint8_t what, const uint8_t (&key)[seal::kKeyBytes], uint32_t atMs);
 };
 
 struct Found {
     uint32_t id = 0;
     No no = No::None;
+    bool owned = false;     // to be borrowed, if at all
     char owner[kOwnerBytes + 1] = "";   // whatever the timer says: goodName(), but not proved
     float rssi = 0;
 };
@@ -176,7 +177,7 @@ public:
         Idle,        // after a search with what it found
         Finding,     // kFindMs at most
         Exchanging,
-        Row,         // row() until answered with add() or stop(), kRowMs at most
+        Row,         // row() until answered with add() or stop(), or its time is over
         Adding,      // until the timer has it, or stop()
         Added,
         Failed,      // why()
@@ -213,7 +214,7 @@ public:
     const Row& row() const { return result_.row; }
     const seal::Pair& pair() const { return result_.pair; }
     uint32_t rowLeftMs(uint32_t nowMs) const {
-        return state_ == State::Row && nowMs - rowMs_ < kRowMs ? kRowMs - (nowMs - rowMs_) : 0;
+        return state_ == State::Row && nowMs - rowMs_ < rowForMs_ ? rowForMs_ - (nowMs - rowMs_) : 0;
     }
 
 private:
@@ -223,7 +224,7 @@ private:
     static constexpr unsigned kCancels = 3;
     static constexpr uint32_t kCancelMs = 20;   // from one to the next
     static constexpr uint32_t kTryMs = kExchangeMs;   // for one exchange
-    static_assert(kTryMs > kEveryMs && kUnseenMs >= kTryMs + kRowMs + kExchangeMs);
+    static_assert(kTryMs > kEveryMs && kUnseenMs >= kTryMs + kRowPageMs + kExchangeMs);
     seal::Random random_;
     State state_ = State::Idle;
     Why why_ = Why::None;
@@ -236,7 +237,7 @@ private:
     bool sending_ = false, left_ = false;   // a packet waits for its answer; it has left
     uint8_t secret_[32] = {}, public_[32] = {}, theirs_[32] = {};
     Result result_;
-    uint32_t startMs_ = 0, sentMs_ = 0, waitMs_ = 0, rowMs_ = 0;
+    uint32_t startMs_ = 0, sentMs_ = 0, waitMs_ = 0, rowMs_ = 0, rowForMs_ = 0;
     unsigned sends_ = 0;
     uint8_t cancel_[12];    // what to say kCancels times
     unsigned cancels_ = 0;

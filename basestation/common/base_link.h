@@ -106,7 +106,8 @@ constexpr uint32_t kIdleGapMs = 2000;
 constexpr uint32_t kBusyAfterPassMs = 5 * 60 * 1000;
 constexpr uint32_t kBusyAfterCmdMs = 60 * 1000;
 constexpr uint32_t kSearchGapMs = 1000;
-constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels
+constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels, or it is lent and seldom listens here
+constexpr uint32_t kLentGapMs = 5000;    // from one word about a loan to the next: the borrower may be on the same channel
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kCmdPatienceMs = 15000;   // a page's other commands, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)
@@ -152,6 +153,24 @@ public:
     void pair(const seal::Pair& p, seal::Random random);
     void unpair();
     bool paired() const { return seal_.paired(); }
+    // How many times pair() and unpair() have made it another timer's link.
+    unsigned timerNo() const { return timerNo_; }
+    // What the pair is to the timer (keeper.h), once it has said so.
+    bool roleKnown() const { return paired() && !seal_.needsHello(); }
+    bool borrowed() const { return seal_.said() & seal::kBorrowed; }
+    // Somebody borrows it, as it said at atMs: the link is down then.
+    struct Lent {
+        bool on = false;
+        bool round = false;   // one is staged or runs there
+        char to[gate::kLentName + 1] = "";
+        uint32_t atMs = 0;
+    };
+    const Lent& lent() const { return lent_; }
+    // From now on every poll takes it back, without a pause: it listens here
+    // for a moment now and then (keeper.h: kCallEveryMs). Over once it answers
+    // as one that is not lent.
+    void takeBack(bool on) { taking_ = on; }
+    bool taking() const { return taking_; }
     // For the update, whose packets go beside the polls (ota_update.h):
     // sealed in place, its size or 0; opened into out.
     size_t close(uint8_t* packet, size_t n, size_t cap);
@@ -252,7 +271,8 @@ public:
         lastReplyIdle_ = false;
     }
     // The timer's last update state (gate link kTypeGateOta), its boot, and
-    // how many have come.
+    // how many have come. Known: it is of the timer's start now running.
+    bool otaKnown() const { return otaBoot_ && otaBoot_ == boot_; }
     const ota::Info& otaInfo() const { return ota_; }
     uint32_t otaReplies() const { return otaReplies_; }
     uint16_t otaBoot() const { return otaBoot_; }
@@ -271,10 +291,10 @@ public:
     bool linkUp(uint32_t nowMs) const {
         bool idle = lastReplyIdle_ || !busy(nowMs);
         const uint32_t others = turns().places(nowMs);
-        return replies_ && nowMs - lastReplyMs_ < linkLostMs_ + others * kPlaceMs + (idle ? 4 * (kIdleGapMs + others * kCrowdMs) : 0);
+        return boot_ && nowMs - lastReplyMs_ < linkLostMs_ + others * kPlaceMs + (idle ? 4 * (kIdleGapMs + others * kCrowdMs) : 0);
     }
     // The timer answered within the last ms, whether or not the link counts as up.
-    bool heardWithin(uint32_t nowMs, uint32_t ms) const { return replies_ && nowMs - lastReplyMs_ < ms; }
+    bool heardWithin(uint32_t nowMs, uint32_t ms) const { return boot_ && nowMs - lastReplyMs_ < ms; }
     // Something for the timer to do soon (see kIdleGapMs).
     bool busy(uint32_t nowMs) const;
     uint16_t boot() const { return boot_; }
@@ -353,6 +373,8 @@ private:
     bool olderDue(uint32_t nowMs) const;
     void passesFromStart();
     void forgetTimer();
+    void forgetStart();
+    void heardLent(const gate::Reply& r, uint32_t nowMs);
     void lostPoll(uint32_t nowMs);
     uint32_t latest(uint32_t nowMs) {
         if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) {
@@ -375,6 +397,9 @@ private:
     seal::Base seal_;
     uint16_t place_;         // the net this link has on the air
     unsigned silent_ = 0;    // polls lost in a row
+    unsigned timerNo_ = 0;
+    Lent lent_;
+    bool taking_ = false;
     uint32_t searchMs_ = kSearchGapMs;  // the gap while it searches: random, and longer beside others
     Turns own_;
     Turns* shared_ = nullptr;   // instead of its own

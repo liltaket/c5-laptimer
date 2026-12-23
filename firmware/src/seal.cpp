@@ -8,7 +8,7 @@
 namespace seal {
 namespace {
 
-constexpr size_t kNet = lorapkt::kHeader, kCan = kNet + 2, kNonce = kCan + 1, kHelloTag = kNonce + kNonceBytes;
+constexpr size_t kNet = lorapkt::kHeader, kSays = kNet + 2, kNonce = kSays + 1, kHelloTag = kNonce + kNonceBytes;
 constexpr size_t kLeast = lorapkt::kHeader + 2;   // every body starts with the net
 const char kHelloInfo[] = "c5 gate hello", kSessionInfo[] = "c5 gate session";
 
@@ -56,7 +56,7 @@ void end(Session& s) {
 }
 
 // A hello either way; covered: the base station's random bytes in the timer's.
-size_t hello(uint8_t type, const Pair& p, const uint8_t* nonce, const uint8_t* covered, uint8_t* out, size_t cap) {
+size_t hello(uint8_t type, const Pair& p, uint8_t says, const uint8_t* nonce, const uint8_t* covered, uint8_t* out, size_t cap) {
     if (cap < kHelloBytes) return 0;
     uint8_t key[kKeyBytes];
     out[0] = lorapkt::kMagic;
@@ -65,7 +65,7 @@ size_t hello(uint8_t type, const Pair& p, const uint8_t* nonce, const uint8_t* c
     put16(out + 3, 0);
     out[5] = kHelloBytes - lorapkt::kHeader;
     put16(out + kNet, p.net);
-    out[kCan] = 0;
+    out[kSays] = says;
     memcpy(out + kNonce, nonce, kNonceBytes);
     helloKey(p, key);
     tagOf(key, out, kHelloTag, covered, covered ? kNonceBytes : 0, out + kHelloTag, kHelloTagBytes);
@@ -157,13 +157,14 @@ void Base::unpair() {
     crypto_wipe(&pair_, sizeof pair_);
     end(session_);
     paired_ = asked_ = polled_ = false;
+    said_ = 0;
 }
 
 size_t Base::hello(uint8_t* out, size_t cap) {
     if (!paired_) return 0;
     random_(nonce_, sizeof nonce_);
     asked_ = true;
-    return seal::hello(lorapkt::kTypeHello, pair_, nonce_, nullptr, out, cap);
+    return seal::hello(lorapkt::kTypeHello, pair_, 0, nonce_, nullptr, out, cap);
 }
 
 size_t Base::close(const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
@@ -184,6 +185,7 @@ Base::Got Base::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m) {
     if (in[2] == lorapkt::kTypeHelloBack) {
         if (!asked_ || !goodHello(in[2], pair_, in, n, nonce_)) return Got::Nothing;
         start(session_, pair_, nonce_, in + kNonce);
+        said_ = in[kSays];
         asked_ = polled_ = false;
         counter_ = acks_ = 0;
         return Got::Session;
@@ -212,8 +214,9 @@ Base::Got Base::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m) {
 
 // ---- the timer's end ---------------------------------------------------------
 
-void Timer::pair(const Pair& p, Random random) {
+void Timer::pair(const Pair& p, Random random, uint8_t says) {
     unpair();
+    says_ = says;
     pair_ = p;
     random_ = random;
     paired_ = true;
@@ -235,7 +238,7 @@ Timer::Got Timer::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m) {
         uint8_t nonce[kNonceBytes];
         random_(nonce, sizeof nonce);
         start(next_, pair_, in + kNonce, nonce);
-        *m = seal::hello(lorapkt::kTypeHelloBack, pair_, nonce, in + kNonce, out, sx::kMaxPayload);
+        *m = seal::hello(lorapkt::kTypeHelloBack, pair_, says_, nonce, in + kNonce, out, sx::kMaxPayload);
         return Got::Answer;
     }
     if (!tagged(in[2])) {

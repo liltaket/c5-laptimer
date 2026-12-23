@@ -352,6 +352,7 @@ const char* refusalText(Refusal r) {
     case Refusal::Failed: return "it did not work, try again";
     case Refusal::AnotherRound: return "another round has started since";
     case Refusal::NotTuned: return "its pass detection is not in mode tuned";
+    case Refusal::Borrowed: return "it is borrowed: only its owner may";
     }
     return "for a reason this base station does not know";
 }
@@ -367,6 +368,18 @@ size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap) {
     o.u8(p.cmd);
     memcpy(body + o.n, p.args, p.argLen);
     return lorapkt::encode(lorapkt::kTypeGatePoll, seq, body, o.n + p.argLen, out, cap);
+}
+
+size_t encodeLent(uint16_t net, uint16_t boot, uint8_t race, const char* to, uint16_t seq, uint8_t* out, size_t cap) {
+    uint8_t body[kCommon + kLentName];
+    Out o{body};
+    o.u16(net);
+    o.u16(boot);
+    o.u8(0);
+    o.u8(race);
+    const size_t n = strnlen(to, kLentName);
+    memcpy(body + o.n, to, n);
+    return lorapkt::encode(lorapkt::kTypeGateLent, seq, body, o.n + n, out, cap);
 }
 
 bool decodePoll(const lorapkt::Packet& in, Poll& out) {
@@ -493,6 +506,10 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     }
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
+    case lorapkt::kTypeGateLent:
+        if (in.len > kCommon + kLentName) return false;
+        memcpy(out.lentTo, in.body + kCommon, in.len - kCommon);
+        return true;
     case lorapkt::kTypeGateOta:
         return ota::decodeInfo(in.body + kCommon, in.len - kCommon, out.ota);
     case lorapkt::kTypeGatePasses:
