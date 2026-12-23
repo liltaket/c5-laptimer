@@ -61,7 +61,7 @@ constexpr unsigned kAnswers = 5;           // rooms for answers after one kTypeP
 constexpr uint32_t kAnswerMs = 190;        // one answer's, longer than it takes with the longest name
 constexpr uint32_t kHereMs = 2000;         // from one answer of a timer to the next
 constexpr uint32_t kFindMs = 30000;        // a search ends by itself: the link is silent meanwhile
-constexpr uint32_t kFindOlderMs = 5000;    // at most, after it: are there timers from before pairing
+constexpr uint32_t kFindOlderMs = 8000;    // at most, after it: are there timers from before pairing
 constexpr unsigned kChannels = 4;          // 0: everybody's (pair_record.h)
 constexpr size_t kOwnerBytes = 24;         // an owner's name, UTF-8
 
@@ -218,8 +218,9 @@ public:
     No refusal() const { return no_; }   // with Why::Refused
     unsigned found() const { return foundCount_; }
     const Found& at(unsigned i) const { return found_[i]; }
-    // The last search heard a timer with firmware from before pairing. It does
-    // not know a search, but answers a poll.
+    // The last search may have heard a timer with firmware from before pairing:
+    // one does not know a search, but answers a poll. A guess: it may be missed,
+    // or the answers were for somebody else.
     bool older() const { return older_ >= kOlderTimes; }
     uint32_t id() const { return id_; }
     const Row& row() const { return result_.row; }
@@ -264,6 +265,8 @@ private:
     void to(State s) { state_ = s, sending_ = asksOlder_ = false, sends_ = 0; }
     void fail(Why why);
     void leave();
+    void adding();
+    uint32_t spread();   // ms, by chance
     void wipe();
 };
 

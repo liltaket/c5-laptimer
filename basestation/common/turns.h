@@ -24,7 +24,8 @@
 // Base stations out of each other's range cannot hear whose turn it is. A
 // timer in range of both does, and says how many it hears besides its own
 // (gate_link.h): for each its base station does not hear itself, it stays
-// silent for kUnheardMs after every answer.
+// silent for kUnheardMs after every answer. A timer that this one was in use
+// with until lately (forget) is one of those that the next one still counts.
 //
 // The ring is that of one channel: on another one it is learned anew.
 //
@@ -56,7 +57,7 @@ public:
     // How many places others have; and how many there are besides one's own.
     unsigned others(uint32_t nowMs) const;
     unsigned places(uint32_t nowMs) const;
-    void forget(uint16_t net);
+    void forget(uint16_t net);   // it is not polled any more
     // The channel the radio is on: on another one are others. Where there was
     // somebody lately it listens first.
     void tune(uint32_t khz, uint32_t nowMs);
@@ -70,6 +71,7 @@ public:
     static constexpr uint32_t kGuestMs = 2000;
     static constexpr uint32_t kGuestSlotMs = 300;   // a hello and its answer: not everybody may hear the hello
     static constexpr uint32_t kUnheardMs = 600, kJitterMs = 100;
+    static constexpr uint32_t kLeftMs = 22000;   // so long a timer may count a net given up, and say so
 
 private:
     static constexpr unsigned kPlaces = 24;
@@ -92,6 +94,10 @@ private:
         uint8_t told = 0;
         uint32_t heardMs = 0, leftMs = 0, askedMs = 0, sinceMs = 0;
     } ring_[kPlaces];                       // the first is the guest's
+    struct Left {
+        uint16_t net = 0;
+        uint32_t ms = 0;
+    } left_[4];                             // its own given up on this channel, and when it had the last turn there
     uint32_t replyWaitMs_ = 300;
     uint32_t random_ = 1;
     bool onAir_ = false;       // a poll of this one's, or its answer

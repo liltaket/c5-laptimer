@@ -306,6 +306,9 @@ public:
     // Why a race keeps the timer from a firmware update now, or null: a
     // round, auto-start counting down, or this base station's LapRF client.
     const char* raceHold() const;
+    // The same, but a round counts only while the timer answers: what one said
+    // that is gone, off or taken back would hold everything up for ever.
+    const char* raceHold(uint32_t nowMs) const { return linkUp(nowMs) || lapRFRace_ ? raceHold() : nullptr; }
     // The passes' numbers, from 1: they start again with a new passRun().
     uint32_t passCount() const { return nextN_ - 1; }
     uint32_t passRun() const { return run_; }

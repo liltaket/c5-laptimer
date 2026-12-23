@@ -30,6 +30,7 @@ unsigned Turns::unheard(uint32_t nowMs) const {
         ++heard;
         if (p.own && p.told + 1u > told) told = p.told + 1u;
     }
+    for (const Left& l : left_) heard += l.net && nowMs - l.ms < kLeftMs;
     return told > heard ? told - heard : 0;
 }
 
@@ -39,14 +40,23 @@ void Turns::told(uint16_t net, unsigned hears) {
 }
 
 void Turns::forget(uint16_t net) {
-    for (Place& p : ring_)
-        if (net && p.net == net) p = Place();
+    for (Place& p : ring_) {
+        if (!net || p.net != net) continue;
+        if (p.own) {
+            Left* at = &left_[0];
+            for (Left& l : left_)
+                if (!l.net || (at->net && (int32_t)(l.ms - at->ms) < 0)) at = &l;
+            *at = {net, p.askedMs};
+        }
+        p = Place();
+    }
 }
 
 void Turns::tune(uint32_t khz, uint32_t nowMs) {
     if (khz == khz_) return;
     khz_ = khz;
     for (Place& p : ring_) p = Place();
+    for (Left& l : left_) l = Left();
     ring_[0].used = true;
     have_ = company_ && nowMs - companyMs_ < kThereMs;
     sinceMs_ = nowMs;
@@ -68,6 +78,8 @@ Turns::Place& Turns::place(uint16_t net, uint32_t nowMs) {
     *at = Place();
     at->net = net;
     at->used = true;
+    for (Left& l : left_)
+        if (l.net == net) l = Left();
     return *at;
 }
 

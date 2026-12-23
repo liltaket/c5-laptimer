@@ -400,6 +400,42 @@ static void testCallingALentTimer() {
     CHECK(longest > 0 && longest <= pairing::kCallMs);
 }
 
+// One base station changes between its own timers. Each has heard the polls to
+// the one before, and counts them: that is nobody out of range.
+static void testChangingTimers() {
+    using base::Turns;
+    Turns t;
+    uint32_t now = 100000;
+    t.replyWait(200);
+    auto use = [&](uint16_t net, unsigned hears) {
+        for (int i = 0; i < 3; ++i) {
+            now = turn(t, net, now + 1, 1000);
+            t.sent(net, now);
+            t.ended(net, true, now += 250);
+            t.told(net, hears);
+        }
+    };
+    auto paceKept = [&](uint16_t net) { return turn(t, net, now + 1, 1000) == now + 1; };
+    use(20, 0);
+    CHECK(t.places(now) == 0 && paceKept(20));
+    uint16_t before = 20;
+    for (uint16_t net : {30, 40, 20, 30}) {
+        t.forget(before);
+        use(net, 1);
+        CHECK(t.places(now) == 0 && paceKept(net));
+        before = net;
+    }
+    // Later it is somebody else that the timer hears.
+    now += Turns::kLeftMs;
+    use(30, 1);
+    CHECK(t.places(now) == 1 && !paceKept(30));
+    // On another channel nobody has heard the one before.
+    t.forget(30);
+    t.tune(2481400, now);
+    use(40, 1);
+    CHECK(t.places(now) == 1);
+}
+
 // Whose the packets are that somebody else's set hears: a search for timers
 // from before pairing speaks on their net, and is still no set.
 static void testWhose() {
@@ -417,6 +453,7 @@ static void testWhose() {
 
 int main() {
     testWhose();
+    testChangingTimers();
     testCallingALentTimer();
     testBesideAPairing();
     testRing();

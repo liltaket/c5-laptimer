@@ -16,9 +16,9 @@
 // for kAddForMs the link goes on as before, but the pending pair stays
 // stored: the timer may have it, and then nobody else has its key. It goes
 // only once it is stored in its place, or when told to, and no other pair is
-// made meanwhile: only with the same timer, if a search has found it without
-// an owner since. A base station that starts again asks again by itself, unless it has
-// another timer in use, which would wait for that.
+// made meanwhile: it is asked again, or given up. A base station that
+// starts again asks again by itself, unless it has another timer in use, which
+// would wait for that.
 //
 // /api/pair:
 //   GET   {"ok":true,"usb":true,"state":"unpaired|paired|damaged","id":"1A2B3C4D" or null,"khz":2482600,
@@ -28,8 +28,9 @@
 //          "found":[{"id":"1A2B3C4D","rssi":-60,"state":"free|borrow|locked|mine","no":null or a text,"owner":""}],
 //          "older":false,"row":["red","blue","white","blue"] or null,"left_s":20}
 //         usb: whether this came over the cable, and a POST would be taken;
-//         older: the search heard a timer with firmware from before pairing, which
-//         this one does not reach while it has a pair;
+//         older: there may be a timer near with firmware from before pairing, which
+//         this one does not reach while it has a pair. A guess: one may be missed,
+//         or somebody else's answer taken for it;
 //         state, id, khz: of the one in use; damaged: nothing is sent, as the
 //         one in use cannot be read; "damaged":N so many cannot;
 //         owner: this base station's; a timer's owner: a borrowed one's;
@@ -42,7 +43,8 @@
 //   POST  over USB only, else 403:
 //         do=find                  look for timers, kFindMs long; one that is
 //                                  in use with its own base station may be missed
-//         do=blink&id=1A2B3C4D     that one shows a row of colours, and so does the page
+//         do=blink&id=1A2B3C4D     that one shows a row of colours, and so does the page. Not one that
+//                                  is held here, nor with one pending: forget that or give it up first
 //         do=add                   the rows are the same; or asks the pending one again
 //         do=cancel                nothing of it, nor of taking it back; &alone=1: also
 //                                  gives up a pending pair
@@ -95,6 +97,9 @@ public:
 
     // Pairing has the radio: the link sends nothing.
     bool active() const;
+    // A timer is being forgotten, maybe not the one in use: it has the link
+    // meanwhile, and would get what is meant for the other.
+    bool forgetting() const { return forgetting_; }
     // The link may not talk at all: what it holds cannot be read.
     bool closed() const { return !paired() && damaged(); }
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
