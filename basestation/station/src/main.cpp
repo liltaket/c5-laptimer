@@ -108,7 +108,10 @@ base::Updater updater(station, ota::kPublicKey);
 selfUpdate::Turn turn;   // loop()'s: the base station's own new image
 otaStore::Store package;
 bool haveStore = false;
-const char* uploadError = nullptr;
+// Why the last upload to each address was no good, or null. Between uploads
+// it says that none came, for a request without a file.
+constexpr char kNoFile[] = "send the file as a multipart form";
+const char* uploadError = kNoFile;
 modem::Parser parser;
 WebServer web(80);
 char answer[kAnswer];
@@ -486,9 +489,14 @@ void serveUpdatePage() {
 
 constexpr char kNotInSim[] = "the base station is a simulator's game controller now: turn that off first";
 
+// The web server calls an upload's function for any other body too, and then
+// it has no upload to give.
+bool isUpload() { return web.header("Content-Type").startsWith("multipart/"); }
+
 // POST /api/ota/package, a multipart upload: the package into flash, then
 // loaded (signatures checked). Not while an update runs.
 void uploadPackage() {
+    if (!isUpload()) return;
     HTTPUpload& u = web.upload();
     const char* why = nullptr;
     switch (u.status) {
@@ -536,6 +544,7 @@ void uploadDone() {
     } else {
         web.send(200, "application/json", "{\"ok\":true}");
     }
+    uploadError = kNoFile;
 }
 
 // POST /api/station/firmware, a multipart upload: the base station's own
@@ -543,7 +552,7 @@ void uploadDone() {
 // out, or, next to the timer's update, once the timer has kept its own
 // (self_turn.h). Not while a race runs or the timer's pieces are sent: each
 // flash erase holds both tasks up, and the restart drops LapRF clients.
-const char* selfRefused = nullptr;
+const char* selfRefused = kNoFile;
 uint32_t selfFrom = 0;
 const char* selfAgainst(bool begins = false) {
     if (simUsb::on()) return kNotInSim;
@@ -565,6 +574,7 @@ void selfStep(uint32_t now) {
     if (go == selfUpdate::Turn::Go::Drop) selfFlash::drop(why);
 }
 void uploadFirmware() {
+    if (!isUpload()) return;
     HTTPUpload& u = web.upload();
     switch (u.status) {
     case UPLOAD_FILE_START:
@@ -606,6 +616,7 @@ void firmwareDone() {
     } else {
         web.send(200, "application/json", turn.waits() ? "{\"ok\":true,\"waits\":true}" : "{\"ok\":true,\"waits\":false}");
     }
+    selfRefused = kNoFile;
 }
 
 void usbRequest(char* line) {
