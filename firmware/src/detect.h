@@ -41,8 +41,8 @@ constexpr float kNoLevel = 4096;   // over every reading
 constexpr uint16_t kDefaultSens = (uint16_t)AutoFinder::kUnder, kMinSens = 64, kMaxSens = 2560;
 constexpr uint16_t kDefaultDrop = 160, kMinDrop = 16, kMaxDrop = 2048;
 
-constexpr float kFloorFallUs = 500000;      // time constant down
-constexpr float kFloorRisePerS = 0.25f * kDb;
+constexpr uint32_t kFloorFallUs = 500000;   // time constant down
+constexpr uint32_t kFloorRiseUs = 4000000 / 64;   // for each unit up: a quarter of a dB a second
 // A fly-through takes a while to come: every pilot has to power the drone, get
 // video, arm and fly.
 constexpr uint64_t kFlyCalUs = 180000000;
@@ -220,8 +220,8 @@ private:
     uint32_t saveFailures_ = 0;
 
     float exitFor(float threshold) const;
-    void trackFloor(Seat& s, float x, uint64_t dtUs);
-    float strongestOther(const Seat& s, uint64_t tUs) const;
+    void trackFloor(Seat& s, uint32_t dtUs);
+    uint16_t strongestOther(const Seat& s, uint64_t tUs) const;
     bool sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
     bool sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
     void agree(Seat& s, const AutoFinder::Pass& p);

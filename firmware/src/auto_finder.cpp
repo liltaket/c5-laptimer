@@ -3,22 +3,26 @@
 #include <math.h>
 #include <string.h>
 
+#include <algorithm>
+
 namespace detect {
 namespace {
 
-constexpr float kDb = 64.0f;   // wire units per dB
-constexpr float kRise = 10 * kDb;
-constexpr float kReleaseUs = 85000;       // time constant of the level's fall
+// Readings are whole numbers, and are compared as such: the C5 has no float
+// unit, and this runs for every one of them.
+constexpr int kDb = 64;   // wire units per dB
+constexpr int kRise = 10 * kDb;
+constexpr uint32_t kReleaseUs = 85000;    // time constant of the level's fall
 constexpr uint64_t kShortestUs = 50000;   // shorter is no drone
 constexpr uint64_t kBelowUs = 300000;     // this long under the end: two lobes are one hump
 // A drone that lands beside the gate ends the hump too: this much down from
 // the top for so long, and so long after it.
-constexpr float kEased = 3 * kDb;
+constexpr int kEased = 3 * kDb;
 constexpr uint64_t kEasedUs = 1000000, kEasedTopUs = 2000000;
 constexpr uint64_t kLevelUs = 5000000;    // never down: a VTX turned on, not a hump
 // Quick: this much lower kAwayUs and more from the top, before it and after.
 // A receiver that is saturated makes the top flat: it may last so long.
-constexpr float kQuick = 4 * kDb, kFlat = 1 * kDb;
+constexpr int kQuick = 4 * kDb, kFlat = 1 * kDb;
 constexpr uint64_t kFlatUs = 1500000;
 constexpr uint64_t kPastUs = 170000, kAwayUs = 1000000;   // kPast of them
 constexpr float kSure = 2 * kDb;          // at most this much under the known top: a pass, quick or not
@@ -27,7 +31,7 @@ constexpr uint64_t kApartUs = 2000000;    // passes at least this far apart, whi
 constexpr float kEarlyLap = 0.75f;
 constexpr float kFollow = 1.5f * kDb;     // the usual top moves at most this much a pass
 constexpr float kOver = 8 * kDb;          // two passes this much over it: it was wrong
-constexpr float kLeak = 30 * kDb;         // another seat this much stronger is what is heard
+constexpr int kLeak = 30 * kDb;           // another seat this much stronger is what is heard
 constexpr float kLostLaps = 2.5f;
 constexpr float kLostUs = 20000000;
 constexpr uint64_t kLongestLapUs = 90000000;   // longer was a break
@@ -45,7 +49,7 @@ bool even(const AutoFinder::Hump* h, unsigned n) {
     return true;
 }
 
-float middle(float a, float b, float c) { return fmaxf(fminf(a, b), fminf(fmaxf(a, b), c)); }
+uint16_t middle(uint16_t a, uint16_t b, uint16_t c) { return std::max(std::min(a, b), std::min(std::max(a, b), c)); }
 
 }  // namespace
 
@@ -81,7 +85,7 @@ unsigned AutoFinder::held(uint64_t sinceUs, uint64_t nowUs) const {
     return n;
 }
 
-const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, float other, Shape* shape) {
+const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shape) {
     if (!sampled_) {
         sampled_ = true;
         last_[0] = last_[1] = wire;
@@ -89,16 +93,21 @@ const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, float ot
         lastUs_ = tUs;
     }
     // The middle of three: a burst in one reading is nothing.
-    const float x = middle(last_[0], last_[1], wire);
+    const uint16_t x = middle(last_[0], last_[1], wire);
     last_[0] = last_[1];
     last_[1] = wire;
-    const float dt = (float)(tUs - lastUs_);
+    const uint64_t dtUs = tUs - lastUs_;
     lastUs_ = tUs;
-    if (x > level_) level_ = x;
-    else level_ += (x - level_) * fminf(1, dt / kReleaseUs);
+    const float over = x - level_;
+    if (over > 0) level_ = x;
+    else level_ += dtUs < kReleaseUs ? over * ((float)(uint32_t)dtUs / kReleaseUs) : over;
 
     if (!high_) {
-        if (level_ < low_) low_ = level_;
+        // Only a rise can take it over the lowest level by so much.
+        if (over <= 0) {
+            if (level_ < low_) low_ = level_;
+            return nullptr;
+        }
         if (level_ <= low_ + kRise) return nullptr;
         high_ = true;
         top_ = older_ = before_ = after_ = 0;
@@ -106,14 +115,14 @@ const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, float ot
         memset(past_, 0, sizeof past_);
         if (shape) shape->begin(tUs);
     }
-    if (shape) shape->push((uint16_t)x, tUs);
+    if (shape) shape->push(x, tUs);
     if (tUs - pastUs_ >= kPastUs) {
         pastUs_ = tUs;
         pastAt_ = (uint8_t)((pastAt_ + 1) % kPast);
-        older_ = fmaxf(older_, past_[pastAt_]);
+        older_ = std::max(older_, past_[pastAt_]);
         past_[pastAt_] = 0;
     }
-    if (x > past_[pastAt_]) past_[pastAt_] = (uint16_t)x;
+    if (x > past_[pastAt_]) past_[pastAt_] = x;
     if (x > top_) {
         top_ = x;
         topUs_ = flatUs_ = tUs;
@@ -125,11 +134,12 @@ const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, float ot
         flatUs_ = tUs;
         after_ = 0;
     } else if (tUs - flatUs_ >= kAwayUs) {
-        after_ = fmaxf(after_, x);
+        after_ = std::max(after_, x);
     }
-    if (level_ >= top_ - kRise) belowUs_ = 0;
+    const int level = (int)level_;   // what is under it stays under it
+    if (level >= top_ - kRise) belowUs_ = 0;
     else if (!belowUs_) belowUs_ = tUs;
-    if (level_ >= top_ - kEased) easedUs_ = 0;
+    if (level >= top_ - kEased) easedUs_ = 0;
     else if (!easedUs_) easedUs_ = tUs;
     const bool ended = belowUs_ && tUs - belowUs_ >= kBelowUs;
     const bool landed = easedUs_ && tUs - easedUs_ >= kEasedUs && tUs - topUs_ >= kEasedTopUs;
@@ -139,8 +149,8 @@ const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, float ot
     low_ = level_;
     if ((!ended && !landed) || (ended && belowUs_ - roseUs_ < kShortestUs)) return nullptr;
     if (other > top_ + kLeak || other_ > top_ + kLeak) return nullptr;
-    ended_ = {shape ? shape->time() : topUs_, top_,
-              top_ - fmaxf(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs};
+    ended_ = {shape ? shape->time() : topUs_, (float)top_,
+              top_ - std::max(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs};
     hump(ended_);
     return &ended_;
 }

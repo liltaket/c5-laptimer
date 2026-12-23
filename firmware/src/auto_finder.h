@@ -54,7 +54,7 @@ public:
     // One reading in wire units. other: the strongest other seat now, whose
     // drone may be what is heard here. shape: takes the hump's points for a
     // better time, may be null. The hump that ended with it, or null.
-    const Hump* sample(uint16_t wire, uint64_t tUs, float other, Shape* shape);
+    const Hump* sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shape);
     // A pass to report, if there is one: call it after each sample().
     bool next(Pass* out);
     // Drops the hump under way; the signal starts anew.
@@ -80,14 +80,14 @@ private:
     float level_ = 0;    // up at once, down slowly: rides over the fades
     float low_ = 0;      // the lowest level since the last hump
     // The hump under way.
-    float top_ = 0, other_ = 0;
+    uint16_t top_ = 0, other_ = 0;
     uint64_t roseUs_ = 0, topUs_ = 0, belowUs_ = 0, easedUs_ = 0;
     uint16_t past_[kPast] = {};   // the highest reading of each kPastUs up to now
     uint8_t pastAt_ = 0;
     uint64_t pastUs_ = 0;         // when past_[pastAt_] began
-    float older_ = 0;             // the highest from before past_
+    uint16_t older_ = 0;          // the highest from before past_
     uint64_t flatUs_ = 0;         // the last reading as high as the top
-    float before_ = 0, after_ = 0;   // the highest long before the top, and long after it
+    uint16_t before_ = 0, after_ = 0;   // the highest long before the top, and long after it
     // The passes so far.
     float usual_ = 0;
     float given_ = 0;    // the top from know(), 0 none
