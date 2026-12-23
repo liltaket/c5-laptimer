@@ -77,6 +77,18 @@ uint8_t crc8(const uint8_t* data, size_t n, uint8_t crc = 0);
 // The whole frame into out; 0 if n is over kMaxData or cap is too small.
 size_t encode(uint8_t type, const uint8_t* data, size_t n, uint8_t* out, size_t cap);
 
+// ExpressLRS's "reboot into the bootloader" CRSF frame (EC 04 32 62 6C 0A) in
+// the raw bytes, whatever they are part of: the other way than kBootloader
+// into the ESP8285's ROM loader, which host/flash_modem.py uses.
+class LoaderCommand {
+public:
+    // True when b was its last byte.
+    bool feed(uint8_t b);
+
+private:
+    uint8_t matched_ = 0;
+};
+
 class Parser {
 public:
     // True when b completed a good frame: then type() and data() hold it

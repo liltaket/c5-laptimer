@@ -88,6 +88,16 @@ int main() {
     CHECK(modem::decodeRadio(cfg, sizeof cfg, &r));
     CHECK(r.khz == 2479000 && r.dbm == -3);   // a refused one leaves out alone
 
+    // The bootloader command, found in the middle of other bytes, also after
+    // a start of it that led nowhere.
+    modem::LoaderCommand loader;
+    const uint8_t line[] = {0xA5, 0xEC, 0x04, 0x32, 0xEC, 0xEC, 0x04, 0x32, 0x62, 0x6C, 0x0A, 0x00};
+    int asked = 0, askedAt = -1;
+    for (int i = 0; i < (int)sizeof line; ++i) if (loader.feed(line[i])) ++asked, askedAt = i;
+    CHECK(asked == 1 && askedAt == 10);
+    for (int i = 5; i < 10; ++i) CHECK(!loader.feed(line[i]));
+    CHECK(loader.feed(line[10]));
+
     printf("test_modem_frame: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

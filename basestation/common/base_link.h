@@ -223,6 +223,8 @@ public:
     // Why a race keeps the timer from a firmware update now, or null: a
     // round, auto-start counting down, or this base station's LapRF client.
     const char* raceHold() const;
+    // A round staged or running, or a start queued, and no stop queued.
+    bool roundOn() const;
     // The passes' numbers, from 1: they start again with a new passRun().
     uint32_t passCount() const { return nextN_ - 1; }
     uint32_t passRun() const { return run_; }
@@ -279,7 +281,6 @@ private:
     void findEnded();
     void followFind(uint32_t nowMs);
     bool queued(uint8_t cmd) const;
-    bool roundOn() const;      // a round staged or running, or a start queued, and no stop queued
     void followRace(uint32_t nowMs);
     void storeRace(const gate::Reply& r);
     unsigned raceTail() const { return pendRoundsCount_ > gate::kRoundsPerReply ? pendRoundsCount_ - gate::kRoundsPerReply : 0; }

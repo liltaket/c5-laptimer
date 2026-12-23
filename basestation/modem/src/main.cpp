@@ -28,6 +28,7 @@ constexpr char kVersion[] = "c5-gate-modem 6";   // 6: whole packets, for update
 
 SX1280 radio = new Module(kNss, kDio1, kReset, kBusy);
 modem::Parser parser;
+modem::LoaderCommand loader;
 volatile bool dio1Flag = false;
 int radioState = RADIOLIB_ERR_UNKNOWN;
 modem::Radio config;
@@ -139,16 +140,6 @@ void configure(const uint8_t* data, size_t n) {
     info();
 }
 
-// ExpressLRS's "reboot into the bootloader" CRSF frame, in the raw bytes.
-bool bootloaderRequested(uint8_t b) {
-    static const uint8_t kBl[] = {0xEC, 0x04, 0x32, 0x62, 0x6C, 0x0A};
-    static size_t matched = 0;
-    matched = b == kBl[matched] ? matched + 1 : (b == kBl[0] ? 1 : 0);
-    if (matched < sizeof kBl) return false;
-    matched = 0;
-    return true;
-}
-
 int8_t toInt8(float dbm) { return (int8_t)(dbm < -128 ? -128 : dbm > 0 ? 0 : dbm - 0.5f); }
 
 void sendNoise(const Readings& r) {
@@ -208,7 +199,7 @@ void loop() {
     takePacket();
     while (Serial.available()) {
         uint8_t b = (uint8_t)Serial.read();
-        if (bootloaderRequested(b)) rebootToLoader();
+        if (loader.feed(b)) rebootToLoader();
         if (!parser.feed(b, millis())) continue;
         switch (parser.type()) {
         case modem::kTx:

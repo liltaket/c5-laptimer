@@ -46,6 +46,14 @@ bool decodeRadio(const uint8_t* data, size_t n, Radio* out) {
     return true;
 }
 
+bool LoaderCommand::feed(uint8_t b) {
+    static const uint8_t kBytes[] = {0xEC, 0x04, 0x32, 0x62, 0x6C, 0x0A};
+    matched_ = b == kBytes[matched_] ? (uint8_t)(matched_ + 1) : (b == kBytes[0] ? 1 : 0);
+    if (matched_ < sizeof kBytes) return false;
+    matched_ = 0;
+    return true;
+}
+
 bool Parser::feed(uint8_t b, uint32_t nowMs) {
     if (state_ != kWaitSync && nowMs - lastMs_ > kGapMs) {
         ++bad_;
