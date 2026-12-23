@@ -26,15 +26,20 @@ private:
 constexpr uint32_t kDumpSize = 0x10000, kModesSize = 0x4000, kModesOffset = kDumpSize - kModesSize;
 static_assert(kModesSize / laps::kBlock >= laps::kMinBlocks);
 
-Part part(kLapsOffset, kLapsSize), modesPart(kModesOffset, kModesSize);
+Part part(kLapsOffset, kLapsSize), modesPart(kModesOffset, kModesSize), keptPart(kKeptOffset, kKeptSize);
 static_assert(kLapsSize % laps::kBlock == 0 && kLapsSize / laps::kBlock >= laps::kMinBlocks);
 
 }  // namespace
 
-laps::Flash* area() {
+namespace {
+laps::Flash* inVoice(Part& part) {
     const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
     return p && p->size >= kRegionEnd && part.begin(p) ? &part : nullptr;
 }
+}  // namespace
+
+laps::Flash* area() { return inVoice(part); }
+laps::Flash* keptArea() { return inVoice(keptPart); }
 
 laps::Flash* modesArea() {
     const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, nullptr);
