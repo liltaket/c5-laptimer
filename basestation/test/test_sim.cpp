@@ -355,7 +355,7 @@ static void testDelays() {
 
 static void testKept() {
     using sim::Start;
-    sim::Choice c, got;
+    sim::Choice c{}, got{};
     strcpy(c.pilot, "p7");
     c.rate = 29;
     sim::Kept ram, first;

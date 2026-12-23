@@ -29,14 +29,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <type_traits>
+
 #include "goggles.h"
 #include "sim_pad.h"
 
 namespace sim {
 
 struct Choice {
-    char pilot[goggles::kIdLen + 1] = {};
-    uint8_t rate = 0;   // its number in sync packets
+    char pilot[goggles::kIdLen + 1];
+    uint8_t rate;   // its number in sync packets
 };
 // What stands in RAM while the mode is on, or is to be after a restart.
 struct Kept {
@@ -47,6 +49,7 @@ struct Kept {
     uint16_t back;     // all of them since the mode was turned on
     uint32_t check;
 };
+static_assert(std::is_trivially_default_constructible_v<Kept>, "a constructor would run at each start, and clear what was kept over it");
 constexpr uint32_t kSteadyMs = 60000;
 constexpr uint8_t kInARowMost = 3;
 void keep(Kept* ram, const Choice& c, bool restarts);   // the mode is turned on, or its pilot changed
@@ -62,7 +65,7 @@ inline constexpr const elrs::Rate& kBoardRate = elrs::kLora500;
 
 struct Request {
     enum What : uint8_t { On, Off, Reset, Controller } what = Off;
-    Choice choice;      // On
+    Choice choice{};    // On
     bool keep = false;  // Controller
 };
 // Null, or what is wrong with the form.
@@ -84,7 +87,7 @@ struct View {
     const char* refused = nullptr;   // why the restart did not happen after all
     const char* board = "";          // its kInfo
     // while it is on
-    Choice choice;
+    Choice choice{};
     uint16_t back = 0;               // so often it came back after a restart that nobody asked for
     bool usb = false;                // a computer has the controller
     bool answers = false;            // a status within kSilentMs

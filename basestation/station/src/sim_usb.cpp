@@ -228,7 +228,7 @@ void run(void*) {
 struct Start {
     bool controller = false;
     sim::Start how;
-    sim::Choice choice;
+    sim::Choice choice{};
     Start() {
         nvs_handle_t h;
         uint8_t v = 0;
@@ -366,7 +366,7 @@ void follow(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs) {
 
 void resetNumbers() {
     portENTER_CRITICAL(&lock);
-    sim::Choice c;
+    sim::Choice c{};
     c.rate = order.rate;
     goggles::Uid same;
     memcpy(same.b, order.uid, sizeof same.b);
