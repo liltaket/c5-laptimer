@@ -4834,7 +4834,7 @@ function tieText(s) {
   while (new TextEncoder().encode(s).length > 24) s = [...s].slice(0, -1).join("").trim();
   return s;
 }
-const tiesEvery = () => $("pair") || tieBusy() || ties?.open_s || ties?.row ? 400 : view === "settings" && /^(link|dongle)$/.test(setPage) ? 1500 : 15000;
+const tiesEvery = () => $("pair") || tieBusy() || ties?.open_s || ties?.row ? 400 : view === "settings" && /^(link|dongle)$/.test(setPage) || ties?.aside ? 1500 : 15000;
 function askTies() {
   return tiesBusy ??= (async () => {
     const from = tiesAt = performance.now(), was = ties;
@@ -4871,12 +4871,15 @@ const tieFar = () => !direct() && ties?.usb === false;   // not over the dongle'
 
 // A timer with firmware from before pairing answers only a dongle without a timer. The one in use can wait for a while, so
 // that the older one is heard and gets its update; the dongle goes back to it by itself.
-let asideUp = false;   // this page saw the older one being updated
-async function asideOver(id) {
-  const seen = asideUp; asideUp = false; try { await askOta(); } catch (e) { console.warn(e); }
-  if (seen && ota?.step === "done" && view === "settings" && !tieFar() && !$("pair")) { await toTimers(); return openPair(); }   // it can be paired now
-  const t = tieOf(id); if (t?.use) toast(`${tieName(t)} is in use again`);
+let asideUp = null; const setAsideUp = id => { if (asideUp !== id) keepWrite("asideUp", asideUp = id, true); };   // whose place it has, once this tab saw the older one being updated. Kept over a reload: the dongle can get new firmware right after
+// It is over. After an update the timer can be paired, once the dongle is done with its own part too.
+function tendAside() {
+  if (!asideUp || !ties || ties.aside) return;
+  if (tiesOut || fwChain || stBusy || stnBusy || !stn || stn.firmware?.waits) return;
+  setAsideUp(null); if (!ties.id || view !== "settings" || tieFar() || $("pair") || inRound()) return;
+  toTimers().then(() => openPair());
 }
+function asideOver(id) { const t = tieOf(id); if (t?.use && !asideUp) toast(`${tieName(t)} is in use again`); }
 function tieAside(off) {
   const w = tieOf(ties.aside.id), up = online(), upd = updating(), min = Math.max(1, Math.ceil(ties.aside.left_s / 60)), v = up && ota?.timer?.version;
   return `<div class="card">${tieRow(tieMark(), up ? "Older timer" : `Looking for the older timer${SEEK}`, upd ? "Updating" : v ? vShort(v) : up ? "" : "Turn it on and bring it closer.", up && !upd && !tieFar() ? `<button type="button" class="btn dark" data-goto="update">Update</button>` : "")}
@@ -4975,7 +4978,7 @@ function tieSearch() {
     return `<button type="button" class="tm" data-tie="how" data-id="${f.id}" aria-expanded="${open}">${tieMark(true)}<span><b>${name}</b></span><span class="r">${q}</span></button>${open ? `<p class="how">${t ? "Its owner may have taken it back. To borrow it again" : "To borrow it"}, plug a cable into the timer and press Pair with a dongle on its page.</p>` : ""}`;
   }).join("");
   return `<h2>Add timer${on ? SEEK : ""}</h2>${tiePending(off)}<div class="card">${rows || `<p class="empty" style="padding:16px 18px" role="status">${on ? "Searching…" : !ties.timers.length && tieOld() || "No timer found. Turn it on and bring it closer."}</p>`}</div>
-${!on && inUse() && !tieFar() && !ties.pending && (ties.older || !tieFound().some(f => /free|borrow/.test(f.state) && !tieOf(f.id))) ? `<div class="card"><div class="sure" role="status"><p><b>${ties.older ? "There may be an older timer near" : "Is it an older timer?"}</b>Firmware from before pairing does not answer a search. ${esc(tieName(inUse()))} can wait while you update it.</p><div>${tieBtn("Find older timer", "aside", "", {off})}</div></div></div>` : ""}
+${!on && ties.aside !== undefined && inUse() && !tieFar() && !ties.pending && (ties.older || !tieFound().some(f => /free|borrow/.test(f.state) && !tieOf(f.id))) ? `<div class="card"><div class="sure" role="status"><p><b>${ties.older ? "There may be an older timer near" : "Is it an older timer?"}</b>Firmware from before pairing does not answer a search. ${esc(tieName(inUse()))} can wait while you update it.</p><div>${tieBtn("Find older timer", "aside", "", {off})}</div></div></div>` : ""}
     <div class="addrow">${on ? "" : tieBtn("Search again", "search", "", {off})}${tieBtn(on ? "Cancel" : "Back", "home")}</div>`;
 }
 const tieWarn = (title, text, btns) => `<div class="card"><div class="sure"><p><b>${title}</b>${text}</p><div>${btns}</div></div></div>`;
@@ -5257,7 +5260,7 @@ let landing = false;   // the page behind it changes, and it stays
 const TIE = {
   first: () => openPair(), blink: id => { const f = tieFound().find(x => x.id === id); $("pair") ? pairBlink() : openPair(id, f?.state === "borrow" ? f.owner || "somebody" : ""); }, seek: () => { if ($("pair").from === undefined) return pairSeek(); closePair(); toTimers().then(seekTimers); },   // from the list: back to it
   add: pairAdd, no: () => pairNo(), giveup: () => $("pair") ? pairNo(true) : tieGo("giveup", ""), shut: closePair, land: pairLand,
-  search: seekTimers, home: endSeek, aside: async () => { asideUp = false; if (await tieDo("do=aside")) { tieSub = ""; drawTies(); } }, how: id => { tieHow = tieHow === id ? "" : id; drawTies(); }, again: () => tieDo("do=add"), stop: () => tieDo("do=cancel"),
+  search: seekTimers, home: endSeek, aside: async () => { setAsideUp(null); if (await tieDo("do=aside")) { tieSub = ""; drawTies(); } }, how: id => { tieHow = tieHow === id ? "" : id; drawTies(); }, again: () => tieDo("do=add"), stop: () => tieDo("do=cancel"),
   use: id => tieGo("use", id), take: id => tieGo("take", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""), anew: id => tieGo("anew", id), renew: tieAnew,
   later: id => { keepWrite("keepLater", id, true); drawTies(); }, edit: id => { tieEdit = tieEdit === id ? null : id; ownNew = ownClub = false; if (tieSure?.act === "extra") tieSure = null; drawTies(); document.querySelector("#tieform input, #ownform input")?.focus(); },
   own: id => { const v = tieText(profile(id).name); $("pairown") ? pairOwned(v) : ownChange(v); }, ownnew: () => { ownNew = true; if ($("pairown")) return pairForm(pairOwnForm()); drawTies(); $("ownform").querySelector("input").focus(); },
@@ -5588,6 +5591,7 @@ function saveChain(c) {
       } else keepWrite("fwChain", null, true);
     }
   } catch (e) { keepWrite("fwChain", null, true); }
+  asideUp = keepRead("asideUp", true);
   const v = keepRead("stUpdated", true);
   if (v) { keepWrite("stUpdated", null, true); stJustUpdated = v; stBoth = keepRead("stBoth", true); keepWrite("stBoth", null, true); setTimeout(() => toast(`${stBoth ? "Both now run" : "The dongle now runs"} ${v}`), 800); }
 }
@@ -5975,9 +5979,18 @@ function renderUpdate() {
   if (during) closeUpNotes(); else renderUpNotes();
 }
 // Continue step 2 of a paired update once the restarted base station hears the timer again.
+// The timer has kept its part. After do=aside the dongle is at the other one by then, and ota.timer is that one.
+const chainKept = (c = fwChain) => ota?.timer?.id === c.timerId || c.aside && !ties?.aside && ota?.step === "done";
 function tickChain() {
   const c = fwChain, t = ota?.timer;
   if (c?.step !== "wait") return;
+  // It was for the older timer, and the dongle is back at the one that waited: nothing of it is for that one.
+  if (c.aside && !ties?.aside) {
+    if (!ties || !stn || stn.firmware?.waits) return;
+    const both = c.tmFirst && stn.firmware?.id === c.pub?.station?.id; if (!both) setAsideUp(null);
+    saveChain(null); upMsg = both ? {text: `Both the dongle and the timer now run ${c.version}.`, cls: "ok"} : {text: c.tmFirst ? "The update was interrupted. Look for the older timer again." : `Dongle updated to ${c.stationVersion}. Look for the older timer again to update it.`, cls: ""};
+    return renderUpdate();
+  }
   if (pub?.id !== c.timerId && Date.now() - pubAt > CHAIN_AGAIN_MS) lookPublished();
   if (t && t.id === c.timerId && !t.on_trial && !ota.active) {
     if (c.tmFirst && stn?.firmware?.id !== c.pub?.station?.id) return c.beside === "waits" ? saveChain({...c, step: "timer"}) : chainStation();   // the page was reloaded
@@ -6015,7 +6028,7 @@ function chainStop(why, cls = "", held = false) {
 }
 // A step failed in a way that can pass: the chain waits and tries it again.
 const chainAgain = why => saveChain({...fwChain, step: "wait", began: false, why, againAt: performance.now() + CHAIN_AGAIN_MS});
-const newChain = (step, tmFirst) => ({tmFirst, step, version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(pub.station.version),
+const newChain = (step, tmFirst) => ({tmFirst, step, aside: !!ties?.aside, version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(pub.station.version),
   stS: tmFirst ? stAfterS() : stEstS(), tmS: tmEstS(), pub, resumedAt: Date.now(), waitAt: performance.now(), againAt: 0});
 function fwBoth() {
   if (stationFirst()) return stGet(true);
@@ -6041,7 +6054,7 @@ async function otaRead() {
   // GitHub again each minute while settings are open (sooner while it was out of reach), else each half hour, or two minutes with an old list: a release shows up without a reload
   if (!fwChain && Date.now() - pubAt > (view !== "settings" ? (listOld() ? 2 : 30) * 60000 : pubWhy === "Could not reach GitHub" ? 10000 : 60000)) lookPublished(false);
   try { await askOta(); } catch (e) { otaFailed = true; }
-  if (ota?.active) { upSeen = performance.now(); upSawFor = ota.package?.id; if (ties?.aside) asideUp = true; }
+  if (ota?.active) { upSeen = performance.now(); upSawFor = ota.package?.id; if (ties?.aside) setAsideUp(ties.aside.id); } else if (ota?.step === "failed" && ties?.aside) setAsideUp(null);
   if (ota && ota.step !== "done" && ota.step !== "failed") upEndFor = undefined;
   else if (ota && upEndFor === undefined) upEndFor = ota.package?.id;
   if (upBusy?.what === "start" && (ota?.active || ota?.step === "failed")) upBusy = null;
@@ -6052,7 +6065,7 @@ async function otaRead() {
   if (fwChain?.step === "timer" && !upBusy && besidePct == null && !stBusy && !(beside && ota?.step === "done") && ota && !ota.active && (ota.step === "done" || ota.step === "failed")) {
     const sv = fwChain.stationVersion, {tmFirst} = fwChain;
     if (ota.step === "failed" || !tmFirst) saveChain(null);
-    else if (ota.timer?.id === fwChain.timerId && !ota.timer.on_trial) chainStation();
+    else if (chainKept() && !ota.timer?.on_trial) chainStation();
     if (ota.step === "failed" && !tmFirst) upMsg = {text: `Dongle now runs ${sv}. Timer stayed on its previous firmware: ${ota.error || "update stopped"}.`, cls: ""};
   }
   tickChain(); tickBeside();
@@ -6215,7 +6228,7 @@ async function stRestart(peek) {
 }
 function stFailed(e) {
   const c = fwChain; stBusy = null; saveChain(null);
-  upMsg = {text: `${c?.tmFirst && (!ota?.timer || ota.timer.id === c.timerId) ? `The timer now runs ${c.version}. The dongle was not updated: ` : ""}${e.message}`, cls: "bad"}; renderUpdate();
+  upMsg = {text: `${c?.tmFirst && (!ota?.timer || chainKept(c)) ? `The timer now runs ${c.version}. The dongle was not updated: ` : ""}${e.message}`, cls: "bad"}; renderUpdate();
 }
 const stFetch = async ps => new File([await getPackage(ps)], "station.c5u");
 // Both, the timer first: a base station that can ("beside") takes its own image while the timer checks and tries the new
@@ -6245,7 +6258,7 @@ async function besideRead() {
   let f = null; try { stn = await api("/api/station"); f = stn.firmware; stSeenAt = performance.now(); } catch (e) { /* it restarts, or is busy: below */ }
   const c = fwChain;
   if (!c || ota?.step === "failed" || f?.waits) return;
-  if (f?.refused) { if (ota?.active) return; if (ota?.timer?.id === c.timerId) return stFailed(new Error(`${cap(f.refused)}. The dongle keeps its firmware.`)); saveChain(null); upMsg = {text: `Nothing was updated: ${f.refused}.`, cls: "bad"}; return; }
+  if (f?.refused) { if (ota?.active) return; if (chainKept()) return stFailed(new Error(`${cap(f.refused)}. The dongle keeps its firmware.`)); saveChain(null); upMsg = {text: `Nothing was updated: ${f.refused}.`, cls: "bad"}; return; }
   if (f || performance.now() - stSeenAt > 3000) stRestart(c.pub.station).catch(stFailed);
 }
 async function stGet(both = false) {
@@ -7131,6 +7144,7 @@ async function loop() {
     }
     prefetchSeat();
     tendPack();
+    tendAside();
     tendScreen();
     tickSignal();
     tickSetNav();

@@ -250,7 +250,7 @@ async function tied(name, scene = "new", more = "", published = false) {
   const owner = async (v, club) => { await until("asked for the owner", () => t.js(`!!$("pairown")`)); if (await t.js(`!$("pairown").querySelector("input")`)) await t.js(`document.querySelector("[data-tie=ownnew]").click()`); if (club) await t.js(`document.querySelector("[data-tie=kind][data-id=club]").click()`); await type("pairown", v); };
   const named = async v => { await until("asked for the timer's name", () => t.js(`!!$("pairname")`)); const as = await t.js(`$("pairname").querySelector("input").value`); await (v ? type("pairname", v) : t.js(`$("pairname").requestSubmit()`)); return as; };
   const added = async () => { for (const [x, act] of [["Is this your timer?", "blink"], ["Same on the timer?", "add"]]) { await until(x, () => t.js(`document.querySelector("#pair .say h1")?.textContent === ${JSON.stringify(x)} && !document.querySelector("#pair .go").disabled`)); await t.js(`document.querySelector('#pair .go').click()`); } await until("added", () => t.js(`!!document.querySelector("#pair .plate")`)); };
-  return {t, set, station: q => fetch(`${at}/mock/station?${q}`, {method: "POST"}), owner, named, added, lose: how => { lost[i] = how; }, goggles: () => fetch(`${at}/api/goggles`).then(r => r.json()), pair: () => fetch(`${at}/api/pair`).then(r => r.json()), said: x => until(x, () => t.js(`[...document.querySelectorAll("#pair h1")].some(e => e.textContent === ${JSON.stringify(x)})`)),
+  return {t, set, api: path => fetch(at + path).then(r => r.json()).catch(() => null), station: q => fetch(`${at}/mock/station?${q}`, {method: "POST"}), owner, named, added, lose: how => { lost[i] = how; }, goggles: () => fetch(`${at}/api/goggles`).then(r => r.json()), pair: () => fetch(`${at}/api/pair`).then(r => r.json()), said: x => until(x, () => t.js(`[...document.querySelectorAll("#pair h1")].some(e => e.textContent === ${JSON.stringify(x)})`)),
     press: async (act, id) => { const s = `[data-tie="${act}"]${id ? `[data-id="${id}"]` : ""}:not(:disabled)`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${s}')`)); await t.js(`document.querySelector('${s}').click()`); }};
 }
 // The page with an address for live links, and a server for them that does what cloud/worker answers, as far as the page can tell.
@@ -1260,6 +1260,18 @@ const TESTS = {
     await until("Timer only", () => t.js(`!!document.querySelector("#upbtns [data-act=upget]:enabled, #upbtns [data-act=upstart]:enabled")`)); await t.js(`document.querySelector("#upbtns [data-act=upget], #upbtns [data-act=upstart]").click()`); await until("it is updated", () => t.js("asideUp"), 20000); await until("the claim opens", () => t.js(`!!$("pair")`), 60000); await said("Is this your timer?"); same("the other is in use again", (await pair()).aside, null); await press("blink"); await said("Same on the timer?"); same("no fault", t.errors, []);
     // Nothing is done: it ends by itself.
     await t.js("closePair()"); await until("over", async () => (await pair()).step === "idle" && t.js("!updating()"), 30000); await set("scene=one&older=1&aside_s=1"); await t.js(`$("toast").textContent = ""`); await press("search"); await press("aside"); await until("said", () => t.js(`/is in use again/.test($("toast").textContent)`)); same("in use", !!(await pair()).id, true); same("no claim now", await t.js(`!!$("pair")`), false);
+  },
+  async "pairing: an older timer and the dongle updated with one press, and the timer that waited is left alone"() {
+    const {t, pair, set, press, said, api} = await tied("asideboth", "one", "find_s=1&older=1", true), its = async () => (await api("/api/ota")).timer; const mine = await its();
+    await press("search"); await press("aside"); await press2("#mytimers [data-goto=update]"); await press2("#upbtns [data-act=fwboth]:enabled");
+    // The timer keeps its part, the dongle is back at the one that waited, starts again with its own, and the page is loaded anew.
+    await until("the dongle runs it", async () => (await api("/api/station"))?.firmware?.id === GATE, 60000); await said("Is this your timer?"); same("in use", (await pair()).id, "1A2B3C4D");
+    await sleep(6000); same("no update of that one", [(await its()).id, (await api("/api/ota")).active, await t.js("fwChain")], [mine.id, false, null]);
+    // The dongle first, or the page loaded anew in the middle: what is left of it is not begun on that one either. Without a timer that waited it goes on.
+    await t.js("closePair()"); await until("the update can go on", () => t.js("!!pub && !!stn && !ota?.active && ota?.timer && !tieBusy() && online()"), 30000);
+    const goes = (first, aside) => t.js(`{ window.began = 0; upGet = upStart = async () => { began++; }; saveChain({...newChain("wait", ${first}), aside: ${aside}}); tickChain(); const r = [began, !!fwChain]; saveChain(null); r; }`);
+    same("not on the other", [await goes(false, true), await goes(true, true)], [[0, false], [0, false]]); same("but on its own", (await goes(false, false))[0], 1);
+    async function press2(s) { await until(s, () => t.js(`!!document.querySelector("${s}")`)); await t.js(`document.querySelector("${s}").click()`); }
   },
   async "passes: while a dongle that has started again still reads the older ones, none is called lost"() {
     let t; const i = serve("--gate"), path = "?mode=race&quiet", was = await open("older", {mock: i, path}), sub = () => t.js(`[$("lbsub").textContent, !!$("lbsub").querySelector(".cut")]`), n = () => t.js("passesFrom(0).length");

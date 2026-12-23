@@ -28,6 +28,7 @@ class Dongle:
         self.usb = True        # the page is opened over the dongle's USB cable: only there it changes anything
         self.older = False     # a timer with firmware from before pairing is near: known after a search
         self.heard_older = False
+        self.ota = self.waits = None           # mock_server.py gives it the update
         self.aside, self.aside_s = None, 300   # {id, until, sent}: the timer in use waits, so that the older one can be heard and updated
         self.no_age = False    # firmware that does not say how long the timer has shown its row
         self.find_s, self.key_s, self.row_s, self.add_s, self.take_s = 6, 1.2, 20, 1.5, 3
@@ -122,7 +123,7 @@ class Dongle:
 
     def back(self):
         """The timer that waited is in use again."""
-        id, self.aside = self.aside["id"], None
+        id, self.aside, self.ota.timer = self.aside["id"], None, self.waits
         self.follow_timer(id)
 
     def tick(self, ota):
@@ -187,6 +188,7 @@ class Dongle:
                 return "a timer is being paired"
             was, self.aside = self.use, {"id": self.use or self.aside["id"], "until": time.monotonic() + self.aside_s, "sent": False}
             if was:
+                self.waits = dict(self.ota.timer)   # what /api/ota says of it: the older one is another
                 self.use = None
                 self.other(False)
         elif do == "add":
@@ -215,7 +217,9 @@ class Dongle:
                 return "not paired with it"
             self.step, self.why = "idle", None
             if do == "use":
-                self.aside = None
+                if self.aside:
+                    self.aside = None
+                    self.ota.timer = self.waits
                 self.follow_timer(id)
             elif do == "take":
                 if self.held(id)["borrowed"]:

@@ -279,9 +279,10 @@ class Board:
         if same:
             self.base_run, self.quiet_until = self.base_run + 1, time.monotonic() + 2
             return
-        pair, dropped, fw, run = self.pair, self.dropped, self.station_fw, self.base_run
+        own = {k: v for k, v in vars(self).items() if k in ("pair", "dropped", "offline_until") or k.startswith("station_")}   # the base station's
+        run = self.base_run
         self.boot()
-        self.pair, self.dropped, self.station_fw, self.base_run = pair, dropped, fw, run + 1
+        vars(self).update(own, base_run=run + 1)
         self.passes.clear()
         self.quiet_until = time.monotonic() + 2
 
@@ -427,6 +428,8 @@ class Board:
         """The base station starts again: it reads the race, and numbers the passes the timer keeps from 1. The newest
         come first; once the older ones are read all are numbered anew."""
         self.base_run += 1
+        if self.gate and self.pair.aside:
+            self.pair.back()
         self.reading = (time.monotonic() + reading_ms / 1000, null)
         self.first_n = self.passes[0]["id"] if self.passes else self.next_id
         self.older = None
@@ -588,6 +591,7 @@ class Board:
     def station_tick(self, ota):
         """An image that waits: the restart into it a second after the timer kept its own, or it is dropped."""
         ota.advance()
+        self.pair.ota = ota
         self.pair.tick(ota)
         if not self.station_waits or ota.step not in ("done", "failed"):
             return
