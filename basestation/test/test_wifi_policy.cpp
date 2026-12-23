@@ -11,12 +11,14 @@ static int checks = 0, fails = 0;
 using namespace base;
 
 int main() {
+    // Never beside the simulator's sticks.
+    for (WifiMode x : {WifiMode::Auto, WifiMode::On, WifiMode::Off}) CHECK(!wifiWanted(x, 0, true) && !wifiWanted(x, 100000, true));
     // Auto: off on a computer, on from a charger once the grace time is over.
-    CHECK(!wifiWanted(WifiMode::Auto, 0));
-    CHECK(!wifiWanted(WifiMode::Auto, kUsbGraceMs - 1));
-    CHECK(wifiWanted(WifiMode::Auto, kUsbGraceMs));
-    CHECK(wifiWanted(WifiMode::On, 0) && wifiWanted(WifiMode::On, 100000));
-    CHECK(!wifiWanted(WifiMode::Off, 0) && !wifiWanted(WifiMode::Off, 100000));
+    CHECK(!wifiWanted(WifiMode::Auto, 0, false));
+    CHECK(!wifiWanted(WifiMode::Auto, kUsbGraceMs - 1, false));
+    CHECK(wifiWanted(WifiMode::Auto, kUsbGraceMs, false));
+    CHECK(wifiWanted(WifiMode::On, 0, false) && wifiWanted(WifiMode::On, 100000, false));
+    CHECK(!wifiWanted(WifiMode::Off, 0, false) && !wifiWanted(WifiMode::Off, 100000, false));
 
     WifiMode m = WifiMode::Off;
     CHECK(parseWifiMode("auto", &m) && m == WifiMode::Auto);
