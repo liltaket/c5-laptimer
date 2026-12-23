@@ -341,6 +341,9 @@ public:
         return k < older_ && nextN_ + k <= kPasses ? &passes_[(0u - k - shift_) % kPasses] : nullptr;
     }
     unsigned olderRead() const { return older_; }
+    // The timer's pass detection, or null: not read yet, changed since it was,
+    // or an older timer.
+    const gate::Detect* detect() const { return detectSum_ && detectSum_ == detectRead_ ? &detect_ : nullptr; }
     // The timer's seats once all have been read back, else null.
     const gate::Slot* slots() const { return slotPages_ == kAllPages ? slots_ : nullptr; }
     // A time on the timer's clock (a pass's ms) on this clock (nowMs), false

@@ -333,6 +333,28 @@ The copy lies in the last 16 KiB of the S3's `coredump` partition
 (`0x3FC000..0x400000`). A crash record that is so long that it needs them
 is left alone, and there is no copy until a shorter one takes its place.
 
+## Splits and speeds
+
+Beta. A course is the lap timer and one to four other timers, in the order they
+are flown past (`common/splits.h`). From each to the next is a stretch with a
+time of its own, and the last one goes back to the lap timer. With its length in
+metres a stretch also gives the average speed: a speed trap is two timers and a
+length.
+
+- `/api/course` sets it, and `/api/splits` gives the laps and their stretches
+  (`common/course_board.h`).
+- The lap timer alone makes laps. Exactly one pass at another timer inside a lap
+  counts. None or several, and the answer says which, never a guess.
+- Pilots are told apart by channel, so the timers' seats need not be the same.
+- A pass that comes late corrects the laps it belongs to, and the page is told.
+- A speed is told with how far off it may be. That is a distance, whatever the
+  speed: 2.5 m for two timers in Auto, 4 m in Manual with a drop of 10 dB or more
+  and a peak at most 10 dB over the threshold. Otherwise nobody knows, and the
+  speed is not good enough to be told. It must be at most 10 % of the length, and
+  5 % for a best speed: 50 m in Auto. These numbers are simulated.
+- The base station follows one timer at a time, so the others' passes do not
+  come yet: their stretches stay `waiting`.
+
 ## Lap times in goggles
 
 HDZero goggles with an ExpressLRS Backpack (1.3.0 or newer) can show a pilot's
