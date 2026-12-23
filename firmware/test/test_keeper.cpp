@@ -306,7 +306,24 @@ static void lending() {
         longest = run > longest ? run : longest;
         if (run && i % 200 == 0) owner.begins(*f);   // and never a poll after it
     }
-    CHECK(longest > 2 * pairing::kCallMs && longest <= pairing::kCallMostMs + pairing::kCallMoreMs);
+    CHECK(longest > pairing::kCallMs && longest <= pairing::kCallMs + pairing::kCallMoreMs);
+    // Its owner's number is open to all: a packet with it alone keeps nobody waiting.
+    there = 0;
+    for (unsigned i = 0; i < 100000; ++i, ++now) {
+        there += f->channel(false, now) == 1;
+        if (i % 100) continue;
+        for (uint8_t type : {lorapkt::kTypeHello, lorapkt::kTypeGatePoll}) {
+            Bytes junk = type == lorapkt::kTypeHello ? owner.hello() : owner.polls();
+            for (size_t k = 6; k < junk.size(); ++k) junk[k] ^= 0x55;
+            f->open(junk.data(), junk.size(), out, &n, No::None, false, now);
+        }
+    }
+    CHECK(there <= 11 * pairing::kCallMs);
+    // The first it does after a start: a borrower who starts it again and
+    // again does not keep its owner away.
+    f.start();
+    CHECK(f->channel(false, now) == 1 && f->channel(false, now + pairing::kCallMs) == 3);
+    CHECK(owner.begins(*f) && guest.begins(*f));
     while (f->channel(false, now) != 1) ++now;
     CHECK(owner.begins(*f) && f->channel(false, now) == 1 && calls() && answers(owner, guest) && f->channel(false, now) == 3);   // told
     // Taken back: not if the storage refuses.
@@ -353,6 +370,34 @@ static void strangers() {
     now += pairing::kTriedMs + 10;
     say(*g, nullptr, 0);
     CHECK(g->look(now) == Keeper::Look::Open && !g->made());
+}
+
+// A stranger's try makes the next wait. Whoever has the timer and opens it on
+// its page does not: they may try at once, once each time.
+static void openedAfterStranger() {
+    Fresh f;
+    f.paired();
+    f->openUp(now + pairing::kUnseenMs), now += pairing::kUnseenMs;
+    const auto starts = [&](Keeper& k) {   // a stranger's, and nothing after it
+        Base other(rng::fill);
+        uint8_t out[sx::kMaxPayload];
+        other.start(kId, now);
+        const size_t n = other.poll(now, out, sizeof out);
+        say(k, out, n);
+    };
+    starts(*f);
+    now += pairing::kExchangeMs + 10, say(*f, nullptr, 0), now += 20;
+    Base b(rng::fill);
+    now -= pairing::kEveryMs;
+    CHECK(!toRow(*f, b, kId) && b.refusal() == No::Soon);
+    f->openUp(now), now -= pairing::kEveryMs;
+    CHECK(toRow(*f, b, kId));
+    // While one goes on that has shown nothing yet.
+    Fresh g;
+    g.paired(), now += pairing::kUnseenMs, g->openUp(now), starts(*g);
+    g->openUp(now), now -= pairing::kEveryMs;
+    Base c(rng::fill);
+    CHECK(toRow(*g, c, kId));
 }
 
 // How an owner ends: on the timer's page until they are kept, and by their
@@ -501,6 +546,7 @@ int main() {
     opened();
     lending();
     strangers();
+    openedAfterStranger();
     ends();
     recorded();
     origins();

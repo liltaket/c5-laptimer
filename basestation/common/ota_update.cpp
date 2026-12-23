@@ -1,5 +1,7 @@
 #include "ota_update.h"
 
+#include "../../firmware/src/ota_device.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -307,6 +309,7 @@ void Updater::fail(uint32_t nowMs, const char* why, bool hold) {
     bool inUpdate = link_.otaInfo().updateMode && link_.otaBoot() == link_.boot();
     toSlow(nowMs);
     step_ = Step::Failed;
+    failedMs_ = nowMs;
     if (hold && link_.boot() == updateBoot_) {
         held_ = true;
         heldMs_ = nowMs;
@@ -322,11 +325,14 @@ void Updater::fail(uint32_t nowMs, const char* why, bool hold) {
     link_.updating(false);
 }
 
-bool Updater::away() const {
+bool Updater::away(uint32_t nowMs) const {
     const ota::Info& i = link_.otaInfo();
     return (step_ == Step::Restart && (gone_ || i.state == ota::State::Restarting)) ||
            (active() && step_ != Step::Check && step_ != Step::Restart) ||
-           (i.updateMode && link_.otaBoot() == link_.boot());   // also after it failed, until it leaves
+           // Also after it failed, until it leaves. That it does by itself when it
+           // has heard nothing for kIdleMs, or it is off by then.
+           (i.updateMode && link_.otaBoot() == link_.boot() &&
+            (link_.heardWithin(nowMs, ota::Device::kIdleMs) || nowMs - failedMs_ < ota::Device::kIdleMs));
 }
 
 void Updater::toSlow(uint32_t) {

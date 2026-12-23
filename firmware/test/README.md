@@ -29,6 +29,7 @@ it on every push.
 | `test_pairing.cpp` | the key exchange, with packets lost, changed and somebody in between (`pairing.cpp`) |
 | `test_keeper.cpp` | what a timer hears without an owner, with one, lent and with a damaged record, when it can be paired, and how a pair or a loan ends; random numbers; a POST's origin (`keeper.cpp`, `pair_record.cpp`, `rng.cpp`, `origin.h`) |
 | `test_pair_store.cpp` | the stored pairs at both ends when the storage fails, and the seed of the random numbers (`pair_esp.cpp`, `../basestation/station/src/pair_store.cpp`, `rng.cpp`) |
+| `test_pair_page.cpp` | `/api/pair` on the timer, and that a POST from another site's page is refused (`pair_api.cpp`, `web_handler.cpp`, with `http_stub.h` for ESP-IDF) |
 | `test_gps.cpp` | NMEA parsing, the timer clock against the time pulse, UBX frames and the receiver setup (`gps_nmea.cpp`, `gps_ubx.cpp`) |
 | `test_power.cpp` | charger readings and the low-battery cut-off (`power_logic.cpp`) |
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |

@@ -500,10 +500,9 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     p.boot = fromStart_ ? 0 : boot_;
     p.ack = lastId_;
     // Commands wait for the first reply: it tells which sequence numbers the
-    // timer has already used. Taking it back does not: no matter if this is
-    // the number of the last one it has had.
+    // timer has already used. Taking it back needs none: it is asked for
+    // until a reply comes.
     if (taking_) {
-        p.cmdSeq = nextSeq_;
         p.cmd = gate::kCmdTake;
     } else if (cmdCount_ && boot_ && !resync_) {
         Cmd& c = cmds_[0];
@@ -615,6 +614,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_)
         return hearOthers(data, n, nowMs);
     if (r.type == lorapkt::kTypeGateLent) return heardLent(r, nowMs);
+    if (lent_.on) resync_ = true;   // the borrower's commands had numbers too
     lent_ = Lent();
     taking_ = false;
     silent_ = 0;
@@ -810,9 +810,10 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.argLen = n;
     if (n) memcpy(q.args, args, n);
     q.queuedMs = nowMs;
-    // The link's own reads are asked again anyway, and would hold up the rest.
-    const bool reads = c == gate::kCmdGetSlots || c == gate::kCmdGetRace || c == gate::kCmdGetDetect || c == gate::kCmdGetFind;
-    const uint32_t expire = reads || c == gate::kCmdRaceStart || c == gate::kCmdUnpair || gate::otaCmd(c) ? kCmdExpireMs : kCmdPatienceMs;
+    // What the link, an update, a LapRF client's settings and the owner's name
+    // need is asked again anyway, and would hold up the rest.
+    const bool patient = page && c != gate::kCmdRaceStart && c != gate::kCmdUnpair && c != gate::kCmdOwner;
+    const uint32_t expire = patient ? kCmdPatienceMs : kCmdExpireMs;
     q.lifeMs = leftMs < expire ? leftMs : expire;
     q.page = page;
     q.told = false;

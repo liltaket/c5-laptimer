@@ -23,14 +23,16 @@ import serial
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 
 
-def own_page(origin, host, listen):
-    """Whether a POST comes from this page, or no browser (firmware/src/origin.h
-    has the why). host must name this computer as the page is opened here: a
-    site can point its own name at it."""
+def own_page(origin, host):
+    """Whether a POST comes from this page, or no browser: the rule of
+    firmware/src/origin.h, which has the why. host must be a name that nobody
+    can own on the internet, as a site can point its own name here."""
     if not origin:
         return True
-    name = (host or "").rsplit(":", 1)[0] if not (host or "").endswith("]") else host
-    return name.lower() in ("localhost", "127.0.0.1", "[::1]", listen.lower()) and origin.lower() == f"http://{host}".lower()
+    name = (host or "").split(":", 1)[0].lower()
+    ours = (host or "").startswith("[") or (name and (not name.strip("0123456789.") or "." not in name or
+                                                      (name.endswith(".local") and len(name) > 6)))
+    return bool(ours) and origin.lower() == f"http://{host}".lower()
 
 
 class Station:
@@ -69,7 +71,7 @@ class Station:
                 return 502, '{"ok":false,"error":"base station: %s"}' % str(e).replace('"', "'")
 
 
-def handler(station, listen="localhost"):
+def handler(station):
     class Handler(http.server.BaseHTTPRequestHandler):
         def _send(self, status, body, kind="application/json"):
             data = body.encode() if isinstance(body, str) else body
@@ -93,7 +95,7 @@ def handler(station, listen="localhost"):
             body = self.rfile.read(size).decode(errors="replace") if size else ""
             if "\n" in body or "\r" in body or " " in self.path:
                 return self._send(400, '{"ok":false,"error":"bad request"}')
-            if not own_page(self.headers.get("Origin"), self.headers.get("Host"), listen):
+            if not own_page(self.headers.get("Origin"), self.headers.get("Host")):
                 return self._send(403, '{"ok":false,"error":"sent by a page of another site"}')
             self._send(*station.request(f"POST {self.path} {body}".rstrip()))
 
@@ -120,7 +122,7 @@ def main():
         port = ports[0]
     if args.listen:
         host, _, listen_port = args.listen.rpartition(":")
-        serve = handler(Station(port), host or "127.0.0.1")
+        serve = handler(Station(port))
         servers = [http.server.ThreadingHTTPServer((host or "127.0.0.1", int(listen_port)), serve)]
         url = f"http://{host or '127.0.0.1'}:{listen_port}"
     else:

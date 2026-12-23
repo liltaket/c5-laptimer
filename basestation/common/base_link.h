@@ -159,6 +159,7 @@ public:
     // What the pair is to the timer (keeper.h), once it has said so.
     bool roleKnown() const { return paired() && !seal_.needsHello(); }
     bool borrowed() const { return seal_.said() & seal::kBorrowed; }
+    bool kept() const { return seal_.said() & seal::kKept; }
     // Somebody borrows it, as it said at atMs: the link is down then.
     struct Lent {
         bool on = false;

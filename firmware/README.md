@@ -217,6 +217,7 @@ For a minute after a pass, 11 to 15 stay at a low glow.
 | `src/lora.cpp`, `src/sx1281.cpp`, `src/lora_packet.cpp` | the 2.4 GHz LoRa radio: receiving, a guarded transmit test |
 | `src/gate_link.cpp` | the wireless gate link to a base station ([`../basestation/`](../basestation/README.md)) |
 | `src/pairing.cpp`, `src/seal.cpp`, `src/keeper.cpp` | making a pair with a base station, the tags on its packets, and what a paired timer hears |
+| `src/timer_end.cpp` | what a packet from a base station does: polls, a pair, an update, and what goes back |
 | `src/pair_api.cpp`, `src/pair_esp.cpp`, `src/pair_record.cpp`, `src/rng.cpp` | `/api/pair`, the stored pair, random numbers |
 | `src/web_handler.cpp`, `src/origin.h` | registers the web server's pages and refuses a POST from another site's page |
 | `src/leds.cpp`, `src/signals.cpp`, `src/daylight.cpp`, `src/led_wire.h` | LEDs and buzzer, what they show, how bright by daylight, and the data line's timing |

@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gate_link.h"
+#include "lora_air.h"
 #include "third_party/monocypher/monocypher-ed25519.h"
 #include "third_party/monocypher/monocypher.h"
 
@@ -114,6 +116,20 @@ void Timer::sayTagged(uint8_t type, uint8_t what, const uint8_t (&key)[seal::kKe
     say(type, body, sizeof body, atMs);
 }
 
+bool Timer::confirm(const lorapkt::Packet& p, const seal::Pair& kept, uint8_t channel, uint32_t nowMs) {
+    uint8_t tag[kTag];
+    if (!isFor(p, lorapkt::kTypePairAdd, kId + 1 + kTag, id_) || p.body[kId] != channel) return false;
+    tagOf(p.type, id_, channel, kept.key, tag);
+    if (!same(tag, p.body + kId + 1, kTag)) return false;
+    sayTagged(lorapkt::kTypePairDone, channel, kept.key, nowMs + kReplyMs);
+    return true;
+}
+
+void Timer::anew(uint32_t nowMs) {
+    if (step_ == Step::Keyed) forget();
+    if (step_ == Step::Idle) startMs_ = nowMs, nextMs_ = 0;
+}
+
 Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8_t keptChannel, bool owned,
                          const char* owner, No no, uint32_t rowMs, uint32_t nowMs) {
     uint8_t body[kId + kKey];
@@ -150,12 +166,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
                 return Event::None;
             }
         }
-        if (kept && channel == keptChannel) {
-            tagOf(p.type, id_, channel, kept->key, tag);
-            if (same(tag, p.body + kId + 1, kTag)) {
-                sayTagged(lorapkt::kTypePairDone, channel, kept->key, nowMs + kReplyMs);
-            }
-        }
+        if (kept) confirm(p, *kept, keptChannel, nowMs);
         return Event::None;
     }
     if (isFor(p, lorapkt::kTypePairStart, kId + kKey, id_)) {
@@ -272,7 +283,7 @@ void Base::fail(Why why) {
 
 void Base::find(uint32_t nowMs) {
     stop();
-    foundCount_ = 0;
+    foundCount_ = older_ = 0;
     startMs_ = nowMs;
     to(State::Finding);
 }
@@ -289,6 +300,8 @@ void Base::start(uint32_t id, uint32_t nowMs) {
 bool Base::add(uint8_t channel, uint32_t nowMs) {
     if (!rowLeftMs(nowMs)) return false;
     channel_ = channel;
+    for (unsigned i = 0; i < foundCount_; ++i)   // no longer as it was found
+        if (found_[i].id == id_) found_[i].owned = true, found_[i].no = No::Paired;
     to(State::Adding);
     return true;
 }
@@ -304,9 +317,16 @@ void Base::resume(const seal::Pair& p, uint32_t id, uint8_t channel, uint32_t no
 
 uint8_t Base::channel(uint32_t nowMs) const {
     if (leaving_ || (state_ != State::Finding && state_ != State::Adding)) return 0;
-    const unsigned sent = sends_ - (awaits(nowMs) ? 1 : 0);   // stays for the answer
-    if (state_ == State::Adding) return sent / kAddTurns % 2 ? channel_ : 0;
-    return sent % 2 ? (uint8_t)(1 + sent / 2 % (kChannels - 1)) : 0;
+    if (awaits(nowMs)) return at_;   // stays for the answer
+    if (state_ == State::Adding) return sends_ / kAddTurns % 2 ? channel_ : 0;
+    return sends_ % 2 ? (uint8_t)(1 + sends_ / 2 % (kChannels - 1)) : 0;
+}
+
+void Base::sent(uint32_t nowMs, uint32_t waitMs) {
+    at_ = channel(nowMs);
+    sending_ = true, left_ = false;
+    sentMs_ = nowMs, waitMs_ = waitMs;
+    sends_ += !leaving_ && !asksOlder_;
 }
 
 size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
@@ -318,20 +338,27 @@ size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         const size_t size = cancels_ ? lorapkt::encode(lorapkt::kTypePairCancel, 0, cancel_, sizeof cancel_, out, cap) : 0;
         if (size) {
             --cancels_;
-            sending_ = true, left_ = false;
-            sentMs_ = nowMs;
-            waitMs_ = kCancelMs;
+            sent(nowMs, kCancelMs);
             return size;
         }
         leaving_ = sending_ = false;
     }
     if (state_ != State::Finding && state_ != State::Exchanging && state_ != State::Adding) return 0;
     if (awaits(nowMs)) return 0;
+    // Between two of a search, on channel 0, where such a timer is.
+    asksOlder_ = state_ == State::Finding && sends_ % kOlderEvery == 2 && !asksOlder_;
+    if (asksOlder_) {
+        gate::Poll q;
+        q.net = gate::kDefaultNet, q.boot = 0xFFFF, q.cmd = gate::kCmdOlder;   // no start of its, so it confirms and clears nothing
+        const size_t size = gate::encodePoll(q, 0, out, cap);
+        if (size) sent(nowMs, air::airtimeUs(air::kModulation, gate::kLongestReply) / 1000 + kReplyMs);
+        return size;
+    }
     uint8_t body[kId + kKey], type;   // the longest
     static_assert(1 + kFound * kId <= sizeof body && kId + 1 + kTag <= sizeof body);
     size_t n = kId;
     put32(body, id_);
-    waitMs_ = kReplyMs;
+    uint32_t waitMs = kReplyMs;
     if (state_ == State::Finding) {
         type = lorapkt::kTypePairFind;
         body[0] = kAnswers;
@@ -340,7 +367,7 @@ size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         // Never in step with somebody's polls, or all of these meet them.
         uint8_t more;
         random_(&more, 1);
-        waitMs_ = kAnswers * kAnswerMs + kReplyMs - kAnswerMs + 2 * more;
+        waitMs = kAnswers * kAnswerMs + kReplyMs - kAnswerMs + 2 * more;
     } else if (state_ == State::Adding) {
         type = lorapkt::kTypePairAdd;
         uint8_t tag[kTag];
@@ -360,22 +387,27 @@ size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         n += kKey;
     }
     const size_t size = lorapkt::encode(type, 0, body, n, out, cap);
-    if (!size) return 0;
-    sending_ = true;
-    left_ = false;
-    sentMs_ = nowMs;
-    ++sends_;
+    if (size) sent(nowMs, waitMs);
     return size;
 }
 
 void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
     if (leaving_) return;   // an answer in the exchange given up
     if (state_ == State::Finding) {
+        gate::Reply r;
+        if (asksOlder_ && sending_ && gate::decodeReply(p, r) && r.net == gate::kDefaultNet) {
+            ++older_;
+            sending_ = false;
+            return;
+        }
         if (p.type != lorapkt::kTypePairHere || p.len < kId + 1 || p.len > kId + 1 + kOwnerBytes) return;
         const uint32_t id = get32(p.body);
         for (unsigned i = 0; i < foundCount_; ++i)
             if (found_[i].id == id) return;
-        if (foundCount_ == kFound) return;
+        if (foundCount_ == kFound) {   // no room for one weaker than all of them
+            if (rssi <= found_[kFound - 1].rssi) return;
+            --foundCount_;
+        }
         unsigned at = foundCount_++;   // the strongest first
         for (; at && found_[at - 1].rssi < rssi; --at) found_[at] = found_[at - 1];
         found_[at].id = id;
@@ -422,8 +454,6 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
         tagOf(p.type, id_, channel_, result_.pair.key, tag);
         if (!same(tag, p.body + kId + 1, kTag)) return;
         to(State::Added);
-        for (unsigned i = 0; i < foundCount_; ++i)   // no longer as it was found
-            if (found_[i].id == id_) found_[i].owned = true, found_[i].no = No::Paired;
     }
 }
 

@@ -28,7 +28,8 @@
 // Add, and an Add before the row was shown once through counts for nothing.
 //
 // The timer cannot tell its owner from somebody else who comes first: whoever
-// has it in their hands can (keeper.h).
+// has it in their hands can (keeper.h). They need not wait either: what was
+// said before they opened it counts for nothing.
 //
 // Add leaves neither end behind: the base station stores the pair, then
 // repeats Add until the timer has stored it too and says so. The timer
@@ -121,6 +122,12 @@ public:
     // send().
     Event hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8_t keptChannel, bool owned, const char* owner, No no,
                uint32_t rowMs, uint32_t nowMs);
+    // The base station that holds this pair asks for it to be added: true, and
+    // it is told that it is.
+    bool confirm(const lorapkt::Packet& p, const seal::Pair& kept, uint8_t channel, uint32_t nowMs);
+    // Whoever has the timer wants a pair now: no wait after the exchange
+    // before, and none that was begun without them.
+    void anew(uint32_t nowMs);
     // After Event::Store: whether the pair is stored, which the base station is told.
     void stored(bool ok, uint32_t nowMs);
     // Often: an answer that is due, its size or 0. *event: Abandoned, or None.
@@ -210,6 +217,9 @@ public:
     No refusal() const { return no_; }   // with Why::Refused
     unsigned found() const { return foundCount_; }
     const Found& at(unsigned i) const { return found_[i]; }
+    // The last search heard a timer with firmware from before pairing. It does
+    // not know a search, but answers a poll.
+    bool older() const { return older_ >= kOlderTimes; }
     uint32_t id() const { return id_; }
     const Row& row() const { return result_.row; }
     const seal::Pair& pair() const { return result_.pair; }
@@ -222,6 +232,9 @@ private:
     static constexpr uint32_t kReplyMs = 260;   // for an answer after a packet has left
     static constexpr uint32_t kLeaveMs = 1000;  // for a packet to leave, if the modem does not say
     static constexpr unsigned kCancels = 3;
+    // After so many packets of a search comes one more, for older timers. One
+    // answer may have been to another base station near.
+    static constexpr unsigned kOlderEvery = 4, kOlderTimes = 2;
     static constexpr uint32_t kCancelMs = 20;   // from one to the next
     static constexpr uint32_t kTryMs = kExchangeMs;   // for one exchange
     static_assert(kTryMs > kEveryMs && kUnseenMs >= kTryMs + kRowPageMs + kExchangeMs);
@@ -230,7 +243,8 @@ private:
     Why why_ = Why::None;
     No no_ = No::None;
     Found found_[kFound];
-    unsigned foundCount_ = 0;
+    unsigned foundCount_ = 0, older_ = 0;
+    bool asksOlder_ = false;   // the packet sent last
     uint32_t id_ = 0;
     uint8_t channel_ = 0;
     bool keyed_ = false;    // the timer's key is here
@@ -239,11 +253,13 @@ private:
     Result result_;
     uint32_t startMs_ = 0, sentMs_ = 0, waitMs_ = 0, rowMs_ = 0, rowForMs_ = 0;
     unsigned sends_ = 0;
+    uint8_t at_ = 0;        // the channel the last one went out on
     uint8_t cancel_[12];    // what to say kCancels times
     unsigned cancels_ = 0;
     bool leaving_ = false;
     // The last packet's answer may still come.
     bool awaits(uint32_t nowMs) const { return sending_ && nowMs - sentMs_ < (left_ ? 0 : kLeaveMs) + waitMs_; }
+    void sent(uint32_t nowMs, uint32_t waitMs);   // a packet, whose answer may take so long
     void to(State s) { state_ = s, sending_ = false, sends_ = 0; }
     void fail(Why why);
     void leave();

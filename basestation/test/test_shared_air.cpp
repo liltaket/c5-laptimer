@@ -399,7 +399,23 @@ static void testCallingALentTimer() {
     CHECK(longest > 0 && longest <= pairing::kCallMs);
 }
 
+// Whose the packets are that somebody else's set hears: a search for timers
+// from before pairing speaks on their net, and is still no set.
+static void testWhose() {
+    uint8_t out[sx::kMaxPayload];
+    gate::Poll q;
+    q.net = gate::kDefaultNet, q.boot = 0xFFFF, q.cmd = gate::kCmdOlder;
+    CHECK(gate::netOnAir(out, gate::encodePoll(q, 0, out, sizeof out)) == 0);
+    q.cmd = 0;   // a set from before pairing
+    CHECK(gate::netOnAir(out, gate::encodePoll(q, 0, out, sizeof out)) == gate::kDefaultNet);
+    q.net = 0x1234, q.cmd = gate::kCmdOlder;   // nobody sends that
+    CHECK(gate::netOnAir(out, gate::encodePoll(q, 0, out, sizeof out)) == 0x1234);
+    out[2] = lorapkt::kTypePairFind;
+    CHECK(gate::netOnAir(out, 25) == 0);
+}
+
 int main() {
+    testWhose();
     testCallingALentTimer();
     testBesideAPairing();
     testRing();

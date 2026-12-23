@@ -493,6 +493,8 @@ static void paired() {
         if (cmd == gate::kCmdOtaInfo || cmd == gate::kCmdOtaConfirm) continue;
         CHECK(refusal(cmd, std::vector<uint8_t>(4)) == gate::Refusal::Borrowed);
     }
+    // Put in over the cable while lent: whoever has the timer keeps it on.
+    CHECK(refusal(gate::kCmdOtaConfirm, std::vector<uint8_t>(4)) != gate::Refusal::Borrowed);
     CHECK(ask(gate::kCmdOtaInfo).type == lorapkt::kTypeGateOta && !updateRestarts && !normalRestarts);
     // Its owner hears who has it, and nothing they ask for is done; then they
     // take it back.

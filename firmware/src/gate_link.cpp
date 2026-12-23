@@ -636,7 +636,11 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
 
 uint16_t netOnAir(const uint8_t* air, size_t n) {
     if (n < kCommonOnAir || air[0] != lorapkt::kMagic || air[2] < lorapkt::kTypeGatePoll || air[2] >= lorapkt::kTypePairFind) return 0;
-    return (uint16_t)(air[lorapkt::kHeader] | air[lorapkt::kHeader + 1] << 8);
+    const uint16_t net = (uint16_t)(air[lorapkt::kHeader] | air[lorapkt::kHeader + 1] << 8);
+    lorapkt::Packet p;
+    Poll q;
+    if (net == kDefaultNet && lorapkt::decode(air, n, p) && decodePoll(p, q) && q.cmd == kCmdOlder) return 0;
+    return net;
 }
 
 void Station::overhear(const uint8_t* air, size_t n, uint32_t nowMs) {

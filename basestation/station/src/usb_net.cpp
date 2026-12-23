@@ -21,6 +21,7 @@
 
 namespace {
 
+constexpr uint32_t kIp = ESP_IP4TOADDR(192, 168, 7, 1), kMask = ESP_IP4TOADDR(255, 255, 255, 0);
 constexpr uint32_t kTxWaitMs = 20;   // how long a frame may wait for the one before to go out
 
 std::atomic<esp_netif_t*> netif{nullptr};
@@ -168,6 +169,8 @@ size_t describe(char* out, size_t cap) {
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
 
+bool on(uint32_t ip) { return !((ip ^ kIp) & kMask); }
+
 bool begin() {
     if (registered != ESP_OK) return false;
     txDone = xSemaphoreCreateBinary();
@@ -175,8 +178,8 @@ bool begin() {
 
     // No gateway: the computer gets no route beyond this link.
     static const esp_netif_ip_info_t ip = {
-        .ip = {.addr = ESP_IP4TOADDR(192, 168, 7, 1)},
-        .netmask = {.addr = ESP_IP4TOADDR(255, 255, 255, 0)},
+        .ip = {.addr = kIp},
+        .netmask = {.addr = kMask},
         .gw = {.addr = 0},
     };
     esp_netif_inherent_config_t base = {};

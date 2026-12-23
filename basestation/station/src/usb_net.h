@@ -9,11 +9,16 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 namespace usbNet {
 
 // After Network.begin(). False if the interface could not be set up.
 bool begin();
+// Whether an address (network order) is of this network. A request came from
+// it if both its ends are: an answer to somebody elsewhere who claims an
+// address here goes out over USB, so they get no connection.
+bool on(uint32_t ip);
 // The adapter's frame counts as a JSON object, for /api/station.
 size_t describe(char* out, size_t cap);
 
