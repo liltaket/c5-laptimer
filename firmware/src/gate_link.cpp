@@ -17,17 +17,19 @@ constexpr size_t kGpsBytes = 2;
 constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and milliseconds (2)
 constexpr size_t kBatPctBytes = 1;
 constexpr size_t kRefusedBytes = 3;   // the refused command's number, why, health
-constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08, kUtcNtp = 0x10,
-                  kGivesOlder = 0x20;   // health
+constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08, kUtcNtp = 0x10;   // health
 constexpr size_t kDetectSumBytes = 1;
+constexpr uint8_t kGivesOlder = 0x01;   // can
+constexpr size_t kCanBytes = 1;
 constexpr size_t kStatusBody =
     kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
-    kRefusedBytes + kDetectSumBytes;
+    kRefusedBytes + kDetectSumBytes + kCanBytes;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
 constexpr size_t kDetectSeatBytes = 7;
 constexpr size_t kDetectBody = kCommon + 2 + 3 + kSlotsPerReply * kDetectSeatBytes;
 constexpr size_t kFindBody = kCommon + 4 + 2 * 3;
-constexpr size_t kRefusedStatusBytes = kStatusBody - kDetectSumBytes;          // before detectSum
+constexpr size_t kDetectStatusBytes = kStatusBody - kCanBytes;                 // before what it can
+constexpr size_t kRefusedStatusBytes = kDetectStatusBytes - kDetectSumBytes;   // before detectSum
 constexpr size_t kBatPctStatusBytes = kRefusedStatusBytes - kRefusedBytes;     // before the refused command
 constexpr size_t kRaceStatusEnd = kBatPctStatusBytes - kBatPctBytes;           // before the battery percent
 constexpr size_t kSavingStatusBytes = kRaceStatusEnd - kRaceStatusBytes;   // before the race part
@@ -458,9 +460,9 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.resting = health & kResting;
             out.olderKept = health & kOlderKept;
             out.utcNtp = health & kUtcNtp;
-            out.givesOlder = health & kGivesOlder;
         }
-        if (in.len >= kStatusBody) out.detectSum = i.u8();   // trailing bytes from newer timers are ignored
+        if (in.len >= kDetectStatusBytes) out.detectSum = i.u8();
+        if (in.len >= kStatusBody) out.givesOlder = i.u8() & kGivesOlder;   // trailing bytes from newer timers are ignored
         return true;
     case lorapkt::kTypeGateRace:
         if (in.len < kCommon + 2) return false;
@@ -719,7 +721,6 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     if (s.resting) now.health |= kResting;
     if (olderKept_) now.health |= kOlderKept;
     if (s.utcNtp) now.health |= kUtcNtp;
-    now.health |= kGivesOlder;
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
     if (otaCmd(p.cmd)) {
@@ -804,6 +805,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)refused_);
         o.u8(now.health);
         o.u8(now.detectSum);
+        o.u8(kGivesOlder);
     } else {
         type = lorapkt::kTypeGateIdle;
     }

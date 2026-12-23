@@ -31,9 +31,10 @@
 //                stand still), bit 3 the timer keeps passes from before the
 //                race that the base station, started during it, was not
 //                given, bit 4 the UTC is from a time server, to kNtpErrorMs,
-//                and not from the GPS, bit 5 it answers kCmdGetOlder; then
-//                detectSum (changes when pass detection does, 1-255, 0
-//                unknown). Older timers stop before any of these, and newer timers may append more bytes after it
+//                and not from the GPS; then detectSum (changes when pass
+//                detection does, 1-255, 0 unknown), then what the timer can:
+//                bit 0 answer kCmdGetOlder. Older timers stop before any of
+//                these, and newer timers may append more bytes after it
 //                (ignored by older base stations that accept longer status
 //                packets).
 //                Base stations from before the race session refuse longer
@@ -120,7 +121,7 @@ constexpr uint32_t kNtpErrorMs = 150;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8 - 4;   // 4: a sealed packet's tag (seal.h)
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 53;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 54;   // a status, on the air
 constexpr size_t kSlotsBytes = lorapkt::kHeader + 23;   // seats, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.

@@ -110,6 +110,9 @@ static void testRoundTrip() {
     longer.body[longer.len++] = 0x07;
     CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
           r.power.batPct.value == state.power.batPct.value);
+    CHECK(r.givesOlder);
+    pkt.len -= 1;   // before what the timer can
+    CHECK(decodeReply(pkt, r) && !r.givesOlder && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before detectSum: pass detection unknown
     CHECK(decodeReply(pkt, r) && r.detectSum == 0 && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 3;   // before the refused command and the timer's health
