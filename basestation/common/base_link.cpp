@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "../../firmware/src/detect_json.h"
+#include "../../firmware/src/lap_json.h"
 #include "../../firmware/src/pairing.h"
 #include "../../firmware/src/power_logic.h"
 #include "../../firmware/src/race_json.h"
@@ -96,6 +97,8 @@ void Link::forgetTimer() {
     awaiting_ = false;
     turns().dropped(place_);
     silent_ = 0;
+    savedArea_ = 0;
+    clearTo_ = 0;
 }
 
 // All that is known of the timer's start before.
@@ -106,6 +109,8 @@ void Link::forgetStart() {
     refusedSeen_ = 0;
     slotPages_ = slotsStale_ = 0;
     olderKept_ = givesOlder_ = olderRead_ = false;
+    givesSaved_ = savedRead_ = savedClearing_ = savedMissing_ = false;
+    savedAsk_ = 0;
     haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveHeard_ = haveUpSnr_ = false;
     haveRace_ = haveFormat_ = needHeader_ = false;
     raceSum_ = syncedSum_ = fetchingSum_ = 0;
@@ -250,6 +255,7 @@ const char* pageCommand(unsigned c) {
     case gate::kCmdFind: return "the search for a channel";
     case gate::kCmdUnpair: return "forgetting the pair";
     case gate::kCmdOwner: return "the owner's name";
+    case gate::kCmdClearSaved: return "forgetting the saved laps";
     default: return "a command";
     }
 }
@@ -266,6 +272,7 @@ void Link::commandFailed(unsigned kind, gate::Refusal why) {
     failed_[kind].order = last + 1;
     failed_[kind].why = why;
     if (kind == gate::kCmdFind) findEnded(), followFind_ = false;
+    if (kind == gate::kCmdClearSaved) clearTo_ = 0;
     ++cmdFailed_;
 }
 
@@ -513,13 +520,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         p.cmd = gate::kCmdTake;
     } else if (cmdCount_ && boot_ && !resync_) {
         Cmd& c = cmds_[0];
-        if (!c.seq) {
-            // Not the number the timer names in its last refusal, which
-            // would be taken for this one's, or this one's for that.
-            if (nextSeq_ == refusedSeen_) nextSeq_ = nextSeq_ == 255 ? 1 : nextSeq_ + 1;
-            c.seq = nextSeq_;
-            nextSeq_ = nextSeq_ == 255 ? 1 : nextSeq_ + 1;
-        }
+        if (!c.seq) c.seq = takeSeq();
         if (nowMs - c.queuedMs <= c.lifeMs) {
             p.cmdSeq = c.seq;
             p.cmd = c.cmd;
@@ -527,11 +528,50 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
             memcpy(p.args, c.args, c.argLen);
         }
     }
+    else if (savedDue(nowMs)) {
+        p.cmdSeq = takeSeq();
+        p.cmd = gate::kCmdGetSaved;
+        p.argLen = 4;
+        for (unsigned i = 0; i < 4; ++i) p.args[i] = (uint8_t)(savedAsk_ >> 8 * i);
+    }
     size_t n = close(out, gate::encodePoll(p, seq_, out, cap), cap);
     if (!n) return 0;
     ++seq_;
     return sent(n);
 }
+
+// Not the number the timer names in its last refusal, which would be taken
+// for this one's, or this one's for that.
+uint8_t Link::takeSeq() {
+    if (nextSeq_ == refusedSeen_) nextSeq_ = nextSeq_ == 255 ? 1 : nextSeq_ + 1;
+    const uint8_t seq = nextSeq_;
+    nextSeq_ = nextSeq_ == 255 ? 1 : nextSeq_ + 1;
+    return seq;
+}
+
+// A clear somebody waits for goes on at the pace there is.
+bool Link::savedDue(uint32_t nowMs) const {
+    if (!copy_ || !copy_->works() || !givesSaved_ || !linkUp(nowMs) || resync_ || taking_ || fromStart_ || quiet_ || updating_ || raceHold() ||
+        olderComing() || (clearTo_ ? havePassMs_ && nowMs - lastPassMs_ < kOlderAfterMs : busy(nowMs)))
+        return false;
+    const bool whole = savedRead_ && savedFor_ == savedAt_ && !savedClearing_ && !savedMissing_ && !clearTo_;
+    return !whole && (!savedRead_ || savedFor_ != savedAt_ || nowMs - savedMs_ >= (clearTo_ ? kPollGapMs : kSavedAgainMs));
+}
+
+void Link::storeSaved(const gate::Reply& r, uint32_t nowMs) {
+    if (!copy_ || r.saved.before != savedAsk_) return;   // to an earlier question
+    if (!savedAsk_) savedFor_ = savedAt_, savedRead_ = false;
+    savedArea_ = r.saved.area;
+    savedClearing_ = r.saved.clearing;
+    savedMissing_ = r.saved.missing;
+    const LapCopy::Next next = copy_->add(r.saved);
+    savedAsk_ = next.ask ? next.before : 0;
+    savedRead_ = !next.ask;
+    savedMs_ = nowMs;
+    if (clearTo_ && copy_->forgotten(savedArea_) >= clearTo_) clearTo_ = 0;
+}
+
+bool Link::savedClearing() const { return clearTo_ || savedClearing_ || (copy_ && copy_->forgetting()); }
 
 bool Link::olderDue(uint32_t nowMs) const {
     return olderKept_ && !olderComing() && !fromStart_ && !quiet_ && !updating_ && !raceHold() && linkUp(nowMs) &&
@@ -757,6 +797,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         resting_ = hw::Opt<bool>();
         if (r.haveRefused) resting_.set(r.resting);
         givesOlder_ = r.givesOlder;
+        givesSaved_ = r.givesSaved;
+        savedAt_ = r.savedAt;
         olderKept_ = r.olderKept && !olderRead_;
         if (!olderKept_) olderIn();   // it has no more of them
         turns().told(place_, r.neighbours);
@@ -794,6 +836,9 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         break;
     case lorapkt::kTypeGateOlder:
         storeOlder(r);
+        break;
+    case lorapkt::kTypeGateSaved:
+        storeSaved(r, nowMs);
         break;
     case lorapkt::kTypeGateIdle:
         waiting_ = 0;   // the timer sends passes before this
@@ -883,8 +928,59 @@ int Link::api(const char* method, const char* path, const char* form, uint32_t n
     *len = 0;
     if (!strcmp(path, "/api/state") && !strcmp(method, "GET")) return state(form, nowMs, out, cap, len);
     if (!strcmp(path, "/api/cmd") && !strcmp(method, "POST")) return cmd(form, nowMs, out, cap, len);
+    if (!strcmp(path, "/api/laps"))
+        return strcmp(method, "POST") ? savedLaps(form, out, cap, len) : clearSaved(form, nowMs, out, cap, len);
     if (!strcmp(path, "/api/time")) return wall_.api(method, form, run_, upMs_, out, cap, len);
     return reply(404, "{\"ok\":false,\"error\":\"no such API\"}", out, cap, len);
+}
+
+// As the timer's own answer (firmware/src/lap_json.h), of the copy here.
+// {gap: true} between two laps: some the timer had there are not here.
+// all: it has everything the timer said it has; false also when that is not known.
+int Link::savedLaps(const char* form, char* out, size_t cap, size_t* len) {
+    const uint16_t area = savedArea();
+    const bool works = copy_ && copy_->works();
+    const laps::Place newest = works ? copy_->newest(area) : 0;
+    const bool all = works && givesSaved_ && savedRead_ && savedFor_ == savedAt_ && !savedMissing_ && copy_->whole(area) &&
+                     (newest || savedAt_ == 0xFF);
+    Json j{out, cap};
+    j.add("{\"saved\":{\"works\":%s,\"laps\":%u,\"all\":%s,\"clearing\":%s,\"area\":%u,\"newest\":%lu}", works ? "true" : "false",
+          works ? copy_->laps(area) : 0, all ? "true" : "false", savedClearing() ? "true" : "false", area, (unsigned long)newest);
+    long before;
+    if (formInt(form, "before", &before)) {
+        LapCopy::Lap lap[kSavedPerAnswer];
+        const unsigned n = works && before >= 0 ? copy_->read(area, (laps::Place)before, lap, kSavedPerAnswer) : 0;
+        j.add(",\"laps\":[");
+        for (unsigned i = 0; i < n; ++i) {
+            char text[lapjson::kPartCap];
+            lapjson::record(lap[i].at, lap[i].r, text, sizeof text);
+            const laps::Place above = i ? lap[i - 1].at : (laps::Place)before;
+            if (above && !copy_->joined(area, above, lap[i].at)) j.add("%s{\"gap\":true}", i ? "," : "");
+            j.add("%s%s", j.out[j.n - 1] == '[' ? "" : ",", text);
+        }
+        j.add("],\"more\":%s", n == kSavedPerAnswer ? "true" : "false");
+    }
+    j.add("}");
+    if (j.full) return reply(500, "{\"ok\":false,\"error\":\"answer too long\"}", out, cap, len);
+    *len = j.n;
+    return 200;
+}
+
+int Link::clearSaved(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) {
+    long to;
+    if (!formInt(form, "clear", &to) || to < 1) return error("need clear=<newest>", out, cap, len);
+    if (updating_) return error("the timer's firmware is being updated", out, cap, len);
+    if (lent_.on) return error("the timer is lent: take it back first", out, cap, len);
+    if (borrowed()) return error("the timer is borrowed: only its owner may", out, cap, len);
+    // The timer has them too, and would give them again.
+    if (!linkUp(nowMs) || !givesSaved_ || !savedArea_) return error("the timer does not answer, and it has them too", out, cap, len);
+    if (roundOn() || lapRFRace_) return error("a round is staged or runs: stop it first", out, cap, len);
+    if (!copy_ || (laps::Place)to > copy_->newest(savedArea_)) return error("clear=<newest> is newer than any here", out, cap, len);
+    uint8_t a[gate::kClearSavedArgs];
+    gate::clearSavedArgs(savedArea_, (laps::Place)to, a);
+    if (!command(gate::kCmdClearSaved, a, sizeof a, nowMs, true)) return error("too many commands waiting", out, cap, len);
+    clearTo_ = (laps::Place)to;
+    return reply(200, "{\"ok\":true}", out, cap, len);
 }
 
 int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) {

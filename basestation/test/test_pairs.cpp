@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "../../firmware/src/timer_end.h"
+#include "../../firmware/test/fake_lap_flash.h"
 #include "gate_api.h"
 
 static int checks = 0, fails = 0;
@@ -109,6 +110,8 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     uint8_t changes = 0;   // of the rounds
     bool older = false;   // firmware from before pairing
     uint32_t khz = 0, deafUntil = 0, now = 0;
+    laps::Store* laps = nullptr;   // on its flash
+    int notNow = 0;                // so many times it is busy there
     explicit Timer(uint32_t i) : id(i), boot((uint16_t)(i * 100)) { start(0); }
     void start(uint32_t at, bool updating = false) {
         station.reset(new gate::Station(gate::kDefaultNet, ++boot));
@@ -175,6 +178,16 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         rounds.push_back(r);
         ++changes;
     }
+    bool savesLaps() override { return laps; }
+    laps::Place newestSaved() override { return laps->newest(); }
+    bool savedPage(laps::Place before, gate::SavedPage* p) override {
+        if (notNow) return --notNow, false;
+        *p = gate::SavedPage();
+        p->before = before, p->area = laps->area(), p->clearing = laps->clearing();
+        p->count = (uint8_t)laps->run(before, p->records, gate::kSavedPerReply, &p->first);
+        return true;
+    }
+    void clearSaved(laps::Place to) override { CHECK(laps->clear(to, boot) == laps::Store::Wrote::Yes); }
     bool racing() override { return inRound; }
     uint8_t round() override { return inRound ? gate::kRaceRunning : gate::kRaceStopped; }
     bool raceFrom(uint32_t*) override { return false; }
@@ -191,10 +204,14 @@ struct Set {   // a base station, as its main.cpp has it
     bool sim = false;   // the simulator has its receiver board: nothing here is run
     bool fast = false, sending = false;
     int answers = 0;   // of timers, to the link
+    FakeFlash flash{8};
+    base::LapCopy copy;   // of the timer's laps
     explicit Set(uint32_t now) { start(now); }
     void start(uint32_t now) {
         link.reset(new base::Link);
         link->setRun(rnd() | 1);
+        CHECK(copy.begin(flash, rnd()));
+        link->keepLaps(copy);
         updater.reset(new base::Updater(*link, key));
         pairs.reset(new base::Pairs(*link, random, store));
         pairs->begin(now);
@@ -264,6 +281,7 @@ struct World {
             Set& s = *sets[k];
             if (s.sending || s.sim) continue;
             s.updater->tick(now);
+            if (now % 100 == 0) s.copy.tick(now, !s.link->busy(now));
             s.khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
             if (s.fast || s.pairs->closed()) continue;
             uint8_t out[sx::kMaxPayload];
@@ -901,7 +919,8 @@ static void besideTheSimulator() {
     for (const char* f : {"do=find", "do=blink&id=00000008", "do=add", "do=cancel", "do=cancel&alone=1", "do=owner&name=Bo", "do=name&name=Bo", "do=take", "do=forget", "do=forget&alone=1"})
         CHECK(has(w.api(s, "POST", f, 503), "\"sim\":true"));
     CHECK(w.get(s) == was && !s.pairs->active() && s.store.owner.empty());
-    for (const char* path : {"/api/cmd", "/api/ota"}) CHECK(has(w.api(s, "POST", "cmd=start&delay=2000", 503, path), "simulator"));
+    for (const char* path : {"/api/cmd", "/api/ota", "/api/laps"}) CHECK(has(w.api(s, "POST", "cmd=start&delay=2000", 503, path), "simulator"));
+    CHECK(has(w.api(s, "GET", "", 200, "/api/laps"), "\"saved\":"));   // what is copied is here
     CHECK(has(w.api(s, "GET", "", 503, "/api/state"), "\"sim\":true"));
     s.sim = false;
     CHECK(w.linked(s, t, 3000));
@@ -1366,6 +1385,83 @@ static void unsentOverALoan() {
     CHECK(s.unsent() == gate::Station::kKept && s.waiting() == gate::Station::kKept);
 }
 
+// The laps saved on the timer: copied, told, forgotten in both, and only its
+// owner's.
+static void savedLaps(unsigned loss) {
+    Timer t(7);
+    FakeFlash flash(32);
+    laps::Store store;
+    CHECK(store.begin(flash, 40));
+    while (store.wantsErase(4)) CHECK(store.eraseOne());
+    uint16_t n = 0;
+    auto fly = [&](unsigned count) {
+        for (; count--; ) {
+            ++n;
+            CHECK(store.write(laps::passRecord(t.boot, n, 2, n * 1000u, 900)) == laps::Store::Wrote::Yes);
+        }
+    };
+    fly(100);
+    World w;
+    w.timers = {&t};
+    w.lossPct = loss;
+    Set& a = w.add();
+    const auto get = [&](Set& s, const char* form) { return w.api(s, "GET", form, 200, "/api/laps"); };
+    const auto post = [&](Set& s, const std::string& form, int want) { return w.api(s, "POST", form, want, "/api/laps"); };
+    const auto until = [&](Set& s, const char* text, uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end; w.run(100))
+            if (has(get(s, ""), text)) return true;
+        return printf("  not \"%s\": %s\n", text, get(s, "").c_str()), false;
+    };
+    CHECK(w.pair(a, t) && w.linked(a, t, 30000));
+    // An older timer has none: said so, and nothing is asked.
+    w.run(120000);
+    CHECK(has(get(a, ""), "{\"saved\":{\"works\":true,\"laps\":0,\"all\":false,\"clearing\":false,\"area\":0,\"newest\":0}}"));
+    CHECK(has(post(a, "clear=5", 400), "does not answer"));
+    t.laps = &store;
+    t.notNow = 3;
+    CHECK(until(a, "\"laps\":100,\"all\":true,\"clearing\":false,\"area\":41,", 300000));
+    const std::string newest = get(a, "before=0");
+    char text[80];
+    snprintf(text, sizeof text, "\"laps\":[{\"at\":%lu,\"boot\":%u,\"n\":100,", (unsigned long)store.newest(), t.boot);
+    CHECK(has(newest, text) && has(newest, "\"n\":61,") && !has(newest, "\"n\":60,") && has(newest, "\"more\":true") && !has(newest, "gap"));
+    // Not one of them has come out as a pass.
+    CHECK(!a.link->passCount() && !has(w.api(a, "GET", "", 200, "/api/state"), "\"peak\":900"));
+    snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest() + 1);
+    CHECK(has(post(a, text, 400), "newer than any here") && has(get(a, ""), "\"clearing\":false"));
+    // Those the page saw go, one flown since stays.
+    snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest());
+    fly(1);
+    t.inRound = true;
+    CHECK(w.until(a, "x", 6000) == false && has(post(a, text, 400), "a round is staged or runs"));
+    t.inRound = false;
+    w.run(6000);
+    CHECK(has(post(a, text, 200), "true") && has(get(a, ""), "\"clearing\":true"));
+    const uint32_t from = w.now;
+    CHECK(until(a, "\"laps\":1,", 60000) && store.clearing() && has(get(a, ""), "\"clearing\":true"));
+    const uint32_t gone = w.now - from;
+    while (store.clearing()) CHECK(store.wipeSome());
+    CHECK(until(a, "\"laps\":1,\"all\":true,\"clearing\":false,", 120000));
+    if (!loss) printf("  saved laps: forgotten at the base station %u ms after the page asked\n", gone);
+    CHECK(store.passes() == 1 && !has(get(a, "before=0"), "\"n\":100,") && has(get(a, "before=0"), "\"n\":101,"));
+    // It starts again without the timer: they are still here.
+    fly(20);
+    CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
+    a.start(w.now);
+    CHECK(has(get(a, ""), "\"laps\":21,\"all\":false") && has(get(a, "before=0"), "\"n\":121,"));
+    CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
+    // Whoever borrows it gets none of them, and cannot forget them either.
+    Set& b = w.add();
+    CHECK(w.lend(t, b));
+    w.run(120000);
+    CHECK(has(get(b, ""), "\"laps\":0,\"all\":false") && has(post(b, text, 400), "only its owner may"));
+    uint8_t args[gate::kClearSavedArgs];   // nor by a base station that asks all the same
+    gate::clearSavedArgs(store.area(), store.newest(), args);
+    CHECK(b.link->command(gate::kCmdClearSaved, args, sizeof args, w.now, true));
+    w.run(8000);
+    CHECK(store.passes() == 21 && b.link->failed(gate::kCmdClearSaved));
+    CHECK(has(get(a, ""), "\"laps\":21,") && has(post(a, text, 400), "lent"));
+}
+
 // A timer out of reach, one that cannot store it, and Cancel.
 static void takingFails() {
     Timer t(7);
@@ -1621,6 +1717,8 @@ int main() {
     numbersAfterALoan();
     lapsAndLoans();
     unsentOverALoan();
+    savedLaps(0);
+    savedLaps(15);
     takingFails();
     several();
     namedAndKept();
