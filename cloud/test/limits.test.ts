@@ -39,7 +39,7 @@ describe("in a day", () => {
   });
   it("nobody writes when all is used, but a link can be ended and deleted", async () => {
     const l = await open(), k = await open(), f = await Friend.at(l.id); await change(d => { d.all.rows = A_DAY.rows[0]; });
-    let n = 0; while ((await post(`/api/links/${l.id}`, batch(l, n + 1, { put: [lap(n + 1)] }))).status === 200) n++;
+    let n = 0; while (n < 2 * ROWS_CHUNK && (await post(`/api/links/${l.id}`, batch(l, n + 1, { put: [lap(n + 1)] }))).status === 200) n++;
     expect(n).toBeLessThan(ROWS_CHUNK); expect((await post("/api/links", { v: 1 })).status).toBe(503); expect((await post("/api/history", { v: 1 })).status).toBe(503);
     expect((await post(`/api/links/${l.id}`, batch(l, n + 1, { end: true }))).status).toBe(200); await vi.waitFor(() => expect(f.closed).toBe(4410));
     expect((await post(`/api/links/${k.id}/erase`, { key: k.key })).status).toBe(200);
@@ -63,6 +63,7 @@ describe("in a day", () => {
     const secret = (CODES: string) => (runInDurableObject as any)(count, (o: any) => { o.env = { ...o.env, CODES }; }), was = env.CODES; await secret("another secret, another secret, another"); await post("/api/links", { v: 1 }, ip); expect(Object.keys((await day()).by).filter(c => !codes.includes(c)).length).toBeGreaterThan(0);
     await secret(""); await expect(runInDurableObject(count, o => (o as any).rows(1, [ip, "203.0.113"]))).rejects.toThrow(); await secret(was);   // never a code without one
     await change(x => { x.day = "2026-01-01"; }); await count.sweep(); const next = await day(); expect([next.by, next.all]).toEqual([{}, {}]);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 86_400_000 }); try { await post("/api/links", { v: 1 }, ip); const later = Object.keys((await day()).by); expect(later.length).toBe(2); expect(later.filter(c => codes.includes(c))).toEqual([]); } finally { vi.useRealTimers(); }   // nobody is followed from day to day
   });
   it("whoever goes on asking when there is no more costs one object's work, until midnight", async () => {
     const l = await open(), h = await (await post("/api/history", { v: 1 })).json() as Opened, ip = newCaller(); let asked = 0; const spent = (_: unknown, s: DurableObjectState) => { const x = s.storage.kv.get("head") as any; x.left = 0; s.storage.kv.put("head", x); };

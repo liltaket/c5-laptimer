@@ -92,10 +92,10 @@ describe("two tabs", () => {
 });
 
 describe("while a batch is on its way", () => {
-  for (const [why, change] of [["ended", (h: any) => { h.ended = Date.now(); }], ["full", (h: any) => { h.laps = LAPS_MAX; }], ["another number", (h: any) => { h.n = 7; h.tag = "x"; }]] as const)
+  for (const [why, change] of [["ended", (h: any) => { h.ended = Date.now(); }], ["full", (h: any) => { h.laps = LAPS_MAX; }], ["another number", (h: any) => { h.n = 7; h.tag = "x"; }], ["not understood", () => {}]] as const)
     it(`Delete is done, though the batch is refused: ${why}`, async () => {
       const { a, id } = await flying(); await head(id, change);
-      a.share.sync(view(a, [1, 2])); underWay(a); a.share.erase(); expect(a.state.step).toBe("erasing");
+      a.share.sync(view(a, [1, 2], why === "not understood" ? { laps: [{ id: "no such id", p: "ada", ms: 1, at: 1 }] } : {})); underWay(a); a.share.erase(); expect(a.state.step).toBe("erasing");
       await a.pass(10_000); expect((await Friend.at(id)).closed).toBe(4404); expect(a.state.step).toBe("off");
     });
   it("End is done, though there is no room for the last laps", async () => {
@@ -134,6 +134,11 @@ describe("an answer that comes after another tab is done", () => {
     let_go(); await a.pass(500); expect(a.store.get("c5share") ?? null).toBe(was); expect([a.state.step, b.state.step]).toEqual([step, step]); return { a, b, id, step };
   };
   it("does not bring back a deleted link", async () => { const { a, id, step } = await late(b => b.share.erase()); expect(step).toBe("off"); expect(a.store.get("c5share")).toBeUndefined(); expect((await Friend.at(id)).closed).toBe(4404); });
+  it("does not write over it, though something waits to be done here too", async () => {
+    const { a, b, id } = await flying(); let let_go = () => {}; a.held = new Promise(ok => { let_go = ok; });
+    a.share.sync(view(a, [1, 2])); underWay(a); a.share.end(); b.time = a.time; b.share.erase();   // and the other tab is closed at once
+    let_go(); for (let i = 0; i < 20; i++) await scheduler.wait(2); expect(kept(a).old).toMatchObject([{ id, erase: true }]); await a.pass(10_000); expect((await Friend.at(id)).closed).toBe(4404); expect(a.state.step).toBe("off");
+  });
   it("does not open an ended one again", async () => { const { step } = await late(b => b.share.end()); expect(step).toBe("ended"); });
 });
 
