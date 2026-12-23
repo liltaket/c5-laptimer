@@ -85,7 +85,7 @@ unsigned AutoFinder::held(uint64_t sinceUs, uint64_t nowUs) const {
     return n;
 }
 
-const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shape) {
+bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shape, Hump* ended) {
     if (!sampled_) {
         sampled_ = true;
         last_[0] = last_[1] = wire;
@@ -106,9 +106,9 @@ const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t
         // Only a rise can take it over the lowest level by so much.
         if (over <= 0) {
             if (level_ < low_) low_ = level_;
-            return nullptr;
+            return false;
         }
-        if (level_ <= low_ + kRise) return nullptr;
+        if (level_ <= low_ + kRise) return false;
         high_ = true;
         top_ = older_ = before_ = after_ = 0;
         topUs_ = pastUs_ = roseUs_ = tUs;
@@ -141,18 +141,18 @@ const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t
     else if (!belowUs_) belowUs_ = tUs;
     if (level >= top_ - kEased) easedUs_ = 0;
     else if (!easedUs_) easedUs_ = tUs;
-    const bool ended = belowUs_ && tUs - belowUs_ >= kBelowUs;
+    const bool sank = belowUs_ && tUs - belowUs_ >= kBelowUs;
     const bool landed = easedUs_ && tUs - easedUs_ >= kEasedUs && tUs - topUs_ >= kEasedTopUs;
     const bool steady = tUs - topUs_ >= kLevelUs;
-    if (!ended && !landed && !steady) return nullptr;
+    if (!sank && !landed && !steady) return false;
     high_ = false;
     low_ = level_;
-    if ((!ended && !landed) || (ended && belowUs_ - roseUs_ < kShortestUs)) return nullptr;
-    if (other > top_ + kLeak || other_ > top_ + kLeak) return nullptr;
-    ended_ = {shape ? shape->time() : topUs_, (float)top_,
-              top_ - std::max(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs};
-    hump(ended_);
-    return &ended_;
+    if ((!sank && !landed) || (sank && belowUs_ - roseUs_ < kShortestUs)) return false;
+    if (other > top_ + kLeak || other_ > top_ + kLeak) return false;
+    *ended = {shape ? shape->time() : topUs_, (float)top_,
+               top_ - std::max(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs};
+    hump(*ended);
+    return true;
 }
 
 void AutoFinder::counted(uint64_t us) {

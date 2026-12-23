@@ -183,30 +183,27 @@ public:
     float enter(unsigned seat, float threshold) const override;
 
 private:
+    // Widest first, for no gaps.
     struct Seat {
-        bool own = false;
-        Settings set;
-        bool sampled = false;
-        uint64_t lastUs = 0;
-        uint16_t last = 0;
-        float threshold = 0;   // the LapRF threshold last seen
-        bool hasFloor = false;
-        float floor = 0;
-        uint16_t known = 0;    // the usual top from the fly-through or setPeak, 0 none
         AutoFinder finder;     // in every mode
         Shape shape;           // the hump under way, but for Manual
-        // Manual.
-        bool crossing = false, armed = true;
-        uint16_t top = 0;      // the highest reading, first and last
+        uint64_t lastUs = 0;
+        // Manual: the highest reading, first and last; its last pass since
+        // the finder's last one.
         uint64_t topFirstUs = 0, topLastUs = 0;
-        uint8_t found = 0;     // its passes since the finder's last one
-        uint64_t foundUs = 0;  // the last of them
+        uint64_t foundUs = 0;
+        uint64_t calStartUs = 0, calAtUs = 0;
+        float threshold = 0;   // the LapRF threshold last seen
+        float floor = 0;       // the noise, while hasFloor
+        Settings set;
+        uint16_t last = 0;
+        uint16_t known = 0;    // the usual top from the fly-through or setPeak, 0 none
+        uint16_t top = 0;      // Manual's highest reading
+        uint8_t found = 0;     // Manual's passes since the finder's last one
         uint8_t offLaps = 0;   // laps in a row that the finder found otherwise
-        // Calibration.
         Cal cal = Cal::Idle;
-        uint64_t calStartUs = 0;
-        bool hasCalAt = false;
-        uint64_t calAtUs = 0;
+        bool own = false, sampled = false, hasFloor = false, hasCalAt = false;
+        bool crossing = false, armed = true;   // Manual
     };
 
     Store* store_;

@@ -23,15 +23,16 @@ public:
     uint64_t time();
 
 private:
-    uint16_t top_ = 0;
     uint64_t topUs_ = 0;
-    uint64_t startUs_ = 0;   // the points' times count from here
-    unsigned count_ = 0, stride_ = 1, pending_ = 0;
-    uint32_t pointUs_[kPoints];
-    uint16_t pointLevel_[kPoints];
-    uint8_t pointN_[kPoints];     // its readings
+    uint64_t startUs_ = 0;        // the points' times count from here
     uint64_t pendingUs_ = 0;      // sums over the readings of the point under way
     uint32_t pendingLevel_ = 0;
+    uint32_t pointUs_[kPoints];
+    uint32_t pending_ = 0, stride_ = 1;   // readings: of the point under way, and of a whole one
+    uint16_t pointLevel_[kPoints];
+    uint16_t top_ = 0;
+    uint8_t pointN_[kPoints];     // its readings
+    uint8_t count_ = 0;
 
     void restart(uint64_t tUs);
     void flush();
