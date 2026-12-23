@@ -364,6 +364,10 @@ void savingArgs(const hw::SavingSettings& s, uint8_t (&out)[kSavingArgs]);
 // The arguments of kCmdSaving; false if out of range (saving::valid).
 bool savingArgs(const Poll& p, hw::SavingSettings& out);
 
+// Whose a packet is, as it was on the air: the type and the net stand open in
+// every version (seal.h). 0 for one without a net: a test's, and pairing's.
+uint16_t netOnAir(const uint8_t* air, size_t n);
+
 // The timer's end of the link: the passes not yet confirmed and the last
 // command carried out. Not thread-safe: the caller serialises it.
 class Station {

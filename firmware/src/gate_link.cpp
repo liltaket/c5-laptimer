@@ -634,10 +634,13 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
     p.peak = peak;
 }
 
-// The type and the net stand open in every version of a packet (seal.h).
+uint16_t netOnAir(const uint8_t* air, size_t n) {
+    if (n < kCommonOnAir || air[0] != lorapkt::kMagic || air[2] < lorapkt::kTypeGatePoll || air[2] >= lorapkt::kTypePairFind) return 0;
+    return (uint16_t)(air[lorapkt::kHeader] | air[lorapkt::kHeader + 1] << 8);
+}
+
 void Station::overhear(const uint8_t* air, size_t n, uint32_t nowMs) {
-    if (n < kCommonOnAir || air[0] != lorapkt::kMagic) return;
-    const uint16_t net = (uint16_t)(air[lorapkt::kHeader] | air[lorapkt::kHeader + 1] << 8);
+    const uint16_t net = netOnAir(air, n);
     if (!net) return;
     auto* at = &others_[0];
     for (auto& o : others_) {

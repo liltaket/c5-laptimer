@@ -140,7 +140,7 @@ void Link::unpair() {
     setModulation(mod_);
 }
 
-// Another set's packet, or noise. The type and the net stand open in every version.
+// Another set's packet, or noise.
 void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
     ++foreign_;
     lorapkt::Packet p;
@@ -153,9 +153,8 @@ void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
         quietFromMs_ = nowMs;
         return;
     }
-    if (n < lorapkt::kHeader + 2 || data[0] != lorapkt::kMagic || (!paired() && data[1] != seal::kVersion)) return;
-    const uint16_t net = (uint16_t)(data[lorapkt::kHeader] | data[lorapkt::kHeader + 1] << 8);
-    if (net == place_) return;   // this pair's own, said again by somebody
+    const uint16_t net = gate::netOnAir(data, n);
+    if (!net || net == place_ || (!paired() && data[1] != seal::kVersion)) return;   // its own: said again by somebody
     turns().heard(net, data[2] == lorapkt::kTypeGatePoll || data[2] == lorapkt::kTypeHello, nowMs);
 }
 

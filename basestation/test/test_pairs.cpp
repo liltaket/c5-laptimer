@@ -103,8 +103,11 @@ struct Timer {   // as lora.cpp has it
         if (got == pairing::Keeper::Got::Send) return Bytes(plain, plain + m);
         lorapkt::Packet pkt;
         gate::Poll q;
-        if (got == pairing::Keeper::Got::Nothing || !lorapkt::decode(plain, m, pkt) || !gate::decodePoll(pkt, q) || q.net != station->net())
+        if (got == pairing::Keeper::Got::Nothing || !lorapkt::decode(plain, m, pkt)) {
+            station->overhear(air.data(), air.size(), now);
             return Bytes();
+        }
+        if (!gate::decodePoll(pkt, q) || q.net != station->net()) return Bytes();
         if (got == pairing::Keeper::Got::Call && !(q.cmd == gate::kCmdTake && keeper->takeBack())) {
             const uint8_t round = no == pairing::No::Round ? gate::kRaceRunning : gate::kRaceStopped;
             size_t n = gate::encodeLent(q.net, boot, round, keeper->borrower(), 0, out, sizeof out);
@@ -141,6 +144,7 @@ struct Set {   // a base station, as its main.cpp has it
     uint32_t khz = pairing::khz(0);
     const char* hold = nullptr;
     bool fast = false, sending = false;
+    int answers = 0;   // of timers, to the link
     explicit Set(uint32_t now) { start(now); }
     void start(uint32_t now) {
         link.reset(new base::Link);
@@ -199,7 +203,9 @@ struct World {
             for (size_t k = 0; k < sets.size(); ++k) {
                 Set& s = *sets[k];
                 if (p.sender == (int)k || s.khz != p.khz || s.sending || lost()) continue;
-                if (!s.pairs->received(p.data.data(), p.data.size(), -60, now)) s.link->received(p.data.data(), p.data.size(), -60, 9, now);
+                if (s.pairs->received(p.data.data(), p.data.size(), -60, now)) continue;
+                s.answers += p.sender >= 100;
+                s.link->received(p.data.data(), p.data.size(), -60, 9, now);
             }
             for (size_t k = 0; k < timers.size(); ++k) {
                 Timer& t = *timers[k];
@@ -534,6 +540,43 @@ static void neighbours() {
     CHECK(w.pair(b, t) && w.linked(b, t, 20000));
 }
 
+// How many answers a race's link gets in each 5 s, from now on.
+static std::vector<int> pace(World& w, Set& s, int times) {
+    std::vector<int> v;
+    for (int i = 0; i < times; ++i) {
+        const int before = s.answers;
+        w.run(5000);
+        v.push_back(s.answers - before);
+        printf(" %d", v.back());
+    }
+    return v;
+}
+
+// The packets of a pairing are no other set's: the link has its full pace
+// right after its own, and beside somebody's search it only loses to
+// collisions.
+static void paceBesidePairing() {
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    Set& a = w.add();
+    t.state.race = gate::kRaceRunning;
+    CHECK(w.pair(a, t) && w.linked(a, t, 20000));
+    w.run(1000);
+    printf("  answers in 5 s of a race, after its pairing:");
+    const std::vector<int> after = pace(w, a, 8);
+    Set& b = w.add();
+    w.post(b, "do=find");
+    printf("; beside a search:");
+    const std::vector<int> beside = pace(w, a, 6);
+    printf("\n");
+    int first = 0, last = 0, searched = 0;
+    for (int i = 0; i < 4; ++i) first += after[i], last += after[4 + i];
+    for (int i = 0; i < 6; ++i) searched += beside[i];
+    CHECK(last >= 4 * 15 && first * 10 >= last * 9);
+    CHECK(searched * 4 * 10 >= last * 6 * 7);
+}
+
 // The timer has stored the pair, but nothing of it comes back, and the owner
 // presses Cancel: the key stays here, and the timer is theirs in the end.
 static void doneLost() {
@@ -811,6 +854,7 @@ int main() {
     restarts();
     finds();
     neighbours();
+    paceBesidePairing();
     doneLost();
     storage();
     loans(0);
