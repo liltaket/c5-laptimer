@@ -6,6 +6,8 @@
 
 #include "erase_partition.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
+#include "esp_flash_partitions.h"
 #include "esp_ota_ops.h"
 #include "../../../firmware/src/gate_link.h"
 #include "sdkconfig.h"
@@ -53,6 +55,13 @@ const char* error = nullptr;
 bool uploading = false;
 uint32_t restartAt = 0;
 bool restartDue = false, kept = false, onTrial = false;
+RTC_NOINIT_ATTR uint32_t triedAgain;   // the image that had its trial twice, kept over restarts
+
+uint32_t thisImage() {
+    uint32_t id;
+    memcpy(&id, esp_app_get_description()->app_elf_sha256, sizeof id);
+    return id;
+}
 
 }  // namespace
 
@@ -118,6 +127,7 @@ void uploadAborted(const char* why) {
 
 void start(uint32_t nowMs) {
     if (esp_ota_set_boot_partition(slot.part) != ESP_OK) return drop("the base station could not switch to it");
+    triedAgain = 0;
     restartDue = true;
     restartAt = nowMs + kRestartMs;
 }
@@ -132,6 +142,22 @@ const char* uploadError() { return error; }
 bool restarting() { return restartDue; }
 
 bool mayGoBack() { return onTrial; }
+
+// The bootloader goes back from an image it finds "pending verify" and gives
+// a "new" one a trial. Between the two is one bit, which flash can clear in
+// place: nothing is erased, so the entry of the image before stays whole.
+void tryAgain() {
+    if (!onTrial || triedAgain == thisImage()) return;
+    static_assert(ESP_OTA_IMG_PENDING_VERIFY == 1 && ESP_OTA_IMG_NEW == 0, "one bit, from 1 to 0");
+    const esp_partition_t* data = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
+    for (uint32_t at = 0; data && at < data->size; at += data->erase_size) {
+        esp_ota_select_entry_t entry;
+        if (esp_partition_read(data, at, &entry, sizeof entry) != ESP_OK || entry.ota_state != ESP_OTA_IMG_PENDING_VERIFY) continue;
+        const uint32_t state = ESP_OTA_IMG_NEW;
+        if (esp_partition_write(data, at + offsetof(esp_ota_select_entry_t, ota_state), &state, sizeof state) == ESP_OK)
+            triedAgain = thisImage();
+    }
+}
 
 void describe(bool waits, char* out, size_t cap) {
     const esp_app_desc_t* d = esp_app_get_description();

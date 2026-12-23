@@ -8,6 +8,7 @@
 #include "esp_intr_alloc.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
+#include "self_flash.h"
 #include "sim_usb.h"
 #include "soc/interrupts.h"
 #include "tusb.h"
@@ -92,6 +93,7 @@ const char* whyName(uint32_t why) {
     restarts.ctl = reg(inCtl(netEp())), restarts.intr = reg(inInt(netEp()));
     restarts.tsiz = reg(inTsiz(netEp())), restarts.fifoFree = reg(inFifoFree(netEp()));
     restarts.magic = kMagic;
+    selfFlash::tryAgain();
     esp_restart();
 }
 

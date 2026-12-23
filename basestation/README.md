@@ -495,9 +495,11 @@ Firmware → **Base station**. Each station build writes a signed
 `ota_publish.py --station --station-notes "…"` publishes it beside the
 timer's. The station writes it to its other app slot and restarts into it.
 It keeps the new firmware once it has run 30 s and set up the modem's radio.
-One that does not get that far is
-undone by the bootloader at its next restart. It refuses an upload while a
-race runs, also one that starts during the upload. The modem is not updated this way.
+One that does not get that far is undone by the bootloader at its next
+restart, except the first one the base station makes to repair its USB: after
+that the new firmware gets its 30 s once more. It refuses an upload while a
+race runs, also one that starts during the upload. The modem is not updated
+this way.
 
 Writing it takes about 20 s (18.5 s measured), about as long as the timer
 needs once it has every piece. So the base station takes its own firmware

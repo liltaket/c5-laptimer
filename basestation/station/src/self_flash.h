@@ -3,7 +3,7 @@
 // into the other app slot as it comes in. A good upload restarts the base
 // station into it; the new image is kept once it has run for a while
 // (kKeepMs) and its modem has answered, and the bootloader goes back to the
-// old one if it restarts before that. An image that comes in next to the
+// old one if it restarts before that (but tryAgain()). An image that comes in next to the
 // timer's update is written and checked, but not started: common/self_turn.h.
 #pragma once
 
@@ -33,6 +33,9 @@ bool restarting();
 // This image is on trial: unless it is kept, the one before runs again, also
 // after any restart now.
 bool mayGoBack();
+// Before a restart that says nothing about this image, as one for USB: on
+// trial it gets one more. Only once, an image that always needs it goes back.
+void tryAgain();
 
 // {"version":"...","id":"<ELF id>","on_trial":false,"protocol":n,
 //  "beside":true (it takes its own image next to the timer's update),
