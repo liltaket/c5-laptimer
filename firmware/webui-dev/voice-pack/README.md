@@ -11,8 +11,8 @@ per voice, for a browser that cannot speak.
 
 `build_pack.py` makes them (`--voices`, and `--names` to bake in pilot names).
 Numbers above 19 are composed from the tens and the ones. Mono MP3 at a
-variable bit rate, which every browser decodes; the base station keeps up to
-240 KiB.
+variable bit rate, which every browser decodes. An MP3 may take 212,992 bytes
+(208 KiB) of the base station's flash; `build_pack.py` refuses a larger one.
 
 ## When the page uses one
 
