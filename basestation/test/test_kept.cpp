@@ -112,6 +112,9 @@ void requests() {
     CHECK(s.post("x\t1", "00000023") == 409 && strstr(s.out, "\"store\":\"00000022\",\"rev\":4"));
     CHECK(s.post("x\t1", "") == 409);
     CHECK(s.items() == before && s.has("-4\""));
+    // The keys that the page has.
+    for (const char* key : {"p/k3f9a2xq", "p/0a1b2c3d-1111-4222-8333-444455556666", "p/pilot-1766500000000-7", "seat/7", "round/12.32", "call/time", "heats"})
+        CHECK(s.post(std::string(key) + "\t1") == 200 && s.items().count(key) && s.post(std::string(key) + "\t") == 200);
     CHECK(s.post(std::string(40, 'k') + "\t" + std::string(2000, '1')) == 200);
 }
 
