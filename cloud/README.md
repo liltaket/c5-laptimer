@@ -187,4 +187,5 @@ From one address, a minute: 5 new links, 90 requests, 60 connections (`wrangler.
 locations, and not exactly).
 
 **Not limited here:** the free plan also gives an account 100,000 requests a day, and one that is refused counts too. Only a
-rule in front of the Worker stops those: one rate-limiting rule for the zone, by address, at most 10 requests in 10 seconds.
+rule in front of the Worker stops those: one rate-limiting rule for the zone, on `/api/`, by address, at most 10 in 10
+seconds. Two such addresses together still reach the ceiling.
