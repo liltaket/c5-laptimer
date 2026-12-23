@@ -31,6 +31,7 @@ The timer starts on PoE, charging:
 
     curl -X POST 'http://localhost:8080/mock/power?source=battery&mv=3450'
     curl -X POST 'http://localhost:8080/mock/power?battery=0'
+    curl -X POST 'http://localhost:8080/mock/power?board=test'   # a timer that never has a battery, nor a GPS
     curl -X POST 'http://localhost:8080/mock/power?mv=4208&seen=0'
     curl -X POST 'http://localhost:8080/mock/power?temp=20'
     curl -X POST 'http://localhost:8080/mock/power?temp=75'
@@ -523,6 +524,8 @@ class Board:
     def gps(self):
         """Include a Stockholm position only while the receiver has a fix."""
         state = self.gps_state or ("fix" if time.monotonic() - self.gps_t0 > 60 else "search")
+        if state == "none":   # no GPS on the board
+            return {"fix": False, "sats": None, "in_view": None, "receiver": None}
         if state == "silent":
             return {"fix": False, "sats": None, "in_view": None, "receiver": "silent"}
         if self.resting and self.saving["gps_sleep"]:   # it sleeps with the timer
@@ -996,6 +999,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/power":
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
+                if q.get("board") == "test":   # firmware/test-timer: a small board on USB, with no battery and no GPS
+                    b.source, b.battery, b.gps_state = "usb", False, "none"
                 if q.get("source") in ("poe", "usb", "battery"):
                     b.source = q["source"]
                     if b.source != "battery" and b.dark:

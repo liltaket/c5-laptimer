@@ -351,7 +351,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 [data-hold]{position:relative;overflow:hidden;border:1px solid color-mix(in srgb,var(--stop) 40%,var(--line));color:var(--stop);user-select:none;-webkit-user-select:none;touch-action:none}
 .cta.halt{border:1px solid color-mix(in srgb,var(--stop) 40%,var(--line));color:var(--stop)}   /* the countdown keeps the timer busy: stopping it is plain to see */
 [data-hold]::before{content:"";position:absolute;inset:0;background:var(--stop);transform:scaleX(0);transform-origin:left;opacity:.12}
-[data-hold].holding::before{transform:scaleX(1);transition:transform .7s linear}
+[data-hold].holding{color:var(--ink)} [data-hold].holding::before{opacity:.3;transform:scaleX(1);transition:transform .7s linear}   /* seen around a thumb */
 /* LiveTime holds the timer: said once above the panel */
 .lt{display:flex;align-items:center;gap:8px;margin:0;padding-top:20px;font-size:13px;color:var(--ink-2)}
 .lt i{width:6px;height:6px;border-radius:50%;background:var(--go)}
@@ -1062,7 +1062,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
   #pair .cta{height:56px;font-size:17px} #pair .pacts .go{flex:1;width:auto} #pair .pacts.two .ghost{width:34%} .keys{max-width:none;gap:10px} .keys i{height:66px}
   .words{padding:0 24px 24px} .words p{font-size:18px} .words h1{font-size:30px} .name{height:104px;margin-bottom:8px} .words > .cta{width:100%!important} #pair .words .whose{height:104px;margin-bottom:8px} .fld,.both,#pair .words .note{max-width:none} .fld{margin:20px 0 10px} .both{margin-top:22px} .pchip{left:22px;top:20px;font-size:18px}
 }
-@media (max-width:720px){#pair{inset:calc(56px + env(safe-area-inset-top)) 0 0;padding:14px 16px calc(76px + env(safe-area-inset-bottom))} .plate{inset:14px 16px calc(76px + env(safe-area-inset-bottom))} .tm,.keeper,.sure,.renam{padding:12px 16px} .how{padding:0 16px 16px 62px} .pown > span{flex-direction:column;align-items:flex-start;gap:5px} .tm .r{gap:12px}}
+@media (max-width:720px){#pair{inset:calc(56px + env(safe-area-inset-top)) 0 0;padding:14px 16px calc(76px + env(safe-area-inset-bottom))} .plate{inset:14px 16px calc(76px + env(safe-area-inset-bottom))} .tm,.keeper,.sure,.renam{padding:12px 16px} p.how{padding:0 16px 16px 62px} .pown > span{flex-direction:column;align-items:flex-start;gap:5px} .tm .r{gap:12px}}
 @media (max-width:720px) and (max-height:700px){.pchip{display:none} .say h1{font-size:clamp(25px,8.4vw,34px)!important} .words h1{font-size:clamp(20px,7vw,30px)!important} .fld{margin-top:14px} .both{margin-top:16px} .keys i{height:54px} .name,#pair .words .whose{height:72px}}
 @media (max-width:720px) and (max-height:700px){.words .own button{height:44px;padding:0 14px;font-size:15px} .words .own{margin-top:14px;gap:8px} #pairown p + h1{margin-top:10px} .words .kind{margin-bottom:14px} #pair .words .lab{margin-top:10px} #pairname .name{height:56px;margin-bottom:8px}}
 @media (max-height:500px){.words .own button{height:44px;padding:0 14px;font-size:15px} .words .own{margin-top:14px;gap:8px} #pairown p + h1{margin-top:8px} .words .kind{margin-bottom:12px} .words .kind button{height:40px} #pair .words .lab{margin-top:10px} #pairname .name{height:64px!important;margin-bottom:6px} .say{padding:4px 8px 4px 28px} #pair h1{font-size:26px} .mid > *{margin-top:14px} .pacts,.both{margin-top:16px} .keys i{height:44px} .keys u{bottom:6px} .keys span{gap:6px} .words{padding:8px 24px} .words p{font-size:16px} .name,#pair .words .whose{height:80px;margin-bottom:4px} .fld{height:46px;margin:12px 0 6px} #pair .cta{height:46px} .pchip{left:18px;top:14px;font-size:15px}}
@@ -1101,6 +1101,27 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 @media (max-width:1099px){.simbar > div{padding-right:10px} .simbar .simb{display:grid} .simbar .do{display:block} .simbar .do + p{display:none} .simbar > div:has(.do.bad){--warn:var(--stop)}}
 @media (min-width:721px) and (max-width:1099px){.simgo{flex-direction:column;gap:7px;flex:none;width:60px;height:64px;margin-top:auto;border-radius:12px}}
 @media (max-width:720px){.simgo{flex:none;height:36px;padding:0 13px;border-radius:999px} .simbar{padding:12px 16px 0}}
+/* on a TV: everything in hundredths of a 16:9 picture's height (--u), so that it is as large on any of them. Nothing scrolls */
+.rk{display:flex;align-items:center;gap:8px;max-width:100%} @media (min-width:721px){.rankrow > .rk{flex:none}} .rk > #rtabs{min-width:0} .tvgo{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:9px;color:var(--ink-2)} .tvgo:hover{color:var(--ink);background:var(--line-2)} @media (max-width:720px){.tvgo{display:none}}
+.ontv{overflow:hidden} #tv{--u:min(1vh,.5625vw);--side:calc(6*var(--u));position:fixed;inset:0;z-index:35;display:flex;flex-direction:column;padding-bottom:calc(4*var(--u));background:var(--bg);color:var(--ink);color-scheme:dark;font-size:calc(3*var(--u));line-height:1.2;font-variant-numeric:tabular-nums;cursor:none} #tv.light{color-scheme:light}
+#tv button{cursor:inherit} #tv.used,#tv.used button{cursor:auto} #tv .chip{min-width:2.1em;height:1.45em;padding:0 .3em;border-radius:.3em;font-size:inherit}
+.tvtop{flex:none;display:flex;align-items:center;gap:calc(3*var(--u));height:calc(18*var(--u));padding:0 var(--side)} .tvtop .gig{flex:none;width:calc(9*var(--u));height:calc(9*var(--u))} .tvtop > div:nth-child(2){flex:1} .tvtop h1{display:flex;align-items:center;gap:calc(2.6*var(--u));margin:0;font-size:calc(7*var(--u));line-height:1.1;letter-spacing:-.03em} #tv h1 .chip{font-size:calc(5*var(--u))} .tvtop p{margin:calc(.8*var(--u)) 0 0;color:var(--ink-2);font-size:calc(3.2*var(--u))} .tvtop p:empty{display:none}
+.tvtime{text-align:right} .tvtime b{display:block;font-size:calc(9*var(--u));font-weight:600;letter-spacing:-.04em;line-height:1} .tvtime span{display:inline-flex;align-items:center;gap:.45em;margin-top:calc(1.2*var(--u));font-size:calc(2.8*var(--u))} .tvtime i{width:.6em;height:.6em;border-radius:50%;background:currentColor} .tvtime .go i{background:var(--go);animation:beat 2s infinite} .tvtime .warn{color:var(--warn)} .tvtime .bad{color:var(--stop)}
+.tvtools{position:absolute;top:calc(2*var(--u));left:50%;display:flex;transform:translateX(-50%);opacity:0;transition:opacity .3s} #tv.used .tvtools,.tvtools:focus-within{opacity:1} .tvtools button{display:grid;place-items:center;width:max(44px,6*var(--u));height:max(44px,6*var(--u));border-radius:10px;color:var(--ink-2)} .tvtools svg{width:50%;height:50%} .tvtools button:hover{background:var(--line-2)}
+.tvwarn{flex:none;margin:0 var(--side) calc(1.5*var(--u));padding:calc(1.6*var(--u)) calc(2.4*var(--u));border:1px solid var(--warn);border-radius:calc(1.6*var(--u));background:color-mix(in srgb,var(--warn) 14%,var(--bg));font-size:calc(3.4*var(--u))} .tvwarn:empty{display:none}
+.tvcols,.tvrow{display:grid;align-items:center;column-gap:calc(3*var(--u));width:100%;padding:0 var(--side);grid-template-columns:calc(5*var(--u)) minmax(0,1fr) calc(31*var(--u)) calc(14*var(--u)) calc(14*var(--u)) calc(14*var(--u)) calc(9*var(--u));text-align:right}
+#tv.race :is(.tvcols,.tvrow){column-gap:calc(2.2*var(--u));grid-template-columns:calc(5*var(--u)) minmax(0,1fr) calc(27*var(--u)) calc(13*var(--u)) calc(12.5*var(--u)) calc(12.5*var(--u)) calc(16*var(--u)) calc(12*var(--u))} #tv.race .tvrow{font-size:min(.38*var(--h),4.2*var(--u))} #tv.race.long .tvrow{font-size:min(.38*var(--h),3.6*var(--u))}
+.tvcols{flex:none;height:calc(5*var(--u));color:var(--ink-2);font-size:calc(2.6*var(--u))} .tvcols:empty{display:none} .tvcols > :nth-child(2),.tvrow > .tvpos,.tvrow > .tvwho,.tvrow > .tvsay{text-align:left}
+.tvrows{flex:1;min-height:0;container-type:size} .tvrow{--h:min(36*var(--u),100cqh/var(--n));position:relative;height:calc(var(--h));border-top:1px solid var(--line-2);font-size:min(.38*var(--h),4.8*var(--u));white-space:nowrap}
+.tvpos{color:var(--ink-3);font-size:min(.4*var(--h),6*var(--u));font-weight:600} .tvrow:first-child .tvpos{color:var(--ink)} .tvwho{display:flex;align-items:center;gap:calc(2.2*var(--u))} .tvwho b{overflow:hidden;text-overflow:ellipsis;font-size:min(.38*var(--h),6*var(--u));font-weight:600;letter-spacing:-.02em} #tv .tvwho .chip{font-size:min(.34*var(--h),4.6*var(--u))}
+.tvlast{font-size:min(.7*var(--h),12.5*var(--u));font-weight:600;letter-spacing:-.045em;line-height:1} .race .tvlast{font-size:min(.7*var(--h),11*var(--u))} .long .tvlast{font-size:min(.7*var(--h),8.6*var(--u))} .long .tvrow{font-size:min(.38*var(--h),3.6*var(--u))} .tvsay{color:var(--ink-2);font-size:min(.32*var(--h),3.4*var(--u))} .tvsay.fast{color:var(--fast)} .tvsay.pb{color:var(--pb)}
+.tvpace{position:absolute;left:0;bottom:0;width:100%;height:calc(.7*var(--u));background:var(--c);transform-origin:left;transition:transform .1s linear}
+.tvhit{animation:tvhit 2.4s ease-out} @keyframes tvhit{0%,12%{background:color-mix(in srgb,var(--c) 60%,var(--bg))}} .tvhit :is(.fast,.pb){animation:tvink 2.4s ease-out} @keyframes tvink{0%,45%{color:var(--ink)}}
+.tvempty{display:grid;place-items:center;height:100cqh;margin:0;font-size:calc(5*var(--u));font-weight:600}
+.tvone{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) calc(48*var(--u));gap:calc(8*var(--u));padding:0 var(--side)} .tvbig{display:flex;flex-direction:column} .tvbig > b{margin:auto 0 0 -.05em;font-size:calc(42*var(--u));font-weight:600;letter-spacing:-.055em;line-height:.9} .long .tvbig > b{font-size:calc(33*var(--u))} .tvbig > .tvsay{height:1.2em;margin:calc(4*var(--u)) 0 auto;font-size:calc(6*var(--u))}
+.tvbar{position:relative;flex:none;height:calc(1.8*var(--u));border-radius:calc(var(--u));overflow:hidden;background:var(--line-2)} .tvbar i{height:100%} .tvfacts{display:flex;justify-content:space-between;margin-top:calc(3*var(--u))} .tvfacts small{display:block;color:var(--ink-2);font-size:calc(2.6*var(--u))} .tvfacts b{font-size:calc(6*var(--u));font-weight:600;letter-spacing:-.03em}
+.tvone ol{margin:0;padding:0;overflow:hidden;list-style:none} .tvone li{display:flex;align-items:center;justify-content:space-between;gap:calc(2.4*var(--u));height:calc(7.4*var(--u));border-top:1px solid var(--line-2);font-size:calc(2.9*var(--u));color:var(--ink-2)} .tvone li:first-child{border:0} .tvone li span{flex:1} .tvone em{font-style:normal} .tvone li b{min-width:4.2em;color:var(--ink);font-size:calc(4.4*var(--u));text-align:right} .tvone li:is(.fast,.pb) :is(em,b){color:inherit} .tvone li.fast{color:var(--fast)} .tvone li.pb{color:var(--pb)} .tvone .brk{height:calc(5*var(--u));font-size:calc(2.6*var(--u))}
+@media (prefers-reduced-motion:reduce){.tvtime i,.tvpace{animation:none!important;transition:none}}
 
 /* the timer's power mode: an open ring, as full as the battery, with the per cent in it and the mode's mark in the opening */
 .pm{--tone:var(--ink);display:inline-flex} .pm.chg{--tone:var(--go)} .pm.held{--tone:var(--warn)} .pm.low{--tone:var(--stop)} .pm.unk,.pm.off{--tone:var(--ink-3)}
@@ -1110,7 +1131,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 [data-si=batt] > span{height:auto} [data-si=batt] small{margin-top:-4px} @media (min-width:1100px){.dock .stat{align-items:flex-end;padding-bottom:6px}}
 .pmrow{--z:44px;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;padding:9px 14px 8px;color:inherit;text-decoration:none} .pmrow b{font-size:15px;font-weight:600;line-height:1.2} .pmrow.low b{color:var(--stop)} .pmrow.held b{color:var(--warn)} .pmrow .v{font-size:13px;color:var(--ink-2)} .spop section:has(> .pmrow){padding:0} @media (hover:hover){.pmrow:hover{background:var(--line-2)}}
 .pmcard{display:grid;grid-template-columns:minmax(250px,41%) 1fr} .pmcard .hero{display:grid;align-content:center;padding:14px 18px 12px} .pmbig{--z:98px;display:flex;align-items:center;gap:16px} .pmbig b{white-space:nowrap;font-size:21px;font-weight:600;letter-spacing:-.025em;line-height:1.15} .pmbig.low b{color:var(--stop)} .pmbig.held b{color:var(--warn)} .pmbig.unk b,.pmbig.off b{color:var(--ink-2)}
-.pmcard .facts{grid-template-columns:1fr;border-left:1px solid var(--line-2)} .pmcard .facts > div{flex-direction:row;align-items:baseline;gap:8px;padding:11px 18px} .pmcard .facts small{flex:1;font-size:13.5px} .pmnote{grid-column:1/-1;margin:0;padding:10px 18px;border-top:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
+.pmcard .facts{grid-template-columns:1fr;border-left:1px solid var(--line-2)} .pmcard.bare{grid-template-columns:1fr} .pmcard.bare .facts{border-left:0} .pmcard .facts > div{flex-direction:row;align-items:baseline;gap:8px;padding:11px 18px} .pmcard .facts small{flex:1;font-size:13.5px} .pmnote{grid-column:1/-1;margin:0;padding:10px 18px;border-top:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
 .pmset{--z:32px} .facts .pm{--z:26px;margin:-4px 0}
 @media (min-width:721px) and (max-width:1099px){[data-si=batt]{max-height:48px} [data-si=batt]:not(.no){padding:4px 0}}
 @media (max-width:720px){[data-si=batt] > span{--z:29px} .pmcard{grid-template-columns:1fr} .pmcard .hero{padding:14px 16px 12px} .pmcard .facts{border-left:0} .pmcard .facts > div{padding:11px 16px} .pmnote{order:1;padding:10px 16px}}
@@ -1153,6 +1174,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 <div class="fcard" id="shcard" role="group" aria-label="Share laps" hidden></div>
 <div class="simbar" id="simbar" role="status"></div>
 <main class="page" id="main"></main>
+<section id="tv" aria-label="TV view" hidden></section>
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script>
@@ -1729,16 +1751,35 @@ const peopleFor = seat => { const mhz = slotsNow()[seat]?.mhz; return people().s
 // [{mhz, also: channels that sound the same, db, ago, since}]. Whoever is heard on a channel without a seat gets one, so
 // that the laps count before anybody has said who it is. An older timer has no st.air: every channel that is on is shown then.
 const AIR_MS = 90000, emptied = {};   // emptied: {seat: the timer's ms when somebody said that nobody flies there}
-const sameAir = (h, mhz) => h.mhz === mhz || !!h.also?.includes(mhz);
+const sameAir = (h, mhz) => Math.abs(h.mhz - mhz) <= 10 || !!h.also?.includes(mhz);   // a seat has its frequency by hand, also between the channels
 const listens = () => !!st?.air?.on, airOf = i => st?.air?.heard?.find(h => sameAir(h, slotsNow()[i].mhz));
 const lastPass = i => passes.findLast(x => x.seat === i && x.boot === boot() && x.ms >= sessionFrom());
 const isHere = i => !!airOf(i) || timerNow() - (lastPass(i)?.ms ?? -Infinity) < AIR_MS;
-// Without a name: somebody is there, or has flown a lap. One pass and then nothing was nobody. Told that nobody flies
-// there, it takes a pass or somebody who comes.
+// Without a name: somebody is heard there, or has flown a lap. Never for a pass alone: a strong drone also sets off the
+// channels beside its own. Told that nobody flies there, it takes somebody who comes, or a pass of whoever is heard.
 function heardNow(i) {
   if (!slotsNow()[i]?.on) return false; if (!listens()) return true;
-  const from = emptied[i] ?? -Infinity, pass = lastPass(i)?.ms ?? -Infinity;
-  return airOf(i)?.since > from || pass > from && timerNow() - pass < AIR_MS || !!flown().get(`s${i}`)?.some(x => x.lap);
+  const from = emptied[i] ?? -Infinity, h = airOf(i);
+  return !!h && (h.since > from || lastPass(i)?.ms > from) || !!flown().get(`s${i}`)?.some(x => x.lap);
+}
+// The passes a strong drone set off beside its own channel, on seats without a name: nearly all of a seat's come at the
+// moment of somebody else's. Those while somebody was heard there are real.
+let came = [];   // who this page has heard: {boot, seat, since, to}, in the timer's ms
+function noteAir() {
+  if (!listens()) return;
+  slotsNow().forEach((s, seat) => { const h = s.on && airOf(seat); if (!h) return;
+    let c = came.find(c => c.seat === seat && c.since === h.since && c.boot === boot()); if (!c) came = [...came.slice(-60), c = {boot: boot(), seat, since: h.since}];
+    c.to = timerNow() - h.ago * 1000 + 2000; });
+}
+function strays(rounds) {
+  const out = new Set(); if (!listens()) return out; noteAir();
+  const all = passesFrom(sessionFrom()).sort((a, b) => a.ms - b.ms), who = x => flownBy(x, rounds), seats = Array.from({length: 8}, () => []);
+  all.forEach((x, k) => { if (!came.some(c => c.boot === x.boot && c.seat === x.seat && x.ms >= c.since - 2000 && x.ms <= Math.max(c.to, airOf(x.seat)?.since === c.since ? Infinity : 0)) && !who(x)) seats[x.seat].push(k); });
+  const beside = k => { const x = all[k], other = o => o.seat !== x.seat && (airOf(o.seat) || who(o) || x.peak && o.peak > x.peak);
+    for (const d of [-1, 1]) for (let j = k + d; all[j] && Math.abs(all[j].ms - x.ms) < 500; j += d) if (other(all[j])) return true;
+    return false; };
+  for (const own of seats) if (own.filter(beside).length * 3 >= own.length * 2) for (const k of own) out.add(all[k]);
+  return out;
 }
 
 // ---------- who sits where ----------
@@ -2011,7 +2052,7 @@ async function toPractice() {
 // On every answer: the timer listens, and in Practice whoever it hears gets a seat. A page only opened leaves a race's channels alone between two rounds.
 let listenAt = -Infinity, noSeat = [];   // when this page last asked for something; who is heard when all eight are taken
 function listen() {
-  const S = session(), last = S.rounds.at(-1), a = st?.air; noSeat = [];
+  const S = session(), last = S.rounds.at(-1), a = st?.air; noSeat = []; noteAir();
   if (view !== "timing" || !a || !st.slots || !online() || racing() || S.reading || ties?.aside || tieBusy() || resting() || st.timer?.laprf?.client) return;
   const wait = seatWay || performance.now() - listenAt < 5000;
   if (!a.on) { if (!wait) { listenAt = performance.now(); command("cmd=listen&on=1").catch(() => {}); } return; }
@@ -2086,12 +2127,12 @@ function flownRounds() {   // for flownBy()
 // A pass while the session is stopped is nobody's, and the next one starts a run. part: how many stops and resumes came before.
 // One taken out by hand is left out, and named in the pilot's list.out.
 function flown(out = takenOut()) {
-  const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap, ...Object.keys(out)].join();
+  const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap, listens() && st.air.heard.map(h => `${h.mhz}@${h.since}`), ...Object.keys(out)].join();
   if (flownOf?.is === is) return flownOf.by;
-  const by = new Map(), rounds = flownRounds();
+  const by = new Map(), rounds = flownRounds(), stray = strays(rounds);
   for (const x of passes) {
     const part = cuts.filter(c => c <= x.ms).length;
-    if (x.boot !== boot() || x.ms < from || part % 2) continue;
+    if (x.boot !== boot() || x.ms < from || part % 2 || stray.has(x)) continue;
     const key = flownBy(x, rounds) || `s${x.seat}`, list = by.get(key) || by.set(key, []).get(key), last = list.at(-1), id = passId(x), gap = last?.seat === x.seat && last.part === part ? x.ms - last.ms : null;
     if (out[id]) { (list.out ||= []).push(id); continue; }
     if (gap != null && gap < prefs.minLap) continue;
@@ -2947,7 +2988,7 @@ function renderTiming() {
   const S = session(), sess = roundSel === "session" && !S.local, kind = sess ? "session" : "round";
   if ($("main").firstElementChild?.dataset.kind !== kind) {
     $("main").innerHTML = `<div class="prac race" data-kind="${kind}"><div id="panel"></div><div id="heats"></div>
-      <div class="rankrow"><div><h1 id="lbh"></h1><p id="lbsub"></p></div><div id="rtabs"></div></div>
+      <div class="rankrow"><div><h1 id="lbh"></h1><p id="lbsub"></p></div><div class="rk"><div id="rtabs"></div>${tvButton()}</div></div>
       ${sess ? `<div id="sesshead"></div>` : ""}
       <div class="lb ${kind}"><div class="cols" id="cols"></div><div id="rows"></div></div>
       ${sess ? `<div id="sessfoot"></div>` : ""}<div id="splits"></div><div id="past"></div></div><div id="psheet"></div>`;
@@ -3071,6 +3112,15 @@ function openRacePop(id) {
   renderPanel();
 }
 const lostLine = about => { const w = waitSay(about), t = w || lostSay(about); return t && `<p class="note ${w ? "" : "bad"} lost">${esc(t)}</p>`; };
+// What the race's clock shows: the time flown, the time left, or the time to the next round.
+function raceClock(S) {
+  const cur = S.rounds.at(-1), now = timerNow(), f = S.state === "staged" && cur ? cur : fmtNow(), full = x => x.end_by === "mins" ? x.mins * 60000 : 0;
+  if (S.state === "waiting") return (S.next ?? now) - now;
+  if (S.state !== "running" && S.state !== "finishing") return full(f);
+  if (!cur) return 0;
+  const el = Math.max(0, now - cur.start);
+  return !full(cur) ? el : S.state === "finishing" ? 0 : Math.max(0, full(cur) - el);
+}
 function tickPanel() {
   if (view !== "timing" || mode !== "race") return;
   const S = session();
@@ -3079,29 +3129,26 @@ function tickPanel() {
   const cur = S.rounds.at(-1), v = cur && S.state !== "staged" ? roundView(cur) : null;
   if (v) { const b = v.rows.find(r => r.isFast); put("p-fast", b ? `<span class="fast">${sec(b.best)}</span><small>${esc(b.p.name)}</small>` : "–"); }
   const c = $("p-clock"); if (!c) return;
-  const f = fmtNow(), now = timerNow(); let ms = 0;
+  const now = timerNow(), ms = raceClock(S);
   if (S.state === "running" || S.state === "finishing") {
     if (cur) {
-      const el = Math.max(0, now - cur.start), timed = cur.end_by === "mins", over = timed && (S.state === "finishing" || el >= cur.mins * 60000);
-      ms = !timed ? el : over ? 0 : cur.mins * 60000 - el;
+      const timed = cur.end_by === "mins", over = timed && !ms;
       put("p-state", `${roundSay(cur, S)}${over ? ": time is up, last laps" : timed ? ": time left" : ""}`);
       put("p-lap", timed ? `${(v.lead.n || 0) + 1}` : `${Math.min(cur.laps, (v.lead.n || 0) + 1)}<small>of ${cur.laps}</small>`);
     }
-  } else if (S.state === "staged") ms = (cur?.end_by ?? f.end_by) === "mins" ? (cur?.mins ?? f.mins) * 60000 : 0;
-  else if (S.state === "waiting") {
-    ms = (S.next ?? now) - now;
+  } else if (S.state === "waiting") {
     if (S.next != null && ms > 0 && ms <= 10500 && autoWarnNext !== S.next) {
       autoWarnNext = S.next;
       if (prefs.callouts.on) { say(nextRoundText(), ["next_round"]); calledHeat = heatsOn() ? heatName(prefs.heatNext) : null; }
     }
-  } else ms = f.end_by === "mins" ? f.mins * 60000 : 0;
+  }
   const [a, b] = clockParts(ms); put("p-clock", `${a}<span class="ms">${b}</span>`);
 }
 // Rows slide to a new place when draw() moves them. They are measured only when what they stand by (is) has changed.
-let slidIs = null;
+const slidIs = new WeakMap();
 function slideRows(els, is, ms, draw) {
-  if (slidIs === is) return draw();
-  slidIs = is; const first = new Map(); for (const [k, el] of els) if (el.isConnected && el.className.includes("row")) first.set(k, el.getBoundingClientRect().top);
+  if (slidIs.get(els) === is) return draw();
+  slidIs.set(els, is); const first = new Map(); for (const [k, el] of els) if (el.isConnected && el.className.includes("row")) first.set(k, el.getBoundingClientRect().top);
   draw();
   for (const [k, el] of els) {
     if (!first.has(k) || !el.isConnected) continue;
@@ -3109,6 +3156,8 @@ function slideRows(els, is, ms, draw) {
     if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], ms);
   }
 }
+// Lit once: a row put in another place would else light up again.
+document.addEventListener("animationend", e => { if (/^(hit|flash|tvhit)$/.test(e.animationName)) e.target.classList.remove("hit", "tvhit"); });
 const rowEls = new Map();
 const rowLaps = new Map();   // pilot: laps shown on its row, to light the row on a new one
 const CELLS = ["cur", "last", "best", "avg", "total", "gap"];
@@ -3128,7 +3177,7 @@ function renderBoard() {
   // Before the first round the heats above say it all: no board without a time on it.
   const early = !sess && !!st?.slots && !S.reading && !S.rounds.length && !busyState(S.state) && raceNeeds().length > 0;
   for (const e of [box.parentElement, $("lbh"), $("lbsub")]) e.hidden = early;
-  document.querySelector(".rankrow").hidden = early && !$("rtabs").firstElementChild;
+  document.querySelector(".rankrow").hidden = early && narrow.matches && !$("rtabs").firstElementChild;
   if (!st?.slots) return say(noChannelsYet());
   if (!raceNeeds().length) return say(noChannels());
   const v = sess ? sessionView() : raceView(), rd = v.rd || {end_by: "laps", laps: 0};
@@ -3198,12 +3247,15 @@ function practiceStats() {
   for (const r of v.rows) {
     r.lastAt = r.at.at(-1)?.ms ?? null;
     r.cur = online() && !r.p.left && r.at.at(-1)?.part === part && t - r.lastAt <= prefs.maxLap ? t - r.lastAt : null;
-    const prev = r.laps.slice(0, -1), prevBest = prev.length ? Math.min(...prev) : 0;
-    r.fastLast = !!r.last && r.last === v.fastest;
-    r.pb = !!r.last && (!prevBest || r.last < prevBest);
-    r.delta = r.last && prevBest ? r.last - prevBest : null;
+    lastSays(r, v.fastest);
   }
   return v;
+}
+function lastSays(r, fastest) {
+  const prev = r.laps.slice(0, -1), prevBest = prev.length ? Math.min(...prev) : 0;
+  r.fastLast = !!r.last && r.last === fastest;
+  r.pb = !!r.last && (!prevBest || r.last < prevBest);
+  r.delta = r.last && prevBest ? r.last - prevBest : null;
 }
 // The last lap against the pilot's best before it: Fastest of all, a personal best, or how far off.
 const deltaOf = r => !r.last ? ["", ""] : r.fastLast ? ["Fastest", "fast"] : r.pb ? ["PB", "pb"] : r.delta != null ? [`+${(r.delta / 1000).toFixed(2)}`, ""] : ["", ""];
@@ -3230,7 +3282,7 @@ function drawPractice() {
       </div>
     </div>
     <div class="rankrow"><div><h1>Leaderboard</h1><p id="p-off" role="status"></p></div>
-      <div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">3 in a row</button><button data-rank="laps">Laps</button></div></div>
+      <div class="rk"><div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">3 in a row</button><button data-rank="laps">Laps</button></div>${tvButton()}</div></div>
     ${wide ? "" : `<div class="spot" id="spot"><span class="k" data-f="k"></span><span class="tag" data-f="tag"></span>
       <span class="nm"><small class="chip t" data-f="ch"></small><b data-f="nm"></b></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
     <div id="pbody"></div><div class="p-wait" id="p-wait"></div><div id="splits"></div><div id="past"></div></div><div id="psheet"></div>`;
@@ -3239,7 +3291,9 @@ function drawPractice() {
   renderLink(); tickPractice(true); drawSplits(); drawPast();
 }
 // A channel somebody is heard on without a name asks who it is: whoever flew there last is one tap away. A name opens the same choice.
-const askNames = p => { const all = peopleFor(p.seat).filter(x => !prefs.seated.includes(x.id)).slice(0, 3); return all.map(x => `<button class="btn" data-pick="${esc(x.id)}" data-at="${p.seat}">${esc(x.name)}</button>`).join("") + `<button class="btn more" data-who="${p.seat}">${all.length ? "Other…" : "Add a name"}</button>`; };
+// Whoever sits on another channel and went silent as this one came may have changed channel: asked first.
+const moved = seat => { const h = airOf(seat); return !h ? [] : prefs.seated.filter((id, i) => { const o = id && i !== seat && airOf(i); return o && o.ago >= 5 && timerNow() - o.ago * 1000 <= h.since + 3000; }); };
+const askNames = p => { const gone = moved(p.seat), all = peopleFor(p.seat).filter(x => gone.includes(x.id) || !prefs.seated.includes(x.id)).sort((a, b) => gone.includes(b.id) - gone.includes(a.id)).slice(0, 3); return all.map(x => `<button class="btn" data-pick="${esc(x.id)}" data-at="${p.seat}">${esc(x.name)}</button>`).join("") + `<button class="btn more" data-who="${p.seat}">${all.length ? "Other…" : "Add a name"}</button>`; };
 const showName = p => p.id || p.name !== label(p.mhz) ? esc(p.name) : "<i>No name</i>";   // the channel stands beside it
 // One pilot as a tile, a small card or a board row, made again only when what is fixed in it changes.
 function pilotEl(p, kind) {
@@ -3488,6 +3542,7 @@ const msOrS = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 const barsIcon = q => `<span class="bars q${q}" aria-hidden="true"><i></i><i></i><i></i></span>`;
 const icon = (d, n = 20) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const SYS = {
+  power: `<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>`,
   lt: `<circle cx="12" cy="12" r="2.2" fill="currentColor"/><path class="ring" d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><path class="ring b" d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>`,
   ltoff: `<circle cx="12" cy="12" r="2.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/>`,
   rx: `<path d="M12 21V11M8 21h8M12 11 7 4M12 11l5-7"/><circle cx="12" cy="11" r="1.6" fill="currentColor"/>`,
@@ -3495,6 +3550,7 @@ const SYS = {
   temp: `<path d="M14 14.2V5a2 2 0 1 0-4 0v9.2a4 4 0 1 0 4 0zM12 9v8"/>`,
   warn: `<path d="M12 4 2.8 20h18.4zM12 10v4.5M12 17.4v.1"/>`, info: `<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.1"/>`};
 const charging = p => p.charge === "pre" || p.charge === "fast";
+const noBatt = p => p?.battery === false;   // it runs on a cable only: nothing of a battery is shown. null: not known, never the same
 const battShown = p => p?.battery === true && p.bat_pct != null;   // none, or one the timer cannot tell from none: nothing to show
 const tempHeld = p => (p.cold || p.hot) && p.battery !== false && p.source !== "battery";   // charging held off: too cold or too hot
 // One column of the status button, patched in place, so a pulse goes on undisturbed.
@@ -3509,9 +3565,9 @@ function putSi(id, on, icon, word, cls = "", title = "", stale = false) {
 function statusButton(link, word, cls) {
   const p = st && power(), w = p && battWords(p), old = !online(), lt = st?.timer?.laprf, off = !!p && timerOff(), was = old && !off ? ", when last heard" : "";
   const ltOn = !!st && (!!lt?.client || !!ltGone()), rx = !!st && !old && receiverDown(), gps = !!st && !old && st.timer?.gps?.receiver === "silent" && !(ltOn && rx);
-  const many = !!p + ltOn + rx + gps > 2;
+  const many = (!!p && !noBatt(p)) + ltOn + rx + gps > 2;
   $("live").classList.toggle("many", many);
-  putSi("batt", !!p, p ? `<span class="pm ${modeCls(p)}">${modeRing(p)}</span>` : "", w?.word, off || old ? "" : p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}${w.more && `. ${w.more}`}` : "", old && !off);
+  putSi("batt", !!p && !noBatt(p), p ? `<span class="pm ${modeCls(p)}">${modeRing(p)}</span>` : "", w?.word, off || old ? "" : p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}${w.more && `. ${w.more}`}` : "", old && !off);
   putSi("link", true, link, word, cls);
   putSi("lt", ltOn, `<span class="${lt?.client ? "ok" : "bad"}">${icon(lt?.client ? SYS.lt : SYS.ltoff, 18)}</span>`, lt?.client ? "LiveTime" : "Gone", lt?.client ? "" : "bad", lt?.client ? "LiveTime is connected" : "LiveTime is gone");
   putSi("rx", rx, `<span class="bad">${icon(SYS.rx, 18)}</span>`, "Stopped", "bad", "The 5.8 GHz receiver has stopped");
@@ -3525,6 +3581,7 @@ const heardAgo = () => { const s = silentMs() / 1000; return s < 90 ? `${Math.ma
 // The timer's mode: the first row of the panel, and the way to how it spent its day.
 function battLine() {
   const p = power(); if (!p) return "";
+  if (noBatt(p)) return `<section class="pl">${sysRow("power", "", icon(SYS.power), "Power", SOURCE[p.source] || "Cable", "", `The timer runs on ${SOURCE[p.source] || "outside power"}`, !online())}</section>`;
   const w = battWords(p), tip = `Timer battery: ${w.head}. ${w.doing}${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}${w.more && `. ${w.more}`}`;
   return `<section><a class="pmrow pm ${modeCls(p)} ${online() || timerOff() ? "" : "old"}" href="#settings" data-sec="power" aria-label="${tip}" title="${tip}">${modeRing(p)}<b>${w.word}</b><span class="v t">${charging(p) && p.charge_ma && online() ? `${(p.charge_ma / 1000).toFixed(1)} A` : p.bat_mv != null ? volt2(p.bat_mv) : ""}</span></a></section>`;
 }
@@ -3586,6 +3643,7 @@ function renderLink() {
   const L = st?.link;
   navSync();
   const b = $("banner"), found = alerts(), all = found.filter(x => x.lvl !== "info"), news = found.filter(x => x.lvl === "info"), held = x => !x.now && performance.now() - alertSeen.get(x.id) < ALERT_HOLD_MS;
+  tvWarn = all.find(x => !held(x) && (x.lvl === "bad" || x.float));
   const shown = all.filter(x => x.float && !held(x) && !(x.brief && !docked.matches && performance.now() - alertSeen.get(x.id) > ALERT_BRIEF_MS)).slice(0, 2);
   // The cards above the frame are not said again in it.
   const list = alertList(all.filter(x => !beside.matches || !shown.includes(x) && !(x.float && held(x))));
@@ -4648,7 +4706,7 @@ function callsLaps() {
   return stoppedAt() == null && t > 0 && timerNow() - t < CALM_MS;
 }
 function tendScreen(tapped) {
-  const on = callsLaps();
+  const on = callsLaps() || tv !== null && !document.hidden;
   if (!noWakeLock) {
     if (on) wakeLock ??= navigator.wakeLock.request("screen").then(l => { l.onrelease = () => { wakeLock = null; }; return l; }, e => { console.warn(e); noWakeLock = true; });
     else wakeLock?.then(l => l?.release());
@@ -4722,9 +4780,9 @@ function modeRing(p) {
 // The battery in words: the level, what it is doing, and that in one word for the status button.
 function battWords(p) {
   const src = SOURCE[p.source] || "outside power";
-  const head = battShown(p) ? `${p.bat_pct}%` : p.battery === false ? "No battery" : "Full, or not fitted";
+  const head = battShown(p) ? `${p.bat_pct}%` : "Full, or not fitted";
   const m = powerMode(p), doing = m === "off" ? "Turned off. Plugging in power turns it on" : p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : m === "rest" ? "Resting, on battery" : m === "awake" ? "Awake, on battery" : "On battery")
-    : p.battery === false ? `On ${src}` : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
+    : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
     : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}${p.throttled ? ", slowed: the charger is warm" : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
   const word = m === "off" ? "Off" : !online() ? "Not heard" : p.source === "battery" ? (p.turning_off ? "Turning off" : p.low ? "Low" : m === "rest" ? "Resting" : m === "awake" ? "Awake" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : modeFull(p) ? "Full" : m === "cable" ? "On cable" : "Not known";
   return {head, doing, word, more: m === "rest" ? "A video transmitter, a command, a race or power wakes it." : m === "awake" ? "It measures at full speed." : ""};
@@ -4732,20 +4790,23 @@ function battWords(p) {
 function renderBattery() {
   const p = power();
   if (view !== "settings" || !$("bstat")) return;
-  const ps = setNow("power"), live = online() && !!p;
+  const ps = setNow("power"), live = online() && !!p, bare = noBatt(p);
+  if (direct() && !allPages().some(([x]) => x === "power") === !!document.querySelector(".snav [data-goto=power]")) return renderSettings();   // its page is all about the battery
+  if (!direct()) $("s-battery").querySelector("h2").textContent = bare ? "Power" : "Battery";
+  $("s-off").hidden = !p || bare; for (const id of ["s-power", "s-saving"]) if ($(id)) $(id).hidden = bare;
   // The ring, what the charger is doing beside it, and a line only when there is something to do or to know.
   const off = !!p && timerOff(), note = !p ? "" : p.faults ? `Charger fault: ${chargerFaults(p.faults).join("; ")}.` : off ? "Plug in power to turn it on." : !live ? "" : p.battery == null ? "On outside power a full battery and none look the same, until the timer sees one charge or run." : p.low && p.source === "battery" ? "It turns itself off at 3.3 V." : tempHeld(p) ? `Too ${p.cold ? "cold" : "hot"} to charge.` : "";
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
-    : `${live || off ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="pmcard"><div class="hero"><div class="pmbig pm ${modeCls(p)}">${modeRing(p)}<b>${battWords(p).word}</b></div></div>
-      <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown", "")}
+    : `${live || off ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="pmcard ${bare ? "bare" : ""}">${bare ? "" : `<div class="hero"><div class="pmbig pm ${modeCls(p)}">${modeRing(p)}<b>${battWords(p).word}</b></div></div>`}
+      <div class="facts">${fact(bare ? "Runs on" : "Power", p.source ? SOURCE[p.source] || p.source : "Unknown", "")}
         ${p.bat_mv != null ? fact("Battery", volt2(p.bat_mv), "") : ""}
-        ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
-        ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, p.cold || p.hot ? "warn" : "", p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
-        ${p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>${note ? `<p class="pmnote">${note}</p>` : ""}</div>`);
+        ${bare ? "" : fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
+        ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, !bare && (p.cold || p.hot) ? "warn" : "", bare ? "" : p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
+        ${!bare && p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>${note ? `<p class="pmnote">${note}</p>` : ""}</div>`);
   $("bstat").classList.toggle("stale", !!p && !live && !off); seeDay();
   const chg = document.querySelector("[data-pwr=charge]");
   if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.hidden = !ps; chg.disabled = !live; }
-  document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live);
+  document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live || !ps);
   if (ps) { segKnob("maseg", `[data-ma="${ps.max_ma}"]`); segKnob("fullseg", `[data-full="${ps.full_mv}"]`); }
   $("manote").textContent = ps && !CURRENTS.includes(ps.max_ma) ? `Now ${ps.max_ma} mA, set elsewhere.` : "Lower is gentler on the cells.";
   $("fullnote").textContent = ps && !FULLS.some(([v]) => v === ps.full_mv) ? `Now ${volt2(ps.full_mv)}, set elsewhere.` : "4.10 V: a little less time, a longer battery life.";
@@ -4795,7 +4856,7 @@ async function readModes(from) {
   // The day before was empty, and the one shown instead is not read to its start yet.
   const first = modeLog.items.findLast(x => x.utc != null)?.utc; if (modeLog.more && dayStart != null && dayBox && dayBox.day < dayStart && first >= dayBox.day) readModes(dayBox.day);
 }
-function seeDay() { if (setPage === pageOf("battery") && !flying() && performance.now() - modeLogAt > DAY_AGAIN) readModes(dayStart); else drawDay(); }
+function seeDay() { if (!noBatt(power()) && setPage === pageOf("battery") && !flying() && performance.now() - modeLogAt > DAY_AGAIN) readModes(dayStart); else drawDay(); }
 // Its stretches and battery readings, oldest first, with their times in ms.
 function dayParts() {
   const spans = [], batt = []; let was = null;
@@ -4816,6 +4877,7 @@ const dayLasts = ms => { const m = Math.round(ms / 60000); return m < 1 ? "< 1 m
 const dayOf = days => dayStart == null ? days.at(-1) : days.findLast(d => d <= dayStart) ?? days[0];   // an empty day is passed over
 function drawDay() {
   const el = $("day"); if (!el) return;
+  if (noBatt(power())) return void (el.hidden = true);
   const {spans, batt} = dayParts(), noDate = modeLog.items.length && !modeLog.items.some(x => x.utc != null);
   el.hidden = modeLog.state !== "broken" && !spans.length && !noDate; if (el.hidden) return;   // a borrowed timer or an older one has nothing in it
   if (modeLog.state === "broken" || !spans.length) { dayBox = null; return void morph(el, `<p>The timer's log ${noDate ? "has no dates yet" : "cannot be read"}.</p>`); }
@@ -5004,7 +5066,7 @@ const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"],
   ...(direct() ? [["timer", "Timer"], ...(ties === false ? [] : [["dongle", "Dongle"]])] : [timerPage(), ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Update"]])];
 // What nobody needs on an ordinary day is shown with Expert on (prefs.expert), and is .xp in the pages above. Hidden never
 // means changed: what is set stays, and hiddenSays() tells of it. A link to something hidden shows all until Settings is left.
-const expertPages = () => [["channels", "Channels"], ["detect", "Detection"], ["race", "Race"], ["power", "Power"], ...(direct() ? [["system", "System"]] : [])];
+const expertPages = () => [["channels", "Channels"], ["detect", "Detection"], ["race", "Race"], ...(direct() && noBatt(power()) ? [] : [["power", "Power"]]), ...(direct() ? [["system", "System"]] : [])];
 let lentExpert = false;
 const expert = () => prefs.expert || lentExpert, allPages = () => [...dayPages(), ...expertPages()], setPages = () => expert() ? allPages() : dayPages();
 const pageOf = id => ({start: "race", saving: "power", wifi: "link", leds: "timer", restart: direct() ? "system" : "power", battery: direct() ? "timer" : "link", course: "link", pair: direct() ? "dongle" : "link"})[id] || id;
@@ -5013,8 +5075,8 @@ const isHidden = id => !expert() && (/^(wifi|leds)$/.test(id) || !dayPages().som
 function hiddenSays() {
   const D = st?.detect, f = session().local || reading ? null : fmtNow(), pw = setNow("power"), sv = setNow("saving"), says = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
   return expert() ? "" : [unsent() && says("channels", "Channel changes not sent"), D && D.mode !== "manual" && says("detect", `Detection: ${MODES[D.mode]?.[0] ?? D.mode}`),
-    f && f.min_lap_ms !== 3000 && says("race", `Shortest race lap: ${f.min_lap_ms / 1000} s`), pw && !pw.charge && says("power", "Charging is off"),
-    sv && !sv.rest && says("saving", "Never rests when idle"), stn?.wifi?.mode === "off" && says("wifi", "The dongle's Wi-Fi is off")].filter(Boolean).join("");
+    f && f.min_lap_ms !== 3000 && says("race", `Shortest race lap: ${f.min_lap_ms / 1000} s`), !noBatt(power()) && pw && !pw.charge && says("power", "Charging is off"),
+    !noBatt(power()) && sv && !sv.rest && says("saving", "Never rests when idle"), stn?.wifi?.mode === "off" && says("wifi", "The dongle's Wi-Fi is off")].filter(Boolean).join("");
 }
 function flipExpert() {
   prefs.expert = !expert(); lentExpert = false; savePrefs();
@@ -5036,7 +5098,7 @@ function pageIcon(id) {
     case "callouts": return soundIcon(prefs.callouts.on);
     case "channels": return setIcon(`<path d="M12 21v-9M8.500 8.500a5 5 0 0 1 7 0M5.500 5.500a9.200 9.200 0 0 1 13 0"/>`);
     case "power": return setIcon(`<path d="M13 3 5.500 13.500H12L11 21l7.500-10.500H12z"/>`);
-    case "link": case "timer": return p ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
+    case "link": case "timer": return noBatt(p) && direct() ? setIcon(SYS.power) : p && !noBatt(p) ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
     case "sim": return simIcon();
     case "dongle": return setIcon(`<rect x="8" y="9" width="8" height="12" rx="2"/><path d="M10 9V4h4v5"/>`);
     case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
@@ -5053,12 +5115,12 @@ function pageSum(id) {
     case "detect": return !st || D === null ? "" : detCalibrating() ? "Waiting for a fly-through" : MODES[detMode()][0];
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
-    case "power": { const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rests after ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
+    case "power": { if (noBatt(p)) return ""; const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rests after ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
     case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
     case "sim": return flying() ? simWord() : sim == null ? "" : simOld() ? "Needs newer firmware" : "Off";
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
     case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : listOld() ? "Newer than listed" : stTest() || tmTest() ? "Test build" : "";
-    case "timer": return p ? battWords(p).word : "";
+    case "timer": return !p ? "" : noBatt(p) ? SOURCE[p.source] || "" : battWords(p).word;
     case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
     default: return "";
   }
@@ -5772,6 +5834,83 @@ const TIE = {
   unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
   ask: act => { tieSure = {act, id: ""}; drawTies(); }, open: () => tieDo("do=open"), close: () => tieDo("do=close")};
 
+// ---------- on a TV ----------
+// ?tv in the address: the whole screen is the board, large enough to read across a room, and nothing on it needs a mouse. A
+// TV that starts again shows the same: dark, or ?tv=light in daylight, and ?pilot= for one pilot alone. It follows the race.
+// The look is the live link's on a TV (cloud/site).
+const tvButton = () => `<button class="tvgo" data-tv="dark" title="Show on a TV" aria-label="Show on a TV">${icon('<rect x="2.5" y="4.5" width="19" height="13" rx="2.5"/><path d="M8 20.5h8"/>')}</button>`;
+const tvEls = new Map(), tvSeen = new Map();   // pilot: its row, and the laps shown on it
+let tv = null, tvOne = null, tvWarn = null, tvRest = 0;   // tv: null, "dark" or "light"; tvOne: the pilot shown alone; tvWarn: what stops the timing, as the page has it
+function showTv(is, one = tvOne) {
+  const u = new URL(location), q = u.searchParams; tv = is; tvOne = is === null ? null : one;
+  for (const [k, x] of [["tv", tv], ["pilot", tvOne]]) x === null ? q.delete(k) : q.set(k, x);
+  history.replaceState(history.state, "", u);
+  const box = $("tv"), was = box.hidden; box.hidden = is === null; box.classList.toggle("light", is === "light"); document.documentElement.classList.toggle("ontv", is !== null);
+  for (const e of [document.querySelector("header"), $("main"), $("simbar")]) e.inert = is !== null;
+  if (is === null || was) { tvEls.clear(); tvSeen.clear(); box.innerHTML = ""; }
+  tendScreen(); if (is !== null) drawTv(); else { if (document.fullscreenElement) document.exitFullscreen(); if (view === "timing") { renderTiming(); document.querySelector(".tvgo")?.focus({preventScroll: true}); } }
+}
+function tvTap(act, key) {
+  if (act === "leave") return showTv(null);
+  if (act === "one") return showTv(tv, tvOne === key ? null : key);
+  if (tv !== null) return showTv(tv === "light" ? "dark" : "light");
+  showTv("dark", mode === "practice" ? zoomed : null); tvUsed();
+  document.documentElement.requestFullscreen?.().catch(() => {});   // not allowed here: it fills the window
+}
+// The pointer and the buttons are there while somebody uses them.
+function tvUsed() { if (tv === null) return; $("tv").classList.add("used"); clearTimeout(tvRest); tvRest = setTimeout(() => $("tv").classList.remove("used"), 3000); }
+for (const t of ["pointermove", "pointerdown", "keydown"]) addEventListener(t, tvUsed, {passive: true});
+addEventListener("keydown", e => { if (e.key === "Escape" && tv !== null) showTv(null); });
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && tv !== null) showTv(null); });
+// What it shows: {title, sub, clock, rows, race: the round}. The rows are practiceStats()' or roundView()'s.
+function tvView() {
+  const S = session(), now = timerNow();
+  if (mode !== "race" && !busyState(S.state) && S.state !== "waiting") {
+    const v = practiceStats(); return {title: stoppedAt() == null ? "Practice" : "Practice stopped", sub: "", clock: v.time, rows: v.rows};
+  }
+  const rd = roundSel === "session" ? S.rounds.at(-1) : shownRound(S), v = rd ? roundView(rd) : raceView(), last = rd === S.rounds.at(-1), live = !!rd && rd.start <= now && rd.end_ms == null;
+  for (const r of v.rows) { lastSays(r, v.rows.find(x => x.isFast)?.best); r.cur = live && r.in && !r.done ? now - r.at : null; }
+  return {title: rd ? roundName(rd, S) : "Race", sub: S.state === "waiting" && last ? `Next round${heatsOn() ? `, heat ${heatName(prefs.heatNext)}` : ""}` : cap(rd ? `${heatSay(rd)}${fmtSay(rd)}` : `${heatsOn() ? `heat ${heatName(prefs.heatNext)}, ` : ""}${fmtSay(fmtNow())}`),
+    clock: rd?.end_ms != null && !(last && S.state === "waiting") ? rd.end_ms - rd.start : raceClock(S), rows: v.rows, race: v.rd};
+}
+const tvLong = r => Math.max(r.last, r.avg, r.best) >= 99995;   // 100 seconds and more
+const tvPace = r => `<i class="tvpace" style="transform:scaleX(${(r.best && r.cur != null ? Math.min(1, r.cur / r.best) : 0).toFixed(3)})"></i>`;
+const tvSay = r => { const [t, c] = r.p.on === false ? ["Off", ""] : deltaOf(r); return `<span class="tvsay ${c}">${t}</span>`; };
+function drawTv() {
+  if (tv === null) return;
+  const v = tvView(), [word, cls] = flying() ? ["Simulator is on", "warn"] : !reachable ? ["Offline", "bad"] : !online() ? ["Waiting for the timer", "warn"] : ["Live", "go"], one = v.rows.find(r => r.p.key === tvOne), race = v.race;
+  const box = $("tv"); box.classList.toggle("race", !!race); box.classList.toggle("long", (one ? [one] : v.rows).some(tvLong));
+  if (box.dataset.is !== `${!!one}` || !box.firstChild) { box.dataset.is = `${!!one}`; box.innerHTML = `<div class="tvtop"></div><div class="tvtools"><button data-tv="light" aria-label="Light or dark">${icon('<circle cx="12" cy="12" r="8.5"/><path fill="currentColor" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/>')}</button><button data-tv="leave" aria-label="Leave the TV view">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div><p class="tvwarn" role="alert"></p>${one ? `<div class="tvone"></div>` : `<div class="tvcols"></div><div class="tvrows"></div>`}`; tvEls.clear(); }
+  const q = s => box.querySelector(s);
+  morph(q(".tvtop"), `${document.querySelector(".brand .gig").outerHTML}<div>${one ? `<h1>${chip(one.p.seat, one.p.mhz)}${esc(one.p.name)}</h1>` : `<h1>${v.title}</h1><p>${v.sub ? esc(v.sub) : ""}</p>`}</div><div class="tvtime"><b class="t">${clockParts(v.clock)[0]}</b><span class="${cls}"><i></i>${word}</span></div>`);
+  morph(q(".tvwarn"), tvWarn ? `<b>${tvWarn.title}</b> ${String(tvWarn.text || "").replace(/<[^>]+>/g, "")}` : flying() ? "New laps show here when the simulator is off." : "");
+  if (one) return drawTvOne(q(".tvone"), one, race);
+  morph(q(".tvcols"), !v.rows.length ? "" : ["", "Pilot", "Last lap", "", "Best", "Average", ...(race ? ["Gap"] : []), "Laps"].map(h => `<span>${h}</span>`).join(""));
+  const rows = q(".tvrows"); rows.style.setProperty("--n", v.rows.length);
+  if (!st?.slots || !v.rows.length) { tvEls.clear(); return morph(rows, `<p class="tvempty">${st?.slots ? "No channels on" : noChannelsYet()}</p>`); }
+  slideRows(tvEls, v.rows.map(r => `${r.p.key}:${r.pos}:${r.n}`).join(), 600, () => {
+    const els = v.rows.map(r => {
+      let el = tvEls.get(r.p.key); if (!el) { el = Object.assign(document.createElement("button"), {className: "tvrow"}); el.dataset.tv = "one"; el.dataset.key = r.p.key; tvEls.set(r.p.key, el); }
+      if (el.dataset.hue !== `${r.p.seat}`) { el.dataset.hue = r.p.seat; el.style.cssText = hue(r.p.seat); }
+      morph(el, `<span class="tvpos">${r.pos || "–"}</span><span class="tvwho">${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b></span><b class="tvlast">${sec(r.last)}</b>${tvSay(r)}<span class="${r.isFast ? "fast" : ""}">${sec(r.best)}</span><span>${sec(r.avg)}</span>${race ? `<span>${r.gap}</span>` : ""}<span>${race?.end_by === "laps" ? `${r.n}/${race.laps}` : r.n}</span>${tvPace(r)}`);
+      tvHit(el, r); return el;
+    });
+    if (rows.childElementCount !== els.length || els.some((e, i) => rows.children[i] !== e)) rows.replaceChildren(...els);
+  });
+}
+// A new lap: the row lights up in the pilot's colour.
+function tvHit(el, r) {
+  const was = tvSeen.get(r.p.key); tvSeen.set(r.p.key, r.n); if (was === undefined || r.n <= was) return;
+  el.classList.remove("tvhit"); void el.offsetWidth; el.classList.add("tvhit");
+}
+function drawTvOne(box, r, race) {
+  let n = 0; const laps = race ? r.laps : r.at.slice(1).map(x => x.lap || 0), fact = (k, x, c = "") => `<div><small>${k}</small><b class="${c}">${x}</b></div>`;
+  box.style.cssText = hue(r.p.seat); box.dataset.tv = "one"; box.dataset.key = r.p.key;
+  morph(box, `<div class="tvbig"><b>${sec(r.last)}</b>${tvSay(r)}<div class="tvbar">${tvPace(r)}</div><div class="tvfacts">${fact("This lap", r.cur != null ? sec1(r.cur) : "–")}${fact("Best", sec(r.best), r.isFast ? "fast" : "")}${fact("3 in a row", sec(r.best3))}${fact("Average", sec(r.avg))}${fact("Laps", race?.end_by === "laps" ? `${r.n}/${race.laps}` : r.n)}</div></div>
+    <ol>${laps.map(x => x ? `<li class="${x === r.best ? r.isFast ? "fast" : "pb" : ""}"><span>Lap ${++n}</span><em>${x === r.best ? "best" : `+${((x - r.best) / 1000).toFixed(2)}`}</em><b>${sec(x)}</b></li>` : `<li class="brk">New run</li>`).reverse().slice(0, 12).join("")}</ol>`);
+  tvHit(box, r);
+}
+
 // ---------- a course of several timers (beta) ----------
 // The lap timer and up to four more, in the order they are flown past. The dongle works out each lap's stretches and speeds
 // (basestation/common/course_board.h). It knows seats, not people: whose a lap was, and so the boards, is made here.
@@ -6039,6 +6178,7 @@ function drawSimSec() {
 let simKey = false;   // the field for another phrase is open
 function drawSimSet() {
   const el = $("s-sim"); if (!el) return;
+  if (sim == null) return morph(el, `<h2>Simulator</h2><p>Asking the dongle…</p>`);
   if (simOld() && !flying()) return morph(el, `<h2>Simulator</h2><p>The dongle's radio needs newer firmware to fly a simulator. The update on this page does not include it yet.</p>`);
   if (simKey && $("simkey")) return;
   const all = simPilots(), who = simPilot(), name = who && profile(who)?.name, on = flying(), here = simHere(), off = simWait || !here ? "disabled" : "";
@@ -6341,7 +6481,7 @@ function upHero() {
   }
   // 5. Initial loading
   if (!o && !otaFailed) return hero("Firmware", "Asking…", "wait", "Asking the dongle.");
-  if (!o && otaFailed) return hero("Firmware", "No answer", "bad", "The dongle's firmware is older than this page.");
+  if (!o && otaFailed) return hero("Firmware", "No answer", "bad", "The dongle does not answer.");
   // 6. Protocol mismatch between running base station and timer
   const mm = fwMismatch();
   if (mm) return hero("Firmware", "Version mismatch", "check", mm.text);
@@ -6916,6 +7056,7 @@ function renderVoices() {
 }
 function renderWifi() {
   if (!$("wifiseg")) return;
+  document.querySelectorAll("[data-wifi]").forEach(b => b.disabled = !stn);   // not known yet: nothing to change
   if (!stn) { $("wifinote").textContent = stnBusy ? "Asking the dongle…" : "The dongle did not answer."; return; }
   const w = stn.wifi;
   placeKnob("wifiseg", `[data-wifi="${w.mode}"]`);
@@ -6987,7 +7128,7 @@ const msAgo = ms => ms < 1000 ? ms + " ms ago" : (ms / 1000).toFixed(1) + " s ag
 const kb = b => (b / 1024).toFixed(1) + " KB";
 const yesNo = b => b ? "yes" : "no";
 const fmtDur = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`; };
-const SOURCE = {poe: "PoE", usb: "USB", battery: "Battery"};
+const SOURCE = {poe: "PoE", usb: "USB-C", battery: "Battery"};
 const GNSS = {gps: "GPS", gal: "Galileo", bds: "BeiDou", qzss: "QZSS", glo: "GLONASS"};
 const GPS_SETUP = {pending: "in progress", ok: "configured", rejected: "refused by the receiver", no_answer: "no answer", no_data: "no data"};
 const bySystem = o => Object.entries(o).filter(([, n]) => n !== null).map(([k, n]) => `${GNSS[k] || k} ${n}`).join(", ") || "unknown";
@@ -7207,6 +7348,7 @@ document.addEventListener("click", e => { if (e.isTrusted && (pressAt ?? perform
 document.addEventListener("click", e => {
   const t = e.target, d = s => t.closest(s);
   let el;
+  if ((el = d("[data-tv]"))) return tvTap(el.dataset.tv, el.dataset.key);
   if (d("#snd")) return tapSound(tookSpeech);
   if (soundBlocked) { unlockAudio(); soundBlocked = false; drawSound(); }   // any tap lets the browser play
   if (!d("#dock")) leavePop();
@@ -7802,8 +7944,9 @@ async function loop() {
   loopT = setTimeout(loop, raceSent ? 100 : 250);
 }
 const pokeRefresh = () => { clearTimeout(loopT); loopT = setTimeout(loop, 40); };
+{ const q = new URLSearchParams(location.search), is = q.get("tv"); if (is !== null) showTv(is === "light" ? "light" : "dark", q.get("pilot")); }
 loop();
-setInterval(() => { if (view !== "timing") return; if (mode === "practice") tickPractice(); else { tickPanel(); if (raceState() || busyState(session().state)) renderBoard(); } }, 100);
+setInterval(() => { drawTv(); if (view !== "timing") return; if (mode === "practice") tv === null && tickPractice(); else { tickPanel(); if (tv === null && (raceState() || busyState(session().state))) renderBoard(); } }, 100);
 }
 </script>
 </body>
