@@ -223,7 +223,8 @@ async function sharing(name, path = "?mode=practice&quiet", ...args) {
     l.n = b.n; if (b.set) l.sets++; for (const d of b.del) l.laps.delete(d.id); for (const x of b.put) { if (l.laps.has(x.id)) l.twice++; l.laps.set(x.id, x); } l.ended = !!b.end; say(200, {n: l.n, ends: Date.now() + 432e5, watching: c.watching});
   };
   const tab = async (host = name) => { const t = await open(host, {mock: i, path}); await until("laps", () => t.js("!!shareView()")); return t; }, t = await tab();
-  const press = async (x, on = t) => { const b = `document.querySelector('[data-share="${x}"]')`; await on.js("openShare(true)"); await until(`the button ${x}, to be seen`, () => on.js(`${b}?.checkVisibility({visibilityProperty: true, opacityProperty: true})`)); await on.js(`${b}.click()`); };
+  // The card fades in, which a tab behind others would never finish.
+  const press = async (x, on = t) => { const b = `document.querySelector('[data-share="${x}"]')`; await on.js(`openShare(true), $("shcard").getAnimations().forEach(a => a.finish())`); await until(`the button ${x}, to be seen`, () => on.js(`${b}?.checkVisibility({visibilityProperty: true, opacityProperty: true})`)); await on.js(`${b}.click()`); };
   return {t, c, tab, press, laps: (on = t) => on.js("shareView().laps.length"), says: (x, on = t) => until(x, () => on.js(`$("shcard").innerText.includes(${JSON.stringify(x)}) || shareSays().join(" ").includes(${JSON.stringify(x)})`))};
 }
 // The dongle's page with an update for both devices.
