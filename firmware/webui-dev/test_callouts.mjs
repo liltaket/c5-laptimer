@@ -899,7 +899,7 @@ const TESTS = {
       await t.js(`document.querySelector("[data-nav=${v}]").click()`); await sleep(500);
       same(`${v} says it`, await t.js(`/Flying simulator/.test($("simbar").textContent)`), true); same(`${v} has no warning`, await t.js(`[$("banner").textContent, alerts().length, /cannot be reached|not heard|does not answer|No link/.test(document.body.innerText)]`), ["", 0, false]);
     }
-    await t.js(`location.hash = "settings"`); await sleep(400); same("Settings, too", await t.js(`/Flying simulator/.test($("simbar").textContent)`), true); await t.js(`document.querySelector("[data-nav=practice]").click()`);
+    await t.js(`location.hash = "settings"`); await sleep(400); same("Settings, too", await t.js(`/Flying simulator/.test($("simbar").textContent)`), true); await t.js(`document.querySelector("[data-goto=link]").click()`); await until("the link's last values are grey", () => t.js(`getComputedStyle(document.querySelector("#mytimers .facts")).filter === "grayscale(1)"`)); await t.js(`document.querySelector("[data-nav=practice]").click()`);
     await sleep(6000); same("no voice", await t.js("HEARD.length"), heard); same("no pass", await t.js("passes.length"), had); same("no lap clock runs", await t.js(`[...document.querySelectorAll("[data-f=cur]")].every(e => e.textContent === "–")`), true);
     await press("turn"); await until("the laps come", () => t.js(`passes.length > ${had}`)); same("not a warning after it either", await t.js("alerts().filter(x => x.lvl !== 'info').map(x => x.id)"), []); same("no fault", t.errors, []);
     // Another page turns it on: this one follows.
