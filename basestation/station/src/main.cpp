@@ -147,7 +147,6 @@ sim::Choice simChoice;
 volatile bool simWanted = false;
 uint32_t simAt = 0, simPressedUs = 0;
 bool simWas = false;   // radioTask's: sim_usb.cpp has had the UART
-constexpr uint32_t kBoardSaysMs = 1000;   // after a restart: so long for the receiver board to say what it is
 // The kTx the modem has not answered yet: the link's poll, the update's or pairing's.
 enum class Tx : uint8_t { None, Link, Update, Pairs } txOwner = Tx::None;
 uint32_t txAt = 0;
@@ -325,14 +324,15 @@ String form() {
 bool computerThere() { return (bool)USB && !tud_suspended(); }
 
 // The Wi-Fi network up or down as the mode and the USB port say, and the
-// station interface on once a pilot has goggles.
+// station interface on once a pilot has goggles; neither beside the sticks.
 void applyWifi(uint32_t now) {
     bool there = computerThere();
     if (there) computerSeenMs = now;
-    bool want = base::wifiWanted(wifiMode, there ? 0 : now - computerSeenMs), wantGoggles;
+    const bool simulator = simWanted || simUsb::on();
+    bool want = base::wifiWanted(wifiMode, there ? 0 : now - computerSeenMs, simulator), wantGoggles;
     {
         Shared shared;
-        wantGoggles = laps.settings().any();
+        wantGoggles = laps.settings().any() && !simulator;
     }
     if (want == wifiOn && wantGoggles == gogglesOn) return;
     goggleRadio::stop();
@@ -429,6 +429,12 @@ bool simUid(goggles::Uid* uid) {
     return at >= 0;
 }
 
+// Ended by somebody, or it cannot go on: not again after a restart either.
+void simEnds() {
+    simWanted = false;   // radioTask ends it
+    simUsb::forget();
+}
+
 const char* simChange(const sim::Request& r) {
     uint32_t pressedUs = (uint32_t)esp_timer_get_time();
     switch (r.what) {
@@ -437,12 +443,12 @@ const char* simChange(const sim::Request& r) {
         simUsb::resetNumbers();
         return nullptr;
     case sim::Request::Off:
-        simWanted = false;   // radioTask ends it
+        simEnds();
         return nullptr;
     case sim::Request::Controller:
         if (r.keep == simUsb::controller()) return nullptr;
         if (const char* why = simAgainst(true)) return why;
-        simWanted = false;
+        simEnds();
         break;
     case sim::Request::On:
         if (!simWanted)
@@ -452,7 +458,7 @@ const char* simChange(const sim::Request& r) {
             if (!simTask) return "no memory for the simulator's task";
             goggles::Uid uid;
             simPressedUs = pressedUs;
-            simAt = millis();
+            simUsb::keep(simChoice);
             if (simUsb::on() && simUid(&uid)) simUsb::follow(simChoice, uid, pressedUs);
             simWanted = true;   // radioTask starts it
             return nullptr;
@@ -729,7 +735,7 @@ void fromUsb() {
         if (!strcmp(usbLine, "passthrough")) {
             Serial.printf("# passthrough to the modem until reset\n");
             Serial.flush();
-            simWanted = false;
+            simEnds();
             passthroughDue = true;
             return;
         }
@@ -791,6 +797,8 @@ bool simHasBoard(uint32_t now) {
         if (!simWanted) {
             tune(now);
             simUsb::stop(radioFor(updater.modemWanted()));
+        } else if (now - simAt >= sim::kSteadyMs) {
+            simUsb::steady();
         }
         simWas = true;
         laprfGate::loop(now);
@@ -803,18 +811,21 @@ bool simHasBoard(uint32_t now) {
         configSent = true;
         configAt = now;
     }
-    if (!simWanted || txOwner != Tx::None || (!station.modem()[0] && now - simAt < kBoardSaysMs)) return false;
+    // A board that does not answer may still come: after a restart nobody
+    // asked for, that must not end the mode.
+    if (!simWanted || txOwner != Tx::None || !station.modem()[0]) return false;
     goggles::Uid uid;
     const char* why = sim::canFollow(station.modem()) ? nullptr : "the receiver board cannot follow a handset";
     if (!simUid(&uid)) why = "this pilot has no UID any more";
     if (why) {
         simRefused = why;
-        simWanted = false;
+        simEnds();
         return false;
     }
     modemConfigured = false;
     station.radioLeaves();
     simUsb::start(simChoice, uid, simPressedUs);
+    simAt = now;
     return true;
 }
 
@@ -896,11 +907,19 @@ void setup() {
     if (simUsb::controller()) {
         simTask = simUsb::begin();
         if (!simTask) Serial.printf("# no memory for the simulator's task\n");
-        if (simTask && simUsb::startedInto(&simChoice)) {
+        switch (simTask ? simUsb::howStarted(&simChoice) : sim::Start::Normal) {
+        case sim::Start::Normal: break;
+        case sim::Start::Planned:
+        case sim::Start::Back:
             simRefused = simAgainst(true);   // a timer that was being added is asked again at a start
             simWanted = !simRefused;
+            if (simRefused) simUsb::forget();
+            break;
+        case sim::Start::GivenUp:
+            simRefused = "the base station restarted by itself again and again while it was on";
+            break;
         }
-        simAt = millis();
+        if (simRefused) Serial.printf("# simulator: %s\n", simRefused);
     }
     if (xTaskCreatePinnedToCore(radioTask, "radio", kRadioStack, nullptr, kRadioPriority, nullptr, xPortGetCoreID()) != pdPASS) {
         Serial.printf("# no memory for the radio task: restarting\n");

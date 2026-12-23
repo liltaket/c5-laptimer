@@ -9,9 +9,10 @@
 // rest until the mode is on, and the mode comes and goes without a restart.
 // controller=0 takes it away again, with another.
 //
-// Whom to follow after that first restart waits in RAM that a restart
-// keeps, for exactly that one: it is wiped as it is read, so any other
-// start, also after a crash or without power, is one at normal work.
+// Once on, the mode stays on until somebody ends it or the power is cut: whom
+// it follows stands in RAM that a restart keeps, for that first restart and
+// for any that nobody asked for, after a crash or to repair USB. Only when
+// those come one upon the other is it given up, for normal work.
 //
 //   POST /api/sim   on=1&pilot=<id>[&rate=lora500]: follow the handset with
 //                     that pilot's UID (/api/goggles keeps it). While the
@@ -28,31 +29,43 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <type_traits>
+
 #include "goggles.h"
 #include "sim_pad.h"
 
 namespace sim {
 
 struct Choice {
-    char pilot[goggles::kIdLen + 1] = {};
-    uint8_t rate = 0;   // its number in sync packets
+    char pilot[goggles::kIdLen + 1];
+    uint8_t rate;   // its number in sync packets
 };
-// What waits in RAM for the next start.
-struct Handover {
+// What stands in RAM while the mode is on, or is to be after a restart.
+struct Kept {
     uint32_t magic;
     Choice choice;
+    uint8_t planned;   // the next restart is ours
+    uint8_t inARow;    // unplanned ones without kSteadyMs between them
+    uint16_t back;     // all of them since the mode was turned on
     uint32_t check;
 };
-void leave(Handover* ram, const Choice& c);
-// True, and whom to follow, if leave() was the last to write it. Wipes it.
-bool collect(Handover* ram, Choice* out);
+static_assert(std::is_trivially_default_constructible_v<Kept>, "a constructor would run at each start, and clear what was kept over it");
+constexpr uint32_t kSteadyMs = 60000;
+constexpr uint8_t kInARowMost = 3;
+void keep(Kept* ram, const Choice& c, bool restarts);   // the mode is turned on, or its pilot changed
+void forget(Kept* ram);                                 // it is ended
+void steady(Kept* ram);                                 // it has been on for kSteadyMs
+uint16_t timesBack(const Kept& ram);
+// At a start, once. GivenUp: too many in a row, and nothing is kept any more.
+enum class Start : uint8_t { Normal, Planned, Back, GivenUp };
+Start atStart(Kept* ram, bool powerCut, Choice* out);
 
 // The rate the receiver board can follow.
 inline constexpr const elrs::Rate& kBoardRate = elrs::kLora500;
 
 struct Request {
     enum What : uint8_t { On, Off, Reset, Controller } what = Off;
-    Choice choice;      // On
+    Choice choice{};    // On
     bool keep = false;  // Controller
 };
 // Null, or what is wrong with the form.
@@ -74,7 +87,8 @@ struct View {
     const char* refused = nullptr;   // why the restart did not happen after all
     const char* board = "";          // its kInfo
     // while it is on
-    Choice choice;
+    Choice choice{};
+    uint16_t back = 0;               // so often it came back after a restart that nobody asked for
     bool usb = false;                // a computer has the controller
     bool answers = false;            // a status within kSilentMs
     bool taken = false;              // it follows our pilot

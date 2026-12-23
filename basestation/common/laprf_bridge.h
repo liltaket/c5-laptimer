@@ -6,6 +6,8 @@
 
 #include <stdint.h>
 
+#include <type_traits>
+
 #include "base_link.h"
 
 namespace bridge {
@@ -25,9 +27,10 @@ inline bool clientsPass(uint32_t localMs, uint32_t connectedAtMs) { return (int3
 // The last pass looked at for a client, kept over a restart of the base
 // station; client: one has been connected.
 struct Mark {
-    uint16_t boot = 0, id = 0;   // id 0: none yet of this timer boot
-    bool client = false;
+    uint16_t boot, id;   // id 0: none yet of this timer boot
+    bool client;
 };
+static_assert(std::is_trivially_default_constructible_v<Mark>, "a constructor would run at each start, and clear what was kept over it");
 constexpr uint32_t kMissedMs = 60000;      // a client that comes back gets the passes it missed made this long before, at most
 constexpr unsigned kPassingsAhead = 4;     // passes given to the client's socket before it has taken the first: its queue holds 8
 constexpr uint32_t kClockWaitMs = 2000;    // they wait this long for it to set the clock, which their times go by
@@ -108,7 +111,7 @@ private:
     uint32_t run_ = 0;    // of these numbers (Link::passRun)
     uint32_t connectedAtMs_ = 0;
     uint32_t skipped_ = 0;
-    Mark mark_;
+    Mark mark_{};
     bool connected_ = false;
     bool back_ = false;   // the client connected is not the first
 };

@@ -1747,7 +1747,7 @@ static void testBridgePassesAfterRestart() {
         Air a(&t);
         for (unsigned i = 0; i < 40; ++i) t.station.addPass((uint8_t)(i % 8), 30000 + i * 500, 900);
         a.run(3000);
-        bridge::Mark mark;
+        bridge::Mark mark{};
         mark.boot = 73, mark.id = 28, mark.client = true;
         Air air2(&t);
         air2.now = a.now;
@@ -1766,7 +1766,7 @@ static void testBridgePassesAfterRestart() {
     Timer t(72);
     Air a(&t);
     Bridge b(a.now);
-    bridge::Mark mark;
+    bridge::Mark mark{};
     mark.client = true;
     b.feed.resume(mark);
     b.run(a, 1500);
@@ -1981,7 +1981,7 @@ static void testWhileOlderAreRead() {
             a.now = 400500;   // 50 s after the last pass, on the timer's clock 50 s ahead
             a.loss = loss, a.rnd = 7919;
             bridge::PassFeed feed;
-            bridge::Mark mark;
+            bridge::Mark mark{};
             if (missed >= 0) mark.boot = 73, mark.id = (uint16_t)(300 - missed), mark.client = true;
             feed.resume(mark);
             feed.connected(a.now);

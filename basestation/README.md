@@ -350,7 +350,17 @@ curl -d 'controller=0' http://192.168.7.1/api/sim   # no controller any more
   (`controller=1` puts it in without turning the mode on). With the
   controller the USB product id is 0x4005 instead of 0x0002, so Windows
   gives the serial port a new COM number.
-- The mode itself is not stored: any restart or power cut ends it.
+- **It stays on until it is turned off or the power is cut.** After a restart
+  that nobody asked for, a crash or one that repairs the USB, the base
+  station goes back to the same pilot by itself, and `came_back` counts it.
+  After more than three with less than a minute between them it gives up:
+  it is back at the timer, and `refused` says so. A dongle plugged in
+  again is a lap timer.
+- The base station's own Wi-Fi is off meanwhile, whatever its setting, and so
+  is its sending to goggles: they are on the sticks' band. Both come back
+  when the mode ends. Unplugging it is always a way out.
+- The receiver board has no binding mode and no Wi-Fi to fall into. If it
+  restarts, it gets its order again by itself.
 - Only over USB, as pairing: a `POST` from the hotspot gets 403.
 - It is refused, with the reason in `error`, while a race or round runs or is
   about to on a timer that answers, while a timer is being paired, forgotten
@@ -376,6 +386,7 @@ while the mode is on:
 | Field | What |
 |---|---|
 | `state`, `text` | `no_receiver`, `no_radio`, `starting`; `nothing`: no handset heard; `unmatched`: one is heard but nothing passes, so another binding phrase or version (or it is armed and sends no sync packets); `following`; `lost`; `other_rate`: it announced the rate in `handset.other_rate` and went there; `following` again by itself once it is back at ours |
+| `came_back` | restarts nobody asked for that it came back from since it was turned on; why the last one was is `start` in `/api/station` |
 | `usb`, `resting`, `channels` | whether a computer has the controller, whether it rests, and the 12 channels (172 to 1811) |
 | `first_us` | from the request (after a restart: from the start) until the computer fetched the first sticks |
 | `uart` | the speed to the receiver board and the frames that came in broken. It is 2,000,000 baud while the board follows, and 420,000 as the modem's when the board does not answer at that or frames break |
