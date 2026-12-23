@@ -50,6 +50,10 @@ PACKAGE_ROOM = int(re.search(r"kRegionStart\s*=\s*(0x[0-9A-Fa-f]+)", VOICE_FLASH
 # What a base station on 0.1.0-alpha.9 keeps. Its page sends whatever
 # latest.json's "package" names, so that one stays within it.
 ALPHA9_ROOM = 0x0E0000 - 4096
+# The most latest.json's "delta_package" has. Since 0.1.0-alpha.18 a page sends
+# the base station only the part its timer needs; an older one takes "package"
+# when this is more than the base station keeps.
+DELTAS_ROOM = 0x180000
 # The most parts (the whole image and its deltas) the base station takes in
 # one package (Updater::kMaxParts, basestation/common/ota_update.h).
 MAX_PARTS = 8
@@ -200,15 +204,15 @@ def package_fitting(key, image, bases=(), room=PACKAGE_ROOM, pack=quick):
 
 def packages_to_publish(key, image, bases=(), pack=quick):
     """(package, larger): latest.json's "package", which every base station in
-    use takes, and a larger one with deltas for those that have the room, or
-    None when one package serves both."""
-    data = package_fitting(key, image, bases, pack=pack)
-    if len(data) <= ALPHA9_ROOM:
-        return data, None
-    whole = package(key, image, pack=pack)
-    if len(whole) <= ALPHA9_ROOM:
-        return whole, data
-    return data, None
+    use takes, and one with more deltas for pages that send only a part of
+    it, or None when one package serves both."""
+    larger = package_fitting(key, image, bases, DELTAS_ROOM, pack)
+    if len(larger) <= ALPHA9_ROOM:
+        return larger, None
+    data = package(key, image, pack=pack)
+    if len(data) > ALPHA9_ROOM:
+        data = package_fitting(key, image, bases, pack=pack)
+    return data, larger if len(larger) > len(data) else None
 
 
 def signed_by(data, pub):
