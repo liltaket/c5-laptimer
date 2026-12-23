@@ -445,6 +445,7 @@ class Board:
         if "empty" in q:
             self.advance()
             self.passes.clear()
+            self.next_id = self.first_n = 1
             for i, s in enumerate(self.slots):
                 s["on"] = int(i == 0)
         for mhz in q.get("land", []):
