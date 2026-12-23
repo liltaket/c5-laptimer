@@ -53,6 +53,8 @@ const v = shareView(); if (v) share.sync(v);
   link. `shareView()` returns null then.
 - `start()` makes a link. `end()` stops it, friends can still read it. `erase()` deletes it from the server. `forget()`
   clears this browser only. `retry()` tries now, for the browser's `online` event.
+- After `start()` the link before is among `old` in the state, until the server has deleted it. `erase(id)` deletes it now.
+- With several tabs one sends. What the pilot does in any of them counts: that tab takes over.
 - `qrPath(qr)` is the path of an SVG with `viewBox="0 0 n n"`, dark on light, with a margin of four dots around it.
 
 `say(state)` is called at every change:
@@ -65,6 +67,7 @@ const v = shareView(); if (v) share.sync(v);
 | `left` | laps not yet on the server |
 | `url`, `qr` | the link, null or empty until the first answer |
 | `ends`, `watching` | UTC in ms, and how many friends are looking |
+| `old` | earlier links the server still has: `{id, gone, erasing}`; `gone` is when it has deleted them by itself |
 
 The view, times in ms on the timer's own clock:
 
@@ -108,7 +111,7 @@ The page sends JSON as `text/plain`, so the browser does not ask first with a se
 
 | Request | |
 |---|---|
-| `POST /api/links` `{v: 1}` | 201 `{id, key, url, qr, ends}` |
+| `POST /api/links` `{v: 1}` | 201 `{id, key, url, qr, ends, gone}` |
 | `POST /api/links/:id` `{v, key, n, tag, now, set, put, del, end}` | 200 `{n, ends, watching}` |
 | `POST /api/links/:id/erase` `{v, key}` | 200 |
 | `GET /api/links/:id/live` | WebSocket: all there is, then what is new. A friend can only listen. |

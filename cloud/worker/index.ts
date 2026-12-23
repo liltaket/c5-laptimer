@@ -79,9 +79,9 @@ async function api(req: Request, env: Env): Promise<Response> {
     await limited(env.OPEN_RATE, from);
     if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
     if (!await env.COUNT.getByName("links").take(LINKS_PER_DAY)) throw new Refused(503, "full today");
-    const link = token(16), key = token(32), { ends } = await env.LINKS.getByName(link).open(key);
+    const link = token(16), key = token(32), { ends, gone } = await env.LINKS.getByName(link).open(key);
     const page = `${url.origin}/l#${link}`;
-    return answer(201, { id: link, key, url: page, qr: qrRows(page), ends });
+    return answer(201, { id: link, key, url: page, qr: qrRows(page), ends, gone });
   }
 
   if (!isLinkId(id)) throw new Refused(404, "gone");

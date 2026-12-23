@@ -12,7 +12,7 @@ export const call = (path: string, init: RequestInit = {}, ip = newCaller()) =>
   exports.default.fetch(new Request(BASE + path, { ...init, headers: { ...init.headers, "CF-Connecting-IP": ip } }));
 export const post = (path: string, body: unknown, ip?: string) => call(path, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }, ip);
 
-export interface Opened { id: string; key: string; url: string; qr: { n: number; rows: string[] }; ends: number }
+export interface Opened { id: string; key: string; url: string; qr: { n: number; rows: string[] }; ends: number; gone: number }
 export async function open(): Promise<Opened> {
   const r = await post("/api/links", { v: 1 });
   expect(r.status).toBe(201);
@@ -50,18 +50,20 @@ export class Friend {
 
 /** The pilot's page: a browser's storage, a clock that moves only when told, and a network that can be cut. */
 export class Page {
-  store = new Map<string, string>(); time = T0; timers: { at: number; fn: () => void }[] = []; states: State[] = [];
+  store = new Map<string, string>(); time = T0; skew = 0;   // skew: how wrong somebody has set the clock
+  timers: { at: number; fn: () => void }[] = []; states: State[] = [];
   net: "on" | "off" | "deaf" = "on";      // deaf: the request arrives, its answer does not
-  sent: any[] = []; ip = newCaller();
+  sent: any[] = []; ip = newCaller(); failing = "";
   share: ReturnType<typeof makeShare> = this.load();
   kind: "links" | "history" = "links";
   load(): ReturnType<typeof makeShare> {   // as a reload of the page does: only the storage is left
     this.timers = [];
     return this.share = makeShare({
       base: BASE, ...(this.kind === "history" ? { kind: "history" as const, gap: 60_000, beat: 0 } : {}), read: k => this.store.get(k) ?? null, write: (k, t) => { if (t === null) this.store.delete(k); else this.store.set(k, t); },
-      say: s => this.states.push(s), now: () => this.time, later: (fn, ms) => this.timers.push({ at: this.time + ms, fn }),
+      say: s => this.states.push(s), now: () => this.time + this.skew, tick: () => this.time, later: (fn, ms) => this.timers.push({ at: this.time + ms, fn }),
       ask: async (url, init) => {
         if (this.net === "off") throw new TypeError("Failed to fetch");
+        if (new URL(url as string).pathname === this.failing) return new Response('{"error":"fault"}', { status: 500 });
         const body = JSON.parse(init!.body as string); this.sent.push(body);
         const r = await post(new URL(url as string).pathname, body, this.ip);
         if (this.net === "deaf") throw new TypeError("network lost");

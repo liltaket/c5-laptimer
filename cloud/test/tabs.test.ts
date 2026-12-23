@@ -1,0 +1,113 @@
+// What the pilot does in one tab, or while a batch is on its way, against the real server.
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Friend, keeper, newCaller, Page, post, view } from "./tools";
+
+beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => {}); vi.spyOn(console, "error").mockImplementation(() => {}); });
+/** Another tab of the same browser. */
+const tab = (a: Page) => { const b = new Page(); b.kind = a.kind; b.store = a.store; b.ip = newCaller(); b.time = a.time; b.load(); return b; };
+const flying = async () => { const a = new Page(), id = await a.open(); a.share.sync(view(a, [1])); await a.pass(2000); return { a, id, b: tab(a) }; };
+/** Both tabs open, and the timer's page of each calls sync() as it does. */
+const both = async (a: Page, b: Page, ms: number, laps = [1]) => { for (let t = 0; t < ms; t += 1000) for (const p of [a, b]) { p.share.sync(view(p, laps)); await p.pass(1000); } };
+const kept = (p: Page) => JSON.parse(p.store.get("c5share") ?? "{}");
+const head = (id: string, change: (h: any) => void) => runInDurableObject(env.LINKS.getByName(id), (_, s) => { const h = s.storage.kv.get("head") as any; change(h); s.storage.kv.put("head", h); });
+/** The next request is on its way, and not answered yet. */
+const underWay = (p: Page) => { const due = p.timers.sort((x, y) => x.at - y.at)[0]!; p.timers = []; p.time = Math.max(p.time, due.at); due.fn(); };
+
+describe("two tabs", () => {
+  it("End in the second ends it for both", async () => {
+    const { a, b, id } = await flying(), f = await Friend.at(id);
+    b.share.end(); await both(a, b, 20_000);
+    expect(f.closed).toBe(4410); expect([a.state.step, b.state.step]).toEqual(["ended", "ended"]);
+  });
+  it("Delete in the second deletes it for both", async () => {
+    const { a, b, id } = await flying();
+    b.share.erase(); await both(a, b, 20_000);
+    expect((await Friend.at(id)).closed).toBe(4404); expect([a.state.step, b.state.step]).toEqual(["off", "off"]); expect(a.store.has("c5share")).toBe(false);
+  });
+  it("Delete holds when the first has not noticed yet and writes over it", async () => {
+    const { a, b, id } = await flying(), before = [...a.store];
+    b.share.erase(); for (const [k, t] of before) a.store.set(k, t);   // storage reaches another process a little later
+    await both(a, b, 20_000);
+    expect((await Friend.at(id)).closed).toBe(4404); expect(kept(a)).toEqual({});
+  });
+  it("Delete without coverage is done later, whichever tab is left", async () => {
+    const { a, b, id } = await flying(); a.net = b.net = "off";
+    b.share.erase(); await both(a, b, 10_000); expect(a.state.step).toBe("erasing");
+    a.net = "on"; a.time += 60_000; await a.pass(60_000);   // the second was closed
+    expect((await Friend.at(id)).closed).toBe(4404); expect(a.state.step).toBe("off");
+  });
+  it("one that slept goes on with the newer link, and loses neither key", async () => {
+    const { a, b, id } = await flying(); b.time = a.time + 60_000;
+    b.share.end(); await b.pass(3000); expect(b.state.step).toBe("ended");
+    b.share.start(); await b.pass(2000); const second = kept(b).id; expect(second).not.toBe(id);
+    a.time = b.time + 60_000; a.share.sync(view(a, [1, 2])); await a.pass(3000);
+    expect(kept(a)).toMatchObject({ id: second, step: "live" }); expect((await Friend.at(second)).laps.size).toBe(2);
+    a.share.erase(id); await a.pass(2000); expect((await Friend.at(id)).closed).toBe(4404); expect((await Friend.at(second)).closed).toBeNull();
+  });
+  it("Share in the second shows the link there is", async () => {
+    const { a, b, id } = await flying(); b.share.start(); await b.pass(1000);
+    expect(b.state).toMatchObject({ step: "live", url: a.state.url }); expect(kept(b).id).toBe(id);
+  });
+  it("a history's key is gone from a borrowed computer, and its recovery link once it is saved", async () => {
+    const a = keeper(); a.share.start(); await a.pass(100); a.share.sync(view(a, [1])); await a.pass(2000);
+    const b = tab(a), text = () => a.store.get("c5history") ?? "", secret = a.state.url.split(".").pop()!, { key } = a.share.keys();
+    expect(text()).toContain(secret); b.share.saved(); await both(a, b, 10_000); expect(text()).not.toContain(secret); expect(text()).toContain(key);
+    a.share.forget(); await both(a, b, 10_000); expect(text()).toBe(""); expect(b.share.keys()).toEqual({ id: "", key: "" });
+  });
+  it("a history's new key is used by both", async () => {
+    const a = keeper(); a.share.start(); await a.pass(100); a.share.sync(view(a, [1])); await a.pass(2000);
+    const b = tab(a), { id, key } = a.share.keys(), r = await (await post(`/api/history/${id}/renew`, { key, what: "dongle" })).json() as { key: string };
+    b.share.use(id, r.key); expect((await post(`/api/history/${id}/look`, { key: r.key })).status).toBe(200);
+    await both(a, b, 90_000, [1, 2]); expect(a.share.keys().key).toBe(r.key); expect([a.state.step, b.state.step]).toEqual(["live", "live"]);
+    expect(((await (await post(`/api/history/${id}/look`, { key: r.key })).json()) as any).sessions[0].pilots[0].runs.flat().length).toBe(2);
+  });
+});
+
+describe("while a batch is on its way", () => {
+  for (const [why, change] of [["ended", (h: any) => { h.ended = Date.now(); }], ["full", (h: any) => { h.writes = 1e9; }], ["another number", (h: any) => { h.n = 7; h.tag = "x"; }]] as const)
+    it(`Delete is done, though the batch is refused: ${why}`, async () => {
+      const { a, id } = await flying(); await head(id, change);
+      a.share.sync(view(a, [1, 2])); underWay(a); a.share.erase(); expect(a.state.step).toBe("erasing");
+      await a.pass(10_000); expect((await Friend.at(id)).closed).toBe(4404); expect(a.state.step).toBe("off");
+    });
+  it("End is done, though there is no room for the last laps", async () => {
+    const { a, id } = await flying(), f = await Friend.at(id); await head(id, h => { h.writes = 1e9; });
+    a.share.sync(view(a, [1, 2])); underWay(a); a.share.end(); await a.pass(10_000);
+    expect(f.closed).toBe(4410); expect(a.state.step).toBe("ended");
+  });
+  it("Delete is not said to be done when the server would not", async () => {
+    const { a } = await flying(), k = kept(a); a.store.set("c5share", JSON.stringify({ ...k, key: "A".repeat(43) })); a.load();
+    a.share.erase(); await a.pass(5000); expect(a.state).toMatchObject({ step: "stopped", why: "key" }); expect(a.state.old.length).toBe(1);
+  });
+});
+
+describe("the clock", () => {
+  for (const [what, by] of [["back", -3_600_000], ["on", 3_600_000]] as const) it(`set ${what} an hour, laps go on at once`, async () => {
+    const { a, id } = await flying(); a.skew = by;
+    for (let n = 2; n <= 6; n++) { a.share.sync(view(a, Array.from({ length: n }, (_, i) => i + 1))); await a.pass(2000); expect((await Friend.at(id)).laps.size).toBe(n); }
+    expect(a.sent.length).toBeLessThan(9);
+  });
+});
+
+describe("an earlier link", () => {
+  it("can be deleted after a new one is shared, also from a link that stopped", async () => {
+    const { a, id } = await flying(); a.share.end(); await a.pass(2000);
+    a.share.start(); await a.pass(1000); const second = kept(a).id;
+    expect(a.state.old).toEqual([{ id, gone: expect.any(Number), erasing: false }]); expect(a.state.old[0]!.gone).toBeGreaterThan(Date.now() + 7 * 86_400_000);
+    a.load(); await a.pass(1000);   // also after a reload
+    a.net = "off"; a.share.erase(id); await a.pass(3000); expect(a.state).toMatchObject({ step: "live", old: [{ id, erasing: true }] });
+    a.net = "on"; await a.pass(40_000); expect(a.state.old).toEqual([]);
+    expect((await Friend.at(id)).closed).toBe(4404); expect((await Friend.at(second)).closed).toBeNull();
+  });
+  it("does not keep laps from the live one when the server fails with it", async () => {
+    const { a, id } = await flying(); a.share.end(); await a.pass(2000); a.share.start(); await a.pass(1000);
+    a.failing = `/api/links/${id}/erase`; a.share.erase(id); a.share.sync(view(a, [1, 2])); await a.pass(20_000);
+    expect((await Friend.at(kept(a).id)).laps.size).toBe(2); expect(a.state.old[0]).toMatchObject({ erasing: true });
+  });
+  it("is forgotten when the server has deleted it", async () => {
+    const { a } = await flying(); a.share.end(); await a.pass(2000); a.share.forget(); expect(a.state.old.length).toBe(1);
+    a.time = Math.max(a.time, Date.now()) + 9 * 86_400_000; a.load(); a.share.tell(); expect(a.state.old).toEqual([]);
+  });
+});

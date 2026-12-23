@@ -28,14 +28,14 @@ export class Link extends DurableObject<Env> {
   private get sql() { return this.ctx.storage.sql; }
   private head() { return this.kv.get<Head>("head"); }
 
-  async open(key: string): Promise<{ ends: number }> {
+  async open(key: string): Promise<{ ends: number; gone: number }> {
     const hash = await digest(key), now = Date.now();
     if (this.head()) throw new Error("this link exists already");
     this.sql.exec(`CREATE TABLE lap (id TEXT PRIMARY KEY, s TEXT NOT NULL, p TEXT NOT NULL, ms INTEGER NOT NULL, at INTEGER NOT NULL, r TEXT NOT NULL) WITHOUT ROWID`);
     this.sql.exec(`CREATE TABLE session (s TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID`);
     this.kv.put<Head>("head", { key: hash, opened: now, seen: now, ended: null, n: 0, tag: "", off: null, s: "", laps: 0, writes: 0, sessions: 0 });
     await this.ctx.storage.setAlarm(now + IDLE_MAX);
-    return { ends: now + LIVE_MAX };
+    return { ends: now + LIVE_MAX, gone: now + LIVE_MAX + KEEP };
   }
 
   private async mine(key: string, h: Head) { return crypto.subtle.timingSafeEqual(await digest(key), h.key); }
@@ -50,7 +50,8 @@ export class Link extends DurableObject<Env> {
     if (b.n === h.n && b.tag === h.tag) return this.taken(h);   // before "ended": the answer to the last batch may have been lost
     if (h.ended !== null) return no(410, "ended");
     if (b.n !== h.n + 1) return no(409, "order", h.n);
-    if (b.n > BATCHES_MAX) return no(413, "full");
+    const last = b.end && !b.set && !b.put.length && !b.del.length;   // it can always be ended
+    if (b.n > BATCHES_MAX && !last) return no(413, "full");
 
     const now = Date.now();
     let count = h.laps;
@@ -64,6 +65,7 @@ export class Link extends DurableObject<Env> {
       const had = (id: string) => this.sql.exec(`SELECT 1 FROM lap WHERE id = ?`, id).toArray().length;
       const after = new Set(b.put.map(l => l.id));
       count += [...after].reduce((n, id) => n + 1 - had(id), 0) - [...new Set(b.del)].reduce((n, id) => n + (after.has(id) ? 0 : had(id)), 0);
+      if (last) return false;
       if (count > LAPS_MAX || h.writes + b.put.length + b.del.length > LAP_WRITES_MAX) return true;
       for (const id of b.del) this.sql.exec(`DELETE FROM lap WHERE id = ?`, id);
       for (const l of b.put) this.sql.exec(`INSERT OR REPLACE INTO lap (id, s, p, ms, at, r) VALUES (?, ?, ?, ?, ?, ?)`, l.id, l.s, l.p, l.ms, l.at, l.r);
