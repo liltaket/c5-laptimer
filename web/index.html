@@ -1048,7 +1048,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 @media (prefers-reduced-motion:reduce){.lit,.haze,#pair .keys *{transition:opacity .22s linear!important} #pair .keys i{transform:none!important} .seek i,.stage.busy .tdraw{animation-duration:2.4s}}
 /* flying a simulator: the last row of the status panel, always an icon, one thing beside it and the round button. While it is on, the corner has nothing else, and a line over every view says what waits */
 .simming .sigs,.simming .sig-sum{opacity:.45;filter:grayscale(1);pointer-events:none} .simming main :disabled{pointer-events:none}
-.simbar:empty{display:none} .simbar{max-width:1240px;margin:0 auto;padding:16px 28px 0} .simbar > div{width:fit-content;display:flex;align-items:center;gap:12px;min-height:44px;padding:4px 16px;border:1px solid var(--line);border-radius:12px;background:var(--raise)} .simbar p{flex:1;min-width:0;margin:0;color:var(--ink-2);font-size:13.5px;line-height:1.35} .simbar .do{display:none;flex:1;font-size:13.5px} .simbar .do.warn{color:var(--warn)} .simbar .do.bad{color:var(--stop)} .simbar .simb{display:none}
+.simbar:empty{display:none} .simbar{max-width:1240px;margin:0 auto;padding:16px 28px 0} .simbar > div{display:flex;align-items:center;gap:12px;min-height:50px;padding:7px 16px;border:1px solid color-mix(in srgb,var(--warn) 55%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--warn) 9%,var(--bg));font-size:15px;font-weight:600;line-height:1.35} .simbar svg{flex:none} .simbar > div > svg{color:var(--warn)} .simbar p{flex:1;min-width:0;margin:0} .simbar .do{display:none;flex:1} .simbar .do.warn{color:var(--warn)} .simbar .do.bad{color:var(--stop)} .simbar .simb{display:none}
 .simming .stat,.simming #pop{display:none} .simgo{display:flex;align-items:center;justify-content:center;gap:10px;color:var(--ink);border:1px solid var(--line)} .simgo[hidden]{display:none}
 .simi{display:flex;flex:none;color:var(--ink-3)} .simi svg *{transition:fill .35s} .simi.look{color:var(--ink-2)} .simi.fly{color:var(--go)} .simi.fly .hs{fill:currentColor} .simi.fly circle{fill:var(--bg)} .simi.warn{color:var(--warn)} .simi.bad{color:var(--stop)}
 .simlv{display:flex;gap:4px;height:20px} .simlv i{width:7px;border-radius:2px;background:linear-gradient(var(--go),var(--go)) bottom/100% var(--b) no-repeat var(--line-2)} .simlv.look i{--b:0%!important}
@@ -1064,7 +1064,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 @media (min-width:1100px){.foot{display:flex;flex:none;height:62px;position:relative} .foot .stat{flex:1;min-width:0}
   .foot::before{content:"";position:absolute;left:12px;right:12px;top:0;height:1px;background:var(--line);opacity:0;transition:opacity .2s} .open .foot::before{opacity:1}
   .simming .foot{display:none} .simming .grow{grid-template-rows:1fr;visibility:visible;transition:none} .simming .spop{opacity:1;transition:none;border-radius:11px} .simming .simsec{display:grid;align-content:center;min-height:62px} .simsec{padding:0 12px 3px!important} .simming .simsec{padding:0 12px!important}}
-@media (max-width:1099px){.simbar > div{width:auto;padding-right:8px} .simbar .simb{display:grid} .simbar .do{display:block} .simbar .do + p{display:none}}
+@media (max-width:1099px){.simbar > div{padding-right:10px} .simbar .simb{display:grid} .simbar .do{display:block} .simbar .do + p{display:none} .simbar > div:has(.do.bad){--warn:var(--stop)}}
 @media (min-width:721px) and (max-width:1099px){.simgo{flex-direction:column;gap:7px;flex:none;width:60px;height:64px;margin-top:auto;border-radius:12px}}
 @media (max-width:720px){.simgo{flex:none;height:36px;padding:0 13px;border-radius:999px} .simbar{padding:12px 16px 0}}
 </style>
@@ -5219,9 +5219,9 @@ function simQuestion() {
 }
 // What waits meanwhile, and why, over each view.
 const SIM_ON = "The simulator is on";   // the answer to all that waits for the timer meanwhile
-const SIM_WAITS = {practice: "New laps wait for the simulator.", race: "Races wait for the simulator.", signal: "Signals wait for the simulator.", settings: "The timer's settings wait for the simulator."};
+const SIM_WAITS = {practice: "New laps wait for the simulator.", race: "Races wait for the simulator.", signal: "Signals wait for the simulator.", settings: "Timer settings wait for the simulator."};
 const simWaits = () => { const v = view === "timing" ? mode : view, here = simHere(); if (v === "settings" && setPage === "sim" && !(setList && setNarrow.matches)) return "";   // its own page says it
-  return `<div>${simTodo(here)}<p>${(SIM_WAITS[v] || SIM_WAITS.settings).replace(/\.$/, here ? "" : " on another computer")}</p>${here ? simBtn() : ""}</div>`; };
+  return `<div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>${simTodo(here)}<p>${(SIM_WAITS[v] || SIM_WAITS.settings).replace(/\.$/, here ? "" : " on another computer")}</p>${here ? simBtn() : ""}</div>`; };
 const simWord = () => simWait ? "Starting" : {following: "Flying", lost: "Lost"}[sim.state] || "Looking";
 const simPage = () => simHere() || flying();   // whether it has a page in Settings
 let simDrawn = "";
