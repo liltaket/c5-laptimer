@@ -156,34 +156,53 @@ public:
     Counters counters() const { return counters_; }
 
 private:
-    struct Seat {
-        bool enabled = true;
-        bool sampled = false;
-        uint8_t band = 2;       // FREBAL: Raceband
-        uint8_t channel = 1;
+    // What a client sets for a seat, and what is stored of it.
+    struct Setup {
+        float threshold = 3200.0f;  // 800 raw scanner units in 4x wire units
         uint16_t gain = kNeutralGain;   // the radio's receive gain, through Port::gains
         uint16_t frequency = 5658;
-        float threshold = 3200.0f;  // 800 raw scanner units in 4x wire units
-        uint16_t rssi = 0;
-        uint64_t sampleUs = 0;
-        uint64_t settleStartUs = 0;   // its last change: no pass for a moment
-        uint64_t lastPassMonoUs = 0;
+        bool enabled = true;
+        uint8_t band = 2;       // FREBAL: Raceband
+        uint8_t channel = 1;
+        bool operator==(const Setup& o) const {
+            return threshold == o.threshold && gain == o.gain && frequency == o.frequency && enabled == o.enabled &&
+                   band == o.band && channel == o.channel;
+        }
+    };
+    struct Seat : Setup {
+        bool sampled = false;
         bool hasLastPass = false;
+        uint16_t rssi = 0;
+        // Of the readings since the last report of them.
+        uint16_t rssiMinimum = 0;
+        uint16_t rssiMaximum = 0;
         uint32_t passCount = 0;
         uint64_t rssiSum = 0;
         uint64_t rssiSamples = 0;
-        uint16_t rssiMinimum = 0;
-        uint16_t rssiMaximum = 0;
+        uint64_t sampleUs = 0;
+        uint64_t settleStartUs = 0;   // its last change: no pass for a moment
+        uint64_t lastPassMonoUs = 0;
+
+        Setup& setup() { return *this; }
+        void forgetReadings() {
+            rssiSum = rssiSamples = 0;
+            rssiMinimum = rssiMaximum = 0;
+        }
+    };
+    // The frame that is coming in.
+    struct Parser {
+        uint8_t bytes[kMaxFrameSize] = {};
+        size_t size = 0;
+        uint16_t expected = 0;   // its whole size, once known
+        bool escaped = false;    // the next byte is
+        uint64_t lastByteUs = 0;
     };
 
     Port& port_;
     PassFinder* finder_ = nullptr;
     Seat seats_[kSeats];
     Counters counters_;
-    uint8_t input_[kMaxFrameSize] = {};
-    size_t inputSize_ = 0;
-    uint16_t expectedSize_ = 0;
-    bool escapePending_ = false;
+    Parser parser_;
     uint8_t raceState_ = 0;
     bool radioReady_ = true;
     bool timeSet_ = false;
@@ -194,7 +213,6 @@ private:
     uint16_t statusIntervalMs_ = 1000;
     uint32_t rssiIntervalMs_ = 1000;
     uint32_t minimumLapMs_ = 1000;
-    uint64_t lastByteUs_ = 0;
     bool client_ = true;
     uint64_t clientGoneUs_ = 0;
     uint64_t nextStatusUs_ = 0;
@@ -217,8 +235,7 @@ private:
     void setRaceState(uint8_t state);
     void frequencyList(uint16_t* out) const;
     bool restoreConfiguration();
-    bool persistConfiguration(const Seat* seats, uint16_t statusIntervalMs,
-                              uint32_t minimumLapMs) const;
+    bool persistConfiguration(uint16_t statusIntervalMs, uint32_t minimumLapMs) const;
 };
 
 }  // namespace laprf
