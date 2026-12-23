@@ -3,9 +3,11 @@
 mode is turned on and off, on the computer it is plugged into.
 
     python3 sim_soak.py --port /dev/cu.usbmodemXXXX --pilot p1 [--minutes 60] [--changes 200]
+                        [--pause 0]
 
 The network: the page again and again, each the same bytes as the first, and
-/api/station between. The serial port: requests whose answers must be whole,
+/api/station and /api/sim between, as fast as they are answered or --pause
+seconds apart: a run of each shows what the traffic does to the sticks' delay. The serial port: requests whose answers must be whole,
 one of them always the same bytes. The controller: every report's length,
 that it is at rest whenever the mode is off, and, with a handset on, how
 long there was no report. For each change: from the press to the first
@@ -74,13 +76,14 @@ class Soak:
                         self.wrong("the page came with other bytes (%d)" % len(page))
                     self.add("network bytes", len(page))
                 else:
-                    body = self.get("/api/station")
+                    body = self.get("/api/station" if i % 2 else "/api/sim")
                     json.loads(body)
                     self.add("network bytes", len(body))
                 self.add("network answers")
                 self.answers.append(time.monotonic())
             except (OSError, ValueError) as e:
                 self.wrong("network: %s" % e)
+            self.stop.wait(self.args.pause)
 
     def usb_serial(self):
         same = None
@@ -151,6 +154,9 @@ class Soak:
             view = json.loads(self.get("/api/sim"))
             row["state"], row["uart"] = view["state"], view["uart"]
             row["first_us"], row["delay_us"] = view["first_us"], view["delay_us"]
+            total = view["delay_us"]["total"]
+            if total:
+                row["delay_mean_us"], row["delay_max_us"] = total["mean"], total["max"]
             if not view["on"]:
                 self.wrong("the mode is not on")
         else:
@@ -194,7 +200,7 @@ class Soak:
             self.wrong("USB was repaired: %s, before %s" % (after, before))
         print(json.dumps(dict(self.count, controller_reports=len(self.reports), usual_network_gap_ms=round(usual, 1))))
         for on, name in ((True, "on"), (False, "off")):
-            for key in ("answer_ms", "network_gap_ms", "first_sticks_ms", "report_gap_ms", "rest_ms"):
+            for key in ("answer_ms", "network_gap_ms", "first_sticks_ms", "report_gap_ms", "delay_mean_us", "delay_max_us", "rest_ms"):
                 v = sorted(r[key] for o, r in rows if o == on and key in r)
                 if v:
                     print("%-4s%-16s n %4d  median %8.1f  largest %8.1f" % (name, key, len(v), v[len(v) // 2], v[-1]))
@@ -209,6 +215,7 @@ def main():
     ap.add_argument("--url", default="http://192.168.7.1")
     ap.add_argument("--minutes", type=float, default=60)
     ap.add_argument("--changes", type=int, default=200)
+    ap.add_argument("--pause", type=float, default=0, help="seconds between two requests over the network")
     sys.exit(Soak(ap.parse_args()).run())
 
 
