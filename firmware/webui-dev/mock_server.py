@@ -75,6 +75,8 @@ reason not to do it:
     curl -X POST 'http://localhost:8081/mock/lost?cmd=session'
     curl -X POST 'http://localhost:8081/mock/lost?cmd=slot&next=1'
     curl -X POST 'http://localhost:8081/mock/lost?cmd=power&next=1&refuse=a%20value%20is%20out%20of%20range'
+    curl -X POST 'http://localhost:8081/mock/waiting?what=the%20change%20of%20seat%203&sending=0'   # what the base station still tries; without what: nothing
+    curl -X POST 'http://localhost:8081/mock/waiting?late=1'   # the one told as lost was carried out after all
 
 a start whose race state comes before its start time and its round, ms ahead:
 
@@ -265,6 +267,7 @@ class Board:
         self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
         # gate: the command that failed last, kept until one of its kind goes through, and how many did.
         self.cmd_lost, self.cmd_error, self.cmd_failed = None, None, 0
+        self.cmd_late, self.cmd_waiting = 0, None   # {what, sending, since}
         self.lose = {}         # /mock/lost?next=1: command -> the timer's reason, or None for one never confirmed
         self.losing = []       # (at, command, text): given up at that time
         self.late_ms, self.late = 0, None   # /mock/late: how long, and (until, the old start, the old race)
@@ -376,6 +379,7 @@ class Board:
         self.reading = (time.monotonic() + reading_ms / 1000, null)
         self.first_n = self.passes[0]["id"] if self.passes else self.next_id
         self.cmd_lost, self.cmd_error, self.cmd_failed, self.losing = None, None, 0, []
+        self.cmd_late, self.cmd_waiting = 0, None
 
     def lost(self, what, text):
         self.cmd_lost, self.cmd_error = what, text
@@ -448,7 +452,9 @@ class Board:
                          "levels": [s["r"] if s["on"] else 0 for s in self.slots], "power": self.power(), "gps": self.gps(), "saving": dict(self.saving)},
                "race": None if self.old_race else self.session.json(),
                "slots": [{"on": bool(s["on"]), "mhz": s["f"], "t": s["t"]} for s in self.slots],
-               "cmd": {"pending": len(self.losing), "failed": self.cmd_failed, "error": self.cmd_error}}
+               "cmd": {"pending": len(self.losing), "failed": self.cmd_failed, "late": self.cmd_late, "error": self.cmd_error,
+                       "waiting": self.cmd_waiting and {"what": self.cmd_waiting["what"], "sending": self.cmd_waiting["sending"],
+                                                        "ms": int(1000 * (time.monotonic() - self.cmd_waiting["since"]))}}}
         if not self.old_detect:   # older firmware leaves `detect` out
             out["detect"] = self.detect.json(self.slots)
             out["find"] = self.finder.json()
@@ -812,6 +818,8 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 if "fail" in q:
                     self.ota.fail_at = q["fail"] or None
+                if "confirm_s" in q:
+                    self.ota.confirm_s = float(q["confirm_s"])
                 if "link" in q:
                     self.ota.link = q["link"] != "0"
                 if "modem" in q:
@@ -854,6 +862,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 b.lost(c, lost_text(c, why))
             return self.send(200, f"lost {b.cmd_lost}, next {b.lose}\n", "text/plain")
+        if path == "/mock/waiting" and b.gate:   # ?what=the change of seat 3[&sending=0], or none; &late=1: the last one lost was done after all
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            b.cmd_waiting = {"what": q["what"], "sending": q.get("sending") != "0", "since": time.monotonic()} if "what" in q else None
+            if q.get("late") == "1":
+                b.cmd_late, b.cmd_lost, b.cmd_error = b.cmd_late + 1, None, None
+            return self.send(200, f"waiting {b.cmd_waiting}, late {b.cmd_late}\n", "text/plain")
         if path == "/mock/late" and b.gate:
             b.late_ms = int(parse_qs(url.query).get("ms", ["0"])[0])
             return self.send(200, f"late {b.late_ms} ms\n", "text/plain")

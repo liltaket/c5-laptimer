@@ -292,6 +292,41 @@ const TESTS = {
     const u = await updater("older"); await u.mock("station?beside=0"); await u.t.js("stn = null"); await until("an older one", () => u.t.js("stn?.firmware && !stn.firmware.beside")); await u.press();
     await until("the timer is on trial", async () => (await u.ota()).step === "confirm", 30000); await sleep(1000); same("nothing sent meanwhile", await u.t.js("[ahead, besidePct, fwChain.beside ?? null]"), [null, null, null]); await u.both();
   },
+  async "Updated: said once the timer has answered with its new firmware for three seconds, and taken back if it does not hold"() {
+    const u = await updater("early"), only = async () => { await until("the timer's own button", () => u.t.js("!!$('fwmanualbtns').querySelector('[data-act=upget]:enabled,[data-act=upstart]:enabled')")); await u.t.js("$('fwmanualbtns').querySelector('[data-act=upget],[data-act=upstart]').click()"); };
+    const at = () => u.t.js("[ota.step, ota.timer?.on_trial]"), card = async () => (await u.hero()).replace(/\s+/g, " ").trim(); await u.mock("ota?confirm_s=9"); await only();
+    await until("the trial", async () => (await at())[0] === "confirm", 30000); same("not yet", /Finishing|Step 5/.test(await card()), true); const from = Date.now();
+    await until("said", async () => /^Firmware Updated The timer now runs 9.0.0/.test(await card())); const took = Date.now() - from; same("after three seconds", took > 2500 && took < 5500 || took, true); same("while it is on trial", await at(), ["confirm", true]);
+    same("no Cancel, and the next update waits", await u.t.js("[...$('upbtns').querySelectorAll('.btn')].map(b => [b.textContent, b.disabled])"), [["Check", true]]); same("nothing on trial in the table", /trial/.test(await u.t.js("$('upfacts').innerText")), false); same("still held", await u.t.js("updating()"), true);
+    await u.mock("ota?fail=confirm"); await until("it went back", async () => (await at())[0] === "failed"); await until("said so", async () => /Not updated The update did not hold. The timer runs (?!9.0.0)\S+\.$/.test(await card()));
+    await u.t.js("{ const o = {...ota, timer: null}; ota = o; renderUpdate(); }"); same("not known which", /The update did not hold\.$/.test(await card()), true);
+    await u.t.js("{ const o = {...ota, timer: {...ota.timer, id: ota.package.id, on_trial: true, version: '9.0.0'}}; ota = o; renderUpdate(); }"); same("the new one still on trial", /The timer tries 9.0.0/.test(await card()), true);
+    await u.mock("ota?confirm_s=5"); await until("the button again", () => u.t.js("!!document.querySelector('#upbtns [data-act=upstart]:enabled,#fwmanualbtns [data-act=upstart]:enabled')")); await u.t.js("document.querySelector('#upbtns [data-act=upstart],#fwmanualbtns [data-act=upstart]').click()");
+    await until("said again", async () => /^Firmware Updated/.test(await card()), 30000); same("before it is kept", (await at())[0], "confirm"); await until("kept", async () => (await at())[0] === "done"); await sleep(300); same("still said", /^Firmware Updated The timer now runs 9.0.0/.test(await card()), true); same("no fault in the page", u.t.errors, []);
+  },
+  async "Updated: each thing it waits for"() {
+    const u = await updater("sure"); await until("the first answers", () => u.t.js("!!ota && !!st?.link?.up && !!stn"));
+    // The page's clock and answers are given here: each step is half a second and one answer from the timer.
+    const run = (what, steps = 7) => u.t.js(`{ refreshing = otaIn = true; clearTimeout(loopT); clearTimeout(otaT); const real = performance.now; let now = real.call(performance) + 1e6; performance.now = () => now; const was = {st, ota, stn, fwChain}; sure = upSaid = null;
+      st = {...st, slots: st.slots.map(s => ({...s, on: true})), link: {...st.link, up: true, replies: 100}, timer: {...st.timer, boot: 7, receiver_stopped: false}}; ota = {...ota, active: true, step: "confirm", link: true, package: {...ota.package, id: "${NEW}", version: "9.0.0"}, timer: {id: "${NEW}", version: "9.0.0", update_mode: false, on_trial: true}};
+      const out = []; for (let k = 0; k <= ${steps}; k++) { now += 500; st.link.replies++; { ${what} } noteSure(); out.push(upEarly()); } performance.now = real; ({st, ota, stn, fwChain} = was); sure = upSaid = null; out.indexOf(true) }`);
+    const never = -1; same("all well: after 3 s", await run(""), 6);
+    for (const [k, what] of Object.entries({"another step": `ota.step = "reboot"`, "no link to the timer": "ota.link = false", "another build": `ota.timer.id = "${OLD}"`, "in update mode": "ota.timer.update_mode = true", "not told yet what it runs": "ota.timer = null", "its receiver stopped": "st.timer.receiver_stopped = true", "it does not answer": "st.link.up = false", "too few answers": "st.link.replies = 101 + (k > 3)", "it starts over and over": "st.timer.boot = k",
+      "the base station's turn is next": "fwChain = {tmFirst: true}", "the base station's image waits": "stn = {...stn, firmware: {...stn.firmware, waits: true}}"})) same(k, await run(what), never);
+    same("a break: the three seconds start again", await run("ota.link = k !== 4", 14), 11); same("it started again: from there", await run("st.timer.boot = k < 4 ? 7 : 8", 14), 10); same("the base station first, then the timer", await run("fwChain = {tmFirst: false}"), 6);
+  },
+  async "a command that takes long: which one, no word of loss while the base station tries it, and one done after all"() {
+    const i = serve("--gate"), t = await open("waiting", {mock: i, path: "?mode=race&quiet"}), mock = what => fetch(`http://127.0.0.1:${MOCK + i}/mock/${what}`, {method: "POST"}), wait = (what, more = "") => mock(`waiting?what=${encodeURIComponent(what)}${more}`);
+    await until("the race", () => t.js("online() && !!st.slots && !!st.race && !!$('panel')?.firstElementChild")); const line = () => t.js("[...$('panel').querySelectorAll('.lost')].map(e => [e.textContent, e.classList.contains('bad')])"); same("nothing waits", await line(), []);
+    await wait("the change of seat 3"); await until("heard of", () => t.js("!!st.cmd.waiting")); same("not in the first second", await line(), []); await until("said", async () => (await line()).length); same("which one", await line(), [["Sending the change of channel 3…", false]]);
+    await wait("the race start", "&sending=0"); await until("the other", async () => /hear/.test((await line())[0]?.[0])); same("no longer sent", await line(), [["Waiting to hear whether the timer got it.", false]]);
+    // Watched here for longer than the page waits by itself: not lost while the base station tries it.
+    await t.js(`window.ENDED = null; watch("race", () => false, good => { ENDED = good; }); onWay.at(-1).at -= 2 * LOST_MS; raceSent = {at: performance.now() - 2 * RACE_SENT_MS, failed: 0, end: new AbortController(), act: "start"}; 0`); await sleep(1200); same("still on its way", await t.js("[ENDED, !!raceSent]"), [null, true]);
+    await mock("waiting"); await until("nothing waits any more", () => t.js("!st.cmd.waiting")); same("nothing said of it", await line(), []); await t.js("onWay.at(-1).at -= LOST_MS; raceSent.at -= RACE_SENT_MS; 0"); await until("then it is lost", () => t.js("ENDED === false && !raceSent"));
+    await mock("lost?cmd=slot"); await until("told", () => t.js("!!st.cmd.error")); same("said", (await line()).some(x => x[1] && /change of channel 1/.test(x[0])), true); await mock("waiting?late=1"); await until("taken back", () => t.js("/^Done after all: the change of channel 1\\.$/.test($('toast').textContent) && !$('toast').hidden")); await until("nothing left of it, the other still said", async () => (await line()).map(x => x[0]).join() === "The timer did not confirm the change. Check the gate link and try again.");
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js("!!document.querySelector('[data-goto=power]')")); await t.js("document.querySelector('[data-goto=power]').click()"); await until("the power page", () => t.js("!!$('pwsending')")); await t.js(`watch("power", () => false, () => {}); 0`); await wait("the power settings");
+    await until("said there too", () => t.js("renderBattery(), $('pwsending').textContent === 'Sending the power settings…'")); same("no fault in the page", t.errors, []);
+  },
   async "a tab left open over a firmware update takes the new page"() {
     const mock = serve(), t = await open("update", {mock}); await t.js("window.before = 1; typeof openedTag === 'undefined' || openedTag"); await sleep(600);
     tags[mock] = "two"; await t.js("run = -1"); await until("the new page", async () => !await t.js("window.before").catch(() => 1), 5000);
@@ -467,6 +502,7 @@ const TESTS = {
       "Too hot to charge": [`p.hot = true; p.charge = "none"`, "Move the timer out of the sun."],
       "The GPS is silent": [`tm.gps = {receiver: "silent"}`, "Restart the timer after the session."],
       "Laps may be wrong for Pilot 1": [`st.detect.seats[0].state = "unsure"`, "See Detection."],
+      "No laps for Pilot 1": [`Object.assign(st.detect.seats[0], {floor: 592, enter: 556, exit: 396, state: "unsure"}); st.slots[0].t = 556`, "The trigger is below the noise. Set level"],
     }, gate = {
       "The base station does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
       "Receiver stopped": [`tm.receiver_stopped = true`, "Nothing is timed. Restart the timer."],
@@ -908,6 +944,23 @@ const TESTS = {
     await top(1100); same("17 dB over", await said(), []); await top(800); same("weak again", await said(), weak);
     for (const m of ["auto", "manual"]) { await t.js(`command("cmd=detect&mode=${m}")`); await until(m, () => t.js(`st.detect.mode === "${m}"`)); await top(800); same(`not in ${m}`, await said(), []); }
     same("no fault in the page", t.errors, []);
+  },
+  async "a trigger under the noise: said on the channel and above the page, and set with one press"() {
+    const i = serve(), t = await open("under", {mock: i, path: "?mode=practice&quiet"}); await until("the quiet levels", () => t.js("online() && !!st.slots && pilots().every(p => st.detect?.seats[p.seat].floor != null)"));
+    const set = async (seat, lvl) => { await t.js(`command("cmd=slot&seat=${seat}&on=1&mhz=" + st.slots[${seat}].mhz + "&t=${lvl}")`); await until(`the level of ${seat}`, () => t.js(`st.slots[${seat}].t === ${lvl} && st.detect.seats[${seat}].exit === ${lvl} - st.detect.drop`)); };
+    const card = () => t.js(`alerts().filter(x => x.id === "under" || x.id === "unsure").map(x => [x.title, x.text.replace(/<[^>]*>/g, "")])`), word = seat => t.js(`(v => [v.word, v.say])(verdict(${seat}, trigOf(${seat})))`), quiet = seat => t.js(`st.detect.seats[${seat}].floor`), sent = () => t.js("SENT.filter(x => /cmd=slot/.test(x)).length");
+    await t.js(`{ const send = command; window.SENT = []; command = (body, ...more) => { SENT.push(body); return send(body, ...more); }; }`);
+    same("nothing at first", await card(), []); const was = await t.js("st.slots[2].t");
+    await set(0, await quiet(0) - 36); await set(1, await quiet(1) - 36); await t.js("SENT.length = 0");
+    same("above the page", await card(), [["No laps for 2 pilots", "The trigger is below the noise. Set levels"]]); await until("its card", () => t.js(`!!$("banner").querySelector("[data-act=setlevels]")`)); same("on the channel", await word(0), ["No laps", "Below the noise: no laps are counted."]); same("not on another", (await word(2))[0] !== "No laps", true);
+    await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?unsure=0,1`, {method: "POST"}); await until("the timer unsure too", () => t.js(`st.detect.seats[0].state === "unsure"`)); same("said once", (await card()).length, 1); same("and it says what is wrong", await word(0), ["No laps", "Below the noise: no laps are counted."]);
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=detect]')`)); await t.js(`document.querySelector('[data-goto=detect]').click()`);
+    const said = () => t.js(`renderDetect(), [...$("detbox").querySelectorAll(".unsure")].map(e => e.textContent.replace(/[\\d.]+ dB/, "N dB"))`), line = "Below the noise: no laps are counted. Set to +N dB"; same("in Detection", await said(), [line, line]);
+    await sleep(1500); same("nothing is set without a press", await sent(), 0);
+    await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?unsure=`, {method: "POST"}); await t.js(`$("banner").querySelector("[data-act=setlevels]").click()`); same("gone at once", await card(), []); await until("both set", () => t.js("[0, 1].every(s => st.slots[s].t - quietOf(s) > 300 && sigEdit[s] == null)")); same("one command for each", await sent(), 2); same("the others as they were", await t.js("st.slots[2].t"), was); same("and still gone", await card(), []);
+    await set(0, await quiet(0) + 60); same("over the noise, but its end is not", (await word(0))[0], "No laps"); await t.js(`command("cmd=detect&drop=16")`); await until("a shorter end", () => t.js("st.detect.drop === 16")); same("both over it", (await word(0))[0], "Too low");
+    await set(0, await quiet(0) - 36); same("under the noise again", await t.js("underNoise(0)"), true); await t.js("hist[0] = Array.from({length: 30}, () => ({at: performance.now(), v: 100})); 0"); same("the lower quiet level counts", await t.js("[quietOf(0), underNoise(0), quietFix(0)]"), [100, false, 484]); await t.js(`command("cmd=detect&drop=640")`); await until("a long way down", () => t.js("st.detect.drop === 640")); same("and the end still clears it", await t.js("[quietFix(0), underNoise(0, quietFix(0))]"), [868, false]); await t.js(`command("cmd=detect&drop=160")`); await until("back", () => t.js("st.detect.drop === 160"));
+    await set(1, await quiet(1) - 36); await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); same("not in Auto", await card(), []); same("no fault in the page", t.errors, []);
   },
   async "Auto: a first pass that comes late counts, and is not read out as if it were new"() {
     const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect"));

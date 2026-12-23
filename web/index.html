@@ -593,6 +593,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .dets.auto .det{grid-template-columns:minmax(120px,1fr) minmax(110px,1.6fr) 110px} .dets.tuned .det{grid-template-columns:minmax(120px,1fr) minmax(110px,1.6fr) 110px auto} .det .vw{text-align:right}
 .dets.manual .acts{min-width:120px}   /* every meter keeps the same scale */
 .det .unsure{grid-column:1 / -1;order:5;margin:0;font-size:13px;color:var(--warn)}
+.det .unsure.bad{color:var(--stop)}
 .owntog{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
 .detown{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:2px 16px 14px 34px;border-bottom:1px solid var(--line-2);font-size:13px;color:var(--ink-2)}
 .detown > span{display:inline-flex;align-items:center;gap:10px}
@@ -1035,7 +1036,9 @@ const TAB = Math.random().toString(36).slice(2);
 let speaker = null;         // the tab that speaks: {id, at: when it took over}, as far as this tab knows
 // Put new HTML into an element, changing only the text and attributes that differ: a panel that
 // updates several times a second then keeps its nodes, its scroll position and the tap under a finger.
+const drawn = new WeakMap();   // element: {html it was given last, is: how that then read}
 function morph(el, html) {
+  const d = drawn.get(el); if (d?.html === html && d.is === el.innerHTML) return;   // it stands there as it was left
   const t = document.createElement("template"); t.innerHTML = html;
   (function sync(a, b) {
     const an = [...a.childNodes], bn = [...b.childNodes];
@@ -1052,7 +1055,9 @@ function morph(el, html) {
     });
     for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
   })(el, t.content);
+  drawn.set(el, {html, is: el.innerHTML});
 }
+const setText = (el, t) => { if (el && el.textContent !== String(t)) el.textContent = t; };
 // Parts drawn anew lose the focused control: give focus to the one that took its place.
 function keepFocus(draw) {
   const a = document.activeElement, data = a ? [...a.attributes].filter(x => x.name.startsWith("data-")) : [];
@@ -1243,6 +1248,7 @@ async function refresh() {
     s = carry(s);
     next = s.next; st = s; gotAt = performance.now(); reading = !st.race && !raceless();
     if (online()) record();
+    noteSure();
     const back = noteRestart();
     recall();
     watchSession();
@@ -1262,6 +1268,7 @@ async function refresh() {
     syncRaceFlow(); sayResult(fresh);
   } catch (e) { if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
+  if (raceSent && st?.cmd?.waiting && ABOUT.race.test(st.cmd.waiting.what)) raceSent.at = performance.now();   // still tried
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
     raceSent.end.abort(); raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link.");
     if (view === "timing" && mode === "race") renderTiming();
@@ -1283,6 +1290,12 @@ function addPasses(list) {
   if (passes.length > PASSES_MAX) passes.splice(0, passes.length - PASSES_MAX);
   gapsOf = flownOf = null; return fresh;
 }
+// The passes of one start of the timer from a time on. They stand together in the list, in the timer's order.
+function passesFrom(ms, list = passes, b = boot()) {
+  let to = list.length, at; while (to && list[to - 1].boot !== b) to--;
+  for (at = to; at && list[at - 1].boot === b && list[at - 1].ms >= ms;) at--;
+  return list.slice(at, to);
+}
 // Where passes are missing, as [from, to] on the timer's clock: it numbers them in a row, so a jump is some the
 // server no longer had when this page asked. (The numbers over the gate link start again after 65535.)
 let gapsOf = null;   // {boot, list}, until the passes change
@@ -1301,7 +1314,7 @@ const isShort = (rd, b = boot()) => rd.short ?? gaps(b).some(([from, to]) => fro
 // ---------- settings on their way ----------
 // A setting sent is watched until the timer reports it. One that is refused or lost goes back to what the timer
 // has, and that is said beside it. The base station names what failed in cmd.error until one of its kind goes through.
-const LOST_MS = 10000;   // the base station gives a command up after 5 s
+const LOST_MS = 10000;   // without a word from the base station, which says in cmd.waiting which command it still tries
 const ABOUT = {race: /race|rounds/, power: /the power settings|turning off/, saving: /power saving/, seat: /seat/, detect: /detection|calibration/, restart: /restart/, find: /search for a channel/};
 const onWay = [];        // {about, seats, at, failed, has: the timer has it, end(good)}
 const notSaved = {};     // about: {text, at}
@@ -1313,16 +1326,34 @@ function watch(about, has, end, seats = null) {
 function lostError(about, seats) {
   const e = st?.cmd?.error; if (!e || !ABOUT[about].test(e.split(":")[0])) return "";   // after the colon: why it was refused
   const n = e.match(/seat (\d)/)?.[1]; if (n && seats && !seats.includes(n - 1)) return "";
-  return `${cap(e.replace(/change of seat (\d)/, "change of channel $1").replace("seat change", "channel change"))}.`;
+  return `${cap(inPageWords(e))}.`;
 }
 function checkSent() {
+  noteLate();
   for (const w of [...onWay]) {
+    if (st.cmd?.waiting) w.at = performance.now();   // not lost yet
     const why = (st?.cmd?.failed || 0) > w.failed ? lostError(w.about, w.seats) : "", good = !why && w.has();
     if (!good && !why && performance.now() - w.at < LOST_MS) continue;
     onWay.splice(onWay.indexOf(w), 1);
     if (!good) { notSaved[w.about] = {text: why || "The timer did not confirm the change.", at: performance.now()}; toast(notSaved[w.about].text, {ms: 6000}); }
     w.end(good);
   }
+}
+const inPageWords = s => s.replace("change of seat", "change of channel").replace("seat change", "channel change");
+// What the base station still tries, or no longer sends but has not heard about: "" for the first second. Older ones do not say.
+function waitSay(about) {
+  const w = st?.cmd?.waiting; if (!w || !ABOUT[about].test(w.what)) return "";
+  return !w.sending ? "Waiting to hear whether the timer got it." : w.ms >= 1000 ? `Sending ${inPageWords(w.what)}…` : "";
+}
+// A command told as lost can turn out to have been carried out: its answer was what got lost.
+let lateWas = null, errorWas = "";
+function noteLate() {
+  const {late, error} = st.cmd || {};
+  if (lateWas != null && late > lateWas) {
+    for (const k of Object.keys(notSaved)) if (ABOUT[k].test(errorWas)) delete notSaved[k];
+    const what = errorWas.match(/did not confirm (.*)/)?.[1]; toast(`Done after all${what ? `: ${inPageWords(what)}` : ""}.`, {ms: 6000});
+  }
+  lateWas = late; errorWas = error || errorWas;
 }
 // What the page says beside the settings: on their way, or why the last one did not arrive.
 function lostSay(about) {
@@ -1331,7 +1362,7 @@ function lostSay(about) {
 }
 function sayWay(id, about) {
   const el = $(id), lost = lostSay(about); if (!el) return;
-  el.textContent = onWay.some(w => w.about === about) ? (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : lost;
+  el.textContent = onWay.some(w => w.about === about) ? waitSay(about) || (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : lost;
   el.classList.toggle("bad", !!lost && !onWay.some(w => w.about === about));
 }
 
@@ -1538,12 +1569,13 @@ async function giveTime(force) {
   clockBusy = false; if (clockNo !== was && $("sessfoot")) renderSessionHead();
 }
 // What the timer's clock says, in this browser's time zone, and where it has it from: a wrong one shows.
+const TIME = new Intl.DateTimeFormat([], {hour: "2-digit", minute: "2-digit"});
 function clockText() {
   if (utcOff == null) return "The timer does not know the time of day.";
   const at = new Date(timerNow() + utcOff), day = at.toDateString() === new Date().toDateString() ? "" : `${at.toLocaleDateString([], {dateStyle: "medium"})} `;
-  return `The timer's clock: ${day}${at.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}, from ${{ntp: "the internet", page: clockMine ? "this device" : "another device"}[st?.timer?.utc_from] || "the GPS"}.`;
+  return `The timer's clock: ${day}${TIME.format(at)}, from ${{ntp: "the internet", page: clockMine ? "this device" : "another device"}[st?.timer?.utc_from] || "the GPS"}.`;
 }
-const tickClock = () => { for (const e of document.querySelectorAll("[data-clock]")) { const t = clockText(); if (e.textContent !== t) e.textContent = t; } };
+const tickClock = () => { for (const e of document.querySelectorAll("[data-clock]")) setText(e, clockText()); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden) clockAt = -Infinity; });   // given with the next answer
 
 // ---------- lap times in the pilots' goggles ----------
@@ -1738,8 +1770,8 @@ const everyone = () => prefs.heats.flatMap((x, h) => whoList(heatWho(h)).map(p =
 // Called on every answer: a round that has started gets its line-up, and the next heat is up.
 function takeLineups(kept) { lineups = merge(lineupsWas, lineups, kept); lineupsWas = copy(kept); flownOf = null; }
 function saveLineups() {
-  flownOf = null;
   if (alike(lineups, lineupsWas)) return;
+  flownOf = null;
   const kept = keepJson(LINEUPS, null); if (kept) takeLineups(kept);
   const keep = Object.entries(lineups).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
   lineups = Object.fromEntries(keep);
@@ -1901,15 +1933,21 @@ const playPracticeTone = () => { tone(660, 100, .06); tone(880, 150, .06, 95); }
 let raceSent = null;
 const RACE_SENT_MS = 8000;
 
+const numbersOf = new WeakMap();   // a pilot's passes: their numbers. flown() makes a new list when they change
+function lapNumbers(at) {
+  let n = numbersOf.get(at); if (n) return n;
+  const laps = at.flatMap(x => x.lap || []);
+  numbersOf.set(at, n = {laps, n: laps.length, best: laps.length ? Math.min(...laps) : 0, best3: best3Of(at.map(x => x.lap)), avg: avgOf(laps), last: laps.at(-1) || 0});
+  return n;
+}
 function practiceView() {
   const t = stoppedAt() ?? timerNow(), from = sessionFrom(), by = flown(); let fastest = 0, fast = null, total = 0, first = Infinity;
   const rows = practicePilots().map(p => {
-    const at = by.get(p.key) || [], laps = at.flatMap(x => x.lap || []);
+    const at = by.get(p.key) || [], num = lapNumbers(at), {best} = num;
     if (at.length) first = Math.min(first, at[0].ms);
-    const best = laps.length ? Math.min(...laps) : 0;
     if (best && (!fastest || best < fastest)) { fastest = best; fast = p; }
-    total += laps.length;
-    return {p, at, laps, n: laps.length, best, best3: best3Of(at.map(x => x.lap)), avg: avgOf(laps), last: laps.at(-1) || 0};
+    total += num.n;
+    return {p, at, ...num};
   });
   const key = {best: r => r.best || 1e12, best3: r => r.best3 || 1e12, laps: r => -r.n}[rankBy];
   rows.sort((a, b) => key(a) - key(b) || (a.best || 1e12) - (b.best || 1e12));
@@ -2006,12 +2044,13 @@ function setFormat(v) {
     fmtSent = {v: {...(fmtSent?.v || {}), ...v}, unsent: true};   // unsent: a value set back at once still goes out
     clearTimeout(fmtT); fmtT = setTimeout(sendFormat, 400);
   }
-  if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings();
+  redrawRace();
 }
+function redrawRace() { if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); }
 async function sendFormat() {
   clearTimeout(fmtT);
   const sent = fmtSent; if (!sent) return true;
-  const drop = () => { if (fmtSent !== sent) return; fmtSent = null; if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); };
+  const drop = () => { if (fmtSent !== sent) return; fmtSent = null; redrawRace(); };
   sent.unsent = false;
   return sent.way = (async () => {
     try { await command(`cmd=format&${form(sent.v)}`); } catch (e) { drop(); return false; }
@@ -2038,8 +2077,8 @@ function roundView(rd, ctx = {passes, boot: boot(), now: timerNow()}) {
   // A channel nobody in the heat flies on shows only when it has passes.
   const guests = all.filter(p => !who.some(x => x.seat === p.seat)).map(p => ({...p, id: "", key: `s${p.seat}`, guest: true}));
   const seats = new Map([...who, ...guests].map(p => [p.seat, {p, in: false, done: false, laps: [], last: 0, first: 0, holeshotAt: null}]));
-  for (const x of ctx.passes) {
-    if (x.boot !== ctx.boot || x.ms < rd.start || x.ms > end) continue;
+  for (const x of passesFrom(rd.start, ctx.passes, ctx.boot)) {
+    if (x.ms > end) break;
     const s = seats.get(x.seat); if (!s || s.done) continue;
     const from = s.in ? s.last : rd.start, clockOnly = !s.in && rd.holeshot;
     if (!clockOnly && x.ms - from < rd.min_lap_ms) continue;
@@ -2199,7 +2238,7 @@ function keepSession(leaving) {
   const S = session(); if (!st?.race || !S.rounds.length || behind && !leaving) return;
   const last = S.rounds.findLast(r => r.end_ms != null), first = S.rounds[0].start;
   if (!last && !leaving) return;
-  const is = leaving ? "" : JSON.stringify([sessKey(), S.format.rank, S.rounds.map(r => r.end_ms), lineups[sessKey()], utcOff != null, passes.filter(p => p.boot === boot() && p.ms >= first && p.ms <= last.end_ms).length]);
+  const is = leaving ? "" : JSON.stringify([sessKey(), S.format.rank, S.rounds.map(r => r.end_ms), lineups[sessKey()], utcOff != null, passesFrom(first).filter(p => p.ms <= last.end_ms).length]);
   if (is && is === keptAs) return;
   keptAs = is; archiveSession(sessionData());
 }
@@ -2398,7 +2437,7 @@ function watchSession() {
   }
   const n = S.rounds.at(-1)?.n ?? 0;
   const prevFk = lastSess?.fk;
-  const fk = JSON.stringify(S.format) + JSON.stringify(st.timer.laprf ?? null) + (st.cmd?.error || "");   // changed by another phone, LiveTime came or went, a command was lost
+  const fk = JSON.stringify(S.format) + JSON.stringify(st.timer.laprf ?? null) + (st.cmd?.error || "") + waitSay("race") + waitSay("seat");   // changed by another phone, LiveTime came or went, a command was lost or takes long
   lastSess = {boot: boot(), n, state: S.state, race: S, pilots: S.rounds.length ? racePilots() : seatsOn().map(i => seatPilot(i)), utcOff, fk};
   if (newSess || (prevFk && prevFk !== fk)) {
     if (view === "timing" && mode === "race") renderTiming();
@@ -2556,12 +2595,12 @@ function openRacePop(id) {
   racePop = id; if (id === "final") finalLaps = fmtNow().laps;
   renderPanel();
 }
-const lostLine = about => { const t = lostSay(about); return t && `<p class="note bad lost">${esc(t)}</p>`; };
+const lostLine = about => { const w = waitSay(about), t = w || lostSay(about); return t && `<p class="note ${w ? "" : "bad"} lost">${esc(t)}</p>`; };
 function tickPanel() {
   if (view !== "timing" || mode !== "race") return;
   const S = session();
   if (prevEff && prevEff.state !== S.state) { syncRaceFlow(); return; }   // staged -> running right on the start mark
-  const put = (id, html) => { const el = $(id); if (el && el.innerHTML !== html) el.innerHTML = html; };
+  const put = (id, html) => { if ($(id)) morph($(id), html); };
   const cur = S.rounds.at(-1), v = cur && S.state !== "staged" ? roundView(cur) : null;
   if (v) { const b = v.rows.find(r => r.isFast); put("p-fast", b ? `<span class="fast">${sec(b.best)}</span><small>${esc(b.p.name)}</small>` : "–"); }
   const c = $("p-clock"); if (!c) return;
@@ -2582,6 +2621,18 @@ function tickPanel() {
     }
   } else ms = f.end_by === "mins" ? f.mins * 60000 : 0;
   const [a, b] = clockParts(ms); put("p-clock", `${a}<span class="ms">${b}</span>`);
+}
+// Rows slide to a new place when draw() moves them. They are measured only when what they stand by (is) has changed.
+let slidIs = null;
+function slideRows(els, is, ms, draw) {
+  if (slidIs === is) return draw();
+  slidIs = is; const first = new Map(); for (const [k, el] of els) if (el.isConnected && el.className.includes("row")) first.set(k, el.getBoundingClientRect().top);
+  draw();
+  for (const [k, el] of els) {
+    if (!first.has(k) || !el.isConnected) continue;
+    const dy = first.get(k) - el.getBoundingClientRect().top;
+    if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], ms);
+  }
 }
 const rowEls = new Map();
 const rowLaps = new Map();   // pilot: laps shown on its row, to light the row on a new one
@@ -2607,14 +2658,16 @@ function renderBoard() {
   if (!raceSeats().length) return say(noChannels());
   const v = sess ? sessionView() : raceView(), rd = v.rd || {end_by: "laps", laps: 0};
   if (sess && !v.rounds) return say("No round has finished yet.");
-  const first = new Map(); for (const [s, el] of rowEls) if (el.isConnected) first.set(s, el.getBoundingClientRect().top);
+  slideRows(rowEls, `${boardKey},${v.rows.map(r => `${r.p.key}:${r.pos}:${r.n ?? r.laps}`)}`, 400, () => fillBoard(v, rd, sess, box));
+}
+function fillBoard(v, rd, sess, box) {
   const els = v.rows.map(r => rowEl(r.p, sess ? SCELLS : CELLS)), order = els.map(el => el.dataset.pseat + el.dataset.sig).join();
   if (box.dataset.order !== order) { box.replaceChildren(...els); box.dataset.order = order; }
   const live = !sess && rd.start <= timerNow() && rd.end_ms == null;
   v.rows.forEach((r, i) => {
-    const el = els[i], set = (k, val) => { const c = el.querySelector(`[data-k=${k}]`); if (c.textContent !== String(val)) c.textContent = val; };
-    const sub = html => { const c = el.querySelector(".sub"); if (c.innerHTML !== html) c.innerHTML = html; };
-    el.querySelector(".pos").textContent = r.pos || "–";
+    const el = els[i], set = (k, val) => setText(el.querySelector(`[data-k=${k}]`), val);
+    const sub = html => morph(el.querySelector(".sub"), html);
+    setText(el.querySelector(".pos"), r.pos || "–");
     el.classList.toggle("lead", r.pos === 1);
     if (sess) {
       const [k, val] = v.rank === "best" ? ["Laps", r.laps || "–"] : ["Best", sec(r.best)];
@@ -2636,11 +2689,6 @@ function renderBoard() {
     set("total", r.total ? mmss(r.total) : "–"); set("gap", r.gap);
     sub(r.best ? `<span>Best <b class="${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span>` : "");
   });
-  for (const [s, el] of rowEls) {   // rows slide to a new place when the order changes
-    const was = first.get(s); if (was === undefined || !el.isConnected) continue;
-    const dy = was - el.getBoundingClientRect().top;
-    if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], 400);
-  }
 }
 // One pilot's laps in the round shown, or in every finished round of the session: {r: the pilot's numbers, items: laps and headings}.
 function raceLaps(who) {
@@ -2767,12 +2815,12 @@ function lapChoice(r, i, flying) {
     <div class="joins">${all.map(([x, what, then, say]) => `<button class="btn" data-join="${passId(x)}" data-say="${say}"><b>${what}</b><span class="t">${then}</span></button>`).join("")}</div>`;
 }
 function fillPilot(el, r, hit) {
-  const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => { const c = f(k); if (c && c.textContent !== String(txt)) c.textContent = txt; };
+  const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => setText(f(k), txt);
   const [dl, dlc] = deltaOf(r);
   const off = !r.p.on && (seatWay || touched.size && !racing() ? el.classList.contains("prow") ? "…" : "Setting…" : "Off");   // the timer has the channel off
   put("pos", off || (el.classList.contains("prow") ? r.pos || "–" : r.pos ? `P${r.pos}` : "")); el.classList.toggle("off", !!off); put("n", r.n); put("last", sec(r.last)); put("dl", dl); put("cur", r.cur != null ? sec1(r.cur) : "–");
   put("best", sec(r.best)); put("avg", sec(r.avg)); put("best3", r.best3 ? sec(r.best3) : "–");
-  if (f("dl")) f("dl").className = `dl t ${dlc}`;
+  if (f("dl") && f("dl").className !== `dl t ${dlc}`) f("dl").className = `dl t ${dlc}`;
   f("cur")?.classList.toggle("idle", r.cur == null); f("best")?.classList.toggle("fast", !!r.isFast);
   f("pos").classList.toggle("p1", r.pos === 1);
   const sk = `${r.at.length}|${r.best}|${r.isFast}|${r.at.out || ""}`;
@@ -2816,10 +2864,10 @@ function fillSpot(v) {
 const andList = a => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`;
 // What the timer's channels lack for Practice, and what does something about it.
 function offSay() {
-  const off = practicePilots().filter(p => p.id && !p.on); if (!off.length || seatWay || touched.size && !racing()) return esc(lostSay("seat"));
+  const off = practicePilots().filter(p => p.id && !p.on); if (!off.length || seatWay || touched.size && !racing()) return esc(waitSay("seat") || lostSay("seat"));
   const who = esc(andList(off.map(p => p.name))), are = off.length > 1 ? "are" : "is";
   return racing() ? `The race has the channels: ${who} ${are} not timed here until it is over.`
-    : `${esc(lostSay("seat"))} ${andList(off.map(p => label(p.mhz)))} ${are} off on the timer, so ${who} ${are} not timed. <button class="lnk" data-act="seatson" ${online() ? "" : "disabled"}>Turn on</button>`;
+    : `${esc(waitSay("seat") || lostSay("seat"))} ${andList(off.map(p => label(p.mhz)))} ${are} off on the timer, so ${who} ${are} not timed. <button class="lnk" data-act="seatson" ${online() ? "" : "disabled"}>Turn on</button>`;
 }
 // One pilot large, with all their laps, and the others small below; the same pilot again: everyone alike.
 function zoomPilot(key) {
@@ -2832,15 +2880,14 @@ function zoomPilot(key) {
 function tickPractice(fresh) {
   const box = $("pbody"); if (view !== "timing" || mode !== "practice" || !box) return;
   const v = practiceStats(), stopped = stoppedAt() != null;
-  $("p-time").textContent = clockParts(v.time)[0]; $("p-laps").textContent = v.total;
-  $("p-fast").innerHTML = v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(v.fast.name)}</small>` : "–";
+  setText($("p-time"), clockParts(v.time)[0]); setText($("p-laps"), v.total);
+  morph($("p-fast"), v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(v.fast.name)}</small>` : "–");
   const dot = $("p-dot"); if (dot) { dot.hidden = !v.active; dot.classList.toggle("still", stopped); }
   morph($("p-say"), `Practice ${stopped ? "stopped" : "session"}`);
   const btn = $("p-sessbtn"), stop = $("p-stop"); stop.hidden = !v.active; stop.disabled = !online(); morph(stop, stopped ? "Resume" : "Stop");
   if (btn) {
     btn.disabled = !online();
-    const lbl = v.active ? "New session" : "Start session";
-    if (btn.textContent !== lbl) btn.textContent = lbl;
+    setText(btn, v.active ? "New session" : "Start session");
   }
   morph($("p-off"), st?.slots ? [stopped && "Stopped: laps do not count until you press Resume.", offSay()].filter(Boolean).join(" ") : "");
   const wait = st?.slots ? hereNow().filter(p => p.seat == null).map(p => p.name) : [];
@@ -2859,23 +2906,20 @@ function tickPractice(fresh) {
     box.dataset.msg = ""; box.dataset.lay = lay;
     box.innerHTML = parts.map(([cls]) => (cls === "prows" ? `<div class="pcols"><span></span><span>Pilot</span><span>This lap</span><span>Last</span></div>` : "") + `<div class="${cls}"></div>`).join("");
   }
-  const first = new Map(); for (const [k, el] of pEls) if (el.isConnected && el.className.includes("prow")) first.set(k, el.getBoundingClientRect().top);
+  slideRows(pEls, `${lay},${zoomed},${v.rows.map(r => `${r.p.key}:${r.pos}:${r.at.length}`)}`, 450, () => fillParts(parts, v, box, fresh));
+  if (!tile && !one) fillSpot(v);
+  if (lapOpen) drawLap(v);
+}
+function fillParts(parts, v, box, fresh) {
   for (const [cls, kind, list] of parts) {
     const ct = box.querySelector(`.${cls}`), els = list.map(r => pilotEl(r.p, kind)), order = els.map(el => el.dataset.sig).join();
     if (ct.dataset.order !== order || ct.childElementCount !== els.length) { ct.replaceChildren(...els); ct.dataset.order = order; ct.dataset.n = els.length; }
     for (const r of list) {
       const was = pSeen.get(r.p.key), el = pEls.get(r.p.key), open = el.querySelector(".t-open"); pSeen.set(r.p.key, r.lastAt);
       fillPilot(el, r, !fresh && was !== undefined && was !== r.lastAt);
-      if (open) { open.hidden = v.rows.length === 1; open.setAttribute("aria-expanded", !!one); open.setAttribute("aria-label", one ? `${r.p.name}: show everyone` : `${r.p.name}: enlarge`); }
+      if (open) { open.hidden = v.rows.length === 1; open.setAttribute("aria-expanded", !!zoomed); open.setAttribute("aria-label", zoomed ? `${r.p.name}: show everyone` : `${r.p.name}: enlarge`); }
     }
   }
-  for (const [s, el] of pEls) {   // board rows slide to their new rank
-    const was = first.get(s); if (was === undefined) continue;
-    const dy = was - el.getBoundingClientRect().top;
-    if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], 450);
-  }
-  if (!tile && !one) fillSpot(v);
-  if (lapOpen) drawLap(v);
 }
 // One pilot's laps in the race, opened from their row, each with the place it was finished in.
 function renderSheet() { keepFocus(mode === "practice" ? () => drawLap(practiceStats()) : drawSheet); }
@@ -2956,7 +3000,7 @@ function putSi(id, on, icon, word, cls = "", title = "", stale = false) {
   el.className = `si ${on ? "" : "no"} ${stale ? "stale" : ""}`; el.title = on ? title : "";
   if (!on) return;   // slides away with what it had
   morph(el.firstElementChild, icon);
-  el.lastElementChild.textContent = word; el.lastElementChild.className = cls;
+  setText(el.lastElementChild, word); el.lastElementChild.className = cls;
 }
 // Battery and connection, LiveTime while it is connected, and what has failed: four at most, or no word fits.
 function statusButton(link, word, cls) {
@@ -3158,7 +3202,8 @@ function alerts() {
       if (tempHeld(pw) && pw.cold) add("cold", "warn", "Too cold to charge", "", {float: true, brief: true});
       if (tempHeld(pw) && pw.hot) add("hot", "warn", "Too hot to charge", "Move the timer out of the sun.", {float: true, brief: true});
     }
-    const un = online() && st.slots ? unsureSeats() : [];
+    const no = online() && st.slots ? underSeats() : [], un = online() && st.slots ? unsureSeats() : [];
+    if (no.length) add("under", "bad", `No laps for ${no.length > 1 ? `${no.length} pilots` : esc(no[0].name)}`, `The trigger is below the noise. <button class="lnk" data-act="setlevels">Set level${no.length > 1 ? "s" : ""}</button>`, {float: true});
     if (un.length) add("unsure", "warn", `Laps may be wrong for ${un.length > 1 ? `${un.length} pilots` : esc(un[0].name)}`, `See ${toSettings("detect", "Detection")}.`, {float: true, brief: true});
     if (online() && st.timer?.gps?.receiver === "silent") add("gps", "warn", "The GPS is silent", `${canRestart() ? toSettings("restart", "Restart the timer") : "Restart the timer"} after the session.`, {float: true, brief: true});
     if (!direct() && st.link?.up && !updating() && linkQuality(st.link).cls === "check") add("weak", "warn", "The gate link is weak", "Raise the antennas.");
@@ -3190,13 +3235,13 @@ function record() {
   L.forEach((v, i) => { const h = hist[i]; h.push({at, v}); while (h.length && at - h[0].at > HIST_MS) h.shift(); });
 }
 // The level with nothing flying through: the low tenth of the last 30 s.
-function roomLevel(i) {
-  const h = hist[i]; if (h.length < 20) return null;
+function roomLevel(i, least = 20) {
+  const h = hist[i]; if (h.length < least) return null;
   const v = h.map(x => x.v).sort((a, b) => a - b); return v[Math.floor(v.length / 10)];
 }
 // The highest of this seat's last three passes in the last five minutes.
 function passPeak(i) {
-  const t = timerNow(), mine = passes.filter(p => p.boot === boot() && p.seat === i && p.peak && t - p.ms < 300000).slice(-3);
+  const mine = passesFrom(timerNow() - 300000).filter(p => p.seat === i && p.peak).slice(-3);
   return mine.length ? Math.max(...mine.map(p => p.peak)) : null;
 }
 const dB = x => `${(x / DB).toFixed(1)} dB`;
@@ -3208,7 +3253,17 @@ const MODES = {manual: ["Manual", "You set the trigger level."], auto: ["Auto (b
 const detMode = () => st.detect?.mode ?? "manual";
 const byHand = () => detMode() === "manual";   // else the timer sets each level
 const trigOf = i => byHand() ? sigEdit[i] ?? st.slots[i].t : st.detect.seats[i].enter;   // null: not learned yet
-const unsureSeats = () => pilots().filter(p => st.detect?.seats[p.seat].state === "unsure");
+// The quiet level to go by for a level set by hand: a drone beside the timer when it started can hold the timer's own far too high.
+const quietOf = i => Math.min(st.detect?.seats[i].floor ?? Infinity, roomLevel(i, 1) ?? Infinity);
+// A pass set to end below the noise never ends, so no lap is counted. t: the trigger, also one on its way.
+const underNoise = (i, t = trigOf(i)) => { const s = st.detect?.seats[i]; return byHand() && s?.exit != null && s.floor != null && s.exit + t - st.slots[i].t < quietOf(i); };
+const quietFix = i => clampT(quietOf(i) + Math.max(6 * DB, st.slots[i].t - st.detect.seats[i].exit + 2 * DB)), UNDER_SAY = "Below the noise: no laps are counted.";
+const underSeats = () => pilots().filter(p => underNoise(p.seat));
+async function setLevels() {   // every channel that counts no laps, one after the other
+  const seats = underSeats().map(p => p.seat); for (const i of seats) setTrigger(i, quietFix(i));
+  renderDetect(); renderLink(); for (const i of seats) await sendTrigger(i);
+}
+const unsureSeats = () => pilots().filter(p => st.detect?.seats[p.seat].state === "unsure" && !underNoise(p.seat) && sigEdit[p.seat] == null);   // what it says is about the level it had
 const UNSURE = {cls: "check", word: "Unsure"}, unsureSay = () => ({manual: "Laps may be missed or counted twice. Check the trigger.", auto: "Laps may be missed. If this stays, use Manual.", tuned: "Laps may be missed or counted twice. Try a new fly-through."})[detMode()];
 // Is this trigger level good, and what to change if not.
 function verdict(i, t) {
@@ -3221,6 +3276,7 @@ function verdict(i, t) {
 function levelVerdict(i, t) {
   const floor = floorOf(i), pk = peakOf(i);
   if (floor == null) return {cls: "wait", word: "Measuring", say: "Measuring the quiet level…"};
+  if (underNoise(i, t)) return {cls: "bad", word: "No laps", fix: quietFix(i), say: UNDER_SAY};
   if (t - floor < 2 * DB) return {cls: "bad", word: "Too low", fix: Math.round(floor + 6 * DB), say: "Too close to the quiet level: it may count passes nobody flew."};
   if (pk == null) return {cls: "wait", word: "No pass yet", say: "Fly through the gate once to check the passes."};
   if (pk - floor < 4 * DB) return {cls: "bad", word: "Faint", say: "Passes barely rise. Check the video transmitter, its antenna and its channel."};
@@ -3243,7 +3299,7 @@ async function sendTrigger(i) {
   if (t === slot.t) { delete sigEdit[i]; return tickSignal(); }
   try { await command(`cmd=slot&seat=${i}&on=${slot.on ? 1 : 0}&mhz=${slot.mhz}&t=${t}`); }
   catch (e) { delete sigEdit[i]; return tickSignal(); }   // command() said why; the line goes back to the timer's level
-  watch("seat", () => sigEdit[i] !== t || st.slots?.[i].t === t, good => { if (!good && sigEdit[i] === t) { delete sigEdit[i]; sigLost[i] = true; tickSignal(); } }, [i]);
+  watch("seat", () => sigEdit[i] !== t || st.slots?.[i].t === t, good => { if (sigEdit[i] !== t || good && sigDrag?.i === i) return; delete sigEdit[i]; if (!good) sigLost[i] = true; tickSignal(); }, [i]);
 }
 function renderSignal() {
   sigSeen.clear();
@@ -3270,7 +3326,7 @@ function scopeScale(i, t) {
 function tickSignal() {
   if (view !== "signal") return;
   // The canvas needs plain colours, not light-dark(): let the browser resolve them.
-  const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), color = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
+  const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), had = {}, color = n => had[n] ||= (probe.style.color = `var(${n})`, getComputedStyle(probe).color);
   const tally = {good: 0, all: 0, worst: ""}; const auto = !byHand();
   for (const el of document.querySelectorAll("[data-sc]")) {
     const i = +el.dataset.sc, slot = st?.slots?.[i]; if (!slot) continue;
@@ -3282,10 +3338,10 @@ function tickSignal() {
     const last = passes.findLast(x => x.boot === boot() && x.seat === i)?.ms ?? null;   // a pass: the card lights in its colour
     if (sigSeen.has(i) && last !== sigSeen.get(i)) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }
     sigSeen.set(i, last);
-    k("say").textContent = v.say; el.querySelector(".step span").textContent = lvl;
-    k("hand").hidden = auto; k("trig").textContent = lvl; k("peak").textContent = pk != null ? overDb(pk, room) : "–";
-    k("clear").textContent = t == null ? "–" : pk != null ? (pk > t ? dB(pk - t) : "Below it") : "No pass yet";
-    const fix = k("fix"); fix.hidden = auto || v.fix == null || v.fix === t; if (v.fix != null) { fix.textContent = `Set to ${overDb(v.fix, room)}`; fix.dataset.val = v.fix; }
+    setText(k("say"), v.say); setText(el.querySelector(".step span"), lvl);
+    k("hand").hidden = auto; setText(k("trig"), lvl); setText(k("peak"), pk != null ? overDb(pk, room) : "–");
+    setText(k("clear"), t == null ? "–" : pk != null ? (pk > t ? dB(pk - t) : "Below it") : "No pass yet");
+    const fix = k("fix"); fix.hidden = auto || v.fix == null || v.fix === t; if (v.fix != null) { setText(fix, `Set to ${overDb(v.fix, room)}`); fix.dataset.val = v.fix; }
     // the scope
     const sc = el.querySelector(".scope"), cv = sc.querySelector("canvas");
     const w = cv.clientWidth, hgt = cv.clientHeight, dpr = devicePixelRatio || 1;
@@ -3299,17 +3355,17 @@ function tickSignal() {
     const x0 = h.length ? Math.max(0, x(h[0].at)) : w;   // nothing drawn before the page started listening
     if (room != null) { g.fillStyle = color("--line-2"); g.fillRect(x0, y(room), w - x0, hgt - y(room)); }
     if (h.length > 1) {
-      g.beginPath(); h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v)));
+      const line = () => { g.beginPath(); h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v))); }; line();
       g.lineTo(x(h.at(-1).at), hgt); g.lineTo(x(h[0].at), hgt); g.closePath();
       g.globalAlpha = .14; g.fillStyle = c; g.fill(); g.globalAlpha = 1;
-      g.beginPath(); h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v)));
+      line();
       g.strokeStyle = c; g.lineWidth = 1.8; g.lineJoin = "round"; g.stroke();
     }
     if (t != null) {
       g.strokeStyle = sigEdit[i] != null ? color("--fast") : color("--ink"); g.lineWidth = 1.5;
       g.beginPath(); g.moveTo(0, Math.round(y(t)) + .5); g.lineTo(w, Math.round(y(t)) + .5); g.stroke();
     }
-    for (const p of passes) if (p.boot === boot() && p.seat === i && p.peak) {
+    for (const p of passesFrom(timerNow() - HIST_MS)) if (p.seat === i && p.peak) {
       const at = gotAt + (p.ms - st.timer.now); if (now - at >= HIST_MS || x(at) < x0) continue;
       g.beginPath(); g.arc(x(at), y(p.peak), 4.5, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = color("--bg"); g.stroke();
     }
@@ -4345,7 +4401,7 @@ function pageSum(id) {
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
     case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : battWords(p).head;
     case "link": return st?.link ? linkQuality(st.link).word : "";
-    case "update": return updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
+    case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
     case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
     default: return "";
@@ -4353,7 +4409,7 @@ function pageSum(id) {
 }
 function tickSetNav() {
   if (view !== "settings") return;
-  document.querySelectorAll("[data-sum]").forEach(e => { const v = pageSum(e.dataset.sum); if (e.innerHTML !== v) e.innerHTML = v; });
+  document.querySelectorAll("[data-sum]").forEach(e => morph(e, pageSum(e.dataset.sum)));
   document.querySelectorAll("[data-ico]").forEach(e => morph(e, pageIcon(e.dataset.ico)));
 }
 function openPage(id) {
@@ -4530,11 +4586,11 @@ function renderDetect() {
         ${M !== "manual" ? `<span class="vw ${v.cls}">${D.mode === M ? word : "…"}</span>` : `<span class="nums t"><span>Trigger<b>${fl != null ? overDb(t, fl) : "…"}</b></span><span>Passes<b>${overDb(pk, fl)}</b></span></span>
         <span class="acts">${stepper(`data-tstep="${i}"`, overDb(t, fl), "trigger level, 1 dB a step")}</span>`}
         ${tuned ? `<span class="acts"><label class="owntog">Own ${sw(detVal("own", i), `data-own="${i}"`, `${esc(p.name)}: own settings`)}</label></span>` : ""}
-        ${tuned && D.mode === M && !held && ds.cal === "done" && ds.peak != null && ds.floor != null && ds.peak - ds.floor < WEAK_FLY ? `<p class="unsure">Weak fly-through. Fly closer and tune again.</p>` : ds?.state === "unsure" ? `<p class="unsure">${unsureSay()}</p>` : ""}</div>
+        ${tuned && D.mode === M && !held && ds.cal === "done" && ds.peak != null && ds.floor != null && ds.peak - ds.floor < WEAK_FLY ? `<p class="unsure">Weak fly-through. Fly closer and tune again.</p>` : M === "manual" && underNoise(i) ? `<p class="unsure bad">${UNDER_SAY} <button class="lnk" data-fix="${i}" data-val="${quietFix(i)}">Set to ${overDb(quietFix(i), fl)}</button></p>` : ds?.state === "unsure" ? `<p class="unsure">${unsureSay()}</p>` : ""}</div>
         ${own ? `<div class="detown"><span>Weakest pass ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "weakest pass")}</span>
           <button class="btn" data-calseat="${i}" ${noCal}>New fly-through</button></div>` : ""}`; }).join("")}</div>`;
   const rules = !D ? `<p class="note">Newer timer firmware can also find the passes by itself.</p>` : M === "manual" ? "" : `<p class="note">Trigger levels, also LiveTime's, are not used.${tuned ? " A channel moved to another frequency needs a new fly-through." : ""}</p>`;
-  const way = onWay.some(w => w.about === "detect") && !direct() ? `<p class="note">Sending to the timer over the gate link…</p>` : lostLine("detect") || lostLine("seat");
+  const way = onWay.some(w => w.about === "detect") && !direct() ? `<p class="note">${esc(waitSay("detect") || "Sending to the timer over the gate link…")}</p>` : lostLine("detect") || lostLine("seat");
   morph(box, `${modes}${way}${calRow}${older}${list}${rules}${fine}`);
 }
 // What a round or a countdown locks in Settings: the race fields, and an update of the timer.
@@ -4658,7 +4714,6 @@ const tmBytes = p => { const x = upPart(p.parts, ota?.timer?.id); return x ? PKG
 const upPart = (parts, id) => parts?.find(x => x.kind === "delta" && x.from === id) || parts?.find(x => x.kind === "full");
 const tmFits = () => !!(ota?.package && ota.timer && upPart(ota.package.parts, ota.timer.id));   // the package there has what this timer needs
 const upKnown = id => !!pub?.history?.some(h => h.id === id);   // a timer build that was published
-const stKnown = id => !!(pub?.station && (pub.station.id === id || pub.station.history?.some(h => h.id === id)));
 // The timer's version in full when the package or GitHub names its build (the timer sends 24 characters).
 const upVersion = t => vShort(pub?.history?.find(h => h.id === t.id)?.version || (ota?.package?.id === t.id ? ota.package.version : t.version));
 // Protocol versions and compatibility between the two ends.
@@ -4707,6 +4762,20 @@ function upOutcome() {
 }
 // The timer runs the base station's package for good.
 const upKept = () => { const t = ota?.timer; return !!t && t.id === ota.package?.id && !t.update_mode && !t.on_trial; };
+// The new image runs and answers: said after SURE_MS of answers from one and the same start of the timer, long before the
+// timer has kept it. What waits for it to be kept, such as the base station's restart or the next update, still does.
+const SURE_MS = 3000;
+let sure = null;        // {boot, at, replies}: since when all has been well without a break
+let upSaid = null;      // the package said to run
+function noteSure() {
+  const t = ota?.timer, n = st?.link?.replies;
+  if (ota && !["confirm", "done", "failed"].includes(ota.step)) upSaid = null;
+  if (ota?.step !== "confirm" || !ota.link || !online() || !t || t.id !== ota.package?.id || t.update_mode || receiverDown() || !boot()) sure = null;
+  else if (sure?.boot !== boot() || n < sure.replies) sure = {boot: boot(), at: performance.now(), replies: n};
+  else if (upSaid !== t.id && performance.now() - sure.at >= SURE_MS && n - sure.replies >= 3) { upSaid = t.id; renderUpdate(); }
+}
+// Said while the timer has yet to keep it, and nothing else is left to do.
+const upEarly = () => ota?.step === "confirm" && upSaid != null && upSaid === ota.package?.id && !fwChain?.tmFirst && !stBusy && !stn?.firmware?.waits;
 function saveChain(c) {
   fwChain = c; fwRest = null;
   keepWrite("fwChain", c ? JSON.stringify(c) : null, true);
@@ -4809,6 +4878,8 @@ function upHero() {
       `${upAbout(tmFirst ? tmS + stS : tmS)} left`);
   }
   if (fwChain?.beside === "waits" && !o?.active) return hero("Base station · 2 of 2", "Ready", "", "It restarts in a moment. Don't unplug it.", part(.75, true), `${upAbout(stS)} left`);
+  const updated = () => hero("Firmware", "Updated", "good", stUpToDate() || !ps ? `Both the base station and the timer now run ${upVersion(t)}.` : `The timer now runs ${upVersion(t)}.`, 1);
+  if (upEarly()) return updated();
   // 3. Timer updating (alone or step 2 of a paired update)
   if (o?.active || upBusy) {
     if (upBusy && !o?.active) {
@@ -4826,16 +4897,13 @@ function upHero() {
   if (fw?.waits) return hero("Base station", "Ready", "", "It has its new firmware and restarts into it once the timer has kept its own.");
   // 4. Recent completion or failure
   const end = upOutcome();
-  if (end && upKept() && !upNewer()) {
-    const both = stUpToDate() || !ps;
-    return hero("Firmware", "Updated", "good",
-      both ? `Both the base station and the timer now run ${upVersion(t)}.` : `The timer now runs ${upVersion(t)}.`, 1);
-  }
+  if (end && upKept() && !upNewer()) return updated();
   if (o?.resumable) return hero("Update", "Paused", "check", "Nothing is timed while the timer waits, up to a minute.",
     sd?.total ? sd.bytes / sd.total : null, sd?.total ? `${Math.floor(100 * sd.bytes / sd.total)} % sent` : "");
   if (end === "failed" && !upKept()) {
     const was = t && !t.update_mode && !t.on_trial ? upVersion(t) : "";
-    const line = !t ? "The timer keeps the firmware it had." : t.update_mode ? "The timer is going back to the firmware it had."
+    const back = upSaid === o.package?.id && (!t || t.id !== upSaid);   // said to run, and it went back
+    const line = back ? `The update did not hold.${t ? ` The timer runs ${upVersion(t)}.` : ""}` : !t ? "The timer keeps the firmware it had." : t.update_mode ? "The timer is going back to the firmware it had."
       : t.on_trial ? `The timer tries ${upVersion(t)} and keeps it once it has run a while.` : `Nothing changed: the timer runs ${was} as before.`;
     return hero("Update", o.error === "cancelled" ? "Cancelled" : "Not updated", "check", line);
   }
@@ -4902,13 +4970,13 @@ function upFacts() {
   const partInfo = part ? `${kb(part.bytes)}, ~${upSecs(upTakesS(part.bytes, q.q === 1))}` : "";
   let tmDot = "unk", tmVal = o?.link === false ? "No answer" : "Asking…", tmSub = o?.link === false ? "turn timer on" : "&nbsp;";
   if (t) {
-    tmVal = `${upVersion(t)}${t.update_mode ? " (update mode)" : t.on_trial ? " (on trial)" : ""}`;
+    tmVal = `${upVersion(t)}${t.update_mode ? " (update mode)" : t.on_trial && !upEarly() ? " (on trial)" : ""}`;
     if (fwMismatch()?.who === "timer") { tmDot = "bad"; tmSub = partInfo || "needs update"; }
     else if (tmNeedsStationFirst() && upNewer()) { tmDot = "warn"; tmSub = "update base station first"; }
-    else if (t.update_mode || t.on_trial) { tmDot = "warn"; tmSub = `build ${build(t.id)}`; }
+    else if (t.update_mode || t.on_trial && !upEarly()) { tmDot = "warn"; tmSub = `build ${build(t.id)}`; }
     else if (upNewer()) { tmDot = "warn"; tmSub = `→ ${vShort(pub.version)}${partInfo ? ` · ${partInfo}` : ""}`; }
     else if (tmTest()) { tmDot = "warn"; tmSub = `build ${build(t.id)} · unpublished`; }
-    else if (tmUpToDate()) { tmDot = ""; tmSub = `up to date`; }
+    else if (tmUpToDate() || upEarly() && t.id === pub?.id) { tmDot = ""; tmSub = `up to date`; }
     else { tmDot = ""; tmSub = `build ${build(t.id)}`; }
   }
   // Available row: makes scope (both / timer only / base station only) explicit at a glance.
@@ -5030,9 +5098,9 @@ function renderUpdate() {
   syncFwDots();
   if (!$("upcard")) return;
   const o = ota, t = o?.timer, fw = stn?.firmware, ps = pub?.station;
-  const active = !!stBusy || !!fwChain || !!o?.active || !!upBusy || besidePct != null;
+  const early = upEarly(), active = !!stBusy || !!fwChain || !!o?.active || !!upBusy || besidePct != null;
   const failed = upOutcome() === "failed" && !upKept();
-  const during = active || failed;
+  const during = active && !early || failed;
   morph($("uphero"), upHero());
   morph($("upfacts"), upFacts());
   const stp = fwStepper();
@@ -5056,6 +5124,8 @@ function renderUpdate() {
     btns = `<button class="btn dark busy" disabled><span class="t">${lbl}</span></button>`;
   } else if (fwChain?.step === "wait") {
     btns = `<button class="btn" data-act="fwcancel">Cancel</button>`;
+  } else if (early) {   // the next one waits until this one is kept
+    btns = `<button class="btn" disabled>Check</button>`;
   } else if (o?.active || upBusy?.what === "cancel") {
     const lbl = upBusy?.what === "cancel" ? "Cancelling…" : "Cancel";
     btns = `<button class="btn ${upBusy?.what === "cancel" ? "busy" : ""}" data-act="upcancel" ${upBusy || besidePct != null ? "disabled" : ""}>${lbl}</button>`;   // no answer while it takes its own image
@@ -5164,7 +5234,7 @@ function chainGo() {
 async function askOta() {
   const named = !!st?.link?.modem;
   ota = await api("/api/ota");
-  otaFailed = false; modemOld = named && !ota.modem_ok;
+  otaFailed = false; modemOld = named && !ota.modem_ok; noteSure();
 }
 // The update's state from the base station, and GitHub's newest when it is due.
 async function otaRead() {
@@ -5224,21 +5294,28 @@ async function lookPublished(manual = false) {
   tickChain();
   renderUpdate();
 }
-// The timer's package to the base station, which checks its signatures before it says yes.
-function sendPackage(file) {
-  return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest();
-    x.open("POST", "/api/ota/package");
-    x.upload.onprogress = ev => { if (ev.lengthComputable) { upBusy = {what: "upload", pct: Math.floor(100 * ev.loaded / ev.total)}; renderUpdate(); } };
-    x.onloadend = () => {
-      let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* below */ }
-      if (j?.ok) resolve(); else reject(j?.error ? Object.assign(new Error(`The base station refused it: ${j.error}`), {refused: true}) : new Error("The upload did not finish. Try again."));
-    };
-    const fd = new FormData(); fd.append("package", file, file.name || "update.c5u");
-    upBusy = {what: "upload", pct: 0}; renderUpdate();
-    x.send(fd);
-  });
+// A published package {package, bytes}, whole.
+async function getPackage(p) {
+  const r = await fetch(PUBLISHED + p.package, {cache: "no-store", signal: AbortSignal.timeout(120000)}).catch(() => { throw new Error("Could not reach GitHub. Try again, or use a file."); });
+  if (!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a few minutes.`);
+  const blob = await r.blob();
+  if (blob.size !== p.bytes) throw new Error("The download came out the wrong size. Try again.");
+  return blob;
 }
+// The timer's package to the base station, which checks its signatures before it says yes.
+async function sendPackage(file) {
+  const tell = pct => { upBusy = {what: "upload", pct}; renderUpdate(); }; tell(0);
+  const j = await postFile("/api/ota/package", "package", file, tell);
+  if (!j?.ok) throw j?.error ? Object.assign(new Error(`The base station refused it: ${j.error}`), {refused: true}) : new Error("The upload did not finish. Try again.");
+}
+// A file to the base station: its answer, or null if none came. tell: the percent sent so far.
+const postFile = (path, field, file, tell) => new Promise(done => {
+  const x = new XMLHttpRequest(), fd = new FormData(); fd.append(field, file, file.name || "update.c5u");
+  x.open("POST", path);
+  x.upload.onprogress = ev => { if (ev.lengthComputable) tell(Math.floor(100 * ev.loaded / ev.total)); };
+  x.onloadend = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* no answer */ } done(j); };
+  x.send(fd);
+});
 async function upStart() {
   upBusy = {what: "start"}; upMsg = null; renderUpdate();
   try { await api("/api/ota", "action=start"); } catch (e) {
@@ -5267,12 +5344,7 @@ async function upGet() {
   upBusy = {what: "download"}; upMsg = null; renderUpdate();
   try {
     if (!stn) await loadStation();
-    const p = tmPackage();
-    let r;
-    try { r = await fetch(PUBLISHED + p.package, {cache: "no-store", signal: AbortSignal.timeout(120000)}); } catch (e) { throw new Error("Could not reach GitHub. Try again, or use a file."); }
-    if (!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a few minutes.`);
-    const blob = await r.blob();
-    if (blob.size !== p.bytes) throw new Error("The download came out the wrong size. Try again.");
+    const blob = await getPackage(tmPackage());
     await sendPackage(new File([await cutPackage(blob, ota?.timer?.id)], "update.c5u"));
     await askOta();
     if (ota.package?.id !== pub.id) throw new Error("The base station holds another package than the one sent.");
@@ -5313,17 +5385,10 @@ async function stSend(file) {
   await stRestart(peek);
 }
 // An image to the base station, which checks it: {waits}, whether it stays there until the timer has kept its own.
-const stUpload = (file, tell) => new Promise((resolve, reject) => {
-  const x = new XMLHttpRequest();
-  x.open("POST", "/api/station/firmware");
-  x.upload.onprogress = ev => { if (ev.lengthComputable) tell(Math.floor(100 * ev.loaded / ev.total)); };
-  x.onloadend = () => {
-    let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* below */ }
-    if (j?.ok) resolve(j); else reject(new Error(j?.error ? `The base station refused it: ${j.error}. It keeps its firmware.` : "The upload did not finish. The base station keeps its firmware: try again."));
-  };
-  const fd = new FormData(); fd.append("firmware", file, file.name || "station.c5u");
-  x.send(fd);
-});
+async function stUpload(file, tell) {
+  const j = await postFile("/api/station/firmware", "firmware", file, tell); if (j?.ok) return j;
+  throw new Error(j?.error ? `The base station refused it: ${j.error}. It keeps its firmware.` : "The upload did not finish. The base station keeps its firmware: try again.");
+}
 // It restarts into the new firmware {id, version}: back when it answers with it.
 async function stRestart(peek) {
   stBusy = {what: "restart", id: peek.id, at: performance.now()}; renderUpdate();
@@ -5353,14 +5418,7 @@ function stFailed(e) {
   const c = fwChain; stBusy = null; saveChain(null);
   upMsg = {text: `${c?.tmFirst && (!ota?.timer || ota.timer.id === c.timerId) ? `The timer now runs ${c.version}. The base station was not updated: ` : ""}${e.message}`, cls: "bad"}; renderUpdate();
 }
-async function stFetch(ps) {
-  let r;
-  try { r = await fetch(PUBLISHED + ps.package, {cache: "no-store", signal: AbortSignal.timeout(120000)}); } catch (e) { throw new Error("Could not reach GitHub. Try again, or use a file."); }
-  if (!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a few minutes.`);
-  const blob = await r.blob();
-  if (blob.size !== ps.bytes) throw new Error("The download came out the wrong size. Try again.");
-  return new File([blob], "station.c5u");
-}
+const stFetch = async ps => new File([await getPackage(ps)], "station.c5u");
 // Both, the timer first: a base station that can ("beside") takes its own image while the timer checks and tries the new
 // one, and by itself restarts into it once that is kept, or drops it if not. What goes wrong here is done after the timer.
 function tickBeside() {
@@ -5646,8 +5704,10 @@ function showSec(id, smooth) {
 }
 new ResizeObserver(() => { if (pinSec && view === "settings" && performance.now() < pinSec.until) $(`s-${pinSec.id}`)?.scrollIntoView(); }).observe($("main"));
 for (const t of ["wheel", "touchstart", "keydown"]) addEventListener(t, () => { pinSec = null; }, {passive: true});
+let navIs = "";
 function navSync() {
-  const cur = view === "timing" ? mode : view;
+  const cur = view === "timing" ? mode : view, name = !st ? "" : direct() ? "Timer" : "Base station"; if (navIs === cur + name) return;
+  navIs = cur + name;
   document.querySelectorAll(".tabs [data-nav]").forEach(b => b.setAttribute("aria-current", b.dataset.nav === cur ? "page" : "false"));
   $("setlink").setAttribute("aria-current", view === "settings" ? "page" : "false");
   const on = document.querySelector(".tabs [aria-current=page]"), m = $("tabmark");
@@ -5660,9 +5720,9 @@ function navSync() {
       if (first || calm.matches) { m.offsetWidth; m.style.transition = ""; }
     }
   }
-  $("devname").textContent = !st ? "" : direct() ? "Timer" : "Base station";
+  $("devname").textContent = name;
 }
-addEventListener("resize", () => { $("tabmark").style.height = ""; navSync(); });   // a new layout: the marker jumps, it does not slide
+addEventListener("resize", () => { $("tabmark").style.height = navIs = ""; navSync(); });   // a new layout: the marker jumps, it does not slide
 const enter = () => motion($("main"), narrow.matches ? [{opacity: 0}, {opacity: 1}] : [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}], 200);   // on a phone Start is fixed inside it, and would jump
 let viewWas = null;
 function render() {
@@ -5730,6 +5790,7 @@ document.addEventListener("click", e => {
     if (a === "start") startRace(false);
     else if (a === "final") startRace(true);
     else if (a === "abort") stopRace("abort");
+    else if (a === "setlevels") setLevels();
     else if (a === "earlier") {
       restartAt = -Infinity; archOpen = true; roundSel = "session";
       if (view === "timing" && mode === "race") renderTiming(); else document.querySelector("[data-nav=race]").click();
@@ -5808,7 +5869,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-call]"))) { const k = el.dataset.call; if (k === "on") return flipCallouts(); prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); $("lapnote").textContent = sampleNote(); return; }
   if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }
   if ((el = d("[data-tstep]"))) { const i = +el.dataset.tstep; setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + DB * +el.dataset.d, 700); return; }
-  if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); return; }
+  if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); renderDetect(); return; }
   if ((el = d("[data-wifi]"))) { loadStation(`wifi=${el.dataset.wifi}`); return; }
   if ((el = d("[data-rank]"))) { rankBy = el.dataset.rank; renderTiming(); return; }
   if ((el = d("[data-fmt]"))) { if (!el.disabled) setEnd(el.dataset.fmt); return; }
