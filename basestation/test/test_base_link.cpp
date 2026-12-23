@@ -2009,6 +2009,21 @@ static void testWhileOlderAreRead() {
         CHECK(!a.link.olderComing() && a.link.passCount() == base::kPasses && inOrder(a.link, 45));
         for (uint32_t k = 1; k <= base::kPasses; ++k) CHECK(a.link.pass(k)->boot == 75);
     }
+    // Another base station has them all sent again meanwhile, so that the timer
+    // says it keeps none: those already read are shown.
+    {
+        Timer t(72);
+        t.state.nowMs = 60000;
+        keepsPasses(t, 50000);
+        Air a(&t);
+        while (a.link.olderRead() < 10) a.run(1);
+        gate::Poll all;
+        all.net = gate::kDefaultNet;
+        t.station.accept(all);
+        a.run(20000);
+        const uint32_t n = a.link.passCount();
+        CHECK(!a.link.olderComing() && !a.link.olderRead() && n >= 15 && inOrder(a.link, 301 - n));
+    }
     // Ids go round after 65,535: 0 is one too, and those over 32,767.
     for (uint32_t made : {40000u, 65534u, 65540u, 65541u, 65600u}) {
         Timer t(76);

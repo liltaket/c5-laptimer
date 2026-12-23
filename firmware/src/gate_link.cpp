@@ -770,7 +770,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || p.cmd == kCmdGetDetect || p.cmd == kCmdGetFind || statusLeft_))) {
         type = lorapkt::kTypeGatePasses;
         writePasses(first_, waiting());
-    } else if (p.cmd == kCmdGetOlder && p.argLen == 2 && !waiting() && !statusLeft_) {
+    } else if (p.cmd == kCmdGetOlder && p.argLen == 2 && !statusLeft_) {
         type = lorapkt::kTypeGateOlder;
         const uint16_t before = (uint16_t)(p.args[0] | p.args[1] << 8), held = (uint16_t)(before - oldest());
         // One outside the passes held: it has none before it either.
