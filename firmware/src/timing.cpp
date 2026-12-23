@@ -20,9 +20,9 @@
 #include "laprf_usb.h"
 #include "leds.h"
 #include "lora.h"
-#include "nvs.h"
 #include "race.h"
 #include "rest.h"
+#include "storage.h"
 
 namespace timing {
 namespace {
@@ -48,41 +48,10 @@ struct LaprfPort : laprf::Port {
             scanner->setSlotGain((int)i, laprf::receiveGain(gain[i], scan::kDefaultGain, scanner->gainMax()));
     }
     bool loadConfiguration(uint8_t* data, size_t size) override {
-        if (size != laprf::kStoredConfigurationSize) return false;
-        nvs_handle_t handle;
-        if (nvs_open("laprf", NVS_READONLY, &handle) != ESP_OK) return false;
-        size_t storedSize = 0;
-        bool ok = nvs_get_blob(handle, "cfg1", nullptr, &storedSize) == ESP_OK &&
-                  storedSize == size;
-        if (ok) {
-            size_t readSize = size;
-            ok = nvs_get_blob(handle, "cfg1", data, &readSize) == ESP_OK &&
-                 readSize == size;
-        }
-        nvs_close(handle);
-        return ok;
+        return size == laprf::kStoredConfigurationSize && storage::load("laprf", "cfg1", data, size) == ESP_OK;
     }
     bool saveConfiguration(const uint8_t* data, size_t size) override {
-        if (size != laprf::kStoredConfigurationSize) return false;
-        nvs_handle_t handle;
-        if (nvs_open("laprf", NVS_READWRITE, &handle) != ESP_OK) return false;
-
-        size_t storedSize = 0;
-        if (nvs_get_blob(handle, "cfg1", nullptr, &storedSize) == ESP_OK &&
-            storedSize == size) {
-            uint8_t stored[laprf::kStoredConfigurationSize];
-            size_t readSize = sizeof stored;
-            if (nvs_get_blob(handle, "cfg1", stored, &readSize) == ESP_OK &&
-                readSize == size && memcmp(stored, data, size) == 0) {
-                nvs_close(handle);
-                return true;
-            }
-        }
-
-        esp_err_t result = nvs_set_blob(handle, "cfg1", data, size);
-        if (result == ESP_OK) result = nvs_commit(handle);
-        nvs_close(handle);
-        return result == ESP_OK;
+        return size == laprf::kStoredConfigurationSize && storage::save("laprf", "cfg1", data, size);
     }
 } laprfPort;
 laprf::Core laprfCore(laprfPort);
@@ -90,20 +59,10 @@ laprf::Core laprfCore(laprfPort);
 // The pass finder's settings and calibration, in the LapRF core's NVS space.
 struct DetectStore : detect::Store {
     bool load(uint8_t* data, size_t size) override {
-        nvs_handle_t handle;
-        if (nvs_open("laprf", NVS_READONLY, &handle) != ESP_OK) return false;
-        size_t got = size;
-        bool ok = nvs_get_blob(handle, "detect", data, &got) == ESP_OK && got == size;
-        nvs_close(handle);
-        return ok;
+        return storage::load("laprf", "detect", data, size) == ESP_OK;
     }
     bool save(const uint8_t* data, size_t size) override {
-        nvs_handle_t handle;
-        if (nvs_open("laprf", NVS_READWRITE, &handle) != ESP_OK) return false;
-        esp_err_t result = nvs_set_blob(handle, "detect", data, size);
-        if (result == ESP_OK) result = nvs_commit(handle);
-        nvs_close(handle);
-        return result == ESP_OK;
+        return storage::save("laprf", "detect", data, size);
     }
     // The pass end the page set before the finder existed (/api/passend).
     bool loadLegacyDrop(uint16_t* wire) override {

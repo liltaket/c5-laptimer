@@ -44,6 +44,13 @@ void copyType(char dst[24], const char* src) {
     memcpy(dst, src, n);
 }
 
+// Tells the caller which HTTP answer and text to give. Always false.
+bool refuse(int status, const char* text, int* httpStatus, const char** why) {
+    if (httpStatus) *httpStatus = status;
+    if (why) *why = text;
+    return false;
+}
+
 }  // namespace
 
 const SlotSpec* slotSpec(Slot slot) {
@@ -192,19 +199,13 @@ bool Store::writeBegin(Slot slot, const char* rawContentType, uint32_t declaredS
     memset(writeType_, 0, sizeof writeType_);
 
     if (!ready_) {
-        if (httpStatus) *httpStatus = 503;
-        if (why) *why = "storage unavailable";
-        return false;
+        return refuse(503, "storage unavailable", httpStatus, why);
     }
     if (!sp) {
-        if (httpStatus) *httpStatus = 400;
-        if (why) *why = "invalid slot";
-        return false;
+        return refuse(400, "invalid slot", httpStatus, why);
     }
     if (declaredSize > sp->maxSize) {
-        if (httpStatus) *httpStatus = 413;
-        if (why) *why = "payload too large";
-        return false;
+        return refuse(413, "payload too large", httpStatus, why);
     }
 
     if (sp->customAudioType) {
@@ -234,29 +235,21 @@ bool Store::flushSector() {
 
 bool Store::write(const uint8_t* data, size_t n, int* httpStatus, const char** why) {
     if (!writing_ || failed_) {
-        if (httpStatus) *httpStatus = 400;
-        if (why) *why = "upload not started";
-        return false;
+        return refuse(400, "upload not started", httpStatus, why);
     }
     const SlotSpec* sp = slotSpec(writeSlot_);
     if (!sp) {
         failed_ = true;
-        if (httpStatus) *httpStatus = 500;
-        if (why) *why = "invalid slot";
-        return false;
+        return refuse(500, "invalid slot", httpStatus, why);
     }
     if (n > sp->maxSize || written_ > sp->maxSize - n) {
         failed_ = true;
-        if (httpStatus) *httpStatus = 413;
-        if (why) *why = "payload too large";
-        return false;
+        return refuse(413, "payload too large", httpStatus, why);
     }
     if (n == 0) return true;
     if (!data) {
         failed_ = true;
-        if (httpStatus) *httpStatus = 400;
-        if (why) *why = "invalid buffer";
-        return false;
+        return refuse(400, "invalid buffer", httpStatus, why);
     }
 
     fnv1a_ = fnv1aUpdate(fnv1a_, data, n);
@@ -269,9 +262,7 @@ bool Store::write(const uint8_t* data, size_t n, int* httpStatus, const char** w
         pos += take;
         if (bufLen_ == kSector && !flushSector()) {
             failed_ = true;
-            if (httpStatus) *httpStatus = 500;
-            if (why) *why = "flash write failed";
-            return false;
+            return refuse(500, "flash write failed", httpStatus, why);
         }
     }
     written_ += static_cast<uint32_t>(n);
@@ -289,37 +280,30 @@ bool Store::commitHeader() {
     return backend_->write(kHeaderOffset, reinterpret_cast<const uint8_t*>(&h), sizeof h);
 }
 
+// A write that failed after it began to overwrite the slot: what it held is gone.
+void Store::dropOverwritten() {
+    if (dirtyData_ && entries_[slotIndex(writeSlot_)].size != 0) {
+        memset(&entries_[slotIndex(writeSlot_)], 0, sizeof(Entry));
+        commitHeader();
+    }
+    dirtyData_ = false;
+}
+
 bool Store::writeFinish(uint32_t* outBytes, int* httpStatus, const char** why) {
     if (!writing_) {
-        if (httpStatus) *httpStatus = 400;
-        if (why) *why = "upload not started";
-        return false;
+        return refuse(400, "upload not started", httpStatus, why);
     }
     writing_ = false;
     if (failed_) {
-        if (dirtyData_ && entries_[slotIndex(writeSlot_)].size != 0) {
-            memset(&entries_[slotIndex(writeSlot_)], 0, sizeof(Entry));
-            commitHeader();
-        }
-        dirtyData_ = false;
-        if (httpStatus) *httpStatus = 500;
-        if (why) *why = "upload failed";
-        return false;
+        dropOverwritten();
+        return refuse(500, "upload failed", httpStatus, why);
     }
     if (written_ == 0) {
-        if (httpStatus) *httpStatus = 400;
-        if (why) *why = "empty upload";
-        return false;
+        return refuse(400, "empty upload", httpStatus, why);
     }
     if (bufLen_ > 0 && !flushSector()) {
-        if (dirtyData_ && entries_[slotIndex(writeSlot_)].size != 0) {
-            memset(&entries_[slotIndex(writeSlot_)], 0, sizeof(Entry));
-            commitHeader();
-        }
-        dirtyData_ = false;
-        if (httpStatus) *httpStatus = 500;
-        if (why) *why = "flash write failed";
-        return false;
+        dropOverwritten();
+        return refuse(500, "flash write failed", httpStatus, why);
     }
 
     Entry prev = entries_[slotIndex(writeSlot_)];
@@ -331,9 +315,7 @@ bool Store::writeFinish(uint32_t* outBytes, int* httpStatus, const char** why) {
     if (!commitHeader()) {
         entries_[slotIndex(writeSlot_)] = prev;
         dirtyData_ = false;
-        if (httpStatus) *httpStatus = 500;
-        if (why) *why = "flash write failed";
-        return false;
+        return refuse(500, "flash write failed", httpStatus, why);
     }
     dirtyData_ = false;
     if (outBytes) *outBytes = written_;
@@ -345,11 +327,7 @@ void Store::writeAbort() {
     writing_ = false;
     failed_ = false;
     bufLen_ = 0;
-    if (dirtyData_ && entries_[slotIndex(writeSlot_)].size != 0) {
-        memset(&entries_[slotIndex(writeSlot_)], 0, sizeof(Entry));
-        commitHeader();
-    }
-    dirtyData_ = false;
+    dropOverwritten();
 }
 
 bool Store::remove(Slot slot, const char** why) {

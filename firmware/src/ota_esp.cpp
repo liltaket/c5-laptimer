@@ -10,9 +10,8 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_system.h"
-#include "nvs.h"
-#include "nvs_flash.h"
 #include "power.h"
+#include "storage.h"
 #include "timing.h"
 
 namespace otaesp {
@@ -80,11 +79,7 @@ public:
         return e == ESP_OK;
     }
     bool keepManifest(const uint8_t* raw) override {
-        nvs_handle_t h;
-        if (nvs_flash_init() != ESP_OK || nvs_open(kNvsSpace, NVS_READWRITE, &h) != ESP_OK) return false;
-        bool ok = nvs_set_blob(h, kNvsKey, raw, ota::kManifestBytes) == ESP_OK && nvs_commit(h) == ESP_OK;
-        nvs_close(h);
-        return ok;
+        return storage::save(kNvsSpace, kNvsKey, raw, ota::kManifestBytes);
     }
     void restart(bool updateMode) override { restartAsked.store(updateMode ? 2 : 1); }
     void confirm() override { confirmed.store(true); }
@@ -109,7 +104,7 @@ EspPlatform espPlatform;
 
 bool takeManifest(uint8_t (&raw)[ota::kManifestBytes]) {
     nvs_handle_t h;
-    if (nvs_flash_init() != ESP_OK || nvs_open(kNvsSpace, NVS_READWRITE, &h) != ESP_OK) return false;
+    if (nvs_open(kNvsSpace, NVS_READWRITE, &h) != ESP_OK) return false;
     size_t size = sizeof raw;
     esp_err_t e = nvs_get_blob(h, kNvsKey, raw, &size);
     bool got = e == ESP_OK && size == sizeof raw;

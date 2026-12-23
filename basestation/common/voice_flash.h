@@ -122,6 +122,7 @@ private:
     bool readHeader(uint32_t offset, Header& h);
     bool flushSector();
     bool commitHeader();
+    void dropOverwritten();
 
     Backend* backend_ = nullptr;
     bool ready_ = false;

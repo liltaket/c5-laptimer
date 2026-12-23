@@ -2,9 +2,8 @@
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
-#include "nvs.h"
-#include "nvs_flash.h"
 #include "saving_logic.h"
+#include "storage.h"
 
 namespace saving {
 namespace {
@@ -23,14 +22,10 @@ bool unsaved = false;
 }  // namespace
 
 void begin() {
-    nvs_handle_t h;
-    if (nvs_flash_init() != ESP_OK || nvs_open("c5ui", NVS_READONLY, &h) != ESP_OK) return;
     Stored stored;
-    size_t size = sizeof stored;
-    esp_err_t e = nvs_get_blob(h, "saving", &stored, &size);
-    nvs_close(h);
+    const esp_err_t e = storage::load("c5ui", "saving", &stored, sizeof stored);
     if (e == ESP_ERR_NVS_NOT_FOUND) return;
-    if (e != ESP_OK || size != sizeof stored || stored.version != kStoredVersion || !valid(stored.settings)) {
+    if (e != ESP_OK || stored.version != kStoredVersion || !valid(stored.settings)) {
         ESP_LOGE(kTag, "stored settings unreadable: the defaults apply");
         return;
     }
@@ -63,13 +58,8 @@ void poll() {
     const hw::SavingSettings s = current;
     portEXIT_CRITICAL(&lock);
     if (!toSave) return;
-    nvs_handle_t h;
-    bool ok = nvs_open("c5ui", NVS_READWRITE, &h) == ESP_OK;
-    if (ok) {
-        Stored stored = {kStoredVersion, s};
-        ok = nvs_set_blob(h, "saving", &stored, sizeof stored) == ESP_OK && nvs_commit(h) == ESP_OK;
-        nvs_close(h);
-    }
+    const Stored stored = {kStoredVersion, s};
+    const bool ok = storage::save("c5ui", "saving", &stored, sizeof stored);
     static bool failed = false;
     if (!ok && !failed) ESP_LOGE(kTag, "settings in force, but not saved (tried again every poll)");
     else if (ok && failed) ESP_LOGW(kTag, "settings saved");

@@ -56,12 +56,12 @@ void sendError(WebServer& web, int code, const char* msg) {
     sendJson(web, code, buf);
 }
 
-bool parseSeat(const String& arg, int* seat) {
-    if (arg.length() != 1) return false;
-    char c = arg[0];
-    if (c < '0' || c > '7') return false;
-    *seat = c - '0';
-    return true;
+constexpr char kNoSeat[] = "seat must be 0-7";
+
+// The slot of the pilot named in the request's address.
+bool pilotSlot(WebServer& web, voiceFlash::Slot* slot) {
+    const String arg = web.pathArg(0);
+    return arg.length() == 1 && arg[0] >= '0' && arg[0] <= '7' && voiceFlash::pilotSlot(arg[0] - '0', slot);
 }
 
 bool parseContentLength(const String& raw, uint64_t* out) {
@@ -188,22 +188,14 @@ void finishUpload(WebServer& web) {
 }
 
 void handlePilotGet(WebServer& web) {
-    int seat = -1;
     voiceFlash::Slot slot = voiceFlash::Slot::Pilot0;
-    if (!parseSeat(web.pathArg(0), &seat) || !voiceFlash::pilotSlot(seat, &slot)) {
-        sendError(web, 400, "seat must be 0-7");
-        return;
-    }
+    if (!pilotSlot(web, &slot)) return sendError(web, 400, kNoSeat);
     serveSlot(web, slot, "no-cache", "no custom clip for seat");
 }
 
 void handlePilotDelete(WebServer& web) {
-    int seat = -1;
     voiceFlash::Slot slot = voiceFlash::Slot::Pilot0;
-    if (!parseSeat(web.pathArg(0), &seat) || !voiceFlash::pilotSlot(seat, &slot)) {
-        sendError(web, 400, "seat must be 0-7");
-        return;
-    }
+    if (!pilotSlot(web, &slot)) return sendError(web, 400, kNoSeat);
     const char* why = nullptr;
     if (!store.remove(slot, &why)) {
         sendError(web, store.ready() ? 500 : 503, why ? why : "flash write failed");
@@ -241,10 +233,9 @@ void registerHandlers(WebServer& web) {
 
     web.on(UriBraces("/api/voice/pilot/{}"), HTTP_GET, [&web]() { handlePilotGet(web); });
     web.on(UriBraces("/api/voice/pilot/{}"), HTTP_PUT, [&web]() { finishUpload(web); }, [&web]() {
-        int seat = -1;
         voiceFlash::Slot slot = voiceFlash::Slot::Pilot0;
-        bool valid = parseSeat(web.pathArg(0), &seat) && voiceFlash::pilotSlot(seat, &slot);
-        handleRawUpload(web, slot, valid, "seat must be 0-7");
+        const bool valid = pilotSlot(web, &slot);
+        handleRawUpload(web, slot, valid, kNoSeat);
     });
     web.on(UriBraces("/api/voice/pilot/{}"), HTTP_DELETE, [&web]() { handlePilotDelete(web); });
 }

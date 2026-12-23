@@ -21,9 +21,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "leds.h"
-#include "nvs.h"
-#include "nvs_flash.h"
 #include "power_logic.h"
+#include "storage.h"
 
 namespace power {
 namespace {
@@ -121,25 +120,16 @@ Reading copy() {
 }
 
 hw::PowerSettings load() {
-    hw::PowerSettings s;
-    nvs_handle_t h;
-    if (nvs_flash_init() != ESP_OK || nvs_open("c5ui", NVS_READONLY, &h) != ESP_OK) return s;
     Stored stored;
-    size_t size = sizeof stored;
-    if (nvs_get_blob(h, "power", &stored, &size) == ESP_OK && size == sizeof stored && stored.version == kStoredVersion &&
+    if (storage::load("c5ui", "power", &stored, sizeof stored) == ESP_OK && stored.version == kStoredVersion &&
         powerlogic::valid(stored.settings))
-        s = stored.settings;
-    nvs_close(h);
-    return s;
+        return stored.settings;
+    return hw::PowerSettings();
 }
 
 bool save(const hw::PowerSettings& s) {
-    nvs_handle_t h;
-    if (nvs_open("c5ui", NVS_READWRITE, &h) != ESP_OK) return false;
-    Stored stored = {kStoredVersion, s};
-    bool ok = nvs_set_blob(h, "power", &stored, sizeof stored) == ESP_OK && nvs_commit(h) == ESP_OK;
-    nvs_close(h);
-    return ok;
+    const Stored stored = {kStoredVersion, s};
+    return storage::save("c5ui", "power", &stored, sizeof stored);
 }
 
 }  // namespace

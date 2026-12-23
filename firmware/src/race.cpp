@@ -6,8 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "gate_link.h"
 #include "leds.h"
-#include "nvs.h"
-#include "nvs_flash.h"
+#include "storage.h"
 
 namespace race {
 namespace {
@@ -66,12 +65,7 @@ void save() {
     bool toSave = unsaved && !blockedBy();   // a flash write stalls the scan
     portEXIT_CRITICAL(&lock);
     if (!toSave) return;
-    nvs_handle_t h;
-    bool ok = nvs_open("c5ui", NVS_READWRITE, &h) == ESP_OK;
-    if (ok) {
-        ok = nvs_set_blob(h, "race", &s, sizeof s) == ESP_OK && nvs_commit(h) == ESP_OK;
-        nvs_close(h);
-    }
+    const bool ok = storage::save("c5ui", "race", &s, sizeof s);
     static bool failed = false;
     if (!ok && !failed) ESP_LOGE(kTag, "race format in force, but not saved (tried again every poll)");
     failed = !ok;
@@ -84,17 +78,12 @@ void save() {
 }  // namespace
 
 bool begin() {
-    nvs_handle_t h;
-    if (nvs_flash_init() == ESP_OK && nvs_open("c5ui", NVS_READONLY, &h) == ESP_OK) {
-        Stored s;
-        size_t size = sizeof s;
-        esp_err_t e = nvs_get_blob(h, "race", &s, &size);
-        nvs_close(h);
-        if (e == ESP_OK && size == sizeof s && s.version == kStoredVersion && session.setFormat(s.format))
-            ESP_LOGI(kTag, "race format read");
-        else if (e != ESP_ERR_NVS_NOT_FOUND)
-            ESP_LOGE(kTag, "stored race format unreadable: the default applies");
-    }
+    Stored s;
+    const esp_err_t e = storage::load("c5ui", "race", &s, sizeof s);
+    if (e == ESP_OK && s.version == kStoredVersion && session.setFormat(s.format))
+        ESP_LOGI(kTag, "race format read");
+    else if (e != ESP_ERR_NVS_NOT_FOUND)
+        ESP_LOGE(kTag, "stored race format unreadable: the default applies");
     esp_timer_create_args_t a = {};
     a.callback = onStart;
     a.name = "race start";
