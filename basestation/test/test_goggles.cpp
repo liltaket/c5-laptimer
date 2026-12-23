@@ -544,6 +544,29 @@ static void testClock() {
     SAME(b.seen(1), "4:10.00");
 }
 
+// A pilot's goggles given to another: the page never has the UID to do it with.
+static void testMove() {
+    Base b;
+    b.api("POST", "pilot=anna&uid=2,0,0,0,0,1&seats=,anna,,,,,,");
+    b.api("POST", "pilot=bo&uid=2,0,0,0,0,2");
+    const std::string was = b.api("GET", "");
+    for (const char* bad : {"pilot=cleo&to=dora", "pilot=anna&to=bo", "pilot=anna&to=anna", "pilot=anna&to=", "pilot=anna&to=a b", "to=dora",
+                            "pilot=anna&to=0123456789012345678901234", "pilot=anna&to=dora&row=99"}) {
+        b.api("POST", bad, 400);
+        CHECK(!b.saved && b.api("GET", "") == was);
+    }
+    SAME(b.api("POST", "pilot=anna&to=dora"), "{\"ok\":true}");
+    CHECK(b.saved);
+    // Anna's seat is not Dora's: nobody is shown another pilot's laps.
+    CHECK(b.api("GET", "").find("\"pilots\":[\"dora\",\"bo\"],\"seats\":[null,null,") != std::string::npos);
+    CHECK(b.g.settings().pilots[(unsigned)b.g.settings().find("dora")].uid.b[5] == 1);
+    // What is kept is good after a restart, and Anna can have others.
+    Goggles g;
+    CHECK(g.restore(&b.g.settings(), sizeof(Settings)) && g.settings().find("dora") == 0 && g.settings().find("anna") < 0);
+    b.api("POST", "pilot=anna&uid=2,0,0,0,0,3");
+    CHECK(b.api("GET", "").find("\"pilots\":[\"dora\",\"bo\",\"anna\"]") != std::string::npos);
+}
+
 static void testApi() {
     Base b;
     SAME(b.api("GET", ""), "{\"row\":4,\"min_lap\":4000,\"max_lap\":60000,\"pilots\":[],\"seats\":[null,null,null,null,null,null,null,null],"
@@ -613,6 +636,7 @@ int main() {
     testLossAndTwo();
     testClock();
     testApi();
+    testMove();
     printf("test_goggles: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

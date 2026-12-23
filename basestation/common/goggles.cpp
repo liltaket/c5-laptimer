@@ -209,6 +209,15 @@ const char* Goggles::change(const char* form, const base::Link& link, uint32_t n
                 renewed = at;
                 changed = true;
             }
+        } else if (form::text(form, "to", text, sizeof text)) {
+            if (!validId(text)) return "not a pilot id";
+            if (at < 0) return "this pilot has no goggles set";
+            if (to.find(text) >= 0) return "the other pilot has goggles already";
+            strcpy(to.pilots[at].id, text);
+            for (unsigned i = 0; i < gate::kSeats; ++i)
+                if (to.seats[i].pilot == at) to.seats[i] = Settings::Seat{}, moved[i] = true;
+            renewed = at;
+            changed = true;
         } else if (form::integer(form, "test", &v) && v == 1) {
             if (at < 0) return "this pilot has no goggles set";
             tested = at;
@@ -218,7 +227,7 @@ const char* Goggles::change(const char* form, const base::Link& link, uint32_t n
             corrected = at;
             bestMs = (uint32_t)v;
         } else {
-            return "give uid, phrase, forget, test or best with a pilot";
+            return "give uid, phrase, forget, to, test or best with a pilot";
         }
         known = true;
     }
