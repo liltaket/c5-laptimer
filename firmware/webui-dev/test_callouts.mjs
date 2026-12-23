@@ -357,11 +357,11 @@ const TESTS = {
       return t.js(`[$("uphero").querySelector("b").textContent, [...$("upbtns").children].map(e => e.textContent).join(), [...$("fwmanualbtns").children].map(e => e.textContent).join(), /unpublished/.test($("upcard").textContent), pageSum("update")]`); };
     // The word, the main buttons, those among the individual updates, whether it says unpublished, and the list's line.
     const old = more => ["Newer than listed", "Check", more, false, "Newer than listed"], test = (main, more) => ["Test build", `${main},Check`, more, true, "Test build"];
-    same("both newer", await runs(["9.1.0", NEXT_GATE], ["9.1.0", NEXT]), old("Return both to 9.0.0,Base station only,Timer only"));
+    same("both newer", await runs(["9.1.0", NEXT_GATE], ["9.1.0", NEXT]), old("Return both to 9.0.0,Dongle only,Timer only"));
     same("the timer newer", await runs(["9.0.0", GATE], ["9.1.0", NEXT]), old("Return timer to 9.0.0"));
     same("the base station newer", await runs(["9.1.0", NEXT_GATE], ["9.0.0", NEW]), old("Return base station to 9.0.0"));
-    same("the timer newer, the base station older", await runs(["8.0.0", "5555555555555555"], ["9.1.0", NEXT]), ["Update available", "Update base station to 9.0.0,Check", "Base station only,Timer only", false, "Update available"]);
-    same("builds of the listed version", await runs(["9.0.0", NEXT_GATE], ["9.0.0", NEXT]), test("Return both to 9.0.0", "Base station only,Timer only"));
+    same("the timer newer, the base station older", await runs(["8.0.0", "5555555555555555"], ["9.1.0", NEXT]), ["Update available", "Update dongle to 9.0.0,Check", "Dongle only,Timer only", false, "Update available"]);
+    same("builds of the listed version", await runs(["9.0.0", NEXT_GATE], ["9.0.0", NEXT]), test("Return both to 9.0.0", "Dongle only,Timer only"));
     same("an older build of the timer", await runs(["9.0.0", GATE], ["8.0.0", NEXT]), test("Return timer to 9.0.0", ""));
     // GitHub is asked again within two minutes on any page, not only in Settings, until its list has the release.
     await t.js(`{ const real = fetch; window.ASKED = 0; window.fetch = async (url, o) => { if (!/latest\.json/.test(url)) return real(url, o); ASKED++; const p = await (await real(url, o)).json(); return new Response(JSON.stringify(window.LISTED ? {...p, version: "9.1.0", id: "${NEXT}", station: {...p.station, version: "9.1.0", id: "${NEXT_GATE}"}} : p)); }; document.querySelector("[data-nav=practice]").click(); }`);
