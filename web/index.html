@@ -5842,7 +5842,10 @@ function drawCourse() {
 }
 const placeText = s => { s = tieText(s); while (new TextEncoder().encode(s).length > 20) s = [...s].slice(0, -1).join("").trim(); return s; };
 const courseForm = T => [`n=${T.length}`, ...T.flatMap((t, i) => [["id", t.id], ["name", t.name], ["m", t.m]].filter(([, v]) => v).map(([k, v]) => `${k}${i}=${v}`))].join("&");   // as it is: nothing there unescapes it
-async function sendCourse(what) {
+// Two fields changed at once go one after the other, and the second knows of the first.
+let courseSent = Promise.resolve();
+const sendCourse = what => courseSent = courseSent.then(() => postCourse(what));
+async function postCourse(what) {
   try { await api("/api/course", what, AbortSignal.timeout(LOST_MS)); } catch (e) { toast(unheard(e) ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
   await askCourse();
 }
@@ -5863,7 +5866,7 @@ function courseSet(t) {
     const v = t.value.trim().replace(",", "."), m = Math.round(v * 10) / 10; if (v && !(m >= 1 && m <= 5000)) { t.value = T[i].m ?? ""; return toast("A length is 1 to 5000 m"); }
     t.value = T[i].m = v ? m : "";
   }
-  sendCourse(courseForm(T));
+  course.timers.forEach((x, k) => Object.assign(x, T[k])); sendCourse(courseForm(T));
 }
 
 // ---------- flying a simulator ----------
