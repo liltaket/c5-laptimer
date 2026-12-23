@@ -269,9 +269,13 @@ void Updater::ask(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs) {
     repliesAtAsk_ = link_.otaReplies();
     askMs_ = nowMs;
     asked_ = true;
+    used_ = false;
 }
 
+// Beside other sets an answer takes longer than kInfoEveryMs: it is used once
+// before the next is asked for.
 bool Updater::askInfo(uint32_t nowMs) {
+    if (asked_ && fresh() && !used_) return used_ = true;
     if (!asked_ || (nowMs - askMs_ >= kInfoEveryMs && !link_.pendingCommands()))
         ask(gate::kCmdOtaInfo, nullptr, 0, nowMs);
     return fresh();
