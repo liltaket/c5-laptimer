@@ -71,7 +71,8 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
     const put = Object.values(k.put).sort((a, b) => a.at - b.at).slice(0, BATCH), del = k.del.slice(0, BATCH), more = Object.keys(k.put).length > put.length || k.del.length > del.length || k.sets.length > 1;
     for (const l of put) delete k.put[l.id];
     k.del = k.del.slice(BATCH);
-    k.out = {n: k.n + 1, tag: tag(), set: k.sets.shift(), put, del, end: k.step === "ending" && !more};
+    // A history gets the pilots' names each time: one who was deleted there may have flown since.
+    k.out = {n: k.n + 1, tag: tag(), set: k.sets.shift() ?? (kind === "links" || !k.told ? undefined : JSON.parse(k.told)), put, del, end: k.step === "ending" && !more};
     keep();
   }
 

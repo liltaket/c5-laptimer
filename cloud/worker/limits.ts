@@ -29,6 +29,7 @@ export const DONGLES_MAX = 4;                 // keys that write,
 export const RECOVERIES_MAX = 3;              // and links that open the history without one
 export const UNUSED = 30 * DAY;               // a history that never got a lap,
 export const DORMANT = 730 * DAY;             // or that nobody has opened or added to
+export const DELETED = 60 * DAY;              // so long laps flown before a deletion are refused, whoever still has them
 
 /** What may be used in a day (UTC): by all together, from one address (an IPv6 user's /64), and from the network around it (IPv4 /24,
  * IPv6 /48). Cloudflare's free plan gives a whole account 100,000 rows written and 5 million read a day, and other things may
@@ -40,4 +41,5 @@ export const A_DAY = {
 } as const;
 export const READS = 50;                      // rows read that cost as much as one written
 export const ROWS_CHUNK = 100;                // a link or a history takes so many at a time;
+export const DEBT = 2000;                     // deleting something from a history goes on so far beyond the day's room,
 export const ROWS_OPEN = 20;                  // and one takes these to be opened, ended and deleted

@@ -1,6 +1,6 @@
 import { type From, Kept } from "./kept";
 import { Full, Laps } from "./laps";
-import { DONGLES_MAX, DORMANT, HISTORY_LAPS, HISTORY_SESSIONS, RECOVERIES_MAX, ROWS_OPEN, TRACKS_MAX, UNUSED } from "./limits";
+import { DEBT, DELETED, DONGLES_MAX, DORMANT, HISTORY_LAPS, HISTORY_SESSIONS, RECOVERIES_MAX, ROWS_OPEN, TRACKS_MAX, UNUSED } from "./limits";
 import type { Change, Kind, Lap, Note, Past } from "./wire";
 
 interface Key { h: string; kind: Kind; for?: string }   // SHA-256 as hex; `for`: the key it takes the place of when first used
@@ -13,6 +13,9 @@ const digest = async (key: string) => new Uint8Array(await crypto.subtle.digest(
 const same = (a: string, b: string) => crypto.subtle.timingSafeEqual(new TextEncoder().encode(a), new TextEncoder().encode(b));
 export const secret = () => crypto.getRandomValues(new Uint8Array(32)).toBase64({ alphabet: "base64url", omitPadding: true });
 
+/** What stands for a deleted session, or for a deleted pilot without keeping the name (FNV-1a). */
+const session = (s: string) => `s ${s}`;
+const pilot = (name: string) => { let h = 0xcbf29ce484222325n; for (const c of new TextEncoder().encode(name.toLowerCase())) h = BigInt.asUintN(64, (h ^ BigInt(c)) * 0x100000001b3n); return `p ${h.toString(36)}`; };
 /** A pass over the gate, whichever session shows it. */
 const pass = (name: string, l: Lap) => `${name.toLowerCase()} ${l.at}`;
 /** The names in a session, by the pilot's key. */
@@ -29,18 +32,19 @@ export class History extends Kept<Head> {
     this.laps.make();
     this.run(`CREATE TABLE track (k TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID`);
     this.run(`CREATE TABLE session (s TEXT PRIMARY KEY, track TEXT NOT NULL, place INTEGER NOT NULL, who TEXT NOT NULL) WITHOUT ROWID`);
+    this.run(`CREATE TABLE deleted (k TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID`);
     this.keep({ opened: now, used: now, n: 0, tag: "", laps: 0, sessions: 0, keys, left: ROWS_OPEN });
     await this.wake();
   }
 
   /** The head and the key it was asked with. A key made to replace another does so now that it is known to have arrived.
-   * Without `from` it costs nothing. */
-  private async enter(key: string, from?: From): Promise<{ h: Head; me: Key } | Fail> {
+   * Without `from` it costs nothing. `debt`: how many rows more than paid for it may have used. */
+  private async enter(key: string, from?: From, debt = 0): Promise<{ h: Head; me: Key } | Fail> {
     const hash = await digest(key); await this.aged(); const h = this.head();
     if (!h) return no(404, "gone");
     const me = h.keys.find(k => same(k.h, hash));
     if (!me) return no(403, "key");
-    if (from && h.left <= 0) return await this.buy(from) ? this.enter(key, from) : no(503, "full today");
+    if (from && h.left <= -debt) return await this.buy(from) ? this.enter(key, from, debt) : no(503, "full today");
     if (me.for !== undefined) { h.keys = h.keys.filter(k => k.h !== me.for); delete me.for; this.keep(h); }
     return { h, me };
   }
@@ -49,23 +53,35 @@ export class History extends Kept<Head> {
     try { this.ctx.storage.transactionSync(() => { f(); h.used = Date.now(); this.keep(h); }); return null; }
     catch (e) { if (!(e instanceof Full)) throw e; this.settle(); return no(413, "full"); }
   }
+  /** Until when laps of this are refused: it was deleted then. */
+  private deleted(k: string) { return this.run<{ at: number }>(`SELECT at FROM deleted WHERE k = ?`, k)[0]?.at ?? -Infinity; }
+
   /** Takes one batch, once, as a live link does. */
   async push(b: Note, from: From): Promise<{ ok: true; n: number } | Fail> {
     const in_ = await this.enter(b.key, from); if ("ok" in in_) return in_;
     const { h } = in_;
     if (b.n === h.n && b.tag === h.tag) return { ok: true, n: h.n };
     if (b.n !== h.n + 1) return no(409, "order", h.n);
+    const slow = Date.now() - b.now;   // how far behind the clock of the laps is
     return this.whole(h, () => {
       const had = new Map<string, { track: string; place: number; who: string } | undefined>();
       const get = (s: string) => { if (!had.has(s)) had.set(s, this.run<{ track: string; place: number; who: string }>(`SELECT track, place, who FROM session WHERE s = ?`, s)[0]); return had.get(s); };
       const who = (s: string) => new Map([...names(get(s)?.who), ...(b.set?.s === s ? b.set.pilots.map(p => [p.k, p.name] as const) : [])]);
-      const put = b.put; h.laps += this.laps.change(b.del, put.map(l => ({ ...l, r: "" })));
+      // Another computer may still have laps that were deleted here, and sends them as new. Those of a pilot without a name may be such too.
+      const since = new Map<string, number>(), until = (s: string, p: string) => {
+        const k = `${s} ${p}`; let at = since.get(k);
+        if (at === undefined) { const name = who(s).get(p); since.set(k, at = Math.max(this.deleted(session(s)), name === undefined ? this.run<{ at: number | null }>(`SELECT max(at) AS at FROM deleted WHERE k BETWEEN 'p ' AND 'p~'`)[0]?.at ?? -Infinity : this.deleted(pilot(name)))); }
+        return at;
+      };
+      const there = new Map<string, Set<string>>(), kept = (l: Lap) => { let ids = there.get(l.s); if (!ids) there.set(l.s, ids = new Set(this.laps.each(l.s).flatMap(x => x.laps.map(y => `${y.p} ${y.id}`)))); return ids.has(`${l.p} ${l.id}`); };
+      const put = b.put.filter(l => l.at + slow > until(l.s, l.p) || kept(l));
+      h.laps += this.laps.change(b.del, put.map(l => ({ ...l, r: "" })));
       if (h.laps > HISTORY_LAPS) throw new Full();
       for (const s of new Set([...put.map(l => l.s), ...(b.set ? [b.set.s] : [])])) {
         const was = get(s), set = b.set?.s === s ? b.set : null;
-        if (was && !set) continue;
+        if (was && !set || !was && this.deleted(session(s)) > 0 && !this.laps.has(s)) continue;
         if (!was && ++h.sessions > HISTORY_SESSIONS) throw new Full();
-        const now = who(s);
+        const now = who(s); for (const [k, name] of now) if (this.deleted(pilot(name)) > 0 && !this.laps.has(s, k)) now.delete(k);
         // A track given to a day afterwards is not lost because the timer's page still says none.
         const [track, place] = set && b.track ? [b.track.k, b.track.place] : [was?.track ?? "", was?.place ?? 1], is = text(now);
         if (!was || was.who !== is || was.track !== track || was.place !== place) this.run(`INSERT OR REPLACE INTO session (s, track, place, who) VALUES (?, ?, ?, ?)`, s, track, place, is);
@@ -99,20 +115,22 @@ export class History extends Kept<Head> {
 
   /** What the pilot changes on the history's page. */
   async change(key: string, c: Change, from: From): Promise<{ ok: true } | Fail> {
-    const in_ = await this.enter(key, from); if ("ok" in in_) return in_;
+    const in_ = await this.enter(key, from, c.drop.length || c.forget !== null ? DEBT : 0); if ("ok" in in_) return in_;
     const { h } = in_;
     return this.whole(h, () => {
       if (c.track) this.track(c.track.k, c.track.name);
       for (const m of c.move) this.run(`UPDATE session SET track = ?, place = ? WHERE s = ?`, m.track, m.place, m.s);
       if (!c.drop.length && c.forget === null) return;
       const all = this.run<{ s: string; who: string }>(`SELECT s, who FROM session`).map(x => ({ s: x.s, who: names(x.who) })), who = new Map(all.map(x => [x.s, x.who]));
-      const drop = new Set(c.drop.filter(s => who.has(s))), out: Lap[] = [];
+      const drop = new Set(c.drop.filter(s => who.has(s))), out: Lap[] = [], refuse = new Set<string>();
       if (drop.size) {
-        for (const s of drop) for (const x of this.laps.each(s)) out.push(...x.laps);
-        for (const s of drop) { this.run(`DELETE FROM session WHERE s = ?`, s); h.sessions--; }
+        // Laps that another session has too would come out from behind the deleted ones.
+        const flown = this.laps.each(), gone = new Set(flown.filter(x => drop.has(x.s)).flatMap(x => x.laps.map(l => pass(who.get(x.s)!.get(x.p) ?? "", l))));
+        for (const x of flown) for (const l of x.laps) if (drop.has(x.s) || gone.has(pass(who.get(x.s)?.get(x.p) ?? "", l))) { out.push(l); refuse.add(session(x.s)); }
+        for (const s of drop) { this.run(`DELETE FROM session WHERE s = ?`, s); refuse.add(session(s)); h.sessions--; }
       }
       if (c.forget !== null) {
-        const name = c.forget.toLowerCase();
+        const name = c.forget.toLowerCase(); refuse.add(pilot(name));
         for (const x of all) {
           const mine = [...x.who].filter(([, n]) => n.toLowerCase() === name).map(([k]) => k); if (!mine.length || drop.has(x.s)) continue;
           for (const y of this.laps.each(x.s)) if (mine.includes(y.p)) out.push(...y.laps);
@@ -121,6 +139,8 @@ export class History extends Kept<Head> {
         }
       }
       h.laps += this.laps.change([...new Map(out.map(l => [`${l.s} ${l.p} ${l.id}`, l])).values()], []);
+      const now = Date.now(); this.run(`DELETE FROM deleted WHERE at < ?`, now - DELETED);
+      for (const k of refuse) this.run(`INSERT OR REPLACE INTO deleted (k, at) VALUES (?, ?)`, k, now);
     }) ?? { ok: true };
   }
 

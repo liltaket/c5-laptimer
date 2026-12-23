@@ -44,6 +44,52 @@ describe("a history", () => {
   });
 });
 
+describe("what the pilot deletes in a history stays deleted", () => {
+  const two = [{ k: "ada", name: "Ada", ch: "R1", c: 0 }, { k: "nils", name: "Nils", ch: "R2", c: 1 }], now = Date.now();
+  const old = (n: number, more = {}) => lap(n, { at: now - 3_600_000 + n * 1000, ...more }), late = (n: number, more = {}) => lap(n, { at: now + 3_600_000 + n * 1000, ...more });
+  const shown = async (h: Kept) => (await look(h)).sessions.map(s => [s.s, ...s.pilots.map(p => `${p.name} ${p.runs.flat().length}`)]);
+  const all = (h: Kept) => runInDurableObject(stub(h), (_, s) => JSON.stringify([[...s.storage.kv.list()].map(([, v]) => v), ...["flown", "session", "deleted"].map(t => s.storage.sql.exec(`SELECT * FROM ${t}`).toArray())]));
+
+  it("a session, though another computer sends its laps again", async () => {
+    const h = await open(), sent = { now, set: set({ s: "a" }), put: [old(1, { s: "a" }), old(2, { s: "a" })] }; await push(h, 1, sent); await push(h, 2, { now, set: set({ s: "b" }), put: [old(3, { s: "b" })] });
+    await ask(h.id, "change", { key: h.key, drop: ["a"] }); expect((await push(h, 3, sent)).status).toBe(200); expect(await shown(h)).toEqual([["b", "Ada 1"]]);
+    await push(h, 4, { ...sent, put: [...sent.put, late(9, { s: "a" })] }); expect(await shown(h)).toEqual([["a", "Ada 1"], ["b", "Ada 1"]]);   // still flying in it: what comes after is new
+  });
+  it("whatever the clock of the computer with the laps says", async () => {
+    const h = await open(), slow = 7 * DAY, sent = { now: now - slow, set: set({ s: "a" }), put: [old(1, { s: "a" })] }; sent.put[0]!.at -= slow; await push(h, 1, sent); await ask(h.id, "change", { key: h.key, drop: ["a"] });
+    await push(h, 2, { ...sent, put: [...sent.put, late(2, { s: "a", at: now - slow + 60_000 })] }); expect(await shown(h)).toEqual([["a", "Ada 1"]]);
+  });
+  it("a pilot, with the name", async () => {
+    const h = await open(), sent = { now, set: set({ s: "a", pilots: two }), put: [old(1, { s: "a" }), old(2, { s: "a", p: "nils" })] }; await push(h, 1, sent);
+    await ask(h.id, "change", { key: h.key, forget: "nils" }); await push(h, 2, sent); await push(h, 3, { now, set: set({ s: "c", pilots: two }), put: [old(1, { s: "c" }), old(5, { s: "c", p: "nils" })] });
+    await push(h, 4, { now, put: [old(6, { s: "a", p: "nils" })] }); expect((await shown(h)).flat().join()).not.toContain("Nils"); expect(await all(h)).not.toMatch(/nils/i);
+    await push(h, 5, { ...sent, put: [late(7, { s: "a", p: "nils" })] }); expect((await shown(h)).flat()).toContain("Nils 1");
+  });
+  it("laps that a round and the practice around it both have", async () => {
+    const h = await open(); await push(h, 1, { now, set: set({ s: "p1" }), put: [old(1, { s: "p1" }), old(2, { s: "p1" })] });
+    await push(h, 2, { now, set: set({ s: "r1", kind: "race" }), put: [old(1, { s: "r1", id: "x1" }), old(2, { s: "r1", id: "x2" })] }); expect(await shown(h)).toEqual([["r1", "Ada 2"]]);
+    await ask(h.id, "change", { key: h.key, drop: ["r1"] }); expect(await shown(h)).toEqual([]); await push(h, 3, { now, set: set({ s: "p1" }), put: [old(1, { s: "p1" })] }); expect(await shown(h)).toEqual([]);
+  });
+  it("also when the day's room is used up", async () => {
+    const h = await open(); await push(h, 1, { now, set: set({ s: "a" }), put: [old(1, { s: "a" })] });
+    await runInDurableObject(stub(h), (_, s) => { const x = s.storage.kv.get("head") as any; x.left = -5; s.storage.kv.put("head", x); });
+    const day = (f: (d: any) => void) => runInDurableObject(env.COUNT.getByName("all"), (_, s) => { const d = s.storage.kv.get("day") as any; f(d); s.storage.kv.put("day", d); }); await day(d => { d.all.rows += 1e6; });
+    expect((await push(h, 2)).status).toBe(503); expect((await ask(h.id, "change", { key: h.key, drop: ["a"] })).status).toBe(200); expect((await ask(h.id, "change", { key: h.key, forget: "Ada" })).status).toBe(200);
+    await day(d => { d.all.rows -= 1e6; }); expect(await shown(h)).toEqual([]);
+  });
+  it("the uploader of another computer brings nothing back, and goes on with what is flown after", async () => {
+    const a = keeper(), b = keeper(); a.time = b.time = now; a.share.start(); await a.pass(100); const h = { ...a.share.keys(), url: "" } as Kept; b.share.use(h.id, h.key); await b.pass(100);
+    const flown = (page: Page, ns: number[]) => ({ ...view(page, ns, { track: home, now: 5_000_000 + page.time - now }), laps: ns.map(n => ({ id: `7.0:${n}`, p: "ada", ms: 12_000 + n, at: 4_000_000 + n * 13_000 })) });
+    a.share.sync(flown(a, [1, 2])); await a.pass(2000); await ask(h.id, "change", { key: h.key, drop: (await look(h)).sessions.map(s => s.s) });
+    b.share.sync(flown(b, [1, 2, 3])); await b.pass(5000); expect(b.state.left).toBe(0); expect(await shown(h)).toEqual([]);
+    b.time += 60_000; b.share.sync(flown(b, [1, 2, 3, 90])); await b.pass(5000); expect((await shown(h)).map(s => s[1])).toEqual(["Ada 1"]);
+  });
+  it("a lap given to another pilot is not kept for both", async () => {
+    const page = keeper(); page.share.start(); await page.pass(100); const h = { ...page.share.keys(), url: "" } as Kept, v = view(page, [1, 2], { pilots: two }); page.share.sync(v); await page.pass(2000);
+    page.share.sync({ ...v, laps: v.laps.map((l, i) => i ? { ...l, p: "nils" } : l) }); await page.pass(61_000); expect((await look(h)).sessions[0]!.pilots.map(p => `${p.name} ${p.runs.flat().length}`).sort()).toEqual(["Ada 1", "Nils 1"]);
+  });
+});
+
 describe("its keys", () => {
   it("the dongle's key is replaced only when the new one has arrived", async () => {
     const h = await open(), r = await ask(h.id, "renew", { key: h.key, what: "dongle" }); expect(r.status).toBe(200);

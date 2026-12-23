@@ -150,6 +150,8 @@ Batches are numbered. One that is sent again is answered again and counts once; 
 
 - A history: the chosen pilots' names, laps with their time, tracks' names, and hashes of its keys. It stays until the
   pilot deletes it, or two years after it was last used; one that never got a lap, 30 days.
+- For 60 days, that a session or a pilot was deleted from it, the pilot as a code. Another computer may still have the laps:
+  those flown before the deletion are refused.
 
 Nothing before the pilot shares or keeps. A link ends when the pilot ends it, 3 hours after the page was last heard, or 12 hours after
 it was opened. Seven days later all of it is deleted; the pilot can delete it at once.
