@@ -228,6 +228,10 @@ void Timer::unpair() {
     paired_ = false;
 }
 
+void Timer::says(uint8_t says) {
+    if (says != says_) says_ = says, endSession();
+}
+
 void Timer::endSession() { end(session_), end(next_); }
 
 Timer::Got Timer::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m) {

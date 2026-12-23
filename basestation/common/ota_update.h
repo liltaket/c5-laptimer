@@ -98,7 +98,7 @@ public:
     // one knows (pairs.h): from its restart into update mode until it keeps
     // the new image. The reply that said it restarts may be lost: silence
     // after it was told to counts too.
-    bool away() const;
+    bool away(uint32_t nowMs) const;
     // It may have moved without this one hearing of it: during an update, and
     // for a while after one ended.
     bool moving(uint32_t nowMs) const { return tookPart_ && nowMs - partMs_ < kMovingMs; }
@@ -176,6 +176,7 @@ private:
     uint32_t partMs_ = 0;
     bool held_ = false;          // the timer waits in update mode, for the part heldRaw_ is of, since heldMs_
     uint32_t heldMs_ = 0;
+    uint32_t failedMs_ = 0;
     uint8_t heldRaw_[ota::kManifestBytes] = {};
     uint16_t nextAtFallback_ = 0;
     bool abortOwed_ = false;     // the timer has not shown yet that it took the abort

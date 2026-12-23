@@ -106,7 +106,7 @@ given back.
 - **Keep this owner.** The timer cannot tell its owner from somebody else who
   pairs first. So its own page can remove the owner (`POST /api/pair
   do=remove` on the timer) until it has once been told `do=keep`. After that
-  only the owner's base station can.
+  only the owner's base station can, which shows it as `kept`.
 - **Lending it.** `do=open` on the timer's own page opens it for one more
   pairing, for ten minutes at most. The page shows the colours too, for 60 s,
   so it works with dark lights. That base station then runs races and
@@ -116,11 +116,16 @@ given back.
   round. A lent timer listens there for 0.8 s in every ten, so it takes about
   10 s, up to a minute on a poor link. Meanwhile `lent` says who has it.
   `do=forget` on the borrower's gives it back.
-- **The cable is the whole network.** Whoever can open the timer's own page
+- **Over USB only.** The hotspot has the same password in every base station,
+  so there `GET /api/pair` answers with `"usb":false`, and everything that
+  changes something is refused with 403: plug the dongle into a computer.
+- **The timer's cable is its whole network.** Whoever can open the timer's own page
   can lend it out, and remove an owner who is not kept. On a shared network
   that is everybody on it.
 - **Several timers.** A base station holds eight, its own and borrowed, and
-  follows the one chosen with `do=use&id=`.
+  follows the one chosen with `do=use&id=`. `do=name&id=&name=` says what it
+  calls one. `take` and `forget` also take an `id`: the first goes on with
+  that timer, the second goes back to the one before.
 - **The key.** Both ends make it together (`../firmware/src/pairing.h`:
   X25519), and it is in no log and no answer. Every packet has a tag made with
   it (`../firmware/src/seal.h`), so nobody else can send a command, change one
@@ -139,9 +144,17 @@ given back.
   timer's page. A kept one stays until the timer's storage is erased over the
   USB plug inside the case, but the timer can be lent to the new base station.
 - **Add without an answer.** The base station keeps the key as `pending`,
-  since the timer may have stored it. `do=add` tries again, and
-  `do=cancel&alone=1` gives it up.
-- No pairing during a round, during an update or while either end's new
+  since the timer may have stored it, and nobody else has it. No other timer
+  is paired meanwhile. `do=add` tries again, and `do=cancel&alone=1` gives it
+  up. The same if the base station could not store the pair at the end.
+- **Older firmware.** A timer from before pairing, or one that went back to
+  such firmware, does not hear a paired base station and answers no search.
+  `do=find` says `"older":true` if one is near. Two ways out: update the timer
+  over its cable, or forget the pair here with `do=forget&alone=1`, and the
+  link works as before pairing. A paired timer is silent to an older base
+  station until that one is updated.
+- No pairing during a round, during an update (or for two minutes after a
+  timer fell silent in one) or while either end's new
   image is on trial. A timer whose base station polls it without pause may not
   be found by another one.
 

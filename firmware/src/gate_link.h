@@ -146,6 +146,7 @@ enum Cmd : uint8_t {
     kCmdTake = 19,       // its owner takes the timer back from the one who borrows it (keeper.h); nothing to do if nobody does
     kCmdOwner = 20,      // the name of whoever has this base station (0 to pairing::kOwnerBytes bytes); saved
     kCmdLast = kCmdOwner,
+    kCmdOlder = 0x3F,    // no command: a base station asks for timers from before pairing. Those answer it like any poll, others do not
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
