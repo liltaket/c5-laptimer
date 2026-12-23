@@ -524,7 +524,8 @@ int Pairs::api(const char* method, const char* form, bool cable, const char* aga
     }
     char row[pairing::kRowText] = "null";
     if (s == State::Row) pairing::text(exchange_.row(), row);
-    put("],\"older\":%s,\"row\":%s,\"left_s\":%lu}", exchange_.older() ? "true" : "false", row, (unsigned long)((exchange_.rowLeftMs(nowMs) + 999) / 1000));
+    put("],\"older\":%s,\"row\":%s,\"row_ms\":%lu,\"left_s\":%lu}", exchange_.older() ? "true" : "false", row, (unsigned long)exchange_.rowAgeMs(nowMs),
+        (unsigned long)((exchange_.rowLeftMs(nowMs) + 999) / 1000));
     *len = full ? 0 : n;
     return full ? 500 : 200;
 }

@@ -225,6 +225,9 @@ public:
     uint32_t id() const { return id_; }
     const Row& row() const { return result_.row; }
     const seal::Pair& pair() const { return result_.pair; }
+    // How long the timer has shown its row. It has for longer if its first
+    // answer was lost: this end does not hear of that.
+    uint32_t rowAgeMs(uint32_t nowMs) const { return state_ == State::Row ? nowMs - rowMs_ : 0; }
     uint32_t rowLeftMs(uint32_t nowMs) const {
         return state_ == State::Row && nowMs - rowMs_ < rowForMs_ ? rowForMs_ - (nowMs - rowMs_) : 0;
     }
