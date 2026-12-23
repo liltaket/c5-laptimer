@@ -99,7 +99,7 @@ test("going back keeps a closed server closed, and asks first", async () => {
 });
 test("the first deploy makes up the secret, which is not shown, and is open only when the server says so", async () => {
   const {code, text, up} = await deploy(ours, [OURS], {}); if (git("status", "--porcelain", "--", ".")) { assert.match(text, /Commit first/); return; }   // while something is being changed
-  assert.deepEqual(up, [{commit: HEAD, closed: false, secret: true}]); assert.match(text, new RegExp(`is open, commit ${HEAD}`)); assert.doesNotMatch(text, /[\w-]{43}/); assert.equal(code, 1); assert.match(text, /live-check\.mjs a?.* failed/);   // there are no pages to look at here
+  assert.deepEqual(up, [{commit: HEAD, closed: false, secret: true}]); assert.match(text, new RegExp(`is open, commit ${HEAD}`)); assert.doesNotMatch(text, /[\w-]{43}/); assert.equal(code, 1); assert.match(text, /Stopped: node tools\/live-check\.mjs failed/);   // there are no pages to look at here
 });
 test("without a terminal nothing is done that wrangler would ask about", async () => {
   await Promise.all([[ours, "--remove"], [ours, "--back"], [own], [own, "--close"], [own, "--back"]].map(async ([local, ...act]) => { const r = await deploy(local, [OURS, ...act], {runs: [{commit: HEAD, closed: false}]}); assert.equal(r.code, 1, r.text); assert.match(r.text, /Only by hand/); assert.deepEqual(r.asked, []); }));
