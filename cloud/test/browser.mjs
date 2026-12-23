@@ -83,10 +83,25 @@ await Promise.all([
     // A new key: the old one stops, and the first computer is told.
     assert.equal(await h(other, "key").count(), 0); await h(other, "more").click(); await h(other, "key").click(); await h(other, "key").click(); await until("a new key", async () => (await dongle()).key !== first.key);
     await until("the old one stops", async () => (await fetch(`${site}/api/history/${first.id}/look`, {method: "POST", body: JSON.stringify({key: first.key})})).status === 403);
+    // A friend's dongle in the first computer: nobody is kept there before somebody is chosen, and no track is brought along.
+    const friends = await fetch(`${site}/api/history`, {method: "POST", body: JSON.stringify({v: 1})}).then(r => r.json()), ours = await dongle(), plug = d => fetch(`${home}/dongle`, {method: "POST", body: JSON.stringify(d)});
+    await plug({id: friends.id, key: friends.key}); await pilot.reload(); await pilot.click("#shr-b"); await until("another history", async () => /This dongle has a history/.test(await panel(pilot).textContent())); await h(pilot, "use").click();
+    await until("nobody is chosen", async () => /Choose whose laps to keep/.test(await panel(pilot).textContent())); await pilot.waitForTimeout(6000);
+    assert.deepEqual(await laps(friends), []); assert.equal(await pilot.locator('[data-h="who"][aria-pressed="true"]').count(), 0); assert.doesNotMatch(await panel(pilot).textContent(), /Backyard/);
+    // The friend deletes it, with laps waiting here: a new one can be started, and its key takes the dead one's place on the dongle.
+    await pilot.locator('[data-h="who"][data-n="Nils"]').click(); await until("Nils' laps", async () => (await laps(friends)).length); await fetch(`${site}/api/history/${friends.id}/erase`, {method: "POST", body: JSON.stringify({key: friends.key})});
+    await until("told that it is deleted", async () => /The history is deleted/.test(await panel(pilot).textContent()), 75000);
+    const said = errors.indexOf("pilot: Live link stopped: gone"); assert.ok(said >= 0); errors.splice(said, 1);   // the page logs it, and here it is meant to
+    await h(pilot, "start").click(); await until("the new key on the dongle", async () => { const d = await dongle(); return d.id && d.id !== friends.id; }); await until("it is open here", async () => /Save this link/.test(await panel(pilot).textContent()));
+    await plug(ours);
     // The recovery link opens the page, which takes the key out of its address.
     const page = watch(await (await browser.newContext({viewport: {width: 390, height: 844}})).newPage(), "history"); await page.goto(recovery);
     await until("the history", async () => /Backyard/.test(await page.textContent("main"))); assert.equal(new URL(page.url()).hash, "");
     await page.reload(); await until("also after a reload", async () => /Backyard/.test(await page.textContent("main")));
+    // One day of one pilot is deleted, and another pilot's of the same day stays.
+    const now = Date.now(), who = [["ada", "Ada"], ["kim", "Kim"]].map(([k, name], c) => ({k, name, ch: "R1", c})); await until("two pilots in one session", async () => (await fetch(`${site}/api/history/${ours.id}`, {method: "POST", body: JSON.stringify({v: 1, key: ours.key, n: (await fetch(`${site}/api/history/${ours.id}`, {method: "POST", body: JSON.stringify({v: 1, key: ours.key, n: 999999, tag: "a", now, put: [], del: []})}).then(r => r.json())).n + 1, tag: `b${now}`, now, set: {s: "old", kind: "practice", max: 60000, rounds: [], pilots: who, track: {k: "t2", name: "Garden", place: 1}}, put: who.map(({k}, i) => ({id: `x:${i}`, s: "old", p: k, ms: 15000 + i, at: now - 5 * 864e5 + i, r: ""})), del: []})})).ok);
+    await page.reload(); await page.getByRole("button", {name: "Kim", exact: true}).click(); await page.locator(".days li:not(.heads) button").first().click(); await page.getByRole("button", {name: "Delete", exact: true}).click(); await page.getByText("Delete Kim's laps this day?").click();
+    await until("only Kim's are gone", async () => { const l = await laps(ours); return !l.some(x => x[0] === "Kim") && l.some(x => x[0] === "Ada" && x[1] === "t2"); });
     await page.click("footer .quiet"); await page.getByText("Shut out all other keys").click(); await page.getByText("Go on?").click();
     await until("the dongle is shut out", async () => (await fetch(`${site}/api/history/${first.id}/look`, {method: "POST", body: JSON.stringify(await dongle())})).status === 403);
     await page.getByText("Delete the history").click(); await page.getByText("Delete everything for good?").click(); await until("deleted", async () => /This history is deleted/.test(await page.textContent("main")));

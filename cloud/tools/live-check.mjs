@@ -41,7 +41,7 @@ const h = `/api/history/${kept.body.id}`, own = {key: kept.body.key}; there = tr
 try {
   assert.match(kept.body.url, new RegExp(`^${base}/h#`)); const now = Date.now(), set = {s: "check", kind: "practice", max: 60000, rounds: [], pilots: [{k: "a", name: "Check", ch: "R1", c: 0}], track: {k: "t", name: "Check", place: 1}};
   assert.equal((await post(h, {v: 1, ...own, n: 1, tag: "t", now, set, put: [{id: "check:1", s: "check", p: "a", ms: 12000, at: now, r: ""}], del: []})).status, 200);
-  assert.deepEqual((await post(`${h}/look`, {key: kept.body.url.split(".").pop()})).body.sessions, [{s: "check", track: "t", place: 1, pilots: [{name: "Check", at: now, runs: [[12000]]}]}]); assert.equal((await post(`${h}/look`, {key: "A".repeat(43)})).status, 403); ok("a history, read with its recovery link and with no other key");
+  assert.deepEqual((await post(`${h}/look`, {key: kept.body.url.split(".").pop()})).body.sessions, [{s: "check", track: "t", place: 1, pilots: [{name: "Check", runs: [{at: now, laps: [12000]}]}]}]); assert.equal((await post(`${h}/look`, {key: "A".repeat(43)})).status, 403); assert.equal((await post(`${h}/renew`, {...own, what: "recovery"})).status, 403); ok("a history, read with its recovery link and with no other key; the dongle's key makes no recovery link");
   assert.equal((await post(`${h}/erase`, own)).status, 200); there = false; assert.equal((await post(`${h}/look`, own)).status, 404); ok("deleted");
 } finally { if (there) console.log("deleting the history after a failure:", (await post(`${h}/erase`, own)).status); }
 

@@ -34,12 +34,13 @@ export const SAME_START = HOUR;               // two computers that say when a t
 export const DELETED = 60 * DAY;              // so long laps flown before a deletion are refused, whoever still has them
 
 /** What may be used in a day (UTC): by all together, from one address (an IPv6 user's /64), and from the network around it (IPv4 /24,
- * IPv6 /48). Cloudflare's free plan gives a whole account 100,000 rows written and 5 million read a day, and other things may
- * live in the same account. So this server stops itself long before. The variable ROOM multiplies all of it. */
+ * IPv6 /48). An evening with 8 pilots and 768 laps takes 2,900 rows, history included: so 25 such evenings for everybody, 16 behind
+ * one phone network, 8 behind one address. Cloudflare's free plan gives an account 100,000 rows written a day: the rest is for
+ * deleting. The variable ROOM multiplies all of it. */
 export const A_DAY = {
   link: [500, 20, 60],                    // new links
   history: [100, 5, 15],                  // new histories
-  rows: [40_000, 8000, 16_000],           // rows written; an evening with 8 pilots and 768 laps took 2,900, history included
+  rows: [72_000, 24_000, 48_000],         // rows written
 } as const;
 export const READS = 50;                      // rows read that cost as much as one written
 export const ROWS_CHUNK = 100;                // a link or a history takes so many at a time;

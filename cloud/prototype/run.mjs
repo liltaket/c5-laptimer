@@ -1,6 +1,7 @@
 // The clickable prototype: the real server and friends' page (wrangler dev), the real timer page over a mocked timer
 // with a Share button put into it, and invented pilots. node prototype/run.mjs [address] [first port of two]
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { feed, rounds, seasons, solo } from "./feed.mjs";
@@ -13,8 +14,8 @@ let stopping = false;
 function stop(code = 0) { if (stopping) return; stopping = true; for (const k of kids) try { process.kill(-k.pid); } catch { /* gone already */ } process.exit(code); }
 process.on("SIGINT", () => stop()); process.on("SIGTERM", () => stop());
 
-// Everybody here comes from one address, so the rate limits are wider; nothing else differs.
-writeFileSync(`${root}/wrangler.prototype.jsonc`, readFileSync(`${root}/wrangler.jsonc`, "utf8").replace(/"limit": \d+/g, `"limit": 1000`).replace(`"ROOM": "1"`, `"ROOM": "100"`));
+// Everybody here comes from one address, so the rate limits are wider, and the secret is made up at each start; nothing else differs.
+writeFileSync(`${root}/wrangler.prototype.jsonc`, readFileSync(`${root}/wrangler.jsonc`, "utf8").replace(/"limit": \d+/g, `"limit": 1000`).replace(/^\s*"secrets":.*$/m, "").replace(`"ROOM": "1"`, `"ROOM": "100", "CODES": "${randomUUID()}"`));
 run("node_modules/.bin/wrangler", ["dev", "--config", "wrangler.prototype.jsonc", "--ip", host, "--port", String(port), "--inspector-port", "0", "--persist-to", `.wrangler/prototype-${port}`, "--show-interactive-dev-session=false", "--log-level", "warn"]);
 run("python3", ["-I", "../firmware/webui-dev/mock_server.py", "--gate", "--port", String(MOCK)]);
 for (let i = 0; ; i++) { try { await fetch(`${CLOUD}/`); await fetch(`http://127.0.0.1:${MOCK}/api/state`); break; } catch (e) { if (i > 60) throw e; await new Promise(r => setTimeout(r, 500)); } }

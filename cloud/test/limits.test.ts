@@ -30,9 +30,10 @@ describe("in a day", () => {
   });
   it("one network writes so many rows, and no more, while others go on", async () => {
     const l = await open(), max = A_DAY.rows[2], ips = [1, 2, 3].map(h => `10.200.0.${h}`); let n = 0, r: Response;
+    await post("/api/links", { v: 1 }, ips[0]); await change(d => { d.by[Object.keys(d.by).findLast(k => k.startsWith("1 "))!].rows += max - 10_000; });   // most of it is used already
     do { r = await post(`/api/links/${l.id}`, wide(l, n + 1), ips[n % 3]); if (r.status === 200) n++; } while (r.status === 200 && n < 300);
     expect(await why(r)).toEqual([503, "full today", "600"]);
-    expect(n * 65).toBeGreaterThan(max * .9); expect(n * 65).toBeLessThan(max + ROWS_CHUNK);   // 64 rows and the head, each time; reading them costs a little too
+    expect(n * 65).toBeGreaterThan(9000); expect(n * 65).toBeLessThan(10_000 + ROWS_CHUNK);   // 64 rows and the head, each time; reading them costs a little too
     const other = await open(); expect((await post(`/api/links/${other.id}`, batch(other, 1, { set: set(), put: [lap(1)] }))).status).toBe(200);
     expect((await post(`/api/links/${l.id}`, wide(l, n), ips[0])).status).toBe(200);   // the last one asked again: its answer was lost
   });
