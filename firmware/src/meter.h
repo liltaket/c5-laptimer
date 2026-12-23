@@ -68,13 +68,14 @@ private:
 // then an EMA.
 class PilotFilter {
 public:
-    void reset() { count_ = 0; }
+    void reset() { at_ = count_ = 0; }
     float push(float rawDb, float alpha);
     float value() const { return ema_; }
 
 private:
     float hist_[3] = {0, 0, 0};
-    int count_ = 0;
+    uint8_t at_ = 0;      // where the next one goes in hist_
+    uint8_t count_ = 0;   // of hist_, up to 3
     float ema_ = 0;
 };
 

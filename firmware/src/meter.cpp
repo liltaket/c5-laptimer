@@ -3,6 +3,8 @@
 #include <math.h>
 #include <stdlib.h>
 
+#include <utility>
+
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"   // power() runs from IRAM: no flash-cache stalls
 #include "esp_heap_caps.h"
@@ -111,18 +113,18 @@ __attribute__((optimize("O3"))) IRAM_ATTR float BandMeter::power(const uint32_t*
 }
 
 float PilotFilter::push(float rawDb, float alpha) {
-    hist_[count_ % 3] = rawDb;
-    ++count_;
-    float med;
-    if (count_ < 3) {
-        med = rawDb;
-    } else {
-        float a = hist_[0], b = hist_[1], c = hist_[2];
-        med = fmaxf(fminf(a, b), fminf(fmaxf(a, b), c));
+    hist_[at_] = rawDb;
+    at_ = at_ == 2 ? 0 : at_ + 1;
+    float med = rawDb;
+    if (count_ < 3) ++count_;
+    if (count_ == 3) {
+        float a = hist_[0], b = hist_[1];
+        const float c = hist_[2];
+        if (b < a) std::swap(a, b);
+        med = c < a ? a : b < c ? b : c;
     }
     if (count_ == 1) ema_ = med;
     else ema_ += alpha * (med - ema_);
-    if (count_ >= 300) count_ = 3 + count_ % 3;  // keep the ring index, avoid overflow
     return ema_;
 }
 
