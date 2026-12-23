@@ -75,8 +75,11 @@ def main():
     code = esptool("--chip", "esp8266", "--port", args.port, "--baud", "115200", "--before", "no_reset",
                    "--after", "soft_reset", "write_flash", "-fm", "dout", "0x0", args.image)
     if code:
-        sys.exit("esptool failed: the modem may still be in its ROM loader; power the base station off and on, "
-                 "then run this again")
+        # Untried: esptool's stub, or the ROM loader, should still answer. A
+        # half-written image does not start, so after a power cycle nothing would.
+        sys.exit("esptool failed: leave the base station's power on and run this again. If the modem does not "
+                 "answer then, turn the power off and on; if it stays silent, its image is half-written and needs "
+                 "the receiver's button")
 
     if not restart_station(args.port):
         sys.exit("modem written; restart the base station by unplugging it")

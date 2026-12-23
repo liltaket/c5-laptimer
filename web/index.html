@@ -1070,7 +1070,8 @@ button.tm{width:100%;border-radius:0;text-align:left} p.how{display:flex;gap:14p
 .simb{position:relative;display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:none;color:var(--ink-2);cursor:pointer} .simb::after{content:"";position:absolute;inset:-8px} .simb:hover{color:var(--ink);background:var(--line-2)} .simb:disabled{opacity:.5;pointer-events:none} .simb > *{grid-area:1/1}
 .simb circle{fill:none;stroke:var(--line);stroke-width:1.5} .simb .rg circle{stroke-dasharray:82 0;transition:stroke-dasharray .5s var(--ease),stroke .4s} .simb.look .rg circle{stroke:var(--ink-2);stroke-dasharray:22 60} .simb.look .rg{animation:simlook 1.1s linear infinite} .simb.fly .rg circle{stroke:var(--go);stroke-width:2} @keyframes simlook{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.simi svg *,.simb .rg,.simb .rg circle{animation:none!important;transition:none}}
-.simq{display:grid;gap:10px;padding:4px 0 5px} .simq p{margin:0} .simq strong{color:var(--ink);font-weight:600} .simq p b{display:block;color:var(--ink);font-size:13px;font-weight:600} .simq > div:last-child{display:grid;grid-template-columns:1fr 1fr;gap:8px} .simq .inp{width:100%} .simq .inp input{flex:1;min-width:0;text-align:left}
+#pop:has(+ .simsec .simq){display:none}   /* what it asks has the panel to itself */
+.simq{display:grid;gap:10px;padding:12px 0 9px} .simq p{margin:0} .simq strong{color:var(--ink);font-weight:600} .simq p b{display:block;color:var(--ink);font-size:13px;font-weight:600} .simq > div:last-child{display:grid;grid-template-columns:1fr 1fr;gap:8px} .simq .inp{width:100%} .simq .inp input{flex:1;min-width:0;text-align:left}
 .simwho{display:block} .simwho select{width:100%;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:9px;background:none;color:var(--ink);font-size:13px;cursor:pointer} .srow .simwho select{width:auto;max-width:18ch;height:38px}
 #simkey{display:flex;flex-wrap:wrap;gap:8px;padding:0 18px 16px} #simkey .inp{flex:1 1 200px} #simkey .inp input{flex:1;min-width:0;text-align:left}
 @media (min-width:1100px){.foot{display:flex;flex:none;height:62px;position:relative} .foot .stat{flex:1;min-width:0}
@@ -5270,7 +5271,7 @@ function drawTvOne(box, r, race) {
 // left for the timer, which goes on counting by itself. So while flying() nothing here is a fault: no warnings, no voice.
 const SIM_FIND_MS = 3000, SIM_BACK_MS = 15000, SIM_AWAY_MS = 20000, SIM_FLOWN_MS = 600000;
 let sim = null, simBusy = false, simT = 0;   // sim: what /api/sim said; null not asked yet, false: none (older firmware, or the timer's own page)
-let simAsk = "", simSaid = "";               // simAsk: "sure" (laps are being flown) or "phrase"; simSaid: why it did not start
+let simAsk = "", simSaid = "";               // simAsk: "sure" (laps are being flown), "phrase" or "mac" (simNewToMac); simSaid: why it did not start
 let simWait = null, simGone = -Infinity;     // simWait: {at, on}, the dongle restarts to become a controller, or to be none; simGone: when it was turned off
 let simWas = "", simSince = 0, simAt = 0;    // the state it is in, and since when; simAt: when it was last asked
 const flying = () => !!sim?.on || !!simWait;
@@ -5307,7 +5308,7 @@ const simTold = () => { if (!sim?.on && !simBusy) askSim().then(() => { simLoop(
 async function simLoop() {
   clearTimeout(simT); if (!flying()) return;
   if (!simBusy) await askSim();
-  if (simWait && performance.now() - simWait.at > SIM_AWAY_MS) { simWait = null; simSaid = "The dongle has not come back. Unplug it and plug it in again."; drawSim(); }
+  if (simWait && performance.now() - simWait.at > SIM_AWAY_MS) { simWait = null; simSaid = `The dongle has not come back. ${MAC ? "Unlock the Mac, press Allow if it asks, and plug the dongle in again." : "Unplug it and plug it in again."}`; drawSim(); }
   simT = setTimeout(simLoop, document.hidden ? 1000 : !sim?.on || sim.state !== "following" || !document.hasFocus() ? 250 : 50);
 }
 async function simSend(form) {
@@ -5316,21 +5317,24 @@ async function simSend(form) {
   await askSim(); simLoop();
 }
 // Who flies: a pilot whose binding phrase the dongle has. "sim" when this browser has no pilots at all.
+// A Mac that is locked, or has not seen the controller before, holds the whole dongle back, this page with it: said before the restart that makes it one.
+const MAC = /Macintosh/.test(navigator.userAgent), simNewToMac = () => MAC && !sim?.controller;
+const SIM_MAC = "Keep the Mac unlocked, and press Allow if it asks about the dongle. If this page then loses it, plug the dongle in again.";
 const simPilots = () => !gog ? [] : gog.pilots.some(profile) ? gog.pilots.filter(profile) : gog.pilots.filter(x => x === "sim");
 const simPilot = () => { const all = simPilots(); return all.includes(prefs.simPilot) ? prefs.simPilot : all[0]; };
 const flownJust = () => online() && stoppedAt() == null && passes.at(-1)?.boot === boot() && timerNow() - passes.at(-1).ms < SIM_FLOWN_MS;
-async function simOn(sure) {
+async function simOn(sure, told) {
   if (gog === null) await askGog();
-  simSaid = gogSaid = ""; simAsk = !sure && flownJust() ? "sure" : simPilot() ? "" : "phrase"; drawSim();
+  simSaid = gogSaid = ""; simAsk = !sure && flownJust() ? "sure" : !simPilot() ? "phrase" : simNewToMac() && !told ? "mac" : ""; drawSim();
   if (simAsk) openPop(true);
-  if (simAsk) return document.querySelector(simAsk === "sure" ? "[data-sim=sure]" : "#simform input")?.focus();
+  if (simAsk) return document.querySelector(simAsk === "phrase" ? "#simform input" : "[data-sim=sure]")?.focus();
   await simSend({on: 1, pilot: simPilot()}).catch(simFail);
 }
 const simWhy = said => `${cap(said.replace(/base station/g, "dongle"))}.`;
 const simFail = e => { simSaid = simWhy(e.message); drawSim(); };
 const SIM = {
   turn: () => flying() ? simWait || simSend({on: 0}).catch(simFail) : simAsk ? SIM.no() : simOn(),
-  sure: () => simOn(true), no: () => { simAsk = ""; drawSim(); }, phrase: () => { simAsk = "phrase"; gogSaid = ""; drawSim(); openPop(true); document.querySelector("#simform input")?.focus(); },
+  sure: () => simOn(true, simAsk === "mac"), no: () => { simAsk = ""; drawSim(); }, phrase: () => { simAsk = "phrase"; gogSaid = ""; drawSim(); openPop(true); document.querySelector("#simform input")?.focus(); },
   key: () => { simKey = !simKey; gogSaid = ""; if (!simKey) $("simkey")?.remove(); drawSimSet(); $("simkey")?.querySelector("input").focus(); },
   controller: () => simSend({controller: sim.controller ? 0 : 1}).catch(simFail)};
 async function simPhrase(f) {
@@ -5366,9 +5370,10 @@ const simPick = (all, who, of) => `<label class="simwho"><select ${of} aria-labe
 function simQuestion() {
   const btns = go => `<div><button type="button" class="btn" data-sim="no">Cancel</button>${go}</div>`;
   if (simAsk === "sure") return `<div class="simq"><p><b>Laps are being flown</b>They show here when you stop.</p>${btns(`<button class="btn dark" data-sim="sure">Start</button>`)}</div>`;
+  if (simAsk === "mac") return `<div class="simq"><p><b>The dongle restarts as a game controller</b>${SIM_MAC}</p>${btns(`<button class="btn dark" data-sim="sure">Start</button>`)}</div>`;
   const all = prefs.profiles, who = simPilot() || all[0]?.id;
   return `<form class="simq" id="simform" novalidate><p><b>Your binding phrase</b>The one in your ExpressLRS handset, which must be set to <strong>500 Hz</strong>. The phrase itself is not saved.</p>${all.length > 1 ? simPick(all.map(p => [p.id, p.name]), who, "") : ""}
-    ${phraseBox("inp", "Binding phrase")}${phraseWhy()}${btns(`<button class="btn dark go">Start</button>`)}</form>`;
+    ${phraseBox("inp", "Binding phrase")}${phraseWhy()}${simNewToMac() ? `<p>${SIM_MAC}</p>` : ""}${btns(`<button class="btn dark go">Start</button>`)}</form>`;
 }
 // What waits meanwhile, and why, over each view.
 const SIM_ON = "The simulator is on";   // the answer to all that waits for the timer meanwhile
@@ -5411,7 +5416,7 @@ function drawSimSet() {
       ${srow("Binding phrase", who ? `Saved${name ? ` for ${esc(name)}` : ""}, and used for lap times in the goggles too.` : "Not set. The one in your handset.", `<button class="btn" data-sim="key" aria-expanded="${simKey}" ${off}>${simKey ? "Cancel" : who ? "Change" : "Set"}</button>`)}
       ${simKey ? `<form id="simkey" novalidate>${phraseBox("inp", "Binding phrase")}<button class="btn dark go">Save</button>${phraseWhy()}</form>` : ""}
       ${srow("Packet rate", "Set the handset to this. The dongle cannot follow another.", "<b>500 Hz</b>")}
-      ${srow("Game controller", "The computer sees the dongle as one, also when nobody flies. A change restarts the dongle.", `<button class="sw" role="switch" aria-checked="${!!sim?.controller}" aria-label="Game controller" data-sim="controller" ${off}></button>`)}</div>`);
+      ${srow("Game controller", "The computer sees the dongle as one, also when nobody flies. A change restarts the dongle." + (simNewToMac() ? ` ${SIM_MAC}` : ""), `<button class="sw" role="switch" aria-checked="${!!sim?.controller}" aria-label="Game controller" data-sim="controller" ${off}></button>`)}</div>`);
 }
 // A button that waits for the timer is dead meanwhile, and a press on it says why.
 function simDead(e) {
