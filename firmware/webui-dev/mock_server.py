@@ -129,6 +129,16 @@ and the timer's own: somebody's dongle that asks it for a row, then adds it or n
     curl -X POST 'http://localhost:8080/mock/pair?add=1'
     curl -X POST 'http://localhost:8080/mock/pair?owner=Kalle&kept=1&lent=Alex'
 
+The simulator (/api/sim) is in mock_sim.py. What the handset does (following, nothing, unmatched, lost, other_rate,
+no_receiver, no_radio), the controller taken away so that the next start takes the dongle's restart, why it is refused
+after that restart, a receiver board that is too old, and firmware without it:
+
+    curl -X POST 'http://localhost:8081/mock/sim?scene=nothing'
+    curl -X POST 'http://localhost:8081/mock/sim?controller=0'
+    curl -X POST 'http://localhost:8081/mock/sim?controller=0&trouble=a+race+is+running'
+    curl -X POST 'http://localhost:8081/mock/sim?board=6'
+    curl -X POST 'http://localhost:8081/mock/sim?old=1'
+
 /mock/clock?gps=0 is a board without a GPS: the page gives it the time of day (/api/time). &off=100
 is one that already has another device's time, 100 s ahead:
 
@@ -163,6 +173,7 @@ from mock_detect import Detect  # noqa: E402
 from mock_find import Finder  # noqa: E402
 from mock_goggles import Goggles  # noqa: E402
 import mock_pair  # noqa: E402
+import mock_sim  # noqa: E402
 import page_files  # noqa: E402 (firmware/tools, as ota_package)
 
 # How a base station names a command the timer never confirmed (base_link.cpp pageCommand); a seat change by its seat.
@@ -296,6 +307,7 @@ class Board:
         self.wall = {"gps": getattr(self, "wall", {"gps": True})["gps"], "off": None, "tz": None, "asked": []}   # the time of day, from the GPS or a page
         self.old_goggles = getattr(self, "old_goggles", False)
         self.pair = getattr(self, "pair", None) or (mock_pair.Dongle(self.other_timer) if self.gate else mock_pair.Timer())   # stored, as well
+        self.sim = getattr(self, "sim", None) or mock_sim.Sim()   # the base station's
         self.finder = Finder(self.gate)
         self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
         # gate: the command that failed last, kept until one of its kind goes through, and how many did.
@@ -657,6 +669,9 @@ class Handler(BaseHTTPRequestHandler):
         """As form.h reads one: nothing is unescaped."""
         return dict(x.split("=", 1) for x in self.body().decode().split("&") if "=" in x)
 
+    def sim_busy(self):
+        self.send(503, json.dumps({"ok": False, "sim": True, "error": mock_sim.BUSY}))
+
     def stall(self):
         """Offline: no answer at all, as when the cable is out."""
         time.sleep(4)
@@ -719,7 +734,7 @@ class Handler(BaseHTTPRequestHandler):
         if b.gate:
             with b.lock:
                 b.station_tick(self.ota)
-        if b.station_next and b.offline():   # the base station restarts into its new firmware: nobody there
+        if b.gate and path.startswith("/api/") and b.sim.away() or b.station_next and b.offline():   # the base station restarts: nobody there
             self.close_connection = True
             return
         if path in PACK_LIMITS:
@@ -778,9 +793,14 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/mock/page-version" and self.live:
             files = [PAGE] + [os.path.join(LOOKS, f) for f in os.listdir(LOOKS)] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
             self.send(200, str(max(os.stat(f).st_mtime_ns for f in files)), "text/plain; charset=utf-8")
+        elif path == "/api/sim" and b.gate and not b.sim.old:
+            with b.lock:
+                self.send(200, json.dumps(b.sim.json()))
         elif path == "/api/state":
             if b.offline():
                 return self.stall()
+            if b.sim.on:
+                return self.sim_busy()
             if b.gate and (b.pair.silent() or time.monotonic() < b.quiet_until):
                 with b.lock:
                     b.pair.follow()
@@ -905,6 +925,10 @@ class Handler(BaseHTTPRequestHandler):
             b.old_goggles = q.get("old", ["0"])[0] == "1"
             b.goggles.error = q.get("error", [None])[0]
             return self.send(200, "goggles mock set\n", "text/plain")
+        if path == "/mock/sim":
+            with b.lock:
+                said = b.sim.mock({k: v[0] for k, v in parse_qs(url.query).items()})
+            return self.send(200, said + "\n", "text/plain")
         if path == "/mock/pair":
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
@@ -1009,7 +1033,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, f"scan {b.scan_state}\n", "text/plain")
         if b.offline():
             return self.stall()
+        if b.gate and path.startswith("/api/") and b.sim.away():
+            self.close_connection = True
+            return
         with b.lock:
+            if b.sim.on and path in ("/api/cmd", "/api/ota", "/api/ota/package", "/api/station/firmware"):
+                self.body()
+                return self.sim_busy()
+            if path == "/api/sim" and b.gate and not b.sim.old:
+                against = ("a round is staged or runs: stop it first" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"]
+                           else "the timer's update is running" if self.ota.blocks() else None)
+                why, restarts = b.sim.change(self.form(), b.goggles.pilots, against)
+                return self.ok(False, why) if why else self.send(200, json.dumps({"ok": True, "restarting": restarts}))
             if path == "/api/cmd":
                 if b.gate and b.pair.radio():
                     self.body()
