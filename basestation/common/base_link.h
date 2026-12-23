@@ -263,6 +263,12 @@ public:
     // the update, so the link counts as up.
     void pause(bool on) { paused_ = on; }
     bool paused() const { return paused_; }
+    // The radio leaves for something else (a simulator): an answer on its way
+    // is not waited for and not lost, so once back it asks at once.
+    void radioLeaves() {
+        awaiting_ = false;
+        turns().dropped(place_);
+    }
     void quiet(bool on) { quiet_ = on; }
     // From an update's start to its end: the page's commands are refused, as
     // the timer in update mode times nothing and restarts before it is over.
@@ -309,6 +315,8 @@ public:
     // The same, but a round counts only while the timer answers: what one said
     // that is gone, off or taken back would hold everything up for ever.
     const char* raceHold(uint32_t nowMs) const { return linkUp(nowMs) || lapRFRace_ ? raceHold() : nullptr; }
+    // A round staged or running, or a start queued, and no stop queued.
+    bool roundOn() const;
     // The passes' numbers, from 1: they start again with a new passRun().
     uint32_t passCount() const { return nextN_ - 1; }
     uint32_t passRun() const { return run_; }
@@ -381,7 +389,6 @@ private:
     void findEnded();
     void followFind(uint32_t nowMs);
     bool queued(uint8_t cmd) const;
-    bool roundOn() const;      // a round staged or running, or a start queued, and no stop queued
     void followRace(uint32_t nowMs);
     void storeRace(const gate::Reply& r);
     unsigned raceTail() const { return pendRoundsCount_ > gate::kRoundsPerReply ? pendRoundsCount_ - gate::kRoundsPerReply : 0; }

@@ -88,6 +88,27 @@ int main() {
     CHECK(modem::decodeRadio(cfg, sizeof cfg, &r));
     CHECK(r.khz == 2479000 && r.dbm == -3);   // a refused one leaves out alone
 
+    // The bootloader command, found in the middle of other bytes, also after
+    // a start of it that led nowhere.
+    modem::LoaderCommand loader;
+    const uint8_t line[] = {0xA5, 0xEC, 0x04, 0x32, 0xEC, 0xEC, 0x04, 0x32, 0x62, 0x6C, 0x0A, 0x00};
+    int asked = 0, askedAt = -1;
+    for (int i = 0; i < (int)sizeof line; ++i) if (loader.feed(line[i])) ++asked, askedAt = i;
+    CHECK(asked == 1 && askedAt == 10);
+    for (int i = 5; i < 10; ++i) CHECK(!loader.feed(line[i]));
+    CHECK(loader.feed(line[10]));
+
+    // Half a frame, then another speed of the line: the next frame is whole.
+    modem::Parser changed;
+    const uint8_t two[] = {1, 2};
+    uint8_t whole[8];
+    size_t len = modem::encode(modem::kInfo, two, sizeof two, whole, sizeof whole);
+    for (int i = 0; i < 4; ++i) CHECK(!changed.feed(whole[i], 5));
+    changed.drop();
+    int after = 0;
+    for (size_t i = 0; i < len; ++i) after += changed.feed(whole[i], 5);
+    CHECK(after == 1 && changed.size() == 2 && changed.badFrames() == 0);
+
     printf("test_modem_frame: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

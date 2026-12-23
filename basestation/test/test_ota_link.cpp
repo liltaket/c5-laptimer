@@ -387,7 +387,7 @@ struct Air {
     std::string api(const char* method, const char* form, const char* path = "/api/ota") {
         char out[8192];
         size_t len;
-        base::Gate{link, updater, pairs}.api(method, path, form, true, false, now, out, sizeof out, &len);
+        base::Gate{link, updater, pairs}.api(method, path, form, true, false, false, now, out, sizeof out, &len);
         return std::string(out, len);
     }
 };

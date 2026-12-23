@@ -30,7 +30,8 @@ void drop(const char* why);
 const char* uploadError();
 // A new image is written and the restart into it is due.
 bool restarting();
-// This image is on trial: unless it is kept, the one before runs again.
+// This image is on trial: unless it is kept, the one before runs again, also
+// after any restart now.
 bool mayGoBack();
 
 // {"version":"...","id":"<ELF id>","on_trial":false,"protocol":n,

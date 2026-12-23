@@ -138,6 +138,7 @@ struct Air {
     Timer* timer;
     uint32_t now = 1000;
     bool loseUp = false, loseDown = false;
+    bool away = false;   // the base station's radio does something else: the link is not run at all
     unsigned loseUpEvery = 0, loseDownEvery = 0, polls = 0, replies = 0;   // every Nth poll or reply lost
     unsigned collisions = 0;
     unsigned loss = 0;   // percent of the packets each way, at random from rnd
@@ -168,9 +169,9 @@ struct Air {
             }
             if (reply.on && now >= reply.end) {
                 reply.on = false;
-                if (!reply.lost && !lostDown()) link.received(reply.data, reply.n, -70, 9.5f, now);
+                if (!away && !reply.lost && !lostDown()) link.received(reply.data, reply.n, -70, 9.5f, now);
             }
-            if (!poll.on) {
+            if (!poll.on && !away) {
                 size_t n = link.poll(now, poll.data, sizeof poll.data);
                 if (n) {
                     poll.n = n;

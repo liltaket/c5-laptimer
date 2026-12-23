@@ -100,6 +100,8 @@ public:
     // A timer is being forgotten, maybe not the one in use: it has the link
     // meanwhile, and would get what is meant for the other.
     bool forgetting() const { return forgetting_; }
+    // The timer in use is being taken back from whoever borrowed it.
+    bool taking() const { return taking_; }
     // The link may not talk at all: what it holds cannot be read.
     bool closed() const { return !paired() && damaged(); }
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);

@@ -565,6 +565,46 @@ static void testBlackout() {
     CHECK(a.link.pass(120)->pass.id == 120 && a.link.pass(1)->pass.ms == 40000);
 }
 
+// The base station's radio follows a handset for ten minutes (a simulator)
+// and a round runs on the timer meanwhile: the round and each of its passes
+// are there soon afterwards, once and at their own times.
+static void testAway() {
+    Timer t(14);
+    Air a(&t, air::kModulation);
+    a.run(3000);
+    CHECK(a.link.linkUp(a.now));
+    a.away = true;
+    a.link.radioLeaves();
+    a.run(120000);
+    CHECK(!a.link.linkUp(a.now) && a.link.roundCount() == 0);
+    t.session.start(t.state.nowMs, 0);
+    const uint32_t from = t.state.nowMs;
+    for (int i = 0; i < 120; ++i) {
+        a.run(2500);
+        t.session.step(t.state.nowMs, 0, false);
+        t.station.addPass((uint8_t)(i % 8), t.state.nowMs, 0);
+    }
+    t.session.stop(t.state.nowMs);
+    a.run(180000);
+    a.away = false;
+    uint32_t back = a.now;
+    while (!a.link.linkUp(a.now) && a.now - back < 10000) a.run(1);
+    printf("  back after 10 min: link up in %u ms\n", (unsigned)(a.now - back));
+    CHECK(a.now - back < 1500);
+    while (a.link.passCount() < 120 && a.now - back < 60000) a.run(10);
+    printf("  and 120 passes in %u ms\n", (unsigned)(a.now - back));
+    CHECK(a.now - back < 30000);
+    a.run(3000);
+    CHECK(t.station.dropped() == 0 && a.link.passCount() == 120 && t.station.waiting() == 0);
+    for (uint32_t i = 1; i <= 120; ++i)
+        CHECK(a.link.pass(i)->pass.id == i && a.link.pass(i)->pass.ms == from + 2500 * i && a.link.pass(i)->pass.seat == (i - 1) % 8);
+    CHECK(a.link.raceCurrent() && a.link.roundCount() == 1 && a.link.round(0).startMs == from &&
+          a.link.round(0).endMs > from && a.link.round(0).endMs == t.session.round(0).endMs);   // the format may end it
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=2000"), "\"ok\":true"));
+    a.run(3000);
+    CHECK(t.starts == 1);
+}
+
 // Nothing to do: a poll every kIdleGapMs, the link still up, and a command
 // or the first pass as quick as before; a pass or a race keeps the pace fast.
 static void testIdlePace() {
@@ -2221,6 +2261,7 @@ int main() {
     testDefaultModulation();
     testStartBurst();
     testBlackout();
+    testAway();
     testStartBeforeSeatReads();
     testPower();
     testClockReadBefore();

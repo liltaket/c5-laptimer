@@ -13,26 +13,36 @@
 // It also obeys ExpressLRS's bootloader command (the CRSF frame
 // EC 04 32 62 6C 0A), so the board can be flashed through the base station
 // exactly as it could with ExpressLRS on it.
+//
+// For a pilot in a simulator the board does something else: from a
+// sim::kFollow until the next kConfig none of this runs (follow_mode.h).
 #include <Arduino.h>
 #include <RadioLib.h>
 
+#include "board.h"
+#include "follow_mode.h"
 #include "modem_frame.h"
+#include "sim_frame.h"
+
+void board::send(uint8_t type, const uint8_t* data, size_t n) {
+    uint8_t frame[modem::kMaxFrame];
+    size_t len = modem::encode(type, data, n, frame, sizeof frame);
+    if (len) Serial.write(frame, len);
+}
 
 namespace {
 
-// The receiver's pins (its ExpressLRS hardware layout).
-constexpr int kNss = 15, kDio1 = 4, kReset = 2, kBusy = 5;
-constexpr int kRxEn = 9, kTxEn = 10;
-constexpr int kLed = 16;
-constexpr char kVersion[] = "c5-gate-modem 6";   // 6: whole packets, for updates (ota_update.h)
+using namespace board;
 
 SX1280 radio = new Module(kNss, kDio1, kReset, kBusy);
 modem::Parser parser;
+modem::LoaderCommand loader;
 volatile bool dio1Flag = false;
 int radioState = RADIOLIB_ERR_UNKNOWN;
 modem::Radio config;
 bool configured = false;
 uint32_t ledOffAt = 0;
+uint32_t retryAt = 0;   // when a radio that did not start is tried again
 
 struct Readings {
     float sum = 0, peak = -128;
@@ -58,12 +68,6 @@ struct Noise {
 } noise;
 
 IRAM_ATTR void onDio1() { dio1Flag = true; }
-
-void send(uint8_t type, const uint8_t* data, size_t n) {
-    uint8_t frame[modem::kMaxFrame];
-    size_t len = modem::encode(type, data, n, frame, sizeof frame);
-    if (len) Serial.write(frame, len);
-}
 
 void info() {
     char text[modem::kMaxData];
@@ -139,16 +143,6 @@ void configure(const uint8_t* data, size_t n) {
     info();
 }
 
-// ExpressLRS's "reboot into the bootloader" CRSF frame, in the raw bytes.
-bool bootloaderRequested(uint8_t b) {
-    static const uint8_t kBl[] = {0xEC, 0x04, 0x32, 0x62, 0x6C, 0x0A};
-    static size_t matched = 0;
-    matched = b == kBl[matched] ? matched + 1 : (b == kBl[0] ? 1 : 0);
-    if (matched < sizeof kBl) return false;
-    matched = 0;
-    return true;
-}
-
 int8_t toInt8(float dbm) { return (int8_t)(dbm < -128 ? -128 : dbm > 0 ? 0 : dbm - 0.5f); }
 
 void sendNoise(const Readings& r) {
@@ -182,6 +176,14 @@ void readNoise() {
     noise.spoiled = noise.heard = false;
 }
 
+// The radio is the other mode's: here all is as before the first kConfig.
+void handOver() {
+    configured = dio1Flag = false;
+    radioState = RADIOLIB_ERR_UNKNOWN;
+    ledOffAt = 0;
+    parser = modem::Parser();   // it holds the UID
+}
+
 void rebootToLoader() {
     Serial.flush();
     ESP.rebootIntoUartDownloadMode();
@@ -194,6 +196,7 @@ void setup() {
     digitalWrite(kLed, LOW);
     Serial.setRxBufferSize(1024);   // a few of the longest frames
     Serial.begin(modem::kBaud);
+    follow_mode::setup();
     info();
 }
 
@@ -205,10 +208,16 @@ void takePacket() {
 }
 
 void loop() {
+    if (follow_mode::on()) {
+        follow_mode::Config c;
+        if (!follow_mode::loop(&c)) return;
+        retryAt = millis();
+        configure(c.data, c.size);
+    }
     takePacket();
     while (Serial.available()) {
         uint8_t b = (uint8_t)Serial.read();
-        if (bootloaderRequested(b)) rebootToLoader();
+        if (loader.feed(b)) rebootToLoader();
         if (!parser.feed(b, millis())) continue;
         switch (parser.type()) {
         case modem::kTx:
@@ -224,6 +233,10 @@ void loop() {
         case modem::kBootloader:
             rebootToLoader();
             break;
+        case sim::kFollow:
+            if (!follow_mode::start(parser.data(), parser.size())) break;
+            handOver();
+            return;
         default:
             break;
         }
@@ -235,7 +248,6 @@ void loop() {
         ledOffAt = 0;
     }
     if (configured && radioState != RADIOLIB_ERR_NONE) {
-        static uint32_t retryAt = 0;
         if ((int32_t)(millis() - retryAt) >= 0) {
             retryAt = millis() + 5000;
             startRadio();

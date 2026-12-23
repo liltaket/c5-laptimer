@@ -172,6 +172,7 @@ struct Set {   // a base station, as its main.cpp has it
     BaseStore store;
     uint32_t khz = pairing::khz(0);
     bool cable = true, trial = false;   // over USB, and its own new firmware not kept yet
+    bool sim = false;   // the simulator has its receiver board: nothing here is run
     bool fast = false, sending = false;
     int answers = 0;   // of timers, to the link
     explicit Set(uint32_t now) { start(now); }
@@ -232,7 +233,7 @@ struct World {
             if (p.spoiled) continue;
             for (size_t k = 0; k < sets.size(); ++k) {
                 Set& s = *sets[k];
-                if (p.sender == (int)k || s.khz != p.khz || s.sending || lost()) continue;
+                if (p.sender == (int)k || s.sim || s.khz != p.khz || s.sending || lost()) continue;
                 if (s.pairs->received(p.data.data(), p.data.size(), -60, now)) continue;
                 s.answers += p.sender >= 100;
                 s.link->received(p.data.data(), p.data.size(), -60, 9, now);
@@ -245,7 +246,7 @@ struct World {
         }
         for (size_t k = 0; k < sets.size(); ++k) {
             Set& s = *sets[k];
-            if (s.sending) continue;
+            if (s.sending || s.sim) continue;
             s.updater->tick(now);
             s.khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
             if (s.fast || s.pairs->closed()) continue;
@@ -265,7 +266,7 @@ struct World {
     std::string api(Set& s, const char* method, const std::string& form, int want, const char* path = "/api/pair") {
         static char out[4096];
         size_t len = 0;
-        const int status = base::Gate{*s.link, *s.updater, *s.pairs}.api(method, path, form.c_str(), s.cable, s.trial, now, out, sizeof out, &len);
+        const int status = base::Gate{*s.link, *s.updater, *s.pairs}.api(method, path, form.c_str(), s.cable, s.trial, s.sim, now, out, sizeof out, &len);
         std::string r(out, len);
         CHECK(status == want && len);
         if (status != want) printf("  %s %s: %d %s\n", method, form.c_str(), status, r.c_str());
@@ -277,6 +278,11 @@ struct World {
                 CHECK(r.find(hex) == std::string::npos);
             }
         return r;
+    }
+    // Why the simulator may not start, or "".
+    std::string against(Set& s, bool ownUpdate = false) {
+        const char* why = base::Gate{*s.link, *s.updater, *s.pairs}.simAgainst(ownUpdate, now);
+        return why ? why : "";
     }
     void post(Set& s, const std::string& form, int want = 200) { api(s, "POST", form, want); }
     bool until(Set& s, const char* text, uint32_t ms) {
@@ -843,6 +849,103 @@ static void oneAtATime() {
     CHECK(has(w.get(s), "\"state\":\"unpaired\""));
 }
 
+// The simulator and the pairing have one radio between them: neither starts
+// while the other has it, and each says why.
+static void besideTheSimulator() {
+    Timer t(7), other(8);
+    World w;
+    w.timers = {&t, &other};
+    Set &s = w.add(), &owner = w.add();
+    CHECK(w.against(s).empty() && has(w.against(s, true), "own firmware"));
+    // Through a whole pairing.
+    w.post(s, "do=find");
+    CHECK(has(w.against(s), "being paired"));
+    CHECK(w.until(s, "\"id\":\"00000007\",\"rssi\"", pairing::kFindMs));
+    w.post(s, "do=blink&id=00000007");
+    CHECK(has(w.against(s), "being paired"));
+    CHECK(w.until(s, "\"step\":\"row\"", 16000) && has(w.against(s), "being paired"));
+    w.post(s, "do=add");
+    CHECK(has(w.against(s), "being paired"));
+    CHECK(w.until(s, "\"step\":\"added\"", 40000) && w.linked(s, t, 20000) && w.against(s).empty());
+    // A round only while the timer answers.
+    t.inRound = true;
+    w.run(3000);
+    CHECK(has(w.against(s), "a race is running"));
+    w.timers = {&other};
+    w.run(15000);
+    CHECK(w.against(s).empty());
+    t.inRound = false;
+    w.timers = {&t, &other};
+    CHECK(w.linked(s, t, 20000));
+    w.run(3000);
+    CHECK(w.against(s).empty());
+    // While it is on: nothing of the pair changes, and what needs the link says so.
+    const std::string was = w.get(s);
+    s.sim = true;
+    for (const char* f : {"do=find", "do=blink&id=00000008", "do=add", "do=cancel", "do=cancel&alone=1", "do=owner&name=Bo", "do=name&name=Bo", "do=take", "do=forget", "do=forget&alone=1"})
+        CHECK(has(w.api(s, "POST", f, 503), "\"sim\":true"));
+    CHECK(w.get(s) == was && !s.pairs->active() && s.store.owner.empty());
+    for (const char* path : {"/api/cmd", "/api/ota"}) CHECK(has(w.api(s, "POST", "cmd=start&delay=2000", 503, path), "simulator"));
+    CHECK(has(w.api(s, "GET", "", 503, "/api/state"), "\"sim\":true"));
+    s.sim = false;
+    CHECK(w.linked(s, t, 3000));
+    // A timer that is taken back, or forgotten.
+    CHECK(w.pair(owner, other) && w.linked(owner, other, 20000) && w.against(owner).empty());
+    CHECK(w.lend(other, s) && w.until(owner, "\"to\":", 40000));
+    w.post(owner, "do=take");
+    CHECK(has(w.against(owner), "taken back"));
+    CHECK(w.until(owner, "\"lent\":null", 60000) && w.linked(owner, other, 20000));
+    w.run(1000);
+    CHECK(w.against(owner).empty());
+    w.post(owner, "do=forget");
+    CHECK(has(w.against(owner), "being forgotten"));
+    CHECK(w.until(owner, "\"state\":\"unpaired\"", 20000) && w.against(owner).empty());
+}
+
+// One that was being added is asked again by itself at a start, also at the
+// one that puts the simulator's controller in: the simulator waits.
+static void addedAtTheSimulatorsStart() {
+    Timer t(7);
+    World w;
+    Set& s = w.add();
+    s.store.pending = stored(7);
+    s.start(w.now);
+    CHECK(has(w.against(s), "being paired"));
+    w.run(40000);
+    CHECK(w.against(s).empty() && !s.store.pending.empty());
+}
+
+// Ten minutes of simulator: the radio comes back on the pair's channel and
+// is never on everybody's, and the timer is there at once.
+static void afterTheSimulator() {
+    uint32_t worst = 0;
+    for (int i = 0; i < 40; ++i) {
+        Timer t(7);
+        World w;
+        w.timers = {&t};
+        Set& s = w.add();
+        CHECK(w.pair(s, t) && w.linked(s, t, 20000));
+        w.run(2000 + rnd() % 1000);
+        const uint32_t own = t.khz;
+        CHECK(own != pairing::khz(0) && s.khz == own);
+        while (s.sending) w.step();   // the station lets a packet out first (main.cpp: simHasBoard)
+        s.sim = true;
+        s.link->radioLeaves();
+        w.now += 600000 + rnd() % 1000;
+        w.run(100);
+        CHECK(!s.link->linkUp(w.now));
+        s.sim = false;
+        const uint32_t from = w.now;
+        while (!s.link->linkUp(w.now) && w.now - from < 10000) {
+            w.step();
+            CHECK(s.khz == own);
+        }
+        if (w.now - from > worst) worst = w.now - from;
+        CHECK(w.now - from < 1500 && w.carries(s, t, (uint8_t)(i + 1)));
+    }
+    printf("  after the simulator: linked within %lu ms, on the pair's channel all the time\n", (unsigned long)worst);
+}
+
 // A timer with firmware from before pairing answers no search: said, so the
 // page can name the way out. It is on everybody's channel, and hears nothing
 // of a paired base station.
@@ -1376,6 +1479,9 @@ int main() {
     keyKept();
     cableOnly();
     oneAtATime();
+    besideTheSimulator();
+    addedAtTheSimulatorsStart();
+    afterTheSimulator();
     olderTimer();
     takenAtTheEnd();
     besideAnother();
