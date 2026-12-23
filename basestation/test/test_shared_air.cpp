@@ -136,7 +136,7 @@ struct Air {
                 sending[(size_t)p.sender] = 0;
             }
             for (size_t b = 0; b < turns.size(); ++b) {
-                if (!hears((int)b, p.sender) || !arrives(packets[i], (int)b)) continue;
+                if (now < starts[b] || !hears((int)b, p.sender) || !arrives(packets[i], (int)b)) continue;
                 for (auto& q : pairs)
                     if (q->base == (int)b) q->link.received(p.data.data(), p.data.size(), -70, 9, now);
             }

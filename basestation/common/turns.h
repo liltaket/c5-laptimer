@@ -73,14 +73,16 @@ private:
     static constexpr uint32_t kAskedMs = 5;       // mine() is called at least so often
     static constexpr uint32_t kOwnWaitMs = 500;   // then another place of one's own is lent
     static constexpr uint32_t kRandomMs = 300;
+    static constexpr uint32_t kOwnMs = 15000;     // its own place without an answer: perhaps nobody else has it
     static constexpr uint32_t kOnceMs = 5000;     // a place heard only once: made-up nets do not fill the ring
-    static constexpr uint32_t kNoOfferMs = 5000;
+    static constexpr uint32_t kNoOfferMs = 2500;  // and a slot for each place: offers come sooner than that, if at all
+    static constexpr uint32_t kTakes = 4;         // a turn that is not offered is taken one time in so many
     static constexpr uint32_t kMetMs = 10000;     // so long after a lost poll one that is alone offers the guest's turn
     static constexpr uint32_t kPollMs = 90;       // no poll is shorter
     struct Place {
         uint16_t net = 0;
         bool used = false, own = false;
-        bool heard = false;                 // a poll of it, at heardMs
+        bool heard = false;                 // a poll of it, or an answer to its own, at heardMs
         bool again = false;                 // and one before that
         bool asked = false;                 // its own: mine() was called at askedMs, first at sinceMs
         uint8_t skipped = 0;                // turns let go by in a row, the last at leftMs
@@ -99,12 +101,13 @@ private:
     unsigned lost_ = 0;        // polls in a row
     bool anyLost_ = false;     // the last at lostMs_
     uint32_t lostMs_ = 0;
-    uint32_t triedMs_ = 0;     // the guest's turn it was tossed for, and how that fell
+    uint32_t letGo_ = 0;       // so many of the guest's turns more
+    uint32_t triedMs_ = 0;     // the guest's turn looked at last, and whether it is taken
     bool try_ = false;
     uint32_t rnd();
-    bool there(const Place& p, uint32_t nowMs) const { return p.net && p.heard && nowMs - p.heardMs < (p.again ? kThereMs : kOnceMs); }
+    bool there(const Place& p, uint32_t nowMs) const { return p.net && p.heard && nowMs - p.heardMs < (p.own ? kOwnMs : p.again ? kThereMs : kOnceMs); }
     bool in(const Place& p, uint32_t nowMs) const {
-        if (p.used && !p.net) return nowMs - p.leftMs >= kGuestMs;
+        if (p.used && !p.net) return freeMs_ - p.leftMs >= kGuestMs;   // due when the pause began, for everybody
         return there(p, nowMs) && (p.skipped < kSkips || nowMs - p.leftMs >= kOfferMs);
     }
     bool wants(const Place& p, uint32_t nowMs) const { return p.own && p.asked && nowMs - p.askedMs <= kAskedMs; }

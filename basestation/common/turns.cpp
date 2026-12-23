@@ -63,22 +63,24 @@ void Turns::polled(uint16_t net, bool own, uint32_t nowMs) {
     // Turns went by from the end of the last exchange, which everybody has
     // heard at the same moment. The guest's did only if there was room for one.
     const uint32_t from = (int32_t)(nowMs - freeMs_) > 0 ? freeMs_ : nowMs;
-    const bool room = have_ && (int32_t)(nowMs - freeMs_) >= (int32_t)(kGuestSlotMs + (own ? 0 : kPollMs) - kLateMs);
+    const int32_t pause = have_ ? (int32_t)(nowMs - freeMs_) - (int32_t)(own ? 0 : kPollMs) + (int32_t)kLateMs : 0;
+    int32_t guests = kGuestSlotMs;   // its turn is over so long after the last exchange
+    for (const Place& p : ring_)
+        if (p.net && in(p, nowMs) && steps(p.net) < steps(0)) guests += kSlotMs;
     for (Place& p : ring_) {
         if (!p.net) {
-            if (room) p.leftMs = from, p.heard = true;
+            if (pause >= guests && in(p, nowMs)) p.leftMs = from, p.heard = true;
             continue;
         }
         if (!have_ || p.net == net || steps(p.net) >= steps(net) || !in(p, nowMs)) continue;
-        if (net == last_) continue;   // again, which nobody had to wait for
+        if (net == last_ && pause < (int32_t)kSlotMs) continue;   // again at once: nobody had a turn in between
         if (p.skipped < 255) ++p.skipped;
         p.leftMs = from;
     }
     Place& p = place(net, nowMs);
     p.own = own;
-    // Its own has no place before the first answer: until then nobody else may have heard it.
-    if (!own) p.again = there(p, nowMs), p.heard = true;
-    if (!own || there(p, nowMs)) p.heardMs = nowMs;
+    // Its own has no place but from an answer: else perhaps nobody has heard it.
+    if (!own) p.again = there(p, nowMs), p.heard = true, p.heardMs = nowMs;
     p.skipped = 0;
     p.asked = false;
     if (!have_) sinceMs_ = nowMs;
@@ -126,7 +128,8 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
     unsigned rank = 1;
     for (const Place& p : ring_) {
         rank += there(p, nowMs) && p.net < net;
-        if (p.net == net && !there(p, nowMs)) {   // a guest tosses instead, and the others leave it the time
+        if (p.net == net && !there(p, nowMs)) {   // a guest waits for its turn instead, and the others leave it the time
+            letGo_ = rnd() % (lost_ < kTakes ? lost_ : kTakes);
             extraMs_ = 0;
             return;
         }
@@ -180,7 +183,7 @@ bool Turns::mine(uint16_t net, uint32_t nowMs) {
     // a while after it guests have their turns, but not before it has an
     // answer again, or a poor link would be poorer still.
     const bool met = anyLost_ && nowMs - lostMs_ < kMetMs;
-    if (alone && (lost_ || !met || !in(ring_[0], nowMs))) return next == &me;
+    if (alone && (lost_ || !met || !in(ring_[0], nowMs) || since >= kGuestSlotMs)) return next == &me;
     if (place) {
         // The first of its own places whose turn it is and that has a use for it.
         const Place* turn = nullptr;
@@ -193,13 +196,20 @@ bool Turns::mine(uint16_t net, uint32_t nowMs) {
         return (lends ? guest : turn) == &me;
     }
     if (guest != &me) return false;
-    // A guest's turn is known by the one before it. From sets that offer none
-    // (older ones) it takes a turn, which costs a packet.
+    // A guest's turn is known by the one before it. One that is alone offers
+    // none (nor do older ones): then a turn is taken from it, which costs it a
+    // packet, and makes it offer one as soon as it has an answer again.
     const Place& turn = ring_[0];
-    const bool offered = turn.heard && nowMs - turn.leftMs < kNoOfferMs;
-    if (offered ? in(turn, nowMs) && turnOf(0, since, nowMs) : nowMs - sinceMs_ >= kNoOfferMs && since < kLateMs) {
-        // Two guests at once would meet each time.
-        if (nowMs - triedMs_ > kLateMs) try_ = rnd() % (!offered ? 8 : lost_ < 4 ? 2 + lost_ / 2 : 4) == 0;
+    const uint32_t quietMs = kNoOfferMs + others(nowMs) * kSlotMs;
+    const bool taken = lost_ && nowMs - lostMs_ < kGuestMs;
+    const bool offered = turn.heard && nowMs - turn.leftMs < quietMs;
+    if (offered || taken ? in(turn, nowMs) && turnOf(0, since, nowMs) : nowMs - sinceMs_ >= quietMs && since < kLateMs) {
+        // Two guests at once would meet each time: after the second lost one
+        // each lets some turns go by.
+        if (nowMs - triedMs_ > kLateMs) {
+            try_ = offered || taken ? !letGo_ : rnd() % kTakes == 0;
+            if (letGo_ && (offered || taken)) --letGo_;
+        }
         triedMs_ = nowMs;
         if (try_) return true;
     }

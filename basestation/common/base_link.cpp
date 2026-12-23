@@ -66,14 +66,14 @@ void Link::setModulation(const air::Modulation& m) {
     mod_ = m;
     uint32_t maxAirMs = air::airtimeUs(m, gate::kLongestReply + (paired() ? seal::kTagBytes : 0)) / 1000 + 1;
     replyWaitMs_ = maxAirMs + kReplyTurnMs;
-    turns_->replyWait(replyWaitMs_);
+    turns().replyWait(replyWaitMs_);
     linkLostMs_ = 4 * (2 * maxAirMs + kReplyTurnMs) > kLinkLostMs ? 4 * (2 * maxAirMs + kReplyTurnMs) : kLinkLostMs;
 }
 
 void Link::pair(const seal::Pair& p, seal::Random random) {
     seal_.pair(p, random);
     forgetTimer();
-    turns_->forget(place_);
+    turns().forget(place_);
     place_ = p.net;
     setModulation(mod_);   // the replies are longer
 }
@@ -86,14 +86,14 @@ void Link::forgetTimer() {
     boot_ = 0;
     haveStatus_ = haveOffset_ = false;
     awaiting_ = false;
-    turns_->dropped(place_);
+    turns().dropped(place_);
     silent_ = 0;
 }
 
 void Link::unpair() {
     seal_.unpair();
     forgetTimer();
-    turns_->forget(place_);
+    turns().forget(place_);
     place_ = net_;
     resync_ = helloNow_ = false;
     setModulation(mod_);
@@ -105,7 +105,7 @@ void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
     if (n < lorapkt::kHeader + 2 || data[0] != lorapkt::kMagic || (!paired() && data[1] != seal::kVersion)) return;
     const uint16_t net = (uint16_t)(data[lorapkt::kHeader] | data[lorapkt::kHeader + 1] << 8);
     if (net == place_) return;   // this pair's own, said again by somebody
-    turns_->heard(net, data[2] == lorapkt::kTypeGatePoll || data[2] == lorapkt::kTypeHello, nowMs);
+    turns().heard(net, data[2] == lorapkt::kTypeGatePoll || data[2] == lorapkt::kTypeHello, nowMs);
 }
 
 size_t Link::close(uint8_t* packet, size_t n, size_t cap) {
@@ -148,10 +148,10 @@ void Link::lostPoll(uint32_t nowMs) {
     awaiting_ = false;
     endMs_ = nowMs;
     ++silent_;
-    turns_->ended(place_, false, nowMs);
+    turns().ended(place_, false, nowMs);
     // Two that search at the same pace would meet each time.
-    const unsigned places = turns_->places(nowMs);
-    searchMs_ = places ? kSearchGapMs + random() % (places * kSearchGapMs) : kSearchGapMs * 7 / 8 + random() % (kSearchGapMs / 4);
+    const unsigned places = turns().places(nowMs);
+    searchMs_ = places ? kSearchGapMs + random() % (places * kSearchGapMs) : kSearchGapMs / 2 + random() % kSearchGapMs;
     ++lost_;
     lossBits_ = (lossBits_ << 1) | 1;
     if (lossSeen_ < 32) ++lossSeen_;
@@ -384,7 +384,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     nowMs = latest(nowMs);
     if (paused_) {
         awaiting_ = false;
-        turns_->dropped(place_);
+        turns().dropped(place_);
         return 0;
     }
     if (awaiting_) {
@@ -400,21 +400,25 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     // sent may have been carried out, its answer lost: it is not sent again,
     // and the next reply tells. The page is told that it failed if none
     // comes for kDoubtMs, and that is taken back if it had not.
-    for (unsigned i = cmdCount_; i--;) {
+    for (unsigned i = 0; i < cmdCount_;) {
         const uint32_t age = nowMs - cmds_[i].queuedMs;
-        if (age <= cmds_[i].lifeMs) continue;
-        if (!cmds_[i].seq) giveUp(i);
-        else if (age - cmds_[i].lifeMs > kDoubtMs) tellFailed(cmds_[i]);
+        const bool over = age > cmds_[i].lifeMs;
+        if (over && !cmds_[i].seq) {
+            giveUp(i);
+            continue;
+        }
+        if (over && age - cmds_[i].lifeMs > kDoubtMs) tellFailed(cmds_[i]);
+        ++i;
     }
 
     // The next poll as soon as the last is answered or given up; slower
     // while idle (a command still at once), and while no timer answers.
-    const unsigned others = turns_->others(nowMs);
+    const unsigned others = turns().others(nowMs);
     const uint32_t gap = resync_ || helloNow_ || (others && silent_ && silent_ < kAskInTurn) ? kPollGapMs
                          : !linkUp(nowMs) ? (seeking_ ? kSeekGapMs : searchMs_)
                          : busy(nowMs) || cmdCount_ ? kPollGapMs : kIdleGapMs + others * kCrowdMs;
     if (polls_ && nowMs - endMs_ < gap) return 0;
-    if (!turns_->mine(place_, nowMs)) return 0;
+    if (!turns().mine(place_, nowMs)) return 0;
 
     auto sent = [&](size_t n) {
         awaiting_ = true;
@@ -422,7 +426,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         if (polls_) cycleMs_ = nowMs - sentMs_;
         sentMs_ = nowMs;
         ++polls_;
-        turns_->sent(place_, nowMs);
+        turns().sent(place_, nowMs);
         helloNow_ = false;
         return n;
     };
@@ -522,7 +526,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         if (got == seal::Base::Got::Session) {   // the timer answered the hello
             awaiting_ = false;
             endMs_ = nowMs;
-            turns_->ended(place_, true, nowMs);
+            turns().ended(place_, true, nowMs);
             silent_ = 0;
             // It may have started again without a word of it: a command that
             // it has carried out since would get a new number then, and be
@@ -533,7 +537,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         if (got == seal::Base::Got::Ask) {   // it started again: a hello now
             awaiting_ = false;
             endMs_ = nowMs;
-            turns_->ended(place_, true, nowMs);
+            turns().ended(place_, true, nowMs);
             silent_ = 0;
             helloNow_ = true;
             return;
@@ -546,7 +550,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_)
         return hearOthers(data, n, nowMs);
     silent_ = 0;
-    turns_->ended(place_, true, nowMs);
+    turns().ended(place_, true, nowMs);
     if (awaiting_) {
         lossBits_ <<= 1;
         if (lossSeen_ < 32) ++lossSeen_;
@@ -621,8 +625,10 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         Cmd done = cmds_[0];
         popCommand();
         unsigned kind = done.page ? kindOf(done.cmd, done.args) : 0;
-        if (kind) failed_[kind] = Failed();   // a refusal comes in the status after it
-        if (done.told) ++cmdLate_;
+        if (kind) {
+            failed_[kind] = Failed();   // a refusal comes in the status after it
+            cmdLate_ += done.told;
+        }
         done_[doneNext_] = {done.seq, (uint8_t)kind};
         doneNext_ = (doneNext_ + 1) % kDone;
         if (done.cmd == gate::kCmdSetSlot) {   // read the seats back, once after the last change waiting
@@ -663,7 +669,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         resting_ = hw::Opt<bool>();
         if (r.haveRefused) resting_.set(r.resting);
         olderKept_ = r.olderKept;
-        turns_->told(place_, r.neighbours);
+        turns().told(place_, r.neighbours);
         haveStatus_ = true;
         haveLevels_ = r.haveLevels;
         havePower_ = r.havePower;
@@ -755,7 +761,10 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.argLen = n;
     if (n) memcpy(q.args, args, n);
     q.queuedMs = nowMs;
-    const uint32_t expire = c == gate::kCmdRaceStart || c == gate::kCmdUnpair || gate::otaCmd(c) ? kCmdExpireMs : kCmdPatienceMs;
+    // The link's own reads are asked again anyway, and would hold up the rest.
+    // Unlocking lets others in, so not late either.
+    const bool reads = c == gate::kCmdGetSlots || c == gate::kCmdGetRace || c == gate::kCmdGetDetect || c == gate::kCmdGetFind;
+    const uint32_t expire = reads || c == gate::kCmdRaceStart || c == gate::kCmdUnpair || c == gate::kCmdUnlock || gate::otaCmd(c) ? kCmdExpireMs : kCmdPatienceMs;
     q.lifeMs = leftMs < expire ? leftMs : expire;
     q.page = page;
     q.told = false;

@@ -72,7 +72,7 @@ static void testPassesArriveOnceInOrder() {
     a.run(1000);
     CHECK(a.link.passCount() == 5 && !a.link.linkUp(a.now + 2000));
     a.loseDown = false;
-    a.run(500);
+    a.run(1000);   // after a lost poll there is a turn for a guest once
     CHECK(a.link.passCount() == 7 && a.link.pass(7)->pass.id == 7 && t.station.waiting() == 0);
     std::string s = a.api("GET", "/api/state", "since=5");
     CHECK(has(s, "\"passes\":[{\"n\":6,\"boot\":7,\"id\":6,\"seat\":2,\"ms\":70000,\"peak\":800},{\"n\":7,"));
@@ -92,7 +92,7 @@ static void testCommandsOnceWithLoss() {
     a.loseDown = true;
     a.run(600);
     a.loseDown = false;
-    a.run(400);
+    a.run(1000);   // after a lost poll there is a turn for a guest once
     CHECK(t.starts == 1 && t.lastDelay == 3000 && a.link.pendingCommands() == 0);
     std::string s = a.api("GET", "/api/state", "");
     CHECK(has(s, "\"race\":2") && has(s, "\"pending\":0"));
@@ -114,10 +114,32 @@ static void testCommandExpires() {
     a.loseUp = true;   // the timer hears nothing
     a.api("POST", "/api/cmd", "cmd=start");
     a.run(base::kCmdExpireMs + 500);
+    // Sent, but perhaps only the answers were lost: the next one tells.
+    CHECK(a.link.failedCommands() == 0 && has(a.api("GET", "/api/state", ""), "\"what\":\"the race start\",\"ms\":5500,\"sending\":false}"));
     a.loseUp = false;
-    a.run(500);
+    a.run(2000);
     CHECK(t.starts == 0 && a.link.failedCommands() == 1 && a.link.pendingCommands() == 0);
     CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm the race start\""));
+}
+
+// Carried out, but every answer lost for longer than a command may take: it
+// is told as failed, and taken back when the timer answers again.
+static void testDoneAfterAll() {
+    Timer t(12);
+    Air a(&t);
+    a.run(1500);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"failed\":0,\"late\":0,\"waiting\":null,\"error\":null"));
+    a.loseDown = true;
+    a.api("POST", "/api/cmd", "cmd=start");
+    a.run(1000);
+    CHECK(t.starts == 1 && has(a.api("GET", "/api/state", ""), "\"what\":\"the race start\",\"ms\":1000,\"sending\":true}"));
+    a.run(base::kCmdExpireMs + base::kDoubtMs);
+    CHECK(a.link.failedCommands() == 1 && !a.link.waits(gate::kCmdRaceStart));
+    CHECK(has(a.api("GET", "/api/state", ""), "\"waiting\":null,\"error\":\"the timer did not confirm the race start\""));
+    a.loseDown = false;
+    a.run(3000);
+    CHECK(t.starts == 1 && a.link.failedCommands() == 1 && a.link.lateCommands() == 1);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"failed\":1,\"late\":1,\"waiting\":null,\"error\":null"));
 }
 
 // A start with a last moment (by): none after it, wherever it was held up.
@@ -941,7 +963,7 @@ static void testLostCommand() {
     a.run(1500);
     a.loseUp = true;   // the timer hears nothing
     CHECK(has(a.api("POST", "/api/cmd", "cmd=session"), "\"ok\":true"));
-    a.run(base::kCmdExpireMs + 1000);
+    a.run(base::kCmdPatienceMs + 1000);
     a.loseUp = false;
     t.session.start(t.state.nowMs, 0);   // a change: the link reads the session again
     t.session.step(t.state.nowMs, 0, false);
@@ -1803,10 +1825,10 @@ static void testEveryLostCommand() {
     a.loseUp = true;
     CHECK(has(a.api("POST", "/api/cmd", "cmd=slot&seat=2&on=1&mhz=5800&t=900"), "\"ok\":true"));
     CHECK(has(a.api("POST", "/api/cmd", "cmd=saving&rest=0&rest_min=20&looks_per_s=4&eth_off=0&gps_sleep=0"), "\"ok\":true"));
-    a.run(base::kCmdExpireMs + 1000);
+    a.run(base::kCmdPatienceMs + 1000);
     a.loseUp = false;
-    a.run(2500);
-    CHECK(has(a.api("GET", "/api/state", ""), "\"failed\":2,\"error\":\"the timer did not confirm the power saving settings\""));
+    a.run(2500);   // the seat's was sent, so it is told last, once an answer shows that it was not carried out
+    CHECK(has(a.api("GET", "/api/state", ""), "\"failed\":2,\"late\":0,\"waiting\":null,\"error\":\"the timer did not confirm the change of seat 3\""));
     a.api("POST", "/api/cmd", "cmd=saving&rest=0&rest_min=20&looks_per_s=4&eth_off=0&gps_sleep=0");
     a.api("POST", "/api/cmd", "cmd=slot&seat=4&on=1&mhz=5820&t=900");
     a.run(2500);
@@ -1826,6 +1848,7 @@ int main() {
     testPassesArriveOnceInOrder();
     testCommandsOnceWithLoss();
     testCommandExpires();
+    testDoneAfterAll();
     testStartBy();
     testStopOfRound();
     testTimerRestart();

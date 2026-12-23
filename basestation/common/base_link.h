@@ -109,7 +109,7 @@ constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
-constexpr uint32_t kCmdPatienceMs = 15000;   // others may come late, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)
+constexpr uint32_t kCmdPatienceMs = 15000;   // a page's other commands, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)
 constexpr uint32_t kDoubtMs = 5000;      // so long the page waits to hear whether one that was sent was carried out
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
@@ -181,7 +181,7 @@ public:
         }
         awaiting_ = false;
         endMs_ = nowMs;
-        turns_->ended(place_, false, nowMs);
+        turns().ended(place_, false, nowMs);
         ++sendFails_;
     }
     // Whether that command still waits for the timer, and has not been told as
@@ -215,7 +215,7 @@ public:
     // Several timers on one radio: their links share one ring of turns, made
     // before they are paired.
     void share(Turns& t) {
-        turns_ = &t;
+        shared_ = &t;
         setModulation(mod_);
     }
     // This base station's LapRF client (laprf_gate.h): whether one is
@@ -270,7 +270,7 @@ public:
     // For tests and logs.
     bool linkUp(uint32_t nowMs) const {
         bool idle = lastReplyIdle_ || !busy(nowMs);
-        const uint32_t others = turns_->places(nowMs);
+        const uint32_t others = turns().places(nowMs);
         return replies_ && nowMs - lastReplyMs_ < linkLostMs_ + others * kPlaceMs + (idle ? 4 * (kIdleGapMs + others * kCrowdMs) : 0);
     }
     // The timer answered within the last ms, whether or not the link counts as up.
@@ -377,7 +377,9 @@ private:
     unsigned silent_ = 0;    // polls lost in a row
     uint32_t searchMs_ = kSearchGapMs;  // the gap while it searches: random, and longer beside others
     Turns own_;
-    Turns* turns_ = &own_;
+    Turns* shared_ = nullptr;   // instead of its own
+    Turns& turns() { return shared_ ? *shared_ : own_; }
+    const Turns& turns() const { return shared_ ? *shared_ : own_; }
     void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);
     bool helloNow_ = false;  // the timer asked for one
     bool resync_ = false;    // a new session: no command until a reply tells the timer's last command number
