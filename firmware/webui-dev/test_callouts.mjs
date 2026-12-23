@@ -333,7 +333,7 @@ const TESTS = {
     await u.mock("laprf?client=0&race=0"); await until("its own button", () => u.t.js("/^Update dongle to 9.0.0/.test($('upbtns').textContent) && !$('upbtns').querySelector('.btn').disabled"));
   },
   async "Update both: an older dongle gets its image after the timer"() {
-    const u = await updater("older"); await u.mock("station?beside=0"); await u.t.js("stn = null"); await until("an older one", () => u.t.js("stn?.firmware && !stn.firmware.beside")); await u.press();
+    const u = await updater("older"); await u.mock("station?beside=0"); await until("an older one", () => u.t.js("stn?.firmware && (!stn.firmware.beside || (stn = null, false))")); await u.press();
     await until("the timer is on trial", async () => (await u.ota()).step === "confirm", 30000); await sleep(1000); same("nothing sent meanwhile", await u.t.js("[ahead, besidePct, fwChain.beside ?? null]"), [null, null, null]); await u.both();
   },
   async "Updated: said once the timer has answered with its new firmware for three seconds, and taken back if it does not hold"() {
@@ -968,16 +968,28 @@ const TESTS = {
     await set("scene=pending&older=0"); await until("the card", async () => /may have been added/.test(await text())); same("idle", (await pair()).step, "idle"); await press("again"); await until("added", async () => (await pair()).pending === null && (await pair()).timers.length === 2);
     await set("scene=one&fail=adding&why=the+pair+could+not+be+stored&find_s=1"); await press("search"); await press("blink", "0C0C0C0C"); await said("Same on the timer?"); await press("add"); await said("The timer did not say yes"); same("why it was not stored", /The pair could not be stored/.test(await t.js(`document.querySelector("#pair .mid").textContent`)), true); await t.js("closePair()"); await until("the same card", async () => /may have been added/.test(await text()));
   },
+  async "passes: while a dongle that has started again still reads the older ones, none is called lost"() {
+    let t; const i = serve("--gate"), path = "?mode=race&quiet", was = await open("older", {mock: i, path}), sub = () => t.js(`[$("lbsub").textContent, !!$("lbsub").querySelector(".cut")]`), n = () => t.js("passesFrom(0).length");
+    await until("the race", () => was.js("!!st.race")); await was.js(`command("cmd=start&delay=0")`); await until("a round with laps", () => was.js(`session().rounds.some(r => passesFrom(r.start).length > 8)`), 60000); const had = await was.js("passesFrom(0).length");
+    // A phone that opens the page for the first time: it has no passes of its own.
+    await fetch(`http://127.0.0.1:${MOCK + i}/mock/station?restart=1&reading=0&older_s=8`, {method: "POST"}); t = await open("older2", {mock: i, path});
+    await until("said as it is", async () => /^Earlier passes are still being read/.test((await sub())[0])); same("nothing lost, and fewer than before", [(await sub())[1], await n() < had], [false, true]);
+    await until("all of them", async () => await n() >= had); await until("nothing said", async () => !/Earlier|did not reach/.test((await sub())[0]));
+    // Read to the end, and some are gone for good.
+    await t.js(`{ const real = api; api = async (path, ...a) => { const r = await real(path, ...a); if (/state/.test(path) && window.OLDER != null) r.older_coming = OLDER; return r; }; window.OLDER = true; }`); await until("being read", () => t.js("st.older_coming === true")); await t.js(`passes.splice(passes.indexOf(passesFrom(shownRound(session()).start)[2]), 2); gapsOf = null; renderTiming()`);
+    same("not yet", await sub().then(([text, cut]) => [/^Earlier passes/.test(text), cut]), [true, false]); await t.js("OLDER = false"); await until("then said", async () => (await sub())[1]);
+  },
   async "pairing: a timer that is held already is paired again only after its old key is given up, and none past one that is pending"() {
     const {t, pair, set, said, press} = await tied("again", "again", "find_s=2"), text = () => t.js(`$("mytimers").textContent`), sent = async () => (await pair()).mock.map(x => [x.do, x.alone, x.id].filter(Boolean).join(" "));
     // Borrowed last week, and open for a loan again: one press.
     await press("search"); await until("said before the press", async () => /Ready to borrow again. The old loan here is gone then/.test(await text())); await press("renew", "77E0A102"); await said("Same on the timer?");
-    same("forgotten, found, then blinked", await sent(), ["find", "forget 1 77E0A102", "find", "blink 77E0A102"]); await press("add"); await until("borrowed", async () => (await pair()).step === "added"); same("one of it", (await pair()).timers.map(x => x.id), ["1A2B3C4D", "77E0A102"]); await t.js("closePair()");
+    same("forgotten, found, then blinked", await sent(), ["find", "forget 1 77E0A102", "find", "blink 77E0A102"]); await press("add"); await until("borrowed", async () => (await pair()).step === "added"); same("one of it", (await pair()).timers.map(x => x.id), ["1A2B3C4D", "77E0A102"]);
+    await until("the page knows", () => t.js(`!!tieOf("77E0A102")`)); await t.js("closePair()"); same("closed as it was added: at the timers, not in the search", await t.js("tieSub"), "");
     // Its own, which is heard as free: that may be somebody else's word, so it is asked first.
     await set("scene=freed&find_s=2"); await until("the list", async () => (await pair()).timers.length === 1 && /Kept|Owner/.test(await text())); await press("search"); await press("anew", "1A2B3C4D"); await until("asked", async () => /Its old key here is gone after that/.test(await text())); same("nothing yet", (await sent()).includes("forget 1 1A2B3C4D"), false);
     await press("unsure"); same("still held", (await pair()).timers.length, 1); await press("anew", "1A2B3C4D"); await press("yes"); await said("Same on the timer?"); await press("no"); await t.js("closePair()"); await press("home");
     // The dongle's own word, where the page did not know it: back to the list with the way on.
-    await set("scene=freed&find_s=2"); await until("its own", async () => (await pair()).timers.length === 1 && t.js("ties.timers.length === 1")); await press("search"); await until("found", () => t.js("tieFound().some(f => f.id === '1A2B3C4D')")); await t.js(`TIE.blink("1A2B3C4D")`); await until("the list again", () => t.js(`!$("pair") && !!document.querySelector("[data-tie=anew]")`)); await press("home");
+    await set("scene=freed&find_s=2"); await until("its own", async () => (await pair()).timers.length === 1 && t.js("ties.timers.length === 1")); await press("search"); await until("found", () => t.js("tieFound().some(f => f.id === '1A2B3C4D')")); const blinks = async () => (await sent()).filter(x => x === "blink 1A2B3C4D").length, before = await blinks(); await t.js(`TIE.blink("1A2B3C4D")`); await until("refused", async () => await blinks() > before); await until("the list again", () => t.js(`!$("pair") && !!document.querySelector("[data-tie=anew]")`)); await press("home");
     // One that is pending: only it, until it is added or given up.
     await set("scene=pending&find_s=2"); await until("the card", async () => /may have been added/.test(await text())); same("no other way", await t.js(`document.querySelectorAll("[data-tie=search],[data-tie=first]").length`), 0);
     await t.js("seekTimers()"); await until("also in the list", () => t.js(`tieFound().length > 1 && /may have been added/.test($("mytimers").textContent)`)); same("no Blink", await t.js(`document.querySelectorAll("[data-tie=blink]").length`), 0); await press("giveup"); await press("yes"); await press("blink", "0C0C0C0C"); await said("Same on the timer?"); await t.js("closePair()"); await press("home");

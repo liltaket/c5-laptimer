@@ -1312,7 +1312,7 @@ async function checkPage(tries = 3) {
   catch (e) { console.warn(e); if (tries > 1) setTimeout(checkPage, 5000, tries - 1); }
 }
 async function refresh() {
-  const readWas = reading, first = !st, whose = follows;
+  const readWas = reading, first = !st, whose = follows, older = st?.older_coming;
   try {
     let s = await api(`/api/state?since=${next}`);
     if (s.run === run && whose !== follows) return;
@@ -1346,7 +1346,7 @@ async function refresh() {
     noteRounds(); keepSession(); giveBackMins();
     if (performance.now() - clockAt > CLOCK_EVERY_MS && !updating()) giveTime();
     if (gog !== null) syncGog(); else if (performance.now() > gogWait) askGog();
-    if (back) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
+    if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh);
   } catch (e) { if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
@@ -2585,8 +2585,8 @@ function renderTiming() {
   morph($("cols"), (sess ? ["", "Pilot", rankName, f.rank === "best" ? "Laps" : "Best lap", "Rounds", "Gap"] : ["", "Pilot", "This lap", "Last lap", "Best", "Average", "Total", "Gap"]).map(h => `<span>${h}</span>`).join(""));
   $("lbh").textContent = sess ? "Session" : rd ? roundName(rd, S) : "Leaderboard";
   const sub = sess ? RANK_SAY[f.rank] : rd ? `${cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`)}. ${rd.end_by === "laps" ? "Placed by who gets there first." : "Placed by laps, then by who got there first."}` : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "", off = !sess && !S.local && discarded(rd);
-  const cut = sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r) && isShort(r)) : rd && Number.isFinite(rd.start) && isShort(rd) ? [rd] : [];
-  morph($("lbsub"), `${cut.length ? `<b class="cut">${sess ? `Round ${cut.map(r => r.n).join(", ")}: some` : "Some"} passes did not reach this page, so laps may be too few.</b> ` : ""}${sess && lostRounds(S) ? `<b class="cut">${lostSayRounds(S)}</b> ` : ""}${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && !S.local && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
+  const cut = sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r) && isShort(r)) : rd && Number.isFinite(rd.start) && isShort(rd) ? [rd] : [], coming = !S.local && st?.older_coming && cut.some(r => r.short == null);   // coming: the dongle has started again and has the newest passes, so far
+  morph($("lbsub"), `${coming ? "Earlier passes are still being read. " : cut.length ? `<b class="cut">${sess ? `Round ${cut.map(r => r.n).join(", ")}: some` : "Some"} passes did not reach this page, so laps may be too few.</b> ` : ""}${sess && lostRounds(S) ? `<b class="cut">${lostSayRounds(S)}</b> ` : ""}${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && !S.local && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
   morph($("rtabs"), roundTabs(S));
   const tabs = $("rtabs").firstElementChild;   // many rounds scroll; the newest is in view
   if (tabs && tabs.dataset.n !== String(S.rounds.length)) { tabs.dataset.n = S.rounds.length; tabs.scrollLeft = tabs.scrollWidth; }
@@ -4903,7 +4903,7 @@ function drawTies() {
     <div class="addrow">${tieFar() ? `<p class="note" style="margin:0">To add or change a timer, plug the dongle into a computer and open this page there.</p>` : T.length >= 8 ? `<p class="note" style="margin:0">Eight timers is the most.</p>` : !ties.pending && (T.length || ties.damaged) ? tieBtn("Add timer", "search", "", {off}) : ""}${tieHeld() && !tieFar() ? `<p class="note" style="margin:0">${flying() ? "Not while the simulator is on." : updating() ? "Not during an update." : "Not during a round."}</p>` : ""}</div>`);
 }
 async function seekTimers() { tieSub = "search"; tieHow = ""; tieSure = tieEdit = null; heardBefore = !!st?.link?.up && !inUse(); drawTies(); await tieDo("do=find"); }
-function endSeek() { tieSub = ""; if (tieStep() === "finding") tieDo("do=cancel"); drawTies(); }   // the link waits for the search
+function endSeek() { ++pairRun; tieSub = ""; if (tieStep() === "finding") tieDo("do=cancel"); drawTies(); }   // the link waits for the search, and no card opens after it
 
 // The timer's own page.
 const TONES = {red: ["Red", "#F0352B"], yellow: ["Yellow", "#FFC21A"], blue: ["Blue", "#2A66FF"], white: ["White", "#F6F9FF"]};   // as they look, not as the lights are driven
@@ -4949,8 +4949,8 @@ async function openPair(id, from) {
   o.querySelector(".go").focus({preventScroll: true});
 }
 function closePair() {   // a pair being added goes on without the page
-  ++pairRun; if (!$("pair")) return; $("pair").remove(); if (ties?.pending) tieSub = ""; drawTies();   // what became of it stands above the list
-  if (/finding|exchanging|row/.test(tieStep())) tieDo("do=cancel");
+  ++pairRun; const o = $("pair"); if (!o) return; o.remove(); if (o.sent || ties?.pending || o.timer && tieOf(o.timer)) tieSub = ""; drawTies();   // what became of it stands with the timers, not in the search
+  if (!o.sent && /finding|exchanging|row/.test(tieStep())) tieDo("do=cancel");
 }
 // What stays stays where it is, and what is between grows or shrinks. no: [text, what it does].
 function pairSay(title, go, act, {mid = "", no, off} = {}) {
@@ -4982,7 +4982,7 @@ function pairAsk(note) {   // step 1
 }
 const pairWhy = () => ties.why ? `${cap(ties.why)}.` : "The timer does not answer.";
 async function pairBlink() {   // step 2: the keys are exchanged, then both ends show the colours
-  const r = ++pairRun, o = $("pair"), s = stage(), from = o.from; s.className = "stage busy"; pairWait();
+  const r = ++pairRun, o = $("pair"), s = stage(), from = o.from; o.sent = false; s.className = "stage busy"; pairWait();
   if (!await tieDo(`do=blink&id=${o.timer}`)) {
     if (!pairLive(r)) return; if (!tieOf(o.timer) && !ties.pending) return pairAsk();
     closePair(); await toTimers(); if (tieOf(o.timer) && !ties.pending) tieSub = "search"; return drawTies();   // held already, or another one pending: the way on is there
@@ -5024,7 +5024,7 @@ async function pairWatch(r) {
   }
 }
 async function pairAdd() {
-  let r = pairRun; pairWait("Adding…"); document.querySelector("#pair .ghost").disabled = true;
+  let r = pairRun; $("pair").sent = true; pairWait("Adding…"); document.querySelector("#pair .ghost").disabled = true;
   const again = tieStep() !== "row"; if (again) { r = ++pairRun; stage().className = "stage busy"; }
   const good = await tieDo("do=add"), g = document.querySelector("#pair .ghost"); if (g) g.disabled = false; if (!pairLive(r)) return;
   if (again) good ? pairWatch(r) : pairSay("The timer did not say yes", "Add again", "add", {no: ["Give up", "giveup"]});

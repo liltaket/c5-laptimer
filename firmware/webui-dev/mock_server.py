@@ -55,6 +55,7 @@ that does not say, and cannot be restarted from here) and passes it had to drop:
     curl -X POST 'http://localhost:8081/mock/station?upload_s=20' # an upload takes 20 s, and nothing else is answered then
     curl -X POST 'http://localhost:8081/mock/station?restart=1'   # it restarted: 1 s of "reading the race", its passes numbered anew
     curl -X POST 'http://localhost:8081/mock/station?restart=1&reading=3000&null=1'   # for 3 s, with race: null as older ones answer
+    curl -X POST 'http://localhost:8081/mock/station?restart=1&older_s=5'   # it has the newest four passes, and the older ones after 5 s
     curl -X POST 'http://localhost:8081/mock/station?version=0.1.0-alpha.4%2Bgate&id=...'   # runs that build
     # after its own update, seconds until its modem answers, the timer is heard, the race is read and GitHub is in reach:
     curl -X POST 'http://localhost:8081/mock/station?modem_s=1.5&heard_s=4&race_s=5&github_s=6'
@@ -319,6 +320,7 @@ class Board:
         self.old_race = False
         self.reading = (0.0, False)         # a base station that restarted: until when it reads the race, and whether it says null
         self.first_n = 1       # gate: the pass its number 1 is
+        self.older = None      # gate: (when the older passes are read, the first of them)
         self.name = "001"
         self.drop = 256
         self.min_lap = MIN_LAP_MS
@@ -418,11 +420,15 @@ class Board:
         return 200, {**({} if f is None else {"ok": True}), "run": run, "now": self.now_ms(), "utc": t["utc"], "from": t["utc_from"],
                      "error_ms": 200 if t["utc"] else None, "tz": w["tz"], "mock": w["asked"][-20:]}
 
-    def restart_station(self, reading_ms=1000, null=False):
-        """The base station starts again: it reads the race, and numbers the passes the timer keeps from 1."""
+    def restart_station(self, reading_ms=1000, null=False, older_s=0):
+        """The base station starts again: it reads the race, and numbers the passes the timer keeps from 1. The newest
+        come first; once the older ones are read all are numbered anew."""
         self.base_run += 1
         self.reading = (time.monotonic() + reading_ms / 1000, null)
         self.first_n = self.passes[0]["id"] if self.passes else self.next_id
+        self.older = None
+        if older_s and len(self.passes) > 4:
+            self.older, self.first_n = (time.monotonic() + older_s, self.first_n), self.passes[-4]["id"]
         self.cmd_lost, self.cmd_error, self.cmd_failed, self.losing = None, None, 0, []
         self.cmd_late, self.cmd_waiting = 0, None
 
@@ -487,6 +493,8 @@ class Board:
         for x in [x for x in self.losing if time.monotonic() >= x[0]]:
             self.losing.remove(x)
             self.lost(*x[1:])
+        if self.older and time.monotonic() >= self.older[0]:
+            self.first_n, self.older, self.base_run = self.older[1], None, self.base_run + 1
         now = self.now_ms()
         self.polls += 5
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
@@ -514,6 +522,7 @@ class Board:
                            "sf": 10, "bw_khz": 406, "snr_floor": -15.0, "poll_ms": 2220 if self.idle else self.rng.randint(200, 350),
                            "modem": "c5-gate-modem 5 radio 0, 2482000 kHz, SF10 406 kHz wide, -8 dBm"}
             out["race_mode"] = not self.old_race
+            out["older_coming"] = self.older is not None
             out["timer"]["receiver_stopped"] = seats != 0 and self.scan_state != "scanning"
             out["timer"]["resting"] = self.resting
             if self.late and time.monotonic() < self.late[0] and out["timer"]["race"] == 1:
@@ -1008,7 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
             b.station_upload_s = float(q.get("upload_s", ["0"])[0])
             if q.get("restart", ["0"])[0] == "1":
                 with b.lock:
-                    b.restart_station(int(q.get("reading", ["1000"])[0]), q.get("null", ["0"])[0] == "1")
+                    b.restart_station(int(q.get("reading", ["1000"])[0]), q.get("null", ["0"])[0] == "1", float(q.get("older_s", ["0"])[0]))
             for k in self.ota.back_s:
                 if f"{k}_s" in q:
                     self.ota.back_s[k] = float(q[f"{k}_s"][0])
