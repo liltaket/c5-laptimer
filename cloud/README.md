@@ -8,7 +8,7 @@ pilot's browser, which has the timer's page open, sends the laps. Everything on 
 | `worker/` | The server: a Cloudflare Worker, and one Durable Object for each link |
 | `site/` | The pages: `/l` a live link, `/r` a pack report, `/h` a history, `/` what is kept |
 | `page/` | What the timer's page takes in: `share.js` sends, `view.js` says what to send |
-| `prototype/` | The timer's page over its mock with a Share button, and invented pilots |
+| `prototype/` | The timer's page over its mock, with a history put into it, and invented pilots |
 
 ```
 npm ci
@@ -61,8 +61,8 @@ comes with it, in the same commit: a test sees to that. The tests and the protot
 
 ## For the timer's page
 
-Put `page/share.js` (without `export`) and `page/view.js` inside the page's script. `prototype/share-ui.js` shows one way to
-use them.
+`web/index.html` has `page/share.js` (without `export`) and `shareView()` from `page/view.js` in its script, and a Share button that
+uses them. `const CLOUD = "";` there is the server's address: empty, there is no button. `prototype/history-ui.js` shows one way to use the rest.
 
 ```js
 const share = makeShare({base: "https://…", read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: draw});

@@ -1,5 +1,5 @@
 // The clickable prototype: the real server and friends' page (wrangler dev), the real timer page over a mocked timer
-// with a Share button put into it, and invented pilots. node prototype/run.mjs [address] [first port of two]
+// with a history put into it, and invented pilots. node prototype/run.mjs [address] [first port of two]
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -32,10 +32,16 @@ const report = `${CLOUD}/r#${packHash({name: "Ada", ch: "R1", c: 0, at: Date.now
 const read = f => readFileSync(new URL(f, import.meta.url), "utf8");
 const bare = js => js.replace(/^export /gm, "");
 const seed = JSON.stringify({profiles: [["ada", "Ada", 0], ["nils", "Nils", 1], ["kim", "Kim", 3], ["sam", "Samira", 6]].map(([id, name, seat]) => ({id, name, seat, here: true})), seatProfiles: ["ada", "nils", "", "kim", "", "", "sam", ""], names: ["Ada", "Nils", "Pilot 3", "Kim", "Pilot 5", "Pilot 6", "Samira", "Pilot 8"], callouts: {on: false}});
+// Coverage can be turned off: what the page asks the server for then fails, and nothing else does.
+const cover = `{ const real = fetch.bind(window); let on = true; window.fetch = (...a) => on || !String(a[0]).startsWith(${JSON.stringify(CLOUD)}) ? real(...a) : Promise.reject(new TypeError("no coverage"));
+addEventListener("DOMContentLoaded", () => { const b = document.body.appendChild(document.createElement("button")); b.className = "cov"; const say = () => { b.textContent = "Prototype: coverage " + (on ? "on" : "off"); }; say(); b.onclick = () => { on = !on; say(); if (on) dispatchEvent(new Event("online")); }; }); }`;
+const look = `.cov{position:fixed;right:14px;bottom:14px;z-index:60;height:40px;padding:0 14px;border:1px dashed var(--ink-3);border-radius:20px;background:var(--bg);font-size:13px;color:var(--ink-2)} @media (max-width:720px){.cov{bottom:calc(76px + env(safe-area-inset-bottom))}}`;
+/** The timer's page with its own live link, told the server's address, and the history, which it has no place for yet. */
 function pilotPage() {
-  const page = readFileSync(`${root}/../web/index.html`, "utf8"), end = page.lastIndexOf("}\n</script>");
-  if (end < 0) throw new Error("the timer's page has another end than expected");
-  return page.slice(0, end).replace("<script>", `<script>if (!localStorage.getItem("c5gate")) localStorage.setItem("c5gate", ${JSON.stringify(seed)});</script>\n<script>`) + `\nconst CLOUD = ${JSON.stringify(CLOUD)};\n${bare(read("../page/share.js"))}\n${bare(read("../page/view.js"))}\n${read("share-ui.js")}\n${read("history-ui.js")}\n` + page.slice(end);
+  const page = readFileSync(`${root}/../web/index.html`, "utf8"), end = page.lastIndexOf("}\n</script>"), parts = page.slice(0, end).split('const CLOUD = "";');
+  if (end < 0 || parts.length !== 2) throw new Error("the timer's page has another end, or another place for the server's address, than expected");
+  const history = `(() => {\n${bare(read("../page/share.js"))}\n${bare(read("../page/view.js"))}\n${read("history-ui.js")}\n})();\n`;
+  return parts.join(`const CLOUD = ${JSON.stringify(CLOUD)};`).replace("<script>", `<style>${look}</style><script>if (!localStorage.getItem("c5gate")) localStorage.setItem("c5gate", ${JSON.stringify(seed)});\n${cover}</script>\n<script>`) + `\n${history}` + page.slice(end);
 }
 http.createServer((req, res) => {
   const path = new URL(req.url, "http://x").pathname, send = (type, body) => { res.writeHead(200, {"Content-Type": type, "Cache-Control": "no-store"}); res.end(body); };

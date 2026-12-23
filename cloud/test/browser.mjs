@@ -22,9 +22,9 @@ async function part(nr, name, f) {
     const pilot = watch(await (await browser.newContext({viewport: {width: 1440, height: 900}})).newPage(), "pilot"); pages.push(pilot);
     await pilot.goto(`${home}/pilot`);
     const flying = () => until("the timer's page has laps", async () => +(await pilot.textContent("#p-laps")) >= 8);
-    await flying(); await pilot.click("#shr-b");
-    assert.match(await pilot.textContent("#shr-p"), /everyone on the timer by name/); assert.equal(await pilot.evaluate(() => localStorage.c5share ?? null), null);   // said before there is a link
-    await pilot.click('[data-shr="start"]');
+    await flying(); await pilot.click("#shr");
+    assert.match(await pilot.textContent("#shcard"), /everyone on the timer by name/); assert.equal(await pilot.evaluate(() => localStorage.c5share ?? null), null);   // said before there is a link
+    await pilot.click('[data-share="start"]');
     const url = await until("a link", () => pilot.evaluate(() => JSON.parse(localStorage.c5share || "{}").url));
     assert.match(url, new RegExp(`^${site}/l#[\\w-]{22}$`));
     const friend = watch(await (await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true})).newPage(), "friend"); pages.push(friend);
@@ -45,8 +45,9 @@ async function part(nr, name, f) {
 await Promise.all([
   part(0, "laps flown without coverage come afterwards", async ({pilot, friend, theirs, same}) => {
     assert.equal((await friend.textContent("#status")).trim(), "Live");
+    assert.equal((await friend.textContent("#status")).trim(), "Live"); const share = async () => { if (await pilot.locator("#shcard[hidden]").count()) await pilot.click("#shr"); return pilot.textContent("#shcard"); };
     await pilot.click(".cov"); await pilot.waitForTimeout(500); const before = await theirs();
-    await until("laps wait", async () => /Waiting for coverage/.test(await pilot.textContent("#shr-p")) && +(await pilot.textContent("#shr-p")).match(/(\d+) laps? kept/)?.[1] >= 2, 25000);
+    await until("laps wait", async () => /Waiting for coverage/.test(await share()) && +(await share()).match(/(\d+) laps? waits? here/)?.[1] >= 2, 25000);
     assert.deepEqual(await theirs(), before);
     await pilot.click(".cov"); await same("all laps are there");
   }),
@@ -63,21 +64,21 @@ await Promise.all([
     const evil = `<img src=x onerror="document.title='broken'">`;
     await pilot.evaluate(name => { const p = JSON.parse(localStorage.c5gate); p.names[1] = name; p.profiles[1].name = name; localStorage.c5gate = JSON.stringify(p); }, evil); await pilot.reload();
     await flying(); const shown = await pilot.evaluate(() => [...document.querySelectorAll(".t-head > b")].map(b => b.textContent).find(t => t.includes("<")));
-    assert.ok(shown); await until("the name", () => friend.evaluate(name => [...document.querySelectorAll(".who b")].some(b => b.textContent === name), shown.slice(0, 24).trim()));
+    assert.ok(shown); await until("the name", () => friend.evaluate(name => [...document.querySelectorAll(".who b")].some(b => b.textContent === name), shown.slice(0, 24).trim()), 30000);   // the page takes over from the one before the reload after LEASE_MS, 15 s
     assert.equal(await friend.evaluate(() => document.querySelectorAll("main img").length), 0); assert.notEqual(await friend.title(), "broken");
     assert.equal(await pilot.evaluate(() => JSON.parse(localStorage.c5share).url), url);
   }),
   part(4, "a history: kept on the dongle, opened in another computer, with a new key and a recovery link", async ({pilot, home, site}) => {
     const panel = p => p.locator("#hst-p"), h = (p, act) => p.locator(`[data-h="${act}"]`), laps = id => fetch(`${site}/api/history/${id.id}/look`, {method: "POST", body: JSON.stringify({key: id.key})}).then(r => r.json()).then(d => (d.sessions ?? []).flatMap(s => s.pilots.map(p => [p.name, s.track, p.runs.flat().length])));
     const dongle = () => fetch(`${home}/dongle`).then(r => r.json());
-    await h(pilot, "start").click(); await until("the key on the dongle", async () => (await dongle()).id);
+    await pilot.click("#hst-b"); await h(pilot, "start").click(); await until("the key on the dongle", async () => (await dongle()).id);
     const first = await dongle(), recovery = await pilot.inputValue("#hst-u"); assert.ok(!recovery.includes(first.key)); await h(pilot, "saved").click();
     assert.deepEqual(await laps(first), []);   // nobody is kept before somebody is chosen
     await pilot.locator('[data-h="who"][data-n="Ada"]').click(); await until("Ada's laps", async () => (await laps(first))[0]?.[2] >= 1);
     await pilot.selectOption("#hst-t", "+"); await pilot.fill("#hst-p [name=name]", "Backyard"); await pilot.keyboard.press("Enter"); await until("the track", async () => (await laps(first))[0]?.[1]);
     // Another computer, with the same dongle.
     const other = watch(await (await browser.newContext()).newPage(), "other"); await other.goto(`${home}/pilot`); await until("its laps", async () => +(await other.textContent("#p-laps")) >= 2);
-    await other.click("#shr-b"); await until("it asks first", async () => /This dongle has a history/.test(await panel(other).textContent())); assert.equal(await other.evaluate(() => JSON.parse(localStorage.c5history ?? "{}").id || ""), "");
+    await other.click("#hst-b"); await until("it asks first", async () => /This dongle has a history/.test(await panel(other).textContent())); assert.equal(await other.evaluate(() => JSON.parse(localStorage.c5history ?? "{}").id || ""), "");
     await h(other, "use").click(); await until("it knows the track", async () => /Backyard/.test(await panel(other).textContent()));
     assert.deepEqual([...new Set((await laps(first)).map(x => x[0]))], ["Ada"]);
     // A new key: the old one stops, and the first computer is told.
@@ -85,7 +86,7 @@ await Promise.all([
     await until("the old one stops", async () => (await fetch(`${site}/api/history/${first.id}/look`, {method: "POST", body: JSON.stringify({key: first.key})})).status === 403);
     // A friend's dongle in the first computer: nobody is kept there before somebody is chosen, and no track is brought along.
     const friends = await fetch(`${site}/api/history`, {method: "POST", body: JSON.stringify({v: 1})}).then(r => r.json()), ours = await dongle(), plug = d => fetch(`${home}/dongle`, {method: "POST", body: JSON.stringify(d)});
-    await plug({id: friends.id, key: friends.key}); await pilot.reload(); await pilot.click("#shr-b"); await until("another history", async () => /This dongle has a history/.test(await panel(pilot).textContent())); await h(pilot, "use").click();
+    await plug({id: friends.id, key: friends.key}); await pilot.reload(); await pilot.click("#hst-b"); await until("another history", async () => /This dongle has a history/.test(await panel(pilot).textContent())); await h(pilot, "use").click();
     await until("nobody is chosen", async () => /Choose whose laps to keep/.test(await panel(pilot).textContent())); await pilot.waitForTimeout(6000);
     assert.deepEqual(await laps(friends), []); assert.equal(await pilot.locator('[data-h="who"][aria-pressed="true"]').count(), 0); assert.doesNotMatch(await panel(pilot).textContent(), /Backyard/);
     // The friend deletes it, with laps waiting here: a new one can be started, and its key takes the dead one's place on the dongle.
@@ -108,20 +109,22 @@ await Promise.all([
     for (const p of [other, page]) await p.context().close();
   }),
   part(3, "a round with its laps; ended, still there to read; deleted", async ({pilot, friend, url, site}) => {
+    const opened = async () => { if (await pilot.locator("#shcard[hidden]").count()) await pilot.click("#shr"); };
     await pilot.click('[data-nav="race"]'); await pilot.locator('[data-act="start"]').first().click();
     await until("the round is on the friend's page", async () => /Round 1/.test(await friend.textContent("h1")), 25000);
     await until("with its laps", async () => (await friend.evaluate(() => [...document.querySelectorAll(".row .last")].filter(x => /\d/.test(x.textContent)).length)) >= 2, 40000);
-    if (!await pilot.locator(".shr.open").count()) await pilot.click("#shr-b");
-    await pilot.click('[data-shr="end"]'); await until("ended", async () => /^\s*Ended \d/.test(await friend.textContent("#status")));
+    await opened();
+    await pilot.click('[data-share="end"]'); await until("ended", async () => /^\s*Ended \d/.test(await friend.textContent("#status")));
     assert.ok((await friend.locator(".row").count()) >= 3);
     // Shared again: the first link is still there to read, and can still be deleted from here.
-    await pilot.click('[data-shr="start"]'); await until("a second link", () => pilot.evaluate(old => { const k = JSON.parse(localStorage.c5share); return k.step === "live" && k.url !== old; }, url));
+    await pilot.click('[data-share="start"]'); await until("a second link", () => pilot.evaluate(old => { const k = JSON.parse(localStorage.c5share); return k.step === "live" && k.url !== old; }, url));
     await friend.reload(); await until("the first is there", async () => /^\s*Ended \d/.test(await friend.textContent("#status")));
-    await until("told of", async () => /1 earlier link/.test(await pilot.textContent("#shr-p"))); await pilot.click('[data-shr="old"]'); await pilot.click('[data-shr="old"]');
-    await until("the first is deleted", () => pilot.evaluate(() => { const k = JSON.parse(localStorage.c5share); return k.step === "live" && !k.old.length; }));
+    await opened(); await pilot.click('[data-share="end"]');   // the card tells of earlier links when none is live
+    await until("told of", async () => /1 earlier link/.test(await pilot.textContent("#shcard"))); await pilot.click('[data-share="old"]'); await pilot.click('[data-share="old"]');
+    await until("the first is deleted", () => pilot.evaluate(() => { const k = JSON.parse(localStorage.c5share); return k.step === "ended" && !k.old.length; }));
     await friend.reload(); await until("gone", async () => /This link is gone/.test(await friend.textContent("main")));
-    if (!await pilot.locator(".shr.open").count()) await pilot.click("#shr-b");
-    await pilot.click('[data-shr="erase"]'); await pilot.click('[data-shr="erase"]'); await until("nothing is left here", () => pilot.evaluate(() => !localStorage.c5share));
+    await opened();
+    await pilot.click('[data-share="erase"]'); await pilot.click('[data-share="erase"]'); await until("nothing is left here", () => pilot.evaluate(() => !localStorage.c5share));
     // The widest name there is makes no page wider than the phone.
     const wide = String.fromCodePoint(0xFDFD).repeat(24), post = (path, body) => fetch(site + path, {method: "POST", body: JSON.stringify({v: 1, ...body})}).then(async r => { assert.ok(r.ok, `${path} ${r.status}`); return r.json(); }), now = Date.now();
     const set = {s: "a", kind: "practice", max: 60000, rounds: [], pilots: ["a", "b"].map((k, c) => ({k, name: wide + c, ch: "R1", c}))}, put = ["a", "b"].flatMap((p, c) => [1, 2, 3].map(n => ({id: `${c}:${n}`, s: "a", p, ms: 12000 + n, at: now - 60000 + n * 12000 + c, r: ""})));

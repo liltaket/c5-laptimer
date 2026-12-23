@@ -1,17 +1,22 @@
-// The history as a pilot could see it, in the Share panel. Put inside the timer's page by run.mjs, after share-ui.js.
+// The history as a pilot could see it, until the timer's page has a place for it: a button at the bottom right and a card. Put at the
+// end of the timer's page by run.mjs, in a function of its own.
 {
-const root = document.querySelector(".shr"), panel = $("hst-p");
+const root = document.body.appendChild(Object.assign(document.createElement("div"), {className: "hst"}));
+root.innerHTML = `<div class="fcard" id="hst-p" role="group" aria-label="History" hidden></div><button class="hst-b" id="hst-b" aria-expanded="false" aria-controls="hst-p">History<i></i></button>`;
+const panel = $("hst-p");
 document.head.append(Object.assign(document.createElement("style"), {textContent: `
-.hst{font-size:13px} .hst .shr-s{min-height:0} .hst form{margin-bottom:12px} .hst-l{margin:10px 0 6px;color:var(--ink-3);font-size:12px} .hst-w{display:flex;flex-wrap:wrap;gap:6px} .hst-w .btn{height:32px;padding:0 10px;font-size:13px;font-weight:500} .hst-w .btn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.hst select,.hst input{width:100%;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:inherit} .hst-m{display:flex;align-items:center;width:100%;height:36px;margin-top:2px;font-size:13px;color:var(--ink-2)} .hst-m svg{margin-left:auto;transition:transform .2s} .hst-m[aria-expanded=true] svg{transform:rotate(180deg)} .hst .shr-a{margin:10px 0} .hst form{display:grid;grid-template-columns:1fr auto;gap:6px} .hst form .btn{height:36px;padding:0 12px}
-@media (max-width:1099px){.hst-w .btn,.hst select,.hst input,.hst form .btn,.hst-m{height:44px;font-size:15px} .hst-l{font-size:13px}} @media (max-width:720px){.hst{margin-left:-14px!important}}`}));
+.hst{font-size:13px} .hst-b{position:fixed;right:14px;bottom:62px;z-index:60;display:flex;align-items:center;gap:8px;height:40px;padding:0 14px;border:1px dashed var(--ink-3);border-radius:20px;background:var(--bg);font-size:13px;color:var(--ink-2)} .hst-b i{display:none;width:8px;height:8px;border-radius:50%;background:var(--warn)} .hst-b.behind i{display:block} #hst-p{right:14px;bottom:112px;z-index:60;max-height:calc(100svh - 130px)}
+.hst-s{line-height:1.4;color:var(--ink-2)} .hst-s b{display:block;font-size:17px;font-weight:600;color:var(--ink)} .hst-s.warn b{color:var(--warn)} .hst-a{display:grid;grid-template-columns:1fr 1fr;gap:6px} .hst-a .btn{padding:0 6px} .hst-a .btn:not(.dark){background:var(--bg)} .hst-a .full{grid-column:1/-1}
+.hst form{margin-bottom:12px} .hst-l{margin:10px 0 6px;color:var(--ink-3);font-size:12px} .hst-w{display:flex;flex-wrap:wrap;gap:6px} .hst-w .btn{height:32px;padding:0 10px;font-size:13px;font-weight:500} .hst-w .btn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.hst select,.hst input{width:100%;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:inherit} .hst-m{display:flex;align-items:center;width:100%;height:36px;margin-top:2px;font-size:13px;color:var(--ink-2)} .hst-m svg{margin-left:auto;transition:transform .2s} .hst-m[aria-expanded=true] svg{transform:rotate(180deg)} .hst .hst-a{margin:10px 0} .hst form{display:grid;grid-template-columns:1fr auto;gap:6px} .hst form .btn{height:36px;padding:0 12px}
+@media (max-width:1099px){.hst-w .btn,.hst select,.hst input,.hst form .btn,.hst-m{height:44px;font-size:15px} .hst-l{font-size:13px}} @media (max-width:720px){.hst-b{bottom:calc(124px + env(safe-area-inset-bottom))} #hst-p{bottom:calc(174px + env(safe-area-inset-bottom));max-height:calc(100svh - 190px)}}`}));
 
 // Whose laps, which tracks: chosen for one history (`of`), and forgotten as soon as it is another.
 const MINE = "c5hist-page", kept = {of: "", names: null, tracks: [], leg: null, ...keepJson(MINE, {})}, keepIt = () => keepWrite(MINE, JSON.stringify(kept));
 if (location.hash === "#other") { for (const k of ["c5history", MINE]) keepWrite(k, null); Object.assign(kept, {of: "", names: null, tracks: [], leg: null}); history.replaceState(null, "", location.pathname); }
 let s = {step: "off"}, there = null, naming = false, more = false, sure = "", wrong = "", starting = kept.starting || null;
 function mine() { const {id} = past.keys(); if (kept.of !== id) { Object.assign(kept, {of: id, names: null, tracks: [], leg: null}); keepIt(); } }
-const say = x => { s = x; mine(); drawHistory(); }, past = makeShare({base: CLOUD, kind: "history", gap: 60000, beat: 0, read: k => keepRead(k), write: (k, t) => keepWrite(k, t), say, ask: (...a) => document.querySelector(".cov").textContent.endsWith("off") ? Promise.reject(new TypeError("no coverage")) : fetch(...a)});
+const say = x => { s = x; mine(); drawHistory(); }, past = makeShare({base: CLOUD, kind: "history", gap: 60000, beat: 0, read: k => keepRead(k), write: (k, t) => keepWrite(k, t), say});
 const dongle = async body => { const r = await fetch("/dongle", body ? {method: "POST", body: JSON.stringify(body)} : {}); if (!r.ok) throw new Error(`the dongle: ${r.status}`); return r.json(); };
 const post = async (id, act, body) => { const r = await fetch(`${CLOUD}/api/history/${id}/${act}`, {method: "POST", body: JSON.stringify(body)}), d = await r.json(); if (!r.ok) throw Object.assign(new Error(d.error), {why: d.error}); return d; };
 const here = () => past.keys().id && past.keys().id === there?.id;   // this computer has been told to use what the dongle has
@@ -22,30 +27,29 @@ setInterval(sync, 2000);
 async function tracksIn() { try { const {id, key} = past.keys(), p = await post(id, "look", {key}); if (past.keys().id !== id) return; mine(); for (const t of p.tracks) { const place = Math.max(1, ...p.sessions.filter(x => x.track === t.k).map(x => x.place)), i = kept.tracks.findIndex(x => x.k === t.k); if (i < 0) kept.tracks.push({...t, place}); else kept.tracks[i] = {...t, place: Math.max(place, kept.tracks[i].place)}; } keepIt(); drawHistory(); } catch (e) { console.warn("The history's tracks:", e); } }
 
 function drawHistory() {
-  $("shr-b").classList.toggle("behind", !!(here() && s.step === "live" && s.waiting));
-  if (!root.classList.contains("open")) return;
-  const btn = (act, text, cls = "") => `<button class="btn ${cls}" data-h="${act}">${text}</button>`, head = (t, l = "", warn = false) => `<div class="shr-s ${warn ? "warn" : ""}" role="status"><b>${t}</b>${l}</div>`;
+  $("hst-b").classList.toggle("behind", !!(here() && s.step === "live" && s.waiting));
+  if (panel.hidden) return;
+  const btn = (act, text, cls = "") => `<button class="btn ${cls}" data-h="${act}">${text}</button>`, head = (t, l = "", warn = false) => `<div class="hst-s ${warn ? "warn" : ""}" role="status"><b>${t}</b>${l}</div>`;
   const paste = `<form data-h="link"><input name="link" placeholder="Recovery link" aria-label="Recovery link" autocomplete="off"><button class="btn">Open</button></form>`;
   let html = "";
   if (!there) html = head("The dongle does not answer");
-  else if (here() && s.step === "stopped") html = head(s.why === "key" ? "This key no longer works" : s.why === "gone" ? "The history is deleted" : "Not saved", s.why === "full" ? "The history is full" : "", true) + (s.why === "key" ? `<p class="hst-l">Your recovery link opens it again</p>${paste}` : `<div class="shr-a">${s.why === "gone" ? btn("start", "Start a new one", "dark full") : btn("again", "Try again", "full")}</div>`);
+  else if (here() && s.step === "stopped") html = head(s.why === "key" ? "This key no longer works" : s.why === "gone" ? "The history is deleted" : "Not saved", s.why === "full" ? "The history is full" : "", true) + (s.why === "key" ? `<p class="hst-l">Your recovery link opens it again</p>${paste}` : `<div class="hst-a">${s.why === "gone" ? btn("start", "Start a new one", "dark full") : btn("again", "Try again", "full")}</div>`);
   else if (s.step === "opening" || starting) html = head(s.waiting ? "Waiting for coverage" : "Opening", "", s.waiting);
-  else if (there.id && !here() || !there.id && past.keys().id && s.left) html = there.id ? head("This dongle has a history", "Open to see it and add laps") + `<div class="shr-a">${btn("use", "Open it here", "dark full")}</div>` : head("Waiting for coverage", `${s.left} laps for your other history`, true);
-  else if (!there.id) html = head("Keep laps from day to day") + `<div class="shr-a">${btn("start", "Keep a history", "dark full")}</div><p class="hst-l">Or open one you have</p>${paste}`;
+  else if (there.id && !here() || !there.id && past.keys().id && s.left) html = there.id ? head("This dongle has a history", "Open to see it and add laps") + `<div class="hst-a">${btn("use", "Open it here", "dark full")}</div>` : head("Waiting for coverage", `${s.left} laps for your other history`, true);
+  else if (!there.id) html = head("Keep laps from day to day") + `<div class="hst-a">${btn("start", "Keep a history", "dark full")}</div><p class="hst-l">Or open one you have</p>${paste}`;
   else {
     const names = [...new Set((shareView()?.pilots ?? []).map(p => p.name))], t = kept.leg?.boot === boot() ? kept.leg.track : null, last = kept.tracks[0];
     const who = `<p class="hst-l">Keep laps for</p><div class="hst-w">${names.map(n => `<button class="btn" data-h="who" data-n="${esc(n)}" aria-pressed="${!!kept.names?.includes(n.toLowerCase())}">${esc(n)}</button>`).join("")}</div>`, chosen = !!kept.names?.length;
     html = head(s.waiting ? s.why === "busy" ? "The server is busy" : "Waiting for coverage" : "Saved", s.left ? `${s.left} lap${s.left > 1 ? "s" : ""} wait here` : chosen || s.url ? "" : "Choose whose laps to keep", s.waiting)
-      + (s.url ? `<p class="hst-l">Save this link. It opens your history without the dongle.</p><input readonly value="${esc(s.url)}" id="hst-u" aria-label="Recovery link"><div class="shr-a">${btn("copy", "Copy")}${btn("saved", "I saved it", "dark")}</div>` : "")
+      + (s.url ? `<p class="hst-l">Save this link. It opens your history without the dongle.</p><input readonly value="${esc(s.url)}" id="hst-u" aria-label="Recovery link"><div class="hst-a">${btn("copy", "Copy")}${btn("saved", "I saved it", "dark")}</div>` : "")
       + (s.url || chosen ? "" : who)
-      + (s.url ? "" : `<div class="shr-a">${btn("look", "See history", "full")}</div>`)
+      + (s.url ? "" : `<div class="hst-a">${btn("look", "See history", "full")}</div>`)
       + (s.url || !chosen && !last ? "" : `<p class="hst-l">Track</p>` + (naming ? `<form data-h="name"><input name="name" maxlength="40" placeholder="Name" aria-label="The new track's name"><button class="btn">Save</button></form>`
         : `<select id="hst-t" aria-label="Track"><option value="">None</option>${kept.tracks.map(x => `<option value="${esc(x.k)}" ${t?.k === x.k ? "selected" : ""}>${esc(x.name)}</option>`).join("")}<option value="+">New track</option></select>`)
-        + (!t && last && !naming ? `<div class="shr-a">${btn("last", `${esc(last.name)}?`, "full")}</div>` : t ? `<div class="shr-a">${btn("moved", sure === "moved" ? "New place from now?" : "Timer moved", "full")}</div>` : ""))
+        + (!t && last && !naming ? `<div class="hst-a">${btn("last", `${esc(last.name)}?`, "full")}</div>` : t ? `<div class="hst-a">${btn("moved", sure === "moved" ? "New place from now?" : "Timer moved", "full")}</div>` : ""))
       + `<button class="hst-m" data-h="more" aria-expanded="${more}">More<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>`
-      + (more ? (chosen && !s.url ? who : "") + `<div class="shr-a">${btn("key", sure === "key" ? "Change it?" : "New key")}${btn("off", sure === "off" ? s.left ? "Lose what waits?" : "Sure?" : "Stop here")}</div>` : "");
+      + (more ? (chosen && !s.url ? who : "") + `<div class="hst-a">${btn("key", sure === "key" ? "Change it?" : "New key")}${btn("off", sure === "off" ? s.left ? "Lose what waits?" : "Sure?" : "Stop here")}</div>` : "");
   }
-  html = `<p class="shr-h">History</p>${html}`;
   if (panel.contains(document.activeElement) && ["INPUT", "SELECT"].includes(document.activeElement.tagName) && panel.dataset.is === html.replace(/<b>.*?<\/div>/, "")) return;
   panel.dataset.is = html.replace(/<b>.*?<\/div>/, "");
   morph(panel, html + (wrong ? `<p class="hst-l" style="color:var(--warn)">${wrong}</p>` : ""));
@@ -78,7 +82,8 @@ root.addEventListener("submit", e => {
   const m = /#([\w-]{22})\.([\w-]{43})$/.exec(text); wrong = m ? "" : "That is not a recovery link"; if (!m) return drawHistory();
   post(m[1], "renew", {key: m[2], what: "dongle"}).then(async r => { await dongle({id: m[1], key: r.key}); there = {id: m[1], key: r.key}; past.use(m[1], r.key); tracksIn(); drawHistory(); }).catch(bad);
 });
-$("shr-b").addEventListener("click", drawHistory);
+$("hst-b").onclick = () => { panel.hidden = !panel.hidden; $("hst-b").setAttribute("aria-expanded", String(!panel.hidden)); drawHistory(); };
+addEventListener("online", () => past.retry());
 // A new history: its key goes to the dongle before anything else is done with it.
 let saving = false;   // a page left in between goes on with it: see below
 setInterval(() => { const k = past.keys(); if (starting && there && k.id && s.step === "live" && !saving) { saving = true; giveKey(k).catch(bad).finally(() => { saving = false; }); } }, 1000);
