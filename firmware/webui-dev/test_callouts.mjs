@@ -1138,8 +1138,11 @@ const TESTS = {
   },
   async "pairing: the first timer, from the search to its owner's name, and the way out"() {
     const {t, pair, said, press, owner, named} = await tied("first"); same("nothing asked of the dongle", (await pair()).mock, []); same("its battery's level", await t.js(`$("mytimers").querySelector(".batt text").textContent === String(power().bat_pct)`), true); same("no owner yet", /No owner/.test(await t.js(`$("mytimers").textContent`)), true);
-    await press("first"); same("the timer's own picture, which turns", await until("it comes", () => t.js(`$("pair")?.querySelector(".tim.real.turning > canvas.gl") && $("pair").querySelector(".off").naturalWidth > 600`)), true);
-    await said("Is this your timer?"); await until("it stands", () => t.js(`!$("pair").querySelector("canvas")`)); await press("blink"); await said("Same on the timer?"); same("the timer's colours, in its order", (await t.js(`[...document.querySelectorAll("#pair .keys span")].map(e => e.textContent)`)).map(x => x.toLowerCase()), (await pair()).row);
+    await press("first"); same("the timer's own picture, which turns", await until("it comes", () => t.js(`$("pair")?.querySelector(".tim.real.turning > canvas.gl") && $("pair").querySelector(".off img").naturalWidth > 600`)), true);
+    await said("Is this your timer?"); await until("it stands", () => t.js(`!$("pair").querySelector("canvas.gl")`));
+    const mark = () => t.js(`(() => { const c = $("pair").querySelector(".off canvas"), w = c.getBoundingClientRect().width * devicePixelRatio; return [Math.abs(c.width - w) < 2, c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some(v => v > 60), Math.round(w)]; })()`);
+    const at = await mark(); same("the logo is drawn for the screen's own pixels", at.slice(0, 2), [true, true]);
+    await t.js(`$("pair").querySelector(".tim").style.width = "150px"`); await until("again at another size", async () => { const m = await mark(); return m[2] < at[2] && m[0] && m[1]; }); await t.js(`$("pair").querySelector(".tim").style.width = ""`); await press("blink"); await said("Same on the timer?"); same("the timer's colours, in its order", (await t.js(`[...document.querySelectorAll("#pair .keys span")].map(e => e.textContent)`)).map(x => x.toLowerCase()), (await pair()).row);
     // Left: neither end goes on with it.
     await t.js(`document.querySelector("[data-nav=signal]").click()`); await until("called off", async () => (await pair()).step === "idle"); same("gone", await t.js(`!!$("pair")`), false);
     await t.js(`location.hash = "settings"`); await until("the card", () => t.js(`!!document.querySelector("[data-tie=first]")`)); await press("first"); await said("Is this your timer?"); await press("blink"); await said("Same on the timer?");

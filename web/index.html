@@ -5050,7 +5050,7 @@ const riseIn = (el, delay) => { fadeIn(el, delay); slide(el, [{transform: "trans
 // not come, the drawing stands. What it is stays the same through one pairing.
 const DRAWN = `<div class="tim"><i class="haze"></i><svg class="tdraw" viewBox="-54 -54 108 108" aria-hidden="true"><g transform="rotate(-90)"><path class="case" d="${CASE}"/><path class="lid" d="${LID}"/><path class="lit" fill="currentColor" d="${LID}"/></g></svg></div>`;
 let looks = null, looksAsked = null;   // looksAsked: false when it did not come
-const askLooks = () => looksAsked ||= import("/timer/8868bb85/timer.js").then(m => m.picture({calm: () => calm.matches, mark: "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 800 800">${document.querySelector(".brand .gig").innerHTML}</svg>`)}))
+const askLooks = () => looksAsked ||= import("/timer/e48baaa3/timer.js").then(m => m.picture({calm: () => calm.matches, mark: "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 800 800">${document.querySelector(".brand .gig").innerHTML}</svg>`)}))
   .then(p => { looks = p; }).catch(e => { console.warn(e); looksAsked = false; });
 const timerPic = () => $("pair").looks?.html || DRAWN;
 const SOUND = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.500 9H3v6h3.500L11 19z"/><path class="w" d="M15 9.200a4 4 0 0 1 0 5.600M17.800 6.500a8 8 0 0 1 0 11"/></svg><u></u>`;
@@ -5200,7 +5200,7 @@ function pairPlate() {   // the timer stays where it is; everything around it ch
 function pairLent(t) {   // somebody else's: no plate in the other colour, no lock, no name to give
   const o = $("pair"), was = o.querySelector(".stage .tim").getBoundingClientRect(), p = document.createElement("div"); p.className = "plate lent";
   p.innerHTML = `<div class="pbg"></div><div class="pic">${timerPic()}</div><div class="words"><p>${SWAP}Borrowed from</p><h1 class="whose">${esc(t.owner || "its owner")}</h1><button class="cta go" data-tie="land">Done</button></div>`;
-  o.append(p); fitName(); const tim = p.querySelector(".tim"); p.animate([{opacity: 0}, {opacity: 1}], {duration: 700, easing: "ease-out"}); slide(tim, [{transform: flip(was, tim.getBoundingClientRect(), tim)}, {transform: "none"}], {duration: 900});
+  o.append(p); fitName(); const tim = p.querySelector(".tim"); o.looks?.rests(tim); p.animate([{opacity: 0}, {opacity: 1}], {duration: 700, easing: "ease-out"}); slide(tim, [{transform: flip(was, tim.getBoundingClientRect(), tim)}, {transform: "none"}], {duration: 900});
   [...p.querySelector(".words").children].forEach((e, i) => riseIn(e, 420 + i * 90));
 }
 function fitName() {   // as large as it fits
