@@ -1257,7 +1257,7 @@ const passes = [];                 // {n, boot, id, seat, ms, peak}, oldest firs
 const PASSES_MAX = 6000;           // a day of racing; the timer itself keeps 512, the base station 256
 let behind = false;                // more passes wait at the server than one answer holds
 const direct = () => st?.via === "timer";             // the timer's own page, not over the gate link
-const server = () => !st ? "the page's server" : direct() ? "the timer" : "the dongle";
+const server = () => direct() ? "the timer" : st || flying() ? "the dongle" : "the page's server";   // only a dongle flies a simulator
 // Over the gate link the race is read a moment after the timer is heard: race is null until then, and race_mode is
 // false only for a timer too old to have one. A base station that has just started answers "reading" meanwhile, and until
 // the first answer the page does not know the race either: nothing can be set that would be lost.
@@ -3240,7 +3240,8 @@ function renderLink() {
   const list = alertList(all.filter(x => !beside.matches || !shown.includes(x) && !(x.float && held(x))));
   const systems = () => `${online() || flying() || L?.age == null ? "" : `<section><p class="tip">Values from ${heardAgo()}</p></section>`}${battLine()}<section class="pl">${direct() ? "" : linkRow(L, linkQuality(L))}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${news.map(newsRow).join("")}</section>`;
   let rows = [], head = "", pop = `<h2>Status</h2>${list}`;
-  if ((!reachable || !st) && !simWait) {
+  if (reachable && !st && flying()) statusButton(simIcon(), "Simulator", "");   // a page opened meanwhile: it is answered, and its row says the rest
+  else if ((!reachable || !st) && !simWait) {
     statusButton(`<b class="${reachable ? "wait" : "down"}"></b>`, reachable ? "Connecting" : "Offline", reachable ? "" : "bad");
     pop += `<section><h4>${server()[0].toUpperCase()}${server().slice(1)}<span class="pill ${reachable ? "wait" : "bad"}">${reachable ? "Connecting" : "Offline"}</span></h4>
       ${!reachable ? "" : `<p class="tip">Waiting for its first answer.</p>`}</section>`;
@@ -6488,7 +6489,7 @@ new ResizeObserver(() => { if (pinSec && view === "settings" && performance.now(
 for (const t of ["wheel", "touchstart", "keydown"]) addEventListener(t, () => { pinSec = null; }, {passive: true});
 let navIs = "";
 function navSync() {
-  const cur = view === "timing" ? mode : view, name = !st ? "" : direct() ? "Timer" : "Dongle"; if (navIs === cur + name) return;
+  const cur = view === "timing" ? mode : view, name = direct() ? "Timer" : st || flying() ? "Dongle" : ""; if (navIs === cur + name) return;
   navIs = cur + name;
   document.querySelectorAll(".tabs [data-nav]").forEach(b => b.setAttribute("aria-current", b.dataset.nav === cur ? "page" : "false"));
   $("setlink").setAttribute("aria-current", view === "settings" ? "page" : "false");
