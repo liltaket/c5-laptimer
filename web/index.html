@@ -174,7 +174,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .ring{animation:ring 1.8s var(--ease) infinite} .ring.b{animation-delay:.3s}
 @keyframes ring{0%,100%{opacity:.2}35%{opacity:1}}
 .si small.warn{color:var(--warn)} .si small.bad{color:var(--stop)}
-.si.stale,.bl.old,.pr.old,.card.stale .hero,.card.stale .facts{filter:grayscale(1);opacity:.45;transition:opacity .3s var(--ease)}   /* last known, not now */
+.si.stale,.bl.old,.pr.old,.card.stale .hero,.card.stale .facts,.facts.old{filter:grayscale(1);opacity:.45;transition:opacity .3s var(--ease)}   /* last known, not now */
 .stalenote{margin:0;padding:10px 18px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .si small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--ink-3)}
 .stat b{display:block;width:9px;height:9px;border-radius:50%;background:var(--go)}
@@ -209,7 +209,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   header{position:sticky;bottom:auto;width:auto;height:calc(56px + env(safe-area-inset-top));flex-direction:row;align-items:center;gap:12px;padding:env(safe-area-inset-top) max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));border-right:0;border-bottom:1px solid var(--line);background:none}
   header::before{content:"";position:absolute;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
   .brand{padding:0;margin:0}
-  .tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:2px max(6px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px,env(safe-area-inset-left));border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px)}
+  .tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:0;padding:2px max(6px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px,env(safe-area-inset-left));border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px)}
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;height:56px;padding:0;border-radius:0;font-size:11px;font-weight:500;color:var(--ink-3)}
   .tabs [aria-current=page]{background:none;color:var(--ink)}
   .tabmark{display:none}
@@ -221,16 +221,15 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 @media (max-width:360px){.brand .wm{display:none}}
 /* the status panel. On wide screens the button's own frame grows up in the sidebar, on a rail a drawer slides out from
    behind it, and on a phone it hangs from the top bar */
-.dock{display:contents}
+.dock,.foot{display:contents}
 .spop{overflow-y:auto;background:var(--bg);font-size:13px}
 .spop h2{display:none}
 @media (min-width:1100px){
   .dock{display:flex;flex-direction:column-reverse;min-height:64px;margin-top:8px;border:1px solid var(--line);border-radius:12px;transition:background .3s var(--ease)}
   .dock .stat{flex:none;height:62px;position:relative;border:0;border-radius:11px}
-  .stat::before{content:"";position:absolute;left:12px;right:12px;top:0;height:1px;background:var(--line);opacity:0;transition:opacity .2s}
   .grow{display:grid;grid-template-rows:0fr;min-height:0;visibility:hidden;transition:grid-template-rows .36s var(--ease),visibility .36s}
   .spop{min-height:0;border-radius:11px 11px 0 0;background:none;opacity:0;transition:opacity .2s}
-  .dock.open{background:var(--raise)} .open .stat::before{opacity:1}
+  .dock.open{background:var(--raise)}
   .open .grow{grid-template-rows:1fr;visibility:visible} .open .spop{opacity:1;transition:opacity .28s .08s;animation:growing .36s}
 }
 @keyframes growing{from,to{overflow:hidden}}   /* no scroll bar while it grows */
@@ -254,7 +253,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .pbar.chg i{background:var(--go)} .pbar.low i{background:var(--stop)} .pbar.held i{background:var(--warn)}
 .pb-line{display:flex;justify-content:space-between;gap:12px;color:var(--ink-2)} .pb-line .t{color:var(--ink-3)}
 .bl{display:flex;align-items:center;gap:10px;font-size:24px} .bl .pbar{flex:1;margin:0} .bl b{font-weight:600;letter-spacing:-.03em;line-height:1.1} .bl b.w{font-size:14px;letter-spacing:-.01em}
-.bl .batt + b{margin-left:-4px}
+.bl > span{flex:1;min-width:0;display:grid;gap:6px} .bl small{display:flex;align-items:center;gap:5px;font-size:13px;line-height:1.1;color:var(--ink-2)} .bl small svg{flex:none}
 .pr{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:10px;height:38px;font-size:13px;white-space:nowrap;color:inherit;text-decoration:none}
 .pr + .pr{border-top:1px solid var(--line-2)} .touch a.pr{height:44px}
 .pr .ic{display:flex;justify-content:center;color:var(--ink-3)}
@@ -1047,6 +1046,39 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 @media (max-width:720px) and (max-height:700px){.pchip{display:none} .say h1{font-size:clamp(25px,8.4vw,34px)!important} .words h1{font-size:clamp(20px,7vw,30px)!important} .fld{margin-top:14px} .both{margin-top:16px} .keys i{height:54px} .name,#pair .words .whose{height:72px}}
 @media (max-height:500px){.say{padding:4px 8px 4px 28px} #pair h1{font-size:26px} .mid > *{margin-top:14px} .pacts,.both{margin-top:16px} .keys i{height:44px} .keys u{bottom:6px} .keys span{gap:6px} .words{padding:8px 24px} .words p{font-size:16px} .name,#pair .words .whose{height:80px;margin-bottom:4px} .fld{height:46px;margin:12px 0 6px} #pair .cta{height:46px} .pchip{left:18px;top:14px;font-size:15px}}
 @media (prefers-reduced-motion:reduce){.lit,.haze,#pair .keys *{transition:opacity .22s linear!important} #pair .keys i{transform:none!important} .seek i,.stage.busy .tdraw{animation-duration:2.4s}}
+/* the live link: an icon by the sound, which says when friends are looking, and a small card with the code to scan */
+.shr{position:relative;display:flex;align-items:center;justify-content:center;flex:none;width:36px;height:40px;border-radius:9px;color:var(--ink-2)} .shr[hidden]{display:none} .touch .shr{width:44px;height:44px} .shr[aria-expanded=true]{color:var(--ink);background:var(--line-2)}
+.shr i{position:absolute;left:calc(50% + 12px);top:7px;min-width:9px;height:9px;border-radius:9px;transform:translateX(-50%);background:var(--go);color:#fff;box-shadow:0 0 0 2px var(--bg);font-size:10.5px;font-style:normal;font-weight:600;line-height:16px;letter-spacing:0;text-align:center} .shr i:not(:empty){top:1px;min-width:16px;height:16px;padding:0 3.5px} .shr i.warn{background:var(--warn);color:var(--bg)}
+.fcard{position:fixed;z-index:25;box-sizing:border-box;width:300px;max-height:calc(100svh - 32px);overflow:auto;scrollbar-width:thin;padding:18px;border:1px solid var(--line);border-radius:22px;background:var(--bg);box-shadow:0 18px 50px -12px rgb(0 0 0/.28)} .fcard[hidden]{display:none}
+.fcard p{margin:0;color:var(--ink-2);font-size:13px;line-height:1.4} .fcard p b{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:17px;font-weight:600;letter-spacing:-.015em} .fcard p b.warn{color:var(--warn)}
+#shcard{left:calc(var(--nav-w) + 12px);top:calc(12px + env(safe-area-inset-top));transform-origin:0 0} #shcard p b.live::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--go)}
+.shqr{display:block;width:min(100%,calc(100svh - 300px));min-width:170px;margin:0 auto 14px;border-radius:14px;background:#fff} .shacts{display:flex;gap:8px;margin-top:14px} .shacts .btn{height:42px;font-size:15px} .shacts .btn:first-child{flex:1} .shacts .bin{width:42px;padding:0;display:grid;place-items:center;color:var(--ink-2)} .shacts .bin.sure{width:auto;padding:0 14px;color:var(--stop)}
+.shold,.shpack{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:16px -18px 0;padding:12px 18px 0;border-top:1px solid var(--line-2);color:var(--ink-3);font-size:13px} .shpack > span{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px} .shpack a{display:flex;border-radius:7px;text-decoration:none} .touch .shpack a{padding:6px 2px}
+@media (min-width:1100px){.shr{position:absolute;right:46px;top:calc(14px + env(safe-area-inset-top))} .touch .shr{right:52px;width:38px} header:has(.shr:not([hidden])) .brand{margin-right:62px;gap:9px;padding-right:0} .touch header:has(.shr:not([hidden])) .brand{margin-right:68px}}
+@media (min-width:721px) and (max-width:1099px){.shr{margin:-6px 0 8px} #shcard{left:calc(var(--nav-w) + 8px)}}
+@media (min-width:721px) and (max-width:1099px) and (max-height:480px){.shr,.touch .shr{height:36px;margin:0}}
+@media (max-width:720px){.shr{order:0;border-radius:999px} .shr:not([hidden]) + .dock .stat{margin-left:0} #shcard{left:auto;right:12px;top:calc(64px + env(safe-area-inset-top));width:min(320px,calc(100vw - 24px));max-height:calc(100svh - 146px - env(safe-area-inset-bottom));transform-origin:80% 0}}
+/* flying a simulator: the last row of the status panel, always an icon, one thing beside it and the round button. While it is on, the corner has nothing else, and a line over every view says what waits */
+.simming .sigs,.simming .sig-sum{opacity:.45;filter:grayscale(1);pointer-events:none} .simming main :disabled{pointer-events:none}
+.simbar:empty{display:none} .simbar{max-width:1240px;margin:0 auto;padding:16px 28px 0} .simbar > div{display:flex;align-items:center;gap:12px;min-height:50px;padding:7px 16px;border:1px solid color-mix(in srgb,var(--warn) 55%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--warn) 9%,var(--bg));font-size:15px;font-weight:600;line-height:1.35} .simbar svg{flex:none} .simbar > div > svg{color:var(--warn)} .simbar p{flex:1;min-width:0;margin:0} .simbar .do{display:none;flex:1} .simbar .do.warn{color:var(--warn)} .simbar .do.bad{color:var(--stop)} .simbar .simb{display:none}
+.simming .stat,.simming #pop{display:none} .simgo{display:flex;align-items:center;justify-content:center;gap:10px;color:var(--ink);border:1px solid var(--line)} .simgo[hidden]{display:none}
+.simi{display:flex;flex:none;color:var(--ink-3)} .simi svg *{transition:fill .35s} .simi.look{color:var(--ink-2)} .simi.fly{color:var(--go)} .simi.fly .hs{fill:currentColor} .simi.fly circle{fill:var(--bg)} .simi.warn{color:var(--warn)} .simi.bad{color:var(--stop)}
+.simlv{display:flex;gap:4px;height:20px} .simlv i{width:7px;border-radius:2px;background:linear-gradient(var(--go),var(--go)) bottom/100% var(--b) no-repeat var(--line-2)} .simlv.look i{--b:0%!important}
+.simsec{padding:0 14px 3px!important;border-top:0!important} .simsec[hidden]{display:none} .simsec > p{margin:0 0 10px 32px;color:var(--stop);font-size:12.5px;line-height:1.4} .simsec > p:empty{display:none}
+.simr{border-top:1px solid var(--line-2);white-space:normal} .simr .ic{width:22px} .simr .do{line-height:1.3} .simr .do.warn{color:var(--warn)} .simr .do.bad{color:var(--stop)} .simr .simlv{justify-self:center} .simming .simr{border-top:0} .simr .simb.warn,.simr .simb.bad{color:var(--ink-2)}
+.do .lnk,.do a{margin:0;padding:0;font:inherit;color:inherit;text-decoration:underline;text-underline-offset:3px}
+.simb{position:relative;display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:none;color:var(--ink-2);cursor:pointer} .simb::after{content:"";position:absolute;inset:-8px} .simb:hover{color:var(--ink);background:var(--line-2)} .simb:disabled{opacity:.5;pointer-events:none} .simb > *{grid-area:1/1}
+.simb circle{fill:none;stroke:var(--line);stroke-width:1.5} .simb .rg circle{stroke-dasharray:82 0;transition:stroke-dasharray .5s var(--ease),stroke .4s} .simb.look .rg circle{stroke:var(--ink-2);stroke-dasharray:22 60} .simb.look .rg{animation:simlook 1.1s linear infinite} .simb.fly .rg circle{stroke:var(--go);stroke-width:2} @keyframes simlook{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.simi svg *,.simb .rg,.simb .rg circle{animation:none!important;transition:none}}
+.simq{display:grid;gap:10px;padding:4px 0 5px} .simq p b{display:block;color:var(--ink);font-size:13px;font-weight:600} .simq > div:last-child{display:grid;grid-template-columns:1fr 1fr;gap:8px} .simq .inp{width:100%} .simq .inp input{flex:1;min-width:0;text-align:left}
+.simwho{display:block} .simwho select{width:100%;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:9px;background:none;color:var(--ink);font-size:13px;cursor:pointer} .srow .simwho select{width:auto;max-width:18ch;height:38px}
+#simkey{display:flex;flex-wrap:wrap;gap:8px;padding:0 18px 16px} #simkey .inp{flex:1 1 200px} #simkey .inp input{flex:1;min-width:0;text-align:left}
+@media (min-width:1100px){.foot{display:flex;flex:none;height:62px;position:relative} .foot .stat{flex:1;min-width:0}
+  .foot::before{content:"";position:absolute;left:12px;right:12px;top:0;height:1px;background:var(--line);opacity:0;transition:opacity .2s} .open .foot::before{opacity:1}
+  .simming .foot{display:none} .simming .grow{grid-template-rows:1fr;visibility:visible;transition:none} .simming .spop{opacity:1;transition:none;border-radius:11px} .simming .simsec{display:grid;align-content:center;min-height:62px} .simsec{padding:0 12px 3px!important} .simming .simsec{padding:0 12px!important}}
+@media (max-width:1099px){.simbar > div{padding-right:10px} .simbar .simb{display:grid} .simbar .do{display:block} .simbar .do + p{display:none} .simbar > div:has(.do.bad){--warn:var(--stop)}}
+@media (min-width:721px) and (max-width:1099px){.simgo{flex-direction:column;gap:7px;flex:none;width:60px;height:64px;margin-top:auto;border-radius:12px}}
+@media (max-width:720px){.simgo{flex:none;height:36px;padding:0 13px;border-radius:999px} .simbar{padding:12px 16px 0}}
 </style>
 <script>
 // Touch screens (iPad, iPhone) get bigger controls: the .touch rules above. ?touch forces it, to see that layout with a mouse.
@@ -1058,6 +1090,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 <header>
   <a class="brand" href="#" data-nav="home"><svg class="gig" viewBox="0 0 800 800" aria-hidden="true"><path fill="currentColor" d="M423,34c4,4,5,8,5,13c0,2,0,4,0,5c0,1,0,2,0,3c0,3,0,6,0,9c0,2,0,4,0,7c1,5,1,11,1,17c0,43,0,86,4,129c4,42,7,84-3,126c-3,13-4,26,1,38c7,11,20,14,32,18c16,5,30,11,45,19c2,1,4,2,6,3c13,7,27,15,40,23c2,2,5,3,8,5c21,13,42,27,62,42c1,1,2,2,3,2c12,9,23,18,34,27c1,1,2,2,3,3c7,5,13,11,20,17c1,1,1,2,2,2c11,11,25,25,28,41c-1,6-3,13-7,18c-5,2-8,2-13,1c-9-4-18-9-27-15c-11-6-22-12-33-19c-5-2-9-5-14-7c-26-16-54-30-82-43c-78-36-78-36-107-66c-9-9-20-16-33-16c-12,1-19,9-27,17c-27,26-63,44-96,62c-1,1-2,1-3,2c-133,70-133,70-182,63c-5-1-8-4-12-8c0,0,0,0-3-3c-3-4-3-6-2-11c5-7,11-11,19-15c1-1,2-1,3-2c3-1,5-3,7-4c6-3,12-7,18-10c1-1,2-1,3-2c36-20,71-42,104-66c8-5,16-10,23-15c2-1,3-2,4-3c27-18,55-32,86-42c23-8,23-8,28-18c5-12,2-24-1-36c-2-7-3-15-4-22c0-1,0-2,0-4c-2-17-2-35-2-53c0-1,0-2,0-3c0-165,0-165,36-223c6-6,17-9,26-6ZM388,389c-3,6-4,10-3,16c2,5,5,7,9,9c5,2,10,1,14-2c4-3,5-6,7-10c0-6-1-10-5-14c-7-6-16-5-22,1Z M342,44c5,5,8,10,8,17c0,7-1,13-2,19c0,1,0,2,0,3c-1,4-2,8-2,12c-1,4-2,7-2,11c-1,3-1,5-1,8c-1,5-2,11-3,16c0,0,0,0,0,3c0,2-1,4-1,7c-1,5-3,8-6,12c-10,5-24,6-35,4c-2-2-2-2-2-7c0-4,0-9,1-13c0-13,1-25-1-38c-16-5-41,11-55,18c-16,9-39,22-45,41c-1,5-1,8,2,11c6,7,12,14,18,21c1,1,2,2,4,3c2,2,4,4,6,6c4,4,7,7,10,11c2,2,5,4,7,6c0,0,0,0,3,3c5,5,10,10,16,15c2,2,3,3,5,5c17,17,17,17,27,18c5,0,9-1,13-3c5-9,1-27-2-36c-8,0-13,3-20,7c-3,2-5,3-9,3c-3-2-5-5-7-9c0-1-1-3-2-4c-4-8-4-8-4-11c2-5,9-8,14-11c17-7,37-12,55-11c3,3,3,3,3,6c0,1,0,3,0,4c0,2,0,3,0,4c0,8,0,15-1,22c0,1,0,3,0,5c0,3,0,6-1,9c0,5,0,10,0,15c-1,3-1,6-1,9c0,1,0,1,0,5c0,1,0,3-1,4c0,1,0,1,0,4c0,1,0,2,0,3c0,1,0,1,0,4c-1,3-1,3-5,6c-2,1-2,1-5,1c-4,2-7,3-11,6c-6,2-10,2-16-1c-4-2-8-5-11-7c-2-2-3-3-5-4c0,0-1-1-2-1c-3-3-7-5-10-8c-1,0-1,0-3-2c-1-1-2-2-4-3c-17-12-34-24-51-37c-2-2-5-4-7-5c-6-5-11-10-17-14c-4-4-8-7-13-10c-26-20-26-20-29-36c-1-10,1-19,7-27c8-9,17-16,26-23c1-1,2-2,3-2c32-26,122-86,164-64Z M500,46c1,0,2,1,3,1c24,7,47,16,69,28c0,0,0,0,2,1c17,9,32,19,46,29c1,1,2,2,3,2c5,4,10,8,13,14c0,6-2,9-6,14c-2,1-3,2-4,3c-1,2-2,3-3,4c-1,1-2,2-3,3c-1,1-2,2-2,3c-1,1-2,2-3,3c-2,2-2,2-5,2c-2-1-4-2-6-4c-26-22-69-44-103-44c-2,2-1,9-2,12c0,2,0,3,0,4c0,12,0,23-1,35c0,5,0,10,0,15c0,4-1,8-1,12c0,1,0,2,0,4c0,3,0,6,1,9c3,3,4,4,8,5c2,1,4,2,6,3c2,1,4,2,6,3c2,1,5,2,7,3c1,1,2,1,3,2c4,1,7,3,11,5c0,0,0,0,3,1c2,2,2,2,3,4c0,4-1,5-3,8c0,1-1,2-2,3c0,0,0,0-2,3c0,1-1,2-2,3c-4,7-4,7-9,9c-3-1-3-1-6-2c-1-1-2-2-3-2c-2-1-3-1-4-2c-2-1-5-2-7-3c-1-1-2-1-3-2c-3-1-3-1-7-1c0,1,0,1,0,4c-1,5-1,10-2,15c0,2,0,4,0,6c0,3-1,7-1,10c0,1,0,2,0,3c-1,8-1,8-4,12c-5,1-10,0-15-1c0,0,0,0-4-1c-4-1-5-2-7-6c0-3-1-6-1-9c0-1,0-2,0-3c0-3,0-6,0-9c0-3,0-5,0-7c0-6,0-12,0-18c1-7,1-13,0-19c0-11,1-21,1-32c0-12,0-25,0-37c0-12,0-24,0-35c0-6,0-11,0-16c0-6,0-11,0-17c0-3,0-5,0-7c0-3,0-6,0-9c0-1,0-2,0-2c0-5,0-8,3-12c9-9,22-3,33,0Z M667,147c10,8,17,19,25,29c1,1,1,1,2,2c55,73,55,73,53,106c-2,6-5,9-10,13c-5,2-9,3-14,4c-1,0-3,1-4,1c-5,1-9,2-13,4c-4,0-7,1-10,2c-6,2-12,3-18,5c-8,2-16,4-24,6c-2,0-4,1-6,1c-1,1-2,1-3,1c-5,2-9,3-14,4c-1,0-3,1-4,1c-8,2-17,4-25,0c-7-5-12-11-17-19c-10-15-10-15-17-20c-4,0-6,0-9,3c-2,1-4,3-5,4c-3,3-6,5-8,7c-6,5-11,9-16,14c-10,9-10,9-16,9c-6-3-10-7-13-12c-1-5,0-8,3-12c5-6,10-11,15-16c2-2,4-4,5-6c4-4,7-7,11-11c2-2,5-5,7-8c3-3,5-5,8-8c2-2,4-4,5-6c3-3,6-6,9-8c2-3,5-6,8-9c3-4,6-7,10-11c2-2,5-5,7-8c3-3,5-5,8-8c2-2,4-4,5-6c4-4,7-7,11-11c2-2,5-5,7-8c2-2,4-4,6-6c3-3,5-5,7-8c3-3,6-7,10-10c0-1,1-2,2-3c7-5,14-6,22-2Zm-12,60c-4,4-7,7-11,10c-6,5-11,9-16,14c-3,3-7,7-11,10c-5,3-9,7-13,11c-3,3-7,6-11,9c-2,2-2,2-3,5c4,7,10,13,15,19c1,1,1,2,2,2c6,8,6,8,10,10c14,1,29-7,42-13c3-1,5-2,7-3c22-10,22-10,26-18c2-20-15-41-26-56c-1-1-2-3-3-4c-4,0-5,2-8,4Z M115,194c15,8,15,8,18,15c1,8-2,13-5,20c-1,1-1,2-2,3c-7,14-7,14-12,17c-8,2-13,0-20-3c-1,0-2-1-2-1c-7-3-10-6-14-11c-2-10,4-18,9-26c1-1,1-2,2-4c6-10,14-15,26-10Z M156,220c3,1,3,1,6,3c2,1,3,2,4,2c1,1,3,2,4,3c1,1,3,2,4,3c3,2,6,4,10,6c6,3,12,7,18,11c8,5,17,10,25,16c8,5,17,10,25,15c12,8,25,15,37,23c1,0,2,1,2,1c2,2,4,3,6,4c1,1,2,2,3,2c3,2,3,2,6,5c0,6-3,14-7,18c-6,0-12-3-18-5c-1-1-2-1-3-2c-4-1-7-3-11-4c-2-1-4-2-7-3c-7-4-15-7-22-10c-1,0-2-1-3-1c-12-5-23-10-34-15c-7-3-15-6-22-9c-3-2-6-3-9-5c-2,0-4-1-6-2c-28-12-28-12-33-17c-2-6-2-11,1-17c1-2,2-4,3-6c0,0,0,0,1-3c4-9,9-14,20-13Z M89,290c1,0,1,0,4,1c5,2,9,3,14,5c2,1,5,2,8,3c9,2,17,5,25,8c1,0,2,1,3,1c3,1,6,2,8,3c2,1,3,1,5,2c3,1,3,1,6,4c1,5,1,10,0,15c0,1,0,3-1,4c-1,5-4,8-9,10c-3,0-6,0-8,0c-1,0-1,0-5-1c-3,0-7,0-10-1c-6,0-11,0-17,0c-1,0-1,0-3,0c-8,0-15,0-21,5c-5,9-4,19-4,29c0,0,0,0,0,4c0,33,0,33,7,42c5,4,8,5,14,4c4-1,9-3,13-5c1,0,3-1,4-1c20-8,39-17,59-25c3-1,6-2,8-3c5-2,10-4,15-6c1-1,2-1,4-2c23-10,23-10,25-14c0-3,0-5,0-8c0-1,0-3,0-4c0-4,0-4-3-7c-7-2-14-2-21-2c-1,3-1,5-1,8c-1,6-1,9-5,13c-8,4-15,5-24,4c-3-3-4-4-5-8c1-2,1-3,1-4c0-2,0-3,0-5c0-1,0-3,0-4c0-2,0-3,0-5c0-9,0-19,3-28c3-3,4-4,8-4c6,0,11,1,16,3c1,0,3,0,4,1c10,2,20,5,30,9c2,0,3,0,5,1c26,8,26,8,33,15c2,4,1,6,0,11c-1,7-1,13,0,21c0,4,0,7-3,11c-3,2-5,4-8,5c-1,1-2,1-3,2c-2,1-4,2-6,3c-3,2-6,4-10,6c-15,9-31,17-46,26c-4,2-8,4-11,6c-24,13-49,26-73,39c-1,1-2,1-3,2c-3,1-7,3-10,5c-1,0-2,0-3,1c-12,6-24,11-38,7c-8-4-15-11-19-19c-7-22-8-47-7-69c0-4,0-8,0-11c0-22,2-43,6-64c0-1,0-3,1-4c6-31,6-31,18-38c10-4,20-1,30,3Z M758,334c4,4,5,8,6,13c0,0,0,0,0,4c3,20,3,20,0,26c-4,4-9,3-15,4c0,0,0,0-3,0c-3,0-6,0-10,1c-2,0-4,0-7,0c-6,1-12,1-18,2c-11,0-22,1-33,2c-1,0-3,0-4,0c-25,2-50,4-75,6c3,3,6,5,10,7c1,0,2,1,3,1c0,1,0,1,3,2c8,4,16,9,24,13c1,1,1,1,3,2c2,1,4,2,6,3c5,3,10,6,16,9c7,4,15,9,23,13c9,5,17,10,25,15c2,0,3,1,4,1c5,4,11,7,17,10c1,0,2,1,3,1c2,2,4,3,6,4c13,7,13,7,15,11c0,3,0,5-1,8c0,1,0,1-1,4c-1,1-1,2-1,3c0,1-1,2-1,3c-5,17-5,17-11,21c-6,0-11-3-16-6c-1-1-3-3-5-4c-1,0-2-1-2-1c-4-3-8-5-12-8c-10-6-20-12-29-18c-3-2-6-4-8-5c-18-12-37-23-54-35c-6-4-12-7-17-11c-10-6-20-13-30-19c-2-1-4-3-6-4c-2-1-3-2-5-3c-3-2-7-5-11-7c-1,0-1-1-2-1c-2-2-4-3-7-5c-4-2-6-5-7-10c0-1,0-2,0-4c0-1,0-2,0-4c0-3,0-3,3-6c3-1,6-1,9-2c1,0,2,0,3,0c2-1,5-1,8-2c2,0,3-1,5-1c5-1,10-2,15-3c2,0,4,0,6-1c6-1,12-2,19-3c1,0,2,0,3-1c10-1,20-3,30-5c13-2,25-5,38-7c9-2,18-3,27-5c6-1,11-2,16-3c6-1,11-2,16-2c1-1,3-1,5-1c3-1,5-1,8-2c0,0,0,0,4-1c4,0,8,0,12,1Z M341,523c6,4,10,7,14,13c0,6-2,10-4,15c-3,7-6,14-9,21c0,1,0,3-1,4c-1,4-3,9-4,13c-2,4-3,7-4,10c0,1-1,2-1,3c0,1-1,2-1,3c0,1-1,2-1,3c-1,2-1,2-4,5c-6,0-11-2-16-5c-1,0-2-1-3-1c-3-2-6-3-9-6c-1-5,1-8,4-13c0-1,1-2,2-4c0,0,0,0,2-4c2-2,4-5,5-7c1-2,2-3,2-4c2-3,3-5,3-8c-3-2-3-2-6-2c-4,1-6,2-9,5c-5,5-10,9-16,13c-2,2-3,3-5,4c-1,1-2,2-3,2c-5,4-11,9-16,13c-2,2-5,4-7,6c-39,30-39,30-41,40c1,7,6,13,12,17c2,2,5,3,8,5c1,1,2,1,3,2c6,2,10,4,17,3c5-4,8-10,11-16c1-2,2-4,3-6c1-1,1-1,2-3c1-2,1-2,2-3c5,0,8,1,13,3c1,0,2,1,4,1c1,1,2,2,4,2c1,1,2,1,4,2c1,1,2,1,4,2c1,0,2,1,3,1c3,2,3,2,6,6c1,7-1,12-4,18c0,1-1,2-1,3c-2,3-3,5-4,8c-1,2-2,5-3,7c-1,3-3,6-4,9c-3,5-5,11-8,16c0,2-1,3-1,4c-1,2-2,4-3,6c-2,6-4,9-10,12c-7,1-13-2-19-5c-1,0-2-1-3-1c-3-2-7-3-10-5c-1,0-1,0-3-2c-29-14-56-32-80-54c-2-2-4-3-6-5c-4-4-8-8-12-12c0,0-1-1-2-1c-3-4-6-7-8-12c0-8,0-8,3-11c10-9,21-15,32-20c3-1,6-3,9-4c1-1,2-1,2-1c10-5,20-10,30-15c2-1,4-2,6-3c11-5,21-11,32-16c1-1,2-1,3-2c6-4,13-7,19-11c17-11,36-21,54-30c0,0,0,0,3-1c2-2,5-3,7-4c1,0,1,0,4-2c3-1,5-1,9-1Z M474,531c6,2,8,7,12,13c1,2,2,4,4,7c0,1,1,2,2,3c3,6,7,11,10,17c1,1,1,2,2,3c4,7,9,15,14,22c0,0,1-1,1-1c0-1-1-2-1-3c-5-11-9-21-14-32c-1-1-1-3-2-4c-1-4-1-5,0-9c4-4,6-5,11-5c6,0,11,2,16,6c1,0,2,1,3,1c4,2,7,4,10,6c2,1,4,2,6,3c4,2,7,4,11,7c10,5,20,11,30,16c5,3,11,6,17,10c7,4,15,8,23,13c2,1,5,2,7,3c6,4,11,7,17,10c1,0,2,1,3,2c3,1,5,2,7,3c6,4,11,7,15,13c1,4,1,4,0,6c-2,3-5,5-7,8c-1,1-2,2-3,3c-1,1-2,3-3,4c-1,1-2,2-3,3c-3,2-3,2-7,3c-6-1-10-4-15-8c-2-1-4-2-6-4c-2,0-3-1-4-2c-5-3-10-6-15-10c-8-4-15-9-23-14c0,0-1-1-2-1c-3-2-6-4-9-6c-3-2-3-2-7-2c1,4,2,7,4,11c1,1,1,1,3,4c0,1,1,2,2,4c1,1,1,2,2,4c5,8,10,15,14,23c4,5,7,11,11,16c0,1,1,2,1,3c1,1,2,2,2,3c1,1,1,2,2,3c2,3,2,6,1,10c-4,7-14,13-22,16c-4,0-5-1-8-3c-1-1-2-2-3-3c-1-1-1-2-2-3c-4-4-8-9-11-13c-3-4-6-8-9-12c-5-6-10-12-15-18c-4-5-8-10-12-15c-4-5-4-5-5-7c0,0,0,0-3-1c9,19,18,38,26,56c2,3,3,5,4,7c1,3,3,6,4,9c0,1,0,1,2,4c0,1,0,1,2,4c1,3,1,5,1,9c-4,5-8,7-13,9c-2,1-3,2-5,2c-10,5-10,5-15,4c-6-3-7-8-9-14c0-1-1-2-1-3c-1-3-3-6-4-10c-1-2-1-4-2-7c-2-6-5-12-7-18c-1-3-2-6-3-9c-5-13-9-25-14-38c-3-7-5-15-8-23c-2-6-4-12-6-17c-7-19-7-19-10-27c-1-2-1-4-2-6c-1-3-2-5-3-8c-3-7-4-12-3-19c3-6,8-11,14-11Z M417,545c0,0,0,0,3,0c9,1,18,1,24,8c3,7,5,14,7,22c0,0,0,0,1,3c1,3,2,7,3,10c1,3,2,5,3,7c1,6,3,11,4,16c3,8,5,15,7,23c20,65,20,65,28,95c1,2,1,4,2,7c1,4,1,7,0,12c-4,7-8,8-15,10c-7,2-14,3-21,4c-2,0-4,1-5,1c-47,7-113,12-156-10c-3-4-3-7-3-12c1-4,3-8,4-13c0-1,1-2,1-3c2-4,3-8,5-12c1-3,2-6,2-9c3-8,6-16,9-24c1-2,1-4,2-6c0-1,1-2,1-3c1-3,2-6,3-9c1-2,2-4,2-5c4-12,8-24,12-36c1-2,2-4,3-7c0-1,1-3,1-5c1-1,1-1,1-2c1-4,3-8,4-12c2-5,3-9,5-14c0-1,1-3,1-4c5-14,9-25,22-32c12-3,27-1,40,0Zm-40,43c-3,5-4,10-5,16c-1,1-1,2-1,4c-1,4-2,8-3,12c0,3-1,6-2,9c-1,7-3,14-4,21c-1,4-2,7-3,11c-1,5-2,11-3,16c0,2-1,4-1,6c-5,22-5,22-2,30c6,8,15,9,24,11c21,3,51,7,70-5c3-2,3-2,4-5c0-8-1-16-3-24c0-1,0-2,0-4c-1-4-2-8-3-12c-1-5-2-9-3-13c0-3-1-6-2-9c-2-12-5-25-7-37c-4-23-4-23-8-28c-6-3-13-3-20-3c-2,0-3,0-5,0c0,0,0,0-4,0c-1,0-3,0-4,0c-6,0-10,1-15,4Z M129,593c5,4,8,8,8,14c0,4-1,5-4,8c-3,2-3,2-7,5c-1,1-2,1-3,2c-4,2-6,3-10,3c-4-2-7-5-10-9c-1-1-1-2-2-3c-2-3-3-5-3-9c1-3,1-3,3-5c8-4,19-7,28-6Z"/></svg><span class="wm"><b>Lap timer</b><small id="devname"></small></span></a>
   <button class="snd" id="snd"></button>
+  <button class="shr" id="shr" aria-expanded="false" aria-controls="shcard" hidden></button>
   <nav class="tabs" aria-label="Main"><i class="tabmark" id="tabmark" aria-hidden="true"></i>
     <button data-nav="practice"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M10 2.5h4M12 2.5V6"/></svg><span>Practice</span></button>
     <button data-nav="race"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/></svg><span>Race</span></button>
@@ -1066,10 +1099,13 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
   </nav>
   <div id="banner"></div>
   <div class="dock" id="dock">
-    <button class="stat still" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="si no" data-si="batt"><span></span><small></small></span><span class="si" data-si="link"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span><span class="si no" data-si="lt"><span></span><small></small></span><span class="si no" data-si="rx"><span></span><small></small></span><span class="si no" data-si="gps"><span></span><small></small></span></button>
-    <div class="grow"><div class="spop" id="pop"></div></div>
+    <div class="foot"><button class="stat still" id="live" aria-expanded="false" aria-controls="pop" aria-label="Status"><span class="si no" data-si="batt"><span></span><small></small></span><span class="si" data-si="link"><span id="liveicon"><b class="wait"></b></span><small id="livetxt">Connecting</small></span><span class="si no" data-si="lt"><span></span><small></small></span><span class="si no" data-si="rx"><span></span><small></small></span><span class="si no" data-si="gps"><span></span><small></small></span></button>
+      <a class="simgo" id="simgo" href="#settings" data-sec="sim" hidden></a></div>
+    <div class="grow"><div class="spop" id="popbox"><div id="pop"></div><section class="simsec" id="simsec" aria-label="Simulator" hidden></section></div></div>
   </div>
 </header>
+<div class="fcard" id="shcard" role="group" aria-label="Share laps" hidden></div>
+<div class="simbar" id="simbar" role="status"></div>
 <main class="page" id="main"></main>
 <div id="toast" class="toast" role="status" hidden></div>
 
@@ -1131,7 +1167,7 @@ const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : e
 // Where there is nothing to show because no channel is on: a way straight to the channels.
 // Before the timer's channels arrive: say only what is known.
 const READING = "Reading the race from the timer…";
-const noChannelsYet = () => !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : reading ? READING : !st ? "Connecting…"
+const noChannelsYet = () => flying() ? "Shown when the simulator is off." : !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : reading ? READING : !st ? "Connecting…"
   : safeMode() ? `The timer is in safe mode, so nothing is timed. <a href="#settings" data-sec="restart">Restart it</a>.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
 const noChannels = () => `No channels are on. ${hereNow().length ? `<a href="#settings" data-sec="channels">Turn some on in Settings</a>` : `<a href="#settings" data-sec="pilots">Add a pilot</a>`}.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1220,7 +1256,7 @@ const server = () => !st ? "the page's server" : direct() ? "the timer" : "the d
 // the first answer the page does not know the race either: nothing can be set that would be lost.
 const raceless = () => !st?.race && (direct() || st?.race_mode === false);
 let reading = true;
-const online = () => reachable && !!st && tieStep() !== "forgetting" && (direct() || !!st.link?.up);   // the timer can be reached now, and is not being forgotten: the link is another one's after that
+const online = () => reachable && !!st && !flying() && tieStep() !== "forgetting" && (direct() || !!st.link?.up);   // the timer can be reached now, and is not being forgotten: the link is another one's after that
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
 // A start that failed leaves the timer in safe mode at the next one: no scanning and no LoRa. Older firmware does not say.
 const safeMode = () => direct() && st.safe_mode === true;
@@ -1256,7 +1292,7 @@ async function api(path, body, signal) {
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(e => { throw e.name === "TimeoutError" ? new Error("No answer") : e; });
   const j = await r.json();
-  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused});
+  if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
 }
 // Given up after LOST_MS without an answer, so that nothing waits for it for ever; a race's command when the page says it
@@ -1326,7 +1362,7 @@ async function refresh() {
     if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh);
-  } catch (e) { if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
+  } catch (e) { if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
   if (raceSent && st?.cmd?.waiting && ABOUT.race.test(st.cmd.waiting.what)) raceSent.at = performance.now();   // still tried
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
@@ -1631,6 +1667,7 @@ async function giveTime(force) {
 // What the timer's clock says, in this browser's time zone, and where it has it from: a wrong one shows.
 const TIME = new Intl.DateTimeFormat([], {hour: "2-digit", minute: "2-digit"});
 function clockText() {
+  if (!st) return "";   // not heard yet
   if (utcOff == null) return "The timer does not know the time of day.";
   const at = new Date(timerNow() + utcOff), day = at.toDateString() === new Date().toDateString() ? "" : `${at.toLocaleDateString([], {dateStyle: "medium"})} `;
   return `The timer's clock: ${day}${TIME.format(at)}, from ${{ntp: "the internet", page: clockMine ? "this device" : "another device"}[st?.timer?.utc_from] || "the GPS"}.`;
@@ -2627,7 +2664,7 @@ function renderPanel() {
     morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`);
     const main = P.querySelector(".main"), now = main && meaning(main); if (now && now !== mainIs) { if (mainIs) { mainAt = Infinity; setTimeout(() => { mainAt = performance.now(); }); } mainIs = now; }   // busy in between, and back to the same: no new button
   };
-  if (S.reading) { bar(clock("", linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
+  if (S.reading) { bar(clock("", flying() ? "Waiting" : linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
   if (busyState(S.state)) {
     racePop = null;
     const staged = S.state === "staged";
@@ -2643,7 +2680,7 @@ function renderPanel() {
       <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
-    : clock("", tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
+    : clock("", flying() ? "Waiting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${hereNow().length}<small>in ${prefs.heats.length} heats</small>` : Object.keys(heatWho(0)).length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
   const canStart = linked && !receiverDown() && raceSeats().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
   const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
@@ -2900,7 +2937,7 @@ function fillPilot(el, r, hit) {
   const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => setText(f(k), txt);
   const [dl, dlc] = deltaOf(r);
   const off = !r.p.on && (seatWay || touched.size && !racing() ? el.classList.contains("prow") ? "…" : "Setting…" : "Off");   // the timer has the channel off
-  put("pos", off || (el.classList.contains("prow") ? r.pos || "–" : r.pos ? `P${r.pos}` : "")); el.classList.toggle("off", !!off); put("n", r.n); put("last", sec(r.last)); put("dl", dl); put("cur", r.cur != null ? sec1(r.cur) : "–");
+  put("pos", off || (el.classList.contains("prow") ? r.pos || "–" : r.pos ? `P${r.pos}` : "")); el.classList.toggle("off", !!off); put("n", r.n); put("last", sec(r.last)); put("dl", dl); const cur = flying() ? null : r.cur; put("cur", cur != null ? sec1(cur) : "–");   // nobody hears the timer then
   put("best", sec(r.best)); put("avg", sec(r.avg)); put("best3", r.best3 ? sec(r.best3) : "–");
   if (f("dl") && f("dl").className !== `dl t ${dlc}`) f("dl").className = `dl t ${dlc}`;
   f("cur")?.classList.toggle("idle", r.cur == null); f("best")?.classList.toggle("fast", !!r.isFast);
@@ -2915,7 +2952,7 @@ function fillPilot(el, r, hit) {
   // This lap against the best: the bar fills in the pilot's colour and passes the mark when it is slower.
   const pace = f("pace");
   if (pace) {
-    const x = r.best && r.cur != null ? Math.min(r.cur / (r.best * 1.25), 1) : 0;   // the mark (the best) sits at 80 %
+    const x = r.best && cur != null ? Math.min(cur / (r.best * 1.25), 1) : 0;   // the mark (the best) sits at 80 %
     pace.classList.toggle("has", !!r.best);
     const back = hit || x < +(pace.dataset.x || 0); pace.dataset.x = x;   // a new lap starts empty, it does not slide back
     [[pace.children[0], Math.min(x / .8, 1)], [pace.children[1], Math.max((x - .8) / .2, 0)]].forEach(([el, k]) => {
@@ -3052,6 +3089,8 @@ function dirQuality(d, floor) {
 }
 // The gate link in words: the weaker way decides.
 function linkQuality(L) {
+  if (flying()) return {q: 0, word: "Paused", cls: "wait", tip: "The dongle's radio follows your handset. The timer goes on counting."};
+  if (!L?.up && simBack()) return {q: 0, word: "Connecting", cls: "wait", tip: "The simulator is off, and the timer is being read again."};
   if (!L?.up && restarting) return {q: 0, word: "Restarting", cls: "wait", tip: "The timer is restarting. The link comes back by itself."};
   if (!L?.up && inUse()?.lent) return {q: 0, word: "Lent", cls: "wait", tip: `Lent to ${lentTo(inUse())}. The timer answers this dongle again once it is back.`};
   if (!L?.up && (tieBusy() || $("pair"))) return {q: 0, word: "Pairing", cls: "wait", tip: "The link waits while a timer is being paired."};
@@ -3077,7 +3116,7 @@ const SYS = {
 const charging = p => p.charge === "pre" || p.charge === "fast";
 const battShown = p => p?.battery === true && p.bat_pct != null;   // none, or one the timer cannot tell from none: nothing to show
 const tempHeld = p => (p.cold || p.hot) && p.battery !== false && p.source !== "battery";   // charging held off: too cold or too hot
-const battMini = p => `<span class="pw ${p.low ? "low" : tempHeld(p) ? "cold" : ""}">${battIcon(p.bat_pct, charging(p))}</span>`;
+const battMini = p => `<span class="pw ${p.low ? "low" : tempHeld(p) ? "cold" : ""}">${battIcon(p)}</span>`;
 // One column of the status button, patched in place, so a pulse goes on undisturbed.
 function putSi(id, on, icon, word, cls = "", title = "", stale = false) {
   const el = document.querySelector(`[data-si=${id}]`);
@@ -3092,7 +3131,7 @@ function statusButton(link, word, cls) {
   const ltOn = !!st && (!!lt?.client || !!ltGone()), rx = !!st && !old && receiverDown(), gps = !!st && !old && st.timer?.gps?.receiver === "silent" && !(ltOn && rx);
   const many = battShown(p) + ltOn + rx + gps > 2;
   $("live").classList.toggle("many", many);   // four columns: the battery says its level, a shorter word
-  putSi("batt", battShown(p), p ? battMini(p) : "", many && !p?.low && !tempHeld(p || {}) ? `${p?.bat_pct} %` : w?.word, p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}` : "", old);
+  putSi("batt", battShown(p), p ? battMini(p) : "", many && !p?.low && !tempHeld(p || {}) ? `${p?.bat_pct} %` : w?.word, p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}${w.more && `. ${w.more}`}` : "", old);
   putSi("link", true, link, word, cls);
   putSi("lt", ltOn, `<span class="${lt?.client ? "ok" : "bad"}">${icon(lt?.client ? SYS.lt : SYS.ltoff, 18)}</span>`, lt?.client ? "LiveTime" : "Gone", lt?.client ? "" : "bad", lt?.client ? "LiveTime is connected" : "LiveTime is gone");
   putSi("rx", rx, `<span class="bad">${icon(SYS.rx, 18)}</span>`, "Stopped", "bad", "The 5.8 GHz receiver has stopped");
@@ -3103,17 +3142,18 @@ function statusButton(link, word, cls) {
 function battHero(p) {
   const w = battWords(p);
   return `<div class="pb-top"><span>Timer battery</span><b class="t ${battShown(p) ? "" : "w"}">${w.head}</b></div>${battBar(p)}
-    <div class="pb-line"><span>${w.doing}</span>${p.bat_mv != null ? `<span class="t">${volt2(p.bat_mv)}</span>` : ""}</div>`;
+    <div class="pb-line"><span>${w.doing}${w.more && `<br><span class="faint">${w.more}</span>`}</span>${p.bat_mv != null ? `<span class="t">${volt2(p.bat_mv)}</span>` : ""}</div>`;
 }
 const battBar = p => battShown(p) ? `<div class="pbar ${p.low ? "low" : tempHeld(p) ? "held" : "chg"}"><i style="width:${p.bat_pct}%"></i></div>` : "";
 // The status panel: a name and a value for each, in words only where something is not as it should be. The rest is in tip,
 // for a mouse and for screen readers, and the numbers behind it are under Settings.
 const tipped = tip => `role="img" aria-label="${tip}" title="${tip}"`;
 const heardAgo = () => { const s = (st?.link?.age ?? 0) / 1000; return s < 90 ? `${Math.max(1, Math.round(s))} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+const MODE_ICON = {cable: `<svg width="8" height="11" viewBox="0 0 11 16"><path d="M7 0 0 9h5L4 16l7-9H6z" fill="currentColor"/></svg>`, rest: `<svg width="10" height="10" viewBox="0 0 10 10"><path d="M3.900.400A4.900 4.900 0 1 0 9.600 6.600 4.300 4.300 0 0 1 3.900.400Z" fill="currentColor"/></svg>`};
 function battLine() {
   const p = power(); if (!p) return "";
   const w = battWords(p);
-  return `<section><div class="bl ${online() ? "" : "old"}" ${tipped(`Timer battery: ${w.head}. ${w.doing}${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}`)}>${battBar(p)}${charging(p) ? `<svg class="batt chg" width="11" height="16" viewBox="0 0 11 16"><path d="M7 0 0 9h5L4 16l7-9H6z" fill="currentColor"/></svg>` : ""}<b class="t ${p.low ? "bad" : battShown(p) ? "" : "w"}">${w.head}</b></div></section>`;
+  return `<section><div class="bl ${online() ? "" : "old"}" ${tipped(`Timer battery: ${w.head}. ${w.doing}${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}${w.more && `. ${w.more}`}`)}>${battShown(p) ? `<span><small>${MODE_ICON[powerMode(p)] || ""}${w.word}</small>${battBar(p)}</span>` : ""}<b class="t ${p.low ? "bad" : battShown(p) ? "" : "w"}">${w.head}</b></div></section>`;
 }
 // One fact under a card's hero: a label, a value, and a line under it when there is one.
 const fact = (label, value, cls = "", under = "") => `<div><small>${label}</small><b class="${cls}">${value}</b>${under ? `<span>${under}</span>` : ""}</div>`;
@@ -3159,14 +3199,14 @@ let popY = 0;
 const popOpen = () => $("dock").classList.contains("open");
 function openPop(open) {
   if (open === popOpen()) return;
-  const p = $("pop"); if (!open && p.contains(document.activeElement)) $("live").focus({preventScroll: true});
+  const p = $("popbox"); if (!open && p.contains(document.activeElement)) $(flying() ? "simgo" : "live").focus({preventScroll: true});
   $("dock").classList.toggle("open", open); $("live").setAttribute("aria-expanded", open);
-  if (!open) return;
+  if (!open) { if (!flying()) simSaid = ""; simAsk = ""; return drawSimSec(); }
   popY = scrollY; p.scrollTop = 0;
   if (narrow.matches) motion(p, [{opacity: 0, transform: "translateY(6px) scale(.98)"}, {opacity: 1, transform: "none"}], 180);
 }
 const leavePop = () => { if (!docked.matches) openPop(false); };
-addEventListener("scroll", () => { if (Math.abs(scrollY - popY) > 8) leavePop(); }, {passive: true});
+addEventListener("scroll", () => { if (Math.abs(scrollY - popY) > 8 && !simAsk) leavePop(); }, {passive: true});
 const receiverWord = () => receiverDown() ? "Stopped" : st?.scanning ? "Scanning" : "No channel on";
 function renderLink() {
   const L = st?.link;
@@ -3175,9 +3215,9 @@ function renderLink() {
   const shown = all.filter(x => x.float && !held(x) && !(x.brief && !docked.matches && performance.now() - alertSeen.get(x.id) > ALERT_BRIEF_MS)).slice(0, 2);
   // The cards above the frame are not said again in it.
   const list = alertList(all.filter(x => !beside.matches || !shown.includes(x) && !(x.float && held(x))));
-  const systems = () => `${online() || L?.age == null ? "" : `<section><p class="tip">Values from ${heardAgo()}</p></section>`}${battLine()}<section class="pl">${direct() ? "" : linkRow(L, linkQuality(L))}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${news.map(newsRow).join("")}</section>`;
+  const systems = () => `${online() || flying() || L?.age == null ? "" : `<section><p class="tip">Values from ${heardAgo()}</p></section>`}${battLine()}<section class="pl">${direct() ? "" : linkRow(L, linkQuality(L))}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${news.map(newsRow).join("")}</section>`;
   let rows = [], head = "", pop = `<h2>Status</h2>${list}`;
-  if (!reachable || !st) {
+  if ((!reachable || !st) && !simWait) {
     statusButton(`<b class="${reachable ? "wait" : "down"}"></b>`, reachable ? "Connecting" : "Offline", reachable ? "" : "bad");
     pop += `<section><h4>${server()[0].toUpperCase()}${server().slice(1)}<span class="pill ${reachable ? "wait" : "bad"}">${reachable ? "Connecting" : "Offline"}</span></h4>
       ${!reachable ? "" : `<p class="tip">Waiting for its first answer.</p>`}</section>`;
@@ -3194,7 +3234,7 @@ function renderLink() {
     linkFacts = way("To the timer", L.to_timer) + way("From the timer", L.from_timer);
     head = `<div class="hero"><div class="pb-top"><span>Gate link</span><b class="${q.cls}">${barsIcon(L.up ? Math.min(q.to, q.from) : 0)}${q.word}</b></div>
       <div class="pb-line"><span>${q.tip}</span></div></div>
-      <div class="facts">${linkFacts}${fact("Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–", "", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz` : "")}</div>`;
+      <div class="facts ${flying() ? "old" : ""}">${linkFacts}${fact("Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–", "", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz` : "")}</div>`;
     rows = [
       ["Gate link", L.up ? `Up, last answer ${msOrS(L.age)} ago` : L.polls ? "No answer" : "Starting"],
       ["Noise at base", nz != null ? `${nz} dBm${L.from_timer.noise_peak != null ? ` (peaks ${L.from_timer.noise_peak})` : ""}` : "–"],
@@ -3233,7 +3273,7 @@ function noteDropped() {
 const ALERT_HOLD_MS = 3000, ALERT_BRIEF_MS = 12000;
 const docked = matchMedia("(min-width:1100px)");   // in the sidebar: the warnings above the status button's frame, over nothing
 const beside = matchMedia("(min-width:1100px) and (min-height:681px)");   // and with room for them while the panel is open
-for (const m of [docked, beside]) m.addEventListener("change", () => renderLink());
+for (const m of [docked, beside]) m.addEventListener("change", () => { if (flying() && !simAsk) openPop(false); renderLink(); drawSim(); });
 const alertCard = (x, more = "") => `<div class="wc ${x.lvl}">${icon(SYS.warn, 18)}<div><b>${x.title}${more}</b>${x.text ? `<p>${x.text}</p>` : ""}</div></div>`;
 // LiveTime dropped out of its own heat: the timer keeps that heat for 90 s, for LiveTime to come back to.
 const LT_GONE_MS = 300000;
@@ -3268,14 +3308,14 @@ function alerts() {
   const out = [], add = (id, lvl, title, text, o = {}) => out.push({id, lvl, title, text, float: lvl === "bad", ...o});
   const pw = power(), name = server()[0].toUpperCase() + server().slice(1);
   if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser saves nothing", `${keepBad === "full" ? "Free some space" : "Allow site data"}, or new results are lost.`, {float: true, now: true});
-  if (!reachable && restarting) return out;   // away on purpose
+  if (!reachable && (restarting || simWait) || reachable && flying()) return out;   // away on purpose
   if (!reachable) add("server", "bad", `${name} does not answer`, direct() ? "Check its cable and power." : "Check its cable and your Wi-Fi.");
   else if (st) {
     if (pw?.turning_off) add("off", "warn", "Timer turning off", "Plug in power to turn it on again.", {float: true, now: true});
     if (safeMode()) add("safe", "bad", "The timer is in safe mode", `Nothing is timed. ${toSettings("restart", "Restart it")}.`);
     else if (receiverDown()) add("scan", "bad", "Receiver stopped", `Nothing is timed. ${canRestart() ? `${toSettings("restart", "Restart the timer")}.` : "Turn the timer off and on."}`);
     if (ties?.state === "damaged") add("pair", "bad", direct() ? "The timer's owner cannot be read" : "The timer cannot be read", toSettings("pair", direct() ? "Remove the owner" : "Forget it and add it again"));
-    else if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting && !inUse()?.lent && !tieBusy() && !$("pair")) {
+    else if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting && !simBack() && !inUse()?.lent && !tieBusy() && !$("pair")) {
       if (modemDown()) add("modem", "bad", "The dongle's radio has stopped", "Unplug it and plug it in again.");
       else add("link", "bad", "The timer is not heard", "Check that it is on, or move closer.");
     }
@@ -3411,7 +3451,7 @@ function scopeScale(i, t) {
   return {lo: Math.max(0, Math.min(...vals) - 3 * DB), hi: Math.min(4096, Math.max(...vals) + 3 * DB)};
 }
 function tickSignal() {
-  if (view !== "signal") return;
+  if (view !== "signal" || !st?.slots) return;
   // The canvas needs plain colours, not light-dark(): let the browser resolve them.
   const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), had = {}, color = n => had[n] ||= (probe.style.color = `var(${n})`, getComputedStyle(probe).color);
   const tally = {good: 0, all: 0, worst: ""}; const auto = !byHand();
@@ -4262,30 +4302,35 @@ async function sendSet(about, v) {
   drawSet[about](); if (about === "saving" && direct()) pollHw();
 }
 const volt2 = mv => (mv / 1000).toFixed(2) + " V";
-// The battery, small: its level as a tint and the number written over it.
-function battIcon(pct, charging) {
-  const n = Math.round(Math.max(0, Math.min(100, pct))), fill = Math.max(1.5, 24 * n / 100);
-  return `<svg class="batt ${charging ? "chg" : ""}" width="30" height="15" viewBox="0 0 30 15" role="img" aria-label="${n} %">`
-    + `<rect x=".75" y=".75" width="25.5" height="13.5" rx="4" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.5"/><rect x="27.6" y="5" width="1.8" height="5" rx=".9" fill="currentColor" fill-opacity=".5"/>`
-    + `<rect x="1.5" y="1.5" width="${fill}" height="12" rx="2.6" fill="currentColor" fill-opacity=".28"/>`
-    + `<text x="13.5" y="8" text-anchor="middle" dominant-baseline="central" font-size="9.5" font-weight="700" fill="currentColor">${n}</text></svg>`;
+// Which power mode the timer is in, as far as it has said: "cable", "awake" or "rest"; "" is not known, and never looks awake.
+// It does not rest with a network cable in, so on battery its own page has it awake.
+const powerMode = p => !online() ? "" : p.source === "poe" || p.source === "usb" ? "cable" : p.source !== "battery" ? ""
+  : resting() ? "rest" : direct() || st.timer.resting === false ? "awake" : "";
+const MODE_MARK = {cable: "M6.700 3.200 3.400 8.200H5.500L4.900 11.900 8.300 6.800H6.100Z", rest: "M6.700 4.500A3.150 3.150 0 1 0 8.900 9 2.700 2.700 0 0 1 6.700 4.500Z"};
+// The battery, small: its level as a tint, the number written over it and before that a bolt on a cable or a moon at rest. Its frame is broken while the mode is not known.
+function battIcon(p) {
+  const n = Math.round(Math.max(0, Math.min(100, p.bat_pct))), fill = Math.max(1.5, 24 * n / 100), m = powerMode(p), mark = MODE_MARK[m];
+  return `<svg class="batt ${m === "cable" && (charging(p) || p.charge === "done") ? "chg" : ""}" width="30" height="15" viewBox="0 0 30 15" role="img" aria-label="${n} %">`
+    + `<rect x=".75" y=".75" width="25.5" height="13.5" rx="4" fill="none" stroke="currentColor" stroke-opacity="${m ? .5 : .75}" stroke-width="1.5" ${m ? "" : `stroke-dasharray="2.8 2.2"`}/><rect x="27.6" y="5" width="1.8" height="5" rx=".9" fill="currentColor" fill-opacity=".5"/>`
+    + `<rect x="1.5" y="1.5" width="${fill}" height="12" rx="2.6" fill="currentColor" fill-opacity=".28"/>${mark ? `<path class="mk" d="${mark}" fill="currentColor"/>` : ""}`
+    + `<text x="${mark ? n > 99 ? 16.7 : 16.4 : 13.5}" y="8" text-anchor="middle" dominant-baseline="central" font-size="${mark && n > 99 ? 8.6 : 9.5}" font-weight="700" fill="currentColor">${n}</text></svg>`;
 }
 // The battery in words: the level, what it is doing, and that in one word for the status button.
 function battWords(p) {
   const src = SOURCE[p.source] || "outside power";
   const head = battShown(p) ? `${p.bat_pct}%` : p.battery === false ? "No battery" : "Full, or not fitted";
-  const doing = p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : "On battery")
+  const m = powerMode(p), doing = p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : m === "rest" ? "Resting, on battery" : m === "awake" ? "Awake, on battery" : "On battery")
     : p.battery === false ? `On ${src}` : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
     : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}${p.throttled ? ", slowed: the charger is warm" : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
-  const word = p.source === "battery" ? (p.low ? "Low" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
-  return {head, doing, word};
+  const word = !online() ? "Not heard" : p.source === "battery" ? (p.low ? "Low" : m === "rest" ? "Resting" : m === "awake" ? "Awake" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
+  return {head, doing, word, more: m === "rest" ? "A video transmitter, a command, a race or power wakes it." : m === "awake" ? "It measures at full speed." : ""};
 }
 function renderBattery() {
   const p = power();
   if (view !== "settings" || !$("bstat")) return;
   const ps = setNow("power"), live = online() && !!p;
   // The same words and bar as the status panel, then what the charger is doing.
-  morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
+  morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
     : `${live ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="hero">${battHero(p)}${p.faults ? `<p style="margin:6px 0 0;font-size:13px">Charger fault: ${chargerFaults(p.faults).join("; ")}.</p>` : ""}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
       <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown")}
         ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
@@ -4316,7 +4361,7 @@ function renderSaving() {
   if (!$("savrows")) return;
   const s = setNow("saving"), live = online();
   $("savwait").hidden = !!s; $("savrows").hidden = !s;
-  if (!s) { $("savwait").textContent = !direct() ? (st?.timer ? "The timer has not reported its power saving: its firmware may not have it." : "Waiting for the timer over the gate link…")
+  if (!s) { $("savwait").textContent = !direct() ? (st?.timer ? "The timer has not reported its power saving: its firmware may not have it." : flying() ? noChannelsYet() : "Waiting for the timer over the gate link…")
     : hwErr ? `The timer does not answer: ${hwErr}.` : hw ? "This timer's firmware has no power saving settings." : "Asking the timer…"; return; }
   for (const b of document.querySelectorAll("[data-sav]")) {
     b.setAttribute("aria-checked", !!s[b.dataset.sav]);
@@ -4456,7 +4501,7 @@ function renderPack() {
 // An old link to a section (data-sec="battery") opens the page that holds it.
 function setPages() {
   return [["pilots", "Pilots"], ["detect", "Detection"], ["race", "Race"], ["callouts", "Callouts"], ["power", "Battery and power"],
-    ...(direct() ? [...(ties === false ? [] : [["dongle", "Dongle"]]), ["timer", "Timer"], ["system", "System"]] : [["link", !ties ? "Connection" : ties.timers.length > 1 ? "Timers" : "Timer"], ["update", "Firmware"]])];
+    ...(direct() ? [...(ties === false ? [] : [["dongle", "Dongle"]]), ["timer", "Timer"], ["system", "System"]] : [["link", !ties ? "Connection" : ties.timers.length > 1 ? "Timers" : "Timer"], ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Firmware"]])];
 }
 const PAGE_OF = {channels: "pilots", start: "race", battery: "power", saving: "power", restart: "system", wifi: "link", leds: "timer"};
 let setPage = keepRead("setPage", true) || "pilots";   // the page open
@@ -4473,6 +4518,7 @@ function pageIcon(id) {
     case "callouts": return soundIcon(prefs.callouts.on);
     case "power": return battShown(p) ? `<span class="${online() ? "" : "si stale"}">${battMini(p)}</span>` : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
     case "link": return barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
+    case "sim": return simIcon();
     case "dongle": return setIcon(`<rect x="8" y="9" width="8" height="12" rx="2"/><path d="M10 9V4h4v5"/>`);
     case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
     case "timer": return setIcon(`<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>`);
@@ -4488,10 +4534,11 @@ function pageSum(id) {
     case "detect": return !st || D === null ? "" : detCalibrating() ? "Waiting for a fly-through" : MODES[detMode()][0];
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
-    case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : battWords(p).head;
-    case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link ? linkQuality(st.link).word : ""; }
+    case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : resting() ? ", resting" : ""}` : battWords(p).head;
+    case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
+    case "sim": return flying() ? simWord() : "Off";
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
-    case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
+    case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : listOld() ? "Newer than listed" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
     case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
     default: return "";
@@ -4525,7 +4572,7 @@ function renderSettings() { keepFocus(drawSettings); }
 function drawSettings() {
   if (!draft && st?.slots) draft = st.slots.map(s => ({...s}));
   if (st && direct() && !tmr && !tmrBusy) loadTimer();
-  if (st && !direct() && !stn && !stnBusy) loadStation();
+  if ((st || flying()) && !direct() && !stn && !stnBusy) loadStation();
   if (gog) askGog();   // its radio can have failed since
   if (!setPages().some(([p]) => p === setPage)) setPage = setPages()[0][0];
   const c = prefs.callouts, via = direct() ? "on the timer" : "on the timer over the gate link";
@@ -4575,9 +4622,9 @@ function drawSettings() {
     ${direct() ? page("dongle", `<section class="sec" id="dongles"></section>`) + page("timer", timerSections()) + page("system", systemSection()) : page("link", `    ${ties ? `<section class="sec" id="mytimers"></section><section class="sec" id="s-link" style="padding-top:4px">` : `<section class="sec" id="s-link"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div>`}<p class="note" data-clock>${clockText()}</p>
       <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>
     <section class="sec" id="s-wifi"><h2>Phones and tablets</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the dongle opens its own Wi-Fi.</p>
-      ${group(srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote"))}</section>`) + page("update", updateSection())}
+      ${group(srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote"))}</section>`) + page("sim", `<section class="sec" id="s-sim"></section>`) + page("update", updateSection())}
   </div></div>`;
-  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies();
+  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawSimSet();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 function savingSection() {
@@ -4764,6 +4811,7 @@ function askTies() {
     } catch (e) { if (!was && e.name !== "TypeError" && e.message !== "No answer") ties = false; }   // else what it said last stands
     tiesBusy = null;
     if (!was !== !ties && view === "settings") renderSettings(); else drawTies();
+    drawSim();
   })();
 }
 const tiesNow = async () => { await tiesBusy; await askTies(); };   // asked after what was just done
@@ -4778,7 +4826,7 @@ async function tieDo(what) {
   try { await api("/api/pair", what, AbortSignal.timeout(LOST_MS)); } catch (e) { good = false; toast(e.name === "TypeError" ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
   await tiesNow(); return good;
 }
-const tieHeld = () => inRound() || updating();   // the dongle takes nothing of this then
+const tieHeld = () => inRound() || updating() || flying();   // the dongle takes nothing of this then
 const tieFar = () => !direct() && ties?.usb === false;   // not over the dongle's USB cable: it shows its timers, and changes nothing
 
 // The page in Settings.
@@ -4828,7 +4876,7 @@ function tieHero(t) {   // the timer in use, or the one that anybody can use
   const head = `<div class="hero"><div class="pb-top"><span class="pown">${tieMark()}<span>${t ? esc(tieName(t)) : "Timer"}${many ? `<span class="inuse">In use</span>` : ""}</span>${t && !tieFar() ? `<button type="button" class="edit" data-tie="edit" data-id="${t.id}" aria-label="Rename">${PEN}</button>` : ""}</span>${t?.lent ? "" : `<b class="${q.cls}">${barsIcon(L?.up ? Math.min(q.to, q.from) : 0)}${q.word}</b>`}</div></div>${t && tieEdit === t.id ? tieForm(t.id, t.name || "", "The timer's name") : ""}`;
   const why = tieWhy && !tieSure ? `<p class="note bad" role="alert" style="margin:0;padding:0 18px 14px">${esc(tieWhy)}</p>` : "";
   if (t?.lent) return `<div class="card">${head}${tieRow(SWAP, esc(cap(lentTo(t))), t.lent.round ? "Has borrowed it, and is in a round" : "Has borrowed it", tieStep() === "taking" ? `<small>Asking the timer${SEEK}</small>${tieBtn("Cancel", "stop")}` : tieBtn("Take back", "take", t.id, {off}))}${why}${tieAsked(t.id)}</div>`;
-  const facts = `<div class="facts">${p?.bat_pct == null ? "" : fact("Battery", `<span class="pw">${battIcon(p.bat_pct, charging(p))}</span>${p.bat_pct} %`, "", charging(p) ? "Charging" : "On battery")}${linkFacts}</div>`;
+  const facts = `<div class="facts ${flying() ? "old" : ""}">${p?.bat_pct == null ? "" : fact("Battery", `<span class="pw">${battIcon(p.bat_pct, charging(p))}</span>${p.bat_pct} %`, "", charging(p) ? "Charging" : "On battery")}${linkFacts}</div>`;
   const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
   const whose = !t ? tieRow(setIcon(`<path d="M8 11V7.500a4 4 0 0 1 7.700-1.500"/><rect x="5" y="10.500" width="14" height="10" rx="2.600"/>`), "No owner", "Anybody's dongle can use it", ties.pending ? "" : tieBtn("Make it yours", "first", "", {dark: true, off}))
     : t.borrowed ? tieRow(SWAP, esc(t.owner || "Its owner"), "Owner, lent to you", forget("Give back"))
@@ -4872,7 +4920,7 @@ function drawTies() {
     ${ties.damaged ? tieSure?.act === "damaged" ? `<div class="card">${tieAsk(...TIE_ASK.damaged())}</div>` : tieWarn(ties.damaged > 1 ? `${ties.damaged} timers cannot be read` : "A timer cannot be read", "What this dongle had stored about it is damaged.", tieBtn("Forget", "damaged", "", {off})) : ""}
     ${tiePending(off)}
     ${ties.state === "damaged" ? "" : tieHero(use)}${rest.length ? `<div class="card">${rest.map(tieOther).join("")}</div>` : ""}
-    <div class="addrow">${tieFar() ? `<p class="note" style="margin:0">To add or change a timer, plug the dongle into a computer and open this page there.</p>` : T.length >= 8 ? `<p class="note" style="margin:0">Eight timers is the most.</p>` : !ties.pending && (T.length || ties.damaged) ? tieBtn("Add timer", "search", "", {off}) : ""}${tieHeld() && !tieFar() ? `<p class="note" style="margin:0">${updating() ? "Not during an update." : "Not during a round."}</p>` : ""}</div>`);
+    <div class="addrow">${tieFar() ? `<p class="note" style="margin:0">To add or change a timer, plug the dongle into a computer and open this page there.</p>` : T.length >= 8 ? `<p class="note" style="margin:0">Eight timers is the most.</p>` : !ties.pending && (T.length || ties.damaged) ? tieBtn("Add timer", "search", "", {off}) : ""}${tieHeld() && !tieFar() ? `<p class="note" style="margin:0">${flying() ? "Not while the simulator is on." : updating() ? "Not during an update." : "Not during a round."}</p>` : ""}</div>`);
 }
 async function seekTimers() { tieSub = "search"; tieHow = ""; tieSure = tieEdit = null; heardBefore = !!st?.link?.up && !inUse(); drawTies(); await tieDo("do=find"); }
 function endSeek() { ++pairRun; tieSub = ""; if (tieStep() === "finding") tieDo("do=cancel"); drawTies(); }   // the link waits for the search, and no card opens after it
@@ -5092,6 +5140,165 @@ const TIE = {
   unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
   ask: act => { tieSure = {act, id: ""}; drawTies(); }, open: () => tieDo("do=open"), close: () => tieDo("do=close")};
 
+// ---------- flying a simulator ----------
+// The dongle as a game controller (basestation/common/sim_mode.h): it follows the pilot's own handset, and has no radio
+// left for the timer, which goes on counting by itself. So while flying() nothing here is a fault: no warnings, no voice.
+const SIM_FIND_MS = 3000, SIM_BACK_MS = 15000, SIM_AWAY_MS = 20000, SIM_FLOWN_MS = 600000;
+let sim = null, simBusy = false, simT = 0;   // sim: what /api/sim said; null not asked yet, false: none (older firmware, or the timer's own page)
+let simAsk = "", simSaid = "";               // simAsk: "sure" (laps are being flown) or "phrase"; simSaid: why it did not start
+let simWait = null, simGone = -Infinity;     // simWait: {at, on}, the dongle restarts to become a controller, or to be none; simGone: when it was turned off
+let simWas = "", simSince = 0;               // the state it is in, and since when
+const flying = () => !!sim?.on || !!simWait;
+const simBack = () => performance.now() - simGone < SIM_BACK_MS;   // the timer is not heard at once
+const simHere = () => !direct() && !!sim && !!ties && ties.usb !== false;   // the computer that gets the controller is the one with the cable
+// st: how it goes, in shape as well as colour. "" an outline, "look" a broken one, "fly" filled with sticks that move, "warn" and "bad" with a mark in place of the sticks.
+// What is wrong, as an icon in the handset's place: it is off, lost, has another phrase or another rate, or it is the dongle.
+const SIM_MARK = {power: `<path d="M12 3v9M6.300 7a8.200 8.200 0 1 0 11.400 0"/>`, link: `<path d="M9 17H7A5 5 0 0 1 6 7.100M15 7h2a5 5 0 0 1 3.500 8.500M9 12h3M3.500 3.500l17 17"/>`, key: `<circle cx="8" cy="15.500" r="4.700"/><path d="M11.500 12 20 3.500M16 7.500l3.500 3.500"/>`,
+  rate: `<path d="M4.500 19a9.500 9.500 0 1 1 15 0M12 14l4.500-5"/>`, plug: `<path d="M8.500 3v5M15.500 3v5M5.500 8h13v3.500a6.500 6.500 0 0 1-13 0zM12 18v4"/>`};
+const simIcon = (st = "", mark = "") => `<span class="simi ${st}">${mark ? `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SIM_MARK[mark]}</svg>`
+  : `<svg width="22" height="15.200" viewBox="0 0 26 18" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linejoin="round" aria-hidden="true"><path class="hs" d="M6.200 2H19.800C22.800 2 24.300 4.400 24.800 8C25.300 11.800 24.900 15.900 22.700 16C20.700 16 20.300 12.200 17 12.200H9C5.700 12.200 5.300 16 3.300 16C1.100 15.900.7 11.800 1.200 8C1.700 4.400 3.200 2 6.200 2Z"/><circle cx="8.200" cy="7.200" r="1.700" fill="currentColor" stroke="none"/><circle cx="17.800" cy="7.200" r="1.700" fill="currentColor" stroke="none"/></svg>`}</span>`;
+const simNow = () => { const [, , st, , mark] = simSays(); return simIcon(st, mark); };
+// The sticks: throttle, yaw, pitch and roll.
+const simLive = () => `<span class="simlv ${simSays()[2]}" aria-hidden="true">${[1, 0, 3, 2].map(i => `<i style="--b:var(--s${i})"></i>`).join("")}</span>`;
+// Its one button: the ring turns while a handset is looked for, and closes when one is followed.
+const simBtn = () => { const on = flying(), t = on ? "Stop simulator" : "Start simulator"; return `<button class="simb ${simSays()[2] || ""}" data-sim="turn" title="${t}" aria-label="${t}" ${simWait ? "disabled" : ""}><svg class="tr rg0" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13"/></svg><svg class="rg" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13"/></svg><svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="${on ? "M3 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" : "M3.200 1.900v8.200a.6.6 0 0 0 .9.5l6.700-4.100a.6.6 0 0 0 0-1L4.100 1.400a.6.6 0 0 0-.9.5z"}"/></svg></button>`; };
+const simTodo = here => { const [, , st, todo] = simSays(); return !todo ? "" : `<span class="do ${st}">${here ? todo.replace("change phrase", `<button class="lnk" data-sim="phrase">$&</button>`).replace("change pilot", toSettings("sim", "$&")) : todo}</span>`; };
+async function askSim() {
+  simBusy = true;
+  try {
+    const s = await api("/api/sim"), was = !!sim?.on;
+    if (simWait && !s.restarting && (s.on || s.refused || performance.now() - simWait.at > 1500)) { simSaid = s.refused ? simWhy(s.refused) : ""; simWait = null; }
+    sim = s; if (s.on && !was) simAsk = simSaid = ""; else if (was && !s.on) { simGone = performance.now(); pokeRefresh(); if (s.refused) { simSaid = simWhy(s.refused); if (simHere()) openPop(true); } }   // it gave up by itself
+    if (stn && !!s.on !== was) setTimeout(loadStation, 1000);   // its Wi-Fi is off meanwhile
+    const now = s.on ? s.state : "off"; if (now !== simWas) { simWas = now; simSince = performance.now(); }
+  } catch (e) { if (!sim && e.name !== "TypeError" && e.message !== "No answer") sim = false; }   // else what it said last stands
+  simBusy = false; drawSim();
+}
+const simTold = () => { if (!sim?.on && !simBusy) askSim().then(() => { simLoop(); if (view === "settings" && !stn && !stnBusy) loadStation(); }); };   // turned on by another page
+// While it is on: often enough for the sticks to be alive here, and seldom once the game is in front of the page.
+async function simLoop() {
+  clearTimeout(simT); if (!flying()) return;
+  if (!simBusy) await askSim();
+  if (simWait && performance.now() - simWait.at > SIM_AWAY_MS) { simWait = null; simSaid = "The dongle has not come back. Unplug it and plug it in again."; drawSim(); }
+  simT = setTimeout(simLoop, document.hidden ? 1000 : !sim?.on || sim.state !== "following" || !document.hasFocus() ? 250 : 50);
+}
+async function simSend(form) {
+  simSaid = ""; const r = await api("/api/sim", new URLSearchParams(form).toString(), AbortSignal.timeout(LOST_MS));
+  if (r.restarting) simWait = {at: performance.now()};
+  await askSim(); simLoop();
+}
+// Who flies: a pilot whose binding phrase the dongle has. "sim" when this browser has no pilots at all.
+const simPilots = () => !gog ? [] : gog.pilots.some(profile) ? gog.pilots.filter(profile) : gog.pilots.filter(x => x === "sim");
+const simPilot = () => { const all = simPilots(); return all.includes(prefs.simPilot) ? prefs.simPilot : all[0]; };
+const flownJust = () => online() && stoppedAt() == null && passes.at(-1)?.boot === boot() && timerNow() - passes.at(-1).ms < SIM_FLOWN_MS;
+async function simOn(sure) {
+  if (gog === null) await askGog();
+  simSaid = ""; simAsk = !sure && flownJust() ? "sure" : simPilot() ? "" : "phrase"; drawSim();
+  if (simAsk) openPop(true);
+  if (simAsk) return document.querySelector(simAsk === "sure" ? "[data-sim=sure]" : "#simform input")?.focus();
+  await simSend({on: 1, pilot: simPilot()}).catch(simFail);
+}
+const simWhy = said => `${cap(said.replace(/base station/g, "dongle"))}.`;
+const simFail = e => { simSaid = simWhy(e.message); drawSim(); };
+const SIM = {
+  turn: () => flying() ? simWait || simSend({on: 0}).catch(simFail) : simAsk ? SIM.no() : simOn(),
+  sure: () => simOn(true), no: () => { simAsk = ""; drawSim(); }, phrase: () => { simAsk = "phrase"; drawSim(); openPop(true); document.querySelector("#simform input")?.focus(); },
+  key: () => { simKey = !simKey; if (!simKey) $("simkey")?.remove(); drawSimSet(); $("simkey")?.querySelector("input").focus(); },
+  controller: () => simSend({controller: sim.controller ? 0 : 1}).catch(simFail)};
+async function simPhrase(f) {
+  const uid = uidOf(f.querySelector("input").value), pilot = f.querySelector("select")?.value || simPilot() || prefs.profiles[0]?.id || "sim"; if (!uid) return;
+  f.querySelector(".go").disabled = true; await setGog({pilot, uid}); if (!gog?.pilots?.includes(pilot)) { f.querySelector(".go").disabled = false; return; }   // the page has said why
+  prefs.simPilot = pilot; savePrefs(); simAsk = ""; await simSend({on: 1, pilot}).catch(simFail);
+}
+async function simNewKey(f) {   // from Settings
+  const uid = uidOf(f.querySelector("input").value), pilot = simPilot() || prefs.profiles[0]?.id || "sim"; if (!uid) return;
+  f.querySelector(".go").disabled = true; await setGog({pilot, uid}, "Phrase saved"); simKey = false; f.remove(); drawSimSet();
+  if (sim?.on) await simSend({on: 1, pilot}).catch(simFail);
+}
+// Its state in a word or two, and what to do about it once it has lasted.
+// [in words, more, how it goes, what the pilot is to do]. The words are on its page in Settings and in the icon's hint; the row has only what is to be done.
+function simSays() {
+  if (simWait) return ["The dongle restarts once", "", "look"];
+  if (!sim?.on) return ["Off", simSaid, simSaid && "bad"];
+  if (!reachable) return ["The dongle does not answer", "", "look"];   // it restarts, and goes on by itself
+  const late = performance.now() - simSince > SIM_FIND_MS, look = ["Looking for your handset", "", "look"], replug = "Unplug the dongle and plug it in again.";
+  switch (sim.state) {
+  case "following": return !sim.usb && late ? ["Handset found", `The computer does not see the controller. ${replug}`, "warn", "Replug the dongle", "plug"] : ["Ready to fly", "", "fly"];
+  case "nothing": return late ? ["No handset found", "Turn it on, disarmed and with the quad off.", "warn", "Turn the handset on", "power"] : look;
+  case "unmatched": return late ? ["Handset does not match", "Disarm it, or change the phrase.", "warn", `Disarm, or change ${simPilots().length > 1 ? "pilot" : "phrase"}`, "key"] : look;
+  case "other_rate": { const n = /^lora(\d+)$/.exec(sim.handset?.other_rate_name)?.[1]; return ["Set the handset to 500 Hz", n ? `It sends at ${n} Hz.` : "It sends at another packet rate.", "warn", "Handset to 500\u00a0Hz", "rate"]; }
+  case "lost": return ["Handset lost", late ? "It goes on by itself when the handset is back." : "", "warn", late ? "Check the handset" : "", "link"];
+  case "no_receiver": case "no_radio": if (late) return ["The dongle's radio does not answer", replug, "bad", "Replug the dongle", "plug"];
+  }
+  return ["Starting", "", "look"];
+}
+const simPick = (all, who, of) => `<label class="simwho"><select ${of} aria-label="Pilot">${all.map(([id, name]) => `<option value="${esc(id)}" ${id === who ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>`;
+// The question before it starts, or the binding phrase the first time.
+function simQuestion() {
+  const btns = go => `<div><button type="button" class="btn" data-sim="no">Cancel</button>${go}</div>`;
+  if (simAsk === "sure") return `<div class="simq"><p><b>Laps are being flown</b>They show here when you stop.</p>${btns(`<button class="btn dark" data-sim="sure">Start</button>`)}</div>`;
+  const all = prefs.profiles, who = simPilot() || all[0]?.id;
+  return `<form class="simq" id="simform" novalidate><p><b>Your binding phrase</b>The one in your ExpressLRS handset. The phrase itself is not saved.</p>${all.length > 1 ? simPick(all.map(p => [p.id, p.name]), who, "") : ""}
+    ${phraseBox("inp", "Binding phrase")}${btns(`<button class="btn dark go">Start</button>`)}</form>`;
+}
+// What waits meanwhile, and why, over each view.
+const SIM_ON = "The simulator is on";   // the answer to all that waits for the timer meanwhile
+const SIM_WAITS = {practice: "New laps wait for the simulator.", race: "Races wait for the simulator.", signal: "Signals wait for the simulator.", settings: "Timer settings wait for the simulator."};
+const simWaits = () => { const v = view === "timing" ? mode : view, here = simHere(); if (v === "settings" && setPage === "sim" && !(setList && setNarrow.matches)) return "";   // its own page says it
+  return `<div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>${simTodo(here)}<p>${(SIM_WAITS[v] || SIM_WAITS.settings).replace(/\.$/, here ? "" : " on another computer")}</p>${here ? simBtn() : ""}</div>`; };
+const simWord = () => simWait ? "Starting" : {following: "Flying", lost: "Lost"}[reachable && sim.state] || "Looking";
+const simPage = () => simHere() || flying();   // whether it has a page in Settings
+let simDrawn = "";
+function drawSim() {
+  const go = $("simgo"), hid = go.hidden;
+  document.documentElement.classList.toggle("simming", flying());
+  go.hidden = !flying(); if (hid !== go.hidden) renderLink();
+  if (flying()) { morph(go, simNow() + (simSays()[4] ? "" : simLive())); go.title = simHint(); go.setAttribute("aria-label", simHint()); }
+  morph($("simbar"), flying() ? simWaits() : "");
+  drawSimSec();
+  if (view === "settings") { if (simPage() !== !!document.querySelector(".snav [data-goto=sim]")) renderSettings(); else drawSimSet(); }
+  const now = `${flying()} ${reachable && sim?.state}`; if (now !== simDrawn) { simDrawn = now; renderLink(); if (flying() && !simAsk) leavePop();   // the notice over the page has it all, and the panel would cover it
+    if (!st) ({timing: renderTiming, signal: renderSignal}[view] || renderSettings)(); else if (view === "timing") tickPractice(); }
+  if (!stickRun && flying()) { stickRun = true; requestAnimationFrame(stickFrame); }
+}
+// Its row in the status panel, with what it asks or what is to be done under it. Alone there while it is on, and in a wide window's corner too.
+const simFacts = () => { const us = sim?.on && sim.state === "following" && sim.by_rate?.slot_us; return [sim?.on && profile(sim.pilot)?.name, us && `${Math.round(1e6 / us)} Hz`, sim?.on && sim.came_back && `back after ${sim.came_back} ${sim.came_back === 1 ? "restart" : "restarts"}`].filter(Boolean).join(", "); };
+const simHint = () => { const [word, more] = simSays(); return `Simulator: ${[word, more.replace(/\.$/, "") || simFacts()].filter(Boolean).join(". ")}`; };
+function drawSimSec() {
+  const el = $("simsec"), here = simHere(), on = flying(); el.hidden = !here && !on; if (el.hidden) return;
+  if (simAsk === "phrase" && $("simform")) return;   // it is being filled in
+  morph(el, simAsk ? simQuestion() : `<div class="pr simr"><span class="ic" ${tipped(esc(simHint()))}>${simNow()}</span>${!on ? "<span>Simulator</span>" : !here ? "<span>On another computer</span>" : simTodo(here) || simLive()}${here ? simBtn() : ""}</div><p role="status">${on ? "" : esc(simSaid)}</p>`);
+}
+// Its page in Settings.
+let simKey = false;   // the field for another phrase is open
+function drawSimSet() {
+  const el = $("s-sim"); if (!el || simKey && $("simkey")) return;
+  const all = simPilots(), who = simPilot(), name = who && profile(who)?.name, on = flying(), here = simHere(), off = simWait || !here ? "disabled" : "";
+  morph(el, `<h2>Simulator</h2><p>Fly a simulator on this computer with your own ExpressLRS handset. The dongle is the game controller, so it cannot reach the timer meanwhile.</p>
+    <div class="card">${srow(on ? simSays()[0] : "Fly", on ? simSays()[1] || esc(simFacts()) : simSaid || (here ? "Quad off, handset on and disarmed." : "On the computer that has the dongle."), `<button class="btn ${on ? "" : "dark"}" data-sim="turn" ${off}>${on ? "Stop simulator" : "Start"}</button>`)}</div>
+    <div class="card">${all.length > 1 ? srow("Pilot", "Whose handset the dongle follows.", simPick(all.map(id => [id, profile(id).name]), who, "data-simwho")) : ""}
+      ${srow("Binding phrase", who ? `Saved${name ? ` for ${esc(name)}` : ""}, and used for lap times in the goggles too.` : "Not set. The one in your handset.", `<button class="btn" data-sim="key" aria-expanded="${simKey}" ${off}>${simKey ? "Cancel" : who ? "Change" : "Set"}</button>`)}
+      ${simKey ? `<form id="simkey" novalidate>${phraseBox("inp", "Binding phrase")}<button class="btn dark go">Save</button></form>` : ""}
+      ${srow("Packet rate", "Set the handset to this. The dongle cannot follow another.", "<b>500 Hz</b>")}
+      ${srow("Game controller", "The computer sees the dongle as one, also when nobody flies. A change restarts the dongle.", `<button class="sw" role="switch" aria-checked="${!!sim?.controller}" aria-label="Game controller" data-sim="controller" ${off}></button>`)}</div>`);
+}
+// A button that waits for the timer is dead meanwhile, and a press on it says why.
+function simDead(e) {
+  const at = b => { const q = b.getBoundingClientRect(); return e.clientX >= q.left && e.clientX <= q.right && e.clientY >= q.top && e.clientY <= q.bottom; };
+  if (!flying() || !e.target.closest("main") || ![...document.querySelectorAll("main :disabled,main .sigs")].some(b => b.offsetParent && at(b))) return false;
+  toast(SIM_ON); return true;
+}
+// The sticks, as the handset's packets have them: they glide between two answers. Channels 1 to 4 are roll, pitch,
+// throttle and yaw; throttle and yaw are on the left stick.
+const stickAt = [0, -1, 0, 0]; let stickRun = false, stickT = 0;   // left x and y, right x and y, -1 to 1
+const placeSticks = () => stickAt.forEach((v, i) => $("dock").style.setProperty(`--s${i}`, `${Math.round(50 + 50 * v)}%`));
+function stickFrame(t) {
+  const c = sim?.on && reachable && sim.channels, to = c ? [3, 2, 0, 1].map(i => Math.max(-1, Math.min(1, (c[i] - 991.5) / 819.5))) : [0, -1, 0, 0];
+  const k = calm.matches ? 1 : 1 - Math.exp(-Math.min(100, t - stickT) / 38); stickT = t;
+  to.forEach((v, i) => { stickAt[i] += (v - stickAt[i]) * k; }); placeSticks();
+  if (flying() || to.some((v, i) => Math.abs(v - stickAt[i]) >= .002)) requestAnimationFrame(stickFrame); else stickRun = false;
+}
+
 // ---------- firmware (base station + timer, kept in step) ----------
 // Both devices are published together in latest.json (firmware/tools/ota_publish.py). When both
 // have an update, the page updates the timer over the gate link and then the base station, and
@@ -5197,6 +5404,10 @@ const tmEstS = () => {
   return part ? tmBytes(tmPackage()) / PKG_RATE + upTakesS(part.bytes, linkQuality(st?.link).q === 1) : 40;
 };
 const fwHasUpdate = () => stNeeds() || upNewer();
+// Newer than all GitHub lists: a release takes minutes to show there, so the list is old rather than the device wrong.
+const stAhead = () => stTest() && cmpVersion(stn.firmware.version, pub.station.version) > 0;
+const tmAhead = () => tmTest() && cmpVersion(ota.timer.version, pub.version) > 0;
+const listOld = () => stAhead() || tmAhead();
 // While either device updates or the page waits to continue step 2, link blips are expected.
 function updating() {
   return !direct() && (!!ota?.active || !!ota?.resumable || upBusy?.what === "upload" || upBusy?.what === "start" || !!stBusy ||
@@ -5375,7 +5586,7 @@ function upHero() {
     return hero("Both devices", "Update available", "", `${ver} updates both: ${stationFirst() ? "dongle first, then timer" : "timer first, then dongle"}.`);
   }
   if (sn) {
-    const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? "The timer does not answer." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
+    const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? "The timer does not answer." : tmAhead() ? "The timer runs a newer version." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
     return hero("Dongle", "Update available", "", `Only the dongle. ${extra}`);
   }
   if (tn) {
@@ -5388,6 +5599,7 @@ function upHero() {
   if (!o.modem_ok) return hero("Firmware", "Asking…", "wait", "Waiting for the dongle's radio modem.");
   if (stUpToDate() && tmUpToDate()) return hero("Firmware", "Up to date", "good", `Both run the newest version.`);
   if (tmUpToDate() && !ps) return hero("Timer", "Up to date", "good", `Timer runs ${vShort(pub.version)}.`);
+  if (listOld()) return hero("Firmware", "Newer than listed", "wait", "GitHub's list is probably old. The page looks again by itself.");
   if (stTest() || tmTest()) {
     const target = vShort((pub || ps)?.version);
     const who = stTest() && tmTest() ? "Both run" : stTest() ? "Dongle runs" : "Timer runs";
@@ -5411,6 +5623,7 @@ function upFacts() {
     if (fwMismatch()?.who === "station") { stDot = "bad"; stSub = `needs update · ~${upSecs(stEstS())}`; }
     else if (fw.waits) { stDot = "warn"; stSub = "new firmware written"; }
     else if (stNeeds()) { stDot = "warn"; stSub = `→ ${vShort(ps.version)} · ~${upSecs(stEstS())}`; }
+    else if (stAhead()) { stDot = ""; stSub = "newer than listed"; }
     else if (stTest()) { stDot = "warn"; stSub = `build ${build(fw.id)} · unpublished`; }
     else if (stUpToDate()) { stDot = ""; stSub = fw.on_trial ? `keeping in 30 s` : `up to date`; }
     else { stDot = fw.on_trial ? "warn" : ""; stSub = `build ${build(fw.id)}${fw.on_trial ? " · on trial" : ""}`; }
@@ -5425,6 +5638,7 @@ function upFacts() {
     else if (tmNeedsStationFirst() && upNewer()) { tmDot = "warn"; tmSub = "update dongle first"; }
     else if (t.update_mode || t.on_trial && !upEarly()) { tmDot = "warn"; tmSub = `build ${build(t.id)}`; }
     else if (upNewer()) { tmDot = "warn"; tmSub = `→ ${vShort(pub.version)}${partInfo ? ` · ${partInfo}` : ""}`; }
+    else if (tmAhead()) { tmDot = ""; tmSub = "newer than listed"; }
     else if (tmTest()) { tmDot = "warn"; tmSub = `build ${build(t.id)} · unpublished`; }
     else if (tmUpToDate() || upEarly() && t.id === pub?.id) { tmDot = ""; tmSub = `up to date`; }
     else { tmDot = ""; tmSub = `build ${build(t.id)}`; }
@@ -5443,7 +5657,7 @@ function upFacts() {
   return `${stFact("Dongle", stDot, stVal, stSub)}
     ${stFact("Timer", tmDot, tmVal, tmSub)}
     ${avail}
-    ${fact("Gate link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, q.cls === "good" ? "" : q.cls === "check" ? "warn" : "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : "no link")}`;
+    ${fact("Gate link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, q.cls === "good" ? "" : q.cls === "check" ? "warn" : flying() ? "" : "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : flying() ? "simulator is on" : "no link")}`;
 }
 // Unified release notes across base station and timer, grouped by version (newest first).
 const UP_NOTES_MAX = 5;
@@ -5470,7 +5684,7 @@ function upNotes() {
 }
 function upNotesHead() {
   const t = ota?.timer, fw = stn?.firmware, candidates = [];
-  if (fw && pub?.station && fw.id !== pub.station.id) candidates.push(vShort(fw.version));
+  if (stDiff() && !stAhead()) candidates.push(vShort(fw.version));
   if (t && pub && t.id !== pub.id && upKnown(t.id)) candidates.push(upVersion(t));
   if (candidates.length) {
     candidates.sort(cmpVersion);
@@ -5566,6 +5780,12 @@ function renderUpdate() {
   const getPub = !!(pub && t && t.id !== pub.id && !(o.package?.id === pub.id && tmFits()));
   const canBoth = !!(canSt && pub && tmReady() && t.id !== pub.id);
   const verb = (stTest() || tmTest()) && !fwHasUpdate() ? "Return" : "Update";
+  // What GitHub's version is offered for. The way back from an old list stands among the individual updates only.
+  const back = listOld() && !fwHasUpdate();
+  const offer = canBoth && ((stNeeds() && upNewer()) || (stTest() && tmTest())) ? ["fwboth", `${verb} both to ${vShort(pub.version)}`]
+    : canSt && (stNeeds() || (!upNewer() && stTest()) || tmNeedsStationFirst()) ? ["stget", tmNeedsStationFirst() && upNewer() ? `Update dongle first (${vShort(ps.version)})` : `${stTest() ? "Return" : "Update"} dongle to ${vShort(ps.version)}`]
+    : canTmPub ? [getPub ? "upget" : "upstart", `${tmTest() ? "Return" : "Update"} timer to ${vShort(pub.version)}`] : null;
+  const offerButton = cls => `<button class="btn${cls}" data-act="${offer[0]}" ${held ? "disabled" : ""}><span class="t">${offer[1]}</span></button>`;
   // A chain that stopped goes on with the timer, unless that has its firmware by now or GitHub has another.
   const rest = !active && fwRest && t?.id !== fwRest.timerId && (!pub || pub.id === fwRest.timerId);
   if (upMsg?.held && !held) upMsg = rest ? {text: `Dongle updated to ${fwRest.stationVersion}. The timer is next.`, cls: ""} : null;
@@ -5589,15 +5809,8 @@ function renderUpdate() {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}>Try again</button>`;
   } else if (rest) {
     btns = `<button class="btn dark" data-act="fwgo" ${held || modemOld ? "disabled" : ""}><span class="t">Update timer to ${fwRest.version}</span></button>`;
-  } else if (canBoth && ((stNeeds() && upNewer()) || (stTest() && tmTest()))) {
-    const ver = vShort(pub.version);
-    btns = `<button class="btn dark" data-act="fwboth" ${held ? "disabled" : ""}><span class="t">${verb} both to ${ver}</span></button>`;
-  } else if (canSt && (stNeeds() || (!upNewer() && stTest()) || tmNeedsStationFirst())) {
-    const lbl = tmNeedsStationFirst() && upNewer() ? `Update dongle first (${vShort(ps.version)})` : `${stTest() ? "Return" : "Update"} dongle to ${vShort(ps.version)}`;
-    btns = `<button class="btn dark" data-act="stget" ${held ? "disabled" : ""}><span class="t">${lbl}</span></button>`;
-  } else if (canTmPub) {
-    const act = getPub ? "upget" : "upstart";
-    btns = `<button class="btn dark" data-act="${act}" ${held ? "disabled" : ""}><span class="t">${tmTest() ? "Return" : "Update"} timer to ${vShort(pub.version)}</span></button>`;
+  } else if (offer) {
+    if (!back) btns = offerButton(" dark");
   } else if (pkgFits) {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}><span class="t">Update timer to ${vShort(o.package.version)}</span></button>`;
   }
@@ -5606,7 +5819,7 @@ function renderUpdate() {
   }
   morph($("upbtns"), btns);
   // Secondary individual controls folded inside "Individual updates & files" when both are offered together.
-  let mbtns = "";
+  let mbtns = !active && back && offer ? offerButton("") : "";
   if (!active && canBoth) {
     mbtns += `<button class="btn" data-act="stget" ${held ? "disabled" : ""}>Dongle only</button>`;
     mbtns += `<button class="btn" data-act="${getPub ? "upget" : "upstart"}" ${held || tmNeedsStationFirst() ? "disabled" : ""} title="${tmNeedsStationFirst() ? "Update the dongle first" : ""}">Timer only</button>`;
@@ -5690,8 +5903,8 @@ async function askOta() {
 // The update's state from the base station, and GitHub's newest when it is due.
 async function otaRead() {
   if (!stn && !stnBusy) loadStation();
-  // GitHub again each minute while settings are open (sooner while it was out of reach), else each half hour: a release shows up without a reload
-  if (!fwChain && Date.now() - pubAt > (view !== "settings" ? 30 * 60000 : pubWhy === "Could not reach GitHub" ? 10000 : 60000)) lookPublished(false);
+  // GitHub again each minute while settings are open (sooner while it was out of reach), else each half hour, or two minutes with an old list: a release shows up without a reload
+  if (!fwChain && Date.now() - pubAt > (view !== "settings" ? (listOld() ? 2 : 30) * 60000 : pubWhy === "Could not reach GitHub" ? 10000 : 60000)) lookPublished(false);
   try { await askOta(); } catch (e) { otaFailed = true; }
   if (ota?.active) { upSeen = performance.now(); upSawFor = ota.package?.id; }
   if (ota && ota.step !== "done" && ota.step !== "failed") upEndFor = undefined;
@@ -5740,7 +5953,7 @@ async function lookPublished(manual = false) {
     }
     pubChecking = false;
     if (!ok) upMsg = {text: "Could not reach GitHub.", cls: "bad"};
-    else if (!fwHasUpdate() && !fwMismatch()) upMsg = {text: "Checked — up to date.", cls: ""};
+    else if (!fwHasUpdate() && !fwMismatch()) upMsg = {text: listOld() ? "Checked — GitHub's list is still the older one." : "Checked — up to date.", cls: ""};
   }
   tickChain();
   renderUpdate();
@@ -5764,7 +5977,7 @@ const postFile = (path, field, file, tell) => new Promise(done => {
   const x = new XMLHttpRequest(), fd = new FormData(); fd.append(field, file, file.name || "update.c5u");
   x.open("POST", path);
   x.upload.onprogress = ev => { if (ev.lengthComputable) tell(Math.floor(100 * ev.loaded / ev.total)); };
-  x.onloadend = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* no answer */ } done(j); };
+  x.onloadend = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* no answer */ } if (j?.sim) j.error = SIM_ON; done(j); };
   x.send(fd);
 });
 async function upStart() {
@@ -5928,6 +6141,7 @@ function renderWifi() {
   if (!stn) { $("wifinote").textContent = stnBusy ? "Asking the dongle…" : "The dongle did not answer."; return; }
   const w = stn.wifi;
   placeKnob("wifiseg", `[data-wifi="${w.mode}"]`);
+  if (stn.sim && !w.on && w.mode !== "off") { $("wifinote").textContent = "Off while the simulator is on."; return; }
   $("wifinote").textContent = (w.on ? `On: ${w.ssid}, password c5laptimer, open http://${w.ip}. ${w.clients} connected.` : `Off.`) +
     ({auto: " Auto: on when no computer has the USB port.", on: " Always on, also next to a computer.", off: " The dongle is then reachable over USB only."}[w.mode]);
 }
@@ -6136,6 +6350,7 @@ function restarted() {
 
 // ---------- shared ----------
 function toast(t, {act, run, ms = 2200} = {}) {   // act: a button in it, and what it does
+  if (t === SIM_ON) { ms = 5000; if (simHere()) act = "Stop simulator", run = SIM.turn; }
   const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, ms);
   if (act) el.append(Object.assign(document.createElement("button"), {textContent: act, onclick: () => { el.hidden = true; run(); }}));
 }
@@ -6213,7 +6428,12 @@ document.addEventListener("click", e => {
   if (d("#snd")) return tapSound(tookSpeech);
   if (soundBlocked) { unlockAudio(); soundBlocked = false; drawSound(); }   // any tap lets the browser play
   if (!d("#dock")) leavePop();
+  if (!d("#shcard,#shr")) openShare(false);
+  if (d("#shr")) return openShare($("shcard").hidden);
+  if ((el = d("[data-share]"))) return SHARE[el.dataset.share]?.();
   if (d(".tabs > *,.brand,#setlink,.snav [data-goto]")) closePair();
+  if ((el = d("[data-sim]"))) return SIM[el.dataset.sim]();
+  if (simDead(e)) return;
   if ((el = d("[data-tie]"))) return el.disabled || TIE[el.dataset.tie](el.dataset.id);
   if (rulesOpen && !d(".rules")) closeRules();
   if ((el = d("[data-racepop]"))) return openRacePop(racePop === el.dataset.racepop ? null : el.dataset.racepop);
@@ -6370,7 +6590,7 @@ document.addEventListener("keydown", e => {
   else if (moving && $("heats")) { moving = null; renderTiming(); }
   else if (zoomed && $("pbody") && !rulesOpen && !popOpen()) zoomPilot(zoomed);
   if (rulesOpen) closeRules();
-  openPop(false);
+  openPop(false); openShare(false);
 });
 document.addEventListener("input", e => {
   const t = e.target;
@@ -6391,6 +6611,8 @@ document.addEventListener("submit", e => {
     const {id} = e.target.dataset, v = tieText(e.target.querySelector("input").value); if (id === "owner" && !v) return;
     tieEdit = null; tieDo(id === "owner" ? `do=owner&name=${v}` : `do=name&id=${id}&name=${v}`); return;
   }
+  if (e.target.id === "simkey") { e.preventDefault(); simNewKey(e.target); return; }
+  if (e.target.id === "simform") { e.preventDefault(); simPhrase(e.target); return; }
   if (e.target.id === "gogform") {
     e.preventDefault();
     const uid = uidOf(e.target.querySelector("input").value); if (uid) setGog({pilot: pilotOpen, uid}, "Goggles saved. Try Test goggles.");
@@ -6405,6 +6627,7 @@ document.addEventListener("submit", e => {
   input.value = ""; pilotsChanged(); renderPilots();
 });
 document.addEventListener("change", e => {
+  if (e.target.matches("[data-simwho]")) { prefs.simPilot = e.target.value; savePrefs(); if (sim?.on) simSend({on: 1, pilot: e.target.value}).catch(simFail); return; }
   const t = e.target, row = t.closest("[data-pilot]"); if (t.closest("#gogform")) return;   // no name, and kept nowhere here
   if (row) {
     const p = profile(row.dataset.pilot), v = t.value.trim();
@@ -6462,6 +6685,296 @@ render();
 otaPoll();
 const initialAudio = Promise.all([firstPack, ...prefs.profiles.map(p => loadPilot(p).catch(voiceError))]);
 initialAudio.then(renderPilots);
+// ---------- the live link ----------
+// The pilot presses Share, and friends follow the laps on a page of the server's (cloud/README.md). This browser sends them; nothing
+// on this page waits for that. The server's address: with none there is no Share here, and nothing is asked over the internet.
+const CLOUD = "";
+// From cloud/page/share.js, as it is there: what is sent, and when. test_page_cut.mjs compares them.
+// The live link, as the timer's page uses it: keeps what the page shows on the server, and says how that goes.
+// Laps wait in this browser while there is no coverage, and go up later, once each, in the order they were flown.
+// No request here is waited for by anything else on the page. README.md has the contract.
+
+/** @typedef {{id: string, p: string, ms: number, at: number, r?: string}} Lap  `at`: the end of the lap on the timer's clock */
+/** @typedef {{s: string, boot: string|number, now: number, kind: "practice"|"race", max: number, pilots: {k: string, name: string, ch: string, c: number}[],
+ *   rounds: {k: string, n: number, final: boolean, by: "laps"|"mins", laps: number, mins: number, heat: string, start: number, end: number|null, who: string[]}[], laps: Lap[],
+ *   age?: number, holes?: [number, number][], track?: {k: string, name: string, place: number}|null}} View  `holes`: from when to when the page may lack passes, on the timer's clock,
+ *   `age`: how long ago the timer said this (ms) */
+/** @typedef {{step: "off"|"opening"|"live"|"ending"|"ended"|"erasing"|"stopped", waiting: boolean, since: number, left: number, url: string,
+ *   qr: {n: number, rows: string[]}|null, ends: number, watching: number, why: string, lost: number, old: {id: string, gone: number, erasing: boolean}[]}} State
+ *   `lost`: laps that never got to the link before it ended, `old`: earlier links the server still has, and until when */
+
+const BATCH = 100, ROUNDS = 100, GAP_MS = 1000, LEASE_MS = 15000, LOOK_MS = 5000, TIMEOUT_MS = 10000;
+const WAITS = [2, 4, 8, 15, 30];   // s between tries
+
+/** Draws the code from the server: the path of an SVG whose viewBox is `0 0 n n`.
+ * @param {{n: number, rows: string[]}} qr */
+const qrPath = ({n, rows}) => rows.map((row, y) => [...BigInt("0x" + row).toString(2).padStart(n, "0")].map((dot, x) => dot === "1" ? `M${x} ${y}h1v1h-1z` : "").join("")).join("");
+
+/** `kind`: a live link, or the pilot's history. `gap`: a batch at most this often (ms). `beat`: how often the server hears from a page with nothing new, 0 for never.
+ * `now` is the time of day, which somebody may set; what has passed since is measured with `tick`.
+ * @param {{base: string, kind?: "links"|"history", gap?: number, beat?: number, read: (key: string) => string|null, write: (key: string, text: string|null) => void, say: (s: State) => void,
+ *   ask?: typeof fetch, now?: () => number, tick?: () => number, later?: (fn: () => void, ms: number) => unknown}} o */
+function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, read, write, say, ask = (...a) => fetch(...a), now = Date.now, tick = () => performance.now(), later = setTimeout}) {
+  const KEY = kind === "links" ? "c5share" : "c5history", TAB = Math.random().toString(36).slice(2), LEASE = `${KEY}-tab`;
+  // Kept in the browser: the link and its key, what the server has been told or is about to be (known: lap id -> [session, what it says, its start and end on the timer's clock]),
+  // what still has to go up (put, del, sets), the batch on its way (out), which stays the same until it is answered, what the server has been told
+  // of each session (says), how many laps were left when the link ended and why it did (lost, cut), and the keys of earlier links (old).
+  const fresh = (/** @type {{id: string, key: string, gone: number, erase?: boolean}[]} */ old = []) => ({step: /** @type {State["step"]} */ ("off"), id: "", key: "", url: "", qr: /** @type {State["qr"]} */ (null), ends: 0, gone: 0, n: 0, why: "",
+    clock: {boot: /** @type {string|number} */ (""), base: 0}, known: /** @type {Record<string, [string, string, number, number]>} */ ({}), put: /** @type {Record<string, any>} */ ({}),
+    del: /** @type {{id: string, s: string, p: string}[]} */ ([]), sets: /** @type {any[]} */ ([]), says: /** @type {Record<string, string>} */ ({}), out: /** @type {any} */ (null), lost: 0, cut: "", old});
+  let seen = /** @type {string|null} */ (null), k = load(), busy = false, soon = false, tries = 0, since = 0, sentAt = -Infinity, watching = 0, timer = 0, heard = /** @type {{timer: number, at: number, on: number, age: number}|null} */ (null);
+  let wish = /** @type {(() => boolean)|null} */ (null);   // what the pilot asked for in this tab; it answers true while it is not done
+
+  function load() { seen = read(KEY); try { const x = {...fresh(), ...JSON.parse(seen || "{}")}; x.old = x.old.filter((/** @type {any} */ o) => o.gone > now()); return x; } catch { return fresh(); } }
+  const keep = () => { if (holds()) write(KEY, seen = k.step === "off" && !k.old.length ? null : JSON.stringify(k)); };
+  const left = () => Object.keys(k.put).length + (k.out?.put.length || 0);
+  const tell = () => say({step: k.step, waiting: tries > 0, since, left: left(), url: k.url, qr: k.qr, ends: k.ends, watching, why: k.step === "ended" ? k.cut : k.why, lost: k.lost, old: k.old.map((/** @type {any} */ o) => ({id: o.id, gone: o.gone, erasing: !!o.erase}))});
+  const active = () => ["opening", "live", "ending", "erasing"].includes(k.step) || k.old.some((/** @type {any} */ o) => o.erase);
+  /** The keys of earlier links, with this one's: the pilot can delete it as long as the server has it. */
+  const retired = () => kind === "links" && k.id ? [...k.old, {id: k.id, key: k.key, gone: k.gone}] : k.old;
+
+  // One tab of a browser sends, and only that one writes what is kept. The others look, and take over when it is gone or
+  // put to sleep, or when the pilot does something in one of them.
+  function holder() { try { return JSON.parse(read(LEASE) || "null"); } catch { return null; } }
+  const holds = () => holder()?.tab === TAB;
+  function lease() {
+    const l = holder();
+    if (l?.tab !== TAB) { if (l && !wish && Math.abs(now() - l.at) < LEASE_MS) return false; k = load(); }   // another tab may have written since
+    write(LEASE, JSON.stringify({tab: TAB, at: now()}));
+    if (wish && !wish()) wish = null;
+    return true;
+  }
+  /** What another tab has done is shown here too. */
+  function follow() { if (read(KEY) !== seen) { k = load(); tell(); } }
+  /** Another tab sends now. */
+  function look() { k = load(); tries = 0; since = 0; tell(); plan(LOOK_MS); }
+  /** The pilot does something here. It is done again, should a tab that has not noticed yet write over it. @param {() => boolean} f */
+  function act(f) { wish = f; tries = 0; soon = true; lease(); keep(); tell(); plan(active() ? 0 : 1000); }
+  /** @param {number} ms */
+  function plan(ms) { const t = ++timer; later(() => { if (t === timer) pump(); }, ms); }
+
+  /** What has not gone up never will: the link has ended. */
+  function drop() { k.lost += left(); Object.assign(k, {put: {}, del: [], sets: [], out: null}); }
+  /** Ends the link without the laps that wait: the server always takes that. @param {string} cut */
+  function cutOff(cut) { console.error("Ended without the last laps:", cut, left()); drop(); Object.assign(k, {step: "ending", cut, out: {n: k.n + 1, tag: tag(), set: null, put: [], del: [], end: true}}); }
+  const bare = () => k.out.end && !k.out.set && !k.out.put.length && !k.out.del.length;
+
+  /** @param {string} path @param {object} body */
+  async function post(path, body) {
+    // Plain text makes it a simple request: no second one before it to ask whether it may be sent.
+    const r = await ask(`${base}/api/${kind}${path}`, {method: "POST", body: JSON.stringify({v: 1, ...body}), headers: {"Content-Type": "text/plain"}, signal: AbortSignal.timeout(TIMEOUT_MS)});
+    const data = await r.json().catch(() => null);   // a network's own login page, say: no answer from the server
+    if (!data || r.status >= 500 || r.status === 429) throw Object.assign(new Error(`HTTP ${r.status}`), {why: data ? "busy" : "", full: data?.error === "full today", wait: Number(r.headers.get("Retry-After")) || 0});
+    return {status: r.status, data};
+  }
+
+  const tag = () => Math.random().toString(36).slice(2, 12);
+  function nextBatch() {
+    // A history gets one session at a time, with its pilots' names each time: one who was deleted there may have flown since.
+    const all = Object.values(k.put).sort((a, b) => a.at - b.at), s = kind === "links" ? null : (all[0] ?? k.del[0] ?? k.sets[0]).s, of = (/** @type {{s: string}} */ x) => s === null || x.s === s;
+    const put = all.filter(of).slice(0, BATCH), del = k.del.filter(of).slice(0, BATCH), set = k.sets.find(of);
+    for (const l of put) delete k.put[l.id];
+    k.del = k.del.filter((/** @type {any} */ d) => !del.includes(d));
+    const rest = Object.keys(k.put).length + k.del.length > 0;
+    if (s === null || ![...Object.values(k.put), ...k.del].some(of)) k.sets = k.sets.filter((/** @type {any} */ x) => x !== set);
+    k.out = {n: k.n + 1, tag: tag(), set, put, del, end: k.step === "ending" && !rest && !k.sets.length};
+    keep();
+  }
+
+  async function pump() {
+    if (busy) return;
+    if (!active() && !wish) { follow(); if (!active()) return plan(LOOK_MS); }
+    if (!lease()) return look();
+    if (!active()) { keep(); tell(); return plan(LOOK_MS); }
+    busy = true; soon = false;
+    const me = k, sends = k.step === "live" || k.step === "ending"; let wait = LOOK_MS;   // renews the lease, and sees when a beat is due
+    const old = sends && tries % 2 ? undefined : k.old.find((/** @type {any} */ o) => o.erase);   // after a failure every second try goes to the laps
+    try {
+      if (old) {
+        const {status, data} = await post(`/${old.id}/erase`, {key: old.key});
+        if (!holds()) return;
+        if (status === 200 || status === 404) k.old = k.old.filter((/** @type {any} */ o) => o.id !== old.id);
+        else { wish = null; for (const o of k.old) if (o.id === old.id) delete o.erase; if (k.step === "erasing") stop(data.error); else console.error("Not deleted:", data.error); }
+        if (k.step === "erasing" && !k.old.some((/** @type {any} */ o) => o.erase)) k = fresh(k.old);
+        wait = 0;
+      } else if (k.step === "opening") {
+        const {status, data} = await post("", {});
+        if (k !== me || !holds()) return;   // called off meanwhile: the empty link ends by itself
+        if (status === 201) { Object.assign(k, {step: "live", id: data.id, key: data.key, url: data.url, qr: data.qr, ends: data.ends, gone: data.gone}); wait = 0; }
+        else stop(data.error);
+      } else if (sends) {
+        if (!k.out && (k.sets.length || k.del.length || Object.keys(k.put).length || k.step === "ending" || beat && tick() - sentAt >= beat)) nextBatch();
+        if (k.out) {
+          const {n, tag: t, set, put, del, end} = k.out;   // `tick` may stand still while the computer sleeps: an age is what the clock that says most says
+          // A history takes the time of day: laps may wait until the computer has slept, and only the day has to be right.
+          const {status, data} = await post(`/${k.id}`, {key: k.key, n, tag: t, now: Math.round(kind === "links" && heard && k.clock.base ? k.clock.base + heard.timer + tick() - heard.at : now()), ...(heard ? {age: Math.round(heard.age + Math.max(tick() - heard.at, now() - heard.on))} : {}), set, put, del, end});
+          if (k !== me || !holds()) return;   // deleted meanwhile, or another tab goes on: this answer changes nothing
+          if (status === 200) { k.n = n; k.out = null; k.ends = data.ends; watching = data.watching; sentAt = tick(); if (end && k.step === "ending") k.step = "ended"; wait = Object.keys(k.put).length >= BATCH ? GAP_MS : gap; }
+          else if (status === 409) { k.n = data.n; k.out.n = data.n + 1; wait = 0; }   // another tab has sent meanwhile; a lap that goes up again only takes its own place
+          else if (status === 410) { if (!bare()) k.cut = "time"; drop(); k.step = "ended"; }   // twelve hours are over; what waited is counted
+          else if (status === 413 && kind === "links" && !bare()) { cutOff("full"); wait = 0; }   // friends are told, and a new link has room
+          else stop(data.error);
+        }
+      }
+      tries = 0; since = 0; if (k.step !== "stopped") k.why = "";
+    } catch (e) {
+      if (k === me && holds() && /** @type {any} */ (e).full && k.step === "ending" && k.out && !bare()) { cutOff("room"); wait = 0; }   // no more room today, but friends are not to wait for that
+      else if (k === me && holds()) {
+        if (!tries) console.warn("Live link:", e);
+        since ||= now(); k.why = /** @type {any} */ (e).why || "";
+        wait = Math.max(WAITS[Math.min(tries++, WAITS.length - 1)] * 1000, /** @type {any} */ (e).wait * 1000 || 0);
+      }
+    } finally {
+      busy = false;
+      if (!holds() && !wish) look(); else { keep(); tell(); plan(!active() && !wish ? LOOK_MS : soon || k !== me ? 0 : wait); }
+    }
+  }
+  /** @param {string} why */
+  function stop(why) { console.error("Live link stopped:", why); if (why === "gone") drop(); k.step = "stopped"; k.why = why; wish = null; }
+
+  plan(active() ? 0 : LOOK_MS);
+  return {
+    /** A new link, unless one is live. The one before stays as it is on the server, and its key here for as long. */
+    start() { act(() => { if (!["opening", "live", "ending"].includes(k.step)) k = {...fresh(retired()), step: "opening"}; return false; }); },
+    /** A history that exists: the dongle has its id and key. @param {string} id @param {string} key */
+    use(id, key) {
+      const is = () => k.id === id && k.key === key && k.step === "live"; if (holds() && is()) return;
+      act(() => { if (is()) return false; k = k.id === id ? {...k, key, step: "live", why: ""} : {...fresh(), step: "live", id, key}; return true; });
+    },
+    /** What opens it. To show nobody, only to keep on the dongle. */
+    keys: () => ({id: k.id, key: k.key}),
+    /** The recovery link is saved elsewhere: not kept here any longer. */
+    saved() { act(() => { const had = !!k.url; k.url = ""; return had; }); },
+    /** What the page shows now. Call it after every change, as often as you like: only what differs goes up.
+     * Never with a view that is not read yet: a lap missing from it, outside its holes, is taken out of the link.
+     * @param {View} v */
+    sync(v) {
+      const on = () => k.step === "live" || k.step === "opening";
+      if (!busy && !holds()) follow();
+      const was = k; if (!on() || !lease()) return;
+      if (k !== was) { tell(); if (!on()) return; }
+      // The timer's clock starts at 0 with the timer. It is moved to the time of day once for each start, and never again.
+      if (k.clock.boot !== v.boot) k.clock = {boot: v.boot, base: Math.round(now() - v.now)};
+      heard = {timer: v.now, at: tick(), on: now(), age: v.age ?? 0};
+      const t = (/** @type {number} */ ms) => Math.round(ms + k.clock.base), here = new Set(), who = new Set(v.pilots.map(p => p.k));
+      // A history has a session for each date flown on: a timer may be left on overnight, and over years its starts get the same number again.
+      const sOf = (/** @type {Lap} */ l) => { if (kind === "links") return v.s; const d = new Date(t(l.at)); return `${v.s}.${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, "0")}-${`${d.getDate()}`.padStart(2, "0")}`; };
+      const ours = (/** @type {string} */ s) => kind === "links" ? s === v.s : s.startsWith(`${v.s}.`), days = kind === "links" ? new Set([v.s]) : new Set(v.laps.map(sOf));
+      const body = {kind: v.kind, ...(v.track ? {track: v.track} : {}), ...(kind === "links" ? {} : {start: {k: `${v.boot}`, at: k.clock.base}}), max: v.max, pilots: v.pilots, rounds: v.rounds.slice(-ROUNDS).map(r => ({...r, start: t(r.start), end: r.end == null ? null : t(r.end)}))};
+      // Where the page lacks passes it cannot tell a lap that was taken out from one it does not see.
+      const sure = (/** @type {[string, string, number, number]} */ l) => !(v.holes || []).some(([from, to]) => l[2] < to && l[3] > from);
+      const by = (/** @type {[string, string, number, number]} */ l) => l[1].split(" ")[0];
+      let news = false;
+      const queue = (/** @type {string} */ s) => { k.sets = [...k.sets.filter((/** @type {any} */ x) => x.s !== s), {s, ...body}]; news = true; }, says = JSON.stringify(body);
+      for (const s of days) if (k.says[s] !== says) queue(s);
+      k.says = Object.fromEntries([...days].map(s => [s, says]));
+      for (const l of v.laps) {
+        const s = sOf(l), is = `${l.p} ${l.ms} ${l.r || ""}`, was = k.known[l.id]; here.add(l.id);
+        if (was && was[0] === s && (was[1] === is || !sure([s, is, l.at - l.ms, l.at]))) continue;
+        if (was && (kind === "links" ? was[0] !== s || by(was) !== l.p : was[0] === s && by(was) !== l.p)) k.del.push({id: l.id, s: was[0], p: by(was)});   // it was somebody else's, or another session's
+        k.known[l.id] = [s, is, l.at - l.ms, l.at]; k.put[l.id] = {id: l.id, s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || ""}; k.del = k.del.filter((/** @type {any} */ d) => d.id !== l.id || d.s !== s || d.p !== l.p); news = true; if (kind !== "links") queue(s);
+      }
+      for (const id in k.known) if (!ours(k.known[id][0])) { if (kind !== "links" && !k.put[id]) delete k.known[id]; }   // years of laps are not kept here
+        else if (!here.has(id) && who.has(by(k.known[id])) && sure(k.known[id])) { k.del.push({id, s: k.known[id][0], p: by(k.known[id])}); delete k.known[id]; delete k.put[id]; news = true; }
+      if (!news) return;
+      keep(); tell();
+      if (!busy && !tries) plan(Math.max(0, sentAt + gap - tick()));   // after a failure the next try is already planned
+    },
+    /** Friends keep the result, nothing more goes up. Waits for coverage like a lap does. */
+    end() { const {id} = k; if (k.step === "opening") return this.forget(); act(() => k.id === id && (k.step === "live" ? (k.step = "ending", true) : k.step === "ending")); },
+    /** Deletes a link and everything in it from the server: this one, or an earlier one. @param {string} [id] */
+    erase(id = k.id) {
+      if (!id) return this.forget();
+      act(() => { if (k.id === id) k = {...fresh([...k.old, {id, key: k.key, gone: k.gone}]), step: "erasing"}; const o = k.old.find((/** @type {any} */ o) => o.id === id); if (o) o.erase = true; return !!o; });
+    },
+    /** Back to nothing shared, in this browser only. The key of a link stays among the earlier ones; that of a history does not. */
+    forget() { const {id} = k; act(() => { const is = k.id === id && k.step !== "off"; if (is) k = fresh(retired()); return is; }); },
+    /** Coverage may be back: try now. */
+    retry() { if (!active()) return; soon = true; if (!busy) { tries = Math.min(tries, 1); plan(0); } },
+    tell,
+  };
+}
+// From cloud/page/view.js, as it is there.
+function shareView() {
+  if (!st?.slots || reading || behind) return null;
+  // Heard through the gate link the timer may be silent though the base station answers.
+  const age = Math.round((direct() ? 0 : st.link?.age ?? 0) + performance.now() - gotAt);
+  const b = boot(), first = passes.find(x => x.boot === b)?.ms ?? timerNow(), holes = [[0, first], ...gaps(b)], pilot = p => ({k: p.key, name: p.name, ch: label(p.mhz), c: p.seat});
+  if (mode === "practice") {
+    const {rows} = practiceView();
+    return {s: `p${b}.${sessionFrom()}`, boot: b, now: timerNow(), age, kind: "practice", max: prefs.maxLap, holes, rounds: [], pilots: rows.map(r => pilot(r.p)).sort((x, y) => x.c - y.c),
+      laps: rows.flatMap(r => r.at.filter(x => x.lap).map(x => ({id: `${b}.${passId(x)}`, p: r.p.key, ms: x.lap, at: x.ms})))};
+  }
+  const S = session(), views = S.rounds.filter(r => Number.isFinite(r.start) && !r.pending && !discarded(r)).map(rd => roundView(rd)), who = new Map(racePilots().map(p => [p.key, p]));
+  if (S.rounds[0]?.n > 1) holes.push([0, S.rounds[0].start]);   // the timer keeps the last 32 rounds
+  for (const v of views) for (const r of v.rows) who.set(r.p.key, r.p);
+  return {s: `r${b}.${S.session ?? 0}`, boot: b, now: timerNow(), age, kind: "race", max: 600000, holes, pilots: [...who.values()].map(pilot),
+    rounds: views.map(({rd, rows}) => ({k: `${rd.n}`, n: rd.n, final: !!rd.final, by: rd.end_by, laps: rd.laps, mins: rd.mins, heat: lineupOf(rd)?.l || "", start: rd.start, end: rd.end_ms ?? null, who: rows.map(r => r.p.key)})),
+    laps: views.flatMap(({rd, rows}) => rows.flatMap(r => r.lapAt.map(l => ({id: `${b}.${rd.n}.${r.p.seat}:${l.at}`, p: r.p.key, ms: l.ms, at: l.at, r: `${rd.n}`}))))};
+}
+
+let shared = {step: "off", old: []}, shareSure = "", shareSaid = "";   // shared: as makeShare tells it; shareSure: what is pressed once more to delete, "erase" or "old"
+const share = CLOUD ? makeShare({base: CLOUD, read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: shareTold}) : null;
+function shareTold(s) {
+  const was = shared.step; shared = s;
+  shareAlone(() => { if (["live", "ending"].includes(was) && (s.step === "stopped" || s.step === "ended" && s.why)) toast("The live link has ended", {ms: 6000}); drawShare(); });
+}
+function shareAlone(f) {   // a fault here ends neither the page's polling nor the sending; the same one is logged once
+  try { f(); shareSaid = ""; } catch (e) { if (shareSaid !== `${e}`) console.error(shareSaid = `${e}`, e); }
+}
+function tendShare() {
+  if (share) shareAlone(() => { if (["opening", "live"].includes(shared.step)) { const v = shareView(); if (v) share.sync(v); } if (!$("shcard").hidden) drawShare(); });
+}
+const SHARE_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3.500M8 7.500l4-4 4 4M7 11H6a1.500 1.500 0 0 0-1.500 1.500v6.500A1.500 1.500 0 0 0 6 20.500h12a1.500 1.500 0 0 0 1.500-1.500v-6.500A1.500 1.500 0 0 0 18 11h-1"/></svg>`;
+const BIN = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l.8 12.500h9.400L17.500 7M10.200 10.500v5.500M13.800 10.500v5.500"/></svg>`;
+const lapsSay = n => `${n} lap${n === 1 ? "" : "s"}`;
+function shareSays() {   // in a word, and a line about it
+  const s = shared, n = s.left;
+  if (s.waiting) return [s.why === "busy" ? "The server is busy" : "Waiting for coverage", n ? `${lapsSay(n)} wait${n === 1 ? "s" : ""} here.` : "New laps wait here.", "warn"];
+  switch (s.step) {
+  case "opening": return ["Opening", ""];
+  case "live": return ["Live", `${s.watching} watching`, "live"];
+  case "ending": return ["Ending", ""];
+  case "erasing": return ["Deleting", ""];
+  case "stopped": return ["The link has stopped", n ? `${lapsSay(n)} did not get there.` : "Share again for a new one.", "warn"];
+  case "ended": return ["Ended", `${{time: "Twelve hours are over. ", full: "The link is full. ", room: "The server takes no more today. "}[s.why] ?? ""}${s.lost ? `${lapsSay(s.lost)} did not get there. ` : ""}Friends can read it for 7 days.`, s.why || s.lost ? "warn" : ""];
+  }
+  return ["Share your laps", "Friends follow live, and see everyone on the timer by name."];
+}
+function drawShare() {
+  const s = shared, [word, line, cls = ""] = shareSays(), on = ["opening", "live", "ending", "erasing"].includes(s.step), b = $("shr"), n = s.waiting ? s.left : s.step === "live" ? s.watching : 0; b.hidden = false;
+  morph(b, `${SHARE_ICON}${on || s.step === "stopped" ? `<i class="${s.waiting || s.step === "stopped" ? "warn" : ""}">${n > 99 ? "99+" : n || ""}</i>` : ""}`);
+  b.title = s.step === "off" ? "Share laps" : `${word}${s.step === "live" ? `, ${line}` : ""}`; b.setAttribute("aria-label", b.title);
+  const c = $("shcard"); if (c.hidden) return;
+  const btn = (act, text, of = "", off = false) => `<button class="btn ${of}" data-share="${act}" ${off ? "disabled" : ""}>${text}</button>`, sure = act => shareSure === act;
+  const bin = s.url && s.step !== "erasing" ? `<button class="btn bin ${sure("erase") ? "sure" : ""}" data-share="erase" aria-label="Delete the link" title="Delete the link">${sure("erase") ? "Delete?" : BIN}</button>` : "";
+  const acts = s.step === "live" ? btn("copy", "Copy link", "dark") + btn("end", "End") + bin : s.step === "opening" ? btn("cancel", "Cancel") : s.step === "ending" ? btn("copy", "Copy link") + bin
+    : s.step === "erasing" ? "" : btn("start", s.step === "off" ? "Share" : "Share again", "dark") + (s.step === "ended" ? btn("copy", "Copy link") : "") + bin;
+  const old = s.old.filter(o => !o.erasing), packs = lastPacks();
+  morph(c, `${s.qr && ["live", "ending"].includes(s.step) ? `<svg class="shqr" viewBox="-4 -4 ${+s.qr.n + 8} ${+s.qr.n + 8}" role="img" aria-label="Code to scan" shape-rendering="crispEdges"><path d="${qrPath(s.qr)}"/></svg>` : ""}<p role="status"><b class="${cls}">${word}</b>${line}</p>${acts ? `<div class="shacts">${acts}</div>` : ""}
+    ${old.length && s.step !== "live" ? `<div class="shold"><span>${old.length} earlier link${old.length > 1 ? "s" : ""}</span>${btn("old", sure("old") ? "Delete?" : "Delete")}</div>` : ""}
+    ${packs.length ? `<div class="shpack">Pack report<span>${packs.map(({p, laps, end}) => `<a target="_blank" rel="noopener" title="${esc(p.name)}, ${lapsSay(laps.length)}" aria-label="${esc(p.name)}, ${lapsSay(laps.length)}" href="${CLOUD}/r#${esc(packHash(p, laps, end))}">${chip(p.seat, p.mhz)}</a>`).join("")}</span></div>` : ""}`);
+}
+// Each pilot's last pack: the laps since they last landed, for a page that is told all of it in its address and asks for nothing.
+const lastPacks = () => mode !== "practice" || !st?.slots ? [] : practiceView().rows.map(({p, at}) => ({p, laps: at.slice(at.findLastIndex(x => !x.lap) + 1).map(x => x.lap), end: at.at(-1)?.ms})).filter(x => x.laps.length > 2).sort((a, b) => a.p.seat - b.p.seat);
+const packHash = (p, laps, end) => String(new URLSearchParams({n: p.name, h: label(p.mhz), c: p.seat, t: Math.round((Date.now() - timerNow() + end) / 1000).toString(36), l: laps.map(l => Math.round(l).toString(36)).join(".")}));
+function openShare(open) {
+  const c = $("shcard"), b = $("shr"); if (open === !c.hidden) return;
+  if (!open && c.contains(document.activeElement)) b.focus({preventScroll: true});
+  c.hidden = !open; b.setAttribute("aria-expanded", open); shareSure = ""; if (!open) return;
+  drawShare(); motion(c, [{opacity: 0, transform: "translateY(-6px) scale(.97)"}, {opacity: 1, transform: "none"}], 220); c.querySelector("button")?.focus({preventScroll: true});
+}
+function shareTwice(act, go) {   // what cannot be undone is pressed twice
+  if (shareSure === act) { shareSure = ""; return go(); }
+  shareSure = act; drawShare(); setTimeout(() => { if (shareSure === act) { shareSure = ""; drawShare(); } }, 4000);
+}
+const SHARE = {
+  start: () => share.start(), end: () => share.end(), cancel: () => share.end(), erase: () => shareTwice("erase", () => share.erase()), old: () => shareTwice("old", () => shared.old.forEach(o => share.erase(o.id))),
+  copy() {   // no clipboard for a page over plain http
+    const t = Object.assign(document.createElement("textarea"), {value: shared.url}); t.style.position = "fixed"; document.body.append(t); t.select(); const ok = document.execCommand("copy"); t.remove(); $("shcard").querySelector("[data-share=copy]")?.focus({preventScroll: true}); toast(ok ? "Link copied" : shared.url, {ms: ok ? 2200 : 9000});
+  }};
+if (share) { addEventListener("online", () => share.retry()); share.tell(); }
+
 let lastSlots = "", lastVia = null, loopT = 0, refreshing = false, loopSaid = "";
 async function loop() {
   clearTimeout(loopT);
@@ -6469,7 +6982,9 @@ async function loop() {
   refreshing = true;
   try {
     if (!uploading) await refresh();
-    if (st && ties !== false && performance.now() - tiesAt > tiesEvery()) askTies();
+    tendShare();
+    if ((st || flying()) && ties !== false && performance.now() - tiesAt > tiesEvery()) askTies();
+    if (sim === null && st && !direct() && !simBusy) askSim();
     if (tieSub && !$("mytimers")?.offsetParent && !$("pair")) endSeek();   // left: the link need not wait any more
     const slots = JSON.stringify(st?.slots || null);
     if (slots !== lastSlots || (st?.via ?? null) !== lastVia) {
