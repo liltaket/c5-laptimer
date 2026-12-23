@@ -79,7 +79,7 @@ export class Page {
     const to = this.time + ms;
     for (;;) {
       await scheduler.wait(0);
-      for (let i = 0; i < 100 && this.asking(); i++) await scheduler.wait(5);
+      for (let i = 0; i < 1000 && this.asking(); i++) await scheduler.wait(5);
       const next = this.timers.filter(t => t.at <= to).sort((a, b) => a.at - b.at)[0];
       if (!next) break;
       this.timers.splice(this.timers.indexOf(next), 1);

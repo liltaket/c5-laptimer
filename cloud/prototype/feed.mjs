@@ -16,7 +16,7 @@ export function feed(base, step, {silent = 0, ends = 0, renew = 2 * 3600_000} = 
     const age = since && Date.now() - since;
     if (ends && age > ends) { share.end(); clearInterval(t); return; }
     if (silent) quiet = age > silent && age < renew;
-    if (!ends && age > renew) { quiet = false; since = 0; share.end(); setTimeout(() => { share.forget(); share.start(); }, 5000); return; }
+    if (!ends && age > renew) { quiet = false; since = 0; share.end(); setTimeout(() => share.start(), 5000); return; }
     share.sync({boot: 1, now: clock(), ...step(clock())});
   }, 500);
   return {get url() { return url; }};
