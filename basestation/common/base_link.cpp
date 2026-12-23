@@ -145,8 +145,9 @@ void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
     ++foreign_;
     lorapkt::Packet p;
     // Another base station looks for timers here, or is pairing with one:
-    // they answer now. A command goes first all the same.
-    if (!paired() && lorapkt::decode(data, n, p) && p.type >= lorapkt::kTypePairFind && p.type <= lorapkt::kTypePairCancel) {
+    // they answer now, this one's own as well. A command goes first all the
+    // same, and so do a round and an update.
+    if (!raceHold() && !updating_ && lorapkt::decode(data, n, p) && p.type >= lorapkt::kTypePairFind && p.type <= lorapkt::kTypePairCancel) {
         if (p.type == lorapkt::kTypePairFind) quietMs_ = (p.body[0] < pairing::kAnswers ? p.body[0] : pairing::kAnswers) * pairing::kAnswerMs;
         else if (p.type == lorapkt::kTypePairStart || p.type == lorapkt::kTypePairOpen || p.type == lorapkt::kTypePairAdd) quietMs_ = replyWaitMs_;
         else return;

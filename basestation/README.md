@@ -139,8 +139,9 @@ given back.
   an order each works out from what it hears (`common/turns.h`). Up to four
   sets and eight timers on a channel work well, just slower. Base stations
   that cannot hear each other, but share a channel, lose more. A base station
-  with firmware from before pairing takes no turns. One without a pair keeps
-  quiet while timers answer another one's search.
+  with firmware from before pairing takes no turns. While timers
+  answer another one's search a base station keeps quiet, except in a round,
+  during an update and for a command.
 - **Commands** wait up to 15 s for the timer, a race start 5 s. The page shows
   what is on its way, and what was not confirmed (`cmd` in `/api/state`).
 - **The owner's name.** `do=owner&name=` gives the timer a name of up to 24
