@@ -67,6 +67,7 @@ volatile bool radioFault = false;
 volatile bool updating = false;
 volatile sig::Lights lights = sig::Lights::All;
 volatile bool showing = false;   // canShow()
+volatile sig::Owner whose = sig::Owner::None;
 sig::Pairing pairing = sig::Pairing::None;       // under lock, with its row
 sig::RowColour pairingRow[sig::kRowColours];
 LabStatus labShown;   // under lock
@@ -349,6 +350,7 @@ void task(void*) {
             status.lowBattery = p.low;
             status.turningOff = p.turningOff;
             status.updating = updating;
+            status.whose = whose;
             status.battery = !ext;
             status.charge = chargeShown(p, now - outsideMs < kChargeStartMs);
             status.batPct = p.batPct.known ? (int8_t)p.batPct.value : -1;
@@ -523,6 +525,8 @@ void setPairing(sig::Pairing p, const sig::RowColour (&row)[sig::kRowColours]) {
     portEXIT_CRITICAL(&lock);
     post(kWake);
 }
+
+void setWhose(sig::Owner o) { whose = o; }
 
 void updateTick() {
     static uint32_t lastMs = 0, phaseMs = 0;

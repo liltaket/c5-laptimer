@@ -144,9 +144,12 @@ RowAt rowAt(uint32_t since) {
 // Scenes that lie over the one below them.
 bool overBelow(Scene s) { return s == Scene::Offline || s == Scene::PairOpen || s == Scene::BaseLost; }
 bool gauge(Scene s) { return s >= Scene::Charging && s <= Scene::Full; }
-bool usesIdle(Scene s) { return s == Scene::Race || s == Scene::Idle; }
+bool usesIdle(Scene s) { return s == Scene::Race || s == Scene::Whose || s == Scene::Idle; }
 
 }  // namespace
+
+const uint8_t kOwnerRgb[kOwners][3] = {{0, 0, 255},    {170, 255, 0},   {255, 24, 170},
+                                       {24, 170, 255}, {255, 100, 100}, {150, 80, 255}};
 
 int estimateMa(const Frame& f) {
     int sum = 0;
@@ -313,6 +316,7 @@ bool Player::holds(Scene s, uint32_t nowMs, const Status& st) const {
     case Scene::Offline: return st.offline;
     case Scene::BaseLost: return st.baseLost;
     case Scene::PairOpen: return st.pairing == Pairing::Open;
+    case Scene::Whose: return st.whose != Owner::None && !st.battery;
     case Scene::Charging: return st.charge == Charge::Charging;
     case Scene::Held: return st.charge == Charge::Held;
     case Scene::Paused: return st.charge == Charge::Paused;
@@ -450,6 +454,7 @@ void Player::drawScene(Draw& d, Scene s, uint32_t since) const {
     case Scene::Full:
         d.fill(d.steps(px(kGreen, d.still)));
         break;
+    case Scene::Whose:
     case Scene::Idle:
         d.fill(d.steps(px(d.key.idle, d.still)));
         break;
@@ -562,14 +567,15 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
     Key key;
     key.scene = owner(nowMs, status);
     if (overBelow(key.scene)) {
-        key.below = next(Scene::Charging, nowMs, status);
+        key.below = next(Scene::Whose, nowMs, status);
         if (key.below == Scene::BaseLost) key.below = next(Scene::Idle, nowMs, status);   // one swell at a time
     }
     if (key.scene == Scene::PairRow) key.rowMs = rowMs_;
     const Scene drawn = key.below != Scene::Dark ? key.below : key.scene;
     if (gauge(drawn)) key.lit = (uint8_t)segmentsLit(status);
     if (key.scene == Scene::SelfTest) key.lit = (uint8_t)(1 + (nowMs - testWalk_.startMs) / kTestStepMs);
-    if (usesIdle(drawn)) memcpy(key.idle, look.idle, sizeof key.idle);
+    if (usesIdle(drawn))
+        memcpy(key.idle, status.whose == Owner::None ? look.idle : kOwnerRgb[(int)status.whose - 1], sizeof key.idle);
     const bool withEvents = info(key.scene).events;
     // The row has a level of its own, and so has the blend out of it. What
     // else shows meanwhile is brought down to level_.

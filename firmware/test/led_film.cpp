@@ -171,6 +171,13 @@ const Moment kMoments[] = {
     {"no-network-charging", 8000, 13000, [](Stage& s, uint32_t ms) {
          AT(-8000) s.charging(62), s.status.offline = true;
      }},
+    // A timer of somebody else comes near, a pass, and it is alone again.
+    {"whose", 8000, 20000, [](Stage& s, uint32_t ms) {
+         AT(-8000) s.charging(62);
+         AT(2000) s.status.whose = sig::Owner::Blue;
+         AT(6000) s.pass(4);
+         AT(14000) s.status.whose = sig::Owner::None;
+     }},
 #endif
     {"not-charging", 8000, 9000, [](Stage& s, uint32_t ms) {
          AT(-8000) s.charging(62);

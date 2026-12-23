@@ -25,9 +25,11 @@
 // time would flicker: the LED task runs about every 10 ms while the timer
 // scans, so 50 Hz at best, and unevenly.)
 //
+// While a timer of somebody else is near, each shows its owner's colour, still
+// and all round, in place of the gauge and the idle colour. Alone it never does.
 // The charge scenes are a gauge: the ring lit up to the battery's percent.
-// For kFlyingMs after a pass they and the idle colour step back to a low
-// glow, as in a race, so that the next pass stands out.
+// For kFlyingMs after a pass they, the idle colour and the owner's step back to
+// a low glow, as in a race, so that the next pass stands out.
 // The LED self-test walks the ring's segments in order, one a second: the
 // first red, every fifth green, the rest white, the ones done dim.
 // Pairing with a base station shows a row of four colours for the user to
@@ -117,6 +119,14 @@ enum class Pairing : uint8_t { None, Open, Row, Tried };
 enum class RowColour : uint8_t { Red, Yellow, Blue, White };
 constexpr int kRowColours = 4;
 
+// The owners' colours, the same on the page. None: no timer of somebody else is
+// near. No green, amber or red: those say something else. A pass can have a
+// colour close to one of them, but it flashes and these stand still. To be
+// given out in this order: the first few are the furthest apart.
+enum class Owner : uint8_t { None, Blue, Lime, Pink, SkyBlue, Coral, Purple };
+constexpr int kOwners = 6;
+extern const uint8_t kOwnerRgb[kOwners][3];   // from Blue
+
 struct Status {
     bool lowBattery = false;
     bool radioFault = false;
@@ -128,6 +138,7 @@ struct Status {
     Charge charge = Charge::None;
     int8_t batPct = -1;   // -1: unknown, then the whole ring
     Lights lights = Lights::All;
+    Owner whose = Owner::None;
     Pairing pairing = Pairing::None;
     RowColour row[kRowColours] = {};   // with Pairing::Row; another row starts from its first colour
 };
@@ -144,11 +155,12 @@ enum class Scene : uint8_t {
     PairRow,      // the pairing row, one colour at a time, with beeps
     RadioFault,   // every other segment red, a slow pulse: the receiver has failed, laps are not counted
     Staged,       // steady red: get ready
-    Race,         // the idle colour, low, breathing
+    Race,         // the idle colour or the owner's, low, breathing
     LowBattery,   // the gauge's first segment alone, amber, a slow pulse
     Offline,      // an amber swell now and then over the scene below: a cable, but no address
     PairOpen,     // the same in white: asked to pair, and waits for a base station
     PairTried,    // every other segment violet, a slow pulse: tried to pair, and not finished
+    Whose,        // the owner's colour: a timer of somebody else is near
     Charging,     // the gauge green, breathing
     Held,         // the gauge white, its top segment breathing
     Paused,       // the gauge white
@@ -177,6 +189,7 @@ constexpr SceneInfo kScenes[] = {
     {Scene::Offline, "no network", 700, true, true},
     {Scene::PairOpen, "waits to be paired", 700, true, false},
     {Scene::PairTried, "not paired", 500, true, true},
+    {Scene::Whose, "whose it is", 900, true, false},
     {Scene::Charging, "charging", 900, true, false},
     {Scene::Held, "charging held", 900, true, false},
     {Scene::Paused, "not charging", 900, true, false},
@@ -292,7 +305,7 @@ private:
     struct Key {
         Scene scene = Scene::Dark, below = Scene::Dark;
         uint8_t lit = 0;   // segments
-        uint8_t idle[3] = {};
+        uint8_t idle[3] = {};   // or the owner's
         uint32_t rowMs = 0;   // when the pairing row began
         bool operator==(const Key& o) const;
     };
