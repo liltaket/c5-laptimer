@@ -4,6 +4,8 @@
 // coredump partition, which stays, also without power, until the next one.
 // A restart by the interrupt watchdog has been seen to leave no dump, so the
 // panic handler's own findings are kept as well, before the dump is tried.
+// Nor does that handler run when a core hangs on a bus: so each core also
+// watches the other's ticks, and keeps where it stopped.
 #pragma once
 
 #include <stddef.h>
@@ -21,9 +23,13 @@ void begin();
 //  "fault":null | the last panic or watchdog of any image: {"why" as reason,
 //  "handled":false if the chip restarted before the panic handler ran,
 //  "cause" in ESP-IDF's panic_reason.h, "cores":[{"task","trace":[...]},...],
-//  "usb":[usbGuard::Registers],"id"}}.
+//  "usb":[usbGuard::Registers],
+//  "stuck":{"core":which stopped, seen by the other, or -1,"ticks":[of each],
+//  "last":[instruction and return address at core 0's last tick, core 1's],
+//  "at":["pc sp state address data" of it, 60, 61 and 200 ms after],
+//  "longest_ms"},"id"}}. "tick_gap_ms": the longest since the start.
 // firmware.elf of that image and addr2line give the lines.
 size_t describe(uint32_t nowMs, char* out, size_t cap);
-constexpr size_t kDescribe = 1300;
+constexpr size_t kDescribe = 1800;
 
 }  // namespace lastStart
