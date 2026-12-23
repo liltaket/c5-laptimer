@@ -496,7 +496,7 @@ const TESTS = {
     same("after a restart", (await now(a)).says, "Practice session");
     await until("its laps", () => a.js("practiceView().total > 0"), 50000); same("the button", (await now(a)).button, "Stop");
   },
-  async "status panel: a value a row, in words only what is not as it should be"() {
+  async "status panel: a value a row, in words the battery's mode and what is not as it should be"() {
     const t = await open("panel", {mock: serve("--gate"), path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.link.from_timer"));
     // What the panel shows for a changed state, and the tips, which screen readers get.
     const rows = patch => t.js(`(() => { const was = st; st = copy(st); const tm = st.timer, p = tm.power, l = st.link; l.loss = 0; l.rtt_ms = 36; for (const d of [l.to_timer, l.from_timer]) Object.assign(d, {loss: 0, snr: l.snr_floor + 20});
@@ -504,19 +504,19 @@ const TESTS = {
       const seen = e => [...e.children].map(x => x.textContent).filter(Boolean).join(" ") + (e.querySelector(".v.warn,.v.bad,b.bad") ? " !" : "");
       const out = {rows: [...document.querySelectorAll("#pop .tip,#pop .bl,#pop .pr:not([data-sys=fw])")].map(e => e.matches(".tip") ? e.textContent : seen(e)), bolt: !!document.querySelector("#pop .bl svg"), tick: !!document.querySelector("#pop [data-sys=lt] .v svg"), lv: document.querySelectorAll("#pop .lv i").length, tips: [...document.querySelectorAll("#pop [title]")].map(e => e.getAttribute("aria-label") || e.title).join(" | ")};
       st = was; renderLink(); return out; })()`);
-    const normal = ["89%", "Gate link 36 ms", "5.8 GHz", "LiveTime", "GPS 9", "Temp 50°"], but = o => normal.map((x, i) => o[i] ?? x);
+    const normal = ["Charging 89%", "Gate link 36 ms", "5.8 GHz", "LiveTime", "GPS 9", "Temp 50°"], but = o => normal.map((x, i) => o[i] ?? x);
     let v = await rows(""); same("normal", v.rows, normal); same("bolt, tick, levels", [v.bolt, v.tick, v.lv > 0], [true, true, true]);
     v = await rows(`p.source = "battery"; p.charge = "none"; p.bat_pct = 12; p.low = true; tm.gps = {receiver: "silent"}; l.loss = 22; l.from_timer.loss = 22; ltGoneAt = performance.now(); tm.laprf = {client: false, race: 2}`);
-    same("trouble", v.rows, ["12% !", "Gate link 22 % lost !", "5.8 GHz", "LiveTime Gone !", "GPS Silent !", "Temp 50°"]); same("no bolt", v.bolt, false); await t.js("ltGoneAt = 0");
+    same("trouble", v.rows, ["Low 12% !", "Gate link 22 % lost !", "5.8 GHz", "LiveTime Gone !", "GPS Silent !", "Temp 50°"]); same("no bolt", v.bolt, false); await t.js("ltGoneAt = 0");
     same("weak", (await rows("l.to_timer.snr = l.snr_floor + 1")).rows, but({1: "Gate link Weak !"}));
-    same("too hot", (await rows(`p.hot = true; p.charge = "none"; p.temp_c = 75`)).rows, but({5: "Temp 75°, too hot !"}));
-    same("too cold", (await rows(`p.cold = true; p.charge = "none"; p.temp_c = 20`)).rows, but({5: "Temp 20°, too cold !"}));
+    same("too hot", (await rows(`p.hot = true; p.charge = "none"; p.temp_c = 75`)).rows, but({0: "Hot 89%", 5: "Temp 75°, too hot !"}));
+    same("too cold", (await rows(`p.cold = true; p.charge = "none"; p.temp_c = 20`)).rows, but({0: "Cold 89%", 5: "Temp 20°, too cold !"}));
     same("stopped", (await rows("tm.receiver_stopped = true")).rows, but({2: "5.8 GHz Stopped !"}));
     same("no channel", (await rows("for (const s of st.slots) s.on = false")).rows, but({2: "5.8 GHz No channel"}));
     same("resting", (await rows("tm.resting = true; tm.gps = {receiver: null}")).rows, but({2: "5.8 GHz Resting", 4: "GPS Asleep"}));
     same("quiet", (await rows(`tm.laprf = {client: false, race: 0}; tm.gps = {receiver: "ok", fix: false, in_view: 7}`)).rows, but({3: "LiveTime –", 4: "GPS Searching"}));
     same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "No battery"}));
-    v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({1: "Gate link No link !"})]);
+    v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({0: "Not heard 89%", 1: "Gate link No link !"})]);
     same("not heard since the start", (await rows("l.up = false; l.age = null; st.timer = st.slots = st.detect = st.race = null")).rows, ["Gate link No link !"]);
     if (!/last heard 3 min ago/.test(v.tips) || !/Charging from PoE/.test(v.tips)) throw Error(`The tips lack it: ${v.tips}`);
   },
@@ -655,7 +655,7 @@ const TESTS = {
     await t.js(`{ prefs.profiles = []; for (const n of "Anna,Erik,Maximilian Andersson,Jo,Christoffer Lind,Sara,Wolfgang-Amadeus Mzt,Bo,Gustav,Ali".split(",")) addPilot(n); savePrefs(); arrange(); renderTiming(); }`);
     same("before the first round: the heats, no empty board", await t.js(`[document.querySelectorAll(".heat").length, document.querySelector(".lb").hidden]`), [2, true]);
     await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=1&delay_max=1&auto=0")`); await until("the format", () => t.js("fmtNow().laps === 3")); await t.js("startRace(false)");
-    await until("a lap", () => t.js("raceView().rows.some(r => r.n)"), 30000); const at = await top(".row"); if (at >= 600) throw Error(`The first row starts at ${at}`); same("the heats come after it", await top("#heats") > at, true);
+    await until("a lap", () => t.js("raceView().rows.some(r => r.n)"), 30000); await until("the rows in place", () => t.js("![...document.querySelectorAll('.row')].some(e => e.getAnimations().length)")); const at = await top(".row"); if (at >= 600) throw Error(`The first row starts at ${at}`); same("the heats come after it", await top("#heats") > at, true);
     await t.js("sheetSeat = document.querySelector('.row').dataset.pseat; renderSheet()"); same("a lap is one line", await t.js(`[...document.querySelectorAll(".lapl li:not(.brk)")].every(li => new Set([...li.children].map(e => Math.round(e.getBoundingClientRect().top + e.offsetHeight / 2))).size === 1)`), true); await t.js("sheetSeat = null; renderSheet()");
     await t.js("stopRace()"); await until("the end", () => t.js("session().state === 'idle' && !!document.querySelector('[data-act=start]')")); await sleep(500); same("the board stays where it was, below the result", await top("#heats") > await top(".row"), true);
     same("what is off covers what is under it", await t.js(`(() => { const e = document.querySelector(".main"); e.disabled = true; const c = getComputedStyle(e); return [c.opacity, /rgba|\\/ 0?\\.\\d/.test(c.backgroundColor)]; })()`), ["1", false]);
@@ -866,6 +866,20 @@ const TESTS = {
     await t.js("addPasses(Array.from({length: 300}, (_, i) => ({boot: boot(), seat: 0, ms: 1 + i * 10, peak: 0}))); 0"); same("before", await n(), 300);
     await t.js("window.old = 1; setTimeout(() => location.reload(), 0)"); await until("the page again", async () => await t.js("!window.old && !!st?.slots").catch(() => false)); same("after", await n(), 300);
     same("no race session of it", await t.js("archived().length"), 0);
+  },
+  async "power: the battery tells which mode the timer is in, and never one it has not told"() {
+    const i = serve("--gate"), t = await open("mode", {mock: i}), mock = x => fetch(`http://127.0.0.1:${MOCK + i}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power() && st.timer.resting != null"));
+    // [mode, word in the corner, word in the panel, the mark in the icon, a broken frame, a warning about power]
+    const read = t => t.js(`[powerMode(power()), document.querySelector("[data-si=batt] small").textContent, $("pop").querySelector(".bl small").textContent, !!document.querySelector("[data-si=batt] .mk"), !!document.querySelector("[data-si=batt] [stroke-dasharray]"), alerts().some(x => x.id === "low")]`);
+    const is = (what, want, tab = t) => until(what, async () => JSON.stringify(await read(tab)) === JSON.stringify(want)).catch(async e => { throw Error(`${e.message}: ${JSON.stringify(await read(tab))}`); }), hint = () => t.js(`document.querySelector("[data-si=batt]").title`), wakes = /A video transmitter, a command, a race or power wakes it/;
+    await mock("power?source=battery&mv=3860"); await is("awake", ["awake", "Awake", "Awake", false, false, false]); await mock("rest?on=1"); await is("resting", ["rest", "Resting", "Resting", true, false, false]); same("what wakes it", wakes.test(await hint()), true);
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=power]")`)); await t.js(`document.querySelector("[data-goto=power]").click()`); await until("also on its page", async () => wakes.test(await t.js(`$("bstat").textContent`))); same("and in the menu", /resting$/.test(await t.js(`pageSum("power")`)), true);
+    await mock("power?source=poe"); await is("a cable wins over rest", ["cable", "Charging", "Charging", true, false, false]); await mock("power?mv=4200"); await is("full", ["cable", "Full", "Full", true, false, false]);
+    await mock("power?source=battery&mv=3860"); await mock("rest?on=old"); await is("an older timer does not say", ["", "On battery", "On battery", false, true, false]);
+    await mock("rest?on=0"); await mock("power?mv=3480"); await is("low", ["awake", "Low", "Low", false, false, true]); await mock("power?mv=3860"); await is("awake again", ["awake", "Awake", "Awake", false, false, false]);
+    await mock("link?up=0"); await is("out of reach: not known", ["", "Not heard", "Not heard", false, true, false]); await mock("link?up=1"); await is("heard again", ["awake", "Awake", "Awake", false, false, false]); same("no fault", t.errors, []);
+    // Its own page needs a network cable, and it does not rest with one in.
+    const j = serve(), own = await open("ownmode", {mock: j}), at = x => fetch(`http://127.0.0.1:${MOCK + j}/mock/${x}`, {method: "POST"}); await at("power?source=battery&mv=3860"); await is("its own page, on battery", ["awake", "Awake", "Awake", false, false, false], own); await at("power?source=usb"); await is("its own page, on a cable", ["cable", "Charging", "Charging", true, false, false], own); same("no fault there", own.errors, []);
   },
   async "a fault in drawing ends no polling"() {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);

@@ -254,7 +254,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .pbar.chg i{background:var(--go)} .pbar.low i{background:var(--stop)} .pbar.held i{background:var(--warn)}
 .pb-line{display:flex;justify-content:space-between;gap:12px;color:var(--ink-2)} .pb-line .t{color:var(--ink-3)}
 .bl{display:flex;align-items:center;gap:10px;font-size:24px} .bl .pbar{flex:1;margin:0} .bl b{font-weight:600;letter-spacing:-.03em;line-height:1.1} .bl b.w{font-size:14px;letter-spacing:-.01em}
-.bl .batt + b{margin-left:-4px}
+.bl > span{flex:1;min-width:0;display:grid;gap:6px} .bl small{display:flex;align-items:center;gap:5px;font-size:13px;line-height:1.1;color:var(--ink-2)} .bl small svg{flex:none}
 .pr{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:10px;height:38px;font-size:13px;white-space:nowrap;color:inherit;text-decoration:none}
 .pr + .pr{border-top:1px solid var(--line-2)} .touch a.pr{height:44px}
 .pr .ic{display:flex;justify-content:center;color:var(--ink-3)}
@@ -3077,7 +3077,7 @@ const SYS = {
 const charging = p => p.charge === "pre" || p.charge === "fast";
 const battShown = p => p?.battery === true && p.bat_pct != null;   // none, or one the timer cannot tell from none: nothing to show
 const tempHeld = p => (p.cold || p.hot) && p.battery !== false && p.source !== "battery";   // charging held off: too cold or too hot
-const battMini = p => `<span class="pw ${p.low ? "low" : tempHeld(p) ? "cold" : ""}">${battIcon(p.bat_pct, charging(p))}</span>`;
+const battMini = p => `<span class="pw ${p.low ? "low" : tempHeld(p) ? "cold" : ""}">${battIcon(p)}</span>`;
 // One column of the status button, patched in place, so a pulse goes on undisturbed.
 function putSi(id, on, icon, word, cls = "", title = "", stale = false) {
   const el = document.querySelector(`[data-si=${id}]`);
@@ -3092,7 +3092,7 @@ function statusButton(link, word, cls) {
   const ltOn = !!st && (!!lt?.client || !!ltGone()), rx = !!st && !old && receiverDown(), gps = !!st && !old && st.timer?.gps?.receiver === "silent" && !(ltOn && rx);
   const many = battShown(p) + ltOn + rx + gps > 2;
   $("live").classList.toggle("many", many);   // four columns: the battery says its level, a shorter word
-  putSi("batt", battShown(p), p ? battMini(p) : "", many && !p?.low && !tempHeld(p || {}) ? `${p?.bat_pct} %` : w?.word, p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}` : "", old);
+  putSi("batt", battShown(p), p ? battMini(p) : "", many && !p?.low && !tempHeld(p || {}) ? `${p?.bat_pct} %` : w?.word, p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}${w.more && `. ${w.more}`}` : "", old);
   putSi("link", true, link, word, cls);
   putSi("lt", ltOn, `<span class="${lt?.client ? "ok" : "bad"}">${icon(lt?.client ? SYS.lt : SYS.ltoff, 18)}</span>`, lt?.client ? "LiveTime" : "Gone", lt?.client ? "" : "bad", lt?.client ? "LiveTime is connected" : "LiveTime is gone");
   putSi("rx", rx, `<span class="bad">${icon(SYS.rx, 18)}</span>`, "Stopped", "bad", "The 5.8 GHz receiver has stopped");
@@ -3103,17 +3103,18 @@ function statusButton(link, word, cls) {
 function battHero(p) {
   const w = battWords(p);
   return `<div class="pb-top"><span>Timer battery</span><b class="t ${battShown(p) ? "" : "w"}">${w.head}</b></div>${battBar(p)}
-    <div class="pb-line"><span>${w.doing}</span>${p.bat_mv != null ? `<span class="t">${volt2(p.bat_mv)}</span>` : ""}</div>`;
+    <div class="pb-line"><span>${w.doing}${w.more && `<br><span class="faint">${w.more}</span>`}</span>${p.bat_mv != null ? `<span class="t">${volt2(p.bat_mv)}</span>` : ""}</div>`;
 }
 const battBar = p => battShown(p) ? `<div class="pbar ${p.low ? "low" : tempHeld(p) ? "held" : "chg"}"><i style="width:${p.bat_pct}%"></i></div>` : "";
 // The status panel: a name and a value for each, in words only where something is not as it should be. The rest is in tip,
 // for a mouse and for screen readers, and the numbers behind it are under Settings.
 const tipped = tip => `role="img" aria-label="${tip}" title="${tip}"`;
 const heardAgo = () => { const s = (st?.link?.age ?? 0) / 1000; return s < 90 ? `${Math.max(1, Math.round(s))} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+const MODE_ICON = {cable: `<svg width="8" height="11" viewBox="0 0 11 16"><path d="M7 0 0 9h5L4 16l7-9H6z" fill="currentColor"/></svg>`, rest: `<svg width="10" height="10" viewBox="0 0 10 10"><path d="M3.900.400A4.900 4.900 0 1 0 9.600 6.600 4.300 4.300 0 0 1 3.900.400Z" fill="currentColor"/></svg>`};
 function battLine() {
   const p = power(); if (!p) return "";
   const w = battWords(p);
-  return `<section><div class="bl ${online() ? "" : "old"}" ${tipped(`Timer battery: ${w.head}. ${w.doing}${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}`)}>${battBar(p)}${charging(p) ? `<svg class="batt chg" width="11" height="16" viewBox="0 0 11 16"><path d="M7 0 0 9h5L4 16l7-9H6z" fill="currentColor"/></svg>` : ""}<b class="t ${p.low ? "bad" : battShown(p) ? "" : "w"}">${w.head}</b></div></section>`;
+  return `<section><div class="bl ${online() ? "" : "old"}" ${tipped(`Timer battery: ${w.head}. ${w.doing}${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}${w.more && `. ${w.more}`}`)}>${battShown(p) ? `<span><small>${MODE_ICON[powerMode(p)] || ""}${w.word}</small>${battBar(p)}</span>` : ""}<b class="t ${p.low ? "bad" : battShown(p) ? "" : "w"}">${w.head}</b></div></section>`;
 }
 // One fact under a card's hero: a label, a value, and a line under it when there is one.
 const fact = (label, value, cls = "", under = "") => `<div><small>${label}</small><b class="${cls}">${value}</b>${under ? `<span>${under}</span>` : ""}</div>`;
@@ -4262,23 +4263,28 @@ async function sendSet(about, v) {
   drawSet[about](); if (about === "saving" && direct()) pollHw();
 }
 const volt2 = mv => (mv / 1000).toFixed(2) + " V";
-// The battery, small: its level as a tint and the number written over it.
-function battIcon(pct, charging) {
-  const n = Math.round(Math.max(0, Math.min(100, pct))), fill = Math.max(1.5, 24 * n / 100);
-  return `<svg class="batt ${charging ? "chg" : ""}" width="30" height="15" viewBox="0 0 30 15" role="img" aria-label="${n} %">`
-    + `<rect x=".75" y=".75" width="25.5" height="13.5" rx="4" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.5"/><rect x="27.6" y="5" width="1.8" height="5" rx=".9" fill="currentColor" fill-opacity=".5"/>`
-    + `<rect x="1.5" y="1.5" width="${fill}" height="12" rx="2.6" fill="currentColor" fill-opacity=".28"/>`
-    + `<text x="13.5" y="8" text-anchor="middle" dominant-baseline="central" font-size="9.5" font-weight="700" fill="currentColor">${n}</text></svg>`;
+// Which power mode the timer is in, as far as it has said: "cable", "awake" or "rest"; "" is not known, and never looks awake.
+// It does not rest with a network cable in, so on battery its own page has it awake.
+const powerMode = p => !online() ? "" : p.source === "poe" || p.source === "usb" ? "cable" : p.source !== "battery" ? ""
+  : resting() ? "rest" : direct() || st.timer.resting === false ? "awake" : "";
+const MODE_MARK = {cable: "M6.700 3.200 3.400 8.200H5.500L4.900 11.900 8.300 6.800H6.100Z", rest: "M6.700 4.500A3.150 3.150 0 1 0 8.900 9 2.700 2.700 0 0 1 6.700 4.500Z"};
+// The battery, small: its level as a tint, the number written over it and before that a bolt on a cable or a moon at rest. Its frame is broken while the mode is not known.
+function battIcon(p) {
+  const n = Math.round(Math.max(0, Math.min(100, p.bat_pct))), fill = Math.max(1.5, 24 * n / 100), m = powerMode(p), mark = MODE_MARK[m];
+  return `<svg class="batt ${m === "cable" && (charging(p) || p.charge === "done") ? "chg" : ""}" width="30" height="15" viewBox="0 0 30 15" role="img" aria-label="${n} %">`
+    + `<rect x=".75" y=".75" width="25.5" height="13.5" rx="4" fill="none" stroke="currentColor" stroke-opacity="${m ? .5 : .75}" stroke-width="1.5" ${m ? "" : `stroke-dasharray="2.8 2.2"`}/><rect x="27.6" y="5" width="1.8" height="5" rx=".9" fill="currentColor" fill-opacity=".5"/>`
+    + `<rect x="1.5" y="1.5" width="${fill}" height="12" rx="2.6" fill="currentColor" fill-opacity=".28"/>${mark ? `<path class="mk" d="${mark}" fill="currentColor"/>` : ""}`
+    + `<text x="${mark ? n > 99 ? 16.7 : 16.4 : 13.5}" y="8" text-anchor="middle" dominant-baseline="central" font-size="${mark && n > 99 ? 8.6 : 9.5}" font-weight="700" fill="currentColor">${n}</text></svg>`;
 }
 // The battery in words: the level, what it is doing, and that in one word for the status button.
 function battWords(p) {
   const src = SOURCE[p.source] || "outside power";
   const head = battShown(p) ? `${p.bat_pct}%` : p.battery === false ? "No battery" : "Full, or not fitted";
-  const doing = p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : "On battery")
+  const m = powerMode(p), doing = p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : m === "rest" ? "Resting, on battery" : m === "awake" ? "Awake, on battery" : "On battery")
     : p.battery === false ? `On ${src}` : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
     : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}${p.throttled ? ", slowed: the charger is warm" : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
-  const word = p.source === "battery" ? (p.low ? "Low" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
-  return {head, doing, word};
+  const word = !online() ? "Not heard" : p.source === "battery" ? (p.low ? "Low" : m === "rest" ? "Resting" : m === "awake" ? "Awake" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
+  return {head, doing, word, more: m === "rest" ? "A video transmitter, a command, a race or power wakes it." : m === "awake" ? "It measures at full speed." : ""};
 }
 function renderBattery() {
   const p = power();
@@ -4488,7 +4494,7 @@ function pageSum(id) {
     case "detect": return !st || D === null ? "" : detCalibrating() ? "Waiting for a fly-through" : MODES[detMode()][0];
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
-    case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : battWords(p).head;
+    case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : resting() ? ", resting" : ""}` : battWords(p).head;
     case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link ? linkQuality(st.link).word : ""; }
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
     case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
