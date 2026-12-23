@@ -33,7 +33,7 @@ async function part(nr, name, f) {
     const theirs = () => friend.evaluate(() => Object.fromEntries([...document.querySelectorAll(".row")].map(r => [r.querySelector(".who b").textContent, [r.querySelector(".last").textContent, r.querySelector(".end").textContent.replace("Laps", ""), r.querySelector(".best").textContent.replace("Best", "")].join(" ")])));
     const same = what => until(what, async () => { const [a, b] = [await mine(), await theirs()]; return Object.keys(a).length === 4 && Object.keys(a).every(k => a[k] === b[k]); });
     await same("a friend sees what the pilot sees");
-    await f({pilot, friend, url, mine, theirs, same, flying});
+    await f({site, home, pilot, friend, url, mine, theirs, same, flying});
     console.log("ok  ", name);
   } catch (e) {
     if (process.env.SHOTS) for (const [i, p] of pages.entries()) await p.screenshot({path: `${process.env.SHOTS}/failed-${nr}-${i}.png`});
@@ -65,6 +65,31 @@ await Promise.all([
     assert.ok(shown); await until("the name", () => friend.evaluate(name => [...document.querySelectorAll(".who b")].some(b => b.textContent === name), shown.slice(0, 24).trim()));
     assert.equal(await friend.evaluate(() => document.querySelectorAll("main img").length), 0); assert.notEqual(await friend.title(), "broken");
     assert.equal(await pilot.evaluate(() => JSON.parse(localStorage.c5share).url), url);
+  }),
+  part(4, "a history: kept on the dongle, opened in another computer, with a new key and a recovery link", async ({pilot, home, site}) => {
+    const panel = p => p.locator("#hst-p"), h = (p, act) => p.locator(`[data-h="${act}"]`), laps = id => fetch(`${site}/api/history/${id.id}/look`, {method: "POST", body: JSON.stringify({key: id.key})}).then(r => r.json()).then(d => (d.sessions ?? []).flatMap(s => s.pilots.map(p => [p.name, s.track, p.runs.flat().length])));
+    const dongle = () => fetch(`${home}/dongle`).then(r => r.json());
+    await pilot.click("#hst-b"); await h(pilot, "start").click(); await until("the key on the dongle", async () => (await dongle()).id);
+    const first = await dongle(), recovery = await pilot.inputValue("#hst-u"); assert.ok(!recovery.includes(first.key)); await h(pilot, "saved").click();
+    assert.deepEqual(await laps(first), []);   // nobody is kept before somebody is chosen
+    await pilot.locator('[data-h="who"][data-n="Ada"]').click(); await until("Ada's laps", async () => (await laps(first))[0]?.[2] >= 1);
+    await pilot.selectOption("#hst-t", "+"); await pilot.fill("#hst-p [name=name]", "Backyard"); await pilot.keyboard.press("Enter"); await until("the track", async () => (await laps(first))[0]?.[1]);
+    // Another computer, with the same dongle.
+    const other = watch(await (await browser.newContext()).newPage(), "other"); await other.goto(`${home}/pilot`); await until("its laps", async () => +(await other.textContent("#p-laps")) >= 2);
+    await other.click("#hst-b"); await until("it asks first", async () => /This dongle has a history/.test(await panel(other).textContent())); assert.equal(await other.evaluate(() => JSON.parse(localStorage.c5history ?? "{}").id || ""), "");
+    await h(other, "use").click(); await until("it knows the track", async () => /Backyard/.test(await panel(other).textContent()));
+    assert.deepEqual([...new Set((await laps(first)).map(x => x[0]))], ["Ada"]);
+    // A new key: the old one stops, and the first computer is told.
+    await h(other, "key").click(); await h(other, "key").click(); await until("a new key", async () => (await dongle()).key !== first.key);
+    await until("the old one stops", async () => (await fetch(`${site}/api/history/${first.id}/look`, {method: "POST", body: JSON.stringify({key: first.key})})).status === 403);
+    // The recovery link opens the page, which takes the key out of its address.
+    const page = watch(await (await browser.newContext({viewport: {width: 390, height: 844}})).newPage(), "history"); await page.goto(recovery);
+    await until("the history", async () => /Backyard/.test(await page.textContent("main"))); assert.equal(new URL(page.url()).hash, "");
+    await page.reload(); await until("also after a reload", async () => /Backyard/.test(await page.textContent("main")));
+    await page.click("footer .quiet"); await page.getByText("Shut out all other keys").click(); await page.getByText("Go on?").click();
+    await until("the dongle is shut out", async () => (await fetch(`${site}/api/history/${first.id}/look`, {method: "POST", body: JSON.stringify(await dongle())})).status === 403);
+    await page.getByText("Delete the history").click(); await page.getByText("Delete everything for good?").click(); await until("deleted", async () => /This history is deleted/.test(await page.textContent("main")));
+    for (const p of [other, page]) await p.context().close();
   }),
   part(3, "a round with its laps; ended, still there to read; deleted", async ({pilot, friend}) => {
     await pilot.click('[data-nav="race"]'); await pilot.locator('[data-act="start"]').first().click();

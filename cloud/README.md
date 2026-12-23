@@ -6,7 +6,7 @@ pilot's browser, which has the timer's page open, sends the laps. Everything on 
 | Folder | What |
 |---|---|
 | `worker/` | The server: a Cloudflare Worker, and one Durable Object for each link |
-| `site/` | The pages: `/l` a live link, `/r` a pack report, `/` what is kept |
+| `site/` | The pages: `/l` a live link, `/r` a pack report, `/h` a history, `/` what is kept |
 | `page/` | What the timer's page takes in: `share.js` sends, `view.js` says what to send |
 | `prototype/` | The timer's page over its mock with a Share button, and invented pilots |
 
@@ -78,6 +78,28 @@ The view, times in ms on the timer's own clock:
 | `laps` | `{id, p, ms, at, r}`: an id that never changes, the pilot's key, the lap, when it ended, the round's key |
 | `holes` | `[[from, to], …]` where the page may lack passes: a lap that touches one is neither changed nor taken out |
 
+### The history
+
+The same uploader, a second one, with the pilot's history instead of a link. Laps go up once a minute at most.
+
+```js
+const past = makeShare({base, kind: "history", gap: 60000, beat: 0, read, write, say});
+const v = historyView(names, leg); if (v?.laps.length) past.sync(v);
+```
+
+- `start()` makes a history. Its `keys()`, `{id, key}`, go to the dongle at once; `url` in the state is the recovery link:
+  show it until the pilot has saved it, then `saved()`.
+- `use(id, key)` takes the one the dongle has. **Only when the pilot says so on this computer**: the dongle may be borrowed.
+  Never while laps for another history wait (`left`), and never `start()` then: they would be lost.
+- `names`: the pilots who are kept, in lower case. Nobody is kept before the pilot has chosen.
+- `leg`: `{n, from, track}`, the track `{k, name, place}` or null, from when on the timer's clock, and how many were before
+  it since the timer started. Laps are only compared on one track with the timer in one place: when it is moved, `place`
+  goes up. Never choose a track without the pilot.
+- `why: "key"`: the dongle's key was changed. The recovery link opens the history again.
+
+The dongle has to keep 22 + 43 characters and give them only over USB, to its own page: no `Access-Control-Allow-Origin`,
+and no answer to a request for another host name. `prototype/run.mjs` plays that part at `/dongle`.
+
 A pack report needs no server and no upload: open `/r#` + `packHash({name, ch, c, at, laps})` from `site/laps.js`.
 
 ## The server's answers
@@ -91,6 +113,13 @@ The page sends JSON as `text/plain`, so the browser does not ask first with a se
 | `POST /api/links/:id/erase` `{v, key}` | 200 |
 | `GET /api/links/:id/live` | WebSocket: all there is, then what is new. A friend can only listen. |
 
+| `POST /api/history` `{v: 1}` | 201 `{id, key, url}`; `url` is the recovery link |
+| `POST /api/history/:id` | as for a link, with `track` in `set`; 200 `{n}` |
+| `POST /api/history/:id/look` `{key}` | tracks, and every session with its laps |
+| `POST /api/history/:id/change` `{key, track, move, drop, forget}` | a track's name, a session's track, sessions or a pilot to delete |
+| `POST /api/history/:id/renew` `{key, what}` | a new key: `dongle`, `recovery`, or `all`, which stops every other key |
+| `POST /api/history/:id/erase` `{key}` | 200 |
+
 400 not understood, 403 wrong key, 404 gone, 409 another number expected (`n` is the last one taken), 410 ended, 413 too
 large or full, 429 too often, 503 no more links today.
 
@@ -100,6 +129,9 @@ Batches are numbered. One that is sent again is answered again and counts once; 
 
 - The link's id is 128 random bits after the `#`, so the request for the page does not carry it. Whoever has the link can read.
 - Writing takes the key, 256 other random bits that only the pilot's browser has. The server keeps its SHA-256.
+- A history opens with the dongle's key or a recovery link. Both read, add, change and delete. Only a recovery link can stop
+  the other keys, so whoever has the dongle cannot shut its owner out; they can delete.
+- A dongle's new key takes the old one's place when it is first used, so one that is lost on its way locks nobody out.
 - Any page may call the server; the address it comes from proves nothing. Only the key does.
 - Names are text: checked, shortened, and never put into a page as HTML.
 
@@ -109,7 +141,10 @@ Batches are numbered. One that is sent again is answered again and counts once; 
 - When the link was opened, last heard and ended, and the SHA-256 of its key.
 - How many links were opened today.
 
-Nothing before the pilot shares. A link ends when the pilot ends it, 3 hours after the page was last heard, or 12 hours after
+- A history: the chosen pilots' names, laps with their time, tracks' names, and hashes of its keys. It stays until the
+  pilot deletes it, or two years after it was last used; one that never got a lap, 30 days.
+
+Nothing before the pilot shares or keeps. A link ends when the pilot ends it, 3 hours after the page was last heard, or 12 hours after
 it was opened. Seven days later all of it is deleted; the pilot can delete it at once. IP addresses are used to limit how
 often somebody may ask and are not stored by this code. No accounts, cookies or statistics.
 
@@ -120,5 +155,8 @@ If the browser's storage is cleared while a link is live, the pilot can no longe
 All in `worker/limits.ts`. A link: 2,000 laps, 5,000 requests, 50 friends at once. A request: 48 KiB and 100 laps. The server:
 500 new links a day. From one address, a minute: 5 new links, 90 requests, 60 connections (`wrangler.jsonc`; Cloudflare counts
 these for each of its locations, and not exactly).
+
+A history: 40,000 laps, 100 tracks, 5,000 rows written a day, 4 dongles and 3 recovery links. 100 new ones a day, 2,000 in
+all. 9,600 laps take about 0.4 MB.
 
 The most a link can write is about 16,000 rows. A full link stops with `full`; sharing again makes a new one.

@@ -15,3 +15,11 @@ function shareView() {
     rounds: views.map(({rd, rows}) => ({k: `${rd.n}`, n: rd.n, final: !!rd.final, by: rd.end_by, laps: rd.laps, mins: rd.mins, heat: lineupOf(rd)?.l || "", start: rd.start, end: rd.end_ms ?? null, who: rows.map(r => r.p.key)})),
     laps: views.flatMap(({rd, rows}) => rows.flatMap(r => r.lapAt.map(l => ({id: `${b}.${rd.n}.${r.p.seat}:${l.at}`, p: r.p.key, ms: l.ms, at: l.at, r: `${rd.n}`}))))};
 }
+
+// The same for the pilot's history: only the pilots who are kept (lower case), and the laps since the track was chosen.
+// leg: {n, from, track}: the track, when on the timer's clock it was chosen, and how many were before it since the timer started.
+function historyView(names, leg) {
+  const v = shareView(); if (!v) return null;
+  const pilots = v.pilots.filter(p => names.includes(p.name.toLowerCase())), who = new Set(pilots.map(p => p.k)), laps = v.laps.filter(l => who.has(l.p) && l.at - l.ms >= leg.from);
+  return {...v, s: `${v.s}.${leg.n}`, track: leg.track, pilots, rounds: [], laps};
+}

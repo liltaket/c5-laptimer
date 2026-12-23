@@ -61,6 +61,28 @@ export function lapList(own) {
 export const roundName = r => r.final ? "Final" : `Round ${r.n}`;
 export const roundSay = (/** @type {Round} */ r) => `${r.heat ? `Heat ${r.heat}, ` : ""}${r.by === "laps" ? `first to ${r.laps} lap${r.laps > 1 ? "s" : ""}` : `${r.mins} minute${r.mins > 1 ? "s" : ""}`}`.replace(/^./, c => c.toUpperCase());
 
+// ---------- a history ----------
+/** @typedef {import("../worker/wire").Past} Past */
+/** @typedef {{date: string, at: number, track: string, place: number, s: string[], runs: number[][], laps: number[], best: number}} Day */
+/** A pilot's days, the latest first: what was flown on one date, on one track, with the timer in one place. The same name is the same pilot.
+ * @param {Past} past @param {string} name @returns {Day[]} */
+export function daysOf(past, name) {
+  /** @type {Map<string, Day>} */ const days = new Map();
+  for (const x of [...past.sessions].reverse()) for (const p of x.pilots) {
+    if (p.name.toLowerCase() !== name.toLowerCase()) continue;
+    const t = new Date(p.at), date = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`, k = `${date} ${x.track} ${x.place}`;
+    const d = days.get(k) ?? {date, at: p.at, track: x.track, place: x.place, s: [], runs: [], laps: [], best: Infinity};
+    d.s.push(x.s); d.runs.push(...p.runs); d.laps.push(...p.runs.flat()); d.best = Math.min(d.best, ...p.runs.flat()); days.set(k, d);
+  }
+  return [...days.values()].sort((a, b) => b.at - a.at);
+}
+/** Everyone in a history, who flew most first. @param {Past} past */
+export function namesIn(past) {
+  /** @type {Map<string, {name: string, n: number}>} */ const all = new Map();
+  for (const x of past.sessions) for (const p of x.pilots) { const k = p.name.toLowerCase(), a = all.get(k) ?? {name: p.name, n: 0}; a.n += p.runs.flat().length; all.set(k, a); }
+  return [...all.values()].sort((a, b) => b.n - a.n).map(a => a.name);
+}
+
 // ---------- a pack in a link ----------
 /** @typedef {{name: string, ch: string, c: number, at: number, laps: number[]}} Pack `at`: when it was flown, UTC ms */
 /** The part after # of a report's address. It never leaves the browser. @param {Pack} p */

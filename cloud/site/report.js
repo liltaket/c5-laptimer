@@ -1,12 +1,9 @@
 // A pack report. The laps are in the address after the #, so they never reach a server.
+import { el, paint, svg } from "./dom.js";
 import { COLORS, onColor, packStats, plus, readPack, sec } from "./laps.js";
 /** @typedef {import("./laps.js").Pack} Pack */
 
 const main = /** @type {HTMLElement} */ (document.getElementById("main"));
-/** @param {string} tag @param {string} [cls] @param {(Node|string)[]} kids */
-function el(tag, cls = "", ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; }
-/** @param {string} tag @param {Record<string, string|number>} at @param {string} [text] */
-function svg(tag, at, text) { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, String(v)); if (text !== undefined) e.textContent = text; return e; }
 const day = (/** @type {number} */ t) => t ? new Date(t).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
 const within = (/** @type {number|null} */ ms) => ms === null ? "–" : `±${sec(ms || 1)}`;
 
@@ -81,7 +78,7 @@ let redraw = () => {};
 function draw() {
   const p = readPack(location.hash);
   if (!p) { main.className = "blank"; main.replaceChildren(el("h1", "", "No laps in this link"), el("p", "", "Open the report from the timer's page.")); return; }
-  const s = packStats(p.laps), chip = el("span", "chip", p.ch); chip.style.setProperty("--c", COLORS[p.c]); chip.style.setProperty("--on", onColor(p.c));
+  const s = packStats(p.laps), chip = el("span", "chip", p.ch); paint(chip, p);
   const share = /** @type {HTMLButtonElement} */ (el("button", "act")), name = `pack-${p.at ? new Date(p.at).toISOString().slice(0, 10) : "report"}.png`;
   const canShare = !!navigator.canShare?.({files: [new File([""], name, {type: "image/png"})]});
   share.textContent = canShare ? "Share picture" : "Save picture";
@@ -96,6 +93,6 @@ function draw() {
   const plot = el("div");
   const right = el("section", "", el("div", "card", el("h2", "", "Time lost to your best lap"), el("p", "", s.lost[s.worst] ? `Lap ${s.worst + 1} cost the most.` : ""), plot), all);
   main.className = ""; main.replaceChildren(el("div", "report", left, right));
-  redraw = () => plot.replaceChildren(chart(p, plot.clientWidth)); redraw();
+  redraw = () => { if (plot.clientWidth) plot.replaceChildren(chart(p, plot.clientWidth)); }; redraw();
 }
 addEventListener("hashchange", draw); addEventListener("resize", () => redraw()); draw();

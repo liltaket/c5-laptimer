@@ -48,3 +48,18 @@ export function rounds(past = 3) {
       rounds: list.filter(r => r.start <= now).map(({all, last, ...r}) => ({...r, end: last <= now ? last : null}))};
   };
 }
+
+/** Seven months of two pilots who get better, in a history of their own. */
+export async function seasons(base) {
+  const post = async (path, body) => { const r = await fetch(`${base}/api/history${path}`, {method: "POST", body: JSON.stringify(body)}); const d = await r.json(); if (!r.ok) throw new Error(`${r.status} ${JSON.stringify(d)}`); return d; };
+  const h = await post("", {v: 1}), DAY = 864e5, tracks = [{k: "home", name: "Backyard", place: 1}, {k: "club", name: "Club field", place: 1}, {k: "hall", name: "Sports hall", place: 1}], mid = {home1: 14200, home2: 12600, club1: 21500, hall1: 9800};
+  const who = [["ada", "Ada", 0, 0], ["nils", "Nils", 1, 900]]; let n = 0;
+  for (let d = 0; d < 34; d++) {
+    const date = new Date(Date.now() - (210 - d * 6.2) * DAY); date.setHours(d % 3 ? 17 : 11, 12 + d, 0, 0);
+    const track = d === 20 || d === 31 ? null : tracks[d > 24 && d % 2 ? 2 : d % 4 === 3 ? 1 : 0], place = track?.k === "home" && d > 14 ? 2 : 1, s = `p${1001 + d}.0.0`, put = [];
+    for (const [k, , c, slow] of who) { if (c && d % 3) continue; let at = date.getTime() + c * 4000;
+      for (let pack = 0; pack < 2 + d % 3; pack++) { at += 600_000; for (let i = 0; i < 9 + (d + pack) % 5; i++) { const ms = Math.round((mid[track ? track.k + place : "home2"] + slow) * (1 - d * .0035) + near(250, 420) + (Math.random() < .1 ? near(1700, 700) : 0)); at += ms; put.push({id: `${1001 + d}.${c}:${at - date.getTime()}`, s, p: k, ms, at, r: ""}); } } }
+    for (let i = 0; i < put.length; i += 100) await post(`/${h.id}`, {v: 1, key: h.key, n: ++n, tag: `s${n}`, now: Date.now(), set: {s, kind: "practice", max: 60000, rounds: [], pilots: who.map(([k, name, c]) => ({k, name, ch: `R${c + 1}`, c})), ...(track ? {track: {...track, place}} : {})}, put: put.slice(i, i + 100), del: []});
+  }
+  return h;
+}

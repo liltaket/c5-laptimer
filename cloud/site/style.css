@@ -12,9 +12,10 @@
   --go:#0B7F47;
   --warn:#9E5E00;
   --fast:#7C3AED;
+  --danger:#B42318;
   --ease:cubic-bezier(.3,.7,.2,1);
 }
-@media (prefers-color-scheme:dark){:root{--bg:#000000;--raise:#0A0A0B;--ink:#EDEDED;--ink-2:#A1A1A1;--ink-3:#858585;--line:#1F1F1F;--line-2:#151515;--go:#2BC275;--warn:#E0A030;--fast:#A78BFA}}
+@media (prefers-color-scheme:dark){:root{--bg:#000000;--raise:#0A0A0B;--ink:#EDEDED;--ink-2:#A1A1A1;--ink-3:#858585;--line:#1F1F1F;--line-2:#151515;--go:#2BC275;--warn:#E0A030;--fast:#A78BFA;--danger:#F97066}}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{margin:0}
@@ -127,3 +128,16 @@ main{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
 @media (min-width:721px){.row .under{display:contents}}
 @media (max-width:380px){.big,.report .big{font-size:33vw} .row .last{font-size:42px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* history */
+.chart.line .l{fill:none;stroke:var(--ink-3);stroke-width:2;stroke-linejoin:round} .chart .d{fill:var(--ink);stroke:var(--bg);stroke-width:2} .chart.line .f{stroke:var(--bg);stroke-width:2}
+.rounds + .rounds{margin-top:-6px} .report section > .card{margin-top:28px}
+.days{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.days li{box-shadow:0 -1px 0 var(--line-2)} .days li > button{display:grid;grid-template-columns:minmax(0,1.4fr) 1fr 6ch 7ch;gap:14px;align-items:center;width:100%;height:56px;padding:0 20px;text-align:left;color:var(--ink-3);font-size:15px}
+.days .heads{display:grid;grid-template-columns:minmax(0,1.4fr) 1fr 6ch 7ch;gap:14px;align-items:center;height:36px;padding:0 20px;font-size:13px;color:var(--ink-3)} .heads span:nth-child(n+3){text-align:right}
+.days .when{color:var(--ink);font-weight:500} .days .avg{text-align:right} .days li > button b{font-size:20px;font-weight:600;letter-spacing:-.02em;text-align:right;color:var(--ink)} .days li > button b.fast{color:var(--fast)} .days [aria-expanded=true]{background:var(--raise)}
+.day{padding:4px 20px 14px;background:var(--raise)} .day p{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0;padding:9px 0;border-top:1px solid var(--line-2);color:var(--ink-2)} .day .peak{color:var(--ink);font-weight:600} .day .fast{font-weight:600}
+.do{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px} .do .danger:last-child{margin-left:auto}
+.quiet,.do select,.do input{height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;font-size:15px;font-weight:500} .do input{font-weight:400;flex:1;min-width:0} .new{display:flex;gap:8px;flex:1} .danger{color:var(--danger)}
+footer{margin-top:40px} footer > .quiet{border:0;padding:0;color:var(--ink-3)} footer .warn{color:var(--warn)}
+@media (max-width:720px){.days{border-width:1px 0;border-radius:0;margin:28px -18px 0} .days li > button,.days .heads{padding:0 18px} .day{padding:4px 18px 14px} .report section > .card{margin-top:28px}}

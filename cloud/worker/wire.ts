@@ -21,6 +21,11 @@ export interface Note extends Batch { track: Track | null }
 /** What the pilot changes in a history: a track's name, the track of a session, sessions to delete, a pilot to forget. */
 export interface Change { track: { k: string; name: string } | null; move: { s: string; track: string; place: number }[]; drop: string[]; forget: string | null }
 
+/** Who opens a history. The dongle's key reads, adds and changes laps. A recovery link can also put every other key out of use. */
+export type Kind = "dongle" | "recovery";
+/** What the history's page gets. `runs`: laps in ms, a list for each time in the air. */
+export interface Past { you: Kind; tracks: Track[]; sessions: { s: string; track: string; place: number; pilots: { name: string; at: number; runs: number[][] }[] }[] }
+
 export class Refused extends Error {
   constructor(readonly status: number, readonly why: string, readonly more: Record<string, unknown> = {}) { super(why); }
 }

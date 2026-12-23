@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { feed, rounds, solo } from "./feed.mjs";
+import { feed, rounds, seasons, solo } from "./feed.mjs";
 import { packHash } from "../site/laps.js";
 
 const host = process.argv[2] ?? "127.0.0.1", port = Number(process.argv[3] ?? 8084), CLOUD = `http://${host}:${port}`, HERE = port + 1, MOCK = port + 1000, root = new URL("..", import.meta.url).pathname;
@@ -23,6 +23,8 @@ const links = {
   solo: feed(CLOUD, solo(0)), round: feed(CLOUD, rounds()),
   quiet: feed(CLOUD, solo(2, 1), {silent: 20_000}), ended: feed(CLOUD, solo(1, 2, false), {ends: 15_000}),
 };
+const past = await seasons(CLOUD);
+let dongle = {};   // what the dongle would keep: the history's id and key
 const pack = [13020, 12710, 12480, 12630, 14790, 12390, 12220, 12080, 12410, 11920, 12150, 13380, 12260, 12040];
 const report = `${CLOUD}/r#${packHash({name: "Ada", ch: "R1", c: 0, at: Date.now() - 600_000, laps: pack})}`;
 
@@ -32,14 +34,18 @@ const seed = JSON.stringify({profiles: [["ada", "Ada", 0], ["nils", "Nils", 1], 
 function pilotPage() {
   const page = readFileSync(`${root}/../web/index.html`, "utf8"), end = page.lastIndexOf("}\n</script>");
   if (end < 0) throw new Error("the timer's page has another end than expected");
-  return page.slice(0, end).replace("<script>", `<script>if (!localStorage.getItem("c5gate")) localStorage.setItem("c5gate", ${JSON.stringify(seed)});</script>\n<script>`) + `\nconst CLOUD = ${JSON.stringify(CLOUD)};\n${bare(read("../page/share.js"))}\n${bare(read("../page/view.js"))}\n${read("share-ui.js")}\n` + page.slice(end);
+  return page.slice(0, end).replace("<script>", `<script>if (!localStorage.getItem("c5gate")) localStorage.setItem("c5gate", ${JSON.stringify(seed)});</script>\n<script>`) + `\nconst CLOUD = ${JSON.stringify(CLOUD)};\n${bare(read("../page/share.js"))}\n${bare(read("../page/view.js"))}\n${read("share-ui.js")}\n${read("history-ui.js")}\n` + page.slice(end);
 }
 http.createServer((req, res) => {
   const path = new URL(req.url, "http://x").pathname, send = (type, body) => { res.writeHead(200, {"Content-Type": type, "Cache-Control": "no-store"}); res.end(body); };
   try {
     if (path === "/") return send("text/html; charset=utf-8", read("start.html"));
     if (path === "/pilot") return send("text/html; charset=utf-8", pilotPage());
-    if (path === "/links") return send("application/json", JSON.stringify({solo: links.solo.url, round: links.round.url, quiet: links.quiet.url, ended: links.ended.url, report, cloud: CLOUD}));
+    if (path === "/dongle") {   // the dongle's part, which does not exist yet: read and written over USB only
+      if (req.method !== "POST") return send("application/json", JSON.stringify(dongle));
+      let text = ""; req.on("data", d => { text += d; }); req.on("end", () => { dongle = JSON.parse(text); send("application/json", "{}"); }); return;
+    }
+    if (path === "/links") return send("application/json", JSON.stringify({solo: links.solo.url, round: links.round.url, quiet: links.quiet.url, ended: links.ended.url, report, history: past.url, cloud: CLOUD}));
     req.pipe(http.request({host: "127.0.0.1", port: MOCK, path: req.url, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", e => { console.error(e.message); res.destroy(); }));
   } catch (e) { console.error(e); res.writeHead(500); res.end(String(e)); }
 }).listen(HERE, host, () => console.log(`Prototype: http://${host}:${HERE}/`));

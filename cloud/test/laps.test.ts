@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, lapList, packHash, packStats, readPack, standing, verdict } from "../site/laps.js";
+import { clock, daysOf, lapList, namesIn, packHash, packStats, readPack, standing, verdict } from "../site/laps.js";
 import type { Lap, Round, Session } from "../worker/wire";
 
 const pilots = [{ k: "a", name: "A", ch: "R1", c: 0 }, { k: "b", name: "B", ch: "R2", c: 1 }, { k: "c", name: "C", ch: "R4", c: 3 }];
@@ -39,4 +39,14 @@ describe("a pack", () => {
     expect(readPack(`#l=${Array(5000).fill("9gk").join(".")}&c=99&n=${"x".repeat(999)}`)).toMatchObject({ c: 0, at: 0, name: "x".repeat(24), laps: { length: 200 } });
   });
   it("writes long times as hours", () => { expect([clock(0), clock(61_000), clock(3_723_000)]).toEqual(["0:00", "1:01", "1:02:03"]); });
+});
+
+describe("a history's days", () => {
+  const at = (d: number, h: number) => new Date(2026, 5, d, h).getTime(), fly = (s: string, track: string, place: number, day: number, h: number, runs: number[][], name = "Ada") => ({ s, track, place, pilots: [{ name, at: at(day, h), runs }] });
+  const past = { you: "dongle" as const, tracks: [], sessions: [fly("e", "home", 2, 3, 9, [[12000]]), fly("d", "home", 1, 2, 18, [[11000]], "ADA"), fly("c", "club", 1, 2, 12, [[20000]]), fly("b", "home", 1, 2, 9, [[13000, 12500], [12900]]), fly("a", "home", 1, 2, 8, [[9000]], "Nils")] };
+  it("puts one date on one track together, and keeps tracks, places and pilots apart", () => {
+    expect(daysOf(past, "ada").map(d => [d.date, d.track, d.place, d.s, d.laps, d.runs.length, d.best])).toEqual([
+      ["2026-06-03", "home", 2, ["e"], [12000], 1, 12000], ["2026-06-02", "club", 1, ["c"], [20000], 1, 20000], ["2026-06-02", "home", 1, ["b", "d"], [13000, 12500, 12900, 11000], 3, 11000]]);
+    expect(namesIn(past)).toEqual(["Ada", "Nils"]);
+  });
 });

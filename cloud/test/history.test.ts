@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import type { Past } from "../worker/history";
+import type { Past } from "../worker/wire";
 import { DORMANT, HISTORIES_MAX, HISTORY_LAPS, HISTORY_ROWS_DAY, SESSION_LAPS, UNUSED } from "../worker/limits";
 import { keeper, lap, newCaller, Page, post, set, T0, view } from "./tools";
 

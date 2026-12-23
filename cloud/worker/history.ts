@@ -1,16 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
 import { DONGLES_MAX, DORMANT, HISTORY_LAPS, HISTORY_ROWS_DAY, HISTORY_SESSIONS, RECOVERIES_MAX, SESSION_LAPS, TRACKS_MAX, UNUSED } from "./limits";
-import type { Change, Note, Track } from "./wire";
+import type { Change, Kind, Note, Past } from "./wire";
 
-/** Who opens a history. The dongle's key reads, adds and changes laps. A recovery link can also put every other key out of use. */
-export type Kind = "dongle" | "recovery";
 interface Key { h: string; kind: Kind; for?: string }   // SHA-256 as hex; `for`: the key it takes the place of when first used
 interface Head { opened: number; used: number; n: number; tag: string; laps: number; sessions: number; day: string; rows: number; keys: Key[] }
 /** A pilot's laps in a session, by lap id: when it ended (UTC, ms), how long it took. One row, so that a day costs few writes. */
 type Laps = Record<string, [number, number]>;
 
-/** What the history's page gets. `runs`: laps in ms, a list for each time in the air. */
-export interface Past { you: Kind; tracks: Track[]; sessions: { s: string; track: string; place: number; pilots: { name: string; at: number; runs: number[][] }[] }[] }
 export type Fail = { ok: false; status: number; why: string; n?: number };
 const no = (status: number, why: string, n?: number): Fail => ({ ok: false, status, why, ...(n === undefined ? {} : { n }) });
 

@@ -1,5 +1,6 @@
 // The friends' page: listens to a link and draws its laps. Everything it is sent is text, and is only ever set as text.
-import { COLORS, clock, lapList, onColor, plus, roundName, roundSay, sec, standing, verdict } from "./laps.js";
+import { el, paint } from "./dom.js";
+import { COLORS, clock, lapList, plus, roundName, roundSay, sec, standing, verdict } from "./laps.js";
 /** @typedef {import("../worker/wire").News} News */
 /** @typedef {import("../worker/wire").Lap} Lap */
 /** @typedef {import("../worker/wire").Session} Session */
@@ -64,12 +65,8 @@ function take(m) {
 }
 
 // ---------- drawing ----------
-/** @param {string} tag @param {string} [cls] @param {(Node|string)[]} kids */
-function el(tag, cls = "", ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; }
 /** @param {Element} e @param {string} text */
 const put = (e, text) => { if (e.textContent !== text) e.textContent = text; };
-/** @param {HTMLElement} e @param {{c: number}} p */
-const paint = (e, p) => { e.style.setProperty("--c", COLORS[p.c]); e.style.setProperty("--on", onColor(p.c)); };
 const hhmm = (/** @type {number} */ t) => new Date(t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 
 /** @type {Map<string, HTMLElement>} */ const rowEls = new Map();

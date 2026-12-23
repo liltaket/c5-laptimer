@@ -1,4 +1,4 @@
-// Checks a running server from outside, with invented laps that are deleted afterwards. Leaves nothing behind but one of today's links.
+// Checks a running server from outside, with invented laps that are deleted afterwards. Leaves nothing behind but one of today's links and histories.
 //   node tools/live-check.mjs https://laps.example [--no-limits]
 import assert from "node:assert/strict";
 
@@ -12,7 +12,7 @@ const friend = id => new Promise((done, no) => {
   ws.onmessage = e => { f.news.push(JSON.parse(e.data)); tell(); done(f); }; ws.onclose = e => { f.closed = e.code; tell(); done(f); }; ws.onerror = () => { if (!f.news.length && f.closed === null) no(new Error("no connection for a friend")); }; f.leave = () => ws.close();
 });
 
-for (const [path, type] of [["/", "text/html"], ["/l", "text/html"], ["/r", "text/html"], ["/live.js", "javascript"], ["/fonts/geist.woff2", "font"]]) {
+for (const [path, type] of [["/", "text/html"], ["/l", "text/html"], ["/r", "text/html"], ["/h", "text/html"], ["/live.js", "javascript"], ["/fonts/geist.woff2", "font"]]) {
   const r = await fetch(base + path); assert.equal(r.status, 200, path); assert.match(r.headers.get("content-type") ?? "", new RegExp(type), path);
   if (type === "text/html") { assert.match(r.headers.get("content-security-policy") ?? "", /default-src 'none'/, path); assert.equal(r.headers.get("referrer-policy"), "no-referrer", path); }
   await r.arrayBuffer();
@@ -35,6 +35,15 @@ try {
   assert.equal((await post(`/api/links/${id}/erase`, {key})).status, 200); there = false;
   await a.until("told that it is gone", f => f.closed === 4404); assert.equal((await friend(id)).closed, 4404); ok("deleted");
 } finally { if (there) console.log("deleting the link after a failure:", (await post(`/api/links/${id}/erase`, {key})).status); }
+
+const kept = await post("/api/history", {v: 1}); assert.equal(kept.status, 201, JSON.stringify(kept.body));
+const h = `/api/history/${kept.body.id}`, own = {key: kept.body.key}; there = true;
+try {
+  assert.match(kept.body.url, new RegExp(`^${base}/h#`)); const now = Date.now(), set = {s: "check", kind: "practice", max: 60000, rounds: [], pilots: [{k: "a", name: "Check", ch: "R1", c: 0}], track: {k: "t", name: "Check", place: 1}};
+  assert.equal((await post(h, {v: 1, ...own, n: 1, tag: "t", now, set, put: [{id: "check:1", s: "check", p: "a", ms: 12000, at: now, r: ""}], del: []})).status, 200);
+  assert.deepEqual((await post(`${h}/look`, {key: kept.body.url.split(".").pop()})).body.sessions, [{s: "check", track: "t", place: 1, pilots: [{name: "Check", at: now, runs: [[12000]]}]}]); assert.equal((await post(`${h}/look`, {key: "A".repeat(43)})).status, 403); ok("a history, read with its recovery link and with no other key");
+  assert.equal((await post(`${h}/erase`, own)).status, 200); there = false; assert.equal((await post(`${h}/look`, own)).status, 404); ok("deleted");
+} finally { if (there) console.log("deleting the history after a failure:", (await post(`${h}/erase`, own)).status); }
 
 if (limits) {   // asks for a link that does not exist, so nothing is stored
   const got = []; for (let i = 0; i < 12; i++) got.push(...await Promise.all(Array.from({length: 20}, () => post(`/api/links/${"A".repeat(22)}`, {}).then(r => r.status))));
