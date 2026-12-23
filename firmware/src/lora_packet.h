@@ -36,10 +36,25 @@ enum Type : uint8_t {
     kTypeGateRace = 0x16,     // timer -> base: the race session (kCmdGetRace)
     kTypeGateDetect = 0x17,   // timer -> base: pass detection, a page of seats (kCmdGetDetect)
     kTypeGateFind = 0x18,     // timer -> base: the search for a channel (kCmdGetFind)
+    kTypeGateLent = 0x19,     // timer -> base: to its owner's poll while it is lent
+    kTypeGateOlder = 0x1A,    // timer -> base: passes from before those it has (kCmdGetOlder)
     kTypeGateOta = 0x20,      // timer -> base: the update state (ota_proto.h)
     kTypeOtaData = 0x21,      // base -> timer: a piece of a firmware update
     kTypeOtaAck = 0x22,       // timer -> base: which pieces it holds
     kTypeOtaAckReq = 0x23,    // base -> timer: send an ack now
+    kTypeHello = 0x30,        // base -> timer: starts a session of a pair (seal.h)
+    kTypeHelloBack = 0x31,    // timer -> base: the answer
+    kTypeHelloAsk = 0x32,     // timer -> base: it has no session, please a hello
+    kTypePairFind = 0x40,     // pairing (pairing.h)
+    kTypePairHere = 0x41,
+    kTypePairStart = 0x42,
+    kTypePairKey = 0x43,
+    kTypePairOpen = 0x44,
+    kTypePairRow = 0x45,
+    kTypePairAdd = 0x46,
+    kTypePairDone = 0x47,
+    kTypePairNo = 0x48,
+    kTypePairCancel = 0x49,
 };
 
 struct Packet {

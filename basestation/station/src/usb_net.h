@@ -15,6 +15,10 @@ namespace usbNet {
 
 // After Network.begin(). False if the interface could not be set up.
 bool begin();
+// Whether an address (network order) is of this network. A request came from
+// it if both its ends are: an answer to somebody elsewhere who claims an
+// address here goes out over USB, so they get no connection.
+bool on(uint32_t ip);
 // Frames that went out, that were given up, and from the computer.
 struct Frames {
     uint32_t sent, givenUp, heard;

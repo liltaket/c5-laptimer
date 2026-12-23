@@ -110,6 +110,9 @@ static void testRoundTrip() {
     longer.body[longer.len++] = 0x07;
     CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
           r.power.batPct.value == state.power.batPct.value);
+    CHECK(r.givesOlder);
+    pkt.len -= 1;   // before what the timer can
+    CHECK(decodeReply(pkt, r) && !r.givesOlder && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before detectSum: pass detection unknown
     CHECK(decodeReply(pkt, r) && r.detectSum == 0 && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 3;   // before the refused command and the timer's health
@@ -404,6 +407,7 @@ static void testStartOfOtherBoot() {
     Station st(kDefaultNet, 42);
     CHECK(!st.accept(poll(41, 0, 5, kCmdRaceStart)));
     CHECK(st.accept(poll(42, 0, 5, kCmdRaceStart)));
+    CHECK(!st.accept(poll(41, 0, 5, kCmdRestart)) && st.accept(poll(42, 0, 5, kCmdRestart)));
     CHECK(st.accept(poll(41, 0, 5, kCmdRaceStop)));   // the others as before
 }
 
@@ -458,6 +462,73 @@ static void testKeptPassesAgain() {
     }
 }
 
+static Reply ask(Station& st, const Poll& p) {
+    st.accept(p);
+    return answer(st, p);
+}
+static Reply nextStatusAfter(Station& st, uint16_t ack) {
+    Reply r = ask(st, poll(77, ack));
+    for (int i = 0; i < 8 && r.type != lorapkt::kTypeGateStatus; ++i) r = ask(st, poll(77, ack));
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.givesOlder);
+    return r;
+}
+
+// The newest first, and those before them when asked for.
+static void testOlderPasses() {
+    auto older = [](Station& st, uint16_t ack, uint16_t before) {
+        Poll p = poll(77, ack, 9, kCmdGetOlder);
+        p.argLen = 2;
+        p.args[0] = (uint8_t)before, p.args[1] = (uint8_t)(before >> 8);
+        st.accept(p);
+        const bool can = st.answers(p, State());
+        const Reply r = ask(st, p);
+        CHECK(can == (r.type == lorapkt::kTypeGateOlder));
+        return r;
+    };
+    Station st(kDefaultNet, 77);
+    for (unsigned i = 1; i <= 300; ++i) st.addPass((uint8_t)(i % 8), i, 5);
+    // None confirmed: none is left for later.
+    st.accept(poll(0, kNewestFirst));
+    Reply r = answer(st, poll(77, 0));
+    CHECK(r.type == lorapkt::kTypeGatePasses && r.passes[0].id == 45 && st.waiting() == 256);
+    ask(st, poll(77, 292));
+    // 8 not confirmed: they and no more.
+    st.accept(poll(0, kNewestFirst));
+    CHECK(st.waiting() == 8 && st.unsent() == 8);
+    r = answer(st, poll(77, 0));
+    CHECK(r.count == 5 && r.passes[0].id == 293);
+    CHECK(nextStatusAfter(st, 300).olderKept && st.waiting() == 0);
+    st.accept(poll(0, kNewestFirst));
+    CHECK(st.waiting() == 5 && st.unsent() == 0);
+    // The question waits for the passes that wait.
+    r = older(st, 0, 296);
+    CHECK(r.type != lorapkt::kTypeGateOlder);
+    // And for the news: a round that began would else be known after them all.
+    CHECK(older(st, 300, 296).type == lorapkt::kTypeGateStatus);
+    r = older(st, 300, 296);
+    CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 5 && r.passes[0].id == 291 && r.passes[4].id == 295 && r.passes[4].ms == 295);
+    st.addPass(3, 1000, 5);
+    r = older(st, 300, 291);
+    CHECK(r.type == lorapkt::kTypeGatePasses && r.count == 1 && r.passes[0].id == 301);
+    // The oldest it keeps is 46 now.
+    r = older(st, 301, 49);
+    CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 3 && r.passes[0].id == 46);
+    for (uint16_t none : {46, 45, 1, 0, 303, 60000}) CHECK(older(st, 301, none).type == lorapkt::kTypeGateOlder && !older(st, 301, none).count);
+    CHECK(older(st, 301, 302).count == 5);
+    // Those from before a race that no base station has had go along with it.
+    Station had(kDefaultNet, 78);
+    for (unsigned i = 1; i <= 20; ++i) had.addPass(0, i, 5);
+    had.accept(poll(78, 8));
+    const uint32_t raceFrom = 15;
+    for (uint16_t ack : {(uint16_t)0, kNewestFirst}) {
+        had.accept(poll(0, ack), &raceFrom);
+        CHECK(had.waiting() == (ack ? 12 : 13) && had.unsent() == 12);   // of all, from the last one had
+    }
+    had.accept(poll(78, 20));
+    had.accept(poll(0, 0), &raceFrom);
+    CHECK(had.waiting() == 7);   // the race's, and the one before
+}
+
 static void testGps() {
     Station st(kDefaultNet, 6);
     State state;
@@ -497,7 +568,7 @@ static void testRefused() {
     uint8_t buf[sx::kMaxPayload];
     CHECK(encodePoll(p, 0, buf, sizeof buf) == 0);
     p.argLen = kMaxArgs;
-    CHECK(encodePoll(p, 0, buf, sizeof buf) == sx::kMaxPayload);
+    CHECK(encodePoll(p, 0, buf, sizeof buf) == sx::kMaxPayload - 4);   // room for a tag (seal.h)
 
     // A packet of another type, a short one, or network 0 is not a poll.
     lorapkt::Packet pkt;
@@ -641,6 +712,83 @@ static void testRace() {
     CHECK(!decodeReply(pkt, r));
 }
 
+// Who borrows a timer, as its owner's base station hears it.
+static void testLent() {
+    uint8_t out[sx::kMaxPayload];
+    lorapkt::Packet pkt;
+    for (const char* name : {"", "Alex", "123456789012345678901234", "1234567890123456789012345"}) {
+        const size_t n = encodeLent(kDefaultNet, 77, kRaceRunning, name, 5, out, sizeof out);
+        Reply r;
+        CHECK(n && n <= kLongestReply && lorapkt::decode(out, n, pkt) && decodeReply(pkt, r));
+        CHECK(r.type == lorapkt::kTypeGateLent && r.net == kDefaultNet && r.boot == 77 && r.race == kRaceRunning && !r.cmdAck);
+        CHECK(!strncmp(r.lentTo, name, kLentName) && strlen(r.lentTo) <= kLentName);
+    }
+    Reply r;
+    pkt.len = 6 + kLentName + 1;   // a longer name than there is
+    CHECK(!decodeReply(pkt, r));
+    pkt.len = 5;
+    CHECK(!decodeReply(pkt, r));
+    for (int k = 0; k <= (int)Refusal::Borrowed; ++k) CHECK(k == 0 || strlen(refusalText((Refusal)k)) > 4);
+}
+
+// The sets a timer hears besides its own (Reply::neighbours).
+static void testNeighbours() {
+    Station st(kDefaultNet, 7);
+    State s;
+    uint8_t air[sx::kMaxPayload];
+    auto hears = [&](uint16_t net, uint32_t nowMs) {
+        Poll p = poll(1, 0);
+        p.net = net;
+        st.overhear(air, encodePoll(p, 0, air, sizeof air), nowMs);
+    };
+    auto count = [&](uint32_t nowMs) {
+        s.nowMs = nowMs;
+        s.seatsOn ^= 1;   // news, so that the answer is a status
+        const Reply r = answer(st, poll(0, 0), s);
+        CHECK(r.type == lorapkt::kTypeGateStatus);
+        return r.neighbours;
+    };
+    CHECK(count(1000) == 0);
+    for (int i = 0; i < 5; ++i) hears(0x1111, 1000 + i);   // sets, not packets
+    CHECK(count(1010) == 1);
+    hears(0x2222, 11000);
+    CHECK(count(11000) == 2);
+    // Another set's timer counts as its base station does.
+    Station other(0x2222, 9);
+    Poll theirs = poll(0, 0);
+    theirs.net = 0x2222;
+    st.overhear(air, other.reply(theirs, State(), 0, air, sizeof air), 11001);
+    CHECK(count(11001) == 2);
+    CHECK(count(1004 + kNeighbourMs - 1) == 2 && count(1004 + kNeighbourMs) == 1);
+    CHECK(count(11001 + kNeighbourMs) == 0);
+
+    // No set's: a pairing's, the question for older timers, one cut short, noise.
+    const uint32_t now = 100000;
+    const uint8_t body[12] = {5, 1, 2, 3};
+    for (unsigned type = lorapkt::kTypePairFind; type <= lorapkt::kTypePairCancel; ++type)
+        st.overhear(air, lorapkt::encode((uint8_t)type, 0, body, sizeof body, air, sizeof air), now);
+    Poll q;
+    askOlder(q);
+    st.overhear(air, encodePoll(q, 0, air, sizeof air), now);
+    Poll p = poll(1, 0);
+    p.net = 0x3333;
+    const size_t n = encodePoll(p, 0, air, sizeof air);
+    st.overhear(air, lorapkt::kHeader + 1, now);
+    air[0] ^= 1;
+    st.overhear(air, n, now);
+    CHECK(count(now) == 0);
+
+    // Seven at most, and the next takes the place of the one not heard for longest.
+    for (unsigned i = 1; i <= 7; ++i) {
+        hears((uint16_t)(0x100 * i), now + 1000 * i);
+        CHECK(count(now + 1000 * i) == i);
+    }
+    hears(0x800, now + 8000), hears(0x900, now + 9000);
+    CHECK(count(now + 9000) == 7);
+    CHECK(count(now + 3000 + kNeighbourMs) == 6);   // 0x300 was the oldest left
+    CHECK(count(now + 9000 + kNeighbourMs) == 0);
+}
+
 int main() {
     testRoundTrip();
     testPassesAckAndResend();
@@ -653,9 +801,12 @@ int main() {
     testStartOfOtherBoot();
     testPassesBeforeRace();
     testKeptPassesAgain();
+    testOlderPasses();
     testGps();
     testRefused();
     testRace();
+    testLent();
+    testNeighbours();
     printf("test_gate_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

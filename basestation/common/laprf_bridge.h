@@ -59,31 +59,51 @@ public:
             next_ = 1;
         }
         if (mark_.boot != link.boot()) mark_.boot = link.boot(), mark_.id = 0;   // a timer start: its passes count from 1
-        for (; next_ <= link.passCount(); ++next_) {
-            const base::StoredPass* p = link.pass(next_);
-            if (!p) continue;   // fell out of the link's ring
-            if (p->boot != link.boot()) {   // from before the timer restarted
-                ++skipped_;
-                continue;
-            }
-            if (mark_.id && (int16_t)(p->pass.id - mark_.id) <= 0) continue;   // it had this one
-            uint32_t localMs;
-            if (!link.toLocalMs(p->pass.ms, &localMs)) return;   // no clock yet: try again
-            bool missed = !clientsPass(localMs, connectedAtMs_);
-            if (missed && (!back_ || connectedAtMs_ - localMs > kMissedMs)) {
-                ++skipped_;
-            } else {
-                if (missed && !clockSet && nowMs - connectedAtMs_ < kClockWaitMs) return;
-                uint32_t age = nowMs - localMs;
-                if ((int32_t)age < 0) age = 0;   // a few ms ahead from jitter
-                if (!take(p->pass.seat, age, p->pass.peak)) return;
-            }
-            mark_.id = p->pass.id;
+        if (back_ && link.olderComing()) {   // those it missed may be among them
+            if (!reaches(link)) return;
+            for (unsigned k = link.olderRead(); k--;)
+                if (!pass(link, link.older(k), nowMs, clockSet, take)) return;
         }
+        for (; next_ <= link.passCount(); ++next_)
+            if (!pass(link, link.pass(next_), nowMs, clockSet, take)) return;
     }
     uint32_t skipped() const { return skipped_; }
 
 private:
+    // While older ones are read: whether they go back to the first one missed,
+    // or to one from before all of those.
+    bool reaches(const base::Link& link) const {
+        const base::StoredPass* p = nullptr;
+        for (unsigned k = link.olderRead(); !p && k--;) p = link.older(k);
+        if (!p) p = link.pass(1);
+        if (!p) return link.passCount();   // number 1 fell out: so have those before it
+        uint32_t localMs;
+        return (mark_.id && (int16_t)(p->pass.id - mark_.id) <= 1) ||
+               (link.toLocalMs(p->pass.ms, &localMs) && (int32_t)(connectedAtMs_ - localMs) > (int32_t)kMissedMs);
+    }
+    // False: not now, it comes again.
+    template <class Take>
+    bool pass(const base::Link& link, const base::StoredPass* p, uint32_t nowMs, bool clockSet, Take& take) {
+        if (!p) return true;   // fell out of the link's ring
+        if (p->boot != link.boot()) {   // from before the timer restarted
+            ++skipped_;
+            return true;
+        }
+        if (mark_.id && (int16_t)(p->pass.id - mark_.id) <= 0) return true;   // it had this one
+        uint32_t localMs;
+        if (!link.toLocalMs(p->pass.ms, &localMs)) return false;   // no clock yet: try again
+        const bool missed = !clientsPass(localMs, connectedAtMs_);
+        if (missed && (!back_ || connectedAtMs_ - localMs > kMissedMs)) {
+            ++skipped_;
+        } else {
+            if (missed && !clockSet && nowMs - connectedAtMs_ < kClockWaitMs) return false;
+            uint32_t age = nowMs - localMs;
+            if ((int32_t)age < 0) age = 0;   // a few ms ahead from jitter
+            if (!take(p->pass.seat, age, p->pass.peak)) return false;
+        }
+        mark_.id = p->pass.id;
+        return true;
+    }
     uint32_t next_ = 1;   // the link's number of the next pass to look at
     uint32_t run_ = 0;    // of these numbers (Link::passRun)
     uint32_t connectedAtMs_ = 0;

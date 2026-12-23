@@ -416,6 +416,43 @@ static void testLateAndRestarts() {
 }
 
 // Seats named while no timer is heard count from then.
+// It starts again in a round, and first gets the newest passes, which are the
+// others': the pilot's next one ends no lap from the round's start.
+static void testNewestFirst() {
+    for (bool holeshot : {false, true}) {
+        Base b;
+        b.a.link.setModulation(air::kModulation);
+        b.run(3000);
+        b.api("POST", "pilot=anna&uid=2,0,0,0,0,1");
+        b.api("POST", "seats=anna,,,,,,,");
+        racelogic::Format f;
+        f.laps = 20, f.holeshot = holeshot, f.minLapDs = 50;
+        CHECK(b.t.session.setFormat(f));
+        b.run(3000);
+        b.t.session.start(b.timerNow(), 0);
+        b.run(3000);
+        auto lap = [&] { for (unsigned s = 0; s < 8; ++s) b.pass(s), b.run(1500); };
+        for (int i = 0; i < 6; ++i) lap();
+        const Settings kept = b.g.settings();
+        b.a.link = base::Link();
+        b.a.link.setModulation(air::kModulation);
+        b.a.link.setRun(99);
+        b.g = Goggles();
+        b.screens.clear();
+        b.g.restore(&kept, sizeof kept);
+        while (!b.a.link.olderComing()) b.run(1);
+        b.pass(0);
+        while (b.a.link.olderComing()) {
+            b.run(1);
+            CHECK(b.seen(1).empty());
+        }
+        b.run(12000 - 1500);
+        b.pass(0);
+        b.run(1500);
+        CHECK(b.seen(1).find("4:1") == 0);   // 10 to 19 s
+    }
+}
+
 static void testNamedBeforeTimer() {
     Base b;
     b.a.loseDown = true;
@@ -571,6 +608,7 @@ int main() {
     testSeats();
     testRound();
     testLateAndRestarts();
+    testNewestFirst();
     testNamedBeforeTimer();
     testLossAndTwo();
     testClock();

@@ -16,6 +16,7 @@
 #include "hw_json.h"
 #include "leds.h"
 #include "power.h"
+#include "web_handler.h"
 
 namespace ledlab {
 namespace {
@@ -164,20 +165,12 @@ esp_err_t set(httpd_req_t* req) {
     return status(req);   // the frame shows within a few ms; the next poll has its estimate
 }
 
-void add(httpd_handle_t server, const char* uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*)) {
-    httpd_uri_t u = {};
-    u.uri = uri;
-    u.method = method;
-    u.handler = handler;
-    if (httpd_register_uri_handler(server, &u) != ESP_OK) ESP_LOGE(kTag, "cannot register %s", uri);
-}
-
 }  // namespace
 
 void registerHandlers(httpd_handle_t server) {
-    add(server, "/ledlab", HTTP_GET, page);
-    add(server, "/api/leds/lab", HTTP_GET, status);
-    add(server, "/api/leds/lab", HTTP_POST, set);
+    webhandler::add(server, "/ledlab", HTTP_GET, page);
+    webhandler::add(server, "/api/leds/lab", HTTP_GET, status);
+    webhandler::add(server, "/api/leds/lab", HTTP_POST, set);
 }
 
 }  // namespace ledlab

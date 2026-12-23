@@ -29,6 +29,14 @@
 //                             on not while a race runs) |
 //                             cmd=restart (the timer; not while a race runs)
 //
+// cmd in /api/state: pending, all that wait, the link's own reads too;
+// waiting, the page's oldest one that is not settled, null if none: what, ms
+// since it was asked for, and sending, false once its time is over and only
+// the timer's next answer tells whether it was carried out (kDoubtMs at most);
+// failed, how many the page was told of, and error, the last one's text until
+// one of its kind goes through; late, how many of the failed ones the timer
+// turned out to have carried out after all (error is then taken back).
+//
 // find in /api/state: the search for a channel (channel_finder.h), as started
 // from this base station; null from a timer without it. Its n changes once the
 // timer has begun the new search.
@@ -76,7 +84,9 @@
 
 #include "../../firmware/src/form.h"
 #include "../../firmware/src/gate_link.h"   // the timer's end of the link, shared
+#include "../../firmware/src/seal.h"
 #include "../../firmware/src/wall_time.h"
+#include "turns.h"
 
 namespace base {
 
@@ -84,7 +94,7 @@ namespace base {
 // longest reply's airtime and kReplyTurnMs past the end of a poll that got
 // none: a cycle of a poll and a short reply, about a fifth of a second at
 // SF10. Neither end counts its time on the air (lora_air.h). While no timer
-// answers it polls every kSearchGapMs.
+// answers it polls about every kSearchGapMs.
 //
 // Idle (no race, no pass for kBusyAfterPassMs, no passes waiting, no command
 // for kBusyAfterCmdMs) it polls every kIdleGapMs instead: each poll and reply
@@ -96,10 +106,27 @@ constexpr uint32_t kIdleGapMs = 2000;
 constexpr uint32_t kBusyAfterPassMs = 5 * 60 * 1000;
 constexpr uint32_t kBusyAfterCmdMs = 60 * 1000;
 constexpr uint32_t kSearchGapMs = 1000;
+constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels, or it is lent and seldom listens here
+constexpr uint32_t kCallGapMs = 130, kCallSpreadMs = 200;   // while a pair's own timer is silent: it may be lent
+constexpr uint32_t kLentGapMs = 5000;    // from one word about a loan to the next: the borrower may be on the same channel
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
+constexpr uint32_t kCmdPatienceMs = 15000;   // a page's other commands, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)
+constexpr uint32_t kDoubtMs = 5000;      // so long the page waits to hear whether one that was sent was carried out
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
+// So many polls lost in a row, and only hellos go out until one is answered:
+// the two ends may hold different sessions, and somebody who keeps the
+// answers away could else gather polls, and play them to the timer one by one
+// for as long as each keeps its session alive (keeper.h: kSessionMs).
+constexpr unsigned kSilentPolls = 5;
+// Other sets on the same channel take turns with this one (turns.h). An
+// unpaired one minds the paired only: the packets of the unpaired could be
+// its own timer's. Beside others the idle pace is kCrowdMs slower for each, and a
+// timer that does not answer is still asked in turn for kAskInTurn polls.
+constexpr uint32_t kCrowdMs = 600;
+constexpr unsigned kAskInTurn = 16;
+constexpr uint32_t kPlaceMs = 2000;   // how much longer a link may be silent for each place in the ring beside its own
 constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
 constexpr unsigned kPasses = 256;
 // A base station that starts during a race is given only the race's passes, so
@@ -119,7 +146,37 @@ struct StoredPass {
 
 class Link {
 public:
-    explicit Link(uint16_t net = gate::kDefaultNet) : net_(net) { setModulation(air::kModulation); }
+    explicit Link(uint16_t net = gate::kDefaultNet) : net_(net), seal_(net), place_(net) { setModulation(air::kModulation); }
+
+    // The timer this link is paired with: from now on every packet is
+    // sealed (seal.h) and no other timer is heard. unpair(): any timer
+    // again, unsealed.
+    void pair(const seal::Pair& p, seal::Random random);
+    void unpair();
+    bool paired() const { return seal_.paired(); }
+    // How many times pair() and unpair() have made it another timer's link.
+    unsigned timerNo() const { return timerNo_; }
+    // What the pair is to the timer (keeper.h), once it has said so.
+    bool roleKnown() const { return paired() && !seal_.needsHello(); }
+    bool borrowed() const { return seal_.said() & seal::kBorrowed; }
+    bool kept() const { return seal_.said() & seal::kKept; }
+    // Somebody borrows it, as it said at atMs: the link is down then.
+    struct Lent {
+        bool on = false;
+        bool round = false;   // one is staged or runs there
+        char to[gate::kLentName + 1] = "";
+        uint32_t atMs = 0;
+    };
+    const Lent& lent() const { return lent_; }
+    // From now on every poll takes it back, without a pause: it listens here
+    // for a moment now and then (keeper.h: kCallEveryMs). Over once it answers
+    // as one that is not lent.
+    void takeBack(bool on) { taking_ = on; }
+    bool taking() const { return taking_; }
+    // For the update, whose packets go beside the polls (ota_update.h):
+    // sealed in place, its size or 0; opened into out.
+    size_t close(uint8_t* packet, size_t n, size_t cap);
+    bool open(const uint8_t* data, size_t n, uint8_t* out, size_t* m);
 
     // The link's modulation, which the poll timing follows.
     void setModulation(const air::Modulation& m);
@@ -145,8 +202,21 @@ public:
         }
         awaiting_ = false;
         endMs_ = nowMs;
+        turns().ended(place_, false, nowMs);
         ++sendFails_;
     }
+    // Whether that command still waits for the timer, and has not been told as
+    // failed; and whether the last one from the page was given up or refused.
+    bool waits(uint8_t cmd) const {
+        for (unsigned i = 0; i < cmdCount_; ++i)
+            if (cmds_[i].cmd == cmd && !cmds_[i].told) return true;
+        return false;
+    }
+    bool failed(uint8_t cmd) const { return failed_[cmd].order; }
+    // Polls lost in a row; and whether the last one's answer may still come,
+    // so the radio stays where it is.
+    unsigned silent() const { return silent_; }
+    bool awaiting() const { return awaiting_; }
     void setModem(const char* info);
     // The modem's receiver noise (modem_frame.h: kNoise), dBm.
     void noise(int8_t meanDbm, int8_t peakDbm, uint32_t nowMs) {
@@ -161,6 +231,15 @@ public:
     void setRun(uint32_t run) {
         run_ = run;
         random_ = run ? run : 1;
+        own_.seed(random_);
+    }
+    // The channel the radio is on from now.
+    void tuned(uint32_t khz, uint32_t nowMs) { turns().tune(khz, nowMs); }
+    // Several timers on one radio: their links share one ring of turns, made
+    // before they are paired.
+    void share(Turns& t) {
+        shared_ = &t;
+        setModulation(mod_);
     }
     // This base station's LapRF client (laprf_gate.h): whether one is
     // connected and its race state. A race keeps the link busy.
@@ -174,7 +253,7 @@ public:
     // seat reads and changes not sent yet.
     // page: from the page, which cmd.error tells when it is not carried out.
     // leftMs: not sent later than that, nor to the timer after a restart
-    // (racejson::kNoLimit: up to kCmdExpireMs).
+    // (racejson::kNoLimit: only its own time).
     bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs, bool page = false,
                  uint32_t leftMs = UINT32_MAX);
 
@@ -188,13 +267,16 @@ public:
     // From an update's start to its end: the page's commands are refused, as
     // the timer in update mode times nothing and restarts before it is over.
     void updating(bool on) { updating_ = on; }
+    // The timer may be on either of two channels (pairs.h): a quicker search.
+    void seeking(bool on) { seeking_ = on; }
     void heardUpdate(uint32_t nowMs) {
         nowMs = latest(nowMs);
         lastReplyMs_ = endMs_ = nowMs;
         lastReplyIdle_ = false;
     }
     // The timer's last update state (gate link kTypeGateOta), its boot, and
-    // how many have come.
+    // how many have come. Known: it is of the timer's start now running.
+    bool otaKnown() const { return otaBoot_ && otaBoot_ == boot_; }
     const ota::Info& otaInfo() const { return ota_; }
     uint32_t otaReplies() const { return otaReplies_; }
     uint16_t otaBoot() const { return otaBoot_; }
@@ -212,10 +294,11 @@ public:
     // For tests and logs.
     bool linkUp(uint32_t nowMs) const {
         bool idle = lastReplyIdle_ || !busy(nowMs);
-        return replies_ && nowMs - lastReplyMs_ < linkLostMs_ + (idle ? 4 * kIdleGapMs : 0);
+        const uint32_t others = turns().places(nowMs);
+        return boot_ && nowMs - lastReplyMs_ < linkLostMs_ + others * kPlaceMs + (idle ? 4 * (kIdleGapMs + others * kCrowdMs) : 0);
     }
     // The timer answered within the last ms, whether or not the link counts as up.
-    bool heardWithin(uint32_t nowMs, uint32_t ms) const { return replies_ && nowMs - lastReplyMs_ < ms; }
+    bool heardWithin(uint32_t nowMs, uint32_t ms) const { return boot_ && nowMs - lastReplyMs_ < ms; }
     // Something for the timer to do soon (see kIdleGapMs).
     bool busy(uint32_t nowMs) const;
     uint16_t boot() const { return boot_; }
@@ -223,10 +306,25 @@ public:
     // Why a race keeps the timer from a firmware update now, or null: a
     // round, auto-start counting down, or this base station's LapRF client.
     const char* raceHold() const;
+    // The same, but a round counts only while the timer answers: what one said
+    // that is gone, off or taken back would hold everything up for ever.
+    const char* raceHold(uint32_t nowMs) const { return linkUp(nowMs) || lapRFRace_ ? raceHold() : nullptr; }
     // The passes' numbers, from 1: they start again with a new passRun().
     uint32_t passCount() const { return nextN_ - 1; }
     uint32_t passRun() const { return run_; }
     const StoredPass* pass(uint32_t n) const;
+    // After a start of this base station the newest passes come first. While
+    // this is true the older ones are read (kCmdGetOlder); then all get new
+    // numbers, in order. Not those of a timer that started while this one ran
+    // and has told another base station since: they would not go in front of
+    // number 1, which is from before that start.
+    bool olderComing() const { return olderKept_ && givesOlder_ && !passesFrom1_; }
+    // Those already read then, in one row with number 1: 0 is the one before
+    // it. Null: not read yet, or fallen out again.
+    const StoredPass* older(unsigned k) const {
+        return k < older_ && nextN_ + k <= kPasses ? &passes_[(0u - k - shift_) % kPasses] : nullptr;
+    }
+    unsigned olderRead() const { return older_; }
     // The timer's seats once all have been read back, else null.
     const gate::Slot* slots() const { return slotPages_ == kAllPages ? slots_ : nullptr; }
     // A time on the timer's clock (a pass's ms) on this clock (nowMs), false
@@ -245,6 +343,7 @@ public:
     bool raceStale() const { return haveRace_ && !raceCurrent(); }
     unsigned pendingCommands() const { return cmdCount_; }
     uint32_t failedCommands() const { return cmdFailed_; }
+    uint32_t lateCommands() const { return cmdLate_; }   // told as failed, and carried out after all
     // How many changes to this seat the timer has confirmed.
     uint32_t seatSets(unsigned seat) const { return seatSets_[seat]; }
     // Whether the seat has been read since the last one of them.
@@ -268,10 +367,13 @@ private:
         uint32_t lifeMs;   // not sent later than this after queuedMs
         bool page;
         bool thisBoot;     // not for the timer once it has restarted
+        bool told;         // the page, that it failed
     };
 
     void store(const gate::Pass& p);
-    void popCommand();
+    void popCommand(unsigned i = 0);
+    void tellFailed(Cmd& c);
+    void giveUp(unsigned i);
     bool slotsAsked() const;   // a seat read or change still queued
     bool raceAsked() const;    // a read of the session still queued
     void followDetect(uint32_t nowMs);
@@ -288,7 +390,14 @@ private:
     bool reading(uint32_t nowMs) const;
     uint32_t random();
     bool olderDue(uint32_t nowMs) const;
+    void followOlder(uint32_t nowMs);
+    void storeOlder(const gate::Reply& r);
+    void olderIn();
+    StoredPass& place(uint32_t n) { return passes_[(n - shift_) % kPasses]; }
     void passesFromStart();
+    void forgetTimer();
+    void forgetStart();
+    void heardLent(const gate::Reply& r, uint32_t nowMs);
     void lostPoll(uint32_t nowMs);
     uint32_t latest(uint32_t nowMs) {
         if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) {
@@ -308,6 +417,21 @@ private:
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     uint16_t net_;
+    seal::Base seal_;
+    uint16_t place_;         // the net this link has on the air
+    unsigned silent_ = 0;    // polls lost in a row
+    unsigned timerNo_ = 0;
+    Lent lent_;
+    bool taking_ = false;
+    uint32_t quietMs_ = 0, quietFromMs_ = 0;   // answers to another base station's pairing are due
+    uint32_t searchMs_ = kSearchGapMs;  // the gap while it searches: random, and longer beside others
+    Turns own_;
+    Turns* shared_ = nullptr;   // instead of its own
+    Turns& turns() { return shared_ ? *shared_ : own_; }
+    const Turns& turns() const { return shared_ ? *shared_ : own_; }
+    void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);
+    bool helloNow_ = false;  // the timer asked for one
+    bool resync_ = false;    // a new session: no command until a reply tells the timer's last command number
     air::Modulation mod_;
     uint32_t replyWaitMs_ = 0, linkLostMs_ = 0;
     // the timer
@@ -354,6 +478,7 @@ private:
     uint8_t lapRFRace_ = 0;
     uint32_t random_ = 1;
     // the link
+    bool seeking_ = false;
     bool awaiting_ = false, sentDone_ = false;
     uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
     bool lastReplyIdle_ = false;   // the last reply came while idle: its link-lost time is longer
@@ -363,7 +488,9 @@ private:
     uint32_t cycleMs_ = 0;   // from the poll before the last to the last
     uint32_t rttMs_ = 0, rttMaxMs_ = 0;   // poll to reply, the last and the longest
     uint32_t polls_ = 0, sent_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0, lostPasses_ = 0;
-    bool olderKept_ = false;     // the timer keeps passes from before the race that it has not sent
+    bool olderKept_ = false;     // the timer keeps passes from before those it sent
+    bool givesOlder_ = false;    // and answers kCmdGetOlder; an older timer sends all again
+    bool olderRead_ = false;     // all of them are here, or as many as there is room for
     bool fromStart_ = false;     // the next poll names no boot, as a base station that has just started
     bool passesFrom1_ = false;   // boot_ started while this base station ran: its passes count from 1
     uint32_t lossBits_ = 0;
@@ -390,7 +517,7 @@ private:
     Cmd cmds_[kCmds];
     unsigned cmdCount_ = 0;
     uint8_t nextSeq_ = 1;
-    uint32_t cmdFailed_ = 0;
+    uint32_t cmdFailed_ = 0, cmdLate_ = 0;
     // The page's commands the timer did not confirm (why None) or refused,
     // one per kind (a seat change: per seat), until one of its kind is
     // carried out. The latest is the one told.
@@ -427,8 +554,12 @@ private:
     bool followFind_ = false;
     uint32_t findReadMs_ = 0;
     // passes
-    StoredPass passes_[kPasses];
+    StoredPass passes_[kPasses];   // number n at place(n)
     uint32_t nextN_ = 1;
+    uint32_t shift_ = 0;
+    unsigned older_ = 0;       // read before number 1, not numbered yet
+    uint16_t firstId_ = 0;     // the oldest pass id held from boot_; ids go round, so 0 is one too
+    bool haveIds_ = false;     // firstId_ and lastId_ are of passes
     uint32_t run_ = 0;
 };
 

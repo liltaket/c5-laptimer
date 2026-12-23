@@ -23,6 +23,18 @@ import serial
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 
 
+def own_page(origin, host):
+    """Whether a POST comes from this page, or no browser: the rule of
+    firmware/src/origin.h, which has the why. host must be a name that nobody
+    can own on the internet, as a site can point its own name here."""
+    if not origin:
+        return True
+    name = (host or "").split(":", 1)[0].lower()
+    ours = (host or "").startswith("[") or (name and (not name.strip("0123456789.") or "." not in name or
+                                                      (name.endswith(".local") and len(name) > 6)))
+    return bool(ours) and origin.lower() == f"http://{host}".lower()
+
+
 class Station:
     """One request at a time over the USB serial port."""
 
@@ -83,6 +95,8 @@ def handler(station):
             body = self.rfile.read(size).decode(errors="replace") if size else ""
             if "\n" in body or "\r" in body or " " in self.path:
                 return self._send(400, '{"ok":false,"error":"bad request"}')
+            if not own_page(self.headers.get("Origin"), self.headers.get("Host")):
+                return self._send(403, '{"ok":false,"error":"sent by a page of another site"}')
             self._send(*station.request(f"POST {self.path} {body}".rstrip()))
 
         def log_message(self, fmt, *args):
@@ -106,12 +120,13 @@ def main():
         if len(ports) != 1:
             sys.exit(f"give --port: found {ports or 'no USB modem ports'}")
         port = ports[0]
-    serve = handler(Station(port))
     if args.listen:
         host, _, listen_port = args.listen.rpartition(":")
+        serve = handler(Station(port))
         servers = [http.server.ThreadingHTTPServer((host or "127.0.0.1", int(listen_port)), serve)]
         url = f"http://{host or '127.0.0.1'}:{listen_port}"
     else:
+        serve = handler(Station(port))
         servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 8080), serve)]
         if socket.has_ipv6:
             servers.append(IPv6Server(("::1", 8080), serve))

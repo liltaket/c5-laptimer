@@ -3,7 +3,7 @@ idf_component_register(
          "laprf_usb.cpp" "laprf_outbox.cpp" "laprf_tcp.cpp" "webui.cpp"
          "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp"
          "eth.cpp" "netname.cpp" "mdns.cpp" "mdns_socket.cpp" "power.cpp" "gps.cpp" "leds.cpp"
-         "periph.cpp" "power_logic.cpp" "gps_nmea.cpp" "gps_ubx.cpp" "sx1281.cpp" "lora_air.cpp" "lora_packet.cpp" "gate_link.cpp" "lora.cpp" "hw_json.cpp"
+         "periph.cpp" "power_logic.cpp" "gps_nmea.cpp" "gps_ubx.cpp" "sx1281.cpp" "lora_air.cpp" "lora_packet.cpp" "seal.cpp" "pairing.cpp" "pair_record.cpp" "keeper.cpp" "rng.cpp" "pair_esp.cpp" "pair_api.cpp" "web_handler.cpp" "gate_link.cpp" "timer_end.cpp" "lora.cpp" "hw_json.cpp"
          "hwapi.cpp" "ledlab.cpp" "signals.cpp" "daylight.cpp" "race.cpp" "race_json.cpp" "form.cpp" "wall_time.cpp" "ntp.cpp" "ntp_logic.cpp"
          "storage.cpp" "restart.cpp"
          "ota_proto.cpp" "ota_manifest.cpp" "ota_key.cpp" "ota_unpack.cpp" "ota_device.cpp" "ota_esp.cpp"

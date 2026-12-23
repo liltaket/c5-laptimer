@@ -53,15 +53,17 @@ link is built so that it still feels immediate:
   waiting.
 - With nothing happening the timer answers with a short packet; its status
   comes every fourth time or right after it changed. While it does not
-  answer at all the base station polls once a second.
+  answer at all the base station polls once a second, and a paired one also
+  looks for it at 2482.0 MHz.
 - Neither end counts its time on the air: Sweden sets no limit on it here.
 - The timer keeps the last 256 passes until the base station confirms them,
   so a minute or more without the link loses none. What it had to drop is
   counted (`link.lost_passes` in `/api/state`).
 - A base station that starts again reads the race session first, then gets
-  the passes the timer still keeps once more. During a race it gets only the
-  race's first, so new laps do not wait behind old ones; the rest follow once
-  no race runs and no pass has come for a minute.
+  the passes the timer still keeps once more: the newest first, and new laps
+  before the older ones, which follow five at a time. Older timer firmware
+  sends the oldest first, during a race only the race's; the rest then follow
+  once no race runs and no pass has come for a minute.
 
 Each answer carries the timer's race state and, by priority, the seat
 settings that were asked for, up to five passes not yet confirmed, its
@@ -87,8 +89,91 @@ The formats are in [`firmware/src/gate_link.h`](../firmware/src/gate_link.h)
 [`common/base_link.h`](common/base_link.h), and the UART frames to the modem
 in [`common/modem_frame.h`](common/modem_frame.h).
 
-There is no authentication yet: anyone who sends polls with the network id
-can start races and change the timer's seats.
+## Pairing
+
+A timer fresh from the bench answers every base station, and anyone near can
+start its races. Paired, it hears one base station only, and that one only
+the timers it is paired with. The first base station a timer is paired with
+owns it. With any other it is borrowed, until its owner takes it back or it is
+given back.
+
+- **The first pairing.** Plug the timer's cable in, for its lights.
+  `POST /api/pair do=find` lists the timers near, for 30 s. `do=blink&id=`
+  picks four colours (red, yellow, blue, white), shown in `GET /api/pair` and
+  on that timer's ring. If they are the same, `do=add` within 20 s makes the
+  two a pair, but not before the ring has shown all four once, 5 s. Somebody
+  in between would show as other colours, all but 1 time in 256. A try that
+  nobody could compare holds the next one off for 90 s.
+- **Keep this owner.** The timer cannot tell its owner from somebody else who
+  pairs first. So its own page can remove the owner (`POST /api/pair
+  do=remove` on the timer) until it has once been told `do=keep`. After that
+  only the owner's base station can, which shows it as `kept`.
+- **Lending it.** `do=open` on the timer's own page opens it for one more
+  pairing, for ten minutes at most. The page shows the colours too, for 60 s,
+  so it works with dark lights. That base station then runs races and
+  changes settings as the owner's does, but does not update the timer. It
+  takes the place of a borrower before it.
+- **Taking it back.** `do=take` on the owner's base station, also during a
+  round. A lent timer listens there for 0.8 s in every ten, so it takes about
+  10 s, up to a minute on a poor link. Meanwhile `lent` says who has it.
+  `do=forget` on the borrower's gives it back.
+- **Over USB only.** The hotspot has the same password in every base station,
+  so there `GET /api/pair` answers with `"usb":false`, and everything that
+  changes something is refused with 403: plug the dongle into a computer.
+- **The timer's cable is its whole network.** Whoever can open the timer's own page
+  can lend it out, and remove an owner who is not kept. On a shared network
+  that is everybody on it.
+- **Several timers.** A base station holds eight, its own and borrowed, and
+  follows the one chosen with `do=use&id=`. `do=name&id=&name=` says what it
+  calls one. `take` and `forget` also take an `id`: the first goes on with
+  that timer, the second goes back to the one before.
+- **The key.** Both ends make it together (`../firmware/src/pairing.h`:
+  X25519), and it is in no log and no answer. Every packet has a tag made with
+  it (`../firmware/src/seal.h`), so nobody else can send a command, change one
+  or repeat an old one. The packets are not secret: laps and settings can be
+  read by whoever listens. Pieces of an update have no tag, as the image
+  itself is signed.
+- **Channels.** A pair moves to the quietest of 2481.4, 2482.6 and
+  2483.2 MHz, chosen once. Unpaired timers, pairing and updates use
+  2482.0 MHz.
+- **Sharing a channel.** Base stations in range of each other take turns, in
+  an order each works out from what it hears (`common/turns.h`). Up to four
+  sets and eight timers on a channel work well, just slower. Base stations
+  that cannot hear each other, but share a channel, lose more. A base station
+  with firmware from before pairing takes no turns. While timers
+  answer another one's search a base station keeps quiet, except in a round,
+  during an update and for a command.
+- **Commands** wait up to 15 s for the timer, a race start 5 s. The page shows
+  what is on its way, and what was not confirmed (`cmd` in `/api/state`).
+- **The owner's name.** `do=owner&name=` gives the timer a name of up to 24
+  bytes, "" for none. It is sent openly: whoever searches sees whose timer it is.
+- `do=forget` ends the pair at both ends. `alone=1` ends it here only, for a
+  timer that is gone.
+- **A base station that is gone.** An owner who is not kept is removed on the
+  timer's page. A kept one stays until the timer's storage is erased over the
+  USB plug inside the case, but the timer can be lent to the new base station.
+- **Add without an answer.** The base station keeps the key as `pending`,
+  since the timer may have stored it, and nobody else has it. No timer is
+  paired meanwhile. `do=add` tries again, and `do=cancel&alone=1` gives it
+  up. The same if the base station could not store the pair at the end.
+- **Pairing one again.** A new pair would take the place of the old key, so one
+  that is held is refused, own or borrowed: forget it here first, with
+  `do=forget&id=&alone=1`. That goes for a timer whose storage was erased too.
+  The search may well list it as free, but anybody near could have said so.
+- **Older firmware.** A timer from before pairing, or one that went back to
+  such firmware, does not hear a paired base station and answers no search.
+  `do=find` asks for one at the end, for up to eight seconds, and says
+  `"older":true` if there may be one near. It can miss one, or take another
+  base station's timer for one. Two ways out: update the timer over its cable,
+  or forget the pair here with `do=forget&alone=1`, and the link works as
+  before pairing. A paired timer is silent to an older base station until that
+  one is updated.
+- No pairing during a round, during an update (or for two minutes after a
+  timer fell silent in one) or while either end's new
+  image is on trial. A timer whose base station polls it without pause may not
+  be found by another one.
+
+Tested on a PC with the code of both ends, not on the hardware yet.
 
 ## Using it
 
@@ -124,7 +209,10 @@ can start races and change the timer's seats.
 - **On a computer, over the USB serial port:** run
   `python3 host/gate_bridge.py`, which serves the page at
   <http://localhost:8080> over the USB serial port (needs pyserial; `--port`
-  if more than one USB serial port is present). No Wi-Fi is involved.
+  if more than one USB serial port is present). No Wi-Fi is involved. It
+  takes a POST from its own page only. To the base station all of it comes over
+  USB: with `--listen 0.0.0.0:8080` everybody on the computer's network can
+  pair, lend out and forget timers.
 - **On a charger or power bank:** the base station opens its own Wi-Fi
   network, `C5-Gate-XXXX` (password `c5laptimer`, only there to stop
   accidental joins). Any phone or tablet then opens <http://192.168.4.1>.
@@ -367,7 +455,7 @@ confirms `304 Not Modified` against the returned `ETag`.
 ## Building and flashing
 
 ```sh
-bash test/run.sh                    # PC tests: link logic and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles
+bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles, gate_bridge.py's check of a page
 cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
 cd modem && pio run                 # ESP8285
 ```

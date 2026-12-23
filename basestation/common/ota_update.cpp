@@ -1,5 +1,7 @@
 #include "ota_update.h"
 
+#include "../../firmware/src/ota_device.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -186,6 +188,8 @@ bool Updater::modemOk() const {
 bool Updater::start(uint32_t nowMs, const char** why) {
     if (active()) return *why = "an update is running", false;
     if (!store_) return *why = "no package loaded", false;
+    if (link_.lent().on) return *why = "the timer is lent: take it back first", false;
+    if (link_.borrowed()) return *why = "the timer is borrowed: only its owner's base station updates it", false;
     if (!link_.linkUp(nowMs) && !link_.heardWithin(nowMs, kStartHeardMs)) return *why = "no link to the timer", false;
     if (!modemOk()) return *why = "the base station's modem is too old for updates: flash it", false;
     if (held_) {
@@ -256,7 +260,7 @@ void Updater::cancel(uint32_t nowMs) {
 void Updater::enter(Step s, uint32_t nowMs) {
     step_ = s;
     stepMs_ = nowMs;
-    asked_ = false;
+    asked_ = gone_ = false;
     bootAtStep_ = link_.boot();
 }
 
@@ -305,6 +309,7 @@ void Updater::fail(uint32_t nowMs, const char* why, bool hold) {
     bool inUpdate = link_.otaInfo().updateMode && link_.otaBoot() == link_.boot();
     toSlow(nowMs);
     step_ = Step::Failed;
+    failedMs_ = nowMs;
     if (hold && link_.boot() == updateBoot_) {
         held_ = true;
         heldMs_ = nowMs;
@@ -318,6 +323,16 @@ void Updater::fail(uint32_t nowMs, const char* why, bool hold) {
         tellAbort(nowMs);
     link_.quiet(false);
     link_.updating(false);
+}
+
+bool Updater::away(uint32_t nowMs) const {
+    const ota::Info& i = link_.otaInfo();
+    return (step_ == Step::Restart && (gone_ || i.state == ota::State::Restarting)) ||
+           (active() && step_ != Step::Check && step_ != Step::Restart) ||
+           // Also after it failed, until it leaves. That it does by itself when it
+           // has heard nothing for kIdleMs, or it is off by then.
+           (i.updateMode && link_.otaBoot() == link_.boot() &&
+            (link_.heardWithin(nowMs, ota::Device::kIdleMs) || nowMs - failedMs_ < ota::Device::kIdleMs));
 }
 
 void Updater::toSlow(uint32_t) {
@@ -467,6 +482,14 @@ void Updater::sendStep(uint32_t nowMs) {
 }
 
 void Updater::tick(uint32_t nowMs) {
+    if (timerNo_ != link_.timerNo()) {   // another timer, which may be at its same start
+        timerNo_ = link_.timerNo();
+        if (active()) fail(nowMs, "the base station follows another timer now");
+        endHold(nowMs);
+        abortOwed_ = false;
+        peekedBoot_ = trialBoot_ = 0;
+    }
+    if (active() || held_) tookPart_ = true, partMs_ = nowMs;
     // The link polls again once the modem is back on the link's modulation.
     if (!onAir_ && link_.paused() && modemHas_ == want_) link_.pause(false);
     if (!onAir_ && !active() && !(want_ == air::kModulation)) want_ = air::kModulation;
@@ -477,6 +500,9 @@ void Updater::tick(uint32_t nowMs) {
         check(nowMs);
         break;
     case Step::Restart:
+        // Until the next step: a timer that is found again says hello before it
+        // says that it has restarted. One that has not is found where it was.
+        if (asked_ && link_.silent() >= kGonePolls) gone_ = true;
         if (link_.boot() != bootAtStep_) {   // it restarted
             if (askInfo(nowMs) && link_.otaBoot() == link_.boot()) {
                 if (i.updateMode) {
@@ -572,7 +598,7 @@ void Updater::tick(uint32_t nowMs) {
             abortOwed_ = false;
         else if (link_.linkUp(nowMs) && !link_.pendingCommands() && nowMs - askMs_ >= kAbortAgainMs)
             ask(gate::kCmdOtaAbort, nullptr, 0, nowMs);
-    } else if (link_.otaReplies() && link_.otaBoot() == link_.boot() && i.updateMode) {
+    } else if (link_.otaKnown() && i.updateMode) {
         // This base station restarted during an update: the timer would wait
         // for it until its own time limit, and time nothing.
         log(nowMs, "timer in update mode from before: told to leave it");
@@ -634,7 +660,9 @@ size_t Updater::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         d.net = gate::kDefaultNet;
         d.boot = link_.boot();
         d.piece = piece;
-        d.ackNow = at_ == queued_;
+        // A paired timer takes no piece's word for it (seal.h): asked next.
+        d.ackNow = at_ == queued_ && !link_.paired();
+        wantReq_ = at_ == queued_ && link_.paired();
         d.len = (uint8_t)len;
         d.bytes = bytes;
         n = ota::encodeData(d, seq_++, out, cap);
@@ -643,6 +671,7 @@ size_t Updater::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         else highest_ = piece + 1u;
         lastWantsAck_ = d.ackNow;
     }
+    n = link_.close(out, n, cap);
     if (n) txBusy_ = true;
     return n;
 }
@@ -653,14 +682,18 @@ void Updater::sendDone(bool ok, uint32_t nowMs) {
     txBusy_ = false;
     if (lastWantsAck_) {
         waitAck_ = true;
-        ackDueMs_ = nowMs + air::airtimeUs(want_, lorapkt::kHeader + ota::kAckBody) / 1000 + 1 + kAckTurnMs;
+        ackDueMs_ = nowMs + air::airtimeUs(want_, lorapkt::kHeader + ota::kAckBody + seal::kTagBytes) / 1000 + 1 + kAckTurnMs;
     }
 }
 
 bool Updater::received(const uint8_t* data, size_t n, uint32_t nowMs) {
+    // The type stands open in a sealed packet too; the rest is the link's.
+    if (n < lorapkt::kHeader || data[2] != lorapkt::kTypeOtaAck) return false;
+    uint8_t plain[sx::kMaxPayload];
+    size_t m;
     lorapkt::Packet pkt;
     ota::Ack a;
-    if (!lorapkt::decode(data, n, pkt) || pkt.type != lorapkt::kTypeOtaAck) return false;
+    if (!link_.open(data, n, plain, &m) || !lorapkt::decode(plain, m, pkt)) return false;
     if (!ota::decodeAck(pkt, a) || a.net != gate::kDefaultNet || a.boot != link_.boot() || !onAir_) return true;
     link_.heardUpdate(nowMs);
     if (acks_) {   // the timer's counts since its last ack (a few dozen at most: no wrap)
@@ -748,7 +781,7 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
         j.add("null,");
     }
     j.add("\"timer\":");
-    if (link_.otaReplies() && link_.otaBoot() == link_.boot()) {
+    if (link_.otaKnown()) {
         const ota::Info& i = link_.otaInfo();
         hex(i.id, ota::kIdBytes, id);
         char version[ota::kInfoVersion + 1];

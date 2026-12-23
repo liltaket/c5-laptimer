@@ -339,8 +339,9 @@ void Goggles::follow(const base::Link& link, uint32_t nowMs) {
         for (InRound& r : rounds_) r = InRound{};
         memset(best_, 0, sizeof best_);
     }
-    // A pass waits until its round is known.
-    if (link.raceStale()) return;
+    // A pass waits until its round is known, and the passes before it: the
+    // first one held would else end a lap from the round's start.
+    if (link.raceStale() || link.olderComing()) return;
     for (Settings::Seat& s : s_.seats) if (s.pilot >= 0) place(s, link);
     for (; next_ <= link.passCount(); ++next_) {
         const base::StoredPass* p = link.pass(next_);

@@ -6,6 +6,11 @@
 // common/wifi_policy.h. GET /api/station shows it and the USB state;
 // POST /api/station wifi=auto|on|off changes it (kept across restarts).
 //
+// The timer it is paired with, and pairing a new one: common/pairs.h, GET and
+// POST /api/pair. The radio is on the channel that one names.
+//
+// A POST from another web site's page is refused (firmware/src/origin.h).
+//
 // A firmware update for the timer (common/ota_update.h): the page's
 // Settings, Timer firmware (/update leads there), uploads a package
 // (POST /api/ota/package, kept in flash: ota_store.h) and drives the update
@@ -42,7 +47,9 @@
 #include <stdarg.h>
 
 #include "USB.h"
+#include "bootloader_random.h"
 #include "esp_mac.h"
+#include "esp_random.h"
 #include "esp_rom_md5.h"
 #include "tusb.h"
 
@@ -50,10 +57,14 @@
 #include "goggle_radio.h"
 #include "goggles.h"
 #include "last_start.h"
+#include "gate_api.h"
 #include "modem_frame.h"
 #include "ota_store.h"
 #include "ota_update.h"
 #include "page.h"
+#include "pair_store.h"
+#include "../../../firmware/src/origin.h"
+#include "../../../firmware/src/rng.h"
 #include "self_flash.h"
 #include "self_turn.h"
 #include "status_led.h"
@@ -75,7 +86,8 @@ constexpr uint32_t kHelloEveryMs = 5000;
 // The modem's radio: the timer's frequency (sx1281.h), and the SX1280's own
 // output into the receiver's amplifier (modem_frame.h for the steps):
 // -8 dBm, about +12 dBm out and 25 mW radiated, like the timer (lora_air.h).
-// The modulation is the link's, or an update's fast one (radioFor).
+// The modulation is the link's, or an update's fast one, and the frequency
+// the pair's (radioFor).
 constexpr modem::Radio kModemRadio = {sx::kFrequencyHz / 1000,
                                       air::kMaxEirpDbm - air::kAntennaDbi - modem::kAmpGainDb, air::kModulation};
 static_assert(sx::kMaxPayload + 2 <= modem::kMaxData, "the longest packet fits a kRx frame");
@@ -100,6 +112,10 @@ public:
 base::Link station;
 goggles::Goggles laps;
 base::Updater updater(station, ota::kPublicKey);
+Preferences prefs;
+PairStore pairStore;   // never in the log or an answer
+base::Pairs pairs(station, rng::fill, pairStore);
+base::Gate gate{station, updater, pairs};
 selfUpdate::Turn turn;   // loop()'s: the base station's own new image
 otaStore::Store package;
 bool haveStore = false;
@@ -113,17 +129,17 @@ char answer[kAnswer];
 char usbLine[256];
 size_t usbLen = 0;
 bool modemConfigured = false;   // it answered the radio settings below
-air::Modulation modemMod = air::kModulation;   // the modulation it confirmed
+air::Modulation modemMod = air::kModulation;   // the modulation and the frequency it confirmed
+uint32_t modemKhz = 0, wantedKhz = kModemRadio.khz;
 bool configSent = false;
 uint32_t configAt = 0;
 unsigned sendFails = 0;
-// The kTx the modem has not answered yet: the link's poll or the update's.
-enum class Tx : uint8_t { None, Link, Update } txOwner = Tx::None;
+// The kTx the modem has not answered yet: the link's poll, the update's or pairing's.
+enum class Tx : uint8_t { None, Link, Update, Pairs } txOwner = Tx::None;
 uint32_t txAt = 0;
 uint32_t helloAt = 0;
 bool wasUp = false;
 volatile bool passthrough = false;
-Preferences prefs;
 constexpr char kLogKey[] = "otalog";   // the last update's log, kept across restarts
 constexpr char kGogglesKey[] = "goggles";   // goggles::Settings
 char logBuf[base::Updater::kLogText];
@@ -166,6 +182,7 @@ void sendModem(uint8_t type, const uint8_t* data, size_t n) {
 modem::Radio radioFor(const air::Modulation& m) {
     modem::Radio r = kModemRadio;
     r.mod = m;
+    r.khz = wantedKhz;
     return r;
 }
 
@@ -196,6 +213,7 @@ void txDone(bool ok, uint32_t now) {
     }
     if (owner == Tx::Update) updater.sendDone(ok, now);
     else if (owner == Tx::Link) station.sendDone(ok, now);
+    else if (owner == Tx::Pairs) pairs.sendDone(now);
 }
 
 void fromModem() {
@@ -205,7 +223,7 @@ void fromModem() {
         size_t n = parser.size();
         switch (parser.type()) {
         case modem::kRx:
-            if (n > 2 && !updater.received(d + 2, n - 2, millis()))
+            if (n > 2 && !updater.received(d + 2, n - 2, millis()) && !pairs.received(d + 2, n - 2, (int8_t)d[0], millis()))
                 station.received(d + 2, n - 2, (int8_t)d[0], (int8_t)d[1] / 4.0f, millis());
             break;
         case modem::kTxDone:
@@ -232,11 +250,14 @@ void fromModem() {
         case modem::kConfigured: {
             modem::Radio r;
             configSent = false;
-            modemConfigured = modem::decodeRadio(d, n, &r) && r.khz == kModemRadio.khz && r.dbm == kModemRadio.dbm;
+            modemConfigured = modem::decodeRadio(d, n, &r) && r.dbm == kModemRadio.dbm;
             if (modemConfigured) {
+                // Said once, not at each turn of a search on two channels.
+                const bool news = !modemKhz || !(modemMod == r.mod);
                 modemMod = r.mod;
+                modemKhz = r.khz;
                 updater.modemConfigured(r.mod);
-                say("# modem radio at %lu kHz, %d dBm, SF%u %lu kHz wide", (unsigned long)r.khz, r.dbm,
+                if (news) say("# modem radio at %lu kHz, %d dBm, SF%u %lu kHz wide", (unsigned long)r.khz, r.dbm,
                               r.mod.sf, (unsigned long)(r.mod.bwHz / 1000));
             } else {
                 say("# modem refused its radio settings");
@@ -249,11 +270,12 @@ void fromModem() {
     }
 }
 
-// The modem on the modulation wanted (the link's, or an update's), between
-// packets. True when it runs it.
+// The modem on the modulation wanted (the link's, or an update's) and the
+// pair's channel, between packets. True when it runs them.
 bool configureModem(uint32_t now) {
     const air::Modulation& want = updater.modemWanted();
-    if (modemConfigured && modemMod == want) return true;
+    if (txOwner == Tx::None) wantedKhz = pairs.khz(!(want == air::kModulation), updater.away(now), updater.moving(now), now);
+    if (modemConfigured && modemMod == want && modemKhz == wantedKhz) return true;
     if (txOwner == Tx::None && (!configSent || now - configAt >= kConfigAgainMs)) {
         uint8_t cfg[modem::kRadioBytes];
         sendModem(modem::kConfig, cfg, modem::encodeRadio(radioFor(want), cfg));
@@ -354,7 +376,7 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
                      "\"confirmed\":%s},\"firmware\":%s,\"start\":%s,\"package_room\":%lu}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
-                     computerThere() ? "true" : "false", net, repairs, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
+                     computerThere() ? "true" : "false", net, repairs, laprf, (unsigned long)modemKhz, kModemRadio.dbm,
                      modemConfigured ? "true" : "false", firmware, start,
                      (unsigned long)(haveStore ? package.capacity() : 0));
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
@@ -362,18 +384,28 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
 }
 
 // Both APIs, from Wi-Fi or USB.
-int api(const char* method, const char* path, const char* form, size_t* len) {
+int api(const char* method, const char* path, const char* form, bool usb, size_t* len) {
     Shared shared;
     if (!strcmp(path, "/api/station")) return stationApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/goggles")) return gogglesApi(method, form, answer, sizeof answer, len);
-    if (!strcmp(path, "/api/ota")) return updater.api(method, form, millis(), answer, sizeof answer, len);
-    return station.api(method, path, form, millis(), answer, sizeof answer, len);
+    return gate.api(method, path, form, usb, selfFlash::mayGoBack() || selfFlash::restarting(), millis(), answer, sizeof answer, len);
+}
+
+// Whether a POST comes from this base station's own page, or no browser.
+bool ownPage() { return web.method() != HTTP_POST || origin::allowed(web.header("Origin").c_str(), web.hostHeader().c_str()); }
+
+// Whether the request came over the USB cable. The hotspot's password is the
+// same in every base station, so anybody near may be on that one.
+bool overUsb() {
+    WiFiClient& c = web.client();
+    return usbNet::on(c.localIP()) && usbNet::on(c.remoteIP());
 }
 
 void serveApi() {
     size_t len;
+    if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
     const char* method = web.method() == HTTP_POST ? "POST" : "GET";
-    int status = api(method, web.uri().c_str(), form().c_str(), &len);
+    int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
     web.sendHeader("Cache-Control", "no-store");
     web.send(status, "application/json", String(answer).substring(0, len));
 }
@@ -406,7 +438,8 @@ void uploadPackage() {
     const char* why = nullptr;
     switch (u.status) {
     case UPLOAD_FILE_START: {
-        uploadError = nullptr;
+        uploadError = ownPage() ? nullptr : "sent by a page of another site";
+        if (uploadError) break;
         Shared shared;
         if (updater.active()) {
             uploadError = "an update is running";
@@ -430,7 +463,7 @@ void uploadPackage() {
     case UPLOAD_FILE_ABORTED: {
         Shared shared;
         uploadError = "upload interrupted";
-        if (!updater.active()) package.writeFinish(&why);
+        if (ownPage() && !updater.active()) package.writeFinish(&why);
         break;
     }
     }
@@ -457,7 +490,7 @@ const char* selfRefused = kNoFile;
 uint32_t selfFrom = 0;
 const char* selfAgainst(bool begins = false) {
     Shared shared;
-    const char* race = station.raceHold();
+    const char* race = station.raceHold(millis());
     return begins ? turn.begin(updater.step(), race) : turn.against(updater.step(), race);
 }
 // What is written and may start now does; one that may not is dropped.
@@ -466,7 +499,7 @@ void selfStep(uint32_t now) {
     const char* why = nullptr;
     {
         Shared shared;
-        go = turn.step(updater.step(), station.raceHold(), &why);
+        go = turn.step(updater.step(), station.raceHold(millis()), &why);   // now may be from before the last answer
         if (go == selfUpdate::Turn::Go::Drop) updater.note(now, "base station: its new image dropped, it stays as it is");
         if (go == selfUpdate::Turn::Go::Start) updater.note(now, "base station: restarts into its new image");
     }
@@ -478,7 +511,8 @@ void uploadFirmware() {
     HTTPUpload& u = web.upload();
     switch (u.status) {
     case UPLOAD_FILE_START:
-        selfRefused = selfFlash::restarting() ? "it restarts into its new firmware" : selfAgainst(true);
+        selfRefused = !ownPage() ? "sent by a page of another site"
+                      : selfFlash::restarting() ? "it restarts into its new firmware" : selfAgainst(true);
         selfFrom = millis();
         if (!selfRefused) selfFlash::uploadStart();
         break;
@@ -530,7 +564,7 @@ void usbRequest(char* line) {
     char* query = strchr(path, '?');
     if (query) *query++ = 0;
     size_t len;
-    int status = api(method, path, body ? body : (query ? query : ""), &len);
+    int status = api(method, path, body ? body : (query ? query : ""), true, &len);
     Serial.printf("@%d ", status);
     Serial.write((const uint8_t*)answer, len);
     Serial.write('\n');
@@ -578,10 +612,11 @@ void radioStep() {
         uint8_t pkt[sx::kMaxPayload];
         size_t n = updater.poll(now, pkt, sizeof pkt);
         Tx owner = Tx::Update;
-        if (!n) n = station.poll(now, pkt, sizeof pkt), owner = Tx::Link;
+        if (!n) n = pairs.poll(now, pkt, sizeof pkt), owner = Tx::Pairs;
+        if (!n && !pairs.active() && !pairs.closed()) n = station.poll(now, pkt, sizeof pkt), owner = Tx::Link;
         if (n) {
             sendModem(modem::kTx, pkt, n);
-            if (owner == Tx::Link) goggleRadio::polling(air::airtimeUs(modemMod, n) / 1000);
+            if (owner != Tx::Update) goggleRadio::polling(air::airtimeUs(modemMod, n) / 1000);
             txOwner = owner;
             txAt = now;
         }
@@ -618,6 +653,9 @@ void radioTask(void*) {
 }  // namespace
 
 void setup() {
+    bootloader_random_enable();   // before the Wi-Fi, which must not run meanwhile
+    rng::gather(esp_fill_random, esp_rom_delay_us);
+    bootloader_random_disable();
     sharedLock = xSemaphoreCreateMutex();
     said = xQueueCreate(8, sizeof(Line));
     station.setRun(esp_random());
@@ -637,6 +675,7 @@ void setup() {
     goggles::Settings kept;
     size_t keptSize = prefs.isKey(kGogglesKey) ? prefs.getBytes(kGogglesKey, &kept, sizeof kept) : 0;
     if (prefs.isKey(kGogglesKey) && !laps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
+    pairs.begin(millis());
     lastStart::begin();
     goggleRadio::begin(nextForGoggles);
     // The network stack, which the web server needs whether or not the Wi-Fi
@@ -652,8 +691,8 @@ void setup() {
     if (!localName::begin()) Serial.printf("# no laptimer.local\n");
     laprfGate::begin(station);
     voiceStore::begin();
-    const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length"};
-    web.collectHeaders(headers, 3);
+    const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
+    web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);
     web.on("/update", HTTP_GET, serveUpdatePage);
     web.on("/api/ota/package", HTTP_POST, uploadDone, uploadPackage);
@@ -664,6 +703,7 @@ void setup() {
     web.on("/api/time", serveApi);
     web.on("/api/station", serveApi);
     web.on("/api/goggles", serveApi);
+    web.on("/api/pair", serveApi);
     voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
     web.begin();

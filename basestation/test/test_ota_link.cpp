@@ -1,9 +1,9 @@
 // A firmware update end to end: the base station's link and update steps
 // (common/base_link.cpp, common/ota_update.cpp) against the timer's real
-// end (firmware/src/gate_link.cpp, ota_device.cpp) over a simulated air.
+// end (firmware/src/timer_end.cpp, ota_device.cpp) over a simulated air.
 // Each packet goes out on its sender's modulation and is heard only by a
 // receiver on the same one; a radio that sends hears nothing; packets can
-// be lost. The timer restarts as the platform asks: into update mode, into
+// be lost. All of it once with any timer and once with a paired one (seal.h). The timer restarts as the platform asks: into update mode, into
 // the new image, or back into the old one. The package and the key are the
 // test fixtures (firmware/test/fixtures/ota/make_fixtures.py).
 #include <stdio.h>
@@ -15,9 +15,9 @@
 #include <string>
 #include <vector>
 
-#include "ota_update.h"
+#include "gate_api.h"
 #include "self_turn.h"
-#include "../../firmware/src/ota_device.h"
+#include "../../firmware/src/timer_end.h"
 
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -46,6 +46,50 @@ static uint32_t rnd() {
     static uint32_t x = 2463534242u;
     x ^= x << 13, x ^= x >> 17, x ^= x << 5;
     return x;
+}
+
+// The timer and the base station are a pair.
+static bool paired = false;
+static seal::Pair thePair() {
+    seal::Pair p;
+    p.net = 0x4711;
+    for (size_t i = 0; i < sizeof p.key; ++i) p.key[i] = (uint8_t)(3 * i + 1);
+    return p;
+}
+constexpr uint32_t kId = 7;
+static const Bytes& theRecord() {
+    static Bytes b;
+    if (b.empty()) {
+        pairing::Record r;
+        r.pair = thePair();
+        r.id = kId;
+        r.channel = 2;
+        uint8_t out[pairing::kRecordBytes];
+        pairing::write(r, out);
+        b.assign(out, out + sizeof out);
+    }
+    return b;
+}
+struct NoStore : pairing::Store {   // an update stores nothing of a pair
+    bool save(pairing::Slot, const uint8_t*, size_t) override { return false; }
+    bool saveName(pairing::Slot, const char*) override { return true; }
+    bool keep() override { return false; }
+    bool erase(pairing::Slot) override { return true; }
+};
+struct OnePair : base::Pairs::Keep {   // if the test is of a paired set
+    size_t load(unsigned place, uint8_t (&out)[base::Pairs::kStored]) override {
+        if (place || !paired) return 0;
+        memcpy(out, theRecord().data(), theRecord().size());
+        return sizeof out;
+    }
+    bool save(unsigned, const uint8_t*, size_t) override { return true; }
+    uint8_t loadUse() override { return 0; }
+    bool saveUse(uint8_t) override { return true; }
+    void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) override { name[0] = 0; }
+    bool saveOwner(const char*) override { return false; }
+};
+static void random(uint8_t* out, size_t n) {
+    while (n--) *out++ = (uint8_t)(rnd() >> 11);
 }
 
 static const uint8_t* elfId(const Bytes& image) { return image.data() + 176; }
@@ -111,31 +155,44 @@ struct Flash : ota::Platform {
     ota::Error mayUpdate() override { return racing ? ota::Error::Racing : ota::Error::None; }
 };
 
-// The timer as lora.cpp runs it: gate link replies to polls, the update's
-// commands and pieces handed to the Device, its worker task, its radio on
-// the modulation the Device says.
-struct Timer {
+// The timer as lora.cpp runs it: what it hears goes to its TimerEnd, and its
+// radio is on the modulation the Device says. Its worker task, too.
+struct Timer : TimerEnd::Rest {
     static constexpr uint32_t kStartMs = 400;   // a restart: no radio this long
     Flash flash;
     uint16_t bootNo;
     std::unique_ptr<gate::Station> station;
     std::unique_ptr<ota::Device> device;
-    gate::State state;
+    NoStore store;
+    std::unique_ptr<pairing::Keeper> keeper;
+    std::unique_ptr<TimerEnd> end;
+    gate::State says;
     uint32_t downUntil = 0;
     int boots = 1;
-    uint16_t seq = 0;
 
     explicit Timer(uint16_t boot, const Bytes& image = oldImage) : bootNo(boot) {
         flash.image = image;
         start(false, 0);
     }
+    bool isBorrowed = false;   // the base station here is not its owner's
+    bool isLent = false;       // it is, and somebody else borrows the timer
     void start(bool updateMode, uint32_t now) {
         station.reset(new gate::Station(gate::kDefaultNet, bootNo));
+        keeper.reset(new pairing::Keeper(kId, gate::kDefaultNet, random, store));
+        const pairing::Keeper::Stored theirs{theRecord().data(), theRecord().size(), "", false}, broken{theRecord().data(), 1, "", false};
+        pairing::Record r;
+        CHECK(pairing::read(theRecord().data(), theRecord().size(), r));
+        r.pair.key[0] ^= 1, r.pair.net ^= 1;   // somebody else's
+        uint8_t other[pairing::kRecordBytes];
+        pairing::write(r, other);
+        const pairing::Keeper::Stored others{other, sizeof other, "", false};
+        if (paired) keeper->begin(isBorrowed ? broken : theirs, isBorrowed ? theirs : isLent ? others : pairing::Keeper::Stored());
         device.reset();   // frees the old ring first
         device.reset(new ota::Device(flash, key));
-        state = gate::State();
-        state.power.source = hw::Source::Poe;
-        state.slotsCurrent = true;
+        says = gate::State();
+        says.power.source = hw::Source::Poe;
+        says.slotsCurrent = true;
+        end.reset(new TimerEnd(*station, *keeper, *device, *this));
         if (updateMode && !flash.kept.empty() && device->startUpdate(flash.kept.data(), now)) ++flash.updateStarts;
     }
     // After a reply that asked for it has gone out.
@@ -162,31 +219,22 @@ struct Timer {
         air::Modulation m;
         return device->fast(&m) ? m : air::kModulation;
     }
-    size_t answer(const uint8_t* data, size_t n, uint8_t* out, uint32_t now) {
-        state.nowMs = now;
-        state.race = flash.racing ? gate::kRaceRunning : gate::kRaceStopped;
-        lorapkt::Packet pkt;
-        if (!lorapkt::decode(data, n, pkt)) return 0;
-        ota::Data d;
-        uint16_t net, boot;
-        if (ota::decodeData(pkt, d)) {
-            if (d.net != gate::kDefaultNet || d.boot != bootNo || !device->piece(d, now)) return 0;
-            return ota::encodeAck(device->ack(gate::kDefaultNet, bootNo), seq++, out, sx::kMaxPayload);
-        }
-        if (ota::decodeAckReq(pkt, &net, &boot)) {
-            if (net != gate::kDefaultNet || boot != bootNo) return 0;
-            device->ackRequested(now);
-            return ota::encodeAck(device->ack(gate::kDefaultNet, bootNo), seq++, out, sx::kMaxPayload);
-        }
-        gate::Poll q;
-        if (!gate::decodePoll(pkt, q) || q.net != station->net()) return 0;
-        if (station->accept(q)) {
-            if (gate::otaCmd(q.cmd)) device->command(q.cmd, q.args, q.argLen, now);
-            station->done(q);
-        }
-        state.ota = device->info();
-        return station->reply(q, state, seq++, out, sx::kMaxPayload);
+    size_t answer(const uint8_t* data, size_t n, uint8_t (&out)[sx::kMaxPayload], uint32_t now) {
+        says.nowMs = now;
+        return end->hears(data, n, out, now).n;
     }
+    uint32_t khz(uint32_t now) { return pairing::khz(end->channel(now)); }
+    // The rest of the timer.
+    bool execute(const gate::Poll&, gate::Refusal&) override { return true; }
+    gate::State state() override {
+        says.race = round();
+        says.ota = device->info();
+        return says;
+    }
+    bool racing() override { return flash.racing; }
+    uint8_t round() override { return flash.racing ? gate::kRaceRunning : gate::kRaceStopped; }
+    bool raceFrom(uint32_t*) override { return false; }
+    bool dark() override { return false; }
 };
 
 struct Air {
@@ -202,7 +250,10 @@ struct Air {
     };
     base::Link link;
     base::Updater updater;
+    OnePair keep;
+    base::Pairs pairs{link, random, keep};
     Timer& timer;
+    uint32_t modemKhz = 0, wantKhz = 0, timerKhz = 0;   // where each radio is
     MemStore store;
     uint32_t now = 1000;
     unsigned lossPct = 0;           // each packet, either way
@@ -228,6 +279,8 @@ struct Air {
 
     explicit Air(Timer& t) : updater(link, key), timer(t) {
         link.setModem("c5-gate-modem 6 (sx1280)");
+        pairs.begin(now);
+        modemKhz = pairs.khz(false, false, false, now);
         store.b = package;
     }
     uint32_t airMs(const air::Modulation& m, size_t n) const { return air::airtimeUs(m, n) / 1000 + 1; }
@@ -236,23 +289,26 @@ struct Air {
         return lossPct && rnd() % 100 < lossPct;
     }
     void step() {
-        timer.state.nowMs = now;
+        timer.says.nowMs = now;
         bool timerUp = now >= timer.downUntil;
-        // The modem follows the update's wish.
-        if (!(updater.modemWanted() == modem) && !modemSwitching && !down.on && uart.empty()) {
+        // The timer's radio follows between its packets, the modem likewise.
+        if (!up.on) timerKhz = timer.khz(now);
+        if (!modemSwitching && !down.on && uart.empty() && !sentOwed) wantKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(now), updater.moving(now), now);
+        if ((!(updater.modemWanted() == modem) || wantKhz != modemKhz) && !modemSwitching && !down.on && uart.empty()) {
             modemSwitching = true;
             modemAt = now + kModemMs;
         }
         if (modemSwitching && now >= modemAt) {
             modemSwitching = false;
             modem = updater.modemWanted();
+            modemKhz = wantKhz;
             updater.modemConfigured(modem);
         }
         if (down.on && now >= down.end) {
             down.on = false;
             sentOwed = true;
             sentUpdate = down.fromUpdate;
-            if (timerUp && !up.on && down.mod == timer.modulation() && !lost(down)) {
+            if (timerUp && !up.on && down.mod == timer.modulation() && modemKhz == timerKhz && !lost(down)) {
                 size_t m = timer.answer(down.data, down.n, up.data, now);
                 if (m) {
                     up.n = m;
@@ -273,7 +329,7 @@ struct Air {
         if (up.on && now >= up.end && erasing && up.n + 10 > kUartFifo) up.lost = true;
         if (up.on && now >= up.end && !erasing) {
             up.on = false;
-            if (up.mod == modem && !modemSwitching && !lost(up)) {
+            if (up.mod == modem && modemKhz == timerKhz && !modemSwitching && !lost(up)) {
                 if (!updater.received(up.data, up.n, now)) link.received(up.data, up.n, -70, 9.5f, now);
             }
         }
@@ -297,8 +353,7 @@ struct Air {
             size_t n = updater.poll(now, h.p.data, sizeof h.p.data);
             h.p.fromUpdate = n > 0;
             if (n) {
-                lorapkt::Packet p;
-                if (lorapkt::decode(h.p.data, n, p) && p.type == lorapkt::kTypeOtaData) ++piecesOnAir;
+                if (h.p.data[2] == lorapkt::kTypeOtaData) ++piecesOnAir;
             } else if (!anyInFlight) {
                 n = link.poll(now, h.p.data, sizeof h.p.data);
             }
@@ -329,10 +384,10 @@ struct Air {
     void runUpdate(uint32_t ms) {
         for (uint32_t end = now + ms; now < end && updater.active();) step();
     }
-    std::string api(const char* method, const char* form) {
+    std::string api(const char* method, const char* form, const char* path = "/api/ota") {
         char out[8192];
         size_t len;
-        updater.api(method, form, now, out, sizeof out, &len);
+        base::Gate{link, updater, pairs}.api(method, path, form, true, false, now, out, sizeof out, &len);
         return std::string(out, len);
     }
 };
@@ -391,6 +446,8 @@ static void testDeltaUpdate(unsigned loss) {
     // The link is the link's again.
     CHECK(a.updater.modemWanted() == air::kModulation && a.modem == air::kModulation && !a.link.paused());
     a.run(3000);
+    // On a poor link any one moment may be a silent one.
+    for (uint32_t end = a.now + (loss ? 10000 : 0); a.now < end && !a.link.linkUp(a.now);) a.step();
     CHECK(a.link.linkUp(a.now) && a.link.boot() == t.bootNo);
     std::string s = a.api("GET", "");
     CHECK(has(s, "\"step\":\"done\"") && has(s, "\"error\":null") && has(s, "\"part\":\"delta\""));
@@ -564,6 +621,30 @@ static void testRefusals() {
         CHECK(a.updater.step() == base::Updater::Step::Failed && strstr(a.updater.error(), "race"));
         CHECK(t.boots == 1 && t.flash.kept.empty());
     }
+    // Borrowed: only its owner's base station updates it.
+    if (paired) {
+        Timer t(620);
+        t.isBorrowed = true;
+        t.start(false, 0);
+        Air a(t);
+        const char* why = nullptr;
+        CHECK(a.updater.load(&a.store, &why));
+        for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
+        CHECK(a.link.linkUp(a.now) && a.link.borrowed() && !a.updater.start(a.now, &why) && strstr(why, "borrowed"));
+        for (uint32_t end = a.now + 5000; a.now < end;) a.step();
+        CHECK(a.link.otaKnown() && !a.updater.active());   // what it runs is known all the same
+    }
+    // Lent to somebody: said, and not that there is no link.
+    if (paired) {
+        Timer t(630);
+        t.isLent = true;
+        t.start(false, 0);
+        Air a(t);
+        const char* why = nullptr;
+        CHECK(a.updater.load(&a.store, &why));
+        for (uint32_t end = a.now + 120000; a.now < end && !a.link.lent().on;) a.step();
+        CHECK(a.link.lent().on && !a.updater.start(a.now, &why) && strstr(why, "lent"));
+    }
     // LiveTime runs a race at this base station: refused with that reason.
     {
         Timer t(650);
@@ -729,6 +810,23 @@ static void testLastAckLost() {
         CHECK(finishes(a, "last ack lost", "send", ms));
         CHECK(a.updater.acked() == a.updater.sending()->payloadSize);
     }
+}
+
+// The timer has gone into update mode, on everybody's channel, and the reply
+// that said so is lost: the silence after it is enough to look there.
+static void testRestartAnswerLost() {
+    Timer t(1850, otherImage(0x4A));
+    Air a(t);
+    loadAndStart(a);
+    toStep(a, Step::Restart);
+    for (uint32_t end = a.now + 10000; a.now < end && t.boots == 1; a.step())
+        if (t.flash.restartAsked && a.up.on) a.up.lost = true;
+    CHECK(t.boots == 2);
+    uint32_t from = a.now;
+    toStep(a, Step::Prepare);
+    printf("  paired %d, the answer to the restart lost: found again in %lu ms\n", paired, (unsigned long)(a.now - from));
+    CHECK(a.now - from < 7000);   // three lost polls, then a hello on the other channel
+    CHECK(finishes(a, "answer lost", "restart", 0));
 }
 
 // The timer restarts by itself during the update (it then starts its old
@@ -924,6 +1022,56 @@ static void testOnePartPackage() {
     CHECK(!a.updater.load(&a.store, &why));
 }
 
+// Nothing is changed about a pair during an update, nor while the timer may
+// still be in update mode, where it could not forget it. One that is off says
+// so no more, and that ends after the time it would have left by itself.
+static void testPairsWait() {
+    Timer t(3500, otherImage(0x52));
+    Air a(t);
+    loadAndStart(a);
+    toStep(a, Step::Send);
+    CHECK(has(a.api("POST", "do=find", "/api/pair"), "an update is running"));
+    a.deaf = true;   // off for good
+    a.runUpdate(120000);
+    CHECK(a.updater.step() == Step::Failed);
+    a.run(1000);
+    CHECK(has(a.api("POST", "do=find", "/api/pair"), "still in update mode"));
+    a.run(ota::Device::kIdleMs);
+    CHECK(has(a.api("POST", "do=find", "/api/pair"), "\"ok\":true") && a.pairs.active());
+    CHECK(has(a.api("POST", "action=start"), "a timer is being paired"));
+    // The pieces of a whole image take longer than that, and the link itself
+    // hears nothing meanwhile: it counts from the update's end.
+    Timer t2(3550, otherImage(0x54));
+    Air b(t2);
+    loadAndStart(b);
+    toStep(b, Step::Send);
+    b.deaf = true;
+    b.now += ota::Device::kIdleMs + 10000;
+    b.runUpdate(120000);
+    CHECK(b.updater.step() == Step::Failed && has(b.api("POST", "do=find", "/api/pair"), "still in update mode"));
+}
+
+// The link follows another timer: nothing of the one before goes on.
+static void testAnotherTimer() {
+    for (bool held : {false, true}) {
+        Timer t(3600, otherImage(0x53));
+        Air a(t);
+        loadAndStart(a);
+        toStep(a, Step::Send);
+        if (held) {
+            a.deaf = true;
+            a.runUpdate(120000);
+            a.deaf = false;
+            a.run(5000);
+            CHECK(has(a.api("GET", ""), "\"resumable\":true"));
+        }
+        a.link.unpair();
+        a.run(5);
+        CHECK(a.updater.step() == Step::Failed && has(a.api("GET", ""), "\"resumable\":false") && !a.link.otaKnown());
+        if (!held) CHECK(strstr(a.updater.error(), "another timer"));
+    }
+}
+
 // The base station's own image next to the timer's update, as main.cpp does
 // it: it comes in from a step on for ms, then waits its turn. The base
 // station's flash is busy meanwhile. What became of it, and when.
@@ -1111,32 +1259,39 @@ int main() {
     oldImage = load("old.bin");
     newImage = load("new.bin");
     package = load("update.c5u");
-    testDeltaUpdate(0);
-    testDeltaUpdate(25);
-    testFullUpdate();
-    testPiecePace();
-    testFastDropsMidway();
-    testNoFastLink();
-    testTimerSilentMidway();
-    testStartAfterStall();
-    testRolledBack();
-    testRefusals();
-    testCancel();
-    testKeptAfterStop();
-    testLogKept();
-    testGapInAnyStep();
-    testLastAckLost();
-    testTimerRestarts();
-    testGoesOn();
-    testStationRestarts();
-    testHoldEndsForRace();
-    testModemRestartsInFast();
-    testCommandsRefusedDuringUpdate();
-    testOnePartPackage();
-    testOwnImageBeside();
-    testOwnImageDropped();
-    testOwnImageRefused();
-    testPowerLostWhileWaiting();
+    for (bool p : {false, true}) {
+        paired = p;
+        testDeltaUpdate(0);
+        testDeltaUpdate(25);
+        testFullUpdate();
+        testPiecePace();
+        testFastDropsMidway();
+        testNoFastLink();
+        testTimerSilentMidway();
+        testStartAfterStall();
+        testRolledBack();
+        testRefusals();
+        testCancel();
+        testKeptAfterStop();
+        testLogKept();
+        testGapInAnyStep();
+        testLastAckLost();
+        testRestartAnswerLost();
+        testTimerRestarts();
+        testGoesOn();
+        testStationRestarts();
+        testHoldEndsForRace();
+        testModemRestartsInFast();
+        testCommandsRefusedDuringUpdate();
+        testOnePartPackage();
+        testPairsWait();
+        testAnotherTimer();
+        testOwnImageBeside();
+        testOwnImageDropped();
+        testOwnImageRefused();
+        testPowerLostWhileWaiting();
+        if (fails) return printf("test_ota_link: %d failed, paired %d\n", fails, p), 1;
+    }
     printf("test_ota_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

@@ -94,6 +94,14 @@ public:
     bool received(const uint8_t* data, size_t n, uint32_t nowMs);
     // The modulation the modem should run, and the one it confirmed.
     const air::Modulation& modemWanted() const { return want_; }
+    // The timer has left its pair's channel for everybody's, as far as this
+    // one knows (pairs.h): from its restart into update mode until it keeps
+    // the new image. The reply that said it restarts may be lost: silence
+    // after it was told to counts too.
+    bool away(uint32_t nowMs) const;
+    // It may have moved without this one hearing of it: during an update, and
+    // for a while after one ended.
+    bool moving(uint32_t nowMs) const { return tookPart_ && nowMs - partMs_ < kMovingMs; }
     void modemConfigured(const air::Modulation& m) { modemHas_ = m; }
 
     // The log of the last update, to be kept across restarts: its lines,
@@ -154,14 +162,21 @@ private:
     uint32_t repliesAtAsk_ = 0;
     bool asked_ = false;
     uint16_t bootAtStep_ = 0;
+    static constexpr unsigned kGonePolls = 3;
+    bool gone_ = false;          // Step::Restart: silent since it was told to
     uint16_t updateBoot_ = 0;    // the timer's boot in update mode
+    unsigned timerNo_ = 0;       // Link::timerNo() of all that follows
     uint16_t peekedBoot_ = 0;    // peekTimer: the timer's boot asked about, when, how often
     uint32_t peekMs_ = 0;
     unsigned peeks_ = 0;
     uint8_t oldId_[ota::kIdBytes] = {};
     bool aborted_ = false;
+    static constexpr uint32_t kMovingMs = 30000;
+    bool tookPart_ = false;      // active or held, last at partMs_
+    uint32_t partMs_ = 0;
     bool held_ = false;          // the timer waits in update mode, for the part heldRaw_ is of, since heldMs_
     uint32_t heldMs_ = 0;
+    uint32_t failedMs_ = 0;
     uint8_t heldRaw_[ota::kManifestBytes] = {};
     uint16_t nextAtFallback_ = 0;
     bool abortOwed_ = false;     // the timer has not shown yet that it took the abort

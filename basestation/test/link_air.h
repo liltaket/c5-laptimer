@@ -25,6 +25,7 @@ struct Timer {
     int restarts = 0;
     bool knowsRestart = true, stuckSeats = false;
     bool older = false;           // answers as a timer from before the race session
+    bool sendsAll = false;        // from before kCmdGetOlder
     detect::Detector detector;    // the timer's own pass finder, as timing.cpp runs it
     int detectReads = 0;
     int findReads = 0;
@@ -43,6 +44,7 @@ struct Timer {
         gate::Poll q;
         if (!lorapkt::decode(data, n, pkt) || !gate::decodePoll(pkt, q) || q.net != station.net()) return 0;
         state.pollsHeard = ++heard;
+        if (sendsAll && !q.boot) q.ack = 0;
         state.pollSnrQ = 6;   // 1.5 dB
         bool racing = state.race != gate::kRaceStopped;
         const uint32_t raceFromMs = racing ? state.raceStartMs : lapRFFromMs;
@@ -110,13 +112,14 @@ struct Timer {
         state.session.changes = session.changes();
         state.session.id = session.id();
         size_t m = station.reply(q, state, 1, out, sx::kMaxPayload);
-        if (!older || !m) return m;
+        if (!(older || sendsAll) || !m) return m;
         // A timer from before: its status ends before the race part (7 bytes),
         // the battery percent (1) and what came after (4), and it has no race replies.
         lorapkt::Packet r;
         lorapkt::decode(out, m, r);
-        if (r.type == lorapkt::kTypeGateRace) return 0;
-        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 12);
+        if (r.type == lorapkt::kTypeGateStatus) --r.len;   // before what the timer can
+        if (older && r.type == lorapkt::kTypeGateRace) return 0;
+        if (older && r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 12);
         return lorapkt::encode(r.type, r.seq, r.body, r.len, out, sx::kMaxPayload);
     }
 };

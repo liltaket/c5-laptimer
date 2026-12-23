@@ -29,12 +29,14 @@
 #include "freertos/task.h"
 #include "hwapi.h"
 #include "leds.h"
+#include "lora.h"
 #include "lwip/sockets.h"
 #include "ntp.h"
 #include "power.h"
 #include "restart.h"
 #include "saving.h"
 #include "timing.h"
+#include "web_handler.h"
 
 namespace eth {
 namespace {
@@ -508,14 +510,6 @@ esp_err_t upload(httpd_req_t* req) {
     return sent;
 }
 
-void addPage(httpd_handle_t server, const char* uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*)) {
-    httpd_uri_t u = {};
-    u.uri = uri;
-    u.method = method;
-    u.handler = handler;
-    if (httpd_register_uri_handler(server, &u) != ESP_OK) ESP_LOGE(kTag, "cannot register %s", uri);
-}
-
 // The W5500 and its driver, up to esp_eth_start. After a failure everything
 // made here is gone again, or (only esp_eth_start failed) kept for the next try.
 bool startDriver() {
@@ -569,10 +563,10 @@ bool startServer() {
         ESP_LOGE(kTag, "web server did not start: %s", esp_err_to_name(e));
         return false;
     }
-    addPage(server, "/status", HTTP_GET, statusPage);
-    addPage(server, "/log", HTTP_GET, logPage);
-    addPage(server, "/update", HTTP_GET, updatePage);
-    addPage(server, "/update", HTTP_POST, upload);
+    webhandler::add(server, "/status", HTTP_GET, statusPage);
+    webhandler::add(server, "/log", HTTP_GET, logPage);
+    webhandler::add(server, "/update", HTTP_GET, updatePage);
+    webhandler::add(server, "/update", HTTP_POST, upload);
     webui::begin(server);
     return true;
 }

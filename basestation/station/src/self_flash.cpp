@@ -131,6 +131,8 @@ const char* uploadError() { return error; }
 
 bool restarting() { return restartDue; }
 
+bool mayGoBack() { return onTrial; }
+
 void describe(bool waits, char* out, size_t cap) {
     const esp_app_desc_t* d = esp_app_get_description();
     char id[17];

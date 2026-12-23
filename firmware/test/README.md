@@ -25,6 +25,11 @@ it on every push.
 | `test_lora.cpp` | SX1281 driver against a simulated chip, LoRa packet header (`sx1281.cpp`, `lora_packet.cpp`) |
 | `test_lora_task.cpp` | the LoRa task: commands refused with the reason, a chip that stops receiving, update mode without a radio (`lora.cpp`, with `esp_idf_stub.h` for ESP-IDF) |
 | `test_gate_link.cpp` | the gate link: polls, pass acks and resends, commands once (`gate_link.cpp`) |
+| `test_seal.cpp` | the tags on a pair's packets: sessions, repeated and changed packets (`seal.cpp`) |
+| `test_pairing.cpp` | the key exchange, with packets lost, changed and somebody in between (`pairing.cpp`) |
+| `test_keeper.cpp` | what a timer hears without an owner, with one, lent and with a damaged record, when it can be paired, and how a pair or a loan ends; random numbers; a POST's origin (`keeper.cpp`, `pair_record.cpp`, `rng.cpp`, `origin.h`) |
+| `test_pair_store.cpp` | the stored pairs at both ends when the storage fails, and the seed of the random numbers (`pair_esp.cpp`, `../basestation/station/src/pair_store.cpp`, `rng.cpp`) |
+| `test_pair_page.cpp` | `/api/pair` on the timer, and that a POST from another site's page is refused (`pair_api.cpp`, `web_handler.cpp`, with `http_stub.h` for ESP-IDF) |
 | `test_gps.cpp` | NMEA parsing, the timer clock against the time pulse, UBX frames and the receiver setup (`gps_nmea.cpp`, `gps_ubx.cpp`) |
 | `test_power.cpp` | charger readings and the low-battery cut-off (`power_logic.cpp`) |
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |

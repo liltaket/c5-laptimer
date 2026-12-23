@@ -18,15 +18,20 @@ constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and millise
 constexpr size_t kBatPctBytes = 1;
 constexpr size_t kRefusedBytes = 3;   // the refused command's number, why, health
 constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08, kUtcNtp = 0x10;   // health
+constexpr unsigned kNeighbourShift = 5;
+constexpr size_t kCommonOnAir = lorapkt::kHeader + 2;   // the net, in every packet
 constexpr size_t kDetectSumBytes = 1;
+constexpr uint8_t kGivesOlder = 0x01;   // can
+constexpr size_t kCanBytes = 1;
 constexpr size_t kStatusBody =
     kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
-    kRefusedBytes + kDetectSumBytes;
+    kRefusedBytes + kDetectSumBytes + kCanBytes;
 static_assert(lorapkt::kHeader + kStatusBody == gate::kStatusBytes, "the status as the header says");
 constexpr size_t kDetectSeatBytes = 7;
 constexpr size_t kDetectBody = kCommon + 2 + 3 + kSlotsPerReply * kDetectSeatBytes;
 constexpr size_t kFindBody = kCommon + 4 + 2 * 3;
-constexpr size_t kRefusedStatusBytes = kStatusBody - kDetectSumBytes;          // before detectSum
+constexpr size_t kDetectStatusBytes = kStatusBody - kCanBytes;                 // before what it can
+constexpr size_t kRefusedStatusBytes = kDetectStatusBytes - kDetectSumBytes;   // before detectSum
 constexpr size_t kBatPctStatusBytes = kRefusedStatusBytes - kRefusedBytes;     // before the refused command
 constexpr size_t kRaceStatusEnd = kBatPctStatusBytes - kBatPctBytes;           // before the battery percent
 constexpr size_t kSavingStatusBytes = kRaceStatusEnd - kRaceStatusBytes;   // before the race part
@@ -44,6 +49,7 @@ static_assert(lorapkt::kHeader + kRaceHeaderBody <= kLongestReply && lorapkt::kH
 static_assert(racelogic::kRounds <= 255, "round indexes fit a byte");
 static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
 static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
+static_assert(lorapkt::kHeader + kCommon + 1 + kSlotsPerReply * kSlotBytes == kSlotsBytes);
 static_assert(kStatusBody <= lorapkt::kMaxBody, "status fits one packet");
 static_assert(lorapkt::kHeader + kCommon + 1 + kPassesPerReply * kPassBytes <= kLongestReply &&
                   lorapkt::kHeader + kStatusBody <= kLongestReply &&
@@ -350,8 +356,17 @@ const char* refusalText(Refusal r) {
     case Refusal::Failed: return "it did not work, try again";
     case Refusal::AnotherRound: return "another round has started since";
     case Refusal::NotTuned: return "its pass detection is not in mode tuned";
+    case Refusal::Borrowed: return "it is borrowed: only its owner may";
     }
     return "for a reason this base station does not know";
+}
+
+bool asksOlder(const Poll& p) { return p.cmd == kCmdGetSlots && !p.cmdSeq; }
+void askOlder(Poll& p) {
+    p.net = kDefaultNet;
+    p.boot = 0xFFFF;   // no start of its: it confirms no passes
+    p.cmd = kCmdGetSlots;
+    p.argLen = 1;   // from seat 0
 }
 
 size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap) {
@@ -365,6 +380,18 @@ size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap) {
     o.u8(p.cmd);
     memcpy(body + o.n, p.args, p.argLen);
     return lorapkt::encode(lorapkt::kTypeGatePoll, seq, body, o.n + p.argLen, out, cap);
+}
+
+size_t encodeLent(uint16_t net, uint16_t boot, uint8_t race, const char* to, uint16_t seq, uint8_t* out, size_t cap) {
+    uint8_t body[kCommon + kLentName];
+    Out o{body};
+    o.u16(net);
+    o.u16(boot);
+    o.u8(0);
+    o.u8(race);
+    const size_t n = strnlen(to, kLentName);
+    memcpy(body + o.n, to, n);
+    return lorapkt::encode(lorapkt::kTypeGateLent, seq, body, o.n + n, out, cap);
 }
 
 bool decodePoll(const lorapkt::Packet& in, Poll& out) {
@@ -435,8 +462,10 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.resting = health & kResting;
             out.olderKept = health & kOlderKept;
             out.utcNtp = health & kUtcNtp;
+            out.neighbours = health >> kNeighbourShift;
         }
-        if (in.len >= kStatusBody) out.detectSum = i.u8();   // trailing bytes from newer timers are ignored
+        if (in.len >= kDetectStatusBytes) out.detectSum = i.u8();
+        if (in.len >= kStatusBody) out.givesOlder = i.u8() & kGivesOlder;   // trailing bytes from newer timers are ignored
         return true;
     case lorapkt::kTypeGateRace:
         if (in.len < kCommon + 2) return false;
@@ -490,9 +519,14 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     }
     case lorapkt::kTypeGateIdle:
         return in.len == kCommon;
+    case lorapkt::kTypeGateLent:
+        if (in.len > kCommon + kLentName) return false;
+        memcpy(out.lentTo, in.body + kCommon, in.len - kCommon);
+        return true;
     case lorapkt::kTypeGateOta:
         return ota::decodeInfo(in.body + kCommon, in.len - kCommon, out.ota);
     case lorapkt::kTypeGatePasses:
+    case lorapkt::kTypeGateOlder:
         out.count = i.u8();
         if (out.count > kPassesPerReply || in.len != kCommon + 1 + out.count * kPassBytes) return false;
         for (unsigned k = 0; k < out.count; ++k) {
@@ -614,10 +648,39 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
     p.peak = peak;
 }
 
+uint16_t netOnAir(const uint8_t* air, size_t n) {
+    if (n < kCommonOnAir || air[0] != lorapkt::kMagic || air[2] < lorapkt::kTypeGatePoll || air[2] >= lorapkt::kTypePairFind) return 0;
+    const uint16_t net = (uint16_t)(air[lorapkt::kHeader] | air[lorapkt::kHeader + 1] << 8);
+    lorapkt::Packet p;
+    Poll q;
+    if (net == kDefaultNet && lorapkt::decode(air, n, p) && decodePoll(p, q) && asksOlder(q)) return 0;
+    return net;
+}
+
+void Station::overhear(const uint8_t* air, size_t n, uint32_t nowMs) {
+    const uint16_t net = netOnAir(air, n);
+    if (!net) return;
+    auto* at = &others_[0];
+    for (auto& o : others_) {
+        if (o.net == net) {
+            at = &o;
+            break;
+        }
+        if (at->net && (!o.net || nowMs - o.ms > nowMs - at->ms)) at = &o;
+    }
+    *at = {net, nowMs};
+}
+
 bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
     if (!p.boot) {   // just started: what it confirmed before is still in kept_
-        first_ = (uint16_t)(next_ - (full_ ? kKept : next_ - 1u));
-        olderKept_ = false;
+        first_ = oldest();
+        if (p.ack == kNewestFirst) {
+            uint16_t back = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
+            const uint16_t unsent = (uint16_t)(next_ - 1 - confirmed_);
+            if (unsent > back) back = unsent < waiting() ? unsent : waiting();
+            first_ = (uint16_t)(next_ - back);
+        }
+        olderKept_ = first_ != oldest();
         // The last one before the race goes along: it shows that none of the race is missing.
         auto before = [&](uint16_t id) { return (int32_t)(kept_[id % kKept].ms - *raceFromMs) < 0; };
         while (raceFromMs && waiting() > 1 && (int16_t)(confirmed_ - first_) > 0 && before(first_) &&
@@ -634,15 +697,16 @@ bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
             if ((int16_t)(first_ - 1 - confirmed_) > 0) confirmed_ = (uint16_t)(first_ - 1);
         }
     }
-    // A start sent before this boot was heard is not for it: a base station
-    // that still wants it sends it again, now naming this boot.
-    if (p.cmd == kCmdRaceStart && p.boot && p.boot != boot_) return false;
+    // A start or a restart sent before this boot was heard is not for it: a
+    // base station that still wants it sends it again, now naming this boot.
+    if ((p.cmd == kCmdRaceStart || p.cmd == kCmdRestart) && p.boot && p.boot != boot_) return false;
     return p.cmd != kCmdNone && p.cmdSeq != 0 && p.cmdSeq != cmdAck_;
 }
 
 bool Station::answers(const Poll& p, const State& s) const {
     if (p.cmd == kCmdGetSlots) return s.slotsCurrent;
     if (p.cmd == kCmdGetDetect && !s.detectCurrent) return false;
+    if (p.cmd == kCmdGetOlder) return !waiting() && !statusLeft_;
     return (p.cmd != kCmdGetRace && p.cmd != kCmdGetDetect && p.cmd != kCmdGetFind) || !waiting() || again();
 }
 
@@ -653,6 +717,17 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     o.u16(boot_);
     o.u8(cmdAck_);
     o.u8(s.race);
+    auto writePasses = [&](uint16_t from, unsigned n) {
+        if (n > kPassesPerReply) n = kPassesPerReply;
+        o.u8((uint8_t)n);
+        for (unsigned k = 0; k < n; ++k) {
+            const Pass& ps = kept_[(uint16_t)(from + k) % kKept];
+            o.u16(ps.id);
+            o.u8(ps.seat);
+            o.u32(ps.ms);
+            o.u16(ps.peak);
+        }
+    };
     uint8_t type;
     uint8_t first = 0;
     uint8_t sum = s.slotsCurrent ? seatsSum(s.slots) : 0;
@@ -672,6 +747,9 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     if (s.resting) now.health |= kResting;
     if (olderKept_) now.health |= kOlderKept;
     if (s.utcNtp) now.health |= kUtcNtp;
+    unsigned neighbours = 0;
+    for (const auto& o : others_) neighbours += o.net && s.nowMs - o.ms < kNeighbourMs;
+    now.health |= (uint8_t)(neighbours << kNeighbourShift);
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
     if (otaCmd(p.cmd)) {
@@ -691,15 +769,13 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         }
     } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || p.cmd == kCmdGetDetect || p.cmd == kCmdGetFind || statusLeft_))) {
         type = lorapkt::kTypeGatePasses;
-        unsigned n = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
-        o.u8((uint8_t)n);
-        for (unsigned k = 0; k < n; ++k) {
-            const Pass& ps = kept_[(uint16_t)(first_ + k) % kKept];
-            o.u16(ps.id);
-            o.u8(ps.seat);
-            o.u32(ps.ms);
-            o.u16(ps.peak);
-        }
+        writePasses(first_, waiting());
+    } else if (p.cmd == kCmdGetOlder && p.argLen == 2 && !statusLeft_) {
+        type = lorapkt::kTypeGateOlder;
+        const uint16_t before = (uint16_t)(p.args[0] | p.args[1] << 8), held = (uint16_t)(before - oldest());
+        // One outside the passes held: it has none before it either.
+        const unsigned n = held > (uint16_t)(next_ - oldest()) ? 0 : held < kPassesPerReply ? held : kPassesPerReply;
+        writePasses((uint16_t)(before - n), n);
     } else if (p.cmd == kCmdGetDetect && s.detectCurrent && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
                (first = p.args[0]) < kSeats) {
         type = lorapkt::kTypeGateDetect;
@@ -758,6 +834,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)refused_);
         o.u8(now.health);
         o.u8(now.detectSum);
+        o.u8(kGivesOlder);
     } else {
         type = lorapkt::kTypeGateIdle;
     }

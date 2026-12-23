@@ -1,0 +1,560 @@
+// The timer's side of being paired (src/keeper.cpp) with what it stores, the
+// random numbers under it, and where a request to a page may come from.
+#include <stdio.h>
+#include <string.h>
+
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "gate_link.h"
+#include "keeper.h"
+#include "origin.h"
+#include "rng.h"
+
+using pairing::Base;
+using pairing::Keeper;
+using pairing::No;
+using pairing::Slot;
+
+static int checks = 0, fails = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+using Bytes = std::vector<uint8_t>;
+
+struct Memory : pairing::Store {
+    struct Place {
+        Bytes record;
+        std::string name;
+        bool kept = false;
+        Keeper::Stored stored() const { return {record.data(), record.size(), name.c_str(), kept}; }
+    } owner, borrower;
+    bool full = false;
+    int writes = 0;
+    Place& at(Slot s) { return s == Slot::Owner ? owner : borrower; }
+    bool save(Slot s, const uint8_t* r, size_t n) override {
+        if (full) return false;
+        at(s) = Place();
+        at(s).record.assign(r, r + n), ++writes;
+        return true;
+    }
+    bool saveName(Slot s, const char* name) override { return full ? false : (at(s).name = name, true); }
+    bool keep() override { return full ? false : (owner.kept = true); }
+    bool erase(Slot s) override { return full ? false : (at(s) = Place(), true); }
+};
+
+static uint32_t now = 1000;
+
+static Bytes say(Keeper& k, const uint8_t* d, size_t n, No no = No::None) {   // what the timer sends back
+    uint8_t out[sx::kMaxPayload];
+    size_t m;
+    const Keeper::Got got = n ? k.open(d, n, out, &m, no, false, now) : Keeper::Got::Nothing;
+    if (got == Keeper::Got::Send) return Bytes(out, out + m);
+    m = k.send(now + 10, out, sizeof out);
+    return Bytes(out, out + m);
+}
+
+// An exchange up to the row; false if the timer does not take part.
+static bool toRow(Keeper& k, Base& b, uint32_t id, No no = No::None) {
+    now += pairing::kEveryMs;
+    b.start(id, now);
+    for (int i = 0; i < 4 && b.state() == Base::State::Exchanging; ++i) {
+        uint8_t out[sx::kMaxPayload];
+        size_t n = b.poll(now, out, sizeof out);
+        b.sendDone(now);
+        Bytes back = say(k, out, n, no);
+        now += 300;
+        lorapkt::Packet p;
+        if (lorapkt::decode(back.data(), back.size(), p)) b.received(p, 0, now);
+    }
+    return b.state() == Base::State::Row;
+}
+static bool add(Keeper& k, Base& b, uint32_t id, uint8_t channel, No no = No::None) {
+    uint8_t out[sx::kMaxPayload];
+    now += pairing::kTurnMs;
+    if (!b.add(channel, now)) {   // the row is over: said again
+        const seal::Pair p = b.pair();
+        b.resume(p, id, channel, now);
+    }
+    size_t n = b.poll(now, out, sizeof out);
+    b.sendDone(now);
+    Bytes back = say(k, out, n, no);
+    now += 300;
+    lorapkt::Packet p;
+    if (lorapkt::decode(back.data(), back.size(), p)) b.received(p, 0, now);
+    return b.state() == Base::State::Added;
+}
+
+static Bytes poll() {
+    gate::Poll q;
+    q.net = gate::kDefaultNet;
+    uint8_t out[sx::kMaxPayload];
+    size_t n = gate::encodePoll(q, 0, out, sizeof out);
+    return Bytes(out, out + n);
+}
+static bool takes(Keeper& k, const Bytes& d) {
+    uint8_t out[sx::kMaxPayload];
+    size_t m;
+    return k.open(d.data(), d.size(), out, &m, No::None, false, now) == Keeper::Got::Packet;
+}
+// The next packet of a base station, and what comes back to it.
+struct Station {
+    seal::Base end{gate::kDefaultNet};
+    Bytes last;
+    explicit Station(const seal::Pair& p) { end.pair(p, rng::fill); }
+    Bytes hello() {
+        uint8_t out[sx::kMaxPayload];
+        size_t n = end.hello(out, sizeof out);
+        return Bytes(out, out + n);
+    }
+    seal::Base::Got takes(const Bytes& back) {
+        uint8_t in[sx::kMaxPayload];
+        size_t m;
+        return end.open(back.data(), back.size(), in, &m);
+    }
+    bool begins(Keeper& k) {
+        const Bytes h = hello();
+        return takes(say(k, h.data(), h.size())) == seal::Base::Got::Session;
+    }
+    Bytes polls() {
+        uint8_t out[sx::kMaxPayload];
+        const Bytes q = poll();
+        size_t n = end.close(q.data(), q.size(), out, sizeof out);
+        return last = Bytes(out, out + n);
+    }
+};
+// Whether a base station with that pair can talk to it.
+static bool talks(Keeper& k, const seal::Pair& pair) {
+    Station s(pair);
+    return s.begins(k) && takes(k, s.polls());
+}
+constexpr uint32_t kId = 0xA1B2C3D4;
+struct Fresh {   // a timer, with what is stored
+    Memory store;
+    std::unique_ptr<Keeper> own;
+    Keeper* operator->() { return own.get(); }
+    Keeper& operator*() { return *own; }
+    Fresh() { start(); }
+    void start() {
+        own.reset(new Keeper(kId, gate::kDefaultNet, rng::fill, store));
+        own->begin(store.owner.stored(), store.borrower.stored());
+    }
+    seal::Pair paired(uint8_t channel = 2) {
+        Base b(rng::fill);
+        now += pairing::kUnseenMs;
+        CHECK(toRow(*own, b, kId) && add(*own, b, kId, channel));
+        return b.pair();
+    }
+    seal::Pair borrowed(uint8_t channel = 2) {
+        own->openUp(now + pairing::kUnseenMs);
+        return paired(channel);
+    }
+};
+// What a search finds of it.
+static pairing::Found found(Keeper& k, No no = No::None) {
+    Base s(rng::fill);
+    now += pairing::kHereMs;
+    s.find(now);
+    uint8_t out[sx::kMaxPayload];
+    size_t n = s.poll(now, out, sizeof out);
+    k.open(out, n, out, &n, no, false, now);
+    now += 2000;
+    n = k.send(now, out, sizeof out);
+    lorapkt::Packet p;
+    if (lorapkt::decode(out, n, p)) s.received(p, 0, now);
+    return s.found() ? s.at(0) : pairing::Found();
+}
+
+static void whole() {
+    Fresh f;
+    Memory& store = f.store;
+    CHECK(f->is() == Keeper::Is::Unowned && !f->paired() && takes(*f, poll()) && f->channel(false, now) == 0 && f->look(now) == Keeper::Look::None);
+    CHECK(!found(*f).owned && found(*f).no == No::None && found(*f, No::Round).no == No::Round);
+    CHECK(!f->keep() && !f->mayRemove() && !f->remove());
+    Base b(rng::fill);
+    CHECK(!toRow(*f, b, kId, No::Dark) && b.refusal() == No::Dark);
+    CHECK(toRow(*f, b, kId) && f->look(now) == Keeper::Look::Row && f->row() == b.row() && b.rowLeftMs(now) > 19000 && b.rowLeftMs(now) <= pairing::kRowMs);
+    // The storage refuses, then takes it; without a cable by then.
+    store.full = true;
+    CHECK(!add(*f, b, kId, 2, No::Dark) && f->is() == Keeper::Is::Unowned && b.refusal() == No::Storage && takes(*f, poll()) && !f->made());
+    store.full = false;
+    CHECK(add(*f, b, kId, 2, No::Dark) && f->is() == Keeper::Is::Owned && store.writes == 1 && f->made() == 1);
+    const seal::Pair first = b.pair();
+    CHECK(f->channel(false, now) == 2 && f->channel(true, now) == 0 && f->look(now) == Keeper::Look::None && !f->lent());
+    CHECK(!takes(*f, poll()) && talks(*f, first));
+    CHECK(add(*f, b, kId, 2) && store.writes == 1);    // again, the answer lost: said, not stored again
+    CHECK(!add(*f, b, kId, 3) && f->channel(false, now) == 2 && store.writes == 1);   // a pair has one channel
+
+    // Its owner's name goes to those who search, not in a round.
+    CHECK(!f->setName("a\"b") && !f->setName("a&b") && !f->setName("1234567890123456789012345") && f->setName("Kim"));
+    CHECK(found(*f).no == No::Paired && found(*f).owned && !strcmp(found(*f, No::Dark).owner, "Kim") && !found(*f, No::Round).id);
+
+    // After a start the same; the record of another timer, or a damaged one, closes it.
+    f.start();
+    CHECK(f->is() == Keeper::Is::Owned && f->channel(false, now) == 2 && talks(*f, first) && !takes(*f, poll()) && !strcmp(f->owner(), "Kim"));
+    Keeper another(kId + 1, gate::kDefaultNet, rng::fill, store);
+    another.begin(store.owner.stored(), store.borrower.stored());
+    CHECK(another.is() == Keeper::Is::Damaged);
+    for (size_t i = 0; i < store.owner.record.size(); ++i) {
+        Memory::Place bad = store.owner;
+        bad.record[i] ^= 0x40;
+        Memory none;
+        Keeper c(kId, gate::kDefaultNet, rng::fill, none);
+        c.begin(bad.stored(), {});
+        CHECK(c.is() == Keeper::Is::Damaged && !takes(c, poll()) && !talks(c, first) && c.mayRemove());
+        Keeper::Stored part = store.owner.stored();
+        part.n = i ? i : 1;
+        Keeper d(kId, gate::kDefaultNet, rng::fill, none);
+        d.begin(part, {});
+        CHECK(d.is() == Keeper::Is::Damaged);
+    }
+    // Damaged: nobody pairs until its page removes it, also a kept one: no
+    // base station can.
+    Fresh d;
+    d.store.owner.record.assign(5, 1), d.store.owner.kept = true;
+    d.start();
+    CHECK(d->is() == Keeper::Is::Damaged && !toRow(*d, b, kId) && b.refusal() == No::Paired && d->mayRemove() && !d->keep());
+    CHECK(d->remove() && toRow(*d, b, kId) && add(*d, b, kId, 1) && d->is() == Keeper::Is::Owned && !d->kept());
+}
+
+// Whoever has the timer opens it on its page, for one pairing: they borrow it.
+static void opened() {
+    Base b(rng::fill);
+    Fresh f;
+    const seal::Pair owner = f.paired(1);
+    CHECK(f->setName("Kim") && !toRow(*f, b, kId) && b.refusal() == No::Paired);
+    f->openUp(now);
+    CHECK(f->openLeftMs(now) == pairing::kOpenMs && f->look(now) == Keeper::Look::Open && f->channel(false, now) == 0 && talks(*f, owner));
+    const pairing::Found seen = found(*f, No::Dark);   // the page shows the row: the lights may be dark
+    CHECK(seen.owned && seen.no == No::None && !strcmp(seen.owner, "Kim") && found(*f, No::Round).no == No::Round);
+    f->shut();
+    CHECK(!f->openLeftMs(now) && f->channel(false, now) == 1 && !toRow(*f, b, kId, No::Dark) && b.refusal() == No::Paired);
+    // The last moment: an exchange begun counts after the end too.
+    f->openUp(now);
+    now += pairing::kOpenMs - pairing::kEveryMs - 5000;
+    CHECK(toRow(*f, b, kId, No::Dark) && b.rowLeftMs(now) > 59000);
+    now += 30000;
+    say(*f, nullptr, 0);
+    CHECK(!f->openLeftMs(now) && f->rowLeftMs(now) && f->look(now) == Keeper::Look::Row && f->channel(false, now) == 0 && add(*f, b, kId, 2, No::Dark));
+    CHECK(f->channel(false, now + pairing::kCallMs) != 0 && f->lent() && f->is() == Keeper::Is::Owned && f->made() == 2 && !f->openLeftMs(now) && !strcmp(f->owner(), "Kim") && !*f->borrower());
+    CHECK(talks(*f, b.pair()) && f.store.owner.record.size() && f.store.borrower.record.size());
+    // Once: the next has to be opened for again, and takes the place of the one before.
+    Base c(rng::fill);
+    CHECK(!toRow(*f, c, kId) && c.refusal() == No::Paired);
+    now += pairing::kOpenMs;
+    CHECK(!toRow(*f, c, kId) && c.refusal() == No::Paired);
+    CHECK(f->setName("Alex") && !strcmp(f->borrower(), "Alex") && !strcmp(f->owner(), "Kim"));
+    const seal::Pair next = f.borrowed(3);
+    CHECK(f->lent() && talks(*f, next) && !talks(*f, b.pair()) && !*f->borrower() && f.store.borrower.name.empty());
+    CHECK(!strcmp(found(*f).owner, "Kim"));   // who may lend it
+    f.start();
+    CHECK(f->lent() && talks(*f, next) && !strcmp(f->owner(), "Kim"));   // a start ends no loan
+    // Nobody's: the first is its owner, opened or not, and never a borrower.
+    Fresh g;
+    g.borrowed();
+    CHECK(g->is() == Keeper::Is::Owned && !g->lent());
+    // An owner that cannot be read is in nobody's way who has the timer.
+    Fresh d;
+    d.store.owner.record.assign(5, 1);
+    d.start();
+    const seal::Pair guest = d.borrowed();
+    CHECK(d->is() == Keeper::Is::Damaged && d->lent() && d->paired() && talks(*d, guest) && !takes(*d, poll()) && d.store.owner.record.size() == 5);
+    // A borrower without an owner, whom nobody could take it back from.
+    Fresh h;
+    h.store.borrower = f.store.borrower;
+    h.start();
+    CHECK(h->is() == Keeper::Is::Unowned && !h->lent() && takes(*h, poll()) && h.store.borrower.record.empty());
+    CHECK(f->takeBack() && talks(*f, owner));   // the owner's pair is as it was
+}
+
+// Lent: the borrower's packets as an owner's, the owner's only to be told
+// apart, on their own channel now and then.
+static void lending() {
+    Fresh f;
+    Station owner(f.paired(1));
+    CHECK(owner.begins(*f) && !(owner.end.said() & seal::kBorrowed) && takes(*f, owner.polls()));
+    Station guest(f.borrowed(3));
+    CHECK(guest.begins(*f) && (guest.end.said() & seal::kBorrowed) && takes(*f, guest.polls()));
+    uint8_t out[sx::kMaxPayload], in[sx::kMaxPayload];
+    size_t n;
+    auto calls = [&] {
+        const Bytes q = owner.polls();
+        return f->open(q.data(), q.size(), out, &n, No::None, false, now) == Keeper::Got::Call;
+    };
+    auto answers = [&](Station& to, Station& notTo) {
+        const Bytes a = poll();
+        const size_t size = f->close(a.data(), a.size(), out, sizeof out);
+        return notTo.end.open(out, size, in, &n) != seal::Base::Got::Packet && to.end.open(out, size, in, &n) == seal::Base::Got::Packet;
+    };
+    CHECK(owner.begins(*f) && calls() && answers(owner, guest));
+    CHECK(takes(*f, guest.polls()) && answers(guest, owner));
+    CHECK(!takes(*f, poll()));
+    // Where it listens: a moment at the owner's in kCallEveryMs, longer when called.
+    unsigned there = 0, longest = 0, run = 0;
+    for (unsigned i = 0; i < 100000; ++i, ++now) {
+        const uint8_t c = f->channel(false, now);
+        CHECK(c == 1 || c == 3);
+        run = c == 1 ? run + 1 : 0;
+        there += c == 1, longest = run > longest ? run : longest;
+    }
+    CHECK(there >= 9 * pairing::kCallMs && there <= 11 * pairing::kCallMs && longest <= pairing::kCallMs);
+    CHECK(f->channel(true, now) == 0);
+    longest = run = 0;
+    for (unsigned i = 0; i < 60000; ++i, ++now) {
+        run = f->channel(false, now) == 1 ? run + 1 : 0;
+        longest = run > longest ? run : longest;
+        if (run && i % 200 == 0) owner.begins(*f);   // and never a poll after it
+    }
+    CHECK(longest > pairing::kCallMs && longest <= pairing::kCallMs + pairing::kCallMoreMs);
+    // Its owner's number is open to all: a packet with it alone keeps nobody waiting.
+    there = 0;
+    for (unsigned i = 0; i < 100000; ++i, ++now) {
+        there += f->channel(false, now) == 1;
+        if (i % 100) continue;
+        for (uint8_t type : {lorapkt::kTypeHello, lorapkt::kTypeGatePoll}) {
+            Bytes junk = type == lorapkt::kTypeHello ? owner.hello() : owner.polls();
+            for (size_t k = 6; k < junk.size(); ++k) junk[k] ^= 0x55;
+            f->open(junk.data(), junk.size(), out, &n, No::None, false, now);
+        }
+    }
+    CHECK(there <= 11 * pairing::kCallMs);
+    // The first it does after a start: a borrower who starts it again and
+    // again does not keep its owner away.
+    f.start();   // its clock too
+    CHECK(f->channel(false, 500) == 1 && f->channel(false, 500 + pairing::kCallMs) == 3);
+    CHECK(owner.begins(*f) && guest.begins(*f));
+    while (f->channel(false, now) != 1) ++now;
+    CHECK(owner.begins(*f) && f->channel(false, now) == 1 && calls() && answers(owner, guest) && f->channel(false, now) == 3);   // told
+    // Taken back: not if the storage refuses.
+    f.store.full = true;
+    CHECK(!f->takeBack() && f->lent() && !f.store.borrower.record.empty());
+    f.store.full = false;
+    CHECK(owner.begins(*f) && calls() && f->takeBack() && !f->lent() && f->is() == Keeper::Is::Owned && f.store.borrower.record.empty());
+    CHECK(answers(owner, guest) && takes(*f, owner.polls()) && !takes(*f, guest.polls()) && !guest.begins(*f) && f->channel(false, now) == 1);
+    CHECK(f->takeBack());   // again: nothing to do
+    // Given back: the timer still says so, and then it is its owner's.
+    Station other(f.borrowed(3));
+    CHECK(other.begins(*f) && f->leave(now) && f.store.borrower.record.empty() && !f.store.owner.record.empty() && takes(*f, other.polls()) && answers(other, owner));
+    now += pairing::kLeaveMs, say(*f, nullptr, 0), now += 20;
+    CHECK(!f->lent() && f->channel(false, now) == 1 && !other.begins(*f) && owner.begins(*f) && takes(*f, owner.polls()));
+    // Taken back while it is given back.
+    Station last(f.borrowed(3));
+    CHECK(last.begins(*f) && f->leave(now) && f->takeBack() && !f->lent());
+    now += pairing::kLeaveMs, say(*f, nullptr, 0), now += 20;
+    CHECK(f->is() == Keeper::Is::Owned && owner.begins(*f));
+    // On one channel: always there.
+    f.borrowed(1);
+    CHECK(f->channel(false, now) == 1 && owner.begins(*f) && calls());
+}
+
+// Somebody else, also while the owner compares the colours.
+static void strangers() {
+    Fresh f;
+    Base owner(rng::fill), other(rng::fill);
+    CHECK(toRow(*f, owner, kId));
+    const pairing::Row row = f->row();
+    CHECK(!toRow(*f, other, kId) && other.refusal() == No::Busy && f->row() == row && f->look(now) == Keeper::Look::Row);
+    CHECK(add(*f, owner, kId, 3) && talks(*f, owner.pair()));
+    CHECK(!toRow(*f, other, kId) && other.refusal() == No::Paired);
+    // A row that ends without Add is shown as a try.
+    Fresh g;
+    g->openUp(now);
+    CHECK(toRow(*g, owner, kId));
+    now += pairing::kRowPageMs;
+    say(*g, nullptr, 0);
+    CHECK(g->look(now) == Keeper::Look::Open);   // the row is over on the page
+    now += pairing::kAddMoreMs;
+    say(*g, nullptr, 0);
+    CHECK(g->look(now) == Keeper::Look::Tried);
+    now += pairing::kTriedMs + 10;
+    say(*g, nullptr, 0);
+    CHECK(g->look(now) == Keeper::Look::Open && !g->made());
+}
+
+// A stranger's try makes the next wait. Whoever has the timer and opens it on
+// its page does not: they may try at once, once each time.
+static void openedAfterStranger() {
+    Fresh f;
+    f.paired();
+    f->openUp(now + pairing::kUnseenMs), now += pairing::kUnseenMs;
+    const auto starts = [&](Keeper& k) {   // a stranger's, and nothing after it
+        Base other(rng::fill);
+        uint8_t out[sx::kMaxPayload];
+        other.start(kId, now);
+        const size_t n = other.poll(now, out, sizeof out);
+        say(k, out, n);
+    };
+    starts(*f);
+    now += pairing::kExchangeMs + 10, say(*f, nullptr, 0), now += 20;
+    Base b(rng::fill);
+    now -= pairing::kEveryMs;
+    CHECK(!toRow(*f, b, kId) && b.refusal() == No::Soon);
+    f->openUp(now), now -= pairing::kEveryMs;
+    CHECK(toRow(*f, b, kId));
+    // While one goes on that has shown nothing yet.
+    Fresh g;
+    g.paired(), now += pairing::kUnseenMs, g->openUp(now), starts(*g);
+    g->openUp(now), now -= pairing::kEveryMs;
+    Base c(rng::fill);
+    CHECK(toRow(*g, c, kId));
+}
+
+// How an owner ends: on the timer's page until they are kept, and by their
+// own base station.
+static void ends() {
+    Fresh f;
+    const seal::Pair pair = f.paired();
+    CHECK(f->setName("Kim") && f->mayRemove());
+    f.store.full = true;
+    CHECK(!f->remove() && f->is() == Keeper::Is::Owned && talks(*f, pair) && !f->keep() && !f->kept());
+    f.store.full = false;
+    CHECK(f->remove() && f->is() == Keeper::Is::Unowned && f.store.owner.record.empty() && f.store.owner.name.empty() && !*f->owner());
+    CHECK(takes(*f, poll()) && f->channel(false, now) == 0 && !talks(*f, pair));
+    // With them the borrower.
+    f.paired(), f.borrowed();
+    CHECK(f->lent() && f->remove() && !f->lent() && !f->paired() && f.store.borrower.record.empty() && f.store.owner.record.empty());
+    // Kept, also after a start: not for the next owner.
+    Station own(f.paired());
+    CHECK(f->keep() && f->kept() && f->keep() && !f->mayRemove() && !f->remove() && f->is() == Keeper::Is::Owned);
+    f.start();
+    CHECK(f->kept() && !f->remove());
+    f.borrowed();
+    CHECK(f->kept() && !f->remove() && f->takeBack());
+    // Its own base station ends it: gone from the storage at once, or not at
+    // all; the pair still says so, also a second time, and then it is over.
+    CHECK(f->setName("Kim") && own.begins(*f));
+    f.store.full = true;
+    CHECK(!f->leave(now) && takes(*f, own.polls()) && !f.store.owner.record.empty());
+    f.store.full = false;
+    CHECK(f->leave(now) && f.store.owner.record.empty() && f.store.owner.name.empty() && !f->keep());
+    for (int i = 0; i < 3; ++i) {
+        CHECK(takes(*f, own.polls()) && f->leave(now) && !f->setName("Bo"));
+        const Bytes q = poll();   // any packet
+        uint8_t out[sx::kMaxPayload], in[sx::kMaxPayload];
+        size_t n = f->close(q.data(), q.size(), out, sizeof out);
+        CHECK(own.end.open(out, n, in, &n) == seal::Base::Got::Packet);
+        now += 1500, f->send(now, out, sizeof out);
+    }
+    CHECK(f->is() == Keeper::Is::Owned && f.store.owner.name.empty());
+    now += pairing::kLeaveMs, say(*f, nullptr, 0), now += 20;
+    CHECK(f->is() == Keeper::Is::Unowned && !*f->owner() && !f->leave(now) && !f->kept() && takes(*f, poll()));
+    // Somebody new meanwhile is its owner, though the page has it open.
+    Station gone(f.paired());
+    now += pairing::kUnseenMs;
+    CHECK(gone.begins(*f) && f->leave(now));
+    f->openUp(now);
+    Base b(rng::fill);
+    now -= pairing::kEveryMs;
+    CHECK(toRow(*f, b, kId));
+    CHECK(add(*f, b, kId, 1) && f->is() == Keeper::Is::Owned && !f->lent() && talks(*f, b.pair()) && !f->kept());
+    now += pairing::kLeaveMs, say(*f, nullptr, 0), now += 20;
+    CHECK(f->is() == Keeper::Is::Owned && talks(*f, b.pair()));
+}
+
+// A poll it missed, recorded by somebody, is worth nothing after a silence,
+// whatever they play to it meanwhile.
+static void recorded() {
+    for (bool hellos : {false, true}) {
+        Fresh f;
+        Station s(f.paired());
+        const Bytes h = s.hello();
+        CHECK(s.takes(say(*f, h.data(), h.size())) == seal::Base::Got::Session);
+        for (int i = 0; i < 20; ++i, now += pairing::kSessionMs - 1000) CHECK(takes(*f, s.polls()));
+        now -= pairing::kSessionMs - 1000;
+        const Bytes missed = s.polls();
+        {
+            Fresh g;   // in time it counts: the base station may send it no sooner
+            Station t(g.paired());
+            CHECK(t.begins(*g) && takes(*g, t.polls()));
+        }
+        for (int i = 0; i < 6; ++i) {
+            now += pairing::kSessionMs / 6 + 1;
+            if (hellos) say(*f, h.data(), h.size());
+        }
+        CHECK(!takes(*f, missed));
+        // Its base station is asked for a hello, and goes on.
+        const Bytes q = s.polls();
+        CHECK(s.takes(say(*f, q.data(), q.size())) == seal::Base::Got::Ask && s.begins(*f) && takes(*f, s.polls()));
+        CHECK(!takes(*f, missed));
+    }
+    // In update mode the session stays: its fast part has none to start.
+    Fresh f;
+    Station s(f.paired());
+    CHECK(s.begins(*f) && takes(*f, s.polls()));
+    now += 60000;
+    const Bytes q = s.polls();
+    uint8_t out[sx::kMaxPayload];
+    size_t m;
+    CHECK(f->open(q.data(), q.size(), out, &m, No::Trial, true, now) == Keeper::Got::Packet);
+}
+
+static void bands() {
+    for (uint8_t c = 0; c < pairing::kChannels; ++c)
+        for (uint8_t o = 0; o < c; ++o) {
+            const uint32_t a = pairing::khz(c), b = pairing::khz(o);
+            CHECK((a > b ? a - b : b - a) >= 600);
+        }
+    CHECK(pairing::khz(0) == 2482000);
+    // The driver starts nothing that reaches outside the band.
+    CHECK(air::inBand(2483200, air::kModulation) && !air::inBand(2483300, air::kModulation));
+    CHECK(!air::inBand(2483200, air::Modulation{5, 1625000}) && !air::inBand(2400100, air::kModulation));
+}
+
+static void randoms() {
+    uint8_t a[100], b[100], seed[rng::kSeed] = {1};
+    std::set<Bytes> seen;
+    rng::seed(seed);
+    rng::fill(a, sizeof a);
+    rng::seed(seed);
+    rng::fill(b, sizeof b);
+    CHECK(!memcmp(a, b, sizeof a));
+    seed[31] = 1;
+    rng::seed(seed);
+    rng::fill(b, sizeof b);
+    CHECK(memcmp(a, b, 8));
+    int ones = 0;
+    for (int i = 0; i < 5000; ++i) {
+        rng::fill(a, 8);
+        seen.insert(Bytes(a, a + 8));
+        for (int k = 0; k < 64; ++k) ones += a[k / 8] >> k % 8 & 1;
+    }
+    CHECK(seen.size() == 5000 && ones > 158000 && ones < 162000);
+}
+
+static void origins() {
+    using origin::allowed;
+    CHECK(allowed(nullptr, "192.168.4.1") && allowed("", "192.168.4.1"));   // curl
+    CHECK(allowed("http://192.168.4.1", "192.168.4.1") && allowed("http://C5-Timer.local", "c5-timer.local"));
+    CHECK(allowed("http://192.168.4.1:8080", "192.168.4.1:8080"));
+    CHECK(!allowed("http://192.168.4.1:8080", "192.168.4.1") && !allowed("https://example.com", "192.168.4.1"));
+    CHECK(!allowed("http://192.168.4.1.example.com", "192.168.4.1") && !allowed("null", "192.168.4.1"));
+    // A site's own name, pointed at this device: Origin and Host are the same.
+    for (const char* host : {"evil.example", "evil.example:80", "192.168.4.1.evil.example", "local", "evil.localhost.example"}) {
+        const std::string from = std::string("http://") + host;
+        CHECK(allowed(from.c_str(), host) == !strcmp(host, "local"));   // one without a dot is nobody's
+    }
+    CHECK(allowed("http://localhost:8080", "localhost:8080") && allowed("http://[::1]:8080", "[::1]:8080") && allowed("http://c5", "c5"));
+    CHECK(!allowed("http://.local", ".local") && !allowed("http://evillocal.com", "evillocal.com") && !allowed("http://:80", ":80"));
+    CHECK(!allowed("?", "192.168.4.1") && !allowed("http://192.168.4.1", "") && !allowed("http://", "") && !allowed("http://", nullptr));
+}
+
+int main() {
+    randoms();
+    bands();
+    whole();
+    opened();
+    lending();
+    strangers();
+    openedAfterStranger();
+    ends();
+    recorded();
+    origins();
+    char text[pairing::kRowText];
+    pairing::Row r;
+    for (auto& c : r.at) c = pairing::Colour::Yellow;
+    pairing::text(r, text);
+    CHECK(!strcmp(text, "[\"yellow\",\"yellow\",\"yellow\",\"yellow\"]"));
+    printf("test_keeper: %d checks, %d failed\n", checks, fails);
+    return fails != 0;
+}

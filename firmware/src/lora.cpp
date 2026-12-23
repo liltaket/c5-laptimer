@@ -1,8 +1,9 @@
 // The SX1281 on the shared SPI bus (CS GPIO23, BUSY 24, DIO1 25, RESET 26)
 // behind the AT2401C front end (TXEN GPIO4, RXEN GPIO5). sx1281.cpp holds
 // the driver and the transmit limits; this file gives it the pins and the
-// bus, keeps it receiving, measures the noise floor, and answers a base
-// station's polls (gate_link.h): passes, race start and stop, seat settings.
+// bus, keeps it receiving, measures the noise floor, and carries out what a
+// base station asks for (gate_link.h): race start and stop, seat settings.
+// What a packet heard does, and what goes back, is timer_end.h's.
 //
 // Receive: LoRa at 2482 MHz (sx1281.h) with the gate link's modulation
 // (lora_air.h), CR 4/5, explicit header, CRC on. The board test firmware
@@ -34,6 +35,9 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <new>
+#include <optional>
+
 #include "board.h"
 #include "c5lt.h"
 #include "driver/gpio.h"
@@ -48,6 +52,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "gate_link.h"
+#include "keeper.h"
 #include "leds.h"
 #include "lora_packet.h"
 #include "gps.h"
@@ -55,12 +60,15 @@
 #include "ntp.h"
 #include "ota_esp.h"
 #include "ota_proto.h"
+#include "pair_esp.h"
 #include "power.h"
 #include "race.h"
 #include "rest.h"
+#include "rng.h"
 #include "restart.h"
 #include "saving.h"
 #include "sx1281.h"
+#include "timer_end.h"
 #include "timing.h"
 
 namespace lora {
@@ -87,7 +95,6 @@ static_assert(kTestDbm == sx::kMinTxDbm && sx::txPowerAllowed(kTestDbm), "the te
 // front end and 25 mW radiated (lora_air.h).
 constexpr int kLinkDbm = air::kMaxEirpDbm - air::kAntennaDbi - sx::kFrontEndGainDb;
 static_assert(sx::txPowerAllowed(kLinkDbm), "inside the driver's limits");
-static_assert(sx::kFrequencyHz == (uint32_t)kFreqMhz * 1000000u, "one frequency");
 constexpr size_t kXfer = 3 + sx::kMaxPayload;   // the longest transfer (ReadBuffer)
 // The receive half starts on a word boundary too: the SPI driver copies an
 // unaligned receive buffer through a DMA buffer it allocates on every
@@ -149,6 +156,10 @@ int64_t startedUs, retryUs = kRetryFirstUs;   // the last start, and the wait af
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
 ota::Device* device;
+// Who may talk to this timer. Of the LoRa task; others take the lock.
+pairing::Keeper* keeper;
+bool dark;   // the lights have no power
+constexpr uint32_t kPowerMs = 500;
 bool updateMode;
 constexpr uint32_t kWorkerStack = 6144;   // the inflater, SHA-512 and esp_ota_write
 float noiseSum;
@@ -174,17 +185,9 @@ unsigned unsentPasses() {
     return n;
 }
 
-// The command of a poll. False if it could not be carried out now (the base
-// sends it again); else done, or refused for the reason in why.
+// Of timer_end.h: a command that is neither about a pair nor an update.
 bool execute(const gate::Poll& q, gate::Refusal& why) {
     using gate::Refusal;
-    why = Refusal::None;
-    // Nothing else runs in update mode; the reads are answered by the reply.
-    if (updateMode && !gate::otaCmd(q.cmd) && q.cmd != gate::kCmdGetSlots && q.cmd != gate::kCmdGetRace &&
-        q.cmd != gate::kCmdGetDetect) {
-        why = Refusal::Updating;
-        return true;
-    }
     switch (q.cmd) {
     case gate::kCmdRaceStart: {
         uint16_t delay;
@@ -267,21 +270,17 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
     case gate::kCmdGetRace:
     case gate::kCmdGetDetect:
     case gate::kCmdGetFind:
+    case gate::kCmdGetOlder:
         break;
-    default:
-        if (!gate::otaCmd(q.cmd)) {
-            why = Refusal::Unknown;
-        } else if (device) {
-            device->command(q.cmd, q.args, q.argLen, nowMs());
-            if (q.cmd == gate::kCmdOtaBegin && device->info().state == ota::State::Restarting)
-                leds::setUpdating(true);
-        }
-        break;
+    default: why = Refusal::Unknown;
     }
     return true;
 }
 
-gate::State gateState(const sx::Packet& poll) {
+const sx::Packet* heard;   // the packet being answered
+// Once for each poll answered.
+gate::State gateState() {
+    if (!shown.gatePolls++) ESP_LOGW(kTag, "gate: base station heard at %.0f dBm", heard->rssiDbm);
     gate::State s;
     int64_t nowUs = esp_timer_get_time(), utcUs;
     s.nowMs = (uint32_t)(nowUs / 1000);
@@ -301,8 +300,8 @@ gate::State gateState(const sx::Packet& poll) {
     s.session.rounds = session.rounds;
     s.session.changes = session.changes;
     s.session.id = session.id;
-    s.pollRssi = (int8_t)(poll.rssiDbm < -128 ? -128 : poll.rssiDbm > 0 ? 0 : poll.rssiDbm);
-    float q = poll.snrDb * 4;
+    s.pollRssi = (int8_t)(heard->rssiDbm < -128 ? -128 : heard->rssiDbm > 0 ? 0 : heard->rssiDbm);
+    float q = heard->snrDb * 4;
     s.pollSnrQ = (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
     s.pollsHeard = (uint8_t)shown.gatePolls;
     power::snapshot(s.power);
@@ -377,7 +376,7 @@ void start(int64_t nowUs) {
     shown.present = ok || (v != 0 && v != 0xFFFF);
     if (!ok) return failed("SX1281 start");
     if (!radio.startReceive(true)) return failed("SX1281 receive");
-    if (strcmp(shown.state, "rx")) ESP_LOGW(kTag, "SX1281 firmware 0x%04X receiving at %d MHz", v, kFreqMhz);
+    if (strcmp(shown.state, "rx")) ESP_LOGW(kTag, "SX1281 firmware 0x%04X receiving at %lu kHz", v, (unsigned long)radio.khz());
     shown.state = "rx";
     shown.error = nullptr;
     nextNoiseUs = nowUs;
@@ -400,83 +399,75 @@ void send(const uint8_t* out, size_t n) {
 }
 #endif
 
-// A poll for this timer: its command carried out once, and the reply sent.
-// True if it was one.
-bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
-    gate::Poll q;
-    if (!station || !gate::decodePoll(d, q) || q.net != station->net()) return false;
-    if (!shown.gatePolls++) ESP_LOGW(kTag, "gate: base station heard at %.0f dBm", p.rssiDbm);
-    uint8_t round;
-    uint32_t raceFromMs;
-    race::snapshot(&round, &raceFromMs);
-    bool racing = round != gate::kRaceStopped;
-    if (!racing && race::lapRFRace()) racing = true, raceFromMs = lapRFFromMs;
-    portENTER_CRITICAL(&stationLock);
-    bool fresh = station->accept(q, racing ? &raceFromMs : nullptr);
-    portEXIT_CRITICAL(&stationLock);
-    gate::Refusal why = gate::Refusal::None;
-    bool carried = fresh && execute(q, why);
-    if (why != gate::Refusal::None) ESP_LOGW(kTag, "gate: command %u refused: %s", q.cmd, gate::refusalText(why));
-    gate::State s = gateState(p);
-    // A seat request waits until the scan has applied the changes queued
-    // before it, a race request until its reply can go out, and a seat
-    // change until it can be queued: not done yet, so the base sends it again.
-    if (carried) {
-        portENTER_CRITICAL(&stationLock);
-        if (station->answers(q, s)) station->done(q);
-        if (why != gate::Refusal::None) station->refuse(q, why);
-        portEXIT_CRITICAL(&stationLock);
-    }
-#if C5LT_LORA_TX
-    uint8_t out[sx::kMaxPayload];
-    portENTER_CRITICAL(&stationLock);
-    size_t n = station->reply(q, s, txSeq++, out, sizeof out);
-    portEXIT_CRITICAL(&stationLock);
-    send(out, n);
-#endif
-    lastAnswerUs = esp_timer_get_time();
-    answered = true;
-    return true;
-}
-
-// An update's piece or ack request for this timer: the ack sent when due.
-// True if it was one.
-bool update(const lorapkt::Packet& d) {
-    if (!device || !station) return false;
-    ota::Data piece;
-    uint16_t net, boot;
-    bool due;
-    if (ota::decodeData(d, piece)) {
-        if (piece.net != station->net() || piece.boot != station->boot()) return true;
-        due = device->piece(piece, nowMs());
-    } else if (ota::decodeAckReq(d, &net, &boot)) {
-        if (net != station->net() || boot != station->boot()) return true;
-        device->ackRequested(nowMs());
-        due = true;
-    } else {
-        return false;
-    }
-#if C5LT_LORA_TX
-    if (due) {
-        uint8_t out[sx::kMaxPayload];
-        ota::Ack a = device->ack(station->net(), station->boot());
-        a.badCrc = (uint8_t)radio.crcErrors();   // since the start: update mode's
-        send(out, ota::encodeAck(a, txSeq++, out, sizeof out));
-    }
-#endif
-    answered = due;
-    return true;
-}
-
 // The radio on the modulation the update wants: the link's own, or the fast
 // one while pieces come. Between packets only, after any reply.
 void followUpdate() {
-    if (!device || !radio.ready()) return;
+    if (!radio.ready()) return;
     air::Modulation m = air::kModulation;
     device->fast(&m);
     if (radio.modulation() == m) return;
     ESP_LOGW(kTag, "update: SF%u at %lu kHz", m.sf, (unsigned long)(m.bwHz / 1000));
     if (!radio.setModulation(m) || !radio.startReceive(true)) failed("SX1281 modulation");
+}
+
+// Where the power comes from, read now and then.
+void followPower() {
+    static uint32_t atMs = 0 - kPowerMs;
+    if (nowMs() - atMs < kPowerMs) return;
+    atMs = nowMs();
+    hw::Power p;
+    power::snapshot(p);
+    dark = p.source == hw::Source::Battery;
+}
+
+// The rest of the timer, for its end of the link (timer_end.h).
+class Rest : public TimerEnd::Rest {
+public:
+    bool execute(const gate::Poll& q, gate::Refusal& why) override { return lora::execute(q, why); }
+    gate::State state() override { return gateState(); }
+    bool racing() override { return race::active(); }
+    uint8_t round() override {
+        uint8_t round;
+        uint32_t since;
+        race::snapshot(&round, &since);
+        return round;
+    }
+    bool raceFrom(uint32_t* ms) override {
+        uint8_t round;
+        race::snapshot(&round, ms);
+        if (round != gate::kRaceStopped) return true;
+        *ms = lapRFFromMs;
+        return race::lapRFRace();
+    }
+    bool dark() override { return lora::dark; }
+    uint8_t badCrc() override { return (uint8_t)radio.crcErrors(); }
+    void updateComes() override { leds::setUpdating(true); }
+    void note(const char* text) override { ESP_LOGW(kTag, "%s", text); }
+    void guard(bool on) override {
+        if (on) {
+            portENTER_CRITICAL(&stationLock);
+        } else {
+            portEXIT_CRITICAL(&stationLock);
+        }
+    }
+} theRest;
+std::optional<TimerEnd> timerEnd;
+
+// An answer of pairing that is due, and the channel this timer belongs on.
+void followPairing() {
+    followPower();
+    if (!radio.ready()) return;
+#if C5LT_LORA_TX
+    uint8_t out[sx::kMaxPayload];
+    const size_t n = keeper->send(nowMs(), out, sizeof out);
+    if (n) send(out, n);
+#endif
+    if (keeper->waits() || !radio.ready()) return;
+    const uint32_t khz = pairing::khz(timerEnd->channel(nowMs()));
+    if (khz == radio.khz()) return;
+    if (!keeper->lent()) ESP_LOGW(kTag, "now at %lu kHz", (unsigned long)khz);   // else every few seconds
+    radio.setKhz(khz);
+    if (!radio.startReceive(true)) failed("SX1281 channel");
 }
 
 void receive() {
@@ -489,14 +480,17 @@ void receive() {
         shown.lastRssi = p.rssiDbm;
         shown.lastSnr = p.snrDb;
         shown.haveRssi = true;
-        lorapkt::Packet d;
-        if (!lorapkt::decode(p.data, p.len, d)) continue;
-        ++shown.ours;
-        if (update(d)) {
-            if (answered) return;   // receiving again after the ack
-            continue;
-        }
-        if (answer(p, d)) return;   // receiving again after the reply
+        heard = &p;
+        uint8_t out[sx::kMaxPayload];
+        const TimerEnd::Heard h = timerEnd->hears(p.data, p.len, out, nowMs());
+        shown.ours += h.ours;
+        if (!h.n) continue;
+#if C5LT_LORA_TX
+        send(out, h.n);
+#endif
+        answered = true;
+        if (h.poll) lastAnswerUs = esp_timer_get_time();
+        return;   // receiving again after it
     }
 }
 
@@ -550,11 +544,10 @@ void poll(int64_t nowUs) {
         answered = false;
     }
     // Also with no radio: update mode ends by itself after a while.
-    if (device) {
-        device->tick(nowMs());
-        otaesp::restartIfAsked();
-        followUpdate();
-    }
+    device->tick(nowMs());
+    otaesp::restartIfAsked();
+    followUpdate();
+    followPairing();
     xSemaphoreGive(lock);
 }
 
@@ -562,7 +555,7 @@ void poll(int64_t nowUs) {
 void task(void*) {
     for (;;) {
         poll(esp_timer_get_time());
-        ulTaskNotifyTake(pdTRUE, kTick);
+        ulTaskNotifyTake(pdTRUE, keeper->waits() ? 1 : kTick);   // an answer of pairing has its time
     }
 }
 
@@ -586,6 +579,21 @@ bool setUp() {
     lock = xSemaphoreCreateMutex();
     static gate::Station st(gate::kDefaultNet, c5lt::bootId());
     station = &st;
+    static pairesp::Store store;
+    pairing::Keeper* kept = new (std::nothrow) pairing::Keeper(pairesp::timerId(), gate::kDefaultNet, rng::fill, store);
+    if (!kept) {
+        ESP_LOGE(kTag, "no memory: LoRa off");
+        return false;
+    }
+    {
+        pairesp::Store::Loaded owner, borrower;
+        store.load(pairing::Slot::Owner, owner);
+        store.load(pairing::Slot::Borrower, borrower);
+        kept->begin(owner.stored(), borrower.stored());
+    }
+    if (kept->is() == pairing::Keeper::Is::Damaged) ESP_LOGE(kTag, "the stored pair cannot be read: closed until it is removed on the timer's page");
+    keeper = kept;
+    timerEnd.emplace(st, *kept, *device, theRest);
     hal.buf = (uint8_t*)heap_caps_aligned_alloc(4, kRxOffset + kXfer, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!lock || !hal.buf) {
         ESP_LOGE(kTag, "no memory: LoRa off");
@@ -648,7 +656,6 @@ bool beginUpdate(const uint8_t* manifest) {
 
 void snapshot(hw::Lora& out) {
     out = hw::Lora();
-    out.freqMhz = kFreqMhz;
     out.txEnabled = C5LT_LORA_TX;
     if (!lock) {
         out.state = "error";
@@ -662,9 +669,50 @@ void snapshot(hw::Lora& out) {
     if (shown.haveNoise) out.noiseDbm.set(shown.noise);
     out.rxPackets = shown.packets;
     out.badPackets = radio.badPackets();
+    out.freqMhz = (int)((radio.khz() + 500) / 1000);
     if (shown.haveRssi) out.lastRssiDbm.set(shown.lastRssi), out.lastSnrDb.set(shown.lastSnr);
     out.gatePolls = shown.gatePolls;
     xSemaphoreGive(lock);
+}
+
+bool paired(Paired& out) {
+    out = Paired();
+    if (!lock || !keeper) return false;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    out.is = keeper->is();
+    out.look = keeper->look(nowMs());
+    out.row = keeper->row();
+    out.id = keeper->id();
+    out.kept = keeper->kept(), out.lent = keeper->lent(), out.made = keeper->made();
+    snprintf(out.owner, sizeof out.owner, "%s", keeper->owner());
+    snprintf(out.borrower, sizeof out.borrower, "%s", keeper->borrower());
+    out.openLeftMs = keeper->openLeftMs(nowMs());
+    out.rowLeftMs = keeper->rowLeftMs(nowMs());
+    out.khz = radio.khz();
+    xSemaphoreGive(lock);
+    return true;
+}
+
+const char* pairFromPage(Pair what) {
+    if (!lock || !keeper) return "LoRa not running";
+    if ((what == Pair::Remove || what == Pair::Open) && race::active()) return "a round is on";
+    const char* why = nullptr;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    switch (what) {
+    case Pair::Open: keeper->openUp(nowMs()); break;
+    case Pair::Close: keeper->shut(); break;
+    case Pair::Keep:
+        if (keeper->is() != pairing::Keeper::Is::Owned) why = "it has no owner";
+        else if (!keeper->keep()) why = "the storage does not take it";
+        break;
+    case Pair::Remove:
+        if (keeper->is() == pairing::Keeper::Is::Unowned) why = "it has no owner";
+        else if (!keeper->mayRemove()) why = "its owner is kept: only their base station can remove them";
+        else if (!keeper->remove()) why = "the storage does not take it";
+        break;
+    }
+    xSemaphoreGive(lock);
+    return why;
 }
 
 TxTest txTest() {

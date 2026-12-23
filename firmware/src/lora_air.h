@@ -36,6 +36,10 @@ constexpr Modulation kModulation = {10, 406250};
 
 constexpr bool operator==(const Modulation& a, const Modulation& b) { return a.sf == b.sf && a.bwHz == b.bwHz; }
 bool valid(const Modulation& m);
+// Whether all of the signal, at a centre in kHz, is inside the band.
+constexpr bool inBand(uint32_t khz, const Modulation& m) {
+    return khz * 1000ull >= 2400000000ull + m.bwHz / 2 && khz * 1000ull + m.bwHz / 2 <= 2483500000ull;
+}
 // One packet of `bytes` (header and body, the radio's CRC not counted).
 uint32_t airtimeUs(const Modulation& m, size_t bytes);
 // The lowest SNR the demodulator still decodes at this spreading factor.

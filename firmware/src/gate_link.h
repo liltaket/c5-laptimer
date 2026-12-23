@@ -8,7 +8,8 @@
 // Poll (base -> timer), type kTypePoll:
 //   0 net (2)  1-65535; both sides must use the same
 //   2 boot (2) the timer boot the base last heard (0: none yet)
-//   4 ack (2)  the newest pass id the base holds from that boot
+//   4 ack (2)  the newest pass id the base holds from that boot; without a
+//              boot kNewestFirst: it asks for the older passes itself
 //   6 cmdSeq   1-255; a new value is a new command, the same one a resend
 //   7 cmd      Cmd, then its arguments
 // Every reply (timer -> base) starts with:
@@ -30,14 +31,18 @@
 //                stand still), bit 3 the timer keeps passes from before the
 //                race that the base station, started during it, was not
 //                given, bit 4 the UTC is from a time server, to kNtpErrorMs,
-//                and not from the GPS; then detectSum (changes when pass
-//                detection does, 1-255, 0 unknown). Older timers stop before
-//                any of these, and newer timers may append more bytes after it
+//                and not from the GPS, bits 5-7 how many other sets (nets) on
+//                the channel the timer hears; then detectSum (changes when
+//                pass detection does, 1-255, 0 unknown), then what the timer
+//                can: bit 0 answer kCmdGetOlder. Older timers stop before any
+//                of these, and newer timers may append more bytes after it
 //                (ignored by older base stations that accept longer status
 //                packets).
 //                Base stations from before the race session refuse longer
 //                statuses: update such a one before the timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
+//   kTypeGateOlder: the reply to kCmdGetOlder, like kTypePasses: those kept
+//                just before that id. Fewer than kPassesPerReply: no more kept
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeGateDetect: the reply to kCmdGetDetect: first seat, detectSum, the
 //                common part (flags bit 0 linked, 1-2 detect::Mode, 3
@@ -50,6 +55,9 @@
 //                (View::n), seconds left, signals (0-2), then 2 x {MHz (2),
 //                dB}, the strongest first
 //   kTypeIdle:   nothing more
+//   kTypeGateLent: the reply to its owner while somebody borrows the timer:
+//                their name, up to kLentName bytes. cmdAck is 0: the
+//                commands are theirs
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF
 //                the session's number, state (racelogic::State), format
@@ -81,8 +89,9 @@
 // in each boot (boot is a random nonzero number per start); the timer sends
 // the oldest ones newer than the poll's ack until the base has them all.
 //
-// No authentication yet: anyone who speaks this on the network id can start
-// a race. No ESP-IDF here: test/test_gate_link.cpp; the base station
+// Of itself without authentication: anyone who speaks this on the network id
+// can start a race. A pair's packets are sealed below this (seal.h).
+// No ESP-IDF here: test/test_gate_link.cpp; the base station
 // (basestation/) builds this file too.
 #pragma once
 
@@ -108,12 +117,14 @@ constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
 constexpr unsigned kRoundsPerReply = 3;
 constexpr uint32_t kLapRFRaceForgetMs = 90000;
+constexpr uint32_t kNeighbourMs = 20000;
 // Of a time server's time in a status. Under walltime::kPageErrorMs, or a page would take over between two.
 constexpr uint32_t kNtpErrorMs = 150;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
-constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8;
+constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8 - 4;   // 4: a sealed packet's tag (seal.h)
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 53;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 54;   // a status, on the air
+constexpr size_t kSlotsBytes = lorapkt::kHeader + 23;   // seats, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.
 constexpr size_t kLongestReply = 62;
@@ -138,7 +149,11 @@ enum Cmd : uint8_t {
     kCmdRestart = 15,    // restart normally; refused while a race runs or passes wait
     kCmdFind = 16,       // 1 starts the search for a channel, 0 ends it (channel_finder.h); refused during a race
     kCmdGetFind = 17,    // the reply is kTypeGateFind, after waiting passes
-    kCmdLast = kCmdGetFind,
+    kCmdUnpair = 18,     // forget this pair once this is answered (keeper.h): its owner's, or a loan given back; not done, so asked again, during a round
+    kCmdTake = 19,       // its owner takes the timer back from the one who borrows it (keeper.h); nothing to do if nobody does
+    kCmdOwner = 20,      // the name of whoever has this base station (0 to pairing::kOwnerBytes bytes); saved
+    kCmdGetOlder = 21,   // a pass id (2): the reply is kTypeGateOlder, after waiting passes
+    kCmdLast = kCmdGetOlder,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
@@ -148,6 +163,12 @@ enum Cmd : uint8_t {
     kCmdOtaAbort = 0x44,   // leave update mode
     kCmdOtaConfirm = 0x45, // keep the running image (it is on trial)
 };
+// A poll for the seats without a command's number, which no link sends: a
+// search asks so for timers from before pairing. It changes nothing in them.
+// Others do not answer it.
+struct Poll;
+bool asksOlder(const Poll& p);
+void askOlder(Poll& p);
 inline bool otaCmd(uint8_t c) { return c >= kCmdOtaInfo && c <= kCmdOtaConfirm; }
 
 // Why the timer did not carry out a command it took (kTypeStatus). A timer
@@ -164,8 +185,11 @@ enum class Refusal : uint8_t {
     Failed,          // it did not work: may do so later
     AnotherRound,    // a stop, and another round is staged or runs than the one it names
     NotTuned,        // a calibration, and pass detection is not in mode tuned
+    Borrowed,        // only its owner may (keeper.h)
 };
 const char* refusalText(Refusal r);
+
+constexpr uint16_t kNewestFirst = 1;   // a poll's ack without a boot; 0 from an older base station
 
 enum Race : uint8_t { kRaceStopped = 0, kRaceStaging = 1, kRaceRunning = 2 };
 
@@ -225,6 +249,9 @@ detect::SeatView seatView(const DetectSeat& s);
 // step, or a level more than 1 dB away.
 bool detectDiffers(const Detect& a, const Detect& b);
 
+// The name in a kTypeGateLent, at most (pairing::kOwnerBytes).
+constexpr size_t kLentName = 24;
+
 // What the timer reports; filled by the caller for each reply.
 struct State {
     uint32_t nowMs = 0, raceStartMs = 0;
@@ -282,6 +309,8 @@ struct Reply {
     hw::Opt<bool> receiverStopped;
     bool resting = false;
     bool olderKept = false;
+    bool givesOlder = false;        // answers kCmdGetOlder
+    uint8_t neighbours = 0;   // other sets the timer hears, 7: or more
     bool utcNtp = false;
     // kTypeStatus and kTypeGateDetect; 0: unknown, or an older timer
     uint8_t detectSum = 0;
@@ -289,7 +318,7 @@ struct Reply {
     Detect detect;
     // kTypeGateFind
     find::View find;
-    // kTypePasses
+    // kTypePasses and kTypeGateOlder
     uint8_t count = 0;
     Pass passes[kPassesPerReply];
     // kTypeSlots
@@ -297,6 +326,8 @@ struct Reply {
     Slot slots[kSlotsPerReply];
     // kTypeGateOta
     ota::Info ota;
+    // kTypeGateLent: who borrows it, by the name they gave, "" without one
+    char lentTo[kLentName + 1] = "";
     // kTypeGateRace: the session (first kRaceHeader) or rounds from index first
     uint8_t session = 0;
     racelogic::State raceState = racelogic::State::Idle;
@@ -311,6 +342,7 @@ size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap);
 // False for a packet that is not a reply of this format.
 bool decodeReply(const lorapkt::Packet& in, Reply& out);
 // Timer side.
+size_t encodeLent(uint16_t net, uint16_t boot, uint8_t race, const char* to, uint16_t seq, uint8_t* out, size_t cap);
 bool decodePoll(const lorapkt::Packet& in, Poll& out);
 
 struct SetSlot {
@@ -347,6 +379,11 @@ void savingArgs(const hw::SavingSettings& s, uint8_t (&out)[kSavingArgs]);
 // The arguments of kCmdSaving; false if out of range (saving::valid).
 bool savingArgs(const Poll& p, hw::SavingSettings& out);
 
+// Whose a packet is, as it was on the air: the type and the net stand open in
+// every version (seal.h). 0 for one of no set: a test's, and those of a
+// pairing and of a search for timers, also from before pairing (asksOlder).
+uint16_t netOnAir(const uint8_t* air, size_t n);
+
 // The timer's end of the link: the passes not yet confirmed and the last
 // command carried out. Not thread-safe: the caller serialises it.
 class Station {
@@ -363,12 +400,17 @@ public:
     void addPass(uint8_t seat, uint32_t ms, uint16_t peak);
     // A poll for this network: takes its ack. True if its command is new
     // and must be carried out now (then call done(), even if it failed). A
-    // base station that has just started (it names no boot) gets the passes
-    // still kept once more; while a race runs only those from raceFromMs
-    // on, the last before it and any no base station has had, so that a new pass does not wait
-    // behind the old. The status says so (olderKept). A race start naming
-    // another boot is not carried out.
+    // base station that has just started (it names no boot) gets the newest
+    // passes once more and any no base station has had, and asks for those
+    // before them (kCmdGetOlder), so that a new pass does not wait behind the
+    // old. An older base station cannot ask: it gets all still kept, but
+    // while a race runs only those from raceFromMs on, the last before it and
+    // any not had. The status says that there are more (olderKept). A race
+    // start naming another boot is not carried out.
     bool accept(const Poll& p, const uint32_t* raceFromMs = nullptr);
+    // A packet as it was on the air that was not for this timer: if another
+    // set's, the statuses count it for kNeighbourMs (Reply::neighbours).
+    void overhear(const uint8_t* air, size_t n, uint32_t nowMs);
     // Whether the reply to p can be the one its command asks for: else the
     // command is not done yet, and the base station sends it again.
     bool answers(const Poll& p, const State& s) const;
@@ -393,6 +435,8 @@ public:
     unsigned unsent() const { return (uint16_t)(next_ - (again() ? confirmed_ + 1 : first_)); }
 
 private:
+    uint16_t oldest() const { return (uint16_t)(next_ - (full_ ? kKept : next_ - 1u)); }   // id of the oldest in kept_
+
     uint16_t net_, boot_;
     uint8_t cmdAck_ = 0;
     uint8_t refusedSeq_ = 0;
@@ -401,6 +445,10 @@ private:
     uint16_t first_ = 1;   // oldest id not yet confirmed
     uint32_t dropped_ = 0;
     bool olderKept_ = false;    // see accept()
+    struct {
+        uint16_t net = 0;       // 0: free
+        uint32_t ms = 0;
+    } others_[7];               // sets overheard, and when last
     bool full_ = false;         // every place in kept_ holds a pass
     uint16_t confirmed_ = 0;    // the newest id a base station has confirmed
     Pass kept_[kKept];
