@@ -1,9 +1,10 @@
-// Browser test of the spoken callouts, each heard once, of when the page sends channels, a stopped practice, the status panel, the warnings and the sound button. It runs web/index.html, as the devices serve it, in headless Chrome or WebKit (the engine of Safari and of every browser on an iPhone) against
+// Browser test of the spoken callouts, each heard once, of when the page sends channels, a stopped practice, the status panel, the warnings and the sound button. It runs web/index.html, as the devices serve it, in headless Chrome, WebKit (the engine of Safari and of every browser on an iPhone) or Firefox against
 // mock_server.py, with a stand-in for the browser's speech that behaves as Chrome's was measured to: tabs are
 // played one after the other, and a voice that needs the internet gives no event at all without it.
 //
 //     node firmware/webui-dev/test_callouts.mjs [another index.html [part of a name]]     (Node 22 or later, Google Chrome)
 //     BROWSER=webkit node …                                                                (playwright 1.66 and its WebKit)
+//     BROWSER=firefox node …                                                               (FIREFOX= for another with its engine)
 //
 // LANES=4 before it runs at most four tests at a time.
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
@@ -18,7 +19,7 @@ import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
 const DIR = import.meta.dirname, PORT = 20000 + process.pid % 50 * 240, MOCK = PORT + 119, DEBUG = PORT + 238;   // room for 119 mocks, all below the ports the system hands out
-const SAFARI = process.env.BROWSER === "webkit";
+const SAFARI = process.env.BROWSER === "webkit", FIREFOX = process.env.BROWSER === "firefox";
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
 const shortPage = change => {
@@ -54,18 +55,25 @@ function serve(...args) {
 serve();   // 0: for the tests that do not race
 // The browsers find no sound server, sound card or system voice, so no test is heard: --mute-audio does not cover Chrome's speech, and WebKit has no such switch.
 const NOWHERE = join(profile, "none"), SILENT = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
-const chrome = SAFARI ? null : spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
+const browser = SAFARI ? null : FIREFOX ? firefox() : spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
   `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
   "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore", env: SILENT});
-// WebKit has no names of its own for this computer: they go through a proxy, which knows them.
-const proxy = SAFARI && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
+// With a profile of its own, where a tab behind the others is not slowed down.
+function firefox() {
+  const prefs = {"network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": DEBUG, "media.volume_scale": "0.0", "media.autoplay.default": 0, "dom.min_background_timeout_value": 4, "dom.timeout.enable_budget_timer_throttling": false, "layout.throttled_frame_rate": 60,
+    "datareporting.policy.dataSubmissionEnabled": false, "browser.shell.checkDefaultBrowser": false, "app.update.enabled": false, "app.normandy.enabled": false};
+  writeFileSync(join(profile, "user.js"), Object.entries(prefs).map(x => `user_pref(${x.map(v => JSON.stringify(v)).join()});`).join("\n"));
+  return spawn(process.env.FIREFOX || "firefox", ["--headless", "--no-remote", "--profile", profile, `--remote-debugging-port=${DEBUG + 1}`, "about:blank"], {stdio: "ignore", env: SILENT});
+}
+// WebKit and Firefox have no names of their own for this computer: they go through a proxy, which knows them.
+const proxy = (SAFARI || FIREFOX) && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
 const webkit = SAFARI && await createRequire(import.meta.url)("playwright").webkit.launch({env: SILENT, proxy: {server: `http://127.0.0.1:${DEBUG}`}});
-async function tidy() {   // Chrome writes to its profile, up to 170 MB, until it has ended
-  mocks.forEach(m => m.kill()); if (SAFARI) { proxy.close(); proxy.closeAllConnections(); await webkit.close(); return rmSync(profile, {recursive: true, force: true}); }
-  const gone = chrome.exitCode ?? chrome.signalCode ?? new Promise(r => chrome.once("exit", r)); chrome.kill(); await gone;
+async function tidy() {   // a browser writes to its profile, Chrome up to 170 MB, until it has ended
+  mocks.forEach(m => m.kill()); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) { await webkit.close(); return rmSync(profile, {recursive: true, force: true}); }
+  const gone = browser.exitCode ?? browser.signalCode ?? new Promise(r => browser.once("exit", r)); browser.kill(); await gone;
   rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
 }
-process.on("exit", () => { chrome?.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
+process.on("exit", () => { browser?.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
 for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
 process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
 // Update packages as firmware/tools/ota_package.py makes them, but not signed: the mock does not look.
@@ -155,6 +163,29 @@ async function chromeTab(first, finger) {
     finger: async (at, ms) => { await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); },
     close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
 }
+// Firefox, through WebDriver BiDi: one connection for all windows.
+const fox = {id: 0, waiting: new Map(), errors: new Map(), send: (method, params = {}) => new Promise((r, no) => { fox.waiting.set(++fox.id, [r, no]); fox.ws.send(JSON.stringify({id: fox.id, method, params})); })};
+async function foxStart() {
+  fox.ws = await until("Firefox", () => new Promise((r, no) => { const ws = new WebSocket(`ws://127.0.0.1:${DEBUG + 1}/session`); ws.onopen = () => r(ws); ws.onerror = () => no(Error("does not listen")); }), 40000);
+  fox.ws.onmessage = ({data}) => {
+    const m = JSON.parse(data), [r, no] = fox.waiting.get(m.id) || [];
+    if (r) { fox.waiting.delete(m.id); m.type === "error" ? no(Error(m.message)) : r(m.result); } else if (m.method === "log.entryAdded" && m.params.type === "javascript" && m.params.level === "error") fox.errors.get(m.params.source.context)?.push(m.params.text);
+  };
+  await fox.send("session.new", {capabilities: {}}); await fox.send("session.subscribe", {events: ["log.entryAdded"]});
+}
+async function firefoxTab(first) {
+  const {userContext} = await (opened.getStore().user ??= fox.send("browser.createUserContext")), {context} = await fox.send("browsingContext.create", {type: "tab", userContext}), errors = []; fox.errors.set(context, errors);
+  const size = (width, height) => fox.send("browsingContext.setViewport", {context, viewport: {width, height}}), at = (x, y) => ({type: "pointerMove", x: Math.round(x), y: Math.round(y)}), act = (pointerType, ...actions) => fox.send("input.performActions", {context, actions: [{type: "pointer", id: pointerType, parameters: {pointerType}, actions}]});
+  await size(1300, 900); await fox.send("script.addPreloadScript", {functionDeclaration: `() => {${first}}`, contexts: [context]});
+  return {errors, go: url => fox.send("browsingContext.navigate", {context, url, wait: "none"}), size,
+    js: async code => {
+      const m = await fox.send("script.evaluate", {expression: `(async () => JSON.stringify(await window.X(${JSON.stringify(code)})))()`, target: {context}, awaitPromise: true});
+      if (m.type === "exception") throw Error(m.exceptionDetails.text); return m.result.value === undefined ? undefined : JSON.parse(m.result.value);
+    },
+    tap: () => act("mouse", at(700, 2), {type: "pointerDown", button: 0}, {type: "pointerUp", button: 0}), finger: ({x, y}, ms) => act("touch", at(x, y), {type: "pointerDown", button: 0}, {type: "pause", duration: ms}, {type: "pointerUp", button: 0}),
+    type: text => fox.send("input.performActions", {context, actions: [{type: "key", id: "keys", actions: [...text].flatMap(value => [{type: "keyDown", value}, {type: "keyUp", value}])}]}),
+    close: () => { fox.errors.delete(context); return fox.send("browsingContext.close", {context}); }};
+}
 // The pages of one test share what the browser keeps, as tabs do.
 async function webkitTab(first, finger) {
   const context = await (opened.getStore().context ??= webkit.newContext({viewport: {width: 1300, height: 900}, hasTouch: finger})), tab = await context.newPage(), errors = []; tab.on("pageerror", e => errors.push(e.stack || e.message)); await tab.addInitScript(first);
@@ -162,7 +193,7 @@ async function webkitTab(first, finger) {
     size: (width, height) => tab.setViewportSize({width, height}), finger: at => tab.touchscreen.tap(at.x, at.y), close: () => tab.close()};
 }
 async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet"} = {}) {
-  const url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : chromeTab)(SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {js, errors} = tab;
+  const url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : FIREFOX ? firefoxTab : chromeTab)(SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {js, errors} = tab;
   await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
   await tab.go(url);
   await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
@@ -1101,6 +1132,15 @@ const TESTS = {
     await press("land"); await until("back in Settings", () => t.js(`!$("pair")`)); await until("said there", () => t.js(`/Owner for now/.test($("mytimers").textContent) && /Keep this owner/.test($("mytimers").textContent)`));
     await press("later"); same("not asked again in this tab", await t.js(`/Keep this owner/.test($("mytimers").textContent)`), false); same("all that was sent", (await pair()).mock.map(x => x.do), ["find", "blink", "cancel", "find", "blink", "add", "owner"]);
   },
+  async "pairing: every step's field and buttons can be reached, on a wide window and on phones"() {
+    const {t, said, press} = await tied("reach");
+    // What cannot be pressed or typed in where it stands: the page of a step does not scroll.
+    const lost = () => t.js(`[...(document.querySelector("#pair .plate") || $("pair")).querySelectorAll("button, input")].filter(e => e.checkVisibility({visibilityProperty: true}) && e.offsetWidth).filter(e => { const r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.height < 40 || !hit || !e.contains(hit); }).map(e => (e.textContent || e.placeholder) + " " + JSON.stringify(e.getBoundingClientRect()))`);
+    const sizes = async what => { for (const [w, h] of [[390, 844], [320, 568], [844, 390], [1300, 900]]) { await t.phone(w, h); await t.js(`document.querySelectorAll("#pair *").forEach(e => e.getAnimations().forEach(a => a.effect.getTiming().iterations === 1 && a.finish()))`); same(`${what}, ${w} x ${h}`, await lost(), []); } };
+    await press("first"); await said("Is this your timer?"); await sizes("is it this one"); await press("blink"); await said("Same on the timer?"); await sizes("the colours"); await press("add"); await until("yours", () => t.js(`!!$("pairname")`)); await sleep(1500); await sizes("the name");
+    await t.js(`{ const i = $("pairname").querySelector("input"); i.value = "Bruno"; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairname").requestSubmit(); }`); await said("Lap times in your goggles"); await sleep(1200); await sizes("the goggles");
+    await t.js(`sayPhrase($("pairgog"), "The dongle did not answer. Try again.")`); await sizes("the goggles, with a reason"); same("no fault on the way", t.errors, []);
+  },
   async "pairing: what goes wrong is said, and an unsure pair is not dropped without a question"() {
     const {t, pair, set, said, press} = await tied("wrong"), text = () => t.js(`document.querySelector("#pair .mid").textContent`); await set("fail=exchanging&why=the+timer+does+not+answer");
     await press("first"); await said("Is this your timer?"); await press("blink"); await until("why", async () => /The timer does not answer/.test(await text())); await set("row_s=2"); await press("blink"); await said("Same on the timer?");
@@ -1460,10 +1500,10 @@ function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want
 const wanted = process.argv[3];   // part of a test's name: run only those
 let failed = 0;
 try {
-  if (!SAFARI) await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
+  if (FIREFOX) await foxStart(); else if (!SAFARI) await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
   // Chrome gives sound to 28 pages at most: twelve tests at a time (LANES= for another number), each closing its pages, the longest (the last) first.
   // Playwright's WebKit has no finger that is held or lands late, no notch, and on Linux no film. Those tests are Chrome's alone.
-  const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || "") && !(SAFARI && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`)));
+  const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || "") && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`)));
   // Those with a film, a finger or a movement that is waited for go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
   // seldom, so that a finger is heard late. A window of its own is no help while other tests open tabs in it.
   const alone = left.filter(([name, test]) => /^the screen|^pairing: (the first|without)/.test(name) || /\.phone\(|stickAt/.test(test)), rest = left.filter(x => !alone.includes(x));
@@ -1471,7 +1511,7 @@ try {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
       try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
-      await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close();
+      await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close(); if (opened.getStore().user) await fox.send("browser.removeUserContext", await opened.getStore().user);
     });
   }));
 } finally {

@@ -429,7 +429,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .whor .inp input,.who-add .inp input{width:100%;text-align:left;font-weight:500}
 .whor.out .inp input{color:var(--ink-3);font-weight:450} .whor .at small:not(.chip){font-size:13px;color:var(--ink-3)}
 .whor .x{width:32px;height:32px;border-radius:8px;color:var(--ink-3);font-size:18px;line-height:1}
-.pwhy{flex:1 0 100%;margin:0} .pwhy:empty{display:none} #gogform{display:flex;flex-wrap:wrap;gap:8px;flex:1 0 100%} #gogform .inp{flex:1;max-width:360px;border-color:var(--line);background:var(--bg)} #gogform input{font-weight:400}
+.pwhy{flex:1 0 100%;margin:0} .pwhy:empty{display:none!important} #gogform{display:flex;flex-wrap:wrap;gap:8px;flex:1 0 100%} #gogform .inp{flex:1;max-width:360px;border-color:var(--line);background:var(--bg)} #gogform input{font-weight:400}
 .secret button{flex:none;width:40px;align-self:stretch;display:grid;place-items:center;color:var(--ink-3)} .secret .cross{opacity:0;transition:opacity .16s} .secret.hid .cross{opacity:1} .secret.hid input:not(:placeholder-shown){-webkit-text-security:disc;letter-spacing:.12em}
 #huntbox{flex:1 0 100%;padding:14px 16px;border:1px solid var(--line);border-radius:12px} #huntbox b{font-weight:500} #huntbox p{margin:2px 0 12px}
 .who-more{grid-column:1/-1;padding:4px 8px 8px 0} .who-more p{flex:1 0 100%;margin:0;font-size:13px;color:var(--ink-3)}
@@ -1035,7 +1035,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 #pair .plate .go{background:var(--bg);color:var(--ink)} #pair .plate .go[disabled]{opacity:.3} #pair .plate .ghost{background:none;color:inherit;border-color:color-mix(in srgb,var(--bg) 32%,var(--ink))}
 .fld{display:flex;align-items:center;gap:12px;height:58px;margin:26px 0 12px;padding:0 6px 0 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--bg) 26%,var(--ink));background:color-mix(in srgb,var(--bg) 7%,var(--ink));max-width:440px} .fld:focus-within{border-color:var(--bg)} .fld > svg{flex:none;opacity:.6}
 .fld input{flex:1;min-width:0;height:100%;border:0;outline:0;background:none;font:500 17px var(--font);padding:0} .fld input::placeholder{color:currentColor;opacity:.5} .fld button{width:44px;color:inherit;opacity:.7}
-#pair .words .note{display:block;color:inherit;opacity:.66;font-size:15px;letter-spacing:0;line-height:1.4;max-width:440px} .both{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:28px;max-width:440px} #pair .both .cta{width:auto}
+#pair .words .note{display:block;flex:none;color:inherit;opacity:.66;font-size:15px;letter-spacing:0;line-height:1.4;max-width:440px} .both{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:28px;max-width:440px} #pair .both .cta{width:auto}
 .lent{color:var(--ink)} .lent .pbg{background:var(--bg);border:1px solid var(--line);border-radius:22px} .lent :is(.lit,.haze){opacity:0!important} #pair .lent .go{background:var(--ink);color:var(--bg)} #pair .words .whose{height:clamp(110px,13vw,170px);margin:0 0 14px -.03em;display:flex;align-items:center;white-space:nowrap;font-weight:680;letter-spacing:-.06em}
 @media (max-width:900px) and (orientation:portrait){
   .pfl,.plate{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto} .say{padding:26px 4px 2px} .say h1{font-size:34px!important} .mid > *{margin-top:22px} .pacts{margin-top:26px}
