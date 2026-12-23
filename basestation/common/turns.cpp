@@ -43,6 +43,19 @@ void Turns::forget(uint16_t net) {
         if (net && p.net == net) p = Place();
 }
 
+void Turns::tune(uint32_t khz, uint32_t nowMs) {
+    if (khz == khz_) return;
+    khz_ = khz;
+    for (Place& p : ring_) p = Place();
+    ring_[0].used = true;
+    have_ = company_ && nowMs - companyMs_ < kThereMs;
+    sinceMs_ = nowMs;
+    freeMs_ = nowMs + kSlotMs;
+    extraMs_ = letGo_ = 0;
+    lost_ = 0;
+    anyLost_ = heardSince_ = onAir_ = false;
+}
+
 Turns::Place& Turns::place(uint16_t net, uint32_t nowMs) {
     Place* at = nullptr;
     for (Place& p : ring_) {
@@ -92,6 +105,8 @@ void Turns::heard(uint16_t net, bool asks, uint32_t nowMs) {
     if (!net) return;
     for (const Place& p : ring_)
         if (p.own && p.net == net) return;   // another link of this base station has it
+    company_ = true;
+    companyMs_ = nowMs;
     if (asks || !have_ || net != last_) polled(net, false, nowMs);
     heardSince_ = true;
     freeMs_ = nowMs + (asks ? replyWaitMs_ : 0);
@@ -122,6 +137,7 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
     ++lost_;
     anyLost_ = true;
     lostMs_ = nowMs;
+    letGo_ = rnd() % (lost_ < kTakes ? lost_ : kTakes);
     if (heardSince_) return;   // the others have gone on: their order holds
     last_ = net;
     freeMs_ = nowMs;
@@ -129,7 +145,6 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
     for (const Place& p : ring_) {
         rank += there(p, nowMs) && p.net < net;
         if (p.net == net && !there(p, nowMs)) {   // a guest waits for its turn instead, and the others leave it the time
-            letGo_ = rnd() % (lost_ < kTakes ? lost_ : kTakes);
             extraMs_ = 0;
             return;
         }

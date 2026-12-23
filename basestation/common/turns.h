@@ -53,6 +53,9 @@ public:
     unsigned others(uint32_t nowMs) const;
     unsigned places(uint32_t nowMs) const;
     void forget(uint16_t net);
+    // The channel the radio is on: on another one are others. Where there was
+    // somebody lately it listens first.
+    void tune(uint32_t khz, uint32_t nowMs);
 
 #ifdef TUNE
     static uint32_t kSlotMs, kShortMs, kLateMs, kThereMs, kOfferMs, kSkips, kGuestMs, kUnheardMs, kJitterMs, kGuestSlotMs;
@@ -97,6 +100,9 @@ private:
     uint32_t freeMs_ = 0;      // and when it is over
     uint32_t sinceMs_ = 0;     // the first packet, heard or sent
     bool heardSince_ = false;  // somebody, since the last poll of this one's began
+    uint32_t khz_ = 0;
+    bool company_ = false;     // somebody heard, on any channel, at companyMs_
+    uint32_t companyMs_ = 0;
     uint32_t extraMs_ = 0;     // this one waits so much more
     unsigned lost_ = 0;        // polls in a row
     bool anyLost_ = false;     // the last at lostMs_

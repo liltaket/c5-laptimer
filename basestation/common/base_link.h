@@ -231,6 +231,8 @@ public:
         random_ = run ? run : 1;
         own_.seed(random_);
     }
+    // The channel the radio is on from now.
+    void tuned(uint32_t khz, uint32_t nowMs) { turns().tune(khz, nowMs); }
     // Several timers on one radio: their links share one ring of turns, made
     // before they are paired.
     void share(Turns& t) {
