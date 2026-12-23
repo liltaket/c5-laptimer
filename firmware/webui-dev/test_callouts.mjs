@@ -1,8 +1,9 @@
-// Browser test of the spoken callouts, each heard once, of when the page sends channels, a stopped practice, the status panel, the warnings and the sound button. It runs web/index.html in headless Chrome against
+// Browser test of the spoken callouts, each heard once, of when the page sends channels, a stopped practice, the status panel, the warnings and the sound button. It runs web/index.html, as the devices serve it, in headless Chrome or WebKit (the engine of Safari and of every browser on an iPhone) against
 // mock_server.py, with a stand-in for the browser's speech that behaves as Chrome's was measured to: tabs are
 // played one after the other, and a voice that needs the internet gives no event at all without it.
 //
 //     node firmware/webui-dev/test_callouts.mjs [another index.html [part of a name]]     (Node 22 or later, Google Chrome)
+//     BROWSER=webkit node …                                                                (playwright 1.66 and its WebKit)
 //
 // LANES=4 before it runs at most four tests at a time.
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
@@ -10,19 +11,29 @@ import {AsyncLocalStorage} from "node:async_hooks";
 import {execFileSync, spawn} from "node:child_process";
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
+import {createRequire} from "node:module";
 import {deflateSync} from "node:zlib";
 import http from "node:http";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
 const DIR = import.meta.dirname, PORT = 20000 + process.pid % 75 * 160, MOCK = PORT + 79, DEBUG = PORT + 158;   // room for 79 mocks, all below the ports the system hands out
-const page = (() => {   // as the devices serve it, without comments and indentation
-  const dir = mkdtempSync(join(tmpdir(), "page-")), to = join(dir, "index.html");
-  try { execFileSync("python3", [join(DIR, "../tools/page_cut.py"), resolve(process.argv[2] || join(DIR, "../../web/index.html")), to], {stdio: ["ignore", "ignore", "inherit"]}); return readFileSync(to, "utf8"); }
+const SAFARI = process.env.BROWSER === "webkit";
+// As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
+// so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
+const PAGE = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "page-")), from = join(dir, "in.html"), to = join(dir, "out.html"), page = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8"), end = page.lastIndexOf("}\n</script>");   // the page's script is one block
+  const names = JSON.parse(execFileSync(process.execPath, ["--expose-internals", "-e", `
+    const {parse} = require("internal/deps/acorn/acorn/dist/acorn"), {body} = parse(require("fs").readFileSync(0, "utf8"), {ecmaVersion: "latest"}).body[0], out = [];
+    const add = (p, set) => p && (p.type === "Identifier" ? out.push([p.name, set]) : p.type === "ObjectPattern" ? p.properties.forEach(x => add(x.value || x.argument, set)) : p.type === "ArrayPattern" ? p.elements.forEach(x => add(x, set)) : add(p.left || p.argument, set));
+    for (const s of body) if (s.type === "VariableDeclaration") s.declarations.forEach(d => add(d.id, s.kind !== "const")); else if (s.id) add(s.id, true);
+    console.log(JSON.stringify(out));`], {input: page.slice(page.lastIndexOf("<script>") + 8, end + 2), encoding: "utf8"}));
+  const all = names.map(([n, set]) => `get ${n}() { return ${n}; }${set ? `, set ${n}(v) { ${n} = v; }` : ""}`).join(", ");
+  writeFileSync(from, `${page.slice(0, end)}window.X = Function("PAGE_NAMES", "PAGE_CODE", "with (PAGE_NAMES) return eval(PAGE_CODE)").bind(null, {${all}});
+    if (/quiet/.test(location.search)) { window.realAnnounce = announce; announce = () => {}; }\n${page.slice(end)}`);
+  try { execFileSync("python3", [join(DIR, "../tools/page_short.py"), from, to], {stdio: ["ignore", "ignore", "inherit"]}); return readFileSync(to, "utf8"); }
   finally { rmSync(dir, {recursive: true}); }
 })();
-const end = page.lastIndexOf("}\n</script>");   // the page's script is one block: a way in for the test
-const PAGE = page.slice(0, end) + "window.X = c => eval(c); if (/quiet/.test(location.search)) { window.realAnnounce = announce; announce = () => {}; }\n" + page.slice(end);
 const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/", "/mock/published/");   // ?published: from the mock, not GitHub
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), "callouts-"));
@@ -38,14 +49,18 @@ function serve(...args) {
   return i;
 }
 serve();   // 0: for the tests that do not race
-const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
+const chrome = SAFARI ? null : spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
   `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
   "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore"});
+// WebKit has no names of its own for this computer: they go through a proxy, which knows them.
+const proxy = SAFARI && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
+const webkit = SAFARI && await createRequire(import.meta.url)("playwright").webkit.launch({proxy: {server: `http://127.0.0.1:${DEBUG}`}});
 async function tidy() {   // Chrome writes to its profile, up to 170 MB, until it has ended
-  const gone = chrome.exitCode ?? chrome.signalCode ?? new Promise(r => chrome.once("exit", r)); chrome.kill(); mocks.forEach(m => m.kill()); await gone;
+  mocks.forEach(m => m.kill()); if (SAFARI) { proxy.close(); proxy.closeAllConnections(); await webkit.close(); return rmSync(profile, {recursive: true, force: true}); }
+  const gone = chrome.exitCode ?? chrome.signalCode ?? new Promise(r => chrome.once("exit", r)); chrome.kill(); await gone;
   rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
 }
-process.on("exit", () => { chrome.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
+process.on("exit", () => { chrome?.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
 for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
 process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
 // Update packages as firmware/tools/ota_package.py makes them, but not signed: the mock does not look.
@@ -111,9 +126,9 @@ async function ownWindow() {
   const id = await new Promise(r => { ws.onmessage = ({data}) => { const m = JSON.parse(data); if (m.id) r(m.result.targetId); }; ws.send(JSON.stringify({id: 1, method: "Target.createTarget", params: {url: "about:blank", newWindow: true}})); }); ws.close();
   return until("its window", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.json()).then(all => all.find(x => x.id === id)));
 }
-async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet"} = {}) {
-  const url = `http://${host}.test:${PORT + mock}/${path}`;
-  const target = await (/\.phone\(/.test(opened.getStore().test) ? ownWindow() : until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json/new?about:blank`, {method: "PUT"}).then(r => r.json())));
+// A tab in either browser: js, go, tap, size, insets, finger, close, and the errors of its page. first: a script before the page's own.
+async function chromeTab(first, finger) {
+  const target = await (finger ? ownWindow() : until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json/new?about:blank`, {method: "PUT"}).then(r => r.json())));
   const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
   let id = 0; const waiting = new Map(), errors = [];
   const cdp = (method, params = {}) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({id, method, params})); });
@@ -122,23 +137,37 @@ async function open(host, {kind = "ok", local = false, mock = 0, voice = true, p
     if (m.id) waiting.get(m.id)(m);
     else if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description);
   };
-  const js = async code => {
-    const m = await cdp("Runtime.evaluate", {expression: `window.X(${JSON.stringify(code)})`, awaitPromise: true, returnByValue: true});
-    if (m.result.exceptionDetails) throw Error(m.result.exceptionDetails.exception?.description);
-    return m.result.result.value;
-  };
-  await cdp("Runtime.enable"); await cdp("Page.enable");
-  await cdp("Page.addScriptToEvaluateOnNewDocument", {source: voice ? SPEECH(kind, local) : SPEECH(kind, local) + `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`});
+  await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Page.addScriptToEvaluateOnNewDocument", {source: first});
+  return {errors, go: url => cdp("Page.navigate", {url}),
+    js: async code => {
+      const m = await cdp("Runtime.evaluate", {expression: `window.X(${JSON.stringify(code)})`, awaitPromise: true, returnByValue: true});
+      if (m.result.exceptionDetails) throw Error(m.result.exceptionDetails.exception?.description);
+      return m.result.result.value;
+    },
+    tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); },
+    size: async (width, height) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); },
+    insets: insets => cdp("Emulation.setSafeAreaInsetsOverride", {insets}),
+    finger: async (at, ms) => { await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); },
+    close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
+}
+// The pages of one test share what the browser keeps, as tabs do.
+async function webkitTab(first, finger) {
+  const context = await (opened.getStore().context ??= webkit.newContext({viewport: {width: 1300, height: 900}, hasTouch: finger})), tab = await context.newPage(), errors = []; tab.on("pageerror", e => errors.push(e.stack || e.message)); await tab.addInitScript(first);
+  return {errors, go: url => tab.goto(url, {waitUntil: "commit"}), js: code => tab.evaluate(c => window.X(c), code), tap: () => tab.mouse.click(700, 2),
+    size: (width, height) => tab.setViewportSize({width, height}), finger: at => tab.touchscreen.tap(at.x, at.y), close: () => tab.close()};
+}
+async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet"} = {}) {
+  const url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : chromeTab)(SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {js, errors} = tab;
   await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
-  await cdp("Page.navigate", {url});
+  await tab.go(url);
   await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
   await js(LISTEN); await js("initialAudio.then(() => 1)");
   const page = {js, errors, heard: () => js("HEARD"), clear: () => js("HEARD.length = 0"),
-    tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); },
+    tap: tab.tap,
     // A phone, and a finger on it: on the middle of what the selector finds, or again on a place it returned.
     // The page was loaded wide, where the view slides in; a tab behind others would never finish that.
-    phone: async (width = 390, height = 844) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); await until("the phone's layout", () => js(`innerWidth === ${width} && narrow.matches === ${width <= 720}`)); await js(`$("main").getAnimations().forEach(a => a.finish())`); await sleep(300); },
-    insets: async insets => { await cdp("Emulation.setSafeAreaInsetsOverride", {insets}); await sleep(200); },
+    phone: async (width = 390, height = 844) => { await tab.size(width, height); await until("the phone's layout", () => js(`innerWidth === ${width} && narrow.matches === ${width <= 720}`)); await js(`$("main").getAnimations().forEach(a => a.finish())`); await sleep(300); },
+    insets: async insets => { await tab.insets(insets); await sleep(200); },
     touch: async (at, ms = 40) => {
       if (typeof at === "string") {   // where it stays for two frames
         let saw; at = await until(at, async () => { saw = await js(`(async () => {
@@ -147,9 +176,9 @@ async function open(host, {kind = "ok", local = false, mock = 0, voice = true, p
           return {from, to, frames_ms: Math.round(performance.now() - t0), hit: e.contains(hit) || String(hit?.outerHTML).slice(0, 90)}; })()`);
           return saw.hit === true && saw.from.x === saw.to.x && saw.from.y === saw.to.y && saw.to; }).catch(e => { throw Error(`${e.message} ${JSON.stringify(saw)}`); });
       }
-      await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); return at;
+      await tab.finger(at, ms); return at;
     },
-    close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
+    close: tab.close};
   opened.getStore().push(page); return page;
 }
 // The start call: over before the tone, which comes within what it said. Tells the time between them.
@@ -1165,9 +1194,10 @@ function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want
 const wanted = process.argv[3];   // part of a test's name: run only those
 let failed = 0;
 try {
-  await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
+  if (!SAFARI) await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
   // Chrome gives sound to 28 pages at most: twelve tests at a time (LANES= for another number), each closing its pages, the longest (the last) first.
-  const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || ""));
+  // Playwright's WebKit has no finger that is held or lands late, no notch, and on Linux no film. Those tests are Chrome's alone.
+  const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || "") && !(SAFARI && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`)));
   // Those with a film, a finger or a movement that is waited for go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
   // seldom, so that a finger is heard late. A window of its own is no help while other tests open tabs in it.
   const alone = left.filter(([name, test]) => /^the screen|^pairing: (the first|without)/.test(name) || /\.phone\(/.test(test)), rest = left.filter(x => !alone.includes(x));
@@ -1175,7 +1205,7 @@ try {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
       try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
-      await Promise.all(opened.getStore().map(t => t.close()));
+      await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close();
     });
   }));
 } finally {

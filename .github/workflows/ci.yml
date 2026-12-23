@@ -24,10 +24,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: firmware/requirements-build.txt
+      - name: Install what shortens the page
+        run: pip install -r firmware/requirements-build.txt
       - name: The page as the devices serve it is the same page
         run: node --expose-internals firmware/webui-dev/test_page_cut.mjs
       - name: Web page tests (headless Chrome)
         run: node firmware/webui-dev/test_callouts.mjs
+      - name: Web page tests (WebKit)
+        env:
+          BROWSER: webkit
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/webkit" playwright@1.66.1
+          "$RUNNER_TEMP/webkit/node_modules/.bin/playwright" install --with-deps webkit
+          NODE_PATH="$RUNNER_TEMP/webkit/node_modules" node firmware/webui-dev/test_callouts.mjs
 
   firmware-build:
     runs-on: ubuntu-latest

@@ -332,7 +332,9 @@ published as the new version, and signs a package with deltas from the versions 
 from this machine's last builds), so a timer on any published version gets
 only the changes. An alpha.9 base station keeps less than that can take:
 then `latest.json`'s `package` is the whole image alone, and the page takes the
-one with deltas (`delta_package`) on a station with the room. It replaces the
+one with deltas (`delta_package`) and sends the station the part its timer
+needs. A page from before alpha.18 sends all of it, and takes `package` when
+that is more than the station keeps. It replaces the
 branch `firmware-updates`: `latest.json`
 and the last four packages under `packages/`, named by build, which the
 page reads from raw.githubusercontent.com (GitHub's release downloads

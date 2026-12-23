@@ -16,7 +16,8 @@
 //   and a seat can set how far under it a pass may be (sens), and whether it
 //   follows the passes (adapt). A seat without a known top is as in Auto.
 // In Manual the Auto finder also follows the signal, and when it finds other
-// passes the seat says so (SeatState::Unsure).
+// passes the seat says so (SeatState::Unsure). So it does when the noise lies
+// over the level where a pass ends: then none ever counts.
 //
 // A new channel or gain on a seat makes its known top worthless: it is
 // forgotten, also when LiveTime does it by loading its own settings.
