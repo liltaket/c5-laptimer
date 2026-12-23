@@ -151,7 +151,7 @@ void Link::lostPoll(uint32_t nowMs) {
     turns_->ended(place_, false, nowMs);
     // Two that search at the same pace would meet each time.
     const unsigned places = turns_->places(nowMs);
-    searchMs_ = random() % (places ? places * kSearchGapMs : kSearchGapMs / 4);
+    searchMs_ = places ? kSearchGapMs + random() % (places * kSearchGapMs) : kSearchGapMs * 7 / 8 + random() % (kSearchGapMs / 4);
     ++lost_;
     lossBits_ = (lossBits_ << 1) | 1;
     if (lossSeen_ < 32) ++lossSeen_;
@@ -209,6 +209,12 @@ void Link::commandFailed(unsigned kind, gate::Refusal why) {
     ++cmdFailed_;
 }
 
+// What the page calls it.
+static void nameOf(unsigned kind, char* out, size_t cap) {
+    if (kind > gate::kCmdLast) snprintf(out, cap, "the change of seat %u", kind - gate::kCmdLast);
+    else snprintf(out, cap, "%s", pageCommand(kind));
+}
+
 // cmd.error's text for the command that failed last, or empty.
 void Link::addError(char* out, size_t cap) const {
     unsigned kind = 0;
@@ -217,8 +223,7 @@ void Link::addError(char* out, size_t cap) const {
     out[0] = 0;
     if (!failed_[kind].order) return;
     char what[40];
-    if (kind > gate::kCmdLast) snprintf(what, sizeof what, "the change of seat %u", kind - gate::kCmdLast);
-    else snprintf(what, sizeof what, "%s", pageCommand(kind));
+    nameOf(kind, what, sizeof what);
     if (failed_[kind].why == gate::Refusal::None) snprintf(out, cap, "the timer did not confirm %s", what);
     else snprintf(out, cap, "the timer refused %s: %s", what, gate::refusalText(failed_[kind].why));
 }
@@ -406,7 +411,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     // while idle (a command still at once), and while no timer answers.
     const unsigned others = turns_->others(nowMs);
     const uint32_t gap = resync_ || helloNow_ || (others && silent_ && silent_ < kAskInTurn) ? kPollGapMs
-                         : !linkUp(nowMs) ? (seeking_ ? kSeekGapMs : kSearchGapMs + searchMs_)
+                         : !linkUp(nowMs) ? (seeking_ ? kSeekGapMs : searchMs_)
                          : busy(nowMs) || cmdCount_ ? kPollGapMs : kIdleGapMs + others * kCrowdMs;
     if (polls_ && nowMs - endMs_ < gap) return 0;
     if (!turns_->mine(place_, nowMs)) return 0;
@@ -618,6 +623,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         popCommand();
         unsigned kind = done.page ? kindOf(done.cmd, done.args) : 0;
         if (kind) failed_[kind] = Failed();   // a refusal comes in the status after it
+        if (done.told) ++cmdLate_;
         done_[doneNext_] = {done.seq, (uint8_t)kind};
         doneNext_ = (doneNext_ + 1) % kDone;
         if (done.cmd == gate::kCmdSetSlot) {   // read the seats back, once after the last change waiting
@@ -1055,7 +1061,21 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     }
     if (raceFormat() || (haveStatus_ && !haveRace_)) j.add("\"race_mode\":%s,", haveRace_ ? "true" : "false");
     else j.add("\"race_mode\":null,");
-    j.add("\"cmd\":{\"pending\":%u,\"failed\":%lu,\"error\":", cmdCount_, (unsigned long)cmdFailed_);
+    j.add("\"cmd\":{\"pending\":%u,\"failed\":%lu,\"late\":%lu,\"waiting\":", cmdCount_, (unsigned long)cmdFailed_, (unsigned long)cmdLate_);
+    // The page's oldest that is neither confirmed nor told as failed. Not
+    // sent any more it may still have been carried out.
+    const Cmd* waits = nullptr;
+    for (unsigned i = 0; i < cmdCount_ && !waits; ++i)
+        if (cmds_[i].page && !cmds_[i].told) waits = &cmds_[i];
+    if (waits) {
+        char what[40];
+        nameOf(kindOf(waits->cmd, waits->args), what, sizeof what);
+        const uint32_t age = nowMs - waits->queuedMs;
+        j.add("{\"what\":\"%s\",\"ms\":%lu,\"sending\":%s},", what, (unsigned long)age, age <= waits->lifeMs ? "true" : "false");
+    } else {
+        j.add("null,");
+    }
+    j.add("\"error\":");
     char why[128];
     addError(why, sizeof why);
     if (why[0]) j.add("\"%s\"},", why);

@@ -29,6 +29,14 @@
 //                             on not while a race runs) |
 //                             cmd=restart (the timer; not while a race runs)
 //
+// cmd in /api/state: pending, all that wait, the link's own reads too;
+// waiting, the page's oldest one that is not settled, null if none: what, ms
+// since it was asked for, and sending, false once its time is over and only
+// the timer's next answer tells whether it was carried out (kDoubtMs at most);
+// failed, how many the page was told of, and error, the last one's text until
+// one of its kind goes through; late, how many of the failed ones the timer
+// turned out to have carried out after all (error is then taken back).
+//
 // find in /api/state: the search for a channel (channel_finder.h), as started
 // from this base station; null from a timer without it. Its n changes once the
 // timer has begun the new search.
@@ -288,6 +296,7 @@ public:
     bool raceStale() const { return haveRace_ && !raceCurrent(); }
     unsigned pendingCommands() const { return cmdCount_; }
     uint32_t failedCommands() const { return cmdFailed_; }
+    uint32_t lateCommands() const { return cmdLate_; }   // told as failed, and carried out after all
     // How many changes to this seat the timer has confirmed.
     uint32_t seatSets(unsigned seat) const { return seatSets_[seat]; }
     // Whether the seat has been read since the last one of them.
@@ -358,7 +367,7 @@ private:
     seal::Base seal_;
     uint16_t place_;         // the net this link has on the air
     unsigned silent_ = 0;    // polls lost in a row
-    uint32_t searchMs_ = 0;  // beside others the search is slower by this
+    uint32_t searchMs_ = kSearchGapMs;  // the gap while it searches: random, and longer beside others
     Turns own_;
     Turns* turns_ = &own_;
     void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);
@@ -447,7 +456,7 @@ private:
     Cmd cmds_[kCmds];
     unsigned cmdCount_ = 0;
     uint8_t nextSeq_ = 1;
-    uint32_t cmdFailed_ = 0;
+    uint32_t cmdFailed_ = 0, cmdLate_ = 0;
     // The page's commands the timer did not confirm (why None) or refused,
     // one per kind (a seat change: per seat), until one of its kind is
     // carried out. The latest is the one told.
