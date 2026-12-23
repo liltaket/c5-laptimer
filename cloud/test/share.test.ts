@@ -121,7 +121,7 @@ describe("the uploader", () => {
 
   it("tells a server that will not answer now from no coverage", async () => {
     const page = new Page(); await page.open(); vi.spyOn(console, "warn").mockImplementation(() => {});
-    for (let i = 0; i < 120; i++) await post("/api/links/x", {}, page.ip);   // the page's address has asked too much
+    for (let i = 0; i < 120; i++) await post(`/api/links/${"A".repeat(22)}`, {}, page.ip);   // the page's address has asked too much
     page.share.sync(view(page, [1])); await page.pass(3000);
     expect(page.state).toMatchObject({ step: "live", waiting: true, why: "busy", left: 1 });
     page.net = "off"; await page.pass(61_000); expect(page.state.why).toBe("");
