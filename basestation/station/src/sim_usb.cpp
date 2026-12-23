@@ -32,7 +32,7 @@ constexpr uint8_t kPacketSize = 32, kEveryMs = 1;
 static_assert(sizeof(sim::Report) <= kPacketSize, "a report is one USB packet");
 
 constexpr char kSpace[] = "gate", kKey[] = "controller";   // main.cpp's settings
-RTC_NOINIT_ATTR sim::Handover handover;
+RTC_NOINIT_ATTR sim::Kept kept;
 
 constexpr uart_port_t kUart = UART_NUM_1;   // Serial1's
 // Over loop() (1), the radio's task (2) and lwIP (18), under TinyUSB's (24),
@@ -226,7 +226,8 @@ void run(void*) {
 // What is stored, and what the last restart left: read once, by the first
 // who asks, which is before the core has started anything.
 struct Start {
-    bool controller = false, into = false;
+    bool controller = false;
+    sim::Start how;
     sim::Choice choice;
     Start() {
         nvs_handle_t h;
@@ -236,7 +237,8 @@ struct Start {
             controller = nvs_get_u8(h, kKey, &v) == ESP_OK && v;
             nvs_close(h);
         }
-        into = sim::collect(&handover, &choice) && controller;
+        if (!controller) sim::forget(&kept);
+        how = sim::atStart(&kept, esp_reset_reason() == ESP_RST_POWERON, &choice);
     }
 };
 const Start& started() {
@@ -304,9 +306,27 @@ bool keepController(bool keep) {
     return ok;
 }
 
-bool startedInto(sim::Choice* c) {
-    if (started().into) *c = started().choice;
-    return started().into;
+sim::Start howStarted(sim::Choice* c) {
+    *c = started().choice;
+    return started().how;
+}
+
+void keep(const sim::Choice& c) {
+    portENTER_CRITICAL(&lock);
+    sim::keep(&kept, c, false);
+    portEXIT_CRITICAL(&lock);
+}
+
+void forget() {
+    portENTER_CRITICAL(&lock);
+    sim::forget(&kept);
+    portEXIT_CRITICAL(&lock);
+}
+
+void steady() {
+    portENTER_CRITICAL(&lock);
+    sim::steady(&kept);
+    portEXIT_CRITICAL(&lock);
 }
 
 bool begin() {
@@ -366,11 +386,12 @@ void look(sim::View* v, sim::Pad* copy) {
     v->baud = lineBaud;
     v->broken = brokenFrames;
     v->firstUs = firstUs;
+    v->back = sim::timesBack(kept);
     portEXIT_CRITICAL(&lock);
 }
 
 void restartInto(const sim::Choice& c) {
-    sim::leave(&handover, c);
+    sim::keep(&kept, c, true);
     esp_restart();
 }
 

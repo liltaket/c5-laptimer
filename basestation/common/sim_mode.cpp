@@ -10,14 +10,20 @@
 namespace sim {
 namespace {
 
-constexpr uint32_t kMagic = 0x53494D31;
+constexpr uint32_t kMagic = 0x53494D32;
 
-uint32_t checkOf(const Choice& c) {   // FNV-1a
+uint32_t checkOf(const Kept& k) {   // FNV-1a
     uint32_t h = 2166136261u ^ kMagic;
-    const auto* p = reinterpret_cast<const uint8_t*>(&c);
-    for (size_t i = 0; i < sizeof c; ++i) h = (h ^ p[i]) * 16777619u;
+    auto over = [&h](const void* from, size_t n) {
+        for (const auto* p = static_cast<const uint8_t*>(from); n--; ++p) h = (h ^ *p) * 16777619u;
+    };
+    over(&k.choice, sizeof k.choice);
+    over(&k.planned, sizeof k.planned);
+    over(&k.inARow, sizeof k.inARow);
+    over(&k.back, sizeof k.back);
     return h;
 }
+bool good(const Kept& k) { return k.magic == kMagic && k.check == checkOf(k) && !k.choice.pilot[goggles::kIdLen]; }
 
 struct Said {
     const char* state;
@@ -59,18 +65,33 @@ struct Out {
 
 }  // namespace
 
-void leave(Handover* ram, const Choice& c) {
+void keep(Kept* ram, const Choice& c, bool restarts) {
+    forget(ram);
     ram->choice = c;
-    ram->check = checkOf(c);
+    ram->planned = restarts;
+    ram->check = checkOf(*ram);
     ram->magic = kMagic;
 }
 
-bool collect(Handover* ram, Choice* out) {
-    Choice c = ram->choice;
-    bool good = ram->magic == kMagic && ram->check == checkOf(c) && !c.pilot[goggles::kIdLen];
-    memset(static_cast<void*>(ram), 0, sizeof *ram);
-    if (good) *out = c;
-    return good;
+void forget(Kept* ram) { memset(static_cast<void*>(ram), 0, sizeof *ram); }
+
+void steady(Kept* ram) {
+    if (!good(*ram) || !ram->inARow) return;
+    ram->inARow = 0;
+    ram->check = checkOf(*ram);
+}
+
+uint16_t timesBack(const Kept& ram) { return good(ram) ? ram.back : 0; }
+
+Start atStart(Kept* ram, bool powerCut, Choice* out) {
+    if (powerCut || !good(*ram)) return forget(ram), Start::Normal;
+    const bool planned = ram->planned;
+    if (!planned && ++ram->inARow > kInARowMost) return forget(ram), Start::GivenUp;
+    if (!planned && ram->back < 0xFFFF) ++ram->back;
+    ram->planned = false;
+    ram->check = checkOf(*ram);
+    *out = ram->choice;
+    return planned ? Start::Planned : Start::Back;
 }
 
 const char* readRequest(const char* form, const goggles::Settings& pilots, Request* out) {
@@ -131,8 +152,8 @@ size_t describe(const View& v, const Pad& pad, char* out, size_t cap) {
 
     Said said = stateOf(v);
     const elrs::Rate* rate = elrs::rateNumbered(v.choice.rate);
-    o.add(",\"pilot\":\"%s\",\"rate\":\"%s\",\"state\":\"%s\",\"text\":\"%s\",\"usb\":%s,", v.choice.pilot,
-          rate ? rate->name : "", said.state, said.text, v.usb ? "true" : "false");
+    o.add(",\"pilot\":\"%s\",\"rate\":\"%s\",\"state\":\"%s\",\"text\":\"%s\",\"came_back\":%u,\"usb\":%s,", v.choice.pilot,
+          rate ? rate->name : "", said.state, said.text, v.back, v.usb ? "true" : "false");
     o.add("\"resting\":%s,\"channels\":[", pad.resting() ? "true" : "false");
     for (unsigned i = 0; i < elrs::kControls; ++i) o.add("%s%u", i ? "," : "", pad.channels()[i]);
     o.add("],\"first_us\":");

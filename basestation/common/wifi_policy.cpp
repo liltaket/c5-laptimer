@@ -24,7 +24,8 @@ bool parseWifiMode(const char* text, WifiMode* out) {
     return false;
 }
 
-bool wifiWanted(WifiMode m, uint32_t noComputerMs) {
+bool wifiWanted(WifiMode m, uint32_t noComputerMs, bool simulator) {
+    if (simulator) return false;
     if (m == WifiMode::On) return true;
     if (m == WifiMode::Off) return false;
     return noComputerMs >= kUsbGraceMs;

@@ -22,8 +22,12 @@ namespace simUsb {
 // the next ones. False: it could not be stored.
 bool controller();
 bool keepController(bool keep);
-// True, and whom to follow, when the last restart was to put the controller in.
-bool startedInto(sim::Choice* c);
+// Whether this start goes on with the mode, and with whom.
+sim::Start howStarted(sim::Choice* c);
+// The mode is wanted from now on, over restarts too, or no longer.
+void keep(const sim::Choice& c);
+void forget();
+void steady();   // it has been on for sim::kSteadyMs
 // From setup(), when the controller is there. False: no memory.
 bool begin();
 
