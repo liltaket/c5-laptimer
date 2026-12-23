@@ -21,8 +21,9 @@ inline void esp_rom_gpio_pad_select_gpio(int) {}
 
 typedef int portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED 0
-#define portENTER_CRITICAL(m) ((void)(m))
-#define portEXIT_CRITICAL(m) ((void)(m))
+// Blocks, as on the C5: they need braces of their own after an if or an else.
+#define portENTER_CRITICAL(m) {(void)(m);}
+#define portEXIT_CRITICAL(m) {(void)(m);}
 #define portYIELD_FROM_ISR(x) ((void)(x))
 #define portMAX_DELAY 0xffffffffu
 #define pdTRUE 1

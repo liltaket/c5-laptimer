@@ -15,8 +15,9 @@ int Gate::api(const char* method, const char* path, const char* form, bool usb, 
         return pairs.api(method, form, usb, hold, nowMs, out, cap, len);
     }
     // Pairing has the radio: a round would start long after it was asked for.
-    if (pairs.active() && !strcmp(method, "POST") && (is("/api/ota") || is("/api/cmd"))) {
-        *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"a timer is being paired\"}");
+    // Or on another timer, the one being forgotten.
+    if ((pairs.active() || pairs.forgetting()) && !strcmp(method, "POST") && (is("/api/ota") || is("/api/cmd"))) {
+        *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"a timer is being %s\"}", pairs.active() ? "paired" : "forgotten");
         return 400;
     }
     if (is("/api/ota")) return updater.api(method, form, nowMs, out, cap, len);

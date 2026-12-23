@@ -498,7 +498,7 @@ const char* selfRefused = kNoFile;
 uint32_t selfFrom = 0;
 const char* selfAgainst(bool begins = false) {
     Shared shared;
-    const char* race = station.raceHold();
+    const char* race = station.raceHold(millis());
     return begins ? turn.begin(updater.step(), race) : turn.against(updater.step(), race);
 }
 // What is written and may start now does; one that may not is dropped.
@@ -507,7 +507,7 @@ void selfStep(uint32_t now) {
     const char* why = nullptr;
     {
         Shared shared;
-        go = turn.step(updater.step(), station.raceHold(), &why);
+        go = turn.step(updater.step(), station.raceHold(millis()), &why);   // now may be from before the last answer
         if (go == selfUpdate::Turn::Go::Drop) updater.note(now, "base station: its new image dropped, it stays as it is");
         if (go == selfUpdate::Turn::Go::Start) updater.note(now, "base station: restarts into its new image");
     }
