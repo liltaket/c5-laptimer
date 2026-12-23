@@ -1,7 +1,8 @@
 # PC tests of the timer firmware, the base station and the web page (no hardware,
 # ESP-IDF or PlatformIO needed), the timer firmware's build, which also
 # checks that static data stays clear of the I/Q dump bank
-# (firmware/check_sram.py), and the base station's two builds.
+# (firmware/check_sram.py), the base station's two builds, and the tests of the
+# server for live links (cloud/), which nothing here deploys.
 name: CI
 
 on:
@@ -42,6 +43,24 @@ jobs:
           npm install --no-save --prefix "$RUNNER_TEMP/webkit" playwright@1.66.1
           "$RUNNER_TEMP/webkit/node_modules/.bin/playwright" install --with-deps webkit
           NODE_PATH="$RUNNER_TEMP/webkit/node_modules" node firmware/webui-dev/test_callouts.mjs
+
+  cloud-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - run: npm ci
+      - name: Types, and the tests in the Workers runtime
+        run: npm run check
+      - name: The whole way in headless Chrome
+        run: node test/browser.mjs
 
   firmware-build:
     runs-on: ubuntu-latest
