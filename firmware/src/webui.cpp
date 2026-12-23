@@ -118,10 +118,14 @@ esp_err_t sendJson(httpd_req_t* req, const char* text, size_t n) {
 
 esp_err_t replyOk(httpd_req_t* req, bool ok, const char* problem) {
     if (ok) return sendJson(req, "{\"ok\":true}", 11);
-    char text[120];
-    int n = snprintf(text, sizeof text, "{\"ok\":false,\"error\":\"%s\"}", problem);
     httpd_resp_set_status(req, "400 Bad Request");
-    return sendJson(req, text, n);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    // In parts: no buffer that a longer reason could outgrow.
+    esp_err_t sent = httpd_resp_sendstr_chunk(req, "{\"ok\":false,\"error\":\"");
+    if (sent == ESP_OK) sent = httpd_resp_sendstr_chunk(req, problem);
+    if (sent == ESP_OK) sent = httpd_resp_sendstr_chunk(req, "\"}");
+    return sent == ESP_OK ? httpd_resp_sendstr_chunk(req, nullptr) : sent;
 }
 
 // Reads a small form-encoded body.

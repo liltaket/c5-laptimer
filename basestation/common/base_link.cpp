@@ -40,16 +40,17 @@ struct Json {
     }
 };
 
+// What snprintf wrote into `cap` bytes.
+size_t wrote(int m, size_t cap) { return m < 0 ? 0 : ((size_t)m < cap ? (size_t)m : cap - 1); }
+
 int reply(int status, const char* text, char* out, size_t cap, size_t* len) {
-    int m = snprintf(out, cap, "%s", text);
-    *len = m < 0 ? 0 : ((size_t)m < cap ? (size_t)m : cap - 1);
+    *len = wrote(snprintf(out, cap, "%s", text), cap);
     return status;
 }
 
 int error(const char* why, char* out, size_t cap, size_t* len) {
-    char text[96];
-    snprintf(text, sizeof text, "{\"ok\":false,\"error\":\"%s\"}", why);
-    return reply(400, text, out, cap, len);
+    *len = wrote(snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", why), cap);
+    return 400;
 }
 
 }  // namespace

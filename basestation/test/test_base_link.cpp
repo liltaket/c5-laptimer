@@ -690,7 +690,9 @@ static void testRaceSession() {
     int status;
     CHECK(has(a.api("POST", "/api/cmd", "cmd=format&laps=2&min_lap_ms=5000&auto=0&holeshot=0", &status),
               "\"ok\":true") && status == 200);
-    CHECK(has(a.api("POST", "/api/cmd", "cmd=format&laps=99"), "out of range"));
+    // The longest refusal arrives whole.
+    s = a.api("POST", "/api/cmd", "cmd=format&laps=99", &status);
+    CHECK(has(s, "{\"ok\":false,\"error\":\"out of range") && has(s, "min_lap_ms 0-60000\"}") && status == 400);
     a.run(1000);
     CHECK(t.session.format().laps == 2 && !t.session.format().holeshot && t.session.format().minLapDs == 50);
     s = a.api("GET", "/api/state", "");
