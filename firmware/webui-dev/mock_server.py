@@ -118,6 +118,8 @@ fails, how long the row stands, and a base station or a timer without it:
     curl -X POST 'http://localhost:8081/mock/pair?scene=many'
     curl -X POST 'http://localhost:8081/mock/pair?fail=exchanging&why=the+timer+does+not+answer'   # or adding, taking, forgetting
     curl -X POST 'http://localhost:8081/mock/pair?row_s=5'
+    curl -X POST 'http://localhost:8081/mock/pair?usb=0'       # the page is not open over the dongle's USB cable
+    curl -X POST 'http://localhost:8081/mock/pair?older=1'     # a timer from before pairing near by, told after a search
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
     curl -X POST 'http://localhost:8080/mock/pair?old=1'
 
@@ -911,6 +913,7 @@ class Handler(BaseHTTPRequestHandler):
                     p.old = q["old"] == "1"
                 if b.gate:
                     p.picture = q.get("picture", "1") == "1"
+                    p.usb, p.older = q.get("usb", str(int(p.usb))) == "1", q.get("older", str(int(p.older))) == "1"
                     if "scene" in q:
                         p.scene(q["scene"])
                     if "fail" in q:
@@ -1008,6 +1011,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.stall()
         with b.lock:
             if path == "/api/cmd":
+                if b.gate and b.pair.radio():
+                    self.body()
+                    return self.ok(False, "a timer is being paired")
                 return self.cmd(self.form())
             if path == "/api/ota" and b.gate:
                 f = self.form()
@@ -1051,6 +1057,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/time":
                 code, answer = b.time_api(self.form())
                 return self.send(code, json.dumps(answer))
+            if path == "/api/pair" and b.gate and not b.pair.old and not b.pair.usb:
+                self.body()
+                return self.send(403, json.dumps({"ok": False, "error": "plug the dongle into a computer to pair"}))
             if path == "/api/pair" and not b.pair.old:
                 busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
                 why = b.pair.act(self.plain(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)

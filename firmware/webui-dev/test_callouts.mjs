@@ -17,7 +17,7 @@ import http from "node:http";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
-const DIR = import.meta.dirname, PORT = 20000 + process.pid % 75 * 160, MOCK = PORT + 79, DEBUG = PORT + 158;   // room for 79 mocks, all below the ports the system hands out
+const DIR = import.meta.dirname, PORT = 20000 + process.pid % 50 * 240, MOCK = PORT + 119, DEBUG = PORT + 238;   // room for 119 mocks, all below the ports the system hands out
 const SAFARI = process.env.BROWSER === "webkit";
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
@@ -837,7 +837,7 @@ const TESTS = {
       await t.js("startRace(false)"); await runs(1); const first = await t.js("st.race.rounds[0].start");
       await t.js("HOLDS.stop()"); await until("its end", () => t.js("st.race.state === 'idle' && !raceSent")); same(`${at}: names it`, await t.js("SENT.at(-1)"), `cmd=stop&start=${first}`);
       await t.js("startRace(false)"); await runs(2); await t.js(`LATE = ""; FAILED = st.cmd?.failed || 0; raceCommand("cmd=stop&start=${first}", {act: "stop"})`);
-      await until(`${at}: why not`, () => t.js(args.length ? "st.cmd.failed > FAILED && /another round has started since/.test($('panel').textContent)" : "!$('toast').hidden && /another round has started since/.test($('toast').textContent)"));
+      await until(`${at}: why not`, () => t.js(args.length ? "st.cmd.failed > FAILED && /another round has started since/.test($('panel').textContent)" : "!$('toast').hidden && /Another round has started since/.test($('toast').textContent)"));
       await until("Hold to stop again", () => t.js("!!$('panel').querySelector('[data-hold=stop]:enabled')")); same(`${at}: it runs on`, await t.js("st.race.state"), "running");
       await t.js("HOLDS.stop()"); await until("the second's end", () => t.js("st.race.state === 'idle' && !raceSent"));
       // A countdown is not a round: its stop names none, and stops also the round it turns into.
@@ -898,6 +898,23 @@ const TESTS = {
     await until("it did not come", () => t.js("looksAsked === false")); await press("first"); await said("Is this your timer?"); same("drawn", await kinds(), ["tim drawn"]);
     await set("picture=1"); await press("blink"); await said("Same on the timer?"); await until("its light", () => t.js(`getComputedStyle(document.querySelector("#pair .lit")).opacity > .5`));
     await t.js("closePair()"); await until("called off", () => t.js(`!tieBusy() && !!document.querySelector("[data-tie=first]")`)); await press("first"); await said("Is this your timer?"); same("asked for again the next time", await kinds(), ["tim real"]);
+  },
+  async "pairing: a page that is not on the dongle's USB shows its timers and changes none"() {
+    const {t, pair, set, press} = await tied("far", "new", "usb=0"), text = () => t.js(`$("mytimers").textContent`), acts = () => t.js(`[...$("mytimers").querySelectorAll("[data-tie]")].map(e => e.dataset.tie)`);
+    for (const scene of ["new", "fresh", "many", "lent", "damaged", "pending"]) { await set(`scene=${scene}`); await until(scene, async () => JSON.stringify((await pair()).timers.map(x => x.id)) === await t.js("JSON.stringify(ties.timers.map(x => x.id))") && await t.js(`ties.damaged === ${+(scene === "damaged")} && !!ties.pending === ${scene === "pending"}`)); same(`${scene}: nothing to press`, (await acts()).filter(x => x !== "later"), []); same("how instead", /plug the dongle into a computer/.test(await text()), true); }
+    same("a press anyway is refused, and says why", [await t.js(`tieDo("do=find")`), await t.js(`$("toast").textContent.includes("Plug the dongle into a computer to pair")`)], [false, true]); same("nothing reached it", (await pair()).mock, []);
+    await set("scene=one&usb=1"); await press("search");   // plugged in: as it was
+    await until("it searches", () => t.js(`tieSub === "search"`)); await set("usb=0"); await until("unplugged halfway: the list again", () => t.js(`tieSub === "" && /Bruno's timer/.test($("mytimers").textContent)`));
+  },
+  async "pairing: a timer with older firmware near by, a loan that ended, and commands while the radio is used"() {
+    const {t, pair, set, said, press} = await tied("older", "one", "older=1&find_s=2"), text = () => t.js(`$("mytimers").textContent`), out = () => until("over", async () => (await pair()).step === "idle" && t.js("!tieBusy()"));
+    await press("search"); await until("it searches", async () => (await pair()).step === "finding"); same("not said before it is known", /needs new firmware/.test(await text()), false); same("no command meanwhile", await t.js(`api("/api/cmd", "cmd=power&x=1").then(() => "", e => e.message)`), "a timer is being paired");
+    await out(); await until("both ways out", async () => /needs new firmware.*over its own cable.*remove the timer here first/.test(await text())); await press("home");
+    await set("scene=borrowed"); await until("the borrowed one", async () => /Kalle/.test(await text())); await press("search"); await until("locked", () => t.js(`!!document.querySelector("button.tm[data-id='77E0A102']")`)); await press("how", "77E0A102"); same("why, and how", /may have taken it back. To borrow it again, plug/.test(await text()), true); await press("home");
+    await set("scene=none&find_s=1"); await until("no timer", () => t.js(`!!document.querySelector("[data-tie=first]:not(:disabled)")`)); await press("first"); await said("No timer found"); same("sure of it now", /The timer near by needs new firmware first/.test(await t.js(`document.querySelector("#pair .mid").textContent`)), true); await t.js("closePair()");
+    // After a start with another timer in use the dongle does not ask the added one by itself: the card stands, and Add again asks.
+    await set("scene=pending&older=0"); await until("the card", async () => /may have been added/.test(await text())); same("idle", (await pair()).step, "idle"); await press("again"); await until("added", async () => (await pair()).pending === null && (await pair()).timers.length === 2);
+    await set("scene=one&fail=adding&why=the+pair+could+not+be+stored&find_s=1"); await press("search"); await press("blink", "0C0C0C0C"); await said("Same on the timer?"); await press("add"); await said("The timer did not say yes"); same("why it was not stored", /The pair could not be stored/.test(await t.js(`document.querySelector("#pair .mid").textContent`)), true); await t.js("closePair()"); await until("the same card", async () => /may have been added/.test(await text()));
   },
   async "pairing: several timers, each with its own channels, and a loan that ends"() {
     const {t, pair, set, press} = await tied("several", "many"), text = () => t.js(`$("mytimers").textContent`), id = "77E0A102", settled = () => until("heard", () => t.js("online() && !!st.slots && !tieBusy()"));

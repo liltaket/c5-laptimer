@@ -25,6 +25,9 @@ class Dongle:
         self.other = other     # called when another timer is followed
         self.old = False       # firmware without pairing
         self.picture = True    # the files of web/timer/ are served
+        self.usb = True        # the page is opened over the dongle's USB cable: only there it changes anything
+        self.older = False     # a timer with firmware from before pairing is near: known after a search
+        self.heard_older = False
         self.find_s, self.key_s, self.row_s, self.add_s, self.take_s = 6, 1.2, 20, 1.5, 3
         self.fail = None       # {step: why}: the next exchanging, adding, taking or forgetting ends so
         self.asked = []
@@ -70,7 +73,7 @@ class Dongle:
         if self.step == "finding":
             self.found = sorted(self.around, key=lambda f: -f["rssi"])[:int(t / 0.7)]
             if t > self.find_s:
-                self.step = "idle"
+                self.step, self.heard_older = "idle", self.older
         elif self.step == "exchanging" and t > self.key_s:
             if fails:
                 self.fail = None
@@ -123,7 +126,7 @@ class Dongle:
         self.follow()
         closed = self.damaged and not self.use
         return {"ok": True, "state": "paired" if self.use else "damaged" if closed else "unpaired", "id": self.use, "khz": 2482600 if self.use else 2482000,
-                "owner": self.owner, "pending": self.pending, "damaged": self.damaged, "step": self.step, "why": self.why,
+                "owner": self.owner, "pending": self.pending, "damaged": self.damaged, "usb": self.usb, "older": self.heard_older, "step": self.step, "why": self.why,
                 "timers": [dict(t, use=t["id"] == self.use, lent=t["lent"] and dict(t["lent"], age_s=3)) for t in self.timers], "found": self.found,
                 "row": self.row if self.step == "row" else None, "left_s": max(0, round(self.left() - time.monotonic() + self.at)) if self.step == "row" else 0,
                 "mock": self.asked[-40:]}
@@ -161,7 +164,7 @@ class Dongle:
                 return "no row of colours to add"
             self.go("adding")
         elif do == "find":
-            self.found = []
+            self.found, self.heard_older = [], False
             self.go("finding")
         elif do == "blink":
             if len(self.timers) >= 8 and not self.held(id):
@@ -194,10 +197,14 @@ class Dongle:
                 self.go("forgetting")
         return None
 
+    def radio(self):
+        """The radio is used for this: no command for the timer is taken."""
+        return self.step in ("finding", "exchanging", "row", "adding")
+
     def silent(self):
         """The link is: the radio is used for this, or somebody else has the timer."""
         t = self.held(self.use)
-        return bool(self.step in ("finding", "exchanging", "row", "adding", "taking") or t and t["lent"] or self.damaged and not t)
+        return bool(self.radio() or self.step == "taking" or t and t["lent"] or self.damaged and not t)
 
 
 class Timer:
