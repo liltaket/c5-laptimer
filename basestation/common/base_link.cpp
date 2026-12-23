@@ -259,11 +259,13 @@ void Link::storeDetect(const gate::Reply& r) {
     pending_.drop = r.detect.drop;
     for (unsigned k = 0; k < gate::kSlotsPerReply; ++k) pending_.seats[r.first + k] = r.detect.seats[r.first + k];
     detectPages_ |= (uint8_t)(1u << (r.first / gate::kSlotsPerReply));
+    // It changed after the status that asked for it. The next one says how it
+    // stands, and what is left is read then: a read right away would take that
+    // status's place, again and again while it changes.
+    if (r.detectSum != detectSum_) detectSum_ = 0;
     if (detectPages_ != kAllPages) return;
     detect_ = pending_;
     detectRead_ = detectPend_;
-    // Newer than the status that asked for it: not to be read again.
-    detectSum_ = detectRead_;
 }
 
 // n stays: the page waits for a new one, which only the timer gives.
