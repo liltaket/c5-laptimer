@@ -94,10 +94,11 @@ public:
     }
 
     // As if the pack in it had this size.
-    void packSize(uint32_t size) {
+    void packSize(uint32_t size) { entrySize(static_cast<size_t>(voiceFlash::Slot::PackMp3), size); }
+    void entrySize(size_t entry, uint32_t size) {
         voiceFlash::Header h;
         memcpy(&h, mem_.data() + voiceFlash::kHeaderOffset, sizeof h);
-        h.entries[static_cast<size_t>(voiceFlash::Slot::PackMp3)].size = size;
+        h.entries[entry].size = size;
         uint32_t sum = 2166136261u;
         for (size_t i = 0; i < offsetof(voiceFlash::Header, headerFnv1a); ++i) sum = (sum ^ reinterpret_cast<const uint8_t*>(&h)[i]) * 16777619u;
         h.headerFnv1a = sum;
@@ -170,7 +171,7 @@ void testLayoutAndMimeSanitization() {
     CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackMp3)->maxSize == 212992);
     CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackJson)->offset == 0x13C000);
     CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackJson)->maxSize == 12288);
-    for (int seat = 0; seat < 8; ++seat) {
+    for (int seat = 0; seat < voiceFlash::kPilotCount; ++seat) {
         voiceFlash::Slot sl;
         CHECK(voiceFlash::pilotSlot(seat, &sl));
         const auto* sp = voiceFlash::slotSpec(sl);
@@ -180,7 +181,7 @@ void testLayoutAndMimeSanitization() {
     }
     voiceFlash::Slot bad;
     CHECK(!voiceFlash::pilotSlot(-1, &bad));
-    CHECK(!voiceFlash::pilotSlot(8, &bad));
+    CHECK(!voiceFlash::pilotSlot(6, &bad));
 
     char clean[24];
     CHECK(voiceFlash::sanitizeAudioType("AUDIO/MPEG; charset=utf-8", clean) && !strcmp(clean, "audio/mpeg"));
@@ -214,12 +215,12 @@ void testUploadReadPersistAndRemove() {
                        &written));
     CHECK(status == 200 && written == manifest.size());
 
-    // Upload all 8 pilot clips including exact max size (16,384 B) on seat 7.
-    std::vector<std::vector<uint8_t>> pilots(8);
-    for (int seat = 0; seat < 8; ++seat) {
+    // Upload all pilot clips including exact max size (16,384 B) on seat 5.
+    std::vector<std::vector<uint8_t>> pilots(voiceFlash::kPilotCount);
+    for (int seat = 0; seat < voiceFlash::kPilotCount; ++seat) {
         voiceFlash::Slot sl;
         CHECK(voiceFlash::pilotSlot(seat, &sl));
-        size_t sz = (seat == 7) ? voiceFlash::kPilotMaxSize : (1000u + static_cast<size_t>(seat) * 777u);
+        size_t sz = (seat == 5) ? voiceFlash::kPilotMaxSize : (1000u + static_cast<size_t>(seat) * 777u);
         pilots[seat] = makePattern(sz, 100u + seat);
         const char* ct = (seat == 3) ? "AUDIO/OGG; codecs=opus" : (seat == 4 ? "text/plain" : "audio/wav");
         CHECK(streamUpload(store, sl, pilots[seat], 1436, ct, sz, &status, &written));
@@ -253,7 +254,7 @@ void testUploadReadPersistAndRemove() {
     CHECK(std::string(etag).find("212992-") == 1);
 
     // Verify pilot content types and readback.
-    for (int seat = 0; seat < 8; ++seat) {
+    for (int seat = 0; seat < voiceFlash::kPilotCount; ++seat) {
         voiceFlash::Slot sl;
         CHECK(voiceFlash::pilotSlot(seat, &sl));
         CHECK(rebooted.entry(sl).size == pilots[seat].size());
@@ -272,7 +273,7 @@ void testUploadReadPersistAndRemove() {
     int erasesBefore = flash.eraseCalls;
     CHECK(rebooted.remove(voiceFlash::Slot::Pilot3, &why));
     CHECK(flash.eraseCalls == erasesBefore);
-    CHECK(rebooted.entry(voiceFlash::Slot::Pilot7).size == voiceFlash::kPilotMaxSize);
+    CHECK(rebooted.entry(voiceFlash::Slot::Pilot5).size == voiceFlash::kPilotMaxSize);
     CHECK(flash.otaSentinelIntact());
 }
 
@@ -353,6 +354,26 @@ void testKeepsAlpha9PilotClips() {
     CHECK(later.entry(voiceFlash::Slot::Pilot2).size == clip.size());
 }
 
+// From when the last two channels had a place too: what the header says of those goes, once, and the other clips stay.
+void testGivesUpTheLastTwoClips() {
+    for (size_t entry : {8, 9}) {
+        SimFlash flash(voiceFlash::kRegionEnd);
+        voiceFlash::Store before;
+        CHECK(before.begin(&flash));
+        auto clip = makePattern(5000, 5);
+        int status = 0;
+        uint32_t written = 0;
+        CHECK(streamUpload(before, voiceFlash::Slot::Pilot5, clip, 1436, "audio/ogg", clip.size(), &status, &written));
+        flash.entrySize(entry, 5000);
+        voiceFlash::Store updated, later;
+        int erases = flash.eraseCalls;
+        CHECK(updated.begin(&flash) && updated.entry(voiceFlash::Slot::Pilot5).size == clip.size());
+        CHECK(flash.eraseCalls == erases + 1);
+        CHECK(later.begin(&flash) && later.entry(voiceFlash::Slot::Pilot5).size == clip.size());
+        CHECK(flash.eraseCalls == erases + 1);
+    }
+}
+
 // From when a pack had 240 KiB: it goes with its manifest, at once and for
 // good, and the pilots' clips stay.
 void testDropsALargerPack() {
@@ -412,6 +433,7 @@ int main() {
     testUploadReadPersistAndRemove();
     testErrorsAbortsAndOversize();
     testKeepsAlpha9PilotClips();
+    testGivesUpTheLastTwoClips();
     testDropsALargerPack();
     testVoicePacksFit();
     printf("test_voice_store: %d checks, %d failed\n", checks, fails);

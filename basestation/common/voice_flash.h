@@ -29,7 +29,11 @@ constexpr uint32_t kPackJsonMaxSize = 0x3000;    // 12 KiB = 12,288 B
 constexpr uint32_t kHeaderOffset = 0x13F000;
 constexpr uint32_t kPilotsOffset = 0x140000;
 constexpr uint32_t kPilotMaxSize = 0x4000;       // 16 KiB = 16,384 B each
-constexpr int kPilotCount = 8;
+constexpr int kPilotCount = 6;
+// What the station keeps for its pilots (kept.h), in what were the places of
+// the last two channels' clips: one from before that is dropped.
+constexpr uint32_t kKeptOffset = 0x158000;
+constexpr uint32_t kKeptSize = 0x8000;           // 32 KiB
 // Where 0.1.0-alpha.9 kept the header (now package space). The pilot clips have
 // not moved, so begin() takes their entries from it.
 constexpr uint32_t kAlpha9HeaderOffset = 0x0E0000;
@@ -38,7 +42,8 @@ static_assert(kPackMp3Offset + kPackMp3MaxSize == kLapsOffset, "the laps start r
 static_assert(kLapsOffset + kLapsSize == kPackJsonOffset, "pack.json starts right after the laps");
 static_assert(kPackJsonOffset + kPackJsonMaxSize == kHeaderOffset, "the header starts right after pack.json");
 static_assert(kHeaderOffset + kSector == kPilotsOffset, "pilots start right after the header");
-static_assert(kPilotsOffset + kPilotCount * kPilotMaxSize == kRegionEnd, "8 pilot slots end exactly at 0x160000");
+static_assert(kPilotsOffset + kPilotCount * kPilotMaxSize == kKeptOffset, "the pilots' list starts right after their clips");
+static_assert(kKeptOffset + kKeptSize == kRegionEnd, "it ends exactly at 0x160000");
 
 enum class Slot : uint8_t {
     PackMp3 = 0,
@@ -49,14 +54,13 @@ enum class Slot : uint8_t {
     Pilot3 = 5,
     Pilot4 = 6,
     Pilot5 = 7,
-    Pilot6 = 8,
-    Pilot7 = 9,
-    Count = 10,
+    Count = 8,
 };
 
 constexpr size_t kSlotCount = static_cast<size_t>(Slot::Count);
 constexpr uint8_t kMagic[4] = {'C', '5', 'V', 'P'};
 constexpr uint32_t kVersion = 1;
+constexpr size_t kGivenUp = 2;                // entries in the header for places there are no more
 
 struct SlotSpec {
     uint32_t offset;
@@ -75,7 +79,7 @@ static_assert(sizeof(Entry) == 32, "Entry is 32 bytes without padding");
 struct Header {
     uint8_t magic[4];
     uint32_t version;
-    Entry entries[kSlotCount];
+    Entry entries[kSlotCount + kGivenUp];
     uint32_t headerFnv1a;
 };
 static_assert(sizeof(Header) <= kSector, "Header fits in one 4 KiB sector");
