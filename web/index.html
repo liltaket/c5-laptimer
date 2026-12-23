@@ -1332,7 +1332,7 @@ async function refresh() {
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
+      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); if (sim && !flying()) askSim(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
     }
     reachable = true;
     const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
@@ -1362,7 +1362,7 @@ async function refresh() {
     if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh);
-  } catch (e) { if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
+  } catch (e) { if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
   if (raceSent && st?.cmd?.waiting && ABOUT.race.test(st.cmd.waiting.what)) raceSent.at = performance.now();   // still tried
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
@@ -4538,7 +4538,7 @@ function pageSum(id) {
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
     case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : resting() ? ", resting" : ""}` : battWords(p).head;
     case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
-    case "sim": return flying() ? simWord() : "Off";
+    case "sim": return flying() ? simWord() : simOld() ? "Needs newer firmware" : "Off";
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
     case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : listOld() ? "Newer than listed" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
@@ -5149,10 +5149,12 @@ const SIM_FIND_MS = 3000, SIM_BACK_MS = 15000, SIM_AWAY_MS = 20000, SIM_FLOWN_MS
 let sim = null, simBusy = false, simT = 0;   // sim: what /api/sim said; null not asked yet, false: none (older firmware, or the timer's own page)
 let simAsk = "", simSaid = "";               // simAsk: "sure" (laps are being flown) or "phrase"; simSaid: why it did not start
 let simWait = null, simGone = -Infinity;     // simWait: {at, on}, the dongle restarts to become a controller, or to be none; simGone: when it was turned off
-let simWas = "", simSince = 0;               // the state it is in, and since when
+let simWas = "", simSince = 0, simAt = 0;    // the state it is in, and since when; simAt: when it was last asked
 const flying = () => !!sim?.on || !!simWait;
 const simBack = () => performance.now() - simGone < SIM_BACK_MS;   // the timer is not heard at once
 const simHere = () => !direct() && !!sim && !!ties && ties.usb !== false;   // the computer that gets the controller is the one with the cable
+// The dongle's radio board has said what it runs, and that cannot follow a handset. The page's update does not have the board's firmware.
+const simOld = () => !!sim?.receiver?.firmware && !sim.receiver.can_follow;
 // st: how it goes, in shape as well as colour. "" an outline, "look" a broken one, "fly" filled with sticks that move, "warn" and "bad" with a mark in place of the sticks.
 // What is wrong, as an icon in the handset's place: it is off, lost, has another phrase or another rate, or it is the dongle.
 const SIM_MARK = {power: `<path d="M12 3v9M6.300 7a8.200 8.200 0 1 0 11.400 0"/>`, link: `<path d="M9 17H7A5 5 0 0 1 6 7.100M15 7h2a5 5 0 0 1 3.500 8.500M9 12h3M3.500 3.500l17 17"/>`, key: `<circle cx="8" cy="15.500" r="4.700"/><path d="M11.500 12 20 3.500M16 7.500l3.500 3.500"/>`,
@@ -5166,11 +5168,12 @@ const simLive = () => `<span class="simlv ${simSays()[2]}" aria-hidden="true">${
 const simBtn = () => { const on = flying(), t = on ? "Stop simulator" : "Start simulator"; return `<button class="simb ${simSays()[2] || ""}" data-sim="turn" title="${t}" aria-label="${t}" ${simWait ? "disabled" : ""}><svg class="tr rg0" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13"/></svg><svg class="rg" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13"/></svg><svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="${on ? "M3 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" : "M3.200 1.900v8.200a.6.6 0 0 0 .9.5l6.700-4.100a.6.6 0 0 0 0-1L4.100 1.400a.6.6 0 0 0-.9.5z"}"/></svg></button>`; };
 const simTodo = here => { const [, , st, todo] = simSays(); return !todo ? "" : `<span class="do ${st}">${here ? todo.replace("change phrase", `<button class="lnk" data-sim="phrase">$&</button>`).replace("change pilot", toSettings("sim", "$&")) : todo}</span>`; };
 async function askSim() {
-  simBusy = true;
+  simBusy = true; simAt = performance.now();
   try {
     const s = await api("/api/sim"), was = !!sim?.on;
     if (simWait && !s.restarting && (s.on || s.refused || performance.now() - simWait.at > 1500)) { simSaid = s.refused ? simWhy(s.refused) : ""; simWait = null; }
     sim = s; if (s.on && !was) simAsk = simSaid = ""; else if (was && !s.on) { simGone = performance.now(); pokeRefresh(); if (s.refused) { simSaid = simWhy(s.refused); if (simHere()) openPop(true); } }   // it gave up by itself
+    if (simOld()) simAsk = simSaid = "";
     if (stn && !!s.on !== was) setTimeout(loadStation, 1000);   // its Wi-Fi is off meanwhile
     const now = s.on ? s.state : "off"; if (now !== simWas) { simWas = now; simSince = performance.now(); }
   } catch (e) { if (!sim && e.name !== "TypeError" && e.message !== "No answer") sim = false; }   // else what it said last stands
@@ -5267,14 +5270,16 @@ function drawSim() {
 const simFacts = () => { const us = sim?.on && sim.state === "following" && sim.by_rate?.slot_us; return [sim?.on && profile(sim.pilot)?.name, us && `${Math.round(1e6 / us)} Hz`, sim?.on && sim.came_back && `back after ${sim.came_back} ${sim.came_back === 1 ? "restart" : "restarts"}`].filter(Boolean).join(", "); };
 const simHint = () => { const [word, more] = simSays(); return `Simulator: ${[word, more.replace(/\.$/, "") || simFacts()].filter(Boolean).join(". ")}`; };
 function drawSimSec() {
-  const el = $("simsec"), here = simHere(), on = flying(); el.hidden = !here && !on; if (el.hidden) return;
+  const el = $("simsec"), here = simHere(), on = flying(); el.hidden = !on && (!here || simOld()); if (el.hidden) return;
   if (simAsk === "phrase" && $("simform")) return;   // it is being filled in
   morph(el, simAsk ? simQuestion() : `<div class="pr simr"><span class="ic" ${tipped(esc(simHint()))}>${simNow()}</span>${!on ? "<span>Simulator</span>" : !here ? "<span>On another computer</span>" : simTodo(here) || simLive()}${here ? simBtn() : ""}</div><p role="status">${on ? "" : esc(simSaid)}</p>`);
 }
 // Its page in Settings.
 let simKey = false;   // the field for another phrase is open
 function drawSimSet() {
-  const el = $("s-sim"); if (!el || simKey && $("simkey")) return;
+  const el = $("s-sim"); if (!el) return;
+  if (simOld() && !flying()) return morph(el, `<h2>Simulator</h2><p>The dongle's radio needs newer firmware to fly a simulator. The update on this page does not include it yet.</p>`);
+  if (simKey && $("simkey")) return;
   const all = simPilots(), who = simPilot(), name = who && profile(who)?.name, on = flying(), here = simHere(), off = simWait || !here ? "disabled" : "";
   morph(el, `<h2>Simulator</h2><p>Fly a simulator on this computer with your own ExpressLRS handset. The dongle is the game controller, so it cannot reach the timer meanwhile.</p>
     <div class="card">${srow(on ? simSays()[0] : "Fly", on ? simSays()[1] || esc(simFacts()) : simSaid || (here ? "Quad off, handset on and disarmed." : "On the computer that has the dongle."), `<button class="btn ${on ? "" : "dark"}" data-sim="turn" ${off}>${on ? "Stop simulator" : "Start"}</button>`)}</div>
@@ -6986,7 +6991,8 @@ async function loop() {
     if (!uploading) await refresh();
     tendShare();
     if ((st || flying()) && ties !== false && performance.now() - tiesAt > tiesEvery()) askTies();
-    if (sim === null && st && !direct() && !simBusy) askSim();
+    // Asked again until the radio board has said what it runs, which takes some seconds after a start.
+    if ((sim === null || sim && !flying() && !sim.receiver?.firmware && performance.now() - simAt > 2000) && st && !direct() && !simBusy) askSim();
     if (tieSub && !$("mytimers")?.offsetParent && !$("pair")) endSeek();   // left: the link need not wait any more
     const slots = JSON.stringify(st?.slots || null);
     if (slots !== lastSlots || (st?.via ?? null) !== lastVia) {

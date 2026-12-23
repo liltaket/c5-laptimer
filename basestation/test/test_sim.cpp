@@ -353,38 +353,66 @@ static void testDelays() {
     CHECK(far.percentile99() == 5000000);
 }
 
-static void testHandover() {
-    sim::Choice c, got;
+static void testKept() {
+    using sim::Start;
+    sim::Choice c{}, got{};
     strcpy(c.pilot, "p7");
     c.rate = 29;
-    sim::Handover ram, good;
-    sim::leave(&good, c);
-    ram = good;
-    CHECK(sim::collect(&ram, &got) && !strcmp(got.pilot, "p7") && got.rate == 29);
-    CHECK(!sim::collect(&ram, &got));   // for one start only
+    sim::Kept ram, first;
+    auto start = [&](bool powerCut = false) { return got = sim::Choice(), sim::atStart(&ram, powerCut, &got); };
+    auto ours = [&] { return !strcmp(got.pilot, "p7") && got.rate == 29; };
+    // The first time: a restart of ours, which is none too many.
+    sim::keep(&ram, c, true);
+    first = ram;
+    CHECK(start() == Start::Planned && ours() && !sim::timesBack(ram));
+    // From then on it comes back from any other, but not from a power cut.
+    CHECK(start() == Start::Back && ours() && sim::timesBack(ram) == 1);
+    CHECK(start(true) == Start::Normal && !got.pilot[0] && start() == Start::Normal);
+    // Now and then: for ever. Without a minute between them: three times.
+    sim::keep(&ram, c, false);
+    for (unsigned i = 1; i <= 300; ++i) {
+        CHECK(start() == Start::Back && ours() && sim::timesBack(ram) == i);
+        if (i % sim::kInARowMost == 0) sim::steady(&ram);
+    }
+    for (unsigned i = 0; i < sim::kInARowMost; ++i) CHECK(start() == Start::Back);
+    CHECK(start() == Start::GivenUp && !got.pilot[0] && start() == Start::Normal && !sim::timesBack(ram));
+    // Ended by somebody; and what comes later does not bring it back.
+    sim::keep(&ram, c, false);
+    sim::forget(&ram);
+    sim::steady(&ram);
+    CHECK(start() == Start::Normal);
+    // The count of them all stops at its end.
+    sim::keep(&ram, c, false);
+    for (unsigned i = 0; i < 70000; ++i) {
+        CHECK(start() == Start::Back);
+        sim::steady(&ram);
+    }
+    CHECK(sim::timesBack(ram) == 0xFFFF);
     // Any wrong bit gives the normal mode, and is wiped as well.
     for (size_t bit = 0; bit < 8 * sizeof ram; ++bit) {
-        if (bit / 8 >= offsetof(sim::Handover, choice) + sizeof ram.choice && bit / 8 < offsetof(sim::Handover, check))
+        const size_t at = bit / 8;
+        if ((at >= offsetof(sim::Kept, choice) + sizeof ram.choice && at < offsetof(sim::Kept, planned)) ||
+            (at > offsetof(sim::Kept, inARow) && at < offsetof(sim::Kept, back)) ||
+            (at >= offsetof(sim::Kept, back) + sizeof ram.back && at < offsetof(sim::Kept, check)))
             continue;   // of no field
-        sim::leave(&ram, c);
-        unsigned char* p = reinterpret_cast<unsigned char*>(&ram);
-        p[bit / 8] ^= (unsigned char)(1 << bit % 8);
-        CHECK(!sim::collect(&ram, &got) && !sim::collect(&ram, &got));
+        sim::keep(&ram, c, false);
+        reinterpret_cast<unsigned char*>(&ram)[at] ^= (unsigned char)(1 << bit % 8);
+        CHECK(start() == Start::Normal && start() == Start::Normal);
     }
     // What RAM holds after power-on.
     for (int fill : {0x00, 0xFF, 0xA5}) {
         memset(static_cast<void*>(&ram), fill, sizeof ram);
-        CHECK(!sim::collect(&ram, &got));
+        CHECK(start() == Start::Normal);
     }
     for (int i = 0; i < 100000; ++i) {
         for (size_t b = 0; b < sizeof ram; ++b) reinterpret_cast<unsigned char*>(&ram)[b] = (unsigned char)rnd();
-        if (i & 1) ram.magic = good.magic;   // even with the right magic
-        if (sim::collect(&ram, &got)) CHECK(false);
+        if (i & 1) ram.magic = first.magic;   // even with the right magic
+        if (start() != Start::Normal) CHECK(false);
     }
     // A name without an end is refused even with its check right.
     memset(c.pilot, 'x', sizeof c.pilot);
-    sim::leave(&ram, c);
-    CHECK(!sim::collect(&ram, &got));
+    sim::keep(&ram, c, false);
+    CHECK(start() == Start::Normal);
 }
 
 static bool has(const char* text, const char* part) { return text && strstr(text, part); }
@@ -460,7 +488,9 @@ static void testAnswer(bool print) {
     v.choice.rate = 29;
     CHECK(stateIn(say(v, pad)) == "no_receiver");
     CHECK(has(say(v, pad).c_str(), "\"resting\":true,\"channels\":[992,992,172,992,191,"));
-    CHECK(has(say(v, pad).c_str(), "\"first_us\":null"));
+    CHECK(has(say(v, pad).c_str(), "\"first_us\":null") && has(say(v, pad).c_str(), "\"came_back\":0,"));
+    v.back = 2;
+    CHECK(has(say(v, pad).c_str(), "\"came_back\":2,"));
     v.board = "c5-gate-modem 7 radio off";
     CHECK(has(say(v, pad).c_str(), "\"can_follow\":true"));
     v.answers = true;
@@ -519,7 +549,7 @@ int main(int argc, char**) {
     testReport();
     testPad();
     testDelays();
-    testHandover();
+    testKept();
     testRequests();
     testBoardAgainst();
     testAnswer(argc > 1);
