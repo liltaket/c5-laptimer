@@ -138,6 +138,14 @@ modem::Parser parser;
 class Web : public WebServer {
 public:
     using WebServer::WebServer;
+    void begin(uint16_t port) override {
+        // As many as a browser opens at once: one that finds no room tries
+        // again after 1 s. Not more, for two pages: lwIP's own queue has 6
+        // places, and what does not fit there is refused.
+        static_assert(Clients::kPlaces <= CONFIG_LWIP_TCP_ACCEPTMBOX_SIZE);
+        _server = NetworkServer(port, Clients::kPlaces);
+        WebServer::begin(port);
+    }
     void handleClient() override {
         if (_currentStatus == HC_NONE) {
             const uint32_t now = millis();
@@ -154,9 +162,10 @@ public:
     }
 
 private:
-    base::SilentClients<NetworkClient> clients_;
+    using Clients = base::SilentClients<NetworkClient>;
+    Clients clients_;
 };
-Web web(80);
+Web web;
 char answer[kAnswer];
 char usbLine[256];
 size_t usbLen = 0;
@@ -928,7 +937,7 @@ void setup() {
     web.on("/api/sim", serveApi);
     voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
-    web.begin();
+    web.begin(80);
     Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
     if (simUsb::controller()) {
         simTask = simUsb::begin();
