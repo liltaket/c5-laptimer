@@ -19,6 +19,11 @@ bool begin();
 // it if both its ends are: an answer to somebody elsewhere who claims an
 // address here goes out over USB, so they get no connection.
 bool on(uint32_t ip);
+// Frames that went out, that were given up, and from the computer.
+struct Frames {
+    uint32_t sent, givenUp, heard;
+};
+Frames frames();
 // The adapter's frame counts as a JSON object, for /api/station.
 size_t describe(char* out, size_t cap);
 

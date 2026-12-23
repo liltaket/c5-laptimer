@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "erase_partition.h"
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
 #include "../../../firmware/src/gate_link.h"
@@ -26,13 +27,19 @@ public:
     const esp_partition_t* part = nullptr;
     esp_ota_handle_t handle = 0;
     bool open = false;
+    uint32_t written = 0;
+    EraseAhead ahead;
     bool write(const uint8_t* p, size_t n) override {
         if (!open) {
             part = esp_ota_get_next_update_partition(nullptr);
-            if (!part || esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) return false;
+            // It erases the first block itself, and leaves the rest to us.
+            if (!part || esp_ota_begin(part, EraseAhead::kBlock, &handle) != ESP_OK) return false;
             open = true;
+            written = 0;
+            ahead.begin(part->address, EraseAhead::kBlock, part->size);
         }
-        return esp_ota_write(handle, p, n) == ESP_OK;
+        written += (uint32_t)n;
+        return eraseTo(part, ahead, written) && esp_ota_write(handle, p, n) == ESP_OK;
     }
     void abort() {
         if (open) esp_ota_abort(handle);
@@ -97,7 +104,8 @@ bool uploadEnd() {
         Serial.printf("# base station firmware refused: %s\n", error);
         return false;
     }
-    Serial.printf("# base station firmware %s written\n", reader.manifest().version);
+    Serial.printf("# base station firmware %s written, longest flash erase %lu ms\n", reader.manifest().version,
+                  (unsigned long)slot.ahead.longestMs());
     return true;
 }
 

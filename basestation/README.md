@@ -187,8 +187,12 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   parallel load (five clients and the serial port at once) the USB
   controller's driver can still stop sending now and then; the base station
   then restarts by itself (a few seconds offline) and counts it under
-  `usb_repairs` in `/api/station`. `start` there says why it last started
-  and where it last crashed, if it has.
+  `usb_repairs` in `/api/station`. So it does when the network has been
+  silent for 3 s while the computer keeps sending; `registers` there are the
+  controller's just before the last such restart. `start` says why it last started
+  and where it last crashed, if it has. Its `unused_called` is empty, or names
+  what was called of the library parts the image leaves out
+  (`station/src/unused_parts.cpp`): worth a bug report.
 - **In LiveTime or another LapRF program:** the base station answers as a
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the
@@ -362,7 +366,9 @@ published as the new version, and signs a package with deltas from the versions 
 from this machine's last builds), so a timer on any published version gets
 only the changes. An alpha.9 base station keeps less than that can take:
 then `latest.json`'s `package` is the whole image alone, and the page takes the
-one with deltas (`delta_package`) on a station with the room. It replaces the
+one with deltas (`delta_package`) and sends the station the part its timer
+needs. A page from before alpha.18 sends all of it, and takes `package` when
+that is more than the station keeps. It replaces the
 branch `firmware-updates`: `latest.json`
 and the last four packages under `packages/`, named by build, which the
 page reads from raw.githubusercontent.com (GitHub's release downloads

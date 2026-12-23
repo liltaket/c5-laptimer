@@ -37,6 +37,7 @@ class Ota:
         # timer is heard, the race is read, and the computer reaches GitHub (the base station is one of its network cards).
         self.back_at = float("-inf")
         self.back_s = {"modem": 1.5, "heard": 4.0, "race": 5.0, "github": 6.0}
+        self.confirm_s = SECONDS["confirm"]
         self.fail_at = None
         self.step = "idle"
         self.error = None
@@ -112,8 +113,8 @@ class Ota:
         return time.monotonic() >= self.back_at + self.back_s[what]
 
     def blocks(self):
-        """The update has the radio, or waits to go on: no polls and no commands meanwhile."""
-        return self.held is not None or self.step not in ("idle", "done", "failed")
+        """The update has the radio, or waits to go on: no polls and no commands meanwhile. The new image is polled as usual."""
+        return self.held is not None or self.step not in ("idle", "confirm", "done", "failed")
 
     def sent(self):
         return min(self.part["bytes"], self.from_bytes + int((time.monotonic() - self.step_start) * RATE))
@@ -125,7 +126,7 @@ class Ota:
             return
         now = time.monotonic()
         took = now - self.step_start
-        need = (self.part["bytes"] - self.from_bytes) / RATE if self.step == "send" else SECONDS[self.step]
+        need = (self.part["bytes"] - self.from_bytes) / RATE if self.step == "send" else self.confirm_s if self.step == "confirm" else SECONDS[self.step]
         if self.fail_at == self.step and took > need / 2:
             self.fail_at = None
             return self.fail({"send": "the fast link failed every time: move the base station closer"}.get(

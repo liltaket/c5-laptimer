@@ -5,6 +5,7 @@
 
 #include "esp_core_dump.h"
 #include "esp_system.h"
+#include "unused_parts.h"
 
 namespace lastStart {
 namespace {
@@ -49,8 +50,12 @@ void begin() {
 }
 
 size_t describe(uint32_t nowMs, char* out, size_t cap) {
-    int n = snprintf(out, cap, "{\"reason\":\"%s\",\"up_s\":%lu,\"heap_low\":%lu,\"crash\":%s}", reasonName(esp_reset_reason()),
-                     (unsigned long)(nowMs / 1000), (unsigned long)esp_get_minimum_free_heap_size(), crash);
+    char strays[140] = "";   // four names of at most 33 characters
+    for (size_t i = 0, at = 0; const char* name = unusedParts::called(i); i++)
+        at += snprintf(strays + at, sizeof strays - at, i ? " %s" : "%s", name);
+    int n = snprintf(out, cap, "{\"reason\":\"%s\",\"up_s\":%lu,\"heap_low\":%lu,\"unused_called\":\"%s\",\"crash\":%s}",
+                     reasonName(esp_reset_reason()), (unsigned long)(nowMs / 1000),
+                     (unsigned long)esp_get_minimum_free_heap_size(), strays, crash);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
 

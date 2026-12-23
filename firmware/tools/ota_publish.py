@@ -13,11 +13,11 @@ It builds what it publishes itself, from the checkout as it is: an image
 found on the disk could be of an older commit. It signs a package of the
 image on this machine (the key never leaves it), with deltas from the versions
 published before and from the images this machine built last
-(tools/ota_build.py), as many as the base station keeps. A timer on any of
+(tools/ota_build.py), as many as DELTAS_ROOM takes. A timer on any of
 them gets only the changes. When those make the package larger than an
 alpha.9 base station keeps, "package" is the whole image alone and the one
-with deltas is "delta_package", which the page takes on a station that says it
-has the room.
+with deltas is "delta_package". The page sends a station only the part of it
+that its timer needs (since alpha.18; before that all of it, where it fits).
 
 The branch holds one commit, replaced on each publish, so old packages do
 not pile up in the repository. Each package is named by its image's ELF id
@@ -43,6 +43,7 @@ with --allow-dirty only, and its commit is marked so.
 import argparse
 import datetime
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -53,6 +54,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ota_package  # noqa: E402
+import page_short  # noqa: E402
 
 BRANCH = "firmware-updates"
 KEEP = 4
@@ -93,7 +95,7 @@ def built(target, path=None):
         path.unlink(missing_ok=True)   # made anew, or missing: never an older one
         pio = shutil.which("pio") or str(Path.home() / ".platformio" / "penv" / "bin" / "pio")
         print(f"building {project.name} ({env})", flush=True)
-        if subprocess.run([pio, "run", "-e", env], cwd=project, stdout=subprocess.DEVNULL).returncode or not path.is_file():
+        if subprocess.run([pio, "run", "-e", env], cwd=project, stdout=subprocess.DEVNULL, env={k: v for k, v in os.environ.items() if k != "PAGE_AS_WRITTEN"}).returncode or not path.is_file():
             sys.exit(f"the build of {project} failed: nothing published")
     image = Path(path).read_bytes()
     version = ota_package.app_info(image)[1].decode(errors="replace")
@@ -231,6 +233,8 @@ def publish(a):
         import zopfli.zlib  # noqa: F401 (ota_package.smallest)
     except ImportError:
         sys.exit("zopfli missing: pip install -r firmware/requirements-build.txt")
+    if page_short.NO_PACKAGE:
+        sys.exit("a release is not built on this Mac: its web page would be about 16 kB larger (tools/page_short.py)")
     commit = source_commit(a.allow_dirty)
     if (a.image or a.station not in (None, True)) and not commit.endswith("-dirty"):
         commit = commit[:12] + "-dirty"
@@ -325,7 +329,7 @@ def check():
     problems = []
     if cors != "*":
         problems.append(f"the page may not read latest.json (CORS: {cors})")
-    for entry, room in ((latest, ota_package.ALPHA9_ROOM), (latest.get("delta_package"), ota_package.PACKAGE_ROOM)):
+    for entry, room in ((latest, ota_package.ALPHA9_ROOM), (latest.get("delta_package"), ota_package.DELTAS_ROOM)):
         if not entry:
             continue
         name = entry["package"]

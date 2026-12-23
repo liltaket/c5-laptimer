@@ -80,7 +80,7 @@ class DeltaFirst(unittest.TestCase):
         b[176:184] = bytes([build]) * 8
         return bytes(b)
 
-    def deltas(self, delta_first, delta_bytes=120_000):
+    def deltas(self, delta_first, delta_bytes=400_000):
         """The versions the changes in the dry run's largest package are from."""
         old = {"01" * 8: self.firmware(1, "a"), "02" * 8: self.firmware(2, "b")}
         latest = {"id": self.NEWER, "history": [{"id": self.NEWER, "version": "b"}, {"id": self.OLD, "version": "a"}]}
@@ -107,10 +107,10 @@ class DeltaFirst(unittest.TestCase):
         self.assertEqual(self.deltas(self.OLD), [self.OLD])
 
     def test_both_when_they_fit(self):
-        self.assertEqual(self.deltas(self.OLD, 50_000), [self.OLD, self.NEWER])
+        self.assertEqual(self.deltas(self.OLD, 300_000), [self.OLD, self.NEWER])
 
     def test_nothing_published_without_the_one_named(self):
-        for named, size in ((self.OLD, 300_000), ("03" * 8, 1000)):
+        for named, size in ((self.OLD, 800_000), ("03" * 8, 1000)):
             with self.assertRaises(SystemExit):
                 self.deltas(named, size)
 

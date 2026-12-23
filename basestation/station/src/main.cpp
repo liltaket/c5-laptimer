@@ -68,6 +68,7 @@
 #include "self_flash.h"
 #include "self_turn.h"
 #include "status_led.h"
+#include "unused_parts.h"
 #include "laprf_gate.h"
 #include "usb_guard.h"
 #include "usb_net.h"
@@ -362,7 +363,7 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         wifiMode = m;
         prefs.putUChar("wifi", (uint8_t)m);
     }
-    char net[128], repairs[96], laprf[160], firmware[240], start[lastStart::kDescribe];
+    char net[128], repairs[224], laprf[160], firmware[240], start[lastStart::kDescribe];
     lastStart::describe(millis(), start, sizeof start);
     usbNet::describe(net, sizeof net);
     selfFlash::describe(turn.waits(), firmware, sizeof firmware);
@@ -726,6 +727,8 @@ void loop() {
         modemReady = modemConfigured;
     }
     for (Line l; xQueueReceive(said, &l, 0);) Serial.printf("%s\n", l.text);
+    static size_t strays = 0;
+    for (; const char* name = unusedParts::called(strays); strays++) Serial.printf("# called, but left out of the image: %s\n", name);
     selfStep(now);
     selfFlash::loop(now, modemReady);
     statusLed::tick(now, updating || selfFlash::restarting());

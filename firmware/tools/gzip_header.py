@@ -1,7 +1,7 @@
 """Gzips a web page into a C++ header: a byte array in flash to serve as is,
-with a hash of it as the ETag. Comments and indentation are left out
-(page_cut.py), and zopfli packs it some percent tighter than gzip does. The
-same page always gives the same image; the header is only rewritten when it
+with a hash of it as the ETag. Comments and indentation are left out and names
+shortened (page_short.py), and zopfli packs it some percent tighter than gzip
+does. The same page always gives the same image; the header is only rewritten when it
 changes. Used by webui_header.py here and by the base station's build
 (basestation/)."""
 import hashlib
@@ -9,13 +9,18 @@ import os
 
 import zopfli.gzip   # requirements-build.txt; it writes no time into the file
 
-from page_cut import cut
+from page_short import short
 
 
 def write_header(source, target, name):
     """name: the symbol prefix, e.g. kWebuiPage (also <name>Size, <name>Etag)."""
     with open(source, encoding="utf-8", newline="") as f:
-        data = zopfli.gzip.compress(cut(f.read()).encode(), numiterations=5)
+        page = f.read()
+    if os.environ.get("PAGE_AS_WRITTEN"):   # to look for an error on a device (firmware/README.md); a release never has it (ota_publish.py)
+        print(f"{os.path.basename(source)} goes in as it is written, with its comments and names")
+    else:
+        page = short(page)
+    data = zopfli.gzip.compress(page.encode(), numiterations=5)
 
     lines = [f"// Generated from {os.path.basename(source)} by gzip_header.py. Do not edit.",
              "#pragma once", "#include <cstddef>", "#include <cstdint>",

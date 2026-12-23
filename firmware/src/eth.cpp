@@ -53,6 +53,9 @@ volatile bool startFailed, retrying;   // one of them did not; being tried again
 volatile bool switching;   // netif being swapped: the link drop is ours
 bool direct;               // cable straight to a computer: we are the DHCP server
 directdhcp::Mode dhcpMode;   // when to be that (direct_dhcp.h)
+directdhcp::Listener heard;   // the frames since the cable was plugged in, under heardLock
+portMUX_TYPE heardLock = portMUX_INITIALIZER_UNLOCKED;
+uint8_t ourMac[6];
 int probeSock = -1;          // while direct: asks for an address itself (direct_dhcp.h)
 uint8_t* probeBuf;
 volatile int linkDrops;
@@ -83,6 +86,16 @@ void onGotIp(void*, esp_event_base_t, int32_t, void* data) {
     haveIp = true;
 }
 
+// Every received frame, in the driver's task, on its way to the network stack.
+esp_err_t onFrame(esp_eth_handle_t, uint8_t* frame, uint32_t length, void* to) {
+    if (!haveIp || direct) {   // with an address from a network there is nothing to find out
+        portENTER_CRITICAL(&heardLock);
+        heard.frame(frame, length, ourMac, esp_timer_get_time());
+        portEXIT_CRITICAL(&heardLock);
+    }
+    return esp_netif_receive((esp_netif_t*)to, frame, length, nullptr);
+}
+
 // Direct cable to a computer (no router, so no DHCP answer): the timer takes
 // 192.168.4.1 and gives the computer an address. It offers no gateway and no
 // DNS, so the computer keeps using Wi-Fi for the internet, and short leases.
@@ -108,6 +121,7 @@ void makeNetif(bool server) {
     esp_netif_set_hostname(netif, host);   // shown by the router's DHCP list
     glue = esp_eth_new_netif_glue(driver);
     esp_netif_attach(netif, glue);
+    esp_eth_update_input_path(driver, onFrame, netif);
     if (server) {
         uint8_t noRouter = 0;   // dhcps_offer_t: no router option
         esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_ROUTER_SOLICITATION_ADDRESS, &noRouter,
@@ -159,9 +173,7 @@ void probeClose() {
 
 void probeSend() {
     if (probeSock < 0 || !probeBuf) return;
-    uint8_t mac[6];
-    esp_read_mac(mac, ESP_MAC_ETH);
-    size_t n = directdhcp::buildDiscover(probeBuf, directdhcp::kDiscoverSize, mac, esp_random());
+    size_t n = directdhcp::buildDiscover(probeBuf, directdhcp::kDiscoverSize, ourMac, esp_random());
     sockaddr_in to = {};
     to.sin_family = AF_INET;
     to.sin_port = htons(67);
@@ -172,16 +184,25 @@ void probeSend() {
 // Any reply from another DHCP server since the last call.
 bool probeHeardOther() {
     if (probeSock < 0 || !probeBuf) return false;
-    static const uint8_t kOurs[4] = {192, 168, 4, 1};
     int n;
     while ((n = recv(probeSock, probeBuf, directdhcp::kDiscoverSize, MSG_DONTWAIT)) > 0)
-        if (directdhcp::fromOtherServer(probeBuf, (size_t)n, kOurs)) return true;
+        if (directdhcp::fromOtherServer(probeBuf, (size_t)n, directdhcp::kOurAddress)) return true;
     return false;
 }
 
 void dhcpStep(int64_t now) {
     if (direct && probeHeardOther()) dhcpMode.otherServer();
-    switch (dhcpMode.step(now, linkUp, haveIp && !direct)) {
+    portENTER_CRITICAL(&heardLock);
+    const directdhcp::Listener cable = heard;
+    portEXIT_CRITICAL(&heardLock);
+    const bool plugged = linkUp;
+    const directdhcp::Action action = dhcpMode.step(now, plugged, haveIp && !direct, cable);
+    if (dhcpMode.forgetHeard()) {
+        portENTER_CRITICAL(&heardLock);
+        heard = directdhcp::Listener();
+        portEXIT_CRITICAL(&heardLock);
+    }
+    switch (action) {
         case directdhcp::Action::EnterDirect:
             setDirect(true);
             probeOpen();
@@ -191,7 +212,8 @@ void dhcpStep(int64_t now) {
             probeClose();
             setDirect(false);
             ESP_LOGW(kTag, "%s", dhcpMode.otherServerSeen() ? "another DHCP server answered: leaving direct cable mode"
-                                                            : "link lost: back to DHCP");
+                           : plugged                    ? "a second device on the cable: leaving direct cable mode"
+                                                        : "link lost: back to DHCP");
             break;
         case directdhcp::Action::Probe:
             probeSend();
@@ -512,9 +534,8 @@ bool startDriver() {
             if (mac) mac->del(mac);
             return false;
         }
-        uint8_t address[6];
-        esp_read_mac(address, ESP_MAC_ETH);
-        esp_eth_ioctl(driver, ETH_CMD_S_MAC_ADDR, address);
+        esp_read_mac(ourMac, ESP_MAC_ETH);
+        esp_eth_ioctl(driver, ETH_CMD_S_MAC_ADDR, ourMac);
         makeNetif(false);
     }
     if (esp_eth_start(driver) != ESP_OK) {

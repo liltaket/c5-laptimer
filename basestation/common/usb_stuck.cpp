@@ -26,4 +26,13 @@ State Watch::check(const InEndpoint& e) {
     return State::Ok;
 }
 
+bool Silence::check(uint32_t nowMs, uint32_t sent, uint32_t givenUp, uint32_t heard) {
+    if (sent != sent_ || givenUp == givenUp_) {   // one got out, or none has been given up since
+        sent_ = sent, givenUp_ = givenUp, heard_ = heard, sinceMs_ = nowMs;
+        return false;
+    }
+    return sent >= kSentBefore && nowMs - sinceMs_ >= kSilentMs && givenUp - givenUp_ >= kSilentGivenUp &&
+           heard - heard_ >= kSilentHeard;
+}
+
 }  // namespace usbStuck

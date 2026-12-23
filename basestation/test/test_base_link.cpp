@@ -1163,6 +1163,36 @@ static void testPassBeforeDetect() {
     CHECK(has(a.api("GET", "/api/state", ""), "\"sens\":1904"));   // the last one
 }
 
+// What the detector shows changes again between the status that told of it and
+// the read, at every point of that: it is read, and the timer's status goes on
+// coming. And with a change for each answer the status still has its turn.
+static void testDetectChangesWhileRead() {
+    Timer t(24);
+    Air a(&t);
+    a.run(3000);
+    detect::Settings moved;
+    for (uint32_t between = 0; between <= 1500; between += 25) {
+        moved.sens = (uint16_t)(640 + between / 25 * 16);
+        t.detector.setShared(moved);
+        a.run(between);
+        moved.sens += 512;
+        t.detector.setShared(moved);
+        a.run(3000);
+        t.state.power.batMv.set((uint16_t)(3000 + between / 25 * 20));
+        a.run(12000);   // at rest every fourth answer is one
+        const std::string s = a.api("GET", "/api/state", "");
+        CHECK(has(s, ("\"sens\":" + std::to_string(moved.sens)).c_str()) && has(s, "\"cmd\":{\"pending\":0"));
+        CHECK(has(s, ("\"bat_mv\":" + std::to_string(3000 + between / 25 * 20)).c_str()));
+    }
+    for (unsigned i = 0; i < 400; ++i) {
+        moved.sens = i % 2 ? 960 : 1600;
+        t.detector.setShared(moved);
+        a.run(20);
+        if (i == 100) t.state.power.batMv.set(3600);
+    }
+    CHECK(has(a.api("GET", "/api/state", ""), "\"bat_mv\":3600"));
+}
+
 // A timer from before pass detection: the page is told there is none.
 static void testDetectOlderTimer() {
     Timer t(22);
@@ -2171,6 +2201,7 @@ int main() {
     testDetect();
     testFind();
     testPassBeforeDetect();
+    testDetectChangesWhileRead();
     testDetectOlderTimer();
     testConnectAndSlots();
     testSlotsReadAgain();

@@ -50,15 +50,20 @@ class Publish(unittest.TestCase):
         self.assertEqual(kinds(data), [FULL])
         self.assertLessEqual(len(data), ota_package.ALPHA9_ROOM)
         self.assertEqual(kinds(larger), [FULL, DELTA])
-        self.assertLessEqual(len(larger), ota_package.PACKAGE_ROOM)
 
     def test_an_image_too_large_for_alpha9(self):
         data, larger = publish(950_000, 50_000)
         self.assertEqual(kinds(data), [FULL, DELTA])
         self.assertIsNone(larger)
 
-    def test_a_delta_no_station_has_room_for_is_left_out(self):
+    def test_a_delta_no_station_has_room_for_beside_the_image_goes_too(self):
         data, larger = publish(825_000, 300_000)
+        self.assertEqual(kinds(data), [FULL])
+        self.assertEqual(kinds(larger), [FULL, DELTA])
+        self.assertGreater(len(larger), ota_package.PACKAGE_ROOM)   # the page sends one part
+
+    def test_a_delta_near_the_whole_image_is_left_out(self):
+        data, larger = publish(825_000, 800_000)
         self.assertEqual(kinds(data), [FULL])
         self.assertIsNone(larger)
 

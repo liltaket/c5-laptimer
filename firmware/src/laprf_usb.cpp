@@ -3,10 +3,13 @@
 #include <math.h>
 #include <string.h>
 
+#include "bytes.h"
 #include "channels.h"
 
 namespace laprf {
 namespace {
+
+using namespace bytes;
 
 constexpr uint8_t kStart = 0x5A;
 constexpr uint8_t kEnd = 0x5B;
@@ -32,34 +35,6 @@ constexpr size_t kStoredSettingsOffset = kStoredHeaderSize + kSeats * kStoredSea
 constexpr size_t kStoredCrcOffset = kStoredSettingsOffset + 2 + 4;
 static_assert(kStoredCrcOffset + 2 == kStoredConfigurationSize,
               "stored LapRF configuration size mismatch");
-
-uint16_t get16(const uint8_t* p) {
-    return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
-}
-
-uint32_t get32(const uint8_t* p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-uint64_t get64(const uint8_t* p) {
-    uint64_t value = 0;
-    for (unsigned i = 0; i < 8; ++i) value |= (uint64_t)p[i] << (8 * i);
-    return value;
-}
-
-void put16(uint8_t* p, uint16_t value) {
-    p[0] = (uint8_t)value;
-    p[1] = (uint8_t)(value >> 8);
-}
-
-void put32(uint8_t* p, uint32_t value) {
-    for (unsigned i = 0; i < 4; ++i) p[i] = (uint8_t)(value >> (8 * i));
-}
-
-void put64(uint8_t* p, uint64_t value) {
-    for (unsigned i = 0; i < 8; ++i) p[i] = (uint8_t)(value >> (8 * i));
-}
 
 float getFloat(const uint8_t* p) {
     uint32_t bits = get32(p);

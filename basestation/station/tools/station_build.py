@@ -1,5 +1,6 @@
 """PlatformIO post-build script for the base station's firmware.bin:
 
+- it is checked (image_check.py), and the build fails if it is not right;
 - its version, which the Arduino framework fixes, becomes the release's:
   PROJECT_VER of the timer firmware (firmware/CMakeLists.txt), with "+gate"
   for its build tag (ota_package.with_version);
@@ -19,6 +20,8 @@ Import("env")  # noqa: F821 (SCons)
 project_dir = env.subst("$PROJECT_DIR")  # noqa: F821
 firmware = os.path.join(project_dir, "..", "..", "firmware")
 sys.path.insert(0, os.path.join(firmware, "tools"))
+sys.path.insert(0, os.path.join(project_dir, "tools"))
+import image_check  # noqa: E402
 import ota_package  # noqa: E402
 
 
@@ -36,6 +39,7 @@ def finish(source, target, env):
     out = os.path.join(build_dir, "station.c5u")
     if os.path.exists(out):
         os.remove(out)   # never a package of an older build next to this one
+    image_check.check(env, os.path.getsize(image_path))
     version = release_version()
     image = ota_package.with_version(open(image_path, "rb").read(), version)
     with open(image_path, "wb") as f:
