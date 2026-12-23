@@ -117,7 +117,7 @@ void Link::forgetStart() {
     modes_.gives = modes_.read = modes_.changed = modes_.missing = false;
     modes_.ask = 0;
     told_ = laps::Record();
-    haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveHeard_ = haveUpSnr_ = false;
+    haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveEmpty_ = haveHeard_ = haveUpSnr_ = false;
     haveRace_ = haveFormat_ = needHeader_ = false;
     raceSum_ = syncedSum_ = fetchingSum_ = 0;
     pendRoundsCount_ = heldRounds_ = 0;
@@ -456,6 +456,20 @@ void Link::giveUp(unsigned i) {
     popCommand(i);
 }
 
+// The next poll as soon as the last is answered or given up; slower while
+// idle (a command still at once), and while no timer answers. Beside others a
+// lost poll is most often one that met theirs. One that is silent beside
+// another timer of this base station is asked seldom, also if it is lent.
+uint32_t Link::gap(uint32_t nowMs) const {
+    if (resync_ || helloNow_ || taking_) return kPollGapMs;
+    const bool aside = silent_ >= kBesideTries && (besideUp_ || turns().ownBeside(place_, nowMs));
+    if (lent_.on) return !silent_ ? kLentGapMs : aside ? kBesideGapMs : kSeekGapMs;
+    const unsigned others = turns().others(nowMs);
+    if (others && silent_ && silent_ < kAskInTurn) return kPollGapMs;
+    if (!linkUp(nowMs)) return seeking_ ? kSeekGapMs : aside ? kBesideGapMs : searchMs_;
+    return busy(nowMs) || cmdCount_ ? kPollGapMs : kIdleGapMs + others * kCrowdMs;
+}
+
 size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     nowMs = latest(nowMs);
     if (paused_) {
@@ -487,17 +501,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         ++i;
     }
 
-    // The next poll as soon as the last is answered or given up; slower
-    // while idle (a command still at once), and while no timer answers.
-    // Beside others a lost poll is most often one that met theirs.
-    const unsigned others = turns().others(nowMs);
-    const uint32_t gap = resync_ || helloNow_ || taking_                 ? kPollGapMs
-                         : lent_.on                                      ? (silent_ ? kSeekGapMs : kLentGapMs)
-                         : others && silent_ && silent_ < kAskInTurn     ? kPollGapMs
-                         : !linkUp(nowMs)                                ? (seeking_ ? kSeekGapMs : silent_ >= kBesideTries && turns().ownBeside(place_, nowMs) ? kBesideGapMs : searchMs_)
-                         : busy(nowMs) || cmdCount_                      ? kPollGapMs
-                                                                         : kIdleGapMs + others * kCrowdMs;
-    if (polls_ && nowMs - endMs_ < gap) return 0;
+    if (!due(nowMs)) return 0;
     if (quietMs_ && nowMs - quietFromMs_ >= quietMs_) quietMs_ = 0;
     if (quietMs_ && !cmdCount_) return 0;
     if (!turns().mine(place_, nowMs)) return 0;
@@ -661,7 +665,7 @@ const char* Link::raceHold() const {
     return nullptr;
 }
 
-bool Link::busy(uint32_t nowMs) const {
+bool Link::busyItself(uint32_t nowMs) const {
     return race_ != gate::kRaceStopped || lapRFRace_ || (haveFormat_ && raceState_ != racelogic::State::Idle) ||
            waiting_ || cmdCount_ ||
            (havePassMs_ && nowMs - lastPassMs_ < kBusyAfterPassMs) || (haveCmdMs_ && nowMs - lastCmdMs_ < kBusyAfterCmdMs);
@@ -938,6 +942,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         followFind_ = find_.left != 0;
         break;
     }
+    if (!waiting_ && (r.type == lorapkt::kTypeGateStatus || r.type == lorapkt::kTypeGateIdle)) haveEmpty_ = true, emptyMs_ = nowMs;
     followRace(nowMs);
     followDetect(nowMs);
     followFind(nowMs);

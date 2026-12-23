@@ -22,7 +22,7 @@ laps=(common/lap_copy.cpp ../firmware/src/lap_store.cpp ../firmware/src/lap_json
 # Both ends of pairing.
 pair=(../firmware/src/pairing.cpp ../firmware/src/pair_record.cpp ../firmware/src/keeper.cpp)
 # What the station's requests go through, and what a timer hears.
-ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ../firmware/src/timer_end.cpp ../firmware/src/ota_device.cpp
+ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp common/crew.cpp "${pair[@]}" ../firmware/src/timer_end.cpp ../firmware/src/ota_device.cpp
       ../firmware/src/ota_manifest.cpp ../firmware/src/ota_unpack.cpp ../firmware/test/third_party/miniz/miniz_tinfl.c)
 
 "$CXX" "${flags[@]}" common/modem_frame.cpp ../firmware/src/lora_air.cpp test/test_modem_frame.cpp -o "$out/test_modem_frame"

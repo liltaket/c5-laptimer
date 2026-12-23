@@ -113,6 +113,23 @@ public:
     bool taking() const { return taking_; }
     // The id of the one in use, 0: none.
     uint32_t inUse() const { return paired() ? held_[use_].record.id : 0; }
+    // A timer that is held, by its place; false: there is none.
+    struct Timer {
+        uint32_t id = 0;
+        const char* name = "";
+        const seal::Pair* pair = nullptr;   // never in an answer
+        uint8_t channel = 0;
+        bool use = false;
+    };
+    bool timer(unsigned place, Timer* t) const;
+    // The channel of the pair in use, 0 without one; and whether the radio is
+    // wanted there, for this one's other timers too.
+    uint8_t channel() const { return paired() ? held_[use_].record.channel : 0; }
+    bool home() const { return paired() && !active() && khz_ == pairing::khz(channel()); }
+    // Another timer held here answers on that channel (crew.h): the one in use
+    // is looked for on everybody's for one poll at a time only. awaiting: its
+    // answer may still come.
+    void beside(bool up, bool awaiting) { besideUp_ = up, besideAwaits_ = awaiting; }
     // The link may not talk at all: what it holds cannot be read.
     bool closed() const { return !paired() && aside_ == kTimers && damaged(); }
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
@@ -146,6 +163,7 @@ private:
     // other channel, which it answers if it is there. Sooner while an update
     // moves it.
     static constexpr unsigned kLookPolls = 4, kMovingPolls = 3;
+    static constexpr unsigned kLookBeside = 10;   // while another timer held here answers: that costs it its turns
     static constexpr unsigned kTakePolls = 20;    // one that is lent listens where it should be for a moment only
     static constexpr unsigned kGonePolls = 10;    // so many lost, and where it answered last says nothing
     struct Held {
@@ -188,6 +206,7 @@ private:
     bool common_ = false;         // on everybody's channel
     bool expected_ = false;       // it should be there
     bool away_ = false;
+    bool besideUp_ = false, besideAwaits_ = false;
     unsigned lookedFrom_ = 0;     // Link::silent() at the last change
     uint32_t khz_ = pairing::khz(0);
     uint32_t choose(bool fast, bool away, bool moving, uint32_t nowMs);

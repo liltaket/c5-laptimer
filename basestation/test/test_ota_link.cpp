@@ -252,6 +252,7 @@ struct Air {
     base::Updater updater;
     OnePair keep;
     base::Pairs pairs{link, random, keep};
+    base::Crew crew{link, pairs, random};
     Timer& timer;
     uint32_t modemKhz = 0, wantKhz = 0, timerKhz = 0;   // where each radio is
     MemStore store;
@@ -298,7 +299,7 @@ struct Air {
             const uint8_t theirs[] = {lorapkt::kMagic, seal::kVersion, lorapkt::kTypeGatePoll, 0x12, 0x34, 4, 1, 2, 3, 4};
             timer.station->overhear(theirs, sizeof theirs, now);
         }
-        base::Gate{link, updater, pairs}.follow(now);
+        base::Gate{link, updater, pairs, crew}.follow(now);
         if (!modemSwitching && !down.on && uart.empty() && !sentOwed) wantKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(now), updater.moving(now), now);
         if ((!(updater.modemWanted() == modem) || wantKhz != modemKhz) && !modemSwitching && !down.on && uart.empty()) {
             modemSwitching = true;
@@ -393,7 +394,7 @@ struct Air {
     std::string api(const char* method, const char* form, const char* path = "/api/ota") {
         char out[8192];
         size_t len;
-        base::Gate{link, updater, pairs}.api(method, path, form, true, false, false, now, out, sizeof out, &len);
+        base::Gate{link, updater, pairs, crew}.api(method, path, form, true, false, false, now, out, sizeof out, &len);
         return std::string(out, len);
     }
 };

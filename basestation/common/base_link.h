@@ -253,6 +253,10 @@ public:
         shared_ = &t;
         setModulation(mod_);
     }
+    Turns& ring() { return turns(); }
+    // How the links of this base station's other timers stand (crew.h): one
+    // answers, and one has something to do. Then this one is asked as often.
+    void beside(bool up, bool busy) { besideUp_ = up, besideBusy_ = busy; }
     // This base station's LapRF client (laprf_gate.h): whether one is
     // connected and its race state. A race keeps the link busy.
     void setLapRF(bool client, uint8_t race) {
@@ -317,8 +321,11 @@ public:
     }
     // The timer answered within the last ms, whether or not the link counts as up.
     bool heardWithin(uint32_t nowMs, uint32_t ms) const { return boot_ && nowMs - lastReplyMs_ < ms; }
-    // Something for the timer to do soon (see kIdleGapMs).
-    bool busy(uint32_t nowMs) const;
+    // Something for the timer to do soon (see kIdleGapMs), or for another one here.
+    bool busy(uint32_t nowMs) const { return besideBusy_ || busyItself(nowMs); }
+    bool busyItself(uint32_t nowMs) const;
+    // Whether it is time for the next poll, if the turn is its own.
+    bool due(uint32_t nowMs) const { return !awaiting_ && !paused_ && (!polls_ || nowMs - endMs_ >= gap(nowMs)); }
     uint16_t boot() const { return boot_; }
     uint8_t race() const { return race_; }
     // Why a race keeps the timer from a firmware update now, or null: a
@@ -355,6 +362,12 @@ public:
     // seen, the reply that came quickest; it may creep up 1 ms per 10 s, as
     // the two crystals drift apart.
     bool toLocalMs(uint32_t timerMs, uint32_t* localMs) const;
+    // All passes up to then, on the timer's clock, are here; false: not known.
+    bool sentUpTo(uint32_t* timerMs) const {
+        if (!haveOffset_ || !haveEmpty_) return false;
+        *timerMs = emptyMs_ - offset_;
+        return true;
+    }
     // The timer's race session as last read, null before (or from an older
     // timer); rounds the oldest first.
     const racelogic::Format* raceFormat() const { return haveRace_ && haveFormat_ ? &format_ : nullptr; }
@@ -432,6 +445,7 @@ private:
     void forgetStart();
     void heardLent(const gate::Reply& r, uint32_t nowMs);
     void lostPoll(uint32_t nowMs);
+    uint32_t gap(uint32_t nowMs) const;
     uint32_t latest(uint32_t nowMs) {
         if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) {
             upMs_ += haveLatest_ ? nowMs - latestMs_ : nowMs;
@@ -460,6 +474,7 @@ private:
     uint32_t searchMs_ = kSearchGapMs;  // the gap while it searches: random, and longer beside others
     Turns own_;
     Turns* shared_ = nullptr;   // instead of its own
+    bool besideUp_ = false, besideBusy_ = false;
     Turns& turns() { return shared_ ? *shared_ : own_; }
     const Turns& turns() const { return shared_ ? *shared_ : own_; }
     void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);
@@ -476,6 +491,8 @@ private:
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
     bool haveOffset_ = false;
     uint32_t offset_ = 0, offsetAtMs_ = 0;   // this clock minus the timer's
+    bool haveEmpty_ = false;   // it last had no pass to send at emptyMs_, here
+    uint32_t emptyMs_ = 0;
     bool haveStatus_ = false, haveLevels_ = false, havePower_ = false, haveSaving_ = false;
     hw::Power power_;
     hw::SavingSettings saving_;

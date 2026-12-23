@@ -1,10 +1,12 @@
 // The course for the pages (common/course_board.cpp): its API and what is
 // stored, and the laps of the timer's own passes over the simulated link.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "course_board.h"
 #include "link_air.h"
@@ -77,6 +79,7 @@ struct Base {
 };
 
 static std::string num(uint32_t v) { return std::to_string(v); }
+static bool has(const std::string& s, const char* what) { return s.find(what) != std::string::npos; }
 
 static void theCourse() {
     Base b;
@@ -352,6 +355,61 @@ static void large() {
     b.api("GET", "/api/splits", "", 500, 300);   // too little room says so
 }
 
+// The other timer by its own link: its clock, its passes, all it has told.
+static void theOther() {
+    Base x;
+    x.course("n=2&id0=1A2B3C4D&m0=100&id1=0000BEEF&m1=50");
+    Timer u(90);
+    Air a(&u);
+    a.link.setRun(78);
+    a.now = x.a.now, a.clockMs = 7654321;
+    auto run = [&](uint32_t ms) {
+        while (ms--) {
+            x.run(1), a.run(1);
+            x.b->followOther(a.link, 0xBEEF, x.a.now);
+        }
+    };
+    run(4000);
+    auto gate = [&] { u.station.addPass(2, a.now + a.clockMs, 900); };
+    u.state.slots[2] = {true, 5658, 1000};   // another seat than at the lap timer
+    u.state.seatsOn = 5;
+    run(4000);
+    x.pass(), run(6000);
+    CHECK(has(x.splits(), "\"why\":\"flying\""));
+    gate(), run(5000);
+    x.pass(), run(1000);
+    // The times of the laps' first stretches, known to a few ms: the clocks are
+    // compared over the air.
+    const auto first = [&](std::vector<int> want) {
+        const std::string s = x.splits();
+        size_t at = 0, end = s.find("\"best\"");
+        for (int w : want) {
+            at = s.find("\"legs\":[{\"ms\":", at + 1);
+            CHECK(at < end && abs(atoi(s.c_str() + at + 14) - w) <= 8);
+        }
+        CHECK(s.find("\"legs\":[{\"ms\":", at + 1) >= end);
+    };
+    first({6000});
+    // Not flown past there: known once it has told so much.
+    run(5000);
+    x.pass(), run(500);
+    CHECK(has(x.splits("since=1"), "\"why\":\"waiting\""));
+    run(5000);
+    CHECK(has(x.splits("since=1"), "\"why\":\"none\""));
+    // It starts again: another clock, the laps before stay.
+    u.station = gate::Station(gate::kDefaultNet, 91);
+    a.clockMs = 500;
+    run(6000);
+    x.pass(), run(5000);
+    gate(), run(7000);
+    x.pass(), run(6000);
+    first({6000, 5000});
+    // One that is not on the course is nobody's.
+    const std::string before = x.splits();
+    x.b->followOther(a.link, 0xABCD, x.a.now);
+    SAME(x.splits(), before);
+}
+
 int main() {
     theCourse();
     practice();
@@ -360,6 +418,7 @@ int main() {
     roundReadLate();
     afterwards();
     large();
+    theOther();
     printf("test_course: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

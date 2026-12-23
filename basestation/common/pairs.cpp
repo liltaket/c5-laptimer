@@ -53,6 +53,13 @@ unsigned Pairs::damaged() const {
     return n;
 }
 
+bool Pairs::timer(unsigned place, Timer* t) const {
+    if (place >= kTimers || held_[place].is != Held::Is::Good) return false;
+    const Held& h = held_[place];
+    *t = {h.record.id, h.name, &h.record.pair, h.record.channel, place == use_};
+    return true;
+}
+
 unsigned Pairs::placeOf(uint32_t id) const {
     unsigned k = 0;
     while (k < kTimers && (held_[k].is != Held::Is::Good || held_[k].record.id != id)) ++k;
@@ -321,17 +328,19 @@ uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     if (!paired()) return khz_ = pairing::khz(0);
     if (away != away_) common_ = expected_ = away_ = away;
     if (fast) return khz_ = pairing::khz(0);
-    if (link_.awaiting()) return khz_;
+    if (link_.awaiting() || besideAwaits_) return khz_;
     const unsigned silent = link_.silent();
     if (!silent) lookedFrom_ = 0, expected_ = common_;   // heard here, or not looked for yet
     if (silent < lookedFrom_) lookedFrom_ = 0;
     if (silent >= kGonePolls) expected_ = away_;
-    const unsigned polls = common_ != expected_ ? 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls : kLookPolls;
+    const unsigned polls = common_ != expected_ ? 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
+                           : besideUp_ && silent >= kBesideTries ? kLookBeside : kLookPolls;
     if (silent - lookedFrom_ >= polls && (moving || !link_.linkUp(nowMs))) {
         common_ = !common_;
         lookedFrom_ = silent;
     }
-    return khz_ = pairing::khz(common_ ? 0 : held_[use_].record.channel);
+    const bool there = common_ && (!besideUp_ || !silent || moving || link_.due(nowMs));
+    return khz_ = pairing::khz(there ? 0 : held_[use_].record.channel);
 }
 
 const char* Pairs::forget(const char* form, uint32_t nowMs) {

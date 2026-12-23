@@ -333,6 +333,20 @@ The copy lies in the last 16 KiB of the S3's `coredump` partition
 (`0x3FC000..0x400000`). A crash record that is so long that it needs them
 is left alone, and there is no copy until a shorter one takes its place.
 
+## Several timers
+
+A base station follows up to four of its own timers at once (`common/crew.h`).
+
+- The one in use works as if it were alone. The others are asked in turn with it.
+- A timer needs nothing new for this.
+- All must be on the same radio channel. One whose pair is on another is told
+  with `"why":"channel"`, and has to be added again.
+- More can be held than there is room for. One that does not answer gives its
+  place to the next after 20 s.
+- `/api/timers` lists them, with how much of each one's passes is here.
+- `/api/state?timer=<id>` and `/api/cmd?timer=<id>` are for that one.
+- Each timer beside the one in use takes about 11 kB of memory.
+
 ## Splits and speeds
 
 Beta. A course is the lap timer and one to four other timers, in the order they
