@@ -4874,7 +4874,7 @@ function drawTies() {
     <div class="addrow">${tieFar() ? `<p class="note" style="margin:0">To add or change a timer, plug the dongle into a computer and open this page there.</p>` : T.length >= 8 ? `<p class="note" style="margin:0">Eight timers is the most.</p>` : !ties.pending && (T.length || ties.damaged) ? tieBtn("Add timer", "search", "", {off}) : ""}${tieHeld() && !tieFar() ? `<p class="note" style="margin:0">${updating() ? "Not during an update." : "Not during a round."}</p>` : ""}</div>`);
 }
 async function seekTimers() { tieSub = "search"; tieHow = ""; tieSure = tieEdit = null; heardBefore = !!st?.link?.up && !inUse(); drawTies(); await tieDo("do=find"); }
-function endSeek() { tieSub = ""; if (tieStep() === "finding") tieDo("do=cancel"); drawTies(); }   // the link waits for the search
+function endSeek() { ++pairRun; tieSub = ""; if (tieStep() === "finding") tieDo("do=cancel"); drawTies(); }   // the link waits for the search, and no card opens after it
 
 // The timer's own page.
 const TONES = {red: ["Red", "#F0352B"], yellow: ["Yellow", "#FFC21A"], blue: ["Blue", "#2A66FF"], white: ["White", "#F6F9FF"]};   // as they look, not as the lights are driven
@@ -4920,8 +4920,8 @@ async function openPair(id, from) {
   o.querySelector(".go").focus({preventScroll: true});
 }
 function closePair() {   // a pair being added goes on without the page
-  ++pairRun; if (!$("pair")) return; $("pair").remove(); if (ties?.pending) tieSub = ""; drawTies();   // what became of it stands above the list
-  if (/finding|exchanging|row/.test(tieStep())) tieDo("do=cancel");
+  ++pairRun; const o = $("pair"); if (!o) return; o.remove(); if (o.sent || ties?.pending || o.timer && tieOf(o.timer)) tieSub = ""; drawTies();   // what became of it stands with the timers, not in the search
+  if (!o.sent && /finding|exchanging|row/.test(tieStep())) tieDo("do=cancel");
 }
 // What stays stays where it is, and what is between grows or shrinks. no: [text, what it does].
 function pairSay(title, go, act, {mid = "", no, off} = {}) {
@@ -4953,7 +4953,7 @@ function pairAsk(note) {   // step 1
 }
 const pairWhy = () => ties.why ? `${cap(ties.why)}.` : "The timer does not answer.";
 async function pairBlink() {   // step 2: the keys are exchanged, then both ends show the colours
-  const r = ++pairRun, o = $("pair"), s = stage(), from = o.from; s.className = "stage busy"; pairWait();
+  const r = ++pairRun, o = $("pair"), s = stage(), from = o.from; o.sent = false; s.className = "stage busy"; pairWait();
   if (!await tieDo(`do=blink&id=${o.timer}`)) {
     if (!pairLive(r)) return; if (!tieOf(o.timer) && !ties.pending) return pairAsk();
     closePair(); await toTimers(); if (tieOf(o.timer) && !ties.pending) tieSub = "search"; return drawTies();   // held already, or another one pending: the way on is there
@@ -4995,7 +4995,7 @@ async function pairWatch(r) {
   }
 }
 async function pairAdd() {
-  let r = pairRun; pairWait("Adding…"); document.querySelector("#pair .ghost").disabled = true;
+  let r = pairRun; $("pair").sent = true; pairWait("Adding…"); document.querySelector("#pair .ghost").disabled = true;
   const again = tieStep() !== "row"; if (again) { r = ++pairRun; stage().className = "stage busy"; }
   const good = await tieDo("do=add"), g = document.querySelector("#pair .ghost"); if (g) g.disabled = false; if (!pairLive(r)) return;
   if (again) good ? pairWatch(r) : pairSay("The timer did not say yes", "Add again", "add", {no: ["Give up", "giveup"]});
