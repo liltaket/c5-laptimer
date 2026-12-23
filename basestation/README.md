@@ -157,10 +157,11 @@ given back.
   up. The same if the base station could not store the pair at the end.
 - **Older firmware.** A timer from before pairing, or one that went back to
   such firmware, does not hear a paired base station and answers no search.
-  `do=find` says `"older":true` if one is near. Two ways out: update the timer
-  over its cable, or forget the pair here with `do=forget&alone=1`, and the
-  link works as before pairing. A paired timer is silent to an older base
-  station until that one is updated.
+  `do=find` asks for one at the end, for up to five seconds, and says
+  `"older":true` if it is near. Two ways out: update the timer over its cable,
+  or forget the pair here with `do=forget&alone=1`, and the link works as
+  before pairing. A paired timer is silent to an older base station until that
+  one is updated.
 - No pairing during a round, during an update (or for two minutes after a
   timer fell silent in one) or while either end's new
   image is on trial. A timer whose base station polls it without pause may not

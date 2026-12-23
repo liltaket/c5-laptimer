@@ -11,6 +11,7 @@
 #include <set>
 #include <vector>
 
+#include "gate_link.h"
 #include "lora_air.h"
 #include "pairing.h"
 #include "third_party/monocypher/monocypher-ed25519.h"
@@ -209,7 +210,7 @@ static void finds(unsigned count) {
         const unsigned found = w.base->found();
         if (found == count && (int)(w.now - from) > worst) worst = (int)(w.now - from);
         whole += found == count;
-        CHECK(w.until(Base::State::Idle, pairing::kFindMs + 1000) && w.base->found() == found);
+        CHECK(w.until(Base::State::Idle, pairing::kFindMs + pairing::kFindOlderMs) && w.base->found() == found);
         for (unsigned i = 0; i < found; ++i) {
             const pairing::Found& f = w.base->at(i);
             CHECK(by.count(f.id));
@@ -221,6 +222,51 @@ static void finds(unsigned count) {
     }
     CHECK(whole >= (count > 3 ? kTimes * 9 / 10 : kTimes));
     printf("  %u timers: all found in %d of %d searches, within %d ms\n", count, whole, kTimes, worst);
+}
+
+// The question for older timers, after a search: on everybody's channel only,
+// until two have answered, and what comes next is not held to that channel.
+static void asksAfter() {
+    const auto asks = [](World& w) {   // the next one, or none before the search ends
+        for (;;) {
+            const size_t said = w.said.size();
+            w.step();
+            if (w.base->state() != Base::State::Finding) return false;
+            lorapkt::Packet p;
+            gate::Poll q;
+            if (w.said.size() > said && lorapkt::decode(w.said.back().data(), w.said.back().size(), p) && gate::decodePoll(p, q)) return gate::asksOlder(q);
+        }
+    };
+    for (unsigned answers = 0; answers <= 2; ++answers) {
+        World w;
+        w.base->find(w.now);
+        const uint32_t from = w.now;
+        unsigned asked = 0;
+        while (asks(w)) {
+            CHECK(w.now - from >= pairing::kFindMs && w.base->channel(w.now) == 0);
+            if (++asked > answers) continue;
+            w.run(200);
+            const uint8_t body[23] = {(uint8_t)gate::kDefaultNet, (uint8_t)(gate::kDefaultNet >> 8)};
+            uint8_t out[sx::kMaxPayload];
+            lorapkt::Packet p;
+            CHECK(lorapkt::decode(out, lorapkt::encode(lorapkt::kTypeGateSlots, 0, body, sizeof body, out, sizeof out), p));
+            w.base->received(p, -60, w.now);
+        }
+        CHECK(asked == (answers < 2 ? 6 : 2) && w.base->older() == (answers == 2));
+        CHECK(w.base->state() == Base::State::Idle && w.now - from <= pairing::kFindMs + pairing::kFindOlderMs);
+    }
+    Gate g(7);
+    World w;
+    w.gates = {&g};
+    w.base->find(w.now);
+    CHECK(asks(w));
+    w.base->start(7, w.now);
+    CHECK(w.until(Base::State::Row, 30000));
+    w.gates.clear();   // it does not hear that Add was pressed
+    CHECK(w.base->add(2, w.now));
+    bool there = false;
+    for (int i = 0; i < 6000; ++i) w.step(), there |= w.base->channel(w.now) == 2;
+    CHECK(there);
 }
 
 // More than a search has room for: the strongest, also those heard last.
@@ -582,6 +628,7 @@ int main() {
     guesses();
     inHaste();
     rooms();
+    asksAfter();
     crowded();
     restarts();
     junk();

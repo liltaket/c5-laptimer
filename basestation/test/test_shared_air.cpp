@@ -353,9 +353,10 @@ static void testRing() {
 // A base station that has no timer of its own keeps quiet while timers answer
 // another one's search, or its pairing, on the channel everybody shares.
 static void testBesideAPairing() {
-    const struct { uint8_t type, rooms; uint32_t quietMs; } cases[] = {
+    const struct { uint8_t type, rooms; uint32_t quietMs; size_t len = 9; } cases[] = {
         {lorapkt::kTypePairFind, pairing::kAnswers, pairing::kAnswers * pairing::kAnswerMs},
         {lorapkt::kTypePairFind, 255, pairing::kAnswers * pairing::kAnswerMs},   // no more than there can be
+        {lorapkt::kTypePairFind, 0, 0, 0},   // says nothing of rooms
         {lorapkt::kTypePairStart, 0, 200},
         {lorapkt::kTypePairAdd, 0, 200},
         {lorapkt::kTypePairHere, 0, 0},
@@ -370,7 +371,7 @@ static void testBesideAPairing() {
         for (const uint32_t end = now + 400; now < end; ++now) CHECK(!link.poll(now, out, sizeof out));
         now += 2 * base::kSearchGapMs;
         const uint8_t body[9] = {c.rooms};
-        link.received(packet, lorapkt::encode(c.type, 0, body, sizeof body, packet, sizeof packet), -60, 9, now);
+        link.received(packet, lorapkt::encode(c.type, 0, body, c.len, packet, sizeof packet), -60, 9, now);
         const uint32_t heard = now;
         while (!link.poll(now, out, sizeof out) && now - heard < 5000) ++now;
         CHECK(now - heard >= c.quietMs);
@@ -404,11 +405,11 @@ static void testCallingALentTimer() {
 static void testWhose() {
     uint8_t out[sx::kMaxPayload];
     gate::Poll q;
-    q.net = gate::kDefaultNet, q.boot = 0xFFFF, q.cmd = gate::kCmdOlder;
+    gate::askOlder(q);
     CHECK(gate::netOnAir(out, gate::encodePoll(q, 0, out, sizeof out)) == 0);
-    q.cmd = 0;   // a set from before pairing
+    q.cmdSeq = 1;   // a set from before pairing, which reads the seats
     CHECK(gate::netOnAir(out, gate::encodePoll(q, 0, out, sizeof out)) == gate::kDefaultNet);
-    q.net = 0x1234, q.cmd = gate::kCmdOlder;   // nobody sends that
+    q.net = 0x1234, q.cmdSeq = 0;   // nobody sends that
     CHECK(gate::netOnAir(out, gate::encodePoll(q, 0, out, sizeof out)) == 0x1234);
     out[2] = lorapkt::kTypePairFind;
     CHECK(gate::netOnAir(out, 25) == 0);

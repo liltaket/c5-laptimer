@@ -661,6 +661,64 @@ static void testLent() {
     for (int k = 0; k <= (int)Refusal::Borrowed; ++k) CHECK(k == 0 || strlen(refusalText((Refusal)k)) > 4);
 }
 
+// The sets a timer hears besides its own (Reply::neighbours).
+static void testNeighbours() {
+    Station st(kDefaultNet, 7);
+    State s;
+    uint8_t air[sx::kMaxPayload];
+    auto hears = [&](uint16_t net, uint32_t nowMs) {
+        Poll p = poll(1, 0);
+        p.net = net;
+        st.overhear(air, encodePoll(p, 0, air, sizeof air), nowMs);
+    };
+    auto count = [&](uint32_t nowMs) {
+        s.nowMs = nowMs;
+        s.seatsOn ^= 1;   // news, so that the answer is a status
+        const Reply r = answer(st, poll(0, 0), s);
+        CHECK(r.type == lorapkt::kTypeGateStatus);
+        return r.neighbours;
+    };
+    CHECK(count(1000) == 0);
+    for (int i = 0; i < 5; ++i) hears(0x1111, 1000 + i);   // sets, not packets
+    CHECK(count(1010) == 1);
+    hears(0x2222, 11000);
+    CHECK(count(11000) == 2);
+    // Another set's timer counts as its base station does.
+    Station other(0x2222, 9);
+    Poll theirs = poll(0, 0);
+    theirs.net = 0x2222;
+    st.overhear(air, other.reply(theirs, State(), 0, air, sizeof air), 11001);
+    CHECK(count(11001) == 2);
+    CHECK(count(1004 + kNeighbourMs - 1) == 2 && count(1004 + kNeighbourMs) == 1);
+    CHECK(count(11001 + kNeighbourMs) == 0);
+
+    // No set's: a pairing's, the question for older timers, one cut short, noise.
+    const uint32_t now = 100000;
+    const uint8_t body[12] = {5, 1, 2, 3};
+    for (unsigned type = lorapkt::kTypePairFind; type <= lorapkt::kTypePairCancel; ++type)
+        st.overhear(air, lorapkt::encode((uint8_t)type, 0, body, sizeof body, air, sizeof air), now);
+    Poll q;
+    askOlder(q);
+    st.overhear(air, encodePoll(q, 0, air, sizeof air), now);
+    Poll p = poll(1, 0);
+    p.net = 0x3333;
+    const size_t n = encodePoll(p, 0, air, sizeof air);
+    st.overhear(air, lorapkt::kHeader + 1, now);
+    air[0] ^= 1;
+    st.overhear(air, n, now);
+    CHECK(count(now) == 0);
+
+    // Seven at most, and the next takes the place of the one not heard for longest.
+    for (unsigned i = 1; i <= 7; ++i) {
+        hears((uint16_t)(0x100 * i), now + 1000 * i);
+        CHECK(count(now + 1000 * i) == i);
+    }
+    hears(0x800, now + 8000), hears(0x900, now + 9000);
+    CHECK(count(now + 9000) == 7);
+    CHECK(count(now + 3000 + kNeighbourMs) == 6);   // 0x300 was the oldest left
+    CHECK(count(now + 9000 + kNeighbourMs) == 0);
+}
+
 int main() {
     testRoundTrip();
     testPassesAckAndResend();
@@ -677,6 +735,7 @@ int main() {
     testRefused();
     testRace();
     testLent();
+    testNeighbours();
     printf("test_gate_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

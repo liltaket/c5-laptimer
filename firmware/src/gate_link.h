@@ -120,6 +120,7 @@ constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8 - 4;   // 4: a sealed packet's tag (seal.h)
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
 constexpr size_t kStatusBytes = lorapkt::kHeader + 53;   // a status, on the air
+constexpr size_t kSlotsBytes = lorapkt::kHeader + 23;   // seats, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.
 constexpr size_t kLongestReply = 62;
@@ -148,7 +149,6 @@ enum Cmd : uint8_t {
     kCmdTake = 19,       // its owner takes the timer back from the one who borrows it (keeper.h); nothing to do if nobody does
     kCmdOwner = 20,      // the name of whoever has this base station (0 to pairing::kOwnerBytes bytes); saved
     kCmdLast = kCmdOwner,
-    kCmdOlder = 0x3F,    // no command: a base station asks for timers from before pairing. Those answer it like any poll, others do not
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
@@ -158,6 +158,12 @@ enum Cmd : uint8_t {
     kCmdOtaAbort = 0x44,   // leave update mode
     kCmdOtaConfirm = 0x45, // keep the running image (it is on trial)
 };
+// A poll for the seats without a command's number, which no link sends: a
+// search asks so for timers from before pairing. It changes nothing in them.
+// Others do not answer it.
+struct Poll;
+bool asksOlder(const Poll& p);
+void askOlder(Poll& p);
 inline bool otaCmd(uint8_t c) { return c >= kCmdOtaInfo && c <= kCmdOtaConfirm; }
 
 // Why the timer did not carry out a command it took (kTypeStatus). A timer
@@ -367,7 +373,7 @@ bool savingArgs(const Poll& p, hw::SavingSettings& out);
 
 // Whose a packet is, as it was on the air: the type and the net stand open in
 // every version (seal.h). 0 for one of no set: a test's, and those of a
-// pairing and of a search for timers, also from before pairing (kCmdOlder).
+// pairing and of a search for timers, also from before pairing (asksOlder).
 uint16_t netOnAir(const uint8_t* air, size_t n);
 
 // The timer's end of the link: the passes not yet confirmed and the last

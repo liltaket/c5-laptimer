@@ -283,7 +283,7 @@ void Base::fail(Why why) {
 
 void Base::find(uint32_t nowMs) {
     stop();
-    foundCount_ = older_ = 0;
+    foundCount_ = older_ = olderAsks_ = 0;
     startMs_ = nowMs;
     to(State::Finding);
 }
@@ -318,6 +318,7 @@ void Base::resume(const seal::Pair& p, uint32_t id, uint8_t channel, uint32_t no
 uint8_t Base::channel(uint32_t nowMs) const {
     if (leaving_ || (state_ != State::Finding && state_ != State::Adding)) return 0;
     if (awaits(nowMs)) return at_;   // stays for the answer
+    if (asksOlder_) return 0;        // where such a timer is
     if (state_ == State::Adding) return sends_ / kAddTurns % 2 ? channel_ : 0;
     return sends_ % 2 ? (uint8_t)(1 + sends_ / 2 % (kChannels - 1)) : 0;
 }
@@ -326,11 +327,10 @@ void Base::sent(uint32_t nowMs, uint32_t waitMs) {
     at_ = channel(nowMs);
     sending_ = true, left_ = false;
     sentMs_ = nowMs, waitMs_ = waitMs;
-    sends_ += !leaving_ && !asksOlder_;
+    sends_ += !leaving_;
 }
 
 size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
-    if (state_ == State::Finding && nowMs - startMs_ >= kFindMs) to(State::Idle);
     if (state_ == State::Row && nowMs - rowMs_ >= rowForMs_) fail(Why::Late);
     if (state_ == State::Exchanging && nowMs - startMs_ >= kTryMs) fail(Why::Silent);
     if (leaving_) {
@@ -345,13 +345,16 @@ size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     }
     if (state_ != State::Finding && state_ != State::Exchanging && state_ != State::Adding) return 0;
     if (awaits(nowMs)) return 0;
-    // Between two of a search, on channel 0, where such a timer is.
-    asksOlder_ = state_ == State::Finding && sends_ % kOlderEvery == 2 && !asksOlder_;
-    if (asksOlder_) {
+    if (state_ == State::Finding && nowMs - startMs_ >= kFindMs) {
+        asksOlder_ = olderAsks_++ < kOlderAsks && !older();
+        if (!asksOlder_) {
+            to(State::Idle);
+            return 0;
+        }
         gate::Poll q;
-        q.net = gate::kDefaultNet, q.boot = 0xFFFF, q.cmd = gate::kCmdOlder;   // no start of its, so it confirms and clears nothing
+        gate::askOlder(q);
         const size_t size = gate::encodePoll(q, 0, out, cap);
-        if (size) sent(nowMs, air::airtimeUs(air::kModulation, gate::kLongestReply) / 1000 + kReplyMs);
+        if (size) sent(nowMs, air::airtimeUs(air::kModulation, gate::kSlotsBytes) / 1000 + kReplyMs);
         return size;
     }
     uint8_t body[kId + kKey], type;   // the longest
@@ -395,7 +398,8 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
     if (leaving_) return;   // an answer in the exchange given up
     if (state_ == State::Finding) {
         gate::Reply r;
-        if (asksOlder_ && sending_ && gate::decodeReply(p, r) && r.net == gate::kDefaultNet) {
+        // What a timer answers somebody else near is seldom about the seats.
+        if (asksOlder_ && sending_ && p.type == lorapkt::kTypeGateSlots && gate::decodeReply(p, r) && r.net == gate::kDefaultNet) {
             ++older_;
             sending_ = false;
             return;
