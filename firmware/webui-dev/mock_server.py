@@ -112,6 +112,20 @@ what it is told. An error of its radio, and a base station without it:
     curl -X POST 'http://localhost:8081/mock/goggles?error=the+radio+did+not+start'
     curl -X POST 'http://localhost:8081/mock/goggles?old=1'
 
+Pairing (/api/pair) is in mock_pair.py, which lists the scenes. A new one of the base station's, how the next step
+fails, how long the row stands, and a base station or a timer without it:
+
+    curl -X POST 'http://localhost:8081/mock/pair?scene=many'
+    curl -X POST 'http://localhost:8081/mock/pair?fail=exchanging&why=the+timer+does+not+answer'   # or adding, taking, forgetting
+    curl -X POST 'http://localhost:8081/mock/pair?row_s=5'
+    curl -X POST 'http://localhost:8080/mock/pair?old=1'
+
+and the timer's own: somebody's dongle that asks it for a row, then adds it or not; whose it is, and who has borrowed it:
+
+    curl -X POST 'http://localhost:8080/mock/pair?by=Kalle'
+    curl -X POST 'http://localhost:8080/mock/pair?add=1'
+    curl -X POST 'http://localhost:8080/mock/pair?owner=Kalle&kept=1&lent=Alex'
+
 /mock/clock?gps=0 is a board without a GPS: the page gives it the time of day (/api/time). &off=100
 is one that already has another device's time, 100 s ahead:
 
@@ -145,6 +159,7 @@ import mock_find  # noqa: E402
 from mock_detect import Detect  # noqa: E402
 from mock_find import Finder  # noqa: E402
 from mock_goggles import Goggles  # noqa: E402
+import mock_pair  # noqa: E402
 
 # How a base station names a command the timer never confirmed (base_link.cpp pageCommand); a seat change by its seat.
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds",
@@ -239,8 +254,20 @@ class Board:
         self.sim_ms = 0
         self.offline_until = time.monotonic() + 6
 
+    def other_timer(self, same):
+        """The base station follows another timer, heard in 2 s, with a start and passes of its own. same: it is the same one."""
+        if same:
+            self.base_run, self.quiet_until = self.base_run + 1, time.monotonic() + 2
+            return
+        pair, dropped, fw, run = self.pair, self.dropped, self.station_fw, self.base_run
+        self.boot()
+        self.pair, self.dropped, self.station_fw, self.base_run = pair, dropped, fw, run + 1
+        self.passes.clear()
+        self.quiet_until = time.monotonic() + 2
+
     def boot(self):
         self.safe = False
+        self.quiet_until = 0.0   # gate: nothing heard of the timer it follows, until then
         self.t0 = time.monotonic() - BOOT_S
         self.sim_ms = 0
         self.offline_until = 0.0
@@ -263,6 +290,7 @@ class Board:
         self.goggles = getattr(self, "goggles", None) or Goggles()   # in the base station's flash
         self.wall = {"gps": getattr(self, "wall", {"gps": True})["gps"], "off": None, "tz": None, "asked": []}   # the time of day, from the GPS or a page
         self.old_goggles = getattr(self, "old_goggles", False)
+        self.pair = getattr(self, "pair", None) or (mock_pair.Dongle(self.other_timer) if self.gate else mock_pair.Timer())   # stored, as well
         self.finder = Finder(self.gate)
         self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
         # gate: the command that failed last, kept until one of its kind goes through, and how many did.
@@ -620,6 +648,10 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(self.body().decode(errors="replace"), keep_blank_values=True)
         return {k: v[0] for k, v in q.items()}
 
+    def plain(self):
+        """As form.h reads one: nothing is unescaped."""
+        return dict(x.split("=", 1) for x in self.body().decode().split("&") if "=" in x)
+
     def stall(self):
         """Offline: no answer at all, as when the cable is out."""
         time.sleep(4)
@@ -735,6 +767,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             if b.offline():
                 return self.stall()
+            if b.gate and (b.pair.silent() or time.monotonic() < b.quiet_until):
+                with b.lock:
+                    b.pair.follow()
+                    return self.send(200, json.dumps(b.not_heard(True)))
             if not self.ota.back("heard"):
                 with b.lock:
                     return self.send(200, json.dumps(b.not_heard(self.ota.back("modem"))))
@@ -760,6 +796,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/goggles" and b.gate and not b.old_goggles:
             with b.lock:
                 self.send(200, json.dumps(b.goggles.json()))
+        elif path == "/api/pair" and not b.pair.old:
+            with b.lock:
+                self.send(200, json.dumps(b.pair.json()))
         elif path == "/api/time":
             with b.lock:
                 code, answer = b.time_api()
@@ -852,6 +891,29 @@ class Handler(BaseHTTPRequestHandler):
             b.old_goggles = q.get("old", ["0"])[0] == "1"
             b.goggles.error = q.get("error", [None])[0]
             return self.send(200, "goggles mock set\n", "text/plain")
+        if path == "/mock/pair":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                p = b.pair
+                if "old" in q:
+                    p.old = q["old"] == "1"
+                if b.gate:
+                    if "scene" in q:
+                        p.scene(q["scene"])
+                    if "fail" in q:
+                        p.fail = {q["fail"]: q.get("why", mock_pair.NOT_ANSWERED)}
+                    for k in ("find_s", "key_s", "row_s", "add_s", "take_s"):
+                        setattr(p, k, float(q.get(k, getattr(p, k))))
+                else:
+                    if "owner" in q:
+                        p.state, p.owner, p.kept, p.lent = "paired", q["owner"], q.get("kept") == "1", {"to": q["lent"]} if "lent" in q else None
+                    if "state" in q:   # unpaired or damaged
+                        p.state, p.owner, p.lent, p.erased = q["state"], "", None, q.get("erased") == "1"
+                    if "by" in q:
+                        p.exchange(q["by"])
+                    if "add" in q:
+                        p.paired(q["add"] == "1")
+            return self.send(200, "pair mock set\n", "text/plain")
         if path == "/mock/lost" and b.gate:   # ?cmd=, or none to clear; &next=1: the next one is lost on the way
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             c, why = q.get("cmd"), q.get("refuse")
@@ -976,6 +1038,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/time":
                 code, answer = b.time_api(self.form())
                 return self.send(code, json.dumps(answer))
+            if path == "/api/pair" and not b.pair.old:
+                busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
+                why = b.pair.act(self.plain(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)
+                return self.ok(why is None, why or "")
             if path == "/api/goggles" and b.gate and not b.old_goggles:
                 why = b.goggles.change(self.form())
                 return self.ok(why is None, why or "")

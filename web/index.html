@@ -97,6 +97,7 @@
                     cmd=calibrate&seat=N|all&step=fly|cancel (fly: in mode tuned, on seats that are on, not in a race) |
                     cmd=find&on=0|1 (on: not in a race)
   GET and POST /api/time (firmware/src/wall_time.h): the time of day, see giveTime().
+  GET and POST /api/pair: whose timer it is (basestation/common/pairs.h, firmware/src/pair_api.h).
   Optional audio: GET /voice/pack.json and /voice/pack.mp3 (PUT on the base station),
   GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KiB).
   Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
@@ -991,6 +992,61 @@ button,a,input,select,.row{touch-action:manipulation}
   .sec{scroll-margin-top:calc(110px + env(safe-area-inset-top))}
   .toast{bottom:calc(76px + env(safe-area-inset-bottom))}
 }
+/* whose timer it is: the timers in Settings, the timer's own page about it, and pairing one, which takes the whole page beside the menu */
+.pown{display:inline-flex;align-items:center;gap:12px;min-width:0;color:var(--ink);font-weight:600;font-size:18px;letter-spacing:-.015em} .pown > span{display:flex;align-items:center;gap:12px;overflow-wrap:anywhere} .pown > svg{flex:none}
+.hero .pb-top .pown + b{font-size:22px;flex:none} .hero .pb-top:has(.pown){align-items:center}
+.inuse{flex:none;padding:3px 9px;border-radius:99px;background:var(--ink);color:var(--bg);font-size:12.5px;letter-spacing:0}
+.tm{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:14px;align-items:center;min-height:72px;padding:12px 18px;box-shadow:0 -1px 0 var(--line-2)}
+.tm > svg,.tm > .ico{color:var(--ink-2);justify-self:center} .tm b{display:block;font-size:16px;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere} .tm small{display:block;color:var(--ink-3);font-size:13.5px}
+.tm .r{display:flex;align-items:center;gap:14px} .tm .bars{height:16px} .tm .btn{min-width:84px}
+button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px;margin:0;padding:0 18px 18px 64px;color:var(--ink-2);font-size:14.5px;line-height:1.45} .how b{color:var(--ink);font-weight:600}
+.edit{color:var(--ink-3);width:34px;height:34px;display:inline-grid;vertical-align:middle;place-items:center;margin:-7px 0 -7px -8px;border-radius:8px} .edit svg{width:17px;height:17px} .touch .edit{width:44px;height:44px;margin:-12px 0 -12px -8px}
+.sure,.renam{padding:16px 18px;box-shadow:0 -1px 0 var(--line-2);display:grid;gap:12px} .sure p{margin:0;font-size:14.5px;line-height:1.45;color:var(--ink-2)} .sure p b{display:block;color:var(--ink);font-size:16px;font-weight:600} .sure div{display:flex;flex-wrap:wrap;gap:8px}
+.renam{grid-template-columns:minmax(0,1fr) auto} .renam .inp input{width:100%;text-align:left}
+.keeper{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:14px 18px;box-shadow:0 -1px 0 var(--line-2);color:var(--ink-2);font-size:14px} .keeper p{margin:0;max-width:46ch} .keeper .btn{flex:none} .keeper b{color:var(--ink);font-weight:600}
+.addrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 18px} .addrow:empty{display:none}
+.seek{display:inline-flex;gap:5px;margin-left:10px;vertical-align:middle} .seek i{width:6px;height:6px;border-radius:50%;background:currentColor;animation:seek 1.2s infinite} .seek i:nth-child(2){animation-delay:.2s} .seek i:nth-child(3){animation-delay:.4s} @keyframes seek{0%,70%,100%{opacity:.15}30%{opacity:1}}
+.opn{padding:20px 18px} .opn > b{display:block;font-size:22px;font-weight:650;letter-spacing:-.03em} .opn > i{display:block;height:3px;margin:16px 0 18px;border-radius:2px;background:var(--line);overflow:hidden} .opn > i::before{content:"";display:block;height:100%;background:var(--ink);width:var(--left)} .opn p{margin:0} .opn small{display:block;margin-top:4px;color:var(--ink-3);font-size:13.5px} .opn .btns{margin-top:18px}
+.keys{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;max-width:440px} .keys span{display:grid;gap:10px;font-size:15px;font-weight:500;color:var(--ink-3);transition:color .22s} .opn .keys{margin:18px 0} .opn .keys span{color:var(--ink)}
+.keys i{position:relative;display:grid;place-items:center;color:var(--t);height:72px;border-radius:14px;background:var(--k);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 24%,transparent)}
+#pair{position:fixed;z-index:15;inset:0 0 0 var(--nav-w);background:var(--bg);padding:20px;display:grid}
+.pfl,.plate{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(330px,1fr);min-height:0}
+.stage,.pic{position:relative;min-height:0;container-type:size} .stage{overflow:hidden;border-radius:22px;background:radial-gradient(120% 90% at 50% 40%,#121316,#08080A)}
+.tim{--r:1.2;position:absolute;inset:0;margin:auto;width:min(78cqw,76cqh*var(--r));aspect-ratio:var(--r);color:#fff} .tim > *{position:absolute;inset:0;width:100%;height:100%}
+.tdraw{overflow:visible;transition:filter .6s var(--ease)} .tdraw .case{fill:#212226;stroke:#505258;stroke-width:1.2} .tdraw .lid{fill:#33353A}
+.stage.busy .tdraw{animation:find .8s ease-in-out infinite alternate} @keyframes find{to{filter:brightness(1.5)}} .stage.stopped .tdraw{filter:brightness(.5)}
+.tim > .haze{inset:18% -46% -34%;width:auto;height:auto;background:currentColor;--g:radial-gradient(closest-side,#000,rgb(0 0 0/.62) 26%,rgb(0 0 0/.28) 52%,rgb(0 0 0/.08) 78%,transparent);-webkit-mask:var(--g);mask:var(--g)}
+.lit,.haze{opacity:0;transition:opacity .24s ease-in} .on :is(.lit,.haze){transition:opacity .17s ease-out} .on .lit,.plate .lit{opacity:1} .on .haze{opacity:.27} .mine :is(.lit,.haze){transition-duration:.6s!important} .gone > :not(.haze){visibility:hidden}
+@property --q{syntax:"<length>";inherits:false;initial-value:0px}
+.say{display:flex;flex-direction:column;justify-content:center;padding:20px 28px 20px 56px;min-width:0}
+#pair h1{margin:0;font-size:clamp(30px,2.9vw,46px);font-weight:650;letter-spacing:-.04em;line-height:1.06;text-wrap:balance}
+.mid{display:flow-root} .mid > *{margin-top:26px} .mid .line{color:var(--ink-2);font-size:16px;max-width:36ch}
+.mid a{color:var(--ink);text-underline-offset:3px} #pair .cta{width:200px;height:54px;font-size:16.5px;padding:0 20px;overflow:hidden;transition:transform .1s,background .2s,opacity .22s}
+.pacts{display:flex;margin-top:32px} #pair .pacts .ghost{flex:none;width:0;padding:0;border-width:0;margin:0;opacity:0;visibility:hidden;transition:width .6s var(--ease),margin .6s var(--ease),opacity .22s,visibility .22s} #pair .pacts.two .ghost{width:112px;margin-right:10px;border-width:1px;opacity:1;visibility:visible}
+#pair .keys i{opacity:.5;transition:opacity .22s,transform .22s var(--ease)} #pair .keys i::before{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:0 10px 34px -4px var(--k);opacity:0;transition:opacity .22s}
+.keys svg,.keys u{opacity:0;transition:opacity .16s} .keys svg{margin-bottom:6px} .keys u{position:absolute;left:14px;right:14px;bottom:11px;height:3px;border-radius:2px;background:currentColor;transform-origin:left} .keys .w{opacity:.25;transition:opacity .16s} .beep .w{opacity:1!important}
+#pair .pnow{color:var(--ink)} #pair .pnow i{opacity:1;transform:translateY(-3px)} #pair .pnow i::before,.pnow svg,.pnow u{opacity:1}
+.plate{position:absolute;inset:20px;border-radius:22px;color:var(--bg);overflow:hidden} .pbg{position:absolute;inset:0;background:var(--ink)}
+.goggle{position:absolute;inset:0;width:100%;height:100%;overflow:visible} .goggle text{fill:#fff;font:600 19px var(--font);letter-spacing:-.03em;text-anchor:middle}
+.pchip{position:absolute;left:30px;top:26px;display:flex;align-items:center;gap:12px;font-size:19px;font-weight:600;letter-spacing:-.02em} .pchip .tim{position:relative;margin:0;width:calc(52px*var(--r));height:52px}
+.words{position:relative;display:flex;flex-direction:column;justify-content:center;min-width:0;padding:20px 48px 20px 40px} .words p{display:flex;align-items:center;gap:12px;margin:0;font-size:22px;font-weight:500;letter-spacing:-.015em;opacity:.7}
+.name{display:flex;align-items:center;gap:16px;min-width:0;height:clamp(110px,13vw,170px);margin-bottom:14px}
+.name input{appearance:none;border:0;outline:0;background:none;color:inherit;padding:0;margin:0 0 0 -.03em;min-width:0;font:680 80px/1.15 var(--font);letter-spacing:-.06em;caret-color:currentColor;text-overflow:ellipsis} .name input::placeholder{color:currentColor;opacity:.28}
+.name svg{flex:none;width:26px;height:26px;opacity:.5} .name:not(.has) svg,.name:focus-within svg{visibility:hidden}
+#pair .plate .go{background:var(--bg);color:var(--ink)} #pair .plate .go[disabled]{opacity:.3} #pair .plate .ghost{background:none;color:inherit;border-color:color-mix(in srgb,var(--bg) 32%,var(--ink))}
+.fld{display:flex;align-items:center;gap:12px;height:58px;margin:26px 0 12px;padding:0 6px 0 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--bg) 26%,var(--ink));background:color-mix(in srgb,var(--bg) 7%,var(--ink));max-width:440px} .fld:focus-within{border-color:var(--bg)} .fld > svg{flex:none;opacity:.6}
+.fld input{flex:1;min-width:0;height:100%;border:0;outline:0;background:none;font:500 17px var(--font);padding:0} .fld input::placeholder{color:currentColor;opacity:.5} .fld button{width:44px;color:inherit;opacity:.7}
+#pair .words .note{display:block;color:inherit;opacity:.66;font-size:15px;letter-spacing:0;line-height:1.4;max-width:440px} .both{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:28px;max-width:440px} #pair .both .cta{width:auto}
+.lent{color:var(--ink)} .lent .pbg{background:var(--bg);border:1px solid var(--line);border-radius:22px} .lent :is(.lit,.haze){opacity:0!important} #pair .lent .go{background:var(--ink);color:var(--bg)} #pair .words .whose{height:clamp(110px,13vw,170px);margin:0 0 14px -.03em;display:flex;align-items:center;white-space:nowrap;font-weight:680;letter-spacing:-.06em}
+@media (max-width:900px) and (orientation:portrait){
+  .pfl,.plate{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto} .say{padding:26px 4px 2px} .say h1{font-size:34px!important} .mid > *{margin-top:22px} .pacts{margin-top:26px}
+  #pair .cta{height:56px;font-size:17px} #pair .pacts .go{flex:1;width:auto} #pair .pacts.two .ghost{width:34%} .keys{max-width:none;gap:10px} .keys i{height:66px}
+  .words{padding:0 24px 24px} .words p{font-size:18px} .words h1{font-size:30px} .name{height:104px;margin-bottom:8px} .words > .cta{width:100%!important} #pair .words .whose{height:104px;margin-bottom:8px} .fld,.both,#pair .words .note{max-width:none} .fld{margin:20px 0 10px} .both{margin-top:22px} .pchip{left:22px;top:20px;font-size:18px}
+}
+@media (max-width:720px){#pair{inset:calc(56px + env(safe-area-inset-top)) 0 0;padding:14px 16px calc(76px + env(safe-area-inset-bottom))} .plate{inset:14px 16px calc(76px + env(safe-area-inset-bottom))} .tm,.keeper,.sure,.renam{padding:12px 16px} .how{padding:0 16px 16px 62px} .pown > span{flex-direction:column;align-items:flex-start;gap:5px} .tm .r{gap:12px}}
+@media (max-width:720px) and (max-height:700px){.pchip{display:none} .say h1{font-size:clamp(25px,8.4vw,34px)!important} .words h1{font-size:clamp(20px,7vw,30px)!important} .fld{margin-top:14px} .both{margin-top:16px} .keys i{height:54px} .name,#pair .words .whose{height:72px}}
+@media (max-height:500px){.say{padding:4px 8px 4px 28px} #pair h1{font-size:26px} .mid > *{margin-top:14px} .pacts,.both{margin-top:16px} .keys i{height:44px} .keys u{bottom:6px} .keys span{gap:6px} .words{padding:8px 24px} .words p{font-size:16px} .name,#pair .words .whose{height:80px;margin-bottom:4px} .fld{height:46px;margin:12px 0 6px} #pair .cta{height:46px} .pchip{left:18px;top:14px;font-size:15px}}
+@media (prefers-reduced-motion:reduce){.lit,.haze,#pair .keys *{transition:opacity .22s linear!important} #pair .keys i{transform:none!important} .seek i,.stage.busy .tdraw{animation-duration:2.4s}}
 </style>
 <script>
 // Touch screens (iPad, iPhone) get bigger controls: the .touch rules above. ?touch forces it, to see that layout with a mouse.
@@ -1233,13 +1289,14 @@ async function checkPage(tries = 3) {
   catch (e) { console.warn(e); if (tries > 1) setTimeout(checkPage, 5000, tries - 1); }
 }
 async function refresh() {
-  const readWas = reading, first = !st;
+  const readWas = reading, first = !st, whose = follows;
   try {
     let s = await api(`/api/state?since=${next}`);
+    if (s.run === run && whose !== follows) return;
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); restarted(); checkPage(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
+      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
     }
     reachable = true;
     const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
@@ -2996,6 +3053,8 @@ function dirQuality(d, floor) {
 // The gate link in words: the weaker way decides.
 function linkQuality(L) {
   if (!L?.up && restarting) return {q: 0, word: "Restarting", cls: "wait", tip: "The timer is restarting. The link comes back by itself."};
+  if (!L?.up && inUse()?.lent) return {q: 0, word: "Lent", cls: "wait", tip: `Lent to ${lentTo(inUse())}. The timer answers this dongle again once it is back.`};
+  if (!L?.up && (tieBusy() || $("pair"))) return {q: 0, word: "Pairing", cls: "wait", tip: "The link waits while a timer is being paired."};
   if (!L?.up && updating()) return {q: 0, word: "Updating", cls: "wait", tip: "The timer is getting new firmware. The link comes back by itself."};
   if (!L?.up) return {q: 0, word: L?.polls ? "No link" : "Connecting", cls: L?.polls ? "bad" : "wait",
     tip: L?.polls ? "The timer does not answer. Check that it is on and within range: it keeps the passes until the link is back." : "Waiting for the first answer from the timer."};
@@ -3132,14 +3191,16 @@ function renderLink() {
     // Settings: the link in a word, each way as a fact, the rest folded away.
     const way = (name, d) => !d || d.rssi == null ? fact(name, "–")
       : fact(name, `${barsIcon(dirQuality(d, L.snr_floor))}${d.loss != null ? `${d.loss} % lost` : `${d.rssi} dBm`}`, "", `${d.rssi} dBm${d.snr != null ? `, SNR ${d.snr} dB` : ""}`);
+    linkFacts = way("To the timer", L.to_timer) + way("From the timer", L.from_timer);
     head = `<div class="hero"><div class="pb-top"><span>Gate link</span><b class="${q.cls}">${barsIcon(L.up ? Math.min(q.to, q.from) : 0)}${q.word}</b></div>
       <div class="pb-line"><span>${q.tip}</span></div></div>
-      <div class="facts">${way("To the timer", L.to_timer)}${way("From the timer", L.from_timer)}${fact("Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–", "", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz` : "")}</div>`;
+      <div class="facts">${linkFacts}${fact("Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–", "", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz` : "")}</div>`;
     rows = [
       ["Gate link", L.up ? `Up, last answer ${msOrS(L.age)} ago` : L.polls ? "No answer" : "Starting"],
       ["Noise at base", nz != null ? `${nz} dBm${L.from_timer.noise_peak != null ? ` (peaks ${L.from_timer.noise_peak})` : ""}` : "–"],
+      ...(ties ? [["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"]] : []),
       ["Answers missing", `${L.loss} % of the last polls`],
-      ["Radio", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz, a poll every ${msOrS(L.poll_ms)}${L.idle ? ", slower while nothing happens" : ""}` : "–"],
+      ["Radio", L.sf ? `${ties ? `${ties.khz / 1000} MHz, ` : ""}SF${L.sf}, ${L.bw_khz} kHz, a poll every ${msOrS(L.poll_ms)}${L.idle ? ", slower while nothing happens" : ""}` : "–"],
       ["Passes lost", L.lost_passes == null ? "–" : L.lost_passes ? `${L.lost_passes}, dropped by the timer before the dongle got them` : "none"],
       ["Polls answered", `${L.replies} of ${L.polls}`],
       ["Timer", st.timer ? `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
@@ -3147,8 +3208,8 @@ function renderLink() {
       ["Modem", esc(L.modem || "not heard yet")]];
   }
   morph($("pop"), pop);
-  if (view === "settings" && $("linkinfo")) {
-    morph($("linkinfo"), head || `<p class="faint" style="margin:0;padding:16px 18px">Waiting for the dongle…</p>`);
+  if (view === "settings" && $("linkrows")) {
+    if (ties) drawTies(); else morph($("linkinfo"), head || `<p class="faint" style="margin:0;padding:16px 18px">Waiting for the dongle…</p>`);
     morph($("linkrows"), rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join(""));
   }
   const more1 = all.length - 1, more2 = all.length - shown.length;
@@ -3213,7 +3274,8 @@ function alerts() {
     if (pw?.turning_off) add("off", "warn", "Timer turning off", "Plug in power to turn it on again.", {float: true, now: true});
     if (safeMode()) add("safe", "bad", "The timer is in safe mode", `Nothing is timed. ${toSettings("restart", "Restart it")}.`);
     else if (receiverDown()) add("scan", "bad", "Receiver stopped", `Nothing is timed. ${canRestart() ? `${toSettings("restart", "Restart the timer")}.` : "Turn the timer off and on."}`);
-    if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting) {
+    if (ties?.state === "damaged") add("pair", "bad", direct() ? "The timer's owner cannot be read" : "The timer cannot be read", toSettings("pair", direct() ? "Remove the owner" : "Forget it and add it again"));
+    else if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting && !inUse()?.lent && !tieBusy() && !$("pair")) {
       if (modemDown()) add("modem", "bad", "The dongle's radio has stopped", "Unplug it and plug it in again.");
       else add("link", "bad", "The timer is not heard", "Check that it is on, or move closer.");
     }
@@ -4393,7 +4455,7 @@ function renderPack() {
 // An old link to a section (data-sec="battery") opens the page that holds it.
 function setPages() {
   return [["pilots", "Pilots"], ["detect", "Detection"], ["race", "Race"], ["callouts", "Callouts"], ["power", "Battery and power"],
-    ...(direct() ? [["timer", "Timer"], ["system", "System"]] : [["link", "Connection"], ["update", "Firmware"]])];
+    ...(direct() ? [...(ties === false ? [] : [["dongle", "Dongle"]]), ["timer", "Timer"], ["system", "System"]] : [["link", !ties ? "Connection" : ties.timers.length > 1 ? "Timers" : "Timer"], ["update", "Firmware"]])];
 }
 const PAGE_OF = {channels: "pilots", start: "race", battery: "power", saving: "power", restart: "system", wifi: "link", leds: "timer"};
 let setPage = keepRead("setPage", true) || "pilots";   // the page open
@@ -4410,6 +4472,7 @@ function pageIcon(id) {
     case "callouts": return soundIcon(prefs.callouts.on);
     case "power": return battShown(p) ? `<span class="${online() ? "" : "si stale"}">${battMini(p)}</span>` : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
     case "link": return barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
+    case "dongle": return setIcon(`<rect x="8" y="9" width="8" height="12" rx="2"/><path d="M10 9V4h4v5"/>`);
     case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
     case "timer": return setIcon(`<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>`);
     default: return setIcon(`<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M10 6.5V3M14 6.5V3M10 21v-3.5M14 21v-3.5M6.5 10H3M6.5 14H3M21 10h-3.5M21 14h-3.5"/>`);
@@ -4425,7 +4488,8 @@ function pageSum(id) {
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
     case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : battWords(p).head;
-    case "link": return st?.link ? linkQuality(st.link).word : "";
+    case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link ? linkQuality(st.link).word : ""; }
+    case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
     case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
     case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
@@ -4435,6 +4499,7 @@ function pageSum(id) {
 function tickSetNav() {
   if (view !== "settings") return;
   document.querySelectorAll("[data-sum]").forEach(e => morph(e, pageSum(e.dataset.sum)));
+  for (const [id, t] of setPages()) setText(document.querySelector(`.snav [data-goto="${id}"] b`), t);
   document.querySelectorAll("[data-ico]").forEach(e => morph(e, pageIcon(e.dataset.ico)));
 }
 function openPage(id) {
@@ -4506,12 +4571,12 @@ function drawSettings() {
       ${srow("Turn off the timer", "", `<button class="btn danger" data-act="poweroff">Turn off…</button>`, "offnote")}</div>
       <div class="confirm" id="offconfirm" hidden><p><b>Turn the timer off?</b> It goes dark in 10–15 s. Plugging in power turns it on again: nothing on this page can.</p>
         <div class="btns"><button class="btn danger" data-act="poweroffyes">Turn off</button><button class="btn" data-act="poweroffno">Cancel</button></div></div></section>`)}
-    ${direct() ? page("timer", timerSections()) + page("system", systemSection()) : page("link", `    <section class="sec" id="s-link"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div><p class="note" data-clock>${clockText()}</p>
+    ${direct() ? page("dongle", `<section class="sec" id="dongles"></section>`) + page("timer", timerSections()) + page("system", systemSection()) : page("link", `    ${ties ? `<section class="sec" id="mytimers"></section><section class="sec" id="s-link" style="padding-top:4px">` : `<section class="sec" id="s-link"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div>`}<p class="note" data-clock>${clockText()}</p>
       <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>
     <section class="sec" id="s-wifi"><h2>Phones and tablets</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the dongle opens its own Wi-Fi.</p>
       ${group(srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote"))}</section>`) + page("update", updateSection())}
   </div></div>`;
-  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart();
+  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 function savingSection() {
@@ -4668,6 +4733,335 @@ function systemSection() {
       <div class="links"><a href="/status">Status page</a><a href="/log">Log</a><a href="/update">Plain update page</a></div>
       <p class="note">LapRF for LiveTime on TCP port 5403.</p></section>`;
 }
+// ---------- whose timer it is ----------
+// The first dongle a timer is paired with owns it. Somebody else's borrows it, once whoever has the timer has opened it on
+// its own page, until it is given or taken back. The dongle's side is in basestation/common/pairs.h, the timer's in
+// firmware/src/pair_api.h; both answer /api/pair, and this page shows what they say. The timers' names are the dongle's.
+let ties = null, tiesAt = -Infinity, tiesBusy = null;   // ties: what /api/pair said; null not asked yet, false: none (older firmware)
+let follows = 0;   // counts the changes of timer: an answer asked for before one is of the timer before it
+const tieStep = () => ties?.step || "", tieBusy = () => /finding|exchanging|row|adding|taking|forgetting/.test(tieStep());
+const tieOf = id => ties?.timers?.find(t => t.id === id), inUse = () => ties?.timers?.find(t => t.use);
+const lentTo = t => t.lent.to || "another dongle";
+function tieName(t) {
+  const own = x => x.name || (x.borrowed ? x.owner ? `${x.owner}'s timer` : "Borrowed timer" : ties.owner ? `${ties.owner}'s timer` : "Timer"), n = own(t);
+  return ties.timers.some(x => x !== t && own(x) === n) ? `${n} ${t.id.slice(-4)}` : n;
+}
+// What a name can be there: 24 bytes, and none of what the answer is written with.
+function tieText(s) {
+  s = s.replace(/["\\]/g, "'").replace(/&/g, "+").replace(/[\x00-\x1f\x7f]/g, " ").trim();
+  while (new TextEncoder().encode(s).length > 24) s = [...s].slice(0, -1).join("").trim();
+  return s;
+}
+const tiesEvery = () => $("pair") || tieBusy() || ties?.open_s || ties?.row ? 400 : view === "settings" && /^(link|dongle)$/.test(setPage) ? 1500 : 15000;
+function askTies() {
+  return tiesBusy ??= (async () => {
+    tiesAt = performance.now(); const was = ties;
+    try {
+      ties = await api("/api/pair");
+      if (was && !direct() && ties.id !== was.id) otherTimer();
+      if (was && direct() && ties.made > was.made) { toast(ties.lent ? `Lent to ${lentTo(ties)}` : `Paired with ${ties.owner ? `${ties.owner}'s dongle` : "the dongle"}`); tieSure = null; }
+    } catch (e) { if (!was && e.name !== "TypeError" && e.message !== "No answer") ties = false; }   // else what it said last stands
+    tiesBusy = null;
+    if (!was !== !ties && view === "settings") renderSettings(); else drawTies();
+  })();
+}
+const tiesNow = async () => { await tiesBusy; await askTies(); };   // asked after what was just done
+// The passes and rounds here stay with the timer they came from: each start of a timer has a number of its own.
+function otherTimer() {
+  ++follows; if (st) st = {...st, timer: null, slots: null, detect: null, race: null, race_mode: null, link: st.link && {...st.link, up: false}};
+  backAt = performance.now(); draft = slotsWas = null; touched.clear();
+}
+// As it is, not as a form: neither end unescapes it. True when it was taken; else the page has said why not.
+async function tieDo(what) {
+  let good = true;
+  try { await api("/api/pair", what, AbortSignal.timeout(LOST_MS)); } catch (e) { good = false; toast(e.name === "TypeError" ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
+  await tiesNow(); return good;
+}
+const tieHeld = () => inRound() || updating();   // the dongle takes nothing of this then
+
+// The page in Settings.
+let tieSub = "", tieHow = "", tieSure = null, tieEdit = null, tieWhy = "";   // tieSub: "search"; tieHow: the locked timer that is explained; tieSure: {act, id} asked before it is done; tieEdit: the id of the timer being named, or "owner"; tieWhy: why the last one did not go through
+const CASE = "M-45 -47H45A7 7 0 0 1 52 -40V40A7 7 0 0 1 45 47H-12.93A17 17 0 0 1 -25 42L-47 20A17 17 0 0 1 -52 7.93V-40A7 7 0 0 1 -45 -47Z";   // the timer from above, in mm
+const LID = "M-34 -36H34A7 7 0 0 1 41 -29V29A7 7 0 0 1 34 36H-8A10 10 0 0 1 -15 33L-38 10A10 10 0 0 1 -41 3V-29A7 7 0 0 1 -34 -36Z";
+const tieMark = lock => `<svg width="32" height="32" viewBox="-54 -54 108 108" fill="currentColor" aria-hidden="true"><g transform="rotate(-90)"><path fill-rule="evenodd" d="${CASE}${LID}"/><path opacity=".16" d="${LID}"/></g>${lock ? `<g transform="translate(-4 -5) scale(2.1)"><path d="M-4 0V-4.4a4 4 0 0 1 8 0V0" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="-7" y="-1.4" width="14" height="11" rx="2.4"/></g>` : ""}</svg>`;
+const SHUT = `<svg class="lock" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path class="sh" d="M8 11.5V7.5a4 4 0 0 1 8 0v4"/><rect x="5" y="10.5" width="14" height="10" rx="2.6" fill="currentColor" stroke="none"/></svg>`;
+const PEN = setIcon(`<path d="M4 20h4L19 9l-4-4L4 16z"/>`), SWAP = setIcon(`<path d="M4 8.5h14M14 4.500l4 4-4 4M20 15.500H6M10 11.500l-4 4 4 4"/>`), PLUG = setIcon(`<rect x="3" y="8.5" width="18" height="7" rx="3.5"/><path d="M8 12h8"/>`);
+const SEEK = `<span class="seek" aria-hidden="true"><i></i><i></i><i></i></span>`;
+const tieBtn = (text, act, id = "", o = {}) => `<button type="button" class="btn ${o.dark ? "dark" : ""} ${o.busy ? "busy" : ""}" data-tie="${act}" data-id="${id}" ${o.off || o.busy ? "disabled" : ""}>${text}</button>`;
+const tieRow = (pic, name, sub, right = "") => `<div class="tm">${pic}<span><b>${name}</b>${sub ? `<small>${sub}</small>` : ""}</span><span class="r">${right}</span></div>`;
+const tieAsk = (title, text, word) => `<div class="sure" role="alert"><p><b>${title}</b>${text}</p><div>${tieBtn("No", "unsure")}${tieBtn(word, "yes", "", {dark: true, off: !direct() && tieHeld()})}</div></div>`;
+const tieForm = (id, value, what) => `<form class="renam" id="tieform" data-id="${id}"><span class="inp"><input maxlength="24" value="${esc(value)}" aria-label="${what}" placeholder="${what}" autocomplete="off" spellcheck="false" enterkeyhint="done"></span><button class="btn">Save</button></form>`;
+// What is asked first. alone: the timer did not answer, and only this end can be told.
+const TIE_ASK = {
+  forget: t => t.borrowed ? [`Give it back to ${esc(t.owner || "its owner")}?`, "To borrow it again you need its cable.", "Give back"] : ["Remove yourself as owner?", "Anyone can then make it theirs.", "Remove owner"],
+  take: t => t.lent?.round && [`${esc(cap(lentTo(t)))} is in a round`, "Take the timer back anyway?", "Take back"],
+  alone: t => t.borrowed ? ["The timer did not answer", "Forget it here anyway? The timer keeps this dongle until its owner takes it back or it is lent again.", "Forget"]
+    : ["The timer did not answer", "Forget it here anyway? Its owner must then be removed on the timer's own page, over its cable.", "Forget"],
+  giveup: () => ["Give it up?", "If the timer did add this dongle, remove the owner on the timer's own page before the next try.", "Give up"],
+  damaged: () => ["Forget what cannot be read?", "The timer keeps this dongle as its owner: remove it on the timer's own page, over its cable, then add it again.", "Forget"]};
+const TIE_SEND = {forget: id => `do=forget&id=${id}`, alone: id => `do=forget&alone=1&id=${id}`, take: id => `do=take&id=${id}`, use: id => `do=use&id=${id}`, giveup: () => "do=cancel&alone=1", damaged: () => "do=forget&damaged=1"};
+async function tieGo(act, id) {
+  const t = tieOf(id), q = TIE_ASK[act]?.(t);
+  if (q && !(tieSure?.act === act && tieSure.id === id)) { tieSure = {act, id}; return drawTies(); }
+  tieSure = null; tieWhy = ""; if (!await tieDo(TIE_SEND[act](id)) || !/take|forget/.test(act)) return;
+  while (/taking|forgetting/.test(tieStep())) { await new Promise(r => setTimeout(r, 400)); await askTies(); }
+  if (tieStep() !== "failed") return;
+  tieWhy = ties.why ? `${cap(ties.why)}.` : ""; if (act === "forget" && tieOf(id) && (t.borrowed || t.kept === false)) tieSure = {act: "alone", id}; drawTies();   // one that is kept would be nobody's for ever
+}
+function tieAsked(id) { const q = tieSure?.id === id && TIE_ASK[tieSure.act](tieOf(id)); return q ? tieAsk(...q) : ""; }   // what was asked can have settled itself
+let linkFacts = "";   // of the link, as renderLink() has it
+function tieHero(t) {   // the timer in use, or the one that anybody can use
+  const L = st?.link, q = linkQuality(L), p = power(), off = tieHeld() || tieBusy(), many = ties.timers.length > 1;
+  const head = `<div class="hero"><div class="pb-top"><span class="pown">${tieMark()}<span>${t ? esc(tieName(t)) : "Timer"}${many ? `<span class="inuse">In use</span>` : ""}</span>${t ? `<button type="button" class="edit" data-tie="edit" data-id="${t.id}" aria-label="Rename">${PEN}</button>` : ""}</span>${t?.lent ? "" : `<b class="${q.cls}">${barsIcon(L?.up ? Math.min(q.to, q.from) : 0)}${q.word}</b>`}</div></div>${t && tieEdit === t.id ? tieForm(t.id, t.name || "", "The timer's name") : ""}`;
+  const why = tieWhy && !tieSure ? `<p class="note bad" role="alert" style="margin:0;padding:0 18px 14px">${esc(tieWhy)}</p>` : "";
+  if (t?.lent) return `<div class="card">${head}${tieRow(SWAP, esc(cap(lentTo(t))), t.lent.round ? "Has borrowed it, and is in a round" : "Has borrowed it", tieStep() === "taking" ? `<small>Asking the timer${SEEK}</small>${tieBtn("Cancel", "stop")}` : tieBtn("Take back", "take", t.id, {off}))}${why}${tieAsked(t.id)}</div>`;
+  const facts = `<div class="facts">${p?.bat_pct == null ? "" : fact("Battery", `<span class="pw">${battIcon(p.bat_pct, charging(p))}</span>${p.bat_pct} %`, "", charging(p) ? "Charging" : "On battery")}${linkFacts}</div>`;
+  const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
+  const whose = !t ? tieRow(setIcon(`<path d="M8 11V7.500a4 4 0 0 1 7.700-1.500"/><rect x="5" y="10.500" width="14" height="10" rx="2.600"/>`), "No owner", "Anybody's dongle can use it", tieBtn("Make it yours", "first", "", {dark: true, off}))
+    : t.borrowed ? tieRow(SWAP, esc(t.owner || "Its owner"), "Owner, lent to you", forget("Give back"))
+    : tieRow(SHUT, `${esc(ties.owner || "This dongle")} <button type="button" class="edit" data-tie="edit" data-id="owner" aria-label="Change your name">${PEN}</button>`, t.kept === false ? "Owner for now" : "Owner", forget("Remove owner")) + (tieEdit === "owner" ? tieForm("owner", ties.owner, "Your name") : "")
+      + (t.kept === false && keepRead("keepLater", true) !== t.id ? `<div class="keeper"><p>To make it final, press <b>Keep this owner</b> on the timer's page, over its cable.</p>${tieBtn("Later", "later", t.id)}</div>` : "");
+  return `<div class="card">${head}${facts}${t && tieAsked(t.id) || whose}${why}</div>`;
+}
+function tieOther(t) {
+  const off = tieHeld() || tieBusy();
+  return tieRow(tieMark(), esc(tieName(t)), t.lent ? `Lent to ${esc(lentTo(t))}` : t.borrowed ? "Borrowed" : "Yours",
+    `${t.borrowed ? tieBtn("Give back", "forget", t.id, {off}) : ""}${t.lent ? tieBtn("Take back", "take", t.id, {off}) : tieBtn("Use", "use", t.id, {off})}`) + tieAsked(t.id);
+}
+const tieFound = () => (ties.found || []).slice().sort((a, b) => b.rssi - a.rssi);
+// A timer from before pairing answers its dongle but no search.
+const tieOld = `The timer that answers this dongle was not found. It probably needs new firmware first: ${toSettings("update", "Firmware")}.`;
+let heardBefore = false;   // it was linked, to a timer it has not paired with, when the search began
+function tieSearch() {
+  const on = tieStep() === "finding", off = tieHeld(), rows = tieFound().map(f => {
+    const q = barsIcon(f.rssi > -75 ? 3 : f.rssi > -100 ? 2 : 1), name = f.owner ? `${esc(f.owner)}'s timer` : f.state === "free" ? "New timer" : "Somebody's timer";
+    if (f.state === "mine") return tieRow(tieMark(), tieOf(f.id) ? esc(tieName(tieOf(f.id))) : name, "In your list already", q);
+    if (f.state !== "locked") return tieRow(tieMark(), name, f.no ? esc(cap(f.no)) : f.state === "free" ? "Free" : "Ready to borrow", q + tieBtn("Blink", "blink", f.id, {dark: true, off}));
+    const open = tieHow === f.id;
+    return `<button type="button" class="tm" data-tie="how" data-id="${f.id}" aria-expanded="${open}">${tieMark(true)}<span><b>${name}</b></span><span class="r">${q}</span></button>${open ? `<p class="how">To borrow it, plug a cable into the timer and press Pair with a dongle on its page.</p>` : ""}`;
+  }).join("");
+  return `<h2>Add timer${on ? SEEK : ""}</h2><div class="card">${rows || `<p class="empty" style="padding:16px 18px" role="status">${on ? "Searching…" : heardBefore ? tieOld : "No timer found. Turn it on and bring it closer."}</p>`}</div>
+    <div class="addrow">${on ? "" : tieBtn("Search again", "search", "", {off})}${tieBtn(on ? "Cancel" : "Back", "home")}</div>`;
+}
+function drawTies() {
+  if (view !== "settings") return; if (direct()) return drawDongle();
+  const el = $("mytimers"); if (!el || !ties) return;
+  if (tieSub) return morph(el, tieSearch());
+  const T = ties.timers, use = inUse(), off = tieHeld() || tieBusy(), rest = T.filter(t => t !== use);
+  const warn = (title, text, btns) => `<div class="card"><div class="sure"><p><b>${title}</b>${text}</p><div>${btns}</div></div></div>`;
+  morph(el, `<h2>${T.length > 1 ? "Timers" : "Timer"}</h2>
+    ${ties.damaged ? tieSure?.act === "damaged" ? `<div class="card">${tieAsk(...TIE_ASK.damaged())}</div>` : warn(ties.damaged > 1 ? `${ties.damaged} timers cannot be read` : "A timer cannot be read", "What this dongle had stored about it is damaged.", tieBtn("Forget", "damaged", "", {off})) : ""}
+    ${!ties.pending ? "" : tieStep() === "adding" ? warn(`Adding the timer${SEEK}`, esc(ties.why ? `${cap(ties.why)}.` : ""), "") : tieSure?.act === "giveup" ? `<div class="card">${tieAsk(...TIE_ASK.giveup())}</div>` : warn("A timer may have been added", "It did not answer in time. Turn it on and try again.", tieBtn("Add again", "again", "", {dark: true, off}) + tieBtn("Give up", "giveup", "", {off}))}
+    ${ties.state === "damaged" ? "" : tieHero(use)}${rest.length ? `<div class="card">${rest.map(tieOther).join("")}</div>` : ""}
+    <div class="addrow">${T.length >= 8 ? `<p class="note" style="margin:0">Eight timers is the most.</p>` : T.length || ties.damaged || ties.pending ? tieBtn("Add timer", "search", "", {off}) : ""}${tieHeld() ? `<p class="note" style="margin:0">${updating() ? "Not during an update." : "Not during a round."}</p>` : ""}</div>`);
+}
+async function seekTimers() { tieSub = "search"; tieHow = ""; tieSure = tieEdit = null; heardBefore = !!st?.link?.up && !inUse(); drawTies(); await tieDo("do=find"); }
+function endSeek() { tieSub = ""; if (tieStep() === "finding") tieDo("do=cancel"); drawTies(); }   // the link waits for the search
+
+// The timer's own page.
+const TONES = {red: ["Red", "#F0352B"], yellow: ["Yellow", "#FFC21A"], blue: ["Blue", "#2A66FF"], white: ["White", "#F6F9FF"]};   // as they look, not as the lights are driven
+const tieKeys = (row, inside = "") => `<div class="keys">${row.map(c => TONES[c]).map(([n, c]) => `<span style="--k:${c};--t:${/White|Yellow/.test(n) ? "#111" : "#fff"}"><i>${inside}</i>${n}</span>`).join("")}</div>`;
+function drawDongle() {
+  const el = $("dongles"); if (!el) return; if (!ties) return morph(el, `<h2>Dongle</h2><p>Asking the timer…</p>`);
+  const {owner, kept, lent, open_s: open, row, row_s: left} = ties, who = esc(owner || "A dongle"), off = inRound(), pair = tieBtn("Pair with a dongle", "open", "", {off});
+  if (row) return morph(el, `<h2>Dongle</h2><div class="card"><div class="opn"><b>Same on the dongle's page?</b>${tieKeys(row)}<i style="--left:${left / .6}%"></i><p>Then press Add there. If not, press No.</p></div></div>`);
+  if (open) { const min = Math.ceil(open / 60);
+    return morph(el, `<h2>Dongle</h2><div class="card"><div class="opn"><b>Open for ${min} minute${min === 1 ? "" : "s"}</b><i style="--left:${open / 6}%"></i><p>${ties.look === "tried" ? "That did not become a pair. Try again: " : "Now "}press Add timer on the dongle's page.<small>${owner ? `The timer stays ${esc(owner)}'s. The dongle borrows it. ` : ""}No Add timer there? Update the dongle first.</small></p><div class="btns"><a class="btn dark" target="_blank" rel="noopener" href="http://192.168.7.1/#settings">Open 192.168.7.1</a>${tieBtn("Close", "close")}</div></div></div>`); }
+  const paired = ties.state === "paired", bad = ties.state === "damaged";
+  morph(el, `<h2>Dongle</h2><div class="card">${bad ? tieRow(SHUT, "The owner cannot be read", "What the timer had stored is damaged") : paired ? tieRow(SHUT, who, kept ? "Owner" : "Owner for now") : tieRow(tieMark(), "No owner", ties.erased ? "The timer's settings were lost at a start, and its owner with them" : "Works without a dongle too")}${lent ? tieRow(SWAP, esc(cap(lentTo(ties))), "Has borrowed it") : ""}
+    ${tieSure?.act === "remove" ? tieAsk(bad ? "Remove the owner?" : `Remove ${who} as owner?`, `The next dongle to pair can then own it.${lent ? " It ends the loan too." : ""}`, "Remove owner") : tieSure?.act === "keep" ? tieAsk(`Keep ${who} as owner?`, "Only that dongle can change it after this.", "Keep") : ""}</div>
+    ${tieSure ? "" : `${paired && !kept ? `<p class="note">Keep this owner makes it final. Until then the owner can be removed here.</p>` : ""}<div class="addrow">${paired && !kept ? tieBtn("Keep this owner", "ask", "keep", {dark: true}) : ""}${bad || paired && !kept ? tieBtn("Remove owner", "ask", "remove", {off}) : ""}${pair}${off ? `<p class="note" style="margin:0">Not during a round.</p>` : ""}</div>`}`);
+}
+
+// ---------- pairing ----------
+// The timer on one side, what to do on the other, all the way: is it this one, are the colours the same, whose is it. For
+// somebody's first one also lap times in the goggles, if they want them.
+const PAIR_MOVE = 600, PAIR_FADE = 220;   // one rhythm: things move in the one, come and go in the other
+let pairRun = 0;   // each step; an older one that still waits then stops
+const pairLive = r => r === pairRun, pause = ms => new Promise(r => setTimeout(r, ms));
+const slide = (el, frames, o = {}) => calm.matches || !el ? null : el.animate(frames, {duration: PAIR_MOVE, easing: "cubic-bezier(.3,.7,.2,1)", fill: "backwards", ...o});
+const fadeIn = (el, delay = 0) => el.animate([{opacity: 0, offset: 0}], {duration: PAIR_FADE, delay: calm.matches ? 0 : delay, easing: "ease-out", fill: "backwards"});
+const riseIn = (el, delay) => { fadeIn(el, delay); slide(el, [{transform: "translateY(12px)"}, {transform: "none"}], {delay}); };
+const TIMER = `<div class="tim"><i class="haze"></i><svg class="tdraw" viewBox="-54 -54 108 108" aria-hidden="true"><g transform="rotate(-90)"><path class="case" d="${CASE}"/><path class="lid" d="${LID}"/><path class="lit" fill="currentColor" d="${LID}"/></g></svg></div>`;
+const SOUND = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.500 9H3v6h3.500L11 19z"/><path class="w" d="M15 9.200a4 4 0 0 1 0 5.600M17.800 6.500a8 8 0 0 1 0 11"/></svg><u></u>`;
+const RADIO = setIcon(`<path d="M17.500 7 20 2.500M6.500 7h11a4 4 0 0 1 4 3.700l.6 6.200a2.600 2.600 0 0 1-4.800 1.600L15.800 16H8.200l-1.500 2.500a2.600 2.600 0 0 1-4.800-1.600l.6-6.200A4 4 0 0 1 6.500 7z"/><path d="M8 13V10.500M16 13l1.500-2"/>`);
+const stage = () => document.querySelector("#pair .stage");
+// id: the timer, or none: the nearest one is looked for. from: whose it is, when it is to be borrowed.
+function openPair(id, from) {
+  $("pair")?.remove();
+  const o = document.body.appendChild(Object.assign(document.createElement("div"), {id: "pair", innerHTML: `<div class="pfl"><div class="stage">${TIMER}</div><div class="say"><h1 aria-live="polite"></h1><div class="mid"></div><div class="pacts"><button class="cta ghost" tabindex="-1"></button><button class="cta go"></button></div></div></div>`}));
+  o.setAttribute("role", "region"); o.setAttribute("aria-label", "Pair a timer"); Object.assign(o, {timer: id, from});
+  if (id) { pairAsk(); pairBlink(); } else pairSeek();
+  o.querySelector(".go").focus({preventScroll: true});
+}
+function closePair() {   // a pair being added goes on without the page
+  if (!$("pair")) return; ++pairRun; $("pair").remove(); if (/finding|exchanging|row/.test(tieStep())) tieDo("do=cancel");
+}
+// What stays stays where it is, and what is between grows or shrinks. no: [text, what it does].
+function pairSay(title, go, act, {mid = "", no, off} = {}) {
+  const s = document.querySelector("#pair .say"), h = s.querySelector("h1"), m = s.querySelector(".mid"), a = s.querySelector(".pacts"), b = a.querySelector(".go"), g = a.querySelector(".ghost"), was = m.offsetHeight, first = !h.textContent;
+  if (h.textContent !== title) { h.textContent = title; if (!first) fadeIn(h); }
+  if (b.textContent !== go) { b.innerHTML = `<span>${go}</span>`; if (!first) fadeIn(b.firstChild); }
+  b.dataset.tie = act; b.disabled = !!off; b.classList.remove("busy"); a.classList.toggle("two", !!no); g.tabIndex = no ? 0 : -1; if (no) [g.textContent, g.dataset.tie] = no;
+  m.innerHTML = mid; const now = m.offsetHeight; if (first) return;
+  if (was !== now) slide(m, [{height: `${was}px`}, {height: `${now}px`}]); if (mid) fadeIn(m, 160);
+}
+const pairLine = text => text ? `<div class="line" role="status">${text}</div>` : "";
+function pairWait(text) { const b = document.querySelector("#pair .go"); b.disabled = true; b.classList.add("busy"); if (text) b.innerHTML = `<span>${text}</span>`; }
+async function pairSeek() {
+  const r = ++pairRun; heardBefore = !!st?.link?.up; stage().className = "stage busy";
+  pairSay("Looking for your timer", "Blink", "blink", {mid: pairLine(SEEK), off: true});
+  const none = text => { stage().className = "stage stopped"; pairSay("No timer found", "Search again", "seek", {mid: pairLine(text), no: ["Close", "shut"]}); };
+  if (!await tieDo("do=find")) return pairLive(r) && none("");
+  for (let since = 0; pairLive(r); await pause(300), await askTies()) {
+    const free = tieFound().filter(f => f.state === "free"), over = tieStep() !== "finding"; if (free.length) since ||= performance.now();
+    if (!free.length ? !over : !over && performance.now() - since < 1500) continue;
+    if (free.length) { $("pair").timer = free[0].id; return pairAsk(); }
+    if (!tieFound().length) return none(heardBefore ? tieOld : "Turn it on and bring it closer.");
+    ++pairRun; $("pair").remove(); await toTimers(); tieSub = "search"; return drawTies();   // somebody else's: the list says how
+  }
+}
+function pairAsk(note) {   // step 1
+  ++pairRun; const {from} = $("pair"); stage().className = "stage";
+  pairSay(from ? `Is this ${from}'s timer?` : "Is this your timer?", "Blink", "blink", {mid: pairLine(note && esc(note))});
+}
+const pairWhy = () => ties.why ? `${cap(ties.why)}.` : "The timer does not answer.";
+async function pairBlink() {   // step 2: the keys are exchanged, then both ends show the colours
+  const r = ++pairRun, o = $("pair"), s = stage(), from = o.from; s.className = "stage busy"; pairWait();
+  if (!await tieDo(`do=blink&id=${o.timer}`)) return pairLive(r) && pairAsk();
+  for (const t0 = performance.now(); pairLive(r) && tieStep() !== "row"; await pause(250), await askTies()) {
+    if (tieStep() !== "exchanging") return pairAsk(pairWhy());
+    if (performance.now() - t0 > 3000 && !o.querySelector(".line")) o.querySelector(".mid").innerHTML = pairLine("It can take up to 15 seconds.");
+  }
+  if (!pairLive(r)) return;
+  const row = ties.row, long = ties.left_s; s.className = "stage keyed"; showRow(r, row, long);
+  pairWatch(r);
+}
+function showRow(r, row, long) {
+  const o = $("pair"), s = stage();
+  pairSay("Same on the timer?", "Add", "add", {no: ["No", "no"], mid: tieKeys(row, SOUND) + (o.from ? pairLine("No light on the timer? Look at its page.") : "")});
+  const keys = [...o.querySelectorAll(".keys span")]; keys.forEach(k => k.querySelector("u").animate([{transform: "scaleX(1)"}, {transform: "scaleX(0)"}], {duration: long * 1000, fill: "forwards"}));   // the time that is left, in the colour that is on
+  (async () => {   // a turn takes 5 s, as on the timer
+    await pause(PAIR_MOVE);
+    while (pairLive(r)) {
+      for (let i = 0; i < 4 && pairLive(r); i++) {
+        s.querySelector(".tim").style.color = TONES[row[i]][1]; s.classList.add("on"); keys[i].classList.add("pnow", "beep");
+        setTimeout(() => keys[i].classList.remove("beep"), i ? 200 : 450);   // the first tone is longer
+        await pause(750); if (!pairLive(r)) return;
+        s.classList.remove("on"); keys[i].classList.remove("pnow"); await pause(250);
+      }
+      await pause(1000);
+    }
+  })();
+}
+// While the row stands, and from Add until the timer has said yes. The colours go on until then, as on the timer.
+async function pairWatch(r) {
+  for (;; await pause(300), await askTies()) {
+    if (!pairLive(r)) return; const step = tieStep(), {timer} = $("pair");
+    if (step === "row") continue;
+    if (step === "adding") { const l = document.querySelector("#pair .mid .line"); if (ties.why && l?.textContent !== pairWhy()) { l?.remove(); document.querySelector("#pair .mid").insertAdjacentHTML("beforeend", pairLine(esc(pairWhy()))); } continue; }
+    if (tieOf(timer)?.use && !ties.pending) return pairWon();
+    if (!ties.pending) return pairAsk(pairWhy());
+    ++pairRun; stage().className = "stage stopped"; return pairSay("The timer did not say yes", "Add again", "add", {mid: pairLine(esc(pairWhy())), no: ["Give up", "giveup"]});
+  }
+}
+async function pairAdd() {
+  let r = pairRun; pairWait("Adding…"); document.querySelector("#pair .ghost").disabled = true;
+  const again = tieStep() !== "row"; if (again) { r = ++pairRun; stage().className = "stage busy"; }
+  const good = await tieDo("do=add"), g = document.querySelector("#pair .ghost"); if (g) g.disabled = false; if (!pairLive(r)) return;
+  if (again) good ? pairWatch(r) : pairSay("The timer did not say yes", "Add again", "add", {no: ["Give up", "giveup"]});
+}
+async function pairNo(all) { ++pairRun; stage().className = "stage stopped"; pairSay("Not added", "Search again", "seek", {no: ["Close", "shut"]}); $("pair").timer = null; await tieDo(`do=cancel${all ? "&alone=1" : ""}`); }
+async function pairWon() {   // step 3: the light turns white, and the plate grows out of it
+  const r = ++pairRun, o = $("pair"), s = stage(), t = tieOf(o.timer), row = o.querySelector(".say"); s.className = "stage keyed"; o.querySelectorAll(".cta").forEach(b => { b.disabled = true; }); o.querySelectorAll(".pnow").forEach(k => k.classList.remove("pnow", "beep"));
+  await row.animate([{opacity: 1}, {opacity: 0}], {duration: PAIR_FADE, easing: "ease-out", fill: "forwards"}).finished; row.style.visibility = "hidden";   // not a clock: the colours are gone before the light turns white, also on a slow page
+  await pause(80); if (!pairLive(r)) return;
+  s.querySelector(".tim").style.color = "#fff"; s.classList.add("on", ...t.borrowed ? [] : ["mine"]); await pause(t.borrowed ? 1000 : 700); if (!pairLive(r)) return;
+  t.borrowed ? pairLent(t) : pairPlate();
+}
+function flip(a, b, el) {   // el, whose part now fills b, as if that part filled a
+  const e = el.getBoundingClientRect(), k = a.width / b.width, ox = e.x + e.width / 2, oy = e.y + e.height / 2;
+  return `translate(${a.x + a.width / 2 - ox - (b.x + b.width / 2 - ox) * k}px,${a.y + a.height / 2 - oy - (b.y + b.height / 2 - oy) * k}px) scale(${k})`;
+}
+function pairPlate() {   // the timer stays where it is; everything around it changes hands
+  const o = $("pair"), named = !!ties.owner, was = o.querySelector(".stage .tim"), from = was.getBoundingClientRect(), p = document.createElement("div"); p.className = "plate";
+  p.innerHTML = `<div class="pbg"></div><div class="pic">${TIMER}</div><form class="words" id="pairname"><p>${SHUT}This timer is yours</p><label class="name"><input maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" aria-label="${named ? "The timer's name" : "Your name"}" placeholder="${named ? "Name it" : "Your name"}">${PEN}</label><button class="cta go">Done</button></form>`;
+  o.append(p); fitName();
+  const box = p.getBoundingClientRect(), big = p.querySelector(".tim"), bg = p.querySelector(".pbg"), to = big.getBoundingClientRect(), x = from.x + from.width / 2 - box.x, y = from.y + from.height / 2 - box.y, soft = 260, far = Math.hypot(box.width, box.height) + soft;   // from the middle of the timer
+  if (calm.matches) fadeIn(p); else { bg.style.maskImage = bg.style.webkitMaskImage = `radial-gradient(circle at ${x}px ${y}px,#000 calc(var(--q) - ${soft}px),transparent var(--q))`; slide(bg, [{"--q": "0px"}, {"--q": `${far}px`}], {duration: 1000, easing: "cubic-bezier(.5,.05,.2,1)", fill: "both"}).finished.then(() => { bg.style.maskImage = bg.style.webkitMaskImage = ""; }); }   // it grows like light, without an edge
+  was.classList.add("gone"); stage().classList.remove("on"); slide(big, [{transform: flip(from, to, big)}, {transform: "none"}], {duration: 1100}); slide(p.querySelector(".sh"), [{transform: "translateY(-3px)"}, {transform: "none"}], {delay: 900, duration: 300});
+  [...p.querySelector(".words").children].forEach((e, i) => riseIn(e, 560 + i * 90));
+  if (matchMedia("(hover:hover)").matches) p.querySelector("input").focus({preventScroll: true});   // on a phone the keyboard would hide the moment
+}
+function pairLent(t) {   // somebody else's: no plate in the other colour, no lock, no name to give
+  const o = $("pair"), was = o.querySelector(".stage .tim").getBoundingClientRect(), p = document.createElement("div"); p.className = "plate lent";
+  p.innerHTML = `<div class="pbg"></div><div class="pic">${TIMER}</div><div class="words"><p>${SWAP}Borrowed from</p><h1 class="whose">${esc(t.owner || "its owner")}</h1><button class="cta go" data-tie="land">Done</button></div>`;
+  o.append(p); fitName(); const tim = p.querySelector(".tim"); p.animate([{opacity: 0}, {opacity: 1}], {duration: 700, easing: "ease-out"}); slide(tim, [{transform: flip(was, tim.getBoundingClientRect(), tim)}, {transform: "none"}], {duration: 900});
+  [...p.querySelector(".words").children].forEach((e, i) => riseIn(e, 420 + i * 90));
+}
+function fitName() {   // as large as it fits
+  const c = fitName.c ??= document.createElement("canvas").getContext("2d"), sized = (e, text, room, h) => { c.font = `680 100px ${getComputedStyle(e).fontFamily}`; const w = (c.measureText(text).width - text.length * 6) / 100; return [Math.max(16, Math.min(h / 1.16, room / (w + .14))), w]; };
+  const who = document.querySelector("#pair .whose"); if (who) { who.style.fontSize = `${sized(who, who.textContent, who.clientWidth, who.clientHeight)[0]}px`; return; }
+  const i = document.querySelector("#pair .name input"); if (!i) return;
+  const l = i.closest("label"), room = l.clientWidth - 46, [size, w] = sized(i, i.value || i.placeholder, room, l.clientHeight), has = !!i.value.trim();
+  i.style.fontSize = `${size}px`; i.style.width = `${Math.min(room, size * (w + .14))}px`;   // the pencil stands by the name
+  l.classList.toggle("has", has); i.closest("form").querySelector(".go").disabled = !has && !ties.owner;   // a timer can do without one
+}
+addEventListener("resize", fitName);
+async function pairNamed() {
+  const o = $("pair"), v = tieText(o.querySelector(".name input").value), r = ++pairRun, b = o.querySelector(".words .go");
+  document.activeElement?.blur(); b.disabled = true;
+  if (ties.owner) { if (v) await tieDo(`do=name&id=${o.timer}&name=${v}`); return pairLive(r) && pairLand(); }
+  if (!v) return fitName(); if (!await tieDo(`do=owner&name=${v}`)) { b.disabled = false; return; }
+  // The owner is a pilot too: the one with that name, or a new one.
+  const old = prefs.profiles.find(p => sameName(p.name, v)); if (old) old.here = true; const me = old || addPilot(v); pilotsChanged();
+  if (gog === null) await askGog(); if (!pairLive(r)) return;
+  gog && !gog.pilots.includes(me.id) ? pairGoggles(me) : pairLand();
+}
+const GOGGLES = "M-33 -23H33A9 9 0 0 1 42 -14V8A14 14 0 0 1 28 22H17C9 22 8 12.5 0 12.5S-9 22 -17 22H-28A14 14 0 0 1 -42 8V-14A9 9 0 0 1 -33 -23Z";
+function pairGoggles(me) {   // step 4, only if they want it: lap times in the goggles
+  ++pairRun; phraseSeen = false; const o = $("pair"), p = o.querySelector(".plate"), old = p.querySelector(".tim"), from = old.getBoundingClientRect(), f = document.createElement("form"); f.className = "words"; f.id = "pairgog"; f.noValidate = true; f.pilot = me.id;
+  f.innerHTML = `<h1>Lap times in your goggles</h1>${phraseBox("fld", "Binding phrase", RADIO)}<p class="note">The one in your ExpressLRS radio, for HDZero goggles.<br>The phrase itself is not saved.</p><div class="both"><button type="button" class="cta ghost" data-tie="land">Skip</button><button class="cta go" disabled>Save</button></div>`;
+  p.querySelector(".words").replaceWith(f);
+  const pic = p.querySelector(".pic"); old.remove(); pic.innerHTML = `<svg class="goggle" viewBox="-64 -60 128 120" aria-hidden="true"><defs><linearGradient id="g1" x2=".35" y2="1"><stop stop-color="#4A4B50"/><stop offset="1" stop-color="#1B1C1F"/></linearGradient><linearGradient id="g2" x2=".6" y2="1"><stop stop-color="#E4E5E8"/><stop offset=".45" stop-color="#8A8C92"/><stop offset="1" stop-color="#4A4B50"/></linearGradient><linearGradient id="g3" x2=".5" y2="1"><stop stop-color="#0E0F11"/><stop offset="1" stop-color="#1F2023"/></linearGradient></defs>
+    <path d="M-41 -12 -55 -8V5L-41 9ZM41 -12 55 -8V5L41 9Z" fill="#2A2B2E"/><path d="${GOGGLES}" fill="url(#g1)" stroke="url(#g2)" stroke-width="1.1"/><path d="M-30 -17.5H30A6.5 6.5 0 0 1 36.5 -11V5A9.5 9.5 0 0 1 27 14.5H17.5C11.5 14.5 8 7 0 7S-11.5 14.5 -17.5 14.5H-27A9.5 9.5 0 0 1 -36.5 5V-11A6.5 6.5 0 0 1 -30 -17.5Z" fill="url(#g3)"/><text y="1">24.61</text></svg>`;
+  const chip = Object.assign(document.createElement("div"), {className: "pchip", innerHTML: `${TIMER}<span>${esc(ties.owner)}</span>`}); p.append(chip);
+  const mk = chip.querySelector(".tim"), to = mk.getBoundingClientRect(), box = p.getBoundingClientRect(); fadeIn(chip.lastElementChild, 540);
+  if (to.width && !calm.matches) {   // the large one goes there itself, so it stays sharp on the way; the small one then takes its place
+    p.append(old); Object.assign(old.style, {inset: "auto", margin: 0, left: `${from.x - box.x}px`, top: `${from.y - box.y}px`, width: `${from.width}px`}); mk.style.visibility = "hidden";
+    slide(old, [{transform: "none"}, {transform: flip(to, from, old)}], {fill: "forwards"}); pause(PAIR_MOVE).then(() => { mk.style.visibility = ""; old.remove(); });
+  }
+  const big = pic.querySelector("svg"); fadeIn(big, 260); slide(big, [{transform: "scale(.94)"}, {transform: "none"}], {delay: 260}); fadeIn(big.querySelector("text"), 760);
+  [...f.children].forEach((e, i) => riseIn(e, 200 + i * 80));
+}
+async function pairPhrase(f) {
+  const uid = uidOf(f.querySelector("input").value), r = ++pairRun, b = f.querySelector(".go"); if (!uid) return; b.disabled = true; b.classList.add("busy");
+  await setGog({pilot: f.pilot, uid}); if (!pairLive(r)) return;
+  if (gog?.pilots?.includes(f.pilot)) return pairLand(); b.disabled = false; b.classList.remove("busy");   // the page has said why
+}
+async function toTimers() {   // the timers in Settings
+  tieSub = ""; tieSure = tieEdit = null; if (view !== "settings") { gotoSec = "pair"; location.hash = "#settings"; await pause(60); } else fromList(() => openPage("link"));
+  drawTies();
+}
+async function pairLand() {   // the plate becomes the timer's card in Settings
+  const r = ++pairRun, o = $("pair"); document.activeElement?.blur(); landing = true; await toTimers(); landing = false; if (!pairLive(r)) return;
+  o.style.background = "none"; o.querySelector(".pfl").remove(); const p = o.querySelector(".plate"), box = p.getBoundingClientRect(), c = document.querySelector("#mytimers .card")?.getBoundingClientRect();
+  if (c && !calm.matches) {
+    p.querySelectorAll(":scope > *").forEach(e => e.animate([{opacity: 1}, {opacity: 0}], {duration: PAIR_FADE, fill: "forwards"}));
+    slide(p, [{clipPath: "inset(0px 0px 0px 0px round 22px)"}, {clipPath: `inset(${c.y - box.y}px ${box.right - c.right}px ${box.bottom - c.bottom}px ${c.x - box.x}px round 14px)`}], {fill: "forwards"}); p.animate([{opacity: 1}, {opacity: 0}], {duration: PAIR_FADE, delay: PAIR_MOVE - 120, fill: "forwards"}); await pause(PAIR_MOVE + 100);
+  }
+  o.remove();
+}
+let landing = false;   // the page behind it changes, and it stays
+const TIE = {
+  first: () => openPair(), blink: id => { const f = tieFound().find(x => x.id === id); $("pair") ? pairBlink() : openPair(id, f?.state === "borrow" ? f.owner || "somebody" : ""); }, seek: () => { if ($("pair").from === undefined) return pairSeek(); closePair(); toTimers().then(seekTimers); },   // from the list: back to it
+  add: pairAdd, no: () => pairNo(), giveup: () => $("pair") ? pairNo(true) : tieGo("giveup", ""), shut: closePair, land: pairLand,
+  search: seekTimers, home: endSeek, how: id => { tieHow = tieHow === id ? "" : id; drawTies(); }, again: () => tieDo("do=add"), stop: () => tieDo("do=cancel"),
+  use: id => tieGo("use", id), take: id => tieGo("take", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""),
+  later: id => { keepWrite("keepLater", id, true); drawTies(); }, edit: id => { tieEdit = tieEdit === id ? null : id; drawTies(); $("tieform")?.querySelector("input").focus(); },
+  unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
+  ask: act => { tieSure = {act, id: ""}; drawTies(); }, open: () => tieDo("do=open"), close: () => tieDo("do=close")};
+
 // ---------- firmware (base station + timer, kept in step) ----------
 // Both devices are published together in latest.json (firmware/tools/ota_publish.py). When both
 // have an update, the page updates the timer over the gate link and then the base station, and
@@ -4763,7 +5157,7 @@ const stUpToDate = () => !!(stn?.firmware && pub?.station && stn.firmware.id ===
 const stEstS = () => pub?.station ? 5 + pub.station.bytes / ST_RATE : 20;
 // After the timer: what is left when it writes its image beside the timer's last steps.
 const stAfterS = () => stn?.firmware?.beside && !stationFirst() ? Math.max(5, stEstS() - UP_PHASES[3][2] - UP_PHASES[4][2]) : stEstS();
-const tmDiff = () => !!(pub && ota?.timer && !ota.timer.update_mode && ota.timer.id !== pub.id);
+const tmDiff = () => !!(pub && ota?.timer && !inUse()?.borrowed && !ota.timer.update_mode && ota.timer.id !== pub.id);
 function upNewer() { return !!(tmDiff() && upKnown(ota.timer.id)); }
 const tmTest = () => !!(tmDiff() && !upKnown(ota.timer.id));
 const tmUpToDate = () => !!(pub && ota?.timer && !ota.timer.update_mode && !ota.timer.on_trial && ota.timer.id === pub.id);
@@ -4974,6 +5368,7 @@ function upHero() {
   if (!t) return hero("Firmware", "Asking…", "wait", "Waiting for the timer.");
   if (!pub) return hero("Firmware", pubWhy === "Could not reach GitHub" ? "Offline" : "Nothing new", "wait",
     pubWhy === "Could not reach GitHub" ? "No internet here. A file works too." : `${esc(pubWhy)}.`);
+  if (inUse()?.borrowed && t.id !== pub.id) return hero("Dongle", "Up to date", "good", "The timer is borrowed: only its owner updates it.");
   return hero("Firmware", "Up to date", "good", `Running ${vShort(pub.version)}.`);
 }
 function upFacts() {
@@ -5089,6 +5484,7 @@ document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (sheetSeat != null) closeSheets(); else if (racePop) openRacePop(null); else if (rulesOpen) closeRules();
 });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("pair")) closePair(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("upnotes") && !$("upnotes").hidden) closeUpNotes(); });
 // Stepper items for the current update mode (paired 6-step, base station 3-step, or timer 5-step).
 function fwStepper() {
@@ -5720,7 +6116,7 @@ let gotoSec = location.hash === "#update" || fwChain ? "update" : null;   // the
 // settings and hardware report arrive a moment later), for 3 s or until the user scrolls.
 let pinSec = null;
 function showSec(id, smooth) {
-  const pg = id === "restart" && !direct() ? "power" : PAGE_OF[id] || id;   // the base station has no System page
+  const pg = id === "restart" && !direct() ? "power" : id === "pair" ? direct() ? "dongle" : "link" : PAGE_OF[id] || id;   // the base station has no System page
   openPage(pg);
   if (id !== "update") $(`s-${id}`)?.querySelectorAll("details.deep").forEach(d => { d.open = true; });   // a link here asks for the details (not the update's: its card says it)
   if (id === pg) return;   // the page itself: its top
@@ -5752,6 +6148,7 @@ const enter = () => motion($("main"), narrow.matches ? [{opacity: 0}, {opacity: 
 let viewWas = null;
 function render() {
   if (viewWas === "settings" && view !== "settings" && unsent() && !chSending) toast("Channel changes are not sent to the timer yet", {act: "Send", run: () => saveChannels().catch(() => {}), ms: 8000});
+  if (!landing) closePair();
   viewWas = view; sheetSeat = lapOpen = null; document.querySelector("header").inert = false;
   leavePop();
   navSync();
@@ -5786,6 +6183,8 @@ document.addEventListener("click", e => {
   if (d("#snd")) return tapSound(tookSpeech);
   if (soundBlocked) { unlockAudio(); soundBlocked = false; drawSound(); }   // any tap lets the browser play
   if (!d("#dock")) leavePop();
+  if (d(".tabs > *,.brand,#setlink,.snav [data-goto]")) closePair();
+  if ((el = d("[data-tie]"))) return el.disabled || TIE[el.dataset.tie](el.dataset.id);
   if (rulesOpen && !d(".rules")) closeRules();
   if ((el = d("[data-racepop]"))) return openRacePop(racePop === el.dataset.racepop ? null : el.dataset.racepop);
   if (racePop && !d(".rules")) openRacePop(null);
@@ -5839,7 +6238,7 @@ document.addEventListener("click", e => {
     else if (a === "holeshot") setFormat({holeshot: !fmtNow().holeshot});
     else if (a === "discard") { draft = st.slots.map(s => ({...s})); renderPilots(); }
     else if (a === "shuffle") { moving = null; shuffleHeats(); renderTiming(); }
-    else if (a === "setback") toList();
+    else if (a === "setback") tieSub ? endSeek() : toList();
     else if (a === "calall") calibrate("all", "fly");
     else if (a === "calfly") calibrate(pilots().map(p => p.seat).filter(i => st.detect.seats[i].cal === "failed"), "fly");
     else if (a === "calcancel") calibrate("all", "cancel");
@@ -5945,7 +6344,9 @@ document.addEventListener("keydown", e => {
 });
 document.addEventListener("input", e => {
   const t = e.target;
-  if (t.id === "lbr") $("lbrv").textContent = `${t.value} %`;
+  if (t.closest("#pairname")) fitName();
+  else if (t.closest("#pairgog")) t.form.querySelector(".go").disabled = !t.value.trim();
+  else if (t.id === "lbr") $("lbrv").textContent = `${t.value} %`;
   else if (t.id === "rate") { prefs.callouts.rate = +t.value; savePrefs(); }
 });
 document.addEventListener("toggle", e => {
@@ -5955,6 +6356,11 @@ document.addEventListener("toggle", e => {
   else if (e.target.id === "fwmanual") fwManualOpen = e.target.open;
 }, true);
 document.addEventListener("submit", e => {
+  if (/^(pairname|pairgog|tieform)$/.test(e.target.id)) {
+    e.preventDefault(); if (e.target.id !== "tieform") return e.target.id === "pairname" ? pairNamed() : pairPhrase(e.target);
+    const {id} = e.target.dataset, v = tieText(e.target.querySelector("input").value); if (id === "owner" && !v) return;
+    tieEdit = null; tieDo(id === "owner" ? `do=owner&name=${v}` : `do=name&id=${id}&name=${v}`); return;
+  }
   if (e.target.id === "gogform") {
     e.preventDefault();
     const uid = uidOf(e.target.querySelector("input").value); if (uid) setGog({pilot: pilotOpen, uid}, "Goggles saved. Try Test goggles.");
@@ -6033,6 +6439,8 @@ async function loop() {
   refreshing = true;
   try {
     if (!uploading) await refresh();
+    if (st && ties !== false && performance.now() - tiesAt > tiesEvery()) askTies();
+    if (tieSub && !$("mytimers")?.offsetParent && !$("pair")) endSeek();   // left: the link need not wait any more
     const slots = JSON.stringify(st?.slots || null);
     if (slots !== lastSlots || (st?.via ?? null) !== lastVia) {
       lastSlots = slots; lastVia = st?.via ?? null;
