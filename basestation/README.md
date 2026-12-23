@@ -106,7 +106,7 @@ given back.
 - **Keep this owner.** The timer cannot tell its owner from somebody else who
   pairs first. So its own page can remove the owner (`POST /api/pair
   do=remove` on the timer) until it has once been told `do=keep`. After that
-  only the owner's base station can.
+  only the owner's base station can, which shows it as `kept`.
 - **Lending it.** `do=open` on the timer's own page opens it for one more
   pairing, for ten minutes at most. The page shows the colours too, for 60 s,
   so it works with dark lights. That base station then runs races and
@@ -120,7 +120,9 @@ given back.
   can lend it out, and remove an owner who is not kept. On a shared network
   that is everybody on it.
 - **Several timers.** A base station holds eight, its own and borrowed, and
-  follows the one chosen with `do=use&id=`.
+  follows the one chosen with `do=use&id=`. `do=name&id=&name=` says what it
+  calls one. `take` and `forget` also take an `id`: the first goes on with
+  that timer, the second goes back to the one before.
 - **The key.** Both ends make it together (`../firmware/src/pairing.h`:
   X25519), and it is in no log and no answer. Every packet has a tag made with
   it (`../firmware/src/seal.h`), so nobody else can send a command, change one

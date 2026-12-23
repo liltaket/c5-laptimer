@@ -57,7 +57,7 @@ void Keeper::begin(const Stored& owner, const Stored& borrower) {
         }
         crypto_wipe(&r, sizeof r);
     }
-    kept_ = is_ == Is::Owned && owner.kept;
+    if (is_ == Is::Owned && owner.kept) kept_ = true, holders_[0].sealed.says(seal::kKept);
     if (lent_ && is_ == Is::Unowned) {   // nobody could take it back
         store_.erase(Slot::Borrower);
         drop();
@@ -170,7 +170,9 @@ bool Keeper::takeBack() {
 
 bool Keeper::keep() {
     if (is_ != Is::Owned || (leaving_ && !lent_)) return false;
-    if (!kept_ && !store_.keep()) return false;
+    if (kept_) return true;
+    if (!store_.keep()) return false;
+    holders_[0].sealed.says(seal::kKept);   // the base station hears it now, not after the next start
     return kept_ = true;
 }
 

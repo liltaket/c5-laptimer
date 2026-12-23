@@ -23,12 +23,14 @@
 //   GET   {"ok":true,"state":"unpaired|paired|damaged","id":"1A2B3C4D" or null,"khz":2482600,
 //          "owner":"Kim","pending":"1A2B3C4D" or null,"damaged":0,
 //          "step":"idle|finding|exchanging|row|adding|added|taking|forgetting|failed","why":null or a text,
-//          "timers":[{"id":"1A2B3C4D","use":true,"borrowed":false,"owner":"","lent":null or {"to":"Alex","round":false,"age_s":3}}],
+//          "timers":[{"id":"1A2B3C4D","name":"Back field","use":true,"borrowed":false,"kept":true,"owner":"","lent":null or {"to":"Alex","round":false,"age_s":3}}],
 //          "found":[{"id":"1A2B3C4D","rssi":-60,"state":"free|borrow|locked|mine","no":null or a text,"owner":""}],
 //          "row":["red","blue","white","blue"] or null,"left_s":20}
 //         state, id, khz: of the one in use; damaged: nothing is sent, as the
 //         one in use cannot be read; "damaged":N so many cannot;
 //         owner: this base station's; a timer's owner: a borrowed one's;
+//         name: given here, for this end only; kept: its own page can no longer
+//         remove this one as its owner, null for a borrowed one;
 //         lent: as it last said, age_s ago; pending: a timer that may have
 //         been added; a found one's state: without an owner, opened for
 //         somebody to borrow, not opened, or held here already
@@ -39,9 +41,13 @@
 //         do=cancel                nothing of it, nor of taking it back; &alone=1: also
 //                                  gives up a pending pair
 //         do=use&id=               follow that one
-//         do=take                  the one in use back from whoever borrows it: kTakeMs at most
-//         do=forget                the one in use: both ends forget the pair, a borrowed one is given
-//                                  back; &alone=1[&id=]: this end only; &damaged=1: those that cannot be read
+//         do=take[&id=]            that one back from whoever borrows it: kTakeMs at most. It is then
+//                                  the one in use, as without id
+//         do=forget[&id=]          both ends forget the pair, a borrowed one is given back. One that is
+//                                  not in use is so until it has answered; &alone=1: this end only;
+//                                  &damaged=1: those that cannot be read
+//         do=name[&id=]&name=      what this base station calls it. Names go as they are
+//                                  written, UTF-8 without escapes
 //         do=owner&name=Kim        whose base station this is: anybody who searches sees it on its timers
 //
 // Nothing of a key is ever in an answer. No Arduino or ESP-IDF here:
@@ -62,8 +68,9 @@ public:
     static constexpr unsigned kTimers = 8;
     static constexpr unsigned kPending = kTimers;   // the place of one being added
     static constexpr unsigned kPlaces = kTimers + 1;
-    // The record, whether it is borrowed, and then its owner's name.
-    static constexpr size_t kStored = pairing::kRecordBytes + 1 + pairing::kOwnerBytes;
+    // The record, what it is to the timer (kBorrowed, kKept), its owner's name
+    // and its own.
+    static constexpr size_t kStored = pairing::kRecordBytes + 1 + 2 * pairing::kOwnerBytes;
     class Keep {
     public:
         virtual ~Keep() = default;
@@ -101,6 +108,7 @@ private:
     using State = pairing::Base::State;
     static constexpr uint32_t kAddForMs = 30000;  // for the timer to confirm
     static constexpr uint32_t kTakeMs = 60000;    // for a lent one to listen here
+    static constexpr uint32_t kForgetMs = 15000;  // for the timer to be found, before it is told
     static constexpr uint32_t kOwnerAgainMs = 10000;
     static constexpr uint32_t kListenMs = 3000;   // on each channel: longer than an idle set's poll gap
     // For a timer that does not answer: so many polls where it should be (it
@@ -112,9 +120,10 @@ private:
     static constexpr unsigned kGonePolls = 10;    // so many lost, and where it answered last says nothing
     struct Held {
         enum class Is : uint8_t { Empty, Good, Damaged } is = Is::Empty;
-        bool borrowed = false;
+        bool borrowed = false, kept = false;
         pairing::Record record;
         char owner[pairing::kOwnerBytes + 1] = "";   // a borrowed one's
+        char name[pairing::kOwnerBytes + 1] = "";
         Link::Lent lent;   // of its own, as it last said
         void clear();
     };
@@ -126,7 +135,10 @@ private:
     unsigned use_ = kTimers;      // or none
     bool adding_ = false;         // the pending one is asked, since addMs_
     uint32_t addMs_ = 0;
-    bool forgetting_ = false;     // the timer is asked
+    bool forgetting_ = false;     // the timer in use, since forgetMs_
+    bool asked_ = false;          // it is told
+    uint32_t forgetMs_ = 0;
+    unsigned back_ = kTimers;     // the one in use before and after that, or none
     bool taking_ = false;         // and so, since takeMs_
     uint32_t takeMs_ = 0;
     char owner_[pairing::kOwnerBytes + 1] = "";
@@ -147,12 +159,15 @@ private:
     bool paired() const { return use_ < kTimers; }
     unsigned damaged() const;
     unsigned placeOf(uint32_t id) const;   // kTimers: it is not held
+    unsigned placeIn(const char* form) const;   // of its id, or the one in use
     unsigned emptyPlace() const;           // kTimers: none
     Held& pending() { return held_[kPending]; }
     const pairing::Found* foundOf(uint32_t id) const;
     void follow(uint32_t nowMs);
     void followRole();
     void followTaking(uint32_t nowMs);
+    void followForgetting(uint32_t nowMs);
+    void endForgetting(const char* why);
     void add(uint32_t nowMs);
     bool save(unsigned place, const Held& h);
     void use(unsigned place);
@@ -160,6 +175,8 @@ private:
     bool drop(unsigned place);
     void tellOwner(uint32_t nowMs);
     const char* forget(const char* form, uint32_t nowMs);
+    const char* take(const char* form, uint32_t nowMs);
+    const char* name(const char* form);
     const char* blink(uint32_t id, uint32_t nowMs);
     const char* act(const char* form, const char* hold, uint32_t nowMs);
 };

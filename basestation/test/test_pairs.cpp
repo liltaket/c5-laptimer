@@ -278,7 +278,9 @@ struct World {
     // Opened on its page, and paired with that one.
     bool lend(Timer& t, Set& to) {
         t.keeper->openUp(now);
-        return pair(to, t) && linked(to, t, 20000) && t.keeper->lent();
+        if (!pair(to, t)) return false;
+        CHECK(get(to).find("\"borrowed\":true") != std::string::npos);   // before the timer has said so
+        return linked(to, t, 20000) && t.keeper->lent();
     }
 };
 static bool has(const std::string& s, const char* what) { return s.find(what) != std::string::npos; }
@@ -308,7 +310,7 @@ static void whole(unsigned loss) {
     w.timers = {&t, &other};
     CHECK(w.pair(s, t));
     CHECK(has(w.get(s), "\"state\":\"paired\",\"id\":\"00000007\"") && t.keeper->is() == pairing::Keeper::Is::Owned);
-    CHECK(has(w.get(s), "\"timers\":[{\"id\":\"00000007\",\"use\":true,\"borrowed\":false,\"owner\":\"\",\"lent\":null}]"));
+    CHECK(has(w.get(s), "\"timers\":[{\"id\":\"00000007\",\"name\":\"\",\"use\":true,\"borrowed\":false,\"kept\":false,\"owner\":\"\",\"lent\":null}]"));
     CHECK(s.store.pending.empty() && same(s.store.pair, t.store.record) && s.store.use == 0);
     CHECK(w.linked(s, t, 20000) && s.khz != 2482000 && t.khz == s.khz);
     int carried = 0;
@@ -624,7 +626,7 @@ static void storage() {
     // Another one is not taken for it by itself, but can be, and is after it.
     s.store.places[2] = Bytes(9, 1), s.store.places[4] = stored(0x44), s.store.use = 2;
     s.start(w.now);
-    CHECK(has(w.get(s), "\"state\":\"damaged\"") && s.pairs->closed() && has(w.get(s), "{\"id\":\"00000044\",\"use\":false"));
+    CHECK(has(w.get(s), "\"state\":\"damaged\"") && s.pairs->closed() && has(w.get(s), "{\"id\":\"00000044\",\"name\":\"\",\"use\":false"));
     w.post(s, "do=use&id=00000044");
     CHECK(has(w.get(s), "\"state\":\"paired\",\"id\":\"00000044\"") && !s.pairs->closed() && s.store.use == 4);
     s.store.use = 2, s.start(w.now);
@@ -654,7 +656,7 @@ static void loans(unsigned loss) {
         w.post(b, "do=find");
         CHECK(w.until(b, "\"state\":\"borrow\",\"no\":null,\"owner\":\"Kim\"}", 30000));
         CHECK(w.pair(b, t) && t.keeper->lent() && w.linked(b, t, 30000));
-        CHECK(has(w.get(b), "\"borrowed\":true,\"owner\":\"Kim\",\"lent\":null") && b.link->borrowed());
+        CHECK(has(w.get(b), "\"borrowed\":true,\"kept\":null,\"owner\":\"Kim\",\"lent\":null") && b.link->borrowed());
         CHECK(w.carries(b, t, (uint8_t)(10 + i)) || loss);
         const uint32_t told = w.now;
         CHECK(w.until(a, "\"lent\":{\"to\":", 120000) && !a.link->linkUp(w.now) && !a.link->boot());
@@ -744,7 +746,7 @@ static void several() {
     CHECK(w.linked(s, t, 30000));
     w.run(62000);
     CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.store.use == 1 && t.store.record != u.store.record);
-    CHECK(has(w.get(s), "\"id\":\"00000008\"") && has(w.get(s), "{\"id\":\"00000007\",\"use\":false") && has(w.get(s), "{\"id\":\"00000008\",\"use\":true"));
+    CHECK(has(w.get(s), "\"id\":\"00000008\"") && has(w.get(s), "{\"id\":\"00000007\",\"name\":\"\",\"use\":false") && has(w.get(s), "{\"id\":\"00000008\",\"name\":\"\",\"use\":true"));
     CHECK(w.carries(s, u, 41) && !t.done.count(41));
     char out[8192];
     size_t len;
@@ -761,7 +763,6 @@ static void several() {
         s.start(w.now);   // it stays the one in use
         CHECK(w.linked(s, next, 20000));
     }
-    CHECK(has(w.api(s, "POST", "do=forget&id=00000007", 400), "use it first"));
     w.post(s, "do=forget");
     for (uint32_t end = w.now + 20000; w.now < end && !u.store.record.empty();) w.step();
     w.run(500);
@@ -780,6 +781,93 @@ static void several() {
     w.post(s, "do=use&id=00000007");
     w.run(62000);
     CHECK(w.pair(s, t) && w.linked(s, t, 20000) && s.store.use == 0 && same(s.store.pair, t.store.record));
+}
+
+// What this end calls a timer, and whether its owner is there to stay. Both
+// are still said after a start with the timer off.
+static void namedAndKept() {
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    Set& s = w.add();
+    w.post(s, "do=name&name=Gate", 400);   // of none
+    CHECK(w.pair(s, t) && w.linked(s, t, 20000));
+    for (const char* f : {"do=name", "do=name&name=a\"b", "do=name&name=1234567890123456789012345", "do=name&id=00000008&name=Gate", "do=name&id=7&name=Gate"}) w.post(s, f, 400);
+    w.post(s, "do=name&id=00000007&name=123456789012345678901234");
+    w.post(s, "do=name&name=Grid=1");   // no id
+    CHECK(has(w.get(s), "\"name\":\"Grid=1\""));
+    w.post(s, "do=name&name=Back field");
+    s.store.full = true;
+    w.post(s, "do=name&name=Gate", 400);
+    s.store.full = false;
+    CHECK(has(w.get(s), "\"name\":\"Back field\"") && has(w.get(s), "\"kept\":false"));
+    w.run(3000);
+    CHECK(t.keeper->keep());
+    const uint32_t from = w.now;
+    CHECK(w.until(s, "\"kept\":true", 10000));
+    printf("  the base station knows that its owner is kept after %lu ms\n", (unsigned long)(w.now - from));
+    CHECK(w.linked(s, t, 5000) && w.carries(s, t, 40));
+    w.timers.clear();
+    s.start(w.now);
+    CHECK(has(w.get(s), "\"name\":\"Back field\"") && has(w.get(s), "\"kept\":true"));
+    w.timers = {&t};
+    t.start(w.now);
+    CHECK(w.linked(s, t, 30000));
+    w.run(1000);
+    CHECK(has(w.get(s), "\"kept\":true"));
+    // Paired anew: the name stays, and it is a new owner.
+    t.store.places[0] = {};
+    t.start(w.now);
+    w.run(62000);
+    CHECK(w.pair(s, t) && w.linked(s, t, 20000) && has(w.get(s), "\"name\":\"Back field\"") && has(w.get(s), "\"kept\":false"));
+}
+
+// Given back and taken back in the list, while another is in use.
+static void notInUse(unsigned loss) {
+    static const char kListed[] = "{\"id\":\"00000007\",\"name\"";   // among those held, not those found
+    Timer t(7), u(8);
+    World w;
+    w.lossPct = loss;
+    w.timers = {&t, &u};
+    Set& a = w.add();
+    CHECK(w.pair(a, t) && w.linked(a, t, 30000));
+    Set& b = w.add();
+    CHECK(w.pair(b, u) && w.linked(b, u, 30000));
+    w.run(62000);
+    CHECK(w.lend(t, b) && b.store.use == 1);
+    w.post(b, "do=use&id=00000008");
+    CHECK(w.linked(b, u, 30000) && w.until(a, "\"lent\":{", 150000));
+    // Given back: the one in use is so again, also stored all the time.
+    for (int k = 0; k < 6 && has(w.get(b), kListed); ++k) {
+        w.post(b, "do=forget&id=00000007");
+        CHECK(has(w.get(b), "\"step\":\"forgetting\"") && b.store.use == 0);
+        w.post(b, "do=find", 400);
+        for (uint32_t end = w.now + 25000; w.now < end && has(w.get(b), "\"step\":\"forgetting\"");) w.run(100);
+        CHECK(has(w.get(b), "\"state\":\"paired\",\"id\":\"00000008\"") && b.store.use == 0);
+    }
+    CHECK(!has(w.get(b), kListed) && w.linked(b, u, 30000));
+    w.run(pairing::kLeaveMs + 1000);
+    CHECK(!t.keeper->lent() && w.linked(a, t, 60000));
+    // Out of reach: said, and Cancel ends the wait. Either way as it was.
+    w.run(62000);
+    CHECK(w.lend(t, b));
+    w.post(b, "do=use&id=00000008");
+    CHECK(w.linked(b, u, 30000));
+    w.timers = {&u};
+    w.post(b, "do=forget&id=00000007");
+    CHECK(w.until(b, "it may still hold the pair", 20000) && has(w.get(b), "\"id\":\"00000008\",\"khz\"") && w.linked(b, u, 30000));
+    w.post(b, "do=forget&id=00000007");
+    w.post(b, "do=cancel");
+    CHECK(has(w.get(b), "\"step\":\"idle\"") && has(w.get(b), "\"id\":\"00000008\",\"khz\"") && has(w.get(b), kListed));
+    w.run(20000);
+    CHECK(has(w.get(b), kListed) && w.linked(b, u, 30000));
+    // Taken back while its owner uses another: it is then the one in use.
+    Timer v(9);
+    w.timers = {&t, &u, &v};
+    CHECK(w.pair(a, v) && w.linked(a, v, 30000) && a.store.use == 1);
+    CHECK(has(w.api(b, "POST", "do=take&id=00000007", 400), "borrowed") && has(w.api(a, "POST", "do=take&id=00000008", 400), "not paired"));
+    w.post(a, "do=take&id=00000007");
+    CHECK(a.store.use == 0 && w.linked(a, t, 60000) && !t.keeper->lent());
 }
 
 // The timer's owner is removed on its page while it is lent out by them, and
@@ -816,6 +904,9 @@ int main() {
     loans(15);
     takingFails();
     several();
+    namedAndKept();
+    notInUse(0);
+    notInUse(15);
     roles();
     printf("test_pairs: %d checks, %d failed\n", checks, fails);
     return fails != 0;

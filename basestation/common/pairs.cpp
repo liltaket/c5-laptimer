@@ -5,10 +5,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "../../firmware/src/third_party/monocypher/monocypher.h"
 
 namespace base {
 namespace {
+
+constexpr uint8_t kBorrowed = 1, kKept = 2;   // in what is stored
+constexpr char kNotStored[] = "the base station could not store it", kNotHeld[] = "not paired with it",
+               kNameRule[] = "need name: 24 bytes at most, without quotes or &";
 
 static_assert(gate::kLentName == pairing::kOwnerBytes);
 
@@ -53,6 +59,12 @@ unsigned Pairs::placeOf(uint32_t id) const {
     return k;
 }
 
+unsigned Pairs::placeIn(const char* form) const {
+    uint32_t id;
+    if (strncmp(form, "id=", 3) && !strstr(form, "&id=")) return use_;
+    return idFrom(form, &id) ? placeOf(id) : kTimers;
+}
+
 unsigned Pairs::emptyPlace() const {
     unsigned k = 0;
     while (k < kTimers && held_[k].is != Held::Is::Empty) ++k;
@@ -69,8 +81,9 @@ bool Pairs::save(unsigned place, const Held& h) {
     uint8_t stored[kStored] = {}, record[pairing::kRecordBytes];
     pairing::write(h.record, record);
     memcpy(stored, record, sizeof record);
-    stored[sizeof record] = h.borrowed;
+    stored[sizeof record] = (h.borrowed ? kBorrowed : 0) | (h.kept ? kKept : 0);
     memcpy(stored + sizeof record + 1, h.owner, strlen(h.owner));
+    memcpy(stored + sizeof record + 1 + pairing::kOwnerBytes, h.name, strlen(h.name));
     const bool ok = keep_.save(place, stored, sizeof stored);
     crypto_wipe(record, sizeof record);
     crypto_wipe(stored, sizeof stored);
@@ -95,9 +108,12 @@ void Pairs::begin(uint32_t nowMs) {
         const size_t n = keep_.load(k, stored);
         if (n) h.is = n == kStored && pairing::read(stored, pairing::kRecordBytes, h.record) ? Held::Is::Good : Held::Is::Damaged;
         if (h.is == Held::Is::Good) {
-            h.borrowed = stored[pairing::kRecordBytes];
-            memcpy(h.owner, stored + pairing::kRecordBytes + 1, pairing::kOwnerBytes);
-            if (!pairing::goodName(h.owner)) h.owner[0] = 0;
+            const uint8_t* at = stored + pairing::kRecordBytes;
+            h.borrowed = *at & kBorrowed, h.kept = *at & kKept;
+            memcpy(h.owner, ++at, pairing::kOwnerBytes);
+            memcpy(h.name, at + pairing::kOwnerBytes, pairing::kOwnerBytes);
+            for (char* text : {h.owner, h.name})
+                if (!pairing::goodName(text)) text[0] = 0;
         }
         crypto_wipe(stored, sizeof stored);
     }
@@ -166,12 +182,8 @@ void Pairs::follow(uint32_t nowMs) {
         why_ = exchange_.refusal() != pairing::No::None ? text(exchange_.refusal()) : "the timer did not confirm it";
         exchange_.stop();
     }
-    if (forgetting_ && !link_.waits(gate::kCmdUnpair)) {
-        forgetting_ = false;
-        if (link_.failed(gate::kCmdUnpair)) why_ = "the timer did not answer: it may still hold the pair";
-        else if (!drop(use_)) why_ = "the base station could not forget the pair";
-    }
     if (paired()) followRole();
+    followForgetting(nowMs);
     followTaking(nowMs);
     tellOwner(nowMs);
 }
@@ -180,10 +192,31 @@ void Pairs::follow(uint32_t nowMs) {
 void Pairs::followRole() {
     Held& h = held_[use_];
     h.lent = link_.lent().on ? link_.lent() : link_.boot() ? Link::Lent() : h.lent;
-    if (!link_.roleKnown() || link_.borrowed() == h.borrowed) return;
-    h.borrowed = link_.borrowed();
+    if (!link_.roleKnown() || (link_.borrowed() == h.borrowed && link_.kept() == h.kept)) return;
+    h.borrowed = link_.borrowed(), h.kept = link_.kept();
     if (!h.borrowed) h.owner[0] = 0;
-    if (!save(use_, h)) why_ = "the base station could not store it";
+    if (!save(use_, h)) why_ = kNotStored;
+}
+
+// The timer in use is told once it answers.
+void Pairs::followForgetting(uint32_t nowMs) {
+    if (!forgetting_) return;
+    static const char kSilent[] = "the timer did not answer: it may still hold the pair";
+    if (!asked_) {
+        if (link_.lent().on) endForgetting("it is lent: take it back first");
+        else if (link_.linkUp(nowMs)) asked_ = link_.command(gate::kCmdUnpair, nullptr, 0, nowMs, true);
+        else if (nowMs - forgetMs_ >= kForgetMs) endForgetting(kSilent);
+    } else if (!link_.waits(gate::kCmdUnpair)) {
+        if (link_.failed(gate::kCmdUnpair)) endForgetting(kSilent);
+        else endForgetting(drop(use_) ? nullptr : "the base station could not forget the pair");
+    }
+}
+
+void Pairs::endForgetting(const char* why) {
+    forgetting_ = asked_ = false;
+    if (why) why_ = why;
+    if (back_ < kTimers && back_ != use_) use(back_);
+    back_ = kTimers;
 }
 
 void Pairs::followTaking(uint32_t nowMs) {
@@ -227,9 +260,10 @@ void Pairs::add(uint32_t nowMs) {
     made.record.id = exchange_.id();
     made.record.channel = best;
     if (const pairing::Found* f = foundOf(made.record.id)) {
-        made.borrowed = f->owned;
+        made.borrowed = f->owned;   // a new owner is not kept yet
         if (f->owned) snprintf(made.owner, sizeof made.owner, "%s", f->owner);
     }
+    if (const unsigned k = placeOf(made.record.id); k < kTimers) memcpy(made.name, held_[k].name, sizeof made.name);
     if (save(kPending, made)) {
         pending() = made;
         adding_ = true;
@@ -253,7 +287,7 @@ void Pairs::useNext() {
 bool Pairs::drop(unsigned place) {
     if (!keep_.save(place, nullptr, 0)) return false;
     held_[place].clear();
-    if (place == use_) useNext();
+    if (place == use_ && back_ == kTimers) useNext();
     return true;
 }
 
@@ -281,7 +315,6 @@ uint32_t Pairs::khz(bool fast, bool away, bool moving, uint32_t nowMs) {
 }
 
 const char* Pairs::forget(const char* form, uint32_t nowMs) {
-    static const char* const kNotStored = "the base station could not store it";
     long alone = 0, unread = 0;
     formInt(form, "alone", &alone);
     formInt(form, "damaged", &unread);
@@ -291,14 +324,44 @@ const char* Pairs::forget(const char* form, uint32_t nowMs) {
         if (!paired()) useNext();
         return nullptr;
     }
-    uint32_t id;
-    const unsigned k = idFrom(form, &id) ? placeOf(id) : use_;
-    if (k == kTimers) return "not paired with it";
+    const unsigned k = placeIn(form);
+    if (k == kTimers) return kNotHeld;
     if (alone) return drop(k) ? nullptr : kNotStored;
-    if (k != use_) return "only the timer in use can be told: use it first";
-    if (link_.lent().on) return "it is lent: take it back first";
-    forgetting_ = link_.command(gate::kCmdUnpair, nullptr, 0, nowMs, true);
-    return forgetting_ ? nullptr : "too many commands waiting";
+    if (held_[k].lent.on) return "it is lent: take it back first";
+    if (k != use_) {
+        back_ = use_;
+        use(k);
+    }
+    forgetting_ = true, asked_ = false;
+    forgetMs_ = nowMs;
+    return nullptr;
+}
+
+const char* Pairs::take(const char* form, uint32_t nowMs) {
+    const unsigned k = placeIn(form);
+    if (k == kTimers) return kNotHeld;
+    if (held_[k].borrowed) return "it is borrowed: give it back with do=forget";
+    if (k != use_) {
+        if (!keep_.saveUse((uint8_t)k)) return kNotStored;
+        use(k);
+    }
+    link_.takeBack(true);
+    taking_ = true;
+    takeMs_ = nowMs;
+    return nullptr;
+}
+
+const char* Pairs::name(const char* form) {
+    char text[pairing::kOwnerBytes + 1] = "";
+    const unsigned k = placeIn(form);
+    if (k == kTimers) return kNotHeld;
+    if (!formText(form, "name", text, sizeof text) || !pairing::goodName(text)) return kNameRule;
+    char was[sizeof text];
+    memcpy(was, held_[k].name, sizeof was);
+    memcpy(held_[k].name, text, sizeof text);
+    if (save(k, held_[k])) return nullptr;
+    memcpy(held_[k].name, was, sizeof was);
+    return kNotStored;
 }
 
 const char* Pairs::blink(uint32_t id, uint32_t nowMs) {
@@ -322,26 +385,28 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
     const auto is = [&](const char* k) { return !strcmp(what, k); };
     if (is("cancel")) {
         if (alone && pending().is != Held::Is::Empty) {
-            if (!keep_.save(kPending, nullptr, 0)) return "the base station could not store it";
+            if (!keep_.save(kPending, nullptr, 0)) return kNotStored;
             pending().clear();
         }
         exchange_.stop();
         link_.takeBack(false);
         adding_ = taking_ = false;
+        if (forgetting_ && !asked_) endForgetting(nullptr);
         why_ = nullptr;
         return nullptr;
     }
     if (is("owner")) {
         char name[pairing::kOwnerBytes + 1] = "";
-        if (!formText(form, "name", name, sizeof name) || !pairing::goodName(name)) return "need name: 24 bytes at most, without quotes or &";
-        if (!keep_.saveOwner(name)) return "the base station could not store it";
+        if (!formText(form, "name", name, sizeof name) || !pairing::goodName(name)) return kNameRule;
+        if (!keep_.saveOwner(name)) return kNotStored;
         snprintf(owner_, sizeof owner_, "%s", name);
         ownerDue_ = paired();
         ownerSent_ = false;
         return nullptr;
     }
+    if (is("name")) return this->name(form);
     if (!is("add") && !is("find") && !is("blink") && !is("use") && !is("take") && !is("forget"))
-        return "need do=find, blink, add, cancel, use, take, forget or owner";
+        return "need do=find, blink, add, cancel, use, take, forget, name or owner";
     if (hold) return hold;
     if (adding_) return "a timer is still being added";
     if (forgetting_ || taking_) return "the timer is still being asked";
@@ -369,18 +434,13 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
     if (is("use")) {
         if (!idFrom(form, &id)) return "need id";
         const unsigned k = placeOf(id);
-        if (k == kTimers) return "not paired with it";
+        if (k == kTimers) return kNotHeld;
         if (k == use_) return nullptr;
-        if (!keep_.saveUse((uint8_t)k)) return "the base station could not store it";
+        if (!keep_.saveUse((uint8_t)k)) return kNotStored;
         use(k);
         return nullptr;
     }
-    if (!paired()) return "not paired";
-    if (held_[use_].borrowed) return "it is borrowed: give it back with do=forget";
-    link_.takeBack(true);
-    taking_ = true;
-    takeMs_ = nowMs;
-    return nullptr;
+    return take(form, nowMs);
 }
 
 int Pairs::api(const char* method, const char* form, const char* against, uint32_t nowMs, char* out, size_t cap, size_t* len) {
@@ -431,8 +491,8 @@ int Pairs::api(const char* method, const char* form, const char* against, uint32
     for (unsigned k = 0; k < kTimers; ++k) {
         const Held& t = held_[k];
         if (t.is != Held::Is::Good) continue;
-        put("%s{\"id\":\"%08lX\",\"use\":%s,\"borrowed\":%s,\"owner\":\"%s\",\"lent\":", comma, (unsigned long)t.record.id,
-            k == use_ ? "true" : "false", t.borrowed ? "true" : "false", t.owner);
+        put("%s{\"id\":\"%08lX\",\"name\":\"%s\",\"use\":%s,\"borrowed\":%s,\"kept\":%s,\"owner\":\"%s\",\"lent\":", comma, (unsigned long)t.record.id, t.name,
+            k == use_ ? "true" : "false", t.borrowed ? "true" : "false", t.borrowed ? "null" : t.kept ? "true" : "false", t.owner);
         if (t.lent.on) put("{\"to\":\"%s\",\"round\":%s,\"age_s\":%lu}}", pairing::goodName(t.lent.to) ? t.lent.to : "",
                            t.lent.round ? "true" : "false", (unsigned long)((nowMs - t.lent.atMs) / 1000));
         else put("%s", "null}");

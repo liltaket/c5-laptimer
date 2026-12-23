@@ -178,11 +178,18 @@ struct Timer {
         start(false, 0);
     }
     bool isBorrowed = false;   // the base station here is not its owner's
+    bool isLent = false;       // it is, and somebody else borrows the timer
     void start(bool updateMode, uint32_t now) {
         station.reset(new gate::Station(gate::kDefaultNet, bootNo));
         keeper.reset(new pairing::Keeper(kId, gate::kDefaultNet, random, store));
         const pairing::Keeper::Stored theirs{theRecord().data(), theRecord().size(), "", false}, broken{theRecord().data(), 1, "", false};
-        if (paired) keeper->begin(isBorrowed ? broken : theirs, isBorrowed ? theirs : pairing::Keeper::Stored());
+        pairing::Record r;
+        CHECK(pairing::read(theRecord().data(), theRecord().size(), r));
+        r.pair.key[0] ^= 1, r.pair.net ^= 1;   // somebody else's
+        uint8_t other[pairing::kRecordBytes];
+        pairing::write(r, other);
+        const pairing::Keeper::Stored others{other, sizeof other, "", false};
+        if (paired) keeper->begin(isBorrowed ? broken : theirs, isBorrowed ? theirs : isLent ? others : pairing::Keeper::Stored());
         device.reset();   // frees the old ring first
         device.reset(new ota::Device(flash, key));
         state = gate::State();
@@ -221,6 +228,8 @@ struct Timer {
         case pairing::Keeper::Got::Send: memcpy(out, plain, m); return m;
         case pairing::Keeper::Got::Packet: break;
         case pairing::Keeper::Got::Call:
+            n = gate::encodeLent(gate::kDefaultNet, bootNo, gate::kRaceStopped, "", 0, reply, sizeof reply);
+            return keeper->close(reply, n, out, sx::kMaxPayload);
         case pairing::Keeper::Got::Nothing: return 0;
         }
         n = plainAnswer(plain, m, reply, now);
@@ -650,6 +659,17 @@ static void testRefusals() {
         CHECK(a.link.linkUp(a.now) && a.link.borrowed() && !a.updater.start(a.now, &why) && strstr(why, "borrowed"));
         for (uint32_t end = a.now + 5000; a.now < end;) a.step();
         CHECK(a.link.otaKnown() && !a.updater.active());   // what it runs is known all the same
+    }
+    // Lent to somebody: said, and not that there is no link.
+    if (paired) {
+        Timer t(630);
+        t.isLent = true;
+        t.start(false, 0);
+        Air a(t);
+        const char* why = nullptr;
+        CHECK(a.updater.load(&a.store, &why));
+        for (uint32_t end = a.now + 120000; a.now < end && !a.link.lent().on;) a.step();
+        CHECK(a.link.lent().on && !a.updater.start(a.now, &why) && strstr(why, "lent"));
     }
     // LiveTime runs a race at this base station: refused with that reason.
     {
