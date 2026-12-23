@@ -16,8 +16,9 @@
 //
 //   kTypeHello      base -> timer: net (2), what it can do (1, 0 so far),
 //                   its random bytes (8), tag (8)
-//   kTypeHelloBack  timer -> base: the same from the timer; the tag covers
-//                   the base station's random bytes as well
+//   kTypeHelloBack  timer -> base: the same from the timer, which says there
+//                   what the pair is to it (kBorrowed); the tag covers the
+//                   base station's random bytes as well
 //   kTypeHelloAsk   timer -> base: net (2), tag (8), which covers the tag of
 //                   the poll it answers: a timer without a session cannot
 //                   open it
@@ -53,6 +54,9 @@ constexpr size_t kAskBytes = lorapkt::kHeader + 2 + kHelloTagBytes;
 // A new session from here on, long before the last number: an update's fast
 // mode, where none can start, uses a few hundred.
 constexpr uint16_t kRenewAt = 60000;
+
+// In the timer's hello: this pair only borrows it (keeper.h).
+constexpr uint8_t kBorrowed = 1;
 
 struct Pair {
     uint16_t net = 0;
@@ -95,11 +99,14 @@ public:
     // Packet: one from the timer, its size in *m. Session: a hello answered.
     // Ask: the timer has no session, and this one is over.
     Got open(const uint8_t* in, size_t n, uint8_t* out, size_t* m);
+    // What the timer's last hello said (kBorrowed).
+    uint8_t said() const { return said_; }
 
 private:
     uint16_t linkNet_;
     Pair pair_;
     Random random_ = nullptr;
+    uint8_t said_ = 0;
     bool paired_ = false, asked_ = false, polled_ = false;
     uint8_t nonce_[kNonceBytes] = {};   // of the hello not answered yet
     uint8_t pollTag_[kTagBytes] = {};   // of the last poll
@@ -112,7 +119,7 @@ class Timer {
 public:
     explicit Timer(uint16_t linkNet) : linkNet_(linkNet) {}
     ~Timer() { unpair(); }
-    void pair(const Pair& p, Random random);
+    void pair(const Pair& p, Random random, uint8_t says = 0);
     void unpair();
     bool paired() const { return paired_; }
     bool inSession() const { return session_.on; }
@@ -129,6 +136,7 @@ private:
     uint16_t linkNet_;
     Pair pair_;
     Random random_ = nullptr;
+    uint8_t says_ = 0;
     bool paired_ = false;
     Session session_, next_;   // next_: said hello, no packet of it yet
     uint16_t counter_ = 0;     // of the last packet taken

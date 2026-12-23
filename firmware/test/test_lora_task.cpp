@@ -71,11 +71,12 @@ int gpio_set_level(gpio_num_t pin, uint32_t level) {
 static bool scanning = false, receiverStopped = false;
 static bool seatsBusy = false, onBattery = false, uploading = false, resting = false;
 static const char* noRestart = nullptr;
-static uint8_t lapRF = 0;
+static uint8_t lapRF = 0, shownRace = gate::kRaceStopped;
 static racelogic::Session session;
 static hw::Source source = hw::Source::Poe;
-static std::vector<uint8_t> stored;   // the pair
-static std::string owner;
+static std::vector<uint8_t> stored[pairing::kSlots];   // the pairs
+static std::string names[pairing::kSlots];
+static bool ownerKept = false;
 static uint32_t ms() { return (uint32_t)(nowUs / 1000); }
 namespace c5lt {
 uint16_t bootId() { return 77; }
@@ -107,7 +108,7 @@ void setLinkLapRFRace(uint8_t state) { lapRF = state; }
 uint8_t lapRFRace() { return lapRF; }
 const char* underWay() { return lapRF || session.busy() ? "a race" : nullptr; }
 bool active() { return lapRF || session.state() != racelogic::State::Idle; }
-void snapshot(uint8_t* state, uint32_t* startMs) { *state = 0, *startMs = 0; }
+void snapshot(uint8_t* state, uint32_t* startMs) { *state = shownRace, *startMs = 0; }
 void view(View& out) { out = View(); }
 }
 namespace webui {
@@ -143,15 +144,17 @@ bool toUtcUs(int64_t, int64_t*) { return false; }
 }
 namespace pairesp {
 uint32_t timerId() { return 0x01020304; }
-bool poweredOn() { return true; }
-void Store::loadOwner(char (&name)[pairing::kOwnerBytes + 1]) { snprintf(name, sizeof name, "%s", owner.c_str()); }
-bool Store::saveOwner(const char* name) { return owner = name, true; }
-size_t Store::load(uint8_t (&record)[pairing::kRecordBytes]) {
-    if (!stored.empty()) memcpy(record, stored.data(), stored.size());
-    return stored.size();
+void Store::load(pairing::Slot slot, Loaded& out) {
+    const std::vector<uint8_t>& from = stored[(int)slot];
+    if (!from.empty()) memcpy(out.record, from.data(), from.size());
+    out.n = from.size(), out.kept = ownerKept;
+    snprintf(out.name, sizeof out.name, "%s", names[(int)slot].c_str());
 }
-bool Store::save(const uint8_t* r, size_t n) { return stored.assign(r, r + n), true; }
-bool Store::erase() { return stored.clear(), owner.clear(), true; }
+Store::Loaded::~Loaded() {}
+bool Store::save(pairing::Slot slot, const uint8_t* r, size_t n) { return stored[(int)slot].assign(r, r + n), names[(int)slot].clear(), true; }
+bool Store::saveName(pairing::Slot slot, const char* name) { return names[(int)slot] = name, true; }
+bool Store::keep() { return ownerKept = true; }
+bool Store::erase(pairing::Slot slot) { return stored[(int)slot].clear(), names[(int)slot].clear(), true; }
 }
 namespace ntp { bool utc(int64_t, int64_t*, uint32_t*) { return false; } }
 
@@ -373,7 +376,15 @@ static void deafChip() {
 
 // Paired by a base station through the radio, then answers that one only, on
 // the pair's channel, and the rest of the task as before.
+static void hello(seal::Base& end) {
+    uint8_t out[sx::kMaxPayload];
+    size_t n = end.hello(out, sizeof out);
+    const std::vector<uint8_t> back = hears(out, n);
+    CHECK(end.open(back.data(), back.size(), out, &n) == seal::Base::Got::Session && chip.mode == Chip::kRx);
+}
+
 static void paired() {
+    using lora::Pair;
     pairing::Base base(rng::fill);
     auto step = [&] {   // the base station's next packet, and what the timer says within a moment
         uint8_t out[sx::kMaxPayload];
@@ -387,7 +398,7 @@ static void paired() {
         CHECK(chip.mode == Chip::kRx);
     };
     lora::Paired shown;
-    CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Unpaired && shown.khz == 2482000 && chip.khz() == 2482000);
+    CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Unowned && shown.khz == 2482000 && chip.khz() == 2482000);
     base.find(ms());
     for (int i = 0; i < 5; ++i) step();
     CHECK(base.found() == 1 && base.at(0).id == 0x01020304 && base.at(0).no == pairing::No::None);
@@ -398,18 +409,18 @@ static void paired() {
     CHECK(base.refusal() == pairing::No::Dark);
     source = hw::Source::Poe;
     run(1000);
-    CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::Open && shown.openLeftMs > pairing::kOpenMs - 2000);
+    CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::None && !shown.openLeftMs);
+    CHECK(lora::pairFromPage(Pair::Keep) && lora::pairFromPage(Pair::Remove));   // nobody's
     base.start(base.at(0).id, ms());
     step(), step();
     CHECK(base.state() == pairing::Base::State::Row);
     CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::Row && shown.row == base.row());
-    CHECK(!lora::cableMayNot());
     run(pairing::kTurnMs);
     CHECK(base.add(3, ms()));
     step();
-    CHECK(base.state() == pairing::Base::State::Added && stored.size() == pairing::kRecordBytes);
+    CHECK(base.state() == pairing::Base::State::Added && stored[0].size() == pairing::kRecordBytes);
     run(200);
-    CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Paired && shown.khz == 2483200 && chip.khz() == 2483200);
+    CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Owned && shown.made == 1 && shown.khz == 2483200 && chip.khz() == 2483200);
     // Nothing unsealed; a poll of a session it does not have asks for a hello.
     static seal::Base sealed(gate::kDefaultNet);
     sealed.pair(base.pair(), rng::fill);
@@ -430,9 +441,7 @@ static void paired() {
     n = sealed.close(out, n, opened, sizeof opened);
     std::vector<uint8_t> back = hears(opened, n);
     CHECK(!race::active() && sealed.open(back.data(), back.size(), out, &n) == seal::Base::Got::Ask);
-    n = sealed.hello(out, sizeof out);
-    back = hears(out, n);
-    CHECK(sealed.open(back.data(), back.size(), out, &n) == seal::Base::Got::Session && chip.mode == Chip::kRx);
+    hello(sealed);
     pairedBase = &sealed;
     CHECK(ask().boot == boot);
     // An update's piece has no tag, so anybody can send one: no ack for it.
@@ -448,28 +457,74 @@ static void paired() {
     back = hears(opened, n);
     CHECK(sealed.open(back.data(), back.size(), out, &n) == seal::Base::Got::Packet && out[2] == lorapkt::kTypeOtaAck);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::None && race::active());
-    CHECK(lora::forgetPair());   // not during a round
+    CHECK(lora::pairFromPage(Pair::Remove) && lora::pairFromPage(Pair::Open));   // not during a round
     ask(gate::kCmdRaceStop);
     CHECK(!race::active());
-    // Its owner's name, and what they let somebody with a cable do.
-    CHECK(refusal(gate::kCmdOwner, {'K', 'i', 'm'}) == gate::Refusal::None && owner == "Kim");
+    CHECK(refusal(gate::kCmdOwner, {'K', 'i', 'm'}) == gate::Refusal::None && names[0] == "Kim");
     CHECK(refusal(gate::kCmdOwner, {'"'}) == gate::Refusal::BadArgs && refusal(gate::kCmdOwner, std::vector<uint8_t>(25, 'a')) == gate::Refusal::BadArgs);
-    CHECK(lora::cableMayNot() && lora::forgetPair());
-    CHECK(refusal(gate::kCmdUnlock) == gate::Refusal::None && !lora::cableMayNot());
-    CHECK(lora::paired(shown) && shown.unlockedLeftMs && !strcmp(shown.owner, "Kim") && shown.is == pairing::Keeper::Is::Paired);
-    const std::vector<uint8_t> kept = stored;
-    CHECK(!lora::forgetPair() && stored.empty() && owner.empty());
+
+    // Opened on its page, also with dark lights: somebody borrows it.
+    source = hw::Source::Battery;
+    run(1000);
+    CHECK(!lora::pairFromPage(Pair::Open) && lora::paired(shown) && shown.openLeftMs > pairing::kOpenMs - 2000 && !shown.lent);
+    CHECK(!lora::pairFromPage(Pair::Close) && lora::paired(shown) && !shown.openLeftMs && !lora::pairFromPage(Pair::Open));
+    run(pairing::kEveryMs);
+    base.start(0x01020304, ms());
+    step(), step();
+    CHECK(base.state() == pairing::Base::State::Row && lora::paired(shown) && shown.rowLeftMs > pairing::kRowPageMs - 2000);
+    run(pairing::kTurnMs);
+    CHECK(base.add(2, ms()));
+    step();
+    CHECK(base.state() == pairing::Base::State::Added && !stored[1].empty() && !stored[0].empty());
+    CHECK(lora::paired(shown) && shown.lent && shown.made == 2 && !shown.openLeftMs && !strcmp(shown.owner, "Kim") && !*shown.borrower);
+    static seal::Base guest(gate::kDefaultNet);
+    guest.pair(base.pair(), rng::fill);
+    // On both channels by turns, and mostly on the borrower's.
+    int there = 0, here = 0;
+    for (int i = 0; i < 1000; ++i) run(100), here += chip.khz() == 2482600, there += chip.khz() == 2483200;
+    CHECK(here + there == 1000 && there >= 50 && there <= 80);
+    // The borrower runs races and gives itself a name; no updates.
+    hello(guest);
+    CHECK(guest.said() & seal::kBorrowed);
+    pairedBase = &guest;
+    CHECK(refusal(gate::kCmdOwner, {'A', 'l', 'e', 'x'}) == gate::Refusal::None && names[1] == "Alex" && names[0] == "Kim");
+    CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::None && race::active());
+    for (uint8_t cmd = gate::kCmdOtaInfo; cmd <= gate::kCmdOtaConfirm; ++cmd) {
+        if (cmd == gate::kCmdOtaInfo || cmd == gate::kCmdOtaConfirm) continue;
+        CHECK(refusal(cmd, std::vector<uint8_t>(4)) == gate::Refusal::Borrowed);
+    }
+    CHECK(ask(gate::kCmdOtaInfo).type == lorapkt::kTypeGateOta && !updateRestarts && !normalRestarts);
+    // Its owner hears who has it, and nothing they ask for is done; then they
+    // take it back.
+    hello(sealed);
+    CHECK(!(sealed.said() & seal::kBorrowed));
+    pairedBase = &sealed;
+    shownRace = gate::kRaceRunning;
+    gate::Reply told = ask();
+    shownRace = gate::kRaceStopped;
+    CHECK(told.type == lorapkt::kTypeGateLent && !strcmp(told.lentTo, "Alex") && told.race == gate::kRaceRunning && told.boot == boot);
+    q.cmd = gate::kCmdRaceStop, q.argLen = 0, q.cmdSeq = 200;
+    n = gate::encodePoll(q, 0, out, sizeof out);
+    n = sealed.close(out, n, opened, sizeof opened);
+    CHECK(!hears(opened, n).empty() && race::active());
+    CHECK(ask(gate::kCmdTake).type != lorapkt::kTypeGateLent && stored[1].empty() && race::active());
     run(200);
-    CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Unpaired && chip.khz() == 2482000 && shown.openLeftMs);
-    stored = kept;   // for the test after this one, which starts again
-    // Without LoRa, as in safe mode, a stored pair still keeps the cable out.
-    pairing::Keeper* const here = lora::keeper;
-    lora::keeper = nullptr;
-    CHECK(lora::cableMayNot());
-    stored.clear();
-    CHECK(!lora::cableMayNot());
-    stored = kept;
-    lora::keeper = here;
+    CHECK(lora::paired(shown) && !shown.lent && shown.is == pairing::Keeper::Is::Owned && chip.khz() == 2483200);
+    ask(gate::kCmdRaceStop);
+    CHECK(!race::active() && ask(gate::kCmdTake).cmdAck == seq);   // once more: nothing to do
+    n = guest.hello(out, sizeof out);
+    CHECK(hears(out, n).empty());
+
+    // The page removes an owner until it is told to keep them.
+    const std::vector<uint8_t> was = stored[0];
+    CHECK(!lora::pairFromPage(Pair::Keep) && ownerKept && lora::paired(shown) && shown.kept);
+    CHECK(lora::pairFromPage(Pair::Remove) && !stored[0].empty());
+    lora::keeper->begin({was.data(), was.size(), "Kim", false}, {});   // as if it had not been
+    CHECK(!lora::pairFromPage(Pair::Remove) && stored[0].empty() && names[0].empty());
+    run(200);
+    CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Unowned && chip.khz() == 2482000);
+    stored[0] = was;   // for the test after this one, which starts again
+    source = hw::Source::Poe;
 }
 
 // Update mode takes no other command, and ends by itself, also when the
@@ -487,28 +542,23 @@ static void updateMode() {
     delete lora::keeper;
     CHECK(lora::beginUpdate(manifest));
     run(2000);
-    CHECK(chip.khz() == 2482000 && lora::keeper->is() == pairing::Keeper::Is::Paired);   // the pair, on everybody's channel
-    uint8_t out[sx::kMaxPayload];
-    size_t n = pairedBase->hello(out, sizeof out);
-    std::vector<uint8_t> back = hears(out, n);
-    CHECK(pairedBase->open(back.data(), back.size(), out, &n) == seal::Base::Got::Session);
+    CHECK(chip.khz() == 2482000 && lora::keeper->is() == pairing::Keeper::Is::Owned);   // the pair, on everybody's channel
+    hello(*pairedBase);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::Updating && !race::active());
     CHECK(refusal(gate::kCmdRestart) == gate::Refusal::Updating);
-    // Forget and Unlock are not taken here, and not said to be done: the base
-    // station would forget the only key.
-    for (uint8_t cmd : {gate::kCmdUnpair, gate::kCmdUnlock}) {
-        gate::Poll q;
-        q.net = gate::kDefaultNet, q.boot = boot, q.cmd = cmd, q.cmdSeq = ++seq;
-        n = gate::encodePoll(q, 0, out, sizeof out);
-        uint8_t over[sx::kMaxPayload];
-        n = pairedBase->close(out, n, over, sizeof over);
-        back = hears(over, n);
-        CHECK(pairedBase->open(back.data(), back.size(), out, &n) == seal::Base::Got::Packet);
-        lorapkt::Packet pkt;
-        gate::Reply r;
-        CHECK(lorapkt::decode(out, n, pkt) && gate::decodeReply(pkt, r) && r.cmdAck != seq);
-    }
-    CHECK(!stored.empty() && lora::keeper->is() == pairing::Keeper::Is::Paired && !lora::keeper->unlockedLeftMs(ms()));
+    // Forget is not taken here, and not said to be done: the base station
+    // would forget the only key.
+    gate::Poll q;
+    uint8_t out[sx::kMaxPayload], over[sx::kMaxPayload];
+    q.net = gate::kDefaultNet, q.boot = boot, q.cmd = gate::kCmdUnpair, q.cmdSeq = ++seq;
+    size_t n = gate::encodePoll(q, 0, out, sizeof out);
+    n = pairedBase->close(out, n, over, sizeof over);
+    const std::vector<uint8_t> back = hears(over, n);
+    CHECK(pairedBase->open(back.data(), back.size(), out, &n) == seal::Base::Got::Packet);
+    lorapkt::Packet pkt;
+    gate::Reply r;
+    CHECK(lorapkt::decode(out, n, pkt) && gate::decodeReply(pkt, r) && r.cmdAck != seq);
+    CHECK(!stored[0].empty() && lora::keeper->is() == pairing::Keeper::Is::Owned);
     chip.dead = true;
     run(ota::Device::kIdleMs - 5000);
     CHECK(!normalRestarts);

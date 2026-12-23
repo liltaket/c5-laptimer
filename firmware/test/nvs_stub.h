@@ -38,5 +38,3 @@ void esp_rom_delay_us(uint32_t us);
 
 enum { ESP_MAC_BASE };
 inline esp_err_t esp_read_mac(uint8_t* mac, int) { return memset(mac, 2, 6), ESP_OK; }
-enum esp_reset_reason_t { ESP_RST_POWERON, ESP_RST_SW };
-inline esp_reset_reason_t esp_reset_reason() { return ESP_RST_POWERON; }

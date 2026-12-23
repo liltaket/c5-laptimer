@@ -1,4 +1,4 @@
-// The pair in the settings storage, at both ends (src/pair_esp.cpp and the
+// The pairs in the settings storage, at both ends (src/pair_esp.cpp and the
 // base station's src/pair_store.cpp), over an NVS that fails when told to: a
 // pair that cannot be read is damaged, never gone, and nothing counts as
 // stored or erased that is not.
@@ -53,10 +53,10 @@ esp_err_t nvs_get_str(nvs_handle_t, const char* key, char* out, size_t* n) { ret
 esp_err_t nvs_set_u8(nvs_handle_t, const char* key, uint8_t v) { return set(key, &v, 1); }
 esp_err_t nvs_get_u8(nvs_handle_t, const char* key, uint8_t* out) {
     size_t n = 1;
-    return get(key, out, &n);
+    return fault("get u8") ? ESP_FAIL : get(key, out, &n);
 }
 esp_err_t nvs_erase_key(nvs_handle_t, const char* key) {
-    if (fault(strcmp(key, "owner") ? "erase" : "erase owner")) return ESP_FAIL;
+    if (fault(!strcmp(key, "owner") || !strcmp(key, "lentname") ? "erase name" : "erase")) return ESP_FAIL;
     return open_.erase(space + key) ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
 }
 
@@ -76,68 +76,92 @@ void esp_rom_delay_us(uint32_t us) { waited += us; }
 static const uint8_t kOne[pairing::kRecordBytes] = {1, 2, 3}, kTwo[pairing::kRecordBytes] = {9, 8, 7};
 
 static void timer() {
+    using pairing::Slot;
     pairesp::Store s;
-    uint8_t r[pairing::kRecordBytes];
-    char name[pairing::kOwnerBytes + 1];
+    pairesp::Store::Loaded got;
+    const auto holds = [&](Slot at, const uint8_t (&r)[pairing::kRecordBytes], const char* name, bool kept) {
+        s.load(at, got);
+        return got.n == sizeof r && !memcmp(got.record, r, sizeof r) && !strcmp(got.name, name) && got.kept == kept;
+    };
+    const auto size = [&](Slot at) { return s.load(at, got), got.n; };
     exists = false;
-    CHECK(s.load(r) == 0);
+    CHECK(!size(Slot::Owner) && !size(Slot::Borrower));
     exists = true;
-    CHECK(s.load(r) == 0 && s.erase());
-    CHECK(s.save(kOne, sizeof kOne) && s.saveOwner("Kim") && s.load(r) == sizeof r && !memcmp(r, kOne, sizeof r));
-    for (const char* f : {"open", "get"}) {
-        failOn = f;
-        CHECK(s.load(r) == 1);
-    }
-    for (const char* f : {"open", "set", "commit"}) {
-        failOn = f;
-        CHECK(!s.save(kTwo, sizeof kTwo) && !s.saveOwner("Bo"));
-    }
-    for (const char* f : {"open", "erase", "commit"}) {
-        failOn = f;
-        CHECK(!s.erase());
-    }
-    failOn = "";
-    s.loadOwner(name);
-    CHECK(s.load(r) == sizeof r && !memcmp(r, kOne, sizeof r) && !strcmp(name, "Kim"));
-    // The pair is gone but its owner's name could not be erased: it is not
-    // the next pair's, and that one is not stored with it.
-    failOn = "erase owner";
-    s.erase();
-    CHECK(!s.save(kTwo, sizeof kTwo));
-    failOn = "";
-    CHECK(s.save(kTwo, sizeof kTwo));
-    s.loadOwner(name);
-    CHECK(s.load(r) == sizeof r && !memcmp(r, kTwo, sizeof r) && !*name);
-}
-
-static void station() {
-    using Slot = base::Pairs::Slot;
-    flash.clear();
-    PairStore s;
-    uint8_t r[pairing::kRecordBytes];
-    char name[pairing::kOwnerBytes + 1] = "x";
-    exists = false;
-    CHECK(!s.load(Slot::Pair, r) && !s.load(Slot::Pending, r));
-    exists = true;
-    for (Slot at : {Slot::Pair, Slot::Pending}) {
-        CHECK(!s.load(at, r) && s.save(at, nullptr, 0));   // nothing there to erase
-        CHECK(s.save(at, kOne, sizeof kOne) && s.load(at, r) == sizeof r && !memcmp(r, kOne, sizeof r));
+    for (Slot at : {Slot::Owner, Slot::Borrower}) {
+        const bool owner = at == Slot::Owner;
+        CHECK(!size(at) && s.erase(at));
+        CHECK(s.save(at, kOne, sizeof kOne) && s.saveName(at, "Kim") && holds(at, kOne, "Kim", false));
+        CHECK(!owner || s.keep());
         for (const char* f : {"open", "get"}) {
             failOn = f;
-            CHECK(s.load(at, r) == 1);
+            CHECK(size(at) == 1);
         }
+        failOn = "get u8";   // whether the owner is kept cannot be read: they are
+        CHECK(holds(at, kOne, "Kim", owner));
         for (const char* f : {"open", "set", "commit"}) {
             failOn = f;
-            CHECK(!s.save(at, kTwo, sizeof kTwo));
+            CHECK(!s.save(at, kTwo, sizeof kTwo) && !s.saveName(at, "Bo") && !s.keep());
         }
         for (const char* f : {"open", "erase", "commit"}) {
             failOn = f;
-            CHECK(!s.save(at, nullptr, 0));
+            CHECK(!s.erase(at));
         }
         failOn = "";
-        CHECK(s.load(at, r) == sizeof r && !memcmp(r, kOne, sizeof r));
+        CHECK(holds(at, kOne, "Kim", owner));
+        // The pair is gone but its name could not be erased: it is not the
+        // next pair's, and that one is not stored with it.
+        failOn = "erase name";
+        s.erase(at);
+        CHECK(!s.save(at, kTwo, sizeof kTwo));
+        failOn = "";
+        CHECK(s.save(at, kTwo, sizeof kTwo) && holds(at, kTwo, "", false));
     }
-    CHECK(s.save(Slot::Pending, nullptr, 0) && !s.load(Slot::Pending, r) && s.load(Slot::Pair, r) == sizeof r);
+    // Each its own.
+    CHECK(s.keep() && s.saveName(Slot::Owner, "Kim") && s.save(Slot::Borrower, kOne, sizeof kOne) && holds(Slot::Owner, kTwo, "Kim", true));
+    CHECK(s.erase(Slot::Borrower) && !size(Slot::Borrower) && holds(Slot::Owner, kTwo, "Kim", true));
+    CHECK(s.erase(Slot::Owner) && !size(Slot::Owner) && s.save(Slot::Owner, kOne, sizeof kOne) && holds(Slot::Owner, kOne, "", false));
+    pairesp::noteErased();
+    CHECK(pairesp::erased() && s.save(Slot::Owner, kOne, sizeof kOne) && !pairesp::erased());
+}
+
+static void station() {
+    using base::Pairs;
+    flash.clear();
+    PairStore s;
+    uint8_t r[Pairs::kStored], one[Pairs::kStored] = {1, 2, 3}, two[Pairs::kStored] = {9, 8, 7};
+    char name[pairing::kOwnerBytes + 1] = "x";
+    exists = false;
+    for (unsigned k = 0; k < Pairs::kPlaces; ++k) CHECK(!s.load(k, r));
+    CHECK(s.loadUse() >= Pairs::kTimers);
+    exists = true;
+    for (unsigned k = 0; k < Pairs::kPlaces; ++k) {
+        one[4] = two[4] = (uint8_t)k;
+        CHECK(!s.load(k, r) && s.save(k, nullptr, 0));   // nothing there to erase
+        CHECK(s.save(k, one, sizeof one) && s.load(k, r) == sizeof r && !memcmp(r, one, sizeof r));
+        for (const char* f : {"open", "get"}) {
+            failOn = f;
+            CHECK(s.load(k, r) == 1);
+        }
+        for (const char* f : {"open", "set", "commit"}) {
+            failOn = f;
+            CHECK(!s.save(k, two, sizeof two));
+        }
+        for (const char* f : {"open", "erase", "commit"}) {
+            failOn = f;
+            CHECK(!s.save(k, nullptr, 0));
+        }
+        failOn = "";
+        CHECK(s.load(k, r) == sizeof r && !memcmp(r, one, sizeof r));
+    }
+    for (unsigned k = 0; k < Pairs::kPlaces; ++k) CHECK(s.load(k, r) == sizeof r && r[4] == k);   // each its own
+    CHECK(s.save(Pairs::kPending, nullptr, 0) && !s.load(Pairs::kPending, r) && s.load(0, r) == sizeof r);
+    CHECK(s.saveUse(5) && s.loadUse() == 5);
+    failOn = "get";
+    CHECK(s.loadUse() >= Pairs::kTimers);
+    failOn = "commit";
+    CHECK(!s.saveUse(3));
+    failOn = "";
+    CHECK(s.loadUse() == 5);
     s.loadOwner(name);
     CHECK(!*name && s.saveOwner("Kim"));
     s.loadOwner(name);

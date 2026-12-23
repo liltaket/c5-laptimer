@@ -1,5 +1,10 @@
-// The base station's side of being paired: the pair it holds, making a new
-// one with a timer (firmware/src/pairing.h), and the channel its radio is on.
+// The base station's side of being paired: the timers it holds, making a pair
+// with a new one (firmware/src/pairing.h), and the channel its radio is on.
+//
+// It holds kTimers at most and follows one of them, the one in use. A timer
+// is its own, or borrowed from another base station's owner; the timer says
+// which (keeper.h). Its own may be lent: it is then only told who has it,
+// until it is taken back.
 //
 // The channels are the timer's (firmware/src/pair_record.h). Everybody's is
 // where unpaired timers are, and where updates run. A pair has one of the
@@ -7,29 +12,37 @@
 // the link then looks on both.
 //
 // Add, in this order: the pair is stored as pending, the timer stores it and
-// says so, then it is this one's pair. If the timer says nothing for
-// kAddForMs the link goes on as before, but the pending pair stays stored:
-// the timer may have it, and then nobody else has its key. It goes only when
-// the timer confirms it, when a new pair with the same timer is added (its
-// owner has seen it show the row, so it had none), or when told to. A base
-// station that starts again asks again by itself.
+// says so, then it is one of this one's and in use. If the timer says nothing
+// for kAddForMs the link goes on as before, but the pending pair stays
+// stored: the timer may have it, and then nobody else has its key. It goes
+// only when the timer confirms it, when a new pair with the same timer is
+// added (its owner has seen it show the row, so it had none), or when told
+// to. A base station that starts again asks again by itself.
 //
 // /api/pair:
 //   GET   {"ok":true,"state":"unpaired|paired|damaged","id":"1A2B3C4D" or null,"khz":2482600,
-//          "owner":"Kim","pending":"1A2B3C4D" or null,"unlocked_s":0,
-//          "step":"idle|finding|exchanging|row|adding|added|forgetting|unlocking|failed","why":null or a text,
-//          "found":[{"id":"1A2B3C4D","rssi":-60,"no":null or a text,"paired":false,"owner":""}],
+//          "owner":"Kim","pending":"1A2B3C4D" or null,"damaged":0,
+//          "step":"idle|finding|exchanging|row|adding|added|taking|forgetting|failed","why":null or a text,
+//          "timers":[{"id":"1A2B3C4D","use":true,"borrowed":false,"owner":"","lent":null or {"to":"Alex","round":false,"age_s":3}}],
+//          "found":[{"id":"1A2B3C4D","rssi":-60,"state":"free|borrow|locked|mine","no":null or a text,"owner":""}],
 //          "row":["red","blue","white","blue"] or null,"left_s":20}
-//         pending: a timer that may have been added; unlocked_s: how long
-//         the timer's own page may install firmware and forget the pair
+//         state, id, khz: of the one in use; damaged: nothing is sent, as the
+//         one in use cannot be read; "damaged":N so many cannot;
+//         owner: this base station's; a timer's owner: a borrowed one's;
+//         lent: as it last said, age_s ago; pending: a timer that may have
+//         been added; a found one's state: without an owner, opened for
+//         somebody to borrow, not opened, or held here already
 //   POST  do=find                  look for timers, kFindMs long; one that is
 //                                  in use with its own base station may be missed
 //         do=blink&id=1A2B3C4D     that one shows a row of colours, and so does the page
 //         do=add                   the rows are the same; or asks the pending one again
-//         do=cancel                nothing of it; &alone=1: also gives up a pending pair
-//         do=forget                both ends forget the pair; &alone=1: this end only
-//         do=unlock                see unlocked_s
-//         do=owner&name=Kim        whose timers these are: anybody who searches sees it
+//         do=cancel                nothing of it, nor of taking it back; &alone=1: also
+//                                  gives up a pending pair
+//         do=use&id=               follow that one
+//         do=take                  the one in use back from whoever borrows it: kTakeMs at most
+//         do=forget                the one in use: both ends forget the pair, a borrowed one is given
+//                                  back; &alone=1[&id=]: this end only; &damaged=1: those that cannot be read
+//         do=owner&name=Kim        whose base station this is: anybody who searches sees it on its timers
 //
 // Nothing of a key is ever in an answer. No Arduino or ESP-IDF here:
 // test/test_pairs.cpp.
@@ -46,23 +59,31 @@ namespace base {
 
 class Pairs {
 public:
-    enum class Slot : uint8_t { Pair, Pending };
+    static constexpr unsigned kTimers = 8;
+    static constexpr unsigned kPending = kTimers;   // the place of one being added
+    static constexpr unsigned kPlaces = kTimers + 1;
+    // The record, whether it is borrowed, and then its owner's name.
+    static constexpr size_t kStored = pairing::kRecordBytes + 1 + pairing::kOwnerBytes;
     class Keep {
     public:
         virtual ~Keep() = default;
-        virtual bool save(Slot slot, const uint8_t* record, size_t n) = 0;   // n = 0: gone
+        // Its size, 0: there is none. Not to be read: any other than kStored.
+        virtual size_t load(unsigned place, uint8_t (&stored)[kStored]) = 0;
+        virtual bool save(unsigned place, const uint8_t* stored, size_t n) = 0;   // n = 0: gone
+        virtual uint8_t loadUse() = 0;   // the place in use, or anything
+        virtual bool saveUse(uint8_t place) = 0;
+        virtual void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) = 0;   // or ""
         virtual bool saveOwner(const char* name) = 0;
     };
     Pairs(Link& link, seal::Random random, Keep& keep) : link_(link), random_(random), keep_(keep), exchange_(random) {}
 
-    // What is stored, at the start; n = 0: nothing; not to be read: anything
-    // else that is no record. owner: the name, or "".
-    void begin(const uint8_t* pair, size_t n, const uint8_t* pending, size_t m, const char* owner, uint32_t nowMs);
+    // Once, at the start: with what is stored.
+    void begin(uint32_t nowMs);
 
     // Pairing has the radio: the link sends nothing.
     bool active() const;
-    // The link may not talk at all: the stored pair cannot be read.
-    bool closed() const { return damaged_; }
+    // The link may not talk at all: what it holds cannot be read.
+    bool closed() const { return !paired() && damaged(); }
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
     void sendDone(uint32_t nowMs) { exchange_.sendDone(nowMs); }
     // True if it was one for this.
@@ -79,6 +100,7 @@ public:
 private:
     using State = pairing::Base::State;
     static constexpr uint32_t kAddForMs = 30000;  // for the timer to confirm
+    static constexpr uint32_t kTakeMs = 60000;    // for a lent one to listen here
     static constexpr uint32_t kOwnerAgainMs = 10000;
     static constexpr uint32_t kListenMs = 3000;   // on each channel: longer than an idle set's poll gap
     // For a timer that does not answer: so many polls where it should be (it
@@ -86,19 +108,27 @@ private:
     // other channel, which it answers if it is there. Sooner while an update
     // moves it.
     static constexpr unsigned kLookPolls = 4, kMovingPolls = 3;
+    static constexpr unsigned kTakePolls = 20;    // one that is lent listens where it should be for a moment only
+    static constexpr unsigned kGonePolls = 10;    // so many lost, and where it answered last says nothing
+    struct Held {
+        enum class Is : uint8_t { Empty, Good, Damaged } is = Is::Empty;
+        bool borrowed = false;
+        pairing::Record record;
+        char owner[pairing::kOwnerBytes + 1] = "";   // a borrowed one's
+        Link::Lent lent;   // of its own, as it last said
+        void clear();
+    };
     Link& link_;
     seal::Random random_;
     Keep& keep_;
     pairing::Base exchange_;
-    pairing::Record have_, pending_;
-    bool paired_ = false, damaged_ = false;
-    bool pendingKept_ = false;    // pending_ is stored: the timer may have it
-    bool pendingBad_ = false;     // something is, but it cannot be read
-    bool adding_ = false;         // and is asked, since addMs_
+    Held held_[kPlaces];          // the last: the pending one. The timer may have it
+    unsigned use_ = kTimers;      // or none
+    bool adding_ = false;         // the pending one is asked, since addMs_
     uint32_t addMs_ = 0;
-    uint8_t asked_ = 0;           // kCmdUnpair or kCmdUnlock, the timer is asked
-    bool unlocked_ = false;
-    uint32_t unlockMs_ = 0;
+    bool forgetting_ = false;     // the timer is asked
+    bool taking_ = false;         // and so, since takeMs_
+    uint32_t takeMs_ = 0;
     char owner_[pairing::kOwnerBytes + 1] = "";
     bool ownerDue_ = false, ownerSent_ = false;   // the timer does not have the name yet; it was told, at ownerMs_
     uint32_t ownerMs_ = 0;
@@ -114,12 +144,23 @@ private:
     bool away_ = false;
     unsigned lookedFrom_ = 0;     // Link::silent() at the last change
     uint32_t khz_ = pairing::khz(0);
+    bool paired() const { return use_ < kTimers; }
+    unsigned damaged() const;
+    unsigned placeOf(uint32_t id) const;   // kTimers: it is not held
+    unsigned emptyPlace() const;           // kTimers: none
+    Held& pending() { return held_[kPending]; }
+    const pairing::Found* foundOf(uint32_t id) const;
     void follow(uint32_t nowMs);
+    void followRole();
+    void followTaking(uint32_t nowMs);
     void add(uint32_t nowMs);
-    void hold(const pairing::Record& r);
-    bool forget();
-    void dropPending();
+    bool save(unsigned place, const Held& h);
+    void use(unsigned place);
+    void useNext();
+    bool drop(unsigned place);
     void tellOwner(uint32_t nowMs);
+    const char* forget(const char* form, uint32_t nowMs);
+    const char* blink(uint32_t id, uint32_t nowMs);
     const char* act(const char* form, const char* hold, uint32_t nowMs);
 };
 

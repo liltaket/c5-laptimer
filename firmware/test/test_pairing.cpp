@@ -42,6 +42,7 @@ struct Gate {   // a timer with its storage
     seal::Pair kept;
     uint8_t channel = 0xFF;
     No no = No::None;
+    uint32_t rowMs = pairing::kRowMs;
     int rows = 0, abandoned = 0, stores = 0;
     float rssi = -50;
     explicit Gate(uint32_t i) : id(i) { start(); }
@@ -50,7 +51,7 @@ struct Gate {   // a timer with its storage
         lorapkt::Packet p;
         if (!lorapkt::decode(d.data(), d.size(), p)) return;
         No why = no != No::None ? no : have ? No::Paired : No::None;
-        switch (end->hear(p, have ? &kept : nullptr, channel, owner, why, now)) {
+        switch (end->hear(p, have ? &kept : nullptr, channel, have, owner, why, rowMs, now)) {
         case Timer::Event::Row: ++rows; break;
         case Timer::Event::Abandoned: ++abandoned; break;
         case Timer::Event::Store:
@@ -146,6 +147,7 @@ static void pairs(unsigned loss, int times) {
     int shown = 0;
     for (int i = 0; i < times; ++i) {
         Gate g(0x10000000u + (uint32_t)i);
+        if (i % 2) g.rowMs = pairing::kRowPageMs;   // opened on its page
         World w;
         w.gates = {&g};
         w.lossPct = loss;
@@ -161,8 +163,8 @@ static void pairs(unsigned loss, int times) {
         ++shown;
         if (w.now - from > worstRow) worstRow = w.now - from;
         CHECK(g.rows == 1 && !g.have && g.end->row() == w.base->row() && samePair(g.end->pair(), w.base->pair()));
-        CHECK(w.base->rowLeftMs(w.now) == pairing::kRowMs);
-        w.run(5000);
+        CHECK(w.base->rowLeftMs(w.now) == g.rowMs && g.end->rowLeftMs(w.now) <= g.rowMs);
+        w.run(i % 2 ? pairing::kRowPageMs - 1000 : 5000);
         from = w.now;
         CHECK(w.base->add(2, w.now));
         CHECK(w.until(Base::State::Added, 60000));
@@ -212,7 +214,7 @@ static void finds(unsigned count) {
             const pairing::Found& f = w.base->at(i);
             CHECK(by.count(f.id));
             if (!by.count(f.id)) continue;
-            CHECK(f.rssi == by[f.id]->rssi && (f.no == No::Round) == (f.id == 106) && (f.no == No::Paired) == (f.id == 103));
+            CHECK(f.rssi == by[f.id]->rssi && (f.no == No::Round) == (f.id == 106) && (f.no == No::Paired) == (f.id == 103) && f.owned == (f.id == 103));
             CHECK(!strcmp(f.owner, by[f.id]->owner));
             CHECK(!i || w.base->at(i - 1).rssi >= f.rssi);
         }
@@ -298,7 +300,7 @@ static void hurried() {
                   : out[2] == lorapkt::kTypePairNo && (out[n - 1] == (uint8_t)No::Busy || out[n - 1] == (uint8_t)No::Soon));
         if (key) ++keys, different.insert(Bytes(out, out + n));
     }
-    CHECK(keys == 12 && (int)different.size() == keys && g.abandoned >= keys - 1 && !g.rows);
+    CHECK(keys == 7 && (int)different.size() == keys && g.abandoned >= keys - 1 && !g.rows);
     // A key that is not the one of the hash; a key that makes the secret known.
     uint8_t zero[32] = {}, hash[64];
     crypto_sha512_ctx ctx;
@@ -318,11 +320,12 @@ static void hurried() {
 static void guesses() {
     for (bool calledOff : {false, true}) {
         Gate g(18);
+        g.rowMs = calledOff ? pairing::kRowMs : pairing::kRowPageMs;
         World w;
         w.gates = {&g};
         int started = 0, told = 0;
         const uint32_t from = w.now;
-        while (w.now - from < 15000 + pairing::kRowMs) {   // as long as a page tries and shows its row
+        while (w.now - from < 15000 + g.rowMs) {   // as long as a page tries and shows its row
             const int rows = g.rows;
             w.base->start(18, w.now);
             if (calledOff) {
@@ -405,14 +408,17 @@ static void refused() {
     g.storeFails = false;
     CHECK(w.until(Base::State::Added, 10000) && g.have && g.channel == 3);
     // Nobody presses anything: the page's row ends first, then the timer's.
-    Gate h(12);
-    w.gates = {&h};
-    w.base->start(12, w.now);
-    CHECK(w.until(Base::State::Row, 3000));
-    CHECK(w.until(Base::State::Failed, pairing::kRowMs + 10) && w.base->why() == Base::Why::Late && h.end->busy());
-    w.run(pairing::kAddMs);
-    CHECK(!h.end->busy() && !h.have && h.abandoned == 1);
-    CHECK(!w.base->add(1, w.now) && w.base->state() == Base::State::Failed);   // no row, no Add
+    for (uint32_t rowMs : {pairing::kRowMs, pairing::kRowPageMs}) {
+        Gate h(12);
+        h.rowMs = rowMs;
+        w.gates = {&h};
+        w.base->start(12, w.now);
+        CHECK(w.until(Base::State::Row, 3000));
+        CHECK(w.until(Base::State::Failed, rowMs + 10) && w.base->why() == Base::Why::Late && h.end->busy());
+        w.run(pairing::kAddMoreMs);
+        CHECK(!h.end->busy() && !h.have && h.abandoned == 1);
+        CHECK(!w.base->add(1, w.now) && w.base->state() == Base::State::Failed);   // no row, no Add
+    }
     CHECK(!Base(random).add(1, w.now));
 }
 

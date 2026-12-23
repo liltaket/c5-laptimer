@@ -100,9 +100,9 @@ the computer an address; it stops as soon as another DHCP server answers
 | `http://<address>/` | web GUI |
 | `http://<address>/status` | firmware, network, LapRF client, battery, GPS and scan state |
 | `http://<address>/api/hw` | the board's peripherals as JSON (the web GUI's System view) |
-| `http://<address>/api/pair` | the base station this timer is paired with: whether there is one, its owner's name, forgetting it (see [Pairing](../basestation/README.md#pairing)) |
+| `http://<address>/api/pair` | whose this timer is and who borrows it, opening it for a base station, keeping or removing its owner (see [Pairing](../basestation/README.md#pairing)) |
 | `http://<address>/log` | the log of this run and the ones before, crashes included |
-| `http://<address>/update` | firmware update; a paired timer takes one only while its base station has unlocked it |
+| `http://<address>/update` | firmware update |
 | TCP port 5403 | LapRF, one client at a time (LiveTime) |
 
 The battery shows as `timer.power` in `/api/state`, and the GPS in short as

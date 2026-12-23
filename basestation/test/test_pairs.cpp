@@ -29,25 +29,50 @@ static void random(uint8_t* out, size_t n) {
     while (n--) *out++ = (uint8_t)(rnd() >> 13);
 }
 
+using pairing::Slot;
 struct TimerStore : pairing::Store {
-    Bytes record;
-    std::string owner;
+    struct Place {
+        Bytes record;
+        std::string name;
+        bool kept = false;
+        pairing::Keeper::Stored stored() const { return {record.data(), record.size(), name.c_str(), kept}; }
+    } places[pairing::kSlots];
+    Bytes& record = places[0].record;
+    std::string& owner = places[0].name;
+    Place& guest = places[1];
     bool full = false;
-    bool save(const uint8_t* r, size_t n) override { return full ? false : (record.assign(r, r + n), owner.clear(), true); }
-    bool saveOwner(const char* name) override { return full ? false : (owner = name, true); }
-    bool erase() override { return full ? false : (record.clear(), owner.clear(), true); }
-};
-struct BaseStore : base::Pairs::Keep {
-    Bytes pair, pending;
-    std::string owner;
-    bool full = false;
-    bool saveOwner(const char* name) override { return full ? false : (owner = name, true); }
-    bool save(base::Pairs::Slot s, const uint8_t* r, size_t n) override {
+    bool save(Slot s, const uint8_t* r, size_t n) override {
         if (full) return false;
-        (s == base::Pairs::Slot::Pair ? pair : pending).assign(r, r + n);
+        places[(int)s] = Place();
+        places[(int)s].record.assign(r, r + n);
         return true;
     }
+    bool saveName(Slot s, const char* name) override { return full ? false : (places[(int)s].name = name, true); }
+    bool keep() override { return full ? false : (places[0].kept = true); }
+    bool erase(Slot s) override { return full ? false : (places[(int)s] = Place(), true); }
 };
+struct BaseStore : base::Pairs::Keep {
+    using Pairs = base::Pairs;
+    Bytes places[Pairs::kPlaces];
+    Bytes &pair = places[0], &pending = places[Pairs::kPending];
+    std::string owner;
+    uint8_t use = 0xFF;
+    bool full = false;
+    size_t load(unsigned at, uint8_t (&out)[Pairs::kStored]) override {
+        const size_t n = places[at].size();
+        if (n) memcpy(out, places[at].data(), n < sizeof out ? n : sizeof out);
+        return n;
+    }
+    bool save(unsigned at, const uint8_t* r, size_t n) override { return full ? false : (places[at].assign(r, r + n), true); }
+    uint8_t loadUse() override { return use; }
+    bool saveUse(uint8_t at) override { return full ? false : (use = at, true); }
+    void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) override { snprintf(name, sizeof name, "%s", owner.c_str()); }
+    bool saveOwner(const char* name) override { return full ? false : (owner = name, true); }
+};
+// The same pair at both ends.
+static bool same(const Bytes& base, const Bytes& timer) {
+    return base.size() == base::Pairs::kStored && !timer.empty() && !memcmp(base.data(), timer.data(), timer.size());
+}
 
 struct Timer {   // as lora.cpp has it
     uint32_t id;
@@ -65,24 +90,27 @@ struct Timer {   // as lora.cpp has it
         station.reset(new gate::Station(gate::kDefaultNet, ++boot));
         keeper.reset(new pairing::Keeper(id, gate::kDefaultNet, random, store));
         // nowMs goes on over a start here: no exchange waits for it.
-        keeper->begin(store.record.data(), store.record.size(), store.owner.c_str(), true);
-        keeper->plug(pairing::Plug::Other, now);
+        keeper->begin(store.places[0].stored(), store.places[1].stored());
         state.slotsCurrent = true;
         deafUntil = now + 300;
-        khz = pairing::khz(keeper->channel(updating));
+        khz = pairing::khz(keeper->channel(updating, now));
     }
     // What it says at once; tick() has the rest.
     Bytes hears(const Bytes& air, uint32_t now) {
         uint8_t plain[sx::kMaxPayload], out[sx::kMaxPayload], over[sx::kMaxPayload];
         size_t m;
-        switch (keeper->open(air.data(), air.size(), plain, &m, no, updating, now)) {
-        case pairing::Keeper::Got::Send: return Bytes(plain, plain + m);
-        case pairing::Keeper::Got::Packet: break;
-        case pairing::Keeper::Got::Nothing: return Bytes();
-        }
+        const pairing::Keeper::Got got = keeper->open(air.data(), air.size(), plain, &m, no, updating, now);
+        if (got == pairing::Keeper::Got::Send) return Bytes(plain, plain + m);
         lorapkt::Packet pkt;
         gate::Poll q;
-        if (!lorapkt::decode(plain, m, pkt) || !gate::decodePoll(pkt, q) || q.net != station->net()) return Bytes();
+        if (got == pairing::Keeper::Got::Nothing || !lorapkt::decode(plain, m, pkt) || !gate::decodePoll(pkt, q) || q.net != station->net())
+            return Bytes();
+        if (got == pairing::Keeper::Got::Call && !(q.cmd == gate::kCmdTake && keeper->takeBack())) {
+            const uint8_t round = no == pairing::No::Round ? gate::kRaceRunning : gate::kRaceStopped;
+            size_t n = gate::encodeLent(q.net, boot, round, keeper->borrower(), 0, out, sizeof out);
+            n = keeper->close(out, n, over, sizeof over);
+            return Bytes(over, over + n);
+        }
         state.nowMs = now;
         if (station->accept(q)) {
             bool carried = true;
@@ -90,8 +118,7 @@ struct Timer {   // as lora.cpp has it
             if (q.cmd == gate::kCmdUnpair) {
                 carried = no != pairing::No::Round && !updating && keeper->leave(now);
             }
-            if (q.cmd == gate::kCmdUnlock && !(carried = !updating)) {} else if (q.cmd == gate::kCmdUnlock) keeper->unlock(now);
-            if (q.cmd == gate::kCmdOwner) carried = keeper->setOwner(std::string((const char*)q.args, q.argLen).c_str());
+            if (q.cmd == gate::kCmdOwner) carried = keeper->setName(std::string((const char*)q.args, q.argLen).c_str());
             if (carried) station->done(q);
         }
         size_t n = station->reply(q, state, 0, out, sizeof out);
@@ -102,7 +129,7 @@ struct Timer {   // as lora.cpp has it
         if (sending) return Bytes();
         uint8_t out[sx::kMaxPayload];
         const size_t n = keeper->send(now, out, sizeof out);
-        if (!n && !keeper->waits()) khz = pairing::khz(keeper->channel(updating));
+        if (!n && !keeper->waits()) khz = pairing::khz(keeper->channel(updating, now));
         return Bytes(out, out + n);
     }
 };
@@ -119,7 +146,7 @@ struct Set {   // a base station, as its main.cpp has it
         link.reset(new base::Link);
         link->setRun(rnd() | 1);
         pairs.reset(new base::Pairs(*link, random, store));
-        pairs->begin(store.pair.data(), store.pair.size(), store.pending.data(), store.pending.size(), store.owner.c_str(), now);
+        pairs->begin(now);
         sending = false;
     }
 };
@@ -206,10 +233,10 @@ struct World {
         CHECK(status == want && len);
         if (status != want) printf("  %s %s: %d %s\n", method, form.c_str(), status, r.c_str());
         // Nothing of a key, in hex or as bytes.
-        for (const Bytes* b : {&s.store.pair, &s.store.pending})
-            for (size_t i = 8; i + 4 < b->size(); ++i) {
+        for (const Bytes& b : s.store.places)
+            for (size_t i = 8; i + 4 < b.size() && i + 4 < pairing::kRecordBytes; ++i) {
                 char hex[9];
-                snprintf(hex, sizeof hex, "%02X%02X%02X%02X", (*b)[i], (*b)[i + 1], (*b)[i + 2], (*b)[i + 3]);
+                snprintf(hex, sizeof hex, "%02X%02X%02X%02X", b[i], b[i + 1], b[i + 2], b[i + 3]);
                 CHECK(r.find(hex) == std::string::npos);
             }
         return r;
@@ -236,20 +263,37 @@ struct World {
     }
     bool pair(Set& s, Timer& t) {
         char id[40];
-        snprintf(id, sizeof id, "{\"id\":\"%08lX\"", (unsigned long)t.id);
+        snprintf(id, sizeof id, "{\"id\":\"%08lX\",\"rssi\"", (unsigned long)t.id);
         post(s, "do=find");
-        if (!until(s, id, 20000)) return false;
+        if (!until(s, id, 20000)) return printf("not found: %s\n", get(s).c_str()), false;
         snprintf(id, sizeof id, "do=blink&id=%08lX", (unsigned long)t.id);
         post(s, id);
-        if (!until(s, "\"step\":\"row\"", 16000)) return false;
+        if (!until(s, "\"step\":\"row\"", 16000)) return printf("no row: %s\n", get(s).c_str()), false;
         char row[pairing::kRowText];
         pairing::text(t.keeper->row(), row);
         CHECK(get(s).find(std::string("\"row\":") + row) != std::string::npos && t.keeper->look(now) == pairing::Keeper::Look::Row);
         post(s, "do=add");
         return until(s, "\"step\":\"added\"", 40000);
     }
+    // Opened on its page, and paired with that one.
+    bool lend(Timer& t, Set& to) {
+        t.keeper->openUp(now);
+        return pair(to, t) && linked(to, t, 20000) && t.keeper->lent();
+    }
 };
 static bool has(const std::string& s, const char* what) { return s.find(what) != std::string::npos; }
+
+// What a base station stores of a timer that is not there.
+static Bytes stored(uint32_t id) {
+    pairing::Record gone;
+    gone.id = id, gone.channel = 1;
+    random(gone.pair.key, sizeof gone.pair.key);
+    uint8_t raw[pairing::kRecordBytes];
+    pairing::write(gone, raw);
+    Bytes b(raw, raw + sizeof raw);
+    b.resize(base::Pairs::kStored);
+    return b;
+}
 
 // Found, compared, added, linked, forgotten.
 static void whole(unsigned loss) {
@@ -258,23 +302,27 @@ static void whole(unsigned loss) {
     w.timers = {&t, &other};
     w.lossPct = loss;
     Set& s = w.add();
-    CHECK(has(w.get(s), "\"state\":\"unpaired\",\"id\":null,\"khz\":2482000,\"owner\":\"\",\"pending\":null,\"unlocked_s\":0,\"step\":\"idle\",\"why\":null,\"found\":[],\"row\":null"));
+    CHECK(has(w.get(s), "\"state\":\"unpaired\",\"id\":null,\"khz\":2482000,\"owner\":\"\",\"pending\":null,\"damaged\":0,\"step\":\"idle\",\"why\":null,\"timers\":[],\"found\":[],\"row\":null"));
     w.timers = {&t};
     CHECK(w.linked(s, t, 20000));   // unpaired, as before
     w.timers = {&t, &other};
     CHECK(w.pair(s, t));
-    CHECK(has(w.get(s), "\"state\":\"paired\",\"id\":\"00000007\"") && t.keeper->is() == pairing::Keeper::Is::Paired);
-    CHECK(s.store.pending.empty() && s.store.pair == t.store.record);
+    CHECK(has(w.get(s), "\"state\":\"paired\",\"id\":\"00000007\"") && t.keeper->is() == pairing::Keeper::Is::Owned);
+    CHECK(has(w.get(s), "\"timers\":[{\"id\":\"00000007\",\"use\":true,\"borrowed\":false,\"owner\":\"\",\"lent\":null}]"));
+    CHECK(s.store.pending.empty() && same(s.store.pair, t.store.record) && s.store.use == 0);
     CHECK(w.linked(s, t, 20000) && s.khz != 2482000 && t.khz == s.khz);
     int carried = 0;
     for (uint8_t i = 0; i < 10; ++i) carried += w.carries(s, t, (uint8_t)(10 + i));
-    CHECK(carried >= (loss ? 9 : 10) && other.done.empty() && other.keeper->is() == pairing::Keeper::Is::Unpaired);
+    CHECK(carried >= (loss ? 9 : 10) && other.done.empty() && other.keeper->is() == pairing::Keeper::Is::Unowned);
     // Not while something speaks against it.
     s.hold = "a race is on";
-    for (const char* f : {"do=find", "do=blink&id=00000008", "do=forget"}) w.post(s, f, 400);
+    for (const char* f : {"do=find", "do=blink&id=00000008", "do=forget", "do=take", "do=use&id=00000007"}) w.post(s, f, 400);
     s.hold = nullptr;
-    for (const char* f : {"do=add", "do=blink", "do=blink&id=8", "do=blink&id=0000000G", "", "do=x", "do=owner", "do=owner&name=a\"b"}) w.post(s, f, 400);
-    CHECK(has(w.api(s, "POST", "do=blink&id=00000008", 400), "forget that one first"));
+    for (const char* f : {"do=add", "do=blink", "do=blink&id=8", "do=blink&id=0000000G", "", "do=x", "do=owner", "do=owner&name=a\"b", "do=unlock", "do=use", "do=use&id=00000008",
+                          "do=forget&alone=1&id=00000008"}) w.post(s, f, 400);
+    CHECK(has(w.api(s, "POST", "do=blink&id=00000007", 400), "this base station has it already"));
+    w.post(s, "do=use&id=00000007");   // it is
+    CHECK(s.link->linkUp(w.now) || loss);
     // The owner's name reaches the timer, also after a start of either end.
     w.post(s, "do=owner&name=Kim");
     for (uint32_t end = w.now + 30000; w.now < end && t.store.owner != "Kim";) w.step();
@@ -283,10 +331,7 @@ static void whole(unsigned loss) {
     t.start(w.now), s.start(w.now);
     for (uint32_t end = w.now + 60000; w.now < end && t.store.owner != "Kim";) w.step();
     CHECK(t.store.owner == "Kim" && has(w.get(s), "\"owner\":\"Kim\""));
-    // Unlocked for somebody with a cable, for a while.
-    CHECK(w.linked(s, t, 20000) && !t.keeper->cableMay(w.now));
-    for (int i = 0; i < 4 && !t.keeper->cableMay(w.now); ++i) w.post(s, "do=unlock"), w.run(7000);
-    CHECK(t.keeper->cableMay(w.now) && (loss || !has(w.get(s), "\"unlocked_s\":0,")));
+    CHECK(w.linked(s, t, 20000));
     // In a round at the timer only: not forgotten, and said so.
     t.no = pairing::No::Round;
     w.post(s, "do=forget");
@@ -295,7 +340,7 @@ static void whole(unsigned loss) {
     t.no = pairing::No::None;
     for (int i = 0; i < 4 && has(w.get(s), "\"state\":\"paired\""); ++i) w.post(s, "do=forget"), w.run(pairing::kLeaveMs + 1000);
     CHECK(has(w.get(s), "\"state\":\"unpaired\"") && s.store.pair.empty());
-    CHECK(t.keeper->is() == pairing::Keeper::Is::Unpaired && t.store.record.empty());
+    CHECK(t.keeper->is() == pairing::Keeper::Is::Unowned && t.store.record.empty());
     w.timers = {&t};
     CHECK(w.linked(s, t, 20000) && s.khz == 2482000);
 }
@@ -319,8 +364,8 @@ static void tryAgain() {
     CHECK(w.pair(s, t) && w.linked(s, t, 20000));
 }
 
-// Forget or Unlock reaches a timer in update mode: neither is done, and the
-// base station keeps the only key.
+// Forget reaches a timer in update mode: it is not done, and the base station
+// keeps the only key.
 static void inUpdateMode() {
     Timer t(7);
     World w;
@@ -330,12 +375,10 @@ static void inUpdateMode() {
     t.updating = true;
     CHECK(w.linked(s, t, 20000));
     w.run(5000);
-    for (const char* what : {"do=forget", "do=unlock"}) {
-        w.post(s, what);
-        CHECK(w.until(s, "\"step\":\"failed\"", 12000));
-        CHECK(has(w.get(s), "\"state\":\"paired\"") && has(w.get(s), "\"unlocked_s\":0,") && !s.store.pair.empty());
-        CHECK(t.keeper->is() == pairing::Keeper::Is::Paired && !t.store.record.empty());
-    }
+    w.post(s, "do=forget");
+    CHECK(w.until(s, "\"step\":\"failed\"", 12000));
+    CHECK(has(w.get(s), "\"state\":\"paired\"") && !s.store.pair.empty());
+    CHECK(t.keeper->is() == pairing::Keeper::Is::Owned && !t.store.record.empty());
     // Its storage refuses: the same.
     t.updating = false;
     w.run(20000);
@@ -414,8 +457,8 @@ static void restarts() {
         if (i % 3) t.start(w.now);
         const uint32_t from = w.now;
         while (!s.store.pending.empty() && w.now - from < 40000) w.step();
-        if (t.keeper->is() == pairing::Keeper::Is::Paired) {
-            CHECK(w.linked(s, t, 40000) && s.store.pair == t.store.record && s.store.pending.empty());
+        if (t.keeper->is() == pairing::Keeper::Is::Owned) {
+            CHECK(w.linked(s, t, 40000) && same(s.store.pair, t.store.record) && s.store.pending.empty());
             if (w.now - from > worst) worst = w.now - from;
         } else {
             ++again;
@@ -476,7 +519,7 @@ static void neighbours() {
     CHECK(w.linked(a, t, 20000) && w.linked(b, u, 20000));
     CHECK(w.carries(a, t, 50) && w.carries(b, u, 60) && !t.done.count(60) && !u.done.count(50));
     CHECK(t.store.owner == "Kim");
-    const std::string kims = "{\"id\":\"00000007\",\"rssi\":-60,\"no\":\"it has an owner\",\"paired\":true,\"owner\":\"Kim\"}";
+    const std::string kims = "{\"id\":\"00000007\",\"rssi\":-60,\"state\":\"locked\",\"no\":\"it has an owner: they can open it for you on its own page\",\"owner\":\"Kim\"}";
     w.run(62000);   // a link in use leaves no room for a search
     w.post(b, "do=find");
     CHECK(w.until(b, kims.c_str(), pairing::kFindMs));
@@ -508,19 +551,19 @@ static void doneLost() {
     w.run(2000);
     CHECK(!t.store.record.empty() && has(w.get(s), "\"step\":\"adding\""));
     w.post(s, "do=cancel");
-    CHECK(has(w.get(s), "\"pending\":\"00000007\"") && s.store.pending == t.store.record);
+    CHECK(has(w.get(s), "\"pending\":\"00000007\"") && same(s.store.pending, t.store.record));
     CHECK(has(w.api(s, "POST", "do=blink&id=00000008", 400), "add it again or give it up first"));
     w.post(s, "do=find");
     w.run(3000);
     w.post(s, "do=cancel");
-    CHECK(s.store.pending == t.store.record);
+    CHECK(same(s.store.pending, t.store.record));
     t.deafUntil = 0;
     w.post(s, "do=add");
     CHECK(w.until(s, "\"step\":\"added\"", 20000) && w.linked(s, t, 20000) && s.store.pending.empty());
-    CHECK(s.store.pair == t.store.record);
+    CHECK(same(s.store.pair, t.store.record));
     // Nobody there: it ends by itself, still kept, until given up.
     Set& r = w.add();
-    r.store.pending = Bytes(t.store.record);
+    r.store.pending = s.store.pair;
     r.store.pending[1] ^= 1;   // damaged: said, and in nobody's way
     r.start(w.now);
     CHECK(has(w.get(r), "\"pending\":null") && has(w.get(r), "\"step\":\"failed\",\"why\":\"a timer was being added, but its pair cannot be read"));
@@ -529,11 +572,7 @@ static void doneLost() {
     r.store.full = false;
     w.post(r, "do=cancel&alone=1");
     CHECK(has(w.get(r), "\"step\":\"idle\"") && r.store.pending.empty());
-    pairing::Record gone;
-    gone.id = 0x99, gone.channel = 1;
-    uint8_t raw[pairing::kRecordBytes];
-    pairing::write(gone, raw);
-    r.store.pending.assign(raw, raw + sizeof raw);
+    r.store.pending = stored(0x99);
     r.start(w.now);
     CHECK(has(w.get(r), "\"step\":\"adding\"") && w.until(r, "\"step\":\"failed\",\"why\":\"the timer did not confirm it\"", 32000));
     CHECK(has(w.get(r), "\"pending\":\"00000099\""));
@@ -552,9 +591,9 @@ static void storage() {
     CHECK(w.until(s, "\"step\":\"row\"", 16000));
     w.post(s, "do=add");
     CHECK(w.until(s, "\"step\":\"failed\",\"why\":\"the base station could not store the pair\"", 12000));
-    CHECK(t.keeper->is() == pairing::Keeper::Is::Unpaired && has(w.get(s), "\"state\":\"unpaired\""));
+    CHECK(t.keeper->is() == pairing::Keeper::Is::Unowned && has(w.get(s), "\"state\":\"unpaired\""));
     s.store.full = false;
-    w.run(pairing::kAddMs);
+    w.run(pairing::kRowMs + pairing::kAddMoreMs);
     CHECK(w.pair(s, t));
     // The timer's: said while it goes on asking.
     Timer u(9);
@@ -570,7 +609,7 @@ static void storage() {
     v.post(r, "do=cancel&alone=1");
     CHECK(has(v.get(r), "\"step\":\"idle\"") && r.store.pending.empty());
     // A pair that cannot be read: nobody is talked to until it is forgotten.
-    for (size_t i = 0; i < s.store.pair.size(); i += 5) {
+    for (size_t i = 0; i < pairing::kRecordBytes; i += 5) {
         const Bytes good = s.store.pair;
         s.store.pair[i] ^= 1;
         s.start(w.now);
@@ -578,8 +617,187 @@ static void storage() {
         CHECK(has(w.get(s), "\"state\":\"damaged\"") && s.pairs->closed() && !s.link->boot());
         s.store.pair = good;
     }
-    w.post(s, "do=forget");
+    w.post(s, "do=forget", 400);
+    CHECK(has(w.get(s), "\"id\":null") && has(w.get(s), "\"damaged\":1,") && has(w.get(s), "\"timers\":[]"));
+    w.post(s, "do=forget&damaged=1");
     CHECK(has(w.get(s), "\"state\":\"unpaired\"") && s.store.pair.empty() && !s.pairs->closed());
+    // Another one is not taken for it by itself, but can be, and is after it.
+    s.store.places[2] = Bytes(9, 1), s.store.places[4] = stored(0x44), s.store.use = 2;
+    s.start(w.now);
+    CHECK(has(w.get(s), "\"state\":\"damaged\"") && s.pairs->closed() && has(w.get(s), "{\"id\":\"00000044\",\"use\":false"));
+    w.post(s, "do=use&id=00000044");
+    CHECK(has(w.get(s), "\"state\":\"paired\",\"id\":\"00000044\"") && !s.pairs->closed() && s.store.use == 4);
+    s.store.use = 2, s.start(w.now);
+    w.post(s, "do=forget&damaged=1");
+    CHECK(has(w.get(s), "\"state\":\"paired\",\"id\":\"00000044\"") && s.store.places[2].empty() && s.store.use == 4);
+    s.store.use = 0xFF, s.start(w.now);   // which one is not known: the first
+    CHECK(has(w.get(s), "\"id\":\"00000044\",\"khz\""));
+}
+
+// Lent on the timer's page, used, and taken back or given back: whichever, it
+// ends as its owner's, and nobody else ever has it without that page.
+static void loans(unsigned loss) {
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    w.lossPct = loss;
+    Set& a = w.add();
+    CHECK(w.pair(a, t) && w.linked(a, t, 20000));
+    Set& b = w.add();
+    w.post(a, "do=owner&name=Kim"), w.post(b, "do=owner&name=Alex");
+    for (uint32_t end = w.now + 30000; w.now < end && t.store.owner != "Kim";) w.step();
+    uint32_t worstTold = 0, worstTaken = 0;
+    for (int i = 0; i < 6; ++i) {
+        CHECK(w.linked(a, t, 30000) && !a.link->borrowed());
+        w.run(62000);   // its owner's link is idle by then
+        t.keeper->openUp(w.now);
+        w.post(b, "do=find");
+        CHECK(w.until(b, "\"state\":\"borrow\",\"no\":null,\"owner\":\"Kim\"}", 30000));
+        CHECK(w.pair(b, t) && t.keeper->lent() && w.linked(b, t, 30000));
+        CHECK(has(w.get(b), "\"borrowed\":true,\"owner\":\"Kim\",\"lent\":null") && b.link->borrowed());
+        CHECK(w.carries(b, t, (uint8_t)(10 + i)) || loss);
+        const uint32_t told = w.now;
+        CHECK(w.until(a, "\"lent\":{\"to\":", 120000) && !a.link->linkUp(w.now) && !a.link->boot());
+        if (w.now - told > worstTold) worstTold = w.now - told;
+        CHECK(w.until(a, "\"lent\":{\"to\":\"Alex\",\"round\":false", 60000));
+        // Its owner can do nothing with it meanwhile but take it back.
+        char out[200];
+        size_t len;
+        CHECK(a.link->api("POST", "/api/cmd", "cmd=stop", w.now, out, sizeof out, &len) == 400 && strstr(out, "lent"));
+        CHECK(has(w.api(a, "POST", "do=forget", 400), "take it back first") && has(w.api(b, "POST", "do=take", 400), "borrowed"));
+        t.no = i % 2 ? pairing::No::Round : pairing::No::None;
+        if (i % 2) CHECK(w.until(a, "\"round\":true", 120000));
+        if (i % 3 == 2) {   // given back
+            t.no = pairing::No::None;
+            for (int k = 0; k < 4 && has(w.get(b), "\"state\":\"paired\""); ++k) w.post(b, "do=forget"), w.run(pairing::kLeaveMs + 1000);
+            if (!w.linked(a, t, 30000)) printf("now %u lent %d khz %u %u silent %u\n a %s\n b %s\n", w.now, t.keeper->lent(), t.khz, a.khz, a.link->silent(), w.get(a).c_str(), w.get(b).c_str());
+        } else {
+            w.run(rnd() % 12000);
+            w.post(a, "do=take");
+            CHECK(has(w.get(a), "\"step\":\"taking\""));
+            const uint32_t from = w.now;
+            CHECK(w.linked(a, t, 60000));
+            if (w.now - from > worstTaken) worstTaken = w.now - from;
+            CHECK(has(w.get(a), "\"step\":\"idle\""));
+            w.post(b, "do=forget&alone=1");
+        }
+        CHECK(!t.keeper->lent() && t.store.guest.record.empty() && has(w.get(a), "\"lent\":null") && has(w.get(b), "\"state\":\"unpaired\""));
+        t.no = pairing::No::None;
+        CHECK(w.carries(a, t, (uint8_t)(30 + i)) || loss);
+    }
+    printf("  lent, %u %% lost: its owner hears of it within %lu ms, has it back within %lu ms\n", loss, (unsigned long)worstTold, (unsigned long)worstTaken);
+    // The borrower's radio alone: not once it is taken back, nor after a start.
+    CHECK(w.lend(t, b));
+    w.post(a, "do=take");
+    CHECK(w.linked(a, t, 60000));
+    const int before = t.done[99];
+    const uint8_t cmd[7] = {0, 1, 0x1A, 99, 0x84, 0x03, 255};
+    b.link->command(gate::kCmdSetSlot, cmd, sizeof cmd, w.now, true);
+    b.start(w.now);
+    w.run(20000);
+    CHECK(t.done[99] == before);
+    CHECK(!b.link->linkUp(w.now));
+    CHECK(a.link->linkUp(w.now));
+    CHECK(has(w.get(b), "\"borrowed\":true"));   // it does not know why: the page says it may have been taken back
+}
+
+// A timer out of reach, one that cannot store it, and Cancel.
+static void takingFails() {
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    Set& a = w.add();
+    CHECK(w.pair(a, t));
+    Set& b = w.add();
+    CHECK(w.lend(t, b) && w.until(a, "\"lent\":{", 120000));
+    t.store.full = true;
+    w.post(a, "do=take");
+    CHECK(w.until(a, "\"step\":\"failed\",\"why\":\"the timer could not end the loan\"", 62000) && t.keeper->lent());
+    w.run(1000);
+    t.store.full = false;
+    w.post(a, "do=take");
+    w.post(a, "do=find", 400);
+    w.post(a, "do=cancel");
+    CHECK(has(w.get(a), "\"step\":\"idle\"") && !a.link->taking());
+    w.run(30000);
+    CHECK(t.keeper->lent());
+    w.timers.clear();
+    w.run(61000);
+    w.post(a, "do=take");
+    CHECK(w.until(a, "\"step\":\"failed\",\"why\":\"the timer does not answer", 62000));
+    CHECK(has(w.get(a), "\"lent\":{\"to\""));   // as it last said
+    w.timers = {&t};
+    w.run(5000);
+    CHECK(t.keeper->lent());   // and is not taken back later
+}
+
+// Several timers on one base station: one is in use, and of the others
+// nothing is left on the page, also when they are at the same start.
+static void several() {
+    Timer t(7), u(8);
+    World w;
+    w.timers = {&t, &u};
+    Set& s = w.add();
+    CHECK(w.pair(s, t) && w.linked(s, t, 20000) && w.carries(s, t, 40));
+    t.boot = u.boot = 500;
+    t.start(w.now), u.start(w.now);
+    CHECK(w.linked(s, t, 30000));
+    w.run(62000);
+    CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.store.use == 1 && t.store.record != u.store.record);
+    CHECK(has(w.get(s), "\"id\":\"00000008\"") && has(w.get(s), "{\"id\":\"00000007\",\"use\":false") && has(w.get(s), "{\"id\":\"00000008\",\"use\":true"));
+    CHECK(w.carries(s, u, 41) && !t.done.count(41));
+    char out[8192];
+    size_t len;
+    const auto state = [&] { return s.link->api("GET", "/api/state", "", w.now, out, sizeof out, &len), std::string(out, len); };
+    for (int i = 0; i < 6; ++i) {
+        Timer& next = i % 2 ? u : t;
+        w.run(3000);
+        CHECK(has(state(), "\"slots\":["));
+        w.post(s, i % 2 ? "do=use&id=00000008" : "do=use&id=00000007");
+        CHECK(has(state(), "\"timer\":null") && has(state(), "\"slots\":null") && has(state(), "\"race\":null") && !s.link->linkUp(w.now) &&
+              !s.link->otaKnown());
+        CHECK(w.linked(s, next, 10000) && w.carries(s, next, (uint8_t)(50 + i)));
+        if (i != 2) continue;
+        s.start(w.now);   // it stays the one in use
+        CHECK(w.linked(s, next, 20000));
+    }
+    CHECK(has(w.api(s, "POST", "do=forget&id=00000007", 400), "use it first"));
+    w.post(s, "do=forget");
+    for (uint32_t end = w.now + 20000; w.now < end && !u.store.record.empty();) w.step();
+    w.run(500);
+    CHECK(has(w.get(s), "\"id\":\"00000007\",\"khz\"") && !has(w.get(s), "{\"id\":\"00000008\"") && w.linked(s, t, 20000) && s.store.use == 0);
+    // Full.
+    for (unsigned k = 1; k < base::Pairs::kTimers; ++k) s.store.places[k] = stored(0x100 + k);
+    s.start(w.now);
+    CHECK(w.linked(s, t, 20000));
+    CHECK(has(w.api(s, "POST", "do=blink&id=00000008", 400), "eight timers"));
+    std::string all = w.get(s);
+    CHECK(has(all, "00000107") && all.size() < 2000);
+    w.post(s, "do=forget&alone=1&id=00000103");
+    CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.store.use == 3);
+    // Its own, forgotten by the timer: to be paired anew in the same place.
+    t.keeper->remove();
+    w.post(s, "do=use&id=00000007");
+    w.run(62000);
+    CHECK(w.pair(s, t) && w.linked(s, t, 20000) && s.store.use == 0 && same(s.store.pair, t.store.record));
+}
+
+// The timer's owner is removed on its page while it is lent out by them, and
+// the borrower comes to own it: its base station learns that.
+static void roles() {
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    Set& a = w.add();
+    CHECK(w.pair(a, t));
+    Set& b = w.add();
+    CHECK(w.lend(t, b) && has(w.get(b), "\"borrowed\":true"));
+    b.store.pair[pairing::kRecordBytes] = 0;   // wrong here: the timer knows better
+    b.start(w.now);
+    CHECK(!has(w.get(b), "\"borrowed\":true") && w.linked(b, t, 20000) && w.until(b, "\"borrowed\":true", 1000) && b.store.pair[pairing::kRecordBytes] == 1);
+    CHECK(t.keeper->remove() && t.keeper->is() == pairing::Keeper::Is::Unowned);
+    w.run(20000);
+    CHECK(w.pair(b, t) && w.linked(b, t, 20000) && has(w.get(b), "\"borrowed\":false") && t.keeper->is() == pairing::Keeper::Is::Owned && !t.keeper->lent());
 }
 
 int main() {
@@ -594,6 +812,11 @@ int main() {
     neighbours();
     doneLost();
     storage();
+    loans(0);
+    loans(15);
+    takingFails();
+    several();
+    roles();
     printf("test_pairs: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

@@ -165,6 +165,7 @@ private:
     static constexpr unsigned kGonePolls = 3;
     bool gone_ = false;          // Step::Restart: silent since it was told to
     uint16_t updateBoot_ = 0;    // the timer's boot in update mode
+    unsigned timerNo_ = 0;       // Link::timerNo() of all that follows
     uint16_t peekedBoot_ = 0;    // peekTimer: the timer's boot asked about, when, how often
     uint32_t peekMs_ = 0;
     unsigned peeks_ = 0;

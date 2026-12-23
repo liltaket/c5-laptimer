@@ -10,6 +10,7 @@ namespace pairing {
 namespace {
 
 constexpr size_t kId = 4, kKey = 32, kTag = 8;
+constexpr uint8_t kOwned = 0x80;   // beside the No in kTypePairHere
 constexpr uint32_t kReplyMs = 8;   // the base station's modem listens again
 
 uint32_t get32(const uint8_t* p) { return p[0] | p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -23,9 +24,10 @@ void hashOf(const uint8_t (&key)[kKey], uint8_t (&out)[kKey]) {
     memcpy(out, whole, sizeof out);
 }
 
-// The tag of a packet about a pair, by whoever holds its key.
-void tagOf(uint8_t type, uint32_t id, uint8_t channel, const uint8_t (&key)[seal::kKeyBytes], uint8_t (&out)[kTag]) {
-    uint8_t what[] = {'c', '5', ' ', 'p', 'a', 'i', 'r', type, 0, 0, 0, 0, channel}, whole[64];
+// The tag of a packet about a pair, by whoever holds its key. more: what
+// else the packet says, the channel or a row's seconds.
+void tagOf(uint8_t type, uint32_t id, uint8_t more, const uint8_t (&key)[seal::kKeyBytes], uint8_t (&out)[kTag]) {
+    uint8_t what[] = {'c', '5', ' ', 'p', 'a', 'i', 'r', type, 0, 0, 0, 0, more}, whole[64];
     put32(what + 8, id);
     crypto_sha512_hmac(whole, key, sizeof key, what, sizeof what);
     memcpy(out, whole, sizeof out);
@@ -58,6 +60,8 @@ bool agree(uint32_t id, const uint8_t (&secret)[kKey], const uint8_t (&theirs)[k
     crypto_wipe(made, sizeof made);
     return true;
 }
+
+No noOf(uint8_t said) { return said <= (uint8_t)kLastNo ? (No)said : No::Storage; }
 
 bool isFor(const lorapkt::Packet& p, uint8_t type, size_t size, uint32_t id) {
     return p.type == type && p.len == size && get32(p.body) == id;
@@ -101,16 +105,17 @@ void Timer::say(uint8_t type, const uint8_t* body, size_t n, uint32_t atMs) {
     atMs_ = atMs;
 }
 
-void Timer::sayTagged(uint8_t type, const uint8_t (&key)[seal::kKeyBytes], uint32_t atMs) {
-    uint8_t body[kId + kTag], tag[kTag];
+void Timer::sayTagged(uint8_t type, uint8_t what, const uint8_t (&key)[seal::kKeyBytes], uint32_t atMs) {
+    uint8_t body[kId + 1 + kTag], tag[kTag];
     put32(body, id_);
-    tagOf(type, id_, type == lorapkt::kTypePairDone ? channel_ : 0, key, tag);
-    memcpy(body + kId, tag, kTag);
+    body[kId] = what;
+    tagOf(type, id_, what, key, tag);
+    memcpy(body + kId + 1, tag, kTag);
     say(type, body, sizeof body, atMs);
 }
 
-Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8_t keptChannel, const char* owner, No no,
-                         uint32_t nowMs) {
+Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8_t keptChannel, bool owned,
+                         const char* owner, No no, uint32_t rowMs, uint32_t nowMs) {
     uint8_t body[kId + kKey];
     put32(body, id_);
     if (p.type == lorapkt::kTypePairFind) {
@@ -122,7 +127,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
         hereMs_ = nowMs;
         uint8_t r;
         random_(&r, 1);
-        body[kId] = (uint8_t)(no != No::None ? no : busy() ? No::Busy : wait(nowMs));
+        body[kId] = (uint8_t)(no != No::None ? no : busy() ? No::Busy : wait(nowMs)) | (owned ? kOwned : 0);
         const size_t name = strnlen(owner, kOwnerBytes);
         static_assert(kId + 1 + kOwnerBytes <= sizeof body);
         memcpy(body + kId + 1, owner, name);
@@ -139,7 +144,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
             if (same(tag, p.body + kId + 1, kTag)) {
                 channel_ = channel;
                 // The row has been seen: no matter if it could be shown no more.
-                if (no == No::None || no == No::Dark || no == No::Closed) return Event::Store;
+                if (no == No::None || no == No::Dark) return Event::Store;
                 body[kId] = (uint8_t)no;
                 say(lorapkt::kTypePairNo, body, kId + 1, nowMs + kReplyMs);
                 return Event::None;
@@ -148,8 +153,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
         if (kept && channel == keptChannel) {
             tagOf(p.type, id_, channel, kept->key, tag);
             if (same(tag, p.body + kId + 1, kTag)) {
-                channel_ = channel;
-                sayTagged(lorapkt::kTypePairDone, kept->key, nowMs + kReplyMs);
+                sayTagged(lorapkt::kTypePairDone, channel, kept->key, nowMs + kReplyMs);
             }
         }
         return Event::None;
@@ -196,8 +200,9 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
             crypto_wipe(secret_, sizeof secret_);
             step_ = Step::Shown;
             shownMs_ = nowMs;
+            rowForMs_ = rowMs;
         }
-        sayTagged(lorapkt::kTypePairRow, result_.pair.key, nowMs + kReplyMs);
+        sayTagged(lorapkt::kTypePairRow, (uint8_t)(rowForMs_ / 1000), result_.pair.key, nowMs + kReplyMs);
         return first ? Event::Row : Event::None;
     }
     return Event::None;
@@ -205,7 +210,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
 
 void Timer::stored(bool ok, uint32_t nowMs) {
     if (ok) {
-        sayTagged(lorapkt::kTypePairDone, result_.pair.key, nowMs + kReplyMs);
+        sayTagged(lorapkt::kTypePairDone, channel_, result_.pair.key, nowMs + kReplyMs);
         nextMs_ = kEveryMs;
         forget();
         return;
@@ -218,7 +223,7 @@ void Timer::stored(bool ok, uint32_t nowMs) {
 
 size_t Timer::send(uint32_t nowMs, uint8_t* out, size_t cap, Event* event) {
     *event = Event::None;
-    if (step_ == Step::Keyed ? nowMs - startMs_ >= kExchangeMs : step_ == Step::Shown && nowMs - shownMs_ >= kAddMs) {
+    if (step_ == Step::Keyed ? nowMs - startMs_ >= kExchangeMs : step_ == Step::Shown && nowMs - shownMs_ >= rowForMs_ + kAddMoreMs) {
         if (step_ == Step::Shown) nextMs_ = kEveryMs;
         forget();
         *event = Event::Abandoned;
@@ -306,7 +311,7 @@ uint8_t Base::channel(uint32_t nowMs) const {
 
 size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     if (state_ == State::Finding && nowMs - startMs_ >= kFindMs) to(State::Idle);
-    if (state_ == State::Row && nowMs - rowMs_ >= kRowMs) fail(Why::Late);
+    if (state_ == State::Row && nowMs - rowMs_ >= rowForMs_) fail(Why::Late);
     if (state_ == State::Exchanging && nowMs - startMs_ >= kTryMs) fail(Why::Silent);
     if (leaving_) {
         if (awaits(nowMs)) return 0;
@@ -374,7 +379,8 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
         unsigned at = foundCount_++;   // the strongest first
         for (; at && found_[at - 1].rssi < rssi; --at) found_[at] = found_[at - 1];
         found_[at].id = id;
-        found_[at].no = p.body[kId] <= (uint8_t)kLastNo ? (No)p.body[kId] : No::Storage;
+        found_[at].owned = p.body[kId] & kOwned;
+        found_[at].no = noOf(p.body[kId] & ~kOwned);
         found_[at].rssi = rssi;
         memcpy(found_[at].owner, p.body + kId + 1, p.len - kId - 1);
         found_[at].owner[p.len - kId - 1] = 0;
@@ -383,7 +389,7 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
     }
     if (state_ != State::Exchanging && state_ != State::Adding) return;
     if (isFor(p, lorapkt::kTypePairNo, kId + 1, id_)) {
-        no_ = p.body[kId] <= (uint8_t)kLastNo ? (No)p.body[kId] : No::Storage;
+        no_ = noOf(p.body[kId]);
         if (state_ == State::Exchanging) fail(Why::Refused);
         return;   // a pair to add stays pending: a round ends
     }
@@ -398,22 +404,26 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
             if (!agree(id_, secret_, theirs_, public_, theirs_, result_)) return fail(Why::Changed);
             keyed_ = true;
             sending_ = false;
-        } else if (keyed_ && isFor(p, lorapkt::kTypePairRow, kId + kTag, id_)) {
+        } else if (keyed_ && isFor(p, lorapkt::kTypePairRow, kId + 1 + kTag, id_)) {
             uint8_t tag[kTag];
-            tagOf(p.type, id_, 0, result_.pair.key, tag);
+            tagOf(p.type, id_, p.body[kId], result_.pair.key, tag);
             // With somebody in between both ends still show rows, to be
             // compared; this only tells that the timer shows its own.
-            if (!same(tag, p.body + kId, kTag)) return;
+            if (!same(tag, p.body + kId + 1, kTag)) return;
             crypto_wipe(secret_, sizeof secret_);
             rowMs_ = nowMs;
+            rowForMs_ = p.body[kId] * 1000u;
             to(State::Row);
         }
         return;
     }
-    if (isFor(p, lorapkt::kTypePairDone, kId + kTag, id_)) {
+    if (isFor(p, lorapkt::kTypePairDone, kId + 1 + kTag, id_) && p.body[kId] == channel_) {
         uint8_t tag[kTag];
         tagOf(p.type, id_, channel_, result_.pair.key, tag);
-        if (same(tag, p.body + kId, kTag)) to(State::Added);
+        if (!same(tag, p.body + kId + 1, kTag)) return;
+        to(State::Added);
+        for (unsigned i = 0; i < foundCount_; ++i)   // no longer as it was found
+            if (found_[i].id == id_) found_[i].owned = true, found_[i].no = No::Paired;
     }
 }
 

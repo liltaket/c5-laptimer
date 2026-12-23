@@ -66,7 +66,6 @@
 #include "restart.h"
 #include "saving.h"
 #include "sx1281.h"
-#include "third_party/monocypher/monocypher.h"
 #include "timing.h"
 
 namespace lora {
@@ -156,8 +155,8 @@ bool answered;   // a poll was answered on this wake
 ota::Device* device;
 // Who may talk to this timer. Of the LoRa task; others take the lock.
 pairing::Keeper* keeper;
-pairing::Plug plug;
-constexpr uint32_t kPlugMs = 500;
+bool dark;   // the lights have no power
+constexpr uint32_t kPowerMs = 500;
 bool updateMode;
 constexpr uint32_t kWorkerStack = 6144;   // the inflater, SHA-512 and esp_ota_write
 float noiseSum;
@@ -189,8 +188,12 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
     using gate::Refusal;
     why = Refusal::None;
     // Not refused, which counts as done: the base station then forgets the
-    // pair, or takes the timer for unlocked. It gives up and says so.
-    if (updateMode && (q.cmd == gate::kCmdUnpair || q.cmd == gate::kCmdUnlock)) return false;
+    // pair. It gives up and says so.
+    if (updateMode && q.cmd == gate::kCmdUnpair) return false;
+    if (keeper->lent() && gate::otaCmd(q.cmd) && q.cmd != gate::kCmdOtaInfo && q.cmd != gate::kCmdOtaConfirm) {
+        why = Refusal::Borrowed;
+        return true;
+    }
     // Nothing else runs in update mode; the reads are answered by the reply.
     if (updateMode && !gate::otaCmd(q.cmd) && q.cmd != gate::kCmdGetSlots && q.cmd != gate::kCmdGetRace &&
         q.cmd != gate::kCmdGetDetect) {
@@ -276,14 +279,13 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         if (keeper->leave(nowMs())) break;
         ESP_LOGE(kTag, "the pair could not be forgotten");
         return false;
-    case gate::kCmdUnlock:
-        keeper->unlock(nowMs());
+    case gate::kCmdTake:   // done before the poll came here, if there was anybody (receive())
         break;
     case gate::kCmdOwner: {
         char name[pairing::kOwnerBytes + 1] = "";
         if (q.argLen <= pairing::kOwnerBytes) memcpy(name, q.args, q.argLen);
         if (q.argLen > pairing::kOwnerBytes || !pairing::goodName(name)) why = Refusal::BadArgs;
-        else if (!keeper->setOwner(name)) why = Refusal::Failed;
+        else if (!keeper->setName(name)) why = Refusal::Failed;
         break;
     }
     case gate::kCmdRestart:
@@ -435,6 +437,26 @@ void answerWith(uint8_t* out, size_t n) {
 }
 #endif
 
+// While the timer is lent, a poll of its owner's: they take it back, and it is
+// a poll like any other then, or hear who has it. True if it is answered.
+bool lent(const lorapkt::Packet& d) {
+    gate::Poll q;
+    if (!gate::decodePoll(d, q) || q.net != station->net()) return true;
+    if (q.cmd == gate::kCmdTake && keeper->takeBack()) {
+        ESP_LOGW(kTag, "taken back by its owner");
+        return false;
+    }
+#if C5LT_LORA_TX
+    uint8_t out[sx::kMaxPayload], round;
+    uint32_t since;
+    race::snapshot(&round, &since);
+    answerWith(out, gate::encodeLent(q.net, station->boot(), round, keeper->borrower(), txSeq++, out, sizeof out));
+#endif
+    lastAnswerUs = esp_timer_get_time();
+    answered = true;
+    return true;
+}
+
 // A poll for this timer: its command carried out once, and the reply sent.
 // True if it was one.
 bool answer(const sx::Packet& p, const lorapkt::Packet& d) {
@@ -482,7 +504,7 @@ bool update(const lorapkt::Packet& d) {
     bool due;
     // A paired timer's pieces have no tag (seal.h), so anybody can send one:
     // it gets no ack, and the update does not wait longer for it.
-    const bool trusted = keeper->is() != pairing::Keeper::Is::Paired;
+    const bool trusted = !keeper->paired();
     if (ota::decodeData(d, piece)) {
         if (piece.net != station->net() || piece.boot != station->boot()) return true;
         due = device->piece(piece, trusted, nowMs()) && trusted;
@@ -520,23 +542,17 @@ void followUpdate() {
 pairing::No against() {
     if (updateMode || device->onTrial()) return pairing::No::Trial;
     if (race::active()) return pairing::No::Round;
-    return plug == pairing::Plug::None ? pairing::No::Dark : pairing::No::None;   // the lights have no power then
+    return dark ? pairing::No::Dark : pairing::No::None;
 }
 
 // Where the power comes from, read now and then.
 void followPower() {
-    static uint32_t atMs = 0 - kPlugMs;
-    if (nowMs() - atMs < kPlugMs) return;
+    static uint32_t atMs = 0 - kPowerMs;
+    if (nowMs() - atMs < kPowerMs) return;
     atMs = nowMs();
     hw::Power p;
     power::snapshot(p);
-    plug = p.source == hw::Source::Battery ? pairing::Plug::None
-           : p.source == hw::Source::Usb   ? pairing::Plug::Usb
-           : p.source == hw::Source::Poe   ? pairing::Plug::Other
-                                           : pairing::Plug::Unknown;
-    const pairing::Keeper::Is was = keeper->is();
-    keeper->plug(plug, nowMs());
-    if (keeper->is() != was) ESP_LOGW(kTag, "the pair is forgotten: the USB plug in, out and in");
+    dark = p.source == hw::Source::Battery;
 }
 
 // An answer of pairing that is due, and the channel this timer belongs on.
@@ -549,9 +565,9 @@ void followPairing() {
     if (n) send(out, n);
 #endif
     if (keeper->waits() || !radio.ready()) return;
-    const uint32_t khz = pairing::khz(keeper->channel(updateMode || device->onTrial()));
+    const uint32_t khz = pairing::khz(keeper->channel(updateMode || device->onTrial(), nowMs()));
     if (khz == radio.khz()) return;
-    ESP_LOGW(kTag, "now at %lu kHz", (unsigned long)khz);
+    if (!keeper->lent()) ESP_LOGW(kTag, "now at %lu kHz", (unsigned long)khz);   // else every few seconds
     radio.setKhz(khz);
     if (!radio.startReceive(true)) failed("SX1281 channel");
 }
@@ -578,8 +594,12 @@ void receive() {
         }
 #endif
         lorapkt::Packet d;
-        if (what != pairing::Keeper::Got::Packet || !lorapkt::decode(plain, n, d)) continue;
+        if (what == pairing::Keeper::Got::Nothing || !lorapkt::decode(plain, n, d)) continue;
         ++shown.ours;
+        if (what == pairing::Keeper::Got::Call && lent(d)) {
+            if (answered) return;   // receiving again after the reply
+            continue;
+        }
         if (update(d)) {
             if (answered) return;   // receiving again after the ack
             continue;
@@ -679,13 +699,13 @@ bool setUp() {
         ESP_LOGE(kTag, "no memory: LoRa off");
         return false;
     }
-    uint8_t record[pairing::kRecordBytes];
-    char owner[pairing::kOwnerBytes + 1];
-    const size_t size = store.load(record);
-    store.loadOwner(owner);
-    kept->begin(record, size, owner, pairesp::poweredOn());
-    crypto_wipe(record, sizeof record);
-    if (kept->is() == pairing::Keeper::Is::Damaged) ESP_LOGE(kTag, "the stored pair cannot be read: closed until it is forgotten on the timer's page");
+    {
+        pairesp::Store::Loaded owner, borrower;
+        store.load(pairing::Slot::Owner, owner);
+        store.load(pairing::Slot::Borrower, borrower);
+        kept->begin(owner.stored(), borrower.stored());
+    }
+    if (kept->is() == pairing::Keeper::Is::Damaged) ESP_LOGE(kTag, "the stored pair cannot be read: closed until it is removed on the timer's page");
     keeper = kept;
     hal.buf = (uint8_t*)heap_caps_aligned_alloc(4, kRxOffset + kXfer, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!lock || !hal.buf) {
@@ -776,38 +796,36 @@ bool paired(Paired& out) {
     out.look = keeper->look(nowMs());
     out.row = keeper->row();
     out.id = keeper->id();
+    out.kept = keeper->kept(), out.lent = keeper->lent(), out.made = keeper->made();
     snprintf(out.owner, sizeof out.owner, "%s", keeper->owner());
+    snprintf(out.borrower, sizeof out.borrower, "%s", keeper->borrower());
     out.openLeftMs = keeper->openLeftMs(nowMs());
-    out.unlockedLeftMs = keeper->unlockedLeftMs(nowMs());
     out.rowLeftMs = keeper->rowLeftMs(nowMs());
     out.khz = radio.khz();
     xSemaphoreGive(lock);
     return true;
 }
 
-const char* cableMayNot() {
-    if (!lock || !keeper) {
-        // Safe mode, which a power cut early in a start brings about: the
-        // owner cannot unlock it then, and it lasts a while only.
-        uint8_t record[pairing::kRecordBytes];
-        const bool owned = pairesp::Store().load(record);
-        crypto_wipe(record, sizeof record);
-        return owned ? "this timer has an owner, who cannot unlock it while its LoRa is off" : nullptr;
-    }
-    xSemaphoreTake(lock, portMAX_DELAY);
-    const bool may = keeper->cableMay(nowMs());
-    xSemaphoreGive(lock);
-    return may ? nullptr : "this timer has an owner: unlock it on their base station's page first";
-}
-
-const char* forgetPair() {
+const char* pairFromPage(Pair what) {
     if (!lock || !keeper) return "LoRa not running";
-    if (race::active()) return "a round is on";
-    if (const char* why = cableMayNot()) return why;
+    if ((what == Pair::Remove || what == Pair::Open) && race::active()) return "a round is on";
+    const char* why = nullptr;
     xSemaphoreTake(lock, portMAX_DELAY);
-    const bool ok = keeper->forget(nowMs());
+    switch (what) {
+    case Pair::Open: keeper->openUp(nowMs()); break;
+    case Pair::Close: keeper->shut(); break;
+    case Pair::Keep:
+        if (keeper->is() != pairing::Keeper::Is::Owned) why = "it has no owner";
+        else if (!keeper->keep()) why = "the storage does not take it";
+        break;
+    case Pair::Remove:
+        if (keeper->is() == pairing::Keeper::Is::Unowned) why = "it has no owner";
+        else if (!keeper->mayRemove()) why = "its owner is kept: only their base station can remove them";
+        else if (!keeper->remove()) why = "the storage does not take it";
+        break;
+    }
     xSemaphoreGive(lock);
-    return ok ? nullptr : "the storage does not take it";
+    return why;
 }
 
 TxTest txTest() {

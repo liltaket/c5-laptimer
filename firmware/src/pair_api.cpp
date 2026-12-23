@@ -25,13 +25,15 @@ esp_err_t get(httpd_req_t* req) {
     static const char* const kLook[] = {"none", "open", "row", "tried"};
     lora::Paired p;
     if (!lora::paired(p)) return reply(req, "503 Service Unavailable", "{\"ok\":false,\"error\":\"LoRa not running\"}");
-    char row[pairing::kRowText] = "null", out[320];
+    char row[pairing::kRowText] = "null", lent[16 + sizeof p.borrower] = "null", out[400];
     if (p.look == pairing::Keeper::Look::Row) pairing::text(p.row, row);
+    if (p.lent) snprintf(lent, sizeof lent, "{\"to\":\"%s\"}", p.borrower);
     snprintf(out, sizeof out,
-             "{\"ok\":true,\"state\":\"%s\",\"id\":\"%08lX\",\"owner\":\"%s\",\"khz\":%lu,\"open_s\":%lu,\"unlocked_s\":%lu,"
-             "\"look\":\"%s\",\"row\":%s,\"row_s\":%lu,\"erased\":%s}",
-             kIs[(unsigned)p.is], (unsigned long)p.id, p.owner, (unsigned long)p.khz, seconds(p.openLeftMs), seconds(p.unlockedLeftMs),
-             kLook[(unsigned)p.look], row, seconds(p.rowLeftMs), pairesp::erased() ? "true" : "false");
+             "{\"ok\":true,\"state\":\"%s\",\"id\":\"%08lX\",\"owner\":\"%s\",\"kept\":%s,\"lent\":%s,\"khz\":%lu,\"open_s\":%lu,"
+             "\"look\":\"%s\",\"row\":%s,\"row_s\":%lu,\"made\":%u,\"erased\":%s}",
+             kIs[(unsigned)p.is], (unsigned long)p.id, p.owner, p.kept ? "true" : "false", lent, (unsigned long)p.khz,
+             seconds(p.openLeftMs), kLook[(unsigned)p.look], row, seconds(p.rowLeftMs), p.made,
+             pairesp::erased() ? "true" : "false");
     return reply(req, "200 OK", out);
 }
 
@@ -46,7 +48,13 @@ esp_err_t post(httpd_req_t* req) {
         }
         form::text(form, "do", what, sizeof what);
     }
-    const char* why = !strcmp(what, "forget") ? lora::forgetPair() : "need do=forget";
+    static const struct {
+        const char* name;
+        lora::Pair what;
+    } kDo[] = {{"open", lora::Pair::Open}, {"close", lora::Pair::Close}, {"keep", lora::Pair::Keep}, {"remove", lora::Pair::Remove}};
+    const char* why = "need do=open, close, keep or remove";
+    for (const auto& d : kDo)
+        if (!strcmp(what, d.name)) why = lora::pairFromPage(d.what);
     if (!why) return reply(req, "200 OK", "{\"ok\":true}");
     char out[128];
     snprintf(out, sizeof out, "{\"ok\":false,\"error\":\"%s\"}", why);
