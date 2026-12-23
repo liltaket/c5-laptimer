@@ -1066,6 +1066,12 @@ const TESTS = {
     await refused("gogform", phrase, /no room for more pilots/); await t.js("renderPilots()"); same("also after it is drawn anew", [/no room/.test(await why("gogform")), await t.js(`$("gogform").querySelector("input").value`)], [true, phrase]);
     await post("goggles", {pilot: "p1", forget: 1}); await type("gogform"); await until("taken", async () => (await has()).includes(id)); same("no fault", t.errors, []);
   },
+  async "simulator: a Mac that does not know the controller yet is spoken of before the restart, and only then"() {
+    const {t, press, state, uid, sim} = await simmed("simmac", "controller=0"); await t.js("passes.length = 0"); const said = () => t.js(`$("simsec").textContent`), mac = await t.js("MAC"); same("Safari's is a Mac here", mac, SAFARI);
+    await press("turn"); await until("the phrase", () => t.js(`!!$("simform")`)); same("with the phrase", /Keep the Mac unlocked/.test(await said()), mac); await press("no"); await uid(); await press("turn");
+    if (mac) { await until("asked first", () => t.js(`simAsk === "mac"`)); same("what to do", /Keep the Mac unlocked, and press Allow if it asks/.test(await said()), true); same("nothing yet", (await sim()).restarting, false); await press("sure"); }
+    await state("restarts once"); await state("Ready to fly"); await press("turn"); await until("off", async () => !(await sim()).on && await t.js("online()")); await t.js("passes.length = 0"); await press("turn"); await state("Ready to fly"); same("not again", [await t.js("simAsk"), await t.js("simNewToMac()")], ["", false]); same("no fault", t.errors, []);
+  },
   async "simulator: shown only where it can be used, and why it did not start"() {
     const {t, press, state, uid, mock, sim, at} = await simmed("sim4", "controller=1&board=0"), shown = () => t.js(`!$("simsec").hidden`); same("over USB, and only in the status panel", [await shown(), await t.js(`$("simgo").hidden`)], [true, true]); await uid(); await t.js("passes.length = 0");
     // For some seconds after a start the dongle does not know its radio board, which is not too old for that.
