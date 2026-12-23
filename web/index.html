@@ -394,7 +394,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 @media (max-width:1099px){#setlink.has-up::after{position:absolute;top:8px;right:calc(50% - 14px);margin:0}}
 .scontent{max-width:740px}
 .sec{padding-top:36px;scroll-margin-top:24px}
-.sec > h2{font-size:16px;margin-bottom:4px}
+.sec > h2{font-size:16px;margin-bottom:4px} #s-off{padding-top:14px}
 .sec > p{margin:0 0 16px;color:var(--ink-2);font-size:14px;max-width:62ch}
 /* settings that belong together share a card, ruled like the facts: each row draws the line above it, and the card clips the first */
 .srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center;min-height:56px;padding:11px 18px;box-shadow:0 -1px 0 var(--line-2)}
@@ -452,14 +452,14 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .heat.now .heat-l,.heats:not(:has(.now)) .heat.next .heat-l{background:var(--ink);color:var(--bg);border-color:transparent}
 .heat ul{list-style:none;margin:0;padding:12px 4px 12px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(max(150px,(100% - var(--cols)*8px)/var(--cols)),1fr));gap:4px 8px;align-content:center}   /* fewer columns before a name is cut in two */
 @media (min-width:721px){.heat:not(:has(.heat-go)){grid-template-columns:78px minmax(0,1fr)}}
-.heat li button{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr);gap:0 10px;align-items:center;width:100%;min-height:44px;padding:6px 0 6px 6px;border-radius:10px;text-align:left;font-size:16.5px;font-weight:550;letter-spacing:-.01em;color:var(--ink)}
+.heat li button{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr);gap:0 10px;align-items:start;width:100%;min-height:44px;padding:9px 0 9px 6px;border-radius:10px;text-align:left;font-size:16.5px;font-weight:550;letter-spacing:-.01em;color:var(--ink)}
 .heat li .chip{justify-content:center;height:26px;padding:0;font-size:13px}
-.heat li b{position:relative;min-width:0;font-weight:inherit}
+.heat li b{position:relative;min-width:0;font-weight:inherit;line-height:1.2;padding:calc(12px - .6em) 0}   /* the first line is level with its chip */
 .heat li b > span{display:-webkit-box;padding:1px 0 1px 2px;margin-left:-2px;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.2;overflow-wrap:break-word}
-.heat li em{position:absolute;left:0;top:calc(100% - 2px);white-space:nowrap;font-style:normal;font-size:12px;font-weight:450;letter-spacing:0;line-height:1.1;color:var(--ink-3)}
+.heat li em{position:absolute;left:0;top:calc(100% - 4px);white-space:nowrap;font-style:normal;font-size:12px;font-weight:450;letter-spacing:0;line-height:1.1;color:var(--ink-3)}
 .heat li .free{color:var(--ink-3);font-weight:450} .heat li .free .chip{opacity:.45}
 .heat li [aria-pressed=true]{outline:2px solid var(--ink);outline-offset:-2px}
-.heat li .add{grid-template-columns:34px minmax(0,1fr);color:var(--ink-3);font-weight:450} .heat li .add svg{justify-self:center}
+.heat li .add{align-items:center;grid-template-columns:34px minmax(0,1fr);color:var(--ink-3);font-weight:450} .heat li .add svg{justify-self:center}
 @media (hover:hover){.heat li button:enabled:hover{background:var(--line-2)} .heat-go:enabled:hover{color:var(--ink);background:var(--line-2)}}
 .heat-go{align-self:center;justify-self:end;min-height:36px;margin-right:8px;padding:0 10px;border-radius:10px;font-size:13px;line-height:1.2;color:var(--ink-3)} .touch .heat-go{min-height:44px;padding:0 14px}
 .fin{list-style:none;margin:0;padding:0;display:grid;gap:7px} .fin li{display:flex;align-items:center;gap:10px;min-width:0;font-size:14px} .fin li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -743,7 +743,8 @@ details.deep[open] summary::before{transform:rotate(45deg)}
 .fwfacts small{font-size:13.5px} .fwfacts span{text-align:right}
 .fwfacts b.new{color:var(--go)}
 .upwrap{position:relative}   /* the card clips; what is new opens over it, from its (i) */
-.upi{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);color:var(--ink-3);font:italic 600 12px/1 Georgia,serif;transition:color .15s,border-color .15s}
+.upi{position:relative;flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);color:var(--ink-3);font:italic 600 12px/1 Georgia,serif;transition:color .15s,border-color .15s}
+.upi::after{content:"";position:absolute;inset:-12px}   /* room for a finger */
 .upi:hover,.upi[aria-expanded=true]{color:var(--ink);border-color:var(--ink-3)}
 /* what is new: a heading saying since what, then each version newest first, its changes as a short list */
 .uppop{right:auto;top:0;width:min(360px,calc(100vw - 32px));max-height:min(62vh,440px);overflow:auto;overscroll-behavior:contain;padding:14px 18px 6px;transition:opacity .2s var(--ease),transform .2s var(--ease)}
@@ -5029,7 +5030,7 @@ function pageSum(id) {
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
     case "power": { const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rests after ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
     case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
-    case "sim": return flying() ? simWord() : simOld() ? "Needs newer firmware" : "Off";
+    case "sim": return flying() ? simWord() : sim == null ? "" : simOld() ? "Needs newer firmware" : "Off";
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
     case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : listOld() ? "Newer than listed" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return p ? battWords(p).word : "";
@@ -5984,7 +5985,7 @@ const SIM_WAITS = {practice: "New laps wait for the simulator.", race: "Races wa
 const simWaits = () => { const v = view === "timing" ? mode : view, here = simHere(); if (v === "settings" && setPage === "sim" && !(setList && setNarrow.matches)) return "";   // its own page says it
   return `<div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>${simTodo(here)}<p>${(SIM_WAITS[v] || SIM_WAITS.settings).replace(/\.$/, here ? "" : " on another computer")}</p>${here ? simBtn() : ""}</div>`; };
 const simWord = () => simWait ? "Starting" : {following: "Flying", lost: "Lost"}[reachable && sim.state] || "Looking";
-const simPage = () => simHere() || flying();   // whether it has a page in Settings
+const simPage = () => simHere() || flying() || sim == null && !direct() && !document.documentElement.classList.contains("touch");   // whether it has a page in Settings: until the dongle has said, a computer has
 let simDrawn = "";
 function drawSim() {
   const go = $("simgo"), hid = go.hidden;
