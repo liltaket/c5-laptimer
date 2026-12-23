@@ -19,7 +19,11 @@ constexpr uint32_t kSector = 0x1000;          // 4 KiB flash erase sector
 constexpr uint32_t kRegionStart = 0x100000;   // first byte after ota_store (tools/ota_package.py reads it)
 constexpr uint32_t kRegionEnd = 0x160000;     // end of 1,408 KiB spiffs partition
 constexpr uint32_t kPackMp3Offset = kRegionStart;
-constexpr uint32_t kPackMp3MaxSize = 0x3C000;    // 240 KiB = 245,760 B
+constexpr uint32_t kPackMp3MaxSize = 0x34000;    // 208 KiB = 212,992 B
+// The copy of the timers' saved laps (lap_copy.h), of the end of what was the
+// pack's: a pack from before that is dropped, and the page installs it again.
+constexpr uint32_t kLapsOffset = 0x134000;
+constexpr uint32_t kLapsSize = 0x8000;           // 32 KiB
 constexpr uint32_t kPackJsonOffset = 0x13C000;
 constexpr uint32_t kPackJsonMaxSize = 0x3000;    // 12 KiB = 12,288 B
 constexpr uint32_t kHeaderOffset = 0x13F000;
@@ -30,7 +34,8 @@ constexpr int kPilotCount = 8;
 // not moved, so begin() takes their entries from it.
 constexpr uint32_t kAlpha9HeaderOffset = 0x0E0000;
 
-static_assert(kPackMp3Offset + kPackMp3MaxSize == kPackJsonOffset, "pack.json starts right after pack.mp3");
+static_assert(kPackMp3Offset + kPackMp3MaxSize == kLapsOffset, "the laps start right after pack.mp3");
+static_assert(kLapsOffset + kLapsSize == kPackJsonOffset, "pack.json starts right after the laps");
 static_assert(kPackJsonOffset + kPackJsonMaxSize == kHeaderOffset, "the header starts right after pack.json");
 static_assert(kHeaderOffset + kSector == kPilotsOffset, "pilots start right after the header");
 static_assert(kPilotsOffset + kPilotCount * kPilotMaxSize == kRegionEnd, "8 pilot slots end exactly at 0x160000");
