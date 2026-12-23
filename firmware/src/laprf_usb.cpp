@@ -55,6 +55,8 @@ uint16_t clampFrequency(uint16_t frequency) {
     return frequency >= channels::kMinMhz && frequency <= channels::kMaxMhz ? frequency : 0;
 }
 
+bool validThreshold(float threshold) { return threshold >= 0.0f && threshold <= 4096.0f; }   // no NaN either
+
 bool resolveBandChannel(uint8_t band, uint8_t channel, uint16_t* frequency) {
     if (band < 1 || band > 6 || channel < 1 || channel > 8) return false;
     *frequency = channels::kMhz[band - 1][channel - 1];
@@ -94,6 +96,29 @@ struct Writer {
     }
 };
 
+// The fields of a payload one by one: tag, length, value. cut: one was longer
+// than what is left.
+struct Fields {
+    const uint8_t* at;
+    size_t left;
+    bool cut = false;
+    uint8_t tag = 0, length = 0;
+    const uint8_t* value = nullptr;
+
+    Fields(const uint8_t* payload, size_t size) : at(payload), left(size) {}
+    bool next() {
+        if (!left) return false;
+        cut = left < 2 || at[1] > left - 2;
+        if (cut) return false;
+        tag = at[0];
+        length = at[1];
+        value = at + 2;
+        at += 2 + length;
+        left -= 2 + length;
+        return true;
+    }
+};
+
 }  // namespace
 
 uint16_t crc16Arc(const uint8_t* data, size_t size) {
@@ -123,12 +148,9 @@ void Core::begin(uint64_t nowUs, bool radioReady, uint16_t startupFrequency,
                  uint16_t startupThreshold, bool liveTimeMode) {
     for (unsigned i = 0; i < kSeats; ++i) {
         seats_[i] = Seat{};
-        seats_[i].band = 2;
         seats_[i].channel = (uint8_t)(i + 1);
-        seats_[i].frequency = (uint16_t)(5658 + i * 37);
         // Raceband's eighth channel is 5917; the increments are all 37 MHz.
-        seats_[i].threshold = 3200.0f;
-        seats_[i].gain = kNeutralGain;
+        seats_[i].frequency = (uint16_t)(5658 + i * 37);
     }
     if (clampFrequency(startupFrequency)) {
         for (unsigned i = 0; i < kSeats; ++i) seats_[i].enabled = false;
@@ -143,7 +165,7 @@ void Core::begin(uint64_t nowUs, bool radioReady, uint16_t startupFrequency,
             seats_[0].channel = 0;
         }
     }
-    resetParser();
+    parser_ = Parser{};
     raceState_ = 0;
     radioReady_ = radioReady;
     timeSet_ = false;
@@ -153,7 +175,6 @@ void Core::begin(uint64_t nowUs, bool radioReady, uint16_t startupFrequency,
     statusIntervalMs_ = 1000;
     rssiIntervalMs_ = 1000;
     minimumLapMs_ = 1000;
-    lastByteUs_ = nowUs;
     for (auto& seat : seats_) seat.settleStartUs = nowUs;
     client_ = true;
     nextRssiUs_ = 0;
@@ -190,28 +211,18 @@ SeatInfo Core::seatInfo(unsigned slot0Based) const {
 }
 
 void Core::injectFrame(const uint8_t* frame, size_t size, uint64_t nowUs) {
-    // Park the port's parser state, parse the local frame from a clean
-    // state, then restore: a half-received client frame continues unharmed.
-    uint8_t savedInput[kMaxFrameSize];
-    const size_t savedSize = inputSize_;
-    memcpy(savedInput, input_, savedSize);
-    const uint16_t savedExpected = expectedSize_;
-    const bool savedEscape = escapePending_;
-    const uint64_t savedLastByte = lastByteUs_;
-    resetParser();
+    // Park the port's parser, parse the local frame from a clean state, then
+    // restore it: a half-received client frame continues unharmed.
+    const Parser parked = parser_;
+    parser_ = Parser{};
     for (size_t i = 0; i < size; ++i) feed(frame[i], nowUs);
-    resetParser();
-    memcpy(input_, savedInput, savedSize);
-    inputSize_ = savedSize;
-    expectedSize_ = savedExpected;
-    escapePending_ = savedEscape;
-    lastByteUs_ = savedLastByte;
+    parser_ = parked;
 }
 
 void Core::resetParser() {
-    inputSize_ = 0;
-    expectedSize_ = 0;
-    escapePending_ = false;
+    parser_.size = 0;
+    parser_.expected = 0;
+    parser_.escaped = false;
 }
 
 void Core::rejectPacket(bool timeout) {
@@ -221,93 +232,48 @@ void Core::rejectPacket(bool timeout) {
 }
 
 void Core::feed(uint8_t byte, uint64_t nowUs) {
-    if (inputSize_ && nowUs - lastByteUs_ >= kFrameTimeoutUs) rejectPacket(true);
-    lastByteUs_ = nowUs;
+    Parser& in = parser_;
+    if (in.size && nowUs - in.lastByteUs >= kFrameTimeoutUs) rejectPacket(true);
+    in.lastByteUs = nowUs;
 
-    if (!inputSize_) {
-        if (byte == kStart) {
-            input_[0] = kStart;
-            inputSize_ = 1;
-        }
+    if (byte == kStart) {   // never inside a frame: there it is escaped
+        if (in.size) rejectPacket();
+        in.bytes[in.size++] = byte;
         return;
     }
-
-    if (escapePending_) {
-        escapePending_ = false;
-        if (byte == 0x9A || byte == 0x9B || byte == 0x9C ||
-            (liveTimeMode_ && (byte == 0x51 || byte == 0x53))) {
-            const uint8_t decoded = (uint8_t)(byte - 0x40);
-            if (inputSize_ >= sizeof input_) {
-                rejectPacket();
-                return;
-            }
-            input_[inputSize_++] = decoded;
-            if (inputSize_ == 3) {
-                expectedSize_ = get16(input_ + 1);
-                if (expectedSize_ < 8 || expectedSize_ > kMaxFrameSize) {
-                    rejectPacket();
-                    return;
-                }
-            }
-            if (expectedSize_ && inputSize_ >= expectedSize_) rejectPacket();
-            return;
-        }
-        rejectPacket();
-        if (byte == kStart) {
-            input_[0] = kStart;
-            inputSize_ = 1;
-        }
+    if (!in.size) return;
+    const bool end = byte == kEnd && !in.escaped;
+    if (in.escaped) {
+        in.escaped = false;
+        const bool known = byte == 0x9A || byte == 0x9B || byte == 0x9C ||
+                           (liveTimeMode_ && (byte == 0x51 || byte == 0x53));
+        if (!known) return rejectPacket();
+        byte = (uint8_t)(byte - 0x40);
+    } else if (byte == kEscape) {
+        in.escaped = true;
         return;
     }
-
-    if (byte == kStart) {
-        rejectPacket();
-        input_[0] = kStart;
-        inputSize_ = 1;
-        lastByteUs_ = nowUs;
-        return;
-    }
-    if (byte == kEscape) {
-        escapePending_ = true;
-        return;
-    }
-    if (byte == kEnd) {
-        if (inputSize_ >= sizeof input_) {
-            rejectPacket();
-            return;
-        }
-        input_[inputSize_++] = byte;
-        if (!expectedSize_ || inputSize_ != expectedSize_) {
-            rejectPacket();
-            return;
-        }
+    if (in.size >= sizeof in.bytes) return rejectPacket();
+    in.bytes[in.size++] = byte;
+    if (end) {
+        if (in.size != in.expected) return rejectPacket();
         acceptFrame(nowUs);
-        resetParser();
-        return;
+        return resetParser();
     }
-    if (inputSize_ >= sizeof input_) {
-        rejectPacket();
-        return;
+    if (in.size == 3) {
+        in.expected = get16(in.bytes + 1);
+        if (in.expected < 8 || in.expected > kMaxFrameSize) return rejectPacket();
     }
-    input_[inputSize_++] = byte;
-    if (inputSize_ == 3) {
-        expectedSize_ = get16(input_ + 1);
-        if (expectedSize_ < 8 || expectedSize_ > kMaxFrameSize) {
-            rejectPacket();
-            return;
-        }
-    }
-    if (expectedSize_ && inputSize_ >= expectedSize_) rejectPacket();
+    if (in.expected && in.size >= in.expected) rejectPacket();
 }
 
 void Core::tick(uint64_t nowUs) {
-    if (inputSize_ && nowUs - lastByteUs_ >= kFrameTimeoutUs) rejectPacket(true);
+    if (parser_.size && nowUs - parser_.lastByteUs >= kFrameTimeoutUs) rejectPacket(true);
     for (auto& seat : seats_) {
         if (seat.sampled && nowUs >= seat.sampleUs && nowUs - seat.sampleUs > kFreshnessUs) {
             if (finder_) finder_->stop((unsigned)(&seat - seats_), false);
             seat.rssi = 0;
-            seat.rssiSum = seat.rssiSamples = 0;
-            seat.rssiMinimum = seat.rssiMaximum = 0;
+            seat.forgetReadings();
         }
     }
     if (raceState_ && !client_ && nowUs - clientGoneUs_ > (uint64_t)kRaceForgetMs * 1000) setRaceState(0);
@@ -319,18 +285,15 @@ void Core::tick(uint64_t nowUs) {
         for (unsigned i = 0; i < kSeats; ++i) {
             Seat& seat = seats_[i];
             if (!seat.enabled) {
-                seat.rssiSum = seat.rssiSamples = 0;
-                seat.rssiMinimum = seat.rssiMaximum = 0;
+                seat.forgetReadings();
                 continue;
             }
             if (!seat.sampled || nowUs < seat.sampleUs || nowUs - seat.sampleUs > kFreshnessUs) {
                 seat.rssi = 0;
-                seat.rssiSum = seat.rssiSamples = 0;
-                seat.rssiMinimum = seat.rssiMaximum = 0;
+                seat.forgetReadings();
             }
             sendRssi((uint8_t)i);
-            seat.rssiSum = seat.rssiSamples = 0;
-            seat.rssiMinimum = seat.rssiMaximum = 0;
+            seat.forgetReadings();
         }
         nextRssiUs_ = deadlineAfter(nowUs, (uint64_t)rssiIntervalMs_ * 1000);
     }
@@ -338,17 +301,19 @@ void Core::tick(uint64_t nowUs) {
 
 void Core::acceptFrame(uint64_t nowUs) {
     ++counters_.rxFrames;
-    uint16_t suppliedCrc = get16(input_ + 3);
-    input_[3] = input_[4] = 0;
-    uint16_t calculatedCrc = crc16Arc(input_, inputSize_);
-    put16(input_ + 3, suppliedCrc);
+    uint8_t* frame = parser_.bytes;
+    const size_t size = parser_.size;
+    uint16_t suppliedCrc = get16(frame + 3);
+    frame[3] = frame[4] = 0;
+    uint16_t calculatedCrc = crc16Arc(frame, size);
+    put16(frame + 3, suppliedCrc);
     if (suppliedCrc != calculatedCrc) {
         ++counters_.badPackets;
         return;
     }
-    uint16_t type = get16(input_ + 5);
-    const uint8_t* payload = input_ + 7;
-    size_t payloadSize = inputSize_ - 8;
+    uint16_t type = get16(frame + 5);
+    const uint8_t* payload = frame + 7;
+    size_t payloadSize = size - 8;
     if (!handlePacket(type, payload, payloadSize, nowUs)) {
         if (type == kTypeRfSetup) sendRejectedRfSetupReadbacks(payload, payloadSize);
         ++counters_.badPackets;
@@ -369,29 +334,18 @@ bool Core::restoreConfiguration() {
         blob[4] != 1 || blob[5] != kSeats ||
         get16(blob + kStoredCrcOffset) != crc16Arc(blob, kStoredCrcOffset)) return false;
 
-    bool enabled[kSeats];
-    uint8_t bands[kSeats];
-    uint8_t channels[kSeats];
-    uint16_t gains[kSeats];
-    uint16_t frequencies[kSeats];
-    float thresholds[kSeats];
-    size_t offset = kStoredHeaderSize;
-    for (unsigned i = 0; i < kSeats; ++i) {
-        const uint8_t enabledValue = blob[offset++];
-        const uint8_t band = blob[offset++];
-        const uint8_t channel = blob[offset++];
-        const uint16_t gain = get16(blob + offset); offset += 2;
-        const uint16_t frequency = get16(blob + offset); offset += 2;
-        const float threshold = getFloat(blob + offset); offset += 4;
-        if (enabledValue > 1 || band > 6 || channel > 8 || gain > 89 ||
-            !isfinite(threshold) || threshold < 0.0f || threshold > 4096.0f ||
-            (enabledValue && !clampFrequency(frequency))) return false;
-        enabled[i] = enabledValue != 0;
-        bands[i] = band;
-        channels[i] = channel;
-        gains[i] = gain;
-        frequencies[i] = frequency;
-        thresholds[i] = threshold;
+    Setup setups[kSeats];
+    const uint8_t* p = blob + kStoredHeaderSize;
+    for (auto& s : setups) {
+        s.enabled = p[0] != 0;
+        s.band = p[1];
+        s.channel = p[2];
+        s.gain = get16(p + 3);
+        s.frequency = get16(p + 5);
+        s.threshold = getFloat(p + 7);
+        if (p[0] > 1 || s.band > 6 || s.channel > 8 || s.gain > 89 || !validThreshold(s.threshold) ||
+            (s.enabled && !clampFrequency(s.frequency))) return false;
+        p += kStoredSeatSize;
     }
     const uint16_t statusInterval = get16(blob + kStoredSettingsOffset);
     const uint32_t minimumLap = get32(blob + kStoredSettingsOffset + 2);
@@ -399,33 +353,26 @@ bool Core::restoreConfiguration() {
         minimumLap > kMaxMinimumLapMs) return false;
 
     // Apply only after every field, metadata value, and the checksum passed.
-    for (unsigned i = 0; i < kSeats; ++i) {
-        seats_[i].enabled = enabled[i];
-        seats_[i].band = bands[i];
-        seats_[i].channel = channels[i];
-        seats_[i].gain = gains[i];
-        seats_[i].frequency = frequencies[i];
-        seats_[i].threshold = thresholds[i];
-    }
+    for (unsigned i = 0; i < kSeats; ++i) seats_[i].setup() = setups[i];
     statusIntervalMs_ = statusInterval;
     minimumLapMs_ = minimumLap;
     return true;
 }
 
-bool Core::persistConfiguration(const Seat* seats, uint16_t statusIntervalMs,
-                                uint32_t minimumLapMs) const {
+bool Core::persistConfiguration(uint16_t statusIntervalMs, uint32_t minimumLapMs) const {
     uint8_t blob[kStoredConfigurationSize] = {};
     blob[0] = 'L'; blob[1] = 'R'; blob[2] = 'F'; blob[3] = 'C';
     blob[4] = 1;
     blob[5] = (uint8_t)kSeats;
-    size_t offset = kStoredHeaderSize;
-    for (unsigned i = 0; i < kSeats; ++i) {
-        blob[offset++] = seats[i].enabled ? 1 : 0;
-        blob[offset++] = seats[i].band;
-        blob[offset++] = seats[i].channel;
-        put16(blob + offset, seats[i].gain); offset += 2;
-        put16(blob + offset, seats[i].frequency); offset += 2;
-        putFloat(blob + offset, seats[i].threshold); offset += 4;
+    uint8_t* p = blob + kStoredHeaderSize;
+    for (const Setup& s : seats_) {
+        p[0] = s.enabled ? 1 : 0;
+        p[1] = s.band;
+        p[2] = s.channel;
+        put16(p + 3, s.gain);
+        put16(p + 5, s.frequency);
+        putFloat(p + 7, s.threshold);
+        p += kStoredSeatSize;
     }
     put16(blob + kStoredSettingsOffset, statusIntervalMs);
     put32(blob + kStoredSettingsOffset + 2, minimumLapMs);
@@ -532,16 +479,9 @@ bool Core::sendRfSetupReadback(uint8_t slot0Based) {
 
 void Core::sendRejectedRfSetupReadbacks(const uint8_t* payload, size_t size) {
     bool selected[kSeats] = {};
-    for (size_t offset = 0; offset < size;) {
-        if (size - offset < 2) break;
-        const uint8_t tag = payload[offset++];
-        const uint8_t length = payload[offset++];
-        if (length > size - offset) break;
-        const uint8_t* value = payload + offset;
-        offset += length;
-        if (tag == 1 && length == 1 && value[0] >= 1 && value[0] <= kSeats)
-            selected[value[0] - 1] = true;
-    }
+    Fields f(payload, size);
+    while (f.next())
+        if (f.tag == 1 && f.length == 1 && f.value[0] >= 1 && f.value[0] <= kSeats) selected[f.value[0] - 1] = true;
     for (unsigned slot = 0; slot < kSeats; ++slot)
         if (selected[slot]) sendRfSetupReadback((uint8_t)slot);
 }
@@ -593,49 +533,41 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
         bool setter = false;
         bool stagedEnabled = rssiStreaming_;
         uint32_t stagedInterval = rssiIntervalMs_;
-        for (size_t offset = 0; offset < size;) {
-            if (size - offset < 2) return false;
-            uint8_t tag = payload[offset++];
-            uint8_t length = payload[offset++];
-            if (length > size - offset) return false;
-            const uint8_t* value = payload + offset;
-            offset += length;
-            if (tag == 0x24) {
-                if (length == 0) { query = true; continue; }
-                if (length != 1 || value[0] > 1) return false;
-                stagedEnabled = value[0] != 0;
+        Fields f(payload, size);
+        while (f.next()) {
+            if (f.tag == 0x24) {
+                if (f.length == 0) { query = true; continue; }
+                if (f.length != 1 || f.value[0] > 1) return false;
+                stagedEnabled = f.value[0] != 0;
                 setter = true;
-            } else if (tag == 0x25) {
-                if (length == 0) { query = true; continue; }
-                if (length != 4) return false;
-                uint32_t interval = get32(value);
+            } else if (f.tag == 0x25) {
+                if (f.length == 0) { query = true; continue; }
+                if (f.length != 4) return false;
+                uint32_t interval = get32(f.value);
                 if (interval == 0) return false;
                 stagedInterval = interval < 20 ? 20 : interval;
                 setter = true;
             }
         }
+        if (f.cut) return false;
         if (setter) {
             rssiStreaming_ = stagedEnabled;
             rssiIntervalMs_ = stagedInterval;
             nextRssiUs_ = deadlineAfter(nowUs, (uint64_t)rssiIntervalMs_ * 1000);
-            for (auto& seat : seats_) {
-                seat.rssiSum = seat.rssiSamples = 0;
-                seat.rssiMinimum = seat.rssiMaximum = 0;
-            }
+            for (auto& seat : seats_) seat.forgetReadings();
         }
         if (query || setter) {
             Writer out;
             if (!out.add8(0x24, rssiStreaming_ ? 1 : 0) ||
                 !out.add32(0x25, rssiIntervalMs_)) return false;
             sendFrame(kTypeRssi, out.bytes, out.size);
-            return true;
         }
         return true;
     }
 
     if (type == kTypeRfSetup) {
-        Seat staged[kSeats];
-        memcpy(staged, seats_, sizeof staged);
+        Setup staged[kSeats];
+        for (unsigned i = 0; i < kSeats; ++i) staged[i] = seats_[i];
         bool requested[kSeats] = {};
         bool hasSelector = false;
         bool allRequested = false;
@@ -645,66 +577,62 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
         bool explicitFrequency[kSeats] = {};
         int selected = -1;
 
-        for (size_t offset = 0; offset < size;) {
-            if (size - offset < 2) return false;
-            uint8_t tag = payload[offset++];
-            uint8_t length = payload[offset++];
-            if (length > size - offset) return false;
-            const uint8_t* value = payload + offset;
-            offset += length;
-            if (tag == 1) {
-                if (length == 0) { allRequested = true; selected = -1; continue; }
-                if (length != 1 || value[0] < 1 || value[0] > kSeats) return false;
-                selected = (int)value[0] - 1;
+        Fields f(payload, size);
+        while (f.next()) {
+            if (f.tag == 1) {
+                if (f.length == 0) { allRequested = true; selected = -1; continue; }
+                if (f.length != 1 || f.value[0] < 1 || f.value[0] > kSeats) return false;
+                selected = (int)f.value[0] - 1;
                 requested[selected] = true;
                 hasSelector = true;
                 continue;
             }
-            if (tag < 0x20 || tag > 0x25) continue;
+            if (f.tag < 0x20 || f.tag > 0x25) continue;
             if (selected < 0) {
-                if (length == 0) continue;  // a field-only query means all seats
+                if (f.length == 0) continue;  // a field-only query means all seats
                 return false;
             }
             requested[selected] = true;
-            if (length == 0) continue;
+            if (f.length == 0) continue;
             setter = true;
-            Seat& s = staged[selected];
-            switch (tag) {
+            Setup& s = staged[selected];
+            switch (f.tag) {
                 case 0x20:
-                    if (length != 2 || get16(value) > 1) return false;
-                    s.enabled = get16(value) != 0;
+                    if (f.length != 2 || get16(f.value) > 1) return false;
+                    s.enabled = get16(f.value) != 0;
                     break;
                 case 0x21:
                     // Zero is unknown/custom metadata when an explicit
                     // frequency accompanies the combined slot configuration.
-                    if (length != 2 || get16(value) > 8) return false;
-                    s.channel = (uint8_t)get16(value);
+                    if (f.length != 2 || get16(f.value) > 8) return false;
+                    s.channel = (uint8_t)get16(f.value);
                     channelChanged[selected] = true;
                     break;
                 case 0x22:
-                    if (length != 2 || get16(value) > 6) return false;
-                    s.band = (uint8_t)get16(value);
+                    if (f.length != 2 || get16(f.value) > 6) return false;
+                    s.band = (uint8_t)get16(f.value);
                     bandChanged[selected] = true;
                     break;
                 case 0x23: {
-                    if (length != 4) return false;
-                    float threshold = getFloat(value);
-                    if (!isfinite(threshold) || threshold < 0.0f || threshold > 4096.0f) return false;
+                    if (f.length != 4) return false;
+                    float threshold = getFloat(f.value);
+                    if (!validThreshold(threshold)) return false;
                     s.threshold = threshold;
                     break;
                 }
                 case 0x24:
-                    if (length != 2 || get16(value) > 89) return false;
-                    s.gain = get16(value);
+                    if (f.length != 2 || get16(f.value) > 89) return false;
+                    s.gain = get16(f.value);
                     break;
                 case 0x25:
-                    if (length != 2) return false;
-                    s.frequency = get16(value);
+                    if (f.length != 2) return false;
+                    s.frequency = get16(f.value);
                     explicitFrequency[selected] = true;
                     break;
                 default: break;
             }
         }
+        if (f.cut) return false;
 
         if (setter) {
             for (unsigned i = 0; i < kSeats; ++i) {
@@ -720,10 +648,9 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
             bool tuneChange = false;
             bool gainChange = false;
             for (unsigned i = 0; i < kSeats; ++i) {
-                const Seat& old = seats_[i];
-                const Seat& next = staged[i];
-                if (old.enabled != next.enabled || old.band != next.band || old.channel != next.channel ||
-                    old.gain != next.gain || old.frequency != next.frequency || old.threshold != next.threshold) {
+                const Setup& old = seats_[i];
+                const Setup& next = staged[i];
+                if (!(old == next)) {
                     // Only this seat: the others may be in the middle of a pass.
                     seats_[i].settleStartUs = nowUs;
                     if (finder_) finder_->stop(i, true);
@@ -733,16 +660,10 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
                 // Turning a seat off and on (a heat without it) keeps what
                 // its finder learned; another channel or gain does not.
                 if (finder_ && (old.frequency != next.frequency || old.gain != next.gain)) finder_->retuned(i);
-                seats_[i].enabled = next.enabled;
-                seats_[i].band = next.band;
-                seats_[i].channel = next.channel;
-                seats_[i].gain = next.gain;
-                seats_[i].frequency = next.frequency;
-                seats_[i].threshold = next.threshold;
+                seats_[i].setup() = next;
                 if (!next.enabled) {
                     seats_[i].rssi = 0;
-                    seats_[i].rssiSum = seats_[i].rssiSamples = 0;
-                    seats_[i].rssiMinimum = seats_[i].rssiMaximum = 0;
+                    seats_[i].forgetReadings();
                 }
             }
             if (tuneChange) {
@@ -760,7 +681,6 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
                 if (!requested[i]) continue;
                 if (!sendRfSetupReadback((uint8_t)i)) return false;
             }
-            return true;
         }
         return true;
     }
@@ -780,37 +700,32 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
         bool intervalSet = false;
         bool minimumLapSet = false;
         bool saveRequested = false;
-        for (size_t offset = 0; offset < size;) {
-            if (size - offset < 2) return false;
-            uint8_t tag = payload[offset++];
-            uint8_t length = payload[offset++];
-            if (length > size - offset) return false;
-            const uint8_t* value = payload + offset;
-            offset += length;
-            if (tag == 0x22) {
-                if (length == 0) { queryInterval = true; continue; }
-                if (length != 2) return false;
-                uint16_t interval = get16(value);
+        Fields f(payload, size);
+        while (f.next()) {
+            if (f.tag == 0x22) {
+                if (f.length == 0) { queryInterval = true; continue; }
+                if (f.length != 2) return false;
+                uint16_t interval = get16(f.value);
                 if (interval < 20 || interval > 60000) return false;
                 stagedInterval = interval;
                 intervalSet = true;
-            } else if (tag == 0x25) {
-                if (length != 1 || value[0] > 1) return false;
-                if (value[0] == 1) saveRequested = true;
-            } else if (tag == 0x26) {
-                if (length == 0) { queryMinimumLap = true; continue; }
-                if (length != 4) return false;
-                uint32_t minimum = get32(value);
+            } else if (f.tag == 0x25) {
+                if (f.length != 1 || f.value[0] > 1) return false;
+                if (f.value[0] == 1) saveRequested = true;
+            } else if (f.tag == 0x26) {
+                if (f.length == 0) { queryMinimumLap = true; continue; }
+                if (f.length != 4) return false;
+                uint32_t minimum = get32(f.value);
                 if (minimum == 0) { queryMinimumLap = true; continue; }
                 if (minimum > kMaxMinimumLapMs) return false;
                 stagedMinimumLap = minimum;
                 minimumLapSet = true;
             }
         }
+        if (f.cut) return false;
         const uint16_t finalStatusInterval = intervalSet ? stagedInterval : statusIntervalMs_;
         const uint32_t finalMinimumLap = minimumLapSet ? stagedMinimumLap : minimumLapMs_;
-        if (saveRequested &&
-            !persistConfiguration(seats_, finalStatusInterval, finalMinimumLap)) return false;
+        if (saveRequested && !persistConfiguration(finalStatusInterval, finalMinimumLap)) return false;
         if (intervalSet) statusIntervalMs_ = stagedInterval;
         if (minimumLapSet) minimumLapMs_ = stagedMinimumLap;
         if (intervalSet) nextStatusUs_ = deadlineAfter(nowUs, (uint64_t)statusIntervalMs_ * 1000);
@@ -819,7 +734,6 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
             if ((queryInterval && !out.add16(0x22, statusIntervalMs_)) ||
                 (queryMinimumLap && !out.add32(0x26, minimumLapMs_))) return false;
             sendFrame(kTypeSettings, out.bytes, out.size);
-            return true;
         }
         return true;
     }
@@ -827,43 +741,35 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
     if (type == kTypeState) {
         bool query = false;
         int requestedState = -1;
-        for (size_t offset = 0; offset < size;) {
-            if (size - offset < 2) return false;
-            uint8_t tag = payload[offset++];
-            uint8_t length = payload[offset++];
-            if (length > size - offset) return false;
-            const uint8_t* value = payload + offset;
-            offset += length;
-            if (tag != 0x20) continue;
-            if (length == 0) { query = true; continue; }
-            if (length != 1) return false;
-            if (value[0] == 0xFE || value[0] == 0xFF) continue;
-            if (value[0] > 2) return false;
-            requestedState = value[0];
+        Fields f(payload, size);
+        while (f.next()) {
+            if (f.tag != 0x20) continue;
+            if (f.length == 0) { query = true; continue; }
+            if (f.length != 1) return false;
+            if (f.value[0] == 0xFE || f.value[0] == 0xFF) continue;
+            if (f.value[0] > 2) return false;
+            requestedState = f.value[0];
         }
+        if (f.cut) return false;
         if (requestedState >= 0) setRaceState((uint8_t)requestedState);
         if (query) {
             Writer out;
             if (!out.add8(0x20, raceState_)) return false;
             sendFrame(kTypeState, out.bytes, out.size);
-            return true;
         }
         return true;
     }
 
     if (type == kTypeDescriptor) {
         bool query = size == 0;
-        for (size_t offset = 0; offset < size;) {
-            if (size - offset < 2) return false;
-            uint8_t tag = payload[offset++];
-            uint8_t length = payload[offset++];
-            if (length > size - offset) return false;
-            offset += length;
-            if ((tag == 0x20 || tag == 0x21) && length == 0) query = true;
+        Fields f(payload, size);
+        while (f.next()) {
+            if ((f.tag == 0x20 || f.tag == 0x21) && f.length == 0) query = true;
             // Firmware/protocol setters are intentionally ignored. This
             // decoder has a fixed wire descriptor and must not adopt the
             // scoring host's ImmersionRC identity.
         }
+        if (f.cut) return false;
         if (query) {
             Writer out;
             const uint32_t revision = liveTimeMode_ ? 0x01020303 : 0x01020302;
@@ -877,22 +783,17 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
         bool query = size == 0;
         bool set = false;
         uint64_t epochUs = 0;
-        for (size_t offset = 0; offset < size;) {
-            if (size - offset < 2) return false;
-            uint8_t tag = payload[offset++];
-            uint8_t length = payload[offset++];
-            if (length > size - offset) return false;
-            const uint8_t* value = payload + offset;
-            offset += length;
-            if (tag == 0x20) {
-                if (length != 0 && length != 8) return false;
+        Fields f(payload, size);
+        while (f.next()) {
+            if (f.tag == 0x20) {
+                if (f.length != 0 && f.length != 8) return false;
                 query = true;
                 continue;
             }
-            if (tag != 2) continue;
-            if (length == 0) { query = true; continue; }
-            if (length != 8) return false;
-            uint64_t incoming = get64(value);
+            if (f.tag != 2) continue;
+            if (f.length == 0) { query = true; continue; }
+            if (f.length != 8) return false;
+            uint64_t incoming = get64(f.value);
             if (incoming >= kEpochMsMinimum && incoming <= kEpochMsMaximum) {
                 epochUs = incoming * 1000;
             } else {
@@ -901,6 +802,7 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
             }
             set = true;
         }
+        if (f.cut) return false;
         if (set) {
             timeSet_ = true;
             rtcAnchorMonoUs_ = nowUs;
@@ -914,7 +816,6 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
             const uint64_t rtcTime = liveTimeMode_ ? timestamp / 1000 : timestamp;
             if (!out.add64(0x20, timestamp) || !out.add64(2, rtcTime)) return false;
             sendFrame(kTypeTime, out.bytes, out.size);
-            return true;
         }
         return true;
     }
@@ -922,38 +823,27 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
     if (type == kTypePing) {
         Writer out;
         bool echo = false;
-        for (size_t offset = 0; offset < size;) {
-            if (size - offset < 2) return false;
-            uint8_t tag = payload[offset++];
-            uint8_t length = payload[offset++];
-            if (length > size - offset) return false;
-            const uint8_t* value = payload + offset;
-            offset += length;
-            if (tag != 0x20) continue;
-            if (length != 4) return false;
-            float number = getFloat(value);
+        Fields f(payload, size);
+        while (f.next()) {
+            if (f.tag != 0x20) continue;
+            if (f.length != 4) return false;
+            float number = getFloat(f.value);
             if (!isfinite(number)) return false;
-            if (!out.add(0x20, value, 4)) return false;
+            if (!out.add(0x20, f.value, 4)) return false;
             echo = true;
         }
+        if (f.cut) return false;
         if (echo) sendFrame(kTypePing, out.bytes, out.size);
         return true;
     }
 
     if (type == kTypeStatus) {
-        bool selectedAny = false;
-        for (size_t offset = 0; offset < size;) {
-            if (size - offset < 2) return false;
-            uint8_t tag = payload[offset++];
-            uint8_t length = payload[offset++];
-            if (length > size - offset) return false;
-            const uint8_t* value = payload + offset;
-            offset += length;
-            if (tag != 1) continue;
-            if (length != 1 || value[0] < 1 || value[0] > kSeats) return false;
-            selectedAny = true;
+        Fields f(payload, size);
+        while (f.next()) {
+            if (f.tag != 1) continue;
+            if (f.length != 1 || f.value[0] < 1 || f.value[0] > kSeats) return false;
         }
-        (void)selectedAny;
+        if (f.cut) return false;
         sendStatus();
         return true;
     }
@@ -961,14 +851,9 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
     if (type == kTypePassing) {
         // A passing is device-originated. Host-side records are structurally
         // accepted but never reflected or used to mutate local state.
-        for (size_t offset = 0; offset < size;) {
-            if (size - offset < 2) return false;
-            uint8_t length = payload[offset + 1];
-            offset += 2;
-            if (length > size - offset) return false;
-            offset += length;
-        }
-        return true;
+        Fields f(payload, size);
+        while (f.next()) {}
+        return !f.cut;
     }
 
     // Future record types are ignored after their common frame and CRC checks.
@@ -1003,8 +888,7 @@ void Core::sample(uint8_t slot0Based, uint16_t rssi0to1023, uint64_t sampleUs) {
 
     bool stale = seat.sampled && (sampleUs < seat.sampleUs || sampleUs - seat.sampleUs > kFreshnessUs);
     if (stale) {
-        seat.rssiSum = seat.rssiSamples = 0;
-        seat.rssiMinimum = seat.rssiMaximum = 0;
+        seat.forgetReadings();
     }
     seat.sampled = true;
     seat.sampleUs = sampleUs;

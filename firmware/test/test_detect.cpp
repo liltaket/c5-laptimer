@@ -708,7 +708,7 @@ void calibration() {
     feed(d, 0, 470, 0, 2);
     CHECK(d.view(0).floor == 470);
     feed(d, 0, 470 + 20 * kDb, 2, 6);
-    CHECK(fabs(d.view(0).floor - (470 + 4 * detect::kFloorRisePerS)) < 1);
+    CHECK(fabs(d.view(0).floor - (470 + 4e6 / detect::kFloorRiseUs)) < 1);
     feed(d, 0, 470, 6, 8);
     CHECK(d.view(0).floor < 472);
 }

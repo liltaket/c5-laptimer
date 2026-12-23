@@ -1,6 +1,5 @@
 #include "pass_shape.h"
 
-#include <math.h>
 #include <string.h>
 
 namespace detect {
@@ -79,16 +78,17 @@ void Shape::flush() {
 uint64_t Shape::time() {
     flush();   // the last readings, short of a whole point
     if (!count_) return topUs_;
-    double w = 0, wt = 0;
+    uint64_t w = 0, wt = 0;
     unsigned highest = 0;
     for (unsigned i = 0; i < count_; ++i) {
         if (pointLevel_[i] > pointLevel_[highest]) highest = i;
-        const float above = ((float)pointLevel_[i] - (top_ - kTopDeep)) * pointN_[i];
+        const int above = pointLevel_[i] - (top_ - kTopDeep);
         if (above <= 0) continue;
-        w += above;
-        wt += above * (double)pointUs_[i];
+        const uint32_t weight = (uint32_t)above * pointN_[i];
+        w += weight;
+        wt += (uint64_t)weight * pointUs_[i];
     }
-    return startUs_ + (w > 0 ? (uint64_t)llround(wt / w) : pointUs_[highest]);
+    return startUs_ + (w ? (wt + w / 2) / w : pointUs_[highest]);
 }
 
 }  // namespace detect

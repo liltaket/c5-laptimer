@@ -24,7 +24,7 @@ public:
         constexpr int n = 256;   // the scan's dump
         constexpr double step = 80.0 / n;
         mp::BandMeter meter;
-        meter.configure(n, 10000000);
+        meter.configure(n);
         std::vector<double> co(n), si(n);
         for (int i = 0; i < n; ++i) co[i] = cos(2 * M_PI * i / n), si[i] = sin(2 * M_PI * i / n);
         for (int off = -kFar; off <= kFar; ++off)

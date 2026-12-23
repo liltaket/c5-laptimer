@@ -36,6 +36,8 @@ constexpr int kSameMhz = 5;       // a signal that moves less has not moved
 constexpr int kProposeMhz = 6;    // a Raceband channel this near goes first
 constexpr int kAlikeMhz = 10;
 
+constexpr unsigned kChannels = 45;   // those of channels.h that the receiver takes
+
 enum class State : uint8_t { Off, Searching, Found, Close, None };
 const char* stateName(State s);
 
@@ -63,7 +65,6 @@ const char* fromForm(const char* form, bool* on);
 
 class Finder {
 public:
-    Finder();
     void start(uint64_t nowUs);
     void stop();
     bool active() const { return active_; }
@@ -76,12 +77,11 @@ public:
 
 private:
     struct Level {
-        uint16_t mhz;
         uint8_t reads = 0;
         float last[2] = {};
         float db = 0;   // the lowest of three readings, smoothed
-    } levels_[channels::kCount];
-    unsigned count_ = 0, at_ = 0;
+    } levels_[kChannels];   // of the channels in rising order
+    unsigned at_ = 0;
     bool active_ = false;
     uint64_t startUs_ = 0;
     uint16_t heardMhz_ = 0;    // the only strong signal, since sinceUs_; 0 none

@@ -41,8 +41,8 @@ constexpr float kNoLevel = 4096;   // over every reading
 constexpr uint16_t kDefaultSens = (uint16_t)AutoFinder::kUnder, kMinSens = 64, kMaxSens = 2560;
 constexpr uint16_t kDefaultDrop = 160, kMinDrop = 16, kMaxDrop = 2048;
 
-constexpr float kFloorFallUs = 500000;      // time constant down
-constexpr float kFloorRisePerS = 0.25f * kDb;
+constexpr uint32_t kFloorFallUs = 500000;   // time constant down
+constexpr uint32_t kFloorRiseUs = 4000000 / 64;   // for each unit up: a quarter of a dB a second
 // A fly-through takes a while to come: every pilot has to power the drone, get
 // video, arm and fly.
 constexpr uint64_t kFlyCalUs = 180000000;
@@ -183,30 +183,27 @@ public:
     float enter(unsigned seat, float threshold) const override;
 
 private:
+    // Widest first, for no gaps.
     struct Seat {
-        bool own = false;
-        Settings set;
-        bool sampled = false;
-        uint64_t lastUs = 0;
-        uint16_t last = 0;
-        float threshold = 0;   // the LapRF threshold last seen
-        bool hasFloor = false;
-        float floor = 0;
-        uint16_t known = 0;    // the usual top from the fly-through or setPeak, 0 none
         AutoFinder finder;     // in every mode
         Shape shape;           // the hump under way, but for Manual
-        // Manual.
-        bool crossing = false, armed = true;
-        uint16_t top = 0;      // the highest reading, first and last
+        uint64_t lastUs = 0;
+        // Manual: the highest reading, first and last; its last pass since
+        // the finder's last one.
         uint64_t topFirstUs = 0, topLastUs = 0;
-        uint8_t found = 0;     // its passes since the finder's last one
-        uint64_t foundUs = 0;  // the last of them
+        uint64_t foundUs = 0;
+        uint64_t calStartUs = 0, calAtUs = 0;
+        float threshold = 0;   // the LapRF threshold last seen
+        float floor = 0;       // the noise, while hasFloor
+        Settings set;
+        uint16_t last = 0;
+        uint16_t known = 0;    // the usual top from the fly-through or setPeak, 0 none
+        uint16_t top = 0;      // Manual's highest reading
+        uint8_t found = 0;     // Manual's passes since the finder's last one
         uint8_t offLaps = 0;   // laps in a row that the finder found otherwise
-        // Calibration.
         Cal cal = Cal::Idle;
-        uint64_t calStartUs = 0;
-        bool hasCalAt = false;
-        uint64_t calAtUs = 0;
+        bool own = false, sampled = false, hasFloor = false, hasCalAt = false;
+        bool crossing = false, armed = true;   // Manual
     };
 
     Store* store_;
@@ -220,8 +217,8 @@ private:
     uint32_t saveFailures_ = 0;
 
     float exitFor(float threshold) const;
-    void trackFloor(Seat& s, float x, uint64_t dtUs);
-    float strongestOther(const Seat& s, uint64_t tUs) const;
+    void trackFloor(Seat& s, uint32_t dtUs);
+    uint16_t strongestOther(const Seat& s, uint64_t tUs) const;
     bool sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
     bool sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
     void agree(Seat& s, const AutoFinder::Pass& p);

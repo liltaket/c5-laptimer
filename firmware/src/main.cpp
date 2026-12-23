@@ -31,7 +31,7 @@
 namespace {
 
 const char* kTag = "radio";
-constexpr int kOffsetMhz = 10;       // the seat's frequency sits this far above the LO
+constexpr int kOffsetMhz = mp::kOffsetHz / 1000000;   // the seat's frequency sits this far above the LO
 constexpr int kBwMode = 1;           // wide analog bandwidth
 constexpr int kCheckSamples = 2048;  // the boot check's dumps
 constexpr int kScanSamples = 256;    // the scan's dumps
@@ -78,9 +78,9 @@ public:
         return ok;
     }
     bool check() override {
-        // Without Wi-Fi or the meter's tables only a restart helps.
+        // Without Wi-Fi or the meter's memory only a restart helps.
         if (!usable) return false;
-        // The scan's own meter: the boot check's tables are gone. Not
+        // The scan's own meter: the boot check's is gone. Not
         // logged: it runs every few seconds while the fault lasts.
         if (dumpLooksLive(nullptr, scanMeter) && dump::seed(kCheckSamples)) return true;
         radio::txOff();
@@ -88,7 +88,7 @@ public:
         return dumpLooksLive(nullptr, scanMeter) && dump::seed(kCheckSamples);
     }
     int gainMax() override { return radio::gainMax(); }
-    bool usable = false;   // Wi-Fi is up and the meter has its tables
+    bool usable = false;   // Wi-Fi is up and the meter has its memory
 };
 ScanRadio scanRadio;
 
@@ -97,12 +97,11 @@ ScanRadio scanRadio;
 // Returns false if the radio didn't come up (no Wi-Fi, no meter memory or no
 // live dumps).
 bool bringUp() {
-    // The check's tables only live through the check, in LP RAM when it has
+    // The check's meter only lives through the check, in LP RAM when it has
     // room.
     mp::BandMeter check(true);
-    const bool meters = check.configure(kCheckSamples, kOffsetMhz * 1000000) &&
-                        scanMeter.configure(kScanSamples, kOffsetMhz * 1000000);
-    if (!meters) ESP_LOGE(kTag, "no memory for the meter tables");
+    const bool meters = check.configure(kCheckSamples) && scanMeter.configure(kScanSamples);
+    if (!meters) ESP_LOGE(kTag, "no memory for the meters");
     bool wifi = radio::begin(kBwMode);
     ESP_LOGW(kTag, "wifi=%d gainmax=%d xtalsel=%u trim=%d", wifi, radio::gainMax(), radio::xtalSel(),
              radio::freqTrim());

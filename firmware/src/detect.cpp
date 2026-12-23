@@ -25,6 +25,10 @@ bool getSettings(const uint8_t* p, Settings* s) {
     return s->valid();
 }
 
+// A longer gap between two readings tells the floor no more than this.
+constexpr uint64_t kLongestUs = 200000;
+static_assert(kLongestUs < kFloorFallUs);
+
 bool validDrop(uint16_t drop) { return drop >= kMinDrop && drop <= kMaxDrop; }
 
 }  // namespace
@@ -154,8 +158,8 @@ bool Detector::calibrate(uint8_t seatMask, Step step, uint64_t nowUs) {
     return true;
 }
 
-float Detector::strongestOther(const Seat& s, uint64_t tUs) const {
-    float level = 0;
+uint16_t Detector::strongestOther(const Seat& s, uint64_t tUs) const {
+    uint16_t level = 0;
     for (const auto& o : seats_)
         if (&o != &s && o.sampled && o.last > level && (tUs < o.lastUs || tUs - o.lastUs < kLeakFreshUs)) level = o.last;
     return level;
@@ -249,29 +253,27 @@ uint8_t Detector::holding(uint64_t sinceUs, uint64_t nowUs) const {
     return seats;
 }
 
-void Detector::trackFloor(Seat& s, float x, uint64_t dtUs) {
+// Not up during a pass; but down also then: under the noise Manual's never ends.
+void Detector::trackFloor(Seat& s, uint32_t dtUs) {
     if (!s.hasFloor) {
         s.hasFloor = true;
-        s.floor = x;
-    } else if (x < s.floor) {
-        float k = (float)dtUs / kFloorFallUs;
-        s.floor += (x - s.floor) * (k > 1 ? 1 : k);
-    } else {
-        float up = kFloorRisePerS * (float)dtUs / 1e6f;
-        s.floor += x - s.floor < up ? x - s.floor : up;
+        s.floor = s.last;
+        return;
     }
+    const float over = s.last - s.floor;
+    if (over < 0) s.floor += over * ((float)dtUs / kFloorFallUs);
+    else if (!s.crossing) s.floor += fminf(over, (float)dtUs / kFloorRiseUs);
 }
 
 bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshold, laprf::PassFinder::Pass* out) {
     if (seat >= kSeats) return false;
     Seat& s = seats_[seat];
-    const uint64_t sinceUs = s.sampled && tUs > s.lastUs ? tUs - s.lastUs : 0, dtUs = sinceUs > 200000 ? 200000 : sinceUs;
+    const uint64_t sinceUs = s.sampled && tUs > s.lastUs ? tUs - s.lastUs : 0, dtUs = sinceUs > kLongestUs ? kLongestUs : sinceUs;
     s.sampled = true;
     s.lastUs = tUs;
     s.last = wire;
     s.threshold = threshold;
-    // Not up during a pass; but down also then: under the noise Manual's never ends.
-    if (!s.crossing || wire < s.floor) trackFloor(s, wire, dtUs);
+    trackFloor(s, (uint32_t)dtUs);
     if (common_.mode != Mode::Manual) return sampleFinder(s, wire, tUs, out);
     const bool pass = sampleManual(s, wire, tUs, out);
     if (pass) {
@@ -279,14 +281,16 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
         if (s.found < 0xFF && (!s.found || out->peakUs - s.foundUs > kSamePassUs)) ++s.found;
         s.foundUs = out->peakUs;
     }
-    s.finder.sample(wire, tUs, strongestOther(s, tUs), nullptr);
+    AutoFinder::Hump hump;
+    s.finder.sample(wire, tUs, strongestOther(s, tUs), nullptr, &hump);
     AutoFinder::Pass seen;
     if (s.finder.next(&seen)) agree(s, seen);
     return pass;
 }
 
 bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {
-    const float ex = exitFor(s.threshold);
+    // Whole numbers are over a level when they are over its whole part.
+    const int start = (int)s.threshold, end = (int)exitFor(s.threshold);
     if (s.crossing) {
         if (wire > s.top) {
             s.top = wire;
@@ -294,16 +298,16 @@ bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
         } else if (wire == s.top) {
             s.topLastUs = tUs;
         }
-        if (wire > ex) return false;
+        if (wire > end) return false;
         s.crossing = false;
         s.armed = true;
         out->peakUs = s.topFirstUs + (s.topLastUs - s.topFirstUs) / 2;
         out->peak = s.top;
         return true;
     }
-    if (wire <= ex) {
+    if (wire <= end) {
         s.armed = true;
-    } else if (wire > s.threshold) {
+    } else if (wire > start) {
         if (s.armed) {
             s.crossing = true;
             s.top = wire;
@@ -321,10 +325,11 @@ bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
         s.finder.setRules(set.sens, set.adapt);
         if (s.known && !s.finder.learned()) s.finder.know(s.known);
     }
-    const AutoFinder::Hump* hump = s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape);
+    AutoFinder::Hump hump;
+    const bool ended = s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
     // The fly-through: not a drone held up beside the timer, or carried past.
-    if (hump && s.cal == Cal::Fly && hump->quick && hump->us >= s.calStartUs) {
-        s.known = (uint16_t)hump->top;
+    if (ended && s.cal == Cal::Fly && hump.quick && hump.us >= s.calStartUs) {
+        s.known = (uint16_t)hump.top;
         s.finder.know(s.known);
         s.cal = Cal::Done;
         s.hasCalAt = true;

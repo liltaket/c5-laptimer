@@ -22,6 +22,9 @@ constexpr int kSpectrumSign = -1;
 
 constexpr int kSampleRateHz = 80000000;   // dump rate code 0
 constexpr int kBlock = 8;                 // window length L
+// How far the pilot sits above the LO: the mixer then turns once in a block,
+// so that every block has the same eight coefficients.
+constexpr int kOffsetHz = kSampleRateHz / kBlock;
 constexpr int kMinSamples = 64;
 constexpr int kMaxSamples = 8192;
 
@@ -40,53 +43,39 @@ struct MeterResult {
 
 class BandMeter {
 public:
-    // lpRam: keep the tables in the slower LP SRAM when it has room (on the
-    // board; ignored on the PC), for meters off the scan's hot path. That
+    // lpRam: keep the block sums in the slower LP SRAM when it has room (on
+    // the board; ignored on the PC), for meters off the scan's hot path. That
     // leaves the main SRAM, the only DMA-capable heap, to Ethernet.
     explicit BandMeter(bool lpRam = false) : lpRam_(lpRam) {}
     ~BandMeter();
-    // n: samples per dump, a multiple of kBlock. offsetHz: how far the
-    // pilot sits above the LO. Rebuilds the tables; false on bad args or
-    // out of memory (the old tables are kept then).
-    bool configure(int n, int offsetHz);
+    // n: samples per dump, a multiple of kBlock. False on bad args or out of
+    // memory (the old size is kept then).
+    bool configure(int n);
     // words: n samples. expectGain < 0 skips the gain-field check.
     void measure(const volatile uint32_t* words, int expectGain, MeterResult& out) const;
-    // The same band power (identical result) in one pass, without the DC,
-    // clip and gain reports: the FPVGate scan's hot path. Returns dB.
+    // The band power alone, in dB: the scan's hot path.
     float power(const uint32_t* words) const;
     int samples() const { return n_; }
-    // The tables' heap use, bytes.
-    size_t heapBytes() const;
 
 private:
     int n_ = 0;
-    // Window x mixer, (re, im) pairs in Q14: one per sample, or only the
-    // first block's when periodic_.
-    int16_t* tab_ = nullptr;
-    // The sum of each block's tab_ entries (re, im), for DC removal: one
-    // pair per block, or one in all when periodic_.
-    int32_t* blkW_ = nullptr;
     int32_t* blkSum_ = nullptr;   // power(): per block (re, im) before DC removal
-    bool periodic_ = false;       // every block has the same tab_ entries
-
     bool lpRam_;
-
-    void* allocate(size_t size) const;
-    float powerPeriodic(const uint32_t* words) const;
-    float scale_ = 1;          // power normalisation
+    float scale_ = 1;             // power normalisation
 };
 
 // Median of the last 3 raw dB values (removes single-dump Wi-Fi spikes),
 // then an EMA.
 class PilotFilter {
 public:
-    void reset() { count_ = 0; }
+    void reset() { at_ = count_ = 0; }
     float push(float rawDb, float alpha);
     float value() const { return ema_; }
 
 private:
     float hist_[3] = {0, 0, 0};
-    int count_ = 0;
+    uint8_t at_ = 0;      // where the next one goes in hist_
+    uint8_t count_ = 0;   // of hist_, up to 3
     float ema_ = 0;
 };
 
