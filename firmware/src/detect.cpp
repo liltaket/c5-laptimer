@@ -271,7 +271,8 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
     s.lastUs = tUs;
     s.last = wire;
     s.threshold = threshold;
-    if (!s.crossing) trackFloor(s, wire, dtUs);
+    // Not up during a pass; but down also then: under the noise Manual's never ends.
+    if (!s.crossing || wire < s.floor) trackFloor(s, wire, dtUs);
     if (common_.mode != Mode::Manual) return sampleFinder(s, wire, tUs, out);
     const bool pass = sampleManual(s, wire, tUs, out);
     if (pass) {
@@ -354,7 +355,11 @@ void Detector::agree(Seat& s, const AutoFinder::Pass& p) {
 
 SeatState Detector::stateOf(const Seat& s) const {
     if (!s.sampled) return SeatState::Off;
-    if (common_.mode == Mode::Manual) return s.offLaps >= kUnsureLaps ? SeatState::Unsure : SeatState::Ok;
+    if (common_.mode == Mode::Manual) {
+        // The noise keeps the signal over a pass's end: none ends, and none counts.
+        const bool under = s.hasFloor && s.floor > exitFor(s.threshold);
+        return under || s.offLaps >= kUnsureLaps ? SeatState::Unsure : SeatState::Ok;
+    }
     if (!s.finder.learned()) return SeatState::Learning;
     return s.finder.lost(s.lastUs) ? SeatState::Unsure : SeatState::Ok;
 }

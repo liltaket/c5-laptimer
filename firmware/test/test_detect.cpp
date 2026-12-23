@@ -933,6 +933,53 @@ void unsure() {
     }
 }
 
+// Thresholds under the noise, with the levels of a real timer in a room: 512
+// to 592 with nothing in the air, one start 556. Manual never sees the signal
+// low, so no pass ends and none is counted: the seat says so, with a floor to
+// set it from. Auto and Tuned do not use the threshold.
+void underNoise() {
+    struct Try {
+        float threshold;
+        bool nearAtStart;   // a drone beside the timer for its first 2 s
+    };
+    for (Try with : {Try{556, false}, Try{517, false}, Try{468, false}, Try{468, true}, Try{960, false}, Try{960, true}}) {
+        for (detect::Mode mode : {detect::Mode::Manual, detect::Mode::Auto, detect::Mode::Tuned}) {
+            detect::Detector d;
+            d.begin();
+            d.setMode(mode);
+            if (mode == detect::Mode::Tuned) CHECK(d.setPeak(0, 512 + 30 * 64));
+            Random rnd;
+            laprf::PassFinder::Pass p;
+            std::vector<double> at;
+            detect::SeatState before = detect::SeatState::Off;   // the first pass
+            for (uint64_t us = 0; us < 100000000; us += 2000) {
+                const double t = us / 1e6, from = fabs(fmod(t, 10) - 5);   // past the gate at 5, 15, 25 ... s
+                double wire = 512 + 80 * rnd.uniform();
+                const double drone = 512 + 64 * (30 - 20 * log10(sqrt(1 + 225 * from * from)));
+                if (t >= 2 && drone > wire) wire = drone;
+                if (with.nearAtStart && t < 2) wire = 2000;
+                if (us == 2500000) d.stop(0, true);   // a race starts
+                if (us == 4000000) before = d.view(0).state;
+                if (d.sample(0, (uint16_t)wire, us, with.threshold, &p)) at.push_back(p.peakUs / 1e6);
+            }
+            const bool under = with.threshold < 592;
+            size_t right = 0;
+            for (double x : at) right += fabs(fmod(x, 10) - 5) < 0.05;
+            const detect::SeatView v = d.view(0);
+            printf("  start %4.0f of a noise of 512-592%s, %-6s: %zu of 10 passes, %zu others, %s, floor %.0f\n", with.threshold,
+                   with.nearAtStart ? ", a drone near" : "", detect::modeName(mode), right, at.size() - right,
+                   detect::stateName(v.state), v.floor);
+            if (mode == detect::Mode::Manual && under) {
+                CHECK(at.empty() && before == detect::SeatState::Unsure && v.state == detect::SeatState::Unsure);
+            } else {
+                CHECK(before == (mode == detect::Mode::Auto ? detect::SeatState::Learning : detect::SeatState::Ok));
+                CHECK(right == 10 && at.size() - right <= (with.nearAtStart ? 1u : 0u) && v.state == detect::SeatState::Ok);
+            }
+            CHECK(v.floor >= 500 && v.floor <= 600);
+        }
+    }
+}
+
 // The passes' times in seconds, of a drone that passes the gate at each of
 // `at`, so strong.
 struct Gate {
@@ -1142,6 +1189,7 @@ int main() {
     autoLearnsAgain();
     autoBeforeLiveTime();
     unsure();
+    underNoise();
     breaks();
     breakWhileOthersFly();
     weakPass();
