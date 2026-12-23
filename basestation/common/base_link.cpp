@@ -141,6 +141,8 @@ void Link::unpair() {
     setModulation(mod_);
 }
 
+static_assert(Turns::kLeftMs > gate::kNeighbourMs);
+
 // Another set's packet, or noise.
 void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
     ++foreign_;

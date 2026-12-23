@@ -299,8 +299,11 @@ struct World {
     bool pair(Set& s, Timer& t) {
         char id[40];
         snprintf(id, sizeof id, "{\"id\":\"%08lX\",\"rssi\"", (unsigned long)t.id);
-        post(s, "do=find");
-        if (!until(s, id, pairing::kFindMs)) return printf("not found: %s\n", get(s).c_str()), false;
+        // A search beside a link in use may miss the timer: look again.
+        for (int i = 0; post(s, "do=find"), !until(s, id, pairing::kFindMs); ++i) {
+            printf("  not found: %s\n", get(s).c_str());
+            if (i == 2) return false;
+        }
         snprintf(id, sizeof id, "do=blink&id=%08lX", (unsigned long)t.id);
         post(s, id);
         if (!until(s, "\"step\":\"row\"", 16000)) return printf("no row: %s\n", get(s).c_str()), false;
