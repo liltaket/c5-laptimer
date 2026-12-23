@@ -860,6 +860,20 @@ const TESTS = {
     await t.js("window.old = 1; setTimeout(() => location.reload(), 0)"); await until("the page again", async () => await t.js("!window.old && !!st?.slots").catch(() => false)); same("after", await n(), 300);
     same("no race session of it", await t.js("archived().length"), 0);
   },
+  async "power: the battery tells which mode the timer is in, and never one it has not told"() {
+    const i = serve("--gate"), t = await open("mode", {mock: i}), mock = x => fetch(`http://127.0.0.1:${MOCK + i}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power() && st.timer.resting != null"));
+    // [mode, word in the corner, word in the panel, the mark in the icon, a broken frame, a warning about power]
+    const read = t => t.js(`[powerMode(power()), document.querySelector("[data-si=batt] small").textContent, $("pop").querySelector(".bl small").textContent, !!document.querySelector("[data-si=batt] .mk"), !!document.querySelector("[data-si=batt] [stroke-dasharray]"), alerts().some(x => x.id === "low")]`);
+    const is = (what, want, tab = t) => until(what, async () => JSON.stringify(await read(tab)) === JSON.stringify(want)).catch(async e => { throw Error(`${e.message}: ${JSON.stringify(await read(tab))}`); }), hint = () => t.js(`document.querySelector("[data-si=batt]").title`), wakes = /A video transmitter, a command, a race or power wakes it/;
+    await mock("power?source=battery&mv=3860"); await is("awake", ["awake", "Awake", "Awake", false, false, false]); await mock("rest?on=1"); await is("resting", ["rest", "Resting", "Resting", true, false, false]); same("what wakes it", wakes.test(await hint()), true);
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=power]")`)); await t.js(`document.querySelector("[data-goto=power]").click()`); await until("also on its page", async () => wakes.test(await t.js(`$("bstat").textContent`))); same("and in the menu", /resting$/.test(await t.js(`pageSum("power")`)), true);
+    await mock("power?source=poe"); await is("a cable wins over rest", ["cable", "Charging", "Charging", true, false, false]); await mock("power?mv=4200"); await is("full", ["cable", "Full", "Full", true, false, false]);
+    await mock("power?source=battery&mv=3860"); await mock("rest?on=old"); await is("an older timer does not say", ["", "On battery", "On battery", false, true, false]);
+    await mock("rest?on=0"); await mock("power?mv=3480"); await is("low", ["awake", "Low", "Low", false, false, true]); await mock("power?mv=3860"); await is("awake again", ["awake", "Awake", "Awake", false, false, false]);
+    await mock("link?up=0"); await is("out of reach: not known", ["", "Not heard", "Not heard", false, true, false]); await mock("link?up=1"); await is("heard again", ["awake", "Awake", "Awake", false, false, false]); same("no fault", t.errors, []);
+    // Its own page needs a network cable, and it does not rest with one in.
+    const j = serve(), own = await open("ownmode", {mock: j}), at = x => fetch(`http://127.0.0.1:${MOCK + j}/mock/${x}`, {method: "POST"}); await at("power?source=battery&mv=3860"); await is("its own page, on battery", ["awake", "Awake", "Awake", false, false, false], own); await at("power?source=usb"); await is("its own page, on a cable", ["cable", "Charging", "Charging", true, false, false], own); same("no fault there", own.errors, []);
+  },
   async "a fault in drawing ends no polling"() {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);
