@@ -1039,6 +1039,16 @@ static void testPairsWait() {
     a.run(ota::Device::kIdleMs);
     CHECK(has(a.api("POST", "do=find", "/api/pair"), "\"ok\":true") && a.pairs.active());
     CHECK(has(a.api("POST", "action=start"), "a timer is being paired"));
+    // The pieces of a whole image take longer than that, and the link itself
+    // hears nothing meanwhile: it counts from the update's end.
+    Timer t2(3550, otherImage(0x54));
+    Air b(t2);
+    loadAndStart(b);
+    toStep(b, Step::Send);
+    b.deaf = true;
+    b.now += ota::Device::kIdleMs + 10000;
+    b.runUpdate(120000);
+    CHECK(b.updater.step() == Step::Failed && has(b.api("POST", "do=find", "/api/pair"), "still in update mode"));
 }
 
 // The link follows another timer: nothing of the one before goes on.

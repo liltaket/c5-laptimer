@@ -321,8 +321,8 @@ static void lending() {
     CHECK(there <= 11 * pairing::kCallMs);
     // The first it does after a start: a borrower who starts it again and
     // again does not keep its owner away.
-    f.start();
-    CHECK(f->channel(false, now) == 1 && f->channel(false, now + pairing::kCallMs) == 3);
+    f.start();   // its clock too
+    CHECK(f->channel(false, 500) == 1 && f->channel(false, 500 + pairing::kCallMs) == 3);
     CHECK(owner.begins(*f) && guest.begins(*f));
     while (f->channel(false, now) != 1) ++now;
     CHECK(owner.begins(*f) && f->channel(false, now) == 1 && calls() && answers(owner, guest) && f->channel(false, now) == 3);   // told
