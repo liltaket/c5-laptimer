@@ -51,6 +51,7 @@ function serve(...args) {
   }).listen(PORT + i, "127.0.0.1"));
   return i;
 }
+execFileSync("python3", ["-I", join(DIR, "mock_modes.py")], {stdio: "inherit"});   // once, before several mock servers want it
 serve();   // 0: for the tests that do not race
 // The browsers find no sound server, sound card or system voice, so no test is heard: --mute-audio does not cover Chrome's speech, and WebKit has no such switch.
 const NOWHERE = join(profile, "none"), SILENT = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
@@ -946,22 +947,37 @@ const TESTS = {
     const i = serve("--gate"), t = await open("day", {mock: i, path: "?quiet#settings"}), at = `http://127.0.0.1:${MOCK + i}`, mock = x => fetch(`${at}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power()"));
     const look = `(() => ({name: $("day").querySelector(".dayh b")?.textContent, text: $("day").textContent, hidden: $("day").hidden, modes: dayBox?.of.map(s => s.m).join(), n: document.querySelectorAll("#dplot .dband i").length, tot: Object.fromEntries([...document.querySelectorAll(".dtots div")].map(e => [e.querySelector("small").textContent, e.querySelector("b").textContent])), left: !document.querySelector("[data-day]")?.disabled}))()`;
     const kind = async k => { await mock(`modes?kind=${k}`); await t.js(`modeLog = {items: [], more: false, state: ""}; modeLogAt = -Infinity; dayStart = null; dayBox = null; showSec("power"); seeDay(); 0`); await until(`${k} read`, () => t.js("modeLog.state !== '' && !modeLogBusy")); return t.js(look); };
-    let v = await kind("days"); same("today, block for block", [v.name, v.hidden, v.n === v.modes.split(",").length], ["Today", false, true]);
-    // Against the log itself, not the page's own reading of it: how long each mode lasted since midnight.
-    const items = []; for (let b = 0, more = true; more;) { const j = await (await fetch(`${at}/api/modes?before=${b}`)).json(); items.push(...j.items); more = j.more; b = items.at(-1).at; }
-    const sums = (from, to) => { const s = {}; for (const x of items) { const e = x.utc + (x.last ? x.seen_ms : x.for_ms), ms = Math.min(e, to) - Math.max(x.utc, from); if (ms > 0) s[x.mode] = (s[x.mode] || 0) + ms; } return s; }, mid = d => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate() + d).getTime(); }, word = ms => t.js(`dayLasts(${ms || 0})`);
-    const shown = async (s, tot) => { for (const [m, w] of [["awake", "Awake"], ["rest", "Resting"], ["cable", "On cable"]]) same(w, tot[w], s[m] ? await word(s[m]) : "–"); }; await shown(sums(mid(0), Infinity), v.tot);
+    // Against the log itself, not the page's own reading of it: how long each mode lasted, day by day, to its end. The dates are to a second.
+    const log = async () => { const all = []; for (let b = 0, more = true; more;) { const j = await (await fetch(`${at}/api/modes?before=${b}`)).json(); all.push(...j.items); more = j.more; b = all.findLast(x => !x.gap).at; } return all; };
     const step = async d => { await t.js(`document.querySelectorAll("[data-day]")[${d < 0 ? 0 : 1}].click()`); await until("read", () => t.js("!modeLogBusy")); return t.js(look); };
-    v = await step(-1); same("the day before", v.name, "Yesterday"); await shown(sums(mid(-1), mid(0)), v.tot); same("off has its own total", v.tot.Off, await word(sums(mid(-1), mid(0)).off)); while (v.left) v = await step(-1); same("to the end of the log", await t.js("modeLog.more"), false); while (v.name !== "Today") v = await step(1);
+    const agrees = async (k, v) => {
+      const items = await log(), days = []; if (!await t.js("!!dayBox")) throw Error(`${k}: no day is drawn: ${JSON.stringify(v)} ${await t.js("JSON.stringify([modeLog.state, modeLog.items.length, modeLog.items.slice(0, 2)])")}`);
+      for (;;) {
+        const {day, end, ms, words} = await t.js(`(() => { const ms = {}; for (const s of dayBox.of) ms[s.m] = (ms[s.m] || 0) + s.b - s.a; return {day: dayBox.day, end: midnight(dayBox.day, 1), ms, words: Object.fromEntries(Object.entries(ms).map(([m, x]) => [DAY_MODES[m], dayLasts(x)]))}; })()`), want = {};
+        for (const x of items) if (x.utc != null && x.mode !== "unknown") { const l = Math.min(x.utc + ((x.last ? x.seen_ms : x.for_ms) ?? 0), end) - Math.max(x.utc, day); if (l > 0) want[x.mode] = (want[x.mode] || 0) + l; }
+        for (const m of new Set([...Object.keys(ms), ...Object.keys(want)])) if (Math.abs((ms[m] || 0) - (want[m] || 0)) > 3000) throw Error(`${k}, ${v.name}: ${m} is ${ms[m]} ms, in the log ${want[m]}`);
+        for (const w in words) same(`${k}, ${v.name}: ${w}`, v.tot[w], words[w]);
+        same(`${k}, ${v.name}: block for block`, v.n, v.modes.split(",").length); days.push(v); if (!v.left) break; v = await step(-1);
+      }
+      same(`${k}: to the end of the log`, await t.js("modeLog.more"), false); return days;
+    };
+    let v = await kind("days"), days = await agrees("days", v); same("the days", [days[0].name, days[1].name, !!days[1].tot.Off, days.length], ["Today", "Yesterday", true, 3 - (new Date().getHours() >= 20)]);
+    for (const k of ["crash", "loose", "flat", "hidden", "late", "nobattery", "long"]) { days = await agrees(k, await kind(k)); if (k === "nobattery") same("no empty graph", await t.js(`!!document.querySelector("#dplot .dlvl")`), false); if (k === "long") same("the newest days alone", days.length > 2 && days.length < 6, true); }
+    same("no stretch over what was not saved", (await kind("loose"), await t.js(`dayParts().spans.some(s => s.a < Date.now() - 828e4 && s.b > Date.now() - 828e4)`)), false);
+    // Another timer's log is not joined to the one before it.
+    await agrees("crash", await kind("crash")); await mock("modes?kind=flat"); await t.js("dayStart = null; modeLogAt = -Infinity; seeDay(); 0"); await until("read again", () => t.js("performance.now() - modeLogAt < 5000 && !modeLogBusy")); const starts = new Set((await log()).map(x => x.boot)); same("one timer's starts", (await t.js("modeLog.items.map(x => x.boot)")).filter(x => !starts.has(x)).length, 0);
+    v = await kind("days"); while (v.left) v = await step(-1); while (v.name !== "Today") v = await step(1);
     // What woke it, for a mouse, a finger and the keys.
-    same("what caused it", await t.js(`(() => { const out = {}; for (const s of dayParts().spans) { dayStart = midnight(s.a); drawDay(); const k = dayBox.of.findIndex(x => x.from === s.a); pointDay((dayBox.of[k].a + dayBox.of[k].b) / 2); out[s.why ?? "none"] = $("dsay").firstChild.textContent; } dayStart = null; unpointDay(); return out; })()`), {poe: "PoE", idle: "Resting", signal: "Video", asked: "Turned off", usb: "USB", unplugged: "Unplugged", race: "Race", start: "Turned on", command: "Command", none: "Awake"});
+    same("what caused it", await t.js(`(() => { const out = {}; for (const s of dayParts().spans) { dayStart = midnight(s.a); drawDay(); const k = dayBox.of.findIndex(x => x.from === s.a); pointDay((dayBox.of[k].a + dayBox.of[k].b) / 2); out[s.why ?? "none"] = $("dsay").firstChild.textContent; } dayStart = null; unpointDay(); return out; })()`), {poe: "PoE", idle: "Resting", signal: "Video", asked: "Turned off", usb: "USB", unplugged: "Unplugged", race: "Race", start: "Turned on", command: "Command", network: "Network"});
     await t.js(`$("dplot").focus(); $("dplot").dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true}))`); same("a key points", await t.js(`!$("dcur").hidden && document.querySelectorAll("#dplot .at").length`), 1); await t.js(`drawDay()`); same("and it stays when drawn again", await t.js(`!$("dcur").hidden`), true);
     await t.js(`$("dplot").dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))`); same("and lets go", await t.js(`$("dcur").hidden`), true);
     // Never more than is known.
-    v = await kind("gap"); const holes = () => t.js(`modeLog.items.filter(x => x.gap).length`); same("a hole", [await holes(), !!v.tot["Not known"]], [1, true]); await fetch(`${at}/api/modes?before=0`); await fetch(`${at}/api/modes?before=0`); await t.js("modeLogAt = -Infinity; seeDay(); 0"); await until("filled in later", async () => await holes() === 0);
-    v = await kind("holes"); same("older ones not here: what is here is shown, and no asking without end", [v.name, v.hidden], ["Today", false]);
+    await kind("gap"); const holes = () => t.js(`modeLog.items.filter(x => x.gap).length`), there = () => t.js(`dayParts().spans.some(s => s.a < Date.now() - 72e5 && s.b > Date.now() - 72e5)`); same("a hole", [await holes(), await there()], [1, false]); await fetch(`${at}/api/modes?before=0`); await fetch(`${at}/api/modes?before=0`); await t.js("modeLogAt = -Infinity; seeDay(); 0"); await until("filled in later", async () => await holes() === 0 && await there());
     await kind("unheard"); same("drawn no further than it was heard", await t.js("Math.abs(Date.now() - 72e5 - dayParts().spans.at(-1).b) < 6e4"), true);
-    same("no dates", (await kind("undated")).text, "The timer's log has no dates yet."); same("nothing yet", (await kind("empty")).text, "Nothing in the timer's log yet."); same("broken is not empty", (await kind("broken")).text, "The timer's log cannot be read."); same("lent: none of it", (await kind("lent")).hidden, true); same("older firmware: none of it", (await kind("old")).hidden, true);
+    same("no dates", (await kind("undated")).text, "The timer's log has no dates yet."); same("borrowed, or an older timer: none of it", (await kind("empty")).hidden, true); same("broken is not empty", (await kind("broken")).text, "The timer's log cannot be read."); same("older firmware: none of it", (await kind("old")).hidden, true);
+    // The timer's own page.
+    const j = serve(), own = await open("ownday", {mock: j, path: "?quiet#settings"}); await until("its own", () => own.js("!!power()")); await own.js(`showSec("power"); 0`); await until("its day", () => own.js(`!$("day").hidden && !!document.querySelector("#dplot .d-rest")`));
+    await fetch(`http://127.0.0.1:${MOCK + j}/mock/modes?kind=lent`, {method: "POST"}); await own.js("modeLogAt = -Infinity; seeDay(); 0"); await until("lent: none of it", () => own.js(`$("day").hidden`)); same("no fault there", own.errors, []);
     same("no fault", t.errors, []);
   },
   async "a fault in drawing ends no polling"() {

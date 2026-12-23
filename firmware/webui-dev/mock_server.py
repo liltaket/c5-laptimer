@@ -37,7 +37,8 @@ The timer starts on PoE, charging:
     curl -X POST 'http://localhost:8080/mock/power?throttled=1'
     curl -X POST 'http://localhost:8080/mock/power?faults=0x20'   # the charger's REG0C
 
-the timer's log of its power modes (the kinds are in mock_modes.py):
+the timer's log of its power modes, as the firmware's own code writes it (the
+kinds are in mock_modes.py, which needs g++):
 
     curl -X POST 'http://localhost:8080/mock/modes?kind=gap'
 
@@ -162,6 +163,7 @@ import math
 import os
 import random
 import re
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -304,7 +306,7 @@ class Board:
         self.run = self.rng.randrange(1, 65536)
         self.resting = False   # gate, /mock/rest: None: a timer that does not say
         self.dark = False      # gate: the timer has turned itself off
-        self.modes = mock_modes.Modes()
+        self.modes = mock_modes.Modes(dongle=self.gate)
         self.link_back = 0.0   # gate: the timer is away, restarting, until then
         self.dropped = 0       # gate, /mock/drop
         self.unheard = None    # gate, /mock/link: (since, the last answer heard, whether the modem still sends)
@@ -916,7 +918,7 @@ class Handler(BaseHTTPRequestHandler):
                     b.faults = int(q["faults"], 0)
             return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")
         if path == "/mock/modes":
-            b.modes = mock_modes.Modes(parse_qs(url.query).get("kind", ["days"])[0])
+            b.modes = mock_modes.Modes(parse_qs(url.query).get("kind", ["days"])[0], b.gate)
             return self.send(200, f"modes {b.modes.kind}\n", "text/plain")
         if path == "/mock/gps":
             state = parse_qs(url.query).get("state", [""])[0]
@@ -1398,6 +1400,10 @@ def main():
     Handler.live = args.live
     Handler.published = args.published
     Handler.cloud = args.cloud
+    try:
+        mock_modes.host()
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"GET /api/modes will fail, its program cannot be built: {e}", file=sys.stderr)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{server.server_port}/ (Ctrl-C stops it)")

@@ -1,69 +1,73 @@
-"""The timer's log of its power modes for the mock server: GET /api/modes, as src/mode_json.h answers it.
+"""The timer's log of its power modes for the mock server: GET /api/modes.
 
-Two days that end now, the same each time. Modes(kind) is one of
-    days     all of it
-    gap      with items missing in the middle, there again after three answers
-    holes    only the newest items are there: older ones are asked for in vain
-    unheard  as days, and the timer was last heard two hours ago
-    undated  no start has a date
-    empty    nothing logged yet
-    broken   the log cannot be read
-    lent     the timer is lent: 400, with a reason
-    old      firmware without the log: 404
+The answers are the firmware's own: modes_host.cpp runs the code that saves the
+log, copies it to the base station and writes the answer. It is built here with
+$CXX or g++, and again when any of its sources changed. What the timer did,
+each kind the same each time and ending now:
+    days       two days, with a run that ended without a word and one turned off
+    gap        as days, but the base station was out of reach for some hours: the
+               newest is copied first, the rest after three answers
+    unheard    as days, and the timer was last heard two hours ago
+    undated    as days, and the time was never known
+    hidden     one start of three never learned the time
+    late       the timer has just started again and does not know the time yet
+    crash      a crash and a restart, seconds long
+    loose      a loose plug: more changes in an hour than are saved
+    flat       the battery ran flat
+    nobattery  on a cable, with no battery
+    long       20 days: the base station has room for the newest ones only
+    empty      nothing there: a borrowed timer, an older one, or not read yet
+    broken     the log cannot be read
+    lent       the timer's own page while it is lent: 400, with a reason
+    old        firmware without the log: 404
 """
+import hashlib
 import json
+import os
+import subprocess
 import time
 
-ITEMS = 40
-H = 3600000
-# Hours before now, the mode from there on, what caused it, and how the level changes in an hour.
-PLAN = [(44, "cable", "poe", 32), (41.4, "rest", "idle", -1.5), (38, "awake", "signal", -14), (36.5, "rest", "idle", -1.5), (34, "off", "asked", 0),
-        (20, "cable", "usb", 30), (18.6, "awake", "unplugged", -14), (18.3, "rest", "idle", -1.5), (12, "awake", "race", -16), (10.5, "unknown", "power_lost", 0),
-        (9, "awake", "start", -14), (8.7, "rest", "idle", -1.5), (5, "awake", "command", -14), (4.9, "rest", "idle", -1.5), (2.5, "awake", None, -14), (0.75, "rest", "idle", -1.5)]
-KINDS = ("days", "gap", "holes", "unheard", "undated", "empty", "broken", "lent", "old")
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.join(HERE, "..", "..")
+SOURCES = ["firmware/webui-dev/modes_host.cpp", "basestation/common/lap_copy.cpp"] + [
+    f"firmware/src/{x}.cpp" for x in ("lap_store", "lap_saver", "mode_record", "mode_saver", "mode_json", "wall_time", "form")]
+KINDS = ("days", "gap", "unheard", "undated", "hidden", "late", "crash", "loose", "flat", "nobattery", "long", "empty", "broken", "lent", "old")
+LENT = "the timer is lent: what it has saved is its owner's"   # webui.cpp
+
+
+def host():
+    """The program, built if it is not there yet."""
+    h = hashlib.sha256()
+    for folder in ("firmware/webui-dev", "firmware/src", "firmware/test", "basestation/common"):
+        for name in sorted(os.listdir(os.path.join(REPO, folder))):
+            if name.endswith(".h") or f"{folder}/{name}" in SOURCES:
+                with open(os.path.join(REPO, folder, name), "rb") as f:
+                    h.update(name.encode() + b"\0" + f.read())
+    folder = os.path.join(REPO, "firmware/.pio/test")
+    out = os.path.join(folder, f"modes_host-{h.hexdigest()[:16]}")
+    if not os.path.exists(out):
+        os.makedirs(folder, exist_ok=True)
+        part = f"{out}.{os.getpid()}"   # several mock servers may start at once
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", "-I", os.path.join(REPO, "firmware/src"),
+                        *(os.path.join(REPO, s) for s in SOURCES), "-o", part], check=True)
+        os.replace(part, out)
+    return out
 
 
 class Modes:
-    def __init__(self, kind="days", now=None):
-        self.kind = kind if kind in KINDS else "days"
-        self.asked = 0
-        self.items = [] if kind == "empty" else self.log(int(1000 * (now or time.time())))
-
-    def log(self, now):
-        out, pct, boot, on = [], 22.0, 4711, now - PLAN[0][0] * H
-        until = now - 2 * H if self.kind == "unheard" else now
-        for i, (ago, mode, why, rate) in enumerate(PLAN):
-            t, end = now - ago * H, now - PLAN[i + 1][0] * H if i + 1 < len(PLAN) else until
-            if t >= until:
-                break
-            end = min(end, until)
-            if i and PLAN[i - 1][1] in ("off", "unknown"):   # it started again: its clock begins anew
-                boot, on = boot + 1, t
-            step = 600000   # a battery reading each ten minutes, but its clock stands still while it is off
-            at, k = t, 0
-            while at < end:
-                to = min(end, at + step) if mode not in ("off", "unknown") else end
-                known = mode != "unknown"
-                out.append({"at": len(out) * 3 + 5, "boot": boot, "ms": int(at - on), "utc": None if self.kind == "undated" else int(at), "from": None if self.kind == "undated" else "gps",
-                            "mode": mode, "why": why if not k else None, **({"seat": 2} if why == "signal" and not k else {}), "for_ms": int(to - at),
-                            "mv": int(3300 + 9 * pct) // 20 * 20 if known else None, "pct": round(pct) if known else None, "temp_c": 34 if known else None, "charging": mode == "cable" and pct < 100 if known else None})
-                pct = max(4.0, min(100.0, pct + rate * (to - at) / H))
-                at, k = to, k + 1
-        out[-1].update(last=True, seen_ms=out[-1]["for_ms"], for_ms=None)
-        return out[::-1]
+    def __init__(self, kind="days", dongle=True):
+        if kind not in KINDS:
+            raise ValueError(f"no such kind: {kind}")
+        self.kind, self.where = kind, "dongle" if dongle else "timer"
+        self.now, self.asked = int(1000 * time.time()), 0
 
     def answer(self, before):
         self.asked += 1
         if self.kind == "lent":
-            return 400, json.dumps({"ok": False, "error": "the timer is lent"})
-        works = self.kind != "broken"
-        out = {"log": {"works": works, "all": self.kind not in ("gap", "holes"), "newest": self.items[0]["at"] if self.items else 0}}
-        if works and before >= 0:
-            older = [x for x in self.items if not before or x["at"] < before]
-            page = older[:ITEMS]
-            if self.kind == "gap" and self.asked <= 3 and len(page) > 20 and not before:
-                page = page[:8] + [{"gap": True}] + [dict(page[20], for_ms=None)] + page[21:]
-            if self.kind == "holes" and before:
-                page = [{"gap": True}]
-            out.update(items=page, more=len(older) > ITEMS)
-        return 200, json.dumps(out)
+            return 400, json.dumps({"ok": False, "error": LENT})
+        kind = "days" if self.kind == "gap" and self.asked > 3 else self.kind
+        return 200, subprocess.run([host(), kind, self.where, str(self.now), str(before)], check=True, capture_output=True, text=True).stdout
+
+
+if __name__ == "__main__":
+    host()

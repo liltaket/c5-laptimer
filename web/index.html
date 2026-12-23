@@ -4416,10 +4416,10 @@ async function readModes(from) {
       const j = await r.json();
       if (!j.log?.works) { modeLog = {items: [], more: false, state: "broken"}; return; }
       items = items.concat(j.items); more = j.more;
-      const last = items.findLast(x => !x.gap), i = whole && last ? old.findIndex(x => x.at === last.at) : -1;
+      const last = items.findLast(x => !x.gap), i = whole && last ? old.findIndex(x => x.at === last.at && x.boot === last.boot && x.ms === last.ms) : -1;
       if (i >= 0) { items = items.concat(old.slice(i + 1)); more = modeLog.more; }
       const dated = items.findLast(x => x.utc != null), end = items.findLast(x => !x.gap);
-      if (!end || end.at === before || dated && dated.utc < (from ?? midnight(items.find(x => x.utc != null).utc))) break;   // nothing older came: the rest is not here yet
+      if (!end || dated && dated.utc < (from ?? midnight(items.find(x => x.utc != null).utc))) break;
       before = end.at;
     }
     modeLog = {items, more, state: "ok"};
@@ -4449,9 +4449,9 @@ const dayLasts = ms => { const m = Math.round(ms / 60000); return m < 1 ? "< 1 m
 const dayOf = days => dayStart == null ? days.at(-1) : days.findLast(d => d <= dayStart) ?? days[0];   // an empty day is passed over
 function drawDay() {
   const el = $("day"); if (!el) return;
-  el.hidden = !modeLog.state || modeLog.state === "none"; if (el.hidden) return;
-  const {spans, batt} = dayParts();
-  if (modeLog.state === "broken" || !spans.length) { dayBox = null; return void morph(el, `<p>${modeLog.state === "broken" ? "The timer's log cannot be read." : modeLog.items.some(x => !x.gap) ? "The timer's log has no dates yet." : "Nothing in the timer's log yet."}</p>`); }
+  const {spans, batt} = dayParts(), noDate = modeLog.items.length && !modeLog.items.some(x => x.utc != null);
+  el.hidden = modeLog.state !== "broken" && !spans.length && !noDate; if (el.hidden) return;   // a borrowed timer or an older one has nothing in it
+  if (modeLog.state === "broken" || !spans.length) { dayBox = null; return void morph(el, `<p>The timer's log ${noDate ? "has no dates yet" : "cannot be read"}.</p>`); }
   const days = [...new Set(spans.flatMap(s => [midnight(s.a), midnight(s.b - 1)]))].sort((a, b) => a - b), day = dayOf(days), end = midnight(day, 1), i = days.indexOf(day);
   const today = midnight(Date.now()), name = day === today ? "Today" : day === midnight(today, -1) ? "Yesterday" : new Date(day).toLocaleDateString("en-GB", {weekday: "short", day: "numeric", month: "short"});
   const of = spans.filter(s => s.b > day && s.a < end).map(s => ({...s, from: s.a, to: s.b, a: Math.max(s.a, day), b: Math.min(s.b, end)})), hour = (t, up) => { const d = new Date(t); if (up && (d.getMinutes() || d.getSeconds() || d.getMilliseconds())) d.setHours(d.getHours() + 1); d.setMinutes(0, 0, 0); return d.getTime(); };
@@ -4462,7 +4462,7 @@ function drawDay() {
   const total = (cls, ms, word) => `<div><span><i class="${cls}"></i></span><b class="t">${ms ? dayLasts(ms) : "–"}</b><small>${word}</small></div>`, turn = (to, d, label) => `<button type="button" class="dn" data-day="${to}" aria-label="${label}" ${to ? "" : "disabled"}>${icon(`<path d="${d}"/>`, 16)}</button>`;
   dayBox = {day, of, lv, a, W, idle: `<span>${dayHm(of[0].a)}–${dayHm(of.at(-1).b, true)}</span>`};
   morph(el, `<div class="dayh">${turn(days[i - 1] ?? (modeLog.more ? midnight(day, -1) : ""), "m14.500 6-6 6 6 6", "The day before")}<b>${name}</b>${turn(days[i + 1] ?? "", "m9.500 6 6 6-6 6", "The day after")}<span class="dsay t" id="dsay" role="status">${dayBox.idle}</span></div>
-    <div class="dplot" id="dplot" tabindex="0" role="group" aria-label="What the timer did, hour by hour: the arrow keys go through it"><div class="dlvl"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="${lv.map((b, k) => `${k && b.on ? "L" : "M"}${x(b.t)} ${100 - b.n}${b.on || lv[k + 1]?.on ? "" : "h.01"}`).join("")}"/></svg>${tag(lv[0])}${lv.length > 1 ? tag(lv.at(-1), true) : ""}</div>
+    <div class="dplot" id="dplot" tabindex="0" role="group" aria-label="What the timer did, hour by hour: the arrow keys go through it">${lv.length ? `<div class="dlvl"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="${lv.map((b, k) => `${k && b.on ? "L" : "M"}${x(b.t)} ${100 - b.n}${b.on || lv[k + 1]?.on ? "" : "h.01"}`).join("")}"/></svg>${tag(lv[0])}${lv.length > 1 ? tag(lv.at(-1), true) : ""}</div>` : ""}
       <div class="dband">${of.map(s => `<i class="d-${s.m}" style="left:${x(s.a)}%;width:calc(${x(a + s.b - s.a)}% - 1px)"></i>`).join("")}</div><div class="dcur" id="dcur" hidden></div></div>
     <div class="dhrs t" aria-hidden="true">${hrs.map(t => `<span class="${side(x(t))}" style="left:${x(t)}%">${dayHm(t, t > a).slice(0, 2)}</span>`).join("")}</div>
     <div class="dtots">${Object.keys(DAY_MODES).filter(m => tot[m] || ["awake", "rest", "cable"].includes(m)).map(m => total(`d-${m}`, tot[m], DAY_MODES[m])).join("")}${gap > 6e4 ? total("d-none", gap, "Not known") : ""}</div>`);
