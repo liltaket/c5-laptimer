@@ -40,6 +40,17 @@ class Goggles:
                 if not re.fullmatch(r"([0-9a-fA-F]{2}){1,64}", f["phrase"]):
                     return "phrase is 1 to 64 bytes in hex"
                 pilots[p] = bytes.fromhex(f["phrase"]).decode()
+            elif "to" in f:
+                to = f["to"]
+                if p not in pilots:
+                    return "this pilot has no goggles set"
+                if not ID.fullmatch(to):
+                    return "not a pilot id"
+                if to in pilots:
+                    return "the other pilot has goggles already"
+                pilots[to] = pilots.pop(p)
+                seats = [None if x == p else x for x in seats]
+                best.pop(p, None)
             elif p not in pilots:
                 return "no such pilot"
             elif "forget" in f:
@@ -50,7 +61,7 @@ class Goggles:
             elif "best" in f:
                 best[p] = int(f["best"])
             else:
-                return "give uid, phrase, forget, test or best with a pilot"
+                return "give uid, phrase, to, forget, test or best with a pilot"
             if len(pilots) > PILOTS:
                 return "no room for more pilots with goggles"
         if "seats" in f:
