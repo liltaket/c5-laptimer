@@ -171,6 +171,7 @@ async function foxStart() {
   fox.ws = await until("Firefox", () => new Promise((r, no) => { const ws = new WebSocket(`ws://127.0.0.1:${DEBUG + 1}/session`); ws.onopen = () => r(ws); ws.onerror = () => no(Error("does not listen")); }), 40000);
   fox.ws.onmessage = ({data}) => {
     const m = JSON.parse(data), [r, no] = fox.waiting.get(m.id) || [];
+    if (m.error === "no such frame") return;   // asked of a page that its test has closed: Chrome says nothing then
     if (r) { fox.waiting.delete(m.id); m.type === "error" ? no(Error(m.message)) : r(m.result); } else if (m.method === "log.entryAdded" && m.params.type === "javascript" && m.params.level === "error") fox.errors.get(m.params.source.context)?.push(m.params.text);
   };
   await fox.send("session.new", {capabilities: {}}); await fox.send("session.subscribe", {events: ["log.entryAdded"]});
@@ -1151,7 +1152,7 @@ const TESTS = {
     // A frame that comes late, as on a busy computer, is not the page's doing: counted is what is left after the frame before.
     const off = async () => { const all = []; for (let n = 0; n < 9; n++) { const a = Date.now(), {row_ms: ms} = await pair(), b = Date.now(); all.push([b - a, (a + b) / 2 - ms]); } const [, from] = all.sort((x, y) => x[0] - y[0])[0], seen = await t.js("SHOWN"); return seen.filter(x => x[1] > from + 1500).slice(1).map(([i, ms, before], n, l) => { const at = ms - from - 500, want = i >= 0 ? i * 1000 : l[n - 1] ? l[n - 1][0] * 1000 + 750 : null; const by = ((at - want) % 5000 + 7500) % 5000 - 2500; return want === null ? 0 : Math.round(by > 0 ? Math.max(0, by - ms + before) : by); }); }, turned = () => until("a turn and a half", () => t.js("SHOWN.length > 9"), 20000);
     await press("first"); await said("Is this your timer?"); await press("blink"); await said("Same on the timer?"); await turned(); let far = await off(); console.log(`      off by ${far.join(", ")} ms`); same("within 50 ms", far.filter(x => Math.abs(x) > 50), []);
-    await press("no"); lose(120); await press("seek"); await said("Is this your timer?"); await press("blink"); await t.js("SHOWN.length = 0"); await said("Same on the timer?"); await turned(); far = await off(); console.log(`      with 120 ms each way: ${far.join(", ")} ms`); same("within 50 ms, late answers", far.filter(x => Math.abs(x) > 50), []);
+    await press("no"); lose(120); await press("seek"); await said("Is this your timer?"); await press("blink"); await t.js("SHOWN.length = 0"); await said("Same on the timer?"); await turned(); far = await off(); console.log(`      with 120 ms each way: ${far.join(", ")} ms`); same("no further off than an answer is under way", far.filter(x => Math.abs(x) > 120), []);
     await press("no"); lose(); await set("old_row=1"); await press("seek"); await said("Is this your timer?"); await press("blink"); await said("Same on the timer?"); await t.js("SHOWN.length = 0"); await sleep(6000); same("firmware that does not say when it began: each in its order", (await t.js("SHOWN")).map(x => x[0]).filter(i => i >= 0).slice(0, 4).join(), "0,1,2,3"); same("no fault on the way", t.errors, []);
   },
   async "pairing: a dongle that is away for a while at any step is waited for, and the page goes on by itself"() {
@@ -1535,10 +1536,11 @@ try {
   if (FIREFOX) await foxStart(); else if (!SAFARI) await until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.ok));
   // Chrome gives sound to 28 pages at most: twelve tests at a time (LANES= for another number), each closing its pages, the longest (the last) first.
   // Playwright's WebKit has no finger that is held or lands late, no notch, and on Linux no film. Those tests are Chrome's alone.
-  const left = Object.entries(TESTS).filter(([name]) => name.includes(wanted || "") && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`)));
+  // Firefox plays nothing at all without a sound card, so what is to be heard is left to the two others.
+  const left = Object.entries(TESTS).filter(([name, test]) => name.includes(wanted || "") && !(FIREFOX && /heard|HEARD|TIMES|inTime|racer\(/.test(test) && !console.log(`skip  ${name}`)) && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`)));
   // Those with a film, a finger or a movement that is waited for go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
   // seldom, so that a finger is heard late. A window of its own is no help while other tests open tabs in it.
-  const alone = left.filter(([name, test]) => /^the screen|^pairing: (the first|without)/.test(name) || /\.phone\(|stickAt/.test(test)), rest = left.filter(x => !alone.includes(x));
+  const alone = left.filter(([name, test]) => /^the screen|^pairing: without/.test(name) || /\.phone\(|stickAt|press\("add"\)|added\(\)/.test(test)), rest = left.filter(x => !alone.includes(x));
   for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
