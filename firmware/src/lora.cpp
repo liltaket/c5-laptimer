@@ -158,8 +158,6 @@ bool answered;   // a poll was answered on this wake
 ota::Device* device;
 // Who may talk to this timer. Of the LoRa task; others take the lock.
 pairing::Keeper* keeper;
-bool dark;   // the lights have no power
-constexpr uint32_t kPowerMs = 500;
 bool updateMode;
 constexpr uint32_t kWorkerStack = 6144;   // the inflater, SHA-512 and esp_ota_write
 float noiseSum;
@@ -409,16 +407,6 @@ void followUpdate() {
     if (!radio.setModulation(m) || !radio.startReceive(true)) failed("SX1281 modulation");
 }
 
-// Where the power comes from, read now and then.
-void followPower() {
-    static uint32_t atMs = 0 - kPowerMs;
-    if (nowMs() - atMs < kPowerMs) return;
-    atMs = nowMs();
-    hw::Power p;
-    power::snapshot(p);
-    dark = p.source == hw::Source::Battery;
-}
-
 // The rest of the timer, for its end of the link (timer_end.h).
 class Rest : public TimerEnd::Rest {
 public:
@@ -438,7 +426,7 @@ public:
         *ms = lapRFFromMs;
         return race::lapRFRace();
     }
-    bool dark() override { return lora::dark; }
+    bool dark() override { return !leds::canShow(); }
     uint8_t badCrc() override { return (uint8_t)radio.crcErrors(); }
     void updateComes() override { leds::setUpdating(true); }
     void note(const char* text) override { ESP_LOGW(kTag, "%s", text); }
@@ -452,9 +440,35 @@ public:
 } theRest;
 std::optional<TimerEnd> timerEnd;
 
+// What the lights show of pairing, whenever it changes.
+void showPairing() {
+    using pairing::Colour;
+    using pairing::Keeper;
+    static_assert(pairing::kColours == sig::kRowColours && (int)Colour::Red == (int)sig::RowColour::Red &&
+                      (int)Colour::Yellow == (int)sig::RowColour::Yellow && (int)Colour::Blue == (int)sig::RowColour::Blue &&
+                      (int)Colour::White == (int)sig::RowColour::White,
+                  "the lights show the colours that the page names");
+    static Keeper::Look shownLook = Keeper::Look::None;
+    static pairing::Row shownRow;
+    const Keeper::Look look = keeper->look(nowMs());
+    const pairing::Row row = keeper->row();
+    if (look == shownLook && (look != Keeper::Look::Row || row == shownRow)) return;
+    shownLook = look, shownRow = row;
+    sig::Pairing p = sig::Pairing::None;
+    switch (look) {
+    case Keeper::Look::None: break;
+    case Keeper::Look::Open: p = sig::Pairing::Open; break;
+    case Keeper::Look::Row: p = sig::Pairing::Row; break;
+    case Keeper::Look::Tried: p = sig::Pairing::Tried; break;
+    }
+    sig::RowColour colours[sig::kRowColours];
+    for (int i = 0; i < sig::kRowColours; ++i) colours[i] = (sig::RowColour)row.at[i];
+    leds::setPairing(p, colours);
+}
+
 // An answer of pairing that is due, and the channel this timer belongs on.
 void followPairing() {
-    followPower();
+    showPairing();
     if (!radio.ready()) return;
 #if C5LT_LORA_TX
     uint8_t out[sx::kMaxPayload];
