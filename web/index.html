@@ -1016,6 +1016,8 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .stage.busy .tdraw{animation:find .8s ease-in-out infinite alternate} @keyframes find{to{filter:brightness(1.5)}} .stage.stopped .tdraw{filter:brightness(.5)}
 .tim > .haze{inset:18% -46% -34%;width:auto;height:auto;background:currentColor;--g:radial-gradient(closest-side,#000,rgb(0 0 0/.62) 26%,rgb(0 0 0/.28) 52%,rgb(0 0 0/.08) 78%,transparent);-webkit-mask:var(--g);mask:var(--g)}
 .lit,.haze{opacity:0;transition:opacity .24s ease-in} .on :is(.lit,.haze){transition:opacity .17s ease-out} .on .lit,.plate .lit{opacity:1} .on .haze{opacity:.27} .mine :is(.lit,.haze){transition-duration:.6s!important} .gone > :not(.haze){visibility:hidden}
+@media (prefers-reduced-motion:no-preference){.stage.keyed:not(.mine) :is(.lit,.haze,.hot){transition:opacity .08s ease}}   /* as quick as the timer's own light */
+.paway{position:absolute;left:0;right:0;bottom:30px;display:flex;justify-content:center;align-items:center;margin:0;color:#fff;font-size:16px;font-weight:500;letter-spacing:-.01em} .pic .paway{color:var(--bg)} .paway button{margin-left:18px;padding:12px 4px;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:4px}
 @property --q{syntax:"<length>";inherits:false;initial-value:0px}
 .say{display:flex;flex-direction:column;justify-content:center;padding:20px 28px 20px 56px;min-width:0}
 #pair h1{margin:0;font-size:clamp(30px,2.9vw,46px);font-weight:650;letter-spacing:-.04em;line-height:1.06;text-wrap:balance}
@@ -1288,11 +1290,13 @@ let lastRace = null;               // {boot, t0, tEnd}: the race shown once it h
 let prevRace = -1, wasOnline = null;
 
 const READ_MS = 4000;   // a read that takes longer counts as no answer, so a silent timer does not still look online
+const unheard = e => e.name === "TypeError" || e.message === "No answer";   // nothing came back: it can have been done even so
 async function api(path, body, signal) {
+  const late = e => { throw /^(Timeout|Abort)Error$/.test(e.name) ? new Error("No answer") : e; };   // Safari calls its own time limit an abort
   const r = await fetch(path, body === undefined ? {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
-    .catch(e => { throw e.name === "TimeoutError" ? new Error("No answer") : e; });
-  const j = await r.json();
+    .catch(late);
+  const j = await r.json().catch(late);
   if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
 }
@@ -1685,13 +1689,13 @@ const gogMine = () => gog ? gog.pilots.filter(profile) : [];
 async function askGog() {
   if (gogBusy || direct()) return;
   gogBusy = true;
-  try { gog = await api("/api/goggles"); gogDo.add("best"); } catch (e) { if (e.name === "TypeError" || e.message === "No answer") gogWait = performance.now() + 10000; else gog = false; }
+  try { gog = await api("/api/goggles"); gogDo.add("best"); } catch (e) { if (unheard(e)) gogWait = performance.now() + 10000; else gog = false; }
   gogBusy = false; if (view === "settings") renderPilots();
 }
-async function sendGog(data) {
+async function sendGog(data, ms = LOST_MS) {
   gogBusy = true;
   // The device takes a form as it stands (firmware/src/form.h), and a UID and the seats are lists.
-  try { await api("/api/goggles", new URLSearchParams(data).toString().replaceAll("%2C", ","), AbortSignal.timeout(LOST_MS)); } finally { gogBusy = false; }
+  try { await api("/api/goggles", new URLSearchParams(data).toString().replaceAll("%2C", ","), AbortSignal.timeout(ms)); } finally { gogBusy = false; }
 }
 // For each channel its pilot now, "" where one of mine no longer flies, "*" what is not mine to say. Nobody flies while Practice is stopped.
 function gogSeats() {
@@ -1741,21 +1745,21 @@ function md5(bytes) {   // the browser has none, and no crypto.subtle at all ove
   at.forEach((w, i) => v.setInt32(i * 4, w, true)); return [...b.subarray(0, 16)];
 }
 // Something set by hand, and what became of it.
-// From a form with a phrase the reason stays under the field, with what was typed. True once the dongle has it.
+// From a form with a phrase the reason stays under the field, with what was typed. True once the dongle has it, null when it did not answer.
 let gogSaid = "";
 const phraseWhy = () => `<p class="note bad pwhy" role="alert">${esc(gogSaid)}</p>`;
 function sayPhrase(f, text) { gogSaid = text; const p = f.querySelector(".pwhy"); if (p) p.textContent = text; }
 function gogWhy(e, typed) {
-  if (e.name === "TypeError" || e.message === "No answer") return "The dongle did not answer. Try again.";
+  if (unheard(e)) return "The dongle did not answer. Try again.";
   if (/^no room/.test(e.message)) return "The dongle has no room for more pilots' phrases. Remove one you no longer need, under Pilots.";
   if (/^a UID is/.test(e.message) && UID_TYPED.test(typed.trim())) return "Each of the six numbers must be 0 to 255, and not all 0.";
   return /^(a UID is|not a pilot id|give uid)/.test(e.message) ? "The page could not hand it to the dongle. Nothing is wrong with what you typed." : `${cap(e.message.replace(/base station/g, "dongle"))}.`;
 }
-async function setGog(data, say, f) {
+async function setGog(data, say, f, ms) {
   if (f) sayPhrase(f, "");
   while (gogBusy) await new Promise(r => setTimeout(r, 100));   // what the page sends by itself; given up after LOST_MS
   let good = true;
-  try { await sendGog(data); if (say) toast(say); } catch (e) { good = false; if (f) sayPhrase(f, gogWhy(e, f.querySelector("input").value)); else toast(e.message); }
+  try { await sendGog(data, ms); if (say) toast(say); } catch (e) { good = unheard(e) ? null : false; if (f) sayPhrase(f, gogWhy(e, f.querySelector("input").value)); else toast(e.message); }
   await askGog(); return good;
 }
 
@@ -4801,6 +4805,8 @@ function systemSection() {
 // its own page, until it is given or taken back. The dongle's side is in basestation/common/pairs.h, the timer's in
 // firmware/src/pair_api.h; both answer /api/pair, and this page shows what they say. The timers' names are the dongle's.
 let ties = null, tiesAt = -Infinity, tiesBusy = null;   // ties: what /api/pair said; null not asked yet, false: none (older firmware)
+let tiesOut = false, tiesHeard = 0;   // the last ask had no answer; when there was one
+let rowFrom = null;   // {key, half, at}: when the timer began to show its row, on this page's clock, and how far off that can be
 let follows = 0;   // counts the changes of timer: an answer asked for before one is of the timer before it
 const tieStep = () => ties?.step || "", tieBusy = () => /finding|exchanging|row|adding|taking|forgetting/.test(tieStep());
 const tieOf = id => ties?.timers?.find(t => t.id === id), inUse = () => ties?.timers?.find(t => t.use);
@@ -4818,16 +4824,21 @@ function tieText(s) {
 const tiesEvery = () => $("pair") || tieBusy() || ties?.open_s || ties?.row ? 400 : view === "settings" && /^(link|dongle)$/.test(setPage) ? 1500 : 15000;
 function askTies() {
   return tiesBusy ??= (async () => {
-    tiesAt = performance.now(); const was = ties;
+    const from = tiesAt = performance.now(), was = ties;
     try {
-      ties = await api("/api/pair");
+      ties = await api("/api/pair"); tiesOut = false; tiesHeard = performance.now(); if (ties.row_ms) rowHeard((tiesHeard - from) / 2);
       if (was && !direct() && ties.id !== was.id) otherTimer();
       if (was && direct() && ties.made > was.made) { toast(ties.lent ? `Lent to ${lentTo(ties)}` : `Paired with ${ties.owner ? `${ties.owner}'s dongle` : "the dongle"}`); tieSure = null; }
-    } catch (e) { if (!was && e.name !== "TypeError" && e.message !== "No answer") ties = false; }   // else what it said last stands
+    } catch (e) { tiesOut = unheard(e); if (!was && !tiesOut) ties = false; }   // else what it said last stands
     tiesBusy = null;
     if (!was !== !ties && view === "settings") renderSettings(); else drawTies();
     drawSim();
   })();
+}
+// The dongle's answer is half the way old when it comes: the quickest one tells it best.
+function rowHeard(half) {
+  const key = ties.row?.join(), at = tiesHeard - half - ties.row_ms;
+  if (key && (rowFrom?.key !== key || half < rowFrom.half || Math.abs(at - rowFrom.at) > half + rowFrom.half + 100)) rowFrom = {key, half, at};
 }
 const tiesNow = async () => { await tiesBusy; await askTies(); };   // asked after what was just done
 // The passes and rounds here stay with the timer they came from: each start of a timer has a number of its own.
@@ -4838,7 +4849,7 @@ function otherTimer() {
 // As it is, not as a form: neither end unescapes it. True when it was taken; else the page has said why not.
 async function tieDo(what) {
   let good = true;
-  try { await api("/api/pair", what, AbortSignal.timeout(LOST_MS)); } catch (e) { good = false; toast(e.name === "TypeError" ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
+  try { await api("/api/pair", what, AbortSignal.timeout(LOST_MS)); } catch (e) { good = false; toast(unheard(e) ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
   await tiesNow(); return good;
 }
 const tieHeld = () => inRound() || updating() || flying();   // the dongle takes nothing of this then
@@ -4961,6 +4972,32 @@ function drawDongle() {
 const PAIR_MOVE = 600, PAIR_FADE = 220;   // one rhythm: things move in the one, come and go in the other
 let pairRun = 0;   // each step; an older one that still waits then stops
 const pairLive = r => r === pairRun, pause = ms => new Promise(r => setTimeout(r, ms));
+// The dongle can be away for a moment, or start again, at any step. The step then waits, says so on the timer's picture, and
+// goes on by itself: what became of the last thing it asked for is read, not guessed.
+const PAIR_AWAY_MS = 2500;
+async function pairTend(o) {
+  for (; o.isConnected; await pause(300)) {
+    if (performance.now() - tiesAt > 800) await askTies();
+    const away = tiesOut && performance.now() - tiesHeard > PAIR_AWAY_MS, on = o.querySelector(".plate .pic") || o.querySelector(".stage"); if (away) o.away = true;
+    if (!away) o.querySelector(".paway")?.remove();
+    else if (on && !on.querySelector(".paway")) { o.querySelector(".paway")?.remove(); fadeIn(on.appendChild(Object.assign(document.createElement("p"), {className: "paway", innerHTML: `<span role="status">The dongle does not answer</span>${SEEK}${$("pairname") ? `<button type="button" data-tie="land">Skip</button>` : ""}`}))); }
+  }
+}
+// ask() until the dongle has answered: true when it did it, false when it said no. Without an answer done() tells from what it says once it is back. null: the page has gone on.
+async function pairDo(ask, done) {
+  const r = pairRun;
+  for (;;) {
+    const good = await ask(); if (!pairLive(r)) return null; if (good != null) return good;
+    do { await pause(300); await tiesNow(); if (!pairLive(r)) return null; } while (tiesOut);
+    if (await done()) return pairLive(r) || null;
+  }
+}
+let pairSent = null;   // one at a time: a No that came after the next search would end it
+const pairTold = (what, done) => pairDo(async () => {
+  await pairSent; const good = await (pairSent = api("/api/pair", what, AbortSignal.timeout(READ_MS)).then(() => true, e => { if (unheard(e)) return null; toast(cap(e.message), {ms: 6000}); return false; }));
+  await tiesNow(); return good;
+}, done);
+const pairLost = () => { const o = $("pair"), was = o.away; o.away = false; return was && tieStep() === "idle"; };   // it was away and has forgotten the step: once more
 const slide = (el, frames, o = {}) => calm.matches || !el ? null : el.animate(frames, {duration: PAIR_MOVE, easing: "cubic-bezier(.3,.7,.2,1)", fill: "backwards", ...o});
 const fadeIn = (el, delay = 0) => el.animate([{opacity: 0, offset: 0}], {duration: PAIR_FADE, delay: calm.matches ? 0 : delay, easing: "ease-out", fill: "backwards"});
 const riseIn = (el, delay) => { fadeIn(el, delay); slide(el, [{transform: "translateY(12px)"}, {transform: "none"}], {delay}); };
@@ -4980,7 +5017,7 @@ async function openPair(id, from) {
   $("pair")?.remove();
   const o = document.body.appendChild(Object.assign(document.createElement("div"), {id: "pair", innerHTML: `<div class="pfl"><div class="stage">${looks?.html || DRAWN}</div><div class="say"><h1 aria-live="polite"></h1><div class="mid"></div><div class="pacts"><button class="cta ghost" tabindex="-1"></button><button class="cta go"></button></div></div></div>`}));
   o.setAttribute("role", "region"); o.setAttribute("aria-label", "Pair a timer"); Object.assign(o, {timer: id, from, looks, came: looks?.comes(o.querySelector(".tim"))});
-  if (id) { pairAsk(); pairBlink(); } else pairSeek();
+  pairTend(o); if (id) { pairAsk(); pairBlink(); } else pairSeek();
   o.querySelector(".go").focus({preventScroll: true});
 }
 function closePair() {   // a pair being added goes on without the page
@@ -5002,12 +5039,12 @@ async function pairSeek() {
   const r = ++pairRun; heardBefore = !!st?.link?.up; stage().className = "stage busy";
   pairSay("Looking for your timer", "Blink", "blink", {mid: pairLine(SEEK), off: true});
   const none = text => { stage().className = "stage stopped"; pairSay("No timer found", "Search again", "seek", {mid: pairLine(text), no: ["Close", "shut"]}); };
-  if (!await tieDo("do=find")) return pairLive(r) && none("");
+  const good = await pairTold("do=find", () => tieStep() === "finding"); if (!good) return good === false && none("");
   for (let since = 0; pairLive(r); await pause(300), await askTies()) {
     const free = tieFound().filter(f => f.state === "free" && !tieOf(f.id)), over = tieStep() !== "finding"; if (free.length) since ||= performance.now();
     if (!free.length ? !over : !over && performance.now() - since < 1500) continue;
     if (free.length) { $("pair").timer = free[0].id; return pairAsk(); }
-    if (!tieFound().length) return none(tieOld() || "Turn it on and bring it closer.");
+    if (!tieFound().length) return pairLost() ? pairSeek() : none(tieOld() || "Turn it on and bring it closer.");
     ++pairRun; $("pair").remove(); await toTimers(); tieSub = "search"; return drawTies();   // somebody else's: the list says how
   }
 }
@@ -5015,37 +5052,36 @@ function pairAsk(note) {   // step 1
   ++pairRun; const {from} = $("pair"); stage().className = "stage";
   pairSay(from ? `Is this ${from}'s timer?` : "Is this your timer?", "Blink", "blink", {mid: pairLine(note && esc(note))});
 }
-const pairWhy = () => ties.why ? `${cap(ties.why)}.` : "The timer does not answer.";
+const pairWhy = () => ties.why ? `${cap(ties.why)}.` : "It was stopped. Press Blink again.";
 async function pairBlink() {   // step 2: the keys are exchanged, then both ends show the colours
   const r = ++pairRun, o = $("pair"), s = stage(), from = o.from; o.sent = false; s.className = "stage busy"; pairWait();
-  if (!await tieDo(`do=blink&id=${o.timer}`)) {
-    if (!pairLive(r)) return; if (!tieOf(o.timer) && !ties.pending) return pairAsk();
+  const good = await pairTold(`do=blink&id=${o.timer}`, () => /exchanging|row/.test(tieStep())); if (good === null) return;
+  if (!good) {
+    if (!tieOf(o.timer) && !ties.pending) return pairAsk();
     closePair(); await toTimers(); if (tieOf(o.timer) && !ties.pending) tieSub = "search"; return drawTies();   // held already, or another one pending: the way on is there
   }
   for (const t0 = performance.now(); pairLive(r) && tieStep() !== "row"; await pause(250), await askTies()) {
-    if (tieStep() !== "exchanging") return pairAsk(pairWhy());
+    if (tieStep() !== "exchanging") return pairLost() ? pairBlink() : pairAsk(pairWhy());
     if (performance.now() - t0 > 3000 && !o.querySelector(".line")) o.querySelector(".mid").innerHTML = pairLine("It can take up to 15 seconds.");
   }
   if (!pairLive(r)) return;
-  const row = ties.row, long = ties.left_s; s.className = "stage keyed"; showRow(r, row, long);
+  o.away = false; const row = ties.row, long = ties.left_s; s.className = "stage keyed"; showRow(r, row, long);
   pairWatch(r);
 }
 function showRow(r, row, long) {
   const o = $("pair"), s = stage();
   pairSay("Same on the timer?", "Add", "add", {no: ["No", "no"], mid: tieKeys(row, SOUND) + (o.from ? pairLine("No light on the timer? Look at its page.") : "")});
   const keys = [...o.querySelectorAll(".keys span")]; keys.forEach(k => k.querySelector("u").animate([{transform: "scaleX(1)"}, {transform: "scaleX(0)"}], {duration: long * 1000, fill: "forwards"}));   // the time that is left, in the colour that is on
-  (async () => {   // a turn takes 5 s, as on the timer
-    await Promise.all([pause(PAIR_MOVE), o.came]);   // it stands still before the colours come
-    while (pairLive(r)) {
-      for (let i = 0; i < 4 && pairLive(r); i++) {
-        s.querySelector(".tim").style.color = TONES[row[i]][1]; s.classList.add("on"); keys[i].classList.add("pnow", "beep");
-        setTimeout(() => keys[i].classList.remove("beep"), i ? 200 : 450);   // the first tone is longer
-        await pause(750); if (!pairLive(r)) return;
-        s.classList.remove("on"); keys[i].classList.remove("pnow"); await pause(250);
-      }
-      await pause(1000);
-    }
-  })();
+  // In step with the timer (kRowLeadMs in signals.h): dark for 500 ms, then 5 s a turn, each colour 750 ms and 250 dark. Told
+  // from the clock every time, so nothing adds up. A dongle that does not say when the row began: from now.
+  const own = performance.now(); let was = -1;
+  Promise.all([pause(PAIR_MOVE), o.came]).then(function next() {   // it stands still before the colours come
+    if (!pairLive(r)) return; requestAnimationFrame(next);
+    const t = performance.now() - (ties.row_ms == null ? own + PAIR_MOVE : rowFrom?.at ?? own) - 500, at = (t % 5000 + 5000) % 5000, i = t >= 0 && at < 4000 && at % 1000 < 750 ? Math.floor(at / 1000) : -1;
+    keys.forEach((k, n) => k.classList.toggle("beep", n === i && at % 1000 < (i ? 200 : 450)));   // the first tone is longer
+    if (i === was) return; was = i; keys.forEach((k, n) => k.classList.toggle("pnow", n === i));
+    if (i >= 0) s.querySelector(".tim").style.color = TONES[row[i]][1]; s.classList.toggle("on", i >= 0);
+  });
 }
 // While the row stands, and from Add until the timer has said yes. The colours go on until then, as on the timer.
 async function pairWatch(r) {
@@ -5054,17 +5090,17 @@ async function pairWatch(r) {
     if (step === "row") continue;
     if (step === "adding") { const l = document.querySelector("#pair .mid .line"); if (ties.why && l?.textContent !== pairWhy()) { l?.remove(); document.querySelector("#pair .mid").insertAdjacentHTML("beforeend", pairLine(esc(pairWhy()))); } continue; }
     if (tieOf(timer)?.use && !ties.pending) return pairWon();
-    if (!ties.pending) return pairAsk(pairWhy());
+    if (!ties.pending) { const again = pairLost(); pairAsk(again ? "" : pairWhy()); return again && pairBlink(); }
     ++pairRun; stage().className = "stage stopped"; return pairSay("The timer did not say yes", "Add again", "add", {mid: pairLine(esc(pairWhy())), no: ["Give up", "giveup"]});
   }
 }
 async function pairAdd() {
   let r = pairRun; $("pair").sent = true; pairWait("Adding…"); document.querySelector("#pair .ghost").disabled = true;
   const again = tieStep() !== "row"; if (again) { r = ++pairRun; stage().className = "stage busy"; }
-  const good = await tieDo("do=add"), g = document.querySelector("#pair .ghost"); if (g) g.disabled = false; if (!pairLive(r)) return;
+  const good = await pairTold("do=add", () => tieStep() !== "row"), g = document.querySelector("#pair .ghost"); if (g) g.disabled = false; if (!pairLive(r)) return;
   if (again) good ? pairWatch(r) : pairSay("The timer did not say yes", "Add again", "add", {no: ["Give up", "giveup"]});
 }
-async function pairNo(all) { ++pairRun; stage().className = "stage stopped"; pairSay("Not added", "Search again", "seek", {no: ["Close", "shut"]}); $("pair").timer = null; await tieDo(`do=cancel${all ? "&alone=1" : ""}`); }
+async function pairNo(all) { ++pairRun; stage().className = "stage stopped"; pairSay("Not added", "Search again", "seek", {no: ["Close", "shut"]}); $("pair").timer = null; await pairTold(`do=cancel${all ? "&alone=1" : ""}`, () => !/exchanging|row/.test(tieStep()) && !(all && ties.pending)); }
 async function pairWon() {   // step 3: the light turns white, and the plate grows out of it
   const r = ++pairRun, o = $("pair"), s = stage(), t = tieOf(o.timer), row = o.querySelector(".say"); s.className = "stage keyed"; o.querySelectorAll(".cta").forEach(b => { b.disabled = true; }); o.querySelectorAll(".pnow").forEach(k => k.classList.remove("pnow", "beep"));
   await row.animate([{opacity: 1}, {opacity: 0}], {duration: PAIR_FADE, easing: "ease-out", fill: "forwards"}).finished; row.style.visibility = "hidden";   // not a clock: the colours are gone before the light turns white, also on a slow page
@@ -5104,12 +5140,12 @@ addEventListener("resize", fitName);
 async function pairNamed() {
   const o = $("pair"), v = tieText(o.querySelector(".name input").value), r = ++pairRun, b = o.querySelector(".words .go");
   document.activeElement?.blur(); b.disabled = true;
-  if (ties.owner) { if (v) await tieDo(`do=name&id=${o.timer}&name=${v}`); return pairLive(r) && pairLand(); }
-  if (!v) return fitName(); if (!await tieDo(`do=owner&name=${v}`)) { b.disabled = false; return; }
+  if (ties.owner) { if (v) await pairTold(`do=name&id=${o.timer}&name=${v}`, () => tieOf(o.timer)?.name === v); return pairLive(r) && pairLand(); }
+  if (!v) return fitName(); const good = await pairTold(`do=owner&name=${v}`, () => ties.owner === v); if (!good) { if (good === false) b.disabled = false; return; }
   // The owner is a pilot too: the one with that name, or a new one.
   const old = prefs.profiles.find(p => sameName(p.name, v)); if (old) old.here = true; const me = old || addPilot(v); pilotsChanged();
-  if (gog === null) await askGog(); if (!pairLive(r)) return;
-  gog && !gog.pilots.includes(me.id) ? pairGoggles(me) : pairLand();
+  while (gog === null) { await askGog(); if (!pairLive(r)) return; if (gog === null) await pause(300); }
+  gog && !gog.pilots.length ? pairGoggles(me) : pairLand();   // a dongle that has somebody's phrase is not asked for another: that is under Pilots
 }
 const GOGGLES = "M-33 -23H33A9 9 0 0 1 42 -14V8A14 14 0 0 1 28 22H17C9 22 8 12.5 0 12.5S-9 22 -17 22H-28A14 14 0 0 1 -42 8V-14A9 9 0 0 1 -33 -23Z";
 function pairGoggles(me) {   // step 4, only if they want it: lap times in the goggles
@@ -5129,8 +5165,8 @@ function pairGoggles(me) {   // step 4, only if they want it: lap times in the g
 }
 async function pairPhrase(f) {
   const uid = uidOf(f.querySelector("input").value), r = ++pairRun, b = f.querySelector(".go"); if (!uid) return; b.disabled = true; b.classList.add("busy");
-  const good = await setGog({pilot: f.pilot, uid}, "", f); if (!pairLive(r)) return;
-  if (good) return pairLand(); b.disabled = false; b.classList.remove("busy");
+  const good = await pairDo(async () => { const good = await setGog({pilot: f.pilot, uid}, "", f, READ_MS); if (good === null && pairLive(r)) sayPhrase(f, ""); return good; }, async () => { await askGog(); return !!gog && gog.pilots.includes(f.pilot); });
+  if (good === null) return; if (good) return pairLand(); b.disabled = false; b.classList.remove("busy");
 }
 async function toTimers() {   // the timers in Settings
   tieSub = ""; tieSure = tieEdit = null; if (view !== "settings") { gotoSec = "pair"; location.hash = "#settings"; await pause(60); } else fromList(() => openPage("link"));
@@ -5189,7 +5225,7 @@ async function askSim() {
     if (simOld()) simAsk = simSaid = "";
     if (stn && !!s.on !== was) setTimeout(loadStation, 1000);   // its Wi-Fi is off meanwhile
     const now = s.on ? s.state : "off"; if (now !== simWas) { simWas = now; simSince = performance.now(); }
-  } catch (e) { if (!sim && e.name !== "TypeError" && e.message !== "No answer") sim = false; }   // else what it said last stands
+  } catch (e) { if (!sim && !unheard(e)) sim = false; }   // else what it said last stands
   simBusy = false; drawSim();
 }
 const simTold = () => { if (!sim?.on && !simBusy) askSim().then(() => { simLoop(); if (view === "settings" && !stn && !stnBusy) loadStation(); }); };   // turned on by another page

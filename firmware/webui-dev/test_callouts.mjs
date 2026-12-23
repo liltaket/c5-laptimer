@@ -40,7 +40,8 @@ const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-lapt
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), "callouts-"));
 // A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
-const mocks = [], servers = [], tags = [];
+// lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back.
+const mocks = [], servers = [], tags = [], lost = [];
 function serve(...args) {
   const i = mocks.length; tags.push("one");
   mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore"}));
@@ -48,7 +49,8 @@ function serve(...args) {
     if (req.url.startsWith("/cloud/")) return clouds.get(i).answer(req, res);
     if (clouds.has(i) && /^\/($|\?)/.test(req.url)) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}).end(clouds.page ??= shortPage(p => p.replace(`const CLOUD = "";`, `const CLOUD = "/cloud";`)));
     if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE);
-    req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy()));
+    const how = lost[i]; if (how === "refused") return req.socket.destroy(); if (how === "silent") return;
+    setTimeout(() => req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, r => { if (how === "deaf") return r.resume(); setTimeout(() => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, +how || 0); }).on("error", () => res.destroy())), +how || 0);
   }).listen(PORT + i, "127.0.0.1"));
   return i;
 }
@@ -238,7 +240,7 @@ async function racer(host, {min = 2, max = 5, args = [], random, pace = 1, ...re
 async function tied(name, scene = "new", more = "") {
   const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/pair?${q}`, {method: "POST"}); await until("the mock", () => set(`scene=${scene}&find_s=3&${more}`));
   const t = await open(name, {mock: i}); await until("asked", () => t.js("ties !== null && online()")); await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=link]")`)); await t.js(`document.querySelector("[data-goto=link]").click()`); await sleep(300);
-  return {t, set, pair: () => fetch(`${at}/api/pair`).then(r => r.json()), said: x => until(x, () => t.js(`[...document.querySelectorAll("#pair h1")].some(e => e.textContent === ${JSON.stringify(x)})`)),
+  return {t, set, lose: how => { lost[i] = how; }, goggles: () => fetch(`${at}/api/goggles`).then(r => r.json()), pair: () => fetch(`${at}/api/pair`).then(r => r.json()), said: x => until(x, () => t.js(`[...document.querySelectorAll("#pair h1")].some(e => e.textContent === ${JSON.stringify(x)})`)),
     press: async (act, id) => { const s = `[data-tie="${act}"]${id ? `[data-id="${id}"]` : ""}:not(:disabled)`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${s}')`)); await t.js(`document.querySelector('${s}').click()`); }};
 }
 // The page with an address for live links, and a server for them that does what cloud/worker answers, as far as the page can tell.
@@ -1140,6 +1142,35 @@ const TESTS = {
     await press("first"); await said("Is this your timer?"); await sizes("is it this one"); await press("blink"); await said("Same on the timer?"); await sizes("the colours"); await press("add"); await until("yours", () => t.js(`!!$("pairname")`)); await sleep(1500); await sizes("the name");
     await t.js(`{ const i = $("pairname").querySelector("input"); i.value = "Bruno"; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairname").requestSubmit(); }`); await said("Lap times in your goggles"); await sleep(1200); await sizes("the goggles");
     await t.js(`sayPhrase($("pairgog"), "The dongle did not answer. Try again.")`); await sizes("the goggles, with a reason"); same("no fault on the way", t.errors, []);
+  },
+  async "pairing: the page's colours are in step with the timer's, also when its answers take time"() {
+    const {t, set, pair, said, press, lose} = await tied("step", "new", "row_s=60");
+    await t.js(`window.SHOWN = []; { let was = -1, last = 0; (function look() { const i = [...document.querySelectorAll("#pair .keys span")].findIndex(k => k.classList.contains("pnow")); if (i !== was) SHOWN.push([was = i, Date.now(), last]); last = Date.now(); requestAnimationFrame(look); })(); }`);
+    // How far the page's changes are from the timer's: 500 ms dark, then 750 lit and 250 dark for each of four, and dark for the rest of 5 s.
+    // A frame that comes late, as on a busy computer, is not the page's doing: counted is what is left after the frame before.
+    const off = async () => { const all = []; for (let n = 0; n < 9; n++) { const a = Date.now(), {row_ms: ms} = await pair(), b = Date.now(); all.push([b - a, (a + b) / 2 - ms]); } const [, from] = all.sort((x, y) => x[0] - y[0])[0], seen = await t.js("SHOWN"); return seen.filter(x => x[1] > from + 1500).slice(1).map(([i, ms, before], n, l) => { const at = ms - from - 500, want = i >= 0 ? i * 1000 : l[n - 1] ? l[n - 1][0] * 1000 + 750 : null; const by = ((at - want) % 5000 + 7500) % 5000 - 2500; return want === null ? 0 : Math.round(by > 0 ? Math.max(0, by - ms + before) : by); }); }, turned = () => until("a turn and a half", () => t.js("SHOWN.length > 9"), 20000);
+    await press("first"); await said("Is this your timer?"); await press("blink"); await said("Same on the timer?"); await turned(); let far = await off(); console.log(`      off by ${far.join(", ")} ms`); same("within 50 ms", far.filter(x => Math.abs(x) > 50), []);
+    await press("no"); lose(120); await press("seek"); await said("Is this your timer?"); await press("blink"); await t.js("SHOWN.length = 0"); await said("Same on the timer?"); await turned(); far = await off(); console.log(`      with 120 ms each way: ${far.join(", ")} ms`); same("within 50 ms, late answers", far.filter(x => Math.abs(x) > 50), []);
+    await press("no"); lose(); await set("old_row=1"); await press("seek"); await said("Is this your timer?"); await press("blink"); await said("Same on the timer?"); await t.js("SHOWN.length = 0"); await sleep(6000); same("firmware that does not say when it began: each in its order", (await t.js("SHOWN")).map(x => x[0]).filter(i => i >= 0).slice(0, 4).join(), "0,1,2,3"); same("no fault on the way", t.errors, []);
+  },
+  async "pairing: a dongle that is away for a while at any step is waited for, and the page goes on by itself"() {
+    const {t, set, pair, said, press, lose, goggles} = await tied("away", "new", "row_s=60"), away = () => t.js(`!!document.querySelector("#pair .paway")`), asked = async x => (await pair()).mock.filter(f => f.do === x).length;
+    // how: what the dongle does meanwhile. It is said, and not once it is back.
+    const gone = async (what, how, act, meanwhile) => { lose(how); await act?.(); await until(`${what}: said`, away); await meanwhile?.(); await sleep(500); lose(); };
+    await gone("the search", "refused", () => press("first")); await said("Is this your timer?"); same("said no more", await away(), false);
+    await gone("the blink", "deaf", () => press("blink")); await said("Same on the timer?"); same("the row it had made, not another", await asked("blink"), 1);
+    const row = (await pair()).row_ms; await gone("the colours", "silent"); await until("back", async () => !await away()); same("the same row goes on", (await pair()).row_ms > row && await t.js(`document.querySelectorAll("#pair .keys").length`), 1);
+    await gone("a start while the colours are shown", "refused", null, () => set("restart=1")); await until("blinks again", async () => await asked("blink") === 2); await said("Same on the timer?");
+    await gone("the yes", "deaf", () => press("add")); await until("yours", () => t.js(`!!$("pairname")`)); same("added once", await asked("add"), 1);
+    const name = v => t.js(`{ const i = $("pairname").querySelector("input"); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairname").requestSubmit(); }`);
+    await gone("the owner's name", "silent", () => name("Bruno"), async () => same("and a way out", await t.js(`!!document.querySelector("#pair .paway [data-tie=land]")`), true)); await said("Lap times in your goggles"); same("it has the name", (await pair()).owner, "Bruno");
+    await gone("the phrase", "deaf", () => t.js(`{ const i = $("pairgog").querySelector("input"); i.value = "a phrase"; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairgog").requestSubmit(); }`)); await until("goes on", () => t.js(`!$("pair")`)); same("given once", (await goggles()).mock.asked.filter(x => /uid/.test(JSON.stringify(x))).length, 1); same("one pilot", await t.js("prefs.profiles.length"), 1); same("no fault on the way", t.errors, []);
+  },
+  async "pairing: Skip gets out of the goggles step while the dongle is away, and a dongle with a phrase is not asked for one"() {
+    const {t, set, said, press, lose, goggles} = await tied("skip"), claim = async () => { await press("first"); await said("Is this your timer?"); await press("blink"); await said("Same on the timer?"); await press("add"); await until("yours", () => t.js(`!!$("pairname")`)); await t.js(`{ const i = $("pairname").querySelector("input"); i.value = "Bruno"; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairname").requestSubmit(); }`); };
+    await claim(); await said("Lap times in your goggles"); lose("silent"); await t.js(`{ const i = $("pairgog").querySelector("input"); i.value = "a phrase"; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairgog").requestSubmit(); }`); await until("said", () => t.js(`!!document.querySelector("#pair .paway")`));
+    await press("land"); await until("out", () => t.js(`!$("pair") && /Bruno/.test($("mytimers").textContent)`), 4000); lose(); await sleep(1000); same("nothing saved behind it", (await goggles()).pilots, []);
+    await fetch(`http://127.0.0.1:${(await t.js("location.port")) - PORT + MOCK}/api/goggles`, {method: "POST", body: "pilot=other-1&uid=1,2,3,4,5,6"}); await t.js("gog = null"); await set("scene=new"); await until("no owner", () => t.js(`/No owner/.test($("mytimers").textContent)`)); await claim(); await until("straight to Settings", () => t.js(`!$("pair") && ties.owner === "Bruno"`)); same("no fault on the way", t.errors, []);
   },
   async "pairing: what goes wrong is said, and an unsure pair is not dropped without a question"() {
     const {t, pair, set, said, press} = await tied("wrong"), text = () => t.js(`document.querySelector("#pair .mid").textContent`); await set("fail=exchanging&why=the+timer+does+not+answer");

@@ -28,6 +28,7 @@ class Dongle:
         self.usb = True        # the page is opened over the dongle's USB cable: only there it changes anything
         self.older = False     # a timer with firmware from before pairing is near: known after a search
         self.heard_older = False
+        self.no_age = False    # firmware that does not say how long the timer has shown its row
         self.find_s, self.key_s, self.row_s, self.add_s, self.take_s = 6, 1.2, 20, 1.5, 3
         self.fail = None       # {step: why}: the next exchanging, adding, taking or forgetting ends so
         self.asked = []
@@ -128,7 +129,7 @@ class Dongle:
         return {"ok": True, "state": "paired" if self.use else "damaged" if closed else "unpaired", "id": self.use, "khz": 2482600 if self.use else 2482000,
                 "owner": self.owner, "pending": self.pending, "damaged": self.damaged, "usb": self.usb, "older": self.heard_older, "step": self.step, "why": self.why,
                 "timers": [dict(t, use=t["id"] == self.use, lent=t["lent"] and dict(t["lent"], age_s=3)) for t in self.timers], "found": self.found,
-                "row": self.row if self.step == "row" else None, "left_s": max(0, round(self.left() - time.monotonic() + self.at)) if self.step == "row" else 0,
+                "row": self.row if self.step == "row" else None, **({} if self.no_age else {"row_ms": round((time.monotonic() - self.at) * 1000) if self.step == "row" else 0}), "left_s": max(0, round(self.left() - time.monotonic() + self.at)) if self.step == "row" else 0,
                 "mock": self.asked[-40:]}
 
     def act(self, f, hold):

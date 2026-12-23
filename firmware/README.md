@@ -221,7 +221,7 @@ and the beep off, since somebody has just asked for it.
 | `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |
 | `src/laprf_tcp.cpp`, `src/laprf_outbox.cpp` | LapRF over TCP and its output queue |
 | `src/eth.cpp`, `src/eth_power.h`, `src/direct_dhcp.cpp`, `src/netname.cpp`, `src/mdns.cpp`, `src/mdns_socket.cpp` | Ethernet and its power on battery, status, log and update pages, network name |
-| `src/webui.cpp`, `../web/index.html` | the web GUI, the same page the base station serves (`tools/page_short.py` takes its comments, indentation and long names out for them; `webui-dev/mock_server.py` serves it without a board, `webui-dev/test_callouts.mjs` tests its spoken callouts, when it sends channels, a stopped practice, the status panel and the sound button in headless Chrome and WebKit) |
+| `src/webui.cpp`, `../web/index.html` | the web GUI, the same page the base station serves (`tools/page_short.py` takes its comments, indentation and long names out for them; `webui-dev/mock_server.py` serves it without a board, `webui-dev/test_callouts.mjs` tests its spoken callouts, when it sends channels, a stopped practice, the status panel and the sound button in headless Chrome, WebKit and Firefox) |
 | `src/wall_time.cpp` | the time of day from the GPS, a time server or the page, for dates; also in the base station |
 | `src/ntp.cpp`, `src/ntp_logic.cpp` | asks a time server when the cable has internet |
 | `src/weblog.cpp`, `src/crashlog.cpp`, `src/spi_diag.cpp`, `src/boot_policy.cpp` | log, crash report, safe mode and update trial |

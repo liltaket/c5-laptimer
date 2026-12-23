@@ -119,6 +119,8 @@ fails, how long the row stands, and a base station or a timer without it:
     curl -X POST 'http://localhost:8081/mock/pair?scene=many'
     curl -X POST 'http://localhost:8081/mock/pair?fail=exchanging&why=the+timer+does+not+answer'   # or adding, taking, forgetting
     curl -X POST 'http://localhost:8081/mock/pair?row_s=5'
+    curl -X POST 'http://localhost:8081/mock/pair?old_row=1'   # firmware that does not say how long the row has been shown
+    curl -X POST 'http://localhost:8081/mock/pair?restart=1'
     curl -X POST 'http://localhost:8081/mock/pair?usb=0'       # the page is not open over the dongle's USB cable
     curl -X POST 'http://localhost:8081/mock/pair?older=1'     # a timer from before pairing near by, told after a search
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
@@ -957,6 +959,10 @@ class Handler(BaseHTTPRequestHandler):
                     p.usb, p.older = q.get("usb", str(int(p.usb))) == "1", q.get("older", str(int(p.older))) == "1"
                     if "scene" in q:
                         p.scene(q["scene"])
+                    if "old_row" in q:
+                        p.no_age = q["old_row"] == "1"
+                    if "restart" in q:   # all that is not in its flash is gone
+                        p.step, p.why, p.found = "idle", None, []
                     if "fail" in q:
                         p.fail = {q["fail"]: q.get("why", mock_pair.NOT_ANSWERED)}
                     for k in ("find_s", "key_s", "row_s", "add_s", "take_s"):
