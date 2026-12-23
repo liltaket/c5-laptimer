@@ -32,8 +32,8 @@ const v = shareView(); if (v) share.sync(v);
 - `read` and `write` keep text in the browser; `write(k, null)` removes it. The key to the link is in it: show it nowhere.
 - `sync(view)` may be called as often as you like, at least every few seconds while something is shared. It compares, and
   sends what differs, at most once a second. It never waits and never throws because of the network.
-- **Never call `sync` with a view that is not read yet.** A lap missing from it is taken out of the link. `shareView()`
-  returns null then.
+- **Never call `sync` with a view that is not read yet.** A lap missing from it, outside its `holes`, is taken out of the
+  link. `shareView()` returns null then.
 - `start()` makes a link. `end()` stops it, friends can still read it. `erase()` deletes it from the server. `forget()`
   clears this browser only. `retry()` tries now, for the browser's `online` event.
 - `qrPath(qr)` is the path of an SVG with `viewBox="0 0 n n"`, dark on light, with a margin of four dots around it.
@@ -59,6 +59,7 @@ The view, times in ms on the timer's own clock:
 | `pilots` | `{k, name, ch, c}`: a key, the name, the channel, the colour 0–7 |
 | `rounds` | `{k, n, final, by, laps, mins, heat, start, end, who}`, empty in practice; `end` is null while it runs |
 | `laps` | `{id, p, ms, at, r}`: an id that never changes, the pilot's key, the lap, when it ended, the round's key |
+| `holes` | `[[from, to], …]` where the page may lack passes: a lap that touches one is neither changed nor taken out |
 
 A pack report needs no server and no upload: open `/r#` + `packHash({name, ch, c, at, laps})` from `site/laps.js`.
 

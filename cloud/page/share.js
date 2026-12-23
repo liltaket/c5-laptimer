@@ -4,7 +4,8 @@
 
 /** @typedef {{id: string, p: string, ms: number, at: number, r?: string}} Lap  `at`: the end of the lap on the timer's clock */
 /** @typedef {{s: string, boot: string|number, now: number, kind: "practice"|"race", max: number, pilots: {k: string, name: string, ch: string, c: number}[],
- *   rounds: {k: string, n: number, final: boolean, by: "laps"|"mins", laps: number, mins: number, heat: string, start: number, end: number|null, who: string[]}[], laps: Lap[]}} View */
+ *   rounds: {k: string, n: number, final: boolean, by: "laps"|"mins", laps: number, mins: number, heat: string, start: number, end: number|null, who: string[]}[], laps: Lap[],
+ *   holes?: [number, number][]}} View  `holes`: from when to when the page may lack passes, on the timer's clock */
 /** @typedef {{step: "off"|"opening"|"live"|"ending"|"ended"|"erasing"|"stopped", waiting: boolean, since: number, left: number, url: string,
  *   qr: {n: number, rows: string[]}|null, ends: number, watching: number, why: string}} State */
 
@@ -19,10 +20,10 @@ export const qrPath = ({n, rows}) => rows.map((row, y) => [...BigInt("0x" + row)
  *   ask?: typeof fetch, now?: () => number, later?: (fn: () => void, ms: number) => unknown}} o */
 export function makeShare({base, read, write, say, ask = (...a) => fetch(...a), now = Date.now, later = setTimeout}) {
   const KEY = "c5share", TAB = Math.random().toString(36).slice(2), LEASE = "c5share-tab";
-  // Kept in the browser: the link and its key, what the server has been told or is about to be (known: lap id -> [session, what it says]),
+  // Kept in the browser: the link and its key, what the server has been told or is about to be (known: lap id -> [session, what it says, its start and end on the timer's clock]),
   // what still has to go up (put, del, sets), and the batch on its way (out), which stays the same until it is answered.
   const fresh = () => ({step: /** @type {State["step"]} */ ("off"), id: "", key: "", url: "", qr: /** @type {State["qr"]} */ (null), ends: 0, n: 0, why: "",
-    clock: {boot: /** @type {string|number} */ (""), base: 0}, known: /** @type {Record<string, [string, string]>} */ ({}), put: /** @type {Record<string, any>} */ ({}),
+    clock: {boot: /** @type {string|number} */ (""), base: 0}, known: /** @type {Record<string, [string, string, number, number]>} */ ({}), put: /** @type {Record<string, any>} */ ({}),
     del: /** @type {string[]} */ ([]), sets: /** @type {any[]} */ ([]), told: "", out: /** @type {any} */ (null)});
   let k = load(), busy = false, tries = 0, since = 0, sentAt = -Infinity, watching = 0, timer = 0, heard = /** @type {{timer: number, at: number}|null} */ (null), mine = false;
 
@@ -104,7 +105,7 @@ export function makeShare({base, read, write, say, ask = (...a) => fetch(...a), 
     /** A new link. What was shared before stays as it is on the server. */
     start() { if (active()) return; k = {...fresh(), step: "opening"}; tries = 0; keep(); tell(); plan(0); },
     /** What the page shows now. Call it after every change, as often as you like: only what differs goes up.
-     * Never with a view that is not read yet: a lap missing from it is taken out of the link.
+     * Never with a view that is not read yet: a lap missing from it, outside its holes, is taken out of the link.
      * @param {View} v */
     sync(v) {
       if (k.step !== "live" && k.step !== "opening" || !lease()) return;
@@ -113,14 +114,16 @@ export function makeShare({base, read, write, say, ask = (...a) => fetch(...a), 
       heard = {timer: v.now, at: now()};
       const t = (/** @type {number} */ ms) => Math.round(ms + k.clock.base), here = new Set();
       const set = {s: v.s, kind: v.kind, max: v.max, pilots: v.pilots, rounds: v.rounds.map(r => ({...r, start: t(r.start), end: r.end == null ? null : t(r.end)}))};
+      // Where the page lacks passes it cannot tell a lap that was taken out from one it does not see.
+      const sure = (/** @type {[string, string, number, number]} */ l) => !(v.holes || []).some(([from, to]) => l[2] < to && l[3] > from);
       let news = false;
       if (JSON.stringify(set) !== k.told) { k.told = JSON.stringify(set); k.sets = [...k.sets.filter((/** @type {any} */ x) => x.s !== v.s), set]; news = true; }
       for (const l of v.laps) {
         const is = `${l.p} ${l.ms} ${l.r || ""}`, was = k.known[l.id]; here.add(l.id);
-        if (was && was[0] === v.s && was[1] === is) continue;
-        k.known[l.id] = [v.s, is]; k.put[l.id] = {id: l.id, s: v.s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || ""}; k.del = k.del.filter((/** @type {string} */ id) => id !== l.id); news = true;
+        if (was && was[0] === v.s && (was[1] === is || !sure([v.s, is, l.at - l.ms, l.at]))) continue;
+        k.known[l.id] = [v.s, is, l.at - l.ms, l.at]; k.put[l.id] = {id: l.id, s: v.s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || ""}; k.del = k.del.filter((/** @type {string} */ id) => id !== l.id); news = true;
       }
-      for (const id in k.known) if (k.known[id][0] === v.s && !here.has(id)) { delete k.known[id]; delete k.put[id]; k.del.push(id); news = true; }
+      for (const id in k.known) if (k.known[id][0] === v.s && !here.has(id) && sure(k.known[id])) { delete k.known[id]; delete k.put[id]; k.del.push(id); news = true; }
       if (!news) return;
       keep(); tell();
       if (!busy && !tries) plan(Math.max(0, sentAt + GAP_MS - now()));   // after a failure the next try is already planned

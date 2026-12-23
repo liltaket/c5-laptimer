@@ -69,6 +69,16 @@ describe("the uploader", () => {
     await vi.waitFor(() => expect(ids(f).sort()).toEqual([1, 2, 3]));
   });
 
+  it("a lap the page has lost sight of is not one the pilot took out", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id), at = (n: number) => 1_000_000 + n * 13_000;
+    page.share.sync(view(page, [1, 2, 3, 4, 5])); await page.pass(2000);
+    page.share.sync(view(page, [4, 5], { holes: [[0, at(3)]] })); await page.pass(2000);                       // the page came back, and the timer has only the latest passes
+    page.share.sync(view(page, [1, 2, 3, 5], { holes: [[at(3) + 1, at(5) - 1]], laps: [1, 2, 3, 5].map(n => ({ id: `7.0:${n}`, p: "ada", ms: n === 5 ? 25_000 : 12_000 + n, at: at(n) })) })); await page.pass(2000);   // or misses one in between, so that two laps look like one
+    expect(page.sent.flatMap(b => b.del ?? [])).toEqual([]); expect(ids(f)).toEqual([1, 2, 3, 4, 5]); expect(f.laps.get("7.0:5")).toBe(12_005);
+    page.share.sync(view(page, [1, 2, 4, 5], { holes: [[0, at(1)]] })); await page.pass(2000);                 // seen, and gone: taken out
+    await vi.waitFor(() => expect(ids(f)).toEqual([1, 2, 4, 5]));
+  });
+
   it("a new session or a restarted timer takes nothing out", async () => {
     const page = new Page(), id = await page.open();
     page.share.sync(view(page, [1, 2])); await page.pass(2000);
