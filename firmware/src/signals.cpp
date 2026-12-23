@@ -27,7 +27,9 @@ uint16_t toneAt(const Step (&steps)[N], uint32_t t) {
 }
 
 const uint8_t kRed[3] = {255, 0, 0}, kGreen[3] = {0, 255, 0}, kAmber[3] = {255, 120, 0},
-              kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255}, kViolet[3] = {140, 0, 255};
+              kWhite[3] = {255, 255, 255}, kCyan[3] = {0, 200, 255}, kViolet[3] = {140, 0, 255},
+              kBlue[3] = {0, 0, 255};
+const uint8_t (*const kRowRgb[])[3] = {&kRed, &kAmber, &kBlue, &kWhite};   // by RowColour
 
 constexpr uint32_t isqrt(uint32_t v) {
     uint32_t r = 0;
@@ -126,6 +128,21 @@ int segmentsLit(const Status& s) {
     return n < 1 ? 1 : n > kSegments ? kSegments : n;
 }
 
+// Where the pairing row is, since its start: which colour, and how long into
+// it; -1 while it is dark before the first or after the last.
+struct RowAt {
+    int colour;
+    uint32_t ms;
+};
+RowAt rowAt(uint32_t since) {
+    if (since < kRowLeadMs) return {-1, 0};
+    const uint32_t t = (since - kRowLeadMs) % kRowTurnMs;
+    const int i = (int)(t / kRowStepMs);
+    return {i < kRowColours ? i : -1, t % kRowStepMs};
+}
+
+// Scenes that lie over the one below them.
+bool overBelow(Scene s) { return s >= Scene::Offline && s <= Scene::PairOpen; }
 bool gauge(Scene s) { return s >= Scene::Charging && s <= Scene::Full; }
 bool usesIdle(Scene s) { return s == Scene::Race || s == Scene::Idle; }
 
@@ -273,12 +290,15 @@ bool Player::holds(Scene s, uint32_t nowMs, const Status& st) const {
     case Scene::LightsOff: return st.lights == Lights::Off;
     case Scene::TurningOff: return st.turningOff;
     case Scene::Updating: return st.updating;
+    case Scene::PairRow: return st.pairing == Pairing::Row;
     case Scene::RadioFault: return st.radioFault;
     case Scene::Staged: return staged_ && (int32_t)(nowMs - stagedMs_) < 0;
     case Scene::Race: return race_ || staged_;
+    case Scene::PairTried: return st.pairing == Pairing::Tried;
     case Scene::LowBattery: return st.lowBattery;
     case Scene::Offline: return st.offline;
     case Scene::BaseLost: return st.baseLost;
+    case Scene::PairOpen: return st.pairing == Pairing::Open;
     case Scene::Charging: return st.charge == Charge::Charging;
     case Scene::Held: return st.charge == Charge::Held;
     case Scene::Paused: return st.charge == Charge::Paused;
@@ -298,7 +318,7 @@ Scene Player::next(Scene from, uint32_t nowMs, const Status& status) const {
 Scene Player::owner(uint32_t nowMs, const Status& status) const { return next(kScenes[0].scene, nowMs, status); }
 
 bool Player::Key::operator==(const Key& o) const {
-    return scene == o.scene && below == o.below && lit == o.lit && !memcmp(idle, o.idle, sizeof idle);
+    return scene == o.scene && below == o.below && lit == o.lit && rowMs == o.rowMs && !memcmp(idle, o.idle, sizeof idle);
 }
 
 struct Player::Draw {
@@ -368,9 +388,21 @@ void Player::drawScene(Draw& d, Scene s, uint32_t since) const {
         updating(d.ring, since);
         d.moving = true;
         break;
-    case Scene::RadioFault:
-        for (int k = 0; k < kSegments; k += 2) d.segment(k, px(kRed, d.pulse(since)));
+    case Scene::PairRow: {
+        const RowAt r = rowAt(since);
+        if (r.colour >= 0 && r.ms < kRowLitMs) {
+            const uint32_t edge = r.ms < kRowLitMs - r.ms ? r.ms : kRowLitMs - r.ms;
+            d.fill(px(*kRowRgb[(int)row_[r.colour]], ease(part(edge, kRowEdgeMs))));
+        }
+        d.moving = true;
         break;
+    }
+    case Scene::RadioFault:
+    case Scene::PairTried: {
+        const Px p = px(s == Scene::PairTried ? kViolet : kRed, d.pulse(since));
+        for (int k = 0; k < kSegments; k += 2) d.segment(k, p);
+        break;
+    }
     case Scene::Staged:
         d.fill(d.steps(px(kRed, kStill)));
         break;
@@ -384,6 +416,10 @@ void Player::drawScene(Draw& d, Scene s, uint32_t since) const {
     case Scene::BaseLost:
         drawScene(d, d.key.below, since);
         d.over(px(s == Scene::Offline ? kAmber : kViolet), d.swells(since, kSwellEveryMs, kSwellMs));
+        break;
+    case Scene::PairOpen:   // no warning: lower while quads fly, as the scene below
+        drawScene(d, d.key.below, since);
+        d.over(px(kWhite, kOne - (kStill - d.still)), d.swells(since, kSwellEveryMs, kSwellMs));
         break;
     case Scene::Charging:
         d.fill(dim(d.steps(px(kGreen, d.still)), d.breathe(since, kOne * 4 / 10)), d.key.lit);
@@ -411,7 +447,7 @@ void Player::drawScene(Draw& d, Scene s, uint32_t since) const {
     }
 }
 
-void Player::events(Ring& r, uint32_t nowMs) const {
+void Player::events(Ring& r, uint32_t nowMs, uint32_t amount) const {
     const Layer* layers[] = {&pass_, &end_, &go_};   // the last on top
     for (const Layer* l : layers) {
         const uint32_t a = l->alpha(nowMs);
@@ -419,6 +455,7 @@ void Player::events(Ring& r, uint32_t nowMs) const {
         Px p = l->colour(nowMs);
         if (l == &go_ && goDips_ && nowMs - go_.startMs() >= kGoDipAtMs)
             p = dim(p, lerp(kOne, kOne * 3 / 10, swell(nowMs - go_.startMs() - kGoDipAtMs, kGoDipMs)));
+        p = dim(p, amount);
         for (const Segment& s : kRing)
             for (int j = 0; j < s.count; ++j) r.led[s.first + j] = mix(r.led[s.first + j], p, a);
     }
@@ -499,24 +536,39 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         else break;
     }
 
+    // A pairing row, new or another one.
+    if (status.pairing != Pairing::Row) {
+        rowOn_ = false;
+    } else if (!rowOn_ || memcmp(row_, status.row, sizeof row_)) {
+        rowOn_ = true, rowMs_ = nowMs;
+        memcpy(row_, status.row, sizeof row_);
+    }
+
     // The scene, and the blend into it.
     Key key;
     key.scene = owner(nowMs, status);
-    if (key.scene == Scene::Offline || key.scene == Scene::BaseLost)
-        key.below = next(Scene::Charging, nowMs, status);
+    if (overBelow(key.scene)) key.below = next(Scene::Charging, nowMs, status);
+    if (key.scene == Scene::PairRow) key.rowMs = rowMs_;
     const Scene drawn = key.below != Scene::Dark ? key.below : key.scene;
     if (gauge(drawn)) key.lit = (uint8_t)segmentsLit(status);
     if (key.scene == Scene::SelfTest) key.lit = (uint8_t)(1 + (nowMs - testWalk_.startMs) / kTestStepMs);
     if (usesIdle(drawn)) memcpy(key.idle, look.idle, sizeof key.idle);
     const bool withEvents = info(key.scene).events;
+    // The row has a level of its own, and so has the blend out of it. What
+    // else shows meanwhile is brought down to level_.
+    const uint32_t rowLevel = rootOf(look.rowLevel) > level_ ? rootOf(look.rowLevel) : level_;
+    const uint32_t lower = rowLevel ? (uint32_t)((uint64_t)level_ * kOne / rowLevel) : kOne;
     if (!begun_ || !(key == key_)) {
         from_ = base_;
-        if (!withEvents) events(from_, nowMs);   // it covers them: from what they show now
+        if (!withEvents) events(from_, nowMs, raised_ ? lower : kOne);   // it covers them: from what they show now
+        if (key.scene == Scene::PairRow && !raised_)
+            for (Px& p : from_.led) p = dim(p, lower);
         blending_ = begun_ && info(key.scene).fadeMs;
         blendMs_ = nowMs;
         if (!begun_ || key.scene != key_.scene) sceneMs_ = nowMs;
         key_ = key;
     }
+    raised_ = key.scene == Scene::PairRow || (raised_ && blending_);
     if (!withEvents) {
         queued_ = 0;
         pass_.clear(), end_.clear(), go_.clear();
@@ -545,7 +597,9 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
         Ring ring = {};
         Draw d{ring, key_, level_, whole_, lerp(kStill, kGlow, glow_),
                status.lights == Lights::EventsOnly ? kBlipEveryMs : 0};
-        drawScene(d, key.scene, nowMs - sceneMs_);
+        drawScene(d, key.scene, nowMs - (key.scene == Scene::PairRow ? rowMs_ : sceneMs_));
+        if (raised_ && key.scene != Scene::PairRow)
+            for (Px& p : ring.led) p = dim(p, lower);
         moving |= d.moving;
         if (d.wait < wait) wait = d.wait;
         if (blending_) {
@@ -555,7 +609,7 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
             moving = true;
         }
         base_ = ring;
-        events(ring, nowMs);
+        events(ring, nowMs, raised_ ? lower : kOne);
         moving |= pass_.on(nowMs) || end_.on(nowMs) || go_.on(nowMs);
 
         const uint32_t all = master(nowMs);
@@ -564,13 +618,16 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
             if (!leaving_ && all == kOne) fading_ = false;
         }
         if (held_) moving = false;
-        put(out, ring, mul(level_, all), look.budgetMa);
+        put(out, ring, mul(raised_ ? rowLevel : level_, all), look.budgetMa);
     }
 
     // Buzzer
     if (testTones_.active(nowMs, kTestTonesMs)) {
         out.toneHz = toneAt(kTestTones, nowMs - testTones_.startMs);
         moving = true;
+    } else if (key.scene == Scene::PairRow) {
+        const RowAt r = rowAt(nowMs - rowMs_);
+        if (!held_ && !leaving_ && r.colour >= 0 && r.ms < (r.colour ? kRowBeepMs : kRowFirstBeepMs)) out.toneHz = kMid;
     } else if (look.beep) {
         if (start_.active(nowMs, kStartToneMs)) out.toneHz = toneAt(kStartTones, nowMs - start_.startMs);
         else if (stop_.active(nowMs, kStopToneMs)) out.toneHz = toneAt(kStopTones, nowMs - stop_.startMs);

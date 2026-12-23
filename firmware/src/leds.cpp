@@ -57,7 +57,7 @@ enum : uint8_t {
     kTestWalk = 0xF1,
     kLab = 0xFC,     // the lab frame in labNext
     kLabOff = 0xFD,
-    kWake = 0xFE,    // look at the state now: the lights mode or an update changed
+    kWake = 0xFE,    // look at the state now: the lights mode, an update or pairing changed
     kFlash = 0xFF,   // test(): a pass flash in the first channel's colour
 };
 
@@ -69,6 +69,9 @@ portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 volatile bool radioFault = false;
 volatile bool updating = false;
 volatile sig::Lights lights = sig::Lights::All;
+volatile bool showing = false;   // canShow()
+sig::Pairing pairing = sig::Pairing::None;       // under lock, with its row
+sig::RowColour pairingRow[sig::kRowColours];
 LabStatus labShown;   // under lock
 uint32_t stagedMs;    // under lock
 bool beepReady = false;
@@ -182,6 +185,10 @@ constexpr uint32_t kSourceWaitMs = 4000;
 constexpr uint32_t kChargeWaitMs = 10000;
 
 bool outside(const hw::Power& p) { return p.source == hw::Source::Poe || p.source == hw::Source::Usb; }
+
+// Whether the LEDs and the buzzer have their 5 V: not on battery on this board
+// revision.
+bool powered(const hw::Power& p) { return outside(p); }
 
 // The charge gauge: on outside power with a battery fitted (or charging).
 // starting: outside power came less than kChargeStartMs ago.
@@ -321,7 +328,12 @@ void task(void*) {
             waitLimitMs = maybeCharging ? kChargeWaitMs : kSourceWaitMs;
             const bool powerReady = p.charge == hw::Charge::Pre || p.charge == hw::Charge::Fast ||
                                     (p.charge != hw::Charge::Unknown && p.battery.known);
-            if (ext && waiting && (powerReady || now - waitStartMs >= waitLimitMs)) {
+            portENTER_CRITICAL(&lock);
+            status.pairing = pairing;
+            memcpy(status.row, pairingRow, sizeof status.row);
+            portEXIT_CRITICAL(&lock);
+            const bool row = status.pairing == sig::Pairing::Row;   // does not wait for the charger
+            if (ext && waiting && (powerReady || row || now - waitStartMs >= waitLimitMs)) {
                 if (!sentDark && sendDark()) sentDark = true, sentMs = now;
                 waiting = false;
                 st->player.fadeIn(now);
@@ -329,6 +341,7 @@ void task(void*) {
             float elevation;
             bool sunKnown = sun(now, &elevation);
             look.maxLevel = (uint8_t)daylight::maxLevel(p.source == hw::Source::Poe, sunKnown, elevation);
+            look.rowLevel = (uint8_t)daylight::maxLevel(true, sunKnown, elevation);
             look.budgetMa = p.source == hw::Source::Poe ? sig::kBudgetMaPoe : sig::kBudgetMa;
             if (st->player.labOn(now) && p.tempC.known && p.tempC.value >= kLabHotC) {
                 ESP_LOGW(kTag, "lab ended: the timer is at %.0f C", p.tempC.value);
@@ -341,8 +354,8 @@ void task(void*) {
             status.battery = !ext;
             status.charge = chargeShown(p, now - outsideMs < kChargeStartMs);
             status.batPct = p.batPct.known ? (int8_t)p.batPct.value : -1;
-            // This board revision has no LED power on battery: keep LEDs off.
-            status.lights = ext ? lights : sig::Lights::Off;
+            status.lights = powered(p) ? lights : sig::Lights::Off;
+            showing = status.lights != sig::Lights::Off;
             if (online && !wasOnline) st->player.ready(now);   // each time the network comes (back)
             wasOnline = online;
         }
@@ -503,6 +516,16 @@ void setUpdating(bool on) {
     post(kWake);
 }
 
+bool canShow() { return showing; }
+
+void setPairing(sig::Pairing p, const sig::RowColour (&row)[sig::kRowColours]) {
+    portENTER_CRITICAL(&lock);
+    pairing = p;
+    if (p == sig::Pairing::Row) memcpy(pairingRow, row, sizeof pairingRow);
+    portEXIT_CRITICAL(&lock);
+    post(kWake);
+}
+
 void updateTick() {
     static uint32_t lastMs = 0, phaseMs = 0;
     const uint32_t now = nowMs();
@@ -510,7 +533,7 @@ void updateTick() {
     if (lastMs && dt < 20) return;
     hw::Power p;
     power::snapshot(p);
-    if (!outside(p)) return;   // no LED power on battery on this board revision
+    if (!powered(p)) return;
     if (!lineUp()) return;
     // A write to flash holds the ticks up: the light then waits, and goes on
     // from where it was.

@@ -30,13 +30,19 @@
 // glow, as in a race, so that the next pass stands out.
 // The LED self-test walks the ring's segments in order, one a second: the
 // first red, every fifth green, the rest white, the ones done dim.
+// Pairing with a base station shows a row of four colours for the user to
+// compare with the page: one colour at a time on the whole ring, dark between
+// them so that the same colour twice is seen as two, with a beep for each and
+// a long one for the first. The row is asked for, so it shows and sounds
+// whatever the brightness and beep settings, and it starts from the dark, so
+// that no colour mixes with what was shown before.
 // The lab (/ledlab) sets any colour per LED at any level, to find which LED
 // is where and which levels are right, until kLabMs after its last change.
 // At start the LEDs stay dark until fadeIn(), then all of it fades in.
 // Power saving picks Lights: All, only the events, faults and warnings, or
 // Off.
-// The beep setting silences everything but the self-test, which is asked
-// for. Any frame is held within the current limit.
+// The beep setting silences everything but the self-test and the pairing row,
+// which are asked for. Any frame is held within the current limit.
 //
 // Whole numbers only (the ESP32-C5 has no floating point unit).
 // No ESP-IDF here: test/test_signals.cpp.
@@ -90,6 +96,7 @@ struct Lab {
 struct Look {
     uint8_t brightness = 100;   // percent of maxLevel
     uint8_t maxLevel = kMaxLevel;   // daylight::maxLevel()
+    uint8_t rowLevel = kMaxLevelPoe;   // the pairing row's: the PoE pair on USB too, within budgetMa
     uint16_t budgetMa = kBudgetMa;  // the current limit: kBudgetMa or kBudgetMaPoe
     uint8_t idle[3] = {0, 0, 255};
     const uint8_t (*pilot)[3] = nullptr;   // a colour per channel, RGB
@@ -102,6 +109,14 @@ enum class Lights : uint8_t { All, EventsOnly, Off };
 // Held: too cold or too hot, the charger goes on by itself. None: no gauge.
 enum class Charge : uint8_t { None, Charging, Held, Paused, Full };
 
+// Being paired. Open: the user has asked for it on the timer's page, and a
+// base station may be added for a while. Not merely that the timer has none:
+// many never will. Row: the four colours to compare. Tried: a row ended and no
+// pair came of it.
+enum class Pairing : uint8_t { None, Open, Row, Tried };
+enum class RowColour : uint8_t { Red, Yellow, Blue, White };
+constexpr int kRowColours = 4;
+
 struct Status {
     bool lowBattery = false;
     bool radioFault = false;
@@ -113,6 +128,8 @@ struct Status {
     Charge charge = Charge::None;
     int8_t batPct = -1;   // -1: unknown, then the whole ring
     Lights lights = Lights::All;
+    Pairing pairing = Pairing::None;
+    RowColour row[kRowColours] = {};   // with Pairing::Row; another row starts from its first colour
 };
 
 // What goes over what, the first first. fadeMs: the blend into the scene.
@@ -124,12 +141,15 @@ enum class Scene : uint8_t {
     LightsOff,    // dark at once: the 5 V rail may be cut
     TurningOff,   // everything fades out for good
     Updating,     // a cyan light travels round a cyan glow
+    PairRow,      // the pairing row, one colour at a time, with beeps
     RadioFault,   // every other segment red, a slow pulse: the receiver has failed, laps are not counted
     Staged,       // steady red: get ready
     Race,         // the idle colour, low, breathing
     LowBattery,   // the gauge's first segment alone, amber, a slow pulse
     Offline,      // an amber swell now and then over the scene below: a cable, but no address
     BaseLost,     // the same in violet
+    PairOpen,     // the same in white: asked to pair, and waits for a base station
+    PairTried,    // every other segment violet, a slow pulse: tried to pair, and not finished
     Charging,     // the gauge green, breathing
     Held,         // the gauge white, its top segment breathing
     Paused,       // the gauge white
@@ -149,12 +169,15 @@ constexpr SceneInfo kScenes[] = {
     {Scene::LightsOff, "lights off", 0, false, true},
     {Scene::TurningOff, "turning off", 2500, false, true},
     {Scene::Updating, "updating", 700, false, true},
+    {Scene::PairRow, "pairing row", 400, false, true},
     {Scene::RadioFault, "receiver failed", 500, true, true},
     {Scene::Staged, "round staged", 600, true, false},
     {Scene::Race, "race runs", 900, true, false},
     {Scene::LowBattery, "low battery", 500, true, true},
     {Scene::Offline, "no network", 700, true, true},
     {Scene::BaseLost, "base station lost", 700, true, true},
+    {Scene::PairOpen, "waits to be paired", 700, true, false},
+    {Scene::PairTried, "not paired", 500, true, true},
     {Scene::Charging, "charging", 900, true, false},
     {Scene::Held, "charging held", 900, true, false},
     {Scene::Paused, "not charging", 900, true, false},
@@ -257,6 +280,7 @@ private:
         Scene scene = Scene::Dark, below = Scene::Dark;
         uint8_t lit = 0;   // segments
         uint8_t idle[3] = {};
+        uint32_t rowMs = 0;   // when the pairing row began
         bool operator==(const Key& o) const;
     };
     struct Draw;
@@ -265,7 +289,7 @@ private:
     void forgetEnded(uint32_t nowMs);
     void nextPass(uint32_t atMs, const Look& look);
     void drawScene(Draw& d, Scene s, uint32_t sinceMs) const;
-    void events(Ring& r, uint32_t nowMs) const;
+    void events(Ring& r, uint32_t nowMs, uint32_t amount) const;
     uint32_t master(uint32_t nowMs) const;
 
     Shown ready_, testTones_, testWalk_, lab_, start_, stop_, beep_;
@@ -277,6 +301,10 @@ private:
     bool staged_ = false, held_ = false, leaving_ = false, flying_ = false, begun_ = false;
     uint32_t stagedMs_ = 0, flyingMs_ = 0, fadeMs_ = 0, lastMs_ = 0, sceneMs_ = 0, blendMs_ = 0;
     bool fading_ = false, blending_ = false;
+    bool raised_ = false;   // base_ and from_ are at the pairing row's level, not level_
+    bool rowOn_ = false;
+    RowColour row_[kRowColours] = {};   // the row shown
+    uint32_t rowMs_ = 0;
     Key key_;
     Ring from_ = {}, base_ = {};   // the blend's start; the scene as last shown
     uint32_t level_ = 0, glow_ = 0, whole_ = 0;   // gliding, 0-65535 (render)
@@ -305,8 +333,14 @@ constexpr uint32_t kBlipEveryMs = 5000;
 // Breathing: lit, then a dip and back over the last kBreathDipMs of every
 // kBreathMs.
 constexpr uint32_t kBreathMs = 4400, kBreathDipMs = 2000;
-constexpr uint32_t kPulseMs = 1800;   // the receiver failed, low battery
-constexpr uint32_t kSwellEveryMs = 4000, kSwellMs = 1600;   // no network, base station lost
+constexpr uint32_t kPulseMs = 1800;   // the receiver failed, not paired, low battery
+constexpr uint32_t kSwellEveryMs = 4000, kSwellMs = 1600;   // no network, base station lost, waits to be paired
 constexpr uint32_t kUpdateTurnMs = 2600;
+// The pairing row: dark for kRowLeadMs, then each colour and its gap, and a
+// longer gap before the row comes again: 5 s a turn.
+constexpr uint32_t kRowLeadMs = 500, kRowLitMs = 750, kRowGapMs = 250, kRowPauseMs = 1250, kRowEdgeMs = 80;
+constexpr uint32_t kRowStepMs = kRowLitMs + kRowGapMs;
+constexpr uint32_t kRowTurnMs = kRowColours * kRowStepMs - kRowGapMs + kRowPauseMs;
+constexpr uint32_t kRowFirstBeepMs = 250, kRowBeepMs = 80;
 
 }  // namespace sig
