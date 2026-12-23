@@ -1046,23 +1046,22 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 @media (max-width:720px) and (max-height:700px){.pchip{display:none} .say h1{font-size:clamp(25px,8.4vw,34px)!important} .words h1{font-size:clamp(20px,7vw,30px)!important} .fld{margin-top:14px} .both{margin-top:16px} .keys i{height:54px} .name,#pair .words .whose{height:72px}}
 @media (max-height:500px){.say{padding:4px 8px 4px 28px} #pair h1{font-size:26px} .mid > *{margin-top:14px} .pacts,.both{margin-top:16px} .keys i{height:44px} .keys u{bottom:6px} .keys span{gap:6px} .words{padding:8px 24px} .words p{font-size:16px} .name,#pair .words .whose{height:80px;margin-bottom:4px} .fld{height:46px;margin:12px 0 6px} #pair .cta{height:46px} .pchip{left:18px;top:14px;font-size:15px}}
 @media (prefers-reduced-motion:reduce){.lit,.haze,#pair .keys *{transition:opacity .22s linear!important} #pair .keys i{transform:none!important} .seek i,.stage.busy .tdraw{animation-duration:2.4s}}
-/* flying a simulator: at the foot of the status panel, and a live icon beside the status meanwhile */
-.dl{transform:translate(var(--lx,0),var(--ly,1.8px))} .dr{transform:translate(var(--rx,0),var(--ry,0))} main .dl,.simbar .dl{transform:none} main .dr,.simbar .dr{transform:none}
-.simbar:empty{display:none} .simming .sigs,.simming .sig-sum{opacity:.45;filter:grayscale(1);pointer-events:none}
-.simbar{max-width:1240px;margin:0 auto;padding:14px 28px 0;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.simbar > span{display:flex;align-items:center;gap:10px} .simbar svg{flex:none} .simbar b{font-weight:600} .simbar small{font-size:13.5px;color:var(--ink-3)} .simbar .btn{flex:none}
-.simgo{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;color:var(--ink-2);border-radius:12px} .simgo[hidden]{display:none} .simgo > span{display:flex;align-items:center;height:18px} .simgo small{font-size:11.5px;color:var(--ink-3)}
-.simgo[aria-expanded=true],.simming .simgo,.simming .simgo small{color:var(--ink)} .simgo.warn,.simgo.warn small{color:var(--warn)!important} .simgo.bad,.simgo.bad small{color:var(--stop)!important}
-.simsec{padding:9px 14px 10px!important;border-top:1px solid var(--line-2)} .simsec[hidden]{display:none} .simsec p{margin:0} .simsec .btn{height:32px;padding:0 13px;font-size:13px} .touch .simsec .btn{height:40px}
-.simr{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:10px;min-height:32px;font-size:13px} .simr .ic{display:flex;color:var(--ink-3)} .simr .ic svg{flex:none;width:22px} .simming .simr .ic{color:var(--ink)} .simsec .simr{color:var(--ink)} .simr b{font-weight:400} .simr.warn .ic{color:var(--warn)} .simr.bad .ic{color:var(--stop)}
-.simsec > p{margin:5px 0 3px;color:var(--ink-2);font-size:12.5px;line-height:1.4} .simsec > p:empty{display:none} .simsec > p b{margin-right:6px;color:var(--ink);font-weight:600} .simr.warn + p b{color:var(--warn)} .simsec > p.bad,.simr.bad + p b{color:var(--stop)} .simsec > .lnk{margin:0 0 4px}
-.simq{display:grid;gap:10px;padding:4px 0 5px} .simq p{color:var(--ink-2);font-size:12.5px;line-height:1.4} .simq p b{display:block;color:var(--ink);font-size:13px;font-weight:600} .simq > div:last-child{display:grid;grid-template-columns:1fr 1fr;gap:8px} .simq .inp{width:100%} .simq .inp input{flex:1;min-width:0;text-align:left}
-.simwho{display:block} .simwho select{width:100%;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:9px;background:none;color:var(--ink);font-size:13px;cursor:pointer} .simsec > .simwho{margin:6px 0 3px}
-@media (min-width:1100px){.foot{display:flex;flex:none;height:62px;position:relative} .foot .stat{flex:1;min-width:0} .simgo{width:66px;padding:9px 4px 10px 0} .foot > .stat:has([data-si=lt]:not(.no),[data-si=rx]:not(.no),[data-si=gps]:not(.no)):not(:has(+ [hidden])){padding-left:1px;padding-right:0} .stat:has([data-si=lt]:not(.no),[data-si=rx]:not(.no),[data-si=gps]:not(.no)) + .simgo{width:32px;padding-right:8px;justify-content:center} .stat:has([data-si=lt]:not(.no),[data-si=rx]:not(.no),[data-si=gps]:not(.no)) + .simgo small{display:none}   /* LiveTime, or what has failed, needs the room */
-  
+/* flying a simulator: a row at the foot of the status panel. While it is on, the corner and the panel show nothing else, and a line over every view says what waits */
+.dl{transform:translate(var(--lx,0),var(--ly,1.8px))} .dr{transform:translate(var(--rx,0),var(--ry,0))} main .dl,main .dr,.simbar .dl,.simbar .dr{transform:none}
+.simming .sigs,.simming .sig-sum{opacity:.45;filter:grayscale(1);pointer-events:none} .simming main :disabled{pointer-events:none}
+.simbar:empty{display:none} .simbar{max-width:1240px;margin:0 auto;padding:18px 28px 0} .simbar > div{display:flex;align-items:center;gap:14px;padding:12px 12px 12px 16px;border:1px solid var(--line);border-radius:14px;background:var(--raise)} .simbar svg{flex:none} .simbar p{flex:1;min-width:0;margin:0;color:var(--ink-2);font-size:13.5px;line-height:1.4} .simbar p b{display:block;color:var(--ink);font-size:14.5px;font-weight:600} .simbar .btn{flex:none}
+.simming .stat,.simming #pop{display:none} .simgo{flex:1;display:flex;align-items:center;justify-content:center;gap:11px;color:var(--ink);border-radius:12px} .simgo[hidden]{display:none} .simgo > span{display:flex} .simgo b{display:block;font-size:13px;font-weight:600;line-height:1.3;text-align:left} .simgo small{display:block;font-size:12px;font-weight:400;color:var(--ink-3)}
+.simgo.warn > span,.simgo.warn small{color:var(--warn)} .simgo.bad > span,.simgo.bad small{color:var(--stop)} .simgo.warn,.simgo.bad{color:var(--ink)}
+.simsec{padding:9px 14px 10px!important;border-top:1px solid var(--line-2)} .simming .simsec{padding:14px!important;border-top:0} .simsec[hidden]{display:none} .simsec p{margin:0;color:var(--ink-2);font-size:12.5px;line-height:1.45} .simsec .btn{height:32px;padding:0 13px;font-size:13px} .touch .simsec .btn{height:40px}
+.simr{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:10px;min-height:32px;font-size:13px} .simr .ic{display:flex;color:var(--ink-3)} .simr .ic svg{flex:none;width:22px} .simr + p{margin:5px 0 3px} .simr + p.bad{color:var(--stop)} .simr + p:empty{display:none}
+.simon{display:grid;gap:11px} .simon p b{display:block;color:var(--ink);font-size:14px;font-weight:600} .simon p.warn b{color:var(--warn)} .simon p.bad b{color:var(--stop)} .simon p.warn,.simon p.bad{color:var(--ink-2)} .simon .lnk{justify-self:start;margin:-4px 0 0}
+.simq{display:grid;gap:10px;padding:4px 0 5px} .simq p b{display:block;color:var(--ink);font-size:13px;font-weight:600} .simq > div:last-child{display:grid;grid-template-columns:1fr 1fr;gap:8px} .simq .inp{width:100%} .simq .inp input{flex:1;min-width:0;text-align:left}
+.simwho{display:block} .simwho select{width:100%;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:9px;background:none;color:var(--ink);font-size:13px;cursor:pointer} .simsec > .simwho{margin:6px 0 3px} .srow .simwho select{width:auto;max-width:18ch;height:38px}
+#simkey{display:flex;flex-wrap:wrap;gap:8px;padding:0 18px 16px} #simkey .inp{flex:1 1 200px} #simkey .inp input{flex:1;min-width:0;text-align:left}
+@media (min-width:1100px){.foot{display:flex;flex:none;height:62px;position:relative} .foot .stat{flex:1;min-width:0}
   .foot::before{content:"";position:absolute;left:12px;right:12px;top:0;height:1px;background:var(--line);opacity:0;transition:opacity .2s} .open .foot::before{opacity:1}}
-@media (min-width:721px) and (max-width:1099px){.simgo{width:60px;padding:8px 0;gap:3px} .simgo small{font-size:11px}}
-@media (max-width:720px){.simgo{width:36px;height:36px;justify-content:center} .simgo small,.simbar small{display:none} .simbar{padding:12px 16px 0}}
+@media (min-width:721px) and (max-width:1099px){.simgo{flex:none;flex-direction:column;gap:3px;width:60px;padding:12px 0;margin-top:auto;border:1px solid var(--line);border-radius:12px} .simgo b{font-size:0;line-height:1;text-align:center} .simgo small{font-size:11px} .simming .simsec{padding:14px!important}}
+@media (max-width:720px){.simgo{flex:none;height:36px;padding:0 13px;border:1px solid var(--line);border-radius:999px} .simgo b{font-size:0} .simgo small{font-size:12px} .simbar{padding:12px 16px 0} .simbar > div{gap:12px;padding:11px 12px 11px 14px} .simbar p{font-size:13px} .simbar svg,.simbar .btn span{display:none}}
 </style>
 <script>
 // Touch screens (iPad, iPhone) get bigger controls: the .touch rules above. ?touch forces it, to see that layout with a mouse.
@@ -1149,7 +1148,7 @@ const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : e
 // Where there is nothing to show because no channel is on: a way straight to the channels.
 // Before the timer's channels arrive: say only what is known.
 const READING = "Reading the race from the timer…";
-const noChannelsYet = () => flying() ? "The timer goes on counting. Its laps come here when the simulator is turned off." : !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : reading ? READING : !st ? "Connecting…"
+const noChannelsYet = () => flying() ? "Shown when the simulator is off." : !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : reading ? READING : !st ? "Connecting…"
   : safeMode() ? `The timer is in safe mode, so nothing is timed. <a href="#settings" data-sec="restart">Restart it</a>.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
 const noChannels = () => `No channels are on. ${hereNow().length ? `<a href="#settings" data-sec="channels">Turn some on in Settings</a>` : `<a href="#settings" data-sec="pilots">Add a pilot</a>`}.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1274,7 +1273,7 @@ async function api(path, body, signal) {
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(e => { throw e.name === "TimeoutError" ? new Error("No answer") : e; });
   const j = await r.json();
-  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
+  if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
 }
 // Given up after LOST_MS without an answer, so that nothing waits for it for ever; a race's command when the page says it
@@ -1649,6 +1648,7 @@ async function giveTime(force) {
 // What the timer's clock says, in this browser's time zone, and where it has it from: a wrong one shows.
 const TIME = new Intl.DateTimeFormat([], {hour: "2-digit", minute: "2-digit"});
 function clockText() {
+  if (!st) return "";   // not heard yet
   if (utcOff == null) return "The timer does not know the time of day.";
   const at = new Date(timerNow() + utcOff), day = at.toDateString() === new Date().toDateString() ? "" : `${at.toLocaleDateString([], {dateStyle: "medium"})} `;
   return `The timer's clock: ${day}${TIME.format(at)}, from ${{ntp: "the internet", page: clockMine ? "this device" : "another device"}[st?.timer?.utc_from] || "the GPS"}.`;
@@ -2645,7 +2645,7 @@ function renderPanel() {
     morph(P, `${ltLine}<div class="sbar">${left}<span class="sp"></span><div class="sb-acts">${acts}</div></div>`);
     const main = P.querySelector(".main"), now = main && meaning(main); if (now && now !== mainIs) { if (mainIs) { mainAt = Infinity; setTimeout(() => { mainAt = performance.now(); }); } mainIs = now; }   // busy in between, and back to the same: no new button
   };
-  if (S.reading) { bar(clock("", flying() ? "The timer goes on counting" : linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
+  if (S.reading) { bar(clock("", flying() ? "Simulator is on" : linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
   if (busyState(S.state)) {
     racePop = null;
     const staged = S.state === "staged";
@@ -2661,7 +2661,7 @@ function renderPanel() {
       <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
-    : clock("", flying() ? "The timer goes on counting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
+    : clock("", flying() ? "Simulator is on" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${hereNow().length}<small>in ${prefs.heats.length} heats</small>` : Object.keys(heatWho(0)).length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
   const canStart = linked && !receiverDown() && raceSeats().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
   const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
@@ -3070,7 +3070,7 @@ function dirQuality(d, floor) {
 }
 // The gate link in words: the weaker way decides.
 function linkQuality(L) {
-  if (flying()) return {q: 0, word: "Simulator", cls: "wait", tip: "The dongle's radio follows your handset. The timer goes on counting."};
+  if (flying()) return {q: 0, word: "Paused", cls: "wait", tip: "The dongle's radio follows your handset. The timer goes on counting."};
   if (!L?.up && simBack()) return {q: 0, word: "Connecting", cls: "wait", tip: "The simulator is off, and the timer is being read again."};
   if (!L?.up && restarting) return {q: 0, word: "Restarting", cls: "wait", tip: "The timer is restarting. The link comes back by itself."};
   if (!L?.up && inUse()?.lent) return {q: 0, word: "Lent", cls: "wait", tip: `Lent to ${lentTo(inUse())}. The timer answers this dongle again once it is back.`};
@@ -3179,7 +3179,7 @@ let popY = 0;
 const popOpen = () => $("dock").classList.contains("open");
 function openPop(open) {
   if (open === popOpen()) return;
-  const p = $("popbox"); if (!open && p.contains(document.activeElement)) $("live").focus({preventScroll: true});
+  const p = $("popbox"); if (!open && p.contains(document.activeElement)) $(flying() ? "simgo" : "live").focus({preventScroll: true});
   $("dock").classList.toggle("open", open); $("live").setAttribute("aria-expanded", open); $("simgo").setAttribute("aria-expanded", open);
   if (!open) { if (!flying()) simSaid = ""; simAsk = ""; return drawSimSec(); }
   popY = scrollY; p.scrollTop = 0;
@@ -3195,11 +3195,9 @@ function renderLink() {
   const shown = all.filter(x => x.float && !held(x) && !(x.brief && !docked.matches && performance.now() - alertSeen.get(x.id) > ALERT_BRIEF_MS)).slice(0, 2);
   // The cards above the frame are not said again in it.
   const list = alertList(all.filter(x => !beside.matches || !shown.includes(x) && !(x.float && held(x))));
-  const systems = () => `${online() || flying() || L?.age == null ? "" : `<section><p class="tip">Values from ${heardAgo()}</p></section>`}${battLine()}<section class="pl">${flying() ? simRow() : direct() ? "" : linkRow(L, linkQuality(L))}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${news.map(newsRow).join("")}</section>`;
+  const systems = () => `${online() || flying() || L?.age == null ? "" : `<section><p class="tip">Values from ${heardAgo()}</p></section>`}${battLine()}<section class="pl">${direct() ? "" : linkRow(L, linkQuality(L))}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${news.map(newsRow).join("")}</section>`;
   let rows = [], head = "", pop = `<h2>Status</h2>${list}`;
-  if (flying() && !st) {
-    statusButton(simIcon, "Simulator", ""); pop += simRow();
-  } else if ((!reachable || !st) && !simWait) {
+  if ((!reachable || !st) && !simWait) {
     statusButton(`<b class="${reachable ? "wait" : "down"}"></b>`, reachable ? "Connecting" : "Offline", reachable ? "" : "bad");
     pop += `<section><h4>${server()[0].toUpperCase()}${server().slice(1)}<span class="pill ${reachable ? "wait" : "bad"}">${reachable ? "Connecting" : "Offline"}</span></h4>
       ${!reachable ? "" : `<p class="tip">Waiting for its first answer.</p>`}</section>`;
@@ -3208,7 +3206,7 @@ function renderLink() {
     pop += systems();
   } else {
     const q = linkQuality(L), nz = L.from_timer?.noise;
-    statusButton(flying() && !simHere() ? simIcon : barsIcon(L.up && !flying() ? Math.min(q.to, q.from) : 0), flying() && simHere() ? "Paused" : q.word, q.cls === "check" ? "warn" : q.cls === "bad" ? "bad" : "");
+    statusButton(barsIcon(L.up ? Math.min(q.to, q.from) : 0), q.word, q.cls === "check" ? "warn" : q.cls === "bad" ? "bad" : "");
     pop += systems();
     // Settings: the link in a word, each way as a fact, the rest folded away.
     const way = (name, d) => !d || d.rssi == null ? fact(name, "–")
@@ -3433,7 +3431,7 @@ function scopeScale(i, t) {
   return {lo: Math.max(0, Math.min(...vals) - 3 * DB), hi: Math.min(4096, Math.max(...vals) + 3 * DB)};
 }
 function tickSignal() {
-  if (view !== "signal") return;
+  if (view !== "signal" || !st?.slots) return;
   // The canvas needs plain colours, not light-dark(): let the browser resolve them.
   const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), had = {}, color = n => had[n] ||= (probe.style.color = `var(${n})`, getComputedStyle(probe).color);
   const tally = {good: 0, all: 0, worst: ""}; const auto = !byHand();
@@ -4306,7 +4304,7 @@ function renderBattery() {
   if (view !== "settings" || !$("bstat")) return;
   const ps = setNow("power"), live = online() && !!p;
   // The same words and bar as the status panel, then what the charger is doing.
-  morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
+  morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
     : `${live ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="hero">${battHero(p)}${p.faults ? `<p style="margin:6px 0 0;font-size:13px">Charger fault: ${chargerFaults(p.faults).join("; ")}.</p>` : ""}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
       <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown")}
         ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
@@ -4337,7 +4335,7 @@ function renderSaving() {
   if (!$("savrows")) return;
   const s = setNow("saving"), live = online();
   $("savwait").hidden = !!s; $("savrows").hidden = !s;
-  if (!s) { $("savwait").textContent = !direct() ? (st?.timer ? "The timer has not reported its power saving: its firmware may not have it." : "Waiting for the timer over the gate link…")
+  if (!s) { $("savwait").textContent = !direct() ? (st?.timer ? "The timer has not reported its power saving: its firmware may not have it." : flying() ? noChannelsYet() : "Waiting for the timer over the gate link…")
     : hwErr ? `The timer does not answer: ${hwErr}.` : hw ? "This timer's firmware has no power saving settings." : "Asking the timer…"; return; }
   for (const b of document.querySelectorAll("[data-sav]")) {
     b.setAttribute("aria-checked", !!s[b.dataset.sav]);
@@ -4477,7 +4475,7 @@ function renderPack() {
 // An old link to a section (data-sec="battery") opens the page that holds it.
 function setPages() {
   return [["pilots", "Pilots"], ["detect", "Detection"], ["race", "Race"], ["callouts", "Callouts"], ["power", "Battery and power"],
-    ...(direct() ? [...(ties === false ? [] : [["dongle", "Dongle"]]), ["timer", "Timer"], ["system", "System"]] : [["link", !ties ? "Connection" : ties.timers.length > 1 ? "Timers" : "Timer"], ["update", "Firmware"]])];
+    ...(direct() ? [...(ties === false ? [] : [["dongle", "Dongle"]]), ["timer", "Timer"], ["system", "System"]] : [["link", !ties ? "Connection" : ties.timers.length > 1 ? "Timers" : "Timer"], ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Firmware"]])];
 }
 const PAGE_OF = {channels: "pilots", start: "race", battery: "power", saving: "power", restart: "system", wifi: "link", leds: "timer"};
 let setPage = keepRead("setPage", true) || "pilots";   // the page open
@@ -4494,6 +4492,7 @@ function pageIcon(id) {
     case "callouts": return soundIcon(prefs.callouts.on);
     case "power": return battShown(p) ? `<span class="${online() ? "" : "si stale"}">${battMini(p)}</span>` : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
     case "link": return barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
+    case "sim": return simIcon;
     case "dongle": return setIcon(`<rect x="8" y="9" width="8" height="12" rx="2"/><path d="M10 9V4h4v5"/>`);
     case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
     case "timer": return setIcon(`<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>`);
@@ -4510,7 +4509,8 @@ function pageSum(id) {
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
     case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : battWords(p).head;
-    case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link ? linkQuality(st.link).word : ""; }
+    case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
+    case "sim": return flying() ? simWord() : "Off";
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
     case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
@@ -4546,7 +4546,7 @@ function renderSettings() { keepFocus(drawSettings); }
 function drawSettings() {
   if (!draft && st?.slots) draft = st.slots.map(s => ({...s}));
   if (st && direct() && !tmr && !tmrBusy) loadTimer();
-  if (st && !direct() && !stn && !stnBusy) loadStation();
+  if ((st || flying()) && !direct() && !stn && !stnBusy) loadStation();
   if (gog) askGog();   // its radio can have failed since
   if (!setPages().some(([p]) => p === setPage)) setPage = setPages()[0][0];
   const c = prefs.callouts, via = direct() ? "on the timer" : "on the timer over the gate link";
@@ -4596,8 +4596,7 @@ function drawSettings() {
     ${direct() ? page("dongle", `<section class="sec" id="dongles"></section>`) + page("timer", timerSections()) + page("system", systemSection()) : page("link", `    ${ties ? `<section class="sec" id="mytimers"></section><section class="sec" id="s-link" style="padding-top:4px">` : `<section class="sec" id="s-link"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div>`}<p class="note" data-clock>${clockText()}</p>
       <details class="deep"><summary>Details</summary><dl class="kvl" id="linkrows"></dl></details></section>
     <section class="sec" id="s-wifi"><h2>Phones and tablets</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the dongle opens its own Wi-Fi.</p>
-      ${group(srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote"))}</section>
-    <section class="sec" id="s-sim" hidden></section>`) + page("update", updateSection())}
+      ${group(srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote"))}</section>`) + page("sim", `<section class="sec" id="s-sim"></section>`) + page("update", updateSection())}
   </div></div>`;
   renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawSimSet();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
@@ -5157,6 +5156,7 @@ const flownJust = () => online() && stoppedAt() == null && passes.at(-1)?.boot =
 async function simOn(sure) {
   if (gog === null) await askGog();
   simSaid = ""; simAsk = !sure && flownJust() ? "sure" : simPilot() ? "" : "phrase"; drawSim();
+  if (simAsk) openPop(true);
   if (simAsk) return document.querySelector(simAsk === "sure" ? "[data-sim=sure]" : "#simform input")?.focus();
   await simSend({on: 1, pilot: simPilot()}).catch(simFail);
 }
@@ -5164,11 +5164,17 @@ const simFail = e => { simSaid = `${cap(e.message)}.`; drawSim(); };
 const SIM = {
   turn: () => flying() ? simWait || simSend({on: 0}).catch(simFail) : simAsk ? SIM.no() : simOn(),
   sure: () => simOn(true), no: () => { simAsk = ""; drawSim(); }, phrase: () => { simAsk = "phrase"; drawSim(); document.querySelector("#simform input")?.focus(); },
+  key: () => { simKey = !simKey; if (!simKey) $("simkey")?.remove(); drawSimSet(); $("simkey")?.querySelector("input").focus(); },
   controller: () => simSend({controller: sim.controller ? 0 : 1}).catch(simFail)};
 async function simPhrase(f) {
   const uid = uidOf(f.querySelector("input").value), pilot = f.querySelector("select")?.value || simPilot() || prefs.profiles[0]?.id || "sim"; if (!uid) return;
   f.querySelector(".go").disabled = true; await setGog({pilot, uid}); if (!gog?.pilots?.includes(pilot)) { f.querySelector(".go").disabled = false; return; }   // the page has said why
   prefs.simPilot = pilot; savePrefs(); simAsk = ""; await simSend({on: 1, pilot}).catch(simFail);
+}
+async function simNewKey(f) {   // from Settings
+  const uid = uidOf(f.querySelector("input").value), pilot = simPilot() || prefs.profiles[0]?.id || "sim"; if (!uid) return;
+  f.querySelector(".go").disabled = true; await setGog({pilot, uid}, "Phrase saved"); simKey = false; f.remove(); drawSimSet();
+  if (sim?.on) await simSend({on: 1, pilot}).catch(simFail);
 }
 // Its state in a word or two, and what to do about it once it has lasted.
 function simSays() {
@@ -5195,32 +5201,53 @@ function simQuestion() {
   return `<form class="simq" id="simform" novalidate><p><b>Your binding phrase</b>The one in your ExpressLRS handset. The phrase itself is not saved.</p>${all.length > 1 ? simPick(all.map(p => [p.id, p.name]), who, "") : ""}
     ${phraseBox("inp", "Binding phrase")}${btns(`<button class="btn dark go">Start</button>`)}</form>`;
 }
-// Another page's row in the status panel, where the dongle is not on this computer.
-const simRow = () => simHere() || !flying() ? "" : sysRow("sim", "", simIcon, "Simulator", simWait ? "Restarting" : sim?.state === "following" ? "Flying" : sim?.state === "lost" ? "Lost" : "Looking", "off", "The dongle follows a handset. The timer goes on counting.");
+// What waits meanwhile, and why, over each view.
+const SIM_ON = "The simulator is on";   // the answer to all that waits for the timer meanwhile
+const SIM_WAITS = {practice: "The dongle is busy flying. The timer keeps counting, and new laps show when you stop.", race: "The dongle is busy flying, so no round can start until you stop.",
+  signal: "The dongle is busy flying, so the signals stand still until you stop.", settings: "The dongle is busy flying. The timer's settings and updates wait until you stop."};
+const simWaits = () => { const v = view === "timing" ? mode : view, here = simHere(); if (v === "settings" && setPage === "sim" && !(setList && setNarrow.matches)) return "";   // its own page says it
+  return `<div>${simIcon}<p><b>${here ? "Simulator is on" : "Simulator is on, on another computer"}</b>${SIM_WAITS[v] || SIM_WAITS.settings}</p>${here ? `<button class="btn dark" data-sim="turn" ${simWait ? "disabled" : ""} aria-label="Stop simulator">Stop<span>&nbsp;simulator</span></button>` : ""}</div>`; };
+const simWord = () => simWait ? "Starting" : {following: "Flying", lost: "Lost"}[sim.state] || "Looking";
+const simPage = () => simHere() || flying();   // whether it has a page in Settings
 let simDrawn = "";
 function drawSim() {
-  const here = simHere(), go = $("simgo"), hid = go.hidden;
+  const go = $("simgo"), hid = go.hidden, cls = flying() && simSays()[2] || "";
   document.documentElement.classList.toggle("simming", flying());
-  go.hidden = !here || !flying(); if (hid !== go.hidden) renderLink();
-  const cls = flying() && simSays()[2] || "";
-  go.className = `simgo ${cls === "ok" ? "" : cls}`; go.setAttribute("aria-label", "Simulator"); if (flying()) morph(go, `<span>${simIcon}</span><small>${simWait ? "Starting" : {following: "Flying", lost: "Lost"}[sim.state] || "Looking"}</small>`);
-  morph($("simbar"), !flying() ? "" : `<span>${simIcon}<b>Flying simulator</b><small>New laps show when you stop.</small></span>${here && !simWait ? `<button class="btn" data-sim="turn">Stop</button>` : ""}`);
+  go.hidden = !flying(); if (hid !== go.hidden) renderLink();
+  go.className = `simgo ${cls === "ok" ? "" : cls}`; if (flying()) morph(go, `<span>${simIcon}</span><b>Simulator<small>${simWord()}</small></b>`);
+  morph($("simbar"), flying() ? simWaits() : "");
   drawSimSec();
-  if (view === "settings") drawSimSet();
-  const now = `${flying()} ${sim?.state}`; if (now !== simDrawn) { simDrawn = now; renderLink(); if (view === "timing") tickPractice(); }
+  if (view === "settings") { if (simPage() !== !!document.querySelector(".snav [data-goto=sim]")) renderSettings(); else drawSimSet(); }
+  const now = `${flying()} ${sim?.state}`; if (now !== simDrawn) { simDrawn = now; renderLink(); if (!st) ({timing: renderTiming, signal: renderSignal}[view] || renderSettings)(); else if (view === "timing") tickPractice(); }
   if (!stickRun && flying()) { stickRun = true; requestAnimationFrame(stickFrame); }
 }
-// Its place at the foot of the status panel: started and stopped on its row, and under it what it asks or what is wrong.
+// Its place in the status panel: started on its row, and what it asks or what is wrong under that. Alone there while it is on.
+const simState = (hz = sim?.on && sim.state === "following" && sim.by_rate?.slot_us) => { const [word, tip, cls = ""] = simSays(), who = sim?.on && profile(sim.pilot)?.name;
+  return `<p role="status" class="${cls}"><b>${word}</b>${tip || [who && esc(who), hz && `${Math.round(1e6 / hz)} Hz`].filter(Boolean).join(", ")}</p>`; };
 function drawSimSec() {
-  const el = $("simsec"); el.hidden = !simHere(); if (el.hidden) return;
+  const el = $("simsec"), here = simHere(), on = flying(); el.hidden = !here && !on; if (el.hidden) return;
   if (simAsk === "phrase" && $("simform")) return;   // it is being filled in
-  const [word, tip, cls = ""] = simSays(), on = flying(), hz = sim?.on && sim.state === "following" && sim.by_rate?.slot_us;
-  morph(el, simAsk ? simQuestion() : `<div class="simr ${on ? cls : ""}"><span class="ic">${simIcon}</span><b>Simulator</b><button class="btn ${on ? "" : "dark"}" data-sim="turn" ${simWait ? "disabled" : ""}>${on ? "Stop" : "Start"}</button></div>
-    <p role="status" class="${on ? "" : cls}">${on ? `<b>${word}</b>` : ""}${tip || (hz ? `${Math.round(1e6 / hz)} Hz` : "")}</p>${on ? sim?.on && sim.state === "unmatched" && tip ? `<button class="lnk" data-sim="phrase">Change phrase</button>` : "" : simWho()}`);
+  morph(el, simAsk ? simQuestion() : !on ? `<div class="simr"><span class="ic">${simIcon}</span><span>Simulator</span><button class="btn dark" data-sim="turn">Start</button></div><p role="status" class="bad">${simSaid}</p>${simWho()}`
+    : `<div class="simon">${simState()}${sim?.on && sim.state === "unmatched" && here ? `<button class="lnk" data-sim="phrase">Change phrase</button>` : ""}${here ? `<button class="btn" data-sim="turn" ${simWait ? "disabled" : ""}>Stop simulator</button>` : "<p>It is stopped on the computer that has the dongle.</p>"}</div>`);
 }
+// Its page in Settings.
+let simKey = false;   // the field for another phrase is open
 function drawSimSet() {
-  const el = $("s-sim"); if (!el) return; el.hidden = !simHere(); if (el.hidden) return;
-  morph(el, `<h2>Simulator</h2>${group(srow("Game controller", simWait ? "The dongle restarts." : `The computer sees the dongle as one. A change restarts the dongle.${simSaid ? ` ${simSaid}` : ""}`, `<button class="sw" role="switch" aria-checked="${!!sim.controller}" aria-label="Game controller" data-sim="controller" ${simWait ? "disabled" : ""}></button>`))}`);
+  const el = $("s-sim"); if (!el || simKey && $("simkey")) return;
+  const all = simPilots(), who = simPilot(), name = who && profile(who)?.name, on = flying(), here = simHere(), off = simWait || !here ? "disabled" : "";
+  morph(el, `<h2>Simulator</h2><p>Fly a simulator on this computer with your own ExpressLRS handset. The dongle is the game controller, so it cannot reach the timer meanwhile.</p>
+    <div class="card">${srow(on ? simSays()[0] : "Fly", on ? simSays()[1] : simSaid || (here ? "Quad off, handset on and disarmed." : "On the computer that has the dongle."), `<button class="btn ${on ? "" : "dark"}" data-sim="turn" ${off}>${on ? "Stop simulator" : "Start"}</button>`)}</div>
+    <div class="card">${all.length > 1 ? srow("Pilot", "Whose handset the dongle follows.", simPick(all.map(id => [id, profile(id).name]), who, "data-simwho")) : ""}
+      ${srow("Binding phrase", who ? `Saved${name ? ` for ${esc(name)}` : ""}, and used for lap times in the goggles too.` : "Not set. The one in your handset.", `<button class="btn" data-sim="key" aria-expanded="${simKey}" ${off}>${simKey ? "Cancel" : who ? "Change" : "Set"}</button>`)}
+      ${simKey ? `<form id="simkey" novalidate>${phraseBox("inp", "Binding phrase")}<button class="btn dark go">Save</button></form>` : ""}
+      ${srow("Packet rate", "Set the handset to this. The dongle cannot follow another.", "<b>500 Hz</b>")}
+      ${srow("Game controller", "The computer sees the dongle as one, also when nobody flies. A change restarts the dongle.", `<button class="sw" role="switch" aria-checked="${!!sim?.controller}" aria-label="Game controller" data-sim="controller" ${off}></button>`)}</div>`);
+}
+// A button that waits for the timer is dead meanwhile, and a press on it says why.
+function simDead(e) {
+  const at = b => { const q = b.getBoundingClientRect(); return e.clientX >= q.left && e.clientX <= q.right && e.clientY >= q.top && e.clientY <= q.bottom; };
+  if (!flying() || !e.target.closest("main") || ![...document.querySelectorAll("main :disabled,main .sigs")].some(b => b.offsetParent && at(b))) return false;
+  toast(SIM_ON); return true;
 }
 // The sticks, as the handset's packets have them: they glide between two answers. Channels 1 to 4 are roll, pitch,
 // throttle and yaw; throttle and yaw are on the left stick.
@@ -5584,7 +5611,7 @@ function upFacts() {
   return `${stFact("Dongle", stDot, stVal, stSub)}
     ${stFact("Timer", tmDot, tmVal, tmSub)}
     ${avail}
-    ${fact("Gate link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, q.cls === "good" ? "" : q.cls === "check" ? "warn" : "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : "no link")}`;
+    ${fact("Gate link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, q.cls === "good" ? "" : q.cls === "check" ? "warn" : flying() ? "" : "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : flying() ? "simulator is on" : "no link")}`;
 }
 // Unified release notes across base station and timer, grouped by version (newest first).
 const UP_NOTES_MAX = 5;
@@ -5905,7 +5932,7 @@ const postFile = (path, field, file, tell) => new Promise(done => {
   const x = new XMLHttpRequest(), fd = new FormData(); fd.append(field, file, file.name || "update.c5u");
   x.open("POST", path);
   x.upload.onprogress = ev => { if (ev.lengthComputable) tell(Math.floor(100 * ev.loaded / ev.total)); };
-  x.onloadend = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* no answer */ } done(j); };
+  x.onloadend = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* no answer */ } if (j?.sim) j.error = SIM_ON; done(j); };
   x.send(fd);
 });
 async function upStart() {
@@ -6277,6 +6304,7 @@ function restarted() {
 
 // ---------- shared ----------
 function toast(t, {act, run, ms = 2200} = {}) {   // act: a button in it, and what it does
+  if (t === SIM_ON) { ms = 5000; if (simHere()) act = "Stop simulator", run = SIM.turn; }
   const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, ms);
   if (act) el.append(Object.assign(document.createElement("button"), {textContent: act, onclick: () => { el.hidden = true; run(); }}));
 }
@@ -6356,6 +6384,7 @@ document.addEventListener("click", e => {
   if (!d("#dock")) leavePop();
   if (d(".tabs > *,.brand,#setlink,.snav [data-goto]")) closePair();
   if ((el = d("[data-sim]"))) return SIM[el.dataset.sim]();
+  if (simDead(e)) return;
   if ((el = d("[data-tie]"))) return el.disabled || TIE[el.dataset.tie](el.dataset.id);
   if (rulesOpen && !d(".rules")) closeRules();
   if ((el = d("[data-racepop]"))) return openRacePop(racePop === el.dataset.racepop ? null : el.dataset.racepop);
@@ -6533,6 +6562,7 @@ document.addEventListener("submit", e => {
     const {id} = e.target.dataset, v = tieText(e.target.querySelector("input").value); if (id === "owner" && !v) return;
     tieEdit = null; tieDo(id === "owner" ? `do=owner&name=${v}` : `do=name&id=${id}&name=${v}`); return;
   }
+  if (e.target.id === "simkey") { e.preventDefault(); simNewKey(e.target); return; }
   if (e.target.id === "simform") { e.preventDefault(); simPhrase(e.target); return; }
   if (e.target.id === "gogform") {
     e.preventDefault();
