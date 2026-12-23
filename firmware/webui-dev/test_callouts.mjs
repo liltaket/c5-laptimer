@@ -1577,7 +1577,7 @@ try {
   const left = Object.entries(TESTS).filter(([name, test]) => name.includes(wanted || "") && !(FIREFOX && /heard|HEARD|TIMES|inTime|lapSaid|racer\(/.test(test) && !console.log(`skip  ${name}`)) && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`))).filter((x, i) => i % parts === part - 1);
   // Those with a film, a finger or a movement that is waited for go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
   // seldom, so that a finger is heard late. A window of its own is no help while other tests open tabs in it.
-  const alone = left.filter(([name, test]) => /^the screen|^pairing: without/.test(name) || /\.phone\(|stickAt|press\("add"\)|added\(\)/.test(test)), rest = left.filter(x => !alone.includes(x));
+  const alone = left.filter(([name, test]) => /^the screen|^pairing: without|^pairing: the page's colours/.test(name) || /\.phone\(|stickAt|press\("add"\)|added\(\)/.test(test)), rest = left.filter(x => !alone.includes(x));
   for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
