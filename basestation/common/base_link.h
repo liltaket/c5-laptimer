@@ -360,12 +360,13 @@ public:
     // A time on the timer's clock (a pass's ms) on this clock (nowMs), false
     // before a status reply from this timer boot. The offset is the smallest
     // seen, the reply that came quickest; it may creep up 1 ms per 10 s, as
-    // the two crystals drift apart.
+    // the two crystals drift apart. A reply's time on the air is not in it, or
+    // two timers' clocks would differ by how long theirs are.
     bool toLocalMs(uint32_t timerMs, uint32_t* localMs) const;
     // All passes up to then, on the timer's clock, are here; false: not known.
     bool sentUpTo(uint32_t* timerMs) const {
         if (!haveOffset_ || !haveEmpty_) return false;
-        *timerMs = emptyMs_ - offset_;
+        *timerMs = emptyMs_ - offset_ - kReplyTurnMs;   // the reply may have been slower on its way than the quickest
         return true;
     }
     // The timer's race session as last read, null before (or from an older

@@ -330,10 +330,16 @@ static void testSeatsAndClock() {
     a.run(1000);
     const gate::Slot* s = a.link.slots();
     CHECK(s && s[0].on && s[0].mhz == 5658 && s[0].threshold == 1000 && !s[1].on);
-    // The timer runs 50 s ahead here; its status takes a turn and its
-    // airtime to arrive.
-    uint32_t flight = Air::kTurnMs + a.airMs(gate::kStatusBytes);
+    // The timer runs 50 s ahead here. A status is on its way for a turn and
+    // its time on the air, whatever the speed, and only the turn is not known.
+    const uint32_t flight = Air::kTurnMs + 2;
     CHECK(a.link.toLocalMs(51000, &local) && local >= 1000 && local <= 1000 + flight);
+    Air slow(&t, air::kModulation);
+    slow.run(3000);
+    uint32_t to;
+    CHECK(slow.link.toLocalMs(51000, &local) && local >= 1000 && local <= 1000 + flight);
+    CHECK(slow.link.sentUpTo(&to) && to < 54000 && to > 53000);
+    a.link.toLocalMs(51000, &local);
     uint32_t first = local;
     a.run(25000);   // replies as quick as ever: the offset stays within its creep
     CHECK(a.link.toLocalMs(51000, &local) && (local == first || local == first + 1));

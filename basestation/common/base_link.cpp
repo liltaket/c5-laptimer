@@ -733,6 +733,7 @@ const StoredPass* Link::pass(uint32_t n) const {
 
 void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs) {
     nowMs = latest(nowMs);
+    const uint32_t saidMs = nowMs - air::airtimeUs(mod_, n) / 1000;   // it began then
     uint8_t plain[sx::kMaxPayload];
     size_t m;
     if (paired()) {
@@ -848,8 +849,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     case lorapkt::kTypeGateStatus:
         timerMs_ = r.nowMs;
         timerAtMs_ = nowMs;
-        if (!haveOffset_ || (int32_t)(nowMs - r.nowMs - offset_) < 0) {
-            offset_ = nowMs - r.nowMs;
+        if (!haveOffset_ || (int32_t)(saidMs - r.nowMs - offset_) < 0) {
+            offset_ = saidMs - r.nowMs;
             offsetAtMs_ = nowMs;
             haveOffset_ = true;
         } else if (nowMs - offsetAtMs_ >= kOffsetCreepMs) {
@@ -942,7 +943,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         followFind_ = find_.left != 0;
         break;
     }
-    if (!waiting_ && (r.type == lorapkt::kTypeGateStatus || r.type == lorapkt::kTypeGateIdle)) haveEmpty_ = true, emptyMs_ = nowMs;
+    if (!waiting_ && (r.type == lorapkt::kTypeGateStatus || r.type == lorapkt::kTypeGateIdle)) haveEmpty_ = true, emptyMs_ = saidMs;
     followRace(nowMs);
     followDetect(nowMs);
     followFind(nowMs);
