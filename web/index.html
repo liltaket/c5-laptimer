@@ -2584,6 +2584,18 @@ function tickPanel() {
   } else ms = f.end_by === "mins" ? f.mins * 60000 : 0;
   const [a, b] = clockParts(ms); put("p-clock", `${a}<span class="ms">${b}</span>`);
 }
+// Rows slide to a new place when draw() moves them. They are measured only when what they stand by (is) has changed.
+let slidIs = null;
+function slideRows(els, is, ms, draw) {
+  if (slidIs === is) return draw();
+  slidIs = is; const first = new Map(); for (const [k, el] of els) if (el.isConnected && el.className.includes("row")) first.set(k, el.getBoundingClientRect().top);
+  draw();
+  for (const [k, el] of els) {
+    if (!first.has(k) || !el.isConnected) continue;
+    const dy = first.get(k) - el.getBoundingClientRect().top;
+    if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], ms);
+  }
+}
 const rowEls = new Map();
 const rowLaps = new Map();   // pilot: laps shown on its row, to light the row on a new one
 const CELLS = ["cur", "last", "best", "avg", "total", "gap"];
@@ -2608,7 +2620,9 @@ function renderBoard() {
   if (!raceSeats().length) return say(noChannels());
   const v = sess ? sessionView() : raceView(), rd = v.rd || {end_by: "laps", laps: 0};
   if (sess && !v.rounds) return say("No round has finished yet.");
-  const first = new Map(); for (const [s, el] of rowEls) if (el.isConnected) first.set(s, el.getBoundingClientRect().top);
+  slideRows(rowEls, `${boardKey},${v.rows.map(r => `${r.p.key}:${r.pos}:${r.n ?? r.laps}`)}`, 400, () => fillBoard(v, rd, sess, box));
+}
+function fillBoard(v, rd, sess, box) {
   const els = v.rows.map(r => rowEl(r.p, sess ? SCELLS : CELLS)), order = els.map(el => el.dataset.pseat + el.dataset.sig).join();
   if (box.dataset.order !== order) { box.replaceChildren(...els); box.dataset.order = order; }
   const live = !sess && rd.start <= timerNow() && rd.end_ms == null;
@@ -2637,11 +2651,6 @@ function renderBoard() {
     set("total", r.total ? mmss(r.total) : "–"); set("gap", r.gap);
     sub(r.best ? `<span>Best <b class="${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span>` : "");
   });
-  for (const [s, el] of rowEls) {   // rows slide to a new place when the order changes
-    const was = first.get(s); if (was === undefined || !el.isConnected) continue;
-    const dy = was - el.getBoundingClientRect().top;
-    if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], 400);
-  }
 }
 // One pilot's laps in the round shown, or in every finished round of the session: {r: the pilot's numbers, items: laps and headings}.
 function raceLaps(who) {
@@ -2860,23 +2869,20 @@ function tickPractice(fresh) {
     box.dataset.msg = ""; box.dataset.lay = lay;
     box.innerHTML = parts.map(([cls]) => (cls === "prows" ? `<div class="pcols"><span></span><span>Pilot</span><span>This lap</span><span>Last</span></div>` : "") + `<div class="${cls}"></div>`).join("");
   }
-  const first = new Map(); for (const [k, el] of pEls) if (el.isConnected && el.className.includes("prow")) first.set(k, el.getBoundingClientRect().top);
+  slideRows(pEls, `${lay},${zoomed},${v.rows.map(r => `${r.p.key}:${r.pos}:${r.at.length}`)}`, 450, () => fillParts(parts, v, box, fresh));
+  if (!tile && !one) fillSpot(v);
+  if (lapOpen) drawLap(v);
+}
+function fillParts(parts, v, box, fresh) {
   for (const [cls, kind, list] of parts) {
     const ct = box.querySelector(`.${cls}`), els = list.map(r => pilotEl(r.p, kind)), order = els.map(el => el.dataset.sig).join();
     if (ct.dataset.order !== order || ct.childElementCount !== els.length) { ct.replaceChildren(...els); ct.dataset.order = order; ct.dataset.n = els.length; }
     for (const r of list) {
       const was = pSeen.get(r.p.key), el = pEls.get(r.p.key), open = el.querySelector(".t-open"); pSeen.set(r.p.key, r.lastAt);
       fillPilot(el, r, !fresh && was !== undefined && was !== r.lastAt);
-      if (open) { open.hidden = v.rows.length === 1; open.setAttribute("aria-expanded", !!one); open.setAttribute("aria-label", one ? `${r.p.name}: show everyone` : `${r.p.name}: enlarge`); }
+      if (open) { open.hidden = v.rows.length === 1; open.setAttribute("aria-expanded", !!zoomed); open.setAttribute("aria-label", zoomed ? `${r.p.name}: show everyone` : `${r.p.name}: enlarge`); }
     }
   }
-  for (const [s, el] of pEls) {   // board rows slide to their new rank
-    const was = first.get(s); if (was === undefined) continue;
-    const dy = was - el.getBoundingClientRect().top;
-    if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], 450);
-  }
-  if (!tile && !one) fillSpot(v);
-  if (lapOpen) drawLap(v);
 }
 // One pilot's laps in the race, opened from their row, each with the place it was finished in.
 function renderSheet() { keepFocus(mode === "practice" ? () => drawLap(practiceStats()) : drawSheet); }
