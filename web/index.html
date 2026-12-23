@@ -982,6 +982,21 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .touch .tile:active{background:var(--raise)} .touch .prow:active{background:var(--raise)}
 /* little room: once a round is on the board, it comes before the heats */
 @media (max-width:720px),(max-height:500px){.race.flown{display:flex;flex-direction:column} .race.flown > *{flex:none} .race.flown > #heats{order:1}}
+/* a course of several timers: the way round it in Settings, and what was flown on it */
+.beta{display:inline-block;margin-left:10px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--ink-3);font-size:12px;font-weight:500;letter-spacing:0;vertical-align:middle}
+.crs{padding:14px 10px 14px 18px} .crs .note{margin:12px 0 -14px;padding-left:3px} .crt,.crl{display:grid;grid-template-columns:12px minmax(0,1fr) auto auto;gap:0 10px;align-items:center;min-height:44px} .crl{grid-template-columns:12px auto 1fr} .crt .r{display:flex} .crt input::placeholder{color:var(--ink-2);opacity:1} .touch .crt,.touch .crl{min-height:54px}
+.crt > i,.crl > i{position:relative;align-self:stretch} .crt > i::before{content:"";position:absolute;left:0;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;border:2px solid var(--ink);background:var(--bg);z-index:1} .crt:first-child > i::before,.crt.end > i::before{background:var(--ink)}
+.crt > i::after,.crl > i::after{content:"";position:absolute;left:5px;top:0;bottom:0;width:2px;background:var(--line)} .crt:first-child > i::after{top:50%} .crt.end > i::after{bottom:50%}
+.crt small,.crl small{color:var(--ink-3);font-size:13px} .crt.end b{padding-left:11px;font-size:15px;font-weight:500;color:var(--ink-3)}
+.crt .inp{border-color:transparent;background:none} .crt .inp:hover:not(:focus-within){border-color:var(--line)} .crt .inp:focus-within{border-color:var(--ink-3)} .crt .inp input{width:100%;text-align:left;font-weight:600} .crl .inp{justify-self:start;margin-left:11px} .crl .inp input{width:84px}
+.crt .x{width:32px;height:32px;border-radius:10px;color:var(--ink-3);display:grid;place-items:center} .crt .x svg{width:16px;height:16px} .touch .crt .x{width:44px;height:44px} .crt .x:disabled{opacity:.3}
+.legs{display:flex;flex-wrap:wrap;gap:8px 26px} .legs:empty{display:none} .legs > span{display:grid;grid-template-columns:auto auto;gap:1px 8px;align-items:baseline;justify-content:start} .legs small{grid-column:1/-1;font-size:12.5px;color:var(--ink-3)} .legs b{font-size:19px;font-weight:600;letter-spacing:-.02em} .legs b.fast{color:var(--fast)} .legs i,.stretches i,.leglist i,.legline i{font-style:normal;font-weight:400;color:var(--ink-3)} .legs em{font-style:normal;font-size:13px;color:var(--ink-3)} .legs .was b,.legs .was em{opacity:.45}
+.pgrid[data-n="1"] .tile:has(.legs:not(:empty)){grid-template-areas:"head head" "main laps" "pace laps" "legs laps" "foot laps"} .pgrid[data-n="1"] .legs{grid-area:legs}
+@container (max-width:600px){.pgrid[data-n="1"] .tile:has(.legs:not(:empty)){grid-template-areas:"head" "main" "pace" "legs" "foot" "laps"}}
+.sph{margin:0;padding:30px 0 14px;font-size:24px;letter-spacing:-.02em} .stretches{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px} .stretches .card{margin:0} .stretches h2{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0;padding:14px 18px 12px;font-size:15px;font-weight:600} .stretches h2 small{flex:none;font-size:13px;font-weight:400;color:var(--ink-3)} .stretches p{margin:0;padding:12px 18px 14px;color:var(--ink-3);font-size:14px;box-shadow:0 -1px 0 var(--line-2)}
+.stretches ol{list-style:none;margin:0;padding:0} .stretches li{display:grid;grid-template-columns:14px auto minmax(0,1fr) auto;gap:10px;align-items:center;min-height:46px;padding:0 18px;box-shadow:0 -1px 0 var(--line-2)} .stretches li > .t:not(.chip,strong){color:var(--ink-3);font-size:13.5px} .stretches li > b{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .stretches li > strong{min-width:76px;text-align:right;font-size:16px;font-weight:600;color:var(--ink)} .stretches li > strong.fast{color:var(--fast)}
+.leglist{list-style:none;margin:0 0 14px;padding:0} .leglist li{display:grid;grid-template-columns:minmax(0,1fr) auto 64px;gap:14px;align-items:center;min-height:40px;border-bottom:1px solid var(--line-2);font-size:14.5px} .leglist li span{color:var(--ink-2)} .leglist li span:last-child{grid-column:2/-1;color:var(--ink-3)} .leglist b{text-align:right;font-weight:600}
+.lapl li.legline{display:flex;flex-wrap:wrap;gap:2px 18px;height:auto;padding:0 0 9px;margin-top:-4px;font-size:13px;color:var(--ink-3)} .lapl li:has(+ .legline){border-bottom:0} .legline b{color:var(--ink-2);font-weight:500}
 /* phones: the status panel under the top bar, sticky things under it, the toast above the bottom bar */
 @media (max-width:720px){
   .spop{position:fixed;right:12px;top:calc(60px + env(safe-area-inset-top));z-index:25;width:300px;max-height:calc(100vh - 140px - env(safe-area-inset-top));padding:4px 0;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.14)}
@@ -1325,7 +1340,7 @@ async function syncKept(tag) {
 async function readKept() {
   const r = await fetch("/api/kept", {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}); if (!r.ok) throw new Error(`The dongle's list: HTTP ${r.status}`);
   const [head, ...lines] = (await r.text()).split("\n"), G = {...JSON.parse(head), items: {}};
-  for (const l of lines) { const [k, rev, v] = l.split("\t"); if (v !== undefined && isMine(k)) G.items[k] = [+rev, v]; }
+  for (const l of lines) { const [k, rev, v] = l.split("\t"); if (v !== undefined && isMine(k)) G.items[k] = [+rev, v]; else if (k === "course") G.course = v; }
   const seats = {}; for (const [k, [rev, v]] of Object.entries(G.items)) if (k.startsWith("seat/")) { const o = seats[v]; if (o && G.items[o][0] > rev) delete G.items[k]; else { if (o) delete G.items[o]; seats[v] = k; } }   // two pages put one pilot on two channels at once: the last one
   meetKept(G); keptTag = G.tag;
 }
@@ -1346,7 +1361,7 @@ function meetKept(G) {
   }
   const shown = ![undefined, G.store].includes(prefs.store) || JSON.stringify(mine) !== JSON.stringify(next);
   prefs.store = G.store; if (shown) takeItems(next);
-  const now = itemsNow(); kept = {store: G.store, tag: G.tag, rev: G.rev, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
+  const now = itemsNow(); kept = {store: G.store, tag: G.tag, rev: G.rev, course: G.course, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
   for (const k of changed) if (G.items[k]) kept.as[k] = G.items[k][1];
   if (G.error && G.error !== was.error) toast(`The dongle cannot save its list: ${G.error}.`, {ms: 8000});
   copies[G.store] = {}; storeCopy(copies);
@@ -1399,7 +1414,8 @@ function keptTrim(now) {
 const keptCount = (store, copies = keepJson(KEPT_COPY, {})) => Object.keys(copies[store]?.mine || {}).filter(k => k.startsWith("p/")).length;
 function offerSay() { const n = keptOffer && keptCount(keptOffer); return n ? `<div class="offer" role="status"><b>Put back ${n} pilot${n > 1 ? "s" : ""} and your settings?</b><p>This dongle's list is empty. This browser has one from before.</p><div class="btns"><button class="btn dark" data-act="putback">Put back</button><button class="btn" data-act="putbackno">Start anew</button></div></div>` : ""; }
 function putBack(yes) {
-  const old = keepJson(KEPT_COPY, {})[keptOffer]?.mine; keptOffer = null;
+  const {mine: old, course: way} = keepJson(KEPT_COPY, {})[keptOffer] || {}; keptOffer = null;
+  if (yes && way && course && !course.timers.length) sendCourse(JSON.parse(way));
   if (yes && old) { takeItems({...old, ...itemsNow()}); keptShown(); savePrefs(); } else if (view === "timing") tickPractice(true); else renderPilots();
 }
 
@@ -1453,7 +1469,7 @@ async function api(path, body, signal) {
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(late);
   const j = await r.json().catch(late);
-  if (path.startsWith("/api/state")) queueMicrotask(() => syncKept(r.headers.get("X-Kept")));   // once st has it
+  if (path.startsWith("/api/state")) queueMicrotask(() => { syncKept(r.headers.get("X-Kept")); syncSplits(r.headers.get("X-Splits")); });   // once st has it
   if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
 }
@@ -2049,6 +2065,10 @@ function flownBy(x, rounds) {
   for (const [at, seat, id] of flewLog()) if (at <= x.ms) { if (seat === x.seat) who = id; else if (seat < 0) race = id; }
   return race ? "" : who;
 }
+function flownRounds() {   // for flownBy()
+  const S = session(), live = busyState(S.state) ? S.rounds.at(-1)?.n : null;
+  return Object.entries(lineups).filter(([k]) => k.startsWith(`${boot()}:`)).flatMap(([k, L]) => Object.entries(L.r).flatMap(([n, r]) => r.end != null ? [r] : k === sessKey(S) && +n === live ? [{...r, end: Infinity}] : []));
+}
 // Everyone's passes in this practice session, by pilot: [{seat, ms, lap, part}]. A pass closer than the minimum lap to the
 // one before is dropped. lap is 0 for the start of a run: a gap longer than the maximum lap is a landing or a crash.
 // A pass while the session is stopped is nobody's, and the next one starts a run. part: how many stops and resumes came before.
@@ -2056,8 +2076,7 @@ function flownBy(x, rounds) {
 function flown(out = takenOut()) {
   const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap, ...Object.keys(out)].join();
   if (flownOf?.is === is) return flownOf.by;
-  const by = new Map(), S = session(), live = busyState(S.state) ? S.rounds.at(-1)?.n : null;
-  const rounds = Object.entries(lineups).filter(([k]) => k.startsWith(`${boot()}:`)).flatMap(([k, L]) => Object.entries(L.r).flatMap(([n, r]) => r.end != null ? [r] : k === sessKey(S) && +n === live ? [{...r, end: Infinity}] : []));
+  const by = new Map(), rounds = flownRounds();
   for (const x of passes) {
     const part = cuts.filter(c => c <= x.ms).length;
     if (x.boot !== boot() || x.ms < from || part % 2) continue;
@@ -2920,7 +2939,7 @@ function renderTiming() {
       <div class="rankrow"><div><h1 id="lbh"></h1><p id="lbsub"></p></div><div id="rtabs"></div></div>
       ${sess ? `<div id="sesshead"></div>` : ""}
       <div class="lb ${kind}"><div class="cols" id="cols"></div><div id="rows"></div></div>
-      ${sess ? `<div id="sessfoot"></div>` : ""}<div id="past"></div></div><div id="psheet"></div>`;
+      ${sess ? `<div id="sessfoot"></div>` : ""}<div id="splits"></div><div id="past"></div></div><div id="psheet"></div>`;
     rowEls.clear(); rowLaps.clear(); delete $("heats").dataset.at;
   }
   const rd = shownRound(S), f = fmtNow(), rankName = (RANKS.find(([k]) => k === f.rank) || RANKS[0])[1], key = `${kind}:${roundKeyOf(S, rd)}`;
@@ -3143,7 +3162,7 @@ function raceLaps(who) {
   for (const v of views) {
     const r = v.rows.find(x => x.p.key === who); if (r) p = r.p; if (!r?.in) continue;
     if (sess) items.push({brk: roundName(v.rd, S)});
-    r.lapAt.forEach((l, i) => items.push({n: i + 1, l: l.ms, pos: 1 + v.rows.filter(o => o !== r && o.lapAt[i] && o.lapAt[i].at < l.at).length}));
+    r.lapAt.forEach((l, i) => items.push({n: i + 1, l: l.ms, legs: legLine(splitOf(p.seat, l.at)), pos: 1 + v.rows.filter(o => o !== r && o.lapAt[i] && o.lapAt[i].at < l.at).length}));
     all = all.concat(r.laps); if (r.best3 && (!best3 || r.best3 < best3)) best3 = r.best3;
     isFast = isFast || !sess && r.isFast;
   }
@@ -3203,10 +3222,10 @@ function drawPractice() {
       <div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">3 in a row</button><button data-rank="laps">Laps</button></div></div>
     ${wide ? "" : `<div class="spot" id="spot"><span class="k" data-f="k"></span><span class="tag" data-f="tag"></span>
       <span class="nm"><small class="chip t" data-f="ch"></small><b data-f="nm"></b></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
-    <div id="pbody"></div><div class="p-wait" id="p-wait"></div><div id="past"></div></div><div id="psheet"></div>`;
+    <div id="pbody"></div><div class="p-wait" id="p-wait"></div><div id="splits"></div><div id="past"></div></div><div id="psheet"></div>`;
   pEls.clear(); pSeen.clear();
   placeKnob("rankseg", `[data-rank="${rankBy}"]`);
-  renderLink(); tickPractice(true); drawPast();
+  renderLink(); tickPractice(true); drawSplits(); drawPast();
 }
 // A channel somebody is heard on without a name asks who it is: whoever flew there last is one tap away. A name opens the same choice.
 const askNames = p => { const all = peopleFor(p.seat).filter(x => !prefs.seated.includes(x.id)).slice(0, 3); return all.map(x => `<button class="btn" data-pick="${esc(x.id)}" data-at="${p.seat}">${esc(x.name)}</button>`).join("") + `<button class="btn more" data-who="${p.seat}">${all.length ? "Other…" : "Add a name"}</button>`; };
@@ -3223,7 +3242,7 @@ function pilotEl(p, kind) {
     ? `<button class="t-open" data-pseat="${key}"></button>
       <span class="t-head">${p.id && !p.left ? `<button class="t-ch" data-who="${p.seat}" aria-label="${plain}: who flies on ${label(p.mhz)}">${ch}<b>${name}</b></button>` : `${ch}<b>${name}</b>`}<span class="t-pos t" data-f="pos"></span></span>
       <span class="t-main"><span class="t-big"><b class="t" data-f="last"></b><span class="dl t" data-f="dl"></span></span></span>
-      ${pace}
+      ${pace}<span class="legs" data-f="legs"></span>
       ${open ? `<div class="t-ask" role="group" aria-label="Who is on ${label(p.mhz)}?">${ask}</div>` : `<span class="t-foot"><span>Laps<b class="t" data-f="n"></b></span><span>Best<b class="t" data-f="best"></b></span><span class="t-more">Average<b class="t" data-f="avg"></b></span><span class="t-more">3 in a row<b class="t" data-f="best3"></b></span><span class="t-cur">This lap<b class="t run" data-f="cur"></b></span></span>`}
       <ol class="t-laps t" data-f="laps" tabindex="0" aria-label="${plain}'s laps, the latest first"></ol>`
     : kind === "mini" ? `<span class="t-head">${ch}<b>${name}</b><span class="t-pos t" data-f="pos"></span></span><b class="t" data-f="last"></b>${pace}`
@@ -3253,7 +3272,7 @@ function lapChoice(r, i, flying) {
   const all = [first ? without(at[i - 1], 0, 0, last && !flying ? null : ["Take it out", "The run starts after it"]) : without(at[i - 1], n - 1, end.ms - at[i - 2].ms),
     last ? without(end, 0, 0, flying ? ["With the lap flown now", "It ends at the next pass"] : ["Take it out", "The last lap of the run"]) : without(end, n + 1, at[i + 1].ms - at[i - 1].ms)].filter(Boolean);
   return `<div class="sh-head" style="${hue(r.p.seat)}">${chip(r.p.seat, r.p.mhz)}<b>Lap ${n}</b><b class="t">${sec(end.lap)}</b><button class="x" data-pact="close" aria-label="Close">✕</button></div>
-    <p>One pass too many? Join this lap with the one before or after.</p>
+    ${legList(splitOf(r.p.seat, end.ms))}<p>One pass too many? Join this lap with the one before or after.</p>
     <div class="joins">${all.map(([x, what, then, say]) => `<button class="btn" data-join="${passId(x)}" data-say="${say}"><b>${what}</b><span class="t">${then}</span></button>`).join("")}</div>`;
 }
 function fillPilot(el, r, hit) {
@@ -3264,7 +3283,7 @@ function fillPilot(el, r, hit) {
   put("best", sec(r.best)); put("avg", sec(r.avg)); put("best3", r.best3 ? sec(r.best3) : "–");
   if (f("dl") && f("dl").className !== `dl t ${dlc}`) f("dl").className = `dl t ${dlc}`;
   f("cur")?.classList.toggle("idle", r.cur == null); f("best")?.classList.toggle("fast", !!r.isFast);
-  f("pos").classList.toggle("p1", r.pos === 1);
+  f("pos").classList.toggle("p1", r.pos === 1); if (f("legs")) morph(f("legs"), tileLegs(r));
   const sk = `${r.at.length}|${r.best}|${r.isFast}|${r.at.out || ""}`;
   if (el.dataset.sk !== sk) {
     el.dataset.sk = sk;
@@ -3395,7 +3414,7 @@ function drawSheet() {
   showSheet(sheetSeat, `${esc(r.p.name)}'s laps`, `<div class="sh-head" style="${hue(r.p.seat)}">${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b><small class="t">${r.p.mhz} MHz</small><button class="x" data-pact="close" aria-label="Close">✕</button></div>
     <div class="sh-stats"><span>Laps<b class="t">${r.n}</b></span><span>Best<b class="t ${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span><span>Average<b class="t">${sec(r.avg)}</b></span><span>${r.any ? "Best 3" : "3 in a row"}<b class="t">${r.best3 ? sec(r.best3) : "–"}</b></span></div>
     <ul class="lapl">${items.length ? items.slice().reverse().map(x => x.brk ? `<li class="brk">${x.brk}</li>`
-      : `<li><span class="ln t">Lap ${x.n}</span><span class="ln t">P${x.pos}</span><span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>`).join("")
+      : `<li><span class="ln t">Lap ${x.n}</span><span class="ln t">P${x.pos}</span><span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>${x.legs}`).join("")
       : `<li class="brk">No laps yet.</li>`}</ul>`);
 }
 // ---------- who is this? ----------
@@ -4331,7 +4350,7 @@ const calledAs = ({id, name}) => { const p = profile(id); return p ? p.say || p.
 // who flies there in a race is not pilot 3, nor is a channel without a pilot, so the pack says no name: null.
 async function pilotClip(who, sprite) {
   const custom = await clipOf(who), name = `name_${slug(profile(who.id)?.name || who.name)}`;
-  return custom || (!who.id ? null : sprite.meta.clips[name] ? name : who.id === prefs.seatProfiles[who.seat] ? `pilot_${who.seat + 1}` : null);
+  return custom || (!who.id ? null : sprite.meta.clips[name] ? name : who.id === prefs.seated[who.seat] ? `pilot_${who.seat + 1}` : null);
 }
 // Plays [clip, gap] items.
 const playItems = (items, sprite, ring = false) => playAudio(audioItems(items, sprite), ring, prefs.callouts.rate);
@@ -4960,7 +4979,7 @@ const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"],
 const expertPages = () => [["channels", "Channels"], ["detect", "Detection"], ["race", "Race"], ["power", "Power"], ...(direct() ? [["system", "System"]] : [])];
 let lentExpert = false;
 const expert = () => prefs.expert || lentExpert, allPages = () => [...dayPages(), ...expertPages()], setPages = () => expert() ? allPages() : dayPages();
-const pageOf = id => ({start: "race", saving: "power", wifi: "link", leds: "timer", restart: direct() ? "system" : "power", battery: direct() ? "timer" : "link", pair: direct() ? "dongle" : "link"})[id] || id;
+const pageOf = id => ({start: "race", saving: "power", wifi: "link", leds: "timer", restart: direct() ? "system" : "power", battery: direct() ? "timer" : "link", course: "link", pair: direct() ? "dongle" : "link"})[id] || id;
 const isHidden = id => !expert() && (/^(wifi|leds)$/.test(id) || !dayPages().some(([p]) => p === pageOf(id)));
 // What is set to something of its own where it is not seen now, and matters for the laps or the battery.
 function hiddenSays() {
@@ -5047,6 +5066,7 @@ function drawSettings() {
   if (st && direct() && !tmr && !tmrBusy) loadTimer();
   if ((st || flying()) && !direct() && !stn && !stnBusy) loadStation();
   if (gog) askGog();   // its radio can have failed since
+  if (course === null) askCourse();
   if (gotoSec && isHidden(gotoSec)) lentExpert = true;
   if (!setPages().some(([p]) => p === setPage)) setPage = setPages()[0][0];
   const c = prefs.callouts, via = direct() ? "on the timer" : "on the timer over the gate link";
@@ -5089,13 +5109,13 @@ function drawSettings() {
       <p class="note hold" id="pwsending" role="status"></p></section>
     ${savingSection()}
     ${direct() ? "" : restartSection()}`)}
-    ${direct() ? page("dongle", `<section class="sec" id="dongles"></section>`) + page("timer", batterySections("Timer") + timerSections()) + page("system", systemSection()) : page("link", `${ties ? `<section class="sec" id="mytimers"></section>` : `<section class="sec"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div></section>`}
+    ${direct() ? page("dongle", `<section class="sec" id="dongles"></section>`) + page("timer", batterySections("Timer") + timerSections()) + page("system", systemSection()) : page("link", `${ties ? `<section class="sec" id="mytimers"></section><section class="sec" id="s-course" hidden></section>` : `<section class="sec"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div></section>`}
     ${batterySections("Battery")}
     <section class="sec xp" id="s-link"><h2>Link</h2><div class="card"><dl class="kvl" id="linkrows"></dl></div><p class="note" data-clock>${clockText()}</p></section>
     <section class="sec xp" id="s-wifi"><h2>Phones and tablets</h2><p>Plugged into a computer, the page goes over USB. On a charger or power bank, the dongle opens its own Wi-Fi.</p>
       ${group(srow("Wi-Fi network", "", `<div class="seg sm" id="wifiseg" role="group" aria-label="Wi-Fi network"><i></i><button data-wifi="auto">Auto</button><button data-wifi="on">Always</button><button data-wifi="off">Off</button></div>`, "wifinote"))}</section>`) + page("sim", `<section class="sec" id="s-sim"></section>`) + page("update", updateSection())}
   </div></div>`;
-  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawSimSet();
+  renderLink(); renderWifi(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawCourse(); drawSimSet();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 // The timer's battery, how it spent the day, and the way to turn it off.
@@ -5295,7 +5315,7 @@ function askTies() {
       if (was && direct() && ties.made > was.made) { toast(ties.lent ? `Lent to ${lentTo(ties)}` : `Paired with ${ties.owner ? `${ties.owner}'s dongle` : "the dongle"}`); tieSure = null; }
     } catch (e) { tiesOut = unheard(e); if (!was && !tiesOut) ties = false; }   // else what it said last stands
     tiesBusy = null;
-    if (!was !== !ties && view === "settings") renderSettings(); else drawTies();
+    if (!was !== !ties && view === "settings") renderSettings(); else { drawTies(); drawCourse(); }
     drawSim();
   })();
 }
@@ -5722,6 +5742,127 @@ const TIE = {
   kind: id => { ownClub = id === "club"; document.querySelectorAll("[data-tie=kind]").forEach(e => e.setAttribute("aria-pressed", (e.dataset.id === "club") === ownClub)); },
   unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
   ask: act => { tieSure = {act, id: ""}; drawTies(); }, open: () => tieDo("do=open"), close: () => tieDo("do=close")};
+
+// ---------- a course of several timers (beta) ----------
+// The lap timer and up to four more, in the order they are flown past. The dongle works out each lap's stretches and speeds
+// (basestation/common/course_board.h). It knows seats, not people: whose a lap was, and so the boards, is made here.
+let course = null, courseBusy = false;   // what /api/course said; null: not asked yet, false: none (older firmware, or the timer's own page)
+let splits = {next: 0, laps: new Map()}, splitTag = null, splitsBusy = false, outTold = "", stretchBest = [];   // laps by seat:start; outTold: the passes taken out here, as the dongle knows them
+const onCourse = () => course?.timers?.length > 1;
+const placeName = (t, i) => t.name || (tieOf(t.id) ? tieName(tieOf(t.id)) : i ? "Another timer" : "The timer");
+const placeAt = i => { const T = course.timers; i %= T.length; return placeName(T[i], i); };   // the last stretch ends where the first begins
+async function askCourse() {
+  if (courseBusy || direct()) return;
+  courseBusy = true;
+  try { course = await api("/api/course"); } catch (e) { if (!unheard(e)) course = false; }
+  courseBusy = false; drawCourse();
+}
+// On every answer: tag is another when a lap is new or has changed, and null without a course.
+async function syncSplits(tag) {
+  if (direct() || splitsBusy || !st?.timer) return;
+  const out = () => Object.keys(takenOut()).slice(-40).join();
+  if (tag == null) { if (course) course.timers = []; if (splits.run != null) splits = {next: 0, laps: new Map()}; splitTag = null; return drawSplits(); }
+  if (tag === splitTag && out() === outTold) return drawSplits();
+  splitsBusy = true;
+  try {
+    for (let more = true; more;) {
+      const a = await api(`/api/splits?since=${splits.next}`), other = a.run !== splits.run || a.boot !== splits.boot;
+      if (other || a.course !== splits.course) { const from0 = !splits.next; splits = {run: a.run, boot: a.boot, course: a.course, next: 0, laps: new Map()}; if (other) outTold = ""; if (!from0) continue; }
+      if (course?.rev !== a.course || course.timers.some(t => t.heard == null)) { course = await api("/api/course"); drawCourse(); }
+      for (const l of a.laps) if (l.gone) splits.laps.delete(passId({seat: l.seat, ms: l.start})); else splits.laps.set(passId({seat: l.seat, ms: l.start}), l);
+      splits.next = a.next; more = a.more;
+    }
+    if (out() !== outTold) { const now = out(); await api("/api/splits", `boot=${boot()}&out=${now}`, AbortSignal.timeout(LOST_MS)); outTold = now; }
+    splitTag = tag;
+  } catch (e) { console.warn(e); }   // asked again with the next answer
+  splitsBusy = false; drawSplits();
+}
+const splitOf = (seat, end) => onCourse() ? [...splits.laps.values()].find(l => l.seat === seat && l.end === end) : null;
+const kph = mps => Math.round(mps * 3.6), kmh = leg => leg.mps_sure ? `${kph(leg.mps)}<i> ± ${Math.max(1, kph(leg.mps_err))}</i> km/h` : leg.mps && expert() ? `~${kph(leg.mps)} km/h` : "";
+const legTime = leg => `${leg.sure ? "" : "~"}${sec(leg.ms)}`;
+function legWhy(leg, i) {
+  const T = course.timers, late = [i + 1, i].map(k => k % T.length).find(k => k && T[k].heard == null) ?? ((i + 1) % T.length || i);
+  return {flying: "", waiting: `Waiting for ${placeName(T[late], late)}`, none: "Not seen", several: "Seen more than once", order: "Flown in another order", start: "From the start tone"}[leg.why] ?? "";
+}
+const legList = l => l ? `<ul class="leglist">${l.legs.map((g, i) => `<li><span>${esc(placeAt(i))} to ${esc(placeAt(i + 1))}</span>${g.ms ? `<span class="t">${kmh(g)}</span><b class="t">${legTime(g)}</b>` : `<span>${esc(legWhy(g, i))}</span>`}</li>`).join("")}</ul>` : "";
+const legLine = l => l ? `<li class="legline">${l.legs.map((g, i) => `<span>To ${esc(placeAt(i + 1))} <b class="t">${g.ms ? legTime(g) : "–"}</b>${g.ms && kmh(g) ? ` <span class="t">${kmh(g)}</span>` : ""}</span>`).join("")}</li>` : "";
+// The lap being flown as far as it has come, and paler what the lap before it had.
+function tileLegs(r) {
+  if (!onCourse() || !r.at.length) return "";
+  const at = r.at.at(-1), now = r.cur != null && splits.laps.get(passId(at)), was = splitOf(at.seat, at.ms) || !now && r.at.length > 1 && splitOf(at.seat, r.at.at(-2).ms);   // a pass is here a moment before its lap is read
+  return course.timers.map((_, i) => {
+    const a = now && now.legs[i], g = a?.ms ? a : was && was.legs[i], best = g?.ms && g.ms === stretchBest[i];
+    return `<span class="${g && g === a || !now ? "" : "was"}"><small>To ${esc(placeAt(i + 1))}</small><b class="t ${best ? "fast" : ""}">${g?.ms ? kmh(g) || legTime(g) : "–"}</b>${g?.ms && kmh(g) ? `<em class="t">${legTime(g)}</em>` : ""}</span>`;
+  }).join("");
+}
+// In Practice this session's laps, in a race those of the round or the session shown.
+function splitLaps() {
+  const all = [...splits.laps.values()], S = session();
+  if (mode === "practice") { const from = sessionFrom(), cuts = stops(); return all.filter(l => l.start >= from && !(cuts.filter(c => c <= l.start).length % 2)); }
+  const R = roundSel === "session" && !S.local ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r)) : [shownRound(S)].filter(Boolean);
+  return all.filter(l => R.some(r => l.start >= r.start && l.start <= (r.end_ms ?? Infinity)));
+}
+// One board for each stretch: a pilot's highest speed there, or without one that is good enough the shortest time.
+// A record needs company: a speed more than 10 % over that pilot's next one waits for another like it.
+const topSpeed = legs => { const v = legs.filter(g => g.mps_board).sort((a, b) => b.mps - a.mps); return v.find((g, i) => !v[i + 1] || g.mps <= 1.1 * v[i + 1].mps); };
+const noSpeed = g => !g ? "" : g.mps_err === null ? `For speeds, set the timers to <a href="#settings" data-sec="detect">Auto</a>` : !g.mps_board && g.sure ? "Too short for a speed board" : "";
+function drawSplits() {
+  const el = $("splits"); if (!el || view !== "timing") return;
+  if (!onCourse() || splits.run == null) { stretchBest = []; return morph(el, ""); }
+  const rounds = flownRounds(), laps = splitLaps().filter(l => l.end != null).map(l => ({...l, key: flownBy({seat: l.seat, ms: l.start}, rounds) || `s${l.seat}`})), T = course.timers;
+  const boards = T.map((t, i) => {
+    const by = new Map(); for (const l of laps) if (l.legs[i].ms) by.set(l.key, [...by.get(l.key) || [], l]);
+    const rows = [...by.values()].map(L => {
+      const legs = L.map(l => l.legs[i]), sure = legs.filter(g => g.sure), top = topSpeed(legs);
+      return {l: L.at(-1), top, ms: sure.length ? Math.min(...sure.map(g => g.ms)) : 0};
+    }), fast = rows.some(r => r.top);
+    return {fast, why: t.m && !fast ? noSpeed(laps.findLast(l => l.legs[i].ms)?.legs[i]) : "", rows: rows.filter(r => fast ? r.top : r.ms).sort((a, b) => fast ? b.top.mps - a.top.mps : a.ms - b.ms)};
+  });
+  stretchBest = boards.map(b => b.rows[0] && (b.fast ? b.rows[0].top.ms : b.rows[0].ms));
+  morph(el, `<h1 class="sph">Splits<span class="beta">Beta</span></h1><div class="stretches">${boards.map(({rows, fast, why}, i) => {
+    const deaf = [i, (i + 1) % T.length].find(k => k && T[k].heard == null);
+    return `<section class="card"><h2><span>${esc(placeAt(i))} to ${esc(placeAt(i + 1))}</span>${T[i].m ? `<small class="t">${T[i].m} m</small>` : ""}</h2>${rows.length ? `<ol>${rows.map(({l, top, ms}, k) => {
+      const id = /^s\d$/.test(l.key) ? "" : l.key;
+      return `<li style="${hue(l.seat)}"><span class="t">${k + 1}</span>${chip(l.seat, l.mhz)}<b>${showName({id, name: nameOf(id) || label(l.mhz), mhz: l.mhz})}</b><strong class="t ${k ? "" : "fast"}">${fast ? kmh(top) : sec(ms)}</strong></li>`; }).join("")}</ol>` : `<p>${deaf ? `Waiting for ${esc(placeName(T[deaf], deaf))}` : "No times yet"}</p>`}${why ? `<p>${why}</p>` : ""}</section>`; }).join("")}</div>`);
+}
+// The course itself, under the timers in Settings, for whoever has more than one.
+const UPARR = setIcon(`<path d="M12 19V5M6 11l6-6 6 6"/>`);
+function drawCourse() {
+  const el = $("s-course"); if (!el) return;
+  const T = course?.timers || [], held = ties?.timers || [], off = inRound() || updating() || flying() ? "disabled" : "", use = inUse(), auto = st?.detect?.mode === "auto";
+  el.hidden = !!tieSub || !T.length && held.length < 2 || !course; if (el.hidden) return morph(el, "");
+  const place = (t, i) => `<div class="crt"><i></i><span class="inp"><input data-cplace="${i}" value="${esc(t.name)}" placeholder="${esc(placeName({id: t.id}, i))}" aria-label="Name of place ${i + 1}" maxlength="20" autocomplete="off" spellcheck="false" enterkeyhint="done" ${off}></span><small>${i && t.heard == null ? "Not heard yet" : ""}</small><span class="r">${i > 1 ? `<button type="button" class="x" data-course="up" data-at="${i}" aria-label="Move ${esc(placeName(t, i))} up" ${off}>${UPARR}</button>` : ""}${i ? `<button type="button" class="x" data-course="less" data-at="${i}" aria-label="Take ${esc(placeName(t, i))} out" ${off}>✕</button>` : ""}</span></div>
+    <div class="crl"><i></i><span class="inp"><input data-cfar="${i}" value="${t.m ?? ""}" placeholder="Length" aria-label="Length from ${esc(placeName(t, i))} to ${esc(placeAt(i + 1))}, in metres" inputmode="decimal" maxlength="7" autocomplete="off" enterkeyhint="done" ${off}><em>m</em></span><small>${!t.m || !auto ? "" : t.m < 25 ? "Too short for a speed" : t.m < 50 ? "50 m or more for the board" : ""}</small></div>`;
+  morph(el, `<h2>Course<span class="beta">Beta</span></h2><p>The time from each timer to the next, on every lap. With a length also the speed.</p>
+    ${T.length ? `${use && T[0].id && T[0].id !== use.id ? `<div class="card"><div class="sure"><p><b>The course starts at ${esc(placeAt(0))}</b>${esc(tieName(use))} is in use, so no stretches are timed.</p><div><button type="button" class="btn dark" data-course="turn" ${off}>Start at ${esc(tieName(use))}</button></div></div></div>` : ""}
+      <div class="card crs">${T.map(place).join("")}<div class="crt end"><i></i><b>${esc(placeAt(0))}</b></div>${T.some(t => t.m) && st?.detect && !auto ? `<p class="note">For speeds, set the timers to <a href="#settings" data-sec="detect">Auto</a>.</p>` : ""}</div>` : ""}
+    <div class="addrow">${T.length ? (T.length < course.max ? held.filter(t => !T.some(x => x.id === t.id)).map(t => `<button type="button" class="btn" data-course="more" data-at="${held.indexOf(t)}" ${off}>Add ${esc(tieName(t))}</button>`).join("") : "") + `<button type="button" class="btn" data-course="none" ${off}>Remove course</button>` : `<button type="button" class="btn" data-course="new" ${off}>Set up a course</button>`}</div>`);
+}
+const placeText = s => { s = tieText(s); while (new TextEncoder().encode(s).length > 20) s = [...s].slice(0, -1).join("").trim(); return s; };
+const courseForm = T => [`n=${T.length}`, ...T.flatMap((t, i) => [["id", t.id], ["name", t.name], ["m", t.m]].filter(([, v]) => v).map(([k, v]) => `${k}${i}=${v}`))].join("&");   // as it is: nothing there unescapes it
+async function sendCourse(what) {
+  try { await api("/api/course", what, AbortSignal.timeout(LOST_MS)); } catch (e) { toast(unheard(e) ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
+  await askCourse();
+}
+function courseDo(what, i) {
+  const T = course.timers.map(({id, name, m}) => ({id, name, m})), use = inUse(), held = ties.timers, add = t => ({id: t.id, name: "", m: null});
+  if (what === "none") { const had = courseForm(T); sendCourse("n=0").then(() => { if (!onCourse()) toast("Course removed", {act: "Undo", ms: 10000, run: () => sendCourse(had)}); }); return; }
+  if (what === "new") T.push(...[use, ...held.filter(t => t !== use)].filter(Boolean).slice(0, course.max).map(add));
+  else if (what === "more") T.push(add(held[i]));
+  else if (what === "less") { T.splice(i, 1); T[i - 1].m = null; if (T.length < 2) T.length = 0; }   // two stretches became one
+  else if (what === "up") { [T[i - 1], T[i]] = [T[i], T[i - 1]]; for (const k of [i - 2, i - 1, i]) T[k].m = null; }
+  else if (what === "turn") { const k = T.findIndex(t => t.id === use.id); if (k > 0) T.push(...T.splice(0, k)); else T[0] = {...T[0], id: use.id}; }
+  sendCourse(courseForm(T));
+}
+function courseSet(t) {
+  const T = course.timers.map(({id, name, m}) => ({id, name, m})), i = +(t.dataset.cplace ?? t.dataset.cfar);
+  if (t.dataset.cplace) t.value = T[i].name = placeText(t.value);
+  else {
+    const v = t.value.trim().replace(",", "."), m = Math.round(v * 10) / 10; if (v && !(m >= 1 && m <= 5000)) { t.value = T[i].m ?? ""; return toast("A length is 1 to 5000 m"); }
+    t.value = T[i].m = v ? m : "";
+  }
+  sendCourse(courseForm(T));
+}
 
 // ---------- flying a simulator ----------
 // The dongle as a game controller (basestation/common/sim_mode.h): it follows the pilot's own handset, and has no radio
@@ -7039,6 +7180,7 @@ document.addEventListener("click", e => {
   if (d(".tabs > *,.brand,#setlink,.snav [data-goto]")) closePair();
   if ((el = d("[data-sim]"))) return SIM[el.dataset.sim]();
   if (simDead(e)) return;
+  if ((el = d("[data-course]"))) return courseDo(el.dataset.course, +el.dataset.at);
   if ((el = d("[data-tie]"))) return el.disabled || TIE[el.dataset.tie](el.dataset.id);
   if (rulesOpen && !d(".rules")) closeRules();
   if ((el = d("[data-racepop]"))) return openRacePop(racePop === el.dataset.racepop ? null : el.dataset.racepop);
@@ -7259,6 +7401,7 @@ document.addEventListener("change", e => {
     t.value = Math.max(0, Math.min(1000, +t.value));
     prefs.callouts[t.dataset.gap] = +t.value; savePrefs();
   }
+  else if (t.dataset.cplace || t.dataset.cfar) courseSet(t);
   else if (t.dataset.mhz) { draft[+t.dataset.mhz].mhz = +t.value; renderPilots(); }
   else if (t.id === "lbr") saveLeds({brightness: +t.value});
   else if (t.id === "lidle") saveLeds({idle: t.value});

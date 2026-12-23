@@ -120,6 +120,14 @@ People and settings (/api/kept, base station only) are in mock_kept.py:
     curl -X POST 'http://localhost:8081/mock/kept?restart=1'    power off and on, without what was not saved (?save=1)
     curl -X POST 'http://localhost:8081/mock/kept?old=1'        one without it, ?old=0 back; ?max=500, ?error=text
 
+A course of several timers and its splits (/api/course and /api/splits, base station only) are in mock_course.py. A scene
+is two, three or none; case is what becomes of the next lap: none, several, order, waiting, correct, gone, unsure (sooner than two timers can
+tell apart) or quick (much faster than before):
+
+    curl -X POST 'http://localhost:8081/mock/course?scene=three&case=waiting'
+    curl -X POST 'http://localhost:8081/mock/course?deaf=1'   # hears only the lap timer
+    curl -X POST 'http://localhost:8081/mock/course?old=1'
+
 Lap times in goggles (/api/goggles, base station only) are in mock_goggles.py, which only keeps
 what it is told. An error of its radio, and a base station without it:
 
@@ -198,6 +206,7 @@ import mock_find  # noqa: E402
 import mock_host  # noqa: E402
 import mock_laps  # noqa: E402
 import mock_modes  # noqa: E402
+from mock_course import CASES, Course  # noqa: E402
 from mock_detect import Detect  # noqa: E402
 from mock_find import Finder  # noqa: E402
 from mock_goggles import Goggles  # noqa: E402
@@ -353,6 +362,7 @@ class Board:
         self.laprf = {"client": False, "race": 0}
         self.goggles = getattr(self, "goggles", None) or Goggles()   # in the base station's flash
         self.kept = getattr(self, "kept", None) or Kept()            # there too
+        self.course = getattr(self, "course", None) or Course()      # and there
         self.wall = {"gps": getattr(self, "wall", {"gps": True})["gps"], "off": None, "tz": None, "asked": []}   # the time of day, from the GPS or a page
         self.old_goggles = getattr(self, "old_goggles", False)
         self.pair = getattr(self, "pair", None) or (mock_pair.Dongle(self.other_timer) if self.gate else mock_pair.Timer())   # stored, as well
@@ -570,6 +580,9 @@ class Board:
             self.first_n, self.older, self.base_run = self.older[1], None, self.base_run + 1
         now = self.now_ms()
         self.polls += 5
+        if self.gate:
+            self.course.step(now, self.base_run, self.run, self.passes, self.slots, self.session.rounds, self.goggles.min_lap, self.goggles.max_lap,
+                             2.5 if self.detect.mode == "auto" else 4 if self.detect.mode == "manual" and self.detect.drop >= 640 else None)
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
         out = {"via": "gate" if self.gate else "timer", "run": self.base_run, "link": None,
                "timer": {"boot": self.run, "race": self.session.timer_race(), "now": now,
@@ -740,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         if self.board.gate and not self.board.kept.old and self.path.startswith("/api/"):
             self.send_header("X-Kept", self.board.kept.tag())
+        if self.board.gate and not self.board.course.old and self.board.course.timers and self.path.startswith("/api/"):
+            self.send_header("X-Splits", self.board.course.tag())
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
@@ -927,6 +942,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/goggles" and b.gate and not b.old_goggles:
             with b.lock:
                 self.send(200, json.dumps(b.goggles.json()))
+        elif path in ("/api/course", "/api/splits") and b.gate and not b.course.old:
+            with b.lock:
+                b.state(0)
+                since = int(parse_qs(url.query).get("since", ["0"])[0])
+                self.send(200, json.dumps(b.course.json() if path == "/api/course" else b.course.splits(since)))
         elif path == "/api/kept" and b.gate and not b.kept.old:
             with b.lock:
                 self.send(200, b.kept.text(), "text/plain; charset=utf-8")
@@ -1053,6 +1073,31 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 code, answer = b.kept.change(parse_qs(url.query).get("store", [""])[0], self.body)
                 return self.send(code, json.dumps(answer))
+        if path == "/mock/course" and b.gate:   # ?scene=two|three|none; ?case= of the next lap; ?deaf=1|0; ?old=1|0
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                c = b.course
+                c.old, c.deaf = q.get("old", str(int(c.old))) == "1", q.get("deaf", str(int(c.deaf))) == "1"
+                if q.get("case") in CASES:
+                    c.next.append(q["case"])
+                if "scene" in q:
+                    if len(b.pair.timers) < 2:
+                        b.pair.scene("many")
+                    c.scene(q["scene"], [t["id"] for t in b.pair.timers])
+                    b.kept.set("course", c.text())
+            return self.send(200, "course mock set\n", "text/plain")
+        if path in ("/api/course", "/api/splits") and b.gate and not b.course.old:
+            f = self.form()
+            with b.lock:
+                if path == "/api/splits":
+                    if f.get("boot") != str(b.run):
+                        return self.send(400, json.dumps({"ok": False, "error": "the timer has started again"}))
+                    b.course.out = set(filter(None, f.get("out", "").split(",")))
+                    return self.send(200, json.dumps({"ok": True}))
+                why = b.course.change(f)
+                if not why:
+                    b.kept.set("course", b.course.text())
+                return self.send(400 if why else 200, json.dumps({"ok": False, "error": why} if why else {"ok": True, "rev": b.course.rev}, ensure_ascii=False))
         if path == "/mock/goggles" and b.gate:   # ?error=text or none; ?old=1: a base station without /api/goggles, ?old=0 back
             q = parse_qs(url.query)
             b.old_goggles = q.get("old", ["0"])[0] == "1"
