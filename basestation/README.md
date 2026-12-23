@@ -579,6 +579,11 @@ still runs ExpressLRS, the command must reach it in its first two minutes
 after power-up (before ExpressLRS starts its Wi-Fi): power the base station
 up and run the script at once.
 
+If writing fails, leave the power on and run the script again: esptool's
+loader should still wait for an image. I have only read that in the code, not
+tried it. A half-written image does not start, so once the power has been off,
+only the receiver's button gets the modem back into its bootloader.
+
 The base station gives the modem its frequency and power, so flash the two
 together: a modem older than `c5-gate-modem 2` ignores them and stays on
 the old 2440 MHz. `GET /api/station` shows under `radio` whether the modem
