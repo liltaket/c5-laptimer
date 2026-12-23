@@ -26,6 +26,9 @@
 //
 //   From          only in a copy (basestation/common/lap_copy.h)
 //
+// The timer's power modes lie in an area of their own, with Dates among them:
+//   Mode, Battery                                                 mode_record.h
+//
 // A start begins without a loan: one that goes on over it is said again.
 //
 // The id is a random number from when the area was first used: a place
@@ -69,7 +72,7 @@ public:
     virtual bool erase(uint32_t at) = 0;                            // one block
 };
 
-enum class Kind : uint8_t { None = 0, Pass = 1, RoundStart = 2, RoundEnd = 3, Date = 4, Cleared = 5, LoanStart = 6, LoanEnd = 7, From = 8 };
+enum class Kind : uint8_t { None = 0, Pass = 1, RoundStart = 2, RoundEnd = 3, Date = 4, Cleared = 5, LoanStart = 6, LoanEnd = 7, From = 8, Mode = 9, Battery = 10 };
 
 struct Record {
     Kind kind = Kind::None;
@@ -88,6 +91,10 @@ inline bool operator==(const Record& a, const Record& b) {
 // Where a record is: larger is later, and it never comes back. 0: none.
 // Its last byte is 0 to 254, and the one after 254 is 0 again.
 using Place = uint32_t;
+struct Placed {
+    Place at = 0;
+    Record r;
+};
 constexpr Place after(Place at) { return at + (at % 256 == kPerBlock - 1 ? 2 : 1); }
 
 class Store {

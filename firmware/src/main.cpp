@@ -19,6 +19,7 @@
 #include "freertos/task.h"
 #include "lora.h"
 #include "meter.h"
+#include "mode_log.h"
 #include "ota_esp.h"
 #include "pair_esp.h"
 #include "periph.h"
@@ -186,6 +187,7 @@ extern "C" void app_main(void) {
         return;
     }
     laplog::begin();   // before the start's number is asked for, and while nothing is timed
+    modelog::begin();
     leds::begin();
     race::begin();
     c5lt::spiBus();

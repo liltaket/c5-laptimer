@@ -1,5 +1,5 @@
-"""Fails the build if the laps' area on flash (src/lap_flash.cpp) meets a
-partition of partitions.csv or goes past the end of the flash."""
+"""Fails the build if an area of src/lap_flash.cpp (the laps, the power modes)
+meets a partition of partitions.csv, the other area or the end of the flash."""
 import csv
 import re
 import sys
@@ -15,26 +15,26 @@ def number(text):
 
 
 def problems(source, table):
-    start, size = (int(re.search(rf"constexpr uint32_t {name} = (0x[0-9A-Fa-f]+);", source).group(1), 16)
-                   for name in ("kFrom", "kSize"))
-    found = [] if start + size <= FLASH else ["it goes past the end of the flash"]
+    def constant(name):
+        return int(re.search(rf"constexpr uint32_t {name} = (0x[0-9A-Fa-f]+);", source).group(1), 16)
+
+    areas = {"laps": (constant("kFrom"), constant("kSize")), "modes": (constant("kModesFrom"), constant("kModesSize"))}
     rows = [row for row in csv.reader(table.splitlines()) if row and not row[0].lstrip().startswith("#")]
-    if not rows:
-        found.append("no partitions read")
-    for row in rows:
-        at, n = number(row[3]), number(row[4])
-        if start < at + n and at < start + size:
-            found.append(f"it meets the partition {row[0].strip()}")
-    # The bootloader and the table itself.
-    if start < 0x9000:
-        found.append("it meets the partition table")
+    found = [] if rows else ["no partitions read"]
+    for name, (start, size) in areas.items():
+        taken = [(f"the partition {row[0].strip()}", number(row[3]), number(row[4])) for row in rows]
+        taken += [("the partition table", 0, 0x9000)]   # the bootloader too
+        taken += [(f"the area of the {other}", *area) for other, area in areas.items() if other != name]
+        found += [f"{name}: meets {what}" for what, at, n in taken if start < at + n and at < start + size]
+        if start + size > FLASH:
+            found.append(f"{name}: goes past the end of the flash")
     return found
 
 
 def check(project):
     wrong = problems((project / "src/lap_flash.cpp").read_text(), (project / "partitions.csv").read_text())
     for problem in wrong:
-        print(f"lap_area: the laps' area on flash: {problem}")
+        print(f"lap_area: the area of the {problem}")
     return not wrong
 
 

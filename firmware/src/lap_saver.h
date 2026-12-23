@@ -60,10 +60,31 @@ private:
     std::atomic<May> may_{May::No};
 };
 
-// Where the saver takes from. Any of them may be asked again.
-class Source {
+class Clock {
 public:
-    virtual ~Source() {}
+    virtual ~Clock() {}
+    // The time of day, if it is known. The larger its source (more), the better.
+    virtual bool date(Record* out) = 0;
+};
+
+// When a start's date is to be saved: once it is known, and again when it is a
+// better one or was corrected. The last of a start counts.
+class Dates {
+public:
+    bool due(uint32_t nowMs, Clock& from, Record* out);
+    void saved(const Record& r) { have_ = true, last_ = r; }
+    void askAgain() { asked_ = false; }
+    void forget() { have_ = asked_ = false; }
+
+private:
+    bool have_ = false, asked_ = false;
+    Record last_;
+    uint32_t askedMs_ = 0;
+};
+
+// Where the saver takes from. Any of them may be asked again.
+class Source : public Clock {
+public:
     // The number of the next pass, and one before it: false if it is no
     // longer held.
     virtual uint16_t nextPass() = 0;
@@ -72,8 +93,6 @@ public:
     // held), once it has begun; and when that at startMs ended, once it has.
     virtual bool roundAfter(const uint32_t* afterMs, Record* out) = 0;
     virtual bool roundEnd(uint32_t startMs, Record* out) = 0;
-    // The time of day, if it is known. The larger its source (more), the better.
-    virtual bool date(Record* out) = 0;
     // Whether somebody borrows the timer now.
     virtual bool lent() = 0;
 };
@@ -123,9 +142,7 @@ private:
     uint32_t roundMs_ = 0;
     bool lent_ = false, lentSaved_ = false;   // now, and as the last record of it says
     uint32_t lentMs_ = 0;                      // since when
-    bool haveDate_ = false;
-    Record date_;          // the last saved
-    uint32_t dateAskedMs_ = 0;
+    Dates dates_;
     bool erased_ = false;
     uint32_t erasedMs_ = 0;
     bool wipeFailed_ = false;

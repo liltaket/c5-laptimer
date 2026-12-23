@@ -1,5 +1,6 @@
 // The laps saved on the timers (firmware/src/lap_store.h), copied here: they
-// are there without a timer, and after a timer has begun anew.
+// are there without a timer, and after a timer has begun anew. Another one of
+// these holds the timers' power modes (firmware/src/mode_record.h).
 //
 // The timer gives them newest first, a page at a time (gate::SavedPage).
 // Here they lie in the order they came, in a ring of their own. A From record
@@ -52,12 +53,12 @@ public:
     bool forgetting() const { return wipeAt_; }   // and some of it is not overwritten yet
     uint32_t failures() const { return store_.failures(); }
 
-    struct Lap {
-        laps::Place at;
-        laps::Record r;
-    };
+    using Lap = laps::Placed;
     // The newest before this place (0: of all), the newest first; how many.
     unsigned read(uint16_t area, laps::Place before, Lap* out, unsigned n);
+    // Every record of that area, a forgotten one too, some twice, in no order.
+    // False: it could not be read.
+    bool all(uint16_t area, void (*f)(void* me, laps::Place at, const laps::Record& r), void* me);
     // Whether the timer had nothing between these two that is not here.
     bool joined(uint16_t area, laps::Place a, laps::Place b) const {
         const Span* s = spanAt(area, a);

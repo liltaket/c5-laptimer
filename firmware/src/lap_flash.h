@@ -7,4 +7,6 @@
 namespace laps {
 // Null, with a line in the log, if the area cannot be used.
 Flash* area();
+// The same for the power modes (mode_record.h).
+Flash* modesArea();
 }  // namespace laps

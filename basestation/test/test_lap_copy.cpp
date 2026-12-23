@@ -268,7 +268,30 @@ static void broken() {
     CHECK(fetch(c, t) && same(c, t) == 50);
 }
 
+// The small copy of the power modes: one record at a time for months, the timer
+// with more than there is room for. How much of the newest is always here.
+static void small() {
+    Timer t(5, 14);
+    FakeFlash f(4);
+    LapCopy c;
+    CHECK(c.begin(f, 1));
+    t.fly(2500);
+    CHECK(fetch(c, t));
+    const size_t first = same(c, t);
+    const unsigned erases = f.erases;
+    size_t least = first;
+    unsigned pages = 0;
+    for (unsigned i = 0; i < 6000; ++i) {
+        t.fly(1);
+        CHECK(fetch(c, t, 100, &pages));
+        least = std::min(least, i % 7 ? least : same(c, t));
+    }
+    printf("  the small copy: %zu at first, never under %zu, %u erases and %u pages for 6000 more\n", first, least, f.erases - erases, pages);
+    CHECK(least >= 250 && f.erases - erases <= 60 && pages <= 2 * 6000);
+}
+
 int main() {
+    small();
     copies();
     more();
     clears();

@@ -34,7 +34,8 @@
 //                and not from the GPS, bits 5-7 how many other sets (nets) on
 //                the channel the timer hears; then detectSum (changes when
 //                pass detection does, 1-255, 0 unknown), then what the timer
-//                can: bit 0 answer kCmdGetOlder, bit 1 kCmdGetSaved; then
+//                can: bit 0 answer kCmdGetOlder, bit 1 kCmdGetSaved, bit 2
+//                kCmdGetModes; then
 //                the low byte of the place of its newest saved record: a
 //                change means there is more to ask for. Older timers stop
 //                before any of these, and newer timers may append more bytes
@@ -50,6 +51,8 @@
 //       kind << 4 | low (1), more (1), number (2), ms (4), value (2), all as
 //       in lap_store.h. Without any, the place asked for comes instead of
 //       the first one's.
+//   kTypeGateModes: the reply to kCmdGetModes, laid out as kTypeGateSaved: the
+//       timer's power modes (mode_record.h). Never clearing.
 //   kTypeGateOlder: the reply to kCmdGetOlder, like kTypePasses: those kept
 //                just before that id. Fewer than kPassesPerReply: no more kept
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
@@ -166,7 +169,8 @@ enum Cmd : uint8_t {
     kCmdGetSaved = 22,   // a place (4), 0: the newest: the reply is kTypeGateSaved, once no pass waits. Not a borrower's
     kCmdClearSaved = 23, // the area's id (2), a place (4): forget the saved laps up to it. Not a borrower's, nor in a race
     kCmdTime = 24,       // the timer's boot (2) and ms (4), UTC then in seconds (4), walltime::From: only for the date of its saved laps. Not a borrower's
-    kCmdLast = kCmdTime,
+    kCmdGetModes = 25,   // a place (4), 0: the newest: the reply is kTypeGateModes, else as kCmdGetSaved. Not a borrower's
+    kCmdLast = kCmdGetModes,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
@@ -212,7 +216,7 @@ struct Poll {
     uint8_t argLen = 0;
     uint8_t args[kMaxArgs] = {};
 };
-// Laps from the timer's flash (lap_store.h), the newest first: records that
+// Laps from the timer's flash (lap_store.h), or its power modes, the newest first: records that
 // lie side by side, the first at first, each next one at the place before it.
 constexpr unsigned kSavedPerReply = 4;
 struct SavedPage {
@@ -224,7 +228,7 @@ struct SavedPage {
     uint8_t count = 0;        // 0: there is none before that place
     laps::Record records[kSavedPerReply];
 };
-// The arguments of kCmdGetSaved and kCmdClearSaved; false if not of that command.
+// The arguments of kCmdGetSaved or kCmdGetModes, and of kCmdClearSaved; false if not of that command.
 bool savedArgs(const Poll& p, laps::Place* before);
 constexpr size_t kClearSavedArgs = 6;
 void clearSavedArgs(uint16_t area, laps::Place upTo, uint8_t (&out)[kClearSavedArgs]);
@@ -317,7 +321,8 @@ struct State {
     bool resting = false;            // rest::active()
     bool givesSaved = false;         // laps are saved on its flash, and this base station may have them
     uint8_t savedAt = 0xFF;          // the last byte of their newest place, 255: none
-    const SavedPage* saved = nullptr;   // the answer to kCmdGetSaved, once read
+    bool givesModes = false;            // the same of its power modes
+    const SavedPage* saved = nullptr;   // the answer to kCmdGetSaved or kCmdGetModes, once read
 };
 
 struct Reply {
@@ -349,7 +354,8 @@ struct Reply {
     bool resting = false;
     bool givesSaved = false;        // answers kCmdGetSaved
     uint8_t savedAt = 0;            // the last byte of its newest place, 255: none
-    SavedPage saved;                // kTypeGateSaved
+    bool givesModes = false;        // answers kCmdGetModes
+    SavedPage saved;                // kTypeGateSaved and kTypeGateModes
     bool olderKept = false;
     bool givesOlder = false;        // answers kCmdGetOlder
     uint8_t neighbours = 0;   // other sets the timer hears, 7: or more

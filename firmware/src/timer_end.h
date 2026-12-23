@@ -37,6 +37,9 @@ public:
         virtual laps::Place newestSaved() { return 0; }
         virtual bool savedPage(laps::Place, gate::SavedPage*) { return false; }
         virtual void clearSaved(laps::Place) {}
+        // The same of its power modes (mode_record.h).
+        virtual bool savesModes() { return false; }
+        virtual bool modesPage(laps::Place, gate::SavedPage*) { return false; }
         virtual void updateComes() {}      // it restarts for an update
         virtual void note(const char*) {}  // for the log
         virtual void guard(bool) {}        // passes come to the station from another task

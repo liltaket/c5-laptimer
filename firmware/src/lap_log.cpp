@@ -12,6 +12,7 @@
 #include "gps.h"
 #include "lap_flash.h"
 #include "lora.h"
+#include "mode_log.h"
 #include "ntp.h"
 #include "race.h"
 #include "wall_time.h"
@@ -110,7 +111,7 @@ uint16_t newStart() {
     uint16_t id;
     // One in 32,768 each, and at most some hundred there.
     do id = (uint16_t)(esp_random() | 1);
-    while (s && s->taken(id));
+    while ((s && s->taken(id)) || modelog::taken(id));
     if (s) s->started(id);
     return id;
 }
@@ -127,6 +128,7 @@ void poll() {
 }
 
 laps::Quiet& quiet() { return theQuiet; }
+laps::Clock& clock() { return timer; }
 
 bool works() { return saver.load(); }
 laps::Place newest() { return newestPlace; }

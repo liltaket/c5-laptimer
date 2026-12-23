@@ -51,7 +51,7 @@ uint32_t numberOf(const uint8_t (&h)[kRecord], uint16_t* area) {
 Record decode(const uint8_t* b, uint32_t block) {
     Record r;
     const uint8_t kind = b[10] >> 4;
-    if (get32(b + 12) != crc32(b, 12, block) || kind < (uint8_t)Kind::Pass || kind > (uint8_t)Kind::From) return r;
+    if (get32(b + 12) != crc32(b, 12, block) || kind < (uint8_t)Kind::Pass || kind > (uint8_t)Kind::Battery) return r;
     r.kind = (Kind)kind;
     r.low = b[10] & 15;
     r.more = b[11];

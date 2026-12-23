@@ -557,7 +557,7 @@ bool startServer() {
     http.task_priority = c5lt::kWebPriority;
     // Four here, and the web GUI's and /api/hw's (webui.cpp, hwapi.cpp),
     // with room to spare: a handler that does not fit is missing (logged).
-    http.max_uri_handlers = 24;
+    http.max_uri_handlers = 26;
     const esp_err_t e = httpd_start(&server, &http);
     if (e != ESP_OK) {
         ESP_LOGE(kTag, "web server did not start: %s", esp_err_to_name(e));

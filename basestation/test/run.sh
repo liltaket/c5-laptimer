@@ -17,7 +17,7 @@ flags=(-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno
 # Sealed packets, and the cryptography under them.
 seal=(../firmware/src/seal.cpp ../firmware/src/third_party/monocypher/monocypher.c ../firmware/src/third_party/monocypher/monocypher-ed25519.c)
 # The saved laps, and their copy here.
-laps=(common/lap_copy.cpp ../firmware/src/lap_store.cpp ../firmware/src/lap_json.cpp)
+laps=(common/lap_copy.cpp ../firmware/src/lap_store.cpp ../firmware/src/lap_json.cpp ../firmware/src/mode_record.cpp ../firmware/src/mode_json.cpp)
 # Both ends of pairing.
 pair=(../firmware/src/pairing.cpp ../firmware/src/pair_record.cpp ../firmware/src/keeper.cpp)
 # What the station's requests go through, and what a timer hears.

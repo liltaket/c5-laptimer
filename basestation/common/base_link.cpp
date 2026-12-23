@@ -7,6 +7,7 @@
 
 #include "../../firmware/src/detect_json.h"
 #include "../../firmware/src/lap_json.h"
+#include "../../firmware/src/mode_json.h"
 #include "../../firmware/src/pairing.h"
 #include "../../firmware/src/power_logic.h"
 #include "../../firmware/src/race_json.h"
@@ -99,6 +100,8 @@ void Link::forgetTimer() {
     silent_ = 0;
     savedArea_ = 0;
     clearTo_ = 0;
+    modes_.area = 0;
+    modes_.seen = false;
 }
 
 // All that is known of the timer's start before.
@@ -111,6 +114,8 @@ void Link::forgetStart() {
     olderKept_ = givesOlder_ = olderRead_ = false;
     givesSaved_ = savedRead_ = savedClearing_ = savedMissing_ = false;
     savedAsk_ = 0;
+    modes_.gives = modes_.read = modes_.changed = modes_.missing = false;
+    modes_.ask = 0;
     told_ = laps::Record();
     haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveHeard_ = haveUpSnr_ = false;
     haveRace_ = haveFormat_ = needHeader_ = false;
@@ -530,11 +535,12 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
             memcpy(p.args, c.args, c.argLen);
         }
     }
-    else if (savedDue(nowMs)) {
+    else if (const bool laps = savedDue(nowMs); laps || modesDue(nowMs)) {
+        const laps::Place ask = laps ? savedAsk_ : modes_.ask;
         p.cmdSeq = takeSeq();
-        p.cmd = gate::kCmdGetSaved;
+        p.cmd = laps ? gate::kCmdGetSaved : gate::kCmdGetModes;
         p.argLen = 4;
-        for (unsigned i = 0; i < 4; ++i) p.args[i] = (uint8_t)(savedAsk_ >> 8 * i);
+        for (unsigned i = 0; i < 4; ++i) p.args[i] = (uint8_t)(ask >> 8 * i);
     }
     size_t n = close(out, gate::encodePoll(p, seq_, out, cap), cap);
     if (!n) return 0;
@@ -584,13 +590,46 @@ void Link::storeSaved(const gate::Reply& r, uint32_t nowMs) {
     if (clearTo_ && copy_->forgotten(savedArea_) >= clearTo_) clearTo_ = 0;
 }
 
+// Only at the idle pace, and never while a round runs or is staged.
+bool Link::modesDue(uint32_t nowMs) const {
+    if (!modes_.copy || !modes_.copy->works() || !modes_.gives || !linkUp(nowMs) || resync_ || taking_ || fromStart_ || quiet_ || updating_ ||
+        raceHold() || olderComing() || busy(nowMs))
+        return false;
+    return !modes_.read || modes_.changed || nowMs - modes_.ms >= kModesAgainMs;
+}
+
+void Link::storeModes(const gate::Reply& r, uint32_t nowMs) {
+    if (!modes_.copy) return;
+    if (modes_.area && r.saved.area != modes_.area) {   // begun anew, as in storeSaved()
+        const bool older = modes_.ask;
+        modes_.ask = 0;
+        modes_.read = modes_.seen = false;
+        modes_.area = r.saved.area;
+        if (older) return;
+    }
+    if (r.saved.before != modes_.ask) return;   // to an earlier question
+    modes_.area = r.saved.area;
+    modes_.missing = r.saved.missing;
+    const LapCopy::Next next = modes_.copy->add(r.saved);
+    if (!modes_.ask && modes_.copy->newest(modes_.area) == r.saved.first) {
+        modes_.changed = false;
+        // There was nothing newer up to now, if the timer's clock is known.
+        modes_.seen = haveStatus_ && !r.saved.missing;
+        modes_.seenBoot = boot_;
+        modes_.seenMs = timerMs_ + (nowMs - timerAtMs_);
+    }
+    modes_.ask = next.ask ? next.before : 0;
+    modes_.read = !next.ask;
+    modes_.ms = nowMs;
+}
+
 // A timer with neither GPS nor a time server learns the time here, for the
 // date of the laps on its flash: once in each of its starts, and again if it
 // was another.
 void Link::followTime(uint32_t nowMs) {
     int64_t utc;
     laps::Record date;
-    if (!givesSaved_ || !haveStatus_ || knowsTime_ || quiet_ || updating_ || cmdCount_ || raceHold() || !wall_.utc(upMs_, &utc)) return;
+    if ((!givesSaved_ && !modes_.gives) || !haveStatus_ || knowsTime_ || quiet_ || updating_ || cmdCount_ || raceHold() || !wall_.utc(upMs_, &utc)) return;
     if (!laps::dateRecord(boot_, timerMs_ + (nowMs - timerAtMs_), utc, (uint8_t)wall_.from(), &date)) return;
     if (told_.kind == laps::Kind::Date && laps::apart(told_, date) <= laps::kDateMovedMs) return;
     uint8_t args[gate::kTimeArgs];
@@ -821,10 +860,13 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         waiting_ = r.waiting;
         noteRefusal(r);
         receiverStopped_ = r.receiverStopped;
+        // Another power mode: the timer has written it down, or is about to.
+        if (haveStatus_ && (resting_.value != r.resting || power_.source != r.power.source || power_.turningOff != r.power.turningOff)) modes_.changed = true;
         resting_ = hw::Opt<bool>();
         if (r.haveRefused) resting_.set(r.resting);
         givesOlder_ = r.givesOlder;
         givesSaved_ = r.givesSaved;
+        modes_.gives = r.givesModes;
         savedAt_ = r.savedAt;
         knowsTime_ = r.utcMs;
         olderKept_ = r.olderKept && !olderRead_;
@@ -867,6 +909,9 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         break;
     case lorapkt::kTypeGateSaved:
         storeSaved(r, nowMs);
+        break;
+    case lorapkt::kTypeGateModes:
+        storeModes(r, nowMs);
         break;
     case lorapkt::kTypeGateIdle:
         waiting_ = 0;   // the timer sends passes before this
@@ -959,6 +1004,7 @@ int Link::api(const char* method, const char* path, const char* form, uint32_t n
     if (!strcmp(path, "/api/cmd") && !strcmp(method, "POST")) return cmd(form, nowMs, out, cap, len);
     if (!strcmp(path, "/api/laps"))
         return strcmp(method, "POST") ? savedLaps(form, out, cap, len) : clearSaved(form, nowMs, out, cap, len);
+    if (!strcmp(path, "/api/modes") && !strcmp(method, "GET")) return savedModes(form, out, cap, len);
     if (!strcmp(path, "/api/time")) return wall_.api(method, form, run_, upMs_, out, cap, len);
     return reply(404, "{\"ok\":false,\"error\":\"no such API\"}", out, cap, len);
 }
@@ -992,6 +1038,39 @@ int Link::savedLaps(const char* form, char* out, size_t cap, size_t* len) {
     j.add("}");
     if (j.full) return reply(500, "{\"ok\":false,\"error\":\"answer too long\"}", out, cap, len);
     *len = j.n;
+    return 200;
+}
+
+// As the timer's own answer (firmware/src/mode_json.h), of the copy here.
+int Link::savedModes(const char* form, char* out, size_t cap, size_t* len) {
+    struct Copy : modejson::Log {
+        LapCopy* copy;
+        uint16_t area;
+        unsigned read(laps::Place before, laps::Placed* o, unsigned n) override { return copy->read(area, before, o, n); }
+        bool joined(laps::Place a, laps::Place b) override { return copy->joined(area, a, b); }
+        bool all(void (*f)(void*, laps::Place, const laps::Record&), void* me) override { return copy->all(area, f, me); }
+    } log;
+    log.copy = modes_.copy;
+    const bool works = modes_.copy && modes_.copy->works();
+    log.area = modes_.area ? modes_.area : works ? modes_.copy->onlyArea() : 0;
+    modejson::Head head;
+    if (works) {
+        head.newest = modes_.copy->newest(log.area);
+        head.all = modes_.gives && modes_.read && !modes_.changed && !modes_.missing && modes_.copy->whole(log.area);
+        head.seen = modes_.seen;
+        head.start = modes_.seenBoot;
+        head.seenMs = modes_.seenMs;
+    }
+    struct To : modejson::Out {
+        Json j;
+        To(char* o, size_t c) : j{o, c} {}
+        void add(const char* text) override { j.add("%s", text); }
+    } to(out, cap);
+    long before;
+    if (!formInt(form, "before", &before)) before = -1;
+    if (!modejson::answer(works ? &log : nullptr, head, before, to) || to.j.full)
+        return reply(500, "{\"ok\":false,\"error\":\"the log could not be read\"}", out, cap, len);
+    *len = to.j.n;
     return 200;
 }
 

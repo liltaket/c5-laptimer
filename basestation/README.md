@@ -299,6 +299,36 @@ the newest of them, at least 1,250, so they are there when the timer is not
   and not to the voice.
 - A borrowed timer's laps are its owner's: they are neither given nor cleared.
 
+## Power modes
+
+The timer writes down how it spends its time: awake, resting, on outside power
+or off (`../firmware/src/mode_record.h`), each change at once and the battery
+every ten minutes. It holds about 20 days, in 56 kB of flash of its own. The
+base station copies the newest of it, two to five days (`common/lap_copy.h`),
+at the pace and in the moments of the saved laps and after them.
+
+- `GET /api/modes?before=0` gives the newest 40 items, `?before=<at>` those
+  before that one. `../firmware/src/mode_json.h` has the fields. The timer
+  answers the same on its own page, from all it has.
+- `why` says what changed it: a video signal and on which seat, a race, a
+  command, the cable, power, or the time without any.
+- `for_ms` is how long it was so. The clock stops while the timer is off, so
+  the length of that comes from the dates before and after, and is null
+  without both.
+- A start that ended without a word, by a restart, a crash or a power loss, is
+  followed by `"unknown"`. It is never counted as rest or awake. After a power
+  loss it begins at the last thing written down, up to ten minutes before.
+- More than 60 changes in an hour, as with a loose plug, are not written down:
+  that is `"unknown"` too.
+- The last item has `seen_ms`: how long it is known to have gone on. The base
+  station asks for newer ones once a minute, and when the timer's status shows
+  a change.
+- A borrowed timer's log is its owner's.
+
+The copy lies in the last 16 KiB of the S3's `coredump` partition
+(`0x3FC000..0x400000`). A crash record that is so long that it needs them
+is left alone, and there is no copy until a shorter one takes its place.
+
 ## Lap times in goggles
 
 HDZero goggles with an ExpressLRS Backpack (1.3.0 or newer) can show a pilot's

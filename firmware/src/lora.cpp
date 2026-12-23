@@ -59,6 +59,7 @@
 #include "gps.h"
 #include "ota_device.h"
 #include "lap_log.h"
+#include "mode_log.h"
 #include "ntp.h"
 #include "ota_esp.h"
 #include "ota_proto.h"
@@ -443,6 +444,8 @@ public:
     laps::Place newestSaved() override { return laplog::newest(); }
     bool savedPage(laps::Place before, gate::SavedPage* out) override { return laplog::page(before, out); }
     void clearSaved(laps::Place upTo) override { laplog::clear(upTo); }
+    bool savesModes() override { return modelog::works(); }
+    bool modesPage(laps::Place before, gate::SavedPage* out) override { return modelog::page(before, out); }
     void updateComes() override { leds::setUpdating(true); }
     void note(const char* text) override { ESP_LOGW(kTag, "%s", text); }
     void guard(bool on) override {

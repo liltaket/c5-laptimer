@@ -121,6 +121,7 @@ public:
 
 base::Link station;
 base::LapCopy lapCopy;   // of the laps saved on the timers
+base::LapCopy modeCopy;   // and of their power modes
 goggles::Goggles goggleLaps;
 base::Updater updater(station, ota::kPublicKey);
 Preferences prefs;
@@ -792,7 +793,9 @@ void radioStep() {
     if (now - copyMs >= kCopyEveryMs) {
         copyMs = now;
         // An erase stops both cores: not while anything is on the air or about to be.
-        lapCopy.tick(now, txOwner == Tx::None && !station.busy(now) && !updater.active() && !pairs.active());
+        const bool mayErase = txOwner == Tx::None && !station.busy(now) && !updater.active() && !pairs.active();
+        lapCopy.tick(now, mayErase);
+        modeCopy.tick(now, mayErase);
     }
     char text[80];
     if (station.wall().news(text, sizeof text)) say("# time: %s", text);
@@ -894,6 +897,8 @@ void setup() {
     laprfGate::begin(station);
     if (laps::Flash* part = voiceStore::begin() ? lapPart::area() : nullptr; part && lapCopy.begin(*part, esp_random())) station.keepLaps(lapCopy);
     else Serial.printf("# saved laps: no copy here\n");
+    if (laps::Flash* part = lapPart::modesArea(); part && modeCopy.begin(*part, esp_random())) station.keepModes(modeCopy);
+    else Serial.printf("# power modes: no copy here\n");
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);
@@ -907,6 +912,7 @@ void setup() {
     web.on("/api/cmd", HTTP_POST, serveApi);
     web.on("/api/time", serveApi);
     web.on("/api/laps", serveApi);
+    web.on("/api/modes", serveApi);
     web.on("/api/station", serveApi);
     web.on("/api/goggles", serveApi);
     web.on("/api/pair", serveApi);

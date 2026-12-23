@@ -583,6 +583,45 @@ static void testSavedLaps() {
     CHECK(timeArgs(p, &got) && --p.argLen && !timeArgs(p, &got));
 }
 
+// The power modes: the same page under a type of its own, with records of its own.
+static void testModes() {
+    State s;
+    Station st(kDefaultNet, 77);
+    st.accept(poll(77, 0));
+    SavedPage page;
+    page.before = 600, page.area = 9, page.first = 599, page.count = 4, page.missing = true;
+    for (unsigned i = 0; i < 4; ++i) {
+        laps::Record& r = page.records[i];
+        r.kind = i == 1 ? laps::Kind::Battery : i == 2 ? laps::Kind::Date : laps::Kind::Mode;
+        r.low = 4, r.more = (uint8_t)(200 + i), r.start = 4242, r.number = 150, r.value = 0x8123, r.ms = 0xFEDCBA00 - i;
+    }
+    s.saved = &page;
+    Poll p = poll(77, 0, 9, kCmdGetModes);
+    p.argLen = 4;
+    laps::Place asked;
+    CHECK(savedArgs(p, &asked) && !asked);
+    uint8_t air[sx::kMaxPayload];
+    lorapkt::Packet pkt;
+    Reply r;
+    const auto reply = [&] {
+        size_t n = st.reply(p, s, 1, air, sizeof air);
+        CHECK(n && n <= kLongestReply && lorapkt::decode(air, n, pkt) && decodeReply(pkt, r));
+        return n;
+    };
+    reply();
+    CHECK(r.type == lorapkt::kTypeGateStatus && !r.givesModes && !r.givesSaved);
+    s.givesModes = true;
+    reply();
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.givesModes && !r.givesSaved && r.givesOlder);
+    CHECK(st.answers(p, s) && reply() == kLongestReply);
+    CHECK(r.type == lorapkt::kTypeGateModes && r.saved.before == 600 && r.saved.first == 599 && r.saved.area == 9 && r.saved.missing && r.saved.count == 4);
+    for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
+    // Neither has a record of the other's.
+    CHECK((pkt.type = lorapkt::kTypeGateSaved, !decodeReply(pkt, r)));
+    page.records[3] = laps::passRecord(4242, 1, 2, 3, 4, 5658);
+    CHECK(lorapkt::decode(air, st.reply(p, s, 1, air, sizeof air), pkt) && !decodeReply(pkt, r));
+}
+
 // The newest first, and those before them when asked for.
 static void testOlderPasses() {
     auto older = [](Station& st, uint16_t ack, uint16_t before) {
@@ -913,6 +952,7 @@ int main() {
     testKeptPassesAgain();
     testOlderPasses();
     testSavedLaps();
+    testModes();
     testGps();
     testRefused();
     testRace();

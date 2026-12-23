@@ -23,6 +23,8 @@ uint16_t newStart();
 void poll();
 // The scan task's: whether somebody flies.
 laps::Quiet& quiet();
+// The peripheral task: what time it is, for a Kind::Date record.
+laps::Clock& clock();
 
 // Any task: as after the last poll(). works false: nothing is saved in this run.
 laps::Place newest();

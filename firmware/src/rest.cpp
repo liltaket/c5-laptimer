@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 #include "gps.h"
 #include "leds.h"
+#include "mode_log.h"
 #include "power.h"
 #include "radio.h"
 #include "rest_logic.h"
@@ -57,7 +58,8 @@ void enter(int64_t nowUs) {
              settings.restMin, settings.looksPerS, settings.gpsSleep ? ", GPS asleep" : "");
 }
 
-void leave(int64_t nowUs, const char* why) {
+void leave(int64_t nowUs, const char* why, modes::Why by, uint8_t seat = 0) {
+    modelog::woke(by, seat);   // before resting says so
     resting = false;
     radio::wake();
     gps::setAsleep(false);
@@ -75,18 +77,19 @@ bool step(int64_t nowUs, bool raceRunning) {
     bool want = policy.step(nowUs, settings.rest && batteryOnly, cable, raceRunning,
                             (int64_t)settings.restMin * 60 * 1000000);
     if (want && !resting) enter(nowUs);
-    else if (!want && resting)
-        leave(nowUs, raceRunning      ? "a race"
-                     : !settings.rest ? "rest turned off"
-                     : !batteryOnly   ? "outside power"
-                     : cable          ? "a network cable"
-                                      : "a longer rest time");
+    else if (!want && resting) {
+        if (raceRunning) leave(nowUs, "a race", modes::Why::Race);
+        else if (!settings.rest) leave(nowUs, "rest turned off", modes::Why::Setting);
+        else if (!batteryOnly) leave(nowUs, "outside power", modes::Why::None);   // a mode of its own
+        else if (cable) leave(nowUs, "a network cable", modes::Why::Network);
+        else leave(nowUs, "a longer rest time", modes::Why::Setting);
+    }
     return resting;
 }
 
 void activity(int64_t nowUs) {
     policy.activity(nowUs);
-    if (resting) leave(nowUs, "a command");
+    if (resting) leave(nowUs, "a command", modes::Why::Command);
 }
 
 void look(scan::Core& scan, const laprf::Core& core) {
@@ -103,7 +106,7 @@ void look(scan::Core& scan, const laprf::Core& core) {
             ESP_LOGW(kTag, "seat %d: signal %u (noise %d, threshold %d)", i + 1, rssi, noise, threshold);
             const int64_t now = esp_timer_get_time();
             policy.activity(now);
-            leave(now, "a signal");   // the radio stays up for the scan
+            leave(now, "a signal", modes::Why::Signal, (uint8_t)i);   // the radio stays up for the scan
             return;
         }
     }

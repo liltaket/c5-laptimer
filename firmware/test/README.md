@@ -39,6 +39,7 @@ it on every push.
 | `test_ntp.cpp` | the time server's answers, when it is asked, and the time held in between (`ntp_logic.cpp`) |
 | `test_lap_store.cpp` | the laps on flash (`lap_store.cpp`): power lost at any write, bad blocks, wear, clearing |
 | `test_lap_saver.cpp` | when they are written and room is erased (`lap_saver.cpp`), and `/api/laps` (`lap_json.cpp`) |
+| `test_mode_saver.cpp` | the power modes on flash (`mode_saver.cpp`): changes, starts that ended without a word, a flat battery, wear; and `/api/modes` (`mode_json.cpp`) |
 | `test_race.cpp` | the timer's own race: laps, the end of a round, auto-start (`race_logic.h`) |
 | `test_rssi_record.py` | recording a timer's signal and replaying it (`tools/rssi_record.py`, `pass_replay.cpp`) |
 

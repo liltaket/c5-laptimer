@@ -8,6 +8,14 @@ constexpr uint32_t kFailedGapMs = 10000;   // each try costs places
 
 }  // namespace
 
+bool Dates::due(uint32_t nowMs, Clock& from, Record* out) {
+    if (asked_ && nowMs - askedMs_ < kDateEveryMs) return false;
+    asked_ = true;
+    askedMs_ = nowMs;
+    if (!from.date(out)) return false;
+    return !have_ || out->more > last_.more || (out->more == last_.more && apart(*out, last_) > kDateMovedMs);
+}
+
 bool Saver::begin(Flash& flash, uint32_t random) {
     if (!store_.begin(flash, random)) return false;
     for (unsigned i = 0; i < kAhead && store_.wantsErase(kAhead) && store_.eraseOne(); ++i) {}
@@ -43,13 +51,9 @@ bool Saver::writeOne(uint32_t nowMs, Source& from) {
         if (put(r)) haveRound_ = true, roundMs_ = r.ms, ended_ = false;
         return true;
     }
-    if (nowMs - dateAskedMs_ < kDateEveryMs && dateAskedMs_) return false;
-    dateAskedMs_ = nowMs;
-    if (!from.date(&r)) return false;
-    // One that is better, or was corrected: the last of a start counts.
-    if (haveDate_ && (r.more < date_.more || (r.more == date_.more && apart(r, date_) <= kDateMovedMs))) return false;
-    if (put(r)) haveDate_ = true, date_ = r;
-    else dateAskedMs_ = 0;
+    if (!dates_.due(nowMs, from, &r)) return false;
+    if (put(r)) dates_.saved(r);
+    else dates_.askAgain();
     return true;
 }
 
@@ -71,8 +75,7 @@ void Saver::tick(uint32_t nowMs, Source& from, Quiet::May may) {
         const Store::Wrote w = store_.clear(to, start_);
         if (w == Store::Wrote::Yes) {
             clearTo_.compare_exchange_strong(to, 0);
-            haveDate_ = false;   // it went with the rest, and the laps to come need it
-            dateAskedMs_ = 0;
+            dates_.forget();   // it went with the rest, and the laps to come need it
             return;
         }
         if (w == Store::Wrote::Failed) {

@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 #include "gps.h"
 #include "lap_log.h"
+#include "mode_log.h"
 #include "power.h"
 #include "race.h"
 #include "saving.h"
@@ -29,6 +30,7 @@ void task(void*) {
             power::poll();
             saving::poll();
         }
+        modelog::poll();
         vTaskDelay(kTick);
     }
 }

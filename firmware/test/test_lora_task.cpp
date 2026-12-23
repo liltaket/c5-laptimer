@@ -173,6 +173,10 @@ void clear(laps::Place) {}
 laps::Record date;
 void told(const laps::Record& d) { date = d; }
 }  // namespace laplog
+namespace modelog {
+bool works() { return false; }
+bool page(laps::Place, gate::SavedPage*) { return false; }
+}  // namespace modelog
 
 static int updateRestarts = 0, normalRestarts = 0;
 struct Platform : ota::Platform {

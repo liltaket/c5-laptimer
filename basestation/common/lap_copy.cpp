@@ -288,4 +288,18 @@ unsigned LapCopy::read(uint16_t area, Place before, Lap* out, unsigned n) {
     return read ? look.have : 0;
 }
 
+bool LapCopy::all(uint16_t area, void (*f)(void* me, Place at, const Record& r), void* me) {
+    struct Look {
+        uint16_t area;
+        void (*f)(void* me, Place at, const Record& r);
+        void* me;
+        Row row;
+    } look = {area, f, me, Row()};
+    return store_.all([](void* p, Place at, const Record& r) {
+        Look& s = *(Look*)p;
+        const Place place = s.row.step(at, r);
+        if (place && s.row.area == s.area) s.f(s.me, place, r);
+    }, &look);
+}
+
 }  // namespace base

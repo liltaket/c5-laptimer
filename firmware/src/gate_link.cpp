@@ -22,7 +22,7 @@ constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x0
 constexpr unsigned kNeighbourShift = 5;
 constexpr size_t kCommonOnAir = lorapkt::kHeader + 2;   // the net, in every packet
 constexpr size_t kDetectSumBytes = 1;
-constexpr uint8_t kGivesOlder = 0x01, kGivesSaved = 0x02;   // can
+constexpr uint8_t kGivesOlder = 0x01, kGivesSaved = 0x02, kGivesModes = 0x04;   // can
 constexpr size_t kCanBytes = 1;
 constexpr size_t kSavedAtBytes = 1;
 constexpr size_t kStatusBody =
@@ -478,6 +478,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             const uint8_t can = i.u8();
             out.givesOlder = can & kGivesOlder;
             out.givesSaved = can & kGivesSaved && in.len >= kStatusBody;
+            out.givesModes = can & kGivesModes;
         }
         if (in.len >= kStatusBody) out.savedAt = i.u8();   // trailing bytes from newer timers are ignored
         return true;
@@ -531,7 +532,8 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         out.find.state = (find::State)state;
         return state <= (uint8_t)find::State::None && out.find.count <= 2;
     }
-    case lorapkt::kTypeGateSaved: {
+    case lorapkt::kTypeGateSaved:
+    case lorapkt::kTypeGateModes: {
         if (in.len < kSavedBody) return false;
         SavedPage& s = out.saved;
         const uint16_t area = i.u16();
@@ -542,8 +544,9 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         const uint16_t above = i.u16(), start = i.u16();
         while (i.n < in.len) {
             const uint8_t kind = in.body[i.n] >> 4;
-            if (s.count == kSavedPerReply || kind < (uint8_t)laps::Kind::Pass || kind > (uint8_t)laps::Kind::LoanEnd ||
-                in.len - i.n < kSavedBytes)
+            const bool one = in.type == lorapkt::kTypeGateSaved ? kind >= (uint8_t)laps::Kind::Pass && kind <= (uint8_t)laps::Kind::LoanEnd
+                             : kind == (uint8_t)laps::Kind::Date || kind == (uint8_t)laps::Kind::Mode || kind == (uint8_t)laps::Kind::Battery;
+            if (s.count == kSavedPerReply || !one || in.len - i.n < kSavedBytes)
                 return false;
             laps::Record& r = s.records[s.count++];
             r.kind = (laps::Kind)kind;
@@ -680,7 +683,7 @@ bool raceFormatArgs(const Poll& p, racelogic::Format& out) {
 }
 
 bool savedArgs(const Poll& p, laps::Place* before) {
-    if (p.cmd != kCmdGetSaved || p.argLen != 4) return false;
+    if ((p.cmd != kCmdGetSaved && p.cmd != kCmdGetModes) || p.argLen != 4) return false;
     In i{p.args};
     *before = i.u32();
     return true;
@@ -809,7 +812,7 @@ bool Station::answers(const Poll& p, const State& s) const {
     if (p.cmd == kCmdGetSlots) return s.slotsCurrent;
     if (p.cmd == kCmdGetDetect && !s.detectCurrent) return false;
     if (p.cmd == kCmdGetOlder) return !waiting() && !statusLeft_;
-    if (p.cmd == kCmdGetSaved) return !waiting() && !statusLeft_ && s.saved;
+    if (p.cmd == kCmdGetSaved || p.cmd == kCmdGetModes) return !waiting() && !statusLeft_ && s.saved;
     return (p.cmd != kCmdGetRace && p.cmd != kCmdGetDetect && p.cmd != kCmdGetFind) || !waiting() || again();
 }
 
@@ -879,8 +882,8 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         // One outside the passes it may have: it has none before it either.
         const unsigned n = held > (uint16_t)(next_ - given()) ? 0 : held < kPassesPerReply ? held : kPassesPerReply;
         writePasses((uint16_t)(before - n), n);
-    } else if (p.cmd == kCmdGetSaved && s.saved && !statusLeft_) {
-        type = lorapkt::kTypeGateSaved;
+    } else if ((p.cmd == kCmdGetSaved || p.cmd == kCmdGetModes) && s.saved && !statusLeft_) {
+        type = p.cmd == kCmdGetSaved ? lorapkt::kTypeGateSaved : lorapkt::kTypeGateModes;
         const SavedPage& v = *s.saved;
         const laps::Place above = v.count && v.before ? v.before - v.first : 0;
         o.u16((uint16_t)(v.area | (v.clearing ? kSavedClearing : 0) | (v.missing ? kSavedMissing : 0)));
@@ -953,7 +956,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)refused_);
         o.u8(now.health);
         o.u8(now.detectSum);
-        o.u8((uint8_t)(kGivesOlder | (s.givesSaved ? kGivesSaved : 0)));
+        o.u8((uint8_t)(kGivesOlder | (s.givesSaved ? kGivesSaved : 0) | (s.givesModes ? kGivesModes : 0)));
         o.u8(s.savedAt);
     } else {
         type = lorapkt::kTypeGateIdle;
