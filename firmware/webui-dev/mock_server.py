@@ -646,6 +646,7 @@ def colour(v):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 30       # s without a byte: whoever was there is gone (a computer that went to sleep)
     board: Board = None
     live = False
     cloud = None
@@ -674,14 +675,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send(400, json.dumps({"ok": False, "error": problem}))
 
-    def body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        return self.rfile.read(n) if n else b""
-
     def form(self):
         """As the devices read one (firmware/src/form.h): as it came. Only the base station's web server decodes, and only
         the content type curl sends, which the page does not."""
-        text = self.body().decode(errors="replace")
+        text = self.body.decode(errors="replace")
         if self.board.gate and self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
             return {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
         return dict(x.split("=", 1) for x in text.split("&") if "=" in x)
@@ -877,6 +874,12 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         if path == "/update":
             return self.update()
+        # All of it before the lock is taken: whoever sends half of it and goes away must not hold up everybody else.
+        n = int(self.headers.get("Content-Length") or 0)
+        self.body = self.rfile.read(n)
+        if len(self.body) < n:
+            self.close_connection = True
+            return
         if path == "/mock/offline":
             secs = float(parse_qs(url.query).get("s", ["10"])[0])
             b.offline_until = time.monotonic() + secs
@@ -1061,7 +1064,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         with b.lock:
             if b.sim.on and path in ("/api/cmd", "/api/ota", "/api/ota/package", "/api/station/firmware"):
-                self.body()
                 return self.sim_busy()
             if path == "/api/sim" and b.gate and not b.sim.old:
                 against = ("a round is staged or runs: stop it first" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"]
@@ -1070,7 +1072,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(False, why) if why else self.send(200, json.dumps({"ok": True, "restarting": restarts}))
             if path == "/api/cmd":
                 if b.gate and (b.pair.radio() or b.pair.step == "forgetting"):
-                    self.body()
                     return self.ok(False, "a timer is being paired" if b.pair.radio() else "a timer is being forgotten")
                 return self.cmd(self.form())
             if path == "/api/ota" and b.gate:
@@ -1088,7 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ota/package" and b.gate:
                 if self.ota.step not in ("idle", "done", "failed"):
                     return self.ok(False, "an update is running")
-                data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
+                data = mock_ota.multipart_file(self.body, self.headers.get("Content-Type", ""))
                 why = self.ota.load(data) if data else "need a file"
                 return self.ok(why is None, why or "")
             if path == "/api/station/firmware" and b.gate:
@@ -1102,7 +1103,7 @@ class Handler(BaseHTTPRequestHandler):
                        else "a race is running" if st_ != "idle" else None)
                 if why:
                     return self.ok(False, why)
-                data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
+                data = mock_ota.multipart_file(self.body, self.headers.get("Content-Type", ""))
                 time.sleep(b.station_upload_s)   # with the lock: nothing else is answered
                 self.ota.advance()
                 late = late and self.ota.step != "done"
@@ -1116,7 +1117,6 @@ class Handler(BaseHTTPRequestHandler):
                 code, answer = b.time_api(self.form())
                 return self.send(code, json.dumps(answer))
             if path == "/api/pair" and b.gate and not b.pair.old and not b.pair.usb:
-                self.body()
                 return self.send(403, json.dumps({"ok": False, "error": "plug the dongle into a computer to pair"}))
             if path == "/api/pair" and not b.pair.old:
                 busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
@@ -1172,7 +1172,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not b.hw:
                     return self.send(404, "Nothing matches the given URI", "text/plain")
                 try:
-                    what = json.loads(self.body() or b"{}").get("what")
+                    what = json.loads(self.body or b"{}").get("what")
                 except ValueError:
                     what = None
                 if what in ("buzzer", "leds"):
