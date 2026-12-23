@@ -185,22 +185,28 @@ ends, whatever holds then takes over. The list is `kScenes` in
 | 2 | dark | power saving |
 | 3 | everything fades out | turning off |
 | 4 | a cyan light travels round a cyan glow | updating |
-| 5 | every other segment red, pulsing | the receiver failed: laps are **not** counted |
-| 6 | steady red | get ready: a round is staged |
-| 7 | the idle colour, low, breathing | a race runs |
-| 8 | one segment amber, pulsing | low battery |
-| 9 | an amber swell every 4 s | a cable, but no network |
-| 10 | a violet swell every 4 s | the base station went silent |
-| 11 | green up to the battery's charge, breathing | charging |
-| 12 | white up to the charge, its top breathing | charging waits: too cold or too hot |
-| 13 | white up to the charge | not charging |
-| 14 | green all round | full |
-| 15 | the idle colour | ready |
+| 5 | four colours in turn, dark between them, each with a beep | pairing: compare them with the page |
+| 6 | every other segment red, pulsing | the receiver failed: laps are **not** counted |
+| 7 | steady red | get ready: a round is staged |
+| 8 | the idle colour, low, breathing | a race runs |
+| 9 | one segment amber, pulsing | low battery |
+| 10 | an amber swell every 4 s | a cable, but no network |
+| 11 | a violet swell every 4 s | the base station went silent |
+| 12 | a white swell every 4 s | asked to pair: waits for a base station |
+| 13 | every other segment violet, pulsing | pairing was tried and not finished |
+| 14 | green up to the battery's charge, breathing | charging |
+| 15 | white up to the charge, its top breathing | charging waits: too cold or too hot |
+| 16 | white up to the charge | not charging |
+| 17 | green all round | full |
+| 18 | the idle colour | ready |
 
-Three things show over 5 to 15 for a moment and then give the ring back: a
+Three things show over 6 to 18 for a moment and then give the ring back: a
 start (green, on the start itself), a race's end (a white swell) and each pass
 (its channel's colour). Passes close together are shown one after the other.
-For a minute after a pass, 11 to 15 stay at a low glow.
+For a minute after a pass, 14 to 18 stay at a low glow.
+
+The pairing row shows at full brightness and beeps even with the brightness at 0
+and the beep off, since somebody has just asked for it.
 
 ## Code
 

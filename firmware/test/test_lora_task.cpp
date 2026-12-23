@@ -92,7 +92,15 @@ void findChannel(bool on) { found.state = on ? find::State::Searching : find::St
 find::View channelFound() { return found; }
 }
 namespace rest { bool active() { return resting; } }
-namespace leds { void setUpdating(bool) {} void updateTick() {} }
+namespace leds {
+static sig::Pairing pairing = sig::Pairing::None;
+static sig::RowColour row[sig::kRowColours];
+static int told = 0;
+void setUpdating(bool) {}
+void updateTick() {}
+bool canShow() { return source != hw::Source::Battery; }
+void setPairing(sig::Pairing p, const sig::RowColour (&r)[sig::kRowColours]) { pairing = p, ++told, memcpy(row, r, sizeof row); }
+}
 namespace race {
 const char* start(int32_t delay, bool final, uint8_t laps) {
     return !lapRF && session.start(ms(), (uint32_t)delay, final, laps) ? nullptr : "refused";
@@ -415,12 +423,16 @@ static void paired() {
     step(), step();
     CHECK(base.state() == pairing::Base::State::Row);
     CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::Row && shown.row == base.row());
+    // The lights are told once, the page's own colours in its order.
+    CHECK(leds::pairing == sig::Pairing::Row && leds::told == 1);
+    for (int i = 0; i < sig::kRowColours; ++i) CHECK((int)leds::row[i] == (int)base.row().at[i]);
     run(pairing::kTurnMs);
     CHECK(base.add(3, ms()));
     step();
     CHECK(base.state() == pairing::Base::State::Added && stored[0].size() == pairing::kRecordBytes);
     run(200);
     CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Owned && shown.made == 1 && shown.khz == 2483200 && chip.khz() == 2483200);
+    CHECK(leds::pairing == sig::Pairing::None && leds::told == 2);
     // Nothing unsealed; a poll of a session it does not have asks for a hello.
     static seal::Base sealed(gate::kDefaultNet);
     sealed.pair(base.pair(), rng::fill);
@@ -467,7 +479,11 @@ static void paired() {
     source = hw::Source::Battery;
     run(1000);
     CHECK(!lora::pairFromPage(Pair::Open) && lora::paired(shown) && shown.openLeftMs > pairing::kOpenMs - 2000 && !shown.lent);
-    CHECK(!lora::pairFromPage(Pair::Close) && lora::paired(shown) && !shown.openLeftMs && !lora::pairFromPage(Pair::Open));
+    run(200);
+    CHECK(leds::pairing == sig::Pairing::Open);
+    CHECK(!lora::pairFromPage(Pair::Close) && lora::paired(shown) && !shown.openLeftMs);
+    run(200);
+    CHECK(leds::pairing == sig::Pairing::None && !lora::pairFromPage(Pair::Open));
     run(pairing::kEveryMs);
     base.start(0x01020304, ms());
     step(), step();
