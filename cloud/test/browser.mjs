@@ -12,7 +12,9 @@ import { packHash } from "../site/laps.js";
 const kind = process.env.BROWSER ?? "chromium", host = process.env.HOST ?? "127.0.0.1", only = process.env.PARTS?.split(",").map(Number), first = Number(process.env.PORT ?? 8290), errors = []; let ran = 0;
 const until = async (what, f, ms = 15000) => { const t = Date.now(); let last; for (;;) { try { last = await f(); if (last) return last; } catch (e) { last = e; } if (Date.now() - t > ms) assert.fail(`${what}: ${last}`); await new Promise(r => setTimeout(r, 150)); } };
 const watch = (p, who) => { p.on("pageerror", e => errors.push(`${who}: ${e}`)); p.on("console", m => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(`${who}: ${m.text()}`); }); return p; };
-const browser = await browsers[kind].launch(kind === "chromium" ? {executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--mute-audio"]} : kind === "firefox" ? {firefoxUserPrefs: {"media.volume_scale": "0.0"}} : {});
+// The browsers find no sound server, sound card or system voice, so no test is heard: --mute-audio does not cover Chrome's speech, and WebKit has no such switch.
+const NOWHERE = "/nonexistent", env = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
+const browser = await browsers[kind].launch({env, ...(kind === "chromium" ? {executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--mute-audio"]} : kind === "firefox" ? {firefoxUserPrefs: {"media.volume_scale": "0.0"}} : {})});
 
 /** A pilot who shares, and a friend with the link: each part has its own timer and server, so the parts run side by side. */
 async function part(nr, name, f) {
