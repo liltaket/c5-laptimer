@@ -259,6 +259,7 @@ struct Air {
     unsigned lossPct = 0;           // each packet, either way
     bool deafFast = false;          // nothing gets through on a fast modulation
     bool deaf = false;              // nothing gets through at all (the timer's radio is off)
+    bool crowded = false;           // the timer hears another set, this end does not: polls come slower
     // The base station writes its own flash: each erase stops its code and
     // its UART's interrupt this long, out of every period.
     uint32_t eraseMs = 0, erasePeriodMs = 0;
@@ -293,6 +294,10 @@ struct Air {
         bool timerUp = now >= timer.downUntil;
         // The timer's radio follows between its packets, the modem likewise.
         if (!up.on) timerKhz = timer.khz(now);
+        if (crowded && now % 1000 == 0) {
+            const uint8_t theirs[] = {lorapkt::kMagic, seal::kVersion, lorapkt::kTypeGatePoll, 0x12, 0x34, 4, 1, 2, 3, 4};
+            timer.station->overhear(theirs, sizeof theirs, now);
+        }
         if (!modemSwitching && !down.on && uart.empty() && !sentOwed) wantKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(now), updater.moving(now), now);
         if ((!(updater.modemWanted() == modem) || wantKhz != modemKhz) && !modemSwitching && !down.on && uart.empty()) {
             modemSwitching = true;
@@ -1051,6 +1056,19 @@ static void testPairsWait() {
     CHECK(b.updater.step() == Step::Failed && has(b.api("POST", "do=find", "/api/pair"), "still in update mode"));
 }
 
+// An answer that comes later than the state is asked for again is used.
+static void testCrowded() {
+    for (unsigned loss : {0u, 10u}) {
+        Timer t(3650, loss ? oldImage : otherImage(0x57));
+        Air a(t);
+        a.lossPct = loss;
+        a.crowded = true;
+        a.run(10000);
+        loadAndStart(a);
+        CHECK(finishes(a, "beside another set", "loss", loss));
+    }
+}
+
 // The link follows another timer: nothing of the one before goes on.
 static void testAnotherTimer() {
     for (bool held : {false, true}) {
@@ -1285,6 +1303,7 @@ int main() {
         testCommandsRefusedDuringUpdate();
         testOnePartPackage();
         testPairsWait();
+        testCrowded();
         testAnotherTimer();
         testOwnImageBeside();
         testOwnImageDropped();

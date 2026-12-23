@@ -161,6 +161,7 @@ private:
     uint32_t startMs_ = 0, stepMs_ = 0, askMs_ = 0;
     uint32_t repliesAtAsk_ = 0;
     bool asked_ = false;
+    bool used_ = false;            // the answer, by askInfo()
     uint16_t bootAtStep_ = 0;
     static constexpr unsigned kGonePolls = 3;
     bool gone_ = false;          // Step::Restart: silent since it was told to
