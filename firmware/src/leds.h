@@ -35,6 +35,14 @@ void setLights(Lights l);
 void setUpdating(bool on);
 void updateTick();
 
+// Whether the LEDs and the buzzer can show something now: they run and have
+// power. Any task; as of the last kLookMs.
+bool canShow();
+// Being paired (signals.h, Pairing), whenever it changes, from any task:
+// never blocks. row is only read with Pairing::Row. It shows until the next
+// call.
+void setPairing(sig::Pairing p, const sig::RowColour (&row)[sig::kRowColours]);
+
 // The lab (ledlab.cpp, signals.h): shown at once, from any task. It ends by
 // itself kLabMs after the last lab(), or when the timer reaches kLabHotC.
 constexpr float kLabHotC = 75;   // inside the temperature sensor's range (power.cpp: -10 to 80 C)

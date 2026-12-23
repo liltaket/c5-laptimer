@@ -1,6 +1,7 @@
 // What the LEDs and buzzer show (src/signals.cpp): what goes over what, that
 // every change is soft, the start on its time, passes close together, the
-// charge gauge, power saving, the beep setting and the current limit.
+// charge gauge, power saving, the pairing row, the beep setting and the
+// current limit.
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -86,8 +87,10 @@ struct Sim {
         if (!hard) {
             for (int i = 0; i < sig::kRing[0].first; ++i) CHECK(dark(at(f, i)));
             // Between two frames no LED's channel moves more than a tenth of
-            // the way, as seen, beyond one step; a start and a pass, more.
-            const double most = p.owner(t, status) == Scene::SelfTest ? 0.25 : quick ? 0.36 : 0.11;
+            // the way, as seen, beyond one step; a start, a pass and the
+            // pairing row, more.
+            const Scene o = p.owner(t, status);
+            const double most = o == Scene::SelfTest || o == Scene::PairRow ? 0.25 : quick ? 0.36 : 0.11;
             for (size_t i = 0; i < sizeof f.grb; ++i) {
                 if (abs(f.grb[i] - last.grb[i]) <= 1) continue;
                 CHECK(fabs(sqrt(f.grb[i] / 255.0) - sqrt(last.grb[i] / 255.0)) <= most);
@@ -123,6 +126,9 @@ static void set(Sim& m, Scene s, bool on) {
     case Scene::LightsOff: m.status.lights = on ? sig::Lights::Off : sig::Lights::All; break;
     case Scene::TurningOff: m.status.turningOff = on; break;
     case Scene::Updating: m.status.updating = on; break;
+    case Scene::PairRow: m.status.pairing = on ? sig::Pairing::Row : sig::Pairing::None; break;
+    case Scene::PairTried: m.status.pairing = on ? sig::Pairing::Tried : sig::Pairing::None; break;
+    case Scene::PairOpen: m.status.pairing = on ? sig::Pairing::Open : sig::Pairing::None; break;
     case Scene::RadioFault: m.status.radioFault = on; break;
     case Scene::Staged: if (on) m.p.raceStaged(m.t + 60000); else m.p.raceCalledOff(m.t); break;
     case Scene::Race: m.p.raceState(on, m.t); break;
@@ -138,6 +144,7 @@ static void set(Sim& m, Scene s, bool on) {
     }
 }
 static bool chargeScene(Scene s) { return s >= Scene::Charging && s <= Scene::Full; }
+static bool pairScene(Scene s) { return s == Scene::PairRow || s == Scene::PairTried || s == Scene::PairOpen; }
 static bool atOnce(Scene s) { return sig::info(s).fadeMs == 0; }
 static Scene owner(const Sim& m) { return m.p.owner(m.t, m.status); }
 
@@ -149,6 +156,7 @@ static void pairs() {
         for (const sig::SceneInfo& b : sig::kScenes) {
             if (a.scene >= b.scene || b.scene == Scene::Dark) continue;
             if (chargeScene(a.scene) && chargeScene(b.scene)) continue;   // one charge state at a time
+            if (pairScene(a.scene) && pairScene(b.scene)) continue;       // and one of pairing
             for (bool higherFirst : {false, true}) {
                 if (higherFirst && a.scene == Scene::Staged && b.scene == Scene::Race) continue;   // that start calls the staged one off
                 Sim m;
@@ -258,6 +266,185 @@ static void reds() {
     CHECK(all(m.f, 0, 255, 0));
     m.run(3000);
     CHECK(dark(seg(m.f, 1)) && !dark(seg(m.f, 0)));
+}
+
+// ---- pairing -----------------------------------------------------------------
+
+using Row = sig::RowColour;
+static void row(Sim& m, Row a, Row b, Row c, Row d) {
+    m.status.pairing = sig::Pairing::Row;
+    const Row r[4] = {a, b, c, d};
+    memcpy(m.status.row, r, sizeof r);
+}
+// A lit colour of the row, by which channels are on: R, Y, B, W; ? otherwise.
+static char named(const sig::Frame& f) {
+    const Rgb c = seg(f, 0);
+    if (dark(f)) return '-';
+    if (!all(f, c.r, c.g, c.b)) return '?';
+    if (c.r && c.r == c.g && c.g == c.b) return 'W';
+    if (c.b) return c.r || c.g ? '?' : 'B';
+    if (!c.g) return 'R';
+    return c.g * 3 > c.r && c.g * 3 < c.r * 2 ? 'Y' : '?';   // 120 of 255
+}
+struct Seen {
+    char c;
+    uint32_t ms, litMs, beepMs;   // since the start
+};
+// The row as a user sees and hears it, for ms.
+static int watch(Sim& m, uint32_t ms, Seen* out, int most) {
+    int n = 0;
+    bool was = false;
+    for (uint32_t t = 0; t < ms; t += kSliceMs) {
+        m.run(kSliceMs);
+        const char c = named(m.f);
+        const bool on = c != '-', beeps = m.f.toneHz != 0;
+        // A light rises from nothing, so its beep may be a frame ahead.
+        if ((on || beeps) && !was && n < most) out[n++] = {'-', t + kSliceMs, 0, 0};
+        CHECK(!beeps || (m.f.toneHz == 2700 && n));
+        if (n) {
+            Seen& s = out[n - 1];
+            s.litMs += on ? kSliceMs : 0;
+            s.beepMs += beeps ? kSliceMs : 0;
+            if (s.litMs == 300) s.c = c;
+        }
+        was = on || beeps;
+    }
+    return n;
+}
+
+// No beep for ms; the brightest it was meanwhile.
+static double silent(Sim& m, uint32_t ms) {
+    m.mark();
+    for (uint32_t t = 0; t < ms; t += kSliceMs) {
+        m.run(kSliceMs);
+        CHECK(!m.f.toneHz);
+        m.high = fmax(m.high, seen(m.f));
+    }
+    return m.high;
+}
+
+static void pairingRow() {
+    struct Case { int maxLevel, brightness, budgetMa; bool beep; sig::Charge charge; };
+    // PoE by day; USB; the lights turned off and the beep on: the same row.
+    for (Case c : {Case{255, 100, 700, false, sig::Charge::Full}, Case{48, 60, 250, false, sig::Charge::None},
+                   Case{48, 0, 250, true, sig::Charge::Charging}}) {
+        Sim m;
+        m.look.maxLevel = (uint8_t)c.maxLevel, m.look.brightness = (uint8_t)c.brightness;
+        m.look.budgetMa = (uint16_t)c.budgetMa, m.look.beep = c.beep;
+        m.status.charge = c.charge;
+        m.run(3000);
+        const sig::Frame before = m.f;
+        row(m, Row::Yellow, Row::Red, Row::Red, Row::White);
+        m.run(kSliceMs);
+        m.mark();
+        m.run(sig::kRowLeadMs - 80);
+        CHECK(dark(m.f) && !m.f.toneHz);   // the row starts from the dark
+        if (!c.brightness) CHECK(m.high == 0);
+        if (c.beep) m.p.pass(2, m.t), m.p.ready(m.t);   // hidden and silent, then and later
+        Seen s[20];
+        const int n = watch(m, 3 * sig::kRowTurnMs, s, 20);
+        CHECK(n == 12);
+        for (int i = 0; i < n; ++i) {
+            CHECK(s[i].c == "YRRW"[i % 4]);
+            CHECK(abs((int)s[i].litMs - 740) <= 20);
+            CHECK(abs((int)s[i].beepMs - (i % 4 ? 80 : 250)) <= 10);
+            const int apart = i % 4 ? 1000 : 2000;   // 0.75 s lit and 0.25 s dark; 1.25 s dark after the last
+            if (i) CHECK(abs((int)(s[i].ms - s[i - 1].ms) - apart) <= 20);
+        }
+        CHECK(m.high > 0.45);   // as bright as the current limit lets it be, whatever the settings
+        // Stopped in the middle of a colour: what was there comes back, and
+        // no more is heard.
+        m.run(400);
+        CHECK(named(m.f) == 'Y');
+        m.status.pairing = sig::Pairing::None;
+        silent(m, 3000);
+        if (c.charge == sig::Charge::Charging) CHECK(dark(before) && dark(m.f));
+        else CHECK(!memcmp(m.f.grb, before.grb, sizeof before.grb));
+    }
+
+    // Every colour in every place is told apart from the others.
+    for (int a = 0; a < 4; ++a) {
+        Sim m;
+        row(m, (Row)a, (Row)((a + 1) % 4), (Row)((a + 2) % 4), (Row)((a + 3) % 4));
+        m.run(sig::kRowLeadMs - 40);
+        m.mark();
+        Seen s[4];
+        CHECK(watch(m, sig::kRowTurnMs - 500, s, 4) == 4);
+        for (int i = 0; i < 4; ++i) CHECK(s[i].c == "RYBW"[(a + i) % 4]);
+    }
+
+    // The row's own level is the row's alone: a pass right after it keeps to
+    // the brightness setting.
+    {
+        Sim m;
+        m.look.brightness = 4;
+        m.run(1000);
+        row(m, Row::Red, Row::Red, Row::Red, Row::Red);
+        m.run(sig::kRowLeadMs + sig::kRowLitMs + 100);
+        CHECK(dark(m.f));
+        m.status.pairing = sig::Pairing::None;
+        m.p.pass(1, m.t);
+        m.mark();
+        m.run(1500);
+        CHECK(m.high > 0.1 && m.high < 0.25);
+    }
+
+    // Another row starts from its first colour, through the dark.
+    Sim m;
+    row(m, Row::Red, Row::Red, Row::Red, Row::Red);
+    m.run(sig::kRowLeadMs + 2300);
+    CHECK(named(m.f) == 'R');
+    row(m, Row::Blue, Row::White, Row::Blue, Row::White);
+    m.run(sig::kRowLeadMs - 80);
+    CHECK(dark(m.f));
+    m.mark();
+    Seen s[4];
+    CHECK(watch(m, sig::kRowTurnMs - 500, s, 4) == 4);
+    CHECK(s[0].c == 'B' && s[1].c == 'W' && s[0].beepMs > 200 && s[1].beepMs < 100);
+
+    // An update covers it, silently, and it goes on after.
+    m.status.updating = true;
+    silent(m, 8000);
+    m.status.updating = false;
+    m.run(sig::kRowTurnMs);
+    CHECK(owner(m) == Scene::PairRow);
+    m.p.hold();   // dark, so silent
+    m.hard = true;
+    CHECK(silent(m, 6000) == 0);
+    m.status.lights = sig::Lights::Off;   // no power for them
+    m.p.fadeIn(m.t);
+    CHECK(silent(m, 6000) == 0);
+}
+
+static void pairingAround() {
+    // Waits to be paired: the scene below, with a white swell now and then.
+    Sim m;
+    m.status.charge = sig::Charge::Full;
+    m.status.pairing = sig::Pairing::Open;
+    m.run(4000);
+    int white = 0, green = 0;
+    for (int i = 0; i < 800; ++i) {
+        m.run(kSliceMs);
+        const Rgb c = seg(m.f, 0);
+        white += c.r > 200 && c.b > 200;
+        green += !c.r && !c.b && c.g == 255 * sig::kStillPct / 100;
+        CHECK(!m.f.toneHz);
+    }
+    CHECK(white > 20 && green > 400);
+    m.status.lowBattery = true;   // a warning goes before it
+    CHECK(owner(m) == Scene::LowBattery);
+    // A row ended without a pair: a broken violet ring, under warnings and a race.
+    m.status.pairing = sig::Pairing::Tried;
+    CHECK(owner(m) == Scene::LowBattery);
+    m.status.lowBattery = false;
+    CHECK(owner(m) == Scene::PairTried);
+    m.run(1000);
+    for (int k = 0; k < sig::kSegments; ++k) {
+        const Rgb c = seg(m.f, k);
+        CHECK(k % 2 ? dark(c) : c.b > c.r && c.r > 0 && !c.g);
+    }
+    m.p.raceStaged(m.t + 60000);
+    CHECK(owner(m) == Scene::Staged);
 }
 
 // ---- races and passes --------------------------------------------------------
@@ -728,6 +915,8 @@ int main() {
     comesBack();
     warnings();
     reds();
+    pairingRow();
+    pairingAround();
     startOnTime();
     otherStarts();
     passes();

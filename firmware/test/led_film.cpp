@@ -161,6 +161,18 @@ const Moment kMoments[] = {
 #endif
          AT(6000) s.status.charge = sig::Charge::Paused;
      }},
+#if !LED_FILM_OLD
+    {"pairing", 8000, 32000, [](Stage& s, uint32_t ms) {
+         AT(-8000) s.charging(62), s.status.pairing = sig::Pairing::Open;
+         AT(5000) {
+             const sig::RowColour row[] = {sig::RowColour::Blue, sig::RowColour::Red, sig::RowColour::Red, sig::RowColour::Yellow};
+             memcpy(s.status.row, row, sizeof row);
+             s.status.pairing = sig::Pairing::Row;
+         }
+         AT(17000) s.status.pairing = sig::Pairing::Tried;
+         AT(27000) s.status.pairing = sig::Pairing::Open;
+     }},
+#endif
     {"low-battery-off", 8000, 9000, [](Stage& s, uint32_t ms) {
          AT(-8000) s.status.lowBattery = true, s.status.battery = true;
          AT(5000) s.status.turningOff = true;
