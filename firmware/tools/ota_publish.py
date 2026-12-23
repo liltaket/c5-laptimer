@@ -43,6 +43,7 @@ with --allow-dirty only, and its commit is marked so.
 import argparse
 import datetime
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -53,6 +54,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ota_package  # noqa: E402
+import page_short  # noqa: E402
 
 BRANCH = "firmware-updates"
 KEEP = 4
@@ -93,7 +95,7 @@ def built(target, path=None):
         path.unlink(missing_ok=True)   # made anew, or missing: never an older one
         pio = shutil.which("pio") or str(Path.home() / ".platformio" / "penv" / "bin" / "pio")
         print(f"building {project.name} ({env})", flush=True)
-        if subprocess.run([pio, "run", "-e", env], cwd=project, stdout=subprocess.DEVNULL).returncode or not path.is_file():
+        if subprocess.run([pio, "run", "-e", env], cwd=project, stdout=subprocess.DEVNULL, env={k: v for k, v in os.environ.items() if k != "PAGE_AS_WRITTEN"}).returncode or not path.is_file():
             sys.exit(f"the build of {project} failed: nothing published")
     image = Path(path).read_bytes()
     version = ota_package.app_info(image)[1].decode(errors="replace")
@@ -231,6 +233,8 @@ def publish(a):
         import zopfli.zlib  # noqa: F401 (ota_package.smallest)
     except ImportError:
         sys.exit("zopfli missing: pip install -r firmware/requirements-build.txt")
+    if page_short.NO_PACKAGE:
+        sys.exit("a release is not built on this Mac: its web page would be about 16 kB larger (tools/page_short.py)")
     commit = source_commit(a.allow_dirty)
     if (a.image or a.station not in (None, True)) and not commit.endswith("-dirty"):
         commit = commit[:12] + "-dirty"

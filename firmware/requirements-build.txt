@@ -2,3 +2,5 @@ platformio==6.1.18
 pyserial==3.5
 detools==0.53.1
 zopfli==0.4.3
+# Not for a Mac with Apple's own processor, which has no ready-made package of it: tools/page_short.py.
+tdewolff-minify==2.25.0; sys_platform != "darwin" or platform_machine != "arm64"
