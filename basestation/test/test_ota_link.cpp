@@ -793,6 +793,23 @@ static void testLastAckLost() {
     }
 }
 
+// The timer has gone into update mode, on everybody's channel, and the reply
+// that said so is lost: the silence after it is enough to look there.
+static void testRestartAnswerLost() {
+    Timer t(1850, otherImage(0x4A));
+    Air a(t);
+    loadAndStart(a);
+    toStep(a, Step::Restart);
+    for (uint32_t end = a.now + 10000; a.now < end && t.boots == 1; a.step())
+        if (t.flash.restartAsked && a.up.on) a.up.lost = true;
+    CHECK(t.boots == 2);
+    uint32_t from = a.now;
+    toStep(a, Step::Prepare);
+    printf("  paired %d, the answer to the restart lost: found again in %lu ms\n", paired, (unsigned long)(a.now - from));
+    CHECK(a.now - from < 7000);   // three lost polls, then a hello on the other channel
+    CHECK(finishes(a, "answer lost", "restart", 0));
+}
+
 // The timer restarts by itself during the update (it then starts its old
 // image, out of update mode): said as such, soon, not as a range problem.
 static void testTimerRestarts() {
@@ -1190,6 +1207,7 @@ int main() {
         testLogKept();
         testGapInAnyStep();
         testLastAckLost();
+        testRestartAnswerLost();
         testTimerRestarts();
         testGoesOn();
         testStationRestarts();

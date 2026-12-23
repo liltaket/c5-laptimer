@@ -21,8 +21,11 @@
 // is fixed by its hash before it sees the timer's, and the timer's is sent
 // before the base station's can be seen. All they have is new exchanges, so
 // the timer starts one in kEveryMs at most, takes no other while it shows a
-// row, and shows one that is given up. The person compares the rows before
-// they press Add.
+// row, and shows one that is given up. One whose row nobody can have compared
+// (never opened, or called off within kTurnMs) costs kUnseenMs, longer than
+// the page tries and shows its own row: they would else throw away in silence
+// every row that does not fit. The person compares the rows before they press
+// Add, and an Add before the row was shown once through counts for nothing.
 //
 // The timer cannot tell its owner from somebody else who comes first. That
 // is why it can be paired only for a while after its power came on
@@ -47,9 +50,11 @@
 namespace pairing {
 
 constexpr uint32_t kEveryMs = 10000;       // from one exchange to the next
-constexpr uint32_t kExchangeMs = 5000;     // for the base station's key after its hash
+constexpr uint32_t kExchangeMs = 15000;    // for the base station's key after its hash: as long as that one tries
+constexpr uint32_t kTurnMs = 5000;         // the lights are to show the whole row once in this time
+constexpr uint32_t kUnseenMs = 50000;      // from an exchange whose row was not to be seen to the next
 constexpr uint32_t kRowMs = 20000;         // the row on the page
-constexpr uint32_t kAddMs = 40000;         // a timer waits for Add, longer than the page shows the row
+constexpr uint32_t kAddMs = 35000;         // a timer waits for Add, longer than the page shows the row
 constexpr unsigned kFound = 8;             // timers in one search
 constexpr unsigned kAnswers = 5;           // rooms for answers after one kTypePairFind
 constexpr uint32_t kAnswerMs = 190;        // one answer's, longer than it takes with the longest name
@@ -90,8 +95,9 @@ enum class No : uint8_t {
     Dark,     // its lights have no power to show the row
     Closed,   // too long after its power came on
     Busy,     // it shows a row to another base station
+    Soon,     // kUnseenMs are not over
 };
-constexpr No kLastNo = No::Busy;
+constexpr No kLastNo = No::Soon;
 
 // What an exchange gives both ends.
 struct Result {
@@ -138,6 +144,7 @@ private:
     seal::Random random_;
     Step step_ = Step::Idle;
     uint32_t startMs_ = 0;   // of the last exchange; the timer's own start counts as one
+    uint32_t nextMs_ = kEveryMs;   // from it to the next
     uint32_t shownMs_ = 0;
     uint32_t hereMs_ = 0 - kHereMs;
     uint8_t hash_[32] = {}, secret_[32] = {}, public_[32] = {};
@@ -146,6 +153,9 @@ private:
     uint8_t answer_[64];     // what to send at atMs_
     size_t answerLen_ = 0;
     uint32_t atMs_ = 0;
+    No wait(uint32_t nowMs) const {   // None also for a wait the base station outlasts
+        return nowMs - startMs_ < nextMs_ && nextMs_ - (nowMs - startMs_) > kEveryMs ? No::Soon : No::None;
+    }
     void say(uint8_t type, const uint8_t* body, size_t n, uint32_t atMs);
     void sayTagged(uint8_t type, const uint8_t (&key)[seal::kKeyBytes], uint32_t atMs);
 };
@@ -212,7 +222,8 @@ private:
     static constexpr uint32_t kLeaveMs = 1000;  // for a packet to leave, if the modem does not say
     static constexpr unsigned kCancels = 3;
     static constexpr uint32_t kCancelMs = 20;   // from one to the next
-    static constexpr uint32_t kTryMs = 15000;   // for one exchange: longer than kEveryMs
+    static constexpr uint32_t kTryMs = kExchangeMs;   // for one exchange
+    static_assert(kTryMs > kEveryMs && kUnseenMs >= kTryMs + kRowMs + kExchangeMs);
     seal::Random random_;
     State state_ = State::Idle;
     Why why_ = Why::None;

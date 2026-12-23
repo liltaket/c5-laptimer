@@ -20,6 +20,7 @@ const char* text(pairing::No no) {
     case pairing::No::Dark: return "its lights have no power: plug it in";
     case pairing::No::Closed: return "unplug its cable and plug it in again";
     case pairing::No::Busy: return "another base station is adding it";
+    case pairing::No::Soon: return "it was just tried: again in a minute";
     }
     return "it says no";
 }
@@ -44,6 +45,9 @@ void Pairs::begin(const uint8_t* pair, size_t n, const uint8_t* pending, size_t 
         pendingKept_ = adding_ = true;
         addMs_ = nowMs;
         exchange_.resume(pending_.pair, pending_.id, pending_.channel, nowMs);
+    } else if (m) {
+        pendingBad_ = true;
+        why_ = "a timer was being added, but its pair cannot be read: add it again";
     }
     crypto_wipe(&r, sizeof r);
 }
@@ -123,7 +127,7 @@ void Pairs::tellOwner(uint32_t nowMs) {
 
 void Pairs::dropPending() {
     crypto_wipe(&pending_, sizeof pending_);
-    pendingKept_ = false;
+    pendingKept_ = pendingBad_ = false;
 }
 
 // The rows are the same and the channels listened to: the quietest one.
@@ -145,6 +149,7 @@ void Pairs::add(uint32_t nowMs) {
     pairing::write(made, record);
     if (keep_.save(Slot::Pending, record, sizeof record)) {
         pending_ = made;
+        pendingBad_ = false;
         pendingKept_ = adding_ = true;
         addMs_ = nowMs;
         exchange_.add(best, nowMs);
@@ -193,7 +198,7 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
     formInt(form, "alone", &alone);
     const auto is = [&](const char* k) { return !strcmp(what, k); };
     if (is("cancel")) {
-        if (alone && pendingKept_) {
+        if (alone && (pendingKept_ || pendingBad_)) {
             if (!keep_.save(Slot::Pending, nullptr, 0)) return "the base station could not store it";
             dropPending();
         }

@@ -30,6 +30,7 @@ struct Memory : pairing::Store {
     bool save(const uint8_t* r, size_t n) override {
         if (full) return false;
         record.assign(r, r + n), ++writes;
+        owner.clear();
         return true;
     }
     bool saveOwner(const char* name) override { return full ? false : (owner = name, true); }
@@ -69,6 +70,7 @@ static bool toRow(Keeper& k, Base& b, uint32_t id, No no = No::None) {
 }
 static bool add(Keeper& k, Base& b, uint32_t id, uint8_t channel, No no = No::None) {
     uint8_t out[sx::kMaxPayload];
+    now += pairing::kTurnMs;
     if (!b.add(channel, now)) {   // the row is over: said again
         const seal::Pair p = b.pair();
         b.resume(p, id, channel, now);
@@ -283,6 +285,26 @@ static void ends() {
     CHECK(k.is() == Keeper::Is::Paired);
     plugs(Plug::None, 1000), plugs(Plug::Usb, pairing::kUsbMs - 4000);
     CHECK(k.is() == Keeper::Is::Unpaired && k.openLeftMs(now) && f.store.record.empty());
+    // Its own base station ends it: gone from the storage at once, or not at
+    // all; the pair still says so, also a second time, and then it is over.
+    Station own(f.paired());
+    CHECK(k.setOwner("Kim") && own.begins(k));
+    f.store.full = true;
+    CHECK(!k.leave(now) && takes(k, own.polls()) && !f.store.record.empty());
+    f.store.full = false;
+    CHECK(k.leave(now) && f.store.record.empty() && f.store.owner.empty());
+    for (int i = 0; i < 3; ++i) {
+        CHECK(takes(k, own.polls()) && k.leave(now) && !k.setOwner("Bo"));
+        const Bytes q = poll();   // any packet
+        uint8_t out[sx::kMaxPayload], in[sx::kMaxPayload];
+        size_t n = k.close(q.data(), q.size(), out, sizeof out);
+        CHECK(own.end.open(out, n, in, &n) == seal::Base::Got::Packet);
+        now += 1500, k.send(now, out, sizeof out);
+    }
+    CHECK(k.is() == Keeper::Is::Paired && f.store.owner.empty());
+    now += pairing::kLeaveMs, say(k, nullptr, 0), now += 20;
+    CHECK(k.is() == Keeper::Is::Unpaired && !*k.owner() && k.openLeftMs(now) && !k.leave(now) && takes(k, poll()));
+
     // At a start with the plug in, that is not the first time.
     f.paired();
     Keeper again(kId, gate::kDefaultNet, rng::fill, f.store);
@@ -368,6 +390,13 @@ static void origins() {
     CHECK(allowed("http://192.168.4.1:8080", "192.168.4.1:8080"));
     CHECK(!allowed("http://192.168.4.1:8080", "192.168.4.1") && !allowed("https://example.com", "192.168.4.1"));
     CHECK(!allowed("http://192.168.4.1.example.com", "192.168.4.1") && !allowed("null", "192.168.4.1"));
+    // A site's own name, pointed at this device: Origin and Host are the same.
+    for (const char* host : {"evil.example", "evil.example:80", "192.168.4.1.evil.example", "local", "evil.localhost.example"}) {
+        const std::string from = std::string("http://") + host;
+        CHECK(allowed(from.c_str(), host) == !strcmp(host, "local"));   // one without a dot is nobody's
+    }
+    CHECK(allowed("http://localhost:8080", "localhost:8080") && allowed("http://[::1]:8080", "[::1]:8080") && allowed("http://c5", "c5"));
+    CHECK(!allowed("http://.local", ".local") && !allowed("http://evillocal.com", "evillocal.com") && !allowed("http://:80", ":80"));
     CHECK(!allowed("?", "192.168.4.1") && !allowed("http://192.168.4.1", "") && !allowed("http://", "") && !allowed("http://", nullptr));
 }
 

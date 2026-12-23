@@ -280,8 +280,8 @@ static Bytes some(size_t n) {
     return b;
 }
 
-// New exchanges as fast as somebody can ask: one in kEveryMs, and each one
-// given up is shown.
+// New exchanges as fast as somebody can ask, their rows never to be seen: one
+// in kUnseenMs, and each one given up is shown.
 static void hurried() {
     Gate g(9);
     uint8_t out[sx::kMaxPayload];
@@ -294,10 +294,11 @@ static void hurried() {
         g.abandoned += e == Timer::Event::Abandoned;
         if (!n) continue;
         const bool key = out[2] == lorapkt::kTypePairKey;
-        CHECK(key ? now >= pairing::kEveryMs : out[2] == lorapkt::kTypePairNo && out[n - 1] == (uint8_t)No::Busy);
+        CHECK(key ? now >= pairing::kEveryMs
+                  : out[2] == lorapkt::kTypePairNo && (out[n - 1] == (uint8_t)No::Busy || out[n - 1] == (uint8_t)No::Soon));
         if (key) ++keys, different.insert(Bytes(out, out + n));
     }
-    CHECK(keys >= 58 && keys <= 60 && (int)different.size() == keys && g.abandoned >= keys - 1 && !g.rows);
+    CHECK(keys == 12 && (int)different.size() == keys && g.abandoned >= keys - 1 && !g.rows);
     // A key that is not the one of the hash; a key that makes the secret known.
     uint8_t zero[32] = {}, hash[64];
     crypto_sha512_ctx ctx;
@@ -310,6 +311,77 @@ static void hurried() {
     CHECK(!g.rows && g.end->busy());
     g.hears(make(lorapkt::kTypePairAdd, 9, some(9)), 700300);
     CHECK(!g.have);
+}
+
+// What somebody in between tries while the owner looks at one row: look at
+// the timer's key, and open the exchange only if its row would fit.
+static void guesses() {
+    for (bool calledOff : {false, true}) {
+        Gate g(18);
+        World w;
+        w.gates = {&g};
+        int started = 0, told = 0;
+        const uint32_t from = w.now;
+        while (w.now - from < 15000 + pairing::kRowMs) {   // as long as a page tries and shows its row
+            const int rows = g.rows;
+            w.base->start(18, w.now);
+            if (calledOff) {
+                w.until(Base::State::Row, 15000);
+                started += g.rows != rows;
+                w.run(100);   // seen by nobody
+            } else {
+                for (int i = 0; i < 3000 && !g.end->busy(); ++i) w.step();
+                started += g.end->busy();
+            }
+            told += w.base->refusal() == No::Soon;
+            w.base->stop();
+            for (int i = 0; i < 20000 && g.end->busy(); ++i) w.step();
+        }
+        CHECK(started == 1 && told);
+        w.now = from + pairing::kUnseenMs;   // and over in time
+        w.base->start(18, w.now);
+        CHECK(w.until(Base::State::Row, 11000));
+        // Called off after it was shown once through: again soon.
+        w.run(pairing::kTurnMs);
+        w.base->stop();
+        w.run(500);
+        w.base->start(18, w.now);
+        CHECK(w.until(Base::State::Row, 11000));
+    }
+}
+
+// A stranger with a base station of their own that adds at once: not before
+// the owner can have seen the row.
+static void inHaste() {
+    Gate g(19);
+    World w;
+    w.gates = {&g};
+    w.base->start(19, w.now);
+    CHECK(w.until(Base::State::Row, 3000));
+    const uint32_t shown = w.now;
+    CHECK(w.base->add(2, w.now));
+    w.run(pairing::kTurnMs - 1500);
+    CHECK(!g.have && !g.stores && g.end->rowLeftMs(w.now));
+    CHECK(w.until(Base::State::Added, 5000) && g.have && w.now - shown >= pairing::kTurnMs - 1000);
+}
+
+// However many answers a search has room for: one of kAnswers.
+static void rooms() {
+    uint8_t out[sx::kMaxPayload];
+    Timer::Event e;
+    for (uint8_t room : {1, (int)pairing::kAnswers, 255}) {
+        uint32_t latest = 0;
+        for (int i = 0; i < 300; ++i) {
+            Gate g(20);
+            const uint8_t body[] = {room};
+            size_t n = lorapkt::encode(lorapkt::kTypePairFind, 0, body, sizeof body, out, sizeof out);
+            g.hears(Bytes(out, out + n), 20000);
+            uint32_t at = 0;
+            while (at < 60000 && !g.end->send(20000 + at, out, sizeof out, &e)) ++at;
+            if (at > latest) latest = at;
+        }
+        CHECK(room == 1 ? latest < pairing::kAnswerMs : latest >= 3 * pairing::kAnswerMs && latest < pairing::kAnswers * pairing::kAnswerMs);
+    }
 }
 
 // Not now: said, and the page's Add stays pending until it can be done.
@@ -325,7 +397,7 @@ static void refused() {
     CHECK(w.until(Base::State::Row, 3000));
     g.no = No::Round;
     w.base->add(3, w.now);
-    w.run(4000);
+    w.run(pairing::kTurnMs + 4000);
     CHECK(!g.have && w.base->state() == Base::State::Adding && w.base->refusal() == No::Round);
     g.no = No::None, g.storeFails = true;
     w.run(4000);
@@ -388,7 +460,7 @@ static void cancelled() {
         w.lossPct = i < 50 ? 0 : 20;
         w.base->start(17, w.now);
         if (!w.until(Base::State::Row, 15000)) continue;
-        w.run(200);   // whatever was still in the air
+        w.run(pairing::kTurnMs);
         w.said.clear();
         if (i % 2) CHECK(w.until(Base::State::Failed, pairing::kRowMs + 10) && w.base->why() == Base::Why::Late);
         else w.base->stop();
@@ -406,6 +478,7 @@ static void cancelled() {
         g.hears(make(lorapkt::kTypePairCancel, 17, some(8)), w.now);
         CHECK(g.end->busy() && g.end->row() == w.base->row());
         // Another search or try at once: the timer is told first.
+        w.run(pairing::kTurnMs);
         if (i % 4 < 2) w.base->find(w.now);
         else w.base->start(17, w.now);
         CHECK(w.base->leaving() && !w.base->channel(w.now));
@@ -444,7 +517,7 @@ static void restarts() {
     w.base->start(14, w.now);
     CHECK(w.until(Base::State::Row, 3000));
     w.base->add(1, w.now);
-    CHECK(w.until(Base::State::Added, 3000));
+    CHECK(w.until(Base::State::Added, pairing::kTurnMs + 3000));
     w.base.reset(new Base(random));
     w.run(pairing::kEveryMs);
     w.base->start(14, w.now);
@@ -482,6 +555,9 @@ int main() {
     refused();
     strangers();
     cancelled();
+    guesses();
+    inHaste();
+    rooms();
     restarts();
     junk();
     printf("test_pairing: %d checks, %d failed\n", checks, fails);

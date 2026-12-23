@@ -96,7 +96,8 @@ public:
     const air::Modulation& modemWanted() const { return want_; }
     // The timer has left its pair's channel for everybody's, as far as this
     // one knows (pairs.h): from its restart into update mode until it keeps
-    // the new image.
+    // the new image. The reply that said it restarts may be lost: silence
+    // after it was told to counts too.
     bool away() const;
     // It may have moved without this one hearing of it: during an update, and
     // for a while after one ended.
@@ -161,6 +162,8 @@ private:
     uint32_t repliesAtAsk_ = 0;
     bool asked_ = false;
     uint16_t bootAtStep_ = 0;
+    static constexpr unsigned kGonePolls = 3;
+    bool gone_ = false;          // Step::Restart: silent since it was told to
     uint16_t updateBoot_ = 0;    // the timer's boot in update mode
     uint16_t peekedBoot_ = 0;    // peekTimer: the timer's boot asked about, when, how often
     uint32_t peekMs_ = 0;

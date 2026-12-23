@@ -61,6 +61,7 @@
 #include "ota_store.h"
 #include "ota_update.h"
 #include "page.h"
+#include "pair_store.h"
 #include "pairs.h"
 #include "../../../firmware/src/origin.h"
 #include "../../../firmware/src/rng.h"
@@ -111,18 +112,8 @@ base::Link station;
 goggles::Goggles laps;
 base::Updater updater(station, ota::kPublicKey);
 Preferences prefs;
-// The pair, and the one a timer has not confirmed yet. Never in the log or an answer.
-constexpr char kPairKey[] = "pair", kPendingKey[] = "pairing", kOwnerKey[] = "owner";
-struct KeepPairs : base::Pairs::Keep {
-    bool save(base::Pairs::Slot slot, const uint8_t* record, size_t n) override {
-        const char* key = slot == base::Pairs::Slot::Pair ? kPairKey : kPendingKey;
-        return n ? prefs.putBytes(key, record, n) == n : !prefs.isKey(key) || prefs.remove(key);
-    }
-    bool saveOwner(const char* name) override {
-        return *name ? prefs.putString(kOwnerKey, name) == strlen(name) : !prefs.isKey(kOwnerKey) || prefs.remove(kOwnerKey);
-    }
-} keepPairs;
-base::Pairs pairs(station, rng::fill, keepPairs);
+PairStore pairStore;   // never in the log or an answer
+base::Pairs pairs(station, rng::fill, pairStore);
 selfUpdate::Turn turn;   // loop()'s: the base station's own new image
 otaStore::Store package;
 bool haveStore = false;
@@ -393,7 +384,11 @@ int api(const char* method, const char* path, const char* form, size_t* len) {
     if (!strcmp(path, "/api/station")) return stationApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/goggles")) return gogglesApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/pair")) {
-        const char* hold = updater.active() ? "an update is running" : station.raceHold();
+        const char* hold = station.raceHold();
+        if (updater.active()) hold = "an update is running";
+        else if (updater.away()) hold = "the timer is still in update mode";   // it refuses to forget the pair there
+        // An older one knows nothing of the pair, and could not reach the timer.
+        else if (selfFlash::mayGoBack() || selfFlash::restarting()) hold = "the base station has just been updated: in half a minute";
         return pairs.api(method, form, hold, millis(), answer, sizeof answer, len);
     }
     if (!strcmp(path, "/api/ota") && !strcmp(method, "POST") && pairs.active()) {
@@ -651,12 +646,9 @@ void radioTask(void*) {
 }  // namespace
 
 void setup() {
-    uint8_t seed[rng::kSeed];   // before the Wi-Fi, which must not run meanwhile
-    bootloader_random_enable();
-    esp_fill_random(seed, sizeof seed);
+    bootloader_random_enable();   // before the Wi-Fi, which must not run meanwhile
+    rng::gather(esp_fill_random, esp_rom_delay_us);
     bootloader_random_disable();
-    rng::seed(seed);
-    crypto_wipe(seed, sizeof seed);
     sharedLock = xSemaphoreCreateMutex();
     said = xQueueCreate(8, sizeof(Line));
     station.setRun(esp_random());
@@ -676,12 +668,11 @@ void setup() {
     goggles::Settings kept;
     size_t keptSize = prefs.isKey(kGogglesKey) ? prefs.getBytes(kGogglesKey, &kept, sizeof kept) : 0;
     if (prefs.isKey(kGogglesKey) && !laps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
-    uint8_t pair[pairing::kRecordBytes + 1], pending[pairing::kRecordBytes + 1];
-    const size_t pairSize = prefs.isKey(kPairKey) ? prefs.getBytes(kPairKey, pair, sizeof pair) : 0;
-    const size_t pendingSize = prefs.isKey(kPendingKey) ? prefs.getBytes(kPendingKey, pending, sizeof pending) : 0;
-    // There, but not to be read: damaged, not unpaired.
-    pairs.begin(pair, prefs.isKey(kPairKey) && !pairSize ? 1 : pairSize, pending, pendingSize,
-                prefs.isKey(kOwnerKey) ? prefs.getString(kOwnerKey).c_str() : "", millis());
+    uint8_t pair[pairing::kRecordBytes] = {}, pending[pairing::kRecordBytes] = {};
+    char owner[pairing::kOwnerBytes + 1];
+    pairStore.loadOwner(owner);
+    const size_t pairSize = pairStore.load(base::Pairs::Slot::Pair, pair);
+    pairs.begin(pair, pairSize, pending, pairStore.load(base::Pairs::Slot::Pending, pending), owner, millis());
     crypto_wipe(pair, sizeof pair);
     crypto_wipe(pending, sizeof pending);
     lastStart::begin();

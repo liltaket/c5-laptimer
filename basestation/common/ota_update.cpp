@@ -256,7 +256,7 @@ void Updater::cancel(uint32_t nowMs) {
 void Updater::enter(Step s, uint32_t nowMs) {
     step_ = s;
     stepMs_ = nowMs;
-    asked_ = false;
+    asked_ = gone_ = false;
     bootAtStep_ = link_.boot();
 }
 
@@ -322,7 +322,7 @@ void Updater::fail(uint32_t nowMs, const char* why, bool hold) {
 
 bool Updater::away() const {
     const ota::Info& i = link_.otaInfo();
-    return (step_ == Step::Restart && i.state == ota::State::Restarting) ||
+    return (step_ == Step::Restart && (gone_ || i.state == ota::State::Restarting)) ||
            (active() && step_ != Step::Check && step_ != Step::Restart) ||
            (i.updateMode && link_.otaBoot() == link_.boot());   // also after it failed, until it leaves
 }
@@ -485,6 +485,9 @@ void Updater::tick(uint32_t nowMs) {
         check(nowMs);
         break;
     case Step::Restart:
+        // Until the next step: a timer that is found again says hello before it
+        // says that it has restarted. One that has not is found where it was.
+        if (asked_ && link_.silent() >= kGonePolls) gone_ = true;
         if (link_.boot() != bootAtStep_) {   // it restarted
             if (askInfo(nowMs) && link_.otaBoot() == link_.boot()) {
                 if (i.updateMode) {

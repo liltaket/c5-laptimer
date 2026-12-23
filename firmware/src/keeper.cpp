@@ -31,7 +31,7 @@ Keeper::Got Keeper::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m, N
         if (is_ != Is::Unpaired && no == No::Round) return Got::Nothing;
         if (is_ != Is::Unpaired) no = No::Paired;
         else if (no == No::None && !openLeftMs(nowMs)) no = No::Closed;
-        switch (exchange_.hear(p, is_ == Is::Paired ? &kept_.pair : nullptr, kept_.channel, owner_, no, nowMs)) {
+        switch (exchange_.hear(p, is_ == Is::Paired && !leaving_ ? &kept_.pair : nullptr, kept_.channel, owner_, no, nowMs)) {
         case Timer::Event::Store: {
             Record r;
             r.pair = exchange_.pair();
@@ -40,7 +40,7 @@ Keeper::Got Keeper::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m, N
             uint8_t record[kRecordBytes];
             write(r, record);
             const bool ok = r.channel < kChannels && store_.save(record, sizeof record);
-            if (ok) hold(r), tried_ = false;
+            if (ok) hold(r), tried_ = false, owner_[0] = 0;
             exchange_.stored(ok, nowMs);
             crypto_wipe(&r, sizeof r);
             crypto_wipe(record, sizeof record);
@@ -87,6 +87,7 @@ size_t Keeper::close(const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
 
 size_t Keeper::send(uint32_t nowMs, uint8_t* out, size_t cap) {
     Timer::Event e;
+    if (leaving_ && nowMs - leaveMs_ >= kLeaveMs) drop(nowMs);
     const size_t n = exchange_.send(nowMs, out, cap, &e);
     if (e == Timer::Event::Abandoned) tried_ = true, triedMs_ = nowMs;
     if (tried_ && nowMs - triedMs_ >= kTriedMs) tried_ = false;
@@ -114,19 +115,30 @@ void Keeper::plug(Plug p, uint32_t nowMs) {
 
 bool Keeper::forget(uint32_t nowMs) {
     if (!store_.erase()) return false;
+    drop(nowMs);
+    return true;
+}
+
+bool Keeper::leave(uint32_t nowMs) {
+    if (leaving_) return true;
+    if (is_ != Is::Paired || !store_.erase()) return false;
+    leaving_ = true, leaveMs_ = nowMs;
+    return true;
+}
+
+void Keeper::drop(uint32_t nowMs) {
     crypto_wipe(&kept_, sizeof kept_);
     kept_.channel = 0;
     owner_[0] = 0;
     sealed_.unpair();
     exchange_.forget();
     is_ = Is::Unpaired;
-    unlocked_ = tried_ = false;
+    unlocked_ = tried_ = leaving_ = false;
     open_ = true, openMs_ = nowMs;
-    return true;
 }
 
 bool Keeper::setOwner(const char* name) {
-    if (is_ != Is::Paired || !goodName(name)) return false;
+    if (is_ != Is::Paired || leaving_ || !goodName(name)) return false;
     if (!strcmp(name, owner_)) return true;
     if (!store_.saveOwner(name)) return false;
     snprintf(owner_, sizeof owner_, "%s", name);

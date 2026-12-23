@@ -51,3 +51,4 @@ pair=(../firmware/src/pairing.cpp ../firmware/src/pair_record.cpp ../firmware/sr
 "$out/test_wifi_policy"
 "$out/test_usb_stuck"
 "$out/test_voice_store"
+python3 -B -m unittest discover -s test -p 'test_gate_bridge.py'

@@ -98,8 +98,10 @@ this timer.
   minutes. `POST /api/pair do=find` lists the timers near, for 30 s.
   `do=blink&id=` picks four colours (red, yellow, blue, white), shown in
   `GET /api/pair` and on that timer's ring. If they are the same, `do=add`
-  within 20 s makes the two a pair. Somebody in between would show as other
-  colours, all but 1 time in 256.
+  within 20 s makes the two a pair, but not before the ring has shown all
+  four once, 5 s. Somebody in between would show as other colours, all but
+  1 time in 256. A try that nobody could compare holds the next one off for
+  50 s.
 - **The key.** Both ends make it together (`../firmware/src/pairing.h`:
   X25519), and it is in no log and no answer. Every packet has a tag made with
   it (`../firmware/src/seal.h`), so nobody else can send a command, change one
@@ -123,8 +125,8 @@ this timer.
 - **Add without an answer.** The base station keeps the key as `pending`,
   since the timer may have stored it. `do=add` tries again, and
   `do=cancel&alone=1` gives it up.
-- No pairing during a round, during an update or while a new image is on
-  trial, nor while the timer runs on its battery. A timer whose base station
+- No pairing during a round, during an update or while either end's new
+  image is on trial, nor while the timer runs on its battery. A timer whose base station
   polls it without pause may not be found by another one.
 
 Tested on a PC with the code of both ends, not on the hardware yet.
@@ -158,7 +160,8 @@ Tested on a PC with the code of both ends, not on the hardware yet.
 - **On a computer, over the USB serial port:** run
   `python3 host/gate_bridge.py`, which serves the page at
   <http://localhost:8080> over the USB serial port (needs pyserial; `--port`
-  if more than one USB serial port is present). No Wi-Fi is involved.
+  if more than one USB serial port is present). No Wi-Fi is involved. It
+  takes a POST from its own page only.
 - **On a charger or power bank:** the base station opens its own Wi-Fi
   network, `C5-Gate-XXXX` (password `c5laptimer`, only there to stop
   accidental joins). Any phone or tablet then opens <http://192.168.4.1>.
@@ -399,7 +402,7 @@ confirms `304 Not Modified` against the returned `ETag`.
 ## Building and flashing
 
 ```sh
-bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles
+bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles, gate_bridge.py's check of a page
 cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
 cd modem && pio run                 # ESP8285
 ```

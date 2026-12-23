@@ -102,7 +102,11 @@ constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's star
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
-constexpr unsigned kSilentPolls = 8;     // so many lost in a row: say hello (a timer that started again asks for it)
+// So many polls lost in a row, and only hellos go out until one is answered:
+// the two ends may hold different sessions, and somebody who keeps the
+// answers away could else gather polls, and play them to the timer one by one
+// for as long as each keeps its session alive (keeper.h: kSessionMs).
+constexpr unsigned kSilentPolls = 5;
 // Another set on the same channel: the two take turns. An unpaired one minds
 // the paired only: the packets of the unpaired could be its own timer's. A poll heard keeps this one quiet until its reply is over; then this
 // one goes, within kApartMs, and leaves the other as much time to start after

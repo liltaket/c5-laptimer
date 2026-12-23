@@ -33,7 +33,7 @@ struct TimerStore : pairing::Store {
     Bytes record;
     std::string owner;
     bool full = false;
-    bool save(const uint8_t* r, size_t n) override { return full ? false : (record.assign(r, r + n), true); }
+    bool save(const uint8_t* r, size_t n) override { return full ? false : (record.assign(r, r + n), owner.clear(), true); }
     bool saveOwner(const char* name) override { return full ? false : (owner = name, true); }
     bool erase() override { return full ? false : (record.clear(), owner.clear(), true); }
 };
@@ -58,7 +58,7 @@ struct Timer {   // as lora.cpp has it
     gate::State state;
     std::map<uint8_t, int> done;
     pairing::No no = pairing::No::None;
-    bool updating = false, forgetAsked = false;
+    bool updating = false;
     uint32_t khz = 0, deafUntil = 0;
     explicit Timer(uint32_t i) : id(i), boot((uint16_t)(i * 100)) { start(0); }
     void start(uint32_t now) {
@@ -68,7 +68,6 @@ struct Timer {   // as lora.cpp has it
         keeper->begin(store.record.data(), store.record.size(), store.owner.c_str(), true);
         keeper->plug(pairing::Plug::Other, now);
         state.slotsCurrent = true;
-        forgetAsked = false;
         deafUntil = now + 300;
         khz = pairing::khz(keeper->channel(updating));
     }
@@ -89,10 +88,9 @@ struct Timer {   // as lora.cpp has it
             bool carried = true;
             if (q.cmd == gate::kCmdSetSlot && q.argLen == 7) ++done[q.args[3]];
             if (q.cmd == gate::kCmdUnpair) {
-                carried = no != pairing::No::Round && keeper->is() == pairing::Keeper::Is::Paired;
-                forgetAsked |= carried;
+                carried = no != pairing::No::Round && !updating && keeper->leave(now);
             }
-            if (q.cmd == gate::kCmdUnlock) keeper->unlock(now);
+            if (q.cmd == gate::kCmdUnlock && !(carried = !updating)) {} else if (q.cmd == gate::kCmdUnlock) keeper->unlock(now);
             if (q.cmd == gate::kCmdOwner) carried = keeper->setOwner(std::string((const char*)q.args, q.argLen).c_str());
             if (carried) station->done(q);
         }
@@ -102,7 +100,6 @@ struct Timer {   // as lora.cpp has it
     }
     Bytes tick(uint32_t now, bool sending) {
         if (sending) return Bytes();
-        if (forgetAsked) forgetAsked = false, keeper->forget(now);
         uint8_t out[sx::kMaxPayload];
         const size_t n = keeper->send(now, out, sizeof out);
         if (!n && !keeper->waits()) khz = pairing::khz(keeper->channel(updating));
@@ -296,7 +293,7 @@ static void whole(unsigned loss) {
     CHECK(has(w.get(s), "\"step\":\"forgetting\""));
     CHECK(w.until(s, "it may still hold the pair", 10000) && has(w.get(s), "\"state\":\"paired\""));
     t.no = pairing::No::None;
-    for (int i = 0; i < 4 && has(w.get(s), "\"state\":\"paired\""); ++i) w.post(s, "do=forget"), w.run(7000);
+    for (int i = 0; i < 4 && has(w.get(s), "\"state\":\"paired\""); ++i) w.post(s, "do=forget"), w.run(pairing::kLeaveMs + 1000);
     CHECK(has(w.get(s), "\"state\":\"unpaired\"") && s.store.pair.empty());
     CHECK(t.keeper->is() == pairing::Keeper::Is::Unpaired && t.store.record.empty());
     w.timers = {&t};
@@ -313,13 +310,70 @@ static void tryAgain() {
     for (int i = 0; i < 3; ++i) {
         w.post(s, "do=blink&id=00000007");
         CHECK(w.until(s, "\"step\":\"row\"", 11000));
-        w.run(1 + i * 4000);   // while it listens to any of the channels
+        w.run(pairing::kTurnMs + i * 2000);   // while it listens to the channels
         CHECK(t.keeper->look(w.now) == pairing::Keeper::Look::Row);
         w.post(s, "do=cancel");
         w.run(500);
         CHECK(t.keeper->look(w.now) == pairing::Keeper::Look::Tried && has(w.get(s), "\"step\":\"idle\"") && !s.pairs->active());
     }
     CHECK(w.pair(s, t) && w.linked(s, t, 20000));
+}
+
+// Forget or Unlock reaches a timer in update mode: neither is done, and the
+// base station keeps the only key.
+static void inUpdateMode() {
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    Set& s = w.add();
+    CHECK(w.pair(s, t) && w.linked(s, t, 20000));
+    t.updating = true;
+    CHECK(w.linked(s, t, 20000));
+    w.run(5000);
+    for (const char* what : {"do=forget", "do=unlock"}) {
+        w.post(s, what);
+        CHECK(w.until(s, "\"step\":\"failed\"", 12000));
+        CHECK(has(w.get(s), "\"state\":\"paired\"") && has(w.get(s), "\"unlocked_s\":0,") && !s.store.pair.empty());
+        CHECK(t.keeper->is() == pairing::Keeper::Is::Paired && !t.store.record.empty());
+    }
+    // Its storage refuses: the same.
+    t.updating = false;
+    w.run(20000);
+    t.store.full = true;
+    w.post(s, "do=forget");
+    CHECK(w.until(s, "it may still hold the pair", 12000) && !s.store.pair.empty() && !t.store.record.empty());
+    t.store.full = false;
+    w.post(s, "do=forget");
+    CHECK(w.until(s, "\"state\":\"unpaired\"", 10000) && t.store.record.empty());
+}
+
+// Somebody keeps the two apart, records what the base station says and plays
+// it to the timer one by one, each as late as its session allows: few polls
+// and not for long, as it soon says nothing but hello.
+static void playedLater() {
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    Set& s = w.add();
+    CHECK(w.pair(s, t) && w.linked(s, t, 20000));
+    w.run(5000);
+    w.timers.clear();
+    std::vector<Bytes> said;
+    for (uint32_t end = w.now + 300000, last = 0; w.now < end; w.step())
+        for (const World::Packet& p : w.air)
+            if (p.sender == 0 && p.from > last) said.push_back(p.data), last = p.from;
+    CHECK(said.size() > 100);
+    uint32_t at = w.now - 300000 + 1000;
+    unsigned taken = 0;
+    for (const Bytes& d : said) {
+        if (d[2] == lorapkt::kTypeHello) continue;
+        uint8_t out[sx::kMaxPayload];
+        size_t n;
+        if (t.keeper->open(d.data(), d.size(), out, &n, pairing::No::None, false, at) != pairing::Keeper::Got::Packet) break;
+        ++taken, at += pairing::kSessionMs - 100;
+    }
+    printf("  polls recorded and played one by one: %u taken, the last %lu s late\n", taken, (unsigned long)((at - (w.now - 300000)) / 1000));
+    CHECK(taken >= 1 && taken <= base::kSilentPolls + 1);
 }
 
 // The quietest of a pair's own channels, never everybody's.
@@ -367,7 +421,7 @@ static void restarts() {
             ++again;
             // Kept, should the timer have it all the same, and in the way of no new try.
             CHECK(has(w.get(s), "\"state\":\"unpaired\"") && t.store.record.empty());
-            w.run(pairing::kAddMs);
+            w.run(45000);   // the row is gone, and the base station asks no more
             w.lossPct = 0;
             CHECK(w.pair(s, t) && w.linked(s, t, 20000) && s.store.pending.empty());
         }
@@ -467,9 +521,14 @@ static void doneLost() {
     // Nobody there: it ends by itself, still kept, until given up.
     Set& r = w.add();
     r.store.pending = Bytes(t.store.record);
-    r.store.pending[1] ^= 1;   // damaged: as good as none
+    r.store.pending[1] ^= 1;   // damaged: said, and in nobody's way
     r.start(w.now);
-    CHECK(has(w.get(r), "\"pending\":null"));
+    CHECK(has(w.get(r), "\"pending\":null") && has(w.get(r), "\"step\":\"failed\",\"why\":\"a timer was being added, but its pair cannot be read"));
+    r.store.full = true;
+    w.post(r, "do=cancel&alone=1", 400);
+    r.store.full = false;
+    w.post(r, "do=cancel&alone=1");
+    CHECK(has(w.get(r), "\"step\":\"idle\"") && r.store.pending.empty());
     pairing::Record gone;
     gone.id = 0x99, gone.channel = 1;
     uint8_t raw[pairing::kRecordBytes];
@@ -527,6 +586,8 @@ int main() {
     whole(0);
     whole(10);
     tryAgain();
+    inUpdateMode();
+    playedLater();
     quietest();
     restarts();
     finds();

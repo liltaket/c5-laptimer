@@ -23,6 +23,16 @@ import serial
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
 
 
+def own_page(origin, host, listen):
+    """Whether a POST comes from this page, or no browser (firmware/src/origin.h
+    has the why). host must name this computer as the page is opened here: a
+    site can point its own name at it."""
+    if not origin:
+        return True
+    name = (host or "").rsplit(":", 1)[0] if not (host or "").endswith("]") else host
+    return name.lower() in ("localhost", "127.0.0.1", "[::1]", listen.lower()) and origin.lower() == f"http://{host}".lower()
+
+
 class Station:
     """One request at a time over the USB serial port."""
 
@@ -59,7 +69,7 @@ class Station:
                 return 502, '{"ok":false,"error":"base station: %s"}' % str(e).replace('"', "'")
 
 
-def handler(station):
+def handler(station, listen="localhost"):
     class Handler(http.server.BaseHTTPRequestHandler):
         def _send(self, status, body, kind="application/json"):
             data = body.encode() if isinstance(body, str) else body
@@ -83,6 +93,8 @@ def handler(station):
             body = self.rfile.read(size).decode(errors="replace") if size else ""
             if "\n" in body or "\r" in body or " " in self.path:
                 return self._send(400, '{"ok":false,"error":"bad request"}')
+            if not own_page(self.headers.get("Origin"), self.headers.get("Host"), listen):
+                return self._send(403, '{"ok":false,"error":"sent by a page of another site"}')
             self._send(*station.request(f"POST {self.path} {body}".rstrip()))
 
         def log_message(self, fmt, *args):
@@ -106,12 +118,13 @@ def main():
         if len(ports) != 1:
             sys.exit(f"give --port: found {ports or 'no USB modem ports'}")
         port = ports[0]
-    serve = handler(Station(port))
     if args.listen:
         host, _, listen_port = args.listen.rpartition(":")
+        serve = handler(Station(port), host or "127.0.0.1")
         servers = [http.server.ThreadingHTTPServer((host or "127.0.0.1", int(listen_port)), serve)]
         url = f"http://{host or '127.0.0.1'}:{listen_port}"
     else:
+        serve = handler(Station(port))
         servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 8080), serve)]
         if socket.has_ipv6:
             servers.append(IPv6Server(("::1", 8080), serve))

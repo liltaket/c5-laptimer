@@ -4,10 +4,10 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_random.h"
+#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "nvs.h"
 #include "rng.h"
-#include "third_party/monocypher/monocypher.h"
 
 namespace pairesp {
 namespace {
@@ -19,12 +19,9 @@ const char* kErased = "erased";
 }  // namespace
 
 void seedRandom() {
-    uint8_t seed[rng::kSeed];
     bootloader_random_enable();
-    esp_fill_random(seed, sizeof seed);
+    rng::gather(esp_fill_random, esp_rom_delay_us);
     bootloader_random_disable();
-    rng::seed(seed);
-    crypto_wipe(seed, sizeof seed);
 }
 
 uint32_t timerId() {
@@ -75,7 +72,9 @@ bool Store::save(const uint8_t* record, size_t n) {
     nvs_handle_t h;
     esp_err_t e = nvs_open(kSpace, NVS_READWRITE, &h);
     if (e == ESP_OK) {
-        e = nvs_set_blob(h, kPair, record, n);
+        e = nvs_erase_key(h, kOwner);   // of the pair before, if erasing it with that failed
+        if (e == ESP_ERR_NVS_NOT_FOUND) e = ESP_OK;
+        if (e == ESP_OK) e = nvs_set_blob(h, kPair, record, n);
         if (e == ESP_OK) e = nvs_commit(h);
         if (e == ESP_OK) nvs_erase_key(h, kErased);   // not there most of the time
         nvs_close(h);

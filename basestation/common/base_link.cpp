@@ -400,9 +400,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         helloNow_ = false;
         return n;
     };
-    // In silence every kSilentPolls-th packet is a hello, should the two ends
-    // ever hold different sessions. On a poor link this one still holds.
-    if (paired() && (seal_.needsHello() || (silent_ && silent_ % kSilentPolls == 0)))
+    if (paired() && (seal_.needsHello() || silent_ >= kSilentPolls))
         return sent(seal_.hello(out, cap));
 
     if (olderDue(nowMs)) passesFromStart();
@@ -497,16 +495,17 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
             awaiting_ = false;
             endMs_ = nowMs;
             silent_ = 0;
-            // After a moment's silence the numbers go on: nobody else can have
-            // had the timer. One that started again has asked for this.
-            resync_ |= !replies_ || nowMs - lastReplyMs_ >= kCmdExpireMs;
+            // It may have started again without a word of it: a command that
+            // it has carried out since would get a new number then, and be
+            // carried out twice.
+            resync_ = true;
             return;
         }
         if (got == seal::Base::Got::Ask) {   // it started again: a hello now
             awaiting_ = false;
             endMs_ = nowMs;
             silent_ = 0;
-            helloNow_ = resync_ = true;   // its last command number may be another
+            helloNow_ = true;
             return;
         }
         if (got != seal::Base::Got::Packet) return hearOthers(data, n, nowMs);
