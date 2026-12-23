@@ -37,6 +37,10 @@ The timer starts on PoE, charging:
     curl -X POST 'http://localhost:8080/mock/power?throttled=1'
     curl -X POST 'http://localhost:8080/mock/power?faults=0x20'   # the charger's REG0C
 
+the timer's log of its power modes (the kinds are in mock_modes.py):
+
+    curl -X POST 'http://localhost:8080/mock/modes?kind=gap'
+
 and the timer's GPS (searching at first, a fix after a minute):
 
     curl -X POST 'http://localhost:8080/mock/gps?state=fix'      # or search, setup, silent
@@ -170,6 +174,7 @@ from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
 import mock_detect  # noqa: E402
 import mock_find  # noqa: E402
+import mock_modes  # noqa: E402
 from mock_detect import Detect  # noqa: E402
 from mock_find import Finder  # noqa: E402
 from mock_goggles import Goggles  # noqa: E402
@@ -298,6 +303,8 @@ class Board:
         self.station_upload_s = 0.0   # /mock/station?upload_s=N: an upload takes this long, and nothing else is answered
         self.run = self.rng.randrange(1, 65536)
         self.resting = False   # gate, /mock/rest: None: a timer that does not say
+        self.dark = False      # gate: the timer has turned itself off
+        self.modes = mock_modes.Modes()
         self.link_back = 0.0   # gate: the timer is away, restarting, until then
         self.dropped = 0       # gate, /mock/drop
         self.unheard = None    # gate, /mock/link: (since, the last answer heard, whether the modem still sends)
@@ -455,7 +462,10 @@ class Board:
         t = time.monotonic()
         dt, self.power_at = t - self.power_at, t
         if self.off_at is not None and t >= self.off_at:   # dark until outside power comes back
-            self.off_at, self.offline_until = None, float("inf")
+            if self.gate:   # the base station goes on, with what it heard last
+                self.dark = True
+            else:
+                self.off_at, self.offline_until = None, float("inf")
         ps, outside = self.psettings, self.source != "battery"
         charge, charge_ma = "none", 0
         self.cold = self.temp_c < 25 or (self.cold and self.temp_c < 28)
@@ -830,6 +840,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(503, json.dumps({"ok": False, "error": "reading the race from the timer", "reading": True}))
             with b.lock:
                 out = b.state(int(since) if since.isdigit() else 0)
+                if b.dark and not b.unheard:
+                    b.unheard = (time.monotonic(), out, True)
             if b.unheard:   # what was heard last; LiveTime is connected to the base station itself
                 since, was, sends = b.unheard
                 gone = time.monotonic() - since
@@ -850,6 +862,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/pair" and not b.pair.old:
             with b.lock:
                 self.send(200, json.dumps(b.pair.json()))
+        elif path == "/api/modes" and b.modes.kind != "old":
+            self.send(*b.modes.answer(int(parse_qs(url.query).get("before", ["-1"])[0])))
         elif path == "/api/time":
             with b.lock:
                 code, answer = b.time_api()
@@ -884,6 +898,8 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 if q.get("source") in ("poe", "usb", "battery"):
                     b.source = q["source"]
+                    if b.source != "battery" and b.dark:
+                        b.dark, b.off_at, b.unheard = False, None, None
                     if b.source != "battery" and b.offline_until == float("inf"):
                         b.offline_until = time.monotonic() + 3   # outside power turns it on again
                 if "mv" in q:
@@ -899,6 +915,9 @@ class Handler(BaseHTTPRequestHandler):
                 if "faults" in q:
                     b.faults = int(q["faults"], 0)
             return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")
+        if path == "/mock/modes":
+            b.modes = mock_modes.Modes(parse_qs(url.query).get("kind", ["days"])[0])
+            return self.send(200, f"modes {b.modes.kind}\n", "text/plain")
         if path == "/mock/gps":
             state = parse_qs(url.query).get("state", [""])[0]
             b.gps_state = state if state in ("fix", "search", "setup", "silent") else None
