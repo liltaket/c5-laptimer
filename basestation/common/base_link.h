@@ -94,7 +94,7 @@ namespace base {
 // longest reply's airtime and kReplyTurnMs past the end of a poll that got
 // none: a cycle of a poll and a short reply, about a fifth of a second at
 // SF10. Neither end counts its time on the air (lora_air.h). While no timer
-// answers it polls every kSearchGapMs.
+// answers it polls about every kSearchGapMs.
 //
 // Idle (no race, no pass for kBusyAfterPassMs, no passes waiting, no command
 // for kBusyAfterCmdMs) it polls every kIdleGapMs instead: each poll and reply
@@ -107,6 +107,7 @@ constexpr uint32_t kBusyAfterPassMs = 5 * 60 * 1000;
 constexpr uint32_t kBusyAfterCmdMs = 60 * 1000;
 constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels, or it is lent and seldom listens here
+constexpr uint32_t kCallGapMs = 130, kCallSpreadMs = 200;   // while a pair's own timer is silent: it may be lent
 constexpr uint32_t kLentGapMs = 5000;    // from one word about a loan to the next: the borrower may be on the same channel
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
@@ -402,6 +403,7 @@ private:
     unsigned timerNo_ = 0;
     Lent lent_;
     bool taking_ = false;
+    uint32_t quietMs_ = 0, quietFromMs_ = 0;   // answers to another base station's pairing are due
     uint32_t searchMs_ = kSearchGapMs;  // the gap while it searches: random, and longer beside others
     Turns own_;
     Turns* shared_ = nullptr;   // instead of its own

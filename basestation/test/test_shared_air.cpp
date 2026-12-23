@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include "base_link.h"
+#include "../../firmware/src/keeper.h"
 
 static int fails = 0, checks = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -349,7 +350,58 @@ static void testRing() {
     CHECK(turn(t, 20, now + 1, 1000) == now + 1);
 }
 
+// A base station that has no timer of its own keeps quiet while timers answer
+// another one's search, or its pairing, on the channel everybody shares.
+static void testBesideAPairing() {
+    const struct { uint8_t type, rooms; uint32_t quietMs; } cases[] = {
+        {lorapkt::kTypePairFind, pairing::kAnswers, pairing::kAnswers * pairing::kAnswerMs},
+        {lorapkt::kTypePairFind, 255, pairing::kAnswers * pairing::kAnswerMs},   // no more than there can be
+        {lorapkt::kTypePairStart, 0, 200},
+        {lorapkt::kTypePairAdd, 0, 200},
+        {lorapkt::kTypePairHere, 0, 0},
+    };
+    for (const auto& c : cases) {
+        base::Link link;
+        uint8_t out[sx::kMaxPayload], packet[sx::kMaxPayload];
+        uint32_t now = 1000;
+        CHECK(link.poll(now, out, sizeof out));
+        link.sendDone(true, now += 100);
+        // Nobody answers, and the next poll is due when the packet comes.
+        for (const uint32_t end = now + 400; now < end; ++now) CHECK(!link.poll(now, out, sizeof out));
+        now += 2 * base::kSearchGapMs;
+        const uint8_t body[9] = {c.rooms};
+        link.received(packet, lorapkt::encode(c.type, 0, body, sizeof body, packet, sizeof packet), -60, 9, now);
+        const uint32_t heard = now;
+        while (!link.poll(now, out, sizeof out) && now - heard < 5000) ++now;
+        CHECK(now - heard >= c.quietMs);
+        CHECK(now - heard <= c.quietMs + 200);
+    }
+}
+
+// A timer that is lent listens on its owner's channel for kCallMs now and then.
+// Its owner, who hears nothing, begins a packet in it whenever it comes.
+static void testCallingALentTimer() {
+    seal::Pair p;
+    randomBytes(p.key, sizeof p.key);
+    p.net = 0x1234;
+    base::Link link;
+    link.pair(p, randomBytes);
+    uint8_t out[sx::kMaxPayload];
+    uint32_t now = 1000, before = 0, longest = 0;
+    for (unsigned polls = 0; polls < 400; ++now) {
+        const size_t n = link.poll(now, out, sizeof out);
+        if (!n) continue;
+        const uint32_t onAir = air::airtimeUs(air::kModulation, n) / 1000 + 1;
+        if (++polls > base::kAskInTurn + 1 && now - before > longest) longest = now - before;
+        before = now;
+        link.sendDone(true, now += onAir);
+    }
+    CHECK(longest > 0 && longest <= pairing::kCallMs);
+}
+
 int main() {
+    testCallingALentTimer();
+    testBesideAPairing();
     testRing();
     testJoining();
     testRounds();

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "../../firmware/src/detect_json.h"
+#include "../../firmware/src/pairing.h"
 #include "../../firmware/src/power_logic.h"
 #include "../../firmware/src/race_json.h"
 #include "../../firmware/src/saving_logic.h"
@@ -142,6 +143,16 @@ void Link::unpair() {
 // Another set's packet, or noise. The type and the net stand open in every version.
 void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
     ++foreign_;
+    lorapkt::Packet p;
+    // Another base station looks for timers here, or is pairing with one:
+    // they answer now. A command goes first all the same.
+    if (!paired() && lorapkt::decode(data, n, p) && p.type >= lorapkt::kTypePairFind && p.type <= lorapkt::kTypePairCancel) {
+        if (p.type == lorapkt::kTypePairFind) quietMs_ = (p.body[0] < pairing::kAnswers ? p.body[0] : pairing::kAnswers) * pairing::kAnswerMs;
+        else if (p.type == lorapkt::kTypePairStart || p.type == lorapkt::kTypePairOpen || p.type == lorapkt::kTypePairAdd) quietMs_ = replyWaitMs_;
+        else return;
+        quietFromMs_ = nowMs;
+        return;
+    }
     if (n < lorapkt::kHeader + 2 || data[0] != lorapkt::kMagic || (!paired() && data[1] != seal::kVersion)) return;
     const uint16_t net = (uint16_t)(data[lorapkt::kHeader] | data[lorapkt::kHeader + 1] << 8);
     if (net == place_) return;   // this pair's own, said again by somebody
@@ -189,9 +200,15 @@ void Link::lostPoll(uint32_t nowMs) {
     endMs_ = nowMs;
     ++silent_;
     turns().ended(place_, false, nowMs);
-    // Two that search at the same pace would meet each time.
+    // Two that search at the same pace would meet each time, and one without
+    // a pair somebody's search for timers.
     const unsigned places = turns().places(nowMs);
-    searchMs_ = places ? kSearchGapMs + random() % (places * kSearchGapMs) : kSearchGapMs * 7 / 8 + random() % (kSearchGapMs / 4);
+    const uint32_t spread = paired() ? kSearchGapMs / 4 : kSearchGapMs;
+    searchMs_ = places ? kSearchGapMs + random() % (places * kSearchGapMs) : kSearchGapMs - spread / 2 + random() % spread;
+    // It may be lent, and then listens here for kCallMs at a time (keeper.h):
+    // a poll is to begin in it. Two that call like that drift apart soon, as
+    // a packet is shorter than the spread.
+    if (paired() && !places && silent_ >= kAskInTurn) searchMs_ = kCallGapMs + random() % kCallSpreadMs;
     ++lost_;
     lossBits_ = (lossBits_ << 1) | 1;
     if (lossSeen_ < 32) ++lossSeen_;
@@ -461,6 +478,8 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
                          : busy(nowMs) || cmdCount_                      ? kPollGapMs
                                                                          : kIdleGapMs + others * kCrowdMs;
     if (polls_ && nowMs - endMs_ < gap) return 0;
+    if (quietMs_ && nowMs - quietFromMs_ >= quietMs_) quietMs_ = 0;
+    if (quietMs_ && !cmdCount_) return 0;
     if (!turns().mine(place_, nowMs)) return 0;
 
     auto sent = [&](size_t n) {

@@ -265,7 +265,7 @@ struct World {
         char id[40];
         snprintf(id, sizeof id, "{\"id\":\"%08lX\",\"rssi\"", (unsigned long)t.id);
         post(s, "do=find");
-        if (!until(s, id, 20000)) return printf("not found: %s\n", get(s).c_str()), false;
+        if (!until(s, id, pairing::kFindMs)) return printf("not found: %s\n", get(s).c_str()), false;
         snprintf(id, sizeof id, "do=blink&id=%08lX", (unsigned long)t.id);
         post(s, id);
         if (!until(s, "\"step\":\"row\"", 16000)) return printf("no row: %s\n", get(s).c_str()), false;
@@ -689,7 +689,8 @@ static void loans(unsigned loss) {
     // The borrower's radio alone: not once it is taken back, nor after a start.
     CHECK(w.lend(t, b));
     w.post(a, "do=take");
-    CHECK(w.linked(a, t, 60000));
+    for (uint32_t end = w.now + 60000; w.now < end && t.keeper->lent();) w.step();   // its link may still count as up from before
+    CHECK(!t.keeper->lent() && w.linked(a, t, 60000));
     const int before = t.done[99];
     const uint8_t cmd[7] = {0, 1, 0x1A, 99, 0x84, 0x03, 255};
     b.link->command(gate::kCmdSetSlot, cmd, sizeof cmd, w.now, true);
