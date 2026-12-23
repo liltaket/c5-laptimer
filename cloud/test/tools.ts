@@ -56,6 +56,7 @@ export class Page {
   timers: { at: number; fn: () => void }[] = []; states: State[] = [];
   net: "on" | "off" | "deaf" = "on";      // deaf: the request arrives, its answer does not
   sent: any[] = []; ip = newCaller(); failing = "";
+  private under = 0;                      // requests not answered yet
   share: ReturnType<typeof makeShare> = this.load();
   kind: "links" | "history" = "links";
   load(): ReturnType<typeof makeShare> {   // as a reload of the page does: only the storage is left
@@ -63,14 +64,14 @@ export class Page {
     return this.share = makeShare({
       base: BASE, ...(this.kind === "history" ? { kind: "history" as const, gap: 60_000, beat: 0 } : {}), read: k => this.store.get(k) ?? null, write: (k, t) => { if (t === null) this.store.delete(k); else this.store.set(k, t); },
       say: s => this.states.push(s), now: () => this.time + this.skew, tick: () => this.time, later: (fn, ms) => this.timers.push({ at: this.time + ms, fn }),
-      ask: async (url, init) => {
+      ask: async (url, init) => { this.under++; try {
         if (this.net === "off") throw new TypeError("Failed to fetch");
         if (new URL(url as string).pathname === this.failing) return new Response('{"error":"fault"}', { status: 500 });
         const body = JSON.parse(init!.body as string); this.sent.push(body);
         const r = await post(new URL(url as string).pathname, body, this.ip);
         if (this.net === "deaf") throw new TypeError("network lost");
         return r;
-      },
+      } finally { this.under--; } },
     });
   }
   get state() { return this.states.at(-1)!; }
@@ -79,7 +80,8 @@ export class Page {
     const to = this.time + ms;
     for (;;) {
       await scheduler.wait(0);
-      for (let i = 0; i < 1000 && this.asking(); i++) await scheduler.wait(5);
+      while (this.under) await scheduler.wait(2);
+      await scheduler.wait(0);   // what follows from the answer
       const next = this.timers.filter(t => t.at <= to).sort((a, b) => a.at - b.at)[0];
       if (!next) break;
       this.timers.splice(this.timers.indexOf(next), 1);
@@ -87,7 +89,6 @@ export class Page {
     }
     this.time = to;
   }
-  private asking() { return this.timers.length === 0 && ["opening", "live", "ending", "erasing"].includes(this.state?.step); }
   async open() { this.share.start(); await this.pass(100); expect(this.state.step).toBe("live"); return new URL(this.state.url).hash.slice(1); }
 }
 /** The page of a pilot who keeps a history. */
