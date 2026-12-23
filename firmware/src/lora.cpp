@@ -443,8 +443,11 @@ public:
     void updateComes() override { leds::setUpdating(true); }
     void note(const char* text) override { ESP_LOGW(kTag, "%s", text); }
     void guard(bool on) override {
-        if (on) portENTER_CRITICAL(&stationLock);
-        else portEXIT_CRITICAL(&stationLock);
+        if (on) {
+            portENTER_CRITICAL(&stationLock);
+        } else {
+            portEXIT_CRITICAL(&stationLock);
+        }
     }
 } theRest;
 std::optional<TimerEnd> timerEnd;
