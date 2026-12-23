@@ -593,6 +593,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .dets.auto .det{grid-template-columns:minmax(120px,1fr) minmax(110px,1.6fr) 110px} .dets.tuned .det{grid-template-columns:minmax(120px,1fr) minmax(110px,1.6fr) 110px auto} .det .vw{text-align:right}
 .dets.manual .acts{min-width:120px}   /* every meter keeps the same scale */
 .det .unsure{grid-column:1 / -1;order:5;margin:0;font-size:13px;color:var(--warn)}
+.det .unsure.bad{color:var(--stop)}
 .owntog{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
 .detown{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:2px 16px 14px 34px;border-bottom:1px solid var(--line-2);font-size:13px;color:var(--ink-2)}
 .detown > span{display:inline-flex;align-items:center;gap:10px}
@@ -3158,7 +3159,8 @@ function alerts() {
       if (tempHeld(pw) && pw.cold) add("cold", "warn", "Too cold to charge", "", {float: true, brief: true});
       if (tempHeld(pw) && pw.hot) add("hot", "warn", "Too hot to charge", "Move the timer out of the sun.", {float: true, brief: true});
     }
-    const un = online() && st.slots ? unsureSeats() : [];
+    const no = online() && st.slots ? underSeats() : [], un = online() && st.slots ? unsureSeats() : [];
+    if (no.length) add("under", "bad", `No laps for ${no.length > 1 ? `${no.length} pilots` : esc(no[0].name)}`, `The trigger is below the noise. <button class="lnk" data-act="setlevels">Set level${no.length > 1 ? "s" : ""}</button>`, {float: true});
     if (un.length) add("unsure", "warn", `Laps may be wrong for ${un.length > 1 ? `${un.length} pilots` : esc(un[0].name)}`, `See ${toSettings("detect", "Detection")}.`, {float: true, brief: true});
     if (online() && st.timer?.gps?.receiver === "silent") add("gps", "warn", "The GPS is silent", `${canRestart() ? toSettings("restart", "Restart the timer") : "Restart the timer"} after the session.`, {float: true, brief: true});
     if (!direct() && st.link?.up && !updating() && linkQuality(st.link).cls === "check") add("weak", "warn", "The gate link is weak", "Raise the antennas.");
@@ -3190,8 +3192,8 @@ function record() {
   L.forEach((v, i) => { const h = hist[i]; h.push({at, v}); while (h.length && at - h[0].at > HIST_MS) h.shift(); });
 }
 // The level with nothing flying through: the low tenth of the last 30 s.
-function roomLevel(i) {
-  const h = hist[i]; if (h.length < 20) return null;
+function roomLevel(i, least = 20) {
+  const h = hist[i]; if (h.length < least) return null;
   const v = h.map(x => x.v).sort((a, b) => a - b); return v[Math.floor(v.length / 10)];
 }
 // The highest of this seat's last three passes in the last five minutes.
@@ -3208,7 +3210,17 @@ const MODES = {manual: ["Manual", "You set the trigger level."], auto: ["Auto (b
 const detMode = () => st.detect?.mode ?? "manual";
 const byHand = () => detMode() === "manual";   // else the timer sets each level
 const trigOf = i => byHand() ? sigEdit[i] ?? st.slots[i].t : st.detect.seats[i].enter;   // null: not learned yet
-const unsureSeats = () => pilots().filter(p => st.detect?.seats[p.seat].state === "unsure");
+// The quiet level to go by for a level set by hand: a drone beside the timer when it started can hold the timer's own far too high.
+const quietOf = i => Math.min(st.detect?.seats[i].floor ?? Infinity, roomLevel(i, 1) ?? Infinity);
+// A pass set to end below the noise never ends, so no lap is counted. t: the trigger, also one on its way.
+const underNoise = (i, t = trigOf(i)) => { const s = st.detect?.seats[i]; return byHand() && s?.exit != null && s.floor != null && s.exit + t - st.slots[i].t < quietOf(i); };
+const quietFix = i => clampT(quietOf(i) + Math.max(6 * DB, st.slots[i].t - st.detect.seats[i].exit + 2 * DB)), UNDER_SAY = "Below the noise: no laps are counted.";
+const underSeats = () => pilots().filter(p => underNoise(p.seat));
+async function setLevels() {   // every channel that counts no laps, one after the other
+  const seats = underSeats().map(p => p.seat); for (const i of seats) setTrigger(i, quietFix(i));
+  renderDetect(); renderLink(); for (const i of seats) await sendTrigger(i);
+}
+const unsureSeats = () => pilots().filter(p => st.detect?.seats[p.seat].state === "unsure" && !underNoise(p.seat) && sigEdit[p.seat] == null);   // what it says is about the level it had
 const UNSURE = {cls: "check", word: "Unsure"}, unsureSay = () => ({manual: "Laps may be missed or counted twice. Check the trigger.", auto: "Laps may be missed. If this stays, use Manual.", tuned: "Laps may be missed or counted twice. Try a new fly-through."})[detMode()];
 // Is this trigger level good, and what to change if not.
 function verdict(i, t) {
@@ -3221,6 +3233,7 @@ function verdict(i, t) {
 function levelVerdict(i, t) {
   const floor = floorOf(i), pk = peakOf(i);
   if (floor == null) return {cls: "wait", word: "Measuring", say: "Measuring the quiet level…"};
+  if (underNoise(i, t)) return {cls: "bad", word: "No laps", fix: quietFix(i), say: UNDER_SAY};
   if (t - floor < 2 * DB) return {cls: "bad", word: "Too low", fix: Math.round(floor + 6 * DB), say: "Too close to the quiet level: it may count passes nobody flew."};
   if (pk == null) return {cls: "wait", word: "No pass yet", say: "Fly through the gate once to check the passes."};
   if (pk - floor < 4 * DB) return {cls: "bad", word: "Faint", say: "Passes barely rise. Check the video transmitter, its antenna and its channel."};
@@ -3243,7 +3256,7 @@ async function sendTrigger(i) {
   if (t === slot.t) { delete sigEdit[i]; return tickSignal(); }
   try { await command(`cmd=slot&seat=${i}&on=${slot.on ? 1 : 0}&mhz=${slot.mhz}&t=${t}`); }
   catch (e) { delete sigEdit[i]; return tickSignal(); }   // command() said why; the line goes back to the timer's level
-  watch("seat", () => sigEdit[i] !== t || st.slots?.[i].t === t, good => { if (!good && sigEdit[i] === t) { delete sigEdit[i]; sigLost[i] = true; tickSignal(); } }, [i]);
+  watch("seat", () => sigEdit[i] !== t || st.slots?.[i].t === t, good => { if (sigEdit[i] !== t || good && sigDrag?.i === i) return; delete sigEdit[i]; if (!good) sigLost[i] = true; tickSignal(); }, [i]);
 }
 function renderSignal() {
   sigSeen.clear();
@@ -4530,7 +4543,7 @@ function renderDetect() {
         ${M !== "manual" ? `<span class="vw ${v.cls}">${D.mode === M ? word : "…"}</span>` : `<span class="nums t"><span>Trigger<b>${fl != null ? overDb(t, fl) : "…"}</b></span><span>Passes<b>${overDb(pk, fl)}</b></span></span>
         <span class="acts">${stepper(`data-tstep="${i}"`, overDb(t, fl), "trigger level, 1 dB a step")}</span>`}
         ${tuned ? `<span class="acts"><label class="owntog">Own ${sw(detVal("own", i), `data-own="${i}"`, `${esc(p.name)}: own settings`)}</label></span>` : ""}
-        ${tuned && D.mode === M && !held && ds.cal === "done" && ds.peak != null && ds.floor != null && ds.peak - ds.floor < WEAK_FLY ? `<p class="unsure">Weak fly-through. Fly closer and tune again.</p>` : ds?.state === "unsure" ? `<p class="unsure">${unsureSay()}</p>` : ""}</div>
+        ${tuned && D.mode === M && !held && ds.cal === "done" && ds.peak != null && ds.floor != null && ds.peak - ds.floor < WEAK_FLY ? `<p class="unsure">Weak fly-through. Fly closer and tune again.</p>` : M === "manual" && underNoise(i) ? `<p class="unsure bad">${UNDER_SAY} <button class="lnk" data-fix="${i}" data-val="${quietFix(i)}">Set to ${overDb(quietFix(i), fl)}</button></p>` : ds?.state === "unsure" ? `<p class="unsure">${unsureSay()}</p>` : ""}</div>
         ${own ? `<div class="detown"><span>Weakest pass ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "weakest pass")}</span>
           <button class="btn" data-calseat="${i}" ${noCal}>New fly-through</button></div>` : ""}`; }).join("")}</div>`;
   const rules = !D ? `<p class="note">Newer timer firmware can also find the passes by itself.</p>` : M === "manual" ? "" : `<p class="note">Trigger levels, also LiveTime's, are not used.${tuned ? " A channel moved to another frequency needs a new fly-through." : ""}</p>`;
@@ -5730,6 +5743,7 @@ document.addEventListener("click", e => {
     if (a === "start") startRace(false);
     else if (a === "final") startRace(true);
     else if (a === "abort") stopRace("abort");
+    else if (a === "setlevels") setLevels();
     else if (a === "earlier") {
       restartAt = -Infinity; archOpen = true; roundSel = "session";
       if (view === "timing" && mode === "race") renderTiming(); else document.querySelector("[data-nav=race]").click();
@@ -5808,7 +5822,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-call]"))) { const k = el.dataset.call; if (k === "on") return flipCallouts(); prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); $("lapnote").textContent = sampleNote(); return; }
   if ((el = d("[data-dropstep]"))) { tmr.drop = Math.min(2048, Math.max(16, tmr.drop + 16 * +el.dataset.d)); el.parentElement.querySelector("span").textContent = `${(tmr.drop / DB).toFixed(2)} dB`; return; }
   if ((el = d("[data-tstep]"))) { const i = +el.dataset.tstep; setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + DB * +el.dataset.d, 700); return; }
-  if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); return; }
+  if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); renderDetect(); return; }
   if ((el = d("[data-wifi]"))) { loadStation(`wifi=${el.dataset.wifi}`); return; }
   if ((el = d("[data-rank]"))) { rankBy = el.dataset.rank; renderTiming(); return; }
   if ((el = d("[data-fmt]"))) { if (!el.disabled) setEnd(el.dataset.fmt); return; }
