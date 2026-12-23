@@ -429,7 +429,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .whor .inp input,.who-add .inp input{width:100%;text-align:left;font-weight:500}
 .whor.out .inp input{color:var(--ink-3);font-weight:450} .whor .at small:not(.chip){font-size:13px;color:var(--ink-3)}
 .whor .x{width:32px;height:32px;border-radius:8px;color:var(--ink-3);font-size:18px;line-height:1}
-#gogform{display:flex;gap:8px;flex:1 0 100%} #gogform .inp{flex:1;max-width:360px;border-color:var(--line);background:var(--bg)} #gogform input{font-weight:400}
+.pwhy{flex:1 0 100%;margin:0} .pwhy:empty{display:none} #gogform{display:flex;flex-wrap:wrap;gap:8px;flex:1 0 100%} #gogform .inp{flex:1;max-width:360px;border-color:var(--line);background:var(--bg)} #gogform input{font-weight:400}
 .secret button{flex:none;width:40px;align-self:stretch;display:grid;place-items:center;color:var(--ink-3)} .secret .cross{opacity:0;transition:opacity .16s} .secret.hid .cross{opacity:1} .secret.hid input:not(:placeholder-shown){-webkit-text-security:disc;letter-spacing:.12em}
 #huntbox{flex:1 0 100%;padding:14px 16px;border:1px solid var(--line);border-radius:12px} #huntbox b{font-weight:500} #huntbox p{margin:2px 0 12px}
 .who-more{grid-column:1/-1;padding:4px 8px 8px 0} .who-more p{flex:1 0 100%;margin:0;font-size:13px;color:var(--ink-3)}
@@ -1720,9 +1720,10 @@ async function syncGog() {   // on every answer; sends only what differs
 // the dongle is the UID that ExpressLRS makes of it: the first six bytes of its MD5.
 let phraseSeen = false;
 const phraseBox = (cls, what, icon = "") => `<span class="${cls} secret ${phraseSeen ? "" : "hid"}">${icon}<input required maxlength="64" aria-label="${what}" placeholder="${what}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" data-eye aria-label="Show it" aria-pressed="${phraseSeen}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="cross" d="M4 20 20 4"/></svg></button></span>`;
+const UID_TYPED = /^\d+([\s,.]+\d+){5}$/;
 function uidOf(text) {   // "1,2,3,4,5,6"; six numbers are a UID already
   text = text.trim(); if (!text) return "";
-  return /^\d+([\s,.]+\d+){5}$/.test(text) ? text.split(/[\s,.]+/).join() : md5(new TextEncoder().encode(`-DMY_BINDING_PHRASE="${text}"`)).slice(0, 6).join();
+  return UID_TYPED.test(text) ? text.split(/[\s,.]+/).join() : md5(new TextEncoder().encode(`-DMY_BINDING_PHRASE="${text}"`)).slice(0, 6).join();
 }
 function md5(bytes) {   // the browser has none, and no crypto.subtle at all over http
   const n = bytes.length, len = (n + 72 >> 6) * 64, b = new Uint8Array(len), v = new DataView(b.buffer), at = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476], turn = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
@@ -1739,10 +1740,22 @@ function md5(bytes) {   // the browser has none, and no crypto.subtle at all ove
   at.forEach((w, i) => v.setInt32(i * 4, w, true)); return [...b.subarray(0, 16)];
 }
 // Something set by hand, and what became of it.
-async function setGog(data, say) {
+// From a form with a phrase the reason stays under the field, with what was typed. True once the dongle has it.
+let gogSaid = "";
+const phraseWhy = () => `<p class="note bad pwhy" role="alert">${esc(gogSaid)}</p>`;
+function sayPhrase(f, text) { gogSaid = text; const p = f.querySelector(".pwhy"); if (p) p.textContent = text; }
+function gogWhy(e, typed) {
+  if (e.name === "TypeError" || e.message === "No answer") return "The dongle did not answer. Try again.";
+  if (/^no room/.test(e.message)) return "The dongle has no room for more pilots' phrases. Remove one you no longer need, under Pilots.";
+  if (/^a UID is/.test(e.message) && UID_TYPED.test(typed.trim())) return "Each of the six numbers must be 0 to 255, and not all 0.";
+  return /^(a UID is|not a pilot id|give uid)/.test(e.message) ? "The page could not hand it to the dongle. Nothing is wrong with what you typed." : `${cap(e.message.replace(/base station/g, "dongle"))}.`;
+}
+async function setGog(data, say, f) {
+  if (f) sayPhrase(f, "");
   while (gogBusy) await new Promise(r => setTimeout(r, 100));   // what the page sends by itself; given up after LOST_MS
-  try { await sendGog(data); if (say) toast(say); } catch (e) { toast(e.message); }
-  await askGog();
+  let good = true;
+  try { await sendGog(data); if (say) toast(say); } catch (e) { good = false; if (f) sayPhrase(f, gogWhy(e, f.querySelector("input").value)); else toast(e.message); }
+  await askGog(); return good;
 }
 
 // ---------- the timer's channels for Practice and for a race ----------
@@ -4406,7 +4419,7 @@ function renderPilots() {
         ${!gog ? "" : gog.pilots.includes(p.id) ? `<button class="btn" data-gog="test">Test goggles</button><button class="btn" data-gog="forget">Remove goggles</button>`
           : `<button class="btn" data-gog="add" aria-expanded="${gogOpen}">Laps in goggles</button>`}
         <button class="btn danger" data-clip="remove">Delete pilot</button>
-        ${gog && gogOpen && !gog.pilots.includes(p.id) ? `<form id="gogform">${phraseBox("inp", "UID or binding phrase")}<button class="btn">Save</button></form>
+        ${gog && gogOpen && !gog.pilots.includes(p.id) ? `<form id="gogform">${phraseBox("inp", "UID or binding phrase")}<button class="btn">Save</button>${phraseWhy()}</form>
           <p>HDZero goggles show each lap and the gap to the best. Type the six UID numbers from their Connections page, or the ExpressLRS binding phrase. Only the UID is saved, in the dongle.</p>` : ""}
         <p>A recording of up to 16 KiB is played instead of the name in the callouts.</p></div>` : ""}</div>`;
   }).join(""));
@@ -5099,8 +5112,8 @@ async function pairNamed() {
 }
 const GOGGLES = "M-33 -23H33A9 9 0 0 1 42 -14V8A14 14 0 0 1 28 22H17C9 22 8 12.5 0 12.5S-9 22 -17 22H-28A14 14 0 0 1 -42 8V-14A9 9 0 0 1 -33 -23Z";
 function pairGoggles(me) {   // step 4, only if they want it: lap times in the goggles
-  ++pairRun; phraseSeen = false; const o = $("pair"), p = o.querySelector(".plate"), old = p.querySelector(".tim"), from = old.getBoundingClientRect(), f = document.createElement("form"); f.className = "words"; f.id = "pairgog"; f.noValidate = true; f.pilot = me.id;
-  f.innerHTML = `<h1>Lap times in your goggles</h1>${phraseBox("fld", "Binding phrase", RADIO)}<p class="note">The one in your ExpressLRS radio, for HDZero goggles.<br>The phrase itself is not saved.</p><div class="both"><button type="button" class="cta ghost" data-tie="land">Skip</button><button class="cta go" disabled>Save</button></div>`;
+  ++pairRun; phraseSeen = false; gogSaid = ""; const o = $("pair"), p = o.querySelector(".plate"), old = p.querySelector(".tim"), from = old.getBoundingClientRect(), f = document.createElement("form"); f.className = "words"; f.id = "pairgog"; f.noValidate = true; f.pilot = me.id;
+  f.innerHTML = `<h1>Lap times in your goggles</h1>${phraseBox("fld", "Binding phrase", RADIO)}${phraseWhy()}<p class="note">The one in your ExpressLRS radio, for HDZero goggles.<br>The phrase itself is not saved.</p><div class="both"><button type="button" class="cta ghost" data-tie="land">Skip</button><button class="cta go" disabled>Save</button></div>`;
   p.querySelector(".words").replaceWith(f);
   const pic = p.querySelector(".pic"); old.remove(); pic.innerHTML = `<svg class="goggle" viewBox="-64 -60 128 120" aria-hidden="true"><defs><linearGradient id="g1" x2=".35" y2="1"><stop stop-color="#4A4B50"/><stop offset="1" stop-color="#1B1C1F"/></linearGradient><linearGradient id="g2" x2=".6" y2="1"><stop stop-color="#E4E5E8"/><stop offset=".45" stop-color="#8A8C92"/><stop offset="1" stop-color="#4A4B50"/></linearGradient><linearGradient id="g3" x2=".5" y2="1"><stop stop-color="#0E0F11"/><stop offset="1" stop-color="#1F2023"/></linearGradient></defs>
     <path d="M-41 -12 -55 -8V5L-41 9ZM41 -12 55 -8V5L41 9Z" fill="#2A2B2E"/><path d="${GOGGLES}" fill="url(#g1)" stroke="url(#g2)" stroke-width="1.1"/><path d="M-30 -17.5H30A6.5 6.5 0 0 1 36.5 -11V5A9.5 9.5 0 0 1 27 14.5H17.5C11.5 14.5 8 7 0 7S-11.5 14.5 -17.5 14.5H-27A9.5 9.5 0 0 1 -36.5 5V-11A6.5 6.5 0 0 1 -30 -17.5Z" fill="url(#g3)"/><text y="1">24.61</text></svg>`;
@@ -5115,8 +5128,8 @@ function pairGoggles(me) {   // step 4, only if they want it: lap times in the g
 }
 async function pairPhrase(f) {
   const uid = uidOf(f.querySelector("input").value), r = ++pairRun, b = f.querySelector(".go"); if (!uid) return; b.disabled = true; b.classList.add("busy");
-  await setGog({pilot: f.pilot, uid}); if (!pairLive(r)) return;
-  if (gog?.pilots?.includes(f.pilot)) return pairLand(); b.disabled = false; b.classList.remove("busy");   // the page has said why
+  const good = await setGog({pilot: f.pilot, uid}, "", f); if (!pairLive(r)) return;
+  if (good) return pairLand(); b.disabled = false; b.classList.remove("busy");
 }
 async function toTimers() {   // the timers in Settings
   tieSub = ""; tieSure = tieEdit = null; if (view !== "settings") { gotoSec = "pair"; location.hash = "#settings"; await pause(60); } else fromList(() => openPage("link"));
@@ -5197,7 +5210,7 @@ const simPilot = () => { const all = simPilots(); return all.includes(prefs.simP
 const flownJust = () => online() && stoppedAt() == null && passes.at(-1)?.boot === boot() && timerNow() - passes.at(-1).ms < SIM_FLOWN_MS;
 async function simOn(sure) {
   if (gog === null) await askGog();
-  simSaid = ""; simAsk = !sure && flownJust() ? "sure" : simPilot() ? "" : "phrase"; drawSim();
+  simSaid = gogSaid = ""; simAsk = !sure && flownJust() ? "sure" : simPilot() ? "" : "phrase"; drawSim();
   if (simAsk) openPop(true);
   if (simAsk) return document.querySelector(simAsk === "sure" ? "[data-sim=sure]" : "#simform input")?.focus();
   await simSend({on: 1, pilot: simPilot()}).catch(simFail);
@@ -5206,17 +5219,18 @@ const simWhy = said => `${cap(said.replace(/base station/g, "dongle"))}.`;
 const simFail = e => { simSaid = simWhy(e.message); drawSim(); };
 const SIM = {
   turn: () => flying() ? simWait || simSend({on: 0}).catch(simFail) : simAsk ? SIM.no() : simOn(),
-  sure: () => simOn(true), no: () => { simAsk = ""; drawSim(); }, phrase: () => { simAsk = "phrase"; drawSim(); openPop(true); document.querySelector("#simform input")?.focus(); },
-  key: () => { simKey = !simKey; if (!simKey) $("simkey")?.remove(); drawSimSet(); $("simkey")?.querySelector("input").focus(); },
+  sure: () => simOn(true), no: () => { simAsk = ""; drawSim(); }, phrase: () => { simAsk = "phrase"; gogSaid = ""; drawSim(); openPop(true); document.querySelector("#simform input")?.focus(); },
+  key: () => { simKey = !simKey; gogSaid = ""; if (!simKey) $("simkey")?.remove(); drawSimSet(); $("simkey")?.querySelector("input").focus(); },
   controller: () => simSend({controller: sim.controller ? 0 : 1}).catch(simFail)};
 async function simPhrase(f) {
   const uid = uidOf(f.querySelector("input").value), pilot = f.querySelector("select")?.value || simPilot() || prefs.profiles[0]?.id || "sim"; if (!uid) return;
-  f.querySelector(".go").disabled = true; await setGog({pilot, uid}); if (!gog?.pilots?.includes(pilot)) { f.querySelector(".go").disabled = false; return; }   // the page has said why
+  f.querySelector(".go").disabled = true; if (!await setGog({pilot, uid}, "", f)) { f.querySelector(".go").disabled = false; return; }
   prefs.simPilot = pilot; savePrefs(); simAsk = ""; await simSend({on: 1, pilot}).catch(simFail);
 }
 async function simNewKey(f) {   // from Settings
   const uid = uidOf(f.querySelector("input").value), pilot = simPilot() || prefs.profiles[0]?.id || "sim"; if (!uid) return;
-  f.querySelector(".go").disabled = true; await setGog({pilot, uid}, "Phrase saved"); simKey = false; f.remove(); drawSimSet();
+  f.querySelector(".go").disabled = true; if (!await setGog({pilot, uid}, "Phrase saved", f)) { f.querySelector(".go").disabled = false; return; }
+  simKey = false; f.remove(); drawSimSet();
   if (sim?.on) await simSend({on: 1, pilot}).catch(simFail);
 }
 // Its state in a word or two, and what to do about it once it has lasted.
@@ -5243,7 +5257,7 @@ function simQuestion() {
   if (simAsk === "sure") return `<div class="simq"><p><b>Laps are being flown</b>They show here when you stop.</p>${btns(`<button class="btn dark" data-sim="sure">Start</button>`)}</div>`;
   const all = prefs.profiles, who = simPilot() || all[0]?.id;
   return `<form class="simq" id="simform" novalidate><p><b>Your binding phrase</b>The one in your ExpressLRS handset. The phrase itself is not saved.</p>${all.length > 1 ? simPick(all.map(p => [p.id, p.name]), who, "") : ""}
-    ${phraseBox("inp", "Binding phrase")}${btns(`<button class="btn dark go">Start</button>`)}</form>`;
+    ${phraseBox("inp", "Binding phrase")}${phraseWhy()}${btns(`<button class="btn dark go">Start</button>`)}</form>`;
 }
 // What waits meanwhile, and why, over each view.
 const SIM_ON = "The simulator is on";   // the answer to all that waits for the timer meanwhile
@@ -5284,7 +5298,7 @@ function drawSimSet() {
     <div class="card">${srow(on ? simSays()[0] : "Fly", on ? simSays()[1] || esc(simFacts()) : simSaid || (here ? "Quad off, handset on and disarmed." : "On the computer that has the dongle."), `<button class="btn ${on ? "" : "dark"}" data-sim="turn" ${off}>${on ? "Stop simulator" : "Start"}</button>`)}</div>
     <div class="card">${all.length > 1 ? srow("Pilot", "Whose handset the dongle follows.", simPick(all.map(id => [id, profile(id).name]), who, "data-simwho")) : ""}
       ${srow("Binding phrase", who ? `Saved${name ? ` for ${esc(name)}` : ""}, and used for lap times in the goggles too.` : "Not set. The one in your handset.", `<button class="btn" data-sim="key" aria-expanded="${simKey}" ${off}>${simKey ? "Cancel" : who ? "Change" : "Set"}</button>`)}
-      ${simKey ? `<form id="simkey" novalidate>${phraseBox("inp", "Binding phrase")}<button class="btn dark go">Save</button></form>` : ""}
+      ${simKey ? `<form id="simkey" novalidate>${phraseBox("inp", "Binding phrase")}<button class="btn dark go">Save</button>${phraseWhy()}</form>` : ""}
       ${srow("Packet rate", "Set the handset to this. The dongle cannot follow another.", "<b>500 Hz</b>")}
       ${srow("Game controller", "The computer sees the dongle as one, also when nobody flies. A change restarts the dongle.", `<button class="sw" role="switch" aria-checked="${!!sim?.controller}" aria-label="Game controller" data-sim="controller" ${off}></button>`)}</div>`);
 }
@@ -6576,7 +6590,7 @@ document.addEventListener("click", e => {
   if ((el = d("[data-pmore]"))) { pilotOpen = pilotOpen === el.dataset.pmore ? null : el.dataset.pmore; gogOpen = false; renderPilots(); return; }
   if ((el = d("[data-gog]"))) {
     const pilot = pilotOpen, how = el.dataset.gog;
-    if (how === "add") { gogOpen = !gogOpen; phraseSeen = false; renderPilots(); $("gogform")?.querySelector("input").focus(); }
+    if (how === "add") { gogOpen = !gogOpen; phraseSeen = false; gogSaid = ""; renderPilots(); $("gogform")?.querySelector("input").focus(); }
     else setGog({pilot, [how]: 1}, how === "test" ? "Sent. The goggles should show LAP TIMES HERE." : "Goggles removed");
     return;
   }
@@ -6600,6 +6614,7 @@ document.addEventListener("keydown", e => {
 });
 document.addEventListener("input", e => {
   const t = e.target;
+  if (t.closest(".secret")) sayPhrase(t.form, "");
   if (t.closest("#pairname")) fitName();
   else if (t.closest("#pairgog")) t.form.querySelector(".go").disabled = !t.value.trim();
   else if (t.id === "lbr") $("lbrv").textContent = `${t.value} %`;
@@ -6621,7 +6636,7 @@ document.addEventListener("submit", e => {
   if (e.target.id === "simform") { e.preventDefault(); simPhrase(e.target); return; }
   if (e.target.id === "gogform") {
     e.preventDefault();
-    const uid = uidOf(e.target.querySelector("input").value); if (uid) setGog({pilot: pilotOpen, uid}, "Goggles saved. Try Test goggles.");
+    const uid = uidOf(e.target.querySelector("input").value); if (uid) setGog({pilot: pilotOpen, uid}, "Goggles saved. Try Test goggles.", e.target);
     return;
   }
   if (e.target.id !== "newPilot") return;

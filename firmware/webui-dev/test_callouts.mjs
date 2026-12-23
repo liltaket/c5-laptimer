@@ -229,7 +229,7 @@ async function sharing(name, path = "?mode=practice&quiet", ...args) {
 }
 // The dongle's page and the simulator (mock_sim.py): state(what) waits for what is said, sim() is the mock's /api/sim.
 async function simmed(name, more = "", path) {
-  const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, mock = x => fetch(`${at}/mock/${x}`, {method: "POST"}), post = (x, body) => fetch(`${at}/api/${x}`, {method: "POST", body: new URLSearchParams(body).toString()}).then(r => r.json());
+  const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, mock = x => fetch(`${at}/mock/${x}`, {method: "POST"}), post = (x, body) => fetch(`${at}/api/${x}`, {method: "POST", body: Object.entries(body).map(x => x.join("=")).join("&")}).then(r => r.json());
   await until("the mock", () => mock(`sim?${more}`)); const t = await open(name, {mock: i, path}); await t.tap(); await until("asked", () => t.js("sim !== null && !!ties && online()"));
   return {t, at, mock, post, sim: () => fetch(`${at}/api/sim`).then(r => r.json()), press: async x => { const b = `document.querySelector('[data-sim="${x}"]')`; if (!["controller", "key"].includes(x)) await t.js("openPop(true)"); await until(`the button ${x}`, () => t.js(`!!${b}`)); await t.js(`${b}.click()`); },
     state: (x, ms) => until(x, () => t.js(`simSays().join(" ").includes(${JSON.stringify(x)})`), ms).catch(async e => { throw Error(`${e.message}: ${await t.js(`simSays().join(" ")`)}`); }),
@@ -1049,6 +1049,20 @@ const TESTS = {
     await until("it answers again", () => t.js("reachable")); same("not ready on what it said before the restart", await t.js("[simSays()[0], simWord()]"), ["Starting", "Looking"]); await t.js("askSim = ask; 0");
     await state("Ready to fly"); same("still on, and counted", [(await sim()).on, await t.js("simFacts().split(', ').at(-1)")], [true, "back after 1 restart"]);
     await mock("sim?crash=4"); await until("given up", async () => t.js("!flying() && reachable")); same("why, where it is started", await until("said", () => t.js(`popOpen() && $("simsec").querySelector("p").textContent`)), "The dongle restarted by itself again and again while it was on."); await wifi("On: C5-Gate"); same("no fault", t.errors, []);
+  },
+  async "simulator: a phrase the dongle refuses stays in its field with the reason, in all three places"() {
+    const {t, at, post, press, sim} = await simmed("sim8", "controller=1"), phrase = "my own phrase", has = () => fetch(`${at}/api/goggles`).then(r => r.json()).then(g => g.pilots);
+    for (let i = 0; i < 16; i++) await post("goggles", {pilot: `p${i}`, uid: `2,0,0,0,0,${i}`}); await t.js("passes.length = 0; askGog()");
+    const type = (id, x = phrase) => t.js(`{ const f = $("${id}"), i = f.querySelector("input"); i.value = ${JSON.stringify(x)}; i.dispatchEvent(new Event("input", {bubbles: true})); f.requestSubmit(); }`), why = id => t.js(`$("${id}")?.querySelector(".pwhy").textContent`);
+    const refused = async (id, x, want) => { await t.js(`$("toast").textContent = ""; 0`); await type(id, x); await until(`${id}: why`, async () => want.test(await why(id)) && !await t.js(`$("${id}").querySelector("button:not([type])").disabled`)); same(`${id}: what was typed stays, and why is not a passing note`, await t.js(`[$("${id}").querySelector("input").value, $("toast").textContent]`), [x, ""]); };
+    await press("turn"); await until("the phrase is asked for", () => t.js(`!!$("simform")`)); await refused("simform", phrase, /no room for more pilots/); same("not on", (await sim()).on, false); await press("no");
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=sim]")`)); await t.js(`document.querySelector("[data-goto=sim]").click()`); await press("key"); same("nothing said before", await why("simkey"), "");
+    await refused("simkey", phrase, /no room for more pilots/); await refused("simkey", "1,2,3,4,5,600", /must be 0 to 255/); await t.js(`$("simkey").querySelector("input").dispatchEvent(new Event("input", {bubbles: true}))`); same("gone once it is changed", await why("simkey"), "");
+    await t.js(`{ window.real = fetch; window.fetch = (u, o) => u === "/api/goggles" && o.method ? Promise.reject(new TypeError("Failed to fetch")) : real(u, o); }`); await refused("simkey", phrase, /did not answer/); await t.js("window.fetch = real; 0");
+    await post("goggles", {pilot: "p0", forget: 1}); await type("simkey"); await until("taken now, and closed", () => t.js(`!$("simkey")`)); const one = (await has()).find(x => !/^p\d/.test(x)); same("the dongle has it", !!one, true);
+    await t.js(`{ addPilot("Another"); pilotsChanged(); document.querySelector("[data-goto=pilots]").click(); }`); const id = await t.js("prefs.profiles.at(-1).id"); await t.js("renderPilots()"); await until("the pilot's row", () => t.js(`!!document.querySelector('[data-pmore="${id}"]')`)); await t.js(`document.querySelector('[data-pmore="${id}"]').click()`); await until("the button for goggles", () => t.js(`!!document.querySelector("[data-gog=add]")`)); await t.js(`document.querySelector("[data-gog=add]").click()`);
+    await refused("gogform", phrase, /no room for more pilots/); await t.js("renderPilots()"); same("also after it is drawn anew", [/no room/.test(await why("gogform")), await t.js(`$("gogform").querySelector("input").value`)], [true, phrase]);
+    await post("goggles", {pilot: "p1", forget: 1}); await type("gogform"); await until("taken", async () => (await has()).includes(id)); same("no fault", t.errors, []);
   },
   async "simulator: shown only where it can be used, and why it did not start"() {
     const {t, press, state, uid, mock, sim, at} = await simmed("sim4", "controller=1&board=0"), shown = () => t.js(`!$("simsec").hidden`); same("over USB, and only in the status panel", [await shown(), await t.js(`$("simgo").hidden`)], [true, true]); await uid(); await t.js("passes.length = 0");
