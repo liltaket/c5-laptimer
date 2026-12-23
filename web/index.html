@@ -298,8 +298,10 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 #sesshead .seg{min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}
 #sessfoot{margin-top:18px} #sessfoot .sess-acts span{font-size:13px} #sessfoot .lnk{margin-left:0;padding-left:0}
 .arch{list-style:none;margin:4px 0 0;padding:0}
-.arch li{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;align-items:center;gap:14px;height:44px;border-bottom:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
-.arch li span:first-child{color:var(--ink)}
+.arch > li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:14px;border-bottom:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
+.pt-open{display:grid;grid-template-columns:190px minmax(0,1fr);gap:14px;align-items:center;min-height:44px;text-align:left;color:inherit;font:inherit} .pt-open > :first-child{color:var(--ink)} .pt-open:hover > :first-child{text-decoration:underline;text-underline-offset:3px} .pt-open em{font-style:normal;color:var(--warn);margin-left:8px}
+.arch ol{grid-column:1/-1;list-style:none;margin:0 0 12px;padding:0;max-width:520px} .arch ol li{display:grid;grid-template-columns:34px minmax(0,1fr) 70px 64px;gap:12px;align-items:center;height:32px} .arch ol b{font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .arch ol span{text-align:right} .arch ol .fast{color:var(--ink);font-weight:600} .arch ol li > :only-child{grid-column:1/-1;text-align:left}
+.pt-note{margin:10px 0 0;font-size:13.5px;color:var(--ink-2)} .pt-foot,.pt-ask div{display:flex;align-items:center;gap:8px;min-height:38px;margin-top:12px} .pt-foot{gap:16px} .pt-foot .lnk{margin:0;padding:0;font-size:13.5px;color:var(--ink-2)} .pt-ask{margin-top:16px} .pt-ask p{margin:0;font-size:13.5px;color:var(--ink-2)} .pt-ask b{display:block;color:var(--ink);font-size:15px;font-weight:600}
 .cols{height:38px;font-size:12.5px;color:var(--ink-3)}
 .cols span:nth-child(n+3),.row .n{text-align:right}
 .row{height:78px;box-shadow:0 -1px 0 var(--line-2);background:var(--bg)}
@@ -528,7 +530,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .srow{grid-template-columns:1fr;gap:10px}
   .srow > .seg{display:flex} .srow > .seg button{flex:1;padding-left:4px;padding-right:4px}
   .srow{padding:12px 16px} .srow:has(> .sw,> i,> .step,> .btn,> .num,> .range,> .t,> input[type=color]){grid-template-columns:minmax(0,1fr) auto;gap:16px}   /* what is small stays beside its words */
-  .arch li{grid-template-columns:minmax(0,1fr) auto;height:auto;padding:10px 0;row-gap:2px} .arch li span:nth-child(2){grid-row:2}
+  .pt-open{grid-template-columns:minmax(0,1fr);gap:2px;padding:9px 0}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .pop{position:fixed;right:max(28px,calc((100vw - 1240px)/2 + 28px));top:60px;z-index:25;width:320px;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.12);padding:6px;font-size:13px}
@@ -2384,6 +2386,7 @@ const earlier = () => archived().filter(d => d.key !== sessKey() && (d.rounds.le
 // A practice kept without rounds, as one long round: {rd, laps}, or null when nobody flew a lap. Longer than the maximum lap is a landing.
 const practices = new WeakMap();
 function practiceOf(d) {
+  if (!d) return null;
   if (practices.has(d)) return practices.get(d);
   const rd = {n: 0, final: false, end_by: "mins", mins: 1e6, laps: 0, holeshot: true, min_lap_ms: d.minLap || 0, start: 0, end_ms: null, who: Object.fromEntries(d.pilots.map(p => [p.seat, p]))};
   const rows = roundView(rd, archCtx({...d, passes: d.passes.filter(([seat, ms]) => !d.out?.[`${seat}:${ms}`])})).rows.map(r => ({...r, lapAt: r.lapAt.filter(l => l.ms <= (d.maxLap || Infinity))})), laps = rows.reduce((n, r) => n + r.lapAt.length, 0);
@@ -2421,7 +2424,8 @@ function sessionCsv(d) {
   const ctx = archCtx(d);
   const q = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v;
   const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat,passes_missing"];
-  const views = d.rounds.length ? d.rounds.filter(rd => !rd.off).map(rd => roundView(rd, ctx)) : [practiceOf(d)].filter(Boolean);
+  const views = d.rounds.length ? d.rounds.filter(rd => !rd.off).map(rd => roundView(rd, ctx)) : [];
+  views.push(...[practiceOf(d.rounds.length ? d.loose : d)].filter(Boolean));
   for (const {rd, rows} of views) for (const r of rows) r.lapAt.forEach((l, i) => lines.push([rd.n || "practice", rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
     (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || "", rd.short ? 1 : 0].join(",")));
   return "\ufeff" + lines.join("\n") + "\n";   // the mark tells Excel that names are in UTF-8
@@ -2430,7 +2434,120 @@ function download(name, text) {
   const a = Object.assign(document.createElement("a"), {href: URL.createObjectURL(new Blob([text], {type: "text/csv"})), download: name});
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-const csvName = d => `${d.rounds.length ? "race" : "practice"}-${d.utcOff != null && d.rounds[0] ? new Date(d.rounds[0].start + d.utcOff).toISOString().slice(0, 16).replace(/[:T]/g, "-") : new Date(d.saved).toISOString().slice(0, 10)}.csv`;
+const csvName = d => { const t = pastWhen(d); return `${d.rounds.length ? "race" : "practice"}-${t == null ? `undated-${d.boot}` : new Date(t).toISOString().slice(0, d.utcOff == null ? 10 : 16).replace(/[:T]/g, "-")}.csv`; };
+// ---------- earlier sessions ----------
+// Those the timer has saved (GET /api/laps: every pass and round, from every start, the newest first) and those this browser
+// kept, as one list: the laps from the timer, the names from here. They are history: never on the board, never called out.
+const PAST_STEP = 6, PAST_APART = 3 * 3600000;   // so many are shown at a time; so long a silence ends a session
+let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false;   // past: {state: "ok", "none" or "broken", saved, recs, more}
+async function getSaved(before) {
+  const r = await fetch(`/api/laps${before == null ? "" : `?before=${before}`}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
+  if (r.status === 404 || r.status === 400) return null;   // older firmware, or a timer that is lent
+  if (!r.ok) throw Error(r.statusText);
+  return r.json();
+}
+const pastRests = () => inRound() || flying() || !!ties?.aside;   // not read then
+// Down to the sessions that are shown, a page at a time. What is known already is kept, unless something was missing in it.
+async function readPast() {
+  const who = pastFor, open = pastOpen, left = () => who !== pastFor || pastRests();
+  pastBusy = true;
+  try {
+    let got = await getSaved(open ? 0 : null); if (left()) return;
+    if (!got?.saved?.works) return void (past = {state: got ? "broken" : "none"});
+    const same = past.saved?.area === got.saved.area, known = same && past.recs && !past.recs.some(x => x.gap) ? past.recs : [], lowest = l => l.findLast(x => x.at)?.at;
+    if (past.saved?.clearing && !got.saved.clearing) toast("The laps saved on the timer are cleared");
+    past = {state: "ok", saved: got.saved, recs: same && past.recs || [], more: same && !!past.more};
+    if (!open) return;
+    let top = got.laps, more = got.more;
+    while (more && known.length && lowest(top) > known[0].at) { got = await getSaved(lowest(top)); if (left() || !got?.laps) return; top = top.concat(got.laps); more = got.more; }
+    const low = lowest(top), i = known.findIndex(x => x.at < low);
+    past = {...past, recs: i < 0 ? top : top.concat(known.slice(i)), more: i < 0 ? more : past.more};
+    while (past.more && pastOpen && pastSessions().length < pastShow) {
+      drawPast(); got = await getSaved(lowest(past.recs)); if (left() || !got?.laps) return;
+      past = {...past, recs: past.recs.concat(got.laps), more: got.more && got.laps.length > 0};
+    }
+  } catch (e) { if (!past.state) past = {state: "broken"}; }   // else what was read stays, and it is asked again
+  finally { pastBusy = false; pastAt = performance.now(); drawPast(); }
+}
+function tendPast() {
+  const who = `${direct()}:${ties?.id ?? ""}`; if (who !== pastFor) { pastFor = who; past = {}; pastAt = -Infinity; pastSel = ""; pastAsk = false; drawPast(); }
+  if (pastBusy || !$("past") || pastRests()) return;
+  const since = performance.now() - pastAt, wants = pastOpen && past.state === "ok" && past.more && pastSessions().length < pastShow;
+  if (since > (past.saved?.clearing ? 2000 : !past.state || wants || pastOpen && !past.recs?.length && past.saved?.laps ? 1000 : pastOpen ? 60000 : 120000)) readPast();
+}
+// What the timer has saved, as sessions like those kept here (sessionData), the oldest first.
+function savedSessions(recs, more) {
+  const off = new Map(), order = new Map(), when = x => x.ms ?? x.start ?? x.end, race = session().rounds[0]?.start ?? Infinity;
+  for (const x of recs) if (x.utc != null && !off.has(x.boot)) off.set(x.boot, x.utc - x.ms);   // the last date of a start is for all of it
+  const list = recs.filter(x => x.boot != null && x.utc == null && x.cleared == null).reverse(); list.forEach(x => order.has(x.boot) || order.set(x.boot, order.size));
+  list.sort((a, b) => order.get(a.boot) - order.get(b.boot) || when(a) - when(b));
+  const out = []; let d = null, of = null, n = 0, lent = false;
+  for (const x of list) {
+    if (x.boot !== of) of = x.boot, d = null, n = 0, lent = false;
+    if (x.lent != null) { lent = x.lent; d = null; continue; }
+    if (of === boot() && (when(x) >= race || x.n && when(x) >= sessionFrom() && d?.rounds.at(-1)?.end_ms !== null)) continue;   // of the race or the practice that goes on
+    if (x.end != null) { const r = d?.rounds.findLast(r => r.n === x.round); if (r) r.end_ms = d.last = x.end; continue; }
+    if (!d || when(x) - d.last > PAST_APART || x.round <= (d.rounds.at(-1)?.n ?? 0))
+      out.push(d = {key: `t${of}:${when(x)}`, boot: of, lent, utcOff: off.get(of) ?? null, rank: "laps", rounds: [], passes: [], seats: {}, cut: false, minLap: prefs.minLap, maxLap: prefs.maxLap});
+    d.last = when(x);
+    if (x.round) { d.rounds.push({n: x.round, final: x.final, end_by: x.end_by, laps: x.laps, mins: x.mins, holeshot: x.holeshot, min_lap_ms: x.min_lap_ms, start: x.start, end_ms: null}); continue; }
+    if (x.n !== n + 1) { d.cut = true; const r = d.rounds.at(-1); if (r && (r.end_ms == null || r.end_ms >= x.ms)) r.short = true; }
+    n = x.n; d.passes.push([x.seat, x.ms]); d.seats[x.seat] = x.mhz;
+  }
+  for (const d of out) d.pilots = Object.entries(d.seats).map(([seat, mhz]) => ({seat: +seat, name: "", mhz, id: "", key: `s${seat}`}));
+  return more ? out.slice(1) : out;   // the oldest one is not read to its beginning
+}
+// The same session, kept here too: its names, and what was discarded.
+function withKept(d, had) {
+  const at = x => `${x[0]}:${x[1]}`, seen = new Set(d.passes.map(at)), names = new Map(had.pilots.map(p => [p.seat, p])), by = new Map(had.rounds.map(r => [r.start, r]));
+  const rounds = d.rounds.map(r => { const k = by.get(r.start); by.delete(r.start); return k ? {...r, end_ms: r.end_ms ?? k.end_ms, who: k.who, heat: k.heat, off: k.off} : r; });
+  return {...d, utcOff: d.utcOff ?? had.utcOff, rank: had.rank, out: {...d.out, ...had.out}, rounds: [...rounds, ...by.values()].sort((a, b) => a.start - b.start),
+    passes: [...d.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1]), pilots: [...had.pilots, ...d.pilots.filter(p => !names.has(p.seat))]};
+}
+const pastWhen = d => { const at = d.rounds[0]?.start ?? d.passes[0]?.[1]; return at != null && d.utcOff != null ? at + d.utcOff : d.saved ?? null; };   // null: nobody knows
+let pastMade = {};
+function pastSessions() {
+  const own = earlier(), is = JSON.stringify([own.map(d => d.key), boot(), sessionFrom(), session().rounds[0]?.start, prefs.minLap, prefs.maxLap]);
+  if (pastMade.is === is && pastMade.recs === past.recs && pastMade.more === past.more && pastMade.text === arch.text) return pastMade.list;
+  const left = new Set(own), list = [];
+  for (let d of savedSessions(past.recs || [], past.more)) {
+    const starts = new Set(d.rounds.map(r => r.start)), at = new Set(d.passes.map(x => `${x[0]}:${x[1]}`));
+    for (const had of own) if (left.has(had) && +had.key.split(":")[0] === d.boot && (had.rounds.some(r => starts.has(r.start)) || had.passes.some(x => at.has(`${x[0]}:${x[1]}`)))) { left.delete(had); d = withKept(d, had); }
+    const inside = ms => d.rounds.some((r, i) => ms >= r.start && ms <= (r.end_ms ?? d.rounds[i + 1]?.start ?? Infinity));
+    if (d.rounds.length) d.loose = {...d, rounds: [], passes: d.passes.filter(x => !inside(x[1]))};
+    if (d.rounds.some(r => !r.off) || practiceOf(d.rounds.length ? d.loose : d)) list.unshift(d);
+  }
+  for (const d of [...left].reverse()) {   // only here: among the others by its date
+    const t = pastWhen(d), i = list.findIndex(x => pastWhen(x) != null && pastWhen(x) < t); list.splice(i < 0 ? past.more ? 0 : list.length : i, 0, d);
+  }
+  pastMade = {is, recs: past.recs, more: past.more, text: arch.text, list}; return list;
+}
+const anyPast = () => earlier().length > 0 || past.saved?.laps > 0 || !!past.saved?.clearing;
+const pastWho = p => p.name || label(p.mhz);
+const pastRows = d => d.rounds.length ? sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows.filter(r => r.laps).map(r => ({p: r.p, n: r.laps, best: r.best}))
+  : practiceOf(d).rows.filter(r => r.lapAt.length).map(r => ({p: r.p, n: r.lapAt.length, best: Math.min(...r.lapAt.map(l => l.ms))})).sort((a, b) => a.best - b.best);
+function pastItem(d) {
+  const laps = n => `${n} lap${n === 1 ? "" : "s"}`, t = pastWhen(d), open = pastSel === d.key, rs = d.rounds.filter(r => !r.off).length, loose = d.rounds.length ? practiceOf(d.loose)?.laps : 0, first = rs && sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
+  const what = [d.rounds.length ? `${rs} round${rs === 1 ? "" : "s"}` : `${d.lent ? "Lent out" : "Practice"}, ${laps(practiceOf(d).laps)}`, loose ? `${loose} other lap${loose === 1 ? "" : "s"}` : "", first?.pos ? `${esc(pastWho(first.p))} first` : ""].filter(Boolean).join(", ");
+  const rows = open ? pastRows(d) : [], fast = Math.min(...rows.map(r => r.best));
+  return `<li><button class="pt-open" data-past="${esc(d.key)}" aria-expanded="${open}"><span>${t == null ? "Date unknown" : new Date(t).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${what}${d.cut ? `<em>some missing</em>` : ""}</span></button><button class="btn" data-arch="${esc(d.key)}" aria-label="Save as CSV">CSV</button>
+    ${open ? `<ol>${rows.map(r => `<li>${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b><span class="t">${laps(r.n)}</span><span class="t ${r.best === fast ? "fast" : ""}">${sec(r.best)}</span></li>`).join("") || `<li><span>No laps timed</span></li>`}</ol>` : ""}</li>`;
+}
+function drawPast() {
+  const el = $("past"); if (!el) return;
+  if (!anyPast() && past.state !== "broken") return void morph(el, "");
+  const all = pastOpen ? pastSessions() : [], list = all.slice(0, pastShow), s = past.saved, rests = pastRests(), reads = pastOpen && !rests && past.state !== "none" && past.state !== "broken" && (!past.recs?.length && s?.laps || past.more && all.length < pastShow);
+  const notes = [past.state === "broken" && "The laps saved on the timer cannot be read.", s && !s.all && !s.clearing && !direct() && "Not all of the timer's laps are here.", s?.lost > 0 && "Some laps could not be saved on the timer.", rests && past.more && all.length < pastShow && "The rest is read after the round."].filter(Boolean);
+  morph(el, `<details class="deep" id="archbox" ${pastOpen ? "open" : ""}><summary>Earlier sessions</summary>${!pastOpen ? "" : `<ul class="arch">${list.map(pastItem).join("")}</ul>${notes.map(x => `<p class="pt-note">${x}</p>`).join("")}
+    ${pastAsk ? `<div class="pt-ask" role="alert"><p><b>Clear the laps saved on the timer?</b>${earlier().length ? "The sessions this browser has kept stay." : "They cannot be brought back."}</p><div><button class="btn danger" data-act="pastclear">Clear</button><button class="btn" data-act="pastkeep">Keep</button></div></div>`
+      : `<div class="pt-foot">${reads ? `<span class="faint">Reading…</span>` : all.length > pastShow || past.more ? `<button class="btn" data-act="pastmore">Older</button>` : ""}${s?.clearing ? `<span class="faint">Clearing the timer's laps…</span>` : s?.laps ? `<button class="lnk" data-act="pastask">Clear the timer's laps</button>` : ""}</div>`}`}</details>`);
+}
+async function clearPast() {
+  pastAsk = false; const newest = past.saved?.newest; if (newest == null) return drawPast();
+  past = {...past, saved: {...past.saved, clearing: true}}; drawPast();
+  try { await api("/api/laps", `clear=${newest}`); past.recs = []; past.more = false; pastSel = ""; } catch (e) { past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
+  pastAt = performance.now(); drawPast();
+}
 function newSession() {
   const S = session();
   if (S.local) { lastRace = null; roundSel = null; toast("New session started"); return renderTiming(); }
@@ -2624,7 +2741,6 @@ function onPasses() {
 // ---------- timing view ----------
 // The race keeps practice's shape: the bar with the clock and the next step, then the board. The page is
 // made once and only its numbers change, so a round starting or a format set on another phone moves nothing.
-let archOpen = false;   // the earlier sessions are unfolded
 let racePop = null;     // what is unfolded from the bar: "format", "final" or null
 let boardKey = "";      // the round on the board, so picking another does not light its laps as new
 function renderTiming() {
@@ -2635,7 +2751,7 @@ function renderTiming() {
       <div class="rankrow"><div><h1 id="lbh"></h1><p id="lbsub"></p></div><div id="rtabs"></div></div>
       ${sess ? `<div id="sesshead"></div>` : ""}
       <div class="lb ${kind}"><div class="cols" id="cols"></div><div id="rows"></div></div>
-      ${sess ? `<div id="sessfoot"></div>` : ""}</div><div id="psheet"></div>`;
+      ${sess ? `<div id="sessfoot"></div><div id="past"></div>` : ""}</div><div id="psheet"></div>`;
     rowEls.clear(); rowLaps.clear(); delete $("heats").dataset.at;
   }
   const rd = shownRound(S), f = fmtNow(), rankName = (RANKS.find(([k]) => k === f.rank) || RANKS[0])[1], key = `${kind}:${roundKeyOf(S, rd)}`;
@@ -2648,7 +2764,7 @@ function renderTiming() {
   morph($("rtabs"), roundTabs(S));
   const tabs = $("rtabs").firstElementChild;   // many rounds scroll; the newest is in view
   if (tabs && tabs.dataset.n !== String(S.rounds.length)) { tabs.dataset.n = S.rounds.length; tabs.scrollLeft = tabs.scrollWidth; }
-  if (sess) renderSessionHead();
+  if (sess) { renderSessionHead(); drawPast(); }
   renderPanel(); renderBoard(); renderSheet(); renderLink();
 }
 // What the session counts: a round goes to who is first over the line, the session to the best of what each pilot flew, so their leaders can differ.
@@ -2664,23 +2780,20 @@ const roundSay = (r, S) => { const l = lineupOf(r)?.l; return `${roundName(r, S)
 const roundOver = v => !!v.rows[0]?.done || (v.rd.end_by === "mins" && v.rd.end_ms != null && v.rd.end_ms >= v.rd.start + v.rd.mins * 60000);
 // The rounds as tabs: the session first, then each round, the final last. None before the first round.
 function roundTabs(S) {
-  if (S.local || !S.rounds.length && !earlier().length) return "";   // a new session still reaches the ones kept before
+  if (S.local || !S.rounds.length && !anyPast()) return "";   // a new session still reaches the ones kept before
   const sel = roundSel === "session" ? "session" : (shownRound(S)?.n ?? null);
   return `<div class="rtabs" role="group" aria-label="Round shown"><button data-round="session" aria-pressed="${sel === "session"}">Session</button>${S.rounds.map(r =>
     `<button data-round="${r.n}" ${discarded(r) ? `class="off"` : ""} aria-label="${cap(roundSay(r, S))}${discarded(r) ? ", discarded" : r.end_ms == null ? ", running" : ""}" aria-pressed="${sel === r.n}">${r.final ? "Final" : r.n}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live"></i>` : ""}</button>`).join("")}</div>`;
 }
 function renderSessionHead() { keepFocus(drawSessionHead); }
 function drawSessionHead() {
-  const S = session(), before = earlier(), clearing = raceSent?.act === "session";
+  const S = session(), clearing = raceSent?.act === "session";
   $("sesshead").innerHTML = `<div class="sess-acts"><div class="seg sm" id="rankseg2" role="group" aria-label="Rank the session by"><i></i>${RANKS.map(([k, t]) => `<button data-srank="${k}" ${busyState(S.state) ? "disabled" : ""}>${t}</button>`).join("")}</div></div>`;
   placeKnob("rankseg2", `[data-srank="${fmtNow().rank}"]`);
   $("sessfoot").innerHTML = `<div class="sess-acts"><button class="btn" data-act="csv" ${S.rounds.some(r => r.end_ms != null) ? "" : "disabled"}>Export CSV</button>${clearing
     ? `<button class="btn busy" disabled>Starting new session…</button>`
     : `<button class="btn" data-hold="newsess" ${busyState(S.state) || !S.rounds.length ? "disabled" : ""}>Hold for new session</button>`}
-      <span class="faint"><span data-clock>${clockText()}</span> The CSV has ${utcOff != null ? "UTC" : "the timer's own times"}.</span>${clockNo ? `<span class="faint">${esc(cap(clockNo))}. <button class="lnk" data-act="clock">Use this device's clock</button></span>` : ""}</div>
-    ${before.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${before.map(d => {
-      const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
-      return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length ? `${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}` : `Practice, ${practiceOf(d).laps} laps`}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${esc(d.key)}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
+      <span class="faint"><span data-clock>${clockText()}</span> The CSV has ${utcOff != null ? "UTC" : "the timer's own times"}.</span>${clockNo ? `<span class="faint">${esc(cap(clockNo))}. <button class="lnk" data-act="clock">Use this device's clock</button></span>` : ""}</div>`;
 }
 const stepper = (attrs, val, what, least = false, most = false) => `<div class="step"><button ${attrs} data-d="-1" aria-label="Less ${what}" ${least ? "disabled" : ""}>−</button><span class="t">${val}</span><button ${attrs} data-d="1" aria-label="More ${what}" ${most ? "disabled" : ""}>+</button></div>`;
 // The race's large button stays where it is and changes what it does, so a double tap, or the finger still on it, would
@@ -2922,10 +3035,10 @@ function drawPractice() {
       <div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">Best 3</button><button data-rank="laps">Laps</button></div></div>
     ${wide ? "" : `<div class="spot" id="spot"><span class="k" data-f="k"></span><span class="tag" data-f="tag"></span>
       <span class="nm"><small class="chip t" data-f="ch"></small><b data-f="nm"></b></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
-    <div id="pbody"></div><p class="p-wait" id="p-wait"></p></div><div id="psheet"></div>`;
+    <div id="pbody"></div><p class="p-wait" id="p-wait"></p><div id="past"></div></div><div id="psheet"></div>`;
   pEls.clear(); pSeen.clear();
   placeKnob("rankseg", `[data-rank="${rankBy}"]`);
-  renderLink(); tickPractice(true);
+  renderLink(); tickPractice(true); drawPast();
 }
 // The channels a pilot can take; one that somebody has is swapped.
 function seatOptions(p) {
@@ -6744,10 +6857,11 @@ document.addEventListener("click", e => {
     else if (a === "abort") stopRace("abort");
     else if (a === "setlevels") setLevels();
     else if (a === "earlier") {
-      restartAt = -Infinity; archOpen = true; roundSel = "session";
+      restartAt = -Infinity; pastOpen = true; roundSel = "session";
       if (view === "timing" && mode === "race") renderTiming(); else document.querySelector("[data-nav=race]").click();
       $("archbox")?.scrollIntoView({block: "center"}); renderLink();
     }
+    else if (a === "pastmore") { pastShow += PAST_STEP; drawPast(); tendPast(); } else if (a === "pastask" || a === "pastkeep") { pastAsk = a === "pastask"; drawPast(); } else if (a === "pastclear") clearPast();
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
     else if (a === "clock") giveTime(true);
     else if (a === "pstop") { unlockAudio(); stopSession(); }
@@ -6838,7 +6952,8 @@ document.addEventListener("click", e => {
   if ((el = d("[data-srank]"))) { if (!el.disabled) setFormat({rank: el.dataset.srank}); return; }
   if ((el = d("[data-round]"))) { roundSel = el.dataset.round === "session" ? "session" : +el.dataset.round; renderTiming(); return; }
   if ((el = d("[data-off]"))) { const n = +el.dataset.off; discardRound(n, !discarded(session().rounds.find(r => r.n === n))); return; }
-  if ((el = d("[data-arch]"))) { const dd = archived().find(x => x.key === el.dataset.arch); if (dd) download(csvName(dd), sessionCsv(dd)); return; }
+  if ((el = d("[data-past]"))) { pastSel = pastSel === el.dataset.past ? "" : el.dataset.past; return drawPast(); }
+  if ((el = d("[data-arch]"))) { const dd = pastSessions().find(x => x.key === el.dataset.arch); if (dd) download(csvName(dd), sessionCsv(dd)); return; }
   if ((el = d("[data-cstep]"))) {
     const k = el.dataset.cstep, [lo, hi, step] = k === "minLap" ? [1000, Math.min(60000, prefs.maxLap), 500] : [shortestMax(), 600000, 10000];
     prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); gogDo.add("best"); renderTiming(); return;
@@ -6882,7 +6997,7 @@ document.addEventListener("input", e => {
 document.addEventListener("toggle", e => {
   if (e.target.id === "uplogbox") upLogOpen = e.target.open;
   if (e.target.id === "detfine") detFine = e.target.open;
-  else if (e.target.id === "archbox") archOpen = e.target.open;
+  else if (e.target.id === "archbox" && pastOpen !== e.target.open) { pastOpen = e.target.open; pastShow = PAST_STEP; drawPast(); tendPast(); }
   else if (e.target.id === "fwmanual") fwManualOpen = e.target.open;
 }, true);
 document.addEventListener("submit", e => {
@@ -7274,7 +7389,7 @@ async function loop() {
     }
     prefetchSeat();
     tendPack();
-    tendAside();
+    tendAside(); tendPast();
     tendScreen();
     tickSignal();
     tickSetNav();

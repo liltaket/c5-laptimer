@@ -957,6 +957,42 @@ const TESTS = {
     // Practices leave the races their places.
     same("places", await t.js(`(() => { for (let i = 0; i < 6; i++) archiveSession({key: "p" + i, saved: i, rank: "laps", rounds: [], pilots: [], passes: [[0, 1, 1]]}); return [archived().filter(d => !d.rounds.length).length, archived().filter(d => d.rounds.length).length]; })()`), [3, 1]);
   },
+  async "earlier sessions: what the timer has saved, with the names this browser kept, and nothing of it on the board"() {
+    const i = serve("--gate"), kind = k => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=${k}`, {method: "POST"}); await until("the mock", () => kind("days").catch(() => null));
+    const t = await open("saved", {mock: i, path: "?mode=practice&quiet"}), rows = () => t.js(`[...document.querySelectorAll(".pt-open > span:nth-child(2)")].map(e => e.textContent)`), note = () => t.js(`[...document.querySelectorAll(".pt-note")].map(e => e.textContent)`);
+    const list = async n => { await until(`${n} sessions`, async () => (await rows()).length === n && !await t.js("pastBusy")); return rows(); }, fold = () => t.js(`document.querySelector("#archbox summary").click()`), anew = async k => { await kind(k); await t.js("pastFor = null"); };
+    await until("folded", () => t.js(`!!$("archbox") && !$("archbox").open`)); same("not read before", await t.js("past.recs.length"), 0); await fold();
+    same("by its starts, its rounds, a loan and a long silence", await list(6), ["1 round, R1 first", "2 rounds, R1 first", "Lent out, 10 laps", "Practice, 28 laps", "Practice, 11 laps", "4 rounds, 39 other laps, R1 first"]);
+    same("a day nobody knows", await t.js(`[...document.querySelectorAll(".pt-open > :first-child")].map(e => e.textContent === "Date unknown")`), [false, false, false, false, true, false]);
+    same("history only", await t.js("[passes.some(p => p.boot !== boot()), new Set(savedSessions(past.recs, false).map(d => d.boot)).has(boot())]"), [false, false]);
+    // One of them was flown before this page, so it has the names, a round that does not count and a lap the timer has not.
+    await t.js(`{ const d = pastSessions()[1], P = ["Ann", "Bo", "Cid", "Di"]; window.HAD = d.key; archiveSession({key: d.boot + ":7", saved: Date.now(), utcOff: null, rank: "best", rounds: [{...d.rounds[0], off: true}, d.rounds[1]], pilots: d.pilots.map((p, i) => ({...p, name: P[i], id: "p" + i, key: "p" + i})), passes: d.passes.slice(0, 5)}); drawPast(); }`);
+    same("one, not two", await list(6), ["1 round, R1 first", "1 round, Ann first", "Lent out, 10 laps", "Practice, 28 laps", "Practice, 11 laps", "4 rounds, 39 other laps, R1 first"]);
+    await t.js(`document.querySelector('[data-past="' + HAD + '"]').click()`); same("who flew it", await t.js(`[...document.querySelectorAll(".arch ol b")].map(e => e.textContent)`), ["Ann", "Bo", "Cid", "Di"]);
+    same("its CSV", await t.js(`sessionCsv(pastSessions()[1]).split("\\n").filter(l => /,Ann,/.test(l) && /T.*Z/.test(l)).length`), 3); same("laps beside the rounds too", await t.js(`sessionCsv(pastSessions()[5]).split("\\n").filter(l => /^practice/.test(l)).length`), 39);
+    // Cleared after a question. It is not shown as done before it is, and what this browser kept stays.
+    await t.js(`document.querySelector("[data-act=pastask]").click()`); same("asked", await t.js(`!!document.querySelector(".pt-ask")`), true); await t.js(`document.querySelector("[data-act=pastkeep]").click()`); same("kept", (await rows()).length, 6);
+    await t.js(`document.querySelector("[data-act=pastask]").click(); document.querySelector("[data-act=pastclear]").click()`); same("under way", await t.js(`/Clearing/.test($("past").textContent)`), true); same("this browser's own, which has no lap of the round that counts", await list(1), ["1 round"]); await t.js("pastAt = -Infinity; window.READ = past"); await until("the dongle's own word", () => t.js("past !== READ && !pastBusy")); same("not done yet", await t.js(`[past.saved.clearing, past.saved.laps, /Clearing/.test($("past").textContent), $("toast").textContent.includes("cleared")]`), [true, 0, true, false]);
+    // Not all of it, and passes that are missing.
+    await anew("part"); await until("said", async () => (await note()).includes("Not all of the timer's laps are here.")); await until("marked", async () => (await rows()).some(x => /some missing/.test(x)));
+    // So many that they come in parts, and the dongle has room for the newest only.
+    await anew("many"); await list(6); same("older ones", await t.js("past.more"), true); await t.js(`document.querySelector("[data-act=pastmore]").click()`); await list(8); same("no older ones", await t.js(`[past.more, !!document.querySelector("[data-act=pastmore]")]`), [false, false]); same("each once", await t.js("new Set(past.recs.map(x => x.at)).size === past.recs.length"), true);
+    // None to be had: this browser's own are still there, and nothing is offered.
+    for (const [k, say] of [["old", 0], ["lent", 0], ["broken", 1]]) { await anew(k); await until(k, () => t.js(`past.state === "${k === "broken" ? k : "none"}"`)); same(k, [await list(1), (await note()).length, await t.js(`!!document.querySelector("[data-act=pastask]")`)], [["1 round"], say, false]); }
+    same("no fault on the way", t.errors, []);
+  },
+  async "earlier sessions: on the timer's own page, and cleared there"() {
+    const i = serve(); await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=days`, {method: "POST"}).catch(() => null)); const t = await open("savedown", {mock: i, path: "?mode=practice&quiet"});
+    await until("folded", () => t.js(`!!$("archbox")`)); await t.js(`document.querySelector("#archbox summary").click()`); await until("read", () => t.js(`document.querySelectorAll(".pt-open").length === 6 && !pastBusy`));
+    await t.js(`document.querySelector("[data-act=pastask]").click()`); same("nothing kept here", await t.js(`document.querySelector(".pt-ask p").textContent`), "Clear the laps saved on the timer?They cannot be brought back."); await t.js(`document.querySelector("[data-act=pastclear]").click()`);
+    await until("done", () => t.js(`!past.saved?.clearing && /are cleared/.test($("toast").textContent) && !$("archbox")`)); same("no fault on the way", t.errors, []);
+  },
+  async "earlier sessions: not read during a round, and the one that goes on is not among them"() {
+    const i = serve("--gate"); await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=days`, {method: "POST"}).catch(() => null)); const t = await open("savedrace", {mock: i, path: "?mode=race&quiet"});
+    await until("the race", () => t.js("!!st?.race && online()")); await t.js(`{ const real = fetch; window.ASKED = 0; window.fetch = (u, ...a) => { if (/api.laps/.test(u)) ASKED++; return real(u, ...a); }; command("cmd=start&delay=0"); }`); await until("a round", () => t.js("inRound()"));
+    await until("no read under way", () => t.js("!pastBusy")); await t.js(`ASKED = 0; pastOpen = true; pastAt = -Infinity; roundSel = "session"; renderTiming()`); await sleep(1500); same("not now", await t.js("[inRound(), ASKED]"), [true, 0]);
+    await t.js(`stopRace()`); await until("then", () => t.js("past.recs?.length > 0"), 20000); same("this one is not earlier", await t.js("pastSessions().some(d => d.boot === boot())"), false);
+  },
   async "a reload in a long practice keeps the laps the server no longer has"() {
     const t = await open("long", {mock: serve()}); await until("the race", () => t.js("!!st.race")); const n = () => t.js("passes.filter(p => p.boot === boot() && p.seat === 0 && p.id == null).length");
     await t.js("addPasses(Array.from({length: 300}, (_, i) => ({boot: boot(), seat: 0, ms: 1 + i * 10, peak: 0}))); 0"); same("before", await n(), 300);

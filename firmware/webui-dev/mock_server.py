@@ -943,6 +943,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/modes":
             b.modes = mock_modes.Modes(parse_qs(url.query).get("kind", ["days"])[0], b.gate)
             return self.send(200, f"modes {b.modes.kind}\n", "text/plain")
+        if path == "/api/laps" and b.laps.kind != "old":
+            return self.send(*b.laps.answer("POST", self.body.decode()))
         if path == "/mock/laps":
             b.save_laps(parse_qs(url.query).get("kind", ["days"])[0])
             return self.send(200, f"laps {b.laps.kind}\n", "text/plain")

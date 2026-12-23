@@ -236,7 +236,7 @@ int main(int argc, char** argv) {
     d.link.keepLaps(d.copy);
     d.heard = strcmp(kind, "part");
     if (strcmp(kind, "broken")) d.read(d.heard ? 4000 : 14);
-    if (dongle && d.heard) d.run(60000);   // the link is quiet for a while before it asks what it has not
+    if (dongle && d.heard) d.run(70000);   // the link is quiet for a minute before it asks what it has not, and clears nothing until then
     char line[256], method[8], form[200];
     unsigned long passed;
     while (fgets(line, sizeof line, stdin)) {
