@@ -161,6 +161,8 @@ extern "C" bool tud_network_recv_cb(const uint8_t* src, uint16_t size) {
 
 namespace usbNet {
 
+Frames frames() { return {txFrames.load(), txFailed.load(), rxFrames.load()}; }
+
 size_t describe(char* out, size_t cap) {
     int n = snprintf(out, cap, "{\"up\":%s,\"rx\":%lu,\"rx_dropped\":%lu,\"tx\":%lu,\"tx_failed\":%lu,\"tx_retries\":%lu}",
                      netif.load() ? "true" : "false", (unsigned long)rxFrames.load(), (unsigned long)rxDropped.load(),

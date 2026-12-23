@@ -51,6 +51,42 @@ int main() {
     usbStuck::Watch w2;
     CHECK(w2.check(noRefill) == State::NoRefill);
 
+    // The network silent as it was once: a frame half written, 657 given up in
+    // the next two minutes, the computer's frames still coming.
+    {
+        usbStuck::Silence s;
+        uint32_t now = 33600, givenUp = 0, heard = 11700, at = 0;
+        CHECK(!s.check(now, 9596, givenUp, heard));
+        while (now < 60000 && !at) {
+            now += 20;
+            if (now % 200 == 0) ++givenUp;
+            if (now % 500 == 0) ++heard;
+            if (s.check(now, 9596, givenUp, heard)) at = now;
+        }
+        CHECK(at && at - 33600 >= usbStuck::kSilentMs && at - 33600 < 5000);
+    }
+    // Not when one gets out now and then, however slowly; nor when the
+    // computer sleeps (it sends nothing), nor when nobody asks for anything.
+    for (int how = 0; how < 3; ++how) {
+        usbStuck::Silence s;
+        uint32_t sent = 1000, givenUp = 0, heard = 1000;
+        bool silent = false;
+        for (uint32_t now = 1000; now < 600000; now += 20) {
+            if (now % 100 == 0) givenUp += how != 2;
+            if (now % 100 == 0) heard += how != 1;
+            if (how == 0 && now % 2500 == 0) ++sent;
+            silent |= s.check(now, sent, givenUp, heard);
+        }
+        CHECK(!silent);
+    }
+    // A computer that never takes a frame: a restart would not help.
+    {
+        usbStuck::Silence s;
+        bool silent = false;
+        for (uint32_t now = 1000; now < 60000; now += 20) silent |= s.check(now, 9, now / 100, now / 100);
+        CHECK(!silent);
+    }
+
     printf("test_usb_stuck: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

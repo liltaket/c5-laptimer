@@ -102,7 +102,9 @@ can start races and change the timer's seats.
   parallel load (five clients and the serial port at once) the USB
   controller's driver can still stop sending now and then; the base station
   then restarts by itself (a few seconds offline) and counts it under
-  `usb_repairs` in `/api/station`. `start` there says why it last started
+  `usb_repairs` in `/api/station`. So it does when the network has been
+  silent for 3 s while the computer keeps sending; `registers` there are the
+  controller's just before the last such restart. `start` says why it last started
   and where it last crashed, if it has. Its `unused_called` is empty, or names
   what was called of the library parts the image leaves out
   (`station/src/unused_parts.cpp`): worth a bug report.

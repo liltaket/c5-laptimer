@@ -9,11 +9,17 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 namespace usbNet {
 
 // After Network.begin(). False if the interface could not be set up.
 bool begin();
+// Frames that went out, that were given up, and from the computer.
+struct Frames {
+    uint32_t sent, givenUp, heard;
+};
+Frames frames();
 // The adapter's frame counts as a JSON object, for /api/station.
 size_t describe(char* out, size_t cap);
 
