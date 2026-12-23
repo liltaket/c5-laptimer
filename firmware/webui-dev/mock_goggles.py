@@ -34,7 +34,7 @@ class Goggles:
             if "uid" in f:
                 b = f["uid"].split(",")
                 if len(b) != 6 or not all(x.isdigit() and int(x) < 256 for x in b) or not any(int(x) for x in b):
-                    return "uid is six numbers from 0 to 255"
+                    return "a UID is six numbers from 0 to 255 with commas between"
                 pilots[p] = f["uid"]
             elif "phrase" in f:
                 if not re.fullmatch(r"([0-9a-fA-F]{2}){1,64}", f["phrase"]):
@@ -52,7 +52,7 @@ class Goggles:
             else:
                 return "give uid, phrase, forget, test or best with a pilot"
             if len(pilots) > PILOTS:
-                return "no room for more pilots"
+                return "no room for more pilots with goggles"
         if "seats" in f:
             ids, known = f["seats"].split(","), True
             if len(ids) != SEATS:

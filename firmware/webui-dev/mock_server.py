@@ -632,8 +632,13 @@ class Board:
         return out
 
 
+def rgb(v):
+    """The six digits of "#rrggbb", or of "%23rrggbb" as a form has it (webui.cpp)."""
+    return v.removeprefix("#").removeprefix("%23").lower()
+
+
 def colour(v):
-    v = v[1:] if v.startswith("#") else v
+    v = rgb(v)
     return len(v) == 6 and all(c in "0123456789abcdefABCDEF" for c in v)
 
 
@@ -672,12 +677,12 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(n) if n else b""
 
     def form(self):
-        q = parse_qs(self.body().decode(errors="replace"), keep_blank_values=True)
-        return {k: v[0] for k, v in q.items()}
-
-    def plain(self):
-        """As form.h reads one: nothing is unescaped."""
-        return dict(x.split("=", 1) for x in self.body().decode().split("&") if "=" in x)
+        """As the devices read one (firmware/src/form.h): as it came. Only the base station's web server decodes, and only
+        the content type curl sends, which the page does not."""
+        text = self.body().decode(errors="replace")
+        if self.board.gate and self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
+            return {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
+        return dict(x.split("=", 1) for x in text.split("&") if "=" in x)
 
     def sim_busy(self):
         self.send(503, json.dumps({"ok": False, "sim": True, "error": mock_sim.BUSY}))
@@ -1109,7 +1114,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(403, json.dumps({"ok": False, "error": "plug the dongle into a computer to pair"}))
             if path == "/api/pair" and not b.pair.old:
                 busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
-                why = b.pair.act(self.plain(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)
+                why = b.pair.act(self.form(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)
                 return self.ok(why is None, why or "")
             if path == "/api/goggles" and b.gate and not b.old_goggles:
                 why = b.goggles.change(self.form())
@@ -1149,11 +1154,11 @@ class Handler(BaseHTTPRequestHandler):
                 if f.get("beep", "").isdigit():
                     L["beep"] = f["beep"] != "0"
                 if colour(f.get("idle", "")):
-                    L["idle"] = "#" + f["idle"].lstrip("#").lower()
+                    L["idle"] = "#" + rgb(f["idle"])
                 for i in range(SEATS):
                     v = f.get(f"p{i + 1}", "")
                     if colour(v):
-                        L["pilot"][i] = "#" + v.lstrip("#").lower()
+                        L["pilot"][i] = "#" + rgb(v)
                 return self.ok()
             if path == "/api/leds/test":
                 return self.ok()
