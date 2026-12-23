@@ -14,17 +14,14 @@
 // function that the libraries need of a part brings the part back, and the
 // link fails on what is then there twice.
 //
-// Left out: WPA3 and "enhanced open" Wi-Fi (the hotspot is WPA2, and the
-// base station joins no network), setting up the Wi-Fi from a phone app,
-// dial-up networking (PPP), USB as a host, the USB classes other than serial
-// port, network and HID, the names of ESP-IDF's errors, the Arduino core's
-// report about the chip, and a second copy of printf.
+// Left out: WPA3 and "enhanced open" Wi-Fi (the base station has no network
+// and joins none), dial-up networking (PPP), USB as a host, the USB classes
+// other than serial port, network and HID, the names of ESP-IDF's errors, the
+// Arduino core's report about the chip, and a second copy of printf.
 #include "unused_parts.h"
 
 #include <Arduino.h>
 #include <esp_netif.h>
-#include <esp_smartconfig.h>
-#include <network_provisioning/manager.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,7 +62,7 @@ void esp_wpa3_free_sae_data(void) {}
 void owe_deinit(void) {}
 bool wpa3_hostap_auth_deinit(void) { return true; }
 void* g_wpa3_hostap_auth_api_lock = nullptr;
-void sae_clear_data(void*) {}   // of a phone that leaves the hotspot
+void sae_clear_data(void*) {}
 void sae_deinit_pt(void*) {}
 bool sae_pk_valid_password(const char*) { return false; }
 int wpa3_hostap_auth_init(void*) { refuse(__func__); return ESP_FAIL; }
@@ -87,14 +84,6 @@ int sae_prepare_commit_pt(void) { refuse(__func__); return -1; }
 int sae_process_commit(void) { refuse(__func__); return -1; }
 int sae_write_commit(void) { refuse(__func__); return -1; }
 int sae_write_confirm(void) { refuse(__func__); return -1; }
-
-// ---------- setting up the Wi-Fi from a phone app: the Arduino core listens for its events ----------
-ESP_EVENT_DEFINE_BASE(SC_EVENT);
-ESP_EVENT_DEFINE_BASE(NETWORK_PROV_EVENT);
-esp_err_t esp_smartconfig_set_type(smartconfig_type_t) { refuse(__func__); return ESP_ERR_NOT_SUPPORTED; }
-esp_err_t esp_smartconfig_start(const smartconfig_start_config_t*) { refuse(__func__); return ESP_ERR_NOT_SUPPORTED; }
-esp_err_t esp_smartconfig_stop(void) { refuse(__func__); return ESP_ERR_NOT_SUPPORTED; }
-void network_prov_mgr_deinit(void) { refuse(__func__); }
 
 // ---------- PPP (components/esp_netif and lwip, CONFIG_LWIP_PPP_SUPPORT) ----------
 int ppp_init(void) { return 0; }   // lwip_init() calls it

@@ -4,7 +4,7 @@
 - the ready-made libraries are the ones that file was read against. With
   others: read the functions it stands in for in the new ESP-IDF
   (components/wpa_supplicant, esp_netif, lwip) and TinyUSB, change it where
-  they differ, try the base station's Wi-Fi and USB, then change LIBS;
+  they differ, try lap times to goggles and USB, then change LIBS;
 - there is room left in the slot, before the page or a library fills it.
 """
 import json

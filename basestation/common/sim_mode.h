@@ -20,7 +20,6 @@
 //                   on=0: back to normal work
 //                   reset=1: the numbers start again
 //                   controller=0 or 1: without or with the controller
-//                 Over USB only, else 403, as POST /api/pair
 //   GET  /api/sim   ../README.md has the answer
 //
 // The UID is in no answer and no log. test/test_sim.cpp.

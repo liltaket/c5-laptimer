@@ -21,14 +21,13 @@
 // would wait for that.
 //
 // /api/pair:
-//   GET   {"ok":true,"usb":true,"state":"unpaired|paired|damaged","id":"1A2B3C4D" or null,"khz":2482600,
+//   GET   {"ok":true,"state":"unpaired|paired|damaged","id":"1A2B3C4D" or null,"khz":2482600,
 //          "owner":"Kim","pending":"1A2B3C4D" or null,"damaged":0,
 //          "step":"idle|finding|exchanging|row|adding|added|taking|forgetting|failed","why":null or a text,
 //          "timers":[{"id":"1A2B3C4D","name":"Back field","use":true,"borrowed":false,"kept":true,"owner":"","lent":null or {"to":"Alex","round":false,"age_s":3}}],
 //          "found":[{"id":"1A2B3C4D","rssi":-60,"state":"free|borrow|locked|mine","no":null or a text,"owner":""}],
 //          "older":false,"row":["red","blue","white","blue"] or null,"row_ms":4210,"left_s":15,
 //          "aside":null or {"id":"1A2B3C4D","left_s":300}}
-//         usb: whether this came over the cable, and a POST would be taken;
 //         row_ms: how long the timer has shown its row, for a page that blinks in
 //         step with it (kRowLeadMs in signals.h), 0 without one;
 //         older: there may be a timer near with firmware from before pairing, which
@@ -45,7 +44,7 @@
 //         did not answer before the search is "locked": its owner may have taken it back
 //         aside: the timer that waits, see do=aside. Meanwhile none is in use, and
 //         state, id and khz say so; left_s: until it is in use again by itself
-//   POST  over USB only, else 403:
+//   POST  only the computer with the cable reaches this:
 //         do=find                  look for timers, kFindMs long; one that is
 //                                  in use with its own base station may be missed
 //         do=blink&id=1A2B3C4D     that one shows a row of colours, and so does the page. Not one that
@@ -128,10 +127,9 @@ public:
     // done and kept. The end of what do=aside began.
     void updating(bool active, bool done, uint32_t nowMs);
 
-    // cable: the request came over USB, and may change something: everybody
-    // near can join the hotspot. hold: why there is no pairing now (an
+    // hold: why there is no pairing now (an
     // update), or null.
-    int api(const char* method, const char* form, bool cable, const char* hold, uint32_t nowMs, char* out, size_t cap, size_t* len);
+    int api(const char* method, const char* form, const char* hold, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
 private:
     using State = pairing::Base::State;

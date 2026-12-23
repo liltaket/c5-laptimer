@@ -5,7 +5,7 @@
 
 namespace base {
 
-int Gate::api(const char* method, const char* path, const char* form, bool usb, bool trial, bool sim, uint32_t nowMs, char* out, size_t cap, size_t* len) {
+int Gate::api(const char* method, const char* path, const char* form, bool trial, bool sim, uint32_t nowMs, char* out, size_t cap, size_t* len) {
     const auto is = [&](const char* p) { return !strcmp(path, p); };
     const bool post = !strcmp(method, "POST");
     // Without the link: neither a broken one nor a race to start, and no
@@ -20,7 +20,7 @@ int Gate::api(const char* method, const char* path, const char* form, bool usb, 
         if (updater.active()) hold = "an update is running";
         else if (updater.away(nowMs)) hold = "the timer is still in update mode";   // it refuses to forget the pair there
         else if (trial) hold = "the base station has just been updated: in half a minute";
-        return pairs.api(method, form, usb, hold, nowMs, out, cap, len);
+        return pairs.api(method, form, hold, nowMs, out, cap, len);
     }
     // Pairing has the radio: a round would start long after it was asked for.
     // Or on another timer, the one being forgotten.

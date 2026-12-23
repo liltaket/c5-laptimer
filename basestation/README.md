@@ -2,8 +2,8 @@
 
 A base station that controls the timer and collects its passes over the
 timer's 2.4 GHz LoRa radio, so the timer can stand at the gate without a
-network cable. It serves a web page with a practice and a race view on its
-own Wi-Fi, and the same page on a computer or tablet through USB.
+network cable. It serves a web page with a practice and a race view to the
+computer or tablet it is plugged into.
 
 **State:** the firmware runs on the hardware below and the link logic is
 tested on a PC. The radio link has not yet carried passes over the air: the
@@ -13,7 +13,7 @@ first test had the timer's antenna inside a metal enclosure.
 
 | Part | What |
 |---|---|
-| ESP32-S3 board, 4 MB flash | the base station (`station/`): Wi-Fi, web page, USB |
+| ESP32-S3 board, 4 MB flash | the base station (`station/`): web page over USB, lap times to goggles |
 | BETAFPV 2.4 GHz Nano receiver (ESP8285, SX1280 with amplifier) | the LoRa modem (`modem/`), on the S3's GPIO4 (RX) and GPIO5 (TX), 420000 baud; on trial, also the receiver for [flying a simulator](#flying-a-simulator) |
 
 The modem uses the same LoRa settings as the timer (`firmware/src/sx1281.cpp`):
@@ -119,9 +119,9 @@ given back.
   `do=forget` on the borrower's gives it back.
   A borrower gets the laps and rounds flown since the loan began, not those
   from before it. The owner gets all that the timer still keeps afterwards.
-- **Over USB only.** The hotspot has the same password in every base station,
-  so there `GET /api/pair` answers with `"usb":false`, and everything that
-  changes something is refused with 403: plug the dongle into a computer.
+- **Over USB only.** So is everything else here: the base station has no
+  network of its own and joins none, so only the computer it is plugged into
+  reaches it.
 - **The timer's cable is its whole network.** Whoever can open the timer's own page
   can lend it out, and remove an owner who is not kept. On a shared network
   that is everybody on it.
@@ -201,9 +201,8 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   what was called of the library parts the image leaves out
   (`station/src/unused_parts.cpp`): worth a bug report.
 - **In LiveTime or another LapRF program:** the base station answers as a
-  LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
-  its Wi-Fi (one client at a time). Its passes are the timer's, with the
-  timer's own times, every pass made since the program connected, also
+  LapRF 8-Way on TCP port 5403, at 192.168.7.1 (one client at a time). Its
+  passes are the timer's, with the timer's own times, every pass made since the program connected, also
   those the link brings late after an outage. A program that was away (its
   connection dropped, or the base station restarted) also gets the passes
   it missed, up to a minute old. Frequencies and trigger levels
@@ -215,18 +214,13 @@ Tested on a PC with the code of both ends, not on the hardware yet.
 - **On a computer, over the USB serial port:** run
   `python3 host/gate_bridge.py`, which serves the page at
   <http://localhost:8080> over the USB serial port (needs pyserial; `--port`
-  if more than one USB serial port is present). No Wi-Fi is involved. It
-  takes a POST from its own page only. To the base station all of it comes over
+  if more than one USB serial port is present). It takes a POST from its own
+  page only. To the base station all of it comes over
   USB: with `--listen 0.0.0.0:8080` everybody on the computer's network can
   pair, lend out and forget timers.
-- **On a charger or power bank:** the base station opens its own Wi-Fi
-  network, `C5-Gate-XXXX` (password `c5laptimer`, only there to stop
-  accidental joins). Any phone or tablet then opens <http://192.168.4.1>.
 
-Settings → Base station Wi-Fi chooses when the network is on: Auto (the
-default: off while a computer that is awake has the USB port, on 3 s after
-none has),
-Always, or Off (USB only). The choice is kept in the base station.
+On a charger or power bank it keeps the link to the timer and sends lap times
+to goggles, but nobody can open its page.
 
 The page is [`web/index.html`](../web/index.html), the same page the timer
 serves on its own Ethernet address: there it also shows the timer's own
@@ -359,8 +353,8 @@ length.
 
 HDZero goggles with an ExpressLRS Backpack (1.3.0 or newer) can show a pilot's
 last lap and its difference to their best, for five seconds after each pass.
-The base station sends them with its own Wi-Fi radio. It works out the laps
-itself, so no page has to be open.
+The base station sends them with its own Wi-Fi radio, which has no network. It
+works out the laps itself, so no page has to be open.
 
 Each pilot needs their goggles' UID: the six numbers on the goggles'
 Connections page, or the binding phrase, from which the base station makes
@@ -442,12 +436,10 @@ curl -d 'controller=0' http://192.168.7.1/api/sim   # no controller any more
   After more than three with less than a minute between them it gives up:
   it is back at the timer, and `refused` says so. A dongle plugged in
   again is a lap timer.
-- The base station's own Wi-Fi is off meanwhile, whatever its setting, and so
-  is its sending to goggles: they are on the sticks' band. Both come back
-  when the mode ends. Unplugging it is always a way out.
+- Nothing is sent to goggles meanwhile: they are on the sticks' band. That
+  comes back when the mode ends. Unplugging it is always a way out.
 - The receiver board has no binding mode and no Wi-Fi to fall into. If it
   restarts, it gets its order again by itself.
-- Only over USB, as pairing: a `POST` from the hotspot gets 403.
 - It is refused, with the reason in `error`, while a race or round runs or is
   about to on a timer that answers, while a timer is being paired, forgotten
   or taken back, during an update of either device, while a new firmware is
@@ -490,9 +482,8 @@ once while it turns the mode on and off, and gives the times of each change.
 
 The base station can update the timer's firmware over the gate link, so a
 timer at the gate needs no cable for it either. On the base station's page
-it is under **Settings → Timer firmware** (<http://192.168.7.1/update>, or
-`192.168.4.1/update` on its Wi-Fi, leads there). When the computer or tablet
-showing the page has internet, it looks up the newest published firmware
+it is under **Settings → Timer firmware** (<http://192.168.7.1/update> leads
+there). When the computer or tablet showing the page has internet, it looks up the newest published firmware
 on GitHub, says when the timer runs an older one (in the status panel too),
 and **Download and update** does the rest. Without internet, pick
 `update.c5u` from the timer's build
@@ -586,7 +577,7 @@ The log of the timer's last update is kept in the station's flash: after a
 restart, or a power cut mid-update, the page still shows it.
 
 The base station takes its own firmware the same way, over the connection
-the page uses (USB or its Wi-Fi), not over the gate link: Settings →
+the page uses, not over the gate link: Settings →
 Firmware → **Base station**. Each station build writes a signed
 `station/.pio/build/s3/station.c5u` (whole image, same key), and
 `ota_publish.py --station --station-notes "…"` publishes it beside the
@@ -642,15 +633,15 @@ also be uploaded and verified by hand while the station is running:
 python3 host/upload_voice.py --host http://192.168.7.1 --voice en
 ```
 
-(Or over the station's Wi-Fi at `--host http://192.168.4.1`.) The script
-uploads `firmware/webui-dev/voice-pack/voice_<voice>.{mp3,json}` via HTTP
+The script uploads
+`firmware/webui-dev/voice-pack/voice_<voice>.{mp3,json}` via HTTP
 `PUT`, reads both back with `GET` to check exact length and bytes, and
 confirms `304 Not Modified` against the returned `ETag`.
 
 ## Building and flashing
 
 ```sh
-bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles, the simulator receiver, gate_bridge.py's check of a page
+bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, lap times in goggles, the simulator receiver, gate_bridge.py's check of a page
 cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
 cd modem && pio run                 # ESP8285: the modem, which can also follow a handset
 ```
