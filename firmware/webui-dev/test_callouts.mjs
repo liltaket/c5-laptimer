@@ -292,6 +292,29 @@ const TESTS = {
     const u = await updater("older"); await u.mock("station?beside=0"); await u.t.js("stn = null"); await until("an older one", () => u.t.js("stn?.firmware && !stn.firmware.beside")); await u.press();
     await until("the timer is on trial", async () => (await u.ota()).step === "confirm", 30000); await sleep(1000); same("nothing sent meanwhile", await u.t.js("[ahead, besidePct, fwChain.beside ?? null]"), [null, null, null]); await u.both();
   },
+  async "Updated: said once the timer has answered with its new firmware for three seconds, and taken back if it does not hold"() {
+    const u = await updater("early"), only = async () => { await until("the timer's own button", () => u.t.js("!!$('fwmanualbtns').querySelector('[data-act=upget]:enabled,[data-act=upstart]:enabled')")); await u.t.js("$('fwmanualbtns').querySelector('[data-act=upget],[data-act=upstart]').click()"); };
+    const at = () => u.t.js("[ota.step, ota.timer?.on_trial]"), card = async () => (await u.hero()).replace(/\s+/g, " ").trim(); await u.mock("ota?confirm_s=9"); await only();
+    await until("the trial", async () => (await at())[0] === "confirm", 30000); same("not yet", /Finishing|Step 5/.test(await card()), true); const from = Date.now();
+    await until("said", async () => /^Firmware Updated The timer now runs 9.0.0/.test(await card())); const took = Date.now() - from; same("after three seconds", took > 2500 && took < 5500 || took, true); same("while it is on trial", await at(), ["confirm", true]);
+    same("no Cancel, and the next update waits", await u.t.js("[...$('upbtns').querySelectorAll('.btn')].map(b => [b.textContent, b.disabled])"), [["Check", true]]); same("nothing on trial in the table", /trial/.test(await u.t.js("$('upfacts').innerText")), false); same("still held", await u.t.js("updating()"), true);
+    await u.mock("ota?fail=confirm"); await until("it went back", async () => (await at())[0] === "failed"); await until("said so", async () => /Not updated The update did not hold. The timer runs (?!9.0.0)\S+\.$/.test(await card()));
+    await u.t.js("{ const o = {...ota, timer: null}; ota = o; renderUpdate(); }"); same("not known which", /The update did not hold\.$/.test(await card()), true);
+    await u.t.js("{ const o = {...ota, timer: {...ota.timer, id: ota.package.id, on_trial: true, version: '9.0.0'}}; ota = o; renderUpdate(); }"); same("the new one still on trial", /The timer tries 9.0.0/.test(await card()), true);
+    await u.mock("ota?confirm_s=5"); await until("the button again", () => u.t.js("!!document.querySelector('#upbtns [data-act=upstart]:enabled,#fwmanualbtns [data-act=upstart]:enabled')")); await u.t.js("document.querySelector('#upbtns [data-act=upstart],#fwmanualbtns [data-act=upstart]').click()");
+    await until("said again", async () => /^Firmware Updated/.test(await card()), 30000); same("before it is kept", (await at())[0], "confirm"); await until("kept", async () => (await at())[0] === "done"); await sleep(300); same("still said", /^Firmware Updated The timer now runs 9.0.0/.test(await card()), true); same("no fault in the page", u.t.errors, []);
+  },
+  async "Updated: each thing it waits for"() {
+    const u = await updater("sure"); await until("the first answers", () => u.t.js("!!ota && !!st?.link?.up && !!stn"));
+    // The page's clock and answers are given here: each step is half a second and one answer from the timer.
+    const run = (what, steps = 7) => u.t.js(`{ refreshing = otaIn = true; clearTimeout(loopT); clearTimeout(otaT); const real = performance.now; let now = real.call(performance) + 1e6; performance.now = () => now; const was = {st, ota, stn, fwChain}; sure = upSaid = null;
+      st = {...st, slots: st.slots.map(s => ({...s, on: true})), link: {...st.link, up: true, replies: 100}, timer: {...st.timer, boot: 7, receiver_stopped: false}}; ota = {...ota, active: true, step: "confirm", link: true, package: {...ota.package, id: "${NEW}", version: "9.0.0"}, timer: {id: "${NEW}", version: "9.0.0", update_mode: false, on_trial: true}};
+      const out = []; for (let k = 0; k <= ${steps}; k++) { now += 500; st.link.replies++; { ${what} } noteSure(); out.push(upEarly()); } performance.now = real; ({st, ota, stn, fwChain} = was); sure = upSaid = null; out.indexOf(true) }`);
+    const never = -1; same("all well: after 3 s", await run(""), 6);
+    for (const [k, what] of Object.entries({"another step": `ota.step = "reboot"`, "no link to the timer": "ota.link = false", "another build": `ota.timer.id = "${OLD}"`, "in update mode": "ota.timer.update_mode = true", "not told yet what it runs": "ota.timer = null", "its receiver stopped": "st.timer.receiver_stopped = true", "it does not answer": "st.link.up = false", "too few answers": "st.link.replies = 101 + (k > 3)", "it starts over and over": "st.timer.boot = k",
+      "the base station's turn is next": "fwChain = {tmFirst: true}", "the base station's image waits": "stn = {...stn, firmware: {...stn.firmware, waits: true}}"})) same(k, await run(what), never);
+    same("a break: the three seconds start again", await run("ota.link = k !== 4", 14), 11); same("it started again: from there", await run("st.timer.boot = k < 4 ? 7 : 8", 14), 10); same("the base station first, then the timer", await run("fwChain = {tmFirst: false}"), 6);
+  },
   async "a tab left open over a firmware update takes the new page"() {
     const mock = serve(), t = await open("update", {mock}); await t.js("window.before = 1; typeof openedTag === 'undefined' || openedTag"); await sleep(600);
     tags[mock] = "two"; await t.js("run = -1"); await until("the new page", async () => !await t.js("window.before").catch(() => 1), 5000);

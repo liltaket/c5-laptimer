@@ -1248,6 +1248,7 @@ async function refresh() {
     s = carry(s);
     next = s.next; st = s; gotAt = performance.now(); reading = !st.race && !raceless();
     if (online()) record();
+    noteSure();
     const back = noteRestart();
     recall();
     watchSession();
@@ -4381,7 +4382,7 @@ function pageSum(id) {
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
     case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : ""}` : battWords(p).head;
     case "link": return st?.link ? linkQuality(st.link).word : "";
-    case "update": return updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
+    case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
     case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
     default: return "";
@@ -4742,6 +4743,20 @@ function upOutcome() {
 }
 // The timer runs the base station's package for good.
 const upKept = () => { const t = ota?.timer; return !!t && t.id === ota.package?.id && !t.update_mode && !t.on_trial; };
+// The new image runs and answers: said after SURE_MS of answers from one and the same start of the timer, long before the
+// timer has kept it. What waits for it to be kept, such as the base station's restart or the next update, still does.
+const SURE_MS = 3000;
+let sure = null;        // {boot, at, replies}: since when all has been well without a break
+let upSaid = null;      // the package said to run
+function noteSure() {
+  const t = ota?.timer, n = st?.link?.replies;
+  if (ota && !["confirm", "done", "failed"].includes(ota.step)) upSaid = null;
+  if (ota?.step !== "confirm" || !ota.link || !online() || !t || t.id !== ota.package?.id || t.update_mode || receiverDown() || !boot()) sure = null;
+  else if (sure?.boot !== boot() || n < sure.replies) sure = {boot: boot(), at: performance.now(), replies: n};
+  else if (upSaid !== t.id && performance.now() - sure.at >= SURE_MS && n - sure.replies >= 3) { upSaid = t.id; renderUpdate(); }
+}
+// Said while the timer has yet to keep it, and nothing else is left to do.
+const upEarly = () => ota?.step === "confirm" && upSaid != null && upSaid === ota.package?.id && !fwChain?.tmFirst && !stBusy && !stn?.firmware?.waits;
 function saveChain(c) {
   fwChain = c; fwRest = null;
   keepWrite("fwChain", c ? JSON.stringify(c) : null, true);
@@ -4844,6 +4859,8 @@ function upHero() {
       `${upAbout(tmFirst ? tmS + stS : tmS)} left`);
   }
   if (fwChain?.beside === "waits" && !o?.active) return hero("Base station · 2 of 2", "Ready", "", "It restarts in a moment. Don't unplug it.", part(.75, true), `${upAbout(stS)} left`);
+  const updated = () => hero("Firmware", "Updated", "good", stUpToDate() || !ps ? `Both the base station and the timer now run ${upVersion(t)}.` : `The timer now runs ${upVersion(t)}.`, 1);
+  if (upEarly()) return updated();
   // 3. Timer updating (alone or step 2 of a paired update)
   if (o?.active || upBusy) {
     if (upBusy && !o?.active) {
@@ -4861,16 +4878,13 @@ function upHero() {
   if (fw?.waits) return hero("Base station", "Ready", "", "It has its new firmware and restarts into it once the timer has kept its own.");
   // 4. Recent completion or failure
   const end = upOutcome();
-  if (end && upKept() && !upNewer()) {
-    const both = stUpToDate() || !ps;
-    return hero("Firmware", "Updated", "good",
-      both ? `Both the base station and the timer now run ${upVersion(t)}.` : `The timer now runs ${upVersion(t)}.`, 1);
-  }
+  if (end && upKept() && !upNewer()) return updated();
   if (o?.resumable) return hero("Update", "Paused", "check", "Nothing is timed while the timer waits, up to a minute.",
     sd?.total ? sd.bytes / sd.total : null, sd?.total ? `${Math.floor(100 * sd.bytes / sd.total)} % sent` : "");
   if (end === "failed" && !upKept()) {
     const was = t && !t.update_mode && !t.on_trial ? upVersion(t) : "";
-    const line = !t ? "The timer keeps the firmware it had." : t.update_mode ? "The timer is going back to the firmware it had."
+    const back = upSaid === o.package?.id && (!t || t.id !== upSaid);   // said to run, and it went back
+    const line = back ? `The update did not hold.${t ? ` The timer runs ${upVersion(t)}.` : ""}` : !t ? "The timer keeps the firmware it had." : t.update_mode ? "The timer is going back to the firmware it had."
       : t.on_trial ? `The timer tries ${upVersion(t)} and keeps it once it has run a while.` : `Nothing changed: the timer runs ${was} as before.`;
     return hero("Update", o.error === "cancelled" ? "Cancelled" : "Not updated", "check", line);
   }
@@ -4937,13 +4951,13 @@ function upFacts() {
   const partInfo = part ? `${kb(part.bytes)}, ~${upSecs(upTakesS(part.bytes, q.q === 1))}` : "";
   let tmDot = "unk", tmVal = o?.link === false ? "No answer" : "Asking…", tmSub = o?.link === false ? "turn timer on" : "&nbsp;";
   if (t) {
-    tmVal = `${upVersion(t)}${t.update_mode ? " (update mode)" : t.on_trial ? " (on trial)" : ""}`;
+    tmVal = `${upVersion(t)}${t.update_mode ? " (update mode)" : t.on_trial && !upEarly() ? " (on trial)" : ""}`;
     if (fwMismatch()?.who === "timer") { tmDot = "bad"; tmSub = partInfo || "needs update"; }
     else if (tmNeedsStationFirst() && upNewer()) { tmDot = "warn"; tmSub = "update base station first"; }
-    else if (t.update_mode || t.on_trial) { tmDot = "warn"; tmSub = `build ${build(t.id)}`; }
+    else if (t.update_mode || t.on_trial && !upEarly()) { tmDot = "warn"; tmSub = `build ${build(t.id)}`; }
     else if (upNewer()) { tmDot = "warn"; tmSub = `→ ${vShort(pub.version)}${partInfo ? ` · ${partInfo}` : ""}`; }
     else if (tmTest()) { tmDot = "warn"; tmSub = `build ${build(t.id)} · unpublished`; }
-    else if (tmUpToDate()) { tmDot = ""; tmSub = `up to date`; }
+    else if (tmUpToDate() || upEarly() && t.id === pub?.id) { tmDot = ""; tmSub = `up to date`; }
     else { tmDot = ""; tmSub = `build ${build(t.id)}`; }
   }
   // Available row: makes scope (both / timer only / base station only) explicit at a glance.
@@ -5065,9 +5079,9 @@ function renderUpdate() {
   syncFwDots();
   if (!$("upcard")) return;
   const o = ota, t = o?.timer, fw = stn?.firmware, ps = pub?.station;
-  const active = !!stBusy || !!fwChain || !!o?.active || !!upBusy || besidePct != null;
+  const early = upEarly(), active = !!stBusy || !!fwChain || !!o?.active || !!upBusy || besidePct != null;
   const failed = upOutcome() === "failed" && !upKept();
-  const during = active || failed;
+  const during = active && !early || failed;
   morph($("uphero"), upHero());
   morph($("upfacts"), upFacts());
   const stp = fwStepper();
@@ -5091,6 +5105,8 @@ function renderUpdate() {
     btns = `<button class="btn dark busy" disabled><span class="t">${lbl}</span></button>`;
   } else if (fwChain?.step === "wait") {
     btns = `<button class="btn" data-act="fwcancel">Cancel</button>`;
+  } else if (early) {   // the next one waits until this one is kept
+    btns = `<button class="btn" disabled>Check</button>`;
   } else if (o?.active || upBusy?.what === "cancel") {
     const lbl = upBusy?.what === "cancel" ? "Cancelling…" : "Cancel";
     btns = `<button class="btn ${upBusy?.what === "cancel" ? "busy" : ""}" data-act="upcancel" ${upBusy || besidePct != null ? "disabled" : ""}>${lbl}</button>`;   // no answer while it takes its own image
@@ -5199,7 +5215,7 @@ function chainGo() {
 async function askOta() {
   const named = !!st?.link?.modem;
   ota = await api("/api/ota");
-  otaFailed = false; modemOld = named && !ota.modem_ok;
+  otaFailed = false; modemOld = named && !ota.modem_ok; noteSure();
 }
 // The update's state from the base station, and GitHub's newest when it is due.
 async function otaRead() {

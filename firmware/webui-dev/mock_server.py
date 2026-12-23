@@ -812,6 +812,8 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 if "fail" in q:
                     self.ota.fail_at = q["fail"] or None
+                if "confirm_s" in q:
+                    self.ota.confirm_s = float(q["confirm_s"])
                 if "link" in q:
                     self.ota.link = q["link"] != "0"
                 if "modem" in q:
