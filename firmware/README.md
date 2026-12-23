@@ -91,8 +91,9 @@ no network to prove itself on.
 
 The timer asks for an address over DHCP and answers to `<name>.local` (mDNS),
 `001.local` until a name is set in the web GUI. On a cable straight to a
-computer, with no DHCP answer within 15 seconds, it takes 192.168.4.1 and gives
-the computer an address; it stops as soon as another DHCP server answers
+computer, with no DHCP answer, it takes 192.168.4.1 and gives the computer an
+address: after 3 seconds if that computer is the only device on the cable and
+has asked twice, else after 15. It stops as soon as another DHCP server answers
 ([`src/direct_dhcp.h`](src/direct_dhcp.h)).
 
 | Where | What |

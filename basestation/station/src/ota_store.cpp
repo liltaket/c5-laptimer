@@ -1,14 +1,15 @@
 #include "ota_store.h"
 
+#include <Arduino.h>
 #include <string.h>
 
-#include "esp_partition.h"
+#include "erase_partition.h"
 #include "voice_flash.h"
 
 namespace otaStore {
 namespace {
 
-constexpr uint32_t kSector = 4096;
+constexpr uint32_t kSector = EraseAhead::kSector;
 constexpr uint32_t kDataAt = kSector;   // the package, after the header's sector
 // The 1,408 KiB spiffs partition up to where voice_store's share begins.
 constexpr uint32_t kOtaLimit = voiceFlash::kRegionStart;
@@ -48,24 +49,19 @@ bool Store::read(uint32_t at, uint8_t* out, size_t n) {
 
 bool Store::writeBegin() {
     size_ = written_ = 0;
-    erased_ = kDataAt;
     failed_ = false;
     writing_ = true;
     // The header first: a restart halfway leaves no package, not half of one.
-    return partition_ && capacity() > 0 && esp_partition_erase_range(part(partition_), 0, kSector) == ESP_OK;
+    if (!partition_ || capacity() == 0) return false;
+    ahead_.begin(part(partition_)->address, kDataAt, kOtaLimit);
+    return esp_partition_erase_range(part(partition_), 0, kSector) == ESP_OK;
 }
 
 bool Store::write(const uint8_t* p, size_t n, const char** why) {
     if (!writing_ || failed_) return *why = "upload not started", false;
     const uint32_t cap = capacity();
     if (n > cap || written_ > cap - n) return failed_ = true, *why = "the package is larger than the base station keeps", false;
-    uint32_t end = kDataAt + written_ + (uint32_t)n;
-    while (erased_ < end) {
-        if (erased_ + kSector > kOtaLimit) return failed_ = true, *why = "the package is larger than the base station keeps", false;
-        if (esp_partition_erase_range(part(partition_), erased_, kSector) != ESP_OK)
-            return failed_ = true, *why = "flash erase failed", false;
-        erased_ += kSector;
-    }
+    if (!eraseTo(part(partition_), ahead_, kDataAt + written_ + (uint32_t)n)) return failed_ = true, *why = "flash erase failed", false;
     if (esp_partition_write(part(partition_), kDataAt + written_, p, n) != ESP_OK)
         return failed_ = true, *why = "flash write failed", false;
     written_ += (uint32_t)n;
@@ -81,6 +77,7 @@ bool Store::writeFinish(const char** why) {
     memcpy(head + 4, &written_, 4);
     if (esp_partition_write(part(partition_), 0, head, sizeof head) != ESP_OK) return *why = "flash write failed", false;
     size_ = written_;
+    Serial.printf("# update package: longest flash erase %lu ms\n", (unsigned long)ahead_.longestMs());
     return true;
 }
 

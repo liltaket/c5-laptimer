@@ -1022,6 +1022,11 @@ const TESTS = {
     await pack.js("delete pack.meta.clips.minus; delete pack.meta.clips.personal_best"); same("a pack that lacks the words", await lapSaid(pack, "name time diff best", [12700, 12400], {rival: 9000}), "backup pilot_1 n_12 n_4 + chime");
     await voice.js("prefs.callouts.chime = false"); same("no chime", await lapSaid(voice, "name best", [12400, 12700]), "");
   },
+  async "the backup voice is fetched once the first laps are shown"() {
+    const t = await open("packlate"), asked = await t.js(`performance.getEntriesByType("resource").map(e => [new URL(e.name).pathname, e.startTime, e.responseEnd])`);
+    const at = asked.find(x => x[0] === "/voice/pack.json")?.[1]; same("after the first answer", at > asked.find(x => x[0] === "/api/state")[2], true); same("loaded", await t.js("!!pack"), true);
+    same("not while more laps wait", await t.js(`{ refreshing = true; clearTimeout(loopT); pack = null; packTriedAt = 0; loadingPack = behind = true; tendPack(); const was = packTriedAt; behind = false; tendPack(); [was, packTriedAt > 0]; }`), [0, true]);
+  },
   async "each lap: how the difference is counted"() {
     const t = await open("difference"); await t.tap(); await until("a second", () => t.js("performance.now() > 1500")); const said = (...x) => lapSaid(t, ...x);
     same("to the best, not the last", await said("time diff", [12400, 13000, 12700]), "chime + 12 7, plus 0 3"); same("as the times are said", await said("time diff", [12449, 12451]), "chime + 12 5, plus 0 1");
