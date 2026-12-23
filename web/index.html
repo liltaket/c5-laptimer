@@ -2024,12 +2024,13 @@ function setFormat(v) {
     fmtSent = {v: {...(fmtSent?.v || {}), ...v}, unsent: true};   // unsent: a value set back at once still goes out
     clearTimeout(fmtT); fmtT = setTimeout(sendFormat, 400);
   }
-  if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings();
+  redrawRace();
 }
+function redrawRace() { if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); }
 async function sendFormat() {
   clearTimeout(fmtT);
   const sent = fmtSent; if (!sent) return true;
-  const drop = () => { if (fmtSent !== sent) return; fmtSent = null; if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); };
+  const drop = () => { if (fmtSent !== sent) return; fmtSent = null; redrawRace(); };
   sent.unsent = false;
   return sent.way = (async () => {
     try { await command(`cmd=format&${form(sent.v)}`); } catch (e) { drop(); return false; }
@@ -3334,10 +3335,10 @@ function tickSignal() {
     const x0 = h.length ? Math.max(0, x(h[0].at)) : w;   // nothing drawn before the page started listening
     if (room != null) { g.fillStyle = color("--line-2"); g.fillRect(x0, y(room), w - x0, hgt - y(room)); }
     if (h.length > 1) {
-      g.beginPath(); h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v)));
+      const line = () => { g.beginPath(); h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v))); }; line();
       g.lineTo(x(h.at(-1).at), hgt); g.lineTo(x(h[0].at), hgt); g.closePath();
       g.globalAlpha = .14; g.fillStyle = c; g.fill(); g.globalAlpha = 1;
-      g.beginPath(); h.forEach((p, n) => n ? g.lineTo(x(p.at), y(p.v)) : g.moveTo(x(p.at), y(p.v)));
+      line();
       g.strokeStyle = c; g.lineWidth = 1.8; g.lineJoin = "round"; g.stroke();
     }
     if (t != null) {
@@ -4693,7 +4694,6 @@ const tmBytes = p => { const x = upPart(p.parts, ota?.timer?.id); return x ? PKG
 const upPart = (parts, id) => parts?.find(x => x.kind === "delta" && x.from === id) || parts?.find(x => x.kind === "full");
 const tmFits = () => !!(ota?.package && ota.timer && upPart(ota.package.parts, ota.timer.id));   // the package there has what this timer needs
 const upKnown = id => !!pub?.history?.some(h => h.id === id);   // a timer build that was published
-const stKnown = id => !!(pub?.station && (pub.station.id === id || pub.station.history?.some(h => h.id === id)));
 // The timer's version in full when the package or GitHub names its build (the timer sends 24 characters).
 const upVersion = t => vShort(pub?.history?.find(h => h.id === t.id)?.version || (ota?.package?.id === t.id ? ota.package.version : t.version));
 // Protocol versions and compatibility between the two ends.
@@ -5259,21 +5259,28 @@ async function lookPublished(manual = false) {
   tickChain();
   renderUpdate();
 }
-// The timer's package to the base station, which checks its signatures before it says yes.
-function sendPackage(file) {
-  return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest();
-    x.open("POST", "/api/ota/package");
-    x.upload.onprogress = ev => { if (ev.lengthComputable) { upBusy = {what: "upload", pct: Math.floor(100 * ev.loaded / ev.total)}; renderUpdate(); } };
-    x.onloadend = () => {
-      let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* below */ }
-      if (j?.ok) resolve(); else reject(j?.error ? Object.assign(new Error(`The base station refused it: ${j.error}`), {refused: true}) : new Error("The upload did not finish. Try again."));
-    };
-    const fd = new FormData(); fd.append("package", file, file.name || "update.c5u");
-    upBusy = {what: "upload", pct: 0}; renderUpdate();
-    x.send(fd);
-  });
+// A published package {package, bytes}, whole.
+async function getPackage(p) {
+  const r = await fetch(PUBLISHED + p.package, {cache: "no-store", signal: AbortSignal.timeout(120000)}).catch(() => { throw new Error("Could not reach GitHub. Try again, or use a file."); });
+  if (!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a few minutes.`);
+  const blob = await r.blob();
+  if (blob.size !== p.bytes) throw new Error("The download came out the wrong size. Try again.");
+  return blob;
 }
+// The timer's package to the base station, which checks its signatures before it says yes.
+async function sendPackage(file) {
+  const tell = pct => { upBusy = {what: "upload", pct}; renderUpdate(); }; tell(0);
+  const j = await postFile("/api/ota/package", "package", file, tell);
+  if (!j?.ok) throw j?.error ? Object.assign(new Error(`The base station refused it: ${j.error}`), {refused: true}) : new Error("The upload did not finish. Try again.");
+}
+// A file to the base station: its answer, or null if none came. tell: the percent sent so far.
+const postFile = (path, field, file, tell) => new Promise(done => {
+  const x = new XMLHttpRequest(), fd = new FormData(); fd.append(field, file, file.name || "update.c5u");
+  x.open("POST", path);
+  x.upload.onprogress = ev => { if (ev.lengthComputable) tell(Math.floor(100 * ev.loaded / ev.total)); };
+  x.onloadend = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* no answer */ } done(j); };
+  x.send(fd);
+});
 async function upStart() {
   upBusy = {what: "start"}; upMsg = null; renderUpdate();
   try { await api("/api/ota", "action=start"); } catch (e) {
@@ -5302,12 +5309,7 @@ async function upGet() {
   upBusy = {what: "download"}; upMsg = null; renderUpdate();
   try {
     if (!stn) await loadStation();
-    const p = tmPackage();
-    let r;
-    try { r = await fetch(PUBLISHED + p.package, {cache: "no-store", signal: AbortSignal.timeout(120000)}); } catch (e) { throw new Error("Could not reach GitHub. Try again, or use a file."); }
-    if (!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a few minutes.`);
-    const blob = await r.blob();
-    if (blob.size !== p.bytes) throw new Error("The download came out the wrong size. Try again.");
+    const blob = await getPackage(tmPackage());
     await sendPackage(new File([await cutPackage(blob, ota?.timer?.id)], "update.c5u"));
     await askOta();
     if (ota.package?.id !== pub.id) throw new Error("The base station holds another package than the one sent.");
@@ -5348,17 +5350,10 @@ async function stSend(file) {
   await stRestart(peek);
 }
 // An image to the base station, which checks it: {waits}, whether it stays there until the timer has kept its own.
-const stUpload = (file, tell) => new Promise((resolve, reject) => {
-  const x = new XMLHttpRequest();
-  x.open("POST", "/api/station/firmware");
-  x.upload.onprogress = ev => { if (ev.lengthComputable) tell(Math.floor(100 * ev.loaded / ev.total)); };
-  x.onloadend = () => {
-    let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* below */ }
-    if (j?.ok) resolve(j); else reject(new Error(j?.error ? `The base station refused it: ${j.error}. It keeps its firmware.` : "The upload did not finish. The base station keeps its firmware: try again."));
-  };
-  const fd = new FormData(); fd.append("firmware", file, file.name || "station.c5u");
-  x.send(fd);
-});
+async function stUpload(file, tell) {
+  const j = await postFile("/api/station/firmware", "firmware", file, tell); if (j?.ok) return j;
+  throw new Error(j?.error ? `The base station refused it: ${j.error}. It keeps its firmware.` : "The upload did not finish. The base station keeps its firmware: try again.");
+}
 // It restarts into the new firmware {id, version}: back when it answers with it.
 async function stRestart(peek) {
   stBusy = {what: "restart", id: peek.id, at: performance.now()}; renderUpdate();
@@ -5388,14 +5383,7 @@ function stFailed(e) {
   const c = fwChain; stBusy = null; saveChain(null);
   upMsg = {text: `${c?.tmFirst && (!ota?.timer || ota.timer.id === c.timerId) ? `The timer now runs ${c.version}. The base station was not updated: ` : ""}${e.message}`, cls: "bad"}; renderUpdate();
 }
-async function stFetch(ps) {
-  let r;
-  try { r = await fetch(PUBLISHED + ps.package, {cache: "no-store", signal: AbortSignal.timeout(120000)}); } catch (e) { throw new Error("Could not reach GitHub. Try again, or use a file."); }
-  if (!r.ok) throw new Error(`GitHub answered ${r.status}. Try again in a few minutes.`);
-  const blob = await r.blob();
-  if (blob.size !== ps.bytes) throw new Error("The download came out the wrong size. Try again.");
-  return new File([blob], "station.c5u");
-}
+const stFetch = async ps => new File([await getPackage(ps)], "station.c5u");
 // Both, the timer first: a base station that can ("beside") takes its own image while the timer checks and tries the new
 // one, and by itself restarts into it once that is kept, or drops it if not. What goes wrong here is done after the timer.
 function tickBeside() {
