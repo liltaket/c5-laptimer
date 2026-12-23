@@ -45,6 +45,7 @@ static_assert(lorapkt::kHeader + kRaceHeaderBody <= kLongestReply && lorapkt::kH
 static_assert(racelogic::kRounds <= 255, "round indexes fit a byte");
 static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
 static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
+static_assert(lorapkt::kHeader + kCommon + 1 + kSlotsPerReply * kSlotBytes == kSlotsBytes);
 static_assert(kStatusBody <= lorapkt::kMaxBody, "status fits one packet");
 static_assert(lorapkt::kHeader + kCommon + 1 + kPassesPerReply * kPassBytes <= kLongestReply &&
                   lorapkt::kHeader + kStatusBody <= kLongestReply &&
@@ -354,6 +355,14 @@ const char* refusalText(Refusal r) {
     case Refusal::Borrowed: return "it is borrowed: only its owner may";
     }
     return "for a reason this base station does not know";
+}
+
+bool asksOlder(const Poll& p) { return p.cmd == kCmdGetSlots && !p.cmdSeq; }
+void askOlder(Poll& p) {
+    p.net = kDefaultNet;
+    p.boot = 0xFFFF;   // no start of its: it confirms no passes
+    p.cmd = kCmdGetSlots;
+    p.argLen = 1;   // from seat 0
 }
 
 size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap) {
