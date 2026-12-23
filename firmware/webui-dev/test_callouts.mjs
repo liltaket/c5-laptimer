@@ -1755,6 +1755,19 @@ const TESTS = {
     same("Bo first on R2", await t.js("nameOf(peopleFor(1)[0].id)"), "Bo"); same("Anna first on R1", await t.js("nameOf(peopleFor(0)[0].id)"), "Anna"); same("everybody", await t.js("peopleFor(3).length"), 3);
     await t.fly(2, [20000, 10000]); same("a pass seats nobody", await t.seated(), ",,,,,,,"); same("called by the channel", await t.js("practiceView().rows.find(r => r.n).p.name"), "R3");
   },
+  async "people: a strong drone does not put somebody on the channels beside its own"() {
+    const t = await people("beside", "?mode=practice&quiet"), hear = (...list) => t.js(`{ const now = Math.round(timerNow()); st.air.heard = ${JSON.stringify(list)}.map(([mhz, came, ago = 0]) => ({mhz, db: 40, ago, since: now - came, also: []})); 0 }`);
+    const rows = () => t.js("practiceView().rows.map(r => [r.p.name, r.n]).sort()"), asked = seat => t.js(`{ const e = document.createElement("div"); e.innerHTML = askNames({seat: ${seat}}); [...e.querySelectorAll("[data-pick]")].map(x => x.textContent).join() }`);
+    await hear([5658, 60000]); await t.fly(0, [50000, 40000, 30000]); await t.fly(1, [49900, 40080, 29950]); same("only the one that is heard", await rows(), [["R1", 2]]);
+    await t.fly(2, [5000]); same("nor for a pass alone", await rows(), [["R1", 2]]);
+    await hear([5658, 60000], [5695, 26000]); await t.fly(1, [24000, 12000]); same("one who comes there has the laps since then", await rows(), [["R1", 2], ["R2", 1]]);
+    await hear([5658, 60000]); same("gone, and the laps stay", await rows(), [["R1", 2], ["R2", 1]]);
+    // A frequency by hand, a few MHz beside the channel, is that seat's.
+    await t.js("st.slots[2].mhz = 5738; 0"); await hear([5732, 9000]); same("a seat beside the channel", await t.js("heardNow(2)"), true);
+    // Anna went silent on R1 as somebody came on R3: asked first. Not while she is heard.
+    await t.js(`{ sit(addPerson("Anna").id, 0); addPerson("Bo"); addPerson("Cia"); 0 }`); await hear([5658, 60000], [5732, 5000]); same("still heard", (await asked(2)).includes("Anna"), false);
+    await hear([5658, 60000, 9], [5732, 5000]); same("changed channel?", (await asked(2)).split(",")[0], "Anna"); same("only asked", await t.js("nameOf(prefs.seated[0])"), "Anna");
+  },
   async "people: a heat that is set up is changed only on the Race page"() {
     const t = await people("setup", "?mode=race&quiet"), heats = () => t.js("prefs.heats.map(h => Object.entries(h).map(([s, id]) => `${nameOf(id)}@${+s + 1}`).join(' '))");
     await t.js(`{ ["Anna", "Bo"].forEach((n, i) => sit(addPerson(n).id, i)); }`); same("one heat follows Practice", await heats(), ["Anna@1 Bo@2"]);
