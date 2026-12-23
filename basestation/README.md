@@ -103,7 +103,9 @@ can start races and change the timer's seats.
   controller's driver can still stop sending now and then; the base station
   then restarts by itself (a few seconds offline) and counts it under
   `usb_repairs` in `/api/station`. `start` there says why it last started
-  and where it last crashed, if it has.
+  and where it last crashed, if it has. Its `unused_called` is empty, or names
+  what was called of the library parts the image leaves out
+  (`station/src/unused_parts.cpp`): worth a bug report.
 - **In LiveTime or another LapRF program:** the base station answers as a
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the

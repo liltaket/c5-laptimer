@@ -12,10 +12,11 @@ namespace lastStart {
 // Reads the dump. Once, at the start.
 void begin();
 // {"reason":"power on","up_s":n,"heap_low":the least memory free since,
+//  "unused_called":"" or the functions of unused_parts.h called since,
 //  "crash":null | {"task","pc","cause","trace":[...],"id":the start of the
 //  ELF id of the image that crashed, which may be an earlier one}}.
 // firmware.elf of that image and addr2line give the lines.
 size_t describe(uint32_t nowMs, char* out, size_t cap);
-constexpr size_t kDescribe = 440;
+constexpr size_t kDescribe = 600;
 
 }  // namespace lastStart
