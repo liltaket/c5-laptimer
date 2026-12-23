@@ -44,8 +44,9 @@ function rest(tim, all) {
   if (!tim.sized) { tim.sized = new ResizeObserver(() => { if (!tim.isConnected) return tim.sized.disconnect(); if (Math.abs(parseFloat(getComputedStyle(tim).width) - tim.wide) > .5) rest(tim, all); }); tim.sized.observe(tim); }
   tim.wide = parseFloat(getComputedStyle(tim).width); if (!X.n || !Y.n) return true;
   cv.width = Math.round(c * k); cv.height = Math.round(d * k); const gl = Object.assign(document.createElement("canvas"), {width: cv.width, height: cv.height}), [u, v, uw, vh] = BOX;
-  try { const draw = turner(gl, {off: all[0], light: all[1], mark: all[2], view: [u + (a + c / 2) / X.n * uw, v + (b + d / 2) / Y.n * vh, c / X.n * uw, d / Y.n * vh]}); draw({alone: true}); cv.getContext("2d").drawImage(gl, 0, 0); draw.end(); }
-  catch (e) { console.warn(e); }   // no WebGL: a lid without a logo
+  try { const draw = turner(gl, {off: all[0], light: all[1], mark: all[2], view: [u + (a + c / 2) / X.n * uw, v + (b + d / 2) / Y.n * vh, c / X.n * uw, d / Y.n * vh]}); if (!draw) return true;   // no WebGL: a lid without a logo
+    draw({alone: true}); cv.getContext("2d").drawImage(gl, 0, 0); draw.end(); }
+  catch (e) { console.warn(e); }
   return true;
 }
 async function turn(tim, [off, light, mark], ms, step) {   // step: from 0..1 of the time to what turner draws; the last is the picture as it stands
