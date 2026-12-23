@@ -331,6 +331,14 @@ const TESTS = {
     const old = await t.js(`{ const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - performance.now() - 200), n: 0, peak: 0}, age = timerNow() - p.ms; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); age < MAX_AGE_MS ? CALLED.length : "too old to tell" }`);
     same("said", old, 0);
   },
+  async "a page opened or loaded again in Signal starts"() {
+    const t = await open("signalfirst", {mock: serve(), path: "?mode=practice&quiet#signal"}), starts = async () => { await until("an answer", () => t.js("!window.old && !!st?.slots").catch(() => false)); same("a card for each channel", await t.js("document.querySelectorAll('[data-sc]').length > 0"), true); };
+    await starts(); await t.js("window.old = 1; setTimeout(() => location.reload(), 0)"); await starts(); same("no fault in the page", t.errors, []);
+  },
+  async "firmware: How it works is a list, and a dongle that does not answer is said to"() {
+    const t = await open("fwhow", {mock: serve("--gate"), path: "?quiet#update"}); await until("the page", () => t.js(`!!document.querySelector("ol.how")`)); same("a line under the other", await t.js(`(() => { const o = document.querySelector("ol.how"); for (let e = o; e; e = e.parentElement) if (e.localName === "details") e.open = true; return [...o.children].every((e, i, a) => e.checkVisibility() && (!i || e.getBoundingClientRect().top >= a[i - 1].getBoundingClientRect().bottom)); })()`), true);
+    same("no answer", /The dongle does not answer\./.test(await t.js(`(() => { const was = [ota, otaFailed]; ota = null; otaFailed = true; const h = JSON.stringify(upHero()); [ota, otaFailed] = was; return h; })()`)), true); same("no fault", t.errors, []);
+  },
   async "Update both: only the timer's part goes up, and the dongle takes its own image meanwhile"() {
     const u = await updater("both"); await u.mock("station?upload_s=5"); await u.press();
     const at = await until("the dongle's image", () => u.t.js("besidePct != null && ota.step"), 30000); same("while the timer checks and tries its own", ["verify", "reboot", "confirm"].includes(at), true);
