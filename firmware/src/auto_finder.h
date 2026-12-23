@@ -87,6 +87,7 @@ private:
     uint64_t pastUs_ = 0;         // when past_[pastAt_] began
     float older_ = 0;             // the highest from before past_
     uint64_t flatUs_ = 0;         // the last reading as high as the top
+    uint32_t nearUs_ = 0;         // how long the readings were within kNearTop of it
     float before_ = 0, after_ = 0;   // the highest long before the top, and long after it
     // The passes so far.
     float usual_ = 0;

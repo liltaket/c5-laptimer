@@ -9,7 +9,12 @@ namespace {
 constexpr float kDb = 64.0f;   // wire units per dB
 constexpr float kRise = 10 * kDb;
 constexpr float kReleaseUs = 85000;       // time constant of the level's fall
-constexpr uint64_t kShortestUs = 50000;   // shorter is no drone
+constexpr uint64_t kShortestUs = 50000;   // shorter is no drone, by the level
+// The level falls so slowly that a weak burst looks long: the readings must be
+// within kNearTop of the top for kNearUs too, all told. A weak drone that goes
+// by 30 cm away at 160 km/h takes just longer.
+constexpr float kNearTop = 6 * kDb;
+constexpr uint32_t kNearUs = 15000;
 constexpr uint64_t kBelowUs = 300000;     // this long under the end: two lobes are one hump
 // A drone that lands beside the gate ends the hump too: this much down from
 // the top for so long, and so long after it.
@@ -103,6 +108,7 @@ const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, float ot
         high_ = true;
         top_ = older_ = before_ = after_ = 0;
         topUs_ = pastUs_ = roseUs_ = tUs;
+        nearUs_ = 0;
         memset(past_, 0, sizeof past_);
         if (shape) shape->begin(tUs);
     }
@@ -127,6 +133,7 @@ const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, float ot
     } else if (tUs - flatUs_ >= kAwayUs) {
         after_ = fmaxf(after_, x);
     }
+    if (x >= top_ - kNearTop) nearUs_ += (uint32_t)dt;
     if (level_ >= top_ - kRise) belowUs_ = 0;
     else if (!belowUs_) belowUs_ = tUs;
     if (level_ >= top_ - kEased) easedUs_ = 0;
@@ -137,7 +144,7 @@ const AutoFinder::Hump* AutoFinder::sample(uint16_t wire, uint64_t tUs, float ot
     if (!ended && !landed && !steady) return nullptr;
     high_ = false;
     low_ = level_;
-    if ((!ended && !landed) || (ended && belowUs_ - roseUs_ < kShortestUs)) return nullptr;
+    if ((!ended && !landed) || nearUs_ < kNearUs || (ended && belowUs_ - roseUs_ < kShortestUs)) return nullptr;
     if (other > top_ + kLeak || other_ > top_ + kLeak) return nullptr;
     ended_ = {shape ? shape->time() : topUs_, top_,
               top_ - fmaxf(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs};
