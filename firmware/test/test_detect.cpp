@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "detect.h"
@@ -1166,7 +1167,9 @@ void calibrationOnlyTuned() {
 }  // namespace
 
 // One seat read every millisecond: signal(t) is its power over the noise, dB.
-int countedInAuto(double seconds, const std::function<double(double)>& signal) {
+// readsNothing: no reading then, as while the flash is written.
+int countedInAuto(double seconds, const std::function<double(double)>& signal,
+                  const std::function<bool(double)>& readsNothing = nullptr) {
     detect::Detector d;
     d.begin();
     d.setMode(detect::Mode::Auto);
@@ -1174,7 +1177,9 @@ int countedInAuto(double seconds, const std::function<double(double)>& signal) {
     double level = 0;
     int n = 0;
     for (uint64_t us = 0; us < (uint64_t)(seconds * 1e6); us += 1000) {
-        level += 0.3 * (10 * log10(1 + pow(10, signal(us / 1e6) / 10)) + r.gauss() - level);
+        const double db = signal(us / 1e6);
+        if (readsNothing && readsNothing(us / 1e6)) continue;
+        level += 0.3 * (10 * log10(1 + pow(10, db / 10)) + r.gauss() - level);
         laprf::PassFinder::Pass p;
         n += d.sample(0, (uint16_t)((level + 8) * 64), us, 4000, &p);
     }
@@ -1201,11 +1206,50 @@ void shortBursts() {
         }
 }
 
+// Wi-Fi beside the timer: bursts of traffic of 0.1-2 s, on the air for a part
+// of the time, 20 dB over the noise.
+std::function<double(double)> wifi(double onAir, double packetMs) {
+    struct State {
+        Random r;
+        double next = 0, end = 0, flip = 0;
+        bool on = false;
+    };
+    auto s = std::make_shared<State>();
+    return [=](double t) {
+        if (t >= s->next) {
+            s->flip = t, s->on = false;
+            s->end = t + 0.1 * pow(20, s->r.uniform());
+            s->next = s->end + 1 + 4 * s->r.uniform();
+        }
+        for (; s->flip < t; s->on = !s->on)
+            s->flip += packetMs / 1e3 * (s->on ? -log(s->r.uniform() + 1e-9) * (1 - onAir) / onAir : 0.5 + s->r.uniform());
+        return s->on && t < s->end ? 20.0 : -200.0;
+    };
+}
+
+// It is no pass, and takes none from a drone that is stronger.
+void wifiNearby() {
+    for (double onAir : {0.05, 0.1, 0.2, 0.3})
+        for (double packetMs : {1.0, 3.0}) {
+            CHECK(countedInAuto(300, wifi(onAir, packetMs)) == 0);
+            auto air = wifi(onAir, packetMs);
+            const int n = countedInAuto(60, [=](double t) {
+                const double x = 15 * (fmod(t, 6) - 3);
+                return std::max(air(t), 30 - 10 * log10(1 + x * x));
+            });
+            CHECK(n == 10);
+        }
+    // Nor with holes of 70 ms in the readings.
+    for (double onAir : {0.05, 0.1, 0.2})
+        CHECK(countedInAuto(300, wifi(onAir, 3), [](double t) { return fmod(t, 0.5) < 0.07; }) == 0);
+}
+
 int main() {
     printf("simulated passes (lap error: worst difference from the true lap time):\n");
     cleanPasses();
     noiseOnly();
     shortBursts();
+    wifiNearby();
     multipathNotch();
     lowPassTwoLobes();
     broadNoisyPeak();
