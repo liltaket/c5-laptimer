@@ -22,6 +22,7 @@
 
 #include "detect.h"
 #include "flights.h"
+#include "scan_core.h"
 #include "wide_video.h"
 
 static std::atomic<int> checks{0}, fails{0};   // from every thread
@@ -371,10 +372,77 @@ void compare(int count, int first, const char* only) {
     CHECK(sum[1].coldMissed < sum[0].coldMissed);
 }
 
+// One pilot flies, with so many seats on: it must not matter how many. The scan
+// itself, a hop and a dump 0.14 ms as on the timer.
+struct FlightRadio : scan::RadioPort {
+    const Flight* flight = nullptr;
+    int tuned = 0;
+    double us = 0;
+    Random random{1};
+    void hop(int mhz, int) override { tuned = mhz; }
+    bool measure(float* db, uint32_t* tUs) override {
+        us += 137;
+        *tUs = (uint32_t)us;
+        const size_t ms = std::min(flight->db.size() - 1, (size_t)(us / 1000));
+        const double power = tuned == channels::kMinMhz ? pow(10, flight->db[ms] / 10) : 0;
+        *db = (float)std::min(53.75, 10 * log10(power + pow(10, kNoiseDb / 10)) + random.gauss());
+        return true;
+    }
+    bool check() override { return true; }
+    int gainMax() override { return 89; }
+};
+
+Tally withSeats(unsigned seats, detect::Mode mode, int count) {
+    static thread_local detect::Detector* detector;
+    static thread_local std::vector<double>* found;
+    Tally all;
+    for (int k = 0; k < count; ++k) {
+        Random r((uint64_t)k + 1);
+        const Flight f = flights::fly(r, Options(), 5, r.in(24, 42));
+        FlightRadio radio;
+        radio.flight = &f;
+        scan::Core scanner(radio, scan::kDefaultGain, true);
+        uint16_t mhz[scan::kSlots] = {};
+        for (unsigned i = 0; i < seats; ++i) mhz[i] = (uint16_t)(channels::kMinMhz + 40 * i);
+        scanner.setFrequencies(mhz);
+        detect::Detector d;
+        d.begin();
+        d.setMode(mode);
+        if (mode == detect::Mode::Tuned) d.setPeak(0, (uint16_t)wireOf(f.gateDb));
+        std::vector<double> passes;
+        detector = &d, found = &passes;
+        scanner.onSample = [](unsigned seat, uint16_t rssi, uint32_t tUs) {
+            laprf::PassFinder::Pass p;
+            if (detector->sample(seat, (uint16_t)(rssi * 4), tUs, 4000, &p) && !seat) found->push_back(p.peakUs / 1e6);
+        };
+        for (; radio.us < f.db.size() * 1e3; radio.us += 10) scanner.cycle((uint32_t)radio.us);
+        all.add(score(passes, f));
+    }
+    return all;
+}
+
+void seatsOn(int count) {
+    const unsigned seats[4] = {8, 3, 2, 1};
+    Tally t[4][2];
+    std::vector<std::thread> threads;
+    for (int s = 0; s < 4; ++s)
+        threads.emplace_back([&t, &seats, s, count] { for (int m = 0; m < 2; ++m) t[s][m] = withSeats(seats[s], kModes[m], count); });
+    for (auto& x : threads) x.join();
+    for (int s = 0; s < 4; ++s) {
+        printf("  %u seats on:", seats[s]);
+        for (int m = 0; m < 2; ++m) {
+            printf(" %s missed %.1f %%, extra %.1f %%, lap error %.0f ms (95 %% %.0f)%s", m ? "tuned" : "auto", t[s][m].missedPct(), t[s][m].extraPct(),
+                   t[s][m].lapErr(.5), t[s][m].lapErr(.95), m ? "\n" : ";");
+            CHECK(t[s][m].missedPct() <= t[0][m].missedPct() + 3 && t[s][m].extraPct() <= t[0][m].extraPct() + 3);
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     compare(argc > 1 ? atoi(argv[1]) : 8, argc > 2 ? atoi(argv[2]) : 1, argc > 3 ? argv[3] : "");
+    if (argc < 4) seatsOn(argc > 1 ? atoi(argv[1]) : 10);
     printf("test_detect_modes: %d checks, %d failures\n", checks.load(), fails.load());
     return fails ? 1 : 0;
 }

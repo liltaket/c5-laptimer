@@ -28,6 +28,11 @@ constexpr int kFailsForErrRf = 5 * kSlots;
 // In ErrRf the radio is checked this often, and at once after a new
 // frequency list; the scan goes on when it is live again.
 constexpr uint32_t kRecheckUs = 3000000;
+// No round starts sooner than this after the one before. With all seats on a
+// round takes about as long. With fewer the readings would come closer, and
+// the filter and the pass finder, which are set for this pace, would follow
+// every fade of a drone.
+constexpr uint32_t kRoundUs = 1000;
 
 class RadioPort {
 public:
@@ -62,8 +67,8 @@ public:
     int slotGain(int slot) const;
     int gainMax() { return radio_.gainMax(); }
 
-    // One pass over the enabled slots (in State::Scan); in ErrRf the radio
-    // check when it is due.
+    // One pass over the enabled slots (in State::Scan) when it is due
+    // (kRoundUs); in ErrRf the radio check when that is.
     void cycle(uint32_t nowUs);
     // In ErrRf: checks the radio when that is due, and leaves ErrRf if it
     // works. For a caller that does not run cycle() (rest).
@@ -103,6 +108,8 @@ private:
     bool recheckNow_ = false;
     bool rechecked_ = false;   // recheckedUs_ is set
     uint32_t recheckedUs_ = 0;
+    bool begun_ = false;       // the last round, at roundUs_
+    uint32_t roundUs_ = 0;
     mp::PilotFilter filt_[kSlots];
 };
 

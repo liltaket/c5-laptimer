@@ -54,7 +54,9 @@ void Core::recheck(uint32_t nowUs) {
 
 void Core::cycle(uint32_t nowUs) {
     recheck(nowUs);
-    if (state_ != State::Scan) return;
+    if (state_ != State::Scan || (begun_ && nowUs - roundUs_ < kRoundUs)) return;
+    begun_ = true;
+    roundUs_ = nowUs;
     for (int i = 0; i < kSlots; ++i) {
         if (!(mask_ & (1u << i))) continue;
         radio_.hop(mhz_[i], slotGain(i));

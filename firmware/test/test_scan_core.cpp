@@ -39,7 +39,7 @@ struct FakeRadio : scan::RadioPort {
         tunedMhz = mhz;
     }
     bool measure(float* db, uint32_t* tUs) override {
-        clock += 110;   // about one fast hop and dump
+        clock += 130;   // about one fast hop and dump
         *tUs = clock;
         if (failMeasure) return false;
         *db = level;
@@ -59,6 +59,12 @@ struct Sample {
 std::vector<Sample> got;
 void record(unsigned slot, uint16_t rssi, uint32_t tUs) { got.push_back({slot, rssi, tUs}); }
 
+// The next round's time.
+uint32_t due() {
+    static uint32_t us = 0;
+    return us += scan::kRoundUs;
+}
+
 const uint16_t kRaceband[8] = {5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917};
 
 }  // namespace
@@ -76,7 +82,7 @@ int main() {
         FakeRadio radio;
         scan::Core core(radio, scan::kDefaultGain, true);
         CHECK(core.state() == scan::State::Idle);
-        core.cycle(0);
+        core.cycle(due());
         CHECK(radio.hops.empty());   // no frequency, no scan
         radio.useSlotLevel = true;
         for (int i = 0; i < 8; ++i) radio.slotLevel[i] = -2.8f + 4 * i;
@@ -84,7 +90,7 @@ int main() {
         core.onSample = record;
         CHECK(core.setFrequencies(kRaceband));
         CHECK(core.state() == scan::State::Scan && core.mask() == 0xFF && core.frequency(7) == 5917);
-        for (int i = 0; i < 100; ++i) core.cycle(radio.clock);
+        for (int i = 0; i < 100; ++i) core.cycle(due());
         CHECK(core.cycles == 100 && core.samples == 800 && core.failedDumps == 0);
         bool order = radio.hops.size() == 800, gains = true;
         for (size_t i = 0; order && i < radio.hops.size(); ++i) order = radio.hops[i] == 5658 + 37 * (int)(i % 8);
@@ -94,9 +100,28 @@ int main() {
         for (size_t i = 0; slots && i < got.size(); ++i) {
             slots = got[i].slot == i % 8;
             values = values && got[i].rssi == scan::Core::rssiFromDb(-2.8f + 4 * (int)(i % 8));
-            times = times && got[i].tUs == 1000 + 110 * (uint32_t)(i + 1);
+            times = times && got[i].tUs == 1000 + 130 * (uint32_t)(i + 1);
         }
         CHECK(slots && values && times);
+    }
+
+    // ---- the pace: a seat is read as often with one on as with six ----
+    for (int seats : {1, 3, 6}) {
+        FakeRadio radio;
+        scan::Core core(radio, scan::kDefaultGain, true);
+        uint16_t list[8] = {};
+        for (int i = 0; i < seats; ++i) list[i] = kRaceband[i];
+        core.setFrequencies(list);
+        got.clear();
+        core.onSample = record;
+        radio.clock = 0xFFFF0000u;   // the clock wraps on the way
+        for (const uint32_t from = radio.clock; radio.clock - from < 200000; radio.clock += 10) core.cycle(radio.clock);
+        bool pace = got.size() >= 190u * seats && got.size() <= 200u * seats;
+        for (size_t i = seats; i < got.size(); ++i) {
+            const uint32_t gap = got[i].tUs - got[i - seats].tUs;
+            pace = pace && gap >= scan::kRoundUs && gap <= scan::kRoundUs + 20;
+        }
+        CHECK(pace);
     }
 
     // ---- slots off, bad lists, all off ----
@@ -106,7 +131,7 @@ int main() {
         const uint16_t some[8] = {0, 5695, 0, 5769, 0, 0, 0, 0};
         CHECK(core.setFrequencies(some));
         CHECK(core.state() == scan::State::Scan && core.mask() == 0x0A);
-        core.cycle(0);
+        core.cycle(due());
         CHECK(radio.hops.size() == 2 && radio.hops[0] == 5695 && radio.hops[1] == 5769);
         // A frequency out of range rejects the whole list; the old one stays.
         const uint16_t low[8] = {5658, 5179, 0, 0, 0, 0, 0, 0};
@@ -118,7 +143,7 @@ int main() {
         const uint16_t none[8] = {};
         CHECK(core.setFrequencies(none) && core.state() == scan::State::Idle && core.mask() == 0);
         size_t hops = radio.hops.size();
-        core.cycle(0);
+        core.cycle(due());
         CHECK(radio.hops.size() == hops);
         CHECK(core.frequency(-1) == 0 && core.frequency(8) == 0);
     }
@@ -133,7 +158,7 @@ int main() {
         core.setSlotGain(2, 90);   // above gainMax: the shared gain
         core.setSlotGain(8, 10);   // no such slot: ignored
         CHECK(core.slotGain(0) == 30 && core.slotGain(1) == 20 && core.slotGain(2) == 30 && core.slotGain(9) == 30);
-        core.cycle(0);
+        core.cycle(due());
         CHECK(radio.hopGains.size() == 3 && radio.hopGains[0] == 30 && radio.hopGains[1] == 20 &&
               radio.hopGains[2] == 30);
         core.setSlotGain(1, -1);
@@ -141,12 +166,12 @@ int main() {
         // A new gain restarts that slot's filter: the old level does not
         // smear into readings at the new gain.
         radio.level = 0;
-        for (int i = 0; i < 20; ++i) core.cycle(0);
+        for (int i = 0; i < 20; ++i) core.cycle(due());
         got.clear();
         core.onSample = record;
         radio.level = 40;
         core.setSlotGain(0, 50);
-        core.cycle(0);
+        core.cycle(due());
         CHECK(got.size() == 3 && got[0].rssi == scan::Core::rssiFromDb(40) && got[1].rssi < got[0].rssi);
     }
 
@@ -158,13 +183,14 @@ int main() {
         core.onSample = record;
         const uint16_t two[8] = {5658, 5695, 0, 0, 0, 0, 0, 0};
         core.setFrequencies(two);
-        for (int i = 0; i < 20; ++i) core.cycle(0);
+        for (int i = 0; i < 20; ++i) core.cycle(due());
         CHECK(got.size() == 40);   // every capture, not a decimated view
         radio.failMeasure = true;
-        core.cycle(0);
+        core.cycle(due());
         CHECK(got.size() == 40 && core.failedDumps == 2 && core.state() == scan::State::Scan);
         uint32_t now = 0xFFFFFF00u;   // the clock wraps on the way
-        for (int i = 0; i < 100; ++i) core.cycle(now);
+        for (int i = 0; i < 100 && core.state() == scan::State::Scan; ++i) core.cycle(now += scan::kRoundUs);
+        core.cycle(now);
         CHECK(core.state() == scan::State::ErrRf && core.failedDumps == (uint32_t)scan::kFailsForErrRf);
         size_t hops = radio.hops.size();
         core.cycle(now);
@@ -217,13 +243,13 @@ int main() {
         scan::Core core(radio, scan::kDefaultGain, true);
         uint16_t two[8] = {5658, 5695, 0, 0, 0, 0, 0, 0};
         core.setFrequencies(two);
-        for (int i = 0; i < 20; ++i) core.cycle(0);
+        for (int i = 0; i < 20; ++i) core.cycle(due());
         got.clear();
         core.onSample = record;
         radio.level = 40;
         two[1] = 5732;
         core.setFrequencies(two);
-        core.cycle(0);
+        core.cycle(due());
         CHECK(got.size() == 2 && got[0].rssi < got[1].rssi && got[1].rssi == scan::Core::rssiFromDb(40));
     }
 
@@ -259,15 +285,15 @@ int main() {
         CHECK(!core.measureAt(5925, &db) && !core.measureAt(5100, &db) && radio.hops.size() == 1);
         const uint16_t one[8] = {0, 5800, 0, 0, 0, 0, 0, 0};
         core.setFrequencies(one);
-        core.cycle(radio.clock);
+        core.cycle(due());
         CHECK(core.measureAt(5665, &db) && got.size() == 1);
-        core.cycle(radio.clock);
+        core.cycle(due());
         CHECK(radio.tunedMhz == 5800 && got.size() == 2 && got[1].rssi == got[0].rssi);
         // Its failures do not stop the scan; a scan that has stopped is left alone.
         radio.failMeasure = true;
         for (int i = 0; i < 2 * scan::kFailsForErrRf; ++i) CHECK(!core.measureAt(5665, &db));
         CHECK(core.state() == scan::State::Scan);
-        for (int i = 0; i < scan::kFailsForErrRf; ++i) core.cycle(radio.clock);
+        for (int i = 0; i < scan::kFailsForErrRf; ++i) core.cycle(due());
         const size_t hops = radio.hops.size();
         CHECK(core.state() == scan::State::ErrRf && !core.measureAt(5665, &db) && radio.hops.size() == hops);
     }
