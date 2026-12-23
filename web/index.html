@@ -1036,7 +1036,9 @@ const TAB = Math.random().toString(36).slice(2);
 let speaker = null;         // the tab that speaks: {id, at: when it took over}, as far as this tab knows
 // Put new HTML into an element, changing only the text and attributes that differ: a panel that
 // updates several times a second then keeps its nodes, its scroll position and the tap under a finger.
+const drawn = new WeakMap();   // element: {html it was given last, is: how that then read}
 function morph(el, html) {
+  const d = drawn.get(el); if (d?.html === html && d.is === el.innerHTML) return;   // it stands there as it was left
   const t = document.createElement("template"); t.innerHTML = html;
   (function sync(a, b) {
     const an = [...a.childNodes], bn = [...b.childNodes];
@@ -1053,7 +1055,9 @@ function morph(el, html) {
     });
     for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
   })(el, t.content);
+  drawn.set(el, {html, is: el.innerHTML});
 }
+const setText = (el, t) => { if (el && el.textContent !== String(t)) el.textContent = t; };
 // Parts drawn anew lose the focused control: give focus to the one that took its place.
 function keepFocus(draw) {
   const a = document.activeElement, data = a ? [...a.attributes].filter(x => x.name.startsWith("data-")) : [];
@@ -1544,7 +1548,7 @@ function clockText() {
   const at = new Date(timerNow() + utcOff), day = at.toDateString() === new Date().toDateString() ? "" : `${at.toLocaleDateString([], {dateStyle: "medium"})} `;
   return `The timer's clock: ${day}${at.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}, from ${{ntp: "the internet", page: clockMine ? "this device" : "another device"}[st?.timer?.utc_from] || "the GPS"}.`;
 }
-const tickClock = () => { for (const e of document.querySelectorAll("[data-clock]")) { const t = clockText(); if (e.textContent !== t) e.textContent = t; } };
+const tickClock = () => { for (const e of document.querySelectorAll("[data-clock]")) setText(e, clockText()); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden) clockAt = -Infinity; });   // given with the next answer
 
 // ---------- lap times in the pilots' goggles ----------
@@ -2562,7 +2566,7 @@ function tickPanel() {
   if (view !== "timing" || mode !== "race") return;
   const S = session();
   if (prevEff && prevEff.state !== S.state) { syncRaceFlow(); return; }   // staged -> running right on the start mark
-  const put = (id, html) => { const el = $(id); if (el && el.innerHTML !== html) el.innerHTML = html; };
+  const put = (id, html) => { if ($(id)) morph($(id), html); };
   const cur = S.rounds.at(-1), v = cur && S.state !== "staged" ? roundView(cur) : null;
   if (v) { const b = v.rows.find(r => r.isFast); put("p-fast", b ? `<span class="fast">${sec(b.best)}</span><small>${esc(b.p.name)}</small>` : "–"); }
   const c = $("p-clock"); if (!c) return;
@@ -2627,9 +2631,9 @@ function fillBoard(v, rd, sess, box) {
   if (box.dataset.order !== order) { box.replaceChildren(...els); box.dataset.order = order; }
   const live = !sess && rd.start <= timerNow() && rd.end_ms == null;
   v.rows.forEach((r, i) => {
-    const el = els[i], set = (k, val) => { const c = el.querySelector(`[data-k=${k}]`); if (c.textContent !== String(val)) c.textContent = val; };
-    const sub = html => { const c = el.querySelector(".sub"); if (c.innerHTML !== html) c.innerHTML = html; };
-    el.querySelector(".pos").textContent = r.pos || "–";
+    const el = els[i], set = (k, val) => setText(el.querySelector(`[data-k=${k}]`), val);
+    const sub = html => morph(el.querySelector(".sub"), html);
+    setText(el.querySelector(".pos"), r.pos || "–");
     el.classList.toggle("lead", r.pos === 1);
     if (sess) {
       const [k, val] = v.rank === "best" ? ["Laps", r.laps || "–"] : ["Best", sec(r.best)];
@@ -2777,12 +2781,12 @@ function lapChoice(r, i, flying) {
     <div class="joins">${all.map(([x, what, then, say]) => `<button class="btn" data-join="${passId(x)}" data-say="${say}"><b>${what}</b><span class="t">${then}</span></button>`).join("")}</div>`;
 }
 function fillPilot(el, r, hit) {
-  const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => { const c = f(k); if (c && c.textContent !== String(txt)) c.textContent = txt; };
+  const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => setText(f(k), txt);
   const [dl, dlc] = deltaOf(r);
   const off = !r.p.on && (seatWay || touched.size && !racing() ? el.classList.contains("prow") ? "…" : "Setting…" : "Off");   // the timer has the channel off
   put("pos", off || (el.classList.contains("prow") ? r.pos || "–" : r.pos ? `P${r.pos}` : "")); el.classList.toggle("off", !!off); put("n", r.n); put("last", sec(r.last)); put("dl", dl); put("cur", r.cur != null ? sec1(r.cur) : "–");
   put("best", sec(r.best)); put("avg", sec(r.avg)); put("best3", r.best3 ? sec(r.best3) : "–");
-  if (f("dl")) f("dl").className = `dl t ${dlc}`;
+  if (f("dl") && f("dl").className !== `dl t ${dlc}`) f("dl").className = `dl t ${dlc}`;
   f("cur")?.classList.toggle("idle", r.cur == null); f("best")?.classList.toggle("fast", !!r.isFast);
   f("pos").classList.toggle("p1", r.pos === 1);
   const sk = `${r.at.length}|${r.best}|${r.isFast}|${r.at.out || ""}`;
@@ -2842,15 +2846,14 @@ function zoomPilot(key) {
 function tickPractice(fresh) {
   const box = $("pbody"); if (view !== "timing" || mode !== "practice" || !box) return;
   const v = practiceStats(), stopped = stoppedAt() != null;
-  $("p-time").textContent = clockParts(v.time)[0]; $("p-laps").textContent = v.total;
-  $("p-fast").innerHTML = v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(v.fast.name)}</small>` : "–";
+  setText($("p-time"), clockParts(v.time)[0]); setText($("p-laps"), v.total);
+  morph($("p-fast"), v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(v.fast.name)}</small>` : "–");
   const dot = $("p-dot"); if (dot) { dot.hidden = !v.active; dot.classList.toggle("still", stopped); }
   morph($("p-say"), `Practice ${stopped ? "stopped" : "session"}`);
   const btn = $("p-sessbtn"), stop = $("p-stop"); stop.hidden = !v.active; stop.disabled = !online(); morph(stop, stopped ? "Resume" : "Stop");
   if (btn) {
     btn.disabled = !online();
-    const lbl = v.active ? "New session" : "Start session";
-    if (btn.textContent !== lbl) btn.textContent = lbl;
+    setText(btn, v.active ? "New session" : "Start session");
   }
   morph($("p-off"), st?.slots ? [stopped && "Stopped: laps do not count until you press Resume.", offSay()].filter(Boolean).join(" ") : "");
   const wait = st?.slots ? hereNow().filter(p => p.seat == null).map(p => p.name) : [];
@@ -4372,7 +4375,7 @@ function pageSum(id) {
 }
 function tickSetNav() {
   if (view !== "settings") return;
-  document.querySelectorAll("[data-sum]").forEach(e => { const v = pageSum(e.dataset.sum); if (e.innerHTML !== v) e.innerHTML = v; });
+  document.querySelectorAll("[data-sum]").forEach(e => morph(e, pageSum(e.dataset.sum)));
   document.querySelectorAll("[data-ico]").forEach(e => morph(e, pageIcon(e.dataset.ico)));
 }
 function openPage(id) {
@@ -5665,8 +5668,10 @@ function showSec(id, smooth) {
 }
 new ResizeObserver(() => { if (pinSec && view === "settings" && performance.now() < pinSec.until) $(`s-${pinSec.id}`)?.scrollIntoView(); }).observe($("main"));
 for (const t of ["wheel", "touchstart", "keydown"]) addEventListener(t, () => { pinSec = null; }, {passive: true});
+let navIs = "";
 function navSync() {
-  const cur = view === "timing" ? mode : view;
+  const cur = view === "timing" ? mode : view, name = !st ? "" : direct() ? "Timer" : "Base station"; if (navIs === cur + name) return;
+  navIs = cur + name;
   document.querySelectorAll(".tabs [data-nav]").forEach(b => b.setAttribute("aria-current", b.dataset.nav === cur ? "page" : "false"));
   $("setlink").setAttribute("aria-current", view === "settings" ? "page" : "false");
   const on = document.querySelector(".tabs [aria-current=page]"), m = $("tabmark");
@@ -5679,9 +5684,9 @@ function navSync() {
       if (first || calm.matches) { m.offsetWidth; m.style.transition = ""; }
     }
   }
-  $("devname").textContent = !st ? "" : direct() ? "Timer" : "Base station";
+  $("devname").textContent = name;
 }
-addEventListener("resize", () => { $("tabmark").style.height = ""; navSync(); });   // a new layout: the marker jumps, it does not slide
+addEventListener("resize", () => { $("tabmark").style.height = navIs = ""; navSync(); });   // a new layout: the marker jumps, it does not slide
 const enter = () => motion($("main"), narrow.matches ? [{opacity: 0}, {opacity: 1}] : [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}], 200);   // on a phone Start is fixed inside it, and would jump
 let viewWas = null;
 function render() {
