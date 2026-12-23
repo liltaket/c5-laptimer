@@ -1,39 +1,46 @@
 // The base station as a game controller for a flight simulator
-// (common/sim_mode.h): the USB device it is then, and the way of each stick
-// packet from the receiver board's UART to the computer.
+// (common/sim_mode.h): the controller in the USB device, and the way of each
+// stick packet from the receiver board's UART to the computer.
 //
-// In this mode a HID controller takes the serial port's place in the USB
-// device; the network adapter (usb_net.h) and the page behind it stay. Which
-// one this start is follows from the RAM the last restart left, before the
-// core starts USB: the linker wraps the two calls of the core that say what
-// the device consists of (platformio.ini).
+// The controller is a HID interface beside the serial port and the network
+// adapter (usb_net.h), in the device only when that is stored: what a
+// computer sees is settled before the core starts USB, so the linker wraps
+// the core's call that starts it (platformio.ini).
 //
 // The way: the UART's interrupt stamps the frame's last byte and wakes a
 // task that does nothing else; that one has TinyUSB's task give the newest
 // report to the controller, at once or as soon as the computer has fetched
-// the one before.
+// the one before. The task has the modem's UART (Serial1) while on() is
+// true, and only then: the others use it before and after.
 #pragma once
 
 #include "sim_mode.h"
 
 namespace simUsb {
 
-// Whether this start is in simulator mode, and whom it was to follow.
+// Whether this start's USB device has the controller, and storing that for
+// the next ones. False: it could not be stored.
+bool controller();
+bool keepController(bool keep);
+// True, and whom to follow, when the last restart was to put the controller in.
+bool startedInto(sim::Choice* c);
+// From setup(), when the controller is there. False: no memory.
+bool begin();
+
+// The mode. pressedUs: when it was asked for (esp_timer_get_time()).
+void start(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs);
 bool on();
-const sim::Choice& startedWith();
+// The board is the modem again, with these settings sent to it. on() is
+// false once that is done, a few ms later, and the controller is at rest.
+void stop(const modem::Radio& radio);
 
-// In simulator mode, the rest from setup(). False: no memory.
-bool begin(int rxPin, int txPin);
 // Follows this pilot from now on; the same one again starts the counts again.
-void follow(const sim::Choice& c, const goggles::Uid& uid);
+void follow(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs);
 void resetNumbers();
-
-// The board's kInfo as it came. True when there is a new one.
-bool boardSaid(char* out, size_t cap);
-// The rest of the view, and a copy of the controller.
+// The view's part of it, and a copy of the controller.
 void look(sim::View* v, sim::Pad* pad);
 
-// Restarts into the mode.
+// Restarts, and then into the mode.
 [[noreturn]] void restartInto(const sim::Choice& c);
 
 }  // namespace simUsb

@@ -4,6 +4,8 @@
 //
 // The newest packet always wins: one report at most waits for the computer
 // to fetch the one before, and a packet that comes meanwhile replaces it.
+// The sticks never stay where they were: when none has come for kRestMs, or
+// the mode is turned off, the controller goes to rest.
 #pragma once
 
 #include <stddef.h>
@@ -24,6 +26,10 @@ struct __attribute__((packed)) Report {
 };
 extern const uint8_t kReportDescriptor[];
 extern const size_t kReportDescriptorBytes;
+// The rest: the sticks in the middle, the throttle (channel 3, as handsets
+// have it) at its bottom, and every switch off.
+constexpr unsigned kThrottle = 2;
+constexpr uint32_t kRestMs = 100;
 Report reportOf(const uint16_t channels[elrs::kControls]);
 
 // Times of one stage: how many, their mean and largest, and the 99th
@@ -60,19 +66,24 @@ struct Times {
 class Pad {
 public:
     Pad();
-    // A stick packet, whose frame's last byte came at atUs.
-    void packet(const Sticks& s, uint32_t atUs);
+    // A stick packet, whose frame's last byte came at atUs and which was on
+    // the UART for wireUs.
+    void packet(const Sticks& s, uint32_t atUs, uint32_t wireUs);
+    // To rest: at once, and when the last packet is kRestMs old.
+    void rest();
+    void tick(uint32_t nowUs);
+    // The report once more, for a computer that has just come.
+    void again() { waits_ = true; }
     // The newest report if the computer has not had it. For the one place
     // that gives reports to USB; fetched() once the computer has it, or
     // refused() if USB did not take it.
     bool take(Report* out, uint32_t nowUs);
     void refused();
-    void fetched(uint32_t nowUs);
+    bool fetched(uint32_t nowUs);   // true if it was a packet's
 
     const uint16_t* channels() const { return channels_; }
     Report report() const { return reportOf(channels_); }
-    bool any() const { return any_; }
-    uint32_t lastAtUs() const { return newest_.atUs; }
+    bool resting() const { return resting_; }
     const Times& times() const { return times_; }
     uint32_t packets() const { return packets_; }
     uint32_t replaced() const { return replaced_; }
@@ -80,13 +91,17 @@ public:
     void restart();   // all as new, for another pilot
 
 private:
+    void restChannels();
     struct Way {
         uint32_t atUs = 0, beforeUs = 0;   // at the last byte here, and the time until then
     };
     uint16_t channels_[elrs::kControls];
     Way newest_, given_;
     uint32_t givenAtUs_ = 0;
-    bool any_ = false, waits_ = false, out_ = false;   // out_: given to USB, not fetched yet
+    bool resting_ = true;
+    bool waits_ = true;    // the computer has not had the newest report: at first the rest
+    bool sticks_ = false;  // which is a packet's
+    bool out_ = false;     // a packet's was given to USB and is not fetched yet
     uint32_t packets_ = 0, replaced_ = 0;
     Times times_;
 };

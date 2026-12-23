@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../../firmware/src/form.h"
@@ -23,9 +24,6 @@ struct Said {
     const char* text;
 };
 Said stateOf(const View& v) {
-    Board b = boardOf(v.board);
-    if (b == Board::Modem) return {"wrong_firmware", "the receiver board runs the modem's firmware: flash the simulator's"};
-    if (b == Board::Other) return {"wrong_firmware", "the receiver board runs a firmware this base station does not know"};
     if (!v.answers) return {"no_receiver", "the receiver board does not answer"};
     if (v.taken && v.status.radio == Radio::Dead) return {"no_radio", "the receiver board's radio does not answer it"};
     if (!v.taken || v.status.radio == Radio::Off) return {"starting", "the receiver board starts its radio"};
@@ -76,10 +74,16 @@ bool collect(Handover* ram, Choice* out) {
 }
 
 const char* readRequest(const char* form, const goggles::Settings& pilots, Request* out) {
-    long on, reset;
+    long on, reset, controller;
     if (form::integer(form, "reset", &reset)) {
         if (reset != 1) return "reset must be 1";
         out->what = Request::Reset;
+        return nullptr;
+    }
+    if (form::integer(form, "controller", &controller)) {
+        if (controller < 0 || controller > 1) return "controller must be 1 or 0";
+        out->what = Request::Controller;
+        out->keep = controller;
         return nullptr;
     }
     if (!form::integer(form, "on", &on) || on < 0 || on > 1) return "on must be 1 or 0";
@@ -103,10 +107,9 @@ const char* readRequest(const char* form, const goggles::Settings& pilots, Reque
     return nullptr;
 }
 
-Board boardOf(const char* info) {
-    if (!*info) return Board::Unknown;
-    if (!strncmp(info, kSimName, sizeof kSimName - 1)) return Board::Sim;
-    return strncmp(info, kModemName, sizeof kModemName - 1) ? Board::Other : Board::Modem;
+bool canFollow(const char* info) {
+    constexpr size_t n = sizeof kModemName - 1;
+    return !strncmp(info, kModemName, n) && info[n] == ' ' && atoi(info + n + 1) >= (int)kFollowsFrom;
 }
 
 const char* against(const Normal& n) {
@@ -114,21 +117,22 @@ const char* against(const Normal& n) {
     if (n.roundOn) return "a round is staged or runs: stop it first";
     if (n.timerUpdate) return "the timer's update is running";
     if (n.ownUpdate) return "the base station is changing its own firmware: try again in a minute";
-    switch (n.board) {
-    case Board::Sim: return nullptr;
-    case Board::Unknown: return "the receiver board has not said yet what it runs: try again in a few seconds";
-    default: return "the receiver board does not run the simulator's firmware: flash it first";
-    }
+    return nullptr;
+}
+
+const char* against(const Normal& n, const char* board) {
+    if (const char* why = against(n)) return why;
+    if (!*board) return "the receiver board has not said yet what it runs: try again in a few seconds";
+    return canFollow(board) ? nullptr : "the receiver board's firmware is too old to follow a handset: flash it first";
 }
 
 size_t describe(const View& v, const Pad& pad, char* out, size_t cap) {
     Out o{out, cap};
-    Board b = boardOf(v.board);
-    o.add("{\"on\":%s,\"restarting\":%s,\"refused\":", v.on ? "true" : "false", v.restarting ? "true" : "false");
+    o.add("{\"on\":%s,\"controller\":%s,\"restarting\":%s,\"refused\":", v.on ? "true" : "false",
+          v.controller ? "true" : "false", v.restarting ? "true" : "false");
     if (v.refused) o.add("\"%s\"", v.refused);
     else o.add("null");
-    o.add(",\"receiver\":{\"firmware\":\"%s\",\"runs\":\"%s\"}", v.board,
-          b == Board::Sim ? "simulator" : b == Board::Modem ? "modem" : "unknown");
+    o.add(",\"receiver\":{\"firmware\":\"%s\",\"can_follow\":%s}", v.board, canFollow(v.board) ? "true" : "false");
     if (!v.on) {
         o.add("}");
         return o.at;
@@ -136,17 +140,14 @@ size_t describe(const View& v, const Pad& pad, char* out, size_t cap) {
 
     Said said = stateOf(v);
     const elrs::Rate* rate = elrs::rateNumbered(v.choice.rate);
-    uint32_t ageMs = (v.nowUs - pad.lastAtUs()) / 1000;
-    bool following = v.answers && v.taken && v.status.radio == Radio::On && v.status.state == elrs::State::Following;
     o.add(",\"pilot\":\"%s\",\"rate\":\"%s\",\"state\":\"%s\",\"text\":\"%s\",\"usb\":%s,", v.choice.pilot,
           rate ? rate->name : "", said.state, said.text, v.usb ? "true" : "false");
-    if (pad.any()) {
-        o.add("\"holding\":%s,\"channels\":[", !following || ageMs >= kHoldingMs ? "true" : "false");
-        for (unsigned i = 0; i < elrs::kControls; ++i) o.add("%s%u", i ? "," : "", pad.channels()[i]);
-        o.add("],");
-    } else {
-        o.add("\"holding\":false,\"channels\":null,");
-    }
+    o.add("\"resting\":%s,\"channels\":[", pad.resting() ? "true" : "false");
+    for (unsigned i = 0; i < elrs::kControls; ++i) o.add("%s%u", i ? "," : "", pad.channels()[i]);
+    o.add("],\"first_us\":");
+    if (v.firstUs) o.add("%lu,", (unsigned long)v.firstUs);
+    else o.add("null,");
+    o.add("\"uart\":{\"baud\":%lu,\"broken\":%lu},", (unsigned long)v.baud, (unsigned long)v.broken);
     if (v.answers && v.taken && rate) {
         const elrs::Rate* other = elrs::rateNumbered(v.status.otherRate);
         o.add("\"handset\":{\"switches\":\"%s\",\"silent_every\":%u,\"ppm\":%d,\"other_rate\":", v.status.switches ? "hybrid" : "wide",

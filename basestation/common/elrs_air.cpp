@@ -23,6 +23,19 @@ struct Nearest {
 };
 constexpr Nearest kNearest;
 
+// The check, half a byte at a time: a receiver waits for it with each packet.
+struct CheckSteps {
+    uint16_t of[16];
+    constexpr CheckSteps() : of() {
+        for (unsigned v = 0; v < 16; ++v) {
+            unsigned crc = v << 10;
+            for (int k = 0; k < 4; ++k) crc = crc & 0x2000 ? (crc << 1) ^ 0x2E57 : crc << 1;
+            of[v] = (uint16_t)(crc & 0x3FFF);
+        }
+    }
+};
+constexpr CheckSteps kCheckSteps;
+
 }  // namespace
 
 const Rate* rateNumbered(uint8_t number) {
@@ -63,7 +76,7 @@ uint16_t checkOf(const uint8_t packet[kPacket], uint16_t checkStart, uint8_t cou
     uint16_t crc = (checkStart ^ (typeOf(packet) == kSyncPacket ? 0 : counter)) & 0x3FFF;
     for (unsigned i = 0; i < kPacket - 1; ++i) {
         crc ^= (uint16_t)((i ? packet[i] : packet[i] & 3) << 6);   // its own six bits count as zeros
-        for (int k = 0; k < 8; ++k) crc = (uint16_t)((crc & 0x2000 ? (crc << 1) ^ 0x2E57 : crc << 1) & 0x3FFF);
+        for (int k = 0; k < 2; ++k) crc = (uint16_t)(((crc << 4) & 0x3FFF) ^ kCheckSteps.of[crc >> 10]);
     }
     return crc;
 }

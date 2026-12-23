@@ -3,8 +3,9 @@
 # the timer's own gate link code, the modem's UART frames, its own update,
 # lap times for goggles, when the Wi-Fi is on, how a stuck USB endpoint
 # looks, and the simulator receiver: its radio protocol against the vectors
-# in elrs_vectors/, its clock, and the game controller. Warnings are errors;
-# address and undefined-behaviour sanitizers on.
+# in elrs_vectors/, its clock, the game controller, and the receiver board's
+# whole program on a virtual board. Warnings are errors; address and
+# undefined-behaviour sanitizers on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=.pio/test
@@ -35,10 +36,13 @@ flags=(-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno
 "$CXX" "${flags[@]}" common/usb_stuck.cpp test/test_usb_stuck.cpp -o "$out/test_usb_stuck"
 "$CXX" "${flags[@]}" common/voice_flash.cpp test/test_voice_store.cpp -o "$out/test_voice_store"
 "$CXX" "${flags[@]}" common/elrs_air.cpp common/elrs_follow.cpp test/test_elrs.cpp -o "$out/test_elrs"
-"$CXX" "${flags[@]}" common/sim_mode.cpp common/sim_pad.cpp common/sim_frame.cpp common/elrs_air.cpp common/modem_frame.cpp \
+"$CXX" "${flags[@]}" common/sim_mode.cpp common/sim_pad.cpp common/sim_frame.cpp common/sim_talk.cpp common/elrs_air.cpp common/modem_frame.cpp \
     common/goggles.cpp common/base_link.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp ../firmware/src/lora_air.cpp \
     ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp test/test_sim.cpp -o "$out/test_sim"
+"$CXX" "${flags[@]}" -I test/fake_receiver test/fake_receiver/program_begin.cpp modem/src/main.cpp modem/src/follow_mode.cpp modem/src/sx1280_rx.cpp \
+    test/fake_receiver/program_end.cpp test/fake_receiver/receiver_board.cpp common/modem_frame.cpp common/sim_frame.cpp common/sim_talk.cpp \
+    common/elrs_air.cpp common/elrs_follow.cpp ../firmware/src/lora_air.cpp test/test_receiver.cpp -o "$out/test_receiver"
 "$out/test_modem_frame"
 "$out/test_base_link"
 "$out/test_ota_link"
@@ -49,3 +53,4 @@ flags=(-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno
 "$out/test_voice_store"
 "$out/test_elrs"
 "$out/test_sim"
+"$out/test_receiver"

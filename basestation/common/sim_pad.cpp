@@ -73,42 +73,60 @@ uint32_t Delays::percentile99() const {
     return top < max_ ? top : max_;
 }
 
-Pad::Pad() {   // until the first packet: sticks in the middle, switches off
-    for (unsigned i = 0; i < elrs::kControls; ++i) channels_[i] = i < elrs::kSticks ? kMiddle : kSwitchLow;
+Pad::Pad() { restChannels(); }
+
+void Pad::restChannels() {
+    for (unsigned i = 0; i < elrs::kControls; ++i)
+        channels_[i] = i == kThrottle ? kLow : i < elrs::kSticks ? kMiddle : kSwitchLow;
 }
 
-void Pad::packet(const Sticks& s, uint32_t atUs) {
+void Pad::packet(const Sticks& s, uint32_t atUs, uint32_t wireUs) {
     elrs::readSticks(s.content, s.counter, s.switches, channels_);
-    if (waits_) ++replaced_;
+    if (waits_ && sticks_) ++replaced_;
     newest_.atUs = atUs;
-    newest_.beforeUs = s.heldUs + wireUs(kSticksFrame);
-    any_ = waits_ = true;
+    newest_.beforeUs = s.heldUs + wireUs;
+    resting_ = false;
+    waits_ = sticks_ = true;
     ++packets_;
     times_.held.add(s.heldUs);
-    times_.wire.add(wireUs(kSticksFrame));
+    times_.wire.add(wireUs);
+}
+
+void Pad::rest() {
+    if (resting_) return;
+    restChannels();
+    resting_ = waits_ = true;
+    sticks_ = false;
+}
+
+void Pad::tick(uint32_t nowUs) {
+    if (!resting_ && nowUs - newest_.atUs >= kRestMs * 1000) rest();
 }
 
 bool Pad::take(Report* out, uint32_t nowUs) {
     if (!waits_) return false;
     *out = report();
     waits_ = false;
+    out_ = sticks_;
+    sticks_ = false;
     given_ = newest_;
     givenAtUs_ = nowUs;
-    out_ = true;
     return true;
 }
 
 void Pad::refused() {
     waits_ = true;
+    sticks_ = out_ && !resting_;   // it may have gone to rest meanwhile
     out_ = false;
 }
 
-void Pad::fetched(uint32_t nowUs) {
-    if (!out_) return;
+bool Pad::fetched(uint32_t nowUs) {
+    if (!out_) return false;
     out_ = false;
     times_.toUsb.add(givenAtUs_ - given_.atUs);
     times_.toComputer.add(nowUs - givenAtUs_);
     times_.total.add(given_.beforeUs + (nowUs - given_.atUs));
+    return true;
 }
 
 // In place, both: a temporary of over 2 KB would be on the caller's stack.

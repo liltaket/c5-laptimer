@@ -11,6 +11,9 @@
 //   reports 200 (GHWCFG3), and it gives the serial port's notification
 //   endpoint (IN 5) FIFO 5, which the S3 does not have: its size register
 //   is FIFO 1's. The FIFOs are laid out again once the endpoints open.
+//   With the simulator's controller (sim_usb.h) there is one endpoint more
+//   than it takes, so the notification endpoint, which never sends
+//   anything, is opened here without it.
 // - Even so an endpoint is still seen stuck now and then (common/usb_stuck.h):
 //   poll() turns a missing interrupt back on, and restarts the base station
 //   when packets were lost or the computer stopped seeing it. The restarts

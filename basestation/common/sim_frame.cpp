@@ -22,6 +22,23 @@ bool decodeFollow(const uint8_t* data, size_t n, Follow* out) {
     return true;
 }
 
+size_t encodeSpeed(uint32_t baud, uint8_t* out) {
+    for (unsigned b = 0; b < kSpeedBytes; ++b) out[b] = (uint8_t)(baud >> (8 * b));
+    return kSpeedBytes;
+}
+
+bool decodeSpeed(const uint8_t* data, size_t n, uint32_t* out) {
+    if (n != kSpeedBytes) return false;
+    uint32_t baud = 0;
+    for (unsigned b = 0; b < kSpeedBytes; ++b) baud |= (uint32_t)data[b] << (8 * b);
+    for (uint32_t s : kSpeeds)
+        if (s == baud) {
+            *out = baud;
+            return true;
+        }
+    return false;
+}
+
 size_t encodeSticks(const Sticks& s, uint8_t* out) {
     memcpy(out, s.content, sizeof s.content);
     out[5] = (uint8_t)((out[5] & ~kHybridBit) | (s.switches ? kHybridBit : 0));

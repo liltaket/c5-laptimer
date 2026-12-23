@@ -9,6 +9,7 @@
 #include <type_traits>
 
 #include "sim_mode.h"
+#include "sim_talk.h"
 
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -71,7 +72,136 @@ static void testFrames() {
         elrs::readSticks(b.content, b.counter, b.switches, cb);
         CHECK(!memcmp(ca, cb, sizeof ca));
     }
-    CHECK(sim::wireUs(sim::kSticksFrame) == 285);
+    CHECK(sim::wireUs(sim::kSticksFrame, modem::kBaud) == 285 && sim::wireUs(sim::kSticksFrame, sim::kFastBaud) == 60);
+
+    for (uint32_t baud : sim::kSpeeds) {
+        uint32_t got = 0;
+        CHECK(sim::encodeSpeed(baud, d) == sim::kSpeedBytes && sim::decodeSpeed(d, sim::kSpeedBytes, &got) && got == baud);
+        CHECK(!sim::decodeSpeed(d, sim::kSpeedBytes - 1, &got));
+        for (int bit = 0; bit < 32; ++bit) {
+            d[bit / 8] ^= (uint8_t)(1 << bit % 8);
+            CHECK(!sim::decodeSpeed(d, sim::kSpeedBytes, &got));
+            d[bit / 8] ^= (uint8_t)(1 << bit % 8);
+        }
+    }
+}
+
+// What the talk writes, as "type@baud " for each frame, and its speeds.
+struct Wire : sim::Talk::Line {
+    std::string said;
+    uint32_t baud = modem::kBaud;
+    uint8_t last[32] = {};
+    modem::Parser parser;
+    void write(const uint8_t* frame, size_t n) override {
+        for (size_t i = 0; i < n; ++i)
+            if (parser.feed(frame[i], 0)) {
+                char t[24];
+                snprintf(t, sizeof t, "%02x@%u ", parser.type(), baud / 1000);
+                said += t;
+                memcpy(last, parser.data(), parser.size() < sizeof last ? parser.size() : sizeof last);
+            }
+    }
+    void speed(uint32_t b) override { baud = b; }
+    std::string take() {
+        std::string s = said;
+        said.clear();
+        return s;
+    }
+};
+
+static void testTalk() {
+    Wire w;
+    sim::Talk talk(w);
+    uint8_t speed[sim::kSpeedBytes], status[sim::kStatusBytes];
+    sim::encodeSpeed(sim::kFastBaud, speed);
+    sim::Follow f;
+    f.id = 5, f.rate = 29;
+    sim::Status s;
+    s.id = 5;
+    sim::encodeStatus(s, status);
+    auto echo = [&](uint32_t ms) { talk.heard(sim::kSpeedIs, speed, sizeof speed, ms); };
+    auto taken = [&](uint32_t ms) { talk.heard(sim::kStatus, status, sizeof status, ms); };
+
+    // A board that answers: the order and the speed at once, then only the
+    // speed again to keep it.
+    uint32_t t = 0xFFFFFFFFu - 150;   // the clock wraps
+    talk.begin(f, t);
+    CHECK(w.take() == "10@420 12@420 " && w.baud == sim::kFastBaud && !talk.taken());
+    echo(t + 20), taken(t + 20);
+    CHECK(talk.taken() && talk.baud() == sim::kFastBaud);
+    unsigned kept = 0;
+    for (uint32_t ms = 20; ms < 5000; ms += 10) {
+        if (ms % 200 == 0) taken(t + ms);
+        talk.tick(t + ms);
+        std::string said = w.take();
+        CHECK(said.empty() || said == "12@2000 ");
+        kept += !said.empty();
+    }
+    CHECK(kept == 49 && w.baud == sim::kFastBaud);
+    // Another pilot: at the speed there is, again until a status names it.
+    t += 5000;
+    f.id = 6;
+    talk.order(f, t);
+    CHECK(w.take() == "10@2000 " && !talk.taken() && w.last[0] == 6);
+    taken(t + 5);
+    CHECK(!talk.taken());
+    talk.tick(t + 100);
+    CHECK(w.take().find("10@2000 ") != std::string::npos);
+    s.id = 6;
+    sim::encodeStatus(s, status);
+    taken(t + 110);
+    CHECK(talk.taken());
+    // It restarts: silent at the new speed, so all from the start at the old.
+    for (uint32_t ms = 120; ms < 600; ms += 10) talk.tick(t + ms);
+    CHECK(talk.baud() == sim::kFastBaud && talk.taken());
+    w.take();
+    talk.tick(t + 610);
+    CHECK(w.take() == "10@420 12@420 " && !talk.taken());
+    echo(t + 630), taken(t + 630);
+    // Off: the modem's settings at the speed there is, then the old one.
+    talk.end(modem::Radio());
+    CHECK(w.take() == "03@2000 " && w.baud == modem::kBaud && !talk.taken());
+
+    // One that knows no other speed is flown at modem::kBaud.
+    t += 10000;
+    talk.begin(f, t);
+    std::string all;
+    for (uint32_t ms = 0; ms < 1000; ms += 5) {
+        if (w.baud == modem::kBaud) taken(t + ms);
+        talk.tick(t + ms);
+    }
+    all = w.take();
+    CHECK(w.baud == modem::kBaud && talk.taken());
+    unsigned asked = 0;
+    for (size_t at = 0; (at = all.find("12@420", at)) != std::string::npos; ++at) ++asked;
+    CHECK(asked == sim::kSpeedTries && all.find("@2000") == std::string::npos);
+    // The board says that it has started: the order at once again.
+    talk.heard(modem::kInfo, nullptr, 0, t + 1000);
+    CHECK(!talk.taken());
+    talk.tick(t + 1000);
+    CHECK(w.take().substr(0, 7) == "10@420 ");
+
+    // Frames that come in broken at the faster speed end it, and for good;
+    // a few now and then do not.
+    t += 10000;
+    talk.begin(f, t);
+    echo(t + 10), taken(t + 10);
+    uint32_t bad = 1000;   // from before
+    for (uint32_t ms = 10; ms < 20000; ms += 10) {
+        if (ms % 200 == 0) ++bad, taken(t + ms);
+        talk.broken(bad, t + ms);
+        talk.tick(t + ms);
+    }
+    CHECK(talk.baud() == sim::kFastBaud);
+    w.take();
+    t += 20000;
+    for (uint32_t ms = 0; ms < 200 && talk.baud() != modem::kBaud; ms += 10) talk.broken(++bad, t + ms);
+    CHECK(talk.baud() == modem::kBaud && w.take() == "12@2000 " && w.baud == modem::kBaud && talk.taken());
+    sim::encodeSpeed(modem::kBaud, speed);
+    echo(t + 200);
+    f.id = 7;
+    talk.order(f, t + 210);
+    CHECK(w.take() == "10@420 ");
 }
 
 static void testReport() {
@@ -118,30 +248,39 @@ static bool sameTimes(const sim::Pad& a, const sim::Pad& b) {
     return !memcmp(&a.times(), &b.times(), sizeof(sim::Times));
 }
 
+// The sticks in the middle, the throttle at its bottom, every switch off.
+static bool atRest(const sim::Report& r) {
+    bool ok = r.axis[2] == 0 && r.buttons == 0;
+    for (int i : {0, 1, 3}) ok = ok && r.axis[i] > 32700 && r.axis[i] < 32850;
+    for (int i = 4; i < 8; ++i) ok = ok && r.axis[i] < 1000;
+    return ok;
+}
+
 static void testPad() {
     sim::Pad pad;
     sim::Report r;
-    CHECK(!pad.any() && !pad.take(&r, 0));
-    // Before the first packet: sticks in the middle, all switches off.
-    CHECK(pad.report().axis[0] == pad.report().axis[3] && pad.report().axis[0] > 32700 && pad.report().buttons == 0);
+    // Before the first packet it rests, and says so once: that is no packet.
+    CHECK(pad.resting() && pad.take(&r, 0) && atRest(r) && !pad.take(&r, 0) && !pad.fetched(10));
+    pad.again();   // another computer
+    CHECK(pad.take(&r, 0) && atRest(r));
 
     const uint32_t t = 0xFFFFFFFFu - 1000;   // the clock wraps
-    pad.packet(sticks(1), t);
-    CHECK(pad.any() && pad.lastAtUs() == t);
+    pad.packet(sticks(1), t, 285);
+    CHECK(!pad.resting());
     CHECK(pad.take(&r, t + 50) && r.axis[0] == 0 && r.buttons == 1);
     CHECK(!pad.take(&r, t + 60));   // once
     // Two more before the computer fetched it: only the newest goes out.
-    pad.packet(sticks(1), t + 2000);
-    pad.packet(sticks(0), t + 4000);
-    pad.fetched(t + 4100);
+    pad.packet(sticks(1), t + 2000, 285);
+    pad.packet(sticks(0), t + 4000, 285);
+    CHECK(pad.fetched(t + 4100));
     CHECK(pad.replaced() == 1 && pad.take(&r, t + 4110) && r.buttons == 0);
     pad.fetched(t + 4400);
-    pad.fetched(t + 9000);   // of nothing
+    CHECK(!pad.fetched(t + 9000));   // of nothing
     CHECK(pad.packets() == 3 && pad.times().held.count() == 3 && pad.times().total.count() == 2);
     CHECK(pad.times().toUsb.largest() == 110 && pad.times().toUsb.mean() == 80);
     CHECK(pad.times().toComputer.largest() == 4050 && pad.times().total.largest() == 100 + 285 + 4100);
     // USB did not take it: it waits on, and a newer one still replaces it.
-    pad.packet(sticks(1), t + 10000);
+    pad.packet(sticks(1), t + 10000, 285);
     CHECK(pad.take(&r, t + 10010));
     pad.refused();
     pad.fetched(t + 10020);
@@ -150,24 +289,43 @@ static void testPad() {
     // New numbers: the report on its way is not in them, the sticks stay.
     pad.resetTimes();
     pad.fetched(t + 10040);
-    CHECK(pad.times().total.count() == 0 && pad.packets() == 0 && pad.replaced() == 0 && pad.any() && pad.report().buttons == 1);
+    CHECK(pad.times().total.count() == 0 && pad.packets() == 0 && pad.replaced() == 0 && !pad.resting() && pad.report().buttons == 1);
+    // No packet for a while, and then for too long: to rest, once.
+    pad.tick(t + 10000 + sim::kRestMs * 1000 - 1);
+    CHECK(!pad.resting() && !pad.take(&r, t + 109000));
+    pad.tick(t + 10000 + sim::kRestMs * 1000);
+    CHECK(pad.resting() && atRest(pad.report()) && pad.take(&r, t + 110010) && atRest(r));
+    CHECK(!pad.fetched(t + 110020));
+    pad.tick(t + 300000);
+    pad.rest();
+    CHECK(!pad.take(&r, t + 300010) && pad.times().total.count() == 0);
+    // It ends the wait of a packet's report, which is then no lost packet.
+    pad.packet(sticks(1), t + 400000, 285);
+    pad.rest();
+    CHECK(pad.take(&r, t + 400010) && atRest(r) && !pad.fetched(t + 400020));
+    // The next packet flies on, also when the rest was not fetched yet.
+    pad.packet(sticks(1), t + 500000, 285);
+    pad.rest();
+    pad.packet(sticks(1), t + 502000, 285);
+    CHECK(pad.replaced() == 0 && pad.take(&r, t + 502010) && r.buttons == 1 && pad.fetched(t + 502020));
+    pad.resetTimes();
     const sim::Pad fresh;
     CHECK(sameTimes(pad, fresh));
 
     // Another pilot, with one report on its way and one waiting: all as new.
-    pad.packet(sticks(1), t + 12000);
+    pad.packet(sticks(1), t + 12000, 285);
     CHECK(pad.take(&r, t + 12010));
     pad.fetched(t + 12300);
-    pad.packet(sticks(1), t + 14000);
+    pad.packet(sticks(1), t + 14000, 285);
     CHECK(pad.take(&r, t + 14010));
-    pad.packet(sticks(1), t + 16000);
-    pad.packet(sticks(1), t + 18000);
+    pad.packet(sticks(1), t + 16000, 285);
+    pad.packet(sticks(1), t + 18000, 285);
     CHECK(pad.replaced() == 1 && !sameTimes(pad, fresh));
     pad.restart();
-    CHECK(!pad.any() && pad.lastAtUs() == 0 && pad.packets() == 0 && pad.replaced() == 0);
+    CHECK(pad.resting() && pad.packets() == 0 && pad.replaced() == 0);
     CHECK(!memcmp(pad.channels(), fresh.channels(), elrs::kControls * sizeof *fresh.channels()));
     pad.fetched(t + 18100);
-    CHECK(!pad.take(&r, t + 18110) && sameTimes(pad, fresh));
+    CHECK(pad.take(&r, t + 18110) && atRest(r) && sameTimes(pad, fresh));
 }
 
 static void testDelays() {
@@ -253,23 +411,22 @@ static void testRequests() {
     CHECK(has(sim::readRequest("on=1&pilot=ann", none, &r), "no pilot has a UID"));
     CHECK(!sim::readRequest("on=0", none, &r) && r.what == sim::Request::Off);
     CHECK(!sim::readRequest("reset=1", none, &r) && r.what == sim::Request::Reset);
+    CHECK(!sim::readRequest("controller=0", none, &r) && r.what == sim::Request::Controller && !r.keep);
+    CHECK(!sim::readRequest("controller=1", none, &r) && r.what == sim::Request::Controller && r.keep);
+    CHECK(sim::readRequest("controller=2", none, &r));
     CHECK(sim::readRequest("reset=2", some, &r) && sim::readRequest("on=2", some, &r) && sim::readRequest("", some, &r));
 }
 
 static void testAgainst() {
-    CHECK(sim::boardOf("c5-sim-receiver 1") == sim::Board::Sim && sim::boardOf("") == sim::Board::Unknown);
-    CHECK(sim::boardOf("c5-gate-modem 3") == sim::Board::Modem && sim::boardOf("something") == sim::Board::Other);
+    CHECK(sim::canFollow("c5-gate-modem 7 radio 0, 2440000 kHz") && sim::canFollow("c5-gate-modem 12 radio off"));
+    for (const char* old : {"", "c5-gate-modem 6 radio off", "c5-gate-modem", "c5-gate-modem x", "ELRS 9", "c5-gate-modem7"})
+        CHECK(!sim::canFollow(old));
     sim::Normal n;
-    CHECK(has(sim::against(n), "has not said"));
-    n.board = sim::Board::Modem;
-    CHECK(has(sim::against(n), "flash it first"));
-    n.board = sim::Board::Other;
-    CHECK(has(sim::against(n), "flash it first"));
-    n.board = sim::Board::Sim;
-    CHECK(!sim::against(n));
+    CHECK(!sim::against(n) && !sim::against(n, "c5-gate-modem 7 radio off"));
+    CHECK(has(sim::against(n, ""), "has not said") && has(sim::against(n, "c5-gate-modem 6"), "flash it first"));
     sim::Normal x = n;
     x.race = "a race runs";
-    CHECK(has(sim::against(x), "a race runs"));
+    CHECK(has(sim::against(x), "a race runs") && has(sim::against(x, "c5-gate-modem 7"), "a race runs"));
     x = n, x.roundOn = true;
     CHECK(has(sim::against(x), "round"));
     x = n, x.timerUpdate = true;
@@ -302,20 +459,20 @@ static void testAnswer(bool print) {
     sim::Pad pad;
     sim::View v;
     v.board = "c5-gate-modem 3";
-    CHECK(say(v, pad) == "{\"on\":false,\"restarting\":false,\"refused\":null,"
-                         "\"receiver\":{\"firmware\":\"c5-gate-modem 3\",\"runs\":\"modem\"}}");
+    CHECK(say(v, pad) == "{\"on\":false,\"controller\":false,\"restarting\":false,\"refused\":null,"
+                         "\"receiver\":{\"firmware\":\"c5-gate-modem 3\",\"can_follow\":false}}");
     v.refused = "a race runs";
     CHECK(has(say(v, pad).c_str(), "\"refused\":\"a race runs\""));
 
     v = sim::View();
-    v.on = true;
+    v.on = v.controller = true;
     strcpy(v.choice.pilot, "ann");
     v.choice.rate = 29;
-    v.nowUs = 5000000;
-    CHECK(stateIn(say(v, pad)) == "no_receiver" && has(say(v, pad).c_str(), "\"channels\":null"));
-    v.board = "c5-gate-modem 3";
-    CHECK(stateIn(say(v, pad)) == "wrong_firmware");
-    v.board = "c5-sim-receiver 1";
+    CHECK(stateIn(say(v, pad)) == "no_receiver");
+    CHECK(has(say(v, pad).c_str(), "\"resting\":true,\"channels\":[992,992,172,992,191,"));
+    CHECK(has(say(v, pad).c_str(), "\"first_us\":null"));
+    v.board = "c5-gate-modem 7 radio off";
+    CHECK(has(say(v, pad).c_str(), "\"can_follow\":true"));
     v.answers = true;
     CHECK(stateIn(say(v, pad)) == "starting" && has(say(v, pad).c_str(), "\"by_rate\":null"));
     v.taken = v.counted = true;
@@ -333,30 +490,30 @@ static void testAnswer(bool print) {
     CHECK(has(say(v, pad).c_str(), "\"other_rate\":250}"));
     v.status.otherRate = 0;
 
-    // Flying, and then the handset goes silent: the last sticks stay.
+    // Flying, and then the handset goes silent.
     v.usb = true;
+    v.baud = sim::kFastBaud, v.broken = 2, v.firstUs = 412345;
     v.status.state = elrs::State::Following;
     v.status.silentEvery = 128, v.status.ppm = -12;
     v.status.counts.expected = 29761, v.status.counts.received = 29702, v.status.counts.gaps = 3;
     v.status.counts.longestGap = 5, v.status.counts.syncs = 94, v.status.counts.failed = 11;
     for (uint32_t i = 0; i < 100; ++i) {
         sim::Report r;
-        pad.packet(sticks(1, 240 + i % 40), 4000000 + i * 2000);
+        pad.packet(sticks(1, 240 + i % 40), 4000000 + i * 2000, 60);
         pad.take(&r, 4000000 + i * 2000 + 30);
         pad.fetched(4000000 + i * 2000 + 30 + i * 10);
     }
-    v.nowUs = pad.lastAtUs() + 2000;
+    const uint32_t last = 4000000 + 99 * 2000;
     std::string on = say(v, pad);
     if (print) printf("%s\n", on.c_str());
-    CHECK(has(on.c_str(), "\"holding\":false,\"channels\":[172,172,172,172,1792,191,"));
+    CHECK(has(on.c_str(), "\"resting\":false,\"channels\":[172,172,172,172,1792,191,"));
     CHECK(has(on.c_str(), "\"by_rate\":{\"slot_us\":2000,\"air_us\":1507,\"expected\":29761,\"received\":29702,\"lost\":59,"
                           "\"gaps\":3,\"longest_gap\":5,\"longest_gap_us\":10000,"));
     CHECK(has(on.c_str(), "\"to_computer\":{\"mean\":495,"));
-    v.nowUs = pad.lastAtUs() + 200000;
-    CHECK(has(say(v, pad).c_str(), "\"holding\":true"));
-    v.nowUs = pad.lastAtUs() + 2000;
+    CHECK(has(on.c_str(), "\"first_us\":412345,\"uart\":{\"baud\":2000000,\"broken\":2}"));
+    pad.tick(last + 200000);
     v.status.state = elrs::State::Lost;
-    CHECK(has(say(v, pad).c_str(), "\"holding\":true,\"channels\":[172,"));
+    CHECK(stateIn(say(v, pad)) == "lost" && has(say(v, pad).c_str(), "\"resting\":true,\"channels\":[992,992,172,"));
 
     // The longest text there can be is short of the API's 16 KB, and one
     // that does not fit is cut, never written past its end.
@@ -368,6 +525,7 @@ static void testAnswer(bool print) {
 
 int main(int argc, char**) {
     testFrames();
+    testTalk();
     testReport();
     testPad();
     testDelays();

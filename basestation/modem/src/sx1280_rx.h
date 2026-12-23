@@ -15,12 +15,14 @@
 
 class Sx1280Rx {
 public:
-    // The pins, once. Leaves the radio in reset.
+    // The pins and SPI. Leaves the radio in reset.
     void pins();
     // Resets the radio and sets it up, not listening yet. False if it does
     // not answer. Takes a few ms, 25 at most.
     bool begin(bool invertIq);
     void off();   // back into reset
+    // Reset, and its pin let go: the radio and that pin as after power-on.
+    void release();
     bool dead() const { return dead_; }
 
     // The packet last received. From DIO1 rising until listen().

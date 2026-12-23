@@ -30,23 +30,27 @@ inline uint32_t inFifoFree(int ep) { return 0x918 + 0x20 * ep; }
 
 // TX FIFOs: start and depth in words, by FIFO number, all above the receive
 // FIFO (62 words with these endpoints) and below 200. Endpoint n uses FIFO
-// n; IN 5 gets FIFO 2, which no endpoint uses. The receive FIFO is as large
-// in simulator mode: it goes by the largest packet and the endpoints the
-// controller has, not by those in use.
+// n, but IN 5 has none of its own. The receive FIFO is as large with the
+// controller: it goes by the largest packet and the endpoints the chip has,
+// not by those in use.
 using Layout = uint16_t[5][2];
+// 1 the network's data, 3 its notification, 4 the serial port's data; FIFO 2,
+// which no endpoint uses, for IN 5.
 constexpr Layout kNormal = {{0x50, 16}, {0x60, 32}, {0x80, 16}, {0x90, 16}, {0xA0, 32}};
-// In simulator mode (sim_usb.h) the endpoints are 1 the controller's, 2 the
-// network's notification and 3 its data; there is no 4 and no 5.
-constexpr Layout kSimulator = {{0x50, 16}, {0x60, 16}, {0x70, 16}, {0x80, 32}, {0xA0, 16}};
+// With the simulator's controller (sim_usb.h): 1 the network's notification,
+// 2 its data, 3 the controller, 4 the serial port's data. IN 5 shares FIFO 1:
+// it is never given anything to send.
+constexpr Layout kController = {{0x50, 16}, {0x60, 16}, {0x70, 32}, {0x90, 16}, {0xA0, 32}};
 constexpr bool fits(const Layout& f) {
     for (int i = 1; i < 5; i++)
         if (f[i][0] < f[i - 1][0] + f[i - 1][1]) return false;
     return f[4][0] + f[4][1] <= 200;
 }
-static_assert(fits(kNormal) && fits(kSimulator), "none over another, and the controller has 200 words of FIFO");
-const Layout& layout() { return simUsb::on() ? kSimulator : kNormal; }
-constexpr int kNotifyEp = 5, kNotifyFifo = 2;   // the serial port's
-constexpr int kInEndpoints = 4;   // 1 to 4: the two data and the network's notification endpoint; one not open is Ok
+static_assert(fits(kNormal) && fits(kController), "none over another, and the chip has 200 words of FIFO");
+const Layout& layout() { return simUsb::controller() ? kController : kNormal; }
+constexpr int kNotifyEp = 5;   // the serial port's
+uint32_t notifyFifo() { return simUsb::controller() ? 1 : 2; }
+constexpr int kInEndpoints = 4;   // 1 to 4, all that send; one not open is Ok
 constexpr uint32_t kCheckEveryMs = 20, kGoneMs = 5000;
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -89,15 +93,22 @@ void layOutFifos() {
     const Layout& fifo = layout();
     reg(kDieptxf0) = ((uint32_t)fifo[0][1] << 16) | fifo[0][0];
     for (int f = 1; f < 5; f++) reg(kDieptxf1 + 4 * (f - 1)) = ((uint32_t)fifo[f][1] << 16) | fifo[f][0];
-    if (!simUsb::on()) {
-        uint32_t ctl = reg(inCtl(kNotifyEp));
-        reg(inCtl(kNotifyEp)) = (ctl & ~(0xFu << 22)) | ((uint32_t)kNotifyFifo << 22);
-    }
+    uint32_t ctl = reg(inCtl(kNotifyEp));
+    reg(inCtl(kNotifyEp)) = (ctl & ~(0xFu << 22)) | (notifyFifo() << 22);
     while (!(reg(kGrstctl) & kAhbIdle)) {
     }
     reg(kGrstctl) = kAllTxFifos | kTxFlush;
     while (reg(kGrstctl) & kTxFlush) {
     }
+}
+
+// The serial port's notification endpoint, as TinyUSB's dcd_edpt_open()
+// would, but without a FIFO: it counts five IN endpoints with number 0 and
+// refuses this sixth. The chip has the endpoint, and answers for it that
+// there is nothing.
+void openNotify(const tusb_desc_endpoint_t* desc) {
+    constexpr uint32_t kActive = 1u << 15, kData0 = 1u << 28;
+    reg(inCtl(kNotifyEp)) = tu_edpt_packet_size(desc) | kActive | (uint32_t)desc->bmAttributes.xfer << 18 | kData0;
 }
 
 }  // namespace
@@ -118,7 +129,9 @@ extern "C" bool __wrap_dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t* b
 
 extern "C" bool __wrap_dcd_edpt_open(uint8_t rhport, const tusb_desc_endpoint_t* desc) {
     portENTER_CRITICAL(&lock);
-    bool ok = __real_dcd_edpt_open(rhport, desc);
+    bool ok = true;
+    if (simUsb::controller() && desc->bEndpointAddress == (TUSB_DIR_IN_MASK | kNotifyEp)) openNotify(desc);
+    else ok = __real_dcd_edpt_open(rhport, desc);
     if (ok && tu_edpt_dir(desc->bEndpointAddress) == TUSB_DIR_IN) layOutFifos();
     portEXIT_CRITICAL(&lock);
     return ok;

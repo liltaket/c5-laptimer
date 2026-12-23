@@ -9,7 +9,9 @@
 
 namespace {
 
-constexpr uint32_t kSpiHz = 10000000;   // the chip takes 18 MHz
+// 80 MHz / 6. The chip takes 18 MHz with its clock high for 25 ns or more
+// (table 9-1): 80 MHz / 5 would be high for just that, this is for 37.5 ns.
+constexpr uint32_t kSpiHz = 13333333;
 constexpr uint8_t kNop = 0x00;
 // Data sheet, chapter 11.
 constexpr uint8_t kSetStandby = 0x80, kSetRx = 0x82, kSetRfFrequency = 0x86, kSetPacketType = 0x8A,
@@ -46,8 +48,15 @@ void Sx1280Rx::off() {
     channel_ = 0xFF;
 }
 
+void Sx1280Rx::release() {
+    off();
+    delay(1);
+    pinMode(board::kReset, INPUT);
+}
+
 bool Sx1280Rx::ready(uint32_t ms) {
     if (dead_) return false;
+    if (!digitalRead(board::kBusy)) return true;
     for (uint32_t from = micros(); digitalRead(board::kBusy);) {
         if (micros() - from <= ms * 1000) continue;
         dead_ = true;

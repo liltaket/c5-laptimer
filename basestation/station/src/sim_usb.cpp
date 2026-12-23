@@ -1,5 +1,6 @@
 #include "sim_usb.h"
 
+#include <Arduino.h>
 #include <string.h>
 
 #include "device/usbd_pvt.h"
@@ -12,54 +13,60 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "sim_talk.h"
 
-extern "C" {
-esp_err_t __real_tinyusb_enable_interface(tinyusb_interface_t interface, uint16_t descriptor_len,
-                                          tinyusb_descriptor_cb_t cb);
-esp_err_t __real_tinyusb_init(tinyusb_device_config_t* config);
-}
+extern "C" esp_err_t __real_tinyusb_init(tinyusb_device_config_t* config);
 
 namespace {
 
 // Windows keeps what it learned of a device by its vendor and product id, so
 // a device of other parts needs another one than the base station's 0x0002.
-// This is the id Espressif's own TinyUSB component takes for a HID device
-// (esp_tinyusb, usb_descriptors.c: 0x4000 and a bit for each class; the
-// network has none).
-constexpr uint16_t kProductId = 0x4004;
-constexpr char kProduct[] = "C5 Gate simulator controller";
+// This is the id Espressif's own TinyUSB component takes for a serial port
+// and a HID device together (esp_tinyusb, usb_descriptors.c: 0x4000 and a
+// bit for each class; the network has none).
+constexpr uint16_t kProductId = 0x4005;
+constexpr char kName[] = "C5 Gate simulator controller";
 constexpr uint8_t kPacketSize = 32, kEveryMs = 1;
 static_assert(sizeof(sim::Report) <= kPacketSize, "a report is one USB packet");
 
+constexpr char kSpace[] = "gate", kKey[] = "controller";   // main.cpp's settings
 RTC_NOINIT_ATTR sim::Handover handover;
 
-constexpr uart_port_t kUart = UART_NUM_1;
+constexpr uart_port_t kUart = UART_NUM_1;   // Serial1's
 // Over loop() (1), the radio's task (2) and lwIP (18), under TinyUSB's (24),
 // which it hands to. It cannot hold them up: it sleeps until bytes come, and
-// 42 of them a millisecond are the most there can be.
+// 200 of them a millisecond are the most there can be.
 constexpr int kPriority = 20;
 constexpr uint32_t kStack = 4096;
-constexpr uint32_t kCareMs = 100, kOrderAgainMs = 500, kHelloMs = 1000;
+constexpr uint32_t kCareMs = 20, kIdleMs = 200;
+// Serial1's own: when its driver is told of bytes received.
+constexpr uint8_t kSerialFull = 120, kSerialTimeout = 1;
+
+enum class Mode : uint8_t { Off, Starting, On, Stopping };
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;   // all of these
+volatile Mode mode = Mode::Off;
 sim::Pad pad;
 sim::Status status;
 uint32_t statusAtUs;
 bool anyStatus;
 sim::Follow order;
+bool orderNews;
 bool boardHas;   // a status has named an order for this UID: its sticks are the pilot's
-char boardInfo[64];
-bool boardNews;
+modem::Radio after;   // Stopping
+uint32_t pressedAtUs, firstUs;
+uint32_t lineBaud = modem::kBaud, brokenFrames;
 
 TaskHandle_t task;
 volatile uint32_t rxAtUs;     // the last bytes from the board
 volatile bool givePending;    // give() is on its way to TinyUSB's task
-modem::Parser parser;
 
 uint32_t nowUs() { return (uint32_t)esp_timer_get_time(); }
 
 uint16_t descriptor(uint8_t* dst, uint8_t* itf) {
-    uint8_t name = tinyusb_add_string_descriptor(kProduct);
+    uint8_t name = tinyusb_add_string_descriptor(kName);
     uint8_t in = tinyusb_get_free_in_endpoint();
     if (!name || !in) return 0;
     uint8_t d[TUD_HID_DESC_LEN] = {TUD_HID_DESCRIPTOR(*itf, name, HID_ITF_PROTOCOL_NONE,
@@ -98,29 +105,33 @@ void IRAM_ATTR onUart(uart_port_t, uart_select_notif_t what, BaseType_t* woken) 
     vTaskNotifyGiveFromISR(task, woken);
 }
 
-void send(uint8_t type, const uint8_t* data, size_t n) {
-    uint8_t frame[16];
-    size_t len = modem::encode(type, data, n, frame, sizeof frame);
-    if (len) uart_write_bytes(kUart, frame, len);
-}
+// The rest is the task's own.
+modem::Parser parser;
+struct Uart : sim::Talk::Line {
+    void write(const uint8_t* frame, size_t n) override { Serial1.write(frame, n); }
+    void speed(uint32_t baud) override {
+        Serial1.flush();
+        Serial1.updateBaudRate(baud);
+        parser.drop();
+    }
+} uart;
+sim::Talk talk(uart);
 
 void frameIn(uint32_t atUs) {
     const uint8_t* d = parser.data();
     size_t n = parser.size();
-    switch (parser.type()) {
-    case sim::kSticks: {
+    talk.heard(parser.type(), d, n, millis());
+    if (parser.type() == sim::kSticks) {
         sim::Sticks s;
-        if (!sim::decodeSticks(d, n, &s)) break;
+        if (!sim::decodeSticks(d, n, &s)) return;
         portENTER_CRITICAL(&lock);
         bool ours = boardHas;
-        if (ours) pad.packet(s, atUs);
+        if (ours) pad.packet(s, atUs, sim::wireUs(sim::kSticksFrame, talk.baud()));
         portEXIT_CRITICAL(&lock);
         if (ours) askToGive();
-        break;
-    }
-    case sim::kStatus: {
+    } else if (parser.type() == sim::kStatus) {
         sim::Status s;
-        if (!sim::decodeStatus(d, n, &s)) break;
+        if (!sim::decodeStatus(d, n, &s)) return;
         portENTER_CRITICAL(&lock);
         status = s;
         statusAtUs = atUs;
@@ -128,88 +139,137 @@ void frameIn(uint32_t atUs) {
         if (s.id == order.id) boardHas = true;
         else if (!s.id) boardHas = false;   // it has restarted
         portEXIT_CRITICAL(&lock);
-        break;
-    }
-    case modem::kInfo: {
-        size_t len = n < sizeof boardInfo ? n : sizeof boardInfo - 1;
-        portENTER_CRITICAL(&lock);
-        memcpy(boardInfo, d, len);
-        boardInfo[len] = 0;
-        boardNews = true;
-        portEXIT_CRITICAL(&lock);
-        break;
-    }
-    default:
-        break;
     }
 }
 
-// The order again until the board's status names it, and who it is while
-// that is not known.
-void care() {
-    static uint32_t orderAtMs = 0, helloAtMs = 0;
-    uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
+// The UART from the radio's task, or back to it.
+void takeUart(bool take) {
+    if (!take) uart_set_select_notif_callback(kUart, nullptr);
+    // A stick packet's frame wakes with its last byte; what is not a
+    // multiple of that, the board's status, one byte's time after it.
+    Serial1.setRxFIFOFull(take ? sim::kSticksFrame : kSerialFull);
+    Serial1.setRxTimeout(kSerialTimeout);
+    if (take) uart_set_select_notif_callback(kUart, onUart);
+}
+
+void changeMode() {
     portENTER_CRITICAL(&lock);
+    Mode m = mode;
     sim::Follow f = order;
-    bool taken = anyStatus && status.id == f.id;
-    bool isSim = sim::boardOf(boardInfo) == sim::Board::Sim;
+    bool news = orderNews;
+    orderNews = false;
+    modem::Radio radio = after;
     portEXIT_CRITICAL(&lock);
-    if (f.id && !taken && ms - orderAtMs >= kOrderAgainMs) {
-        orderAtMs = ms;
-        uint8_t data[sim::kFollowBytes];
-        send(sim::kFollow, data, sim::encodeFollow(f, data));
+    if (m == Mode::Starting) {
+        takeUart(true);
+        parser = modem::Parser();
+        talk.begin(f, millis());
+        portENTER_CRITICAL(&lock);
+        if (mode == Mode::Starting) mode = Mode::On;
+        portEXIT_CRITICAL(&lock);
+    } else if (m == Mode::On && news) {
+        talk.order(f, millis());
+    } else if (m == Mode::Stopping) {
+        talk.end(radio);
+        takeUart(false);
+        portENTER_CRITICAL(&lock);
+        pad.rest();
+        order = sim::Follow();
+        anyStatus = boardHas = false;
+        mode = Mode::Off;
+        portEXIT_CRITICAL(&lock);
+        askToGive();
     }
-    if (!isSim && ms - helloAtMs >= kHelloMs) {
-        helloAtMs = ms;
-        send(modem::kHello, nullptr, 0);
-    }
-    askToGive();   // a report that came while no computer was there
+}
+
+void care(uint32_t ms) {
+    talk.broken(parser.badFrames(), ms);
+    talk.tick(ms);
+    portENTER_CRITICAL(&lock);
+    pad.tick(nowUs());
+    lineBaud = talk.baud();
+    brokenFrames = parser.badFrames();
+    portEXIT_CRITICAL(&lock);
+    askToGive();
 }
 
 void run(void*) {
     uint32_t careAtMs = 0;
+    bool there = false;
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kCareMs));
-        uint8_t buf[64];
-        for (int n; (n = uart_read_bytes(kUart, buf, sizeof buf, 0)) > 0;) {
-            uint32_t atUs = rxAtUs, ms = millis();
-            for (int i = 0; i < n; ++i)
-                if (parser.feed(buf[i], ms)) frameIn(atUs);
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(mode == Mode::Off ? kIdleMs : kCareMs));
+        if (mode == Mode::On) {
+            uint8_t buf[64];
+            for (int n; (n = uart_read_bytes(kUart, buf, sizeof buf, 0)) > 0;) {
+                uint32_t atUs = rxAtUs, ms = millis();
+                for (int i = 0; i < n; ++i)
+                    if (parser.feed(buf[i], ms)) frameIn(atUs);
+            }
         }
+        changeMode();
         uint32_t ms = millis();
-        if (ms - careAtMs >= kCareMs) {
+        if (mode == Mode::On && ms - careAtMs >= kCareMs) {
             careAtMs = ms;
-            care();
+            care(ms);
+        }
+        // A computer that has just come has had no report at all.
+        if (tud_ready() != there) {
+            there = !there;
+            portENTER_CRITICAL(&lock);
+            if (there) pad.again();
+            portEXIT_CRITICAL(&lock);
+            askToGive();
         }
     }
 }
 
-// What the last restart left, read once, by the first who asks.
+// What is stored, and what the last restart left: read once, by the first
+// who asks, which is before the core has started anything.
 struct Start {
-    bool on;
+    bool controller = false, into = false;
     sim::Choice choice;
-    Start() { on = sim::collect(&handover, &choice); }
+    Start() {
+        nvs_handle_t h;
+        uint8_t v = 0;
+        // Settings that cannot be read are initArduino()'s to repair.
+        if (nvs_flash_init() == ESP_OK && nvs_open(kSpace, NVS_READONLY, &h) == ESP_OK) {
+            controller = nvs_get_u8(h, kKey, &v) == ESP_OK && v;
+            nvs_close(h);
+        }
+        into = sim::collect(&handover, &choice) && controller;
+    }
 };
-const Start& start() {
+const Start& started() {
     static const Start s;
     return s;
 }
 
-}  // namespace
-
-// From the serial port's constructor (USBCDC.cpp), before setup().
-extern "C" esp_err_t __wrap_tinyusb_enable_interface(tinyusb_interface_t interface, uint16_t descriptor_len,
-                                                     tinyusb_descriptor_cb_t cb) {
-    if (interface == USB_INTERFACE_CDC && start().on)
-        return __real_tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, descriptor);
-    return __real_tinyusb_enable_interface(interface, descriptor_len, cb);
+void setOrder(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs) {   // with the lock
+    static uint8_t id = (uint8_t)esp_random();   // the board may still know one from before a restart
+    if (!++id) ++id;
+    if (memcmp(order.uid, uid.b, sizeof order.uid)) {
+        pad.restart();
+        boardHas = false;
+        pressedAtUs = pressedUs;
+        firstUs = 0;
+    } else {
+        pad.resetTimes();
+    }
+    order.id = id;
+    order.rate = c.rate;
+    memcpy(order.uid, uid.b, sizeof order.uid);
+    orderNews = true;
 }
 
+}  // namespace
+
+// From USB.begin(), before setup(). The serial port and the network adapter
+// are in from their constructors; whatever comes later is loaded in the
+// core's order, in which the controller is the first.
 extern "C" esp_err_t __wrap_tinyusb_init(tinyusb_device_config_t* config) {
-    if (start().on) {
+    if (started().controller &&
+        tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, descriptor) == ESP_OK)
         config->pid = kProductId;
-        config->product_name = kProduct;
-    }
     return __real_tinyusb_init(config);
 }
 
@@ -226,68 +286,73 @@ extern "C" uint16_t tud_hid_get_report_cb(uint8_t, uint8_t, hid_report_type_t ty
 
 extern "C" void tud_hid_report_complete_cb(uint8_t, uint8_t const*, uint16_t) {
     portENTER_CRITICAL(&lock);
-    pad.fetched(nowUs());
+    uint32_t now = nowUs();
+    if (pad.fetched(now) && !firstUs) firstUs = now - pressedAtUs;
     portEXIT_CRITICAL(&lock);
     give(nullptr);
 }
 
 namespace simUsb {
 
-bool on() { return start().on; }
-const sim::Choice& startedWith() { return start().choice; }
+bool controller() { return started().controller; }
 
-bool begin(int rxPin, int txPin) {
-    const uart_config_t cfg = {
-        .baud_rate = (int)modem::kBaud,
-        .data_bits = UART_DATA_8_BITS,
-        .parity = UART_PARITY_DISABLE,
-        .stop_bits = UART_STOP_BITS_1,
-        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
-        .rx_flow_ctrl_thresh = 0,
-        .source_clk = UART_SCLK_DEFAULT,
-        .flags = {},
-    };
-    if (uart_driver_install(kUart, 1024, 0, 0, nullptr, 0) != ESP_OK || uart_param_config(kUart, &cfg) != ESP_OK ||
-        uart_set_pin(kUart, txPin, rxPin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK)
-        return false;
-    if (xTaskCreatePinnedToCore(run, "sticks", kStack, nullptr, kPriority, &task, xPortGetCoreID()) != pdPASS) return false;
-    // A stick packet's frame wakes with its last byte; what is not a
-    // multiple of that, the board's status, one byte's time after it.
-    if (uart_set_rx_full_threshold(kUart, sim::kSticksFrame) != ESP_OK || uart_set_rx_timeout(kUart, 1) != ESP_OK) return false;
-    uart_set_select_notif_callback(kUart, onUart);
-    return true;
+bool keepController(bool keep) {
+    nvs_handle_t h;
+    if (nvs_open(kSpace, NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok = nvs_set_u8(h, kKey, keep) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
 }
 
-void follow(const sim::Choice& c, const goggles::Uid& uid) {
-    static uint8_t id = (uint8_t)esp_random();   // the board may still know one from before a restart
-    if (!++id) ++id;
+bool startedInto(sim::Choice* c) {
+    if (started().into) *c = started().choice;
+    return started().into;
+}
+
+bool begin() {
+    return xTaskCreatePinnedToCore(run, "sticks", kStack, nullptr, kPriority, &task, xPortGetCoreID()) == pdPASS;
+}
+
+void start(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs) {
     portENTER_CRITICAL(&lock);
-    if (memcmp(order.uid, uid.b, sizeof order.uid)) {
-        pad.restart();
-        boardHas = false;
-    } else {
-        pad.resetTimes();
-    }
-    order.id = id;
-    order.rate = c.rate;
-    memcpy(order.uid, uid.b, sizeof order.uid);
+    pad.restart();
+    setOrder(c, uid, pressedUs);
+    pressedAtUs = pressedUs;
+    firstUs = 0;
+    mode = Mode::Starting;
     portEXIT_CRITICAL(&lock);
+    xTaskNotifyGive(task);
+}
+
+bool on() { return mode != Mode::Off; }
+
+void stop(const modem::Radio& radio) {
+    portENTER_CRITICAL(&lock);
+    bool was = mode != Mode::Off;
+    if (was) {
+        after = radio;
+        mode = Mode::Stopping;
+    }
+    portEXIT_CRITICAL(&lock);
+    if (was) xTaskNotifyGive(task);
+}
+
+void follow(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs) {
+    portENTER_CRITICAL(&lock);
+    setOrder(c, uid, pressedUs);
+    portEXIT_CRITICAL(&lock);
+    xTaskNotifyGive(task);
 }
 
 void resetNumbers() {
     portENTER_CRITICAL(&lock);
-    pad.resetTimes();
-    if (!++order.id) ++order.id;
+    sim::Choice c;
+    c.rate = order.rate;
+    goggles::Uid same;
+    memcpy(same.b, order.uid, sizeof same.b);
+    setOrder(c, same, 0);
     portEXIT_CRITICAL(&lock);
-}
-
-bool boardSaid(char* out, size_t cap) {
-    portENTER_CRITICAL(&lock);
-    bool news = boardNews;
-    boardNews = false;
-    strlcpy(out, boardInfo, cap);
-    portEXIT_CRITICAL(&lock);
-    return news;
+    xTaskNotifyGive(task);
 }
 
 void look(sim::View* v, sim::Pad* copy) {
@@ -295,10 +360,12 @@ void look(sim::View* v, sim::Pad* copy) {
     portENTER_CRITICAL(&lock);
     *copy = pad;
     v->status = status;
-    v->nowUs = nowUs();
-    v->answers = anyStatus && v->nowUs - statusAtUs < sim::kSilentMs * 1000;
+    v->answers = anyStatus && nowUs() - statusAtUs < sim::kSilentMs * 1000;
     v->taken = boardHas;
     v->counted = status.id == order.id;
+    v->baud = lineBaud;
+    v->broken = brokenFrames;
+    v->firstUs = firstUs;
     portEXIT_CRITICAL(&lock);
 }
 

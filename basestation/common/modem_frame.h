@@ -98,6 +98,8 @@ public:
     const uint8_t* data() const { return data_; }
     size_t size() const { return len_; }
     uint32_t badFrames() const { return bad_; }
+    // The line has changed its speed: what has come of a frame is not one.
+    void drop() { state_ = kWaitSync; }
 
 private:
     enum State : uint8_t { kWaitSync, kType, kLength, kData, kCrc };

@@ -98,6 +98,17 @@ int main() {
     for (int i = 5; i < 10; ++i) CHECK(!loader.feed(line[i]));
     CHECK(loader.feed(line[10]));
 
+    // Half a frame, then another speed of the line: the next frame is whole.
+    modem::Parser changed;
+    const uint8_t two[] = {1, 2};
+    uint8_t whole[8];
+    size_t len = modem::encode(modem::kInfo, two, sizeof two, whole, sizeof whole);
+    for (int i = 0; i < 4; ++i) CHECK(!changed.feed(whole[i], 5));
+    changed.drop();
+    int after = 0;
+    for (size_t i = 0; i < len; ++i) after += changed.feed(whole[i], 5);
+    CHECK(after == 1 && changed.size() == 2 && changed.badFrames() == 0);
+
     printf("test_modem_frame: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
