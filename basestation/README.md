@@ -209,7 +209,10 @@ by, with 23 dB of margin. Not tried yet: goggles, and a weak link.
 
 ## Flying a simulator
 
-**On trial: written and tested on a PC only, never run on the hardware.**
+**On trial.** On the hardware the mode has been turned on and off, macOS found
+the controller, and `/api/sim` rightly said that no handset was heard. It has not
+been tried with a handset, so neither the sticks nor their delay are known, and
+not with Windows.
 
 With another firmware on the receiver board the base station can follow the
 pilot's own ExpressLRS handset and be the computer's game controller, so a
