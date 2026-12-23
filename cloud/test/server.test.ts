@@ -6,7 +6,7 @@ import { qrPath } from "../page/share.js";
 import worker from "../worker/index";
 import { BATCHES_MAX, BATCH_LAPS, LAPS_MAX, SESSIONS_MAX, VIEWERS_MAX, VIEWER_SILENT } from "../worker/limits";
 import { cleanText } from "../worker/wire";
-import { at, batch, call, Friend, lap, newCaller, open, post, set, T0 } from "./tools";
+import { at, batch, call, Friend, inOneMinute, lap, open, post, set, T0 } from "./tools";
 
 const push = async (l: Awaited<ReturnType<typeof open>>, n: number, more = {}) => { const r = await post(`/api/links/${l.id}`, batch(l, n, more)); return { status: r.status, body: await r.json() as Record<string, any> }; };
 
@@ -192,8 +192,8 @@ describe("limits", () => {
   });
 
   it("one address connects so many times a minute", async () => {
-    const ip = newCaller(), got: number[] = []; for (let i = 0; i < 80; i++) { const r = await call(`/api/links/${"A".repeat(22)}/live`, { headers: { Upgrade: "websocket" } }, ip); got.push(r.status); r.webSocket?.accept(); }
-    expect(got.filter(s => s === 101).length).toBeLessThanOrEqual(61); expect(got.at(-1)).toBe(429); expect((await Friend.at("A".repeat(22))).closed).toBe(4404);   // another address
+    const got = await inOneMinute(80, async ip => { const r = await call(`/api/links/${"A".repeat(22)}/live`, { headers: { Upgrade: "websocket" } }, ip); r.webSocket?.accept(); return r.status; });
+    expect(got.filter(s => s === 101).length).toBe(60); expect(got.at(-1)).toBe(429); expect((await Friend.at("A".repeat(22))).closed).toBe(4404);   // another address
   });
   it("so many friends at once; one who left without a word gives up the place", async () => {
     const l = await open(), all = await Promise.all(Array.from({ length: VIEWERS_MAX }, () => Friend.at(l.id)));
@@ -205,9 +205,8 @@ describe("limits", () => {
   });
 
   it("one address opens a few links a minute", async () => {
-    const ip = newCaller(), got = [];
-    for (let i = 0; i < 8; i++) got.push(await post("/api/links", { v: 1 }, ip));
-    expect(got.filter(r => r.status === 201).length).toBeLessThanOrEqual(6);
+    const got = await inOneMinute(8, ip => post("/api/links", { v: 1 }, ip));
+    expect(got.filter(r => r.status === 201).length).toBe(5);
     expect(got.at(-1)!.status).toBe(429); expect(got.at(-1)!.headers.get("Retry-After")).toBe("60");
   });
 });

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Past } from "../worker/wire";
 import { daysOf } from "../site/laps.js";
 import { DONGLES_MAX, HISTORIES_MAX, HISTORY_LAPS, HISTORY_SESSIONS, SESSION_LAPS, TRACKS_MAX } from "../worker/limits";
-import { at, keeper, lap, newCaller, Page, post, set, T0, view } from "./tools";
+import { at, inOneMinute, keeper, lap, newCaller, Page, post, set, T0, view } from "./tools";
 
 const DAY = 86_400_000, home = { k: "home", name: "Backyard", place: 1 };
 interface Kept { id: string; key: string; url: string }
@@ -157,7 +157,7 @@ describe("its bounds", () => {
     expect((await push(h, 2, { set: set({ s: "one-more" }), put: [lap(2, { s: "one-more" })] })).body.error).toBe("full"); expect((await push(h, 2, { set: set(), put: [lap(2)] })).status).toBe(200);
   });
   it("one address asks so many times a minute", async () => {
-    const h = await open(), wrong = { v: 1, key: "A".repeat(43), n: 1, tag: "t", now: T0 }, codes = async (path: string, body: object, n: number) => { const ip = newCaller(), got: number[] = []; for (let i = 0; i < n; i++) got.push((await post(`/api/history${path}`, body, ip)).status); return [got.filter(x => x !== 429).length, got.at(-1)]; };
+    const h = await open(), wrong = { v: 1, key: "A".repeat(43), n: 1, tag: "t", now: T0 }, codes = async (path: string, body: object, n: number) => { const got = await inOneMinute(n, async ip => (await post(`/api/history${path}`, body, ip)).status); return [got.filter(x => x !== 429).length, got.at(-1)]; };
     const [opened, a] = await codes("", { v: 2 }, 12), [looked, b] = await codes(`/${h.id}/look`, wrong, 90), [pushed, c] = await codes(`/${h.id}`, wrong, 130); expect([a, b, c]).toEqual([429, 429, 429]);
     expect(opened).toBeLessThanOrEqual(6); expect(looked).toBeLessThanOrEqual(61); expect(pushed).toBeLessThanOrEqual(91); expect(pushed).toBeGreaterThan(61);
   });

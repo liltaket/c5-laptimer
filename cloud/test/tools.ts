@@ -9,6 +9,8 @@ export const BASE = "https://laps.example";
 let caller = 0;
 /** Each user of the server from their own network, or the limits would stop the tests. */
 export const newCaller = () => `10.${++caller >> 8}.${caller & 255}.1`;
+/** What a new address gets that asks so many times. The local limits count by the clock's minute: when that has turned meanwhile, another address asks again. */
+export const inOneMinute = async <T>(times: number, ask: (ip: string) => Promise<T>) => { for (;;) { const ip = newCaller(), minute = Math.floor(Date.now() / 60_000), got: T[] = []; for (let i = 0; i < times; i++) got.push(await ask(ip)); if (Math.floor(Date.now() / 60_000) === minute) return got; } };
 export const call = (path: string, init: RequestInit = {}, ip = newCaller()) =>
   exports.default.fetch(new Request(BASE + path, { ...init, headers: { ...init.headers, "CF-Connecting-IP": ip } }));
 export const post = (path: string, body: unknown, ip?: string) => call(path, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }, ip);
