@@ -401,8 +401,10 @@ const TESTS = {
   },
   async "a pass flown before the page was opened is not said"() {
     const t = await open("reload");
-    const old = await t.js(`{ const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - performance.now() - 200), n: 0, peak: 0}, age = timerNow() - p.ms; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); age < MAX_AGE_MS ? CALLED.length : "too old to tell" }`);
-    same("said", old, 0);
+    // The clock stands still at a page one second old: how long it took to load does not matter.
+    const said = await t.js(`{ const tick = performance.now, say = age => { const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - age), n: 0, peak: 0}; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); return CALLED.length > 0; };
+      performance.now = () => 1000; try { [say(1200), say(800)] } finally { performance.now = tick; } }`);
+    same("before it was opened, and after", said, [false, true]);
   },
   async "Update both: only the timer's part goes up, and the dongle takes its own image meanwhile"() {
     const u = await updater("both"); await u.mock("station?upload_s=5"); await u.press();
