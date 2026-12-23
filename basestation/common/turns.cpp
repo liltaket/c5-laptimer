@@ -24,13 +24,13 @@ unsigned Turns::places(uint32_t nowMs) const {
 
 // Sets that a timer of its own hears, and this one does not.
 unsigned Turns::unheard(uint32_t nowMs) const {
-    unsigned told = 0, heard = 0;
+    unsigned told = 0, heard = 0;   // its own among them
     for (const Place& p : ring_) {
         if (!there(p, nowMs)) continue;
         ++heard;
-        if (p.own && p.told > told) told = p.told;
+        if (p.own && p.told + 1u > told) told = p.told + 1u;
     }
-    return told + 1 > heard ? told + 1 - heard : 0;
+    return told > heard ? told - heard : 0;
 }
 
 void Turns::told(uint16_t net, unsigned hears) {
@@ -106,7 +106,6 @@ void Turns::sent(uint16_t net, uint32_t nowMs) {
 
 void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
     onAir_ = false;
-    const unsigned hidden = unheard(nowMs);
     if (answered) {
         lost_ = 0;
         last_ = net;
@@ -114,6 +113,7 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
         Place& p = place(net, nowMs);
         p.heard = p.again = true;
         p.heardMs = nowMs;
+        const unsigned hidden = unheard(nowMs);
         extraMs_ = hidden ? hidden * kUnheardMs + rnd() % kJitterMs : 0;
         return;
     }
@@ -131,6 +131,7 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
             return;
         }
     }
+    const unsigned hidden = unheard(nowMs);
     // Out of range the first lost may be just that: the pace has kept clear of
     // the others so far.
     extraMs_ = hidden ? (lost_ == 1 ? hidden * kUnheardMs : rnd() % ((hidden + 1) * kUnheardMs))
