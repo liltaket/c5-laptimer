@@ -166,10 +166,13 @@ given back.
   such firmware, does not hear a paired base station and answers no search.
   `do=find` asks for one at the end, for up to eight seconds, and says
   `"older":true` if there may be one near. It can miss one, or take another
-  base station's timer for one. Two ways out: update the timer over its cable,
-  or forget the pair here with `do=forget&alone=1`, and the link works as
-  before pairing. A paired timer is silent to an older base station until that
-  one is updated.
+  base station's timer for one. To update it, set the timer in use aside with
+  `do=aside`: the pair is kept, and the link works as before pairing. The timer
+  in use is back by itself once the update is done, after five minutes
+  without one, or when the base station starts. `do=use&id=` brings it back at
+  once. The older timer can then be paired as well. The other way is to update
+  it over its cable. A paired timer is silent to an older base station until
+  that one is updated.
 - No pairing during a round, during an update (or for two minutes after a
   timer fell silent in one) or while either end's new
   image is on trial. A timer whose base station polls it without pause may not
@@ -193,7 +196,8 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   `usb_repairs` in `/api/station`. So it does when the network has been
   silent for 3 s while the computer keeps sending; `registers` there are the
   controller's just before the last such restart. `start` says why it last started
-  and where it last crashed, if it has. Its `unused_called` is empty, or names
+  and where it last crashed, if it has; its `fault` is what both cores were
+  doing at the last crash or watchdog restart, kept without power too. Its `unused_called` is empty, or names
   what was called of the library parts the image leaves out
   (`station/src/unused_parts.cpp`): worth a bug report.
 - **In LiveTime or another LapRF program:** the base station answers as a
@@ -350,6 +354,11 @@ curl -d 'controller=0' http://192.168.7.1/api/sim   # no controller any more
   (`controller=1` puts it in without turning the mode on). With the
   controller the USB product id is 0x4005 instead of 0x0002, so Windows
   gives the serial port a new COM number.
+- **A Mac holds the whole dongle back when it first meets the controller**
+  while it is locked, or until the question about the accessory is answered:
+  then the network and the page are gone too. Keep it unlocked and press
+  Allow. If the page does not come back within some seconds, plug the dongle
+  in again.
 - **It stays on until it is turned off or the power is cut.** After a restart
   that nobody asked for, a crash or one that repairs the USB, the base
   station goes back to the same pilot by itself, and `came_back` counts it.

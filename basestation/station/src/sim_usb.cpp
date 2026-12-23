@@ -223,32 +223,29 @@ void run(void*) {
     }
 }
 
-// What is stored, and what the last restart left: read once, by the first
-// who asks, which is before the core has started anything.
-struct Start {
-    bool controller = false;
-    sim::Start how;
-    sim::Choice choice{};
-    Start() {
-        nvs_handle_t h;
-        uint8_t v = 0;
-        // Settings that cannot be read are initArduino()'s to repair.
-        if (nvs_flash_init() == ESP_OK && nvs_open(kSpace, NVS_READONLY, &h) == ESP_OK) {
-            controller = nvs_get_u8(h, kKey, &v) == ESP_OK && v;
-            nvs_close(h);
-        }
-        if (!controller) sim::forget(&kept);
-        how = sim::atStart(&kept, esp_reset_reason() == ESP_RST_POWERON, &choice);
+// What is stored, and what the last restart left: read once, before the core
+// has started anything. Plain variables, which usb_guard.cpp reads with its
+// lock held: a static in a function costs a mutex on this chip, each time.
+bool isController;
+sim::Start how;
+sim::Choice startChoice;
+
+void readStart() {
+    nvs_handle_t h;
+    uint8_t v = 0;
+    // Settings that cannot be read are initArduino()'s to repair.
+    if (nvs_flash_init() == ESP_OK && nvs_open(kSpace, NVS_READONLY, &h) == ESP_OK) {
+        isController = nvs_get_u8(h, kKey, &v) == ESP_OK && v;
+        nvs_close(h);
     }
-};
-const Start& started() {
-    static const Start s;
-    return s;
+    if (!isController) sim::forget(&kept);
+    how = sim::atStart(&kept, esp_reset_reason() == ESP_RST_POWERON, &startChoice);
 }
 
+uint8_t orderId;   // random at the start: the board may still know one from before a restart
+
 void setOrder(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs) {   // with the lock
-    static uint8_t id = (uint8_t)esp_random();   // the board may still know one from before a restart
-    if (!++id) ++id;
+    if (!++orderId) ++orderId;
     if (memcmp(order.uid, uid.b, sizeof order.uid)) {
         pad.restart();
         boardHas = false;
@@ -257,7 +254,7 @@ void setOrder(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs)
     } else {
         pad.resetTimes();
     }
-    order.id = id;
+    order.id = orderId;
     order.rate = c.rate;
     memcpy(order.uid, uid.b, sizeof order.uid);
     orderNews = true;
@@ -269,7 +266,8 @@ void setOrder(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs)
 // are in from their constructors; whatever comes later is loaded in the
 // core's order, in which the controller is the first.
 extern "C" esp_err_t __wrap_tinyusb_init(tinyusb_device_config_t* config) {
-    if (started().controller &&
+    readStart();
+    if (isController &&
         tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, descriptor) == ESP_OK)
         config->pid = kProductId;
     return __real_tinyusb_init(config);
@@ -296,7 +294,7 @@ extern "C" void tud_hid_report_complete_cb(uint8_t, uint8_t const*, uint16_t) {
 
 namespace simUsb {
 
-bool controller() { return started().controller; }
+bool controller() { return isController; }
 
 bool keepController(bool keep) {
     nvs_handle_t h;
@@ -307,8 +305,8 @@ bool keepController(bool keep) {
 }
 
 sim::Start howStarted(sim::Choice* c) {
-    *c = started().choice;
-    return started().how;
+    *c = startChoice;
+    return how;
 }
 
 void keep(const sim::Choice& c) {
@@ -330,6 +328,7 @@ void steady() {
 }
 
 bool begin() {
+    orderId = (uint8_t)esp_random();
     return xTaskCreatePinnedToCore(run, "sticks", kStack, nullptr, kPriority, &task, xPortGetCoreID()) == pdPASS;
 }
 

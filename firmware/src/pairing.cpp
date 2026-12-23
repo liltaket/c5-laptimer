@@ -14,6 +14,10 @@ namespace {
 constexpr size_t kId = 4, kKey = 32, kTag = 8;
 constexpr uint8_t kOwned = 0x80;   // beside the No in kTypePairHere
 constexpr uint32_t kReplyMs = 8;   // the base station's modem listens again
+// A timer shows its row as it answers; the base station has the answer so much later.
+uint32_t rowHeardMs() {
+    return kReplyMs + (air::airtimeUs(air::kModulation, lorapkt::kHeader + kId + 1 + kTag) + 500) / 1000;
+}
 
 uint32_t get32(const uint8_t* p) { return p[0] | p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 void put32(uint8_t* p, uint32_t v) {
@@ -456,7 +460,7 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
             // compared; this only tells that the timer shows its own.
             if (!same(tag, p.body + kId + 1, kTag)) return;
             crypto_wipe(secret_, sizeof secret_);
-            rowMs_ = nowMs;
+            rowMs_ = nowMs - rowHeardMs();
             rowForMs_ = p.body[kId] * 1000u;
             to(State::Row);
         }

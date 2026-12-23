@@ -264,6 +264,7 @@ struct World {
             Set& s = *sets[k];
             if (s.sending || s.sim) continue;
             s.updater->tick(now);
+            base::Gate{*s.link, *s.updater, *s.pairs}.follow(now);
             s.khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
             if (s.fast || s.pairs->closed()) continue;
             uint8_t out[sx::kMaxPayload];
@@ -366,7 +367,7 @@ static void whole(unsigned loss) {
     w.timers = {&t, &other};
     w.lossPct = loss;
     Set& s = w.add();
-    CHECK(has(w.get(s), "\"state\":\"unpaired\",\"id\":null,\"khz\":2482000,\"owner\":\"\",\"pending\":null,\"damaged\":0,\"step\":\"idle\",\"why\":null,\"timers\":[],\"found\":[],\"older\":false,\"row\":null"));
+    CHECK(has(w.get(s), "\"state\":\"unpaired\",\"id\":null,\"khz\":2482000,\"owner\":\"\",\"pending\":null,\"damaged\":0,\"step\":\"idle\",\"why\":null,\"timers\":[],\"found\":[],\"older\":false,\"row\":null,\"row_ms\":0,\"left_s\":0,\"aside\":null}"));
     w.timers = {&t};
     CHECK(w.linked(s, t, 20000));   // unpaired, as before
     w.timers = {&t, &other};
@@ -983,6 +984,133 @@ static void olderTimer() {
     }
 }
 
+// The one in use waits while a timer from before pairing is updated: that one is
+// heard then, and each way out of it leads back to the pair, which is not lost.
+static void setAside() {
+    static const char kWaits[] = "\"aside\":{\"id\":\"00000007\"", kNone[] = "\"aside\":null}", kPaired[] = "\"state\":\"paired\",\"id\":\"00000007\"";
+    const uint32_t kAside = 5 * 60000;
+    Timer t(7), old(8), third(9);
+    World w;
+    w.timers = {&t};
+    Set& s = w.add();
+    CHECK(has(w.api(s, "POST", "do=aside", 400), "no timer is in use"));
+    CHECK(w.pair(s, t) && w.linked(s, t, 20000));
+    old.older = true;
+    w.timers = {&t, &old};
+    const Bytes ours = s.store.pair, theirs = t.store.record;
+    const auto aside = [&] {
+        w.post(s, "do=aside");
+        CHECK(has(w.get(s), "\"state\":\"unpaired\",\"id\":null,\"khz\":2482000") && has(w.get(s), kWaits) && has(w.get(s), "\"left_s\":300}}"));
+        CHECK(has(w.get(s), "\"timers\":[{\"id\":\"00000007\",\"name\":\"\",\"use\":false") && s.store.use == 0);
+        CHECK(w.linked(s, old, 30000));
+    };
+    const auto back = [&] {
+        CHECK(has(w.get(s), kPaired) && has(w.get(s), kNone));
+        CHECK(s.store.use == 0 && s.store.pair == ours && t.store.record == theirs && w.linked(s, t, 60000));
+    };
+    // Not in a round, at the simulator, over the hotspot or on trial.
+    t.inRound = true;
+    CHECK(w.linked(s, t, 20000));
+    w.run(5000);
+    CHECK(has(w.api(s, "POST", "do=aside", 400), "a race is running"));
+    t.inRound = false;
+    w.run(5000);
+    s.sim = true;
+    w.post(s, "do=aside", 503);
+    s.sim = false, s.cable = false;
+    w.post(s, "do=aside", 403);
+    s.cable = true, s.trial = true;
+    w.post(s, "do=aside", 400);
+    s.trial = false;
+    back();
+    // By hand, by a start of the base station, and by itself.
+    aside();
+    CHECK(w.carries(s, old, 40) && !t.done[40]);
+    w.post(s, "do=use&id=00000007");
+    back();
+    CHECK(w.carries(s, t, 41) && !old.done[41]);
+    aside();
+    s.start(w.now);
+    back();
+    aside();
+    w.run(kAside / 2);
+    aside();   // again: the whole time anew
+    w.run(kAside - 40000);
+    CHECK(has(w.get(s), kWaits));
+    w.run(41000);
+    back();
+    // A round on the older one is not cut off.
+    aside();
+    old.inRound = true;
+    w.run(kAside + 10000);
+    CHECK(has(w.get(s), kWaits) && s.link->linkUp(w.now));
+    old.inRound = false;
+    w.run(kAside + 10000);
+    back();
+    // The simulator takes the board meanwhile, longer than that.
+    aside();
+    s.sim = true;
+    w.run(kAside + 10000);
+    CHECK(has(w.get(s), "\"left_s\":0}}"));
+    s.sim = false;
+    w.run(100);
+    back();
+    // The waiting one cannot be told to forget without being in use. Not
+    // reached, it stays the one in use.
+    aside();
+    w.timers = {&old};
+    w.post(s, "do=forget&id=00000007");
+    CHECK(w.until(s, "it may still hold the pair", 20000));
+    w.timers = {&t, &old};
+    back();
+    // The older one after its update: found, and added while the pair waits or
+    // after it. The power goes at each step of it.
+    aside();
+    old.older = false;
+    old.start(w.now);
+    for (const char* at : {"\"step\":\"finding\"", "\"step\":\"exchanging\"", "\"step\":\"row\""}) {
+        w.post(s, "do=aside");
+        w.post(s, strstr(at, "finding") ? "do=find" : "do=blink&id=00000008");
+        CHECK(w.until(s, at, 16000) && has(w.get(s), kWaits));
+        s.start(w.now);
+        back();
+        w.run(pairing::kUnseenMs + 10000);
+    }
+    w.post(s, "do=aside");
+    w.post(s, "do=blink&id=00000008");
+    CHECK(w.until(s, "\"step\":\"row\"", 16000));
+    w.run(pairing::kTurnMs + 9000);
+    w.post(s, "do=add");
+    w.until(s, "\"step\":\"adding\"", 5000);
+    s.start(w.now);   // its key is stored as pending, and is not lost either
+    CHECK(has(w.get(s), kPaired) && has(w.get(s), "\"pending\":\"00000008\"") && s.store.pair == ours);
+    w.post(s, "do=add");
+    CHECK(w.until(s, "\"step\":\"added\"", 40000) && has(w.get(s), "\"state\":\"paired\",\"id\":\"00000008\"") && w.linked(s, old, 30000));
+    w.post(s, "do=use&id=00000007");
+    CHECK(w.linked(s, t, 60000) && s.store.pair == ours);
+    // Another held one is told to forget meanwhile: the waiting one is in use
+    // after it, whether that one answered or not.
+    for (bool there : {false, true}) {
+        w.timers = there ? std::vector<Timer*>{&t, &old} : std::vector<Timer*>{&t};
+        w.post(s, "do=aside");
+        w.post(s, "do=forget&id=00000008");
+        for (uint32_t end = w.now + 60000; w.now < end && has(w.get(s), "\"step\":\"forgetting\"");) w.run(100);
+        back();
+        CHECK(has(w.get(s), "\"id\":\"00000008\"") != there);
+    }
+    // A new one is added while the pair waits: that is in use then.
+    w.timers = {&t, &third};
+    w.post(s, "do=aside");
+    CHECK(w.pair(s, third) && w.linked(s, third, 30000) && has(w.get(s), kNone) && s.store.use == 1 && s.store.pair == ours);
+    w.run(kAside + 10000);
+    CHECK(has(w.get(s), "\"state\":\"paired\",\"id\":\"00000009\""));
+    // The waiting one is given up here: the other takes its place.
+    w.post(s, "do=use&id=00000007");
+    w.post(s, "do=aside");
+    w.post(s, "do=forget&alone=1&id=00000007");
+    CHECK(has(w.get(s), "\"state\":\"paired\",\"id\":\"00000009\"") && has(w.get(s), kNone) && s.store.pair.empty() && w.linked(s, third, 60000));
+}
+
 // The found one is taken while the search still asks for older timers.
 static void takenAtTheEnd() {
     for (int i = 0; i < 20; ++i) {
@@ -1040,6 +1168,26 @@ static void onTrial() {
     CHECK(w.linked(s, t, 60000));
     w.run(5000);
     CHECK(t.khz == 2482000 && s.link->linkUp(w.now));
+}
+
+// A new owner's name also reaches a timer that is not in use, once it is.
+static void nameToTheOther() {
+    Timer one(7), two(8);
+    World w;
+    w.timers = {&one, &two};
+    Set& s = w.add();
+    w.post(s, "do=owner&name=Kim");
+    for (Timer* t : {&one, &two}) {
+        CHECK(w.pair(s, *t) && w.linked(s, *t, 20000));
+        for (uint32_t end = w.now + 30000; w.now < end && t->store.owner != "Kim";) w.step();
+        CHECK(t->store.owner == "Kim");
+    }
+    w.post(s, "do=owner&name=Alex");
+    for (uint32_t end = w.now + 30000; w.now < end && two.store.owner != "Alex";) w.step();
+    CHECK(two.store.owner == "Alex" && one.store.owner == "Kim");
+    w.post(s, "do=use&id=00000007");
+    for (uint32_t end = w.now + 60000; w.now < end && one.store.owner != "Alex";) w.step();
+    CHECK(one.store.owner == "Alex");
 }
 
 // A name the timer cannot store or take now is not lost: told again.
@@ -1611,10 +1759,12 @@ int main() {
     addedAtTheSimulatorsStart();
     afterTheSimulator();
     olderTimer();
+    setAside();
     takenAtTheEnd();
     besideAnother();
     onTrial();
     nameAgain();
+    nameToTheOther();
     storage();
     loans(0);
     loans(15);

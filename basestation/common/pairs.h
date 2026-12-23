@@ -26,8 +26,11 @@
 //          "step":"idle|finding|exchanging|row|adding|added|taking|forgetting|failed","why":null or a text,
 //          "timers":[{"id":"1A2B3C4D","name":"Back field","use":true,"borrowed":false,"kept":true,"owner":"","lent":null or {"to":"Alex","round":false,"age_s":3}}],
 //          "found":[{"id":"1A2B3C4D","rssi":-60,"state":"free|borrow|locked|mine","no":null or a text,"owner":""}],
-//          "older":false,"row":["red","blue","white","blue"] or null,"left_s":20}
+//          "older":false,"row":["red","blue","white","blue"] or null,"row_ms":4210,"left_s":15,
+//          "aside":null or {"id":"1A2B3C4D","left_s":300}}
 //         usb: whether this came over the cable, and a POST would be taken;
+//         row_ms: how long the timer has shown its row, for a page that blinks in
+//         step with it (kRowLeadMs in signals.h), 0 without one;
 //         older: there may be a timer near with firmware from before pairing, which
 //         this one does not reach while it has a pair. A guess: one may be missed,
 //         or somebody else's answer taken for it;
@@ -40,6 +43,8 @@
 //         been added; a found one's state: without an owner, opened for
 //         somebody to borrow, not opened, or held here already. A borrowed one that
 //         did not answer before the search is "locked": its owner may have taken it back
+//         aside: the timer that waits, see do=aside. Meanwhile none is in use, and
+//         state, id and khz say so; left_s: until it is in use again by itself
 //   POST  over USB only, else 403:
 //         do=find                  look for timers, kFindMs long; one that is
 //                                  in use with its own base station may be missed
@@ -49,6 +54,10 @@
 //         do=cancel                nothing of it, nor of taking it back; &alone=1: also
 //                                  gives up a pending pair
 //         do=use&id=               follow that one
+//         do=aside                 the one in use waits, still held, and the link is on everybody's
+//                                  channel: for a timer with firmware from before pairing, to
+//                                  update it. Until that is done, another one is in use, kAsideMs
+//                                  without an update or a pairing, or a start of this one
 //         do=take[&id=]            that one back from whoever borrows it: kTakeMs at most. It is then
 //                                  the one in use, as without id
 //         do=forget[&id=]          both ends forget the pair, a borrowed one is given back. One that is
@@ -103,7 +112,7 @@ public:
     // The timer in use is being taken back from whoever borrowed it.
     bool taking() const { return taking_; }
     // The link may not talk at all: what it holds cannot be read.
-    bool closed() const { return !paired() && damaged(); }
+    bool closed() const { return !paired() && aside_ == kTimers && damaged(); }
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
     void sendDone(uint32_t nowMs) { exchange_.sendDone(nowMs); }
     // True if it was one for this.
@@ -113,6 +122,9 @@ public:
     // channel; it is looked for there first.
     // moving: it may have left without a word (ota_update.h).
     uint32_t khz(bool fast, bool away, bool moving, uint32_t nowMs);
+    // As often: whether a timer's update runs, and whether the last one was
+    // done and kept. The end of what do=aside began.
+    void updating(bool active, bool done, uint32_t nowMs);
 
     // cable: the request came over USB, and may change something: everybody
     // near can join the hotspot. hold: why there is no pairing now (an
@@ -125,6 +137,7 @@ private:
     static constexpr uint32_t kTakeMs = 60000;    // for a lent one to listen here
     static constexpr uint32_t kForgetMs = 15000;  // for the timer to be found, before it is told
     static constexpr uint32_t kOwnerAgainMs = 10000;
+    static constexpr uint32_t kAsideMs = 5 * 60000;
     static constexpr uint32_t kListenMs = 3000;   // on each channel: longer than an idle set's poll gap
     // For a timer that does not answer: so many polls where it should be (it
     // answered there last, or an update takes it there), then one on the
@@ -148,6 +161,9 @@ private:
     pairing::Base exchange_;
     Held held_[kPlaces];          // the last: the pending one. The timer may have it
     unsigned use_ = kTimers;      // or none
+    unsigned aside_ = kTimers;    // the one that waits meanwhile, or none. Never stored
+    uint32_t asideMs_ = 0;        // when that was last of use
+    bool updated_ = false;        // an update has run since
     bool adding_ = false;         // the pending one is asked, since addMs_
     uint32_t addMs_ = 0;
     bool forgetting_ = false;     // the timer in use, since forgetMs_

@@ -73,6 +73,7 @@
 #include "../../../firmware/src/rng.h"
 #include "self_flash.h"
 #include "self_turn.h"
+#include "silent_clients.h"
 #include "sim_mode.h"
 #include "sim_usb.h"
 #include "status_led.h"
@@ -132,7 +133,39 @@ bool haveStore = false;
 constexpr char kNoFile[] = "send the file as a multipart form";
 const char* uploadError = kNoFile;
 modem::Parser parser;
-WebServer web(80);
+// The library's server, which waits for the request of one connection at a
+// time; here the one with a request comes first (common/silent_clients.h).
+class Web : public WebServer {
+public:
+    using WebServer::WebServer;
+    void begin(uint16_t port) override {
+        // As many as a browser opens at once: one that finds no room tries
+        // again after 1 s. Not more, for two pages: lwIP's own queue has 6
+        // places, and what does not fit there is refused.
+        static_assert(Clients::kPlaces <= CONFIG_LWIP_TCP_ACCEPTMBOX_SIZE);
+        _server = NetworkServer(port, Clients::kPlaces);
+        WebServer::begin(port);
+    }
+    void handleClient() override {
+        if (_currentStatus == HC_NONE) {
+            const uint32_t now = millis();
+            clients_.take([this] { return _server.accept(); }, now);
+            _currentClient = clients_.next(now);
+            if (!_currentClient) {
+                delay(1);   // as the library's does
+                return;
+            }
+            _currentStatus = HC_WAIT_READ;
+            _statusChange = now;
+        }
+        WebServer::handleClient();
+    }
+
+private:
+    using Clients = base::SilentClients<NetworkClient>;
+    Clients clients_;
+};
+Web web;
 char answer[kAnswer];
 char usbLine[256];
 size_t usbLen = 0;
@@ -286,6 +319,7 @@ void fromModem() {
 
 // The channel for the pair, and for what an update or pairing does now.
 void tune(uint32_t now) {
+    gate.follow(now);
     wantedKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(now), updater.moving(now), now);
 }
 
@@ -385,7 +419,8 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         wifiMode = m;
         prefs.putUChar("wifi", (uint8_t)m);
     }
-    char net[128], repairs[224], laprf[160], firmware[240], start[lastStart::kDescribe];
+    char net[128], repairs[224], laprf[160], firmware[240];
+    static char start[lastStart::kDescribe];   // large for the stack; api() holds the lock
     lastStart::describe(millis(), start, sizeof start);
     usbNet::describe(net, sizeof net);
     selfFlash::describe(turn.waits(), firmware, sizeof firmware);
@@ -472,11 +507,12 @@ const char* simChange(const sim::Request& r) {
     return nullptr;
 }
 
+sim::Pad simPad;   // simApi()'s copy, too large for the stack
+
 // /api/sim (common/sim_mode.h). cable: the request came over USB; only then
 // may it change something.
 int simApi(const char* method, const char* form, bool cable, char* out, size_t cap, size_t* len) {
     if (strcmp(method, "POST")) {
-        static sim::Pad pad;   // a copy, too large for the stack
         sim::View v;
         v.on = simWanted;
         v.controller = simUsb::controller();
@@ -484,8 +520,8 @@ int simApi(const char* method, const char* form, bool cable, char* out, size_t c
         v.refused = simRefused;
         v.board = station.modem();
         v.choice = simChoice;
-        if (v.on) simUsb::look(&v, &pad);
-        *len = sim::describe(v, pad, out, cap);
+        if (v.on) simUsb::look(&v, &simPad);
+        *len = sim::describe(v, simPad, out, cap);
         return 200;
     }
     if (!cable) {
@@ -902,7 +938,7 @@ void setup() {
     web.on("/api/sim", serveApi);
     voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
-    web.begin();
+    web.begin(80);
     Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
     if (simUsb::controller()) {
         simTask = simUsb::begin();
