@@ -114,6 +114,12 @@ nearly as strong, or nothing and a search of 5 s:
     curl -X POST 'http://localhost:8080/mock/find?mhz=5769,5880'
     curl -X POST 'http://localhost:8080/mock/find?s=5'
 
+People and settings (/api/kept, base station only) are in mock_kept.py:
+
+    curl -X POST 'http://localhost:8081/mock/kept?wipe=1'       a new base station
+    curl -X POST 'http://localhost:8081/mock/kept?restart=1'    power off and on, without what was not saved (?save=1)
+    curl -X POST 'http://localhost:8081/mock/kept?old=1'        one without it, ?old=0 back; ?max=500, ?error=text
+
 Lap times in goggles (/api/goggles, base station only) are in mock_goggles.py, which only keeps
 what it is told. An error of its radio, and a base station without it:
 
@@ -187,6 +193,7 @@ import mock_modes  # noqa: E402
 from mock_detect import Detect  # noqa: E402
 from mock_find import Finder  # noqa: E402
 from mock_goggles import Goggles  # noqa: E402
+from mock_kept import Kept  # noqa: E402
 import mock_pair  # noqa: E402
 import mock_sim  # noqa: E402
 import page_files  # noqa: E402 (firmware/tools, as ota_package)
@@ -328,6 +335,7 @@ class Board:
         self.session = Session()   # in the timer's RAM: gone after a restart
         self.laprf = {"client": False, "race": 0}
         self.goggles = getattr(self, "goggles", None) or Goggles()   # in the base station's flash
+        self.kept = getattr(self, "kept", None) or Kept()            # there too
         self.wall = {"gps": getattr(self, "wall", {"gps": True})["gps"], "off": None, "tz": None, "asked": []}   # the time of day, from the GPS or a page
         self.old_goggles = getattr(self, "old_goggles", False)
         self.pair = getattr(self, "pair", None) or (mock_pair.Dongle(self.other_timer) if self.gate else mock_pair.Timer())   # stored, as well
@@ -692,6 +700,8 @@ class Handler(BaseHTTPRequestHandler):
         if code != 304:
             self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
+        if self.board.gate and not self.board.kept.old and self.path.startswith("/api/"):
+            self.send_header("X-Kept", self.board.kept.tag())
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
@@ -741,6 +751,9 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.send(404, "Unknown seat", "text/plain")
         seat = int(match[1])
+        if self.board.gate and not self.board.kept.old and seat > 5:   # their place holds what /api/kept keeps
+            self.close_connection = True
+            return self.send(501, json.dumps({"ok": False, "error": "no room for recordings of the last two channels"}))
         if self.command == "PUT":
             data = self.audio_upload(MAX_CLIP_BYTES)
             if data is None:
@@ -876,6 +889,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/goggles" and b.gate and not b.old_goggles:
             with b.lock:
                 self.send(200, json.dumps(b.goggles.json()))
+        elif path == "/api/kept" and b.gate and not b.kept.old:
+            with b.lock:
+                self.send(200, b.kept.text(), "text/plain; charset=utf-8")
         elif path == "/api/pair" and not b.pair.old:
             with b.lock:
                 self.send(200, json.dumps(b.pair.json()))
@@ -986,6 +1002,19 @@ class Handler(BaseHTTPRequestHandler):
             b.wall["gps"] = q.get("gps", ["1"])[0] == "1"
             b.wall["off"] = int((time.time() + float(q["off"][0])) * 1000) - b.now_ms() if "off" in q else None
             return self.send(200, "clock mock set\n", "text/plain")
+        if path == "/mock/kept" and b.gate:   # ?old=1|0: without /api/kept; ?wipe=1; ?restart=1: power off and on; ?save=1; ?max=; ?error=text
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                k = b.kept
+                k.old, k.max, k.error = q.get("old", str(int(k.old))) == "1", int(q.get("max", k.max)), q.get("error")
+                for do in ("save", "restart", "wipe"):
+                    if do in q:
+                        getattr(k, do)()
+            return self.send(200, "kept mock set\n", "text/plain")
+        if path == "/api/kept" and b.gate and not b.kept.old:   # also beside the simulator and during a round: nothing here goes to the timer
+            with b.lock:
+                code, answer = b.kept.change(parse_qs(url.query).get("store", [""])[0], self.body)
+                return self.send(code, json.dumps(answer))
         if path == "/mock/goggles" and b.gate:   # ?error=text or none; ?old=1: a base station without /api/goggles, ?old=0 back
             q = parse_qs(url.query)
             b.old_goggles = q.get("old", ["0"])[0] == "1"
