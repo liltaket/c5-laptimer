@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "wrangler types --include-runtime worker/env.d.ts >/dev/null && tsc -p . && tsc -p test && tsc -p site && vitest run",
+    "check": "wrangler types --include-runtime worker/env.d.ts >/dev/null && tsc -p . && tsc -p test && tsc -p tsconfig.site.json && vitest run",
     "dev": "wrangler dev",
     "prototype": "node prototype/run.mjs"
   },

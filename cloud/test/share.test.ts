@@ -1,6 +1,6 @@
 // The uploader as the timer's page runs it, against the real server.
 import { describe, expect, it, vi } from "vitest";
-import { Friend, Page, view } from "./tools";
+import { Friend, newCaller, Page, post, view } from "./tools";
 
 const MIN = 60_000;
 const ids = (f: Friend) => [...f.laps.keys()].map(id => +id.split(":")[1]!);
@@ -117,6 +117,15 @@ describe("the uploader", () => {
     expect(page.state).toMatchObject({ step: "stopped", why: "bad" }); expect(error).toHaveBeenCalled();
     const n = page.sent.length; await page.pass(5 * MIN); expect(page.sent.length).toBe(n);
     page.share.start(); await page.pass(100); expect(page.state.step).toBe("live");   // a new link still works
+  });
+
+  it("tells a server that will not answer now from no coverage", async () => {
+    const page = new Page(); await page.open(); vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (let i = 0; i < 120; i++) await post("/api/links/x", {}, page.ip);   // the page's address has asked too much
+    page.share.sync(view(page, [1])); await page.pass(3000);
+    expect(page.state).toMatchObject({ step: "live", waiting: true, why: "busy", left: 1 });
+    page.net = "off"; await page.pass(61_000); expect(page.state.why).toBe("");
+    page.net = "on"; page.ip = newCaller(); await page.pass(31_000); expect(page.state).toMatchObject({ waiting: false, why: "", left: 0 });
   });
 
   it("lets friends know it is there while nobody flies", async () => {

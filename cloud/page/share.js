@@ -47,7 +47,7 @@ export function makeShare({base, read, write, say, ask = (...a) => fetch(...a), 
     // Plain text makes it a simple request: no second one before it to ask whether it may be sent.
     const r = await ask(`${base}/api/links${path}`, {method: "POST", body: JSON.stringify({v: 1, ...body}), headers: {"Content-Type": "text/plain"}, signal: AbortSignal.timeout(TIMEOUT_MS)});
     const data = await r.json().catch(() => null);   // a network's own login page, say: no answer from the server
-    if (!data || r.status >= 500 || r.status === 429) throw Object.assign(new Error(`HTTP ${r.status}`), {wait: Number(r.headers.get("Retry-After")) || 0});
+    if (!data || r.status >= 500 || r.status === 429) throw Object.assign(new Error(`HTTP ${r.status}`), {why: data ? "busy" : "", wait: Number(r.headers.get("Retry-After")) || 0});
     return {status: r.status, data};
   }
 
@@ -86,11 +86,11 @@ export function makeShare({base, read, write, say, ask = (...a) => fetch(...a), 
           else stop(data.error);
         }
       }
-      tries = 0; since = 0;
+      tries = 0; since = 0; if (k.step !== "stopped") k.why = "";
     } catch (e) {
       if (k !== me) return;
       if (!tries) console.warn("Live link:", e);
-      since ||= now();
+      since ||= now(); k.why = /** @type {any} */ (e).why || "";
       wait = Math.max(WAITS[Math.min(tries++, WAITS.length - 1)] * 1000, /** @type {any} */ (e).wait * 1000 || 0);
     } finally { busy = false; if (k !== me && active()) plan(0); }
     keep(); tell();
@@ -114,11 +114,11 @@ export function makeShare({base, read, write, say, ask = (...a) => fetch(...a), 
       const t = (/** @type {number} */ ms) => Math.round(ms + k.clock.base), here = new Set();
       const set = {s: v.s, kind: v.kind, max: v.max, pilots: v.pilots, rounds: v.rounds.map(r => ({...r, start: t(r.start), end: r.end == null ? null : t(r.end)}))};
       let news = false;
-      if (JSON.stringify(set) !== k.told) { k.told = JSON.stringify(set); k.sets = [...k.sets.filter(x => x.s !== v.s), set]; news = true; }
+      if (JSON.stringify(set) !== k.told) { k.told = JSON.stringify(set); k.sets = [...k.sets.filter((/** @type {any} */ x) => x.s !== v.s), set]; news = true; }
       for (const l of v.laps) {
         const is = `${l.p} ${l.ms} ${l.r || ""}`, was = k.known[l.id]; here.add(l.id);
         if (was && was[0] === v.s && was[1] === is) continue;
-        k.known[l.id] = [v.s, is]; k.put[l.id] = {id: l.id, s: v.s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || ""}; k.del = k.del.filter(id => id !== l.id); news = true;
+        k.known[l.id] = [v.s, is]; k.put[l.id] = {id: l.id, s: v.s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || ""}; k.del = k.del.filter((/** @type {string} */ id) => id !== l.id); news = true;
       }
       for (const id in k.known) if (k.known[id][0] === v.s && !here.has(id)) { delete k.known[id]; delete k.put[id]; k.del.push(id); news = true; }
       if (!news) return;
