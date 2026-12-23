@@ -835,7 +835,7 @@ const TESTS = {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);
   },
-  async "goggles: a pilot's phrase goes to the dongle alone, which is told who flies where"() {
+  async "goggles: the UID of a pilot's phrase goes to the dongle, the phrase nowhere, and it is told who flies where"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, tell = body => fetch(`${at}/api/goggles`, {method: "POST", body}).then(r => r.json()), has = () => fetch(`${at}/api/goggles`).then(r => r.json());
     // Another phone's pilot is there already.
     await until("the mock", has);
@@ -845,9 +845,12 @@ const TESTS = {
     const ann = await t.js(`(() => { const p = addPilot("Ann"); addPilot("Bo"); pilotsChanged(); return p.id; })()`); await until("a channel", () => t.js(`prefs.seatProfiles.includes(${JSON.stringify(ann)})`)); const seat = await t.js(`prefs.seatProfiles.indexOf(${JSON.stringify(ann)})`);
     await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=pilots]')`)); await t.js(`document.querySelector('[data-goto=pilots]').click(); document.querySelector('[data-pmore="${ann}"]').click()`);
     same("no card before it is used", await t.js(`$("gogbox").textContent`), "");
-    await t.js(`document.querySelector("[data-gog=add]").click()`); const phrase = "sju & sjö = 7";
+    await t.js(`document.querySelector("[data-gog=add]").click()`); const phrase = "sju & sjö = 7", uid = [...createHash("md5").update(`-DMY_BINDING_PHRASE="${phrase}"`).digest().subarray(0, 6)].join();
+    const dots = () => t.js(`getComputedStyle($("gogform").querySelector("input")).webkitTextSecurity`), eye = () => t.js(`$("gogform").querySelector("[data-eye]").click(); renderPilots()`);
+    await t.js(`$("gogform").querySelector("input").value = "x"`); same("hidden while typed", await dots(), "disc"); await eye(); same("shown when asked for", await dots(), "none"); await eye(); same("and hidden again", await dots(), "disc");
+    same("a UID as numbers is left as it is", await t.js(`uidOf(" 1, 2 3.4,5,6 ")`), "1,2,3,4,5,6"); same("nothing typed", await t.js(`uidOf("  ")`), "");
     await t.js(`{ const f = $("gogform"), x = f.querySelector("input"); x.value = ${JSON.stringify(phrase)}; x.dispatchEvent(new Event("change", {bubbles: true})); renderPilots(); gogBusy = true; setTimeout(() => { gogBusy = false; }, 700); f.requestSubmit(); }`);
-    await until("the phrase there, also sent while the page sends something itself", async () => (await has()).mock.given[ann] === phrase); await until("the buttons", () => t.js(`!!document.querySelector("[data-gog=test]")`));
+    await until("the UID there, also sent while the page sends something itself", async () => (await has()).mock.given[ann] === uid); await until("the buttons", () => t.js(`!!document.querySelector("[data-gog=test]")`));
     same("the pilot keeps the name", await t.js(`profile(${JSON.stringify(ann)}).name`), "Ann"); same("the phrase is not in the browser", await t.js(`JSON.stringify({...localStorage, ...sessionStorage}).includes("sju")`), false);
     const seats = id => Array.from({length: 8}, (_, i) => i === 7 ? "other-1" : i === seat ? id : null), names = (what, id) => until(what, async () => JSON.stringify((await has()).seats) === JSON.stringify(seats(id)));
     await names("Ann named, the other phone's pilot left alone", ann); same("the page's lap limits", await t.js("[prefs.minLap, prefs.maxLap]"), await has().then(x => [x.min_lap, x.max_lap]));

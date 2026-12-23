@@ -430,6 +430,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .whor.out .inp input{color:var(--ink-3);font-weight:450} .whor .at small:not(.chip){font-size:13px;color:var(--ink-3)}
 .whor .x{width:32px;height:32px;border-radius:8px;color:var(--ink-3);font-size:18px;line-height:1}
 #gogform{display:flex;gap:8px;flex:1 0 100%} #gogform .inp{flex:1;max-width:360px;border-color:var(--line);background:var(--bg)} #gogform input{font-weight:400}
+.secret button{flex:none;width:40px;align-self:stretch;display:grid;place-items:center;color:var(--ink-3)} .secret .cross{opacity:0;transition:opacity .16s} .secret.hid .cross{opacity:1} .secret.hid input:not(:placeholder-shown){-webkit-text-security:disc;letter-spacing:.12em}
 #huntbox{flex:1 0 100%;padding:14px 16px;border:1px solid var(--line);border-radius:12px} #huntbox b{font-weight:500} #huntbox p{margin:2px 0 12px}
 .who-more{grid-column:1/-1;padding:4px 8px 8px 0} .who-more p{flex:1 0 100%;margin:0;font-size:13px;color:var(--ink-3)}
 .who-add{display:flex;gap:8px;padding:10px 18px;box-shadow:0 -1px 0 var(--line-2)} .who-add .inp{flex:1;min-width:0}
@@ -1619,6 +1620,28 @@ async function syncGog() {   // on every answer; sends only what differs
     if (now.max_lap) gog.min_lap = now.min_lap, gog.max_lap = now.max_lap;
     if (todo.includes("best")) for (const pilot of mine) { const laps = (flown().get(pilot) || []).map(x => x.lap).filter(Boolean); await sendGog({pilot, best: laps.length ? Math.min(...laps) : 0}); }
   } catch (e) { console.warn(e); todo.forEach(x => gogDo.add(x)); gog = null; gogWait = performance.now() + 10000; }   // asked anew: another phone can have removed a pilot
+}
+// A binding phrase opens the pilot's radio as well: hidden while it is typed, and it never leaves the page. What goes to
+// the dongle is the UID that ExpressLRS makes of it: the first six bytes of its MD5.
+let phraseSeen = false;
+const phraseBox = (cls, what, icon = "") => `<span class="${cls} secret ${phraseSeen ? "" : "hid"}">${icon}<input required maxlength="64" aria-label="${what}" placeholder="${what}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" data-eye aria-label="Show it" aria-pressed="${phraseSeen}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="cross" d="M4 20 20 4"/></svg></button></span>`;
+function uidOf(text) {   // "1,2,3,4,5,6"; six numbers are a UID already
+  text = text.trim(); if (!text) return "";
+  return /^\d+([\s,.]+\d+){5}$/.test(text) ? text.split(/[\s,.]+/).join() : md5(new TextEncoder().encode(`-DMY_BINDING_PHRASE="${text}"`)).slice(0, 6).join();
+}
+function md5(bytes) {   // the browser has none, and no crypto.subtle at all over http
+  const n = bytes.length, len = (n + 72 >> 6) * 64, b = new Uint8Array(len), v = new DataView(b.buffer), at = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476], turn = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+  b.set(bytes); b[n] = 128; v.setUint32(len - 8, n * 8, true);
+  for (let o = 0; o < len; o += 64) {
+    let [a, x, y, z] = at;
+    for (let i = 0; i < 64; i++) {
+      const k = i >> 4, f = [x & y | ~x & z, z & x | ~z & y, x ^ y ^ z, y ^ (x | ~z)][k], g = [i, 5 * i + 1, 3 * i + 5, 7 * i][k] % 16, r = turn[k * 4 + i % 4];
+      const t = a + f + Math.floor(2 ** 32 * Math.abs(Math.sin(i + 1))) + v.getUint32(o + g * 4, true) | 0;
+      a = z; z = y; y = x; x = x + (t << r | t >>> 32 - r) | 0;
+    }
+    [a, x, y, z].forEach((w, i) => { at[i] = at[i] + w | 0; });
+  }
+  at.forEach((w, i) => v.setInt32(i * 4, w, true)); return [...b.subarray(0, 16)];
 }
 // Something set by hand, and what became of it.
 async function setGog(data, say) {
@@ -4274,8 +4297,8 @@ function renderPilots() {
         ${!gog ? "" : gog.pilots.includes(p.id) ? `<button class="btn" data-gog="test">Test goggles</button><button class="btn" data-gog="forget">Remove goggles</button>`
           : `<button class="btn" data-gog="add" aria-expanded="${gogOpen}">Laps in goggles</button>`}
         <button class="btn danger" data-clip="remove">Delete pilot</button>
-        ${gog && gogOpen && !gog.pilots.includes(p.id) ? `<form id="gogform"><span class="inp"><input required maxlength="64" aria-label="Goggles UID or binding phrase" placeholder="UID or binding phrase" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></span><button class="btn">Save</button></form>
-          <p>HDZero goggles show each lap and the gap to the best. Type the six UID numbers from their Connections page, or the ExpressLRS binding phrase. It is saved in the dongle.</p>` : ""}
+        ${gog && gogOpen && !gog.pilots.includes(p.id) ? `<form id="gogform">${phraseBox("inp", "UID or binding phrase")}<button class="btn">Save</button></form>
+          <p>HDZero goggles show each lap and the gap to the best. Type the six UID numbers from their Connections page, or the ExpressLRS binding phrase. Only the UID is saved, in the dongle.</p>` : ""}
         <p>A recording of up to 16 KiB is played instead of the name in the callouts.</p></div>` : ""}</div>`;
   }).join(""));
   morph($("gogbox"), !gogMine().length ? "" : `<div class="card">${srow("Lap times in goggles", "The line they are shown on, for every pilot.", stepper("data-gogrow", gog.row + 1, "line", gog.row < 1, gog.row > 16))}</div>${gog.radio.error ? `<p class="note bad" role="alert">${esc(cap(gog.radio.error))}</p>` : ""}`);
@@ -5898,11 +5921,12 @@ document.addEventListener("click", e => {
   if ((el = d("[data-pmore]"))) { pilotOpen = pilotOpen === el.dataset.pmore ? null : el.dataset.pmore; gogOpen = false; renderPilots(); return; }
   if ((el = d("[data-gog]"))) {
     const pilot = pilotOpen, how = el.dataset.gog;
-    if (how === "add") { gogOpen = !gogOpen; renderPilots(); $("gogform")?.querySelector("input").focus(); }
+    if (how === "add") { gogOpen = !gogOpen; phraseSeen = false; renderPilots(); $("gogform")?.querySelector("input").focus(); }
     else setGog({pilot, [how]: 1}, how === "test" ? "Sent. The goggles should show LAP TIMES HERE." : "Goggles removed");
     return;
   }
   if ((el = d("[data-hunt]"))) { const how = el.dataset.hunt; if (how === "start") startHunt(pilotOpen); else if (how === "end") endHunt(); else takeFound(+how); return; }
+  if ((el = d("[data-eye]"))) { phraseSeen = !phraseSeen; el.setAttribute("aria-pressed", phraseSeen); el.parentElement.classList.toggle("hid", !phraseSeen); return; }
   if ((el = d("[data-gogrow]"))) { gog.row += +el.dataset.d; renderPilots(); setGog({row: gog.row}); return; }
   if ((el = d("[data-spot]"))) { tapSpot(el.dataset.spot); return; }
   if ((el = d("[data-nheat]"))) { moving = null; setHeats(prefs.heats.length + +el.dataset.d); renderTiming(); return; }
@@ -5931,10 +5955,9 @@ document.addEventListener("toggle", e => {
   else if (e.target.id === "fwmanual") fwManualOpen = e.target.open;
 }, true);
 document.addEventListener("submit", e => {
-  if (e.target.id === "gogform") {   // six numbers are a UID, anything else a phrase
+  if (e.target.id === "gogform") {
     e.preventDefault();
-    const v = e.target.querySelector("input").value.trim(), uid = /^\d+([\s,.]+\d+){5}$/.test(v);
-    if (v) setGog({pilot: pilotOpen, ...(uid ? {uid: v.split(/[\s,.]+/).join()} : {phrase: [...new TextEncoder().encode(v)].map(b => b.toString(16).padStart(2, "0")).join("")})}, "Goggles saved. Try Test goggles.");
+    const uid = uidOf(e.target.querySelector("input").value); if (uid) setGog({pilot: pilotOpen, uid}, "Goggles saved. Try Test goggles.");
     return;
   }
   if (e.target.id !== "newPilot") return;
