@@ -1268,6 +1268,7 @@ async function refresh() {
     syncRaceFlow(); sayResult(fresh);
   } catch (e) { if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) reachable = false; }   // one slow answer during an update is no loss
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
+  if (raceSent && st?.cmd?.waiting && ABOUT.race.test(st.cmd.waiting.what)) raceSent.at = performance.now();   // still tried
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
     raceSent.end.abort(); raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link.");
     if (view === "timing" && mode === "race") renderTiming();
@@ -1313,7 +1314,7 @@ const isShort = (rd, b = boot()) => rd.short ?? gaps(b).some(([from, to]) => fro
 // ---------- settings on their way ----------
 // A setting sent is watched until the timer reports it. One that is refused or lost goes back to what the timer
 // has, and that is said beside it. The base station names what failed in cmd.error until one of its kind goes through.
-const LOST_MS = 10000;   // the base station gives a command up after 5 s
+const LOST_MS = 10000;   // without a word from the base station, which says in cmd.waiting which command it still tries
 const ABOUT = {race: /race|rounds/, power: /the power settings|turning off/, saving: /power saving/, seat: /seat/, detect: /detection|calibration/, restart: /restart/, find: /search for a channel/};
 const onWay = [];        // {about, seats, at, failed, has: the timer has it, end(good)}
 const notSaved = {};     // about: {text, at}
@@ -1325,16 +1326,34 @@ function watch(about, has, end, seats = null) {
 function lostError(about, seats) {
   const e = st?.cmd?.error; if (!e || !ABOUT[about].test(e.split(":")[0])) return "";   // after the colon: why it was refused
   const n = e.match(/seat (\d)/)?.[1]; if (n && seats && !seats.includes(n - 1)) return "";
-  return `${cap(e.replace(/change of seat (\d)/, "change of channel $1").replace("seat change", "channel change"))}.`;
+  return `${cap(inPageWords(e))}.`;
 }
 function checkSent() {
+  noteLate();
   for (const w of [...onWay]) {
+    if (st.cmd?.waiting) w.at = performance.now();   // not lost yet
     const why = (st?.cmd?.failed || 0) > w.failed ? lostError(w.about, w.seats) : "", good = !why && w.has();
     if (!good && !why && performance.now() - w.at < LOST_MS) continue;
     onWay.splice(onWay.indexOf(w), 1);
     if (!good) { notSaved[w.about] = {text: why || "The timer did not confirm the change.", at: performance.now()}; toast(notSaved[w.about].text, {ms: 6000}); }
     w.end(good);
   }
+}
+const inPageWords = s => s.replace("change of seat", "change of channel").replace("seat change", "channel change");
+// What the base station still tries, or no longer sends but has not heard about: "" for the first second. Older ones do not say.
+function waitSay(about) {
+  const w = st?.cmd?.waiting; if (!w || !ABOUT[about].test(w.what)) return "";
+  return !w.sending ? "Waiting to hear whether the timer got it." : w.ms >= 1000 ? `Sending ${inPageWords(w.what)}…` : "";
+}
+// A command told as lost can turn out to have been carried out: its answer was what got lost.
+let lateWas = null, errorWas = "";
+function noteLate() {
+  const {late, error} = st.cmd || {};
+  if (lateWas != null && late > lateWas) {
+    for (const k of Object.keys(notSaved)) if (ABOUT[k].test(errorWas)) delete notSaved[k];
+    const what = errorWas.match(/did not confirm (.*)/)?.[1]; toast(`Done after all${what ? `: ${inPageWords(what)}` : ""}.`, {ms: 6000});
+  }
+  lateWas = late; errorWas = error || errorWas;
 }
 // What the page says beside the settings: on their way, or why the last one did not arrive.
 function lostSay(about) {
@@ -1343,7 +1362,7 @@ function lostSay(about) {
 }
 function sayWay(id, about) {
   const el = $(id), lost = lostSay(about); if (!el) return;
-  el.textContent = onWay.some(w => w.about === about) ? (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : lost;
+  el.textContent = onWay.some(w => w.about === about) ? waitSay(about) || (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : lost;
   el.classList.toggle("bad", !!lost && !onWay.some(w => w.about === about));
 }
 
@@ -2418,7 +2437,7 @@ function watchSession() {
   }
   const n = S.rounds.at(-1)?.n ?? 0;
   const prevFk = lastSess?.fk;
-  const fk = JSON.stringify(S.format) + JSON.stringify(st.timer.laprf ?? null) + (st.cmd?.error || "");   // changed by another phone, LiveTime came or went, a command was lost
+  const fk = JSON.stringify(S.format) + JSON.stringify(st.timer.laprf ?? null) + (st.cmd?.error || "") + waitSay("race") + waitSay("seat");   // changed by another phone, LiveTime came or went, a command was lost or takes long
   lastSess = {boot: boot(), n, state: S.state, race: S, pilots: S.rounds.length ? racePilots() : seatsOn().map(i => seatPilot(i)), utcOff, fk};
   if (newSess || (prevFk && prevFk !== fk)) {
     if (view === "timing" && mode === "race") renderTiming();
@@ -2576,7 +2595,7 @@ function openRacePop(id) {
   racePop = id; if (id === "final") finalLaps = fmtNow().laps;
   renderPanel();
 }
-const lostLine = about => { const t = lostSay(about); return t && `<p class="note bad lost">${esc(t)}</p>`; };
+const lostLine = about => { const w = waitSay(about), t = w || lostSay(about); return t && `<p class="note ${w ? "" : "bad"} lost">${esc(t)}</p>`; };
 function tickPanel() {
   if (view !== "timing" || mode !== "race") return;
   const S = session();
@@ -2845,10 +2864,10 @@ function fillSpot(v) {
 const andList = a => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`;
 // What the timer's channels lack for Practice, and what does something about it.
 function offSay() {
-  const off = practicePilots().filter(p => p.id && !p.on); if (!off.length || seatWay || touched.size && !racing()) return esc(lostSay("seat"));
+  const off = practicePilots().filter(p => p.id && !p.on); if (!off.length || seatWay || touched.size && !racing()) return esc(waitSay("seat") || lostSay("seat"));
   const who = esc(andList(off.map(p => p.name))), are = off.length > 1 ? "are" : "is";
   return racing() ? `The race has the channels: ${who} ${are} not timed here until it is over.`
-    : `${esc(lostSay("seat"))} ${andList(off.map(p => label(p.mhz)))} ${are} off on the timer, so ${who} ${are} not timed. <button class="lnk" data-act="seatson" ${online() ? "" : "disabled"}>Turn on</button>`;
+    : `${esc(waitSay("seat") || lostSay("seat"))} ${andList(off.map(p => label(p.mhz)))} ${are} off on the timer, so ${who} ${are} not timed. <button class="lnk" data-act="seatson" ${online() ? "" : "disabled"}>Turn on</button>`;
 }
 // One pilot large, with all their laps, and the others small below; the same pilot again: everyone alike.
 function zoomPilot(key) {
@@ -4571,7 +4590,7 @@ function renderDetect() {
         ${own ? `<div class="detown"><span>Weakest pass ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "weakest pass")}</span>
           <button class="btn" data-calseat="${i}" ${noCal}>New fly-through</button></div>` : ""}`; }).join("")}</div>`;
   const rules = !D ? `<p class="note">Newer timer firmware can also find the passes by itself.</p>` : M === "manual" ? "" : `<p class="note">Trigger levels, also LiveTime's, are not used.${tuned ? " A channel moved to another frequency needs a new fly-through." : ""}</p>`;
-  const way = onWay.some(w => w.about === "detect") && !direct() ? `<p class="note">Sending to the timer over the gate link…</p>` : lostLine("detect") || lostLine("seat");
+  const way = onWay.some(w => w.about === "detect") && !direct() ? `<p class="note">${esc(waitSay("detect") || "Sending to the timer over the gate link…")}</p>` : lostLine("detect") || lostLine("seat");
   morph(box, `${modes}${way}${calRow}${older}${list}${rules}${fine}`);
 }
 // What a round or a countdown locks in Settings: the race fields, and an update of the timer.
