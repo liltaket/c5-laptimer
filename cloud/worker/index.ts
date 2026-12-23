@@ -1,0 +1,83 @@
+// The server side of the lap timer: live links. The pilot's page (served by the base station, without
+// internet of its own) opens a link and sends laps to it; friends follow them at /l#<id>. README.md has the contract.
+import { encode } from "uqr";
+import { BODY_MAX } from "./limits";
+import { Refused, isLinkId, readBatch, readKey } from "./wire";
+export { Count } from "./count";
+export { Link } from "./link";
+
+const token = (bytes: number) => crypto.getRandomValues(new Uint8Array(bytes)).toBase64({ alphabet: "base64url", omitPadding: true });
+
+// Any page may ask: every base station has the same address, so an Origin proves nothing. What gives a right is the key in the body.
+const HEADERS = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+const answer = (status: number, body: unknown, more: Record<string, string> = {}) => Response.json(body, { status, headers: { ...HEADERS, ...more } });
+
+/** The body as JSON, never reading more than allowed, whatever its length was said to be. */
+async function readBody(req: Request): Promise<unknown> {
+  if (Number(req.headers.get("Content-Length") ?? 0) > BODY_MAX) throw new Refused(413, "large");
+  const parts: Uint8Array[] = []; let size = 0;
+  if (req.body) for await (const part of req.body) {
+    size += part.byteLength;
+    if (size > BODY_MAX) throw new Refused(413, "large");
+    parts.push(part);
+  }
+  try { return JSON.parse(await new Blob(parts).text()); } catch { throw new Refused(400, "bad", { what: "json" }); }
+}
+
+/** Who is asking, for the rate limits only: used now, stored nowhere. An IPv6 user has a whole /64. */
+export function caller(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail] = ip.split("::"), a = head.split(":").filter(Boolean), b = tail?.split(":").filter(Boolean) ?? [];
+  return [...a, ...Array(tail === undefined ? 0 : Math.max(0, 8 - a.length - b.length)).fill("0"), ...b].slice(0, 4).join(":");
+}
+
+/** The QR code as rows of hex, the first dot in the highest bit: the page draws it itself. */
+export function qrRows(text: string): { n: number; rows: string[] } {
+  const { data, size } = encode(text, { ecc: "M", border: 0 });
+  return { n: size, rows: data.map(row => { let x = 0n; for (const dot of row) x = x << 1n | (dot ? 1n : 0n); return x.toString(16); }) };
+}
+
+async function limited(rate: RateLimit, key: string) { if (!(await rate.limit({ key })).success) throw new Refused(429, "busy"); }
+
+async function api(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url), [, , what, id, act, ...rest] = url.pathname.split("/");
+  if (what !== "links" || rest.length) throw new Refused(404, "no such address");
+  const from = caller(req.headers.get("CF-Connecting-IP") ?? "local");
+
+  if (id === undefined) {
+    if (req.method !== "POST") throw new Refused(405, "method");
+    await limited(env.OPEN_RATE, from);
+    if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
+    if (!await env.COUNT.getByName("links").take()) throw new Refused(503, "full today");
+    const link = token(16), key = token(32), { ends } = await env.LINKS.getByName(link).open(key);
+    const page = `${url.origin}/l#${link}`;
+    return answer(201, { id: link, key, url: page, qr: qrRows(page), ends });
+  }
+
+  if (!isLinkId(id)) throw new Refused(404, "gone");
+  const link = env.LINKS.getByName(id);
+  if (act === "live") {
+    if (req.headers.get("Upgrade") !== "websocket") throw new Refused(426, "websocket");
+    await limited(env.WATCH_RATE, from);
+    return link.fetch(req);
+  }
+  if (req.method !== "POST") throw new Refused(405, "method");
+  if (act !== undefined && act !== "erase") throw new Refused(404, "no such address");
+  await limited(env.SEND_RATE, from);
+  const body = await readBody(req);
+  const res = act === "erase" ? await link.erase(readKey((body as { key?: unknown } | null)?.key)) : await link.push(readBatch(body));
+  if (!res.ok) throw new Refused(res.status, res.why, res.n === undefined ? {} : { n: res.n });
+  return answer(200, { n: res.n, ends: res.ends, watching: res.watching });
+}
+
+export default {
+  async fetch(req, env): Promise<Response> {
+    if (!new URL(req.url).pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...HEADERS, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400" } });
+    try { return await api(req, env); } catch (e) {
+      if (e instanceof Refused) return answer(e.status, { error: e.why, ...e.more }, e.status === 429 || e.status === 503 ? { "Retry-After": "60" } : {});
+      console.error(e);
+      return answer(500, { error: "fault" });
+    }
+  },
+} satisfies ExportedHandler<Env>;

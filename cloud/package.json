@@ -1,0 +1,21 @@
+{
+  "name": "c5-laptimer-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "wrangler types --include-runtime worker/env.d.ts >/dev/null && tsc -p . && tsc -p test && tsc -p site && vitest run",
+    "dev": "wrangler dev",
+    "prototype": "node prototype/run.mjs"
+  },
+  "dependencies": {
+    "uqr": "0.1.3"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "jsqr": "1.4.0",
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.177.0"
+  }
+}

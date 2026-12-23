@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "c5-laptimer-cloud",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-17",
+  // Nothing is published by a deploy alone: an address is chosen first, then named here as a route.
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./site", "binding": "ASSETS", "not_found_handling": "404-page", "run_worker_first": ["/api/*"] },
+  "durable_objects": {
+    "bindings": [
+      { "name": "LINKS", "class_name": "Link" },
+      { "name": "COUNT", "class_name": "Count" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Link", "Count"] }],
+  // Per place and approximate; the strict limits are in worker/limits.ts.
+  "ratelimits": [
+    { "name": "OPEN_RATE", "namespace_id": "5101", "simple": { "limit": 5, "period": 60 } },
+    { "name": "SEND_RATE", "namespace_id": "5102", "simple": { "limit": 90, "period": 60 } },
+    { "name": "WATCH_RATE", "namespace_id": "5103", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "limits": { "cpu_ms": 200 },
+  // Request logs would hold addresses and link ids: off. Errors are counted by Cloudflare's own metrics.
+  "observability": { "enabled": false }
+}

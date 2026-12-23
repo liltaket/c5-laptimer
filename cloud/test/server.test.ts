@@ -1,0 +1,222 @@
+import { env } from "cloudflare:workers";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import jsQR from "jsqr";
+import { describe, expect, it, vi } from "vitest";
+import { qrPath } from "../page/share.js";
+import { caller } from "../worker/index";
+import { BATCHES_MAX, BATCH_LAPS, IDLE_MAX, KEEP, LAPS_MAX, LAP_WRITES_MAX, LINKS_PER_DAY, LIVE_MAX, SESSIONS_MAX, VIEWERS_MAX } from "../worker/limits";
+import { cleanText } from "../worker/wire";
+import { batch, call, Friend, lap, newCaller, open, post, set, T0 } from "./tools";
+
+const push = async (l: Awaited<ReturnType<typeof open>>, n: number, more = {}) => { const r = await post(`/api/links/${l.id}`, batch(l, n, more)); return { status: r.status, body: await r.json() as Record<string, any> }; };
+const alarmAt = async (id: string, change: (h: any) => void) => {   // moves the link's own times back, then rings its alarm
+  const stub = env.LINKS.getByName(id);
+  await runInDurableObject(stub, async (_, s) => { const h = s.storage.kv.get("head") as any; change(h); s.storage.kv.put("head", h); await s.storage.setAlarm(Date.now() + 60_000); });
+  await runDurableObjectAlarm(stub);
+};
+
+describe("a live link", () => {
+  it("shows two friends the same laps as they come", async () => {
+    const l = await open(), a = await Friend.at(l.id), b = await Friend.at(l.id);
+    const r = await push(l, 1, { set: set(), put: [lap(1), lap(2)] });
+    expect(r).toEqual({ status: 200, body: { n: 1, ends: l.ends, watching: 2 } });
+    await push(l, 2, { put: [lap(3)] });
+    for (const f of [a, b]) {
+      await vi.waitFor(() => expect([...f.laps.keys()]).toEqual(["7.0:1", "7.0:2", "7.0:3"]));
+      expect(f.name).toBe("Ada");
+      expect(f.news.map(m => m.t)).toEqual(["all", "all", "news"]);   // the first laps make a session, which comes whole
+    }
+  });
+
+  it("gives a friend who comes late everything there is", async () => {
+    const l = await open();
+    await push(l, 1, { set: set(), put: [lap(2), lap(1)] });
+    const f = await Friend.at(l.id), all = f.news[0]!;
+    expect(all).toMatchObject({ t: "all", ended: null, set: { s: "p7.0", pilots: [{ name: "Ada" }] } });
+    expect(all.t === "all" && all.laps.map(x => x.id)).toEqual(["7.0:1", "7.0:2"]);
+    expect(all.t === "all" && all.off + T0 + 1_000_000 - Date.now()).toBeLessThan(5);
+  });
+
+  it("takes a batch once, and answers its repeat as before", async () => {
+    const l = await open(), f = await Friend.at(l.id);
+    const first = batch(l, 1, { set: set(), put: [lap(1)] });
+    await post(`/api/links/${l.id}`, first);
+    expect((await post(`/api/links/${l.id}`, first)).status).toBe(200);
+    await push(l, 2, { put: [lap(1)] });   // the same lap again in another batch takes its own place
+    await vi.waitFor(() => expect(f.news.length).toBe(3));
+    expect(f.laps.size).toBe(1);
+    expect(await push(l, 2, { tag: "other", put: [lap(9)] })).toEqual({ status: 409, body: { error: "order", n: 2 } });
+    expect((await push(l, 4, { put: [lap(9)] })).status).toBe(409);
+    expect((await Friend.at(l.id)).laps.size).toBe(1);
+  });
+
+  it("takes a lap out, and moves to a new session whole", async () => {
+    const l = await open(), f = await Friend.at(l.id);
+    await push(l, 1, { set: set(), put: [lap(1), lap(2)] });
+    await push(l, 2, { del: ["7.0:1", "never-there"] });
+    await vi.waitFor(() => expect([...f.laps.keys()]).toEqual(["7.0:2"]));
+    await push(l, 3, { set: set({ s: "p7.500" }), put: [lap(5, { s: "p7.500" })] });
+    await vi.waitFor(() => expect([...f.laps.keys()]).toEqual(["7.0:5"]));
+    await push(l, 4, { put: [lap(3)] });   // late, for the session before: kept, but not on the board
+    expect([...(await Friend.at(l.id)).laps.keys()]).toEqual(["7.0:5"]);
+  });
+
+  it("keeps its viewers and answers their pings while it sleeps", async () => {
+    const l = await open(), f = await Friend.at(l.id), pong = vi.fn();
+    f.ws.addEventListener("message", e => { if (e.data === "pong") pong(); });
+    f.ws.send("ping");
+    await vi.waitFor(() => expect(pong).toHaveBeenCalled());
+    expect(f.closed).toBeNull();
+  });
+});
+
+describe("rights", () => {
+  it("reading gives no right to write, and the key is not told", async () => {
+    const l = await open(), other = await open(), f = await Friend.at(l.id);
+    expect((await push({ ...l, key: other.key }, 1, { put: [lap(1)] })).status).toBe(403);
+    expect((await post(`/api/links/${l.id}/erase`, { key: other.key })).status).toBe(403);
+    f.ws.send(JSON.stringify(batch(l, 1, { put: [lap(1)] })));   // even with the key, a viewer's socket only listens
+    await vi.waitFor(() => expect(f.closed).toBe(4400));
+    const late = await Friend.at(l.id);
+    expect(late.laps.size).toBe(0);
+    expect(JSON.stringify(late.news)).not.toContain(l.key);
+    await runInDurableObject(env.LINKS.getByName(l.id), (_, s) => { expect(JSON.stringify([...s.storage.kv.list()])).not.toContain(l.key); });
+  });
+
+  it("a wrong link is gone, and asking for it stores nothing", async () => {
+    const id = "A".repeat(22);
+    expect((await Friend.at(id)).closed).toBe(4404);
+    expect((await post(`/api/links/${id}`, batch({ ...await open(), id }, 1))).status).toBe(404);
+    expect(await runInDurableObject(env.LINKS.getByName(id), async (_, s) => [[...s.storage.kv.list()].length, await s.storage.getAlarm()])).toEqual([0, null]);
+    for (const x of ["short", "../x", "A".repeat(23)]) expect((await post(`/api/links/${x}`, {})).status).toBe(404);
+  });
+
+  it("an ended link can be read but not written", async () => {
+    const l = await open(), f = await Friend.at(l.id);
+    await push(l, 1, { set: set(), put: [lap(1)] });
+    const last = batch(l, 2, { put: [lap(2)], end: true });
+    expect((await post(`/api/links/${l.id}`, last)).status).toBe(200);
+    await vi.waitFor(() => expect(f.closed).toBe(4410));
+    expect(f.ended).toBeGreaterThan(0); expect(f.laps.size).toBe(2);
+    expect((await post(`/api/links/${l.id}`, last)).status).toBe(200);   // its answer was lost: asked again
+    expect((await push(l, 3, { put: [lap(3)] })).body.error).toBe("ended");
+    const late = await Friend.at(l.id);
+    await vi.waitFor(() => expect(late.closed).toBe(4410));
+    expect(late.laps.size).toBe(2); expect(late.ended).toBe(f.ended);
+  });
+
+  it("a deleted link leaves nothing behind", async () => {
+    const l = await open(), f = await Friend.at(l.id);
+    await push(l, 1, { set: set(), put: [lap(1)] });
+    expect((await post(`/api/links/${l.id}/erase`, { key: l.key })).status).toBe(200);
+    await vi.waitFor(() => expect(f.closed).toBe(4404));
+    expect((await post(`/api/links/${l.id}/erase`, { key: l.key })).status).toBe(404);
+    expect((await push(l, 2, { put: [lap(2)] })).status).toBe(404);
+    await runInDurableObject(env.LINKS.getByName(l.id), async (_, s) => {
+      expect([...s.storage.kv.list()]).toEqual([]);
+      expect(s.storage.sql.exec("SELECT name FROM sqlite_master WHERE name IN ('lap', 'session')").toArray()).toEqual([]);
+      expect(await s.storage.getAlarm()).toBeNull();
+    });
+  });
+
+  it("ends by itself, and is deleted a week later", async () => {
+    const quiet = await open(), old = await open(), busy = await open(), f = await Friend.at(quiet.id);
+    await alarmAt(quiet.id, h => { h.seen -= IDLE_MAX; h.opened -= IDLE_MAX; });
+    await vi.waitFor(() => expect(f.closed).toBe(4410));
+    await alarmAt(old.id, h => { h.opened -= LIVE_MAX; });
+    expect((await push(old, 1)).status).toBe(410);
+    await alarmAt(busy.id, h => { h.opened -= IDLE_MAX; });   // heard just now: it goes on
+    expect((await push(busy, 1)).status).toBe(200);
+    await alarmAt(quiet.id, h => { h.ended -= KEEP; });
+    expect((await Friend.at(quiet.id)).closed).toBe(4404);
+  });
+});
+
+describe("limits", () => {
+  it("too large, too many or malformed is refused whole", async () => {
+    const l = await open();
+    expect((await post(`/api/links/${l.id}`, "x".repeat(60_000))).status).toBe(413);
+    const drip = new ReadableStream({ start(c) { for (let i = 0; i < 60; i++) c.enqueue(new Uint8Array(1000)); c.close(); } });   // without saying how long it is
+    expect((await call(`/api/links/${l.id}`, { method: "POST", body: drip })).status).toBe(413);
+    expect((await push(l, 1, { put: Array.from({ length: BATCH_LAPS + 1 }, (_, i) => lap(i + 1)) })).status).toBe(400);
+    for (const wrong of [{ v: 2 }, { n: 0 }, { now: 5 }, { put: [lap(1, { ms: -1 })] }, { put: [lap(1, { id: "a b" })] }, { put: [lap(1, { at: "x" })] }, { put: {} }, { set: set({ kind: "x" }) }, { set: set({ pilots: [{ k: "a", name: 5, ch: "", c: 0 }] }) }, { put: [null] }])
+      expect((await push(l, 1, wrong)).status, JSON.stringify(wrong)).toBe(400);
+    expect((await post(`/api/links/${l.id}`, "{")).status).toBe(400);
+    expect((await post(`/api/links/${l.id}`, "null")).status).toBe(400);
+    expect((await Friend.at(l.id)).laps.size).toBe(0);
+    expect((await push(l, 1, { put: [lap(1)] })).status).toBe(200);
+  });
+
+  it("a link holds so many laps, writes and sessions, and no more", async () => {
+    const l = await open(), stub = env.LINKS.getByName(l.id), head = (change: (h: any) => void) => runInDurableObject(stub, (_, s) => { const h = s.storage.kv.get("head") as any; change(h); s.storage.kv.put("head", h); });
+    await push(l, 1, { set: set(), put: [lap(1)] });
+    await head(h => { h.laps = LAPS_MAX - 1; });
+    expect((await push(l, 2, { put: [lap(2), lap(3)] })).body).toEqual({ error: "full" });
+    expect((await Friend.at(l.id)).laps.size).toBe(1);   // none of the batch
+    expect((await push(l, 2, { put: [lap(1), lap(2)] })).status).toBe(200);   // one is there already: it takes no room
+    expect((await push(l, 3, { put: [lap(3)] })).status).toBe(413);
+    expect((await push(l, 3, { put: [lap(3)], del: ["7.0:1"] })).status).toBe(200);
+    await head(h => { h.laps = 2; h.writes = LAP_WRITES_MAX; });
+    expect((await push(l, 4, { put: [lap(4)] })).status).toBe(413);
+    await head(h => { h.writes = 0; h.sessions = SESSIONS_MAX; });
+    expect((await push(l, 4, { set: set({ s: "p8.0" }) })).status).toBe(413);
+    expect((await push(l, 4, { set: set() })).status).toBe(200);
+    await head(h => { h.n = BATCHES_MAX; });
+    expect((await push(l, BATCHES_MAX + 1)).status).toBe(413);
+  });
+
+  it("so many friends at once; one who left without a word gives up the place", async () => {
+    const l = await open(), all = await Promise.all(Array.from({ length: VIEWERS_MAX }, () => Friend.at(l.id)));
+    expect((await Friend.at(l.id)).closed).toBe(4429);
+    await runInDurableObject(env.LINKS.getByName(l.id), (_, s) => { s.getWebSockets()[0]!.serializeAttachment({ at: Date.now() - 200_000 }); });
+    const f = await Friend.at(l.id);
+    expect(f.closed).toBeNull();
+    await vi.waitFor(() => expect(all.filter(x => x.closed !== null).length).toBe(1));
+  });
+
+  it("one address opens a few links a minute, and all together so many a day", async () => {
+    const ip = newCaller(), got = [];
+    for (let i = 0; i < 8; i++) got.push(await post("/api/links", { v: 1 }, ip));
+    expect(got.filter(r => r.status === 201).length).toBeLessThanOrEqual(6);
+    expect(got.at(-1)!.status).toBe(429); expect(got.at(-1)!.headers.get("Retry-After")).toBe("60");
+    const stub = env.COUNT.getByName("links"), today = new Date().toISOString().slice(0, 10);
+    await runInDurableObject(stub, (_, s) => { s.storage.kv.put("links", { day: today, n: LINKS_PER_DAY }); });
+    expect((await post("/api/links", { v: 1 })).status).toBe(503);
+    await runInDurableObject(stub, (_, s) => { s.storage.kv.put("links", { day: "2026-01-01", n: LINKS_PER_DAY }); });
+    expect((await post("/api/links", { v: 1 })).status).toBe(201);
+  });
+
+  it("counts an IPv6 user by their network", () => {
+    expect(caller("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2");
+    expect(caller("2001:db8::6")).toBe("2001:db8:0:0");
+    expect(caller("::1")).toBe("0:0:0:0");
+    expect(caller("192.0.2.7")).toBe("192.0.2.7");
+  });
+});
+
+describe("what comes from outside", () => {
+  it("keeps names as text, without what hides or turns them", async () => {
+    expect(cleanText("  A\u202eda\u0000\n<b>  ", 24)).toBe("Ada<b>");
+    expect(cleanText("👩‍🚀".repeat(30), 24).length).toBeLessThan(60);
+    expect(cleanText("\ud800x", 24)).toBe("\ufffdx");
+    const l = await open();
+    await push(l, 1, { set: { ...set(), ssid: "home", pilots: [{ k: "ada", name: "<img onerror=x>".repeat(4), ch: "R1", c: 0, uid: "1,2,3" }] }, put: [{ ...lap(1), lat: 59.3 }] });
+    const text = JSON.stringify((await Friend.at(l.id)).news);
+    expect(text).toContain("<img onerror=x><img oner"); expect(text).not.toMatch(/ssid|uid|lat"/);   // only what is named in wire.ts is kept
+  });
+
+  it("answers any page, needs no question first, and never lets an answer be kept", async () => {
+    const r = await post("/api/links", { v: 1 });
+    expect(r.headers.get("Access-Control-Allow-Origin")).toBe("*"); expect(r.headers.get("Cache-Control")).toBe("no-store");
+    expect((await call("/api/links", { method: "OPTIONS" })).status).toBe(204);
+    expect((await call("/api/links")).status).toBe(405);
+    expect((await call("/api/else", { method: "POST" })).status).toBe(404);
+  });
+
+  it("draws a QR code that reads as the link", async () => {
+    const l = await open(), { n } = l.qr, scale = 4, side = (n + 8) * scale, px = new Uint8ClampedArray(side * side * 4).fill(255);
+    for (const [, x, y] of qrPath(l.qr).matchAll(/M(\d+) (\d+)h/g)) for (let i = 0; i < scale; i++) for (let j = 0; j < scale; j++) px.fill(0, (((+y! + 4) * scale + i) * side + (+x! + 4) * scale + j) * 4, (((+y! + 4) * scale + i) * side + (+x! + 4) * scale + j) * 4 + 3);
+    expect(jsQR(px, side, side)?.data).toBe(l.url);
+    expect(l.url).toBe(`https://laps.example/l#${l.id}`);
+  });
+});

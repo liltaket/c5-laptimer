@@ -1,0 +1,128 @@
+// The uploader as the timer's page runs it, against the real server.
+import { describe, expect, it, vi } from "vitest";
+import { Friend, Page, view } from "./tools";
+
+const MIN = 60_000;
+const ids = (f: Friend) => [...f.laps.keys()].map(id => +id.split(":")[1]!);
+
+describe("the uploader", () => {
+  it("sends what is new, once", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id);
+    page.share.sync(view(page, [1, 2])); await page.pass(2000);
+    page.share.sync(view(page, [1, 2])); page.share.sync(view(page, [1, 2, 3])); await page.pass(2000);
+    await vi.waitFor(() => expect(ids(f)).toEqual([1, 2, 3]));
+    expect(page.sent.flatMap(b => b.put ?? []).map(l => l.id)).toEqual(["7.0:1", "7.0:2", "7.0:3"]);
+    expect(page.state).toMatchObject({ step: "live", waiting: false, left: 0, watching: 1 });
+  });
+
+  it("keeps laps through ten minutes without coverage, then sends each once and in order", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id);
+    page.share.sync(view(page, [1])); await page.pass(2000);
+    page.net = "off";
+    for (let n = 2; n <= 40; n++) { page.share.sync(view(page, Array.from({ length: n }, (_, i) => i + 1))); await page.pass(15_000); }
+    expect(page.state).toMatchObject({ step: "live", waiting: true, left: 39 }); expect(page.state.since).toBeGreaterThan(0);
+    expect(page.time - page.state.since).toBeGreaterThan(9 * MIN);
+    expect(ids(f)).toEqual([1]);
+    const before = page.sent.length;
+    page.net = "on"; page.share.retry(); await page.pass(5000);
+    await vi.waitFor(() => expect(ids(f)).toEqual(Array.from({ length: 40 }, (_, i) => i + 1)));
+    const again = page.sent.slice(before).flatMap(b => b.put).map(l => +l.id.split(":")[1]);
+    expect(again).toEqual(Array.from({ length: 39 }, (_, i) => i + 2));
+    expect(page.state).toMatchObject({ waiting: false, left: 0, since: 0 });
+  });
+
+  it("does not ask more and more often while there is no coverage", async () => {
+    const page = new Page(); await page.open(); let asked = 0;
+    page.net = "off"; const say = vi.spyOn(console, "warn").mockImplementation(() => {});
+    page.share.sync(view(page, [1])); page.states = [];
+    await page.pass(10 * MIN); asked = page.states.length;
+    expect(asked).toBeGreaterThan(15); expect(asked).toBeLessThan(30);
+    expect(say).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the same batch again when only its answer was lost", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id);
+    page.net = "deaf"; page.share.sync(view(page, [1])); await page.pass(3000);
+    page.share.sync(view(page, [1, 2])); await page.pass(3000);
+    page.net = "on"; await page.pass(20_000);
+    await vi.waitFor(() => expect(ids(f)).toEqual([1, 2]));
+    const tags = page.sent.filter(b => b.put?.some((l: any) => l.id === "7.0:1")).map(b => b.tag);
+    expect(tags.length).toBeGreaterThan(1); expect(new Set(tags).size).toBe(1);
+    expect(f.news.filter(m => m.t === "news" && m.put?.some(l => l.id === "7.0:1")).length).toBe(0);   // it came with the session, once
+  });
+
+  it("goes on after a reload with what was not sent", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id);
+    page.net = "off"; page.share.sync(view(page, [1, 2])); await page.pass(3000);
+    page.share.sync(view(page, [1, 2, 3])); page.load(); page.time += 20_000; page.net = "on"; await page.pass(2000);   // no sync(): the timer may be out of reach
+    await vi.waitFor(() => expect(ids(f)).toEqual([1, 2, 3]));
+    page.share.sync(view(page, [1, 2, 3])); await page.pass(2000);
+    expect(page.sent.flatMap(b => b.put ?? []).length).toBe(3);
+  });
+
+  it("takes out a lap the pilot took out, and puts it back", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id);
+    page.share.sync(view(page, [1, 2, 3])); await page.pass(2000);
+    page.share.sync(view(page, [1, 3])); await page.pass(2000);
+    await vi.waitFor(() => expect(ids(f)).toEqual([1, 3]));
+    page.net = "off"; page.share.sync(view(page, [1, 2, 3])); page.share.sync(view(page, [1, 3])); page.share.sync(view(page, [1, 2, 3])); page.net = "on"; await page.pass(3000);
+    await vi.waitFor(() => expect(ids(f).sort()).toEqual([1, 2, 3]));
+  });
+
+  it("a new session or a restarted timer takes nothing out", async () => {
+    const page = new Page(), id = await page.open();
+    page.share.sync(view(page, [1, 2])); await page.pass(2000);
+    page.share.sync(view(page, [], { s: "p8.0", boot: 8, now: 5 })); await page.pass(2000);
+    expect(page.sent.flatMap(b => b.del ?? [])).toEqual([]);
+    expect((await Friend.at(id)).laps.size).toBe(0);   // the board starts empty, as the pilot's does
+    page.share.sync(view(page, [1, 2])); await page.pass(2000);
+    expect((await Friend.at(id)).laps.size).toBe(2);
+  });
+
+  it("two tabs send one after the other, never both", async () => {
+    const a = new Page(), id = await a.open(), b = new Page();
+    b.store = a.store; b.ip = a.ip; b.load(); b.time = a.time;
+    a.share.sync(view(a, [1])); b.share.sync(view(b, [1])); await a.pass(2000); await b.pass(2000);
+    expect(b.sent).toEqual([]);
+    b.time += 60_000; b.share.sync(view(b, [1, 2])); await b.pass(3000);   // the first tab was closed
+    expect(b.sent.flatMap(x => x.put).map(l => l.id)).toEqual(["7.0:2"]);
+    a.time = b.time + 60_000; a.share.sync(view(a, [1, 2, 3])); await a.pass(3000);   // or only slept
+    expect([...(await Friend.at(id)).laps.keys()].length).toBe(3);
+  });
+
+  it("ends with the last laps, also when coverage comes later", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id);
+    page.share.sync(view(page, [1])); await page.pass(2000);
+    page.net = "off"; page.share.sync(view(page, Array.from({ length: 150 }, (_, i) => i + 1))); await page.pass(2000);
+    page.share.end(); await page.pass(2000); expect(page.state).toMatchObject({ step: "ending", waiting: true });
+    page.net = "on"; await page.pass(60_000);
+    expect(page.state.step).toBe("ended");
+    await vi.waitFor(() => expect(f.closed).toBe(4410));
+    expect(f.laps.size).toBe(150);
+    page.share.sync(view(page, [1, 2])); await page.pass(2000); expect(f.laps.size).toBe(150);
+  });
+
+  it("deletes, and forgets it here too", async () => {
+    const page = new Page(), id = await page.open();
+    page.share.sync(view(page, [1])); await page.pass(2000);
+    page.net = "off"; page.share.erase(); await page.pass(2000); expect(page.state.step).toBe("erasing");
+    page.net = "on"; await page.pass(40_000);
+    expect(page.state.step).toBe("off"); expect(page.store.has("c5share")).toBe(false);
+    expect((await Friend.at(id)).closed).toBe(4404);
+  });
+
+  it("says so when the server will not have it, and stops asking", async () => {
+    const page = new Page(), error = vi.spyOn(console, "error").mockImplementation(() => {}); await page.open();
+    page.share.sync(view(page, [1], { laps: [{ id: "not allowed", p: "ada", ms: 1, at: 1 }] })); await page.pass(3000);
+    expect(page.state).toMatchObject({ step: "stopped", why: "bad" }); expect(error).toHaveBeenCalled();
+    const n = page.sent.length; await page.pass(5 * MIN); expect(page.sent.length).toBe(n);
+    page.share.start(); await page.pass(100); expect(page.state.step).toBe("live");   // a new link still works
+  });
+
+  it("lets friends know it is there while nobody flies", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id);
+    page.share.sync(view(page, [1])); await page.pass(5 * MIN);
+    await vi.waitFor(() => expect(f.news.filter(m => m.t === "news").length).toBeGreaterThanOrEqual(4));
+    expect(page.sent.length).toBeLessThan(10);
+  });
+});

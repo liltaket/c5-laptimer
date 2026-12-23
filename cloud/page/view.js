@@ -1,0 +1,16 @@
+// What the timer's page shows now, for share.sync(). It belongs inside the page's own script and uses its
+// functions. null: not all is read yet, and nothing may be compared with it.
+function shareView() {
+  if (!st?.slots || reading || behind) return null;
+  const b = boot(), pilot = p => ({k: p.key, name: p.name, ch: label(p.mhz), c: p.seat});
+  if (mode === "practice") {
+    const {rows} = practiceView();
+    return {s: `p${b}.${sessionFrom()}`, boot: b, now: timerNow(), kind: "practice", max: prefs.maxLap, rounds: [], pilots: rows.map(r => pilot(r.p)).sort((x, y) => x.c - y.c),
+      laps: rows.flatMap(r => r.at.filter(x => x.lap).map(x => ({id: `${b}.${passId(x)}`, p: r.p.key, ms: x.lap, at: x.ms})))};
+  }
+  const S = session(), views = S.rounds.filter(r => Number.isFinite(r.start) && !r.pending && !discarded(r)).map(rd => roundView(rd)), who = new Map(racePilots().map(p => [p.key, p]));
+  for (const v of views) for (const r of v.rows) who.set(r.p.key, r.p);
+  return {s: `r${b}.${S.session ?? 0}`, boot: b, now: timerNow(), kind: "race", max: 600000, pilots: [...who.values()].map(pilot),
+    rounds: views.map(({rd, rows}) => ({k: `${rd.n}`, n: rd.n, final: !!rd.final, by: rd.end_by, laps: rd.laps, mins: rd.mins, heat: lineupOf(rd)?.l || "", start: rd.start, end: rd.end_ms ?? null, who: rows.map(r => r.p.key)})),
+    laps: views.flatMap(({rd, rows}) => rows.flatMap(r => r.lapAt.map(l => ({id: `${b}.${rd.n}.${r.p.seat}:${l.at}`, p: r.p.key, ms: l.ms, at: l.at, r: `${rd.n}`}))))};
+}
