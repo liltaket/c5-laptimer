@@ -3420,7 +3420,8 @@ const BACKUP_VOICE = "en";
 const CORE_CLIPS = ["lap", ...Array.from({length: 8}, (_, i) => `pilot_${i + 1}`),
   ...Array.from({length: 20}, (_, i) => `n_${i}`), ...Array.from({length: 8}, (_, i) => `n_${(i + 2) * 10}`)];
 const PACK_RETRY_MS = 60000;
-let pack = null, loadingPack = false, boardPending = null, packTriedAt = 0;
+let pack = null, loadingPack = true, boardPending = null, packTriedAt = 0, packTried;
+const firstPack = new Promise(done => packTried = done);
 async function fetchVoice(url) {
   const r = await fetch(url, {signal: AbortSignal.timeout(30000)});
   if (!r.ok) throw Error(`Voice pack HTTP ${r.status}`);
@@ -3460,7 +3461,7 @@ async function githubVoice() {
 }
 // The base station's pack if it is the backup voice, else that voice from GitHub, which the base station
 // then gets (alpha.10 left a Norwegian one there). Another pack serves while GitHub cannot be reached.
-// Loaded at once, so it is there when the browser turns out not to speak.
+// Loaded once the first laps are shown, as the base station answers one request at a time.
 async function loadPack() {
   loadingPack = true; packTriedAt = Date.now(); renderPack();
   try {
@@ -3476,11 +3477,11 @@ async function loadPack() {
     } catch (e) { if (!onBoard) throw e; console.warn(e); pack = onBoard; }
   } catch (e) {
     console.warn(e);
-  } finally { loadingPack = false; renderPack(); }
+  } finally { loadingPack = false; packTried(); renderPack(); }
 }
-// Polled: retry a missing pack, and give the base station the picked one when nothing else runs.
+// Polled: load a missing pack, and give the base station the picked one when nothing else runs.
 function tendPack() {
-  if (!pack && !loadingPack && Date.now() - packTriedAt > PACK_RETRY_MS) loadPack();
+  if (!pack && !behind && (!packTriedAt || !loadingPack && Date.now() - packTriedAt > PACK_RETRY_MS)) loadPack();
   if (!boardPending || loadingPack || !st || direct() || raceState() || busyState(session().state) || ota?.active) return;
   const data = boardPending; boardPending = null;
   putBoardPack(data).then(() => toast("Saved the backup voice on the base station")).catch(voiceError);
@@ -5938,7 +5939,7 @@ new ResizeObserver(() => { if (view === "timing" && mode === "practice") placeKn
 
 render();
 otaPoll();
-const initialAudio = Promise.all([loadPack(), ...prefs.profiles.map(p => loadPilot(p).catch(voiceError))]);
+const initialAudio = Promise.all([firstPack, ...prefs.profiles.map(p => loadPilot(p).catch(voiceError))]);
 initialAudio.then(renderPilots);
 let lastSlots = "", lastVia = null, loopT = 0, refreshing = false, loopSaid = "";
 async function loop() {
