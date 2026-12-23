@@ -629,6 +629,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     board: Board = None
     live = False
+    cloud = None
     ota = mock_ota.Ota()
     published = None   # --published: a directory standing in for GitHub
 
@@ -760,6 +761,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.published:
                 page = page.replace(b"https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/",
                                     b"/mock/published/", 1)
+            if self.cloud:
+                page = page.replace(b'const CLOUD = "";', f'const CLOUD = {json.dumps(self.cloud)};'.encode(), 1)
             self.send(200, page, "text/html; charset=utf-8")
         elif path.startswith("/mock/published/") and self.published:
             if not self.ota.back("github"):   # no way there yet: the connection breaks
@@ -1330,10 +1333,12 @@ def main():
     ap.add_argument("--seed", type=int, default=5)
     ap.add_argument("--live", action="store_true", help="reload the page when web/index.html changes")
     ap.add_argument("--published", metavar="DIR", help="with --gate: the newest published firmware from DIR, not GitHub")
+    ap.add_argument("--cloud", metavar="URL", help="the server for live links (cloud/, npm run dev), which the page is told")
     args = ap.parse_args()
     Handler.board = Board(args.seed, not args.no_hw, args.gate)
     Handler.live = args.live
     Handler.published = args.published
+    Handler.cloud = args.cloud
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{server.server_port}/ (Ctrl-C stops it)")

@@ -47,16 +47,16 @@ ok("styles", cut(`<style>\n  a b/* x */ {c: "/* d */"} /* e */\n\n  f/**/g{}\n</
 // What is known by name outside a script: its functions, what belongs to objects, and its texts (ids, stored keys, the API's fields).
 function known(js) {
   const names = [], texts = [], functions = [], own = n => names.push(String(n.name ?? n.value));
-  const go = n => {
+  const go = (n, inside) => {   // inside a function: what is declared there is its own
     if (!n || typeof n !== "object") return;
     if (n.type === "MemberExpression" && !n.computed) own(n.property);
     if (/^(Property|PropertyDefinition|MethodDefinition)$/.test(n.type) && !n.computed) own(n.key);
     if (n.type === "Literal" && typeof n.value === "string") texts.push(n.value);
     if (n.type === "TemplateElement") texts.push(n.value.cooked);
-    if (n.type === "FunctionDeclaration") functions.push(n.id.name);
-    Object.values(n).forEach(go);
+    if (n.type === "FunctionDeclaration" && !inside) functions.push(n.id.name);
+    Object.values(n).forEach(x => go(x, inside || /Function/.test(n.type)));
   };
-  go(parse(js, {ecmaVersion: "latest"}).body); return JSON.stringify([names.sort(), texts.sort(), functions.sort()]);
+  go(parse(js, {ecmaVersion: "latest"}).body, false); return JSON.stringify([names.sort(), texts.sort(), functions.sort()]);
 }
 const short = cut(page, "page_short"), c = short && parts(short);
 ok("the names can be shortened", !!short);
@@ -69,6 +69,9 @@ if (short) {
 const twice = cut("<script>{ const first = 1; function second(third) { return {first, third: third + 1}; } window.a = second(first); }</script>", "page_short");
 ok("only names that the script alone knows", twice === "<script>{const e=1;function second(t){return{first:e,third:t+1}}window.a=second(e)}</script>", twice);
 ok("a string that would end the script is refused", cut("<script>a = '<\\/script>';</script>", "page_short") === null);
+// The live link's part stands in the page as cloud/page/ has it, where its own tests are.
+const cloud = f => readFileSync(join(DIR, "../../cloud/page", f), "utf8"), view = cloud("view.js").match(/^function shareView\(\) \{\n[^]*?\n\}\n/m)[0];
+ok("the live link's part is cloud/page/share.js and view.js", page.includes(cloud("share.js").replace(/^export /gm, "").trim()) && page.includes(view));
 let named = ""; try { execFileSync("python3", [join(DIR, "../tools/page_files.py")], {stdio: "pipe"}); } catch (e) { named = String(e.stderr); }
 ok("web/timer/ is loaded by the name of what is in it", !named, named);
 rmSync(tmp, {recursive: true});

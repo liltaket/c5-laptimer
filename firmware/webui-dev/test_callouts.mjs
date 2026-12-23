@@ -21,8 +21,8 @@ const DIR = import.meta.dirname, PORT = 20000 + process.pid % 50 * 240, MOCK = P
 const SAFARI = process.env.BROWSER === "webkit";
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
-const PAGE = (() => {
-  const dir = mkdtempSync(join(tmpdir(), "page-")), from = join(dir, "in.html"), to = join(dir, "out.html"), page = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8"), end = page.lastIndexOf("}\n</script>");   // the page's script is one block
+const shortPage = change => {
+  const dir = mkdtempSync(join(tmpdir(), "page-")), from = join(dir, "in.html"), to = join(dir, "out.html"), page = change(readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8")), end = page.lastIndexOf("}\n</script>");   // the page's script is one block
   const names = JSON.parse(execFileSync(process.execPath, ["--expose-internals", "-e", `
     const {parse} = require("internal/deps/acorn/acorn/dist/acorn"), {body} = parse(require("fs").readFileSync(0, "utf8"), {ecmaVersion: "latest"}).body[0], out = [];
     const add = (p, set) => p && (p.type === "Identifier" ? out.push([p.name, set]) : p.type === "ObjectPattern" ? p.properties.forEach(x => add(x.value || x.argument, set)) : p.type === "ArrayPattern" ? p.elements.forEach(x => add(x, set)) : add(p.left || p.argument, set));
@@ -33,7 +33,8 @@ const PAGE = (() => {
     if (/quiet/.test(location.search)) { window.realAnnounce = announce; announce = () => {}; }\n${page.slice(end)}`);
   try { execFileSync("python3", [join(DIR, "../tools/page_short.py"), from, to], {stdio: ["ignore", "ignore", "inherit"]}); return readFileSync(to, "utf8"); }
   finally { rmSync(dir, {recursive: true}); }
-})();
+};
+const PAGE = shortPage(p => p);
 const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/", "/mock/published/");   // ?published: from the mock, not GitHub
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), "callouts-"));
@@ -43,6 +44,8 @@ function serve(...args) {
   const i = mocks.length; tags.push("one");
   mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore"}));
   servers.push(http.createServer((req, res) => {
+    if (req.url.startsWith("/cloud/")) return clouds.get(i).answer(req, res);
+    if (clouds.has(i) && /^\/($|\?)/.test(req.url)) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}).end(clouds.page ??= shortPage(p => p.replace(`const CLOUD = "";`, `const CLOUD = "/cloud";`)));
     if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE);
     req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy()));
   }).listen(PORT + i, "127.0.0.1"));
@@ -204,6 +207,24 @@ async function tied(name, scene = "new", more = "") {
   const t = await open(name, {mock: i}); await until("asked", () => t.js("ties !== null && online()")); await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=link]")`)); await t.js(`document.querySelector("[data-goto=link]").click()`); await sleep(300);
   return {t, set, pair: () => fetch(`${at}/api/pair`).then(r => r.json()), said: x => until(x, () => t.js(`[...document.querySelectorAll("#pair h1")].some(e => e.textContent === ${JSON.stringify(x)})`)),
     press: async (act, id) => { const s = `[data-tie="${act}"]${id ? `[data-id="${id}"]` : ""}:not(:disabled)`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${s}')`)); await t.js(`document.querySelector('${s}').click()`); }};
+}
+// The page with an address for live links, and a server for them that does what cloud/worker answers, as far as the page can tell.
+// how: "up", "off" (no coverage), "busy" (503) or "slow" (no answer at all).
+const clouds = new Map();
+async function sharing(name, path = "?mode=practice&quiet", ...args) {
+  const i = serve(...args), links = new Map(), c = {how: "up", asked: 0, watching: 0, links, held: [], last: () => [...links.values()].at(-1)}; clouds.set(i, c);
+  c.answer = async (req, res) => {
+    let text = ""; for await (const d of req) text += d;
+    const say = (code, body) => res.writeHead(code, {"Content-Type": "application/json"}).end(JSON.stringify(body)), [, id, what] = req.url.match(/^\/cloud\/api\/links\/?([^/]*)\/?(.*)$/), b = JSON.parse(text), l = links.get(id); c.asked++;
+    if (c.how === "off") return req.socket.destroy(); if (c.how === "slow") return c.held.push(res); if (c.how === "busy") return say(503, {error: "closed"});
+    if (!id) { const n = {id: `link${links.size}`, key: `secret${links.size}`, n: 0, laps: new Map(), twice: 0, sets: 0, ended: false}; links.set(n.id, n); return say(201, {id: n.id, key: n.key, url: `https://laps.test/l#${n.id}`, qr: {n: 21, rows: Array(21).fill("155555")}, ends: Date.now() + 432e5, gone: Date.now() + 648e6}); }
+    if (!l) return say(404, {error: "gone"}); if (b.key !== l.key) return say(403, {error: "key"}); if (what === "erase") { links.delete(id); return say(200, {}); }
+    if (l.ended) return say(410, {error: "ended"}); if (b.n !== l.n + 1) return say(409, {n: l.n});
+    l.n = b.n; if (b.set) l.sets++; for (const d of b.del) l.laps.delete(d.id); for (const x of b.put) { if (l.laps.has(x.id)) l.twice++; l.laps.set(x.id, x); } l.ended = !!b.end; say(200, {n: l.n, ends: Date.now() + 432e5, watching: c.watching});
+  };
+  const tab = async (host = name) => { const t = await open(host, {mock: i, path}); await until("laps", () => t.js("!!shareView()")); return t; }, t = await tab();
+  const press = async (x, on = t) => { const b = `document.querySelector('[data-share="${x}"]')`; await on.js("openShare(true)"); await until(`the button ${x}, to be seen`, () => on.js(`${b}?.checkVisibility({visibilityProperty: true, opacityProperty: true})`)); await on.js(`${b}.click()`); };
+  return {t, c, tab, press, laps: (on = t) => on.js("shareView().laps.length"), says: (x, on = t) => until(x, () => on.js(`$("shcard").innerText.includes(${JSON.stringify(x)}) || shareSays().join(" ").includes(${JSON.stringify(x)})`))};
 }
 // The dongle's page with an update for both devices.
 async function updater(host) {
@@ -870,6 +891,40 @@ const TESTS = {
   async "a fault in drawing ends no polling"() {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);
+  },
+  async "live link: with no address there is none of it"() {
+    const t = await open("nolink", {mock: serve()}); await sleep(1200); same("no button, no server", await t.js(`[CLOUD, share, $("shr").hidden, $("shcard").hidden]`), ["", null, true, true]); same("no fault", t.errors, []);
+  },
+  async "live link: shared, looked at, ended, shared again and deleted, and the key is nowhere to be seen"() {
+    const {t, c, press, laps, says} = await sharing("link1"); same("nothing asked before it is shared", c.asked, 0); await t.js("openShare(true)"); await says("see everyone on the timer by name"); await press("start"); await says("0 watching");
+    await until("every lap", async () => c.last().laps.size >= await laps() && c.last().laps.size > 5); same("once each", c.last().twice, 0); same("the code to scan", await t.js(`!!document.querySelector("#shcard .shqr path").getAttribute("d")`), true);
+    same("the key", await t.js(`[document.documentElement.outerHTML, location.href, JSON.stringify(performance.getEntriesByType("resource").map(e => e.name))].some(x => x.includes("secret0"))`), false);
+    c.watching = 3; await t.js("addPasses([{boot: boot(), seat: 0, ms: timerNow(), peak: 0, id: passes.at(-1).id}])"); await until("three friends on the icon", () => t.js(`$("shr").textContent === "3" && $("shr").title === "Live, 3 watching"`)); await t.js(`document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))`); same("closed", await t.js(`$("shcard").hidden`), true);
+    await press("end"); await says("Friends can read it for 7 days"); same("ended there", c.last().ended, true); same("no sign on the icon", await t.js(`!!$("shr").querySelector("i")`), false); const n = c.last().laps.size;
+    await press("start"); await until("another one", () => c.links.size === 2 && c.last().laps.size >= n); await press("end"); await says("Ended"); await says("1 earlier link");
+    await press("old"); same("asked first", c.links.size, 2); await press("old"); await until("the earlier one is gone", () => c.links.size === 1); await press("erase"); same("asked first here too", c.links.size, 1); await press("erase"); await until("all gone", () => c.links.size === 0); await says("Share your laps"); same("nothing kept", await t.js(`keepRead("c5share")`), null); same("no fault", t.errors, []);
+  },
+  async "live link: without coverage, with a server that is closed or does not answer, laps wait and the page does not"() {
+    const {t, c, press, laps, says} = await sharing("link2"); await press("start"); await until("up", () => c.links.size === 1 && c.last().laps.size > 5);
+    for (const how of ["off", "busy", "slow"]) {
+      c.how = how; const n = await laps(), at = await t.js("gotAt"); await until(`${how}: laps wait`, () => t.js(how === "slow" ? "shared.left > 0" : "shared.waiting && shared.left > 0"), 30000);
+      if (how !== "slow") { await says(how === "busy" ? "The server is busy" : "Waiting for coverage"); await until("on the icon", () => t.js(`$("shr").querySelector("i.warn")?.textContent === String(shared.left)`)); }
+      same(`${how}: the page goes on`, await t.js(`[performance.now() - gotAt < 2000, gotAt > ${at}, reachable, alerts().some(x => /link|share/i.test(x.id))]`), [true, true, true, false]); same(`${how}: and counts`, await laps() > n, true);
+      c.how = "up"; c.held.splice(0).forEach(r => r.destroy()); await t.js("dispatchEvent(new Event('online'))"); await until(`${how}: all there afterwards`, async () => c.last().laps.size >= await laps() && await t.js("!shared.waiting"), 30000);
+    }
+    same("one link, each lap once", [c.links.size, c.last().twice], [1, 0]); c.how = "off"; await press("end"); await says("Waiting for coverage"); c.how = "up"; await until("ended once there is coverage", () => c.last().ended, 30000);
+    c.how = "off"; await press("start"); await says("Waiting for coverage"); await press("cancel"); await says("Share your laps"); same("no fault", t.errors, []);
+  },
+  async "live link: a reload in the middle and a second tab, still one link and each lap once"() {
+    const {t, c, tab, press, laps, says} = await sharing("link3"); await press("start"); await until("up", () => c.links.size === 1 && c.last().laps.size > 5);
+    await t.js("window.old = 1; setTimeout(() => location.reload(), 0)"); await until("the page again", () => t.js("!window.old && !!shareView()").catch(() => false)); await until("still live", () => t.js(`shared.step === "live" && !!$("shr").querySelector("i")`)); const n = await laps(); await until("and goes on", async () => c.last().laps.size > n, 40000);
+    const b = await tab(); await until("the other tab shows it", () => b.js(`shared.step === "live"`)); await sleep(3000); same("one link, each lap once", [c.links.size, c.last().twice], [1, 0]);
+    await press("end", b); await until("ended", () => c.last().ended); await until("the first tab shows it", () => t.js(`shared.step === "ended"`)); same("no fault", [...t.errors, ...b.errors], []);
+  },
+  async "live link: a pack report is told all of it in its address"() {
+    const {t, c} = await sharing("link4"), {readPack} = await import(join(DIR, "../../cloud/site/laps.js")); await until("a pack", () => t.js("lastPacks().length > 1"), 40000); await t.js("openShare(true)"); await until("shown", () => t.js(`document.querySelectorAll(".shpack a").length > 1`));
+    const [href, want] = await t.js(`(() => { drawShare(); const x = lastPacks()[0]; return [document.querySelector(".shpack a").getAttribute("href"), [x.p.name, label(x.p.mhz), x.p.seat, x.laps]]; })()`), got = readPack(href.split("#")[1]);
+    same("what the report reads", [got.name, got.ch, got.c, got.laps], want); same("flown just now", Math.abs(got.at - Date.now()) < 180000, true); same("the server is not asked", c.asked, 0); same("the address", href.startsWith("/cloud/r#"), true);
   },
   async "pairing: the first timer, from the search to its owner's name, and the way out"() {
     const {t, pair, said, press} = await tied("first"); same("nothing asked of the dongle", (await pair()).mock, []); same("no owner yet", /No owner/.test(await t.js(`$("mytimers").textContent`)), true);
