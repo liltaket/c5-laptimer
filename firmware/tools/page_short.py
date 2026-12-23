@@ -17,7 +17,7 @@ import platform
 import re
 import sys
 
-from page_cut import cut
+from page_cut import cut, cut_script
 
 NO_PACKAGE = sys.platform == "darwin" and platform.machine() == "arm64"   # as the marker in requirements-build.txt
 
@@ -36,6 +36,12 @@ def minifier():
         raise Error("tdewolff-minify missing: pip install -r firmware/requirements-build.txt") from None
     minify.config({"js-version": 2022})   # nothing newer than the page itself is written with
     return minify
+
+
+def short_script(text):
+    """A script that is a file of its own."""
+    tool = minifier()
+    return tool.string("text/javascript", text) if tool else cut_script(text)
 
 
 def short(page):

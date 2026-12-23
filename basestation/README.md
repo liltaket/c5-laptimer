@@ -191,7 +191,10 @@ The page is [`web/index.html`](../web/index.html), the same page the timer
 serves on its own Ethernet address: there it also shows the timer's own
 settings and hardware. Its Signal view shows each channel's 5.8 GHz level
 against its trigger level, and the link button in the header rates the gate
-link as strong, good, weak or no link.
+link as strong, good, weak or no link. The picture of the timer where one is
+paired is in [`web/timer/`](../web/timer/), which only the base station serves:
+the page loads it when there are timers to show, and draws a plain one without
+it (`firmware/tools/page_files.py`).
 
 The page keeps the pilots in the browser: their names, who is here today, the
 channel each has in Practice (up to eight, the rest wait for one), and the
