@@ -5167,8 +5167,9 @@ async function askSim() {
   simBusy = true;
   try {
     const s = await api("/api/sim"), was = !!sim?.on;
-    if (simWait && !s.restarting && (s.on || s.refused || performance.now() - simWait.at > 1500)) { simSaid = s.refused ? `${cap(s.refused)}.` : ""; simWait = null; }
-    sim = s; if (s.on && !was) simAsk = simSaid = ""; else if (was && !s.on) { simGone = performance.now(); pokeRefresh(); }
+    if (simWait && !s.restarting && (s.on || s.refused || performance.now() - simWait.at > 1500)) { simSaid = s.refused ? simWhy(s.refused) : ""; simWait = null; }
+    sim = s; if (s.on && !was) simAsk = simSaid = ""; else if (was && !s.on) { simGone = performance.now(); pokeRefresh(); if (s.refused) { simSaid = simWhy(s.refused); if (simHere()) openPop(true); } }   // it gave up by itself
+    if (stn && !!s.on !== was) setTimeout(loadStation, 1000);   // its Wi-Fi is off meanwhile
     const now = s.on ? s.state : "off"; if (now !== simWas) { simWas = now; simSince = performance.now(); }
   } catch (e) { if (!sim && e.name !== "TypeError" && e.message !== "No answer") sim = false; }   // else what it said last stands
   simBusy = false; drawSim();
@@ -5197,7 +5198,8 @@ async function simOn(sure) {
   if (simAsk) return document.querySelector(simAsk === "sure" ? "[data-sim=sure]" : "#simform input")?.focus();
   await simSend({on: 1, pilot: simPilot()}).catch(simFail);
 }
-const simFail = e => { simSaid = `${cap(e.message)}.`; drawSim(); };
+const simWhy = said => `${cap(said.replace(/base station/g, "dongle"))}.`;
+const simFail = e => { simSaid = simWhy(e.message); drawSim(); };
 const SIM = {
   turn: () => flying() ? simWait || simSend({on: 0}).catch(simFail) : simAsk ? SIM.no() : simOn(),
   sure: () => simOn(true), no: () => { simAsk = ""; drawSim(); }, phrase: () => { simAsk = "phrase"; drawSim(); openPop(true); document.querySelector("#simform input")?.focus(); },
@@ -5218,6 +5220,7 @@ async function simNewKey(f) {   // from Settings
 function simSays() {
   if (simWait) return ["The dongle restarts once", "", "look"];
   if (!sim?.on) return ["Off", simSaid, simSaid && "bad"];
+  if (!reachable) return ["The dongle does not answer", "", "look"];   // it restarts, and goes on by itself
   const late = performance.now() - simSince > SIM_FIND_MS, look = ["Looking for your handset", "", "look"], replug = "Unplug the dongle and plug it in again.";
   switch (sim.state) {
   case "following": return !sim.usb && late ? ["Handset found", `The computer does not see the controller. ${replug}`, "warn", "Replug the dongle", "plug"] : ["Ready to fly", "", "fly"];
@@ -5243,7 +5246,7 @@ const SIM_ON = "The simulator is on";   // the answer to all that waits for the 
 const SIM_WAITS = {practice: "New laps wait for the simulator.", race: "Races wait for the simulator.", signal: "Signals wait for the simulator.", settings: "Timer settings wait for the simulator."};
 const simWaits = () => { const v = view === "timing" ? mode : view, here = simHere(); if (v === "settings" && setPage === "sim" && !(setList && setNarrow.matches)) return "";   // its own page says it
   return `<div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>${simTodo(here)}<p>${(SIM_WAITS[v] || SIM_WAITS.settings).replace(/\.$/, here ? "" : " on another computer")}</p>${here ? simBtn() : ""}</div>`; };
-const simWord = () => simWait ? "Starting" : {following: "Flying", lost: "Lost"}[sim.state] || "Looking";
+const simWord = () => simWait ? "Starting" : {following: "Flying", lost: "Lost"}[reachable && sim.state] || "Looking";
 const simPage = () => simHere() || flying();   // whether it has a page in Settings
 let simDrawn = "";
 function drawSim() {
@@ -5254,12 +5257,12 @@ function drawSim() {
   morph($("simbar"), flying() ? simWaits() : "");
   drawSimSec();
   if (view === "settings") { if (simPage() !== !!document.querySelector(".snav [data-goto=sim]")) renderSettings(); else drawSimSet(); }
-  const now = `${flying()} ${sim?.state}`; if (now !== simDrawn) { simDrawn = now; renderLink(); if (flying() && !simAsk) leavePop();   // the notice over the page has it all, and the panel would cover it
+  const now = `${flying()} ${reachable && sim?.state}`; if (now !== simDrawn) { simDrawn = now; renderLink(); if (flying() && !simAsk) leavePop();   // the notice over the page has it all, and the panel would cover it
     if (!st) ({timing: renderTiming, signal: renderSignal}[view] || renderSettings)(); else if (view === "timing") tickPractice(); }
   if (!stickRun && flying()) { stickRun = true; requestAnimationFrame(stickFrame); }
 }
 // Its row in the status panel, with what it asks or what is to be done under it. Alone there while it is on, and in a wide window's corner too.
-const simFacts = () => { const us = sim?.on && sim.state === "following" && sim.by_rate?.slot_us; return [sim?.on && profile(sim.pilot)?.name, us && `${Math.round(1e6 / us)} Hz`].filter(Boolean).join(", "); };
+const simFacts = () => { const us = sim?.on && sim.state === "following" && sim.by_rate?.slot_us; return [sim?.on && profile(sim.pilot)?.name, us && `${Math.round(1e6 / us)} Hz`, sim?.on && sim.came_back && `back after ${sim.came_back} ${sim.came_back === 1 ? "restart" : "restarts"}`].filter(Boolean).join(", "); };
 const simHint = () => { const [word, more] = simSays(); return `Simulator: ${[word, more.replace(/\.$/, "") || simFacts()].filter(Boolean).join(". ")}`; };
 function drawSimSec() {
   const el = $("simsec"), here = simHere(), on = flying(); el.hidden = !here && !on; if (el.hidden) return;
@@ -5290,7 +5293,7 @@ function simDead(e) {
 const stickAt = [0, -1, 0, 0]; let stickRun = false, stickT = 0;   // left x and y, right x and y, -1 to 1
 const placeSticks = () => stickAt.forEach((v, i) => $("dock").style.setProperty(`--s${i}`, `${Math.round(50 + 50 * v)}%`));
 function stickFrame(t) {
-  const c = sim?.on && sim.channels, to = c ? [3, 2, 0, 1].map(i => Math.max(-1, Math.min(1, (c[i] - 991.5) / 819.5))) : [0, -1, 0, 0];
+  const c = sim?.on && reachable && sim.channels, to = c ? [3, 2, 0, 1].map(i => Math.max(-1, Math.min(1, (c[i] - 991.5) / 819.5))) : [0, -1, 0, 0];
   const k = calm.matches ? 1 : 1 - Math.exp(-Math.min(100, t - stickT) / 38); stickT = t;
   to.forEach((v, i) => { stickAt[i] += (v - stickAt[i]) * k; }); placeSticks();
   if (flying() || to.some((v, i) => Math.abs(v - stickAt[i]) >= .002)) requestAnimationFrame(stickFrame); else stickRun = false;
@@ -6138,6 +6141,7 @@ function renderWifi() {
   if (!stn) { $("wifinote").textContent = stnBusy ? "Asking the dongle…" : "The dongle did not answer."; return; }
   const w = stn.wifi;
   placeKnob("wifiseg", `[data-wifi="${w.mode}"]`);
+  if (stn.sim && !w.on && w.mode !== "off") { $("wifinote").textContent = "Off while the simulator is on."; return; }
   $("wifinote").textContent = (w.on ? `On: ${w.ssid}, password c5laptimer, open http://${w.ip}. ${w.clients} connected.` : `Off.`) +
     ({auto: " Auto: on when no computer has the USB port.", on: " Always on, also next to a computer.", off: " The dongle is then reachable over USB only."}[w.mode]);
 }

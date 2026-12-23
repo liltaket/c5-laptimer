@@ -24,6 +24,7 @@ class Sim:
         self.usb = True           # a computer has the controller
         self.lost_pct = 0.2
         self.on, self.pilot, self.since, self.back, self.into, self.refused, self.trouble = False, "", 0.0, 0.0, False, None, None
+        self.came_back = 0        # restarts nobody asked for that it came back from
         self.asked = []
 
     def away(self):
@@ -60,7 +61,7 @@ class Sim:
         state, n = self.state(), int(500 * (time.monotonic() - self.since))
         good, lost = state == "following", int(n * self.lost_pct / 100)
         spread = lambda mean: {"mean": mean, "p99": mean * 2, "max": mean * 4} if good else None
-        return dict(out, pilot=self.pilot, rate="lora500", state=state, text=TEXTS[state], usb=self.usb, resting=not good,
+        return dict(out, pilot=self.pilot, rate="lora500", state=state, text=TEXTS[state], came_back=self.came_back, usb=self.usb, resting=not good,
                     channels=self.channels(), first_us=412000 if good else None, uart={"baud": 2000000, "broken": 0},
                     handset=None if state in ("no_receiver", "starting") else dict(
                         {"switches": "hybrid", "silent_every": 0, "ppm": 4, "other_rate": 6 if state == "other_rate" else None},
@@ -99,7 +100,7 @@ class Sim:
                 return "the receiver board cannot receive this rate, only lora500", False
             if not self.on and (against or self.board < 7):
                 return against or "the receiver board's firmware is too old to follow a handset: flash it first", False
-            self.pilot, self.refused = f["pilot"], None
+            self.pilot, self.refused, self.came_back = f["pilot"], None, 0
             if self.controller:
                 self.on, self.since = True, now
                 return None, False
@@ -110,7 +111,8 @@ class Sim:
         return None, True
 
     def mock(self, q):
-        """/mock/sim?scene=<state>, controller=, usb=, board=, old=, trouble=<why it is refused after the restart>."""
+        """/mock/sim?scene=<state>, controller=, usb=, board=, old=, trouble=<why it is refused after the restart>,
+        crash=1: a restart nobody asked for, after which it goes on, or crash=4: once too often, and it does not."""
         if "scene" in q:
             if q["scene"] not in TEXTS:
                 return "no such scene"
@@ -121,4 +123,8 @@ class Sim:
         self.board = int(q.get("board", self.board))
         self.lost_pct = float(q.get("lost", self.lost_pct))
         self.trouble = q.get("trouble", self.trouble)
+        if "crash" in q and self.on:
+            self.came_back += 1
+            self.into, self.back = True, time.monotonic() + RESTART_S
+            self.trouble = "the base station restarted by itself again and again while it was on" if q["crash"] == "4" else None
         return f"sim {self.scene}, controller {self.controller}"

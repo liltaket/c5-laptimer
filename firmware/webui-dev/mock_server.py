@@ -548,8 +548,8 @@ class Board:
         return {"name": self.name, "min_lap_ms": self.min_lap, "drop": self.drop, "leds": self.leds}
 
     def station(self):
-        on = self.wifi == "on"
-        out = {"wifi": {"mode": self.wifi, "on": on, "ssid": "C5-Gate", "ip": "192.168.4.1", "clients": 0}}
+        on = self.wifi == "on" and not self.sim.on
+        out = {"wifi": {"mode": self.wifi, "on": on, "ssid": "C5-Gate", "ip": "192.168.4.1", "clients": 0}, "sim": self.sim.on}
         if self.station_next and time.monotonic() >= self.station_next[0]:
             self.station_fw, self.station_next = self.station_next[1], None
         if not self.station_old:
