@@ -123,6 +123,7 @@ fails, how long the row stands, and a base station or a timer without it:
     curl -X POST 'http://localhost:8081/mock/pair?restart=1'
     curl -X POST 'http://localhost:8081/mock/pair?usb=0'       # the page is not open over the dongle's USB cable
     curl -X POST 'http://localhost:8081/mock/pair?older=1'     # a timer from before pairing near by, told after a search
+    curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
     curl -X POST 'http://localhost:8080/mock/pair?old=1'
 
@@ -587,6 +588,7 @@ class Board:
     def station_tick(self, ota):
         """An image that waits: the restart into it a second after the timer kept its own, or it is dropped."""
         ota.advance()
+        self.pair.tick(ota)
         if not self.station_waits or ota.step not in ("done", "failed"):
             return
         why = ("the timer did not keep its new firmware" if ota.step == "failed"
@@ -968,7 +970,7 @@ class Handler(BaseHTTPRequestHandler):
                         p.step, p.why, p.found = "idle", None, []
                     if "fail" in q:
                         p.fail = {q["fail"]: q.get("why", mock_pair.NOT_ANSWERED)}
-                    for k in ("find_s", "key_s", "row_s", "add_s", "take_s"):
+                    for k in ("find_s", "key_s", "row_s", "add_s", "take_s", "aside_s"):
                         setattr(p, k, float(q.get(k, getattr(p, k))))
                 else:
                     if "owner" in q:

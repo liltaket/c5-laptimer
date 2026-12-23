@@ -28,6 +28,7 @@ class Dongle:
         self.usb = True        # the page is opened over the dongle's USB cable: only there it changes anything
         self.older = False     # a timer with firmware from before pairing is near: known after a search
         self.heard_older = False
+        self.aside, self.aside_s = None, 300   # {id, until, sent}: the timer in use waits, so that the older one can be heard and updated
         self.no_age = False    # firmware that does not say how long the timer has shown its row
         self.find_s, self.key_s, self.row_s, self.add_s, self.take_s = 6, 1.2, 20, 1.5, 3
         self.fail = None       # {step: why}: the next exchanging, adding, taking or forgetting ends so
@@ -37,7 +38,7 @@ class Dongle:
     def scene(self, name):
         """What it holds and what is around: new, one, fresh, borrowed, lent, many, full, damaged, pending, again (the borrowed one
         is open for a loan again), freed (its own says that it has no owner), or none around."""
-        self.owner, self.timers, self.use, self.pending, self.damaged = "", [], None, None, 0
+        self.owner, self.timers, self.use, self.pending, self.damaged, self.aside = "", [], None, None, 0, None
         self.around = [{"id": self.MINE, "rssi": -48, "state": "free", "no": None, "owner": ""}]
         self.step, self.why, self.at, self.target, self.row, self.found = "idle", None, 0.0, None, None, []
         kalles = {"id": "77E0A102", "rssi": -71, "state": "locked", "owner": "Kalle",
@@ -93,6 +94,7 @@ class Dongle:
             near = next((f for f in self.around if f["id"] == self.pending), {"owner": ""})
             self.timers.append(timer(self.pending, near["owner"], bool(near["owner"])))
             self.around = [f for f in self.around if f["id"] != self.pending]
+            self.aside = None
             self.follow_timer(self.pending)
             self.pending, self.step = None, "added"
         elif self.step == "taking" and t > self.take_s:
@@ -118,6 +120,25 @@ class Dongle:
             was, self.use = self.use, id
             self.other(was is None)   # the one that was heard all along, but for the first moments
 
+    def back(self):
+        """The timer that waited is in use again."""
+        id, self.aside = self.aside["id"], None
+        self.follow_timer(id)
+
+    def tick(self, ota):
+        """How long it waits: until the older one runs its new firmware for good, or for as long as nothing is done."""
+        a, now = self.aside, time.monotonic()
+        if not a:
+            return
+        if ota.step not in ("idle", "done", "failed"):
+            a.update(sent=True, until=now + self.aside_s)
+        elif a["sent"] and ota.step == "done" and not ota.timer["on_trial"]:
+            self.older = False
+            self.around.append({"id": "01DE0001", "rssi": -45, "state": "free", "no": None, "owner": ""})
+            self.back()
+        elif now > a["until"]:
+            self.back()
+
     def drop(self, id):
         self.timers.remove(self.held(id))
         if self.use == id:
@@ -127,6 +148,7 @@ class Dongle:
         self.follow()
         closed = self.damaged and not self.use
         return {"ok": True, "state": "paired" if self.use else "damaged" if closed else "unpaired", "id": self.use, "khz": 2482600 if self.use else 2482000,
+                "aside": self.aside and {"id": self.aside["id"], "left_s": max(0, round(self.aside["until"] - time.monotonic()))},
                 "owner": self.owner, "pending": self.pending, "damaged": self.damaged, "usb": self.usb, "older": self.heard_older, "step": self.step, "why": self.why,
                 "timers": [dict(t, use=t["id"] == self.use, lent=t["lent"] and dict(t["lent"], age_s=3)) for t in self.timers], "found": self.found,
                 "row": self.row if self.step == "row" else None, **({} if self.no_age else {"row_ms": round((time.monotonic() - self.at) * 1000) if self.step == "row" else 0}), "left_s": max(0, round(self.left() - time.monotonic() + self.at)) if self.step == "row" else 0,
@@ -152,13 +174,22 @@ class Dongle:
             else:
                 self.held(id)["name"] = f["name"]
             return None
-        if do not in ("find", "blink", "add", "use", "take", "forget"):
-            return "need do=find, blink, add, cancel, use, take, forget, name or owner"
+        if do not in ("find", "blink", "add", "use", "take", "forget", "aside"):
+            return "need do=find, blink, add, cancel, use, take, forget, aside, name or owner"
         if hold:
             return hold
         if self.step in ("adding", "taking", "forgetting"):
             return "the timer is still being asked"
-        if do == "add":
+        if do == "aside":
+            if not self.use and not self.aside:
+                return "no timer is in use"
+            if self.radio() or self.pending:
+                return "a timer is being paired"
+            was, self.aside = self.use, {"id": self.use or self.aside["id"], "until": time.monotonic() + self.aside_s, "sent": False}
+            if was:
+                self.use = None
+                self.other(False)
+        elif do == "add":
             if self.step == "row":
                 self.pending = self.target
             elif not self.pending:
@@ -184,6 +215,7 @@ class Dongle:
                 return "not paired with it"
             self.step, self.why = "idle", None
             if do == "use":
+                self.aside = None
                 self.follow_timer(id)
             elif do == "take":
                 if self.held(id)["borrowed"]:
@@ -207,7 +239,7 @@ class Dongle:
     def silent(self):
         """The link is: the radio is used for this, or somebody else has the timer."""
         t = self.held(self.use)
-        return bool(self.radio() or self.step == "taking" or t and t["lent"] or self.damaged and not t)
+        return bool(self.radio() or self.step == "taking" or t and t["lent"] or self.damaged and not t or self.aside and not self.older)
 
 
 class Timer:
