@@ -41,6 +41,7 @@ async function limited(rate: RateLimit, key: string) { if (!(await rate.limit({ 
 
 async function api(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url), [, , what, id, act, ...rest] = url.pathname.split("/");
+  if (env.CLOSED as string) throw new Refused(503, "closed");
   if (what !== "links" || rest.length) throw new Refused(404, "no such address");
   const from = caller(req.headers.get("CF-Connecting-IP") ?? "local");
 

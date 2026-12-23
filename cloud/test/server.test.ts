@@ -3,7 +3,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import jsQR from "jsqr";
 import { describe, expect, it, vi } from "vitest";
 import { qrPath } from "../page/share.js";
-import { caller } from "../worker/index";
+import worker, { caller } from "../worker/index";
 import { BATCHES_MAX, BATCH_LAPS, IDLE_MAX, KEEP, LAPS_MAX, LAP_WRITES_MAX, LINKS_PER_DAY, LIVE_MAX, SESSIONS_MAX, VIEWERS_MAX } from "../worker/limits";
 import { cleanText } from "../worker/wire";
 import { batch, call, Friend, lap, newCaller, open, post, set, T0 } from "./tools";
@@ -67,6 +67,14 @@ describe("a live link", () => {
     f.ws.send("ping");
     await vi.waitFor(() => expect(pong).toHaveBeenCalled());
     expect(f.closed).toBeNull();
+  });
+});
+
+describe("closed", () => {
+  it("answers nothing, and keeps what there is", async () => {
+    const l = await open(), ask = (closed: string) => worker.fetch!(new Request(`https://laps.example/api/links/${l.id}`, { method: "POST", body: JSON.stringify(batch(l, 1, { put: [lap(1)] })) }) as any, { ...env, CLOSED: closed } as any);
+    const r = await ask("1"); expect([r.status, r.headers.get("Retry-After"), await r.json()]).toEqual([503, "60", { error: "closed" }]);
+    expect((await ask("")).status).toBe(200);
   });
 });
 

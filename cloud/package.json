@@ -5,6 +5,7 @@
   "scripts": {
     "check": "wrangler types --include-runtime worker/env.d.ts >/dev/null && tsc -p . && tsc -p test && tsc -p tsconfig.site.json && vitest run",
     "dev": "wrangler dev",
+    "deploy": "node tools/deploy.mjs",
     "prototype": "node prototype/run.mjs"
   },
   "dependencies": {

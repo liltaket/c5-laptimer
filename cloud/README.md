@@ -19,6 +19,23 @@ npm run prototype           # http://127.0.0.1:8085/
 
 Not deployed anywhere. `wrangler.jsonc` has no address, and publishes none.
 
+## Putting it on an address
+
+The address must be in a zone of the Cloudflare account. Log in once with `npx wrangler login`.
+
+```
+export CLOUDFLARE_ACCOUNT_ID=…
+npm run deploy -- laps.example.com             # check, deploy, then try the address with laps that are deleted after
+npm run deploy -- laps.example.com --close     # answers "closed", keeps everything; deploy again to open
+npx wrangler rollback                          # the version before
+npx wrangler delete                            # the server and everything stored, for good
+```
+
+- The timer's page takes "closed" as a busy server: laps wait in the browser.
+- `rollback` cannot go back past a new entry in `migrations`, and never touches what is stored.
+- `node tools/live-check.mjs https://…` tries an address at any time. It takes one of the day's links.
+- On the paid plan, set a spending limit for Durable Objects first.
+
 ## For the timer's page
 
 Put `page/share.js` (without `export`) and `page/view.js` inside the page's script. `prototype/share-ui.js` shows one way to
