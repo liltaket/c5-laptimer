@@ -1,21 +1,24 @@
 // The whole way in a browser: the timer's own page over its mock, the uploader and page/view.js in it, the server, and a
 // friend's phone. Needs Chrome (CHROME: another path) and free ports from PORT on. Silent. SHOTS: where to put pictures of a failure.
+// BROWSER: firefox or webkit instead, as `npx playwright-core install` gets them. HOST: this computer's address on the network, where a
+// browser gives a page less than on 127.0.0.1. PARTS: only these, 0,1,2,3 for the live link.
 //   node test/browser.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
-import { chromium } from "playwright-core";
+import * as browsers from "playwright-core";
 import { packHash } from "../site/laps.js";
 
-const first = Number(process.env.PORT ?? 8290), errors = [];
+const kind = process.env.BROWSER ?? "chromium", host = process.env.HOST ?? "127.0.0.1", only = process.env.PARTS?.split(",").map(Number), first = Number(process.env.PORT ?? 8290), errors = []; let ran = 0;
 const until = async (what, f, ms = 15000) => { const t = Date.now(); let last; for (;;) { try { last = await f(); if (last) return last; } catch (e) { last = e; } if (Date.now() - t > ms) assert.fail(`${what}: ${last}`); await new Promise(r => setTimeout(r, 150)); } };
 const watch = (p, who) => { p.on("pageerror", e => errors.push(`${who}: ${e}`)); p.on("console", m => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(`${who}: ${m.text()}`); }); return p; };
-const browser = await chromium.launch({executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--mute-audio"]});
+const browser = await browsers[kind].launch(kind === "chromium" ? {executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--mute-audio"]} : kind === "firefox" ? {firefoxUserPrefs: {"media.volume_scale": "0.0"}} : {});
 
 /** A pilot who shares, and a friend with the link: each part has its own timer and server, so the parts run side by side. */
 async function part(nr, name, f) {
-  const port = first + nr * 2, site = `http://127.0.0.1:${port}`, home = `http://127.0.0.1:${port + 1}`;
-  const proto = spawn("node", [new URL("../prototype/run.mjs", import.meta.url).pathname, "127.0.0.1", String(port)], {stdio: ["ignore", "ignore", "ignore"]});
+  if (only && !only.includes(nr)) return; ran++;
+  const port = first + nr * 2, site = `http://${host}:${port}`, home = `http://${host}:${port + 1}`;
+  const proto = spawn("node", [new URL("../prototype/run.mjs", import.meta.url).pathname, host, String(port)], {stdio: ["ignore", "ignore", "ignore"]});
   const pages = [];
   try {
     await until("the prototype starts", async () => (await fetch(`${home}/links`)).ok, 40000);
@@ -27,7 +30,7 @@ async function part(nr, name, f) {
     await pilot.click('[data-share="start"]');
     const url = await until("a link", () => pilot.evaluate(() => JSON.parse(localStorage.c5share || "{}").url));
     assert.match(url, new RegExp(`^${site}/l#[\\w-]{22}$`));
-    const friend = watch(await (await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true})).newPage(), "friend"); pages.push(friend);
+    const friend = watch(await (await browser.newContext({viewport: {width: 390, height: 844}, isMobile: kind !== "firefox", hasTouch: true})).newPage(), "friend"); pages.push(friend);
     await friend.goto(url);
     // What each page says of every pilot: last lap, laps, best lap.
     const mine = () => pilot.evaluate(() => Object.fromEntries([...document.querySelectorAll(".tile")].map(t => [t.querySelector(".t-head > b").textContent, ["last", "n", "best"].map(k => t.querySelector(`[data-f=${k}]`).textContent).join(" ")])));
@@ -135,5 +138,5 @@ await Promise.all([
     }
   }),
 ]);
-await browser.close();
+await browser.close(); assert.ok(ran, "no such part");
 if (errors.length) { console.log("FAIL errors on the pages\n", errors.join("\n ")); process.exitCode = 1; }
