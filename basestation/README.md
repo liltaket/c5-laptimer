@@ -598,7 +598,8 @@ The S3's `default.csv` `spiffs` data partition (`0x290000`, size `0x160000` =
 | `0x134000..0x13C000` | 32 KiB | the copy of the timers' saved laps (below) |
 | `0x13C000..0x13F000` | 12 KiB (12,288 B) | `/voice/pack.json` (`GET` / `PUT`) |
 | `0x13F000..0x140000` | 4 KiB | `voice_store` header (`C5VP` v1: slot sizes, FNV-1a hashes, MIME types) |
-| `0x140000..0x160000` | 8 × 16 KiB (16,384 B each) | `/api/voice/pilot/<0..7>` (`GET` / `PUT` / `DELETE`) |
+| `0x140000..0x158000` | 6 × 16 KiB (16,384 B each) | `/api/voice/pilot/<0..5>` (`GET` / `PUT` / `DELETE`) |
+| `0x158000..0x160000` | 2 × 16 KiB | `/api/kept`: the pilots and the settings of the page, two copies (`common/kept.h`) |
 
 0.1.0-alpha.9 split the partition at `0x0E0000`. A station that updates
 itself from it keeps the recorded pilot clips (they have not moved) and loses
@@ -606,7 +607,9 @@ the voice pack and any stored timer package; the page puts the pack back.
 `GET /api/station` says how large a package it keeps (`package_room`).
 
 Until 0.1.0-alpha.19 the pack had 240 KiB. A larger one is dropped at the
-first start after the update, and the page puts it back.
+first start after the update, and the page puts it back. The clips of the last
+two channels, which had a place until then, are dropped as well; the browser
+that recorded them still has them.
 
 The page speaks with the browser's own voice. The pack is the backup for a
 browser that cannot speak: the page puts the English one on a station that does
