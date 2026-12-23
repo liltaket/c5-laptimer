@@ -21,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "leds.h"
+#include "mode_log.h"
 #include "power_logic.h"
 #include "storage.h"
 
@@ -65,6 +66,9 @@ struct Reading {
     int poeMv = -1;   // -1: the sense does not work
 } last;
 powerlogic::LowBatteryGuard guard;
+// The run before got as far as the cut-off and restarted instead: this one
+// does nothing else first.
+bool cutOffFailed;
 powerlogic::BatteryGauge gauge;   // poll() only
 int gaugePct = -1;                // its last answer, under lock
 
@@ -236,6 +240,7 @@ void poll() {
     lowReadings = kLowMagic | (uint32_t)guard.count();
     if (flat) {
         ESP_LOGE(kTag, "battery at %d mV: disconnecting it (ship mode). Plug in power to wake.", mv);
+        if (!cutOffFailed) modelog::flat(mv);
         update(0x09, 0x28, 0x20);   // BATFET off at once
     }
 }
@@ -298,6 +303,7 @@ void snapshot(hw::Power& out) {
 void begin() {
     settings = load();   // before the lock exists: nothing else runs yet
     if ((lowReadings & 0xFFFFFF00) == kLowMagic) guard = powerlogic::LowBatteryGuard((int)(lowReadings & 0xFF));
+    cutOffFailed = guard.count() >= powerlogic::kCutoffReadings;
     lock = xSemaphoreCreateMutex();
     if (!lock) {
         ESP_LOGE(kTag, "no memory: charger limits and battery guard NOT running");

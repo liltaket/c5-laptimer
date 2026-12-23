@@ -93,6 +93,17 @@ public:
         memset(mem_.data() + voiceFlash::kHeaderOffset, 0xFF, voiceFlash::kSector);
     }
 
+    // As if the pack in it had this size.
+    void packSize(uint32_t size) {
+        voiceFlash::Header h;
+        memcpy(&h, mem_.data() + voiceFlash::kHeaderOffset, sizeof h);
+        h.entries[static_cast<size_t>(voiceFlash::Slot::PackMp3)].size = size;
+        uint32_t sum = 2166136261u;
+        for (size_t i = 0; i < offsetof(voiceFlash::Header, headerFnv1a); ++i) sum = (sum ^ reinterpret_cast<const uint8_t*>(&h)[i]) * 16777619u;
+        h.headerFnv1a = sum;
+        memcpy(mem_.data() + voiceFlash::kHeaderOffset, &h, sizeof h);
+    }
+
     int eraseCalls = 0;
     int writeCalls = 0;
     bool touchedOtaRegion = false;
@@ -156,7 +167,7 @@ void testLayoutAndMimeSanitization() {
     CHECK(voiceFlash::kRegionStart == 0x100000);
     CHECK(voiceFlash::kRegionEnd == 0x160000);
     CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackMp3)->offset == 0x100000);
-    CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackMp3)->maxSize == 245760);
+    CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackMp3)->maxSize == 212992);
     CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackJson)->offset == 0x13C000);
     CHECK(voiceFlash::slotSpec(voiceFlash::Slot::PackJson)->maxSize == 12288);
     for (int seat = 0; seat < 8; ++seat) {
@@ -239,7 +250,7 @@ void testUploadReadPersistAndRemove() {
     char etag[24];
     voiceFlash::formatEtag(rebooted.entry(voiceFlash::Slot::PackMp3), etag);
     CHECK(etag[0] == '"' && etag[strlen(etag) - 1] == '"');
-    CHECK(std::string(etag).find("245760-") == 1);
+    CHECK(std::string(etag).find("212992-") == 1);
 
     // Verify pilot content types and readback.
     for (int seat = 0; seat < 8; ++seat) {
@@ -342,6 +353,37 @@ void testKeepsAlpha9PilotClips() {
     CHECK(later.entry(voiceFlash::Slot::Pilot2).size == clip.size());
 }
 
+// From when a pack had 240 KiB: it goes with its manifest, at once and for
+// good, and the pilots' clips stay.
+void testDropsALargerPack() {
+    SimFlash flash(voiceFlash::kRegionEnd);
+    voiceFlash::Store before;
+    CHECK(before.begin(&flash));
+    auto clip = makePattern(5000, 5);
+    auto part = makePattern(2000, 6);
+    int status = 0;
+    uint32_t written = 0;
+    CHECK(streamUpload(before, voiceFlash::Slot::PackMp3, part, 1436, "audio/mpeg", part.size(), &status, &written));
+    CHECK(streamUpload(before, voiceFlash::Slot::PackJson, part, 1436, "application/json", part.size(), &status, &written));
+    CHECK(streamUpload(before, voiceFlash::Slot::Pilot2, clip, 1436, "audio/ogg", clip.size(), &status, &written));
+    flash.packSize(245760);
+
+    voiceFlash::Store updated;
+    CHECK(updated.begin(&flash) && !updated.entry(voiceFlash::Slot::PackMp3).size && !updated.entry(voiceFlash::Slot::PackJson).size);
+    std::vector<uint8_t> got(clip.size());
+    CHECK(updated.read(voiceFlash::Slot::Pilot2, 0, got.data(), got.size()) && got == clip);
+    const int erases = flash.eraseCalls;
+    voiceFlash::Store later;
+    CHECK(later.begin(&flash) && !later.entry(voiceFlash::Slot::PackMp3).size && later.entry(voiceFlash::Slot::Pilot2).size == clip.size());
+    CHECK(flash.eraseCalls == erases && !flash.touchedOtaRegion);
+
+    // It cannot be written: nobody may take its place then.
+    flash.packSize(voiceFlash::kPackMp3MaxSize + 1);
+    flash.failNextErase = true;
+    voiceFlash::Store stuck;
+    CHECK(!stuck.begin(&flash) && !stuck.ready());
+}
+
 // The voices in the repository fit the slots the page uploads them into.
 void testVoicePacksFit() {
     const struct {
@@ -370,6 +412,7 @@ int main() {
     testUploadReadPersistAndRemove();
     testErrorsAbortsAndOversize();
     testKeepsAlpha9PilotClips();
+    testDropsALargerPack();
     testVoicePacksFit();
     printf("test_voice_store: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

@@ -1,5 +1,6 @@
 #include "timing.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@
 
 #include "c5lt.h"
 #include "channel_finder.h"
+#include "lap_log.h"
 #include "laprf_tcp.h"
 #include "detect.h"
 #include "dump.h"
@@ -81,6 +83,7 @@ detect::Detector* detector = nullptr;
 void onSample(unsigned slot, uint16_t rssi, uint32_t sampleUs) {
     const uint64_t now = (uint64_t)esp_timer_get_time();
     const uint32_t age = (uint32_t)now - sampleUs;
+    laplog::quiet().reading(slot, rssi);
     laprfCore.sample((uint8_t)slot, rssi, now - age);
 }
 
@@ -137,11 +140,14 @@ void followRadio() {
 
 void onRaceState(uint8_t state) { race::setLapRFRace(state); }
 
+bool passed = false;   // since the last followQuiet()
+
 void onPass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
+    passed = true;
     rest::activity(esp_timer_get_time());   // not its own time: it can have been held back
     webui::pass(slot, peakMonoUs, peak);
     race::pass(slot, peakMonoUs);
-    lora::pass(slot, peakMonoUs, peak);
+    lora::pass(slot, peakMonoUs, peak, scanner->frequency(slot));
 }
 
 // A round of laps waits for the seats whose passes are still held back.
@@ -153,6 +159,27 @@ void holdRace(uint64_t nowUs) {
     const uint64_t agoUs = (uint64_t)((uint32_t)(nowUs / 1000) - startMs) * 1000;
     const uint8_t seats = state == gate::kRaceRunning ? detector->holding(nowUs > agoUs ? nowUs - agoUs : 0, nowUs) : 0;
     if (seats != held) race::hold(held = seats);
+}
+
+// Whether nobody flies, for the laps on flash: ten times a second.
+void followQuiet(uint64_t nowUs) {
+    static uint64_t nextUs = 0;
+    if (nowUs < nextUs) return;
+    nextUs = nowUs + 100000;
+    static struct {
+        uint16_t mhz;
+        int16_t gain;
+    } tuned[scan::kSlots];
+    laps::Quiet& quiet = laplog::quiet();
+    for (int i = 0; i < scan::kSlots; ++i) {
+        const uint16_t mhz = scanner->frequency(i);
+        const int16_t gain = (int16_t)scanner->slotGain(i);
+        if (mhz != tuned[i].mhz || gain != tuned[i].gain) quiet.tuned((unsigned)i), tuned[i] = {mhz, gain};
+        const float floor = mhz ? detector->view((unsigned)i).floor : NAN;   // in wire units, 4 for each of the scan's
+        if (floor > 0) quiet.floor((unsigned)i, (uint16_t)(floor / 4));
+    }
+    quiet.step((uint32_t)(nowUs / 1000), passed || raceRunning() || detector->holding(0, nowUs), rest::active());
+    passed = false;
 }
 
 void feed(uint8_t byte) {
@@ -204,6 +231,7 @@ void step() {
     holdRace((uint64_t)esp_timer_get_time());
     laprfCore.tick((uint64_t)esp_timer_get_time());
     detector->tick((uint64_t)esp_timer_get_time(), !race::underWay(), race::lapRFRace() != 0);
+    followQuiet((uint64_t)esp_timer_get_time());
     static uint32_t saveFailures = 0;
     if (detector->saveFailures() != saveFailures) {
         saveFailures = detector->saveFailures();

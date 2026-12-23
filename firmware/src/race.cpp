@@ -258,4 +258,27 @@ void view(View& out) {
     portEXIT_CRITICAL(&lock);
 }
 
+bool roundAfter(const uint32_t* afterMs, racelogic::Round* out) {
+    portENTER_CRITICAL(&lock);
+    const unsigned n = session.roundCount() - (session.state() == racelogic::State::Staging);
+    bool found = false;
+    for (unsigned i = 0; i < n && !found; ++i) {
+        found = !afterMs || (int32_t)(session.round(i).startMs - *afterMs) > 0;
+        if (found) *out = session.round(i);
+    }
+    portEXIT_CRITICAL(&lock);
+    return found;
+}
+
+bool roundEnded(uint32_t startMs, racelogic::Round* out) {
+    portENTER_CRITICAL(&lock);
+    bool found = false;
+    for (unsigned i = 0; i < session.roundCount() && !found; ++i) {
+        found = session.round(i).startMs == startMs && session.round(i).endMs;
+        if (found) *out = session.round(i);
+    }
+    portEXIT_CRITICAL(&lock);
+    return found;
+}
+
 }  // namespace race

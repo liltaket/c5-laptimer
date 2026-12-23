@@ -11,15 +11,17 @@
 #include <vector>
 #include "base_link.h"
 #include "../../firmware/src/keeper.h"
+#include "../../firmware/src/mode_record.h"
+#include "../../firmware/test/fake_lap_flash.h"
 
 static int fails = 0, checks = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 using Bytes = std::vector<uint8_t>;
-static uint32_t state = 88172645u;
+static uint32_t seed = 88172645u;
 static uint32_t rnd() {
-    state ^= state << 13, state ^= state >> 17, state ^= state << 5;
-    return state;
+    seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5;
+    return seed;
 }
 static void randomBytes(uint8_t* o, size_t n) {
     while (n--) *o++ = (uint8_t)(rnd() >> 13);
@@ -30,6 +32,13 @@ struct Timer {
     seal::Timer sealed{gate::kDefaultNet};
     gate::State state;
     std::map<uint8_t, int> done;   // seat changes carried out, by their mark
+    FakeFlash flash{32};
+    laps::Store store;             // its saved laps
+    FakeFlash modesFlash{14};
+    laps::Store modes;             // and power modes
+    gate::SavedPage page;
+    unsigned asked = 0;
+    std::vector<uint32_t> polls;   // when each was answered
     Timer(uint16_t boot, const seal::Pair& p) : station(gate::kDefaultNet, boot) {
         sealed.pair(p, randomBytes);
         state.slotsCurrent = true;
@@ -46,9 +55,22 @@ struct Timer {
         gate::Poll q;
         if (!lorapkt::decode(plain, n, pkt) || !gate::decodePoll(pkt, q)) return Bytes();
         state.nowMs = now;
+        state.givesSaved = store.ready();
+        state.savedAt = (uint8_t)(store.newest() ? store.newest() : 255);
+        state.givesModes = modes.ready();
+        state.saved = nullptr;
+        polls.push_back(now);
         if (station.accept(q)) {
             if (q.cmd == gate::kCmdSetSlot && q.argLen == 7) ++done[q.args[3]];
-            station.done(q);
+            page = gate::SavedPage();
+            if (gate::savedArgs(q, &page.before)) {
+                ++asked;
+                laps::Store& from = q.cmd == gate::kCmdGetModes ? modes : store;
+                page.area = from.area();
+                page.count = (uint8_t)from.run(page.before, page.records, gate::kSavedPerReply, &page.first);
+                state.saved = &page;
+            }
+            if (station.answers(q, state)) station.done(q);
         }
         n = station.reply(q, state, 0, out, sizeof out);
         n = sealed.close(out, n, over, sizeof over);
@@ -58,6 +80,10 @@ struct Timer {
 
 struct Pair {
     base::Link link;
+    FakeFlash flash{8};
+    base::LapCopy copy;
+    FakeFlash modesFlash{4};
+    base::LapCopy modes;
     std::unique_ptr<Timer> timer;
     int base;
     std::map<uint32_t, uint32_t> passes;   // made and not here yet
@@ -233,6 +259,7 @@ struct Air {
 
 // The goals for sharing a channel, each over many minutes of the simulated air.
 static void testRounds() {
+    seed = 88172645u;   // the same air whatever ran before
     {
         Air a(2, 1, 10);
         CHECK(a.linked(60000));
@@ -281,6 +308,83 @@ static void testRounds() {
         a.print("alone, 25 % lost");
         CHECK(a.failed * 100 <= a.cmds.size());
     }
+}
+
+static void mode(Timer& t, unsigned n) {
+    while (n--) {
+        modes::Now now;
+        now.mode = modes::Mode::Awake;
+        CHECK(t.modes.write(modes::record(laps::Kind::Battery, 7, t.modes.newest(), now)) == laps::Store::Wrote::Yes);
+    }
+}
+static bool same(Pair& p) {
+    const uint16_t area = p.timer->modes.area();
+    return p.modes.newest(area) == p.timer->modes.newest() && p.modes.whole(area);
+}
+
+// The laps and the power modes saved on the timers are read while nobody flies. With the same air
+// once without them: the polls come as often, so a pass waits no longer for
+// one, and a pass takes the place of a page. In a round nothing of it is sent.
+static void testSaved(int bases, unsigned loss) {
+    std::vector<uint32_t> gaps[2];
+    double waits[2];
+    uint32_t readMs = 0;
+    for (int saved : {0, 1}) {
+        seed = 4711 + (uint32_t)bases;
+        Air a(bases, 1, loss);
+        unsigned area = 100;
+        for (auto& p : a.pairs) {
+            CHECK(p->copy.begin(p->flash, 1) && p->modes.begin(p->modesFlash, 1));
+            if (!saved) continue;
+            p->link.keepLaps(p->copy);
+            CHECK(p->timer->store.begin(p->timer->flash, ++area));
+            while (p->timer->store.wantsErase(4)) p->timer->store.eraseOne();
+            for (uint32_t i = 1; i <= 600; ++i) p->timer->store.write(laps::passRecord(7, (uint16_t)i, 1, i * 4000, 900, 5658));
+            p->link.keepModes(p->modes);
+            CHECK(p->timer->modes.begin(p->timer->modesFlash, 1000 + area));
+            while (p->timer->modes.wantsErase(2)) p->timer->modes.eraseOne();
+            mode(*p->timer, 150);
+        }
+        CHECK(a.linked(120000));
+        auto tick = [&](uint32_t ms) {
+            for (const uint32_t end = a.now + ms; a.now < end;) {
+                a.step();
+                if (a.now % 100 == 0)
+                    for (auto& p : a.pairs) p->copy.tick(a.now, !p->link.busy(a.now)), p->modes.tick(a.now, !p->link.busy(a.now));
+            }
+        };
+        tick(70000);   // idle by then
+        const uint32_t from = a.now;
+        for (auto& p : a.pairs) p->timer->polls.clear();
+        for (; a.now - from < 1200000; tick(1000)) {
+            bool all = saved;
+            for (auto& p : a.pairs) all = all && p->copy.laps(p->timer->store.area()) == 600 && same(*p);
+            if (all && !readMs) readMs = a.now - from;
+        }
+        double sum = 0, squares = 0;
+        for (auto& p : a.pairs)
+            for (size_t i = 1; i < p->timer->polls.size(); ++i) {
+                const uint32_t gap = p->timer->polls[i] - p->timer->polls[i - 1];
+                gaps[saved].push_back(gap);
+                sum += gap, squares += (double)gap * gap;
+            }
+        waits[saved] = squares / sum / 2;   // of a pass at any moment, for the next poll
+        for (auto& p : a.pairs) {
+            CHECK(p->link.linkUp(a.now) && (!saved || (p->copy.whole(p->timer->store.area()) && same(*p))));
+            p->timer->asked = 0;
+            if (saved) mode(*p->timer, 5);
+            for (uint32_t i = 1; saved && i <= 40; ++i) p->timer->store.write(laps::passRecord(7, (uint16_t)(600 + i), 1, i * 4000, 900, 5658));
+        }
+        a.round(200000);   // with new ones to read, but not now
+        a.never();
+        for (auto& p : a.pairs) CHECK(!p->timer->asked);
+        for (auto& p : a.pairs) p->timer->state.race = gate::kRaceStopped;
+        tick(500000);
+        for (auto& p : a.pairs) CHECK(!saved || (p->timer->asked && p->copy.laps(p->timer->store.area()) == 640 && p->copy.whole(p->timer->store.area()) && same(*p)));
+    }
+    printf("  %d sets, %2u %% lost, saved laps: a pass waits %.2f s for a poll (95 %% of the gaps under %.1f s), without %.2f s (%.1f s); 600 laps and 150 power modes each in %.0f s\n",
+           bases, loss, waits[1] / 1000, Air::at(gaps[1], .95), waits[0] / 1000, Air::at(gaps[0], .95), readMs / 1000.);
+    CHECK(readMs && waits[1] < waits[0] * 1.1 + 20);
 }
 
 // Newcomers get in among sets that are busy, also where nothing is ever lost.
@@ -458,6 +562,9 @@ int main() {
     testBesideAPairing();
     testRing();
     testJoining();
+    testSaved(1, 0);
+    testSaved(2, 10);
+    testSaved(4, 10);
     testRounds();
     printf("shared air: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

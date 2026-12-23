@@ -13,7 +13,10 @@
 #include <string>
 #include <vector>
 
+#include "../../firmware/src/mode_record.h"
 #include "../../firmware/src/timer_end.h"
+#include "../../firmware/test/fake_lap_flash.h"
+#include "../../firmware/src/mode_json.h"
 #include "gate_api.h"
 
 static int checks = 0, fails = 0;
@@ -109,6 +112,14 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     uint8_t changes = 0;   // of the rounds
     bool older = false;   // firmware from before pairing
     uint32_t khz = 0, deafUntil = 0, now = 0;
+    laps::Store* laps = nullptr;   // on its flash
+    laps::Store* modes = nullptr;  // there too
+    int modesAsked = 0;
+    bool resting = false;
+    int notNow = 0;                // so many times it is busy there
+    uint64_t utcMs = 0;            // of its GPS
+    int told = 0;                  // the time, as in date
+    laps::Record date;
     explicit Timer(uint32_t i) : id(i), boot((uint16_t)(i * 100)) { start(0); }
     void start(uint32_t at, bool updating = false) {
         station.reset(new gate::Station(gate::kDefaultNet, ++boot));
@@ -152,11 +163,18 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     bool execute(const gate::Poll& q, gate::Refusal&) override {
         number = q.cmdSeq;
         if (q.cmd == gate::kCmdSetSlot && q.argLen == 7) ++done[q.args[3]];
+        if (q.cmd == gate::kCmdTime) {
+            ++told;
+            CHECK(gate::timeArgs(q, &date) && date.start == boot);
+        }
         return true;
     }
     gate::State state() override {
         gate::State s;
         s.nowMs = now;
+        s.utcMs = utcMs;
+        s.resting = resting;
+        s.power.source = hw::Source::Battery;
         s.slotsCurrent = true;
         s.race = round();
         s.ota = device->info();
@@ -175,6 +193,25 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         rounds.push_back(r);
         ++changes;
     }
+    bool savesLaps() override { return laps; }
+    laps::Place newestSaved() override { return laps->newest(); }
+    bool savedPage(laps::Place before, gate::SavedPage* p) override {
+        if (notNow) return --notNow, false;
+        *p = gate::SavedPage();
+        p->before = before, p->area = laps->area(), p->clearing = laps->clearing();
+        p->count = (uint8_t)laps->run(before, p->records, gate::kSavedPerReply, &p->first);
+        return true;
+    }
+    bool savesModes() override { return modes; }
+    bool modesPage(laps::Place before, gate::SavedPage* p) override {
+        ++modesAsked;
+        CHECK(!inRound);
+        *p = gate::SavedPage();
+        p->before = before, p->area = modes->area();
+        p->count = (uint8_t)modes->run(before, p->records, gate::kSavedPerReply, &p->first);
+        return true;
+    }
+    void clearSaved(laps::Place to) override { CHECK(laps->clear(to, boot) == laps::Store::Wrote::Yes); }
     bool racing() override { return inRound; }
     uint8_t round() override { return inRound ? gate::kRaceRunning : gate::kRaceStopped; }
     bool raceFrom(uint32_t*) override { return false; }
@@ -191,10 +228,18 @@ struct Set {   // a base station, as its main.cpp has it
     bool sim = false;   // the simulator has its receiver board: nothing here is run
     bool fast = false, sending = false;
     int answers = 0;   // of timers, to the link
+    FakeFlash flash{8};
+    base::LapCopy copy;   // of the timer's laps
+    FakeFlash modesFlash{4};
+    base::LapCopy modes;   // and of its power modes
     explicit Set(uint32_t now) { start(now); }
     void start(uint32_t now) {
         link.reset(new base::Link);
         link->setRun(rnd() | 1);
+        CHECK(copy.begin(flash, rnd()));
+        link->keepLaps(copy);
+        CHECK(modes.begin(modesFlash, rnd()));
+        link->keepModes(modes);
         updater.reset(new base::Updater(*link, key));
         pairs.reset(new base::Pairs(*link, random, store));
         pairs->begin(now);
@@ -264,6 +309,7 @@ struct World {
             Set& s = *sets[k];
             if (s.sending || s.sim) continue;
             s.updater->tick(now);
+            if (now % 100 == 0) s.copy.tick(now, !s.link->busy(now)), s.modes.tick(now, !s.link->busy(now));
             s.khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
             if (s.fast || s.pairs->closed()) continue;
             uint8_t out[sx::kMaxPayload];
@@ -280,7 +326,7 @@ struct World {
     }
     std::string get(Set& s) { return api(s, "GET", "", 200); }
     std::string api(Set& s, const char* method, const std::string& form, int want, const char* path = "/api/pair") {
-        static char out[4096];
+        static char out[16384];
         size_t len = 0;
         const int status = base::Gate{*s.link, *s.updater, *s.pairs}.api(method, path, form.c_str(), s.cable, s.trial, s.sim, now, out, sizeof out, &len);
         std::string r(out, len);
@@ -901,7 +947,8 @@ static void besideTheSimulator() {
     for (const char* f : {"do=find", "do=blink&id=00000008", "do=add", "do=cancel", "do=cancel&alone=1", "do=owner&name=Bo", "do=name&name=Bo", "do=take", "do=forget", "do=forget&alone=1"})
         CHECK(has(w.api(s, "POST", f, 503), "\"sim\":true"));
     CHECK(w.get(s) == was && !s.pairs->active() && s.store.owner.empty());
-    for (const char* path : {"/api/cmd", "/api/ota"}) CHECK(has(w.api(s, "POST", "cmd=start&delay=2000", 503, path), "simulator"));
+    for (const char* path : {"/api/cmd", "/api/ota", "/api/laps"}) CHECK(has(w.api(s, "POST", "cmd=start&delay=2000", 503, path), "simulator"));
+    CHECK(has(w.api(s, "GET", "", 200, "/api/laps"), "\"saved\":"));   // what is copied is here
     CHECK(has(w.api(s, "GET", "", 503, "/api/state"), "\"sim\":true"));
     s.sim = false;
     CHECK(w.linked(s, t, 3000));
@@ -1366,6 +1413,283 @@ static void unsentOverALoan() {
     CHECK(s.unsent() == gate::Station::kKept && s.waiting() == gate::Station::kKept);
 }
 
+// The laps saved on the timer: copied, told, forgotten in both, and only its
+// owner's.
+static void savedLaps(unsigned loss) {
+    Timer t(7);
+    FakeFlash flash(32);
+    laps::Store store;
+    CHECK(store.begin(flash, 40));
+    while (store.wantsErase(4)) CHECK(store.eraseOne());
+    uint16_t n = 0;
+    auto fly = [&](unsigned count) {
+        for (; count--; ) {
+            ++n;
+            CHECK(store.write(laps::passRecord(t.boot, n, 2, n * 1000u, 900, 5806)) == laps::Store::Wrote::Yes);
+        }
+    };
+    fly(100);
+    World w;
+    w.timers = {&t};
+    w.lossPct = loss;
+    Set& a = w.add();
+    const auto get = [&](Set& s, const char* form) { return w.api(s, "GET", form, 200, "/api/laps"); };
+    const auto post = [&](Set& s, const std::string& form, int want) { return w.api(s, "POST", form, want, "/api/laps"); };
+    const auto until = [&](Set& s, const char* text, uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end; w.run(100))
+            if (has(get(s, ""), text)) return true;
+        return printf("  not \"%s\": %s\n", text, get(s, "").c_str()), false;
+    };
+    CHECK(w.pair(a, t) && w.linked(a, t, 30000));
+    // An older timer has none: said so, and nothing is asked.
+    w.run(120000);
+    CHECK(has(get(a, ""), "{\"saved\":{\"works\":true,\"laps\":0,\"all\":false,\"clearing\":false,\"area\":0,\"newest\":0}}"));
+    CHECK(has(post(a, "clear=5", 400), "does not answer"));
+    t.laps = &store;
+    t.notNow = 3;
+    CHECK(until(a, "\"laps\":100,\"all\":true,\"clearing\":false,\"area\":41,", 300000));
+    const std::string newest = get(a, "before=0");
+    char text[80];
+    snprintf(text, sizeof text, "\"laps\":[{\"at\":%lu,\"boot\":%u,\"n\":100,", (unsigned long)store.newest(), t.boot);
+    CHECK(has(newest, text) && has(newest, "\"n\":61,") && !has(newest, "\"n\":60,") && has(newest, "\"more\":true") && !has(newest, "gap"));
+    // Not one of them has come out as a pass.
+    CHECK(!a.link->passCount() && !has(w.api(a, "GET", "", 200, "/api/state"), "\"peak\":900"));
+    snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest() + 1);
+    CHECK(has(post(a, text, 400), "newer than any here") && has(get(a, ""), "\"clearing\":false"));
+    // Those the page saw go, one flown since stays.
+    snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest());
+    fly(1);
+    t.inRound = true;
+    CHECK(w.until(a, "x", 6000) == false && has(post(a, text, 400), "a round is staged or runs"));
+    t.inRound = false;
+    w.run(6000);
+    CHECK(has(post(a, text, 200), "true") && has(get(a, ""), "\"clearing\":true"));
+    const uint32_t from = w.now;
+    CHECK(until(a, "\"laps\":1,", 60000) && store.clearing() && has(get(a, ""), "\"clearing\":true"));
+    const uint32_t gone = w.now - from;
+    while (store.clearing()) CHECK(store.wipeSome());
+    CHECK(until(a, "\"laps\":1,\"all\":true,\"clearing\":false,", 120000));
+    if (!loss) printf("  saved laps: forgotten at the base station %u ms after the page asked\n", gone);
+    CHECK(store.passes() == 1 && !has(get(a, "before=0"), "\"n\":100,") && has(get(a, "before=0"), "\"n\":101,"));
+    // It starts again without the timer: they are still here.
+    fly(20);
+    CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
+    a.start(w.now);
+    CHECK(has(get(a, ""), "\"laps\":21,\"all\":false") && has(get(a, "before=0"), "\"n\":121,"));
+    CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
+    // Whoever borrows it gets none of them, and cannot forget them either.
+    Set& b = w.add();
+    CHECK(w.lend(t, b));
+    w.run(120000);
+    CHECK(has(get(b, ""), "\"laps\":0,\"all\":false") && has(post(b, text, 400), "only its owner may"));
+    uint8_t args[gate::kClearSavedArgs];   // nor by a base station that asks all the same
+    gate::clearSavedArgs(store.area(), store.newest(), args);
+    CHECK(b.link->command(gate::kCmdClearSaved, args, sizeof args, w.now, true));
+    w.run(8000);
+    CHECK(store.passes() == 21 && b.link->failed(gate::kCmdClearSaved));
+    CHECK(has(get(a, ""), "\"laps\":21,") && has(post(a, text, 400), "lent"));
+}
+
+// A timer that does not know what day it is gets it once in each start, for
+// the date of its laps; and whose laps begin anew is read from the newest.
+static void savedDates(unsigned loss) {
+    Timer t(7);
+    FakeFlash flash(32), other(32);
+    laps::Store store, anew;
+    CHECK(store.begin(flash, 40) && anew.begin(other, 41));
+    const auto fly = [&](laps::Store& s, unsigned count) {
+        while (s.wantsErase(4)) CHECK(s.eraseOne());
+        for (unsigned n = 1; n <= count; ++n) CHECK(s.write(laps::passRecord(t.boot, (uint16_t)n, 2, n * 1000u, 900, 5806)) == laps::Store::Wrote::Yes);
+    };
+    fly(store, 400);
+    World w;
+    w.timers = {&t};
+    w.lossPct = loss;
+    Set& a = w.add();
+    CHECK(w.pair(a, t) && w.linked(a, t, 30000));
+    const int64_t atZero = 1798012000000;   // UTC when w.now is 0
+    const auto page = [&](int64_t offMs) {
+        unsigned long run;
+        long long now;
+        const std::string s = w.api(a, "GET", "", 200, "/api/time");
+        CHECK(sscanf(s.c_str(), "{\"run\":%lu,\"now\":%lld,", &run, &now) == 2);
+        char f[160];
+        snprintf(f, sizeof f, "run=%lu&now=%lld&utc=%lld&rtt=20&tz=60&force=1", run, now, (long long)(atZero + w.now + offMs));
+        w.api(a, "POST", f, 200, "/api/time");
+    };
+    const auto off = [&] { return laps::utcOf(t.date) - t.date.ms - atZero; };   // how wrong it was told
+    page(0);
+    w.run(60000);
+    CHECK(!t.told);   // a timer that saves none has no use for it
+    t.laps = &store;
+    w.run(60000);
+    CHECK(t.told == 1 && t.date.more == (uint8_t)walltime::From::Page && off() > -1000 && off() < 1000);
+    page(500);
+    w.run(300000);
+    CHECK(t.told == 1);
+    page(60000);
+    w.run(60000);
+    CHECK(t.told == 2 && off() > 59000 && off() < 61000);
+    t.start(w.now);
+    w.run(120000);
+    CHECK(t.told == 3 && off() > 59000 && off() < 61000);
+    // Its GPS tells it: nothing to say, in the next start either once it does.
+    t.utcMs = (uint64_t)(atZero + w.now);
+    t.start(w.now);
+    w.run(20000);
+    const int told = t.told;
+    w.run(300000);
+    CHECK(t.told == told);
+    t.utcMs = 0;
+    // Its laps begin anew while they are read down: the places so far say
+    // nothing of the new ones.
+    a.copy = base::LapCopy();
+    FakeFlash clean(8);
+    CHECK(a.copy.begin(clean, 5));
+    t.start(w.now);
+    for (const uint32_t end = w.now + 300000; w.now < end && a.copy.laps(41) < 20;) w.run(100);
+    CHECK(a.copy.laps(41) >= 20 && !a.copy.whole(41));
+    fly(anew, 30);
+    t.laps = &anew;
+    const auto all = [&] {
+        for (const uint32_t end = w.now + 600000; w.now < end; w.run(100))
+            if (has(w.api(a, "GET", "", 200, "/api/laps"), "\"all\":true")) return true;
+        return false;
+    };
+    CHECK(all() && a.copy.laps(42) == 30 && a.copy.whole(42));
+    fly(anew, 300);
+    for (const uint32_t end = w.now + 120000; w.now < end && has(w.api(a, "GET", "", 200, "/api/laps"), "\"all\":true");) w.run(100);   // it says so
+    CHECK(all() && a.copy.laps(42) == 330);
+    CHECK(has(w.api(a, "GET", "before=0", 200, "/api/laps"), "\"peak\":900,\"mhz\":5806}"));
+    // Whoever borrows it does not date its owner's laps.
+    Set& b = w.add();
+    const int before = t.told;
+    CHECK(w.lend(t, b));
+    b.link->wall().gps(w.now, atZero + w.now, 1);
+    w.run(120000);
+    laps::Record date;
+    uint8_t args[gate::kTimeArgs];
+    CHECK(laps::dateRecord(t.boot, w.now, atZero, 1, &date));
+    gate::timeArgs(date, args);
+    CHECK(b.link->command(gate::kCmdTime, args, sizeof args, w.now, true));
+    w.run(8000);
+    CHECK(t.told == before && b.link->failed(gate::kCmdTime));
+}
+
+// The timer's power modes: copied and told, a change soon, and there without it.
+static void savedModes(unsigned loss) {
+    using modes::Mode;
+    using modes::Why;
+    Timer t(7);
+    FakeFlash flash(14);
+    laps::Store store;
+    CHECK(store.begin(flash, 40));
+    while (store.wantsErase(2)) CHECK(store.eraseOne());
+    World w;
+    w.timers = {&t};
+    w.lossPct = loss;
+    const auto write = [&](laps::Kind kind, Mode mode, Why why, uint16_t boot, uint32_t ms) {
+        modes::Now n;
+        n.mode = mode, n.why = why, n.seat = 3;
+        n.battery.mv = 3600, n.battery.pct = 15;
+        CHECK(store.write(modes::record(kind, boot, ms, n)) == laps::Store::Wrote::Yes);
+    };
+    const uint16_t before = (uint16_t)(t.boot - 1);
+    laps::Record date;
+    write(laps::Kind::Mode, Mode::Awake, Why::Start, before, 0);
+    CHECK(laps::dateRecord(before, 1000, 1798000000000, 3, &date) && store.write(date) == laps::Store::Wrote::Yes);
+    for (unsigned i = 1; i <= 60; ++i) write(laps::Kind::Battery, Mode::Awake, Why::None, before, i * 600000);
+    write(laps::Kind::Mode, Mode::Off, Why::Asked, before, 36300000);
+    write(laps::Kind::Mode, Mode::Awake, Why::Start, t.boot, 0);
+    Set& a = w.add();
+    const auto get = [&](Set& s, const char* form, int want = 200) { return w.api(s, "GET", form, want, "/api/modes"); };
+    const auto until = [&](Set& s, const char* form, const char* text, uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end; w.run(100))
+            if (has(get(s, form), text)) return true;
+        return printf("  not \"%s\": %.600s\n", text, get(s, form).c_str()), false;
+    };
+    CHECK(w.pair(a, t) && w.linked(a, t, 30000));
+    // An older timer has none: said so, and nothing is asked.
+    w.run(120000);
+    CHECK(get(a, "") == "{\"log\":{\"works\":true,\"all\":false,\"newest\":0}}" && !t.modesAsked);
+    CHECK(get(a, "before=0") == "{\"log\":{\"works\":true,\"all\":false,\"newest\":0},\"items\":[],\"more\":false}");
+    t.modes = &store;
+    CHECK(until(a, "", "\"all\":true", 300000));
+    char text[200];
+    snprintf(text, sizeof text, "\"items\":[{\"at\":%lu,\"boot\":%u,\"ms\":0,\"utc\":null,\"from\":null,\"mode\":\"awake\",\"why\":\"start\",\"for_ms\":null,\"mv\":3600,",
+             (unsigned long)store.newest(), t.boot);
+    std::string s = get(a, "before=0");
+    CHECK(has(s, text) && has(s, "\"last\":true,\"seen_ms\":") && !has(s, "\"seen_ms\":null") && has(s, "\"more\":true") && !has(s, "gap"));
+    // The start before has its date, but how long it was off takes both.
+    CHECK(has(s, "\"ms\":36300000,\"utc\":1798036299000,\"from\":\"gps\",\"mode\":\"off\",\"why\":\"asked\",\"for_ms\":null,"));
+    CHECK(laps::dateRecord(t.boot, 60000, 1798043560000, 1, &date) && store.write(date) == laps::Store::Wrote::Yes);
+    CHECK(until(a, "before=0", "\"utc\":1798036299000,\"from\":\"gps\",\"mode\":\"off\",\"why\":\"asked\",\"for_ms\":7201000,", 150000));
+    // As the timer itself would say it, to the end.
+    struct Mine : modejson::Log {
+        laps::Store& store;
+        explicit Mine(laps::Store& s) : store(s) {}
+        unsigned read(laps::Place at, laps::Placed* out, unsigned n) override {
+            unsigned k = 0;
+            while (k < n && (out[k].at = store.before(at, &out[k].r))) at = out[k++].at;
+            return k;
+        }
+        bool all(void (*f)(void*, laps::Place, const laps::Record&), void* me) override { return store.all(f, me); }
+    } mine(store);
+    struct Text : modejson::Out {
+        std::string s;
+        void add(const char* x) override { s += x; }
+    };
+    laps::Place at = store.newest();
+    unsigned answers = 0;
+    for (bool more = true; more && answers < 5; ++answers) {
+        snprintf(text, sizeof text, "before=%lu", (unsigned long)at);
+        s = get(a, text);
+        Text own;
+        CHECK(modejson::answer(&mine, modejson::Head(), (long)at, own));
+        CHECK(s.substr(s.find("\"items\"")) == own.s.substr(own.s.find("\"items\"")));
+        more = has(s, "\"more\":true");
+        at = (laps::Place)atol(s.c_str() + s.rfind("{\"at\":") + 6);
+    }
+    CHECK(answers == 2);
+    // A change shows in the status, and is asked for at once.
+    const uint32_t from = w.now;
+    write(laps::Kind::Mode, Mode::Rest, Why::Idle, t.boot, w.now);
+    t.resting = true;
+    CHECK(until(a, "before=0", "\"mode\":\"rest\",\"why\":\"idle\"", 90000));
+    if (!loss) printf("  power modes: a change is at the base station after %u ms\n", w.now - from);
+    CHECK(loss || w.now - from < 20000);
+    // Never in a round (modesPage() checks), nor much more often than it is told.
+    const int asked = t.modesAsked;
+    t.inRound = true;
+    w.run(300000);
+    CHECK(t.modesAsked - asked <= 1);   // on its way already
+    t.inRound = false;
+    w.run(600000);
+    CHECK(t.modesAsked - asked >= 4 && t.modesAsked - asked <= 14);
+    // The base station starts again without the timer: it is all here, but not
+    // how long the last one went on.
+    a.start(w.now);
+    s = get(a, "before=0");
+    CHECK(has(s, "\"all\":false") && has(s, "\"mode\":\"rest\"") && has(s, "\"last\":true,\"seen_ms\":null"));
+    CHECK(until(a, "", "\"all\":true", 120000));
+    // The timer starts anew: the end of the one before is not known.
+    write(laps::Kind::Mode, Mode::Unknown, Why::Restart, t.boot, w.now);
+    t.start(w.now);
+    t.resting = false;
+    write(laps::Kind::Mode, Mode::Awake, Why::Start, t.boot, 0);
+    CHECK(until(a, "before=0", "\"mode\":\"unknown\",\"why\":\"restart\",\"for_ms\":null", 90000));
+    // Whoever borrows it gets none of them.
+    Set& b = w.add();
+    CHECK(w.lend(t, b));
+    const int lent = t.modesAsked;
+    w.run(120000);
+    const uint8_t args[4] = {};
+    CHECK(b.link->command(gate::kCmdGetModes, args, sizeof args, w.now, true));
+    w.run(8000);
+    CHECK(get(b, "before=0") == "{\"log\":{\"works\":true,\"all\":false,\"newest\":0},\"items\":[],\"more\":false}" && t.modesAsked == lent);
+    CHECK(has(get(a, "before=0"), "\"why\":\"restart\""));
+}
+
 // A timer out of reach, one that cannot store it, and Cancel.
 static void takingFails() {
     Timer t(7);
@@ -1621,6 +1945,12 @@ int main() {
     numbersAfterALoan();
     lapsAndLoans();
     unsentOverALoan();
+    savedLaps(0);
+    savedLaps(15);
+    savedDates(0);
+    savedDates(15);
+    savedModes(0);
+    savedModes(15);
     takingFails();
     several();
     namedAndKept();

@@ -125,14 +125,15 @@ bool Store::begin(Backend* backend) {
 
     Header h;
     if (readHeader(kHeaderOffset, h)) {
-        bool valid = true;
+        bool dropped = false;
         for (size_t i = 0; i < kSlotCount; ++i) {
-            if (h.entries[i].size > kSlots[i].maxSize || h.entries[i].type[23] != '\0') {
-                valid = false;
-                break;
-            }
+            if (h.entries[i].size > kSlots[i].maxSize || h.entries[i].type[23] != '\0') dropped = true;
+            else entries_[i] = h.entries[i];
         }
-        if (valid) memcpy(entries_, h.entries, sizeof entries_);
+        // A pack from when it had more room: both its parts go, the pilots' clips stay.
+        // Written at once, as the laps are about to overwrite its end.
+        if (h.entries[slotIndex(Slot::PackMp3)].size > kPackMp3MaxSize) entries_[slotIndex(Slot::PackJson)] = Entry{};
+        if (dropped && !commitHeader()) ready_ = false;
     } else if (readHeader(kAlpha9HeaderOffset, h)) {
         // Only the pilot clips: the pack moved, and the page installs it again.
         bool kept = false;

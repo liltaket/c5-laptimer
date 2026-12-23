@@ -275,6 +275,61 @@ The timer asks the time server its router names over DHCP, else
 (`../firmware/src/ntp_logic.h`). The base station has no internet of its own and
 gets the time over the link.
 
+## Saved laps
+
+The timer saves each pass on its own flash (`../firmware/src/lap_store.h`):
+some 6,000 to 8,000, over restarts and power losses. The base station copies
+the newest of them, at least 1,250, so they are there when the timer is not
+(`common/lap_copy.h`).
+
+- It reads them newest first, up to four with each poll of the idle pace. Never
+  in a round, nor within five minutes of a pass, and no poll comes sooner
+  for it. 600 laps take about six minutes with one set on the channel.
+- `GET /api/laps` says how many are here, and whether that is `all` the timer
+  has. `?before=0` gives the newest 40, `?before=<at>` those before that one.
+  `{"gap":true}` between two says that laps are missing there.
+- Each pass says the channel its seat was on (`mhz`, 0 if not known).
+- The laps of one start of the timer (`boot`) are dated by the last `utc` of that
+  `boot`, and `from` says whose time it is. A timer with neither GPS nor a time
+  server gets it from the page (`"page"`), over the link too. Without any there
+  is no date.
+- `POST /api/laps` with `clear=<newest>`, as `GET` told it, forgets every lap up
+  to that one, on the timer first and then here. `clearing` stays true
+  until they are overwritten in both.
+- A saved lap never comes as a new one: not in `/api/state`, not to LiveTime
+  and not to the voice.
+- A borrowed timer's laps are its owner's: they are neither given nor cleared.
+
+## Power modes
+
+The timer writes down how it spends its time: awake, resting, on outside power
+or off (`../firmware/src/mode_record.h`), each change at once and the battery
+every ten minutes. It holds about 20 days, in 56 kB of flash of its own. The
+base station copies the newest of it, two to five days (`common/lap_copy.h`),
+at the pace and in the moments of the saved laps and after them.
+
+- `GET /api/modes?before=0` gives the newest 40 items, `?before=<at>` those
+  before that one. `../firmware/src/mode_json.h` has the fields. The timer
+  answers the same on its own page, from all it has.
+- `why` says what changed it: a video signal and on which seat, a race, a
+  command, the cable, power, or the time without any.
+- `for_ms` is how long it was so. The clock stops while the timer is off, so
+  the length of that comes from the dates before and after, and is null
+  without both.
+- A start that ended without a word, by a restart, a crash or a power loss, is
+  followed by `"unknown"`. It is never counted as rest or awake. After a power
+  loss it begins at the last thing written down, up to ten minutes before.
+- More than 60 changes in an hour, as with a loose plug, are not written down:
+  that is `"unknown"` too.
+- The last item has `seen_ms`: how long it is known to have gone on. The base
+  station asks for newer ones once a minute, and when the timer's status shows
+  a change.
+- A borrowed timer's log is its owner's.
+
+The copy lies in the last 16 KiB of the S3's `coredump` partition
+(`0x3FC000..0x400000`). A crash record that is so long that it needs them
+is left alone, and there is no copy until a shorter one takes its place.
+
 ## Lap times in goggles
 
 HDZero goggles with an ExpressLRS Backpack (1.3.0 or newer) can show a pilot's
@@ -374,8 +429,8 @@ curl -d 'controller=0' http://192.168.7.1/api/sim   # no controller any more
   on trial, and when the receiver board's firmware is too old. If one of
   these begins just before the restart or at it, `refused` in the next `GET`
   says so.
-- While it is on, `/api/state`, `/api/cmd`, changing a pair and starting an
-  update answer 503 with `"sim":true`, goggles get nothing, and a LapRF client sees what it sees
+- While it is on, `/api/state`, `/api/cmd`, changing a pair, starting an
+  update and clearing the saved laps answer 503 with `"sim":true`, goggles get nothing, and a LapRF client sees what it sees
   when the timer is out of reach. `GET /api/station` has `sim`.
   `flash_modem.py` ends the mode by itself.
 
@@ -536,7 +591,8 @@ The S3's `default.csv` `spiffs` data partition (`0x290000`, size `0x160000` =
 | Offset (in `spiffs`) | Size | Owner / slot |
 |---|---|---|
 | `0x000000..0x100000` | 1 MiB (1020 KiB payload) | `ota_store`: timer update package (`C5PK` header + payload) |
-| `0x100000..0x13C000` | 240 KiB (245,760 B) | `/voice/pack.mp3` (`GET` / `PUT`) |
+| `0x100000..0x134000` | 208 KiB (212,992 B) | `/voice/pack.mp3` (`GET` / `PUT`) |
+| `0x134000..0x13C000` | 32 KiB | the copy of the timers' saved laps (below) |
 | `0x13C000..0x13F000` | 12 KiB (12,288 B) | `/voice/pack.json` (`GET` / `PUT`) |
 | `0x13F000..0x140000` | 4 KiB | `voice_store` header (`C5VP` v1: slot sizes, FNV-1a hashes, MIME types) |
 | `0x140000..0x160000` | 8 × 16 KiB (16,384 B each) | `/api/voice/pilot/<0..7>` (`GET` / `PUT` / `DELETE`) |
@@ -545,6 +601,9 @@ The S3's `default.csv` `spiffs` data partition (`0x290000`, size `0x160000` =
 itself from it keeps the recorded pilot clips (they have not moved) and loses
 the voice pack and any stored timer package; the page puts the pack back.
 `GET /api/station` says how large a package it keeps (`package_room`).
+
+Until 0.1.0-alpha.19 the pack had 240 KiB. A larger one is dropped at the
+first start after the update, and the page puts it back.
 
 The page speaks with the browser's own voice. The pack is the backup for a
 browser that cannot speak: the page puts the English one on a station that does
