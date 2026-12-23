@@ -169,7 +169,7 @@ async function racer(host, {min = 2, max = 5, args = [], random, pace = 1, ...re
   await until("silence", () => t.js("!trying")).catch(() => {}); await t.js("HEARD.length = TIMES.length = SENT.length = 0");
   return t;
 }
-// The base station's page with an update for both devices.
+// The dongle's page with an update for both devices.
 async function updater(host) {
   const mock = serve("--gate", "--published", PUB), at = `http://127.0.0.1:${MOCK + mock}`, get = path => fetch(at + path).then(r => r.json()).catch(() => null);
   await until("the mock", () => get("/api/ota")); for (const k of ["modem", "heard", "race", "github"]) await fetch(`${at}/mock/station?${k}_s=0.5`, {method: "POST"});
@@ -177,7 +177,7 @@ async function updater(host) {
   return {t, hero, station, ota, mock: what => fetch(`${at}/mock/${what}`, {method: "POST"}),
     press: async () => { await until("Update both", () => t.js("!!$('upbtns')?.querySelector('[data-act=fwboth]:enabled')")); await t.js("document.querySelector('[data-act=fwboth]').click()"); },
     both: async () => {
-      await until("both said to be new", async () => /Both the base station and the timer now run 9.0.0/.test(await hero()), 60000); await until("both new", async () => (await station()).id === GATE && (await ota()).timer?.id === NEW);
+      await until("both said to be new", async () => /Both the dongle and the timer now run 9.0.0/.test(await hero()), 60000); await until("both new", async () => (await station()).id === GATE && (await ota()).timer?.id === NEW);
     }};
 }
 // Anna on R1 and Erik on R2, the other channels off; SENT has the commands from then on.
@@ -265,30 +265,30 @@ const TESTS = {
     const old = await t.js(`{ const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - performance.now() - 200), n: 0, peak: 0}, age = timerNow() - p.ms; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); age < MAX_AGE_MS ? CALLED.length : "too old to tell" }`);
     same("said", old, 0);
   },
-  async "Update both: only the timer's part goes up, and the base station takes its own image meanwhile"() {
+  async "Update both: only the timer's part goes up, and the dongle takes its own image meanwhile"() {
     const u = await updater("both"); await u.mock("station?upload_s=5"); await u.press();
-    const at = await until("the base station's image", () => u.t.js("besidePct != null && ota.step"), 30000); same("while the timer checks and tries its own", ["verify", "reboot", "confirm"].includes(at), true);
-    same("no Cancel meanwhile", await u.t.js("document.querySelector('[data-act=upcancel]').disabled"), true); same("said", /The base station updates meanwhile/.test(await u.hero()), true);
+    const at = await until("the dongle's image", () => u.t.js("besidePct != null && ota.step"), 30000); same("while the timer checks and tries its own", ["verify", "reboot", "confirm"].includes(at), true);
+    same("no Cancel meanwhile", await u.t.js("document.querySelector('[data-act=upcancel]').disabled"), true); same("said", /The dongle updates meanwhile/.test(await u.hero()), true);
     await until("it is there", async () => (await u.station()).waits); same("one part went up", (({bytes, parts}) => ({bytes, parts}))((await u.ota()).package), {bytes: 8 + 196 + 40000, parts: [{kind: "delta", from: OLD, bytes: 40000}]});
     same("still answered for", await u.t.js("reachable"), true); await u.both();
   },
-  async "Update both: the timer goes back to its firmware, and the base station keeps its own too"() {
-    const u = await updater("back"), was = await u.station(); await u.press(); await until("the base station's image", async () => (await u.station()).waits, 30000);
+  async "Update both: the timer goes back to its firmware, and the dongle keeps its own too"() {
+    const u = await updater("back"), was = await u.station(); await u.press(); await until("the dongle's image", async () => (await u.station()).waits, 30000);
     await u.mock("ota?fail=confirm"); await until("the timer's end", async () => (await u.ota()).step === "failed"); await until("said", async () => /Not updated/.test(await u.hero())); await sleep(1500);
-    same("the base station", await u.station(), {...was, refused: "the timer did not keep its new firmware"}); same("the note", /The base station is left as it is/.test(await u.t.js("$('upnote').textContent")), true);
+    same("the dongle", await u.station(), {...was, refused: "the timer did not keep its new firmware"}); same("the note", /The dongle is left as it is/.test(await u.t.js("$('upnote').textContent")), true);
     // Another build on the timer now: the package there has nothing for it, and is fetched again.
     await u.mock(`ota?timer=${OLDER}`); await until("the timer's other build", () => u.t.js(`ota?.timer?.id === "${OLDER}" && !ota.timer.update_mode`)); await u.press(); await u.both(); same("its own part", (await u.ota()).package.parts, [{kind: "delta", from: OLDER, bytes: 30000}]);
   },
-  async "Update both: a page loaded again while the base station's image waits goes on"() {
-    const u = await updater("again"); await u.press(); await until("the base station's image", async () => (await u.station()).waits, 30000); await u.t.js("location.reload()"); await sleep(500);
+  async "Update both: a page loaded again while the dongle's image waits goes on"() {
+    const u = await updater("again"); await u.press(); await until("the dongle's image", async () => (await u.station()).waits, 30000); await u.t.js("location.reload()"); await sleep(500);
     await until("the update again", async () => /of 2/.test(await u.hero())); await u.both();
   },
-  async "Update both: a race that has begun when the timer is done keeps the base station's firmware, and it says so"() {
-    const u = await updater("race"), was = await u.station(); await u.press(); await until("the base station's image", async () => (await u.station()).waits, 30000); await u.mock("laprf?client=1&race=2");
-    await until("why not", () => u.t.js("/The timer now runs 9.0.0. The base station was not updated: LiveTime runs a race/i.test($('upnote').textContent)"), 30000); same("the base station", (await u.station()).id, was.id);
-    await u.mock("laprf?client=0&race=0"); await until("its own button", () => u.t.js("/^Update base station to 9.0.0/.test($('upbtns').textContent) && !$('upbtns').querySelector('.btn').disabled"));
+  async "Update both: a race that has begun when the timer is done keeps the dongle's firmware, and it says so"() {
+    const u = await updater("race"), was = await u.station(); await u.press(); await until("the dongle's image", async () => (await u.station()).waits, 30000); await u.mock("laprf?client=1&race=2");
+    await until("why not", () => u.t.js("/The timer now runs 9.0.0. The dongle was not updated: LiveTime runs a race/i.test($('upnote').textContent)"), 30000); same("the dongle", (await u.station()).id, was.id);
+    await u.mock("laprf?client=0&race=0"); await until("its own button", () => u.t.js("/^Update dongle to 9.0.0/.test($('upbtns').textContent) && !$('upbtns').querySelector('.btn').disabled"));
   },
-  async "Update both: an older base station gets its image after the timer"() {
+  async "Update both: an older dongle gets its image after the timer"() {
     const u = await updater("older"); await u.mock("station?beside=0"); await u.t.js("stn = null"); await until("an older one", () => u.t.js("stn?.firmware && !stn.firmware.beside")); await u.press();
     await until("the timer is on trial", async () => (await u.ota()).step === "confirm", 30000); await sleep(1000); same("nothing sent meanwhile", await u.t.js("[ahead, besidePct, fwChain.beside ?? null]"), [null, null, null]); await u.both();
   },
@@ -312,15 +312,15 @@ const TESTS = {
       const out = []; for (let k = 0; k <= ${steps}; k++) { now += 500; st.link.replies++; { ${what} } noteSure(); out.push(upEarly()); } performance.now = real; ({st, ota, stn, fwChain} = was); sure = upSaid = null; out.indexOf(true) }`);
     const never = -1; same("all well: after 3 s", await run(""), 6);
     for (const [k, what] of Object.entries({"another step": `ota.step = "reboot"`, "no link to the timer": "ota.link = false", "another build": `ota.timer.id = "${OLD}"`, "in update mode": "ota.timer.update_mode = true", "not told yet what it runs": "ota.timer = null", "its receiver stopped": "st.timer.receiver_stopped = true", "it does not answer": "st.link.up = false", "too few answers": "st.link.replies = 101 + (k > 3)", "it starts over and over": "st.timer.boot = k",
-      "the base station's turn is next": "fwChain = {tmFirst: true}", "the base station's image waits": "stn = {...stn, firmware: {...stn.firmware, waits: true}}"})) same(k, await run(what), never);
-    same("a break: the three seconds start again", await run("ota.link = k !== 4", 14), 11); same("it started again: from there", await run("st.timer.boot = k < 4 ? 7 : 8", 14), 10); same("the base station first, then the timer", await run("fwChain = {tmFirst: false}"), 6);
+      "the dongle's turn is next": "fwChain = {tmFirst: true}", "the dongle's image waits": "stn = {...stn, firmware: {...stn.firmware, waits: true}}"})) same(k, await run(what), never);
+    same("a break: the three seconds start again", await run("ota.link = k !== 4", 14), 11); same("it started again: from there", await run("st.timer.boot = k < 4 ? 7 : 8", 14), 10); same("the dongle first, then the timer", await run("fwChain = {tmFirst: false}"), 6);
   },
-  async "a command that takes long: which one, no word of loss while the base station tries it, and one done after all"() {
+  async "a command that takes long: which one, no word of loss while the dongle tries it, and one done after all"() {
     const i = serve("--gate"), t = await open("waiting", {mock: i, path: "?mode=race&quiet"}), mock = what => fetch(`http://127.0.0.1:${MOCK + i}/mock/${what}`, {method: "POST"}), wait = (what, more = "") => mock(`waiting?what=${encodeURIComponent(what)}${more}`);
     await until("the race", () => t.js("online() && !!st.slots && !!st.race && !!$('panel')?.firstElementChild")); const line = () => t.js("[...$('panel').querySelectorAll('.lost')].map(e => [e.textContent, e.classList.contains('bad')])"); same("nothing waits", await line(), []);
     await wait("the change of seat 3"); await until("heard of", () => t.js("!!st.cmd.waiting")); same("not in the first second", await line(), []); await until("said", async () => (await line()).length); same("which one", await line(), [["Sending the change of channel 3…", false]]);
     await wait("the race start", "&sending=0"); await until("the other", async () => /hear/.test((await line())[0]?.[0])); same("no longer sent", await line(), [["Waiting to hear whether the timer got it.", false]]);
-    // Watched here for longer than the page waits by itself: not lost while the base station tries it.
+    // Watched here for longer than the page waits by itself: not lost while the dongle tries it.
     await t.js(`window.ENDED = null; watch("race", () => false, good => { ENDED = good; }); onWay.at(-1).at -= 2 * LOST_MS; raceSent = {at: performance.now() - 2 * RACE_SENT_MS, failed: 0, end: new AbortController(), act: "start"}; 0`); await sleep(1200); same("still on its way", await t.js("[ENDED, !!raceSent]"), [null, true]);
     await mock("waiting"); await until("nothing waits any more", () => t.js("!st.cmd.waiting")); same("nothing said of it", await line(), []); await t.js("onWay.at(-1).at -= LOST_MS; raceSent.at -= RACE_SENT_MS; 0"); await until("then it is lost", () => t.js("ENDED === false && !raceSent"));
     await mock("lost?cmd=slot"); await until("told", () => t.js("!!st.cmd.error")); same("said", (await line()).some(x => x[1] && /change of channel 1/.test(x[0])), true); await mock("waiting?late=1"); await until("taken back", () => t.js("/^Done after all: the change of channel 1\\.$/.test($('toast').textContent) && !$('toast').hidden")); await until("nothing left of it, the other still said", async () => (await line()).map(x => x[0]).join() === "The timer did not confirm the change. Check the gate link and try again.");
@@ -504,12 +504,12 @@ const TESTS = {
       "Laps may be wrong for Pilot 1": [`st.detect.seats[0].state = "unsure"`, "See Detection."],
       "No laps for Pilot 1": [`Object.assign(st.detect.seats[0], {floor: 592, enter: 556, exit: 396, state: "unsure"}); st.slots[0].t = 556`, "The trigger is below the noise. Set level"],
     }, gate = {
-      "The base station does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
+      "The dongle does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
       "Receiver stopped": [`tm.receiver_stopped = true`, "Nothing is timed. Restart the timer."],
-      "The base station's radio has stopped": [`l.up = false; l.polls = 9; sentWas = l.sent; sentAt = -1e6`, "Unplug it and plug it in again."],
+      "The dongle's radio has stopped": [`l.up = false; l.polls = 9; sentWas = l.sent; sentAt = -1e6`, "Unplug it and plug it in again."],
       "The timer is not heard": [`l.up = false; l.polls = 9; sentAt = performance.now()`, "Check that it is on, or move closer."],
       "The gate link is weak": [`l.to_timer.snr = l.snr_floor + 1`, "Raise the antennas."],
-      "Firmware mismatch": [`fwMismatch = () => ({who: "station"})`, "Update the base station."],
+      "Firmware mismatch": [`fwMismatch = () => ({who: "station"})`, "Update the dongle."],
     }, timer = {
       "The timer does not answer": [`reachable = false`, "Check its cable and power."],
       "The timer is in safe mode": [`st.safe_mode = true`, "Nothing is timed. Restart it."],
@@ -795,9 +795,9 @@ const TESTS = {
     await t.js(`sendSeats(() => { throw Error("a fault") }).catch(() => {}); 0`); await sleep(100);
     await press("[data-act=start]"); await until("the round", () => t.js("st.race.state === 'running'"));
   },
-  async "a stop names its round: held up on its way it spares the next, on the timer's page and the base station's"() {
+  async "a stop names its round: held up on its way it spares the next, on the timer's page and the dongle's"() {
     await Promise.all([[], ["--gate"]].map(async args => {
-      const t = await racer(args.length ? "latestopgate" : "latestop", {args, min: 0, max: 0}), at = args.length ? "base station" : "timer", runs = n => until(`round ${n}`, () => t.js(`st.race.state === "running" && st.race.rounds.length === ${n}`));
+      const t = await racer(args.length ? "latestopgate" : "latestop", {args, min: 0, max: 0}), at = args.length ? "dongle" : "timer", runs = n => until(`round ${n}`, () => t.js(`st.race.state === "running" && st.race.rounds.length === ${n}`));
       await t.js("startRace(false)"); await runs(1); const first = await t.js("st.race.rounds[0].start");
       await t.js("HOLDS.stop()"); await until("its end", () => t.js("st.race.state === 'idle' && !raceSent")); same(`${at}: names it`, await t.js("SENT.at(-1)"), `cmd=stop&start=${first}`);
       await t.js("startRace(false)"); await runs(2); await t.js(`LATE = ""; FAILED = st.cmd?.failed || 0; raceCommand("cmd=stop&start=${first}", {act: "stop"})`);
@@ -835,7 +835,7 @@ const TESTS = {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);
   },
-  async "goggles: a pilot's phrase goes to the base station alone, which is told who flies where"() {
+  async "goggles: a pilot's phrase goes to the dongle alone, which is told who flies where"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, tell = body => fetch(`${at}/api/goggles`, {method: "POST", body}).then(r => r.json()), has = () => fetch(`${at}/api/goggles`).then(r => r.json());
     // Another phone's pilot is there already.
     await until("the mock", has);
@@ -861,7 +861,7 @@ const TESTS = {
     await until("the best that is left", async () => (await has()).mock.best[ann] === 15000);
     // The minimum lap, a race with heats, and a radio that failed.
     await t.js(`{ prefs.minLap = 5000; savePrefs(); }`); await until("the minimum lap", async () => (await has()).min_lap === 5000);
-    // The two limits cannot pass each other, set here or left so by an earlier version: the base station would refuse them, and the channels with them.
+    // The two limits cannot pass each other, set here or left so by an earlier version: the dongle would refuse them, and the channels with them.
     const step = (k, d, n) => t.js(`{ const b = document.createElement("button"); b.dataset.cstep = "${k}"; b.dataset.d = "${d}"; document.body.append(b); for (let i = 0; i < ${n}; i++) b.click(); b.remove(); } [prefs.minLap, prefs.maxLap]`);
     await step("minLap", 1, 41); same("the maximum stops above the minimum", await step("maxLap", -1, 9), [25500, 30000]); same("the minimum stops at the maximum", await step("minLap", 1, 30), [30000, 30000]);
     await until("both there", async () => { const x = await has(); return x.min_lap === 30000 && x.max_lap === 30000; });
