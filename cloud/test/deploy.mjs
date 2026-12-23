@@ -89,8 +89,8 @@ test("shows the account's name and the address; a dry run changes nothing", asyn
 });
 test("closing deploys the commit that runs, not this folder, and says so only when the address answers with it, closed", async () => {
   const old = git("rev-parse", "--short=12", "HEAD~1"); let n = 0;
-  const r = await deploy(ours, [OURS, "--close"], {runs: [{commit: old, closed: false}], live: last => n++ < 1 ? [200, {state: "closed", commit: HEAD}] : n < 3 ? [500, {error: "fault"}] : [200, {state: "closed", commit: last.commit}]});
-  assert.equal(r.code, 0, r.text); assert.deepEqual(r.up.at(-1), {commit: old, closed: true, secret: true}); assert.equal(n, 5); assert.match(r.text, new RegExp(`is closed, commit ${old}`)); assert.ok(r.asked.every(a => !a.includes(THEIRS)));
+  const r = await deploy(ours, [OURS, "--close"], {runs: [{commit: old, closed: false}], live: last => n++ < 3 ? [200, {state: "closed", commit: HEAD}] : n < 5 ? [500, {error: "fault"}] : [200, {state: "closed", commit: last.commit}]});
+  assert.equal(r.code, 0, r.text); assert.deepEqual(r.up.at(-1), {commit: old, closed: true, secret: true}); assert.equal(n, 7); assert.match(r.text, new RegExp(`is closed, commit ${old}`)); assert.ok(r.asked.every(a => !a.includes(THEIRS)));
 });
 test("going back keeps a closed server closed, and asks first", async () => {
   const old = git("rev-parse", "--short=12", "HEAD~1"), runs = [{commit: old, closed: false}, {commit: HEAD, closed: false}, {commit: HEAD, closed: true}];
