@@ -102,6 +102,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     std::unique_ptr<ota::Device> device;
     std::unique_ptr<TimerEnd> end;
     std::map<uint8_t, int> done;
+    uint8_t number = 0;   // the last command's
     bool inRound = false, noLights = false;
     bool older = false;   // firmware from before pairing
     uint32_t khz = 0, deafUntil = 0, now = 0;
@@ -146,6 +147,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     }
     // The rest of the timer.
     bool execute(const gate::Poll& q, gate::Refusal&) override {
+        number = q.cmdSeq;
         if (q.cmd == gate::kCmdSetSlot && q.argLen == 7) ++done[q.args[3]];
         return true;
     }
@@ -1052,6 +1054,37 @@ static void loans(unsigned loss) {
     CHECK(has(w.get(b), "\"borrowed\":true"));   // it does not know why: the page says it may have been taken back
 }
 
+// The borrower's commands had numbers too. Its owner's first one after the
+// loan is carried out, also when the timer has just had the number it would
+// have got.
+static void numbersAfterALoan() {
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    Set& a = w.add();
+    CHECK(w.pair(a, t) && w.linked(a, t, 20000) && w.carries(a, t, 40));
+    Set& b = w.add();
+    w.run(62000);
+    const uint8_t next = t.number == 255 ? 1 : t.number + 1;   // its owner's
+    CHECK(w.lend(t, b));
+    w.run(5000);
+    const uint8_t cmd[7] = {0, 1, 0x1A, 41, 0x84, 0x03, 255};
+    int gave = 0;
+    for (; gave < 600 && (!gave || t.number != next); ++gave) {
+        CHECK(b.link->command(gate::kCmdSetSlot, cmd, sizeof cmd, w.now, true));
+        for (uint32_t end = w.now + 5000; w.now < end && b.link->pendingCommands();) w.step();
+    }
+    CHECK(gave < 600);
+    CHECK(w.until(a, "\"lent\":{\"to\":", wordOfLoanMs(0)) && t.number == next);
+    w.post(a, "do=take");
+    // One waits when the timer is back, as a LapRF program's do.
+    const uint8_t waits[7] = {0, 1, 0x1A, 42, 0x84, 0x03, 255};
+    for (uint32_t end = w.now + 60000; w.now < end && !a.link->boot(); w.step())
+        if (!a.link->pendingCommands()) CHECK(a.link->command(gate::kCmdSetSlot, waits, sizeof waits, w.now) && t.number == next);
+    w.run(6000);
+    CHECK(t.done[42] == 1);
+}
+
 // A timer out of reach, one that cannot store it, and Cancel.
 static void takingFails() {
     Timer t(7);
@@ -1300,6 +1333,7 @@ int main() {
     storage();
     loans(0);
     loans(15);
+    numbersAfterALoan();
     takingFails();
     several();
     namedAndKept();

@@ -561,7 +561,6 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_)
         return hearOthers(data, n, nowMs);
     if (r.type == lorapkt::kTypeGateLent) return heardLent(r, nowMs);
-    if (lent_.on) resync_ = true;   // the borrower's commands had numbers too
     lent_ = Lent();
     taking_ = false;
     silent_ = 0;
