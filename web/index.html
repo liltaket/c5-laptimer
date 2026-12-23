@@ -1038,6 +1038,9 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .fld{display:flex;align-items:center;gap:12px;height:58px;margin:26px 0 12px;padding:0 6px 0 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--bg) 26%,var(--ink));background:color-mix(in srgb,var(--bg) 7%,var(--ink));max-width:440px} .fld:focus-within{border-color:var(--bg)} .fld > svg{flex:none;opacity:.6}
 .fld input{flex:1;min-width:0;height:100%;border:0;outline:0;background:none;font:500 17px var(--font);padding:0} .fld input::placeholder{color:currentColor;opacity:.5} .fld button{width:44px;color:inherit;opacity:.7}
 #pair .words .note{display:block;flex:none;color:inherit;opacity:.66;font-size:15px;letter-spacing:0;line-height:1.4;max-width:440px} .both{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:28px;max-width:440px} #pair .both .cta{width:auto}
+#pair .words .lab{margin-top:30px;font-size:15px;letter-spacing:0} #pairname .name{height:clamp(84px,9vw,112px);margin-bottom:18px} .words h1{overflow-wrap:anywhere} #pairown p + h1{margin-top:22px}
+.own{display:flex;flex-wrap:wrap;gap:10px;grid-column:1/-1} .words .own{margin-top:28px;max-width:440px} .own button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .words .own button{height:54px;padding:0 20px;border-radius:12px;border:1px solid color-mix(in srgb,var(--bg) 32%,var(--ink));color:inherit;font:600 17px var(--font);letter-spacing:-.01em} .words .own button:is(:hover,:focus-visible){border-color:var(--bg)} .words .own .nw{font-weight:500} .own :disabled{opacity:.4}
+.kind{display:grid;grid-template-columns:1fr 1fr;grid-column:1/-1;max-width:440px;padding:3px;border-radius:12px;background:var(--line-2)} .kind button{height:36px;border-radius:9px;color:var(--ink-2);font-size:14px} .kind [aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:600} .words .kind{margin-bottom:28px;flex:none;background:color-mix(in srgb,var(--bg) 9%,var(--ink))} .words .kind button{height:44px;color:inherit;font-size:15.5px} .words .kind [aria-pressed=true]{background:var(--bg);color:var(--ink)}
 .lent{color:var(--ink)} .lent .pbg{background:var(--bg);border:1px solid var(--line);border-radius:22px} .lent :is(.lit,.haze){opacity:0!important} #pair .lent .go{background:var(--ink);color:var(--bg)} #pair .words .whose{height:clamp(110px,13vw,170px);margin:0 0 14px -.03em;display:flex;align-items:center;white-space:nowrap;font-weight:680;letter-spacing:-.06em}
 @media (max-width:900px) and (orientation:portrait){
   .pfl,.plate{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto} .say{padding:26px 4px 2px} .say h1{font-size:34px!important} .mid > *{margin-top:22px} .pacts{margin-top:26px}
@@ -1046,7 +1049,8 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 }
 @media (max-width:720px){#pair{inset:calc(56px + env(safe-area-inset-top)) 0 0;padding:14px 16px calc(76px + env(safe-area-inset-bottom))} .plate{inset:14px 16px calc(76px + env(safe-area-inset-bottom))} .tm,.keeper,.sure,.renam{padding:12px 16px} .how{padding:0 16px 16px 62px} .pown > span{flex-direction:column;align-items:flex-start;gap:5px} .tm .r{gap:12px}}
 @media (max-width:720px) and (max-height:700px){.pchip{display:none} .say h1{font-size:clamp(25px,8.4vw,34px)!important} .words h1{font-size:clamp(20px,7vw,30px)!important} .fld{margin-top:14px} .both{margin-top:16px} .keys i{height:54px} .name,#pair .words .whose{height:72px}}
-@media (max-height:500px){.say{padding:4px 8px 4px 28px} #pair h1{font-size:26px} .mid > *{margin-top:14px} .pacts,.both{margin-top:16px} .keys i{height:44px} .keys u{bottom:6px} .keys span{gap:6px} .words{padding:8px 24px} .words p{font-size:16px} .name,#pair .words .whose{height:80px;margin-bottom:4px} .fld{height:46px;margin:12px 0 6px} #pair .cta{height:46px} .pchip{left:18px;top:14px;font-size:15px}}
+@media (max-width:720px) and (max-height:700px){.words .own button{height:44px;padding:0 14px;font-size:15px} .words .own{margin-top:14px;gap:8px} #pairown p + h1{margin-top:10px} .words .kind{margin-bottom:14px} #pair .words .lab{margin-top:10px} #pairname .name{height:56px;margin-bottom:8px}}
+@media (max-height:500px){.words .own button{height:44px;padding:0 14px;font-size:15px} .words .own{margin-top:14px;gap:8px} #pairown p + h1{margin-top:8px} .words .kind{margin-bottom:12px} .words .kind button{height:40px} #pair .words .lab{margin-top:10px} #pairname .name{height:64px!important;margin-bottom:6px} .say{padding:4px 8px 4px 28px} #pair h1{font-size:26px} .mid > *{margin-top:14px} .pacts,.both{margin-top:16px} .keys i{height:44px} .keys u{bottom:6px} .keys span{gap:6px} .words{padding:8px 24px} .words p{font-size:16px} .name,#pair .words .whose{height:80px;margin-bottom:4px} .fld{height:46px;margin:12px 0 6px} #pair .cta{height:46px} .pchip{left:18px;top:14px;font-size:15px}}
 @media (prefers-reduced-motion:reduce){.lit,.haze,#pair .keys *{transition:opacity .22s linear!important} #pair .keys i{transform:none!important} .seek i,.stage.busy .tdraw{animation-duration:2.4s}}
 /* the live link: an icon by the sound, which says when friends are looking, and a small card with the code to scan */
 .shr{position:relative;display:flex;align-items:center;justify-content:center;flex:none;width:36px;height:40px;border-radius:9px;color:var(--ink-2)} .shr[hidden]{display:none} .touch .shr{width:44px;height:44px} .shr[aria-expanded=true]{color:var(--ink);background:var(--line-2)}
@@ -4502,11 +4506,14 @@ async function clipAction(el) {
     case "clear": await changeClip(id, null); break;
     case "remove":
       if (!confirm(`Delete ${p.name}${clips.has(id) ? " and their clip" : ""}? Rounds already flown keep the name.`)) return;
-      if (clips.has(id)) { await voiceData(id, null); clips.delete(id); }
       if (gog?.pilots?.includes(id)) setGog({pilot: id, forget: 1});
-      prefs.profiles = prefs.profiles.filter(x => x.id !== id);
-      pilotOpen = null; pilotsChanged(); renderPilots();
+      dropPilot(id);
   }
+}
+async function dropPilot(id) {
+  if (clips.has(id)) { await voiceData(id, null); clips.delete(id); }
+  prefs.profiles = prefs.profiles.filter(x => x.id !== id);
+  pilotOpen = null; pilotsChanged(); renderPilots();
 }
 function renderPack() {
   const el = $("packStatus"); if (!el) return;
@@ -4812,10 +4819,13 @@ let follows = 0;   // counts the changes of timer: an answer asked for before on
 const tieStep = () => ties?.step || "", tieBusy = () => /finding|exchanging|row|adding|taking|forgetting/.test(tieStep());
 const tieOf = id => ties?.timers?.find(t => t.id === id), inUse = () => ties?.timers?.find(t => t.use);
 const lentTo = t => t.lent.to || "another dongle";
-function tieName(t) {
-  const own = x => x.name || (x.borrowed ? x.owner ? `${x.owner}'s timer` : "Borrowed timer" : ties.owner ? `${ties.owner}'s timer` : "Timer"), n = own(t);
-  return ties.timers.some(x => x !== t && own(x) === n) ? `${n} ${t.id.slice(-4)}` : n;
+// One without a name of its own is called after its owner, and so goes on being right when the owner changes: Bruno's timer, then Bruno's timer 2.
+function tieBase(t) {
+  if (t.name) return t.name; if (t.borrowed) return t.owner ? `${t.owner}'s timer` : "Borrowed timer";
+  const k = ties.timers.filter(x => !x.borrowed && !x.name).indexOf(t);
+  return `${ties.owner ? `${ties.owner}'s timer` : "Timer"}${k ? ` ${k + 1}` : ""}`;
 }
+function tieName(t) { const n = tieBase(t); return ties.timers.some(x => x !== t && tieBase(x) === n) ? `${n} ${t.id.slice(-4)}` : n; }
 // What a name can be there: 24 bytes, and none of what the answer is written with.
 function tieText(s) {
   s = s.replace(/["\\]/g, "'").replace(/&/g, "+").replace(/[\x00-\x1f\x7f]/g, " ").trim();
@@ -4897,6 +4907,22 @@ async function tieAnew(id) {
   }
 }
 function tieAsked(id) { const q = tieSure?.id === id && TIE_ASK[tieSure.act](tieOf(id)); return q ? tieAsk(...q) : ""; }   // what was asked can have settled itself
+// Another owner. The one before can be a pilot who was made by mistake, as when somebody typed the timer's name.
+const ownEdit = () => ownAsks() ? `<form class="renam" id="ownform"><span class="inp"><input maxlength="24" aria-label="The owner's name" placeholder="Name" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done"></span><button class="btn">Save</button>${ownKind()}</form>` : `<div class="renam">${ownPick("btn")}</div>`;
+async function ownChange(v, club) {
+  const was = pilotNamed(ties.owner || " "); tieEdit = null; const p = await ownIs(v, club, tieDo); if (p === false) return;
+  tieSure = was && was !== p && profile(was.id) ? {act: "extra", id: was.id, to: p?.id} : null; drawTies();
+}
+const ownMoves = () => gog && gog.pilots.includes(tieSure.id) && tieSure.to && !gog.pilots.includes(tieSure.to);
+function ownExtra() {
+  const p = profile(tieSure.id), to = profile(tieSure.to); if (!p) return "";
+  return `<div class="sure" role="alert"><p><b>Remove the pilot ${esc(p.name)} too?</b>${ownMoves() ? `Their goggles become ${esc(to.name)}'s. ` : gog && gog.pilots.includes(p.id) ? "Their goggles are removed too. " : ""}Rounds already flown keep the name.</p><div>${tieBtn("Keep", "unsure")}${tieBtn("Remove", "yes")}</div></div>`;
+}
+async function ownDrop() {
+  const {id, to} = tieSure, moves = ownMoves(); tieSure = null; drawTies();
+  if (gog && gog.pilots.includes(id) && !await setGog(moves ? {pilot: id, to} : {pilot: id, forget: 1})) return;   // it has said why, and the pilot stays
+  await dropPilot(id); drawTies();
+}
 let linkFacts = "";   // of the link, as renderLink() has it
 function tieHero(t) {   // the timer in use, or the one that anybody can use
   const L = st?.link, q = linkQuality(L), p = power(), off = tieHeld() || tieBusy(), many = ties.timers.length > 1;
@@ -4907,9 +4933,9 @@ function tieHero(t) {   // the timer in use, or the one that anybody can use
   const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
   const whose = !t ? tieRow(setIcon(`<path d="M8 11V7.500a4 4 0 0 1 7.700-1.500"/><rect x="5" y="10.500" width="14" height="10" rx="2.600"/>`), "No owner", "Anybody's dongle can use it", ties.pending ? "" : tieBtn("Make it yours", "first", "", {dark: true, off}))
     : t.borrowed ? tieRow(SWAP, esc(t.owner || "Its owner"), "Owner, lent to you", forget("Give back"))
-    : tieRow(SHUT, `${esc(ties.owner || "This dongle")}${tieFar() ? "" : ` <button type="button" class="edit" data-tie="edit" data-id="owner" aria-label="Change your name">${PEN}</button>`}`, t.kept === false ? "Owner for now" : "Owner", forget("Remove owner")) + (tieEdit === "owner" ? tieForm("owner", ties.owner, "Your name") : "")
+    : tieRow(SHUT, `${esc(ties.owner || "This dongle")}${tieFar() ? "" : ` <button type="button" class="edit" data-tie="edit" data-id="owner" aria-label="Change the owner">${PEN}</button>`}`, t.kept === false ? "Owner for now" : "Owner", forget("Remove owner")) + (tieEdit === "owner" ? ownEdit() : tieSure?.act === "extra" ? ownExtra() : "")
       + (t.kept === false && keepRead("keepLater", true) !== t.id ? `<div class="keeper"><p>To make it final, press <b>Keep this owner</b> on the timer's page, over its cable.</p>${tieBtn("Later", "later", t.id)}</div>` : "");
-  return `<div class="card">${head}${facts}${t && tieAsked(t.id) || whose}${why}</div>`;
+  return `<div class="card">${head}${facts}${t && tieSure?.act !== "extra" && tieAsked(t.id) || whose}${why}</div>`;
 }
 function tieOther(t) {
   const off = tieHeld() || tieBusy();
@@ -4981,7 +5007,7 @@ async function pairTend(o) {
     if (performance.now() - tiesAt > 800) await askTies();
     const away = tiesOut && performance.now() - tiesHeard > PAIR_AWAY_MS, on = o.querySelector(".plate .pic") || o.querySelector(".stage"); if (away) o.away = true;
     if (!away) o.querySelector(".paway")?.remove();
-    else if (on && !on.querySelector(".paway")) { o.querySelector(".paway")?.remove(); fadeIn(on.appendChild(Object.assign(document.createElement("p"), {className: "paway", innerHTML: `<span role="status">The dongle does not answer</span>${SEEK}${$("pairname") ? `<button type="button" data-tie="land">Skip</button>` : ""}`}))); }
+    else if (on && !on.querySelector(".paway")) { o.querySelector(".paway")?.remove(); fadeIn(on.appendChild(Object.assign(document.createElement("p"), {className: "paway", innerHTML: `<span role="status">The dongle does not answer</span>${SEEK}${$("pairown") || $("pairname") ? `<button type="button" data-tie="land">Skip</button>` : ""}`}))); }
   }
 }
 // ask() until the dongle has answered: true when it did it, false when it said no. Without an answer done() tells from what it says once it is back. null: the page has gone on.
@@ -5014,7 +5040,7 @@ const RADIO = setIcon(`<path d="M17.500 7 20 2.500M6.500 7h11a4 4 0 0 1 4 3.700l
 const stage = () => document.querySelector("#pair .stage");
 // id: the timer, or none: the nearest one is looked for. from: whose it is, when it is to be borrowed.
 async function openPair(id, from) {
-  const r = ++pairRun; if (!looks) await Promise.race([askLooks(), pause(500)]); if (!pairLive(r)) return;
+  const r = ++pairRun; ownNew = ownClub = false; if (!looks) await Promise.race([askLooks(), pause(500)]); if (!pairLive(r)) return;
   $("pair")?.remove();
   const o = document.body.appendChild(Object.assign(document.createElement("div"), {id: "pair", innerHTML: `<div class="pfl"><div class="stage">${looks?.html || DRAWN}</div><div class="say"><h1 aria-live="polite"></h1><div class="mid"></div><div class="pacts"><button class="cta ghost" tabindex="-1"></button><button class="cta go"></button></div></div></div>`}));
   o.setAttribute("role", "region"); o.setAttribute("aria-label", "Pair a timer"); Object.assign(o, {timer: id, from, looks, came: looks?.comes(o.querySelector(".tim"))});
@@ -5113,15 +5139,45 @@ function flip(a, b, el) {   // el, whose part now fills b, as if that part fille
   const e = el.getBoundingClientRect(), k = a.width / b.width, ox = e.x + e.width / 2, oy = e.y + e.height / 2;
   return `translate(${a.x + a.width / 2 - ox - (b.x + b.width / 2 - ox) * k}px,${a.y + a.height / 2 - oy - (b.y + b.height / 2 - oy) * k}px) scale(${k})`;
 }
+// First whose it is, asked for a dongle's first timer only, then what the timer is called: two questions, so that neither is taken for the other.
+let ownNew = false, ownClub = false;   // a new name is being typed; it is a club's, which is no pilot
+const pilotNamed = v => prefs.profiles.find(p => sameName(p.name, v) || sameName(tieText(p.name), v));
+const ownPilots = () => prefs.profiles.filter(p => tieText(p.name) && p !== pilotNamed(ties.owner || " ")).sort((a, b) => !!b.here - !!a.here).slice(0, 8);   // the rest can be typed
+const ownPick = (cls = "") => `<div class="own">${ownPilots().map(p => `<button type="button" class="${cls}" data-tie="own" data-id="${p.id}">${esc(p.name)}</button>`).join("")}<button type="button" class="${cls} nw" data-tie="ownnew">New name</button></div>`;
+const ownKind = () => `<div class="kind" role="group" aria-label="What the name is">${[["pilot", "Pilot"], ["club", "Club"]].map(([k, n]) => `<button type="button" data-tie="kind" data-id="${k}" aria-pressed="${(k === "club") === ownClub}">${n}</button>`).join("")}</div>`;
+const ownAsks = () => ownNew || !ownPilots().length;   // for a name
+function pairOwnForm() {
+  return `<form class="words" id="pairown" novalidate><p>${SHUT}Paired with this dongle</p><h1>Who is the owner?</h1>${ownAsks() ? `<span class="fld"><input maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="next" aria-label="The owner's name" placeholder="Name"></span>${ownKind()}<button class="cta go" disabled>Next</button>` : ownPick()}</form>`;
+}
+function pairNameForm() {
+  const t = tieOf($("pair").timer); return `<form class="words" id="pairname"><p>${SHUT}<span>${esc(ties.owner)} owns it</span></p><p class="lab">Name of the timer</p><label class="name"><input maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" aria-label="Name of the timer" value="${esc(tieName(t))}" placeholder="${esc(tieName(t))}">${PEN}</label><button class="cta go">Done</button></form>`;
+}
+function pairForm(html) {   // the next question in the place of the last
+  document.querySelector("#pair .words").outerHTML = html; fitName(); [...document.querySelector("#pair .words").children].forEach((e, i) => riseIn(e, i * 60)); pairFocus();
+}
+function pairFocus() {   // on a phone the keyboard would hide the moment
+  if (matchMedia("(hover:hover)").matches) document.querySelector("#pairown input, #pairname .go")?.focus({preventScroll: true});
+}
+// v: the owner's name; club: it is no pilot. send: how it is told. -> the pilot, null for a club, false when it did not go through, undefined when the page has gone on
+async function ownIs(v, club, send) {
+  const good = await send(`do=owner&name=${v}`, () => ties.owner === v); if (!good) return good === false ? false : undefined;
+  ownNew = false; if (club) return null;
+  let p = pilotNamed(v); if (p) p.here = true; else p = addPilot(v); pilotsChanged(); return p;
+}
+async function pairOwned(v, club) {
+  const o = $("pair"), f = $("pairown"), r = ++pairRun, all = [...f.querySelectorAll("button,input")]; document.activeElement?.blur(); all.forEach(e => { e.disabled = true; });
+  const p = await ownIs(v, club, pairTold); if (!pairLive(r)) return; if (p === false) return all.forEach(e => { e.disabled = false; });
+  o.first = p; pairForm(pairNameForm());
+}
 function pairPlate() {   // the timer stays where it is; everything around it changes hands
-  const o = $("pair"), named = !!ties.owner, was = o.querySelector(".stage .tim"), from = was.getBoundingClientRect(), p = document.createElement("div"); p.className = "plate";
-  p.innerHTML = `<div class="pbg"></div><div class="pic">${timerPic()}</div><form class="words" id="pairname"><p>${SHUT}This timer is yours</p><label class="name"><input maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" aria-label="${named ? "The timer's name" : "Your name"}" placeholder="${named ? "Name it" : "Your name"}">${PEN}</label><button class="cta go">Done</button></form>`;
+  const o = $("pair"), was = o.querySelector(".stage .tim"), from = was.getBoundingClientRect(), p = document.createElement("div"); p.className = "plate";
+  p.innerHTML = `<div class="pbg"></div><div class="pic">${timerPic()}</div>${ties.owner ? pairNameForm() : pairOwnForm()}`;
   o.append(p); fitName();
   const box = p.getBoundingClientRect(), big = p.querySelector(".tim"), bg = p.querySelector(".pbg"), to = big.getBoundingClientRect(), x = from.x + from.width / 2 - box.x, y = from.y + from.height / 2 - box.y, soft = 260, far = Math.hypot(box.width, box.height) + soft;   // from the middle of the timer
   if (calm.matches) fadeIn(p); else { bg.style.maskImage = bg.style.webkitMaskImage = `radial-gradient(circle at ${x}px ${y}px,#000 calc(var(--q) - ${soft}px),transparent var(--q))`; slide(bg, [{"--q": "0px"}, {"--q": `${far}px`}], {duration: 1000, easing: "cubic-bezier(.5,.05,.2,1)", fill: "both"}).finished.then(() => { bg.style.maskImage = bg.style.webkitMaskImage = ""; }); }   // it grows like light, without an edge
   was.classList.add("gone"); stage().classList.remove("on"); slide(big, [{transform: flip(from, to, big)}, {transform: "none"}], {duration: 1100}); slide(p.querySelector(".sh"), [{transform: "translateY(-3px)"}, {transform: "none"}], {delay: 900, duration: 300}); o.looks?.shows(big);
   [...p.querySelector(".words").children].forEach((e, i) => riseIn(e, 560 + i * 90));
-  if (matchMedia("(hover:hover)").matches) p.querySelector("input").focus({preventScroll: true});   // on a phone the keyboard would hide the moment
+  pairFocus();
 }
 function pairLent(t) {   // somebody else's: no plate in the other colour, no lock, no name to give
   const o = $("pair"), was = o.querySelector(".stage .tim").getBoundingClientRect(), p = document.createElement("div"); p.className = "plate lent";
@@ -5135,18 +5191,15 @@ function fitName() {   // as large as it fits
   const i = document.querySelector("#pair .name input"); if (!i) return;
   const l = i.closest("label"), room = l.clientWidth - 46, [size, w] = sized(i, i.value || i.placeholder, room, l.clientHeight), has = !!i.value.trim();
   i.style.fontSize = `${size}px`; i.style.width = `${Math.min(room, size * (w + .14))}px`;   // the pencil stands by the name
-  l.classList.toggle("has", has); i.closest("form").querySelector(".go").disabled = !has && !ties.owner;   // a timer can do without one
+  l.classList.toggle("has", has);
 }
 addEventListener("resize", fitName);
 async function pairNamed() {
-  const o = $("pair"), v = tieText(o.querySelector(".name input").value), r = ++pairRun, b = o.querySelector(".words .go");
-  document.activeElement?.blur(); b.disabled = true;
-  if (ties.owner) { if (v) await pairTold(`do=name&id=${o.timer}&name=${v}`, () => tieOf(o.timer)?.name === v); return pairLive(r) && pairLand(); }
-  if (!v) return fitName(); const good = await pairTold(`do=owner&name=${v}`, () => ties.owner === v); if (!good) { if (good === false) b.disabled = false; return; }
-  // The owner is a pilot too: the one with that name, or a new one.
-  const old = prefs.profiles.find(p => sameName(p.name, v)); if (old) old.here = true; const me = old || addPilot(v); pilotsChanged();
-  while (gog === null) { await askGog(); if (!pairLive(r)) return; if (gog === null) await pause(300); }
-  gog && !gog.pilots.length ? pairGoggles(me) : pairLand();   // a dongle that has somebody's phrase is not asked for another: that is under Pilots
+  const o = $("pair"), t = tieOf(o.timer), v = tieText(o.querySelector(".name input").value), r = ++pairRun, me = o.first;
+  document.activeElement?.blur(); o.querySelector(".words .go").disabled = true;
+  if (v && t && v !== tieText(tieName(t)) && await pairTold(`do=name&id=${o.timer}&name=${v}`, () => tieOf(o.timer)?.name === v) === null || !pairLive(r)) return;   // left as it stands it is not kept, and follows the owner
+  while (me && gog === null) { await askGog(); if (!pairLive(r)) return; if (gog === null) await pause(300); }
+  me && gog && !gog.pilots.length ? pairGoggles(me) : pairLand();   // a dongle that has somebody's phrase is not asked for another: that is under Pilots
 }
 const GOGGLES = "M-33 -23H33A9 9 0 0 1 42 -14V8A14 14 0 0 1 28 22H17C9 22 8 12.5 0 12.5S-9 22 -17 22H-28A14 14 0 0 1 -42 8V-14A9 9 0 0 1 -33 -23Z";
 function pairGoggles(me) {   // step 4, only if they want it: lap times in the goggles
@@ -5188,8 +5241,10 @@ const TIE = {
   add: pairAdd, no: () => pairNo(), giveup: () => $("pair") ? pairNo(true) : tieGo("giveup", ""), shut: closePair, land: pairLand,
   search: seekTimers, home: endSeek, how: id => { tieHow = tieHow === id ? "" : id; drawTies(); }, again: () => tieDo("do=add"), stop: () => tieDo("do=cancel"),
   use: id => tieGo("use", id), take: id => tieGo("take", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""), anew: id => tieGo("anew", id), renew: tieAnew,
-  later: id => { keepWrite("keepLater", id, true); drawTies(); }, edit: id => { tieEdit = tieEdit === id ? null : id; drawTies(); $("tieform")?.querySelector("input").focus(); },
-  unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
+  later: id => { keepWrite("keepLater", id, true); drawTies(); }, edit: id => { tieEdit = tieEdit === id ? null : id; ownNew = ownClub = false; if (tieSure?.act === "extra") tieSure = null; drawTies(); document.querySelector("#tieform input, #ownform input")?.focus(); },
+  own: id => { const v = tieText(profile(id).name); $("pairown") ? pairOwned(v) : ownChange(v); }, ownnew: () => { ownNew = true; if ($("pairown")) return pairForm(pairOwnForm()); drawTies(); $("ownform").querySelector("input").focus(); },
+  kind: id => { ownClub = id === "club"; document.querySelectorAll("[data-tie=kind]").forEach(e => e.setAttribute("aria-pressed", (e.dataset.id === "club") === ownClub)); },
+  unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
   ask: act => { tieSure = {act, id: ""}; drawTies(); }, open: () => tieDo("do=open"), close: () => tieDo("do=close")};
 
 // ---------- flying a simulator ----------
@@ -6659,6 +6714,7 @@ document.addEventListener("input", e => {
   if (t.closest(".secret")) sayPhrase(t.form, "");
   if (t.closest("#pairname")) fitName();
   else if (t.closest("#pairgog")) t.form.querySelector(".go").disabled = !t.value.trim();
+  else if (t.closest("#pairown")) t.form.querySelector(".go").disabled = !tieText(t.value);
   else if (t.id === "lbr") $("lbrv").textContent = `${t.value} %`;
   else if (t.id === "rate") { prefs.callouts.rate = +t.value; savePrefs(); }
 });
@@ -6669,10 +6725,10 @@ document.addEventListener("toggle", e => {
   else if (e.target.id === "fwmanual") fwManualOpen = e.target.open;
 }, true);
 document.addEventListener("submit", e => {
-  if (/^(pairname|pairgog|tieform)$/.test(e.target.id)) {
-    e.preventDefault(); if (e.target.id !== "tieform") return e.target.id === "pairname" ? pairNamed() : pairPhrase(e.target);
-    const {id} = e.target.dataset, v = tieText(e.target.querySelector("input").value); if (id === "owner" && !v) return;
-    tieEdit = null; tieDo(id === "owner" ? `do=owner&name=${v}` : `do=name&id=${id}&name=${v}`); return;
+  if (/^(pairown|pairname|pairgog|tieform|ownform)$/.test(e.target.id)) {
+    e.preventDefault(); if (e.target.id === "pairname") return pairNamed(); if (e.target.id === "pairgog") return pairPhrase(e.target);
+    const v = tieText(e.target.querySelector("input").value); if (e.target.id === "tieform") { tieEdit = null; tieDo(`do=name&id=${e.target.dataset.id}&name=${v}`); return; }
+    if (v) e.target.id === "pairown" ? pairOwned(v, ownClub) : ownChange(v, ownClub); return;
   }
   if (e.target.id === "simkey") { e.preventDefault(); simNewKey(e.target); return; }
   if (e.target.id === "simform") { e.preventDefault(); simPhrase(e.target); return; }
