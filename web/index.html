@@ -1689,7 +1689,8 @@ async function askGog() {
 }
 async function sendGog(data) {
   gogBusy = true;
-  try { await api("/api/goggles", new URLSearchParams(data).toString(), AbortSignal.timeout(LOST_MS)); } finally { gogBusy = false; }
+  // The device takes a form as it stands (firmware/src/form.h), and a UID and the seats are lists.
+  try { await api("/api/goggles", new URLSearchParams(data).toString().replaceAll("%2C", ","), AbortSignal.timeout(LOST_MS)); } finally { gogBusy = false; }
 }
 // For each channel its pilot now, "" where one of mine no longer flies, "*" what is not mine to say. Nobody flies while Practice is stopped.
 function gogSeats() {
