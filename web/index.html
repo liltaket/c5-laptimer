@@ -2753,6 +2753,8 @@ function slideRows(els, is, ms, draw) {
     if (Math.abs(dy) > 1) motion(el, [{transform: `translateY(${dy}px)`}, {transform: "none"}], ms);
   }
 }
+// Lit once: a row put in another place would else light up again.
+document.addEventListener("animationend", e => { if (/^(hit|flash)$/.test(e.animationName)) e.target.classList.remove("hit"); });
 const rowEls = new Map();
 const rowLaps = new Map();   // pilot: laps shown on its row, to light the row on a new one
 const CELLS = ["cur", "last", "best", "avg", "total", "gap"];
