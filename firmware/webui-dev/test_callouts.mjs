@@ -51,7 +51,7 @@ function serve(...args) {
   }).listen(PORT + i, "127.0.0.1"));
   return i;
 }
-execFileSync("python3", ["-I", join(DIR, "mock_modes.py")], {stdio: "inherit"});   // once, before several mock servers want it
+execFileSync("python3", ["-I", join(DIR, "mock_host.py")], {stdio: "inherit"});   // once, before several mock servers want it
 serve();   // 0: for the tests that do not race
 // The browsers find no sound server, sound card or system voice, so no test is heard: --mute-audio does not cover Chrome's speech, and WebKit has no such switch.
 const NOWHERE = join(profile, "none"), SILENT = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};

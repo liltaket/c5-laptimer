@@ -38,9 +38,11 @@ The timer starts on PoE, charging:
     curl -X POST 'http://localhost:8080/mock/power?faults=0x20'   # the charger's REG0C
 
 the timer's log of its power modes, as the firmware's own code writes it (the
-kinds are in mock_modes.py, which needs g++):
+kinds are in mock_modes.py, which needs g++), and in the same way the laps
+saved on it (mock_laps.py; none at first):
 
     curl -X POST 'http://localhost:8080/mock/modes?kind=gap'
+    curl -X POST 'http://localhost:8080/mock/laps?kind=days'
 
 and the timer's GPS (searching at first, a fix after a minute):
 
@@ -176,6 +178,8 @@ from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
 import mock_detect  # noqa: E402
 import mock_find  # noqa: E402
+import mock_host  # noqa: E402
+import mock_laps  # noqa: E402
 import mock_modes  # noqa: E402
 from mock_detect import Detect  # noqa: E402
 from mock_find import Finder  # noqa: E402
@@ -262,6 +266,11 @@ class Board:
         self.stuck = False      # /mock/safe?on=stuck: the next cmd=restart never comes back
         self.boot()
 
+    def save_laps(self, kind):
+        if hasattr(self, "laps"):
+            self.laps.close()
+        self.laps = mock_laps.Laps(kind, self.gate, self.run)
+
     def restart_timer(self):
         if self.gate:   # the base station goes on; the timer is away, then new
             base, self.link_back = self.base_run, time.monotonic() + 6
@@ -307,6 +316,7 @@ class Board:
         self.resting = False   # gate, /mock/rest: None: a timer that does not say
         self.dark = False      # gate: the timer has turned itself off
         self.modes = mock_modes.Modes(dongle=self.gate)
+        self.save_laps(self.laps.kind if hasattr(self, "laps") else "empty")   # stored, as well
         self.link_back = 0.0   # gate: the timer is away, restarting, until then
         self.dropped = 0       # gate, /mock/drop
         self.unheard = None    # gate, /mock/link: (since, the last answer heard, whether the modem still sends)
@@ -866,6 +876,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, json.dumps(b.pair.json()))
         elif path == "/api/modes" and b.modes.kind != "old":
             self.send(*b.modes.answer(int(parse_qs(url.query).get("before", ["-1"])[0])))
+        elif path == "/api/laps" and b.laps.kind != "old":
+            self.send(*b.laps.answer("GET", url.query))
         elif path == "/api/time":
             with b.lock:
                 code, answer = b.time_api()
@@ -920,6 +932,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/modes":
             b.modes = mock_modes.Modes(parse_qs(url.query).get("kind", ["days"])[0], b.gate)
             return self.send(200, f"modes {b.modes.kind}\n", "text/plain")
+        if path == "/mock/laps":
+            b.save_laps(parse_qs(url.query).get("kind", ["days"])[0])
+            return self.send(200, f"laps {b.laps.kind}\n", "text/plain")
         if path == "/mock/gps":
             state = parse_qs(url.query).get("state", [""])[0]
             b.gps_state = state if state in ("fix", "search", "setup", "silent") else None
@@ -1401,9 +1416,9 @@ def main():
     Handler.published = args.published
     Handler.cloud = args.cloud
     try:
-        mock_modes.host()
+        mock_host.all_of_them()
     except (OSError, subprocess.CalledProcessError) as e:
-        print(f"GET /api/modes will fail, its program cannot be built: {e}", file=sys.stderr)
+        print(f"/api/modes and /api/laps will fail, their programs cannot be built: {e}", file=sys.stderr)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{server.server_port}/ (Ctrl-C stops it)")
