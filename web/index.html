@@ -2577,7 +2577,7 @@ function sayResult(fresh) {
   if (w?.n && roundOver(done)) {
     playFinishTone();
     const over = rd.final ? "Final finished" : "Race finished", clip = rd.final ? "final_finished" : "race_finished", alone = done.rows.filter(r => r.in).length < 2;
-    if (prefs.callouts.on) say(alone ? over : `${over}. ${w.p.name} wins`, alone ? [clip] : [clip, w.p, "wins"]);
+    if (prefs.callouts.on) { const who = calledAs(w.p); say(alone || !who ? over : `${over}. ${who} wins`, alone ? [clip] : [clip, w.p, "wins"]); }
   } else {
     playCancelTone();
     if (prefs.callouts.on) say("Race stopped", ["race_stopped"]);
@@ -3702,7 +3702,7 @@ const slug = name => name.trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "_").r
 const MAX_CLIP_BYTES = 16384;
 const clips = new Map(), boardClips = new Map(), writes = [];
 const clipURL = seat => `/api/voice/pilot/${seat}`;
-const localClip = ({id, name}) => clips.get(id || prefs.profiles.find(p => slug(p.name) === slug(name))?.id);
+const localClip = ({id, name}) => clips.get(id || name && prefs.profiles.find(p => slug(p.name) === slug(name))?.id);
 // A pilot's own recording: this browser's, else the timer's for their channel. That one is nobody's while a heat has someone else fly there (arrange()).
 const clipOf = async who => localClip(who)?.buffer || (heatsOn() && !who.id || (who.id || "") !== prefs.clipSeats[who.seat] ? null : await loadSeat(who.seat));
 async function loadPilot(p) {
@@ -3724,7 +3724,7 @@ function loadSeat(seat) {
 }
 function prefetchSeat() {
   if (!st?.slots || !prefs.clipSeats) return;
-  const seat = st.slots.findIndex((s, i) => (s.on || i === 0) && !boardClips.has(i) && !localClip({id: prefs.clipSeats[i], name: prefs.names[i]}));
+  const seat = st.slots.findIndex((s, i) => (s.on || i === 0) && !boardClips.has(i) && !clips.has(prefs.clipSeats[i]));
   if (seat >= 0) loadSeat(seat);
 }
 function syncSeat(seat) {
@@ -4132,11 +4132,13 @@ function playAudio(items, ring = false, rate = 1, delayMs = 0) {
     else setTimeout(resolve, (t - ac.currentTime) * 1000);   // only the chime, or nothing
   });
 }
-// The pilot's recording, a name baked into the pack, or "pilot 3" for who has the third channel. Anyone
-// else who flies there in a race is not pilot 3, so the pack says no name: null.
+// What the voice calls a pilot: as the list has it said, else their name. A channel without a pilot is called nothing.
+const calledAs = ({id, name}) => { const p = profile(id); return p ? p.say || p.name : id ? name : ""; };
+// The pilot's recording, a name baked into the pack, or "pilot 3" for the pilot who has the third channel. Anyone else
+// who flies there in a race is not pilot 3, nor is a channel without a pilot, so the pack says no name: null.
 async function pilotClip(who, sprite) {
-  const custom = await clipOf(who), name = `name_${slug(who.name)}`;
-  return custom || (sprite.meta.clips[name] ? name : (who.id ? who.id === prefs.seatProfiles[who.seat] : !heatsOn()) ? `pilot_${who.seat + 1}` : null);
+  const custom = await clipOf(who), name = `name_${slug(profile(who.id)?.name || who.name)}`;
+  return custom || (!who.id ? null : sprite.meta.clips[name] ? name : who.id === prefs.seatProfiles[who.seat] ? `pilot_${who.seat + 1}` : null);
 }
 // Plays [clip, gap] items.
 const playItems = (items, sprite, ring = false) => playAudio(audioItems(items, sprite), ring, prefs.callouts.rate);
@@ -4332,7 +4334,7 @@ function nextRoundText() {
 }
 // The switches for what is said of each lap, in the order it is said.
 const LAP_SAYS = [["name", "Name"], ["time", "Lap time"], ["diff", "Gap to best"], ["best", "New best"]];
-const lapSample = () => { const c = prefs.callouts; return passJob({seat: 0, id: prefs.seatProfiles[0], name: prefs.names[0]}, {ms: c.time ? 12400 : null, diff: c.diff ? ["minus", 300] : null, best: c.best ? "fastest_lap" : null}); };
+const lapSample = () => { const c = prefs.callouts, p = prefs.profiles[0]; return passJob({seat: p?.seat ?? 0, id: p?.id || "", name: p ? calledAs(p) : "Anna"}, {ms: c.time ? 12400 : null, diff: c.diff ? ["minus", 300] : null, best: c.best ? "fastest_lap" : null}); };
 const sampleNote = () => passWords(lapSample()).join(", ") || (prefs.callouts.chime ? "Only the chime" : "Nothing");
 const testCallout = backup => callout({...lapSample(), test: true, backup});
 
@@ -4372,7 +4374,7 @@ function announce(list) {
       const rd = S.rounds.findLast(r => p.ms >= r.start && (r.end_ms == null || p.ms <= r.end_ms));
       if (!rd) continue;
       const r = viewFor(rd).rows.find(x => x.p.seat === seat); if (!r) continue;
-      const {id, name} = r.p;   // who flies this channel in this round
+      const {id} = r.p, name = calledAs(r.p);   // who flies this channel in this round
       const lapIdx = r.lapAt.findIndex(l => l.at === p.ms);
       if (lapIdx >= 0) {
         const ms = r.lapAt[lapIdx].ms, lapNum = lapIdx + 1;
@@ -4383,7 +4385,7 @@ function announce(list) {
       } else if (r.holeshotAt === p.ms) callout({key, ...passJob({seat, id, name}, {holeshot: true})}, age);
     } else {
       const [who, x, before] = passAt(p); if (!x) continue;
-      const lap = x.lap, id = profile(who) ? who : "", name = profile(who)?.name || prefs.names[seat];
+      const lap = x.lap, id = profile(who) ? who : "", name = calledAs({id});
       callout({key, ...passJob({seat, id, name}, lap ? lapSays(lap, before, lap === fastest) : {start: true})}, age);
     }
   }

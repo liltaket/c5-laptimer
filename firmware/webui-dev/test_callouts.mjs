@@ -305,9 +305,9 @@ async function twoPilots(host, path) {
 const inFront = t => t.js(`Object.defineProperty(document, "hidden", {get: () => !!window.BEHIND})`);
 // What is said of the last of these laps of the first pilot, flown just now, with these switches on ("name time"). dropped: laps the session leaves out. rival: a lap the second pilot flew before.
 const switched = on => `Object.assign(prefs.callouts, ${JSON.stringify(Object.fromEntries(["name", "time", "diff", "best"].map(k => [k, on.split(" ").includes(k)])))})`;
-async function lapSaid(t, on, laps, {dropped = [], rival = 0} = {}) {
+async function lapSaid(t, on, laps, {dropped = [], rival = 0, who = {name: "Bruno"}} = {}) {
   await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear();
-  await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; ${switched(on)}; const laps = ${JSON.stringify(laps)}, all = flown;
+  await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = ${JSON.stringify(who ? [{id: "one", seat: 0, here: true, ...who}] : [])}; prefs.seatProfiles[0] = ${JSON.stringify(who ? "one" : "")}; prefs.owned = {boot: boot(), log: [{at: 0, s: [...prefs.seatProfiles]}]}; ${switched(on)}; const laps = ${JSON.stringify(laps)}, all = flown;
     let ms = Math.round(timerNow()) - 100; const list = [{boot: boot(), seat: 0, ms, n: 0, peak: 0}]; for (const l of [...laps].reverse()) list.unshift({...list[0], ms: ms -= l});
     if (${rival}) list.unshift({...list[0], seat: 1, ms: ms - ${rival} - 50}, {...list[0], seat: 1, ms: ms - 50});
     passes.splice(0, passes.length, ...list); flownOf = null;
@@ -352,7 +352,7 @@ const TESTS = {
   async "a voice that needs the internet, without it: the backup says each callout once, in time"() {
     const t = await open("offline", {kind: "silent"}); await t.tap(); await t.clear();
     await t.js(`callout(${lap})`); await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`);
-    same("heard", said(await t.heard()), ["backup pilot_1 n_12 n_4", "backup race_stopped"]);
+    same("heard", said(await t.heard()), ["backup n_12 n_4", "backup race_stopped"]);
   },
   async "a voice that starts and never tells of its end is not repeated"() {
     const t = await open("noend", {kind: "noend"}); await t.tap(); await sleep(400);
@@ -1535,13 +1535,13 @@ const TESTS = {
     await set(1, await quiet(1) - 36); await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); same("not in Auto", await card(), []); same("no fault in the page", t.errors, []);
   },
   async "Auto: a first pass that comes late counts, and is not read out as if it were new"() {
-    const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect"));
+    const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect")); await t.js(`addPilot("Anna"); savePrefs(); arrange()`);
     await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); await t.js("window.SEEN = passes.length; window.SINCE = timerNow()"); await t.clear();
-    await until("a pass held back", () => t.js("st.detect.seats.some(s => s.held === 1)"), 25000); await until("Pilot 1 known", () => t.js(`st.detect.seats[0].state === "ok"`), 40000);
+    await until("a pass held back", () => t.js("st.detect.seats.some(s => s.held === 1)"), 25000); await until("the first channel known", () => t.js(`st.detect.seats[0].state === "ok"`), 40000);
     await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?weak=0`, {method: "POST"}); await until("a weak pass is told of", () => t.js(`(v => v.word === "Ready" && /may still count/.test(v.say))(verdict(0, trigOf(0)))`));
     const at = await t.js("passes.filter(p => p.seat === 0 && p.ms > SINCE).map(p => p.ms)"); if (at.length < 2 || at[1] - at[0] < 5000) throw Error(`the passes: ${at}`);
-    await until("the lap", async () => said(await t.heard()).some(x => /Pilot 1/.test(x))); await sleep(2500);
-    const own = said(await t.heard()).filter(x => /Pilot 1/.test(x)); same("read out once, with the lap", [own.length, /\d/.test(own[0].replace("Pilot 1", ""))], [1, true]);
+    await until("the lap", async () => said(await t.heard()).some(x => /Anna/.test(x))); await sleep(2500);
+    const own = said(await t.heard()).filter(x => /Anna/.test(x)); same("read out once, with the lap", [own.length, /\d/.test(own[0].replace("Anna", ""))], [1, true]);
     same("counted as a lap", await t.js(`flown().get([...flown().keys()].find(k => flown().get(k).some(x => x.seat === 0))).filter(x => x.ms === ${at[1]})[0].lap`), at[1] - at[0]);
   },
   async "a session of 40 rounds: those the timer no longer keeps count, and where they are missing it is said"() {
@@ -1609,7 +1609,7 @@ const TESTS = {
     const t = await open("lapset", {mock: serve(), path: "?quiet#settings"}); await t.tap(); await until("the settings", () => t.js("!!$('lbr') || !!st?.slots")); await t.js("openPage('callouts')"); await until("the switches", () => t.js("document.querySelectorAll('.says [data-call]').length === 4"));
     const now = () => t.js("[$('lapnote').textContent, pageSum('callouts')]"), flip = k => t.js(`document.querySelector('.says [data-call=${k}]').click()`);
     const test = async () => { await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear(); await t.js("document.querySelector('[data-act=saytest]').click()"); await sleep(300); await until("silence", () => t.js("!queue.length && !calling && !trying")); return said(await t.heard()).join(" + "); };
-    same("at first", await now(), ["Pilot 1, 12 4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Pilot 1, 12 4, fastest lap");
+    same("at first", await now(), ["Anna, 12 4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Anna, 12 4, fastest lap");
     await flip("name"); await flip("time"); await flip("diff"); same("two", await now(), ["minus 0 3, fastest lap", "Gap to best, new best"]); same("their test", await test(), "minus 0 3, fastest lap");
     await flip("diff"); await flip("best"); same("none", await now(), ["Only the chime", "Only the chime"]); same("its test", await test(), "");
     same("kept", await t.js("(c => [c.name, c.time, c.diff, c.best])(JSON.parse(localStorage.c5gate).callouts)"), [false, false, false, false]);
@@ -1620,17 +1620,17 @@ const TESTS = {
   },
   async "each lap in a race: with its number, the difference within the round, and the last lap"() {
     const race = async (host, on) => {
-      const t = await open(host, {mock: serve(), path: "?mode=race"}); await t.tap(); await t.js(switched(on));
+      const t = await open(host, {mock: serve(), path: "?mode=race"}); await t.tap(); await t.js(switched(on)); await t.js(`addPilot("Anna"); savePrefs(); arrange()`);
       for (let i = 1; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=0&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
       await t.js(`command("cmd=format&end_by=laps&laps=3&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=0")`); await sleep(800); await t.clear(); await t.js("startRace(false)");
       await until("the result", async () => (await t.heard()).some(x => /Race finished/.test(x)), 70000);
       const heard = await t.heard(), from = heard.findIndex(x => /^go$|^tone$/i.test(x));
-      return [heard.slice(from + 1).filter(x => /lap|plus|minus|^Pilot 1/.test(x) && !/Race finished/.test(x)), await t.js("roundView(session().rounds.at(-1)).rows[0].laps")];
+      return [heard.slice(from + 1).filter(x => /lap|plus|minus|^Anna/.test(x) && !/Race finished/.test(x)), await t.js("roundView(session().rounds.at(-1)).rows[0].laps")];
     };
     const [[all, laps], [few, laps2]] = await Promise.all([race("raceall", "name time diff best"), race("racefew", "diff best")]);
     const time = l => `${Math.floor(Math.round(l / 100) / 10)} ${Math.round(l / 100) % 10}`, last = i => i === 1 ? ", last lap" : "";
     const more = (l, i, of) => { const b = Math.min(...of.slice(0, i)), d = Math.abs(Math.round(l / 100) - Math.round(b / 100)); return `${i && d < 100 ? `, ${l < b ? "minus" : "plus"} ${Math.floor(d / 10)} ${d % 10}` : ""}${l < b ? ", fastest lap" : ""}`; };
-    same("all", all, laps.map((l, i) => `Pilot 1, lap ${i + 1}, ${time(l)}${more(l, i, laps)}${last(i)}`));
+    same("all", all, laps.map((l, i) => `Anna, lap ${i + 1}, ${time(l)}${more(l, i, laps)}${last(i)}`));
     same("difference and new best", few, laps2.map((l, i) => `${i ? "" : `, ${time(l)}`}${more(l, i, laps2)}${last(i)}`.slice(2)).filter(Boolean));
   },
   async "the screen is kept on by a film while laps are called, and not otherwise"() {
@@ -1655,10 +1655,20 @@ const TESTS = {
   },
   async "each lap: a best lap that was taken out by hand"() {
     const t = await open("takenout"); await t.tap(); await until("a second", () => t.js("performance.now() > 1500 && !trying"));
-    const go = async n => { await t.clear(); await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = []; prefs.names[0] = "Bruno"; ${switched("name time diff")}; const now = Math.round(timerNow()) - 100;
+    const go = async n => { await t.clear(); await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = [{id: "one", name: "Bruno", seat: 0, here: true}]; prefs.seatProfiles[0] = "one"; prefs.owned = {boot: boot(), log: [{at: 0, s: [...prefs.seatProfiles]}]}; ${switched("name time diff")}; const now = Math.round(timerNow()) - 100;
       passes.splice(0, passes.length, ...[34100, 25100, 12700, 0].map(d => ({boot: boot(), seat: 0, ms: now - d, n: 0, peak: 0}))); flownOf = null; prefs.session = {boot: boot(), from: 0, stops: []};
       if (${n} != null) takeOut([passId(passes[${n}])], true); realAnnounce([passes.at(-1)]); }`); await until("silence", () => t.js("!queue.length && !calling")); return (await t.heard()).join(" + "); };
     same("all laps", await go(null), "chime + Bruno, 12 7, plus 3 7"); same("without the first pass", await go(0), "chime + Bruno, 12 7, plus 0 3"); same("without the second", await go(1), "chime + Bruno, 12 7, minus 8 7");
+  },
+  async "a channel without a pilot is called nothing, and a name chosen is said from the next lap"() {
+    const voice = await open("unnamed"), pack = await open("unnamed-pack", {voice: false}); for (const t of [voice, pack]) { await t.tap(); await until("a second", () => t.js("performance.now() > 1500 && !trying")); }
+    const none = {who: null}, tim = {who: {name: "Tim"}}, say = {who: {name: "Tim", say: "Timmy"}}, laps = [12700, 12400];
+    same("the time", await lapSaid(voice, "name time", laps, none), "chime + 12 4"); same("only the name", await lapSaid(voice, "name", laps, none), "chime"); same("the start", await lapSaid(voice, "name time", [], none), "chime");
+    same("with a name", await lapSaid(voice, "name time", laps, tim), "chime + Tim, 12 4"); same("only that name", await lapSaid(voice, "name", laps, tim), "chime + Tim"); same("as it is to be said", await lapSaid(voice, "name time", laps, say), "chime + Timmy, 12 4");
+    same("backup", await lapSaid(pack, "name time", laps, none), "backup n_12 n_4 + chime"); same("backup, only the name", await lapSaid(pack, "name", laps, none), "chime"); same("backup, a pilot", await lapSaid(pack, "name time", laps, tim), "backup pilot_1 n_12 n_4 + chime");
+    // A pilot from another browser's round is known by the name kept with it.
+    same("called", await voice.js(`[calledAs({id: "", name: "Pilot 3"}), calledAs({id: "gone", name: "Eva"}), calledAs({id: "one", name: "old"})]`), ["", "Eva", "Timmy"]);
+    await voice.js(`prefs.profiles = []`); same("a sample before there are pilots", await voice.js(`${switched("name time")}, sampleNote()`), "Anna, 12 4");
   },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
@@ -1667,7 +1677,7 @@ const TESTS = {
     await sleep(800); await t.clear(); await t.js("startRace(false)");
     await until("the result", async () => (await t.heard()).some(x => /Race finished/.test(x)), 40000); await sleep(1500);
     const heard = said(await t.heard()); same("finished", heard.join(". ").match(/finished/g).length, 1);
-    same("Pilot 1", heard.join(". ").match(/Pilot 1|Pilots? \d/g)?.length, 1);
+    same("a channel is no name", heard.join(". ").match(/pilot|channel|wins/gi), null);
   },
   async "auto-start with heats: the next heat is named once"() {
     const t = await open("heats", {mock: serve(), path: "?mode=race"}); await t.tap();
