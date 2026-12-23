@@ -1251,7 +1251,7 @@ const DEFAULTS = {minLap: 4000, maxLap: 60000,
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0, stops: []},
                   profiles: [], seated: Array(8).fill(""), clipSeats: null, flew: null,   // see pilots, channels and heats
                   heats: null, heatNext: 0, heatsSet: false, benched: [], raceUse: null, raced: false,
-                  callouts: {on: true, name: true, time: true, diff: false, best: true, voice: "", rate: 1, chime: true, dsp: false},
+                  callouts: {on: true, name: true, time: true, diff: false, best: true, speed: true, voice: "", rate: 1, chime: true, dsp: false},
                   expert: false};   // all of the settings are shown
 // Several tabs of a browser share what is kept. Before a write, what another tab wrote since this one last read
 // it (was) is taken in: what only one of them changed stands, and what both changed is this tab's.
@@ -1296,8 +1296,8 @@ function savePrefs() {
 // here, it is turned into items and back. An item changed here goes there; all others are the dongle's. Every answer of the
 // dongle tells the tag of its list, and another one than the last means that somebody wrote. An older dongle, and the
 // timer's own page, have none: then prefs is this browser's alone, as it also is until a dongle is met (no prefs.store).
-const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
-const isMine = k => /^(p\/|seat\/|round\/|call\/(name|time|diff|best|chime)$|(flew|heats|next|session|raced|lap|race|sim|expert)$)/.test(k);
+const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "speed", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
+const isMine = k => /^(p\/|seat\/|round\/|call\/(name|time|diff|best|speed|chime)$|(flew|heats|next|session|raced|lap|race|sim|expert)$)/.test(k);
 let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key: the text as this page would write it}} as last read or written
 let keptTag = null, keptBusy = false, keptAgain = false, keptLate = false, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
 function itemsNow() {
@@ -4417,7 +4417,7 @@ async function browserCallout(job, v) {
   const words = passWords(job);
   if (words.length && gen === hushed) await speak(words.join(", "), v);
 }
-const passWords = ({named, name, holeshot, lap, ms, diff, best, finished, lastLap}) => [!named && name, holeshot && "holeshot", lap != null && `lap ${lap}`,
+const passWords = ({named, name, speed, holeshot, lap, ms, diff, best, finished, lastLap}) => [!named && name, speed && `speed ${speed}`, holeshot && "holeshot", lap != null && `lap ${lap}`,
   ms != null && spoken(ms), diff && `${diff[0]} ${spoken(diff[1])}`, best && best.replace("_", " "), finished && "finished", lastLap && "last lap"].filter(Boolean);
 // Says the job with the first voice that works, unless it is over. Another voice follows only when nothing was heard.
 async function callOut(job, over) {
@@ -4431,7 +4431,7 @@ async function callOut(job, over) {
       if (e.unsure) return;   // it may have been heard
     }
   }
-  if (over()) return;
+  if (over() || job.speed) return;   // the pack has no word for a speed
   await initialAudio;
   if (over()) return;
   if (!pack) throw Error("No voice: this browser cannot speak, and the backup voice is not downloaded yet");
@@ -4447,7 +4447,7 @@ async function callout(job, age = 0) {
   while (queue.length) {
     const {job, at} = queue.shift(), gen = hushed, over = () => performance.now() - at > MAX_AGE_MS || gen !== hushed;   // too old, or interrupted
     try {
-      if (over() || (!job.text && !job.test && !prefs.callouts.on)) continue;
+      if (over() || (!job.text && !job.test && !prefs.callouts.on) || job.speed && queue.length) continue;   // a speed keeps no lap waiting
       if (job.test || await myTurn(job.key)) await callOut(job, over);
     } catch (e) { voiceError(e); }
   }
@@ -4609,6 +4609,21 @@ function announce(list) {
       const lap = x.lap, id = profile(who) ? who : "", name = calledAs({id});
       callout({key, ...passJob({seat, id, name}, lap ? lapSays(lap, before, lap === fastest) : {start: true})}, age);
     }
+  }
+}
+// The speed on a stretch of the course, as soon as the timer at its end has been heard: only one that is sure, and once,
+// also when it is corrected. One heard late is not said, nor one from before this page was opened.
+const SPEED_AGE_MS = 8000, spedSaid = new Set();
+function announceSpeeds(laps) {
+  const c = prefs.callouts, S = session(), now = timerNow(), rounds = flownRounds(); if (!c.on || !c.speed || !canSpeak) return;
+  for (const l of laps) for (const [i, g] of (l.legs || []).entries()) {
+    const key = `${boot()}:${l.seat}:${l.start}:${i}`, upTo = l.legs.slice(0, i + 1), age = now - upTo.reduce((t, g) => t + g.ms, l.start);
+    if (!g.mps_sure || spedSaid.has(key) || !upTo.every(g => g.ms)) continue;
+    spedSaid.add(key);
+    if (age > SPEED_AGE_MS || age > performance.now() || !st?.slots?.[l.seat]?.on) continue;
+    if (mode === "practice" ? stoppedAt() != null || l.start < sessionFrom() : !S.rounds.some(r => l.start >= r.start && l.start <= (r.end_ms ?? Infinity))) continue;
+    const id = flownBy({seat: l.seat, ms: l.start}, rounds);
+    callout({key: `${key}:speed`, seat: l.seat, id, name: calledAs({id}), named: !c.name, rung: true, speed: kph(g.mps)});
   }
 }
 
@@ -5101,7 +5116,8 @@ function drawSettings() {
       <p class="note" id="speaks">${speaksNote()}</p>
       <div class="card">${srow("Voice callouts", "Race starts and finishes, and each lap.", sw(c.on, 'data-call="on"', "Voice callouts"))}
       <div class="dep">${srow("For each lap", esc(sampleNote()), `<div class="says">${LAP_SAYS.map(([k, t]) => `<label>${t}${sw(c[k], `data-call="${k}"`, t)}</label>`).join("")}</div>`, "lapnote")}
-      ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}</div></div>
+      ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
+      ${onCourse() && course.timers.some(t => t.m) ? srow("Speed on a stretch", "Anna, speed 103. In km/h, as soon as the timer at its end is heard.", sw(c.speed, 'data-call="speed"', "Speed on a stretch")) : ""}</div></div>
       <div class="card dep"><div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</div>
       <details class="deep ${browserSpeaks() ? "xp" : ""}" id="callmore"><summary>Backup voice</summary>
@@ -5779,6 +5795,7 @@ async function syncSplits(tag) {
       if (other || a.course !== splits.course) { const from0 = !splits.next; splits = {run: a.run, boot: a.boot, course: a.course, next: 0, laps: new Map()}; if (other) outTold = ""; if (!from0) continue; }
       if (course?.rev !== a.course || course.timers.some(t => t.heard == null)) { course = await api("/api/course"); drawCourse(); }
       for (const l of a.laps) if (l.gone) splits.laps.delete(passId({seat: l.seat, ms: l.start})); else splits.laps.set(passId({seat: l.seat, ms: l.start}), l);
+      announceSpeeds(a.laps);
       splits.next = a.next; more = a.more;
     }
     if (out() !== outTold) { const now = out(); await api("/api/splits", `boot=${boot()}&out=${now}`, AbortSignal.timeout(LOST_MS)); outTold = now; }
