@@ -8,7 +8,7 @@ import secrets
 
 MAX, ITEMS, VALUE = 12000, 250, 2000
 OWN = {"course"}   # what the base station itself writes
-KEY = re.compile(r"[A-Za-z0-9_/-]{1,40}")
+KEY = re.compile(r"[A-Za-z0-9_./-]{1,40}")
 
 
 class Kept:
