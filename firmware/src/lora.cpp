@@ -156,7 +156,6 @@ bool answered;   // a poll was answered on this wake
 ota::Device* device;
 // Who may talk to this timer. Of the LoRa task; others take the lock.
 pairing::Keeper* keeper;
-bool forgetAsked;   // by its base station: once the reply is out
 pairing::Plug plug;
 constexpr uint32_t kPlugMs = 500;
 bool updateMode;
@@ -189,6 +188,9 @@ unsigned unsentPasses() {
 bool execute(const gate::Poll& q, gate::Refusal& why) {
     using gate::Refusal;
     why = Refusal::None;
+    // Not refused, which counts as done: the base station then forgets the
+    // pair, or takes the timer for unlocked. It gives up and says so.
+    if (updateMode && (q.cmd == gate::kCmdUnpair || q.cmd == gate::kCmdUnlock)) return false;
     // Nothing else runs in update mode; the reads are answered by the reply.
     if (updateMode && !gate::otaCmd(q.cmd) && q.cmd != gate::kCmdGetSlots && q.cmd != gate::kCmdGetRace &&
         q.cmd != gate::kCmdGetDetect) {
@@ -269,10 +271,11 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         if (!power::turnOff()) why = Refusal::NotOnBattery;
         break;
     case gate::kCmdUnpair:
-        // Not refused: the base station forgets the pair when this is done.
-        if (race::active() || keeper->is() != pairing::Keeper::Is::Paired) return false;
-        forgetAsked = true;
-        break;
+        // Not refused either; and done once the storage has it.
+        if (race::active()) return false;
+        if (keeper->leave(nowMs())) break;
+        ESP_LOGE(kTag, "the pair could not be forgotten");
+        return false;
     case gate::kCmdUnlock:
         keeper->unlock(nowMs());
         break;
@@ -539,10 +542,6 @@ void followPower() {
 // An answer of pairing that is due, and the channel this timer belongs on.
 void followPairing() {
     followPower();
-    if (forgetAsked) {
-        forgetAsked = false;
-        if (!keeper->forget(nowMs())) ESP_LOGE(kTag, "the pair could not be forgotten");
-    }
     if (!radio.ready()) return;
 #if C5LT_LORA_TX
     uint8_t out[sx::kMaxPayload];

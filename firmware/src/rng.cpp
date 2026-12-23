@@ -17,6 +17,22 @@ void seed(const uint8_t (&from)[kSeed]) {
     have = true;
 }
 
+void gather(void (*read)(void* out, size_t n), void (*waitUs)(uint32_t)) {
+    crypto_sha512_ctx all;
+    crypto_sha512_init(&all);
+    uint8_t part[kSeed], whole[64];
+    for (unsigned i = 0; i < kReads; ++i) {
+        waitUs(kApartUs);
+        read(part, sizeof part);
+        crypto_sha512_update(&all, part, sizeof part);
+    }
+    crypto_sha512_final(&all, whole);   // wipes all
+    memcpy(part, whole, sizeof part);
+    seed(part);
+    crypto_wipe(part, sizeof part);
+    crypto_wipe(whole, sizeof whole);
+}
+
 bool seeded() { return have; }
 
 void fill(uint8_t* out, size_t n) {

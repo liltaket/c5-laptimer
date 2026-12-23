@@ -55,7 +55,8 @@ public:
     };
     Pairs(Link& link, seal::Random random, Keep& keep) : link_(link), random_(random), keep_(keep), exchange_(random) {}
 
-    // What is stored, at the start; n = 0: nothing. owner: the name, or "".
+    // What is stored, at the start; n = 0: nothing; not to be read: anything
+    // else that is no record. owner: the name, or "".
     void begin(const uint8_t* pair, size_t n, const uint8_t* pending, size_t m, const char* owner, uint32_t nowMs);
 
     // Pairing has the radio: the link sends nothing.
@@ -92,6 +93,7 @@ private:
     pairing::Record have_, pending_;
     bool paired_ = false, damaged_ = false;
     bool pendingKept_ = false;    // pending_ is stored: the timer may have it
+    bool pendingBad_ = false;     // something is, but it cannot be read
     bool adding_ = false;         // and is asked, since addMs_
     uint32_t addMs_ = 0;
     uint8_t asked_ = 0;           // kCmdUnpair or kCmdUnlock, the timer is asked

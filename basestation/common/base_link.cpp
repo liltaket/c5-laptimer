@@ -426,9 +426,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         helloNow_ = false;
         return n;
     };
-    // In silence every kSilentPolls-th packet is a hello, should the two ends
-    // ever hold different sessions. On a poor link this one still holds.
-    if (paired() && (seal_.needsHello() || (silent_ && silent_ % kSilentPolls == 0)))
+    if (paired() && (seal_.needsHello() || silent_ >= kSilentPolls))
         return sent(seal_.hello(out, cap));
 
     if (olderDue(nowMs)) passesFromStart();
@@ -526,9 +524,10 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
             endMs_ = nowMs;
             turns_->ended(place_, true, nowMs);
             silent_ = 0;
-            // After a moment's silence the numbers go on: nobody else can have
-            // had the timer. One that started again has asked for this.
-            resync_ |= !replies_ || nowMs - lastReplyMs_ >= kCmdExpireMs;
+            // It may have started again without a word of it: a command that
+            // it has carried out since would get a new number then, and be
+            // carried out twice.
+            resync_ = true;
             return;
         }
         if (got == seal::Base::Got::Ask) {   // it started again: a hello now
@@ -536,7 +535,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
             endMs_ = nowMs;
             turns_->ended(place_, true, nowMs);
             silent_ = 0;
-            helloNow_ = resync_ = true;   // its last command number may be another
+            helloNow_ = true;
             return;
         }
         if (got != seal::Base::Got::Packet) return hearOthers(data, n, nowMs);
@@ -756,7 +755,7 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.argLen = n;
     if (n) memcpy(q.args, args, n);
     q.queuedMs = nowMs;
-    const uint32_t expire = c == gate::kCmdRaceStart || gate::otaCmd(c) ? kCmdExpireMs : kCmdPatienceMs;
+    const uint32_t expire = c == gate::kCmdRaceStart || c == gate::kCmdUnpair || gate::otaCmd(c) ? kCmdExpireMs : kCmdPatienceMs;
     q.lifeMs = leftMs < expire ? leftMs : expire;
     q.page = page;
     q.told = false;

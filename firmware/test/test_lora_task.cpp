@@ -403,7 +403,9 @@ static void paired() {
     step(), step();
     CHECK(base.state() == pairing::Base::State::Row);
     CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::Row && shown.row == base.row());
-    CHECK(!lora::cableMayNot() && base.add(3, ms()));
+    CHECK(!lora::cableMayNot());
+    run(pairing::kTurnMs);
+    CHECK(base.add(3, ms()));
     step();
     CHECK(base.state() == pairing::Base::State::Added && stored.size() == pairing::kRecordBytes);
     run(200);
@@ -492,6 +494,21 @@ static void updateMode() {
     CHECK(pairedBase->open(back.data(), back.size(), out, &n) == seal::Base::Got::Session);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::Updating && !race::active());
     CHECK(refusal(gate::kCmdRestart) == gate::Refusal::Updating);
+    // Forget and Unlock are not taken here, and not said to be done: the base
+    // station would forget the only key.
+    for (uint8_t cmd : {gate::kCmdUnpair, gate::kCmdUnlock}) {
+        gate::Poll q;
+        q.net = gate::kDefaultNet, q.boot = boot, q.cmd = cmd, q.cmdSeq = ++seq;
+        n = gate::encodePoll(q, 0, out, sizeof out);
+        uint8_t over[sx::kMaxPayload];
+        n = pairedBase->close(out, n, over, sizeof over);
+        back = hears(over, n);
+        CHECK(pairedBase->open(back.data(), back.size(), out, &n) == seal::Base::Got::Packet);
+        lorapkt::Packet pkt;
+        gate::Reply r;
+        CHECK(lorapkt::decode(out, n, pkt) && gate::decodeReply(pkt, r) && r.cmdAck != seq);
+    }
+    CHECK(!stored.empty() && lora::keeper->is() == pairing::Keeper::Is::Paired && !lora::keeper->unlockedLeftMs(ms()));
     chip.dead = true;
     run(ota::Device::kIdleMs - 5000);
     CHECK(!normalRestarts);

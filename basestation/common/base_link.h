@@ -109,11 +109,15 @@ constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
-constexpr uint32_t kCmdPatienceMs = 15000;   // any other may come late, as on a crowded channel
+constexpr uint32_t kCmdPatienceMs = 15000;   // others may come late, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)
 constexpr uint32_t kDoubtMs = 5000;      // so long the page waits to hear whether one that was sent was carried out
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
-constexpr unsigned kSilentPolls = 8;     // so many lost in a row: say hello (a timer that started again asks for it)
+// So many polls lost in a row, and only hellos go out until one is answered:
+// the two ends may hold different sessions, and somebody who keeps the
+// answers away could else gather polls, and play them to the timer one by one
+// for as long as each keeps its session alive (keeper.h: kSessionMs).
+constexpr unsigned kSilentPolls = 5;
 // Other sets on the same channel take turns with this one (turns.h). An
 // unpaired one minds the paired only: the packets of the unpaired could be
 // its own timer's. Beside others the idle pace is kCrowdMs slower for each, and a

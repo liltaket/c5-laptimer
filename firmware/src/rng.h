@@ -14,8 +14,14 @@
 
 namespace rng {
 constexpr size_t kSeed = 32;
-// Once, before the first fill(). out[] of the seed is the caller's to wipe.
+// Once, before the first fill(). The seed is the caller's to wipe.
 void seed(const uint8_t (&from)[kSeed]);
+// The seed from a source that runs: many reads of it hashed together, apart
+// in time, so one that has just been turned on, or repeats itself, gives
+// enough all the same. Takes about 20 ms.
+constexpr unsigned kReads = 64;
+constexpr uint32_t kApartUs = 300;
+void gather(void (*read)(void* out, size_t n), void (*waitUs)(uint32_t));
 bool seeded();
 // From one task only. Before a seed it stops the program: no key is ever made
 // of known bytes.

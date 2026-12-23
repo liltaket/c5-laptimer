@@ -10,7 +10,7 @@ namespace pairing {
 namespace {
 
 constexpr size_t kId = 4, kKey = 32, kTag = 8;
-constexpr uint32_t kTurnMs = 8;   // the base station's modem listens again
+constexpr uint32_t kReplyMs = 8;   // the base station's modem listens again
 
 uint32_t get32(const uint8_t* p) { return p[0] | p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 void put32(uint8_t* p, uint32_t v) {
@@ -122,11 +122,11 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
         hereMs_ = nowMs;
         uint8_t r;
         random_(&r, 1);
-        body[kId] = (uint8_t)(no == No::None && busy() ? No::Busy : no);
+        body[kId] = (uint8_t)(no != No::None ? no : busy() ? No::Busy : wait(nowMs));
         const size_t name = strnlen(owner, kOwnerBytes);
         static_assert(kId + 1 + kOwnerBytes <= sizeof body);
         memcpy(body + kId + 1, owner, name);
-        say(lorapkt::kTypePairHere, body, kId + 1 + name, nowMs + kTurnMs + r % p.body[0] * kAnswerMs);
+        say(lorapkt::kTypePairHere, body, kId + 1 + name, nowMs + kReplyMs + r % (p.body[0] < kAnswers ? p.body[0] : kAnswers) * kAnswerMs);
         return Event::None;
     }
     if (p.len < kId || get32(p.body) != id_) return Event::None;
@@ -134,14 +134,14 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
         // The pair of the row, or the one held: said again, its answer was lost.
         const uint8_t channel = p.body[kId];
         uint8_t tag[kTag];
-        if (step_ == Step::Shown) {
+        if (step_ == Step::Shown && nowMs - shownMs_ >= kTurnMs) {   // nobody can have compared it before
             tagOf(p.type, id_, channel, result_.pair.key, tag);
             if (same(tag, p.body + kId + 1, kTag)) {
                 channel_ = channel;
                 // The row has been seen: no matter if it could be shown no more.
                 if (no == No::None || no == No::Dark || no == No::Closed) return Event::Store;
                 body[kId] = (uint8_t)no;
-                say(lorapkt::kTypePairNo, body, kId + 1, nowMs + kTurnMs);
+                say(lorapkt::kTypePairNo, body, kId + 1, nowMs + kReplyMs);
                 return Event::None;
             }
         }
@@ -149,7 +149,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
             tagOf(p.type, id_, channel, kept->key, tag);
             if (same(tag, p.body + kId + 1, kTag)) {
                 channel_ = channel;
-                sayTagged(lorapkt::kTypePairDone, kept->key, nowMs + kTurnMs);
+                sayTagged(lorapkt::kTypePairDone, kept->key, nowMs + kReplyMs);
             }
         }
         return Event::None;
@@ -157,29 +157,31 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
     if (isFor(p, lorapkt::kTypePairStart, kId + kKey, id_)) {
         // Another's while one goes on: that one is somebody's who may be
         // comparing the row, and its Add must not find another.
-        if (no == No::None && busy() && !same(hash_, p.body + kId, kKey)) no = No::Busy;
+        if (no == No::None) no = !busy() ? wait(nowMs) : same(hash_, p.body + kId, kKey) ? No::None : No::Busy;
         if (no != No::None) {
             body[kId] = (uint8_t)no;
-            say(lorapkt::kTypePairNo, body, kId + 1, nowMs + kTurnMs);
+            say(lorapkt::kTypePairNo, body, kId + 1, nowMs + kReplyMs);
             return Event::None;
         }
         if (step_ == Step::Idle) {
             // Every one started counts, whatever becomes of it.
-            if (nowMs - startMs_ < kEveryMs) return Event::None;
+            if (nowMs - startMs_ < nextMs_) return Event::None;
             startMs_ = nowMs;
+            nextMs_ = kUnseenMs;
             memcpy(hash_, p.body + kId, kKey);
             random_(secret_, sizeof secret_);
             crypto_x25519_public_key(public_, secret_);
             step_ = Step::Keyed;
         }
         memcpy(body + kId, public_, kKey);
-        say(lorapkt::kTypePairKey, body, kId + kKey, nowMs + kTurnMs);
+        say(lorapkt::kTypePairKey, body, kId + kKey, nowMs + kReplyMs);
         return Event::None;
     }
     if (step_ == Step::Shown && isFor(p, lorapkt::kTypePairCancel, kId + kTag, id_)) {
         uint8_t tag[kTag];
         tagOf(p.type, id_, 0, result_.pair.key, tag);
         if (!same(tag, p.body + kId, kTag)) return Event::None;
+        if (nowMs - shownMs_ >= kTurnMs) nextMs_ = kEveryMs;
         forget();
         return Event::Abandoned;
     }
@@ -195,7 +197,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
             step_ = Step::Shown;
             shownMs_ = nowMs;
         }
-        sayTagged(lorapkt::kTypePairRow, result_.pair.key, nowMs + kTurnMs);
+        sayTagged(lorapkt::kTypePairRow, result_.pair.key, nowMs + kReplyMs);
         return first ? Event::Row : Event::None;
     }
     return Event::None;
@@ -203,19 +205,24 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
 
 void Timer::stored(bool ok, uint32_t nowMs) {
     if (ok) {
-        sayTagged(lorapkt::kTypePairDone, result_.pair.key, nowMs + kTurnMs);
+        sayTagged(lorapkt::kTypePairDone, result_.pair.key, nowMs + kReplyMs);
+        nextMs_ = kEveryMs;
         forget();
         return;
     }
     uint8_t body[kId + 1];
     put32(body, id_);
     body[kId] = (uint8_t)No::Storage;
-    say(lorapkt::kTypePairNo, body, sizeof body, nowMs + kTurnMs);
+    say(lorapkt::kTypePairNo, body, sizeof body, nowMs + kReplyMs);
 }
 
 size_t Timer::send(uint32_t nowMs, uint8_t* out, size_t cap, Event* event) {
     *event = Event::None;
-    if (busy() && nowMs - startMs_ >= (step_ == Step::Keyed ? kExchangeMs : kAddMs)) forget(), *event = Event::Abandoned;
+    if (step_ == Step::Keyed ? nowMs - startMs_ >= kExchangeMs : step_ == Step::Shown && nowMs - shownMs_ >= kAddMs) {
+        if (step_ == Step::Shown) nextMs_ = kEveryMs;
+        forget();
+        *event = Event::Abandoned;
+    }
     if (!answerLen_ || (int32_t)(nowMs - atMs_) < 0 || answerLen_ > cap) return 0;
     const size_t n = answerLen_;
     memcpy(out, answer_, n);

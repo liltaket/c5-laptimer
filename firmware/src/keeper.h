@@ -38,10 +38,15 @@ constexpr uint32_t kSessionMs = 10000;
 class Store {
 public:
     virtual ~Store() = default;
-    virtual bool save(const uint8_t* record, size_t n) = 0;
+    virtual bool save(const uint8_t* record, size_t n) = 0;   // and no owner's name: an old one is not theirs
     virtual bool saveOwner(const char* name) = 0;
     virtual bool erase() = 0;   // both
 };
+
+// A pair its own base station ends is gone from the storage at once, but
+// still seals for so long: the reply that says so, and the same again if that
+// one is lost. Longer than a command is sent for (base_link.h: kCmdExpireMs).
+constexpr uint32_t kLeaveMs = 7000;
 
 // Where the power comes from, as far as it matters here.
 enum class Plug : uint8_t { Unknown, None, Usb, Other };
@@ -88,6 +93,10 @@ public:
     // False if the storage does not take it. After it the timer can be paired
     // for kOpenMs.
     bool forget(uint32_t nowMs);
+    // The same by its own base station, over the pair's own packets: false if
+    // the storage does not take it, and then it stays paired. After it the
+    // pair is only there to say so, for kLeaveMs.
+    bool leave(uint32_t nowMs);
     bool setOwner(const char* name);
 
     Is is() const { return is_; }
@@ -111,12 +120,14 @@ private:
     char owner_[kOwnerBytes + 1] = "";
     Is is_ = Is::Unpaired;
     bool cold_ = false, open_ = false, unlocked_ = false, tried_ = false;
-    uint32_t openMs_ = 0, unlockMs_ = 0, triedMs_ = 0;
+    bool leaving_ = false;
+    uint32_t openMs_ = 0, unlockMs_ = 0, triedMs_ = 0, leaveMs_ = 0;
     uint32_t heardMs_ = 0;   // the last good packet of the session
     Plug plug_ = Plug::Unknown;
     bool usbOnce_ = false;   // it was in, first at usbMs_
     uint32_t usbMs_ = 0;
     void hold(const Record& r);
+    void drop(uint32_t nowMs);
 };
 
 }  // namespace pairing
