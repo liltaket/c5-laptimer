@@ -2,17 +2,22 @@
 
 #include <stdio.h>
 
+#include <atomic>
+
 #include "esp_attr.h"
 #include "esp_intr_alloc.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "soc/interrupts.h"
 #include "tusb.h"
+#include "usb_net.h"
 #include "usb_stuck.h"
 
 extern "C" {
 esp_err_t __real_esp_intr_alloc(int source, int flags, intr_handler_t handler, void* arg, intr_handle_t* ret);
-bool __real_dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t* buffer, uint16_t total_bytes);
+bool __real_dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t* buffer, uint16_t total_bytes, bool is_isr);
+bool __real_dcd_edpt_xfer_fifo(uint8_t rhport, uint8_t ep_addr, tu_fifo_t* ff, uint16_t total_bytes, bool is_isr);
+void __real_dcd_edpt_clear_stall(uint8_t rhport, uint8_t ep_addr);
 bool __real_dcd_edpt_open(uint8_t rhport, const tusb_desc_endpoint_t* desc);
 }
 
@@ -20,10 +25,11 @@ namespace {
 
 // The controller's registers (ESP32-S3 TRM, USB OTG).
 constexpr uint32_t kBase = 0x60080000;
-constexpr uint32_t kGrstctl = 0x010, kDieptxf0 = 0x028, kDieptxf1 = 0x104, kDiepempmsk = 0x834;
+constexpr uint32_t kGrstctl = 0x010, kDieptxf0 = 0x028, kDieptxf1 = 0x104, kDsts = 0x808, kDiepempmsk = 0x834;
 constexpr uint32_t kAhbIdle = 1u << 31, kTxFlush = 1u << 5, kAllTxFifos = 0x10u << 6;
 inline volatile uint32_t& reg(uint32_t off) { return *reinterpret_cast<volatile uint32_t*>(kBase + off); }
 inline uint32_t inCtl(int ep) { return 0x900 + 0x20 * ep; }
+inline uint32_t inInt(int ep) { return 0x908 + 0x20 * ep; }
 inline uint32_t inTsiz(int ep) { return 0x910 + 0x20 * ep; }
 inline uint32_t inFifoFree(int ep) { return 0x918 + 0x20 * ep; }
 
@@ -32,26 +38,29 @@ inline uint32_t inFifoFree(int ep) { return 0x918 + 0x20 * ep; }
 // n; IN 5 gets FIFO 2, which no endpoint uses.
 constexpr uint16_t kFifo[5][2] = {{0x50, 16}, {0x60, 32}, {0x80, 16}, {0x90, 16}, {0xA0, 32}};
 static_assert(kFifo[4][0] + kFifo[4][1] <= 200, "the controller has 200 words of FIFO");
-constexpr int kNotifyEp = 5, kNotifyFifo = 2;
+constexpr int kNetEp = 1, kNotifyEp = 5, kNotifyFifo = 2;
 constexpr int kInEndpoints = 4;   // 1 to 4: the two data and the network's notification endpoint
 constexpr uint32_t kCheckEveryMs = 20, kGoneMs = 5000;
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 intr_handler_t usbHandler;   // TinyUSB's, set before USB starts
 usbStuck::Watch watches[kInEndpoints + 1];
+usbStuck::Silence silence;
 uint32_t refills, checkedAt, unmountedAt;
+std::atomic<uint32_t> cleared{0};   // endpoints the computer cleared, as after a transfer error
 bool wasMounted;
 
 // Restarts for USB since power-up, kept across them.
-enum class Why : uint32_t { Lost = 1, Gone = 2 };
+enum class Why : uint32_t { Lost = 1, Gone = 2, Silent = 3 };
 struct Restarts {
     uint32_t magic, count, why;
+    uint32_t cleared, dsts, mask, ctl, intr, tsiz, fifoFree;   // the network's data endpoint then
 };
 RTC_NOINIT_ATTR Restarts restarts;
-constexpr uint32_t kMagic = 0x55534752;
+constexpr uint32_t kMagic = 0x55534753;
 
 const char* whyName(uint32_t why) {
-    return why == (uint32_t)Why::Lost ? "packets lost" : why == (uint32_t)Why::Gone ? "computer gone" : "";
+    return why == (uint32_t)Why::Lost ? "packets lost" : why == (uint32_t)Why::Gone ? "computer gone" : why == (uint32_t)Why::Silent ? "network silent" : "";
 }
 
 // A new connection (tud_disconnect, tud_connect) brings the endpoints back
@@ -60,6 +69,10 @@ const char* whyName(uint32_t why) {
 [[noreturn]] void restart(Why why) {
     restarts.count = restarts.magic == kMagic ? restarts.count + 1 : 1;
     restarts.why = (uint32_t)why;
+    restarts.cleared = cleared;
+    restarts.dsts = reg(kDsts), restarts.mask = reg(kDiepempmsk);
+    restarts.ctl = reg(inCtl(kNetEp)), restarts.intr = reg(inInt(kNetEp));
+    restarts.tsiz = reg(inTsiz(kNetEp)), restarts.fifoFree = reg(inFifoFree(kNetEp));
     restarts.magic = kMagic;
     esp_restart();
 }
@@ -93,11 +106,25 @@ extern "C" esp_err_t __wrap_esp_intr_alloc(int source, int flags, intr_handler_t
     return __real_esp_intr_alloc(source, flags, lockedHandler, arg, ret);
 }
 
-extern "C" bool __wrap_dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t* buffer, uint16_t total_bytes) {
+extern "C" bool __wrap_dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t* buffer, uint16_t total_bytes, bool is_isr) {
     portENTER_CRITICAL(&lock);
-    bool ok = __real_dcd_edpt_xfer(rhport, ep_addr, buffer, total_bytes);
+    bool ok = __real_dcd_edpt_xfer(rhport, ep_addr, buffer, total_bytes, is_isr);
     portEXIT_CRITICAL(&lock);
     return ok;
+}
+
+extern "C" bool __wrap_dcd_edpt_xfer_fifo(uint8_t rhport, uint8_t ep_addr, tu_fifo_t* ff, uint16_t total_bytes, bool is_isr) {
+    portENTER_CRITICAL(&lock);
+    bool ok = __real_dcd_edpt_xfer_fifo(rhport, ep_addr, ff, total_bytes, is_isr);
+    portEXIT_CRITICAL(&lock);
+    return ok;
+}
+
+extern "C" void __wrap_dcd_edpt_clear_stall(uint8_t rhport, uint8_t ep_addr) {
+    cleared++;
+    portENTER_CRITICAL(&lock);
+    __real_dcd_edpt_clear_stall(rhport, ep_addr);
+    portEXIT_CRITICAL(&lock);
 }
 
 extern "C" bool __wrap_dcd_edpt_open(uint8_t rhport, const tusb_desc_endpoint_t* desc) {
@@ -133,6 +160,8 @@ void poll(uint32_t now) {
     }
     portEXIT_CRITICAL(&lock);
     if (lost) restart(Why::Lost);   // the transfer can never finish
+    const usbNet::Frames f = usbNet::frames();
+    if (silence.check(now, f.sent, f.givenUp, f.heard)) restart(Why::Silent);
     // Configured by a computer once, and then not for kGoneMs: it no longer
     // sees the device. Unplugged, the device has no power at all.
     if (tud_mounted()) {
@@ -146,8 +175,13 @@ void poll(uint32_t now) {
 
 size_t describe(char* out, size_t cap) {
     bool any = restarts.magic == kMagic;
-    int n = snprintf(out, cap, "{\"refills\":%lu,\"restarts\":%lu,\"last_restart\":\"%s\"}", (unsigned long)refills,
-                     any ? (unsigned long)restarts.count : 0ul, any ? whyName(restarts.why) : "");
+    int n = snprintf(out, cap, "{\"refills\":%lu,\"cleared\":%lu,\"restarts\":%lu,\"last_restart\":\"%s\"", (unsigned long)refills,
+                     (unsigned long)cleared.load(), any ? (unsigned long)restarts.count : 0ul, any ? whyName(restarts.why) : "");
+    if (any && n > 0 && (size_t)n < cap)
+        n += snprintf(out + n, cap - n, ",\"registers\":\"%lu %lx %lx %lx %lx %lx %lx\"", (unsigned long)restarts.cleared,
+                      (unsigned long)restarts.dsts, (unsigned long)restarts.mask, (unsigned long)restarts.ctl,
+                      (unsigned long)restarts.intr, (unsigned long)restarts.tsiz, (unsigned long)restarts.fifoFree);
+    if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - n, "}");
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
 
