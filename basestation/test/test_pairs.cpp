@@ -931,6 +931,10 @@ static void storage() {
     CHECK(has(w.get(s), "\"id\":\"00000044\",\"khz\""));
 }
 
+// Until an owner hears that their timer is lent, or in a round there: on a
+// poor link one wait in a hundred is longer than two minutes.
+static uint32_t wordOfLoanMs(unsigned loss) { return loss ? 600000 : 120000; }
+
 // Lent on the timer's page, used, and taken back or given back: whichever, it
 // ends as its owner's, and nobody else ever has it without that page.
 static void loans(unsigned loss) {
@@ -959,7 +963,7 @@ static void loans(unsigned loss) {
             w.post(b, "do=cancel");
         }
         const uint32_t told = w.now;
-        CHECK(w.until(a, "\"lent\":{\"to\":", 120000) && !a.link->linkUp(w.now) && !a.link->boot());
+        CHECK(w.until(a, "\"lent\":{\"to\":", wordOfLoanMs(loss)) && !a.link->linkUp(w.now) && !a.link->boot());
         if (w.now - told > worstTold) worstTold = w.now - told;
         CHECK(w.until(a, "\"lent\":{\"to\":\"Alex\",\"round\":false", 60000));
         // Its owner can do nothing with it meanwhile but take it back.
@@ -968,7 +972,7 @@ static void loans(unsigned loss) {
         CHECK(a.link->api("POST", "/api/cmd", "cmd=stop", w.now, out, sizeof out, &len) == 400 && strstr(out, "lent"));
         CHECK(has(w.api(a, "POST", "do=forget", 400), "take it back first") && has(w.api(b, "POST", "do=take", 400), "borrowed"));
         t.inRound = i % 2;
-        if (i % 2) CHECK(w.until(a, "\"round\":true", 120000));
+        if (i % 2) CHECK(w.until(a, "\"round\":true", wordOfLoanMs(loss)));
         if (i % 3 == 2) {   // given back
             t.inRound = false;
             w.run(5000);
@@ -1167,7 +1171,7 @@ static void notInUse(unsigned loss) {
     w.run(62000);
     CHECK(w.lend(t, b) && b.store.use == 1);
     w.post(b, "do=use&id=00000008");
-    CHECK(w.linked(b, u, 30000) && w.until(a, "\"lent\":{", 150000));
+    CHECK(w.linked(b, u, 30000) && w.until(a, "\"lent\":{", wordOfLoanMs(loss)));
     // Given back: the one in use is so again, also stored all the time.
     for (int k = 0; k < 6 && has(w.get(b), kListed); ++k) {
         w.post(b, "do=forget&id=00000007");
