@@ -2,7 +2,7 @@ idf_component_register(
     SRCS "main.cpp" "radio.cpp" "dump.cpp" "meter.cpp" "scan_core.cpp" "channel_finder.cpp" "detect.cpp" "auto_finder.cpp" "pass_shape.cpp" "detect_json.cpp" "timing.cpp" "rest.cpp" "saving.cpp"
          "laprf_usb.cpp" "laprf_outbox.cpp" "laprf_tcp.cpp" "webui.cpp"
          "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp"
-         "eth.cpp" "netname.cpp" "mdns.cpp" "power.cpp" "gps.cpp" "leds.cpp"
+         "eth.cpp" "netname.cpp" "mdns.cpp" "mdns_socket.cpp" "power.cpp" "gps.cpp" "leds.cpp"
          "periph.cpp" "power_logic.cpp" "gps_nmea.cpp" "gps_ubx.cpp" "sx1281.cpp" "lora_air.cpp" "lora_packet.cpp" "gate_link.cpp" "lora.cpp" "hw_json.cpp"
          "hwapi.cpp" "ledlab.cpp" "signals.cpp" "daylight.cpp" "race.cpp" "race_json.cpp" "form.cpp" "wall_time.cpp" "ntp.cpp" "ntp_logic.cpp"
          "storage.cpp" "restart.cpp"

@@ -58,6 +58,7 @@
 #include "self_turn.h"
 #include "status_led.h"
 #include "laprf_gate.h"
+#include "local_name.h"
 #include "usb_guard.h"
 #include "usb_net.h"
 #include "voice_store.h"
@@ -647,6 +648,7 @@ void setup() {
     selfFlash::begin();
     statusLed::begin();
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
+    if (!localName::begin()) Serial.printf("# no laptimer.local\n");
     laprfGate::begin(station);
     voiceStore::begin();
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length"};

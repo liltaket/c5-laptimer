@@ -1,10 +1,11 @@
 // The timer's network name: answers mDNS queries for <name>.local with its
 // IPv4 address, and announces it when the address or the name changes.
 //
-// A minimal responder (RFC 6762), A records only: enough for a browser or
-// LiveTime to reach http://<name>.local. No service records and no probing
-// for a name already taken: give every timer on a network its own name.
-// The messages themselves are built and read in mdns.cpp.
+// A minimal responder (RFC 6762): enough for a browser or LiveTime to reach
+// http://<name>.local. No service records and no probing for a name already
+// taken: give every timer on a network its own name.
+// The messages themselves are built and read in mdns.cpp, and sent in
+// mdns_socket.cpp.
 #include <ctype.h>
 #include <string.h>
 
@@ -12,8 +13,8 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "lwip/sockets.h"
 #include "mdns.h"
+#include "mdns_socket.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -22,8 +23,6 @@ namespace {
 
 const char* kTag = "netname";
 constexpr const char* kDefault = "001";
-using mdns::kGroup;
-using mdns::kPort;
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 char name[kMaxName + 1] = "001";
@@ -36,51 +35,18 @@ void copyName(char* out) {
     portEXIT_CRITICAL(&lock);
 }
 
-void sendTo(int sock, const uint8_t* data, size_t size, uint32_t ipNet, uint16_t port) {
-    sockaddr_in to = {};
-    to.sin_family = AF_INET;
-    to.sin_port = htons(port);
-    to.sin_addr.s_addr = ipNet;
-    sendto(sock, data, size, 0, (sockaddr*)&to, sizeof to);
-}
-
-void join(int sock, uint32_t ip) {
-    ip_mreq m = {};
-    m.imr_multiaddr.s_addr = htonl(kGroup);
-    m.imr_interface.s_addr = ip;
-    setsockopt(sock, IPPROTO_IP, IP_DROP_MEMBERSHIP, &m, sizeof m);   // a new netif: start clean
-    if (setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &m, sizeof m) != 0)
-        ESP_LOGW(kTag, "cannot join the mDNS group");
-}
-
 void task(void*) {
     // The network stack starts in eth::begin, after this task: a socket
     // before it panics. An address means the stack is up.
     while (!address) vTaskDelay(pdMS_TO_TICKS(200));
-    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const int sock = mdns::openSocket(250);
     if (sock < 0) {
-        ESP_LOGE(kTag, "no socket");
+        ESP_LOGE(kTag, "no socket on port %u", mdns::kPort);
         vTaskDelete(nullptr);
         return;
     }
-    int one = 1;
-    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    uint8_t ttl = 255;   // RFC 6762: IP TTL 255
-    setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
-    sockaddr_in local = {};
-    local.sin_family = AF_INET;
-    local.sin_port = htons(kPort);
-    local.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(sock, (sockaddr*)&local, sizeof local) != 0) {
-        ESP_LOGE(kTag, "cannot bind port %u", kPort);
-        close(sock);
-        vTaskDelete(nullptr);
-        return;
-    }
-    timeval tv = {0, 250000};
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 
-    static uint8_t in[512], out[mdns::kMaxAnswer];
+    static uint8_t in[512];
     char n[kMaxName + 1];
     int announcesLeft = 0;
     TickType_t nextAnnounce = 0;
@@ -88,13 +54,13 @@ void task(void*) {
         uint32_t ip = address;
         if (changed && ip) {
             changed = false;
-            join(sock, ip);
+            if (!mdns::join(sock, ip)) ESP_LOGW(kTag, "cannot join the mDNS group");
             announcesLeft = 3;   // RFC 6762: at least two, a second apart
             nextAnnounce = xTaskGetTickCount();
         }
         copyName(n);
         if (announcesLeft && ip && (int32_t)(xTaskGetTickCount() - nextAnnounce) >= 0) {
-            sendTo(sock, out, mdns::buildAnswer(out, n, ip, 0, false), htonl(kGroup), kPort);
+            mdns::announce(sock, n, ip);
             --announcesLeft;
             nextAnnounce = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
         }
@@ -102,13 +68,7 @@ void task(void*) {
         sockaddr_in from = {};
         socklen_t fromLen = sizeof from;
         int got = recvfrom(sock, in, sizeof in, 0, (sockaddr*)&from, &fromLen);
-        if (got <= 0 || !ip) continue;
-        const mdns::Asked a = mdns::asked(in, (size_t)got, n);
-        if (!a.answer) continue;
-        const bool legacy = ntohs(from.sin_port) != kPort;
-        size_t len = mdns::buildAnswer(out, n, ip, a.id, legacy);
-        if (legacy || a.unicast) sendTo(sock, out, len, from.sin_addr.s_addr, ntohs(from.sin_port));
-        else sendTo(sock, out, len, htonl(kGroup), kPort);
+        if (got > 0 && ip) mdns::reply(sock, in, (size_t)got, from, n, ip);
     }
 }
 
