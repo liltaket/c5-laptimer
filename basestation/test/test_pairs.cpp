@@ -924,7 +924,7 @@ static void loans(unsigned loss) {
     w.run(20000);
     CHECK(t.done[99] == before);
     CHECK(!b.link->linkUp(w.now));
-    CHECK(a.link->linkUp(w.now));
+    CHECK(w.linked(a, t, loss ? 10000 : 1));   // on a poor link any one moment may be a silent one
     CHECK(has(w.get(b), "\"borrowed\":true"));   // it does not know why: the page says it may have been taken back
 }
 
