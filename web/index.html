@@ -4791,6 +4791,7 @@ function askTies() {
     } catch (e) { if (!was && e.name !== "TypeError" && e.message !== "No answer") ties = false; }   // else what it said last stands
     tiesBusy = null;
     if (!was !== !ties && view === "settings") renderSettings(); else drawTies();
+    drawSim();
   })();
 }
 const tiesNow = async () => { await tiesBusy; await askTies(); };   // asked after what was just done
@@ -5118,7 +5119,7 @@ async function askSim() {
   try {
     const s = await api("/api/sim"), was = !!sim?.on;
     if (simWait && !s.restarting && (s.on || s.refused || performance.now() - simWait.at > 1500)) { simSaid = s.refused ? `${cap(s.refused)}.` : ""; simWait = null; }
-    sim = s; if (s.on) simAsk = simSaid = ""; else if (was) { simGone = performance.now(); pokeRefresh(); }
+    sim = s; if (s.on && !was) simAsk = simSaid = ""; else if (was && !s.on) { simGone = performance.now(); pokeRefresh(); }
     const now = s.on ? s.state : "off"; if (now !== simWas) { simWas = now; simSince = performance.now(); }
   } catch (e) { if (!sim && e.name !== "TypeError" && e.message !== "No answer") sim = false; }   // else what it said last stands
   simBusy = false; drawSim();
