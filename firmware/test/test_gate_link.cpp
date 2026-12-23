@@ -404,6 +404,7 @@ static void testStartOfOtherBoot() {
     Station st(kDefaultNet, 42);
     CHECK(!st.accept(poll(41, 0, 5, kCmdRaceStart)));
     CHECK(st.accept(poll(42, 0, 5, kCmdRaceStart)));
+    CHECK(!st.accept(poll(41, 0, 5, kCmdRestart)) && st.accept(poll(42, 0, 5, kCmdRestart)));
     CHECK(st.accept(poll(41, 0, 5, kCmdRaceStop)));   // the others as before
 }
 

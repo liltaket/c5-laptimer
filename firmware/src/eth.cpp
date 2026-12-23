@@ -29,6 +29,7 @@
 #include "freertos/task.h"
 #include "hwapi.h"
 #include "leds.h"
+#include "lora.h"
 #include "lwip/sockets.h"
 #include "ntp.h"
 #include "power.h"
@@ -432,6 +433,7 @@ esp_err_t updatePage(httpd_req_t* req) {
 }
 
 esp_err_t upload(httpd_req_t* req) {
+    if (const char* why = lora::cableMayNot()) return reply(req, "403 Forbidden", why);
     struct Busy {   // no automatic restart while an upload comes in
         bool keepLed = false;
         Busy() { uploading = true; leds::setUpdating(true); }

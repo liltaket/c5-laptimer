@@ -33,7 +33,7 @@ build test_boot_policy boot_policy.cpp
 build test_direct_dhcp direct_dhcp.cpp
 build test_mdns mdns.cpp
 build test_lora sx1281.cpp lora_air.cpp lora_packet.cpp
-build test_pairing pairing.cpp lora_packet.cpp lora_air.cpp third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
+build test_pairing pairing.cpp seal.cpp lora_packet.cpp lora_air.cpp third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
 build test_keeper keeper.cpp pairing.cpp pair_record.cpp rng.cpp seal.cpp gate_link.cpp ota_proto.cpp power_logic.cpp lora_packet.cpp lora_air.cpp third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
 build test_seal seal.cpp lora_packet.cpp third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
 build test_gate_link lora_packet.cpp gate_link.cpp power_logic.cpp ota_proto.cpp lora_air.cpp

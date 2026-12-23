@@ -74,10 +74,12 @@ static const Bytes& theRecord() {
 }
 struct NoStore : pairing::Store {   // an update stores nothing of a pair
     bool save(const uint8_t*, size_t) override { return false; }
+    bool saveOwner(const char*) override { return true; }
     bool erase() override { return false; }
 };
 struct NoKeep : base::Pairs::Keep {
     bool save(base::Pairs::Slot, const uint8_t*, size_t) override { return false; }
+    bool saveOwner(const char*) override { return false; }
 };
 static void random(uint8_t* out, size_t n) {
     while (n--) *out++ = (uint8_t)(rnd() >> 11);
@@ -169,7 +171,7 @@ struct Timer {
     void start(bool updateMode, uint32_t now) {
         station.reset(new gate::Station(gate::kDefaultNet, bootNo));
         keeper.reset(new pairing::Keeper(kId, gate::kDefaultNet, random, store));
-        if (paired) keeper->begin(theRecord().data(), theRecord().size());
+        if (paired) keeper->begin(theRecord().data(), theRecord().size(), "", false);
         device.reset();   // frees the old ring first
         device.reset(new ota::Device(flash, key));
         state = gate::State();
@@ -204,7 +206,7 @@ struct Timer {
     size_t answer(const uint8_t* data, size_t n, uint8_t* out, uint32_t now) {
         uint8_t plain[sx::kMaxPayload], reply[sx::kMaxPayload];
         size_t m;
-        switch (keeper->open(data, n, plain, &m, pairing::No::None, now)) {
+        switch (keeper->open(data, n, plain, &m, pairing::No::None, device->updateMode(), now)) {
         case pairing::Keeper::Got::Send: memcpy(out, plain, m); return m;
         case pairing::Keeper::Got::Packet: break;
         case pairing::Keeper::Got::Nothing: return 0;
@@ -212,7 +214,7 @@ struct Timer {
         n = plainAnswer(plain, m, reply, now);
         return n ? keeper->close(reply, n, out, sx::kMaxPayload) : 0;
     }
-    uint32_t khz(uint32_t now) const { return pairing::khz(keeper->channel(device->updateMode() || device->onTrial(), now)); }
+    uint32_t khz() const { return pairing::khz(keeper->channel(device->updateMode() || device->onTrial())); }
     size_t plainAnswer(const uint8_t* data, size_t n, uint8_t* out, uint32_t now) {
         state.nowMs = now;
         state.race = flash.racing ? gate::kRaceRunning : gate::kRaceStopped;
@@ -221,7 +223,7 @@ struct Timer {
         ota::Data d;
         uint16_t net, boot;
         if (ota::decodeData(pkt, d)) {
-            if (d.net != gate::kDefaultNet || d.boot != bootNo || !device->piece(d, now)) return 0;
+            if (d.net != gate::kDefaultNet || d.boot != bootNo || !device->piece(d, !paired, now) || paired) return 0;
             return ota::encodeAck(device->ack(gate::kDefaultNet, bootNo), seq++, out, sx::kMaxPayload);
         }
         if (ota::decodeAckReq(pkt, &net, &boot)) {
@@ -282,7 +284,7 @@ struct Air {
 
     explicit Air(Timer& t) : updater(link, key), timer(t) {
         link.setModem("c5-gate-modem 6 (sx1280)");
-        if (paired) pairs.begin(theRecord().data(), theRecord().size(), nullptr, 0, now);
+        if (paired) pairs.begin(theRecord().data(), theRecord().size(), nullptr, 0, "", now);
         modemKhz = pairs.khz(false, false, false, now);
         store.b = package;
     }
@@ -295,7 +297,7 @@ struct Air {
         timer.state.nowMs = now;
         bool timerUp = now >= timer.downUntil;
         // The timer's radio follows between its packets, the modem likewise.
-        if (!up.on) timerKhz = timer.khz(now);
+        if (!up.on) timerKhz = timer.khz();
         if (!modemSwitching && !down.on && uart.empty() && !sentOwed) wantKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(), updater.moving(now), now);
         if ((!(updater.modemWanted() == modem) || wantKhz != modemKhz) && !modemSwitching && !down.on && uart.empty()) {
             modemSwitching = true;

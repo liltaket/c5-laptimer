@@ -642,7 +642,9 @@ size_t Updater::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         d.net = gate::kDefaultNet;
         d.boot = link_.boot();
         d.piece = piece;
-        d.ackNow = at_ == queued_;
+        // A paired timer takes no piece's word for it (seal.h): asked next.
+        d.ackNow = at_ == queued_ && !link_.paired();
+        wantReq_ = at_ == queued_ && link_.paired();
         d.len = (uint8_t)len;
         d.bytes = bytes;
         n = ota::encodeData(d, seq_++, out, cap);

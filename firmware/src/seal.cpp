@@ -43,8 +43,7 @@ void start(Session& s, const Pair& p, const uint8_t* base, const uint8_t* timer)
     uint8_t salt[2 * kNonceBytes], keys[2 * kKeyBytes];
     memcpy(salt, base, kNonceBytes);
     memcpy(salt + kNonceBytes, timer, kNonceBytes);
-    crypto_sha512_hkdf(keys, sizeof keys, p.key, sizeof p.key, salt, sizeof salt, (const uint8_t*)kSessionInfo,
-                       sizeof kSessionInfo - 1);
+    derive(keys, sizeof keys, p.key, sizeof p.key, salt, sizeof salt, kSessionInfo);
     memcpy(s.down, keys, kKeyBytes);
     memcpy(s.up, keys + kKeyBytes, kKeyBytes);
     crypto_wipe(keys, sizeof keys);
@@ -103,8 +102,6 @@ bool ours(const Pair& p, const uint8_t* in, size_t n) {
            (size_t)in[5] + lorapkt::kHeader == n && get16(in + kNet) == p.net;
 }
 
-bool tagged(uint8_t type) { return type != lorapkt::kTypeOtaData; }
-
 size_t closeWith(const uint8_t (&key)[kKeyBytes], uint16_t net, uint16_t counter, const uint8_t* in, size_t n, uint8_t* out,
                  size_t cap) {
     const size_t tag = tagged(in[2]) ? kTagBytes : 0;
@@ -136,6 +133,16 @@ size_t plain(const uint8_t* in, size_t n, uint16_t net, uint8_t* out) {
 }
 
 }  // namespace
+
+bool tagged(uint8_t type) { return type != lorapkt::kTypeOtaData; }
+
+void derive(uint8_t* out, size_t n, const uint8_t* secret, size_t secretBytes, const uint8_t* salt, size_t saltBytes,
+            const char* info) {
+    uint8_t prk[64];   // Monocypher's crypto_sha512_hkdf leaves this one on the stack
+    crypto_sha512_hmac(prk, salt, saltBytes, secret, secretBytes);
+    crypto_sha512_hkdf_expand(out, n, prk, sizeof prk, (const uint8_t*)info, strlen(info));
+    crypto_wipe(prk, sizeof prk);
+}
 
 // ---- the base station's end ------------------------------------------------
 
@@ -214,9 +221,11 @@ void Timer::pair(const Pair& p, Random random) {
 
 void Timer::unpair() {
     crypto_wipe(&pair_, sizeof pair_);
-    end(session_), end(next_);
+    endSession();
     paired_ = false;
 }
+
+void Timer::endSession() { end(session_), end(next_); }
 
 Timer::Got Timer::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m) {
     *m = 0;
@@ -227,13 +236,6 @@ Timer::Got Timer::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m) {
         random_(nonce, sizeof nonce);
         start(next_, pair_, in + kNonce, nonce);
         *m = seal::hello(lorapkt::kTypeHelloBack, pair_, nonce, in + kNonce, out, sx::kMaxPayload);
-        return Got::Answer;
-    }
-    if (!session_.on && !next_.on && in[2] == lorapkt::kTypeGatePoll && n >= kLeast + kTagBytes) {
-        uint8_t request[kAskBytes];
-        ask(pair_, in + n - kTagBytes, request);
-        memcpy(out, request, sizeof request);
-        *m = sizeof request;
         return Got::Answer;
     }
     if (!tagged(in[2])) {
@@ -247,7 +249,14 @@ Timer::Got Timer::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m) {
             end(next_);
             acks_ = 0;
         } else {
-            return Got::Nothing;
+            // Without a session: also when a hello was heard, which may have
+            // been an old one said again.
+            if (session_.on || in[2] != lorapkt::kTypeGatePoll || n < kLeast + kTagBytes) return Got::Nothing;
+            uint8_t request[kAskBytes];
+            ask(pair_, in + n - kTagBytes, request);
+            memcpy(out, request, sizeof request);
+            *m = sizeof request;
+            return Got::Answer;
         }
         counter_ = counter;
     }

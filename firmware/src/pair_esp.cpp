@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_random.h"
+#include "esp_system.h"
 #include "nvs.h"
 #include "rng.h"
 #include "third_party/monocypher/monocypher.h"
@@ -13,6 +14,7 @@ namespace {
 const char* kTag = "pair";
 const char* kSpace = "c5gate";
 const char* kPair = "pair";
+const char* kOwner = "owner";
 const char* kErased = "erased";
 }  // namespace
 
@@ -31,6 +33,8 @@ uint32_t timerId() {
     return mac[2] | mac[3] << 8 | (uint32_t)mac[4] << 16 | (uint32_t)mac[5] << 24;
 }
 
+bool poweredOn() { return esp_reset_reason() == ESP_RST_POWERON; }
+
 size_t Store::load(uint8_t (&record)[pairing::kRecordBytes]) {
     nvs_handle_t h;
     esp_err_t e = nvs_open(kSpace, NVS_READONLY, &h);
@@ -44,6 +48,27 @@ size_t Store::load(uint8_t (&record)[pairing::kRecordBytes]) {
     if (e == ESP_OK && size) return size;
     ESP_LOGE(kTag, "the stored pair: %s", esp_err_to_name(e));
     return 1;
+}
+
+void Store::loadOwner(char (&name)[pairing::kOwnerBytes + 1]) {
+    nvs_handle_t h;
+    name[0] = 0;
+    if (nvs_open(kSpace, NVS_READONLY, &h) != ESP_OK) return;
+    size_t size = sizeof name;
+    if (nvs_get_str(h, kOwner, name, &size) != ESP_OK) name[0] = 0;
+    nvs_close(h);
+}
+
+bool Store::saveOwner(const char* name) {
+    nvs_handle_t h;
+    esp_err_t e = nvs_open(kSpace, NVS_READWRITE, &h);
+    if (e == ESP_OK) {
+        e = nvs_set_str(h, kOwner, name);
+        if (e == ESP_OK) e = nvs_commit(h);
+        nvs_close(h);
+    }
+    if (e != ESP_OK) ESP_LOGE(kTag, "the owner's name is not stored: %s", esp_err_to_name(e));
+    return e == ESP_OK;
 }
 
 bool Store::save(const uint8_t* record, size_t n) {
@@ -65,6 +90,7 @@ bool Store::erase() {
     if (e == ESP_OK) {
         e = nvs_erase_key(h, kPair);
         if (e == ESP_ERR_NVS_NOT_FOUND) e = ESP_OK;
+        nvs_erase_key(h, kOwner);   // not there without a name
         if (e == ESP_OK) e = nvs_commit(h);
         nvs_close(h);
     }

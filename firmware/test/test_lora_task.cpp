@@ -3,6 +3,7 @@
 // with the reason, a chip that stops receiving, and an update with no radio.
 #include "lora.cpp"
 
+#include <string>
 #include <vector>
 
 static int checks = 0, fails = 0;
@@ -74,6 +75,7 @@ static uint8_t lapRF = 0;
 static racelogic::Session session;
 static hw::Source source = hw::Source::Poe;
 static std::vector<uint8_t> stored;   // the pair
+static std::string owner;
 static uint32_t ms() { return (uint32_t)(nowUs / 1000); }
 namespace c5lt {
 uint16_t bootId() { return 77; }
@@ -141,12 +143,15 @@ bool toUtcUs(int64_t, int64_t*) { return false; }
 }
 namespace pairesp {
 uint32_t timerId() { return 0x01020304; }
+bool poweredOn() { return true; }
+void Store::loadOwner(char (&name)[pairing::kOwnerBytes + 1]) { snprintf(name, sizeof name, "%s", owner.c_str()); }
+bool Store::saveOwner(const char* name) { return owner = name, true; }
 size_t Store::load(uint8_t (&record)[pairing::kRecordBytes]) {
     if (!stored.empty()) memcpy(record, stored.data(), stored.size());
     return stored.size();
 }
 bool Store::save(const uint8_t* r, size_t n) { return stored.assign(r, r + n), true; }
-bool Store::erase() { return stored.clear(), true; }
+bool Store::erase() { return stored.clear(), owner.clear(), true; }
 }
 namespace ntp { bool utc(int64_t, int64_t*, uint32_t*) { return false; } }
 
@@ -387,15 +392,18 @@ static void paired() {
     for (int i = 0; i < 5; ++i) step();
     CHECK(base.found() == 1 && base.at(0).id == 0x01020304 && base.at(0).no == pairing::No::None);
     source = hw::Source::Battery;   // no power for its lights
+    run(1000);
     base.start(base.at(0).id, ms());
     step();
-    CHECK(base.refusal() == pairing::No::Battery);
+    CHECK(base.refusal() == pairing::No::Dark);
     source = hw::Source::Poe;
+    run(1000);
+    CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::Open && shown.openLeftMs > pairing::kOpenMs - 2000);
     base.start(base.at(0).id, ms());
     step(), step();
     CHECK(base.state() == pairing::Base::State::Row);
     CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::Row && shown.row == base.row());
-    base.add(base.pair(), base.id(), 3, ms());
+    CHECK(!lora::cableMayNot() && base.add(3, ms()));
     step();
     CHECK(base.state() == pairing::Base::State::Added && stored.size() == pairing::kRecordBytes);
     run(200);
@@ -425,17 +433,41 @@ static void paired() {
     CHECK(sealed.open(back.data(), back.size(), out, &n) == seal::Base::Got::Session && chip.mode == Chip::kRx);
     pairedBase = &sealed;
     CHECK(ask().boot == boot);
+    // An update's piece has no tag, so anybody can send one: no ack for it.
+    // Its base station asks for the ack, and nobody else can.
+    const uint8_t byte = 1;
+    ota::Data piece;
+    piece.net = gate::kDefaultNet, piece.boot = boot, piece.ackNow = true, piece.len = 1, piece.bytes = &byte;
+    n = ota::encodeData(piece, 0, out, sizeof out);
+    n = sealed.close(out, n, opened, sizeof opened);
+    CHECK(n && hears(opened, n).empty() && chip.mode == Chip::kRx);
+    n = ota::encodeAckReq(gate::kDefaultNet, boot, 0, out, sizeof out);
+    n = sealed.close(out, n, opened, sizeof opened);
+    back = hears(opened, n);
+    CHECK(sealed.open(back.data(), back.size(), out, &n) == seal::Base::Got::Packet && out[2] == lorapkt::kTypeOtaAck);
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::None && race::active());
-    CHECK(lora::allowPairing(true) && lora::forgetPair());   // not during a round
+    CHECK(lora::forgetPair());   // not during a round
     ask(gate::kCmdRaceStop);
     CHECK(!race::active());
-    CHECK(!lora::allowPairing(true));
+    // Its owner's name, and what they let somebody with a cable do.
+    CHECK(refusal(gate::kCmdOwner, {'K', 'i', 'm'}) == gate::Refusal::None && owner == "Kim");
+    CHECK(refusal(gate::kCmdOwner, {'"'}) == gate::Refusal::BadArgs && refusal(gate::kCmdOwner, std::vector<uint8_t>(25, 'a')) == gate::Refusal::BadArgs);
+    CHECK(lora::cableMayNot() && lora::forgetPair());
+    CHECK(refusal(gate::kCmdUnlock) == gate::Refusal::None && !lora::cableMayNot());
+    CHECK(lora::paired(shown) && shown.unlockedLeftMs && !strcmp(shown.owner, "Kim") && shown.is == pairing::Keeper::Is::Paired);
+    const std::vector<uint8_t> kept = stored;
+    CHECK(!lora::forgetPair() && stored.empty() && owner.empty());
     run(200);
-    CHECK(lora::paired(shown) && shown.look == pairing::Keeper::Look::Open && chip.khz() == 2482000);
-    CHECK(ask().boot == boot);   // the pair holds meanwhile
-    CHECK(!lora::allowPairing(false));
-    run(200);
-    CHECK(chip.khz() == 2483200 && ask().boot == boot);
+    CHECK(lora::paired(shown) && shown.is == pairing::Keeper::Is::Unpaired && chip.khz() == 2482000 && shown.openLeftMs);
+    stored = kept;   // for the test after this one, which starts again
+    // Without LoRa, as in safe mode, a stored pair still keeps the cable out.
+    pairing::Keeper* const here = lora::keeper;
+    lora::keeper = nullptr;
+    CHECK(lora::cableMayNot());
+    stored.clear();
+    CHECK(!lora::cableMayNot());
+    stored = kept;
+    lora::keeper = here;
 }
 
 // Update mode takes no other command, and ends by itself, also when the

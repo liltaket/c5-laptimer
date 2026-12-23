@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pairing.h"
 #include "seal.h"
 #include "sx1281.h"
 
@@ -13,7 +14,6 @@ namespace pairing {
 // Channel 0 is everybody's: unpaired timers, searches, and updates, whose
 // fast mode is too wide for the others. A pair has one of the rest, 600 kHz
 // from the next. Where the band ends: lora_air.h.
-constexpr unsigned kChannels = 4;
 constexpr uint32_t khz(uint8_t channel) {
     return channel == 1 ? 2481400 : channel == 2 ? 2482600 : channel == 3 ? 2483200 : sx::kFrequencyHz / 1000;
 }

@@ -245,7 +245,7 @@ static int transfer(ota::Device& d, const Bytes& payload, unsigned lossPercent, 
             ++sent;
             p.ackNow = sent == 16 || i + 1 == total;
             if (rnd() % 100 < lossPercent) continue;
-            d.piece(p, *now);
+            d.piece(p, true, *now);
             *now += 20;
             // The worker keeps up, mostly.
             if (rnd() % 3) d.work();
@@ -478,28 +478,49 @@ static void testFailures() {
         x.piece = ota::Device::kRing;   // past the room
         x.len = ota::kPieceBytes;
         x.bytes = fullPayload.data();
-        CHECK(!d.piece(x, 0) && d.ack(0, 0).bits == 0);
+        CHECK(!d.piece(x, true, 0) && d.ack(0, 0).bits == 0);
         x.piece = 1;
         x.len = 10;   // too short
-        d.piece(x, 0);
+        d.piece(x, true, 0);
         CHECK(d.ack(0, 0).bits == 0);
         x.len = ota::kPieceBytes;
         x.bytes = fullPayload.data() + ota::kPieceBytes;
         x.ackNow = true;
-        CHECK(d.piece(x, 0));
+        CHECK(d.piece(x, true, 0));
         ota::Ack a = d.ack(0, 0);
         CHECK(a.next == 0 && a.bits == 2 && a.room == ota::Device::kRing && d.info().state == ota::State::Receiving);
         x.piece = 0;
         x.bytes = fullPayload.data();
-        d.piece(x, 0);
+        d.piece(x, true, 0);
         a = d.ack(0, 0);
         CHECK(a.next == 2 && a.bits == 0 && a.room == ota::Device::kRing - 2);
         CHECK(a.heard == 4);   // every piece heard counts, kept or not
         d.work();   // two pieces unpacked, then nothing waits
         a = d.ack(0, 0);
         CHECK(a.next == 2 && a.room == ota::Device::kRing && d.info().done == 2 * ota::kPieceBytes);
-        d.piece(x, 0);   // piece 0 again: already taken
+        d.piece(x, true, 0);   // piece 0 again: already taken
         CHECK(d.ack(0, 0).next == 2);
+    }
+}
+
+// Pieces anybody may have sent (a paired timer's have no tag) do not hold a
+// timer in update mode: only what its own base station says does.
+static void testStrangersPieces() {
+    for (bool trusted : {false, true}) {
+        FakePlatform p;
+        ota::Device d(p, key);
+        d.startUpdate(fullManifest.data(), 0);
+        d.work();
+        ota::Data x;
+        x.len = ota::kPieceBytes;
+        for (uint32_t now = 0; now < 2 * ota::Device::kIdleMs; now += 10000, ++x.piece) {
+            CHECK((x.piece + 1u) * ota::kPieceBytes < fullPayload.size());
+            x.bytes = fullPayload.data() + x.piece * ota::kPieceBytes;
+            d.piece(x, trusted, now);
+            d.work();
+            d.tick(now);
+        }
+        CHECK((p.restarts + p.updateRestarts == 0) == trusted);
     }
 }
 
@@ -593,6 +614,7 @@ int main() {
     deltaPayload = load("delta.payload");
     testManifest();
     testUnpack();
+    testStrangersPieces();
     testProto();
     testUpdate(fullManifest, fullPayload, 0);
     testUpdate(fullManifest, fullPayload, 20);

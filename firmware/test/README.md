@@ -27,7 +27,7 @@ it on every push.
 | `test_gate_link.cpp` | the gate link: polls, pass acks and resends, commands once (`gate_link.cpp`) |
 | `test_seal.cpp` | the tags on a pair's packets: sessions, repeated and changed packets (`seal.cpp`) |
 | `test_pairing.cpp` | the key exchange, with packets lost, changed and somebody in between (`pairing.cpp`) |
-| `test_keeper.cpp` | what a timer hears unpaired, paired, opened and with a damaged record; random numbers; a POST's origin (`keeper.cpp`, `pair_record.cpp`, `rng.cpp`, `origin.h`) |
+| `test_keeper.cpp` | what a timer hears unpaired, paired and with a damaged record, when it can be paired, and how a pair ends; random numbers; a POST's origin (`keeper.cpp`, `pair_record.cpp`, `rng.cpp`, `origin.h`) |
 | `test_gps.cpp` | NMEA parsing, the timer clock against the time pulse, UBX frames and the receiver setup (`gps_nmea.cpp`, `gps_ubx.cpp`) |
 | `test_power.cpp` | charger readings and the low-battery cut-off (`power_logic.cpp`) |
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |

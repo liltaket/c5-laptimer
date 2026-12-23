@@ -66,6 +66,7 @@
 #include "restart.h"
 #include "saving.h"
 #include "sx1281.h"
+#include "third_party/monocypher/monocypher.h"
 #include "timing.h"
 
 namespace lora {
@@ -156,6 +157,8 @@ ota::Device* device;
 // Who may talk to this timer. Of the LoRa task; others take the lock.
 pairing::Keeper* keeper;
 bool forgetAsked;   // by its base station: once the reply is out
+pairing::Plug plug;
+constexpr uint32_t kPlugMs = 500;
 bool updateMode;
 constexpr uint32_t kWorkerStack = 6144;   // the inflater, SHA-512 and esp_ota_write
 float noiseSum;
@@ -270,6 +273,16 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         if (race::active() || keeper->is() != pairing::Keeper::Is::Paired) return false;
         forgetAsked = true;
         break;
+    case gate::kCmdUnlock:
+        keeper->unlock(nowMs());
+        break;
+    case gate::kCmdOwner: {
+        char name[pairing::kOwnerBytes + 1] = "";
+        if (q.argLen <= pairing::kOwnerBytes) memcpy(name, q.args, q.argLen);
+        if (q.argLen > pairing::kOwnerBytes || !pairing::goodName(name)) why = Refusal::BadArgs;
+        else if (!keeper->setOwner(name)) why = Refusal::Failed;
+        break;
+    }
     case gate::kCmdRestart:
         if (unsentPasses()) why = Refusal::PassesWaiting;
         else if (c5lt::restartSoon())
@@ -464,9 +477,12 @@ bool update(const lorapkt::Packet& d) {
     ota::Data piece;
     uint16_t net, boot;
     bool due;
+    // A paired timer's pieces have no tag (seal.h), so anybody can send one:
+    // it gets no ack, and the update does not wait longer for it.
+    const bool trusted = keeper->is() != pairing::Keeper::Is::Paired;
     if (ota::decodeData(d, piece)) {
         if (piece.net != station->net() || piece.boot != station->boot()) return true;
-        due = device->piece(piece, nowMs());
+        due = device->piece(piece, trusted, nowMs()) && trusted;
     } else if (ota::decodeAckReq(d, &net, &boot)) {
         if (net != station->net() || boot != station->boot()) return true;
         device->ackRequested(nowMs());
@@ -501,16 +517,31 @@ void followUpdate() {
 pairing::No against() {
     if (updateMode || device->onTrial()) return pairing::No::Trial;
     if (race::active()) return pairing::No::Round;
+    return plug == pairing::Plug::None ? pairing::No::Dark : pairing::No::None;   // the lights have no power then
+}
+
+// Where the power comes from, read now and then.
+void followPower() {
+    static uint32_t atMs = 0 - kPlugMs;
+    if (nowMs() - atMs < kPlugMs) return;
+    atMs = nowMs();
     hw::Power p;
     power::snapshot(p);
-    return p.source == hw::Source::Battery ? pairing::No::Battery : pairing::No::None;
+    plug = p.source == hw::Source::Battery ? pairing::Plug::None
+           : p.source == hw::Source::Usb   ? pairing::Plug::Usb
+           : p.source == hw::Source::Poe   ? pairing::Plug::Other
+                                           : pairing::Plug::Unknown;
+    const pairing::Keeper::Is was = keeper->is();
+    keeper->plug(plug, nowMs());
+    if (keeper->is() != was) ESP_LOGW(kTag, "the pair is forgotten: the USB plug in, out and in");
 }
 
 // An answer of pairing that is due, and the channel this timer belongs on.
 void followPairing() {
+    followPower();
     if (forgetAsked) {
         forgetAsked = false;
-        if (!keeper->forget()) ESP_LOGE(kTag, "the pair could not be forgotten");
+        if (!keeper->forget(nowMs())) ESP_LOGE(kTag, "the pair could not be forgotten");
     }
     if (!radio.ready()) return;
 #if C5LT_LORA_TX
@@ -519,7 +550,7 @@ void followPairing() {
     if (n) send(out, n);
 #endif
     if (keeper->waits() || !radio.ready()) return;
-    const uint32_t khz = pairing::khz(keeper->channel(updateMode || device->onTrial(), nowMs()));
+    const uint32_t khz = pairing::khz(keeper->channel(updateMode || device->onTrial()));
     if (khz == radio.khz()) return;
     ESP_LOGW(kTag, "now at %lu kHz", (unsigned long)khz);
     radio.setKhz(khz);
@@ -538,7 +569,7 @@ void receive() {
         shown.haveRssi = true;
         uint8_t plain[sx::kMaxPayload];
         size_t n;
-        const pairing::Keeper::Got what = keeper->open(p.data, p.len, plain, &n, against(), nowMs());
+        const pairing::Keeper::Got what = keeper->open(p.data, p.len, plain, &n, against(), updateMode, nowMs());
 #if C5LT_LORA_TX
         if (what == pairing::Keeper::Got::Send) {
             send(plain, n);
@@ -650,9 +681,12 @@ bool setUp() {
         return false;
     }
     uint8_t record[pairing::kRecordBytes];
-    kept->begin(record, store.load(record));
-    memset(record, 0, sizeof record);
-    if (kept->is() == pairing::Keeper::Is::Damaged) ESP_LOGE(kTag, "the stored pair cannot be read: closed until opened on the timer's page");
+    char owner[pairing::kOwnerBytes + 1];
+    const size_t size = store.load(record);
+    store.loadOwner(owner);
+    kept->begin(record, size, owner, pairesp::poweredOn());
+    crypto_wipe(record, sizeof record);
+    if (kept->is() == pairing::Keeper::Is::Damaged) ESP_LOGE(kTag, "the stored pair cannot be read: closed until it is forgotten on the timer's page");
     keeper = kept;
     hal.buf = (uint8_t*)heap_caps_aligned_alloc(4, kRxOffset + kXfer, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!lock || !hal.buf) {
@@ -743,26 +777,36 @@ bool paired(Paired& out) {
     out.look = keeper->look(nowMs());
     out.row = keeper->row();
     out.id = keeper->id();
+    snprintf(out.owner, sizeof out.owner, "%s", keeper->owner());
     out.openLeftMs = keeper->openLeftMs(nowMs());
+    out.unlockedLeftMs = keeper->unlockedLeftMs(nowMs());
+    out.rowLeftMs = keeper->rowLeftMs(nowMs());
     out.khz = radio.khz();
     xSemaphoreGive(lock);
     return true;
 }
 
-const char* allowPairing(bool on) {
-    if (!lock || !keeper) return "LoRa not running";
-    if (on && race::active()) return "a round is on";
+const char* cableMayNot() {
+    if (!lock || !keeper) {
+        // Safe mode, which a power cut early in a start brings about: the
+        // owner cannot unlock it then, and it lasts a while only.
+        uint8_t record[pairing::kRecordBytes];
+        const bool owned = pairesp::Store().load(record);
+        crypto_wipe(record, sizeof record);
+        return owned ? "this timer has an owner, who cannot unlock it while its LoRa is off" : nullptr;
+    }
     xSemaphoreTake(lock, portMAX_DELAY);
-    keeper->allow(on, nowMs());
+    const bool may = keeper->cableMay(nowMs());
     xSemaphoreGive(lock);
-    return nullptr;
+    return may ? nullptr : "this timer has an owner: unlock it on their base station's page first";
 }
 
 const char* forgetPair() {
     if (!lock || !keeper) return "LoRa not running";
     if (race::active()) return "a round is on";
+    if (const char* why = cableMayNot()) return why;
     xSemaphoreTake(lock, portMAX_DELAY);
-    const bool ok = keeper->forget();
+    const bool ok = keeper->forget(nowMs());
     xSemaphoreGive(lock);
     return ok ? nullptr : "the storage does not take it";
 }

@@ -634,9 +634,9 @@ bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
             if ((int16_t)(first_ - 1 - confirmed_) > 0) confirmed_ = (uint16_t)(first_ - 1);
         }
     }
-    // A start sent before this boot was heard is not for it: a base station
-    // that still wants it sends it again, now naming this boot.
-    if (p.cmd == kCmdRaceStart && p.boot && p.boot != boot_) return false;
+    // A start or a restart sent before this boot was heard is not for it: a
+    // base station that still wants it sends it again, now naming this boot.
+    if ((p.cmd == kCmdRaceStart || p.cmd == kCmdRestart) && p.boot && p.boot != boot_) return false;
     return p.cmd != kCmdNone && p.cmdSeq != 0 && p.cmdSeq != cmdAck_;
 }
 

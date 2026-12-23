@@ -140,7 +140,9 @@ enum Cmd : uint8_t {
     kCmdFind = 16,       // 1 starts the search for a channel, 0 ends it (channel_finder.h); refused during a race
     kCmdGetFind = 17,    // the reply is kTypeGateFind, after waiting passes
     kCmdUnpair = 18,     // forget the pair once this is answered (keeper.h); not done, so asked again, during a round
-    kCmdLast = kCmdUnpair,
+    kCmdUnlock = 19,     // for a while somebody with a cable may forget the pair and install firmware (keeper.h)
+    kCmdOwner = 20,      // the owner's name (0 to pairing::kOwnerBytes bytes); saved
+    kCmdLast = kCmdOwner,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state

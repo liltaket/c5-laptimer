@@ -19,12 +19,14 @@
 //   kTypeHelloBack  timer -> base: the same from the timer; the tag covers
 //                   the base station's random bytes as well
 //   kTypeHelloAsk   timer -> base: net (2), tag (8), which covers the tag of
-//                   the poll it answers: a timer that has started and holds
-//                   no session cannot open it
+//                   the poll it answers: a timer without a session cannot
+//                   open it
 //
 // The base station starts a session when it starts, when the timer asks,
 // after long silence, and well before the counter runs out. The timer keeps the old one until the first
 // good packet of the new, so a hello replayed by somebody changes nothing.
+// It ends the session after some silence (keeper.h): a command it missed,
+// recorded by somebody, must not come in much later.
 //
 // The counter only goes up. A reply carries the counter of the poll it
 // answers, and only the reply to the last poll is taken, once. The acks of
@@ -57,7 +59,7 @@ struct Pair {
     uint8_t key[kKeyBytes] = {};
 };
 
-// Fills out with n random bytes nobody can guess.
+// Fills out with n random bytes nobody can guess, or does not return.
 using Random = void (*)(uint8_t* out, size_t n);
 
 // One session's keys.
@@ -65,6 +67,12 @@ struct Session {
     bool on = false;
     uint8_t down[kKeyBytes], up[kKeyBytes];   // base -> timer, timer -> base
 };
+
+// Whether packets of this type have a tag.
+bool tagged(uint8_t type);
+// Key material from a secret and what goes with it (HKDF, SHA-512).
+void derive(uint8_t* out, size_t n, const uint8_t* secret, size_t secretBytes, const uint8_t* salt, size_t saltBytes,
+            const char* info);
 
 // Both ends: the packets as the link code has them (in, version
 // lorapkt::kVersion) to and from the air's. out has room for
@@ -107,6 +115,9 @@ public:
     void pair(const Pair& p, Random random);
     void unpair();
     bool paired() const { return paired_; }
+    bool inSession() const { return session_.on; }
+    // Nothing more is taken in the session there is; the base station is asked for another.
+    void endSession();
     enum class Got : uint8_t { Nothing, Packet, Answer };
     // Packet: one from the base station, its size in *m. Answer: out holds
     // what to send back as it is (*m bytes): to a hello, or asking for one.

@@ -264,7 +264,7 @@ static void twoSets(bool otherPaired, bool busy) {
     for (auto& d : theirs.done) CHECK(d.first > 100 && d.second == 1);
     for (auto& g : a.got) CHECK(g.first <= 1020 && g.second == 1);
     for (auto& g : b.got) CHECK(g.first >= 5001 && g.second == 1);
-    if (otherPaired) CHECK(mine.done.size() == 20 && theirs.done.size() == 20 && a.got.size() == 20 && b.got.size() == 20);
+    CHECK(mine.done.size() == 20 && theirs.done.size() == 20 && a.got.size() == 20 && b.got.size() == 20);
     printf("  beside a set that is %s, %s: carried out %zu and %zu of 20, both passes within %lu ms, an answer every %lu and %lu ms\n",
            otherPaired ? "paired" : "not paired", busy ? "both in a race" : "both idle", mine.done.size(), theirs.done.size(),
            worst, ms / (n[0] + 1), ms / (n[1] + 1));
@@ -305,6 +305,54 @@ static void restarts() {
     }
     printf("  found again within %lu ms of the timer's start, %lu of the base station's\n", (unsigned long)worst,
            (unsigned long)worstBase);
+}
+
+// The timer starts again with a command under way: carried out once, or not
+// at all and said so.
+static void commandAcrossStart() {
+    int not_ = 0;
+    for (int i = 0; i < 200; ++i) {
+        const seal::Pair p = newPair();
+        Timer t(600, &p);
+        World w;
+        Set& s = w.add(&t, &p);
+        w.lossPct = i % 2 * 10;
+        CHECK(w.linked(0, 60000));
+        if (i % 4 > 1) t.state.race = gate::kRaceRunning;
+        w.run(4000 + rnd() % 2500);
+        const unsigned failed = s.link.failedCommands();
+        t.start(w.now);
+        t.deafUntil = w.now + 1500;
+        w.run(rnd() % 2000);
+        s.command(1, w.now);
+        w.run(20000);
+        CHECK(t.done[1] <= 1 && (t.done[1] == 1 || s.link.failedCommands() == failed + 1));
+        not_ += !t.done[1];
+    }
+    printf("  a start of the timer with a command under way: %d of 200 not carried out, and said so\n", not_);
+}
+
+// Paired with another timer: nothing waiting for the one before reaches it,
+// and what somebody else had of its passes is not called lost.
+static void anotherTimer() {
+    const seal::Pair p = newPair();
+    Timer old(700, nullptr), mine(900, &p);
+    World w;
+    Set& s = w.add(&old, nullptr);
+    CHECK(w.linked(0));
+    w.run(3000);
+    for (uint32_t i = 1; i <= 3; ++i) mine.station->addPass(0, 1000 * i, 900);
+    gate::Poll taken;   // by another base station
+    taken.net = gate::kDefaultNet, taken.boot = mine.boot, taken.ack = 3;
+    mine.station->accept(taken);
+    mine.station->addPass(0, 4000, 900);
+    old.deafUntil = ~0u;
+    s.command(9, w.now);
+    s.timer = &mine;
+    s.link.pair(p, random);
+    CHECK(s.link.failedCommands() == 1 && !s.link.boot());
+    w.run(9000);
+    CHECK(s.link.boot() == mine.boot && mine.done.empty() && !s.link.lostPasses() && s.got.count(4000));
 }
 
 // Another base station had the timer meanwhile, without a restart of it:
@@ -349,6 +397,8 @@ int main() {
     poorLink(25, 0);
     for (bool busy : {false, true}) twoSets(true, busy), twoSets(false, busy);
     restarts();
+    commandAcrossStart();
+    anotherTimer();
     numberMovedOn();
     printf("test_paired_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

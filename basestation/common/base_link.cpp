@@ -71,13 +71,27 @@ void Link::setModulation(const air::Modulation& m) {
 
 void Link::pair(const seal::Pair& p, seal::Random random) {
     seal_.pair(p, random);
-    silent_ = 0;
-    if (cmdCount_) cmds_[0].seq = 0;   // numbered anew: the timer may have had another base station
+    forgetTimer();
     setModulation(mod_);   // the replies are longer
+}
+
+// As a base station that has just started: it may be another timer. What
+// waited for the one before is not for this one.
+void Link::forgetTimer() {
+    while (cmdCount_) {
+        if (cmds_[0].page) commandFailed(kindOf(cmds_[0].cmd, cmds_[0].args), gate::Refusal::None);
+        popCommand();
+    }
+    passesFromStart();
+    boot_ = 0;
+    haveStatus_ = haveOffset_ = false;
+    awaiting_ = makeRoom_ = haveOthers_ = false;
+    silent_ = apartMs_ = holdMs_ = 0;
 }
 
 void Link::unpair() {
     seal_.unpair();
+    forgetTimer();
     resync_ = helloNow_ = false;
     setModulation(mod_);
 }
@@ -85,7 +99,7 @@ void Link::unpair() {
 // Another set's packet, or noise. The type stands open in every version.
 void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
     ++foreign_;
-    if (!paired() || n < lorapkt::kHeader || data[0] != lorapkt::kMagic) return;
+    if (n < lorapkt::kHeader || data[0] != lorapkt::kMagic || (!paired() && data[1] != seal::kVersion)) return;
     haveOthers_ = true;
     othersMs_ = nowMs;
     const bool asks = data[2] == lorapkt::kTypeGatePoll || data[2] == lorapkt::kTypeHello;
@@ -132,11 +146,9 @@ void Link::lostPoll(uint32_t nowMs) {
     awaiting_ = false;
     endMs_ = nowMs;
     ++silent_;
-    if (paired()) {
-        makeRoom_ = true;
-        const unsigned times = !othersThere(nowMs) ? silent_ > 1 : silent_ < kCollidedPolls ? silent_ : kCollidedPolls;
-        apartMs_ = searchAgain(nowMs) ? kListenMs + random() % kApartMs : times ? random() % (kCollidedMs * times) : 0;
-    }
+    makeRoom_ = true;
+    const unsigned times = !othersThere(nowMs) ? silent_ > 1 : silent_ < kCollidedPolls ? silent_ : kCollidedPolls;
+    apartMs_ = searchAgain(nowMs) ? kListenMs + random() % kApartMs : times ? random() % (kCollidedMs * times) : 0;
     ++lost_;
     lossBits_ = (lossBits_ << 1) | 1;
     if (lossSeen_ < 32) ++lossSeen_;
@@ -173,6 +185,8 @@ const char* pageCommand(unsigned c) {
     case gate::kCmdRestart: return "the restart";
     case gate::kCmdFind: return "the search for a channel";
     case gate::kCmdUnpair: return "forgetting the pair";
+    case gate::kCmdUnlock: return "unlocking it";
+    case gate::kCmdOwner: return "the owner's name";
     default: return "a command";
     }
 }
@@ -479,20 +493,20 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     size_t m;
     if (paired()) {
         const seal::Base::Got got = seal_.open(data, n, plain, &m);
-        if (got == seal::Base::Got::Session) {   // the first poll in it goes now
+        if (got == seal::Base::Got::Session) {   // the timer answered the hello
             awaiting_ = false;
             endMs_ = nowMs;
             silent_ = 0;
             // After a moment's silence the numbers go on: nobody else can have
-            // had the timer, and one that started again has a new boot number.
-            resync_ = !replies_ || nowMs - lastReplyMs_ >= kCmdExpireMs;
+            // had the timer. One that started again has asked for this.
+            resync_ |= !replies_ || nowMs - lastReplyMs_ >= kCmdExpireMs;
             return;
         }
         if (got == seal::Base::Got::Ask) {   // it started again: a hello now
             awaiting_ = false;
             endMs_ = nowMs;
             silent_ = 0;
-            helloNow_ = true;
+            helloNow_ = resync_ = true;   // its last command number may be another
             return;
         }
         if (got != seal::Base::Got::Packet) return hearOthers(data, n, nowMs);
@@ -553,6 +567,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         unsigned kept = 0;
         for (unsigned i = 0; i < cmdCount_; ++i) {
+            if (passesFrom1_ && cmds_[i].cmd == gate::kCmdRestart) continue;   // it has: not again
             if (cmds_[i].thisBoot) {
                 commandFailed(kindOf(cmds_[i].cmd, cmds_[i].args), gate::Refusal::None);
                 continue;

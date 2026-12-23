@@ -69,7 +69,9 @@ public:
     void command(uint8_t cmd, const uint8_t* args, size_t n, uint32_t nowMs);
     Info info() const;
     // A piece for this timer: true if an ack is due now.
-    bool piece(const Data& d, uint32_t nowMs);
+    // trusted: only this timer's base station can have sent it, so the update
+    // goes on waiting for more.
+    bool piece(const Data& d, bool trusted, uint32_t nowMs);
     void ackRequested(uint32_t nowMs) { heard(nowMs, true); }
     Ack ack(uint16_t net, uint16_t boot) const;
     // The modulation for the radio now: true and m while fast.

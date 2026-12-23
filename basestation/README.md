@@ -94,24 +94,38 @@ A timer fresh from the bench answers every base station, and anyone near can
 start its races. Paired, it hears one base station only, and that one only
 this timer.
 
-- `POST /api/pair do=find` lists the timers near. `do=blink&id=` shows four
-  colours on that timer's ring and in `GET /api/pair`. If they are the same,
-  `do=add` within 20 s makes the two a pair. Somebody in between would show
-  as other colours (all but about 1 time in 150, once per try).
-- Both keep a key (`../firmware/src/pairing.h`: X25519). Every packet has a
-  tag made with it (`../firmware/src/seal.h`), so nobody else can send a
-  command, change one or repeat an old one. The packets are not secret: laps
-  and settings can be read by whoever listens. Pieces of an update have no
-  tag, as the image itself is signed. The key is in no log and no answer.
-- A pair moves to the quietest of 2481.4, 2482.6 and 2483.2 MHz, chosen once.
-  Unpaired timers, pairing and updates use 2482.0 MHz. Two pairs on the same
-  channel take turns.
+- **Pairing.** Plug the timer's cable in: it can be paired for the next ten
+  minutes. `POST /api/pair do=find` lists the timers near, for 30 s.
+  `do=blink&id=` picks four colours (red, yellow, blue, white), shown in
+  `GET /api/pair` and on that timer's ring. If they are the same, `do=add`
+  within 20 s makes the two a pair. Somebody in between would show as other
+  colours, all but 1 time in 256.
+- **The key.** Both ends make it together (`../firmware/src/pairing.h`:
+  X25519), and it is in no log and no answer. Every packet has a tag made with
+  it (`../firmware/src/seal.h`), so nobody else can send a command, change one
+  or repeat an old one. The packets are not secret: laps and settings can be
+  read by whoever listens. Pieces of an update have no tag, as the image
+  itself is signed.
+- **Channels.** A pair moves to the quietest of 2481.4, 2482.6 and
+  2483.2 MHz, chosen once. Unpaired timers, pairing and updates use
+  2482.0 MHz. Two sets on one channel take turns, and more than two share it
+  badly. A base station with firmware from before pairing takes no turns.
+- **The owner's name.** `do=owner&name=` gives the timer a name of up to 24
+  bytes, "" for none. It is sent openly: whoever searches sees whose timer it is.
+- **A timer with an owner stays theirs.** Nobody else can add it. Its own page
+  forgets the pair, and takes new firmware over the network, only for ten
+  minutes after `do=unlock` here.
 - `do=forget` ends the pair at both ends. `alone=1` ends it here only, for a
   timer that is gone.
-- A paired timer is taken over only after `do=open` on its own page
-  (`/api/pair` there), for two minutes. That needs its cable.
+- **A base station that is gone.** With a battery in the timer, put its USB
+  plug in, out and in again within 20 s: it forgets the pair. The plug is
+  inside the case.
+- **Add without an answer.** The base station keeps the key as `pending`,
+  since the timer may have stored it. `do=add` tries again, and
+  `do=cancel&alone=1` gives it up.
 - No pairing during a round, during an update or while a new image is on
-  trial, nor while the timer runs on its battery.
+  trial, nor while the timer runs on its battery. A timer whose base station
+  polls it without pause may not be found by another one.
 
 Tested on a PC with the code of both ends, not on the hardware yet.
 

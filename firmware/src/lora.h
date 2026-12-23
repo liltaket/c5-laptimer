@@ -32,12 +32,16 @@ struct Paired {
     pairing::Keeper::Is is = pairing::Keeper::Is::Unpaired;
     pairing::Keeper::Look look = pairing::Keeper::Look::None;
     pairing::Row row;         // with Look::Row
-    uint32_t id = 0, openLeftMs = 0, khz = 0;   // khz: where the radio is
+    char owner[pairing::kOwnerBytes + 1] = "";
+    uint32_t id = 0, khz = 0;   // khz: where the radio is
+    uint32_t openLeftMs = 0, unlockedLeftMs = 0, rowLeftMs = 0;
 };
 // False, and out as it starts, while the radio's task is not up.
 bool paired(Paired& out);
+// Null, or why somebody with a cable may not install firmware now: the timer
+// is somebody's (keeper.h).
+const char* cableMayNot();
 // From the timer's own page. Null, or why not.
-const char* allowPairing(bool on);
 const char* forgetPair();
 
 struct TxTest {

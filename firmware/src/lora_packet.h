@@ -52,6 +52,7 @@ enum Type : uint8_t {
     kTypePairAdd = 0x46,
     kTypePairDone = 0x47,
     kTypePairNo = 0x48,
+    kTypePairCancel = 0x49,
 };
 
 struct Packet {

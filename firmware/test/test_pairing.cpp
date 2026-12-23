@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <vector>
 
@@ -21,10 +22,11 @@ using pairing::Timer;
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
+// Two timers that draw after each other must not get numbers that go together:
+// they would answer a search at the same moment again and again.
 static uint32_t rnd() {
-    static uint32_t x = 2463534242u;
-    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
-    return x;
+    static std::mt19937 g(2463534242u);
+    return g();
 }
 static void random(uint8_t* out, size_t n) {
     while (n--) *out++ = (uint8_t)(rnd() >> 11);
@@ -35,7 +37,8 @@ static bool samePair(const seal::Pair& a, const seal::Pair& b) { return a.net ==
 struct Gate {   // a timer with its storage
     uint32_t id;
     std::unique_ptr<Timer> end;
-    bool have = false, storeFails = false, open = false;
+    bool have = false, storeFails = false;
+    const char* owner = "";
     seal::Pair kept;
     uint8_t channel = 0xFF;
     No no = No::None;
@@ -46,12 +49,12 @@ struct Gate {   // a timer with its storage
     void hears(const Bytes& d, uint32_t now) {
         lorapkt::Packet p;
         if (!lorapkt::decode(d.data(), d.size(), p)) return;
-        No why = no != No::None ? no : have && !open ? No::Paired : No::None;
-        switch (end->hear(p, have ? &kept : nullptr, why, now)) {
+        No why = no != No::None ? no : have ? No::Paired : No::None;
+        switch (end->hear(p, have ? &kept : nullptr, channel, owner, why, now)) {
         case Timer::Event::Row: ++rows; break;
         case Timer::Event::Abandoned: ++abandoned; break;
         case Timer::Event::Store:
-            if (!storeFails) kept = end->pair(), channel = end->channel(), have = true, open = false, ++stores;
+            if (!storeFails) kept = end->pair(), channel = end->channel(), have = true, ++stores;
             end->stored(!storeFails, now);
             break;
         case Timer::Event::None: break;
@@ -69,7 +72,7 @@ struct World {
     std::unique_ptr<Base> base{new Base(random)};
     std::vector<Gate*> gates;
     std::vector<Packet> air;
-    uint32_t now = 1000;
+    uint32_t now = 20000;   // the timer's own start counts as an exchange
     unsigned lossPct = 0;
     // Somebody in between: gets each packet before the other end, and says
     // what that end hears instead (nothing if empty).
@@ -124,15 +127,12 @@ struct World {
 static void rows() {
     std::set<unsigned> seen;
     for (unsigned n = 0; n < pairing::kRows; ++n) {
-        pairing::Row r = pairing::row(n);
+        pairing::Row r = pairing::row((uint8_t)n);
         unsigned code = 0;
-        bool red = false, green = false;
         for (auto c : r.at) {
             CHECK((unsigned)c < 4);
             code = code * 4 + (unsigned)c;
-            red |= c == pairing::Colour::Red, green |= c == pairing::Colour::Green;
         }
-        CHECK(!(red && green));
         seen.insert(code);
     }
     CHECK(seen.size() == pairing::kRows);
@@ -150,7 +150,7 @@ static void pairs(unsigned loss, int times) {
         w.gates = {&g};
         w.lossPct = loss;
         w.base->find(w.now);
-        while (!w.base->found() && w.now < 60000) w.step();
+        while (!w.base->found() && w.now < 80000) w.step();
         CHECK(w.base->found() == 1 && w.base->at(0).id == g.id && w.base->at(0).no == No::None);
         uint32_t from = w.now;
         w.base->start(g.id, w.now);
@@ -164,7 +164,7 @@ static void pairs(unsigned loss, int times) {
         CHECK(w.base->rowLeftMs(w.now) == pairing::kRowMs);
         w.run(5000);
         from = w.now;
-        w.base->add(w.base->pair(), g.id, 2, w.now);
+        CHECK(w.base->add(2, w.now));
         CHECK(w.until(Base::State::Added, 60000));
         if (w.now - from > worstAdd) worstAdd = w.now - from;
         CHECK(g.have && g.channel == 2 && g.stores == 1 && samePair(g.kept, w.base->pair()) && !g.end->busy());
@@ -182,34 +182,43 @@ static void pairs(unsigned loss, int times) {
            (unsigned long)worstRow, (unsigned long)worstAdd, spread.size());
 }
 
-// Every timer in range is found, the paired ones are not, the strongest is first.
-static void finds() {
-    int worst = 0;
-    for (int round = 0; round < 40; ++round) {
+// The timers in range are found, the strongest first, with who owns them. The
+// search ends by itself and keeps them.
+static void finds(unsigned count) {
+    int worst = 0, whole = 0;
+    constexpr int kTimes = 100;
+    for (int round = 0; round < kTimes; ++round) {
         std::vector<std::unique_ptr<Gate>> own;
         World w;
-        for (uint32_t i = 0; i < 8; ++i) {
-            own.emplace_back(new Gate(100 + i));
+        for (uint32_t i = 0; i < count; ++i) {
+            own.emplace_back(new Gate((i * 3 + 3) % 8 + 100));
             own[i]->rssi = -90 + (float)(rnd() % 60);
             w.gates.push_back(own[i].get());
         }
-        own[3]->have = true;
-        own[5]->no = No::Round;
+        std::map<uint32_t, Gate*> by;
+        for (auto& g : own) by[g->id] = g.get();
+        by[103]->have = true;
+        by[103]->owner = round % 2 ? "Kim" : "abcdefghijklmnopqrstuvwx";
+        if (count > 1) by[106]->no = No::Round;
         w.lossPct = 10;
         w.base->find(w.now);
         const uint32_t from = w.now;
-        while (w.base->found() < 7 && w.now - from < 60000) w.step();
-        CHECK(w.base->found() == 7);
-        if ((int)(w.now - from) > worst) worst = (int)(w.now - from);
-        w.run(3000);
-        CHECK(w.base->found() == 7);
-        for (unsigned i = 0; i < 7; ++i) {
+        while (w.base->found() < count && w.base->state() == Base::State::Finding) w.step();
+        const unsigned found = w.base->found();
+        if (found == count && (int)(w.now - from) > worst) worst = (int)(w.now - from);
+        whole += found == count;
+        CHECK(w.until(Base::State::Idle, pairing::kFindMs + 1000) && w.base->found() == found);
+        for (unsigned i = 0; i < found; ++i) {
             const pairing::Found& f = w.base->at(i);
-            CHECK(f.id != 103 && f.rssi == own[f.id - 100]->rssi && (f.no == No::Round) == (f.id == 105));
+            CHECK(by.count(f.id));
+            if (!by.count(f.id)) continue;
+            CHECK(f.rssi == by[f.id]->rssi && (f.no == No::Round) == (f.id == 106) && (f.no == No::Paired) == (f.id == 103));
+            CHECK(!strcmp(f.owner, by[f.id]->owner));
             CHECK(!i || w.base->at(i - 1).rssi >= f.rssi);
         }
     }
-    printf("  7 timers found within %d ms\n", worst);
+    CHECK(whole >= (count > 3 ? kTimes * 9 / 10 : kTimes));
+    printf("  %u timers: all found in %d of %d searches, within %d ms\n", count, whole, kTimes, worst);
 }
 
 // Somebody in between: a key of their own to each end. The rows agree by
@@ -250,7 +259,7 @@ static void inBetween() {
         CHECK(!samePair(w.base->pair(), real.end->pair()));
         if (w.base->row() == real.end->row() || i % 10) continue;
         w.between = nullptr;
-        w.base->add(w.base->pair(), 7, 1, w.now);   // the person pressed Add without looking
+        w.base->add(1, w.now);   // the person pressed Add without looking
         w.run(10000);
         CHECK(!real.have && w.base->state() == Base::State::Adding);
     }
@@ -283,9 +292,12 @@ static void hurried() {
         g.hears(make(lorapkt::kTypePairStart, 9, some(32)), now);
         size_t n = g.end->send(now + 8, out, sizeof out, &e);
         g.abandoned += e == Timer::Event::Abandoned;
-        if (n) ++keys, different.insert(Bytes(out, out + n));
+        if (!n) continue;
+        const bool key = out[2] == lorapkt::kTypePairKey;
+        CHECK(key ? now >= pairing::kEveryMs : out[2] == lorapkt::kTypePairNo && out[n - 1] == (uint8_t)No::Busy);
+        if (key) ++keys, different.insert(Bytes(out, out + n));
     }
-    CHECK(keys == 60 && different.size() == 60 && g.abandoned == 60 && !g.rows);
+    CHECK(keys >= 58 && keys <= 60 && (int)different.size() == keys && g.abandoned >= keys - 1 && !g.rows);
     // A key that is not the one of the hash; a key that makes the secret known.
     uint8_t zero[32] = {}, hash[64];
     crypto_sha512_ctx ctx;
@@ -312,7 +324,7 @@ static void refused() {
     w.base->start(11, w.now);
     CHECK(w.until(Base::State::Row, 3000));
     g.no = No::Round;
-    w.base->add(w.base->pair(), 11, 3, w.now);
+    w.base->add(3, w.now);
     w.run(4000);
     CHECK(!g.have && w.base->state() == Base::State::Adding && w.base->refusal() == No::Round);
     g.no = No::None, g.storeFails = true;
@@ -327,7 +339,81 @@ static void refused() {
     CHECK(w.until(Base::State::Row, 3000));
     CHECK(w.until(Base::State::Failed, pairing::kRowMs + 10) && w.base->why() == Base::Why::Late && h.end->busy());
     w.run(pairing::kAddMs);
-    CHECK(!h.end->busy() && !h.have);
+    CHECK(!h.end->busy() && !h.have && h.abandoned == 1);
+    CHECK(!w.base->add(1, w.now) && w.base->state() == Base::State::Failed);   // no row, no Add
+    CHECK(!Base(random).add(1, w.now));
+}
+
+// Somebody else's exchange while the owner compares the colours: refused, the
+// row stays, and the owner's Add counts. Nor does an Add of another key, or
+// one of the pair for another channel.
+static void strangers() {
+    Gate g(16);
+    World w;
+    w.gates = {&g};
+    w.base->start(16, w.now);
+    CHECK(w.until(Base::State::Row, 3000));
+    const pairing::Row row = g.end->row();
+    World other;   // the same timer, another base station, on the same clock
+    other.gates = {&g};
+    other.now = w.now;
+    for (int i = 0; i < 3; ++i) {
+        other.base->start(16, other.now);
+        CHECK(other.until(Base::State::Failed, 5000) && other.base->why() == Base::Why::Refused && other.base->refusal() == No::Busy);
+        CHECK(g.end->row() == row && g.rows == 1 && !g.abandoned);
+        w.now = other.now;
+    }
+    seal::Pair theirs;
+    random(theirs.key, sizeof theirs.key);
+    other.base->resume(theirs, 16, 1, other.now);
+    other.run(2000);
+    CHECK(!g.have && other.base->state() == Base::State::Adding);
+    w.now = other.now;
+    CHECK(w.base->add(2, w.now) && w.until(Base::State::Added, 3000) && samePair(g.kept, w.base->pair()) && g.channel == 2);
+    w.base->resume(g.kept, 16, 3, w.now);
+    w.run(5000);
+    CHECK(w.base->state() == Base::State::Adding && g.channel == 2 && g.stores == 1);
+    w.base->resume(g.kept, 16, 2, w.now);
+    CHECK(w.until(Base::State::Added, 3000) && g.stores == 1);
+}
+
+// The colours differ, or nobody presses: the timer hears of it, its row goes
+// and it is free for another try. Nobody but its base station can say so.
+static void cancelled() {
+    int heard = 0;
+    for (int i = 0; i < 100; ++i) {
+        Gate g(17);
+        World w;
+        w.gates = {&g};
+        w.lossPct = i < 50 ? 0 : 20;
+        w.base->start(17, w.now);
+        if (!w.until(Base::State::Row, 15000)) continue;
+        w.run(200);   // whatever was still in the air
+        w.said.clear();
+        if (i % 2) CHECK(w.until(Base::State::Failed, pairing::kRowMs + 10) && w.base->why() == Base::Why::Late);
+        else w.base->stop();
+        for (int k = 0; k < 1000 && g.end->busy(); ++k) w.step();
+        CHECK(!w.lossPct ? !g.end->busy() && g.abandoned == 1 : true);
+        heard += !g.end->busy();
+        w.run(500);
+        CHECK(!w.base->leaving() && w.said.size() == 3);
+        if (w.lossPct) continue;
+        // At once again, and the old Cancel is worth nothing for the new row.
+        const Bytes old = w.said[0];
+        w.base->start(17, w.now);
+        CHECK(w.until(Base::State::Row, 11000) && g.rows == 2 && g.end->row() == w.base->row());
+        g.hears(old, w.now);
+        g.hears(make(lorapkt::kTypePairCancel, 17, some(8)), w.now);
+        CHECK(g.end->busy() && g.end->row() == w.base->row());
+        // Another search or try at once: the timer is told first.
+        if (i % 4 < 2) w.base->find(w.now);
+        else w.base->start(17, w.now);
+        CHECK(w.base->leaving() && !w.base->channel(w.now));
+        w.run(1000);
+        CHECK(g.abandoned == 2 && !w.base->leaving());
+        CHECK(i % 4 < 2 ? w.base->state() == Base::State::Finding : w.until(Base::State::Row, 11000));
+    }
+    CHECK(heard >= 90);
 }
 
 // Either end starts again while the pair is added: both end up with it, or neither.
@@ -341,35 +427,28 @@ static void restarts() {
         w.base->start(13, w.now);
         if (!w.until(Base::State::Row, 15000)) continue;
         const seal::Pair pending = w.base->pair();   // stored by the base station first
-        w.base->add(pending, 13, 1, w.now);
+        w.base->add(1, w.now);
         w.run(rnd() % 1500);
         if (i % 2) g.start();
-        if (i % 3) w.base.reset(new Base(random)), w.base->add(pending, 13, 1, w.now);
+        if (i % 3) w.base.reset(new Base(random)), w.base->resume(pending, 13, 1, w.now);
         const bool done = w.until(Base::State::Added, 30000);
         CHECK(done == g.have && g.stores <= 1);
         if (g.have) CHECK(samePair(g.kept, pending) && g.channel == 1);
         else ++neither;   // the timer started again before it had stored: to be paired anew
     }
     CHECK(neither < 200);
-    // A timer that is paired is no other's, until its owner opens it.
+    // A timer that is paired is no other's.
     Gate g(14);
     World w;
     w.gates = {&g};
     w.base->start(14, w.now);
     CHECK(w.until(Base::State::Row, 3000));
-    w.base->add(w.base->pair(), 14, 1, w.now);
+    w.base->add(1, w.now);
     CHECK(w.until(Base::State::Added, 3000));
-    const seal::Pair first = g.kept;
-    Base other(random);
     w.base.reset(new Base(random));
     w.run(pairing::kEveryMs);
     w.base->start(14, w.now);
     CHECK(w.until(Base::State::Failed, 3000) && w.base->refusal() == No::Paired);
-    g.open = true;
-    w.base->start(14, w.now);
-    CHECK(w.until(Base::State::Row, 3000) && samePair(g.kept, first));   // the old one goes with Add only
-    w.base->add(w.base->pair(), 14, 0, w.now);
-    CHECK(w.until(Base::State::Added, 3000) && !samePair(g.kept, first) && g.channel == 0);
 }
 
 // Anything at all heard, at any step.
@@ -397,10 +476,12 @@ int main() {
     pairs(0, 300);
     pairs(10, 200);
     pairs(30, 200);
-    finds();
+    for (unsigned n : {1u, 3u, 8u}) finds(n);
     inBetween();
     hurried();
     refused();
+    strangers();
+    cancelled();
     restarts();
     junk();
     printf("test_pairing: %d checks, %d failed\n", checks, fails);

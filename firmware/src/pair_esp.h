@@ -20,9 +20,15 @@ public:
     // Its size; 0: there is none. One that cannot be read counts as damaged,
     // size 1: a timer does not open because its storage failed.
     size_t load(uint8_t (&record)[pairing::kRecordBytes]);
+    // The owner's name, or "".
+    void loadOwner(char (&name)[pairing::kOwnerBytes + 1]);
     bool save(const uint8_t* record, size_t n) override;
+    bool saveOwner(const char* name) override;
     bool erase() override;
 };
+
+// The power came on, and not only the program started again.
+bool poweredOn();
 
 // The settings were erased at some start, a pair with them, and none has
 // been stored since (storage.cpp sets it).

@@ -103,16 +103,17 @@ constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this i
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
 constexpr unsigned kSilentPolls = 8;     // so many lost in a row: say hello (a timer that started again asks for it)
-// Another set on the same channel (only a paired link looks): the two take
-// turns. A poll heard keeps this one quiet until its reply is over; then this
+// Another set on the same channel: the two take turns. An unpaired one minds
+// the paired only: the packets of the unpaired could be its own timer's. A poll heard keeps this one quiet until its reply is over; then this
 // one goes, within kApartMs, and leaves the other as much time to start after
 // its own. A poll lost may be a collision, so the next waits a random time,
 // or both would send at the same moment again and again, and after the next
 // reply there is room for another set to be heard. On a link that is just poor
 // both cost time: the wait only from the second in a row unless others are
-// there, the room once in kRoomMs. Another set holds a
-// poll up for kTurnMs at most: some air for one that never gets its turn,
-// beside one that knows no turns (an older one's).
+// there, the room once in kRoomMs. Another set holds a poll up for kTurnMs at
+// most: some air for one that never gets its turn, beside one that knows no
+// turns (an older one's). Two sets share a channel well; from three on some
+// wait long (simulated).
 constexpr uint32_t kOthersMs = 5000;      // heard this recently, they are still there
 constexpr uint32_t kRoomMs = 2000;
 constexpr uint32_t kApartMs = 60;
@@ -330,6 +331,7 @@ private:
     uint32_t random();
     bool olderDue(uint32_t nowMs) const;
     void passesFromStart();
+    void forgetTimer();
     void lostPoll(uint32_t nowMs);
     uint32_t latest(uint32_t nowMs) {
         if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) {

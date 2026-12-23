@@ -183,6 +183,15 @@ static void replayedHello() {
     Bytes last = closeAt(p.b, poll), ask3 = answer(again, last);
     CHECK(!asks(ask2) && asks(ask3) && !asks(ask3) && p.b.needsHello() && closeAt(p.b, poll).empty());
     CHECK(!answer(again, h1).empty() && openAt(again, old).empty() && openAt(again, lastDown).empty());
+    // An old hello said again does not keep it from asking.
+    seal::Base before{gate::kDefaultNet};
+    before.pair(pairOf(0x1234), rnd);
+    CHECK(begins(before, answer(p.t, hello(before))));
+    CHECK(answer(again, closeAt(before, poll)).size() == seal::kAskBytes);
+    // Nor does one that has ended its session take what it missed.
+    const Bytes missed = closeAt(before, poll);
+    p.t.endSession();
+    CHECK(openAt(p.t, missed).empty() && answer(p.t, missed).size() == seal::kAskBytes);
     // So does the base station: the answer to an old hello is not to its own.
     seal::Base anew{gate::kDefaultNet};
     anew.pair(pairOf(0x1234), rnd);

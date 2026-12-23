@@ -112,11 +112,14 @@ goggles::Goggles laps;
 base::Updater updater(station, ota::kPublicKey);
 Preferences prefs;
 // The pair, and the one a timer has not confirmed yet. Never in the log or an answer.
-constexpr char kPairKey[] = "pair", kPendingKey[] = "pairing";
+constexpr char kPairKey[] = "pair", kPendingKey[] = "pairing", kOwnerKey[] = "owner";
 struct KeepPairs : base::Pairs::Keep {
     bool save(base::Pairs::Slot slot, const uint8_t* record, size_t n) override {
         const char* key = slot == base::Pairs::Slot::Pair ? kPairKey : kPendingKey;
         return n ? prefs.putBytes(key, record, n) == n : !prefs.isKey(key) || prefs.remove(key);
+    }
+    bool saveOwner(const char* name) override {
+        return *name ? prefs.putString(kOwnerKey, name) == strlen(name) : !prefs.isKey(kOwnerKey) || prefs.remove(kOwnerKey);
     }
 } keepPairs;
 base::Pairs pairs(station, rng::fill, keepPairs);
@@ -677,7 +680,8 @@ void setup() {
     const size_t pairSize = prefs.isKey(kPairKey) ? prefs.getBytes(kPairKey, pair, sizeof pair) : 0;
     const size_t pendingSize = prefs.isKey(kPendingKey) ? prefs.getBytes(kPendingKey, pending, sizeof pending) : 0;
     // There, but not to be read: damaged, not unpaired.
-    pairs.begin(pair, prefs.isKey(kPairKey) && !pairSize ? 1 : pairSize, pending, pendingSize, millis());
+    pairs.begin(pair, prefs.isKey(kPairKey) && !pairSize ? 1 : pairSize, pending, pendingSize,
+                prefs.isKey(kOwnerKey) ? prefs.getString(kOwnerKey).c_str() : "", millis());
     crypto_wipe(pair, sizeof pair);
     crypto_wipe(pending, sizeof pending);
     lastStart::begin();

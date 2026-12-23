@@ -1328,6 +1328,19 @@ static void testRestartCommand() {
     a.api("POST", "/api/cmd", "cmd=restart");
     a.run(500);
     CHECK(has(a.api("GET", "/api/state", ""), "refused the restart: its firmware does not know the command"));
+
+    // It restarts and nobody hears it say so: once is enough.
+    t.knowsRestart = true;
+    a.loseDown = true;
+    a.api("POST", "/api/cmd", "cmd=restart");
+    a.run(500);
+    CHECK(t.restarts == 2);
+    Timer again(67);
+    a.timer = &again;
+    a.run(500);
+    a.loseDown = false;
+    a.run(3000);
+    CHECK(a.link.boot() == 67 && again.restarts == 0 && a.link.failedCommands() == 1);
 }
 
 // A LapRF client sets every seat at once over a link that loses a fifth of

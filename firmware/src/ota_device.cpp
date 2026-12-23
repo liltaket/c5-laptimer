@@ -131,7 +131,7 @@ Info Device::info() const {
     return i;
 }
 
-bool Device::piece(const Data& d, uint32_t nowMs) {
+bool Device::piece(const Data& d, bool trusted, uint32_t nowMs) {
     if (updateMode_) ++heardPieces_;
     State s = (State)state_.load();
     if (!updateMode_ || !ring_ || !between(s, State::Ready, State::Receiving)) return d.ackNow;
@@ -144,7 +144,7 @@ bool Device::piece(const Data& d, uint32_t nowMs) {
         memcpy(ring_ + slot * kPieceBytes, d.bytes, d.len);
         pieceOf_[slot] = d.piece;
         held_[slot].store(1);
-        heard(nowMs, true);   // only a new piece: a piece has no tag (seal.h), so anybody can repeat one
+        if (trusted) heard(nowMs, true);
         uint8_t ready = (uint8_t)State::Ready;
         state_.compare_exchange_strong(ready, (uint8_t)State::Receiving);
     }
