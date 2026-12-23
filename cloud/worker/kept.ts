@@ -5,6 +5,9 @@ import { ALARM_AGAIN, READS, ROWS_CHUNK } from "./limits";
 export type From = readonly [address: string, network: string];
 export type Run = <T extends Record<string, SqlStorageValue>>(query: string, ...x: SqlStorageValue[]) => T[];
 
+/** The day limits are counted for: it ends at midnight UTC. */
+export const today = () => new Date().toISOString().slice(0, 10);
+
 /** Something that is kept for a while and then deleted. Its age is looked at whenever somebody asks for it, when its own
  * alarm rings, and once a day by Count, which knows of all there are: so no lost alarm keeps it alive. */
 export abstract class Kept<Head extends { left: number }> extends DurableObject<Env> {
@@ -18,10 +21,15 @@ export abstract class Kept<Head extends { left: number }> extends DurableObject<
   protected keep(h: Head) { h.left -= Math.ceil(this.used) + 1; this.used = 0; this.kv.put("head", h); }
   /** For a request that changed nothing but has read a lot. */
   protected settle() { const h = this.head(); if (h) this.keep(h); }
+  /** Who was told that there is no more, and on which day: "all" when nobody gets more. Only in memory, for as long as it is asked
+   * again and again: whoever goes on asking then costs one object's work and not two. */
+  private refused = new Map<string, string>();
   /** False: no more today. Read head() again after it. */
   protected async buy(from: From): Promise<boolean> {
-    const h = this.head(), n = ROWS_CHUNK - Math.min(0, h?.left ?? 0);
-    if (!await this.env.COUNT.getByName("all").rows(n, from)) return false;
+    const h = this.head(), n = ROWS_CHUNK - Math.min(0, h?.left ?? 0), day = today();
+    if (this.refused.get("all") === day || this.refused.get(from[0]) === day) return false;
+    const got = await this.env.COUNT.getByName("all").rows(n, from);
+    if (got !== "ok") { if (this.refused.size > 1000) this.refused.clear(); this.refused.set(got === "all" ? "all" : from[0], day); return false; }
     const now = this.head(); if (now) { now.left += n; this.keep(now); }
     return true;
   }

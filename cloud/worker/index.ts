@@ -70,9 +70,13 @@ async function history(req: Request, env: Env, url: URL, from: From, id: string 
   throw new Refused(404, "no such address");
 }
 
+/** Without its secret the server stays closed: the codes of addresses would lead back to them. */
+const state = (env: Env) => (env.CODES as string | undefined ?? "").length < 32 ? "no secret" : env.CLOSED as string ? "closed" : "open";
+
 async function api(req: Request, env: Env): Promise<Response> {
-  const url = new URL(req.url), [, , what, id, act, ...rest] = url.pathname.split("/");
-  if (env.CLOSED as string) throw new Refused(503, "closed");
+  const url = new URL(req.url), [, , what, id, act, ...rest] = url.pathname.split("/"), is = state(env);
+  if (what === "state" && id === undefined) return answer(200, { state: is, commit: env.COMMIT });   // what tools/deploy.mjs waits for
+  if (is !== "open") { if (is !== "closed") console.error("The secret CODES is missing or short"); throw new Refused(503, "closed"); }
   const from = caller(req.headers.get("CF-Connecting-IP") ?? "local");
   if (what === "history" && !rest.length) return history(req, env, url, from, id, act);
   if (what !== "links" || rest.length) throw new Refused(404, "no such address");
@@ -114,6 +118,7 @@ export default {
       return answer(500, { error: "fault" });
     }
   },
-  /** Once a day, also while closed: what should be gone is gone. */
-  async scheduled(_, env) { await env.COUNT.getByName("all").sweep(); },
+  /** Once a day, also while closed: what should be gone is gone. What somebody has to know makes it fail, after it is done: request
+   * logs are off, and a failed run is what Cloudflare's dashboard shows all the same. */
+  async scheduled(_, env) { const say = await env.COUNT.getByName("all").sweep(); if (say) { console.error(say); throw new Error(say); } },
 } satisfies ExportedHandler<Env>;

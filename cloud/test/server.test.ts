@@ -79,6 +79,10 @@ describe("the timer", () => {
     await push(l, 4, { age: 5 }); await vi.waitFor(() => expect(f.news.length).toBe(5)); expect(seen()).toBeGreaterThan(read);
     expect((await push(l, 5, { age: -1 })).status).toBe(400);
   });
+  it("is on a clock that may jump: laps stay where they are in time", async () => {
+    const l = await open(), f = await Friend.at(l.id), away = () => { const m = f.news.at(-1)!; return m.t === "end" ? 0 : m.off + T0 + 1_000_000 - Date.now(); }; let n = 0;
+    for (const [jump, off] of [[0, 0], [-40, 0], [-3_600_000, 3_600_000], [7_200_000, -7_200_000]] as const) { await push(l, ++n, { now: T0 + 1_000_000 + jump }); await vi.waitFor(() => expect(f.news.length).toBe(n + 1)); expect(Math.abs(away() - off)).toBeLessThan(35); }   // the smallest way here is the truest, and a jump another clock
+  });
   it("counts only friends who are still there", async () => {
     const l = await open(); await Friend.at(l.id); await Friend.at(l.id); expect((await push(l, 1)).body.watching).toBe(2);
     await runInDurableObject(env.LINKS.getByName(l.id), (_, s) => { s.getWebSockets()[0]!.serializeAttachment({ at: Date.now() - VIEWER_SILENT - 1000 }); }); expect((await push(l, 2)).body.watching).toBe(1);
@@ -89,7 +93,10 @@ describe("closed", () => {
   it("answers nothing, and keeps what there is", async () => {
     const l = await open(), ask = (closed: string) => worker.fetch!(new Request(`https://laps.example/api/links/${l.id}`, { method: "POST", body: JSON.stringify(batch(l, 1, { put: [lap(1)] })) }) as any, { ...env, CLOSED: closed } as any);
     const r = await ask("1"); expect([r.status, r.headers.get("Retry-After"), await r.json()]).toEqual([503, "60", { error: "closed" }]);
-    expect((await ask("")).status).toBe(200);
+    const past = await (await post("/api/history", { v: 1 })).json() as { id: string; key: string }, body = JSON.stringify({ v: 1, key: past.key }), to = (path: string, more: object) => worker.fetch!(new Request(`https://laps.example${path}`, { method: "POST", body }) as any, { ...env, ...more } as any);
+    for (const more of [{ CLOSED: "1" }, { CODES: "" }, { CODES: undefined }, { CODES: "short" }]) for (const path of ["/api/links", "/api/history", `/api/history/${past.id}`, `/api/history/${past.id}/look`, `/api/history/${past.id}/erase`]) { const r = await to(path, more); expect([path, r.status, await r.json()]).toEqual([path, 503, { error: "closed" }]); }
+    const state = async (more: object) => (await to("/api/state", { COMMIT: "abc", ...more })).json(); expect([await state({}), await state({ CLOSED: "1" }), await state({ CODES: "" })]).toEqual(["open", "closed", "no secret"].map(state => ({ state, commit: "abc" })));
+    expect((await ask("")).status).toBe(200); expect((await post(`/api/history/${past.id}/look`, { key: past.key })).status).toBe(200);
   });
 });
 
@@ -151,7 +158,7 @@ describe("limits", () => {
     const drip = new ReadableStream({ start(c) { for (let i = 0; i < 100; i++) c.enqueue(new Uint8Array(1000)); c.close(); } });   // without saying how long it is
     expect((await call(`/api/links/${l.id}`, { method: "POST", body: drip })).status).toBe(413);
     expect((await push(l, 1, { put: Array.from({ length: BATCH_LAPS + 1 }, (_, i) => lap(i + 1)) })).status).toBe(400);
-    for (const wrong of [{ v: 2 }, { n: 0 }, { now: 5 }, { put: [lap(1, { ms: -1 })] }, { put: [lap(1, { id: "a b" })] }, { put: [lap(1, { at: "x" })] }, { put: {} }, { set: set({ kind: "x" }) }, { set: set({ pilots: [{ k: "a", name: 5, ch: "", c: 0 }] }) }, { put: [null] }])
+    for (const wrong of [{ v: 2 }, { n: 0 }, { now: 5.5 }, { now: 5e12 }, { put: [lap(1, { ms: -1 })] }, { put: [lap(1, { id: "a b" })] }, { put: [lap(1, { at: "x" })] }, { put: {} }, { set: set({ kind: "x" }) }, { set: set({ pilots: [{ k: "a", name: 5, ch: "", c: 0 }] }) }, { put: [null] }])
       expect((await push(l, 1, wrong)).status, JSON.stringify(wrong)).toBe(400);
     expect((await post(`/api/links/${l.id}`, "{")).status).toBe(400);
     expect((await post(`/api/links/${l.id}`, "null")).status).toBe(400);

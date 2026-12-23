@@ -1,8 +1,7 @@
 // The friends' page: listens to a link and draws its laps. Everything it is sent is text, and is only ever set as text.
 import { el, paint } from "./dom.js";
-import { COLORS, clock, isQuiet, lapList, plus, roundName, roundSay, sec, standing, statusOf, verdict } from "./laps.js";
+import { COLORS, clock, isQuiet, lapList, plus, roundName, roundSay, sec, standing, statusOf, take, verdict } from "./laps.js";
 /** @typedef {import("../worker/wire").News} News */
-/** @typedef {import("../worker/wire").Lap} Lap */
 /** @typedef {import("../worker/wire").Session} Session */
 /** @typedef {import("./laps.js").Row} Row */
 
@@ -10,7 +9,7 @@ const PING_MS = 30000, DEAD_MS = 45000;
 const WAITS = [1, 2, 4, 8, 15, 30];
 const main = /** @type {HTMLElement} */ (document.getElementById("main")), status = /** @type {HTMLElement} */ (document.getElementById("status"));
 
-/** @type {{set: Session|null, laps: Map<string, Lap>, off: number, seen: number, ended: number|null}} */
+/** @type {import("./laps.js").Got} */
 const got = {set: null, laps: new Map(), off: 0, seen: 0, ended: null};
 /** @type {"connecting"|"on"|"lost"|"gone"|"full"} */ let link = "connecting";
 let ahead = 0;                                   // the server's clock minus this one
@@ -26,7 +25,7 @@ function connect() {
   if (!/^[\w-]{22}$/.test(id)) { link = "gone"; return draw(); }
   const me = ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/links/${id}/live`);
   heard = Date.now();
-  me.onmessage = e => { if (me !== ws) return; heard = Date.now(); if (e.data !== "pong") take(JSON.parse(e.data)); };
+  me.onmessage = e => { if (me !== ws) return; heard = Date.now(); if (e.data !== "pong") hear(JSON.parse(e.data)); };
   me.onclose = e => {
     if (me !== ws) return;
     ws = null;
@@ -49,18 +48,12 @@ let lock = /** @type {WakeLockSentinel|null} */ (null);
 async function awake() { if (got.ended || document.hidden || lock && !lock.released) return; try { lock = await navigator.wakeLock?.request("screen") ?? null; } catch { /* low battery, say: the screen goes off as usual */ } }
 
 /** @param {News} m */
-function take(m) {
-  link = "on"; tries = 0;
-  if (m.t === "end") { got.ended = m.ended; lock?.release(); return draw(); }
+function hear(m) {
+  link = "on"; tries = 0; const rounds = got.set?.rounds.length ?? 0; for (const p of take(got, m)) hits.add(p);
+  if (m.t === "end") { lock?.release(); return draw(); }
   // The answer took some time to get here: the smallest difference seen is the truest.
   const d = m.now - Date.now(); ahead = m.t === "all" || d > ahead ? d : ahead;
-  got.off = m.off; got.seen = m.seen;
-  if (m.t === "all") { got.laps.clear(); got.ended = m.ended; got.set = m.set; for (const l of m.laps) got.laps.set(l.id, l); awake(); }
-  else {
-    if (m.set) { const n = m.set.rounds.length; if (n > (got.set?.rounds.length ?? 0)) pick = ""; got.set = m.set; }
-    for (const d of m.del ?? []) if (got.laps.get(d.id)?.p === d.p) got.laps.delete(d.id);
-    for (const l of m.put ?? []) { if (!got.laps.has(l.id)) hits.add(l.p); got.laps.set(l.id, l); }
-  }
+  if (m.t === "all") awake(); else if (m.set && m.set.rounds.length > rounds) pick = "";
   draw();
 }
 

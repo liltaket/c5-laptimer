@@ -1,5 +1,7 @@
 // The uploader as the timer's page runs it, against the real server.
 import { describe, expect, it, vi } from "vitest";
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { Friend, newCaller, Page, post, view } from "./tools";
 
 const MIN = 60_000;
@@ -43,6 +45,22 @@ describe("the uploader", () => {
     const again = page.sent.slice(before).flatMap(b => b.put).map(l => +l.id.split(":")[1]);
     expect(again).toEqual(Array.from({ length: 39 }, (_, i) => i + 2));
     expect(page.state).toMatchObject({ waiting: false, left: 0, since: 0 });
+  });
+
+  it("four hours without coverage lose nothing", async () => {
+    const page = new Page(), id = await page.open(); page.share.sync(view(page, [1])); await page.pass(2000); page.net = "off"; vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 4 * 60 * MIN }); page.share.sync(view(page, Array.from({ length: 40 }, (_, i) => i + 1))); await page.pass(4 * 60 * MIN);
+      page.net = "on"; await page.pass(31_000); expect(page.state).toMatchObject({ step: "live", left: 0, lost: 0, waiting: false }); expect((await Friend.at(id)).laps.size).toBe(40);
+    } finally { vi.useRealTimers(); }
+  });
+  it("counts the laps that came too late, says why, and can still delete the link", async () => {
+    const page = new Page(), id = await page.open(); page.share.sync(view(page, [1])); await page.pass(2000); page.net = "off"; vi.spyOn(console, "warn").mockImplementation(() => {});
+    page.share.sync(view(page, [1, 2, 3])); await page.pass(3000); page.share.sync(view(page, [1, 2, 3, 4])); await page.pass(3000);
+    await runInDurableObject(env.LINKS.getByName(id), (_, s) => { const h = s.storage.kv.get("head") as any; h.opened -= 12 * 60 * MIN; s.storage.kv.put("head", h); });
+    page.net = "on"; await page.pass(31_000); expect(page.state).toMatchObject({ step: "ended", why: "time", lost: 3, left: 0, waiting: false }); expect(page.state.url).toContain(id);
+    page.load(); page.share.tell(); expect(page.state).toMatchObject({ step: "ended", why: "time", lost: 3 });
+    page.share.erase(); await page.pass(2000); expect(page.state.step).toBe("off"); expect((await Friend.at(id)).closed).toBe(4404);
   });
 
   it("does not ask more and more often while there is no coverage", async () => {

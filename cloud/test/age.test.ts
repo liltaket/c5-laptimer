@@ -3,7 +3,7 @@
 import { createScheduledController, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker/index";
-import { ALARM_AGAIN, DAY, DORMANT, IDLE_MAX, KEEP, LIVE_MAX, UNUSED } from "../worker/limits";
+import { ALARM_AGAIN, DAY, DELETED, DORMANT, FEW, FEW_LAPS, HISTORIES_WARN, KEEP, LIVE_MAX, UNUSED } from "../worker/limits";
 import { batch, Friend, lap, open, type Opened, post, set, T0 } from "./tools";
 
 const START = Date.now(); let quiet: ReturnType<typeof vi.spyOn>;
@@ -18,20 +18,16 @@ const empty = async (o: Stub) => await runInDurableObject(o as ReturnType<typeof
 const ring = async (o: Stub) => { const at = await alarm(o); expect(at).not.toBeNull(); vi.setSystemTime(Math.max(Date.now(), at!)); expect(await runDurableObjectAlarm(o)).toBe(true); return at!; };
 const lose = (o: Stub) => runInDurableObject(o as ReturnType<typeof link>, (_, s) => s.storage.deleteAlarm());
 const push = async (l: Opened, n: number, more = {}) => (await post(`/api/links/${l.id}`, batch(l, n, more))).status;
-const history = async () => { const h = await (await post("/api/history", { v: 1 })).json() as { id: string; key: string }; return { ...h, push: (n: number) => post(`/api/history/${h.id}`, { v: 1, key: h.key, n, tag: `t${n}`, now: T0, set: set(), put: [lap(n)], del: [] }), look: async () => (await post(`/api/history/${h.id}/look`, { key: h.key })).status }; };
+const history = async () => { const h = await (await post("/api/history", { v: 1 })).json() as { id: string; key: string }; return { ...h, push: (n: number, laps = 1, more = {}) => post(`/api/history/${h.id}`, { v: 1, key: h.key, n, tag: `t${n}`, now: T0, set: set(), put: Array.from({ length: laps }, (_, i) => lap(n * 100 + i)), del: [], ...more }), change: (c: object) => post(`/api/history/${h.id}/change`, { key: h.key, ...c }), look: async () => (await post(`/api/history/${h.id}/look`, { key: h.key })).status }; };
 const midnight = () => worker.scheduled(createScheduledController(), env);
 const listed = () => runInDurableObject(env.COUNT.getByName("all"), (_, s) => s.storage.sql.exec("SELECT o FROM there").toArray().map(r => r.o as string));
 
 describe("a link", () => {
-  it("ends three hours after the timer was last read, and is deleted a week later", async () => {
-    const l = await open(); pass(IDLE_MAX / 2); const heard = Date.now(); expect(await push(l, 1, { set: set(), put: [lap(1)] })).toBe(200); const f = await Friend.at(l.id);
-    expect(await ring(link(l.id))).toBe(START + IDLE_MAX); expect(f.closed).toBeNull();   // heard since: it goes on, and rings again
-    expect(await ring(link(l.id))).toBe(heard + IDLE_MAX); await vi.waitFor(() => expect(f.closed).toBe(4410));
-    expect((await Friend.at(l.id)).laps.size).toBe(1); expect(await push(l, 2)).toBe(410);
-    expect(await ring(link(l.id))).toBe(heard + IDLE_MAX + KEEP); expect(await empty(link(l.id))).toBe(true); expect(await listed()).not.toContain(link(l.id).id.toString());
-  });
-  it("ends though the pilot's page goes on calling, when it no longer reads the timer", async () => {
-    const l = await open(); let n = 0; while (Date.now() < START + IDLE_MAX) { expect(await push(l, ++n, { age: Date.now() - START })).toBe(200); pass(20 * 60_000); } expect(await push(l, ++n, { age: Date.now() - START })).toBe(410);
+  it("goes on through hours without coverage, and is deleted a week after its end", async () => {
+    const l = await open(); expect(await push(l, 1, { set: set(), put: [lap(1)] })).toBe(200);
+    pass(LIVE_MAX - 60_000); expect(await push(l, 2, { age: 11 * 3_600_000, put: [lap(2)] })).toBe(200); const f = await Friend.at(l.id); expect(f.closed).toBeNull();
+    expect(await ring(link(l.id))).toBe(START + LIVE_MAX); await vi.waitFor(() => expect(f.closed).toBe(4410)); expect((await Friend.at(l.id)).laps.size).toBe(2); expect(await push(l, 3)).toBe(410);
+    expect(await ring(link(l.id))).toBe(START + LIVE_MAX + KEEP); expect(await empty(link(l.id))).toBe(true); expect(await listed()).not.toContain(link(l.id).id.toString());
   });
   it("ends twelve hours after it was opened, however much it is used", async () => {
     const l = await open(); let n = 0; while (Date.now() < START + LIVE_MAX - 3_600_000) { pass(3_600_000); expect(await push(l, ++n)).toBe(200); }
@@ -44,7 +40,7 @@ describe("a link", () => {
   it("whose alarm was lost takes no laps and shows none", async () => {
     const l = await open(); await push(l, 1, { set: set(), put: [lap(1)] }); await lose(link(l.id));
     pass(LIVE_MAX); expect(await push(l, 2, { put: [lap(2)] })).toBe(410);
-    const f = await Friend.at(l.id); expect([f.closed, f.laps.size, f.ended]).toEqual([4410, 1, START + IDLE_MAX]);
+    const f = await Friend.at(l.id); expect([f.closed, f.laps.size, f.ended]).toEqual([4410, 1, START + LIVE_MAX]);
     await lose(link(l.id)); pass(KEEP); const late = await Friend.at(l.id); expect([late.closed, late.laps.size, late.news]).toEqual([4404, 0, []]); expect(await empty(link(l.id))).toBe(true);
   });
   it("whose alarm was lost, and that nobody visits, is found", async () => {
@@ -71,12 +67,32 @@ describe("a link", () => {
 
 describe("a history", () => {
   it("is deleted two years after it was last used", async () => {
-    const h = await history(); expect((await h.push(1)).status).toBe(200); pass(UNUSED - DAY); expect((await h.push(2)).status).toBe(200); const used = Date.now();
+    const h = await history(); expect((await h.push(1, FEW_LAPS - 1)).status).toBe(200); pass(UNUSED - DAY); expect((await h.push(2)).status).toBe(200); const used = Date.now();
     while (!await empty(past(h.id))) { expect(Date.now()).toBeLessThan(used + DORMANT + DAY); await ring(past(h.id)); }
     expect(Date.now()).toBe(used + DORMANT); expect(await h.look()).toBe(404); expect(await listed()).not.toContain(past(h.id).id.toString());
   });
   it("opened to be read counts as used", async () => {
-    const h = await history(); await h.push(1); pass(DORMANT - DAY); expect(await h.look()).toBe(200); pass(2 * DAY); await runDurableObjectAlarm(past(h.id)); expect(await h.look()).toBe(200);
+    const h = await history(); await h.push(1, FEW_LAPS); pass(DORMANT - DAY); expect(await h.look()).toBe(200); pass(2 * DAY); await runDurableObjectAlarm(past(h.id)); expect(await h.look()).toBe(200);
+  });
+  it("with only a few laps is deleted after three months unused, also when the others were deleted", async () => {
+    const h = await history(), i = await history(); await h.push(1, FEW_LAPS - 1); await i.push(1, FEW_LAPS); for (const x of [h, i]) await ring(past(x.id));
+    expect((await i.change({ drop: [{ s: "p7.0", name: "Ada", from: lap(100).at, to: lap(101).at }] })).status).toBe(200); const used = Date.now();
+    expect(await ring(past(h.id))).toBe(START + FEW); expect(await empty(past(h.id))).toBe(true); while (!await empty(past(i.id))) await ring(past(i.id)); expect(Date.now()).toBe(used + FEW);
+    const j = await history(); await j.push(1, FEW_LAPS); await ring(past(j.id)); await j.push(2, 0, { del: [{ id: lap(100).id, s: "p7.0", p: "ada" }] }); expect(await alarm(past(j.id))).toBe(Date.now() + FEW);   // or taken out on the timer's page
+  });
+  it("knows for 60 days what was deleted, and then forgets that too", async () => {
+    const h = await history(), sent = (n: number, more = {}) => h.push(n, 20, { now: START, put: Array.from({ length: 20 }, (_, i) => lap(i, { at: START - 1000 * i - 1 })), ...more }), laps = () => runInDurableObject(past(h.id), (_, s) => [(s.storage.kv.get("head") as any).laps, s.storage.sql.exec("SELECT * FROM deleted").toArray().length]);
+    const again = (n: number) => sent(n, { now: Date.now() }); await sent(1); await h.change({ forget: "Ada" }); expect(await laps()).toEqual([0, 1]); expect(await alarm(past(h.id))).toBe(START + UNUSED);
+    await h.push(2, 20, { now: Date.now(), set: set({ s: "x", pilots: [{ k: "nils", name: "Nils", ch: "R1", c: 0 }] }), put: Array.from({ length: 20 }, (_, i) => lap(i, { s: "x", p: "nils" })) });
+    pass(DELETED - DAY); await again(3); expect(await laps()).toEqual([20, 1]); await h.change({ drop: [{ s: "x", name: "Nils", from: lap(0).at, to: lap(1).at }] }); expect(await laps()).toEqual([19, 2]);
+    expect(await ring(past(h.id))).toBe(START + DELETED); expect(await laps()).toEqual([19, 1]);   // by itself, and the later one stays its own time
+    expect(await ring(past(h.id))).toBe(START + 2 * DELETED - DAY); expect(await laps()).toEqual([19, 0]);
+  });
+  it("is said to be one of too many while there still is room, after the day's work is done", async () => {
+    const h = await history(), count = env.COUNT.getByName("all"), fill = (f: string) => runInDurableObject(count, (_, s) => { s.storage.sql.exec(f); }); await lose(past(h.id));
+    const n = (await runInDurableObject(count, (_, s) => s.storage.sql.exec("SELECT count(*) AS n FROM there WHERE sort = 'history'").one().n)) as number;
+    await fill(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${HISTORIES_WARN - n}) INSERT INTO there SELECT 'x' || i, 'history', 9e15 FROM n`);
+    await expect(midnight()).rejects.toThrow(`${HISTORIES_WARN} of `); pass(UNUSED + ALARM_AGAIN + 1); await midnight(); expect(await empty(past(h.id))).toBe(true); await fill(`DELETE FROM there WHERE o LIKE 'x%'`);
   });
   it("that never got a lap is deleted after a month", async () => {
     const h = await history(); expect(await ring(past(h.id))).toBe(START + UNUSED); expect(await empty(past(h.id))).toBe(true);

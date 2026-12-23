@@ -61,6 +61,19 @@ export function lapList(own) {
 export const roundName = r => r.final ? "Final" : `Round ${r.n}`;
 export const roundSay = (/** @type {Round} */ r) => `${r.heat ? `Heat ${r.heat}, ` : ""}${r.by === "laps" ? `first to ${r.laps} lap${r.laps > 1 ? "s" : ""}` : `${r.mins} minute${r.mins > 1 ? "s" : ""}`}`.replace(/^./, c => c.toUpperCase());
 
+/** @typedef {{set: Session|null, laps: Map<string, Lap>, off: number, seen: number, ended: number|null}} Got */
+/** Puts what the server says into what a friend's page has: out with `del`, unless the lap is another pilot's by now, then in with `put`.
+ * Answers who has a new lap. @param {Got} got @param {import("../worker/wire").News} m @returns {string[]} */
+export function take(got, m) {
+  if (m.t === "end") { got.ended = m.ended; return []; }
+  got.off = m.off; got.seen = m.seen;
+  if (m.t === "all") { got.laps = new Map(m.laps.map(l => [l.id, l])); got.ended = m.ended; got.set = m.set; return []; }
+  if (m.set) got.set = m.set;
+  for (const d of m.del ?? []) if (got.laps.get(d.id)?.p === d.p) got.laps.delete(d.id);
+  const fresh = (m.put ?? []).filter(l => !got.laps.has(l.id)).map(l => l.p); for (const l of m.put ?? []) got.laps.set(l.id, l);
+  return fresh;
+}
+
 const QUIET_MS = 150000;   // the pilot's page tells at least once a minute when it last read the timer
 /** Has the timer not been read for a while? @param {number} seen @param {number} now */
 export const isQuiet = (seen, now) => now - seen > QUIET_MS;
@@ -71,23 +84,36 @@ export const statusOf = (got, link, now) => got.ended ? ["", "Ended", got.ended]
 
 // ---------- a history ----------
 /** @typedef {import("../worker/wire").Past} Past */
-/** @typedef {{date: string, at: number, track: string, place: number, s: string[], runs: number[][], laps: number[], best: number}} Day */
-/** A pilot's days, the latest first: what was flown on one date, on one track, with the timer in one place. The same name is the same pilot.
+/** @typedef {{date: string, from: number, to: number, at: number, track: string, place: number, s: string[], runs: number[][], laps: number[], best: number}} Day `from`, `to`: the date, from midnight to midnight here */
+/** A pilot's days, the latest first: what was flown on one date, on one track, with the timer in one place. A lap belongs to the date it
+ * was flown on, whatever session it is in. The same name is the same pilot.
  * @param {Past} past @param {string} name @returns {Day[]} */
 export function daysOf(past, name) {
-  /** @type {Map<string, Day>} */ const days = new Map();
+  /** @type {Map<string, Day>} */ const days = new Map(), two = (/** @type {number} */ n) => String(n).padStart(2, "0");
   for (const x of [...past.sessions].reverse()) for (const p of x.pilots) {
     if (p.name.toLowerCase() !== name.toLowerCase()) continue;
-    const t = new Date(p.at), date = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`, k = `${date} ${x.track} ${x.place}`;
-    const d = days.get(k) ?? {date, at: p.at, track: x.track, place: x.place, s: [], runs: [], laps: [], best: Infinity};
-    d.s.push(x.s); d.runs.push(...p.runs); d.laps.push(...p.runs.flat()); d.best = Math.min(d.best, ...p.runs.flat()); days.set(k, d);
+    for (const run of p.runs) {
+      let at = run.at, /** @type {Day|null} */ on = null;
+      run.laps.forEach((ms, i) => {
+        if (i) at += ms;
+        const t = new Date(at), y = t.getFullYear(), m = t.getMonth(), n = t.getDate(), date = `${y}-${two(m + 1)}-${two(n)}`, k = `${date} ${x.track} ${x.place}`;
+        let d = days.get(k); if (!d) days.set(k, d = {date, from: new Date(y, m, n).getTime(), to: new Date(y, m, n + 1).getTime(), at, track: x.track, place: x.place, s: [], runs: [], laps: [], best: Infinity});
+        if (d !== on) { on = d; d.runs.push([]); if (!d.s.includes(x.s)) d.s.push(x.s); }
+        d.runs[d.runs.length - 1].push(ms); d.laps.push(ms); d.at = Math.min(d.at, at); d.best = Math.min(d.best, ms);
+      });
+    }
   }
   return [...days.values()].sort((a, b) => b.at - a.at);
+}
+/** Where the timer was on a track at a time: as on the last day before it there, or the first after it. @param {Day[]} days @param {string} track @param {number} at */
+export function placeAt(days, track, at) {
+  const there = days.filter(d => d.track === track).sort((a, b) => a.at - b.at);
+  return (there.findLast(d => d.at <= at) ?? there[0])?.place ?? 1;
 }
 /** Everyone in a history, who flew most first. @param {Past} past */
 export function namesIn(past) {
   /** @type {Map<string, {name: string, n: number}>} */ const all = new Map();
-  for (const x of past.sessions) for (const p of x.pilots) { const k = p.name.toLowerCase(), a = all.get(k) ?? {name: p.name, n: 0}; a.n += p.runs.flat().length; all.set(k, a); }
+  for (const x of past.sessions) for (const p of x.pilots) { const k = p.name.toLowerCase(), a = all.get(k) ?? {name: p.name, n: 0}; for (const r of p.runs) a.n += r.laps.length; all.set(k, a); }
   return [...all.values()].sort((a, b) => b.n - a.n).map(a => a.name);
 }
 

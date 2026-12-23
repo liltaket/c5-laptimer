@@ -3,4 +3,3 @@ node_modules/
 .dev.vars*
 worker/env.d.ts
 wrangler.prototype.jsonc
-wrangler.live.jsonc

@@ -1,6 +1,6 @@
 import { type From, Kept } from "./kept";
 import { Full, Laps } from "./laps";
-import { BATCHES_MAX, IDLE_MAX, KEEP, LAPS_MAX, LIVE_MAX, ROWS_OPEN, SESSIONS_MAX, VIEWERS_MAX, VIEWER_SILENT } from "./limits";
+import { BATCHES_MAX, KEEP, LAPS_MAX, LIVE_MAX, ROWS_OPEN, SESSIONS_MAX, VIEWERS_MAX, VIEWER_SILENT } from "./limits";
 import { type Batch, CLOSE, type News, type Session } from "./wire";
 
 /** What a link knows about itself, in one row: written with every request from the pilot's page. */
@@ -105,8 +105,9 @@ export class Link extends Kept<Head> {
     await this.wake();
   }
 
-  /** A link whose timer has not been read for a while, or that is too old, ends; one that ended a week ago is deleted. */
-  protected due(h: Head) { return h.ended === null ? Math.min(h.seen + IDLE_MAX, h.opened + LIVE_MAX) : h.ended + KEEP; }
+  /** A link that is too old ends; one that ended a week ago is deleted. One that is only quiet goes on: the pilot may be without
+   * coverage, with laps that come later. Viewers see since when. */
+  protected due(h: Head) { return h.ended === null ? h.opened + LIVE_MAX : h.ended + KEEP; }
   protected async ripe(h: Head) {
     if (h.ended !== null) return this.forget();
     h.ended = this.due(h); this.keep(h); await this.close(h);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, daysOf, lapList, namesIn, packHash, packStats, readPack, standing, statusOf, verdict } from "../site/laps.js";
+import { clock, daysOf, lapList, namesIn, packHash, packStats, placeAt, readPack, standing, statusOf, take, verdict } from "../site/laps.js";
 import type { Lap, Round, Session } from "../worker/wire";
 
 const pilots = [{ k: "a", name: "A", ch: "R1", c: 0 }, { k: "b", name: "B", ch: "R2", c: 1 }, { k: "c", name: "C", ch: "R4", c: 3 }];
@@ -42,12 +42,29 @@ describe("a pack", () => {
 });
 
 describe("a history's days", () => {
-  const at = (d: number, h: number) => new Date(2026, 5, d, h).getTime(), fly = (s: string, track: string, place: number, day: number, h: number, runs: number[][], name = "Ada") => ({ s, track, place, pilots: [{ name, at: at(day, h), runs }] });
+  const at = (d: number, h: number) => new Date(2026, 5, d, h).getTime(), fly = (s: string, track: string, place: number, day: number, h: number, runs: number[][], name = "Ada") => ({ s, track, place, pilots: [{ name, runs: runs.map((laps, i) => ({ at: at(day, h) + i * 600_000, laps })) }] });
   const past = { you: "dongle" as const, tracks: [], sessions: [fly("e", "home", 2, 3, 9, [[12000]]), fly("d", "home", 1, 2, 18, [[11000]], "ADA"), fly("c", "club", 1, 2, 12, [[20000]]), fly("b", "home", 1, 2, 9, [[13000, 12500], [12900]]), fly("a", "home", 1, 2, 8, [[9000]], "Nils")] };
   it("puts one date on one track together, and keeps tracks, places and pilots apart", () => {
     expect(daysOf(past, "ada").map(d => [d.date, d.track, d.place, d.s, d.laps, d.runs.length, d.best])).toEqual([
       ["2026-06-03", "home", 2, ["e"], [12000], 1, 12000], ["2026-06-02", "club", 1, ["c"], [20000], 1, 20000], ["2026-06-02", "home", 1, ["b", "d"], [13000, 12500, 12900, 11000], 3, 11000]]);
     expect(namesIn(past)).toEqual(["Ada", "Nils"]);
+  });
+  it("puts each lap on the date it was flown, also in a pack over midnight", () => {
+    const late = at(3, 0) - 20_000, two = daysOf({ ...past, sessions: [{ s: "n", track: "home", place: 1, pilots: [{ name: "Ada", runs: [{ at: late, laps: [11000, 12000, 13000, 14000] }, { at: at(3, 9), laps: [10000] }] }] }] }, "Ada");
+    expect(two.map(d => [d.date, d.runs, d.best])).toEqual([["2026-06-03", [[13000, 14000], [10000]], 10000], ["2026-06-02", [[11000, 12000]], 11000]]);
+    expect(two.map(d => [d.from, d.to])).toEqual([[at(3, 0), at(4, 0)], [at(2, 0), at(3, 0)]]);
+  });
+  it("an old day moved to a track gets the place the timer had there then", () => {
+    const days = daysOf({ ...past, sessions: [fly("b", "home", 3, 20, 9, [[1]]), fly("a", "home", 2, 10, 9, [[1]]), fly("0", "home", 1, 5, 9, [[1]])] }, "Ada");
+    expect([1, 5, 9, 11, 19, 21].map(d => placeAt(days, "home", at(d, 12)))).toEqual([1, 1, 1, 2, 2, 3]); expect(placeAt(days, "club", at(9, 9))).toBe(1);
+  });
+});
+
+describe("a friend's page", () => {
+  it("takes a lap out only for the pilot who has it, and says who has a new one", () => {
+    const got = { set: null, laps: new Map<string, Lap>(), off: 0, seen: 0, ended: null }, [l] = flown("a", 0, [9000]) as [Lap], news = { t: "news" as const, now: 1, off: 2, seen: 3 };
+    expect(take(got, { ...news, put: [l] })).toEqual(["a"]); expect(take(got, { ...news, put: [{ ...l, p: "b" }] })).toEqual([]);
+    take(got, { ...news, del: [{ id: l.id, p: "a" }] }); expect(got.laps.get(l.id)?.p).toBe("b"); take(got, { ...news, del: [{ id: l.id, p: "b" }] }); expect(got.laps.size).toBe(0);
   });
 });
 

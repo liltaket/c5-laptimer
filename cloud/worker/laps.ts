@@ -13,8 +13,8 @@ export class Laps {
   make() { this.run(`CREATE TABLE flown (s TEXT NOT NULL, p TEXT NOT NULL, laps TEXT NOT NULL, PRIMARY KEY (s, p)) WITHOUT ROWID`); }
 
   private read(s: string, p: string) { return new Map((JSON.parse(this.run<{ laps: string }>(`SELECT laps FROM flown WHERE s = ? AND p = ?`, s, p)[0]?.laps ?? "[]") as Row[]).map(l => [l[0], l])); }
-  /** Is there anything of this session, or of this pilot in it? */
-  has(s: string, p?: string) { return (p === undefined ? this.run(`SELECT 1 FROM flown WHERE s = ? LIMIT 1`, s) : this.run(`SELECT 1 FROM flown WHERE s = ? AND p = ?`, s, p)).length > 0; }
+  /** Who has laps in a session. */
+  who(s: string) { return new Set(this.run<{ p: string }>(`SELECT p FROM flown WHERE s = ?`, s).map(x => x.p)); }
 
   /** Those of one session, or of all, in the order flown. */
   each(s?: string): { s: string; p: string; laps: Lap[] }[] {

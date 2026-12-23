@@ -2,6 +2,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BATCHES_MAX, LAPS_MAX } from "../worker/limits";
 import { Friend, keeper, newCaller, Page, post, view } from "./tools";
 
 beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => {}); vi.spyOn(console, "error").mockImplementation(() => {}); });
@@ -46,6 +47,31 @@ describe("two tabs", () => {
     expect(kept(a)).toMatchObject({ id: second, step: "live" }); expect((await Friend.at(second)).laps.size).toBe(2);
     a.share.erase(id); await a.pass(2000); expect((await Friend.at(id)).closed).toBe(4404); expect((await Friend.at(second)).closed).toBeNull();
   });
+  it("one that the browser holds back shows what the other has done, as soon as it moves", async () => {
+    for (const first of ["sync", "timer"]) {
+      const { a, b } = await flying(), step = async (what: () => void, is: object) => { const held = a.time; b.time = held; what(); await b.pass(5000); a.time += 3_600_000; if (first === "sync") { a.share.sync(view(a, [1])); expect(a.state).toMatchObject(is); } await a.pass(6000); expect(a.state).toMatchObject(is); };
+      await step(() => b.share.end(), { step: "ended" }); await step(() => b.share.start(), { step: "live", url: expect.stringContaining("#") }); expect(a.state.url).toBe(b.state.url); await step(() => b.share.erase(), { step: "off" });
+    }
+  });
+  it("one that does not send writes nothing", async () => {
+    const { a, b } = await flying(), set = b.store.set.bind(b.store), wrote: string[] = []; b.time = a.time; const mine = b.store; b.store = Object.assign(Object.create(mine), { get: mine.get.bind(mine), delete: (k: string) => { wrote.push(k); return mine.delete(k); }, set: (k: string, t: string) => { wrote.push(k); return set(k, t); } });
+    b.load(); for (let i = 0; i < 12; i++) { a.share.sync(view(a, [1])); await a.pass(1000); b.share.sync(view(b, [1, 2, 3])); b.share.tell(); b.share.retry(); await b.pass(1000); } expect(wrote).toEqual([]); expect(b.sent).toEqual([]);
+    b.share.end(); await b.pass(1000); expect(wrote.length).toBeGreaterThan(0);
+  });
+  it("whatever is done in either, both say in the end what is so, and no link is live that is said to be ended", async () => {
+    let seed = 7; const dice = (n: number) => (seed = seed * 48271 % 2147483647) % n;
+    await Promise.all(Array.from({ length: 60 }, async () => {
+      const a = new Page(), first = await a.open(); a.share.sync(view(a, [1])); await a.pass(2000); const tabs = [a, tab(a)], links = new Set([first]), did: string[] = []; let laps = 1;
+      for (let i = 0; i < 12; i++) {
+        const w = dice(2), p = tabs[w]!, what = ["lap", "lap", "end", "start", "erase", "out", "deaf", "reload", "sleep", "pass"][dice(10)]!; did.push(`${w}:${what}`);
+        if (what === "lap") p.share.sync(view(p, Array.from({ length: ++laps }, (_, i) => i + 1))); else if (what === "end") p.share.end(); else if (what === "start") p.share.start(); else if (what === "erase") p.share.erase(); else if (what === "out") p.net = "off"; else if (what === "deaf") p.net = "deaf"; else if (what === "reload") p.load(); else if (what === "sleep") p.time += 3_600_000;
+        if (what !== "sleep") await p.pass(dice(4) * 1500); if (kept(a).id) links.add(kept(a).id); if (dice(3) === 0) p.net = "on";
+      }
+      for (const p of tabs) { p.net = "on"; p.time = Math.max(tabs[0]!.time, tabs[1]!.time); } for (let t = 0; t < 90; t += 6) for (const p of tabs) await p.pass(6000);
+      const is = kept(a), step = is.step ?? "off", say = did.join(); expect([say, ...tabs.map(p => p.states.length ? p.state.step : step)]).toEqual([say, step, step]); expect(["off", "live", "ended"], say).toContain(step); if (is.id) links.add(is.id);
+      for (const id of links) { const f = await Friend.at(id); if (f.closed === null) expect([say, id, step]).toEqual([say, is.id, "live"]); else f.ws.close(); }
+    }));
+  }, 30_000);
   it("Share in the second shows the link there is", async () => {
     const { a, b, id } = await flying(); b.share.start(); await b.pass(1000);
     expect(b.state).toMatchObject({ step: "live", url: a.state.url }); expect(kept(b).id).toBe(id);
@@ -66,16 +92,26 @@ describe("two tabs", () => {
 });
 
 describe("while a batch is on its way", () => {
-  for (const [why, change] of [["ended", (h: any) => { h.ended = Date.now(); }], ["full", (h: any) => { h.writes = 1e9; }], ["another number", (h: any) => { h.n = 7; h.tag = "x"; }]] as const)
+  for (const [why, change] of [["ended", (h: any) => { h.ended = Date.now(); }], ["full", (h: any) => { h.laps = LAPS_MAX; }], ["another number", (h: any) => { h.n = 7; h.tag = "x"; }]] as const)
     it(`Delete is done, though the batch is refused: ${why}`, async () => {
       const { a, id } = await flying(); await head(id, change);
       a.share.sync(view(a, [1, 2])); underWay(a); a.share.erase(); expect(a.state.step).toBe("erasing");
       await a.pass(10_000); expect((await Friend.at(id)).closed).toBe(4404); expect(a.state.step).toBe("off");
     });
   it("End is done, though there is no room for the last laps", async () => {
-    const { a, id } = await flying(), f = await Friend.at(id); await head(id, h => { h.writes = 1e9; });
+    const { a, id } = await flying(), f = await Friend.at(id); await head(id, h => { h.laps = LAPS_MAX; });
     a.share.sync(view(a, [1, 2])); underWay(a); a.share.end(); await a.pass(10_000);
-    expect(f.closed).toBe(4410); expect(a.state.step).toBe("ended");
+    expect(f.closed).toBe(4410); expect(a.state).toMatchObject({ step: "ended", why: "full", lost: 1, left: 0 });
+  });
+  it("End is done, though the request on its way is one too many", async () => {
+    const { a, id } = await flying(), f = await Friend.at(id); await head(id, h => { h.n = BATCHES_MAX; h.tag = "x"; }); const k = kept(a); a.store.set("c5share", JSON.stringify({ ...k, n: BATCHES_MAX })); a.load();
+    a.time += 61_000; underWay(a); a.share.end(); await a.pass(10_000);
+    expect(a.sent.at(-2)).toMatchObject({ n: BATCHES_MAX + 1, end: false }); expect(f.closed).toBe(4410); expect(a.state).toMatchObject({ step: "ended", lost: 0 });
+  });
+  it("a full link ends, friends are told, and the laps start over on a new one", async () => {
+    const { a, id } = await flying(), f = await Friend.at(id); await head(id, h => { h.laps = LAPS_MAX; });
+    a.share.sync(view(a, [1, 2, 3])); await a.pass(5000); expect(f.closed).toBe(4410); expect(a.state).toMatchObject({ step: "ended", why: "full", lost: 2 });
+    a.share.start(); await a.pass(1000); expect(a.state).toMatchObject({ step: "live", why: "", lost: 0 }); a.share.sync(view(a, [1, 2, 3])); await a.pass(3000); expect((await Friend.at(kept(a).id)).laps.size).toBe(3);
   });
   it("Delete is not said to be done when the server would not", async () => {
     const { a } = await flying(), k = kept(a); a.store.set("c5share", JSON.stringify({ ...k, key: "A".repeat(43) })); a.load();

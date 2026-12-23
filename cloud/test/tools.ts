@@ -2,6 +2,7 @@
 import { exports } from "cloudflare:workers";
 import { expect, vi } from "vitest";
 import { makeShare, type State, type View } from "../page/share.js";
+import { type Got, take } from "../site/laps.js";
 import type { News } from "../worker/wire";
 
 export const BASE = "https://laps.example";
@@ -27,16 +28,15 @@ export const batch = (l: Opened, n: number, more = {}) => ({ v: 1, key: l.key, n
 
 /** A friend's phone: what it has been sent, and what it would show after it. */
 export class Friend {
-  news: News[] = []; closed: number | null = null; laps = new Map<string, number>(); who = new Map<string, string>(); ended: number | null = null; name = "";
+  news: News[] = []; closed: number | null = null; private got: Got = { set: null, laps: new Map(), off: 0, seen: 0, ended: null };
+  get laps() { return new Map([...this.got.laps].map(([id, l]) => [id, l.ms])); }
+  get who() { return new Map([...this.got.laps].map(([id, l]) => [id, l.p])); }
+  get ended() { return this.got.ended; }
+  get name() { return this.got.set?.pilots[0]?.name ?? ""; }
   constructor(readonly ws: WebSocket) {
     ws.addEventListener("message", e => {
       if (e.data === "pong") return;
-      const m = JSON.parse(e.data as string) as News; this.news.push(m);
-      if (m.t === "end") { this.ended = m.ended; return; }
-      if (m.t === "all") { this.laps.clear(); this.ended = m.ended; }
-      for (const d of (m.t === "news" && m.del) || []) if (this.who.get(d.id) === d.p) this.laps.delete(d.id);
-      for (const l of (m.t === "all" ? m.laps : m.put) ?? []) { this.laps.set(l.id, l.ms); this.who.set(l.id, l.p); }
-      if (m.set) this.name = m.set.pilots[0]?.name ?? "";
+      const m = JSON.parse(e.data as string) as News; this.news.push(m); take(this.got, m);
     });
     ws.addEventListener("close", e => { this.closed = e.code; });
     ws.accept();

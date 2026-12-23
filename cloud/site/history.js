@@ -1,6 +1,6 @@
 // A pilot's history: laps on each track, day by day. The address holds the key; it is taken out of the address at once.
 import { el, svg } from "./dom.js";
-import { daysOf, namesIn, packStats, sec } from "./laps.js";
+import { daysOf, namesIn, packStats, placeAt, sec } from "./laps.js";
 /** @typedef {import("../worker/wire").Past} Past */
 /** @typedef {import("./laps.js").Day} Day */
 
@@ -60,7 +60,7 @@ function chart(days, W) {
 function trackOf(d) {
   const all = /** @type {Past} */ (past).tracks, pick = /** @type {HTMLSelectElement} */ (el("select")); pick.setAttribute("aria-label", "Track");
   for (const [v, t] of [["", "No track"], ...all.map(t => [t.k, t.name]), ["+", "New track"]]) { const o = /** @type {HTMLOptionElement} */ (el("option", "", t)); o.value = v; o.selected = v === d.track; pick.append(o); }
-  const to = (/** @type {string} */ k) => ({move: d.s.map(s => ({s, track: k, place: k ? Math.max(1, ...daysAll().filter(x => x.track === k).map(x => x.place)) : 1}))});
+  const to = (/** @type {string} */ k) => ({move: d.s.map(s => ({s, track: k, place: k ? placeAt(daysAll(), k, d.at) : 1}))});
   pick.onchange = () => {
     if (pick.value !== "+") return void act(() => ask("change", to(pick.value)));
     const input = /** @type {HTMLInputElement} */ (el("input")); input.placeholder = "Name"; input.maxLength = 40; input.setAttribute("aria-label", "The new track's name");
@@ -72,6 +72,7 @@ function trackOf(d) {
 }
 const daysAll = () => past ? namesIn(past).flatMap(n => daysOf(/** @type {Past} */ (past), n)) : [];
 
+/** @param {string} n */ const called = n => n || "No name";
 let redraw = () => {};
 function draw() {
   if (!past) return;
@@ -85,7 +86,7 @@ function draw() {
   if (track && !places.includes(place)) place = places[0];
   const days = track ? on.filter(d => d.place === place) : on, laps = days.flatMap(d => d.laps), s = packStats(laps), record = days.findLast(d => d.best === s.best);
   /** @type {Node[]} */ const top = [];
-  if (names.length > 1) top.push(tabs(names.map(n => [n, n]), name, k => { name = k; open = ""; }));
+  if (names.length > 1) top.push(tabs(names.map(n => [n, called(n)]), name, k => { name = k; open = ""; }));
   top.push(tabs([...here.map(t => /** @type {[string, string]} */ ([t.k, t.name])), .../** @type {[string, string][]} */ (none ? [["", "No track"]] : [])], track, k => { track = k; place = 0; open = ""; }));
   // Laps are compared only where they can be: on one track, with the timer in one place.
   if (places.length > 1) top.push(tabs(places.map(p => [String(p), p === places[0] ? `Since ${date(/** @type {Day} */ (on.findLast(d => d.place === p)).at)}` : `Before ${date(/** @type {Day} */ (on.findLast(d => d.place === p + 1) ?? on[0]).at)}`]), String(place), k => { place = +k; open = ""; }));
@@ -96,7 +97,7 @@ function draw() {
     const b = button("", "", () => { open = open === id ? "" : id; draw(); }); b.setAttribute("aria-expanded", String(open === id));
     b.append(el("span", "when", date(d.at)), el("span", "", String(p.n)), el("span", "avg", sec(p.avg)), el("b", track && d === record ? "fast" : "", sec(d.best))); li.append(b);
     if (open === id) li.append(el("div", "day", ...d.runs.map(r => { const best = Math.min(...r); return el("p", "", ...r.map(ms => el("span", ms === d.best ? "fast" : ms === best ? "peak" : "", sec(ms)))); }),
-      el("div", "do", trackOf(d), twice(`day ${id}`, "Delete", "Delete this day?", () => act(() => ask("change", {drop: d.s}))))));
+      el("div", "do", trackOf(d), twice(`day ${id}`, "Delete", `Delete ${called(name)}'s laps this day?`, () => act(() => ask("change", {drop: d.s.map(s => ({s, name, from: d.from, to: d.to}))}))))));
     return li;
   }
   const big = track ? [el("b", "big", sec(s.best)), el("span", "cap", `Best lap, ${date(/** @type {Day} */ (record).at)}`), el("div", "facts", ...facts)] : [el("h1", "", "No track"), el("p", "", "Pick a track for each day to compare them.")];
@@ -112,8 +113,8 @@ function footer(names) {
     box.append(el("div", "do", el("span", "", "Save this link"), input, button("Copy", "quiet", () => { input.select(); navigator.clipboard?.writeText(fresh).catch(e => console.warn(e)); })));
   }
   const renew = (/** @type {string} */ what) => act(async () => { const r = await ask("renew", {what}); if (what === "all") { own = {id: /** @type {any} */ (own).id, key: r.url.split(".").pop()}; sessionStorage.setItem(KEPT, JSON.stringify(own)); } fresh = r.url; });
-  box.append(el("div", "do", button("New recovery link", "quiet", () => renew("recovery")), ...(p.you === "recovery" ? [twice("all", "Shut out all other keys", "Dongles must be linked again. Go on?", () => renew("all"))] : []),
-    ...(names.length > 1 ? [twice("forget", `Delete ${name}'s laps`, "Delete them for good?", () => act(() => ask("change", {forget: name})))] : []),
+  box.append(el("div", "do", ...(p.you === "recovery" ? [button("New recovery link", "quiet", () => renew("recovery")), twice("all", "Shut out all other keys", "Dongles must be linked again. Go on?", () => renew("all"))] : []),
+    ...(names.length > 1 ? [twice("forget", `Delete ${called(name)}'s laps`, "Delete them for good?", () => act(() => ask("change", {forget: name})))] : []),
     twice("erase", "Delete the history", "Delete everything for good?", async () => { try { await ask("erase"); blank("gone"); } catch (e) { console.error(e); failed = "Not deleted. Try again."; draw(); } })));
   return box;
 }

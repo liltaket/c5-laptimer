@@ -6,18 +6,20 @@ document.head.append(Object.assign(document.createElement("style"), {textContent
 .hst select,.hst input{width:100%;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:inherit} .hst-m{display:flex;align-items:center;width:100%;height:36px;margin-top:2px;font-size:13px;color:var(--ink-2)} .hst-m svg{margin-left:auto;transition:transform .2s} .hst-m[aria-expanded=true] svg{transform:rotate(180deg)} .hst .shr-a{margin:10px 0} .hst form{display:grid;grid-template-columns:1fr auto;gap:6px} .hst form .btn{height:36px;padding:0 12px}
 @media (max-width:1099px){.hst-w .btn,.hst select,.hst input,.hst form .btn,.hst-m{height:44px;font-size:15px} .hst-l{font-size:13px}} @media (max-width:720px){.hst{margin-left:-14px!important}}`}));
 
-const MINE = "c5hist-page", kept = {names: null, tracks: [], leg: null, ...keepJson(MINE, {})}, keepIt = () => keepWrite(MINE, JSON.stringify(kept));
-if (location.hash === "#other") { for (const k of ["c5history", MINE]) keepWrite(k, null); Object.assign(kept, {names: null, tracks: [], leg: null}); history.replaceState(null, "", location.pathname); }
-let s = {step: "off"}, there = null, naming = false, more = false, sure = "", wrong = "", starting = !!kept.starting;
-const say = x => { s = x; drawHistory(); }, past = makeShare({base: CLOUD, kind: "history", gap: 60000, beat: 0, read: k => keepRead(k), write: (k, t) => keepWrite(k, t), say, ask: (...a) => document.querySelector(".cov").textContent.endsWith("off") ? Promise.reject(new TypeError("no coverage")) : fetch(...a)});
+// Whose laps, which tracks: chosen for one history (`of`), and forgotten as soon as it is another.
+const MINE = "c5hist-page", kept = {of: "", names: null, tracks: [], leg: null, ...keepJson(MINE, {})}, keepIt = () => keepWrite(MINE, JSON.stringify(kept));
+if (location.hash === "#other") { for (const k of ["c5history", MINE]) keepWrite(k, null); Object.assign(kept, {of: "", names: null, tracks: [], leg: null}); history.replaceState(null, "", location.pathname); }
+let s = {step: "off"}, there = null, naming = false, more = false, sure = "", wrong = "", starting = kept.starting || null;
+function mine() { const {id} = past.keys(); if (kept.of !== id) { Object.assign(kept, {of: id, names: null, tracks: [], leg: null}); keepIt(); } }
+const say = x => { s = x; mine(); drawHistory(); }, past = makeShare({base: CLOUD, kind: "history", gap: 60000, beat: 0, read: k => keepRead(k), write: (k, t) => keepWrite(k, t), say, ask: (...a) => document.querySelector(".cov").textContent.endsWith("off") ? Promise.reject(new TypeError("no coverage")) : fetch(...a)});
 const dongle = async body => { const r = await fetch("/dongle", body ? {method: "POST", body: JSON.stringify(body)} : {}); if (!r.ok) throw new Error(`the dongle: ${r.status}`); return r.json(); };
 const post = async (id, act, body) => { const r = await fetch(`${CLOUD}/api/history/${id}/${act}`, {method: "POST", body: JSON.stringify(body)}), d = await r.json(); if (!r.ok) throw Object.assign(new Error(d.error), {why: d.error}); return d; };
 const here = () => past.keys().id && past.keys().id === there?.id;   // this computer has been told to use what the dongle has
 /** Laps flown before the first choice of a track count to it; a later choice counts from now. */
 function choose(track) { const b = boot(), l = kept.leg; kept.leg = l?.boot === b && (l.track || !track) && l.used ? {boot: b, n: l.n + 1, from: Math.round(timerNow()), track, used: true} : {boot: b, n: l?.boot === b ? l.n : 0, from: l?.boot === b ? l.from : 0, track, used: true}; if (track && !kept.tracks.some(t => t.k === track.k && t.place === track.place)) kept.tracks = [track, ...kept.tracks.filter(t => t.k !== track.k)]; keepIt(); sync(); past.retry(); drawHistory(); }   // what the pilot chooses goes up at once
-function sync() { if (!here() || !kept.names?.length || !st?.slots) return; if (kept.leg?.boot !== boot()) kept.leg = {boot: boot(), n: 0, from: 0, track: null}; const v = historyView(kept.names, kept.leg); if (v?.laps.length) past.sync(v); }
+function sync() { mine(); if (!here() || !kept.names?.length || !st?.slots) return; if (kept.leg?.boot !== boot()) kept.leg = {boot: boot(), n: 0, from: 0, track: null}; const v = historyView(kept.names, kept.leg); if (v?.laps.length) past.sync(v); }
 setInterval(sync, 2000);
-async function tracksIn() { try { const p = await post(past.keys().id, "look", {key: past.keys().key}); for (const t of p.tracks) { const place = Math.max(1, ...p.sessions.filter(x => x.track === t.k).map(x => x.place)), i = kept.tracks.findIndex(x => x.k === t.k); if (i < 0) kept.tracks.push({...t, place}); else kept.tracks[i] = {...t, place: Math.max(place, kept.tracks[i].place)}; } keepIt(); drawHistory(); } catch (e) { console.warn("The history's tracks:", e); } }
+async function tracksIn() { try { const {id, key} = past.keys(), p = await post(id, "look", {key}); if (past.keys().id !== id) return; mine(); for (const t of p.tracks) { const place = Math.max(1, ...p.sessions.filter(x => x.track === t.k).map(x => x.place)), i = kept.tracks.findIndex(x => x.k === t.k); if (i < 0) kept.tracks.push({...t, place}); else kept.tracks[i] = {...t, place: Math.max(place, kept.tracks[i].place)}; } keepIt(); drawHistory(); } catch (e) { console.warn("The history's tracks:", e); } }
 
 function drawHistory() {
   $("shr-b").classList.toggle("behind", !!(here() && s.step === "live" && s.waiting));
@@ -27,7 +29,7 @@ function drawHistory() {
   let html = "";
   if (!there) html = head("The dongle does not answer");
   else if (here() && s.step === "stopped") html = head(s.why === "key" ? "This key no longer works" : s.why === "gone" ? "The history is deleted" : "Not saved", s.why === "full" ? "The history is full" : "", true) + (s.why === "key" ? `<p class="hst-l">Your recovery link opens it again</p>${paste}` : `<div class="shr-a">${s.why === "gone" ? btn("start", "Start a new one", "dark full") : btn("again", "Try again", "full")}</div>`);
-  else if (s.step === "opening") html = head(s.waiting ? "Waiting for coverage" : "Opening", "", s.waiting);
+  else if (s.step === "opening" || starting) html = head(s.waiting ? "Waiting for coverage" : "Opening", "", s.waiting);
   else if (there.id && !here() || !there.id && past.keys().id && s.left) html = there.id ? head("This dongle has a history", "Open to see it and add laps") + `<div class="shr-a">${btn("use", "Open it here", "dark full")}</div>` : head("Waiting for coverage", `${s.left} laps for your other history`, true);
   else if (!there.id) html = head("Keep laps from day to day") + `<div class="shr-a">${btn("start", "Keep a history", "dark full")}</div><p class="hst-l">Or open one you have</p>${paste}`;
   else {
@@ -52,8 +54,8 @@ async function doIt(act, el) {
   wrong = "";
   if (["key", "off", "moved"].includes(act) && sure !== act) { sure = act; setTimeout(() => { if (sure === act) { sure = ""; drawHistory(); } }, 4000); return drawHistory(); }
   sure = "";
-  if (["start", "use"].includes(act) && past.keys().id && s.left) throw Object.assign(new Error("another history has laps to send"), {why: "wait"});   // never thrown away for another dongle
-  if (act === "start") { past.forget(); starting = kept.starting = true; keepIt(); past.start(); }
+  if (["start", "use"].includes(act) && past.keys().id && s.left && s.why !== "gone") throw Object.assign(new Error("another history has laps to send"), {why: "wait"});   // never thrown away for another dongle
+  if (act === "start") { starting = kept.starting = {over: s.why === "gone" ? past.keys().id : ""}; keepIt(); past.forget(); past.start(); }   // over: the deleted one, whose key the dongle may still have
   else if (act === "use") { past.use(there.id, there.key); tracksIn(); }
   else if (act === "again") past.use(past.keys().id, past.keys().key);
   else if (act === "who") { const n = el.dataset.n.toLowerCase(); kept.names = kept.names?.includes(n) ? kept.names.filter(x => x !== n) : [...kept.names ?? [], n]; keepIt(); sync(); past.retry(); }
@@ -79,7 +81,11 @@ root.addEventListener("submit", e => {
 $("shr-b").addEventListener("click", drawHistory);
 // A new history: its key goes to the dongle before anything else is done with it.
 let saving = false;   // a page left in between goes on with it: see below
-setInterval(() => { const k = past.keys(); if (starting && there && !there.id && k.id && s.step === "live" && !saving) { saving = true; dongle(k).then(() => { there = k; starting = kept.starting = false; keepIt(); drawHistory(); }).catch(bad).finally(() => { saving = false; }); } }, 1000);
+setInterval(() => { const k = past.keys(); if (starting && there && k.id && s.step === "live" && !saving) { saving = true; giveKey(k).catch(bad).finally(() => { saving = false; }); } }, 1000);
+async function giveKey(k) {
+  const d = await dongle(); if (d.id && d.id !== k.id && d.id !== starting.over) { starting = kept.starting = null; keepIt(); there = d; throw new Error("the dongle has another history by now"); }   // another dongle: its key is not ours to write over
+  await dongle(k); there = k; starting = kept.starting = null; keepIt(); drawHistory();
+}
 dongle().then(d => { there = d; const k = past.keys(); if (d.id && d.id === k.id) { past.use(d.id, d.key); tracksIn(); } drawHistory(); }, e => { console.error(e); drawHistory(); });
 past.tell();
 }
