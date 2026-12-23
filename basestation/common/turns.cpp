@@ -118,6 +118,8 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
         return;
     }
     ++lost_;
+    anyLost_ = true;
+    lostMs_ = nowMs;
     if (heardSince_) return;   // the others have gone on: their order holds
     last_ = net;
     freeMs_ = nowMs;
@@ -173,7 +175,11 @@ bool Turns::mine(uint16_t net, uint32_t nowMs) {
         if (!next || steps(p.net) < steps(next->net)) next = &p;
         if (!counts && (!guest || nowMs - p.sinceMs > nowMs - guest->sinceMs)) guest = &p;
     }
-    if (alone && !in(ring_[0], nowMs)) return next == &me;
+    // Alone it asks on and on. A poll lost may have met somebody's hello: for
+    // a while after it guests have their turns, but not before it has an
+    // answer again, or a poor link would be poorer still.
+    const bool met = anyLost_ && nowMs - lostMs_ < kMetMs;
+    if (alone && (lost_ || !met || !in(ring_[0], nowMs))) return next == &me;
     if (place) {
         // The first of its own places whose turn it is and that has a use for it.
         const Place* turn = nullptr;

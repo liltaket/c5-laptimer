@@ -10,9 +10,9 @@
 // kSkips turns in a row go by (an idle set) is left out, but offered one
 // every kOfferMs.
 //
-// The ring has one place more, net 0: a guest's, offered every kGuestMs, also
-// by a base station on its own. Everybody hears the pause, and knows when the
-// next will be. Whoever is not in the ring takes that one, or waits for
+// The ring has one place more, net 0: a guest's, offered every kGuestMs, by a
+// base station on its own only for kMetMs after a poll without an answer.
+// Everybody hears the pause, and knows when the next will be. Whoever is not in the ring takes that one, or waits for
 // silence. A base station that has a place gives it to another timer of its
 // own instead.
 //
@@ -75,6 +75,7 @@ private:
     static constexpr uint32_t kRandomMs = 300;
     static constexpr uint32_t kOnceMs = 5000;     // a place heard only once: made-up nets do not fill the ring
     static constexpr uint32_t kNoOfferMs = 5000;
+    static constexpr uint32_t kMetMs = 10000;     // so long after a lost poll one that is alone offers the guest's turn
     static constexpr uint32_t kPollMs = 90;       // no poll is shorter
     struct Place {
         uint16_t net = 0;
@@ -96,6 +97,8 @@ private:
     bool heardSince_ = false;  // somebody, since the last poll of this one's began
     uint32_t extraMs_ = 0;     // this one waits so much more
     unsigned lost_ = 0;        // polls in a row
+    bool anyLost_ = false;     // the last at lostMs_
+    uint32_t lostMs_ = 0;
     uint32_t triedMs_ = 0;     // the guest's turn it was tossed for, and how that fell
     bool try_ = false;
     uint32_t rnd();
