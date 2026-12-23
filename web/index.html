@@ -1028,7 +1028,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .keys svg,.keys u{opacity:0;transition:opacity .16s} .keys svg{margin-bottom:6px} .keys u{position:absolute;left:14px;right:14px;bottom:11px;height:3px;border-radius:2px;background:currentColor;transform-origin:left} .keys .w{opacity:.25;transition:opacity .16s} .beep .w{opacity:1!important}
 #pair .pnow{color:var(--ink)} #pair .pnow i{opacity:1;transform:translateY(-3px)} #pair .pnow i::before,.pnow svg,.pnow u{opacity:1}
 .plate{position:absolute;inset:20px;border-radius:22px;color:var(--bg);overflow:hidden} .pbg{position:absolute;inset:0;background:var(--ink)}
-.goggle{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.goggle{position:absolute;inset:0;margin:auto;width:min(80cqw,106cqh);height:auto;overflow:visible;fill:none;stroke:var(--bg);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round} .goggle .front{fill:var(--ink)} .goggle .far{stroke:color-mix(in srgb,var(--bg) 45%,var(--ink))}
 .pchip{position:absolute;left:30px;top:26px;display:flex;align-items:center;gap:12px;font-size:19px;font-weight:600;letter-spacing:-.02em} .pchip .tim{position:relative;margin:0;width:calc(52px*var(--r));height:52px}
 .words{position:relative;display:flex;flex-direction:column;justify-content:center;min-width:0;padding:20px 48px 20px 40px} .words p{display:flex;align-items:center;gap:12px;margin:0;font-size:22px;font-weight:500;letter-spacing:-.015em;opacity:.7}
 .name{display:flex;align-items:center;gap:16px;min-width:0;height:clamp(110px,13vw,170px);margin-bottom:14px}
@@ -1043,6 +1043,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .kind{display:grid;grid-template-columns:1fr 1fr;grid-column:1/-1;max-width:440px;padding:3px;border-radius:12px;background:var(--line-2)} .kind button{height:36px;border-radius:9px;color:var(--ink-2);font-size:14px} .kind [aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:600} .words .kind{margin-bottom:28px;flex:none;background:color-mix(in srgb,var(--bg) 9%,var(--ink))} .words .kind button{height:44px;color:inherit;font-size:15.5px} .words .kind [aria-pressed=true]{background:var(--bg);color:var(--ink)}
 .lent{color:var(--ink)} .lent .pbg{background:var(--bg);border:1px solid var(--line);border-radius:22px} .lent :is(.lit,.haze){opacity:0!important} #pair .lent .go{background:var(--ink);color:var(--bg)} #pair .words .whose{height:clamp(110px,13vw,170px);margin:0 0 14px -.03em;display:flex;align-items:center;white-space:nowrap;font-weight:680;letter-spacing:-.06em}
 @media (max-width:900px) and (orientation:portrait){
+  .goggle{stroke-width:1.7}
   .pfl,.plate{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto} .say{padding:26px 4px 2px} .say h1{font-size:34px!important} .mid > *{margin-top:22px} .pacts{margin-top:26px}
   #pair .cta{height:56px;font-size:17px} #pair .pacts .go{flex:1;width:auto} #pair .pacts.two .ghost{width:34%} .keys{max-width:none;gap:10px} .keys i{height:66px}
   .words{padding:0 24px 24px} .words p{font-size:18px} .words h1{font-size:30px} .name{height:104px;margin-bottom:8px} .words > .cta{width:100%!important} #pair .words .whose{height:104px;margin-bottom:8px} .fld,.both,#pair .words .note{max-width:none} .fld{margin:20px 0 10px} .both{margin-top:22px} .pchip{left:22px;top:20px;font-size:18px}
@@ -5222,20 +5223,25 @@ async function pairNamed() {
   while (me && gog === null) { await askGog(); if (!pairLive(r)) return; if (gog === null) await pause(300); }
   me && gog && !gog.pilots.length ? pairGoggles(me) : pairLand();   // a dongle that has somebody's phrase is not asked for another: that is under Pilots
 }
-const GOGGLES = "M-33 -23H33A9 9 0 0 1 42 -14V8A14 14 0 0 1 28 22H17C9 22 8 12.5 0 12.5S-9 22 -17 22H-28A14 14 0 0 1 -42 8V-14A9 9 0 0 1 -33 -23Z";
+// The goggles, from the back to the front. Each line draws itself, once: [when it begins, how long, class, path].
+const GOGGLES = [[560, 440, "far", "M83 57C84 30 122 14 164 16C206 18 235 34 233 53C231.5 66 214 75 195 82.5"], [860, 240, "far", "M233 54L232 80C230.5 94 212 104 193 112"],
+  [0, 520, "front", "M39.5 76.5L76 59.5Q80 57.7 84 58.4L91 59.6Q94 60.2 95.5 63C108 86 162 94 178 77Q180.5 74.5 184 75.2L191 76.5Q195.3 77.3 195 81.5L192.3 117Q192 121 188.5 123L154 146.5Q149.5 149.5 144 148.5L117 143.8C106 142 104 124 93 122C82 120 81 137 71 135.3L43.5 130.5Q39.3 129.7 38.9 125.5L35.7 82Q35.5 78.3 39.5 76.5Z"],
+  [300, 300, "", "M36.6 78.8Q38 77.3 41 77.9L145 96.2Q149.5 97 153.5 95.2L194.3 78.2"], [480, 180, "", "M149.3 97V149"], [600, 240, "", "M181 112A9.5 13.5 10 1 1 162 109A9.5 13.5 10 1 1 181 112Z"]];
 function pairGoggles(me) {   // step 4, only if they want it: lap times in the goggles
   ++pairRun; phraseSeen = false; gogSaid = ""; const o = $("pair"), p = o.querySelector(".plate"), old = p.querySelector(".tim"), from = old.getBoundingClientRect(), f = document.createElement("form"); f.className = "words"; f.id = "pairgog"; f.noValidate = true; f.pilot = me.id;
   f.innerHTML = `<h1>Lap times in your goggles</h1>${phraseBox("fld", "Binding phrase", RADIO)}${phraseWhy()}<p class="note">The one in your ExpressLRS radio, for HDZero goggles.<br>The phrase itself is not saved.</p><div class="both"><button type="button" class="cta ghost" data-tie="land">Skip</button><button class="cta go" disabled>Save</button></div>`;
   p.querySelector(".words").replaceWith(f);
-  const pic = p.querySelector(".pic"); old.remove(); pic.innerHTML = `<svg class="goggle" viewBox="-64 -60 128 120" aria-hidden="true"><defs><linearGradient id="g1" x2=".35" y2="1"><stop stop-color="#4A4B50"/><stop offset="1" stop-color="#1B1C1F"/></linearGradient><linearGradient id="g2" x2=".6" y2="1"><stop stop-color="#E4E5E8"/><stop offset=".45" stop-color="#8A8C92"/><stop offset="1" stop-color="#4A4B50"/></linearGradient><linearGradient id="g3" x2=".5" y2="1"><stop stop-color="#0E0F11"/><stop offset="1" stop-color="#1F2023"/></linearGradient></defs>
-    <path d="M-41 -12 -55 -8V5L-41 9ZM41 -12 55 -8V5L41 9Z" fill="#2A2B2E"/><path d="${GOGGLES}" fill="url(#g1)" stroke="url(#g2)" stroke-width="1.1"/><path d="M-30 -17.5H30A6.5 6.5 0 0 1 36.5 -11V5A9.5 9.5 0 0 1 27 14.5H17.5C11.5 14.5 8 7 0 7S-11.5 14.5 -17.5 14.5H-27A9.5 9.5 0 0 1 -36.5 5V-11A6.5 6.5 0 0 1 -30 -17.5Z" fill="url(#g3)"/></svg>`;
+  const pic = p.querySelector(".pic"); old.remove(); pic.innerHTML = `<svg class="goggle" viewBox="24 6 220 153" aria-hidden="true">${GOGGLES.map(([, , c, d]) => `<path pathLength="1" class="${c}" d="${d}"/>`).join("")}</svg>`;
   const chip = Object.assign(document.createElement("div"), {className: "pchip", innerHTML: `${timerPic()}<span>${esc(ties.owner)}</span>`}); p.append(chip);
   const mk = chip.querySelector(".tim"), to = mk.getBoundingClientRect(), box = p.getBoundingClientRect(); fadeIn(chip.lastElementChild, 540);
   if (to.width && !calm.matches) {   // the large one goes there itself, so it stays sharp on the way; the small one then takes its place
     p.append(old); Object.assign(old.style, {inset: "auto", margin: 0, left: `${from.x - box.x}px`, top: `${from.y - box.y}px`, width: `${from.width}px`}); mk.style.visibility = "hidden";
     slide(old, [{transform: "none"}, {transform: flip(to, from, old)}], {fill: "forwards"}); pause(PAIR_MOVE).then(() => { mk.style.visibility = ""; old.remove(); });
   }
-  const big = pic.querySelector("svg"); fadeIn(big, 260); slide(big, [{transform: "scale(.94)"}, {transform: "none"}], {delay: 260});
+  pic.querySelectorAll("path").forEach((e, i) => {
+    const [at, duration] = GOGGLES[i], delay = 260 + at; if (calm.matches) return fadeIn(e);
+    slide(e, [{strokeDasharray: "1 2", strokeDashoffset: 1}, {strokeDasharray: "1 2", strokeDashoffset: 0}], {delay, duration, easing: "ease-in-out"}); e.animate({opacity: [0, 0]}, delay);   // unseen until then: a round end is a dot
+  });
   [...f.children].forEach((e, i) => riseIn(e, 200 + i * 80));
 }
 async function pairPhrase(f) {

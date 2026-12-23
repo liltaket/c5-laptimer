@@ -1189,7 +1189,9 @@ const TESTS = {
   },
   async "pairing: Skip gets out of the goggles step while the dongle is away, and a dongle with a phrase is not asked for one"() {
     const {t, set, said, press, lose, goggles, owner, named, added} = await tied("skip"), claim = async () => { await press("first"); await added(); await owner("Bruno"); await named(); };
-    await claim(); await said("Lap times in your goggles"); lose("silent"); await t.js(`{ const i = $("pairgog").querySelector("input"); i.value = "a phrase"; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairgog").requestSubmit(); }`); await until("said", () => t.js(`!!document.querySelector("#pair .paway")`));
+    await claim(); await said("Lap times in your goggles");
+    await until("the goggles are drawn", () => t.js(`!!document.querySelector(".goggle") && !document.querySelector(".goggle").getAnimations({subtree: true}).length`)); same("and stay whole", await t.js(`[...document.querySelectorAll(".goggle path")].map(e => { const s = getComputedStyle(e); return s.strokeDasharray + s.opacity; })`), Array(6).fill("none1")); same("no text in them", await t.js(`document.querySelector("#pair .pic").textContent`), "");
+    lose("silent"); await t.js(`{ const i = $("pairgog").querySelector("input"); i.value = "a phrase"; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairgog").requestSubmit(); }`); await until("said", () => t.js(`!!document.querySelector("#pair .paway")`));
     await press("land"); await until("out", () => t.js(`!$("pair") && /Bruno/.test($("mytimers").textContent)`), 4000); lose(); await sleep(1000); same("nothing saved behind it", (await goggles()).pilots, []);
     await fetch(`http://127.0.0.1:${(await t.js("location.port")) - PORT + MOCK}/api/goggles`, {method: "POST", body: "pilot=other-1&uid=1,2,3,4,5,6"}); await t.js("gog = null"); await set("scene=new"); await until("no owner", () => t.js(`/No owner/.test($("mytimers").textContent)`)); await claim(); await until("straight to Settings", () => t.js(`!$("pair") && ties.owner === "Bruno"`)); same("no fault on the way", t.errors, []);
   },
