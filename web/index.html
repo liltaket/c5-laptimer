@@ -327,7 +327,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .ldots{display:inline-flex;gap:4px;vertical-align:middle} .ldots i{width:9px;height:9px;border:1.5px solid var(--ink-3);border-radius:50%;box-sizing:border-box}
 .ldots i.on{background:var(--c);border-color:var(--c)}
 .row.lead{background:color-mix(in srgb,var(--ink) 4%,transparent)} .row.lead .pos{color:var(--ink);font-weight:600}
-.empty{color:var(--ink-3);font-size:14px;padding:16px 8px;margin:0}
+.empty{color:var(--ink-3);font-size:14px;padding:16px 8px;margin:0} .empty .em{display:block;margin-bottom:2px;font-size:17px;font-weight:600;color:var(--ink)}
 
 .dot{width:7px;height:7px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}   /* a live race breathes */
 .dot.wait{background:var(--warn);animation-duration:.8s}
@@ -425,20 +425,18 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .btn.danger{color:var(--stop)}
 .btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 /* the people: who is here today, and where they fly */
-.who-head{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:46px;padding:8px 18px;font-size:14px}
-.who-head b{font-weight:500} .who-head .faint{font-size:12px;margin-right:42px}
-.whor{display:grid;grid-template-columns:34px 34px minmax(0,1fr) 32px;gap:14px;align-items:center;min-height:52px;padding:7px 10px 7px 18px;box-shadow:0 -1px 0 var(--line-2)}
+.whor{display:grid;grid-template-columns:minmax(0,1fr) 32px;gap:14px;align-items:center;min-height:52px;padding:7px 10px 7px 7px;box-shadow:0 -1px 0 var(--line-2)}
 .whor .inp{border-color:transparent;background:none;transition:border-color .15s} .whor .inp:focus-within{border-color:var(--ink-3)}
 .whor .inp input,.who-add .inp input{width:100%;text-align:left;font-weight:500}
-.whor.out .inp input{color:var(--ink-3);font-weight:450} .whor .at small:not(.chip){font-size:13px;color:var(--ink-3)}
 .whor .x{width:32px;height:32px;border-radius:10px;color:var(--ink-3);font-size:18px;line-height:1}
 .pwhy{flex:1 0 100%;margin:0} .pwhy:empty{display:none!important} #gogform{display:flex;flex-wrap:wrap;gap:8px;flex:1 0 100%} #gogform .inp{flex:1;max-width:360px;border-color:var(--line);background:var(--bg)} #gogform input{font-weight:400}
 .secret button{flex:none;width:40px;align-self:stretch;display:grid;place-items:center;color:var(--ink-3)} .secret .cross{opacity:0;transition:opacity .16s} .secret.hid .cross{opacity:1} .secret.hid input:not(:placeholder-shown){-webkit-text-security:disc;letter-spacing:.12em}
 #huntbox{flex:1 0 100%;padding:14px 16px;border:1px solid var(--line);border-radius:12px} #huntbox b{font-weight:500} #huntbox p{margin:2px 0 12px}
-.who-more{grid-column:1/-1;padding:4px 8px 8px 0} .who-more p{flex:1 0 100%;margin:0;font-size:13px;color:var(--ink-3)}
+.offer{padding:16px 18px;border:1px solid var(--line);border-radius:16px} #profiles .offer{border:0} .offer b{font-weight:600} .offer p{margin:2px 0 12px;font-size:14px;color:var(--ink-2)}
+.who-more{grid-column:1/-1;padding:4px 8px 8px 11px} .who-more .field{flex:1 0 100%;display:flex;align-items:center;gap:12px;height:auto;border:0;font-size:14px} .who-more .field .inp{flex:1;max-width:260px;border-color:var(--line)} .who-more p{flex:1 0 100%;margin:0;font-size:13px;color:var(--ink-3)}
 .who-add{display:flex;gap:8px;padding:10px 18px;box-shadow:0 -1px 0 var(--line-2)} .who-add .inp{flex:1;min-width:0}
 .ch-who{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .ch-who i{font-style:normal;font-weight:450;color:var(--ink-3)}
-.touch .whor{grid-template-columns:52px 34px minmax(0,1fr) 44px;gap:10px;padding:6px 6px 6px 16px}
+.touch .whor{grid-template-columns:minmax(0,1fr) 44px;gap:10px;padding:6px 6px 6px 6px}
 /* a race's setup: how many heats, on which channels */
 .rset{display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px;padding:16px 0 4px;font-size:14px;color:var(--ink-2)}
 .rset > div{display:flex;align-items:center;gap:10px} .rset > .btn{margin-left:auto}
@@ -461,11 +459,12 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .heat li em{position:absolute;left:0;top:calc(100% - 2px);white-space:nowrap;font-style:normal;font-size:12px;font-weight:450;letter-spacing:0;line-height:1.1;color:var(--ink-3)}
 .heat li .free{color:var(--ink-3);font-weight:450} .heat li .free .chip{opacity:.45}
 .heat li [aria-pressed=true]{outline:2px solid var(--ink);outline-offset:-2px}
+.heat li .add{grid-template-columns:34px minmax(0,1fr);color:var(--ink-3);font-weight:450} .heat li .add svg{justify-self:center}
 @media (hover:hover){.heat li button:enabled:hover{background:var(--line-2)} .heat-go:enabled:hover{color:var(--ink);background:var(--line-2)}}
 .heat-go{align-self:center;justify-self:end;min-height:36px;margin-right:8px;padding:0 10px;border-radius:10px;font-size:13px;line-height:1.2;color:var(--ink-3)} .touch .heat-go{min-height:44px;padding:0 14px}
 .fin{list-style:none;margin:0;padding:0;display:grid;gap:7px} .fin li{display:flex;align-items:center;gap:10px;min-width:0;font-size:14px} .fin li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fin-k{margin:10px 0 8px!important}
-@media (max-width:720px){.who-head{padding:8px 16px} .whor{padding-left:16px;gap:10px} .who-add{padding:10px 16px} 
+@media (max-width:720px){.who-add{padding:10px 16px} 
   .heat{grid-template-columns:56px minmax(0,1fr)} .heat-l{grid-row:span 2} .heat-l b{font-size:34px}
   .heat ul{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 4px 10px 8px} .heat li button{font-size:15.5px;padding-left:4px}
   .heat li button{grid-template-columns:34px minmax(0,1fr);gap:0 8px;font-size:15px;letter-spacing:-.02em} .heat li .chip{min-width:34px}
@@ -851,13 +850,14 @@ button,a,input,select,.row{touch-action:manipulation}
 @container (max-width:520px){.pgrid{--cols:1!important}}
 .tile{container-type:inline-size;position:relative;text-align:left;border:1px solid var(--line);border-radius:16px;padding:18px 20px 16px;display:flex;flex-direction:column;gap:14px;overflow:hidden;background:var(--bg)}
 .t-head{display:flex;align-items:center;gap:10px;min-width:0;height:24px}
-.t-head > b{font-size:17px;font-weight:600;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* the whole tile is a button; the channel on it, and the list of laps, lie above it */
+/* the whole tile is a button; the channel on it, and the list of laps, lie above it. Without a name it asks for one */
 .t-open{position:absolute;inset:0;z-index:1;border-radius:inherit;cursor:zoom-in} .t-open[aria-expanded=true]{cursor:zoom-out}
-.t-ch{position:relative;z-index:2;display:flex;flex:none} .t-ch select{position:absolute;inset:-9px -6px;width:calc(100% + 12px);opacity:0;font-size:16px;cursor:pointer}
-.t-ch .chip::after{content:"";width:4px;height:4px;margin:-2px 0 0 5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);opacity:.75}
-.t-ch:has(:focus-visible) .chip{outline:2px solid var(--ink);outline-offset:2px}
-@container (max-width:200px){.tile .t-head{gap:8px} .tile .t-head > b{font-size:15px}}
+.t-ch{position:relative;z-index:2;display:flex;align-items:center;gap:10px;min-width:0;height:100%;font:inherit;color:inherit;text-align:left} .t-ch::before{content:"";position:absolute;inset:-10px -8px}
+.t-head > b,.t-ch > b{font-size:17px;font-weight:600;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .t-ch::after{content:"";flex:none;width:5px;height:5px;margin:-3px 2px 0 -2px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);opacity:.45}
+.t-ask{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:8px;min-height:38px} .t-ask .btn{flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis} .t-ask .more{color:var(--ink-2)}
+.tile.open,.mini.open{border-color:color-mix(in srgb,var(--c) 55%,var(--line))} .away > :not(.t-open,.t-ask){opacity:.5}
+b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
+@container (max-width:200px){.tile .t-head{gap:8px} .tile .t-head b{font-size:15px}}
 :is(.tile,.mini).off > :not(.t-open,.t-head),.prow.off > :not(.pos,.pwho){opacity:.4}
 .t-pos{margin-left:auto;font-size:15px;font-weight:600;color:var(--ink-3);letter-spacing:-.01em}
 .t-pos.p1{color:var(--ink)}
@@ -883,7 +883,7 @@ button,a,input,select,.row{touch-action:manipulation}
 /* one pilot, alone or made large: every lap beside the time (under it on a phone) */
 .pgrid[data-n="1"] .tile{display:grid;grid-template-columns:minmax(0,1fr) 210px;grid-template-areas:"head head" "main laps" "pace laps" "foot laps";gap:22px 48px;padding:28px 32px 24px}
 .pgrid[data-n="1"] .t-head{grid-area:head} .pgrid[data-n="1"] .t-main{grid-area:main} .pgrid[data-n="1"] .pace{grid-area:pace;align-self:center} .pgrid[data-n="1"] .t-foot{grid-area:foot}
-.pgrid[data-n="1"] .t-head > b{font-size:22px}
+.pgrid[data-n="1"] .t-head b{font-size:22px} .pgrid[data-n="1"] .t-ask{grid-area:foot}
 .pgrid[data-n="1"] .t-big b{font-size:clamp(72px,19cqi,190px)}
 .pgrid[data-n="1"] .t-laps{grid-area:laps;position:relative;z-index:2;display:block;height:0;min-height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;list-style:none;margin:0;padding:0 8px 0 0;font-size:15px}
 .t-laps li{height:32px;border-top:1px solid var(--line-2)} .t-laps li > [data-lap]{display:grid;grid-template-columns:1fr auto 5ch;gap:14px;width:100%;height:100%;align-items:center;text-align:left} .touch .t-laps li{height:44px} .t-laps li:first-child{border-top:0}
@@ -904,7 +904,7 @@ button,a,input,select,.row{touch-action:manipulation}
 @container (max-width:780px){.minis{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
 .mini.hit{animation:flash 1.2s ease-out}
 #pbody{scroll-margin-top:72px} .pgrid + .pcols{margin-top:10px}
-.p-wait{margin:12px 0 0;font-size:14px;color:var(--ink-2)} .p-wait:empty{display:none} .p-wait b{color:var(--ink);font-weight:600}
+.p-wait{margin:14px 0 0;font-size:14px;color:var(--ink-2)} .p-wait:empty{display:none} .p-wait .lnk{margin-left:0} .p-wait b{color:var(--ink);font-weight:600}
 /* phone: the latest pass on fixed lines, and a board whose rows slide to their rank */
 .spot{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:18px 44px 20px;align-items:center;gap:4px 12px;padding:12px 16px;margin-bottom:10px;border:1px solid var(--line);border-radius:16px;position:relative;overflow:hidden}
 .spot .k{font-size:12px;color:var(--ink-3)}
@@ -931,6 +931,8 @@ button,a,input,select,.row{touch-action:manipulation}
 .lst .dl{height:15px}
 /* one pilot's laps */
 .psheet{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.45)}
+.picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:14px 0 0} .picks:empty{display:none} .picks .btn{display:flex;align-items:center;justify-content:space-between;gap:8px;height:46px;font-size:15.5px;min-width:0} .picks .btn > span{overflow:hidden;text-overflow:ellipsis} .picks small:not(.chip){color:var(--ink-3);font-size:12.5px;font-weight:450}
+.sh .who-add{padding:14px 0 0;box-shadow:none} .sh .who-add .inp{flex:1;height:46px} .sh .who-add .btn{height:46px} .sh .wide{width:100%;margin-top:14px;height:46px}
 .psheet.in{animation:fade .2s}
 .psheet.in .sh{animation:rise .25s var(--ease)}
 @keyframes fade{from{opacity:0}}
@@ -1270,7 +1272,133 @@ function takePrefs(kept) {
 }
 function savePrefs() {
   takePrefs(keepJson("c5gate", {}));
-  prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs));
+  prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); syncKept();
+}
+
+// ---------- what the dongle keeps, for every page open on it ----------
+// Pilots, who sits where, the heats and what a race and a callout are like come with the dongle (/api/kept), as items of a
+// key and a text; light or dark, sound and voice stay with the screen. prefs is what the page works with; here, and only
+// here, it is turned into items and back. An item changed here goes there; all others are the dongle's. Every answer of the
+// dongle tells the tag of its list, and another one than the last means that somebody wrote. An older dongle, and the
+// timer's own page, have none: then prefs is this browser's alone, as it also is until a dongle is met (no prefs.store).
+const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
+const isMine = k => /^(p\/|seat\/|round\/|call\/(name|time|diff|best|chime)$|(flew|heats|next|session|raced|lap|race|sim|expert)$)/.test(k);
+let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key: the text as this page would write it}} as last read or written
+let keptTag = null, keptBusy = false, keptAgain = false, keptNo = "", keptRounds = 32, keptOffer = null, roundsTold = {};   // keptNo: what did not go in; keptOffer: another list that can be put back
+function itemsNow() {
+  const out = {}, put = (k, x) => { const t = JSON.stringify(x); if (new TextEncoder().encode(t).length <= KEPT_ITEM) out[k] = t; else console.warn(`${k} is too long to keep on the dongle`); };
+  const D = DEFAULTS, set = (k, x, was) => { if (!alike(x, was)) put(k, x); };
+  for (const {id, name, say, mhz, at, gone} of prefs.profiles) put(`p/${id}`, {name, say, mhz, at, gone});
+  prefs.seated.forEach((id, i) => { if (id) put(`seat/${i}`, id); });
+  if (prefs.flew) { const f = {...prefs.flew}; while (JSON.stringify(f).length > KEPT_ITEM - 100) f.log = f.log.slice(5); put("flew", f); }
+  if (prefs.heatsSet || prefs.raceUse) put("heats", {h: prefs.heats, set: prefs.heatsSet, use: prefs.raceUse, out: prefs.benched});
+  set("next", prefs.heatNext, 0); set("session", prefs.session, D.session); set("raced", !!prefs.raced, false);
+  set("lap", {min: prefs.minLap, max: prefs.maxLap}, {min: D.minLap, max: D.maxLap}); set("race", prefs.race, D.race);
+  for (const k of CALL_KEYS) set(`call/${k}`, prefs.callouts[k], D.callouts[k]);
+  set("sim", prefs.simPilot || "", ""); set("expert", prefs.expert, false);
+  const S = session(), L = !S.local && lineups[sessKey(S)]; if (L) for (const [n, r] of Object.entries(L.r).slice(-keptRounds)) if (r.ran) put(`round/${S.session ?? 0}.${n}`, {b: boot(), h: r.h, s: Object.fromEntries(Object.entries(r.s).map(([s, p]) => [s, p.id])), f: r.f || undefined, off: L.off?.[n] || undefined});
+  return out;
+}
+function takeItems(I) {   // {key: text}: what is not there is as on the first day
+  const D = copy(DEFAULTS), get = (k, or) => { try { return I[k] === undefined ? or : JSON.parse(I[k]); } catch (e) { console.warn(e); return or; } };
+  const ids = Object.keys(I).filter(k => k.startsWith("p/")).map(k => k.slice(2)), order = prefs.profiles.map(p => p.id);
+  prefs.profiles = [...order.filter(id => ids.includes(id)), ...ids.filter(id => !order.includes(id))].map(id => ({id, ...get(`p/${id}`, {name: "?"})}));
+  prefs.seated = D.seated.map((_, i) => get(`seat/${i}`, "")); prefs.flew = get("flew", null);
+  const H = get("heats", null); prefs.heatsSet = H?.set || false; prefs.raceUse = H?.use || null; prefs.benched = H?.out || []; if (H?.h) prefs.heats = H.h;
+  prefs.heatNext = get("next", 0); prefs.session = get("session", D.session); prefs.raced = get("raced", false); prefs.race = {...D.race, ...get("race", {})};
+  ({min: prefs.minLap, max: prefs.maxLap} = get("lap", {min: D.minLap, max: D.maxLap}));
+  for (const k of CALL_KEYS) prefs.callouts[k] = get(`call/${k}`, D.callouts[k]);
+  prefs.simPilot = get("sim", "") || undefined; prefs.expert = get("expert", false);
+  roundsTold = Object.fromEntries(Object.keys(I).filter(k => k.startsWith("round/")).map(k => [k.slice(6), get(k, null)]));
+}
+// On every answer that tells the tag, and when something changed here. One at a time.
+async function syncKept(tag) {
+  if (tag !== undefined) keptTag = tag;
+  if (keptBusy) return void (keptAgain = true);
+  if (keptTag == null || !st?.slots || !prefs.heats || prefs.names || prefs.seatProfiles) return;   // no dongle's list, or prefs is not ready
+  if (tag !== undefined && kept?.tag === tag) return;
+  keptBusy = true;
+  try { do { keptAgain = false; if (kept?.tag !== keptTag) await readKept(); await sendKept(); } while (keptAgain && keptTag != null); }
+  catch (e) { console.warn(e); }   // asked again with the next answer, whose tag is another than the one read
+  keptBusy = false;
+}
+async function readKept() {
+  const r = await fetch("/api/kept", {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}); if (!r.ok) throw new Error(`The dongle's list: HTTP ${r.status}`);
+  const [head, ...lines] = (await r.text()).split("\n"), G = {...JSON.parse(head), items: {}};
+  for (const l of lines) { const [k, rev, v] = l.split("\t"); if (v !== undefined && isMine(k)) G.items[k] = [+rev, v]; }
+  const seats = {}; for (const [k, [rev, v]] of Object.entries(G.items)) if (k.startsWith("seat/")) { const o = seats[v]; if (o && G.items[o][0] > rev) delete G.items[k]; else { if (o) delete G.items[o]; seats[v] = k; } }   // two pages put one pilot on two channels at once: the last one
+  meetKept(G); keptTag = G.tag;
+}
+function meetKept(G) {
+  const copies = keepJson(KEPT_COPY, {}), had = copies[G.store], theirs = Object.keys(G.items).length; let mine, was = {};
+  if (prefs.store === G.store) { was = kept || had || {}; mine = itemsNow(); }
+  else if (prefs.store === undefined) mine = theirs ? joinByName(G) : itemsNow();   // the browser's own list, that no dongle has had: once
+  else {   // another dongle's list was shown until now: a friend's, or this one's before it was erased
+    if (copies[prefs.store]) Object.assign(copies[prefs.store], {mine: itemsNow(), at: Date.now()});
+    was = had || {}; mine = had?.mine || {}; if (!theirs && !had) keptOffer = prefs.store;
+  }
+  if (theirs) keptOffer = null;
+  const items = was.items || {}, as = was.as || {}, again = was.tag && was.tag.split("-")[0] !== G.tag.split("-")[0], next = {}, changed = new Set();
+  for (const k of new Set([...Object.keys(G.items), ...Object.keys(mine), ...Object.keys(as)])) {
+    const now = G.items[k], lost = again && was.rev > G.from && !(now?.[0] > G.from) && (items[k] ? items[k][0] > G.from : !!now);   // written, or deleted, after what the dongle saved before it lost its power
+    if (mine[k] !== as[k] || lost) { changed.add(k); if (mine[k] !== undefined) next[k] = mine[k]; } else if (now) next[k] = now[1];
+  }
+  const shown = JSON.stringify(mine) !== JSON.stringify(next);
+  prefs.store = G.store; if (shown) takeItems(next);
+  const now = itemsNow(); kept = {store: G.store, tag: G.tag, rev: G.rev, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
+  for (const k of changed) if (G.items[k]) kept.as[k] = G.items[k][1];
+  if (G.error && G.error !== was.error) toast(`The dongle cannot save its list: ${G.error}.`, {ms: 8000});
+  copies[G.store] = {}; storeCopy(copies);
+  prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); if (shown) keptShown();
+}
+function storeCopy(copies = keepJson(KEPT_COPY, {})) {
+  copies[kept.store] = {...kept, at: Date.now()};
+  keepWrite(KEPT_COPY, JSON.stringify(Object.fromEntries(Object.entries(copies).sort((a, b) => b[1].at - a[1].at).slice(0, 4))));
+}
+function keptShown() {   // another page's change is shown here
+  flownOf = null; orderLaps(); arrange(); if ($("pair")) return;
+  if (view === "timing") renderTiming(); else if (view === "settings" && !document.activeElement?.matches("input,select,textarea")) render(); else if (view === "settings") renderPilots();
+}
+// Two lists meet for the first time: the same name is the same pilot, with the dongle's id; names only this browser has are
+// added, and everything else is the dongle's.
+function joinByName(G) {
+  const theirs = Object.entries(G.items).flatMap(([k, [, v]]) => { try { return k.startsWith("p/") ? [[k.slice(2), JSON.parse(v).name]] : []; } catch (e) { return []; } }), out = {}, all = itemsNow();
+  for (const p of people()) {
+    const to = theirs.find(([, name]) => sameName(name, p.name))?.[0];
+    if (!to) out[`p/${p.id}`] = all[`p/${p.id}`]; else if (to !== p.id) sameAs(p.id, to);
+  }
+  return out;
+}
+function sameAs(from, to) {   // the laps, recording and goggles of one go to the other
+  for (const L of Object.values(lineups)) for (const r of Object.values(L.r)) for (const x of Object.values(r.s)) if (x.id === from) x.id = to;
+  saveLineups();
+  const clip = clips.get(from); if (clip) { if (!clips.has(to)) { clips.set(to, clip); voiceData(to, clip.bytes).catch(voiceError); } clips.delete(from); voiceData(from, null).catch(voiceError); }
+  if (gog?.pilots?.includes(from) && !gog.pilots.includes(to)) setGog({pilot: from, to});
+}
+async function sendKept() {
+  for (;;) {
+    const now = itemsNow(), keys = [...new Set([...Object.keys(now), ...Object.keys(kept.as)])].filter(k => now[k] !== kept.as[k]), body = keys.map(k => `${k}\t${now[k] ?? ""}`).join("\n");
+    if (!keys.length || body === keptNo) return;
+    const r = await fetch(`/api/kept?store=${kept.store}`, {method: "POST", body, headers: {"Content-Type": "text/plain"}, signal: AbortSignal.timeout(LOST_MS)}), j = await r.json().catch(() => ({}));
+    if (r.status === 413 && keptTrim(now)) continue;
+    if (r.status === 409) { kept.tag = keptTag = ""; keptAgain = true; return; }
+    if (!r.ok) { keptNo = body; toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
+    keptNo = "";
+    for (const k of keys) if (now[k] === undefined) { delete kept.as[k]; delete kept.items[k]; } else { kept.as[k] = now[k]; kept.items[k] = [j.rev, now[k]]; }
+    if (j.rev <= kept.rev + 1) { kept.tag = keptTag = j.tag; kept.rev = j.rev; } else { keptTag = j.tag; keptAgain = true; }   // else somebody else wrote in between
+    return storeCopy();
+  }
+}
+// Room on a full dongle: the oldest rounds first, then deleted pilots without a lap here.
+function keptTrim(now) {
+  const rounds = Object.keys(now).filter(k => k.startsWith("round/")).length; if (rounds) { keptRounds = rounds >> 1; return true; }
+  const n = prefs.profiles.length; prefs.profiles = prefs.profiles.filter(p => !p.gone || flown().has(p.id)); return prefs.profiles.length < n;
+}
+const keptCount = store => Object.keys(keepJson(KEPT_COPY, {})[store]?.mine || {}).filter(k => k.startsWith("p/")).length;
+function offerSay() { const n = keptOffer && keptCount(keptOffer); return n ? `<div class="offer" role="status"><b>Put back ${n} pilot${n > 1 ? "s" : ""} and your settings?</b><p>This dongle's list is empty. This browser has one from before.</p><div class="btns"><button class="btn dark" data-act="putback">Put back</button><button class="btn" data-act="putbackno">Start anew</button></div></div>` : ""; }
+function putBack(yes) {
+  const old = keepJson(KEPT_COPY, {})[keptOffer]?.mine; keptOffer = null;
+  if (yes && old) { takeItems({...old, ...itemsNow()}); keptShown(); savePrefs(); } else if (view === "timing") tickPractice(true); else renderPilots();
 }
 
 // ---------- from the timer or the base station ----------
@@ -1323,6 +1451,7 @@ async function api(path, body, signal) {
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(late);
   const j = await r.json().catch(late);
+  if (path.startsWith("/api/state")) queueMicrotask(() => syncKept(r.headers.get("X-Kept")));   // once st has it
   if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
 }
@@ -1523,11 +1652,12 @@ const placeOf = id => { for (const [h, seats] of (prefs.heats || []).entries()) 
 const placed = () => prefs.heats.flatMap(x => Object.values(x)), sitting = () => prefs.seated.filter(Boolean);
 // Those somebody flies on there: with a name, or heard.
 const practiceSeats = () => slotsNow().flatMap((_, i) => prefs.seated[i] || heardNow(i) ? [i] : []);
-// The ones a race has room on: those chosen by hand (prefs.raceUse), else Practice's, and once the heats are set any.
-const raceSeats = () => { const now = practiceSeats(); return prefs.raceUse?.filter(i => slotsNow()[i]) || (prefs.heatsSet ? slotsNow().map((_, i) => i) : now.length ? now : seatsOn()); };
-// The ones it is flown on, and that the timer gets at Start. With one heat a channel without a name flies too.
+// The ones a race has room on: those chosen by hand (prefs.raceUse), else any.
+const raceSeats = () => prefs.raceUse?.filter(i => slotsNow()[i]) || slotsNow().map((_, i) => i);
+// The ones it is flown on, and that the timer gets at Start: Practice's while the heats follow it. With one heat a channel without a name flies too.
 function raceNeeds() {
-  if (prefs.raceUse || !prefs.heatsSet) return raceSeats();
+  if (prefs.raceUse) return raceSeats();
+  if (!prefs.heatsSet) { const now = practiceSeats(); return now.length ? now : seatsOn(); }
   const need = new Set([...prefs.heats.flatMap(x => Object.keys(x).map(Number)), ...heatsOn() ? [] : practiceSeats().filter(i => !prefs.seated[i])]), use = raceSeats().filter(i => need.has(i));
   return use.length ? use : seatsOn();
 }
@@ -1940,9 +2070,10 @@ const sessKey = (S = session(), b = boot()) => `${b}:${S.session ?? "local"}`;
 const lineupOf = rd => rd ? rd.who ? {s: rd.who, l: rd.heat} : lineups[sessKey()]?.r[rd.n] : null;
 // A round discarded here, such as a false start: left out of the session, the final and the CSV.
 const discarded = rd => !!(lineups[sessKey()]?.off?.[rd?.n] ?? rd?.off);
+const offMine = new Set();   // said here: what another page told before does not take it back
 function discardRound(n, off) {
   const S = session(), key = sessKey(S), L = lineups[key] ||= {at: Date.now(), r: {}}, h = L.r[n]?.h;
-  L.off = {...L.off, [n]: off};
+  L.off = {...L.off, [n]: off}; offMine.add(`${S.session ?? 0}.${n}`);
   if (h != null && S.rounds.at(-1)?.n === n) prefs.heatNext = off ? h : nextHeat(h);   // flown again, or done after all
   saveLineups(); savePrefs(); renderTiming();
 }
@@ -1963,7 +2094,7 @@ function saveLineups() {
   const kept = keepJson(LINEUPS, null); if (kept) takeLineups(kept);
   const keep = Object.entries(lineups).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
   lineups = Object.fromEntries(keep);
-  lineupsWas = copy(lineups); keepWrite(LINEUPS, JSON.stringify(lineups));
+  lineupsWas = copy(lineups); keepWrite(LINEUPS, JSON.stringify(lineups)); syncKept();
 }
 function noteRounds() {
   if (!st?.slots || !prefs.heats) return;
@@ -1987,6 +2118,11 @@ function noteRounds() {
       if (ran && !rec.ran || rd.end_ms != null && rec.end !== rd.end_ms) { rec.ran = ran; rec.end = rd.end_ms ?? undefined; changed = true; }
       continue;
     }
+    const told = !rec && roundsTold[`${S.session ?? 0}.${rd.n}`];   // or another page did, and told who flew
+    if (told && told.b === boot()) {
+      L.r[rd.n] = {start: rd.start, f: !!told.f, h: told.h, l: told.h == null ? null : heatName(told.h), ran: true, end: rd.end_ms ?? undefined, s: Object.fromEntries(Object.entries(told.s).map(([s, id]) => { const {mhz} = slotsNow()[s]; return [s, {id, name: nameOf(id) || label(mhz), mhz}]; }))};
+      changed = true; continue;
+    }
     // With heats: only a round this page asked for, saw start, or that follows one it knows, for the heats go in order.
     if (!rec && heatsOn() && !(L.plan?.n === rd.n || L.r[rd.n - 1] || (roundSeen?.key === key && rd.n > roundSeen.n))) continue;
     const h = rd.final || !heatsOn() ? null : again && !S.local && prefs.heats[rec.h] ? rec.h : prefs.heatNext;
@@ -1994,6 +2130,7 @@ function noteRounds() {
     if (h != null) prefs.heatNext = nextHeat(h);
     changed = true;
   }
+  for (const [k, r] of Object.entries(roundsTold)) { const [s, n] = k.split("."); if (r?.b === boot() && +s === (S.session ?? 0) && L.r[n] && !!L.off?.[n] !== !!r.off && !offMine.has(k)) { L.off = {...L.off, [n]: !!r.off}; changed = true; } }
   roundSeen = {key, n: cur?.n || 0};
   if (changed) { L.at = Date.now(); lineups[key] = L; saveLineups(); savePrefs(); heatsMoved(); }
 }
@@ -2356,13 +2493,13 @@ async function startRace(final) {
     prefs.lentMins = {key: sessKey(), n: (session().rounds.at(-1)?.n || 0) + 1, at: Date.now(), mins: f.mins, limit}; savePrefs();
     setFormat({mins: limit});
   }
-  const seats = jobsFor(raceSeats()).length;
+  const seats = jobsFor(raceNeeds()).length;
   const wait = startWait = {at: performance.now(), say: seats ? "Setting channels" : "Starting"}, show = () => { if (startWait === wait && view === "timing" && mode === "race") renderTiming(); };
   if (fmtSent || seats) show(); else setTimeout(show, 300);   // or behind a change made before
   let good = false;
   try { good = await formatIn() && await toRace(); } catch (e) { console.error(e); }   // the format and the race's channels first: the start does not go out before the timer has them
   if (startWait !== wait) return;
-  if (!good || mode !== "race" || inRound() || !online() || !raceSeats().length) return dropStart();
+  if (!good || mode !== "race" || inRound() || !online() || !raceNeeds().length) return dropStart();
   startWait = null;   // drawn when the start is sent, so that the button does not say Start in between
   planRound(final);
   const local = session().local, ms = planStartCall(final, fmtNow()) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
@@ -2869,7 +3006,7 @@ function renderPanel() {
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
     : clock("", flying() ? "Waiting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${placed().length}<small>in ${prefs.heats.length} heats</small>` : Object.keys(heatWho(0)).length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
-  const canStart = linked && !receiverDown() && raceSeats().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
+  const canStart = linked && !receiverDown() && raceNeeds().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
   const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
   if (!finalLaps) finalLaps = f.laps;
   if (racePop === "final" && !qualified) racePop = null;
@@ -2957,11 +3094,11 @@ function renderBoard() {
   const box = $("rows"); if (!box || view !== "timing" || mode !== "race") return;
   const say = html => { morph(box, `<p class="empty">${html}</p>`); box.dataset.order = ""; }, S = session(), sess = roundSel === "session" && !S.local;
   // Before the first round the heats above say it all: no board without a time on it.
-  const early = !sess && !!st?.slots && !S.reading && !S.rounds.length && !busyState(S.state) && raceSeats().length > 0;
+  const early = !sess && !!st?.slots && !S.reading && !S.rounds.length && !busyState(S.state) && raceNeeds().length > 0;
   for (const e of [box.parentElement, $("lbh"), $("lbsub")]) e.hidden = early;
   document.querySelector(".rankrow").hidden = early && !$("rtabs").firstElementChild;
   if (!st?.slots) return say(noChannelsYet());
-  if (!raceSeats().length) return say(noChannels());
+  if (!raceNeeds().length) return say(noChannels());
   const v = sess ? sessionView() : raceView(), rd = v.rd || {end_by: "laps", laps: 0};
   if (sess && !v.rounds) return say("No round has finished yet.");
   slideRows(rowEls, `${boardKey},${v.rows.map(r => `${r.p.key}:${r.pos}:${r.n ?? r.laps}`)}`, 400, () => fillBoard(v, rd, sess, box));
@@ -3028,7 +3165,7 @@ function practiceStats() {
   const v = practiceView(), t = stoppedAt() ?? timerNow(), part = stops().length >> 1 << 1;
   for (const r of v.rows) {
     r.lastAt = r.at.at(-1)?.ms ?? null;
-    r.cur = r.at.at(-1)?.part === part && t - r.lastAt <= prefs.maxLap ? t - r.lastAt : null;
+    r.cur = !r.p.left && r.at.at(-1)?.part === part && t - r.lastAt <= prefs.maxLap ? t - r.lastAt : null;
     const prev = r.laps.slice(0, -1), prevBest = prev.length ? Math.min(...prev) : 0;
     r.fastLast = !!r.last && r.last === v.fastest;
     r.pb = !!r.last && (!prevBest || r.last < prevBest);
@@ -3064,7 +3201,7 @@ function drawPractice() {
       <div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">3 in a row</button><button data-rank="laps">Laps</button></div></div>
     ${wide ? "" : `<div class="spot" id="spot"><span class="k" data-f="k"></span><span class="tag" data-f="tag"></span>
       <span class="nm"><small class="chip t" data-f="ch"></small><b data-f="nm"></b></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
-    <div id="pbody"></div><p class="p-wait" id="p-wait"></p><div id="past"></div></div><div id="psheet"></div>`;
+    <div id="pbody"></div><div class="p-wait" id="p-wait"></div><div id="past"></div></div><div id="psheet"></div>`;
   pEls.clear(); pSeen.clear();
   placeKnob("rankseg", `[data-rank="${rankBy}"]`);
   renderLink(); tickPractice(true); drawPast();
@@ -3120,8 +3257,8 @@ function lapChoice(r, i, flying) {
 function fillPilot(el, r, hit) {
   const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => { const e = f(k); if (e) setText(e, txt); };
   const [dl, dlc] = deltaOf(r);
-  const off = r.p.left ? "Left" : !r.p.on && (seatWay ? el.classList.contains("prow") ? "…" : "Setting…" : "Off");   // the timer has the channel off
-  put("pos", off || (el.classList.contains("prow") ? r.pos || "–" : r.pos ? `P${r.pos}` : "")); el.classList.toggle("off", !!off); el.classList.toggle("away", !off && !!r.p.id && listens() && !resting() && !isHere(r.p.seat)); put("n", r.n); put("last", sec(r.last)); put("dl", dl); const cur = flying() ? null : r.cur; put("cur", cur != null ? sec1(cur) : "–");   // nobody hears the timer then
+  const off = !r.p.on && (seatWay ? el.classList.contains("prow") ? "…" : "Setting…" : "Off");   // the timer has the channel off
+  put("pos", off || (el.classList.contains("prow") ? r.pos || "–" : r.pos ? `P${r.pos}` : "")); el.classList.toggle("off", !!off); el.classList.toggle("away", !off && !!r.p.left || !!r.p.id && listens() && !resting() && !isHere(r.p.seat)); put("n", r.n); put("last", sec(r.last)); put("dl", dl); const cur = flying() ? null : r.cur; put("cur", cur != null ? sec1(cur) : "–");   // nobody hears the timer then
   put("best", sec(r.best)); put("avg", sec(r.avg)); put("best3", r.best3 ? sec(r.best3) : "–");
   if (f("dl") && f("dl").className !== `dl t ${dlc}`) f("dl").className = `dl t ${dlc}`;
   f("cur")?.classList.toggle("idle", r.cur == null); f("best")?.classList.toggle("fast", !!r.isFast);
@@ -3195,7 +3332,7 @@ function tickPractice(fresh) {
   morph($("p-off"), st?.slots ? [stopped && "Stopped: laps do not count until you press Resume.", offSay()].filter(Boolean).join(" ") : "");
   morph($("p-wait"), st?.slots ? findSay() : "");
   const msg = !st?.slots ? noChannelsYet()
-    : !v.rows.length ? listens() ? `<b>Nobody in the air</b>Turn a drone on and it shows up here.` : noChannels() : "";
+    : !v.rows.length ? listens() ? `<b class="em">Nobody in the air</b>Turn a drone on and it shows up here.` : noChannels() : "";
   $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card
   if (msg) { if (box.dataset.msg !== msg) { box.innerHTML = `<p class="empty">${msg}</p>`; box.dataset.msg = msg; delete box.dataset.lay; pEls.clear(); } return; }
   // Tiles on a wide screen, and on a phone too for one or two pilots; a board for more. One can be large, the others small below.
@@ -3270,8 +3407,8 @@ function drawPick() {
   const box = $("psheet"), {seat, h, id} = pick; if (!box) return void (pick = null);
   const race = h != null, now = race ? "" : prefs.seated[seat], ch = race ? "" : chip(seat, slotsNow()[seat].mhz), where = p => { const i = prefs.seated.indexOf(p.id), at = race && placeOf(p.id); return race ? at && heatsOn() ? `<small>Heat ${heatName(at.h)}</small>` : "" : i >= 0 ? chip(i, slotsNow()[i].mhz) : ""; };
   const head = race ? heatsOn() ? `Add to heat ${heatName(h)}` : "Add a pilot" : now ? nameOf(now) : "Who is this?", n = id && lapsOn(seat);
-  const html = id ? `<p>${esc(nameOf(now))} has ${lapsSay(n)} on ${label(slotsNow()[seat].mhz)}. Is ${esc(nameOf(id))} there from now, or did they fly these too?</p>
-      <div class="joins"><button class="btn" data-pickhow="now"><b>From now</b></button><button class="btn" data-pickhow="back"><b>These laps too</b></button></div>`
+  const html = id ? `<p>${esc(nameOf(id))} flies here now. ${esc(nameOf(now))} has ${lapsSay(n)} on ${label(slotsNow()[seat].mhz)}.</p>
+      <div class="joins"><button class="btn" data-pickhow="now"><b>From now</b><span>${esc(nameOf(now))} keeps them</span></button><button class="btn" data-pickhow="back"><b>These laps too</b><span>All become ${esc(nameOf(id))}'s</span></button></div>`
     : `${now ? `<p>Who flies here now?</p>` : ""}<div class="picks">${pickList().map(p => `<button class="btn" data-pick="${esc(p.id)}"><span>${esc(p.name)}</span>${where(p)}</button>`).join("")}</div>
       <form class="who-add" id="pickform"><span class="inp"><input required maxlength="20" placeholder="New name" aria-label="New name" autocomplete="off" autocapitalize="words" enterkeyhint="done"></span><button class="btn">Add</button></form>
       ${now ? `<button class="btn wide" data-pick="">Not flying</button>` : ""}`;
@@ -4710,7 +4847,7 @@ const sw = (on, attrs, what) => `<button class="sw" role="switch" aria-checked="
 let pilotOpen = null, gogOpen = false;   // the pilot whose recording and goggles are unfolded, and the field for the goggles
 function renderPilots() {
   const box = $("profiles"); if (!box) return;
-  morph(box, people().map(p => {
+  morph(box, offerSay() + people().map(p => {
     const id = esc(p.id), name = esc(p.name), open = pilotOpen === p.id, has = clips.has(p.id);
     return `<div class="whor" data-pilot="${id}">
       <span class="inp"><input value="${name}" data-field="name" maxlength="20" aria-label="Pilot name" autocomplete="off"></span>
@@ -4736,6 +4873,7 @@ function renderPilots() {
 let hunt = null;   // {n: the search before this one}
 function findSay() {
   if (hunt) return huntBox();
+  const offer = offerSay(); if (offer) return offer;
   return `${noSeat.length ? `<b>${andList(noSeat.map(label))}</b> ${noSeat.length > 1 ? "have" : "has"} no room: the timer hears 8 at a time. ` : ""}${st.find && !racing() && !resting() ? `<button class="lnk" data-hunt="start">${practiceSeats().length ? "Not here? Find my channel" : "Find my channel"}</button>` : ""}`;
 }
 function huntBox() {
@@ -6959,6 +7097,7 @@ document.addEventListener("click", e => {
     else if (a === "holeshot") setFormat({holeshot: !fmtNow().holeshot});
     else if (a === "discard") { draft = st.slots.map(s => ({...s})); renderPilots(); }
     else if (a === "shuffle") { moving = null; setHeats(prefs.heats.length, true); renderTiming(); }
+    else if (a === "putback" || a === "putbackno") putBack(a === "putback");
     else if (a === "addheat") { addHeat(); renderTiming(); }
     else if (a === "leaveheat") { leaveHeat(moving); moving = null; renderTiming(); }
     else if (a === "setback") tieSub ? endSeek() : toList();

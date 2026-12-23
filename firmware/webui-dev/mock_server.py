@@ -165,6 +165,13 @@ is one that already has another device's time, 100 s ahead:
 
     curl -X POST 'http://localhost:8080/mock/signal?seat=0&level=3600&s=8'
 
+Who flies near the timer, on any channel (firmware that listens; without /mock/air it is an older one). fly and land
+take a frequency, guest=5806 is a pilot who comes and goes there, gone= how many seconds a silent one stays on the
+list, lap= the seconds of a lap, and empty=1 takes all but the first channel off, as on a new timer. --air starts so, with two who fly and a guest:
+
+    curl -X POST 'http://localhost:8080/mock/air?empty=1&fly=5732'
+    curl -X POST 'http://localhost:8080/mock/air?land=5732&gone=10'
+
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
 """
@@ -182,6 +189,7 @@ import sys
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I too
+import mock_air  # noqa: E402
 import mock_ota  # noqa: E402
 from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
@@ -244,6 +252,15 @@ class Pilot:
         d = t - self.next_gate
         bump = getattr(self, "height", self.peak) * math.exp(-(d / 0.35) ** 2)
         return int(max(0, min(4096, self.floor + bump + self.rng.gauss(0, 45))))
+
+
+class Quiet:
+    """A channel nobody flies on."""
+    def rssi(self, t):
+        return 540
+
+
+QUIET = Quiet()
 
 
 class Board:
@@ -365,6 +382,7 @@ class Board:
         self.slots[3]["t"] = 3300
         self.detect = Detect(SEATS)   # in the timer's flash, but a restart of the mock starts it again
         self.held = {}   # /mock/signal: seat -> (level, until sim_ms)
+        self.air = None  # /mock/air
         self.crossing = [None] * SEATS   # (peak, peak_ms, since ms) while above the threshold
         self.last_pass = [0] * SEATS
         self.passes = []
@@ -385,7 +403,9 @@ class Board:
         while self.sim_ms < to_ms:
             self.sim_ms += SCAN_MS
             t = self.sim_ms / 1000
-            for i, p in self.pilots.items():
+            if self.air:
+                self.air.step(self.sim_ms)
+            for i, p in [(i, self.air.at(s["f"]) or QUIET) for i, s in enumerate(self.slots)] if self.air else self.pilots.items():
                 s = self.slots[i]
                 r = p.rssi(t)
                 level, until = self.held.get(i, (0, 0))
@@ -408,6 +428,23 @@ class Board:
                     self.pass_(i, c[1], c[0], self.sim_ms - c[2])
             if self.sim_ms % 100 == 0:
                 self.session.step(self.sim_ms, self.rng.randrange(1 << 30), self.laprf["race"] != 0)
+
+    def set_air(self, q):
+        if not self.air:
+            self.air = mock_air.Air(lambda lap_s: Pilot(self.rng, lap_s, 1500, 1900))
+        if "empty" in q:
+            self.advance()
+            self.passes.clear()
+            for i, s in enumerate(self.slots):
+                s["on"] = int(i == 0)
+        for mhz in q.get("land", []):
+            self.air.land(int(mhz), self.sim_ms)
+        for mhz in q.get("fly", []):
+            self.air.fly(int(mhz), self.sim_ms, float(q.get("lap", ["9"])[0]))
+        if "guest" in q:
+            self.air.guest = (int(q["guest"][0]), self.sim_ms)
+        if "gone" in q:
+            self.air.gone_ms = int(1000 * float(q["gone"][0]))
 
     def pass_(self, i, at, peak, long_ms):
         last = self.last_pass[i]
@@ -544,6 +581,7 @@ class Board:
                "cmd": {"pending": len(self.losing), "failed": self.cmd_failed, "late": self.cmd_late, "error": self.cmd_error,
                        "waiting": self.cmd_waiting and {"what": self.cmd_waiting["what"], "sending": self.cmd_waiting["sending"],
                                                         "ms": int(1000 * (time.monotonic() - self.cmd_waiting["since"]))}}}
+        out["air"] = self.air.json(self.sim_ms) if self.air else None
         if not self.old_detect:   # older firmware leaves `detect` out
             out["detect"] = self.detect.json(self.slots)
             out["find"] = self.finder.json()
@@ -1095,6 +1133,10 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 b.held[int(q.get("seat", 0))] = (int(q.get("level", 3600)), b.sim_ms + 1000 * q.get("s", 8))
             return self.send(200, "held\n", "text/plain")
+        if path == "/mock/air":
+            with b.lock:
+                b.set_air(parse_qs(url.query))
+            return self.send(200, "air set\n", "text/plain")
         if path == "/mock/laprf":
             q = parse_qs(url.query)
             b.laprf = {"client": q.get("client", ["1"])[0] != "0", "race": int(q.get("race", ["0"])[0])}
@@ -1353,6 +1395,11 @@ class Handler(BaseHTTPRequestHandler):
                    else "a round is staged or runs" if b.session.busy() else None)
         if in_race and b.gate:
             in_race += ": stop it first"
+        if what == "listen" and b.air:
+            if f.get("on") not in ("0", "1"):
+                return self.ok(False, "need on (0 or 1)")
+            b.air.on = f["on"] == "1"
+            return self.ok()
         if what == "find":
             if f.get("on") not in ("0", "1"):
                 return self.ok(False, "need on (0 or 1)")
@@ -1449,12 +1496,15 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--no-hw", action="store_true", help="answer 404 on /api/hw, like older firmware")
     ap.add_argument("--gate", action="store_true", help="answer as the base station does, over the gate link")
+    ap.add_argument("--air", action="store_true", help="a timer that listens, with one channel on, two who fly and one who comes and goes")
     ap.add_argument("--seed", type=int, default=5)
     ap.add_argument("--live", action="store_true", help="reload the page when web/index.html changes")
     ap.add_argument("--published", metavar="DIR", help="with --gate: the newest published firmware from DIR, not GitHub")
     ap.add_argument("--cloud", metavar="URL", help="the server for live links (cloud/, npm run dev), which the page is told")
     args = ap.parse_args()
     Handler.board = Board(args.seed, not args.no_hw, args.gate)
+    if args.air:
+        Handler.board.set_air({"empty": ["1"], "fly": ["5658", "5769"], "guest": ["5806"]})
     Handler.live = args.live
     Handler.published = args.published
     Handler.cloud = args.cloud
