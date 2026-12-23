@@ -121,7 +121,7 @@ struct Status {
     bool lowBattery = false;
     bool radioFault = false;
     bool offline = false;
-    bool baseLost = false;   // a base station polled this timer, and has stopped
+    bool baseLost = false;   // BaseWatch::lost()
     bool turningOff = false;
     bool updating = false;
     bool battery = false;   // on the battery, or the source not known yet: no idle colour
@@ -147,13 +147,13 @@ enum class Scene : uint8_t {
     Race,         // the idle colour, low, breathing
     LowBattery,   // the gauge's first segment alone, amber, a slow pulse
     Offline,      // an amber swell now and then over the scene below: a cable, but no address
-    BaseLost,     // the same in violet
     PairOpen,     // the same in white: asked to pair, and waits for a base station
     PairTried,    // every other segment violet, a slow pulse: tried to pair, and not finished
     Charging,     // the gauge green, breathing
     Held,         // the gauge white, its top segment breathing
     Paused,       // the gauge white
     Full,         // the ring green
+    BaseLost,     // a few violet swells over the scene below. Never over the gauge: a timer that charges is calm
     Idle,         // the idle colour
     Dark,         // nothing to show
 };
@@ -175,13 +175,13 @@ constexpr SceneInfo kScenes[] = {
     {Scene::Race, "race runs", 900, true, false},
     {Scene::LowBattery, "low battery", 500, true, true},
     {Scene::Offline, "no network", 700, true, true},
-    {Scene::BaseLost, "base station lost", 700, true, true},
     {Scene::PairOpen, "waits to be paired", 700, true, false},
     {Scene::PairTried, "not paired", 500, true, true},
     {Scene::Charging, "charging", 900, true, false},
     {Scene::Held, "charging held", 900, true, false},
     {Scene::Paused, "not charging", 900, true, false},
     {Scene::Full, "full", 900, true, false},
+    {Scene::BaseLost, "base station lost", 700, true, false},
     {Scene::Idle, "idle", 900, true, false},
     {Scene::Dark, "dark", 900, true, true},
 };
@@ -193,6 +193,19 @@ constexpr bool inOrder() {
     return kSceneCount == (int)Scene::Dark + 1;
 }
 static_assert(inOrder(), "kScenes lists every Scene in the order of the enum");
+
+// Whether to say that the base station went away: for kBaseWordMs, and only of
+// one that had stayed. Nobody has to do anything about it, and the page says
+// it for as long as it is so.
+class BaseWatch {
+public:
+    // Often. polls: how many this timer has answered since boot.
+    bool lost(uint32_t nowMs, uint32_t polls);
+
+private:
+    uint32_t polls_ = 0, cameMs_ = 0, heardMs_ = 0, wordMs_ = 0;
+    bool here_ = false, word_ = false;
+};
 
 struct Frame {
     uint8_t grb[3 * kLeds] = {};   // WS2812B order
@@ -335,6 +348,10 @@ constexpr uint32_t kBlipEveryMs = 5000;
 constexpr uint32_t kBreathMs = 4400, kBreathDipMs = 2000;
 constexpr uint32_t kPulseMs = 1800;   // the receiver failed, not paired, low battery
 constexpr uint32_t kSwellEveryMs = 4000, kSwellMs = 1600;   // no network, base station lost, waits to be paired
+// A base station polls every 2 s while idle (lora.cpp), faster in a race:
+// silent this long, it is gone. Here for less than kBaseStayMs, it only looked
+// in, as one that is in use with another timer does. The word is three swells.
+constexpr uint32_t kBaseGoneMs = 10000, kBaseStayMs = 60000, kBaseWordMs = 3 * kSwellEveryMs;
 constexpr uint32_t kUpdateTurnMs = 2600;
 // The pairing row: dark for kRowLeadMs, then each colour and its gap, and a
 // longer gap before the row comes again: 5 s a turn.

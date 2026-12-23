@@ -142,7 +142,7 @@ RowAt rowAt(uint32_t since) {
 }
 
 // Scenes that lie over the one below them.
-bool overBelow(Scene s) { return s >= Scene::Offline && s <= Scene::PairOpen; }
+bool overBelow(Scene s) { return s == Scene::Offline || s == Scene::PairOpen || s == Scene::BaseLost; }
 bool gauge(Scene s) { return s >= Scene::Charging && s <= Scene::Full; }
 bool usesIdle(Scene s) { return s == Scene::Race || s == Scene::Idle; }
 
@@ -220,6 +220,20 @@ uint32_t Layer::alpha(uint32_t nowMs) const {
 Px Layer::colour(uint32_t nowMs) const {
     const uint32_t t = nowMs - startMs_;
     return t < riseMs_ ? mix(fromPx_, px_, ease(part(t, riseMs_))) : px_;
+}
+
+bool BaseWatch::lost(uint32_t nowMs, uint32_t polls) {
+    if (polls != polls_) {
+        if (!here_) cameMs_ = nowMs;
+        here_ = true, word_ = false;
+        polls_ = polls, heardMs_ = nowMs;
+    } else if (here_ && nowMs - heardMs_ >= kBaseGoneMs) {
+        here_ = false;
+        word_ = heardMs_ - cameMs_ >= kBaseStayMs;
+        wordMs_ = nowMs;
+    }
+    if (word_ && nowMs - wordMs_ >= kBaseWordMs) word_ = false;
+    return word_;
 }
 
 // ---- what happens ------------------------------------------------------------
@@ -547,7 +561,10 @@ uint32_t Player::render(uint32_t nowMs, const Look& look, const Status& status, 
     // The scene, and the blend into it.
     Key key;
     key.scene = owner(nowMs, status);
-    if (overBelow(key.scene)) key.below = next(Scene::Charging, nowMs, status);
+    if (overBelow(key.scene)) {
+        key.below = next(Scene::Charging, nowMs, status);
+        if (key.below == Scene::BaseLost) key.below = next(Scene::Idle, nowMs, status);   // one swell at a time
+    }
     if (key.scene == Scene::PairRow) key.rowMs = rowMs_;
     const Scene drawn = key.below != Scene::Dark ? key.below : key.scene;
     if (gauge(drawn)) key.lit = (uint8_t)segmentsLit(status);

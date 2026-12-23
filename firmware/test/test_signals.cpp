@@ -215,7 +215,7 @@ static void warnings() {
     // Not in a race or a staged round; a failed receiver is.
     Sim m;
     m.status.charge = sig::Charge::Full;
-    m.status.offline = m.status.baseLost = m.status.lowBattery = true;
+    m.status.offline = m.status.lowBattery = true;
     set(m, Scene::Staged, true);
     CHECK(owner(m) == Scene::Staged);
     m.p.raceState(1, m.t);
@@ -242,6 +242,90 @@ static void warnings() {
         CHECK(c.g > 60);
     }
     CHECK(amber > 20 && green > 400);
+}
+
+// ---- the base station goes away ------------------------------------------------
+
+// A timer and a base station that polls it every 2 s while it is there.
+struct Based : Sim {
+    sig::BaseWatch watch;
+    uint32_t polls = 0;
+    int violet = 0, swells = 0;   // looks with any red and blue but no more green, and how often that began
+    void with(bool there, uint32_t ms) {
+        bool was = false;
+        for (uint32_t i = 0; i < ms; i += 100) {   // leds.cpp looks this often
+            if (there && i % 2000 == 0) ++polls;
+            status.baseLost = watch.lost(t, polls);
+            run(100);
+            const Rgb c = seg(f, 0);
+            const bool is = c.r > 20 && c.b > 20 && c.g < c.r;
+            if (is && !was) ++swells;
+            violet += is, was = is;
+        }
+    }
+};
+
+// Whatever the gauge shows: green or white and nothing over it, with a base
+// station that is unplugged, or that looks in now and then all night.
+static void calmWhileCharging() {
+    for (sig::Charge c : {sig::Charge::Charging, sig::Charge::Held, sig::Charge::Paused, sig::Charge::Full}) {
+        Based m;
+        m.status.charge = c;
+        m.status.batPct = 62;
+        m.with(true, 120000);
+        m.with(false, 11000);
+        CHECK(m.status.baseLost);   // it is known, and not shown
+        CHECK(owner(m) != Scene::BaseLost);
+        m.with(false, 300000);
+        for (int i = 0; i < 6; ++i) m.with(true, 90000), m.with(false, 300000);
+        CHECK(m.violet == 0);
+    }
+}
+
+// Without a gauge: three swells when it goes, each time, and then quiet.
+static void baseGoesAway() {
+    Based m;
+    m.with(false, 60000);   // none was ever here
+    CHECK(m.swells == 0);
+    m.with(true, sig::kBaseStayMs + 4000);
+    CHECK(m.swells == 0);
+    m.with(false, sig::kBaseGoneMs + sig::kBaseWordMs + 2000);
+    CHECK(m.swells == 3);
+    CHECK(owner(m) == Scene::Idle);
+    m.with(false, 3600000);
+    CHECK(m.swells == 3);
+    for (int i = 0; i < 6; ++i) m.with(true, 20000), m.with(false, 300000);   // it only looks in
+    CHECK(m.swells == 3);
+    m.with(true, 300000);
+    m.with(false, 60000);
+    CHECK(m.swells == 6);
+
+    // With no network either: one swell at a time, the amber one.
+    m.status.offline = true;
+    m.with(true, 120000);
+    m.with(false, 20000);
+    CHECK(owner(m) == Scene::Offline);
+    m.status.offline = false;
+
+    // Polls that get lost, but not for long, and one that is back at once.
+    m.with(true, 120000);
+    m.swells = 0;   // amber over blue looked like some
+    m.with(false, 8000), m.with(true, 120000);
+    CHECK(m.swells == 0);
+    m.with(false, sig::kBaseGoneMs + 2000);
+    CHECK(owner(m) == Scene::BaseLost);
+    m.with(true, 2000);
+    CHECK(owner(m) == Scene::Idle);
+}
+
+// What somebody has to do something about does lie over the gauge.
+static void overTheGauge() {
+    for (Scene s : {Scene::Offline, Scene::RadioFault, Scene::LowBattery}) {
+        Sim m;
+        m.status.charge = sig::Charge::Charging;
+        set(m, s, true);
+        CHECK(owner(m) == s);
+    }
 }
 
 // At a glance: get ready is the whole ring, steady; a failed receiver a
@@ -783,7 +867,7 @@ static void lightsModes() {
     CHECK(all(m.f, 0, 255, 0));
     m.run(2000);
     CHECK(dark(m.f));
-    for (Scene s : {Scene::LowBattery, Scene::RadioFault, Scene::Offline, Scene::BaseLost}) {   // one blink in kBlipEveryMs
+    for (Scene s : {Scene::LowBattery, Scene::RadioFault, Scene::Offline}) {   // one blink in kBlipEveryMs
         set(m, s, true);
         m.run(3000);
         int on = 0;
@@ -792,6 +876,13 @@ static void lightsModes() {
         set(m, s, false);
     }
     m.run(3000);
+    m.status.charge = sig::Charge::None;   // the base station's word is no warning
+    m.status.baseLost = true;
+    for (int i = 0; i < 1000; ++i) {
+        m.run(kSliceMs);
+        CHECK(dark(m.f));
+    }
+    m.status.baseLost = false;
     m.p.raceState(1, m.t), m.run(200);
     CHECK(all(m.f, 0, 255, 0));
     m.run(4000);
@@ -914,6 +1005,9 @@ int main() {
     pairs();
     comesBack();
     warnings();
+    calmWhileCharging();
+    baseGoesAway();
+    overTheGauge();
     reds();
     pairingRow();
     pairingAround();
