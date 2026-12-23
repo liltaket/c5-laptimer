@@ -90,6 +90,9 @@ bool receiverStopped() { return ::receiverStopped; }
 find::View found;
 void findChannel(bool on) { found.state = on ? find::State::Searching : find::State::Off; }
 find::View channelFound() { return found; }
+who::View heard;
+void listen(bool on) { heard.on = on; }
+who::View whoFlies() { return heard; }
 }
 namespace rest { bool active() { return resting; } }
 namespace leds {
@@ -301,6 +304,9 @@ static void refusals() {
     CHECK(refusal(gate::kCmdFind, {1}) == Refusal::None && timing::found.state == find::State::Searching);
     CHECK(refusal(gate::kCmdFind, {2}) == Refusal::BadArgs && refusal(gate::kCmdFind) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdFind, {0}) == Refusal::None && timing::found.state == find::State::Off);
+    CHECK(refusal(gate::kCmdListen, {1}) == Refusal::None && timing::heard.on);
+    CHECK(refusal(gate::kCmdListen, {2}) == Refusal::BadArgs && refusal(gate::kCmdListen) == Refusal::BadArgs && timing::heard.on);
+    CHECK(refusal(gate::kCmdListen, {0}) == Refusal::None && !timing::heard.on);
     webui::mode = detect::Mode::Auto;   // nothing to calibrate
     CHECK(refusal(gate::kCmdCalibrate, {1, 0}) == Refusal::NotTuned && refusal(gate::kCmdCalibrate, {1, 1}) == Refusal::None);
     CHECK(refusal(gate::kCmdDetect, detectArgs(detect::Mode::Tuned)) == Refusal::None);

@@ -2,6 +2,8 @@
 // header, pass delivery with acks and resends, command dedup, and what is
 // refused.
 #include <stdio.h>
+
+#include <algorithm>
 #include <string.h>
 
 #include <string>
@@ -249,6 +251,36 @@ static Reply nextStatus(Station& st, const State& state) {
     for (unsigned i = 0; i <= kStatusEvery; ++i)
         if ((r = answer(st, poll(5, 0, 0, kCmdNone), state)).type == lorapkt::kTypeGateStatus) break;
     return r;
+}
+
+// Who flies: a status says that it changed, and the list is asked for.
+static void testHeard() {
+    Station st(kDefaultNet, 5);
+    State s;
+    CHECK(nextStatus(st, s).listens && !nextStatus(st, s).heard.on);
+    s.heard.on = true;
+    s.heard.changes = 6;
+    s.heard.count = who::kMost;
+    for (unsigned i = 0; i < who::kMost; ++i) s.heard.items[i] = {(uint16_t)(5362 + 60 * i), (uint8_t)(10 * i), (uint8_t)(200 + i), 7000 * i};
+    Reply r = answer(st, poll(5, 0, 0, kCmdNone), s);   // at once
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.heard.on && r.heard.changes == 2 && r.givesOlder && !r.heard.count);
+    r = answer(st, poll(5, 0, 9, kCmdGetHeard), s);
+    CHECK(r.type == lorapkt::kTypeGateHeard && r.heard.on && r.heard.changes == 2 && r.heard.count == who::kMost);
+    for (unsigned i = 0; i < who::kMost; ++i) {
+        const who::View::Item &a = r.heard.items[i], &b = s.heard.items[i];
+        CHECK(a.mhz == b.mhz && a.db == std::min<int>(63, b.db) && a.ago == b.ago);
+        CHECK(heardSince(a.sinceMs, 60000) == b.sinceMs / 2000 * 2000);
+    }
+    // After more than 36 hours, and over the clock's end.
+    CHECK(heardSince((uint16_t)(200000000u / 2000), 200000000u + 90000) == 200000000u);
+    st.addPass(1, 1000, 2000);
+    CHECK(answer(st, poll(5, 0, 10, kCmdGetHeard), s).type == lorapkt::kTypeGatePasses);   // a pass goes first
+    uint8_t buf[sx::kMaxPayload];
+    lorapkt::Packet pkt;
+    Station other(kDefaultNet, 5);
+    CHECK(lorapkt::decode(buf, other.reply(poll(5, 0, 9, kCmdGetHeard), s, 1, buf, sizeof buf), pkt) && decodeReply(pkt, r));
+    --pkt.len;
+    CHECK(!decodeReply(pkt, r));
 }
 
 static void testPower() {
@@ -946,6 +978,7 @@ int main() {
     testCommandsOnce();
     testSlots();
     testPower();
+    testHeard();
     testRefusalAndHealth();
     testStartOfOtherBoot();
     testPassesBeforeRace();

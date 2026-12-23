@@ -125,6 +125,8 @@ void Link::forgetStart() {
     detectSum_ = detectRead_ = detectPend_ = detectPages_ = 0;
     find_ = find::View();
     followFind_ = false;
+    listens_ = listening_ = heardRead_ = false;
+    heard_ = who::View();
     dirCount_ = dirNext_ = 0;
 }
 
@@ -259,6 +261,7 @@ const char* pageCommand(unsigned c) {
     case gate::kCmdCalibrate: return "the calibration step";
     case gate::kCmdRestart: return "the restart";
     case gate::kCmdFind: return "the search for a channel";
+    case gate::kCmdListen: return "listening for who flies";
     case gate::kCmdUnpair: return "forgetting the pair";
     case gate::kCmdOwner: return "the owner's name";
     case gate::kCmdClearSaved: return "forgetting the saved laps";
@@ -423,6 +426,11 @@ void Link::followFind(uint32_t nowMs) {
         return;
     findReadMs_ = nowMs;
     command(gate::kCmdGetFind, nullptr, 0, nowMs);
+}
+
+void Link::followHeard(uint32_t nowMs) {
+    if (quiet_ || !listening_ || queued(gate::kCmdGetHeard) || (heardRead_ && nowMs - heardReadMs_ < kHeardReadMs)) return;
+    command(gate::kCmdGetHeard, nullptr, 0, nowMs);
 }
 
 // The refusal in a status: of one of this base station's commands, by its
@@ -880,6 +888,11 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         haveSaving_ = r.haveSaving;
         saving_ = r.saving;
         detectSum_ = r.detectSum;
+        listens_ = r.listens;
+        listening_ = r.listens && r.heard.on;
+        if (r.heard.changes != heardChanges_ || !listening_) heardRead_ = false;
+        heardChanges_ = r.heard.changes;
+        if (!listening_) heard_ = who::View();
         memcpy(levels_, r.levels, sizeof levels_);
         haveRace_ = r.haveRace;
         if (r.haveRace) {
@@ -937,10 +950,20 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         find_ = r.find;
         followFind_ = find_.left != 0;
         break;
+    case lorapkt::kTypeGateHeard:
+        // Another number than the status before it had: the next one has it too.
+        heard_ = r.heard;
+        for (who::View::Item& h : heard_.items) h.sinceMs = gate::heardSince(h.sinceMs, nowMs - offset_);
+        heardChanges_ = r.heard.changes;
+        listening_ = r.heard.on;
+        heardRead_ = true;
+        heardReadMs_ = nowMs;
+        break;
     }
     followRace(nowMs);
     followDetect(nowMs);
     followFind(nowMs);
+    followHeard(nowMs);
     followOlder(nowMs);
     followTime(nowMs);
 }
@@ -982,7 +1005,7 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.page = page;
     q.told = false;
     q.thisBoot = leftMs != racejson::kNoLimit;
-    if (c != gate::kCmdGetDetect) {   // the link's own re-read does not keep it at the fast pace
+    if (c != gate::kCmdGetDetect && c != gate::kCmdGetHeard) {   // the link's own re-reads do not keep it at the fast pace
         lastCmdMs_ = nowMs;
         haveCmdMs_ = true;
     }
@@ -1229,6 +1252,12 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
             followFind_ = on;
             if (on) find_.state = find::State::Searching, find_.left = (uint8_t)(find::kSearchUs / 1000000);
         }
+    } else if (!strcmp(name, "listen")) {
+        bool on;
+        if (const char* why = find::fromForm(form, &on)) return error(why, out, cap, len);
+        if (!listens_) return error("the timer cannot listen for who flies (not heard yet, or older firmware)", out, cap, len);
+        uint8_t a = on;
+        ok = command(gate::kCmdListen, &a, 1, nowMs, true);
     } else if (!strcmp(name, "poweroff")) {
         if (!haveStatus_ || !havePower_ || power_.source != hw::Source::Battery)
             return error("not on battery", out, cap, len);
@@ -1353,6 +1382,22 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     j.add("\"find\":");
     if (detectRead_) j.written(j.full ? 0 : find::json(find_, j.out + j.n, j.cap - j.n));
     else j.add("null");
+    j.add(",");
+    j.add("\"air\":");
+    if (listens_) {
+        j.add("{\"on\":%s,\"heard\":[", listening_ ? "true" : "false");
+        const uint32_t since = (nowMs - heardReadMs_) / 1000;
+        for (unsigned i = 0; i < heard_.count; ++i) {
+            who::View::Item h = heard_.items[i];
+            h.ago = (uint8_t)(h.ago + since < 255 ? h.ago + since : 255);
+            char one[who::kJsonCap];
+            if (!who::json(h, one, sizeof one)) j.full = true;
+            j.add("%s%s", i ? "," : "", one);
+        }
+        j.add("]}");
+    } else {
+        j.add("null");
+    }
     j.add(",");
     if (raceFormat()) {
         j.add("\"race\":{");

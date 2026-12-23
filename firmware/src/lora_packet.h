@@ -40,6 +40,7 @@ enum Type : uint8_t {
     kTypeGateOlder = 0x1A,    // timer -> base: passes from before those it has (kCmdGetOlder)
     kTypeGateSaved = 0x1B,    // timer -> base: laps from its flash (kCmdGetSaved)
     kTypeGateModes = 0x1C,    // timer -> base: its power modes, from there too (kCmdGetModes)
+    kTypeGateHeard = 0x1D,    // timer -> base: who flies (kCmdGetHeard)
     kTypeGateOta = 0x20,      // timer -> base: the update state (ota_proto.h)
     kTypeOtaData = 0x21,      // base -> timer: a piece of a firmware update
     kTypeOtaAck = 0x22,       // timer -> base: which pieces it holds
