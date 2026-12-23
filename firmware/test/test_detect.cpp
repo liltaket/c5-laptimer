@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <functional>
 #include <vector>
 
 #include "detect.h"
@@ -1164,10 +1165,47 @@ void calibrationOnlyTuned() {
 
 }  // namespace
 
+// One seat read every millisecond: signal(t) is its power over the noise, dB.
+int countedInAuto(double seconds, const std::function<double(double)>& signal) {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    Random r;
+    double level = 0;
+    int n = 0;
+    for (uint64_t us = 0; us < (uint64_t)(seconds * 1e6); us += 1000) {
+        level += 0.3 * (10 * log10(1 + pow(10, signal(us / 1e6) / 10)) + r.gauss() - level);
+        laprf::PassFinder::Pass p;
+        n += d.sample(0, (uint16_t)((level + 8) * 64), us, 4000, &p);
+    }
+    return n;
+}
+
+// Bursts of interference as heard by a timer standing still, 16 dB over the
+// noise, alone and two in a row, are no passes; a weak drone that goes by
+// close and fast is one every time.
+void shortBursts() {
+    for (double ms : {3.0, 5.0, 8.0, 10.0})
+        CHECK(countedInAuto(300, [=](double t) { return fmod(t, 5) < ms / 1e3 ? 16.0 : -200.0; }) == 0);
+    CHECK(countedInAuto(300, [](double t) {
+        const double u = fmod(t, 5);
+        return u < 0.004 || (u > 0.1 && u < 0.104) ? 16.0 : -200.0;
+    }) == 0);
+    for (double speed : {20.0, 30.0, 40.0})
+        for (double top : {14.0, 20.0, 35.0}) {
+            const int n = countedInAuto(60, [=](double t) {
+                const double x = speed * (fmod(t, 6) - 3);
+                return top - 10 * log10(1 + x * x / (0.3 * 0.3));
+            });
+            CHECK(n == 10);
+        }
+}
+
 int main() {
     printf("simulated passes (lap error: worst difference from the true lap time):\n");
     cleanPasses();
     noiseOnly();
+    shortBursts();
     multipathNotch();
     lowPassTwoLobes();
     broadNoisyPeak();

@@ -13,11 +13,12 @@ namespace {
 constexpr int kDb = 64;   // wire units per dB
 constexpr int kRise = 10 * kDb;
 constexpr uint32_t kReleaseUs = 85000;    // time constant of the level's fall
-// Within kNearTop of its top for less than this is interference, not a drone:
-// the fastest at the closest gate takes longer. By the readings, not by the
-// level, whose slow fall makes any burst look long.
+constexpr uint64_t kShortestUs = 50000;   // shorter is no drone, by the level
+// The level falls so slowly that a weak burst looks long: the readings must be
+// within kNearTop of the top for kNearUs too, all told. A weak drone that goes
+// by 30 cm away at 160 km/h takes just longer.
 constexpr int kNearTop = 6 * kDb;
-constexpr uint64_t kShortestUs = 50000;
+constexpr uint32_t kNearUs = 15000;
 constexpr uint64_t kBelowUs = 300000;     // this long under the end: two lobes are one hump
 // A drone that lands beside the gate ends the hump too: this much down from
 // the top for so long, and so long after it.
@@ -116,6 +117,7 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
         high_ = true;
         top_ = older_ = before_ = after_ = 0;
         topUs_ = pastUs_ = roseUs_ = tUs;
+        nearUs_ = 0;
         memset(past_, 0, sizeof past_);
         if (shape) shape->begin(tUs);
     }
@@ -140,7 +142,7 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
     } else if (tUs - flatUs_ >= kAwayUs) {
         after_ = std::max(after_, x);
     }
-    if (x >= top_ - kNearTop) nearUs_ = tUs;
+    if (x >= top_ - kNearTop) nearUs_ += (uint32_t)dtUs;
     const int level = (int)level_;   // what is under it stays under it
     if (level >= top_ - kRise) belowUs_ = 0;
     else if (!belowUs_) belowUs_ = tUs;
@@ -152,7 +154,7 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
     if (!sank && !landed && !steady) return false;
     high_ = false;
     low_ = level_;
-    if ((!sank && !landed) || nearUs_ - roseUs_ < kShortestUs) return false;
+    if ((!sank && !landed) || nearUs_ < kNearUs || (sank && belowUs_ - roseUs_ < kShortestUs)) return false;
     if (other > top_ + kLeak || other_ > top_ + kLeak) return false;
     *ended = {shape ? shape->time() : topUs_, (float)top_,
                top_ - std::max(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs};
