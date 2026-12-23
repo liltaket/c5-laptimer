@@ -5,6 +5,7 @@
 //     node firmware/webui-dev/test_callouts.mjs [another index.html [part of a name]]     (Node 22 or later, Google Chrome)
 //     BROWSER=webkit node …                                                                (playwright 1.66 and its WebKit)
 //     BROWSER=firefox node …                                                               (FIREFOX= for another with its engine)
+//     PART=2/3 node …                                                                      (the second third of them, beside the others)
 //
 // LANES=4 before it runs at most four tests at a time.
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
@@ -15,10 +16,13 @@ import {createHash} from "node:crypto";
 import {createRequire} from "node:module";
 import {deflateSync} from "node:zlib";
 import http from "node:http";
+import net from "node:net";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
-const DIR = import.meta.dirname, PORT = 20000 + process.pid % 50 * 240, MOCK = PORT + 119, DEBUG = PORT + 238;   // room for 119 mocks, all below the ports the system hands out
+// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 240 from 20000 + n * 240.
+const OWN = await (async () => { for (let i = 0; i < 50; i++) { const n = (process.pid + i) % 50; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("50 runs at once"); })();
+const DIR = import.meta.dirname, PORT = 20000 + OWN * 240, MOCK = PORT + 119, DEBUG = PORT + 238;   // room for 119 mocks, all below the ports the system hands out
 const SAFARI = process.env.BROWSER === "webkit", FIREFOX = process.env.BROWSER === "firefox";
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
@@ -1107,6 +1111,11 @@ const TESTS = {
     if (mac) { await until("asked first", () => t.js(`simAsk === "mac"`)); same("what to do", /Keep the Mac unlocked, and press Allow if it asks/.test(await said()), true); same("nothing yet", (await sim()).restarting, false); await press("sure"); }
     await state("restarts once"); await state("Ready to fly"); await press("turn"); await until("off", async () => !(await sim()).on && await t.js("!flying() && online()")); await press("turn", "passes.length = 0"); await state("Ready to fly"); same("not again", [await t.js("simAsk"), await t.js("simNewToMac()")], ["", false]); same("no fault", t.errors, []);
   },
+  async "the mock: half a request holds up nobody else"() {
+    const port = MOCK + serve("--gate"), get = path => fetch(`http://127.0.0.1:${port}${path}`, {signal: AbortSignal.timeout(3000)}).then(r => r.status); await until("it answers", () => get("/api/state").catch(() => 0));
+    const half = net.connect(port, "127.0.0.1"); half.write("POST /api/cmd HTTP/1.1\r\nHost: x\r\nContent-Length: 20\r\n\r\ncmd"); await sleep(300);
+    try { same("the others", await Promise.all(["/", "/api/state", "/api/pair"].map(get)), [200, 200, 200]); } finally { half.destroy(); }
+  },
   async "simulator: shown only where it can be used, and why it did not start"() {
     const {t, press, state, uid, mock, sim, at} = await simmed("sim4", "controller=1&board=0"), shown = () => t.js(`!$("simsec").hidden`); same("over USB, and only in the status panel", [await shown(), await t.js(`$("simgo").hidden`)], [true, true]); await uid(); await t.js("passes.length = 0");
     // For some seconds after a start the dongle does not know its radio board, which is not too old for that.
@@ -1539,7 +1548,8 @@ try {
   // Chrome gives sound to 28 pages at most: twelve tests at a time (LANES= for another number), each closing its pages, the longest (the last) first.
   // Playwright's WebKit has no finger that is held or lands late, no notch, and on Linux no film. Those tests are Chrome's alone.
   // Firefox plays nothing at all without a sound card, so what is to be heard is left to the two others.
-  const left = Object.entries(TESTS).filter(([name, test]) => name.includes(wanted || "") && !(FIREFOX && /heard|HEARD|TIMES|inTime|lapSaid|racer\(/.test(test) && !console.log(`skip  ${name}`)) && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`)));
+  const [part, parts] = (process.env.PART || "1/1").split("/").map(Number);
+  const left = Object.entries(TESTS).filter(([name, test]) => name.includes(wanted || "") && !(FIREFOX && /heard|HEARD|TIMES|inTime|lapSaid|racer\(/.test(test) && !console.log(`skip  ${name}`)) && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`))).filter((x, i) => i % parts === part - 1);
   // Those with a film, a finger or a movement that is waited for go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
   // seldom, so that a finger is heard late. A window of its own is no help while other tests open tabs in it.
   const alone = left.filter(([name, test]) => /^the screen|^pairing: without/.test(name) || /\.phone\(|stickAt|press\("add"\)|added\(\)/.test(test)), rest = left.filter(x => !alone.includes(x));
