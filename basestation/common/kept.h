@@ -1,0 +1,108 @@
+// What the base station keeps for its pilots: who they are, where they sit,
+// the heats and the page's settings, so that every page open on it shows the
+// same. They are items, a key and a text of JSON, which nothing here looks
+// into: a new setting needs no new firmware.
+//
+//   Every answer of the API has the header X-Kept: tag(). Another one than a
+//   page has read: something changed.
+//   GET  /api/kept   text/plain. A line of JSON:
+//        {"store","tag","rev","from","used","max","saved","error"}
+//        and one for each item: key, tab, rev, tab, value.
+//        store: this list's name; a new or erased base station has another.
+//        rev: of the last change, 0 before the first. from: what was read
+//        from flash at this start. saved: all of it is in flash.
+//   POST /api/kept?store=<store>   text/plain: lines of key, tab, value;
+//        without a value the key goes. All lines or none. 200 and the line of
+//        JSON; 400 a line it cannot take, or a key that is not the page's to
+//        write (kOwn); 409 another store; 413 no room.
+//
+// The last write of a key stands. Revs go on from the saved one, so after a
+// power cut one can come again: tag() has a number of this start before it.
+//
+// In flash there are two copies. A save writes the older one, reads it back
+// and gives it its head last, so a power cut leaves the old list or the new.
+// The other copy is erased ahead: an erase stops both cores for 50 to 500 ms
+// a block, a save's writes for about 40 ms.
+//
+// Never anything secret in here: GET has no password.
+// No ESP-IDF or Arduino: test/test_kept.cpp. One task at a time.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "../../firmware/src/lap_store.h"
+
+namespace kept {
+
+constexpr uint32_t kCopySize = 0x4000;      // each of the two, laps::kBlock at a time
+constexpr size_t kMax = 12000;              // all items, with kItemHead for each
+constexpr size_t kMaxBody = 2 * kMax;
+constexpr size_t kKeyLen = 40, kValueLen = 2000;
+constexpr unsigned kItems = 250;
+constexpr size_t kItemHead = 8;
+constexpr const char* kOwn[] = {"course"};   // checked and written by the base station: pages read them here
+constexpr uint32_t kCalmMs = 5000;          // a save waits for this long without a change
+constexpr uint32_t kLongestMs = 60000;      // but no longer than this
+constexpr uint32_t kFailedMs = 10000;       // until it is tried again
+constexpr size_t kTagLen = 20, kHeadLen = 240;   // tag() and head(), with the 0
+
+class Kept {
+public:
+    // random: for the names of this start and of a new list. False without
+    // storage: also where it cannot be read, or holds a later version's list,
+    // so that neither is overwritten.
+    bool begin(laps::Flash* flash, uint32_t random, uint32_t random2);
+    bool works() const { return flash_; }
+
+    void tag(char out[kTagLen]) const;
+    size_t head(char out[kHeadLen], bool ok = false) const;   // the line of JSON, without its end
+    struct Item {
+        uint32_t rev;
+        const char *key, *value;
+        size_t keyLen, valueLen;
+    };
+    // at: 0 for the first, then as it was left. False after the last.
+    bool item(size_t* at, Item* out) const;
+
+    // A POST. work: workFor() bytes of the caller's. JSON in out, the HTTP status back.
+    size_t workFor(const char* body, size_t n) const;
+    int change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen]);
+
+    // For the base station's own code. The value of a key, not ended by a 0 and
+    // good until the next change; false without it.
+    bool get(const char* key, Item* out) const;
+    // As a POST of one line, but for the keys only this code writes (kOwn)
+    // too. value null or empty: the key goes. Null, or why not.
+    const char* set(const char* key, const char* value, uint32_t nowMs);
+
+    // Often. mayStop: both cores may stand still now. At most one erase or one save.
+    void tick(uint32_t nowMs, bool mayStop);
+
+private:
+    struct Head {
+        uint8_t magic[4];
+        uint32_t version, store, rev, size, hash;
+    };
+    static constexpr uint32_t kBlocks = kCopySize / laps::kBlock;
+    static_assert(sizeof(Head) + kMax <= kCopySize && kMax < 0x10000);
+
+    enum class Found { Good, None, Leave };
+    Found load(unsigned copy, Head* h);
+    bool save();
+    void countBlank();
+    void changedNow(uint32_t nowMs);
+    bool blank(uint32_t block);
+    uint32_t spareAt() const { return (copy_ ^ 1) * kCopySize; }
+
+    laps::Flash* flash_ = nullptr;
+    uint8_t items_[kMax] = {};      // each: its rev, value's and key's length, key, value
+    size_t used_ = 0;
+    uint32_t store_ = 0, run_ = 0, rev_ = 0, from_ = 0;
+    bool saved_ = true, failed_ = false;
+    uint32_t changedMs_ = 0, sinceMs_ = 0, failedMs_ = 0;
+    unsigned copy_ = 1;             // the one that holds the list
+    uint32_t erased_ = 0;           // blocks of the other one
+};
+
+}  // namespace kept
