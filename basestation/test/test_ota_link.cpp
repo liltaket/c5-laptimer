@@ -298,6 +298,7 @@ struct Air {
             const uint8_t theirs[] = {lorapkt::kMagic, seal::kVersion, lorapkt::kTypeGatePoll, 0x12, 0x34, 4, 1, 2, 3, 4};
             timer.station->overhear(theirs, sizeof theirs, now);
         }
+        base::Gate{link, updater, pairs}.follow(now);
         if (!modemSwitching && !down.on && uart.empty() && !sentOwed) wantKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(now), updater.moving(now), now);
         if ((!(updater.modemWanted() == modem) || wantKhz != modemKhz) && !modemSwitching && !down.on && uart.empty()) {
             modemSwitching = true;
@@ -1069,6 +1070,80 @@ static void testCrowded() {
     }
 }
 
+// A base station with a pair updates a timer that has none: the pair waits
+// until that is done, however long it takes, and is in use again then. So it is
+// after a start of the base station at any step, and when the update fails.
+static void testPairAside() {
+    static const char kWaits[] = "\"aside\":{\"id\":", kPaired[] = "\"state\":\"paired\"", kNone[] = "\"aside\":null}";
+    const bool was = paired;
+    const auto withPair = [](Timer& t, uint32_t now) {   // the pair is at this end only
+        paired = true;
+        std::unique_ptr<Air> a(new Air(t));
+        paired = false;
+        a->now = now;
+        a->link.setRun(rnd() | 1);
+        return a;
+    };
+    const auto startIt = [](Air& a) {
+        CHECK(has(a.api("POST", "do=aside", "/api/pair"), "\"ok\":true"));
+        loadAndStart(a);
+    };
+    paired = false;
+    {
+        Timer t(3700, otherImage(0x55));   // the whole image
+        std::unique_ptr<Air> a = withPair(t, 1000);
+        a->run(20000);
+        CHECK(!a->link.linkUp(a->now) && has(a->api("GET", "", "/api/pair"), kPaired));
+        startIt(*a);
+        toStep(*a, Step::Send);
+        CHECK(has(a->api("GET", "", "/api/pair"), kWaits));
+        for (const char* f : {"do=aside", "do=use&id=00000007", "do=find"}) CHECK(has(a->api("POST", f, "/api/pair"), "an update is running"));
+        a->pairs.updating(true, false, a->now + 20 * 60000);   // it is slow
+        a->pairs.updating(true, false, a->now);
+        CHECK(has(a->api("GET", "", "/api/pair"), kWaits));
+        CHECK(finishes(*a, "with a pair aside", "send", 0));
+        a->run(20);
+        CHECK(has(a->api("GET", "", "/api/pair"), kPaired) && has(a->api("GET", "", "/api/pair"), kNone) && has(a->api("GET", ""), "\"step\":\"done\""));
+        CHECK(!t.device->updateMode() && !t.flash.trial);
+        // A second one: the first being done does not end it.
+        CHECK(has(a->api("POST", "do=aside", "/api/pair"), "\"ok\":true"));
+        a->run(20000);
+        CHECK(has(a->api("GET", "", "/api/pair"), kWaits) && a->link.linkUp(a->now));
+    }
+    for (Step s : {Step::Check, Step::Restart, Step::Prepare, Step::Fast, Step::Send, Step::Verify, Step::Reboot, Step::Confirm}) {
+        Timer t(3750, otherImage(0x56));
+        std::unique_ptr<Air> a = withPair(t, 1000);
+        startIt(*a);
+        toStep(*a, s);
+        std::unique_ptr<Air> b = withPair(t, a->now + 3000);
+        a.reset();
+        CHECK(has(b->api("GET", "", "/api/pair"), kPaired) && has(b->api("GET", "", "/api/pair"), kNone));
+        b->run(ota::Device::kIdleMs + 60000);   // the timer leaves update mode by itself
+        if (t.flash.trial) t.reboot(b->now);      // and its trial (firmware/src/boot_policy.h)
+        CHECK(!t.device->updateMode() && !t.flash.trial);
+        CHECK(has(b->api("POST", "do=aside", "/api/pair"), "\"ok\":true"));
+        for (uint32_t end = b->now + 20000; b->now < end && !b->link.linkUp(b->now);) b->step();
+        CHECK(b->link.linkUp(b->now));
+        if (t.flash.image == newImage) continue;
+        loadAndStart(*b);
+        CHECK(finishes(*b, "started with a pair aside", "step", (unsigned)s));
+        b->run(20);
+        CHECK(has(b->api("GET", "", "/api/pair"), kPaired));
+    }
+    // It goes back to its old image: time to try again, then the pair.
+    Timer t(3790);
+    t.flash.rollBack = true;
+    std::unique_ptr<Air> a = withPair(t, 1000);
+    startIt(*a);
+    a->runUpdate(400000);
+    CHECK(a->updater.step() == Step::Failed);
+    a->run(60000);
+    CHECK(has(a->api("GET", "", "/api/pair"), kWaits));
+    a->run(5 * 60000);
+    CHECK(has(a->api("GET", "", "/api/pair"), kPaired));
+    paired = was;
+}
+
 // The link follows another timer: nothing of the one before goes on.
 static void testAnotherTimer() {
     for (bool held : {false, true}) {
@@ -1304,6 +1379,7 @@ int main() {
         testOnePartPackage();
         testPairsWait();
         testCrowded();
+        if (!p) testPairAside();
         testAnotherTimer();
         testOwnImageBeside();
         testOwnImageDropped();
