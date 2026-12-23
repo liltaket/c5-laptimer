@@ -39,7 +39,7 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
     if (got == pairing::Keeper::Got::Call) rest_.note("taken back by its owner");
     if (update(d, h, out, nowMs)) return h;
     // One that knows pairing has said so in the search (pairing.cpp).
-    if (!polled || q.cmd == gate::kCmdOlder) return h;
+    if (!polled || gate::asksOlder(q)) return h;
     h.poll = true;
     h.n = keeper_.close(reply, poll(q, reply, nowMs), out, sizeof out);
     return h;

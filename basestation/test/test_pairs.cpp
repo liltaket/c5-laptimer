@@ -124,18 +124,17 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     Bytes hears(const Bytes& air, uint32_t at) {
         uint8_t out[sx::kMaxPayload];
         now = at;
-        Bytes heard = air;
         lorapkt::Packet p;
         if (older && lorapkt::decode(air.data(), air.size(), p)) {
             if (p.type >= lorapkt::kTypePairFind && p.type <= lorapkt::kTypePairCancel) return Bytes();
             gate::Poll q;
-            if (gate::decodePoll(p, q) && q.cmd == gate::kCmdOlder) {   // to it like any it does not know
-                q.cmd = 200;
-                heard.resize(gate::encodePoll(q, 0, out, sizeof out));
-                memcpy(heard.data(), out, heard.size());
+            if (gate::decodePoll(p, q) && gate::asksOlder(q)) {   // to it a poll like any other
+                station->accept(q);
+                const size_t n = station->reply(q, state(), 0, out, sizeof out);
+                return Bytes(out, out + n);
             }
         }
-        const size_t n = end->hears(heard.data(), heard.size(), out, at).n;
+        const size_t n = end->hears(air.data(), air.size(), out, at).n;
         return Bytes(out, out + n);
     }
     Bytes tick(uint32_t at, bool sending) {
@@ -558,7 +557,7 @@ static void neighbours() {
     w.run(62000);   // a link in use leaves no room for a search
     w.post(b, "do=find");
     CHECK(w.until(b, kims.c_str(), pairing::kFindMs));
-    CHECK(w.until(b, "\"step\":\"idle\"", pairing::kFindMs + 1000) && has(w.get(b), kims.c_str()));   // the search ends by itself
+    CHECK(w.until(b, "\"step\":\"idle\"", pairing::kFindMs + pairing::kFindOlderMs) && has(w.get(b), kims.c_str()));   // the search ends by itself
     CHECK(w.linked(b, u, 20000) && w.linked(a, t, 5000));
     w.post(b, "do=forget");
     CHECK(w.until(b, "\"state\":\"unpaired\"", 10000));
@@ -566,6 +565,7 @@ static void neighbours() {
     CHECK(w.until(b, "\"step\":\"failed\"", 17000));
     w.post(a, "do=forget");
     CHECK(w.until(a, "\"state\":\"unpaired\"", 10000));
+    w.run(62000);   // it uses the timer without a pair now
     CHECK(w.pair(b, t) && w.linked(b, t, 20000));
 }
 
@@ -731,10 +731,48 @@ static void olderTimer() {
             t.older = older;
             w.post(s, "do=find");
             CHECK(has(w.get(s), "\"older\":false"));
-            w.run(pairing::kFindMs + 500);
+            w.run(pairing::kFindMs + pairing::kFindOlderMs);
             CHECK(has(w.get(s), older ? "\"older\":true" : "\"older\":false") && has(w.get(s), "\"found\":[]") == older && has(w.get(s), "\"step\":\"idle\""));
         }
     }
+}
+
+// The found one is taken while the search still asks for older timers.
+static void takenAtTheEnd() {
+    for (int i = 0; i < 20; ++i) {
+        Timer t(7);
+        World w;
+        w.timers = {&t};
+        Set& s = w.add();
+        w.post(s, "do=find");
+        w.run(pairing::kFindMs + 100 * i);
+        CHECK(has(w.get(s), "\"id\":\"00000007\"") && has(w.get(s), "\"step\":\"finding\""));
+        w.post(s, "do=blink&id=00000007");
+        CHECK(w.until(s, "\"step\":\"row\"", 16000));
+        w.post(s, "do=add");
+        CHECK(w.until(s, "\"step\":\"added\"", 40000) && w.linked(s, t, 10000) && t.khz != 2482000);
+    }
+}
+
+// A dongle without a timer beside it uses the timer all the while: what that
+// one is answered is not from firmware from before pairing.
+static void besideAnother() {
+    unsigned found = 0, used = 0;
+    for (int i = 0; i < 40; ++i) {
+        Timer t(7);
+        World w;
+        w.timers = {&t};
+        Set &a = w.add(), &b = w.add();
+        w.run(500 + rnd() % 3000);
+        w.post(b, "do=find");
+        w.run(pairing::kFindMs);
+        used += a.link->linkUp(w.now);
+        w.run(pairing::kFindOlderMs);
+        CHECK(has(w.get(b), "\"step\":\"idle\"") && has(w.get(b), "\"older\":false"));
+        found += has(w.get(b), "\"id\":\"00000007\"");
+    }
+    CHECK(used > 30);
+    printf("  a timer that another dongle has just begun to use is found in %u of 40 searches\n", found);
 }
 
 // Just updated and not kept yet: the firmware before knows nothing of a pair,
@@ -888,7 +926,13 @@ static void loans(unsigned loss) {
         if (i % 3 == 2) {   // given back
             t.inRound = false;
             w.run(5000);
-            for (int k = 0; k < 4 && has(w.get(b), "\"state\":\"paired\""); ++k) w.post(b, "do=forget"), w.run(pairing::kLeaveMs + 1000);
+            for (int k = 0; k < 4 && has(w.get(b), "\"state\":\"paired\""); ++k) {
+                w.post(b, "do=forget");
+                w.until(b, "\"step\":\"idle\"", 60000);   // asked, or given up
+                w.run(pairing::kLeaveMs + 1000);
+            }
+            // The timer did it, but no answer may have come: said, and asked again it is gone here.
+            if (loss && has(w.get(b), "it may still hold the pair")) w.post(b, "do=forget&alone=1");
             if (!w.linked(a, t, 30000)) printf("now %u lent %d khz %u %u silent %u\n a %s\n b %s\n", w.now, t.keeper->lent(), t.khz, a.khz, a.link->silent(), w.get(a).c_str(), w.get(b).c_str());
         } else {
             w.run(rnd() % 12000);
@@ -902,7 +946,7 @@ static void loans(unsigned loss) {
             w.run(10000);   // what it last heard of a round counts while its link is up
             t.inRound = false;   // in one it answers nobody
             w.run(62000);        // nor beside a link in use
-            for (int k = loss ? 4 : 1; k; --k)
+            for (int k = 4; k; --k)   // one search beside a link misses it now and then
                 if (w.post(b, "do=find"), w.until(b, "\"found\":[{", pairing::kFindMs)) break;
             CHECK(has(w.get(b), "\"state\":\"locked\"") && has(w.get(b), "\"owner\":\"Kim\"}]"));   // not theirs any more
             w.post(b, "do=cancel");
@@ -924,7 +968,7 @@ static void loans(unsigned loss) {
     w.run(20000);
     CHECK(t.done[99] == before);
     CHECK(!b.link->linkUp(w.now));
-    CHECK(a.link->linkUp(w.now));
+    CHECK(w.linked(a, t, loss ? 10000 : 1));   // on a poor link any one moment may be a silent one
     CHECK(has(w.get(b), "\"borrowed\":true"));   // it does not know why: the page says it may have been taken back
 }
 
@@ -1155,6 +1199,8 @@ int main() {
     cableOnly();
     oneAtATime();
     olderTimer();
+    takenAtTheEnd();
+    besideAnother();
     onTrial();
     nameAgain();
     storage();

@@ -61,6 +61,7 @@ constexpr unsigned kAnswers = 5;           // rooms for answers after one kTypeP
 constexpr uint32_t kAnswerMs = 190;        // one answer's, longer than it takes with the longest name
 constexpr uint32_t kHereMs = 2000;         // from one answer of a timer to the next
 constexpr uint32_t kFindMs = 30000;        // a search ends by itself: the link is silent meanwhile
+constexpr uint32_t kFindOlderMs = 5000;    // at most, after it: are there timers from before pairing
 constexpr unsigned kChannels = 4;          // 0: everybody's (pair_record.h)
 constexpr size_t kOwnerBytes = 24;         // an owner's name, UTF-8
 
@@ -182,7 +183,7 @@ public:
 
     enum class State : uint8_t {
         Idle,        // after a search with what it found
-        Finding,     // kFindMs at most
+        Finding,     // kFindMs + kFindOlderMs at most
         Exchanging,
         Row,         // row() until answered with add() or stop(), or its time is over
         Adding,      // until the timer has it, or stop()
@@ -232,9 +233,9 @@ private:
     static constexpr uint32_t kReplyMs = 260;   // for an answer after a packet has left
     static constexpr uint32_t kLeaveMs = 1000;  // for a packet to leave, if the modem does not say
     static constexpr unsigned kCancels = 3;
-    // After so many packets of a search comes one more, for older timers. One
-    // answer may have been to another base station near.
-    static constexpr unsigned kOlderEvery = 4, kOlderTimes = 2;
+    // Older timers are asked for after the search: it has no time to spare for
+    // it. One answer may have been to another base station near.
+    static constexpr unsigned kOlderAsks = 6, kOlderTimes = 2;
     static constexpr uint32_t kCancelMs = 20;   // from one to the next
     static constexpr uint32_t kTryMs = kExchangeMs;   // for one exchange
     static_assert(kTryMs > kEveryMs && kUnseenMs >= kTryMs + kRowPageMs + kExchangeMs);
@@ -243,7 +244,7 @@ private:
     Why why_ = Why::None;
     No no_ = No::None;
     Found found_[kFound];
-    unsigned foundCount_ = 0, older_ = 0;
+    unsigned foundCount_ = 0, older_ = 0, olderAsks_ = 0;
     bool asksOlder_ = false;   // the packet sent last
     uint32_t id_ = 0;
     uint8_t channel_ = 0;
@@ -260,7 +261,7 @@ private:
     // The last packet's answer may still come.
     bool awaits(uint32_t nowMs) const { return sending_ && nowMs - sentMs_ < (left_ ? 0 : kLeaveMs) + waitMs_; }
     void sent(uint32_t nowMs, uint32_t waitMs);   // a packet, whose answer may take so long
-    void to(State s) { state_ = s, sending_ = false, sends_ = 0; }
+    void to(State s) { state_ = s, sending_ = asksOlder_ = false, sends_ = 0; }
     void fail(Why why);
     void leave();
     void wipe();
