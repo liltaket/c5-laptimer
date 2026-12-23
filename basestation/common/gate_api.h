@@ -14,6 +14,8 @@ struct Gate {
     Link& link;
     Updater& updater;
     Pairs& pairs;
+    // Often, before pairs.khz(): how the timer's update stands.
+    void follow(uint32_t nowMs) { pairs.updating(updater.active(), updater.step() == Updater::Step::Done, nowMs); }
     // usb: the request came over the cable. trial: this base station's own
     // new firmware may still go back, or it restarts into one: an older one
     // knows nothing of a pair, and could not reach the timer. sim: the

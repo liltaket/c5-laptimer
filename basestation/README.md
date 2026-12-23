@@ -166,10 +166,13 @@ given back.
   such firmware, does not hear a paired base station and answers no search.
   `do=find` asks for one at the end, for up to eight seconds, and says
   `"older":true` if there may be one near. It can miss one, or take another
-  base station's timer for one. Two ways out: update the timer over its cable,
-  or forget the pair here with `do=forget&alone=1`, and the link works as
-  before pairing. A paired timer is silent to an older base station until that
-  one is updated.
+  base station's timer for one. To update it, set the timer in use aside with
+  `do=aside`: the pair is kept, and the link works as before pairing. The timer
+  in use is back by itself once the update is done, after five minutes
+  without one, or when the base station starts. `do=use&id=` brings it back at
+  once. The older timer can then be paired as well. The other way is to update
+  it over its cable. A paired timer is silent to an older base station until
+  that one is updated.
 - No pairing during a round, during an update (or for two minutes after a
   timer fell silent in one) or while either end's new
   image is on trial. A timer whose base station polls it without pause may not

@@ -164,7 +164,11 @@ static void pairs(unsigned loss, int times) {
         ++shown;
         if (w.now - from > worstRow) worstRow = w.now - from;
         CHECK(g.rows == 1 && !g.have && g.end->row() == w.base->row() && samePair(g.end->pair(), w.base->pair()));
-        CHECK(w.base->rowLeftMs(w.now) == g.rowMs && g.end->rowLeftMs(w.now) <= g.rowMs);
+        // Both ends count from the moment the timer shows its row. After a lost
+        // answer the base station begins later.
+        const int32_t late = (int32_t)(w.base->rowLeftMs(w.now) - g.end->rowLeftMs(w.now));
+        CHECK(w.base->rowLeftMs(w.now) + w.base->rowAgeMs(w.now) == g.rowMs && g.end->rowLeftMs(w.now) <= g.rowMs);
+        CHECK(loss ? late >= -5 : late >= -5 && late <= 5);
         w.run(i % 2 ? pairing::kRowPageMs - 1000 : 5000);
         from = w.now;
         CHECK(w.base->add(2, w.now));

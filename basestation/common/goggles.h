@@ -30,6 +30,8 @@
 //   POST /api/goggles   what is given, all of it or, with an error, none:
 //                       pilot=<id> and one of uid=a,b,c,d,e,f |
 //                         phrase=<UTF-8 bytes in hex> | forget=1 | test=1 |
+//                         to=<id> (its UID is that pilot's from now on; not if
+//                         that one has a UID. It has no seat until it is named) |
 //                         best=<ms> (outside rounds, 0 none: a lap was
 //                         taken out)
 //                       seats=<id>,<id>,... (8, empty for nobody, * as it

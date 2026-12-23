@@ -126,8 +126,11 @@ fails, how long the row stands, and a base station or a timer without it:
     curl -X POST 'http://localhost:8081/mock/pair?scene=many'
     curl -X POST 'http://localhost:8081/mock/pair?fail=exchanging&why=the+timer+does+not+answer'   # or adding, taking, forgetting
     curl -X POST 'http://localhost:8081/mock/pair?row_s=5'
+    curl -X POST 'http://localhost:8081/mock/pair?old_row=1'   # firmware that does not say how long the row has been shown
+    curl -X POST 'http://localhost:8081/mock/pair?restart=1'
     curl -X POST 'http://localhost:8081/mock/pair?usb=0'       # the page is not open over the dongle's USB cable
     curl -X POST 'http://localhost:8081/mock/pair?older=1'     # a timer from before pairing near by, told after a search
+    curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
     curl -X POST 'http://localhost:8080/mock/pair?old=1'
 
@@ -292,9 +295,10 @@ class Board:
         if same:
             self.base_run, self.quiet_until = self.base_run + 1, time.monotonic() + 2
             return
-        pair, dropped, fw, run = self.pair, self.dropped, self.station_fw, self.base_run
+        own = {k: v for k, v in vars(self).items() if k in ("pair", "dropped", "offline_until") or k.startswith("station_")}   # the base station's
+        run = self.base_run
         self.boot()
-        self.pair, self.dropped, self.station_fw, self.base_run = pair, dropped, fw, run + 1
+        vars(self).update(own, base_run=run + 1)
         self.passes.clear()
         self.quiet_until = time.monotonic() + 2
 
@@ -443,6 +447,8 @@ class Board:
         """The base station starts again: it reads the race, and numbers the passes the timer keeps from 1. The newest
         come first; once the older ones are read all are numbered anew."""
         self.base_run += 1
+        if self.gate and self.pair.aside:
+            self.pair.back()
         self.reading = (time.monotonic() + reading_ms / 1000, null)
         self.first_n = self.passes[0]["id"] if self.passes else self.next_id
         self.older = None
@@ -607,6 +613,8 @@ class Board:
     def station_tick(self, ota):
         """An image that waits: the restart into it a second after the timer kept its own, or it is dropped."""
         ota.advance()
+        self.pair.ota = ota
+        self.pair.tick(ota)
         if not self.station_waits or ota.step not in ("done", "failed"):
             return
         why = ("the timer did not keep its new firmware" if ota.step == "failed"
@@ -666,6 +674,7 @@ def colour(v):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 30       # s without a byte: whoever was there is gone (a computer that went to sleep)
     board: Board = None
     live = False
     cloud = None
@@ -694,14 +703,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send(400, json.dumps({"ok": False, "error": problem}))
 
-    def body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        return self.rfile.read(n) if n else b""
-
     def form(self):
         """As the devices read one (firmware/src/form.h): as it came. Only the base station's web server decodes, and only
         the content type curl sends, which the page does not."""
-        text = self.body().decode(errors="replace")
+        text = self.body.decode(errors="replace")
         if self.board.gate and self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
             return {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
         return dict(x.split("=", 1) for x in text.split("&") if "=" in x)
@@ -903,6 +908,12 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         if path == "/update":
             return self.update()
+        # All of it before the lock is taken: whoever sends half of it and goes away must not hold up everybody else.
+        n = int(self.headers.get("Content-Length") or 0)
+        self.body = self.rfile.read(n)
+        if len(self.body) < n:
+            self.close_connection = True
+            return
         if path == "/mock/offline":
             secs = float(parse_qs(url.query).get("s", ["10"])[0])
             b.offline_until = time.monotonic() + secs
@@ -993,9 +1004,13 @@ class Handler(BaseHTTPRequestHandler):
                     p.usb, p.older = q.get("usb", str(int(p.usb))) == "1", q.get("older", str(int(p.older))) == "1"
                     if "scene" in q:
                         p.scene(q["scene"])
+                    if "old_row" in q:
+                        p.no_age = q["old_row"] == "1"
+                    if "restart" in q:   # all that is not in its flash is gone
+                        p.step, p.why, p.found = "idle", None, []
                     if "fail" in q:
                         p.fail = {q["fail"]: q.get("why", mock_pair.NOT_ANSWERED)}
-                    for k in ("find_s", "key_s", "row_s", "add_s", "take_s"):
+                    for k in ("find_s", "key_s", "row_s", "add_s", "take_s", "aside_s"):
                         setattr(p, k, float(q.get(k, getattr(p, k))))
                 else:
                     if "owner" in q:
@@ -1091,7 +1106,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         with b.lock:
             if b.sim.on and path in ("/api/cmd", "/api/ota", "/api/ota/package", "/api/station/firmware"):
-                self.body()
                 return self.sim_busy()
             if path == "/api/sim" and b.gate and not b.sim.old:
                 against = ("a round is staged or runs: stop it first" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"]
@@ -1100,7 +1114,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(False, why) if why else self.send(200, json.dumps({"ok": True, "restarting": restarts}))
             if path == "/api/cmd":
                 if b.gate and (b.pair.radio() or b.pair.step == "forgetting"):
-                    self.body()
                     return self.ok(False, "a timer is being paired" if b.pair.radio() else "a timer is being forgotten")
                 return self.cmd(self.form())
             if path == "/api/ota" and b.gate:
@@ -1118,7 +1131,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ota/package" and b.gate:
                 if self.ota.step not in ("idle", "done", "failed"):
                     return self.ok(False, "an update is running")
-                data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
+                data = mock_ota.multipart_file(self.body, self.headers.get("Content-Type", ""))
                 why = self.ota.load(data) if data else "need a file"
                 return self.ok(why is None, why or "")
             if path == "/api/station/firmware" and b.gate:
@@ -1132,7 +1145,7 @@ class Handler(BaseHTTPRequestHandler):
                        else "a race is running" if st_ != "idle" else None)
                 if why:
                     return self.ok(False, why)
-                data = mock_ota.multipart_file(self.body(), self.headers.get("Content-Type", ""))
+                data = mock_ota.multipart_file(self.body, self.headers.get("Content-Type", ""))
                 time.sleep(b.station_upload_s)   # with the lock: nothing else is answered
                 self.ota.advance()
                 late = late and self.ota.step != "done"
@@ -1146,7 +1159,6 @@ class Handler(BaseHTTPRequestHandler):
                 code, answer = b.time_api(self.form())
                 return self.send(code, json.dumps(answer))
             if path == "/api/pair" and b.gate and not b.pair.old and not b.pair.usb:
-                self.body()
                 return self.send(403, json.dumps({"ok": False, "error": "plug the dongle into a computer to pair"}))
             if path == "/api/pair" and not b.pair.old:
                 busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
@@ -1202,7 +1214,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not b.hw:
                     return self.send(404, "Nothing matches the given URI", "text/plain")
                 try:
-                    what = json.loads(self.body() or b"{}").get("what")
+                    what = json.loads(self.body or b"{}").get("what")
                 except ValueError:
                     what = None
                 if what in ("buzzer", "leds"):

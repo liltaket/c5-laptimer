@@ -93,10 +93,18 @@ bool Pairs::save(unsigned place, const Held& h) {
 // From now on the link is this one's.
 void Pairs::use(unsigned place) {
     use_ = place;
+    aside_ = kTimers;
     taking_ = common_ = expected_ = ownerSent_ = false;
     ownerDue_ = paired();
     if (paired()) link_.pair(held_[place].record.pair, random_);
     else link_.unpair();
+}
+
+void Pairs::updating(bool active, bool done, uint32_t nowMs) {
+    if (aside_ == kTimers) return;
+    if (active) updated_ = true;
+    if (active || this->active() || adding_ || link_.raceHold(nowMs)) asideMs_ = nowMs;
+    else if ((updated_ && done) || nowMs - asideMs_ >= kAsideMs) use(aside_);
 }
 
 void Pairs::begin(uint32_t nowMs) {
@@ -293,7 +301,7 @@ void Pairs::useNext() {
 bool Pairs::drop(unsigned place) {
     if (!keep_.save(place, nullptr, 0)) return false;
     held_[place].clear();
-    if (place == use_ && back_ == kTimers) useNext();
+    if ((place == use_ || place == aside_) && back_ == kTimers) useNext();
     return true;
 }
 
@@ -341,7 +349,7 @@ const char* Pairs::forget(const char* form, uint32_t nowMs) {
     if (alone) return drop(k) ? nullptr : kNotStored;
     if (held_[k].lent.on) return "it is lent: take it back first";
     if (k != use_) {
-        back_ = use_;
+        back_ = paired() ? use_ : aside_ != k ? aside_ : kTimers;
         use(k);
     }
     forgetting_ = true, asked_ = false;
@@ -416,8 +424,8 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
         return nullptr;
     }
     if (is("name")) return this->name(form);
-    if (!is("add") && !is("find") && !is("blink") && !is("use") && !is("take") && !is("forget"))
-        return "need do=find, blink, add, cancel, use, take, forget, name or owner";
+    if (!is("add") && !is("find") && !is("blink") && !is("use") && !is("aside") && !is("take") && !is("forget"))
+        return "need do=find, blink, add, cancel, use, aside, take, forget, name or owner";
     if (!hold) hold = link_.raceHold(nowMs);
     if (hold) return hold;
     if (adding_) return "a timer is still being added";
@@ -451,6 +459,17 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
         if (k == use_) return nullptr;
         if (!keep_.saveUse((uint8_t)k)) return kNotStored;
         use(k);
+        return nullptr;
+    }
+    if (is("aside")) {
+        if (!paired() && aside_ == kTimers) return "no timer is in use";
+        if (paired()) {
+            const unsigned k = use_;
+            use(kTimers);
+            aside_ = k;
+            updated_ = false;
+        }
+        asideMs_ = nowMs;
         return nullptr;
     }
     return take(form, nowMs);
@@ -524,7 +543,11 @@ int Pairs::api(const char* method, const char* form, bool cable, const char* aga
     }
     char row[pairing::kRowText] = "null";
     if (s == State::Row) pairing::text(exchange_.row(), row);
-    put("],\"older\":%s,\"row\":%s,\"left_s\":%lu}", exchange_.older() ? "true" : "false", row, (unsigned long)((exchange_.rowLeftMs(nowMs) + 999) / 1000));
+    put("],\"older\":%s,\"row\":%s,\"row_ms\":%lu,\"left_s\":%lu,\"aside\":", exchange_.older() ? "true" : "false", row, (unsigned long)exchange_.rowAgeMs(nowMs),
+        (unsigned long)((exchange_.rowLeftMs(nowMs) + 999) / 1000));
+    const uint32_t waited = nowMs - asideMs_;   // longer than kAsideMs while the simulator has the radio
+    if (aside_ < kTimers) put("{\"id\":\"%08lX\",\"left_s\":%lu}}", (unsigned long)held_[aside_].record.id, (unsigned long)(waited < kAsideMs ? (kAsideMs - waited + 999) / 1000 : 0));
+    else put("%s", "null}");
     *len = full ? 0 : n;
     return full ? 500 : 200;
 }

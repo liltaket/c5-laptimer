@@ -36,6 +36,10 @@ jobs:
         run: node --expose-internals firmware/webui-dev/test_page_cut.mjs
       - name: Web page tests (headless Chrome)
         run: node firmware/webui-dev/test_callouts.mjs
+      - name: Web page tests (Firefox)
+        env:
+          BROWSER: firefox
+        run: node firmware/webui-dev/test_callouts.mjs
       - name: Web page tests (WebKit)
         env:
           BROWSER: webkit
