@@ -54,10 +54,11 @@ export class Page {
   net: "on" | "off" | "deaf" = "on";      // deaf: the request arrives, its answer does not
   sent: any[] = []; ip = newCaller();
   share: ReturnType<typeof makeShare> = this.load();
+  kind: "links" | "history" = "links";
   load(): ReturnType<typeof makeShare> {   // as a reload of the page does: only the storage is left
     this.timers = [];
     return this.share = makeShare({
-      base: BASE, read: k => this.store.get(k) ?? null, write: (k, t) => { if (t === null) this.store.delete(k); else this.store.set(k, t); },
+      base: BASE, ...(this.kind === "history" ? { kind: "history" as const, gap: 60_000, beat: 0 } : {}), read: k => this.store.get(k) ?? null, write: (k, t) => { if (t === null) this.store.delete(k); else this.store.set(k, t); },
       say: s => this.states.push(s), now: () => this.time, later: (fn, ms) => this.timers.push({ at: this.time + ms, fn }),
       ask: async (url, init) => {
         if (this.net === "off") throw new TypeError("Failed to fetch");
@@ -85,6 +86,8 @@ export class Page {
   private asking() { return this.timers.length === 0 && ["opening", "live", "ending", "erasing"].includes(this.state?.step); }
   async open() { this.share.start(); await this.pass(100); expect(this.state.step).toBe("live"); return new URL(this.state.url).hash.slice(1); }
 }
+/** The page of a pilot who keeps a history. */
+export function keeper(from?: Page) { const p = new Page(); p.kind = "history"; if (from) { p.store = from.store; p.time = from.time; } p.load(); return p; }
 /** Ada's laps as the timer's page has them: numbers of 13 s laps, on a timer started at T0 - 1000 s. */
 export const view = (page: Page, laps: number[], more: Partial<View> = {}): View => ({
   s: "p7.0", boot: 7, now: 1_000_000 + page.time - T0, kind: "practice", max: 60_000, rounds: [], pilots: [{ k: "ada", name: "Ada", ch: "R1", c: 0 }],

@@ -16,3 +16,16 @@ export const LIVE_MAX = 12 * HOUR;        // a link ends this long after it was 
 export const IDLE_MAX = 3 * HOUR;         // or this long after the pilot's page was last heard
 export const KEEP = 7 * DAY;              // an ended link can still be read, then everything is deleted
 export const VIEWER_SILENT = 2 * MIN;     // a viewer that has not pinged for so long has left
+
+// A history: kept until its pilot deletes it, so all of them together are bounded too.
+export const HISTORIES_PER_DAY = 100;
+export const HISTORIES_MAX = 2000;            // all there are; raised by hand
+export const HISTORY_LAPS = 40_000;           // years of flying
+export const HISTORY_SESSIONS = 5000;
+export const SESSION_LAPS = 2000;             // of one pilot in one session: one row
+export const HISTORY_ROWS_DAY = 5000;         // rows written in a day; a day of flying takes a few hundred
+export const TRACKS_MAX = 100;
+export const DONGLES_MAX = 4;                 // keys that write,
+export const RECOVERIES_MAX = 3;              // and links that open the history without one
+export const UNUSED = 30 * DAY;               // a history that never got a lap,
+export const DORMANT = 730 * DAY;             // or that nobody has opened or added to

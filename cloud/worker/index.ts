@@ -1,9 +1,11 @@
 // The server side of the lap timer: live links. The pilot's page (served by the base station, without
 // internet of its own) opens a link and sends laps to it; friends follow them at /l#<id>. README.md has the contract.
 import { encode } from "uqr";
-import { BODY_MAX } from "./limits";
-import { Refused, isLinkId, readBatch, readKey } from "./wire";
+import { type Fail, secret } from "./history";
+import { BODY_MAX, HISTORIES_MAX, HISTORIES_PER_DAY, LINKS_PER_DAY } from "./limits";
+import { Refused, isLinkId, readBatch, readChange, readKey, readNote } from "./wire";
 export { Count } from "./count";
+export { History } from "./history";
 export { Link } from "./link";
 
 const token = (bytes: number) => crypto.getRandomValues(new Uint8Array(bytes)).toBase64({ alphabet: "base64url", omitPadding: true });
@@ -39,17 +41,44 @@ export function qrRows(text: string): { n: number; rows: string[] } {
 
 async function limited(rate: RateLimit, key: string) { if (!(await rate.limit({ key })).success) throw new Refused(429, "busy"); }
 
+async function history(req: Request, env: Env, url: URL, from: string, id: string | undefined, act: string | undefined): Promise<Response> {
+  if (req.method !== "POST") throw new Refused(405, "method");
+  const link = (id: string, key: string) => `${url.origin}/h#${id}.${key}`;
+  if (id === undefined) {
+    await limited(env.OPEN_RATE, from);
+    if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
+    if (!await env.COUNT.getByName("histories").take(HISTORIES_PER_DAY, HISTORIES_MAX)) throw new Refused(503, "full today");
+    const id = token(16), key = secret(), recovery = secret(); await env.HISTORIES.getByName(id).open(key, recovery);
+    return answer(201, { id, key, url: link(id, recovery) });
+  }
+  if (!isLinkId(id)) throw new Refused(404, "gone");
+  await limited(act === undefined ? env.SEND_RATE : env.WATCH_RATE, from);
+  const body = await readBody(req) as { key?: unknown; what?: unknown } | null, past = env.HISTORIES.getByName(id);
+  const ok = <T extends { ok: boolean }>(r: T): Exclude<T, Fail> => { if (!r.ok) { const f = r as unknown as Fail; throw new Refused(f.status, f.why, f.n === undefined ? {} : { n: f.n }); } return r as Exclude<T, Fail>; };
+  if (act === undefined) return answer(200, { n: ok(await past.push(readNote(body))).n });
+  const key = readKey(body?.key);
+  if (act === "look") return answer(200, ok(await past.look(key)).past);
+  if (act === "change") { ok(await past.change(key, readChange(body))); return answer(200, {}); }
+  if (act === "erase") { ok(await past.erase(key)); return answer(200, {}); }
+  if (act === "renew") {
+    const what = body?.what; if (what !== "dongle" && what !== "recovery" && what !== "all") throw new Refused(400, "bad", { what: "what" });
+    const r = ok(await past.renew(key, what)); return answer(200, { ...(r.key ? { key: r.key } : {}), ...(r.recovery ? { url: link(id, r.recovery) } : {}) });
+  }
+  throw new Refused(404, "no such address");
+}
+
 async function api(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url), [, , what, id, act, ...rest] = url.pathname.split("/");
   if (env.CLOSED as string) throw new Refused(503, "closed");
-  if (what !== "links" || rest.length) throw new Refused(404, "no such address");
   const from = caller(req.headers.get("CF-Connecting-IP") ?? "local");
+  if (what === "history" && !rest.length) return history(req, env, url, from, id, act);
+  if (what !== "links" || rest.length) throw new Refused(404, "no such address");
 
   if (id === undefined) {
     if (req.method !== "POST") throw new Refused(405, "method");
     await limited(env.OPEN_RATE, from);
     if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
-    if (!await env.COUNT.getByName("links").take()) throw new Refused(503, "full today");
+    if (!await env.COUNT.getByName("links").take(LINKS_PER_DAY)) throw new Refused(503, "full today");
     const link = token(16), key = token(32), { ends } = await env.LINKS.getByName(link).open(key);
     const page = `${url.origin}/l#${link}`;
     return answer(201, { id: link, key, url: page, qr: qrRows(page), ends });

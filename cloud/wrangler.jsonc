@@ -10,10 +10,11 @@
   "durable_objects": {
     "bindings": [
       { "name": "LINKS", "class_name": "Link" },
-      { "name": "COUNT", "class_name": "Count" }
+      { "name": "COUNT", "class_name": "Count" },
+      { "name": "HISTORIES", "class_name": "History" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Link", "Count"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Link", "Count"] }, { "tag": "v2", "new_sqlite_classes": ["History"] }],
   // Per place and approximate; the strict limits are in worker/limits.ts.
   "ratelimits": [
     { "name": "OPEN_RATE", "namespace_id": "5101", "simple": { "limit": 5, "period": 60 } },

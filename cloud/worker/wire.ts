@@ -14,6 +14,13 @@ export interface Lap { id: string; s: string; p: string; ms: number; at: number;
 /** One request from the pilot's page. `n` counts them from 1, `tag` tells two pages with the same `n` apart. */
 export interface Batch { key: string; n: number; tag: string; now: number; set: Session | null; put: Lap[]; del: string[]; end: boolean }
 
+/** A track, named by the pilot. `place` goes up when the timer is moved: laps are only compared within one. */
+export interface Track { k: string; name: string; place: number }
+/** A batch for a history. */
+export interface Note extends Batch { track: Track | null }
+/** What the pilot changes in a history: a track's name, the track of a session, sessions to delete, a pilot to forget. */
+export interface Change { track: { k: string; name: string } | null; move: { s: string; track: string; place: number }[]; drop: string[]; forget: string | null }
+
 export class Refused extends Error {
   constructor(readonly status: number, readonly why: string, readonly more: Record<string, unknown> = {}) { super(why); }
 }
@@ -68,6 +75,24 @@ export function readBatch(x: unknown): Batch {
     key: readKey(o.key), n: int(o.n, 1, 1_000_000, "n"), tag: id(o.tag, "tag"), now: time(o.now, "now"),
     set: o.set === undefined || o.set === null ? null : readSession(o.set),
     put: list(o.put, BATCH_LAPS, "put").map(readLap), del: list(o.del, BATCH_LAPS, "del").map(y => id(y, "del")), end: o.end === true,
+  };
+}
+
+function readTrack(x: unknown): Track {
+  const t = obj(x, "track"), name = cleanText(t.name, 40);
+  return { k: id(t.k, "track.k"), name: name || bad("track.name"), place: int(t.place ?? 1, 1, 99, "track.place") };
+}
+export function readNote(x: unknown): Note {
+  const b = readBatch(x), t = (x as { set?: { track?: unknown } | null }).set?.track;
+  return { ...b, track: t === undefined || t === null ? null : readTrack(t) };
+}
+export function readChange(x: unknown): Change {
+  const o = obj(x, "body");
+  return {
+    track: o.track === undefined ? null : readTrack(o.track),
+    move: list(o.move, 400, "move").map(y => { const m = obj(y, "move"); return { s: id(m.s, "move.s"), track: m.track === "" ? "" : id(m.track, "move.track"), place: int(m.place, 1, 99, "move.place") }; }),
+    drop: list(o.drop, 400, "drop").map(s => id(s, "drop")),
+    forget: o.forget === undefined ? null : cleanText(o.forget, 24) || bad("forget"),
   };
 }
 

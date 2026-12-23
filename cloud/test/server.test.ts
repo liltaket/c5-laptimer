@@ -188,9 +188,9 @@ describe("limits", () => {
     expect(got.filter(r => r.status === 201).length).toBeLessThanOrEqual(6);
     expect(got.at(-1)!.status).toBe(429); expect(got.at(-1)!.headers.get("Retry-After")).toBe("60");
     const stub = env.COUNT.getByName("links"), today = new Date().toISOString().slice(0, 10);
-    await runInDurableObject(stub, (_, s) => { s.storage.kv.put("links", { day: today, n: LINKS_PER_DAY }); });
+    await runInDurableObject(stub, (_, s) => { s.storage.kv.put("opened", { day: today, n: LINKS_PER_DAY, all: 0 }); });
     expect((await post("/api/links", { v: 1 })).status).toBe(503);
-    await runInDurableObject(stub, (_, s) => { s.storage.kv.put("links", { day: "2026-01-01", n: LINKS_PER_DAY }); });
+    await runInDurableObject(stub, (_, s) => { s.storage.kv.put("opened", { day: "2026-01-01", n: LINKS_PER_DAY, all: 0 }); });
     expect((await post("/api/links", { v: 1 })).status).toBe(201);
   });
 
