@@ -18,7 +18,7 @@ RESTART_S, FIND_S = 3, 0.4
 class Sim:
     def __init__(self):
         self.old = False          # firmware without it
-        self.board = 7            # c5-gate-modem's version: 7 and later can follow a handset
+        self.board = 7            # c5-gate-modem's version: 7 and later can follow a handset; 0: it has not said yet
         self.controller = False   # in the USB device: the first time takes a restart
         self.scene = "following"  # the state it comes to
         self.usb = True           # a computer has the controller
@@ -55,7 +55,7 @@ class Sim:
 
     def json(self):
         out = {"on": self.on, "controller": self.controller, "restarting": bool(self.back), "refused": self.refused,
-               "receiver": {"firmware": f"c5-gate-modem {self.board}", "can_follow": self.board >= 7}}
+               "receiver": {"firmware": f"c5-gate-modem {self.board}" if self.board else "", "can_follow": self.board >= 7}}
         if not self.on:
             return out
         state, n = self.state(), int(500 * (time.monotonic() - self.since))
@@ -99,7 +99,7 @@ class Sim:
             if f.get("rate", "lora500") != "lora500":
                 return "the receiver board cannot receive this rate, only lora500", False
             if not self.on and (against or self.board < 7):
-                return against or "the receiver board's firmware is too old to follow a handset: flash it first", False
+                return against or not self.board and "the receiver board has not said yet what it runs: try again in a few seconds" or "the receiver board's firmware is too old to follow a handset: flash it first", False
             self.pilot, self.refused, self.came_back = f["pilot"], None, 0
             if self.controller:
                 self.on, self.since = True, now
