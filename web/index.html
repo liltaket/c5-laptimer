@@ -99,7 +99,7 @@
   GET and POST /api/time (firmware/src/wall_time.h): the time of day, see giveTime().
   GET and POST /api/pair: whose timer it is (basestation/common/pairs.h, firmware/src/pair_api.h).
   Optional audio: GET /voice/pack.json and /voice/pack.mp3 (PUT on the base station),
-  GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KiB).
+  GET/PUT/DELETE /api/voice/pilot/0-7 (raw audio, up to 16 KB).
   Only the timer: GET /api/timer, GET /api/hw, POST /api/hw/test, /api/name,
   /api/passend, /api/leds, /api/leds/test and /update (its own firmware).
   Only the base station: GET /api/goggles {row, min_lap, max_lap (ms), pilots: [ids that have a UID], seats: [8 ids or null],
@@ -226,7 +226,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .dock{display:flex;flex-direction:column-reverse;min-height:64px;margin-top:8px;border:1px solid var(--line);border-radius:12px;transition:background .3s var(--ease)}
   .dock .stat{flex:none;height:62px;position:relative;border:0;border-radius:11px}
   .grow{display:grid;grid-template-rows:0fr;min-height:0;visibility:hidden;transition:grid-template-rows .36s var(--ease),visibility .36s}
-  .spop{min-height:0;border-radius:11px 11px 0 0;background:none;opacity:0;transition:opacity .2s}
+  .spop{min-height:0;padding-bottom:2px;border-radius:11px 11px 0 0;background:none;opacity:0;transition:opacity .2s}
   .dock.open{background:var(--raise)}
   .open .grow{grid-template-rows:1fr;visibility:visible} .open .spop{opacity:1;transition:opacity .28s .08s;animation:growing .36s}
 }
@@ -268,7 +268,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
   .lv{gap:3px} .lv span{width:6px}
 }
 .seg{display:inline-flex;position:relative;background:var(--line-2);border-radius:10px;padding:3px}
-.seg button{position:relative;z-index:1;padding:6px 14px;border-radius:7px;font-size:14px;font-weight:500;color:var(--ink-2);transition:color .2s;white-space:nowrap}
+.rankrow > .seg{flex:none} .seg button{position:relative;z-index:1;padding:6px 14px;border-radius:7px;font-size:14px;font-weight:500;color:var(--ink-2);transition:color .2s;white-space:nowrap}
 .seg button[aria-pressed=true]{color:var(--ink)}
 .seg i{position:absolute;top:3px;bottom:3px;left:3px;border-radius:7px;background:var(--bg);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line);transition:transform .28s var(--ease),width .28s}
 .seg.sm button{padding:4px 10px;font-size:13px}
@@ -292,7 +292,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .rtabs small{font-size:11px;color:var(--ink-3);margin-left:-2px}
 .rtabs .off{text-decoration:line-through;color:var(--ink-3)!important}
 .lnk,main p a,.links a,.wc a,a.pr .v{text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--ink-3) 60%,transparent);text-underline-offset:3px;color:var(--ink)}
-.lnk{margin-left:6px;white-space:nowrap} .lnk:hover{text-decoration-color:currentColor} .touch .lnk{padding:8px 4px;margin:-8px 0 -8px 4px}
+.lnk{margin-left:6px;white-space:nowrap} .lnk:hover{text-decoration-color:currentColor} .touch .lnk{padding:12px 4px;margin:-12px 0 -12px 4px}
 .rtabs .live{width:6px;height:6px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}
 .sess-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px}
 #sesshead .seg{min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}
@@ -327,7 +327,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .ldots{display:inline-flex;gap:4px;vertical-align:middle} .ldots i{width:9px;height:9px;border:1.5px solid var(--ink-3);border-radius:50%;box-sizing:border-box}
 .ldots i.on{background:var(--c);border-color:var(--c)}
 .row.lead{background:color-mix(in srgb,var(--ink) 4%,transparent)} .row.lead .pos{color:var(--ink);font-weight:600}
-.empty{color:var(--ink-3);font-size:14px;padding:16px 8px;margin:0} .empty .em{display:block;margin-bottom:2px;font-size:17px;font-weight:600;color:var(--ink)}
+.empty{color:var(--ink-3);font-size:14px;padding:16px 0;margin:0} .empty .em{display:block;margin-bottom:2px;font-size:17px;font-weight:600;color:var(--ink)}
 
 .dot{width:7px;height:7px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}   /* a live race breathes */
 .dot.wait{background:var(--warn);animation-duration:.8s}
@@ -338,7 +338,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .field small{display:block;font-size:12.5px;line-height:1.3;color:var(--ink-3)}
 .step{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:10px;height:32px;flex:none}
 .step button{width:30px;height:100%;font-size:15px;color:var(--ink-3)}
-.step span{min-width:52px;text-align:center;font-size:14px;color:var(--ink)}
+.step button:disabled{color:var(--off)} .step span{min-width:52px;text-align:center;font-size:14px;color:var(--ink)}
 .sw{display:inline-flex;align-items:center;flex:none;width:34px;height:20px;border-radius:10px;background:var(--off);position:relative;transition:background .2s}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .2s}
 .sw[aria-checked=true]{background:var(--ink)}
@@ -376,7 +376,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .seats .air{animation:beat 1.6s ease-in-out infinite}
 .snavl button > .nm{display:flex;flex-direction:column;flex:1;min-width:0}
 .snavl button b{font-weight:500;font-size:14px;color:var(--ink)}
-.snavl button small{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.5em}
+.snavl button small{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.5em} .snavl button small:empty{display:none}
 .snavl button[aria-current=page]{background:var(--line-2)}
 .snavl button[aria-current=page] small{color:var(--ink-2)}   /* the faint grey would sink into the grey under it */
 .snavl button[aria-current=page] .seats i:not([style]){background:color-mix(in srgb,var(--ink-3) 45%,transparent)}
@@ -403,7 +403,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .srow > span small:empty{display:none}
 /* one of a few choices, each with a word about it */
 .srow.pick{width:100%;text-align:left} .srow.pick[disabled]{opacity:.5;cursor:default}
-.srow.pick > i{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line);transition:box-shadow .18s}
+.srow.pick > i{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--off);transition:box-shadow .18s}
 .srow.pick[aria-pressed=true] > i{box-shadow:inset 0 0 0 6px var(--ink)}
 .sec > h2 + .card{margin-top:12px}
 .card + .card,.card + .note + .card{margin-top:14px}
@@ -427,7 +427,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 /* the people: who is here today, and where they fly */
 .whor{display:grid;grid-template-columns:minmax(0,1fr) 32px;gap:14px;align-items:center;min-height:52px;padding:7px 10px 7px 7px;box-shadow:0 -1px 0 var(--line-2)}
 .whor .inp{border-color:transparent;background:none;transition:border-color .15s} .whor .inp:focus-within{border-color:var(--ink-3)}
-.whor .inp input,.who-add .inp input{width:100%;text-align:left;font-weight:500}
+.whor .inp input{text-overflow:ellipsis} .whor .inp input,.who-add .inp input{width:100%;text-align:left;font-weight:500}
 .whor .x{width:32px;height:32px;border-radius:10px;color:var(--ink-3);font-size:18px;line-height:1}
 .pwhy{flex:1 0 100%;margin:0} .pwhy:empty{display:none!important} #gogform{display:flex;flex-wrap:wrap;gap:8px;flex:1 0 100%} #gogform .inp{flex:1;max-width:360px;border-color:var(--line);background:var(--bg)} #gogform input{font-weight:400}
 .secret button{flex:none;width:40px;align-self:stretch;display:grid;place-items:center;color:var(--ink-3)} .secret .cross{opacity:0;transition:opacity .16s} .secret.hid .cross{opacity:1} .secret.hid input:not(:placeholder-shown){-webkit-text-security:disc;letter-spacing:.12em}
@@ -465,7 +465,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .fin{list-style:none;margin:0;padding:0;display:grid;gap:7px} .fin li{display:flex;align-items:center;gap:10px;min-width:0;font-size:14px} .fin li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fin-k{margin:10px 0 8px!important}
 @media (max-width:720px){.who-add{padding:10px 16px} 
-  .heat{grid-template-columns:56px minmax(0,1fr)} .heat-l{grid-row:span 2} .heat-l b{font-size:34px}
+  .heat{grid-template-columns:56px minmax(0,1fr)} .heat-l{grid-row:span 2} .heat-l b{font-size:34px} .heat-l{padding-left:2px;padding-right:2px;text-align:center;font-size:12px;line-height:1.2}
   .heat ul{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 4px 10px 8px} .heat li button{font-size:15.5px;padding-left:4px}
   .heat li button{grid-template-columns:34px minmax(0,1fr);gap:0 8px;font-size:15px;letter-spacing:-.02em} .heat li .chip{min-width:34px}
   .heat-go{margin:-6px 6px 8px} .rset{gap:12px 20px} .rset > [role=group]{order:1;flex:1 0 100%;flex-direction:column;align-items:stretch;gap:6px} .uses{display:grid;grid-template-columns:repeat(8,minmax(0,1fr))} .uses button{min-width:0;padding:0;height:40px}
@@ -493,7 +493,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 }
 
 @keyframes up{from{opacity:0;transform:translate(-50%,10px)}}
-.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:40;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;font-size:14px;animation:up .25s ease-out}
+.toast{position:fixed;left:50%;bottom:calc(20px + var(--ban,0px));transform:translateX(-50%);z-index:40;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;font-size:14px;animation:up .25s ease-out}
 .toast:has(button){display:flex;align-items:center;gap:6px;padding:4px 6px 4px 16px;width:max-content;max-width:calc(100vw - 32px)} .toast button{flex:none;min-height:36px;padding:0 12px;border-radius:7px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .touch .toast button{min-height:44px}
 
@@ -568,7 +568,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .chs-head .btns{flex-wrap:nowrap} .chs-head [data-act=discard]:disabled{visibility:hidden}
 .chs-head b{font-weight:500}
 .ch{display:grid;grid-template-columns:34px 42px minmax(0,1fr) 128px;gap:14px;align-items:center;min-height:52px;padding:7px 18px;box-shadow:0 -1px 0 var(--line-2)}
-.ch.off > :not(:first-child){opacity:.45}
+.ch.off > :not(:first-child){opacity:.65}
 .ch .inp{width:100%;border-color:transparent;background:none;transition:border-color .15s}
 .ch .inp:focus-within{border-color:var(--ink-3)}
 .ch .inp select{width:100%;text-align:left}
@@ -645,7 +645,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 .vw.good{color:var(--go)} .vw.check{color:var(--warn)} .vw.bad{color:var(--stop)}
 .sc-top{display:flex;align-items:center;gap:10px;min-width:0;height:24px}
 .sc-top b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sc-top .mhz{color:var(--ink-3);font-size:13px}
+.sc-top .vw{flex:none} .sc-top .mhz{flex:none;white-space:nowrap;color:var(--ink-3);font-size:13px}
 /* the signal over the last 30 s: the room level a grey floor, the trigger a line to drag, passes as dots */
 .scope{position:relative;height:150px;margin:0 -4px;cursor:ns-resize;user-select:none;-webkit-user-select:none}
 .scope canvas{display:block;width:100%;height:100%}
@@ -858,8 +858,8 @@ button,a,input,select,.row{touch-action:manipulation}
 .tile.open,.mini.open{border-color:color-mix(in srgb,var(--c) 55%,var(--line))} .away > :not(.t-open,.t-ask){opacity:.5}
 b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 @container (max-width:200px){.tile .t-head{gap:8px} .tile .t-head b{font-size:15px}}
-:is(.tile,.mini).off > :not(.t-open,.t-head),.prow.off > :not(.pos,.pwho){opacity:.4}
-.t-pos{margin-left:auto;font-size:15px;font-weight:600;color:var(--ink-3);letter-spacing:-.01em}
+:is(.tile,.mini).off > :not(.t-open,.t-head),.prow.off > :not(.pos,.pwho){opacity:.6} .prow.off .lst .dl{display:none}
+.t-pos{flex:none;margin-left:auto;font-size:15px;font-weight:600;color:var(--ink-3);letter-spacing:-.01em}
 .t-pos.p1{color:var(--ink)}
 .t-main{display:flex;align-items:flex-end;gap:16px;min-width:0}
 .t-big{display:flex;align-items:baseline;gap:10px;white-space:nowrap;min-width:0}
@@ -894,7 +894,7 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 @container (max-width:600px){
   .pgrid[data-n="1"] .tile{grid-template-columns:minmax(0,1fr);grid-template-areas:"head" "main" "pace" "foot" "laps";padding:22px 20px 14px;gap:18px}
   .pgrid[data-n="1"] .t-big b{font-size:clamp(72px,27cqi,190px)}
-  .pgrid[data-n="1"] .t-laps{height:auto;min-height:0;max-height:264px}
+  .pgrid[data-n="1"] .t-laps{height:auto;min-height:0;max-height:264px;padding-right:0}
 }
 /* the others, small under the large one */
 .minis{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:12px} .minis:is([data-n="1"],[data-n="2"],[data-n="3"],[data-n="4"]){grid-template-columns:repeat(4,minmax(0,1fr))} .minis[data-n="5"]{grid-template-columns:repeat(5,minmax(0,1fr))} .minis[data-n="6"]{grid-template-columns:repeat(6,minmax(0,1fr))}
@@ -970,7 +970,7 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
   /* the next step stays over the tab bar, whatever is scrolled to */
   .race .sb-acts > .main{position:fixed;z-index:19;left:16px;bottom:calc(68px + env(safe-area-inset-bottom));width:calc(100% - 32px);box-shadow:0 10px 0 10px var(--bg)} .race .sb-acts > .main:not(.go){background:var(--bg)}
   .race .sb-acts > .main[disabled]{opacity:1;animation:none;color:var(--ink-3)} .race .sb-acts > .main.go[disabled]{background:color-mix(in srgb,var(--ink) 45%,var(--bg));color:var(--bg)} .race .sb-acts > .main.busy{animation:busyword .9s ease-in-out infinite alternate}   /* the list goes by under it */
-  body:has(.race .main) .toast,body:has(.race .main) .banner{bottom:calc(130px + env(safe-area-inset-bottom))}
+  body:has(.race .main) .toast{bottom:calc(130px + var(--ban,0px) + env(safe-area-inset-bottom))} body:has(.race .main) .banner{bottom:calc(130px + env(safe-area-inset-bottom))}
   .prac.race{padding-bottom:160px}
   .race .rulespop{width:calc(100vw - 32px)} .race .rules + .rules .rulespop{left:auto;right:0}
   .rulespop{left:0;right:auto;width:min(300px,calc(100vw - 32px))}
@@ -1002,7 +1002,7 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
   .spop{position:fixed;right:12px;top:calc(60px + env(safe-area-inset-top));z-index:25;width:300px;max-height:calc(100vh - 140px - env(safe-area-inset-top));padding:4px 0;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.14)}
   .dock:not(.open) .spop{display:none}
   .sec{scroll-margin-top:calc(110px + env(safe-area-inset-top))}
-  .toast{bottom:calc(76px + env(safe-area-inset-bottom))}
+  .toast{bottom:calc(76px + var(--ban,0px) + env(safe-area-inset-bottom))}
 }
 /* whose timer it is: the timers in Settings, the timer's own page about it, and pairing one, which takes the whole page beside the menu */
 .pown{display:inline-flex;align-items:center;gap:12px;min-width:0;color:var(--ink);font-weight:600;font-size:18px;letter-spacing:-.015em} .pown > span{display:flex;align-items:center;gap:12px;overflow-wrap:anywhere} .pown > svg{flex:none}
@@ -3186,7 +3186,7 @@ function practiceStats() {
   const v = practiceView(), t = stoppedAt() ?? timerNow(), part = stops().length >> 1 << 1;
   for (const r of v.rows) {
     r.lastAt = r.at.at(-1)?.ms ?? null;
-    r.cur = !r.p.left && r.at.at(-1)?.part === part && t - r.lastAt <= prefs.maxLap ? t - r.lastAt : null;
+    r.cur = online() && !r.p.left && r.at.at(-1)?.part === part && t - r.lastAt <= prefs.maxLap ? t - r.lastAt : null;
     const prev = r.laps.slice(0, -1), prevBest = prev.length ? Math.min(...prev) : 0;
     r.fastLast = !!r.last && r.last === v.fastest;
     r.pb = !!r.last && (!prevBest || r.last < prevBest);
@@ -3211,9 +3211,9 @@ function drawPractice() {
       <div class="sb-stat fastest"><span class="sb-k">Fastest lap</span><b class="t" id="p-fast">–</b></div>
       <div class="sb-acts">
         <div class="rules"><button class="btn" data-pact="rules" aria-expanded="${rulesOpen}">Laps ${sec1(prefs.minLap)}–${prefs.maxLap / 1000} s</button>
-          <div class="rulespop" ${rulesOpen ? "" : "hidden"}><p>A pass sooner than the minimum is ignored. A gap longer than the maximum is a landing: the next pass starts a new run. A pass too many? Tap the lap in the pilot's list.</p>
-            <div class="field"><span>Minimum lap</span>${stepper('data-cstep="minLap"', `${sec1(prefs.minLap)} s`, "minimum lap")}</div>
-            <div class="field"><span>Maximum lap</span>${stepper('data-cstep="maxLap"', `${prefs.maxLap / 1000} s`, "maximum lap")}</div></div></div>
+          <div class="rulespop" ${rulesOpen ? "" : "hidden"}><p>A pass sooner than the shortest lap is ignored. A gap over the longest is a landing: the next pass starts a new run. A pass too many? Tap the lap in the pilot's list.</p>
+            <div class="field"><span>Shortest lap</span>${stepper('data-cstep="minLap"', `${sec1(prefs.minLap)} s`, "shortest lap")}</div>
+            <div class="field"><span>Longest lap</span>${stepper('data-cstep="maxLap"', `${prefs.maxLap / 1000} s`, "longest lap")}</div></div></div>
         <button class="btn" data-act="pstop" id="p-stop" hidden>Stop</button>
         <button class="btn dark" data-act="clear" id="p-sessbtn" ${online() ? "" : "disabled"}>Start session</button>
       </div>
@@ -3263,7 +3263,7 @@ function lapList(r) {
 let lapOpen = null, lapTurnAt = -Infinity;   // the pass its lap ended with; when the choice came or went
 function openLap(id) { lapOpen = id; lapTurnAt = Infinity; setTimeout(() => { lapTurnAt = performance.now(); }); renderSheet(); }
 function lapChoice(r, i, flying) {
-  const at = r.at, end = at[i], n = at.slice(0, i + 1).filter(x => x.lap).length, first = !at[i - 1].lap, last = !at[i + 1]?.lap, over = ms => `${sec(ms)} is over the maximum: neither counts`;
+  const at = r.at, end = at[i], n = at.slice(0, i + 1).filter(x => x.lap).length, first = !at[i - 1].lap, last = !at[i + 1]?.lap, over = ms => `${sec(ms)} is over the longest lap: neither counts`;
   const without = (x, k, whole, gone) => {   // k: the lap it joins, and how long they are together; or what becomes of a lap with none beside it
     const l = flown({...takenOut(), [passId(x)]: 1}).get(r.p.key), next = l.find(y => y.ms > x.ms), then = l.find(y => y.ms >= end.ms)?.lap;
     if (next && !at.some(y => y.ms === next.ms)) return then && [x, `${x === end ? "End" : "Start"} at the next pass`, sec(then), `Lap ${n} is now ${sec(then)}`];   // one dropped for coming too soon after x
@@ -3343,14 +3343,14 @@ function tickPractice(fresh) {
   const v = practiceStats(), stopped = stoppedAt() != null;
   setText($("p-time"), clockParts(v.time)[0]); setText($("p-laps"), v.total);
   morph($("p-fast"), v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(v.fast.name)}</small>` : "–");
-  const dot = $("p-dot"); if (dot) { dot.hidden = !v.active; dot.classList.toggle("still", stopped); }
-  morph($("p-say"), `Practice ${stopped ? "stopped" : "session"}`);
+  const dot = $("p-dot"); if (dot) { dot.hidden = !v.active; dot.classList.toggle("still", stopped || !online()); }
+  morph($("p-say"), stopped ? "Practice stopped" : v.active && st && !online() && !flying() ? "No contact" : "Practice session");
   const btn = $("p-sessbtn"), stop = $("p-stop"); stop.hidden = !v.active; stop.disabled = !online(); morph(stop, stopped ? "Resume" : "Stop");
   if (btn) {
     btn.disabled = !online();
     setText(btn, v.active ? "New session" : "Start session");
   }
-  morph($("p-off"), st?.slots ? [stopped && "Stopped: laps do not count until you press Resume.", offSay()].filter(Boolean).join(" ") : "");
+  morph($("p-off"), st?.slots ? offSay() : "");
   morph($("p-wait"), st?.slots ? findSay() : "");
   const msg = !st?.slots ? noChannelsYet()
     : !v.rows.length ? listens() ? `<b class="em">Nobody in the air</b>Turn a drone on and it shows up here.` : noChannels() : "";
@@ -3618,6 +3618,7 @@ function renderLink() {
   }
   const more1 = all.length - 1, more2 = all.length - shown.length;
   if (b) morph(b, !shown.length ? "" : `<div class="banner" role="alert" data-alerts>${shown.map((x, i) => alertCard(x, i ? "" : `${more1 > 0 ? ` <em class="one">+${more1}</em>` : ""}${more2 > 0 ? ` <em class="two">+${more2}</em>` : ""}`)).join("")}</div>`);
+  overWarning();
 }
 
 // Passes the timer dropped before the base station got them: said for a while when it happens with the page open.
@@ -3943,13 +3944,13 @@ function syncSeat(seat) {
   const body = clips.get(prefs.clipSeats[seat])?.bytes;
   // Serialize writes so moving a pilot cannot leave the previous clip behind.
   writes[seat] = Promise.resolve(writes[seat]).then(async () => {
-    if (body?.byteLength > MAX_CLIP_BYTES) throw Error("Saved clip exceeds 16 KiB");
+    if (body?.byteLength > MAX_CLIP_BYTES) throw Error("Saved clip exceeds 16 KB");
     const r = await fetch(clipURL(seat), {method: body ? "PUT" : "DELETE", body});
     if (!r.ok && r.status !== 404 && r.status !== 501) throw Error(`Pilot clip HTTP ${r.status}`);
   }).catch(e => { console.warn(e); toast(`Could not sync seat ${seat + 1} with the board`); });
 }
 async function changeClip(id, file) {
-  if (file?.size > MAX_CLIP_BYTES) throw Error("Choose a clip of 16 KiB or less");
+  if (file?.size > MAX_CLIP_BYTES) throw Error("Choose a clip of 16 KB or less");
   const bytes = file ? await file.arrayBuffer() : null;
   const buffer = bytes && await decode(bytes);
   if (!profile(id)) return;
@@ -4710,13 +4711,14 @@ function renderBattery() {
   const off = !!p && timerOff(), note = !p ? "" : p.faults ? `Charger fault: ${chargerFaults(p.faults).join("; ")}.` : off ? "Plug in power to turn it on." : !live ? "" : p.battery == null ? "On outside power a full battery and none look the same, until the timer sees one charge or run." : p.low && p.source === "battery" ? "It turns itself off at 3.3 V." : tempHeld(p) ? `Too ${p.cold ? "cold" : "hot"} to charge.` : "";
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
     : `${live || off ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="pmcard"><div class="hero"><div class="pmbig pm ${modeCls(p)}">${modeRing(p)}<b>${battWords(p).word}</b></div></div>
-      <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown", "", p.bat_mv != null ? volt2(p.bat_mv) : "")}
+      <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown", "")}
+        ${p.bat_mv != null ? fact("Battery", volt2(p.bat_mv), "") : ""}
         ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
         ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, p.cold || p.hot ? "warn" : "", p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
         ${p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>${note ? `<p class="pmnote">${note}</p>` : ""}</div>`);
   $("bstat").classList.toggle("stale", !!p && !live && !off); seeDay();
   const chg = document.querySelector("[data-pwr=charge]");
-  if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.disabled = !live; }
+  if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.hidden = !ps; chg.disabled = !live; }
   document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live);
   if (ps) { segKnob("maseg", `[data-ma="${ps.max_ma}"]`); segKnob("fullseg", `[data-full="${ps.full_mv}"]`); }
   $("manote").textContent = ps && !CURRENTS.includes(ps.max_ma) ? `Now ${ps.max_ma} mA, set elsewhere.` : "Lower is gentler on the cells.";
@@ -4882,7 +4884,7 @@ function renderPilots() {
         <button class="btn danger" data-clip="remove">Delete pilot</button>
         ${gog && gogOpen && !gog.pilots.includes(p.id) ? `<form id="gogform">${phraseBox("inp", "UID or binding phrase")}<button class="btn">Save</button>${phraseWhy()}</form>
           <p>HDZero goggles show each lap and the gap to the best. Type the six UID numbers from their Connections page, or the ExpressLRS binding phrase. Only the UID is saved, in the dongle.</p>` : ""}
-        <p>A recording of up to 16 KiB is played instead of the name in the callouts.</p></div>` : ""}</div>`;
+        <p>A recording of up to 16 KB is played instead of the name in the callouts.</p></div>` : ""}</div>`;
   }).join(""));
   morph($("gogbox"), !gogMine().length ? "" : `<div class="card xp">${srow("Lap times in goggles", "The line they are shown on, for every pilot.", stepper("data-gogrow", gog.row + 1, "line", gog.row < 1, gog.row > 16))}</div>${gog.radio.error ? `<p class="note bad" role="alert">${esc(cap(gog.radio.error))}</p>` : ""}`);
   renderChannels();
@@ -4963,7 +4965,7 @@ async function clipAction(el) {
 function renderPack() {
   const el = $("packStatus"); if (!el) return;
   el.textContent = loadingPack ? "Loading…" : pack ?
-    `${pack.meta.name || "Voice pack"} · ${pack.size} KiB${pack.meta.credit ? ` · ${pack.meta.credit}` : ""}` :
+    `${pack.meta.name || "Voice pack"} · ${pack.size} KB${pack.meta.credit ? ` · ${pack.meta.credit}` : ""}` :
     "Not downloaded yet: it needs internet once";
   $("testBackup").disabled = !pack;
   $("packControls").hidden = browserSpeaks(); $("callmore").classList.toggle("xp", browserSpeaks());   // where the browser cannot speak it is the voice
@@ -4971,7 +4973,7 @@ function renderPack() {
 }
 // Settings is a short list of pages: each opens on its own, and the list says what it is set to now.
 // An old link to a section (data-sec="battery") opens the page that holds it.
-const timerPage = () => ["link", !ties ? "Connection" : ties.timers.length > 1 ? "Timers" : "Timer"];
+const timerPage = () => ["link", ties === false ? "Connection" : !ties ? "Timer" : ties.timers.length > 1 ? "Timers" : "Timer"];
 const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"],
   ...(direct() ? [["timer", "Timer"], ...(ties === false ? [] : [["dongle", "Dongle"]])] : [timerPage(), ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Update"]])];
 // What nobody needs on an ordinary day is shown with Expert on (prefs.expert), and is .xp in the pages above. Hidden never
@@ -6360,7 +6362,7 @@ function upFacts() {
     else if (stNeeds()) { stDot = "warn"; stSub = `→ ${vShort(ps.version)} · ~${upSecs(stEstS())}`; }
     else if (stAhead()) { stDot = ""; stSub = "newer than listed"; }
     else if (stTest()) { stDot = "warn"; stSub = `build ${build(fw.id)} · unpublished`; }
-    else if (stUpToDate()) { stDot = ""; stSub = fw.on_trial ? `keeping in 30 s` : `up to date`; }
+    else if (stUpToDate()) { stDot = ""; stSub = fw.on_trial ? `being tried out` : `up to date`; }
     else { stDot = fw.on_trial ? "warn" : ""; stSub = `build ${build(fw.id)}${fw.on_trial ? " · on trial" : ""}`; }
   }
   // Timer row
@@ -7093,9 +7095,11 @@ function restarted() {
 }
 
 // ---------- shared ----------
+// A message stands over a warning, not on it.
+function overWarning() { const b = document.querySelector(".banner"); if (!$("toast").hidden) $("toast").style.setProperty("--ban", b?.offsetHeight && getComputedStyle(b).position === "fixed" ? `${b.offsetHeight + 8}px` : "0px"); }
 function toast(t, {act, run, ms = 2200} = {}) {   // act: a button in it, and what it does
   if (t === SIM_ON) { ms = 5000; if (simHere()) act = "Stop simulator", run = SIM.turn; }
-  const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, ms);
+  const el = $("toast"); el.textContent = t; el.hidden = false; overWarning(); clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, ms);
   if (act) el.append(Object.assign(document.createElement("button"), {textContent: act, onclick: () => { el.hidden = true; run(); }}));
 }
 function placeKnob(id, sel) { const seg = $(id), on = seg?.querySelector(sel); if (!on) return; const k = seg.querySelector("i"); k.style.width = `${on.offsetWidth}px`; k.style.transform = `translateX(${on.offsetLeft - 3}px)`; seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === on)); }
