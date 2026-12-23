@@ -1042,6 +1042,26 @@ static void onTrial() {
     CHECK(t.khz == 2482000 && s.link->linkUp(w.now));
 }
 
+// A new owner's name also reaches a timer that is not in use, once it is.
+static void nameToTheOther() {
+    Timer one(7), two(8);
+    World w;
+    w.timers = {&one, &two};
+    Set& s = w.add();
+    w.post(s, "do=owner&name=Kim");
+    for (Timer* t : {&one, &two}) {
+        CHECK(w.pair(s, *t) && w.linked(s, *t, 20000));
+        for (uint32_t end = w.now + 30000; w.now < end && t->store.owner != "Kim";) w.step();
+        CHECK(t->store.owner == "Kim");
+    }
+    w.post(s, "do=owner&name=Alex");
+    for (uint32_t end = w.now + 30000; w.now < end && two.store.owner != "Alex";) w.step();
+    CHECK(two.store.owner == "Alex" && one.store.owner == "Kim");
+    w.post(s, "do=use&id=00000007");
+    for (uint32_t end = w.now + 60000; w.now < end && one.store.owner != "Alex";) w.step();
+    CHECK(one.store.owner == "Alex");
+}
+
 // A name the timer cannot store or take now is not lost: told again.
 static void nameAgain() {
     Timer t(7);
@@ -1615,6 +1635,7 @@ int main() {
     besideAnother();
     onTrial();
     nameAgain();
+    nameToTheOther();
     storage();
     loans(0);
     loans(15);
