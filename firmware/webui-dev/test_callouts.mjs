@@ -922,6 +922,12 @@ const TESTS = {
     const b = await tab(); await until("the other tab shows it", () => b.js(`shared.step === "live"`)); await sleep(3000); same("one link, each lap once", [c.links.size, c.last().twice], [1, 0]);
     await press("end", b); await until("ended", () => c.last().ended); await until("the first tab shows it", () => t.js(`shared.step === "ended"`)); same("no fault", [...t.errors, ...b.errors], []);
   },
+  async "live link: a fault in drawing it ends neither the sending nor the page, and Copy keeps the focus"() {
+    const {t, c, press, laps} = await sharing("link5"); await press("start"); await until("up", () => c.links.size === 1 && c.last().laps.size > 5);
+    await press("copy"); same("the focus", await t.js(`document.activeElement.dataset.share`), "copy"); await t.js("openShare(false)");
+    await t.js(`window.threw = 0; window.said = []; console.error = x => said.push(String(x)); window.drawn = drawShare; drawShare = () => { if (!threw++) throw Error("drawn wrong"); drawn(); }`); await until("it threw while sending", () => t.js("threw"), 40000);
+    const n = await laps(); await until("laps still go there", async () => c.last().laps.size > n, 40000); same("the page goes on", await t.js("performance.now() - gotAt < 2000"), true); same("told of once", await t.js("said.filter(x => /drawn wrong/.test(x)).length"), 1); same("no other fault", t.errors, []);
+  },
   async "live link: a pack report is told all of it in its address"() {
     const {t, c} = await sharing("link4"), {readPack} = await import(join(DIR, "../../cloud/site/laps.js")); await until("a pack", () => t.js("lastPacks().length > 1"), 40000); await t.js("openShare(true)"); await until("shown", () => t.js(`document.querySelectorAll(".shpack a").length > 1`));
     const [href, want] = await t.js(`(() => { drawShare(); const x = lastPacks()[0]; return [document.querySelector(".shpack a").getAttribute("href"), [x.p.name, label(x.p.mhz), x.p.seat, x.laps]]; })()`), got = readPack(href.split("#")[1]);

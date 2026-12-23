@@ -6710,13 +6710,13 @@ let shared = {step: "off", old: []}, shareSure = "", shareSaid = "";   // shared
 const share = CLOUD ? makeShare({base: CLOUD, read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: shareTold}) : null;
 function shareTold(s) {
   const was = shared.step; shared = s;
-  if (["live", "ending"].includes(was) && (s.step === "stopped" || s.step === "ended" && s.why)) toast("The live link has ended", {ms: 6000});
-  drawShare();
+  shareAlone(() => { if (["live", "ending"].includes(was) && (s.step === "stopped" || s.step === "ended" && s.why)) toast("The live link has ended", {ms: 6000}); drawShare(); });
 }
-function tendShare() {   // a fault here is this part's alone
-  if (!share) return;
-  try { if (["opening", "live"].includes(shared.step)) { const v = shareView(); if (v) share.sync(v); } if (!$("shcard").hidden) drawShare(); shareSaid = ""; }
-  catch (e) { if (shareSaid !== `${e}`) console.error(shareSaid = `${e}`, e); }
+function shareAlone(f) {   // a fault here ends neither the page's polling nor the sending; the same one is logged once
+  try { f(); shareSaid = ""; } catch (e) { if (shareSaid !== `${e}`) console.error(shareSaid = `${e}`, e); }
+}
+function tendShare() {
+  if (share) shareAlone(() => { if (["opening", "live"].includes(shared.step)) { const v = shareView(); if (v) share.sync(v); } if (!$("shcard").hidden) drawShare(); });
 }
 const SHARE_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3.500M8 7.500l4-4 4 4M7 11H6a1.500 1.500 0 0 0-1.500 1.500v6.500A1.500 1.500 0 0 0 6 20.500h12a1.500 1.500 0 0 0 1.500-1.500v-6.500A1.500 1.500 0 0 0 18 11h-1"/></svg>`;
 const BIN = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l.8 12.500h9.400L17.500 7M10.200 10.500v5.500M13.800 10.500v5.500"/></svg>`;
@@ -6744,7 +6744,7 @@ function drawShare() {
   const acts = s.step === "live" ? btn("copy", "Copy link", "dark") + btn("end", "End") + bin : s.step === "opening" ? btn("cancel", "Cancel") : s.step === "ending" ? btn("copy", "Copy link") + bin
     : s.step === "erasing" ? "" : btn("start", s.step === "off" ? "Share" : "Share again", "dark") + (s.step === "ended" ? btn("copy", "Copy link") : "") + bin;
   const old = s.old.filter(o => !o.erasing), packs = lastPacks();
-  morph(c, `${s.qr && ["live", "ending"].includes(s.step) ? `<svg class="shqr" viewBox="-4 -4 ${s.qr.n + 8} ${s.qr.n + 8}" role="img" aria-label="Code to scan" shape-rendering="crispEdges"><path d="${qrPath(s.qr)}"/></svg>` : ""}<p role="status"><b class="${cls}">${word}</b>${line}</p>${acts ? `<div class="shacts">${acts}</div>` : ""}
+  morph(c, `${s.qr && ["live", "ending"].includes(s.step) ? `<svg class="shqr" viewBox="-4 -4 ${+s.qr.n + 8} ${+s.qr.n + 8}" role="img" aria-label="Code to scan" shape-rendering="crispEdges"><path d="${qrPath(s.qr)}"/></svg>` : ""}<p role="status"><b class="${cls}">${word}</b>${line}</p>${acts ? `<div class="shacts">${acts}</div>` : ""}
     ${old.length && s.step !== "live" ? `<div class="shold"><span>${old.length} earlier link${old.length > 1 ? "s" : ""}</span>${btn("old", sure("old") ? "Delete?" : "Delete")}</div>` : ""}
     ${packs.length ? `<div class="shpack">Pack report<span>${packs.map(({p, laps, end}) => `<a target="_blank" rel="noopener" title="${esc(p.name)}, ${lapsSay(laps.length)}" aria-label="${esc(p.name)}, ${lapsSay(laps.length)}" href="${CLOUD}/r#${esc(packHash(p, laps, end))}">${chip(p.seat, p.mhz)}</a>`).join("")}</span></div>` : ""}`);
 }
@@ -6764,7 +6764,7 @@ function shareTwice(act, go) {   // what cannot be undone is pressed twice
 const SHARE = {
   start: () => share.start(), end: () => share.end(), cancel: () => share.end(), erase: () => shareTwice("erase", () => share.erase()), old: () => shareTwice("old", () => shared.old.forEach(o => share.erase(o.id))),
   copy() {   // no clipboard for a page over plain http
-    const t = Object.assign(document.createElement("textarea"), {value: shared.url}); t.style.position = "fixed"; document.body.append(t); t.select(); const ok = document.execCommand("copy"); t.remove(); toast(ok ? "Link copied" : shared.url, {ms: ok ? 2200 : 9000});
+    const t = Object.assign(document.createElement("textarea"), {value: shared.url}); t.style.position = "fixed"; document.body.append(t); t.select(); const ok = document.execCommand("copy"); t.remove(); $("shcard").querySelector("[data-share=copy]")?.focus({preventScroll: true}); toast(ok ? "Link copied" : shared.url, {ms: ok ? 2200 : 9000});
   }};
 if (share) { addEventListener("online", () => share.retry()); share.tell(); }
 
