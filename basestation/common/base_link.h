@@ -78,6 +78,7 @@
 #include "../../firmware/src/gate_link.h"   // the timer's end of the link, shared
 #include "../../firmware/src/seal.h"
 #include "../../firmware/src/wall_time.h"
+#include "turns.h"
 
 namespace base {
 
@@ -100,27 +101,17 @@ constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
+constexpr uint32_t kDoubtMs = 5000;      // so long the page waits to hear whether one that was sent was carried out
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
 constexpr unsigned kSilentPolls = 8;     // so many lost in a row: say hello (a timer that started again asks for it)
-// Another set on the same channel: the two take turns. An unpaired one minds
-// the paired only: the packets of the unpaired could be its own timer's. A poll heard keeps this one quiet until its reply is over; then this
-// one goes, within kApartMs, and leaves the other as much time to start after
-// its own. A poll lost may be a collision, so the next waits a random time,
-// or both would send at the same moment again and again, and after the next
-// reply there is room for another set to be heard. On a link that is just poor
-// both cost time: the wait only from the second in a row unless others are
-// there, the room once in kRoomMs. Another set holds a poll up for kTurnMs at
-// most: some air for one that never gets its turn, beside one that knows no
-// turns (an older one's). Two sets share a channel well; from three on some
-// wait long (simulated).
-constexpr uint32_t kOthersMs = 5000;      // heard this recently, they are still there
-constexpr uint32_t kRoomMs = 2000;
-constexpr uint32_t kApartMs = 60;
-constexpr uint32_t kListenMs = 150;       // longer than their poll: not on top of it
-constexpr uint32_t kCollidedMs = 300;     // at most; with others there, for each poll lost in a row
-constexpr unsigned kCollidedPolls = 3;    // up to so many
-constexpr uint32_t kTurnMs = 1000;
+// Other sets on the same channel take turns with this one (turns.h). An
+// unpaired one minds the paired only: the packets of the unpaired could be
+// its own timer's. Beside others the idle pace is kCrowdMs slower for each, and a
+// timer that does not answer is still asked in turn for kAskInTurn polls.
+constexpr uint32_t kCrowdMs = 600;
+constexpr unsigned kAskInTurn = 16;
+constexpr uint32_t kPlaceMs = 2000;   // how much longer a link may be silent for each place in the ring beside its own
 constexpr unsigned kDirSamples = 16;     // statuses the loss each way is counted over
 constexpr unsigned kPasses = 256;
 // A base station that starts during a race is given only the race's passes, so
@@ -140,7 +131,7 @@ struct StoredPass {
 
 class Link {
 public:
-    explicit Link(uint16_t net = gate::kDefaultNet) : net_(net), seal_(net) { setModulation(air::kModulation); }
+    explicit Link(uint16_t net = gate::kDefaultNet) : net_(net), seal_(net), place_(net) { setModulation(air::kModulation); }
 
     // The timer this link is paired with: from now on every packet is
     // sealed (seal.h) and no other timer is heard. unpair(): any timer
@@ -177,6 +168,7 @@ public:
         }
         awaiting_ = false;
         endMs_ = nowMs;
+        turns_->ended(place_, false, nowMs);
         ++sendFails_;
     }
     // Whether that command still waits for the timer; and whether the last one
@@ -201,6 +193,13 @@ public:
     void setRun(uint32_t run) {
         run_ = run;
         random_ = run ? run : 1;
+        own_.seed(random_);
+    }
+    // Several timers on one radio: their links share one ring of turns, made
+    // before they are paired.
+    void share(Turns& t) {
+        turns_ = &t;
+        setModulation(mod_);
     }
     // This base station's LapRF client (laprf_gate.h): whether one is
     // connected and its race state. A race keeps the link busy.
@@ -254,7 +253,8 @@ public:
     // For tests and logs.
     bool linkUp(uint32_t nowMs) const {
         bool idle = lastReplyIdle_ || !busy(nowMs);
-        return replies_ && nowMs - lastReplyMs_ < linkLostMs_ + (idle ? 4 * kIdleGapMs : 0);
+        const uint32_t others = turns_->places(nowMs);
+        return replies_ && nowMs - lastReplyMs_ < linkLostMs_ + others * kPlaceMs + (idle ? 4 * (kIdleGapMs + others * kCrowdMs) : 0);
     }
     // The timer answered within the last ms, whether or not the link counts as up.
     bool heardWithin(uint32_t nowMs, uint32_t ms) const { return replies_ && nowMs - lastReplyMs_ < ms; }
@@ -310,10 +310,13 @@ private:
         uint32_t lifeMs;   // not sent later than this after queuedMs
         bool page;
         bool thisBoot;     // not for the timer once it has restarted
+        bool told;         // the page, that it failed
     };
 
     void store(const gate::Pass& p);
-    void popCommand();
+    void popCommand(unsigned i = 0);
+    void tellFailed(Cmd& c);
+    void giveUp(unsigned i);
     bool slotsAsked() const;   // a seat read or change still queued
     bool raceAsked() const;    // a read of the session still queued
     void followDetect(uint32_t nowMs);
@@ -352,16 +355,11 @@ private:
 
     uint16_t net_;
     seal::Base seal_;
+    uint16_t place_;         // the net this link has on the air
     unsigned silent_ = 0;    // polls lost in a row
-    bool haveOthers_ = false;
-    uint32_t othersMs_ = 0;  // when another set was heard last
-    uint32_t holdMs_ = 0, holdAtMs_ = 0;   // the others' turn: no packet for holdMs_ from holdAtMs_
-    uint32_t apartMs_ = 0;   // added to the gap after a poll lost
-    bool makeRoom_ = false;  // a poll was lost since the last reply
-    uint32_t roomAtMs_ = 0;  // when room was made last
-    void hold(uint32_t ms, uint32_t nowMs) { holdMs_ = ms, holdAtMs_ = nowMs; }
-    bool othersThere(uint32_t nowMs) const { return haveOthers_ && nowMs - othersMs_ < kOthersMs; }
-    bool searchAgain(uint32_t nowMs) const { return paired() && othersThere(nowMs) && !linkUp(nowMs) && silent_ % 2; }
+    uint32_t searchMs_ = 0;  // beside others the search is slower by this
+    Turns own_;
+    Turns* turns_ = &own_;
     void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);
     bool helloNow_ = false;  // the timer asked for one
     bool resync_ = false;    // a new session: no command until a reply tells the timer's last command number

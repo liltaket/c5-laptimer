@@ -66,44 +66,46 @@ void Link::setModulation(const air::Modulation& m) {
     mod_ = m;
     uint32_t maxAirMs = air::airtimeUs(m, gate::kLongestReply + (paired() ? seal::kTagBytes : 0)) / 1000 + 1;
     replyWaitMs_ = maxAirMs + kReplyTurnMs;
+    turns_->replyWait(replyWaitMs_);
     linkLostMs_ = 4 * (2 * maxAirMs + kReplyTurnMs) > kLinkLostMs ? 4 * (2 * maxAirMs + kReplyTurnMs) : kLinkLostMs;
 }
 
 void Link::pair(const seal::Pair& p, seal::Random random) {
     seal_.pair(p, random);
     forgetTimer();
+    turns_->forget(place_);
+    place_ = p.net;
     setModulation(mod_);   // the replies are longer
 }
 
 // As a base station that has just started: it may be another timer. What
 // waited for the one before is not for this one.
 void Link::forgetTimer() {
-    while (cmdCount_) {
-        if (cmds_[0].page) commandFailed(kindOf(cmds_[0].cmd, cmds_[0].args), gate::Refusal::None);
-        popCommand();
-    }
+    while (cmdCount_) giveUp(0);
     passesFromStart();
     boot_ = 0;
     haveStatus_ = haveOffset_ = false;
-    awaiting_ = makeRoom_ = haveOthers_ = false;
-    silent_ = apartMs_ = holdMs_ = 0;
+    awaiting_ = false;
+    turns_->dropped(place_);
+    silent_ = 0;
 }
 
 void Link::unpair() {
     seal_.unpair();
     forgetTimer();
+    turns_->forget(place_);
+    place_ = net_;
     resync_ = helloNow_ = false;
     setModulation(mod_);
 }
 
-// Another set's packet, or noise. The type stands open in every version.
+// Another set's packet, or noise. The type and the net stand open in every version.
 void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
     ++foreign_;
-    if (n < lorapkt::kHeader || data[0] != lorapkt::kMagic || (!paired() && data[1] != seal::kVersion)) return;
-    haveOthers_ = true;
-    othersMs_ = nowMs;
-    const bool asks = data[2] == lorapkt::kTypeGatePoll || data[2] == lorapkt::kTypeHello;
-    hold((asks ? replyWaitMs_ : 0) + random() % kApartMs, nowMs);
+    if (n < lorapkt::kHeader + 2 || data[0] != lorapkt::kMagic || (!paired() && data[1] != seal::kVersion)) return;
+    const uint16_t net = (uint16_t)(data[lorapkt::kHeader] | data[lorapkt::kHeader + 1] << 8);
+    if (net == place_) return;   // this pair's own, said again by somebody
+    turns_->heard(net, data[2] == lorapkt::kTypeGatePoll || data[2] == lorapkt::kTypeHello, nowMs);
 }
 
 size_t Link::close(uint8_t* packet, size_t n, size_t cap) {
@@ -146,9 +148,10 @@ void Link::lostPoll(uint32_t nowMs) {
     awaiting_ = false;
     endMs_ = nowMs;
     ++silent_;
-    makeRoom_ = true;
-    const unsigned times = !othersThere(nowMs) ? silent_ > 1 : silent_ < kCollidedPolls ? silent_ : kCollidedPolls;
-    apartMs_ = searchAgain(nowMs) ? kListenMs + random() % kApartMs : times ? random() % (kCollidedMs * times) : 0;
+    turns_->ended(place_, false, nowMs);
+    // Two that search at the same pace would meet each time.
+    const unsigned places = turns_->places(nowMs);
+    searchMs_ = random() % (places ? places * kSearchGapMs : kSearchGapMs / 4);
     ++lost_;
     lossBits_ = (lossBits_ << 1) | 1;
     if (lossSeen_ < 32) ++lossSeen_;
@@ -357,15 +360,26 @@ bool Link::slotsAsked() const {
     return false;
 }
 
-void Link::popCommand() {
-    for (unsigned i = 1; i < cmdCount_; ++i) cmds_[i - 1] = cmds_[i];
+void Link::popCommand(unsigned i) {
+    for (++i; i < cmdCount_; ++i) cmds_[i - 1] = cmds_[i];
     --cmdCount_;
+}
+
+void Link::tellFailed(Cmd& c) {
+    if (c.page && !c.told) commandFailed(kindOf(c.cmd, c.args), gate::Refusal::None);
+    c.told = true;
+}
+
+void Link::giveUp(unsigned i) {
+    tellFailed(cmds_[i]);
+    popCommand(i);
 }
 
 size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     nowMs = latest(nowMs);
     if (paused_) {
         awaiting_ = false;
+        turns_->dropped(place_);
         return 0;
     }
     if (awaiting_) {
@@ -377,19 +391,25 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         lostPoll(nowMs);
     }
     // A command the timer has not confirmed in time is given up: carried
-    // out late, a race start would be worse than not at all.
-    while (cmdCount_ && nowMs - cmds_[0].queuedMs > cmds_[0].lifeMs) {
-        if (cmds_[0].page) commandFailed(kindOf(cmds_[0].cmd, cmds_[0].args), gate::Refusal::None);
-        popCommand();
+    // out late, a race start would be worse than not at all. One that was
+    // sent may have been carried out, its answer lost: it is not sent again,
+    // and the next reply tells. The page is told that it failed if none
+    // comes for kDoubtMs, and that is taken back if it had not.
+    for (unsigned i = cmdCount_; i--;) {
+        const uint32_t age = nowMs - cmds_[i].queuedMs;
+        if (age <= cmds_[i].lifeMs) continue;
+        if (!cmds_[i].seq) giveUp(i);
+        else if (age - cmds_[i].lifeMs > kDoubtMs) tellFailed(cmds_[i]);
     }
+
     // The next poll as soon as the last is answered or given up; slower
     // while idle (a command still at once), and while no timer answers.
-    // A search beside another set goes in pairs: if the first collides with
-    // its packets, it makes room for the second.
-    uint32_t gap = resync_ || helloNow_ || searchAgain(nowMs) ? kPollGapMs : !linkUp(nowMs) ? (seeking_ ? kSeekGapMs : kSearchGapMs) : (busy(nowMs) || cmdCount_) ? kPollGapMs : kIdleGapMs;
-    gap += apartMs_;
+    const unsigned others = turns_->others(nowMs);
+    const uint32_t gap = resync_ || helloNow_ || (others && silent_ && silent_ < kAskInTurn) ? kPollGapMs
+                         : !linkUp(nowMs) ? (seeking_ ? kSeekGapMs : kSearchGapMs + searchMs_)
+                         : busy(nowMs) || cmdCount_ ? kPollGapMs : kIdleGapMs + others * kCrowdMs;
     if (polls_ && nowMs - endMs_ < gap) return 0;
-    if (nowMs - holdAtMs_ < holdMs_ && nowMs - endMs_ < gap + kTurnMs) return 0;
+    if (!turns_->mine(place_, nowMs)) return 0;
 
     auto sent = [&](size_t n) {
         awaiting_ = true;
@@ -397,6 +417,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         if (polls_) cycleMs_ = nowMs - sentMs_;
         sentMs_ = nowMs;
         ++polls_;
+        turns_->sent(place_, nowMs);
         helloNow_ = false;
         return n;
     };
@@ -421,10 +442,12 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
             c.seq = nextSeq_;
             nextSeq_ = nextSeq_ == 255 ? 1 : nextSeq_ + 1;
         }
-        p.cmdSeq = c.seq;
-        p.cmd = c.cmd;
-        p.argLen = c.argLen;
-        memcpy(p.args, c.args, c.argLen);
+        if (nowMs - c.queuedMs <= c.lifeMs) {
+            p.cmdSeq = c.seq;
+            p.cmd = c.cmd;
+            p.argLen = c.argLen;
+            memcpy(p.args, c.args, c.argLen);
+        }
     }
     size_t n = close(out, gate::encodePoll(p, seq_, out, cap), cap);
     if (!n) return 0;
@@ -496,6 +519,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         if (got == seal::Base::Got::Session) {   // the timer answered the hello
             awaiting_ = false;
             endMs_ = nowMs;
+            turns_->ended(place_, true, nowMs);
             silent_ = 0;
             // After a moment's silence the numbers go on: nobody else can have
             // had the timer. One that started again has asked for this.
@@ -505,6 +529,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         if (got == seal::Base::Got::Ask) {   // it started again: a hello now
             awaiting_ = false;
             endMs_ = nowMs;
+            turns_->ended(place_, true, nowMs);
             silent_ = 0;
             helloNow_ = resync_ = true;   // its last command number may be another
             return;
@@ -517,12 +542,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_)
         return hearOthers(data, n, nowMs);
     silent_ = 0;
-    apartMs_ = 0;
-    if (othersThere(nowMs) || (makeRoom_ && nowMs - roomAtMs_ >= kRoomMs)) {   // their poll is heard once it is over
-        roomAtMs_ = nowMs;
-        hold(kApartMs + air::airtimeUs(mod_, gate::kPollBytes + seal::kTagBytes) / 1000 + kReplyTurnMs, nowMs);
-    }
-    makeRoom_ = false;
+    turns_->ended(place_, true, nowMs);
     if (awaiting_) {
         lossBits_ <<= 1;
         if (lossSeen_ < 32) ++lossSeen_;
@@ -569,7 +589,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         for (unsigned i = 0; i < cmdCount_; ++i) {
             if (passesFrom1_ && cmds_[i].cmd == gate::kCmdRestart) continue;   // it has: not again
             if (cmds_[i].thisBoot) {
-                commandFailed(kindOf(cmds_[i].cmd, cmds_[i].args), gate::Refusal::None);
+                tellFailed(cmds_[i]);
                 continue;
             }
             cmds_[kept] = cmds_[i];
@@ -591,6 +611,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         nextSeq_ = r.cmdAck == 255 ? 1 : r.cmdAck + 1;
         if (cmdCount_ && cmds_[0].seq != r.cmdAck) cmds_[0].seq = 0;
     }
+    if (cmdCount_ && cmds_[0].seq && r.cmdAck != cmds_[0].seq && nowMs - cmds_[0].queuedMs > cmds_[0].lifeMs)
+        giveUp(0);   // it was not carried out, nor will be
     if (cmdCount_ && cmds_[0].seq && r.cmdAck == cmds_[0].seq) {
         Cmd done = cmds_[0];
         popCommand();
@@ -636,6 +658,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         resting_ = hw::Opt<bool>();
         if (r.haveRefused) resting_.set(r.resting);
         olderKept_ = r.olderKept;
+        turns_->told(place_, r.neighbours);
         haveStatus_ = true;
         haveLevels_ = r.haveLevels;
         havePower_ = r.havePower;
@@ -729,6 +752,7 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.queuedMs = nowMs;
     q.lifeMs = leftMs < kCmdExpireMs ? leftMs : kCmdExpireMs;
     q.page = page;
+    q.told = false;
     q.thisBoot = leftMs != racejson::kNoLimit;
     if (c != gate::kCmdGetDetect) {   // the link's own re-read does not keep it at the fast pace
         lastCmdMs_ = nowMs;

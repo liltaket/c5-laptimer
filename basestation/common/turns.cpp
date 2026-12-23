@@ -1,0 +1,202 @@
+#include "turns.h"
+
+namespace base {
+
+uint32_t Turns::rnd() {   // splitmix32: any two seeds give different tosses
+    uint32_t x = random_ += 0x9E3779B9u;
+    x = (x ^ x >> 16) * 0x21F0AAADu;
+    x = (x ^ x >> 15) * 0x735A2D97u;
+    return x ^ x >> 15;
+}
+
+unsigned Turns::others(uint32_t nowMs) const {
+    unsigned n = 0;
+    for (const Place& p : ring_) n += !p.own && there(p, nowMs);
+    return n;
+}
+
+unsigned Turns::places(uint32_t nowMs) const {
+    unsigned n = 0;
+    for (const Place& p : ring_) n += there(p, nowMs);
+    n += unheard(nowMs);
+    return n ? n - 1 : 0;
+}
+
+// Sets that a timer of its own hears, and this one does not.
+unsigned Turns::unheard(uint32_t nowMs) const {
+    unsigned told = 0, heard = 0;
+    for (const Place& p : ring_) {
+        if (!there(p, nowMs)) continue;
+        ++heard;
+        if (p.own && p.told > told) told = p.told;
+    }
+    return told + 1 > heard ? told + 1 - heard : 0;
+}
+
+void Turns::told(uint16_t net, unsigned hears) {
+    for (Place& p : ring_)
+        if (p.own && p.net == net) p.told = (uint8_t)(hears > 255 ? 255 : hears);
+}
+
+void Turns::forget(uint16_t net) {
+    for (Place& p : ring_)
+        if (net && p.net == net) p = Place();
+}
+
+Turns::Place& Turns::place(uint16_t net, uint32_t nowMs) {
+    Place* at = nullptr;
+    for (Place& p : ring_) {
+        if (p.used && p.net == net) return p;
+        if (p.own || (p.used && !p.net)) continue;
+        // A free one, or the one not heard for longest.
+        if (!at || (at->used && (!p.used || nowMs - p.heardMs > nowMs - at->heardMs))) at = &p;
+    }
+    if (!at) at = &ring_[1];   // so many timers of its own there cannot be
+    *at = Place();
+    at->net = net;
+    at->used = true;
+    return *at;
+}
+
+// net has its turn: those between the last one and it let theirs go by.
+void Turns::polled(uint16_t net, bool own, uint32_t nowMs) {
+    // Turns went by from the end of the last exchange, which everybody has
+    // heard at the same moment. The guest's did only if there was room for one.
+    const uint32_t from = (int32_t)(nowMs - freeMs_) > 0 ? freeMs_ : nowMs;
+    const bool room = have_ && (int32_t)(nowMs - freeMs_) >= (int32_t)(kGuestSlotMs + (own ? 0 : kPollMs) - kLateMs);
+    for (Place& p : ring_) {
+        if (!p.net) {
+            if (room) p.leftMs = from, p.heard = true;
+            continue;
+        }
+        if (!have_ || p.net == net || steps(p.net) >= steps(net) || !in(p, nowMs)) continue;
+        if (net == last_) continue;   // again, which nobody had to wait for
+        if (p.skipped < 255) ++p.skipped;
+        p.leftMs = from;
+    }
+    Place& p = place(net, nowMs);
+    p.own = own;
+    // Its own has no place before the first answer: until then nobody else may have heard it.
+    if (!own) p.heard = true;
+    if (!own || there(p, nowMs)) p.heardMs = nowMs;
+    p.skipped = 0;
+    p.asked = false;
+    if (!have_) sinceMs_ = nowMs;
+    have_ = true;
+    last_ = net;
+}
+
+void Turns::heard(uint16_t net, bool asks, uint32_t nowMs) {
+    if (!net) return;
+    for (const Place& p : ring_)
+        if (p.own && p.net == net) return;   // another link of this base station has it
+    if (asks || !have_ || net != last_) polled(net, false, nowMs);
+    heardSince_ = true;
+    freeMs_ = nowMs + (asks ? replyWaitMs_ : 0);
+    extraMs_ = 0;
+}
+
+void Turns::sent(uint16_t net, uint32_t nowMs) {
+    polled(net, true, nowMs);
+    heardSince_ = false;
+    freeMs_ = nowMs;
+    extraMs_ = 0;
+    onAir_ = true;
+}
+
+void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
+    onAir_ = false;
+    const unsigned hidden = unheard(nowMs);
+    if (answered) {
+        lost_ = 0;
+        last_ = net;
+        freeMs_ = nowMs;
+        Place& p = place(net, nowMs);
+        p.heard = true;
+        p.heardMs = nowMs;
+        extraMs_ = hidden ? hidden * kUnheardMs + rnd() % kJitterMs : 0;
+        return;
+    }
+    ++lost_;
+    if (heardSince_) return;   // the others have gone on: their order holds
+    last_ = net;
+    freeMs_ = nowMs;
+    unsigned rank = 1;
+    for (const Place& p : ring_) {
+        rank += there(p, nowMs) && p.net < net;
+        if (p.net == net && !there(p, nowMs)) {   // a guest tosses instead, and the others leave it the time
+            extraMs_ = 0;
+            return;
+        }
+    }
+    // Out of range the first lost may be just that: the pace has kept clear of
+    // the others so far.
+    extraMs_ = hidden ? (lost_ == 1 ? hidden * kUnheardMs : rnd() % ((hidden + 1) * kUnheardMs))
+               : others(nowMs) ? rank * kShortMs
+               : lost_ > 1 ? rnd() % (kRandomMs * (lost_ < 4 ? lost_ : 4)) : 0;
+}
+
+// Whether a turn of net's place begins now, since ms after the last exchange.
+bool Turns::turnOf(uint16_t net, uint32_t since, uint32_t nowMs) const {
+    uint32_t round = 0, before = 0;
+    for (const Place& p : ring_) {
+        if (!in(p, nowMs)) continue;
+        const uint32_t slot = p.net ? kSlotMs : kGuestSlotMs;
+        round += slot;
+        if (!p.own && steps(p.net) < steps(net)) before += slot;
+    }
+    return since >= before && (since - before) % round < kLateMs;
+}
+
+bool Turns::mine(uint16_t net, uint32_t nowMs) {
+    Place& me = place(net, nowMs);
+    me.own = true;
+    if (!wants(me, nowMs)) me.sinceMs = nowMs;
+    me.asked = true;
+    me.askedMs = nowMs;
+    if (onAir_) return false;
+    if (!have_) return true;
+    if ((int32_t)(nowMs - freeMs_ - extraMs_) < 0) return false;
+    const uint32_t since = nowMs - freeMs_ - extraMs_;
+
+    // Its own that wait: the next in the ring, and the one outside it that
+    // has waited for longest.
+    bool alone = true, place = false;
+    const Place *next = nullptr, *guest = nullptr;
+    uint32_t round = 0;
+    for (const Place& p : ring_) {
+        const bool counts = in(p, nowMs);
+        if (counts) round += kSlotMs;
+        alone &= !counts || p.own || !p.net;
+        place |= counts && p.own;
+        if (!wants(p, nowMs)) continue;
+        if (!next || steps(p.net) < steps(next->net)) next = &p;
+        if (!counts && (!guest || nowMs - p.sinceMs > nowMs - guest->sinceMs)) guest = &p;
+    }
+    if (alone && !in(ring_[0], nowMs)) return next == &me;
+    if (place) {
+        // The first of its own places whose turn it is and that has a use for it.
+        const Place* turn = nullptr;
+        for (const Place& p : ring_)
+            if (p.own && in(p, nowMs) && (wants(p, nowMs) || guest) && (!turn || steps(p.net) < steps(turn->net)) &&
+                turnOf(p.net, since, nowMs))
+                turn = &p;
+        if (!turn) return false;
+        const bool lends = guest && (!wants(*turn, nowMs) || nowMs - guest->sinceMs >= kOwnWaitMs);
+        return (lends ? guest : turn) == &me;
+    }
+    if (guest != &me) return false;
+    // A guest's turn is known by the one before it. From sets that offer none
+    // (older ones) it takes a turn, which costs a packet.
+    const Place& turn = ring_[0];
+    const bool offered = turn.heard && nowMs - turn.leftMs < kNoOfferMs;
+    if (offered ? in(turn, nowMs) && turnOf(0, since, nowMs) : nowMs - sinceMs_ >= kNoOfferMs && since < kLateMs) {
+        // Two guests at once would meet each time.
+        if (nowMs - triedMs_ > kLateMs) try_ = rnd() % (!offered ? 8 : lost_ < 4 ? 2 + lost_ / 2 : 4) == 0;
+        triedMs_ = nowMs;
+        if (try_) return true;
+    }
+    return since >= round + kSlotMs;
+}
+
+}  // namespace base

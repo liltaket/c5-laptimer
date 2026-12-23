@@ -30,7 +30,8 @@
 //                stand still), bit 3 the timer keeps passes from before the
 //                race that the base station, started during it, was not
 //                given, bit 4 the UTC is from a time server, to kNtpErrorMs,
-//                and not from the GPS; then detectSum (changes when pass
+//                and not from the GPS, bits 5-7 how many other sets (nets) on the
+//                channel the timer hears; then detectSum (changes when pass
 //                detection does, 1-255, 0 unknown). Older timers stop before
 //                any of these, and newer timers may append more bytes after it
 //                (ignored by older base stations that accept longer status
@@ -109,6 +110,7 @@ constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
 constexpr unsigned kRoundsPerReply = 3;
 constexpr uint32_t kLapRFRaceForgetMs = 90000;
+constexpr uint32_t kNeighbourMs = 20000;
 // Of a time server's time in a status. Under walltime::kPageErrorMs, or a page would take over between two.
 constexpr uint32_t kNtpErrorMs = 150;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
@@ -286,6 +288,7 @@ struct Reply {
     hw::Opt<bool> receiverStopped;
     bool resting = false;
     bool olderKept = false;
+    uint8_t neighbours = 0;   // other sets the timer hears, 7: or more
     bool utcNtp = false;
     // kTypeStatus and kTypeGateDetect; 0: unknown, or an older timer
     uint8_t detectSum = 0;
@@ -373,6 +376,9 @@ public:
     // behind the old. The status says so (olderKept). A race start naming
     // another boot is not carried out.
     bool accept(const Poll& p, const uint32_t* raceFromMs = nullptr);
+    // A packet as it was on the air that was not for this timer: if another
+    // set's, the statuses count it for kNeighbourMs (Reply::neighbours).
+    void overhear(const uint8_t* air, size_t n, uint32_t nowMs);
     // Whether the reply to p can be the one its command asks for: else the
     // command is not done yet, and the base station sends it again.
     bool answers(const Poll& p, const State& s) const;
@@ -405,6 +411,10 @@ private:
     uint16_t first_ = 1;   // oldest id not yet confirmed
     uint32_t dropped_ = 0;
     bool olderKept_ = false;    // see accept()
+    struct {
+        uint16_t net = 0;       // 0: free
+        uint32_t ms = 0;
+    } others_[7];               // sets overheard, and when last
     bool full_ = false;         // every place in kept_ holds a pass
     uint16_t confirmed_ = 0;    // the newest id a base station has confirmed
     Pass kept_[kKept];
