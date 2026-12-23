@@ -459,6 +459,57 @@ static void testKeptPassesAgain() {
     }
 }
 
+static Reply ask(Station& st, const Poll& p) {
+    st.accept(p);
+    return answer(st, p);
+}
+static Reply nextStatusAfter(Station& st, uint16_t ack) {
+    Reply r = ask(st, poll(77, ack));
+    for (int i = 0; i < 8 && r.type != lorapkt::kTypeGateStatus; ++i) r = ask(st, poll(77, ack));
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.givesOlder);
+    return r;
+}
+
+// The newest first, and those before them when asked for.
+static void testOlderPasses() {
+    auto older = [](Station& st, uint16_t ack, uint16_t before) {
+        Poll p = poll(77, ack, 9, kCmdGetOlder);
+        p.argLen = 2;
+        p.args[0] = (uint8_t)before, p.args[1] = (uint8_t)(before >> 8);
+        const Reply r = ask(st, p);
+        CHECK(st.answers(p, State()) == (r.type == lorapkt::kTypeGateOlder));
+        return r;
+    };
+    Station st(kDefaultNet, 77);
+    for (unsigned i = 1; i <= 300; ++i) st.addPass((uint8_t)(i % 8), i, 5);
+    // None confirmed: none is left for later.
+    st.accept(poll(0, kNewestFirst));
+    Reply r = answer(st, poll(77, 0));
+    CHECK(r.type == lorapkt::kTypeGatePasses && r.passes[0].id == 45 && st.waiting() == 256);
+    ask(st, poll(77, 292));
+    // 8 not confirmed: they and no more.
+    st.accept(poll(0, kNewestFirst));
+    CHECK(st.waiting() == 8 && st.unsent() == 8);
+    r = answer(st, poll(77, 0));
+    CHECK(r.count == 5 && r.passes[0].id == 293);
+    CHECK(nextStatusAfter(st, 300).olderKept && st.waiting() == 0);
+    st.accept(poll(0, kNewestFirst));
+    CHECK(st.waiting() == 5 && st.unsent() == 0);
+    // The question waits for the passes that wait.
+    r = older(st, 0, 296);
+    CHECK(r.type != lorapkt::kTypeGateOlder);
+    r = older(st, 300, 296);
+    CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 5 && r.passes[0].id == 291 && r.passes[4].id == 295 && r.passes[4].ms == 295);
+    st.addPass(3, 1000, 5);
+    r = older(st, 300, 291);
+    CHECK(r.type == lorapkt::kTypeGatePasses && r.count == 1 && r.passes[0].id == 301);
+    // The oldest it keeps is 46 now.
+    r = older(st, 301, 49);
+    CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 3 && r.passes[0].id == 46);
+    for (uint16_t none : {46, 45, 1, 0, 303, 60000}) CHECK(older(st, 301, none).type == lorapkt::kTypeGateOlder && !older(st, 301, none).count);
+    CHECK(older(st, 301, 302).count == 5);
+}
+
 static void testGps() {
     Station st(kDefaultNet, 6);
     State state;
@@ -673,6 +724,7 @@ int main() {
     testStartOfOtherBoot();
     testPassesBeforeRace();
     testKeptPassesAgain();
+    testOlderPasses();
     testGps();
     testRefused();
     testRace();

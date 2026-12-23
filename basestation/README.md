@@ -60,9 +60,10 @@ link is built so that it still feels immediate:
   so a minute or more without the link loses none. What it had to drop is
   counted (`link.lost_passes` in `/api/state`).
 - A base station that starts again reads the race session first, then gets
-  the passes the timer still keeps once more. During a race it gets only the
-  race's first, so new laps do not wait behind old ones; the rest follow once
-  no race runs and no pass has come for a minute.
+  the passes the timer still keeps once more: the newest first, and new laps
+  before the older ones, which follow five at a time. Older timer firmware
+  sends the oldest first, during a race only the race's; the rest then follow
+  once no race runs and no pass has come for a minute.
 
 Each answer carries the timer's race state and, by priority, the seat
 settings that were asked for, up to five passes not yet confirmed, its

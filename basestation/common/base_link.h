@@ -294,6 +294,10 @@ public:
     uint32_t passCount() const { return nextN_ - 1; }
     uint32_t passRun() const { return run_; }
     const StoredPass* pass(uint32_t n) const;
+    // After a start of this base station the newest passes come first. While
+    // this is true the older ones are read (kCmdGetOlder); then all get new
+    // numbers, in order.
+    bool olderComing() const { return olderKept_ && givesOlder_; }
     // The timer's seats once all have been read back, else null.
     const gate::Slot* slots() const { return slotPages_ == kAllPages ? slots_ : nullptr; }
     // A time on the timer's clock (a pass's ms) on this clock (nowMs), false
@@ -355,6 +359,10 @@ private:
     bool reading(uint32_t nowMs) const;
     uint32_t random();
     bool olderDue(uint32_t nowMs) const;
+    void followOlder(uint32_t nowMs);
+    void storeOlder(const gate::Reply& r);
+    void olderIn();
+    StoredPass& place(uint32_t n) { return passes_[(n - shift_) % kPasses]; }
     void passesFromStart();
     void forgetTimer();
     void forgetStart();
@@ -451,7 +459,9 @@ private:
     uint32_t cycleMs_ = 0;   // from the poll before the last to the last
     uint32_t rttMs_ = 0, rttMaxMs_ = 0;   // poll to reply, the last and the longest
     uint32_t polls_ = 0, sent_ = 0, replies_ = 0, lost_ = 0, sendFails_ = 0, foreign_ = 0, gaps_ = 0, lostPasses_ = 0;
-    bool olderKept_ = false;     // the timer keeps passes from before the race that it has not sent
+    bool olderKept_ = false;     // the timer keeps passes from before those it sent
+    bool givesOlder_ = false;    // and answers kCmdGetOlder; an older timer sends all again
+    bool olderRead_ = false;     // all of them are here, or as many as there is room for
     bool fromStart_ = false;     // the next poll names no boot, as a base station that has just started
     bool passesFrom1_ = false;   // boot_ started while this base station ran: its passes count from 1
     uint32_t lossBits_ = 0;
@@ -515,8 +525,11 @@ private:
     bool followFind_ = false;
     uint32_t findReadMs_ = 0;
     // passes
-    StoredPass passes_[kPasses];
+    StoredPass passes_[kPasses];   // number n at place(n)
     uint32_t nextN_ = 1;
+    uint32_t shift_ = 0;
+    unsigned older_ = 0;       // read before number 1, not numbered yet
+    uint16_t firstId_ = 0;     // the oldest pass id held from boot_, 0 none
     uint32_t run_ = 0;
 };
 

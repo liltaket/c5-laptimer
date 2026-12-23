@@ -66,7 +66,9 @@ public:
                 ++skipped_;
                 continue;
             }
-            if (mark_.id && (int16_t)(p->pass.id - mark_.id) <= 0) continue;   // it had this one
+            const int16_t ahead = (int16_t)(p->pass.id - mark_.id);
+            if (mark_.id && ahead <= 0) continue;   // it had this one
+            if (back_ && ahead > 1 && link.olderComing()) return;   // those before it are still to come
             uint32_t localMs;
             if (!link.toLocalMs(p->pass.ms, &localMs)) return;   // no clock yet: try again
             bool missed = !clientsPass(localMs, connectedAtMs_);

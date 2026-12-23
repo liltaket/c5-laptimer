@@ -97,11 +97,12 @@ void Link::forgetTimer() {
 
 // All that is known of the timer's start before.
 void Link::forgetStart() {
-    lastId_ = 0;
+    olderIn();
+    lastId_ = firstId_ = 0;
     memset(done_, 0, sizeof done_);
     refusedSeen_ = 0;
     slotPages_ = slotsStale_ = 0;
-    olderKept_ = false;
+    olderKept_ = givesOlder_ = olderRead_ = false;
     haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveHeard_ = haveUpSnr_ = false;
     haveRace_ = haveFormat_ = needHeader_ = false;
     raceSum_ = syncedSum_ = fetchingSum_ = 0;
@@ -449,7 +450,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     gate::Poll p;
     p.net = net_;
     p.boot = fromStart_ ? 0 : boot_;
-    p.ack = lastId_;
+    p.ack = p.boot ? lastId_ : gate::kNewestFirst;
     // Commands wait for the first reply: it tells which sequence numbers the
     // timer has already used. Taking it back needs none: it is asked for
     // until a reply comes.
@@ -476,15 +477,16 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
 }
 
 bool Link::olderDue(uint32_t nowMs) const {
-    return olderKept_ && !fromStart_ && !quiet_ && !updating_ && !raceHold() && linkUp(nowMs) &&
+    return olderKept_ && !givesOlder_ && !fromStart_ && !quiet_ && !updating_ && !raceHold() && linkUp(nowMs) &&
            nowMs - bootAtMs_ >= kOlderAfterMs && (!havePassMs_ || nowMs - lastPassMs_ >= kOlderAfterMs);
 }
 
 void Link::passesFromStart() {
-    olderKept_ = passesFrom1_ = false;
+    olderKept_ = olderRead_ = passesFrom1_ = false;
     fromStart_ = true;
-    lastId_ = 0;
+    lastId_ = firstId_ = 0;
     nextN_ = 1;
+    shift_ = older_ = 0;
     run_ = random();
 }
 
@@ -513,21 +515,53 @@ void Link::storePasses(const gate::Reply& r) {
         if (ahead > 1 && (lastId_ || passesFrom1_)) ++gaps_, lostPasses_ += (uint32_t)(ahead - 1);
         store(r.passes[i]);
         lastId_ = r.passes[i].id;
+        if (!firstId_) firstId_ = lastId_;
         lastPassMs_ = latestMs_;
         havePassMs_ = true;
     }
 }
 
 void Link::store(const gate::Pass& p) {
-    StoredPass& s = passes_[nextN_ % kPasses];
-    s.n = nextN_++;
-    s.boot = boot_;
-    s.pass = p;
+    place(nextN_) = {nextN_, boot_, p};
+    ++nextN_;
+}
+
+void Link::followOlder(uint32_t nowMs) {
+    if (!olderComing() || quiet_ || fromStart_ || cmdCount_ || !firstId_) return;
+    const uint8_t before[] = {(uint8_t)firstId_, (uint8_t)(firstId_ >> 8)};
+    command(gate::kCmdGetOlder, before, sizeof before, nowMs);
+}
+
+// Older ones go in front of number 1, the newest of them next to it.
+void Link::storeOlder(const gate::Reply& r) {
+    if (!olderComing()) return;
+    bool room = true;
+    for (unsigned i = r.count; i--;) {
+        if (r.passes[i].id != (uint16_t)(firstId_ - 1)) return;   // to an earlier question
+        room = nextN_ + older_ <= kPasses;
+        if (!room) break;
+        place(0u - older_++) = {0, boot_, r.passes[i]};
+        firstId_ = r.passes[i].id;
+    }
+    if (room && r.count == gate::kPassesPerReply) return;
+    olderRead_ = true;
+    olderKept_ = false;
+    olderIn();
+}
+
+// Numbers them all from the oldest. Whoever reads the passes starts again.
+void Link::olderIn() {
+    if (!older_) return;
+    shift_ += older_;
+    nextN_ += older_;
+    older_ = 0;
+    for (uint32_t n = nextN_ > kPasses ? nextN_ - kPasses : 1; n < nextN_; ++n) place(n).n = n;
+    run_ = random();
 }
 
 const StoredPass* Link::pass(uint32_t n) const {
     if (!n || n >= nextN_ || nextN_ - n > kPasses) return nullptr;
-    return &passes_[n % kPasses];
+    return &passes_[(n - shift_) % kPasses];
 }
 
 void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs) {
@@ -664,7 +698,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         receiverStopped_ = r.receiverStopped;
         resting_ = hw::Opt<bool>();
         if (r.haveRefused) resting_.set(r.resting);
-        olderKept_ = r.olderKept;
+        givesOlder_ = r.givesOlder;
+        olderKept_ = r.olderKept && !olderRead_;
         haveStatus_ = true;
         haveLevels_ = r.haveLevels;
         havePower_ = r.havePower;
@@ -697,6 +732,9 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     case lorapkt::kTypeGatePasses:
         storePasses(r);
         break;
+    case lorapkt::kTypeGateOlder:
+        storeOlder(r);
+        break;
     case lorapkt::kTypeGateIdle:
         waiting_ = 0;   // the timer sends passes before this
         break;
@@ -725,6 +763,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     followRace(nowMs);
     followDetect(nowMs);
     followFind(nowMs);
+    followOlder(nowMs);
 }
 
 bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
@@ -1073,7 +1112,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     unsigned shown = 0;
     uint32_t n = first;
     for (; n < nextN_ && shown < kPassesPerAnswer; ++n, ++shown) {
-        const StoredPass& s = passes_[n % kPasses];
+        const StoredPass& s = *pass(n);
         j.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u}", shown ? "," : "",
               (unsigned long)s.n, s.boot, s.pass.id, s.pass.seat, (unsigned long)s.pass.ms, s.pass.peak);
     }

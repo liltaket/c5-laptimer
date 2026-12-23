@@ -17,7 +17,8 @@ constexpr size_t kGpsBytes = 2;
 constexpr size_t kRaceStatusBytes = 7;   // raceSum, UTC seconds (4) and milliseconds (2)
 constexpr size_t kBatPctBytes = 1;
 constexpr size_t kRefusedBytes = 3;   // the refused command's number, why, health
-constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08, kUtcNtp = 0x10;   // health
+constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x04, kOlderKept = 0x08, kUtcNtp = 0x10,
+                  kGivesOlder = 0x20;   // health
 constexpr size_t kDetectSumBytes = 1;
 constexpr size_t kStatusBody =
     kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
@@ -448,6 +449,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.resting = health & kResting;
             out.olderKept = health & kOlderKept;
             out.utcNtp = health & kUtcNtp;
+            out.givesOlder = health & kGivesOlder;
         }
         if (in.len >= kStatusBody) out.detectSum = i.u8();   // trailing bytes from newer timers are ignored
         return true;
@@ -510,6 +512,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     case lorapkt::kTypeGateOta:
         return ota::decodeInfo(in.body + kCommon, in.len - kCommon, out.ota);
     case lorapkt::kTypeGatePasses:
+    case lorapkt::kTypeGateOlder:
         out.count = i.u8();
         if (out.count > kPassesPerReply || in.len != kCommon + 1 + out.count * kPassBytes) return false;
         for (unsigned k = 0; k < out.count; ++k) {
@@ -633,8 +636,14 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
 
 bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
     if (!p.boot) {   // just started: what it confirmed before is still in kept_
-        first_ = (uint16_t)(next_ - (full_ ? kKept : next_ - 1u));
-        olderKept_ = false;
+        first_ = oldest();
+        if (p.ack == kNewestFirst) {
+            uint16_t back = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
+            const uint16_t unsent = (uint16_t)(next_ - 1 - confirmed_);
+            if (unsent > back) back = unsent < waiting() ? unsent : waiting();
+            first_ = (uint16_t)(next_ - back);
+        }
+        olderKept_ = first_ != oldest();
         // The last one before the race goes along: it shows that none of the race is missing.
         auto before = [&](uint16_t id) { return (int32_t)(kept_[id % kKept].ms - *raceFromMs) < 0; };
         while (raceFromMs && waiting() > 1 && (int16_t)(confirmed_ - first_) > 0 && before(first_) &&
@@ -660,6 +669,7 @@ bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
 bool Station::answers(const Poll& p, const State& s) const {
     if (p.cmd == kCmdGetSlots) return s.slotsCurrent;
     if (p.cmd == kCmdGetDetect && !s.detectCurrent) return false;
+    if (p.cmd == kCmdGetOlder) return !waiting();
     return (p.cmd != kCmdGetRace && p.cmd != kCmdGetDetect && p.cmd != kCmdGetFind) || !waiting() || again();
 }
 
@@ -670,6 +680,17 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     o.u16(boot_);
     o.u8(cmdAck_);
     o.u8(s.race);
+    auto writePasses = [&](uint16_t from, unsigned n) {
+        if (n > kPassesPerReply) n = kPassesPerReply;
+        o.u8((uint8_t)n);
+        for (unsigned k = 0; k < n; ++k) {
+            const Pass& ps = kept_[(uint16_t)(from + k) % kKept];
+            o.u16(ps.id);
+            o.u8(ps.seat);
+            o.u32(ps.ms);
+            o.u16(ps.peak);
+        }
+    };
     uint8_t type;
     uint8_t first = 0;
     uint8_t sum = s.slotsCurrent ? seatsSum(s.slots) : 0;
@@ -689,6 +710,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     if (s.resting) now.health |= kResting;
     if (olderKept_) now.health |= kOlderKept;
     if (s.utcNtp) now.health |= kUtcNtp;
+    now.health |= kGivesOlder;
     if (now != said_) statusLeft_ = 2;   // twice, in case one is lost
     said_ = now;
     if (otaCmd(p.cmd)) {
@@ -708,15 +730,13 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         }
     } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || p.cmd == kCmdGetDetect || p.cmd == kCmdGetFind || statusLeft_))) {
         type = lorapkt::kTypeGatePasses;
-        unsigned n = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
-        o.u8((uint8_t)n);
-        for (unsigned k = 0; k < n; ++k) {
-            const Pass& ps = kept_[(uint16_t)(first_ + k) % kKept];
-            o.u16(ps.id);
-            o.u8(ps.seat);
-            o.u32(ps.ms);
-            o.u16(ps.peak);
-        }
+        writePasses(first_, waiting());
+    } else if (p.cmd == kCmdGetOlder && p.argLen == 2 && !waiting()) {
+        type = lorapkt::kTypeGateOlder;
+        const uint16_t before = (uint16_t)(p.args[0] | p.args[1] << 8), held = (uint16_t)(before - oldest());
+        // One outside the passes held: it has none before it either.
+        const unsigned n = held > (uint16_t)(next_ - oldest()) ? 0 : held < kPassesPerReply ? held : kPassesPerReply;
+        writePasses((uint16_t)(before - n), n);
     } else if (p.cmd == kCmdGetDetect && s.detectCurrent && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
                (first = p.args[0]) < kSeats) {
         type = lorapkt::kTypeGateDetect;

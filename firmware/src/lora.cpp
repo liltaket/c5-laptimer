@@ -270,6 +270,7 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
     case gate::kCmdGetRace:
     case gate::kCmdGetDetect:
     case gate::kCmdGetFind:
+    case gate::kCmdGetOlder:
         break;
     default: why = Refusal::Unknown;
     }

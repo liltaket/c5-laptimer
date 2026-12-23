@@ -8,7 +8,8 @@
 // Poll (base -> timer), type kTypePoll:
 //   0 net (2)  1-65535; both sides must use the same
 //   2 boot (2) the timer boot the base last heard (0: none yet)
-//   4 ack (2)  the newest pass id the base holds from that boot
+//   4 ack (2)  the newest pass id the base holds from that boot; without a
+//              boot kNewestFirst: it asks for the older passes itself
 //   6 cmdSeq   1-255; a new value is a new command, the same one a resend
 //   7 cmd      Cmd, then its arguments
 // Every reply (timer -> base) starts with:
@@ -30,14 +31,16 @@
 //                stand still), bit 3 the timer keeps passes from before the
 //                race that the base station, started during it, was not
 //                given, bit 4 the UTC is from a time server, to kNtpErrorMs,
-//                and not from the GPS; then detectSum (changes when pass
-//                detection does, 1-255, 0 unknown). Older timers stop before
-//                any of these, and newer timers may append more bytes after it
+//                and not from the GPS, bit 5 it answers kCmdGetOlder; then
+//                detectSum (changes when pass detection does, 1-255, 0
+//                unknown). Older timers stop before any of these, and newer timers may append more bytes after it
 //                (ignored by older base stations that accept longer status
 //                packets).
 //                Base stations from before the race session refuse longer
 //                statuses: update such a one before the timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
+//   kTypeGateOlder: the reply to kCmdGetOlder, like kTypePasses: those kept
+//                just before that id. Fewer than kPassesPerReply: no more kept
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
 //   kTypeGateDetect: the reply to kCmdGetDetect: first seat, detectSum, the
 //                common part (flags bit 0 linked, 1-2 detect::Mode, 3
@@ -145,7 +148,8 @@ enum Cmd : uint8_t {
     kCmdUnpair = 18,     // forget this pair once this is answered (keeper.h): its owner's, or a loan given back; not done, so asked again, during a round
     kCmdTake = 19,       // its owner takes the timer back from the one who borrows it (keeper.h); nothing to do if nobody does
     kCmdOwner = 20,      // the name of whoever has this base station (0 to pairing::kOwnerBytes bytes); saved
-    kCmdLast = kCmdOwner,
+    kCmdGetOlder = 21,   // a pass id (2): the reply is kTypeGateOlder, after waiting passes
+    kCmdLast = kCmdGetOlder,
     kCmdOlder = 0x3F,    // no command: a base station asks for timers from before pairing. Those answer it like any poll, others do not
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
@@ -175,6 +179,8 @@ enum class Refusal : uint8_t {
     Borrowed,        // only its owner may (keeper.h)
 };
 const char* refusalText(Refusal r);
+
+constexpr uint16_t kNewestFirst = 1;   // a poll's ack without a boot; 0 from an older base station
 
 enum Race : uint8_t { kRaceStopped = 0, kRaceStaging = 1, kRaceRunning = 2 };
 
@@ -294,6 +300,7 @@ struct Reply {
     hw::Opt<bool> receiverStopped;
     bool resting = false;
     bool olderKept = false;
+    bool givesOlder = false;        // answers kCmdGetOlder
     bool utcNtp = false;
     // kTypeStatus and kTypeGateDetect; 0: unknown, or an older timer
     uint8_t detectSum = 0;
@@ -301,7 +308,7 @@ struct Reply {
     Detect detect;
     // kTypeGateFind
     find::View find;
-    // kTypePasses
+    // kTypePasses and kTypeGateOlder
     uint8_t count = 0;
     Pass passes[kPassesPerReply];
     // kTypeSlots
@@ -378,11 +385,13 @@ public:
     void addPass(uint8_t seat, uint32_t ms, uint16_t peak);
     // A poll for this network: takes its ack. True if its command is new
     // and must be carried out now (then call done(), even if it failed). A
-    // base station that has just started (it names no boot) gets the passes
-    // still kept once more; while a race runs only those from raceFromMs
-    // on, the last before it and any no base station has had, so that a new pass does not wait
-    // behind the old. The status says so (olderKept). A race start naming
-    // another boot is not carried out.
+    // base station that has just started (it names no boot) gets the newest
+    // passes once more and any no base station has had, and asks for those
+    // before them (kCmdGetOlder), so that a new pass does not wait behind the
+    // old. An older base station cannot ask: it gets all still kept, but
+    // while a race runs only those from raceFromMs on, the last before it and
+    // any not had. The status says that there are more (olderKept). A race
+    // start naming another boot is not carried out.
     bool accept(const Poll& p, const uint32_t* raceFromMs = nullptr);
     // Whether the reply to p can be the one its command asks for: else the
     // command is not done yet, and the base station sends it again.
@@ -408,6 +417,8 @@ public:
     unsigned unsent() const { return (uint16_t)(next_ - (again() ? confirmed_ + 1 : first_)); }
 
 private:
+    uint16_t oldest() const { return (uint16_t)(next_ - (full_ ? kKept : next_ - 1u)); }   // id of the oldest in kept_
+
     uint16_t net_, boot_;
     uint8_t cmdAck_ = 0;
     uint8_t refusedSeq_ = 0;
