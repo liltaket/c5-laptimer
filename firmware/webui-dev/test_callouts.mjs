@@ -1811,6 +1811,66 @@ const TESTS = {
     // An older dongle: the page goes on with the browser's own list.
     await post("old=1"); await t.js(`addPerson("Dan")`); same("Dan", /Dan/.test(await names()), true);
   },
+  async "kept: the offer to put a list back is there after a reload"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-1", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
+    await t.js(`addPerson("Anna")`); await until("handed over", async () => /Anna/.test(await text()));
+    await fetch(`${at}/mock/kept?wipe=1`, {method: "POST"}); await until("the offer", () => t.js("!!offerSay()"));
+    await t.js("location.reload()"); await until("back", () => t.js("online() && !!kept").catch(() => false)); await sleep(1500); same("after a reload", await t.js("/Put back 1 pilot/.test(offerSay())"), true);
+    await t.js("putBack(false)"); same("not wanted", await t.js("offerSay()"), ""); await t.js("location.reload()"); await sleep(500); await until("back again", () => t.js("online() && !!kept").catch(() => false)); await sleep(1500); same("nor asked again", await t.js("offerSay()"), "");
+  },
+  async "kept: the offer stays when another page writes a switch to the erased dongle"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-2", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
+    await t.js(`addPerson("Anna")`); await until("handed over", async () => /Anna/.test(await text()));
+    await fetch(`${at}/mock/kept?wipe=1`, {method: "POST"}); await until("the offer", () => t.js("!!offerSay()")); const {store} = JSON.parse((await text()).split("\n")[0]);
+    await fetch(`${at}/api/kept?store=${store}`, {method: "POST", body: "call/diff\ttrue"}); await until("read", () => t.js("prefs.callouts.diff")); same("still offered", await t.js("/Put back 1 pilot/.test(offerSay())"), true);
+    await t.js("putBack(true)"); await until("Anna is there again", async () => /Anna/.test(await text())); same("with the switch", await t.js("prefs.callouts.diff"), true);
+  },
+  async "kept: a full dongle is not asked again and again"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-3", {mock, path: "?mode=race&quiet"}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
+    await t.js(`addPerson("Anna")`); await until("handed over", async () => /Anna/.test(await text())); await fetch(`${at}/mock/kept?max=60`, {method: "POST"});
+    same("a session of its own", await t.js("!!session().local"), false);
+    await t.js(`{ window.POSTS = 0; const f = fetch; window.fetch = (u, o) => { if (/api.kept/.test(u) && o?.method === "POST") POSTS++; return f(u, o); }; lineups[sessKey()] = {at: Date.now(), r: {1: {start: 1, ran: true, h: null, s: {0: {id: prefs.profiles[0].id, name: "Anna", mhz: 5658}}}}}; addPerson("Somebody with a name"); }`);
+    await sleep(3000); const n = await t.js("POSTS"); await t.js(`prefs.profiles.pop(); lineups = {}; savePrefs()`); same("few tries", n < 8 || n, true);
+  },
+  async "kept: two pages name two pilots at the same moment, and both have their laps"() {
+    const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-4a", {mock, path}), b = await open("kept-4b", {mock, path});
+    await a.js(`addPerson("Anna"); addPerson("Bo")`); await until("both", () => b.js("prefs.profiles.length === 2")); await sleep(1500);
+    await Promise.all([a.js(`sit(pilotNamed("Anna").id, 0)`), b.js(`sit(pilotNamed("Bo").id, 1)`)]); await sleep(4000);
+    for (const t of [a, b]) same("who had which channel", await t.js(`[0, 1].map(s => nameOf(flewLog().findLast(x => x[1] === s)?.[2]))`), ["Anna", "Bo"]);
+  },
+  async "kept: a change sent just after the dongle lost its power does not hide what it lost"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-5", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
+    await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await fetch(`${at}/mock/kept?save=1`, {method: "POST"});
+    await t.js(`addPerson("Anna")`); await until("Anna", async () => /Anna/.test(await text())); await sleep(500);
+    await t.js(`fetch("/mock/kept?restart=1", {method: "POST"}).then(() => { addPerson("Bo"); return 1; })`); await until("Bo", async () => /Bo/.test(await text())); await sleep(3000); same("Anna is back", /Anna/.test(await text()), true);
+  },
+  async "kept: what somebody else wrote beside the same change is read"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-6", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
+    await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
+    await t.js(`fetch("/api/kept?store=" + kept.store, {method: "POST", headers: {"Content-Type": "text/plain"}, body: "call/diff\\ttrue\\nexpert\\ttrue"}).then(() => { prefs.expert = true; savePrefs(); return 1; })`); await sleep(3000); same("the other switch", await t.js("prefs.callouts.diff"), true);
+  },
+  async "kept: a newer page's field in a pilot stays when this one renames them"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-7", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
+    await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); const id = await t.js("prefs.profiles[0].id"), {store} = JSON.parse((await text()).split("\n")[0]);
+    await fetch(`${at}/api/kept?store=${store}`, {method: "POST", body: `p/${id}\t{"name":"Zed","club":"X"}`}); await sleep(2000); await t.js(`renamePerson("${id}", "Zeb")`); await until("Zeb", async () => /Zeb/.test(await text())); same("the club", /"club":"X"/.test(await text()), true);
+  },
+  async "kept: a round left out by one page and counted again by the other"() {
+    const mock = serve("--gate"), path = "?mode=race&quiet", a = await open("kept-8a", {mock, path}), b = await open("kept-8b", {mock, path});
+    await a.js(`{ sit(addPerson("Ana").id, 0); sit(addPerson("Bo").id, 1); }`); await a.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=0&delay_max=0&auto=0")`); await until("the format", () => a.js("st.race.format.laps === 1"));
+    await a.js("startRace(false)"); await until("the round", () => a.js("st.race.rounds.length === 1 && st.race.rounds[0].end_ms != null && session().state === 'idle'"), 90000); await sleep(1500);
+    const off = t => t.js("discarded(session().rounds[0])"); await a.js("discardRound(1, true)"); await until("left out on both", async () => await off(b), 6000); await b.js("discardRound(1, false)"); await sleep(4000); same("both", [await off(a), await off(b)], [false, false]);
+  },
+  async "kept: a change that did not get through is sent again by itself"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-9", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
+    await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
+    await t.js(`{ const f = fetch; let n = 0; window.fetch = (u, o) => /api.kept/.test(u) && o?.method === "POST" && !n++ ? Promise.reject(Error("gone")) : f(u, o); addPerson("Anna"); }`); await until("Anna", async () => /Anna/.test(await text()), 5000);
+  },
+  async "kept: a dongle erased between a read and a write is read before it is written to"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-10", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
+    await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
+    await t.js(`{ window.POSTS = 0; const f = fetch; window.fetch = (u, o) => { if (/api.kept/.test(u) && o?.method === "POST") POSTS++; return f(u, o); }; f("/mock/kept?wipe=1", {method: "POST"}).then(() => addPerson("Anna")); 1; }`);
+    await until("the offer", () => t.js("!!offerSay()")); same("one try", await t.js("POSTS"), 1); same("nothing went in", /Zed|Anna/.test(await text()), false); await t.js("putBack(true)"); await until("both", async () => /Zed/.test(await text()) && /Anna/.test(await text()));
+  },
 };
 function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }
 

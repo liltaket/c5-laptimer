@@ -8,7 +8,7 @@ import secrets
 
 MAX, ITEMS, VALUE = 12000, 250, 2000
 OWN = {"course"}   # what the base station itself writes
-KEY = re.compile(r"[A-Za-z0-9_/-]{1,40}")
+KEY = re.compile(r"[A-Za-z0-9_./-]{1,40}")
 
 
 class Kept:
@@ -88,6 +88,7 @@ class Kept:
             return no(413, "no room", over=over)
         if len(items) > ITEMS:
             return no(413, "no room", over=0)
+        was = self.tag()
         if changed:
             self.items, self.rev = items, self.rev + 1
-        return 200, self.head(ok=True)
+        return 200, {**self.head(ok=True), "was": was}

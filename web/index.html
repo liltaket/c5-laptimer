@@ -1299,11 +1299,11 @@ function savePrefs() {
 const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
 const isMine = k => /^(p\/|seat\/|round\/|call\/(name|time|diff|best|chime)$|(flew|heats|next|session|raced|lap|race|sim|expert)$)/.test(k);
 let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key: the text as this page would write it}} as last read or written
-let keptTag = null, keptBusy = false, keptAgain = false, keptNo = "", keptRounds = 32, keptOffer = null, roundsTold = {};   // keptNo: what did not go in; keptOffer: another list that can be put back
+let keptTag = null, keptBusy = false, keptAgain = false, keptLate = false, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
 function itemsNow() {
   const out = {}, put = (k, x) => { const t = JSON.stringify(x); if (new TextEncoder().encode(t).length <= KEPT_ITEM) out[k] = t; else console.warn(`${k} is too long to keep on the dongle`); };
   const D = DEFAULTS, set = (k, x, was) => { if (!alike(x, was)) put(k, x); };
-  for (const {id, name, say, mhz, at, gone} of prefs.profiles) put(`p/${id}`, {name, say, mhz, at, gone});
+  for (const {id, ...p} of prefs.profiles) put(`p/${id}`, p);   // with what a newer page keeps in it
   prefs.seated.forEach((id, i) => { if (id) put(`seat/${i}`, id); });
   if (prefs.flew) { const f = {...prefs.flew}; while (JSON.stringify(f).length > KEPT_ITEM - 100) f.log = f.log.slice(5); put("flew", f); }
   if (prefs.heatsSet || prefs.raceUse) put("heats", {h: prefs.heats, set: prefs.heatsSet, use: prefs.raceUse, out: prefs.benched});
@@ -1311,7 +1311,7 @@ function itemsNow() {
   set("lap", {min: prefs.minLap, max: prefs.maxLap}, {min: D.minLap, max: D.maxLap}); set("race", prefs.race, D.race);
   for (const k of CALL_KEYS) set(`call/${k}`, prefs.callouts[k], D.callouts[k]);
   set("sim", prefs.simPilot || "", ""); set("expert", prefs.expert, false);
-  const S = session(), L = !S.local && lineups[sessKey(S)]; if (L) for (const [n, r] of Object.entries(L.r).slice(-keptRounds)) if (r.ran) put(`round/${S.session ?? 0}.${n}`, {b: boot(), h: r.h, s: Object.fromEntries(Object.entries(r.s).map(([s, p]) => [s, p.id])), f: r.f || undefined, off: L.off?.[n] || undefined});
+  const S = session(), L = !S.local && lineups[sessKey(S)]; if (L) for (const [n, r] of Object.entries(L.r).filter(([, r]) => r.ran).filter((_, i, all) => i >= all.length - keptRounds)) put(`round/${S.session ?? 0}.${n}`, {b: boot(), h: r.h, s: Object.fromEntries(Object.entries(r.s).map(([s, p]) => [s, p.id])), f: r.f || undefined, off: L.off?.[n] || undefined});
   return out;
 }
 function takeItems(I) {   // {key: text}: what is not there is as on the first day
@@ -1331,10 +1331,10 @@ async function syncKept(tag) {
   if (tag !== undefined) keptTag = tag;
   if (keptBusy) return void (keptAgain = true);
   if (keptTag == null || !st?.slots || !prefs.heats || prefs.names || prefs.seatProfiles) return;   // no dongle's list, or prefs is not ready
-  if (tag !== undefined && kept?.tag === tag) return;
+  if (tag !== undefined && kept?.tag === tag && !keptLate) return;
   keptBusy = true;
   try { do { keptAgain = false; if (kept?.tag !== keptTag) await readKept(); await sendKept(); } while (keptAgain && keptTag != null); }
-  catch (e) { console.warn(e); }   // asked again with the next answer, whose tag is another than the one read
+  catch (e) { console.warn(e); keptLate = true; }   // again with the next answer
   keptBusy = false;
 }
 async function readKept() {
@@ -1345,30 +1345,37 @@ async function readKept() {
   meetKept(G); keptTag = G.tag;
 }
 function meetKept(G) {
-  const copies = keepJson(KEPT_COPY, {}), had = copies[G.store], theirs = Object.keys(G.items).length; let mine, was = {};
-  if (prefs.store === G.store) { was = kept || had || {}; mine = itemsNow(); }
-  else if (prefs.store === undefined) mine = theirs ? joinByName(G) : itemsNow();   // the browser's own list, that no dongle has had: once
+  const copies = keepJson(KEPT_COPY, {}), had = copies[G.store], theirs = Object.keys(G.items).length, ours = kept?.store === G.store ? kept : had; let mine, was = {};
+  if (prefs.store === G.store && ours) { was = ours; mine = itemsNow(); }
+  else if (prefs.store === undefined || prefs.store === G.store) mine = theirs ? joinByName(G) : itemsNow();   // the browser's own list, that no dongle has had: once
   else {   // another dongle's list was shown until now: a friend's, or this one's before it was erased
     if (copies[prefs.store]) Object.assign(copies[prefs.store], {mine: itemsNow(), at: Date.now()});
     was = had || {}; mine = had?.mine || {};
-    if (!theirs && !had) keptOffer = Object.keys(copies).filter(k => keptCount(k, copies)).sort((a, b) => copies[b].at - copies[a].at)[0] || null;
   }
-  if (theirs) keptOffer = null;
   const items = was.items || {}, as = was.as || {}, again = was.tag && was.tag.split("-")[0] !== G.tag.split("-")[0], next = {}, changed = new Set();
   for (const k of new Set([...Object.keys(G.items), ...Object.keys(mine), ...Object.keys(as)])) {
     const now = G.items[k], lost = again && was.rev > G.from && !(now?.[0] > G.from) && (items[k] ? items[k][0] > G.from : !!now);   // written, or deleted, after what the dongle saved before it lost its power
     if (mine[k] !== as[k] || lost) { changed.add(k); if (mine[k] !== undefined) next[k] = mine[k]; } else if (now) next[k] = now[1];
   }
+  const flew = next.flew && flewBoth(next.flew); if (flew !== next.flew) { next.flew = flew; changed.add("flew"); }
   const shown = ![undefined, G.store].includes(prefs.store) || JSON.stringify(mine) !== JSON.stringify(next);
   prefs.store = G.store; if (shown) takeItems(next);
   const now = itemsNow(); kept = {store: G.store, tag: G.tag, rev: G.rev, course: G.course, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
   for (const k of changed) if (G.items[k]) kept.as[k] = G.items[k][1];
   if (G.error && G.error !== was.error) toast(`The dongle cannot save its list: ${G.error}.`, {ms: 8000});
-  copies[G.store] = {}; storeCopy(copies);
-  prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); if (shown) keptShown();
+  copies[G.store] = {no: had?.no}; storeCopy(copies);
+  // Without a pilot on it, and with a list from another dongle here, or from this one before it was erased.
+  const offered = keptOffer; keptOffer = people().length || Object.keys(next).some(k => k.startsWith("p/")) || had?.no ? null : Object.keys(copies).filter(k => k !== G.store && keptCount(k, copies)).sort((a, b) => copies[b].at - copies[a].at)[0] || null;
+  prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); if (shown || keptOffer !== offered) keptShown();
 }
-function storeCopy(copies = keepJson(KEPT_COPY, {})) {
-  copies[kept.store] = {...kept, at: Date.now()};
+// Two pages that seat somebody at the same moment write one item, prefs.flew: what this one wrote lately and is not there is added.
+function flewBoth(text) {
+  flewHere = flewHere.filter(([at]) => performance.now() - at < 10000); let f = null; try { f = JSON.parse(text); } catch (e) { console.warn(e); }
+  const more = f?.boot === boot() ? flewHere.map(x => x[1]).filter(row => !f.log.some(x => alike(x, row))) : [];
+  return more.length ? JSON.stringify({...f, log: [...f.log, ...more]}) : text;
+}
+function storeCopy(copies = keepJson(KEPT_COPY, {})) {   // no: its pilots of before are not wanted back
+  copies[kept.store] = {...kept, no: copies[kept.store]?.no, at: Date.now()};
   keepWrite(KEPT_COPY, JSON.stringify(Object.fromEntries(Object.entries(copies).sort((a, b) => b[1].at - a[1].at).slice(0, 4))));
 }
 function keptShown() {   // another page's change is shown here
@@ -1392,31 +1399,34 @@ function sameAs(from, to) {   // the laps, recording and goggles of one go to th
   if (gog?.pilots?.includes(from) && !gog.pilots.includes(to)) setGog({pilot: from, to});
 }
 async function sendKept() {
-  if (keptOffer && !people().length) return;   // nothing goes into an erased dongle before it is said what
+  keptLate = false; if (keptOffer && !people().length) return;   // nothing goes into an erased dongle before it is said what
   for (;;) {
     const now = itemsNow(), keys = [...new Set([...Object.keys(now), ...Object.keys(kept.as)])].filter(k => now[k] !== kept.as[k]), body = keys.map(k => `${k}\t${now[k] ?? ""}`).join("\n");
-    if (!keys.length || body === keptNo) return;
+    if (!keys.length || body === keptNo.body && kept.tag === keptNo.tag) return;
     const r = await fetch(`/api/kept?store=${kept.store}`, {method: "POST", body, headers: {"Content-Type": "text/plain"}, signal: AbortSignal.timeout(LOST_MS)}), j = await r.json().catch(() => ({}));
     if (r.status === 413 && keptTrim(now)) continue;
-    if (r.status === 409) { kept.tag = keptTag = ""; keptAgain = true; return; }
-    if (!r.ok) { keptNo = body; toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
-    keptNo = "";
+    if (r.status === 409) { kept.tag = null; keptTag = ""; keptAgain = true; return; }
+    if (!r.ok) { const again = body === keptNo.body; keptNo = {body, tag: kept.tag}; if (!again) toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
+    keptNo = {};
     for (const k of keys) if (now[k] === undefined) { delete kept.as[k]; delete kept.items[k]; } else { kept.as[k] = now[k]; kept.items[k] = [j.rev, now[k]]; }
-    if (j.rev <= kept.rev + 1) { kept.tag = keptTag = j.tag; kept.rev = j.rev; } else { keptTag = j.tag; keptAgain = true; }   // else somebody else wrote in between
+    if (j.was === kept.tag) { kept.tag = keptTag = j.tag; kept.rev = j.rev; } else { keptTag = j.tag; keptAgain = true; }   // else somebody else wrote in between, or the dongle has been off
     return storeCopy();
   }
 }
-// Room on a full dongle: the oldest rounds first, then deleted pilots without a lap here.
+// Room on a full dongle: rounds from before the timer's start, the oldest rounds, then deleted pilots without a lap here.
 function keptTrim(now) {
+  const past = Object.entries(kept.items).filter(([k, [, v]]) => k.startsWith("round/") && !(k in now) && !(k in kept.as) && !v.includes(`"b":${boot()},`));
+  if (past.length) { for (const [k, [, v]] of past) kept.as[k] = v; return true; }
   const rounds = Object.keys(now).filter(k => k.startsWith("round/")).length; if (rounds) { keptRounds = rounds >> 1; return true; }
   const n = prefs.profiles.length; prefs.profiles = prefs.profiles.filter(p => !p.gone || flown().has(p.id)); return prefs.profiles.length < n;
 }
 const keptCount = (store, copies = keepJson(KEPT_COPY, {})) => Object.keys(copies[store]?.mine || {}).filter(k => k.startsWith("p/")).length;
 function offerSay() { const n = keptOffer && keptCount(keptOffer); return n ? `<div class="offer" role="status"><b>Put back ${n} pilot${n > 1 ? "s" : ""} and your settings?</b><p>This dongle's list is empty. This browser has one from before.</p><div class="btns"><button class="btn dark" data-act="putback">Put back</button><button class="btn" data-act="putbackno">Start anew</button></div></div>` : ""; }
 function putBack(yes) {
-  const {mine: old, course: way} = keepJson(KEPT_COPY, {})[keptOffer] || {}; keptOffer = null;
+  const copies = keepJson(KEPT_COPY, {}), {mine: old, course: way} = copies[keptOffer] || {}; keptOffer = null;
+  if (!yes && copies[kept.store]) { copies[kept.store].no = true; keepWrite(KEPT_COPY, JSON.stringify(copies)); }
   if (yes && way && course && !course.timers.length) sendCourse(JSON.parse(way));
-  if (yes && old) { takeItems({...old, ...itemsNow()}); keptShown(); savePrefs(); } else if (view === "timing") tickPractice(true); else renderPilots();
+  if (yes && old) { takeItems({...old, ...itemsNow()}); keptShown(); savePrefs(); } else { syncKept(); if (view === "timing") tickPractice(true); else renderPilots(); }
 }
 
 // ---------- from the timer or the base station ----------
@@ -1737,7 +1747,7 @@ const raceOwns = () => !!flewLog().findLast(x => x[1] === -1)?.[2];
 function noteFlew(...rows) {
   const from = sessionFrom(), all = [...flewLog(), ...rows], first = {};
   all.forEach((x, k) => { if (x[0] <= from) first[x[1]] = k; });   // what was over before the session is of no more use
-  prefs.flew = {boot: boot(), log: all.filter((x, k) => k >= (first[x[1]] ?? 0)).slice(-60)}; flownOf = null;
+  prefs.flew = {boot: boot(), log: all.filter((x, k) => k >= (first[x[1]] ?? 0)).slice(-60)}; flownOf = null; for (const x of rows) flewHere.push([performance.now(), x]);
 }
 // Somebody on a channel in Practice, "" for nobody. The laps flown there without a name become theirs; back: also those of
 // whoever had it. Somebody who sat elsewhere moves, and takes only what was flown here since their last pass there.
@@ -1811,7 +1821,7 @@ function takeOldPilots() {
   const S = slotsNow(), names = prefs.names || [], old = prefs.seatProfiles || [];
   if (!prefs.clipSeats) names.forEach((name, i) => { if (!/^Pilot \d$/.test(name) && !profile(old[i]) && !prefs.profiles.some(p => sameName(p.name, name))) prefs.profiles.push({id: newId(), name, here: S[i].on, seat: i}); });   // older still: a typed name per channel
   prefs.profiles.forEach(p => { if (p.here) p.at = Date.now(); p.seat ??= old.indexOf(p.id) >= 0 ? old.indexOf(p.id) : null; p.here ??= p.seat != null && S[p.seat].on; });
-  for (const p of prefs.profiles) { if (p.seat != null) { p.mhz = S[p.seat].mhz; if (p.here && !prefs.seated[p.seat]) prefs.seated[p.seat] = p.id; } delete p.here; delete p.seat; }
+  for (const p of prefs.profiles) { if (p.seat != null) { p.mhz = S[p.seat].mhz; if (p.here && !prefs.seated[p.seat]) prefs.seated[p.seat] = p.id; } delete p.here; delete p.seat; delete p.color; }
   prefs.heatsSet = prefs.heats?.length > 1 || prefs.heatsByHand ? "hand" : false; prefs.clipSeats ||= prefs.seated.map(id => `?${id}`);
   if (prefs.owned?.boot === boot()) { let was = Array(8).fill(""); noteFlew(...prefs.owned.log.flatMap(o => { const out = (o.s || []).flatMap((id, i) => (id || "") === was[i] ? [] : [[o.at, i, id || ""]]); was = (o.s || was).map(id => id || ""); return out; })); }
   prefs.seated.forEach((id, i) => { if (id && flewLog().findLast(x => x[1] === i)?.[2] !== id) noteFlew([0, i, id]); });
@@ -2091,10 +2101,9 @@ const sessKey = (S = session(), b = boot()) => `${b}:${S.session ?? "local"}`;
 const lineupOf = rd => rd ? rd.who ? {s: rd.who, l: rd.heat} : lineups[sessKey()]?.r[rd.n] : null;
 // A round discarded here, such as a false start: left out of the session, the final and the CSV.
 const discarded = rd => !!(lineups[sessKey()]?.off?.[rd?.n] ?? rd?.off);
-const offMine = new Set();   // said here: what another page told before does not take it back
 function discardRound(n, off) {
   const S = session(), key = sessKey(S), L = lineups[key] ||= {at: Date.now(), r: {}}, h = L.r[n]?.h;
-  L.off = {...L.off, [n]: off}; offMine.add(`${S.session ?? 0}.${n}`);
+  L.off = {...L.off, [n]: off}; const told = roundsTold[`${S.session ?? 0}.${n}`]; if (told) told.off = off;   // what another page told before does not take it back
   if (h != null && S.rounds.at(-1)?.n === n) prefs.heatNext = off ? h : nextHeat(h);   // flown again, or done after all
   saveLineups(); savePrefs(); renderTiming();
 }
@@ -2151,7 +2160,7 @@ function noteRounds() {
     if (h != null) prefs.heatNext = nextHeat(h);
     changed = true;
   }
-  for (const [k, r] of Object.entries(roundsTold)) { const [s, n] = k.split("."); if (r?.b === boot() && +s === (S.session ?? 0) && L.r[n] && !!L.off?.[n] !== !!r.off && !offMine.has(k)) { L.off = {...L.off, [n]: !!r.off}; changed = true; } }
+  for (const [k, r] of Object.entries(roundsTold)) { const [s, n] = k.split("."); if (r?.b === boot() && +s === (S.session ?? 0) && L.r[n] && !!L.off?.[n] !== !!r.off) { L.off = {...L.off, [n]: !!r.off}; changed = true; } }
   roundSeen = {key, n: cur?.n || 0};
   if (changed) { L.at = Date.now(); lineups[key] = L; saveLineups(); savePrefs(); heatsMoved(); }
 }

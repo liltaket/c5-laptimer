@@ -56,12 +56,15 @@ void sendError(WebServer& web, int code, const char* msg) {
     sendJson(web, code, buf);
 }
 
-constexpr char kNoSeat[] = "seat must be 0-7";
+constexpr char kNoSeat[] = "seat must be 0-5";
+
+// The last two channels had a place until the pilots' list took it: a page asks for all eight, and takes a 501 quietly.
+int noSeat(WebServer& web) { return web.pathArg(0) == "6" || web.pathArg(0) == "7" ? 501 : 400; }
 
 // The slot of the pilot named in the request's address.
 bool pilotSlot(WebServer& web, voiceFlash::Slot* slot) {
     const String arg = web.pathArg(0);
-    return arg.length() == 1 && arg[0] >= '0' && arg[0] <= '7' && voiceFlash::pilotSlot(arg[0] - '0', slot);
+    return arg.length() == 1 && arg[0] >= '0' && arg[0] <= '9' && voiceFlash::pilotSlot(arg[0] - '0', slot);
 }
 
 bool parseContentLength(const String& raw, uint64_t* out) {
@@ -126,7 +129,7 @@ void handleRawUpload(WebServer& web, voiceFlash::Slot slot, bool slotValid, cons
         up.status = 200;
 
         if (!slotValid) {
-            up.status = 400;
+            up.status = noSeat(web);
             up.error = invalidMsg;
             return;
         }
@@ -189,13 +192,13 @@ void finishUpload(WebServer& web) {
 
 void handlePilotGet(WebServer& web) {
     voiceFlash::Slot slot = voiceFlash::Slot::Pilot0;
-    if (!pilotSlot(web, &slot)) return sendError(web, 400, kNoSeat);
+    if (!pilotSlot(web, &slot)) return sendError(web, noSeat(web), kNoSeat);
     serveSlot(web, slot, "no-cache", "no custom clip for seat");
 }
 
 void handlePilotDelete(WebServer& web) {
     voiceFlash::Slot slot = voiceFlash::Slot::Pilot0;
-    if (!pilotSlot(web, &slot)) return sendError(web, 400, kNoSeat);
+    if (!pilotSlot(web, &slot)) return sendError(web, noSeat(web), kNoSeat);
     const char* why = nullptr;
     if (!store.remove(slot, &why)) {
         sendError(web, store.ready() ? 500 : 503, why ? why : "flash write failed");
