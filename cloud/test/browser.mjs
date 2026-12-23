@@ -1,0 +1,136 @@
+// The whole way in a browser: the timer's own page over its mock, the uploader and page/view.js in it, the server, and a
+// friend's phone. Needs Chrome (CHROME: another path) and free ports from PORT on. Silent. SHOTS: where to put pictures of a failure.
+//   node test/browser.mjs
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
+import { chromium } from "playwright-core";
+import { packHash } from "../site/laps.js";
+
+const first = Number(process.env.PORT ?? 8290), errors = [];
+const until = async (what, f, ms = 15000) => { const t = Date.now(); let last; for (;;) { try { last = await f(); if (last) return last; } catch (e) { last = e; } if (Date.now() - t > ms) assert.fail(`${what}: ${last}`); await new Promise(r => setTimeout(r, 150)); } };
+const watch = (p, who) => { p.on("pageerror", e => errors.push(`${who}: ${e}`)); p.on("console", m => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(`${who}: ${m.text()}`); }); return p; };
+const browser = await chromium.launch({executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--mute-audio"]});
+
+/** A pilot who shares, and a friend with the link: each part has its own timer and server, so the parts run side by side. */
+async function part(nr, name, f) {
+  const port = first + nr * 2, site = `http://127.0.0.1:${port}`, home = `http://127.0.0.1:${port + 1}`;
+  const proto = spawn("node", [new URL("../prototype/run.mjs", import.meta.url).pathname, "127.0.0.1", String(port)], {stdio: ["ignore", "ignore", "ignore"]});
+  const pages = [];
+  try {
+    await until("the prototype starts", async () => (await fetch(`${home}/links`)).ok, 40000);
+    const pilot = watch(await (await browser.newContext({viewport: {width: 1440, height: 900}})).newPage(), "pilot"); pages.push(pilot);
+    await pilot.goto(`${home}/pilot`);
+    const flying = () => until("the timer's page has laps", async () => +(await pilot.textContent("#p-laps")) >= 8);
+    await flying(); await pilot.click("#shr-b");
+    assert.match(await pilot.textContent("#shr-p"), /everyone on the timer by name/); assert.equal(await pilot.evaluate(() => localStorage.c5share ?? null), null);   // said before there is a link
+    await pilot.click('[data-shr="start"]');
+    const url = await until("a link", () => pilot.evaluate(() => JSON.parse(localStorage.c5share || "{}").url));
+    assert.match(url, new RegExp(`^${site}/l#[\\w-]{22}$`));
+    const friend = watch(await (await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true})).newPage(), "friend"); pages.push(friend);
+    await friend.goto(url);
+    // What each page says of every pilot: last lap, laps, best lap.
+    const mine = () => pilot.evaluate(() => Object.fromEntries([...document.querySelectorAll(".tile")].map(t => [t.querySelector(".t-head > b").textContent, ["last", "n", "best"].map(k => t.querySelector(`[data-f=${k}]`).textContent).join(" ")])));
+    const theirs = () => friend.evaluate(() => Object.fromEntries([...document.querySelectorAll(".row")].map(r => [r.querySelector(".who b").textContent, [r.querySelector(".last").textContent, r.querySelector(".end").textContent.replace("Laps", ""), r.querySelector(".best").textContent.replace("Best", "")].join(" ")])));
+    const same = what => until(what, async () => { const [a, b] = [await mine(), await theirs()]; return Object.keys(a).length === 4 && Object.keys(a).every(k => a[k] === b[k]); });
+    await same("a friend sees what the pilot sees");
+    await f({site, home, pilot, friend, url, mine, theirs, same, flying});
+    console.log("ok  ", name);
+  } catch (e) {
+    if (process.env.SHOTS) for (const [i, p] of pages.entries()) await p.screenshot({path: `${process.env.SHOTS}/failed-${nr}-${i}.png`});
+    console.log("FAIL", name, "\n", e.message); process.exitCode = 1;
+  } finally { for (const p of pages) await p.context().close(); proto.kill("SIGTERM"); await new Promise(ok => proto.once("exit", ok)); rmSync(new URL(`../.wrangler/prototype-${port}`, import.meta.url), {recursive: true, force: true}); }
+}
+
+await Promise.all([
+  part(0, "laps flown without coverage come afterwards", async ({pilot, friend, theirs, same}) => {
+    assert.equal((await friend.textContent("#status")).trim(), "Live");
+    await pilot.click(".cov"); await pilot.waitForTimeout(500); const before = await theirs();
+    await until("laps wait", async () => /Waiting for coverage/.test(await pilot.textContent("#shr-p")) && +(await pilot.textContent("#shr-p")).match(/(\d+) laps? kept/)?.[1] >= 2, 25000);
+    assert.deepEqual(await theirs(), before);
+    await pilot.click(".cov"); await same("all laps are there");
+  }),
+  part(1, "a pass taken out on the timer's page changes the friend's laps too", async ({pilot, same}) => {
+    await pilot.evaluate(() => document.querySelector(".t-open").click());
+    await pilot.locator(".tile .t-laps li button[data-lap]").nth(1).click();
+    await pilot.waitForTimeout(800);   // the page takes no click right after something has turned under the finger
+    await pilot.locator("[data-join]").first().click();
+    await until("one pass is out", () => pilot.evaluate(() => Object.keys(JSON.parse(localStorage.c5gate).session.out ?? {}).length === 1), 5000);
+    await pilot.evaluate(() => document.querySelector(".t-open[aria-expanded=true]").click());   // back to all four
+    await same("the friend's laps follow");
+  }),
+  part(2, "a pilot's name is only text, and a reload goes on with the same link", async ({pilot, friend, url, flying}) => {
+    const evil = `<img src=x onerror="document.title='broken'">`;
+    await pilot.evaluate(name => { const p = JSON.parse(localStorage.c5gate); p.names[1] = name; p.profiles[1].name = name; localStorage.c5gate = JSON.stringify(p); }, evil); await pilot.reload();
+    await flying(); const shown = await pilot.evaluate(() => [...document.querySelectorAll(".t-head > b")].map(b => b.textContent).find(t => t.includes("<")));
+    assert.ok(shown); await until("the name", () => friend.evaluate(name => [...document.querySelectorAll(".who b")].some(b => b.textContent === name), shown.slice(0, 24).trim()));
+    assert.equal(await friend.evaluate(() => document.querySelectorAll("main img").length), 0); assert.notEqual(await friend.title(), "broken");
+    assert.equal(await pilot.evaluate(() => JSON.parse(localStorage.c5share).url), url);
+  }),
+  part(4, "a history: kept on the dongle, opened in another computer, with a new key and a recovery link", async ({pilot, home, site}) => {
+    const panel = p => p.locator("#hst-p"), h = (p, act) => p.locator(`[data-h="${act}"]`), laps = id => fetch(`${site}/api/history/${id.id}/look`, {method: "POST", body: JSON.stringify({key: id.key})}).then(r => r.json()).then(d => (d.sessions ?? []).flatMap(s => s.pilots.map(p => [p.name, s.track, p.runs.flat().length])));
+    const dongle = () => fetch(`${home}/dongle`).then(r => r.json());
+    await h(pilot, "start").click(); await until("the key on the dongle", async () => (await dongle()).id);
+    const first = await dongle(), recovery = await pilot.inputValue("#hst-u"); assert.ok(!recovery.includes(first.key)); await h(pilot, "saved").click();
+    assert.deepEqual(await laps(first), []);   // nobody is kept before somebody is chosen
+    await pilot.locator('[data-h="who"][data-n="Ada"]').click(); await until("Ada's laps", async () => (await laps(first))[0]?.[2] >= 1);
+    await pilot.selectOption("#hst-t", "+"); await pilot.fill("#hst-p [name=name]", "Backyard"); await pilot.keyboard.press("Enter"); await until("the track", async () => (await laps(first))[0]?.[1]);
+    // Another computer, with the same dongle.
+    const other = watch(await (await browser.newContext()).newPage(), "other"); await other.goto(`${home}/pilot`); await until("its laps", async () => +(await other.textContent("#p-laps")) >= 2);
+    await other.click("#shr-b"); await until("it asks first", async () => /This dongle has a history/.test(await panel(other).textContent())); assert.equal(await other.evaluate(() => JSON.parse(localStorage.c5history ?? "{}").id || ""), "");
+    await h(other, "use").click(); await until("it knows the track", async () => /Backyard/.test(await panel(other).textContent()));
+    assert.deepEqual([...new Set((await laps(first)).map(x => x[0]))], ["Ada"]);
+    // A new key: the old one stops, and the first computer is told.
+    assert.equal(await h(other, "key").count(), 0); await h(other, "more").click(); await h(other, "key").click(); await h(other, "key").click(); await until("a new key", async () => (await dongle()).key !== first.key);
+    await until("the old one stops", async () => (await fetch(`${site}/api/history/${first.id}/look`, {method: "POST", body: JSON.stringify({key: first.key})})).status === 403);
+    // A friend's dongle in the first computer: nobody is kept there before somebody is chosen, and no track is brought along.
+    const friends = await fetch(`${site}/api/history`, {method: "POST", body: JSON.stringify({v: 1})}).then(r => r.json()), ours = await dongle(), plug = d => fetch(`${home}/dongle`, {method: "POST", body: JSON.stringify(d)});
+    await plug({id: friends.id, key: friends.key}); await pilot.reload(); await pilot.click("#shr-b"); await until("another history", async () => /This dongle has a history/.test(await panel(pilot).textContent())); await h(pilot, "use").click();
+    await until("nobody is chosen", async () => /Choose whose laps to keep/.test(await panel(pilot).textContent())); await pilot.waitForTimeout(6000);
+    assert.deepEqual(await laps(friends), []); assert.equal(await pilot.locator('[data-h="who"][aria-pressed="true"]').count(), 0); assert.doesNotMatch(await panel(pilot).textContent(), /Backyard/);
+    // The friend deletes it, with laps waiting here: a new one can be started, and its key takes the dead one's place on the dongle.
+    await pilot.locator('[data-h="who"][data-n="Nils"]').click(); await until("Nils' laps", async () => (await laps(friends)).length); await fetch(`${site}/api/history/${friends.id}/erase`, {method: "POST", body: JSON.stringify({key: friends.key})});
+    await until("told that it is deleted", async () => /The history is deleted/.test(await panel(pilot).textContent()), 75000);
+    const said = errors.indexOf("pilot: Live link stopped: gone"); assert.ok(said >= 0); errors.splice(said, 1);   // the page logs it, and here it is meant to
+    await h(pilot, "start").click(); await until("the new key on the dongle", async () => { const d = await dongle(); return d.id && d.id !== friends.id; }); await until("it is open here", async () => /Save this link/.test(await panel(pilot).textContent()));
+    await plug(ours);
+    // The recovery link opens the page, which takes the key out of its address.
+    const page = watch(await (await browser.newContext({viewport: {width: 390, height: 844}})).newPage(), "history"); await page.goto(recovery);
+    await until("the history", async () => /Backyard/.test(await page.textContent("main"))); assert.equal(new URL(page.url()).hash, "");
+    await page.reload(); await until("also after a reload", async () => /Backyard/.test(await page.textContent("main")));
+    // One day of one pilot is deleted, and another pilot's of the same day stays.
+    const now = Date.now(), who = [["ada", "Ada"], ["kim", "Kim"]].map(([k, name], c) => ({k, name, ch: "R1", c})); await until("two pilots in one session", async () => (await fetch(`${site}/api/history/${ours.id}`, {method: "POST", body: JSON.stringify({v: 1, key: ours.key, n: (await fetch(`${site}/api/history/${ours.id}`, {method: "POST", body: JSON.stringify({v: 1, key: ours.key, n: 999999, tag: "a", now, put: [], del: []})}).then(r => r.json())).n + 1, tag: `b${now}`, now, set: {s: "old", kind: "practice", max: 60000, rounds: [], pilots: who, track: {k: "t2", name: "Garden", place: 1}}, put: who.map(({k}, i) => ({id: `x:${i}`, s: "old", p: k, ms: 15000 + i, at: now - 5 * 864e5 + i, r: ""})), del: []})})).ok);
+    await page.reload(); await page.getByRole("button", {name: "Kim", exact: true}).click(); await page.locator(".days li:not(.heads) button").first().click(); await page.getByRole("button", {name: "Delete", exact: true}).click(); await page.getByText("Delete Kim's laps this day?").click();
+    await until("only Kim's are gone", async () => { const l = await laps(ours); return !l.some(x => x[0] === "Kim") && l.some(x => x[0] === "Ada" && x[1] === "t2"); });
+    await page.click("footer .quiet"); await page.getByText("Shut out all other keys").click(); await page.getByText("Go on?").click();
+    await until("the dongle is shut out", async () => (await fetch(`${site}/api/history/${first.id}/look`, {method: "POST", body: JSON.stringify(await dongle())})).status === 403);
+    await page.getByText("Delete the history").click(); await page.getByText("Delete everything for good?").click(); await until("deleted", async () => /This history is deleted/.test(await page.textContent("main")));
+    for (const p of [other, page]) await p.context().close();
+  }),
+  part(3, "a round with its laps; ended, still there to read; deleted", async ({pilot, friend, url, site}) => {
+    await pilot.click('[data-nav="race"]'); await pilot.locator('[data-act="start"]').first().click();
+    await until("the round is on the friend's page", async () => /Round 1/.test(await friend.textContent("h1")), 25000);
+    await until("with its laps", async () => (await friend.evaluate(() => [...document.querySelectorAll(".row .last")].filter(x => /\d/.test(x.textContent)).length)) >= 2, 40000);
+    if (!await pilot.locator(".shr.open").count()) await pilot.click("#shr-b");
+    await pilot.click('[data-shr="end"]'); await until("ended", async () => /^\s*Ended \d/.test(await friend.textContent("#status")));
+    assert.ok((await friend.locator(".row").count()) >= 3);
+    // Shared again: the first link is still there to read, and can still be deleted from here.
+    await pilot.click('[data-shr="start"]'); await until("a second link", () => pilot.evaluate(old => { const k = JSON.parse(localStorage.c5share); return k.step === "live" && k.url !== old; }, url));
+    await friend.reload(); await until("the first is there", async () => /^\s*Ended \d/.test(await friend.textContent("#status")));
+    await until("told of", async () => /1 earlier link/.test(await pilot.textContent("#shr-p"))); await pilot.click('[data-shr="old"]'); await pilot.click('[data-shr="old"]');
+    await until("the first is deleted", () => pilot.evaluate(() => { const k = JSON.parse(localStorage.c5share); return k.step === "live" && !k.old.length; }));
+    await friend.reload(); await until("gone", async () => /This link is gone/.test(await friend.textContent("main")));
+    if (!await pilot.locator(".shr.open").count()) await pilot.click("#shr-b");
+    await pilot.click('[data-shr="erase"]'); await pilot.click('[data-shr="erase"]'); await until("nothing is left here", () => pilot.evaluate(() => !localStorage.c5share));
+    // The widest name there is makes no page wider than the phone.
+    const wide = String.fromCodePoint(0xFDFD).repeat(24), post = (path, body) => fetch(site + path, {method: "POST", body: JSON.stringify({v: 1, ...body})}).then(async r => { assert.ok(r.ok, `${path} ${r.status}`); return r.json(); }), now = Date.now();
+    const set = {s: "a", kind: "practice", max: 60000, rounds: [], pilots: ["a", "b"].map((k, c) => ({k, name: wide + c, ch: "R1", c}))}, put = ["a", "b"].flatMap((p, c) => [1, 2, 3].map(n => ({id: `${c}:${n}`, s: "a", p, ms: 12000 + n, at: now - 60000 + n * 12000 + c, r: ""})));
+    const l = await post("/api/links", {}), h = await post("/api/history", {}); await post(`/api/links/${l.id}`, {key: l.key, n: 1, tag: "a", now, age: 0, set, put, del: []}); await post(`/api/history/${h.id}`, {key: h.key, n: 1, tag: "a", now, set, put, del: []});
+    for (const [address, there] of [[l.url, ".row"], [h.url, ".days"], [`${site}/r#${packHash({name: wide, ch: "R1", c: 0, at: now, laps: [12000, 12500, 12300]})}`, ".report"]]) {
+      await friend.goto("about:blank"); await friend.goto(address); await friend.locator(there).first().waitFor();
+      assert.ok(await friend.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("main *")].every(e => e.getBoundingClientRect().right <= innerWidth + 1 || e.closest(".rounds, .chart") || getComputedStyle(e.parentElement).overflowX !== "visible")), `a wide name on ${there}`);
+    }
+  }),
+]);
+await browser.close();
+if (errors.length) { console.log("FAIL errors on the pages\n", errors.join("\n ")); process.exitCode = 1; }
