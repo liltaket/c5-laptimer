@@ -579,7 +579,12 @@ void receive() {
         }
 #endif
         lorapkt::Packet d;
-        if (what != pairing::Keeper::Got::Packet || !lorapkt::decode(plain, n, d)) continue;
+        if (what != pairing::Keeper::Got::Packet || !lorapkt::decode(plain, n, d)) {
+            portENTER_CRITICAL(&stationLock);
+            station->overhear(p.data, p.len, nowMs());
+            portEXIT_CRITICAL(&stationLock);
+            continue;
+        }
         ++shown.ours;
         if (update(d)) {
             if (answered) return;   // receiving again after the ack
