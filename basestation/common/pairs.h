@@ -8,8 +8,9 @@
 //
 // The channels are the timer's (firmware/src/pair_record.h). Everybody's is
 // where unpaired timers are, and where updates run. A pair has one of the
-// others. A timer that does not answer may be on either, as in an update, so
-// the link then looks on both.
+// others: the quietest for its first timer, and the same for the next, so that
+// they can be followed at once. A timer that does not answer may be on either,
+// as in an update, so the link then looks on both.
 //
 // Add, in this order: the pair is stored as pending, the timer stores it and
 // says so, then it is one of this one's and in use. If the timer says nothing
@@ -222,6 +223,7 @@ private:
     void followTaking(uint32_t nowMs);
     void followForgetting(uint32_t nowMs);
     void endForgetting(const char* why);
+    uint8_t ownChannel() const;
     void add(uint32_t nowMs);
     bool save(unsigned place, const Held& h);
     void use(unsigned place);

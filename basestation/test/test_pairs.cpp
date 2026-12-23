@@ -404,9 +404,12 @@ struct World {
 static bool has(const std::string& s, const char* what) { return s.find(what) != std::string::npos; }
 
 // What a base station stores of a timer that is not there.
-static Bytes stored(uint32_t id) {
+static Bytes stored(uint32_t id, uint8_t channel = 1) {
     pairing::Record gone;
-    gone.id = id, gone.channel = 1;
+    gone.id = id, gone.channel = channel;
+    uint8_t net[2];
+    random(net, sizeof net);
+    gone.pair.net = (uint16_t)(net[0] | net[1] << 8);
     random(gone.pair.key, sizeof gone.pair.key);
     uint8_t raw[pairing::kRecordBytes];
     pairing::write(gone, raw);
@@ -556,6 +559,41 @@ static void quietest() {
         else ++chosen[s.khz];
     }
     CHECK(chosen.size() == 3);   // all quiet: shared out
+}
+
+// The next timer gets the channel of the others, however busy it is.
+static void sameChannel() {
+    std::map<uint32_t, int> chosen;
+    for (int i = 0; i < 6; ++i) {
+        Timer t(7), u(8);
+        World w;
+        w.timers = {&t, &u};
+        Set& s = w.add();
+        CHECK(w.pair(s, t) && w.linked(s, t, 20000));
+        const uint32_t khz = s.khz;
+        ++chosen[khz];
+        w.busy = {{khz, 1900}};
+        u.start(w.now);
+        CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.khz == khz && u.khz == khz);
+        for (const uint32_t end = w.now + 20000; w.now < end && !(s.crew->of(7) && s.crew->of(7)->linkUp(w.now));) w.step();
+        CHECK(s.crew->of(7) && s.crew->of(7)->linkUp(w.now) && s.link->linkUp(w.now));
+    }
+    CHECK(chosen.size() > 1);
+    // From before, on two channels: where most are, else where the one in use is.
+    // A borrowed one says nothing.
+    struct { std::vector<uint8_t> on; unsigned use; bool borrowed; uint8_t want; } const from[] = {
+        {{1, 3, 3}, 0, false, 3}, {{1, 3}, 1, false, 3}, {{1, 3}, 0, false, 1}, {{2, 3}, 0, true, 3}};
+    for (const auto& f : from) {
+        Timer u(8);
+        World w;
+        w.timers = {&u};
+        Set& s = w.add();
+        for (unsigned k = 0; k < f.on.size(); ++k) s.store.places[k] = stored(0x100 + k, f.on[k]);
+        if (f.borrowed) s.store.places[0][pairing::kRecordBytes] = 1;
+        s.store.use = (uint8_t)f.use;
+        s.start(w.now);
+        CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.khz == pairing::khz(f.want));
+    }
 }
 
 // Either end starts again at any moment of Add: they are paired in the end,
@@ -2088,7 +2126,7 @@ struct Course {
         for (size_t i = 0; i < channels.size(); ++i) {
             timers.emplace_back(new Timer((uint32_t)(11 + i)));
             Timer& t = *timers.back();
-            const Bytes b = record(t.id, channels[i]);
+            const Bytes b = stored(t.id, channels[i]);
             s->store.places[i] = b;
             t.store.record.assign(b.begin(), b.begin() + pairing::kRecordBytes);
             t.start(w.now);
@@ -2098,19 +2136,6 @@ struct Course {
         s->store.use = 0;
         s->start(w.now);
         w.lossPct = loss;
-    }
-    static Bytes record(uint32_t id, uint8_t channel) {
-        pairing::Record r;
-        r.id = id, r.channel = channel;
-        uint8_t net[2];
-        random(net, 2);
-        r.pair.net = (uint16_t)(net[0] | net[1] << 8);
-        random(r.pair.key, sizeof r.pair.key);
-        uint8_t raw[pairing::kRecordBytes];
-        pairing::write(r, raw);
-        Bytes b(raw, raw + sizeof raw);
-        b.resize(base::Pairs::kStored);
-        return b;
     }
     void off(size_t i, bool is = true) { timers[i]->deafUntil = is ? UINT32_MAX : 0; }
     base::Link* link(size_t i) { return s->crew->of(timers[i]->id); }
@@ -2282,6 +2307,7 @@ int main() {
     inUpdateMode();
     playedLater();
     quietest();
+    sameChannel();
     restarts();
     finds();
     neighbours();

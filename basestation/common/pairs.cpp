@@ -265,12 +265,28 @@ void Pairs::tellOwner(uint32_t nowMs) {
     ownerMs_ = nowMs;
 }
 
-// The rows are the same and the channels listened to: the quietest one.
+// The channel of its own timers, as one radio follows them all (crew.h): that
+// of most of them, and of the one in use among equals. 0: it has none.
+uint8_t Pairs::ownChannel() const {
+    unsigned on[pairing::kChannels] = {};
+    for (unsigned k = 0; k < kTimers; ++k) {
+        const Held& h = held_[k];
+        if (h.is == Held::Is::Good && !h.borrowed) on[h.record.channel] += k == use_ ? 3 : 2;
+    }
+    uint8_t best = 0;
+    for (uint8_t c = 1; c < pairing::kChannels; ++c)
+        if (on[c] > on[best]) best = c;
+    return best;
+}
+
+// The rows are the same and the channels listened to: the quietest one for its
+// first timer.
 void Pairs::add(uint32_t nowMs) {
     uint8_t at;
     random_(&at, 1);
-    uint8_t best = 0;
-    for (unsigned i = 0; i < pairing::kChannels - 1; ++i) {   // from any of them, so equal ones are shared out
+    uint8_t best = ownChannel();
+    const bool own = best;
+    for (unsigned i = 0; !own && i < pairing::kChannels - 1; ++i) {   // from any of them, so equal ones are shared out
         const uint8_t c = (uint8_t)(1 + (at + i) % (pairing::kChannels - 1));
         if (!best || heard_[c] < heard_[best]) best = c;
     }

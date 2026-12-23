@@ -339,8 +339,9 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
 
 - The one in use works as if it were alone. The others are asked in turn with it.
 - A timer needs nothing new for this.
-- All must be on the same radio channel. One whose pair is on another is told
-  with `"why":"channel"`, and has to be added again.
+- All must be on the same radio channel, and a new one gets that of the others.
+  One from before is maybe on another, told with `"why":"channel"`: forget it
+  and add it again.
 - More can be held than there is room for. One that does not answer gives its
   place to the next after 20 s.
 - `/api/timers` lists them, with how much of each one's passes is here.
