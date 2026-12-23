@@ -31,10 +31,10 @@ function drawShare() {
   b.classList.toggle("on", on); b.classList.toggle("wait", !!s.waiting);
   const kept = n ? `${n} lap${n > 1 ? "s" : ""} kept here` : "Laps are kept here";
   const [head, line] = s.waiting ? [s.why === "busy" ? "The server is busy" : "Waiting for coverage", kept] : s.step === "opening" ? ["Opening", ""] : s.step === "live" ? ["Live", `${s.watching} watching`] : s.step === "ending" ? ["Ending", ""] : s.step === "ended" ? ["Ended", "Friends can read it for 7 days"]
-    : s.step === "erasing" ? ["Deleting", ""] : s.step === "stopped" ? ["Stopped", s.why === "full" ? "The link is full. Share again." : "The server refused it. Share again."] : ["Not shared", ""];
-  morph($("shr-p"), `${s.qr ? `<svg class="shr-qr" viewBox="0 0 ${s.qr.n} ${s.qr.n}" role="img" aria-label="Code to scan" shape-rendering="crispEdges"><path d="${qrPath(s.qr)}"/></svg>` : `<div class="shr-qr none"></div>`}
-    <div class="shr-s ${s.waiting || s.step === "stopped" ? "warn" : ""}" role="status"><b>${head}</b>${line || "&nbsp;"}</div>
-    <div class="shr-a">${s.url ? `<button class="btn full" data-shr="copy">Copy link</button>` : ""}${s.step === "live" ? `<button class="btn" data-shr="end">End</button>` : `<button class="btn dark" data-shr="start" ${on ? "disabled" : ""}>${s.step === "off" ? "Share" : "Share again"}</button>`}<button class="btn danger" data-shr="erase" ${s.url && s.step !== "erasing" ? "" : "disabled"}>${sure ? "Sure?" : "Delete"}</button></div>
+    : s.step === "erasing" ? ["Deleting", ""] : s.step === "stopped" ? ["Stopped", s.why === "full" ? "The link is full. Share again." : "The server refused it. Share again."] : ["Friends see everyone on the timer by name", ""];
+  morph($("shr-p"), `${s.qr ? `<svg class="shr-qr" viewBox="0 0 ${s.qr.n} ${s.qr.n}" role="img" aria-label="Code to scan" shape-rendering="crispEdges"><path d="${qrPath(s.qr)}"/></svg>` : `<div class="shr-qr none" ${s.step === "off" ? "hidden" : ""}></div>`}
+    <div class="shr-s ${s.waiting || s.step === "stopped" ? "warn" : ""}" role="status"><b>${head}</b>${line || (s.step === "off" ? "" : "&nbsp;")}</div>
+    <div class="shr-a">${s.url ? `<button class="btn full" data-shr="copy">Copy link</button>` : ""}${s.step === "live" ? `<button class="btn" data-shr="end">End</button>` : `<button class="btn dark ${s.step === "off" ? "full" : ""}" data-shr="start" ${on ? "disabled" : ""}>${s.step === "off" ? "Share" : "Share again"}</button>`}<button class="btn danger" ${s.step === "off" ? "hidden" : ""} data-shr="erase" ${s.url && s.step !== "erasing" ? "" : "disabled"}>${sure ? "Sure?" : "Delete"}</button></div>
     <div class="shr-k" id="shr-k"></div>`);
   drawPacks();
 }
@@ -44,7 +44,7 @@ function drawPacks() {
   const rows = mode !== "practice" ? [] : practiceView().rows.flatMap(r => { const at = r.at, from = at.findLastIndex(x => !x.lap), laps = at.slice(from + 1).map(x => x.lap); return laps.length > 2 ? [{p: r.p, laps, end: at.at(-1).ms}] : []; }).sort((a, b) => a.p.seat - b.p.seat);
   morph($("shr-k"), rows.length ? `<p>Pack report</p>${rows.map(({p, laps, end}) => `<a target="_blank" rel="noopener" href="${CLOUD}/r#${esc(new URLSearchParams({n: p.name, h: label(p.mhz), c: p.seat, t: Math.round((Date.now() - timerNow() + end) / 1000).toString(36), l: laps.map(l => l.toString(36)).join(".")}))}">${chip(p.seat, p.mhz)}<span>${esc(p.name)}</span><span class="t">${laps.length} laps</span></a>`).join("")}` : "");
 }
-$("shr-b").onclick = () => { const open = root.classList.toggle("open"); $("shr-b").setAttribute("aria-expanded", open); if (open && s.step === "off") share.start(); sure = false; drawShare(); };
+$("shr-b").onclick = () => { const open = root.classList.toggle("open"); $("shr-b").setAttribute("aria-expanded", open); sure = false; drawShare(); };
 root.addEventListener("click", e => {
   const act = e.target.closest("[data-shr]")?.dataset.shr; if (!act) return;
   if (act === "erase" && !sure) { sure = true; setTimeout(() => { sure = false; drawShare(); }, 4000); return drawShare(); }

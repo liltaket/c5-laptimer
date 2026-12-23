@@ -22,6 +22,8 @@ async function part(nr, name, f) {
     await pilot.goto(`${home}/pilot`);
     const flying = () => until("the timer's page has laps", async () => +(await pilot.textContent("#p-laps")) >= 8);
     await flying(); await pilot.click("#shr-b");
+    assert.match(await pilot.textContent("#shr-p"), /everyone on the timer by name/); assert.equal(await pilot.evaluate(() => localStorage.c5share ?? null), null);   // said before there is a link
+    await pilot.click('[data-shr="start"]');
     const url = await until("a link", () => pilot.evaluate(() => JSON.parse(localStorage.c5share || "{}").url));
     assert.match(url, new RegExp(`^${site}/l#[\\w-]{22}$`));
     const friend = watch(await (await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true})).newPage(), "friend"); pages.push(friend);
