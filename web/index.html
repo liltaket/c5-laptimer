@@ -1335,7 +1335,8 @@ function meetKept(G) {
   else if (prefs.store === undefined) mine = theirs ? joinByName(G) : itemsNow();   // the browser's own list, that no dongle has had: once
   else {   // another dongle's list was shown until now: a friend's, or this one's before it was erased
     if (copies[prefs.store]) Object.assign(copies[prefs.store], {mine: itemsNow(), at: Date.now()});
-    was = had || {}; mine = had?.mine || {}; if (!theirs && !had) keptOffer = prefs.store;
+    was = had || {}; mine = had?.mine || {};
+    if (!theirs && !had) keptOffer = Object.keys(copies).filter(k => keptCount(k, copies)).sort((a, b) => copies[b].at - copies[a].at)[0] || null;
   }
   if (theirs) keptOffer = null;
   const items = was.items || {}, as = was.as || {}, again = was.tag && was.tag.split("-")[0] !== G.tag.split("-")[0], next = {}, changed = new Set();
@@ -1343,7 +1344,7 @@ function meetKept(G) {
     const now = G.items[k], lost = again && was.rev > G.from && !(now?.[0] > G.from) && (items[k] ? items[k][0] > G.from : !!now);   // written, or deleted, after what the dongle saved before it lost its power
     if (mine[k] !== as[k] || lost) { changed.add(k); if (mine[k] !== undefined) next[k] = mine[k]; } else if (now) next[k] = now[1];
   }
-  const shown = JSON.stringify(mine) !== JSON.stringify(next);
+  const shown = ![undefined, G.store].includes(prefs.store) || JSON.stringify(mine) !== JSON.stringify(next);
   prefs.store = G.store; if (shown) takeItems(next);
   const now = itemsNow(); kept = {store: G.store, tag: G.tag, rev: G.rev, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
   for (const k of changed) if (G.items[k]) kept.as[k] = G.items[k][1];
@@ -1376,6 +1377,7 @@ function sameAs(from, to) {   // the laps, recording and goggles of one go to th
   if (gog?.pilots?.includes(from) && !gog.pilots.includes(to)) setGog({pilot: from, to});
 }
 async function sendKept() {
+  if (keptOffer && !people().length) return;   // nothing goes into an erased dongle before it is said what
   for (;;) {
     const now = itemsNow(), keys = [...new Set([...Object.keys(now), ...Object.keys(kept.as)])].filter(k => now[k] !== kept.as[k]), body = keys.map(k => `${k}\t${now[k] ?? ""}`).join("\n");
     if (!keys.length || body === keptNo) return;
@@ -1394,7 +1396,7 @@ function keptTrim(now) {
   const rounds = Object.keys(now).filter(k => k.startsWith("round/")).length; if (rounds) { keptRounds = rounds >> 1; return true; }
   const n = prefs.profiles.length; prefs.profiles = prefs.profiles.filter(p => !p.gone || flown().has(p.id)); return prefs.profiles.length < n;
 }
-const keptCount = store => Object.keys(keepJson(KEPT_COPY, {})[store]?.mine || {}).filter(k => k.startsWith("p/")).length;
+const keptCount = (store, copies = keepJson(KEPT_COPY, {})) => Object.keys(copies[store]?.mine || {}).filter(k => k.startsWith("p/")).length;
 function offerSay() { const n = keptOffer && keptCount(keptOffer); return n ? `<div class="offer" role="status"><b>Put back ${n} pilot${n > 1 ? "s" : ""} and your settings?</b><p>This dongle's list is empty. This browser has one from before.</p><div class="btns"><button class="btn dark" data-act="putback">Put back</button><button class="btn" data-act="putbackno">Start anew</button></div></div>` : ""; }
 function putBack(yes) {
   const old = keepJson(KEPT_COPY, {})[keptOffer]?.mine; keptOffer = null;
@@ -1649,7 +1651,7 @@ const people = () => prefs.profiles.filter(p => !p.gone), alive = id => { const 
 const nameOf = id => profile(id)?.name || "";
 const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const placeOf = id => { for (const [h, seats] of (prefs.heats || []).entries()) for (const s in seats) if (seats[s] === id) return {h, s: +s}; return null; };
-const placed = () => prefs.heats.flatMap(x => Object.values(x)), sitting = () => prefs.seated.filter(Boolean);
+const placed = () => (prefs.heats || []).flatMap(x => Object.values(x)), sitting = () => prefs.seated.filter(Boolean);
 // Those somebody flies on there: with a name, or heard.
 const practiceSeats = () => slotsNow().flatMap((_, i) => prefs.seated[i] || heardNow(i) ? [i] : []);
 // The ones a race has room on: those chosen by hand (prefs.raceUse), else any.
@@ -1678,7 +1680,7 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => "
 // A name that is there already is that person, also one who was deleted.
 function addPerson(name) {
   name = name.trim(); let p = people().find(p => sameName(p.name, name)) || prefs.profiles.find(p => sameName(p.name, name));
-  if (p) { if (p.gone) { delete p.gone; p.name = name; } } else prefs.profiles.push(p = {id: newId(), name});
+  if (p) delete p.gone; else prefs.profiles.push(p = {id: newId(), name});
   savePrefs(); return p;
 }
 function renamePerson(id, name) {   // false: somebody has it
@@ -1978,14 +1980,14 @@ async function toPractice() {
   const good = await sendSeats(() => jobsFor([...new Set([...seatsOn(), ...prefs.seated.flatMap((id, i) => id ? [i] : [])])]));
   if (good && prefs.raced) { prefs.raced = false; if (raceOwns()) noteFlew([Math.round(timerNow()), -1, 0]); savePrefs(); seatsMoved(); }
 }
-// On every answer while Practice is shown. A page only opened leaves a race's channels alone between two rounds.
+// On every answer: the timer listens, and in Practice whoever it hears gets a seat. A page only opened leaves a race's channels alone between two rounds.
 let listenAt = -Infinity, noSeat = [];   // when this page last asked for something; who is heard when all eight are taken
 function listen() {
   const S = session(), last = S.rounds.at(-1), a = st?.air; noSeat = [];
-  if (view !== "timing" || mode !== "practice" || !a || !st.slots || !online() || racing() || S.reading || ties?.aside || tieBusy() || resting() || st.timer?.laprf?.client) return;
-  if (prefs.raced && !S.local && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
+  if (view !== "timing" || !a || !st.slots || !online() || racing() || S.reading || ties?.aside || tieBusy() || resting() || st.timer?.laprf?.client) return;
   const wait = seatWay || performance.now() - listenAt < 5000;
   if (!a.on) { if (!wait) { listenAt = performance.now(); command("cmd=listen&on=1").catch(() => {}); } return; }
+  if (mode === "race" || prefs.raced && !S.local && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
   const slots = slotsNow(), taken = new Set(slots.flatMap((s, i) => prefs.seated[i] || s.on && heardNow(i) ? [i] : [])), jobs = [];
   for (const h of a.heard) {
     if (h.ago * 1000 > AIR_MS || slots.some(s => s.on && sameAir(h, s.mhz))) continue;

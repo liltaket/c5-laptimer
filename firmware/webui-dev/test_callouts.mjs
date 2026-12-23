@@ -322,13 +322,14 @@ const said = list => list.filter(x => x !== "chime");
 
 // The page with nobody on its list and R1 to R4 on. In Practice it hears only what fly() gives it: passes on a channel, so many ms ago.
 async function people(host, path) {
-  const t = await open(host, {mock: serve(), path}); await t.tap();
+  const mock = serve(), air = q => fetch(`http://127.0.0.1:${MOCK + mock}/mock/air?${q}`, {method: "POST"}); await until("the mock", () => air("gone=90"));   // a timer that listens, and nobody in the air
+  const t = await open(host, {mock, path}); await t.tap(); await until("it listens", () => t.js("listens()"));
   for (let i = 0; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=${+(i < 4)}&mhz=" + st.slots[${i}].mhz + "&t=" + st.slots[${i}].t)`);
   await until("four channels", () => t.js("seatsOn().join() === '0,1,2,3'"));
   await t.js(`{ prefs.profiles = []; prefs.seated = Array(8).fill(""); prefs.heats = [{}]; prefs.raceUse = null; prefs.flew = null; savePrefs(); arrange(); }`);
   if (/practice/.test(path)) await t.js(`{ refreshing = true; clearTimeout(loopT); passes.length = 0; flownOf = null; prefs.session = {boot: boot(), from: 0, stops: []}; }`);
   const fly = (seat, ago) => t.js(`{ const now = Math.round(timerNow()); addPasses(${JSON.stringify(ago)}.map(d => ({boot: boot(), seat: ${seat}, ms: now - d, n: 0, peak: 0}))); flownOf = null; }`);
-  return {...t, fly, seated: () => t.js("prefs.seated.map(id => id && nameOf(id)).join()")};
+  return {...t, fly, air, seated: () => t.js("prefs.seated.map(id => id && nameOf(id)).join()")};
 }
 // In the page: a pilot on the list, and on the next channel that is on in Practice; and names into heats on these channels, as pressed on the Race page.
 const SEAT = name => `{ const p = addPerson(${JSON.stringify(name)}), i = slotsNow().findIndex((s, i) => s.on && !prefs.seated[i]), j = i >= 0 ? i : prefs.seated.findIndex(x => !x); if (j >= 0) sit(p.id, j); }`;
@@ -904,7 +905,7 @@ const TESTS = {
     await fly(0, [1000, 10000, 10000, 90000, 10000, 20000, 20000, 20000]); same("best 3", await anna("best3"), 50000);
     same("two and one: none", await t.js("[best3Of([1000, 1000, 0, 1000]), best3Of([3, 2, 1])]"), [0, 6]);
     // Four in two heats on the two channels; then a pass on Anna's after the round.
-    await t.js("refreshing = false; prefs.session = {boot: boot(), from: Math.round(timerNow()) + 200000, stops: []}; for (const [i, n] of ['Cy', 'Di'].entries()) sit(addPerson(n).id, i + 2); prefs.raceUse = [0, 1]; prefs.heats = [{}]; setHeats(2); toPractice(); loop()");
+    await t.js("refreshing = false; prefs.session = {boot: boot(), from: Math.round(timerNow()) + 200000, stops: []}; for (const [i, n] of ['Cy', 'Di'].entries()) sit(addPerson(n).id, i + 2); prefs.raceUse = [0, 1]; prefs.heatsSet = 'hand'; prefs.heats = [{}]; setHeats(2); toPractice(); loop()");
     await until("the four channels", () => t.js("!seatWay && seatsOn().length === 4")); await t.js("setMode('race')"); same("heats", await t.js("prefs.heats.length"), 2);
     await t.js("startRace(false)"); await until("the round", () => t.js("session().state === 'running'")); await t.js("stopRace()"); await until("its end", () => t.js("session().state === 'idle' && !raceSent"));
     await stop(); await t.js("prefs.session = {boot: boot(), from: Math.round(timerNow()), stops: []}; passes.length = 0; flownOf = null"); await fly(0, [100, 10000, 10000]);
@@ -1719,7 +1720,7 @@ const TESTS = {
     const t = await people("pick", "?mode=practice&quiet");
     await t.js(`{ sit(addPerson("Anna").id, 0); sit(addPerson("Bo").id, 1); addPerson("Cia"); sit("", 0); sit("", 1); }`);
     same("Bo first on R2", await t.js("nameOf(peopleFor(1)[0].id)"), "Bo"); same("Anna first on R1", await t.js("nameOf(peopleFor(0)[0].id)"), "Anna"); same("everybody", await t.js("peopleFor(3).length"), 3);
-    await t.fly(1, [20000, 10000]); same("a pass seats nobody", await t.seated(), ",,,,,,,"); same("called by the channel", await t.js("practiceView().rows.find(r => r.n).p.name"), "R2");
+    await t.fly(2, [20000, 10000]); same("a pass seats nobody", await t.seated(), ",,,,,,,"); same("called by the channel", await t.js("practiceView().rows.find(r => r.n).p.name"), "R3");
   },
   async "people: a heat that is set up is changed only on the Race page"() {
     const t = await people("setup", "?mode=race&quiet"), heats = () => t.js("prefs.heats.map(h => Object.entries(h).map(([s, id]) => `${nameOf(id)}@${+s + 1}`).join(' '))");
@@ -1736,7 +1737,7 @@ const TESTS = {
     await t.js(`sit(profile(prefs.seated[3]).id, 3); sit(addPerson("Fia").id, 1)`); same("a free place is taken, on the own channel", (await heats())[0].includes("Fia@2"), true);
   },
   async "people: laps follow the person through a new name, and keep it when the person is deleted"() {
-    const t = await people("names", "?mode=race&quiet");
+    const t = await people("names", "?mode=race&quiet"); await t.air("fly=5658&fly=5695&lap=4");
     await t.js(`{ sit(addPerson("Ana").id, 0); sit(addPerson("Bo").id, 1); }`); await t.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=0&delay_max=0&auto=0")`); await until("the format", () => t.js("st.race.format.laps === 1"));
     await t.js("startRace(false)"); await until("the round", () => t.js("st.race.rounds.length === 1 && st.race.rounds[0].end_ms != null && session().state === 'idle'"), 60000);
     const names = () => t.js(`[roundView(session().rounds[0]).rows.map(r => r.p.name).sort(), sessionView().rows.map(r => r.p.name).sort(), [...new Set(sessionCsv(sessionData()).trim().split("\\n").slice(1).map(l => l.split(",")[2]))].sort()]`);
