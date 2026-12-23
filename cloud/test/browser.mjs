@@ -3,6 +3,7 @@
 //   node test/browser.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { chromium } from "playwright-core";
 
 const first = Number(process.env.PORT ?? 8290), errors = [];
@@ -35,7 +36,7 @@ async function part(nr, name, f) {
   } catch (e) {
     if (process.env.SHOTS) for (const [i, p] of pages.entries()) await p.screenshot({path: `${process.env.SHOTS}/failed-${nr}-${i}.png`});
     console.log("FAIL", name, "\n", e.message); process.exitCode = 1;
-  } finally { for (const p of pages) await p.context().close(); proto.kill("SIGTERM"); }
+  } finally { for (const p of pages) await p.context().close(); proto.kill("SIGTERM"); await new Promise(ok => proto.once("exit", ok)); rmSync(new URL(`../.wrangler/prototype-${port}`, import.meta.url), {recursive: true, force: true}); }
 }
 
 await Promise.all([

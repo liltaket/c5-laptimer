@@ -1,0 +1,106 @@
+# Live links and pack reports
+
+A pilot shares a link, and friends see the laps as they are flown. The base station has no internet and needs none: the
+pilot's browser, which has the timer's page open, sends the laps. Everything on the timer works without this server.
+
+| Folder | What |
+|---|---|
+| `worker/` | The server: a Cloudflare Worker, and one Durable Object for each link |
+| `site/` | The pages: `/l` a live link, `/r` a pack report, `/` what is kept |
+| `page/` | What the timer's page takes in: `share.js` sends, `view.js` says what to send |
+| `prototype/` | The timer's page over its mock with a Share button, and invented pilots |
+
+```
+npm ci
+npm run check               # types, and the tests in the Workers runtime
+node test/browser.mjs       # the whole way in Chrome, about a minute
+npm run prototype           # http://127.0.0.1:8085/
+```
+
+Not deployed anywhere. `wrangler.jsonc` has no address, and publishes none.
+
+## For the timer's page
+
+Put `page/share.js` (without `export`) and `page/view.js` inside the page's script. `prototype/share-ui.js` shows one way to
+use them.
+
+```js
+const share = makeShare({base: "https://…", read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: draw});
+const v = shareView(); if (v) share.sync(v);
+```
+
+- `read` and `write` keep text in the browser; `write(k, null)` removes it. The key to the link is in it: show it nowhere.
+- `sync(view)` may be called as often as you like, at least every few seconds while something is shared. It compares, and
+  sends what differs, at most once a second. It never waits and never throws because of the network.
+- **Never call `sync` with a view that is not read yet.** A lap missing from it is taken out of the link. `shareView()`
+  returns null then.
+- `start()` makes a link. `end()` stops it, friends can still read it. `erase()` deletes it from the server. `forget()`
+  clears this browser only. `retry()` tries now, for the browser's `online` event.
+- `qrPath(qr)` is the path of an SVG with `viewBox="0 0 n n"`, dark on light, with a margin of four dots around it.
+
+`say(state)` is called at every change:
+
+| Field | |
+|---|---|
+| `step` | `off`, `opening`, `live`, `ending`, `ended`, `erasing`, or `stopped`: the server refused, `why` says what |
+| `waiting`, `since` | the last try failed, and when that began. Show it. |
+| `why` | while waiting: `busy` when the server answered, empty without coverage. When stopped: `full`, `gone`, `key`, … |
+| `left` | laps not yet on the server |
+| `url`, `qr` | the link, null or empty until the first answer |
+| `ends`, `watching` | UTC in ms, and how many friends are looking |
+
+The view, times in ms on the timer's own clock:
+
+| Field | |
+|---|---|
+| `s` | the session. Another one is shown instead of the last; its laps stay. |
+| `boot`, `now` | the timer's start, and its clock now |
+| `kind`, `max` | `practice` or `race`; a lap longer than `max` is none, so the running clock stops there |
+| `pilots` | `{k, name, ch, c}`: a key, the name, the channel, the colour 0–7 |
+| `rounds` | `{k, n, final, by, laps, mins, heat, start, end, who}`, empty in practice; `end` is null while it runs |
+| `laps` | `{id, p, ms, at, r}`: an id that never changes, the pilot's key, the lap, when it ended, the round's key |
+
+A pack report needs no server and no upload: open `/r#` + `packHash({name, ch, c, at, laps})` from `site/laps.js`.
+
+## The server's answers
+
+The page sends JSON as `text/plain`, so the browser does not ask first with a second request.
+
+| Request | |
+|---|---|
+| `POST /api/links` `{v: 1}` | 201 `{id, key, url, qr, ends}` |
+| `POST /api/links/:id` `{v, key, n, tag, now, set, put, del, end}` | 200 `{n, ends, watching}` |
+| `POST /api/links/:id/erase` `{v, key}` | 200 |
+| `GET /api/links/:id/live` | WebSocket: all there is, then what is new. A friend can only listen. |
+
+400 not understood, 403 wrong key, 404 gone, 409 another number expected (`n` is the last one taken), 410 ended, 413 too
+large or full, 429 too often, 503 no more links today.
+
+Batches are numbered. One that is sent again is answered again and counts once; it does not change until it is answered.
+
+## Who can do what
+
+- The link's id is 128 random bits after the `#`, so the request for the page does not carry it. Whoever has the link can read.
+- Writing takes the key, 256 other random bits that only the pilot's browser has. The server keeps its SHA-256.
+- Any page may call the server; the address it comes from proves nothing. Only the key does.
+- Names are text: checked, shortened, and never put into a page as HTML.
+
+## What is stored
+
+- Pilots' names and channels, laps with their time, and rounds.
+- When the link was opened, last heard and ended, and the SHA-256 of its key.
+- How many links were opened today.
+
+Nothing before the pilot shares. A link ends when the pilot ends it, 3 hours after the page was last heard, or 12 hours after
+it was opened. Seven days later all of it is deleted; the pilot can delete it at once. IP addresses are used to limit how
+often somebody may ask and are not stored by this code. No accounts, cookies or statistics.
+
+If the browser's storage is cleared while a link is live, the pilot can no longer end or delete it: it does so itself.
+
+## Limits
+
+All in `worker/limits.ts`. A link: 2,000 laps, 5,000 requests, 50 friends at once. A request: 48 KiB and 100 laps. The server:
+500 new links a day. From one address, a minute: 5 new links, 90 requests, 60 connections (`wrangler.jsonc`; Cloudflare counts
+these for each of its locations, and not exactly).
+
+The most a link can write is about 16,000 rows. A full link stops with `full`; sharing again makes a new one.

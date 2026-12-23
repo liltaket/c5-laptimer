@@ -2,18 +2,19 @@
 @font-face{font-family:Geist;src:url(/fonts/geist.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{
   color-scheme:light dark;
-  --bg:light-dark(#FFFFFF,#000000);
-  --raise:light-dark(#FAFAFA,#0A0A0B);
-  --ink:light-dark(#171717,#EDEDED);
-  --ink-2:light-dark(#4D4D4D,#A1A1A1);
-  --ink-3:light-dark(#6E6E6E,#858585);
-  --line:light-dark(#EBEBEB,#1F1F1F);
-  --line-2:light-dark(#F3F3F3,#151515);
-  --go:light-dark(#0B7F47,#2BC275);
-  --warn:light-dark(#9E5E00,#E0A030);
-  --fast:light-dark(#7C3AED,#A78BFA);
+  --bg:#FFFFFF;
+  --raise:#FAFAFA;
+  --ink:#171717;
+  --ink-2:#4D4D4D;
+  --ink-3:#6E6E6E;
+  --line:#EBEBEB;
+  --line-2:#F3F3F3;
+  --go:#0B7F47;
+  --warn:#9E5E00;
+  --fast:#7C3AED;
   --ease:cubic-bezier(.3,.7,.2,1);
 }
+@media (prefers-color-scheme:dark){:root{--bg:#000000;--raise:#0A0A0B;--ink:#EDEDED;--ink-2:#A1A1A1;--ink-3:#858585;--line:#1F1F1F;--line-2:#151515;--go:#2BC275;--warn:#E0A030;--fast:#A78BFA}}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{margin:0}
@@ -115,7 +116,7 @@ main{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
   .row{height:108px;padding:14px 18px;column-gap:12px;grid-template:"p w a" 50px "p f g" 24px / 22px minmax(0,1fr) auto;row-gap:4px}
   .row .pos{grid-area:p;align-self:center} .row .who{grid-area:w;gap:10px} .row .who b{font-size:20px}
   .row .last{grid-area:a;font-size:50px} .row .say{grid-area:g;text-align:right}
-  .row .under{grid-area:f;display:flex;gap:14px} .row .n{font-size:15px;color:var(--ink-2);text-align:left} .row .n small{display:inline;font-size:13px;color:var(--ink-3);margin-right:4px}
+  .row .under{grid-area:f;display:flex;gap:14px} .row .n{font-size:15px;color:var(--ink-2);text-align:left} .row .n small{display:inline;font-size:13px;color:var(--ink-3);margin-right:4px} .row .none{display:none}
   .solo,.report{display:block;padding-top:4px}
   .big{margin-top:26px;font-size:clamp(104px,35vw,190px)} .report .big{font-size:clamp(96px,32vw,170px)}
   .solo .say{margin-top:16px;font-size:26px}

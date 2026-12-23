@@ -141,7 +141,7 @@ function drawBoard(set, round, rows) {
     }
     const q = (/** @type {string} */ s) => /** @type {HTMLElement} */ (/** @type {HTMLElement} */ (e).querySelector(s)), [say, cls] = verdict(r);
     put(q(".pos"), String(r.pos || "–")); put(q(".last"), sec(r.last)); put(q(".say"), say); q(".say").className = `say ${cls}`;
-    const part = (/** @type {HTMLElement} */ n, /** @type {string} */ t, /** @type {string} */ v) => { const is = `${t} ${v}`; if (n.dataset.v !== is) { n.dataset.v = is; n.replaceChildren(el("small", "", t), v); } };
+    const part = (/** @type {HTMLElement} */ n, /** @type {string} */ t, /** @type {string} */ v) => { const is = `${t} ${v}`; if (n.dataset.v !== is) { n.dataset.v = is; n.classList.toggle("none", v === "–"); n.replaceChildren(el("small", "", t), v); } };
     part(q(".best"), "Best", sec(r.best)); q(".best").classList.toggle("fast", r.isFast); part(q(".avg"), "Average", sec(r.avg));
     const lead = race && r.pos === 1 && round, done = lead && (round.end !== null || round.by === "laps" && r.n >= round.laps);
     part(q(".end"), race ? "" : "Laps", race ? lead ? done ? "Winner" : "Leader" : r.gap || "–" : String(r.n));

@@ -61,7 +61,7 @@ export async function picture(p) {
   text(sec(s.best), M - size * .05, 450, size, {w: 600, sp: -.06}); text("Best lap", M, 528, 42, {w: 600, f: fast, sp: -.01});
   // the pack in numbers
   g.fillStyle = line; g.fillRect(M, 588, W - 2 * M, 2);
-  [["Laps", String(s.n)], ["Average", sec(s.avg)], ["Even", within(s.even)], ["Lost", sec(s.lostAll) === "–" ? "0.00" : sec(s.lostAll)]].forEach(([t, v], i) => { const at = M + (W - 2 * M) / 4 * i; text(t, at, 650, 30, {f: ink3}); text(v, at, 712, 54, {w: 550, sp: -.035}); });
+  [["Laps", String(s.n)], ["Average", sec(s.avg)], ["Varies", within(s.even)], ["Time lost", sec(s.lostAll) === "–" ? "0.00" : sec(s.lostAll)]].forEach(([t, v], i) => { const at = M + (W - 2 * M) / 4 * i; text(t, at, 650, 30, {f: ink3}); text(v, at, 712, 54, {w: 550, sp: -.035}); });
   // where it was lost
   g.fillStyle = line; g.fillRect(M, 768, W - 2 * M, 2);
   text("Time lost to the best lap", M, 836, 34, {w: 600, sp: -.01});
@@ -90,7 +90,7 @@ function draw() {
     if (canShare) try { return await navigator.share({files: [file]}); } catch (e) { if (/** @type {Error} */ (e).name === "AbortError") return; console.warn(e); }   // refused: saved instead
     const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   };
-  const facts = [["Laps", String(s.n)], ["Average", sec(s.avg)], ["Even", within(s.even)], ["Lost", (s.lostAll / 1000).toFixed(2)]].map(([t, v]) => el("span", "", t, el("b", "", v)));
+  const facts = [["Laps", String(s.n)], ["Average", sec(s.avg)], ["Varies", within(s.even)], ["Time lost", (s.lostAll / 1000).toFixed(2)]].map(([t, v]) => el("span", "", t, el("b", "", v)));
   const left = el("section", "", el("div", "who", ...(p.ch ? [chip] : []), p.name, el("time", "", day(p.at))), el("b", "big", sec(s.best)), el("span", "cap", "Best lap"), el("div", "facts", ...facts), share);
   const all = el("details", "all", el("summary", "", "Every lap"), el("ol", "laps", ...p.laps.map((ms, i) => el("li", i === s.bestAt ? "best" : "", el("span", "", `Lap ${i + 1}`), el("em", "", i === s.bestAt ? "best" : plus(s.lost[i])), el("b", "", sec(ms))))));
   const plot = el("div");
