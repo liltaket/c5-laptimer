@@ -1288,6 +1288,12 @@ function addPasses(list) {
   if (passes.length > PASSES_MAX) passes.splice(0, passes.length - PASSES_MAX);
   gapsOf = flownOf = null; return fresh;
 }
+// The passes of one start of the timer from a time on. They stand together in the list, in the timer's order.
+function passesFrom(ms, list = passes, b = boot()) {
+  let to = list.length, at; while (to && list[to - 1].boot !== b) to--;
+  for (at = to; at && list[at - 1].boot === b && list[at - 1].ms >= ms;) at--;
+  return list.slice(at, to);
+}
 // Where passes are missing, as [from, to] on the timer's clock: it numbers them in a row, so a jump is some the
 // server no longer had when this page asked. (The numbers over the gate link start again after 65535.)
 let gapsOf = null;   // {boot, list}, until the passes change
@@ -1543,10 +1549,11 @@ async function giveTime(force) {
   clockBusy = false; if (clockNo !== was && $("sessfoot")) renderSessionHead();
 }
 // What the timer's clock says, in this browser's time zone, and where it has it from: a wrong one shows.
+const TIME = new Intl.DateTimeFormat([], {hour: "2-digit", minute: "2-digit"});
 function clockText() {
   if (utcOff == null) return "The timer does not know the time of day.";
   const at = new Date(timerNow() + utcOff), day = at.toDateString() === new Date().toDateString() ? "" : `${at.toLocaleDateString([], {dateStyle: "medium"})} `;
-  return `The timer's clock: ${day}${at.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}, from ${{ntp: "the internet", page: clockMine ? "this device" : "another device"}[st?.timer?.utc_from] || "the GPS"}.`;
+  return `The timer's clock: ${day}${TIME.format(at)}, from ${{ntp: "the internet", page: clockMine ? "this device" : "another device"}[st?.timer?.utc_from] || "the GPS"}.`;
 }
 const tickClock = () => { for (const e of document.querySelectorAll("[data-clock]")) setText(e, clockText()); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden) clockAt = -Infinity; });   // given with the next answer
@@ -1743,8 +1750,8 @@ const everyone = () => prefs.heats.flatMap((x, h) => whoList(heatWho(h)).map(p =
 // Called on every answer: a round that has started gets its line-up, and the next heat is up.
 function takeLineups(kept) { lineups = merge(lineupsWas, lineups, kept); lineupsWas = copy(kept); flownOf = null; }
 function saveLineups() {
-  flownOf = null;
   if (alike(lineups, lineupsWas)) return;
+  flownOf = null;
   const kept = keepJson(LINEUPS, null); if (kept) takeLineups(kept);
   const keep = Object.entries(lineups).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
   lineups = Object.fromEntries(keep);
@@ -1906,15 +1913,21 @@ const playPracticeTone = () => { tone(660, 100, .06); tone(880, 150, .06, 95); }
 let raceSent = null;
 const RACE_SENT_MS = 8000;
 
+const numbersOf = new WeakMap();   // a pilot's passes: their numbers. flown() makes a new list when they change
+function lapNumbers(at) {
+  let n = numbersOf.get(at); if (n) return n;
+  const laps = at.flatMap(x => x.lap || []);
+  numbersOf.set(at, n = {laps, n: laps.length, best: laps.length ? Math.min(...laps) : 0, best3: best3Of(at.map(x => x.lap)), avg: avgOf(laps), last: laps.at(-1) || 0});
+  return n;
+}
 function practiceView() {
   const t = stoppedAt() ?? timerNow(), from = sessionFrom(), by = flown(); let fastest = 0, fast = null, total = 0, first = Infinity;
   const rows = practicePilots().map(p => {
-    const at = by.get(p.key) || [], laps = at.flatMap(x => x.lap || []);
+    const at = by.get(p.key) || [], num = lapNumbers(at), {best} = num;
     if (at.length) first = Math.min(first, at[0].ms);
-    const best = laps.length ? Math.min(...laps) : 0;
     if (best && (!fastest || best < fastest)) { fastest = best; fast = p; }
-    total += laps.length;
-    return {p, at, laps, n: laps.length, best, best3: best3Of(at.map(x => x.lap)), avg: avgOf(laps), last: laps.at(-1) || 0};
+    total += num.n;
+    return {p, at, ...num};
   });
   const key = {best: r => r.best || 1e12, best3: r => r.best3 || 1e12, laps: r => -r.n}[rankBy];
   rows.sort((a, b) => key(a) - key(b) || (a.best || 1e12) - (b.best || 1e12));
@@ -2043,8 +2056,8 @@ function roundView(rd, ctx = {passes, boot: boot(), now: timerNow()}) {
   // A channel nobody in the heat flies on shows only when it has passes.
   const guests = all.filter(p => !who.some(x => x.seat === p.seat)).map(p => ({...p, id: "", key: `s${p.seat}`, guest: true}));
   const seats = new Map([...who, ...guests].map(p => [p.seat, {p, in: false, done: false, laps: [], last: 0, first: 0, holeshotAt: null}]));
-  for (const x of ctx.passes) {
-    if (x.boot !== ctx.boot || x.ms < rd.start || x.ms > end) continue;
+  for (const x of passesFrom(rd.start, ctx.passes, ctx.boot)) {
+    if (x.ms > end) break;
     const s = seats.get(x.seat); if (!s || s.done) continue;
     const from = s.in ? s.last : rd.start, clockOnly = !s.in && rd.holeshot;
     if (!clockOnly && x.ms - from < rd.min_lap_ms) continue;
@@ -2204,7 +2217,7 @@ function keepSession(leaving) {
   const S = session(); if (!st?.race || !S.rounds.length || behind && !leaving) return;
   const last = S.rounds.findLast(r => r.end_ms != null), first = S.rounds[0].start;
   if (!last && !leaving) return;
-  const is = leaving ? "" : JSON.stringify([sessKey(), S.format.rank, S.rounds.map(r => r.end_ms), lineups[sessKey()], utcOff != null, passes.filter(p => p.boot === boot() && p.ms >= first && p.ms <= last.end_ms).length]);
+  const is = leaving ? "" : JSON.stringify([sessKey(), S.format.rank, S.rounds.map(r => r.end_ms), lineups[sessKey()], utcOff != null, passesFrom(first).filter(p => p.ms <= last.end_ms).length]);
   if (is && is === keptAs) return;
   keptAs = is; archiveSession(sessionData());
 }
@@ -2966,7 +2979,7 @@ function putSi(id, on, icon, word, cls = "", title = "", stale = false) {
   el.className = `si ${on ? "" : "no"} ${stale ? "stale" : ""}`; el.title = on ? title : "";
   if (!on) return;   // slides away with what it had
   morph(el.firstElementChild, icon);
-  el.lastElementChild.textContent = word; el.lastElementChild.className = cls;
+  setText(el.lastElementChild, word); el.lastElementChild.className = cls;
 }
 // Battery and connection, LiveTime while it is connected, and what has failed: four at most, or no word fits.
 function statusButton(link, word, cls) {
@@ -3207,7 +3220,7 @@ function roomLevel(i, least = 20) {
 }
 // The highest of this seat's last three passes in the last five minutes.
 function passPeak(i) {
-  const t = timerNow(), mine = passes.filter(p => p.boot === boot() && p.seat === i && p.peak && t - p.ms < 300000).slice(-3);
+  const mine = passesFrom(timerNow() - 300000).filter(p => p.seat === i && p.peak).slice(-3);
   return mine.length ? Math.max(...mine.map(p => p.peak)) : null;
 }
 const dB = x => `${(x / DB).toFixed(1)} dB`;
@@ -3292,7 +3305,7 @@ function scopeScale(i, t) {
 function tickSignal() {
   if (view !== "signal") return;
   // The canvas needs plain colours, not light-dark(): let the browser resolve them.
-  const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), color = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
+  const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), had = {}, color = n => had[n] ||= (probe.style.color = `var(${n})`, getComputedStyle(probe).color);
   const tally = {good: 0, all: 0, worst: ""}; const auto = !byHand();
   for (const el of document.querySelectorAll("[data-sc]")) {
     const i = +el.dataset.sc, slot = st?.slots?.[i]; if (!slot) continue;
@@ -3304,10 +3317,10 @@ function tickSignal() {
     const last = passes.findLast(x => x.boot === boot() && x.seat === i)?.ms ?? null;   // a pass: the card lights in its colour
     if (sigSeen.has(i) && last !== sigSeen.get(i)) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }
     sigSeen.set(i, last);
-    k("say").textContent = v.say; el.querySelector(".step span").textContent = lvl;
-    k("hand").hidden = auto; k("trig").textContent = lvl; k("peak").textContent = pk != null ? overDb(pk, room) : "–";
-    k("clear").textContent = t == null ? "–" : pk != null ? (pk > t ? dB(pk - t) : "Below it") : "No pass yet";
-    const fix = k("fix"); fix.hidden = auto || v.fix == null || v.fix === t; if (v.fix != null) { fix.textContent = `Set to ${overDb(v.fix, room)}`; fix.dataset.val = v.fix; }
+    setText(k("say"), v.say); setText(el.querySelector(".step span"), lvl);
+    k("hand").hidden = auto; setText(k("trig"), lvl); setText(k("peak"), pk != null ? overDb(pk, room) : "–");
+    setText(k("clear"), t == null ? "–" : pk != null ? (pk > t ? dB(pk - t) : "Below it") : "No pass yet");
+    const fix = k("fix"); fix.hidden = auto || v.fix == null || v.fix === t; if (v.fix != null) { setText(fix, `Set to ${overDb(v.fix, room)}`); fix.dataset.val = v.fix; }
     // the scope
     const sc = el.querySelector(".scope"), cv = sc.querySelector("canvas");
     const w = cv.clientWidth, hgt = cv.clientHeight, dpr = devicePixelRatio || 1;
@@ -3331,7 +3344,7 @@ function tickSignal() {
       g.strokeStyle = sigEdit[i] != null ? color("--fast") : color("--ink"); g.lineWidth = 1.5;
       g.beginPath(); g.moveTo(0, Math.round(y(t)) + .5); g.lineTo(w, Math.round(y(t)) + .5); g.stroke();
     }
-    for (const p of passes) if (p.boot === boot() && p.seat === i && p.peak) {
+    for (const p of passesFrom(timerNow() - HIST_MS)) if (p.seat === i && p.peak) {
       const at = gotAt + (p.ms - st.timer.now); if (now - at >= HIST_MS || x(at) < x0) continue;
       g.beginPath(); g.arc(x(at), y(p.peak), 4.5, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = color("--bg"); g.stroke();
     }
