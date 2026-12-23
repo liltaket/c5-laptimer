@@ -65,6 +65,7 @@ void Saver::change(uint32_t ms, const Now& now) {
 bool Saver::put(const Record& r) {
     const Store::Wrote w = store_.write(r);
     failed_ = w == Store::Wrote::Failed;
+    if (w == Store::Wrote::Yes) dates_.wrote();
     return w == Store::Wrote::Yes;
 }
 

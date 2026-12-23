@@ -4,6 +4,10 @@ namespace laps {
 namespace {
 
 constexpr uint32_t kDateEveryMs = 60000;   // how often the time is looked at
+// Records of a start from one date to the next: each block has some, so the
+// newest blocks are dated without the ones before them.
+constexpr unsigned kDateAgain = 64;
+static_assert(kDateAgain < kPerBlock / 2);
 constexpr uint32_t kFailedGapMs = 10000;   // each try costs places
 
 }  // namespace
@@ -12,8 +16,9 @@ bool Dates::due(uint32_t nowMs, Clock& from, Record* out) {
     if (asked_ && nowMs - askedMs_ < kDateEveryMs) return false;
     asked_ = true;
     askedMs_ = nowMs;
-    if (!from.date(out)) return false;
-    return !have_ || out->more > last_.more || (out->more == last_.more && apart(*out, last_) > kDateMovedMs);
+    if (from.date(out) && (!have_ || out->more > last_.more || (out->more == last_.more && apart(*out, last_) > kDateMovedMs))) return true;
+    // The same again: whoever told it may be gone by now.
+    return have_ && since_ >= kDateAgain && dateRecord(last_.start, nowMs, utcOf(last_) + (nowMs - last_.ms), last_.more, out);
 }
 
 bool Saver::begin(Flash& flash, uint32_t random) {
@@ -26,6 +31,7 @@ bool Saver::put(const Record& r) {
     const Store::Wrote w = store_.write(r);
     full_ = w == Store::Wrote::NoRoom;
     failed_ = w == Store::Wrote::Failed;
+    if (w == Store::Wrote::Yes) dates_.wrote();
     return w == Store::Wrote::Yes;
 }
 
