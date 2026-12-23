@@ -5142,7 +5142,7 @@ function flip(a, b, el) {   // el, whose part now fills b, as if that part fille
 // First whose it is, asked for a dongle's first timer only, then what the timer is called: two questions, so that neither is taken for the other.
 let ownNew = false, ownClub = false;   // a new name is being typed; it is a club's, which is no pilot
 const pilotNamed = v => prefs.profiles.find(p => sameName(p.name, v) || sameName(tieText(p.name), v));
-const ownPilots = () => prefs.profiles.filter(p => tieText(p.name)).sort((a, b) => !!b.here - !!a.here).slice(0, 8);   // the rest can be typed
+const ownPilots = () => prefs.profiles.filter(p => tieText(p.name) && p !== pilotNamed(ties.owner || " ")).sort((a, b) => !!b.here - !!a.here).slice(0, 8);   // the rest can be typed
 const ownPick = (cls = "") => `<div class="own">${ownPilots().map(p => `<button type="button" class="${cls}" data-tie="own" data-id="${p.id}">${esc(p.name)}</button>`).join("")}<button type="button" class="${cls} nw" data-tie="ownnew">New name</button></div>`;
 const ownKind = () => `<div class="kind" role="group" aria-label="What the name is">${[["pilot", "Pilot"], ["club", "Club"]].map(([k, n]) => `<button type="button" data-tie="kind" data-id="${k}" aria-pressed="${(k === "club") === ownClub}">${n}</button>`).join("")}</div>`;
 const ownAsks = () => ownNew || !ownPilots().length;   // for a name
