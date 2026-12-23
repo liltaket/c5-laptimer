@@ -472,11 +472,12 @@ const char* simChange(const sim::Request& r) {
     return nullptr;
 }
 
+sim::Pad simPad;   // simApi()'s copy, too large for the stack
+
 // /api/sim (common/sim_mode.h). cable: the request came over USB; only then
 // may it change something.
 int simApi(const char* method, const char* form, bool cable, char* out, size_t cap, size_t* len) {
     if (strcmp(method, "POST")) {
-        static sim::Pad pad;   // a copy, too large for the stack
         sim::View v;
         v.on = simWanted;
         v.controller = simUsb::controller();
@@ -484,8 +485,8 @@ int simApi(const char* method, const char* form, bool cable, char* out, size_t c
         v.refused = simRefused;
         v.board = station.modem();
         v.choice = simChoice;
-        if (v.on) simUsb::look(&v, &pad);
-        *len = sim::describe(v, pad, out, cap);
+        if (v.on) simUsb::look(&v, &simPad);
+        *len = sim::describe(v, simPad, out, cap);
         return 200;
     }
     if (!cable) {
