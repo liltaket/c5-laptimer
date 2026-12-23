@@ -223,6 +223,24 @@ static void finds(unsigned count) {
     printf("  %u timers: all found in %d of %d searches, within %d ms\n", count, whole, kTimes, worst);
 }
 
+// More than a search has room for: the strongest, also those heard last.
+static void crowded() {
+    Base b(random);
+    b.find(1000);
+    const auto here = [&](uint32_t id, float rssi) {
+        const uint8_t body[] = {(uint8_t)id, 0, 0, 0, 0};
+        uint8_t out[sx::kMaxPayload];
+        lorapkt::Packet p;
+        CHECK(lorapkt::decode(out, lorapkt::encode(lorapkt::kTypePairHere, 0, body, sizeof body, out, sizeof out), p));
+        b.received(p, rssi, 1100);
+    };
+    for (uint32_t i = 0; i < pairing::kFound; ++i) here(10 + i, -80 - (float)i);
+    here(30, -95);
+    CHECK(b.found() == pairing::kFound && b.at(pairing::kFound - 1).id == 17);
+    here(31, -40), here(32, -82.5f);
+    CHECK(b.found() == pairing::kFound && b.at(0).id == 31 && b.at(4).id == 32 && b.at(pairing::kFound - 1).id == 15);
+}
+
 // Somebody in between: a key of their own to each end. The rows agree by
 // chance only, and Add under another key is not taken.
 static void inBetween() {
@@ -564,6 +582,7 @@ int main() {
     guesses();
     inHaste();
     rooms();
+    crowded();
     restarts();
     junk();
     printf("test_pairing: %d checks, %d failed\n", checks, fails);

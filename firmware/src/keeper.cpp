@@ -65,6 +65,8 @@ void Keeper::begin(const Stored& owner, const Stored& borrower) {
 }
 
 void Keeper::pairing(const lorapkt::Packet& p, No no, uint32_t nowMs) {
+    // Its owner's base station may not know yet that it is the owner.
+    if (lent_ && is_ == Is::Owned && exchange_.confirm(p, holders_[0].record.pair, holders_[0].record.channel, nowMs)) return;
     const bool owned = lent_ || is_ == Is::Damaged || (is_ == Is::Owned && !leaving_), opened = open_ && (exchange_.busy() || openLeftMs(nowMs));   // one begun may end
     // A search is not worth a pass of its owner's.
     if (owned && !opened && no == No::Round) return;
@@ -114,7 +116,7 @@ Keeper::Got Keeper::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m, N
     if (got == Got::Nothing) return got;
     toOwner_ = true;
     if (got == Got::Packet) return Got::Call;
-    if (callForMs_ && nowMs - callMs_ < kCallMostMs) callForMs_ = nowMs - callMs_ + kCallMoreMs;
+    if (in[2] == lorapkt::kTypeHello && callForMs_ == kCallMs) callForMs_ = nowMs - callMs_ + kCallMoreMs;
     return got;
 }
 

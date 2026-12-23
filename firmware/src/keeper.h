@@ -45,13 +45,12 @@ constexpr uint32_t kSessionMs = 10000;
 // one is lost. Longer than a command is sent for (base_link.h: kCmdExpireMs).
 constexpr uint32_t kLeaveMs = 7000;
 // A lent timer listens on its owner's channel so often and so long: longer
-// than two packets of a base station that calls without a pause. A hello heard
-// there is worth kCallMoreMs, for the poll after it, but not more than
-// kCallMostMs in all. With that one answered it is back at the borrower's.
+// than two packets of a base station that calls without a pause. The first
+// hello of its owner's heard there is worth kCallMoreMs, for the poll after it.
+// With that one answered it is back at the borrower's.
 constexpr uint32_t kCallEveryMs = 10000;
 constexpr uint32_t kCallMs = 800;
 constexpr uint32_t kCallMoreMs = 1000;
-constexpr uint32_t kCallMostMs = 4000;
 
 enum class Slot : uint8_t { Owner, Borrower };
 constexpr unsigned kSlots = 2;
@@ -105,7 +104,7 @@ public:
 
     // From the timer's own page. Open: one pairing may follow, whoever has the
     // timer; the page shows the row too, so the lights need no power.
-    void openUp(uint32_t nowMs) { open_ = true, openMs_ = nowMs; }
+    void openUp(uint32_t nowMs) { open_ = true, openMs_ = nowMs, exchange_.anew(nowMs); }
     void shut() { open_ = false; }
     // Its owner stays: the page can no longer remove them. False if the
     // storage does not take it, or there is none.
@@ -160,7 +159,9 @@ private:
     bool open_ = false, tried_ = false, leaving_ = false;
     bool toOwner_ = false;   // the packet opened last was the owner's, while lent
     uint32_t openMs_ = 0, triedMs_ = 0, leaveMs_ = 0;
-    uint32_t callMs_ = 0, callForMs_ = 0;   // listening for the owner since, and for so long
+    // Listening for the owner since, and for so long. First thing after a
+    // start: a borrower who starts it again and again could else keep them away.
+    uint32_t callMs_ = 0 - kCallEveryMs, callForMs_ = 0;
     unsigned made_ = 0;
     Holder& user() { return holders_[lent_]; }
     void hold(Slot slot, const Record& r);

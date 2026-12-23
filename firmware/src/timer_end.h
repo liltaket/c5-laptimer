@@ -1,0 +1,59 @@
+// The timer's end of the radio: what a packet heard does, and what goes back.
+// Passes, races and settings are the gate link's (gate_link.h), whose the
+// timer is the keeper's (keeper.h) and its updates the Device's
+// (ota_device.h); here is what the three have to do with each other. lora.cpp
+// has the radio and the rest of the timer.
+//
+// No ESP-IDF here: the base station's tests run the whole link with it
+// (basestation/test/test_pairs.cpp, test_ota_link.cpp).
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "gate_link.h"
+#include "keeper.h"
+#include "ota_device.h"
+
+class TimerEnd {
+public:
+    class Rest {   // of the timer
+    public:
+        virtual ~Rest() = default;
+        // A command that is neither about a pair nor an update. False if it
+        // cannot be carried out now (the base station sends it again); else
+        // done, or refused for the reason in why.
+        virtual bool execute(const gate::Poll& q, gate::Refusal& why) = 0;
+        virtual gate::State state() = 0;   // for a reply
+        virtual bool racing() = 0;         // or about to: nothing of a pair changes
+        virtual uint8_t round() = 0;       // gate::kRaceStopped...
+        virtual bool raceFrom(uint32_t* ms) = 0;   // one is on, since then: a base station that starts now is given its passes only
+        virtual bool dark() = 0;           // the lights have no power
+        virtual uint8_t badCrc() { return 0; }
+        virtual void updateComes() {}      // it restarts for an update
+        virtual void note(const char*) {}  // for the log
+        virtual void guard(bool) {}        // passes come to the station from another task
+    };
+    TimerEnd(gate::Station& station, pairing::Keeper& keeper, ota::Device& device, Rest& rest)
+        : station_(station), keeper_(keeper), device_(device), rest_(rest) {}
+
+    struct Heard {
+        size_t n = 0;        // what goes back, in out
+        bool ours = false;   // it was for this timer
+        bool poll = false;   // a base station polls it, or is about to: a hello
+    };
+    Heard hears(const uint8_t* air, size_t n, uint8_t (&out)[sx::kMaxPayload], uint32_t nowMs);
+    // The channel to be on (keeper.h).
+    uint8_t channel(uint32_t nowMs) { return keeper_.channel(device_.updateMode() || device_.onTrial(), nowMs); }
+
+private:
+    gate::Station& station_;
+    pairing::Keeper& keeper_;
+    ota::Device& device_;
+    Rest& rest_;
+    uint16_t seq_ = 0;
+    pairing::No against();
+    bool execute(const gate::Poll& q, gate::Refusal& why, uint32_t nowMs);
+    bool update(const lorapkt::Packet& d, Heard& h, uint8_t (&out)[sx::kMaxPayload], uint32_t nowMs);
+    size_t poll(const gate::Poll& q, uint8_t (&reply)[sx::kMaxPayload], uint32_t nowMs);
+};

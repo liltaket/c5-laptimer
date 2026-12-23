@@ -15,17 +15,21 @@
 // says so, then it is one of this one's and in use. If the timer says nothing
 // for kAddForMs the link goes on as before, but the pending pair stays
 // stored: the timer may have it, and then nobody else has its key. It goes
-// only when the timer confirms it, when a new pair with the same timer is
-// added (its owner has seen it show the row, so it had none), or when told
-// to. A base station that starts again asks again by itself.
+// only once it is stored in its place, or when told to, and no other pair is
+// made meanwhile: only with the same timer, if a search has found it without
+// an owner since. A base station that starts again asks again by itself, unless it has
+// another timer in use, which would wait for that.
 //
 // /api/pair:
-//   GET   {"ok":true,"state":"unpaired|paired|damaged","id":"1A2B3C4D" or null,"khz":2482600,
+//   GET   {"ok":true,"usb":true,"state":"unpaired|paired|damaged","id":"1A2B3C4D" or null,"khz":2482600,
 //          "owner":"Kim","pending":"1A2B3C4D" or null,"damaged":0,
 //          "step":"idle|finding|exchanging|row|adding|added|taking|forgetting|failed","why":null or a text,
 //          "timers":[{"id":"1A2B3C4D","name":"Back field","use":true,"borrowed":false,"kept":true,"owner":"","lent":null or {"to":"Alex","round":false,"age_s":3}}],
 //          "found":[{"id":"1A2B3C4D","rssi":-60,"state":"free|borrow|locked|mine","no":null or a text,"owner":""}],
-//          "row":["red","blue","white","blue"] or null,"left_s":20}
+//          "older":false,"row":["red","blue","white","blue"] or null,"left_s":20}
+//         usb: whether this came over the cable, and a POST would be taken;
+//         older: the search heard a timer with firmware from before pairing, which
+//         this one does not reach while it has a pair;
 //         state, id, khz: of the one in use; damaged: nothing is sent, as the
 //         one in use cannot be read; "damaged":N so many cannot;
 //         owner: this base station's; a timer's owner: a borrowed one's;
@@ -33,8 +37,10 @@
 //         remove this one as its owner, null for a borrowed one;
 //         lent: as it last said, age_s ago; pending: a timer that may have
 //         been added; a found one's state: without an owner, opened for
-//         somebody to borrow, not opened, or held here already
-//   POST  do=find                  look for timers, kFindMs long; one that is
+//         somebody to borrow, not opened, or held here already. A borrowed one that
+//         did not answer before the search is "locked": its owner may have taken it back
+//   POST  over USB only, else 403:
+//         do=find                  look for timers, kFindMs long; one that is
 //                                  in use with its own base station may be missed
 //         do=blink&id=1A2B3C4D     that one shows a row of colours, and so does the page
 //         do=add                   the rows are the same; or asks the pending one again
@@ -101,8 +107,10 @@ public:
     // moving: it may have left without a word (ota_update.h).
     uint32_t khz(bool fast, bool away, bool moving, uint32_t nowMs);
 
-    // hold: why there is no pairing now (a race, an update), or null.
-    int api(const char* method, const char* form, const char* hold, uint32_t nowMs, char* out, size_t cap, size_t* len);
+    // cable: the request came over USB, and may change something: everybody
+    // near can join the hotspot. hold: why there is no pairing now (an
+    // update), or null.
+    int api(const char* method, const char* form, bool cable, const char* hold, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
 private:
     using State = pairing::Base::State;
@@ -141,6 +149,7 @@ private:
     unsigned back_ = kTimers;     // the one in use before and after that, or none
     bool taking_ = false;         // and so, since takeMs_
     uint32_t takeMs_ = 0;
+    uint32_t answers_ = 0;        // of the timers found, the one that answered this link just before
     char owner_[pairing::kOwnerBytes + 1] = "";
     bool ownerDue_ = false, ownerSent_ = false;   // the timer does not have the name yet; it was told, at ownerMs_
     uint32_t ownerMs_ = 0;

@@ -57,12 +57,12 @@
 #include "goggle_radio.h"
 #include "goggles.h"
 #include "last_start.h"
+#include "gate_api.h"
 #include "modem_frame.h"
 #include "ota_store.h"
 #include "ota_update.h"
 #include "page.h"
 #include "pair_store.h"
-#include "pairs.h"
 #include "../../../firmware/src/origin.h"
 #include "../../../firmware/src/rng.h"
 #include "self_flash.h"
@@ -113,6 +113,7 @@ base::Updater updater(station, ota::kPublicKey);
 Preferences prefs;
 PairStore pairStore;   // never in the log or an answer
 base::Pairs pairs(station, rng::fill, pairStore);
+base::Gate gate{station, updater, pairs};
 selfUpdate::Turn turn;   // loop()'s: the base station's own new image
 otaStore::Store package;
 bool haveStore = false;
@@ -268,7 +269,7 @@ void fromModem() {
 // pair's channel, between packets. True when it runs them.
 bool configureModem(uint32_t now) {
     const air::Modulation& want = updater.modemWanted();
-    if (txOwner == Tx::None) wantedKhz = pairs.khz(!(want == air::kModulation), updater.away(), updater.moving(now), now);
+    if (txOwner == Tx::None) wantedKhz = pairs.khz(!(want == air::kModulation), updater.away(now), updater.moving(now), now);
     if (modemConfigured && modemMod == want && modemKhz == wantedKhz) return true;
     if (txOwner == Tx::None && (!configSent || now - configAt >= kConfigAgainMs)) {
         uint8_t cfg[modem::kRadioBytes];
@@ -378,34 +379,28 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
 }
 
 // Both APIs, from Wi-Fi or USB.
-int api(const char* method, const char* path, const char* form, size_t* len) {
+int api(const char* method, const char* path, const char* form, bool usb, size_t* len) {
     Shared shared;
     if (!strcmp(path, "/api/station")) return stationApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/goggles")) return gogglesApi(method, form, answer, sizeof answer, len);
-    if (!strcmp(path, "/api/pair")) {
-        const char* hold = station.raceHold();
-        if (updater.active()) hold = "an update is running";
-        else if (updater.away()) hold = "the timer is still in update mode";   // it refuses to forget the pair there
-        // An older one knows nothing of the pair, and could not reach the timer.
-        else if (selfFlash::mayGoBack() || selfFlash::restarting()) hold = "the base station has just been updated: in half a minute";
-        return pairs.api(method, form, hold, millis(), answer, sizeof answer, len);
-    }
-    if (!strcmp(path, "/api/ota") && !strcmp(method, "POST") && pairs.active()) {
-        *len = snprintf(answer, sizeof answer, "{\"ok\":false,\"error\":\"a timer is being paired\"}");
-        return 400;
-    }
-    if (!strcmp(path, "/api/ota")) return updater.api(method, form, millis(), answer, sizeof answer, len);
-    return station.api(method, path, form, millis(), answer, sizeof answer, len);
+    return gate.api(method, path, form, usb, selfFlash::mayGoBack() || selfFlash::restarting(), millis(), answer, sizeof answer, len);
 }
 
 // Whether a POST comes from this base station's own page, or no browser.
 bool ownPage() { return web.method() != HTTP_POST || origin::allowed(web.header("Origin").c_str(), web.hostHeader().c_str()); }
 
+// Whether the request came over the USB cable. The hotspot's password is the
+// same in every base station, so anybody near may be on that one.
+bool overUsb() {
+    WiFiClient& c = web.client();
+    return usbNet::on(c.localIP()) && usbNet::on(c.remoteIP());
+}
+
 void serveApi() {
     size_t len;
     if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
     const char* method = web.method() == HTTP_POST ? "POST" : "GET";
-    int status = api(method, web.uri().c_str(), form().c_str(), &len);
+    int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
     web.sendHeader("Cache-Control", "no-store");
     web.send(status, "application/json", String(answer).substring(0, len));
 }
@@ -556,7 +551,7 @@ void usbRequest(char* line) {
     char* query = strchr(path, '?');
     if (query) *query++ = 0;
     size_t len;
-    int status = api(method, path, body ? body : (query ? query : ""), &len);
+    int status = api(method, path, body ? body : (query ? query : ""), true, &len);
     Serial.printf("@%d ", status);
     Serial.write((const uint8_t*)answer, len);
     Serial.write('\n');
