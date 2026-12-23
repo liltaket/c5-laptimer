@@ -62,6 +62,7 @@
 #include "ota_store.h"
 #include "ota_update.h"
 #include "page.h"
+#include "page_files.h"
 #include "pair_store.h"
 #include "../../../firmware/src/origin.h"
 #include "../../../firmware/src/rng.h"
@@ -420,6 +421,15 @@ void servePage() {
     web.send_P(200, "text/html", (const char*)kPage, kPageSize);
 }
 
+// What the page loads when it needs it (firmware/tools/page_files.py). Its path changes with what is in it, so the
+// browser keeps it and does not ask again.
+void servePageFile(const PageFile& f) {
+    web.sendHeader("Cache-Control", "max-age=31536000, immutable");
+    if (f.gzipped)
+        web.sendHeader("Content-Encoding", "gzip");
+    web.send_P(200, f.type, (const char*)f.data, f.size);
+}
+
 // The page's own section for it (web/index.html, #update).
 void serveUpdatePage() {
     web.sendHeader("Location", "/#update");
@@ -694,6 +704,8 @@ void setup() {
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);
+    for (const PageFile& f : kPageFiles)
+        web.on(f.path, HTTP_GET, [&f] { servePageFile(f); });
     web.on("/update", HTTP_GET, serveUpdatePage);
     web.on("/api/ota/package", HTTP_POST, uploadDone, uploadPackage);
     web.on("/api/station/firmware", HTTP_POST, firmwareDone, uploadFirmware);

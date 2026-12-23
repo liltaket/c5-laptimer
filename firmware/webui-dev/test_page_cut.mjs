@@ -69,6 +69,8 @@ if (short) {
 const twice = cut("<script>{ const first = 1; function second(third) { return {first, third: third + 1}; } window.a = second(first); }</script>", "page_short");
 ok("only names that the script alone knows", twice === "<script>{const e=1;function second(t){return{first:e,third:t+1}}window.a=second(e)}</script>", twice);
 ok("a string that would end the script is refused", cut("<script>a = '<\\/script>';</script>", "page_short") === null);
+let named = ""; try { execFileSync("python3", [join(DIR, "../tools/page_files.py")], {stdio: "pipe"}); } catch (e) { named = String(e.stderr); }
+ok("web/timer/ is loaded by the name of what is in it", !named, named);
 rmSync(tmp, {recursive: true});
 console.log(failed ? `${failed} failed` : "The page as the devices serve it is the same page");
 process.exit(failed ? 1 : 0);

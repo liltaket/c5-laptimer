@@ -1,2 +1,3 @@
 .pio/
 station/src/page.h
+station/src/page_files.h
