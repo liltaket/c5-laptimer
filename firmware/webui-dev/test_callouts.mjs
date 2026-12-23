@@ -321,6 +321,26 @@ const TESTS = {
     const u = await updater("older"); await u.mock("station?beside=0"); await u.t.js("stn = null"); await until("an older one", () => u.t.js("stn?.firmware && !stn.firmware.beside")); await u.press();
     await until("the timer is on trial", async () => (await u.ota()).step === "confirm", 30000); await sleep(1000); same("nothing sent meanwhile", await u.t.js("[ahead, besidePct, fwChain.beside ?? null]"), [null, null, null]); await u.both();
   },
+  async "a device newer than GitHub's list: the list is called old and read again soon, and the way back is no main button"() {
+    const u = await updater("newer"), {t} = u, NEXT = "3333333333333333", NEXT_GATE = "4444444444444444";
+    const runs = async (station, timer) => { await u.mock(`station?version=${station[0]}&id=${station[1]}`); await u.mock(`ota?version=${timer[0]}&timer=${timer[1]}`);
+      await t.js("stn = null"); await until("both read", () => t.js(`stn?.firmware?.id === "${station[1]}" && ota?.timer?.id === "${timer[1]}" && !!pub`)); await t.js("renderUpdate()");
+      return t.js(`[$("uphero").querySelector("b").textContent, [...$("upbtns").children].map(e => e.textContent).join(), [...$("fwmanualbtns").children].map(e => e.textContent).join(), /unpublished/.test($("upcard").textContent), pageSum("update")]`); };
+    // The word, the main buttons, those among the individual updates, whether it says unpublished, and the list's line.
+    const old = more => ["Newer than listed", "Check", more, false, "Newer than listed"], test = (main, more) => ["Test build", `${main},Check`, more, true, "Test build"];
+    same("both newer", await runs(["9.1.0", NEXT_GATE], ["9.1.0", NEXT]), old("Return both to 9.0.0,Base station only,Timer only"));
+    same("the timer newer", await runs(["9.0.0", GATE], ["9.1.0", NEXT]), old("Return timer to 9.0.0"));
+    same("the base station newer", await runs(["9.1.0", NEXT_GATE], ["9.0.0", NEW]), old("Return base station to 9.0.0"));
+    same("the timer newer, the base station older", await runs(["8.0.0", "5555555555555555"], ["9.1.0", NEXT]), ["Update available", "Update base station to 9.0.0,Check", "Base station only,Timer only", false, "Update available"]);
+    same("builds of the listed version", await runs(["9.0.0", NEXT_GATE], ["9.0.0", NEXT]), test("Return both to 9.0.0", "Base station only,Timer only"));
+    same("an older build of the timer", await runs(["9.0.0", GATE], ["8.0.0", NEXT]), test("Return timer to 9.0.0", ""));
+    // GitHub is asked again within two minutes on any page, not only in Settings, until its list has the release.
+    await t.js(`{ const real = fetch; window.ASKED = 0; window.fetch = async (url, o) => { if (!/latest\.json/.test(url)) return real(url, o); ASKED++; const p = await (await real(url, o)).json(); return new Response(JSON.stringify(window.LISTED ? {...p, version: "9.1.0", id: "${NEXT}", station: {...p.station, version: "9.1.0", id: "${NEXT_GATE}"}} : p)); }; document.querySelector("[data-nav=practice]").click(); }`);
+    await until("Practice", () => t.js("view === 'timing'")); const asked = ago => t.js(`(async () => { while (otaIn || pubIn) await new Promise(r => setTimeout(r, 20)); const n = ASKED; pubAt = Date.now() - ${ago}; await otaPoll(); while (pubIn) await new Promise(r => setTimeout(r, 20)); return ASKED - n; })()`);
+    same("a build of its own: not yet", await asked(125000), 0);
+    await u.mock(`station?version=9.1.0&id=${NEXT_GATE}`); await u.mock(`ota?version=9.1.0&timer=${NEXT}`); await t.js("stn = null"); await until("both newer again", () => t.js("(otaPoll(), listOld() && stAhead() && tmAhead())"));
+    same("sooner than two minutes", await asked(60000), 0); same("after two minutes", await asked(125000), 1); await t.js("LISTED = true"); same("again", await asked(125000), 1); same("the new list", await t.js(`[listOld(), pageSum("update")]`), [false, "Up to date"]);
+  },
   async "Updated: said once the timer has answered with its new firmware for three seconds, and taken back if it does not hold"() {
     const u = await updater("early"), only = async () => { await until("the timer's own button", () => u.t.js("!!$('fwmanualbtns').querySelector('[data-act=upget]:enabled,[data-act=upstart]:enabled')")); await u.t.js("$('fwmanualbtns').querySelector('[data-act=upget],[data-act=upstart]').click()"); };
     const at = () => u.t.js("[ota.step, ota.timer?.on_trial]"), card = async () => (await u.hero()).replace(/\s+/g, " ").trim(); await u.mock("ota?confirm_s=9"); await only();
