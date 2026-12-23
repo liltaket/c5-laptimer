@@ -101,6 +101,7 @@ constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
+constexpr uint32_t kCmdPatienceMs = 15000;   // any other may come late, as on a crowded channel
 constexpr uint32_t kDoubtMs = 5000;      // so long the page waits to hear whether one that was sent was carried out
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
@@ -213,7 +214,7 @@ public:
     // seat reads and changes not sent yet.
     // page: from the page, which cmd.error tells when it is not carried out.
     // leftMs: not sent later than that, nor to the timer after a restart
-    // (racejson::kNoLimit: up to kCmdExpireMs).
+    // (racejson::kNoLimit: only its own time).
     bool command(uint8_t cmd, const uint8_t* args, uint8_t n, uint32_t nowMs, bool page = false,
                  uint32_t leftMs = UINT32_MAX);
 

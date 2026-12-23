@@ -750,7 +750,8 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.argLen = n;
     if (n) memcpy(q.args, args, n);
     q.queuedMs = nowMs;
-    q.lifeMs = leftMs < kCmdExpireMs ? leftMs : kCmdExpireMs;
+    const uint32_t expire = c == gate::kCmdRaceStart || gate::otaCmd(c) ? kCmdExpireMs : kCmdPatienceMs;
+    q.lifeMs = leftMs < expire ? leftMs : expire;
     q.page = page;
     q.told = false;
     q.thisBoot = leftMs != racejson::kNoLimit;

@@ -77,7 +77,7 @@ void Turns::polled(uint16_t net, bool own, uint32_t nowMs) {
     Place& p = place(net, nowMs);
     p.own = own;
     // Its own has no place before the first answer: until then nobody else may have heard it.
-    if (!own) p.heard = true;
+    if (!own) p.again = there(p, nowMs), p.heard = true;
     if (!own || there(p, nowMs)) p.heardMs = nowMs;
     p.skipped = 0;
     p.asked = false;
@@ -112,7 +112,7 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
         last_ = net;
         freeMs_ = nowMs;
         Place& p = place(net, nowMs);
-        p.heard = true;
+        p.heard = p.again = true;
         p.heardMs = nowMs;
         extraMs_ = hidden ? hidden * kUnheardMs + rnd() % kJitterMs : 0;
         return;
@@ -133,7 +133,7 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
     // the others so far.
     extraMs_ = hidden ? (lost_ == 1 ? hidden * kUnheardMs : rnd() % ((hidden + 1) * kUnheardMs))
                : others(nowMs) ? rank * kShortMs
-               : lost_ > 1 ? rnd() % (kRandomMs * (lost_ < 4 ? lost_ : 4)) : 0;
+               : lost_ > 1 ? rnd() % kRandomMs : 0;
 }
 
 // Whether a turn of net's place begins now, since ms after the last exchange.

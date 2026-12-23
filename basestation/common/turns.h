@@ -73,12 +73,14 @@ private:
     static constexpr uint32_t kAskedMs = 5;       // mine() is called at least so often
     static constexpr uint32_t kOwnWaitMs = 500;   // then another place of one's own is lent
     static constexpr uint32_t kRandomMs = 300;
+    static constexpr uint32_t kOnceMs = 5000;     // a place heard only once: made-up nets do not fill the ring
     static constexpr uint32_t kNoOfferMs = 5000;
     static constexpr uint32_t kPollMs = 90;       // no poll is shorter
     struct Place {
         uint16_t net = 0;
         bool used = false, own = false;
         bool heard = false;                 // a poll of it, at heardMs
+        bool again = false;                 // and one before that
         bool asked = false;                 // its own: mine() was called at askedMs, first at sinceMs
         uint8_t skipped = 0;                // turns let go by in a row, the last at leftMs
         uint8_t told = 0;
@@ -97,7 +99,7 @@ private:
     uint32_t triedMs_ = 0;     // the guest's turn it was tossed for, and how that fell
     bool try_ = false;
     uint32_t rnd();
-    bool there(const Place& p, uint32_t nowMs) const { return p.net && p.heard && nowMs - p.heardMs < kThereMs; }
+    bool there(const Place& p, uint32_t nowMs) const { return p.net && p.heard && nowMs - p.heardMs < (p.again ? kThereMs : kOnceMs); }
     bool in(const Place& p, uint32_t nowMs) const {
         if (p.used && !p.net) return nowMs - p.leftMs >= kGuestMs;
         return there(p, nowMs) && (p.skipped < kSkips || nowMs - p.leftMs >= kOfferMs);
