@@ -38,6 +38,7 @@ enum Type : uint8_t {
     kTypeGateFind = 0x18,     // timer -> base: the search for a channel (kCmdGetFind)
     kTypeGateLent = 0x19,     // timer -> base: to its owner's poll while it is lent
     kTypeGateOlder = 0x1A,    // timer -> base: passes from before those it has (kCmdGetOlder)
+    kTypeGateSaved = 0x1B,    // timer -> base: laps from its flash (kCmdGetSaved)
     kTypeGateOta = 0x20,      // timer -> base: the update state (ota_proto.h)
     kTypeOtaData = 0x21,      // base -> timer: a piece of a firmware update
     kTypeOtaAck = 0x22,       // timer -> base: which pieces it holds

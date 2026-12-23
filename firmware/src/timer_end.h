@@ -30,6 +30,13 @@ public:
         virtual bool raceFrom(uint32_t* ms) = 0;   // one is on, since then: a base station that starts now is given its passes only
         virtual bool dark() = 0;           // the lights have no power
         virtual uint8_t badCrc() { return 0; }
+        // The laps on its flash (lap_store.h): whether any are saved in this
+        // run, the newest one's place, those before a place (false: not now)
+        // and forgetting up to one.
+        virtual bool savesLaps() { return false; }
+        virtual laps::Place newestSaved() { return 0; }
+        virtual bool savedPage(laps::Place, gate::SavedPage*) { return false; }
+        virtual void clearSaved(laps::Place) {}
         virtual void updateComes() {}      // it restarts for an update
         virtual void note(const char*) {}  // for the log
         virtual void guard(bool) {}        // passes come to the station from another task
@@ -59,6 +66,9 @@ private:
     bool lentSince_ = false;   // since the start, at lentMs_
     uint32_t lentMs_ = 0;
     void follow(uint32_t nowMs);
+    gate::SavedPage page_;   // for the poll in hand, if havePage_
+    bool havePage_ = false;
+    bool saved(const gate::Poll& q, gate::Refusal& why);
     pairing::No against();
     bool execute(const gate::Poll& q, gate::Refusal& why, uint32_t nowMs);
     bool update(const lorapkt::Packet& d, Heard& h, uint8_t (&out)[sx::kMaxPayload], uint32_t nowMs);

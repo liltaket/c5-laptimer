@@ -110,6 +110,7 @@ has asked twice, else after 15. It stops as soon as another DHCP server answers
 | `http://<address>/status` | firmware, network, LapRF client, battery, GPS and scan state |
 | `http://<address>/api/hw` | the board's peripherals as JSON (the web GUI's System view) |
 | `http://<address>/api/pair` | whose this timer is and who borrows it, opening it for a base station, keeping or removing its owner (see [Pairing](../basestation/README.md#pairing)) |
+| `http://<address>/api/laps` | the laps saved on the flash, from every start, and clearing them (see [Saved laps](../basestation/README.md#saved-laps)) |
 | `http://<address>/log` | the log of this run and the ones before, crashes included |
 | `http://<address>/update` | firmware update |
 | TCP port 5403 | LapRF, one client at a time (LiveTime) |

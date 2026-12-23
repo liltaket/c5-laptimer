@@ -35,6 +35,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <atomic>
 #include <new>
 #include <optional>
 
@@ -57,6 +58,7 @@
 #include "lora_packet.h"
 #include "gps.h"
 #include "ota_device.h"
+#include "lap_log.h"
 #include "ntp.h"
 #include "ota_esp.h"
 #include "ota_proto.h"
@@ -182,6 +184,8 @@ unsigned unsentPasses() {
     portEXIT_CRITICAL(&stationLock);
     return n;
 }
+
+std::atomic<bool> isLent{false};   // for lent()
 
 // Of timer_end.h: a command that is neither about a pair nor an update.
 bool execute(const gate::Poll& q, gate::Refusal& why) {
@@ -429,6 +433,10 @@ public:
     }
     bool dark() override { return !leds::canShow(); }
     uint8_t badCrc() override { return (uint8_t)radio.crcErrors(); }
+    bool savesLaps() override { return laplog::works(); }
+    laps::Place newestSaved() override { return laplog::newest(); }
+    bool savedPage(laps::Place before, gate::SavedPage* out) override { return laplog::page(before, out); }
+    void clearSaved(laps::Place upTo) override { laplog::clear(upTo); }
     void updateComes() override { leds::setUpdating(true); }
     void note(const char* text) override { ESP_LOGW(kTag, "%s", text); }
     void guard(bool on) override {
@@ -469,6 +477,7 @@ void showPairing() {
 
 // An answer of pairing that is due, and the channel this timer belongs on.
 void followPairing() {
+    isLent = keeper->lent();
     showPairing();
     if (!radio.ready()) return;
 #if C5LT_LORA_TX
@@ -790,5 +799,24 @@ void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak) {
     station->addPass(slot0Based, (uint32_t)(peakMonoUs / 1000), peak);
     portEXIT_CRITICAL(&stationLock);
 }
+
+uint16_t nextPass() {
+    if (!station) return 0;
+    portENTER_CRITICAL(&stationLock);
+    const uint16_t next = station->next();
+    portEXIT_CRITICAL(&stationLock);
+    return next;
+}
+
+bool keptPass(uint16_t id, gate::Pass* out) {
+    if (!station) return false;
+    portENTER_CRITICAL(&stationLock);
+    const gate::Pass* p = station->kept(id);
+    if (p) *out = *p;
+    portEXIT_CRITICAL(&stationLock);
+    return p;
+}
+
+bool lent() { return isLent; }
 
 }  // namespace lora

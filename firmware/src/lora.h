@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include "gate_link.h"
 #include "hw_json.h"
 #include "keeper.h"
 #include "lora_air.h"
@@ -25,6 +26,13 @@ bool beginUpdate(const uint8_t* manifest);
 // A pass for the base station, from the scan task (laprf::Core::onPass):
 // never blocks.
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
+// The passes of this start that are kept for a base station (gate_link.h):
+// the number of the next one, 0 before begin(), and one of them, false once
+// it is no longer kept. Any task.
+uint16_t nextPass();
+bool keptPass(uint16_t id, gate::Pass* out);
+// Whether somebody borrows the timer (keeper.h). Any task.
+bool lent();
 void snapshot(hw::Lora& out);
 
 // Being paired (keeper.h), for the page and the lights. Never the key.

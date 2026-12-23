@@ -31,8 +31,11 @@
 #include "freertos/queue.h"
 #include "gate_link.h"
 #include "gps.h"
+#include "lap_json.h"
+#include "lap_log.h"
 #include "laprf_tcp.h"
 #include "laprf_usb.h"
+#include "lora.h"
 #include "ntp.h"
 #include "pair_api.h"
 #include "power.h"
@@ -581,6 +584,50 @@ esp_err_t setLeds(httpd_req_t* req) {
     return replyOk(req, ok, "could not save");
 }
 
+// GET /api/laps: how the saving of laps goes; with ?before=<place> (0: the
+// newest) also those saved, from every start, the newest first (lap_json.h).
+// They are history: never a pass of /api/state, which the page calls out.
+// While the timer is lent, neither this nor clearing them: they are its owner's.
+const char* const kLentLaps = "the timer is lent: the saved laps are its owner's";
+
+esp_err_t savedLaps(httpd_req_t* req) {
+    if (lora::lent()) return replyOk(req, false, kLentLaps);
+    char query[32], out[lapjson::kPartCap];
+    long before = -1;
+    if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK) intField(query, "before", &before);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    Chunks to(req);
+    lapjson::saved(laplog::saved(), out, sizeof out);
+    to.add("{\"saved\":%s", out);
+    if (before >= 0) {
+        laps::Place at = (laps::Place)before;
+        laps::Record r;
+        to.add(",\"laps\":[");
+        unsigned n = 0;
+        for (; n < kPassesPerAnswer && laplog::before(&at, &r); ++n) {
+            lapjson::record(at, r, out, sizeof out);
+            to.add("%s%s", n ? "," : "", out);
+        }
+        to.add("],\"more\":%s", n == kPassesPerAnswer ? "true" : "false");
+    }
+    to.add("}");
+    return to.finish();
+}
+
+// clear=<newest, as GET told it>: forgets all up to that one, so not those
+// that came since. They are never given out again; `clearing` in GET says so
+// until the last is overwritten.
+esp_err_t clearLaps(httpd_req_t* req) {
+    char form[24];
+    long clear = 0;
+    if (!body(req, form, sizeof form) || !intField(form, "clear", &clear) || clear < 1) return replyOk(req, false, "need clear=<newest>");
+    const char* why = lora::lent() ? kLentLaps : race::underWay();
+    if (!why && !laplog::saved().works) why = "laps are not saved on this timer now";
+    if (!why) laplog::clear((laps::Place)clear);
+    return replyOk(req, !why, why);
+}
+
 esp_err_t testLeds(httpd_req_t* req) {
     leds::test();
     return replyOk(req, true, "");
@@ -624,6 +671,8 @@ void begin(httpd_handle_t server) {
     hwapi::registerHandlers(server);   // eth.cpp's max_uri_handlers must leave room
     ledlab::registerHandlers(server);
     pairapi::registerHandlers(server);
+    webhandler::add(server, "/api/laps", HTTP_GET, savedLaps);
+    webhandler::add(server, "/api/laps", HTTP_POST, clearLaps);
 }
 
 // ---- scan task side ----

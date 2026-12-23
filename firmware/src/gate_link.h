@@ -34,13 +34,20 @@
 //                and not from the GPS, bits 5-7 how many other sets (nets) on
 //                the channel the timer hears; then detectSum (changes when
 //                pass detection does, 1-255, 0 unknown), then what the timer
-//                can: bit 0 answer kCmdGetOlder. Older timers stop before any
-//                of these, and newer timers may append more bytes after it
-//                (ignored by older base stations that accept longer status
-//                packets).
+//                can: bit 0 answer kCmdGetOlder, bit 1 kCmdGetSaved; then
+//                the low byte of the place of its newest saved record: a
+//                change means there is more to ask for. Older timers stop
+//                before any of these, and newer timers may append more bytes
+//                after it (ignored by older base stations that accept longer
+//                status packets).
 //                Base stations from before the race session refuse longer
 //                statuses: update such a one before the timer.
 //   kTypePasses: count, then count x {id (2), seat, ms (4), peak (2)}
+//   kTypeGateSaved: the reply to kCmdGetSaved. The place asked for (4), the
+//       area's id with bit 14 clearing and 15 missing (2), the place of the
+//       first record (4), their start (2), then the records, up to the end:
+//       kind << 4 | low (1), number (2), ms (4), value (2) and, but for a
+//       pass, more (1), all as in lap_store.h.
 //   kTypeGateOlder: the reply to kCmdGetOlder, like kTypePasses: those kept
 //                just before that id. Fewer than kPassesPerReply: no more kept
 //   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
@@ -101,6 +108,7 @@
 #include "channel_finder.h"
 #include "detect.h"
 #include "hw_json.h"
+#include "lap_store.h"
 #include "lora_packet.h"
 #include "ota_proto.h"
 #include "race_logic.h"
@@ -123,7 +131,7 @@ constexpr uint32_t kNtpErrorMs = 150;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8 - 4;   // 4: a sealed packet's tag (seal.h)
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 54;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 55;   // a status, on the air
 constexpr size_t kSlotsBytes = lorapkt::kHeader + 23;   // seats, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.
@@ -153,7 +161,9 @@ enum Cmd : uint8_t {
     kCmdTake = 19,       // its owner takes the timer back from the one who borrows it (keeper.h); nothing to do if nobody does
     kCmdOwner = 20,      // the name of whoever has this base station (0 to pairing::kOwnerBytes bytes); saved
     kCmdGetOlder = 21,   // a pass id (2): the reply is kTypeGateOlder, after waiting passes
-    kCmdLast = kCmdGetOlder,
+    kCmdGetSaved = 22,   // a place (4), 0: the newest: the reply is kTypeGateSaved, once no pass waits. Not a borrower's
+    kCmdClearSaved = 23, // the area's id (2), a place (4): forget the saved laps up to it. Not a borrower's, nor in a race
+    kCmdLast = kCmdClearSaved,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
@@ -199,6 +209,24 @@ struct Poll {
     uint8_t argLen = 0;
     uint8_t args[kMaxArgs] = {};
 };
+// Laps from the timer's flash (lap_store.h), the newest first: records that
+// lie side by side, the first at first, each next one at the place before it.
+constexpr unsigned kSavedPerReply = 4;
+struct SavedPage {
+    laps::Place before = 0;   // as asked
+    uint16_t area = 0;
+    bool clearing = false;    // cleared laps are not all overwritten yet
+    bool missing = false;     // some of this start wait for room, or never got it
+    laps::Place first = 0;
+    uint8_t count = 0;        // 0: there is none before that place
+    laps::Record records[kSavedPerReply];
+};
+// The arguments of kCmdGetSaved and kCmdClearSaved; false if not of that command.
+bool savedArgs(const Poll& p, laps::Place* before);
+constexpr size_t kClearSavedArgs = 6;
+void clearSavedArgs(uint16_t area, laps::Place upTo, uint8_t (&out)[kClearSavedArgs]);
+bool clearSavedArgs(const Poll& p, uint16_t* area, laps::Place* upTo);
+
 // The timer's race session, for kTypeGateRace and the status.
 struct RaceView {
     racelogic::State state = racelogic::State::Idle;
@@ -279,6 +307,9 @@ struct State {
     bool utcNtp = false;  // from a time server, not the GPS
     hw::Opt<bool> receiverStopped;   // the 5.8 GHz receiver: no pass can be seen
     bool resting = false;            // rest::active()
+    bool givesSaved = false;         // laps are saved on its flash, and this base station may have them
+    uint8_t savedAt = 0xFF;          // the last byte of their newest place, 255: none
+    const SavedPage* saved = nullptr;   // the answer to kCmdGetSaved, once read
 };
 
 struct Reply {
@@ -308,6 +339,9 @@ struct Reply {
     Refusal refused = Refusal::None;
     hw::Opt<bool> receiverStopped;
     bool resting = false;
+    bool givesSaved = false;        // answers kCmdGetSaved
+    uint8_t savedAt = 0;            // the last byte of its newest place, 255: none
+    SavedPage saved;                // kTypeGateSaved
     bool olderKept = false;
     bool givesOlder = false;        // answers kCmdGetOlder
     uint8_t neighbours = 0;   // other sets the timer hears, 7: or more
@@ -432,6 +466,12 @@ public:
     size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap);
 
     unsigned waiting() const { return (uint16_t)(next_ - first_); }
+    // The next pass's number, and one of those before it: null once it is no longer kept.
+    uint16_t next() const { return next_; }
+    const Pass* kept(uint16_t id) const {
+        const uint16_t back = (uint16_t)(next_ - id);
+        return back && back <= (uint16_t)(next_ - oldest()) ? &kept_[id % kKept] : nullptr;
+    }
     uint32_t dropped() const { return dropped_; }
     // Whether the oldest pass waiting is one a base station had before.
     bool again() const { return waiting() && (int16_t)(confirmed_ - first_) >= 0; }

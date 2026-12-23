@@ -165,6 +165,12 @@ bool Store::keep() { return ownerKept = true; }
 bool Store::erase(pairing::Slot slot) { return stored[(int)slot].clear(), names[(int)slot].clear(), true; }
 }
 namespace ntp { bool utc(int64_t, int64_t*, uint32_t*) { return false; } }
+namespace laplog {   // none saved: the link's part is in basestation/test/test_pairs.cpp
+bool works() { return false; }
+laps::Place newest() { return 0; }
+bool page(laps::Place, gate::SavedPage*) { return false; }
+void clear(laps::Place) {}
+}  // namespace laplog
 
 static int updateRestarts = 0, normalRestarts = 0;
 struct Platform : ota::Platform {

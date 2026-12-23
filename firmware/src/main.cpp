@@ -6,6 +6,7 @@
 // 10 MHz below the seat's frequency (PLL only), takes one short I/Q dump and
 // measures the band power around it (scan_core.h). Receive only.
 #include "c5lt.h"
+#include "lap_log.h"
 #include "laprf_tcp.h"
 #include "dump.h"
 #include "esp_random.h"
@@ -143,7 +144,7 @@ void lendIfDue(int64_t& sliceStartUs) {
 }  // namespace
 
 uint16_t c5lt::bootId() {
-    static const uint16_t id = (uint16_t)(esp_random() | 1);
+    static const uint16_t id = laplog::newStart();
     return id;
 }
 
@@ -184,6 +185,7 @@ extern "C" void app_main(void) {
         heap("safe mode up");
         return;
     }
+    laplog::begin();   // before the start's number is asked for, and while nothing is timed
     leds::begin();
     race::begin();
     c5lt::spiBus();

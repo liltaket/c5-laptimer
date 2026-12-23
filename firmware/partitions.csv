@@ -2,6 +2,7 @@
 # current one runs (POST /update, src/eth.cpp). The same table as the board
 # test firmware's, so either can update to the other. An update cannot
 # change it: only a USB flash writes the partition table.
+# The laps lie behind the last one, 0x3E0000 to 0x400000 (src/lap_flash.cpp).
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000
 otadata,  data, ota,     0xf000,   0x2000
