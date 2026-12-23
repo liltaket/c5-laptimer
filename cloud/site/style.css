@@ -113,7 +113,7 @@ main{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
   .top{padding:12px 0 16px} h1{font-size:26px} .top b{font-size:34px}
   .rounds button{height:44px}
   .cols{display:none} .board{border-width:1px 0;border-radius:0;margin:0 -18px}
-  .row{height:108px;padding:14px 18px;column-gap:12px;grid-template:"p w a" 50px "p f g" 24px / 22px minmax(0,1fr) auto;row-gap:4px}
+  .row{height:108px;padding:14px 18px;column-gap:12px;grid-template:"p w a" 50px ". f g" 24px / 22px minmax(0,1fr) auto;row-gap:4px}
   .row .pos{grid-area:p;align-self:center} .row .who{grid-area:w;gap:10px} .row .who b{font-size:20px}
   .row .last{grid-area:a;font-size:50px} .row .say{grid-area:g;text-align:right}
   .row .under{grid-area:f;display:flex;gap:14px} .row .n{font-size:15px;color:var(--ink-2);text-align:left} .row .n small{display:inline;font-size:13px;color:var(--ink-3);margin-right:4px} .row .none{display:none}

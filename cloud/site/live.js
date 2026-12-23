@@ -144,7 +144,7 @@ function drawBoard(set, round, rows) {
     const part = (/** @type {HTMLElement} */ n, /** @type {string} */ t, /** @type {string} */ v) => { const is = `${t} ${v}`; if (n.dataset.v !== is) { n.dataset.v = is; n.classList.toggle("none", v === "–"); n.replaceChildren(el("small", "", t), v); } };
     part(q(".best"), "Best", sec(r.best)); q(".best").classList.toggle("fast", r.isFast); part(q(".avg"), "Average", sec(r.avg));
     const lead = race && r.pos === 1 && round, done = lead && (round.end !== null || round.by === "laps" && r.n >= round.laps);
-    part(q(".end"), race ? "" : "Laps", race ? lead ? done ? "Winner" : "Leader" : r.gap || "–" : String(r.n));
+    part(q(".end"), race ? lead ? "" : "Gap" : "Laps", race ? lead ? done ? "Winner" : "Leader" : r.gap || "–" : String(r.n));
     if (box.children[i] !== e) box.insertBefore(e, box.children[i] ?? null);
     if (hits.has(p.k)) { e.classList.remove("hit"); void e.offsetWidth; e.classList.add("hit"); }
   });
