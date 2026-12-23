@@ -12,10 +12,21 @@ pairing::No TimerEnd::against() {
     return rest_.dark() ? pairing::No::Dark : pairing::No::None;
 }
 
+void TimerEnd::follow(uint32_t nowMs) {
+    if (serves() == serves_) return;
+    serves_ = serves();
+    lentSince_ = keeper_.lent();
+    lentMs_ = nowMs;
+    rest_.guard(true);
+    station_.serve(lentSince_);
+    rest_.guard(false);
+}
+
 TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx::kMaxPayload], uint32_t nowMs) {
     Heard h;
     size_t m;
     const pairing::Keeper::Got got = keeper_.open(air, n, out, &m, against(), device_.updateMode(), nowMs);
+    follow(nowMs);   // that packet may have made a pair
     if (got == pairing::Keeper::Got::Send) {
         h.n = m;
         h.poll = true;
@@ -41,7 +52,10 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
         h.n = keeper_.close(reply, m, out, sizeof out);
         return h;
     }
-    if (got == pairing::Keeper::Got::Call) rest_.note("taken back by its owner");
+    if (got == pairing::Keeper::Got::Call) {
+        rest_.note("taken back by its owner");
+        follow(nowMs);
+    }
     if (update(d, h, out, nowMs)) return h;
     // One that knows pairing has said so in the search (pairing.cpp).
     if (!polled || gate::asksOlder(q)) return h;
@@ -128,7 +142,9 @@ size_t TimerEnd::poll(const gate::Poll& q, uint8_t (&reply)[sx::kMaxPayload], ui
         snprintf(text, sizeof text, "gate: command %u refused: %s", q.cmd, gate::refusalText(why));
         rest_.note(text);
     }
-    const gate::State s = rest_.state();
+    gate::State s = rest_.state();
+    // The oldest first.
+    while (lentSince_ && s.session.count && (int32_t)(s.session.rounds->startMs - lentMs_) < 0) ++s.session.rounds, --s.session.count;
     rest_.guard(true);
     // A seat request waits until the scan has applied the changes queued
     // before it, a race request until its reply can go out, and a seat

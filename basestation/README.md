@@ -117,6 +117,8 @@ given back.
   round. A lent timer listens there for 0.8 s in every ten, so it takes about
   10 s, up to a minute on a poor link. Meanwhile `lent` says who has it.
   `do=forget` on the borrower's gives it back.
+  A borrower gets the laps and rounds flown since the loan began, not those
+  from before it. The owner gets all that the timer still keeps afterwards.
 - **Over USB only.** The hotspot has the same password in every base station,
   so there `GET /api/pair` answers with `"usb":false`, and everything that
   changes something is refused with 403: plug the dongle into a computer.

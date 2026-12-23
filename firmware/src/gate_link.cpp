@@ -646,6 +646,20 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak) {
     p.seat = seat;
     p.ms = ms;
     p.peak = peak;
+    if (from_ == oldest()) since_ = false;
+}
+
+void Station::serve(bool lent) {
+    if (!lent_) ownerHas_ = confirmed_;
+    lent_ = since_ = lent;
+    olderKept_ = false;
+    if (lent) {
+        from_ = first_ = next_;
+        confirmed_ = (uint16_t)(next_ - 1);
+        return;
+    }
+    first_ = oldest();
+    confirmed_ = ownerHas_;
 }
 
 uint16_t netOnAir(const uint8_t* air, size_t n) {
@@ -673,14 +687,14 @@ void Station::overhear(const uint8_t* air, size_t n, uint32_t nowMs) {
 
 bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
     if (!p.boot) {   // just started: what it confirmed before is still in kept_
-        first_ = oldest();
+        first_ = given();
         if (p.ack == kNewestFirst) {
             uint16_t back = waiting() < kPassesPerReply ? waiting() : kPassesPerReply;
             const uint16_t unsent = (uint16_t)(next_ - 1 - confirmed_);
             if (unsent > back) back = unsent < waiting() ? unsent : waiting();
             first_ = (uint16_t)(next_ - back);
         }
-        olderKept_ = first_ != oldest();
+        olderKept_ = first_ != given();
         // The last one before the race goes along: it shows that none of the race is missing.
         auto before = [&](uint16_t id) { return (int32_t)(kept_[id % kKept].ms - *raceFromMs) < 0; };
         while (raceFromMs && waiting() > 1 && (int16_t)(confirmed_ - first_) > 0 && before(first_) &&
@@ -772,9 +786,9 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         writePasses(first_, waiting());
     } else if (p.cmd == kCmdGetOlder && p.argLen == 2 && !statusLeft_) {
         type = lorapkt::kTypeGateOlder;
-        const uint16_t before = (uint16_t)(p.args[0] | p.args[1] << 8), held = (uint16_t)(before - oldest());
-        // One outside the passes held: it has none before it either.
-        const unsigned n = held > (uint16_t)(next_ - oldest()) ? 0 : held < kPassesPerReply ? held : kPassesPerReply;
+        const uint16_t before = (uint16_t)(p.args[0] | p.args[1] << 8), held = (uint16_t)(before - given());
+        // One outside the passes it may have: it has none before it either.
+        const unsigned n = held > (uint16_t)(next_ - given()) ? 0 : held < kPassesPerReply ? held : kPassesPerReply;
         writePasses((uint16_t)(before - n), n);
     } else if (p.cmd == kCmdGetDetect && s.detectCurrent && p.argLen == 1 && p.args[0] % kSlotsPerReply == 0 &&
                (first = p.args[0]) < kSeats) {

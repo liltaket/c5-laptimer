@@ -9,6 +9,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -104,6 +105,8 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     std::map<uint8_t, int> done;
     uint8_t number = 0;   // the last command's
     bool inRound = false, noLights = false;
+    std::vector<racelogic::Round> rounds;
+    uint8_t changes = 0;   // of the rounds
     bool older = false;   // firmware from before pairing
     uint32_t khz = 0, deafUntil = 0, now = 0;
     explicit Timer(uint32_t i) : id(i), boot((uint16_t)(i * 100)) { start(0); }
@@ -157,7 +160,20 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         s.slotsCurrent = true;
         s.race = round();
         s.ota = device->info();
+        s.session.rounds = rounds.data();
+        s.session.count = (uint8_t)rounds.size();
+        s.session.changes = changes;
         return s;
+    }
+    // Flown: a round, and so many passes in it.
+    void fly(unsigned passes, uint32_t at) {
+        racelogic::Round r;
+        r.n = (uint16_t)(rounds.size() + 1);
+        r.startMs = at;
+        for (unsigned i = 0; i < passes; ++i) station->addPass(0, at + i, 2000);
+        r.endMs = at + passes;
+        rounds.push_back(r);
+        ++changes;
     }
     bool racing() override { return inRound; }
     uint8_t round() override { return inRound ? gate::kRaceRunning : gate::kRaceStopped; }
@@ -1238,6 +1254,118 @@ static void numbersAfterALoan() {
     CHECK(t.done[42] == 1);
 }
 
+// What a base station holds: when the passes were, and the rounds' numbers.
+static std::string holds(Set& s) {
+    std::set<uint32_t> at;
+    for (uint32_t i = 1; i <= s.link->passCount(); ++i)
+        if (const base::StoredPass* p = s.link->pass(i)) at.insert(p->pass.ms);
+    std::string r;
+    for (uint32_t ms : at) r += std::to_string(ms) + " ";
+    r += "|";
+    for (unsigned i = 0; i < s.link->roundCount(); ++i) r += " " + std::to_string(s.link->round(i).n);
+    return r;
+}
+// What a timer has flown from there on, the same way.
+static std::string flown(Timer& t, unsigned fromRound, unsigned toRound) {
+    std::string r;
+    for (unsigned i = fromRound; i < toRound; ++i)
+        for (uint32_t ms = t.rounds[i].startMs; ms < t.rounds[i].endMs; ++ms) r += std::to_string(ms) + " ";
+    r += "|";
+    for (unsigned i = fromRound; i < toRound; ++i) r += " " + std::to_string(t.rounds[i].n);
+    return r;
+}
+
+// Laps flown before a loan are not the borrower's to see, nor the next
+// borrower's those of the one before. Its owner has all of them afterwards.
+static void lapsAndLoans() {
+    for (const bool heard : {true, false}) {   // whether the owner's had the laps when it was lent
+        Timer t(7);
+        World w;
+        w.timers = {&t};
+        Set &a = w.add(), &b = w.add(), &c = w.add();
+        CHECK(w.pair(a, t) && w.linked(a, t, 20000));
+        w.run(3000);
+        const auto same = [&](Set& s, unsigned from, unsigned to) {
+            const std::string want = flown(t, from, to);
+            w.run(20000);
+            for (uint32_t end = w.now + 20000; w.now < end && holds(s) != want;) w.run(100);
+            const std::string is = holds(s);
+            CHECK(is == want);
+            if (is != want) printf("  holds %s\n  not   %s\n", is.c_str(), want.c_str());
+        };
+        t.fly(5, w.now), w.run(1000), t.fly(30, w.now);
+        same(a, 0, 2);
+        if (!heard) {
+            w.timers = {};
+            w.run(20000);
+            t.fly(7, w.now);
+            w.timers = {&t};
+            a.sim = true;   // not there
+            w.run(2000);
+        } else {
+            w.run(1000), t.fly(7, w.now);
+            same(a, 0, 3);
+            w.run(62000);
+        }
+        CHECK(w.lend(t, b));
+        a.sim = false;
+        same(b, 3, 3);
+        t.fly(4, w.now), w.run(1000), t.fly(3, w.now);
+        same(b, 3, 5);
+        b.start(w.now);   // it holds nothing any more, and asks for all there is
+        same(b, 3, 5);
+        CHECK(w.lend(t, c));   // straight from one to the other
+        same(c, 5, 5);
+        t.fly(2, w.now);
+        same(c, 5, 6);
+        w.post(a, "do=take");
+        for (uint32_t end = w.now + 60000; w.now < end && t.keeper->lent();) w.step();
+        CHECK(!t.keeper->lent() && w.linked(a, t, 20000));
+        same(a, 0, 6);
+        t.fly(3, w.now);
+        same(a, 0, 7);
+        CHECK(!t.station->dropped());
+    }
+    // A timer that starts again has none from before: what is flown before the
+    // borrower's asks is the borrower's.
+    Timer t(7);
+    World w;
+    w.timers = {&t};
+    Set &a = w.add(), &b = w.add();
+    CHECK(w.pair(a, t) && w.linked(a, t, 20000) && w.lend(t, b));
+    t.start(w.now);
+    t.fly(6, w.now);
+    w.run(20000);
+    CHECK(holds(b) == flown(t, 0, 1));
+}
+
+// Passes its owner has not had count as such after the loan too, with those
+// of the loan: a restart for an update waits for them.
+static void unsentOverALoan() {
+    gate::Station s(gate::kDefaultNet, 5);
+    const auto ack = [&](uint16_t id) {
+        gate::Poll p;
+        p.net = gate::kDefaultNet, p.boot = 5, p.ack = id;
+        s.accept(p);
+    };
+    const auto add = [&](unsigned n) { while (n--) s.addPass(0, 0, 0); };
+    add(5), ack(3);
+    CHECK(s.unsent() == 2);
+    s.serve(true);
+    CHECK(s.unsent() == 0 && s.waiting() == 0);
+    add(4);
+    CHECK(s.unsent() == 4);
+    ack(9);
+    CHECK(s.unsent() == 0);
+    s.serve(false);
+    CHECK(s.unsent() == 6 && s.waiting() == 9);
+    // More than it keeps: the oldest are gone, for the borrower as well.
+    ack(9), s.serve(true), add(gate::Station::kKept + 10);
+    CHECK(s.waiting() == gate::Station::kKept && s.dropped() == 10);
+    s.serve(false);
+    CHECK(s.unsent() == gate::Station::kKept && s.waiting() == gate::Station::kKept);
+}
+
 // A timer out of reach, one that cannot store it, and Cancel.
 static void takingFails() {
     Timer t(7);
@@ -1491,6 +1619,8 @@ int main() {
     loans(0);
     loans(15);
     numbersAfterALoan();
+    lapsAndLoans();
+    unsentOverALoan();
     takingFails();
     several();
     namedAndKept();

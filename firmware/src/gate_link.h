@@ -396,6 +396,10 @@ public:
     uint16_t net() const { return net_; }
     uint16_t boot() const { return boot_; }
 
+    // Another base station from now on. Lent to it: it may have the passes from
+    // here on only. Else it is the owner's again: it may have all still kept,
+    // and those of the loan it has not had.
+    void serve(bool lent);
     // A pass from the timing chain. When kKept passes wait, the oldest goes.
     void addPass(uint8_t seat, uint32_t ms, uint16_t peak);
     // A poll for this network: takes its ack. True if its command is new
@@ -436,6 +440,8 @@ public:
 
 private:
     uint16_t oldest() const { return (uint16_t)(next_ - (full_ ? kKept : next_ - 1u)); }   // id of the oldest in kept_
+    // The oldest one the base station may have.
+    uint16_t given() const { return since_ && (uint16_t)(next_ - from_) < (uint16_t)(next_ - oldest()) ? from_ : oldest(); }
 
     uint16_t net_, boot_;
     uint8_t cmdAck_ = 0;
@@ -451,6 +457,10 @@ private:
     } others_[7];               // sets overheard, and when last
     bool full_ = false;         // every place in kept_ holds a pass
     uint16_t confirmed_ = 0;    // the newest id a base station has confirmed
+    bool since_ = false;        // lent, and passes from before that are still kept: from_ is the first since
+    uint16_t from_ = 0;
+    uint16_t ownerHas_ = 0;     // confirmed_, before the loan
+    bool lent_ = false;
     Pass kept_[kKept];
     // What the last status said that the base acts on, and when it is due.
     struct Said {

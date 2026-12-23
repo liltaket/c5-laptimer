@@ -35,7 +35,7 @@ public:
         virtual void guard(bool) {}        // passes come to the station from another task
     };
     TimerEnd(gate::Station& station, pairing::Keeper& keeper, ota::Device& device, Rest& rest)
-        : station_(station), keeper_(keeper), device_(device), rest_(rest) {}
+        : station_(station), keeper_(keeper), device_(device), rest_(rest), serves_(serves()) {}
 
     struct Heard {
         size_t n = 0;        // what goes back, in out
@@ -52,6 +52,13 @@ private:
     ota::Device& device_;
     Rest& rest_;
     uint16_t seq_ = 0;
+    // Whom the timer follows: 0 its owner or anybody, else a borrower. Laps
+    // from before a loan are not the borrower's. After a start there are none.
+    unsigned serves() const { return keeper_.lent() ? keeper_.made() + 1 : 0; }
+    unsigned serves_;
+    bool lentSince_ = false;   // since the start, at lentMs_
+    uint32_t lentMs_ = 0;
+    void follow(uint32_t nowMs);
     pairing::No against();
     bool execute(const gate::Poll& q, gate::Refusal& why, uint32_t nowMs);
     bool update(const lorapkt::Packet& d, Heard& h, uint8_t (&out)[sx::kMaxPayload], uint32_t nowMs);
