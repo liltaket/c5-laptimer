@@ -100,7 +100,7 @@ void Link::forgetTimer() {
 // All that is known of the timer's start before.
 void Link::forgetStart() {
     olderIn();
-    lastId_ = firstId_ = 0;
+    lastId_ = 0, haveIds_ = false;
     memset(done_, 0, sizeof done_);
     refusedSeen_ = 0;
     slotPages_ = slotsStale_ = 0;
@@ -531,14 +531,14 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
 }
 
 bool Link::olderDue(uint32_t nowMs) const {
-    return olderKept_ && !givesOlder_ && !fromStart_ && !quiet_ && !updating_ && !raceHold() && linkUp(nowMs) &&
+    return olderKept_ && !olderComing() && !fromStart_ && !quiet_ && !updating_ && !raceHold() && linkUp(nowMs) &&
            nowMs - bootAtMs_ >= kOlderAfterMs && (!havePassMs_ || nowMs - lastPassMs_ >= kOlderAfterMs);
 }
 
 void Link::passesFromStart() {
     olderKept_ = olderRead_ = passesFrom1_ = false;
     fromStart_ = true;
-    lastId_ = firstId_ = 0;
+    lastId_ = 0, haveIds_ = false;
     nextN_ = 1;
     shift_ = older_ = 0;
     run_ = random();
@@ -560,16 +560,16 @@ bool Link::busy(uint32_t nowMs) const {
 
 void Link::storePasses(const gate::Reply& r) {
     for (unsigned i = 0; i < r.count; ++i) {
-        int16_t ahead = (int16_t)(r.passes[i].id - lastId_);
-        if (ahead <= 0) continue;   // already held
+        const uint16_t ahead = (uint16_t)(r.passes[i].id - lastId_);
+        if (haveIds_ && (int16_t)ahead <= 0) continue;   // already held
         // A reply starts at the oldest pass not confirmed, so a gap in it is
         // passes the timer dropped while we were away. Not before the first
         // pass from a timer that ran before this base station started: an
         // earlier start of it may have got those.
-        if (ahead > 1 && (lastId_ || passesFrom1_)) ++gaps_, lostPasses_ += (uint32_t)(ahead - 1);
+        if (ahead > 1 && (haveIds_ || passesFrom1_)) ++gaps_, lostPasses_ += ahead - 1u;
         store(r.passes[i]);
         lastId_ = r.passes[i].id;
-        if (!firstId_) firstId_ = lastId_;
+        if (!haveIds_) firstId_ = lastId_, haveIds_ = true;
         lastPassMs_ = latestMs_;
         havePassMs_ = true;
     }
@@ -581,7 +581,7 @@ void Link::store(const gate::Pass& p) {
 }
 
 void Link::followOlder(uint32_t nowMs) {
-    if (!olderComing() || quiet_ || fromStart_ || cmdCount_ || !firstId_) return;
+    if (!olderComing() || quiet_ || fromStart_ || cmdCount_ || !haveIds_) return;
     const uint8_t before[] = {(uint8_t)firstId_, (uint8_t)(firstId_ >> 8)};
     command(gate::kCmdGetOlder, before, sizeof before, nowMs);
 }
@@ -755,6 +755,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         if (r.haveRefused) resting_.set(r.resting);
         givesOlder_ = r.givesOlder;
         olderKept_ = r.olderKept && !olderRead_;
+        if (!olderKept_) olderIn();   // it has no more of them
         turns().told(place_, r.neighbours);
         haveStatus_ = true;
         haveLevels_ = r.haveLevels;
@@ -1045,7 +1046,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     bool up = linkUp(nowMs);
     unsigned lostRecent = 0;
     for (unsigned i = 0; i < lossSeen_; ++i) lostRecent += (lossBits_ >> i) & 1;
-    j.add("{\"via\":\"gate\",\"run\":%lu,\"link\":{\"up\":%s,", (unsigned long)run_, up ? "true" : "false");
+    j.add("{\"via\":\"gate\",\"run\":%lu,\"older_coming\":%s,\"link\":{\"up\":%s,", (unsigned long)run_, olderComing() ? "true" : "false", up ? "true" : "false");
     if (replies_) j.add("\"age\":%lu,", (unsigned long)(nowMs - lastReplyMs_));
     else j.add("\"age\":null,");
     j.add("\"polls\":%lu,\"sent\":%lu,\"replies\":%lu,\"lost\":%lu,\"loss\":%u,\"send_fails\":%lu,"

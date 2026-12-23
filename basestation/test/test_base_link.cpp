@@ -1832,7 +1832,12 @@ static void testOlderPassesLast() {
         while (!b.link.boot()) b.run(1);
         for (unsigned i = 0; i < 100; ++i) now.station.addPass(2, 60000 + i, 900);
         while (!b.link.passCount() || b.link.pass(b.link.passCount())->pass.id != 400) b.run(1);
-        b.timer = &before;   // it answers for ids 45 to 300
+        b.timer = &before;   // it answers for ids 45 to 300, as one that has sent the newest of them
+        gate::Poll start;
+        start.net = gate::kDefaultNet, start.ack = gate::kNewestFirst;
+        before.station.accept(start);
+        start.boot = 77, start.ack = 300;
+        before.station.accept(start);
         b.run(20000);
         const uint32_t n = b.link.passCount();
         CHECK(!b.link.olderComing() && n >= base::kPasses && b.link.pass(n)->pass.id == 400);
@@ -1854,6 +1859,174 @@ static void testOlderPassesLast() {
     CHECK(a.link.passRun() != run && n > 11 && !a.link.olderComing() && a.link.lostPasses() == 0);
     CHECK(a.link.pass(n)->boot == 75 && a.link.pass(n)->pass.id == 1);
     for (uint32_t k = 1; k < n; ++k) CHECK(a.link.pass(k)->boot == 74 && a.link.pass(k)->n == k && a.link.pass(k)->pass.id == 301 - n + k);
+}
+
+static void asksNewestFirst(Timer& t) {   // as a base station that has just started
+    gate::Poll p;
+    p.net = gate::kDefaultNet, p.ack = gate::kNewestFirst;
+    t.station.accept(p);
+}
+
+// What waits for the older passes while they are read, and what does not.
+static void testWhileOlderAreRead() {
+    // A round that the timer starts itself is known as soon as ever.
+    for (uint32_t after : {1500u, 4000u, 9000u}) {
+        Timer t(72);
+        t.state.nowMs = 60000;
+        keepsPasses(t, 50000);
+        Air a(&t, air::kModulation);
+        while (!a.link.olderComing()) a.run(1);
+        a.run(after);
+        CHECK(a.link.olderComing());
+        CHECK(has(a.api("GET", "/api/state", ""), "\"older_coming\":true"));
+        t.session.start(t.state.nowMs, 0);
+        const uint32_t start = t.state.nowMs, at = a.now;
+        auto known = [&] {
+            for (unsigned i = 0; i < a.link.roundCount(); ++i)
+                if (a.link.round(i).startMs == start) return true;
+            return false;
+        };
+        while (!known() && a.now - at < 60000) a.run(1);
+        CHECK(a.now - at < 3000 && a.link.olderComing());
+        a.run(40000);
+        CHECK(has(a.api("GET", "/api/state", ""), "\"older_coming\":false") && a.link.passCount() == base::kPasses);
+    }
+    // A program that comes back waits for those it missed and no longer, a
+    // first one for none. Each comes once and in order, also when the rest
+    // have got their numbers.
+    for (unsigned loss : {0u, 20u})
+        for (int missed : {-1, 0, 7, 12, 40}) {   // -1: the first program
+            Timer t(73);
+            t.state.nowMs = 451000;
+            for (unsigned i = 1; i <= 300; ++i) {
+                t.station.addPass((uint8_t)(i % 8), 100000 + i * 1000, 900);
+                gate::Poll had;
+                had.boot = 73, had.ack = (uint16_t)i;
+                t.station.accept(had);
+            }
+            t.lapRF = 2, t.lapRFFromMs = 380000;
+            Air a(&t, air::kModulation);
+            a.now = 400500;   // 50 s after the last pass, on the timer's clock 50 s ahead
+            a.loss = loss, a.rnd = 7919;
+            bridge::PassFeed feed;
+            bridge::Mark mark;
+            if (missed >= 0) mark.boot = 73, mark.id = (uint16_t)(300 - missed), mark.client = true;
+            feed.resume(mark);
+            feed.connected(a.now);
+            std::vector<uint32_t> made, got;   // when; and which one, by its peak
+            uint32_t slowest = 0;
+            const uint32_t from = a.now;
+            bool read = false;
+            while (a.now - from < 100000) {
+                if ((a.now - from) % 1000 == 500 && a.now - from > 3000 && a.now - from < 80000)
+                    t.station.addPass((uint8_t)(made.size() % 8), t.state.nowMs, (uint16_t)(1000 + made.size())), made.push_back(a.now);
+                a.run(1);
+                read |= a.link.olderComing();
+                feed.feed(a.link, a.now, true, [&](uint8_t, uint32_t, uint16_t peak) {
+                    got.push_back(peak);
+                    if (peak >= 1000 && a.now - made[peak - 1000] > slowest) slowest = a.now - made[peak - 1000];
+                    return true;
+                });
+            }
+            CHECK(read && !a.link.olderComing());
+            // Of those before it, the ones made less than a minute ago: 10.
+            const size_t old = missed < 0 ? 0 : missed < 10 ? missed : 10;
+            CHECK(got.size() == old + made.size());
+            for (size_t i = 0; i < got.size(); ++i) CHECK(got[i] == (i < old ? 900 : 1000 + i - old));
+            printf("a program %s that missed %d, %u%% lost: the longest wait for a new pass %lu ms\n", missed < 0 ? "for the first time" : "back", missed < 0 ? 0 : missed, loss, (unsigned long)slowest);
+            CHECK(slowest < (loss ? 12000u : 2500u));
+        }
+    // Commands from the page go first, also those that come while others wait.
+    {
+        Timer t(72);
+        t.state.nowMs = 60000;
+        keepsPasses(t, 50000);
+        Air a(&t, air::kModulation);   // the reading takes a while
+        while (!a.link.olderComing()) a.run(1);
+        a.run(500);
+        auto change = [&](uint8_t seat) {
+            const uint8_t args[7] = {seat, 1, 0x1A, 0x17, 0x84, 0x03, 255};
+            CHECK(a.link.command(gate::kCmdSetSlot, args, sizeof args, a.now));
+        };
+        for (uint8_t i = 0; i < 3; ++i) change(i);
+        for (uint32_t end = a.now + 5000; t.slotSets < 1 && a.now < end;) a.run(1);
+        change(3);
+        unsigned before = 0;   // questions that went ahead of it
+        for (uint32_t end = a.now + 5000; t.slotSets < 4 && a.now < end;) {
+            const bool on = a.poll.on;
+            a.run(1);
+            lorapkt::Packet p;
+            gate::Poll q;
+            if (!on && a.poll.on && lorapkt::decode(a.poll.data, a.poll.n, p) && gate::decodePoll(p, q)) before += q.cmd == gate::kCmdGetOlder;
+        }
+        CHECK(t.slotSets == 4 && !before && a.link.olderComing());
+        // The timer's update has the air: none are asked for meanwhile.
+        for (uint32_t end = a.now + 20000; a.link.olderRead() < 10 && a.now < end;) a.run(1);
+        a.link.quiet(true);
+        a.run(2000);
+        const unsigned held = a.link.olderRead();
+        a.run(5000);
+        CHECK(a.link.olderComing() && held >= 10 && a.link.olderRead() == held && !a.link.pendingCommands());
+        a.link.quiet(false);
+        a.run(40000);
+        CHECK(!a.link.olderComing() && a.link.passCount() == base::kPasses && inOrder(a.link, 45));
+    }
+    // It takes longer than it would for an older timer: read once all the same.
+    {
+        Timer t(72);
+        t.state.nowMs = 60000;
+        keepsPasses(t, 50000);
+        Air a(&t, air::kModulation);
+        a.loss = 45, a.rnd = 7919;
+        while (!a.link.olderComing()) a.run(1);
+        const uint32_t run = a.link.passRun(), from = a.now;
+        while (a.link.passRun() == run && a.now - from < 600000) a.run(1);
+        CHECK(a.now - from > base::kOlderAfterMs && !a.link.olderComing() && a.link.passCount() == base::kPasses && inOrder(a.link, 45));
+    }
+    // Another timer is chosen meanwhile: nothing of what was half read is left.
+    // Or this one starts again, and another base station has asked it since:
+    // its older ones come when nobody flies.
+    for (bool restarts : {false, true}) {
+        Timer first(74), second(75);
+        first.state.nowMs = 60000;
+        keepsPasses(first, 50000);
+        keepsPasses(second, 50000);
+        Air a(&first);
+        while (!a.link.olderComing()) a.run(1);
+        a.run(1500);
+        CHECK(a.link.olderComing() && a.link.olderRead() > 9);
+        const uint32_t half = a.link.passCount() + a.link.olderRead();
+        if (restarts) asksNewestFirst(second);
+        else a.link.unpair();
+        a.poll.on = a.reply.on = false;
+        a.timer = &second;
+        a.run(20000);
+        CHECK(!a.link.olderComing());
+        if (restarts) {
+            CHECK(a.link.passCount() == half + 5 && a.link.lostPasses() == 295 && a.link.pass(1)->boot == 74);
+            a.run(base::kOlderAfterMs + 20000);
+        }
+        CHECK(!a.link.olderComing() && a.link.passCount() == base::kPasses && inOrder(a.link, 45));
+        for (uint32_t k = 1; k <= base::kPasses; ++k) CHECK(a.link.pass(k)->boot == 75);
+    }
+    // Ids go round after 65,535: 0 is one too, and those over 32,767.
+    for (uint32_t made : {40000u, 65534u, 65540u, 65541u, 65600u}) {
+        Timer t(76);
+        t.state.nowMs = 450000;
+        for (uint32_t i = 1; i <= made; ++i) {
+            t.station.addPass(1, 300000 + i, 900);
+            gate::Poll had;
+            had.boot = 76, had.ack = (uint16_t)i;
+            t.station.accept(had);
+        }
+        Air a(&t);
+        a.run(20000);
+        CHECK(!a.link.olderComing() && a.link.passCount() == base::kPasses && a.link.lostPasses() == 0);
+        t.station.addPass(1, t.state.nowMs, 900);
+        a.run(2000);
+        CHECK(a.link.passCount() == base::kPasses + 1);
+        for (uint32_t k = 0; k < base::kPasses; ++k) CHECK(a.link.pass(base::kPasses + 1 - k) && a.link.pass(base::kPasses + 1 - k)->pass.id == (uint16_t)(made + 1 - k));
+    }
 }
 
 // The same with a timer that sends the oldest first: a new pass comes at once
@@ -2029,6 +2202,7 @@ int main() {
     testBridgeClientBack();
     testBridgeSeatsNotLost();
     testOlderPassesLast();
+    testWhileOlderAreRead();
     testRestartInRace();
     testRefusedNumberSkipped();
     testStartToldWithState();

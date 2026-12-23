@@ -315,8 +315,16 @@ public:
     const StoredPass* pass(uint32_t n) const;
     // After a start of this base station the newest passes come first. While
     // this is true the older ones are read (kCmdGetOlder); then all get new
-    // numbers, in order.
-    bool olderComing() const { return olderKept_ && givesOlder_; }
+    // numbers, in order. Not those of a timer that started while this one ran
+    // and has told another base station since: they would not go in front of
+    // number 1, which is from before that start.
+    bool olderComing() const { return olderKept_ && givesOlder_ && !passesFrom1_; }
+    // Those already read then, in one row with number 1: 0 is the one before
+    // it. Null: not read yet, or fallen out again.
+    const StoredPass* older(unsigned k) const {
+        return k < older_ && nextN_ + k <= kPasses ? &passes_[(0u - k - shift_) % kPasses] : nullptr;
+    }
+    unsigned olderRead() const { return older_; }
     // The timer's seats once all have been read back, else null.
     const gate::Slot* slots() const { return slotPages_ == kAllPages ? slots_ : nullptr; }
     // A time on the timer's clock (a pass's ms) on this clock (nowMs), false
@@ -550,7 +558,8 @@ private:
     uint32_t nextN_ = 1;
     uint32_t shift_ = 0;
     unsigned older_ = 0;       // read before number 1, not numbered yet
-    uint16_t firstId_ = 0;     // the oldest pass id held from boot_, 0 none
+    uint16_t firstId_ = 0;     // the oldest pass id held from boot_; ids go round, so 0 is one too
+    bool haveIds_ = false;     // firstId_ and lastId_ are of passes
     uint32_t run_ = 0;
 };
 

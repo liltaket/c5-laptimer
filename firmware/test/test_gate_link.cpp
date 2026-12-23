@@ -479,8 +479,10 @@ static void testOlderPasses() {
         Poll p = poll(77, ack, 9, kCmdGetOlder);
         p.argLen = 2;
         p.args[0] = (uint8_t)before, p.args[1] = (uint8_t)(before >> 8);
+        st.accept(p);
+        const bool can = st.answers(p, State());
         const Reply r = ask(st, p);
-        CHECK(st.answers(p, State()) == (r.type == lorapkt::kTypeGateOlder));
+        CHECK(can == (r.type == lorapkt::kTypeGateOlder));
         return r;
     };
     Station st(kDefaultNet, 77);
@@ -501,6 +503,8 @@ static void testOlderPasses() {
     // The question waits for the passes that wait.
     r = older(st, 0, 296);
     CHECK(r.type != lorapkt::kTypeGateOlder);
+    // And for the news: a round that began would else be known after them all.
+    CHECK(older(st, 300, 296).type == lorapkt::kTypeGateStatus);
     r = older(st, 300, 296);
     CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 5 && r.passes[0].id == 291 && r.passes[4].id == 295 && r.passes[4].ms == 295);
     st.addPass(3, 1000, 5);
@@ -511,6 +515,18 @@ static void testOlderPasses() {
     CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 3 && r.passes[0].id == 46);
     for (uint16_t none : {46, 45, 1, 0, 303, 60000}) CHECK(older(st, 301, none).type == lorapkt::kTypeGateOlder && !older(st, 301, none).count);
     CHECK(older(st, 301, 302).count == 5);
+    // Those from before a race that no base station has had go along with it.
+    Station had(kDefaultNet, 78);
+    for (unsigned i = 1; i <= 20; ++i) had.addPass(0, i, 5);
+    had.accept(poll(78, 8));
+    const uint32_t raceFrom = 15;
+    for (uint16_t ack : {(uint16_t)0, kNewestFirst}) {
+        had.accept(poll(0, ack), &raceFrom);
+        CHECK(had.waiting() == (ack ? 12 : 13) && had.unsent() == 12);   // of all, from the last one had
+    }
+    had.accept(poll(78, 20));
+    had.accept(poll(0, 0), &raceFrom);
+    CHECK(had.waiting() == 7);   // the race's, and the one before
 }
 
 static void testGps() {

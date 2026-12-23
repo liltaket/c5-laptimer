@@ -706,7 +706,7 @@ bool Station::accept(const Poll& p, const uint32_t* raceFromMs) {
 bool Station::answers(const Poll& p, const State& s) const {
     if (p.cmd == kCmdGetSlots) return s.slotsCurrent;
     if (p.cmd == kCmdGetDetect && !s.detectCurrent) return false;
-    if (p.cmd == kCmdGetOlder) return !waiting();
+    if (p.cmd == kCmdGetOlder) return !waiting() && !statusLeft_;
     return (p.cmd != kCmdGetRace && p.cmd != kCmdGetDetect && p.cmd != kCmdGetFind) || !waiting() || again();
 }
 
@@ -770,7 +770,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
     } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || p.cmd == kCmdGetDetect || p.cmd == kCmdGetFind || statusLeft_))) {
         type = lorapkt::kTypeGatePasses;
         writePasses(first_, waiting());
-    } else if (p.cmd == kCmdGetOlder && p.argLen == 2 && !waiting()) {
+    } else if (p.cmd == kCmdGetOlder && p.argLen == 2 && !waiting() && !statusLeft_) {
         type = lorapkt::kTypeGateOlder;
         const uint16_t before = (uint16_t)(p.args[0] | p.args[1] << 8), held = (uint16_t)(before - oldest());
         // One outside the passes held: it has none before it either.
