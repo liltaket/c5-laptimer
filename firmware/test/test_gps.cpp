@@ -165,8 +165,17 @@ static void ppsClock() {
     CHECK(c.toUtcUs(last + 500010, &u) && u == (utc0 + 5) * kS + 500000);
     // Just before the pulse maps to the previous second.
     CHECK(c.toUtcUs(last - 1000, &u) && u == (utc0 + 5) * kS - 1000);
-    // Too long without a pulse: no mapping.
-    CHECK(!c.toUtcUs(last + nmea::PpsClock::kHoldUs, &u));
+    // Without a pulse it is held, by the drift it had, and less sure as it goes.
+    using nmea::PpsClock;
+    uint32_t error = 0;
+    CHECK(c.toUtcUs(last, &u, &error) && error == 1);
+    CHECK(!c.locked(last + PpsClock::kHoldUs));
+    CHECK(c.toUtcUs(last + PpsClock::kHoldUs, &u, &error) && error == 1);
+    const int64_t quarter = 900 * step;
+    CHECK(c.toUtcUs(last + quarter, &u, &error) && error == 10);
+    CHECK(u - (utc0 + 5 + 900) * kS >= -100 && u - (utc0 + 5 + 900) * kS <= 100);
+    CHECK(c.toUtcUs(last + PpsClock::kKeepUs - 1, &u) && !c.toUtcUs(last + PpsClock::kKeepUs, &u));
+    CHECK(!c.toUtcUs(last - PpsClock::kHoldUs, &u));
 
     // A missed pulse is fine; the UTC second follows.
     c.pulse(last + 2 * step);
@@ -186,9 +195,10 @@ static void ppsClock() {
     c.utcSecond(utc0 + 12, p + 4 * step + 100000);
     CHECK(c.locked(p + 4 * step + 100000));
 
-    // Losing the fix unlocks.
+    // Losing the fix unlocks, and what was locked last is held.
     c.setFix(false);
-    CHECK(!c.toUtcUs(p + 4 * step, &u));
+    CHECK(!c.locked(p + 4 * step));
+    CHECK(c.toUtcUs(p + 4 * step, &u) && u == (utc0 + 12) * kS);
     c.setFix(true);
     CHECK(!c.locked(p + 4 * step));   // needs the next RMC
     // An RMC long after the last pulse does not anchor.

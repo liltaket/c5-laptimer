@@ -156,6 +156,7 @@ portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
 int64_t nextStartUs, nextNoiseUs, nextCheckUs, lastAnswerUs = INT64_MIN / 2;
 int64_t startedUs, retryUs = kRetryFirstUs;   // the last start, and the wait after the next failure
+std::atomic<uint32_t> lastAnswerMs{0};   // the same for the other tasks, 0: never
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
 ota::Device* device;
@@ -521,7 +522,7 @@ void receive() {
         send(out, h.n);
 #endif
         answered = true;
-        if (h.poll) lastAnswerUs = esp_timer_get_time();
+        if (h.poll) lastAnswerUs = esp_timer_get_time(), lastAnswerMs = nowMs() | 1;
         return;   // receiving again after it
     }
 }
@@ -824,6 +825,11 @@ bool keptPass(uint16_t id, gate::Pass* out) {
     if (p) *out = *p;
     portEXIT_CRITICAL(&stationLock);
     return p;
+}
+
+bool heardWithin(uint32_t ms) {
+    const uint32_t at = lastAnswerMs;
+    return at && nowMs() - at + 1 <= ms;   // | 1 may put it a millisecond ahead
 }
 
 bool lent() { return isLent; }

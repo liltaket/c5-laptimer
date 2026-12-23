@@ -60,6 +60,9 @@ public:
     static constexpr int64_t kToleranceUs = 1000;   // a pulse 1 s +-1000 ppm after the last
     static constexpr int64_t kHoldUs = 3 * kSecondUs;   // mapping allowed this long after a pulse
     static constexpr int kMinIntervals = 4;            // before the drift is trusted
+    // Without the pulse, or the fix, the last second that was locked is held.
+    static constexpr int64_t kKeepUs = 20 * 60 * kSecondUs;
+    static constexpr int kKeptPpm = 10;                // how much the drift may have changed meanwhile
 
     void pulse(int64_t timerUs);
     // A valid RMC at a whole second, received at receivedUs.
@@ -69,16 +72,22 @@ public:
     // when the timer runs fast.
     bool ppm(float* out) const;
     bool locked(int64_t timerUs) const;
-    // esp_timer microseconds -> UTC microseconds since 1970, while locked.
-    bool toUtcUs(int64_t timerUs, int64_t* utcUs) const;
+    // esp_timer microseconds -> UTC microseconds since 1970, while locked or
+    // held. errorMs: how far off it may be.
+    bool toUtcUs(int64_t timerUs, int64_t* utcUs, uint32_t* errorMs = nullptr) const;
     int64_t lastPulseUs() const { return lastPulseUs_; }
 
 private:
+    void keep(int64_t timerUs);
+
     bool havePulse_ = false, anchored_ = false, fix_ = false;
     int64_t lastPulseUs_ = 0;
     int intervals_ = 0;          // good intervals in a row
     float ppm_ = 0;
     int64_t anchorUs_ = 0, anchorUtcS_ = 0;
+    bool haveKept_ = false;
+    int64_t keptUs_ = 0, keptUtcS_ = 0;   // the last anchor that was locked
+    float keptPpm_ = 0;
 };
 
 // Bytes from the receiver -> sentences -> state.

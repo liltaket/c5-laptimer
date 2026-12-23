@@ -17,6 +17,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "gps_nap.h"
 #include "gps_nmea.h"
 #include "gps_ubx.h"
 
@@ -29,7 +30,6 @@ constexpr uart_port_t kUart = UART_NUM_1;
 // out a late poll, plus the 128-byte FIFO.
 constexpr int kRxBuffer = 1024;
 
-volatile bool asleepWanted;
 volatile uint32_t pulses;
 volatile int64_t lastPulseUs;
 portMUX_TYPE pulseLock = portMUX_INITIALIZER_UNLOCKED;
@@ -37,6 +37,7 @@ portMUX_TYPE pulseLock = portMUX_INITIALIZER_UNLOCKED;
 struct State {
     nmea::Receiver receiver;
     ubx::Setup setup;
+    Nap nap;
     uint8_t frame[ubx::Setup::kMaxFrame];   // to send; here, not on the peripheral task's small stack
 };
 State* state;             // in LP RAM when it has room: it never feeds DMA
@@ -105,7 +106,7 @@ void begin() {
     state = new (mem) State();
 }
 
-void poll(int64_t nowUs) {
+void poll(int64_t nowUs, plan::Gps want) {
     if (!state) return;
     portENTER_CRITICAL(&pulseLock);
     uint32_t count = pulses;
@@ -117,7 +118,7 @@ void poll(int64_t nowUs) {
     uint8_t buf[64];
     int n;
     while ((n = uart_read_bytes(kUart, buf, sizeof buf, 0)) > 0) rx.feed(buf, (size_t)n, nowUs);
-    if (asleepWanted) state->setup.sleep();
+    if (state->nap.step(nowUs, want, rx.clock().locked(nowUs))) state->setup.sleep();
     else state->setup.wake();
     ubx::Setup::Step step = state->setup.step(nowUs, rx.sentences(), rx.acks(), state->frame, sizeof state->frame);
     if (step.baud) rx.rateChanged();
@@ -135,8 +136,6 @@ void poll(int64_t nowUs) {
     }
 }
 
-void setAsleep(bool asleep) { asleepWanted = asleep; }
-
 void snapshot(hw::Gps& out) {
     out = hw::Gps();
     if (!state) return;
@@ -147,10 +146,10 @@ void snapshot(hw::Gps& out) {
     xSemaphoreGive(lock);
 }
 
-bool toUtcUs(int64_t timerUs, int64_t* utcUs) {
+bool toUtcUs(int64_t timerUs, int64_t* utcUs, uint32_t* errorMs) {
     if (!state) return false;
     xSemaphoreTake(lock, portMAX_DELAY);
-    bool mapped = state->receiver.clock().toUtcUs(timerUs, utcUs);
+    bool mapped = state->receiver.clock().toUtcUs(timerUs, utcUs, errorMs);
     xSemaphoreGive(lock);
     return mapped;
 }

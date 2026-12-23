@@ -6,6 +6,7 @@
 #include <memory>
 #include <new>
 
+#include "power_plan.h"
 #include "wall_time.h"
 
 namespace modejson {
@@ -77,7 +78,10 @@ void item(const Placed& p, const Placed& newer, Dates& dates, const Head* last, 
     int64_t utc = 0, forMs = 0;
     const bool dated = dates.utc(p.r, &utc, &from), ended = newer.at && lasted(dates, p.r, newer.r, &forMs);
     const char* why = p.r.kind == Kind::Mode ? kWhys[(int)n.why] : nullptr;
-    char seat[16] = "", seen[48] = "";
+    char seat[16] = "", seen[48] = "", saving[32] = "";
+    if (p.r.kind == Kind::Battery)
+        snprintf(saving, sizeof saving, ",\"saving\":[%s%s%s]", n.savings & plan::kGps ? "\"gps\"" : "",
+                 (n.savings & plan::kGps) && (n.savings & plan::kCable) ? "," : "", n.savings & plan::kCable ? "\"cable\"" : "");
     if (why && n.why == modes::Why::Signal) snprintf(seat, sizeof seat, ",\"seat\":%u", n.seat);
     if (last) {
         const bool known = last->seen && last->start == p.r.start && last->seenMs >= p.r.ms;
@@ -85,10 +89,10 @@ void item(const Placed& p, const Placed& newer, Dates& dates, const Head* last, 
     }
     snprintf(out, sizeof out,
              "{\"at\":%lu,\"boot\":%u,\"ms\":%lu,\"utc\":%s,\"from\":%s,\"mode\":\"%s\",\"why\":%s%s%s%s,\"for_ms\":%s,"
-             "\"mv\":%s,\"pct\":%s,\"temp_c\":%s,\"charging\":%s%s}",
+             "\"mv\":%s,\"pct\":%s,\"temp_c\":%s,\"charging\":%s%s%s}",
              (unsigned long)p.at, p.r.start, (unsigned long)p.r.ms, number(dated, utc).s, walltime::fromJson(from), kModes[(int)n.mode],
              why ? "\"" : "", why ? why : "null", why ? "\"" : "", seat, number(ended, forMs).s, number(b.mv, b.mv).s,
-             number(b.pct >= 0, b.pct).s, number(b.haveTemp, b.tempC).s, !b.mv ? "null" : b.charging ? "true" : "false", seen);
+             number(b.pct >= 0, b.pct).s, number(b.haveTemp, b.tempC).s, !b.mv ? "null" : b.charging ? "true" : "false", saving, seen);
 }
 
 }  // namespace

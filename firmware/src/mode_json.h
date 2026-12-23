@@ -14,6 +14,8 @@
 //    seat: of a "signal", from 0,
 //    for_ms: until the next item, null if not known,
 //    mv, pct, temp_c, charging: the battery then, null if not known,
+//    saving: of a battery reading, what was in use of "gps" and "cable"
+//    (power_plan.h),
 //    last: true and seen_ms: how long since then the timer is known to have
 //    gone on so, null if not known: of the newest one}
 //   {gap: true}   something is missing between the two beside it

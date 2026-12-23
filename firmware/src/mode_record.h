@@ -7,7 +7,8 @@
 //   Mode      percent (127: not    when the    (mV - 2300) / 10, 0 not  Mode   Why |
 //             known) | charging    mode began  known | (C + 100) << 8,         seat << 5
 //             << 7                             0 there not known
-//   Battery   the same             when        the same                 Mode   0
+//   Battery   the same             when        the same                 Mode   the savings
+//                                                                              in use (plan::savings)
 //
 // A mode goes on until the next Mode record. When a start begins, the one
 // before it ended without a word, unless it was turned off: Unknown says so,
@@ -49,6 +50,7 @@ struct Now {
     Mode mode = Mode::Unknown;   // Unknown: not known at the moment; the one before stands
     Why why = Why::None;
     uint8_t seat = 0;            // of a Signal
+    uint8_t savings = 0;         // in use (power_plan.h), in a Battery alone
     Battery battery;
 };
 

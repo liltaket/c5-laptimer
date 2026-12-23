@@ -148,7 +148,7 @@ bool set(const hw::SavingSettings&) { return true; }
 }
 namespace gps {
 void snapshot(hw::Gps& out) { out = hw::Gps(); }
-bool toUtcUs(int64_t, int64_t*) { return false; }
+bool toUtcUs(int64_t, int64_t*, uint32_t*) { return false; }
 }
 namespace pairesp {
 uint32_t timerId() { return 0x01020304; }
@@ -341,6 +341,16 @@ static void refusals() {
     resting = true;
     CHECK(refusal(gate::kCmdRestart) == Refusal::None);
     CHECK(ask().resting);
+    // For the power plan: a base station is there while it asks.
+    CHECK(lora::heardWithin(60000));
+    const int64_t then = nowUs;
+    nowUs += 59 * 1000000LL;
+    CHECK(lora::heardWithin(60000));
+    nowUs += 2 * 1000000LL;
+    CHECK(!lora::heardWithin(60000));
+    nowUs += 30 * 86400 * 1000000LL;   // half of what the clock's 32 bits hold and more
+    CHECK(!lora::heardWithin(60000));
+    nowUs = then;
     resting = false;
     // The receiver: unknown until the scan runs.
     CHECK(!ask().receiverStopped.known);

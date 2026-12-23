@@ -5,7 +5,6 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "gps.h"
 #include "leds.h"
 #include "mode_log.h"
 #include "power.h"
@@ -37,9 +36,7 @@ void readSource(int64_t nowUs) {
     power::snapshot(p);
     batteryOnly = power::batteryOnly();
     cable = eth::online();
-    const hw::SavingSettings was = settings;
     settings = saving::get();
-    if (resting && settings.gpsSleep != was.gpsSleep) gps::setAsleep(settings.gpsSleep);
     if (p.low != low) {
         low = p.low;
         if (resting) leds::setLights(restLights());
@@ -53,16 +50,14 @@ void enter(int64_t nowUs) {
     sentinel.reset();
     leds::setLights(restLights());
     radio::sleep();
-    if (settings.gpsSleep) gps::setAsleep(true);
-    ESP_LOGW(kTag, "resting: on battery, no cable, nothing for %u min; the scan looks %u times a second%s",
-             settings.restMin, settings.looksPerS, settings.gpsSleep ? ", GPS asleep" : "");
+    ESP_LOGW(kTag, "resting: on battery, no cable, nothing for %u min; the scan looks %u times a second",
+             settings.restMin, settings.looksPerS);
 }
 
 void leave(int64_t nowUs, const char* why, modes::Why by, uint8_t seat = 0) {
     modelog::woke(by, seat);   // before resting says so
     resting = false;
     radio::wake();
-    gps::setAsleep(false);
     leds::setLights(leds::Lights::All);
     ESP_LOGW(kTag, "awake: %s, after %lld s at rest (%lu looks)", why, (long long)((nowUs - sinceUs) / 1000000),
              (unsigned long)looks);

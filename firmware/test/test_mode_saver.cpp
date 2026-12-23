@@ -1,6 +1,7 @@
 // The timer's power modes on flash (src/mode_saver.h), and as /api/modes tells
 // them (src/mode_json.h).
 #include "mode_saver.h"
+#include "power_plan.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -151,12 +152,33 @@ static void codes() {
                 CHECK(b.battery.haveTemp && b.battery.tempC == temp && b.battery.mv <= mv && mv - b.battery.mv < 10);
             }
     Now n;
+    n.why = Why::Signal, n.seat = 7, n.savings = 3;   // a reading has the savings, a change what changed it
+    const Now reading = nowOf(record(Kind::Battery, 1, 1, n)), change = nowOf(record(Kind::Mode, 1, 1, n));
+    CHECK(reading.savings == 3 && reading.why == Why::None && !reading.seat);
+    CHECK(!change.savings && change.why == Why::Signal && change.seat == 7);
+    n = Now();
     CHECK(!nowOf(record(Kind::Mode, 1, 1, n)).battery.haveTemp && !nowOf(record(Kind::Mode, 1, 1, n)).battery.mv);
     n.battery.mv = 100;   // out of range is not "not known"
     CHECK(nowOf(record(Kind::Mode, 1, 1, n)).battery.mv == 2310);
     Record r;   // of a newer timer
     r.kind = Kind::Mode, r.low = 15, r.more = 31;
     CHECK(nowOf(r).mode == Mode::Unknown && nowOf(r).why == Why::None);
+}
+
+// Which savings were in use, with each reading of the battery.
+static void savings() {
+    Timer t;
+    CHECK(t.begin(Why::PowerLost));
+    t.go(Mode::Awake, Why::None, 11 * kMin);
+    t.now.savings = plan::kGps;
+    t.go(Mode::Awake, Why::None, 10 * kMin);
+    t.now.savings = plan::kCable;
+    t.go(Mode::Awake, Why::None, 10 * kMin);
+    t.now.savings = plan::kGps | plan::kCable;
+    t.go(Mode::Awake, Why::None, 10 * kMin);
+    const std::string a = ask(t, 0);
+    for (const char* s : {"\"saving\":[]", "\"saving\":[\"gps\"]", "\"saving\":[\"cable\"]", "\"saving\":[\"gps\",\"cable\"],\"last\":true"}) CHECK(has(a, s));
+    CHECK(has(a, "\"why\":\"start\",\"for_ms\":600000,\"mv\":3800,\"pct\":50,\"temp_c\":null,\"charging\":false}"));
 }
 
 // A day: what changed, when, why, and what the page adds up.
@@ -397,6 +419,7 @@ static void answers() {
 
 int main() {
     codes();
+    savings();
     aDay();
     endings();
     flatBattery();

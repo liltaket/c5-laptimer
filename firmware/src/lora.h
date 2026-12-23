@@ -31,6 +31,8 @@ void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak, uint16_t mhz);
 // it is no longer kept. Any task.
 uint16_t nextPass();
 bool keptPass(uint16_t id, gate::Pass* out);
+// Whether a base station has asked something and been answered since. Any task.
+bool heardWithin(uint32_t ms);
 // Whether somebody borrows the timer (keeper.h). Any task.
 bool lent();
 void snapshot(hw::Lora& out);

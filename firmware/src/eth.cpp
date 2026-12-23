@@ -254,7 +254,9 @@ bool phyOn = true;   // the PHY starts powered (the driver's start)
 
 void phyStep(int64_t now) {
     const bool wasProbe = phyPolicy.probing();
-    const bool want = phyPolicy.step(now, power::batteryOnly() && saving::get().ethOff, linkUp);
+    const plan::Cable look = saving::parts().cable;
+    const int64_t asleepUs = look == plan::Cable::Seldom ? ethpower::kSeldomUs : ethpower::kAsleepUs;
+    const bool want = phyPolicy.step(now, look != plan::Cable::Always, linkUp, asleepUs);
     if (want == phyOn) return;
     if (!setPhyPowered(want)) {
         static int64_t loggedUs = -60000000;   // a failure at most once a minute; tried again every step
@@ -266,11 +268,11 @@ void phyStep(int64_t now) {
     }
     phyOn = want;
     // Into the log: powering down after a link or outside power, and up for
-    // outside power. The looks for a cable (one in every kAsleepUs) only by
-    // count; a cable found shows as the link coming up.
+    // outside power. The looks for a cable only by count; a cable found shows
+    // as the link coming up.
     if (!want && !wasProbe)
         ESP_LOGW(kTag, "on battery with no cable: Ethernet powered down, looks for a cable every %lld s (%lu looks so far)",
-                 (long long)((ethpower::kAsleepUs + ethpower::kProbeUs) / 1000000), (unsigned long)phyPolicy.probes());
+                 (long long)((asleepUs + ethpower::kProbeUs) / 1000000), (unsigned long)phyPolicy.probes());
     else if (want && !phyPolicy.probing())
         ESP_LOGW(kTag, "outside power or the setting off: Ethernet powered up (%lu looks for a cable)", (unsigned long)phyPolicy.probes());
 }
