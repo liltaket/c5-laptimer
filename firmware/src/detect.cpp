@@ -3,16 +3,15 @@
 #include <math.h>
 #include <string.h>
 
+#include "bytes.h"
+
 namespace detect {
 namespace {
 
-constexpr uint8_t kStoredVersion = 2;
+using bytes::get16;
+using bytes::put16;
 
-void put16(uint8_t* p, uint16_t v) {
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-}
-uint16_t get16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+constexpr uint8_t kStoredVersion = 2;
 
 void putSettings(uint8_t* p, const Settings& s) {
     p[0] = s.adapt ? 1 : 0;

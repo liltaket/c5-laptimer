@@ -2,15 +2,16 @@
 
 #include <string.h>
 
+#include "bytes.h"
+
 namespace ota {
 namespace {
 
+using bytes::get32;
+using bytes::put32;
+
 constexpr uint8_t kMagic[4] = {'C', '5', 'U', '1'};
 
-uint32_t u32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-void put32(uint8_t* p, uint32_t v) {
-    for (int i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> (8 * i));
-}
 bool zero(const uint8_t* p, size_t n) {
     for (size_t i = 0; i < n; ++i)
         if (p[i]) return false;
@@ -24,10 +25,10 @@ bool decode(const uint8_t* in, size_t n, Manifest& out) {
     if (n != kManifestBytes || memcmp(in, kMagic, 4) || !zero(in + 5, 3)) return false;
     if (in[4] != (uint8_t)Kind::Full && in[4] != (uint8_t)Kind::Delta) return false;
     out.kind = (Kind)in[4];
-    out.imageSize = u32(in + 8);
-    out.payloadSize = u32(in + 12);
+    out.imageSize = get32(in + 8);
+    out.payloadSize = get32(in + 12);
     memcpy(out.imageHash, in + 16, kHashBytes);
-    out.fromSize = u32(in + 48);
+    out.fromSize = get32(in + 48);
     memcpy(out.fromHash, in + 52, kHashBytes);
     memcpy(out.fromId, in + 84, kIdBytes);
     memcpy(out.id, in + 92, kIdBytes);
