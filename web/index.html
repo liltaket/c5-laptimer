@@ -4497,7 +4497,7 @@ function pageSum(id) {
     case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : resting() ? ", resting" : ""}` : battWords(p).head;
     case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link ? linkQuality(st.link).word : ""; }
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
-    case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : stTest() || tmTest() ? "Test build" : "";
+    case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : listOld() ? "Newer than listed" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return tmr ? `${esc(tmr.name)}.local` : "";
     case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
     default: return "";
@@ -5203,6 +5203,10 @@ const tmEstS = () => {
   return part ? tmBytes(tmPackage()) / PKG_RATE + upTakesS(part.bytes, linkQuality(st?.link).q === 1) : 40;
 };
 const fwHasUpdate = () => stNeeds() || upNewer();
+// Newer than all GitHub lists: a release takes minutes to show there, so the list is old rather than the device wrong.
+const stAhead = () => stTest() && cmpVersion(stn.firmware.version, pub.station.version) > 0;
+const tmAhead = () => tmTest() && cmpVersion(ota.timer.version, pub.version) > 0;
+const listOld = () => stAhead() || tmAhead();
 // While either device updates or the page waits to continue step 2, link blips are expected.
 function updating() {
   return !direct() && (!!ota?.active || !!ota?.resumable || upBusy?.what === "upload" || upBusy?.what === "start" || !!stBusy ||
@@ -5381,7 +5385,7 @@ function upHero() {
     return hero("Both devices", "Update available", "", `${ver} updates both: ${stationFirst() ? "dongle first, then timer" : "timer first, then dongle"}.`);
   }
   if (sn) {
-    const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? "The timer does not answer." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
+    const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? "The timer does not answer." : tmAhead() ? "The timer runs a newer version." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
     return hero("Dongle", "Update available", "", `Only the dongle. ${extra}`);
   }
   if (tn) {
@@ -5394,6 +5398,7 @@ function upHero() {
   if (!o.modem_ok) return hero("Firmware", "Asking…", "wait", "Waiting for the dongle's radio modem.");
   if (stUpToDate() && tmUpToDate()) return hero("Firmware", "Up to date", "good", `Both run the newest version.`);
   if (tmUpToDate() && !ps) return hero("Timer", "Up to date", "good", `Timer runs ${vShort(pub.version)}.`);
+  if (listOld()) return hero("Firmware", "Newer than listed", "wait", "GitHub's list is probably old. The page looks again by itself.");
   if (stTest() || tmTest()) {
     const target = vShort((pub || ps)?.version);
     const who = stTest() && tmTest() ? "Both run" : stTest() ? "Dongle runs" : "Timer runs";
@@ -5417,6 +5422,7 @@ function upFacts() {
     if (fwMismatch()?.who === "station") { stDot = "bad"; stSub = `needs update · ~${upSecs(stEstS())}`; }
     else if (fw.waits) { stDot = "warn"; stSub = "new firmware written"; }
     else if (stNeeds()) { stDot = "warn"; stSub = `→ ${vShort(ps.version)} · ~${upSecs(stEstS())}`; }
+    else if (stAhead()) { stDot = ""; stSub = "newer than listed"; }
     else if (stTest()) { stDot = "warn"; stSub = `build ${build(fw.id)} · unpublished`; }
     else if (stUpToDate()) { stDot = ""; stSub = fw.on_trial ? `keeping in 30 s` : `up to date`; }
     else { stDot = fw.on_trial ? "warn" : ""; stSub = `build ${build(fw.id)}${fw.on_trial ? " · on trial" : ""}`; }
@@ -5431,6 +5437,7 @@ function upFacts() {
     else if (tmNeedsStationFirst() && upNewer()) { tmDot = "warn"; tmSub = "update dongle first"; }
     else if (t.update_mode || t.on_trial && !upEarly()) { tmDot = "warn"; tmSub = `build ${build(t.id)}`; }
     else if (upNewer()) { tmDot = "warn"; tmSub = `→ ${vShort(pub.version)}${partInfo ? ` · ${partInfo}` : ""}`; }
+    else if (tmAhead()) { tmDot = ""; tmSub = "newer than listed"; }
     else if (tmTest()) { tmDot = "warn"; tmSub = `build ${build(t.id)} · unpublished`; }
     else if (tmUpToDate() || upEarly() && t.id === pub?.id) { tmDot = ""; tmSub = `up to date`; }
     else { tmDot = ""; tmSub = `build ${build(t.id)}`; }
@@ -5476,7 +5483,7 @@ function upNotes() {
 }
 function upNotesHead() {
   const t = ota?.timer, fw = stn?.firmware, candidates = [];
-  if (fw && pub?.station && fw.id !== pub.station.id) candidates.push(vShort(fw.version));
+  if (stDiff() && !stAhead()) candidates.push(vShort(fw.version));
   if (t && pub && t.id !== pub.id && upKnown(t.id)) candidates.push(upVersion(t));
   if (candidates.length) {
     candidates.sort(cmpVersion);
@@ -5572,6 +5579,12 @@ function renderUpdate() {
   const getPub = !!(pub && t && t.id !== pub.id && !(o.package?.id === pub.id && tmFits()));
   const canBoth = !!(canSt && pub && tmReady() && t.id !== pub.id);
   const verb = (stTest() || tmTest()) && !fwHasUpdate() ? "Return" : "Update";
+  // What GitHub's version is offered for. The way back from an old list stands among the individual updates only.
+  const back = listOld() && !fwHasUpdate();
+  const offer = canBoth && ((stNeeds() && upNewer()) || (stTest() && tmTest())) ? ["fwboth", `${verb} both to ${vShort(pub.version)}`]
+    : canSt && (stNeeds() || (!upNewer() && stTest()) || tmNeedsStationFirst()) ? ["stget", tmNeedsStationFirst() && upNewer() ? `Update dongle first (${vShort(ps.version)})` : `${stTest() ? "Return" : "Update"} dongle to ${vShort(ps.version)}`]
+    : canTmPub ? [getPub ? "upget" : "upstart", `${tmTest() ? "Return" : "Update"} timer to ${vShort(pub.version)}`] : null;
+  const offerButton = cls => `<button class="btn${cls}" data-act="${offer[0]}" ${held ? "disabled" : ""}><span class="t">${offer[1]}</span></button>`;
   // A chain that stopped goes on with the timer, unless that has its firmware by now or GitHub has another.
   const rest = !active && fwRest && t?.id !== fwRest.timerId && (!pub || pub.id === fwRest.timerId);
   if (upMsg?.held && !held) upMsg = rest ? {text: `Dongle updated to ${fwRest.stationVersion}. The timer is next.`, cls: ""} : null;
@@ -5595,15 +5608,8 @@ function renderUpdate() {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}>Try again</button>`;
   } else if (rest) {
     btns = `<button class="btn dark" data-act="fwgo" ${held || modemOld ? "disabled" : ""}><span class="t">Update timer to ${fwRest.version}</span></button>`;
-  } else if (canBoth && ((stNeeds() && upNewer()) || (stTest() && tmTest()))) {
-    const ver = vShort(pub.version);
-    btns = `<button class="btn dark" data-act="fwboth" ${held ? "disabled" : ""}><span class="t">${verb} both to ${ver}</span></button>`;
-  } else if (canSt && (stNeeds() || (!upNewer() && stTest()) || tmNeedsStationFirst())) {
-    const lbl = tmNeedsStationFirst() && upNewer() ? `Update dongle first (${vShort(ps.version)})` : `${stTest() ? "Return" : "Update"} dongle to ${vShort(ps.version)}`;
-    btns = `<button class="btn dark" data-act="stget" ${held ? "disabled" : ""}><span class="t">${lbl}</span></button>`;
-  } else if (canTmPub) {
-    const act = getPub ? "upget" : "upstart";
-    btns = `<button class="btn dark" data-act="${act}" ${held ? "disabled" : ""}><span class="t">${tmTest() ? "Return" : "Update"} timer to ${vShort(pub.version)}</span></button>`;
+  } else if (offer) {
+    if (!back) btns = offerButton(" dark");
   } else if (pkgFits) {
     btns = `<button class="btn dark" data-act="upstart" ${held ? "disabled" : ""}><span class="t">Update timer to ${vShort(o.package.version)}</span></button>`;
   }
@@ -5612,7 +5618,7 @@ function renderUpdate() {
   }
   morph($("upbtns"), btns);
   // Secondary individual controls folded inside "Individual updates & files" when both are offered together.
-  let mbtns = "";
+  let mbtns = !active && back && offer ? offerButton("") : "";
   if (!active && canBoth) {
     mbtns += `<button class="btn" data-act="stget" ${held ? "disabled" : ""}>Dongle only</button>`;
     mbtns += `<button class="btn" data-act="${getPub ? "upget" : "upstart"}" ${held || tmNeedsStationFirst() ? "disabled" : ""} title="${tmNeedsStationFirst() ? "Update the dongle first" : ""}">Timer only</button>`;
@@ -5696,8 +5702,8 @@ async function askOta() {
 // The update's state from the base station, and GitHub's newest when it is due.
 async function otaRead() {
   if (!stn && !stnBusy) loadStation();
-  // GitHub again each minute while settings are open (sooner while it was out of reach), else each half hour: a release shows up without a reload
-  if (!fwChain && Date.now() - pubAt > (view !== "settings" ? 30 * 60000 : pubWhy === "Could not reach GitHub" ? 10000 : 60000)) lookPublished(false);
+  // GitHub again each minute while settings are open (sooner while it was out of reach), else each half hour, or two minutes with an old list: a release shows up without a reload
+  if (!fwChain && Date.now() - pubAt > (view !== "settings" ? (listOld() ? 2 : 30) * 60000 : pubWhy === "Could not reach GitHub" ? 10000 : 60000)) lookPublished(false);
   try { await askOta(); } catch (e) { otaFailed = true; }
   if (ota?.active) { upSeen = performance.now(); upSawFor = ota.package?.id; }
   if (ota && ota.step !== "done" && ota.step !== "failed") upEndFor = undefined;
@@ -5746,7 +5752,7 @@ async function lookPublished(manual = false) {
     }
     pubChecking = false;
     if (!ok) upMsg = {text: "Could not reach GitHub.", cls: "bad"};
-    else if (!fwHasUpdate() && !fwMismatch()) upMsg = {text: "Checked — up to date.", cls: ""};
+    else if (!fwHasUpdate() && !fwMismatch()) upMsg = {text: listOld() ? "Checked — GitHub's list is still the older one." : "Checked — up to date.", cls: ""};
   }
   tickChain();
   renderUpdate();
