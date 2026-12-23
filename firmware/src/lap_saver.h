@@ -67,12 +67,14 @@ public:
     virtual bool date(Record* out) = 0;
 };
 
-// When a start's date is to be saved: once it is known, and again when it is a
-// better one or was corrected. The last of a start counts.
+// When a start's date is to be saved: once it is known, again when it is a
+// better one or was corrected, and now and then among a start's many records.
+// The last of a start counts.
 class Dates {
 public:
     bool due(uint32_t nowMs, Clock& from, Record* out);
-    void saved(const Record& r) { have_ = true, last_ = r; }
+    void saved(const Record& r) { have_ = true, last_ = r, since_ = 0; }
+    void wrote() { ++since_; }   // any record
     void askAgain() { asked_ = false; }
     void forget() { have_ = asked_ = false; }
 
@@ -80,6 +82,7 @@ private:
     bool have_ = false, asked_ = false;
     Record last_;
     uint32_t askedMs_ = 0;
+    unsigned since_ = 0;   // records after the last date
 };
 
 // Where the saver takes from. Any of them may be asked again.

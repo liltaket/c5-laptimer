@@ -47,7 +47,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
 "$CXX" "${flags[@]}" common/goggles.cpp common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
     ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp test/test_goggles.cpp -o "$out/test_goggles"
-"$CXX" "${flags[@]}" common/lap_copy.cpp ../firmware/src/lap_store.cpp test/test_lap_copy.cpp -o "$out/test_lap_copy"
+"$CXX" "${flags[@]}" "${laps[@]}" ../firmware/src/lap_saver.cpp ../firmware/src/mode_saver.cpp ../firmware/src/wall_time.cpp ../firmware/src/form.cpp test/test_lap_copy.cpp -o "$out/test_lap_copy"
 "$CXX" "${flags[@]}" test/test_erase_ahead.cpp -o "$out/test_erase_ahead"
 "$CXX" "${flags[@]}" common/wifi_policy.cpp test/test_wifi_policy.cpp -o "$out/test_wifi_policy"
 "$CXX" "${flags[@]}" common/usb_stuck.cpp test/test_usb_stuck.cpp -o "$out/test_usb_stuck"

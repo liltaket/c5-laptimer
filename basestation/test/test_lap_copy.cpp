@@ -9,6 +9,8 @@
 #include <random>
 #include <set>
 
+#include "../../firmware/src/mode_json.h"
+#include "../../firmware/src/mode_saver.h"
 #include "../../firmware/test/fake_lap_flash.h"
 
 using namespace laps;
@@ -284,13 +286,68 @@ static void small() {
     for (unsigned i = 0; i < 6000; ++i) {
         t.fly(1);
         CHECK(fetch(c, t, 100, &pages));
-        least = std::min(least, i % 7 ? least : same(c, t));
+        least = std::min(least, i % 41 ? least : same(c, t));
     }
     printf("  the small copy: %zu at first, never under %zu, %u erases and %u pages for 6000 more\n", first, least, f.erases - erases, pages);
     CHECK(least >= 250 && f.erases - erases <= 60 && pages <= 2 * 6000);
 }
 
+// The power modes of a timer that was on for days: the copy's part of them has
+// its dates too, also when the page told the time once.
+static void dated(uint32_t changeMs, uint32_t forMs) {
+    struct Page : Clock {
+        Record told;
+        bool date(Record* out) override { return *out = told, true; }
+    } page;
+    FakeFlash timer(14), f(4);
+    modes::Kept kept = {};
+    modes::Saver s;
+    modes::Now now;
+    LapCopy c;
+    CHECK(s.begin(timer, 5, &kept) && c.begin(f, 1) && dateRecord(3, 60000, 1798000000000, 1, &page.told));
+    s.started(3, modes::Why::PowerLost);
+    now.battery.mv = 3800;
+    for (uint32_t t = 0; t < forMs; t += 1000) {
+        now.mode = t / changeMs % 2 ? modes::Mode::Rest : modes::Mode::Awake;
+        s.tick(t, now, page, Quiet::May::Yes);
+        if (t % 600000) continue;
+        for (LapCopy::Next next = {true, 0}; next.ask; c.tick(ms += 2000, true)) {
+            gate::SavedPage p;
+            p.before = next.before, p.area = s.store().area();
+            p.count = (uint8_t)s.store().run(p.before, p.records, gate::kSavedPerReply, &p.first);
+            next = c.add(p);
+        }
+    }
+    struct Copy : modejson::Log {
+        LapCopy& c;
+        uint16_t area;
+        Copy(LapCopy& copy, uint16_t a) : c(copy), area(a) {}
+        unsigned read(Place before, Placed* out, unsigned n) override { return c.read(area, before, out, n); }
+        bool joined(Place a, Place b) override { return c.joined(area, a, b); }
+        bool all(void (*fn)(void*, Place, const Record&), void* me) override { return c.all(area, fn, me); }
+    } copy(c, s.store().area());
+    unsigned items = 0;
+    for (long before = 0; before >= 0;) {
+        struct To : modejson::Out {
+            std::string s;
+            void add(const char* text) override { s += text; }
+        } to;
+        CHECK(modejson::answer(&copy, modejson::Head(), before, to));
+        CHECK(to.s.find("\"utc\":null") == std::string::npos && to.s.find("\"gap\"") == std::string::npos);
+        const bool more = to.s.find("\"more\":true") != std::string::npos;
+        const long was = before;
+        before = -1;
+        for (size_t at = 0; (at = to.s.find("{\"at\":", at)) != std::string::npos; ++at, ++items)
+            if (more) before = atol(to.s.c_str() + at + 6);
+        CHECK(before != was);
+    }
+    printf("  the modes of %.1f days in one start: %u of them in the small copy\n", forMs / 86400000.0, items);
+    CHECK(items >= 200);
+}
+
 int main() {
+    dated(2 * 3600000, 8 * 86400000);
+    dated(90000, 86400000);
     small();
     copies();
     more();

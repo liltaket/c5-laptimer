@@ -192,6 +192,16 @@ static void dates() {
     t.source = 2, t.utcAtStart += 60000;   // the GPS lost its lock, and somebody else says another time
     run(s, t, 600000);
     CHECK(count(all(s.store()), Kind::Date) == 2);
+    // Again among many passes, the same date, though nobody tells the time any more.
+    const Record was = all(s.store()).back();
+    t.utcAtStart = 0;
+    for (unsigned i = 0; i < 200; ++i) t.fly(), run(s, t, 30000);
+    const auto many = all(s.store());
+    CHECK(count(many, Kind::Date) == 5 && many.size() == 205);
+    for (size_t i = 0, last = 1; i < many.size(); ++i) {
+        CHECK(i - last <= 70 || i < last);
+        if (many[i].kind == Kind::Date && i > 1) CHECK(many[i].more == was.more && !apart(many[i], was) && many[i].ms > was.ms), last = i;
+    }
     Timer u;   // a page's time first, then the GPS's
     u.start = 12, u.source = 1, u.utcAtStart = 1798012345678;
     s.started(12);
@@ -202,7 +212,8 @@ static void dates() {
     u.source = 3;
     run(again, u, 120000);
     const auto v = all(again.store());
-    CHECK(count(v, Kind::Date) == 4 && v[2].more == 1 && v[3].more == 3 && v[3].start == 12);
+    const size_t n = v.size();
+    CHECK(count(v, Kind::Date) == 7 && v[n - 2].more == 1 && v[n - 1].more == 3 && v[n - 1].start == 12);
 }
 
 // A loan's two ends, each start by itself.
