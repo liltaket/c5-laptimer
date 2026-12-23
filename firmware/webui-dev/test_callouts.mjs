@@ -401,8 +401,10 @@ const TESTS = {
   },
   async "a pass flown before the page was opened is not said"() {
     const t = await open("reload");
-    const old = await t.js(`{ const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - performance.now() - 200), n: 0, peak: 0}, age = timerNow() - p.ms; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); age < MAX_AGE_MS ? CALLED.length : "too old to tell" }`);
-    same("said", old, 0);
+    // The clock stands still at a page one second old: how long it took to load does not matter.
+    const said = await t.js(`{ const tick = performance.now, say = age => { const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - age), n: 0, peak: 0}; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); return CALLED.length > 0; };
+      performance.now = () => 1000; try { [say(1200), say(800)] } finally { performance.now = tick; } }`);
+    same("before it was opened, and after", said, [false, true]);
   },
   async "Update both: only the timer's part goes up, and the dongle takes its own image meanwhile"() {
     const u = await updater("both"); await u.mock("station?upload_s=5"); await u.press();
@@ -811,7 +813,7 @@ const TESTS = {
     same("lap 1", await lap(1), ["Take it out: The run starts after it", "With lap 2: 26.00"]); await press(0); same("lap 1 said", await toast(), "Lap 1 taken outUndo"); await both("without the first", [6, 14, 21, 19]); await undo();
     same("the last", await lap(5), ["Start at the next pass: 17.00", "With the lap flown now: It ends at the next pass"]); await press(1); await both("without the last", [20, 6, 14, 21]); await undo();
     same("a real one after it", await lap(4), ["With lap 3: 35.00", "End at the next pass: 23.00"]); await press(1); await both("the real one counts", [20, 6, 14, 23, 17]); await undo(); await both("all again", all);
-    await a.js("prefs.maxLap = 30000; savePrefs(); tickPractice(true)"); same("longer than a lap may be", (await lap(4))[0], "With lap 3: 35.00 is over the maximum: neither counts"); await a.js("closeSheets(); prefs.maxLap = 60000; savePrefs(); tickPractice(true)");
+    await a.js("prefs.maxLap = 30000; savePrefs(); tickPractice(true)"); same("longer than a lap may be", (await lap(4))[0], "With lap 3: 35.00 is over the longest lap: neither counts"); await a.js("closeSheets(); prefs.maxLap = 60000; savePrefs(); tickPractice(true)");
     await lap(5); await a.js("stopSession()"); same("stopped: the lap goes", await a.js(`document.querySelectorAll(".joins button")[1].textContent`), "Take it outThe last lap of the run"); await a.js("closeSheets(); stopSession()");
     await lap(2); await a.js(`location.hash = "#signal"`); await until("another view", () => a.js("view === 'signal'")); same("the menu works there", await a.js(`document.querySelector("header").inert`), false); await a.js("history.back()"); await until("back in Practice", () => a.js("view === 'timing' && !!$('pbody')")); same("without the choice", await a.js(`!!document.querySelector(".joins")`), false);
     // Kept through a stop, a new session that is undone, and a reload.
@@ -1431,12 +1433,13 @@ const TESTS = {
     await press("up"); await until("the other way round", async () => (await way()).timers[1].id === "5D5D5D5D"); await until("drawn", () => t.js("course.timers[1].id === '5D5D5D5D'")); await press("less"); await until("two", () => t.js("course.timers.length === 2"));
     await type("[data-cfar='0']", "60,04"); await until("a length", async () => (await way()).timers[0].m === 60); await until("here too", () => t.js("course.timers[0].m === 60")); await type("[data-cfar='0']", "0,2"); same("not taken", await t.js(`[document.querySelector("[data-cfar='0']").value, $("toast").textContent]`), ["60", "A length is 1 to 5000 m"]);
     await type("[data-cplace='1']", 'Tunnel "1" & 2, the long way'); await until("a name of 20 bytes", async () => (await way()).timers[1].name === "Tunnel '1' + 2, the");
-    await type("[data-cplace='1']", "Tunnel"); await until("Tunnel", () => t.js("course.timers[1].name === 'Tunnel'")); await press("none"); await until("gone", async () => !(await way()).timers.length); await until("said", () => t.js(`/Course removed/.test($("toast").textContent)`)); await t.js(`$("toast").querySelector("button").click()`); await until("back as it was", async () => (await way()).timers[1]?.m === null && (await way()).timers[0].m === 60);
+    await type("[data-cplace='1']", "Tunnel"); await type("[data-cplace='0']", "Gate"); await type("[data-cplace='0']", ""); await until("all three, right after each other", async () => { const T = (await way()).timers; return T[1].name === "Tunnel" && T[0].name === "" && T[0].m === 60; }); await until("Tunnel", () => t.js("course.timers[1].name === 'Tunnel'")); await press("none"); await until("gone", async () => !(await way()).timers.length); await until("said", () => t.js(`/Course removed/.test($("toast").textContent)`)); await t.js(`$("toast").querySelector("button").click()`); await until("back as it was", async () => (await way()).timers[1]?.m === null && (await way()).timers[0].m === 60);
     // Two in the air, one of them named after the first lap: the laps before are theirs too.
     await t.js(`location.hash = ""; document.querySelector("[data-nav=practice]").click()`); await set("air?fly=5732&fly=5806&lap=5"); await until("two boards", () => t.js(`document.querySelectorAll(".stretches .card").length === 2 && document.querySelectorAll(".stretches li").length === 4`), 60000);
     const boards = () => t.js(`[...document.querySelectorAll(".stretches .card")].map(c => [c.querySelector("h2 span").textContent, [...c.querySelectorAll("li b")].map(x => x.textContent), /km.h/.test(c.querySelector("strong").textContent)])`);
     await t.js("{ sit(people()[0].id, 2); savePrefs(); arrange(); drawSplits(); }"); let b = await boards(); same("speed where there is a length, else time", b.map(x => [x[0], x[2]]), [["Start gate to Tunnel", true], ["Tunnel to Start gate", false]]); same("by who flew", b.every(x => x[1].slice().sort().join() === "Anna,No name"), true);
     same("as fast as the dongle says, whole and with how sure", await t.js(`(() => { const top = topSpeed([...splits.laps.values()].filter(l => l.end && l.seat === 2).map(l => l.legs[0])); return [...document.querySelectorAll(".stretches .card:first-child li")].find(e => /Anna/.test(e.textContent)).querySelector("strong").textContent === Math.round(top.mps * 3.6) + " ± " + Math.max(1, Math.round(top.mps_err * 3.6)) + " km/h"; })()`), true);
+    same("in mph for whoever wants it", await t.js(`(() => { const say = () => document.querySelector(".stretches li strong").textContent, was = say(); prefs.mph = true; drawSplits(); const now = say(); prefs.mph = false; drawSplits(); return [/^\\d+ ± \\d+ mph$/.test(now), Math.abs(parseInt(was) / 1.609 - parseInt(now)) < 1, say() === was]; })()`), [true, true, true]);
     same("the tile", await t.js(`[...document.querySelectorAll(".tile .legs")].map(e => [...e.querySelectorAll("small")].map(x => x.textContent).join())`), ["To Tunnel,To Start gate", "To Tunnel,To Start gate"]);
     const last = await t.js(`passId(flown().get(people()[0].id).findLast(x => x.lap))`); await t.js(`openLap("${last}")`); same("a lap's stretches", await t.js(`document.querySelectorAll(".leglist li").length`), 2); await t.js("closeSheets()");
     // A pass taken out here is none there either.
@@ -1454,7 +1457,7 @@ const TESTS = {
     const say = (leg, more = "") => t.js(`{ const l = {seat: slotsNow().findIndex(s => s.mhz === 5732), start: Math.round(timerNow()) - 3000, legs: [{ms: 2000, sure: true, mps: 28.62, mps_sure: true, ...${JSON.stringify(leg)}}]}; window.LAST = ${more || "l"}; announceSpeeds([LAST]); }`), quiet = async () => { await sleep(300); await until("silence", () => t.js("!queue.length && !calling")); return (await t.heard()).join(" + "); };
     await say({}); same("whole km/h, no chime", await quiet(), "Anna, speed 103"); await t.js("LAST.legs[0].mps = 30; announceSpeeds([LAST])"); same("corrected: not again", await quiet(), "Anna, speed 103"); await t.clear();
     await say({mps_sure: false}); await say({}, "{...l, start: l.start - 9000}"); same("unsure, or old", await quiet(), ""); await t.js("prefs.callouts.speed = false"); await say({}); same("off", await quiet(), "");
-    await t.js("prefs.callouts.speed = true; prefs.callouts.name = false"); await say({}); same("without names", await quiet(), "speed 103"); await t.clear(); await t.js("prefs.callouts.name = true");
+    await t.js("prefs.callouts.speed = true; prefs.callouts.name = false"); await say({}); same("without names", await quiet(), "speed 103"); await t.clear(); await t.js("prefs.callouts.name = prefs.mph = true"); await say({}); same("in mph", await quiet(), "Anna, speed 64"); await t.clear();
     await t.js(`{ callout({text: "one"}); announceSpeeds([{seat: LAST.seat, start: LAST.start + 1, legs: LAST.legs}]); callout({text: "two"}); }`); same("a lap goes before", await quiet(), "one + two");
   },
   async "splits: what cannot be told is said, and a record needs company"() {
@@ -1806,6 +1809,7 @@ const TESTS = {
     await Promise.all([a.js(`sit(pilotNamed("Anna").id, 0)`), b.js(`sit(pilotNamed("Bo").id, 1)`), b.js(`renamePerson(pilotNamed("Cia").id, "Cilla")`)]);
     await both("the seats", "Anna,Bo,,,,,,", t => t.js("prefs.seated.map(id => id && nameOf(id)).join()")); await both("the name", "Anna,Bo,Cilla", names);
     await a.js(`sit(pilotNamed("Cilla").id, 0)`); await sleep(1500); await b.js(`sit(pilotNamed("Anna").id, 0)`); await both("the last one", "Anna", t => t.js("nameOf(prefs.seated[0])"));
+    await a.js("prefs.expert = prefs.mph = true; savePrefs()"); await both("the choices too", "true,true", t => t.js("[prefs.expert, prefs.mph].join()")); same("all that is written is read", await a.js("Object.keys(itemsNow()).filter(k => !isMine(k))"), []);
     const got = await fetch(`http://127.0.0.1:${MOCK + mock}/api/kept`).then(r => r.text()); same("nothing secret, and no name twice", [/uid|phrase|key"/i.test(got), got.match(/Anna/g).length], [false, 1]);
   },
   async "kept: an empty dongle, one of a friend's, and one that lost its power"() {
