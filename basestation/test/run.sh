@@ -52,6 +52,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
 "$CXX" "${flags[@]}" common/wifi_policy.cpp test/test_wifi_policy.cpp -o "$out/test_wifi_policy"
 "$CXX" "${flags[@]}" test/test_silent_clients.cpp -o "$out/test_silent_clients"
 "$CXX" "${flags[@]}" common/usb_stuck.cpp test/test_usb_stuck.cpp -o "$out/test_usb_stuck"
+"$CXX" "${flags[@]}" common/kept.cpp test/test_kept.cpp -o "$out/test_kept"
 "$CXX" "${flags[@]}" common/voice_flash.cpp test/test_voice_store.cpp -o "$out/test_voice_store"
 "$CXX" "${flags[@]}" common/elrs_air.cpp common/elrs_follow.cpp test/test_elrs.cpp -o "$out/test_elrs"
 "$CXX" "${flags[@]}" common/sim_mode.cpp common/sim_pad.cpp common/sim_frame.cpp common/sim_talk.cpp common/elrs_air.cpp common/modem_frame.cpp \
@@ -74,6 +75,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
 "$out/test_wifi_policy"
 "$out/test_silent_clients"
 "$out/test_usb_stuck"
+"$out/test_kept"
 "$out/test_voice_store"
 "$out/test_elrs"
 "$out/test_sim"

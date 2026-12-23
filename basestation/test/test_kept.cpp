@@ -239,7 +239,7 @@ void powerCuts() {
         if (done) break;
         ++cuts;
     }
-    CHECK(cuts == 14);   // four saves of two writes, and two blocks erased ahead after three of them
+    CHECK(cuts == 15);   // four saves of two writes, and the seven blocks erased ahead after three of them
 }
 
 void trouble() {

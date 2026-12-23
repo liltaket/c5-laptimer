@@ -51,6 +51,9 @@
 #include <WiFi.h>
 #include <stdarg.h>
 
+#include <memory>
+#include <new>
+
 #include "USB.h"
 #include "bootloader_random.h"
 #include "esp_mac.h"
@@ -61,6 +64,7 @@
 #include "base_link.h"
 #include "goggle_radio.h"
 #include "goggles.h"
+#include "kept.h"
 #include "lap_part.h"
 #include "last_start.h"
 #include "gate_api.h"
@@ -124,6 +128,7 @@ base::Link station;
 base::LapCopy lapCopy;   // of the laps saved on the timers
 base::LapCopy modeCopy;   // and of their power modes
 goggles::Goggles goggleLaps;
+kept::Kept keptItems;
 base::Updater updater(station, ota::kPublicKey);
 Preferences prefs;
 PairStore pairStore;   // never in the log or an answer
@@ -585,8 +590,64 @@ void serveApi() {
     if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
     const char* method = web.method() == HTTP_POST ? "POST" : "GET";
     int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
+    sendTag();
     web.sendHeader("Cache-Control", "no-store");
     web.send(status, "application/json", String(answer).substring(0, len));
+}
+
+// X-Kept: a page that has read another one reads /api/kept again.
+void sendTag() {
+    char tag[kept::kTagLen];
+    {
+        Shared shared;
+        if (!keptItems.works()) return;
+        keptItems.tag(tag);
+    }
+    web.sendHeader("X-Kept", tag);
+}
+
+// /api/kept (common/kept.h). Its texts are too long for `answer`.
+void serveKept() {
+    if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
+    char line[kept::kHeadLen];
+    web.sendHeader("Cache-Control", "no-store");
+    if (web.method() == HTTP_POST) {
+        const String body = web.arg("plain"), store = web.arg("store");
+        int status = 503;
+        {
+            Shared shared;
+            std::unique_ptr<uint8_t[]> work(new (std::nothrow) uint8_t[keptItems.workFor(body.c_str(), body.length())]);
+            if (work) status = keptItems.change(store.c_str(), body.c_str(), body.length(), work.get(), millis(), line);
+            else snprintf(line, sizeof line, "{\"ok\":false,\"error\":\"no memory\"}");
+        }
+        sendTag();
+        return web.send(status, "application/json", line);
+    }
+    String text;
+    bool works, whole = false;
+    {
+        Shared shared;
+        works = keptItems.works();
+        // A line has two tabs, an end and a rev of ten digits at most.
+        if (works && text.reserve(sizeof line + kept::kMax + kept::kItems * 13)) {
+            keptItems.head(line);
+            text.concat(line);
+            text.concat('\n');
+            kept::Kept::Item x;
+            for (size_t at = 0; keptItems.item(&at, &x);) {
+                text.concat(x.key, x.keyLen);
+                text.concat('\t');
+                text.concat((unsigned long)x.rev);
+                text.concat('\t');
+                text.concat(x.value, x.valueLen);
+                text.concat('\n');
+            }
+            whole = true;   // all of it had its room before
+        }
+    }
+    if (!whole) return web.send(503, "application/json", works ? "{\"ok\":false,\"error\":\"no memory\"}" : "{\"ok\":false,\"error\":\"no storage\"}");
+    sendTag();
+    web.send(200, "text/plain; charset=utf-8", text);
 }
 
 void servePage() {
@@ -832,6 +893,7 @@ void radioStep() {
         const bool mayErase = txOwner == Tx::None && !station.busy(now) && !updater.active() && !pairs.active();
         lapCopy.tick(now, mayErase);
         modeCopy.tick(now, mayErase);
+        keptItems.tick(now, mayErase && !simWanted && !station.raceHold(now));   // nor while a round or the sticks would feel it
     }
     char text[80];
     if (station.wall().news(text, sizeof text)) say("# time: %s", text);
@@ -931,10 +993,12 @@ void setup() {
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
     if (!localName::begin()) Serial.printf("# no laptimer.local\n");
     laprfGate::begin(station);
-    if (laps::Flash* part = voiceStore::begin() ? lapPart::area() : nullptr; part && lapCopy.begin(*part, esp_random())) station.keepLaps(lapCopy);
+    const bool voice = voiceStore::begin();
+    if (laps::Flash* part = voice ? lapPart::area() : nullptr; part && lapCopy.begin(*part, esp_random())) station.keepLaps(lapCopy);
     else Serial.printf("# saved laps: no copy here\n");
     if (laps::Flash* part = lapPart::modesArea(); part && modeCopy.begin(*part, esp_random())) station.keepModes(modeCopy);
     else Serial.printf("# power modes: no copy here\n");
+    if (!keptItems.begin(voice ? lapPart::keptArea() : nullptr, esp_random(), esp_random())) Serial.printf("# pilots and settings: no storage\n");
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);
@@ -951,6 +1015,7 @@ void setup() {
     web.on("/api/modes", serveApi);
     web.on("/api/station", serveApi);
     web.on("/api/goggles", serveApi);
+    web.on("/api/kept", serveKept);
     web.on("/api/pair", serveApi);
     web.on("/api/sim", serveApi);
     voiceStore::registerHandlers(web);

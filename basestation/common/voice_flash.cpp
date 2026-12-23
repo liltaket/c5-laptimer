@@ -30,8 +30,6 @@ constexpr SlotSpec kSlots[kSlotCount] = {
     {kPilotsOffset + 3 * kPilotMaxSize, kPilotMaxSize, "audio/mpeg", true},
     {kPilotsOffset + 4 * kPilotMaxSize, kPilotMaxSize, "audio/mpeg", true},
     {kPilotsOffset + 5 * kPilotMaxSize, kPilotMaxSize, "audio/mpeg", true},
-    {kPilotsOffset + 6 * kPilotMaxSize, kPilotMaxSize, "audio/mpeg", true},
-    {kPilotsOffset + 7 * kPilotMaxSize, kPilotMaxSize, "audio/mpeg", true},
 };
 
 size_t slotIndex(Slot slot) { return static_cast<size_t>(slot); }
@@ -130,6 +128,7 @@ bool Store::begin(Backend* backend) {
             if (h.entries[i].size > kSlots[i].maxSize || h.entries[i].type[23] != '\0') dropped = true;
             else entries_[i] = h.entries[i];
         }
+        for (size_t i = kSlotCount; i < kSlotCount + kGivenUp; ++i) dropped = dropped || h.entries[i].size;
         // A pack from when it had more room: both its parts go, the pilots' clips stay.
         // Written at once, as the laps are about to overwrite its end.
         if (h.entries[slotIndex(Slot::PackMp3)].size > kPackMp3MaxSize) entries_[slotIndex(Slot::PackJson)] = Entry{};
