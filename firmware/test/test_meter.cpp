@@ -44,6 +44,27 @@ static std::vector<uint32_t> tone(int n, double rfHz, double amp, double noise, 
     return w;
 }
 
+// The band power as meter.h describes it.
+static double formula(const std::vector<uint32_t>& w) {
+    const double pi = 3.141592653589793;
+    const int n = (int)w.size(), len = mp::kBlock;
+    double meanI = 0, meanQ = 0, sum = 0;
+    for (uint32_t x : w) meanI += mp::wordI(x) / (double)n, meanQ += mp::wordQ(x) / (double)n;
+    for (int b = 0; b < n; b += len) {
+        double re = 0, im = 0, all = 0;
+        for (int k = 0; k < len; ++k) {
+            const double win = 0.5 - 0.5 * cos(2 * pi * (k + 0.5) / len);
+            const double turn = -2 * pi * mp::kSpectrumSign * (double)mp::kOffsetHz * k / mp::kSampleRateHz;
+            const double i = mp::wordI(w[b + k]) - meanI, q = mp::wordQ(w[b + k]) - meanQ;
+            re += win * (i * cos(turn) - q * sin(turn));
+            im += win * (i * sin(turn) + q * cos(turn));
+            all += win;
+        }
+        sum += (re * re + im * im) / (all * all) * len / n;
+    }
+    return 10 * log10(sum);
+}
+
 static float measure(const mp::BandMeter& m, const std::vector<uint32_t>& w, int gain, mp::MeterResult* out = nullptr) {
     mp::MeterResult r;
     m.measure(w.data(), gain, r);
@@ -59,8 +80,8 @@ int main() {
     CHECK(mp::wordI(w) == -1 && mp::wordQ(w) == -2 && mp::wordGain(w) == 89);
 
     mp::BandMeter m;
-    CHECK(!m.configure(100, 10000000));   // not a multiple of 8
-    CHECK(m.configure(2048, 10000000));
+    CHECK(!m.configure(100));   // not a multiple of 8
+    CHECK(m.configure(2048));
 
     // In-band tone of amplitude A reads A^2.
     float db = measure(m, tone(2048, 10e6, 100, 0, 30), 30);
@@ -89,11 +110,11 @@ int main() {
 
     // White noise, sigma 1 on I and Q: band power = 2 * sum(w^2) / sum(w)^2
     // = 2 * 3 / 16 for the half-sample Hann (L = 8), -4.26 dB.
-    CHECK(m.configure(8192, 10000000));
+    CHECK(m.configure(8192));
     db = measure(m, tone(8192, 10e6, 0, 4, 30, 7), 30);
     printf("noise sigma 4: %.2f dB (want %.2f)\n", db, 10 * log10(2 * 16 * 3.0 / 16));
     CHECK(fabs(db - 10 * log10(2 * 16 * 3.0 / 16)) < 0.3);
-    CHECK(m.configure(2048, 10000000));
+    CHECK(m.configure(2048));
 
     // Clip and gain-field counts.
     std::vector<uint32_t> t = tone(2048, 10e6, 600, 0, 30);
@@ -119,40 +140,19 @@ int main() {
     for (int i = 0; i < 1000; ++i) v = pf.push(i % 2 ? 10 : 10, 0.3f);
     CHECK(fabs(v - 10) < 0.01f);
 
-    // power() gives exactly measure()'s dB: tones, noise, DC, clipping, the
-    // scan's n=256 and the scanner's 2048, both offsets (the block-periodic
-    // path) and 7 MHz (the general path).
+    // Against the formula itself, in doubles: tones, noise, DC and clipping.
     {
-        int mismatch = 0, cases = 0;
-        for (int n : {256, 2048})
-            for (int off : {10000000, -10000000, 7000000})
-                for (unsigned seed = 1; seed <= 6; ++seed) {
-                    mp::BandMeter m;
-                    CHECK(m.configure(n, off));
-                    double amp = seed * 90.0, rf = off + (seed % 3) * 2e6;
-                    auto w = tone(n, rf, amp, 3.0 * seed, 30, seed, seed * 1.5, -2.0 * seed);
-                    mp::MeterResult r;
-                    m.measure(w.data(), -1, r);
-                    ++cases;
-                    if (m.power(w.data()) != r.db) ++mismatch;
-                }
-        printf("power() vs measure(): %d of %d differ\n", mismatch, cases);
-        CHECK(cases == 36 && mismatch == 0);
-    }
-
-    // At the 10 MHz offset only one block of coefficients is kept: the
-    // scanner's n=2048 meter needs 2 KB of heap, not 12 KB. Other offsets
-    // keep the full tables.
-    {
-        mp::BandMeter m;
-        CHECK(m.heapBytes() == 0);
-        CHECK(m.configure(2048, 10000000));
-        printf("n=2048 tables: %u bytes at 10 MHz\n", (unsigned)m.heapBytes());
-        CHECK(m.heapBytes() == 32 + 8 + 2048);
-        CHECK(m.configure(256, 10000000));
-        CHECK(m.heapBytes() == 32 + 8 + 256);
-        CHECK(m.configure(2048, 7000000));
-        CHECK(m.heapBytes() == 8192 + 2048 + 2048);
+        double worst = 0;
+        for (int n : {64, 256, 2048}) {
+            mp::BandMeter one;
+            CHECK(one.configure(n));
+            for (unsigned seed = 1; seed <= 8; ++seed) {
+                const auto w = tone(n, 10e6 + (seed % 3) * 2e6, seed * 90.0, 3.0 * seed, 30, seed, seed * 1.5, -2.0 * seed);
+                worst = fmax(worst, fabs(one.power(w.data()) - formula(w)));
+            }
+        }
+        printf("power() against the formula: at most %.4f dB apart\n", worst);
+        CHECK(worst < 0.01);
     }
 
     printf("%d checks, %d failed\n", checks, fails);
