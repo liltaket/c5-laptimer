@@ -23,12 +23,15 @@ const midnight = () => worker.scheduled(createScheduledController(), env);
 const listed = () => runInDurableObject(env.COUNT.getByName("all"), (_, s) => s.storage.sql.exec("SELECT o FROM there").toArray().map(r => r.o as string));
 
 describe("a link", () => {
-  it("ends three hours after it was last heard, and is deleted a week later", async () => {
-    const l = await open(), f = await Friend.at(l.id); pass(IDLE_MAX / 2); const heard = Date.now(); expect(await push(l, 1, { set: set(), put: [lap(1)] })).toBe(200);
+  it("ends three hours after the timer was last read, and is deleted a week later", async () => {
+    const l = await open(); pass(IDLE_MAX / 2); const heard = Date.now(); expect(await push(l, 1, { set: set(), put: [lap(1)] })).toBe(200); const f = await Friend.at(l.id);
     expect(await ring(link(l.id))).toBe(START + IDLE_MAX); expect(f.closed).toBeNull();   // heard since: it goes on, and rings again
     expect(await ring(link(l.id))).toBe(heard + IDLE_MAX); await vi.waitFor(() => expect(f.closed).toBe(4410));
     expect((await Friend.at(l.id)).laps.size).toBe(1); expect(await push(l, 2)).toBe(410);
     expect(await ring(link(l.id))).toBe(heard + IDLE_MAX + KEEP); expect(await empty(link(l.id))).toBe(true); expect(await listed()).not.toContain(link(l.id).id.toString());
+  });
+  it("ends though the pilot's page goes on calling, when it no longer reads the timer", async () => {
+    const l = await open(); let n = 0; while (Date.now() < START + IDLE_MAX) { expect(await push(l, ++n, { age: Date.now() - START })).toBe(200); pass(20 * 60_000); } expect(await push(l, ++n, { age: Date.now() - START })).toBe(410);
   });
   it("ends twelve hours after it was opened, however much it is used", async () => {
     const l = await open(); let n = 0; while (Date.now() < START + LIVE_MAX - 3_600_000) { pass(3_600_000); expect(await push(l, ++n)).toBe(200); }

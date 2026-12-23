@@ -75,9 +75,10 @@ The view, times in ms on the timer's own clock:
 |---|---|
 | `s` | the session. Another one is shown instead of the last; its laps stay. |
 | `boot`, `now` | the timer's start, and its clock now |
+| `age` | how long ago the timer said so. Friends see "No signal" when it is more than 2.5 minutes. |
 | `kind`, `max` | `practice` or `race`; a lap longer than `max` is none, so the running clock stops there |
 | `pilots` | `{k, name, ch, c}`: a key, the name, the channel, the colour 0–7 |
-| `rounds` | `{k, n, final, by, laps, mins, heat, start, end, who}`, empty in practice; `end` is null while it runs |
+| `rounds` | `{k, n, final, by, laps, mins, heat, start, end, who}`, empty in practice; `end` is null while it runs. The latest 100 go up. |
 | `laps` | `{id, p, ms, at, r}`: an id that never changes, the pilot's key, the lap, when it ended, the round's key |
 | `holes` | `[[from, to], …]` where the page may lack passes: a lap that touches one is neither changed nor taken out |
 
@@ -112,7 +113,7 @@ The page sends JSON as `text/plain`, so the browser does not ask first with a se
 | Request | |
 |---|---|
 | `POST /api/links` `{v: 1}` | 201 `{id, key, url, qr, ends, gone}` |
-| `POST /api/links/:id` `{v, key, n, tag, now, set, put, del, end}` | 200 `{n, ends, watching}` |
+| `POST /api/links/:id` `{v, key, n, tag, now, age, set, put, del, end}` | 200 `{n, ends, watching}` |
 | `POST /api/links/:id/erase` `{v, key}` | 200 |
 | `GET /api/links/:id/live` | WebSocket: all there is, then what is new. A friend can only listen. |
 
@@ -153,8 +154,9 @@ Batches are numbered. One that is sent again is answered again and counts once; 
 - For 60 days, that a session or a pilot was deleted from it, the pilot as a code. Another computer may still have the laps:
   those flown before the deletion are refused.
 
-Nothing before the pilot shares or keeps. A link ends when the pilot ends it, 3 hours after the page was last heard, or 12 hours after
+Nothing before the pilot shares or keeps. A link ends when the pilot ends it, 3 hours after the timer was last read, or 12 hours after
 it was opened. Seven days later all of it is deleted; the pilot can delete it at once.
+Gone from the site at once. Cloudflare's own backups last up to 30 days, also those of the codes above.
 
 Age is looked at with every request for a link or a history, by its own alarm, and once a day (`crons`) for those nobody
 visits whose alarm was lost. One that could not be deleted is tried again an hour later. No accounts, cookies or statistics.

@@ -13,7 +13,7 @@ export const VIEWERS_MAX = 50;            // at the same time
 export const SESSION_LAPS = 2000;         // of one pilot in one session: one row
 
 export const LIVE_MAX = 12 * HOUR;        // a link ends this long after it was opened,
-export const IDLE_MAX = 3 * HOUR;         // or this long after the pilot's page was last heard
+export const IDLE_MAX = 3 * HOUR;         // or this long after the timer was last read
 export const KEEP = 7 * DAY;              // an ended link can still be read, then everything is deleted
 export const VIEWER_SILENT = 2 * MIN;     // a viewer that has not pinged for so long has left
 

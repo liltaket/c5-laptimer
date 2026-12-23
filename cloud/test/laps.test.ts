@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, daysOf, lapList, namesIn, packHash, packStats, readPack, standing, verdict } from "../site/laps.js";
+import { clock, daysOf, lapList, namesIn, packHash, packStats, readPack, standing, statusOf, verdict } from "../site/laps.js";
 import type { Lap, Round, Session } from "../worker/wire";
 
 const pilots = [{ k: "a", name: "A", ch: "R1", c: 0 }, { k: "b", name: "B", ch: "R2", c: 1 }, { k: "c", name: "C", ch: "R4", c: 3 }];
@@ -48,5 +48,13 @@ describe("a history's days", () => {
     expect(daysOf(past, "ada").map(d => [d.date, d.track, d.place, d.s, d.laps, d.runs.length, d.best])).toEqual([
       ["2026-06-03", "home", 2, ["e"], [12000], 1, 12000], ["2026-06-02", "club", 1, ["c"], [20000], 1, 20000], ["2026-06-02", "home", 1, ["b", "d"], [13000, 12500, 12900, 11000], 3, 11000]]);
     expect(namesIn(past)).toEqual(["Ada", "Nils"]);
+  });
+});
+
+describe("what a friend is told about the link", () => {
+  const got = { ended: null, seen: 1_000_000 };
+  it("is live only while the timer is read", () => {
+    expect(statusOf(got, "on", 1_060_000)).toEqual(["live", "Live"]); expect(statusOf(got, "on", 1_151_000)).toEqual(["warn", "No signal since", 1_000_000]);
+    expect(statusOf({ ...got, ended: 5 }, "on", 1_060_000)).toEqual(["", "Ended", 5]); expect(statusOf(got, "lost", 1_060_000)[1]).toBe("Reconnecting"); expect(statusOf(got, "gone", 1_060_000)[1]).toBe("Ended"); expect(statusOf(got, "full", 1_060_000)[1]).toBe("Full");
   });
 });

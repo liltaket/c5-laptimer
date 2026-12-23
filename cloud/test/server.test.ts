@@ -4,7 +4,7 @@ import jsQR from "jsqr";
 import { describe, expect, it, vi } from "vitest";
 import { qrPath } from "../page/share.js";
 import worker from "../worker/index";
-import { BATCHES_MAX, BATCH_LAPS, LAPS_MAX, SESSIONS_MAX, VIEWERS_MAX } from "../worker/limits";
+import { BATCHES_MAX, BATCH_LAPS, LAPS_MAX, SESSIONS_MAX, VIEWERS_MAX, VIEWER_SILENT } from "../worker/limits";
 import { cleanText } from "../worker/wire";
 import { at, batch, call, Friend, lap, newCaller, open, post, set, T0 } from "./tools";
 
@@ -68,6 +68,20 @@ describe("a live link", () => {
     f.ws.send("ping");
     await vi.waitFor(() => expect(pong).toHaveBeenCalled());
     expect(f.closed).toBeNull();
+  });
+});
+
+describe("the timer", () => {
+  it("was last read when the pilot's page says so, not when the page last called", async () => {
+    const l = await open(), f = await Friend.at(l.id), from = Date.now(), seen = () => { const m = f.news.at(-1)!; return m.t === "end" ? 0 : m.seen - from; };
+    await push(l, 1, { age: 0 }); await vi.waitFor(() => expect(f.news.length).toBe(2)); const read = seen(); expect(read).toBeGreaterThanOrEqual(0);
+    await scheduler.wait(20); await push(l, 2, { age: 600_000 }); await push(l, 3, { age: undefined }); await vi.waitFor(() => expect(f.news.length).toBe(4)); expect(seen()).toBe(read);
+    await push(l, 4, { age: 5 }); await vi.waitFor(() => expect(f.news.length).toBe(5)); expect(seen()).toBeGreaterThan(read);
+    expect((await push(l, 5, { age: -1 })).status).toBe(400);
+  });
+  it("counts only friends who are still there", async () => {
+    const l = await open(); await Friend.at(l.id); await Friend.at(l.id); expect((await push(l, 1)).body.watching).toBe(2);
+    await runInDurableObject(env.LINKS.getByName(l.id), (_, s) => { s.getWebSockets()[0]!.serializeAttachment({ at: Date.now() - VIEWER_SILENT - 1000 }); }); expect((await push(l, 2)).body.watching).toBe(1);
   });
 });
 
@@ -161,6 +175,10 @@ describe("limits", () => {
     expect((await push(l, BATCHES_MAX + 1)).status).toBe(413);
   });
 
+  it("one address connects so many times a minute", async () => {
+    const ip = newCaller(), got: number[] = []; for (let i = 0; i < 80; i++) { const r = await call(`/api/links/${"A".repeat(22)}/live`, { headers: { Upgrade: "websocket" } }, ip); got.push(r.status); r.webSocket?.accept(); }
+    expect(got.filter(s => s === 101).length).toBeLessThanOrEqual(61); expect(got.at(-1)).toBe(429); expect((await Friend.at("A".repeat(22))).closed).toBe(4404);   // another address
+  });
   it("so many friends at once; one who left without a word gives up the place", async () => {
     const l = await open(), all = await Promise.all(Array.from({ length: VIEWERS_MAX }, () => Friend.at(l.id)));
     expect((await Friend.at(l.id)).closed).toBe(4429);
@@ -195,6 +213,15 @@ describe("what comes from outside", () => {
     expect((await call("/api/links", { method: "OPTIONS" })).status).toBe(204);
     expect((await call("/api/links")).status).toBe(405);
     expect((await call("/api/else", { method: "POST" })).status).toBe(404);
+  });
+
+  it("the pages run nothing from elsewhere and tell nobody where they were opened", async () => {
+    for (const [path, status] of [["/", 200], ["/l", 200], ["/r", 200], ["/h", 200], ["/live.js", 200], ["/nothing", 404]] as const) {
+      const r = await call(path), h = (k: string) => r.headers.get(k); expect([path, r.status]).toEqual([path, status]); await r.arrayBuffer();
+      expect(h("Referrer-Policy")).toBe("no-referrer"); expect(h("X-Content-Type-Options")).toBe("nosniff");
+      const csp = Object.fromEntries((h("Content-Security-Policy") ?? "").split(";").map(x => { const [k, ...v] = x.trim().split(" "); return [k, v.join(" ")]; }));
+      expect(csp).toMatchObject({ "default-src": "'none'", "script-src": "'self'", "connect-src": "'self'", "base-uri": "'none'", "form-action": "'none'", "frame-ancestors": "'none'" });
+    }
   });
 
   it("draws a QR code that reads as the link", async () => {

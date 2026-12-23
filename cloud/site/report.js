@@ -88,7 +88,7 @@ function draw() {
     const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   };
   const facts = [["Laps", String(s.n)], ["Average", sec(s.avg)], ["Varies", within(s.even)], ["Time lost", (s.lostAll / 1000).toFixed(2)]].map(([t, v]) => el("span", "", t, el("b", "", v)));
-  const left = el("section", "", el("div", "who", ...(p.ch ? [chip] : []), p.name, el("time", "", day(p.at))), el("b", "big", sec(s.best)), el("span", "cap", "Best lap"), el("div", "facts", ...facts), share);
+  const left = el("section", "", el("div", "who", ...(p.ch ? [chip] : []), el("b", "", p.name), el("time", "", day(p.at))), el("b", "big", sec(s.best)), el("span", "cap", "Best lap"), el("div", "facts", ...facts), share);
   const all = el("details", "all", el("summary", "", "Every lap"), el("ol", "laps", ...p.laps.map((ms, i) => el("li", i === s.bestAt ? "best" : "", el("span", "", `Lap ${i + 1}`), el("em", "", i === s.bestAt ? "best" : plus(s.lost[i])), el("b", "", sec(ms))))));
   const plot = el("div");
   const right = el("section", "", el("div", "card", el("h2", "", "Time lost to your best lap"), el("p", "", s.lost[s.worst] ? `Lap ${s.worst + 1} cost the most.` : ""), plot), all);

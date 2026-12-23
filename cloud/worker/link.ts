@@ -6,7 +6,8 @@ import { type Batch, CLOSE, type News, type Session } from "./wire";
 /** What a link knows about itself, in one row: written with every request from the pilot's page. */
 interface Head {
   key: ArrayBuffer;       // SHA-256 of the key that may write
-  opened: number; seen: number; ended: number | null;
+  opened: number; ended: number | null;
+  seen: number;           // when the pilot's page last read the timer
   n: number; tag: string; // the last batch taken
   off: number | null;     // the server's clock minus the clock of the laps
   s: string;              // the session shown now
@@ -65,17 +66,19 @@ export class Link extends Kept<Head> {
       if (h.laps > LAPS_MAX) throw new Full();
     }); } catch (e) { if (!(e instanceof Full)) throw e; this.settle(); return no(413, "full"); }
 
+    this.dropSilent();
     // The way here takes time, never less than none: the smallest difference seen is the truest. A jump is another clock.
     const off = now - b.now;
     if (h.off === null || off < h.off || off > h.off + 5000) h.off = off;
     const moved = b.set !== null && b.set.s !== h.s;
     if (b.set) h.s = b.set.s;
-    Object.assign(h, { seen: now, n: b.n, tag: b.tag });
+    if (b.age !== null) h.seen = Math.max(h.seen, now - b.age);
+    h.n = b.n; h.tag = b.tag;
     if (b.end) h.ended = now;
     this.keep(h);
 
     const put = b.put.filter(l => l.s === h.s), del = b.del.filter(d => d.s === h.s).map(({ id, p }) => ({ id, p }));
-    this.tell(moved ? this.all(h) : { t: "news", now, off: h.off, seen: now, ...(b.set ? { set: b.set } : {}), ...(put.length ? { put } : {}), ...(del.length ? { del } : {}) });
+    this.tell(moved ? this.all(h) : { t: "news", now, off: h.off, seen: h.seen, ...(b.set ? { set: b.set } : {}), ...(put.length ? { put } : {}), ...(del.length ? { del } : {}) });
     if (b.end) await this.close(h);
     return this.taken(h);
   }
@@ -102,7 +105,7 @@ export class Link extends Kept<Head> {
     await this.wake();
   }
 
-  /** A link nobody has sent to for a while, or that is too old, ends; one that ended a week ago is deleted. */
+  /** A link whose timer has not been read for a while, or that is too old, ends; one that ended a week ago is deleted. */
   protected due(h: Head) { return h.ended === null ? Math.min(h.seen + IDLE_MAX, h.opened + LIVE_MAX) : h.ended + KEEP; }
   protected async ripe(h: Head) {
     if (h.ended !== null) return this.forget();

@@ -1,12 +1,12 @@
 // The friends' page: listens to a link and draws its laps. Everything it is sent is text, and is only ever set as text.
 import { el, paint } from "./dom.js";
-import { COLORS, clock, lapList, plus, roundName, roundSay, sec, standing, verdict } from "./laps.js";
+import { COLORS, clock, isQuiet, lapList, plus, roundName, roundSay, sec, standing, statusOf, verdict } from "./laps.js";
 /** @typedef {import("../worker/wire").News} News */
 /** @typedef {import("../worker/wire").Lap} Lap */
 /** @typedef {import("../worker/wire").Session} Session */
 /** @typedef {import("./laps.js").Row} Row */
 
-const PING_MS = 30000, DEAD_MS = 45000, QUIET_MS = 150000;   // the pilot's page is heard at least once a minute
+const PING_MS = 30000, DEAD_MS = 45000;
 const WAITS = [1, 2, 4, 8, 15, 30];
 const main = /** @type {HTMLElement} */ (document.getElementById("main")), status = /** @type {HTMLElement} */ (document.getElementById("status"));
 
@@ -90,10 +90,8 @@ function draw() {
 }
 
 function drawStatus() {
-  const quiet = now() - got.seen > QUIET_MS;
-  const [cls, text] = got.ended ? ["", `Ended ${hhmm(got.ended - ahead)}`] : link === "gone" ? ["", "Ended"] : link === "connecting" ? ["", "Connecting"] : link === "lost" ? ["warn", "Reconnecting"] : link === "full" ? ["warn", "Full"]
-    : quiet ? ["warn", `No signal since ${hhmm(got.seen - ahead)}`] : ["live", "Live"];
-  status.className = `status ${cls}`; put(status.lastElementChild ?? status, text);
+  const [cls, text, at] = statusOf(got, link, now());
+  status.className = `status ${cls}`; put(status.lastElementChild ?? status, at ? `${text} ${hhmm(at - ahead)}` : text);
 }
 
 /** @param {Row} r @param {boolean} back */
@@ -151,7 +149,7 @@ function drawBoard(set, round, rows) {
 /** What moves between two laps: the clocks. */
 function tick() {
   const set = got.set; if (!set || document.hidden) return;
-  const t = now() - got.off, fresh = !got.ended && link !== "gone" && now() - got.seen < QUIET_MS, round = set.kind === "race" ? roundNow() : null;
+  const t = now() - got.off, fresh = !got.ended && link !== "gone" && !isQuiet(got.seen, now()), round = set.kind === "race" ? roundNow() : null;
   const laps = [...got.laps.values()].filter(l => l.r === (round?.k ?? ""));
   main.classList.toggle("old", !fresh && !got.ended);
   const top = main.querySelector(".time"); if (top) {

@@ -61,6 +61,14 @@ export function lapList(own) {
 export const roundName = r => r.final ? "Final" : `Round ${r.n}`;
 export const roundSay = (/** @type {Round} */ r) => `${r.heat ? `Heat ${r.heat}, ` : ""}${r.by === "laps" ? `first to ${r.laps} lap${r.laps > 1 ? "s" : ""}` : `${r.mins} minute${r.mins > 1 ? "s" : ""}`}`.replace(/^./, c => c.toUpperCase());
 
+const QUIET_MS = 150000;   // the pilot's page tells at least once a minute when it last read the timer
+/** Has the timer not been read for a while? @param {number} seen @param {number} now */
+export const isQuiet = (seen, now) => now - seen > QUIET_MS;
+/** What the page says about the link: how it looks, the words, and a time to put after them.
+ * @param {{ended: number|null, seen: number}} got @param {"connecting"|"on"|"lost"|"gone"|"full"} link @param {number} now @returns {["" | "warn" | "live", string, number?]} */
+export const statusOf = (got, link, now) => got.ended ? ["", "Ended", got.ended] : link === "gone" ? ["", "Ended"] : link === "connecting" ? ["", "Connecting"] : link === "lost" ? ["warn", "Reconnecting"] : link === "full" ? ["warn", "Full"]
+  : isQuiet(got.seen, now) ? ["warn", "No signal since", got.seen] : ["live", "Live"];
+
 // ---------- a history ----------
 /** @typedef {import("../worker/wire").Past} Past */
 /** @typedef {{date: string, at: number, track: string, place: number, s: string[], runs: number[][], laps: number[], best: number}} Day */

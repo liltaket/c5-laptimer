@@ -23,7 +23,7 @@ export const lap = (n: number, more = {}) => ({ id: `7.0:${n}`, s: "p7.0", p: "a
 /** Where it is, to take it out. */
 export const at = (l: { id: string; s: string; p: string }) => ({ id: l.id, s: l.s, p: l.p });
 export const set = (more = {}) => ({ s: "p7.0", kind: "practice", max: 60_000, rounds: [], pilots: [{ k: "ada", name: "Ada", ch: "R1", c: 0 }], ...more });
-export const batch = (l: Opened, n: number, more = {}) => ({ v: 1, key: l.key, n, tag: `t${n}`, now: T0 + 1_000_000, put: [], del: [], ...more });
+export const batch = (l: Opened, n: number, more = {}) => ({ v: 1, key: l.key, n, tag: `t${n}`, now: T0 + 1_000_000, age: 0, put: [], del: [], ...more });
 
 /** A friend's phone: what it has been sent, and what it would show after it. */
 export class Friend {

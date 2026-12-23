@@ -5,12 +5,13 @@
 /** @typedef {{id: string, p: string, ms: number, at: number, r?: string}} Lap  `at`: the end of the lap on the timer's clock */
 /** @typedef {{s: string, boot: string|number, now: number, kind: "practice"|"race", max: number, pilots: {k: string, name: string, ch: string, c: number}[],
  *   rounds: {k: string, n: number, final: boolean, by: "laps"|"mins", laps: number, mins: number, heat: string, start: number, end: number|null, who: string[]}[], laps: Lap[],
- *   holes?: [number, number][], track?: {k: string, name: string, place: number}|null}} View  `holes`: from when to when the page may lack passes, on the timer's clock */
+ *   age?: number, holes?: [number, number][], track?: {k: string, name: string, place: number}|null}} View  `holes`: from when to when the page may lack passes, on the timer's clock,
+ *   `age`: how long ago the timer said this (ms) */
 /** @typedef {{step: "off"|"opening"|"live"|"ending"|"ended"|"erasing"|"stopped", waiting: boolean, since: number, left: number, url: string,
  *   qr: {n: number, rows: string[]}|null, ends: number, watching: number, why: string, old: {id: string, gone: number, erasing: boolean}[]}} State
  *   `old`: earlier links the server still has, and until when */
 
-const BATCH = 100, GAP_MS = 1000, LEASE_MS = 15000, LOOK_MS = 5000, TIMEOUT_MS = 10000;
+const BATCH = 100, ROUNDS = 100, GAP_MS = 1000, LEASE_MS = 15000, LOOK_MS = 5000, TIMEOUT_MS = 10000;
 const WAITS = [2, 4, 8, 15, 30];   // s between tries
 
 /** Draws the code from the server: the path of an SVG whose viewBox is `0 0 n n`.
@@ -28,7 +29,7 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
   const fresh = (/** @type {{id: string, key: string, gone: number, erase?: boolean}[]} */ old = []) => ({step: /** @type {State["step"]} */ ("off"), id: "", key: "", url: "", qr: /** @type {State["qr"]} */ (null), ends: 0, gone: 0, n: 0, why: "",
     clock: {boot: /** @type {string|number} */ (""), base: 0}, known: /** @type {Record<string, [string, string, number, number]>} */ ({}), put: /** @type {Record<string, any>} */ ({}),
     del: /** @type {{id: string, s: string, p: string}[]} */ ([]), sets: /** @type {any[]} */ ([]), told: "", out: /** @type {any} */ (null), old});
-  let k = load(), busy = false, soon = false, tries = 0, since = 0, sentAt = -Infinity, watching = 0, timer = 0, heard = /** @type {{timer: number, at: number}|null} */ (null);
+  let k = load(), busy = false, soon = false, tries = 0, since = 0, sentAt = -Infinity, watching = 0, timer = 0, heard = /** @type {{timer: number, at: number, on: number, age: number}|null} */ (null);
   let wish = /** @type {(() => boolean)|null} */ (null);   // what the pilot asked for in this tab; it answers true while it is not done
 
   function load() { try { const x = {...fresh(), ...JSON.parse(read(KEY) || "{}")}; x.old = x.old.filter((/** @type {any} */ o) => o.gone > now()); return x; } catch { return fresh(); } }
@@ -99,8 +100,8 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
       } else if (sends) {
         if (!k.out && (k.sets.length || k.del.length || Object.keys(k.put).length || k.step === "ending" || beat && tick() - sentAt >= beat)) nextBatch();
         if (k.out) {
-          const {n, tag: t, set, put, del, end} = k.out;
-          const {status, data} = await post(`/${k.id}`, {key: k.key, n, tag: t, now: Math.round(heard && k.clock.base ? k.clock.base + heard.timer + tick() - heard.at : now()), set, put, del, end});
+          const {n, tag: t, set, put, del, end} = k.out;   // `tick` may stand still while the computer sleeps: an age is what the clock that says most says
+          const {status, data} = await post(`/${k.id}`, {key: k.key, n, tag: t, now: Math.round(heard && k.clock.base ? k.clock.base + heard.timer + tick() - heard.at : now()), ...(heard ? {age: Math.round(heard.age + Math.max(tick() - heard.at, now() - heard.on))} : {}), set, put, del, end});
           if (k !== me || !holds()) return;   // deleted meanwhile, or another tab goes on: this answer changes nothing
           if (status === 200) { k.n = n; k.out = null; k.ends = data.ends; watching = data.watching; sentAt = tick(); if (end && k.step === "ending") k.step = "ended"; wait = Object.keys(k.put).length >= BATCH ? GAP_MS : gap; }
           else if (status === 409) { k.n = data.n; k.out.n = data.n + 1; wait = 0; }   // another tab has sent meanwhile; a lap that goes up again only takes its own place
@@ -146,9 +147,9 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
       if (!on() || !lease() || !on()) return;
       // The timer's clock starts at 0 with the timer. It is moved to the time of day once for each start, and never again.
       if (k.clock.boot !== v.boot) k.clock = {boot: v.boot, base: Math.round(now() - v.now)};
-      heard = {timer: v.now, at: tick()};
+      heard = {timer: v.now, at: tick(), on: now(), age: v.age ?? 0};
       const t = (/** @type {number} */ ms) => Math.round(ms + k.clock.base), here = new Set(), s = kind === "links" ? v.s : `${v.s}.${Math.round(k.clock.base / 864e5)}`, who = new Set(v.pilots.map(p => p.k));   // a timer's starts are numbered from few numbers: over years it takes the day too
-      const set = {s, kind: v.kind, ...(v.track ? {track: v.track} : {}), max: v.max, pilots: v.pilots, rounds: v.rounds.map(r => ({...r, start: t(r.start), end: r.end == null ? null : t(r.end)}))};
+      const set = {s, kind: v.kind, ...(v.track ? {track: v.track} : {}), max: v.max, pilots: v.pilots, rounds: v.rounds.slice(-ROUNDS).map(r => ({...r, start: t(r.start), end: r.end == null ? null : t(r.end)}))};
       // Where the page lacks passes it cannot tell a lap that was taken out from one it does not see.
       const sure = (/** @type {[string, string, number, number]} */ l) => !(v.holes || []).some(([from, to]) => l[2] < to && l[3] > from);
       const by = (/** @type {[string, string, number, number]} */ l) => l[1].split(" ")[0];

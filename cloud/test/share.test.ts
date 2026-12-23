@@ -15,6 +15,20 @@ describe("the uploader", () => {
     expect(page.state).toMatchObject({ step: "live", waiting: false, left: 0, watching: 1 });
   });
 
+  it("tells how long ago the timer was read", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id), last = () => page.sent.at(-1).age; page.share.sync(view(page, [1])); await page.pass(2000); expect(last()).toBeLessThan(2000);
+    const seen = (f.news.at(-1) as any).seen; await page.pass(10 * MIN); expect(last()).toBeGreaterThan(8 * MIN);   // the page still calls, but has nothing from the timer
+    page.share.sync(view(page, [1], { age: 5 * MIN })); await page.pass(MIN); expect(last()).toBeGreaterThanOrEqual(5 * MIN); expect(last()).toBeLessThan(7 * MIN);   // the base station answers, the timer does not
+    page.time += 30 * MIN; page.share.sync(view(page, [1])); page.skew = 2 * 3_600_000; await page.pass(MIN); expect(last()).toBeGreaterThan(110 * MIN);   // the computer slept, and the clock that ticks slept too
+    expect((f.news.at(-1) as any).seen - seen).toBeLessThan(5000);
+  });
+
+  it("goes on past the 100th round, with the latest", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id), rounds = (n: number) => Array.from({ length: n }, (_, i) => ({ k: `${i + 1}`, n: i + 1, final: false, by: "laps" as const, laps: 3, mins: 9, heat: "", start: 1_000_000 + i, end: null, who: ["ada"] }));
+    for (const n of [100, 101, 140]) { page.share.sync(view(page, [n], { kind: "race", rounds: rounds(n) })); await page.pass(2000); expect(page.state).toMatchObject({ step: "live", left: 0, waiting: false }); }
+    const set = (f.news.at(-1) as any).set; expect([set.rounds.length, set.rounds[0].n, set.rounds.at(-1).n]).toEqual([100, 41, 140]);
+  });
+
   it("keeps laps through ten minutes without coverage, then sends each once and in order", async () => {
     const page = new Page(), id = await page.open(), f = await Friend.at(id);
     page.share.sync(view(page, [1])); await page.pass(2000);
