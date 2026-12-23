@@ -81,7 +81,9 @@ private:
     // The passes so far.
     uint64_t passUs_ = 0;
     Hump humps_[kHeld] = {};   // held back, the oldest first
-    uint32_t nearUs_ = 0;      // how long the readings of the hump under way were within kNearTop of its top
+    // The readings within kNearTop of it: all told, the longest without one
+    // farther down, the one now; and the time between them and since the last.
+    uint32_t nearUs_ = 0, longestUs_ = 0, stayUs_ = 0, gapsUs_ = 0, awayUs_ = 0;
     float under_ = kUnder;
     float level_ = 0;    // up at once, down slowly: rides over the fades
     float low_ = 0;      // the lowest level since the last hump
