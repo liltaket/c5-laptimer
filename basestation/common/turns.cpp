@@ -22,6 +22,12 @@ unsigned Turns::places(uint32_t nowMs) const {
     return n ? n - 1 : 0;
 }
 
+bool Turns::ownBeside(uint16_t net, uint32_t nowMs) const {
+    for (const Place& p : ring_)
+        if (p.own && p.net != net && there(p, nowMs)) return true;
+    return false;
+}
+
 // Sets that a timer of its own hears, and this one does not.
 unsigned Turns::unheard(uint32_t nowMs) const {
     unsigned told = 0, heard = 0;   // its own among them
@@ -30,7 +36,12 @@ unsigned Turns::unheard(uint32_t nowMs) const {
         ++heard;
         if (p.own && p.told + 1u > told) told = p.told + 1u;
     }
-    for (const Left& l : left_) heard += l.net && nowMs - l.ms < kLeftMs;
+    for (const Asked& a : asked_) {
+        if (!a.net || a.khz != khz_ || nowMs - a.ms >= kLeftMs) continue;
+        bool counted = false;
+        for (const Place& p : ring_) counted |= p.net == a.net && there(p, nowMs);
+        heard += !counted;
+    }
     return told > heard ? told - heard : 0;
 }
 
@@ -41,14 +52,7 @@ void Turns::told(uint16_t net, unsigned hears) {
 
 void Turns::forget(uint16_t net) {
     for (Place& p : ring_) {
-        if (!net || p.net != net) continue;
-        if (p.own) {
-            Left* at = &left_[0];
-            for (Left& l : left_)
-                if (!l.net || (at->net && (int32_t)(l.ms - at->ms) < 0)) at = &l;
-            *at = {net, p.askedMs};
-        }
-        p = Place();
+        if (net && p.net == net) p = Place();
     }
 }
 
@@ -56,7 +60,6 @@ void Turns::tune(uint32_t khz, uint32_t nowMs) {
     if (khz == khz_) return;
     khz_ = khz;
     for (Place& p : ring_) p = Place();
-    for (Left& l : left_) l = Left();
     ring_[0].used = true;
     have_ = company_ && nowMs - companyMs_ < kThereMs;
     sinceMs_ = nowMs;
@@ -78,8 +81,6 @@ Turns::Place& Turns::place(uint16_t net, uint32_t nowMs) {
     *at = Place();
     at->net = net;
     at->used = true;
-    for (Left& l : left_)
-        if (l.net == net) l = Left();
     return *at;
 }
 
@@ -127,6 +128,15 @@ void Turns::heard(uint16_t net, bool asks, uint32_t nowMs) {
 
 void Turns::sent(uint16_t net, uint32_t nowMs) {
     polled(net, true, nowMs);
+    Asked* at = &asked_[0];   // its own, or the one from longest ago
+    for (Asked& a : asked_) {
+        if (a.net == net && a.khz == khz_) {
+            at = &a;
+            break;
+        }
+        if (at->net && (!a.net || (int32_t)(a.ms - at->ms) < 0)) at = &a;
+    }
+    *at = {net, khz_, nowMs};
     heardSince_ = false;
     freeMs_ = nowMs;
     extraMs_ = 0;
@@ -144,6 +154,12 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
         p.heardMs = nowMs;
         const unsigned hidden = unheard(nowMs);
         extraMs_ = hidden ? hidden * kUnheardMs + rnd() % kJitterMs : 0;
+        return;
+    }
+    // One that is off or gone while another of its own answers says nothing of
+    // the channel.
+    if (!there(place(net, nowMs), nowMs) && ownBeside(net, nowMs)) {
+        if (!heardSince_) last_ = net, freeMs_ = nowMs, extraMs_ = 0;
         return;
     }
     ++lost_;

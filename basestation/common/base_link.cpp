@@ -494,7 +494,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     const uint32_t gap = resync_ || helloNow_ || taking_                 ? kPollGapMs
                          : lent_.on                                      ? (silent_ ? kSeekGapMs : kLentGapMs)
                          : others && silent_ && silent_ < kAskInTurn     ? kPollGapMs
-                         : !linkUp(nowMs)                                ? (seeking_ ? kSeekGapMs : searchMs_)
+                         : !linkUp(nowMs)                                ? (seeking_ ? kSeekGapMs : silent_ >= kBesideTries && turns().ownBeside(place_, nowMs) ? kBesideGapMs : searchMs_)
                          : busy(nowMs) || cmdCount_                      ? kPollGapMs
                                                                          : kIdleGapMs + others * kCrowdMs;
     if (polls_ && nowMs - endMs_ < gap) return 0;

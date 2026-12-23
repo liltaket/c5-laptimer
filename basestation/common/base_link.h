@@ -110,6 +110,10 @@ constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels, or it is lent and seldom listens here
 constexpr uint32_t kCallGapMs = 130, kCallSpreadMs = 200;   // while a pair's own timer is silent: it may be lent
 constexpr uint32_t kLentGapMs = 5000;    // from one word about a loan to the next: the borrower may be on the same channel
+// One that does not answer takes time from the others of this base station that
+// do: after kBesideTries in vain it is asked every kBesideGapMs only.
+constexpr uint32_t kBesideGapMs = 15000;
+constexpr unsigned kBesideTries = 15;
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kCmdPatienceMs = 15000;   // a page's other commands, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)

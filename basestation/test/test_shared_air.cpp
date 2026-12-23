@@ -86,6 +86,7 @@ struct Pair {
     base::LapCopy modes;
     std::unique_ptr<Timer> timer;
     int base;
+    bool off = false;                      // the timer is switched off
     std::map<uint32_t, uint32_t> passes;   // made and not here yet
     uint32_t read = 0, twice = 0;
     bool waits = false;                    // a command
@@ -154,7 +155,7 @@ struct Air {
             if (packets[i].to != now) continue;
             const Packet p = packets[i];
             for (size_t k = 0; k < pairs.size(); ++k) {
-                if (p.sender == 100 + (int)k || !arrives(packets[i], 100 + (int)k)) continue;
+                if (p.sender == 100 + (int)k || pairs[k]->off || !arrives(packets[i], 100 + (int)k)) continue;
                 const Bytes r = pairs[k]->timer->hears(p.data, now);
                 if (!r.empty()) send(r, 100 + (int)k, (int)k, 8);
             }
@@ -211,7 +212,7 @@ struct Air {
         for (const uint32_t end = now + withinMs; now < end;) {
             step();
             bool all = true;
-            for (auto& p : pairs) all &= p->link.boot() != 0;
+            for (auto& p : pairs) all &= p->off || p->link.boot() != 0;
             const uint32_t last = *std::max_element(starts.begin(), starts.end());
             if (all) return now > last ? now - last : 1;
         }
@@ -226,6 +227,7 @@ struct Air {
             step();
             for (auto& q : pairs) {
                 Pair& p = *q;
+                if (p.off) continue;
                 ++(p.link.linkUp(now) ? upMs : downMs);
                 if (rnd() % 4000 == 0) {
                     p.timer->station.addPass(0, now, 900);
@@ -402,6 +404,29 @@ static void testJoining() {
     }
 }
 
+// One of a base station's timers is switched off, and the others are served as
+// quickly as if it were not held at all: what they hear of it is no set out of range.
+static void testOneSwitchedOff() {
+    constexpr int kTimes = 3;
+    for (int timers : {2, 3, 4}) {
+        double half[2] = {}, most[2] = {};
+        for (int k = 0; k < kTimes; ++k)
+            for (int held : {0, 1}) {
+                seed = 1234 + 77 * (uint32_t)k;
+                Air a(1, timers - 1 + held, 0);
+                CHECK(a.linked(60000));
+                if (held) a.pairs.back()->off = true;
+                a.run(60000);
+                a.round(1000000);
+                a.never();
+                CHECK(a.downMs == 0);
+                half[held] += a.at(a.laps, .5) / kTimes, most[held] += a.at(a.laps, .95) / kTimes;
+            }
+        printf("  %d timers, one switched off: laps %.2f s, 95 %% %.2f s; without it %.2f s, %.2f s\n", timers, half[1], most[1], half[0], most[0]);
+        CHECK(half[1] <= 1.1 * half[0] && most[1] <= 1.15 * most[0]);   // the slowest few vary by chance
+    }
+}
+
 // The ring by itself. Asked every millisecond, as the link does: when net may
 // start, or 0 if not within ms.
 static uint32_t turn(base::Turns& t, uint16_t net, uint32_t from, uint32_t ms) {
@@ -540,6 +565,46 @@ static void testChangingTimers() {
     CHECK(t.places(now) == 1);
 }
 
+// A timer of its own that does not answer is heard by the others all the same:
+// that is nobody out of range either.
+static void testOneSilent() {
+    using base::Turns;
+    Turns t;
+    uint32_t now = 100000;
+    t.replyWait(200);
+    auto ask = [&](uint16_t net, bool answers) {
+        now = turn(t, net, now + 1, 1000);
+        CHECK(now);
+        t.sent(net, now);
+        t.ended(net, answers, now += answers ? 250 : 400);
+        if (answers) t.told(net, 1);
+    };
+    ask(20, true);
+    ask(40, false);
+    unsigned known = 0, atOnce = 0;
+    for (int i = 0; i < 100; ++i) {
+        ask(20, true);
+        known += t.places(now) == 0;
+        const uint32_t answered = now;
+        ask(40, false);
+        atOnce += now - answered == 401 && turn(t, 20, now + 1, 1000) == now + 1;
+    }
+    CHECK(known == 100 && atOnce == 100);
+    // Nor after a look for it on another channel.
+    t.tune(2482000, now);
+    ask(40, false);
+    t.tune(0, now);
+    ask(20, true);
+    CHECK(t.places(now) == 0);
+    // Somebody else out of range still counts.
+    ask(20, true);
+    t.told(20, 2);
+    CHECK(t.places(now) == 1);
+    // And it does once the silent one has not been asked for long.
+    for (const uint32_t end = now + Turns::kLeftMs; now < end;) ask(20, true);
+    CHECK(t.places(now) == 1);
+}
+
 // Whose the packets are that somebody else's set hears: a search for timers
 // from before pairing speaks on their net, and is still no set.
 static void testWhose() {
@@ -558,6 +623,8 @@ static void testWhose() {
 int main() {
     testWhose();
     testChangingTimers();
+    testOneSilent();
+    testOneSwitchedOff();
     testCallingALentTimer();
     testBesideAPairing();
     testRing();
