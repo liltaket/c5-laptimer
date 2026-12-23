@@ -1131,7 +1131,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 [data-si=batt] > span{height:auto} [data-si=batt] small{margin-top:-4px} @media (min-width:1100px){.dock .stat{align-items:flex-end;padding-bottom:6px}}
 .pmrow{--z:44px;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;padding:9px 14px 8px;color:inherit;text-decoration:none} .pmrow b{font-size:15px;font-weight:600;line-height:1.2} .pmrow.low b{color:var(--stop)} .pmrow.held b{color:var(--warn)} .pmrow .v{font-size:13px;color:var(--ink-2)} .spop section:has(> .pmrow){padding:0} @media (hover:hover){.pmrow:hover{background:var(--line-2)}}
 .pmcard{display:grid;grid-template-columns:minmax(250px,41%) 1fr} .pmcard .hero{display:grid;align-content:center;padding:14px 18px 12px} .pmbig{--z:98px;display:flex;align-items:center;gap:16px} .pmbig b{white-space:nowrap;font-size:21px;font-weight:600;letter-spacing:-.025em;line-height:1.15} .pmbig.low b{color:var(--stop)} .pmbig.held b{color:var(--warn)} .pmbig.unk b,.pmbig.off b{color:var(--ink-2)}
-.pmcard .facts{grid-template-columns:1fr;border-left:1px solid var(--line-2)} .pmcard .facts > div{flex-direction:row;align-items:baseline;gap:8px;padding:11px 18px} .pmcard .facts small{flex:1;font-size:13.5px} .pmnote{grid-column:1/-1;margin:0;padding:10px 18px;border-top:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
+.pmcard .facts{grid-template-columns:1fr;border-left:1px solid var(--line-2)} .pmcard.bare{grid-template-columns:1fr} .pmcard.bare .facts{border-left:0} .pmcard .facts > div{flex-direction:row;align-items:baseline;gap:8px;padding:11px 18px} .pmcard .facts small{flex:1;font-size:13.5px} .pmnote{grid-column:1/-1;margin:0;padding:10px 18px;border-top:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
 .pmset{--z:32px} .facts .pm{--z:26px;margin:-4px 0}
 @media (min-width:721px) and (max-width:1099px){[data-si=batt]{max-height:48px} [data-si=batt]:not(.no){padding:4px 0}}
 @media (max-width:720px){[data-si=batt] > span{--z:29px} .pmcard{grid-template-columns:1fr} .pmcard .hero{padding:14px 16px 12px} .pmcard .facts{border-left:0} .pmcard .facts > div{padding:11px 16px} .pmnote{order:1;padding:10px 16px}}
@@ -3542,6 +3542,7 @@ const msOrS = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 const barsIcon = q => `<span class="bars q${q}" aria-hidden="true"><i></i><i></i><i></i></span>`;
 const icon = (d, n = 20) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const SYS = {
+  power: `<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>`,
   lt: `<circle cx="12" cy="12" r="2.2" fill="currentColor"/><path class="ring" d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><path class="ring b" d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>`,
   ltoff: `<circle cx="12" cy="12" r="2.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/>`,
   rx: `<path d="M12 21V11M8 21h8M12 11 7 4M12 11l5-7"/><circle cx="12" cy="11" r="1.6" fill="currentColor"/>`,
@@ -3549,6 +3550,7 @@ const SYS = {
   temp: `<path d="M14 14.2V5a2 2 0 1 0-4 0v9.2a4 4 0 1 0 4 0zM12 9v8"/>`,
   warn: `<path d="M12 4 2.8 20h18.4zM12 10v4.5M12 17.4v.1"/>`, info: `<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.1"/>`};
 const charging = p => p.charge === "pre" || p.charge === "fast";
+const noBatt = p => p?.battery === false;   // it runs on a cable only: nothing of a battery is shown. null: not known, never the same
 const battShown = p => p?.battery === true && p.bat_pct != null;   // none, or one the timer cannot tell from none: nothing to show
 const tempHeld = p => (p.cold || p.hot) && p.battery !== false && p.source !== "battery";   // charging held off: too cold or too hot
 // One column of the status button, patched in place, so a pulse goes on undisturbed.
@@ -3563,9 +3565,9 @@ function putSi(id, on, icon, word, cls = "", title = "", stale = false) {
 function statusButton(link, word, cls) {
   const p = st && power(), w = p && battWords(p), old = !online(), lt = st?.timer?.laprf, off = !!p && timerOff(), was = old && !off ? ", when last heard" : "";
   const ltOn = !!st && (!!lt?.client || !!ltGone()), rx = !!st && !old && receiverDown(), gps = !!st && !old && st.timer?.gps?.receiver === "silent" && !(ltOn && rx);
-  const many = !!p + ltOn + rx + gps > 2;
+  const many = (!!p && !noBatt(p)) + ltOn + rx + gps > 2;
   $("live").classList.toggle("many", many);
-  putSi("batt", !!p, p ? `<span class="pm ${modeCls(p)}">${modeRing(p)}</span>` : "", w?.word, off || old ? "" : p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}${w.more && `. ${w.more}`}` : "", old && !off);
+  putSi("batt", !!p && !noBatt(p), p ? `<span class="pm ${modeCls(p)}">${modeRing(p)}</span>` : "", w?.word, off || old ? "" : p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}${w.more && `. ${w.more}`}` : "", old && !off);
   putSi("link", true, link, word, cls);
   putSi("lt", ltOn, `<span class="${lt?.client ? "ok" : "bad"}">${icon(lt?.client ? SYS.lt : SYS.ltoff, 18)}</span>`, lt?.client ? "LiveTime" : "Gone", lt?.client ? "" : "bad", lt?.client ? "LiveTime is connected" : "LiveTime is gone");
   putSi("rx", rx, `<span class="bad">${icon(SYS.rx, 18)}</span>`, "Stopped", "bad", "The 5.8 GHz receiver has stopped");
@@ -3579,6 +3581,7 @@ const heardAgo = () => { const s = silentMs() / 1000; return s < 90 ? `${Math.ma
 // The timer's mode: the first row of the panel, and the way to how it spent its day.
 function battLine() {
   const p = power(); if (!p) return "";
+  if (noBatt(p)) return `<section class="pl">${sysRow("power", "", icon(SYS.power), "Power", SOURCE[p.source] || "Cable", "", `The timer runs on ${SOURCE[p.source] || "outside power"}`, !online())}</section>`;
   const w = battWords(p), tip = `Timer battery: ${w.head}. ${w.doing}${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}${w.more && `. ${w.more}`}`;
   return `<section><a class="pmrow pm ${modeCls(p)} ${online() || timerOff() ? "" : "old"}" href="#settings" data-sec="power" aria-label="${tip}" title="${tip}">${modeRing(p)}<b>${w.word}</b><span class="v t">${charging(p) && p.charge_ma && online() ? `${(p.charge_ma / 1000).toFixed(1)} A` : p.bat_mv != null ? volt2(p.bat_mv) : ""}</span></a></section>`;
 }
@@ -4762,9 +4765,9 @@ function modeRing(p) {
 // The battery in words: the level, what it is doing, and that in one word for the status button.
 function battWords(p) {
   const src = SOURCE[p.source] || "outside power";
-  const head = battShown(p) ? `${p.bat_pct}%` : p.battery === false ? "No battery" : "Full, or not fitted";
+  const head = battShown(p) ? `${p.bat_pct}%` : "Full, or not fitted";
   const m = powerMode(p), doing = m === "off" ? "Turned off. Plugging in power turns it on" : p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : m === "rest" ? "Resting, on battery" : m === "awake" ? "Awake, on battery" : "On battery")
-    : p.battery === false ? `On ${src}` : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
+    : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
     : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}${p.throttled ? ", slowed: the charger is warm" : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
   const word = m === "off" ? "Off" : !online() ? "Not heard" : p.source === "battery" ? (p.turning_off ? "Turning off" : p.low ? "Low" : m === "rest" ? "Resting" : m === "awake" ? "Awake" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : modeFull(p) ? "Full" : m === "cable" ? "On cable" : "Not known";
   return {head, doing, word, more: m === "rest" ? "A video transmitter, a command, a race or power wakes it." : m === "awake" ? "It measures at full speed." : ""};
@@ -4772,16 +4775,19 @@ function battWords(p) {
 function renderBattery() {
   const p = power();
   if (view !== "settings" || !$("bstat")) return;
-  const ps = setNow("power"), live = online() && !!p;
+  const ps = setNow("power"), live = online() && !!p, bare = noBatt(p);
+  if (direct() && !allPages().some(([x]) => x === "power") === !!document.querySelector(".snav [data-goto=power]")) return renderSettings();   // its page is all about the battery
+  if (!direct()) $("s-battery").querySelector("h2").textContent = bare ? "Power" : "Battery";
+  $("s-off").hidden = !p || bare; for (const id of ["s-power", "s-saving"]) if ($(id)) $(id).hidden = bare;
   // The ring, what the charger is doing beside it, and a line only when there is something to do or to know.
   const off = !!p && timerOff(), note = !p ? "" : p.faults ? `Charger fault: ${chargerFaults(p.faults).join("; ")}.` : off ? "Plug in power to turn it on." : !live ? "" : p.battery == null ? "On outside power a full battery and none look the same, until the timer sees one charge or run." : p.low && p.source === "battery" ? "It turns itself off at 3.3 V." : tempHeld(p) ? `Too ${p.cold ? "cold" : "hot"} to charge.` : "";
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
-    : `${live || off ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="pmcard"><div class="hero"><div class="pmbig pm ${modeCls(p)}">${modeRing(p)}<b>${battWords(p).word}</b></div></div>
-      <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown", "")}
+    : `${live || off ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="pmcard ${bare ? "bare" : ""}">${bare ? "" : `<div class="hero"><div class="pmbig pm ${modeCls(p)}">${modeRing(p)}<b>${battWords(p).word}</b></div></div>`}
+      <div class="facts">${fact(bare ? "Runs on" : "Power", p.source ? SOURCE[p.source] || p.source : "Unknown", "")}
         ${p.bat_mv != null ? fact("Battery", volt2(p.bat_mv), "") : ""}
-        ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
-        ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, p.cold || p.hot ? "warn" : "", p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
-        ${p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>${note ? `<p class="pmnote">${note}</p>` : ""}</div>`);
+        ${bare ? "" : fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
+        ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, !bare && (p.cold || p.hot) ? "warn" : "", bare ? "" : p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
+        ${!bare && p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>${note ? `<p class="pmnote">${note}</p>` : ""}</div>`);
   $("bstat").classList.toggle("stale", !!p && !live && !off); seeDay();
   const chg = document.querySelector("[data-pwr=charge]");
   if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.hidden = !ps; chg.disabled = !live; }
@@ -4835,7 +4841,7 @@ async function readModes(from) {
   // The day before was empty, and the one shown instead is not read to its start yet.
   const first = modeLog.items.findLast(x => x.utc != null)?.utc; if (modeLog.more && dayStart != null && dayBox && dayBox.day < dayStart && first >= dayBox.day) readModes(dayBox.day);
 }
-function seeDay() { if (setPage === pageOf("battery") && !flying() && performance.now() - modeLogAt > DAY_AGAIN) readModes(dayStart); else drawDay(); }
+function seeDay() { if (!noBatt(power()) && setPage === pageOf("battery") && !flying() && performance.now() - modeLogAt > DAY_AGAIN) readModes(dayStart); else drawDay(); }
 // Its stretches and battery readings, oldest first, with their times in ms.
 function dayParts() {
   const spans = [], batt = []; let was = null;
@@ -4856,6 +4862,7 @@ const dayLasts = ms => { const m = Math.round(ms / 60000); return m < 1 ? "< 1 m
 const dayOf = days => dayStart == null ? days.at(-1) : days.findLast(d => d <= dayStart) ?? days[0];   // an empty day is passed over
 function drawDay() {
   const el = $("day"); if (!el) return;
+  if (noBatt(power())) return void (el.hidden = true);
   const {spans, batt} = dayParts(), noDate = modeLog.items.length && !modeLog.items.some(x => x.utc != null);
   el.hidden = modeLog.state !== "broken" && !spans.length && !noDate; if (el.hidden) return;   // a borrowed timer or an older one has nothing in it
   if (modeLog.state === "broken" || !spans.length) { dayBox = null; return void morph(el, `<p>The timer's log ${noDate ? "has no dates yet" : "cannot be read"}.</p>`); }
@@ -5044,7 +5051,7 @@ const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"],
   ...(direct() ? [["timer", "Timer"], ...(ties === false ? [] : [["dongle", "Dongle"]])] : [timerPage(), ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Update"]])];
 // What nobody needs on an ordinary day is shown with Expert on (prefs.expert), and is .xp in the pages above. Hidden never
 // means changed: what is set stays, and hiddenSays() tells of it. A link to something hidden shows all until Settings is left.
-const expertPages = () => [["channels", "Channels"], ["detect", "Detection"], ["race", "Race"], ["power", "Power"], ...(direct() ? [["system", "System"]] : [])];
+const expertPages = () => [["channels", "Channels"], ["detect", "Detection"], ["race", "Race"], ...(direct() && noBatt(power()) ? [] : [["power", "Power"]]), ...(direct() ? [["system", "System"]] : [])];
 let lentExpert = false;
 const expert = () => prefs.expert || lentExpert, allPages = () => [...dayPages(), ...expertPages()], setPages = () => expert() ? allPages() : dayPages();
 const pageOf = id => ({start: "race", saving: "power", wifi: "link", leds: "timer", restart: direct() ? "system" : "power", battery: direct() ? "timer" : "link", course: "link", pair: direct() ? "dongle" : "link"})[id] || id;
@@ -5053,8 +5060,8 @@ const isHidden = id => !expert() && (/^(wifi|leds)$/.test(id) || !dayPages().som
 function hiddenSays() {
   const D = st?.detect, f = session().local || reading ? null : fmtNow(), pw = setNow("power"), sv = setNow("saving"), says = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
   return expert() ? "" : [unsent() && says("channels", "Channel changes not sent"), D && D.mode !== "manual" && says("detect", `Detection: ${MODES[D.mode]?.[0] ?? D.mode}`),
-    f && f.min_lap_ms !== 3000 && says("race", `Shortest race lap: ${f.min_lap_ms / 1000} s`), pw && !pw.charge && says("power", "Charging is off"),
-    sv && !sv.rest && says("saving", "Never rests when idle"), stn?.wifi?.mode === "off" && says("wifi", "The dongle's Wi-Fi is off")].filter(Boolean).join("");
+    f && f.min_lap_ms !== 3000 && says("race", `Shortest race lap: ${f.min_lap_ms / 1000} s`), !noBatt(power()) && pw && !pw.charge && says("power", "Charging is off"),
+    !noBatt(power()) && sv && !sv.rest && says("saving", "Never rests when idle"), stn?.wifi?.mode === "off" && says("wifi", "The dongle's Wi-Fi is off")].filter(Boolean).join("");
 }
 function flipExpert() {
   prefs.expert = !expert(); lentExpert = false; savePrefs();
@@ -5076,7 +5083,7 @@ function pageIcon(id) {
     case "callouts": return soundIcon(prefs.callouts.on);
     case "channels": return setIcon(`<path d="M12 21v-9M8.500 8.500a5 5 0 0 1 7 0M5.500 5.500a9.200 9.200 0 0 1 13 0"/>`);
     case "power": return setIcon(`<path d="M13 3 5.500 13.500H12L11 21l7.500-10.500H12z"/>`);
-    case "link": case "timer": return p ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
+    case "link": case "timer": return noBatt(p) && direct() ? setIcon(SYS.power) : p && !noBatt(p) ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
     case "sim": return simIcon();
     case "dongle": return setIcon(`<rect x="8" y="9" width="8" height="12" rx="2"/><path d="M10 9V4h4v5"/>`);
     case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
@@ -5093,12 +5100,12 @@ function pageSum(id) {
     case "detect": return !st || D === null ? "" : detCalibrating() ? "Waiting for a fly-through" : MODES[detMode()][0];
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
-    case "power": { const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rests after ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
+    case "power": { if (noBatt(p)) return ""; const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rests after ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
     case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
     case "sim": return flying() ? simWord() : sim == null ? "" : simOld() ? "Needs newer firmware" : "Off";
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
     case "update": return upEarly() ? "Updated" : updating() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : listOld() ? "Newer than listed" : stTest() || tmTest() ? "Test build" : "";
-    case "timer": return p ? battWords(p).word : "";
+    case "timer": return !p ? "" : noBatt(p) ? SOURCE[p.source] || "" : battWords(p).word;
     case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";
     default: return "";
   }
@@ -7104,7 +7111,7 @@ const msAgo = ms => ms < 1000 ? ms + " ms ago" : (ms / 1000).toFixed(1) + " s ag
 const kb = b => (b / 1024).toFixed(1) + " KB";
 const yesNo = b => b ? "yes" : "no";
 const fmtDur = s => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`; };
-const SOURCE = {poe: "PoE", usb: "USB", battery: "Battery"};
+const SOURCE = {poe: "PoE", usb: "USB-C", battery: "Battery"};
 const GNSS = {gps: "GPS", gal: "Galileo", bds: "BeiDou", qzss: "QZSS", glo: "GLONASS"};
 const GPS_SETUP = {pending: "in progress", ok: "configured", rejected: "refused by the receiver", no_answer: "no answer", no_data: "no data"};
 const bySystem = o => Object.entries(o).filter(([, n]) => n !== null).map(([k, n]) => `${GNSS[k] || k} ${n}`).join(", ") || "unknown";

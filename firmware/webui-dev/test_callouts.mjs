@@ -335,6 +335,18 @@ async function people(host, path) {
 const SEAT = name => `{ const p = addPerson(${JSON.stringify(name)}), i = slotsNow().findIndex((s, i) => s.on && !prefs.seated[i]), j = i >= 0 ? i : prefs.seated.findIndex(x => !x); if (j >= 0) sit(p.id, j); }`;
 const HEATS = (names, use) => `{ prefs.profiles = []; prefs.seated = Array(8).fill(""); prefs.flew = null; prefs.raceUse = ${JSON.stringify(use)}; prefs.heatsSet = "hand"; prefs.heatNext = 0; const ids = ${JSON.stringify(names)}.map(n => addPerson(n).id), n = Math.ceil(ids.length / raceSeats().length); prefs.heats = Array.from({length: n}, (_, h) => seatHeat(ids.filter((_, i) => i % n === h), raceSeats())); savePrefs(); arrange(); }`;
 const TESTS = {
+  async "a timer without a battery shows what it runs on, and nothing of a battery"() {
+    for (const [name, args] of [["bare", ["--gate"]], ["bareown", []]]) {
+      const i = serve(...args), set = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/power?${q}`, {method: "POST"}); await until("the mock", () => set("board=test").catch(() => null)); const t = await open(name, {mock: i, path: "?quiet#settings"});
+      await until("Settings", () => t.js("!!$('setwrap') && online() && noBatt(power())")); await t.js("if (!expert()) flipExpert(); openPage(pageOf('battery'))"); await until("what it runs on", () => t.js(`/USB-C/.test($("bstat").textContent)`)); await sleep(300);
+      const seen = () => t.js(`(() => { openPop(true); return [$("bstat").querySelectorAll(".gg").length, document.querySelectorAll("[data-si=batt]:not([hidden]) .gg").length, $("pop").querySelectorAll(".gg").length, ["s-off", "s-power", "s-saving", "day"].filter(id => $(id) && !$(id).hidden).join(), document.querySelectorAll(".snav .gg").length, /%|No battery|Charg/.test($("bstat").textContent + $("pop").textContent)]; })()`);
+      same(`${name}: no ring, no level, no charging`, await seen(), [0, 0, 0, "", 0, false]); same("the source and the temperature", await t.js(`[...$("bstat").querySelectorAll("small")].map(e => e.textContent).join()`), "Runs on,Inside the timer");
+      same("restart stays", await t.js(`!!$("s-restart") || direct()`), true); same("its page of settings", await t.js(`!!document.querySelector(".snav [data-goto=power]")`), name === "bare");
+      // Not known is not the same as none. And one with a battery has it all.
+      same("not known", await t.js(`st.timer.power.battery = null; renderBattery(); [/Without|No battery/.test($("bstat").textContent), $("s-off").hidden, $("bstat").querySelector("text").textContent]`), [false, false, "–"]);
+      same("with a battery", await t.js(`Object.assign(st.timer.power, {battery: true, bat_mv: 3900, bat_pct: 60}); renderBattery(); [$("bstat").querySelectorAll(".gg").length, $("s-off").hidden, !!document.querySelector(".snav [data-goto=power]")]`), [1, false, true]); same("no fault", t.errors, []);
+    }
+  },
   async "Settings: what the page does not know yet looks so, and cannot be pressed"() {
     const i = serve("--gate"), t = await open("unknown", {mock: i, path: "?quiet#settings"}); await until("Settings", () => t.js("!!$('setwrap') && online() && ties !== null && sim !== null && !!stn")); await t.js("refreshing = true; clearTimeout(loopT); if (!expert()) flipExpert()");
     const open_ = sel => t.js(`[...document.querySelectorAll("${sel}")].filter(e => !e.hidden && !e.disabled).length`), known = [await open_("[data-wifi]"), await open_("[data-ma],[data-full]"), await open_("[data-pwr=charge]")]; same("known", known, [3, await t.js("CURRENTS.length + FULLS.length"), 1]);
@@ -654,7 +666,7 @@ const TESTS = {
     same("no channel", (await rows("for (const s of st.slots) s.on = false")).rows, but({2: "5.8 GHz No channel"}));
     same("resting", (await rows("tm.resting = true; tm.gps = {receiver: null}")).rows, but({2: "5.8 GHz Resting", 4: "GPS Asleep"}));
     same("quiet", (await rows(`tm.laprf = {client: false, race: 0}; tm.gps = {receiver: "ok", fix: false, in_view: 7}`)).rows, but({3: "LiveTime –", 4: "GPS Searching"}));
-    same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "– On cable 3.86 V"}));
+    same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "Power PoE"}));
     v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({0: "89 Not heard 3.86 V", 1: "Gate link No link !"})]);
     same("not heard since the start", (await rows("l.up = false; l.age = null; st.timer = st.slots = st.detect = st.race = null")).rows, ["Gate link No link !"]);
     if (!/last heard 3 min ago/.test(v.tips) || !/Charging from PoE/.test(v.tips)) throw Error(`The tips lack it: ${v.tips}`);
@@ -1045,7 +1057,7 @@ const TESTS = {
     await mock("rest?on=0"); await mock("power?mv=3480"); await is("low", ["awake", "Low", "Low", "Low", "low", true]); await mock("power?mv=3860"); await is("awake again", ["awake", "Awake", "Awake", "Awake", "awake", false]);
     await mock("link?up=0"); await is("out of reach: not known", ["", "Not heard", "Not heard", "Not heard", "unk", false]); await mock("link?up=1"); await is("heard again", ["awake", "Awake", "Awake", "Awake", "awake", false]); same("no fault", t.errors, []);
     // Its own page needs a network cable, and it does not rest with one in.
-    const j = serve(), own = await open("ownmode", {mock: j}), at = x => fetch(`http://127.0.0.1:${MOCK + j}/mock/${x}`, {method: "POST"}); await at("power?source=battery&mv=3860"); await is("its own page, on battery", ["awake", "Awake", "Awake", "", "awake", false], own); await at("power?source=usb"); await is("its own page, on a cable", ["cable", "Charging", "Charging", "", "cable", false], own); await at("power?battery=0"); await is("a cable and no battery", ["cable", "On cable", "On cable", "", "cable", false], own); same("no number then", await own.js(`document.querySelector("[data-si=batt] text").textContent`), "–"); same("no fault there", own.errors, []);
+    const j = serve(), own = await open("ownmode", {mock: j}), at = x => fetch(`http://127.0.0.1:${MOCK + j}/mock/${x}`, {method: "POST"}); await at("power?source=battery&mv=3860"); await is("its own page, on battery", ["awake", "Awake", "Awake", "", "awake", false], own); await at("power?source=usb"); await is("its own page, on a cable", ["cable", "Charging", "Charging", "", "cable", false], own); same("no fault there", own.errors, []);
   },
   async "power: off is said only when the timer said that it turns off, and never of silence alone"() {
     const i = serve("--gate"), t = await open("off", {mock: i}), mock = x => fetch(`http://127.0.0.1:${MOCK + i}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power()")); await mock("power?source=battery&mv=3860"); await until("on battery", () => t.js("power().source === 'battery'"));
