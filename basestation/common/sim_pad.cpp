@@ -1,5 +1,7 @@
 #include "sim_pad.h"
 
+#include <new>
+
 namespace sim {
 
 // USB HID 1.11, 6.2.2, with the usages of the HID Usage Tables' Generic
@@ -109,8 +111,11 @@ void Pad::fetched(uint32_t nowUs) {
     times_.total.add(given_.beforeUs + (nowUs - given_.atUs));
 }
 
+// In place, both: a temporary of over 2 KB would be on the caller's stack.
+void Pad::restart() { new (this) Pad; }
+
 void Pad::resetTimes() {
-    times_ = Times();
+    new (&times_) Times;
     packets_ = replaced_ = 0;
     out_ = false;   // the one on its way is no part of the new numbers
 }

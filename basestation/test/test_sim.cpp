@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include <string>
+#include <type_traits>
 
 #include "sim_mode.h"
 
@@ -111,6 +112,12 @@ static sim::Sticks sticks(uint8_t armed, uint32_t heldUs = 100) {
     return s;
 }
 
+// Every number and bucket of them.
+static bool sameTimes(const sim::Pad& a, const sim::Pad& b) {
+    static_assert(std::has_unique_object_representations_v<sim::Times>, "no padding, so the bytes are the numbers");
+    return !memcmp(&a.times(), &b.times(), sizeof(sim::Times));
+}
+
 static void testPad() {
     sim::Pad pad;
     sim::Report r;
@@ -144,6 +151,23 @@ static void testPad() {
     pad.resetTimes();
     pad.fetched(t + 10040);
     CHECK(pad.times().total.count() == 0 && pad.packets() == 0 && pad.replaced() == 0 && pad.any() && pad.report().buttons == 1);
+    const sim::Pad fresh;
+    CHECK(sameTimes(pad, fresh));
+
+    // Another pilot, with one report on its way and one waiting: all as new.
+    pad.packet(sticks(1), t + 12000);
+    CHECK(pad.take(&r, t + 12010));
+    pad.fetched(t + 12300);
+    pad.packet(sticks(1), t + 14000);
+    CHECK(pad.take(&r, t + 14010));
+    pad.packet(sticks(1), t + 16000);
+    pad.packet(sticks(1), t + 18000);
+    CHECK(pad.replaced() == 1 && !sameTimes(pad, fresh));
+    pad.restart();
+    CHECK(!pad.any() && pad.lastAtUs() == 0 && pad.packets() == 0 && pad.replaced() == 0);
+    CHECK(!memcmp(pad.channels(), fresh.channels(), elrs::kControls * sizeof *fresh.channels()));
+    pad.fetched(t + 18100);
+    CHECK(!pad.take(&r, t + 18110) && sameTimes(pad, fresh));
 }
 
 static void testDelays() {

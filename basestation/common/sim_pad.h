@@ -77,6 +77,7 @@ public:
     uint32_t packets() const { return packets_; }
     uint32_t replaced() const { return replaced_; }
     void resetTimes();
+    void restart();   // all as new, for another pilot
 
 private:
     struct Way {

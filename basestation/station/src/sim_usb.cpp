@@ -263,7 +263,7 @@ void follow(const sim::Choice& c, const goggles::Uid& uid) {
     if (!++id) ++id;
     portENTER_CRITICAL(&lock);
     if (memcmp(order.uid, uid.b, sizeof order.uid)) {
-        pad = sim::Pad();
+        pad.restart();
         boardHas = false;
     } else {
         pad.resetTimes();
