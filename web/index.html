@@ -351,7 +351,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 [data-hold]{position:relative;overflow:hidden;border:1px solid color-mix(in srgb,var(--stop) 40%,var(--line));color:var(--stop);user-select:none;-webkit-user-select:none;touch-action:none}
 .cta.halt{border:1px solid color-mix(in srgb,var(--stop) 40%,var(--line));color:var(--stop)}   /* the countdown keeps the timer busy: stopping it is plain to see */
 [data-hold]::before{content:"";position:absolute;inset:0;background:var(--stop);transform:scaleX(0);transform-origin:left;opacity:.12}
-[data-hold].holding::before{transform:scaleX(1);transition:transform .7s linear}
+[data-hold].holding{color:var(--ink)} [data-hold].holding::before{opacity:.3;transform:scaleX(1);transition:transform .7s linear}   /* seen around a thumb */
 /* LiveTime holds the timer: said once above the panel */
 .lt{display:flex;align-items:center;gap:8px;margin:0;padding-top:20px;font-size:13px;color:var(--ink-2)}
 .lt i{width:6px;height:6px;border-radius:50%;background:var(--go)}
@@ -4751,7 +4751,7 @@ function renderBattery() {
   $("bstat").classList.toggle("stale", !!p && !live && !off); seeDay();
   const chg = document.querySelector("[data-pwr=charge]");
   if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.hidden = !ps; chg.disabled = !live; }
-  document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live);
+  document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live || !ps);
   if (ps) { segKnob("maseg", `[data-ma="${ps.max_ma}"]`); segKnob("fullseg", `[data-full="${ps.full_mv}"]`); }
   $("manote").textContent = ps && !CURRENTS.includes(ps.max_ma) ? `Now ${ps.max_ma} mA, set elsewhere.` : "Lower is gentler on the cells.";
   $("fullnote").textContent = ps && !FULLS.some(([v]) => v === ps.full_mv) ? `Now ${volt2(ps.full_mv)}, set elsewhere.` : "4.10 V: a little less time, a longer battery life.";
@@ -6043,6 +6043,7 @@ function drawSimSec() {
 let simKey = false;   // the field for another phrase is open
 function drawSimSet() {
   const el = $("s-sim"); if (!el) return;
+  if (sim == null) return morph(el, `<h2>Simulator</h2><p>Asking the dongle…</p>`);
   if (simOld() && !flying()) return morph(el, `<h2>Simulator</h2><p>The dongle's radio needs newer firmware to fly a simulator. The update on this page does not include it yet.</p>`);
   if (simKey && $("simkey")) return;
   const all = simPilots(), who = simPilot(), name = who && profile(who)?.name, on = flying(), here = simHere(), off = simWait || !here ? "disabled" : "";
@@ -6920,6 +6921,7 @@ function renderVoices() {
 }
 function renderWifi() {
   if (!$("wifiseg")) return;
+  document.querySelectorAll("[data-wifi]").forEach(b => b.disabled = !stn);   // not known yet: nothing to change
   if (!stn) { $("wifinote").textContent = stnBusy ? "Asking the dongle…" : "The dongle did not answer."; return; }
   const w = stn.wifi;
   placeKnob("wifiseg", `[data-wifi="${w.mode}"]`);
