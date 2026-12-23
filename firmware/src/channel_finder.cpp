@@ -14,7 +14,28 @@ namespace {
 constexpr float kSmooth = 0.4f;
 constexpr uint8_t kReads = 3;   // readings of each channel before it counts
 
-bool receivable(uint16_t mhz) { return mhz >= channels::kMinMhz && mhz <= channels::kMaxMhz; }
+constexpr bool receivable(uint16_t mhz) { return mhz >= channels::kMinMhz && mhz <= channels::kMaxMhz; }
+
+// Every frequency the receiver takes, once, the lowest first.
+struct List {
+    uint16_t mhz[channels::kCount] = {};
+    unsigned count = 0;
+};
+constexpr List listed() {
+    List l;
+    for (const auto& band : channels::kMhz)
+        for (uint16_t c : band) {
+            unsigned at = 0;
+            while (at < l.count && l.mhz[at] < c) ++at;
+            if (!receivable(c) || (at < l.count && l.mhz[at] == c)) continue;
+            for (unsigned i = l.count++; i > at; --i) l.mhz[i] = l.mhz[i - 1];
+            l.mhz[at] = c;
+        }
+    return l;
+}
+constexpr List kList = listed();
+static_assert(kList.count == kChannels, "channel_finder.h has another number");
+constexpr const uint16_t* kMhz = kList.mhz;
 
 }  // namespace
 
@@ -48,17 +69,11 @@ size_t json(const View& v, char* out, size_t cap) {
         const uint16_t channel = channelFor(v.signals[i].mhz);
         if (n < cap)
             add(snprintf(out + n, cap - n, "%s{\"mhz\":%u,\"db\":%u,\"also\":[", i ? "," : "", channel, v.signals[i].db));
-        uint16_t last = 0;
-        for (;;) {   // in rising order, each frequency once
-            uint16_t next = 0xFFFF;
-            for (const auto& band : channels::kMhz)
-                for (uint16_t c : band)
-                    if (receivable(c) && c != channel && c > last && c < next &&
-                        abs(c - v.signals[i].mhz) < kAlikeMhz)
-                        next = c;
-            if (next == 0xFFFF) break;
-            if (n < cap) add(snprintf(out + n, cap - n, "%s%u", last ? "," : "", next));
-            last = next;
+        const char* comma = "";
+        for (unsigned c = 0; c < kChannels; ++c) {
+            if (kMhz[c] == channel || abs(kMhz[c] - v.signals[i].mhz) >= kAlikeMhz) continue;
+            if (n < cap) add(snprintf(out + n, cap - n, "%s%u", comma, kMhz[c]));
+            comma = ",";
         }
         if (n < cap) add(snprintf(out + n, cap - n, "]}"));
     }
@@ -73,17 +88,8 @@ const char* fromForm(const char* form, bool* on) {
     return nullptr;
 }
 
-Finder::Finder() {
-    for (const auto& band : channels::kMhz)
-        for (uint16_t c : band)
-            if (receivable(c)) levels_[count_++].mhz = c;
-    std::sort(levels_, levels_ + count_, [](const Level& a, const Level& b) { return a.mhz < b.mhz; });
-    count_ = (unsigned)(std::unique(levels_, levels_ + count_,
-                                    [](const Level& a, const Level& b) { return a.mhz == b.mhz; }) - levels_);
-}
-
 void Finder::start(uint64_t nowUs) {
-    for (unsigned i = 0; i < count_; ++i) levels_[i].reads = 0;
+    for (Level& l : levels_) l.reads = 0;
     at_ = 0;
     active_ = true;
     startUs_ = nowUs;
@@ -97,10 +103,10 @@ void Finder::stop() {
     view_ = View();
 }
 
-uint16_t Finder::next() { return levels_[at_].mhz; }
+uint16_t Finder::next() { return kMhz[at_]; }
 
 void Finder::push(uint16_t mhz, float db, uint64_t nowUs) {
-    if (!active_ || mhz != levels_[at_].mhz) return;
+    if (!active_ || mhz != kMhz[at_]) return;
     Level& l = levels_[at_];
     if (!l.reads) l.last[0] = l.last[1] = db;
     // The lowest of three: video is always there, a burst of Wi-Fi is not.
@@ -109,15 +115,15 @@ void Finder::push(uint16_t mhz, float db, uint64_t nowUs) {
     l.last[1] = db;
     l.db = l.reads ? l.db + kSmooth * (x - l.db) : x;
     if (l.reads < kReads) ++l.reads;
-    if (++at_ < count_) return;
+    if (++at_ < kChannels) return;
     at_ = 0;
     if (l.reads == kReads) judge(nowUs);
 }
 
 unsigned Finder::strongest(int awayFrom) const {
-    unsigned best = count_;
-    for (unsigned i = 0; i < count_; ++i)
-        if ((!awayFrom || abs(levels_[i].mhz - awayFrom) >= kApartMhz) && (best == count_ || levels_[i].db > levels_[best].db))
+    unsigned best = kChannels;
+    for (unsigned i = 0; i < kChannels; ++i)
+        if ((!awayFrom || abs(kMhz[i] - awayFrom) >= kApartMhz) && (best == kChannels || levels_[i].db > levels_[best].db))
             best = i;
     return best;
 }
@@ -128,10 +134,10 @@ float Finder::edgeOf(unsigned top, int step) const {
     const float edge = levels_[top].db - kEdgeDb;
     for (int i = (int)top;; i += step) {
         const int j = i + step;
-        if (j < 0 || j >= (int)count_ || abs(levels_[j].mhz - levels_[i].mhz) >= kApartMhz) return 0;
+        if (j < 0 || j >= (int)kChannels || abs(kMhz[j] - kMhz[i]) >= kApartMhz) return 0;
         if (levels_[j].db > edge) continue;
         const float part = (levels_[i].db - edge) / (levels_[i].db - levels_[j].db);
-        return levels_[i].mhz + part * ((float)levels_[j].mhz - levels_[i].mhz);
+        return kMhz[i] + part * ((float)kMhz[j] - kMhz[i]);
     }
 }
 
@@ -139,18 +145,24 @@ float Finder::edgeOf(unsigned top, int step) const {
 // shares the hump with another one. Without an edge its strongest channel.
 uint16_t Finder::middleOf(unsigned top) const {
     const float low = edgeOf(top, -1), high = edgeOf(top, 1);
-    if (!low || !high) return levels_[top].mhz;
+    if (!low || !high) return kMhz[top];
     if (high - low <= kWidestMhz) return (uint16_t)lroundf((low + high) / 2);
-    const bool upper = high - levels_[top].mhz < levels_[top].mhz - low;
+    const bool upper = high - kMhz[top] < kMhz[top] - low;
     return (uint16_t)lroundf(upper ? high - kHalfMhz : low + kHalfMhz);
 }
 
 void Finder::judge(uint64_t nowUs) {
     // Quiet: what a quarter of the channels do not reach.
-    float sorted[channels::kCount];
-    for (unsigned i = 0; i < count_; ++i) sorted[i] = levels_[i].db;
-    std::nth_element(sorted, sorted + count_ / 4, sorted + count_);
-    const float quiet = sorted[count_ / 4];
+    constexpr unsigned kQuiet = kChannels / 4 + 1;
+    float lowest[kQuiet];   // so many of them, in order
+    unsigned n = 0;
+    for (const Level& l : levels_) {
+        if (n == kQuiet && l.db >= lowest[n - 1]) continue;
+        unsigned at = n < kQuiet ? n++ : n - 1;
+        for (; at && lowest[at - 1] > l.db; --at) lowest[at] = lowest[at - 1];
+        lowest[at] = l.db;
+    }
+    const float quiet = lowest[kQuiet - 1];
     auto over = [&](unsigned i) { return (uint8_t)std::max(0.0f, std::min(255.0f, roundf(levels_[i].db - quiet))); };
 
     view_.count = 0;
@@ -163,7 +175,7 @@ void Finder::judge(uint64_t nowUs) {
     const uint16_t mhz = middleOf(first);
     view_.signals[view_.count++] = {mhz, over(first)};
     const unsigned second = strongest(mhz);
-    const bool close = second < count_ && levels_[second].db > levels_[first].db - kClearDb &&
+    const bool close = second < kChannels && levels_[second].db > levels_[first].db - kClearDb &&
                        levels_[second].db >= quiet + kHeardDb;
     if (close) view_.signals[view_.count++] = {middleOf(second), over(second)};
     if (close || abs(mhz - heardMhz_) > kSameMhz) {
