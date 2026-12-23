@@ -1,6 +1,6 @@
 """The web page without what only its readers need: comments, indentation and
-empty lines. The devices serve this (gzip_header.py); web/index.html stays as
-it is written.
+empty lines. The devices serve this with shorter names (page_short.py);
+web/index.html stays as it is written.
 
     python3 firmware/tools/page_cut.py web/index.html cut.html
 

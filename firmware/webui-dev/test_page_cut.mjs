@@ -1,7 +1,9 @@
 // What tools/page_cut.py takes out of the page changes nothing in it: each script is read into the same program
 // by a JavaScript parser (the one inside Node), the styles and the markup differ in spaces and comments only.
+// What tools/page_short.py then does to the scripts' own names touches nothing that another file, the API, the browser's
+// storage or the markup knows by name; that the page still works, test_callouts.mjs shows, which runs on what it makes.
 //
-//     node --expose-internals firmware/webui-dev/test_page_cut.mjs     (Node 22 or later, Python 3)
+//     node --expose-internals firmware/webui-dev/test_page_cut.mjs     (Node 22 or later, Python 3, requirements-build.txt)
 import {execFileSync} from "node:child_process";
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {createRequire} from "node:module";
@@ -12,9 +14,9 @@ const {parse} = createRequire(import.meta.url)("internal/deps/acorn/acorn/dist/a
 const DIR = import.meta.dirname, tmp = mkdtempSync(join(tmpdir(), "pagecut-"));
 let failed = 0;
 const ok = (what, good, more = "") => { console.log(good ? "ok   " : "FAIL ", what, good ? "" : more); if (!good) failed++; };
-function cut(page) {   // null: it refused
+function cut(page, tool = "page_cut") {   // null: it refused
   writeFileSync(join(tmp, "in.html"), page);
-  try { execFileSync("python3", [join(DIR, "../tools/page_cut.py"), join(tmp, "in.html"), join(tmp, "out.html")], {stdio: ["ignore", "ignore", "pipe"]}); } catch { return null; }
+  try { execFileSync("python3", [join(DIR, `../tools/${tool}.py`), join(tmp, "in.html"), join(tmp, "out.html")], {stdio: ["ignore", "ignore", "pipe"]}); } catch { return null; }
   return readFileSync(join(tmp, "out.html"), "utf8");
 }
 const program = js => JSON.stringify(parse(js, {ecmaVersion: "latest", sourceType: "script"}), (k, v) => k === "start" || k === "end" ? undefined : typeof v === "bigint" ? `${v}n` : v instanceof RegExp ? String(v) : v);
@@ -41,6 +43,32 @@ js("return and a regular expression", "f = () => { return /  \\/\\//.test(a.of /
 ok("a string without an end is refused", cut("<script>a = 'x\n';</script>") === null);
 ok("a <pre> in the markup is refused", cut("<pre>\n  x</pre>") === null);
 ok("styles", cut(`<style>\n  a b/* x */ {c: "/* d */"} /* e */\n\n  f/**/g{}\n</style>`) === `<style>\na b {c: "/* d */"}\nf/**/g{}\n</style>`);
+
+// What is known by name outside a script: its functions, what belongs to objects, and its texts (ids, stored keys, the API's fields).
+function known(js) {
+  const names = [], texts = [], functions = [], own = n => names.push(String(n.name ?? n.value));
+  const go = n => {
+    if (!n || typeof n !== "object") return;
+    if (n.type === "MemberExpression" && !n.computed) own(n.property);
+    if (/^(Property|PropertyDefinition|MethodDefinition)$/.test(n.type) && !n.computed) own(n.key);
+    if (n.type === "Literal" && typeof n.value === "string") texts.push(n.value);
+    if (n.type === "TemplateElement") texts.push(n.value.cooked);
+    if (n.type === "FunctionDeclaration") functions.push(n.id.name);
+    Object.values(n).forEach(go);
+  };
+  go(parse(js, {ecmaVersion: "latest"}).body); return JSON.stringify([names.sort(), texts.sort(), functions.sort()]);
+}
+const short = cut(page, "page_short"), c = short && parts(short);
+ok("the names can be shortened", !!short);
+if (short) {
+  a.script.forEach((s, i) => ok(`script ${i + 1}: functions, properties and texts are as they were`, known(s) === known(c.script[i])));
+  ok(`the names are shorter (${small.length} to ${short.length} characters)`, short.length < .9 * small.length);
+  ok("the styles and the markup are only cut", c.markup === b.markup && c.style.join() === b.style.join());
+  ok("the same bytes every time", cut(page, "page_short") === short);
+}
+const twice = cut("<script>{ const first = 1; function second(third) { return {first, third: third + 1}; } window.a = second(first); }</script>", "page_short");
+ok("only names that the script alone knows", twice === "<script>{const e=1;function second(t){return{first:e,third:t+1}}window.a=second(e)}</script>", twice);
+ok("a string that would end the script is refused", cut("<script>a = '<\\/script>';</script>", "page_short") === null);
 rmSync(tmp, {recursive: true});
-console.log(failed ? `${failed} failed` : "The cut page is the same page");
+console.log(failed ? `${failed} failed` : "The page as the devices serve it is the same page");
 process.exit(failed ? 1 : 0);
