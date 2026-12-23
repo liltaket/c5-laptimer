@@ -6,6 +6,7 @@
 #include "esp_intr_alloc.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
+#include "sim_usb.h"
 #include "soc/interrupts.h"
 #include "tusb.h"
 #include "usb_stuck.h"
@@ -29,11 +30,23 @@ inline uint32_t inFifoFree(int ep) { return 0x918 + 0x20 * ep; }
 
 // TX FIFOs: start and depth in words, by FIFO number, all above the receive
 // FIFO (62 words with these endpoints) and below 200. Endpoint n uses FIFO
-// n; IN 5 gets FIFO 2, which no endpoint uses.
-constexpr uint16_t kFifo[5][2] = {{0x50, 16}, {0x60, 32}, {0x80, 16}, {0x90, 16}, {0xA0, 32}};
-static_assert(kFifo[4][0] + kFifo[4][1] <= 200, "the controller has 200 words of FIFO");
-constexpr int kNotifyEp = 5, kNotifyFifo = 2;
-constexpr int kInEndpoints = 4;   // 1 to 4: the two data and the network's notification endpoint
+// n; IN 5 gets FIFO 2, which no endpoint uses. The receive FIFO is as large
+// in simulator mode: it goes by the largest packet and the endpoints the
+// controller has, not by those in use.
+using Layout = uint16_t[5][2];
+constexpr Layout kNormal = {{0x50, 16}, {0x60, 32}, {0x80, 16}, {0x90, 16}, {0xA0, 32}};
+// In simulator mode (sim_usb.h) the endpoints are 1 the controller's, 2 the
+// network's notification and 3 its data; there is no 4 and no 5.
+constexpr Layout kSimulator = {{0x50, 16}, {0x60, 16}, {0x70, 16}, {0x80, 32}, {0xA0, 16}};
+constexpr bool fits(const Layout& f) {
+    for (int i = 1; i < 5; i++)
+        if (f[i][0] < f[i - 1][0] + f[i - 1][1]) return false;
+    return f[4][0] + f[4][1] <= 200;
+}
+static_assert(fits(kNormal) && fits(kSimulator), "none over another, and the controller has 200 words of FIFO");
+const Layout& layout() { return simUsb::on() ? kSimulator : kNormal; }
+constexpr int kNotifyEp = 5, kNotifyFifo = 2;   // the serial port's
+constexpr int kInEndpoints = 4;   // 1 to 4: the two data and the network's notification endpoint; one not open is Ok
 constexpr uint32_t kCheckEveryMs = 20, kGoneMs = 5000;
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -73,10 +86,13 @@ void lockedHandler(void* arg) {
 // With the lock held and no IN transfer under way: endpoints are opened
 // while the computer configures the device.
 void layOutFifos() {
-    reg(kDieptxf0) = ((uint32_t)kFifo[0][1] << 16) | kFifo[0][0];
-    for (int f = 1; f < 5; f++) reg(kDieptxf1 + 4 * (f - 1)) = ((uint32_t)kFifo[f][1] << 16) | kFifo[f][0];
-    uint32_t ctl = reg(inCtl(kNotifyEp));
-    reg(inCtl(kNotifyEp)) = (ctl & ~(0xFu << 22)) | ((uint32_t)kNotifyFifo << 22);
+    const Layout& fifo = layout();
+    reg(kDieptxf0) = ((uint32_t)fifo[0][1] << 16) | fifo[0][0];
+    for (int f = 1; f < 5; f++) reg(kDieptxf1 + 4 * (f - 1)) = ((uint32_t)fifo[f][1] << 16) | fifo[f][0];
+    if (!simUsb::on()) {
+        uint32_t ctl = reg(inCtl(kNotifyEp));
+        reg(inCtl(kNotifyEp)) = (ctl & ~(0xFu << 22)) | ((uint32_t)kNotifyFifo << 22);
+    }
     while (!(reg(kGrstctl) & kAhbIdle)) {
     }
     reg(kGrstctl) = kAllTxFifos | kTxFlush;
@@ -117,7 +133,7 @@ void poll(uint32_t now) {
     portENTER_CRITICAL(&lock);
     uint32_t mask = reg(kDiepempmsk);
     for (int ep = 1; ep <= kInEndpoints; ep++) {
-        usbStuck::InEndpoint e = {reg(inCtl(ep)), reg(inTsiz(ep)), reg(inFifoFree(ep)) & 0xFFFFu, kFifo[ep][1],
+        usbStuck::InEndpoint e = {reg(inCtl(ep)), reg(inTsiz(ep)), reg(inFifoFree(ep)) & 0xFFFFu, layout()[ep][1],
                                   (mask & (1u << ep)) != 0};
         switch (watches[ep].check(e)) {
             case usbStuck::State::NoRefill:

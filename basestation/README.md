@@ -14,7 +14,7 @@ first test had the timer's antenna inside a metal enclosure.
 | Part | What |
 |---|---|
 | ESP32-S3 board, 4 MB flash | the base station (`station/`): Wi-Fi, web page, USB |
-| BETAFPV 2.4 GHz Nano receiver (ESP8285, SX1280 with amplifier) | the LoRa modem (`modem/`), on the S3's GPIO4 (RX) and GPIO5 (TX), 420000 baud |
+| BETAFPV 2.4 GHz Nano receiver (ESP8285, SX1280 with amplifier) | the LoRa modem (`modem/`), on the S3's GPIO4 (RX) and GPIO5 (TX), 420000 baud; or, on trial, a [simulator receiver](#flying-a-simulator) (`modem/sim/`) |
 
 The modem uses the same LoRa settings as the timer (`firmware/src/sx1281.cpp`):
 SF10, 406.25 kHz, CR 4/5, 12 symbol preamble, explicit header, CRC on, at
@@ -207,6 +207,73 @@ for half a minute, one went out in each poll, and the link lost none of 113
 polls. It lost none either with packets at any time, but the timer was close
 by, with 23 dB of margin. Not tried yet: goggles, and a weak link.
 
+## Flying a simulator
+
+**On trial: written and tested on a PC only, never run on the hardware.**
+
+With another firmware on the receiver board the base station can follow the
+pilot's own ExpressLRS handset and be the computer's game controller, so a
+simulator is flown with the same handset and nothing plugged into it. It only
+listens: that firmware cannot transmit, and the handset is not bound or
+changed in any way. The handset must run ExpressLRS 4 at LoRa 500 Hz
+([`../docs/elrs-air-facts.md`](../docs/elrs-air-facts.md) has what is sent
+on the air).
+
+**Meanwhile the timer has no base station:** the board has one radio and one
+firmware at a time. Flash the simulator's, and the modem's again afterwards,
+both through the base station:
+
+```sh
+cd modem && pio run && cd ..        # builds both
+python3 host/flash_modem.py --port /dev/cu.usbmodemXXXX modem/.pio/build/sim_rx/firmware.bin
+python3 host/flash_modem.py --port /dev/cu.usbmodemXXXX modem/.pio/build/nano_rx/firmware.bin   # back
+```
+
+`/api/sim` turns the mode on and off (`common/sim_mode.h`):
+
+```sh
+curl http://192.168.7.1/api/sim
+curl -d 'on=1&pilot=p1&rate=lora500' http://192.168.7.1/api/sim
+curl -d 'reset=1' http://192.168.7.1/api/sim     # the numbers start again
+curl -d 'on=0' http://192.168.7.1/api/sim
+```
+
+- `pilot` is one that `/api/goggles` has a UID for; the handset must have the
+  same binding phrase. `rate` may be left out: `lora500` is the only one yet.
+  While the mode is on, `on=1` changes the pilot at once.
+- Turning it on or off restarts the base station a second after the answer
+  (`"restarting":true`), as the computer must see another USB device. In the
+  mode it is "C5 Gate simulator controller" with the network adapter as
+  before but **no serial port**, so turn the mode off before `flash_modem.py`.
+  Nothing is saved: any other restart, or a power cut, gives the normal base
+  station.
+- It is refused, with the reason in `error`, while a race or round runs or is
+  about to, during an update of either device, while a new firmware is on
+  trial, and when the receiver board runs the modem's firmware. If one of
+  these begins in the last second, `refused` in the next `GET` says so.
+- While it is on, `/api/state`, `/api/cmd` and starting an update answer 503
+  with `"sim":true`. The LapRF port is closed and goggles get nothing.
+  `GET /api/station` has `sim`.
+
+The controller has eight axes, channels 1 to 8 (the sticks first), and eight
+buttons, channels 5 to 12 (the arm switch first). When no packet comes it
+keeps the last sticks, as a simulator would take a jump for a crash:
+`holding` is then true.
+
+`GET /api/sim` gives `on`, `restarting`, `refused` and what the receiver board
+runs (`receiver`), and while the mode is on:
+
+| Field | What |
+|---|---|
+| `state`, `text` | `wrong_firmware`, `no_receiver`, `no_radio`, `starting`; `nothing`: no handset heard; `unmatched`: one is heard but nothing passes, so another binding phrase or version (or it is armed and sends no sync packets); `following`; `lost`; `other_rate`: it announced the rate in `handset.other_rate` and went there; `following` again by itself once it is back at ours |
+| `usb`, `channels` | whether a computer has the controller, and the 12 channels (172 to 1811) |
+| `handset` | how it sends its switches, how often a slot is silent, its crystal against ours in ppm |
+| `by_rate` | what depends on the packet rate: slot length and air time, packets `expected`, `received` and `lost` (without silent slots and the sync channel, one hop in 80, where a missing packet does not say what it was), `gaps` of more than two slots, the longest gap, `times_lost` |
+| `delay_us` | each packet's way, which does not depend on the rate: `held` (end of the packet to the start of its frame on the UART), `wire` (worked out from the frame's length), `to_usb` (last byte here to report given), `to_computer` (given to fetched by the computer), and `total`; mean, 99th percentile and largest |
+
+A packet's time on the air (`air_us`) and the simulator's own delay come on
+top of `total`.
+
 ## Updating the timer over the link
 
 The base station can update the timer's firmware over the gate link, so a
@@ -360,9 +427,9 @@ confirms `304 Not Modified` against the returned `ETag`.
 ## Building and flashing
 
 ```sh
-bash test/run.sh                    # PC tests: link logic and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles
+bash test/run.sh                    # PC tests: link logic and updates against the timer's code, UART frames, Wi-Fi policy, lap times in goggles, the simulator receiver
 cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
-cd modem && pio run                 # ESP8285
+cd modem && pio run                 # ESP8285: the modem (nano_rx) and the simulator receiver (sim_rx)
 ```
 
 The S3 is flashed over its USB port as usual (`pio run -t upload`). After an

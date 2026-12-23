@@ -20,6 +20,11 @@
 // Pilots' lap times go to their goggles (common/goggles.h, GET and POST
 // /api/goggles) with the base station's own Wi-Fi radio (goggle_radio.h).
 //
+// As a game controller for a flight simulator (common/sim_mode.h, GET and
+// POST /api/sim) it starts as another USB device, without the serial port
+// (sim_usb.h). The receiver board then runs another firmware (modem/sim/),
+// sim_usb.cpp has its UART, and there is no link to the timer.
+//
 // The board's LED blinks cyan during either update (status_led.h).
 //
 // The modem, the link, the timer's update and the LapRF clients run in a
@@ -56,6 +61,8 @@
 #include "page.h"
 #include "self_flash.h"
 #include "self_turn.h"
+#include "sim_mode.h"
+#include "sim_usb.h"
 #include "status_led.h"
 #include "laprf_gate.h"
 #include "usb_guard.h"
@@ -285,7 +292,7 @@ void applyWifi(uint32_t now) {
     bool want = base::wifiWanted(wifiMode, there ? 0 : now - computerSeenMs), wantGoggles;
     {
         Shared shared;
-        wantGoggles = laps.settings().any();
+        wantGoggles = laps.settings().any() && !simUsb::on();   // no laps, and the sticks come on this band
     }
     if (want == wifiOn && wantGoggles == gogglesOn) return;
     goggleRadio::stop();
@@ -346,14 +353,95 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
     int n = snprintf(out, cap,
                      "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
                      "\"usb\":%s,\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
-                     "\"confirmed\":%s},\"firmware\":%s,\"start\":%s,\"package_room\":%lu}",
+                     "\"confirmed\":%s},\"firmware\":%s,\"start\":%s,\"package_room\":%lu,\"sim\":%s}",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
                      computerThere() ? "true" : "false", net, repairs, laprf, (unsigned long)kModemRadio.khz, kModemRadio.dbm,
                      modemConfigured ? "true" : "false", firmware, start,
-                     (unsigned long)(haveStore ? package.capacity() : 0));
+                     (unsigned long)(haveStore ? package.capacity() : 0), simUsb::on() ? "true" : "false");
     *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
     return 200;
+}
+
+// Into or out of simulator mode, by a restart once the answer is out.
+constexpr uint32_t kSimRestartMs = 1000;
+bool simDue = false;
+uint32_t simAt = 0;
+sim::Choice simChoice;      // whom it follows, or is about to
+const char* simRefused = nullptr;
+
+// Why it may not start now, or null.
+const char* simAgainst() {
+    sim::Normal n;
+    n.race = station.raceHold();
+    n.roundOn = station.roundOn();
+    n.timerUpdate = updater.active();
+    n.ownUpdate = selfFlash::restarting() || turn.waits() || selfFlash::mayGoBack();
+    n.board = sim::boardOf(station.modem());
+    return sim::against(n);
+}
+
+bool simFollow() {
+    const goggles::Settings& s = laps.settings();
+    int at = s.find(simChoice.pilot);
+    if (at >= 0) simUsb::follow(simChoice, s.pilots[at].uid);
+    return at >= 0;
+}
+
+// /api/sim (common/sim_mode.h).
+int simApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
+    if (strcmp(method, "POST")) {
+        static sim::Pad pad;   // a copy, too large for the stack
+        sim::View v;
+        v.on = simUsb::on();
+        v.restarting = simDue;
+        v.refused = simRefused;
+        v.board = station.modem();
+        v.choice = simChoice;
+        if (v.on) simUsb::look(&v, &pad);
+        *len = sim::describe(v, pad, out, cap);
+        return 200;
+    }
+    sim::Request r;
+    const char* why = simDue ? "the base station is restarting" : sim::readRequest(form, laps.settings(), &r);
+    bool restart = !why && (r.what == sim::Request::On) != simUsb::on();
+    if (!why && r.what == sim::Request::Reset) {
+        restart = false;
+        if (simUsb::on()) simUsb::resetNumbers();
+        else why = "the simulator is not on";
+    } else if (!why && r.what == sim::Request::On) {
+        if (restart) why = simAgainst();
+        if (!why) simChoice = r.choice;
+        if (!why && !restart) simFollow();   // the form was checked against the same settings
+    }
+    if (why) {
+        *len = snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", why);
+        return 400;
+    }
+    simRefused = nullptr;
+    if (restart) simDue = true, simAt = millis() + kSimRestartMs;
+    *len = snprintf(out, cap, "{\"ok\":true,\"restarting\":%s}", restart ? "true" : "false");
+    return 200;
+}
+
+// The restart once it is due, unless something has begun meanwhile.
+void simStep(uint32_t now) {
+    if (simUsb::on()) {
+        char text[64];
+        if (simUsb::boardSaid(text, sizeof text)) {
+            Shared shared;
+            station.setModem(text);
+        }
+    }
+    if (!simDue || (int32_t)(now - simAt) < 0) return;
+    simDue = false;
+    if (simUsb::on()) esp_restart();
+    {
+        Shared shared;
+        simRefused = simAgainst();
+    }
+    if (!simRefused) simUsb::restartInto(simChoice);
+    Serial.printf("# simulator not started: %s\n", simRefused);
 }
 
 // Both APIs, from Wi-Fi or USB.
@@ -361,6 +449,13 @@ int api(const char* method, const char* path, const char* form, size_t* len) {
     Shared shared;
     if (!strcmp(path, "/api/station")) return stationApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/goggles")) return gogglesApi(method, form, answer, sizeof answer, len);
+    if (!strcmp(path, "/api/sim")) return simApi(method, form, answer, sizeof answer, len);
+    // Without the link: neither a broken one nor a race to start.
+    if (simUsb::on() && (!strcmp(path, "/api/state") || !strcmp(path, "/api/cmd") ||
+                         (!strcmp(path, "/api/ota") && !strcmp(method, "POST")))) {
+        *len = snprintf(answer, sizeof answer, "%s", sim::kAnswerWhileOn);
+        return 503;
+    }
     if (!strcmp(path, "/api/ota")) return updater.api(method, form, millis(), answer, sizeof answer, len);
     return station.api(method, path, form, millis(), answer, sizeof answer, len);
 }
@@ -389,6 +484,8 @@ void serveUpdatePage() {
     web.send(302, "text/plain", "");
 }
 
+constexpr char kNotInSim[] = "the base station is a simulator's game controller now: turn that off first";
+
 // POST /api/ota/package, a multipart upload: the package into flash, then
 // loaded (signatures checked). Not while an update runs.
 void uploadPackage() {
@@ -397,6 +494,10 @@ void uploadPackage() {
     switch (u.status) {
     case UPLOAD_FILE_START: {
         uploadError = nullptr;
+        if (simUsb::on()) {   // each flash erase would hold the sticks up
+            uploadError = kNotInSim;
+            break;
+        }
         Shared shared;
         if (updater.active()) {
             uploadError = "an update is running";
@@ -445,6 +546,7 @@ void uploadDone() {
 const char* selfRefused = nullptr;
 uint32_t selfFrom = 0;
 const char* selfAgainst(bool begins = false) {
+    if (simUsb::on()) return kNotInSim;
     Shared shared;
     const char* race = station.raceHold();
     return begins ? turn.begin(updater.step(), race) : turn.against(updater.step(), race);
@@ -594,7 +696,7 @@ constexpr uint32_t kRadioStack = 8192;
 void radioTask(void*) {
     for (;;) {
         usbGuard::poll(millis());
-        if (!passthrough) {   // then loop() has the modem's UART
+        if (!passthrough && !simUsb::on()) {   // then loop(), or sim_usb.cpp's task, has the modem's UART
             Shared shared;
             if (!passthrough) radioStep();
         }
@@ -611,8 +713,10 @@ void setup() {
     Serial.onEvent(onUsb);
     Serial.setRxBufferSize(32768);   // esptool sends 6 KB blocks in passthrough
     Serial.begin();
-    Serial1.setRxBufferSize(8192);
-    Serial1.begin(modem::kBaud, SERIAL_8N1, kModemRx, kModemTx);
+    if (!simUsb::on()) {
+        Serial1.setRxBufferSize(8192);
+        Serial1.begin(modem::kBaud, SERIAL_8N1, kModemRx, kModemTx);
+    }
 
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
@@ -636,7 +740,7 @@ void setup() {
     selfFlash::begin();
     statusLed::begin();
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
-    laprfGate::begin(station);
+    if (!simUsb::on()) laprfGate::begin(station);   // no timer to give its passes to a race program
     voiceStore::begin();
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length"};
     web.collectHeaders(headers, 3);
@@ -650,10 +754,16 @@ void setup() {
     web.on("/api/time", serveApi);
     web.on("/api/station", serveApi);
     web.on("/api/goggles", serveApi);
+    web.on("/api/sim", serveApi);
     voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
     web.begin();
     Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
+    if (simUsb::on()) {
+        simChoice = simUsb::startedWith();
+        if (!simUsb::begin(kModemRx, kModemTx)) simRefused = "no memory for the simulator's task";
+        else if (!simFollow()) simRefused = "this pilot has no UID any more";
+    }
     if (xTaskCreatePinnedToCore(radioTask, "radio", kRadioStack, nullptr, kRadioPriority, nullptr, xPortGetCoreID()) != pdPASS) {
         Serial.printf("# no memory for the radio task: restarting\n");
         Serial.flush();
@@ -672,10 +782,12 @@ void loop() {
     {
         Shared shared;
         updating = updater.active();
-        modemReady = modemConfigured;
+        // The simulator's receiver shows as well that this firmware reaches the board.
+        modemReady = modemConfigured || sim::boardOf(station.modem()) == sim::Board::Sim;
     }
     for (Line l; xQueueReceive(said, &l, 0);) Serial.printf("%s\n", l.text);
     selfStep(now);
+    simStep(now);
     selfFlash::loop(now, modemReady);
     statusLed::tick(now, updating || selfFlash::restarting());
     fromUsb();

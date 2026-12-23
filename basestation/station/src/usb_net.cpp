@@ -62,7 +62,8 @@ uint16_t descriptor(uint8_t* dst, uint8_t* itf) {
 
 // The core starts USB before setup() (ARDUINO_USB_CDC_ON_BOOT), so the
 // interface goes in from a constructor, as USBCDC's does. After the serial
-// port in the descriptor: interfaces 2 and 3.
+// port in the descriptor: interfaces 2 and 3, or 1 and 2 after the
+// controller in simulator mode (sim_usb.h).
 const esp_err_t registered = tinyusb_enable_interface(USB_INTERFACE_CUSTOM, TUD_CDC_NCM_DESC_LEN, descriptor);
 
 // The prebuilt lwIP names this station as DNS server in every DHCP reply when
