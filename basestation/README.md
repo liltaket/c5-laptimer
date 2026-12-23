@@ -144,13 +144,18 @@ given back.
   timer's page. A kept one stays until the timer's storage is erased over the
   USB plug inside the case, but the timer can be lent to the new base station.
 - **Add without an answer.** The base station keeps the key as `pending`,
-  since the timer may have stored it, and nobody else has it. No other timer
-  is paired meanwhile. `do=add` tries again, and `do=cancel&alone=1` gives it
+  since the timer may have stored it, and nobody else has it. No timer is
+  paired meanwhile. `do=add` tries again, and `do=cancel&alone=1` gives it
   up. The same if the base station could not store the pair at the end.
+- **Pairing one again.** A new pair would take the place of the old key, so one
+  that is held is refused, own or borrowed: forget it here first, with
+  `do=forget&id=&alone=1`. That goes for a timer whose storage was erased too.
+  The search may well list it as free, but anybody near could have said so.
 - **Older firmware.** A timer from before pairing, or one that went back to
   such firmware, does not hear a paired base station and answers no search.
-  `do=find` asks for one at the end, for up to five seconds, and says
-  `"older":true` if it is near. Two ways out: update the timer over its cable,
+  `do=find` asks for one at the end, for up to eight seconds, and says
+  `"older":true` if there may be one near. It can miss one, or take another
+  base station's timer for one. Two ways out: update the timer over its cable,
   or forget the pair here with `do=forget&alone=1`, and the link works as
   before pairing. A paired timer is silent to an older base station until that
   one is updated.
@@ -191,7 +196,9 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   `python3 host/gate_bridge.py`, which serves the page at
   <http://localhost:8080> over the USB serial port (needs pyserial; `--port`
   if more than one USB serial port is present). No Wi-Fi is involved. It
-  takes a POST from its own page only.
+  takes a POST from its own page only. To the base station all of it comes over
+  USB: with `--listen 0.0.0.0:8080` everybody on the computer's network can
+  pair, lend out and forget timers.
 - **On a charger or power bank:** the base station opens its own Wi-Fi
   network, `C5-Gate-XXXX` (password `c5laptimer`, only there to stop
   accidental joins). Any phone or tablet then opens <http://192.168.4.1>.
