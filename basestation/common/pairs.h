@@ -115,6 +115,8 @@ public:
         // The timer of that place is to have the link of the one in use, which
         // is another still. False: it is not followed.
         virtual bool change(unsigned place) = 0;
+        // Why the radio may not be taken from them now, or null.
+        virtual const char* raceHold(uint32_t nowMs) const = 0;
     };
     void followedBy(Others* others) { others_ = others; }
     Pairs(Link& link, seal::Random random, Keep& keep) : link_(link), random_(random), keep_(keep), exchange_(random) {}
