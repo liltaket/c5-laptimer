@@ -1424,7 +1424,7 @@ function sameAs(from, to) {   // the laps, recording and goggles of one go to th
   for (const L of Object.values(lineups)) for (const r of Object.values(L.r)) for (const x of Object.values(r.s)) if (x.id === from) x.id = to;
   saveLineups();
   const clip = clips.get(from); if (clip) { if (!clips.has(to)) { clips.set(to, clip); voiceData(to, clip.bytes).catch(voiceError); } clips.delete(from); voiceData(from, null).catch(voiceError); }
-  if (gog?.pilots?.includes(from) && !gog.pilots.includes(to)) setGog({pilot: from, to});
+  if (gog?.pilots?.includes(from)) setGog({pilot: from, ...(gog.pilots.includes(to) ? {forget: 1} : {to})});   // both have goggles: those the dongle knew that pilot by stay
 }
 async function sendKept() {
   keptLate = false; if (keptOffer && !people().length) return;   // nothing goes into an erased dongle before it is said what

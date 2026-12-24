@@ -1936,6 +1936,10 @@ const TESTS = {
     const {store} = JSON.parse((await fetch(`${at}/mock/kept?old=0`, {method: "POST"}).then(() => fetch(`${at}/api/kept`)).then(r => r.text())).split("\n")[0]); await fetch(`${at}/api/kept?store=${store}`, {method: "POST", body: `p/old\t{"name":"Anna","gone":true}\np/zed\t{"name":"Zed"}`});
     await until("they meet", () => t.js("!!kept && prefs.store === kept.store")); await sleep(1500); same("both", await t.js("[people().map(p => p.name).sort().join(), people().some(p => p.id === 'zed'), people().some(p => p.id === 'old')]"), ["Anna,Zed", true, false]);
   },
+  async "kept: two pilots who are one, both with goggles, leave one on the dongle"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-19", {mock}); await until("read", () => t.js("!!gog")); for (const p of ["one", "two"]) await fetch(`${at}/api/goggles`, {method: "POST", body: `pilot=${p}&uid=1,2,3,4,5,6`});
+    await t.js("askGog()"); await t.js(`sameAs("one", "two")`); await until("one", async () => (await fetch(`${at}/api/goggles`).then(r => r.json())).pilots.filter(p => /one|two/.test(p)).join() === "two");
+  },
   async "kept: a change that did not get through is sent again by itself"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-9", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
