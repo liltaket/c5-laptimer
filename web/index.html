@@ -5394,6 +5394,7 @@ function askTies() {
     } catch (e) { tiesOut = unheard(e); if (!was && !tiesOut) ties = false; }   // else what it said last stands
     tiesBusy = null;
     if (!was !== !ties && view === "settings") renderSettings(); else { drawTies(); drawCourse(); }
+    if (was && ties.id !== was.id) renderLink();   // the status says so at once, not with the next answer about the timer
     drawSim();
   })();
 }
