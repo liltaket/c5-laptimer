@@ -1244,6 +1244,18 @@ bool Link::reading(uint32_t nowMs) const {
            (!haveStatus_ || (haveRace_ && !haveFormat_));
 }
 
+uint32_t Link::news(uint32_t nowMs) const {
+    const uint32_t known[] = {
+        run_, nextN_, boot_, linkUp(nowMs), reading(nowMs), olderComing(), haveStatus_,
+        raceTold_, raceStartMs_, session_, (uint32_t)raceState_, nextMs_, heldRounds_, syncedSum_, haveFormat_,
+        cmdCount_, cmdFailed_, cmdLate_, slotPages_, slotsStale_, seatsOn_, detectRead_,
+        resting_.known && resting_.value, receiverStopped_.known && receiverStopped_.value, lapRFClient_, lapRFRace_,
+    };
+    uint32_t h = 2166136261u;
+    for (uint32_t x : known) h = (h ^ x) * 16777619u, h ^= h >> 15;
+    return h;
+}
+
 int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const {
     if (reading(nowMs))
         return reply(503, "{\"ok\":false,\"error\":\"reading the race from the timer\",\"reading\":true}", out, cap, len);

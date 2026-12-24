@@ -20,9 +20,9 @@ import net from "node:net";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
-// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 300 from 20000 + n * 300.
-const OWN = await (async () => { for (let i = 0; i < 40; i++) { const n = (process.pid + i) % 40; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("40 runs at once"); })();
-const DIR = import.meta.dirname, PORT = 20000 + OWN * 300, MOCK = PORT + 149, DEBUG = PORT + 298;   // room for 149 mocks, all below the ports the system hands out
+// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 500 from 20000 + n * 500.
+const OWN = await (async () => { for (let i = 0; i < 24; i++) { const n = (process.pid + i) % 24; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("24 runs at once"); })();
+const DIR = import.meta.dirname, ROOM = 249, PORT = 20000 + OWN * 500, MOCK = PORT + ROOM, DEBUG = MOCK + ROOM;   // room for so many mocks, all below the ports the system hands out
 const SAFARI = process.env.BROWSER === "webkit", FIREFOX = process.env.BROWSER === "firefox";
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
@@ -47,7 +47,7 @@ const profile = mkdtempSync(join(tmpdir(), "callouts-"));
 // lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back.
 const mocks = [], servers = [], tags = [], lost = [];
 function serve(...args) {
-  const i = mocks.length; tags.push("one");
+  const i = mocks.length; if (i === ROOM) throw Error("No ports left: raise ROOM"); tags.push("one");
   mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore"}));
   servers.push(http.createServer((req, res) => {
     if (req.url.startsWith("/cloud/")) return clouds.get(i).answer(req, res);
@@ -1246,6 +1246,21 @@ const TESTS = {
     if (mac) { await until("asked first", () => t.js(`simAsk === "mac"`)); same("what to do", /Keep the Mac unlocked, and press Allow if it asks/.test(await said()), true); same("nothing yet", (await sim()).restarting, false); await press("sure"); }
     await state("restarts once"); await state("Ready to fly"); await press("turn"); await until("off", async () => !(await sim()).on && await t.js("!flying() && online()")); await press("turn", "passes.length = 0"); await state("Ready to fly"); same("not again", [await t.js("simAsk"), await t.js("simNewToMac()")], ["", false]); same("no fault", t.errors, []);
   },
+  async "a dongle that keeps the question until there is news: asked at once, but never in a rush, and as before where it does not"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, t = await open("held", {mock: i, path: "?mode=practice&quiet"}), mock = q => fetch(`${at}/mock/station?${q}`, {method: "POST"});
+    // How often and how long it asked for the state, for two seconds.
+    const asks = async () => { await t.js("performance.clearResourceTimings()"); await sleep(2000); const ms = await t.js(`performance.getEntriesByType("resource").filter(e => e.name.includes("/api/state")).map(e => e.duration)`); return {n: ms.length, long: ms.filter(x => x > 180).length, waits: await t.js("askNow")}; };
+    const calm = (what, a, long) => { if (a.n < 3 || a.n > 24 || long != null && long !== a.long > 0) throw Error(`${what}: ${JSON.stringify(a)}`); };
+    calm("kept", await asks(), true);
+    // A pass is read when it comes, not when the page next asks.
+    const late = await t.js(`new Promise(r => { const add = addPasses, out = []; addPasses = l => { const f = add(l); f.forEach(p => out.push(timerNow() - p.ms)); if (out.length >= 4) { addPasses = add; r(out); } return f; }; })`); console.log(`      read ${late.map(Math.round).join(", ")} ms after the pass`);
+    const from = Date.now(); await t.js(`command("cmd=slot&seat=0&on=1&mhz=5732&t=90")`); if (Date.now() - from > 1500) throw Error(`A command waited ${Date.now() - from} ms`); await until("and the page has it", () => t.js("st.slots[0].mhz === 5732"));
+    // All its places are taken: answered at once, and the page rests between.
+    let on = true; const others = [0, 1, 2, 3].map(async () => { for (let news = ""; on;) news = (await fetch(`${at}/api/state?since=99999&wait=250&news=${news}`)).headers.get("X-News"); });
+    calm("no place", await asks()); on = false; await Promise.all(others);
+    await mock("held=0"); await sleep(400); const old = await asks(); calm("an older dongle", old, false); same("and it rests", old.waits, false);
+    await mock("held=4"); await sleep(600); calm("kept again", await asks(), true); same("no fault", t.errors, []);
+  },
   async "the mock: half a request holds up nobody else"() {
     const port = MOCK + serve("--gate"), get = path => fetch(`http://127.0.0.1:${port}${path}`, {signal: AbortSignal.timeout(3000)}).then(r => r.status); await until("it answers", () => get("/api/state").catch(() => 0));
     const half = net.connect(port, "127.0.0.1"); half.write("POST /api/cmd HTTP/1.1\r\nHost: x\r\nContent-Length: 20\r\n\r\ncmd"); await sleep(300);
@@ -2054,8 +2069,10 @@ const TESTS = {
   async "kept: a dongle erased between a read and a write is read before it is written to"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-10", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
-    await t.js(`{ window.POSTS = 0; const f = fetch; window.fetch = (u, o) => { if (/api.kept/.test(u) && o?.method === "POST") POSTS++; return f(u, o); }; f("/mock/kept?wipe=1", {method: "POST"}).then(() => addPerson("Anna")); 1; }`);
-    await until("the offer", () => t.js("!!offerSay()")); same("one try", await t.js("POSTS"), 1); same("nothing went in", /Zed|Anna/.test(await text()), false); await t.js("putBack(true)"); await until("both", async () => /Zed/.test(await text()) && /Anna/.test(await text()));
+    // The page does not hear of it: it asks nothing meanwhile.
+    await t.js("window.real = loop; loop = () => {}; 0"); await until("no question on its way", () => t.js("!refreshing"));
+    await t.js(`{ clearTimeout(loopT); window.POSTS = 0; const f = fetch; window.fetch = (u, o) => { if (/api.kept/.test(u) && o?.method === "POST") POSTS++; return f(u, o); }; f("/mock/kept?wipe=1", {method: "POST"}).then(() => addPerson("Anna")); 1; }`);
+    await until("the offer", () => t.js("!!offerSay()")); same("one try", await t.js("POSTS"), 1); await t.js("loop = real; loop(); 0"); same("nothing went in", /Zed|Anna/.test(await text()), false); await t.js("putBack(true)"); await until("both", async () => /Zed/.test(await text()) && /Anna/.test(await text()));
   },
 };
 function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }

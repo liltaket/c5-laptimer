@@ -78,6 +78,7 @@
 #include "../../../firmware/src/rng.h"
 #include "self_flash.h"
 #include "self_turn.h"
+#include "held_answers.h"
 #include "silent_clients.h"
 #include "sim_mode.h"
 #include "sim_usb.h"
@@ -169,12 +170,28 @@ public:
         }
         WebServer::handleClient();
     }
+    // Answers a request that was kept, as its handler would have. Only
+    // between() two requests.
+    template <typename Answer>
+    void answer(const NetworkClient& client, Answer send) {
+        _currentClient = client;
+        _contentLength = CONTENT_LENGTH_NOT_SET;
+        _clearResponseHeaders();
+        send();
+        _currentClient = NetworkClient();
+    }
+    bool between() const { return _currentStatus == HC_NONE; }
+
+    using Clients = base::SilentClients<NetworkClient>;
 
 private:
-    using Clients = base::SilentClients<NetworkClient>;
     Clients clients_;
 };
 Web web;
+base::HeldAnswers<NetworkClient> held;   // questions for the state that wait for news
+// Beside the silent, the held and the one being answered: who listens for the
+// page, for LapRF and for the name, and LapRF's own and one refused.
+static_assert(Web::Clients::kPlaces + decltype(held)::kPlaces + 1 + 5 <= CONFIG_LWIP_MAX_SOCKETS, "a page could be refused");
 char answer[kAnswer];
 char usbLine[256];
 size_t usbLen = 0;
@@ -585,6 +602,14 @@ bool overUsb() {
     return usbNet::on(c.localIP()) && usbNet::on(c.remoteIP());
 }
 
+// At every esp_restart(): for the simulator, an update or a stuck cable. Who
+// asks for one may have the lock; then the list is as it was last saved.
+void saveKept() {
+    if (xSemaphoreTake(sharedLock, pdMS_TO_TICKS(500)) != pdTRUE) return;
+    keptItems.beforeRestart();
+    xSemaphoreGive(sharedLock);
+}
+
 // X-Kept: a page that has read another one reads /api/kept again.
 void sendTag() {
     char tag[kept::kTagLen];
@@ -604,6 +629,57 @@ void serveApi() {
     sendTag();
     web.sendHeader("Cache-Control", "no-store");
     web.send(status, "application/json", String(answer).substring(0, len));
+}
+
+// Another number when a page should be told at once. Under Shared.
+uint32_t newsNow(uint32_t now) { return station.news(now) * 31 + keptItems.rev(); }
+
+// The state, for a page that asks with wait= (common/held_answers.h). atOnce:
+// it need not rest before it asks again.
+void sendState(uint32_t since, bool atOnce) {
+    char form[24];
+    snprintf(form, sizeof form, "since=%lu", (unsigned long)since);
+    size_t len;
+    int status;
+    uint32_t news;
+    {
+        Shared shared;
+        const uint32_t now = millis();
+        status = gate.api("GET", "/api/state", form, false, ownUpdate(), simWanted, now, answer, sizeof answer, &len);
+        news = newsNow(now);
+    }
+    sendTag();
+    web.sendHeader("X-News", String(news));
+    if (atOnce && status == 200) web.sendHeader("X-Ask", "0");
+    web.sendHeader("Cache-Control", "no-store");
+    web.send_P(status, "application/json", answer, len);
+}
+
+void serveState() {
+    if (!web.hasArg("wait") || !ownPage()) return serveApi();   // an older page, or a refusal
+    const uint32_t now = millis(), since = strtoul(web.arg("since").c_str(), nullptr, 10);
+    bool quiet, knows;
+    uint32_t news;
+    {
+        Shared shared;
+        news = newsNow(now);
+        quiet = simWanted || updater.active();   // the page has nothing to wait for then
+        knows = station.passCount() <= since && strtoul(web.arg("news").c_str(), nullptr, 10) == news;
+    }
+    if (quiet || !knows) return sendState(since, !quiet);
+    if (!held.hold(web.client(), since, news, strtoul(web.arg("wait").c_str(), nullptr, 10), now)) sendState(since, false);
+}
+
+// The answers that waited, once there is news or they have waited enough.
+void answerHeld() {
+    if (!held.count() || !web.between()) return;
+    const uint32_t now = millis();
+    uint32_t news;
+    {
+        Shared shared;
+        news = newsNow(now);
+    }
+    for (decltype(held)::Held h; held.next(news, now, &h);) web.answer(h.client, [&h] { sendState(h.since, true); });
 }
 
 // /api/kept (common/kept.h). Its texts are too long for `answer`.
@@ -998,6 +1074,7 @@ void setup() {
     else Serial.printf("# saved laps: no copy here\n");
     if (laps::Flash* part = lapPart::modesArea(); part && modeCopy.begin(*part, esp_random())) station.keepModes(modeCopy);
     else Serial.printf("# power modes: no copy here\n");
+    if (esp_register_shutdown_handler(saveKept) != ESP_OK) Serial.printf("# pilots and settings: not saved before a restart\n");
     if (!keptItems.begin(voice ? lapPart::keptArea() : nullptr, esp_random(), esp_random())) Serial.printf("# pilots and settings: no storage\n");
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
@@ -1008,7 +1085,7 @@ void setup() {
     web.on("/api/ota/package", HTTP_POST, uploadDone, uploadPackage);
     web.on("/api/station/firmware", HTTP_POST, firmwareDone, uploadFirmware);
     web.on("/api/ota", serveApi);
-    web.on("/api/state", HTTP_GET, serveApi);
+    web.on("/api/state", HTTP_GET, serveState);
     web.on("/api/cmd", HTTP_POST, serveApi);
     web.on("/api/time", serveApi);
     web.on("/api/laps", serveApi);
@@ -1074,5 +1151,6 @@ void loop() {
     fromUsb();
     applyWifi(now);
     web.handleClient();
+    answerHeld();
     delay(1);
 }
