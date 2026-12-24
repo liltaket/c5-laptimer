@@ -11,12 +11,12 @@
 //        store: this list's name; a new or erased base station has another.
 //        rev: of the last change, 0 before the first. from: what was read
 //        from flash at this start. saved: all of it is in flash.
-//   POST /api/kept?store=<store>   text/plain: lines of key, tab, value;
-//        without a value the key goes. All lines or none. 200 and the line of
-//        JSON with "ok" and "was", the tag before it: if that is not the one
-//        a page has read, somebody else wrote too. 400 a line it cannot take,
-//        or a key that is not the page's to write (kOwn); 409 another store;
-//        413 no room.
+//   POST /api/kept?store=<store>[&read=<tag>]   text/plain: lines of key,
+//        tab, value; without a value the key goes. All lines or none. 200 and
+//        the line of JSON with "ok" and "was", the tag before it. 400 a line
+//        it cannot take, or a key that is not the page's to write (kOwn); 409
+//        another store, or, with "tag", something changed since the page read
+//        its list with the tag read=, so it reads again first; 413 no room.
 //
 // The last write of a key stands. Revs go on from the saved one, so after a
 // power cut one can come again: tag() has a number of this start before it.
@@ -69,7 +69,8 @@ public:
 
     // A POST. work: workFor() bytes of the caller's. JSON in out, the HTTP status back.
     size_t workFor(const char* body, size_t n) const;
-    int change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen]);
+    int change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen],
+               const char* read = "");   // "": it was not said
 
     // For the base station's own code. The value of a key, not ended by a 0 and
     // good until the next change; false without it.
@@ -97,13 +98,14 @@ private:
     bool blank(uint32_t block);
     uint32_t spareAt() const { return (copy_ ^ 1) * kCopySize; }
 
+    // All zero until begin(): else the whole store lies in the image too.
     laps::Flash* flash_ = nullptr;
     uint8_t items_[kMax] = {};      // each: its rev, value's and key's length, key, value
     size_t used_ = 0;
     uint32_t store_ = 0, run_ = 0, rev_ = 0, from_ = 0;
-    bool saved_ = true, failed_ = false;
+    bool unsaved_ = false, failed_ = false;
     uint32_t changedMs_ = 0, sinceMs_ = 0, failedMs_ = 0;
-    unsigned copy_ = 1;             // the one that holds the list
+    unsigned copy_ = 0;             // the one that holds the list
     uint32_t erased_ = 0;           // blocks of the other one
 };
 
