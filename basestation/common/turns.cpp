@@ -47,7 +47,7 @@ unsigned Turns::unheard(uint32_t nowMs) const {
 
 void Turns::told(uint16_t net, unsigned hears) {
     for (Place& p : ring_)
-        if (p.own && p.net == net) p.told = (uint8_t)(hears > 255 ? 255 : hears);
+        if (p.own && p.net == net && p.khz == khz_) p.told = (uint8_t)(hears > 255 ? 255 : hears);
 }
 
 void Turns::forget(uint16_t net) {
@@ -59,7 +59,7 @@ void Turns::forget(uint16_t net) {
 void Turns::tune(uint32_t khz, uint32_t nowMs) {
     if (khz == khz_) return;
     khz_ = khz;
-    for (Place& p : ring_) p = Place();
+    ring_[0] = Place();
     ring_[0].used = true;
     have_ = company_ && nowMs - companyMs_ < kThereMs;
     sinceMs_ = nowMs;
@@ -72,14 +72,15 @@ void Turns::tune(uint32_t khz, uint32_t nowMs) {
 Turns::Place& Turns::place(uint16_t net, uint32_t nowMs) {
     Place* at = nullptr;
     for (Place& p : ring_) {
-        if (p.used && p.net == net) return p;
-        if (p.own || (p.used && !p.net)) continue;
+        if (p.used && p.net == net && p.khz == khz_) return p;
+        if ((p.own && p.khz == khz_) || (p.used && !p.net)) continue;
         // A free one, or the one not heard for longest.
         if (!at || (at->used && (!p.used || nowMs - p.heardMs > nowMs - at->heardMs))) at = &p;
     }
     if (!at) at = &ring_[1];   // so many timers of its own there cannot be
     *at = Place();
     at->net = net;
+    at->khz = khz_;
     at->used = true;
     return *at;
 }
@@ -172,8 +173,10 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
     unsigned rank = 1;
     for (const Place& p : ring_) {
         rank += there(p, nowMs) && p.net < net;
-        if (p.net == net && !there(p, nowMs)) {   // a guest waits for its turn instead, and the others leave it the time
-            extraMs_ = 0;
+        if (p.net == net && p.khz == khz_ && !there(p, nowMs)) {   // a guest waits for its turn instead, and the others leave it the time
+            // Unless there is nobody: two that ask in vain all the time would
+            // meet each time.
+            extraMs_ = lost_ > 1 && !near_ && !others(nowMs) ? rnd() % kRandomMs : 0;
             return;
         }
     }

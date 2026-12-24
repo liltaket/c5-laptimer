@@ -28,7 +28,9 @@
 // this channel are among those that the timer counts, also one that says
 // nothing and one given up since.
 //
-// The ring is that of one channel: on another one it is learned anew.
+// The ring is that of one channel. A place on another one stands as it was, for
+// as long as it would unheard here: the way back from a short look elsewhere is
+// to the same ring.
 //
 // No Arduino or ESP-IDF here: test/test_shared_air.cpp.
 #pragma once
@@ -100,6 +102,7 @@ private:
     struct Place {
         uint16_t net = 0;
         bool used = false, own = false;
+        uint32_t khz = 0;                   // on that channel; the guest's is on any
         bool heard = false;                 // a poll of it, or an answer to its own, at heardMs
         bool again = false;                 // and one before that
         bool asked = false;                 // its own: mine() was called at askedMs, first at sinceMs
@@ -131,12 +134,12 @@ private:
     uint32_t triedMs_ = 0;     // the guest's turn looked at last, and whether it is taken
     bool try_ = false;
     uint32_t rnd();
-    bool there(const Place& p, uint32_t nowMs) const { return p.net && p.heard && nowMs - p.heardMs < (p.own ? kOwnMs : p.again ? kThereMs : kOnceMs); }
+    bool there(const Place& p, uint32_t nowMs) const { return p.net && p.khz == khz_ && p.heard && nowMs - p.heardMs < (p.own ? kOwnMs : p.again ? kThereMs : kOnceMs); }
     bool in(const Place& p, uint32_t nowMs) const {
         if (p.used && !p.net) return freeMs_ - p.leftMs >= kGuestMs;   // due when the pause began, for everybody
         return there(p, nowMs) && (p.skipped < kSkips || nowMs - p.leftMs >= kOfferMs);
     }
-    bool wants(const Place& p, uint32_t nowMs) const { return p.own && p.asked && nowMs - p.askedMs <= kAskedMs; }
+    bool wants(const Place& p, uint32_t nowMs) const { return p.own && p.khz == khz_ && p.asked && nowMs - p.askedMs <= kAskedMs; }
     // From the last one's place to net's, which itself comes last.
     uint16_t steps(uint16_t net) const { return (uint16_t)(net - last_ - 1); }
     Place& place(uint16_t net, uint32_t nowMs);

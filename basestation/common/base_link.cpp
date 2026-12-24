@@ -471,7 +471,7 @@ uint32_t Link::gap(uint32_t nowMs) const {
     if (lent_.on) return !silent_ ? kLentGapMs : aside ? kBesideGapMs : kSeekGapMs;
     const unsigned others = turns().others(nowMs);
     if (others && silent_ && silent_ < kAskInTurn && !aside) return kPollGapMs;
-    if (!linkUp(nowMs)) return seeking_ ? kSeekGapMs : aside ? besideGapMs_ : searchMs_;
+    if (!linkUp(nowMs)) return seeking_ ? kSeekGapMs : aside ? others && besideGapMs_ < kBesideSetsMs ? kBesideSetsMs : besideGapMs_ : searchMs_;
     return busy(nowMs) || cmdCount_ ? kPollGapMs : kIdleGapMs + others * kCrowdMs;
 }
 

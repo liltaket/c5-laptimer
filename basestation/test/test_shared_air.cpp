@@ -608,6 +608,41 @@ static void testOneSilent() {
 
 // Whose the packets are that somebody else's set hears: a search for timers
 // from before pairing speaks on their net, and is still no set.
+// Two base stations that ask timers which are off, from the same moment on:
+// they do not go on in step, neither ever hearing the other.
+static void testInStep() {
+    using base::Turns;
+    uint32_t most = 0;
+    for (uint32_t k = 0; k < 50; ++k) {
+        struct Side {
+            Turns t;
+            uint32_t from = 0, waits = 0;   // its poll
+            uint16_t net = 0;
+            bool met = false;
+        } side[2];
+        for (Side& s : side) s.t.seed(rnd()), s.t.replyWait(300), s.t.tune(2482600, 1000);
+        uint32_t now = 1000;
+        for (; now < 60000 && !side[0].t.others(now) && !side[1].t.others(now); ++now) {
+            for (unsigned i = 0; i < 2; ++i) {
+                Side &s = side[i], &o = side[!i];
+                if (s.net) {
+                    s.met |= o.net && now < o.from + 137 && now < s.from + 137;
+                    if (now == s.from + 137 && !s.met && !(o.net && now < o.from + 137)) o.t.heard(s.net, true, now);
+                    if (now == s.from + 437) s.t.ended(s.net, false, now), s.net = 0;
+                    continue;
+                }
+                for (uint16_t n = 0; n < 4 && !s.net; ++n) {
+                    const uint16_t net = (uint16_t)(100 + 10 * n + i);
+                    if (s.t.mine(net, now)) s.net = net, s.from = now, s.met = false, s.t.sent(net, now);
+                }
+            }
+        }
+        most = std::max(most, now - 1000);
+    }
+    printf("  two that ask in vain, from the same moment on: one hears the other within %u ms\n", most);
+    CHECK(most < 20000);
+}
+
 static void testWhose() {
     uint8_t out[sx::kMaxPayload];
     gate::Poll q;
@@ -629,6 +664,7 @@ int main() {
     testCallingALentTimer();
     testBesideAPairing();
     testRing();
+    testInStep();
     testJoining();
     testSaved(1, 0);
     testSaved(2, 10);

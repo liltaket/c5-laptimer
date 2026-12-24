@@ -2658,6 +2658,50 @@ static void othersGoOn() {
     CHECK(!c.missing() && !c.twice);
 }
 
+// Two base stations with three timers each on one channel, each with the one in
+// use off: looking for it takes neither the other's place in the ring nor its own.
+static void besideAnotherSet() {
+    for (unsigned loss : {0u, 10u}) {
+        double down = 0, n = 0;
+        std::vector<uint32_t> waits;
+        for (int k = 0; k < 6; ++k) {
+            Course c(std::vector<uint8_t>(3, 2), loss);
+            std::vector<std::unique_ptr<Timer>> theirs;
+            Set& other = c.w.add();
+            other.store.use = 0;
+            for (unsigned i = 0; i < 3; ++i) {
+                theirs.emplace_back(new Timer(77 + i));
+                Timer& t = *theirs.back();
+                const Bytes b = other.store.places[i] = stored(t.id, 2);
+                t.store.record.assign(b.begin(), b.begin() + pairing::kRecordBytes);
+                t.start(c.w.now);
+                c.w.timers.push_back(&t);
+            }
+            other.start(c.w.now);
+            c.allUp(90000);
+            c.fly(60000, 5000);
+            c.off(0), theirs[0]->deafUntil = UINT32_MAX;
+            c.fly(20000, 5000);
+            c.waits.clear();
+            for (const uint32_t from = c.w.now; c.w.now - from < 200000;) {
+                c.step();
+                for (unsigned i = 1; i < 3; ++i) {
+                    if (rnd() % 5000 == 0) c.timers[i]->station->addPass(0, c.w.now, 900), c.made[i].passes[c.w.now] = c.w.now;
+                    if (rnd() % 5000 == 0) theirs[i]->station->addPass(0, c.w.now, 900);
+                    if (c.w.now % 100) continue;
+                    const base::Link* l = other.crew->of(77 + i);
+                    down += !c.up(i) + !(l && l->linkUp(c.w.now)), n += 2;
+                }
+            }
+            waits.insert(waits.end(), c.waits.begin(), c.waits.end());
+        }
+        std::sort(waits.begin(), waits.end());
+        const double half = waits.empty() ? 99 : waits[waits.size() / 2] / 1000.;
+        printf("  beside another set, both with the timer in use off, %u %% lost: a link is down %.1f %% of the time, a pass is here after %.2f s\n", loss, 100 * down / n, half);
+        CHECK(down / n < (loss ? .15 : .08) && half < (loss ? 2.5 : 1.7));
+    }
+}
+
 // Several near the base station go to the faster speed together, and back
 // together, whatever ends it: nobody is left at the other one for long.
 static void fasterTogether() {
@@ -2849,6 +2893,7 @@ int main() {
     moreThanRoom();
     othersGoOn();
     offAndOn();
+    besideAnotherSet();
     overUsb();
     fasterTogether();
     namedAndKept();

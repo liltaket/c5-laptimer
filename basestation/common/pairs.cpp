@@ -350,8 +350,10 @@ uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     if (!silent) lookedFrom_ = 0, expected_ = common_;   // heard here, or not looked for yet
     if (silent < lookedFrom_) lookedFrom_ = 0;
     if (silent >= kGonePolls) expected_ = away_;
+    const bool aside = besideUp_ && silent >= kBesideTries;
+    // Away from its own channel it does not hear whose turn it is there.
     const unsigned polls = common_ != expected_ ? 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
-                           : besideUp_ && silent >= kBesideTries ? link_.lent().on ? kLentBeside : 1 : kLookPolls;
+                           : aside && link_.lent().on ? kLentBeside : aside && !link_.ring().others(nowMs) ? 1 : kLookPolls;
     if (silent - lookedFrom_ >= polls && (moving || !link_.linkUp(nowMs))) {
         common_ = !common_;
         lookedFrom_ = silent;
