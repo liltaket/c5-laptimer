@@ -1327,36 +1327,62 @@ function savePrefs() {
 const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
 const isMine = k => /^(p\/|seat\/|round\/|call\/(name|time|diff|best|chime)$|(flew|heats|next|session|raced|lap|race|sim|expert|mph)$)/.test(k);
 let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key: the text as this page would write it}} as last read or written
-let keptTag = null, keptBusy = false, keptAgain = false, keptLate = false, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
-function itemsNow() {
-  const out = {}, put = (k, x) => { const t = JSON.stringify(x); if (new TextEncoder().encode(t).length <= KEPT_ITEM) out[k] = t; else console.warn(`${k} is too long to keep on the dongle`); };
+let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
+// Whether the list here is the one the dongle has now, or there is none. Nothing that the page does by itself is worked out
+// before: a phone that was away for hours would judge its old copy, and send what came of it as a change.
+const listRead = () => keptTag == null || kept?.tag === keptTag && Date.now() - keptAt < 5000;
+let tooLong = "";   // what the dongle has no room for in one item, told once
+function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too long to go there
+  const out = {}, put = (k, x) => {
+    const t = JSON.stringify(x); if (new TextEncoder().encode(t).length <= KEPT_ITEM) return void (out[k] = t);
+    if (as?.[k] !== undefined) out[k] = as[k];   // left as it was: without it here, it would be deleted there
+    if (tooLong !== k) { tooLong = k; console.warn(`${k} is too long to keep on the dongle`); toast("The dongle has no room for the last change. Other pages do not see it.", {ms: 8000}); }
+  };
   const D = DEFAULTS, set = (k, x, was) => { if (!alike(x, was)) put(k, x); };
   for (const {id, ...p} of prefs.profiles) put(`p/${id}`, p);   // with what a newer page keeps in it
   prefs.seated.forEach((id, i) => { if (id) put(`seat/${i}`, id); });
   if (prefs.flew) { const f = {...prefs.flew}; while (JSON.stringify(f).length > KEPT_ITEM - 100) f.log = f.log.slice(5); put("flew", f); }
   if (prefs.heatsSet || prefs.raceUse) put("heats", {h: prefs.heats, set: prefs.heatsSet, use: prefs.raceUse, out: prefs.benched});
-  set("next", prefs.heatNext, 0); set("session", prefs.session, D.session); set("raced", !!prefs.raced, false);
+  set("next", prefs.heatNext, 0); set("session", {...prefs.session, ...(prefs.session.out && {out: packOut(prefs.session.out)})}, D.session); set("raced", !!prefs.raced, false);
   set("lap", {min: prefs.minLap, max: prefs.maxLap}, {min: D.minLap, max: D.maxLap}); set("race", prefs.race, D.race);
   for (const k of CALL_KEYS) set(`call/${k}`, prefs.callouts[k], D.callouts[k]);
   set("sim", prefs.simPilot || "", ""); set("expert", prefs.expert, false); set("mph", prefs.mph, false);
-  const S = session(), L = !S.local && lineups[sessKey(S)]; if (L) for (const [n, r] of Object.entries(L.r).filter(([, r]) => r.ran).filter((_, i, all) => i >= all.length - keptRounds)) put(`round/${S.session ?? 0}.${n}`, {b: boot(), h: r.h, s: Object.fromEntries(Object.entries(r.s).map(([s, p]) => [s, p.id])), f: r.f || undefined, off: L.off?.[n] || undefined});
+  const S = session(), L = !S.local && lineups[sessKey(S)]; if (L) for (const [n, r] of Object.entries(L.r).filter((_, i, all) => i >= all.length - keptRounds)) put(`round/${S.session ?? 0}.${n}`, {b: boot(), t: r.start, h: r.h,   // from its start: "next" moves on then, and the two go in one write
+     s: Object.fromEntries(Object.entries(r.s).map(([s, p]) => [s, p.id])), f: r.f || undefined, off: L.off?.[n] || undefined});
   return out;
 }
+// The passes taken out, {"seat:ms": 1}, as {seat: "ms.ms"} with each ms from the one before, in base 36: a third as long.
+function packOut(out) {
+  const by = {}; for (const id of Object.keys(out)) { const [s, ms] = id.split(":"); (by[s] ||= []).push(+ms); }
+  return Object.fromEntries(Object.keys(by).sort().map(s => [s, by[s].sort((a, b) => a - b).map((ms, i, all) => (ms - (all[i - 1] || 0)).toString(36)).join(".")]));
+}
+const unpackOut = by => Object.fromEntries(Object.entries(by).flatMap(([s, list]) => { let ms = 0; return list.split(".").map(d => [`${s}:${ms += parseInt(d, 36)}`, 1]); }));
 function takeItems(I) {   // {key: text}: what is not there is as on the first day
   const D = copy(DEFAULTS), get = (k, or) => { try { return I[k] === undefined ? or : JSON.parse(I[k]); } catch (e) { console.warn(e); return or; } };
   const ids = Object.keys(I).filter(k => k.startsWith("p/")).map(k => k.slice(2)), order = prefs.profiles.map(p => p.id);
   prefs.profiles = [...order.filter(id => ids.includes(id)), ...ids.filter(id => !order.includes(id))].map(id => ({id, ...get(`p/${id}`, {name: "?"})}));
   prefs.seated = D.seated.map((_, i) => get(`seat/${i}`, "")); prefs.flew = get("flew", null);
   const H = get("heats", null); prefs.heatsSet = H?.set || false; prefs.raceUse = H?.use || null; prefs.benched = H?.out || []; if (H?.h) prefs.heats = H.h;
-  prefs.heatNext = get("next", 0); prefs.session = get("session", D.session); prefs.raced = get("raced", false); prefs.race = {...D.race, ...get("race", {})};
+  prefs.heatNext = get("next", 0); prefs.session = get("session", D.session); if (prefs.session.out) prefs.session = {...prefs.session, out: unpackOut(prefs.session.out)}; prefs.raced = get("raced", false); prefs.race = {...D.race, ...get("race", {})};
   ({min: prefs.minLap, max: prefs.maxLap} = get("lap", {min: D.minLap, max: D.maxLap}));
   for (const k of CALL_KEYS) prefs.callouts[k] = get(`call/${k}`, D.callouts[k]);
   prefs.simPilot = get("sim", "") || undefined; prefs.expert = get("expert", false); prefs.mph = get("mph", false);
-  roundsTold = Object.fromEntries(Object.keys(I).filter(k => k.startsWith("round/")).map(k => [k.slice(6), get(k, null)]));
+  roundsTold = Object.fromEntries(Object.keys(I).filter(k => k.startsWith("round/")).map(k => [k.slice(6), get(k, null)])); takeRounds();
 }
+// Who flew a round is as the dongle has it, also in one this page noted itself: from an older list, or before a name was given.
+function takeRounds() {
+  const S = session(), L = !S.local && lineups[sessKey(S)]; if (!L) return;
+  for (const [k, told] of Object.entries(roundsTold)) {
+    const [s, n] = k.split("."), r = L.r[n]; if (told?.b !== boot() || +s !== (S.session ?? 0) || !r || Math.abs(told.t - r.start) > 1500) continue;
+    const now = {...r, ...roundOf(told, r)}; if (!alike(now, r)) L.r[n] = now;
+  }
+  saveLineups();
+}
+const roundOf = (told, had) => ({f: !!told.f, h: told.h, l: told.h == null ? null : heatName(told.h),
+  s: Object.fromEntries(Object.entries(told.s).map(([s, id]) => { const was = had?.s[s], mhz = was?.mhz ?? slotsNow()[s].mhz; return [s, was?.id === id ? was : {id, name: nameOf(id) || label(mhz), mhz}]; }))});
 // On every answer that tells the tag, and when something changed here. One at a time.
 async function syncKept(tag) {
-  if (tag !== undefined) keptTag = tag;
+  if (tag !== undefined) keptTag = tag, keptAt = Date.now();
   if (keptBusy) return void (keptAgain = true);
   if (keptTag == null || !st?.slots || !prefs.heats || prefs.names || prefs.seatProfiles) return;   // no dongle's list, or prefs is not ready
   if (tag !== undefined && kept?.tag === tag && !keptLate) return;
@@ -1374,7 +1400,7 @@ async function readKept() {
 }
 function meetKept(G) {
   const copies = keepJson(KEPT_COPY, {}), had = copies[G.store], theirs = Object.keys(G.items).length, ours = kept?.store === G.store ? kept : had; let mine, was = {};
-  if (prefs.store === G.store && ours) { was = ours; mine = itemsNow(); }
+  if (prefs.store === G.store && ours) { was = ours; mine = itemsNow(ours.as); }
   else if (prefs.store === undefined || prefs.store === G.store) mine = theirs ? joinByName(G) : itemsNow();   // the browser's own list, that no dongle has had: once
   else {   // another dongle's list was shown until now: a friend's, or this one's before it was erased
     if (copies[prefs.store]) Object.assign(copies[prefs.store], {mine: itemsNow(), at: Date.now()});
@@ -1385,10 +1411,12 @@ function meetKept(G) {
     const now = G.items[k], lost = again && was.rev > G.from && !(now?.[0] > G.from) && (items[k] ? items[k][0] > G.from : !!now);   // written, or deleted, after what the dongle saved before it lost its power
     if (mine[k] !== as[k] || lost) { changed.add(k); if (mine[k] !== undefined) next[k] = mine[k]; } else if (now) next[k] = now[1];
   }
+  // A round that somebody else wrote first, while this page worked it out from an older "next": theirs, unless it was started here.
+  for (const k of changed) if (k.startsWith("round/") && as[k] === undefined && G.items[k] && !(k === `round/${session().session ?? 0}.${k.split(".")[1]}` && askedFor(+k.split(".")[1]))) for (const x of [k, "next"]) { changed.delete(x); if (G.items[x]) next[x] = G.items[x][1]; else delete next[x]; }
   const flew = next.flew && flewBoth(next.flew); if (flew !== next.flew) { next.flew = flew; changed.add("flew"); }
   const shown = ![undefined, G.store].includes(prefs.store) || JSON.stringify(mine) !== JSON.stringify(next);
   prefs.store = G.store; if (shown) takeItems(next);
-  const now = itemsNow(); kept = {store: G.store, tag: G.tag, rev: G.rev, course: G.course, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
+  const now = itemsNow(next); kept = {store: G.store, tag: G.tag, rev: G.rev, course: G.course, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
   for (const k of changed) if (G.items[k]) kept.as[k] = G.items[k][1];
   if (G.error && G.error !== was.error) toast(`The dongle cannot save its list: ${G.error}.`, {ms: 8000});
   copies[G.store] = {no: had?.no}; storeCopy(copies);
@@ -2175,12 +2203,12 @@ function saveLineups() {
   lineupsWas = copy(lineups); keepWrite(LINEUPS, JSON.stringify(lineups)); syncKept();
 }
 function noteRounds() {
-  if (!st?.slots || !prefs.heats) return;
+  if (!st?.slots || !prefs.heats || !listRead()) return;
   const S = session(), cur = S.rounds.at(-1), key = sessKey(S), L = lineups[key] || {at: Date.now(), r: {}}, busy = busyState(S.state); let changed = false;
   if (S.reading) return;
   if (!busy) for (const n of Object.keys(L.r)) if (+n > (cur?.n || 0) && !L.r[n].ran) {   // the start was cancelled: that heat is still up
     if (L.r[n].h != null && prefs.heats[L.r[n].h]) prefs.heatNext = L.r[n].h;
-    delete L.r[n]; changed = true;
+    delete L.r[n]; if (L.plan?.n === +n) delete L.plan; changed = true;
   }
   for (const rd of S.rounds) {
     if (!Number.isFinite(rd.start) || rd.guess || rd.who) continue;   // its start is not known yet, or whether it is a final; or it is an older one, kept with who flew
@@ -2191,19 +2219,19 @@ function noteRounds() {
     const rec = L.r[rd.n], ran = rd !== cur || rd.end_ms != null || S.state === "running" || S.state === "finishing";
     const again = rec && Math.abs(rec.start - rd.start) > 1500;   // this number was given out anew
     const wrong = rec?.f != null && rec.f !== !!rd.final;   // someone else's round came before the one asked for here
-    if (wrong && prefs.heats[rec.h]) prefs.heatNext = rec.h;
     if (rec && !again && !wrong) {
       if (ran && !rec.ran || rd.end_ms != null && rec.end !== rd.end_ms) { rec.ran = ran; rec.end = rd.end_ms ?? undefined; changed = true; }
       continue;
     }
-    const told = !rec && roundsTold[`${S.session ?? 0}.${rd.n}`];   // or another page did, and told who flew
-    if (told && told.b === boot()) {
-      L.r[rd.n] = {start: rd.start, f: !!told.f, h: told.h, l: told.h == null ? null : heatName(told.h), ran: true, end: rd.end_ms ?? undefined, s: Object.fromEntries(Object.entries(told.s).map(([s, id]) => { const {mhz} = slotsNow()[s]; return [s, {id, name: nameOf(id) || label(mhz), mhz}]; }))};
+    const told = roundsTold[`${S.session ?? 0}.${rd.n}`];   // or another page did, and told who flies: before what "next" says, which has moved on by then
+    if (told?.b === boot() && !askedFor(rd.n) && !(Math.abs(told.t - rd.start) > 1500) && !!told.f === !!rd.final) {
+      L.r[rd.n] = {start: rd.start, ran, end: rd.end_ms ?? undefined, ...roundOf(told)};
       changed = true; continue;
     }
+    if (wrong && prefs.heats[rec.h]) prefs.heatNext = rec.h;
     // With heats: only a round this page asked for, saw start, or that follows one it knows, for the heats go in order.
     if (!rec && heatsOn() && !(L.plan?.n === rd.n || L.r[rd.n - 1] || (roundSeen?.key === key && rd.n > roundSeen.n))) continue;
-    const h = rd.final || !heatsOn() ? null : again && !S.local && prefs.heats[rec.h] ? rec.h : prefs.heatNext;
+    const h = rd.final || !heatsOn() ? null : askedFor(rd.n) && prefs.heats[L.plan.h] ? L.plan.h : again && !S.local && prefs.heats[rec.h] ? rec.h : prefs.heatNext;
     L.r[rd.n] = {start: rd.start, f: !!rd.final, h, l: h == null ? null : heatName(h), ran, end: rd.end_ms ?? undefined, s: rd.final ? L.plan?.n === rd.n && L.plan.s || finalWho() : heatWho(h ?? 0)};
     if (h != null) prefs.heatNext = nextHeat(h);
     changed = true;
@@ -2215,7 +2243,7 @@ function noteRounds() {
 // Before the start goes out, so a reload in between still knows the round.
 function planRound(final) {
   const S = session(), key = sessKey(S), L = lineups[key] ||= {at: Date.now(), r: {}};
-  L.plan = {n: S.local ? 1 : (S.rounds.at(-1)?.n || 0) + 1, at: Date.now(), ...(final ? {laps: finalLaps, s: finalWho()} : {})};
+  L.plan = {n: S.local ? 1 : (S.rounds.at(-1)?.n || 0) + 1, at: Date.now(), h: final || !heatsOn() ? null : prefs.heatNext, ...(final ? {laps: finalLaps, s: finalWho()} : {})};
   if (S.local) delete L.r[1];
   saveLineups();
 }
@@ -2937,6 +2965,7 @@ function noteRestart() {
 }
 // Seen on each answer: the time of day, a session to keep before a timer restart or a new session loses it, and format/error updates.
 function watchSession() {
+  if (!listRead()) return;   // it sets the heat that is up: with the next answer
   if (lastSess && lastSess.boot !== boot()) {   // the timer restarted: its session is gone, this page still has it
     archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff));
     const cut = busyState(lastSess.state) && lineups[`${lastSess.boot}:${lastSess.race.session}`]?.r[lastSess.n]?.h;   // the heat that was up flies again
@@ -2953,7 +2982,7 @@ function watchSession() {
     newSess = true;
     roundSel = null;
     const kept = keepJson(LINEUPS, null), key = `${boot()}:${S.session}`; if (kept) takeLineups(kept);
-    if (!lineups[key]) { lineups[key] = {at: Date.now(), r: {}}; saveLineups(); prefs.heatNext = 0; }   // else another tab saw it first, and may be some heats on
+    if (!lineups[key]) { lineups[key] = {at: Date.now(), r: {}}; saveLineups(); if (!Object.entries(roundsTold).some(([k, r]) => r?.b === boot() && +k.split(".")[0] === S.session)) prefs.heatNext = 0; }   // else another page saw it first, and may be some heats on
     savePrefs();
     if (raceSent?.act === "session") {
       raceSent = null;

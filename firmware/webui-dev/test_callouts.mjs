@@ -1926,6 +1926,41 @@ const TESTS = {
     await a.js("startRace(false)"); await until("the round", () => a.js("st.race.rounds.length === 1 && st.race.rounds[0].end_ms != null && session().state === 'idle'"), 90000); await sleep(1500);
     const off = t => t.js("discarded(session().rounds[0])"); await a.js("discardRound(1, true)"); await until("left out on both", async () => await off(b), 6000); await b.js("discardRound(1, false)"); await sleep(4000); same("both", [await off(a), await off(b)], [false, false]);
   },
+  async "kept: a phone that wakes with an old list sends nobody home before it has read the new one"() {
+    const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-12a", {mock, path}), b = await open("kept-12b", {mock, path}); await fetch(`http://127.0.0.1:${MOCK + mock}/mock/air?empty=1`, {method: "POST"});
+    await a.js(`sit(addPerson("Gus").id, 7)`); const gus = t => t.js("nameOf(prefs.seated[7])"); await until("on both", async () => await gus(b) === "Gus"); await sleep(1000);
+    // Asleep for five hours: what it has is from before. Meanwhile somebody else flew, and wrote.
+    await b.js(`{ refreshing = true; clearTimeout(loopT); const p = pilotNamed("Gus"), k = "p/" + p.id; p.at -= 5 * 3600000; prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); kept.as[k] = itemsNow()[k]; kept.items[k][1] = kept.as[k]; storeCopy(); }`);
+    await a.js(`addPerson("Eva")`); await sleep(1000); await b.js(`{ const f = fetch; window.fetch = async (u, o) => { if (/api.kept/.test(u) && !o?.method) await new Promise(r => setTimeout(r, 1500)); return f(u, o); }; refreshing = false; loop(); }`);
+    await until("it has read it", () => b.js(`!!pilotNamed("Eva")`)); await sleep(2500); same("Gus sits there still, on both", [await gus(a), await gus(b)], ["Gus", "Gus"]);
+  },
+  async "kept: with heats, two pages know the same pilots in a round, also one that learns of the next heat first"() {
+    const mock = serve("--gate"), path = "?mode=race&quiet", a = await open("kept-13a", {mock, path}), b = await open("kept-13b", {mock, path}); await until("read", () => a.js("!!kept"));
+    await a.js(HEATS(["Anna", "Bo"], [0])); await until("two heats on both", () => b.js("prefs.heats?.length === 2 && prefs.heatsSet === 'hand'")); await a.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=4&delay_max=4&auto=0")`); await until("the format", () => b.js("st.race.format.laps === 1")); await sleep(1000);
+    await b.js("refreshing = true; clearTimeout(loopT); 0"); await a.js("startRace(false)"); await until("the next heat is up", () => a.js("prefs.heatNext === 1")); same("not begun", await a.js("st.race.state === 'running'"), false); await sleep(1000);
+    await b.js("readKept().then(() => { refreshing = false; loop(); return 1; })"); const flies = t => t.js("lineupOf(session().rounds.at(-1))?.s[0]?.id").then(id => id ? t.js(`nameOf("${id}")`) : ""); await until("it knows the round", async () => !!await flies(b)); same("who flies", [await flies(a), await flies(b), await b.js("prefs.heatNext")], ["Anna", "Anna", 1]);
+    await until("it runs", () => a.js("session().state === 'running'"), 20000); await sleep(2000); const text = await fetch(`http://127.0.0.1:${MOCK + mock}/api/kept`).then(r => r.text()), id = await a.js(`pilotNamed("Anna").id`); same("nobody wrote another", /^round.*$/m.exec(text)?.[0].includes(id), true);
+    await a.js("stopRace()"); await until("over", () => a.js("session().state === 'idle'"));
+  },
+  async "kept: with heats, the page that started a round is right about who flies, also when the other one hears of it first"() {
+    const mock = serve("--gate"), path = "?mode=race&quiet", a = await open("kept-21a", {mock, path}), b = await open("kept-21b", {mock, path}); await until("read", () => a.js("!!kept"));
+    await a.js(HEATS(["Anna", "Bo", "Cia"], [0])); await until("three heats on both", () => b.js("prefs.heats?.length === 3 && prefs.heatsSet === 'hand'")); await a.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=5&delay_max=5&auto=0")`); await until("the format", () => b.js("st.race.format.delay_min === 5")); await sleep(1000);
+    // Bo's heat is chosen and started here, and the word of it takes long: the other page still has Anna's as the next.
+    await a.js(`{ const f = fetch; window.fetch = async (u, o) => { if (/api.kept/.test(u) && o?.method) await new Promise(r => setTimeout(r, 2000)); return f(u, o); }; prefs.heatNext = 1; savePrefs(); startRace(false); }`);
+    const flies = t => t.js("nameOf(lineupOf(session().rounds.at(-1))?.s[0]?.id)"); await until("noted there", async () => !!await flies(b)); same("before it heard", await flies(b), "Anna"); await until("Bo on both", async () => await flies(a) === "Bo" && await flies(b) === "Bo", 9000);
+    await sleep(2500); same("and Cia next, on both", [await flies(a), await flies(b), await a.js("prefs.heatNext"), await b.js("prefs.heatNext")], ["Bo", "Bo", 2, 2]); await a.js("stopRace()");
+  },
+  async "kept: a start that is called off gives its heat back on both pages"() {
+    const mock = serve("--gate"), path = "?mode=race&quiet", a = await open("kept-14a", {mock, path}), b = await open("kept-14b", {mock, path}); await until("read", () => a.js("!!kept"));
+    await a.js(HEATS(["Anna", "Bo"], [0])); await until("two heats on both", () => b.js("prefs.heats?.length === 2 && prefs.heatsSet === 'hand'")); await a.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=8&delay_max=8&auto=0")`); await until("the format", () => b.js("st.race.format.delay_min === 8")); await sleep(500);
+    const next = async () => [await a.js("prefs.heatNext"), await b.js("prefs.heatNext")].join(); await a.js("startRace(false)"); await until("Bo's is next", async () => await next() === "1,1"); await a.js("stopRace()"); await until("Anna's again", async () => await next() === "0,0"); await sleep(1500); same("and it stays so", await next(), "0,0");
+    same("no round is kept", /^round/m.test(await fetch(`http://127.0.0.1:${MOCK + mock}/api/kept`).then(r => r.text())), false);
+  },
+  async "kept: a name given after the round comes to the other page's round too"() {
+    const mock = serve("--gate"), path = "?mode=race&quiet", a = await open("kept-15a", {mock, path}), b = await open("kept-15b", {mock, path}); await Promise.all([a, b].map(t => until("read", () => t.js("!!kept && !!st.race"))));
+    const round = await a.js(`({start: Math.round(timerNow()) - 60000, f: false, h: null, l: null, ran: true, end: Math.round(timerNow()) - 30000, s: {6: {id: "", name: "R7", mhz: 5880}}})`); for (const t of [a, b]) await t.js(`{ lineups[sessKey()] = {at: Date.now(), r: {1: ${JSON.stringify(round)}}}; saveLineups(); }`); await sleep(1500);
+    await a.js(`sit(addPerson("Anna").id, 6)`); const who = t => t.js("lineups[sessKey()].r[1].s[6].name"); same("here", await who(a), "Anna"); await until("there", async () => await who(b) === "Anna", 6000);
+  },
   async "kept: a name being typed stays when another page changes the list"() {
     const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-16a", {mock, path}), b = await open("kept-16b", {mock, path}); await Promise.all([a, b].map(t => until("read", () => t.js("!!kept"))));
     await b.js(`{ openPick({seat: 5}); const i = document.querySelector("#pickform input"); i.focus(); i.value = "Kajs"; i.setSelectionRange(2, 2); }`); await a.js(`addPerson("Eva")`); await until("Eva", () => b.js(`!!pilotNamed("Eva")`)); await sleep(500);
@@ -1935,6 +1970,12 @@ const TESTS = {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`; await until("the mock", () => fetch(`${at}/mock/kept?old=1`, {method: "POST"})); const t = await open("kept-17", {mock, path: "?mode=practice&quiet"}); await until("up", () => t.js("online() && !!prefs.heats")); await t.js(`addPerson("Anna"); addPerson("Zed")`);
     const {store} = JSON.parse((await fetch(`${at}/mock/kept?old=0`, {method: "POST"}).then(() => fetch(`${at}/api/kept`)).then(r => r.text())).split("\n")[0]); await fetch(`${at}/api/kept?store=${store}`, {method: "POST", body: `p/old\t{"name":"Anna","gone":true}\np/zed\t{"name":"Zed"}`});
     await until("they meet", () => t.js("!!kept && prefs.store === kept.store")); await sleep(1500); same("both", await t.js("[people().map(p => p.name).sort().join(), people().some(p => p.id === 'zed'), people().some(p => p.id === 'old')]"), ["Anna,Zed", true, false]);
+  },
+  async "kept: many passes taken out go to the dongle, and what does not fit leaves what is there"() {
+    const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-18a", {mock, path}), b = await open("kept-18b", {mock, path}); await Promise.all([a, b].map(t => until("read", () => t.js("!!kept"))));
+    const out = (n, step) => a.js(`takeOut(Array.from({length: ${n}}, (_, i) => (i % 8) + ":" + (36000000 + i * ${step})), true)`), have = t => t.js("Object.keys(takenOut()).length"), item = () => fetch(`http://127.0.0.1:${MOCK + mock}/api/kept`).then(r => r.text()).then(x => /^session.*$/m.exec(x)?.[0] || "");
+    await out(300, 1237); await until("on the other page", async () => await have(b) === 300); same("the same ones", await b.js("Object.keys(takenOut()).sort().join()") === await a.js("Object.keys(takenOut()).sort().join()"), true); const was = await item();
+    await out(3000, 1237); await sleep(1500); same("as it was", await item(), was); same("and said", await a.js(`/no room for the last change/.test($("toast").textContent)`), true); same("here all of them", await have(a), 3000);
   },
   async "kept: two pilots who are one, both with goggles, leave one on the dongle"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-19", {mock}); await until("read", () => t.js("!!gog")); for (const p of ["one", "two"]) await fetch(`${at}/api/goggles`, {method: "POST", body: `pilot=${p}&uid=1,2,3,4,5,6`});
