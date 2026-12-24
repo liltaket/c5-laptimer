@@ -1602,13 +1602,11 @@ const TESTS = {
     for (const [w, h] of [[320, 568], [360, 760], [390, 844], [844, 390], [900, 800], [1100, 800], [1300, 900]]) { await t.phone(w, h); await t.js("renderLink()"); await until(`all four, ${w} x ${h}`, async () => (await corner())[0].length === 4); await until("at rest", () => t.js(`![...document.querySelectorAll(".si")].some(e => e.getAnimations().length)`)); same(`${w} x ${h}`, await bad(), []); }
     await t.phone(390, 844); same("the two buttons side by side", await t.js(`(b => b.length === 2 && b[0].getBoundingClientRect().top === b[1].getBoundingClientRect().top)(document.querySelectorAll("#mytimers .mtw:nth-child(3) .mtd .btn"))`), true); await t.phone(1300, 900); same("no fault on the way", t.errors, []);
   },
-  async "pairing: on the timer's own page, and firmware without it"() {
+  async "pairing: on the timer's own page"() {
     const i = serve(), set = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/pair?${q}`, {method: "POST"}), t = await open("ownpage", {mock: i}), text = () => t.js(`$("dongles").textContent`), press = (a, id = "") => t.js(`document.querySelector('#dongles [data-tie="${a}"]${id && `[data-id="${id}"]`}').click()`);
     await until("asked", () => t.js("!!ties")); await t.js(`location.hash = "settings"`); await until("its page", () => t.js(`!!document.querySelector("[data-goto=dongle]")`)); await t.js(`document.querySelector("[data-goto=dongle]").click()`); await until("no owner", async () => /No owner/.test(await text()));
     await press("open"); await until("open", async () => /Open for 10 minutes/.test(await text())); await set("by=Kalle"); await until("the colours here too", () => t.js(`$("dongles").querySelectorAll(".keys span").length === 4`)); await set("add=1"); await until("owned", async () => /Kalle.*Owner for now/.test(await text()));
     await press("ask", "keep"); same("asked first", await t.js("ties.kept"), false); await press("yes"); await until("kept", () => t.js("ties.kept")); same("nothing removes them here", await t.js(`!!$("dongles").querySelector("[data-id=remove]")`), false);
-    await set("old=1"); await t.js("location.reload()"); await sleep(500); await until("older firmware", () => t.js("ties === false && !!st")); same("no empty page for it", await t.js(`setPages().some(([id]) => id === "dongle")`), false);
-    const g = await tied("olddongle", "new", "old=1"); same("an older dongle: as before", await g.t.js(`[$("linkinfo").closest(".sec").querySelector("h2").textContent, !!$("mytimers"), /To the timer/.test($("linkinfo").textContent)]`), ["Connection", false, true]);
   },
   async "splits: a course is set up, and each lap has its stretches, on boards by pilot"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set("pair?scene=four").catch(() => null)); await set("air?empty=1");

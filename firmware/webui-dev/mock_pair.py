@@ -24,7 +24,6 @@ class Dongle:
     def __init__(self, other):
         self.other = other     # called when another timer is followed
         self.linked = lambda: True   # whether the one in use is heard: mock_server.py knows
-        self.old = False       # firmware without pairing
         self.picture = True    # the files of web/timer/ are served
         self.older = False     # a timer with firmware from before pairing is near: known after a search
         self.heard_older = False
@@ -254,7 +253,7 @@ class Timer:
     OPEN_S, ROW_S = 600, 60
 
     def __init__(self):
-        self.old, self.state, self.owner, self.kept, self.lent = False, "unpaired", "", False, None
+        self.state, self.owner, self.kept, self.lent = "unpaired", "", False, None
         self.open_at = self.row_at = self.tried_at = None
         self.by, self.row, self.made, self.erased = "", None, 0, False
         self.asked = []

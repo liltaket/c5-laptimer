@@ -19,7 +19,7 @@ a 5.8 GHz receiver fault (back with ?state=scanning):
 
     curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
 
-the timer in safe mode after a failed start (cmd=restart leaves it; ?on=old: firmware that does not know either; ?on=stuck: the next restart never comes back):
+the timer in safe mode after a failed start (cmd=restart leaves it; ?on=stuck: the next restart never comes back):
 
     curl -X POST 'http://localhost:8080/mock/safe?on=1'
 
@@ -141,7 +141,7 @@ what it is told. An error of its radio, and a base station without it:
     curl -X POST 'http://localhost:8081/mock/goggles?old=1'
 
 Pairing (/api/pair) is in mock_pair.py, which lists the scenes. A new one of the base station's, how the next step
-fails, how long the row stands, and a base station or a timer without it:
+fails, and how long the row stands:
 
     curl -X POST 'http://localhost:8081/mock/pair?scene=many'
     curl -X POST 'http://localhost:8081/mock/pair?fail=exchanging&why=the+timer+does+not+answer'   # or adding, taking, forgetting
@@ -152,7 +152,6 @@ fails, how long the row stands, and a base station or a timer without it:
     curl -X POST 'http://localhost:8081/mock/pair?hear_s=30'   # how long another timer is not heard once it is chosen
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
-    curl -X POST 'http://localhost:8080/mock/pair?old=1'
 
 and the timer's own: somebody's dongle that asks it for a row, then adds it or not; whose it is, and who has borrowed it:
 
@@ -305,7 +304,6 @@ class Board:
         self.idle = False       # /mock/idle: the base station polls about every 2 s
         self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
         self.gps_t0 = time.monotonic()
-        self.old_safe = False   # /mock/safe?on=old: firmware without safe_mode and cmd=restart
         self.stuck = False      # /mock/safe?on=stuck: the next cmd=restart never comes back
         self.boot()
 
@@ -389,7 +387,6 @@ class Board:
         self.first_n = 1       # gate: the pass its number 1 is
         self.older = None      # gate: (when the older passes are read, the first of them)
         self.name = "001"
-        self.drop = 256
         self.min_lap = MIN_LAP_MS
         freqs = [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917]
         self.slots = [{"on": 0, "f": f, "t": 3200, "r": 0} for f in freqs]
@@ -641,8 +638,7 @@ class Board:
         else:
             out["scan"] = self.scan_state
             out["scanning"] = self.scan_state == "scanning" and not self.safe
-            if not self.old_safe:
-                out["safe_mode"] = self.safe
+            out["safe_mode"] = self.safe
             if self.safe:
                 out["timer"].update(seats=None, levels=None, gps={"fix": False, "sats": None, "in_view": None, "receiver": None})
                 out["slots"] = out["detect"] = None
@@ -653,7 +649,7 @@ class Board:
         return out
 
     def timer_settings(self):
-        return {"name": self.name, "min_lap_ms": self.min_lap, "drop": self.drop, "leds": self.leds}
+        return {"name": self.name, "min_lap_ms": self.min_lap, "leds": self.leds}
 
     def station(self):
         out = {"sim": self.sim.on}
@@ -1005,7 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
                 if b.kept.fail:
                     return self.send(503, json.dumps({"ok": False, "error": "no memory"}))
                 self.send(200, b.kept.text(), "text/plain; charset=utf-8")
-        elif path == "/api/pair" and not b.pair.old:
+        elif path == "/api/pair":
             with b.lock:
                 self.send(200, json.dumps(b.pair.json()))
         elif path == "/api/modes" and b.modes.kind != "old":
@@ -1184,8 +1180,6 @@ class Handler(BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
                 p = b.pair
-                if "old" in q:
-                    p.old = q["old"] == "1"
                 if b.gate:
                     p.picture = q.get("picture", "1") == "1"
                     p.older = q.get("older", str(int(p.older))) == "1"
@@ -1286,7 +1280,7 @@ class Handler(BaseHTTPRequestHandler):
             on = parse_qs(url.query).get("on", ["1"])[0]
             with b.lock:
                 b.restart_timer()
-                b.offline_until, b.safe, b.old_safe, b.stuck = 0.0, on in ("1", "stuck"), on == "old", on == "stuck"
+                b.offline_until, b.safe, b.stuck = 0.0, on in ("1", "stuck"), on == "stuck"
             return self.send(200, f"safe {on}\n", "text/plain")
         if path == "/mock/scan":
             b.scan_state = parse_qs(url.query).get("state", ["scanning"])[0]
@@ -1350,7 +1344,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/time":
                 code, answer = b.time_api(self.form())
                 return self.send(code, json.dumps(answer))
-            if path == "/api/pair" and not b.pair.old:
+            if path == "/api/pair":
                 busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
                 why = b.pair.act(self.form(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)
                 return self.ok(why is None, why or "")
@@ -1359,16 +1353,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(why is None, why or "")
             if b.gate:
                 return self.send(404, "Nothing matches the given URI", "text/plain")
-            if path == "/api/passend":
-                f = self.form()
-                try:
-                    drop = int(f["drop"])
-                except (KeyError, ValueError):
-                    return self.ok(False, "need drop")
-                if not 16 <= drop <= 2048:
-                    return self.ok(False, "value out of range")
-                b.drop = drop
-                return self.ok()
             if path == "/api/name":
                 name = self.form().get("name", "")
                 good = 1 <= len(name) <= 32 and all(c.isdigit() or "a" <= c <= "z" or c == "-" for c in name) \
@@ -1540,7 +1524,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.ok(False, "its pass detection is not in mode tuned" if b.gate else "only in mode tuned")
             b.detect.calibrate(seats, step, b.sim_ms)
             return self.ok()
-        if what == "restart" and (b.gate or not b.old_safe):
+        if what == "restart":
             if b.gate:
                 why = ("a race is running" if b.session.busy() else "LiveTime runs a race: stop it first" if b.laprf["race"]
                        else "auto-start is counting down to the next round: stop it first" if b.session.state == "waiting"
