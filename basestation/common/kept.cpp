@@ -7,7 +7,7 @@ namespace kept {
 namespace {
 
 constexpr uint8_t kMagic[4] = {'C', '5', 'K', 'P'};
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 1, kHash = 2166136261u;
 
 uint32_t hashOf(uint32_t h, const void* p, size_t n) {   // FNV-1a
     for (const uint8_t* b = static_cast<const uint8_t*>(p); n--; ++b) h = (h ^ *b) * 16777619u;
@@ -117,11 +117,11 @@ bool Kept::begin(laps::Flash* flash, uint32_t random, uint32_t random2) {
 Kept::Found Kept::load(unsigned copy, Head* h) {
     const uint32_t at = copy * kCopySize;
     if (!flash_->read(at, h, sizeof *h)) return Found::Leave;
-    if (memcmp(h->magic, kMagic, sizeof kMagic)) return Found::None;
-    if (h->version > kVersion && h->version != 0xFFFFFFFF) return Found::Leave;
+    if (memcmp(h->magic, kMagic, sizeof kMagic) || hashOf(kHash, h, offsetof(Head, whole)) != h->whole) return Found::None;
+    if (h->version > kVersion) return Found::Leave;
     if (h->version != kVersion || h->size > kMax) return Found::None;
     if (!flash_->read(at + sizeof *h, items_, h->size)) return Found::Leave;
-    if (hashOf(hashOf(2166136261u, h, offsetof(Head, hash)), items_, h->size) != h->hash) return Found::None;
+    if (hashOf(hashOf(kHash, h, offsetof(Head, hash)), items_, h->size) != h->hash) return Found::None;
     Item x;
     size_t p = 0;
     while (readItem(items_, h->size, p, &x, &p)) {}
@@ -247,10 +247,18 @@ void Kept::tick(uint32_t nowMs, bool mayStop) {
     if (failed_) failedMs_ = nowMs;
 }
 
+void Kept::beforeRestart() {
+    if (!flash_ || !unsaved_) return;
+    for (; erased_ < kBlocks; ++erased_)
+        if (!flash_->erase(spareAt() + erased_ * laps::kBlock) || !blank(erased_)) return;
+    save();
+}
+
 bool Kept::save() {
-    Head h = {{}, kVersion, store_, rev_, (uint32_t)used_, 0};
+    Head h = {{}, kVersion, store_, rev_, (uint32_t)used_, 0, 0};
     memcpy(h.magic, kMagic, sizeof kMagic);
-    h.hash = hashOf(hashOf(2166136261u, &h, offsetof(Head, hash)), items_, used_);
+    h.hash = hashOf(hashOf(kHash, &h, offsetof(Head, hash)), items_, used_);
+    h.whole = hashOf(kHash, &h, offsetof(Head, whole));
     const uint32_t at = spareAt();
     erased_ = 0;   // whatever becomes of it
     if (used_ && !flash_->write(at + sizeof h, items_, used_)) return false;
