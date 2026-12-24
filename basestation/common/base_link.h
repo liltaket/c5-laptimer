@@ -145,7 +145,7 @@ constexpr uint32_t kNoiseStaleMs = 10000;   // the modem's last noise reading, s
 struct StoredPass {
     uint32_t n;      // this base station's number for it, from 1
     uint16_t boot;   // the timer boot it came from
-    gate::Pass pass;
+    gate::Pass pass;   // mhz: the seat's channel then, 0 if not known: see channelsFound()
 };
 
 class Link {
@@ -335,6 +335,9 @@ public:
     // and has told another base station since: they would not go in front of
     // number 1, which is from before that start.
     bool olderComing() const { return olderKept_ && givesOlder_ && !passesFrom1_; }
+    // Passes from before this base station knew the seat's channel get their channel
+    // from the saved laps, once those are read. Another number: some have.
+    uint32_t channelsFound() const { return channelsFound_; }
     // Those already read then, in one row with number 1: 0 is the one before
     // it. Null: not read yet, or fallen out again.
     const StoredPass* older(unsigned k) const {
@@ -410,6 +413,8 @@ private:
     bool olderDue(uint32_t nowMs) const;
     bool savedDue(uint32_t nowMs) const;
     void storeSaved(const gate::Reply& r, uint32_t nowMs);
+    void findChannels();
+    uint16_t mhzAt(unsigned seat, uint32_t timerMs) const;
     bool sendClear(laps::Place to, uint32_t nowMs);
     void followTime(uint32_t nowMs);
     bool modesDue(uint32_t nowMs) const;
@@ -481,6 +486,7 @@ private:
     hw::Opt<bool> receiverStopped_;
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
+    uint32_t tunedMs_[gate::kSeats] = {};   // the timer's clock when its channel was first read as it is: before that it may have been another
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received
     uint8_t slotsStale_ = 0;  // and per page changed since it was received
     // the timer's race session (kCmdGetRace): published only once its rounds are all in
@@ -571,6 +577,8 @@ private:
     LapCopy* copy_ = nullptr;
     bool givesSaved_ = false;    // the timer has them, and this base station may
     uint8_t savedAt_ = 0;        // as the last status said
+    bool noChannel_ = false;     // a pass held is without its channel: they are wanted sooner
+    uint32_t channelsFound_ = 0;
     bool savedNew_ = false;      // there are newer ones, or may be, than when the last reading began
     bool savedRead_ = false;     // read down from the newest, as far as they are wanted
     laps::Place savedAsk_ = 0;   // what comes before this place is asked for next
