@@ -92,8 +92,7 @@ bool Kept::begin(laps::Flash* flash, uint32_t random, uint32_t random2) {
     flash_ = nullptr;
     used_ = 0;
     rev_ = from_ = 0;
-    saved_ = true;
-    failed_ = false;
+    unsaved_ = failed_ = false;
     copy_ = 1;
     erased_ = 0;
     run_ = random;
@@ -150,7 +149,7 @@ size_t Kept::head(char out[kHeadLen], const char* was) const {
     tag(t);
     return (size_t)snprintf(out, kHeadLen, "{%s\"store\":\"%08lx\",\"tag\":\"%s\",\"rev\":%lu,\"from\":%lu,\"used\":%u,\"max\":%u,\"saved\":%s,\"error\":%s%s%s%s}",
                             was ? "\"ok\":true," : "", (unsigned long)store_, t, (unsigned long)rev_, (unsigned long)from_, (unsigned)used_, (unsigned)kMax,
-                            saved_ ? "true" : "false", failed_ && !saved_ ? "\"the dongle could not store it: gone after a restart\"" : "null",
+                            unsaved_ ? "false" : "true", failed_ && unsaved_ ? "\"the dongle could not store it: gone after a restart\"" : "null",
                             was ? ",\"was\":\"" : "", was ? was : "", was ? "\"" : "");
 }
 
@@ -209,8 +208,8 @@ int Kept::change(const char* store, const char* body, size_t n, uint8_t* work, u
 
 void Kept::changedNow(uint32_t nowMs) {
     ++rev_;
-    if (saved_) sinceMs_ = nowMs;
-    saved_ = false;
+    if (!unsaved_) sinceMs_ = nowMs;
+    unsaved_ = true;
     changedMs_ = nowMs;
 }
 
@@ -239,7 +238,7 @@ void Kept::tick(uint32_t nowMs, bool mayStop) {
         else failed_ = true, failedMs_ = nowMs;
         return;
     }
-    if (saved_ || (nowMs - changedMs_ < kCalmMs && nowMs - sinceMs_ < kLongestMs)) return;
+    if (!unsaved_ || (nowMs - changedMs_ < kCalmMs && nowMs - sinceMs_ < kLongestMs)) return;
     failed_ = !save();
     if (failed_) failedMs_ = nowMs;
 }
@@ -259,7 +258,7 @@ bool Kept::save() {
     Head back;
     if (!flash_->write(at, &h, sizeof h) || !flash_->read(at, &back, sizeof back) || memcmp(&back, &h, sizeof h)) return false;
     copy_ ^= 1;
-    saved_ = true;
+    unsaved_ = false;
     countBlank();
     return true;
 }

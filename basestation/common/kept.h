@@ -97,13 +97,14 @@ private:
     bool blank(uint32_t block);
     uint32_t spareAt() const { return (copy_ ^ 1) * kCopySize; }
 
+    // All zero until begin(): else the whole store lies in the image too.
     laps::Flash* flash_ = nullptr;
     uint8_t items_[kMax] = {};      // each: its rev, value's and key's length, key, value
     size_t used_ = 0;
     uint32_t store_ = 0, run_ = 0, rev_ = 0, from_ = 0;
-    bool saved_ = true, failed_ = false;
+    bool unsaved_ = false, failed_ = false;
     uint32_t changedMs_ = 0, sinceMs_ = 0, failedMs_ = 0;
-    unsigned copy_ = 1;             // the one that holds the list
+    unsigned copy_ = 0;             // the one that holds the list
     uint32_t erased_ = 0;           // blocks of the other one
 };
 
