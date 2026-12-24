@@ -375,6 +375,33 @@ static void bothAtOnce() {
     CHECK(both);
 }
 
+// A channel and the detection changed at once, right after a pass: a lap from
+// before keeps how far off its speed may be. With another seat's pass, too.
+static void channelWhileUnknown() {
+    for (uint32_t phase = 0; phase < 80; ++phase) {
+        Base b;
+        b.course("n=2&id0=1A2B3C4D&m0=60&id1=55AA0102");
+        b.t.detector.setMode(detect::Mode::Auto);
+        b.run(4000 + phase / 2 * 7);
+        const uint32_t t0 = b.pass();
+        b.run(3000);
+        b.gate(t0 + 3000);
+        b.run(9000);
+        b.pass();   // the lap is flown
+        b.run(9000);
+        const std::string lap = "\"start\":" + num(t0) + ",", sure = "\"mps_err\":0.83,";
+        CHECK(b.splits().find(sure, b.splits().find(lap)) != std::string::npos);
+        const unsigned had = b.a.link.passCount();
+        b.pass();
+        b.t.state.slots[0].mhz = 5800;
+        b.a.api("POST", "/api/cmd", "cmd=detect&sens=700");
+        for (int i = 0; i < 400 && b.a.link.passCount() == had; ++i) b.run(1);
+        if (phase % 2) b.pass(1);
+        b.run(4000);
+        CHECK(b.a.link.detect() && b.splits().find(sure, b.splits().find(lap)) != std::string::npos);
+    }
+}
+
 // A course that is set after the laps were flown, and passes from while the
 // base station was away.
 static void afterwards() {
@@ -439,6 +466,7 @@ int main() {
     roundReadLate();
     channelsKept();
     bothAtOnce();
+    channelWhileUnknown();
     afterwards();
     large();
     printf("test_course: %d checks, %d failed\n", checks, fails);
