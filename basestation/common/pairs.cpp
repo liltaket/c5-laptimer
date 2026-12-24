@@ -62,6 +62,16 @@ bool Pairs::timer(unsigned place, Timer* t) const {
     return true;
 }
 
+int Pairs::pairedIds(uint32_t (&id)[kMost]) {
+    static_assert(kPlaces == kMost);
+    int n = 0;
+    for (const Held& h : held_) {
+        if (h.is == Held::Is::Damaged) return -1;
+        if (h.is == Held::Is::Good) id[n++] = h.record.id;
+    }
+    return n;
+}
+
 unsigned Pairs::placeOf(uint32_t id) const {
     unsigned k = 0;
     while (k < kTimers && (held_[k].is != Held::Is::Good || held_[k].record.id != id)) ++k;

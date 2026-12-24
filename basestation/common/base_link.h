@@ -517,7 +517,8 @@ private:
     void storeModes(const gate::Reply& r, uint32_t nowMs);
     int savedModes(const char* form, char* out, size_t cap, size_t* len);
     uint8_t takeSeq();
-    uint16_t savedArea() const { return savedArea_ ? savedArea_ : copy_ ? copy_->onlyArea() : 0; }
+    // Where its laps are, 0: not known yet. Never where another timer's are.
+    uint16_t savedArea() const { return copy_ ? copy_->areaOf(timerId_, savedArea_) : 0; }
     bool savedClearing() const;
     int savedLaps(const char* form, char* out, size_t cap, size_t* len);
     int clearSaved(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
@@ -705,7 +706,7 @@ private:
     laps::Place savedAsk_ = 0;   // what comes before this place is asked for next
     uint32_t savedMs_ = 0;       // when it last answered so
     uint16_t savedArea_ = 0;     // 0: this timer has not said
-    bool savedClearing_ = false, savedMissing_ = false;   // as it said last; missing also: not all could be stored here
+    bool savedClearing_ = false, savedMissing_ = false;   // as it said last; missing also: not all could be stored here, or none
     bool knowsTime_ = false;     // the timer does, by its last status
     laps::Record told_;          // the time it was told, for the date of its laps; Kind::None: not yet
     // The timer's power modes, read after the laps and as they are.

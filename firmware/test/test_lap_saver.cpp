@@ -65,7 +65,7 @@ static void run(Saver& s, Timer& t, uint32_t ms, May may = May::No) {
 static std::vector<Record> all(Store& s) {
     std::vector<Record> v;
     Record r;
-    for (Place at = 0; (at = s.before(at, &r));) v.push_back(r);
+    for (Place at = 0; s.before(&at, &r) > 0;) v.push_back(r);
     std::reverse(v.begin(), v.end());
     return v;
 }

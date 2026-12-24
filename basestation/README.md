@@ -293,6 +293,12 @@ the newest of them, at least 1,250, so they are there when the timer is not
 - `GET /api/laps` says how many are here, and whether that is `all` the timer
   has. `?before=0` gives the newest 40, `?before=<at>` those before that one.
   `{"gap":true}` between two says that laps are missing there.
+- `timer_id` says whose they are. The base station keeps that with them, so a
+  timer's laps are here also when it does not answer. Laps from before it did
+  that belong to nobody (`"area":0`, none told) until their timer answers.
+- There is room for the laps of twelve timers, or starts anew of one. After
+  that, those that have gone longest without a new lap make room, but never
+  a paired timer's. The log says so, or that there was no room.
 - Each pass says the channel its seat was on (`mhz`, 0 if not known).
 - The laps of one start of the timer (`boot`) are dated by the last `utc` of that
   `boot`, and `from` says whose time it is. A timer with neither GPS nor a time

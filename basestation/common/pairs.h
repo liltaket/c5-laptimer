@@ -86,10 +86,11 @@
 #include "../../firmware/src/pair_record.h"
 #include "../../firmware/src/pairing.h"
 #include "base_link.h"
+#include "lap_copy.h"
 
 namespace base {
 
-class Pairs {
+class Pairs : public LapCopy::Timers {
 public:
     static constexpr unsigned kTimers = 8;
     static constexpr unsigned kPending = kTimers;   // the place of one being added
@@ -142,6 +143,8 @@ public:
         bool use = false;
     };
     bool timer(unsigned place, Timer* t) const;
+    // All of them, the pending one too. -1: one cannot be read (LapCopy).
+    int pairedIds(uint32_t (&id)[kMost]) override;
     // The channel of the pair in use, 0 without one; and whether the radio is
     // wanted there, for this one's other timers too.
     uint8_t channel() const { return paired() ? held_[use_].record.channel : 0; }

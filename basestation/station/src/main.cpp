@@ -956,6 +956,13 @@ void radioStep() {
         const bool mayErase = txOwner == Tx::None && !station.busy(now) && !updater.active() && !pairs.active();
         lapCopy.tick(now, mayErase);
         modeCopy.tick(now, mayErase);
+        for (base::LapCopy* copy : {&lapCopy, &modeCopy}) {
+            const base::LapCopy::Full full = copy->full();
+            const char* what = copy == &lapCopy ? "saved laps" : "power modes";
+            if (full.gone && full.timer) say("# %s: those of %08lX, which is not paired, made room for another timer's", what, (unsigned long)full.timer);
+            else if (full.gone) say("# %s: area %u, which no paired timer has, made room for another timer's", what, full.gone);
+            else if (full.area) say("# %s: no room for one more timer's: all here are of timers that are paired, or may be", what);
+        }
         keptItems.tick(now, mayErase && !simWanted && !station.raceHold(now) && !crew.raceHold(now));   // nor while a round or the sticks would feel it
     }
     char text[80];
@@ -1055,9 +1062,9 @@ void setup() {
     if (!localName::begin()) Serial.printf("# no laptimer.local\n");
     laprfGate::begin(station);
     const bool voice = voiceStore::begin();
-    if (laps::Flash* part = voice ? lapPart::area() : nullptr; part && lapCopy.begin(*part, esp_random())) station.keepLaps(lapCopy);
+    if (laps::Flash* part = voice ? lapPart::area() : nullptr; part && lapCopy.begin(*part, esp_random(), &pairs)) station.keepLaps(lapCopy);
     else Serial.printf("# saved laps: no copy here\n");
-    if (laps::Flash* part = lapPart::modesArea(); part && modeCopy.begin(*part, esp_random())) station.keepModes(modeCopy);
+    if (laps::Flash* part = lapPart::modesArea(); part && modeCopy.begin(*part, esp_random(), &pairs)) station.keepModes(modeCopy);
     else Serial.printf("# power modes: no copy here\n");
     if (esp_register_shutdown_handler(saveKept) != ESP_OK) Serial.printf("# pilots and settings: not saved before a restart\n");
     if (!keptItems.begin(voice ? lapPart::keptArea() : nullptr, esp_random(), esp_random())) Serial.printf("# pilots and settings: no storage\n");

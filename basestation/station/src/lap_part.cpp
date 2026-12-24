@@ -2,6 +2,7 @@
 
 #include "esp_core_dump.h"
 #include "esp_partition.h"
+#include "lap_copy.h"
 #include "voice_flash.h"
 
 namespace lapPart {
@@ -28,6 +29,7 @@ static_assert(kModesSize / laps::kBlock >= laps::kMinBlocks);
 
 Part part(kLapsOffset, kLapsSize), modesPart(kModesOffset, kModesSize), keptPart(kKeptOffset, kKeptSize);
 static_assert(kLapsSize % laps::kBlock == 0 && kLapsSize / laps::kBlock >= laps::kMinBlocks);
+static_assert(kLapsSize / laps::kBlock <= base::LapCopy::kMostBlocks && kModesSize / laps::kBlock <= base::LapCopy::kMostBlocks);
 
 }  // namespace
 
