@@ -66,20 +66,21 @@ const char* fromForm(const char* form, racelogic::Format& f) {
     long v;
     const char* range = "out of range: laps 1-50, mins 1-30, auto 0 or 10-900 s, delays 0-30 s (min <= max), "
                         "min_lap_ms 0-60000";
-    if (form::text(form, "end_by", text, sizeof text)) {
+    if (form::has(form, "end_by")) {
+        if (!form::text(form, "end_by", text, sizeof text)) text[0] = 0;
         if (!strcmp(text, "laps")) n.endBy = EndBy::Laps;
         else if (!strcmp(text, "mins")) n.endBy = EndBy::Time;
         else return "end_by must be laps or mins";
     }
-    if (form::text(form, "rank", text, sizeof text)) {
+    if (form::has(form, "rank")) {
+        if (!form::text(form, "rank", text, sizeof text)) text[0] = 0;
         unsigned i = 0;
         while (i < 4 && strcmp(text, kRanks[i])) ++i;
         if (i == 4) return "rank must be laps, best, best3c or best3";
         n.rank = (Rank)i;
     }
     auto num = [&](const char* key, long lo, long hi, long* out) {
-        char given[16];
-        if (!form::text(form, key, given, sizeof given)) return true;   // left out
+        if (!form::has(form, key)) return true;   // left out
         if (!form::integer(form, key, &v) || v < lo || v > hi) return false;
         *out = v;
         return true;
@@ -104,10 +105,10 @@ const char* fromForm(const char* form, racelogic::Format& f) {
 
 const char* startBy(const char* form, uint32_t nowMs, uint32_t* leftMs) {
     *leftMs = kNoLimit;
+    if (!form::has(form, "by")) return nullptr;
     char given[16];
-    if (!form::text(form, "by", given, sizeof given)) return nullptr;
     uint32_t by;
-    if (!clockTime(given, &by)) return "by must be a time on the timer's clock";
+    if (!form::text(form, "by", given, sizeof given) || !clockTime(given, &by)) return "by must be a time on the timer's clock";
     int32_t left = (int32_t)(by - nowMs);
     if (left < 0) return kTooLate;
     if ((uint32_t)left > kStartAheadMs) return kOtherClock;

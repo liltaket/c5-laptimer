@@ -23,8 +23,8 @@ int level(char* out, size_t cap, const char* key, float v) {
 // A 0 or 1 field into *flag and `bit` of has; false if present but neither.
 bool flag(const char* form, const char* key, bool* value, uint8_t* has, uint8_t bit) {
     long v;
-    if (!form::integer(form, key, &v)) return true;
-    if (v != 0 && v != 1) return false;
+    if (!form::has(form, key)) return true;
+    if (!form::integer(form, key, &v) || (v != 0 && v != 1)) return false;
     *value = v == 1;
     *has |= bit;
     return true;
@@ -33,8 +33,8 @@ bool flag(const char* form, const char* key, bool* value, uint8_t* has, uint8_t 
 // A field in lo..hi; false if present but out of range.
 bool ranged(const char* form, const char* key, long lo, long hi, uint16_t* value, uint8_t* has, uint8_t bit) {
     long v;
-    if (!form::integer(form, key, &v)) return true;
-    if (v < lo || v > hi) return false;
+    if (!form::has(form, key)) return true;
+    if (!form::integer(form, key, &v) || v < lo || v > hi) return false;
     *value = (uint16_t)v;
     *has |= bit;
     return true;
@@ -77,16 +77,17 @@ const char* changeFromForm(const char* form, detect::Change* out) {
     detect::Change c = {};
     c.seat = -1;
     long seat;
-    if (form::integer(form, "seat", &seat)) {
-        if (seat < 0 || seat >= (long)detect::kSeats) return "seat must be 0-7";
+    if (form::has(form, "seat")) {
+        if (!form::integer(form, "seat", &seat) || seat < 0 || seat >= (long)detect::kSeats) return "seat must be 0-7";
         c.seat = (int8_t)seat;
     }
     if (!flag(form, "linked", &c.linked, &c.has, detect::Change::kLinked) ||
         !flag(form, "own", &c.own, &c.has, detect::Change::kOwn) ||
         !flag(form, "adapt", &c.adapt, &c.has, detect::Change::kAdapt))
         return "linked, own and adapt are 0 or 1";
-    char mode[8];
-    if (form::text(form, "mode", mode, sizeof mode)) {
+    if (form::has(form, "mode")) {
+        char mode[8] = "";
+        form::text(form, "mode", mode, sizeof mode);
         if (!strcmp(mode, "manual")) c.mode = detect::Mode::Manual;
         else if (!strcmp(mode, "auto")) c.mode = detect::Mode::Auto;
         else if (!strcmp(mode, "tuned")) c.mode = detect::Mode::Tuned;

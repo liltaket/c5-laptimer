@@ -48,14 +48,6 @@ bool metres(const char* t, uint32_t* dm) {
     return true;
 }
 
-// Whether the key is there, however long its value.
-bool has(const char* form, const char* key) {
-    const size_t n = strlen(key);
-    for (const char* p = form; p; p = strchr(p, '&'), p = p ? p + 1 : p)
-        if (!strncmp(p, key, n) && p[n] == '=') return true;
-    return false;
-}
-
 bool idOf(const char* t, uint32_t* id) {
     char* end;
     if (strlen(t) != 8 || strspn(t, "0123456789ABCDEFabcdef") != 8) return false;
@@ -84,12 +76,12 @@ const char* Board::read(const char* form, Course* to) {
         if (!form::text(form, key, text, sizeof text)) text[0] = 0;
         if (text[0] ? !idOf(text, &t.id) : i > 0) return "need an id for each timer, as /api/pair has it; only the lap timer may be without";
         snprintf(key, sizeof key, "name%u", i);
-        if (has(form, key)) {
+        if (form::has(form, key)) {
             if (!form::text(form, key, t.name, sizeof t.name) || (t.name[0] && !pairing::goodName(t.name)))
                 return "a name is 20 bytes at most, without quotes or &";
         }
         snprintf(key, sizeof key, "m%u", i);
-        if (has(form, key)) {
+        if (form::has(form, key)) {
             if (!form::text(form, key, text, sizeof text) || (text[0] && !metres(text, &t.dm))) return "metres are 1 to 5000, with one decimal at most";
         }
     }
