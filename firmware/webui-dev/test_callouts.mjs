@@ -11,7 +11,7 @@
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {execFileSync, spawn} from "node:child_process";
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {createRequire} from "node:module";
 import {deflateSync} from "node:zlib";
@@ -42,7 +42,8 @@ const shortPage = change => {
 const PAGE = shortPage(p => p);
 const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/", "/mock/published/");   // ?published: from the mock, not GitHub
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const profile = mkdtempSync(join(tmpdir(), "callouts-"));
+const profile = mkdtempSync(join(tmpdir(), "callouts-")), end = (sig, p = browser) => { try { return process.kill(-p.pid, sig); } catch { return false; } };   // end: a browser with the processes it started; 0: is any left
+mkdirSync(process.env.TMPDIR = join(profile, "tmp"));   // what the browsers put beside their profile goes with it
 // A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
 // lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back.
 const mocks = [], servers = [], tags = [], lost = [];
@@ -64,23 +65,22 @@ serve();   // 0: for the tests that do not race
 const NOWHERE = join(profile, "none"), SILENT = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
 const browser = SAFARI ? null : FIREFOX ? firefox() : spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
   `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-  "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore", env: SILENT});
+  "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore", env: SILENT, detached: true});
 // With a profile of its own, where a tab behind the others is not slowed down.
 function firefox() {
   const prefs = {"network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": DEBUG, "media.volume_scale": "0.0", "media.autoplay.default": 0, "dom.min_background_timeout_value": 4, "dom.timeout.enable_budget_timer_throttling": false, "layout.throttled_frame_rate": 60,
     "datareporting.policy.dataSubmissionEnabled": false, "browser.shell.checkDefaultBrowser": false, "app.update.enabled": false, "app.normandy.enabled": false};
   writeFileSync(join(profile, "user.js"), Object.entries(prefs).map(x => `user_pref(${x.map(v => JSON.stringify(v)).join()});`).join("\n"));
-  return spawn(process.env.FIREFOX || "firefox", ["--headless", "--no-remote", "--profile", profile, `--remote-debugging-port=${DEBUG + 1}`, "about:blank"], {stdio: "ignore", env: SILENT});
+  return spawn(process.env.FIREFOX || "firefox", ["--headless", "--no-remote", "--profile", profile, `--remote-debugging-port=${DEBUG + 1}`, "about:blank"], {stdio: "ignore", env: SILENT, detached: true});
 }
 // WebKit and Firefox have no names of their own for this computer: they go through a proxy, which knows them.
 const proxy = (SAFARI || FIREFOX) && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
 const webkit = SAFARI && await createRequire(import.meta.url)("playwright").webkit.launch({env: SILENT, proxy: {server: `http://127.0.0.1:${DEBUG}`}});
-async function tidy() {   // a browser writes to its profile, Chrome up to 170 MB, until it has ended
-  mocks.forEach(m => m.kill()); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) { await webkit.close(); return rmSync(profile, {recursive: true, force: true}); }
-  const gone = browser.exitCode ?? browser.signalCode ?? new Promise(r => browser.once("exit", r)); browser.kill(); await gone;
-  rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+async function tidy() {   // every process of a browser writes to its profile, Chrome up to 170 MB, until it has ended
+  mocks.forEach(m => m.kill()); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) await webkit.close(); else { end("SIGTERM"); for (let i = 0; end(0); i++) { if (i === 50) end("SIGKILL"); await sleep(100); } }
+  rmSync(profile, {recursive: true, force: true}); if (existsSync(profile)) throw new Error(`Left behind: ${profile}`);
 }
-process.on("exit", () => { browser?.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
+process.on("exit", () => { if (browser) end("SIGKILL"); mocks.forEach(m => m.kill()); });   // also after a crash
 for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
 process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
 // Update packages as firmware/tools/ota_package.py makes them, but not signed: the mock does not look.
