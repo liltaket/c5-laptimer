@@ -1931,6 +1931,11 @@ const TESTS = {
     await b.js(`{ openPick({seat: 5}); const i = document.querySelector("#pickform input"); i.focus(); i.value = "Kajs"; i.setSelectionRange(2, 2); }`); await a.js(`addPerson("Eva")`); await until("Eva", () => b.js(`!!pilotNamed("Eva")`)); await sleep(500);
     same("typed, and the place in it", await b.js(`{ const i = document.querySelector("#pickform input"); [i?.value, i === document.activeElement, i?.selectionStart]; }`), ["Kajs", true, 2]);
   },
+  async "kept: a list of this browser's own keeps its pilot beside a deleted namesake"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`; await until("the mock", () => fetch(`${at}/mock/kept?old=1`, {method: "POST"})); const t = await open("kept-17", {mock, path: "?mode=practice&quiet"}); await until("up", () => t.js("online() && !!prefs.heats")); await t.js(`addPerson("Anna"); addPerson("Zed")`);
+    const {store} = JSON.parse((await fetch(`${at}/mock/kept?old=0`, {method: "POST"}).then(() => fetch(`${at}/api/kept`)).then(r => r.text())).split("\n")[0]); await fetch(`${at}/api/kept?store=${store}`, {method: "POST", body: `p/old\t{"name":"Anna","gone":true}\np/zed\t{"name":"Zed"}`});
+    await until("they meet", () => t.js("!!kept && prefs.store === kept.store")); await sleep(1500); same("both", await t.js("[people().map(p => p.name).sort().join(), people().some(p => p.id === 'zed'), people().some(p => p.id === 'old')]"), ["Anna,Zed", true, false]);
+  },
   async "kept: a change that did not get through is sent again by itself"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-9", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);

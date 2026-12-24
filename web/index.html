@@ -1413,7 +1413,7 @@ function keptShown() {   // another page's change is shown here
 // Two lists meet for the first time: the same name is the same pilot, with the dongle's id; names only this browser has are
 // added, and everything else is the dongle's.
 function joinByName(G) {
-  const theirs = Object.entries(G.items).flatMap(([k, [, v]]) => { try { return k.startsWith("p/") ? [[k.slice(2), JSON.parse(v).name]] : []; } catch (e) { return []; } }), out = {}, all = itemsNow();
+  const theirs = Object.entries(G.items).flatMap(([k, [, v]]) => { try { const p = k.startsWith("p/") && JSON.parse(v); return p && !p.gone ? [[k.slice(2), p.name]] : []; } catch (e) { return []; } }), out = {}, all = itemsNow();
   for (const p of people()) {
     const to = theirs.find(([, name]) => sameName(name, p.name))?.[0];
     if (!to) out[`p/${p.id}`] = all[`p/${p.id}`]; else if (to !== p.id) sameAs(p.id, to);
