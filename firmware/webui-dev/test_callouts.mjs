@@ -182,9 +182,10 @@ async function foxStart() {
   };
   await fox.send("session.new", {capabilities: {}}); await fox.send("session.subscribe", {events: ["log.entryAdded"]});
 }
-// A tab opens behind the others: Firefox may never answer for one in front when another takes its place meanwhile.
+// Beside other tests a tab opens behind the others: Firefox may never answer for one in front when another takes its place meanwhile.
+// A test that runs alone has its tab in front, as Firefox hardly draws one behind.
 async function firefoxTab(first) {
-  const {userContext} = await (opened.getStore().user ??= fox.send("browser.createUserContext")), {context} = await fox.send("browsingContext.create", {type: "tab", background: true, userContext}), errors = []; fox.errors.set(context, errors);
+  const {userContext} = await (opened.getStore().user ??= fox.send("browser.createUserContext")), {context} = await fox.send("browsingContext.create", {type: "tab", background: !opened.getStore().alone, userContext}), errors = []; fox.errors.set(context, errors);
   const size = (width, height) => fox.send("browsingContext.setViewport", {context, viewport: {width, height}}), at = (x, y) => ({type: "pointerMove", x: Math.round(x), y: Math.round(y)}), act = (pointerType, ...actions) => fox.send("input.performActions", {context, actions: [{type: "pointer", id: pointerType, parameters: {pointerType}, actions}]});
   await size(1300, 900); await fox.send("script.addPreloadScript", {functionDeclaration: `() => {${first}}`, contexts: [context]});
   return {errors, go: url => fox.send("browsingContext.navigate", {context, url, wait: "none"}), size,
@@ -2163,7 +2164,7 @@ try {
   // seldom, so that a finger is heard late, and gives its page one timer a second. A window of its own is no help while other tests open tabs in it.
   const alone = left.filter(([name, test]) => /^the screen|^pairing: without|^pairing: the page's colours|^a dongle that keeps/.test(name) || /\.phone\(|stickAt|press\("add"\)|added\(\)/.test(test)), rest = left.filter(x => !alone.includes(x));
   for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
-    for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
+    for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1]), alone: list === alone}), async () => {
       const [name, test] = next;
       let late; const limit = new Promise((_, no) => { late = setTimeout(() => no(Error(`No end after ${TEST_MS / 60000} minutes. Asked last: ${opened.getStore().asked}${FIREFOX ? `. Not answered by Firefox: ${[...fox.waiting.values()].filter(x => x[3] === opened.getStore()).map(x => x[4]).join() || "nothing"}` : ""}`)), TEST_MS); });
       try { await Promise.race([test(), limit]); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
