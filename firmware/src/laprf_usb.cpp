@@ -153,10 +153,12 @@ void Core::begin(uint64_t nowUs, bool radioReady, uint16_t startupFrequency,
         seats_[i].frequency = (uint16_t)(5658 + i * 37);
     }
     if (clampFrequency(startupFrequency)) {
-        for (unsigned i = 0; i < kSeats; ++i) seats_[i].enabled = false;
+        for (Seat& s : seats_) {
+            s.enabled = false;
+            if (startupThreshold <= 4096) s.threshold = startupThreshold;
+        }
         seats_[0].enabled = true;
         seats_[0].frequency = startupFrequency;
-        if (startupThreshold <= 4096) seats_[0].threshold = startupThreshold;
         if (startupFrequency == 5800) {
             seats_[0].band = 1;  // FREBAL F4
             seats_[0].channel = 4;

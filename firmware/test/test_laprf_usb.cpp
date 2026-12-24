@@ -543,6 +543,26 @@ void persistentConfigurationRoundTripTests() {
     CHECK(value32(recs[3].value) == 1);  // pass sequence/count restarted
 }
 
+// Every seat starts at the same threshold; stored ones stay as they are, also
+// at what was the default once.
+void startThresholdTests() {
+    Port port;
+    TestCore core(port);
+    core.begin(0, true, 5800, 2300);
+    for (unsigned i = 0; i < laprf::kSeats; ++i) {
+        CHECK(core.seatInfo(i).threshold == 2300.0f);
+        CHECK(core.seatInfo(i).enabled == (i == 0));
+    }
+    configurePersistentSeat(core, 2, 2, 2, 59, 3200.0f, 5695, 1000);
+    std::vector<uint8_t> save;
+    tlv8(save, 0x25, 1);
+    send(core, kSettings, save, 2000);
+    CHECK(port.configurationWrites == 1);
+    TestCore restored(port);
+    restored.begin(0, true, 5800, 2000);
+    for (unsigned i = 0; i < laprf::kSeats; ++i) CHECK(restored.seatInfo(i).threshold == (i == 1 ? 3200.0f : 2300.0f));
+}
+
 void allSeatsDisabledPersistenceTests() {
     Port port;
     TestCore core(port);
@@ -855,7 +875,7 @@ void rejectedRfSetupReadbackTests() {
     CHECK(port.writes.size() == writesBefore + 2);
     CHECK(port.frequencyCalls == frequencyCalls && port.slots == startupSlots);
     checkRfReadback(lastFrame(port, 1, true), 1, true, 4, 1, 2300.0f, 59, 5800);
-    checkRfReadback(lastFrame(port, 0, true), 2, false, 2, 2, 3200.0f, 59, 5695);
+    checkRfReadback(lastFrame(port, 0, true), 2, false, 2, 2, 2300.0f, 59, 5695);
 
     // A valid selector cannot provoke a reply before CRC validation succeeds.
     std::vector<uint8_t> crcPayload;
@@ -1843,6 +1863,7 @@ int main() {
     statusShapeAndDescriptorTests();
     startupFrequencyTests();
     persistentConfigurationRoundTripTests();
+    startThresholdTests();
     allSeatsDisabledPersistenceTests();
     invalidStoredConfigurationFallbackTests();
     saveValidationAndFailureTests();

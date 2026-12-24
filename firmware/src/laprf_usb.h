@@ -141,7 +141,7 @@ public:
 
     // Call after the scanner/node core is booted. nowUs is monotonic time.
     // A nonzero supported startup frequency selects slot 1 and disables the
-    // remaining slots. Its optional threshold uses wire units (0..4096).
+    // remaining slots. The optional threshold, in wire units (0..4096), is every slot's.
     // Zero frequency preserves the generic Raceband defaults.
     void begin(uint64_t nowUs, bool radioReady = true, uint16_t startupFrequency = 0,
                uint16_t startupThreshold = 3200, bool liveTimeMode = false);
