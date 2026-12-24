@@ -1,6 +1,7 @@
 #include "race_json.h"
 
 #include "form.h"
+#include "text_out.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -22,8 +23,6 @@ bool clockTime(const char* text, uint32_t* out) {
     return v <= UINT32_MAX;
 }
 
-size_t done(int n, size_t cap) { return n < 0 || (size_t)n >= cap ? 0 : (size_t)n; }
-
 const char* endName(EndBy e) { return e == EndBy::Time ? "mins" : "laps"; }
 
 const char* const kRanks[] = {"laps", "best", "best3c", "best3"};
@@ -34,30 +33,32 @@ const char* const kStates[] = {"idle", "staged", "running", "finishing", "waitin
 size_t state(uint8_t session, racelogic::State s, uint32_t nextMs, char* out, size_t cap) {
     unsigned i = (unsigned)s;
     const char* name = i < sizeof kStates / sizeof *kStates ? kStates[i] : "idle";
-    char next[16] = "null";
-    if (nextMs) snprintf(next, sizeof next, "%lu", (unsigned long)nextMs);
-    return done(snprintf(out, cap, "\"session\":%u,\"state\":\"%s\",\"next\":%s", session, name, next), cap);
+    TextOut j{out, cap};
+    j.add("\"session\":%u,\"state\":\"%s\",\"next\":", session, name);
+    if (nextMs) j.add("%lu", (unsigned long)nextMs);
+    else j.add("null");
+    return j.length();
 }
 
 size_t format(const racelogic::Format& f, char* out, size_t cap) {
     unsigned r = (unsigned)f.rank;
-    return done(snprintf(out, cap,
-                         "{\"end_by\":\"%s\",\"laps\":%u,\"mins\":%u,\"holeshot\":%s,\"auto\":%u,\"delay_min\":%u,"
-                         "\"delay_max\":%u,\"min_lap_ms\":%u,\"rank\":\"%s\"}",
-                         endName(f.endBy), f.laps, f.mins, f.holeshot ? "true" : "false", f.autoS, f.delayMinS,
-                         f.delayMaxS, f.minLapDs * 100u, r < 4 ? kRanks[r] : "laps"),
-                cap);
+    TextOut j{out, cap};
+    j.add("{\"end_by\":\"%s\",\"laps\":%u,\"mins\":%u,\"holeshot\":%s,\"auto\":%u,\"delay_min\":%u,"
+          "\"delay_max\":%u,\"min_lap_ms\":%u,\"rank\":\"%s\"}",
+          endName(f.endBy), f.laps, f.mins, f.holeshot ? "true" : "false", f.autoS, f.delayMinS, f.delayMaxS,
+          f.minLapDs * 100u, r < 4 ? kRanks[r] : "laps");
+    return j.length();
 }
 
 size_t round(const racelogic::Round& r, char* out, size_t cap) {
-    char end[16] = "null";
-    if (r.endMs) snprintf(end, sizeof end, "%lu", (unsigned long)r.endMs);
-    return done(snprintf(out, cap,
-                         "{\"n\":%u,\"final\":%s,\"end_by\":\"%s\",\"laps\":%u,\"mins\":%u,\"holeshot\":%s,"
-                         "\"min_lap_ms\":%u,\"start\":%lu,\"end_ms\":%s}",
-                         r.n, r.final ? "true" : "false", endName(r.endBy), r.laps, r.mins,
-                         r.holeshot ? "true" : "false", r.minLapDs * 100u, (unsigned long)r.startMs, end),
-                cap);
+    TextOut j{out, cap};
+    j.add("{\"n\":%u,\"final\":%s,\"end_by\":\"%s\",\"laps\":%u,\"mins\":%u,\"holeshot\":%s,"
+          "\"min_lap_ms\":%u,\"start\":%lu,\"end_ms\":",
+          r.n, r.final ? "true" : "false", endName(r.endBy), r.laps, r.mins, r.holeshot ? "true" : "false",
+          r.minLapDs * 100u, (unsigned long)r.startMs);
+    if (r.endMs) j.add("%lu}", (unsigned long)r.endMs);
+    else j.add("null}");
+    return j.length();
 }
 
 const char* fromForm(const char* form, racelogic::Format& f) {

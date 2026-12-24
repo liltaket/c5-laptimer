@@ -536,11 +536,11 @@ static void testAnswer(bool print) {
     CHECK(stateIn(say(v, pad)) == "lost" && has(say(v, pad).c_str(), "\"resting\":true,\"channels\":[992,992,172,"));
 
     // The longest text there can be is short of the API's 16 KB, and one
-    // that does not fit is cut, never written past its end.
+    // that does not fit is no answer, never written past its end.
     v.status.counts.expected = v.status.counts.gaps = v.status.counts.longestGap = 0xFFFFFFFF;
     CHECK(say(v, pad).size() < 2000);
     char small[50];
-    CHECK(sim::describe(v, &pad, small, sizeof small) == sizeof small - 1 && !small[49]);
+    CHECK(sim::describe(v, &pad, small, sizeof small) == 0 && !small[49]);
 }
 
 int main(int argc, char**) {

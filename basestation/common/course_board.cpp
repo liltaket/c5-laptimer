@@ -14,16 +14,7 @@ constexpr unsigned kLapsPerAnswer = 40;
 
 const char* const kWhy[] = {"ok", "flying", "waiting", "none", "several", "order", "start", "unknown"};
 
-struct Json {
-    char* out;
-    size_t cap, n = 0;
-    bool full = false;
-    template <typename... A>
-    void add(const char* fmt, A... v) {
-        const int k = snprintf(out + n, cap - n, fmt, v...);
-        if (k < 0 || n + (size_t)k >= cap) full = true;
-        else n += (size_t)k;
-    }
+struct Json : TextOut {
     void id(uint32_t v) {
         if (v) add("\"%08lX\"", (unsigned long)v);
         else add("%s", "null");
@@ -280,16 +271,16 @@ bool Board::tag(char out[kTag]) const {
 }
 
 int Board::api(const char* method, const char* path, const char* form, char* out, size_t cap, size_t* len) {
-    Json j{out, cap};
+    Json j{{out, cap}};
     const Course& c = splits_.course();
     const bool splits = !strcmp(path, "/api/splits");
     if (!strcmp(method, "POST")) {
         const char* why = splits ? takeOut(form) : change(form);
         if (why) j.add("{\"ok\":false,\"error\":\"%s\"}", why);
-        else if (splits) j.add("%s", "{\"ok\":true}");
+        else if (splits) j.add("{\"ok\":true}");
         else j.add("{\"ok\":true,\"rev\":%lu}", (unsigned long)rev_);
-        *len = j.n;
-        return why ? 400 : 200;
+        *len = j.length();
+        return j.full ? 500 : why ? 400 : 200;
     }
     if (!splits) {
         j.add("{\"ok\":true,\"rev\":%lu,\"max\":%u,\"timers\":[", (unsigned long)rev_, kTimers);
@@ -299,13 +290,13 @@ int Board::api(const char* method, const char* path, const char* form, char* out
             j.id(t.id);
             j.add(",\"name\":\"%s\",\"m\":", t.name);
             if (t.dm) j.add("%lu.%lu", (unsigned long)(t.dm / 10), (unsigned long)(t.dm % 10));
-            else j.add("%s", "null");
+            else j.add("null");
             uint32_t ms;
             if (splits_.heardUpTo(i, &ms)) j.add(",\"heard\":%lu}", (unsigned long)ms);
-            else j.add("%s", ",\"heard\":null}");
+            else j.add(",\"heard\":null}");
         }
         j.add("%s}", noRoom_ ? "],\"no_room\":true" : "]");
-        *len = j.n;
+        *len = j.length();
         return j.full ? 500 : 200;
     }
     splits_.work();
@@ -316,16 +307,16 @@ int Board::api(const char* method, const char* path, const char* form, char* out
     // Room for the best ones after the laps, and for the lap that is one too many.
     constexpr size_t kLeg = 112, kLapRoom = 160 + kTimers * kLeg, kBestRoom = gate::kSeats * (24 + kTimers * kLeg) + 80;
     const Lap* l = splits_.after(next);
-    for (unsigned i = 0; l && i < kLapsPerAnswer && cap - j.n > kLapRoom + kBestRoom; ++i, l = splits_.after(next)) {
+    for (unsigned i = 0; l && i < kLapsPerAnswer && j.room() > kLapRoom + kBestRoom; ++i, l = splits_.after(next)) {
         next = l->n;
         j.add("%s{\"n\":%lu,\"seat\":%u,\"mhz\":%u,\"start\":%lu", i ? "," : "", (unsigned long)l->n, l->seat, l->mhz, (unsigned long)l->startMs);
         if (l->gone) {
-            j.add("%s", ",\"gone\":true}");
+            j.add(",\"gone\":true}");
             continue;
         }
-        if (l->open) j.add("%s", ",\"end\":null,\"to\":null");
+        if (l->open) j.add(",\"end\":null,\"to\":null");
         else j.add(",\"end\":%lu,\"to\":%lu", (unsigned long)l->endMs, (unsigned long)l->to);
-        if (l->signal) j.add("%s", ",\"from\":null,\"legs\":[");
+        if (l->signal) j.add(",\"from\":null,\"legs\":[");
         else j.add(",\"from\":%lu,\"legs\":[", (unsigned long)l->from);
         for (unsigned k = 0; k < c.n; ++k) {
             const Leg g = splits_.leg(*l, k);
@@ -335,15 +326,15 @@ int Board::api(const char* method, const char* path, const char* form, char* out
             }
             j.add("%s{\"ms\":%lu,\"sure\":%s", k ? "," : "", (unsigned long)g.ms, g.sure ? "true" : "false");
             if (g.speed) {
-                j.add("%s", ",\"mps\":"), j.hundredths(g.cmps);
-                j.add("%s", ",\"mps_err\":");
+                j.add(",\"mps\":"), j.hundredths(g.cmps);
+                j.add(",\"mps_err\":");
                 if (g.offCmps) j.hundredths(g.offCmps);
-                else j.add("%s", "null");
+                else j.add("null");
                 j.add(",\"mps_sure\":%s,\"mps_board\":%s", g.speedSure ? "true" : "false", g.board ? "true" : "false");
             }
-            j.add("%s", "}");
+            j.add("}");
         }
-        j.add("%s", "]}");
+        j.add("]}");
     }
     j.add("],\"next\":%lu,\"more\":%s,\"best\":[", (unsigned long)next, l ? "true" : "false");
     const char* sep = "";
@@ -356,20 +347,15 @@ int Board::api(const char* method, const char* path, const char* form, char* out
         j.add("%s{\"seat\":%u,\"legs\":[", sep, s);
         sep = ",";
         for (unsigned k = 0; k < c.n; ++k) {
-            j.add("%s", k ? ",{" : "{");
+            j.add(k ? ",{" : "{");
             if (b[k].have) j.add("\"ms\":%lu,\"ms_start\":%lu", (unsigned long)b[k].ms, (unsigned long)b[k].msStart);
-            if (b[k].haveSpeed) j.add("%s", ",\"mps\":"), j.hundredths(b[k].cmps), j.add(",\"mps_start\":%lu", (unsigned long)b[k].cmpsStart);
-            j.add("%s", "}");
+            if (b[k].haveSpeed) j.add(",\"mps\":"), j.hundredths(b[k].cmps), j.add(",\"mps_start\":%lu", (unsigned long)b[k].cmpsStart);
+            j.add("}");
         }
-        j.add("%s", "]}");
+        j.add("]}");
     }
-    j.add("%s", "]}");
-    if (j.full) {
-        j = Json{out, cap};
-        j.add("%s", "{\"ok\":false,\"error\":\"answer too long\"}");
-        *len = j.n;
-        return 500;
-    }
+    j.add("]}");
+    if (j.full) return base::reply(500, "{\"ok\":false,\"error\":\"answer too long\"}", out, cap, len);
     *len = j.n;
     return 200;
 }

@@ -29,9 +29,8 @@ int Gate::api(const char* method, const char* path, const char* form, bool trial
     // Without the link: neither a broken one nor a race to start, and no
     // flash written, which would hold the sticks up.
     if (sim && (is("/api/state") || is("/api/cmd") || is("/api/timers") || (post && (is("/api/ota") || is("/api/pair") || is("/api/laps"))))) {
-        *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"sim\":true,\"error\":\"the base station is a simulator's game controller now and has no "
-                                          "link to the timer: turn that off first\"}");
-        return 503;
+        return reply(503, "{\"ok\":false,\"sim\":true,\"error\":\"the base station is a simulator's game controller now and has no "
+                                          "link to the timer: turn that off first\"}", out, cap, len);
     }
     if (is("/api/pair")) {
         const char* hold = nullptr;
@@ -44,8 +43,7 @@ int Gate::api(const char* method, const char* path, const char* form, bool trial
     // Pairing has the radio: a round would start long after it was asked for.
     // Or on another timer, the one being forgotten.
     if ((pairs.active() || pairs.forgetting()) && post && (is("/api/ota") || is("/api/cmd") || is("/api/laps"))) {
-        *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"a timer is being %s\"}", pairs.active() ? "paired" : "forgotten");
-        return 400;
+        return error(pairs.active() ? "a timer is being paired" : "a timer is being forgotten", out, cap, len);
     }
     if (is("/api/ota")) return updater.api(method, form, nowMs, out, cap, len);
     char id[9] = "";
@@ -53,8 +51,7 @@ int Gate::api(const char* method, const char* path, const char* form, bool trial
         Link* other = formText(form, "timer", id, sizeof id) && strlen(id) == 8 ? crew.of((uint32_t)strtoul(id, nullptr, 16)) : nullptr;
         const char* why = !other ? "no such timer is followed now" : post && other != &link && updater.active() ? "an update is running" : nullptr;
         if (!why) return other->api(method, path, form, nowMs, out, cap, len);
-        *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", why);
-        return 400;
+        return error(why, out, cap, len);
     }
     return link.api(method, path, form, nowMs, out, cap, len);
 }

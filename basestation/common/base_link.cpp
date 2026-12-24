@@ -1,6 +1,5 @@
 #include "base_link.h"
 
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,48 +16,19 @@
 
 namespace base {
 
-// Appends to a fixed buffer; remembers running out of room.
-struct Link::Json {
-    char* out;
-    size_t cap, n = 0;
-    bool full = false;
-    void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
-        if (full) return;
-        va_list ap;
-        va_start(ap, fmt);
-        int m = vsnprintf(out + n, cap - n, fmt, ap);
-        va_end(ap);
-        if (m < 0 || (size_t)m >= cap - n) {
-            full = true;
-            return;
-        }
-        n += (size_t)m;
-    }
-    void power(const hw::Power& p) { written(full ? 0 : hw::formatPower(p, out + n, cap - n)); }
-    void gps(const hw::GpsBrief& g) { written(full ? 0 : hw::formatGps(g, out + n, cap - n)); }
-    void saving(const hw::SavingSettings& v) { written(full ? 0 : hw::formatSaving(v, out + n, cap - n)); }
-    void written(size_t m) {
-        if (!m) full = true;
-        n += m;
-    }
-};
-
-namespace {
-
-// What snprintf wrote into `cap` bytes.
-size_t wrote(int m, size_t cap) { return m < 0 ? 0 : ((size_t)m < cap ? (size_t)m : cap - 1); }
-
 int reply(int status, const char* text, char* out, size_t cap, size_t* len) {
-    *len = wrote(snprintf(out, cap, "%s", text), cap);
-    return status;
+    TextOut j{out, cap};
+    j.add("%s", text);
+    *len = j.length();
+    return j.full ? 500 : status;
 }
 
 int error(const char* why, char* out, size_t cap, size_t* len) {
-    *len = wrote(snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", why), cap);
-    return 400;
+    TextOut j{out, cap};
+    j.add("{\"ok\":false,\"error\":\"%s\"}", why);
+    *len = j.length();
+    return j.full ? 500 : 400;
 }
-
-}  // namespace
 
 void Link::setModem(const char* info) {
     size_t i = 0;
@@ -1185,7 +1155,7 @@ int Link::savedLaps(const char* form, char* out, size_t cap, size_t* len) {
     const laps::Place newest = works ? copy_->newest(area) : 0;
     const bool all = works && givesSaved_ && savedRead_ && !savedNew_ && !savedMissing_ && copy_->whole(area) &&
                      (newest || savedAt_ == 0xFF);
-    Json j{out, cap};
+    TextOut j{out, cap};
     j.add("{\"saved\":{\"works\":%s,\"laps\":%u,\"all\":%s,\"clearing\":%s,\"area\":%u,\"newest\":%lu}", works ? "true" : "false",
           works ? copy_->laps(area) : 0, all ? "true" : "false", savedClearing() ? "true" : "false", area, (unsigned long)newest);
     long before;
@@ -1229,7 +1199,7 @@ int Link::savedModes(const char* form, char* out, size_t cap, size_t* len) {
         head.seenMs = modes_.seenMs;
     }
     struct To : modejson::Out {
-        Json j;
+        TextOut j;
         To(char* o, size_t c) : j{o, c} {}
         void add(const char* text) override { j.add("%s", text); }
     } to(out, cap);
@@ -1431,12 +1401,12 @@ uint32_t Link::news(uint32_t nowMs) const {
 
 // For more than one document: when it answered last, and each way the polls
 // the timer missed and the replies that never came back.
-void Link::age(Json& j, uint32_t nowMs) const {
+void Link::age(TextOut& j, uint32_t nowMs) const {
     if (replies_) j.add("\"age\":%lu,", (unsigned long)(nowMs - lastReplyMs_));
     else j.add("\"age\":null,");
 }
 
-void Link::toTimer(Json& j) const {
+void Link::toTimer(TextOut& j) const {
     unsigned long sent = 0, heard = 0;
     for (unsigned i = 0; i < dirCount_; ++i) sent += dir_[i].sent, heard += dir_[i].heard;
     j.add("\"to_timer\":{");
@@ -1448,7 +1418,7 @@ void Link::toTimer(Json& j) const {
     else j.add("\"snr\":null}");
 }
 
-void Link::fromTimer(Json& j) const {
+void Link::fromTimer(TextOut& j) const {
     unsigned long heard = 0, back = 0;
     for (unsigned i = 0; i < dirCount_; ++i) heard += dir_[i].heard, back += dir_[i].replies;
     if (heard) j.add("\"loss\":%lu,", (heard - back) * 100 / heard);
@@ -1459,15 +1429,15 @@ void Link::fromTimer(Json& j) const {
 
 // The last the timer said, also once the link is down: age tells.
 size_t Link::brief(uint32_t nowMs, char* out, size_t cap) const {
-    Json j{out, cap};
+    TextOut j{out, cap};
     age(j, nowMs);
-    j.written(j.full ? 0 : hw::formatBattery(power(), out + j.n, cap - j.n));
+    j.wrote(hw::formatBattery(power(), j.at(), j.room()));
     j.add(",\"resting\":%s,", !haveStatus_ || !resting_.known ? "null" : resting_.value ? "true" : "false");
     toTimer(j);
     j.add(",\"from_timer\":{");
     fromTimer(j);
     j.add("}");
-    return j.full ? 0 : j.n;
+    return j.length();
 }
 
 int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const {
@@ -1475,7 +1445,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         return reply(503, "{\"ok\":false,\"error\":\"reading the race from the timer\",\"reading\":true}", out, cap, len);
     long since = 0;
     formInt(form, "since", &since);
-    Json j{out, cap};
+    TextOut j{out, cap};
     bool up = linkUp(nowMs);
     unsigned lostRecent = 0;
     for (unsigned i = 0; i < lossSeen_; ++i) lostRecent += (lossBits_ >> i) & 1;
@@ -1511,13 +1481,13 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
             j.add("\"now\":null,\"start\":null,\"seats\":null,");
         // The last the timer said, also once the link is down.
         j.add("\"power\":");
-        if (haveStatus_ && havePower_) j.power(power_);
+        if (haveStatus_ && havePower_) j.wrote(hw::formatPower(power_, j.at(), j.room()));
         else j.add("null");
         j.add(",\"gps\":");
-        if (haveStatus_ && havePower_) j.gps(gps_);
+        if (haveStatus_ && havePower_) j.wrote(hw::formatGps(gps_, j.at(), j.room()));
         else j.add("null");
         j.add(",\"saving\":");
-        if (haveStatus_ && haveSaving_) j.saving(saving_);
+        if (haveStatus_ && haveSaving_) j.wrote(hw::formatSaving(saving_, j.at(), j.room()));
         else j.add("null");
         int64_t utc;
         if (haveStatus_ && wall_.utc(upMs_, &utc)) j.add(",\"utc\":%lld,\"utc_from\":%s", (long long)utc, walltime::fromJson(wall_.from()));
@@ -1548,22 +1518,22 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         j.add("\"slots\":null,");
     }
     if (detectRead_) {
-        char part[detectjson::kPartCap];
-        if (!detectjson::settings(gate::commonSettings(detect_), part, sizeof part)) j.full = true;
-        j.add("\"detect\":{%s,\"seats\":[", part);
+        j.add("\"detect\":{");
+        j.wrote(detectjson::settings(gate::commonSettings(detect_), j.at(), j.room()));
+        j.add(",\"seats\":[");
         for (unsigned i = 0; i < gate::kSeats; ++i) {
             detect::SeatView v = gate::seatView(detect_.seats[i]);
             // Exactly the slot's t, by which the page tells that it is in force.
             if (v.atThreshold && slotPages_ == kAllPages) v.enter = slots_[i].threshold;
-            if (!detectjson::seat(v, part, sizeof part)) j.full = true;
-            j.add("%s%s", i ? "," : "", part);
+            if (i) j.add(",");
+            j.wrote(detectjson::seat(v, j.at(), j.room()));
         }
         j.add("]},");
     } else {
         j.add("\"detect\":null,");
     }
     j.add("\"find\":");
-    if (detectRead_) j.written(j.full ? 0 : find::json(find_, j.out + j.n, j.cap - j.n));
+    if (detectRead_) j.wrote(find::json(find_, j.at(), j.room()));
     else j.add("null");
     j.add(",");
     j.add("\"air\":");
@@ -1573,9 +1543,8 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
         for (unsigned i = 0; i < heard_.count; ++i) {
             who::View::Item h = heard_.items[i];
             h.ago = (uint8_t)(h.ago + since < 255 ? h.ago + since : 255);
-            char one[who::kJsonCap];
-            if (!who::json(h, one, sizeof one)) j.full = true;
-            j.add("%s%s", i ? "," : "", one);
+            if (i) j.add(",");
+            j.wrote(who::json(h, j.at(), j.room()));
         }
         j.add("]}");
     } else {
@@ -1584,13 +1553,13 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     j.add(",");
     if (raceFormat()) {
         j.add("\"race\":{");
-        j.written(j.full ? 0 : racejson::state(session_, raceState_, nextMs_, j.out + j.n, j.cap - j.n));
+        j.wrote(racejson::state(session_, raceState_, nextMs_, j.at(), j.room()));
         j.add(",\"format\":");
-        j.written(j.full ? 0 : racejson::format(format_, j.out + j.n, j.cap - j.n));
+        j.wrote(racejson::format(format_, j.at(), j.room()));
         j.add(",\"rounds\":[");
         for (unsigned i = 0; i < heldRounds_; ++i) {
             if (i) j.add(",");
-            j.written(j.full ? 0 : racejson::round(rounds_[i], j.out + j.n, j.cap - j.n));
+            j.wrote(racejson::round(rounds_[i], j.at(), j.room()));
         }
         j.add("]},");
     } else {

@@ -79,6 +79,7 @@
 #include "pair_store.h"
 #include "../../../firmware/src/origin.h"
 #include "../../../firmware/src/rng.h"
+#include "../../../firmware/src/text_out.h"
 #include "self_flash.h"
 #include "self_turn.h"
 #include "held_answers.h"
@@ -418,8 +419,7 @@ int gogglesApi(const char* method, const char* form, char* out, size_t cap, size
     bool save;
     int status = goggleLaps.api(method, form, station, millis(), md5, goggleRadio::state(), &save, out, cap, len);
     if (save && prefs.putBytes(kGogglesKey, &goggleLaps.settings(), sizeof(goggles::Settings)) != sizeof(goggles::Settings)) {
-        *len = snprintf(out, cap, "{\"ok\":false,\"error\":\"the base station could not keep it: gone after a restart\"}");
-        return 500;
+        return base::reply(500, "{\"ok\":false,\"error\":\"the base station could not keep it: gone after a restart\"}", out, cap, len);
     }
     return status;
 }
@@ -434,16 +434,16 @@ bool nextForGoggles(uint32_t round, goggles::Uid* to, uint8_t* data, size_t* n) 
 // The largest piece of free memory now, and the bytes of each task's stack
 // that have never been used. Only when asked for: FreeRTOS reads them all in
 // one go, and the rest waits meanwhile.
-size_t taskStacks(char* out, size_t cap) {
+void taskStacks(TextOut& j) {
     const UBaseType_t room = uxTaskGetNumberOfTasks() + 2;   // one may start meanwhile
     const std::unique_ptr<TaskStatus_t[]> tasks(new (std::nothrow) TaskStatus_t[room]);
     const UBaseType_t count = tasks ? uxTaskGetSystemState(tasks.get(), room, nullptr) : 0;
-    const unsigned long largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
-    if (!count) return snprintf(out, cap, ",\"heap_largest\":%lu,\"stacks\":null", largest);
-    size_t n = snprintf(out, cap, ",\"heap_largest\":%lu,\"stacks\":{", largest);
+    j.add(",\"heap_largest\":%lu,\"stacks\":", (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+    if (!count) return j.add("null");
+    j.add("{");
     for (UBaseType_t i = 0; i < count; ++i)
-        n += snprintf(out + n, cap - n, "%s\"%s\":%lu", i ? "," : "", tasks[i].pcTaskName, (unsigned long)tasks[i].usStackHighWaterMark);
-    return n + snprintf(out + n, cap - n, "}");
+        j.add("%s\"%s\":%lu", i ? "," : "", tasks[i].pcTaskName, (unsigned long)tasks[i].usStackHighWaterMark);
+    j.add("}");
 }
 
 // GET /api/station: the state.
@@ -453,18 +453,18 @@ int stationApi(const char* form, char* out, size_t cap, size_t* len) {
     selfFlash::describe(turn.waits(), firmware, sizeof firmware);
     usbGuard::describe(repairs, sizeof repairs);
     laprfGate::describe(laprf, sizeof laprf);
-    int n = snprintf(out, cap,
-                     "{\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
-                     "\"confirmed\":%s},\"firmware\":%s,\"package_room\":%lu,\"sim\":%s,\"start\":",
-                     net, repairs, laprf, (unsigned long)modemKhz, kModemRadio.dbm,
-                     modemConfigured ? "true" : "false", firmware,
-                     (unsigned long)(haveStore ? package.capacity() : 0), simWanted ? "true" : "false");
-    // The rest has its room: an answer is many times as long.
-    n += lastStart::describe(millis(), out + n, cap - n);
+    TextOut j{out, cap};
+    j.add("{\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
+          "\"confirmed\":%s},\"firmware\":%s,\"package_room\":%lu,\"sim\":%s,\"start\":",
+          net, repairs, laprf, (unsigned long)modemKhz, kModemRadio.dbm,
+          modemConfigured ? "true" : "false", firmware,
+          (unsigned long)(haveStore ? package.capacity() : 0), simWanted ? "true" : "false");
+    j.wrote(lastStart::describe(millis(), j.at(), j.room()));
     char stacks[4];
-    if (base::formText(form, "stacks", stacks, sizeof stacks)) n += taskStacks(out + n, cap - n);
-    *len = n + snprintf(out + n, cap - n, "}");
-    return 200;
+    if (base::formText(form, "stacks", stacks, sizeof stacks)) taskStacks(j);
+    j.add("}");
+    *len = j.length();
+    return j.full ? 500 : 200;
 }
 
 // The restart that puts the simulator's controller into the USB device, or
@@ -543,18 +543,14 @@ int simApi(const char* method, const char* form, char* out, size_t cap, size_t* 
         v.choice = simChoice;
         const sim::Pad* pad = v.on ? &simUsb::look(&v) : nullptr;
         *len = sim::describe(v, pad, out, cap);
-        return 200;
+        return *len ? 200 : 500;
     }
     sim::Request r;
     const char* why = simDue ? "the base station is restarting" : sim::readRequest(form, goggleLaps.settings(), &r);
     if (!why) why = simChange(r);
-    if (why) {
-        *len = snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", why);
-        return 400;
-    }
+    if (why) return base::error(why, out, cap, len);
     simRefused = nullptr;
-    *len = snprintf(out, cap, "{\"ok\":true,\"restarting\":%s}", simDue ? "true" : "false");
-    return 200;
+    return base::reply(200, simDue ? "{\"ok\":true,\"restarting\":true}" : "{\"ok\":true,\"restarting\":false}", out, cap, len);
 }
 
 // The restart once it is due, unless something has begun meanwhile.

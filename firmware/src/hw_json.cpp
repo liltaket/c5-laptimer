@@ -1,84 +1,58 @@
 #include "hw_json.h"
 
-#include <stdarg.h>
-#include <stdio.h>
 #include <string.h>
+
+#include "text_out.h"
 
 namespace hw {
 namespace {
 
-class Writer {
-public:
-    Writer(char* out, size_t cap) : out_(out), cap_(cap) {
-        if (cap_) out_[0] = 0;
-    }
-    void raw(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
-        if (!ok_) return;
-        va_list args;
-        va_start(args, fmt);
-        int w = vsnprintf(out_ + n_, cap_ - n_, fmt, args);
-        va_end(args);
-        if (w < 0 || (size_t)w >= cap_ - n_) {
-            ok_ = false;
-            return;
-        }
-        n_ += (size_t)w;
-    }
-    void key(const char* k) { raw("%s\"%s\":", first_ ? "" : ",", k), first_ = false; }
+// JSON objects: the names, and the commas between them.
+struct Writer : TextOut {
+    bool first = true;
+    Writer(char* out, size_t cap) : TextOut{out, cap} {}
+    void key(const char* k) { add("%s\"%s\":", first ? "" : ",", k), first = false; }
     void open(const char* k) {
         if (k) key(k);
-        raw("{");
-        first_ = true;
+        add("{");
+        first = true;
     }
     void close() {
-        raw("}");
-        first_ = false;
+        add("}");
+        first = false;
     }
-    void boolean(const char* k, bool v) { key(k), raw("%s", v ? "true" : "false"); }
-    void num(const char* k, long long v) { key(k), raw("%lld", v); }
+    void boolean(const char* k, bool v) { key(k), add("%s", v ? "true" : "false"); }
+    void num(const char* k, long long v) { key(k), add("%lld", v); }
     void num(const char* k, const Opt<int>& v) {
         if (v.known) num(k, v.value);
-        else key(k), raw("null");
+        else key(k), add("null");
     }
     void num(const char* k, const Opt<uint32_t>& v) {
         if (v.known) num(k, (long long)v.value);
-        else key(k), raw("null");
+        else key(k), add("null");
     }
     void boolean(const char* k, const Opt<bool>& v) {
         if (v.known) boolean(k, v.value);
-        else key(k), raw("null");
+        else key(k), add("null");
     }
     void real(const char* k, const Opt<float>& v, int decimals) {
         key(k);
-        if (v.known) raw("%.*f", decimals, (double)v.value);
-        else raw("null");
+        if (v.known) add("%.*f", decimals, (double)v.value);
+        else add("null");
     }
     // Empty or null: JSON null.
     void str(const char* k, const char* v) {
         key(k);
-        if (!v || !*v) return raw("null");
-        raw("\"");
-        for (const char* p = v; *p && ok_; ++p) {
+        if (!v || !*v) return add("null");
+        add("\"");
+        for (const char* p = v; *p && !full; ++p) {
             unsigned char c = (unsigned char)*p;
-            if (c == '"' || c == '\\') raw("\\%c", c);
-            else if (c < 0x20) raw("\\u%04x", c);
-            else raw("%c", c);
+            if (c == '"' || c == '\\') add("\\%c", c);
+            else if (c < 0x20) add("\\u%04x", c);
+            else add("%c", c);
         }
-        raw("\"");
+        add("\"");
     }
-    size_t done() const { return ok_ ? n_ : 0; }
-    void comma() { first_ = false; }
-    size_t size() const { return n_; }
-    // n bytes written at out + size() by someone else.
-    void skip(size_t n) {
-        n_ += n;
-        first_ = false;
-    }
-
-private:
-    char* out_;
-    size_t cap_, n_ = 0;
-    bool ok_ = true, first_ = true;
 };
 
 float cleanCoord(float v) { return v > -0.00005f && v < 0.00005f ? 0.0f : v; }
@@ -137,7 +111,6 @@ GpsBrief brief(const Gps& g) {
 
 size_t formatGps(const GpsBrief& g, char* out, size_t cap) {
     static const char* const kReceiver[] = {nullptr, "ok", "setup", "silent"};
-    if (!cap) return 0;
     Writer w(out, cap);
     w.open(nullptr);
     w.boolean("fix", g.fix);
@@ -152,11 +125,10 @@ size_t formatGps(const GpsBrief& g, char* out, size_t cap) {
         w.real("lon", lon, 4);
     }
     w.close();
-    return w.done();
+    return w.length();
 }
 
 size_t formatSaving(const SavingSettings& v, char* out, size_t cap) {
-    if (!cap) return 0;
     Writer w(out, cap);
     w.open(nullptr);
     w.boolean("rest", v.rest);
@@ -165,11 +137,10 @@ size_t formatSaving(const SavingSettings& v, char* out, size_t cap) {
     w.boolean("eth_off", v.ethOff);
     w.boolean("gps_sleep", v.gpsSleep);
     w.close();
-    return w.done();
+    return w.length();
 }
 
 size_t formatPower(const Power& p, char* out, size_t cap) {
-    if (!cap) return 0;
     Writer w(out, cap);
     w.open(nullptr);
     w.num("poe_mv", p.poeMv);
@@ -195,11 +166,10 @@ size_t formatPower(const Power& p, char* out, size_t cap) {
     w.num("full_mv", p.settings.fullMv);
     w.close();
     w.close();
-    return w.done();
+    return w.length();
 }
 
 size_t formatBattery(const Power* p, char* out, size_t cap) {
-    if (!cap) return 0;
     Writer w(out, cap);
     const auto told = [&](bool v) {
         Opt<bool> o;
@@ -212,24 +182,21 @@ size_t formatBattery(const Power* p, char* out, size_t cap) {
     w.str("source", p ? sourceName(p->source) : nullptr);
     w.boolean("low", told(p && p->low));
     w.boolean("turning_off", told(p && p->turningOff));
-    return w.done();
+    return w.length();
 }
 
 size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
-    if (!cap) return 0;
     Writer w(out, cap);
+    w.first = part == 0;   // the parts are one object
     switch (part) {
         case 0: {
-            w.raw("{");
+            w.open(nullptr);
             w.key("power");
-            size_t n = formatPower(s.power, out + w.size(), cap - w.size());
-            if (!n) return 0;
-            w.skip(n);
+            w.wrote(formatPower(s.power, w.at(), w.room()));
             break;
         }
         case 1: {
             const Gps& g = s.gps;
-            w.comma();
             w.open("gps");
             w.boolean("fix", g.fix);
             w.num("sats", g.sats);
@@ -257,7 +224,6 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
         }
         case 2: {
             const Lora& l = s.lora;
-            w.comma();
             w.open("lora");
             w.boolean("present", l.present);
             w.str("state", l.state);
@@ -275,7 +241,6 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
         }
         case 3: {
             const Eth& e = s.eth;
-            w.comma();
             w.open("eth");
             w.num("speed", e.speed);
             w.str("ip", e.ip);
@@ -287,7 +252,6 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
         }
         case 4: {
             const Sys& y = s.sys;
-            w.comma();
             w.open("sys");
             w.num("up_s", (long long)y.upS);
             w.num("heap", (long long)y.heap);
@@ -303,18 +267,15 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
             break;
         }
         case 5: {
-            w.comma();
             w.key("saving");
-            size_t n = formatSaving(s.saving, out + w.size(), cap - w.size());
-            if (!n) return 0;
-            w.skip(n);
-            w.raw("}");
+            w.wrote(formatSaving(s.saving, w.at(), w.room()));
+            w.close();
             break;
         }
         default:
             return 0;
     }
-    return w.done();
+    return w.length();
 }
 
 Test parseTest(const char* body, size_t size) {

@@ -1,11 +1,11 @@
 #include "sim_mode.h"
 
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../../firmware/src/form.h"
+#include "../../firmware/src/text_out.h"
 
 namespace sim {
 namespace {
@@ -45,16 +45,7 @@ Said stateOf(const View& v) {
     return {"unknown", ""};
 }
 
-struct Out {
-    char* text;
-    size_t cap, at = 0;
-    void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
-        va_list ap;
-        va_start(ap, fmt);
-        int n = vsnprintf(text + at, cap - at, fmt, ap);
-        va_end(ap);
-        if (n > 0) at = at + (size_t)n < cap ? at + (size_t)n : cap - 1;
-    }
+struct Out : TextOut {
     void delays(const char* name, const Delays& d) {
         if (d.count())
             add("\"%s\":{\"mean\":%lu,\"p99\":%lu,\"max\":%lu}", name, (unsigned long)d.mean(),
@@ -139,7 +130,7 @@ const char* boardAgainst(const char* info) {
 }
 
 size_t describe(const View& v, const Pad* pad, char* out, size_t cap) {
-    Out o{out, cap};
+    Out o{{out, cap}};
     o.add("{\"on\":%s,\"controller\":%s,\"restarting\":%s,\"refused\":", v.on ? "true" : "false",
           v.controller ? "true" : "false", v.restarting ? "true" : "false");
     if (v.refused) o.add("\"%s\"", v.refused);
@@ -147,7 +138,7 @@ size_t describe(const View& v, const Pad* pad, char* out, size_t cap) {
     o.add(",\"receiver\":{\"firmware\":\"%s\",\"can_follow\":%s}", v.board, canFollow(v.board) ? "true" : "false");
     if (!v.on) {
         o.add("}");
-        return o.at;
+        return o.length();
     }
 
     Said said = stateOf(v);
@@ -195,7 +186,7 @@ size_t describe(const View& v, const Pad* pad, char* out, size_t cap) {
     o.add(",");
     o.delays("total", t.total);
     o.add("}}");
-    return o.at;
+    return o.length();
 }
 
 }  // namespace sim

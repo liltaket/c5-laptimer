@@ -19,6 +19,7 @@
 #include "soc/assist_debug_reg.h"
 #include "soc/system_reg.h"
 #include "unused_parts.h"
+#include "../../../firmware/src/text_out.h"
 #include "usb_guard.h"
 #include "xtensa_context.h"
 
@@ -194,35 +195,31 @@ void keepFault() {
 }
 
 size_t describeFault(char* out, size_t cap) {
-    size_t at = 0;
-    auto add = [&](const char* fmt, auto... v) {
-        int n = snprintf(out + at, cap - at, fmt, v...);
-        if (n > 0) at = at + (size_t)n < cap ? at + (size_t)n : cap - 1;
-    };
+    TextOut j{out, cap};
     if (fault.magic != kMagic) {
-        add("null");
-        return at;
+        j.add("null");
+        return j.length();
     }
-    add("{\"why\":\"%s\",\"handled\":%s,\"cause\":%lu,\"cores\":[", reasonName((esp_reset_reason_t)fault.reason),
+    j.add("{\"why\":\"%s\",\"handled\":%s,\"cause\":%lu,\"cores\":[", reasonName((esp_reset_reason_t)fault.reason),
         fault.handled ? "true" : "false", (unsigned long)fault.cause);
     for (unsigned c = 0; c < kCores; ++c) {
-        add("%s{\"task\":\"%.15s\",\"trace\":[", c ? "," : "", fault.cores[c].task);
+        j.add("%s{\"task\":\"%.15s\",\"trace\":[", c ? "," : "", fault.cores[c].task);
         for (unsigned i = 0; i < kDepth && fault.cores[c].trace[i]; ++i)
-            add("%s\"%08lx\"", i ? "," : "", (unsigned long)fault.cores[c].trace[i]);
-        add("]}");
+            j.add("%s\"%08lx\"", i ? "," : "", (unsigned long)fault.cores[c].trace[i]);
+        j.add("]}");
     }
-    add("],\"usb\":[");
+    j.add("],\"usb\":[");
     const uint32_t* r = &fault.usb.inside;
-    for (unsigned i = 0; i < sizeof fault.usb / sizeof *r; ++i) add("%s\"%lx\"", i ? "," : "", (unsigned long)r[i]);
+    for (unsigned i = 0; i < sizeof fault.usb / sizeof *r; ++i) j.add("%s\"%lx\"", i ? "," : "", (unsigned long)r[i]);
     const Stuck& s = fault.stuck;
-    add("],\"stuck\":{\"core\":%ld,\"ticks\":[%lu,%lu],\"last\":[\"%lx\",\"%lx\",\"%lx\",\"%lx\"],\"at\":[",
+    j.add("],\"stuck\":{\"core\":%ld,\"ticks\":[%lu,%lu],\"last\":[\"%lx\",\"%lx\",\"%lx\",\"%lx\"],\"at\":[",
         s.looks ? (long)s.core : -1L, (unsigned long)s.ticks[0], (unsigned long)s.ticks[1], (unsigned long)s.last[0][0],
         (unsigned long)s.last[0][1], (unsigned long)s.last[1][0], (unsigned long)s.last[1][1]);
     for (unsigned i = 0; i < s.looks && i < kLooks; ++i)
-        add("%s\"%lx %lx %lx %lx %lx\"", i ? "," : "", (unsigned long)s.at[i].pc, (unsigned long)s.at[i].sp,
+        j.add("%s\"%lx %lx %lx %lx %lx\"", i ? "," : "", (unsigned long)s.at[i].pc, (unsigned long)s.at[i].sp,
             (unsigned long)s.at[i].state, (unsigned long)s.at[i].address, (unsigned long)s.at[i].data);
-    add("],\"longest_ms\":%lu},\"id\":\"%.16s\"}", (unsigned long)s.longestMs, fault.id);
-    return at;
+    j.add("],\"longest_ms\":%lu},\"id\":\"%.16s\"}", (unsigned long)s.longestMs, fault.id);
+    return j.length();
 }
 
 // From the panic handler, after it has stopped the other core and before it
@@ -257,12 +254,13 @@ size_t describe(uint32_t nowMs, char* out, size_t cap) {
     char strays[140] = "";   // four names of at most 33 characters
     for (size_t i = 0, at = 0; const char* name = unusedParts::called(i); i++)
         at += snprintf(strays + at, sizeof strays - at, i ? " %s" : "%s", name);
-    int n = snprintf(out, cap, "{\"reason\":\"%s\",\"up_s\":%lu,\"heap_low\":%lu,\"tick_gap_ms\":%lu,\"unused_called\":\"%s\",\"crash\":%s,\"fault\":",
-                     reasonName(esp_reset_reason()), (unsigned long)(nowMs / 1000),
-                     (unsigned long)esp_get_minimum_free_heap_size(), (unsigned long)stuck.longestMs, strays, crash);
-    if (n > 0 && (size_t)n < cap) n += describeFault(out + n, cap - n);
-    if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - n, "}");
-    return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+    TextOut j{out, cap};
+    j.add("{\"reason\":\"%s\",\"up_s\":%lu,\"heap_low\":%lu,\"tick_gap_ms\":%lu,\"unused_called\":\"%s\",\"crash\":%s,\"fault\":",
+          reasonName(esp_reset_reason()), (unsigned long)(nowMs / 1000),
+          (unsigned long)esp_get_minimum_free_heap_size(), (unsigned long)stuck.longestMs, strays, crash);
+    j.wrote(describeFault(j.at(), j.room()));
+    j.add("}");
+    return j.length();
 }
 
 }  // namespace lastStart

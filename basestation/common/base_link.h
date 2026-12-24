@@ -89,6 +89,7 @@
 #include "../../firmware/src/form.h"
 #include "../../firmware/src/gate_link.h"   // the timer's end of the link, shared
 #include "../../firmware/src/seal.h"
+#include "../../firmware/src/text_out.h"
 #include "../../firmware/src/wall_time.h"
 #include "turns.h"
 
@@ -171,6 +172,11 @@ struct StoredPass {
     gate::Pass pass() const { return {id, (uint8_t)seat, ms, (uint16_t)peak, (uint16_t)mhz}; }
 };
 static_assert(sizeof(StoredPass) == 12, "each link holds kPasses of them");
+
+// The answer of an API call, and its status: text, or 400 and why; 500 and
+// nothing for what does not fit.
+int reply(int status, const char* text, char* out, size_t cap, size_t* len);
+int error(const char* why, char* out, size_t cap, size_t* len);
 
 class Link {
 public:
@@ -547,10 +553,9 @@ private:
     void storePasses(const gate::Reply& r);
     void countDirections(const gate::Reply& r);
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
-    struct Json;   // base_link.cpp
-    void age(Json& j, uint32_t nowMs) const;
-    void toTimer(Json& j) const;
-    void fromTimer(Json& j) const;
+    void age(TextOut& j, uint32_t nowMs) const;
+    void toTimer(TextOut& j) const;
+    void fromTimer(TextOut& j) const;
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     uint16_t net_;
