@@ -1050,7 +1050,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .pchip{position:absolute;left:30px;top:26px;display:flex;align-items:center;gap:12px;font-size:19px;font-weight:600;letter-spacing:-.02em} .pchip .tim{position:relative;margin:0;width:calc(52px*var(--r));height:52px}
 .words{position:relative;display:flex;flex-direction:column;justify-content:center;min-width:0;padding:20px 48px 20px 40px} .words p{display:flex;align-items:center;gap:12px;margin:0;font-size:22px;font-weight:500;letter-spacing:-.015em;opacity:.7}
 .name{display:flex;align-items:center;gap:16px;min-width:0;height:clamp(110px,13vw,170px);margin-bottom:14px}
-.name input{appearance:none;border:0;outline:0;background:none;color:inherit;padding:0;margin:0 0 0 -.03em;min-width:0;font:680 80px/1.15 var(--font);letter-spacing:-.06em;caret-color:currentColor;text-overflow:ellipsis} .name input::placeholder{color:currentColor;opacity:.28}
+.name input{appearance:none;height:100%;border:0;outline:0;background:none;color:inherit;padding:0;margin:0 0 0 -.03em;min-width:0;font:680 80px/1.15 var(--font);letter-spacing:-.06em;caret-color:currentColor;text-overflow:ellipsis} .name input::placeholder{color:currentColor;opacity:.28}
 .name svg{flex:none;width:26px;height:26px;opacity:.5} .name:not(.has) svg,.name:focus-within svg{visibility:hidden}
 #pair .plate .go{background:var(--bg);color:var(--ink)} #pair .plate .go[disabled]{opacity:.3} #pair .plate .ghost{background:none;color:inherit;border-color:color-mix(in srgb,var(--bg) 32%,var(--ink))}
 .fld{display:flex;align-items:center;gap:12px;height:58px;margin:26px 0 12px;padding:0 6px 0 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--bg) 26%,var(--ink));background:color-mix(in srgb,var(--bg) 7%,var(--ink));max-width:440px} .fld:focus-within{border-color:var(--bg)} .fld > svg{flex:none;opacity:.6}
@@ -1114,11 +1114,11 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .tvtools{position:absolute;z-index:3;top:calc(2*var(--u));left:50%;display:flex;transform:translateX(-50%);opacity:0;transition:opacity .3s} #tv.used .tvtools,.tvtools:focus-within{opacity:1} .tvtools button{display:grid;place-items:center;width:max(44px,6*var(--u));height:max(44px,6*var(--u));border-radius:10px;color:var(--ink-2)} .tvtools svg{width:50%;height:50%} .tvtools button:hover{background:var(--line-2)}
 .tvwarn{flex:none;margin:0 var(--side) calc(1.5*var(--u));padding:calc(1.6*var(--u)) calc(2.4*var(--u));border:1px solid var(--warn);border-radius:calc(1.6*var(--u));background:color-mix(in srgb,var(--warn) 14%,var(--bg));font-size:calc(3.4*var(--u))} .tvwarn:empty{display:none}
 .tvcols,.tvrow{display:grid;align-items:center;column-gap:calc(3*var(--u));width:100%;padding:0 var(--side);grid-template-columns:calc(5*var(--u)) minmax(0,1fr) calc(31*var(--u)) calc(14*var(--u)) calc(14*var(--u)) calc(14*var(--u)) calc(9*var(--u));text-align:right}
-#tv.race :is(.tvcols,.tvrow){column-gap:calc(2.2*var(--u));grid-template-columns:calc(5*var(--u)) minmax(0,1fr) calc(27*var(--u)) calc(13*var(--u)) calc(12.5*var(--u)) calc(12.5*var(--u)) calc(16*var(--u)) calc(12*var(--u))} #tv.race .tvrow{font-size:min(.38*var(--h),4.2*var(--u))} #tv.race.long .tvrow{font-size:min(.38*var(--h),3.6*var(--u))}
+#tv.race :is(.tvcols,.tvrow){column-gap:calc(2.2*var(--u));grid-template-columns:calc(5*var(--u)) minmax(0,1fr) calc(27*var(--u)) calc(13*var(--u)) calc(12.5*var(--u)) calc(12.5*var(--u)) calc(16*var(--u)) calc(12*var(--u))} #tv.race .tvrow{font-size:calc(var(--k)*min(.38*var(--h),4.2*var(--u)))} #tv.race.long .tvrow{font-size:calc(var(--k)*min(.38*var(--h),3.6*var(--u)))}
 .tvcols{flex:none;height:calc(5*var(--u));color:var(--ink-2);font-size:calc(2.6*var(--u))} .tvcols:empty{display:none} .tvcols > :nth-child(2),.tvrow > .tvpos,.tvrow > .tvwho,.tvrow > .tvsay{text-align:left}
-.tvrows{flex:1;min-height:0;container-type:size} .tvrow{--h:min(36*var(--u),100cqh/var(--n));position:relative;height:calc(var(--h));border-top:1px solid var(--line-2);font-size:min(.38*var(--h),4.8*var(--u));white-space:nowrap}
+.tvrows{flex:1;min-height:0;container-type:size} .tvrow{--h:min(36*var(--u),100cqh/var(--n));position:relative;height:calc(var(--h));border-top:1px solid var(--line-2);font-size:calc(var(--k)*min(.38*var(--h),4.8*var(--u)));white-space:nowrap}
 .tvpos{color:var(--ink-3);font-size:min(.4*var(--h),6*var(--u));font-weight:600} .tvrow:first-child .tvpos{color:var(--ink)} .tvwho{display:flex;align-items:center;gap:calc(2.2*var(--u))} .tvwho b{overflow:hidden;text-overflow:ellipsis;font-size:min(.38*var(--h),6*var(--u));font-weight:600;letter-spacing:-.02em} #tv .tvwho .chip{font-size:min(.34*var(--h),4.6*var(--u))}
-.tvlast{font-size:min(.7*var(--h),12.5*var(--u));font-weight:600;letter-spacing:-.045em;line-height:1} .race .tvlast{font-size:min(.7*var(--h),11*var(--u))} .long .tvlast{font-size:min(.7*var(--h),8.6*var(--u))} .long .tvrow{font-size:min(.38*var(--h),3.6*var(--u))} .tvsay{color:var(--ink-2);font-size:min(.32*var(--h),3.4*var(--u))} .tvsay.fast{color:var(--fast)} .tvsay.pb{color:var(--pb)}
+.tvlast{font-size:calc(var(--k)*min(.7*var(--h),12.5*var(--u)));font-weight:600;letter-spacing:-.045em;line-height:1} .race .tvlast{font-size:calc(var(--k)*min(.7*var(--h),11*var(--u)))} .long .tvlast{font-size:calc(var(--k)*min(.7*var(--h),8.6*var(--u)))} .long .tvrow{font-size:calc(var(--k)*min(.38*var(--h),3.6*var(--u)))} .tvsay{color:var(--ink-2);font-size:min(.32*var(--h),3.4*var(--u))} .tvsay.fast{color:var(--fast)} .tvsay.pb{color:var(--pb)}
 .tvpace{position:absolute;left:0;bottom:0;width:100%;height:calc(.7*var(--u));background:var(--c);transform-origin:left;transition:transform .1s linear}
 .tvhit{animation:tvhit 2.4s ease-out} @keyframes tvhit{0%,12%{background:color-mix(in srgb,var(--c) 60%,var(--bg))}} .tvhit :is(.fast,.pb){animation:tvink 2.4s ease-out} @keyframes tvink{0%,45%{color:var(--ink)}}
 .tvtopv{position:absolute;inset:0 0 auto;z-index:2;display:flex;align-items:center;gap:calc(4*var(--u));height:calc(23*var(--u));padding:0 var(--side);background:var(--c);color:var(--on);transform:translateY(-101%);visibility:hidden;transition:transform .45s var(--ease),visibility 0s .45s} .tvtopv.on{transform:none;visibility:visible;transition:transform .45s var(--ease)} .tvtopv:has(~ .tvwarn:not(:empty)){height:calc(18*var(--u))} .tvtopv > div{flex:1;min-width:0} .tvtopv :is(h2,p){margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .tvtopv h2{font-size:calc(7.4*var(--u));font-weight:600;letter-spacing:-.03em;line-height:1.2} .tvtopv p{font-size:calc(3.4*var(--u));font-weight:500} .tvtopv > b{font-size:calc(19*var(--u));font-weight:650;letter-spacing:-.055em;line-height:1} .tvtopv > b i{font-style:normal;color:inherit;font-size:.32em;font-weight:500;letter-spacing:-.02em;opacity:.8}
@@ -1401,6 +1401,7 @@ async function readKept() {
   for (const l of lines) { const [k, rev, v] = l.split("\t"); if (v !== undefined && isMine(k)) G.items[k] = [+rev, v]; else if (k === "course") G.course = v; }
   const seats = {}; for (const [k, [rev, v]] of Object.entries(G.items)) if (k.startsWith("seat/")) { const o = seats[v]; if (o && G.items[o][0] > rev) delete G.items[k]; else { if (o) delete G.items[o]; seats[v] = k; } }   // two pages put one pilot on two channels at once: the last one
   meetKept(G); keptTag = G.tag; listFails = 0; listAgain = -Infinity;
+  if (course?.no_room) drawCourse();   // its card asks the list whether the course is still there
 }
 const ofNow = round => round.includes(`"b":${boot()},`);   // a round as it is kept: of this start of the timer
 function meetKept(G) {
@@ -3822,7 +3823,7 @@ function alerts() {
     if (listFails > 2) add("list", "warn", "The pilots cannot be read from the dongle", "Names and channels wait for it. Unplug the dongle and plug it in again.", {float: true});
     const ago = performance.now() - restartAt;
     if (ago < RESTART_SAY_MS) add("restarted", "warn", "The timer restarted", earlier().length ? `The laps are in <button class="lnk" data-act="earlier">Earlier sessions</button>` : "", {float: ago < 60000, now: true});
-    if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}, or it misses laps.`);
+    if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}.`);
     if (dropped.n && performance.now() - dropped.at < DROPPED_MS) add("dropped", "warn", `${dropped.n} ${dropped.n > 1 ? "passes were" : "pass was"} lost`, "", {float: performance.now() - dropped.at < 60000});
     if (online() && pw) {
       if (pw.low && !pw.turning_off) add("low", "bad", "Timer battery low", "Plug in power, or timing stops.");
@@ -5943,10 +5944,16 @@ function tvView() {
 const tvLong = r => Math.max(r.last, r.avg, r.best) >= 99995;   // 100 seconds and more
 const tvPace = r => `<i class="tvpace" style="transform:scaleX(${(r.best && r.cur != null ? Math.min(1, r.cur / r.best) : 0).toFixed(3)})"></i>`;
 const tvSay = r => { const [t, c] = r.p.on === false ? ["Off", ""] : deltaOf(r); return `<span class="tvsay ${c}">${t}</span>`; };
+// How much smaller the times are where this computer's letters are wider than the columns were made for: the last lap's figures, and a gap as long as it gets.
+let tvNarrow = 0;
+function tvLetters() {
+  const c = document.createElement("canvas").getContext("2d"), wide = (weight, text) => { c.font = `${weight} 100px ${getComputedStyle(document.body).fontFamily}`; return c.measureText(text).width; };
+  return Math.min(1, 58 / wide(600, "0"), 375 / wide(400, "+123.45"));
+}
 function drawTv() {
   if (tv === null) return;
   const v = tvView(), [word, cls] = flying() ? ["Simulator is on", "warn"] : !reachable ? ["Offline", "bad"] : !online() ? ["Waiting for the timer", "warn"] : ["Live", "go"], one = v.rows.find(r => r.p.key === tvOne), race = v.race;
-  const box = $("tv"); box.classList.toggle("race", !!race); box.classList.toggle("long", (one ? [one] : v.rows).some(tvLong));
+  const box = $("tv"); box.style.setProperty("--k", tvNarrow ||= tvLetters()); box.classList.toggle("race", !!race); box.classList.toggle("long", (one ? [one] : v.rows).some(tvLong));
   if (box.dataset.is !== `${!!one}` || !box.firstChild) { box.dataset.is = `${!!one}`; box.innerHTML = `<div class="tvtop"></div><div class="tvtopv"></div><div class="tvtools"><button data-tv="light" aria-label="Light or dark">${icon('<circle cx="12" cy="12" r="8.5"/><path fill="currentColor" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/>')}</button><button data-tv="leave" aria-label="Leave the TV view">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div><p class="tvwarn" role="alert"></p>${one ? `<div class="tvone"></div>` : `<div class="tvcols"></div><div class="tvrows"></div>`}`; tvEls.clear(); }
   const q = s => box.querySelector(s);
   morph(q(".tvtop"), `${document.querySelector(".brand .gig").outerHTML}<div>${one ? `<h1>${chip(one.p.seat, one.p.mhz)}${esc(one.p.name)}</h1>` : `<h1>${v.title}</h1><p>${v.sub ? esc(v.sub) : ""}</p>`}</div><div class="tvtime"><b class="t">${clockParts(v.clock)[0]}</b><span class="${cls}"><i></i>${word}</span></div>`);

@@ -702,7 +702,7 @@ const TESTS = {
       "This browser's storage is full": [`keepBad = "full"`, "Free some space, or new results are lost."],
       "This browser saves nothing": [`keepBad = "blocked"`, "Allow site data, or new results are lost."],
       "Timer turning off": [`p.turning_off = true`, "Plug in power to turn it on again."],
-      "LiveTime is gone": [`ltGoneAt = performance.now()`, {gate: "Reconnect it within 1 min, or it misses laps.", timer: "Reconnect it within 30 s, or it misses laps."}],
+      "LiveTime is gone": [`ltGoneAt = performance.now()`, {gate: "Reconnect it within 1 min.", timer: "Reconnect it within 30 s."}],
       "3 passes were lost": [`dropped = {n: 3, at: performance.now()}`, ""],
       "Timer battery low": [`p.source = "battery"; p.low = true`, "Plug in power, or timing stops."],
       "Too cold to charge": [`p.cold = true; p.charge = "none"`, ""],
@@ -1320,7 +1320,9 @@ const TESTS = {
   },
   async "pairing: the first timer, from the search to its owner's name, and the way out"() {
     const {t, pair, said, press, owner, named} = await tied("first"); same("nothing asked of the dongle", (await pair()).mock, []); same("its battery's level", await t.js(`$("bstat").querySelector(".gg text").textContent === String(power().bat_pct)`), true); same("no owner yet", /No owner/.test(await t.js(`$("mytimers").textContent`)), true);
-    await press("first"); same("the timer's own picture, which turns", await until("it comes", () => t.js(`$("pair")?.querySelector(".tim.real.turning > canvas.gl") && $("pair").querySelector(".off img").naturalWidth > 600`)), true);
+    // It turns once, for 1.6 s, and a slow computer draws two pictures of that: so the page notes it, as a look now and then may miss it.
+    await t.js(`{ window.TURNED = []; new MutationObserver(() => { if ($("pair")?.querySelector(".tim.real.turning > canvas.gl")) TURNED.push($("pair").querySelector(".off img").naturalWidth > 600); }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ["class"]}); }`);
+    await press("first"); await until("it comes", () => t.js("TURNED.length > 0")); same("the timer's own picture, which turns", await t.js("TURNED[0]"), true);
     await said("Is this your timer?"); await until("it stands", () => t.js(`!$("pair").querySelector("canvas.gl")`));
     const mark = () => t.js(`(() => { const c = $("pair").querySelector(".off canvas"), w = c.getBoundingClientRect().width * devicePixelRatio; return [Math.abs(c.width - w) < 2, c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some(v => v > 60), Math.round(w)]; })()`);
     const at = await mark(); same("the logo is drawn for the screen's own pixels", at.slice(0, 2), [true, true]);
@@ -1564,7 +1566,10 @@ const TESTS = {
     await t.js(`document.querySelector("#splits a").click()`); await until("the way there", () => t.js(`view === "settings" && document.querySelector("#s-course")?.getClientRects().length > 0`)); const card = () => t.js(`[...document.querySelectorAll("#s-course b, #s-course button")].map(x => x.textContent)`), said = ["Not enough memory for your course", "Try again", "Remove course"]; same("said once, and no new course over it", await card(), said);
     await press("again"); await until("why not", async () => /^Not enough memory for a course now/.test(await text("toast"))); await until("read back", () => t.js("!courseOut")); same("still there", await card(), said);
     await set("course?room=1"); await press("again"); await until("as it was", () => t.js("onCourse()")); same("with its names", await names(), ["Start", "Tunnel"]); same("nothing more to say", (await card()).includes(said[0]), false);
-    await set("course?room=0"); await until("again", async () => (await card())[0] === said[0]); await press("none"); await until("let go of", () => t.js("!courseOut && !kept.course")); same("a new one can be set up", await card(), ["Set up a course"]);
+    await set("course?room=0"); await until("again", async () => (await card())[0] === said[0]);
+    // What the dongle says of the course comes late, after its list without one: the card goes by the list.
+    await t.js(`{ const f = fetch; window.fetch = async (u, o) => { const r = await f(u, o); if (u === "/api/course" && !o?.body) await new Promise(go => setTimeout(go, 600)); return r; }; window.first = null; (function look() { if (kept.course || courseOut) return setTimeout(look, 1); first = [...document.querySelectorAll("#s-course b, #s-course button")].map(x => x.textContent); })(); }`);
+    await press("none"); await until("let go of", () => t.js("!!first")); same("a new one can be set up at once", await t.js("first"), ["Set up a course"]); await until("Undo is offered", () => t.js(`!!document.querySelector("#toast button")`));
     await set("course?room=1"); await t.js(`document.querySelector("#toast button").click()`); await until("Undo", () => t.js("onCourse()")); same("the same one", await names(), ["Start", "Tunnel"]); same("no fault on the way", t.errors, []);
   },
   async "splits: what cannot be told is said, and a record needs company"() {
@@ -1620,7 +1625,7 @@ const TESTS = {
   async "the time of day: the page gives it where there is no GPS, and another device's is only replaced when asked"() {
     await Promise.all([[], ["--gate"]].map(async args => {
       const i = serve(...args), at = args[0] || "timer", api = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${api}/mock/clock?${q}`, {method: "POST"}), time = () => fetch(`${api}/api/time`).then(r => r.json());
-      await until("the mock", () => fetch(`${api}/mock/gps?state=fix`, {method: "POST"}).then(r => r.ok)); const t = await open("clock" + at.replace(/\W/g, ""), {mock: i, path: "?mode=race&quiet"}); await until(`${at}: the race`, () => t.js("!!st.race && !!$('rtabs')")); const session = () => t.js(`roundSel = "session"; renderTiming()`); await session(); const again = () => t.js("clockAt = -Infinity; 0"), says = () => t.js(`drawSessionHead(), clockText() + $("sessfoot").querySelector(".sess-acts").textContent`), tz = await t.js("-new Date().getTimezoneOffset()");
+      await until("the mock", () => fetch(`${api}/mock/gps?state=fix`, {method: "POST"}).then(r => r.ok)); const t = await open("clock" + at.replace(/\W/g, ""), {mock: i, path: "?mode=race&quiet"}); await until(`${at}: the race`, () => t.js("!!st.race && !!$('rtabs')")); const session = () => t.js(`roundSel = "session"; renderTiming()`); await session(); const again = () => t.js("clockAt = -Infinity; 0"), says = () => t.js(`drawSessionHead(), clockText() + $("sessfoot").querySelector(".sess-acts").textContent`), tz = await t.js("0 - new Date().getTimezoneOffset()");   // 0 in UTC, where a minus alone gives -0, which Chrome does not hand over
       await until(`${at}: the time zone`, async () => (await time()).tz === tz); same(`${at}: nothing else with a GPS`, (await time()).mock.every(x => Object.keys(x).join() === "tz"), true); if (!/clock: .*\d.*, from the GPS\.Export CSVHold for new session\s*$/.test(await says())) throw Error(await says());
       same(`${at}: known before the dongle's list is read`, await t.js(`{ const had = keptTag; utcOff = null; keptTag = "unread"; watchSession(); keptTag = had; utcOff != null; }`), true);
       await set("gps=0"); await until(`${at}: not known`, () => t.js("st.timer.utc === null")); await t.js("utcOff = null"); if (!/does not know the time of day, so the CSV has its own times/.test(await says())) throw Error(await says());
