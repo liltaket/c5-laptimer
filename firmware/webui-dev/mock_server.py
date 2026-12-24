@@ -65,6 +65,7 @@ that does not say, and cannot be restarted from here) and passes it had to drop:
     curl -X POST 'http://localhost:8081/mock/station?restart=1&reading=3000&null=1'   # for 3 s, with race: null as older ones answer
     curl -X POST 'http://localhost:8081/mock/station?restart=1&older_s=5'   # it has the newest four passes, and the older ones after 5 s
     curl -X POST 'http://localhost:8081/mock/station?version=0.1.0-alpha.4%2Bgate&id=...'   # runs that build
+    curl -X POST 'http://localhost:8081/mock/station?held=0'      # keeps no question for the state until there is news, as older ones; held=4 back
     # after its own update, seconds until its modem answers, the timer is heard, the race is read and GitHub is in reach:
     curl -X POST 'http://localhost:8081/mock/station?modem_s=1.5&heard_s=4&race_s=5&github_s=6'
 
@@ -193,6 +194,7 @@ import re
 import subprocess
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys
 from urllib.parse import parse_qs, urlparse
@@ -283,6 +285,7 @@ class Board:
         self.gate = gate
         self.wifi = "auto"
         self.polls = 0
+        self.held_asks, self.held_most, self.asked = 0, 4, 0   # questions for the state that wait for news (held_answers.h), and all there were
         self.scan_state = "scanning"
         # The timer's charger and battery (src/power.cpp), kept across restarts.
         self.source = "poe"
@@ -518,6 +521,12 @@ class Board:
         self.cmd_lost, self.cmd_error = what, text
         self.cmd_failed += 1
 
+    def news(self):
+        """As the base station's Link::news(): another one when there is something a page should know at once."""
+        s = self.session
+        return zlib.crc32(repr((self.base_run, self.run, self.next_id, self.first_n, self.older is None, s.timer_race(), s.json(), self.slots and [(x["on"], x["f"], x["t"]) for x in self.slots],
+                                len(self.losing), self.cmd_failed, self.cmd_late, self.cmd_error, self.resting, self.scan_state, self.laprf, self.dark, self.offline(), self.sim.on)).encode())
+
     def offline(self):
         return time.monotonic() < self.offline_until
 
@@ -742,6 +751,7 @@ class Handler(BaseHTTPRequestHandler):
     live = False
     cloud = None
     ota = mock_ota.Ota()
+    news = {}          # what an answer about the state tells of the next question
     published = None   # --published: a directory standing in for GitHub
 
     def log_message(self, fmt, *args):
@@ -757,6 +767,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         if self.board.gate and not self.board.kept.old and self.path.startswith("/api/"):
             self.send_header("X-Kept", self.board.kept.tag())
+        for k, v in self.news.items() if code == 200 else ():
+            self.send_header(k, v)
         if self.board.gate and not self.board.course.old and self.board.course.timers and self.path.startswith("/api/"):
             self.send_header("X-Splits", self.board.course.tag())
         for k, v in extra:
@@ -780,6 +792,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def sim_busy(self):
         self.send(503, json.dumps({"ok": False, "sim": True, "error": mock_sim.BUSY}))
+
+    def hold(self, asked):
+        """The base station's serveState(): a page that knows all there is waits until there is news, wait= ms at the most."""
+        b, end = self.board, time.monotonic() + min(int(asked["wait"][0]), 250) / 1000
+        known = lambda: (b.advance(), b.news())[1]
+        with b.lock:
+            now = known()
+            waits = str(now) == asked.get("news", [""])[0] and b.next_id - b.first_n <= int(asked.get("since", ["0"])[0])
+            room = b.held_asks < b.held_most
+            b.held_asks += waits and room
+        if waits and room:
+            was = now
+            while now == was and time.monotonic() < end:
+                time.sleep(.01)
+                with b.lock:
+                    now = known()
+            with b.lock:
+                b.held_asks -= 1
+        self.news = {"X-News": str(now), **({} if waits and not room else {"X-Ask": "0"})}
 
     def stall(self):
         """Offline: no answer at all, as when the cable is out."""
@@ -841,6 +872,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         b = self.board
+        self.news = {}
         url = urlparse(self.path)
         path = url.path
         if b.gate:
@@ -911,6 +943,10 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 self.send(200, json.dumps(b.sim.json()))
         elif path == "/api/state":
+            b.asked += 1
+            asked = parse_qs(url.query)
+            if b.gate and "wait" in asked and b.held_most and not b.offline() and not b.sim.on:
+                self.hold(asked)
             if b.offline():
                 return self.stall()
             if b.sim.on:
@@ -1197,6 +1233,7 @@ class Handler(BaseHTTPRequestHandler):
             b.station_old = q.get("old", ["0"])[0] == "1"
             b.station_fail = q.get("fail", ["0"])[0] == "1"
             b.station_beside = q.get("beside", ["1"])[0] == "1"
+            b.held_most = int(q.get("held", ["4"])[0])
             b.station_upload_s = float(q.get("upload_s", ["0"])[0])
             if q.get("restart", ["0"])[0] == "1":
                 with b.lock:

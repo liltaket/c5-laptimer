@@ -20,9 +20,9 @@ import net from "node:net";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
-// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 240 from 20000 + n * 240.
-const OWN = await (async () => { for (let i = 0; i < 50; i++) { const n = (process.pid + i) % 50; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("50 runs at once"); })();
-const DIR = import.meta.dirname, PORT = 20000 + OWN * 240, MOCK = PORT + 119, DEBUG = PORT + 238;   // room for 119 mocks, all below the ports the system hands out
+// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 300 from 20000 + n * 300.
+const OWN = await (async () => { for (let i = 0; i < 40; i++) { const n = (process.pid + i) % 40; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("40 runs at once"); })();
+const DIR = import.meta.dirname, PORT = 20000 + OWN * 300, MOCK = PORT + 149, DEBUG = PORT + 298;   // room for 149 mocks, all below the ports the system hands out
 const SAFARI = process.env.BROWSER === "webkit", FIREFOX = process.env.BROWSER === "firefox";
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
@@ -1244,6 +1244,21 @@ const TESTS = {
     await press("turn", "passes.length = 0"); await until("the phrase", () => t.js(`!!$("simform")`)); same("with the phrase", /Keep the Mac unlocked/.test(await said()), mac); await press("no"); await uid(); await press("turn", "passes.length = 0");
     if (mac) { await until("asked first", () => t.js(`simAsk === "mac"`)); same("what to do", /Keep the Mac unlocked, and press Allow if it asks/.test(await said()), true); same("nothing yet", (await sim()).restarting, false); await press("sure"); }
     await state("restarts once"); await state("Ready to fly"); await press("turn"); await until("off", async () => !(await sim()).on && await t.js("!flying() && online()")); await press("turn", "passes.length = 0"); await state("Ready to fly"); same("not again", [await t.js("simAsk"), await t.js("simNewToMac()")], ["", false]); same("no fault", t.errors, []);
+  },
+  async "a dongle that keeps the question until there is news: asked at once, but never in a rush, and as before where it does not"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, t = await open("held", {mock: i, path: "?mode=practice&quiet"}), mock = q => fetch(`${at}/mock/station?${q}`, {method: "POST"});
+    // How often and how long it asked for the state, for two seconds.
+    const asks = async () => { await t.js("performance.clearResourceTimings()"); await sleep(2000); const ms = await t.js(`performance.getEntriesByType("resource").filter(e => e.name.includes("/api/state")).map(e => e.duration)`); return {n: ms.length, long: ms.filter(x => x > 180).length, waits: await t.js("askNow")}; };
+    const calm = (what, a, long) => { if (a.n < 3 || a.n > 24 || long != null && long !== a.long > 0) throw Error(`${what}: ${JSON.stringify(a)}`); };
+    calm("kept", await asks(), true);
+    // A pass is read when it comes, not when the page next asks.
+    const late = await t.js(`new Promise(r => { const add = addPasses, out = []; addPasses = l => { const f = add(l); f.forEach(p => out.push(timerNow() - p.ms)); if (out.length >= 4) { addPasses = add; r(out); } return f; }; })`); console.log(`      read ${late.map(Math.round).join(", ")} ms after the pass`);
+    const from = Date.now(); await t.js(`command("cmd=slot&seat=0&on=1&mhz=5732&t=90")`); if (Date.now() - from > 1500) throw Error(`A command waited ${Date.now() - from} ms`); await until("and the page has it", () => t.js("st.slots[0].mhz === 5732"));
+    // All its places are taken: answered at once, and the page rests between.
+    let on = true; const others = [0, 1, 2, 3].map(async () => { for (let news = ""; on;) news = (await fetch(`${at}/api/state?since=99999&wait=250&news=${news}`)).headers.get("X-News"); });
+    calm("no place", await asks()); on = false; await Promise.all(others);
+    await mock("held=0"); await sleep(400); const old = await asks(); calm("an older dongle", old, false); same("and it rests", old.waits, false);
+    await mock("held=4"); await sleep(600); calm("kept again", await asks(), true); same("no fault", t.errors, []);
   },
   async "the mock: half a request holds up nobody else"() {
     const port = MOCK + serve("--gate"), get = path => fetch(`http://127.0.0.1:${port}${path}`, {signal: AbortSignal.timeout(3000)}).then(r => r.status); await until("it answers", () => get("/api/state").catch(() => 0));
