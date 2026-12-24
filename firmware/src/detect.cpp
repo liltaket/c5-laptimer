@@ -100,7 +100,7 @@ void Detector::setMode(Mode m) {
 
 // No pass under way, and the next one needs the signal low first.
 void Detector::clear(Seat& s) {
-    s.crossing = s.armed = false;
+    s.crossing = s.armed = s.waits = false;
     s.finder.stop();
     s.found = s.offLaps = 0;
 }
@@ -247,9 +247,11 @@ SeatView Detector::view(unsigned seat) const {
 
 uint8_t Detector::holding(uint64_t sinceUs, uint64_t nowUs) const {
     uint8_t seats = 0;
-    if (common_.mode == Mode::Manual) return 0;
-    for (unsigned i = 0; i < kSeats; ++i)
-        if (seats_[i].finder.held(sinceUs, nowUs)) seats |= (uint8_t)(1u << i);
+    for (unsigned i = 0; i < kSeats; ++i) {
+        const Seat& s = seats_[i];
+        if (common_.mode == Mode::Manual ? waiting(s, nowUs) && s.waitUs >= sinceUs : s.finder.held(sinceUs, nowUs) != 0)
+            seats |= (uint8_t)(1u << i);
+    }
     return seats;
 }
 
@@ -269,23 +271,45 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
     if (seat >= kSeats) return false;
     Seat& s = seats_[seat];
     const uint64_t sinceUs = s.sampled && tUs > s.lastUs ? tUs - s.lastUs : 0, dtUs = sinceUs > kLongestUs ? kLongestUs : sinceUs;
+    if (sinceUs > kWaitUs) s.waits = false;   // the seat was off
     s.sampled = true;
     s.lastUs = tUs;
     s.last = wire;
     s.threshold = threshold;
     trackFloor(s, (uint32_t)dtUs);
     if (common_.mode != Mode::Manual) return sampleFinder(s, wire, tUs, out);
-    const bool pass = sampleManual(s, wire, tUs, out);
-    if (pass) {
+    if (sampleManual(s, wire, tUs, out)) {
         // Two so close are one to the LapRF core (its minimum lap).
         if (s.found < 0xFF && (!s.found || out->peakUs - s.foundUs > kSamePassUs)) ++s.found;
         s.foundUs = out->peakUs;
+        if (!s.waits) {   // else another dip of the same top
+            s.waits = true;
+            s.waitUs = out->peakUs;
+            s.waitTop = out->peak;
+        }
     }
     AutoFinder::Hump hump;
-    s.finder.sample(wire, tUs, strongestOther(s, tUs), nullptr, &hump);
+    s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
     AutoFinder::Pass seen;
     if (s.finder.next(&seen)) agree(s, seen);
-    return pass;
+    return timed(s, tUs, out);
+}
+
+// Manual's pass that waits, once its whole top has been heard.
+bool Detector::timed(Seat& s, uint64_t tUs, laprf::PassFinder::Pass* out) {
+    if (!s.waits) return false;
+    const uint64_t topUs = s.shape.topUs() > s.waitUs ? s.shape.topUs() : s.waitUs;
+    if (s.finder.rose() && tUs - topUs < kAfterTopUs && waiting(s, tUs)) return false;
+    s.waits = false;
+    out->peak = s.waitTop;
+    out->peakUs = s.waitUs;
+    // The hump's top can be another one, long before or after.
+    const uint64_t us = s.shape.time();
+    if ((us > s.waitUs ? us - s.waitUs : s.waitUs - us) < kWaitUs) {
+        out->peakUs = us;
+        if (s.shape.top() > out->peak) out->peak = s.shape.top();
+    }
+    return true;
 }
 
 bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {

@@ -805,8 +805,8 @@ void longPass() {
 
 // ---- the other modes ----
 
-// Manual is the plain threshold this timer had before (threshold_finder.h),
-// reading by reading.
+// Manual finds the passes of the plain threshold this timer had before
+// (threshold_finder.h), but for more of them while it waits for the top.
 void manualIsPlain() {
     Random random;
     detect::Detector d;
@@ -816,6 +816,7 @@ void manualIsPlain() {
     CHECK(detect::kDefaultDrop == ThresholdFinder::kDrop);
     double level = 500;
     int passes = 0, differ = 0;
+    std::vector<uint64_t> since;   // the plain ones since the last
     for (uint64_t us = 0; us < 600000000; us += 1000) {
         level += 60 * random.gauss() + (random.uniform() < 0.002 ? 1500 * (random.uniform() - 0.5) : 0);
         level = fmax(0, fmin(4092, level));
@@ -827,13 +828,72 @@ void manualIsPlain() {
         const float threshold = 1500 + 500 * (us / 60000000 % 3);
         const uint16_t wire = (uint16_t)((int)level & ~3);
         laprf::PassFinder::Pass a = {}, b = {};
-        const bool x = d.sample(0, wire, us, threshold, &a), y = plain.sample(0, wire, us, threshold, &b);
-        passes += y;
-        differ += x != y || (x && (a.peakUs != b.peakUs || a.peak != b.peak));
+        if (plain.sample(0, wire, us, threshold, &b)) since.push_back(b.peakUs);
+        if (d.sample(0, wire, us, threshold, &a)) {
+            ++passes;
+            differ += since.empty() || fabs((double)a.peakUs - (double)since[0]) >= detect::kWaitUs || a.peakUs > us;
+            since.clear();
+        }
+        differ += !since.empty() && us - since[0] >= detect::kWaitUs;
     }
-    CHECK(passes > 1000 && differ == 0);
+    CHECK(passes > 400 && differ == 0);
     CHECK(d.setDrop(400));
     CHECK(d.view(0).enter == d.view(0).exit + 400 && d.view(0).atThreshold);
+}
+
+// Manual's threshold is crossed on the way to the top, and fades end the pass
+// there: one pass, at the top, soon after it. The threshold makes no difference
+// to its time, nor does a fade in the top.
+void manualTimesTheTop() {
+    for (double under : {3, 6, 12, 20})
+        for (double fade : {0, 1}) {
+            detect::Detector d;
+            d.begin();
+            Trace t;
+            t.points = {{0, -3}, {4.6, -3}, {4.78, 14}, {4.8, 6}, {4.82, 16}, {4.98, 30}};
+            if (fade) t.points.push_back({5, 22});
+            t.points.insert(t.points.end(), {{5.02, 30}, {5.18, 16}, {5.2, 6}, {5.22, 14}, {5.4, -3}});
+            laprf::PassFinder::Pass p;
+            std::vector<double> at;
+            bool held = false;
+            for (uint64_t us = 0; us < 8000000; us += 1000) {
+                if (d.sample(0, (uint16_t)wireOf(t.at(us / 1e6)), us, (float)wireOf(30 - under), &p)) {
+                    at.push_back(p.peakUs / 1e6);
+                    CHECK(us > 5000000 && us < 5000000 + detect::kAfterTopUs + 50000);
+                    CHECK(p.peak >= wireOf(29.5) && d.holding(0, us) == 0);
+                }
+                held |= d.holding(0, us) == 1;
+                CHECK(d.holding(6000000, us) == 0);
+            }
+            CHECK(at.size() == 1 && held);
+            if (at.size() == 1) CHECK(fabs(at[0] - 5) < 0.01);
+        }
+}
+
+// It does not wait for ever for a top that keeps climbing, nor hand over a pass
+// from before its seat was turned off.
+void manualWaits() {
+    Trace t;
+    t.points = {{0, -3}, {5, -3}, {5.1, 14}, {5.12, 8}, {5.14, 14}, {15, 30}, {20, -3}};
+    detect::Detector d;
+    d.begin();
+    laprf::PassFinder::Pass p;
+    uint64_t first = 0;
+    for (uint64_t us = 0; us < 10000000 && !first; us += 1000)
+        if (d.sample(0, (uint16_t)wireOf(t.at(us / 1e6)), us, (float)wireOf(12), &p)) first = us;
+    CHECK(first > 5100000 && first <= 5100000 + detect::kWaitUs + 1000);
+
+    for (bool off : {false, true}) {
+        detect::Detector e;
+        e.begin();
+        int passes = 0;
+        for (uint64_t us = 0; us < 9000000; us += 1000) {
+            if (us == 5130000) e.stop(0, true);
+            if (off && us >= 5130000 && us < 8500000) continue;
+            passes += e.sample(0, (uint16_t)wireOf(us < 5130000 ? t.at(us / 1e6) : -3), us, (float)wireOf(12), &p);
+        }
+        CHECK(passes == (off ? 0 : 1));
+    }
 }
 
 // Auto, whatever the threshold says: the first pass is held back until the
@@ -1267,6 +1327,8 @@ int main() {
     storeRoundTrip();
     longPass();
     manualIsPlain();
+    manualTimesTheTop();
+    manualWaits();
     autoFromCold();
     autoLearnsAgain();
     autoBeforeLiveTime();

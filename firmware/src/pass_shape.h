@@ -21,6 +21,9 @@ public:
     void push(uint16_t level, uint64_t tUs);
     // When it happened: the centroid of what is above kTopDeep under the top.
     uint64_t time();
+    // Its highest reading.
+    uint64_t topUs() const { return topUs_; }
+    uint16_t top() const { return top_; }
 
 private:
     uint64_t topUs_ = 0;
