@@ -1050,7 +1050,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .pchip{position:absolute;left:30px;top:26px;display:flex;align-items:center;gap:12px;font-size:19px;font-weight:600;letter-spacing:-.02em} .pchip .tim{position:relative;margin:0;width:calc(52px*var(--r));height:52px}
 .words{position:relative;display:flex;flex-direction:column;justify-content:center;min-width:0;padding:20px 48px 20px 40px} .words p{display:flex;align-items:center;gap:12px;margin:0;font-size:22px;font-weight:500;letter-spacing:-.015em;opacity:.7}
 .name{display:flex;align-items:center;gap:16px;min-width:0;height:clamp(110px,13vw,170px);margin-bottom:14px}
-.name input{appearance:none;border:0;outline:0;background:none;color:inherit;padding:0;margin:0 0 0 -.03em;min-width:0;font:680 80px/1.15 var(--font);letter-spacing:-.06em;caret-color:currentColor;text-overflow:ellipsis} .name input::placeholder{color:currentColor;opacity:.28}
+.name input{appearance:none;height:100%;border:0;outline:0;background:none;color:inherit;padding:0;margin:0 0 0 -.03em;min-width:0;font:680 80px/1.15 var(--font);letter-spacing:-.06em;caret-color:currentColor;text-overflow:ellipsis} .name input::placeholder{color:currentColor;opacity:.28}
 .name svg{flex:none;width:26px;height:26px;opacity:.5} .name:not(.has) svg,.name:focus-within svg{visibility:hidden}
 #pair .plate .go{background:var(--bg);color:var(--ink)} #pair .plate .go[disabled]{opacity:.3} #pair .plate .ghost{background:none;color:inherit;border-color:color-mix(in srgb,var(--bg) 32%,var(--ink))}
 .fld{display:flex;align-items:center;gap:12px;height:58px;margin:26px 0 12px;padding:0 6px 0 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--bg) 26%,var(--ink));background:color-mix(in srgb,var(--bg) 7%,var(--ink));max-width:440px} .fld:focus-within{border-color:var(--bg)} .fld > svg{flex:none;opacity:.6}
@@ -3822,7 +3822,7 @@ function alerts() {
     if (listFails > 2) add("list", "warn", "The pilots cannot be read from the dongle", "Names and channels wait for it. Unplug the dongle and plug it in again.", {float: true});
     const ago = performance.now() - restartAt;
     if (ago < RESTART_SAY_MS) add("restarted", "warn", "The timer restarted", earlier().length ? `The laps are in <button class="lnk" data-act="earlier">Earlier sessions</button>` : "", {float: ago < 60000, now: true});
-    if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}, or it misses laps.`);
+    if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}.`);
     if (dropped.n && performance.now() - dropped.at < DROPPED_MS) add("dropped", "warn", `${dropped.n} ${dropped.n > 1 ? "passes were" : "pass was"} lost`, "", {float: performance.now() - dropped.at < 60000});
     if (online() && pw) {
       if (pw.low && !pw.turning_off) add("low", "bad", "Timer battery low", "Plug in power, or timing stops.");
