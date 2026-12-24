@@ -5549,6 +5549,7 @@ function askTies() {
       ties = await api("/api/pair"); tiesOut = false; tiesHeard = performance.now(); if (ties.row_ms) rowHeard((tiesHeard - from) / 2);
       if (course === null && view === "settings") askCourse();   // it could not be read, or a change to it did not arrive
       if (was && !direct() && ties.id !== was.id) otherTimer(!!was.aside);
+      else if (ties.timers?.some(t => was?.timers && !was.timers.some(x => x.id === t.id))) { joinAt = performance.now(); followedAt = -Infinity; }   // one more, which the dongle now begins to follow
       if (was?.aside && !ties.aside) asideOver(was.aside.id);
       if (was && direct() && ties.made > was.made) { toast(ties.lent ? `Lent to ${lentTo(ties)}` : `Paired with ${ties.owner ? `${ties.owner}'s dongle` : "the dongle"}`); tieSure = null; }
     } catch (e) { tiesOut = unheard(e); if (!was && !tiesOut) ties = false; }   // else what it said last stands
@@ -5658,7 +5659,7 @@ async function ownDrop() {
 }
 const tieSaid = id => tieWhy && !tieSure && tieWhyAt === id ? `<p class="note bad" role="alert" style="margin:0;padding:0 18px 14px">${esc(tieWhy)}</p>` : "";
 let linkFacts = "";   // of the link, as renderLink() has it
-const tieKeeper = t => t.kept === false && keepRead("keepLater", true) !== t.id ? `<div class="keeper"><p>To make it final, press <b>Keep this owner</b> on the timer's page, over its cable.</p>${tieBtn("Later", "later", t.id)}</div>` : "";
+const keptLater = () => (keepRead("keepLater", true) || "").split(","), tieKeeper = t => t.kept === false && !keptLater().includes(t.id) ? `<div class="keeper"><p>To make it final, press <b>Keep this owner</b> on the timer's page, over its cable.</p>${tieBtn("Later", "later", t.id)}</div>` : "";
 // Whose it is, and the way out of that.
 function tieWhose(t, off) {
   const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
@@ -5694,7 +5695,7 @@ function tieMany(t, i, all) {
   const now = t.lent ? t.use && tieStep() === "taking" ? `<small>Asking the timer${SEEK}</small>${tieBtn("Cancel", "stop")}` : tieBtn("Take back", "take", t.id, {off}) : up || followed === false ? place + here : apart ? here : "";
   const asked = tieSure?.act !== "extra" && tieAsked(t.id), more = !now && place + here;
   return `<div class="mtw"><div class="mt ${open ? "on" : ""}"><button type="button" class="all" data-tie="row" data-id="${t.id}" aria-expanded="${open}" aria-label="${tieSays(t)}"></button>${tieLine(t, true, open)}</div>${now ? `<div class="mtd">${now}</div>` : ""}
-    ${asked || (open ? `${more ? `<div class="mtd">${more}</div>` : ""}${tieNamed(t)}${t.use ? tieFacts() : ""}${t.lent ? "" : tieWhose(t, off)}` : "") + (open || t.use ? tieKeeper(t) : "") + tieSaid(t.id) + (apart && t === all.find(x => !x.use && tieApart(x)) ? apartHelp(t) : "")}</div>`;
+    ${asked || (open ? `${more ? `<div class="mtd">${more}</div>` : ""}${tieNamed(t)}${t.use ? tieFacts() : ""}${t.lent ? "" : tieWhose(t, off)}` : "") + tieKeeper(t) + tieSaid(t.id) + (apart && t === all.find(x => !x.use && tieApart(x)) ? apartHelp(t) : "")}</div>`;
 }
 const tieAdd = (t, off) => `<button type="button" class="btn dark" data-course="more" data-at="${ties.timers.indexOf(t)}" ${off ? "disabled" : ""}>Add to course</button>`;
 const tieFound = () => (ties.found || []).slice().sort((a, b) => b.rssi - a.rssi);
@@ -5871,7 +5872,7 @@ async function pairWatch(r) {
     if (!pairLive(r)) return; const step = tieStep(), {timer} = $("pair");
     if (step === "row") continue;
     if (step === "adding") { const l = document.querySelector("#pair .mid .line"); if (ties.why && l?.textContent !== pairWhy()) { l?.remove(); document.querySelector("#pair .mid").insertAdjacentHTML("beforeend", pairLine(esc(pairWhy()))); } continue; }
-    if (tieOf(timer)?.use && !ties.pending) return pairWon();
+    if (tieOf(timer) && !ties.pending) return pairWon();   // it is held once it has said yes. The laps stay with the one that counts, when that has a link
     if (!ties.pending) { const again = pairLost(); pairAsk(again ? "" : pairWhy()); return again && pairBlink(); }
     ++pairRun; stage().className = "stage stopped"; return pairSay("The timer did not say yes", "Add again", "add", {mid: pairLine(esc(pairWhy())), no: ["Give up", "giveup"]});
   }
@@ -6001,7 +6002,7 @@ const TIE = {
   add: pairAdd, no: () => pairNo(), giveup: () => $("pair") ? pairNo(true) : tieGo("giveup", ""), shut: closePair, land: pairLand,
   search: seekTimers, home: endSeek, aside: async () => { setAsideUp(null); if (await tieDo("do=aside")) { tieSub = ""; drawTies(); } }, how: id => { tieHow = tieHow === id ? "" : id; drawTies(); }, again: () => tieDo("do=add"), stop: () => tieDo("do=cancel"),
   row: id => { tieOpen = tieOpen === id ? null : id; tieEdit = null; if (tieSure?.act === "extra") tieSure = null; drawTies(); }, use: id => tieGo("use", id), take: id => tieGo("take", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""), anew: id => tieGo("anew", id), renew: tieAnew,
-  later: id => { keepWrite("keepLater", id, true); drawTies(); }, edit: id => { tieEdit = tieEdit === id ? null : id; ownNew = ownClub = false; if (tieSure?.act === "extra") tieSure = null; drawTies(); document.querySelector("#tieform input, #ownform input")?.focus(); },
+  later: id => { keepWrite("keepLater", ties.timers.map(t => t.id).filter(x => x === id || keptLater().includes(x)).join(), true); drawTies(); }, edit: id => { tieEdit = tieEdit === id ? null : id; ownNew = ownClub = false; if (tieSure?.act === "extra") tieSure = null; drawTies(); document.querySelector("#tieform input, #ownform input")?.focus(); },
   own: id => { const v = tieText(profile(id).name); $("pairown") ? pairOwned(v) : ownChange(v); }, ownnew: () => { ownNew = true; if ($("pairown")) return pairForm(pairOwnForm()); drawTies(); $("ownform").querySelector("input").focus(); },
   kind: id => { ownClub = id === "club"; document.querySelectorAll("[data-tie=kind]").forEach(e => e.setAttribute("aria-pressed", (e.dataset.id === "club") === ownClub)); },
   unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
