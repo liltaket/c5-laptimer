@@ -36,7 +36,7 @@ bool readItem(const uint8_t* items, size_t used, size_t at, Kept::Item* out, siz
 bool keyGood(const char* p, size_t n) {
     if (!n || n > kKeyLen) return false;
     for (; n--; ++p)
-        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '-' || *p == '/')) return false;
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '-' || *p == '.' || *p == '/')) return false;
     return true;
 }
 
