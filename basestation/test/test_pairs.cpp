@@ -245,6 +245,15 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     bool dark() override { return noLights; }
 };
 
+// The base station's free memory: heap less the links made for its other timers.
+static size_t heap = SIZE_MAX;
+static const base::Crew* heapOf = nullptr;
+static size_t freeBytes() {
+    size_t n = heap;
+    for (unsigned i = 0; heapOf && i < base::Crew::kOthers; ++i) n -= heapOf->link(i) ? sizeof(base::Link) : 0;
+    return n;
+}
+
 struct Set {   // a base station, as its main.cpp has it
     std::unique_ptr<base::Link> link;
     std::unique_ptr<base::Updater> updater;
@@ -273,7 +282,7 @@ struct Set {   // a base station, as its main.cpp has it
         updater.reset(new base::Updater(*link, key));
         pairs.reset(new base::Pairs(*link, random, store));
         pairs->begin(now);
-        crew.reset(new base::Crew(*link, *pairs, random));
+        crew.reset(new base::Crew(*link, *pairs, random, freeBytes));
         sending = false;
     }
     base::Gate gate() { return {*link, *updater, *pairs, *crew}; }
@@ -2530,6 +2539,39 @@ static void moreThanRoom() {
     CHECK(c.allUp(150000) && c.up(2));
 }
 
+// Memory for two beside the one in use, and three are on: the third is told
+// about, and the laps of the others go on.
+static void shortOfMemory() {
+    heap = base::Crew::kLeaveBytes + 3 * sizeof(base::Link) - 1;
+    Course c(std::vector<uint8_t>(4, 1));
+    heapOf = c.s->crew.get();
+    const auto count = [&] {
+        unsigned n = 0;
+        for (size_t i = 0; i < 4; ++i) n += c.up(i);
+        return n;
+    };
+    c.w.run(30000);
+    CHECK(count() == 3 && c.up(0) && has(c.timersApi(), "\"use\":false,\"why\":\"memory\"}") && !has(c.timersApi(), "\"room\""));
+    c.waits.clear();
+    size_t made = 0;
+    for (const uint32_t end = c.w.now + 120000; c.w.now < end; c.step())
+        for (size_t i = 0; i < 4; ++i)
+            if (c.up(i) && rnd() % 5000 == 0) c.timers[i]->station->addPass(0, c.w.now, 900), c.made[i].passes[c.w.now] = c.w.now, ++made;
+    for (const uint32_t end = c.w.now + 20000; c.w.now < end;) c.step();
+    CHECK(made > 30 && !c.missing() && !c.twice && count() == 3 && freeBytes() >= base::Crew::kLeaveBytes);
+    // One that is off gives its place to the next: that takes no more.
+    size_t out = 1;
+    while (c.up(out)) ++out;
+    c.off(out == 1 ? 2 : 1);
+    for (const uint32_t end = c.w.now + 150000; c.w.now < end && !c.up(out);) c.w.run(100);
+    CHECK(c.up(out) && freeBytes() >= base::Crew::kLeaveBytes);
+    // There is memory again.
+    c.off(out == 1 ? 2 : 1, false);
+    ++heap;
+    CHECK(c.allUp(60000) && count() == 4 && !has(c.timersApi(), "memory"));
+    heap = SIZE_MAX, heapOf = nullptr;
+}
+
 // Timers that are off, and on again: how soon each is followed, in ms.
 static uint32_t onAgain(Course& c, size_t i, uint32_t ms) {
     const uint32_t from = c.w.now;
@@ -2892,6 +2934,7 @@ int main() {
     followed(10, 9);
     whichFollowed();
     moreThanRoom();
+    shortOfMemory();
     othersGoOn();
     offAndOn();
     besideAnotherSet();

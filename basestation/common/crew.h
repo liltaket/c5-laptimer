@@ -14,8 +14,8 @@
 // All are asked at the pace of the busiest: a drone past one of them is soon
 // at the next.
 //
-// A link here takes about 11 kB, and is made when there is a timer for it: with
-// one timer there is none.
+// A link here takes about 9 kB, and is made when there is a timer for it: with
+// one timer there is none. Nor is one made that would leave less than kLeaveBytes.
 //
 // Two or more that all have a good signal go to a faster speed together
 // (air::kNear), where a round of polls takes a third of the time for 6 dB less
@@ -37,7 +37,8 @@
 // A timer from before this, or a single one: always the usual speed.
 //
 // GET /api/timers: {"ok":true,"max":4,"near":false,"timers":[{"id":"1A2B3C4D","name":"Gate 2","use":false,
-//     "why":null or "channel" (its pair is on another one: add it again) or "room",
+//     "why":null or "channel" (its pair is on another one: add it again) or "room" (kAtOnce are followed)
+//     or "memory" (too little is free here to follow one more),
 //     "up":true,"boot":7,"run":123,"next":12,"sent_to":81234 or null,"race":0}]}
 //   near: at the faster speed; next: the number its next pass gets here; sent_to: all its passes up to
 //   then, on its own clock, are here. boot to race only of those followed.
@@ -73,8 +74,11 @@ public:
     static constexpr uint32_t kLookEveryMs = 30000;
     static constexpr uint32_t kWaitMs = 10000, kWaitMaxMs = 5 * 60000;    // after a try that did not hold, doubled each time
     static constexpr uint32_t kHeldMs = 60000;        // this one did
+    static constexpr size_t kLeaveBytes = 40000;      // of memory, for the rest of the base station: no further timer is followed into it
+    static constexpr uint32_t kMemoryMs = 1000;       // looked at again
 
-    Crew(Link& use, Pairs& pairs, seal::Random random) : use_(use), pairs_(pairs), random_(random) {}
+    // freeBytes: the memory that is free now, null: enough.
+    Crew(Link& use, Pairs& pairs, seal::Random random, size_t (*freeBytes)() = nullptr) : use_(use), pairs_(pairs), random_(random), freeBytes_(freeBytes) {}
 
     // Often, before the polls and Pairs::khz(). free: the radio is for the links now.
     void follow(bool free, uint32_t nowMs);
@@ -120,6 +124,9 @@ private:
     Link& use_;
     Pairs& pairs_;
     seal::Random random_;
+    size_t (*freeBytes_)();
+    bool short_ = false;        // of memory, as looked at last
+    uint32_t shortMs_ = 0;
     Other others_[kOthers];
     Other* polled_ = nullptr;
     unsigned next_ = 0;   // the place in Pairs looked at next
@@ -151,6 +158,7 @@ private:
     bool followed(unsigned place) const;
     bool sameNet(uint16_t net) const;
     void drop(Other& o);
+    bool fits(uint32_t nowMs);
     void take(Other& o, unsigned place, const Pairs::Timer& t, bool wasOff, uint32_t nowMs);
     bool givesPlace(const Other& o, uint32_t nowMs) const;
     uint32_t lookEvery();

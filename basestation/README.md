@@ -355,7 +355,9 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
   timers: with an older one among them all stay at the usual speed.
 - `/api/timers` lists them, with how much of each one's passes is here.
 - `/api/state?timer=<id>` and `/api/cmd?timer=<id>` are for that one.
-- Each timer beside the one in use takes about 11 kB of memory.
+- Each timer beside the one in use takes about 9 kB of memory. One more is not
+  followed when less than 40,000 bytes would be left, and is told with
+  `"why":"memory"`. The laps of the others go on.
 
 ## Splits and speeds
 

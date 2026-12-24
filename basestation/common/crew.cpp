@@ -33,9 +33,21 @@ void Crew::drop(Other& o) {
     o = Other();
 }
 
+// One more link does. A place that only changes its timer takes no more than before.
+bool Crew::fits(uint32_t nowMs) {
+    if (short_ && nowMs - shortMs_ < kMemoryMs) return false;
+    short_ = freeBytes_ && freeBytes_() < sizeof(Link) + kLeaveBytes;
+    shortMs_ = nowMs;
+    return !short_;
+}
+
 void Crew::take(Other& o, unsigned place, const Pairs::Timer& t, bool wasOff, uint32_t nowMs) {
     o.link.reset(new (std::nothrow) Link);
-    if (!o.link) return;
+    short_ = !o.link;
+    if (short_) {
+        shortMs_ = nowMs;
+        return;
+    }
     uint32_t run;
     random_((uint8_t*)&run, sizeof run);
     o.link->setRun(run);
@@ -66,10 +78,11 @@ void Crew::follow(bool free, uint32_t nowMs) {
     unsigned waiting = 0;
     for (unsigned k = 0; k < Pairs::kTimers; ++k) waiting += wanted(k, &t) && !followed(k) && !sameNet(t.pair->net);
     unsigned left = waiting;
+    if (!waiting) short_ = false;
     for (Other& o : others_) {
         if (!waiting) break;
         const bool wasOff = o.link.get();
-        if (wasOff && !givesPlace(o, nowMs)) continue;
+        if (wasOff ? !givesPlace(o, nowMs) : !fits(nowMs)) continue;
         for (unsigned i = 0; i < Pairs::kTimers; ++i) {
             const unsigned k = (next_ + i) % Pairs::kTimers;
             if (!wanted(k, &t) || followed(k) || sameNet(t.pair->net)) continue;
@@ -293,7 +306,7 @@ int Crew::api(char* out, size_t cap, size_t* len, uint32_t nowMs) const {
         const Link* link = t.use ? &use_ : nullptr;
         for (const Other& o : others_)
             if (o.link && o.id == t.id) link = o.link.get();
-        const char* why = link ? "null" : !pairs_.inUse() || t.channel == pairs_.channel() ? "\"room\"" : "\"channel\"";
+        const char* why = link ? "null" : !pairs_.inUse() || t.channel == pairs_.channel() ? short_ ? "\"memory\"" : "\"room\"" : "\"channel\"";
         add("%s{\"id\":\"%08lX\",\"name\":\"%s\",\"use\":%s,\"why\":%s", sep, (unsigned long)t.id, t.name, t.use ? "true" : "false", why);
         sep = ",";
         if (link) {

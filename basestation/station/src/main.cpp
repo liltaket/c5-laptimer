@@ -143,7 +143,7 @@ base::Updater updater(station, ota::kPublicKey);
 Preferences prefs;
 PairStore pairStore;   // never in the log or an answer
 base::Pairs pairs(station, rng::fill, pairStore);
-base::Crew crew(station, pairs, rng::fill);   // its other timers
+base::Crew crew(station, pairs, rng::fill, [] { return (size_t)esp_get_free_heap_size(); });   // its other timers
 base::Gate gate{station, updater, pairs, crew};
 selfUpdate::Turn turn;   // loop()'s: the base station's own new image
 otaStore::Store package;
