@@ -129,7 +129,7 @@ bool Kept::begin(laps::Flash* flash, uint32_t random, uint32_t random2) {
     return true;
 }
 
-Kept::Found Kept::check(unsigned copy, Head* h) {
+Kept::Found Kept::check(unsigned copy, Head* h) const {
     const uint32_t at = copy * kCopySize;
     if (!flash_->read(at, h, sizeof *h)) return Found::Leave;
     if (memcmp(h->magic, kMagic, sizeof kMagic) || hashOf(kHash, h, offsetof(Head, whole)) != h->whole) return Found::None;
@@ -152,14 +152,21 @@ Kept::Found Kept::check(unsigned copy, Head* h) {
     return Found::Good;
 }
 
+// n of the used bytes.
+bool Kept::load(size_t at, void* to, size_t n) const {
+    if (items_) return memcpy(to, items_ + at, n), true;
+    for (size_t i = 0; i < n; i += kPiece)
+        if (!flash_->read(copy_ * kCopySize + sizeof(Head) + at + i, static_cast<uint8_t*>(to) + i, n - i < kPiece ? n - i : kPiece)) return false;
+    return true;
+}
+
 // The used bytes, all of them as they were saved, or false.
 bool Kept::read(uint8_t* to) const {
-    if (items_) return memcpy(to, items_, used_), true;
     if (!used_) return true;
+    if (!load(0, to, used_)) return false;
     Head h;
-    const uint32_t at = copy_ * kCopySize;
-    return flash_->read(at, &h, sizeof h) && h.size == used_ && flash_->read(at + sizeof h, to, used_) &&
-           hashOf(hashOf(kHash, &h, offsetof(Head, hash)), to, used_) == h.hash;
+    return items_ || (flash_->read(copy_ * kCopySize, &h, sizeof h) && h.size == used_ &&
+                      hashOf(hashOf(kHash, &h, offsetof(Head, hash)), to, used_) == h.hash);
 }
 
 // The used bytes in a block of the heap with room for more, or null and why.
@@ -284,18 +291,24 @@ int Kept::change(const char* store, const char* body, size_t n, uint32_t nowMs, 
     return 200;
 }
 
-int Kept::get(const char* key, char out[kValueLen + 1]) const {
-    const char* why;
-    uint8_t* items = flash_ ? copyWith(0, &why) : nullptr;
-    Item x;
-    size_t at, next;
-    int len = -1;
-    if (items && find(items, used_, key, strlen(key), &x, &at, &next)) {
-        memcpy(out, x.value, x.valueLen);
-        out[len = (int)x.valueLen] = 0;
+int Kept::get(const char* key, char out[kValueLen + 1], const char** why) const {
+    *why = nullptr;
+    if (!flash_ || !used_) return -1;
+    *why = "the list could not be read";
+    Head h;
+    if (!items_ && check(copy_, &h) != Found::Good) return -1;
+    Lens l;
+    char k[kKeyLen];
+    for (size_t p = 0; p < used_; p += sizeof l + l.key + l.value) {
+        if (!load(p, &l, sizeof l) || !fits(l, used_, p) || !load(p + sizeof l, k, l.key)) return -1;
+        if (strlen(key) != l.key || memcmp(k, key, l.key)) continue;
+        if (!load(p + sizeof l + l.key, out, l.value)) return -1;
+        *why = nullptr;
+        out[l.value] = 0;
+        return l.value;
     }
-    free(items);
-    return len;
+    *why = nullptr;
+    return -1;
 }
 
 const char* Kept::set(const char* key, const char* value, uint32_t nowMs) {

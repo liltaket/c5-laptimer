@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -53,11 +54,14 @@ using kept::Kept;
 struct Flash : laps::Flash {
     std::vector<uint8_t> mem = std::vector<uint8_t>(2 * kept::kCopySize, 0xFF);
     int ops = 0, cutAt = -1, cutBytes = -1, erases = 0, writes = 0;
+    size_t longest = 0;       // of what was read at once
+    int reads = 0, badAt = -1;   // badAt: only this one fails
     bool badRead = false, badWrite = false, badErase = false;
     bool off() const { return cutAt >= 0 && ops > cutAt; }
     uint32_t size() const override { return mem.size(); }
     bool read(uint32_t at, void* out, size_t n) override {
-        if (badRead || off() || at + n > mem.size()) return false;
+        longest = std::max(longest, n);
+        if (reads++ == badAt || badRead || off() || at + n > mem.size()) return false;
         memcpy(out, &mem[at], n);
         return true;
     }
@@ -117,11 +121,12 @@ struct Station {
             if (key == l[0]) return (uint32_t)std::stoul(l[1]);
         return 0;
     }
-    std::string get(const char* key) {   // "-" without it
+    std::string get(const char* key) {   // "-" without it, "?" and why where that is not known
         std::vector<char> value(kept::kValueLen + 1);
-        const int n = k.get(key, value.data());
-        CHECK(n < 0 || n == (int)strlen(value.data()));
-        return n < 0 ? "-" : value.data();
+        const char* why;
+        const int n = k.get(key, value.data(), &why);
+        CHECK(n < 0 || (!why && n == (int)strlen(value.data())));
+        return why ? std::string("?") + why : n < 0 ? "-" : value.data();
     }
     bool has(const char* text) {
         k.head(out);
@@ -359,17 +364,21 @@ void noMemory() {
         CHECK(s.post("a\t3", store) == 503 && strstr(s.out, why));
         CHECK(s.k.set("course", "1", s.now) && s.has("-1\"") && s.has("\"saved\":true"));
     };
+    CHECK(s.get("a") == "1" && s.get("course") == "-");
     noRoom = true;
     refused("no memory");
+    CHECK(s.get("a") == "1" && s.get("course") == "-");   // nor to look for a key
     CHECK(s.items() == was);   // to read it takes none
     noRoom = false;
     std::vector<char> text(kept::kTextLen);
     f.badRead = true;
     refused("could not be read");
+    CHECK(s.get("a") == "?the list could not be read" && s.get("course") == s.get("a"));   // not "it is not there"
     CHECK(!s.k.text(text.data()));
     f.badRead = false;
     f.mem[kHead + 9] ^= 1;   // a value that is not what was saved
     refused("could not be read");
+    CHECK(s.get("a") == "?the list could not be read" && s.get("course") == s.get("a"));   // not "it is not there"
     CHECK(!s.k.text(text.data()));
     f.mem[kHead + 9] ^= 1;
     s.run(70000);
@@ -477,9 +486,47 @@ void trouble() {
     CHECK(!Station{}.k.begin(nullptr, 1, 2));
 }
 
-}  // namespace
-
 static_assert(sizeof(Kept) < 100, "the list is not held all the time");
+
+// A long list is read in pieces, all of them needed, and right at every length around one.
+void inPieces() {
+    for (const size_t more : {0, 1, 500, 501, 502, 503, 504, 505, 1013, 1014, 1015, 1016, 1017}) {
+        Flash f;
+        Station s;
+        s.begin(f);
+        CHECK(s.post("a\t1" + std::string(more, 'x')) == 200);
+        s.run(8000);
+        CHECK(s.has("\"saved\":true") && s.items()["a"] == "1" + std::string(more, 'x'));
+    }
+    Flash f;
+    Station s;
+    s.begin(f);
+    std::string all;
+    for (int i = 0; i < 6; ++i) all += "k" + std::to_string(i) + "\t" + std::string(1980, (char)('a' + i)) + "\n";
+    CHECK(s.post(all) == 200);
+    s.run(8000);
+    const Items was = s.items();
+    CHECK(s.has("\"saved\":true") && was.size() == 6);
+    std::vector<char> text(kept::kTextLen);
+    f.reads = 0, f.longest = 0;
+    CHECK(s.k.text(text.data()));
+    const int reads = f.reads;
+    CHECK(f.longest <= kept::kPiece && reads == 1 + (6 * 1990 + 511) / 512);
+    for (int i = 0; i < reads; ++i) {
+        f.reads = 0, f.badAt = i;
+        CHECK(!s.k.text(text.data()));
+    }
+    f.badAt = -1, f.reads = 0, f.longest = 0;
+    CHECK(s.get("k5") == was.at("k5") && f.longest <= kept::kPiece);
+    for (int i = 0, all = f.reads; i < all; ++i) {
+        f.reads = 0, f.badAt = i;
+        CHECK(s.get("k5")[0] == '?');
+    }
+    f.badAt = -1;
+    CHECK(s.items() == was);
+}
+
+}  // namespace
 
 int main() {
     requests();
@@ -492,6 +539,7 @@ int main() {
     trouble();
     inFlash();
     noMemory();
+    inPieces();
     CHECK(held == 0);
     printf("test_kept: %d checks, %d failed\n", checks, fails);
     return fails != 0;

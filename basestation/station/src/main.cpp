@@ -1096,14 +1096,13 @@ void setup() {
     applyWifi(millis());
     // The course last: it may only have what all of the above leaves (kLeaveFree).
     static_assert(kept::kValueLen < sizeof answer);
-    int n;
-    bool used;
+    const char* notUsed;
     {
         Shared shared;
-        n = keptItems.get(kCourseKey, answer);
-        used = n >= 0 && courseBoard.restore(answer, n);
+        const int n = keptItems.get(kCourseKey, answer, &notUsed);
+        if (n >= 0 && !courseBoard.restore(answer, n)) notUsed = courseBoard.noRoom() ? "no memory" : "it could not be read";
     }
-    if (n >= 0 && !used) Serial.printf("# the course is not in use: %s\n", courseBoard.noRoom() ? "no memory" : "it could not be read");
+    if (notUsed) Serial.printf("# the course is not in use: %s\n", notUsed);
 }
 
 void loop() {

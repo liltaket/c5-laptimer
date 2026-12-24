@@ -50,6 +50,9 @@ constexpr size_t kMaxBody = 2 * kMax;
 constexpr size_t kKeyLen = 40, kValueLen = 2000;
 constexpr unsigned kItems = 250;
 constexpr size_t kItemHead = 8;
+// Read at once from flash, with the cache off: the bytes of the radio's UART
+// wait meanwhile, and it has room for only a few.
+constexpr size_t kPiece = 512;
 constexpr const char* kOwn[] = {"course"};   // checked and written by the base station: pages read them here
 constexpr uint32_t kCalmMs = 5000;          // a save waits for this long without a change
 constexpr uint32_t kLongestMs = 60000;      // but no longer than this
@@ -80,8 +83,9 @@ public:
                const char* read = "");   // "": it was not said
 
     // For the base station's own code. The value of a key, ended by a 0, and
-    // its length; -1 without it.
-    int get(const char* key, char out[kValueLen + 1]) const;
+    // its length. -1 without it, and with *why where the list could not be
+    // read, so that it may be there; else *why is null. Takes no memory.
+    int get(const char* key, char out[kValueLen + 1], const char** why) const;
     // As a POST of one line, but for the keys only this code writes (kOwn)
     // too. value null or empty: the key goes. Null, or why not.
     const char* set(const char* key, const char* value, uint32_t nowMs);
@@ -102,8 +106,9 @@ private:
     static_assert(sizeof(Head) + kMax <= kCopySize && kMax < 0x10000);
 
     enum class Found { Good, None, Leave };
-    Found check(unsigned copy, Head* h);
+    Found check(unsigned copy, Head* h) const;
     bool read(uint8_t* to) const;
+    bool load(size_t at, void* to, size_t n) const;
     uint8_t* copyWith(size_t more, const char** why) const;
     void keep(uint8_t* items, size_t used, uint32_t nowMs);
     bool save();
