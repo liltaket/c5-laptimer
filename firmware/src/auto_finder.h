@@ -55,13 +55,12 @@ public:
 
     // under: see above. follow false: the usual top stays once it is known.
     void setRules(float under, bool follow) { under_ = under, follow_ = follow; }
-    // A drone that stands near the gate is followed as one (not for Manual's
-    // times): from the first pass on, or with starts all the time. Then its way
-    // past the gate from there counts too.
-    void follow(bool starts) {
-        // At the start signal it stands, for all that is known.
-        if (starts && !starts_) stood_ = true, stand_ = level_;
-        stands_ = true, starts_ = starts;
+    // A round runs: the way past the gate of a drone that takes off near it
+    // counts too (not for Manual's times). At the start signal it stands, for
+    // all that is known.
+    void inRound(bool on) {
+        if (on != round_) stood_ = on, stand_ = level_;
+        round_ = on;
     }
     // The passes' usual top is known: they count from the next one on.
     void know(float top) { settle(top), given_ = top; }
@@ -120,8 +119,8 @@ private:
     bool strongLast_ = false;     // strong_ was the last pass
     bool follow_ = true;
     bool sampled_ = false, high_ = false, learned_ = false;
-    bool stands_ = false, starts_ = false;   // see follow()
-    bool stood_ = false;          // the drone stands there, for all that is known
+    bool round_ = false;          // see inRound()
+    bool stood_ = false;          // the drone stands there, for all that is known: in a round only
     bool small_ = false;          // the hump under way rose by less than kRise
 
     void begin(uint64_t tUs, Shape* shape);

@@ -37,10 +37,6 @@ constexpr uint64_t kLevelUs = 5000000;    // never down: a VTX turned on, not a 
 // kStoodUp over the stand it came from farther away.
 constexpr int kStoodRise = 3 * kDb, kStoodFall = 14 * kDb, kStoodUp = 12 * kDb;
 constexpr uint64_t kStoodUs = 2500000, kOffUs = 60000;
-// While it stands there a later reading is the top when it is lower by less
-// than so much for each second since (4 dB), unless the signal was lower
-// before that: then it is a pass.
-constexpr uint64_t kStoodPerS = 4 * kDb, kAgainUs = 750000;
 // Quick: this much lower kAwayUs and more from the top, before it and after.
 // A receiver that is saturated makes the top flat: it may last so long.
 constexpr int kQuick = 4 * kDb, kFlat = 1 * kDb;
@@ -120,7 +116,7 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
         sampled_ = true;
         last_[0] = last_[1] = wire;
         level_ = low_ = stand_ = wire;
-        stood_ = stands_;
+        stood_ = round_;
         lastUs_ = tUs;
     }
     // The middle of three: a burst in one reading is nothing.
@@ -141,7 +137,7 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
             return false;
         }
         small_ = level_ <= low_ + kRise;
-        if (small_ && (!stood_ || !starts_ || level_ <= low_ + kStoodRise)) return false;
+        if (small_ && (!stood_ || level_ <= low_ + kStoodRise)) return false;
         begin(tUs, shape);
     } else if (small_) {
         if (level_ < low_) low_ = level_;
@@ -160,19 +156,8 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
     if (x > past_[pastAt_]) past_[pastAt_] = x;
     // Far over the top so far: what came before was not near this one.
     if (x > top_ + kNearTop) nearUs_ = longestUs_ = stayUs_ = gapsUs_ = awayUs_ = 0;
-    const bool stood = stood_ && (starts_ || learned_ || count_);
-    const bool again = stood && (small_ || before_ + kQuick > top_) && x <= top_ && tUs - topUs_ > kAgainUs &&
-                       (uint64_t)(top_ - x) * 1000000 < (tUs - topUs_) * kStoodPerS;
-    if (again) {
-        stand_ = x;
-        if (shape) {
-            shape->begin(tUs);
-            shape->push(x, tUs);
-        }
-    } else if (x > stand_ + kStoodUp) {
-        stood_ = false;
-    }
-    if (x > top_ || again) {
+    if (x > stand_ + kStoodUp) stood_ = false;
+    if (x > top_) {
         top_ = x;
         topUs_ = flatUs_ = tUs;
         other_ = other;
@@ -205,14 +190,14 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
     else if (!easedUs_) easedUs_ = tUs;
     const bool quick = top_ - std::max(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs;
     const bool gone = level < top_ - kStoodFall, soon = tUs - topUs_ <= kStoodUs;
-    const bool flew = starts_ && stood_ && gone && soon && overUs_ - highUs_ >= kOffUs;
+    const bool flew = stood_ && gone && soon && overUs_ - highUs_ >= kOffUs;
     // From a stand it is waited for a little longer: whether it flies away.
-    const bool sank = small_ ? gone : belowUs_ && tUs - belowUs_ >= kBelowUs && (!stood || quick || gone || !soon);
+    const bool sank = small_ ? gone : belowUs_ && tUs - belowUs_ >= kBelowUs && (!stood_ || quick || gone || !soon);
     const bool landed = !small_ && easedUs_ && tUs - easedUs_ >= kEasedUs && tUs - topUs_ >= kEasedTopUs;
     const bool steady = tUs - topUs_ >= kLevelUs;
     if (!sank && !landed && !steady) return false;
     high_ = false;
-    stood_ = stands_ && !sank;
+    stood_ = round_ && !sank;
     if (stood_) stand_ = top_;
     if (small_ && !sank) return false;
     low_ = level_;
