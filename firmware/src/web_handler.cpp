@@ -1,6 +1,7 @@
 #include "web_handler.h"
 
 #include "esp_log.h"
+#include "lwip/sockets.h"
 #include "origin.h"
 
 namespace webhandler {
@@ -25,5 +26,14 @@ void add(httpd_handle_t server, const char* uri, httpd_method_t method, esp_err_
     u.handler = method == HTTP_POST ? guarded : handler;
     u.user_ctx = (void*)handler;
     if (httpd_register_uri_handler(server, &u) != ESP_OK) ESP_LOGE("web", "cannot register %s", uri);
+}
+
+esp_err_t end(httpd_req_t* req) {
+    const int fd = httpd_req_to_sockfd(req);
+    const auto atOnce = [fd](int on) { return setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on) == 0; };
+    if (!atOnce(1)) ESP_LOGW("web", "the end of an answer may wait for the browser");
+    const esp_err_t e = httpd_resp_send_chunk(req, nullptr, 0);
+    atOnce(0);   // the next answer's small parts are gathered again
+    return e;
 }
 }  // namespace webhandler
