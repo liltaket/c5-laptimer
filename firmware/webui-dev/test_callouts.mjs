@@ -140,6 +140,7 @@ const LISTEN = `{
   callout = (job, age) => { if (!job.text) CALLED.push(job.name + " " + job.ms); return call(job, age); };
 }`;
 const opened = new AsyncLocalStorage();   // the pages of the test that runs
+const TEST_MS = 5 * 60000;   // a test that has not ended by then has lost an answer: it is named, and the others go on
 // Chrome keeps a finger's events from a tab behind others, for over a minute if need be. A test with a finger has a window for each page.
 async function ownWindow() {
   const {webSocketDebuggerUrl: url} = await fetch(`http://127.0.0.1:${DEBUG}/json/version`).then(r => r.json()), ws = new WebSocket(url); await new Promise(r => ws.onopen = r);
@@ -201,7 +202,7 @@ async function webkitTab(first, finger) {
     size: (width, height) => tab.setViewportSize({width, height}), finger: at => tab.touchscreen.tap(at.x, at.y), close: () => tab.close()};
 }
 async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet"} = {}) {
-  const url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : FIREFOX ? firefoxTab : chromeTab)(SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {js, errors} = tab;
+  const store = opened.getStore(), url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : FIREFOX ? firefoxTab : chromeTab)(SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {errors} = tab, js = code => { store.asked = code; return tab.js(code); };
   await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
   await tab.go(url);
   await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
@@ -1419,7 +1420,7 @@ const TESTS = {
     await set("aside_s=2"); await t.js(`document.querySelector("#mytimers [data-goto=update]").click()`); await until("the update's page", () => t.js(`setPage === "update"`));
     await until("Timer only", () => t.js(`!!document.querySelector("#upbtns [data-act=upget]:enabled, #upbtns [data-act=upstart]:enabled")`)); await t.js(`document.querySelector("#upbtns [data-act=upget], #upbtns [data-act=upstart]").click()`); await until("it is updated", () => t.js("asideUp"), 20000); await until("the claim opens", () => t.js(`!!$("pair")`), 60000); await said("Is this your timer?"); same("the other is in use again", (await pair()).aside, null); await press("blink"); await said("Same on the timer?"); same("no fault", t.errors, []);
     // Nothing is done: it ends by itself.
-    await t.js("closePair()"); await until("over", async () => (await pair()).step === "idle" && t.js("!updating()"), 30000); await set("scene=one&older=1&aside_s=1"); await t.js(`$("toast").textContent = ""`); await press("search"); await press("aside"); await until("said", () => t.js(`/is in use again/.test($("toast").textContent)`)); same("in use", !!(await pair()).id, true); same("no claim now", await t.js(`!!$("pair")`), false);
+    await t.js("closePair()"); await until("over", async () => (await pair()).step === "idle" && t.js("!updating()"), 30000); await set("scene=one&older=1&aside_s=4"); await t.js(`$("toast").textContent = ""`); await press("search"); await press("aside"); await until("said", () => t.js(`/is in use again/.test($("toast").textContent)`)); same("in use", !!(await pair()).id, true); same("no claim now", await t.js(`!!$("pair")`), false);
   },
   async "pairing: an older timer and the dongle updated with one press, and the timer that waited is left alone"() {
     const {t, pair, set, press, said, api} = await tied("asideboth", "one", "find_s=1&older=1", true), its = async () => (await api("/api/ota")).timer; const mine = await its();
@@ -2091,8 +2092,10 @@ try {
   for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
-      try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
-      await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close(); if (opened.getStore().user) await fox.send("browser.removeUserContext", await opened.getStore().user);
+      let late; const limit = new Promise((_, no) => { late = setTimeout(() => no(Error(`No end after ${TEST_MS / 60000} minutes. Asked last: ${opened.getStore().asked}`)), TEST_MS); });
+      try { await Promise.race([test(), limit]); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
+      clearTimeout(late);
+      await Promise.race([sleep(10000), (async () => { await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close(); if (opened.getStore().user) await fox.send("browser.removeUserContext", await opened.getStore().user); })()]);
     });
   }));
 } finally {
