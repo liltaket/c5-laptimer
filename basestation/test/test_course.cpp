@@ -166,9 +166,11 @@ static void noMemory() {
     CHECK(!c.b->restore(b.store.text.data(), b.store.text.size()) && c.b->noRoom());
     SAME(c.api("GET", "/api/course", ""), "{\"ok\":true,\"rev\":1,\"max\":5,\"timers\":[],\"no_room\":true}");
     c.course(two, 400);
-    CHECK(c.b->noRoom());
+    // The page knows it by this: no tag, and the stored one left alone until n=0.
+    CHECK(c.b->noRoom() && c.tag().empty() && !c.store.saves);
     c.store.full = false;
     c.course("n=0");
+    CHECK(c.store.saves == 1 && c.store.text.empty());
     SAME(c.api("GET", "/api/course", ""), "{\"ok\":true,\"rev\":2,\"max\":5,\"timers\":[]}");
 }
 
