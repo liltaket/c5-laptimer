@@ -2733,12 +2733,14 @@ const csvName = d => { const t = pastWhen(d); return `${d.rounds.length ? "race"
 // Those the timer has saved (GET /api/laps: every pass and round, from every start, the newest first) and those this browser
 // kept, as one list: the laps from the timer, the names from here. They are history: never on the board, never called out.
 const PAST_STEP = 6, PAST_APART = 3 * 3600000;   // so many are shown at a time; so long a silence ends a session
-let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false;   // past: {state: "ok", "none" or "broken", saved, recs, more}
+let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false, pastCut = null;   // past: {state: "ok", "none" or "broken", saved, recs, more}; pastCut: {area, at}, cleared here up to that place
 async function getSaved(before) {
   const r = await fetch(`/api/laps${before == null ? "" : `?before=${before}`}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
   if (r.status === 404 || r.status === 400) return null;   // older firmware, or a timer that is lent
   if (!r.ok) throw Error(r.statusText);
-  return r.json();
+  const got = await r.json(), cut = got.saved?.clearing && pastCut?.area === got.saved.area ? pastCut.at : 0;
+  if (cut && got.laps?.some(x => x.at <= cut)) { got.laps = got.laps.filter(x => x.at > cut); got.more = false; }   // the dongle gives them until the timer has heard it
+  return got;
 }
 const pastRests = () => inRound() || flying() || !!ties?.aside;   // not read then
 // Down to the sessions that are shown, a page at a time. What is known already is kept, unless something was missing in it.
@@ -2830,7 +2832,7 @@ function pastItem(d) {
 function drawPast() {
   const el = $("past"); if (!el) return;
   if (!anyPast() && past.state !== "broken" || mode === "race" && roundSel !== "session" && session().rounds.length) return void morph(el, "");   // under a round they would be far from what they are
-  const all = pastOpen ? pastSessions() : [], list = all.slice(0, pastShow), s = past.saved, rests = pastRests(), reads = pastOpen && !rests && past.state !== "none" && past.state !== "broken" && (!past.recs?.length && s?.laps || past.more && all.length < pastShow);
+  const all = pastOpen ? pastSessions() : [], list = all.slice(0, pastShow), s = past.saved, rests = pastRests(), reads = pastOpen && !rests && past.state !== "none" && past.state !== "broken" && (!past.recs?.length && s?.laps && !s.clearing || past.more && all.length < pastShow);
   const notes = [past.state === "broken" && "The laps saved on the timer cannot be read.", s && !s.all && !s.clearing && !direct() && "Not all of the timer's laps are here.", s?.lost > 0 && "Some laps could not be saved on the timer.", rests && past.more && all.length < pastShow && "The rest is read after the round."].filter(Boolean);
   morph(el, `<details class="deep" id="archbox" ${pastOpen ? "open" : ""}><summary>Earlier sessions</summary>${!pastOpen ? "" : `<ul class="arch">${list.map(pastItem).join("")}</ul>${notes.map(x => `<p class="pt-note">${x}</p>`).join("")}
     ${pastAsk ? `<div class="pt-ask" role="alert"><p><b>Clear the laps saved on the timer?</b>${earlier().length ? "The sessions this browser has kept stay." : "They cannot be brought back."}</p><div><button class="btn danger" data-act="pastclear">Clear</button><button class="btn" data-act="pastkeep">Keep</button></div></div>`
@@ -2839,7 +2841,7 @@ function drawPast() {
 async function clearPast() {
   pastAsk = false; const newest = past.saved?.newest; if (newest == null) return drawPast();
   past = {...past, saved: {...past.saved, clearing: true}}; drawPast();
-  try { await api("/api/laps", `clear=${newest}`); past.recs = []; past.more = false; pastSel = ""; } catch (e) { past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
+  try { await api("/api/laps", `clear=${newest}`); pastCut = {area: past.saved.area, at: newest}; past.recs = []; past.more = false; pastSel = ""; } catch (e) { past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
   pastAt = performance.now(); drawPast();
 }
 function newSession() {
