@@ -490,7 +490,6 @@ bool ownUpdate() { return selfFlash::restarting() || selfFlash::mayGoBack(); }
 constexpr uint32_t kSimRestartMs = 250;
 bool simDue = false, simKeep = false, simInto = false;   // simInto: and into the mode
 bool simRoom = false;   // sim_usb.cpp has the memory it needs, if the controller is there
-constexpr char kNoSimRoom[] = "not enough memory for the simulator";
 uint32_t simDueAt = 0;
 const char* simRefused = nullptr;
 
@@ -525,7 +524,7 @@ const char* simChange(const sim::Request& r) {
         simEnds();
         return nullptr;
     case sim::Request::Controller:
-        if (r.keep == simUsb::controller()) return nullptr;
+        if (r.keep == simUsb::controller() && simRoom) return nullptr;   // else stored but not there: again
         if (const char* why = simAgainst(true)) return why;
         simEnds();
         break;
@@ -533,8 +532,7 @@ const char* simChange(const sim::Request& r) {
         if (!simWanted)
             if (const char* why = simAgainst(false)) return why;
         simChoice = r.choice;
-        if (simUsb::controller()) {
-            if (!simRoom) return kNoSimRoom;
+        if (simUsb::controller() && simRoom) {
             goggles::Uid uid;
             simPressedUs = pressedUs;
             simUsb::keep(simChoice);
@@ -545,8 +543,8 @@ const char* simChange(const sim::Request& r) {
         break;
     }
     simDue = true;
-    simKeep = !simUsb::controller();
     simInto = r.what == sim::Request::On;
+    simKeep = simInto || r.keep;
     simDueAt = millis() + kSimRestartMs;
     return nullptr;
 }
@@ -1089,7 +1087,7 @@ void setup() {
     Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
     simRoom = simUsb::begin();
     if (!simRoom) {
-        simRefused = kNoSimRoom;
+        simRefused = "not enough memory for the simulator";
         simUsb::forget();
     } else if (simUsb::controller()) {
         switch (simUsb::howStarted(&simChoice)) {
