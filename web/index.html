@@ -996,7 +996,7 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 @container (max-width:600px){.pgrid[data-n="1"] .tile:has(.legs:not(:empty)){grid-template-areas:"head" "main" "pace" "legs" "foot" "laps"}}
 #splits:not(:empty){margin-bottom:18px} .sph{margin:0;padding:30px 0 14px;font-size:24px;letter-spacing:-.02em} .stretches{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px} .stretches .card{margin:0} .stretches h2{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0;padding:14px 18px 12px;font-size:15px;font-weight:600} .stretches h2 small{flex:none;font-size:13px;font-weight:400;color:var(--ink-3)} .stretches p{margin:0;padding:12px 18px 14px;color:var(--ink-3);font-size:14px;box-shadow:0 -1px 0 var(--line-2)}
 .stretches ol{list-style:none;margin:0;padding:0} .stretches li{display:grid;grid-template-columns:14px auto minmax(0,1fr) auto;gap:10px;align-items:center;min-height:46px;padding:0 18px;box-shadow:0 -1px 0 var(--line-2)} .stretches li > .t:not(.chip,strong){color:var(--ink-3);font-size:13.5px} .stretches li > b{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .stretches li > strong{min-width:76px;text-align:right;font-size:16px;font-weight:600;color:var(--ink)} .stretches li > strong.fast{color:var(--fast)}
-.leglist{list-style:none;margin:0 0 14px;padding:0} .leglist li{display:grid;grid-template-columns:minmax(0,1fr) auto 64px;gap:14px;align-items:center;min-height:40px;border-bottom:1px solid var(--line-2);font-size:14.5px} .leglist li span{color:var(--ink-2)} .leglist li span:last-child{grid-column:2/-1;color:var(--ink-3)} .leglist b{text-align:right;font-weight:600}
+.leglist{list-style:none;margin:0 0 14px;padding:0} .leglist li{display:grid;grid-template-columns:minmax(0,1fr) auto 64px;gap:14px;align-items:center;min-height:40px;border-bottom:1px solid var(--line-2);font-size:14.5px} .leglist li span{color:var(--ink-2)} .leglist b{text-align:right;font-weight:600}
 .lapl li.legline{display:flex;flex-wrap:wrap;gap:2px 18px;height:auto;padding:0 0 9px;margin-top:-4px;font-size:13px;color:var(--ink-3)} .lapl li:has(+ .legline){border-bottom:0} .legline b{color:var(--ink-2);font-weight:500}
 /* phones: the status panel under the top bar, sticky things under it, the toast above the bottom bar */
 @media (max-width:720px){
@@ -5385,6 +5385,7 @@ function askTies() {
     const from = tiesAt = performance.now(), was = ties;
     try {
       ties = await api("/api/pair"); tiesOut = false; tiesHeard = performance.now(); if (ties.row_ms) rowHeard((tiesHeard - from) / 2);
+      if (course === null && view === "settings") askCourse();   // it could not be read, or a change to it did not arrive
       if (was && !direct() && ties.id !== was.id) otherTimer(!!was.aside);
       if (was?.aside && !ties.aside) asideOver(was.aside.id);
       if (was && direct() && ties.made > was.made) { toast(ties.lent ? `Lent to ${lentTo(ties)}` : `Paired with ${ties.owner ? `${ties.owner}'s dongle` : "the dongle"}`); tieSure = null; }
@@ -5898,7 +5899,7 @@ function drawTvOne(box, r, race) {
 // ---------- a course of several timers (beta) ----------
 // The lap timer and up to four more, in the order they are flown past. The dongle works out each lap's stretches and speeds
 // (basestation/common/course_board.h). It knows seats, not people: whose a lap was, and so the boards, is made here.
-let course = null, courseBusy = false;   // what /api/course said; null: not asked yet, false: none (older firmware, or the timer's own page)
+let course = null, courseBusy = false, courseOut = 0, courseTurn = 0;   // courseOut: changes on their way; courseTurn: another after each. course: what /api/course said; null: not asked yet, false: none (older firmware, or the timer's own page)
 let splits = {next: 0, laps: new Map()}, splitTag = null, splitsBusy = false, outTold = "", stretchBest = [];   // laps by seat:start; outTold: the passes taken out here, as the dongle knows them
 const onCourse = () => course?.timers?.length > 1;
 const placeName = (t, i) => t.name || (tieOf(t.id) ? tieName(tieOf(t.id)) : i ? "Another timer" : "The timer");
@@ -5906,8 +5907,13 @@ const placeAt = i => { const T = course.timers; i %= T.length; return placeName(
 async function askCourse() {
   if (courseBusy || direct()) return;
   courseBusy = true;
-  try { course = await api("/api/course"); } catch (e) { if (!unheard(e)) course = false; }
+  await readCourse().catch(e => { if (!unheard(e)) course = false; });
   courseBusy = false; drawCourse();
+}
+// An answer from before a change, or between two, would put back what was just written over.
+async function readCourse() {
+  const turn = courseTurn, a = await api("/api/course");
+  if (turn === courseTurn && !courseOut) course = a;
 }
 // On every answer: tag is another when a lap is new or has changed, and null without a course.
 async function syncSplits(tag) {
@@ -5920,7 +5926,7 @@ async function syncSplits(tag) {
     for (let more = true; more;) {
       const a = await api(`/api/splits?since=${splits.next}`), other = a.run !== splits.run || a.boot !== splits.boot;
       if (other || a.course !== splits.course) { const from0 = !splits.next; splits = {run: a.run, boot: a.boot, course: a.course, next: 0, laps: new Map()}; if (other) outTold = ""; if (!from0) continue; }
-      if (course?.rev !== a.course || course.timers.some(t => t.heard == null)) { course = await api("/api/course"); drawCourse(); }
+      if (course?.rev !== a.course || !course.timers.length || course.timers.some(t => t.heard == null)) { await readCourse(); drawCourse(); }
       for (const l of a.laps) if (l.gone) splits.laps.delete(passId({seat: l.seat, ms: l.start})); else splits.laps.set(passId({seat: l.seat, ms: l.start}), l);
       splits.next = a.next; more = a.more;
     }
@@ -5931,20 +5937,23 @@ async function syncSplits(tag) {
 }
 const splitOf = (seat, end) => onCourse() ? [...splits.laps.values()].find(l => l.seat === seat && l.end === end) : null;
 const perHour = mps => Math.round(mps * (prefs.mph ? 2.23694 : 3.6)), hourly = () => prefs.mph ? "mph" : "km/h", speed = leg => leg.mps_sure ? `${perHour(leg.mps)}<i> ± ${Math.max(1, perHour(leg.mps_err))}</i> ${hourly()}` : leg.mps && expert() ? `~${perHour(leg.mps)} ${hourly()}` : "";
-const legTime = leg => `${leg.sure ? "" : "~"}${sec(leg.ms)}`;
+const legTime = leg => `${leg.sure ? "" : "~"}${sec1(leg.ms)}`;   // in tenths: two timers do not agree on more
+const speedOver = (leg, i) => speed(leg) && `${speed(leg)} over ${course.timers[i].m} m`;   // a speed is never told without its length
 function legWhy(leg, i) {
   const T = course.timers, late = [i + 1, i].map(k => k % T.length).find(k => k && T[k].heard == null) ?? ((i + 1) % T.length || i);
-  return {flying: "", waiting: `Waiting for ${placeName(T[late], late)}`, none: "Not seen", several: "Seen more than once", order: "Flown in another order", start: "From the start tone"}[leg.why] ?? "";
+  return {flying: "", waiting: `${placeName(T[late], late)} is not heard yet`, none: "Not seen", several: "Seen more than once", order: "Flown in another order", start: "From the start tone"}[leg.why] ?? "";
 }
-const legList = l => l ? `<ul class="leglist">${l.legs.map((g, i) => `<li><span>${esc(placeAt(i))} to ${esc(placeAt(i + 1))}</span>${g.ms ? `<span class="t">${speed(g)}</span><b class="t">${legTime(g)}</b>` : `<span>${esc(legWhy(g, i))}</span>`}</li>`).join("")}</ul>` : "";
-const legLine = l => l ? `<li class="legline">${l.legs.map((g, i) => `<span>To ${esc(placeAt(i + 1))} <b class="t">${g.ms ? legTime(g) : "–"}</b>${g.ms && speed(g) ? ` <span class="t">${speed(g)}</span>` : ""}</span>`).join("")}</li>` : "";
+const legList = l => l ? `<ul class="leglist">${l.legs.map((g, i) => `<li><span>${esc(placeAt(i))} to ${esc(placeAt(i + 1))}</span><span class="t">${g.ms ? speedOver(g, i) : esc(legWhy(g, i))}</span><b class="t">${g.ms ? legTime(g) : "–"}</b></li>`).join("")}</ul>` : "";
+const legLine = l => l ? `<li class="legline">${l.legs.map((g, i) => `<span>To ${esc(placeAt(i + 1))} <b class="t">${g.ms ? legTime(g) : "–"}</b>${g.ms && speed(g) ? ` <span class="t">${speedOver(g, i)}</span>` : ""}</span>`).join("")}</li>` : "";
 // The lap being flown as far as it has come, and paler what the lap before it had.
 function tileLegs(r) {
   if (!onCourse() || !r.at.length) return "";
-  const at = r.at.at(-1), now = r.cur != null && splits.laps.get(passId(at)), was = splitOf(at.seat, at.ms) || !now && r.at.length > 1 && splitOf(at.seat, r.at.at(-2).ms);   // a pass is here a moment before its lap is read
+  // A pass is here a moment before its lap is read: until then this stands as it did before the pass.
+  const lapAt = p => splits.laps.get(passId(p)), pass = r.at.at(-1), at = r.at.length > 1 && !lapAt(pass) && !splitOf(pass.seat, pass.ms) ? r.at.at(-2) : pass;
+  const now = r.cur != null && lapAt(at), was = splitOf(at.seat, at.ms), auto = st?.detect?.mode === "auto";
   return course.timers.map((_, i) => {
     const a = now && now.legs[i], g = a?.ms ? a : was && was.legs[i], best = g?.ms && g.ms === stretchBest[i];
-    return `<span class="${g && g === a || !now ? "" : "was"}"><small>To ${esc(placeAt(i + 1))}</small><b class="t ${best ? "fast" : ""}">${g?.ms ? speed(g) || legTime(g) : "–"}</b>${g?.ms && speed(g) ? `<em class="t">${legTime(g)}</em>` : ""}</span>`;
+    return `<span class="${g && g === a || !now ? "" : "was"}"><small>To ${esc(placeAt(i + 1))}${auto && course.timers[i].m ? `, ${course.timers[i].m} m` : ""}</small><b class="t ${best ? "fast" : ""}">${g?.ms ? speed(g) || legTime(g) : "–"}</b>${g?.ms && speed(g) ? `<em class="t">${legTime(g)}</em>` : ""}</span>`;
   }).join("");
 }
 // In Practice this session's laps, in a race those of the round or the session shown.
@@ -5975,7 +5984,7 @@ function drawSplits() {
     const deaf = [i, (i + 1) % T.length].find(k => k && T[k].heard == null);
     return `<section class="card"><h2><span>${esc(placeAt(i))} to ${esc(placeAt(i + 1))}</span>${T[i].m ? `<small class="t">${T[i].m} m</small>` : ""}</h2>${rows.length ? `<ol>${rows.map(({l, top, ms}, k) => {
       const id = /^s\d$/.test(l.key) ? "" : l.key;
-      return `<li style="${hue(l.seat)}"><span class="t">${k + 1}</span>${chip(l.seat, l.mhz)}<b>${showName({id, name: nameOf(id) || label(l.mhz), mhz: l.mhz})}</b><strong class="t ${k ? "" : "fast"}">${fast ? speed(top) : sec(ms)}</strong></li>`; }).join("")}</ol>` : `<p>${deaf ? `Waiting for ${esc(placeName(T[deaf], deaf))}` : "No times yet"}</p>`}${why ? `<p>${why}</p>` : ""}</section>`; }).join("")}</div>`);
+      return `<li style="${hue(l.seat)}"><span class="t">${k + 1}</span>${chip(l.seat, l.mhz)}<b>${showName({id, name: nameOf(id) || label(l.mhz), mhz: l.mhz})}</b><strong class="t ${k ? "" : "fast"}">${fast ? speed(top) : sec1(ms)}</strong></li>`; }).join("")}</ol>` : `<p>${deaf ? `${esc(placeName(T[deaf], deaf))} is not heard` : "No times yet"}</p>`}${why ? `<p>${why}</p>` : ""}</section>`; }).join("")}</div>`);
 }
 // The course itself, under the timers in Settings, for whoever has more than one.
 const UPARR = setIcon(`<path d="M12 19V5M6 11l6-6 6 6"/>`);
@@ -5983,7 +5992,7 @@ function drawCourse() {
   const el = $("s-course"); if (!el) return;
   const T = course?.timers || [], held = ties?.timers || [], off = inRound() || updating() || flying() ? "disabled" : "", use = inUse(), auto = st?.detect?.mode === "auto";
   el.hidden = !!tieSub || !T.length && held.length < 2 || !course; if (el.hidden) return morph(el, "");
-  const place = (t, i) => `<div class="crt"><i></i><span class="inp"><input data-cplace="${i}" value="${esc(t.name)}" placeholder="${esc(placeName({id: t.id}, i))}" aria-label="Name of place ${i + 1}" maxlength="20" autocomplete="off" spellcheck="false" enterkeyhint="done" ${off}></span><small>${i && t.heard == null ? "Not heard yet" : ""}</small><span class="r">${i > 1 ? `<button type="button" class="x" data-course="up" data-at="${i}" aria-label="Move ${esc(placeName(t, i))} up" ${off}>${UPARR}</button>` : ""}${i ? `<button type="button" class="x" data-course="less" data-at="${i}" aria-label="Take ${esc(placeName(t, i))} out" ${off}>✕</button>` : ""}</span></div>
+  const place = (t, i) => `<div class="crt"><i></i><span class="inp"><input data-cplace="${i}" value="${esc(t.name)}" placeholder="${esc(placeName({id: t.id}, i))}" aria-label="Name of place ${i + 1}" maxlength="20" autocomplete="off" spellcheck="false" enterkeyhint="done" ${off}></span><small>${i && t.heard == null ? "Not heard" : ""}</small><span class="r">${i > 1 ? `<button type="button" class="x" data-course="up" data-at="${i}" aria-label="Move ${esc(placeName(t, i))} up" ${off}>${UPARR}</button>` : ""}${i ? `<button type="button" class="x" data-course="less" data-at="${i}" aria-label="Take ${esc(placeName(t, i))} out" ${off}>✕</button>` : ""}</span></div>
     <div class="crl"><i></i><span class="inp"><input data-cfar="${i}" value="${t.m ?? ""}" placeholder="Length" aria-label="Length from ${esc(placeName(t, i))} to ${esc(placeAt(i + 1))}, in metres" inputmode="decimal" maxlength="7" autocomplete="off" enterkeyhint="done" ${off}><em>m</em></span><small>${!t.m || !auto ? "" : t.m < 25 ? "Too short for a speed" : t.m < 50 ? "50 m or more for the board" : ""}</small></div>`;
   morph(el, `<h2>Course<span class="beta">Beta</span></h2><p>The time from each timer to the next, on every lap. With a length also the speed.</p>
     ${T.length ? `${use && T[0].id && T[0].id !== use.id ? `<div class="card"><div class="sure"><p><b>The course starts at ${esc(placeAt(0))}</b>${esc(tieName(use))} is in use, so no stretches are timed.</p><div><button type="button" class="btn dark" data-course="turn" ${off}>Start at ${esc(tieName(use))}</button></div></div></div>` : ""}
@@ -5995,10 +6004,13 @@ const placeText = s => { s = tieText(s); while (new TextEncoder().encode(s).leng
 const courseForm = T => [`n=${T.length}`, ...T.flatMap((t, i) => [["id", t.id], ["name", t.name], ["m", t.m]].filter(([, v]) => v).map(([k, v]) => `${k}${i}=${v}`))].join("&");   // as it is: nothing there unescapes it
 // Two fields changed at once go one after the other, and the second knows of the first.
 let courseSent = Promise.resolve();
-const sendCourse = what => courseSent = courseSent.then(() => postCourse(what));
+const sendCourse = what => { courseOut++; courseTurn++; return courseSent = courseSent.then(() => postCourse(what)); };
 async function postCourse(what) {
-  try { await api("/api/course", what, AbortSignal.timeout(LOST_MS)); } catch (e) { toast(unheard(e) ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
-  await askCourse();
+  let sent = true;
+  try { await api("/api/course", what, AbortSignal.timeout(LOST_MS)); } catch (e) { sent = false; toast(unheard(e) ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
+  courseTurn++; if (--courseOut) return;   // the next one holds this change too, and reads for both
+  try { await readCourse(); } catch (e) { if (!unheard(e)) course = false; else if (!sent) course = null; }   // not saved, so not shown: asked for again
+  drawCourse();
 }
 function courseDo(what, i) {
   const T = course.timers.map(({id, name, m}) => ({id, name, m})), use = inUse(), held = ties.timers, add = t => ({id: t.id, name: "", m: null});
