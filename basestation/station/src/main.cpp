@@ -433,6 +433,21 @@ bool nextForGoggles(uint32_t round, goggles::Uid* to, uint8_t* data, size_t* n) 
     return goggleLaps.next(millis(), round, to, data, n);
 }
 
+// The largest piece of free memory now, and the bytes of each task's stack
+// that have never been used. Only when asked for: FreeRTOS reads them all in
+// one go, and the rest waits meanwhile.
+size_t taskStacks(char* out, size_t cap) {
+    const UBaseType_t room = uxTaskGetNumberOfTasks() + 2;   // one may start meanwhile
+    const std::unique_ptr<TaskStatus_t[]> tasks(new (std::nothrow) TaskStatus_t[room]);
+    const UBaseType_t count = tasks ? uxTaskGetSystemState(tasks.get(), room, nullptr) : 0;
+    const unsigned long largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    if (!count) return snprintf(out, cap, ",\"heap_largest\":%lu,\"stacks\":null", largest);
+    size_t n = snprintf(out, cap, ",\"heap_largest\":%lu,\"stacks\":{", largest);
+    for (UBaseType_t i = 0; i < count; ++i)
+        n += snprintf(out + n, cap - n, "%s\"%s\":%lu", i ? "," : "", tasks[i].pcTaskName, (unsigned long)tasks[i].usStackHighWaterMark);
+    return n + snprintf(out + n, cap - n, "}");
+}
+
 // /api/station: GET the state, POST wifi=auto|on|off.
 int stationApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
     if (!strcmp(method, "POST")) {
@@ -461,6 +476,8 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
                      (unsigned long)(haveStore ? package.capacity() : 0), simWanted ? "true" : "false");
     // The rest has its room: an answer is many times as long.
     n += lastStart::describe(millis(), out + n, cap - n);
+    char stacks[4];
+    if (base::formText(form, "stacks", stacks, sizeof stacks)) n += taskStacks(out + n, cap - n);
     *len = n + snprintf(out + n, cap - n, "}");
     return 200;
 }

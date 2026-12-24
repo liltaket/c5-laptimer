@@ -199,7 +199,11 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   and where it last crashed, if it has; its `fault` is what both cores were
   doing at the last crash or watchdog restart, kept without power too. Its `unused_called` is empty, or names
   what was called of the library parts the image leaves out
-  (`station/src/unused_parts.cpp`): worth a bug report.
+  (`station/src/unused_parts.cpp`): worth a bug report. Its `heap_low` is the
+  least memory there has been free since the start. `GET /api/station?stacks=1`
+  also has `heap_largest`, the largest piece of memory free now, and
+  `stacks`: how many bytes of each task's stack have never been used.
+  Not to be asked for all the time: everything else waits while they are read.
 - **In LiveTime or another LapRF program:** the base station answers as a
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the
