@@ -20,9 +20,9 @@ import net from "node:net";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
-// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 240 from 20000 + n * 240.
-const OWN = await (async () => { for (let i = 0; i < 50; i++) { const n = (process.pid + i) % 50; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("50 runs at once"); })();
-const DIR = import.meta.dirname, PORT = 20000 + OWN * 240, MOCK = PORT + 119, DEBUG = PORT + 238;   // room for 119 mocks, all below the ports the system hands out
+// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 300 from 20000 + n * 300.
+const OWN = await (async () => { for (let i = 0; i < 40; i++) { const n = (process.pid + i) % 40; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("40 runs at once"); })();
+const DIR = import.meta.dirname, PORT = 20000 + OWN * 300, MOCK = PORT + 149, DEBUG = PORT + 298;   // room for 149 mocks, all below the ports the system hands out
 const SAFARI = process.env.BROWSER === "webkit", FIREFOX = process.env.BROWSER === "firefox";
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
