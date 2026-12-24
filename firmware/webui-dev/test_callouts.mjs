@@ -172,7 +172,7 @@ async function chromeTab(first, finger) {
     close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
 }
 // Firefox, through WebDriver BiDi: one connection for all windows.
-const fox = {id: 0, waiting: new Map(), errors: new Map(), send: (method, params = {}) => new Promise((r, no) => { fox.waiting.set(++fox.id, [r, no, params.context || params.target?.context]); fox.ws.send(JSON.stringify({id: fox.id, method, params})); })};
+const fox = {id: 0, waiting: new Map(), errors: new Map(), send: (method, params = {}) => new Promise((r, no) => { fox.waiting.set(++fox.id, [r, no, params.context || params.target?.context, opened.getStore(), method]); fox.ws.send(JSON.stringify({id: fox.id, method, params})); })};
 async function foxStart() {
   fox.ws = await until("Firefox", () => new Promise((r, no) => { const ws = new WebSocket(`ws://127.0.0.1:${DEBUG + 1}/session`); ws.onopen = () => r(ws); ws.onerror = () => no(Error("does not listen")); }), 40000);
   fox.ws.onmessage = ({data}) => {
@@ -182,8 +182,9 @@ async function foxStart() {
   };
   await fox.send("session.new", {capabilities: {}}); await fox.send("session.subscribe", {events: ["log.entryAdded"]});
 }
+// A tab opens behind the others: Firefox may never answer for one in front when another takes its place meanwhile.
 async function firefoxTab(first) {
-  const {userContext} = await (opened.getStore().user ??= fox.send("browser.createUserContext")), {context} = await fox.send("browsingContext.create", {type: "tab", userContext}), errors = []; fox.errors.set(context, errors);
+  const {userContext} = await (opened.getStore().user ??= fox.send("browser.createUserContext")), {context} = await fox.send("browsingContext.create", {type: "tab", background: true, userContext}), errors = []; fox.errors.set(context, errors);
   const size = (width, height) => fox.send("browsingContext.setViewport", {context, viewport: {width, height}}), at = (x, y) => ({type: "pointerMove", x: Math.round(x), y: Math.round(y)}), act = (pointerType, ...actions) => fox.send("input.performActions", {context, actions: [{type: "pointer", id: pointerType, parameters: {pointerType}, actions}]});
   await size(1300, 900); await fox.send("script.addPreloadScript", {functionDeclaration: `() => {${first}}`, contexts: [context]});
   return {errors, go: url => fox.send("browsingContext.navigate", {context, url, wait: "none"}), size,
@@ -2164,7 +2165,7 @@ try {
   for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
-      let late; const limit = new Promise((_, no) => { late = setTimeout(() => no(Error(`No end after ${TEST_MS / 60000} minutes. Asked last: ${opened.getStore().asked}`)), TEST_MS); });
+      let late; const limit = new Promise((_, no) => { late = setTimeout(() => no(Error(`No end after ${TEST_MS / 60000} minutes. Asked last: ${opened.getStore().asked}${FIREFOX ? `. Not answered by Firefox: ${[...fox.waiting.values()].filter(x => x[3] === opened.getStore()).map(x => x[4]).join() || "nothing"}` : ""}`)), TEST_MS); });
       try { await Promise.race([test(), limit]); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
       clearTimeout(late);
       await Promise.race([sleep(10000), (async () => { await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close(); if (opened.getStore().user) await fox.send("browser.removeUserContext", await opened.getStore().user); })()]);
