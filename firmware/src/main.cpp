@@ -17,6 +17,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/uart_ll.h"
 #include "lora.h"
 #include "meter.h"
 #include "mode_log.h"
@@ -154,6 +155,10 @@ extern "C" void app_main(void) {
     // board is reachable (status, log, update) even if the radio fails.
     c5lt::safePins();
     leds::dark();
+    // The ROM waits for ever for UART0's clock after a reset that is not an
+    // esp_restart(), such as the brownout detector's, and does not turn it on.
+    // ESP-IDF turns it off at power-on, as no console uses UART0.
+    uart_ll_sclk_enable(&UART0);
     c5lt::logBegin();
     auto heap = [](const char* step) {
         ESP_LOGW("boot", "%s: free %u, largest %u", step, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
