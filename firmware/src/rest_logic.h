@@ -8,7 +8,8 @@
 // once. While it rests, the scan looks at every seat a few times a second
 // and wakes on a signal kWakeOverRssi above the seat's noise, or near its
 // pass threshold: a video transmitter turned on wakes it long before the
-// drone reaches the gate.
+// drone reaches the gate. While it listens for who flies, one on a channel that
+// no seat has wakes it too (who_flies.h).
 #pragma once
 
 #include <stdint.h>

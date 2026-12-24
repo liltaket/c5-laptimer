@@ -163,34 +163,130 @@ void pauses() {
     CHECK(!a.view().count);
 }
 
-// Whoever flies keeps the timer awake; what only lies there does not.
-void stirs() {
-    for (double db : {14.0, 25.0, 45.0}) {
+// Whoever is near keeps the timer awake; one far off that is only just heard,
+// and Wi-Fi, do not.
+void keepsAwake() {
+    for (double db : {20.0, 30.0, 45.0}) {
         Air a((uint64_t)db);
-        a.drones.push_back(still(5769, false, db, 2, 1200, a.r));
-        a.run(30);
-        CHECK(a.on(5769) && a.watch.stirred());
-        unsigned n = 0;
-        while (a.s < 1200) a.run(a.s + 1), n += a.watch.stirred();
-        printf("  lies still at %.0f dB for 20 minutes: moved %u times\n", db, n);
-        CHECK(!n);
+        a.drones.push_back(still(5769, false, db, 2, 60, a.r));
+        a.run(2);
+        CHECK(!a.watch.near());
+        a.run(12);
+        CHECK(a.on(5769));
+        while (a.s < 50) {
+            a.watch.near();
+            a.run(a.s + 5);
+            CHECK(a.watch.near());
+        }
+        a.run(63), a.watch.near();
+        a.run(75);
+        CHECK(a.on(5769) && !a.watch.near());
     }
+    Air far(1);
+    far.drones.push_back(still(5880, false, 25, 2, 10, far.r));
+    far.drones.push_back(still(5880, false, 7, 10, 90, far.r));
+    far.run(11), far.watch.near();
+    far.run(80);
+    CHECK(far.on(5880) && !far.watch.near());
+    Air wifi(2);
+    wifi.wifi.push_back({5775, 80, 0.5, 30, 2.0});
+    wifi.run(60);
+    CHECK(!wifi.watch.near());
     double longest = 0;
     for (uint64_t seed = 1; seed <= 12; ++seed) {
         Air a(seed);
         flights::Options o;
         o.laps = 10;
-        a.drones.push_back({5880, false, flights::fly(a.r, o, 1, a.r.in(25, 45)).db, 0});
+        a.drones.push_back({5880, false, flights::fly(a.r, o, 1, a.r.in(28, 48)).db, 0});
         const double end = a.drones[0].db.size() / 1e3 - 3;
         a.run(12);
         for (double last = a.s; a.s < end;) {
             a.run(a.s + 1);
-            if (a.watch.stirred() || !a.on(5880)) last = a.s;   // too weak to be on the list
+            if (a.watch.near()) last = a.s;
             longest = std::max(longest, a.s - last);
         }
     }
-    printf("  flying: at most %.0f s between two\n", longest);
-    CHECK(longest < 60);
+    printf("  flying: at most %.0f s without keeping it awake\n", longest);
+    CHECK(longest < 240);
+}
+
+// At rest, as rest.cpp looks: when it wakes, or -1. reads: how many it took.
+double wakes(Air& a, double toS, unsigned looksPerS, long* reads = nullptr) {
+    for (; a.s < toS; a.s += 1.0 / looksPerS) {
+        const double from = a.s;
+        for (unsigned n = who::Watch::glances(looksPerS); n; --n) {
+            who::Watch::Glance g;
+            do {
+                a.s += 137e-6;
+                if (reads) ++*reads;
+                g = a.watch.glance(a.read(a.watch.glanceAt()), (uint64_t)(a.s * 1e6));
+            } while (g == who::Watch::Glance::Again);
+            if (g == who::Watch::Glance::Here) return a.s;
+        }
+        a.s = from;
+    }
+    return -1;
+}
+
+void atRest() {
+    // On any channel, new or while it rested before it had listened at all.
+    for (unsigned looks : {1u, 2u, 4u, 8u}) {
+        std::vector<double> took;
+        for (unsigned i = 0; i < find::kChannels; ++i)
+            for (bool wide : {false, true})
+                for (double db : {22.0, 30.0, 45.0}) {
+                    Air a(i + 1);
+                    a.drones.push_back(still(find::channelAt(i), wide, db, 12, 40, a.r));
+                    const double s = wakes(a, 40, looks);
+                    CHECK(s > 12);
+                    if (s > 12) took.push_back(s - 12);
+                }
+        std::sort(took.begin(), took.end());
+        printf("  at rest, %u looks a second, %u readings each: wakes after %.1f s, 99 of 100 %.1f, at most %.1f\n", looks,
+               who::Watch::glances(looks), took[took.size() / 2], took[took.size() * 99 / 100], took.back());
+        CHECK(took.back() < 10);
+    }
+    // While they fly past.
+    std::vector<double> took;
+    unsigned never = 0;
+    for (uint64_t seed = 1; seed <= 100; ++seed) {
+        Air a(seed);
+        flights::Options o;
+        o.laps = 5;
+        a.drones.push_back({5880, false, flights::fly(a.r, o, 20, a.r.in(28, 48)).db, 20});
+        wakes(a, 9, 4);   // the quiet levels
+        const double s = wakes(a, a.drones[0].db.size() / 1e3, 4);
+        if (s < 0) ++never;
+        else took.push_back(s);
+    }
+    printf("  one that flies: %u of 100 never\n", never);
+    CHECK(never <= 8);
+    // Nor by one far off, or by Wi-Fi.
+    Air far(3);
+    far.drones.push_back(still(5880, false, 5, 0, 900, far.r));
+    CHECK(wakes(far, 900, 4) < 0);
+    for (double share : {0.0, 0.1, 0.3, 0.5, 0.7, 0.9}) {
+        unsigned woke = 0;
+        long reads = 0;
+        for (double packetMs : {0.5, 3.0})
+            for (double db : {18.0, 35.0}) {
+                Air a((uint64_t)(100 * share + db));
+                if (share) a.wifi.push_back({5775, 80, share, db, packetMs});
+                while (wakes(a, 900, 4, &reads) > 0) ++woke;
+            }
+        printf("  at rest, Wi-Fi %.0f %% of the time: woke %u times in an hour, %.1f ms of readings a second\n", 100 * share, woke,
+               reads * 0.137 / 3600);
+        CHECK(!woke);
+    }
+    // Straight on from listening, and back again.
+    Air a(5);
+    a.drones.push_back(still(5880, false, 30, 20, 60, a.r));
+    a.run(10);
+    CHECK(wakes(a, 19, 4) < 0);
+    const double s = wakes(a, 40, 4);
+    CHECK(s > 20 && s < 26);
+    a.run(s + 5);
+    CHECK(a.on(5880) && a.watch.near());
 }
 
 // Strong beside the timer: nobody on the channels around it.
@@ -289,7 +385,8 @@ int main() {
     everyChannel();
     comesAndGoes();
     pauses();
-    stirs();
+    keepsAwake();
+    atRest();
     neighbours();
     wifi();
     eightFly();

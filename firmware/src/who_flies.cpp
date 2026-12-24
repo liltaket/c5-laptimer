@@ -31,7 +31,9 @@ void Watch::start(uint64_t nowUs) {
     ++changes_;
     count_ = at_ = sweeps_ = 0;
     sinceUs_ = readUs_ = nowUs;
-    stirred_ = false;
+    near_ = known_ = false;
+    glanceAt_ = low_ = 0;
+    stayUs_ = 0;
 }
 
 void Watch::stop() {
@@ -66,11 +68,39 @@ void Watch::push(uint16_t mhz, float db, uint64_t nowUs) {
     sinceUs_ = nowUs;
 }
 
-void Watch::look(uint64_t nowUs) {
+Watch::Glance Watch::glance(float db, uint64_t nowUs) {
+    if (!on_) return Glance::No;
+    const bool read = !isnan(db);
+    if (stayUs_) {
+        low_ += !read || db < letGoDb_;
+        if (low_ < kStayLow && nowUs - stayUs_ < kStayUs) return Glance::Again;
+        stayUs_ = 0;
+        if (low_ < kStayLow) return Glance::Here;
+    } else {
+        if (read) mean_[glanceAt_] = db;
+        const float quiet = known_ ? this->quiet() : INFINITY;
+        if (read && db >= quiet + kWakeDb) {
+            stayUs_ = nowUs;
+            low_ = 0;
+            letGoDb_ = quiet + kSteadyDb;
+            return Glance::Again;
+        }
+    }
+    if (++glanceAt_ == kChannels) glanceAt_ = 0, known_ = true;
+    return Glance::No;
+}
+
+float Watch::quiet() const {
     float order[kChannels];
-    for (unsigned i = 0; i < kChannels; ++i) order[i] = mean_[i] = levels_[i].sum / sweeps_;
+    std::copy(mean_, mean_ + kChannels, order);
     std::nth_element(order, order + kQuiet - 1, order + kChannels);
-    const float quiet = order[kQuiet - 1];
+    return order[kQuiet - 1];
+}
+
+void Watch::look(uint64_t nowUs) {
+    for (unsigned i = 0; i < kChannels; ++i) mean_[i] = levels_[i].sum / sweeps_;
+    known_ = true;
+    const float quiet = this->quiet();
 
     for (unsigned i = 0; i < count_; ++i) {
         // On its own channel or the nearest one.
@@ -80,7 +110,6 @@ void Watch::look(uint64_t nowUs) {
         Heard& h = heard_[i];
         if (h.looks < kSureLooks) continue;
         const uint8_t db = (uint8_t)std::max(0.f, std::min(255.f, roundf(best - quiet)));
-        if (abs(db - h.mark) >= kStirDb) h.mark = db, stirred_ = true;
         if (best < quiet + kStillDb) continue;
         h.lastUs = nowUs;
         h.pausedUs = pausedUs_;
@@ -166,15 +195,16 @@ void Watch::heard(uint16_t mhz, uint8_t db, uint64_t nowUs) {
         if (h.looks < kSureLooks) {
             if (h.lastUs == nowUs) return;   // seen in this look
             h.mhz = mhz;
-            if (++h.looks == kSureLooks) ++changes_, h.mark = db, stirred_ = true;
+            changes_ += ++h.looks == kSureLooks;
         }
+        near_ |= h.looks == kSureLooks && db >= kNearDb;
         h.db = db;
         h.lastUs = nowUs;
         h.pausedUs = pausedUs_;
         return;
     }
     if (count_ == kMost) return;
-    heard_[count_++] = {mhz, db, 1, db, nowUs, nowUs - kLookUs, pausedUs_};
+    heard_[count_++] = {mhz, db, 1, nowUs, nowUs - kLookUs, pausedUs_};
 }
 
 View Watch::view(uint64_t nowUs) const {

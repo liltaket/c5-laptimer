@@ -11,7 +11,7 @@
 //    since 1970 or null, from: whose time that is or null,
 //    mode: "awake", "rest", "cable", "off" or "unknown",
 //    why: what changed it, null if that is not known or it is a battery reading,
-//    seat: of a "signal", from 0,
+//    seat: of a "signal", from 0; a "drone" was heard on any channel,
 //    for_ms: until the next item, null if not known,
 //    mv, pct, temp_c, charging: the battery then, null if not known,
 //    last: true and seen_ms: how long since then the timer is known to have

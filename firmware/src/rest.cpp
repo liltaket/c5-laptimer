@@ -1,5 +1,7 @@
 #include "rest.h"
 
+#include <math.h>
+
 #include "c5lt.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -92,7 +94,7 @@ void activity(int64_t nowUs) {
     if (resting) leave(nowUs, "a command", modes::Why::Command);
 }
 
-void look(scan::Core& scan, const laprf::Core& core) {
+void look(scan::Core& scan, const laprf::Core& core, who::Watch* watch) {
     const int64_t start = esp_timer_get_time();
     ++looks;
     radio::wake();
@@ -109,6 +111,21 @@ void look(scan::Core& scan, const laprf::Core& core) {
             leave(now, "a signal", modes::Why::Signal, (uint8_t)i);   // the radio stays up for the scan
             return;
         }
+    }
+    for (unsigned n = watch && watch->on() ? who::Watch::glances(settings.looksPerS) : 0; n; --n) {
+        const uint16_t mhz = watch->glanceAt();
+        who::Watch::Glance g;
+        do {
+            float db;
+            if (!scan.measureAt(mhz, &db)) db = NAN;
+            g = watch->glance(db, (uint64_t)esp_timer_get_time());
+        } while (g == who::Watch::Glance::Again);
+        if (g != who::Watch::Glance::Here) continue;
+        ESP_LOGW(kTag, "a drone on %u MHz", mhz);
+        const int64_t now = esp_timer_get_time();
+        policy.activity(now);
+        leave(now, "a drone", modes::Why::Drone);
+        return;
     }
     radio::sleep();
     const int64_t left = 1000000 / settings.looksPerS - (esp_timer_get_time() - start);

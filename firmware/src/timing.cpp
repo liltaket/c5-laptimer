@@ -136,7 +136,7 @@ void listenOn(bool others) {
             if (scanner->measureAt(mhz, &db)) watch->push(mhz, db, (uint64_t)esp_timer_get_time());
         }
         // Somebody flies here, though maybe on a channel that no seat has.
-        if (watch->stirred()) rest::activity(esp_timer_get_time());
+        if (watch->near()) rest::activity(esp_timer_get_time());
     }
     static uint64_t next = 0;
     const uint64_t now = (uint64_t)esp_timer_get_time();
@@ -250,7 +250,7 @@ void step() {
     const bool finding = finder && followFind((uint64_t)esp_timer_get_time());
     if (finding) rest::activity(esp_timer_get_time());
     // Either race keeps the timer awake.
-    if (rest::step(esp_timer_get_time(), raceRunning())) rest::look(*scanner, laprfCore);
+    if (rest::step(esp_timer_get_time(), raceRunning())) rest::look(*scanner, laprfCore, watch);
     else scanner->cycle((uint32_t)esp_timer_get_time());
     if (finding) readChannels();
     if (watch) listenOn(!finding && !rest::active() && !race::underWay());
