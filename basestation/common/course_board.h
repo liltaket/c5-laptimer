@@ -1,6 +1,6 @@
 // The course (splits.h) for the pages: its API, where it is kept, and the lap
-// timer's part of it, from the link. The other timers' passes come in through
-// splits().passed() and heard().
+// timer's part of it, from the link, and the other timers' from theirs
+// (crew.h), told on the lap timer's clock.
 //
 //   Every answer of the API has the header X-Splits: tag() while there is a
 //   course. Another one than a page has: ask for the splits.
@@ -46,7 +46,6 @@ namespace course {
 constexpr unsigned kOut = 40;            // passes taken out by hand
 constexpr size_t kText = 2 + 3 + kTimers * (13 + 7 + kName + 11) + 1;   // text()
 constexpr uint32_t kFollowMs = 100;      // how often the laps are made
-constexpr uint32_t kTellMs = 3000;       // from a pass until the timer has told it, unless it is unsure of it
 constexpr size_t kTag = 22;
 
 // How far from the timer a drone may be at the time of its pass, in cm, by how
@@ -69,12 +68,14 @@ public:
     // The lap timer's new passes, and what a lap is outside a round. timer: its
     // pair's id, 0 without one.
     void follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, uint32_t maxLapMs, uint32_t nowMs);
+    // The same of another timer on the course, by its own link. After follow().
+    void followOther(const base::Link& link, uint32_t timer, uint32_t nowMs);
     bool noRoom() const { return noRoom_; }
     Splits& splits() { return splits_; }
     // False: no course.
     bool tag(char out[kTag]) const;
     // Another number when tag() is another one, or gone.
-    uint32_t news() const { return splits_.course().n ? run_ + splits_.changes() + 1 : 0; }
+    uint32_t news() const { return splits_.course().n ? lap_.run + splits_.changes() + 1 : 0; }
     // One request. JSON in out, the HTTP status back.
     int api(const char* method, const char* path, const char* form, char* out, size_t cap, size_t* len);
 
@@ -93,15 +94,21 @@ private:
     bool noRoom_ = false;    // restore() found no memory for the course that is stored
     const base::Link* link_ = nullptr;   // from the first follow()
     uint32_t minLapMs_ = 0, maxLapMs_ = 0;
-    uint32_t run_ = 0, next_ = 1, starts_ = 0, timer_ = 0;
-    uint32_t again_ = 0;     // from this pass on the detection was not known: they are told again. 0: none
-    uint32_t how_ = 0;       // how passes are found, 0 not known yet
-    uint32_t howFrom_ = 1;   // the first pass sure to be found that way
-    uint32_t channels_ = 0;  // link.channelsFound(), when the passes were told
+    // The passes of one timer, as far as they are told.
+    struct Told {
+        uint32_t run = 0, next = 1, starts = 0, timer = 0;
+        uint32_t again = 0;     // from this pass on the detection was not known: they are told again. 0: none
+        uint32_t how = 0;       // how passes are found, 0 not known yet
+        uint32_t howFrom = 1;   // the first pass sure to be found that way
+        uint32_t channels = 0;  // link.channelsFound(), when the passes were told
+        uint32_t ms = 0;
+        bool followed = false;  // at ms
+    };
+    // timeMs: from that timer's clock to the lap timer's.
+    void tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowMs);
+    Told lap_, others_[kTimers - 1];
     uint16_t boot_ = 0;
     uint32_t sum_ = 0;       // of the rules the laps were made by
-    bool followed_ = false;
-    uint32_t followMs_ = 0;
     struct Out {
         uint32_t ms;
         uint8_t seat;

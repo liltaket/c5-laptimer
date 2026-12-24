@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <set>
@@ -97,6 +98,19 @@ struct Slots : ota::Platform {   // never written: only update mode as such is n
     ota::Error mayUpdate() override { return ota::Error::None; }
 };
 
+static_assert(air::kNear.bwHz == air::kModulation.bwHz, "a speed here is a spreading factor");
+// A radio's speed. What was on its way when it changed is not heard.
+struct Speed {
+    uint8_t sf = air::kModulation.sf;
+    uint32_t sinceMs = 0;
+    bool is(const air::Modulation& m, uint32_t at) {
+        if (sf == m.sf) return false;
+        sf = m.sf, sinceMs = at;
+        return true;
+    }
+    bool hears(uint8_t other, uint32_t fromMs) const { return sf == other && sinceMs <= fromMs; }
+};
+
 struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     uint32_t id;
     uint16_t boot;
@@ -113,6 +127,8 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     uint8_t changes = 0;   // of the rounds
     bool older = false;   // firmware from before pairing
     uint32_t khz = 0, deafUntil = 0, now = 0;
+    Speed speed;
+    float snr = 9;   // both ways
     laps::Store* laps = nullptr;   // on its flash
     gate::Slot third;              // its third seat
     laps::Store* modes = nullptr;  // there too
@@ -131,11 +147,16 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         update(updating, at);
         deafUntil = at + 300;
         khz = pairing::khz(end->channel(at));
+        speed = Speed();
     }
     void update(bool on, uint32_t at) {   // into update mode, or out of it
         device.reset(new ota::Device(slots, key));
         CHECK(!on || device->startUpdate(manifest, at));
         end.reset(new TimerEnd(*station, *keeper, *device, *this));
+    }
+    void guest(const Bytes& borrower, const Bytes& owner) {   // at its next start
+        store.places[0] = store.places[1] = TimerStore::Place();
+        store.places[0].record = owner, store.places[1].record = borrower;
     }
     // What it says at once; tick() has the rest.
     Bytes hears(const Bytes& air, uint32_t at) {
@@ -159,6 +180,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         uint8_t out[sx::kMaxPayload];
         const size_t n = keeper->send(at, out, sizeof out);
         if (!n && !keeper->waits()) khz = pairing::khz(end->channel(at));
+        if (at % 100 == id % 100 || now + 20 > at) speed.is(end->near(at) ? air::kNear : air::kModulation, at);   // as its task looks: after a packet, or ten times a second
         return Bytes(out, out + n);
     }
     // The rest of the timer.
@@ -174,6 +196,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     gate::State state() override {
         gate::State s;
         s.nowMs = now;
+        s.pollSnrQ = (int8_t)(snr * 4);
         s.utcMs = utcMs;
         s.resting = resting;
         s.power.source = hw::Source::Battery;
@@ -222,12 +245,23 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     bool dark() override { return noLights; }
 };
 
+// The base station's free memory: heap less the links made for its other timers.
+static size_t heap = SIZE_MAX;
+static const base::Crew* heapOf = nullptr;
+static size_t freeBytes() {
+    size_t n = heap;
+    for (unsigned i = 0; heapOf && i < base::Crew::kOthers; ++i) n -= heapOf->link(i) ? sizeof(base::Link) : 0;
+    return n;
+}
+
 struct Set {   // a base station, as its main.cpp has it
     std::unique_ptr<base::Link> link;
     std::unique_ptr<base::Updater> updater;
     std::unique_ptr<base::Pairs> pairs;
+    std::unique_ptr<base::Crew> crew;   // before the link and the pairs: it uses both
     BaseStore store;
     uint32_t khz = pairing::khz(0);
+    Speed speed;
     bool trial = false;   // its own new firmware not kept yet
     bool sim = false;   // the simulator has its receiver board: nothing here is run
     bool fast = false, sending = false;
@@ -238,6 +272,7 @@ struct Set {   // a base station, as its main.cpp has it
     base::LapCopy modes;   // and of its power modes
     explicit Set(uint32_t now) { start(now); }
     void start(uint32_t now) {
+        crew.reset();
         link.reset(new base::Link);
         link->setRun(rnd() | 1);
         CHECK(copy.begin(flash, rnd()));
@@ -247,32 +282,44 @@ struct Set {   // a base station, as its main.cpp has it
         updater.reset(new base::Updater(*link, key));
         pairs.reset(new base::Pairs(*link, random, store));
         pairs->begin(now);
+        crew.reset(new base::Crew(*link, *pairs, random, freeBytes));
         sending = false;
     }
+    base::Gate gate() { return {*link, *updater, *pairs, *crew}; }
 };
 
 struct World {
     struct Packet {
         Bytes data;
         uint32_t from, to, khz;
+        uint8_t sf;
         int sender;   // set index, 100 + timer index, or -1
-        bool ofPairs = false, spoiled = false;
+        enum class Of : uint8_t { Link, Pairs, Crew } of = Of::Link;
+        bool spoiled = false;
     };
     std::vector<std::unique_ptr<Set>> sets;
     std::vector<Timer*> timers;
     std::vector<Packet> air;
     uint32_t now = 20000;   // a timer's own start counts as an exchange
     unsigned lossPct = 0;
+    uint32_t modemMs = 10;   // to change its speed
     std::map<uint32_t, uint32_t> busy;   // somebody else's packets: a channel, every so many ms
     Set& add() { return sets.emplace_back(new Set(now)), *sets.back(); }
-    void send(const Bytes& d, int sender, uint32_t khz, bool ofPairs, uint32_t after) {
+    void send(const Bytes& d, int sender, uint32_t khz, uint32_t after, Packet::Of of = Packet::Of::Link, uint8_t sf = air::kModulation.sf) {
         if (d.empty()) return;
-        Packet p{d, now + after, now + after + air::airtimeUs(air::kModulation, d.size()) / 1000 + 1, khz, sender, ofPairs};
+        Packet p{d, now + after, now + after + air::airtimeUs({sf, air::kModulation.bwHz}, d.size()) / 1000 + 1, khz, sf, sender, of};
         for (Packet& o : air)
             if (o.khz == khz && o.to > p.from && o.from < p.to) o.spoiled = p.spoiled = true;
         air.push_back(p);
     }
     bool lost() { return lossPct && rnd() % 100 < lossPct; }
+    // That signal is too weak for the speed: 2.7 dB more or less from packet to packet.
+    bool weak(float snr, uint8_t sf) {
+        if (snr >= 5) return false;
+        float noise = 0;
+        for (int i = 0; i < 12; ++i) noise += (float)(rnd() % 1000) / 1000 - .5f;
+        return snr + 2.7f * noise < air::snrLimitDb(sf);
+    }
     bool onAir(int sender) const {
         for (const Packet& p : air)
             if (p.sender == sender) return true;
@@ -281,7 +328,7 @@ struct World {
     void step() {
         ++now;
         for (auto& b : busy)
-            if (now % b.second == 0) send(Bytes{lorapkt::kMagic, 2, lorapkt::kTypeGatePoll, 0, 0, 4, 1, 2, 3, 4}, -1, b.first, false, 0);
+            if (now % b.second == 0) send(Bytes{lorapkt::kMagic, 2, lorapkt::kTypeGatePoll, 0, 0, 4, 1, 2, 3, 4}, -1, b.first, 0);
         for (size_t i = 0; i < air.size();) {
             if (now < air[i].to) {
                 ++i;
@@ -292,39 +339,46 @@ struct World {
             if (p.sender >= 0 && p.sender < 100) {
                 Set& s = *sets[p.sender];
                 s.sending = false;
-                if (p.ofPairs) s.pairs->sendDone(now);
+                if (p.of == Packet::Of::Pairs) s.pairs->sendDone(now);
+                else if (p.of == Packet::Of::Crew) s.crew->sendDone(true, now);
                 else s.link->sendDone(true, now);
             }
             if (p.spoiled) continue;
             for (size_t k = 0; k < sets.size(); ++k) {
                 Set& s = *sets[k];
-                if (p.sender == (int)k || s.sim || s.khz != p.khz || s.sending || lost()) continue;
+                if (p.sender == (int)k || s.sim || s.khz != p.khz || !s.speed.hears(p.sf, p.from) || s.sending || lost()) continue;
+                const float snr = p.sender >= 100 ? timers[p.sender - 100]->snr : 9;
+                if (weak(snr, p.sf)) continue;
                 if (s.pairs->received(p.data.data(), p.data.size(), -60, now)) continue;
                 s.answers += p.sender >= 100;
-                s.link->received(p.data.data(), p.data.size(), -60, 9, now);
+                if (s.crew->received(p.data.data(), p.data.size(), -60, snr, now)) continue;
+                s.link->received(p.data.data(), p.data.size(), -60, snr, now);
             }
             for (size_t k = 0; k < timers.size(); ++k) {
                 Timer& t = *timers[k];
-                if (p.sender == 100 + (int)k || t.khz != p.khz || now < t.deafUntil || onAir(100 + (int)k) || lost()) continue;
-                send(t.hears(p.data, now), 100 + (int)k, t.khz, false, 8);
+                if (p.sender == 100 + (int)k || t.khz != p.khz || !t.speed.hears(p.sf, p.from) || now < t.deafUntil || onAir(100 + (int)k) || lost() || weak(t.snr, p.sf)) continue;
+                send(t.hears(p.data, now), 100 + (int)k, t.khz, 8, Packet::Of::Link, t.speed.sf);
             }
         }
         for (size_t k = 0; k < sets.size(); ++k) {
             Set& s = *sets[k];
             if (s.sending || s.sim) continue;
             s.updater->tick(now);
-            base::Gate{*s.link, *s.updater, *s.pairs}.follow(now);
+            s.gate().follow(now);
             if (now % 100 == 0) s.copy.tick(now, !s.link->busy(now)), s.modes.tick(now, !s.link->busy(now));
             s.khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
-            if (s.fast || s.pairs->closed()) continue;
+            s.speed.is(s.crew->modulation(), now);
+            if (s.fast || s.pairs->closed() || (s.speed.sinceMs && now - s.speed.sinceMs < modemMs)) continue;   // the modem takes a while
+            s.crew->tuned(now);
             uint8_t out[sx::kMaxPayload];
             size_t n = s.pairs->poll(now, out, sizeof out);
-            const bool ofPairs = n;
-            if (!n && !s.pairs->active()) n = s.link->poll(now, out, sizeof out);
-            if (n) s.sending = true, send(Bytes(out, out + n), (int)k, s.khz, ofPairs, 0);
+            Packet::Of of = Packet::Of::Pairs;
+            if (!n && !s.pairs->active()) n = s.link->poll(now, out, sizeof out), of = Packet::Of::Link;
+            if (!n) n = s.crew->poll(now, out, sizeof out), of = Packet::Of::Crew;
+            if (n) s.sending = true, send(Bytes(out, out + n), (int)k, s.khz, 0, of, s.speed.sf);
         }
         for (size_t k = 0; k < timers.size(); ++k)
-            if (now >= timers[k]->deafUntil) send(timers[k]->tick(now, onAir(100 + (int)k)), 100 + (int)k, timers[k]->khz, false, 0);
+            if (now >= timers[k]->deafUntil) send(timers[k]->tick(now, onAir(100 + (int)k)), 100 + (int)k, timers[k]->khz, 0, Packet::Of::Link, timers[k]->speed.sf);
     }
     void run(uint32_t ms) {
         for (uint32_t end = now + ms; now < end;) step();
@@ -333,7 +387,7 @@ struct World {
     std::string api(Set& s, const char* method, const std::string& form, int want, const char* path = "/api/pair") {
         static char out[16384];
         size_t len = 0;
-        const int status = base::Gate{*s.link, *s.updater, *s.pairs}.api(method, path, form.c_str(), s.trial, s.sim, now, out, sizeof out, &len);
+        const int status = s.gate().api(method, path, form.c_str(), s.trial, s.sim, now, out, sizeof out, &len);
         std::string r(out, len);
         CHECK(status == want && len);
         if (status != want) printf("  %s %s: %d %s\n", method, form.c_str(), status, r.c_str());
@@ -348,7 +402,7 @@ struct World {
     }
     // Why the simulator may not start, or "".
     std::string against(Set& s, bool ownUpdate = false) {
-        const char* why = base::Gate{*s.link, *s.updater, *s.pairs}.simAgainst(ownUpdate, now);
+        const char* why = s.gate().simAgainst(ownUpdate, now);
         return why ? why : "";
     }
     void post(Set& s, const std::string& form, int want = 200) { api(s, "POST", form, want); }
@@ -399,9 +453,12 @@ struct World {
 static bool has(const std::string& s, const char* what) { return s.find(what) != std::string::npos; }
 
 // What a base station stores of a timer that is not there.
-static Bytes stored(uint32_t id) {
+static Bytes stored(uint32_t id, uint8_t channel = 1) {
     pairing::Record gone;
-    gone.id = id, gone.channel = 1;
+    gone.id = id, gone.channel = channel;
+    uint8_t net[2];
+    random(net, sizeof net);
+    gone.pair.net = (uint16_t)(net[0] | net[1] << 8);
     random(gone.pair.key, sizeof gone.pair.key);
     uint8_t raw[pairing::kRecordBytes];
     pairing::write(gone, raw);
@@ -551,6 +608,41 @@ static void quietest() {
         else ++chosen[s.khz];
     }
     CHECK(chosen.size() == 3);   // all quiet: shared out
+}
+
+// The next timer gets the channel of the others, however busy it is.
+static void sameChannel() {
+    std::map<uint32_t, int> chosen;
+    for (int i = 0; i < 6; ++i) {
+        Timer t(7), u(8);
+        World w;
+        w.timers = {&t, &u};
+        Set& s = w.add();
+        CHECK(w.pair(s, t) && w.linked(s, t, 20000));
+        const uint32_t khz = s.khz;
+        ++chosen[khz];
+        w.busy = {{khz, 1900}};
+        u.start(w.now);
+        CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.khz == khz && u.khz == khz);
+        for (const uint32_t end = w.now + 20000; w.now < end && !(s.crew->of(7) && s.crew->of(7)->linkUp(w.now));) w.step();
+        CHECK(s.crew->of(7) && s.crew->of(7)->linkUp(w.now) && s.link->linkUp(w.now));
+    }
+    CHECK(chosen.size() > 1);
+    // From before, on two channels: where most are, else where the one in use is.
+    // A borrowed one says nothing.
+    struct { std::vector<uint8_t> on; unsigned use; bool borrowed; uint8_t want; } const from[] = {
+        {{1, 3, 3}, 0, false, 3}, {{1, 3}, 1, false, 3}, {{1, 3}, 0, false, 1}, {{2, 3}, 0, true, 3}};
+    for (const auto& f : from) {
+        Timer u(8);
+        World w;
+        w.timers = {&u};
+        Set& s = w.add();
+        for (unsigned k = 0; k < f.on.size(); ++k) s.store.places[k] = stored(0x100 + k, f.on[k]);
+        if (f.borrowed) s.store.places[0][pairing::kRecordBytes] = 1;
+        s.store.use = (uint8_t)f.use;
+        s.start(w.now);
+        CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.khz == pairing::khz(f.want));
+    }
 }
 
 // Either end starts again at any moment of Add: they are paired in the end,
@@ -1434,7 +1526,7 @@ static void numbersAfterALoan() {
 static std::string holds(Set& s) {
     std::set<uint32_t> at;
     for (uint32_t i = 1; i <= s.link->passCount(); ++i)
-        if (const base::StoredPass* p = s.link->pass(i)) at.insert(p->pass.ms);
+        if (const base::StoredPass* p = s.link->pass(i)) at.insert(p->ms);
     std::string r;
     for (uint32_t ms : at) r += std::to_string(ms) + " ";
     r += "|";
@@ -1597,10 +1689,24 @@ static void savedLaps(unsigned loss) {
     snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest());
     fly(1);
     t.inRound = true;
-    CHECK(w.until(a, "x", loss ? 15000 : 6000) == false && has(post(a, text, 400), "a round is staged or runs"));
+    w.run(loss ? 30000 : 6000);   // until it is known here
+    // With packets lost the timer may just then not answer: that is said instead.
+    const auto clear = [&](const char* want) {
+        std::string said;
+        for (const uint32_t end = w.now + (loss ? 60000 : 1); w.now < end && !has(said, want); w.run(100)) {
+            char out[200];
+            size_t len = 0;
+            a.gate().api("POST", "/api/laps", text, a.trial, a.sim, w.now, out, sizeof out, &len);
+            said.assign(out, len);
+            CHECK(!t.inRound || !has(said, "true"));
+            if (has(said, want)) return true;
+        }
+        return false;
+    };
+    CHECK(clear("a round is staged or runs"));
     t.inRound = false;
     w.run(6000);
-    CHECK(has(post(a, text, 200), "true") && has(get(a, ""), "\"clearing\":true"));
+    CHECK(clear("\"ok\":true") && has(get(a, ""), "\"clearing\":true"));
     const uint32_t from = w.now;
     CHECK(until(a, "\"laps\":1,", 60000) && store.clearing() && has(get(a, ""), "\"clearing\":true"));
     const uint32_t gone = w.now - from;
@@ -1681,7 +1787,7 @@ static void channelsThen(unsigned loss) {
     // first leg has no time, or "ok".
     const auto channels = [&] {
         std::string s;
-        for (uint32_t n = 1; n <= a.link->passCount(); ++n) if (a.link->pass(n)->pass.seat == 2) s += std::to_string(a.link->pass(n)->pass.mhz) + " ";
+        for (uint32_t n = 1; n <= a.link->passCount(); ++n) if (a.link->pass(n)->seat == 2) s += std::to_string(a.link->pass(n)->mhz) + " ";
         return s;
     };
     const auto legs = [&] {
@@ -2015,14 +2121,15 @@ static void savedModes(unsigned loss) {
     CHECK(until(a, "before=0", "\"mode\":\"rest\",\"why\":\"idle\"", 90000));
     if (!loss) printf("  power modes: a change is at the base station after %u ms\n", w.now - from);
     CHECK(loss || w.now - from < 20000);
-    // Never in a round (modesPage() checks), nor much more often than it is told.
+    // Never in a round (modesPage() checks), nor much more often than it is told:
+    // 11 times, and again for each answer that is lost.
     const int asked = t.modesAsked;
     t.inRound = true;
     w.run(300000);
     CHECK(t.modesAsked - asked <= 1);   // on its way already
     t.inRound = false;
     w.run(600000);
-    CHECK(t.modesAsked - asked >= 4 && t.modesAsked - asked <= 14);
+    CHECK(t.modesAsked - asked >= 4 && t.modesAsked - asked <= (loss ? 24 : 14));
     // The base station starts again without the timer: it is all here, but not
     // how long the last one went on.
     a.start(w.now);
@@ -2269,6 +2376,541 @@ static void load(const char* name, uint8_t* out, size_t n) {
     fclose(f);
 }
 
+// Several timers followed at once (crew.h).
+struct Course {
+    World w;
+    std::vector<std::unique_ptr<Timer>> timers;
+    Set* s;
+    struct Made {
+        std::map<uint32_t, uint32_t> passes;   // not here yet: by their time
+        const base::Link* link = nullptr;
+        uint32_t run = 0, read = 0;
+    };
+    std::vector<Made> made;
+    std::vector<uint32_t> waits;
+    unsigned twice = 0;
+    // channels: each one's.
+    explicit Course(std::vector<uint8_t> channels, unsigned loss = 0, float snr = 9) {
+        s = &w.add();
+        for (size_t i = 0; i < channels.size(); ++i) {
+            timers.emplace_back(new Timer((uint32_t)(11 + i)));
+            Timer& t = *timers.back();
+            const Bytes b = stored(t.id, channels[i]);
+            s->store.places[i] = b;
+            t.store.record.assign(b.begin(), b.begin() + pairing::kRecordBytes);
+            t.start(w.now);
+            t.snr = snr;
+            w.timers.push_back(&t);
+        }
+        made.resize(channels.size());
+        s->store.use = 0;
+        s->start(w.now);
+        w.lossPct = loss;
+    }
+    void off(size_t i, bool is = true) { timers[i]->deafUntil = is ? UINT32_MAX : 0; }
+    base::Link* link(size_t i) { return s->crew->of(timers[i]->id); }
+    bool up(size_t i) { return link(i) && link(i)->linkUp(w.now) && link(i)->boot() == timers[i]->boot; }
+    bool allUp(uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end; w.step()) {
+            bool all = true;
+            for (size_t i = 0; i < timers.size(); ++i) all = all && (timers[i]->deafUntil == UINT32_MAX || up(i));
+            if (all) return true;
+        }
+        return false;
+    }
+    void step() {
+        w.step();
+        for (size_t i = 0; i < timers.size(); ++i) {
+            const base::Link* l = link(i);
+            Made& m = made[i];
+            if (!l) continue;
+            if (l != m.link || l->passRun() != m.run) m.link = l, m.run = l->passRun(), m.read = 0;
+            for (; m.read < l->passCount(); ++m.read) {
+                const base::StoredPass* q = l->pass(m.read + 1);
+                const auto at = q ? m.passes.find(q->ms) : m.passes.end();
+                if (at == m.passes.end()) {
+                    ++twice;
+                    continue;
+                }
+                waits.push_back(w.now - at->second);
+                m.passes.erase(at);
+            }
+        }
+    }
+    // A drone each everyMs or so at each timer that is on.
+    void fly(uint32_t ms, uint32_t everyMs) {
+        for (const uint32_t end = w.now + ms; w.now < end;) {
+            step();
+            for (size_t i = 0; i < timers.size(); ++i) {
+                if (timers[i]->deafUntil > w.now || rnd() % everyMs) continue;
+                timers[i]->station->addPass(0, w.now, 900);
+                made[i].passes[w.now] = w.now;
+            }
+        }
+        for (const uint32_t end = w.now + 20000; w.now < end;) step();
+    }
+    size_t missing() const {
+        size_t n = 0;
+        for (const Made& m : made) n += m.passes.size();
+        return n;
+    }
+    double at(double part) {
+        std::sort(waits.begin(), waits.end());
+        return waits.empty() ? 0 : waits[std::min(waits.size() - 1, (size_t)(part * (double)waits.size()))] / 1000.;
+    }
+    std::string timersApi() { return w.api(*s, "GET", "", 200, "/api/timers"); }
+};
+
+static void followed(unsigned loss, float snr) {
+    for (unsigned n : {1u, 2u, 4u}) {
+        Course c(std::vector<uint8_t>(n, 2), loss, snr);
+        CHECK(c.allUp(60000));
+        for (unsigned i = 0; i + 1 < n; ++i) CHECK(c.s->crew->id(i) == 12 + i);
+        for (unsigned i = n - 1; i < base::Crew::kOthers; ++i) CHECK(!c.s->crew->link(i));   // no more links than timers
+        c.fly(300000, 5000);
+        c.waits.clear();   // from here on the pace is kept
+        unsigned near = 0;   // with packets lost not all the time
+        for (int i = 0; i < 10; ++i) c.fly(40000, 5000), near += c.s->crew->up();
+        CHECK(!c.missing() && !c.twice && c.allUp(20000));
+        CHECK(n > 1 && snr > 0 ? near >= (loss ? 7 : 10) : !near);
+        printf("  %u timers followed at %s, %2u %% lost: a pass is here after %.2f s, 95 %% after %.2f s\n", n, n > 1 && snr > 0 ? "SF8" : "SF10", loss, c.at(.5), c.at(.95));
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t ms;
+            CHECK(c.link(i)->sentUpTo(&ms) && c.w.now - ms < 12000);
+        }
+    }
+}
+
+// Which are followed, and by whose link a request goes.
+static void whichFollowed() {
+    Course c({1, 1, 3, 1});
+    CHECK(c.allUp(1) == false && !c.link(2));
+    c.off(2);
+    CHECK(c.allUp(30000));
+    std::string all = c.timersApi();
+    CHECK(has(all, "\"max\":4") && has(all, "{\"id\":\"0000000B\",\"name\":\"\",\"use\":true,\"why\":null,\"up\":true"));
+    CHECK(has(all, "{\"id\":\"0000000D\",\"name\":\"\",\"use\":false,\"why\":\"channel\"}") && has(all, "\"id\":\"0000000E\",\"name\":\"\",\"use\":false,\"why\":null,\"up\":true"));
+    // Each has its own passes and commands. A page that waits is told of a pass
+    // at another one than that in use, and of nothing else then.
+    c.w.run(20000);
+    const uint32_t quiet = c.s->crew->news(c.w.now), use = c.s->link->news(c.w.now);
+    c.w.run(4000);
+    CHECK(c.s->crew->news(c.w.now) == quiet);
+    c.timers[1]->station->addPass(3, 4711, 900);
+    const uint32_t had = c.link(1)->passCount();
+    for (const uint32_t end = c.w.now + 4000; c.w.now < end && c.link(1)->passCount() == had;) {
+        CHECK(c.s->crew->news(c.w.now) == quiet);
+        c.w.step();
+    }
+    CHECK(c.link(1)->passCount() > had && c.s->crew->news(c.w.now) != quiet && c.s->link->news(c.w.now) == use);
+    c.w.run(4000);
+    CHECK(has(c.w.api(*c.s, "GET", "timer=0000000C&since=0", 200, "/api/state"), "4711"));
+    CHECK(!has(c.w.api(*c.s, "GET", "since=0", 200, "/api/state"), "4711") && !has(c.w.api(*c.s, "GET", "timer=0000000E&since=0", 200, "/api/state"), "4711"));
+    c.w.api(*c.s, "POST", "timer=0000000C&cmd=slot&seat=1&on=1&mhz=5658&t=900", 200, "/api/cmd");
+    c.w.run(4000);
+    CHECK(c.timers[1]->number && has(c.w.api(*c.s, "GET", "timer=0000000D", 400, "/api/state"), "no such timer"));
+    c.w.api(*c.s, "GET", "timer=", 400, "/api/state");
+    // Another one in use: it is followed no less, and so is the one before.
+    c.w.post(*c.s, "do=use&id=0000000C");
+    c.w.run(300);
+    CHECK(c.link(1) == c.s->link.get() && c.link(0) && c.link(0) != c.s->link.get() && c.allUp(20000));
+    // The one on the other channel in use: it is alone there.
+    c.off(2, false);
+    c.w.post(*c.s, "do=use&id=0000000D");
+    c.w.run(300);
+    CHECK(!c.s->crew->id(0) && !c.s->crew->id(1) && !c.s->crew->id(2));
+    CHECK(c.w.linked(*c.s, *c.timers[2], 20000));
+    // Forgotten: not followed any more.
+    c.w.post(*c.s, "do=use&id=0000000B");
+    c.off(2);
+    CHECK(c.allUp(30000));
+    c.w.post(*c.s, "do=forget&alone=1&id=0000000E");
+    c.w.run(300);
+    CHECK(!c.link(3) && c.link(1));
+    c.w.run(3000);
+    CHECK(c.up(0) && c.up(1));
+}
+
+// More are held than there is room for: those that are on are found.
+static void moreThanRoom() {
+    Course c(std::vector<uint8_t>(8, 1));
+    for (size_t i = 1; i < 8; ++i)
+        if (i != 5 && i != 7) c.off(i);
+    CHECK(c.allUp(120000) && c.up(5) && c.up(7));
+    CHECK(has(c.timersApi(), "\"why\":\"room\""));
+    c.waits.clear();
+    c.fly(120000, 5000);
+    CHECK(!c.missing() && c.up(5) && c.up(7));
+    // One more comes on.
+    c.off(2, false);
+    CHECK(c.allUp(150000) && c.up(2));
+}
+
+// Memory for two beside the one in use, and three are on: the third is told
+// about, and the laps of the others go on.
+static void shortOfMemory() {
+    heap = base::Crew::kLeaveBytes + 3 * sizeof(base::Link) - 1;
+    Course c(std::vector<uint8_t>(4, 1));
+    heapOf = c.s->crew.get();
+    const auto count = [&] {
+        unsigned n = 0;
+        for (size_t i = 0; i < 4; ++i) n += c.up(i);
+        return n;
+    };
+    c.w.run(30000);
+    CHECK(count() == 3 && c.up(0) && has(c.timersApi(), "\"use\":false,\"why\":\"memory\"}") && !has(c.timersApi(), "\"room\""));
+    c.waits.clear();
+    size_t made = 0;
+    for (const uint32_t end = c.w.now + 120000; c.w.now < end; c.step())
+        for (size_t i = 0; i < 4; ++i)
+            if (c.up(i) && rnd() % 5000 == 0) c.timers[i]->station->addPass(0, c.w.now, 900), c.made[i].passes[c.w.now] = c.w.now, ++made;
+    for (const uint32_t end = c.w.now + 20000; c.w.now < end;) c.step();
+    CHECK(made > 30 && !c.missing() && !c.twice && count() == 3 && freeBytes() >= base::Crew::kLeaveBytes);
+    // One that is off gives its place to the next: that takes no more.
+    size_t out = 1;
+    while (c.up(out)) ++out;
+    c.off(out == 1 ? 2 : 1);
+    for (const uint32_t end = c.w.now + 150000; c.w.now < end && !c.up(out);) c.w.run(100);
+    CHECK(c.up(out) && freeBytes() >= base::Crew::kLeaveBytes);
+    // There is memory again.
+    c.off(out == 1 ? 2 : 1, false);
+    ++heap;
+    CHECK(c.allUp(60000) && count() == 4 && !has(c.timersApi(), "memory"));
+    heap = SIZE_MAX, heapOf = nullptr;
+}
+
+// Timers that are off, and on again: how soon each is followed, in ms.
+static uint32_t onAgain(Course& c, size_t i, uint32_t ms) {
+    const uint32_t from = c.w.now;
+    while (!c.up(i) && c.w.now - from < ms) {
+        c.step();
+        for (size_t k = 0; k < c.timers.size(); ++k)
+            if (c.up(k) && rnd() % 3000 == 0) c.timers[k]->station->addPass(0, c.w.now, 900), c.made[k].passes[c.w.now] = c.w.now;
+    }
+    CHECK(c.up(i));
+    return c.w.now - from;
+}
+static void offAndOn() {
+    const auto say = [](const char* what, unsigned n, std::vector<uint32_t> ms, uint32_t half, uint32_t most) {
+        std::sort(ms.begin(), ms.end());
+        printf("  %s (%u): on again and followed after %.1f s, at most %.1f s\n", what, n, ms[ms.size() / 2] / 1000., ms.back() / 1000.);
+        CHECK(ms[ms.size() / 2] <= half && ms.back() <= most);
+    };
+    // Two that fly at the faster speed, and two that are off. n: the radio's time to change its speed.
+    // It takes any time up to one round of looks: half of six says little.
+    std::vector<uint32_t> all;
+    for (uint32_t modem : {10u, 150u, 400u}) {
+        std::vector<uint32_t> took;
+        for (int k = 0; k < 6; ++k) {
+            Course c(std::vector<uint8_t>(4, 2));
+            c.w.modemMs = modem;
+            CHECK(c.allUp(60000));
+            c.fly(40000, 3000);
+            c.off(2), c.off(3);
+            c.fly(60000 + rnd() % 15000, 3000);
+            CHECK(c.s->crew->up());
+            c.off(2 + k % 2, false);
+            took.push_back(onAgain(c, 2 + k % 2, 60000));
+        }
+        say("two off beside two at the faster speed, ms to change it", modem, took, 25000, 25000);
+        all.insert(all.end(), took.begin(), took.end());
+    }
+    say("all of these", (unsigned)all.size(), all, 15000, 25000);
+    // The one in use, beside others that fly. n: per cent lost.
+    for (const bool trial : {false, true})
+        for (unsigned loss : {0u, 10u}) {
+            std::vector<uint32_t> took;
+            for (int k = 0; k < 12; ++k) {
+                Course c(std::vector<uint8_t>(k % 2 ? 4 : 2, 2), loss, k / 2 % 2 ? 9 : -4);
+                CHECK(c.allUp(60000));
+                c.fly(20000, 5000);
+                c.off(0);
+                c.fly(60000 + rnd() % 15000, 5000);
+                c.timers[0]->slots.trial = trial;   // on everybody's channel
+                c.timers[0]->start(c.w.now);
+                took.push_back(onAgain(c, 0, 60000));
+            }
+            say(trial ? "the one in use, with new firmware on trial, per cent lost" : "the one in use, per cent lost", loss, took, loss ? 7000 : 5000, loss ? 20000 : 9000);
+        }
+    // Eight are held, and three on.
+    for (unsigned loss : {0u, 10u}) {
+        Course c(std::vector<uint8_t>(8, 2), loss);
+        for (size_t i = 3; i < 8; ++i) c.off(i);
+        CHECK(c.allUp(120000));
+        c.fly(30000, 5000);
+        c.waits.clear();
+        unsigned gone = 0;
+        for (const uint32_t from = c.w.now; c.w.now - from < 600000;) {
+            c.step();
+            for (size_t i = 0; i < 3; ++i) {
+                gone += !c.link(i);
+                if (rnd() % 5000 == 0) c.timers[i]->station->addPass(0, c.w.now, 900), c.made[i].passes[c.w.now] = c.w.now;
+            }
+        }
+        printf("  eight held and three on, %u %% lost: a pass is here after %.1f s, 95 %% after %.1f s, all after %.1f s\n", loss, c.at(.5), c.at(.95), c.at(1));
+        CHECK(!gone && c.at(.5) < 1 && c.at(.95) < 3 && c.at(1) < (loss ? 15 : 3));
+        c.off(6, false);
+        say("one more of the eight, per cent lost", loss, {onAgain(c, 6, 200000)}, 100000, 100000);
+    }
+}
+
+// A request over USB: the fields of the address and of the body.
+static void overUsb() {
+    const auto is = [](const char* line, const char* method, const char* path, const char* form) {
+        char l[80];
+        snprintf(l, sizeof l, "%s", line);
+        const base::UsbRequest r(l);
+        CHECK(r.good() && !strcmp(r.method, method) && !strcmp(r.path, path) && !strcmp(r.form, form));
+    };
+    is("GET /api/state", "GET", "/api/state", "");
+    is("GET /api/state?since=0", "GET", "/api/state", "since=0");
+    is("POST /api/cmd cmd=start", "POST", "/api/cmd", "cmd=start");
+    is("POST /api/cmd?timer=0000000C cmd=start&by=3", "POST", "/api/cmd", "timer=0000000C&cmd=start&by=3");
+    is("POST /api/cmd name=who?", "POST", "/api/cmd", "name=who?");
+    char none[] = "GET";
+    CHECK(!base::UsbRequest(none).good());
+}
+
+// One silent, one that starts again, and the one in use gone.
+static void othersGoOn() {
+    double base[2] = {};
+    for (int silent : {0, 1, 2}) {   // which: none, another one, the one in use
+        double half = 0, most = 0;
+        for (int k = 0; k < 3; ++k) {
+            Course c(std::vector<uint8_t>(silent ? 4 : 3, 2));
+            CHECK(c.allUp(60000));
+            c.fly(60000, 3000);
+            if (silent) c.off(silent == 1 ? 2 : 0);
+            c.fly(60000, 5000);
+            c.waits.clear();
+            c.fly(600000, 5000);
+            for (size_t i = 0; i < c.timers.size(); ++i) CHECK(c.timers[i]->deafUntil == UINT32_MAX || (c.up(i) && c.made[i].passes.empty()));
+            half += c.at(.5) / 3, most += c.at(.95) / 3;
+            // It comes back.
+            if (silent) {
+                c.off(silent == 1 ? 2 : 0, false);
+                CHECK(c.allUp(80000));
+            }
+        }
+        if (!silent) base[0] = half, base[1] = most;
+        printf("  3 timers followed%s: half %.2f s, 95 %% %.2f s\n", silent == 1 ? ", and one that is off" : silent ? ", and the one in use is off" : "", half, most);
+        // The one in use is looked for at the usual speed, and often: a pass waits for a look at most.
+        if (silent == 2) CHECK(half <= base[0] * 1.3 && most <= base[1] + .5);
+        else CHECK(half <= base[0] * 1.1 && most <= base[1] * 1.15);
+    }
+    Course c(std::vector<uint8_t>(4, 2));
+    CHECK(c.allUp(60000));
+    c.fly(60000, 3000);
+    c.timers[1]->start(c.w.now);
+    c.timers[0]->start(c.w.now);
+    CHECK(c.allUp(20000));
+    c.fly(60000, 3000);
+    CHECK(!c.missing() && !c.twice);
+}
+
+// Two base stations with three timers each on one channel, each with the one in
+// use off: looking for it takes neither the other's place in the ring nor its own.
+static void besideAnotherSet() {
+    for (unsigned loss : {0u, 10u}) {
+        double down = 0, n = 0;
+        std::vector<uint32_t> waits;
+        for (int k = 0; k < 6; ++k) {
+            Course c(std::vector<uint8_t>(3, 2), loss);
+            std::vector<std::unique_ptr<Timer>> theirs;
+            Set& other = c.w.add();
+            other.store.use = 0;
+            for (unsigned i = 0; i < 3; ++i) {
+                theirs.emplace_back(new Timer(77 + i));
+                Timer& t = *theirs.back();
+                const Bytes b = other.store.places[i] = stored(t.id, 2);
+                t.store.record.assign(b.begin(), b.begin() + pairing::kRecordBytes);
+                t.start(c.w.now);
+                c.w.timers.push_back(&t);
+            }
+            other.start(c.w.now);
+            c.allUp(90000);
+            c.fly(60000, 5000);
+            c.off(0), theirs[0]->deafUntil = UINT32_MAX;
+            c.fly(20000, 5000);
+            c.waits.clear();
+            for (const uint32_t from = c.w.now; c.w.now - from < 200000;) {
+                c.step();
+                for (unsigned i = 1; i < 3; ++i) {
+                    if (rnd() % 5000 == 0) c.timers[i]->station->addPass(0, c.w.now, 900), c.made[i].passes[c.w.now] = c.w.now;
+                    if (rnd() % 5000 == 0) theirs[i]->station->addPass(0, c.w.now, 900);
+                    if (c.w.now % 100) continue;
+                    const base::Link* l = other.crew->of(77 + i);
+                    down += !c.up(i) + !(l && l->linkUp(c.w.now)), n += 2;
+                }
+            }
+            waits.insert(waits.end(), c.waits.begin(), c.waits.end());
+        }
+        std::sort(waits.begin(), waits.end());
+        const double half = waits.empty() ? 99 : waits[waits.size() / 2] / 1000.;
+        printf("  beside another set, both with the timer in use off, %u %% lost: a link is down %.1f %% of the time, a pass is here after %.2f s\n", loss, 100 * down / n, half);
+        CHECK(down / n < (loss ? .15 : .08) && half < (loss ? 2.5 : 1.7));
+    }
+}
+
+// Several near the base station go to the faster speed together, and back
+// together, whatever ends it: nobody is left at the other one for long.
+static void fasterTogether() {
+    const auto near = [](Course& c) { return c.s->crew->up(); };
+    // From the passes on, so long until they are there; and until all are back and stay.
+    const auto goes = [&](Course& c, uint32_t ms) {
+        const uint32_t from = c.w.now;
+        c.timers[0]->station->addPass(0, from, 900);
+        c.made[0].passes[from] = from;
+        while (!near(c) && c.w.now - from < ms) c.step();
+        for (uint32_t i = 0; i < 300; ++i) c.step();
+        for (const auto& t : c.timers) CHECK(t->deafUntil == UINT32_MAX || t->speed.sf == air::kNear.sf);
+        return near(c);
+    };
+    const auto back = [&](Course& c, uint32_t ms) {
+        for (const uint32_t from = c.w.now; c.w.now - from < ms;) {
+            c.step();
+            bool all = !c.s->crew->up();
+            for (size_t i = 0; i < c.timers.size(); ++i) all &= c.timers[i]->deafUntil == UINT32_MAX || (c.up(i) && c.link(i)->heardWithin(c.w.now, 1500) && c.timers[i]->speed.sf == air::kModulation.sf);
+            if (all) return (int)(c.w.now - from);
+        }
+        return -1;
+    };
+    {   // the signal of one fades, or is gone all of a sudden
+        int most = 0, others = 0;
+        for (int i = 0; i < 20; ++i) {
+            Course c(std::vector<uint8_t>(i % 2 ? 4 : 2, 2), i % 3 ? 10 : 0);
+            CHECK(c.allUp(60000) && goes(c, 40000) && has(c.timersApi(), "\"near\":true"));
+            c.fly(30000, 3000);
+            CHECK(c.w.lossPct || near(c));
+            if (!near(c)) CHECK(goes(c, 60000));
+            c.timers[i / 2 % 2]->snr = i < 10 ? -7 : -12;
+            const size_t weak = (size_t)(i / 2 % 2);
+            const uint32_t from = c.w.now;
+            bool all = false;
+            while (!all && c.w.now - from < 20000) {
+                c.step();
+                all = !near(c);
+                for (size_t k = 0; k < c.timers.size(); ++k) all &= k == weak || (c.up(k) && c.link(k)->heardWithin(c.w.now, 1500) && c.timers[k]->speed.sf == air::kModulation.sf);
+            }
+            CHECK(all);
+            others = std::max(others, (int)(c.w.now - from));
+            const int ms = back(c, 40000);
+            most = ms > most ? ms : most;
+            CHECK(ms >= 0);
+            c.fly(120000, 3000);
+            CHECK(!near(c) && !c.twice && !c.missing());   // the others wait for it
+        }
+        printf("  one timer's signal gone: the others are back at the usual speed within %d ms, and that one %d ms later\n", others, most);
+    }
+    {   // one with a weak signal is lost for a while: the others do not leave it
+        Course c(std::vector<uint8_t>(3, 2));
+        c.timers[1]->snr = -6;
+        CHECK(c.allUp(60000));
+        c.fly(30000, 3000);
+        unsigned left = 0, down = 0;
+        const auto fly = [&](uint32_t ms) {
+            for (const uint32_t end = c.w.now + ms; c.w.now < end; left += near(c), down += !c.up(1)) {
+                c.step();
+                for (size_t i = 0; i < 3; i += 2)
+                    if (rnd() % 3000 == 0) c.timers[i]->station->addPass(0, c.w.now, 900), c.made[i].passes[c.w.now] = c.w.now;
+            }
+        };
+        c.timers[1]->deafUntil = c.w.now + 20000;
+        fly(20000);
+        CHECK(!left && down > 10000);
+        fly(22000);   // one that is off is asked every 15 s
+        CHECK(!left && c.up(1));
+        // It is off: they wait no longer.
+        c.off(1);
+        fly(80000);
+        CHECK(near(c));
+    }
+    {   // one starts again; one is off, and on again
+        Course c(std::vector<uint8_t>(3, 2));
+        CHECK(c.allUp(60000) && goes(c, 40000));
+        c.timers[1]->start(c.w.now);
+        CHECK(back(c, 15000) >= 0 && goes(c, 40000));
+        c.off(2);
+        CHECK(back(c, 15000) >= 0 && goes(c, 60000));
+        c.off(2, false);
+        c.w.run(1);
+        const uint32_t from = c.w.now;
+        CHECK(c.allUp(40000));
+        printf("  one that is on again beside two at the faster speed: found after %u ms\n", c.w.now - from);
+        CHECK(goes(c, 60000) && c.up(2));
+        // The base station starts again.
+        c.s->start(c.w.now);
+        c.s->speed = Speed();
+        CHECK(c.allUp(20000) && goes(c, 40000));
+        // Something else needs the radio.
+        c.w.post(*c.s, "do=find");
+        c.w.run(200);
+        CHECK(!near(c) && c.w.until(*c.s, "\"left_s\":0", pairing::kFindMs + 1000));
+        c.w.post(*c.s, "do=cancel");
+        CHECK(c.allUp(20000) && goes(c, 60000));
+        // Nobody flies.
+        c.w.run(320000);
+        CHECK(!near(c) && c.allUp(10));
+        CHECK(goes(c, 40000));
+        // One alone has no use for it.
+        c.off(1), c.off(2);
+        CHECK(back(c, 15000) >= 0);
+        c.fly(60000, 3000);
+        CHECK(!near(c) && c.up(0));
+    }
+    // One that does not say it can keeps all of them at the usual speed. Firmware
+    // from before leaves the same bit unset as a borrowed timer does.
+    for (size_t i = 0; i < 3; ++i) {
+        Course c(std::vector<uint8_t>(3, 2));
+        CHECK(c.allUp(60000) && goes(c, 40000));
+        Timer& t = *c.timers[i];
+        const Bytes pair = t.store.record, owners = stored(t.id, 2);
+        t.guest(pair, Bytes(owners.begin(), owners.begin() + pairing::kRecordBytes));
+        t.start(c.w.now);
+        CHECK(back(c, 15000) >= 0 && c.up(i) && !c.link(i)->goesNear());
+        unsigned wrong = 0;
+        for (const uint32_t from = c.w.now; c.w.now - from < 90000;) {
+            c.fly(1000, 1000);
+            wrong += near(c) || c.s->speed.sf != air::kModulation.sf;
+        }
+        CHECK(!wrong && !c.missing() && !c.twice && c.up(0) && c.up(1) && c.up(2));
+        t.guest(Bytes(), pair);
+        t.start(c.w.now);
+        CHECK(goes(c, 60000) && c.link(i)->goesNear());
+        if (i) continue;
+        // The one in use in update mode: the radio is the update's, and the others are not asked.
+        t.update(true, c.w.now);
+        for (const uint32_t from = c.w.now; near(c) && c.w.now - from < 15000;) c.step();
+        for (const uint32_t from = c.w.now; c.w.now - from < 60000;) c.step(), wrong += near(c) || c.s->speed.sf != air::kModulation.sf;
+        CHECK(!wrong && c.up(0));
+        t.update(false, c.w.now);
+        CHECK(c.allUp(60000) && goes(c, 60000));
+    }
+    // Another set starts on the channel, and it could not hear this one.
+    uint32_t most = 0, least = UINT32_MAX;
+    for (int i = 0; i < 20; ++i) {
+        Course c(std::vector<uint8_t>(i % 2 ? 4 : 2, 2));
+        CHECK(c.allUp(60000) && goes(c, 40000));
+        c.w.run(rnd() % 40000);
+        Timer t(77);
+        Set& other = c.w.add();
+        const Bytes b = stored(77, 2);
+        other.store.places[0] = b, other.store.use = 0;
+        t.store.record.assign(b.begin(), b.begin() + pairing::kRecordBytes);
+        t.start(c.w.now);
+        c.w.timers.push_back(&t);
+        other.start(c.w.now);
+        const uint32_t from = c.w.now;
+        while (!other.link->linkUp(c.w.now) && c.w.now - from < 120000) c.w.step();
+        const uint32_t ms = c.w.now - from;
+        most = ms > most ? ms : most, least = ms < least ? ms : least;
+        CHECK(ms < 90000);
+        c.fly(60000, 3000);
+        CHECK(!near(c) && c.up(0) && c.up(1) && other.link->linkUp(c.w.now) && !c.missing());
+    }
+    printf("  another set starts beside two or four at the faster speed: it has its timer within %u to %u ms\n", least, most);
+}
+
 int main() {
     load("test_key.pub", key, sizeof key);
     load("full.manifest", manifest, sizeof manifest);
@@ -2278,6 +2920,7 @@ int main() {
     inUpdateMode();
     playedLater();
     quietest();
+    sameChannel();
     restarts();
     finds();
     neighbours();
@@ -2314,6 +2957,18 @@ int main() {
     savedModes(15);
     takingFails();
     several();
+    followed(0, -2);
+    followed(0, 9);
+    followed(10, -2);
+    followed(10, 9);
+    whichFollowed();
+    moreThanRoom();
+    shortOfMemory();
+    othersGoOn();
+    offAndOn();
+    besideAnotherSet();
+    overUsb();
+    fasterTogether();
     namedAndKept();
     notInUse(0);
     notInUse(15);

@@ -354,7 +354,7 @@ void Goggles::follow(const base::Link& link, uint32_t nowMs) {
     for (Settings::Seat& s : s_.seats) if (s.pilot >= 0) place(s, link);
     for (; next_ <= link.passCount(); ++next_) {
         const base::StoredPass* p = link.pass(next_);
-        if (p && p->boot == boot_ && p->pass.seat < gate::kSeats) pass(link, p->pass, nowMs);
+        if (p && p->boot == boot_ && p->seat < gate::kSeats) pass(link, p->pass(), nowMs);
     }
 }
 

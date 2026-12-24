@@ -203,6 +203,20 @@ static void channels() {
     t.pass(kLap, 50000, 0, 5700);
     t.heard(50000);
     SAME(t.laps(0), "10000-30000 4000 16000|50000- flying flying");
+    // Told again by one that does not know the channel: it is known still, also
+    // if the clocks are compared a little differently.
+    Track u;
+    u.pass(kLap, 10000);
+    Pass p;
+    p.timer = kA, p.id = u.pass(kA, 14000), p.ms = 14002;
+    u.pass(kLap, 30000);
+    u.s->passed(p);
+    SAME(u.laps(), "10000-30000 4002 15998|30000- flying flying");
+    // One that turned out to be on either of two is not.
+    p.either = true;
+    u.s->passed(p);
+    u.heard(30000);
+    CHECK(u.laps().find("10000-30000 unknown unknown") == 0);
 }
 
 // Whose a pass was is not known: nothing is said that it could change.

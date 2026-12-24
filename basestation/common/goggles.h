@@ -64,6 +64,15 @@ constexpr unsigned kPilots = 16;
 constexpr unsigned kIdLen = 24;
 constexpr size_t kTextLen = 24;           // the longest two times there can be, with a sign between
 constexpr size_t kMaxFrame = 3 * 9 + 1 + 4 + kTextLen + 1;   // clear, write and draw in one packet
+
+// A packet begins while the modem sends a poll, from kIntoPollMs after it was
+// given to the modem, over a UART, until sendUntilMs(). The poll's last part is
+// kept free, as a packet nobody acknowledges is sent again. The shortest polls,
+// at the faster speed (crew.h), have room for the one that begins at once.
+constexpr uint32_t kIntoPollMs = 8, kBeforeEndMs = 25, kOneMs = 3;
+constexpr uint32_t sendUntilMs(uint32_t pollMs) {
+    return pollMs > kIntoPollMs + kOneMs + kBeforeEndMs ? pollMs - kBeforeEndMs : kIntoPollMs + kOneMs;
+}
 constexpr uint32_t kShowMs = 5000;        // on the screen
 constexpr uint32_t kLateMs = 5000;        // a lap that comes later than this after its pass is not shown
 constexpr unsigned kSends = 2;            // each text and each clear, in different polls

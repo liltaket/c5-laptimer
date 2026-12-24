@@ -113,6 +113,15 @@ constexpr uint32_t kSearchGapMs = 1000;
 constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels, or it is lent and seldom listens here
 constexpr uint32_t kCallGapMs = 130, kCallSpreadMs = 200;   // while a pair's own timer is silent: it may be lent
 constexpr uint32_t kLentGapMs = 5000;    // from one word about a loan to the next: the borrower may be on the same channel
+// One that does not answer takes time from the others of this base station that
+// do: after kBesideTries in vain it is asked every kBesideGapMs or so (crew.h),
+// and the one in use, whose laps the page shows, every kBesideUseMs: on its own channel
+// and on everybody's in turn, so on each about every 4 s. While another set is
+// heard, kBesideSetsMs, and on everybody's one time in five.
+constexpr uint32_t kBesideGapMs = 15000, kBesideUseMs = 1500;
+constexpr uint32_t kBesideSetsMs = 5000;
+constexpr unsigned kBesideTries = 15;
+constexpr uint32_t kTellMs = 3000;      // from a pass until the timer has told it, unless it is unsure of it
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kCmdPatienceMs = 15000;   // a page's other commands, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)
@@ -146,11 +155,22 @@ constexpr unsigned kCmds = 7;
 constexpr uint32_t kReadingMs = 15000;      // a timer just heard: its race is read within this
 constexpr uint32_t kNoiseStaleMs = 10000;   // the modem's last noise reading, shown this long
 
+// A pass as told (gate::Pass), packed: each link holds kPasses of them.
 struct StoredPass {
-    uint32_t n;      // this base station's number for it, from 1
+    uint32_t ms;
     uint16_t boot;   // the timer boot it came from
-    gate::Pass pass;   // mhz: the seat's channel then, 0 if not known: see channelsFound()
+    uint16_t id;
+    uint32_t mhz : 13;    // the seat's channel then, 0 if not known: see channelsFound()
+    uint32_t seat : 4;    // gate::kSeats or more: none
+    uint32_t peak : 14;   // a reading: 4092 at most
+    uint32_t either : 1;  // the seat's channel was changed about then: what was told of it before does not hold
+
+    StoredPass() = default;
+    StoredPass(uint16_t from, const gate::Pass& p)
+        : ms(p.ms), boot(from), id(p.id), mhz(p.mhz), seat(p.seat < 15 ? p.seat : 15), peak(p.peak < 0x3FFF ? p.peak : 0x3FFF), either(0) {}
+    gate::Pass pass() const { return {id, (uint8_t)seat, ms, (uint16_t)peak, (uint16_t)mhz}; }
 };
+static_assert(sizeof(StoredPass) == 12, "each link holds kPasses of them");
 
 class Link {
 public:
@@ -225,6 +245,8 @@ public:
     // so the radio stays where it is.
     unsigned silent() const { return silent_; }
     bool awaiting() const { return awaiting_; }
+    // Its last poll was answered, if only by a new session.
+    bool answers() const { return polls_ && !silent_ && !awaiting_; }
     void setModem(const char* info);
     // The modem's receiver noise (modem_frame.h: kNoise), dBm.
     void noise(int8_t meanDbm, int8_t peakDbm, uint32_t nowMs) {
@@ -253,6 +275,34 @@ public:
         shared_ = &t;
         setModulation(mod_);
     }
+    Turns& ring() { return turns(); }
+    // How the links of this base station's other timers stand (crew.h): one
+    // answers, and one has something to do. Then this one is asked as often.
+    void beside(bool up, bool busy) { besideUp_ = up, besideBusy_ = busy; }
+    // It is not the one in use: how often it is asked while it is off. And one
+    // that is likely to be off is asked so seldom from the start.
+    void offEvery(uint32_t ms) { besideGapMs_ = ms; }
+    void likelyOff() { besideTries_ = 1; }
+    // Since its last poll began.
+    uint32_t sinceAsked(uint32_t nowMs) const { return polls_ ? nowMs - sentMs_ : UINT32_MAX; }
+    // Its timer takes the faster speed (gate::kCmdNear), and the signal to
+    // choose it by: the weaker way's SNR in dB, averaged. False: not known.
+    bool goesNear() const { return haveStatus_ && goesNear_; }
+    bool snr(float* db) const {
+        if (!meanDown_.known || !meanUp_.known) return false;
+        *db = meanDown_.db < meanUp_.db ? meanDown_.db : meanUp_.db;
+        return true;
+    }
+    // The timer is to be at that speed from fromMs on, while its polls are at
+    // most holdMs apart. Done once it knows.
+    bool askNear(uint32_t fromMs, uint16_t holdMs, uint32_t nowMs);
+    bool knowsNear() const { return nearKnown_ && !waits(gate::kCmdNear); }
+    // It was asked, and it has not ended here.
+    bool near() const { return near_; }
+    void endNear() { near_ = false; }
+    // No polls: the timer would not hear them now.
+    void hush(bool on) { hushed_ = on; }
+    bool hushed() const { return hushed_; }
     // This base station's LapRF client (laprf_gate.h): whether one is
     // connected and its race state. A race keeps the link busy.
     void setLapRF(bool client, uint8_t race) {
@@ -321,8 +371,11 @@ public:
     }
     // The timer answered within the last ms, whether or not the link counts as up.
     bool heardWithin(uint32_t nowMs, uint32_t ms) const { return boot_ && nowMs - lastReplyMs_ < ms; }
-    // Something for the timer to do soon (see kIdleGapMs).
-    bool busy(uint32_t nowMs) const;
+    // Something for the timer to do soon (see kIdleGapMs), or for another one here.
+    bool busy(uint32_t nowMs) const { return besideBusy_ || busyItself(nowMs); }
+    bool busyItself(uint32_t nowMs) const;
+    // Whether it is time for the next poll, if the turn is its own.
+    bool due(uint32_t nowMs) const { return !awaiting_ && !paused_ && (!polls_ || nowMs - endMs_ >= gap(nowMs)); }
     uint16_t boot() const { return boot_; }
     uint8_t race() const { return race_; }
     // Why a race keeps the timer from a firmware update now, or null: a
@@ -361,8 +414,15 @@ public:
     // A time on the timer's clock (a pass's ms) on this clock (nowMs), false
     // before a status reply from this timer boot. The offset is the smallest
     // seen, the reply that came quickest; it may creep up 1 ms per 10 s, as
-    // the two crystals drift apart.
+    // the two crystals drift apart. A reply's time on the air is not in it, or
+    // two timers' clocks would differ by how long theirs are.
     bool toLocalMs(uint32_t timerMs, uint32_t* localMs) const;
+    // All passes up to then, on the timer's clock, are here; false: not known.
+    bool sentUpTo(uint32_t* timerMs) const {
+        if (!haveOffset_ || !haveEmpty_ || emptyMs_ - offset_ < kTellMs) return false;
+        *timerMs = emptyMs_ - offset_ - kTellMs;
+        return true;
+    }
     // The timer's race session as last read, null before (or from an older
     // timer); rounds the oldest first.
     const racelogic::Format* raceFormat() const { return haveRace_ && haveFormat_ ? &format_ : nullptr; }
@@ -446,6 +506,7 @@ private:
     void forgetStart();
     void heardLent(const gate::Reply& r, uint32_t nowMs);
     void lostPoll(uint32_t nowMs);
+    uint32_t gap(uint32_t nowMs) const;
     uint32_t latest(uint32_t nowMs) {
         if (!haveLatest_ || (int32_t)(nowMs - latestMs_) > 0) {
             upMs_ += haveLatest_ ? nowMs - latestMs_ : nowMs;
@@ -474,6 +535,9 @@ private:
     uint32_t searchMs_ = kSearchGapMs;  // the gap while it searches: random, and longer beside others
     Turns own_;
     Turns* shared_ = nullptr;   // instead of its own
+    bool besideUp_ = false, besideBusy_ = false;
+    uint32_t besideGapMs_ = kBesideUseMs;
+    unsigned besideTries_ = kBesideTries;
     Turns& turns() { return shared_ ? *shared_ : own_; }
     const Turns& turns() const { return shared_ ? *shared_ : own_; }
     void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);
@@ -490,6 +554,8 @@ private:
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
     bool haveOffset_ = false;
     uint32_t offset_ = 0, offsetAtMs_ = 0;   // this clock minus the timer's
+    bool haveEmpty_ = false;   // it last had no pass to send at emptyMs_, here
+    uint32_t emptyMs_ = 0;
     bool haveStatus_ = false, haveLevels_ = false, havePower_ = false, haveSaving_ = false;
     hw::Power power_;
     hw::SavingSettings saving_;
@@ -546,6 +612,12 @@ private:
     unsigned lossSeen_ = 0;
     int rssi_ = 0, upRssi_ = 0;
     float snr_ = 0, upSnr_ = 0;
+    struct Mean {
+        float db = 0;
+        bool known = false;
+        void add(float v, float part) { db = known ? db + (v - db) * part : v, known = true; }
+    } meanDown_, meanUp_;   // over about 8 replies, and 4 statuses
+    bool goesNear_ = false, near_ = false, nearKnown_ = false, hushed_ = false;
     bool haveUpSnr_ = false;
     int8_t noiseDbm_ = 0, noisePeakDbm_ = 0;
     uint32_t noiseAtMs_ = 0;

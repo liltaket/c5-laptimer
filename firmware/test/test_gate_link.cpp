@@ -646,7 +646,7 @@ static void testModes() {
     CHECK(r.type == lorapkt::kTypeGateStatus && !r.givesModes && !r.givesSaved);
     s.givesModes = true;
     reply();
-    CHECK(r.type == lorapkt::kTypeGateStatus && r.givesModes && !r.givesSaved && r.givesOlder);
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.givesModes && !r.givesSaved && r.givesOlder && !r.goesNear);
     CHECK(st.answers(p, s) && reply() == kLongestReply);
     CHECK(r.type == lorapkt::kTypeGateModes && r.saved.before == 600 && r.saved.first == 599 && r.saved.area == 9 && r.saved.missing && r.saved.count == 4);
     for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
@@ -972,6 +972,32 @@ static void testNeighbours() {
     CHECK(count(now + 9000 + kNeighbourMs) == 0);
 }
 
+// The faster speed: said in the status, and asked for with a moment.
+static void testNear() {
+    Station st(77, 4242);
+    State s;
+    st.accept(poll(77, 0));
+    s.goesNear = true;
+    uint8_t air[sx::kMaxPayload];
+    lorapkt::Packet pkt;
+    Reply r;
+    size_t n = st.reply(poll(77, 0), s, 1, air, sizeof air);
+    CHECK(n && lorapkt::decode(air, n, pkt) && decodeReply(pkt, r) && r.goesNear && !r.givesModes && r.givesOlder);
+    Poll p = poll(77, 4242, 0, kCmdNear), q;
+    uint8_t args[kNearArgs];
+    nearArgs(0xFEDCBA98, 2100, args);
+    p.argLen = sizeof args;
+    memcpy(p.args, args, sizeof args);
+    n = encodePoll(p, 1, air, sizeof air);
+    uint32_t from;
+    uint16_t hold;
+    CHECK(n && lorapkt::decode(air, n, pkt) && decodePoll(pkt, q) && nearArgs(q, &from, &hold) && from == 0xFEDCBA98 && hold == 2100);
+    q.argLen = 5;
+    CHECK(!nearArgs(q, &from, &hold));
+    q.argLen = 6, q.cmd = kCmdTime;
+    CHECK(!nearArgs(q, &from, &hold));
+}
+
 int main() {
     testRoundTrip();
     testPassesAckAndResend();
@@ -993,6 +1019,7 @@ int main() {
     testRace();
     testLent();
     testNeighbours();
+    testNear();
     printf("test_gate_link: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

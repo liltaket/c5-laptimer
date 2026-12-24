@@ -497,6 +497,17 @@ static void testLossAndTwo() {
 }
 
 // The goggles' clock.
+// Every poll has time for a packet, also the shortest at the faster speed, and
+// none begins after the poll.
+static void testRoomInPoll() {
+    for (const air::Modulation& m : {air::kModulation, air::kNear})
+        for (size_t n = gate::kPollBytes + seal::kTagBytes; n <= sx::kMaxPayload; ++n) {
+            const uint32_t ms = air::airtimeUs(m, n) / 1000, until = goggles::sendUntilMs(ms);
+            CHECK(until > goggles::kIntoPollMs + 1 && until + goggles::kBeforeEndMs / 2 < ms);
+        }
+    CHECK(goggles::sendUntilMs(111) == 86);   // a poll without a command, at the usual speed
+}
+
 static void testClock() {
     auto at = [](int64_t ms) {
         Screen s;
@@ -634,6 +645,7 @@ int main() {
     testNewestFirst();
     testNamedBeforeTimer();
     testLossAndTwo();
+    testRoomInPoll();
     testClock();
     testApi();
     testMove();

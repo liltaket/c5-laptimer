@@ -96,7 +96,7 @@ struct Set {
         CHECK(link.command(gate::kCmdSetSlot, a, sizeof a, now, true));
     }
     void collect() {
-        while (read < link.passCount()) ++got[link.pass(++read)->pass.ms];
+        while (read < link.passCount()) ++got[link.pass(++read)->ms];
     }
 };
 
