@@ -193,6 +193,7 @@ bool Detector::apply(const Change& c, uint64_t nowUs) {
 void Detector::tick(uint64_t nowUs, bool maySave, bool liveTime) {
     if (liveTime && !liveTime_) liveTimeUs_ = nowUs;
     liveTime_ = liveTime;
+    round_ = liveTime || !maySave;
     for (auto& s : seats_)
         if (s.cal == Cal::Fly && nowUs > s.calStartUs + kFlyCalUs) s.cal = Cal::Failed;
     // A failed save stays due and is tried again kSaveRetryUs later.
@@ -349,7 +350,7 @@ bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
         s.finder.setRules(set.sens, set.adapt);
         if (s.known && !s.finder.learned()) s.finder.know(s.known);
     }
-    s.finder.allowStarts();
+    s.finder.allowStarts(round_);
     AutoFinder::Hump hump;
     const bool ended = s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
     // The fly-through: not a drone held up beside the timer, or carried past.

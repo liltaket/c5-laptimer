@@ -519,23 +519,25 @@ struct Trace {
         points.push_back({t + 0.4, low});
     }
 };
-std::vector<Pass> play(detect::Detector& d, const Trace& trace, double fromS, double toS, unsigned seat = 0) {
+// roundS: a round runs from then on.
+std::vector<Pass> play(detect::Detector& d, const Trace& trace, double fromS, double toS, unsigned seat = 0, double roundS = 1e9) {
     std::vector<Pass> found;
     Random random;
     laprf::PassFinder::Pass out;
     for (uint64_t us = (uint64_t)(fromS * 1e6); us < (uint64_t)(toS * 1e6); us += 2000) {
         const float level = (float)(wireOf(trace.at(us / 1e6)) + 0.5 * kDb * random.gauss());
         if (d.sample(seat, (uint16_t)level, us, 2300, &out)) found.push_back({seat, out.peakUs, out.peak});
-        d.tick(us);
+        d.tick(us, us / 1e6 < roundS);
     }
     return found;
 }
 
 // A drone that stands near the gate before its first pass, and lands there
-// after its last: the passes are timed at the gate, the first one also when it
-// hardly rises to it.
+// after its last: the passes are timed at the gate. Standing closer than 10 dB
+// under its passes, it hides the first one, as none of it rises enough: only in
+// a round that counts.
 void waitsByTheGate() {
-    for (double below : {5.0, 8.0, 13.0}) {
+    for (double round : {1e9, 0.0, 50.0}) for (double below : {5.0, 8.0, 13.0}) {
         detect::Detector d;
         d.begin();
         d.setMode(detect::Mode::Tuned);
@@ -544,18 +546,19 @@ void waitsByTheGate() {
         t.points = {{0, 0}, {1, 0}, {5, 32 - below}, {59.6, 32 - below}, {60, 32}, {60.4, 0}};
         t.pass(75, 0, 32);
         t.points.insert(t.points.end(), {{89.6, 0}, {90, 32}, {90.4, 32 - below}, {110, 32 - below}, {112, 0}});
-        const std::vector<Pass> found = play(d, t, 0, 115);
-        const std::vector<double> gates = {60, 75, 90};
+        const std::vector<Pass> found = play(d, t, 0, 115, 0, round);
+        const std::vector<double> gates = below < 10 && round > 60 ? std::vector<double>{75, 90} : std::vector<double>{60, 75, 90};
         CHECK(found.size() == gates.size());
         for (size_t i = 0; i < found.size() && i < gates.size(); ++i) CHECK(fabs(found[i].us / 1e6 - gates[i]) < 0.1);
     }
 }
 
 // A round that starts from the ground near the gate, in Auto: its first pass is
-// one, though the signal hardly rises to it. A drone that is turned off there
-// is none, nor is the start the fly-through.
+// one, though the signal hardly rises to it, also when it stood there long before
+// the round. A drone that is turned off there is none, nor is the start the
+// fly-through. Without a round there is none either.
 void startsByTheGate() {
-    for (const bool off : {false, true}) {
+    for (const double round : {0.0, 35.0, 1e9}) for (const bool off : {false, true}) {
         for (double under : {4.0, 6.0, 8.0}) {
             detect::Detector d;
             d.begin();
@@ -563,8 +566,8 @@ void startsByTheGate() {
             Trace t;
             t.points = {{0, -3}, {1, -3}, {1.2, 30 - under}, {39.5, 30 - under}, {40, 30}, {off ? 40.001 : 40.6, -3}};
             for (int k = 1; k < 4; ++k) t.pass(40 + 12 * k, -3, 30);
-            const std::vector<Pass> found = play(d, t, 0, 80);
-            const size_t first = off ? 1 : 0;
+            const std::vector<Pass> found = play(d, t, 0, 80, 0, round);
+            const size_t first = off || round > 80 ? 1 : 0;
             CHECK(found.size() == 4 - first);
             for (size_t i = 0; i < found.size() && i + first < 4; ++i) CHECK(fabs(found[i].us / 1e6 - 40 - 12 * (double)(i + first)) < 0.1);
         }
@@ -575,11 +578,11 @@ void startsByTheGate() {
     Trace t;
     t.points = {{0, -3}, {1, -3}, {1.2, 24}, {39.5, 24}, {40, 24}, {41, -3}};
     t.pass(52, -3, 30);
-    play(d, t, 0, 10);
+    play(d, t, 0, 10, 0, 0);
     d.calibrate(1, detect::Step::Fly, 10000000);
-    play(d, t, 10, 48);
+    play(d, t, 10, 48, 0, 0);
     CHECK(d.view(0).cal == detect::Cal::Fly);
-    play(d, t, 48, 55);
+    play(d, t, 48, 55, 0, 0);
     CHECK(d.view(0).cal == detect::Cal::Done && fabs(d.view(0).peak - wireOf(30)) < 2 * kDb);
 }
 

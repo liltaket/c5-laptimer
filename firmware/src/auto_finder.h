@@ -11,7 +11,8 @@
 // - One that stands near the gate, on, and takes off there hardly rises on the
 //   way. It flew past when its signal then soon falls a lot, but not all at
 //   once as that of one that is turned off (kStoodFall). One that takes off
-//   beside the gate and flies away from it looks the same.
+//   beside the gate and flies away from it looks the same, so this holds in a
+//   round only.
 // - The gate is where the drone comes closest, lap after lap. The first hump
 //   can be anything, so it is held back until another as strong as it comes
 //   (kAlike): then both are passes, handed over one after the other with the
@@ -54,8 +55,9 @@ public:
 
     // under: see above. follow false: the usual top stays once it is known.
     void setRules(float under, bool follow) { under_ = under, follow_ = follow; }
-    // One that takes off near the gate counts too: not for Manual's times.
-    void allowStarts() { starts_ = true; }
+    // One that takes off near the gate counts too: in a round only, as one that
+    // takes off beside it counts with it. Not for Manual's times.
+    void allowStarts(bool on) { starts_ = on; }
     // The passes' usual top is known: they count from the next one on.
     void know(float top) { settle(top), given_ = top; }
     // One reading in wire units. other: the strongest other seat now, whose
@@ -114,7 +116,7 @@ private:
     bool follow_ = true;
     bool sampled_ = false, high_ = false, learned_ = false;
     bool starts_ = false;         // see allowStarts()
-    bool stood_ = false;          // the drone stands there, for all that is known
+    bool stood_ = false;          // the drone stands there, for all that is known: also while no start counts
     bool small_ = false;          // the hump under way rose by less than kRise
 
     void begin(uint64_t tUs, Shape* shape);
