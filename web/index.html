@@ -3514,7 +3514,8 @@ function showSheet(who, title, html) {
 function drawLap(v) {
   const box = $("psheet"), r = lapOpen && v.rows.find(r => r.at.some(x => x.lap && passId(x) === lapOpen)); if (!box) return;
   if (!r) return closeSheet();   // or taken out in another tab
-  const i = r.at.findIndex(x => passId(x) === lapOpen), flying = i === r.at.length - 1 && stoppedAt() == null && r.cur != null && r.cur + r.at[i].lap <= prefs.maxLap, is = [r.at.map(passId), lapOpen, flying].join(); if (box.firstElementChild && box.dataset.is === is) return;
+  const i = r.at.findIndex(x => passId(x) === lapOpen), flying = i === r.at.length - 1 && stoppedAt() == null && r.cur != null && r.cur + r.at[i].lap <= prefs.maxLap, is = [r.at.map(passId), lapOpen, flying, legList(splitOf(r.p.seat, r.at[i].ms))].join(); if (box.firstElementChild && box.dataset.is === is) return;
+  if (box.firstElementChild) lapTurnAt = performance.now();   // the choices may have moved from under a finger
   box.dataset.is = is; showSheet(r.p.key, `${esc(r.p.name)}'s lap`, lapChoice(r, i, flying));
 }
 function closeSheet() {
@@ -6022,7 +6023,7 @@ async function syncSplits(tag) {
         splits.laps.delete(at); if (!l.gone) { splits.laps.set(at, l); if (l.end) splits.ends.set(end(l), l); }
       }
       while (splits.laps.size > PASSES_MAX) { const [at, l] = splits.laps.entries().next().value; splits.laps.delete(at); splits.ends.delete(passId({seat: l.seat, ms: l.end})); }   // no longer than the passes
-      announceSpeeds(a.laps);
+      announceSpeeds(a.laps); if (a.laps.length && mode === "race" && sheetSeat != null) renderSheet();   // Practice draws an open lap by itself
       splits.next = a.next; more = a.more;
     }
     if (out() !== outTold) { const now = out(); await api("/api/splits", `boot=${boot()}&out=${now}`, AbortSignal.timeout(LOST_MS)); outTold = now; }
