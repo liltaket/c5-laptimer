@@ -372,8 +372,8 @@ length.
   and a peak at most 10 dB over the threshold. Otherwise nobody knows, and the
   speed is not good enough to be told. It must be at most 10 % of the length, and
   5 % for a best speed: 50 m in Auto. These numbers are simulated.
-- The base station follows one timer at a time, so the others' passes do not
-  come yet: their stretches stay `waiting`.
+- The timers of a course must be among those the base station follows
+  (Several timers, above). A stretch to one that is not stays `waiting`.
 
 ## Lap times in goggles
 
