@@ -856,11 +856,11 @@ button,a,input,select,.row{touch-action:manipulation}
 /* the whole tile is a button; the channel on it, and the list of laps, lie above it. Without a name it asks for one */
 .t-open{position:absolute;inset:0;z-index:1;border-radius:inherit;cursor:zoom-in} .t-open[aria-expanded=true]{cursor:zoom-out}
 .t-ch{position:relative;z-index:2;display:flex;align-items:center;gap:10px;min-width:0;height:100%;font:inherit;color:inherit;text-align:left} .t-ch::before{content:"";position:absolute;inset:-10px -8px}
-.t-head > b,.t-ch > b{font-size:17px;font-weight:600;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .t-ch::after{content:"";flex:none;width:5px;height:5px;margin:-3px 2px 0 -2px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);opacity:.45}
+.t-head > b,.t-ch > b{font-size:17px;font-weight:600;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .t-ch::after,.prow.open .who::after,.mini.open .t-head > b::after{content:"";flex:none;width:5px;height:5px;margin:-3px 2px 0 -2px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);opacity:.45} .mini.open .t-head > b::after{display:inline-block;margin:0 0 3px 8px}
 .t-ask{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:8px;min-height:38px} .t-ask .btn{flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis} .t-ask .more{color:var(--ink-2)}
 .tile.open,.mini.open{border-color:color-mix(in srgb,var(--c) 55%,var(--line))} .away > :not(.t-open,.t-ask){opacity:.5}
 b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
-@container (max-width:200px){.tile .t-head{gap:8px} .tile .t-head b{font-size:15px}}
+@container (max-width:220px){.tile .t-head{gap:7px}} @container (max-width:210px){.tile .t-head b{font-size:15px}}
 :is(.tile,.mini).off > :not(.t-open,.t-head),.prow.off > :not(.pos,.pwho){opacity:.6} .prow.off .lst .dl{display:none}
 .t-pos{flex:none;margin-left:auto;font-size:15px;font-weight:600;color:var(--ink-3);letter-spacing:-.01em}
 .t-pos.p1{color:var(--ink)}
@@ -901,10 +901,10 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 }
 /* the others, small under the large one */
 .minis{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:12px} .minis:is([data-n="1"],[data-n="2"],[data-n="3"],[data-n="4"]){grid-template-columns:repeat(4,minmax(0,1fr))} .minis[data-n="5"]{grid-template-columns:repeat(5,minmax(0,1fr))} .minis[data-n="6"]{grid-template-columns:repeat(6,minmax(0,1fr))}
-.mini{min-width:0;padding:11px 11px 14px;border:1px solid var(--line);border-radius:16px;background:var(--bg);text-align:left;cursor:zoom-in}
+.mini{container-type:inline-size;min-width:0;padding:11px 11px 14px;border:1px solid var(--line);border-radius:16px;background:var(--bg);text-align:left;cursor:zoom-in}
 .mini .t-head{flex-wrap:wrap;height:auto;gap:7px} .mini .t-head > b{order:1;flex:0 0 100%;font-size:13.5px} .mini .t-pos{font-size:12.5px}   /* the name has a line of its own */
 .mini > b{display:block;margin:3px 0 9px;font-size:27px;font-weight:600;letter-spacing:-.04em;line-height:1.1} .mini .pace{display:block;height:4px} .mini .pace .mark{top:-3px;bottom:-3px}
-@container (max-width:780px){.minis{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
+@container (max-width:860px){.minis[data-n="7"]{grid-template-columns:repeat(4,minmax(0,1fr))}} @container (max-width:780px){.minis{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
 .mini.hit{animation:flash 1.2s ease-out}
 #pbody{scroll-margin-top:72px} .pgrid + .pcols{margin-top:10px}
 .p-wait{margin:14px 0 0;font-size:14px;color:var(--ink-2)} .p-wait:empty{display:none} .p-wait .lnk{margin-left:0} .p-wait b{color:var(--ink);font-weight:600}
@@ -924,6 +924,7 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .pcols,.prow{display:grid;grid-template-columns:22px minmax(0,1fr) 52px 70px;column-gap:10px;align-items:center;padding:0 4px}
 .pcols{height:30px;font-size:12px;color:var(--ink-3);border-bottom:1px solid var(--line)}
 .pcols span:nth-child(n+3){text-align:right}
+@container (max-width:132px){.mini .unk-p{display:none}} @media (max-width:440px){.prow .unk-p{display:none}} @media (max-width:340px){.spot .unk-p{display:none} .pcols,.prow{grid-template-columns:16px minmax(0,1fr) 44px 62px;column-gap:6px} .prow .who{gap:6px}}
 .prow{width:100%;height:68px;text-align:left;border-bottom:1px solid var(--line-2);border-radius:0;position:relative;background:var(--bg)}
 .prow .pos{font-size:14px}
 .pwho{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -1733,7 +1734,7 @@ const avgOf = laps => laps.length ? laps.reduce((a, b) => a + b, 0) / laps.lengt
 // ---------- pilots, channels and heats ----------
 // There is one list of people (prefs.profiles: id, name, say: how the voice says it, mhz: the channel flown last in
 // Practice, at: when; gone: deleted, kept for the laps' sake). In Practice a person sits on a channel of the timer for now
-// (prefs.seated), put there by "Who is this?" and nothing else: a channel somebody is heard on without a name goes by
+// (prefs.seated), put there by the choice of who flies there and nothing else: a channel somebody is heard on without a name goes by
 // itself, and its laps go to whoever it turns out to be (prefs.flew). A race picks from the same list. One heat nobody has
 // touched follows Practice; once there are more, one was changed by hand or a round is flown (prefs.heatsSet) only a press
 // on the Race page changes them, but for somebody new in Practice, who gets a free place. Each round keeps a copy of who
@@ -1921,7 +1922,7 @@ function takeOldPilots() {
   for (const k of ["names", "seatProfiles", "heatsByHand", "heatsWant", "parked", "owned", "lit", "left"]) delete prefs[k];
 }
 // Brings the heats in step with who flies. True when it changed something. Whoever has not flown for four hours has gone
-// home: their channel is free the next day, and asks who it is.
+// home: their channel is free the next day, for an unknown pilot.
 const HOME_MS = 4 * 3600000;
 function goneHome() {
   if (racing()) return;
@@ -2325,7 +2326,7 @@ function heatRows(S, busy) {
     const seats = [...new Set([...Object.keys(who).map(Number), ...moving ? use : []])].sort((a, b) => a - b), room = !moving && !busy && use.some(s => !who[s]);
     return `<section class="heat ${flies ? "now" : next ? "next" : ""}" data-heat="${h}" aria-label="${many ? `Heat ${heatName(h)}` : "Pilots"}"><div class="heat-l"><b>${many ? heatName(h) : k}</b><span class="vw">${say}</span></div>
       <ul>${seats.map(s => { const p = who[s], own = p?.id ? prefs.seated.indexOf(p.id) : -1;
-        return `<li><button data-spot="${h}:${s}" aria-pressed="${!!p?.id && p.id === moving}" class="${p ? "" : "free"}" ${busy ? "disabled" : ""}>${chip(s, p?.mhz ?? f[s] ?? all[s])}<b><span>${!p ? "Move here" : p.id ? esc(p.name) : "Who is this?"}</span>${own >= 0 && own !== s ? `<em>${label(slotsNow()[own].mhz)} in Practice</em>` : ""}</b></button></li>`; }).join("")}
+        return `<li><button data-spot="${h}:${s}" aria-pressed="${!!p?.id && p.id === moving}" class="${p ? "" : "free"}" ${busy ? "disabled" : ""}>${chip(s, p?.mhz ?? f[s] ?? all[s])}<b><span>${!p ? "Move here" : p.id ? esc(p.name) : UNKNOWN}</span>${own >= 0 && own !== s ? `<em>${label(slotsNow()[own].mhz)} in Practice</em>` : ""}</b></button></li>`; }).join("")}
         ${room ? `<li><button class="add" data-spotadd="${h}" aria-label="${many ? `Add a pilot to heat ${heatName(h)}` : "Add a pilot"}">${PLUS}<b>${Object.keys(who).length ? "" : "Add a pilot"}</b></button></li>` : ""}</ul>
       ${many ? `<button class="heat-go" data-heatgo="${next ? nextHeat(h) : h}" ${flies && next ? "disabled" : ""}>${flies && next ? "Flies again next" : next ? "Skip" : flies || flew ? "Fly again" : "Fly next"}</button>` : ""}</section>`; }).join("")}</div>`;
 }
@@ -2732,12 +2733,14 @@ const csvName = d => { const t = pastWhen(d); return `${d.rounds.length ? "race"
 // Those the timer has saved (GET /api/laps: every pass and round, from every start, the newest first) and those this browser
 // kept, as one list: the laps from the timer, the names from here. They are history: never on the board, never called out.
 const PAST_STEP = 6, PAST_APART = 3 * 3600000;   // so many are shown at a time; so long a silence ends a session
-let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false;   // past: {state: "ok", "none" or "broken", saved, recs, more}
+let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false, pastCut = null;   // past: {state: "ok", "none" or "broken", saved, recs, more}; pastCut: {area, at}, cleared here up to that place
 async function getSaved(before) {
   const r = await fetch(`/api/laps${before == null ? "" : `?before=${before}`}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
   if (r.status === 404 || r.status === 400) return null;   // older firmware, or a timer that is lent
   if (!r.ok) throw Error(r.statusText);
-  return r.json();
+  const got = await r.json(), cut = got.saved?.clearing && pastCut?.area === got.saved.area ? pastCut.at : 0;
+  if (cut && got.laps?.some(x => x.at <= cut)) { got.laps = got.laps.filter(x => x.at > cut); got.more = false; }   // the dongle gives them until the timer has heard it
+  return got;
 }
 const pastRests = () => inRound() || flying() || !!ties?.aside;   // not read then
 // Down to the sessions that are shown, a page at a time. What is known already is kept, unless something was missing in it.
@@ -2829,7 +2832,7 @@ function pastItem(d) {
 function drawPast() {
   const el = $("past"); if (!el) return;
   if (!anyPast() && past.state !== "broken" || mode === "race" && roundSel !== "session" && session().rounds.length) return void morph(el, "");   // under a round they would be far from what they are
-  const all = pastOpen ? pastSessions() : [], list = all.slice(0, pastShow), s = past.saved, rests = pastRests(), reads = pastOpen && !rests && past.state !== "none" && past.state !== "broken" && (!past.recs?.length && s?.laps || past.more && all.length < pastShow);
+  const all = pastOpen ? pastSessions() : [], list = all.slice(0, pastShow), s = past.saved, rests = pastRests(), reads = pastOpen && !rests && past.state !== "none" && past.state !== "broken" && (!past.recs?.length && s?.laps && !s.clearing || past.more && all.length < pastShow);
   const notes = [past.state === "broken" && "The laps saved on the timer cannot be read.", s && !s.all && !s.clearing && !direct() && "Not all of the timer's laps are here.", s?.lost > 0 && "Some laps could not be saved on the timer.", rests && past.more && all.length < pastShow && "The rest is read after the round."].filter(Boolean);
   morph(el, `<details class="deep" id="archbox" ${pastOpen ? "open" : ""}><summary>Earlier sessions</summary>${!pastOpen ? "" : `<ul class="arch">${list.map(pastItem).join("")}</ul>${notes.map(x => `<p class="pt-note">${x}</p>`).join("")}
     ${pastAsk ? `<div class="pt-ask" role="alert"><p><b>Clear the laps saved on the timer?</b>${earlier().length ? "The sessions this browser has kept stay." : "They cannot be brought back."}</p><div><button class="btn danger" data-act="pastclear">Clear</button><button class="btn" data-act="pastkeep">Keep</button></div></div>`
@@ -2838,7 +2841,7 @@ function drawPast() {
 async function clearPast() {
   pastAsk = false; const newest = past.saved?.newest; if (newest == null) return drawPast();
   past = {...past, saved: {...past.saved, clearing: true}}; drawPast();
-  try { await api("/api/laps", `clear=${newest}`); past.recs = []; past.more = false; pastSel = ""; } catch (e) { past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
+  try { await api("/api/laps", `clear=${newest}`); pastCut = {area: past.saved.area, at: newest}; past.recs = []; past.more = false; pastSel = ""; } catch (e) { past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
   pastAt = performance.now(); drawPast();
 }
 function newSession() {
@@ -3351,16 +3354,17 @@ function drawPractice() {
   placeKnob("rankseg", `[data-rank="${rankBy}"]`);
   renderLink(); tickPractice(true); drawSplits(); drawPast();
 }
-// A channel somebody is heard on without a name asks who it is: whoever flew there last is one tap away. A name opens the same choice.
+// A channel somebody is heard on without a name has an unknown pilot: whoever flew there last is one tap away. A name opens the same choice, and the small arrow by either says so.
 // Whoever sits on another channel and went silent as this one came may have changed channel: asked first.
 const moved = seat => { const h = airOf(seat); return !h ? [] : prefs.seated.filter((id, i) => { const o = id && i !== seat && airOf(i); return o && o.ago >= 5 && timerNow() - o.ago * 1000 <= h.since + 3000; }); };
 const askNames = p => { const gone = moved(p.seat), all = peopleFor(p.seat).filter(x => gone.includes(x.id) || !prefs.seated.includes(x.id)).sort((a, b) => gone.includes(b.id) - gone.includes(a.id)).slice(0, 3); return all.map(x => `<button class="btn" data-pick="${esc(x.id)}" data-at="${p.seat}">${esc(x.name)}</button>`).join("") + `<button class="btn more" data-who="${p.seat}">${all.length ? "Other…" : "Add a name"}</button>`; };
-const showName = p => p.id || p.name !== label(p.mhz) ? esc(p.name) : "<i>No name</i>";   // the channel stands beside it
+const UNKNOWN = "Unknown pilot", UNKNOWN_CUT = `Unknown<span class="unk-p"> pilot</span>`;   // the channel stands beside it; UNKNOWN_CUT: in HTML, without its second word where a phone has no room
+const showName = p => p.id || p.name !== label(p.mhz) ? esc(p.name) : `<i>${UNKNOWN_CUT}</i>`;
 // One pilot as a tile, a small card or a board row, made again only when what is fixed in it changes.
 function pilotEl(p, kind) {
   const open = !p.id && !p.left, ask = open && kind === "tile" ? askNames(p) : "", sig = `${kind}|${p.name}|${p.seat}|${p.mhz}|${!!p.left}|${ask}`;
   let el = pEls.get(p.key); if (el && el.dataset.sig === sig) return el;
-  const name = open ? "Who is this?" : showName(p), key = esc(p.key), ch = chip(p.seat, p.mhz), plain = esc(p.name);
+  const name = open ? UNKNOWN_CUT : showName(p), key = esc(p.key), ch = chip(p.seat, p.mhz), plain = esc(p.name);
   el = document.createElement(kind === "tile" ? "div" : "button"); el.dataset.sig = sig; el.style.cssText = hue(p.seat);
   el.className = `${kind}${open ? " open" : ""}`; if (kind !== "tile") { if (open) el.dataset.who = p.seat; else el.dataset.pseat = p.key; }
   const pace = `<span class="pace" data-f="pace"><i class="fill"></i><i class="past"></i><i class="mark"></i></span>`;
@@ -3438,7 +3442,7 @@ function fillSpot(v) {
   const f = k => box.querySelector(`[data-f=${k}]`), hit = box.dataset.key !== undefined && h && !box.dataset.key.split(",").includes(ids[0]), r = h?.r;
   box.dataset.key = key;
   f("k").textContent = h?.lap ? `Latest pass · lap ${r.n}` : "Latest pass";
-  f("nm").textContent = !h ? "Fly through the gate" : r.p.id ? r.p.name : "No name";
+  f("nm").innerHTML = !h ? "Fly through the gate" : r.p.id ? esc(r.p.name) : UNKNOWN_CUT;
   f("ch").textContent = h ? label(slotsNow()[h.seat].mhz) : ""; f("ch").hidden = !h;
   box.style.cssText = h ? hue(h.seat) : "--c:var(--line)";
   f("tm").textContent = h?.lap ? sec(h.lap) : "–";
@@ -3545,7 +3549,7 @@ function drawSheet() {
       : `<li><span class="ln t">Lap ${x.n}</span><span class="ln t">P${x.pos}</span><span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>${x.legs}`).join("")
       : `<li class="brk">No laps yet.</li>`}</ul>`);
 }
-// ---------- who is this? ----------
+// ---------- who flies here ----------
 // The one place a name is chosen, for a channel in Practice ({seat}) and for a free place in a heat ({h}). With laps on
 // the card already, another name first asks whose they are (id).
 let pick = null;
@@ -3555,7 +3559,7 @@ const lapsOn = seat => (flown().get(prefs.seated[seat]) || []).filter(x => x.sea
 function drawPick() {
   const box = $("psheet"), {seat, h, id} = pick; if (!box) return void (pick = null);
   const race = h != null, now = race ? "" : prefs.seated[seat], ch = race ? "" : chip(seat, slotsNow()[seat].mhz), where = p => { const i = prefs.seated.indexOf(p.id), at = race && placeOf(p.id); return race ? at && heatsOn() ? `<small>Heat ${heatName(at.h)}</small>` : "" : i >= 0 ? chip(i, slotsNow()[i].mhz) : ""; };
-  const head = race ? heatsOn() ? `Add to heat ${heatName(h)}` : "Add a pilot" : now ? nameOf(now) : "Who is this?", n = id && lapsOn(seat);
+  const head = race ? heatsOn() ? `Add to heat ${heatName(h)}` : "Add a pilot" : now ? nameOf(now) : UNKNOWN, n = id && lapsOn(seat);
   const html = id ? `<p>${esc(nameOf(id))} flies here now. ${esc(nameOf(now))} has ${lapsSay(n)} on ${label(slotsNow()[seat].mhz)}.</p>
       <div class="joins"><button class="btn" data-pickhow="now"><b>From now</b><span>${esc(nameOf(now))} keeps them</span></button><button class="btn" data-pickhow="back"><b>These laps too</b><span>All become ${esc(nameOf(id))}'s</span></button></div>`
     : `${now ? `<p>Who flies here now?</p>` : ""}<div class="picks">${pickList().map(p => `<button class="btn" data-pick="${esc(p.id)}"><span>${esc(p.name)}</span>${where(p)}</button>`).join("")}</div>
@@ -5076,7 +5080,7 @@ async function startHunt() {
   watch("find", () => hunt !== h || st.find?.n !== h.n, good => { if (!good) lost(); });
 }
 function endHunt() { hunt = null; command("cmd=find&on=0").catch(() => {}); tickPractice(); }
-// The channel goes on, on a seat nobody has, and asks who it is.
+// The channel goes on, on a seat nobody has, and the choice of who flies there opens.
 async function takeFound(mhz) {
   endHunt(); const slots = slotsNow(), at = slots.findIndex(s => s.mhz === mhz), i = at >= 0 ? at : slots.map((_, i) => i).filter(i => !prefs.seated[i] && !(slots[i].on && heardNow(i))).pop();
   if (i == null) return toast("All eight channels are taken: someone has to leave first");
