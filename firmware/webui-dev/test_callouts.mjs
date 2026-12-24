@@ -442,6 +442,13 @@ const TESTS = {
   },
   async "a voice cut off half way is not repeated, and the next callout takes another"() {
     const t = await open("cut", {kind: "cut", local: true});
+  async "a voice that needs the internet, which goes away between two laps: another says the lap at once"() {
+    const t = await open("gone", {local: true}); await t.tap(); await until("tried", () => t.js("!trying && speechUnlocked")); await t.clear();
+    await t.js(`{ const speak = speechSynthesis.speak; speechSynthesis.speak = function(u) { if (u.voice?.localService) speak.call(this, u); else this.q.push(u); }; }`);
+    await t.js(`{ window.FROM = performance.now(); callout({...${lap}, key: "one"}, 200); }`); await until("said", async () => said(await t.heard()).length);
+    const late = await t.js("TIMES.find(x => /12 4/.test(x[0]))[1] - FROM"); if (late > 2500) throw Error(`Said after ${Math.round(late)} ms`);
+    same("once, by the other", [said(await t.heard()), await t.js("voice().name")], [["Bruno, 12 4"], "Basic"]);
+  },
     await t.js(`callout(${lap})`); same("heard", said(await t.heard()), ["Bruno, 12 4"]);
     await t.js(`callout({...${lap}, key: "next"})`); same("then", said(await t.heard()), ["Bruno, 12 4", "Bruno, 12 4"]);
     same("the voice in use", await t.js("voice().name"), "Basic");
@@ -1650,7 +1657,7 @@ const TESTS = {
     const t = await open("speeds", {mock: i}); await t.tap(); await until("the course", () => t.js("onCourse() && listens()")); await t.js(`command("cmd=detect&mode=auto"); addPerson("Anna"); savePrefs()`); await until("Auto", () => t.js(`st.detect.mode === "auto"`));
     await set("air?fly=5732&lap=6"); await until("seated", () => t.js("(i => i >= 0 && (sit(people()[0].id, i), true))(slotsNow().findIndex(s => s.on && s.mhz === 5732))")); await t.clear();
     const speeds = async () => said(await t.heard()).filter(x => /speed/.test(x)); await until("three speeds", async () => (await speeds()).length >= 3, 60000);
-    const got = await speeds(), real = await t.js(`[...splits.laps.values()].flatMap(l => l.legs.filter(g => g.mps_sure).map(g => "Anna, speed " + Math.round(g.mps * 3.6)))`); same("as the dongle has them", got.filter(x => !real.includes(x)), []); same("each once", new Set(await t.js("[...spedSaid]")).size >= got.length, true);
+    const got = await speeds(), real = await t.js(`[...splits.laps.values()].flatMap(l => l.legs.filter(g => g.mps_sure).map(g => "Anna, speed " + Math.round(g.mps * 3.6)))`); same("as the dongle has them", got.filter(x => !real.includes(x)), []); same("each once", got.length <= await t.js("[...splits.laps.values()].flatMap(l => l.legs.filter(g => g.mps_sure)).length"), true);
     // Corrected, unsure, old, taken from a race, or switched off.
     await set("air?land=5732"); await until("silence", () => t.js("!queue.length && !calling")); await sleep(9000); await t.clear();
     const say = (leg, more = "") => t.js(`{ const l = {seat: slotsNow().findIndex(s => s.mhz === 5732), start: Math.round(timerNow()) - 3000, legs: [{ms: 2000, sure: true, mps: 28.62, mps_sure: true, ...${JSON.stringify(leg)}}]}; window.LAST = ${more || "l"}; announceSpeeds([LAST]); }`), quiet = async () => { await sleep(300); await until("silence", () => t.js("!queue.length && !calling")); return (await t.heard()).join(" + "); };
@@ -1664,6 +1671,9 @@ const TESTS = {
     const t = await open("followed", {mock: i, path: "?quiet"}), text = id => t.js(`$("${id}").textContent`), ask = async q => { await set(`course?follow=${q}`); await t.js("followedAt = -Infinity; 0"); }; await until("the course", () => t.js("onCourse()"));
     await until("out of reach", async () => /Waiting for Tunnel/.test(await text("splits"))); same("no fault of anybody's", /No times yet|not heard/.test(await text("splits")), false);
     await ask("up"); await until("heard", async () => /No times yet/.test(await text("splits"))); same("nothing to wait for", /Tunnel (is|has)|Waiting/.test(await text("splits")), false);
+    // Nothing is kept of a stretch whose speed is too old to be said.
+    await t.js(`{ const was = spedSaid.size; for (let i = 0; i < 500; i++) announceSpeeds([{...LAST, start: LAST.start - 60000 - i}]); window.MORE = spedSaid.size - was; }`); same("kept of 500 old ones", await t.js("MORE"), 0);
+    await t.clear(); await sleep(9000); await say({}); same("kept of those said before", [await quiet(), await t.js("spedSaid.size")], ["Anna, speed 64", 1]);
     await t.js(`location.hash = "settings"; 0`); await until("the course in Settings", async () => /Course/.test(await text("s-course"))); const said = async () => (await t.js(`[...document.querySelectorAll("#s-course .crt small, #s-course .crs .note")].map(x => x.textContent).filter(Boolean).join(" | ")`)).replace(/ \| For speeds.*/, "");
     for (const [q, word, all] of [["channel", "Other channel", ""], ["room", "No room", "No room for Tunnel. The dongle hears 4 timers at once. Turn off one that is not on the course."], ["down", "Not heard", ""]]) { await ask(q); await until(q, async () => (await said()).startsWith(word)); same(q, await said(), [word, all].filter(Boolean).join(" | ")); }
     await ask("up"); await until("nothing to say", async () => !/heard|channel|room/.test(await said())); await t.js("ties.timers = ties.timers.filter(x => x.id !== course.timers[1].id); 0"); await ask("gone"); await until("taken away", async () => /^Not added \| Tunnel is not added\. Add it above/.test(await said()));
@@ -1896,8 +1906,8 @@ const TESTS = {
     const t = await open("lapset", {mock: serve(), path: "?quiet#settings"}); await t.tap(); await until("the settings", () => t.js("!!$('lbr') || !!st?.slots")); await t.js("openPage('callouts')"); await until("the switches", () => t.js("document.querySelectorAll('.says [data-call]').length === 4"));
     const now = () => t.js("[$('lapnote').textContent, pageSum('callouts')]"), flip = k => t.js(`document.querySelector('.says [data-call=${k}]').click()`);
     const test = async () => { await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear(); await t.js("document.querySelector('[data-act=saytest]').click()"); await sleep(300); await until("silence", () => t.js("!queue.length && !calling && !trying")); return said(await t.heard()).join(" + "); };
-    same("at first", await now(), ["Anna, 12 4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Anna, 12 4, fastest lap");
-    await flip("name"); await flip("time"); await flip("diff"); same("two", await now(), ["minus 0 3, fastest lap", "Gap to best, new best"]); same("their test", await test(), "minus 0 3, fastest lap");
+    same("at first", await now(), ["Anna, 12.4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Anna, 12 4, fastest lap");
+    await flip("name"); await flip("time"); await flip("diff"); same("two", await now(), ["minus 0.3, fastest lap", "Gap to best, new best"]); same("their test", await test(), "minus 0 3, fastest lap");
     await flip("diff"); await flip("best"); same("none", await now(), ["Only the chime", "Only the chime"]); same("its test", await test(), "");
     same("kept", await t.js("(c => [c.name, c.time, c.diff, c.best])(JSON.parse(localStorage.c5gate).callouts)"), [false, false, false, false]);
     for (const [time, want] of [[true, [true, true, false, true]], [false, [true, false, false, false]]]) {
@@ -1955,7 +1965,7 @@ const TESTS = {
     same("backup", await lapSaid(pack, "name time", laps, none), "backup n_12 n_4 + chime"); same("backup, only the name", await lapSaid(pack, "name", laps, none), "chime"); same("backup, a pilot", await lapSaid(pack, "name time", laps, tim), "backup pilot_1 n_12 n_4 + chime");
     // A pilot from another browser's round is known by the name kept with it.
     same("called", await voice.js(`[calledAs({id: "", name: "Pilot 3"}), calledAs({id: "gone", name: "Eva"}), calledAs({id: "one", name: "old"})]`), ["", "Eva", "Timmy"]);
-    await voice.js(`prefs.profiles = []`); same("a sample before there are pilots", await voice.js(`${switched("name time")}, sampleNote()`), "Anna, 12 4");
+    await voice.js(`prefs.profiles = []`); same("a sample before there are pilots", await voice.js(`${switched("name time")}, sampleNote()`), "Anna, 12.4");
   },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
@@ -2105,6 +2115,8 @@ const TESTS = {
   },
   async "kept: an empty dongle, one of a friend's, and one that lost its power"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, path = "?mode=practice&quiet", post = q => fetch(`${at}/mock/kept?${q}`, {method: "POST"}), text = () => fetch(`${at}/api/kept`).then(r => r.text());
+    // A page whose first read is lost reads it again a little later.
+    const d = await open("rec-d", {mock, path, first: `{ const f = fetch; window.LOST = 0; window.fetch = (u, o) => /voice.pilot/.test(u) && !LOST++ ? Promise.reject(TypeError("gone")) : f(u, o); }`}); await until("lost once", () => d.js("LOST > 0")); await until("Bo: 400 there too", async () => await plays(d, "Bo") === 400, 12000);
     const head = async () => JSON.parse((await text()).split("\n")[0]), put = async body => fetch(`${at}/api/kept?store=${(await head()).store}`, {method: "POST", body});
     const t = await open("kept-one", {mock, path}), names = () => t.js(`prefs.profiles.filter(p => !p.gone).map(p => p.name).sort().join()`);
     await t.js(`addPerson("Anna")`); await until("handed over", async () => /Anna/.test(await text()));

@@ -4127,14 +4127,15 @@ async function readPlace(i, mark) {
     return await decode(bytes);
   } catch (e) { console.warn(e); return null; }
 }
-// Read once for each recording that lies there. A first pass can share an outstanding read.
+// Read once for each recording that lies there, and again a little later when that failed. A first pass can share an outstanding read.
+const PLACE_AGAIN_MS = 5000, placeRead = (i, mark) => { const x = boardClips.get(i); return x?.mark === mark && !(performance.now() - x.failed > PLACE_AGAIN_MS); };
 function loadPlace(i) {
   const mark = prefs.clipAt[i].split(" ")[1]; if (!mark) return null;
-  if (boardClips.get(i)?.mark !== mark) boardClips.set(i, {mark, buffer: readPlace(i, mark)});
+  if (!placeRead(i, mark)) { const x = {mark, buffer: readPlace(i, mark)}; boardClips.set(i, x); x.buffer.then(b => { if (!b) x.failed = performance.now(); }); }
   return boardClips.get(i).buffer;
 }
 function prefetchClip() {   // one per poll, of those who fly
-  const i = prefs.clipAt.findIndex((x, i) => { const [id, mark] = x.split(" "); return mark && prefs.seated.includes(id) && !clips.has(id) && boardClips.get(i)?.mark !== mark; });
+  const i = prefs.clipAt.findIndex((x, i) => { const [id, mark] = x.split(" "); return mark && prefs.seated.includes(id) && !clips.has(id) && !placeRead(i, mark); });
   if (i >= 0) loadPlace(i);
 }
 // Puts this browser's recording of a pilot in a place on the dongle, or takes away what is there when it has none. The list
@@ -4266,7 +4267,7 @@ const saidElsewhere = new Map();   // callout: when another tab took it
 function elsewhere() { return !!speaker && speaker.id !== TAB; }
 // Who should speak: a tab the browser lets play sound (it has been tapped) before one in view.
 const rank = () => (navigator.userActivation?.hasBeenActive ?? true ? 2 : 0) + (document.hidden ? 0 : 1);
-const speaksNote = () => elsewhere() ? "Another tab in this browser speaks now. Tap here to move the sound to this one." : "";
+const speaksNote = () => elsewhere() ? "Another tab in this browser speaks now. Tap anywhere on this page to move the sound here." : "";
 function setSpeaker(s) { speaker = s; const el = $("speaks"); if (el) el.textContent = speaksNote(); drawSound(); }
 // The sound button: [class, words, what a tap does].
 function soundState() {
@@ -4416,8 +4417,10 @@ if (canSpeak) {
 // was heard, so that another voice can say it. Chrome gives no event at all for a voice that needs the internet
 // without it; "unsure" is a voice that never told of a start, in a browser that has never told of one.
 const START_MS = 6000;   // the speech of another page is let finish first
+const NET_START_MS = 1500;   // a voice from the internet, where something else can say it: Chrome's began within 0.4 to 1.2 s, or never
+const startLimit = v => v && !v.localService && (pack || rankedVoices().some(x => x.localService && !brokenVoices.has(brokenKey(x)))) ? NET_START_MS : START_MS;
 let startsTold = false;
-function speak(text, v = voice(), {volume = 1, startMs = START_MS} = {}) {
+function speak(text, v = voice(), {volume = 1, startMs = startLimit(v)} = {}) {
   return new Promise((resolve, reject) => {
     if (!canSpeak) return reject(Error("No browser speech available"));
     speechUnlocked = true;
@@ -4763,7 +4766,8 @@ function nextRoundText() {
 // The switches for what is said of each lap, in the order it is said.
 const LAP_SAYS = [["name", "Name"], ["time", "Lap time"], ["diff", "Gap to best"], ["best", "New best"]];
 const lapSample = () => { const c = prefs.callouts, p = prefs.profiles[0]; return passJob({seat: p?.seat ?? 0, id: p?.id || "", name: p ? calledAs(p) : "Anna"}, {ms: c.time ? 12400 : null, diff: c.diff ? ["minus", 300] : null, best: c.best ? "fastest_lap" : null}); };
-const sampleNote = () => passWords(lapSample()).join(", ") || (prefs.callouts.chime ? "Only the chime" : "Nothing");
+const rateText = () => `${(+prefs.callouts.rate).toFixed(1)}×`;
+const sampleNote = () => passWords(lapSample()).join(", ").replace(/(\d) (?=\d)/g, "$1.") || (prefs.callouts.chime ? "Only the chime" : "Nothing");
 const testCallout = backup => callout({...lapSample(), test: true, backup});
 
 // A lap time as the voice reads it: "12 4", never "12 point 4".
@@ -4820,14 +4824,15 @@ function announce(list) {
 }
 // The speed on a stretch of the course, as soon as the timer at its end has been heard: only one that is sure, and once,
 // also when it is corrected. One heard late is not said, nor one from before this page was opened.
-const SPEED_AGE_MS = 8000, spedSaid = new Set();
+const SPEED_AGE_MS = 8000, spedSaid = new Map();   // spedSaid: when each was said, until it is too old to be said again
 function announceSpeeds(laps) {
   const c = prefs.callouts, S = session(), now = timerNow(), rounds = flownRounds(); if (!c.on || !c.speed || !canSpeak) return;
   for (const l of laps) for (const [i, g] of (l.legs || []).entries()) {
     const key = `${boot()}:${l.seat}:${l.start}:${i}`, upTo = l.legs.slice(0, i + 1), age = now - upTo.reduce((t, g) => t + g.ms, l.start);
-    if (!g.mps_sure || spedSaid.has(key) || !upTo.every(g => g.ms)) continue;
-    spedSaid.add(key);
-    if (age > SPEED_AGE_MS || age > performance.now() || !st?.slots?.[l.seat]?.on || isStray({seat: l.seat, ms: l.start})) continue;
+    if (!g.mps_sure || !upTo.every(g => g.ms) || age > SPEED_AGE_MS || spedSaid.has(key)) continue;
+    for (const [k, at] of spedSaid) if (performance.now() - at > SPEED_AGE_MS) spedSaid.delete(k);
+    spedSaid.set(key, performance.now());
+    if (age > performance.now() || !st?.slots?.[l.seat]?.on || isStray({seat: l.seat, ms: l.start})) continue;
     if (mode === "practice" ? stoppedAt() != null || l.start < sessionFrom() : !S.rounds.some(r => l.start >= r.start && l.start <= (r.end_ms ?? Infinity))) continue;
     const id = flownBy({seat: l.seat, ms: l.start}, rounds);
     callout({key: `${key}:speed`, seat: l.seat, id, name: calledAs({id}), named: !c.name, rung: true, speed: perHour(g.mps)});
@@ -5204,6 +5209,7 @@ function renderPack() {
     `${pack.meta.name || "Voice pack"} · ${pack.size} KB${pack.meta.credit ? ` · ${pack.meta.credit}` : ""}` :
     "Not downloaded yet: it needs internet once";
   $("testBackup").disabled = !pack;
+  $("browserVoice").hidden = !canSpeak; if (!canSpeak) $("callmore").open = true;
   $("packControls").hidden = browserSpeaks(); $("callmore").classList.toggle("xp", browserSpeaks());   // where the browser cannot speak it is the voice
   renderVoices();
 }
@@ -5333,7 +5339,7 @@ function drawSettings() {
       ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
       ${onCourse() && course.timers.some(t => t.m) ? srow("Speed on a stretch", `Anna, speed ${perHour(28.6)}. In ${hourly()}, as soon as the timer at its end is heard.`, sw(c.speed, 'data-call="speed"', "Speed on a stretch")) : ""}</div></div>
       <div class="card dep"><div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
-      ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</div>
+      ${srow("Speed", null, `<span class="btns"><span class="t" id="ratenow">${rateText()}</span><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</div>
       <details class="deep ${browserSpeaks() ? "xp" : ""}" id="callmore"><summary>Backup voice</summary>
         <p class="note">Used only when this browser cannot speak. It is downloaded once with internet and ${direct() ? "kept in this browser" : "kept on the dongle"}.</p>
         <div class="card" style="margin-top:12px">${srow("Backup voice", "", `<button class="btn" id="testBackup" data-act="testbackup">Test</button>`, "packStatus")}
@@ -7301,7 +7307,7 @@ function renderVoices() {
   const cur = voice();
   s.innerHTML = !voices.length ? `<option value="">No voices yet</option>` : voices.map(v =>
     `<option value="${esc(voiceKey(v))}" ${v === cur ? "selected" : ""}>${esc(v.name)} · ${esc(langName(v.lang))}${v.localService ? "" : " · needs internet"}</option>`).join("");
-  const n = $("voicenote"); if (n) n.textContent = !voices.length ? "" : voiceTier(voices[0]) >= 2 ? "" : `This device only has basic, robotic voices. For a natural one: ${VOICE_HELP}`;
+  const n = $("voicenote"); if (n) n.textContent = !voices.length ? "" : cur && !cur.localService ? "This voice needs internet. Without it, another one speaks." : voiceTier(voices[0]) >= 2 ? "" : `This device only has basic, robotic voices. For a natural one: ${VOICE_HELP}`;
 }
 async function loadStation() {
   stnBusy = true;
@@ -7775,7 +7781,7 @@ document.addEventListener("input", e => {
   else if (t.closest("#pairgog")) t.form.querySelector(".go").disabled = !t.value.trim();
   else if (t.closest("#pairown")) t.form.querySelector(".go").disabled = !tieText(t.value);
   else if (t.id === "lbr") $("lbrv").textContent = `${t.value} %`;
-  else if (t.id === "rate") { prefs.callouts.rate = +t.value; savePrefs(); }
+  else if (t.id === "rate") { prefs.callouts.rate = +t.value; savePrefs(); setText($("ratenow"), rateText()); }
 });
 document.addEventListener("toggle", e => {
   if (e.target.id === "uplogbox") upLogOpen = e.target.open;
