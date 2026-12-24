@@ -59,7 +59,9 @@ void Turns::forget(uint16_t net) {
 void Turns::tune(uint32_t khz, uint32_t nowMs) {
     if (khz == khz_) return;
     khz_ = khz;
-    ring_[0] = Place();
+    // What is left from longer ago says nothing any more, nor what a timer told then.
+    for (Place& p : ring_)
+        if (!p.net || (p.khz == khz && !there(p, nowMs))) p = Place();
     ring_[0].used = true;
     have_ = company_ && nowMs - companyMs_ < kThereMs;
     sinceMs_ = nowMs;
