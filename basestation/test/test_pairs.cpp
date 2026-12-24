@@ -152,6 +152,10 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         CHECK(!on || device->startUpdate(manifest, at));
         end.reset(new TimerEnd(*station, *keeper, *device, *this));
     }
+    void guest(const Bytes& borrower, const Bytes& owner) {   // at its next start
+        store.places[0] = store.places[1] = TimerStore::Place();
+        store.places[0].record = owner, store.places[1].record = borrower;
+    }
     // What it says at once; tick() has the rest.
     Bytes hears(const Bytes& air, uint32_t at) {
         uint8_t out[sx::kMaxPayload];
@@ -2412,6 +2416,34 @@ static void fasterTogether() {
         CHECK(back(c, 15000) >= 0);
         c.fly(60000, 3000);
         CHECK(!near(c) && c.up(0));
+    }
+    // One that does not say it can keeps all of them at the usual speed. Firmware
+    // from before leaves the same bit unset as a borrowed timer does.
+    for (size_t i = 0; i < 3; ++i) {
+        Course c(std::vector<uint8_t>(3, 2));
+        CHECK(c.allUp(60000) && goes(c, 40000));
+        Timer& t = *c.timers[i];
+        const Bytes pair = t.store.record, owners = stored(t.id, 2);
+        t.guest(pair, Bytes(owners.begin(), owners.begin() + pairing::kRecordBytes));
+        t.start(c.w.now);
+        CHECK(back(c, 15000) >= 0 && c.up(i) && !c.link(i)->goesNear());
+        unsigned wrong = 0;
+        for (const uint32_t from = c.w.now; c.w.now - from < 90000;) {
+            c.fly(1000, 1000);
+            wrong += near(c) || c.s->speed.sf != air::kModulation.sf;
+        }
+        CHECK(!wrong && !c.missing() && !c.twice && c.up(0) && c.up(1) && c.up(2));
+        t.guest(Bytes(), pair);
+        t.start(c.w.now);
+        CHECK(goes(c, 60000) && c.link(i)->goesNear());
+        if (i) continue;
+        // The one in use in update mode: the radio is the update's, and the others are not asked.
+        t.update(true, c.w.now);
+        for (const uint32_t from = c.w.now; near(c) && c.w.now - from < 15000;) c.step();
+        for (const uint32_t from = c.w.now; c.w.now - from < 60000;) c.step(), wrong += near(c) || c.s->speed.sf != air::kModulation.sf;
+        CHECK(!wrong && c.up(0));
+        t.update(false, c.w.now);
+        CHECK(c.allUp(60000) && goes(c, 60000));
     }
     // Another set starts on the channel, and it could not hear this one.
     uint32_t most = 0, least = UINT32_MAX;
