@@ -236,17 +236,6 @@ bool Radio::receiving() {
     return rx[0] >> 5 == kModeRx ? true : fail("stopped receiving by itself");
 }
 
-bool Radio::receive(Packet& out, uint32_t timeoutMs) {
-    uint32_t t0 = hal_.millis();
-    while (hal_.millis() - t0 < timeoutMs) {
-        int got = pollReceive(out);
-        if (got < 0) return false;
-        if (got > 0) return true;
-        hal_.delayMs(2);
-    }
-    return fail("nothing received");
-}
-
 int Radio::pollReceive(Packet& out) {
     if (!ready_) {
         fail("radio not started");

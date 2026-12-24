@@ -133,7 +133,7 @@ static void nothingTransmitsUnasked() {
     float dbm;
     CHECK(radio.rssi(&dbm) && dbm == -105.0f);
     sx::Packet p;
-    CHECK(!radio.receive(p, 20));
+    CHECK(radio.pollReceive(p) == 0);
     radio.standby();
     CHECK(!chip.rx && !chip.tx);
     sx::TxResult r;

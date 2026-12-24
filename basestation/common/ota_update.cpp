@@ -287,7 +287,7 @@ void Updater::fail(uint32_t nowMs, const char* why, bool hold) {
     error_ = why_;
     log(nowMs, "failed: %s", why_);
     bool inUpdate = link_.otaInfo().updateMode && link_.otaBoot() == link_.boot();
-    toSlow(nowMs);
+    toSlow();
     step_ = Step::Failed;
     failedMs_ = nowMs;
     if (hold && link_.boot() == updateBoot_) {
@@ -315,7 +315,7 @@ bool Updater::away(uint32_t nowMs) const {
             (link_.heardWithin(nowMs, ota::Device::kIdleMs) || nowMs - failedMs_ < ota::Device::kIdleMs));
 }
 
-void Updater::toSlow(uint32_t) {
+void Updater::toSlow() {
     onAir_ = txBusy_ = waitAck_ = wantReq_ = false;
     queued_ = at_ = 0;
     want_ = air::kModulation;
@@ -328,7 +328,7 @@ void Updater::fallback(uint32_t nowMs) {
     ++fallbacks_;
     bool neverHeard = step_ == Step::Fast;
     const air::Modulation& was = kFastModes[mode_];
-    toSlow(nowMs);
+    toSlow();
     if (fallbacks_ > kMaxFallbacks)
         return fail(nowMs, "the fast link keeps failing: bring the base station closer to the timer", true);
     // Twice before the next modulation: when the timer's answer to the switch
@@ -414,7 +414,7 @@ void Updater::allSent(uint32_t nowMs) {
     else
         log(nowMs, "all %lu bytes sent (%lu pieces, %lu again)", (unsigned long)manifest_[part_].payloadSize,
             (unsigned long)sent_, (unsigned long)resent_);
-    toSlow(nowMs);
+    toSlow();
     enter(Step::Verify, nowMs);
 }
 
