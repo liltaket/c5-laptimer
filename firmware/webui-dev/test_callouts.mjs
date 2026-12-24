@@ -68,7 +68,7 @@ const browser = SAFARI ? null : FIREFOX ? firefox() : spawn(process.env.CHROME |
   "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore", env: SILENT, detached: true});
 // With a profile of its own, where a tab behind the others is not slowed down.
 function firefox() {
-  const prefs = {"network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": DEBUG, "media.volume_scale": "0.0", "media.autoplay.default": 0, "dom.min_background_timeout_value": 4, "dom.timeout.enable_budget_timer_throttling": false, "layout.throttled_frame_rate": 60,
+  const prefs = {"network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": DEBUG, "media.volume_scale": "0.0", "media.autoplay.default": 0, "dom.min_background_timeout_value": 4, "dom.min_background_timeout_value_without_budget_throttling": 4, "dom.timeout.enable_budget_timer_throttling": false, "layout.throttled_frame_rate": 60,
     "datareporting.policy.dataSubmissionEnabled": false, "browser.shell.checkDefaultBrowser": false, "app.update.enabled": false, "app.normandy.enabled": false};
   writeFileSync(join(profile, "user.js"), Object.entries(prefs).map(x => `user_pref(${x.map(v => JSON.stringify(v)).join()});`).join("\n"));
   return spawn(process.env.FIREFOX || "firefox", ["--headless", "--no-remote", "--profile", profile, `--remote-debugging-port=${DEBUG + 1}`, "about:blank"], {stdio: "ignore", env: SILENT, detached: true});
@@ -382,11 +382,14 @@ const TESTS = {
   async "another tab takes over when the one that speaks is closed, or stops answering"() {
     const [a, b, c] = [await open("close"), await open("close"), await open("close")], n = async t => said(await t.heard()).length;
     for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
-    const all = async (key, tabs) => { const at = await Promise.all(tabs.map(t => t.js(`(async () => { const at = Date.now(); await callout({...${lap}, key: "${key}"}); return at; })()`))); return Math.max(...at) - Math.min(...at); };
-    const apart = await all("one", [a, b, c]); same("all open: said once", await n(a) + await n(b) + await n(c), 1); if (apart < 200) same("by the one tapped last", await n(c), 1);   // on a busy computer it can stand still, and another takes over
-    for (const ms of [400, 2000]) {
+    const all = async (key, tabs) => { const at = await Promise.all(tabs.map(t => t.js(`(async () => { const at = Date.now(); await callout({...${lap}, key: "${key}"}); return at; })()`))); return at; };
+    const at = await all("one", [a, b, c]), apart = Math.max(...at) - Math.min(...at); same("all open: said once", await n(a) + await n(b) + await n(c), 1); if (apart < 200) same("by the one tapped last", await n(c), 1);   // on a busy computer it can stand still, and another takes over
+    // On a busy computer the others may ask only when it is awake again, and then it says the callout as it should: that try does not count.
+    for (const ms of [400, 2000]) for (let k = 1, counts; !counts; k++) {
+      if (k > 8) throw Error(`The others never asked while it stood still for ${ms} ms`);
       await c.tap(); for (const t of [a, b, c]) await t.clear(); await c.js(`{ window.beeps = 0; audio().createOscillator = () => { beeps++; return AudioContext.prototype.createOscillator.call(ac); }; tone(880, 20); }`); await sleep(50); same("a tone in its turn", await c.js("beeps"), 1);
-      c.js(`{ const t = Date.now(); while (Date.now() - t < ${ms}); }`); c.js("tone(880, 20)"); await all(`still${ms}`, [a, b, c]); same(`it stood still for ${ms} ms: once, by another`, [await n(a) + await n(b), await n(c), await c.js("beeps")], [1, 0, 1]);
+      const still = c.js(`{ const t = Date.now(); while (Date.now() - t < ${ms}); Date.now(); }`); c.js("tone(880, 20)"); const at = await all(`still${ms}-${k}`, [a, b, c]), left = await still - Math.min(at[0], at[1]);
+      if (counts = left > 320) same(`it stood still for ${ms} ms, ${left} of them after the others asked: once, by another`, [await n(a) + await n(b), await n(c), await c.js("beeps")], [1, 0, 1]);
     }
     await c.tap(); for (const t of [a, b, c]) await t.clear();
     await c.close(); await sleep(600);
@@ -1674,7 +1677,8 @@ const TESTS = {
     const t = await open("weak", {mock: serve(), path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.slots && !!st.race")); await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=detect]')`));
     await t.js(`showSec("detect"); command("cmd=detect&mode=tuned&adapt=0")`); await until("the quiet level", () => t.js(`st.detect.mode === "tuned" && !st.detect.adapt && st.detect.seats[0].floor != null`));
     const said = () => t.js(`renderDetect(), [...$("detbox").querySelectorAll(".unsure")].map(e => e.textContent)`), weak = ["Weak fly-through. Fly closer and tune again."];
-    const top = async over => { const peak = await t.js(`st.detect.seats[0].floor + ${over}`); await t.js(`command("cmd=detect&seat=0&peak=${peak}")`); await until(`the top ${over} over`, () => t.js(`st.detect.seats[0].peak === ${peak}`)); };
+    // In Auto and Manual a pass of the mock's own pilot moves the top, now and then before the page has read it: then it is set anew.
+    const top = async over => { const peak = await t.js(`st.detect.seats[0].floor + ${over}`); let sent = -Infinity; await until(`the top ${over} over`, async () => { if (Date.now() - sent > 3000) { sent = Date.now(); await t.js(`command("cmd=detect&seat=0&peak=${peak}")`); } return t.js(`st.detect.seats[0].peak === ${peak}`); }); };
     same("before any fly-through", await said(), []); await top(800); same("12.5 dB over the quiet level", await said(), weak);
     await t.js(`command("cmd=start&delay=60000")`); await until("a round", () => t.js("racing()")); same("not in a round", await said(), []); await t.js(`command("cmd=stop")`); await until("no round", () => t.js("!racing()")); same("after it", await said(), weak);
     await top(1100); same("17 dB over", await said(), []); await top(800); same("weak again", await said(), weak);
