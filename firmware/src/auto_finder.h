@@ -61,6 +61,7 @@ public:
     void stop();
     void reset() { *this = AutoFinder(); }
 
+    bool rose() const { return high_; }   // a hump is under way
     bool learned() const { return learned_; }
     float usualTop() const { return usual_; }     // while learned
     float lowestTop() const { return usual_ - under_; }   // a top that counts, while learned
