@@ -595,6 +595,14 @@ bool overUsb() {
     return usbNet::on(c.localIP()) && usbNet::on(c.remoteIP());
 }
 
+// At every esp_restart(): for the simulator, an update or a stuck cable. Who
+// asks for one may have the lock; then the list is as it was last saved.
+void saveKept() {
+    if (xSemaphoreTake(sharedLock, pdMS_TO_TICKS(500)) != pdTRUE) return;
+    keptItems.beforeRestart();
+    xSemaphoreGive(sharedLock);
+}
+
 // X-Kept and X-Splits: a page that has read another one reads /api/kept or
 // /api/splits again.
 void sendTag() {
@@ -625,12 +633,12 @@ void serveKept() {
     char line[kept::kHeadLen];
     web.sendHeader("Cache-Control", "no-store");
     if (web.method() == HTTP_POST) {
-        const String body = web.arg("plain"), store = web.arg("store");
+        const String body = web.arg("plain"), store = web.arg("store"), read = web.arg("read");
         int status = 503;
         {
             Shared shared;
             std::unique_ptr<uint8_t[]> work(new (std::nothrow) uint8_t[keptItems.workFor(body.c_str(), body.length())]);
-            if (work) status = keptItems.change(store.c_str(), body.c_str(), body.length(), work.get(), millis(), line);
+            if (work) status = keptItems.change(store.c_str(), body.c_str(), body.length(), work.get(), millis(), line, read.c_str());
             else snprintf(line, sizeof line, "{\"ok\":false,\"error\":\"no memory\"}");
         }
         sendTag();
@@ -1012,6 +1020,7 @@ void setup() {
     else Serial.printf("# saved laps: no copy here\n");
     if (laps::Flash* part = lapPart::modesArea(); part && modeCopy.begin(*part, esp_random())) station.keepModes(modeCopy);
     else Serial.printf("# power modes: no copy here\n");
+    if (esp_register_shutdown_handler(saveKept) != ESP_OK) Serial.printf("# pilots and settings: not saved before a restart\n");
     if (!keptItems.begin(voice ? lapPart::keptArea() : nullptr, esp_random(), esp_random())) Serial.printf("# pilots and settings: no storage\n");
     kept::Kept::Item held;
     if (keptItems.get(kCourseKey, &held) && !courseBoard.restore(held.value, held.valueLen)) Serial.printf("# the course could not be read\n");

@@ -3,26 +3,28 @@
 // same. They are items, a key and a text of JSON, which nothing here looks
 // into: a new setting needs no new firmware.
 //
-//   Every answer of the API has the header X-Kept: tag(). Another one than a
-//   page has read: something changed.
+//   The state has the header X-Kept: tag(). Another one than a page has
+//   read: something changed.
 //   GET  /api/kept   text/plain. A line of JSON:
 //        {"store","tag","rev","from","used","max","saved","error"}
 //        and one for each item: key, tab, rev, tab, value.
 //        store: this list's name; a new or erased base station has another.
 //        rev: of the last change, 0 before the first. from: what was read
 //        from flash at this start. saved: all of it is in flash.
-//   POST /api/kept?store=<store>   text/plain: lines of key, tab, value;
-//        without a value the key goes. All lines or none. 200 and the line of
-//        JSON with "ok" and "was", the tag before it: if that is not the one
-//        a page has read, somebody else wrote too. 400 a line it cannot take,
-//        or a key that is not the page's to write (kOwn); 409 another store;
-//        413 no room.
+//   POST /api/kept?store=<store>[&read=<tag>]   text/plain: lines of key,
+//        tab, value; without a value the key goes. All lines or none. 200 and
+//        the line of JSON with "ok" and "was", the tag before it. 400 a line
+//        it cannot take, or a key that is not the page's to write (kOwn); 409
+//        another store, or, with "tag", something changed since the page read
+//        its list with the tag read=, so it reads again first; 413 no room.
 //
 // The last write of a key stands. Revs go on from the saved one, so after a
 // power cut one can come again: tag() has a number of this start before it.
 //
 // In flash there are two copies. A save writes the older one, reads it back
 // and gives it its head last, so a power cut leaves the old list or the new.
+// The head has a checksum of its own: half of one is none, and only a whole
+// one may say that a later firmware wrote the list, which stays untouched.
 // The other copy is erased ahead: an erase stops both cores for 50 to 500 ms
 // a block, a save's writes for about 40 ms.
 //
@@ -69,7 +71,8 @@ public:
 
     // A POST. work: workFor() bytes of the caller's. JSON in out, the HTTP status back.
     size_t workFor(const char* body, size_t n) const;
-    int change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen]);
+    int change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen],
+               const char* read = "");   // "": it was not said
 
     // For the base station's own code. The value of a key, not ended by a 0 and
     // good until the next change; false without it.
@@ -80,11 +83,15 @@ public:
 
     // Often. mayStop: both cores may stand still now. At most one erase or one save.
     void tick(uint32_t nowMs, bool mayStop);
+    // Saves what is not saved yet, now. Both cores stand still: 40 ms, or up to
+    // 2 s when the other copy is not erased yet.
+    void beforeRestart();
 
 private:
     struct Head {
         uint8_t magic[4];
         uint32_t version, store, rev, size, hash;
+        uint32_t whole;   // of all before it; here in every version
     };
     static constexpr uint32_t kBlocks = kCopySize / laps::kBlock;
     static_assert(sizeof(Head) + kMax <= kCopySize && kMax < 0x10000);
@@ -97,13 +104,14 @@ private:
     bool blank(uint32_t block);
     uint32_t spareAt() const { return (copy_ ^ 1) * kCopySize; }
 
+    // All zero until begin(): else the whole store lies in the image too.
     laps::Flash* flash_ = nullptr;
     uint8_t items_[kMax] = {};      // each: its rev, value's and key's length, key, value
     size_t used_ = 0;
     uint32_t store_ = 0, run_ = 0, rev_ = 0, from_ = 0;
-    bool saved_ = true, failed_ = false;
+    bool unsaved_ = false, failed_ = false;
     uint32_t changedMs_ = 0, sinceMs_ = 0, failedMs_ = 0;
-    unsigned copy_ = 1;             // the one that holds the list
+    unsigned copy_ = 0;             // the one that holds the list
     uint32_t erased_ = 0;           // blocks of the other one
 };
 
