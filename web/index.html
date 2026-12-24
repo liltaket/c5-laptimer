@@ -916,15 +916,15 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .spot .tag.fast{background:color-mix(in srgb,var(--fast) 15%,transparent);color:var(--fast)}
 .spot.hit{animation:flash 1.2s ease-out}
 .spot .nm{display:flex;align-items:center;gap:10px;min-width:0;font-size:18px;font-weight:600;letter-spacing:-.015em}
-.spot .nm b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.spot-tm{justify-self:end;font-size:40px;font-weight:650;letter-spacing:-.05em;line-height:1}
+.spot .nm b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .spot .nm b:has(.unk-p){white-space:normal;line-height:44px;height:44px}   /* " pilot" goes to a line far below, not seen, when the time leaves no room for it */
+.spot-tm{justify-self:end;font-size:clamp(28px,17.14vw - 26.9px,40px);font-weight:650;letter-spacing:-.05em;line-height:1}
 .spot-prev{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:14px;height:22px;overflow:hidden;white-space:nowrap;font-size:13px;color:var(--ink-3)}
 .spot-prev span{display:inline-flex;align-items:center;gap:6px;flex:none}
 .spot-prev b{color:var(--ink-2);font-weight:500}
 .pcols,.prow{display:grid;grid-template-columns:22px minmax(0,1fr) 52px 70px;column-gap:10px;align-items:center;padding:0 4px}
 .pcols{height:30px;font-size:12px;color:var(--ink-3);border-bottom:1px solid var(--line)}
 .pcols span:nth-child(n+3){text-align:right}
-@container (max-width:132px){.mini .unk-p{display:none}} @media (max-width:440px){.prow .unk-p{display:none}} @media (max-width:340px){.spot .unk-p{display:none} .pcols,.prow{grid-template-columns:16px minmax(0,1fr) 44px 62px;column-gap:6px} .prow .who{gap:6px}}
+@container (max-width:132px){.mini .unk-p{display:none}} @media (max-width:440px){.prow .unk-p{display:none}} @media (max-width:340px){.spot{column-gap:8px} .spot .nm{gap:6px} .pcols,.prow{grid-template-columns:16px minmax(0,1fr) 44px 62px;column-gap:6px} .prow .who{gap:6px}}
 .prow{width:100%;height:68px;text-align:left;border-bottom:1px solid var(--line-2);border-radius:0;position:relative;background:var(--bg)}
 .prow .pos{font-size:14px}
 .pwho{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -1067,6 +1067,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
   #pair .cta{height:56px;font-size:17px} #pair .pacts .go{flex:1;width:auto} #pair .pacts.two .ghost{width:34%} .keys{max-width:none;gap:10px} .keys i{height:66px}
   .words{padding:0 24px 24px} .words p{font-size:18px} .words h1{font-size:30px} .name{height:104px;margin-bottom:8px} .words > .cta{width:100%!important} #pair .words .whose{height:104px;margin-bottom:8px} .fld,.both,#pair .words .note{max-width:none} .fld{margin:20px 0 10px} .both{margin-top:22px} .pchip{left:22px;top:20px;font-size:18px}
 }
+@media (max-width:440px){.tm:has(.btn + .btn){grid-template-columns:32px minmax(0,1fr)} .tm:has(.btn + .btn) .r{grid-column:2}}   /* two buttons go below the name */
 @media (max-width:720px){#pair{inset:calc(56px + env(safe-area-inset-top)) 0 0;padding:14px 16px calc(76px + env(safe-area-inset-bottom))} .plate{inset:14px 16px calc(76px + env(safe-area-inset-bottom))} .tm,.keeper,.sure,.renam{padding:12px 16px} p.how{padding:0 16px 16px 62px} .pown > span{flex-direction:column;align-items:flex-start;gap:5px} .tm .r{gap:12px}}
 @media (max-width:720px) and (max-height:700px){.pchip{display:none} .say h1{font-size:clamp(25px,8.4vw,34px)!important} .words h1{font-size:clamp(20px,7vw,30px)!important} .fld{margin-top:14px} .both{margin-top:16px} .keys i{height:54px} .name,#pair .words .whose{height:72px}}
 @media (max-width:720px) and (max-height:700px){.words .own button{height:44px;padding:0 14px;font-size:15px} .words .own{margin-top:14px;gap:8px} #pairown p + h1{margin-top:10px} .words .kind{margin-bottom:14px} #pair .words .lab{margin-top:10px} #pairname .name{height:56px;margin-bottom:8px}}
@@ -1472,7 +1473,7 @@ async function sendKept() {
     if (r.status === 413 && keptTrim(now)) continue;
     if (r.status === 409 && j.tag) { keptTag = j.tag; keptAgain = true; return; }   // somebody else wrote since it was read: read again, and what still differs is sent
     if (r.status === 409) { kept.tag = null; keptTag = ""; keptAgain = true; return; }
-    if (!r.ok) { const again = body === keptNo.body, later = r.status === 503; keptNo = {body, tag: later ? null : kept.tag}; if (later) keptLate = true, keptRest = performance.now() + 3000;   /* no memory just now */ if (!again) toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
+    if (!r.ok) { const again = body === keptNo.body, later = r.status === 503; keptNo = {body, tag: later ? null : kept.tag}; if (later) keptLate = true, keptAgain = false, keptRest = performance.now() + 3000;   /* no memory just now */ if (!again) toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
     keptNo = {};
     for (const k of keys) if (now[k] === undefined) { delete kept.as[k]; delete kept.items[k]; } else { kept.as[k] = now[k]; kept.items[k] = [j.rev, now[k]]; }
     if (j.was === kept.tag) { kept.tag = keptTag = j.tag; kept.rev = j.rev; } else { keptTag = j.tag; keptAgain = true; }   // else somebody else wrote in between, or the dongle has been off
@@ -5537,7 +5538,7 @@ function tieAside(off) {
 }
 
 // The page in Settings.
-let tieSub = "", tieHow = "", tieSure = null, tieEdit = null, tieWhy = "";   // tieSub: "search"; tieHow: the locked timer that is explained; tieSure: {act, id} asked before it is done; tieEdit: the id of the timer being named, or "owner"; tieWhy: why the last one did not go through
+let tieSub = "", tieHow = "", tieSure = null, tieEdit = null, tieWhy = "", tieWhyAt = "";   // tieSub: "search"; tieHow: the locked timer that is explained; tieSure: {act, id} asked before it is done; tieEdit: the id of the timer being named, or "owner"; tieWhy: why the last one did not go through, and tieWhyAt with which timer
 const CASE = "M-45 -47H45A7 7 0 0 1 52 -40V40A7 7 0 0 1 45 47H-12.93A17 17 0 0 1 -25 42L-47 20A17 17 0 0 1 -52 7.93V-40A7 7 0 0 1 -45 -47Z";   // the timer from above, in mm
 const LID = "M-34 -36H34A7 7 0 0 1 41 -29V29A7 7 0 0 1 34 36H-8A10 10 0 0 1 -15 33L-38 10A10 10 0 0 1 -41 3V-29A7 7 0 0 1 -34 -36Z";
 const tieMark = lock => `<svg width="32" height="32" viewBox="-54 -54 108 108" fill="currentColor" aria-hidden="true"><g transform="rotate(-90)"><path fill-rule="evenodd" d="${CASE}${LID}"/><path opacity=".16" d="${LID}"/></g>${lock ? `<g transform="translate(-4 -5) scale(2.1)"><path d="M-4 0V-4.4a4 4 0 0 1 8 0V0" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="-7" y="-1.4" width="14" height="11" rx="2.4"/></g>` : ""}</svg>`;
@@ -5566,7 +5567,7 @@ async function tieGo(act, id) {
   if (!good || !/take|forget/.test(act)) return;
   while (/taking|forgetting/.test(tieStep())) { await new Promise(r => setTimeout(r, 400)); await askTies(); }
   if (tieStep() !== "failed") return;
-  tieWhy = ties.why ? `${cap(ties.why)}.` : ""; if (act === "forget" && tieOf(id) && (t.borrowed || t.kept === false)) tieSure = {act: "alone", id}; drawTies();   // one that is kept would be nobody's for ever
+  tieWhy = ties.why ? `${cap(ties.why)}.` : ""; tieWhyAt = id; if (act === "forget" && tieOf(id) && (t.borrowed || t.kept === false)) tieSure = {act: "alone", id}; drawTies();   // one that is kept would be nobody's for ever
 }
 // The dongle takes no new key over one it holds, whatever a search hears: that one is forgotten here, and the timer looked for anew.
 async function tieAnew(id) {
@@ -5593,11 +5594,12 @@ async function ownDrop() {
   if (gog && gog.pilots.includes(id) && !await setGog(moves ? {pilot: id, to} : {pilot: id, forget: 1})) return;   // it has said why, and the pilot stays
   await dropPerson(id); drawTies();
 }
+const tieSaid = id => tieWhy && !tieSure && tieWhyAt === id ? `<p class="note bad" role="alert" style="margin:0;padding:0 18px 14px">${esc(tieWhy)}</p>` : "";
 let linkFacts = "";   // of the link, as renderLink() has it
 function tieHero(t) {   // the timer in use, or the one that anybody can use
   const L = st?.link, q = linkQuality(L), off = tieHeld() || tieBusy(), many = ties.timers.length > 1;
   const head = `<div class="hero"><div class="pb-top"><span class="pown">${tieMark()}<span>${t ? esc(tieName(t)) : "Timer"}${many ? `<span class="inuse">In use</span>` : ""}</span>${t ? `<button type="button" class="edit" data-tie="edit" data-id="${t.id}" aria-label="Rename">${PEN}</button>` : ""}</span>${t?.lent ? "" : `<b class="${q.cls}">${barsIcon(L?.up ? Math.min(q.to, q.from) : 0)}${q.word}</b>`}</div></div>${t && tieEdit === t.id ? tieForm(t.id, t.name || "", "The timer's name") : ""}`;
-  const why = tieWhy && !tieSure ? `<p class="note bad" role="alert" style="margin:0;padding:0 18px 14px">${esc(tieWhy)}</p>` : "";
+  const why = tieSaid(t?.id);
   if (t?.lent) return `<div class="card">${head}${tieRow(SWAP, esc(cap(lentTo(t))), t.lent.round ? "Has borrowed it, and is in a round" : "Has borrowed it", tieStep() === "taking" ? `<small>Asking the timer${SEEK}</small>${tieBtn("Cancel", "stop")}` : tieBtn("Take back", "take", t.id, {off}))}${why}${tieAsked(t.id)}</div>`;
   const facts = `<div class="facts xp ${flying() ? "old" : ""}">${linkFacts}</div>`;
   const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
@@ -5607,10 +5609,21 @@ function tieHero(t) {   // the timer in use, or the one that anybody can use
       + (t.kept === false && keepRead("keepLater", true) !== t.id ? `<div class="keeper"><p>To make it final, press <b>Keep this owner</b> on the timer's page, over its cable.</p>${tieBtn("Later", "later", t.id)}</div>` : "");
   return `<div class="card">${head}${facts}${t && tieSure?.act !== "extra" && tieAsked(t.id) || whose}${why}</div>`;
 }
-function tieOther(t) {
-  const off = tieHeld() || tieBusy();
-  return tieRow(tieMark(), esc(tieName(t)), t.lent ? `Lent to ${esc(lentTo(t))}` : t.borrowed ? "Borrowed" : "Yours",
-    `${t.borrowed ? tieBtn("Give back", "forget", t.id, {off}) : ""}${t.lent ? tieBtn("Take back", "take", t.id, {off}) : tieBtn("Use", "use", t.id, {off})}`) + tieAsked(t.id);
+// Held, but on another channel than the one in use, so that the dongle hears only one of them at a time (followed). While it asks
+// another timer, or before it was read again, that is said of another one in use.
+const isApart = id => followed.timers.some(f => f.id === id && f.why === "channel");
+const tieApart = t => !t.lent && !tieBusy() && !!inUse() && !inUse().lent && !!followed && followed.timers.some(f => f.use && f.id === inUse().id) && isApart(t.id);
+// What helps then, said for one of them at a time. The dongle moves the one in use to where more of its own timers are, once
+// nothing goes on (basestation/common/pairs.h): not a borrowed one, nor one with firmware from before that.
+function apartHelp(t) {
+  const use = inUse(), stays = ties.timers.some(x => x !== use && !x.borrowed && !isApart(x.id));   // the one in use has company where it is
+  return `<div class="keeper"><p><b>Not heard beside ${esc(tieName(use))}.</b> ${t.borrowed || use.borrowed ? "A borrowed timer cannot change channel: give it back, then borrow it again with its cable."
+    : `${stays ? "Press Use, and it changes channel" : "They get the same channel"} after 5 minutes without laps. If not, ${toSettings("update", stays ? "update it" : "update the timers")}.`}</p></div>`;
+}
+function tieOther(t, i, all) {
+  const off = tieHeld() || tieBusy(), apart = tieApart(t);
+  return tieRow(tieMark(), esc(tieName(t)), t.lent ? `Lent to ${esc(lentTo(t))}` : t.borrowed ? apart ? "Borrowed, other channel" : "Borrowed" : apart ? "Other channel" : "Yours",
+    `${t.borrowed ? tieBtn("Give back", "forget", t.id, {off}) : ""}${t.lent ? tieBtn("Take back", "take", t.id, {off}) : tieBtn("Use", "use", t.id, {off})}`) + (tieAsked(t.id) || tieSaid(t.id) + (apart && t === all.find(tieApart) ? apartHelp(t) : ""));
 }
 const tieFound = () => (ties.found || []).slice().sort((a, b) => b.rssi - a.rssi);
 // A timer from before pairing answers a dongle without a timer, but no search. ties.older: there may be one near by, a guess.
@@ -6026,17 +6039,17 @@ async function askCourse() {
 // follows only the timer in use.
 let followed = null, followedAt = -Infinity;
 async function askFollowed() {
-  if (followed === false || !onCourse() || view !== "timing" && view !== "settings" || performance.now() - followedAt < 5000) return;
+  if (followed === false || !(onCourse() && view === "timing" || view === "settings" && (onCourse() || ties?.timers?.length > 1)) || performance.now() - followedAt < 5000) return;
   followedAt = performance.now();
   try { followed = await api("/api/timers"); } catch (e) { if (e.sim) followed = null; else if (!unheard(e)) followed = false; }
-  drawCourse(); drawSplits();
+  drawTies(); drawCourse(); drawSplits();
 }
 // Why a place on the course has no times now: [in a word, in a sentence, what to do], in HTML, or null.
 function placeWhy(i) {
   const t = course.timers[i], name = esc(placeName(t, i)); if (!i) return null;   // the timer in use, or the course says that it is not
   if (!followed) return t.heard == null ? ["Not heard", `${name} is not heard`] : null;
   const f = followed.timers.find(x => x.id === t.id); if (!f) return tieOf(t.id) ? null : ["Not added", `${name} is not added`, `Add it above, or take it out here.`];
-  return f.why === "channel" ? ["Other channel", `${name} is on another channel`, "Forget it and add it again."]
+  return f.why === "channel" ? ["Other channel", `${name} is on another channel`]   // what to do is said with the timers
     : f.why === "room" ? ["No room", `No room for ${name}`, `${cap(server())} hears ${followed.max} timers at once. Turn off one that is not on the course.`] : !f.up ? ["Not heard", `Waiting for ${name}`] : null;
 }
 // An answer from before a change, or between two, would put back what was just written over.
