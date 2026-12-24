@@ -521,10 +521,10 @@ class Board:
         self.cmd_failed += 1
 
     def news(self):
-        """As the base station's Link::news(): another one when there is something a page should know at once."""
+        """As the base station's newsNow(): another one when there is something a page should know at once."""
         s = self.session
         return zlib.crc32(repr((self.base_run, self.run, self.next_id, self.first_n, self.older is None, s.timer_race(), s.json(), self.slots and [(x["on"], x["f"], x["t"]) for x in self.slots],
-                                len(self.losing), self.cmd_failed, self.cmd_late, self.cmd_error, self.resting, self.scan_state, self.laprf, self.dark, self.offline(), self.sim.on)).encode())
+                                len(self.losing), self.cmd_failed, self.cmd_late, self.cmd_error, self.resting, self.scan_state, self.laprf, self.dark, self.offline(), self.sim.on, self.kept.tag())).encode())
 
     def offline(self):
         return time.monotonic() < self.offline_until

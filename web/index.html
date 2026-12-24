@@ -81,7 +81,7 @@
                            start, end_ms (null while it runs)}], the oldest first}}
          A new run starts the numbers again: ask from 0.
          &wait=250&news=<X-News of the last answer>: the base station keeps the question that many ms, or until there
-         is a pass or other news (basestation/common/held_answers.h). X-Ask: 0 in its answer: ask again at once.
+         is a pass or other news, X-Kept among them (basestation/common/held_answers.h). X-Ask: 0 in its answer: ask again at once.
          The timer alone also has scan and scanning (its 5.8 GHz receiver) and safe_mode (true: the start
          before failed, so nothing scans, slots is null, and LoRa and GPS are off; left out by older firmware).
     POST /api/cmd   cmd=start[&delay=ms][&final=1&laps=N][&by=] (no delay: the format's random one;

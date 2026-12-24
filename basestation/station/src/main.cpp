@@ -631,6 +631,9 @@ void serveApi() {
     web.send(status, "application/json", String(answer).substring(0, len));
 }
 
+// Another number when a page should be told at once. Under Shared.
+uint32_t newsNow(uint32_t now) { return station.news(now) * 31 + keptItems.rev(); }
+
 // The state, for a page that asks with wait= (common/held_answers.h). atOnce:
 // it need not rest before it asks again.
 void sendState(uint32_t since, bool atOnce) {
@@ -643,7 +646,7 @@ void sendState(uint32_t since, bool atOnce) {
         Shared shared;
         const uint32_t now = millis();
         status = gate.api("GET", "/api/state", form, false, ownUpdate(), simWanted, now, answer, sizeof answer, &len);
-        news = station.news(now);
+        news = newsNow(now);
     }
     sendTag();
     web.sendHeader("X-News", String(news));
@@ -659,7 +662,7 @@ void serveState() {
     uint32_t news;
     {
         Shared shared;
-        news = station.news(now);
+        news = newsNow(now);
         quiet = simWanted || updater.active();   // the page has nothing to wait for then
         knows = station.passCount() <= since && strtoul(web.arg("news").c_str(), nullptr, 10) == news;
     }
@@ -674,7 +677,7 @@ void answerHeld() {
     uint32_t news;
     {
         Shared shared;
-        news = station.news(now);
+        news = newsNow(now);
     }
     for (decltype(held)::Held h; held.next(news, now, &h);) web.answer(h.client, [&h] { sendState(h.since, true); });
 }
