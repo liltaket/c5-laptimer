@@ -117,7 +117,8 @@ public:
     // Before the scan begins: finds what is there and erases what is missing
     // ahead. False: nothing is saved in this run. random: Store::begin()'s.
     bool begin(Flash& flash, uint32_t random);
-    // A start's number: not one that has laps there.
+    // A start's number: not one that has laps there. Another task's than
+    // tick()'s may look for it: tick() does nothing until started().
     bool taken(uint16_t start) { return store_.ready() && store_.has(start); }
     void started(uint16_t start) { start_ = start; }
 
@@ -135,7 +136,7 @@ private:
     bool put(const Record& r);
 
     Store store_;
-    uint16_t start_ = 0;
+    std::atomic<uint16_t> start_{0};
     uint16_t next_ = 1;   // the first pass not saved
     unsigned waiting_ = 0;
     uint32_t lost_ = 0;

@@ -69,7 +69,7 @@ void Saver::askClear(Place upTo) {
 }
 
 void Saver::tick(uint32_t nowMs, Source& from, Quiet::May may) {
-    if (!store_.ready()) return;
+    if (!store_.ready() || !start_) return;
     if (from.lent() != lent_) lent_ = !lent_, lentMs_ = nowMs;
     if (failed_ && nowMs - failedMs_ < kFailedGapMs) return;
     failed_ = false;
