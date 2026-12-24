@@ -993,7 +993,7 @@ class Handler(BaseHTTPRequestHandler):
                 b.state(0)
                 since = int(parse_qs(url.query).get("since", ["0"])[0])
                 self.send(200, json.dumps(b.course.json("course" in b.kept.items) if path == "/api/course" else b.course.splits(since)))
-        elif path == "/api/timers" and b.gate and b.course.follow:
+        elif path == "/api/timers" and b.gate and b.course.follow and not b.course.deaf:   # deaf: one that follows a single timer
             with b.lock:
                 self.send(200, json.dumps(b.course.followed(b.pair.timers, b.pair.use)))
         elif path == "/api/kept" and b.gate and not b.kept.old:
