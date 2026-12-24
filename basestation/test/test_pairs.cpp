@@ -3290,6 +3290,9 @@ static void othersGoOn() {
 
 // Two base stations with three timers each on one channel, each with the one in
 // use off: looking for it takes neither the other's place in the ring nor its own.
+// A known fault that this does not show: 6 of 64 sets of random numbers go over
+// the limits here, and a pass can come half a minute late or more. See
+// run.sh sets 64.
 static void besideAnotherSet() {
     sameNumbers();
     for (unsigned loss : {0u, 10u}) {
