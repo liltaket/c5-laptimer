@@ -210,7 +210,7 @@ void Board::follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, ui
     }
     if (!splits_.course().n) return;
     if (const uint32_t sum = rulesSum(); sum != sum_) sum_ = sum, splits_.rulesChanged();
-    tell(lap_, link, 0, nowMs);
+    tell(lap_, link, 0);
     splits_.work();
 }
 
@@ -231,10 +231,10 @@ void Board::followOther(const base::Link& link, uint32_t timer, uint32_t nowMs) 
     }
     t.followed = true;
     t.ms = nowMs;
-    tell(t, link, mine - lap, nowMs);
+    tell(t, link, mine - lap);
 }
 
-void Board::tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowMs) {
+void Board::tell(Told& t, const base::Link& link, uint32_t timeMs) {
     if (splits_.starts() != t.starts) t.starts = splits_.starts(), t.next = 1, t.again = 0;
     if (link.channelsFound() != t.channels) t.channels = link.channelsFound(), t.next = 1;
     const gate::Detect* detect = link.detect();
@@ -267,10 +267,8 @@ void Board::tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowM
         else if (t.next >= t.howFrom) p.offCm = offCm(gate::commonSettings(*detect), s->peak, slots[p.seat].threshold);
         splits_.passed(p);
     }
-    uint32_t offset;
-    if (t.next > link.passCount() && !link.waiting() && link.heardWithin(nowMs, kFollowMs) && link.toLocalMs(0, &offset) &&
-        nowMs - offset > base::kTellMs)
-        splits_.heard(t.timer, nowMs - offset - base::kTellMs + timeMs);
+    uint32_t ms;
+    if (t.next > link.passCount() && link.sentUpTo(&ms)) splits_.heard(t.timer, ms + timeMs);
 }
 
 bool Board::tag(char out[kTag]) const {

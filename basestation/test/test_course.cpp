@@ -498,10 +498,10 @@ static void large() {
             for (unsigned k = 0; k < 5; ++k) {
                 Pass p;
                 p.timer = k ? 0x10000000 + k : kMine, p.id = ++id, p.offCm = 176, p.seat = (uint8_t)seat, p.mhz = (uint16_t)(5600 + seat);
-                p.ms = 4000000000u + l * 50000 + k * 10000 + seat;
+                p.ms = 2000000000u + l * 50000 + k * 10000 + seat;
                 b.b->splits().passed(p);
             }
-    for (unsigned k = 0; k < 5; ++k) b.b->splits().heard(k ? 0x10000000 + k : kMine, 4000300000u);
+    for (unsigned k = 0; k < 5; ++k) b.b->splits().heard(k ? 0x10000000 + k : kMine, 2000300000u);
     unsigned laps = 0, asked = 0;
     std::string since = "since=0";
     for (bool more = true; more && asked < 20; ++asked) {
