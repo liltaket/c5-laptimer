@@ -120,7 +120,7 @@ People and settings (/api/kept, base station only) are in mock_kept.py:
 
     curl -X POST 'http://localhost:8081/mock/kept?wipe=1'       a new base station
     curl -X POST 'http://localhost:8081/mock/kept?restart=1'    power off and on, without what was not saved (?save=1)
-    curl -X POST 'http://localhost:8081/mock/kept?old=1'        one without it, ?old=0 back; ?max=500, ?error=text
+    curl -X POST 'http://localhost:8081/mock/kept?old=1'        one without it, ?old=0 back; ?max=500, ?error=text, ?fail=1: it cannot hand it out
 
 A course of several timers and its splits (/api/course and /api/splits, base station only) are in mock_course.py. A scene
 is two, three or none; case is what becomes of the next lap: none, several, order, waiting, correct, gone, unsure (sooner than two timers can
@@ -991,6 +991,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, json.dumps(b.course.followed(b.pair.timers, b.pair.use)))
         elif path == "/api/kept" and b.gate and not b.kept.old:
             with b.lock:
+                if b.kept.fail:
+                    return self.send(503, json.dumps({"ok": False, "error": "no memory"}))
                 self.send(200, b.kept.text(), "text/plain; charset=utf-8")
         elif path == "/api/pair" and not b.pair.old:
             with b.lock:
@@ -1104,10 +1106,11 @@ class Handler(BaseHTTPRequestHandler):
             b.wall["gps"] = q.get("gps", ["1"])[0] == "1"
             b.wall["off"] = int((time.time() + float(q["off"][0])) * 1000) - b.now_ms() if "off" in q else None
             return self.send(200, "clock mock set\n", "text/plain")
-        if path == "/mock/kept" and b.gate:   # ?old=1|0: without /api/kept; ?wipe=1; ?restart=1: power off and on; ?save=1; ?max=; ?error=text
+        if path == "/mock/kept" and b.gate:   # ?old=1|0: without /api/kept; ?wipe=1; ?restart=1: power off and on; ?save=1; ?max=; ?error=text; ?fail=1|0: no memory to hand it out
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
                 k = b.kept
+                k.fail = q.get("fail", str(int(k.fail))) == "1"
                 k.old, k.max, k.error = q.get("old", str(int(k.old))) == "1", int(q.get("max", k.max)), q.get("error")
                 for do in ("save", "restart", "wipe"):
                     if do in q:

@@ -18,6 +18,8 @@ class Kept:
         self.error = None     # /mock/kept?error=
         self.wipe()
 
+    fail = False   # /mock/kept?fail=1: no memory to hand it out
+
     def wipe(self):
         """As a new base station, or one whose flash was erased."""
         self.store, self.run, self.rev, self.start, self.items = secrets.token_hex(4), secrets.token_hex(4), 0, 0, {}   # items: key -> (rev, value)
