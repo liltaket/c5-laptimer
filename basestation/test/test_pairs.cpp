@@ -2826,6 +2826,30 @@ static void lentBesideOthers() {
         }
 }
 
+// Another one is put in use just as the one in use is found on another channel,
+// with a question to a third on its way there: the radio is not kept waiting for that.
+static void usedAsFound() {
+    unsigned slow = 0;
+    for (int i = 0; i < 30; ++i) {
+        Move c({1, 1, 1});
+        CHECK(c.allUp(60000));
+        pairing::Record r;
+        Bytes& b = c.timers[0]->store.record;
+        CHECK(pairing::read(b.data(), b.size(), r));
+        r.channel = 3;
+        uint8_t raw[pairing::kRecordBytes];
+        pairing::write(r, raw);
+        b.assign(raw, raw + sizeof raw);
+        c.timers[0]->start(c.w.now);
+        for (const uint32_t end = c.w.now + 300000; c.w.now < end && c.channel() == 1;) c.step();
+        CHECK(c.channel() == 3);
+        for (int k = 0; k < 5 * i; ++k) c.step();
+        c.w.post(*c.s, "do=use&id=0000000D");
+        slow += !c.w.linked(*c.s, *c.timers[2], 20000);
+    }
+    CHECK(!slow);
+}
+
 // Take back is pressed and at once taken back itself: where the borrower is, is not stored.
 static void takeThenCancel() {
     unsigned back = 0;
@@ -3515,6 +3539,7 @@ int main() {
     moveUpdated();
     lentBesideOthers();
     takeThenCancel();
+    usedAsFound();
     moveFails();
     moveRefused();
     moveStoredLate();

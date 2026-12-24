@@ -256,9 +256,10 @@ void Crew::pace(bool awaiting, uint32_t nowMs) {
 }
 
 size_t Crew::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
-    if (!free_ || !pairs_.home()) return 0;
+    if (!free_) return 0;
+    // Away from their channel nothing is asked, but an answer that does not come is given up.
     for (Other& o : others_)
-        if (o.link)
+        if (o.link && (pairs_.home() || o.link->awaiting()))
             if (const size_t n = o.link->poll(nowMs, out, cap)) return polled_ = &o, n;
     return 0;
 }
