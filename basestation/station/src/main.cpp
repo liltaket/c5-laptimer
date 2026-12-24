@@ -61,6 +61,7 @@
 #include "base_link.h"
 #include "goggle_radio.h"
 #include "goggles.h"
+#include "lap_part.h"
 #include "last_start.h"
 #include "gate_api.h"
 #include "modem_frame.h"
@@ -105,6 +106,7 @@ constexpr uint32_t kConfigAgainMs = 1000;   // kConfig not answered: sent again
 constexpr unsigned kSendFails = 5;          // this many packets in a row not sent: the modem's radio is started again
 constexpr uint32_t kDeafMs = 60000;         // so it is this often while no timer is heard: it may be deaf
 constexpr uint32_t kTxDoneMs = 1500;        // kTx not answered (a frame lost): counted as not sent
+constexpr uint32_t kCopyEveryMs = 100;   // lap_copy.h: tick()
 constexpr size_t kAnswer = 16384;   // /api/state: the passes and a session of rounds
 
 SemaphoreHandle_t sharedLock;
@@ -119,7 +121,9 @@ public:
 };
 
 base::Link station;
-goggles::Goggles laps;
+base::LapCopy lapCopy;   // of the laps saved on the timers
+base::LapCopy modeCopy;   // and of their power modes
+goggles::Goggles goggleLaps;
 base::Updater updater(station, ota::kPublicKey);
 Preferences prefs;
 PairStore pairStore;   // never in the log or an answer
@@ -366,7 +370,7 @@ void applyWifi(uint32_t now) {
     bool want = base::wifiWanted(wifiMode, there ? 0 : now - computerSeenMs, simulator), wantGoggles;
     {
         Shared shared;
-        wantGoggles = laps.settings().any() && !simulator;
+        wantGoggles = goggleLaps.settings().any() && !simulator;
     }
     if (want == wifiOn && wantGoggles == gogglesOn) return;
     goggleRadio::stop();
@@ -392,8 +396,8 @@ void md5(const uint8_t* data, size_t n, uint8_t* out) {
 // /api/goggles (common/goggles.h).
 int gogglesApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
     bool save;
-    int status = laps.api(method, form, station, millis(), md5, goggleRadio::state(), &save, out, cap, len);
-    if (save && prefs.putBytes(kGogglesKey, &laps.settings(), sizeof(goggles::Settings)) != sizeof(goggles::Settings)) {
+    int status = goggleLaps.api(method, form, station, millis(), md5, goggleRadio::state(), &save, out, cap, len);
+    if (save && prefs.putBytes(kGogglesKey, &goggleLaps.settings(), sizeof(goggles::Settings)) != sizeof(goggles::Settings)) {
         *len = snprintf(out, cap, "{\"ok\":false,\"error\":\"the base station could not keep it: gone after a restart\"}");
         return 500;
     }
@@ -404,7 +408,7 @@ int gogglesApi(const char* method, const char* form, char* out, size_t cap, size
 bool nextForGoggles(uint32_t round, goggles::Uid* to, uint8_t* data, size_t* n) {
     if (simWanted || simUsb::on()) return false;   // no laps, and the sticks come on this band
     Shared shared;
-    return laps.next(millis(), round, to, data, n);
+    return goggleLaps.next(millis(), round, to, data, n);
 }
 
 // /api/station: GET the state, POST wifi=auto|on|off.
@@ -458,7 +462,7 @@ const char* simAgainst(bool restartOnly) {
 
 // Of the pilot in simChoice. False: none any more.
 bool simUid(goggles::Uid* uid) {
-    const goggles::Settings& s = laps.settings();
+    const goggles::Settings& s = goggleLaps.settings();
     int at = s.find(simChoice.pilot);
     if (at >= 0) *uid = s.pilots[at].uid;
     return at >= 0;
@@ -529,7 +533,7 @@ int simApi(const char* method, const char* form, bool cable, char* out, size_t c
         return 403;
     }
     sim::Request r;
-    const char* why = simDue ? "the base station is restarting" : sim::readRequest(form, laps.settings(), &r);
+    const char* why = simDue ? "the base station is restarting" : sim::readRequest(form, goggleLaps.settings(), &r);
     if (!why) why = simChange(r);
     if (why) {
         *len = snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", why);
@@ -820,7 +824,15 @@ void radioStep() {
         say("# timer %s (boot %u)", up ? "connected" : "lost", station.boot());
     }
     laprfGate::loop(now);
-    laps.follow(station, now);
+    goggleLaps.follow(station, now);
+    static uint32_t copyMs = 0;
+    if (now - copyMs >= kCopyEveryMs) {
+        copyMs = now;
+        // An erase stops both cores: not while anything is on the air or about to be.
+        const bool mayErase = txOwner == Tx::None && !station.busy(now) && !updater.active() && !pairs.active();
+        lapCopy.tick(now, mayErase);
+        modeCopy.tick(now, mayErase);
+    }
     char text[80];
     if (station.wall().news(text, sizeof text)) say("# time: %s", text);
 }
@@ -903,7 +915,7 @@ void setup() {
     if (prefs.isKey(kLogKey) && prefs.getString(kLogKey, logBuf, sizeof logBuf)) updater.restoreLog(logBuf);
     goggles::Settings kept;
     size_t keptSize = prefs.isKey(kGogglesKey) ? prefs.getBytes(kGogglesKey, &kept, sizeof kept) : 0;
-    if (prefs.isKey(kGogglesKey) && !laps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
+    if (prefs.isKey(kGogglesKey) && !goggleLaps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
     pairs.begin(millis());
     lastStart::begin();
     goggleRadio::begin(nextForGoggles);
@@ -919,7 +931,10 @@ void setup() {
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
     if (!localName::begin()) Serial.printf("# no laptimer.local\n");
     laprfGate::begin(station);
-    voiceStore::begin();
+    if (laps::Flash* part = voiceStore::begin() ? lapPart::area() : nullptr; part && lapCopy.begin(*part, esp_random())) station.keepLaps(lapCopy);
+    else Serial.printf("# saved laps: no copy here\n");
+    if (laps::Flash* part = lapPart::modesArea(); part && modeCopy.begin(*part, esp_random())) station.keepModes(modeCopy);
+    else Serial.printf("# power modes: no copy here\n");
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);
@@ -932,6 +947,8 @@ void setup() {
     web.on("/api/state", HTTP_GET, serveApi);
     web.on("/api/cmd", HTTP_POST, serveApi);
     web.on("/api/time", serveApi);
+    web.on("/api/laps", serveApi);
+    web.on("/api/modes", serveApi);
     web.on("/api/station", serveApi);
     web.on("/api/goggles", serveApi);
     web.on("/api/pair", serveApi);

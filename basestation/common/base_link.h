@@ -82,6 +82,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "lap_copy.h"
 #include "../../firmware/src/form.h"
 #include "../../firmware/src/gate_link.h"   // the timer's end of the link, shared
 #include "../../firmware/src/seal.h"
@@ -114,6 +115,9 @@ constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this i
 constexpr uint32_t kCmdPatienceMs = 15000;   // a page's other commands, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)
 constexpr uint32_t kDoubtMs = 5000;      // so long the page waits to hear whether one that was sent was carried out
 constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is read
+constexpr unsigned kSavedPerAnswer = 40;      // of GET /api/laps
+constexpr uint32_t kSavedAgainMs = 30000;   // what was not whole of the saved laps is looked for again
+constexpr uint32_t kModesAgainMs = 60000;   // the timer is asked for newer power modes
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
 // So many polls lost in a row, and only hellos go out until one is answered:
 // the two ends may hold different sessions, and somebody who keeps the
@@ -235,6 +239,10 @@ public:
     }
     // The channel the radio is on from now.
     void tuned(uint32_t khz, uint32_t nowMs) { turns().tune(khz, nowMs); }
+    // Where the laps saved on the timer's flash are copied to (lap_copy.h),
+    // before the first poll. Without one they are not asked for.
+    void keepLaps(LapCopy& copy) { copy_ = &copy; }
+    void keepModes(LapCopy& copy) { modes_.copy = &copy; }   // the same of its power modes
     // Several timers on one radio: their links share one ring of turns, made
     // before they are paired.
     void share(Turns& t) {
@@ -397,6 +405,18 @@ private:
     bool reading(uint32_t nowMs) const;
     uint32_t random();
     bool olderDue(uint32_t nowMs) const;
+    bool savedDue(uint32_t nowMs) const;
+    void storeSaved(const gate::Reply& r, uint32_t nowMs);
+    bool sendClear(laps::Place to, uint32_t nowMs);
+    void followTime(uint32_t nowMs);
+    bool modesDue(uint32_t nowMs) const;
+    void storeModes(const gate::Reply& r, uint32_t nowMs);
+    int savedModes(const char* form, char* out, size_t cap, size_t* len);
+    uint8_t takeSeq();
+    uint16_t savedArea() const { return savedArea_ ? savedArea_ : copy_ ? copy_->onlyArea() : 0; }
+    bool savedClearing() const;
+    int savedLaps(const char* form, char* out, size_t cap, size_t* len);
+    int clearSaved(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
     void followOlder(uint32_t nowMs);
     void storeOlder(const gate::Reply& r);
     void olderIn();
@@ -543,6 +563,34 @@ private:
     unsigned doneNext_ = 0;
     uint8_t refusedSeen_ = 0;
     uint32_t seatSets_[gate::kSeats] = {};
+    // The laps saved on the timer. They are read with the polls of the idle
+    // pace, which none of it makes faster, and never while somebody flies.
+    LapCopy* copy_ = nullptr;
+    bool givesSaved_ = false;    // the timer has them, and this base station may
+    uint8_t savedAt_ = 0;        // as the last status said
+    bool savedNew_ = false;      // there are newer ones, or may be, than when the last reading began
+    bool savedRead_ = false;     // read down from the newest, as far as they are wanted
+    laps::Place savedAsk_ = 0;   // what comes before this place is asked for next
+    uint32_t savedMs_ = 0;       // when it last answered so
+    uint16_t savedArea_ = 0;     // 0: this timer has not said
+    bool savedClearing_ = false, savedMissing_ = false;   // as it said last; missing also: not all could be stored here
+    bool knowsTime_ = false;     // the timer does, by its last status
+    laps::Record told_;          // the time it was told, for the date of its laps; Kind::None: not yet
+    // The timer's power modes, read after the laps and as they are.
+    struct Modes {
+        LapCopy* copy = nullptr;
+        bool gives = false;       // the timer has them, and this base station may
+        bool read = false;        // down from the newest, as far as they are wanted
+        bool changed = false;     // the status says that there is a new one
+        bool missing = false;     // on the timer, as it said last, or not stored here
+        laps::Place ask = 0;      // what comes before this place is asked for next
+        uint32_t ms = 0;          // when it last answered
+        uint16_t area = 0;        // 0: this timer has not said
+        bool seen = false;        // it has given its newest: on its clock, in that start
+        uint16_t seenBoot = 0;
+        uint32_t seenMs = 0;
+    } modes_;
+    laps::Place clearTo_ = 0;    // the page asked for it, and it has not come back from the timer
     // updates
     bool paused_ = false, quiet_ = false, updating_ = false;
     ota::Info ota_;

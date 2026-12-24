@@ -10,7 +10,7 @@ int Gate::api(const char* method, const char* path, const char* form, bool usb, 
     const bool post = !strcmp(method, "POST");
     // Without the link: neither a broken one nor a race to start, and no
     // flash written, which would hold the sticks up.
-    if (sim && (is("/api/state") || is("/api/cmd") || (post && (is("/api/ota") || is("/api/pair"))))) {
+    if (sim && (is("/api/state") || is("/api/cmd") || (post && (is("/api/ota") || is("/api/pair") || is("/api/laps"))))) {
         *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"sim\":true,\"error\":\"the base station is a simulator's game controller now and has no "
                                           "link to the timer: turn that off first\"}");
         return 503;
@@ -24,7 +24,7 @@ int Gate::api(const char* method, const char* path, const char* form, bool usb, 
     }
     // Pairing has the radio: a round would start long after it was asked for.
     // Or on another timer, the one being forgotten.
-    if ((pairs.active() || pairs.forgetting()) && post && (is("/api/ota") || is("/api/cmd"))) {
+    if ((pairs.active() || pairs.forgetting()) && post && (is("/api/ota") || is("/api/cmd") || is("/api/laps"))) {
         *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"a timer is being %s\"}", pairs.active() ? "paired" : "forgotten");
         return 400;
     }

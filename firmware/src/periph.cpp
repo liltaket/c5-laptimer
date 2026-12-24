@@ -6,6 +6,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gps.h"
+#include "lap_log.h"
+#include "mode_log.h"
 #include "power.h"
 #include "race.h"
 #include "saving.h"
@@ -22,11 +24,13 @@ void task(void*) {
         int64_t now = esp_timer_get_time();
         gps::poll(now);
         race::poll();
+        laplog::poll();
         if (now >= nextPower) {
             nextPower = now + kPowerEveryUs;
             power::poll();
             saving::poll();
         }
+        modelog::poll();
         vTaskDelay(kTick);
     }
 }

@@ -98,6 +98,11 @@ bool TimerEnd::execute(const gate::Poll& q, Refusal& why, uint32_t nowMs) {
         why = Refusal::Borrowed;
         return true;
     }
+    // The laps and the power modes on its flash are its owner's, and so is their date.
+    if (keeper_.lent() && (q.cmd == gate::kCmdGetSaved || q.cmd == gate::kCmdClearSaved || q.cmd == gate::kCmdTime || q.cmd == gate::kCmdGetModes)) {
+        why = Refusal::Borrowed;
+        return true;
+    }
     // Nothing else runs in update mode; the reads are answered by the reply.
     if (updating && !ota && q.cmd != gate::kCmdGetSlots && q.cmd != gate::kCmdGetRace && q.cmd != gate::kCmdGetDetect) {
         why = Refusal::Updating;
@@ -124,8 +129,32 @@ bool TimerEnd::execute(const gate::Poll& q, Refusal& why, uint32_t nowMs) {
         return keeper_.setName(name);
     }
     case gate::kCmdTake: return true;   // done already, if there was anybody
+    case gate::kCmdGetSaved:
+    case gate::kCmdClearSaved: return saved(q, why);
+    case gate::kCmdGetModes: {
+        laps::Place at;
+        if (!rest_.savesModes()) why = Refusal::Failed;
+        else if (!gate::savedArgs(q, &at)) why = Refusal::BadArgs;
+        else return havePage_ = rest_.modesPage(at, &page_);
+        return true;
+    }
     }
     return rest_.execute(q, why);
+}
+
+// The laps on its flash: read, or forgotten up to a place.
+bool TimerEnd::saved(const gate::Poll& q, Refusal& why) {
+    laps::Place at;
+    uint16_t area;
+    uint32_t ms;
+    if (!rest_.savesLaps()) why = Refusal::Failed;
+    else if (gate::savedArgs(q, &at)) return havePage_ = rest_.savedPage(at, &page_);
+    else if (!gate::clearSavedArgs(q, &area, &at)) why = Refusal::BadArgs;
+    else if (rest_.racing() || rest_.raceFrom(&ms)) why = Refusal::RoundOn;
+    else if (!rest_.savedPage(0, &page_)) return false;
+    else if (page_.area != area) why = Refusal::BadArgs;   // others than those here now
+    else rest_.clearSaved(at);
+    return true;
 }
 
 // A poll for this timer: its command carried out once, and the reply.
@@ -136,6 +165,7 @@ size_t TimerEnd::poll(const gate::Poll& q, uint8_t (&reply)[sx::kMaxPayload], ui
     const bool fresh = station_.accept(q, race ? &fromMs : nullptr);
     rest_.guard(false);
     Refusal why = Refusal::None;
+    havePage_ = false;
     const bool carried = fresh && execute(q, why, nowMs);
     if (why != Refusal::None) {
         char text[96];
@@ -145,6 +175,12 @@ size_t TimerEnd::poll(const gate::Poll& q, uint8_t (&reply)[sx::kMaxPayload], ui
     gate::State s = rest_.state();
     // The oldest first.
     while (lentSince_ && s.session.count && (int32_t)(s.session.rounds->startMs - lentMs_) < 0) ++s.session.rounds, --s.session.count;
+    if (!keeper_.lent() && rest_.savesLaps()) {
+        s.givesSaved = true;
+        if (const laps::Place newest = rest_.newestSaved()) s.savedAt = (uint8_t)newest;
+    }
+    s.givesModes = !keeper_.lent() && rest_.savesModes();
+    if (havePage_) s.saved = &page_;
     rest_.guard(true);
     // A seat request waits until the scan has applied the changes queued
     // before it, a race request until its reply can go out, and a seat

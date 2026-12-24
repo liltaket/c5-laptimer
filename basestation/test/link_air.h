@@ -117,7 +117,7 @@ struct Timer {
         // the battery percent (1) and what came after (4), and it has no race replies.
         lorapkt::Packet r;
         lorapkt::decode(out, m, r);
-        if (r.type == lorapkt::kTypeGateStatus) --r.len;   // before what the timer can
+        if (r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 2);   // before what the timer can
         if (older && r.type == lorapkt::kTypeGateRace) return 0;
         if (older && r.type == lorapkt::kTypeGateStatus) r.len = (uint8_t)(r.len - 12);
         return lorapkt::encode(r.type, r.seq, r.body, r.len, out, sx::kMaxPayload);

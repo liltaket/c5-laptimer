@@ -65,5 +65,10 @@ struct View {
     uint8_t id;         // the session's number: a new one after clear()
 };
 void view(View& out);
+// The first round held that began after the one at afterMs (null: the first
+// of all), once it has begun. For the laps on flash (lap_log.cpp).
+bool roundAfter(const uint32_t* afterMs, racelogic::Round* out);
+// The round that began at startMs, once it has ended.
+bool roundEnded(uint32_t startMs, racelogic::Round* out);
 
 }  // namespace race

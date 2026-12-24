@@ -242,7 +242,9 @@ static void twoSets(bool otherPaired, bool busy) {
     World w;
     Set& a = w.add(&mine, &p);
     Set& b = w.add(&theirs, otherPaired ? &q : nullptr);
-    w.linked(0), w.linked(1);
+    // Two pairs that start within the same 0.1 s get in each other's way for
+    // 10 s on average, 45 at most (of 1,500 simulated); a second apart, not at all.
+    w.linked(0, 60000), w.linked(1, 60000);
     CHECK(!otherPaired || (a.link.boot() == mine.boot && b.link.boot() == theirs.boot));
     mine.state.race = theirs.state.race = busy ? gate::kRaceRunning : gate::kRaceStopped;   // polled without a pause
     w.run(5000);   // the session is read

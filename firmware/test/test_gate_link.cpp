@@ -111,6 +111,8 @@ static void testRoundTrip() {
     CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
           r.power.batPct.value == state.power.batPct.value);
     CHECK(r.givesOlder);
+    pkt.len -= 1;   // before the newest saved lap
+    CHECK(decodeReply(pkt, r) && r.givesOlder && !r.givesSaved && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before what the timer can
     CHECK(decodeReply(pkt, r) && !r.givesOlder && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before detectSum: pass detection unknown
@@ -197,7 +199,10 @@ static void testIdleAndStatus() {
 
 static void testOverflowDropsOldest() {
     Station st(kDefaultNet, 1);
+    CHECK(st.next() == 1 && !st.kept(0) && !st.kept(1));
     for (unsigned i = 0; i < Station::kKept + 3; ++i) st.addPass(0, i, 0);
+    CHECK(st.next() == Station::kKept + 4 && !st.kept(3) && !st.kept(st.next()) && st.kept(4)->ms == 3 && st.kept(4)->id == 4 &&
+          st.kept(Station::kKept + 3)->ms == Station::kKept + 2);
     CHECK(st.waiting() == Station::kKept && st.dropped() == 3);
     CHECK(answer(st, poll(1, 0)).passes[0].id == 4);
     st.accept(poll(1, Station::kKept + 3));
@@ -471,6 +476,150 @@ static Reply nextStatusAfter(Station& st, uint16_t ack) {
     for (int i = 0; i < 8 && r.type != lorapkt::kTypeGateStatus; ++i) r = ask(st, poll(77, ack));
     CHECK(r.type == lorapkt::kTypeGateStatus && r.givesOlder);
     return r;
+}
+
+// The laps saved on the timer's flash: what the status says of them, and a
+// page of them, which waits for everything else.
+static void testSavedLaps() {
+    using laps::Kind;
+    State s;
+    s.givesSaved = true, s.savedAt = 0xA7;
+    Station st(kDefaultNet, 77);
+    st.accept(poll(0, kNewestFirst));
+    SavedPage page;
+    page.before = 0x01020304, page.area = laps::kAreas, page.first = 0x01020303, page.clearing = true;
+    page.count = 4;
+    for (unsigned i = 0; i < 4; ++i) page.records[i] = laps::passRecord(4242, (uint16_t)(60000 + i), (uint8_t)(i * 2), 0xFEDCBA00 + i, (uint16_t)(4095 - i), (uint16_t)(5917 - i));
+    s.saved = &page;
+    Poll p = poll(77, 0, 9, kCmdGetSaved);
+    p.argLen = 4;
+    laps::Place asked;
+    CHECK(savedArgs(p, &asked) && !clearSavedArgs(p, nullptr, nullptr));
+    auto reply = [&](size_t* size = nullptr) {
+        uint8_t air[sx::kMaxPayload];
+        lorapkt::Packet pkt;
+        Reply r;
+        const size_t n = st.reply(p, s, 1, air, sizeof air);
+        CHECK(n && n <= kLongestReply && lorapkt::decode(air, n, pkt) && decodeReply(pkt, r));
+        if (size) *size = n;
+        return r;
+    };
+    // The news first, and a pass.
+    CHECK(!st.answers(p, s));
+    Reply r = reply();
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.givesSaved && r.savedAt == 0xA7 && r.givesOlder);
+    reply();
+    st.addPass(1, 5, 9);
+    CHECK(!st.answers(p, s) && reply().type == lorapkt::kTypeGatePasses);
+    st.accept(poll(77, 1));
+    CHECK(st.answers(p, s));
+    size_t size;
+    r = reply(&size);
+    CHECK(r.type == lorapkt::kTypeGateSaved && size == kLongestReply && r.saved.before == page.before && r.saved.area == laps::kAreas && r.saved.first == page.first);
+    CHECK(r.saved.clearing && !r.saved.missing && r.saved.count == 4);
+    for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
+    // The others are as long.
+    racelogic::Round round;
+    round.n = 3, round.laps = 50, round.startMs = 7;
+    page.clearing = false, page.missing = true;
+    page.records[1] = laps::roundRecord(4242, round, false), page.records[2] = laps::loanRecord(4242, 5, true);
+    r = reply(&size);
+    CHECK(r.saved.count == 4 && size == kLongestReply && !r.saved.clearing && r.saved.missing);
+    for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
+    // Far below the place asked for, from further than can be said (its laps
+    // began anew: never the place asked for), and the newest.
+    page.before = page.first + 0xFFFE;
+    CHECK(reply().saved.before == page.before);
+    page.before = page.first + 0x123456;
+    CHECK(reply().saved.before == page.first + 0xFFFF);
+    page.before = 0;
+    r = reply();
+    CHECK(!r.saved.before && r.saved.first == page.first && r.saved.count == 4);
+    // None before it, and none at all.
+    page.count = 0, page.first = 0, page.before = 0x01020304;
+    r = reply();
+    CHECK(r.type == lorapkt::kTypeGateSaved && !r.saved.count && r.saved.before == page.before && !r.saved.first);
+    page.before = 0;
+    CHECK(!reply().saved.before);
+    // Not read: whatever else it has, and the command stays.
+    s.saved = nullptr;
+    CHECK(!st.answers(p, s) && reply().type != lorapkt::kTypeGateSaved);
+    // Garbage in it.
+    page.records[0] = laps::passRecord(4242, 1, 2, 3, 4, 5658);
+    page.count = 1, page.first = 5, page.before = 6;
+    s.saved = &page;
+    uint8_t air[sx::kMaxPayload];
+    lorapkt::Packet pkt;
+    lorapkt::decode(air, st.reply(p, s, 1, air, sizeof air), pkt);
+    auto bad = [&](unsigned at, uint8_t v) {
+        lorapkt::Packet q = pkt;
+        q.body[at] = v;
+        return !decodeReply(q, r);
+    };
+    // Its area, first place, how far above it was asked, and the record's kind.
+    CHECK(decodeReply(pkt, r) && r.saved.before == 6 && bad(8, 0) && bad(8, 255) && bad(16, 0) && bad(16, 0x80) && bad(16, 0x10) == false);
+    --pkt.len;
+    CHECK(!decodeReply(pkt, r));
+    uint8_t args[kClearSavedArgs];
+    clearSavedArgs(0x1234, 0xCAFEBABE, args);
+    p.cmd = kCmdClearSaved, p.argLen = sizeof args;
+    memcpy(p.args, args, sizeof args);
+    uint16_t area;
+    laps::Place to;
+    CHECK(clearSavedArgs(p, &area, &to) && area == 0x1234 && to == 0xCAFEBABE && !savedArgs(p, &to));
+    // The time for them.
+    laps::Record date, got;
+    CHECK(laps::dateRecord(4242, 0xFEDCBA98, 1798012345678, 1, &date));
+    uint8_t time[kTimeArgs];
+    timeArgs(date, time);
+    p.cmd = kCmdTime, p.argLen = sizeof time;
+    memcpy(p.args, time, sizeof time);
+    CHECK(timeArgs(p, &got) && got == date);
+    for (uint8_t from : {0, 4, 255}) {
+        p.args[kTimeArgs - 1] = from;
+        CHECK(!timeArgs(p, &got));
+    }
+    p.args[kTimeArgs - 1] = 3;
+    CHECK(timeArgs(p, &got) && --p.argLen && !timeArgs(p, &got));
+}
+
+// The power modes: the same page under a type of its own, with records of its own.
+static void testModes() {
+    State s;
+    Station st(kDefaultNet, 77);
+    st.accept(poll(77, 0));
+    SavedPage page;
+    page.before = 600, page.area = 9, page.first = 599, page.count = 4, page.missing = true;
+    for (unsigned i = 0; i < 4; ++i) {
+        laps::Record& r = page.records[i];
+        r.kind = i == 1 ? laps::Kind::Battery : i == 2 ? laps::Kind::Date : laps::Kind::Mode;
+        r.low = 4, r.more = (uint8_t)(200 + i), r.start = 4242, r.number = 150, r.value = 0x8123, r.ms = 0xFEDCBA00 - i;
+    }
+    s.saved = &page;
+    Poll p = poll(77, 0, 9, kCmdGetModes);
+    p.argLen = 4;
+    laps::Place asked;
+    CHECK(savedArgs(p, &asked) && !asked);
+    uint8_t air[sx::kMaxPayload];
+    lorapkt::Packet pkt;
+    Reply r;
+    const auto reply = [&] {
+        size_t n = st.reply(p, s, 1, air, sizeof air);
+        CHECK(n && n <= kLongestReply && lorapkt::decode(air, n, pkt) && decodeReply(pkt, r));
+        return n;
+    };
+    reply();
+    CHECK(r.type == lorapkt::kTypeGateStatus && !r.givesModes && !r.givesSaved);
+    s.givesModes = true;
+    reply();
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.givesModes && !r.givesSaved && r.givesOlder);
+    CHECK(st.answers(p, s) && reply() == kLongestReply);
+    CHECK(r.type == lorapkt::kTypeGateModes && r.saved.before == 600 && r.saved.first == 599 && r.saved.area == 9 && r.saved.missing && r.saved.count == 4);
+    for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
+    // Neither has a record of the other's.
+    CHECK((pkt.type = lorapkt::kTypeGateSaved, !decodeReply(pkt, r)));
+    page.records[3] = laps::passRecord(4242, 1, 2, 3, 4, 5658);
+    CHECK(lorapkt::decode(air, st.reply(p, s, 1, air, sizeof air), pkt) && !decodeReply(pkt, r));
 }
 
 // The newest first, and those before them when asked for.
@@ -802,6 +951,8 @@ int main() {
     testPassesBeforeRace();
     testKeptPassesAgain();
     testOlderPasses();
+    testSavedLaps();
+    testModes();
     testGps();
     testRefused();
     testRace();
