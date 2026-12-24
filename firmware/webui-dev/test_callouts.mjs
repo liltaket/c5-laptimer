@@ -19,6 +19,7 @@ import http from "node:http";
 import net from "node:net";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
+import {randomPresses} from "./random_presses.mjs";
 
 // Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 500 from 20000 + n * 500.
 const OWN = await (async () => { for (let i = 0; i < 24; i++) { const n = (process.pid + i) % 24; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("24 runs at once"); })();
@@ -45,7 +46,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), "callouts-")), end = (sig, p = browser) => { try { return process.kill(-p.pid, sig); } catch { return false; } };   // end: a browser with the processes it started; 0: is any left
 mkdirSync(process.env.TMPDIR = join(profile, "tmp"));   // what the browsers put beside their profile goes with it
 // A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
-// lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back.
+// lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back, or a function (request, answer, ask) that sees to it all.
 const mocks = [], servers = [], tags = [], lost = [];
 function serve(...args) {
   const i = mocks.length; if (i === ROOM) throw Error("No ports left: raise ROOM"); tags.push("one");
@@ -54,8 +55,8 @@ function serve(...args) {
     if (req.url.startsWith("/cloud/")) return clouds.get(i).answer(req, res);
     if (clouds.has(i) && /^\/($|\?)/.test(req.url)) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}).end(clouds.page ??= shortPage(p => p.replace(`const CLOUD = "";`, `const CLOUD = "/cloud";`)));
     if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE);
-    const how = lost[i]; if (how === "refused") return req.socket.destroy(); if (how === "silent") return;
-    setTimeout(() => req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, r => { if (how === "deaf") return r.resume(); setTimeout(() => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, +how || 0); }).on("error", () => res.destroy())), +how || 0);
+    const how = lost[i], ask = (then, ms = 0) => setTimeout(() => req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, then).on("error", () => res.destroy())), ms); if (typeof how === "function") return how(req, res, ask); if (how === "refused") return req.socket.destroy(); if (how === "silent") return;
+    ask(r => { if (how === "deaf") return r.resume(); setTimeout(() => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, +how || 0); }, +how || 0);
   }).listen(PORT + i, "127.0.0.1"));
   return i;
 }
@@ -140,7 +141,7 @@ const LISTEN = `{
   callout = (job, age) => { if (!job.text) CALLED.push(job.name + " " + job.ms); return call(job, age); };
 }`;
 const opened = new AsyncLocalStorage();   // the pages of the test that runs
-const TEST_MS = 5 * 60000;   // a test that has not ended by then has lost an answer: it is named, and the others go on
+const TEST_MS = (+process.env.MINUTES || 5) * 60000;   // a test that has not ended by then has lost an answer: it is named, and the others go on
 // Chrome keeps a finger's events from a tab behind others, for over a minute if need be. A test with a finger has a window for each page.
 async function ownWindow() {
   const {webSocketDebuggerUrl: url} = await fetch(`http://127.0.0.1:${DEBUG}/json/version`).then(r => r.json()), ws = new WebSocket(url); await new Promise(r => ws.onopen = r);
@@ -162,11 +163,14 @@ async function chromeTab(first, finger) {
   return {errors, go: url => cdp("Page.navigate", {url}),
     js: async code => {
       const m = await cdp("Runtime.evaluate", {expression: `window.X(${JSON.stringify(code)})`, awaitPromise: true, returnByValue: true});
+      if (m.error) throw Error(m.error.message);   // the page was left meanwhile
       if (m.result.exceptionDetails) throw Error(m.result.exceptionDetails.exception?.description);
       return m.result.result.value;
     },
+    raw: expression => cdp("Runtime.evaluate", {expression}),   // also where there is no page of ours
     tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); },
     size: async (width, height) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); },
+    weigh: async () => { await cdp("HeapProfiler.collectGarbage"); const {nodes, jsEventListeners} = (await cdp("Memory.getDOMCounters")).result; return {heap: (await cdp("Runtime.getHeapUsage")).result.usedSize, nodes, listeners: jsEventListeners}; },   // after a round of cleaning
     insets: insets => cdp("Emulation.setSafeAreaInsetsOverride", {insets}),
     finger: async (at, ms) => { await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); },
     close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
@@ -193,6 +197,7 @@ async function firefoxTab(first) {
       const m = await fox.send("script.evaluate", {expression: `(async () => JSON.stringify(await window.X(${JSON.stringify(code)})))()`, target: {context}, awaitPromise: true});
       if (m.type === "exception") throw Error(m.exceptionDetails.text); return m.result.value === undefined ? undefined : JSON.parse(m.result.value);
     },
+    raw: expression => fox.send("script.evaluate", {expression, target: {context}, awaitPromise: false}),
     tap: () => act("mouse", at(700, 2), {type: "pointerDown", button: 0}, {type: "pointerUp", button: 0}), finger: ({x, y}, ms) => act("touch", at(x, y), {type: "pointerDown", button: 0}, {type: "pause", duration: ms}, {type: "pointerUp", button: 0}),
     type: text => fox.send("input.performActions", {context, actions: [{type: "key", id: "keys", actions: [...text].flatMap(value => [{type: "keyDown", value}, {type: "keyUp", value}])}]}),
     close: () => { fox.errors.delete(context); return fox.send("browsingContext.close", {context}); }};
@@ -200,13 +205,14 @@ async function firefoxTab(first) {
 // The pages of one test share what the browser keeps, as tabs do.
 async function webkitTab(first, finger) {
   const context = await (opened.getStore().context ??= webkit.newContext({viewport: {width: 1300, height: 900}, hasTouch: finger})), tab = await context.newPage(), errors = []; tab.on("pageerror", e => errors.push(e.stack || e.message)); await tab.addInitScript(first);
-  return {errors, go: url => tab.goto(url, {waitUntil: "commit"}), js: code => tab.evaluate(c => window.X(c), code), tap: () => tab.mouse.click(700, 2),
+  return {errors, go: url => tab.goto(url, {waitUntil: "commit"}), js: code => tab.evaluate(c => window.X(c), code), raw: code => tab.evaluate(code), tap: () => tab.mouse.click(700, 2),
     size: (width, height) => tab.setViewportSize({width, height}), finger: at => tab.touchscreen.tap(at.x, at.y), close: () => tab.close()};
 }
-async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet"} = {}) {
-  const store = opened.getStore(), url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : FIREFOX ? firefoxTab : chromeTab)(SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {errors} = tab, js = code => { store.asked = code; return tab.js(code); };
+async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet", first = "", ready = true} = {}) {
+  const store = opened.getStore(), url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : FIREFOX ? firefoxTab : chromeTab)(first + SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {errors} = tab, js = code => { store.asked = code; return tab.js(code); };
   await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
   await tab.go(url);
+  if (!ready) { opened.getStore().push(tab); return {...tab, js, url, port: PORT + mock, put: (k, v) => tab.raw(`localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)})`)}; }
   await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
   await js(LISTEN); await js("initialAudio.then(() => 1)");
   const page = {js, errors, stop: async () => { await js("window.loopWas ??= loop; loop = () => {}; 0"); await until("no question on its way", () => js("!refreshing")); await js("clearTimeout(loopT); 0"); }, go: () => js("loop = loopWas; loop(); 0"),   // it asks the timer nothing meanwhile
@@ -436,12 +442,6 @@ const TESTS = {
     await t.js(`callout(${lap})`); await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`);
     same("heard", said(await t.heard()), ["backup n_12 n_4", "backup race_stopped"]);
   },
-  async "a voice that starts and never tells of its end is not repeated"() {
-    const t = await open("noend", {kind: "noend"}); await t.tap(); await sleep(400);
-    await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`); same("heard", said(await t.heard()), ["Race stopped"]);
-  },
-  async "a voice cut off half way is not repeated, and the next callout takes another"() {
-    const t = await open("cut", {kind: "cut", local: true});
   async "a voice that needs the internet, which goes away between two laps: another says the lap at once"() {
     const t = await open("gone", {local: true}); await t.tap(); await until("tried", () => t.js("!trying && speechUnlocked")); await t.clear();
     await t.js(`{ const speak = speechSynthesis.speak; speechSynthesis.speak = function(u) { if (u.voice?.localService) speak.call(this, u); else this.q.push(u); }; }`);
@@ -449,6 +449,12 @@ const TESTS = {
     const late = await t.js("TIMES.find(x => /12 4/.test(x[0]))[1] - FROM"); if (late > 2500) throw Error(`Said after ${Math.round(late)} ms`);
     same("once, by the other", [said(await t.heard()), await t.js("voice().name")], [["Bruno, 12 4"], "Basic"]);
   },
+  async "a voice that starts and never tells of its end is not repeated"() {
+    const t = await open("noend", {kind: "noend"}); await t.tap(); await sleep(400);
+    await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`); same("heard", said(await t.heard()), ["Race stopped"]);
+  },
+  async "a voice cut off half way is not repeated, and the next callout takes another"() {
+    const t = await open("cut", {kind: "cut", local: true});
     await t.js(`callout(${lap})`); same("heard", said(await t.heard()), ["Bruno, 12 4"]);
     await t.js(`callout({...${lap}, key: "next"})`); same("then", said(await t.heard()), ["Bruno, 12 4", "Bruno, 12 4"]);
     same("the voice in use", await t.js("voice().name"), "Basic");
@@ -1665,15 +1671,15 @@ const TESTS = {
     await say({mps_sure: false}); await say({}, "{...l, start: l.start - 9000}"); same("unsure, or old", await quiet(), ""); await t.js("prefs.callouts.speed = false"); await say({}); same("off", await quiet(), "");
     await t.js("prefs.callouts.speed = true; prefs.callouts.name = false"); await say({}); same("without names", await quiet(), "speed 103"); await t.clear(); await t.js("prefs.callouts.name = prefs.mph = true"); await say({}); same("in mph", await quiet(), "Anna, speed 64"); await t.clear();
     await t.js(`{ callout({text: "one"}); announceSpeeds([{seat: LAST.seat, start: LAST.start + 1, legs: LAST.legs}]); callout({text: "two"}); }`); same("a lap goes before", await quiet(), "one + two");
+    // Nothing is kept of a stretch whose speed is too old to be said.
+    await t.js(`{ const was = spedSaid.size; for (let i = 0; i < 500; i++) announceSpeeds([{...LAST, start: LAST.start - 60000 - i}]); window.MORE = spedSaid.size - was; }`); same("kept of 500 old ones", await t.js("MORE"), 0);
+    await t.clear(); await sleep(9000); await say({}); same("kept of those said before", [await quiet(), await t.js("spedSaid.size")], ["Anna, speed 64", 1]);
   },
   async "splits: a dongle that follows several timers says why one of the course gives no times"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); await set("course?scene=two&follow=down");
     const t = await open("followed", {mock: i, path: "?quiet"}), text = id => t.js(`$("${id}").textContent`), ask = async q => { await set(`course?follow=${q}`); await t.js("followedAt = -Infinity; 0"); }; await until("the course", () => t.js("onCourse()"));
     await until("out of reach", async () => /Waiting for Tunnel/.test(await text("splits"))); same("no fault of anybody's", /No times yet|not heard/.test(await text("splits")), false);
     await ask("up"); await until("heard", async () => /No times yet/.test(await text("splits"))); same("nothing to wait for", /Tunnel (is|has)|Waiting/.test(await text("splits")), false);
-    // Nothing is kept of a stretch whose speed is too old to be said.
-    await t.js(`{ const was = spedSaid.size; for (let i = 0; i < 500; i++) announceSpeeds([{...LAST, start: LAST.start - 60000 - i}]); window.MORE = spedSaid.size - was; }`); same("kept of 500 old ones", await t.js("MORE"), 0);
-    await t.clear(); await sleep(9000); await say({}); same("kept of those said before", [await quiet(), await t.js("spedSaid.size")], ["Anna, speed 64", 1]);
     await t.js(`location.hash = "settings"; 0`); await until("the course in Settings", async () => /Course/.test(await text("s-course"))); const said = async () => (await t.js(`[...document.querySelectorAll("#s-course .crt small, #s-course .crs .note")].map(x => x.textContent).filter(Boolean).join(" | ")`)).replace(/ \| For speeds.*/, "");
     for (const [q, word, all] of [["channel", "Other channel", ""], ["room", "No room", "No room for Tunnel. The dongle hears 4 timers at once. Turn off one that is not on the course."], ["down", "Not heard", ""]]) { await ask(q); await until(q, async () => (await said()).startsWith(word)); same(q, await said(), [word, all].filter(Boolean).join(" | ")); }
     await ask("up"); await until("nothing to say", async () => !/heard|channel|room/.test(await said())); await t.js("ties.timers = ties.timers.filter(x => x.id !== course.timers[1].id); 0"); await ask("gone"); await until("taken away", async () => /^Not added \| Tunnel is not added\. Add it above/.test(await said()));
@@ -2109,14 +2115,14 @@ const TESTS = {
     await give(b, "Bo", 400); await hears(a, "Bo", 400);
     // What lies there without a word in the list is nobody's.
     await fetch(`${at}/api/voice/pilot/4`, {method: "PUT", body: new Uint8Array(99)}); await b.js(`{ sit(pilotNamed("Cia").id, 4); 0 }`); const c = await open("rec-c", {mock, path}); await until("the list", () => c.js(`prefs.seated[4] === pilotNamed("Cia")?.id`)); await hears(c, "Bo", 400); await hears(c, "Anna", 200); same("nobody's", await plays(c, "Cia"), 0);
+    // A page whose first read is lost reads it again a little later.
+    const d = await open("rec-d", {mock, path, first: `{ const f = fetch; window.LOST = 0; window.fetch = (u, o) => /voice.pilot/.test(u) && !LOST++ ? Promise.reject(TypeError("gone")) : f(u, o); }`}); await until("lost once", () => d.js("LOST > 0")); await until("Bo: 400 there too", async () => await plays(d, "Bo") === 400, 12000);
     // Taken away where it was made, and with its pilot.
     await b.js(`changeClip(pilotNamed("Bo").id, null)`); await hears(a, "Bo", 0); await hears(c, "Bo", 0); same("Anna's stays", (await there())[2], 200);
     await c.js(`dropPerson(pilotNamed("Anna").id)`); await until("gone with Anna", async () => (await there())[2] === 0); await sleep(1500); same("and stays away", (await there()).slice(0, 4), [0, 0, 0, 0]);
   },
   async "kept: an empty dongle, one of a friend's, and one that lost its power"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, path = "?mode=practice&quiet", post = q => fetch(`${at}/mock/kept?${q}`, {method: "POST"}), text = () => fetch(`${at}/api/kept`).then(r => r.text());
-    // A page whose first read is lost reads it again a little later.
-    const d = await open("rec-d", {mock, path, first: `{ const f = fetch; window.LOST = 0; window.fetch = (u, o) => /voice.pilot/.test(u) && !LOST++ ? Promise.reject(TypeError("gone")) : f(u, o); }`}); await until("lost once", () => d.js("LOST > 0")); await until("Bo: 400 there too", async () => await plays(d, "Bo") === 400, 12000);
     const head = async () => JSON.parse((await text()).split("\n")[0]), put = async body => fetch(`${at}/api/kept?store=${(await head()).store}`, {method: "POST", body});
     const t = await open("kept-one", {mock, path}), names = () => t.js(`prefs.profiles.filter(p => !p.gone).map(p => p.name).sort().join()`);
     await t.js(`addPerson("Anna")`); await until("handed over", async () => /Anna/.test(await text()));
@@ -2314,6 +2320,7 @@ const TESTS = {
     await until("the offer", () => t.js("!!offerSay()")); same("one try", await t.js("POSTS"), 1); await t.go(); same("nothing went in", /Zed|Anna/.test(await text()), false); await t.js("putBack(true)"); await until("both", async () => /Zed/.test(await text()) && /Anna/.test(await text()));
   },
 };
+Object.assign(TESTS, randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrome: !SAFARI && !FIREFOX}));
 function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }
 
 const wanted = process.argv[3];   // part of a test's name: run only those
