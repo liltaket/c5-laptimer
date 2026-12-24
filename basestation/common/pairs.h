@@ -129,8 +129,9 @@ public:
     bool home() const { return paired() && !active() && khz_ == pairing::khz(channel()); }
     // Another timer held here answers on that channel (crew.h): the one in use
     // is looked for on everybody's for one poll at a time only. awaiting: its
-    // answer may still come.
-    void beside(bool up, bool awaiting) { besideUp_ = up, besideAwaits_ = awaiting; }
+    // answer may still come. near: they are at the faster speed, and the radio
+    // stays with them.
+    void beside(bool up, bool awaiting, bool near) { besideUp_ = up, besideAwaits_ = awaiting, besideNear_ = near; }
     // The link may not talk at all: what it holds cannot be read.
     bool closed() const { return !paired() && aside_ == kTimers && damaged(); }
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
@@ -207,7 +208,7 @@ private:
     bool common_ = false;         // on everybody's channel
     bool expected_ = false;       // it should be there
     bool away_ = false;
-    bool besideUp_ = false, besideAwaits_ = false;
+    bool besideUp_ = false, besideAwaits_ = false, besideNear_ = false;
     unsigned lookedFrom_ = 0;     // Link::silent() at the last change
     uint32_t khz_ = pairing::khz(0);
     uint32_t choose(bool fast, bool away, bool moving, uint32_t nowMs);

@@ -97,6 +97,19 @@ struct Slots : ota::Platform {   // never written: only update mode as such is n
     ota::Error mayUpdate() override { return ota::Error::None; }
 };
 
+static_assert(air::kNear.bwHz == air::kModulation.bwHz, "a speed here is a spreading factor");
+// A radio's speed. What was on its way when it changed is not heard.
+struct Speed {
+    uint8_t sf = air::kModulation.sf;
+    uint32_t sinceMs = 0;
+    bool is(const air::Modulation& m, uint32_t at) {
+        if (sf == m.sf) return false;
+        sf = m.sf, sinceMs = at;
+        return true;
+    }
+    bool hears(uint8_t other, uint32_t fromMs) const { return sf == other && sinceMs <= fromMs; }
+};
+
 struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     uint32_t id;
     uint16_t boot;
@@ -113,6 +126,8 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     uint8_t changes = 0;   // of the rounds
     bool older = false;   // firmware from before pairing
     uint32_t khz = 0, deafUntil = 0, now = 0;
+    Speed speed;
+    float snr = 9;   // both ways
     laps::Store* laps = nullptr;   // on its flash
     laps::Store* modes = nullptr;  // there too
     int modesAsked = 0;
@@ -130,6 +145,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         update(updating, at);
         deafUntil = at + 300;
         khz = pairing::khz(end->channel(at));
+        speed = Speed();
     }
     void update(bool on, uint32_t at) {   // into update mode, or out of it
         device.reset(new ota::Device(slots, key));
@@ -158,6 +174,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         uint8_t out[sx::kMaxPayload];
         const size_t n = keeper->send(at, out, sizeof out);
         if (!n && !keeper->waits()) khz = pairing::khz(end->channel(at));
+        if (at % 100 == id % 100 || now + 20 > at) speed.is(end->near(at) ? air::kNear : air::kModulation, at);   // as its task looks: after a packet, or ten times a second
         return Bytes(out, out + n);
     }
     // The rest of the timer.
@@ -173,6 +190,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     gate::State state() override {
         gate::State s;
         s.nowMs = now;
+        s.pollSnrQ = (int8_t)(snr * 4);
         s.utcMs = utcMs;
         s.resting = resting;
         s.power.source = hw::Source::Battery;
@@ -226,6 +244,7 @@ struct Set {   // a base station, as its main.cpp has it
     std::unique_ptr<base::Crew> crew;   // before the link and the pairs: it uses both
     BaseStore store;
     uint32_t khz = pairing::khz(0);
+    Speed speed;
     bool cable = true, trial = false;   // over USB, and its own new firmware not kept yet
     bool sim = false;   // the simulator has its receiver board: nothing here is run
     bool fast = false, sending = false;
@@ -256,6 +275,7 @@ struct World {
     struct Packet {
         Bytes data;
         uint32_t from, to, khz;
+        uint8_t sf;
         int sender;   // set index, 100 + timer index, or -1
         enum class Of : uint8_t { Link, Pairs, Crew } of = Of::Link;
         bool spoiled = false;
@@ -267,14 +287,21 @@ struct World {
     unsigned lossPct = 0;
     std::map<uint32_t, uint32_t> busy;   // somebody else's packets: a channel, every so many ms
     Set& add() { return sets.emplace_back(new Set(now)), *sets.back(); }
-    void send(const Bytes& d, int sender, uint32_t khz, uint32_t after, Packet::Of of = Packet::Of::Link) {
+    void send(const Bytes& d, int sender, uint32_t khz, uint32_t after, Packet::Of of = Packet::Of::Link, uint8_t sf = air::kModulation.sf) {
         if (d.empty()) return;
-        Packet p{d, now + after, now + after + air::airtimeUs(air::kModulation, d.size()) / 1000 + 1, khz, sender, of};
+        Packet p{d, now + after, now + after + air::airtimeUs({sf, air::kModulation.bwHz}, d.size()) / 1000 + 1, khz, sf, sender, of};
         for (Packet& o : air)
             if (o.khz == khz && o.to > p.from && o.from < p.to) o.spoiled = p.spoiled = true;
         air.push_back(p);
     }
     bool lost() { return lossPct && rnd() % 100 < lossPct; }
+    // That signal is too weak for the speed: 2.7 dB more or less from packet to packet.
+    bool weak(float snr, uint8_t sf) {
+        if (snr >= 5) return false;
+        float noise = 0;
+        for (int i = 0; i < 12; ++i) noise += (float)(rnd() % 1000) / 1000 - .5f;
+        return snr + 2.7f * noise < air::snrLimitDb(sf);
+    }
     bool onAir(int sender) const {
         for (const Packet& p : air)
             if (p.sender == sender) return true;
@@ -301,16 +328,18 @@ struct World {
             if (p.spoiled) continue;
             for (size_t k = 0; k < sets.size(); ++k) {
                 Set& s = *sets[k];
-                if (p.sender == (int)k || s.sim || s.khz != p.khz || s.sending || lost()) continue;
+                if (p.sender == (int)k || s.sim || s.khz != p.khz || !s.speed.hears(p.sf, p.from) || s.sending || lost()) continue;
+                const float snr = p.sender >= 100 ? timers[p.sender - 100]->snr : 9;
+                if (weak(snr, p.sf)) continue;
                 if (s.pairs->received(p.data.data(), p.data.size(), -60, now)) continue;
                 s.answers += p.sender >= 100;
-                if (s.crew->received(p.data.data(), p.data.size(), -60, 9, now)) continue;
-                s.link->received(p.data.data(), p.data.size(), -60, 9, now);
+                if (s.crew->received(p.data.data(), p.data.size(), -60, snr, now)) continue;
+                s.link->received(p.data.data(), p.data.size(), -60, snr, now);
             }
             for (size_t k = 0; k < timers.size(); ++k) {
                 Timer& t = *timers[k];
-                if (p.sender == 100 + (int)k || t.khz != p.khz || now < t.deafUntil || onAir(100 + (int)k) || lost()) continue;
-                send(t.hears(p.data, now), 100 + (int)k, t.khz, 8);
+                if (p.sender == 100 + (int)k || t.khz != p.khz || !t.speed.hears(p.sf, p.from) || now < t.deafUntil || onAir(100 + (int)k) || lost() || weak(t.snr, p.sf)) continue;
+                send(t.hears(p.data, now), 100 + (int)k, t.khz, 8, Packet::Of::Link, t.speed.sf);
             }
         }
         for (size_t k = 0; k < sets.size(); ++k) {
@@ -320,16 +349,17 @@ struct World {
             s.gate().follow(now);
             if (now % 100 == 0) s.copy.tick(now, !s.link->busy(now)), s.modes.tick(now, !s.link->busy(now));
             s.khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
-            if (s.fast || s.pairs->closed()) continue;
+            s.speed.is(s.crew->modulation(), now);
+            if (s.fast || s.pairs->closed() || (s.speed.sinceMs && now - s.speed.sinceMs < 10)) continue;   // the modem takes a while
             uint8_t out[sx::kMaxPayload];
             size_t n = s.pairs->poll(now, out, sizeof out);
             Packet::Of of = Packet::Of::Pairs;
             if (!n && !s.pairs->active()) n = s.link->poll(now, out, sizeof out), of = Packet::Of::Link;
             if (!n) n = s.crew->poll(now, out, sizeof out), of = Packet::Of::Crew;
-            if (n) s.sending = true, send(Bytes(out, out + n), (int)k, s.khz, 0, of);
+            if (n) s.sending = true, send(Bytes(out, out + n), (int)k, s.khz, 0, of, s.speed.sf);
         }
         for (size_t k = 0; k < timers.size(); ++k)
-            if (now >= timers[k]->deafUntil) send(timers[k]->tick(now, onAir(100 + (int)k)), 100 + (int)k, timers[k]->khz, 0);
+            if (now >= timers[k]->deafUntil) send(timers[k]->tick(now, onAir(100 + (int)k)), 100 + (int)k, timers[k]->khz, 0, Packet::Of::Link, timers[k]->speed.sf);
     }
     void run(uint32_t ms) {
         for (uint32_t end = now + ms; now < end;) step();
@@ -2121,7 +2151,7 @@ struct Course {
     std::vector<uint32_t> waits;
     unsigned twice = 0;
     // channels: each one's.
-    explicit Course(std::vector<uint8_t> channels, unsigned loss = 0) {
+    explicit Course(std::vector<uint8_t> channels, unsigned loss = 0, float snr = 9) {
         s = &w.add();
         for (size_t i = 0; i < channels.size(); ++i) {
             timers.emplace_back(new Timer((uint32_t)(11 + i)));
@@ -2130,6 +2160,7 @@ struct Course {
             s->store.places[i] = b;
             t.store.record.assign(b.begin(), b.begin() + pairing::kRecordBytes);
             t.start(w.now);
+            t.snr = snr;
             w.timers.push_back(&t);
         }
         made.resize(channels.size());
@@ -2191,9 +2222,9 @@ struct Course {
     std::string timersApi() { return w.api(*s, "GET", "", 200, "/api/timers"); }
 };
 
-static void followed(unsigned loss) {
+static void followed(unsigned loss, float snr) {
     for (unsigned n : {1u, 2u, 4u}) {
-        Course c(std::vector<uint8_t>(n, 2), loss);
+        Course c(std::vector<uint8_t>(n, 2), loss, snr);
         CHECK(c.allUp(60000));
         for (unsigned i = 0; i + 1 < n; ++i) CHECK(c.s->crew->id(i) == 12 + i);
         for (unsigned i = n - 1; i < base::Crew::kOthers; ++i) CHECK(!c.s->crew->link(i));   // no more links than timers
@@ -2201,7 +2232,8 @@ static void followed(unsigned loss) {
         c.waits.clear();   // from here on the pace is kept
         c.fly(600000, 5000);
         CHECK(!c.missing() && !c.twice && c.allUp(20000));
-        printf("  %u timers followed, %2u %% lost: a pass is here after %.2f s, 95 %% after %.2f s\n", n, loss, c.at(.5), c.at(.95));
+        CHECK((c.s->crew->modulation() == air::kNear) == (n > 1 && snr > 0));
+        printf("  %u timers followed at %s, %2u %% lost: a pass is here after %.2f s, 95 %% after %.2f s\n", n, n > 1 && snr > 0 ? "SF8" : "SF10", loss, c.at(.5), c.at(.95));
         for (size_t i = 0; i < n; ++i) {
             uint32_t ms;
             CHECK(c.link(i)->sentUpTo(&ms) && c.w.now - ms < 12000);
@@ -2298,6 +2330,114 @@ static void othersGoOn() {
     CHECK(!c.missing() && !c.twice);
 }
 
+// Several near the base station go to the faster speed together, and back
+// together, whatever ends it: nobody is left at the other one for long.
+static void fasterTogether() {
+    const auto near = [](Course& c) { return c.s->crew->up(); };
+    // From the passes on, so long until they are there; and until all are back and stay.
+    const auto goes = [&](Course& c, uint32_t ms) {
+        const uint32_t from = c.w.now;
+        c.timers[0]->station->addPass(0, from, 900);
+        c.made[0].passes[from] = from;
+        while (!near(c) && c.w.now - from < ms) c.step();
+        for (uint32_t i = 0; i < 300; ++i) c.step();
+        for (const auto& t : c.timers) CHECK(t->deafUntil == UINT32_MAX || t->speed.sf == air::kNear.sf);
+        return near(c);
+    };
+    const auto back = [&](Course& c, uint32_t ms) {
+        for (const uint32_t from = c.w.now; c.w.now - from < ms;) {
+            c.step();
+            bool all = !c.s->crew->up();
+            for (size_t i = 0; i < c.timers.size(); ++i) all &= c.timers[i]->deafUntil == UINT32_MAX || (c.up(i) && c.link(i)->heardWithin(c.w.now, 1500) && c.timers[i]->speed.sf == air::kModulation.sf);
+            if (all) return (int)(c.w.now - from);
+        }
+        return -1;
+    };
+    {   // the signal of one fades, or is gone all of a sudden
+        int most = 0, others = 0;
+        for (int i = 0; i < 20; ++i) {
+            Course c(std::vector<uint8_t>(i % 2 ? 4 : 2, 2), i % 3 ? 10 : 0);
+            CHECK(c.allUp(60000) && goes(c, 40000) && has(c.timersApi(), "\"near\":true"));
+            c.fly(30000, 3000);
+            CHECK(c.w.lossPct || near(c));
+            if (!near(c)) CHECK(goes(c, 60000));
+            c.timers[i / 2 % 2]->snr = i < 10 ? -7 : -12;
+            const size_t weak = (size_t)(i / 2 % 2);
+            const uint32_t from = c.w.now;
+            bool all = false;
+            while (!all && c.w.now - from < 20000) {
+                c.step();
+                all = !near(c);
+                for (size_t k = 0; k < c.timers.size(); ++k) all &= k == weak || (c.up(k) && c.link(k)->heardWithin(c.w.now, 1500) && c.timers[k]->speed.sf == air::kModulation.sf);
+            }
+            CHECK(all);
+            others = std::max(others, (int)(c.w.now - from));
+            const int ms = back(c, 40000);
+            most = ms > most ? ms : most;
+            CHECK(ms >= 0);
+            c.fly(120000, 3000);
+            CHECK(!near(c) && !c.twice && !c.missing());   // the others wait for it
+        }
+        printf("  one timer's signal gone: the others are back at the usual speed within %d ms, and that one %d ms later\n", others, most);
+    }
+    {   // one starts again; one is off, and on again
+        Course c(std::vector<uint8_t>(3, 2));
+        CHECK(c.allUp(60000) && goes(c, 40000));
+        c.timers[1]->start(c.w.now);
+        CHECK(back(c, 15000) >= 0 && goes(c, 40000));
+        c.off(2);
+        CHECK(back(c, 15000) >= 0 && goes(c, 60000));
+        c.off(2, false);
+        c.w.run(1);
+        const uint32_t from = c.w.now;
+        CHECK(c.allUp(40000));
+        printf("  one that is on again beside two at the faster speed: found after %u ms\n", c.w.now - from);
+        CHECK(goes(c, 60000) && c.up(2));
+        // The base station starts again.
+        c.s->start(c.w.now);
+        c.s->speed = Speed();
+        CHECK(c.allUp(20000) && goes(c, 40000));
+        // Something else needs the radio.
+        c.w.post(*c.s, "do=find");
+        c.w.run(200);
+        CHECK(!near(c) && c.w.until(*c.s, "\"left_s\":0", pairing::kFindMs + 1000));
+        c.w.post(*c.s, "do=cancel");
+        CHECK(c.allUp(20000) && goes(c, 60000));
+        // Nobody flies.
+        c.w.run(320000);
+        CHECK(!near(c) && c.allUp(10));
+        CHECK(goes(c, 40000));
+        // One alone has no use for it.
+        c.off(1), c.off(2);
+        CHECK(back(c, 15000) >= 0);
+        c.fly(60000, 3000);
+        CHECK(!near(c) && c.up(0));
+    }
+    // Another set starts on the channel, and it could not hear this one.
+    uint32_t most = 0, least = UINT32_MAX;
+    for (int i = 0; i < 20; ++i) {
+        Course c(std::vector<uint8_t>(i % 2 ? 4 : 2, 2));
+        CHECK(c.allUp(60000) && goes(c, 40000));
+        c.w.run(rnd() % 40000);
+        Timer t(77);
+        Set& other = c.w.add();
+        const Bytes b = stored(77, 2);
+        other.store.places[0] = b, other.store.use = 0;
+        t.store.record.assign(b.begin(), b.begin() + pairing::kRecordBytes);
+        t.start(c.w.now);
+        c.w.timers.push_back(&t);
+        other.start(c.w.now);
+        const uint32_t from = c.w.now;
+        while (!other.link->linkUp(c.w.now) && c.w.now - from < 120000) c.w.step();
+        const uint32_t ms = c.w.now - from;
+        most = ms > most ? ms : most, least = ms < least ? ms : least;
+        CHECK(ms < 90000);
+        c.fly(60000, 3000);
+        CHECK(!near(c) && c.up(0) && c.up(1) && other.link->linkUp(c.w.now) && !c.missing());
+    }
+    printf("  another set starts beside two or four at the faster speed: it has its timer within %u to %u ms\n", least, most);
+}
+
 int main() {
     load("test_key.pub", key, sizeof key);
     load("full.manifest", manifest, sizeof manifest);
@@ -2342,11 +2482,14 @@ int main() {
     savedModes(15);
     takingFails();
     several();
-    followed(0);
-    followed(10);
+    followed(0, -2);
+    followed(0, 9);
+    followed(10, -2);
+    followed(10, 9);
     whichFollowed();
     moreThanRoom();
     othersGoOn();
+    fasterTogether();
     namedAndKept();
     notInUse(0);
     notInUse(15);

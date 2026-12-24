@@ -225,6 +225,8 @@ public:
     // so the radio stays where it is.
     unsigned silent() const { return silent_; }
     bool awaiting() const { return awaiting_; }
+    // Its last poll was answered, if only by a new session.
+    bool answers() const { return polls_ && !silent_ && !awaiting_; }
     void setModem(const char* info);
     // The modem's receiver noise (modem_frame.h: kNoise), dBm.
     void noise(int8_t meanDbm, int8_t peakDbm, uint32_t nowMs) {
@@ -257,6 +259,24 @@ public:
     // How the links of this base station's other timers stand (crew.h): one
     // answers, and one has something to do. Then this one is asked as often.
     void beside(bool up, bool busy) { besideUp_ = up, besideBusy_ = busy; }
+    // Its timer takes the faster speed (gate::kCmdNear), and the signal to
+    // choose it by: the weaker way's SNR in dB, averaged. False: not known.
+    bool goesNear() const { return haveStatus_ && goesNear_; }
+    bool snr(float* db) const {
+        if (!meanDown_.known || !meanUp_.known) return false;
+        *db = meanDown_.db < meanUp_.db ? meanDown_.db : meanUp_.db;
+        return true;
+    }
+    // The timer is to be at that speed from fromMs on, while its polls are at
+    // most holdMs apart. Done once it knows.
+    bool askNear(uint32_t fromMs, uint16_t holdMs, uint32_t nowMs);
+    bool knowsNear() const { return nearKnown_ && !waits(gate::kCmdNear); }
+    // It was asked, and it has not ended here.
+    bool near() const { return near_; }
+    void endNear() { near_ = false; }
+    // No polls: the timer would not hear them now.
+    void hush(bool on) { hushed_ = on; }
+    bool hushed() const { return hushed_; }
     // This base station's LapRF client (laprf_gate.h): whether one is
     // connected and its race state. A race keeps the link busy.
     void setLapRF(bool client, uint8_t race) {
@@ -548,6 +568,12 @@ private:
     unsigned lossSeen_ = 0;
     int rssi_ = 0, upRssi_ = 0;
     float snr_ = 0, upSnr_ = 0;
+    struct Mean {
+        float db = 0;
+        bool known = false;
+        void add(float v, float part) { db = known ? db + (v - db) * part : v, known = true; }
+    } meanDown_, meanUp_;   // over about 8 replies, and 4 statuses
+    bool goesNear_ = false, near_ = false, nearKnown_ = false, hushed_ = false;
     bool haveUpSnr_ = false;
     int8_t noiseDbm_ = 0, noisePeakDbm_ = 0;
     uint32_t noiseAtMs_ = 0;

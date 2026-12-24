@@ -344,6 +344,7 @@ uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     if (!paired()) return khz_ = pairing::khz(0);
     if (away != away_) common_ = expected_ = away_ = away;
     if (fast) return khz_ = pairing::khz(0);
+    if (besideNear_) return khz_ = pairing::khz(channel());
     if (link_.awaiting() || besideAwaits_) return khz_;
     const unsigned silent = link_.silent();
     if (!silent) lookedFrom_ = 0, expected_ = common_;   // heard here, or not looked for yet

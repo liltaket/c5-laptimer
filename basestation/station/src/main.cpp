@@ -345,11 +345,11 @@ void tune(uint32_t now) {
     wantedKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(now), updater.moving(now), now);
 }
 
-// The modem on the modulation wanted (the link's, or an update's) and the
+// The modem on the modulation wanted (the links', or an update's) and the
 // pair's channel, between packets. True when it runs them.
 bool configureModem(uint32_t now) {
-    const air::Modulation& want = updater.modemWanted();
     if (txOwner == Tx::None) tune(now);
+    const air::Modulation& want = updater.modemWanted() == air::kModulation ? crew.modulation() : updater.modemWanted();
     if (modemConfigured && modemMod == want && modemKhz == wantedKhz) return true;
     if (txOwner == Tx::None && (!configSent || now - configAt >= kConfigAgainMs)) {
         uint8_t cfg[modem::kRadioBytes];
@@ -955,7 +955,7 @@ bool simHasBoard(uint32_t now) {
     }
     modemConfigured = false;
     station.radioLeaves();
-    crew.radioLeaves();
+    crew.radioLeaves(now);
     simUsb::start(simChoice, uid, simPressedUs);
     simAt = now;
     return true;

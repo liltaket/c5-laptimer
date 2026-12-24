@@ -338,12 +338,17 @@ is left alone, and there is no copy until a shorter one takes its place.
 A base station follows up to four of its own timers at once (`common/crew.h`).
 
 - The one in use works as if it were alone. The others are asked in turn with it.
-- A timer needs nothing new for this.
+- A timer needs nothing new for this, but for the faster speed below.
 - All must be on the same radio channel, and a new one gets that of the others.
   One from before is maybe on another, told with `"why":"channel"`: forget it
   and add it again.
 - More can be held than there is room for. One that does not answer gives its
   place to the next after 20 s.
+- When all of them have a good signal, two or more go to a faster speed (SF8)
+  together during a round or practice. A pass is then here in a third of the
+  time. All go back to the usual speed when one loses its signal, when another
+  set is heard, or when nobody flies. This part needs new firmware on the
+  timers: with an older one among them all stay at the usual speed.
 - `/api/timers` lists them, with how much of each one's passes is here.
 - `/api/state?timer=<id>` and `/api/cmd?timer=<id>` are for that one.
 - Each timer beside the one in use takes about 11 kB of memory.

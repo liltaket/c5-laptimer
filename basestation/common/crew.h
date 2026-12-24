@@ -16,10 +16,27 @@
 // A link here takes about 11 kB, and is made when there is a timer for it: with
 // one timer there is none.
 //
-// GET /api/timers: {"ok":true,"max":4,"timers":[{"id":"1A2B3C4D","name":"Gate 2","use":false,
+// Two or more that all have a good signal go to a faster speed together
+// (air::kNear), where a round of polls takes a third of the time for 6 dB less
+// reach. Never at two speeds at once: they could not hear each other.
+//   up    the worse way's SNR is kUpDb or more for each of them for kSteadyMs,
+//         and a race or passes are on. Each is told the moment on its own
+//         clock (gate::kCmdNear), and polls go on as before until then.
+//   down  one of them comes under kDownDb, or loses kLostPolls in a row, or
+//         one has not confirmed; or it is quiet, another set is heard, or
+//         something else needs the radio. Those that answer are told; a timer
+//         that hears no poll for the time it was given goes back by itself,
+//         as does one that starts.
+//   look  every so often back for a moment, to hear other sets, and to ask one
+//         of its timers that is off. When an answer is lost it may be to a set
+//         that starts, as its hellos and these packets spoil each other: then a
+//         longer look when its next one is due.
+// A timer from before this, or a single one: always the usual speed.
+//
+// GET /api/timers: {"ok":true,"max":4,"near":false,"timers":[{"id":"1A2B3C4D","name":"Gate 2","use":false,
 //     "why":null or "channel" (its pair is on another one: add it again) or "room",
 //     "up":true,"boot":7,"run":123,"next":12,"sent_to":81234 or null,"race":0}]}
-//   next: the number its next pass gets here; sent_to: all its passes up to
+//   near: at the faster speed; next: the number its next pass gets here; sent_to: all its passes up to
 //   then, on its own clock, are here. boot to race only of those followed.
 // GET /api/state?timer=<id> and POST /api/cmd?timer=<id> are for that one, as
 // without it for the one in use.
@@ -37,6 +54,20 @@ class Crew {
 public:
     static constexpr unsigned kAtOnce = 4;
     static constexpr uint32_t kTryMs = 20000;   // for a timer to answer before another one gets the place
+    static constexpr float kUpDb = 0, kDownDb = -5;   // SF8 ends at -10
+    static constexpr uint32_t kSteadyMs = 10000;
+    static constexpr unsigned kLostPolls = 6;
+    static constexpr uint32_t kAskMs = 1500;          // for each timer, to have confirmed
+    static constexpr uint32_t kClearMs = 150;         // no poll begins so soon before the moment: it would still be on the air
+    static constexpr uint32_t kSettleMs = 120;        // the timer looks at its clock every 100 ms
+    static constexpr uint32_t kHoldMs = 1300, kHoldEachMs = 450;   // without a poll, and for each timer: four rounds and a long look
+    static constexpr uint32_t kLeaveEachMs = 300;     // for each timer, to be told that it is over
+    static constexpr uint32_t kLookMs = 300, kLookPollMs = 150;   // and an answer; a poll begins within
+    // Such a set's hellos begin 1170 to 1670 ms apart, and a loss is known 100 to 270 ms into one.
+    static constexpr uint32_t kLongAfterMs = 850, kLongMs = 900, kLongEveryMs = 30000;
+    static constexpr uint32_t kLookEveryMs = 30000, kLookOffMs = 15000;   // the latter with a timer that is off
+    static constexpr uint32_t kWaitMs = 10000, kWaitMaxMs = 5 * 60000;    // after a try that did not hold, doubled each time
+    static constexpr uint32_t kHeldMs = 60000;        // this one did
 
     Crew(Link& use, Pairs& pairs, seal::Random random) : use_(use), pairs_(pairs), random_(random) {}
 
@@ -51,8 +82,14 @@ public:
     // True if it was for one of them.
     bool received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs);
     // The radio is somewhere else: no answer is waited for.
-    void radioLeaves();
+    void radioLeaves(uint32_t nowMs);
     bool anyUp(uint32_t nowMs) const;
+
+    // The link's modulation now.
+    const air::Modulation& modulation() const { return speed_ == Speed::Near || speed_ == Speed::Leaving ? air::kNear : air::kModulation; }
+
+    // At the faster speed, short looks away from it included.
+    bool up() const { return nearMs_; }
 
     // Those besides the one in use.
     static constexpr unsigned kOthers = kAtOnce - 1;
@@ -78,7 +115,27 @@ private:
     Other* polled_ = nullptr;
     unsigned next_ = 0;   // the place in Pairs looked at next
     bool free_ = false;
-    bool noRoom_ = false;   // more are held than are followed
+    enum class Speed : uint8_t { Home, Asked, Near, Look, Leaving } speed_ = Speed::Home;
+    uint32_t speedMs_ = 0;      // the moment asked for, or since when it is so
+    uint32_t steadyMs_ = 0;     // since when it could go up
+    uint32_t lookMs_ = 0, lookFromMs_ = 0;   // how long the next look is, 0: none is due; and from when
+    uint32_t longMs_ = 0;       // the last long one
+    uint32_t nearMs_ = 0;       // since when it is up, looks included
+    uint32_t waitMs_ = kWaitMs, waitFromMs_ = 0;
+    bool waits_ = false;
+    bool failed_ = false;       // why it leaves
+    enum class Fit : uint8_t { Good, Weak, Not };
+    Fit fit(uint32_t nowMs);
+    // Every link here, the one in use the first.
+    template <class F> void each(F f) {
+        f(use_);
+        for (Other& o : others_)
+            if (o.link) f(*o.link);
+    }
+    void go(Speed s, uint32_t nowMs);
+    void leave(bool failed, uint32_t nowMs);
+    void goHome(bool failed, uint32_t nowMs);
+    void pace(bool awaiting, uint32_t nowMs);
     bool wanted(unsigned place, Pairs::Timer* t) const;
     bool followed(unsigned place) const;
     bool sameNet(uint16_t net) const;

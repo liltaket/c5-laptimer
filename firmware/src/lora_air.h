@@ -33,6 +33,9 @@ constexpr uint8_t kPreambleSymbols = 12;
 // replies at 2.6 dB above its SNR limit, SF10 at 406 kHz none at 12.7 dB.
 // SF9 at 203 kHz gave the same margin with a slower poll.
 constexpr Modulation kModulation = {10, 406250};
+// For a base station that follows several timers near it (gate::kCmdNear): a
+// third of the time on the air, for 6 dB less reach.
+constexpr Modulation kNear = {8, 406250};
 
 constexpr bool operator==(const Modulation& a, const Modulation& b) { return a.sf == b.sf && a.bwHz == b.bwHz; }
 bool valid(const Modulation& m);

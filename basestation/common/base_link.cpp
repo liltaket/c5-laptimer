@@ -102,6 +102,8 @@ void Link::forgetTimer() {
     clearTo_ = 0;
     modes_.area = 0;
     modes_.seen = false;
+    near_ = false;
+    meanDown_ = meanUp_ = Mean();
 }
 
 // All that is known of the timer's start before.
@@ -118,6 +120,7 @@ void Link::forgetStart() {
     modes_.ask = 0;
     told_ = laps::Record();
     haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveEmpty_ = haveHeard_ = haveUpSnr_ = false;
+    nearKnown_ = false;
     haveRace_ = haveFormat_ = needHeader_ = false;
     raceSum_ = syncedSum_ = fetchingSum_ = 0;
     pendRoundsCount_ = heldRounds_ = 0;
@@ -207,6 +210,7 @@ void Link::countDirections(const gate::Reply& r) {
     sentAtStatus_ = sent_;
     repliesAtStatus_ = replies_;
     upSnr_ = r.pollSnrQ / 4.0f;
+    meanUp_.add(upSnr_, 1 / 4.f);
     haveUpSnr_ = true;
 }
 
@@ -451,6 +455,7 @@ void Link::tellFailed(Cmd& c) {
 }
 
 void Link::giveUp(unsigned i) {
+    if (cmds_[i].cmd == gate::kCmdNear) nearKnown_ = false;
     if (cmds_[i].cmd == gate::kCmdTime) told_ = laps::Record();
     tellFailed(cmds_[i]);
     popCommand(i);
@@ -501,7 +506,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         ++i;
     }
 
-    if (!due(nowMs)) return 0;
+    if (hushed_ || !due(nowMs)) return 0;
     if (quietMs_ && nowMs - quietFromMs_ >= quietMs_) quietMs_ = 0;
     if (quietMs_ && !cmdCount_) return 0;
     if (!turns().mine(place_, nowMs)) return 0;
@@ -782,6 +787,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     if (rttMs_ > rttMaxMs_) rttMaxMs_ = rttMs_;
     rssi_ = rssi;
     snr_ = snr;
+    meanDown_.add(snr, 1 / 8.f);
 
     if (r.boot != boot_) {
         // A timer start (or the first reply): its passes count from 1, and
@@ -828,6 +834,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
             failed_[kind] = Failed();   // a refusal comes in the status after it
             cmdLate_ += done.told;
         }
+        nearKnown_ |= done.cmd == gate::kCmdNear;
         done_[doneNext_] = {done.seq, (uint8_t)kind};
         doneNext_ = (doneNext_ + 1) % kDone;
         if (done.cmd == gate::kCmdSetSlot) {   // read the seats back, once after the last change waiting
@@ -872,6 +879,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         givesOlder_ = r.givesOlder;
         givesSaved_ = r.givesSaved;
         modes_.gives = r.givesModes;
+        goesNear_ = r.goesNear;
         savedAt_ = r.savedAt;
         knowsTime_ = r.utcMs;
         olderKept_ = r.olderKept && !olderRead_;
@@ -957,6 +965,14 @@ bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
     return true;
 }
 
+bool Link::askNear(uint32_t fromMs, uint16_t holdMs, uint32_t nowMs) {
+    if (!haveOffset_) return false;
+    nearKnown_ = false;
+    uint8_t args[gate::kNearArgs];
+    gate::nearArgs(fromMs - offset_, holdMs, args);
+    return near_ = command(gate::kCmdNear, args, sizeof args, nowMs, false, holdMs ? fromMs - nowMs : UINT32_MAX);
+}
+
 bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bool page, uint32_t leftMs) {
     nowMs = latest(nowMs);
     if (cmdCount_ == kCmds || n > gate::kMaxArgs) return false;
@@ -988,7 +1004,7 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.page = page;
     q.told = false;
     q.thisBoot = leftMs != racejson::kNoLimit;
-    if (c != gate::kCmdGetDetect) {   // the link's own re-read does not keep it at the fast pace
+    if (c != gate::kCmdGetDetect && c != gate::kCmdNear) {   // the link's own re-read does not keep it at the fast pace, nor does another speed
         lastCmdMs_ = nowMs;
         haveCmdMs_ = true;
     }

@@ -22,7 +22,7 @@ constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x0
 constexpr unsigned kNeighbourShift = 5;
 constexpr size_t kCommonOnAir = lorapkt::kHeader + 2;   // the net, in every packet
 constexpr size_t kDetectSumBytes = 1;
-constexpr uint8_t kGivesOlder = 0x01, kGivesSaved = 0x02, kGivesModes = 0x04;   // can
+constexpr uint8_t kGivesOlder = 0x01, kGivesSaved = 0x02, kGivesModes = 0x04, kGoesNear = 0x08;   // can
 constexpr size_t kCanBytes = 1;
 constexpr size_t kSavedAtBytes = 1;
 constexpr size_t kStatusBody =
@@ -479,6 +479,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.givesOlder = can & kGivesOlder;
             out.givesSaved = can & kGivesSaved && in.len >= kStatusBody;
             out.givesModes = can & kGivesModes;
+            out.goesNear = can & kGoesNear;
         }
         if (in.len >= kStatusBody) out.savedAt = i.u8();   // trailing bytes from newer timers are ignored
         return true;
@@ -700,6 +701,20 @@ bool clearSavedArgs(const Poll& p, uint16_t* area, laps::Place* upTo) {
     In i{p.args};
     *area = i.u16();
     *upTo = i.u32();
+    return true;
+}
+
+void nearArgs(uint32_t fromMs, uint16_t holdMs, uint8_t (&out)[kNearArgs]) {
+    Out o{out};
+    o.u32(fromMs);
+    o.u16(holdMs);
+}
+
+bool nearArgs(const Poll& p, uint32_t* fromMs, uint16_t* holdMs) {
+    if (p.cmd != kCmdNear || p.argLen != kNearArgs) return false;
+    In i{p.args};
+    *fromMs = i.u32();
+    *holdMs = i.u16();
     return true;
 }
 
@@ -956,7 +971,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)refused_);
         o.u8(now.health);
         o.u8(now.detectSum);
-        o.u8((uint8_t)(kGivesOlder | (s.givesSaved ? kGivesSaved : 0) | (s.givesModes ? kGivesModes : 0)));
+        o.u8((uint8_t)(kGivesOlder | (s.givesSaved ? kGivesSaved : 0) | (s.givesModes ? kGivesModes : 0) | (s.goesNear ? kGoesNear : 0)));
         o.u8(s.savedAt);
     } else {
         type = lorapkt::kTypeGateIdle;

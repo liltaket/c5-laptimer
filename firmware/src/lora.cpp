@@ -408,17 +408,6 @@ void send(const uint8_t* out, size_t n) {
 }
 #endif
 
-// The radio on the modulation the update wants: the link's own, or the fast
-// one while pieces come. Between packets only, after any reply.
-void followUpdate() {
-    if (!radio.ready()) return;
-    air::Modulation m = air::kModulation;
-    device->fast(&m);
-    if (radio.modulation() == m) return;
-    ESP_LOGW(kTag, "update: SF%u at %lu kHz", m.sf, (unsigned long)(m.bwHz / 1000));
-    if (!radio.setModulation(m) || !radio.startReceive(true)) failed("SX1281 modulation");
-}
-
 // The rest of the timer, for its end of the link (timer_end.h).
 class Rest : public TimerEnd::Rest {
 public:
@@ -457,6 +446,19 @@ public:
     }
 } theRest;
 std::optional<TimerEnd> timerEnd;
+
+// The radio on the modulation wanted: the link's own, the faster one near the
+// base station, or an update's while pieces come. Between packets only, after
+// any reply.
+void followModulation() {
+    if (!radio.ready()) return;
+    air::Modulation m = air::kModulation;
+    if (timerEnd->near(nowMs())) m = air::kNear;
+    device->fast(&m);
+    if (radio.modulation() == m) return;
+    ESP_LOGW(kTag, "SF%u at %lu kHz", m.sf, (unsigned long)(m.bwHz / 1000));
+    if (!radio.setModulation(m) || !radio.startReceive(true)) failed("SX1281 modulation");
+}
 
 // What the lights show of pairing, whenever it changes.
 void showPairing() {
@@ -553,7 +555,7 @@ void poll(int64_t nowUs) {
             receive();
             otaesp::restartIfAsked();   // the reply that said so is on the air
             bool slow = radio.modulation() == air::kModulation;
-            followUpdate();
+            followModulation();
             if (answered && slow && radio.ready() && nowUs >= nextNoiseUs) {   // kNoiseSettleUs
                 esp_rom_delay_us(kNoiseSettleUs);
                 nextNoiseUs = nowUs + kNoiseEveryUs;
@@ -578,7 +580,7 @@ void poll(int64_t nowUs) {
     // Also with no radio: update mode ends by itself after a while.
     device->tick(nowMs());
     otaesp::restartIfAsked();
-    followUpdate();
+    followModulation();
     followPairing();
     xSemaphoreGive(lock);
 }

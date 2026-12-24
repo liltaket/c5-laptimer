@@ -58,6 +58,16 @@ public:
     // How many places others have; and how many there are besides one's own.
     unsigned others(uint32_t nowMs) const;
     unsigned places(uint32_t nowMs) const;
+    // No other set is on the channel, as far as this one and its timers hear.
+    bool alone(uint32_t nowMs) const { return !others(nowMs) && !unheard(nowMs); }
+    // The last poll had no answer, whoever it was to.
+    bool lost() const { return lost_; }
+    // At the faster speed (crew.h) nobody else can hear a turn offered, and
+    // what was lost before says nothing of it.
+    void near(bool on) {
+        near_ = on;
+        if (on) lost_ = 0;
+    }
     // Whether another timer of its own than net's answers.
     bool ownBeside(uint16_t net, uint32_t nowMs) const;
     void forget(uint16_t net);   // it is not polled any more
@@ -102,6 +112,7 @@ private:
         uint32_t khz = 0, ms = 0;
     } asked_[12];                           // its own, on each channel, last at ms
     uint32_t replyWaitMs_ = 300;
+    bool near_ = false;
     uint32_t random_ = 1;
     bool onAir_ = false;       // a poll of this one's, or its answer
     bool have_ = false;        // anything heard or sent yet

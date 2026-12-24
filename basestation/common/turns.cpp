@@ -182,7 +182,7 @@ void Turns::ended(uint16_t net, bool answered, uint32_t nowMs) {
     // the others so far.
     extraMs_ = hidden ? (lost_ == 1 ? hidden * kUnheardMs : rnd() % ((hidden + 1) * kUnheardMs))
                : others(nowMs) ? rank * kShortMs
-               : lost_ > 1 ? rnd() % kRandomMs : 0;
+               : lost_ > 1 && !near_ ? rnd() % kRandomMs : 0;
 }
 
 // Whether a turn of net's place begins now, since ms after the last exchange.
@@ -226,7 +226,7 @@ bool Turns::mine(uint16_t net, uint32_t nowMs) {
     // a while after it guests have their turns, but not before it has an
     // answer again, or a poor link would be poorer still.
     const bool met = anyLost_ && nowMs - lostMs_ < kMetMs;
-    if (alone && (lost_ || !met || !in(ring_[0], nowMs) || since >= kGuestSlotMs)) return next == &me;
+    if (alone && (near_ || lost_ || !met || !in(ring_[0], nowMs) || since >= kGuestSlotMs)) return next == &me;
     if (place) {
         // The first of its own places whose turn it is and that has a use for it.
         const Place* turn = nullptr;
