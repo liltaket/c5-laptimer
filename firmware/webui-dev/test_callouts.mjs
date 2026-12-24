@@ -1955,6 +1955,27 @@ const TESTS = {
     await a.js("prefs.expert = prefs.mph = true; savePrefs()"); await both("the choices too", "true,true", t => t.js("[prefs.expert, prefs.mph].join()")); same("all that is written is read", await a.js("Object.keys(itemsNow()).filter(k => !isMine(k))"), []);
     const got = await fetch(`http://127.0.0.1:${MOCK + mock}/api/kept`).then(r => r.text()); same("nothing secret, and no name twice", [/uid|phrase|key"/i.test(got), got.match(/Anna/g).length], [false, 1]);
   },
+  async "kept: a recording stays on the dongle for every page, and is played for its pilot alone"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, path = "?mode=practice&quiet", a = await open("rec-a", {mock, path});
+    // A silent WAV of so many ms, 8 kHz and 8 bits, chosen in the settings.
+    const give = (t, name, ms) => t.js(`{ const n = ${ms * 8}, b = new Uint8Array(44 + n).fill(128), v = new DataView(b.buffer), w = (o, x) => [...x].forEach((c, i) => b[o + i] = c.charCodeAt()); w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, "data"); v.setUint32(40, n, true); changeClip(pilotNamed("${name}").id, new File([b], "x.wav")); }`);
+    const plays = (t, name) => t.js(`(async p => Math.round((await clipOf({id: p.id, name: p.name, seat: prefs.seated.indexOf(p.id)}))?.duration * 1000) || 0)(pilotNamed("${name}"))`), hears = (t, name, ms) => until(`${name}: ${ms}`, async () => await plays(t, name) === ms, 6000);
+    const there = async () => Promise.all([0, 1, 2, 3, 4, 5].map(async i => { const r = await fetch(`${at}/api/voice/pilot/${i}`); return r.ok ? ((await r.arrayBuffer()).byteLength - 44) / 8 : 0; }));
+    await a.js(`{ sit(addPerson("Anna").id, 0); addPerson("Bo"); addPerson("Cia"); 0 }`); await give(a, "Anna", 200); await until("on the dongle", async () => (await there())[0] === 200);
+    // A browser that was never here has none itself: that is no reason to take it away.
+    const b = await open("rec-b", {mock, path}); await until("the list", () => b.js(`!!pilotNamed("Anna") && prefs.seated[0] === pilotNamed("Anna").id`)); await hears(b, "Anna", 200); await sleep(1500); same("still there", await there(), [200, 0, 0, 0, 0, 0]);
+    // It puts another pilot on that channel, and Anna on a new one.
+    await b.js(`{ sit(pilotNamed("Bo").id, 0); sit(pilotNamed("Anna").id, 2); 0 }`); await until("the other page knows", () => a.js(`prefs.seated[2] === pilotNamed("Anna").id`)); await sleep(1500);
+    for (const t of [a, b]) { same("not Anna's for Bo", await plays(t, "Bo"), 0); same("Anna keeps hers", await plays(t, "Anna"), 200); }
+    // Bo gets one, in the place of his channel. The browser that has Anna's puts it in hers.
+    await give(b, "Bo", 300); await until("both are there", async () => (await there()).join() === "300,0,200,0,0,0"); await hears(a, "Bo", 300); await hears(b, "Anna", 200);
+    await give(b, "Bo", 400); await hears(a, "Bo", 400);
+    // What lies there without a word in the list is nobody's.
+    await fetch(`${at}/api/voice/pilot/4`, {method: "PUT", body: new Uint8Array(99)}); await b.js(`{ sit(pilotNamed("Cia").id, 4); 0 }`); const c = await open("rec-c", {mock, path}); await until("the list", () => c.js(`prefs.seated[4] === pilotNamed("Cia")?.id`)); await hears(c, "Bo", 400); await hears(c, "Anna", 200); same("nobody's", await plays(c, "Cia"), 0);
+    // Taken away where it was made, and with its pilot.
+    await b.js(`changeClip(pilotNamed("Bo").id, null)`); await hears(a, "Bo", 0); await hears(c, "Bo", 0); same("Anna's stays", (await there())[2], 200);
+    await c.js(`dropPerson(pilotNamed("Anna").id)`); await until("gone with Anna", async () => (await there())[2] === 0); await sleep(1500); same("and stays away", (await there()).slice(0, 4), [0, 0, 0, 0]);
+  },
   async "kept: an empty dongle, one of a friend's, and one that lost its power"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, path = "?mode=practice&quiet", post = q => fetch(`${at}/mock/kept?${q}`, {method: "POST"}), text = () => fetch(`${at}/api/kept`).then(r => r.text());
     const head = async () => JSON.parse((await text()).split("\n")[0]), put = async body => fetch(`${at}/api/kept?store=${(await head()).store}`, {method: "POST", body});
