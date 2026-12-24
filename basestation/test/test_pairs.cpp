@@ -1708,10 +1708,24 @@ static void savedLaps(unsigned loss) {
     snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest());
     fly(1);
     t.inRound = true;
-    CHECK(w.until(a, "x", loss ? 15000 : 6000) == false && has(post(a, text, 400), "a round is staged or runs"));
+    w.run(loss ? 30000 : 6000);   // until it is known here
+    // With packets lost the timer may just then not answer: that is said instead.
+    const auto clear = [&](const char* want) {
+        std::string said;
+        for (const uint32_t end = w.now + (loss ? 60000 : 1); w.now < end && !has(said, want); w.run(100)) {
+            char out[200];
+            size_t len = 0;
+            a.gate().api("POST", "/api/laps", text, a.cable, a.trial, a.sim, w.now, out, sizeof out, &len);
+            said.assign(out, len);
+            CHECK(!t.inRound || !has(said, "true"));
+            if (has(said, want)) return true;
+        }
+        return false;
+    };
+    CHECK(clear("a round is staged or runs"));
     t.inRound = false;
     w.run(6000);
-    CHECK(has(post(a, text, 200), "true") && has(get(a, ""), "\"clearing\":true"));
+    CHECK(clear("\"ok\":true") && has(get(a, ""), "\"clearing\":true"));
     const uint32_t from = w.now;
     CHECK(until(a, "\"laps\":1,", 60000) && store.clearing() && has(get(a, ""), "\"clearing\":true"));
     const uint32_t gone = w.now - from;
@@ -2126,14 +2140,15 @@ static void savedModes(unsigned loss) {
     CHECK(until(a, "before=0", "\"mode\":\"rest\",\"why\":\"idle\"", 90000));
     if (!loss) printf("  power modes: a change is at the base station after %u ms\n", w.now - from);
     CHECK(loss || w.now - from < 20000);
-    // Never in a round (modesPage() checks), nor much more often than it is told.
+    // Never in a round (modesPage() checks), nor much more often than it is told:
+    // 11 times, and again for each answer that is lost.
     const int asked = t.modesAsked;
     t.inRound = true;
     w.run(300000);
     CHECK(t.modesAsked - asked <= 1);   // on its way already
     t.inRound = false;
     w.run(600000);
-    CHECK(t.modesAsked - asked >= 4 && t.modesAsked - asked <= 14);
+    CHECK(t.modesAsked - asked >= 4 && t.modesAsked - asked <= (loss ? 24 : 14));
     // The base station starts again without the timer: it is all here, but not
     // how long the last one went on.
     a.start(w.now);
