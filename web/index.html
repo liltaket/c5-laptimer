@@ -2175,8 +2175,9 @@ function flown(out = takenOut()) {
     if (gap != null && gap < prefs.minLap) continue;
     list.push({seat: x.seat, ms: x.ms, part, lap: gap != null && gap <= prefs.maxLap ? gap : 0});
   }
-  flownOf = {is, by}; return by;
+  flownOf = {is, by, stray: new Set([...stray].map(passId))}; return by;
 }
+const isStray = x => (flown(), flownOf.stray.has(passId(x)));
 const sessKey = (S = session(), b = boot()) => `${b}:${S.session ?? "local"}`;
 const lineupOf = rd => rd ? rd.who ? {s: rd.who, l: rd.heat} : lineups[sessKey()]?.r[rd.n] : null;
 // A round discarded here, such as a false start: left out of the session, the final and the CSV.
@@ -4727,7 +4728,7 @@ function announceSpeeds(laps) {
     const key = `${boot()}:${l.seat}:${l.start}:${i}`, upTo = l.legs.slice(0, i + 1), age = now - upTo.reduce((t, g) => t + g.ms, l.start);
     if (!g.mps_sure || spedSaid.has(key) || !upTo.every(g => g.ms)) continue;
     spedSaid.add(key);
-    if (age > SPEED_AGE_MS || age > performance.now() || !st?.slots?.[l.seat]?.on) continue;
+    if (age > SPEED_AGE_MS || age > performance.now() || !st?.slots?.[l.seat]?.on || isStray({seat: l.seat, ms: l.start})) continue;
     if (mode === "practice" ? stoppedAt() != null || l.start < sessionFrom() : !S.rounds.some(r => l.start >= r.start && l.start <= (r.end_ms ?? Infinity))) continue;
     const id = flownBy({seat: l.seat, ms: l.start}, rounds);
     callout({key: `${key}:speed`, seat: l.seat, id, name: calledAs({id}), named: !c.name, rung: true, speed: perHour(g.mps)});
@@ -6025,7 +6026,7 @@ function tileLegs(r) {
 }
 // In Practice this session's laps, in a race those of the round or the session shown.
 function splitLaps() {
-  const all = [...splits.laps.values()], S = session();
+  const all = [...splits.laps.values()].filter(l => !isStray({seat: l.seat, ms: l.start})), S = session();
   if (mode === "practice") { const from = sessionFrom(), cuts = stops(); return all.filter(l => l.start >= from && !(cuts.filter(c => c <= l.start).length % 2)); }
   const R = roundSel === "session" && !S.local ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r)) : [shownRound(S)].filter(Boolean);
   return all.filter(l => R.some(r => l.start >= r.start && l.start <= (r.end_ms ?? Infinity)));

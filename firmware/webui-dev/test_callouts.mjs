@@ -1831,6 +1831,13 @@ const TESTS = {
     await t.js(`{ sit(addPerson("Anna").id, 0); addPerson("Bo"); addPerson("Cia"); 0 }`); await hear([5658, 60000], [5732, 5000]); same("still heard", (await asked(2)).includes("Anna"), false);
     await hear([5658, 60000, 9], [5732, 5000]); same("changed channel?", (await asked(2)).split(",")[0], "Anna"); same("only asked", await t.js("nameOf(prefs.seated[0])"), "Anna");
   },
+  async "people: what a strong drone sets off beside its own channel has no splits, no top speed, and is not said"() {
+    const t = await people("ghost", "?mode=practice&quiet"); await t.js(`{ const now = Math.round(timerNow()); st.air.heard = [{mhz: 5658, db: 60, ago: 0, since: now - 60000, also: []}]; 0 }`); await t.fly(0, [50000, 40000, 30000, 3000]); await t.fly(1, [49500, 40400, 29800, 2700]);
+    await t.js(`{ course = {rev: 1, timers: [{id: "a", name: "Start", m: 60, heard: 1}, {id: "b", name: "Tunnel", heard: 1}]}; for (const x of passes) splits.laps.set(passId(x), {seat: x.seat, start: x.ms, end: x.ms + 10000, legs: [{ms: 2000, sure: true, mps: 30 + x.seat, mps_sure: true, mps_board: true}, {ms: 8000, sure: true}]}); 0 }`);
+    same("only the laps of the drone itself", await t.js("splitLaps().map(l => l.seat).join()"), "0,0,0,0"); await t.clear();
+    await t.js("prefs.callouts.on = true; announceSpeeds([...splits.laps.values()].slice(-1)); 0"); await sleep(600); same("not said", (await t.heard()).join(), "");
+    await t.js("announceSpeeds([...splits.laps.values()].filter(l => !l.seat).slice(-1)); 0"); await until("the drone's own is", async () => /speed 108/.test((await t.heard()).join()));
+  },
   async "people: a heat that is set up is changed only on the Race page"() {
     const t = await people("setup", "?mode=race&quiet"), heats = () => t.js("prefs.heats.map(h => Object.entries(h).map(([s, id]) => `${nameOf(id)}@${+s + 1}`).join(' '))");
     await t.js(`{ ["Anna", "Bo"].forEach((n, i) => sit(addPerson(n).id, i)); }`); same("one heat follows Practice", await heats(), ["Anna@1 Bo@2"]);
