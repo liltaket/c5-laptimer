@@ -2001,6 +2001,13 @@ const TESTS = {
     await t.js(`{ clearTimeout(loopT); const f = fetch, now = Date.now; window.fetch = async (u, o) => { const r = await f(u, o); if (/api.state/.test(u)) { window.fetch = f; Date.now = () => now() + 5 * 3600000; } return r; }; }`);
     const gus = () => t.js("refresh().then(() => nameOf(prefs.seated[7]))"); same("he sits there still", await gus(), "Gus"); same("until it has asked now", await gus(), "");
   },
+  async "kept: news of the list in the answer to a question that was kept: read first, then what the page does by itself"() {
+    const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-23a", {mock, path}), b = await open("kept-23b", {mock, path}); await until("both have the list", async () => await a.js("!!kept && listRead()") && await b.js("!!kept && listRead()"));
+    // What b knows each time it sets out to do something by itself: whether the list it has is the one the answer names, whether it believes so, and whether the dongle kept the question.
+    await b.js(`{ window.ACTS = []; let tag = null, kept4 = false; const f = fetch, act = arrange; window.fetch = async (u, o) => { if (/api.kept/.test(u) && !o?.method) await new Promise(r => setTimeout(r, 1000)); const r = await f(u, o); if (/api.state/.test(u)) { tag = r.headers.get("X-Kept"); kept4 = r.headers.get("X-Ask") === "0"; } return r; }; arrange = () => { if (tag != null) ACTS.push([kept.tag === tag, listRead(), kept4].join()); return act(); }; }`);
+    await sleep(600); await a.js(`addPerson("Eva")`); await until("b has read it", () => b.js(`!!pilotNamed("Eva")`)); await sleep(600);
+    const acts = await b.js("ACTS"), turns = acts.filter((x, i) => x !== acts[i - 1]); same("the list, before, while it is read and after", turns, ["true,true,true", "false,false,true", "true,true,true"]); same("no fault", [a.errors, b.errors], [[], []]);
+  },
   async "kept: with heats, two pages know the same pilots in a round, also one that learns of the next heat first"() {
     const mock = serve("--gate"), path = "?mode=race&quiet", a = await open("kept-13a", {mock, path}), b = await open("kept-13b", {mock, path}); await until("read", () => a.js("!!kept"));
     await a.js(HEATS(["Anna", "Bo"], [0])); await until("two heats on both", () => b.js("prefs.heats?.length === 2 && prefs.heatsSet === 'hand'")); await a.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=4&delay_max=4&auto=0")`); await until("the format", () => b.js("st.race.format.laps === 1")); await sleep(1000);
