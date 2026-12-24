@@ -627,48 +627,32 @@ void serveApi() {
     web.send(status, "application/json", String(answer).substring(0, len));
 }
 
-// /api/kept (common/kept.h). Its texts are too long for `answer`.
+// /api/kept (common/kept.h).
 void serveKept() {
     if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
-    char line[kept::kHeadLen];
     web.sendHeader("Cache-Control", "no-store");
     if (web.method() == HTTP_POST) {
+        char line[kept::kHeadLen];
         const String body = web.arg("plain"), store = web.arg("store"), read = web.arg("read");
-        int status = 503;
+        int status;
         {
             Shared shared;
-            std::unique_ptr<uint8_t[]> work(new (std::nothrow) uint8_t[keptItems.workFor(body.c_str(), body.length())]);
-            if (work) status = keptItems.change(store.c_str(), body.c_str(), body.length(), work.get(), millis(), line, read.c_str());
-            else snprintf(line, sizeof line, "{\"ok\":false,\"error\":\"no memory\"}");
+            status = keptItems.change(store.c_str(), body.c_str(), body.length(), millis(), line, read.c_str());
         }
         sendTag();
         return web.send(status, "application/json", line);
     }
-    String text;
-    bool works, whole = false;
+    static_assert(kept::kTextLen <= sizeof answer);
+    bool works;
+    size_t len;
     {
         Shared shared;
         works = keptItems.works();
-        // A line has two tabs, an end and a rev of ten digits at most.
-        if (works && text.reserve(sizeof line + kept::kMax + kept::kItems * 13)) {
-            keptItems.head(line);
-            text.concat(line);
-            text.concat('\n');
-            kept::Kept::Item x;
-            for (size_t at = 0; keptItems.item(&at, &x);) {
-                text.concat(x.key, x.keyLen);
-                text.concat('\t');
-                text.concat((unsigned long)x.rev);
-                text.concat('\t');
-                text.concat(x.value, x.valueLen);
-                text.concat('\n');
-            }
-            whole = true;   // all of it had its room before
-        }
+        len = keptItems.text(answer);
     }
-    if (!whole) return web.send(503, "application/json", works ? "{\"ok\":false,\"error\":\"no memory\"}" : "{\"ok\":false,\"error\":\"no storage\"}");
+    if (!len) return web.send(503, "application/json", works ? "{\"ok\":false,\"error\":\"the list could not be read\"}" : "{\"ok\":false,\"error\":\"no storage\"}");
     sendTag();
-    web.send(200, "text/plain; charset=utf-8", text);
+    web.send_P(200, "text/plain; charset=utf-8", answer, len);
 }
 
 void servePage() {
@@ -1022,8 +1006,8 @@ void setup() {
     else Serial.printf("# power modes: no copy here\n");
     if (esp_register_shutdown_handler(saveKept) != ESP_OK) Serial.printf("# pilots and settings: not saved before a restart\n");
     if (!keptItems.begin(voice ? lapPart::keptArea() : nullptr, esp_random(), esp_random())) Serial.printf("# pilots and settings: no storage\n");
-    kept::Kept::Item held;
-    if (keptItems.get(kCourseKey, &held) && !courseBoard.restore(held.value, held.valueLen)) Serial.printf("# the course could not be read\n");
+    static_assert(kept::kValueLen < sizeof answer);
+    if (const int n = keptItems.get(kCourseKey, answer); n >= 0 && !courseBoard.restore(answer, n)) Serial.printf("# the course could not be read\n");
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);

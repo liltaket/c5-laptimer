@@ -18,6 +18,11 @@
 //        another store, or, with "tag", something changed since the page read
 //        its list with the tag read=, so it reads again first; 413 no room.
 //
+// A list that is saved is only in flash. One with a change that is not saved
+// yet is in a block of the heap, as long as its items are. Where there is no
+// room for that, or the flash cannot be read, a POST is refused with 503 and
+// the list stays as it was.
+//
 // The last write of a key stands. Revs go on from the saved one, so after a
 // power cut one can come again: tag() has a number of this start before it.
 //
@@ -50,9 +55,15 @@ constexpr uint32_t kCalmMs = 5000;          // a save waits for this long withou
 constexpr uint32_t kLongestMs = 60000;      // but no longer than this
 constexpr uint32_t kFailedMs = 10000;       // until it is tried again
 constexpr size_t kTagLen = 20, kHeadLen = 280;   // tag() and head(), with the 0
+// text(), with the 0. In it an item has three separators and a rev of ten digits at most, for its head.
+constexpr size_t kTextLen = kHeadLen + kMax + kItems * (13 - kItemHead) + 1;
 
 class Kept {
 public:
+    Kept() = default;
+    ~Kept();
+    Kept(const Kept&) = delete;
+    Kept& operator=(const Kept&) = delete;
     // random: for the names of this start and of a new list. False without
     // storage: also where it cannot be read, or holds a later version's list,
     // so that neither is overwritten.
@@ -61,22 +72,16 @@ public:
 
     void tag(char out[kTagLen]) const;
     size_t head(char out[kHeadLen], const char* was = nullptr) const;   // the line of JSON, without its end. was: the tag before a POST
-    struct Item {
-        uint32_t rev;
-        const char *key, *value;
-        size_t keyLen, valueLen;
-    };
-    // at: 0 for the first, then as it was left. False after the last.
-    bool item(size_t* at, Item* out) const;
+    // The answer to a GET, ended by a 0: its length, or 0 where the flash cannot be read.
+    size_t text(char out[kTextLen]) const;
 
-    // A POST. work: workFor() bytes of the caller's. JSON in out, the HTTP status back.
-    size_t workFor(const char* body, size_t n) const;
-    int change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen],
+    // A POST. JSON in out, the HTTP status back.
+    int change(const char* store, const char* body, size_t n, uint32_t nowMs, char out[kHeadLen],
                const char* read = "");   // "": it was not said
 
-    // For the base station's own code. The value of a key, not ended by a 0 and
-    // good until the next change; false without it.
-    bool get(const char* key, Item* out) const;
+    // For the base station's own code. The value of a key, ended by a 0, and
+    // its length; -1 without it.
+    int get(const char* key, char out[kValueLen + 1]) const;
     // As a POST of one line, but for the keys only this code writes (kOwn)
     // too. value null or empty: the key goes. Null, or why not.
     const char* set(const char* key, const char* value, uint32_t nowMs);
@@ -97,16 +102,18 @@ private:
     static_assert(sizeof(Head) + kMax <= kCopySize && kMax < 0x10000);
 
     enum class Found { Good, None, Leave };
-    Found load(unsigned copy, Head* h);
+    Found check(unsigned copy, Head* h);
+    bool read(uint8_t* to) const;
+    uint8_t* copyWith(size_t more, const char** why) const;
+    void keep(uint8_t* items, size_t used, uint32_t nowMs);
     bool save();
     void countBlank();
-    void changedNow(uint32_t nowMs);
     bool blank(uint32_t block);
     uint32_t spareAt() const { return (copy_ ^ 1) * kCopySize; }
 
-    // All zero until begin(): else the whole store lies in the image too.
     laps::Flash* flash_ = nullptr;
-    uint8_t items_[kMax] = {};      // each: its rev, value's and key's length, key, value
+    // Only while they are not saved: each its rev, value's and key's length, key, value.
+    uint8_t* items_ = nullptr;
     size_t used_ = 0;
     uint32_t store_ = 0, run_ = 0, rev_ = 0, from_ = 0;
     bool unsaved_ = false, failed_ = false;

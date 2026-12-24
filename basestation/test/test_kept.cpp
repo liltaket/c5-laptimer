@@ -9,6 +9,32 @@
 
 #include "kept.h"
 
+// What it takes of the heap (run.sh: --wrap), and a heap with no room.
+static size_t held = 0, most = 0;
+static bool noRoom = false;
+static std::map<void*, size_t> blocks;
+extern "C" {
+void* __real_malloc(size_t);
+void* __real_realloc(void*, size_t);
+void __real_free(void*);
+void* __wrap_malloc(size_t n) {
+    void* p = noRoom ? nullptr : __real_malloc(n);
+    if (p) blocks[p] = n, held += n, most = held > most ? held : most;
+    return p;
+}
+void* __wrap_realloc(void* p, size_t n) {
+    const size_t was = blocks.at(p);
+    void* q = __real_realloc(p, n);
+    blocks.erase(p), held -= was;
+    blocks[q] = n, held += n;
+    return q;
+}
+void __wrap_free(void* p) {
+    if (p) held -= blocks.at(p), blocks.erase(p);
+    __real_free(p);
+}
+}
+
 static int checks = 0, fails = 0;
 #define CHECK(c)                                                                       \
     do {                                                                               \
@@ -61,22 +87,41 @@ struct Station {
         return std::string(out).substr(10, 8);
     }
     int post(const std::string& body, const std::string& to, const char* read = "") {
-        std::vector<uint8_t> work(k.workFor(body.data(), body.size()));   // exactly: the sanitizer sees a byte more
-        std::vector<char> b(body.begin(), body.end());
-        return k.change(to.c_str(), b.data(), b.size(), work.data(), now, out, read);
+        std::vector<char> b(body.begin(), body.end());   // exactly: the sanitizer sees a byte more
+        return k.change(to.c_str(), b.data(), b.size(), now, out, read);
     }
     int post(const std::string& body) { return post(body, store()); }
+    // The lines of a GET after the first: key, rev and value.
+    std::vector<std::vector<std::string>> lines() {
+        std::vector<char> text(kept::kTextLen);
+        const size_t n = k.text(text.data());
+        CHECK(n && n == strlen(text.data()) && text[n - 1] == '\n');
+        k.head(out);
+        CHECK(!strncmp(text.data(), out, strlen(out)) && text[strlen(out)] == '\n');
+        std::vector<std::vector<std::string>> all;
+        const char* p = strchr(text.data(), '\n');
+        while (p && p[1]) {
+            const char *key = p + 1, *rev = strchr(key, '\t') + 1, *value = strchr(rev, '\t') + 1;
+            p = strchr(value, '\n');
+            all.push_back({std::string(key, rev - 1), std::string(rev, value - 1), std::string(value, p)});
+        }
+        return all;
+    }
     std::map<std::string, std::string> items() {
         std::map<std::string, std::string> m;
-        Kept::Item x;
-        for (size_t at = 0; k.item(&at, &x);) CHECK(m.emplace(std::string(x.key, x.keyLen), std::string(x.value, x.valueLen)).second);
+        for (const auto& l : lines()) CHECK(m.emplace(l[0], l[2]).second);
         return m;
     }
     uint32_t revOf(const std::string& key) {
-        Kept::Item x;
-        for (size_t at = 0; k.item(&at, &x);)
-            if (key == std::string(x.key, x.keyLen)) return x.rev;
+        for (const auto& l : lines())
+            if (key == l[0]) return (uint32_t)std::stoul(l[1]);
         return 0;
+    }
+    std::string get(const char* key) {   // "-" without it
+        std::vector<char> value(kept::kValueLen + 1);
+        const int n = k.get(key, value.data());
+        CHECK(n < 0 || n == (int)strlen(value.data()));
+        return n < 0 ? "-" : value.data();
     }
     bool has(const char* text) {
         k.head(out);
@@ -150,20 +195,19 @@ void ownCode() {
     Flash f;
     Station s;
     s.begin(f);
-    Kept::Item x;
-    CHECK(!s.k.get("course", &x) && !s.k.set("course", nullptr, s.now) && s.has("-0\""));
+    CHECK(s.get("course") == "-" && !s.k.set("course", nullptr, s.now) && s.has("-0\""));
     s.post("a\t1");
     CHECK(!s.k.set("course", "{\"v\":1}", s.now) && s.has("-2\"") && s.has("\"saved\":false"));
-    CHECK(s.k.get("course", &x) && std::string(x.value, x.valueLen) == "{\"v\":1}" && x.rev == 2);
-    CHECK(!s.k.get("cours", &x) && !s.k.get("course1", &x));
+    CHECK(s.get("course") == "{\"v\":1}" && s.revOf("course") == 2);
+    CHECK(s.get("cours") == "-" && s.get("course1") == "-");
     CHECK(!s.k.set("course", "{\"v\":1}", s.now) && s.has("-2\""));   // the same: no change
     // Pages read it, and write it neither alone nor among others.
     CHECK(s.items().count("course") && s.post("b\t1\ncourse\t{}") == 400 && s.post("course\t") == 400 && !s.items().count("b"));
     CHECK(s.k.set("no key", "1", s.now) && s.k.set("x", "a\tb", s.now) && s.k.set("x", std::string(2001, '1').c_str(), s.now));
     s.run(8000);
     Station t;
-    CHECK(t.begin(f) && t.k.get("course", &x) && x.rev == 2);
-    CHECK(!t.k.set("course", "", t.now) && !t.k.get("course", &x) && t.has("-3\""));
+    CHECK(t.begin(f) && t.get("course") == "{\"v\":1}" && t.revOf("course") == 2);
+    CHECK(!t.k.set("course", "", t.now) && t.get("course") == "-" && t.has("-3\""));
     // To the last byte.
     for (int i = 0; i < 5; ++i) CHECK(!t.k.set(("k" + std::to_string(i)).c_str(), std::string(1992, '1').c_str(), t.now));
     CHECK(t.has("\"used\":10020,"));
@@ -229,6 +273,7 @@ void powerCuts() {
             were.push_back(s.items());
             s.run(8000);
             if (s.has("\"saved\":true")) saved = were.size() - 1;
+            if (f.off()) break;
         }
         const bool done = !f.off();
         f.cutAt = -1;
@@ -251,12 +296,93 @@ void powerCuts() {
 
 constexpr size_t kHead = 28;
 
+// A number in the first copy's head, and the checksum of all before `at` and `more` after the head there.
+void putWord(Flash& f, size_t at, uint32_t v) {
+    for (size_t i = 0; i < 4; ++i) f.mem[at + i] = (uint8_t)(v >> 8 * i);
+}
+void putSum(Flash& f, size_t at, size_t more = 0) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < at; ++i) h = (h ^ f.mem[i]) * 16777619u;
+    for (size_t i = 0; i < more; ++i) h = (h ^ f.mem[kHead + i]) * 16777619u;
+    putWord(f, at, h);
+}
+
 // The head as a version writes it, its own checksum with it.
 void headVersion(Flash& f, uint8_t version) {
     f.mem[4] = version;
-    uint32_t h = 2166136261u;
-    for (size_t i = 0; i < kHead - 4; ++i) h = (h ^ f.mem[i]) * 16777619u;
-    for (size_t i = 0; i < 4; ++i) f.mem[kHead - 4 + i] = h >> 8 * i;
+    putSum(f, kHead - 4);
+}
+
+// A saved list is in flash alone; the longest one there can be is read whole.
+void inFlash() {
+    Flash f;
+    Station s;
+    s.begin(f);
+    CHECK(held == 0);
+    std::string all;
+    for (int i = 0; i < 250; ++i) all += std::to_string(1000 + i) + "\t" + std::string(36, '1') + "\n";
+    CHECK(s.post(all) == 200 && s.has("\"used\":12000,"));
+    CHECK(held <= kept::kMax + 1);
+    s.run(8000);
+    CHECK(s.has("\"saved\":true") && held == 0);
+    const auto lines = s.lines();
+    CHECK(lines.size() == 250 && held == 0);
+    most = 0;
+    CHECK(s.post("1000\t2") == 200 && most < kept::kMax + 100 && held < kept::kMax);   // no second copy
+    s.run(8000);
+    CHECK(held == 0 && f.writes == 4);
+    // Revs of ten digits, one for each item, as far as they go.
+    Flash g;
+    Station t;
+    t.begin(g);
+    t.post("x\t1");
+    t.run(8000);
+    putWord(g, 12, 4294967000u);
+    putSum(g, 20, 10);
+    putSum(g, kHead - 4);
+    CHECK(t.begin(g) && t.has("\"rev\":4294967000,"));
+    CHECK(t.post("x\t\n" + all) == 200 && t.items().size() == 250 && t.revOf("1249") == 4294967001u);
+    t.run(8000);
+    CHECK(held == 0 && t.items().size() == 250 && t.lines()[7][2] == std::string(36, '1'));
+}
+
+// No room in the heap, or flash that cannot be read just now: refused, told, and nothing lost.
+void noMemory() {
+    Flash f;
+    Station s;
+    s.begin(f);
+    s.post("a\t1\nb\t2");
+    s.run(8000);
+    const Items was = s.items();
+    const std::string store = s.store();
+    auto refused = [&](const char* why) {
+        CHECK(s.post("a\t3", store) == 503 && strstr(s.out, why));
+        CHECK(s.k.set("course", "1", s.now) && s.has("-1\"") && s.has("\"saved\":true"));
+    };
+    noRoom = true;
+    refused("no memory");
+    CHECK(s.items() == was);   // to read it takes none
+    noRoom = false;
+    std::vector<char> text(kept::kTextLen);
+    f.badRead = true;
+    refused("could not be read");
+    CHECK(!s.k.text(text.data()));
+    f.badRead = false;
+    f.mem[kHead + 9] ^= 1;   // a value that is not what was saved
+    refused("could not be read");
+    CHECK(!s.k.text(text.data()));
+    f.mem[kHead + 9] ^= 1;
+    s.run(70000);
+    CHECK(s.items() == was && f.writes == 2);
+    // With a change that waits to be saved, too: the first one stays.
+    CHECK(s.post("a\t4") == 200);
+    noRoom = true;
+    CHECK(s.post("a\t5") == 503 && s.items()["a"] == "4");
+    s.run(8000);   // and to save it takes none
+    CHECK(s.has("\"saved\":true"));
+    noRoom = false;
+    Station t;
+    CHECK(t.begin(f) && (t.items() == Items{{"a", "4"}, {"b", "2"}}));
 }
 
 // The power goes inside the write of a head, after any of its bytes, or leaves any bit of it as it was erased.
@@ -353,15 +479,9 @@ void trouble() {
 
 }  // namespace
 
-// All zero before begin(), so that its 12 kB are cleared at start and not kept in the image.
-static Kept untouched;
-static void takesNoFlash() {
-    static const uint8_t none[sizeof untouched] = {};
-    CHECK(!memcmp(&untouched, none, sizeof none));
-}
+static_assert(sizeof(Kept) < 100, "the list is not held all the time");
 
 int main() {
-    takesNoFlash();
     requests();
     room();
     ownCode();
@@ -370,6 +490,9 @@ int main() {
     tornHeads();
     ordered();
     trouble();
+    inFlash();
+    noMemory();
+    CHECK(held == 0);
     printf("test_kept: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
