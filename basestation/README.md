@@ -354,6 +354,8 @@ length.
   and a peak at most 10 dB over the threshold. Otherwise nobody knows, and the
   speed is not good enough to be told. It must be at most 10 % of the length, and
   5 % for a best speed: 50 m in Auto. These numbers are simulated.
+- Its passes and laps take 11.6 kB of memory, only while there is a course. If
+  that much is not free, the course is refused and all else goes on.
 - The base station follows one timer at a time, so the others' passes do not
   come yet: their stretches stay `waiting`.
 

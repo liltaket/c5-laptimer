@@ -59,6 +59,7 @@
 
 #include "USB.h"
 #include "bootloader_random.h"
+#include "esp_heap_caps.h"
 #include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_rom_md5.h"
@@ -134,7 +135,11 @@ base::LapCopy modeCopy;   // and of their power modes
 goggles::Goggles goggleLaps;
 kept::Kept keptItems;
 constexpr char kCourseKey[] = "course";   // one that no page writes itself (kept.h: kOwn)
+// What a course must leave free: a page's answers and the network's packets
+// come and go in it (an answer is copied twice as it is sent).
+constexpr size_t kLeaveFree = 2 * kAnswer + 8 * 1024;
 struct CourseKeep : course::Board::Keep {
+    void* take(size_t n) override { return heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) >= n + kLeaveFree ? malloc(n) : nullptr; }
     const char* save(const char* text) override { return keptItems.set(kCourseKey, text, millis()); }
 } courseKeep;
 course::Board courseBoard(courseKeep);
@@ -1023,7 +1028,7 @@ void setup() {
     if (esp_register_shutdown_handler(saveKept) != ESP_OK) Serial.printf("# pilots and settings: not saved before a restart\n");
     if (!keptItems.begin(voice ? lapPart::keptArea() : nullptr, esp_random(), esp_random())) Serial.printf("# pilots and settings: no storage\n");
     kept::Kept::Item held;
-    if (keptItems.get(kCourseKey, &held) && !courseBoard.restore(held.value, held.valueLen)) Serial.printf("# the course could not be read\n");
+    if (keptItems.get(kCourseKey, &held) && !courseBoard.restore(held.value, held.valueLen)) Serial.printf("# the course is not in use: %s\n", courseBoard.noRoom() ? "no memory" : "it could not be read");
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);
