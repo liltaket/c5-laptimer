@@ -258,6 +258,13 @@ async function tied(name, scene = "new", more = "", published = false) {
   return {t, set, api: path => fetch(at + path).then(r => r.json()).catch(() => null), station: q => fetch(`${at}/mock/station?${q}`, {method: "POST"}), owner, named, added, lose: how => { lost[i] = how; }, goggles: () => fetch(`${at}/api/goggles`).then(r => r.json()), pair: () => fetch(`${at}/api/pair`).then(r => r.json()), said: x => until(x, () => t.js(`[...document.querySelectorAll("#pair h1")].some(e => e.textContent === ${JSON.stringify(x)})`)),
     press: async (act, id) => { const s = `[data-tie="${act}"]${id ? `[data-id="${id}"]` : ""}:not(:disabled)`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${s}')`)); await t.js(`document.querySelector('${s}').click()`); }};
 }
+// Several timers without a course, the second on another channel than the rest. Before that the dongle is one that follows a single timer.
+async function apart(scene) {
+  const all = await tied("apart", scene, "find_s=1"), {t} = all, at = MOCK - PORT + +await t.js("location.port");
+  const rows = () => t.js(`[...document.querySelectorAll("#mytimers .card .tm small")].map(x => x.textContent)`), help = () => t.js(`[...document.querySelectorAll("#mytimers .keeper p")].map(x => x.textContent).filter(x => /^Not heard/.test(x))`), again = () => t.js("followedAt = -Infinity; 0"), follow = q => fetch(`http://127.0.0.1:${at}/mock/course?${q}`, {method: "POST"});
+  await until("its timers", () => t.js("ties.timers.length > 1")); await until("asked", () => t.js("followed === false")); same("nothing said", [(await rows()).filter(x => /channel/.test(x)), await help()], [[], []]);
+  await follow("follow=channel"); await t.js("followed = null; 0"); await again(); return {...all, follow, again, rows, help};
+}
 // The page with an address for live links, and a server for them that does what cloud/worker answers, as far as the page can tell.
 // how: "up", "off" (no coverage), "busy" (503) or "slow" (no answer at all).
 const clouds = new Map();
@@ -1498,6 +1505,29 @@ const TESTS = {
     await set("scene=lentround"); await until("lent", async () => /Has borrowed it, and is in a round/.test(await text())); await until("no alarm", () => t.js(`!alerts().some(x => x.id === "link") && linkQuality(st.link).word === "Lent"`)); await press("take"); same("asked first", (await pair()).step, "idle"); await press("yes"); await until("back", async () => (await pair()).timers[0].lent === null);
     await until("a name", () => t.js(`!!document.querySelector("[data-tie=edit]")`)); await t.js(`document.querySelector("[data-tie=edit]").click(); $("tieform").querySelector("input").value = "<b>Start</b>"; $("tieform").requestSubmit()`); await until("as text", () => t.js(`$("mytimers").querySelector(".pown").textContent.includes("<b>Start</b>")`));
   },
+  async "pairing: a timer on another channel than the one in use says what helps, until that is done"() {
+    const {t, api, pair, set, said, press, follow, again, rows, help} = await apart("full"), id = "00000002";
+    await until("said, without a course", async () => (await help()).length > 0); same("what helps", await help(), ["Not heard beside Start gate. Remove its owner, then add it again."]); same("only of that one", (await rows()).filter(x => /channel/.test(x)), ["Other channel"]);
+    // The timer does not answer: said with it, and not with the one in use.
+    await set("fail=forgetting"); await press("forget", id); same("asked first, in the place of the help", [await help(), (await pair()).timers.length], [[], 8]); await press("yes");
+    await until("why", () => t.js(`document.querySelector("#mytimers .note.bad")?.previousElementSibling?.querySelector("b")?.textContent === "Gate 2"`)); same("still held", (await pair()).timers.length, 8);
+    // While another one is asked the dongle is on that one's channel, and calls the rest apart.
+    await press("forget", id); await press("yes"); await until("asked", () => t.js(`tieStep() === "forgetting"`)); await again(); await t.js("askFollowed()"); same("no word of the others meanwhile", [(await rows()).filter(x => /channel/.test(x)), await help()], [[], []]);
+    await until("gone", async () => (await pair()).timers.length === 7 && t.js("ties.timers.length === 7 && !tieBusy()")); await again(); await t.js("askFollowed()"); same("nothing more to say", await help(), []);
+    await press("search"); await press("blink", id); await said("Same on the timer?"); await press("add"); await until("added again", async () => (await pair()).timers.length === 8); await t.js("closePair()"); await again(); await until("read", () => t.js(`followed.timers.length === 8`)); same("and heard beside the rest", (await api("/api/timers")).timers.filter(x => x.why), []); same("nothing said", await help(), []);
+    // Alone where it is, and in use: another one would be added where the most of them are, as before. So it is this one.
+    await set("scene=full"); await until("as at first", () => t.js("ties.timers.length === 8 && !tieBusy()")); await follow("follow=channel"); await press("use", id); await until("in use", () => t.js(`inUse()?.id === "${id}"`)); await again(); await until("the rest are apart", async () => (await help()).length > 0);
+    same("said once, of the one that is alone", await help(), ["Not heard beside Gate 2. Remove the owner of Gate 2, then add it again."]); same("its button too", await t.js(`document.querySelector("#mytimers .keeper [data-tie=forget]").dataset.id`), id);
+    same("no fault on the way", t.errors, []);
+  },
+  async "pairing: a borrowed timer on another channel is given back first, and a lent one is left alone"() {
+    const {t, set, follow, again, rows, help, press} = await apart("many"), kalles = "77E0A102", said = x => [`Not heard beside ${x}. Give back the borrowed timer, then borrow it again with its cable.`]; await until("the borrowed one", async () => (await rows()).includes("Borrowed, other channel")); same("its cable", await help(), said("Start gate"));
+    await t.phone(360, 760); await until("its name on one line, over its two buttons", () => t.js(`{ const r = [...document.querySelectorAll("#mytimers .tm")].find(x => x.querySelector(".btn + .btn")), n = r.querySelector("b").getBoundingClientRect(), k = r.querySelector(".r").getBoundingClientRect(); n.height < 30 && k.top >= n.bottom && k.right <= r.getBoundingClientRect().right; }`));
+    // It does not answer: said with it, and not with the one in use.
+    await set("fail=forgetting"); await press("forget", kalles); same("asked in the place of the help", await help(), []); await press("yes"); await until("this end alone?", () => t.js(`/Forget it here anyway/.test($("mytimers").textContent)`)); await press("unsure");
+    await until("why", () => t.js(`document.querySelector("#mytimers .note.bad")?.previousElementSibling?.querySelector("b")?.textContent === "Kalle's timer"`)); same("said once", await t.js(`document.querySelectorAll("#mytimers .note.bad").length`), 1);
+    await press("use", kalles); await until("in use", () => t.js(`inUse()?.id === "${kalles}"`)); await again(); await until("the other way round", async () => (await rows()).includes("Other channel")); same("nor when it is the one in use", await help(), said("Kalle's timer")); same("the lent one is left alone", (await rows()).filter(x => /^Lent to Ann/.test(x)).length, 1); same("no fault on the way", t.errors, []);
+  },
   async "pairing: on the timer's own page, and firmware without it"() {
     const i = serve(), set = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/pair?${q}`, {method: "POST"}), t = await open("ownpage", {mock: i}), text = () => t.js(`$("dongles").textContent`), press = (a, id = "") => t.js(`document.querySelector('#dongles [data-tie="${a}"]${id && `[data-id="${id}"]`}').click()`);
     await until("asked", () => t.js("!!ties")); await t.js(`location.hash = "settings"`); await until("its page", () => t.js(`!!document.querySelector("[data-goto=dongle]")`)); await t.js(`document.querySelector("[data-goto=dongle]").click()`); await until("no owner", async () => /No owner/.test(await text()));
@@ -1561,7 +1591,7 @@ const TESTS = {
     await until("out of reach", async () => /Waiting for Tunnel/.test(await text("splits"))); same("no fault of anybody's", /No times yet|not heard/.test(await text("splits")), false);
     await ask("up"); await until("heard", async () => /No times yet/.test(await text("splits"))); same("nothing to wait for", /Tunnel (is|has)|Waiting/.test(await text("splits")), false);
     await t.js(`location.hash = "settings"; 0`); await until("the course in Settings", async () => /Course/.test(await text("s-course"))); const said = async () => (await t.js(`[...document.querySelectorAll("#s-course .crt small, #s-course .crs .note")].map(x => x.textContent).filter(Boolean).join(" | ")`)).replace(/ \| For speeds.*/, "");
-    for (const [q, word, all] of [["channel", "Other channel", "Tunnel is on another channel. Forget it and add it again."], ["room", "No room", "No room for Tunnel. The dongle hears 4 timers at once. Turn off one that is not on the course."], ["down", "Not heard", ""]]) { await ask(q); await until(q, async () => (await said()).startsWith(word)); same(q, await said(), [word, all].filter(Boolean).join(" | ")); }
+    for (const [q, word, all] of [["channel", "Other channel", ""], ["room", "No room", "No room for Tunnel. The dongle hears 4 timers at once. Turn off one that is not on the course."], ["down", "Not heard", ""]]) { await ask(q); await until(q, async () => (await said()).startsWith(word)); same(q, await said(), [word, all].filter(Boolean).join(" | ")); }
     await ask("up"); await until("nothing to say", async () => !/heard|channel|room/.test(await said())); await t.js("ties.timers = ties.timers.filter(x => x.id !== course.timers[1].id); 0"); await ask("gone"); await until("taken away", async () => /^Not added \| Tunnel is not added\. Add it above/.test(await said()));
     // An older dongle has no such address, and is not asked again.
     await t.js("followed = null; 0"); await ask("none"); await until("as before", () => t.js("followed === false")); await set("course?deaf=1"); await t.js("course.rev = 0; splitTag = null; 0"); await until("not heard", async () => /^Not heard/.test(await said())); same("no fault on the way", t.errors, []);

@@ -108,6 +108,8 @@ class Dongle:
             if fails:
                 self.fail = None
                 return self.ends(fails)
+            if not self.held(self.target)["borrowed"]:   # it has no owner now, and answers a search
+                self.around.append({"id": self.target, "rssi": -52, "state": "free", "no": None, "owner": ""})
             self.drop(self.target)
             self.step = "idle"
 

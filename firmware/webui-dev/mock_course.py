@@ -15,7 +15,8 @@ class Course:
     def __init__(self):
         self.old = False      # /mock/course?old=1: a base station without it
         self.deaf = False     # /mock/course?deaf=1: only the lap timer is heard, as a base station that follows one timer
-        self.follow = None    # /mock/course?follow=up: it follows several and has /api/timers; down, channel, room or gone: what the second one of the course is
+        self.follow = None    # /mock/course?follow=up: it follows several and has /api/timers; down, channel, room or gone: what the second one is, of the course or, without one, of those it holds
+        self.apart = None     # with channel: the timer on another channel than the rest, until it is forgotten; one that is added again is on theirs
         self.room = True      # /mock/course?room=0: no memory for a course, as after a start without it
         self.timers, self.rev = [], 1
         self.fresh()
@@ -153,10 +154,13 @@ class Course:
 
     def followed(self, held, use):
         """/api/timers: which of the timers it holds a base station follows."""
-        out = []
+        out, ids = [], [t["id"] for t in (self.timers if len(self.timers) > 1 else held)]
+        if self.follow == "channel" and not self.apart:
+            self.apart = next((t for t in held if t["id"] in ids[1:2]), None)
         for t in held:
-            second = len(self.timers) > 1 and t["id"] == self.timers[1]["id"]
-            why = self.follow if second and self.follow in ("channel", "room") else None
+            second = t["id"] in ids[1:2]
+            apart = (t is self.apart) != (self.apart is not None and self.apart["id"] == use and self.apart in held)
+            why = "channel" if self.follow == "channel" and apart else "room" if second and self.follow == "room" else None
             if second and self.follow == "gone":
                 continue
             row = {"id": t["id"], "name": t["name"], "use": t["id"] == use, "why": why}
