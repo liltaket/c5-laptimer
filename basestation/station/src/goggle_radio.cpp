@@ -17,6 +17,10 @@ constexpr uint32_t kStack = 3584;
 constexpr uint32_t kIntoPollMs = 8, kBeforeEndMs = 25;
 constexpr uint32_t kNoPollMs = 2600;   // longer than between two polls: no modem that could be disturbed
 constexpr uint32_t kSentMs = 40;
+// At most 17 dBm from the chip: with the antenna's gain it stays under the
+// 100 mW e.i.r.p. the band allows data transmission (firmware/src/lora_air.h).
+// By itself the radio goes to 20 dBm. In quarter dBm; it takes the step below, 16.5.
+constexpr int8_t kMaxPower = 17 * 4;
 
 Next next;
 TaskHandle_t task;
@@ -95,6 +99,9 @@ const char* start() {
     if (esp_wifi_set_channel(kChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK || esp_wifi_get_channel(&channel, &second) != ESP_OK ||
         channel != kChannel)
         return "the Wi-Fi channel could not be set";
+    int8_t power;
+    if (esp_wifi_set_max_tx_power(kMaxPower) != ESP_OK || esp_wifi_get_max_tx_power(&power) != ESP_OK || power > kMaxPower)
+        return "the Wi-Fi power could not be limited";
     if (esp_now_init() != ESP_OK || esp_now_register_send_cb(onSent) != ESP_OK) return "ESP-NOW did not start";
     return nullptr;
 }
