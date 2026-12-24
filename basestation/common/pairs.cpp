@@ -53,6 +53,13 @@ unsigned Pairs::damaged() const {
     return n;
 }
 
+bool Pairs::timer(unsigned place, Timer* t) const {
+    if (place >= kTimers || held_[place].is != Held::Is::Good) return false;
+    const Held& h = held_[place];
+    *t = {h.record.id, h.name, &h.record.pair, h.record.channel, place == use_};
+    return true;
+}
+
 unsigned Pairs::placeOf(uint32_t id) const {
     unsigned k = 0;
     while (k < kTimers && (held_[k].is != Held::Is::Good || held_[k].record.id != id)) ++k;
@@ -258,12 +265,28 @@ void Pairs::tellOwner(uint32_t nowMs) {
     ownerMs_ = nowMs;
 }
 
-// The rows are the same and the channels listened to: the quietest one.
+// The channel of its own timers, as one radio follows them all (crew.h): that
+// of most of them, and of the one in use among equals. 0: it has none.
+uint8_t Pairs::ownChannel() const {
+    unsigned on[pairing::kChannels] = {};
+    for (unsigned k = 0; k < kTimers; ++k) {
+        const Held& h = held_[k];
+        if (h.is == Held::Is::Good && !h.borrowed) on[h.record.channel] += k == use_ ? 3 : 2;
+    }
+    uint8_t best = 0;
+    for (uint8_t c = 1; c < pairing::kChannels; ++c)
+        if (on[c] > on[best]) best = c;
+    return best;
+}
+
+// The rows are the same and the channels listened to: the quietest one for its
+// first timer.
 void Pairs::add(uint32_t nowMs) {
     uint8_t at;
     random_(&at, 1);
-    uint8_t best = 0;
-    for (unsigned i = 0; i < pairing::kChannels - 1; ++i) {   // from any of them, so equal ones are shared out
+    uint8_t best = ownChannel();
+    const bool own = best;
+    for (unsigned i = 0; !own && i < pairing::kChannels - 1; ++i) {   // from any of them, so equal ones are shared out
         const uint8_t c = (uint8_t)(1 + (at + i) % (pairing::kChannels - 1));
         if (!best || heard_[c] < heard_[best]) best = c;
     }
@@ -321,17 +344,22 @@ uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     if (!paired()) return khz_ = pairing::khz(0);
     if (away != away_) common_ = expected_ = away_ = away;
     if (fast) return khz_ = pairing::khz(0);
-    if (link_.awaiting()) return khz_;
+    if (besideNear_) return khz_ = pairing::khz(channel());
+    if (link_.awaiting() || besideAwaits_) return khz_;
     const unsigned silent = link_.silent();
     if (!silent) lookedFrom_ = 0, expected_ = common_;   // heard here, or not looked for yet
     if (silent < lookedFrom_) lookedFrom_ = 0;
     if (silent >= kGonePolls) expected_ = away_;
-    const unsigned polls = common_ != expected_ ? 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls : kLookPolls;
+    const bool aside = besideUp_ && silent >= kBesideTries;
+    // Away from its own channel it does not hear whose turn it is there.
+    const unsigned polls = common_ != expected_ ? 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
+                           : aside && link_.lent().on ? kLentBeside : aside && !link_.ring().others(nowMs) ? 1 : kLookPolls;
     if (silent - lookedFrom_ >= polls && (moving || !link_.linkUp(nowMs))) {
         common_ = !common_;
         lookedFrom_ = silent;
     }
-    return khz_ = pairing::khz(common_ ? 0 : held_[use_].record.channel);
+    const bool there = common_ && (!besideUp_ || !silent || moving || (link_.due(nowMs) && !link_.hushed()));
+    return khz_ = pairing::khz(there ? 0 : held_[use_].record.channel);
 }
 
 const char* Pairs::forget(const char* form, uint32_t nowMs) {

@@ -86,13 +86,16 @@ int Splits::placeOf(uint32_t timer) const {
     return -1;
 }
 
-void Splits::passed(const Pass& p) {
+void Splits::passed(const Pass& told) {
+    Pass p = told;
     const int place = placeOf(p.timer);
     if (place < 0 || p.seat >= kSeats) return;
     Held* const passes = all_->passes;
     for (unsigned i = 0; i < held_; ++i) {
         const Held& h = passes[i];
-        if (h.place != place || h.id != p.id) continue;
+        if (!h.of((unsigned)place, p)) continue;
+        // Read from the timer once more, by one that was not there when it was flown.
+        if (!p.mhz && !p.either && h.seat == p.seat) p.mhz = h.mhz;
         if (h.ms == p.ms && h.mhz == p.mhz && h.seat == p.seat && h.offCm == p.offCm) return;
         memmove(passes + i, passes + i + 1, (--held_ - i) * sizeof *passes);
         break;
@@ -111,7 +114,7 @@ void Splits::passed(const Pass& p) {
     unsigned at = held_;
     while (at && before(p.ms, passes[at - 1].ms)) --at;
     memmove(passes + at + 1, passes + at, (held_ - at) * sizeof *passes);
-    passes[at] = {p.ms, p.id, p.offCm, p.mhz, (uint8_t)place, p.seat};
+    passes[at] = {p.ms, p.id, p.offCm, p.mhz, (uint16_t)(p.boot % 1024), (uint16_t)place, p.seat};
     ++held_;
     if (!place && (!haveLatest_ || before(latestMs_, p.ms))) haveLatest_ = true, latestMs_ = p.ms;
     due_ = true;
@@ -120,7 +123,7 @@ void Splits::passed(const Pass& p) {
 bool Splits::out(const Held& h) const {
     Pass p;
     p.timer = course_.timers[h.place].id;
-    p.id = h.id, p.ms = h.ms, p.offCm = h.offCm, p.mhz = h.mhz, p.seat = h.seat;
+    p.id = h.id, p.boot = h.boot, p.ms = h.ms, p.offCm = h.offCm, p.mhz = h.mhz, p.seat = h.seat;
     return rules_.out(p);
 }
 

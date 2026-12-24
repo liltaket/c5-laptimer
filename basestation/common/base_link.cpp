@@ -102,6 +102,8 @@ void Link::forgetTimer() {
     clearTo_ = 0;
     modes_.area = 0;
     modes_.seen = false;
+    near_ = false;
+    meanDown_ = meanUp_ = Mean();
 }
 
 // All that is known of the timer's start before.
@@ -117,7 +119,8 @@ void Link::forgetStart() {
     modes_.gives = modes_.read = modes_.changed = modes_.missing = false;
     modes_.ask = 0;
     told_ = laps::Record();
-    haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveHeard_ = haveUpSnr_ = false;
+    haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveEmpty_ = haveHeard_ = haveUpSnr_ = false;
+    nearKnown_ = false;
     haveRace_ = haveFormat_ = needHeader_ = false;
     raceSum_ = syncedSum_ = fetchingSum_ = 0;
     pendRoundsCount_ = heldRounds_ = 0;
@@ -209,6 +212,7 @@ void Link::countDirections(const gate::Reply& r) {
     sentAtStatus_ = sent_;
     repliesAtStatus_ = replies_;
     upSnr_ = r.pollSnrQ / 4.0f;
+    meanUp_.add(upSnr_, 1 / 4.f);
     haveUpSnr_ = true;
 }
 
@@ -459,9 +463,24 @@ void Link::tellFailed(Cmd& c) {
 }
 
 void Link::giveUp(unsigned i) {
+    if (cmds_[i].cmd == gate::kCmdNear) nearKnown_ = false;
     if (cmds_[i].cmd == gate::kCmdTime) told_ = laps::Record();
     tellFailed(cmds_[i]);
     popCommand(i);
+}
+
+// The next poll as soon as the last is answered or given up; slower while
+// idle (a command still at once), and while no timer answers. Beside others a
+// lost poll is most often one that met theirs. One that is silent beside
+// another timer of this base station is asked seldom, also if it is lent.
+uint32_t Link::gap(uint32_t nowMs) const {
+    const bool aside = silent_ >= besideTries_ && (besideUp_ || turns().ownBeside(place_, nowMs));
+    if (taking_ || ((resync_ || helloNow_) && !aside)) return kPollGapMs;
+    if (lent_.on) return !silent_ ? kLentGapMs : aside ? kBesideGapMs : kSeekGapMs;
+    const unsigned others = turns().others(nowMs);
+    if (others && silent_ && silent_ < kAskInTurn && !aside) return kPollGapMs;
+    if (!linkUp(nowMs)) return seeking_ ? kSeekGapMs : aside ? others && besideGapMs_ < kBesideSetsMs ? kBesideSetsMs : besideGapMs_ : searchMs_;
+    return busy(nowMs) || cmdCount_ ? kPollGapMs : kIdleGapMs + others * kCrowdMs;
 }
 
 size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
@@ -495,17 +514,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         ++i;
     }
 
-    // The next poll as soon as the last is answered or given up; slower
-    // while idle (a command still at once), and while no timer answers.
-    // Beside others a lost poll is most often one that met theirs.
-    const unsigned others = turns().others(nowMs);
-    const uint32_t gap = resync_ || helloNow_ || taking_                 ? kPollGapMs
-                         : lent_.on                                      ? (silent_ ? kSeekGapMs : kLentGapMs)
-                         : others && silent_ && silent_ < kAskInTurn     ? kPollGapMs
-                         : !linkUp(nowMs)                                ? (seeking_ ? kSeekGapMs : searchMs_)
-                         : busy(nowMs) || cmdCount_                      ? kPollGapMs
-                                                                         : kIdleGapMs + others * kCrowdMs;
-    if (polls_ && nowMs - endMs_ < gap) return 0;
+    if (hushed_ || !due(nowMs)) return 0;
     if (quietMs_ && nowMs - quietFromMs_ >= quietMs_) quietMs_ = 0;
     if (quietMs_ && !cmdCount_) return 0;
     if (!turns().mine(place_, nowMs)) return 0;
@@ -613,8 +622,9 @@ void Link::retuned(unsigned seat, uint32_t timerMs) {
     for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) {
         if (s->boot != boot_) break;
         // A pass can be told after later ones: the timer may hold one back.
-        if (s->pass.seat != seat || !s->pass.mhz || (int32_t)(s->pass.ms - tunedToMs_[seat]) <= 0) continue;
-        place(n).pass.mhz = 0;
+        if (s->seat != seat || !s->mhz || (int32_t)(s->ms - tunedToMs_[seat]) <= 0) continue;
+        place(n).mhz = 0;
+        place(n).either = true;
         any = true;
     }
     if (any) lacksChannel(), ++channelsFound_;
@@ -629,7 +639,7 @@ void Link::findChannels() {
     } look = {*this};
     for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) {
         if (s->boot != boot_) break;
-        look.back = (uint16_t)(lastId_ - s->pass.id);
+        look.back = (uint16_t)(lastId_ - s->id);
     }
     copy_->all(savedArea_, [](void* me, laps::Place, const laps::Record& r) {
         Look& s = *(Look*)me;
@@ -637,15 +647,16 @@ void Link::findChannels() {
         if (!mhz || (uint16_t)(s.link.lastId_ - r.number) > s.back) return;
         for (uint32_t n = s.link.nextN_ - 1; const StoredPass* p = s.link.pass(n); --n) {
             if (p->boot != r.start) break;
-            if (p->pass.id != r.number || p->pass.ms != r.ms || p->pass.seat != r.low) continue;
-            s.found |= p->pass.mhz != mhz;
-            s.link.place(n).pass.mhz = mhz;
+            if (p->id != r.number || p->ms != r.ms || p->seat != r.low) continue;
+            s.found |= p->mhz != mhz;
+            s.link.place(n).mhz = mhz;
+            s.link.place(n).either = false;
             break;
         }
     }, &look);
     if (look.found) ++channelsFound_;
     noChannel_ = false;
-    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) noChannel_ |= !s->pass.mhz && s->boot == boot_;
+    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) noChannel_ |= !s->mhz && s->boot == boot_;
 }
 
 bool Link::sendClear(laps::Place to, uint32_t nowMs) {
@@ -725,7 +736,7 @@ const char* Link::raceHold() const {
     return nullptr;
 }
 
-bool Link::busy(uint32_t nowMs) const {
+bool Link::busyItself(uint32_t nowMs) const {
     return race_ != gate::kRaceStopped || lapRFRace_ || (haveFormat_ && raceState_ != racelogic::State::Idle) ||
            waiting_ || cmdCount_ ||
            (havePassMs_ && nowMs - lastPassMs_ < kBusyAfterPassMs) || (haveCmdMs_ && nowMs - lastCmdMs_ < kBusyAfterCmdMs);
@@ -749,9 +760,9 @@ void Link::storePasses(const gate::Reply& r) {
 }
 
 void Link::store(const gate::Pass& p) {
-    StoredPass& s = place(nextN_) = {nextN_, boot_, p};
-    s.pass.mhz = mhzAt(p.seat, p.ms);
-    if (!s.pass.mhz) lacksChannel();
+    StoredPass& s = place(nextN_) = {boot_, p};
+    s.mhz = mhzAt(p.seat, p.ms);
+    if (!s.mhz) lacksChannel();
     ++nextN_;
 }
 
@@ -769,7 +780,7 @@ void Link::storeOlder(const gate::Reply& r) {
         if (r.passes[i].id != (uint16_t)(firstId_ - 1)) return;   // to an earlier question
         room = nextN_ + older_ <= kPasses;
         if (!room) break;
-        place(0u - older_++) = {0, boot_, r.passes[i]};   // without its channel
+        place(0u - older_++) = {boot_, r.passes[i]};   // without its channel
         lacksChannel();
         firstId_ = r.passes[i].id;
     }
@@ -785,7 +796,6 @@ void Link::olderIn() {
     shift_ += older_;
     nextN_ += older_;
     older_ = 0;
-    for (uint32_t n = nextN_ > kPasses ? nextN_ - kPasses : 1; n < nextN_; ++n) place(n).n = n;
     run_ = random();
 }
 
@@ -796,6 +806,7 @@ const StoredPass* Link::pass(uint32_t n) const {
 
 void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs) {
     nowMs = latest(nowMs);
+    const uint32_t saidMs = nowMs - air::airtimeUs(mod_, n) / 1000;   // it began then
     uint8_t plain[sx::kMaxPayload];
     size_t m;
     if (paired()) {
@@ -830,6 +841,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     lent_ = Lent();
     taking_ = false;
     silent_ = 0;
+    besideTries_ = kBesideTries;
     turns().ended(place_, true, nowMs);
     if (awaiting_) {
         lossBits_ <<= 1;
@@ -846,6 +858,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     if (rttMs_ > rttMaxMs_) rttMaxMs_ = rttMs_;
     rssi_ = rssi;
     snr_ = snr;
+    meanDown_.add(snr, 1 / 8.f);
 
     if (r.boot != boot_) {
         // A timer start (or the first reply): its passes count from 1, and
@@ -892,6 +905,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
             failed_[kind] = Failed();   // a refusal comes in the status after it
             cmdLate_ += done.told;
         }
+        nearKnown_ |= done.cmd == gate::kCmdNear;
         done_[doneNext_] = {done.seq, (uint8_t)kind};
         doneNext_ = (doneNext_ + 1) % kDone;
         if (done.cmd == gate::kCmdSetSlot) {   // read the seats back, once after the last change waiting
@@ -913,8 +927,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     case lorapkt::kTypeGateStatus:
         timerMs_ = r.nowMs;
         timerAtMs_ = nowMs;
-        if (!haveOffset_ || (int32_t)(nowMs - r.nowMs - offset_) < 0) {
-            offset_ = nowMs - r.nowMs;
+        if (!haveOffset_ || (int32_t)(saidMs - r.nowMs - offset_) < 0) {
+            offset_ = saidMs - r.nowMs;
             offsetAtMs_ = nowMs;
             haveOffset_ = true;
         } else if (nowMs - offsetAtMs_ >= kOffsetCreepMs) {
@@ -936,6 +950,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         givesOlder_ = r.givesOlder;
         givesSaved_ = r.givesSaved;
         modes_.gives = r.givesModes;
+        goesNear_ = r.goesNear;
         savedNew_ |= r.savedAt != savedAt_;
         savedAt_ = r.savedAt;
         knowsTime_ = r.utcMs;
@@ -1032,6 +1047,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         heardReadMs_ = nowMs;
         break;
     }
+    if (!waiting_ && (r.type == lorapkt::kTypeGateStatus || r.type == lorapkt::kTypeGateIdle)) haveEmpty_ = true, emptyMs_ = saidMs;
     followRace(nowMs);
     followDetect(nowMs);
     followFind(nowMs);
@@ -1044,6 +1060,14 @@ bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
     if (!haveOffset_) return false;
     *localMs = timerMs + offset_;
     return true;
+}
+
+bool Link::askNear(uint32_t fromMs, uint16_t holdMs, uint32_t nowMs) {
+    if (!haveOffset_) return false;
+    nearKnown_ = false;
+    uint8_t args[gate::kNearArgs];
+    gate::nearArgs(fromMs - offset_, holdMs, args);
+    return near_ = command(gate::kCmdNear, args, sizeof args, nowMs, false, holdMs ? fromMs - nowMs : UINT32_MAX);
 }
 
 bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bool page, uint32_t leftMs) {
@@ -1077,7 +1101,8 @@ bool Link::command(uint8_t c, const uint8_t* args, uint8_t n, uint32_t nowMs, bo
     q.page = page;
     q.told = false;
     q.thisBoot = leftMs != racejson::kNoLimit;
-    if (c != gate::kCmdGetDetect && c != gate::kCmdGetHeard) {   // the link's own re-reads do not keep it at the fast pace
+    // The link's own re-reads do not keep it at the fast pace, nor does another speed.
+    if (c != gate::kCmdGetDetect && c != gate::kCmdGetHeard && c != gate::kCmdNear) {
         lastCmdMs_ = nowMs;
         haveCmdMs_ = true;
     }
@@ -1526,7 +1551,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     for (; n < nextN_ && shown < kPassesPerAnswer; ++n, ++shown) {
         const StoredPass& s = *pass(n);
         j.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u}", shown ? "," : "",
-              (unsigned long)s.n, s.boot, s.pass.id, s.pass.seat, (unsigned long)s.pass.ms, s.pass.peak);
+              (unsigned long)n, s.boot, s.id, s.seat, (unsigned long)s.ms, s.peak);
     }
     j.add("],\"next\":%lu}", (unsigned long)(n - 1));
     if (j.full) return reply(500, "{\"ok\":false,\"error\":\"answer too long\"}", out, cap, len);

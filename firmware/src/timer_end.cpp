@@ -22,6 +22,26 @@ void TimerEnd::follow(uint32_t nowMs) {
     rest_.guard(false);
 }
 
+bool TimerEnd::near(uint32_t nowMs) {
+    if (near_ && (!mayBeNear() || (int32_t)(nowMs - nearFromMs_) >= nearHoldMs_)) near_ = false;
+    return near_ && (int32_t)(nowMs - nearFromMs_) >= 0;
+}
+
+bool TimerEnd::goNear(const gate::Poll& q, uint32_t nowMs) {
+    uint32_t from;
+    uint16_t hold;
+    if (!mayBeNear() || !gate::nearArgs(q, &from, &hold) || hold > kNearHoldMs) return false;
+    if (!hold) {
+        near_ = false;
+        return true;
+    }
+    if (from - nowMs > kNearSoonMs && nowMs - from >= hold) return false;   // neither soon nor just begun
+    near_ = true;
+    nearFromMs_ = from;
+    nearHoldMs_ = hold;
+    return true;
+}
+
 TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx::kMaxPayload], uint32_t nowMs) {
     Heard h;
     size_t m;
@@ -60,6 +80,7 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
     // One that knows pairing has said so in the search (pairing.cpp).
     if (!polled || gate::asksOlder(q)) return h;
     h.poll = true;
+    if (near(nowMs)) nearFromMs_ = nowMs;
     h.n = keeper_.close(reply, poll(q, reply, nowMs), out, sizeof out);
     return h;
 }
@@ -128,6 +149,9 @@ bool TimerEnd::execute(const gate::Poll& q, Refusal& why, uint32_t nowMs) {
         }
         return keeper_.setName(name);
     }
+    case gate::kCmdNear:
+        if (!goNear(q, nowMs)) why = Refusal::BadArgs;
+        return true;
     case gate::kCmdTake: return true;   // done already, if there was anybody
     case gate::kCmdGetSaved:
     case gate::kCmdClearSaved: return saved(q, why);
@@ -180,6 +204,7 @@ size_t TimerEnd::poll(const gate::Poll& q, uint8_t (&reply)[sx::kMaxPayload], ui
         if (const laps::Place newest = rest_.newestSaved()) s.savedAt = (uint8_t)newest;
     }
     s.givesModes = !keeper_.lent() && rest_.savesModes();
+    s.goesNear = mayBeNear();
     if (havePage_) s.saved = &page_;
     rest_.guard(true);
     // A seat request waits until the scan has applied the changes queued

@@ -139,6 +139,7 @@ struct Air {
     base::Link link;
     Timer* timer;
     uint32_t now = 1000;
+    uint32_t clockMs = 50000;   // the timer's clock runs on its own
     bool loseUp = false, loseDown = false;
     bool away = false;   // the base station's radio does something else: the link is not run at all
     unsigned loseUpEvery = 0, loseDownEvery = 0, polls = 0, replies = 0;   // every Nth poll or reply lost
@@ -153,7 +154,7 @@ struct Air {
     // Runs the link for ms milliseconds, a step per millisecond.
     void run(uint32_t ms) {
         for (uint32_t end = now + ms; now < end; ++now) {
-            timer->state.nowMs = now + 50000;   // the timer's clock runs on its own
+            timer->state.nowMs = now + clockMs;
             timer->tick();
             if (poll.on && now >= poll.end) {
                 poll.on = false;

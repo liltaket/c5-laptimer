@@ -1,20 +1,35 @@
 // The API calls about the timer: its link (/api/state, /api/cmd, /api/time),
+// the others followed beside it (/api/timers, and ?timer= for those two),
 // its update (/api/ota) and whose it is (/api/pair), and which of them wait
 // for each other and for the simulator (sim_mode.h). No Arduino here:
 // test/test_ota_link.cpp, test/test_pairs.cpp.
 #pragma once
 
+#include "crew.h"
 #include "ota_update.h"
 #include "pairs.h"
 
 namespace base {
 
+// A line over USB, "<METHOD> <path>[?query][ <body>]", taken apart in place.
+// The form has the fields of both.
+struct UsbRequest {
+    const char *method, *path, *form;
+    explicit UsbRequest(char* line);
+    bool good() const { return path; }
+};
+
 struct Gate {
     Link& link;
     Updater& updater;
     Pairs& pairs;
-    // Often, before pairs.khz(): how the timer's update stands.
-    void follow(uint32_t nowMs) { pairs.updating(updater.active(), updater.step() == Updater::Step::Done, nowMs); }
+    Crew& crew;
+    // Often, before pairs.khz(): how the timer's update stands, and which
+    // others are followed: none while something else has the radio.
+    void follow(uint32_t nowMs) {
+        pairs.updating(updater.active(), updater.step() == Updater::Step::Done, nowMs);
+        crew.follow(!updater.active() && !updater.away(nowMs) && !pairs.active() && !pairs.forgetting(), nowMs);
+    }
     // trial: this base station's own new firmware may still go back, or it
     // restarts into one: an older one knows nothing of a pair, and could not
     // reach the timer. sim: the

@@ -56,6 +56,13 @@ public:
     // The channel to be on (keeper.h).
     uint8_t channel(uint32_t nowMs) { return keeper_.channel(device_.updateMode() || device_.onTrial(), nowMs); }
 
+    // Whether the radio is at air::kNear and not at air::kModulation. Its base
+    // station said from when on, and it lasts only as long as its polls come:
+    // nothing has to be heard to end it, and a start knows nothing of it.
+    bool near(uint32_t nowMs);
+    static constexpr uint32_t kNearSoonMs = 15000;   // it begins within
+    static constexpr uint16_t kNearHoldMs = 5000;    // the longest from one poll to the next
+
 private:
     gate::Station& station_;
     pairing::Keeper& keeper_;
@@ -71,6 +78,11 @@ private:
     void follow(uint32_t nowMs);
     gate::SavedPage page_;   // for the poll in hand, if havePage_
     bool havePage_ = false;
+    bool near_ = false;        // from nearFromMs_, and until nearHoldMs_ after the last poll
+    uint32_t nearFromMs_ = 0;  // then the last poll since
+    uint16_t nearHoldMs_ = 0;
+    bool mayBeNear() const { return keeper_.paired() && !keeper_.lent() && !device_.updateMode(); }
+    bool goNear(const gate::Poll& q, uint32_t nowMs);
     bool saved(const gate::Poll& q, gate::Refusal& why);
     pairing::No against();
     bool execute(const gate::Poll& q, gate::Refusal& why, uint32_t nowMs);

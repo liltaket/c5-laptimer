@@ -8,8 +8,9 @@
 //
 // The channels are the timer's (firmware/src/pair_record.h). Everybody's is
 // where unpaired timers are, and where updates run. A pair has one of the
-// others. A timer that does not answer may be on either, as in an update, so
-// the link then looks on both.
+// others: the quietest for its first timer, and the same for the next, so that
+// they can be followed at once. A timer that does not answer may be on either,
+// as in an update, so the link then looks on both.
 //
 // Add, in this order: the pair is stored as pending, the timer stores it and
 // says so, then it is one of this one's and in use. If the timer says nothing
@@ -112,6 +113,24 @@ public:
     bool taking() const { return taking_; }
     // The id of the one in use, 0: none.
     uint32_t inUse() const { return paired() ? held_[use_].record.id : 0; }
+    // A timer that is held, by its place; false: there is none.
+    struct Timer {
+        uint32_t id = 0;
+        const char* name = "";
+        const seal::Pair* pair = nullptr;   // never in an answer
+        uint8_t channel = 0;
+        bool use = false;
+    };
+    bool timer(unsigned place, Timer* t) const;
+    // The channel of the pair in use, 0 without one; and whether the radio is
+    // wanted there, for this one's other timers too.
+    uint8_t channel() const { return paired() ? held_[use_].record.channel : 0; }
+    bool home() const { return paired() && !active() && khz_ == pairing::khz(channel()); }
+    // Another timer held here answers on that channel (crew.h): the one in use
+    // is looked for on everybody's for one poll at a time only. awaiting: its
+    // answer may still come. near: they are at the faster speed, and the radio
+    // stays with them.
+    void beside(bool up, bool awaiting, bool near) { besideUp_ = up, besideAwaits_ = awaiting, besideNear_ = near; }
     // The link may not talk at all: what it holds cannot be read.
     bool closed() const { return !paired() && aside_ == kTimers && damaged(); }
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
@@ -144,6 +163,7 @@ private:
     // other channel, which it answers if it is there. Sooner while an update
     // moves it.
     static constexpr unsigned kLookPolls = 4, kMovingPolls = 3;
+    static constexpr unsigned kLentBeside = 10;   // one that is lent, while another timer held here answers
     static constexpr unsigned kTakePolls = 20;    // one that is lent listens where it should be for a moment only
     static constexpr unsigned kGonePolls = 10;    // so many lost, and where it answered last says nothing
     struct Held {
@@ -186,6 +206,7 @@ private:
     bool common_ = false;         // on everybody's channel
     bool expected_ = false;       // it should be there
     bool away_ = false;
+    bool besideUp_ = false, besideAwaits_ = false, besideNear_ = false;
     unsigned lookedFrom_ = 0;     // Link::silent() at the last change
     uint32_t khz_ = pairing::khz(0);
     uint32_t choose(bool fast, bool away, bool moving, uint32_t nowMs);
@@ -201,6 +222,7 @@ private:
     void followTaking(uint32_t nowMs);
     void followForgetting(uint32_t nowMs);
     void endForgetting(const char* why);
+    uint8_t ownChannel() const;
     void add(uint32_t nowMs);
     bool save(unsigned place, const Held& h);
     void use(unsigned place);

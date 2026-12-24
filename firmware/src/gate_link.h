@@ -35,8 +35,8 @@
 //                the channel the timer hears; then detectSum (changes when
 //                pass detection does, 1-255, 0 unknown), then what the timer
 //                can: bit 0 answer kCmdGetOlder, bit 1 kCmdGetSaved, bit 2
-//                kCmdGetModes, bit 4 kCmdListen; with it bit 5, it
-//                listens, and bits 6-7 who::View::changes; then
+//                kCmdGetModes, bit 3 kCmdNear, bit 4 kCmdListen; with it bit 5,
+//                it listens, and bits 6-7 who::View::changes; then
 //                the low byte of the place of its newest saved record: a
 //                change means there is more to ask for. Older timers stop
 //                before any of these, and newer timers may append more bytes
@@ -175,7 +175,7 @@ enum Cmd : uint8_t {
     kCmdClearSaved = 23, // the area's id (2), a place (4): forget the saved laps up to it. Not a borrower's, nor in a race
     kCmdTime = 24,       // the timer's boot (2) and ms (4), UTC then in seconds (4), walltime::From: only for the date of its saved laps. Not a borrower's
     kCmdGetModes = 25,   // a place (4), 0: the newest: the reply is kTypeGateModes, else as kCmdGetSaved. Not a borrower's
-    // 26: another branch's
+    kCmdNear = 26,       // the timer's ms (4), and ms (2): from then on at air::kNear, for as long as its polls are at most so far apart (timer_end.h); 0: back once this is answered. Not a borrower's
     kCmdListen = 27,     // 1: listen for who flies (who_flies.h), 0: no more; until a restart, and not while a race runs
     kCmdGetHeard = 28,   // the reply is kTypeGateHeard, after waiting passes
     kCmdLast = kCmdGetHeard,
@@ -245,6 +245,9 @@ bool clearSavedArgs(const Poll& p, uint16_t* area, laps::Place* upTo);
 constexpr size_t kTimeArgs = 11;
 void timeArgs(const laps::Record& date, uint8_t (&out)[kTimeArgs]);
 bool timeArgs(const Poll& p, laps::Record* date);
+constexpr size_t kNearArgs = 6;
+void nearArgs(uint32_t fromMs, uint16_t holdMs, uint8_t (&out)[kNearArgs]);
+bool nearArgs(const Poll& p, uint32_t* fromMs, uint16_t* holdMs);
 
 // The timer's race session, for kTypeGateRace and the status.
 struct RaceView {
@@ -335,6 +338,7 @@ struct State {
     bool givesSaved = false;         // laps are saved on its flash, and this base station may have them
     uint8_t savedAt = 0xFF;          // the last byte of their newest place, 255: none
     bool givesModes = false;            // the same of its power modes
+    bool goesNear = false;              // takes kCmdNear now
     const SavedPage* saved = nullptr;   // the answer to kCmdGetSaved or kCmdGetModes, once read
 };
 
@@ -368,6 +372,7 @@ struct Reply {
     bool givesSaved = false;        // answers kCmdGetSaved
     uint8_t savedAt = 0;            // the last byte of its newest place, 255: none
     bool givesModes = false;        // answers kCmdGetModes
+    bool goesNear = false;          // takes kCmdNear
     bool listens = false;           // answers kCmdListen; then heard has on and changes
     SavedPage saved;                // kTypeGateSaved and kTypeGateModes
     bool olderKept = false;

@@ -47,12 +47,14 @@ struct Course {
 
 struct Pass {
     uint32_t timer = 0;   // as in the course
-    uint16_t id = 0;      // its own for each; the same again replaces it
+    uint16_t id = 0;      // its own for each in one start of the timer; the same again replaces it
+    uint16_t boot = 0;    // which start: the timer counts from 1 again after the next. Told apart by its last 10 bits
     uint32_t ms = 0;
     uint16_t offCm = 0;   // how far from the timer the drone may have been then, in 95 of 100; 0: not known,
                           // also when the two clocks are not known to 5 ms
     uint16_t mhz = 0;     // who it was: the timers' seats need not be the same. 0: not known
     uint8_t seat = 0;     // the lap timer's
+    bool either = false;  // without a channel: the one told before does not hold. Else that is kept
 };
 
 // What makes a lap out of the lap timer's passes: the page's own rules.
@@ -163,8 +165,10 @@ private:
     struct Held {   // a Pass
         uint32_t ms;
         uint16_t id, offCm, mhz;
-        uint8_t place, seat;   // place: its timer's on the course
+        uint16_t boot : 10, place : 3, seat : 3;   // place: its timer's on the course
+        bool of(unsigned at, const Pass& p) const { return place == at && id == p.id && boot == p.boot % 1024; }
     };
+    static_assert(sizeof(Held) == 12 && kTimers <= 8 && kSeats <= 8);
     struct Chain {   // a seat's last pass that counted
         bool on = false;
         uint32_t part = 0;

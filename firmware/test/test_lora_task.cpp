@@ -23,6 +23,7 @@ struct Chip {
     uint8_t regs[0x1000] = {};
     int mode = kStandby, resets = 0;
     uint32_t steps = 0;   // the frequency's
+    int sf = 0;
     uint32_t khz() const { return (uint32_t)(((uint64_t)steps * 52000 + (1 << 17)) >> 18); }
     uint16_t irq = 0;
     bool held = false, dead = false;
@@ -45,6 +46,7 @@ struct Chip {
         case 0x80: mode = kStandby; break;
         case 0x86: steps = (uint32_t)(t[1] << 16 | t[2] << 8 | t[3]); break;
         case 0x82: mode = kRx; break;
+        case 0x8B: sf = t[1] >> 4; break;
         case 0x1A: buffer.assign(t + 2, t + n); break;
         case 0x83: sent = buffer, irq = 1, mode = kStandby; break;
         case 0x17: r[2] = (uint8_t)packet.size(), r[3] = 0; break;
@@ -433,6 +435,33 @@ static void hello(seal::Base& end) {
     CHECK(end.open(back.data(), back.size(), out, &n) == seal::Base::Got::Session && chip.mode == Chip::kRx);
 }
 
+// The faster speed: from the moment named, for as long as polls come.
+static void near() {
+    const auto go = [](uint32_t from, uint16_t hold) {
+        uint8_t a[gate::kNearArgs];
+        gate::nearArgs(from, hold, a);
+        return std::vector<uint8_t>(a, a + sizeof a);
+    };
+    CHECK(refusal(gate::kCmdNear, go(ms() + 1000, 6000)) == gate::Refusal::BadArgs);
+    CHECK(refusal(gate::kCmdNear, go(ms() + 20000, 2000)) == gate::Refusal::BadArgs);
+    CHECK(refusal(gate::kCmdNear, go(ms() - 3000, 2000)) == gate::Refusal::BadArgs);
+    CHECK(refusal(gate::kCmdNear, {1}) == gate::Refusal::BadArgs && chip.sf == 10);
+    ask(gate::kCmdNear, go(ms() + 1000, 2000));
+    run(700);
+    CHECK(chip.sf == 10);
+    run(400);
+    CHECK(chip.sf == 8 && chip.mode == Chip::kRx);
+    for (int i = 0; i < 5; ++i) ask(), run(1500);
+    CHECK(chip.sf == 8);
+    run(700);
+    CHECK(chip.sf == 10 && chip.mode == Chip::kRx);
+    // Told that it is over: once that is answered.
+    ask(gate::kCmdNear, go(ms(), 2000));
+    CHECK(chip.sf == 8);
+    ask(gate::kCmdNear, go(ms(), 0));
+    CHECK(chip.sf == 10 && chip.mode == Chip::kRx);
+}
+
 static void paired() {
     using lora::Pair;
     pairing::Base base(rng::fill);
@@ -551,6 +580,7 @@ static void paired() {
         if (cmd == gate::kCmdOtaInfo || cmd == gate::kCmdOtaConfirm) continue;
         CHECK(refusal(cmd, std::vector<uint8_t>(4)) == gate::Refusal::Borrowed);
     }
+    CHECK(refusal(gate::kCmdNear, std::vector<uint8_t>(gate::kNearArgs)) == gate::Refusal::BadArgs);
     // Put in over the cable while lent: whoever has the timer keeps it on.
     CHECK(refusal(gate::kCmdOtaConfirm, std::vector<uint8_t>(4)) != gate::Refusal::Borrowed);
     CHECK(ask(gate::kCmdOtaInfo).type == lorapkt::kTypeGateOta && !updateRestarts && !normalRestarts);
@@ -574,6 +604,7 @@ static void paired() {
     CHECK(!race::active() && ask(gate::kCmdTake).cmdAck == seq);   // once more: nothing to do
     n = guest.hello(out, sizeof out);
     CHECK(hears(out, n).empty());
+    near();
 
     // The page removes an owner until it is told to keep them.
     const std::vector<uint8_t> was = stored[0];

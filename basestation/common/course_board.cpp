@@ -196,22 +196,47 @@ uint32_t Board::rulesSum() const {
 }
 
 void Board::follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, uint32_t maxLapMs, uint32_t nowMs) {
-    if (followed_ && nowMs - followMs_ < kFollowMs) return;
-    followed_ = true;
-    followMs_ = nowMs;
+    if (lap_.followed && nowMs - lap_.ms < kFollowMs) return;
+    lap_.followed = true;
+    lap_.ms = nowMs;
     link_ = &link;
     minLapMs_ = minLapMs, maxLapMs_ = maxLapMs;
-    if (link.boot() != boot_) boot_ = link.boot(), outs_ = 0, run_ = 0;
-    if (link.passRun() != run_ || timer != timer_) {
-        run_ = link.passRun();
-        timer_ = timer;
-        how_ = 0, howFrom_ = 1;
+    if (link.boot() != boot_) boot_ = link.boot(), outs_ = 0, lap_.run = 0;
+    if (link.passRun() != lap_.run || timer != lap_.timer) {
+        lap_.run = link.passRun();
+        lap_.timer = timer;
+        lap_.how = 0, lap_.howFrom = 1;
         splits_.fresh();
     }
-    if (splits_.starts() != starts_) starts_ = splits_.starts(), next_ = 1, again_ = 0;
     if (!splits_.course().n) return;
     if (const uint32_t sum = rulesSum(); sum != sum_) sum_ = sum, splits_.rulesChanged();
-    if (link.channelsFound() != channels_) channels_ = link.channelsFound(), next_ = 1;
+    tell(lap_, link, 0, nowMs);
+    splits_.work();
+}
+
+void Board::followOther(const base::Link& link, uint32_t timer, uint32_t nowMs) {
+    const Course& c = splits_.course();
+    unsigned i = 1;
+    while (i < c.n && c.timers[i].id != timer) ++i;
+    if (i >= c.n) return;
+    Told& t = others_[i - 1];
+    if (t.followed && t.timer == timer && nowMs - t.ms < kFollowMs) return;
+    uint32_t mine, lap;   // each one's 0 on this clock
+    if (!link_ || !link_->toLocalMs(0, &lap) || !link.toLocalMs(0, &mine)) return;
+    if (link.passRun() != t.run || timer != t.timer) {
+        t = Told();
+        t.run = link.passRun();
+        t.timer = timer;
+        t.starts = splits_.starts();
+    }
+    t.followed = true;
+    t.ms = nowMs;
+    tell(t, link, mine - lap, nowMs);
+}
+
+void Board::tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowMs) {
+    if (splits_.starts() != t.starts) t.starts = splits_.starts(), t.next = 1, t.again = 0;
+    if (link.channelsFound() != t.channels) t.channels = link.channelsFound(), t.next = 1;
     const gate::Detect* detect = link.detect();
     const gate::Slot* slots = link.slots();
     if (detect && slots) {
@@ -221,35 +246,36 @@ void Board::follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, ui
         if (gate::commonSettings(*detect).mode == detect::Mode::Manual)
             for (unsigned i = 0; i < gate::kSeats; ++i) how = how * 16777619u ^ slots[i].threshold;
         if (!how) how = 1;
-        if (how_ && how != how_) howFrom_ = link.passCount() + 1;
-        how_ = how;
-        if (again_ && again_ < next_) next_ = again_;   // the same passes, now with how far off they are
-        again_ = 0;
+        if (t.how && how != t.how) t.howFrom = link.passCount() + 1;
+        t.how = how;
+        if (t.again && t.again < t.next) t.next = t.again;   // the same passes, now with how far off they are
+        t.again = 0;
     }
-    for (; slots && next_ <= link.passCount(); ++next_) {
-        const base::StoredPass* s = link.pass(next_);
-        if (!s || s->boot != boot_ || s->pass.seat >= gate::kSeats) continue;
-        if (!link.seatRead(s->pass.seat)) break;   // it has just been changed: its threshold
+    for (; slots && t.next <= link.passCount(); ++t.next) {
+        const base::StoredPass* s = link.pass(t.next);
+        if (!s || s->boot != link.boot() || s->seat >= gate::kSeats) continue;
+        if (!link.seatRead(s->seat)) break;   // it has just been changed: its threshold
         Pass p;
-        p.timer = timer;
-        p.id = s->pass.id;
-        p.ms = s->pass.ms;
-        p.mhz = s->pass.mhz;
-        p.seat = s->pass.seat;
-        if (!detect) again_ = again_ && again_ < next_ ? again_ : next_;
-        else if (next_ >= howFrom_) p.offCm = offCm(gate::commonSettings(*detect), s->pass.peak, slots[p.seat].threshold);
+        p.timer = t.timer;
+        p.id = s->id;
+        p.boot = s->boot;
+        p.ms = s->ms + timeMs;
+        p.mhz = s->mhz;
+        p.either = s->either;
+        p.seat = s->seat;
+        if (!detect) t.again = t.again && t.again < t.next ? t.again : t.next;
+        else if (t.next >= t.howFrom) p.offCm = offCm(gate::commonSettings(*detect), s->peak, slots[p.seat].threshold);
         splits_.passed(p);
     }
     uint32_t offset;
-    if (next_ > link.passCount() && !link.waiting() && link.heardWithin(nowMs, kFollowMs) && link.toLocalMs(0, &offset) &&
-        nowMs - offset > kTellMs)
-        splits_.heard(timer, nowMs - offset - kTellMs);
-    splits_.work();
+    if (t.next > link.passCount() && !link.waiting() && link.heardWithin(nowMs, kFollowMs) && link.toLocalMs(0, &offset) &&
+        nowMs - offset > base::kTellMs)
+        splits_.heard(t.timer, nowMs - offset - base::kTellMs + timeMs);
 }
 
 bool Board::tag(char out[kTag]) const {
     if (!splits_.course().n) return false;
-    snprintf(out, kTag, "%lu.%lu", (unsigned long)run_, (unsigned long)splits_.changes());
+    snprintf(out, kTag, "%lu.%lu", (unsigned long)lap_.run, (unsigned long)splits_.changes());
     return true;
 }
 
@@ -286,7 +312,7 @@ int Board::api(const char* method, const char* path, const char* form, char* out
     long since = 0;
     if (!form::integer(form, "since", &since) || since < 0 || (uint32_t)since > splits_.changes()) since = 0;
     uint32_t next = (uint32_t)since;
-    j.add("{\"ok\":true,\"run\":%lu,\"boot\":%u,\"course\":%lu,\"laps\":[", (unsigned long)run_, boot_, (unsigned long)rev_);
+    j.add("{\"ok\":true,\"run\":%lu,\"boot\":%u,\"course\":%lu,\"laps\":[", (unsigned long)lap_.run, boot_, (unsigned long)rev_);
     // Room for the best ones after the laps, and for the lap that is one too many.
     constexpr size_t kLeg = 112, kLapRoom = 160 + kTimers * kLeg, kBestRoom = gate::kSeats * (24 + kTimers * kLeg) + 80;
     const Lap* l = splits_.after(next);

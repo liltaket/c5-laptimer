@@ -6,7 +6,8 @@
 // network. Pairing (/api/pair) relies on that. GET /api/station: its state.
 //
 // The timer it is paired with, and pairing a new one: common/pairs.h, GET and
-// POST /api/pair. The radio is on the channel that one names.
+// POST /api/pair. The radio is on the channel that one names. Others of its
+// timers on that channel are followed beside it: common/crew.h, GET /api/timers.
 //
 // A POST from another web site's page is refused (firmware/src/origin.h).
 //
@@ -143,7 +144,8 @@ base::Updater updater(station, ota::kPublicKey);
 Preferences prefs;
 PairStore pairStore;   // never in the log or an answer
 base::Pairs pairs(station, rng::fill, pairStore);
-base::Gate gate{station, updater, pairs};
+base::Crew crew(station, pairs, rng::fill, [] { return (size_t)esp_get_free_heap_size(); });   // its other timers
+base::Gate gate{station, updater, pairs, crew};
 selfUpdate::Turn turn;   // loop()'s: the base station's own new image
 otaStore::Store package;
 bool haveStore = false;
@@ -215,8 +217,8 @@ sim::Choice simChoice;
 volatile bool simWanted = false;
 uint32_t simAt = 0, simPressedUs = 0;
 bool simWas = false;   // radioTask's: sim_usb.cpp has had the UART
-// The kTx the modem has not answered yet: the link's poll, the update's or pairing's.
-enum class Tx : uint8_t { None, Link, Update, Pairs } txOwner = Tx::None;
+// The kTx the modem has not answered yet: the link's poll, one of the other timers', the update's or pairing's.
+enum class Tx : uint8_t { None, Link, Others, Update, Pairs } txOwner = Tx::None;
 uint32_t txAt = 0;
 uint32_t helloAt = 0;
 bool wasUp = false;
@@ -293,6 +295,7 @@ void txDone(bool ok, uint32_t now) {
     }
     if (owner == Tx::Update) updater.sendDone(ok, now);
     else if (owner == Tx::Link) station.sendDone(ok, now);
+    else if (owner == Tx::Others) crew.sendDone(ok, now);
     else if (owner == Tx::Pairs) pairs.sendDone(now);
 }
 
@@ -303,7 +306,8 @@ void fromModem() {
         size_t n = parser.size();
         switch (parser.type()) {
         case modem::kRx:
-            if (n > 2 && !updater.received(d + 2, n - 2, millis()) && !pairs.received(d + 2, n - 2, (int8_t)d[0], millis()))
+            if (n > 2 && !updater.received(d + 2, n - 2, millis()) && !pairs.received(d + 2, n - 2, (int8_t)d[0], millis()) &&
+                !crew.received(d + 2, n - 2, (int8_t)d[0], (int8_t)d[1] / 4.0f, millis()))
                 station.received(d + 2, n - 2, (int8_t)d[0], (int8_t)d[1] / 4.0f, millis());
             break;
         case modem::kTxDone:
@@ -356,12 +360,15 @@ void tune(uint32_t now) {
     wantedKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(now), updater.moving(now), now);
 }
 
-// The modem on the modulation wanted (the link's, or an update's) and the
+// The modem on the modulation wanted (the links', or an update's) and the
 // pair's channel, between packets. True when it runs them.
 bool configureModem(uint32_t now) {
-    const air::Modulation& want = updater.modemWanted();
     if (txOwner == Tx::None) tune(now);
-    if (modemConfigured && modemMod == want && modemKhz == wantedKhz) return true;
+    const air::Modulation& want = updater.modemWanted() == air::kModulation ? crew.modulation() : updater.modemWanted();
+    if (modemConfigured && modemMod == want && modemKhz == wantedKhz) {
+        if (want == crew.modulation()) crew.tuned(now);
+        return true;
+    }
     if (txOwner == Tx::None && (!configSent || now - configAt >= kConfigAgainMs)) {
         uint8_t cfg[modem::kRadioBytes];
         sendModem(modem::kConfig, cfg, modem::encodeRadio(radioFor(want), cfg));
@@ -613,7 +620,7 @@ void serveApi() {
 }
 
 // Another number when a page should be told at once. Under Shared.
-uint32_t newsNow(uint32_t now) { return (station.news(now) * 31 + keptItems.rev()) * 31 + courseBoard.news(); }
+uint32_t newsNow(uint32_t now) { return ((station.news(now) * 31 + crew.news(now)) * 31 + keptItems.rev()) * 31 + courseBoard.news(); }
 
 // The state, for a page that asks with wait= (common/held_answers.h). atOnce:
 // it need not rest before it asks again.
@@ -637,7 +644,7 @@ void sendState(uint32_t since, bool atOnce) {
 }
 
 void serveState() {
-    if (!web.hasArg("wait") || !ownPage()) return serveApi();   // an older page, or a refusal
+    if (!web.hasArg("wait") || web.hasArg("timer") || !ownPage()) return serveApi();   // an older page, one of the other timers, or a refusal
     const uint32_t now = millis(), since = strtoul(web.arg("since").c_str(), nullptr, 10);
     bool quiet, knows;
     uint32_t news;
@@ -848,17 +855,10 @@ void firmwareDone() {
 }
 
 void usbRequest(char* line) {
-    // "<METHOD> <path>[?query][ <body>]"
-    char* method = line;
-    char* path = strchr(line, ' ');
-    if (!path) return;
-    *path++ = 0;
-    char* body = strchr(path, ' ');
-    if (body) *body++ = 0;
-    char* query = strchr(path, '?');
-    if (query) *query++ = 0;
+    const base::UsbRequest r(line);
+    if (!r.good()) return;
     size_t len;
-    int status = api(method, path, body ? body : (query ? query : ""), &len);
+    int status = api(r.method, r.path, r.form, &len);
     Serial.printf("@%d ", status);
     Serial.write((const uint8_t*)answer, len);
     Serial.write('\n');
@@ -911,7 +911,7 @@ void radioStep() {
         say("# modem did not answer a packet");
         txDone(false, now);
     }
-    if (modemConfigured && !updater.active() && !station.linkUp(now) && now - configAt >= kDeafMs)
+    if (modemConfigured && !updater.active() && !station.linkUp(now) && !crew.anyUp(now) && now - configAt >= kDeafMs)
         modemConfigured = false;
     // Its radio is off until configured; one packet at a time, the update's
     // first, and no more of them when the simulator is about to have the board.
@@ -921,6 +921,7 @@ void radioStep() {
         Tx owner = Tx::Update;
         if (!n) n = pairs.poll(now, pkt, sizeof pkt), owner = Tx::Pairs;
         if (!n && !pairs.active() && !pairs.closed()) n = station.poll(now, pkt, sizeof pkt), owner = Tx::Link;
+        if (!n) n = crew.poll(now, pkt, sizeof pkt), owner = Tx::Others;
         if (n) {
             sendModem(modem::kTx, pkt, n);
             if (owner != Tx::Update) goggleRadio::polling(air::airtimeUs(modemMod, n) / 1000);
@@ -940,6 +941,8 @@ void radioStep() {
     laprfGate::loop(now);
     goggleLaps.follow(station, now);
     courseBoard.follow(station, pairs.inUse(), goggleLaps.settings().minLapMs, goggleLaps.settings().maxLapMs, now);
+    for (unsigned i = 0; i < base::Crew::kOthers; ++i)
+        if (const base::Link* other = crew.link(i)) courseBoard.followOther(*other, crew.id(i), now);
     static uint32_t copyMs = 0;
     if (now - copyMs >= kCopyEveryMs) {
         copyMs = now;
@@ -988,6 +991,7 @@ bool simHasBoard(uint32_t now) {
     }
     modemConfigured = false;
     station.radioLeaves();
+    crew.radioLeaves(now);
     simUsb::start(simChoice, uid, simPressedUs);
     simAt = now;
     return true;
@@ -1069,6 +1073,7 @@ void setup() {
     web.on("/api/goggles", serveApi);
     web.on("/api/kept", serveKept);
     web.on("/api/course", serveApi);
+    web.on("/api/timers", serveApi);
     web.on("/api/splits", serveApi);
     web.on("/api/pair", serveApi);
     web.on("/api/sim", serveApi);

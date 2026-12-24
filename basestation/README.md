@@ -334,6 +334,32 @@ The copy lies in the last 16 KiB of the S3's `coredump` partition
 (`0x3FC000..0x400000`). A crash record that is so long that it needs them
 is left alone, and there is no copy until a shorter one takes its place.
 
+## Several timers
+
+A base station follows up to four of its own timers at once (`common/crew.h`).
+
+- The one in use works as if it were alone. The others are asked in turn with it.
+- A timer needs nothing new for this, but for the faster speed below.
+- All must be on the same radio channel, and a new one gets that of the others.
+  One from before is maybe on another, told with `"why":"channel"`: forget it
+  and add it again.
+- More can be held than there is room for. One that is off gives its place to
+  the next, and is asked again when it is its turn.
+- One that is off is asked seldom, so that it takes little time from the others:
+  the one in use every 2 s, the others every 15 s or so. While another set is
+  heard on the channel the one in use is asked every 5 s, and is back in 5 to
+  10 s most often. It has taken 50 s (simulated).
+- When all of them have a good signal, two or more go to a faster speed (SF8)
+  together during a round or practice. A pass is then here in a third of the
+  time. All go back to the usual speed when one loses its signal, when another
+  set is heard, or when nobody flies. This part needs new firmware on the
+  timers: with an older one among them all stay at the usual speed.
+- `/api/timers` lists them, with how much of each one's passes is here.
+- `/api/state?timer=<id>` and `/api/cmd?timer=<id>` are for that one.
+- Each timer beside the one in use takes about 9 kB of memory. One more is not
+  followed when less than 40,000 bytes would be left, and is told with
+  `"why":"memory"`. The laps of the others go on.
+
 ## Splits and speeds
 
 Beta. A course is the lap timer and one to four other timers, in the order they
@@ -355,8 +381,12 @@ length.
   5 % for a best speed: 50 m in Auto. These numbers are simulated.
 - Its passes and laps take 11.6 kB of memory, only while there is a course. If
   that much is not free, the course is refused and all else goes on.
-- The base station follows one timer at a time, so the others' passes do not
-  come yet: their stretches stay `waiting`.
+- The timers of a course must be among those the base station follows
+  (Several timers, above). A stretch to one that is not stays `waiting`.
+- A pass keeps the channel it was told with, also when the timer was away and
+  is read again. After a start of the base station it is not so: only the timer
+  in use has its saved laps copied, with their channels. What the others saw
+  before that start comes without one, and those stretches stay `unknown`.
 
 ## Lap times in goggles
 
