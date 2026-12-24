@@ -2795,6 +2795,29 @@ static void fasterTogether() {
         }
         printf("  one timer's signal gone: the others are back at the usual speed within %d ms, and that one %d ms later\n", others, most);
     }
+    {   // one with a weak signal is lost for a while: the others do not leave it
+        Course c(std::vector<uint8_t>(3, 2));
+        c.timers[1]->snr = -6;
+        CHECK(c.allUp(60000));
+        c.fly(30000, 3000);
+        unsigned left = 0, down = 0;
+        const auto fly = [&](uint32_t ms) {
+            for (const uint32_t end = c.w.now + ms; c.w.now < end; left += near(c), down += !c.up(1)) {
+                c.step();
+                for (size_t i = 0; i < 3; i += 2)
+                    if (rnd() % 3000 == 0) c.timers[i]->station->addPass(0, c.w.now, 900), c.made[i].passes[c.w.now] = c.w.now;
+            }
+        };
+        c.timers[1]->deafUntil = c.w.now + 20000;
+        fly(20000);
+        CHECK(!left && down > 10000);
+        fly(22000);   // one that is off is asked every 15 s
+        CHECK(!left && c.up(1));
+        // It is off: they wait no longer.
+        c.off(1);
+        fly(80000);
+        CHECK(near(c));
+    }
     {   // one starts again; one is off, and on again
         Course c(std::vector<uint8_t>(3, 2));
         CHECK(c.allUp(60000) && goes(c, 40000));

@@ -21,7 +21,9 @@
 // (air::kNear), where a round of polls takes a third of the time for 6 dB less
 // reach. Never at two speeds at once: they could not hear each other.
 //   up    the worse way's SNR is kUpDb or more for each of them for kSteadyMs,
-//         and a race or passes are on. Each is told the moment on its own
+//         and a race or passes are on. One with a weaker signal keeps them
+//         back for kWeakMs more when it is lost: it is most often there again
+//         soon, and could not hear them. Each is told the moment on its own
 //         clock (gate::kCmdNear), and polls go on as before until then.
 //   down  one of them comes under kDownDb, or loses kLostPolls in a row, or
 //         one has not confirmed; or it is quiet, another set is heard, or
@@ -61,7 +63,7 @@ public:
     static constexpr unsigned kKeepPolls = 4;
     static constexpr uint32_t kOffMs = 2500;    // from one poll to those that are off to the next, at least; each every kBesideGapMs or later
     static constexpr float kUpDb = 0, kDownDb = -5;   // SF8 ends at -10
-    static constexpr uint32_t kSteadyMs = 10000;
+    static constexpr uint32_t kSteadyMs = 10000, kWeakMs = 3 * kBesideGapMs;
     static constexpr unsigned kLostPolls = 6;
     static constexpr uint32_t kAskMs = 1500;          // for each timer, to have confirmed
     static constexpr uint32_t kClearMs = 150;         // no poll begins so soon before the moment: it would still be on the air

@@ -127,8 +127,11 @@ Crew::Fit Crew::fit(uint32_t nowMs) {
     unsigned n = 0;
     bool busy = false, all = true, weak = false;
     each([&](Link& l) {
-        if (up ? !l.near() : !l.linkUp(nowMs)) return;
         float db;
+        if (up ? !l.near() : !l.linkUp(nowMs)) {
+            weak |= !up && l.heardWithin(nowMs, kWeakMs) && l.snr(&db) && db < kUpDb;
+            return;
+        }
         ++n;
         busy |= l.busyItself(nowMs);
         all &= l.goesNear() && !l.taking() && l.snr(&db);
