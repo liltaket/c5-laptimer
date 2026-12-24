@@ -20,7 +20,7 @@ build() {
 detect=(detect.cpp auto_finder.cpp pass_shape.cpp)
 tests=(test_meter test_scan_core test_detect test_detect_modes test_detect_json test_channel_finder test_who_flies test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
        test_lora test_seal test_pairing test_keeper test_pair_store test_pair_page test_lora_task test_gate_link test_gps test_power test_signals test_led_wire test_daylight test_hw test_eth_power test_rest test_power_plan
-       test_ota test_race test_wall_time test_ntp test_lap_store test_lap_saver test_mode_saver)
+       test_ota test_race test_wall_time test_ntp test_lap_store test_lap_saver test_mode_saver test_no_ethernet)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
 build test_detect "${detect[@]}" laprf_usb.cpp meter.cpp scan_core.cpp
@@ -82,6 +82,17 @@ for h in esp_http_server.h esp_log.h; do
 done
 "$CXX" "${flags[@]}" -I "$out/http" -I test src/pair_api.cpp src/web_handler.cpp src/form.cpp src/pairing.cpp src/seal.cpp src/gate_link.cpp src/ota_proto.cpp src/power_logic.cpp src/lora_packet.cpp src/lora_air.cpp \
     src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c test/test_pair_page.cpp -o "$out/test_pair_page"
+# A timer whose Ethernet does not start (test/ethernet_stub.h).
+for h in driver/gpio.h driver/spi_master.h esp_app_desc.h esp_eth.h esp_event.h esp_heap_caps.h esp_http_server.h esp_log.h esp_mac.h esp_netif.h \
+         esp_netif_ip_addr.h esp_ota_ops.h esp_random.h esp_sntp.h esp_system.h esp_timer.h freertos/FreeRTOS.h freertos/queue.h freertos/task.h \
+         lwip/netdb.h lwip/sockets.h; do
+    mkdir -p "$(dirname "$out/ethernet/$h")"
+    echo '#include "ethernet_stub.h"' > "$out/ethernet/$h"
+done
+printf 'constexpr char kWebuiPageEtag[] = "x";\nconstexpr unsigned char kWebuiPage[] = {0};\nconstexpr unsigned kWebuiPageSize = 1;\n' > "$out/ethernet/webui_page.h"
+"$CXX" "${flags[@]}" -I "$out/ethernet" -I test "${detect[@]/#/src/}" src/laprf_usb.cpp src/detect_json.cpp src/form.cpp src/race_json.cpp src/lap_json.cpp src/lap_store.cpp src/wall_time.cpp \
+    src/hw_json.cpp src/power_logic.cpp src/channel_finder.cpp src/who_flies.cpp src/meter.cpp src/direct_dhcp.cpp src/boot_policy.cpp src/ntp_logic.cpp src/web_handler.cpp \
+    src/gate_link.cpp src/lora_packet.cpp src/lora_air.cpp src/ota_proto.cpp test/test_no_ethernet.cpp -o "$out/test_no_ethernet"
 for t in "${tests[@]}"; do
     "$out/$t"
 done

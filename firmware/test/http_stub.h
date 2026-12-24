@@ -16,6 +16,7 @@ enum httpd_method_t { HTTP_GET, HTTP_POST };
 struct httpd_req_t {
     void* user_ctx = nullptr;
     size_t content_len = 0;
+    httpd_method_t method = HTTP_GET;
     std::map<std::string, std::string> headers, answered;
     std::string body, status = "200 OK", answer;
     size_t read = 0;
