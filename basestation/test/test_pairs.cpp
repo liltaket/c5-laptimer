@@ -2547,6 +2547,8 @@ static void offAndOn() {
         CHECK(ms[ms.size() / 2] <= half && ms.back() <= most);
     };
     // Two that fly at the faster speed, and two that are off. n: the radio's time to change its speed.
+    // It takes any time up to one round of looks: half of six says little.
+    std::vector<uint32_t> all;
     for (uint32_t modem : {10u, 150u, 400u}) {
         std::vector<uint32_t> took;
         for (int k = 0; k < 6; ++k) {
@@ -2560,8 +2562,10 @@ static void offAndOn() {
             c.off(2 + k % 2, false);
             took.push_back(onAgain(c, 2 + k % 2, 60000));
         }
-        say("two off beside two at the faster speed, ms to change it", modem, took, 15000, 25000);
+        say("two off beside two at the faster speed, ms to change it", modem, took, 25000, 25000);
+        all.insert(all.end(), took.begin(), took.end());
     }
+    say("all of these", (unsigned)all.size(), all, 15000, 25000);
     // The one in use, beside others that fly. n: per cent lost.
     for (const bool trial : {false, true})
         for (unsigned loss : {0u, 10u}) {
