@@ -997,7 +997,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)refused_);
         o.u8(now.health);
         o.u8(now.detectSum);
-        o.u8((uint8_t)(kGivesOlder | (s.givesSaved ? kGivesSaved : 0) | (s.givesModes ? kGivesModes : 0) | kListens | now.heard));
+        o.u8((uint8_t)(kGivesOlder | (s.givesSaved ? kGivesSaved : 0) | (s.givesModes ? kGivesModes : 0) | (s.heard.works ? kListens : 0) | now.heard));
         o.u8(s.savedAt);
     } else {
         type = lorapkt::kTypeGateIdle;

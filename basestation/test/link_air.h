@@ -32,7 +32,7 @@ struct Timer {
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
-        state.slotsCurrent = true;
+        state.slotsCurrent = state.heard.works = true;
     }
     void tick() {
         if (state.slotsCurrent || state.nowMs < applyAtMs) return;

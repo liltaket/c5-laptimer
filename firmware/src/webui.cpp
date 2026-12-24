@@ -360,13 +360,13 @@ esp_err_t state(httpd_req_t* req) {
         out.wrote(at ? find::json(timing::channelFound(), at, find::kJsonCap) : 0);
         out.add(",\"air\":");
         const who::View v = timing::whoFlies();
-        out.add("{\"on\":%s,\"heard\":[", v.on ? "true" : "false");
+        if (v.works) out.add("{\"on\":%s,\"heard\":[", v.on ? "true" : "false");
         for (unsigned i = 0; i < v.count; ++i) {
             if (i) out.add(",");
             at = out.reserve(who::kJsonCap);
             out.wrote(at ? who::json(v.items[i], at, who::kJsonCap) : 0);
         }
-        out.add("]},");
+        out.add(v.works ? "]}," : "null,");
     }
     {
         static race::View v;   // too big for the server task's stack; one request at a time
@@ -533,6 +533,7 @@ esp_err_t cmd(httpd_req_t* req) {
     if (!strcmp(name, "listen")) {
         bool on;
         const char* why = find::fromForm(form, &on);
+        if (!why && !timing::whoFlies().works) why = "the timer has no memory to listen for who flies";
         if (!why) timing::listen(on);
         return replyOk(req, !why, why);
     }

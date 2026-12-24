@@ -304,6 +304,8 @@ static void refusals() {
     CHECK(refusal(gate::kCmdFind, {1}) == Refusal::None && timing::found.state == find::State::Searching);
     CHECK(refusal(gate::kCmdFind, {2}) == Refusal::BadArgs && refusal(gate::kCmdFind) == Refusal::BadArgs);
     CHECK(refusal(gate::kCmdFind, {0}) == Refusal::None && timing::found.state == find::State::Off);
+    CHECK(refusal(gate::kCmdListen, {1}) == Refusal::Failed && !timing::heard.on);
+    timing::heard.works = true;
     CHECK(refusal(gate::kCmdListen, {1}) == Refusal::None && timing::heard.on);
     CHECK(refusal(gate::kCmdListen, {2}) == Refusal::BadArgs && refusal(gate::kCmdListen) == Refusal::BadArgs && timing::heard.on);
     CHECK(refusal(gate::kCmdListen, {0}) == Refusal::None && !timing::heard.on);

@@ -135,6 +135,8 @@ void listenOn(bool others) {
             float db;
             if (scanner->measureAt(mhz, &db)) watch->push(mhz, db, (uint64_t)esp_timer_get_time());
         }
+        // Somebody flies here, though maybe on a channel that no seat has.
+        if (watch->stirred()) rest::activity(esp_timer_get_time());
     }
     static uint64_t next = 0;
     const uint64_t now = (uint64_t)esp_timer_get_time();

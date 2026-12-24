@@ -9,7 +9,11 @@
 //   its width has room for. A weaker one shows only as a hump of its own, not
 //   as a slope of a stronger one's.
 // - Heard stays on the list until it was silent for kGoneUs: a drone on the
-//   far side of its course, or behind a tree, has not gone.
+//   far side of its course, or behind a tree, has not gone. Only the time it
+//   listens counts: during a race or at rest nobody falls silent.
+// - Somebody whose level moves is flying or carried, and keeps the timer awake
+//   (stirred). One that lies still beside it, or a neighbour's fixed
+//   transmitter, does not.
 //
 // The dB values and widths are guesses until a real transmitter was measured.
 #pragma once
@@ -29,12 +33,15 @@ constexpr float kNewDb = 10;       // over the quiet channels, to be put on the 
 constexpr float kSteadyDb = 6;     // over them in all readings, or all but one of a signal under kStrongDb
 constexpr float kStrongDb = 16;
 constexpr float kStillDb = 6;      // over them, to be heard again
+constexpr uint8_t kStirDb = 10;    // so much up or down since the last time: it moves
+constexpr uint64_t kPauseUs = 500000;   // longer between two readings: it did not listen
 constexpr float kHiddenDb = 25;    // so much weaker than another within kNearMhz it may be only that one's
 constexpr int kNearMhz = 100;
 constexpr unsigned kMost = 9;      // one more than the seats: the page can say that there is no room
 
 // The list as the page and a base station get it.
 struct View {
+    bool works = false;    // false: no Watch, nothing listens
     bool on = false;
     uint8_t changes = 0;   // goes on by one when somebody comes or goes
     uint8_t count = 0;
@@ -58,6 +65,12 @@ public:
     // The next frequency to measure, and what was read there (dB).
     uint16_t next() const;
     void push(uint16_t mhz, float db, uint64_t nowUs);
+    // Since the last call: somebody came, or moves.
+    bool stirred() {
+        const bool was = stirred_;
+        stirred_ = false;
+        return was;
+    }
     View view(uint64_t nowUs) const;
 
 private:
@@ -65,7 +78,9 @@ private:
         uint16_t mhz = 0;      // the middle of what was heard, not a channel's: find::channelFor
         uint8_t db = 0;        // over the quiet channels, when last heard
         uint8_t looks = 0;     // in a row, to kSureLooks: then it is on the list
+        uint8_t mark = 0;      // its level the last time it moved
         uint64_t lastUs = 0, sinceUs = 0;
+        uint64_t pausedUs = 0;   // pausedUs_ when it was last heard
     };
     struct Level {
         float sum = 0, low = 0, low2 = 0;   // of this look: all, the lowest, the one after it
@@ -73,8 +88,9 @@ private:
     float mean_[find::kChannels];           // of the look just over
     Heard heard_[kMost];
     unsigned count_ = 0, at_ = 0, sweeps_ = 0;
-    uint64_t sinceUs_ = 0;
-    bool on_ = false;
+    uint64_t sinceUs_ = 0, readUs_ = 0;   // this look's start, the last reading
+    uint64_t pausedUs_ = 0;               // not listened, all told
+    bool on_ = false, stirred_ = false;
     uint8_t changes_ = 0;
 
     void look(uint64_t nowUs);

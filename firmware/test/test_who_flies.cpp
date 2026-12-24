@@ -132,6 +132,67 @@ void comesAndGoes() {
     CHECK(a.view().changes == (uint8_t)(before + 3));
 }
 
+// A race or rest: nobody falls silent while nothing listens.
+void pauses() {
+    unsigned gone = 0, anew = 0;
+    for (int raceS : {60, 100, 180, 900})
+        for (int phase = 0; phase < 10; ++phase) {
+            Air a(phase + 1);
+            const double from = 20 + 0.2 * phase, back = from + raceS + 4;
+            a.drones.push_back(still(5769, false, 30, 3, from, a.r));
+            a.drones.push_back(still(5769, false, 30, back, back + 3, a.r));
+            a.run(from);
+            const who::View before = a.view();
+            CHECK(before.count == 1);
+            a.s += raceS;
+            CHECK(a.view().count == 1 && a.view().items[0].ago >= std::min(255, raceS));
+            a.run(back);
+            gone += !a.view().count;
+            a.run(back + 3);
+            anew += !a.view().count || a.view().items[0].sinceMs != before.items[0].sinceMs || a.view().changes != before.changes;
+        }
+    CHECK(!gone && !anew);
+    // The silence before it counts together with that after it.
+    Air a(3);
+    a.drones.push_back(still(5769, false, 30, 3, 10, a.r));
+    a.run(60);
+    a.s += 300;
+    a.run(395);
+    CHECK(a.view().count == 1);
+    a.run(405);
+    CHECK(!a.view().count);
+}
+
+// Whoever flies keeps the timer awake; what only lies there does not.
+void stirs() {
+    for (double db : {14.0, 25.0, 45.0}) {
+        Air a((uint64_t)db);
+        a.drones.push_back(still(5769, false, db, 2, 1200, a.r));
+        a.run(30);
+        CHECK(a.on(5769) && a.watch.stirred());
+        unsigned n = 0;
+        while (a.s < 1200) a.run(a.s + 1), n += a.watch.stirred();
+        printf("  lies still at %.0f dB for 20 minutes: moved %u times\n", db, n);
+        CHECK(!n);
+    }
+    double longest = 0;
+    for (uint64_t seed = 1; seed <= 12; ++seed) {
+        Air a(seed);
+        flights::Options o;
+        o.laps = 10;
+        a.drones.push_back({5880, false, flights::fly(a.r, o, 1, a.r.in(25, 45)).db, 0});
+        const double end = a.drones[0].db.size() / 1e3 - 3;
+        a.run(12);
+        for (double last = a.s; a.s < end;) {
+            a.run(a.s + 1);
+            if (a.watch.stirred() || !a.on(5880)) last = a.s;   // too weak to be on the list
+            longest = std::max(longest, a.s - last);
+        }
+    }
+    printf("  flying: at most %.0f s between two\n", longest);
+    CHECK(longest < 60);
+}
+
 // Strong beside the timer: nobody on the channels around it.
 void neighbours() {
     for (bool wide : {false, true}) {
@@ -227,6 +288,8 @@ void text() {
 int main() {
     everyChannel();
     comesAndGoes();
+    pauses();
+    stirs();
     neighbours();
     wifi();
     eightFly();

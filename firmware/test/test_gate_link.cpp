@@ -257,6 +257,8 @@ static Reply nextStatus(Station& st, const State& state) {
 static void testHeard() {
     Station st(kDefaultNet, 5);
     State s;
+    CHECK(!nextStatus(st, s).listens);   // nothing there to listen with
+    s.heard.works = true;
     CHECK(nextStatus(st, s).listens && !nextStatus(st, s).heard.on);
     s.heard.on = true;
     s.heard.changes = 6;

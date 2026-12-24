@@ -253,6 +253,7 @@ bool execute(const gate::Poll& q, gate::Refusal& why) {
         break;
     case gate::kCmdListen:
         if (q.argLen != 1 || q.args[0] > 1) why = Refusal::BadArgs;
+        else if (!timing::whoFlies().works) why = Refusal::Failed;
         else timing::listen(q.args[0] != 0);
         break;
     case gate::kCmdPower: {
