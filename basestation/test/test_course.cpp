@@ -349,6 +349,34 @@ static void channelsKept() {
     SAME(over(), was);
 }
 
+// The channel and the way passes are found changed at the timer at once, and
+// both are read before the laps are made again: no pass keeps the old channel.
+static void bothAtOnce() {
+    unsigned both = 0;
+    for (uint32_t phase = 0; phase < 20; ++phase) {
+        Base b;
+        b.course("n=2&id0=1A2B3C4D&id1=55AA0102");
+        b.run(3000 + phase * 7);
+        const auto follow = [&](uint32_t later) { b.b->follow(b.a.link, kMine, 4000, 60000, b.a.now + later); };
+        const uint32_t before = b.a.link.channelsFound();
+        const uint32_t t0 = b.pass();
+        b.t.state.slots[0].mhz = 5800;
+        b.t.detector.setMode(detect::Mode::Auto);
+        for (int i = 0; i < 100 && !b.a.link.passCount(); ++i) b.a.run(1);
+        follow(kFollowMs);
+        const bool known = b.a.link.detect();   // told with it, on the old channel
+        b.pass(1);
+        for (int i = 0; i < 100 && (b.a.link.passCount() < 2 || b.a.link.detect()); ++i) b.a.run(1);
+        both += known && !b.a.link.detect() && b.a.link.channelsFound() == before;
+        follow(2 * kFollowMs);
+        b.a.run(3000);
+        CHECK(b.a.link.detect() && b.a.link.pass(1) && !b.a.link.pass(1)->pass.mhz);
+        b.run(200);
+        CHECK(b.splits().find("\"mhz\":0,\"start\":" + num(t0) + ",") != std::string::npos);
+    }
+    CHECK(both);
+}
+
 // A course that is set after the laps were flown, and passes from while the
 // base station was away.
 static void afterwards() {
@@ -475,6 +503,7 @@ int main() {
     rounds();
     roundReadLate();
     channelsKept();
+    bothAtOnce();
     afterwards();
     large();
     theOther();

@@ -1783,7 +1783,7 @@ static void channelsThen(unsigned loss) {
     // first leg has no time, or "ok".
     const auto channels = [&] {
         std::string s;
-        for (uint32_t n = 1; n <= a.link->passCount(); ++n) s += std::to_string(a.link->pass(n)->pass.mhz) + " ";
+        for (uint32_t n = 1; n <= a.link->passCount(); ++n) if (a.link->pass(n)->pass.seat == 2) s += std::to_string(a.link->pass(n)->pass.mhz) + " ";
         return s;
     };
     const auto legs = [&] {
@@ -1830,6 +1830,40 @@ static void channelsThen(unsigned loss) {
     // One flown now is known at once.
     pass();
     CHECK(until(channels, "5806 5806 5806 5658 0 5658 ", loss ? 10000 : 3000));
+    // Another channel at the timer itself, while it is out of range or just as
+    // somebody passes. What was flown then is told before the change is seen.
+    std::string all = "5806 5806 5806 5658 0 5658 ";
+    uint16_t mhz = 5658;
+    for (const uint32_t away : {0u, 10000u, 40000u, 120000u}) {
+        run(10000);
+        pass();
+        run(90000);
+        all += std::to_string(mhz) + " ";
+        CHECK(until(channels, all.c_str(), 1000));
+        const uint32_t before = w.now - 20000;
+        t.deafUntil = w.now + away;
+        t.third.mhz = mhz = (uint16_t)(mhz + 20);
+        pass();
+        run(8000);
+        pass();
+        // Another seat's, held back until now.
+        t.station->addPass(0, before, 900);
+        ++id;
+        run(away + (loss ? 30000 : 8000));
+        const std::string now = channels();
+        CHECK(now.find(std::to_string(mhz - 20) + " ", all.size()) == std::string::npos);
+        all += std::to_string(mhz) + " " + std::to_string(mhz) + " ";
+        CHECK(until(channels, all.c_str(), 200000));
+    }
+    // Started in a round: not known until that is over.
+    a.start(w.now);
+    t.inRound = true;
+    run(20000);
+    pass();
+    run(100000);
+    CHECK(channels().find("5806") == std::string::npos);
+    t.inRound = false;
+    CHECK(until(channels, (all + std::to_string(mhz) + " ").c_str(), 300000));
 }
 
 // What the base station could not store, it does not say that it has, and asks
