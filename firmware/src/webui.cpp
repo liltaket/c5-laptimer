@@ -673,7 +673,7 @@ esp_err_t testLeds(httpd_req_t* req) {
 
 }  // namespace
 
-void begin(httpd_handle_t server) {
+void begin() {
     // In LP RAM when it has room: none of this feeds DMA, and the main
     // SRAM's DMA-capable heap is what Ethernet runs short of.
     struct Memory {
@@ -696,6 +696,9 @@ void begin(httpd_handle_t server) {
     } else {
         ESP_LOGE(kTag, "no memory for passes and settings");
     }
+}
+
+void addHandlers(httpd_handle_t server) {
     webhandler::add(server, "/", HTTP_GET, page);
     webhandler::add(server, "/api/state", HTTP_GET, state);
     webhandler::add(server, "/api/cmd", HTTP_POST, cmd);

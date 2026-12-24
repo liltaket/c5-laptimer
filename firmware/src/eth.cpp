@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "board.h"
@@ -11,6 +12,7 @@
 #include "c5lt.h"
 #include "laprf_tcp.h"
 #include "direct_dhcp.h"
+#include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_app_desc.h"
 #include "esp_eth.h"
@@ -49,7 +51,10 @@ esp_netif_t* netif;
 esp_eth_netif_glue_handle_t glue;
 volatile bool linkUp, haveIp;
 volatile bool driverUp, serverUp;     // Ethernet and the web server started
-volatile bool startFailed, retrying;   // one of them did not; being tried again
+volatile bool startFailed;   // one of them did not
+const char* toldWhy;         // the reason in the log, so that each is told once
+TaskHandle_t retrier;        // trying again
+volatile bool retried;       // it is done and waits to be deleted
 volatile bool switching;   // netif being swapped: the link drop is ours
 bool direct;               // cable straight to a computer: we are the DHCP server
 directdhcp::Mode dhcpMode;   // when to be that (direct_dhcp.h)
@@ -512,6 +517,21 @@ esp_err_t upload(httpd_req_t* req) {
     return sent;
 }
 
+// Why it did not start: once in the log until it does, or fails another way.
+// ESP-IDF's own lines about it are left out of the tries after the first.
+bool notStarted(const char* why, esp_err_t e) {
+    if (!toldWhy || strcmp(toldWhy, why))
+        ESP_LOGE(kTag, "%s (%s): tried again ever less often, at the least every %d min", why, esp_err_to_name(e),
+                 (int)(ethpower::Retry::kLastGapUs / 60000000));
+    toldWhy = why;
+    return false;
+}
+
+void driverLogs(esp_log_level_t level) {
+    static const char* const kTags[] = {"esp_eth", "w5500.mac", "w5500.phy"};
+    for (const char* tag : kTags) esp_log_level_set(tag, level);
+}
+
 // The W5500 and its driver, up to esp_eth_start. After a failure everything
 // made here is gone again, or (only esp_eth_start failed) kept for the next try.
 bool startDriver() {
@@ -529,21 +549,22 @@ bool startDriver() {
         esp_eth_mac_t* mac = esp_eth_mac_new_w5500(&w5500, &macCfg);
         esp_eth_phy_t* phy = esp_eth_phy_new_w5500(&phyCfg);
         esp_eth_config_t cfg = ETH_DEFAULT_CONFIG(mac, phy);
-        if (!mac || !phy || esp_eth_driver_install(&cfg, &driver) != ESP_OK) {
-            ESP_LOGE(kTag, "%s", mac && phy ? "W5500 does not answer on SPI" : "no memory for the W5500 driver");
+        const esp_err_t e = mac && phy ? esp_eth_driver_install(&cfg, &driver) : ESP_ERR_NO_MEM;
+        if (e != ESP_OK) {
             driver = nullptr;
+            gpio_isr_handler_remove((gpio_num_t)board::kEthInt);   // the driver leaves it when only the PHY's part failed
             if (phy) phy->del(phy);
             if (mac) mac->del(mac);
-            return false;
+            return notStarted(e == ESP_ERR_NO_MEM ? "no memory for the W5500 driver" : "no Ethernet: the W5500 does not answer on SPI", e);
         }
         esp_read_mac(ourMac, ESP_MAC_ETH);
         esp_eth_ioctl(driver, ETH_CMD_S_MAC_ADDR, ourMac);
         makeNetif(false);
     }
-    if (esp_eth_start(driver) != ESP_OK) {
-        ESP_LOGE(kTag, "Ethernet start failed");
+    const esp_err_t e = esp_eth_start(driver);
+    if (e != ESP_OK) {
         esp_eth_stop(driver);   // back to stopped, so the next try can start it
-        return false;
+        return notStarted("the W5500's driver did not start", e);
     }
     return true;
 }
@@ -561,15 +582,12 @@ bool startServer() {
     // with room to spare: a handler that does not fit is missing (logged).
     http.max_uri_handlers = 26;
     const esp_err_t e = httpd_start(&server, &http);
-    if (e != ESP_OK) {
-        ESP_LOGE(kTag, "web server did not start: %s", esp_err_to_name(e));
-        return false;
-    }
+    if (e != ESP_OK) return notStarted("the web server did not start", e);
     webhandler::add(server, "/status", HTTP_GET, statusPage);
     webhandler::add(server, "/log", HTTP_GET, logPage);
     webhandler::add(server, "/update", HTTP_GET, updatePage);
     webhandler::add(server, "/update", HTTP_POST, upload);
-    webui::begin(server);
+    webui::addHandlers(server);
     return true;
 }
 
@@ -581,35 +599,46 @@ void start() {
 }
 
 // A later try, in a task of its own: the watch task's stack is too small.
+// The watch task deletes it. A task that deletes itself keeps its stack until
+// the idle task runs, and that does not run while the timer scans (c5lt.h).
 void retryTask(void*) {
-    ESP_LOGW(kTag, "trying to start %s again", driverUp ? "the web server" : "Ethernet");
     start();
-    if (!startFailed) ESP_LOGW(kTag, "Ethernet and the web server are up");
-    retrying = false;
-    vTaskDelete(nullptr);
+    if (!startFailed) {
+        ESP_LOGW(kTag, "Ethernet and the web server are up after all");
+        toldWhy = nullptr;
+        driverLogs((esp_log_level_t)CONFIG_LOG_DEFAULT_LEVEL);
+    }
+    retried = true;
+    vTaskSuspend(nullptr);
 }
 
 // Not during a race: the W5500 shares its SPI bus with the LoRa radio.
 void retryStep(int64_t now) {
     static ethpower::Retry retry;
     static bool counted = false;   // the last failure, in retry
-    if (!startFailed || retrying) return;
+    if (retried) {
+        vTaskDelete(retrier);   // it does not run now, so its stack is given back here
+        retrier = nullptr;
+        retried = false;
+    }
+    if (!startFailed || retrier) return;
     if (!counted) {
         counted = true;
         retry.failed(now);
     }
     if (!retry.due(now) || timing::raceRunning()) return;
     counted = false;
-    retrying = true;
-    if (xTaskCreate(retryTask, "eth_start", 6144, nullptr, c5lt::kTaskPriority, nullptr) != pdPASS) {
-        ESP_LOGE(kTag, "no memory to start Ethernet again");
-        retrying = false;
+    driverLogs(ESP_LOG_NONE);
+    if (xTaskCreate(retryTask, "eth_start", 6144, nullptr, c5lt::kTaskPriority, &retrier) != pdPASS) {
+        retrier = nullptr;
+        notStarted("no memory to start Ethernet again", ESP_ERR_NO_MEM);
     }
 }
 
 }  // namespace
 
 void begin() {
+    webui::begin();
     esp_netif_init();
     ntp::begin();
     esp_event_loop_create_default();

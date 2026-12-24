@@ -179,7 +179,8 @@ firmware from before starts normally.
 
 If Ethernet or the web server does not start, the timer tries again after
 10 seconds and then ever less often, at least every 10 minutes, but not during
-a race. On PoE the LEDs show no network meanwhile (below).
+a race. The log gives each reason once. Settings from the base station work all
+the same. On PoE the LEDs show no network meanwhile (below).
 
 ## LEDs
 

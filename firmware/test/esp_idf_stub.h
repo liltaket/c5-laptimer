@@ -41,7 +41,11 @@ inline void vTaskNotifyGiveFromISR(TaskHandle_t, BaseType_t*) {}
 inline uint32_t ulTaskNotifyTake(int, TickType_t) { return 0; }
 inline UBaseType_t uxTaskPriorityGet(TaskHandle_t) { return 1; }
 inline void vTaskPrioritySet(TaskHandle_t, UBaseType_t) {}
+#ifdef TEST_HAS_TASKS   // the test runs them itself (test_no_ethernet.cpp)
+int xTaskCreate(void (*)(void*), const char*, int, void*, int, TaskHandle_t*);
+#else
 inline int xTaskCreate(void (*)(void*), const char*, int, void*, int, TaskHandle_t*) { return pdPASS; }
+#endif
 void vTaskDelay(TickType_t ms);
 
 #define MALLOC_CAP_DMA 1

@@ -120,7 +120,10 @@ bool set(const Settings& s, bool persist);
 }  // namespace leds
 
 namespace webui {
-void begin(httpd_handle_t server);   // registers / and /api/...
+// Before any task that uses what follows, and whatever becomes of Ethernet:
+// settings also come over the gate link.
+void begin();
+void addHandlers(httpd_handle_t server);   // registers / and /api/...
 // Scan task only:
 void publish(const laprf::Core& core, const detect::Detector& detector, uint64_t nowUs);
 // True if it handed over a setting or command.
