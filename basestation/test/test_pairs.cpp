@@ -2462,8 +2462,10 @@ struct Course {
         }
         return false;
     }
+    std::function<void()> every;   // looked at each ms
     void step() {
         w.step();
+        if (every) every();
         for (size_t i = 0; i < timers.size(); ++i) {
             const base::Link* l = link(i);
             Made& m = made[i];
@@ -3295,7 +3297,7 @@ static void besideAnotherSet() {
         std::vector<uint32_t> waits;
         uint32_t gone = 0, late = 0;   // the longest that a link was down, and that a pass was not here
         for (int k = 0; k < 6; ++k) {
-            uint32_t upMs[3] = {};
+            uint32_t upMs[2][3] = {};
             Course c(std::vector<uint8_t>(3, 2), loss);
             std::vector<std::unique_ptr<Timer>> theirs;
             Set& other = c.w.add();
@@ -3312,6 +3314,18 @@ static void besideAnotherSet() {
             c.allUp(90000);
             c.fly(60000, 5000);
             c.off(0), theirs[0]->deafUntil = UINT32_MAX;
+            for (auto& set : upMs)
+                for (uint32_t& ms : set) ms = c.w.now;
+            const auto silence = [&](unsigned set, unsigned i, bool up) {
+                if (up) upMs[set][i] = c.w.now;
+                gone = std::max(gone, c.w.now - upMs[set][i]);
+            };
+            c.every = [&] {
+                for (unsigned i = 1; i < 3; ++i) {
+                    const base::Link* l = other.crew->of(77 + i);
+                    silence(0, i, c.up(i)), silence(1, i, l && l->linkUp(c.w.now));
+                }
+            };
             c.fly(20000, 5000);
             c.waits.clear();
             for (const uint32_t from = c.w.now; c.w.now - from < 200000;) {
@@ -3322,8 +3336,6 @@ static void besideAnotherSet() {
                     if (c.w.now % 100) continue;
                     const base::Link* l = other.crew->of(77 + i);
                     down += !c.up(i) + !(l && l->linkUp(c.w.now)), n += 2;
-                    if (c.up(i) || !upMs[i]) upMs[i] = c.w.now;
-                    gone = std::max(gone, c.w.now - upMs[i]);
                 }
             }
             for (const auto& m : c.made)
@@ -3333,11 +3345,11 @@ static void besideAnotherSet() {
         std::sort(waits.begin(), waits.end());
         const double half = waits.empty() ? 99 : waits[waits.size() / 2] / 1000.;
         const std::string at = "beside another set, both with the timer in use off, " + std::to_string(loss) + " % lost: ";
-        figure((at + "a link is down, % of the time").c_str(), 100 * down / n);
-        figure((at + "the longest it is, s").c_str(), gone / 1000.);
+        figure((at + "a link of either set is down, % of the time").c_str(), 100 * down / n);
+        figure((at + "the longest it is, from the moment they are switched off, s").c_str(), gone / 1000.);
         figure((at + "half of the passes are here after, s").c_str(), half);
         figure((at + "95 % are, s").c_str(), waits.empty() ? 99 : waits[waits.size() * 95 / 100] / 1000.);
-        figure((at + "the last one is, s").c_str(), std::max(late, waits.empty() ? 0 : waits.back()) / 1000.);
+        figure((at + "the slowest takes at least, s").c_str(), std::max(late, waits.empty() ? 0 : waits.back()) / 1000.);
         printf("  beside another set, both with the timer in use off, %u %% lost: a link is down %.1f %% of the time, a pass is here after %.2f s\n", loss, 100 * down / n, half);
         CHECK(down / n < (loss ? .15 : .08) && half < (loss ? 2.5 : 1.7));
     }
@@ -3355,13 +3367,16 @@ static void fasterTogether() {
         c.made[0].passes[from] = from;
         while (!near(c) && c.w.now - from < ms) c.step();
         for (uint32_t i = 0; i < 300; ++i) c.step();
-        if (overSets) {   // the time until all are there, or the base station has gone back
-            const auto all = [&] { return std::all_of(c.timers.begin(), c.timers.end(), [](const auto& t) { return t->deafUntil == UINT32_MAX || t->speed.sf == air::kNear.sf; }); };
-            const uint32_t at = c.w.now;
-            while (near(c) && !all() && c.w.now - at < 60000) c.step();
-            figure("to the faster speed: a timer is there later than the base station by, s (at most 0.3 is not told apart)", (c.w.now - at + 300) / 1000.);
-        }
+        const uint32_t at = c.w.now;
+        const bool there = near(c);
         for (const auto& t : c.timers) CHECK(t->deafUntil == UINT32_MAX || t->speed.sf == air::kNear.sf);
+        if (overSets) {
+            const auto all = [&] { return std::all_of(c.timers.begin(), c.timers.end(), [](const auto& t) { return t->deafUntil == UINT32_MAX || t->speed.sf == air::kNear.sf; }); };
+            while (near(c) && !all() && c.w.now - at < 60000) c.step();
+            const bool together = there && near(c) && all();
+            figure("each change to the faster speed: 1 when it was given up, or never came", !together);
+            if (together) figure("each change to the faster speed: the last timer is there after the base station by, s (0.3: or less)", (c.w.now - at + 300) / 1000.);
+        }
         return near(c);
     };
     const auto back = [&](Course& c, uint32_t ms) {
