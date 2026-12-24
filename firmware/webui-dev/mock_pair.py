@@ -53,6 +53,8 @@ class Dongle:
             self.timers = {
                 "borrowed": [borrowed], "again": [timer(self.MINE, kept=True), borrowed], "lent": [timer(self.MINE, to="Alex", kept=True)], "lentround": [timer(self.MINE, to="Alex", round=True, kept=True)],
                 "many": [timer(self.MINE, name="Start gate", kept=True), borrowed, timer("5D5D5D5D", name="Back field", to="Ann", kept=True)],
+                "two": [timer(self.MINE, name="Start gate", kept=True), timer("5D5D5D5D", name="Back field", kept=True)],
+                "four": [timer(self.MINE, name="Start gate", kept=True), timer("5D5D5D5D", name="Back field", kept=True), timer("77E0A102", "Kalle", True, name="Long straight"), timer("0C0C0C0C", name="Hairpin", kept=True)],
                 "full": [timer(self.MINE, name="Start gate", kept=True)] + [timer(f"0000000{i}", name=f"Gate {i}", kept=True) for i in range(2, 9)],
             }.get(name, [timer(self.MINE, kept=name != "fresh")])
             self.use = self.timers[0]["id"]
