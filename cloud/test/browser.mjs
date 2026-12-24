@@ -91,7 +91,10 @@ await Promise.all([
     await until("the old one stops", async () => (await fetch(`${site}/api/history/${first.id}/look`, {method: "POST", body: JSON.stringify({key: first.key})})).status === 403);
     // A friend's dongle in the first computer: nobody is kept there before somebody is chosen, and no track is brought along.
     const friends = await fetch(`${site}/api/history`, {method: "POST", body: JSON.stringify({v: 1})}).then(r => r.json()), ours = await dongle(), plug = d => fetch(`${home}/dongle`, {method: "POST", body: JSON.stringify(d)});
-    await plug({id: friends.id, key: friends.key}); await pilot.reload(); await pilot.click("#hst-b"); await until("another history", async () => /This dongle has a history/.test(await panel(pilot).textContent())); await h(pilot, "use").click();
+    await pilot.reload(); await until("the first computer has the new key", async () => pilot.evaluate(key => { const k = JSON.parse(localStorage.c5history); return k.key === key && k.step === "live"; }, ours.key), 30000);
+    for (let i; (i = errors.indexOf("pilot: Live link stopped: key")) >= 0;) errors.splice(i, 1);   // it may have sent with the old one in between, and is meant to say so
+    await plug({id: friends.id, key: friends.key}); await pilot.reload(); await pilot.click("#hst-b"); await until("another history", async () => /This dongle has a history/.test(await panel(pilot).textContent()));
+    await until("its own laps have gone up", () => pilot.evaluate(() => { const k = JSON.parse(localStorage.c5history); return !k.out && !Object.keys(k.put).length; }), 40000); await h(pilot, "use").click();   // before that it would not be let go of
     await until("nobody is chosen", async () => /Choose whose laps to keep/.test(await panel(pilot).textContent())); await pilot.waitForTimeout(6000);
     assert.deepEqual(await laps(friends), []); assert.equal(await pilot.locator('[data-h="who"][aria-pressed="true"]').count(), 0); assert.doesNotMatch(await panel(pilot).textContent(), /Backyard/);
     // The friend deletes it, with laps waiting here: a new one can be started, and its key takes the dead one's place on the dongle.
