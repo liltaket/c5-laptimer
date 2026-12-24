@@ -192,6 +192,7 @@ private:
     Screen screens_[kPilots];
     uint32_t run_ = 0, next_ = 1;
     uint16_t boot_ = 0;
+    uint16_t net_ = 0;   // the timer's (Link::net), 0: none yet
     bool haveLocal_ = false;
     int64_t localMs_ = 0;      // the time of day at localAtMs_
     uint32_t localAtMs_ = 0;

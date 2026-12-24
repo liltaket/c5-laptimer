@@ -5,7 +5,8 @@
 // own base station, and need to know nothing of it.
 //
 // The one in use is asked as if it were alone, with its commands, laps, update
-// and loans. The others are timers held here whose pair is on the same channel:
+// and loans. Another one of them in use: the two links change timers, and both
+// go on where they are. The others are timers held here whose pair is on the same channel:
 // there is one radio. They are not asked while it is on another one, or has
 // something else to do (follow: free). If more are held than there is room
 // for, one that does not answer gives its place to the next: at once if it has
@@ -38,12 +39,16 @@
 //         one is due.
 // A timer from before this, or a single one: always the usual speed.
 //
-// GET /api/timers: {"ok":true,"max":4,"near":false,"timers":[{"id":"1A2B3C4D","name":"Gate 2","use":false,
+// GET /api/timers: {"ok":true,"max":4,"near":false,"snr_floor":-15.0,"timers":[{"id":"1A2B3C4D","name":"Gate 2","use":false,
 //     "why":null or "channel" (its pair is on another one, see pairs.h) or "room" (kAtOnce are followed)
 //     or "memory" (too little is free here to follow one more),
-//     "up":true,"boot":7,"run":123,"next":12,"sent_to":81234 or null,"race":0}]}
-//   near: at the faster speed; next: the number its next pass gets here; sent_to: all its passes up to
-//   then, on its own clock, are here. boot to race only of those followed.
+//     "up":true,"boot":7,"run":123,"next":12,"sent_to":81234 or null,"race":0,"age":310,
+//     "battery":true,"bat_pct":81,"charge":"none","source":"battery","low":false,"turning_off":false,"resting":false,
+//     "to_timer":{"loss":0,"rssi":-60,"snr":9.5},"from_timer":{"loss":0,"rssi":-61,"snr":9.0}}]}
+//   near: at the faster speed; snr_floor: of the speed there is now; next: the number its next
+//   pass gets here; sent_to: all its passes up to then, on its own clock, are here. age: ms since its last
+//   answer. What follows is what it said last, as in /api/state, and stays when it is not up; null: not said.
+//   up and all after it only of those followed.
 // GET /api/state?timer=<id> and POST /api/cmd?timer=<id> are for that one, as
 // without it for the one in use.
 //
@@ -56,7 +61,7 @@
 
 namespace base {
 
-class Crew {
+class Crew : private Pairs::Others {
 public:
     static constexpr unsigned kAtOnce = 4;
     static constexpr uint32_t kTryMs = 20000;   // for a timer to answer before another one gets the place, when none does
@@ -80,7 +85,9 @@ public:
     static constexpr uint32_t kMemoryMs = 1000;       // looked at again
 
     // freeBytes: the memory that is free now, null: enough.
-    Crew(Link& use, Pairs& pairs, seal::Random random, size_t (*freeBytes)() = nullptr) : use_(use), pairs_(pairs), random_(random), freeBytes_(freeBytes) {}
+    Crew(Link& use, Pairs& pairs, seal::Random random, size_t (*freeBytes)() = nullptr) : use_(use), pairs_(pairs), random_(random), freeBytes_(freeBytes) { pairs.followedBy(this); }
+    ~Crew() { pairs_.followedBy(nullptr); }
+    Crew(const Crew&) = delete;
 
     // Often, before the polls and Pairs::khz(). free: the radio is for the links now.
     void follow(bool free, uint32_t nowMs);
@@ -90,9 +97,11 @@ public:
     }
     // The next poll to one of the others, or 0. After the one in use has been asked for its own.
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
-    // The modem's word on that.
+    // The modem's word on the last poll, whosever it was, the one in use included.
     void sendDone(bool ok, uint32_t nowMs) {
-        if (polled_ && polled_->link) polled_->link->sendDone(ok, nowMs);
+        each([&](Link& l) {
+            if (l.sending()) l.sendDone(ok, nowMs);
+        });
     }
     // True if it was for one of them.
     bool received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t nowMs);
@@ -133,7 +142,6 @@ private:
     bool short_ = false;        // of memory, as looked at last
     uint32_t shortMs_ = 0;
     Other others_[kOthers];
-    Other* polled_ = nullptr;
     unsigned next_ = 0;   // the place in Pairs looked at next
     uint32_t offMs_ = kBesideGapMs;   // from one poll to those that are off to the next
     bool free_ = false;
@@ -163,6 +171,7 @@ private:
     bool followed(unsigned place) const;
     bool sameNet(uint16_t net) const;
     void drop(Other& o);
+    bool change(unsigned place) override;
     bool fits(uint32_t nowMs);
     void take(Other& o, unsigned place, const Pairs::Timer& t, bool wasOff, uint32_t nowMs);
     bool givesPlace(const Other& o, uint32_t nowMs) const;

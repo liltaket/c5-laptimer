@@ -27,7 +27,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp common/crew.cpp
 # test_pairs: base stations with several timers each.
 course=(-I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp
        ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp
-       ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp common/course_board.cpp common/splits.cpp test/test_pairs.cpp)
+       ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp common/course_board.cpp common/splits.cpp common/goggles.cpp test/test_pairs.cpp)
 # run.sh sets [how many]: only what test_pairs measures, over so many sets of random numbers. 32 take four minutes, four at a time.
 if [[ ${1:-} == sets ]]; then
     "$CXX" -std=c++17 -O2 -Wall -Wextra -Werror -I common -I ../firmware/src "${course[@]}" -o "$out/test_pairs_sets"

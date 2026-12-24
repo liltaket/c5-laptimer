@@ -362,7 +362,10 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
   time. All go back to the usual speed when one loses its signal, when another
   set is heard, or when nobody flies. This part needs new firmware on the
   timers: with an older one among them all stay at the usual speed.
-- `/api/timers` lists them, with how much of each one's passes is here.
+- `/api/timers` lists them, with how much of each one's passes is here, its
+  battery, its signal and how old that is.
+- Taking another one of them in use loses none of the links: both go on where
+  they are.
 - `/api/state?timer=<id>` and `/api/cmd?timer=<id>` are for that one.
 - Each timer beside the one in use takes about 9 kB of memory. One more is not
   followed when less than 40,000 bytes would be left, and is told with

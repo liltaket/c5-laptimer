@@ -97,13 +97,13 @@ void begin(base::Link& l) {
     laprftcp::begin(kTcpPriority);
 }
 
-void loop(uint32_t nowMs) {
+void loop(uint32_t nowMs, bool other) {
     if (!link) return;
     uint64_t now = nowUs();
     laprftcp::drain(feed);
-    seats.run(*link, nowMs, coreSeat, setCore);
+    if (!other) seats.run(*link, nowMs, coreSeat, setCore);
     followClient(nowMs);
-    reportPasses(nowMs, now);
+    if (!other) reportPasses(nowMs, now);
     core.tick(now);
 }
 

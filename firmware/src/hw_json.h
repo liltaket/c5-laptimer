@@ -49,6 +49,8 @@ struct Power {
 // Power as one JSON object, the same in /api/hw, and in /api/state of the
 // timer and the base station. Returns its length, 0 if it does not fit.
 size_t formatPower(const Power& p, char* out, size_t cap);
+// Its battery part only, as members without the braces. p null: each is null.
+size_t formatBattery(const Power* p, char* out, size_t cap);
 
 // The satellite systems the GPS reports in view, in the order of
 // Gps::inViewBy and the JSON. GPS includes SBAS (both use its talker ID).

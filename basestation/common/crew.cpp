@@ -29,8 +29,22 @@ bool Crew::sameNet(uint16_t net) const {
 
 void Crew::drop(Other& o) {
     if (o.link) o.link->unpair();   // out of the ring
-    if (polled_ == &o) polled_ = nullptr;
     o = Other();
+}
+
+bool Crew::change(unsigned place) {
+    Pairs::Timer to, was;
+    if (!wanted(place, &to)) return false;
+    unsigned use = 0;
+    while (use < Pairs::kTimers && !(pairs_.timer(use, &was) && was.use)) ++use;
+    if (use == Pairs::kTimers || was.pair->net != use_.net()) return false;
+    for (Other& o : others_) {
+        if (!o.link || o.place != place || o.id != to.id || o.net != to.pair->net) continue;
+        use_.change(*o.link);
+        o.id = was.id, o.net = was.pair->net, o.place = use;
+        return true;
+    }
+    return false;
 }
 
 // One more link does. A place that only changes its timer takes no more than before.
@@ -260,7 +274,7 @@ size_t Crew::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     // Away from their channel nothing is asked, but an answer that does not come is given up.
     for (Other& o : others_)
         if (o.link && (pairs_.home() || o.link->awaiting()))
-            if (const size_t n = o.link->poll(nowMs, out, cap)) return polled_ = &o, n;
+            if (const size_t n = o.link->poll(nowMs, out, cap)) return n;
     return 0;
 }
 
@@ -309,7 +323,7 @@ int Crew::api(char* out, size_t cap, size_t* len, uint32_t nowMs) const {
         if (k < 0 || n + (size_t)k >= cap) full = true;
         else n += (size_t)k;
     };
-    add("{\"ok\":true,\"max\":%u,\"near\":%s,\"timers\":[", kAtOnce, nearMs_ ? "true" : "false");
+    add("{\"ok\":true,\"max\":%u,\"near\":%s,\"snr_floor\":%.1f,\"timers\":[", kAtOnce, nearMs_ ? "true" : "false", (double)air::snrLimitDb((up() ? air::kNear : air::kModulation).sf));
     const char* sep = "";
     Pairs::Timer t;
     for (unsigned k = 0; k < Pairs::kTimers; ++k) {
@@ -327,7 +341,9 @@ int Crew::api(char* out, size_t cap, size_t* len, uint32_t nowMs) const {
                 (unsigned long)link->passCount() + 1);
             if (link->sentUpTo(&ms)) add("%lu", (unsigned long)ms);
             else add("%s", "null");
-            add(",\"race\":%u", link->race());
+            add(",\"race\":%u,", link->race());
+            const size_t k = full ? 0 : link->brief(nowMs, out + n, cap - n);
+            full |= !k, n += k;
         }
         add("%s", "}");
     }

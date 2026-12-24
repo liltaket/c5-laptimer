@@ -21,6 +21,8 @@
 #include "../../firmware/test/fake_lap_flash.h"
 #include "../../firmware/src/mode_json.h"
 #include "gate_api.h"
+#include "goggles.h"
+#include "laprf_bridge.h"
 
 static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -144,6 +146,9 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     laps::Store* modes = nullptr;  // there too
     int modesAsked = 0;
     bool resting = false;
+    uint32_t behindMs = 0;         // its clock
+    int batPct = 0;                // 0: not known
+    uint8_t polls = 0;             // heard
     int notNow = 0;                // so many times it is busy there
     uint64_t utcMs = 0;            // of its GPS
     int told = 0;                  // the time, as in date
@@ -205,11 +210,13 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     }
     gate::State state() override {
         gate::State s;
-        s.nowMs = now;
+        s.nowMs = now - behindMs;
         s.pollSnrQ = (int8_t)(snr * 4);
         s.utcMs = utcMs;
         s.resting = resting;
         s.power.source = hw::Source::Battery;
+        if (batPct) s.power.batMv.set(3800), s.power.batPct.set(batPct), s.power.battery.set(true);
+        s.pollsHeard = ++polls;
         s.slotsCurrent = true;
         s.slots[2] = third;
         s.race = round();
@@ -313,7 +320,7 @@ struct World {
         uint32_t from, to, khz;
         uint8_t sf;
         int sender;   // set index, 100 + timer index, or -1
-        enum class Of : uint8_t { Link, Pairs, Crew } of = Of::Link;
+        enum class Of : uint8_t { Link, Pairs } of = Of::Link;
         bool spoiled = false;
     };
     std::vector<std::unique_ptr<Set>> sets;
@@ -384,8 +391,7 @@ struct World {
                 Set& s = *sets[p.sender];
                 s.sending = false;
                 if (p.of == Packet::Of::Pairs) s.pairs->sendDone(now);
-                else if (p.of == Packet::Of::Crew) s.crew->sendDone(true, now);
-                else s.link->sendDone(true, now);
+                else s.crew->sendDone(true, now);
             }
             if (p.spoiled || (drops && drops(p))) continue;
             for (size_t k = 0; k < sets.size(); ++k) {
@@ -418,7 +424,7 @@ struct World {
             size_t n = s.pairs->poll(now, out, sizeof out);
             Packet::Of of = Packet::Of::Pairs;
             if (!n && !s.pairs->active()) n = s.link->poll(now, out, sizeof out), of = Packet::Of::Link;
-            if (!n) n = s.crew->poll(now, out, sizeof out), of = Packet::Of::Crew;
+            if (!n) n = s.crew->poll(now, out, sizeof out), of = Packet::Of::Link;
             if (n) s.sending = true, send(Bytes(out, out + n), (int)k, s.khz, 0, of, s.speed.sf);
         }
         for (size_t k = 0; k < timers.size(); ++k)
@@ -2427,8 +2433,7 @@ struct Course {
     Set* s;
     struct Made {
         std::map<uint32_t, uint32_t> passes;   // not here yet: by their time
-        const base::Link* link = nullptr;
-        uint32_t run = 0, read = 0;
+        uint32_t run = 0, read = 0;   // the link may be another one: the numbers go on with the run
     };
     std::vector<Made> made;
     std::vector<uint32_t> waits;
@@ -2470,7 +2475,7 @@ struct Course {
             const base::Link* l = link(i);
             Made& m = made[i];
             if (!l) continue;
-            if (l != m.link || l->passRun() != m.run) m.link = l, m.run = l->passRun(), m.read = 0;
+            if (l->passRun() != m.run) m.run = l->passRun(), m.read = 0;
             for (; m.read < l->passCount(); ++m.read) {
                 const base::StoredPass* q = l->pass(m.read + 1);
                 const auto at = q ? m.passes.find(q->ms) : m.passes.end();
@@ -2524,6 +2529,204 @@ static void followed(unsigned loss, float snr) {
             uint32_t ms;
             CHECK(c.link(i)->sentUpTo(&ms) && c.w.now - ms < 12000);
         }
+    }
+}
+
+static std::string idText(uint32_t id) {
+    char s[9];
+    snprintf(s, sizeof s, "%08lX", (unsigned long)id);
+    return s;
+}
+
+static std::string between(const std::string& s, const char* from, const char* to) {
+    const size_t a = s.find(from);
+    if (a == std::string::npos) return "";
+    return s.substr(a, s.find(to, a) - a);
+}
+
+// The battery and the signal of each one: what it said last, how old that is
+// tells, and null before it has said anything.
+static void eachOnesLevels() {
+    Course c({1, 1, 1});
+    c.off(2);
+    c.timers[0]->batPct = 81, c.timers[1]->batPct = 37, c.timers[1]->resting = true;
+    CHECK(c.allUp(30000));
+    c.w.run(12000);
+    const auto entry = [&](size_t i) { return between(c.timersApi(), ("\"id\":\"" + idText(c.timers[i]->id)).c_str(), "}}") + "}}"; };
+    CHECK(has(c.timersApi(), "\"near\":false,\"snr_floor\":-15.0,\"timers\":["));
+    // As in its own state.
+    std::string pct[2];
+    for (size_t i = 0; i < 2; ++i) {
+        const std::string e = entry(i), state = c.w.api(*c.s, "GET", "timer=" + idText(c.timers[i]->id), 200, "/api/state");
+        pct[i] = between(e, "\"bat_pct\":", ",");
+        CHECK(pct[i].size() > 10 && !has(pct[i], "null") && has(state, pct[i].c_str()));
+        CHECK(has(e, "\"battery\":true,") && has(e, "\"source\":\"battery\",\"low\":false,\"turning_off\":false,"));
+        CHECK(has(e, i ? "\"resting\":true," : "\"resting\":false,"));
+        for (const char* way : {"\"to_timer\":{\"loss\":0,", "\"from_timer\":{\"loss\":0,"}) CHECK(has(e, way) && has(state, way));
+        CHECK(std::atoi(between(e, "\"age\":", ",").c_str() + 6) < 5000);
+    }
+    CHECK(pct[0] != pct[1]);
+    CHECK(has(entry(2), "\"up\":false") && has(entry(2), "\"age\":null,\"battery\":null,\"bat_pct\":null,\"charge\":null,\"source\":null,\"low\":null,\"turning_off\":null,"
+                                                     "\"resting\":null,\"to_timer\":{\"loss\":null,\"rssi\":null,\"snr\":null},\"from_timer\":{\"loss\":null,\"rssi\":null,\"snr\":null}}"));
+    // It goes: the last it said stays, and is older and older.
+    c.off(1);
+    c.w.run(60000);
+    const std::string e = entry(1);
+    CHECK(has(e, "\"up\":false") && has(e, pct[1].c_str()) && std::atoi(between(e, "\"age\":", ",").c_str() + 6) > 59000);
+}
+
+// Another of those followed is taken in use, at any moment and again and again,
+// while drones pass at all of them. Nobody loses the link by it, and every pass
+// is here once. silent: the last of them is off, and in use at times too. round:
+// one runs there, at one that is not in use until the end.
+static void changedOver(unsigned n, unsigned loss, float snr, bool silent, bool round) {
+    Course c(std::vector<uint8_t>(n, 2), loss, snr);
+    if (silent) c.off(n - 1);
+    CHECK(c.allUp(60000));
+    c.w.run(20000);   // the races are read
+    if (round) c.timers[n - 1]->inRound = true, c.w.run(6000);
+    c.waits.clear();
+    unsigned changes = 0, lost = 0, use = 0, near = 0;
+    std::vector<uint32_t> run(n), boots(n);
+    for (unsigned i = 0; i < n; ++i) run[i] = c.link(i)->passRun(), boots[i] = c.link(i)->boot();
+    const uint32_t end = c.w.now + 600000;
+    for (uint32_t next = c.w.now; c.w.now < end;) {
+        c.step();
+        near += c.s->crew->up();
+        for (unsigned i = 0; i < n; ++i) {
+            if (c.timers[i]->deafUntil <= c.w.now && rnd() % 5000 == 0) {
+                c.timers[i]->station->addPass(0, c.w.now, 900);
+                c.made[i].passes[c.w.now] = c.w.now;
+            }
+            if (silent && i == n - 1) continue;
+            CHECK(c.link(i) && c.link(i)->passRun() == run[i] && c.link(i)->boot() == boots[i]);
+            if (!c.link(i)->linkUp(c.w.now)) ++lost;
+        }
+        if (c.w.now < next) continue;
+        // Soon after the one before it too: its answer is on the air then.
+        next = c.w.now + (rnd() % 3 ? 1 + rnd() % 12000 : 1 + rnd() % 400);
+        const unsigned among = n - round;
+        use = (use + 1 + rnd() % (among - 1)) % among;
+        std::vector<bool> up(n);
+        for (unsigned i = 0; i < n; ++i) up[i] = c.up(i);
+        c.w.post(*c.s, "do=use&id=" + idText(c.timers[use]->id));
+        ++changes;
+        CHECK(c.s->pairs->inUse() == c.timers[use]->id && c.link(use) == c.s->link.get());
+        for (unsigned i = 0; i < n; ++i) CHECK(c.up(i) == up[i]);
+        const std::string state = c.w.api(*c.s, "GET", "since=0", 200, "/api/state");
+        CHECK(has(state, ("\"run\":" + std::to_string(c.link(use)->passRun())).c_str()));
+    }
+    for (const uint32_t to = c.w.now + 20000; c.w.now < to;) c.step();
+    if (round) {   // to it, and then no other before the round is over
+        c.w.post(*c.s, "do=use&id=" + idText(c.timers[n - 1]->id));
+        CHECK(c.up(n - 1) && c.s->link->race() == gate::kRaceRunning);
+        CHECK(has(c.w.api(*c.s, "POST", "do=use&id=" + idText(c.timers[0]->id), 400), "a race is running") && c.s->pairs->inUse() == c.timers[n - 1]->id);
+    }
+    CHECK(!c.missing() && !c.twice && changes > 80);
+    CHECK(loss ? lost < 6000 : !lost);
+    // What was sent before a change and said to be after it is counted once.
+    if (!loss && snr > 5)
+        for (unsigned i = 0; i < n - silent; ++i) CHECK(has(c.w.api(*c.s, "GET", "timer=" + idText(c.timers[i]->id), 200, "/api/state"), "\"to_timer\":{\"loss\":0,"));
+    printf("  %u timers, %2u %% lost%s%s: %3u changes of the one in use, %2.0f %% of the time at SF8, a pass is here after %.2f s, 95 %% after %.2f s, the last after %.1f s\n", n, loss,
+           silent ? ", one off" : "", round ? ", a round at one" : "", changes, near / 6000., c.at(.5), c.at(.95), c.at(1));
+}
+
+// What was asked of a timer goes to it, also if another one is in use before that.
+static void changedWhileAsked() {
+    Course c({1, 1});
+    CHECK(c.allUp(30000));
+    for (unsigned after = 0; after < 700; after += 23) {
+        const unsigned at = (after / 23) % 2;
+        const int had = c.timers[at]->done[5658 >> 8];
+        c.w.api(*c.s, "POST", "timer=" + idText(c.timers[at]->id) + "&cmd=slot&seat=1&on=1&mhz=5658&t=" + std::to_string(900 + after), 200, "/api/cmd");
+        c.w.run(after);
+        c.w.post(*c.s, "do=use&id=" + idText(c.timers[c.s->pairs->inUse() == c.timers[0]->id]->id));
+        c.w.run(5000);
+        CHECK(!c.link(at)->failedCommands() && !c.link(at)->waits(gate::kCmdSetSlot) && c.timers[at]->done[5658 >> 8] == had + 1);
+    }
+}
+
+// Who takes the laps from the link of the one in use: LiveTime and the
+// goggles. Both timers have started as often, so their starts and the passes'
+// numbers are the same, and the second one's clock is behind.
+static void changedFor() {
+    Course c({1, 1});
+    c.timers[1]->boot = (uint16_t)(c.timers[0]->boot - 1);
+    c.w.now += 100000;
+    c.timers[1]->start(c.w.now);
+    c.timers[1]->behindMs = 90000;
+    c.timers[0]->third.on = true, c.timers[0]->third.mhz = 5658, c.timers[0]->third.threshold = 900;
+    c.timers[1]->third = c.timers[0]->third, c.timers[1]->third.mhz = 5880;
+    CHECK(c.allUp(30000));
+    c.w.run(15000);
+    CHECK(c.link(0)->boot() == c.link(1)->boot());
+    bridge::PassFeed feed;
+    bridge::SeatSync sync;
+    goggles::Goggles g;
+    std::map<uint32_t, unsigned> fed[2];   // by when it was made
+    std::map<uint32_t, unsigned> flown[2];  // while in use, or not: 1, 0
+    bridge::Seat client[gate::kSeats];
+    std::string text;
+    uint32_t round = 0;
+    const auto fly = [&](size_t i, bool counts) {
+        c.timers[i]->station->addPass((uint8_t)(i + 1), c.w.now - c.timers[i]->behindMs, 900);
+        flown[i][c.w.now] = counts;
+    };
+    const auto run = [&](uint32_t ms) {
+        for (const uint32_t end = c.w.now + ms; c.w.now < end;) {
+            c.w.step();
+            base::Link& l = *c.s->link;
+            sync.run(l, c.w.now, [&](unsigned i) { return client[i]; }, [&](unsigned i, const gate::Slot& q) { client[i] = {q.on, q.mhz, q.threshold, -1}; });
+            feed.feed(l, c.w.now, true, [&](uint8_t seat, uint32_t age, uint16_t) { return ++fed[seat - 1][c.w.now - age], true; });
+            g.follow(l, c.w.now);
+            goggles::Uid to;
+            uint8_t p[goggles::kMaxFrame];
+            size_t n;
+            if (c.w.now % 100 == 0)
+                for (++round; g.next(c.w.now, round, &to, p, &n);) text.append((const char*)p, n);
+        }
+    };
+    char out[2048];
+    size_t len;
+    bool save;
+    run(1000);
+    for (const char* form : {"pilot=anna&uid=2,0,0,0,0,1", "pilot=bo&uid=3,0,0,0,0,2", "seats=,anna,bo,,,,,", "min_lap=4000&max_lap=60000"})
+        CHECK(g.api("POST", form, *c.s->link, c.w.now, nullptr, goggles::Radio{}, &save, out, sizeof out, &len) == 200);
+    feed.connected(c.w.now);
+    CHECK(client[2].mhz == 5658);
+    size_t use = 0;
+    for (int i = 0; i < 6; ++i) {
+        for (int k = 0; k < 4; ++k) {
+            fly(use, true);
+            if (k < 2 * (i % 3)) fly(1 - use, false);   // more than at the one in use, or fewer
+            run(5000 + (uint32_t)i * 10);
+        }
+        // The one in use has shown its laps, of 5 s, and nobody at the other one.
+        CHECK(has(text, i ? "5.0" : "5.00") && client[2].mhz == (use ? 5880 : 5658));
+        use = 1 - use;
+        c.w.post(*c.s, "do=use&id=" + idText(c.timers[use]->id));
+        text.clear();
+        run(1000);
+        CHECK(client[2].mhz == (use ? 5880 : 5658));
+    }
+    CHECK(!sync.toTimer());
+    // A seat LiveTime has just changed was meant for the one before.
+    c.timers[0]->done.clear(), c.timers[1]->done.clear();
+    client[2].mhz = 5732;
+    run(5);
+    c.w.post(*c.s, "do=use&id=" + idText(c.timers[1 - use]->id));
+    run(9000);
+    CHECK(sync.toTimer() == 1 && c.timers[use]->done[5732 >> 8] == 1 && c.timers[1 - use]->done.empty() && client[2].mhz == (use ? 5658 : 5880));
+    for (size_t i = 0; i < 2; ++i) {
+        size_t want = 0;
+        for (const auto& f : flown[i]) want += f.second;
+        size_t good = 0;
+        for (const auto& f : fed[i]) {
+            const auto at = std::find_if(flown[i].begin(), flown[i].end(), [&](const auto& x) { return x.first + 60 > f.first && x.first < f.first + 60; });
+            good += at != flown[i].end() && at->second && f.second == 1;
+        }
+        CHECK(want == 12 && good == want && fed[i].size() == want);
+        if (good != want || fed[i].size() != want) printf("  timer %zu: %zu made while in use, %zu told once, %zu told\n", i, want, good, fed[i].size());
     }
 }
 
@@ -3586,6 +3789,18 @@ int main(int argc, char** argv) {
     followed(10, -2);
     followed(10, 9);
     whichFollowed();
+    eachOnesLevels();
+    changedOver(2, 0, 9, false, false);
+    changedOver(2, 10, 9, false, false);
+    changedOver(4, 0, 9, false, false);
+    changedOver(4, 10, 9, false, false);
+    changedOver(4, 0, -2, false, false);
+    changedOver(2, 0, 9, true, false);
+    changedOver(4, 0, 9, true, false);
+    changedOver(4, 10, 9, true, false);
+    changedOver(4, 0, 9, false, true);
+    changedWhileAsked();
+    changedFor();
     moved(0);
     moved(10);
     moveLost();
