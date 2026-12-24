@@ -1329,7 +1329,7 @@ function savePrefs() {
 const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "speed", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
 const isMine = k => /^(p\/|seat\/|round\/|call\/(name|time|diff|best|speed|chime)$|(flew|heats|next|session|raced|lap|race|sim|expert|mph)$)/.test(k);
 let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key: the text as this page would write it}} as last read or written
-let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
+let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptRest = 0, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptRest: performance.now() until which that waits; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
 // Whether the list here is the one the dongle has now, or there is none. Nothing that the page does by itself is worked out
 // before: a phone that was away for hours would judge its old copy, and send what came of it as a change.
 const listRead = () => keptTag == null || kept?.tag === keptTag && Date.now() - keptAt < 5000;
@@ -1387,7 +1387,7 @@ async function syncKept(tag, at) {   // at: when that was asked, for a phone can
   if (tag !== undefined) keptTag = tag, keptAt = at;
   if (keptBusy) return void (keptAgain = true);
   if (keptTag == null || !st?.slots || !prefs.heats || prefs.names || prefs.seatProfiles) return;   // no dongle's list, or prefs is not ready
-  if (tag !== undefined && kept?.tag === tag && !keptLate) return;
+  if (tag !== undefined && kept?.tag === tag && (!keptLate || performance.now() < keptRest)) return;
   keptBusy = true;
   try { do { keptAgain = false; if (kept?.tag !== keptTag) await readKept(); await sendKept(); } while (keptAgain && keptTag != null); }
   catch (e) { console.warn(e); keptLate = true; }   // again with the next answer
@@ -1465,7 +1465,7 @@ async function sendKept() {
     if (r.status === 413 && keptTrim(now)) continue;
     if (r.status === 409 && j.tag) { keptTag = j.tag; keptAgain = true; return; }   // somebody else wrote since it was read: read again, and what still differs is sent
     if (r.status === 409) { kept.tag = null; keptTag = ""; keptAgain = true; return; }
-    if (!r.ok) { const again = body === keptNo.body; keptNo = {body, tag: kept.tag}; if (!again) toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
+    if (!r.ok) { const again = body === keptNo.body, later = r.status === 503; keptNo = {body, tag: later ? null : kept.tag}; if (later) keptLate = true, keptRest = performance.now() + 3000;   /* no memory just now */ if (!again) toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
     keptNo = {};
     for (const k of keys) if (now[k] === undefined) { delete kept.as[k]; delete kept.items[k]; } else { kept.as[k] = now[k]; kept.items[k] = [j.rev, now[k]]; }
     if (j.was === kept.tag) { kept.tag = keptTag = j.tag; kept.rev = j.rev; } else { keptTag = j.tag; keptAgain = true; }   // else somebody else wrote in between, or the dongle has been off

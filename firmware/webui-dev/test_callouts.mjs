@@ -2069,6 +2069,12 @@ const TESTS = {
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
     await t.js(`{ const f = fetch; let n = 0; window.fetch = (u, o) => /api.kept/.test(u) && o?.method === "POST" && !n++ ? Promise.reject(Error("gone")) : f(u, o); addPerson("Anna"); }`); await until("Anna", async () => /Anna/.test(await text()), 5000);
   },
+  async "kept: a change that the dongle has no memory for just now is told once and sent again by itself"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-24", {mock, path: "?mode=practice&quiet"}), text = () => fetch(`${at}/api/kept`).then(r => r.text()); await until("read", () => t.js("!!kept && listRead() && !keptBusy"));
+    await t.js(`{ window.POSTS = []; window.TOLD = []; const f = fetch, say = toast; toast = (m, ...a) => { TOLD.push(m); return say(m, ...a); }; window.fetch = (u, o) => { if (!/api.kept/.test(u) || o?.method !== "POST") return f(u, o); POSTS.push(performance.now()); return POSTS.length > 2 ? f(u, o) : Promise.resolve(new Response('{"ok":false,"error":"no memory"}', {status: 503})); }; addPerson("Anna"); }`);
+    await until("Anna", async () => /Anna/.test(await text()), 12000); const posts = await t.js("POSTS"), gaps = posts.slice(1).map((x, i) => x - posts[i]);
+    if (posts.length !== 3 || gaps.some(g => g < 2900 || g > 4500)) throw Error(`Sent again after ${gaps.map(Math.round)} ms`); same("told once", await t.js("TOLD"), ["The dongle did not take the change: no memory."]); await sleep(600); same("and it is over", [await t.js("POSTS.length"), await t.js("keptLate"), t.errors], [3, false, []]);
+  },
   async "kept: a dongle erased between a read and a write is read before it is written to"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-10", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
