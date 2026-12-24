@@ -2350,10 +2350,11 @@ let ac;
 function unlockAudio() {
   try { if (audio().state !== "running") ac.resume().catch(() => {}); } catch (e) {}
 }
-function tone(f, ms, vol = .08, delayMs = 0) {
+async function tone(f, ms, vol = .08, delayMs = 0) {
   if (elsewhere()) return;   // another tab makes the sound
   try {
-    unlockAudio();
+    unlockAudio();   // now, while a tap still counts
+    if (chan) await caughtUp(); if (elsewhere()) return;
     const t0 = ac.currentTime + delayMs / 1000, end = t0 + ms / 1000;
     const o = ac.createOscillator(), g = ac.createGain();
     o.frequency.value = f;
@@ -4224,6 +4225,9 @@ if (chan) {
   addEventListener("pageshow", () => settleSpeech());
   document.addEventListener("visibilitychange", () => { if (!document.hidden) settleSpeech(); });
 }
+// A tab that stood still for longer than ANSWER_MS wakes up as the one that speaks, though another has taken over and said it.
+// That waits to be read: one turn of the loop lets it in, and costs far less than a millisecond. Not a timer, which a hidden tab gets once a second.
+const caughtUp = () => new Promise(resolve => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); resolve(); }; c.port2.postMessage(0); });
 // Ask who speaks; when nobody answers, this tab does.
 function settleSpeech() {
   return settling ??= (async () => {
@@ -4237,6 +4241,7 @@ function settleSpeech() {
 // True when this tab says the callout; the others are told, so that none says it after taking over.
 async function myTurn(key) {
   if (!chan) return true;
+  if (speaker?.id === TAB) await caughtUp();
   if (speaker?.id !== TAB) await settleSpeech();
   if (elsewhere() || performance.now() - saidElsewhere.get(key) < SAID_MS) return false;
   chan.postMessage({said: key}); return true;

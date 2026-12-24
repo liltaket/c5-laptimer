@@ -381,19 +381,25 @@ const TESTS = {
   async "another tab takes over when the one that speaks is closed, or stops answering"() {
     const [a, b, c] = [await open("close"), await open("close"), await open("close")], n = async t => said(await t.heard()).length;
     for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
-    const all = async (key, tabs, speaks) => {   // at once: on a busy computer a tab can stand still for longer than the others wait for its answer
-      for (let k = 0; k < 10; k++) {
-        const at = await Promise.all(tabs.map(t => t.js(`(async () => { const at = Date.now(); await callout({...${lap}, key: "${key}${k}"}); return at; })()`))); if (Math.max(...at) - Math.min(...at) < 200) return;
-        await sleep(500); if (speaks) await speaks.tap(); for (const t of tabs) await t.clear();
-      }
-      throw new Error("The tabs were never called at once");
-    };
-    await all("one", [a, b, c], c); same("all open", [await n(a), await n(b), await n(c)], [0, 0, 1]);
+    const all = async (key, tabs) => { const at = await Promise.all(tabs.map(t => t.js(`(async () => { const at = Date.now(); await callout({...${lap}, key: "${key}"}); return at; })()`))); return Math.max(...at) - Math.min(...at); };
+    const apart = await all("one", [a, b, c]); same("all open: said once", await n(a) + await n(b) + await n(c), 1); if (apart < 200) same("by the one tapped last", await n(c), 1);   // on a busy computer it can stand still, and another takes over
+    for (const ms of [400, 2000]) {
+      await c.tap(); for (const t of [a, b, c]) await t.clear(); await c.js(`{ window.beeps = 0; audio().createOscillator = () => { beeps++; return AudioContext.prototype.createOscillator.call(ac); }; tone(880, 20); }`); await sleep(50); same("a tone in its turn", await c.js("beeps"), 1);
+      c.js(`{ const t = Date.now(); while (Date.now() - t < ${ms}); }`); c.js("tone(880, 20)"); await all(`still${ms}`, [a, b, c]); same(`it stood still for ${ms} ms: once, by another`, [await n(a) + await n(b), await n(c), await c.js("beeps")], [1, 0, 1]);
+    }
+    await c.tap(); for (const t of [a, b, c]) await t.clear();
     await c.close(); await sleep(600);
     await all("two", [a, b]); same("one closed", await n(a) + await n(b), 1);
     const [dead, left] = await n(a) ? [a, b] : [b, a];
     await dead.js("chan.onmessage = null"); await left.js(`callout({...${lap}, key: "three"})`);
     same("no answer", await n(left), 1);
+  },
+  async "one tab has the word, also when the one that had it stood still"() {
+    const tabs = [await open("word"), await open("word"), await open("word")], c = tabs[2];
+    for (const [k, ms] of [0, 260, 400, 400, 400, 2000].entries()) {
+      await c.js("claimSpeech()"); await until("known to all", async () => (await Promise.all(tabs.map(t => t.js("speaker?.id")))).every((x, _, all) => x && x === all[2]));
+      if (ms) c.js(`{ const t = Date.now(); while (Date.now() - t < ${ms}); }`); same(`${ms} ms`, (await Promise.all(tabs.map(t => t.js(`myTurn("k${k}")`)))).filter(Boolean).length, 1);
+    }
   },
   async "a pass said just before another tab was tapped is not said there"() {
     const a = await open("moved"), b = await open("moved");
