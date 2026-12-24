@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds and runs the PC tests of the base station: its link logic against
 # the timer's own gate link code, paired and not, and many of them on one
-# channel, the modem's UART frames, its own update, lap times for goggles,
+# channel, a scoring program with everything on the way going wrong, the modem's UART frames, its own update, lap times for goggles,
 # splits and speeds on a course, the web server's silent connections and its
 # held answers, how a stuck USB endpoint looks, and the simulator receiver:
 # its radio protocol against the vectors in elrs_vectors/, its clock, the game
@@ -37,6 +37,9 @@ fi
 "$CXX" "${flags[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_base_link.cpp -o "$out/test_base_link"
+"$CXX" "${flags[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
+    ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
+    ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_rough_bridge.cpp -o "$out/test_rough_bridge"
 "$CXX" "${flags[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_paired_link.cpp -o "$out/test_paired_link"
@@ -79,6 +82,7 @@ fi
     common/elrs_air.cpp common/elrs_follow.cpp ../firmware/src/lora_air.cpp test/test_receiver.cpp -o "$out/test_receiver"
 "$out/test_modem_frame"
 "$out/test_base_link"
+"$out/test_rough_bridge"
 "$out/test_paired_link"
 "$out/test_shared_air"
 "$out/test_pairs"

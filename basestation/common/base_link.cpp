@@ -790,7 +790,9 @@ bool Link::busyItself(uint32_t nowMs) const {
 void Link::storePasses(const gate::Reply& r) {
     for (unsigned i = 0; i < r.count; ++i) {
         const uint16_t ahead = (uint16_t)(r.passes[i].id - lastId_);
-        if (haveIds_ && (int16_t)ahead <= 0) continue;   // already held
+        // Already held: the timer keeps only so many to send again. Any other
+        // number is a new one, however many it made while we were away.
+        if (haveIds_ && (uint16_t)-ahead < gate::Station::kKept) continue;
         // A reply starts at the oldest pass not confirmed, so a gap in it is
         // passes the timer dropped while we were away. Not before the first
         // pass from a timer that ran before this base station started: an
@@ -912,6 +914,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         // its last command number tells where ours go on. A start with a last
         // moment on the old clock is not for this one.
         passesFrom1_ = boot_ != 0;
+        bootBefore_ = haveOffset_ ? boot_ : 0;
+        offsetBefore_ = offset_;
         boot_ = r.boot;
         bootAtMs_ = nowMs;
         forgetStart();
@@ -1107,6 +1111,12 @@ bool Link::toLocalMs(uint32_t timerMs, uint32_t* localMs) const {
     if (!haveOffset_) return false;
     *localMs = timerMs + offset_;
     return true;
+}
+
+bool Link::toLocalMs(const StoredPass& p, uint32_t* localMs) const {
+    if (p.boot == boot_) return toLocalMs(p.ms, localMs);
+    *localMs = p.ms + offsetBefore_;
+    return p.boot == bootBefore_;
 }
 
 bool Link::askNear(uint32_t fromMs, uint16_t holdMs, uint32_t nowMs) {

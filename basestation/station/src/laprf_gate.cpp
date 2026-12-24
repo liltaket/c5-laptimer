@@ -8,11 +8,14 @@
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "laprf_bridge.h"
+#include "../../../firmware/src/laprf_outbox.h"
 #include "../../../firmware/src/laprf_tcp.h"
 #include "../../../firmware/src/laprf_usb.h"
 
 namespace laprfGate {
 namespace {
+
+static_assert(laprftcp::Outbox::kPassingKeepUs >= bridge::kMissedMs * 1000ull, "a client that comes back also gets those already in the queue");
 
 constexpr int kTcpPriority = 2;              // above loop() (1): it only moves bytes
 
@@ -77,10 +80,10 @@ void followClient(uint32_t nowMs) {
 void reportPasses(uint32_t nowMs, uint64_t now) {
     passes.feed(*link, nowMs, core.timeSet(), [now](uint8_t seat, uint32_t ageMs, uint16_t peak) {
         if (laprftcp::passingsWaiting() >= bridge::kPassingsAhead) return false;
-        if (core.reportPass(seat, now - (uint64_t)ageMs * 1000, peak)) ++reported;
+        if (core.reportPass(seat, now - (uint64_t)ageMs * 1000, peak)) ++reported, passes.queued();
         return true;
     });
-    kept.mark = passes.mark();
+    kept.mark = passes.mark(laprftcp::passingsWaiting());
 }
 
 }  // namespace
@@ -109,9 +112,10 @@ void loop(uint32_t nowMs, bool other) {
 
 size_t describe(char* out, size_t cap) {
     int n = snprintf(out, cap,
-                     "{\"passes\":%lu,\"skipped\":%lu,\"seats_to_timer\":%lu,\"seats_from_timer\":%lu,"
+                     "{\"passes\":%lu,\"skipped\":%lu,\"lost\":%lu,\"seats_to_timer\":%lu,\"seats_from_timer\":%lu,"
                      "\"seats_undone\":%lu}",
-                     (unsigned long)reported, (unsigned long)passes.skipped(), (unsigned long)seats.toTimer(),
+                     (unsigned long)reported, (unsigned long)passes.skipped(),
+                     (unsigned long)(passes.lost() + laprftcp::passingsExpired()), (unsigned long)seats.toTimer(),
                      (unsigned long)seats.fromTimer(), (unsigned long)seats.undone());
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }

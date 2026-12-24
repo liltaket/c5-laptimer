@@ -249,7 +249,7 @@ void expiryTests() {
     r.box.close();
     passAt(r.core, 1000000);    // passing 1
     passAt(r.core, 20000000);   // passing 2
-    // 31 s after passing 1 only passing 2 is still worth sending.
+    // Just too long after passing 1: only passing 2 is still worth sending.
     r.box.expire(1040000 + Outbox::kPassingKeepUs + 1);
     CHECK(r.box.stats().expired == 1 && r.box.stats().pending == 1);
     Socket b;

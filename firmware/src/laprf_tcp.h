@@ -23,5 +23,6 @@ uint32_t connectionCount();
 // is for Outbox::kPassings: one more drops a connected client, or with none
 // connected the oldest passing. Any task.
 unsigned passingsWaiting();
+uint32_t passingsExpired();   // given up: no client took them in time, or too many waited
 size_t describe(char* out, size_t cap);
 }  // namespace laprftcp
