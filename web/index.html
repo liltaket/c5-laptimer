@@ -1799,7 +1799,8 @@ function heardNow(i) {
   return !!h && (h.since > from || lastPass(i)?.ms > from) || !!flown().get(`s${i}`)?.some(x => x.lap);
 }
 // The passes a strong drone set off beside its own channel, on seats without a name: nearly all of a seat's come at the
-// moment of somebody else's. Those while somebody was heard there are real.
+// moment of somebody else's, within 0.7 s: each seat finds the middle of a broad pass by itself. Those while somebody was
+// heard there are real.
 let came = [];   // who this page has heard: {boot, seat, since, to}, in the timer's ms
 function noteAir() {
   if (!listens()) return;
@@ -1812,7 +1813,7 @@ function strays(rounds) {
   const all = passesFrom(sessionFrom()).sort((a, b) => a.ms - b.ms), who = x => flownBy(x, rounds), seats = Array.from({length: 8}, () => []);
   all.forEach((x, k) => { if (!came.some(c => c.boot === x.boot && c.seat === x.seat && x.ms >= c.since - 2000 && x.ms <= Math.max(c.to, airOf(x.seat)?.since === c.since ? Infinity : 0)) && !who(x)) seats[x.seat].push(k); });
   const beside = k => { const x = all[k], other = o => o.seat !== x.seat && (airOf(o.seat) || who(o) || x.peak && o.peak > x.peak);
-    for (const d of [-1, 1]) for (let j = k + d; all[j] && Math.abs(all[j].ms - x.ms) < 500; j += d) if (other(all[j])) return true;
+    for (const d of [-1, 1]) for (let j = k + d; all[j] && Math.abs(all[j].ms - x.ms) < 700; j += d) if (other(all[j])) return true;
     return false; };
   for (const own of seats) if (own.filter(beside).length * 3 >= own.length * 2) for (const k of own) out.add(all[k]);
   return out;

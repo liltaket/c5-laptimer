@@ -1807,7 +1807,7 @@ const TESTS = {
   async "people: a strong drone does not put somebody on the channels beside its own"() {
     const t = await people("beside", "?mode=practice&quiet"), hear = (...list) => t.js(`{ const now = Math.round(timerNow()); st.air.heard = ${JSON.stringify(list)}.map(([mhz, came, ago = 0]) => ({mhz, db: 40, ago, since: now - came, also: []})); 0 }`);
     const rows = () => t.js("practiceView().rows.map(r => [r.p.name, r.n]).sort()"), asked = seat => t.js(`{ const e = document.createElement("div"); e.innerHTML = askNames({seat: ${seat}}); [...e.querySelectorAll("[data-pick]")].map(x => x.textContent).join() }`);
-    await hear([5658, 60000]); await t.fly(0, [50000, 40000, 30000]); await t.fly(1, [49900, 40080, 29950]); same("only the one that is heard", await rows(), [["R1", 2]]);
+    await hear([5658, 60000]); await t.fly(0, [50000, 40000, 30000]); await t.fly(1, [49400, 40600, 29950]); same("only the one that is heard", await rows(), [["R1", 2]]);
     await t.fly(2, [5000]); same("nor for a pass alone", await rows(), [["R1", 2]]);
     await hear([5658, 60000], [5695, 26000]); await t.fly(1, [24000, 12000]); same("one who comes there has the laps since then", await rows(), [["R1", 2], ["R2", 1]]);
     await hear([5658, 60000]); same("gone, and the laps stay", await rows(), [["R1", 2], ["R2", 1]]);
