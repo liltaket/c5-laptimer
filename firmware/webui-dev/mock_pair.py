@@ -30,7 +30,7 @@ class Dongle:
         self.ota = self.waits = None           # mock_server.py gives it the update
         self.aside, self.aside_s = None, 300   # {id, until, sent}: the timer in use waits, so that the older one can be heard and updated
         self.no_age = False    # firmware that does not say how long the timer has shown its row
-        self.find_s, self.key_s, self.row_s, self.add_s, self.take_s = 6, 1.2, 20, 1.5, 3
+        self.find_s, self.key_s, self.row_s, self.add_s, self.take_s, self.hear_s = 6, 1.2, 20, 1.5, 3, 2
         self.fail = None       # {step: why}: the next exchanging, adding, taking or forgetting ends so
         self.asked = []
         self.scene("new")

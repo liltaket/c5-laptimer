@@ -3122,7 +3122,7 @@ function renderPanel() {
     morph(P, `${ltLine}<div class="sbar">${left}<div class="sb-acts">${acts}</div></div>`);
     const main = P.querySelector(".main"), now = main && meaning(main); if (now && now !== mainIs) { if (mainIs) { mainAt = Infinity; setTimeout(() => { mainAt = performance.now(); }); } mainIs = now; }   // busy in between, and back to the same: no new button
   };
-  if (S.reading) { bar(clock("", flying() ? "Waiting" : linked || !st && reachable ? READING : "The timer cannot be reached"), ""); return tickPanel(); }
+  if (S.reading) { bar(clock("", flying() ? "Waiting" : linked || !st && reachable ? READING : AWAY()), ""); return tickPanel(); }
   if (busyState(S.state)) {
     racePop = null;
     const staged = S.state === "staged";
@@ -3138,7 +3138,7 @@ function renderPanel() {
       <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
-    : clock("", flying() ? "Waiting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? "The timer cannot be reached" : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
+    : clock("", flying() ? "Waiting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? AWAY() : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${placed().length}<small>in ${prefs.heats.length} heats</small>` : Object.keys(heatWho(0)).length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
   const canStart = linked && !receiverDown() && raceNeeds().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
   const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
@@ -3594,8 +3594,9 @@ function linkQuality(L) {
   if (!L?.up && timerOff()) return {q: 0, word: "No link", cls: "wait", tip: "The timer is turned off. Plug in power to turn it on."};
   if (!L?.up && updating()) return {q: 0, word: "Updating", cls: "wait", tip: "The timer is getting new firmware. The link comes back by itself."};
   if (!L?.up && ties?.aside) return {q: 0, word: "Looking", cls: "wait", tip: "The dongle looks for an older timer. The one in use waits."};
-  if (!L?.up) return {q: 0, word: L?.polls ? "No link" : "Connecting", cls: L?.polls ? "bad" : "wait",
-    tip: L?.polls ? "The timer does not answer. Check that it is on and within range: it keeps the passes until the link is back." : "Waiting for the first answer from the timer."};
+  const silent = L?.polls && !joining();
+  if (!L?.up) return {q: 0, word: silent ? "No link" : "Connecting", cls: silent ? "bad" : "wait",
+    tip: silent ? "The timer does not answer. Check that it is on and within range: it keeps the passes until the link is back." : "Waiting for the first answer from the timer."};
   const to = dirQuality(L.to_timer, L.snr_floor), from = dirQuality(L.from_timer, L.snr_floor);
   const q = Math.min(to || from, from || to);
   if (q >= 3) return {q, to, from, word: "Strong", cls: "good", tip: "Every packet arrives both ways, with signal to spare."};
@@ -3733,7 +3734,7 @@ function renderLink() {
       <div class="pb-line"><span>${q.tip}</span></div></div>
       <div class="facts ${flying() ? "old" : ""}">${linkFacts}${fact("Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–", "", L.sf ? `SF${L.sf}, ${L.bw_khz} kHz` : "")}</div>`;
     rows = [
-      ["Gate link", L.up ? `Up, last answer ${msOrS(L.age)} ago` : L.polls ? "No answer" : "Starting"],
+      ["Gate link", L.up ? `Up, last answer ${msOrS(L.age)} ago` : L.polls && !joining() ? "No answer" : "Connecting"],
       ["Noise at the dongle", nz != null ? `${dbm(nz)}${L.from_timer.noise_peak != null ? `, at most ${dbm(L.from_timer.noise_peak)}` : ""}` : "–"],
       ...(ties ? [["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"]] : []),
       ["Answers missing", `${L.loss} % of the last polls`],
@@ -3816,7 +3817,7 @@ function alerts() {
     else if (receiverDown()) add("scan", "bad", "Receiver stopped", `Nothing is timed. ${canRestart() ? `${toSettings("restart", "Restart the timer")}.` : "Turn the timer off and on."}`);
     if (ties?.state === "damaged") add("pair", "bad", direct() ? "The timer's owner cannot be read" : "The timer cannot be read", toSettings("pair", direct() ? "Remove the owner" : "Forget it and add it again"));
     else if (ties?.aside) add("aside", "warn", `${esc(tieName(tieOf(ties.aside.id)))} waits`, `The dongle ${online() ? "is on" : "looks for"} an older timer. ${toSettings("pair", "Timers")}`, {float: true, brief: true});
-    else if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting && !simBack() && !inUse()?.lent && !tieBusy() && !$("pair")) {
+    else if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting && !simBack() && !joining() && !inUse()?.lent && !tieBusy() && !$("pair")) {
       if (modemDown()) add("modem", "bad", "The dongle's radio has stopped", "Unplug it and plug it in again.");
       else if (timerOff()) add("isoff", "warn", "The timer is turned off", "Plug in power to turn it on.");
       else add("link", "bad", "The timer is not heard", "Check that it is on, or move closer.");
@@ -4886,7 +4887,7 @@ function renderBattery() {
   $("s-off").hidden = !p || bare; for (const id of ["s-power", "s-saving"]) if ($(id)) $(id).hidden = bare;
   // The ring, what the charger is doing beside it, and a line only when there is something to do or to know.
   const off = !!p && timerOff(), note = !p ? "" : p.faults ? `Charger fault: ${chargerFaults(p.faults).join("; ")}.` : off ? "Plug in power to turn it on." : !live ? "" : p.battery == null ? "On outside power a full battery and none look the same, until the timer sees one charge or run." : p.low && p.source === "battery" ? "It turns itself off at 3.3 V." : tempHeld(p) ? `Too ${p.cold ? "cold" : "hot"} to charge.` : "";
-  morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
+  morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st?.timer ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
     : `${live || off ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="pmcard ${bare ? "bare" : ""}">${bare ? "" : `<div class="hero"><div class="pmbig pm ${modeCls(p)}">${modeRing(p)}<b>${battWords(p).word}</b></div></div>`}
       <div class="facts">${fact(bare ? "Runs on" : "Power", p.source ? SOURCE[p.source] || p.source : "Unknown", "")}
         ${p.bat_mv != null ? fact("Battery", volt2(p.bat_mv), "") : ""}
@@ -5510,8 +5511,13 @@ const tiesNow = async () => { await tiesBusy; await askTies(); };   // asked aft
 // The passes and rounds here stay with the timer they came from: each start of a timer has a number of its own.
 function otherTimer(back) {   // back: to the one that waited, and what was changed for it meanwhile goes to it
   ++follows; if (st) st = {...st, timer: null, slots: null, detect: null, race: null, race_mode: null, link: st.link && {...st.link, up: false}};
-  backAt = performance.now(); draft = slotsWas = null;
+  backAt = joinAt = performance.now(); draft = slotsWas = null;
 }
+// The dongle greets the timer just chosen anew, and the one before too: not heard is no fault yet. Simulated, one of two was heard
+// after 1.5 to 7 s, and one of four within 10 s 19 times in 20.
+const JOIN_MS = 10000; let joinAt = -Infinity;
+const joining = () => performance.now() - joinAt < JOIN_MS && !!inUse();
+const AWAY = () => joining() ? "Connecting to the timer" : "The timer cannot be reached";
 // As it is, not as a form: neither end unescapes it. True when it was taken; else the page has said why not.
 async function tieDo(what) {
   let good = true;
@@ -5985,7 +5991,7 @@ function tvLetters() {
 }
 function drawTv() {
   if (tv === null) return;
-  const v = tvView(), [word, cls] = flying() ? ["Simulator is on", "warn"] : !reachable ? ["Offline", "bad"] : !online() ? ["Waiting for the timer", "warn"] : ["Live", "go"], one = v.rows.find(r => r.p.key === tvOne), race = v.race;
+  const v = tvView(), [word, cls] = flying() ? ["Simulator is on", "warn"] : !reachable ? ["Offline", "bad"] : !online() ? joining() ? ["Connecting", ""] : ["Waiting for the timer", "warn"] : ["Live", "go"], one = v.rows.find(r => r.p.key === tvOne), race = v.race;
   const box = $("tv"); box.style.setProperty("--k", tvNarrow ||= tvLetters()); box.classList.toggle("race", !!race); box.classList.toggle("long", (one ? [one] : v.rows).some(tvLong));
   if (box.dataset.is !== `${!!one}` || !box.firstChild) { box.dataset.is = `${!!one}`; box.innerHTML = `<div class="tvtop"></div><div class="tvtopv"></div><div class="tvtools"><button data-tv="light" aria-label="Light or dark">${icon('<circle cx="12" cy="12" r="8.5"/><path fill="currentColor" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/>')}</button><button data-tv="leave" aria-label="Leave the TV view">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div><p class="tvwarn" role="alert"></p>${one ? `<div class="tvone"></div>` : `<div class="tvcols"></div><div class="tvrows"></div>`}`; tvEls.clear(); }
   const q = s => box.querySelector(s);
@@ -6050,7 +6056,7 @@ function placeWhy(i) {
   if (!followed) return t.heard == null ? ["Not heard", `${name} is not heard`] : null;
   const f = followed.timers.find(x => x.id === t.id); if (!f) return tieOf(t.id) ? null : ["Not added", `${name} is not added`, `Add it above, or take it out here.`];
   return f.why === "channel" ? ["Other channel", `${name} is on another channel`]   // what to do is said with the timers
-    : f.why === "room" ? ["No room", `No room for ${name}`, `${cap(server())} hears ${followed.max} timers at once. Turn off one that is not on the course.`] : !f.up ? ["Not heard", `Waiting for ${name}`] : null;
+    : f.why === "room" ? ["No room", `No room for ${name}`, `${cap(server())} hears ${followed.max} timers at once. Turn off one that is not on the course.`] : !f.up ? joining() ? ["Connecting", `Connecting to ${name}`] : ["Not heard", `Waiting for ${name}`] : null;
 }
 // An answer from before a change, or between two, would put back what was just written over.
 async function readCourse() {
@@ -6662,7 +6668,7 @@ function upHero() {
     return hero("Both devices", "Update available", "", `${ver} updates both: ${stationFirst() ? "dongle first, then timer" : "timer first, then dongle"}.`);
   }
   if (sn) {
-    const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? "The timer does not answer." : tmAhead() ? "The timer runs a newer version." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
+    const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? joining() ? "The timer is connecting." : "The timer does not answer." : tmAhead() ? "The timer runs a newer version." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
     return hero("Dongle", "Update available", "", `Only the dongle. ${extra}`);
   }
   if (tn) {
@@ -6682,6 +6688,7 @@ function upHero() {
     return hero("Firmware", "Test build", "check", `${who} an unpublished build. You can go back to ${target}.`);
   }
   if (t && tmFits() && o.package.id !== t.id) return hero("Timer", "Ready", "", `Build ${build(o.package.id)} is loaded on the dongle.`);
+  if (!o.link && joining()) return hero("Timer", "Connecting", "wait", "Waiting for its first answer.");
   if (!o.link) return hero("Timer", "No timer", "bad", stUpToDate() ? `Dongle is up to date. Turn the timer on to check it.` : "Turn the timer on and bring it closer.");
   if (!t) return hero("Firmware", "Asking…", "wait", "Waiting for the timer.");
   if (!pub) return hero("Firmware", pubWhy === "Could not reach GitHub" ? "Offline" : "Nothing new", "wait",
@@ -6707,7 +6714,7 @@ function upFacts() {
   // Timer row
   const part = pub && t && t.id !== pub.id ? upPart(tmPackage().parts, t.id) : null;
   const partInfo = part ? `${kb(part.bytes)}, ~${upSecs(upTakesS(part.bytes, q.q === 1))}` : "";
-  let tmDot = "unk", tmVal = o?.link === false ? "No answer" : "Asking…", tmSub = o?.link === false ? "turn timer on" : "&nbsp;";
+  let tmDot = "unk", tmOut = o?.link === false && !joining(), tmVal = tmOut ? "No answer" : joining() ? "Connecting" : "Asking…", tmSub = tmOut ? "turn timer on" : "&nbsp;";
   if (t) {
     tmVal = `${upVersion(t)}${t.update_mode ? " (update mode)" : t.on_trial && !upEarly() ? " (on trial)" : ""}`;
     if (fwMismatch()?.who === "timer") { tmDot = "bad"; tmSub = partInfo || "needs update"; }
@@ -6733,7 +6740,7 @@ function upFacts() {
   return `${stFact("Dongle", stDot, stVal, stSub)}
     ${stFact("Timer", tmDot, tmVal, tmSub)}
     ${avail}
-    ${fact("Gate link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, q.cls === "good" ? "" : q.cls === "check" ? "warn" : flying() ? "" : "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : flying() ? "simulator is on" : "no link")}`;
+    ${fact("Gate link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, {good: "", check: "warn", wait: ""}[q.cls] ?? "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : flying() ? "simulator is on" : q.cls === "bad" ? "no link" : "&nbsp;")}`;
 }
 // Unified release notes across base station and timer, grouped by version (newest first).
 const UP_NOTES_MAX = 5;
