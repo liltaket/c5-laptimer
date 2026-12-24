@@ -58,7 +58,11 @@ public:
     // A drone that stands near the gate is followed as one (not for Manual's
     // times): from the first pass on, or with starts all the time. Then its way
     // past the gate from there counts too.
-    void follow(bool starts) { stands_ = true, starts_ = starts; }
+    void follow(bool starts) {
+        // At the start signal it stands, for all that is known.
+        if (starts && !starts_) stood_ = true, stand_ = level_;
+        stands_ = true, starts_ = starts;
+    }
     // The passes' usual top is known: they count from the next one on.
     void know(float top) { settle(top), given_ = top; }
     // One reading in wire units. other: the strongest other seat now, whose
