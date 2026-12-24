@@ -598,24 +598,45 @@ uint16_t Link::mhzAt(unsigned seat, uint32_t timerMs) const {
     return slotPages_ == kAllPages && seat < gate::kSeats && seatRead(seat) && (int32_t)(timerMs - tunedMs_[seat]) >= 0 ? slots_[seat].mhz : 0;
 }
 
+// Another channel was read. It was changed after it was last sure to be the
+// old one: what was flown since was on either.
+void Link::retuned(unsigned seat, uint32_t timerMs) {
+    bool any = false;
+    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) {
+        if (s->boot != boot_ || (int32_t)(s->pass.ms - tunedToMs_[seat]) <= 0) break;
+        if (s->pass.seat != seat || !s->pass.mhz) continue;
+        place(n).pass.mhz = 0;
+        any = true;
+    }
+    if (any) lacksChannel(), ++channelsFound_;
+    tunedMs_[seat] = timerMs;
+}
+
 void Link::findChannels() {
     struct Look {
         Link& link;
-        unsigned found = 0;
+        uint16_t back = 0;   // how far before the last id the oldest one held is
+        bool found = false;
     } look = {*this};
+    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) {
+        if (s->boot != boot_) break;
+        look.back = (uint16_t)(lastId_ - s->pass.id);
+    }
     copy_->all(savedArea_, [](void* me, laps::Place, const laps::Record& r) {
         Look& s = *(Look*)me;
-        const uint16_t mhz = r.kind == laps::Kind::Pass ? laps::mhzOf(r) : 0;
-        if (!mhz) return;
-        for (StoredPass& p : s.link.passes_) {
-            if (p.pass.mhz || p.boot != r.start || p.pass.id != r.number || p.pass.ms != r.ms || p.pass.seat != r.low) continue;
-            p.pass.mhz = mhz;
-            ++s.found;
+        const uint16_t mhz = r.kind == laps::Kind::Pass && r.start == s.link.boot_ ? laps::mhzOf(r) : 0;
+        if (!mhz || (uint16_t)(s.link.lastId_ - r.number) > s.back) return;
+        for (uint32_t n = s.link.nextN_ - 1; const StoredPass* p = s.link.pass(n); --n) {
+            if (p->boot != r.start) break;
+            if (p->pass.id != r.number || p->pass.ms != r.ms || p->pass.seat != r.low) continue;
+            s.found |= p->pass.mhz != mhz;
+            s.link.place(n).pass.mhz = mhz;
+            break;
         }
     }, &look);
     if (look.found) ++channelsFound_;
     noChannel_ = false;
-    for (uint32_t n = nextN_ > kPasses ? nextN_ - kPasses : 1; n < nextN_; ++n) noChannel_ |= !place(n).pass.mhz && place(n).boot == boot_;
+    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) noChannel_ |= !s->pass.mhz && s->boot == boot_;
 }
 
 bool Link::sendClear(laps::Place to, uint32_t nowMs) {
@@ -721,7 +742,7 @@ void Link::storePasses(const gate::Reply& r) {
 void Link::store(const gate::Pass& p) {
     StoredPass& s = place(nextN_) = {nextN_, boot_, p};
     s.pass.mhz = mhzAt(p.seat, p.ms);
-    noChannel_ |= !s.pass.mhz;
+    if (!s.pass.mhz) lacksChannel();
     ++nextN_;
 }
 
@@ -740,7 +761,7 @@ void Link::storeOlder(const gate::Reply& r) {
         room = nextN_ + older_ <= kPasses;
         if (!room) break;
         place(0u - older_++) = {0, boot_, r.passes[i]};   // without its channel
-        noChannel_ = true;
+        lacksChannel();
         firstId_ = r.passes[i].id;
     }
     if (room && r.count == gate::kPassesPerReply) return;
@@ -931,6 +952,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
                 needHeader_ = true;
             }
         }
+        if (r.seatsSum && slotPages_ == kAllPages && !slotsStale_ && r.seatsSum == gate::seatsSum(slots_))
+            for (uint32_t& ms : tunedToMs_) ms = r.nowMs;
         // The seats changed at the timer, or a read of them was given up
         // (the timer answers one only once its scan runs the seats): read
         // them again, once.
@@ -965,7 +988,10 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         if (!haveStatus_) break;   // its clock is not known: read again after a status
         for (unsigned i = 0; i < gate::kSlotsPerReply; ++i) {
             const unsigned seat = r.first + i;
-            if (!(slotPages_ >> (r.first / gate::kSlotsPerReply) & 1) || slots_[seat].mhz != r.slots[i].mhz) tunedMs_[seat] = timerMs_ + (nowMs - timerAtMs_);
+            const uint32_t timerMs = timerMs_ + (nowMs - timerAtMs_);
+            if (!(slotPages_ >> (r.first / gate::kSlotsPerReply) & 1)) tunedMs_[seat] = timerMs;
+            else if (slots_[seat].mhz != r.slots[i].mhz) retuned(seat, timerMs);
+            tunedToMs_[seat] = timerMs;
             slots_[seat] = r.slots[i];
         }
         slotPages_ |= (uint8_t)(1u << (r.first / gate::kSlotsPerReply));
