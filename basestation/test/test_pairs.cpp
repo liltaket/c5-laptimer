@@ -1700,7 +1700,7 @@ static void channelsThen(unsigned loss) {
     // first leg has no time, or "ok".
     const auto channels = [&] {
         std::string s;
-        for (uint32_t n = 1; n <= a.link->passCount(); ++n) s += std::to_string(a.link->pass(n)->pass.mhz) + " ";
+        for (uint32_t n = 1; n <= a.link->passCount(); ++n) if (a.link->pass(n)->pass.seat == 2) s += std::to_string(a.link->pass(n)->pass.mhz) + " ";
         return s;
     };
     const auto legs = [&] {
@@ -1757,11 +1757,15 @@ static void channelsThen(unsigned loss) {
         run(90000);
         all += std::to_string(mhz) + " ";
         CHECK(until(channels, all.c_str(), 1000));
+        const uint32_t before = w.now - 20000;
         t.deafUntil = w.now + away;
         t.third.mhz = mhz = (uint16_t)(mhz + 20);
         pass();
         run(8000);
         pass();
+        // Another seat's, held back until now.
+        t.station->addPass(0, before, 900);
+        ++id;
         run(away + (loss ? 30000 : 8000));
         const std::string now = channels();
         CHECK(now.find(std::to_string(mhz - 20) + " ", all.size()) == std::string::npos);
