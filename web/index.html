@@ -5625,7 +5625,7 @@ async function tieGo(act, id) {
   const t = tieOf(id), q = TIE_ASK[act]?.(t);
   if (q && !(tieSure?.act === act && tieSure.id === id)) { tieSure = {act, id}; return drawTies(); }
   tieSure = null; tieWhy = ""; if (act === "anew") return tieAnew(id);
-  const before = inUse()?.id, good = await tieDo(TIE_SEND[act](id)); if (good && act === "use") turnCourse(before); if (good && act === "giveup" && tieSub) return seekTimers();
+  const before = inUse()?.id; courseTurns = act === "use"; const good = await tieDo(TIE_SEND[act](id)); if (act === "use") turnCourse(before); if (good && act === "giveup" && tieSub) return seekTimers();
   if (!good || !/take|forget/.test(act)) return;
   while (/taking|forgetting/.test(tieStep())) { await new Promise(r => setTimeout(r, 400)); await askTies(); }
   if (tieStep() !== "failed") return;
@@ -6240,7 +6240,7 @@ function drawCourse() {
     <div class="crl"><i></i><span class="inp"><input data-cfar="${i}" value="${t.m ?? ""}" placeholder="Length" aria-label="Length from ${esc(placeName(t, i))} to ${esc(placeAt(i + 1))}, in metres" inputmode="decimal" maxlength="7" autocomplete="off" enterkeyhint="done" ${off}><em>m</em></span><small>${!t.m || !auto ? "" : t.m < 25 ? "Too short for a speed" : t.m < 50 ? "50 m or more for the board" : ""}</small></div>`;
   morph(el, `<h2>Course<span class="beta">Beta</span></h2><p>The time from each timer to the next, on every lap. With a length also the speed.</p>
     ${noRoom() ? `<div class="card"><div class="sure"><p><b>Not enough memory for your course</b>Laps go on without splits.</p><div><button type="button" class="btn dark" data-course="again" ${off}>Try again</button><button type="button" class="btn" data-course="none" ${off}>Remove course</button></div></div></div>` : ""}
-    ${T.length ? `${use && T[0].id && T[0].id !== use.id ? `<div class="card"><div class="sure"><p><b>The course starts at ${esc(placeAt(0))}</b>${esc(tieName(use))} counts the laps, so no stretches are timed.</p><div><button type="button" class="btn dark" data-course="turn" ${off}>Start at ${esc(tieName(use))}</button></div></div></div>` : ""}
+    ${T.length ? `${use && T[0].id && T[0].id !== use.id && !courseTurns ? `<div class="card"><div class="sure"><p><b>The course starts at ${esc(placeAt(0))}</b>${esc(tieName(use))} counts the laps, so no stretches are timed.</p><div><button type="button" class="btn dark" data-course="turn" ${off}>Start at ${esc(tieName(use))}</button></div></div></div>` : ""}
       <div class="card crs">${T.map(place).join("")}<div class="crt end"><i></i><b>${esc(placeAt(0))}</b></div>${T.map((t, i) => placeWhy(i)).filter(w => w?.[2]).slice(0, 1).map(w => `<p class="note">${w[1]}. ${w[2]}</p>`).join("")}${T.some(t => t.m) && st?.detect && !auto ? `<p class="note">For speeds, set the timers to <a href="#settings" data-sec="detect">Auto</a>.</p>` : ""}</div>
       ${T.some(t => t.m) ? `<div class="card xp">${srow("Speeds in mph", "", sw(prefs.mph, 'data-act="mph"', "Speeds in mph"))}</div>` : ""}` : ""}
     <div class="addrow">${T.length ? `<button type="button" class="btn" data-course="none" ${off}>Remove course</button>` : ""}</div>`);
@@ -6266,13 +6266,15 @@ function courseDo(what, i) {
   else if (what === "less") { T.splice(i, 1); T[i - 1].m = null; if (T.length < 2) T.length = 0; }   // two stretches became one
   else if (what === "up") { [T[i - 1], T[i]] = [T[i], T[i - 1]]; for (const k of [i - 2, i - 1, i]) T[k].m = null; }
   else if (what === "turn") { const k = T.findIndex(t => t.id === use.id); if (k > 0) T.push(...T.splice(0, k)); else T[0] = {...T[0], id: use.id}; }
-  sendCourse(courseForm(T));
+  return sendCourse(courseForm(T));
 }
 // The laps are counted at another timer now. If it is on the course, that begins there: the way round and the lengths are the same.
 // Else the course stays, and says that it begins at another.
-function turnCourse(before) {
-  const use = inUse(); if (!use || !onTrack(use.id) || course.timers[0].id === use.id) return;
-  course.timers[0].id ??= before; courseDo("turn");   // the first may be without an id: it was the one that counted
+let courseTurns = false;   // laps are being moved to another timer: nothing is said about the course until it is done
+async function turnCourse(before) {
+  const use = inUse(), T = course?.timers;
+  if (use && onTrack(use.id) && T[0].id !== use.id) { T[0].id ??= before; await courseDo("turn"); }   // the first may be without an id: it was the one that counted
+  courseTurns = false; drawCourse();
 }
 function courseSet(t) {
   const T = course.timers.map(({id, name, m}) => ({id, name, m})), i = +(t.dataset.cplace ?? t.dataset.cfar);
