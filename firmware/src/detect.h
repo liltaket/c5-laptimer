@@ -170,7 +170,8 @@ public:
     // calibration the mode has none of.
     bool apply(const Change& c, uint64_t nowUs);
     // Every scan step: the calibration's timeout, and saving. maySave false holds
-    // a save back (a race runs): writing the flash stalls the scan.
+    // a save back (a race runs): writing the flash stalls the scan. In a race
+    // Auto and Tuned also take a drone's start near the gate for its first pass.
     // liveTime: a LapRF client runs a race: from its start on, no pass from
     // before it is handed over late.
     void tick(uint64_t nowUs, bool maySave = true, bool liveTime = false);
@@ -216,6 +217,7 @@ private:
 
     Store* store_;
     Common common_;
+    bool round_ = false;        // a race runs
     bool liveTime_ = false;
     uint64_t liveTimeUs_ = 0;   // since then
     Seat seats_[kSeats];
