@@ -349,17 +349,17 @@ const TESTS = {
   },
   async "Settings: what the page does not know yet looks so, and cannot be pressed"() {
     const i = serve("--gate"), t = await open("unknown", {mock: i, path: "?quiet#settings"}); await until("Settings", () => t.js("!!$('setwrap') && online() && ties !== null && sim !== null && !!stn")); await t.js("refreshing = true; clearTimeout(loopT); if (!expert()) flipExpert()");
-    const open_ = sel => t.js(`[...document.querySelectorAll("${sel}")].filter(e => !e.hidden && !e.disabled).length`), known = [await open_("[data-wifi]"), await open_("[data-ma],[data-full]"), await open_("[data-pwr=charge]")]; same("known", known, [3, await t.js("CURRENTS.length + FULLS.length"), 1]);
-    await t.js("{ stn = null; renderWifi(); delete st.timer.power.settings; renderBattery(); }"); same("not known", [await open_("[data-wifi]"), await open_("[data-ma],[data-full]"), await open_("[data-pwr=charge]")], [0, 0, 0]);
+    const open_ = sel => t.js(`[...document.querySelectorAll("${sel}")].filter(e => !e.hidden && !e.disabled).length`), known = [await open_("[data-ma],[data-full]"), await open_("[data-pwr=charge]")]; same("known", known, [await t.js("CURRENTS.length + FULLS.length"), 1]);
+    await t.js("{ delete st.timer.power.settings; renderBattery(); }"); same("not known", [await open_("[data-ma],[data-full]"), await open_("[data-pwr=charge]")], [0, 0]);
     await t.js("{ sim = null; drawSimSet(); }"); same("the simulator", await t.js(`[$("s-sim").querySelectorAll("button").length, /Asking the dongle/.test($("s-sim").textContent)]`), [0, true]); same("no fault", t.errors, []);
   },
   async "few settings to see, all of them with Expert"() {
     const i = serve("--gate"), t = await open("expert", {mock: i, path: "?quiet#settings"}), mock = x => fetch(`http://127.0.0.1:${MOCK + i}/mock/${x}`, {method: "POST"}); await until("Settings", () => t.js("!!$('setwrap') && online() && ties !== null && simPage()"));
     const seen = () => t.js(`[...document.querySelectorAll(".snavl [data-goto]")].filter(b => b.offsetParent).map(b => b.dataset.goto).join()`), says = () => t.js(`$("xsay").textContent`), shown = id => t.js(`!!$("${id}")?.offsetParent`), flip = () => t.js(`document.querySelector("[data-act=expert]").click()`);
     same("an ordinary day", [await seen(), await says()], ["pilots,callouts,link,sim,update", ""]);
-    await t.js(`openPage("link")`); same("the timer: its battery, no figures", [await shown("bstat"), await shown("s-link"), await shown("s-wifi")], [true, false, false]);
-    await flip(); same("all", [await seen(), await shown("s-link"), await shown("s-wifi")], ["pilots,callouts,link,sim,update,channels,detect,race,power", true, true]);
-    await until("the mark is on its choice", () => t.js(`$("wifiseg").querySelector("i").offsetWidth > 20`));
+    await t.js(`openPage("link")`); same("the timer: its battery, no figures", [await shown("bstat"), await shown("s-link")], [true, false]);
+    await flip(); same("all", [await seen(), await shown("s-link")], ["pilots,callouts,link,sim,update,channels,detect,race,power", true]);
+    await t.js(`openPage("power")`); await until("the mark is on its choice", () => t.js(`$("maseg").querySelector("i").offsetWidth > 20`));
     await t.js(`openPage("detect")`); await flip(); same("back from a page that goes", [await t.js("setPage"), await t.js("prefs.expert")], ["pilots", false]);
     await t.js(`command("cmd=detect&mode=auto")`); await until("hidden, and said", async () => /Detection: Auto/.test(await says()) && await t.js(`[...document.querySelectorAll(".spage")].filter(p => p.offsetParent).length`) === 1); same("nothing was changed", await t.js("st.detect.mode"), "auto");
     await t.js(`$("xsay").querySelector("a").click()`); await until("it leads there", () => t.js(`setPage === "detect" && !!$("detbox").offsetParent`)); same("lent, not chosen", await t.js("[expert(), prefs.expert]"), [true, false]);
@@ -691,7 +691,7 @@ const TESTS = {
       "Laps may be wrong for R1": [`st.detect.seats[0].state = "unsure"`, "See Detection."],
       "No laps for R1": [`Object.assign(st.detect.seats[0], {floor: 592, enter: 556, exit: 396, state: "unsure"}); st.slots[0].t = 556`, "The trigger is below the noise. Set level"],
     }, gate = {
-      "The dongle does not answer": [`reachable = false`, "Check its cable and your Wi-Fi."],
+      "The dongle does not answer": [`reachable = false`, "Check its cable."],
       "Receiver stopped": [`tm.receiver_stopped = true`, "Nothing is timed. Restart the timer."],
       "The dongle's radio has stopped": [`l.up = false; l.polls = 9; sentWas = l.sent; sentAt = -1e6`, "Unplug it and plug it in again."],
       "The timer is not heard": [`l.up = false; l.polls = 9; sentAt = performance.now()`, "Check that it is on, or move closer."],
@@ -1168,7 +1168,7 @@ const TESTS = {
     await until("laps", () => t.js("practiceView().total > 0")); await press("turn"); await until("the question", () => t.js(`simAsk === "sure"`)); await press("sure"); await state("Ready to fly"); const had = await t.js("passes.length"), heard = await t.js("HEARD.length");
     for (const v of ["practice", "race", "signal"]) {
       await t.js(`document.querySelector("[data-nav=${v}]").click()`); await sleep(500);
-      same(`${v} says it`, await t.js(`$("simbar").textContent + "." === SIM_WAITS[${JSON.stringify(v)}]`), true); same(`${v} has no warning`, await t.js(`[$("banner").textContent, alerts().length, /cannot be reached|not heard|does not answer|No link/.test(document.body.innerText)]`), ["", 0, false]);
+      same(`${v} says it`, await t.js(`$("simbar").textContent === SIM_WAITS[${JSON.stringify(v)}]`), true); same(`${v} has no warning`, await t.js(`[$("banner").textContent, alerts().length, /cannot be reached|not heard|does not answer|No link/.test(document.body.innerText)]`), ["", 0, false]);
     }
     await t.js(`location.hash = "settings"`); await sleep(400); same("Settings, too", await t.js(`/settings wait for the simulator/.test($("simbar").textContent)`), true); await t.js(`document.querySelector("[data-goto=link]").click()`); await until("the link's last values are grey", () => t.js(`getComputedStyle(document.querySelector("#mytimers .facts")).filter === "grayscale(1)"`)); await t.js(`document.querySelector("[data-nav=practice]").click()`);
     // What the dongle turns down gets the same answer, and the value goes back.
@@ -1192,7 +1192,7 @@ const TESTS = {
     await t.js(`location.hash = "signal"; window.old = 1; setTimeout(() => location.reload(), 0)`); await until("it flies in a new page", async () => await t.js("!window.old && flying() && !st").catch(() => false)); const none = "Shown when the simulator is off."; await until("Signal", () => t.js(`$("main").textContent.includes(${JSON.stringify(none)})`)); same("no fault", t.errors, []);
     await sleep(1500); same("nor that it waits for the dongle, which answers", await t.js(`/Connecting|first answer/.test(document.querySelector(".dock").textContent + document.querySelector(".dock").innerHTML)`), false); same("and whose page it is", await t.js(`$("devname").textContent`), "Dongle");
     await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=race]")`)); await t.js(`showSec("race")`); await until("Race", () => t.js(`document.querySelector("[data-page=race]").textContent.includes(${JSON.stringify(none)})`));
-    await t.js(`document.querySelector("[data-goto=link]").click()`); await until("the dongle's Wi-Fi is asked for", () => t.js(`/^Off while the simulator is on/.test($("wifinote").textContent)`)); same("nothing is made up", await t.js(`/time of day|did not answer/.test(document.querySelector("[data-page=link]").innerText)`), false); same("no fault in Settings", t.errors, []);
+    await t.js(`document.querySelector("[data-goto=link]").click()`); same("nothing is made up", await t.js(`/time of day|did not answer/.test(document.querySelector("[data-page=link]").innerText)`), false); same("no fault in Settings", t.errors, []);
   },
   async "simulator: what is wrong with the handset is said once it has lasted"() {
     const {t, press, state, uid, mock} = await simmed("sim3", "controller=1&scene=nothing"); await uid(); await t.js("passes.length = 0"); await press("turn"); if (await until("on or asked", () => t.js(`flying() || simAsk`)) === "sure") await press("sure");
@@ -1217,13 +1217,13 @@ const TESTS = {
     await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=sim]")`)); await t.js(`document.querySelector("[data-goto=sim]").click()`); await mock("sim?scene=following"); await until("name and rate on its page", () => t.js(`$("s-sim").textContent.includes("Ready to fly" + simFacts()) && /500 Hz/.test(simFacts())`)); same("no fault", t.errors, []);
   },
   async "simulator: a dongle that restarts by itself goes on, and says why when it gives up"() {
-    const {t, press, state, uid, mock, sim} = await simmed("sim7", "controller=1"); await uid(); await t.js("passes.length = 0"); await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=link]")`)); await t.js(`document.querySelector("[data-goto=link]").click()`); const wifi = x => until(x, () => t.js(`$("wifinote").textContent.includes(${JSON.stringify(x)})`));
-    await wifi("Off. Auto"); await t.js(`loadStation("wifi=on")`); await wifi("On: C5-Gate"); await press("turn"); if (await until("on or asked", () => t.js("sim.on || simAsk")) === "sure") await press("sure"); await state("Ready to fly"); await wifi("Off while the simulator is on.");
+    const {t, press, state, uid, mock, sim} = await simmed("sim7", "controller=1"); await uid(); await t.js("passes.length = 0"); await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=link]")`)); await t.js(`document.querySelector("[data-goto=link]").click()`);
+    await press("turn"); if (await until("on or asked", () => t.js("sim.on || simAsk")) === "sure") await press("sure"); await state("Ready to fly");
     await t.js("window.ask = askSim; askSim = async () => drawSim(); 0"); await until("its last answer", () => t.js("!simBusy"));   // from here the page knows only what it was told before the restart
     await mock("sim?crash=1"); await until("away", () => t.js("!reachable")); await state("The dongle does not answer"); await until("no sticks as if it flew", () => t.js(`!$("simgo").querySelector(".simi").classList.contains("fly") && simWord() === "Looking"`)); await until("they rest", () => t.js("stickAt.every((v, i) => Math.abs(v - [0, -1, 0, 0][i]) < .01)"));
     await until("it answers again", () => t.js("reachable")); same("not ready on what it said before the restart", await t.js("[simSays()[0], simWord()]"), ["Starting", "Looking"]); await t.js("askSim = ask; 0");
     await state("Ready to fly"); same("still on, and counted", [(await sim()).on, await t.js("simFacts().split(', ').at(-1)")], [true, "back after 1 restart"]);
-    await mock("sim?crash=4"); await until("given up", async () => t.js("!flying() && reachable")); same("why, where it is started", await until("said", () => t.js(`popOpen() && $("simsec").querySelector("p").textContent`)), "The dongle restarted by itself again and again while it was on."); await wifi("On: C5-Gate"); same("no fault", t.errors, []);
+    await mock("sim?crash=4"); await until("given up", async () => t.js("!flying() && reachable")); same("why, where it is started", await until("said", () => t.js(`popOpen() && $("simsec").querySelector("p").textContent`)), "The dongle restarted by itself again and again while it was on."); same("no fault", t.errors, []);
   },
   async "simulator: a phrase the dongle refuses stays in its field with the reason, in all three places"() {
     const {t, at, post, press, sim} = await simmed("sim8", "controller=1"), phrase = "my own phrase", has = () => fetch(`${at}/api/goggles`).then(r => r.json()).then(g => g.pilots);
@@ -1260,8 +1260,7 @@ const TESTS = {
     const sw = () => t.js(`document.querySelector("#s-sim .sw").getAttribute("aria-checked")`);
     await mock("sim?controller=1"); await t.js("askSim()"); same("a controller", await sw(), "true"); await press("controller"); await until("none any more", async () => await sw() === "false" && !await t.js("simWait")); same("so the dongle says", (await sim()).controller, false);
     await press("key"); await t.js(`{ const f = $("simkey"); f.querySelector("input").value = "another phrase"; f.requestSubmit(); }`); await until("another phrase saved", () => t.js(`!$("simkey") && !simKey && /Saved/.test($("s-sim").textContent)`)); same("not kept here", await t.js(`JSON.stringify({...localStorage, ...sessionStorage}).includes("another phrase")`), false);
-    await mock("pair?usb=0"); await until("over Wi-Fi: not offered", async () => { await t.js("askTies().then(drawSim)"); return !await shown(); }); same("nor in Settings", await t.js(`!!document.querySelector("[data-goto=sim]")`), false);
-    await mock("sim?controller=1&on=1"); await until("but told", () => t.js(`/on another computer/.test($("simbar").textContent)`)); same("without the switch", await t.js(`!$("simbar").querySelector("button")`), true); same("no fault", t.errors, []);
+    same("no fault", t.errors, []);
     const old = serve("--gate"); await until("an older dongle", () => fetch(`http://127.0.0.1:${MOCK + old}/mock/sim?old=1`, {method: "POST"})); const o = await open("sim5", {mock: old}); await until("asked", () => o.js("sim !== null && online()")); same("an older dongle has none", [await o.js("sim"), await o.js(`$("simsec").hidden`)], [false, true]);
     const own = await open("sim6"); await sleep(800); same("nor the timer's own page", [await own.js("sim"), await own.js(`$("simsec").hidden`)], [null, true]);
   },
@@ -1376,13 +1375,6 @@ const TESTS = {
     await until("it did not come", () => t.js("looksAsked === false")); await press("first"); await said("Is this your timer?"); same("drawn", await kinds(), ["tim drawn"]);
     await set("picture=1"); await press("blink"); await said("Same on the timer?"); await until("its light", () => t.js(`getComputedStyle(document.querySelector("#pair .lit")).opacity > .5`));
     await t.js("closePair()"); await until("called off", () => t.js(`!tieBusy() && !!document.querySelector("[data-tie=first]")`)); await press("first"); await said("Is this your timer?"); same("asked for again the next time", await kinds(), ["tim real"]);
-  },
-  async "pairing: a page that is not on the dongle's USB shows its timers and changes none"() {
-    const {t, pair, set, press} = await tied("far", "new", "usb=0"), text = () => t.js(`$("mytimers").textContent`), acts = () => t.js(`[...$("mytimers").querySelectorAll("[data-tie]")].map(e => e.dataset.tie)`);
-    for (const scene of ["new", "fresh", "many", "lent", "damaged", "pending"]) { await set(`scene=${scene}`); await until(scene, async () => JSON.stringify((await pair()).timers.map(x => x.id)) === await t.js("JSON.stringify(ties.timers.map(x => x.id))") && await t.js(`ties.damaged === ${+(scene === "damaged")} && !!ties.pending === ${scene === "pending"}`)); same(`${scene}: nothing to press`, (await acts()).filter(x => x !== "later"), []); same("how instead", /plug the dongle into a computer/.test(await text()), true); }
-    same("a press anyway is refused, and says why", [await t.js(`tieDo("do=find")`), await t.js(`$("toast").textContent.includes("Plug the dongle into a computer to pair")`)], [false, true]); same("nothing reached it", (await pair()).mock, []);
-    await set("scene=one&usb=1"); await press("search");   // plugged in: as it was
-    await until("it searches", () => t.js(`tieSub === "search"`)); await set("usb=0"); await until("unplugged halfway: the list again", () => t.js(`tieSub === "" && /Bruno's timer/.test($("mytimers").textContent)`));
   },
   async "pairing: a timer with older firmware near by, a loan that ended, and commands while the radio is used"() {
     const {t, pair, set, said, press} = await tied("older", "one", "older=1&find_s=2"), text = () => t.js(`$("mytimers").textContent`), out = () => until("over", async () => (await pair()).step === "idle" && t.js("!tieBusy()"));

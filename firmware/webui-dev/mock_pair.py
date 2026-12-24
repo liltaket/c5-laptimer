@@ -25,7 +25,6 @@ class Dongle:
         self.other = other     # called when another timer is followed
         self.old = False       # firmware without pairing
         self.picture = True    # the files of web/timer/ are served
-        self.usb = True        # the page is opened over the dongle's USB cable: only there it changes anything
         self.older = False     # a timer with firmware from before pairing is near: known after a search
         self.heard_older = False
         self.ota = self.waits = None           # mock_server.py gives it the update
@@ -150,7 +149,7 @@ class Dongle:
         closed = self.damaged and not self.use
         return {"ok": True, "state": "paired" if self.use else "damaged" if closed else "unpaired", "id": self.use, "khz": 2482600 if self.use else 2482000,
                 "aside": self.aside and {"id": self.aside["id"], "left_s": max(0, round(self.aside["until"] - time.monotonic()))},
-                "owner": self.owner, "pending": self.pending, "damaged": self.damaged, "usb": self.usb, "older": self.heard_older, "step": self.step, "why": self.why,
+                "owner": self.owner, "pending": self.pending, "damaged": self.damaged, "older": self.heard_older, "step": self.step, "why": self.why,
                 "timers": [dict(t, use=t["id"] == self.use, lent=t["lent"] and dict(t["lent"], age_s=3)) for t in self.timers], "found": self.found,
                 "row": self.row if self.step == "row" else None, **({} if self.no_age else {"row_ms": round((time.monotonic() - self.at) * 1000) if self.step == "row" else 0}), "left_s": max(0, round(self.left() - time.monotonic() + self.at)) if self.step == "row" else 0,
                 "mock": self.asked[-40:]}
