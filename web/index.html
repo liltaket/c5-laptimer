@@ -2987,7 +2987,14 @@ function onPasses() {
 // made once and only its numbers change, so a round starting or a format set on another phone moves nothing.
 let racePop = null;     // what is unfolded from the bar: "format", "final" or null
 let boardKey = "";      // the round on the board, so picking another does not light its laps as new
-function renderTiming() {
+function renderTiming() { keepTyped(drawTiming); }
+// Drawn anew by itself, such as when another page changed something: a name being typed stays, and the place in it.
+function keepTyped(draw) {
+  const find = () => document.querySelector("#pickform input"), was = find(), {value, selectionStart: a, selectionEnd: b} = was || {}, on = !!was && was === document.activeElement; draw();
+  const now = find(); if (!was || !now || now === was) return;
+  now.value = value; if (on) { now.focus({preventScroll: true}); now.setSelectionRange(a, b); }
+}
+function drawTiming() {
   if (mode === "practice") return renderPractice();
   const S = session(), sess = roundSel === "session" && !S.local, kind = sess ? "session" : "round";
   if ($("main").firstElementChild?.dataset.kind !== kind) {

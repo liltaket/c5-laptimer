@@ -1926,6 +1926,11 @@ const TESTS = {
     await a.js("startRace(false)"); await until("the round", () => a.js("st.race.rounds.length === 1 && st.race.rounds[0].end_ms != null && session().state === 'idle'"), 90000); await sleep(1500);
     const off = t => t.js("discarded(session().rounds[0])"); await a.js("discardRound(1, true)"); await until("left out on both", async () => await off(b), 6000); await b.js("discardRound(1, false)"); await sleep(4000); same("both", [await off(a), await off(b)], [false, false]);
   },
+  async "kept: a name being typed stays when another page changes the list"() {
+    const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-16a", {mock, path}), b = await open("kept-16b", {mock, path}); await Promise.all([a, b].map(t => until("read", () => t.js("!!kept"))));
+    await b.js(`{ openPick({seat: 5}); const i = document.querySelector("#pickform input"); i.focus(); i.value = "Kajs"; i.setSelectionRange(2, 2); }`); await a.js(`addPerson("Eva")`); await until("Eva", () => b.js(`!!pilotNamed("Eva")`)); await sleep(500);
+    same("typed, and the place in it", await b.js(`{ const i = document.querySelector("#pickform input"); [i?.value, i === document.activeElement, i?.selectionStart]; }`), ["Kajs", true, 2]);
+  },
   async "kept: a change that did not get through is sent again by itself"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-9", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
