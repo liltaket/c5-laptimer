@@ -151,7 +151,13 @@ under 3.3 V, also across restarts; only PoE or USB power turns it on again
 (the board has no button). On battery with no Ethernet cable for a minute it
 powers the Ethernet transceiver down (about 60 mA) and powers it up for 6 s
 in every 36 s to look for one, so a cable plugged in on battery is found
-within about 40 s. PoE powers it up at once.
+within about 40 s. While a base station talks to it, it looks only every
+5 minutes. PoE powers it up at once.
+
+Also on battery the GPS sleeps, and wakes every 15 minutes to set the time
+again (`gps_sleep`). Between them the time of day may be up to 10 ms off. Laps
+and splits never use it. What runs by what goes on now is one table,
+`src/power_plan.h`. `/api/modes` tells which savings were in use.
 
 On battery with no network cable, no race, and no pass or command for 15
 minutes, the timer **rests**: the scan stops and the lights go off (only the
@@ -218,6 +224,7 @@ and the beep off, since somebody has just asked for it.
 | `src/radio.cpp`, `src/dump.cpp`, `src/meter.cpp` | the 5.8 GHz receiver, from FPVGate C5MK |
 | `src/scan_core.cpp` | the scan over the seats: retune, dump, filter, RSSI |
 | `src/timing.cpp` | scan -> LapRF core -> LapRF over TCP, web GUI and LEDs |
+| `src/power_plan.h`, `src/gps_nap.h` | what runs by what goes on now: the table of the savings on battery, and the GPS now and then |
 | `src/rest.cpp`, `src/rest_logic.h` | rest on battery: when, the looks that wake it |
 | `src/race.cpp`, `src/race_logic.h` | the timer's own race: rounds, their end and auto-start, kept in RAM for the session |
 | `src/laprf_usb.cpp` | the LapRF endpoint (transport independent, despite the name) |

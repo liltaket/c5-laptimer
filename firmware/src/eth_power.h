@@ -20,12 +20,16 @@ constexpr int64_t kNoLinkUs = 60LL * 1000000;
 // link takes about 2 s to come up, measured on the board).
 constexpr int64_t kAsleepUs = 30LL * 1000000;
 constexpr int64_t kProbeUs = 6LL * 1000000;
+// So long while a base station talks to the timer (power_plan.h): it is
+// reached without the cable.
+constexpr int64_t kSeldomUs = 5LL * 60 * 1000000;
 
 class Policy {
 public:
     // onBattery: the power source is known to be the battery. Returns
-    // whether the PHY should be powered now.
-    bool step(int64_t nowUs, bool onBattery, bool link) {
+    // whether the PHY should be powered now. asleepUs: from one look for a
+    // cable to the next.
+    bool step(int64_t nowUs, bool onBattery, bool link, int64_t asleepUs = kAsleepUs) {
         if (!onBattery || link) {
             needUs_ = nowUs;
             probing_ = false;
@@ -33,7 +37,7 @@ public:
         } else if (on_) {
             int64_t from = needUs_ > sinceUs_ ? needUs_ : sinceUs_;
             if (nowUs - from >= (probing_ ? kProbeUs : kNoLinkUs)) set(false, nowUs);
-        } else if (nowUs - sinceUs_ >= kAsleepUs) {
+        } else if (nowUs - sinceUs_ >= asleepUs) {
             probing_ = true;
             ++probes_;
             set(true, nowUs);

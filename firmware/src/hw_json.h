@@ -138,7 +138,7 @@ struct SavingSettings {
     uint16_t restMin = 15;     // after this many minutes of nothing
     uint8_t looksPerS = 4;     // looks at the seats while resting
     bool ethOff = true;        // Ethernet transceiver down with no cable
-    bool gpsSleep = true;      // GPS in standby while resting
+    bool gpsSleep = true;      // GPS in standby on battery, but now and then for the time
 };
 
 // {"rest":,"rest_min":,"looks_per_s":,"eth_off":,"gps_sleep":}, the same in

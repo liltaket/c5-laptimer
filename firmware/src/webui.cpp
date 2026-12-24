@@ -255,8 +255,8 @@ void addDetect(Chunks& out, const detect::Common& c, const detect::SeatView* d) 
 bool utcNow(int64_t nowUs, int64_t* utcMs) {
     if (!wall) return false;
     int64_t utcUs;
-    if (gps::toUtcUs(nowUs, &utcUs)) wall->gps(nowUs / 1000, utcUs / 1000, 1);
     uint32_t errorMs;
+    if (gps::toUtcUs(nowUs, &utcUs, &errorMs)) wall->gps(nowUs / 1000, utcUs / 1000, errorMs);
     if (ntp::utc(nowUs, utcMs, &errorMs)) wall->ntp(nowUs / 1000, *utcMs, errorMs);
     char text[80];
     if (wall->news(text, sizeof text)) ESP_LOGW(kTag, "time: %s", text);

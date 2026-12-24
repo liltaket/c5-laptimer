@@ -1,7 +1,11 @@
 #include "saving.h"
 
+#include "c5lt.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "lora.h"
+#include "power.h"
+#include "rest.h"
 #include "saving_logic.h"
 #include "storage.h"
 
@@ -47,12 +51,36 @@ bool set(const hw::SavingSettings& s) {
     current = s;
     unsaved = true;
     portEXIT_CRITICAL(&lock);
-    ESP_LOGW(kTag, "rest %s after %u min, %u looks/s; Ethernet off with no cable %s; GPS asleep at rest %s",
+    ESP_LOGW(kTag, "rest %s after %u min, %u looks/s; Ethernet off with no cable %s; GPS asleep on battery %s",
              s.rest ? "on" : "off", s.restMin, s.looksPerS, s.ethOff ? "on" : "off", s.gpsSleep ? "on" : "off");
     return true;
 }
 
+plan::Parts parts() {
+    plan::Facts f;
+    f.outside = !power::batteryOnly() || eth::online();
+    f.resting = rest::active();
+    f.base = lora::heardWithin(plan::kBaseMs);
+    return plan::parts(f, get());
+}
+
+namespace {
+
+// Once for each change.
+void tell() {
+    static plan::Parts told = {plan::Gps::On, plan::Cable::Always};
+    const plan::Parts p = parts();
+    if (p.gps == told.gps && p.cable == told.cable) return;
+    told = p;
+    ESP_LOGW(kTag, "GPS %s, a cable looked for %s",
+             p.gps == plan::Gps::On ? "on" : p.gps == plan::Gps::Off ? "off" : "now and then",
+             p.cable == plan::Cable::Always ? "all the time" : p.cable == plan::Cable::Often ? "often" : "seldom");
+}
+
+}  // namespace
+
 void poll() {
+    tell();
     portENTER_CRITICAL(&lock);
     const bool toSave = unsaved;
     const hw::SavingSettings s = current;

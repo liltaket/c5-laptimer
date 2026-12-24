@@ -672,6 +672,22 @@ static void testStartBeforeSeatReads() {
     CHECK(t.starts == 1 && t.slotSets <= 1 && a.now - start <= 3 * cycleMs(a));
 }
 
+// Passes and splits go by the timer's clock and the link alone: a UTC that is
+// some ms off, as while its GPS sleeps, comes or goes changes no time of them.
+static void testUtcMovesNoPass() {
+    uint32_t local[3];
+    for (int k = 0; k < 3; ++k) {
+        Timer t(4321);
+        Air a(&t);
+        for (int s = 0; s < 20; ++s) {
+            t.state.utcMs = k == 0 ? 0 : k == 1 ? 1797811200000ULL + s * 1000u : s % 3 ? 1797811200000ULL + s * 1000u + (s % 2 ? 10 : -10) : 0;
+            a.run(1000);
+        }
+        CHECK(a.link.toLocalMs(60000, &local[k]));
+    }
+    CHECK(local[1] == local[0] && local[2] == local[0]);
+}
+
 // The timer's race session through the link: read when the status says it
 // changed, set from the page, rounds in pages, a new session, GPS time.
 static void testRaceSession() {
@@ -2299,6 +2315,7 @@ int main() {
     testApiRefusals();
     testManyPasses();
     testSeatsAndClock();
+    testUtcMovesNoPass();
     testSeatChangedAtTimer();
     testLossEachWay();
     testNoise();

@@ -6,17 +6,17 @@
 #include <stdint.h>
 
 #include "hw_json.h"
+#include "power_plan.h"
 
 namespace gps {
 void begin();
-void poll(int64_t nowUs);   // periph task: reads what the UART holds, never waits
+// The peripheral task: reads what the UART holds, never waits. want: awake or
+// in software standby (after which it is found and set up anew, about a second
+// to a fix after a short one: hot start).
+void poll(int64_t nowUs, plan::Gps want);
 void snapshot(hw::Gps& out);
-// Rest (rest.cpp), from any task: software standby at the next poll, and
-// awake again (found and set up anew, about a second to a fix after a short
-// rest: hot start). Never blocks.
-void setAsleep(bool asleep);
-// esp_timer microseconds -> UTC microseconds since 1970 while the time pulse
-// is locked to a fix. Not used for laps yet.
-bool toUtcUs(int64_t timerUs, int64_t* utcUs);
+// esp_timer microseconds -> UTC microseconds since 1970, while the time pulse
+// is locked to a fix or that is held (PpsClock). For dates, never for laps.
+bool toUtcUs(int64_t timerUs, int64_t* utcUs, uint32_t* errorMs = nullptr);
 size_t describe(char* out, size_t cap);
 }  // namespace gps

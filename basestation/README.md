@@ -316,6 +316,8 @@ at the pace and in the moments of the saved laps and after them.
   answers the same on its own page, from all it has.
 - `why` says what changed it: a video signal and on which seat, a race, a
   command, the cable, power, or the time without any.
+- `saving`, with each battery reading, says what was turned down to save the
+  battery: `"gps"` and `"cable"` (`../firmware/src/power_plan.h`).
 - `for_ms` is how long it was so. The clock stops while the timer is off, so
   the length of that comes from the dates before and after, and is null
   without both.

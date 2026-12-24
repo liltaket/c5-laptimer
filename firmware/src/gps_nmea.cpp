@@ -161,6 +161,7 @@ void PpsClock::pulse(int64_t timerUs) {
             if (anchored_) {
                 anchorUs_ = timerUs;
                 anchorUtcS_ += n;
+                keep(timerUs);
             }
         } else {
             intervals_ = 0;
@@ -169,6 +170,10 @@ void PpsClock::pulse(int64_t timerUs) {
     }
     havePulse_ = true;
     lastPulseUs_ = timerUs;
+}
+
+void PpsClock::keep(int64_t timerUs) {
+    if (locked(timerUs)) haveKept_ = true, keptUs_ = anchorUs_, keptUtcS_ = anchorUtcS_, keptPpm_ = ppm_;
 }
 
 void PpsClock::utcSecond(int64_t epochS, int64_t receivedUs) {
@@ -181,6 +186,7 @@ void PpsClock::utcSecond(int64_t epochS, int64_t receivedUs) {
     anchored_ = true;
     anchorUs_ = lastPulseUs_;
     anchorUtcS_ = epochS;
+    keep(receivedUs);
 }
 
 void PpsClock::setFix(bool fix) {
@@ -199,12 +205,14 @@ bool PpsClock::locked(int64_t timerUs) const {
     return fix_ && anchored_ && intervals_ >= kMinIntervals && age > -kHoldUs && age < kHoldUs;
 }
 
-bool PpsClock::toUtcUs(int64_t timerUs, int64_t* utcUs) const {
-    if (!locked(timerUs)) return false;
-    int64_t dt = timerUs - anchorUs_;
+bool PpsClock::toUtcUs(int64_t timerUs, int64_t* utcUs, uint32_t* errorMs) const {
+    const bool lock = locked(timerUs);
+    const int64_t dt = timerUs - (lock ? anchorUs_ : keptUs_);
+    if (!lock && (!haveKept_ || dt <= -kHoldUs || dt >= kKeepUs)) return false;
     // A timer fast by ppm counts ppm extra microseconds per second.
-    int64_t correction = (int64_t)((double)dt * (double)ppm_ / 1e6);
-    *utcUs = anchorUtcS_ * kSecondUs + dt - correction;
+    int64_t correction = (int64_t)((double)dt * (double)(lock ? ppm_ : keptPpm_) / 1e6);
+    *utcUs = (lock ? anchorUtcS_ : keptUtcS_) * kSecondUs + dt - correction;
+    if (errorMs) *errorMs = 1 + (lock || dt < 0 ? 0 : (uint32_t)(dt * kKeptPpm / 1000000000));
     return true;
 }
 

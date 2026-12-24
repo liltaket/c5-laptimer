@@ -21,6 +21,7 @@ Record record(Kind kind, uint16_t start, uint32_t ms, const Now& now) {
     r.ms = ms;
     r.low = (uint8_t)now.mode;
     if (kind == Kind::Mode) r.more = (uint8_t)((uint8_t)now.why | (now.seat & 7) << 5);
+    else r.more = now.savings;
     r.number = (uint16_t)((b.pct < 0 ? kNoPct : (unsigned)within(b.pct, 0, 100)) | (b.charging ? kCharging : 0));
     const int mv = b.mv ? within((b.mv - kMvFrom) / kMvStep, 1, 255) : 0;
     const int temp = b.haveTemp ? within(b.tempC - kTempFrom, 1, 255) : 0;
@@ -31,8 +32,12 @@ Record record(Kind kind, uint16_t start, uint32_t ms, const Now& now) {
 Now nowOf(const Record& r) {
     Now n;
     n.mode = r.low <= kLastMode ? (Mode)r.low : Mode::Unknown;
-    n.why = (r.more & 31) <= kLastWhy ? (Why)(r.more & 31) : Why::None;
-    n.seat = r.more >> 5;
+    if (r.kind == Kind::Battery) {
+        n.savings = r.more;
+    } else {
+        n.why = (r.more & 31) <= kLastWhy ? (Why)(r.more & 31) : Why::None;
+        n.seat = r.more >> 5;
+    }
     Battery& b = n.battery;
     if (r.value & 0xFF) b.mv = (uint16_t)(kMvFrom + (r.value & 0xFF) * kMvStep);
     if (r.value >> 8) b.haveTemp = true, b.tempC = (r.value >> 8) + kTempFrom;

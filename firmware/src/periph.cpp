@@ -22,7 +22,7 @@ void task(void*) {
     int64_t nextPower = 0;
     for (;;) {
         int64_t now = esp_timer_get_time();
-        gps::poll(now);
+        gps::poll(now, saving::parts().gps);
         race::poll();
         laplog::poll();
         if (now >= nextPower) {

@@ -16,6 +16,7 @@
 #include "lap_log.h"
 #include "power.h"
 #include "rest.h"
+#include "saving.h"
 
 namespace modelog {
 namespace {
@@ -53,6 +54,7 @@ modes::Now look() {
     if (p.batMv.known && p.battery.known && p.battery.value) b.mv = (uint16_t)p.batMv.value;
     if (p.batPct.known) b.pct = p.batPct.value;
     if (p.tempC.known) b.haveTemp = true, b.tempC = (int)(p.tempC.value + (p.tempC.value < 0 ? -0.5f : 0.5f));
+    n.savings = plan::savings(saving::parts());
     b.charging = p.charge == hw::Charge::Pre || p.charge == hw::Charge::Fast;
     switch (p.source) {
         case hw::Source::Unknown: break;
