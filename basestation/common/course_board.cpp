@@ -231,7 +231,7 @@ void Board::follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, ui
         p.ms = s->pass.ms;
         p.mhz = s->pass.mhz;
         p.seat = s->pass.seat;
-        if (!detect) again_ = again_ ? again_ : next_;
+        if (!detect) again_ = again_ && again_ < next_ ? again_ : next_;
         else if (next_ >= howFrom_) p.offCm = offCm(gate::commonSettings(*detect), s->pass.peak, slots[p.seat].threshold);
         splits_.passed(p);
     }
