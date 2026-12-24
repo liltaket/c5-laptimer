@@ -27,8 +27,10 @@
 namespace timing {
 namespace {
 
-// Seat 1 on 5800 MHz at this threshold (wire units), the others off, and
-// LiveTime's conventions, until LiveTime or the web GUI says otherwise.
+// Seat 1 on 5800 MHz, the others off, all at this threshold (wire units), and
+// LiveTime's conventions, until LiveTime or the web GUI says otherwise. No
+// threshold fits both a weak and a strong drone: in simulated flights this one
+// gave the most right laps without leaving more seats with none.
 constexpr uint16_t kStartupMhz = 5800;
 constexpr uint16_t kStartupThreshold = 2300;
 constexpr bool kLiveTimeMode = true;
