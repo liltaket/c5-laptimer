@@ -8,7 +8,7 @@ namespace {
 constexpr uint8_t kPackageMagic[4] = {'C', '5', 'U', 'P'};
 constexpr size_t kPackageHeader = 8;
 constexpr size_t kChipAt = 12;   // esp_image_header_t.chip_id, little-endian
-constexpr const char* kNoMemory = "no memory to unpack it, unplug the dongle and plug it in again first";
+constexpr const char* kNoMemory = "no memory to unpack it. Unplug the dongle and plug it in, then try again";
 
 }  // namespace
 
