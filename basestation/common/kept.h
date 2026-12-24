@@ -11,12 +11,12 @@
 //        store: this list's name; a new or erased base station has another.
 //        rev: of the last change, 0 before the first. from: what was read
 //        from flash at this start. saved: all of it is in flash.
-//   POST /api/kept?store=<store>   text/plain: lines of key, tab, value;
-//        without a value the key goes. All lines or none. 200 and the line of
-//        JSON with "ok" and "was", the tag before it: if that is not the one
-//        a page has read, somebody else wrote too. 400 a line it cannot take,
-//        or a key that is not the page's to write (kOwn); 409 another store;
-//        413 no room.
+//   POST /api/kept?store=<store>[&read=<tag>]   text/plain: lines of key,
+//        tab, value; without a value the key goes. All lines or none. 200 and
+//        the line of JSON with "ok" and "was", the tag before it. 400 a line
+//        it cannot take, or a key that is not the page's to write (kOwn); 409
+//        another store, or, with "tag", something changed since the page read
+//        its list with the tag read=, so it reads again first; 413 no room.
 //
 // The last write of a key stands. Revs go on from the saved one, so after a
 // power cut one can come again: tag() has a number of this start before it.
@@ -69,7 +69,8 @@ public:
 
     // A POST. work: workFor() bytes of the caller's. JSON in out, the HTTP status back.
     size_t workFor(const char* body, size_t n) const;
-    int change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen]);
+    int change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen],
+               const char* read = "");   // "": it was not said
 
     // For the base station's own code. The value of a key, not ended by a 0 and
     // good until the next change; false without it.
