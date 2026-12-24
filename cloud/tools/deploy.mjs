@@ -24,8 +24,9 @@ if (!name || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(address)) say(`${file} lacks th
 if (account !== home.account) say(`Account ${account} is not the one in ${file} (${name}). Nothing was done.`);
 const free = address.endsWith(".workers.dev");
 if (free && !(address.startsWith(`${worker}.`) && address.split(".").length === 4)) say(`${address} cannot be this server's: at workers.dev it is ${worker}.<the account's subdomain>.workers.dev.`);
-// Without a terminal wrangler answers its own questions with yes: whether everything stored may go, or a domain be taken from another server.
-if (!process.stdin.isTTY && !dry && (!free || act === "--back" || act === "--remove")) say(`Only by hand, in a terminal: ${act === "--remove" || act === "--back" ? act : `a deploy to ${address}`} asks first. Nothing was done.`);
+// Where wrangler thinks that nobody is there, it answers its own questions with yes: whether everything stored may go, or a domain be
+// taken from another server. That is when either end is not a terminal (`| tee` is enough), or CI is set: see `env`.
+if (!(process.stdin.isTTY && process.stdout.isTTY) && !dry && (!free || act === "--back" || act === "--remove")) say(`Only by hand, in a terminal and with the output shown there: ${act === "--remove" || act === "--back" ? act : `a deploy to ${address}`} asks first. Nothing was done.`);
 
 const out = mkdtempSync(join(tmpdir(), "deploy-")), wrote = join(out, "wrangler.ndjson");
 // Whatever ends this, nothing is left in there, and first of all not the secret of a first deploy, which lies there while wrangler
@@ -34,7 +35,7 @@ const secrets = join(out, "secrets.json"), away = () => rmSync(secrets, {force: 
 process.on("exit", () => { away(); rmSync(out, {recursive: true, force: true, maxRetries: 5}); });
 const halted = () => say(`\nStopped by ${stopped}. What runs there now: look before you go on.`);
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { away(); if (!kid || stopped) { stopped ??= s; halted(); } stopped = s; kid.kill(); });   // a second one does not wait
-const env = {...process.env, CLOUDFLARE_ACCOUNT_ID: account, WRANGLER_OUTPUT_FILE_PATH: wrote};
+const env = {...process.env, CI: "false", CLOUDFLARE_ACCOUNT_ID: account, WRANGLER_OUTPUT_FILE_PATH: wrote};
 const run = async (cmd, a, cwd) => {
   console.log(`\n$ ${cmd === bin ? "wrangler" : cmd} ${a.join(" ")}`); kid = spawn(cmd, a, {cwd, env, stdio: "inherit"});
   const how = await new Promise(ok => { kid.on("error", e => ok(e.message)); kid.on("exit", (code, signal) => ok(code ?? signal)); }); kid = undefined; if (stopped) halted(); if (how !== 0) say(`\nStopped: ${cmd} ${a[0]} failed (${how}).`);
@@ -52,6 +53,8 @@ const seen = ask("whoami", "--json").accounts?.find(a => a.id === account);
 if (!seen) say(`This login has no account ${account}. Nothing was done.`);
 if (seen.name !== name) say(`Account ${account} is called "${seen.name}", not "${name}" as in ${file}. Nothing was done.`);
 console.log(`Account: ${seen.name} (${account})\nAddress: https://${address}\nServer:  ${worker}\n${dry ? "Dry run: nothing is changed." : `Now:     ${act.slice(2)}`}`);
+
+const sure = async () => { const line = createInterface({input: process.stdin, output: process.stdout}), yes = await line.question("Go on? (y/N) "); line.close(); if (!/^y(es)?$/i.test(yes.trim())) say("Nothing was done."); };
 
 /** Which commits have run, the one that runs first, each with whether it was closed: as Cloudflare has them, for the server itself may be silent. */
 function* ran() {
@@ -96,6 +99,10 @@ else if (act === "--close") await ship(now.commit, {closed: true});
 else if (act === "--back") {
   const before = [...ran()].find(v => v.commit && v.commit !== now.commit); if (!before) say("No other commit has run lately. Nothing was done.");
   console.log(`\nBack to commit ${before.commit}, ${now.closed ? "closed" : "open"} as now.`);
-  if (!dry) { const line = createInterface({input: process.stdin, output: process.stdout}), yes = await line.question("Go on? (y/N) "); line.close(); if (!/^y(es)?$/i.test(yes.trim())) say("Nothing was done."); }
+  if (!dry) await sure();
   await ship(before.commit, {closed: now.closed});
-} else await run(bin, ["delete", worker, ...(dry ? ["--dry-run"] : [])], out);
+} else {
+  // Asked here too: nothing brings this back, and Enter is a yes to wrangler.
+  if (!dry) { console.log("\nThe server and everything stored go, for good."); await sure(); }
+  await run(bin, ["delete", worker, ...(dry ? ["--dry-run"] : [])], out);
+}

@@ -38,7 +38,8 @@ npm run deploy -- <account id> --remove     # the server and everything stored, 
 - It shows the account's name and the address. It stops, with nothing done, if the id or the name is not the one in the file.
 - What it deploys is a commit, as Git has it. `--close` takes the one that runs, whatever lies in the folder.
 - It is done when `/api/state` answers with that very commit, open or closed, three times in a row.
-- Whatever wrangler would ask about takes a terminal: `--back`, `--remove`, and any deploy to a domain of its own.
+- Whatever wrangler would ask about takes a terminal, with the output shown there and not piped on: `--back`, `--remove`, and any
+  deploy to a domain of its own. Otherwise wrangler answers yes by itself. `--remove` asks twice, here and in wrangler.
 - The first deploy makes up the secret `CODES` (see "What is stored"). Only Cloudflare has it. Without it the server stays closed.
 - Stopped halfway, by Ctrl-C too, it takes its temporary folder away, with the secret of a first deploy in it.
 - `--dry-run` with any of them changes nothing.

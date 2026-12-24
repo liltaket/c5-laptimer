@@ -5,19 +5,24 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, test } from "node:test";
+import { after, describe, test } from "node:test";
 
 const OURS = "a".repeat(32), THEIRS = "b".repeat(32), WORKER = "c5-laptimer-cloud", ADDRESS = `${WORKER}.laps.workers.dev`, cwd = new URL("..", import.meta.url).pathname;
 
 const git = (...a) => execFileSync("git", ["-C", cwd, ...a], {encoding: "utf8"}).trim(), HEAD = git("rev-parse", "--short=12", "HEAD");
+// A commit before this one, for Git to find: made up, since a clone may hold only one, and kept outside the repository.
+const objects = mkdtempSync(join(tmpdir(), "objects-")); after(() => rmSync(objects, {recursive: true, force: true}));
+process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES = git("rev-parse", "--path-format=absolute", "--git-path", "objects"); process.env.GIT_OBJECT_DIRECTORY = objects;
+const OLD = git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit-tree", "HEAD^{tree}", "-m", "Before").slice(0, 12);
 const quote = x => `'${x.replaceAll("'", `'\\''`)}'`;
 
 /** Runs the command with this in the local file (none: no file) and says how it ended, all it wrote, and what Cloudflare was asked.
  * `runs`: what has been deployed there, the latest last. `live`: what the address answers, given that; else as Cloudflare would.
- * `tty`: a person at a terminal, who types this. `by`: what the server was last changed with. `fails`: what Cloudflare answers with a fault.
+ * `tty`: a person at a terminal, who types this at each question, or these in turn. `piped`: what it writes goes through a pipe.
+ * `vars`: more for the environment. `by`: what the server was last changed with. `fails`: what Cloudflare answers with a fault.
  * `kill`: the signal that comes while the new version is on its way. `made`: how many times a secret was sent. `lies`: the secrets left in
  * the temporary folder, when the signal came and at the end. */
-async function deploy(local, args, {runs = [], live, tty, by = "wrangler", fails, kill} = {}) {
+async function deploy(local, args, {runs = [], live, tty, piped, vars, by = "wrangler", fails, kill} = {}) {
   const home = mkdtempSync(join(tmpdir(), "home-")), tmp = join(home, "tmp"), lies = [], secrets = () => readdirSync(tmp, {recursive: true}).filter(f => f.endsWith("secrets.json")).length; let made = 0, child; mkdirSync(tmp);
   const asked = [], accounts = [{id: OURS, name: "Laps"}, {id: THEIRS, name: "Somebody else"}], A = `/accounts/${OURS}`, up = runs.map(r => ({secret: true, ...r}));
   const version = (r, i) => ({id: `v${i}`, number: i + 1, metadata: {created_on: `2026-12-0${i + 1}T10:00:00Z`, author_email: "n@example.com"}, annotations: {}, resources: {bindings: [{name: "COMMIT", type: "plain_text", text: r.commit}, {name: "CLOSED", type: "plain_text", text: r.closed ? "1" : ""}], script: {etag: "e"}, script_runtime: {}}});
@@ -51,9 +56,9 @@ async function deploy(local, args, {runs = [], live, tty, by = "wrangler", fails
     const url = `http://127.0.0.1:${api.address().port}`, bin = join(home, "bin"); mkdirSync(bin); writeFileSync(join(bin, "npm"), "#!/bin/sh\necho checked\n", {mode: 0o755});   // npm run check would run this file again
     if (local) { mkdirSync(join(home, ".config/c5-laptimer"), {recursive: true}); writeFileSync(join(home, ".config/c5-laptimer/cloud.json"), JSON.stringify(local)); }
     const away = `data:text/javascript,${encodeURIComponent(`const f = fetch; globalThis.fetch = (u, o) => f(String(u).replace(${JSON.stringify(`https://${local?.address}`)}, ${JSON.stringify(`${url}/live`)}), o);`)}`;
-    const {CLOUDFLARE_ACCOUNT_ID: _, ...rest} = process.env, env = {...rest, PATH: `${bin}:${rest.PATH}`, HOME: home, TMPDIR: tmp, XDG_CONFIG_HOME: join(home, ".config"), CLOUDFLARE_API_BASE_URL: url, CLOUDFLARE_API_TOKEN: "none", WRANGLER_SEND_METRICS: "false", NODE_OPTIONS: `--import=${away}`};
-    child = tty === undefined ? spawn("node", ["tools/deploy.mjs", ...args], {cwd, env, stdio: ["ignore", "pipe", "pipe"]}) : spawn("script", ["-qec", ["node", "tools/deploy.mjs", ...args].map(quote).join(" "), "/dev/null"], {cwd, env, stdio: ["pipe", "pipe", "pipe"]});
-    let text = "", typed = false; for (const s of [child.stdout, child.stderr]) s.on("data", d => { text += d; if (tty !== undefined && !typed && /\(y\/n\)/i.test(text)) { typed = true; child.stdin.write(`${tty}\n`); } });
+    const {CLOUDFLARE_ACCOUNT_ID: _, ...rest} = process.env, env = {...rest, PATH: `${bin}:${rest.PATH}`, HOME: home, TMPDIR: tmp, XDG_CONFIG_HOME: join(home, ".config"), CLOUDFLARE_API_BASE_URL: url, CLOUDFLARE_API_TOKEN: "none", WRANGLER_SEND_METRICS: "false", NODE_OPTIONS: `--import=${away}`, ...vars};
+    child = tty === undefined ? spawn("node", ["tools/deploy.mjs", ...args], {cwd, env, stdio: ["ignore", "pipe", "pipe"]}) : spawn("script", ["-qec", ["node", "tools/deploy.mjs", ...args].map(quote).join(" ") + (piped ? " | cat" : ""), "/dev/null"], {cwd, env, stdio: ["pipe", "pipe", "pipe"]});
+    let text = "", read = 0; const says = [tty].flat(); for (const s of [child.stdout, child.stderr]) s.on("data", d => { text += d; if (tty !== undefined && says.length && /\(y\/n\)/i.test(text.slice(read))) { read = text.length; child.stdin.write(`${Array.isArray(tty) ? says.shift() : tty}\n`); } });
     const code = await new Promise(r => child.on("close", r)); lies.push(secrets()); return {code, text, asked, up, made, lies};
   } finally { api.close(); api.closeAllConnections(); rmSync(home, {recursive: true, force: true}); }
 }
@@ -86,26 +91,26 @@ test("an address at workers.dev that is another server's is refused", async () =
   for (const address of ["other.laps.workers.dev", "laps.workers.dev", ""]) { const r = await deploy({...ours, address}, [OURS]); assert.equal(r.code, 1); assert.match(r.text, /cannot be this server's|lacks/); assert.deepEqual(r.asked, []); }
 });
 test("shows the account's name and the address; a dry run changes nothing", async () => {
-  const runs = [{commit: HEAD, closed: false}], before = [{commit: git("rev-parse", "--short=12", "HEAD~1"), closed: false}, ...runs];
+  const runs = [{commit: HEAD, closed: false}], before = [{commit: OLD, closed: false}, ...runs];
   await Promise.all([[ours, "--close", runs, /--dry-run: exiting now/], [own, "--close", runs, /--domain laps\.example\.com/], [ours, "--remove", runs, /--dry-run: exiting now/]].map(async ([local, act, runs, what]) => {
     const r = await deploy(local, [OURS, act, "--dry-run"], {runs}); assert.equal(r.code, 0, r.text); assert.match(r.text, /Account: Laps \(a+\)/); assert.ok(r.text.includes(`Address: https://${local.address}`)); assert.match(r.text, what); assert.doesNotMatch(r.text, /nobody@/); assert.deepEqual(changed(r), []);
   }));
   const back = await deploy(ours, [OURS, "--back", "--dry-run"], {runs: before}); assert.match(back.text, new RegExp(`Back to commit ${before[0].commit}`)); assert.deepEqual(changed(back), []);
 });
 test("closing deploys the commit that runs, not this folder, and says so only when the address answers with it, closed", async () => {
-  const old = git("rev-parse", "--short=12", "HEAD~1"); let n = 0;
-  const r = await deploy(ours, [OURS, "--close"], {runs: [{commit: old, closed: false}], live: last => n++ < 3 ? [200, {state: "closed", commit: HEAD}] : n < 5 ? [500, {error: "fault"}] : [200, {state: "closed", commit: last.commit}]});
-  assert.equal(r.code, 0, r.text); assert.deepEqual(r.up.at(-1), {commit: old, closed: true, secret: true}); assert.equal(n, 7); assert.match(r.text, new RegExp(`is closed, commit ${old}`)); assert.ok(r.asked.every(a => !a.includes(THEIRS)));
+  let n = 0;
+  const r = await deploy(ours, [OURS, "--close"], {runs: [{commit: OLD, closed: false}], live: last => n++ < 3 ? [200, {state: "closed", commit: HEAD}] : n < 5 ? [500, {error: "fault"}] : [200, {state: "closed", commit: last.commit}]});
+  assert.equal(r.code, 0, r.text); assert.deepEqual(r.up.at(-1), {commit: OLD, closed: true, secret: true}); assert.equal(n, 7); assert.match(r.text, new RegExp(`is closed, commit ${OLD}`)); assert.ok(r.asked.every(a => !a.includes(THEIRS)));
 });
 test("going back keeps a closed server closed, and asks first", async () => {
-  const old = git("rev-parse", "--short=12", "HEAD~1"), runs = [{commit: old, closed: false}, {commit: HEAD, closed: false}, {commit: HEAD, closed: true}];
+  const runs = [{commit: OLD, closed: false}, {commit: HEAD, closed: false}, {commit: HEAD, closed: true}];
   const no = await deploy(ours, [OURS, "--back"], {runs, tty: "n"}); assert.equal(no.code, 1, no.text); assert.deepEqual(changed(no), []);
-  const r = await deploy(ours, [OURS, "--back"], {runs, tty: "y"}); assert.equal(r.code, 0, r.text); assert.deepEqual(r.up.at(-1), {commit: old, closed: true, secret: true});
+  const r = await deploy(ours, [OURS, "--back"], {runs, tty: "y"}); assert.equal(r.code, 0, r.text); assert.deepEqual(r.up.at(-1), {commit: OLD, closed: true, secret: true});
 });
 test("the first deploy makes up the secret, which is not shown, and is open only when the server says so", async () => {
   const {code, text, up, made} = await deploy(ours, [OURS], {}); if (git("status", "--porcelain", "--", ".")) { assert.match(text, /Commit first/); return; }   // while something is being changed
   assert.deepEqual(up, [{commit: HEAD, closed: false, secret: true}]); assert.match(text, new RegExp(`is open, commit ${HEAD}`)); assert.doesNotMatch(text, /[\w-]{43}/); assert.equal(code, 1); assert.match(text, /Stopped: node tools\/live-check\.mjs failed/);   // there are no pages to look at here
-  const later = await deploy(ours, [OURS], {runs: [{commit: git("rev-parse", "--short=12", "HEAD~1"), closed: false}]}); assert.deepEqual([made, later.up.length, later.made], [1, 2, 0], later.text);   // a new one would make the day's codes new
+  const later = await deploy(ours, [OURS], {runs: [{commit: OLD, closed: false}]}); assert.deepEqual([made, later.up.length, later.made], [1, 2, 0], later.text);   // a new one would make the day's codes new
 });
 test("the secret of the first deploy is gone from this computer, also when it is stopped halfway", async () => {
   if (git("status", "--porcelain", "--", ".")) return;   // while something is being changed
@@ -131,8 +136,12 @@ test("a commit that is not here, or no server, is said and nothing is done", asy
   const r = await deploy(ours, [OURS, "--close"], {runs: [{commit: "0123456789ab", closed: false}]}); assert.equal(r.code, 1); assert.match(r.text, /not in this repository/); assert.deepEqual(changed(r), []);
   const none = await deploy(ours, [OURS, "--close"]); assert.equal(none.code, 1); assert.match(none.text, /no server to close/); assert.deepEqual(changed(none), []);
 });
-test("removing asks once more, and takes the server and nothing else", async () => {
-  const runs = [{commit: HEAD, closed: false}], no = await deploy(ours, [OURS, "--remove"], {runs, tty: "n"}); assert.deepEqual(changed(no), [], no.text);
+test("nor with a terminal, when what is written goes somewhere else", async () => {
+  await Promise.all([[ours, "--remove"], [own, "--close"]].map(async ([local, act]) => { const r = await deploy(local, [OURS, act], {runs: [{commit: HEAD, closed: false}], tty: "y", piped: true}); assert.match(r.text, /Only by hand/); assert.deepEqual(r.asked, []); }));
+});
+test("removing asks here and in wrangler, and takes the server and nothing else", async () => {
+  const runs = [{commit: HEAD, closed: false}];
+  for (const vars of [{CI: "true", GITHUB_ACTIONS: "true"}, {CI: ""}]) for (const tty of ["n", "", ["y", "n"]]) { const no = await deploy(ours, [OURS, "--remove"], {runs, tty, vars}); assert.deepEqual(changed(no), [], no.text); assert.equal(/Are you sure/.test(no.text), Array.isArray(tty), no.text); }
   const r = await deploy(ours, [OURS, "--remove"], {runs, tty: "y"}); assert.equal(r.code, 0, r.text); assert.deepEqual(r.up, []); assert.ok(changed(r).every(a => a.startsWith(`DELETE /accounts/${OURS}/`) && a.includes(WORKER)), changed(r).join());
 });
 });
