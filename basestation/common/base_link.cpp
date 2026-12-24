@@ -562,8 +562,8 @@ bool Link::savedDue(uint32_t nowMs) const {
     if (!copy_ || !copy_->works() || !givesSaved_ || !linkUp(nowMs) || resync_ || taking_ || fromStart_ || quiet_ || updating_ || raceHold() ||
         olderComing() || (clearTo_ ? havePassMs_ && nowMs - lastPassMs_ < kOlderAfterMs : busy(nowMs)))
         return false;
-    const bool whole = savedRead_ && savedFor_ == savedAt_ && !savedClearing_ && !savedMissing_ && !clearTo_;
-    return !whole && (!savedRead_ || savedFor_ != savedAt_ || nowMs - savedMs_ >= (clearTo_ ? kPollGapMs : kSavedAgainMs));
+    const bool whole = savedRead_ && !savedNew_ && !savedClearing_ && !savedMissing_ && !clearTo_;
+    return !whole && (!savedRead_ || savedNew_ || nowMs - savedMs_ >= (clearTo_ ? kPollGapMs : kSavedAgainMs));
 }
 
 void Link::storeSaved(const gate::Reply& r, uint32_t nowMs) {
@@ -579,15 +579,23 @@ void Link::storeSaved(const gate::Reply& r, uint32_t nowMs) {
         if (older) return;
     }
     if (r.saved.before != savedAsk_) return;   // to an earlier question
-    if (!savedAsk_) savedFor_ = savedAt_, savedRead_ = false;
+    if (!savedAsk_) savedNew_ = savedRead_ = false;
     savedArea_ = r.saved.area;
     savedClearing_ = r.saved.clearing;
-    savedMissing_ = r.saved.missing;
     const LapCopy::Next next = copy_->add(r.saved);
+    savedMissing_ = r.saved.missing || next.failed;
     savedAsk_ = next.ask ? next.before : 0;
     savedRead_ = !next.ask;
     savedMs_ = nowMs;
     if (clearTo_ && copy_->forgotten(savedArea_) >= clearTo_) clearTo_ = 0;
+    // It took the command, and has started again before that was on its flash.
+    if (clearTo_ && savedRead_ && !next.failed && !savedClearing_ && !cmdCount_) sendClear(clearTo_, nowMs);
+}
+
+bool Link::sendClear(laps::Place to, uint32_t nowMs) {
+    uint8_t a[gate::kClearSavedArgs];
+    gate::clearSavedArgs(savedArea_, to, a);
+    return command(gate::kCmdClearSaved, a, sizeof a, nowMs, true);
 }
 
 // Only at the idle pace, and never while a round runs or is staged.
@@ -609,8 +617,8 @@ void Link::storeModes(const gate::Reply& r, uint32_t nowMs) {
     }
     if (r.saved.before != modes_.ask) return;   // to an earlier question
     modes_.area = r.saved.area;
-    modes_.missing = r.saved.missing;
     const LapCopy::Next next = modes_.copy->add(r.saved);
+    modes_.missing = r.saved.missing || next.failed;
     if (!modes_.ask && modes_.copy->newest(modes_.area) == r.saved.first) {
         modes_.changed = false;
         // There was nothing newer up to now, if the timer's clock is known.
@@ -772,6 +780,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     fromStart_ = false;
     ++replies_;
     lastReplyIdle_ = !busy(nowMs);   // the pace this poll went out at
+    // savedAt_ comes round to the same after 255 records, which takes longer.
+    savedNew_ |= nowMs - lastReplyMs_ >= kSavedAgainMs;
     lastReplyMs_ = endMs_ = nowMs;
     rttMs_ = nowMs - sentMs_;
     if (rttMs_ > rttMaxMs_) rttMaxMs_ = rttMs_;
@@ -867,6 +877,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         givesOlder_ = r.givesOlder;
         givesSaved_ = r.givesSaved;
         modes_.gives = r.givesModes;
+        savedNew_ |= r.savedAt != savedAt_;
         savedAt_ = r.savedAt;
         knowsTime_ = r.utcMs;
         olderKept_ = r.olderKept && !olderRead_;
@@ -1016,7 +1027,7 @@ int Link::savedLaps(const char* form, char* out, size_t cap, size_t* len) {
     const uint16_t area = savedArea();
     const bool works = copy_ && copy_->works();
     const laps::Place newest = works ? copy_->newest(area) : 0;
-    const bool all = works && givesSaved_ && savedRead_ && savedFor_ == savedAt_ && !savedMissing_ && copy_->whole(area) &&
+    const bool all = works && givesSaved_ && savedRead_ && !savedNew_ && !savedMissing_ && copy_->whole(area) &&
                      (newest || savedAt_ == 0xFF);
     Json j{out, cap};
     j.add("{\"saved\":{\"works\":%s,\"laps\":%u,\"all\":%s,\"clearing\":%s,\"area\":%u,\"newest\":%lu}", works ? "true" : "false",
@@ -1081,12 +1092,12 @@ int Link::clearSaved(const char* form, uint32_t nowMs, char* out, size_t cap, si
     if (lent_.on) return error("the timer is lent: take it back first", out, cap, len);
     if (borrowed()) return error("the timer is borrowed: only its owner may", out, cap, len);
     // The timer has them too, and would give them again.
-    if (!linkUp(nowMs) || !givesSaved_ || !savedArea_) return error("the timer does not answer, and it has them too", out, cap, len);
+    if (!linkUp(nowMs) || !haveStatus_) return error("the timer does not answer, and it has them too", out, cap, len);
+    if (!givesSaved_) return error("the timer saves no laps", out, cap, len);
     if (roundOn() || lapRFRace_) return error("a round is staged or runs: stop it first", out, cap, len);
+    if (copy_ && copy_->works() && !savedArea_) return error("the timer's laps are not read yet: try again in a minute", out, cap, len);
     if (!copy_ || (laps::Place)to > copy_->newest(savedArea_)) return error("clear=<newest> is newer than any here", out, cap, len);
-    uint8_t a[gate::kClearSavedArgs];
-    gate::clearSavedArgs(savedArea_, (laps::Place)to, a);
-    if (!command(gate::kCmdClearSaved, a, sizeof a, nowMs, true)) return error("too many commands waiting", out, cap, len);
+    if (!sendClear((laps::Place)to, nowMs)) return error("too many commands waiting", out, cap, len);
     clearTo_ = (laps::Place)to;
     return reply(200, "{\"ok\":true}", out, cap, len);
 }
