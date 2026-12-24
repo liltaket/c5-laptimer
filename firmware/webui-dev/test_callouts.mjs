@@ -20,9 +20,9 @@ import net from "node:net";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 
-// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 240 from 20000 + n * 240.
-const OWN = await (async () => { for (let i = 0; i < 50; i++) { const n = (process.pid + i) % 50; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("50 runs at once"); })();
-const DIR = import.meta.dirname, PORT = 20000 + OWN * 240, MOCK = PORT + 119, DEBUG = PORT + 238;   // room for 119 mocks, all below the ports the system hands out
+// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 300 from 20000 + n * 300.
+const OWN = await (async () => { for (let i = 0; i < 40; i++) { const n = (process.pid + i) % 40; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("40 runs at once"); })();
+const DIR = import.meta.dirname, PORT = 20000 + OWN * 300, MOCK = PORT + 149, DEBUG = PORT + 298;   // room for 149 mocks, all below the ports the system hands out
 const SAFARI = process.env.BROWSER === "webkit", FIREFOX = process.env.BROWSER === "firefox";
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
@@ -1494,6 +1494,20 @@ const TESTS = {
     // A pass taken out here is none there either.
     const n = await t.js(`[...splits.laps.values()].filter(l => l.seat === 2 && l.end === ${last.split(":")[1]}).length`); same("a lap ends there", n, 1); await t.js(`takeOut(["${last}"], true)`); await until("none ends there", () => t.js(`![...splits.laps.values()].some(l => l.seat === 2 && l.end === ${last.split(":")[1]})`)); await t.js(`takeOut(["${last}"], false)`); await until("back", () => t.js(`[...splits.laps.values()].some(l => l.seat === 2 && l.end === ${last.split(":")[1]})`));
     await set("air?land=5732&land=5806"); await set("station?restart=1"); await until("read again after the dongle's restart", () => t.js(`online() && splits.laps.size > 1 && document.querySelectorAll("#splits strong").length > 1`), 20000); same("no fault on the way", t.errors, []);
+  },
+  async "splits: a sure speed is said once, with the pilot's name, and never keeps a lap waiting"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); await set("course?scene=two");
+    const t = await open("speeds", {mock: i}); await t.tap(); await until("the course", () => t.js("onCourse() && listens()")); await t.js(`command("cmd=detect&mode=auto"); addPerson("Anna"); savePrefs()`); await until("Auto", () => t.js(`st.detect.mode === "auto"`));
+    await set("air?fly=5732&lap=6"); await until("seated", () => t.js("(i => i >= 0 && (sit(people()[0].id, i), true))(slotsNow().findIndex(s => s.on && s.mhz === 5732))")); await t.clear();
+    const speeds = async () => said(await t.heard()).filter(x => /speed/.test(x)); await until("three speeds", async () => (await speeds()).length >= 3, 60000);
+    const got = await speeds(), real = await t.js(`[...splits.laps.values()].flatMap(l => l.legs.filter(g => g.mps_sure).map(g => "Anna, speed " + Math.round(g.mps * 3.6)))`); same("as the dongle has them", got.filter(x => !real.includes(x)), []); same("each once", new Set(await t.js("[...spedSaid]")).size >= got.length, true);
+    // Corrected, unsure, old, taken from a race, or switched off.
+    await set("air?land=5732"); await until("silence", () => t.js("!queue.length && !calling")); await sleep(9000); await t.clear();
+    const say = (leg, more = "") => t.js(`{ const l = {seat: slotsNow().findIndex(s => s.mhz === 5732), start: Math.round(timerNow()) - 3000, legs: [{ms: 2000, sure: true, mps: 28.62, mps_sure: true, ...${JSON.stringify(leg)}}]}; window.LAST = ${more || "l"}; announceSpeeds([LAST]); }`), quiet = async () => { await sleep(300); await until("silence", () => t.js("!queue.length && !calling")); return (await t.heard()).join(" + "); };
+    await say({}); same("whole km/h, no chime", await quiet(), "Anna, speed 103"); await t.js("LAST.legs[0].mps = 30; announceSpeeds([LAST])"); same("corrected: not again", await quiet(), "Anna, speed 103"); await t.clear();
+    await say({mps_sure: false}); await say({}, "{...l, start: l.start - 9000}"); same("unsure, or old", await quiet(), ""); await t.js("prefs.callouts.speed = false"); await say({}); same("off", await quiet(), "");
+    await t.js("prefs.callouts.speed = true; prefs.callouts.name = false"); await say({}); same("without names", await quiet(), "speed 103"); await t.clear(); await t.js("prefs.callouts.name = prefs.mph = true"); await say({}); same("in mph", await quiet(), "Anna, speed 64"); await t.clear();
+    await t.js(`{ callout({text: "one"}); announceSpeeds([{seat: LAST.seat, start: LAST.start + 1, legs: LAST.legs}]); callout({text: "two"}); }`); same("a lap goes before", await quiet(), "one + two");
   },
   async "splits: what cannot be told is said, and a record needs company"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); await set("course?scene=three&deaf=1"); const t = await open("deaf", {mock: i}), text = () => t.js(`$("splits").textContent`);
