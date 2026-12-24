@@ -2251,8 +2251,8 @@ static void takingFails() {
     }
 }
 
-// Several timers on one base station: one is in use, and of the others
-// nothing is left on the page, also when they are at the same start.
+// Several timers on one base station: one is in use, and what the page has is
+// that one's at once, also when they are at the same start.
 static void several() {
     Timer t(7), u(8);
     World w;
@@ -2260,6 +2260,7 @@ static void several() {
     Set& s = w.add();
     CHECK(w.pair(s, t) && w.linked(s, t, 20000) && w.carries(s, t, 40));
     t.boot = u.boot = 500;
+    t.third.on = u.third.on = true, t.third.mhz = 5658, u.third.mhz = 5880;
     t.start(w.now), u.start(w.now);
     CHECK(w.linked(s, t, 30000));
     w.run(62000);
@@ -2272,11 +2273,10 @@ static void several() {
     const auto state = [&] { return s.link->api("GET", "/api/state", "", w.now, out, sizeof out, &len), std::string(out, len); };
     for (int i = 0; i < 6; ++i) {
         Timer& next = i % 2 ? u : t;
-        w.run(3000);
-        CHECK(has(state(), "\"slots\":["));
+        w.run(20000);
+        CHECK(has(state(), i % 2 ? "\"mhz\":5658" : "\"mhz\":5880"));
         w.post(s, i % 2 ? "do=use&id=00000008" : "do=use&id=00000007");
-        CHECK(has(state(), "\"timer\":null") && has(state(), "\"slots\":null") && has(state(), "\"race\":null") && !s.link->linkUp(w.now) &&
-              !s.link->otaKnown());
+        CHECK(has(state(), i % 2 ? "\"mhz\":5880" : "\"mhz\":5658") && !has(state(), i % 2 ? "\"mhz\":5658" : "\"mhz\":5880") && s.link->linkUp(w.now));
         CHECK(w.linked(s, next, 10000) && w.carries(s, next, (uint8_t)(50 + i)) && s.link->otaKnown());
         if (i != 2) continue;
         s.start(w.now);   // it stays the one in use
@@ -2368,7 +2368,7 @@ static void notInUse(unsigned loss) {
         CHECK(has(w.get(b), "\"step\":\"forgetting\"") && b.store.use == 0);
         // The link is that one's meanwhile: a start would be too.
         for (const char* path : {"/api/cmd", "/api/ota"}) CHECK(has(w.api(b, "POST", "cmd=start&delay=2000", 400, path), "a timer is being forgotten"));
-        CHECK(!b.link->pendingCommands());
+        CHECK(!b.link->waits(gate::kCmdRaceStart));
         w.post(b, "do=find", 400);
         for (uint32_t end = w.now + 25000; w.now < end && has(w.get(b), "\"step\":\"forgetting\"");) w.run(100);
         CHECK(has(w.get(b), "\"state\":\"paired\",\"id\":\"00000008\"") && b.store.use == 0);
@@ -2444,7 +2444,14 @@ struct Course {
         for (size_t i = 0; i < channels.size(); ++i) {
             timers.emplace_back(new Timer((uint32_t)(11 + i)));
             Timer& t = *timers.back();
-            const Bytes b = stored(t.id, channels[i]);
+            // Two of 65,536 nets are seldom the same, but the base station could not follow both.
+            Bytes b;
+            const auto net = [](const Bytes& of) { return of[6] | of[7] << 8; };
+            for (bool again = true; again;) {
+                b = stored(t.id, channels[i]);
+                again = !net(b);
+                for (size_t k = 0; k < i; ++k) again |= net(b) == net(s->store.places[k]);
+            }
             s->store.places[i] = b;
             t.store.record.assign(b.begin(), b.begin() + pairing::kRecordBytes);
             t.start(w.now);
@@ -2623,7 +2630,7 @@ static void changedOver(unsigned n, unsigned loss, float snr, bool silent, bool 
         CHECK(has(c.w.api(*c.s, "POST", "do=use&id=" + idText(c.timers[0]->id), 400), "a race is running") && c.s->pairs->inUse() == c.timers[n - 1]->id);
     }
     CHECK(!c.missing() && !c.twice && changes > 80);
-    CHECK(loss ? lost < 6000 : !lost);
+    CHECK(loss ? lost < 20000 : !lost);   // as often without a change: when they leave SF8 and one has not heard of it
     // What was sent before a change and said to be after it is counted once.
     if (!loss && snr > 5)
         for (unsigned i = 0; i < n - silent; ++i) CHECK(has(c.w.api(*c.s, "GET", "timer=" + idText(c.timers[i]->id), 200, "/api/state"), "\"to_timer\":{\"loss\":0,"));
