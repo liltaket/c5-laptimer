@@ -32,6 +32,7 @@ Held held;           // under lock
 Schedule schedule;   // the Ethernet task's
 enum class Asked : uint8_t { No, Waiting, Answered, Silent };
 volatile Asked asked = Asked::No;
+TaskHandle_t asker;   // step() deletes it: one that deletes itself keeps its stack until the idle task runs, which it does not while the timer scans
 bool told, silent, tight;   // logged: the first answer, the first question without one, and that memory is short
 
 bool askServer(uint32_t ipv4, Answer* out, int64_t* gotUs) {
@@ -91,7 +92,7 @@ void task(void*) {
         silent = true;
     }
     asked = good ? Asked::Answered : Asked::Silent;
-    vTaskDelete(nullptr);
+    vTaskSuspend(nullptr);
 }
 
 }  // namespace
@@ -103,6 +104,8 @@ void step(int64_t nowUs, uint32_t address) {
     if (asked == Asked::Answered || asked == Asked::Silent) {
         schedule.done(nowUs, asked == Asked::Answered);
         asked = Asked::No;
+        if (asker) vTaskDelete(asker);
+        asker = nullptr;
     }
     uint8_t state;
     uint32_t startMs;
@@ -117,7 +120,10 @@ void step(int64_t nowUs, uint32_t address) {
         return;
     }
     asked = Asked::Waiting;
-    if (xTaskCreate(task, "ntp", kStack, nullptr, c5lt::kWebPriority, nullptr) != pdPASS) asked = Asked::Silent;
+    if (xTaskCreate(task, "ntp", kStack, nullptr, c5lt::kWebPriority, &asker) != pdPASS) {
+        asker = nullptr;
+        asked = Asked::Silent;
+    }
 }
 
 bool utc(int64_t nowUs, int64_t* utcMs, uint32_t* errorMs) {

@@ -241,9 +241,22 @@ static void otherFaults() {
     CHECK(servers == 1 && tasks.size() == 1);
 }
 
+// The time server is asked in a task of its own too, now and then for ever.
+static void timeServer() {
+    const long before = used;
+    int asked = 0;
+    for (int steps = 0; asked < 100 && steps < 2000000; ++steps, nowUs += 500000) {
+        ntp::step(nowUs, 0x0100A8C0);
+        asked += runTasks();
+    }
+    ntp::step(nowUs, 0x0100A8C0);
+    CHECK(asked == 100 && used == before && tasks.size() == 1);
+}
+
 int main() {
     deadChip();
     otherFaults();
+    timeServer();
     printf("test_no_ethernet: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
