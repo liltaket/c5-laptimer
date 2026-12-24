@@ -27,7 +27,7 @@ inline bool clientsPass(uint32_t localMs, uint32_t connectedAtMs) { return (int3
 // The last pass looked at for a client, kept over a restart of the base
 // station; client: one has been connected.
 struct Mark {
-    uint16_t boot, id;   // id 0: none yet of this timer boot
+    uint16_t boot, id;   // of the pass; boot 0: none yet of this timer
     bool client;
 };
 static_assert(std::is_trivially_default_constructible_v<Mark>, "a constructor would run at each start, and clear what was kept over it");
@@ -37,8 +37,9 @@ constexpr uint32_t kClockWaitMs = 2000;    // they wait this long for it to set 
 
 // The link's passes for the client, each once: those made since it connected,
 // however late the link brings them, and those it missed while it was gone or
-// the base station restarted. The first client gets none from before it. No
-// pass is looked at while no client is connected: they wait in the link's ring.
+// the base station or the timer restarted. The first client gets none from
+// before it. No pass is looked at while no client is connected: they wait in
+// the link's ring. One that a client should have had and never gets is counted.
 class PassFeed {
 public:
     void connected(uint32_t nowMs) {
@@ -49,7 +50,11 @@ public:
     void disconnected() { connected_ = false; }
     // After a restart of the base station: where its client was.
     void resume(const Mark& m) { mark_ = m; }
-    const Mark& mark() const { return mark_; }
+    // What to keep over a restart: the pass before the first of those queued
+    // that the socket has not taken yet.
+    Mark mark(unsigned waiting) const { return waiting ? before_[(queued_ - waiting) % kQueue] : mark_; }
+    // From take(): the pass went into the socket's queue.
+    void queued() { before_[queued_++ % kQueue] = mark_; }
     // take(seat, ageMs, peak) for each new pass, its age on this clock; false
     // if it cannot be taken now: it comes again. Stops at one it cannot place
     // yet (no clock from this timer boot). clockSet: the client has set the
@@ -58,14 +63,13 @@ public:
     void feed(const base::Link& link, uint32_t nowMs, bool clockSet, Take take) {
         if (!connected_ || !link.boot()) return;
         if (net_ != link.net()) {   // another timer: its passes are the client's from now on
-            if (net_) connectedAtMs_ = nowMs, back_ = false, mark_.id = 0;
+            if (net_) connectedAtMs_ = nowMs, back_ = false, mark_.boot = mark_.id = 0;
             net_ = link.net();
         }
         if (run_ != link.passRun()) {   // the link gets the timer's passes from the start again
             run_ = link.passRun();
             next_ = 1;
         }
-        if (mark_.boot != link.boot()) mark_.boot = link.boot(), mark_.id = 0;   // a timer start: its passes count from 1
         if (back_ && link.olderComing()) {   // those it missed may be among them
             if (!reaches(link)) return;
             for (unsigned k = link.olderRead(); k--;)
@@ -74,9 +78,18 @@ public:
         for (; next_ <= link.passCount(); ++next_)
             if (!pass(link, link.pass(next_), nowMs, clockSet, take)) return;
     }
-    uint32_t skipped() const { return skipped_; }
+    uint32_t skipped() const { return skipped_; }   // from before the first client
+    // Those a client should have had: dropped by the timer or the link's ring
+    // before they came here, or made too long before it came back.
+    uint32_t lost() const { return lost_; }
 
 private:
+    static constexpr unsigned kQueue = 8;   // laprftcp::Outbox::kPassings
+    bool had(const base::Link& link, const base::StoredPass& p) const {
+        // The numbers go round: only so far back can the link still have one.
+        if (p.boot == mark_.boot) return (uint16_t)(mark_.id - p.id) < base::kPasses;
+        return mark_.boot == link.boot();   // from before the start of the timer that the mark is in
+    }
     // While older ones are read: whether they go back to the first one missed,
     // or to one from before all of those.
     bool reaches(const base::Link& link) const {
@@ -85,23 +98,26 @@ private:
         if (!p) p = link.pass(1);
         if (!p) return link.passCount();   // number 1 fell out: so have those before it
         uint32_t localMs;
-        return (mark_.id && (int16_t)(p->id - mark_.id) <= 1) ||
-               (link.toLocalMs(p->ms, &localMs) && (int32_t)(connectedAtMs_ - localMs) > (int32_t)kMissedMs);
+        return (mark_.boot == p->boot && (uint16_t)(mark_.id + 1 - p->id) <= base::kPasses) ||
+               (link.toLocalMs(*p, &localMs) && (int32_t)(connectedAtMs_ - localMs) > (int32_t)kMissedMs);
     }
     // False: not now, it comes again.
     template <class Take>
     bool pass(const base::Link& link, const base::StoredPass* p, uint32_t nowMs, bool clockSet, Take& take) {
         if (!p) return true;   // fell out of the link's ring
-        if (p->boot != link.boot()) {   // from before the timer restarted
-            ++skipped_;
-            return true;
-        }
-        if (mark_.id && (int16_t)(p->id - mark_.id) <= 0) return true;   // it had this one
+        if (had(link, *p)) return true;
         uint32_t localMs;
-        if (!link.toLocalMs(p->ms, &localMs)) return false;   // no clock yet: try again
-        const bool missed = !clientsPass(localMs, connectedAtMs_);
-        if (missed && (!back_ || connectedAtMs_ - localMs > kMissedMs)) {
+        const bool clock = link.toLocalMs(*p, &localMs);
+        if (!clock && p->boot == link.boot()) return false;   // not yet: try again
+        // Those between it and the one before never came here. A timer start
+        // counts its passes from 1.
+        if (mark_.boot) lost_ += (uint16_t)(p->id - 1 - (p->boot == mark_.boot ? mark_.id : 0));
+        mark_.boot = p->boot, mark_.id = (uint16_t)(p->id - 1);
+        const bool missed = !clock || !clientsPass(localMs, connectedAtMs_);
+        if (missed && !back_) {
             ++skipped_;
+        } else if (!clock || (missed && connectedAtMs_ - localMs > kMissedMs)) {
+            ++lost_;
         } else {
             if (missed && !clockSet && nowMs - connectedAtMs_ < kClockWaitMs) return false;
             uint32_t age = nowMs - localMs;
@@ -115,8 +131,10 @@ private:
     uint32_t run_ = 0;    // of these numbers (Link::passRun)
     uint16_t net_ = 0;    // whose they are, 0: nobody's yet
     uint32_t connectedAtMs_ = 0;
-    uint32_t skipped_ = 0;
+    uint32_t skipped_ = 0, lost_ = 0;
     Mark mark_{};
+    Mark before_[kQueue] = {};   // the mark as each of the last ones was queued
+    uint32_t queued_ = 0;
     bool connected_ = false;
     bool back_ = false;   // the client connected is not the first
 };
