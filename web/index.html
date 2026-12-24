@@ -2970,15 +2970,15 @@ function noteRestart() {
 }
 // Seen on each answer: the time of day, a session to keep before a timer restart or a new session loses it, and format/error updates.
 function watchSession() {
-  if (!listRead()) return;   // it sets the heat that is up: with the next answer
+  utcOff = st?.timer?.utc != null ? st.timer.utc - st.timer.now : lastSess && lastSess.boot !== boot() ? null : utcOff;
+  if (!listRead()) return;   // the rest sets the heat that is up: with the next answer
   if (lastSess && lastSess.boot !== boot()) {   // the timer restarted: its session is gone, this page still has it
     archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff));
     const cut = busyState(lastSess.state) && lineups[`${lastSess.boot}:${lastSess.race.session}`]?.r[lastSess.n]?.h;   // the heat that was up flies again
     if (Number.isInteger(cut) && prefs.heats[cut]) { prefs.heatNext = cut; savePrefs(); }
-    lastSess = null; utcOff = null;
+    lastSess = null;
     prevEff = null;
   }
-  if (st?.timer?.utc != null) utcOff = st.timer.utc - st.timer.now;
   const S = st?.race; if (!S) return;
   let newSess = false;
   if (lastSess && lastSess.race.session !== S.session) {   // the rounds were forgotten, from this phone or another
