@@ -376,6 +376,10 @@ length.
   5 % for a best speed: 50 m in Auto. These numbers are simulated.
 - The timers of a course must be among those the base station follows
   (Several timers, above). A stretch to one that is not stays `waiting`.
+- A pass keeps the channel it was told with, also when the timer was away and
+  is read again. After a start of the base station it is not so: only the timer
+  in use has its saved laps copied, with their channels. What the others saw
+  before that start comes without one, and those stretches stay `unknown`.
 
 ## Lap times in goggles
 

@@ -52,6 +52,7 @@ struct Pass {
                           // also when the two clocks are not known to 5 ms
     uint16_t mhz = 0;     // who it was: the timers' seats need not be the same. 0: not known
     uint8_t seat = 0;     // the lap timer's
+    bool either = false;  // without a channel: the one told before does not hold. Else that is kept
 };
 
 // What makes a lap out of the lap timer's passes: the page's own rules.

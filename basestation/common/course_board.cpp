@@ -255,6 +255,7 @@ void Board::tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowM
         p.id = &t == &lap_ ? s->pass.id : (uint32_t)s->boot << 16 | s->pass.id;
         p.ms = s->pass.ms + timeMs;
         p.mhz = s->pass.mhz;
+        p.either = s->either;
         p.seat = s->pass.seat;
         if (!detect) t.again = t.again && t.again < t.next ? t.again : t.next;
         else if (t.next >= t.howFrom) p.offCm = offCm(gate::commonSettings(*detect), s->pass.peak, slots[p.seat].threshold);

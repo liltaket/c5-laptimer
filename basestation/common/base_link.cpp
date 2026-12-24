@@ -616,6 +616,7 @@ void Link::retuned(unsigned seat, uint32_t timerMs) {
         // A pass can be told after later ones: the timer may hold one back.
         if (s->pass.seat != seat || !s->pass.mhz || (int32_t)(s->pass.ms - tunedToMs_[seat]) <= 0) continue;
         place(n).pass.mhz = 0;
+        place(n).either = true;
         any = true;
     }
     if (any) lacksChannel(), ++channelsFound_;
@@ -641,6 +642,7 @@ void Link::findChannels() {
             if (p->pass.id != r.number || p->pass.ms != r.ms || p->pass.seat != r.low) continue;
             s.found |= p->pass.mhz != mhz;
             s.link.place(n).pass.mhz = mhz;
+            s.link.place(n).either = false;
             break;
         }
     }, &look);
@@ -750,7 +752,7 @@ void Link::storePasses(const gate::Reply& r) {
 }
 
 void Link::store(const gate::Pass& p) {
-    StoredPass& s = place(nextN_) = {nextN_, boot_, p};
+    StoredPass& s = place(nextN_) = {nextN_, boot_, false, p};
     s.pass.mhz = mhzAt(p.seat, p.ms);
     if (!s.pass.mhz) lacksChannel();
     ++nextN_;
@@ -770,7 +772,7 @@ void Link::storeOlder(const gate::Reply& r) {
         if (r.passes[i].id != (uint16_t)(firstId_ - 1)) return;   // to an earlier question
         room = nextN_ + older_ <= kPasses;
         if (!room) break;
-        place(0u - older_++) = {0, boot_, r.passes[i]};   // without its channel
+        place(0u - older_++) = {0, boot_, false, r.passes[i]};   // without its channel
         lacksChannel();
         firstId_ = r.passes[i].id;
     }

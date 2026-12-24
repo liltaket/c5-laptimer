@@ -68,11 +68,14 @@ int Splits::placeOf(uint32_t timer) const {
     return -1;
 }
 
-void Splits::passed(const Pass& p) {
+void Splits::passed(const Pass& told) {
+    Pass p = told;
     const int place = placeOf(p.timer);
     if (place < 0 || p.seat >= kSeats) return;
     for (unsigned i = 0; i < held_; ++i) {
         if (passes_[i].timer != p.timer || passes_[i].id != p.id) continue;
+        // Read from the timer once more, by one that was not there when it was flown.
+        if (!p.mhz && !p.either && passes_[i].seat == p.seat) p.mhz = passes_[i].mhz;
         if (passes_[i].ms == p.ms && passes_[i].mhz == p.mhz && passes_[i].seat == p.seat && passes_[i].offCm == p.offCm) return;
         memmove(passes_ + i, passes_ + i + 1, (--held_ - i) * sizeof *passes_);
         break;

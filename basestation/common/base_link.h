@@ -152,6 +152,7 @@ constexpr uint32_t kNoiseStaleMs = 10000;   // the modem's last noise reading, s
 struct StoredPass {
     uint32_t n;      // this base station's number for it, from 1
     uint16_t boot;   // the timer boot it came from
+    bool either;     // the seat's channel was changed about then: what was told of it before does not hold
     gate::Pass pass;   // mhz: the seat's channel then, 0 if not known: see channelsFound()
 };
 
