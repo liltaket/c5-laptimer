@@ -249,9 +249,11 @@ public:
     bool awaiting() const { return awaiting_; }
     // Its last poll was answered, if only by a new session.
     bool answers() const { return polls_ && !silent_ && !awaiting_; }
-    // So was a poll sent at that time or later, by the timer and not only with its word on a session.
-    bool answeredSince(uint32_t ms) const {
-        return boot_ && answers() && (int32_t)(sentMs_ - ms) >= 0 && (int32_t)(lastReplyMs_ - sentMs_) >= 0;
+    // Whether a poll sent on that channel, at that time or later, was answered:
+    // the timer was there. Not by its word on a session alone, nor late, nor
+    // by one that is lent or just taken back: it is on the borrower's channel too.
+    bool answeredOn(uint32_t khz, uint32_t sinceMs) const {
+        return answered_.khz == khz && (int32_t)(answered_.askedMs - sinceMs) >= 0;
     }
     void setModem(const char* info);
     // The modem's receiver noise (modem_frame.h: kNoise), dBm.
@@ -380,8 +382,8 @@ public:
     // Something for the timer to do soon (see kIdleGapMs), or for another one here.
     bool busy(uint32_t nowMs) const { return besideBusy_ || busyItself(nowMs); }
     bool busyItself(uint32_t nowMs) const;
-    // Somebody flies there or is about to, or did a moment ago; or another one here is busy.
-    bool flown(uint32_t nowMs) const { return besideBusy_ || flownItself(nowMs); }
+    // Somebody flies there or is about to, or did a moment ago.
+    bool flown(uint32_t nowMs) const;
     // Whether it is time for the next poll, if the turn is its own.
     bool due(uint32_t nowMs) const { return !awaiting_ && !paused_ && (!polls_ || nowMs - endMs_ >= gap(nowMs)); }
     uint16_t boot() const { return boot_; }
@@ -547,7 +549,6 @@ private:
     unsigned besideTries_ = kBesideTries;
     Turns& turns() { return shared_ ? *shared_ : own_; }
     const Turns& turns() const { return shared_ ? *shared_ : own_; }
-    bool flownItself(uint32_t nowMs) const;
     void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);
     bool helloNow_ = false;  // the timer asked for one
     bool resync_ = false;    // a new session: no command until a reply tells the timer's last command number
@@ -604,6 +605,10 @@ private:
     bool seeking_ = false;
     bool awaiting_ = false, sentDone_ = false;
     uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
+    uint32_t sentKhz_ = 0;   // where the last poll went
+    struct Answered {
+        uint32_t khz = 0, askedMs = 0;   // khz 0: none yet
+    } answered_;             // the last poll that was
     bool lastReplyIdle_ = false;   // the last reply came while idle: its link-lost time is longer
     uint32_t lastPassMs_ = 0, lastCmdMs_ = 0;
     bool havePassMs_ = false, haveCmdMs_ = false;

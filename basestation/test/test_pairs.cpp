@@ -264,6 +264,14 @@ struct Set {   // a base station, as its main.cpp has it
     BaseStore store;
     uint32_t khz = pairing::khz(0);
     Speed speed;
+    // The modem is asked over a serial line for a channel and a speed, is on
+    // them somewhat later and says so then.
+    struct Modem {
+        bool asked = false, there = false, unsaid = false;   // unsaid: that word is lost
+        uint32_t khz = pairing::khz(0), sinceMs = 0, askedMs = 0, dueMs = 0;
+        air::Modulation mod = air::kModulation, was = air::kModulation;
+        uint32_t confirmed = pairing::khz(0);
+    } modem;
     bool trial = false;   // its own new firmware not kept yet
     bool sim = false;   // the simulator has its receiver board: nothing here is run
     bool fast = false, sending = false;
@@ -304,7 +312,8 @@ struct World {
     std::vector<Packet> air;
     uint32_t now = 20000;   // a timer's own start counts as an exchange
     unsigned lossPct = 0;
-    uint32_t modemMs = 10;   // to change its speed
+    uint32_t modemMs = 10, modemMoreMs = 0;   // the base station's radio takes so long to change, and up to so much more
+    unsigned unsaidPct = 0;                   // its word that it has is lost
     std::map<uint32_t, uint32_t> busy;   // somebody else's packets: a channel, every so many ms
     Set& add() { return sets.emplace_back(new Set(now)), *sets.back(); }
     void send(const Bytes& d, int sender, uint32_t khz, uint32_t after, Packet::Of of = Packet::Of::Link, uint8_t sf = air::kModulation.sf) {
@@ -328,6 +337,29 @@ struct World {
             if (p.sender == sender) return true;
         return false;
     }
+    // As configureModem() in main.cpp. True when it is on what is wanted.
+    bool configured(Set& s, uint32_t khz) {
+        Set::Modem& m = s.modem;
+        if (m.asked && !m.there && now >= m.dueMs) {
+            m.there = true;
+            if (s.khz != m.khz) s.khz = m.khz, m.sinceMs = now;
+            s.speed.is(m.mod, now);
+            if (!m.unsaid) m.asked = false, m.confirmed = m.khz, m.was = m.mod;
+        }
+        const air::Modulation& mod = s.crew->modulation();
+        if (!modemMs && !modemMoreMs) {
+            if (s.khz != khz) s.khz = khz, m.sinceMs = now;
+            s.speed.is(mod, now);
+            return true;
+        }
+        if (!m.asked && m.confirmed == khz && m.was == mod) return true;
+        if (!m.asked || now - m.askedMs >= 1000) {
+            m.asked = true, m.there = false, m.unsaid = unsaidPct && rnd() % 100 < unsaidPct;
+            m.khz = khz, m.mod = mod, m.askedMs = now;
+            m.dueMs = now + modemMs + (modemMoreMs ? rnd() % (modemMoreMs + 1) : 0);
+        }
+        return false;
+    }
     void step() {
         ++now;
         for (auto& b : busy)
@@ -349,7 +381,7 @@ struct World {
             if (p.spoiled || (drops && drops(p))) continue;
             for (size_t k = 0; k < sets.size(); ++k) {
                 Set& s = *sets[k];
-                if (p.sender == (int)k || s.sim || s.khz != p.khz || !s.speed.hears(p.sf, p.from) || s.sending || lost()) continue;
+                if (p.sender == (int)k || s.sim || s.khz != p.khz || s.modem.sinceMs > p.from || !s.speed.hears(p.sf, p.from) || s.sending || lost()) continue;
                 const float snr = p.sender >= 100 ? timers[p.sender - 100]->snr : 9;
                 if (weak(snr, p.sf)) continue;
                 if (s.pairs->received(p.data.data(), p.data.size(), -60, now)) continue;
@@ -368,10 +400,10 @@ struct World {
             if (s.sending || s.sim) continue;
             s.updater->tick(now);
             s.gate().follow(s.trial, now);
+            if (s.fast) s.crew->follow(false, now);   // as Gate::follow() during an update
             if (now % 100 == 0) s.copy.tick(now, !s.link->busy(now)), s.modes.tick(now, !s.link->busy(now));
-            s.khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
-            s.speed.is(s.crew->modulation(), now);
-            if (s.fast || s.pairs->closed() || (s.speed.sinceMs && now - s.speed.sinceMs < modemMs)) continue;   // the modem takes a while
+            const uint32_t khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
+            if (!configured(s, khz) || s.fast || s.pairs->closed()) continue;
             s.crew->tuned(now);
             uint8_t out[sx::kMaxPayload];
             size_t n = s.pairs->poll(now, out, sizeof out);
@@ -708,7 +740,7 @@ static void finds() {
     // An update's fast mode is on everybody's channel, whatever was before.
     w.lossPct = 0;
     s.fast = true;
-    w.run(10);
+    w.run(20);
     CHECK(s.khz == 2482000);
     s.fast = false;
     t.update(false, w.now);
@@ -2708,7 +2740,7 @@ static void notMoved() {
 // Where to: what is held, which is in use, and which it is after.
 static void whereTo() {
     struct { std::vector<uint8_t> on; unsigned borrowed; std::vector<uint8_t> then; } const from[] = {
-        {{1, 2, 3, 2}, 9, {2, 2, 3, 2}}, {{1, 1, 3}, 9, {1, 1, 3}}, {{3, 1, 1}, 9, {1, 1, 1}}, {{1, 2, 1, 2}, 9, {2, 2, 1, 2}},
+        {{1, 2, 3, 2}, 9, {2, 2, 3, 2}}, {{1, 1, 3}, 9, {1, 1, 3}}, {{3, 1, 1}, 9, {1, 1, 1}}, {{1, 2, 1, 2}, 9, {1, 2, 1, 2}},
         {{1, 3}, 1, {1, 3}}, {{1, 3, 3}, 0, {1, 3, 3}}, {{2, 2}, 9, {2, 2}}, {{2}, 9, {2}}};
     for (const auto& f : from) {
         Move c(f.on);
@@ -2724,10 +2756,61 @@ static void whereTo() {
             char form[32];
             snprintf(form, sizeof form, "do=use&id=%08lX", (unsigned long)c.timers[i]->id);
             c.w.post(*c.s, form);
-            for (const uint32_t end = c.w.now + 60000; c.w.now < end;) c.step();
+            for (const uint32_t end = c.w.now + 100000; c.w.now < end;) c.step();
         }
         for (size_t i = 0; f.borrowed > 8 && i < f.on.size(); ++i) CHECK(c.channel(i) == c.channel() && c.really(i) == c.channel() && c.up(i));
     }
+}
+
+// An update takes the radio in the middle of it: nothing is settled before it is over.
+static void moveUpdated() {
+    unsigned moved = 0;
+    for (uint32_t after = 0; after < 1500; after += 125) {
+        Move c({1, 3});
+        CHECK(c.begins(60000));
+        c.go(after);
+        const uint8_t was = c.channel(), to = c.to();
+        c.s->fast = true, c.timers[0]->update(true, c.w.now);
+        c.go(20000);
+        c.s->fast = false;   // the timer waits for the next piece, and answers on everybody's
+        c.go(20000);
+        CHECK(c.channel() == was && c.to() == to);
+        c.timers[0]->update(false, c.w.now);
+        // The word to move was on its way: it is there, or where it was and is left alone for a while.
+        for (const uint32_t end = c.w.now + 60000; c.w.now < end && !(c.done() && c.up(0));) c.next();
+        CHECK(c.done() && c.up(0));
+        moved += c.really() == 3;
+        if (c.really() == 3) CHECK(c.together(60000));
+    }
+    printf("  an update in the middle of a move: %u of 12 had moved before it\n", moved);
+    CHECK(moved > 2 && moved < 12);
+}
+
+// Somebody flies at the one beside it: it is not moved away from there.
+static void notWhileFlownBeside() {
+    Move c({1, 1, 3, 3}, 0, -2);   // too far for the faster speed
+    c.w.post(*c.s, "do=use&id=0000000D");
+    c.w.run(6000);
+    c.w.post(*c.s, "do=use&id=0000000B");
+    for (int i = 0; i < 16; ++i) c.timers[1]->station->addPass(0, c.w.now, 900), c.go(15000);
+    CHECK(!c.stores && c.up(0) && c.up(1));
+    c.go(240000);
+    CHECK(!c.stores);
+    c.go(120000);
+    CHECK(c.stores == 1 && c.done() && c.channel() == 3);
+}
+
+// Not from beside one that answers to where nobody has been heard.
+static void notFromCompany() {
+    Move c({1, 1, 3, 3});
+    c.off(2), c.off(3);
+    c.go(180000);
+    CHECK(!c.stores && c.up(0) && c.up(1));
+    c.off(2, false), c.off(3, false);
+    c.w.post(*c.s, "do=use&id=0000000D");
+    CHECK(c.w.linked(*c.s, *c.timers[2], 20000));
+    for (const uint32_t end = c.w.now + 200000; c.w.now < end;) c.step();
+    for (size_t i = 0; i < 3; ++i) CHECK(c.channel(i) == 1 && c.up(i));
 }
 
 // One that will not or cannot: it is left alone for longer and longer, and it is in use as before.
@@ -2765,6 +2848,105 @@ static void moveFails() {
     f.off(0, false);
     f.w.post(*f.s, "do=use&id=0000000B");
     CHECK(f.together(60000) && f.channel() == 3);
+}
+
+// The radio changes channel in its own time, and its word that it has may be
+// lost: an answer from where it was is not one from where it was to be. The
+// timer refuses each time, and others answer on its channel meanwhile.
+static void moveRefused() {
+    static constexpr struct { unsigned ms, more, unsaid; } kRadios[] = {{0, 0, 0}, {6, 9, 0}, {8, 19, 0}, {3, 1, 1}};
+    unsigned tries = 0;
+    for (int i = 0; i < 16; ++i) {
+        const auto& radio = kRadios[i % 4];
+        Move c(i / 4 % 2 ? std::vector<uint8_t>{1, 1, 1, 3, 3, 3} : std::vector<uint8_t>{1, 1, 3, 3}, i / 8 ? 15 : 0);
+        c.w.modemMs = radio.ms, c.w.modemMoreMs = radio.more, c.w.unsaidPct = radio.unsaid;
+        c.w.post(*c.s, i / 4 % 2 ? "do=use&id=0000000E" : "do=use&id=0000000D");
+        c.w.run(8000);
+        c.w.post(*c.s, "do=use&id=0000000B");
+        c.timers[0]->store.full = true;
+        for (int k = 0; k < 12; ++k) {
+            const bool told = c.begins(120000);
+            tries += told;
+            while (c.to() && c.known()) c.next();
+            CHECK(c.known());
+            if (!c.known()) return;
+            c.w.run(rnd() % 1000);
+            c.timers[0]->start(c.w.now);   // so that it is tried again
+        }
+        for (const uint32_t end = c.w.now + 60000; c.w.now < end && !(c.up(0) && c.done());) c.next();
+        CHECK(c.done() && c.channel() == 1 && c.up(0));
+    }
+    printf("  refused %u times beside another timer, with a radio that takes its time: never looked for where it is not\n", tries);
+    CHECK(tries > 120);
+}
+
+// Its flash fails after it has the new channel: it says no, and is there after its next start.
+static void moveStoredLate() {
+    for (uint32_t offMs : {0u, 300000u}) {
+        Move c({1, 3});
+        CHECK(c.begins(60000));
+        Timer& t = *c.timers[0];
+        t.store.full = true;
+        c.go(20000);
+        CHECK(c.done() && c.channel() == 1 && c.up(0));
+        t.store.full = false;
+        pairing::Record r;
+        CHECK(pairing::read(t.store.record.data(), t.store.record.size(), r));
+        r.channel = 3;
+        uint8_t raw[pairing::kRecordBytes];
+        pairing::write(r, raw);
+        t.store.record.assign(raw, raw + sizeof raw);
+        t.start(c.w.now), t.deafUntil += offMs;
+        const uint32_t from = c.w.now;
+        while (!c.up(0) && c.w.now - from < 900000) c.step();
+        printf("  on a channel that the base station has not stored: found %u s after it is on\n", (c.w.now - from - offMs) / 1000);
+        CHECK(c.up(0) && c.done() && c.channel() == 3 && c.together(60000));
+    }
+}
+
+// A page has the timer open for a pairing in the middle of it, on everybody's channel: that says nothing of its own.
+static void moveOpened() {
+    Move c({1, 3});
+    CHECK(c.begins(60000));
+    while (c.really() != 3) c.next();
+    c.timers[0]->keeper->openUp(c.w.now);
+    c.go(60000);
+    CHECK(c.to() == 3 && c.channel() == 1 && c.w.linked(*c.s, *c.timers[0], 1));
+    c.timers[0]->keeper->shut();
+    CHECK(c.together(60000));
+}
+
+// Moved without a word of it, then lent: its owner hears so, or has it back at once.
+static void moveLent() {
+    unsigned back = 0, heard = 0;
+    uint32_t most = 0;
+    for (int i = 0; i < 20; ++i) {
+        Move c({1, 3});
+        CHECK(c.begins(60000));
+        while (c.really() != 3) c.next();
+        const std::vector<Bytes> had(std::begin(c.s->store.places), std::end(c.s->store.places));
+        Set& other = c.w.add();
+        c.s->sim = true;
+        c.timers[0]->start(c.w.now);
+        c.w.run(1000 + 37 * i);
+        CHECK(c.w.lend(*c.timers[0], other));
+        std::copy(had.begin(), had.end(), c.s->store.places), c.s->sim = false, c.s->start(c.w.now);
+        const uint32_t from = c.w.now;
+        if (i % 2) {
+            while (!has(c.w.get(*c.s), "\"lent\":{") && c.w.now - from < 180000) c.next();
+            const bool lent = has(c.w.get(*c.s), "\"lent\":{");
+            heard += lent && c.to() == 3;   // it answers its owner where the borrower is, too: that settles nothing
+            if (c.w.now - from > most) most = c.w.now - from;
+            c.go(60000);
+            CHECK(c.to() == 3);
+        }
+        c.w.post(*c.s, "do=take");
+        for (const uint32_t end = c.w.now + 65000; c.w.now < end && c.timers[0]->keeper->lent();) c.next();
+        back += !c.timers[0]->keeper->lent();
+        CHECK(c.together(120000));
+    }
+    printf("  lent after a move that was not heard: %u of 20 back at the first try, the owner hears of it within %u s\n", back, most / 1000);
+    CHECK(heard == 10 && back >= 19);
 }
 
 // At the edge of the range it is not sent to and fro.
@@ -3084,7 +3266,7 @@ static void fasterTogether() {
             }
             CHECK(all);
             others = std::max(others, (int)(c.w.now - from));
-            const int ms = back(c, 40000);
+            const int ms = back(c, 60000);   // asked every 15 s, and one in five of those is lost
             most = ms > most ? ms : most;
             CHECK(ms >= 0);
             c.fly(120000, 3000);
@@ -3170,7 +3352,7 @@ static void fasterTogether() {
         if (i) continue;
         // The one in use in update mode: the radio is the update's, and the others are not asked.
         t.update(true, c.w.now);
-        for (const uint32_t from = c.w.now; near(c) && c.w.now - from < 15000;) c.step();
+        for (const uint32_t from = c.w.now; (near(c) || c.s->speed.sf != air::kModulation.sf) && c.w.now - from < 15000;) c.step();
         for (const uint32_t from = c.w.now; c.w.now - from < 60000;) c.step(), wrong += near(c) || c.s->speed.sf != air::kModulation.sf;
         CHECK(!wrong && c.up(0));
         t.update(false, c.w.now);
@@ -3258,7 +3440,14 @@ int main() {
     moveCut();
     notMoved();
     whereTo();
+    notFromCompany();
+    notWhileFlownBeside();
+    moveUpdated();
     moveFails();
+    moveRefused();
+    moveStoredLate();
+    moveOpened();
+    moveLent();
     moveAtTheEdge();
     moveBeside(0);
     moveBeside(10);

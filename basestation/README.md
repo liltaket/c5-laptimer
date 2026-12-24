@@ -343,8 +343,11 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
 - All must be on the same radio channel, and a new one gets that of the others.
   One from before is maybe on another, told with `"why":"channel"`. The one in
   use is moved to where more of the others are, by itself: after 20 s of a good
-  link with nothing going on, and five minutes after the last pass. With three
-  or more, use each one that is alone for a moment. An older timer cannot be
+  link with nothing going on, and five minutes after the last pass. It does not
+  leave one that answers for a channel where none has answered since the base
+  station started. With three or more, use each one that is alone for a moment.
+  One that has been silent for long is looked for on every channel of a pair,
+  and its channel is stored where it answers. An older timer cannot be
   moved: update it, or forget it and add it again. Nor is a borrowed one, whose
   owner's base station has the last word: give it back and borrow it again, then
   it gets the channel of the others.

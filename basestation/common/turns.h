@@ -76,6 +76,7 @@ public:
     // The channel the radio is on: on another one are others. Where there was
     // somebody lately it listens first.
     void tune(uint32_t khz, uint32_t nowMs);
+    uint32_t khz() const { return khz_; }
 
     static constexpr uint32_t kSlotMs = 400;    // a poll and its answer, and the time to have heard one of them
     static constexpr uint32_t kShortMs = 160;   // the longest poll, and the time to have heard it

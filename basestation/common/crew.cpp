@@ -106,17 +106,18 @@ void Crew::follow(bool free, uint32_t nowMs) {
     // What each has to know of the rest.
     const bool useUp = use_.linkUp(nowMs), useBusy = use_.busyItself(nowMs);
     unsigned up = 0, busy = 0;
-    bool awaiting = false;
+    bool awaiting = false, flown = false;
     for (const Other& o : others_) {
         if (!o.link) continue;
-        up += o.link->linkUp(nowMs), busy += o.link->busyItself(nowMs);
-        awaiting |= o.link->awaiting();
+        if (o.link->linkUp(nowMs)) ++up, pairs_.heard(o.place);
+        busy += o.link->busyItself(nowMs);
+        awaiting |= o.link->awaiting(), flown |= o.link->flown(nowMs);
     }
     use_.beside(up, busy);
     for (Other& o : others_)
         if (o.link) o.link->beside(up + useUp > (o.link->linkUp(nowMs) ? 1u : 0u), busy + useBusy > (o.link->busyItself(nowMs) ? 1u : 0u));
     pace(awaiting || use_.awaiting(), nowMs);
-    pairs_.beside(up, awaiting, modulation() == air::kNear);
+    pairs_.beside(up, awaiting, flown, modulation() == air::kNear);
 }
 
 // Whether all that answer could be at the faster speed, or stay there.

@@ -16,7 +16,10 @@
 // where more of the others are, once nothing goes on: this end stores where it
 // is told to go, tells it, and looks for it there and where it was until it has
 // answered. Only that answer changes the channel stored here. Whatever is lost
-// or restarts between, the timer is on one of the two.
+// or restarts between, the timer is on one of the two. It is not moved away
+// from others that answer to where none has answered since this one started.
+//
+// One of its own that has been silent for long is looked for on all channels.
 //
 // Add, in this order: the pair is stored as pending, the timer stores it and
 // says so, then it is one of this one's and in use. If the timer says nothing
@@ -135,11 +138,12 @@ public:
     // Whether a timer may be moved now: not beside an update, nor by firmware
     // that may go back to one that would not look for it there.
     void mayMove(bool may) { mayMove_ = may; }
+    void heard(unsigned place) { held_[place].heard = true; }   // it answers beside the one in use
     // Another timer held here answers on that channel (crew.h): the one in use
     // is looked for on everybody's for one poll at a time only. awaiting: its
-    // answer may still come. near: they are at the faster speed, and the radio
+    // answer may still come. flown: somebody flies at one of them. near: they are at the faster speed, and the radio
     // stays with them.
-    void beside(bool up, bool awaiting, bool near) { besideUp_ = up, besideAwaits_ = awaiting, besideNear_ = near; }
+    void beside(bool up, bool awaiting, bool flown, bool near) { besideUp_ = up, besideAwaits_ = awaiting, besideFlown_ = flown, besideNear_ = near; }
     // The link may not talk at all: what it holds cannot be read.
     bool closed() const { return !paired() && aside_ == kTimers && damaged(); }
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
@@ -175,6 +179,7 @@ private:
     static constexpr unsigned kLentBeside = 10;   // one that is lent, while another timer held here answers
     static constexpr unsigned kTakePolls = 20;    // one that is lent listens where it should be for a moment only
     static constexpr unsigned kGonePolls = 10;    // so many lost, and where it answered last says nothing
+    static constexpr unsigned kLostPolls = 60;    // and so many, that it may be on any
     // A move: only after so long without two polls lost in a row and with
     // nothing to do, and after one that failed not before so long, each time
     // longer, or the timer has started again: it may have other firmware.
@@ -183,6 +188,7 @@ private:
     struct Held {
         enum class Is : uint8_t { Empty, Good, Damaged } is = Is::Empty;
         bool borrowed = false, kept = false;
+        bool heard = false;   // since this one started
         uint8_t to = 0;   // the channel it was told to go to, or is about to be: it may be there. 0: none
         pairing::Record record;
         char owner[pairing::kOwnerBytes + 1] = "";   // a borrowed one's
@@ -218,13 +224,14 @@ private:
     unsigned heard_[pairing::kChannels] = {};
     bool wanted_ = false;         // Add was pressed before it was done
     // looking for the timer
-    enum class On : uint8_t { Own, Common, New };   // its channel, everybody's, and where it was told to go
+    enum class On : uint8_t { Own, Common, Other };   // its channel, everybody's, and other_
     On on_ = On::Own;             // since onMs_
     uint32_t onMs_ = 0;
     On expected_ = On::Own;       // it should be there
     On looked_ = On::Common;      // the last other one it was looked for on
+    uint8_t other_ = 0;           // where it was told to go, or any of a pair's
     bool away_ = false;
-    bool besideUp_ = false, besideAwaits_ = false, besideNear_ = false;
+    bool besideUp_ = false, besideAwaits_ = false, besideFlown_ = false, besideNear_ = false;
     unsigned lookedFrom_ = 0;     // Link::silent() at the last change
     uint32_t khz_ = pairing::khz(0);
     // moving it
@@ -235,9 +242,10 @@ private:
     uint16_t triedBoot_ = 0;
     uint8_t betterChannel() const;
     void followMove(uint32_t nowMs);
+    bool foundOn(uint8_t channel, uint32_t nowMs);
     void look(On on, uint32_t nowMs) { on_ = on, onMs_ = nowMs; }
-    On nextLook();
-    uint32_t khzOn(On on) const { return pairing::khz(on == On::Common ? 0 : on == On::New ? held_[use_].to : held_[use_].record.channel); }
+    On nextLook(bool lost);
+    uint32_t khzOn(On on) const { return pairing::khz(on == On::Common ? 0 : on == On::Other ? other_ : held_[use_].record.channel); }
     uint32_t choose(bool fast, bool away, bool moving, uint32_t nowMs);
     bool paired() const { return use_ < kTimers; }
     unsigned damaged() const;

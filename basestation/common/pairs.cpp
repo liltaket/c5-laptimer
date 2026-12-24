@@ -289,56 +289,68 @@ uint8_t Pairs::ownChannel() const {
 // an end to it.
 uint8_t Pairs::betterChannel() const {
     unsigned on[pairing::kChannels] = {};
+    bool heard[pairing::kChannels] = {};
     for (unsigned k = 0; k < kTimers; ++k) {
         const Held& h = held_[k];
-        if (k != use_ && h.is == Held::Is::Good && !h.borrowed && !h.to) ++on[h.record.channel];
+        if (k == use_ || h.is != Held::Is::Good || h.borrowed || h.to) continue;
+        ++on[h.record.channel];
+        heard[h.record.channel] |= h.heard;
     }
     const uint8_t here = held_[use_].record.channel;
     uint8_t best = here;
     for (uint8_t c = 1; c < pairing::kChannels; ++c)
-        if (on[c] > on[best]) best = c;
+        if (on[c] > on[best] && (heard[c] || !heard[here])) best = c;
     return best == here ? 0 : best;
+}
+
+// The one in use has answered there: that is its channel. False if it could not be stored.
+bool Pairs::foundOn(uint8_t channel, uint32_t nowMs) {
+    Held& h = held_[use_];
+    const uint8_t was = h.record.channel, to = h.to;
+    h.record.channel = channel, h.to = 0;
+    if (!save(use_, h)) {
+        h.record.channel = was, h.to = to;
+        why_ = kNotStored;
+        onMs_ = nowMs;   // again after its next answer
+        return false;
+    }
+    telling_ = false;
+    look(On::Own, nowMs);
+    expected_ = On::Own;
+    return true;
 }
 
 void Pairs::followMove(uint32_t nowMs) {
     Held& h = held_[use_];
-    if (active() || forgetting_ || taking_) {
+    h.heard |= link_.linkUp(nowMs);
+    if (active() || forgetting_ || away_) {
         steadyMs_ = nowMs;
         return;
     }
-    if (h.to) {
+    const bool other = on_ == On::Other, heard = on_ != On::Common && link_.answeredOn(khzOn(on_), onMs_);
+    if (telling_) {
         steadyMs_ = nowMs;
-        if (telling_) {
-            if (link_.queued(gate::kCmdMove)) {
-                // Its answer may have been the one that was lost.
-                if (on_ != On::New || !link_.answeredSince(onMs_)) return;
-            } else {
-                // Carried out, refused or given up: whether it answers there tells.
-                telling_ = false;
-                look(On::New, nowMs);
-                return;
-            }
-        }
-        if (on_ == On::Common || khz_ != khzOn(on_) || !link_.answeredSince(onMs_)) return;
-        const uint8_t was = h.record.channel, to = h.to;
-        const bool there = on_ == On::New;
-        if (there) h.record.channel = to;
-        h.to = 0;
-        if (!save(use_, h)) {
-            h.record.channel = was, h.to = to;
-            why_ = kNotStored;
-            onMs_ = nowMs;   // again after its next answer
+        if (!link_.queued(gate::kCmdMove)) {
+            // Carried out, refused or given up: whether it answers there tells.
+            telling_ = false;
+            other_ = h.to;
+            look(On::Other, nowMs);
             return;
         }
-        telling_ = false;
-        look(On::Own, nowMs);
-        expected_ = On::Own;
-        triedMs_ = nowMs, triedBoot_ = link_.boot();
-        pauseMs_ = there ? 0 : !pauseMs_ ? kMoveAgainMs : pauseMs_ < kMoveAgainMaxMs / 2 ? 2 * pauseMs_ : kMoveAgainMaxMs;
+        // Its answer may have been the one that was lost.
+        if (!other) return;
+    }
+    if (heard && (other || h.to)) {
+        const uint8_t to = h.to;
+        if (foundOn(other ? other_ : h.record.channel, nowMs) && to) {
+            triedMs_ = nowMs, triedBoot_ = link_.boot();
+            pauseMs_ = other ? 0 : !pauseMs_ ? kMoveAgainMs : pauseMs_ < kMoveAgainMaxMs / 2 ? 2 * pauseMs_ : kMoveAgainMaxMs;
+        }
+        steadyMs_ = nowMs;
         return;
     }
-    const uint8_t to = betterChannel();
-    if (!to || !mayMove_ || away_ || besideNear_ || on_ != On::Own || h.borrowed || !link_.roleKnown() || link_.borrowed() || link_.lent().on ||
+    const uint8_t to = h.to ? 0 : betterChannel();
+    if (!to || !mayMove_ || taking_ || besideFlown_ || besideNear_ || on_ != On::Own || h.borrowed || !link_.roleKnown() || link_.borrowed() || link_.lent().on ||
         !link_.linkUp(nowMs) || link_.silent() > 1 || link_.flown(nowMs) || link_.pendingCommands() || link_.raceHold() || link_.olderComing()) {
         steadyMs_ = nowMs;
         return;
@@ -413,9 +425,14 @@ uint32_t Pairs::khz(bool fast, bool away, bool moving, uint32_t nowMs) {
 }
 
 // After where it should be: the others in turn.
-Pairs::On Pairs::nextLook() {
+Pairs::On Pairs::nextLook(bool lost) {
+    const Held& h = held_[use_];
     do looked_ = (On)(((unsigned)looked_ + 1) % 3);
-    while (looked_ == expected_ || (looked_ == On::New && !held_[use_].to));
+    while (looked_ == expected_ || (looked_ == On::Other && !h.to && !lost));
+    if (looked_ != On::Other) return looked_;
+    if (!lost) other_ = h.to;
+    else do other_ = other_ % (pairing::kChannels - 1) + 1;
+    while (other_ == h.record.channel);
     return looked_;
 }
 
@@ -440,11 +457,13 @@ uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     if (silent >= kGonePolls) expected_ = away_ ? On::Common : On::Own;
     const bool aside = besideUp_ && silent >= kBesideTries;
     // Away from its own channel it does not hear whose turn it is there.
-    const bool left = moving || held_[use_].to;   // maybe: that the link is down need not be waited for
-    const unsigned polls = on_ != expected_ ? 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
+    const Held& h = held_[use_];
+    const bool left = moving || h.to;   // maybe: that the link is down need not be waited for
+    // One that is lent listens for a moment only, on either.
+    const unsigned polls = on_ != expected_ ? on_ == On::Other && h.to && link_.taking() ? kTakePolls : 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
                            : aside && link_.lent().on ? kLentBeside : aside && !link_.ring().others(nowMs) ? 1 : left ? kMovingPolls : kLookPolls;
     if (silent - lookedFrom_ >= polls && (left || !link_.linkUp(nowMs))) {
-        look(on_ != expected_ ? expected_ : nextLook(), nowMs);
+        look(on_ != expected_ ? expected_ : nextLook(silent >= kLostPolls && !h.borrowed && !moving && !away_), nowMs);
         lookedFrom_ = silent;
     }
     const bool there = on_ != On::Own && (!besideUp_ || !silent || moving || (link_.due(nowMs) && !link_.hushed()));

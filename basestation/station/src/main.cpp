@@ -368,7 +368,8 @@ void tune(uint32_t now) {
 bool configureModem(uint32_t now) {
     if (txOwner == Tx::None) tune(now);
     const air::Modulation& want = updater.modemWanted() == air::kModulation ? crew.modulation() : updater.modemWanted();
-    if (modemConfigured && modemMod == want && modemKhz == wantedKhz) {
+    // Asked and not confirmed: it may be on either.
+    if (!configSent && modemConfigured && modemMod == want && modemKhz == wantedKhz) {
         if (want == crew.modulation()) crew.tuned(now);
         return true;
     }

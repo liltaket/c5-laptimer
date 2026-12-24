@@ -103,6 +103,7 @@ void Link::forgetTimer() {
     modes_.area = 0;
     modes_.seen = false;
     near_ = false;
+    answered_ = Answered();
     meanDown_ = meanUp_ = Mean();
 }
 
@@ -524,6 +525,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         sentDone_ = false;
         if (polls_) cycleMs_ = nowMs - sentMs_;
         sentMs_ = nowMs;
+        sentKhz_ = turns().khz();
         ++polls_;
         turns().sent(place_, nowMs);
         helloNow_ = false;
@@ -736,13 +738,13 @@ const char* Link::raceHold() const {
     return nullptr;
 }
 
-bool Link::flownItself(uint32_t nowMs) const {
+bool Link::flown(uint32_t nowMs) const {
     return race_ != gate::kRaceStopped || lapRFRace_ || (haveFormat_ && raceState_ != racelogic::State::Idle) ||
            waiting_ || (havePassMs_ && nowMs - lastPassMs_ < kBusyAfterPassMs);
 }
 
 bool Link::busyItself(uint32_t nowMs) const {
-    return flownItself(nowMs) || cmdCount_ || (haveCmdMs_ && nowMs - lastCmdMs_ < kBusyAfterCmdMs);
+    return flown(nowMs) || cmdCount_ || (haveCmdMs_ && nowMs - lastCmdMs_ < kBusyAfterCmdMs);
 }
 
 void Link::storePasses(const gate::Reply& r) {
@@ -841,6 +843,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_)
         return hearOthers(data, n, nowMs);
     if (r.type == lorapkt::kTypeGateLent) return heardLent(r, nowMs);
+    // The first one after a loan still comes from where the borrower is.
+    if (awaiting_ && !lent_.on && !taking_) answered_ = {sentKhz_, sentMs_};
     lent_ = Lent();
     taking_ = false;
     silent_ = 0;
