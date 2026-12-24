@@ -44,7 +44,6 @@ namespace course {
 constexpr unsigned kOut = 40;            // passes taken out by hand
 constexpr size_t kText = 2 + 3 + kTimers * (13 + 7 + kName + 11) + 1;   // text()
 constexpr uint32_t kFollowMs = 100;      // how often the laps are made
-constexpr uint32_t kTellMs = 3000;       // from a pass until the timer has told it, unless it is unsure of it
 constexpr size_t kTag = 22;
 
 // How far from the timer a drone may be at the time of its pass, in cm, by how

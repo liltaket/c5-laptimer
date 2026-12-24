@@ -257,8 +257,8 @@ void Board::tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowM
     }
     uint32_t offset;
     if (t.next > link.passCount() && !link.waiting() && link.heardWithin(nowMs, kFollowMs) && link.toLocalMs(0, &offset) &&
-        nowMs - offset > kTellMs)
-        splits_.heard(t.timer, nowMs - offset - kTellMs + timeMs);
+        nowMs - offset > base::kTellMs)
+        splits_.heard(t.timer, nowMs - offset - base::kTellMs + timeMs);
 }
 
 bool Board::tag(char out[kTag]) const {

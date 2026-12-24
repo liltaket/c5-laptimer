@@ -111,9 +111,12 @@ constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer betw
 constexpr uint32_t kCallGapMs = 130, kCallSpreadMs = 200;   // while a pair's own timer is silent: it may be lent
 constexpr uint32_t kLentGapMs = 5000;    // from one word about a loan to the next: the borrower may be on the same channel
 // One that does not answer takes time from the others of this base station that
-// do: after kBesideTries in vain it is asked every kBesideGapMs only.
-constexpr uint32_t kBesideGapMs = 15000;
+// do: after kBesideTries in vain it is asked every kBesideGapMs or so (crew.h),
+// and the one in use, whose laps the page shows, every kBesideUseMs: on its own channel
+// and on everybody's in turn, so on each about every 4 s.
+constexpr uint32_t kBesideGapMs = 15000, kBesideUseMs = 1500;
 constexpr unsigned kBesideTries = 15;
+constexpr uint32_t kTellMs = 3000;      // from a pass until the timer has told it, unless it is unsure of it
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kCmdPatienceMs = 15000;   // a page's other commands, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)
@@ -259,6 +262,12 @@ public:
     // How the links of this base station's other timers stand (crew.h): one
     // answers, and one has something to do. Then this one is asked as often.
     void beside(bool up, bool busy) { besideUp_ = up, besideBusy_ = busy; }
+    // It is not the one in use: how often it is asked while it is off. And one
+    // that is likely to be off is asked so seldom from the start.
+    void offEvery(uint32_t ms) { besideGapMs_ = ms; }
+    void likelyOff() { besideTries_ = 1; }
+    // Since its last poll began.
+    uint32_t sinceAsked(uint32_t nowMs) const { return polls_ ? nowMs - sentMs_ : UINT32_MAX; }
     // Its timer takes the faster speed (gate::kCmdNear), and the signal to
     // choose it by: the weaker way's SNR in dB, averaged. False: not known.
     bool goesNear() const { return haveStatus_ && goesNear_; }
@@ -385,8 +394,8 @@ public:
     bool toLocalMs(uint32_t timerMs, uint32_t* localMs) const;
     // All passes up to then, on the timer's clock, are here; false: not known.
     bool sentUpTo(uint32_t* timerMs) const {
-        if (!haveOffset_ || !haveEmpty_) return false;
-        *timerMs = emptyMs_ - offset_ - kReplyTurnMs;   // the reply may have been slower on its way than the quickest
+        if (!haveOffset_ || !haveEmpty_ || emptyMs_ - offset_ < kTellMs) return false;
+        *timerMs = emptyMs_ - offset_ - kTellMs;
         return true;
     }
     // The timer's race session as last read, null before (or from an older
@@ -496,6 +505,8 @@ private:
     Turns own_;
     Turns* shared_ = nullptr;   // instead of its own
     bool besideUp_ = false, besideBusy_ = false;
+    uint32_t besideGapMs_ = kBesideUseMs;
+    unsigned besideTries_ = kBesideTries;
     Turns& turns() { return shared_ ? *shared_ : own_; }
     const Turns& turns() const { return shared_ ? *shared_ : own_; }
     void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);

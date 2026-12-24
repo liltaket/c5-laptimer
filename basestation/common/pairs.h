@@ -165,7 +165,7 @@ private:
     // other channel, which it answers if it is there. Sooner while an update
     // moves it.
     static constexpr unsigned kLookPolls = 4, kMovingPolls = 3;
-    static constexpr unsigned kLookBeside = 10;   // while another timer held here answers: that costs it its turns
+    static constexpr unsigned kLentBeside = 10;   // one that is lent, while another timer held here answers
     static constexpr unsigned kTakePolls = 20;    // one that is lent listens where it should be for a moment only
     static constexpr unsigned kGonePolls = 10;    // so many lost, and where it answered last says nothing
     struct Held {

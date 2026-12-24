@@ -338,7 +338,7 @@ static void testSeatsAndClock() {
     slow.run(3000);
     uint32_t to;
     CHECK(slow.link.toLocalMs(51000, &local) && local >= 1000 && local <= 1000 + flight);
-    CHECK(slow.link.sentUpTo(&to) && to < 54000 && to > 53000);
+    CHECK(slow.link.sentUpTo(&to) && to < 51000 && to > 50000);
     a.link.toLocalMs(51000, &local);
     uint32_t first = local;
     a.run(25000);   // replies as quick as ever: the offset stays within its creep

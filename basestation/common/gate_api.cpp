@@ -6,6 +6,23 @@
 
 namespace base {
 
+UsbRequest::UsbRequest(char* line) : method(line), path(nullptr), form("") {
+    char* to = strchr(line, ' ');
+    if (!to) return;
+    *to++ = 0;
+    path = to;
+    char* body = strchr(to, ' ');
+    char* query = strchr(to, '?');
+    if (query && (!body || query < body)) {
+        *query = 0;
+        form = query + 1;
+        if (body) *body = '&';
+    } else if (body) {
+        *body = 0;
+        form = body + 1;
+    }
+}
+
 int Gate::api(const char* method, const char* path, const char* form, bool usb, bool trial, bool sim, uint32_t nowMs, char* out, size_t cap, size_t* len) {
     const auto is = [&](const char* p) { return !strcmp(path, p); };
     const bool post = !strcmp(method, "POST");

@@ -342,8 +342,10 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
 - All must be on the same radio channel, and a new one gets that of the others.
   One from before is maybe on another, told with `"why":"channel"`: forget it
   and add it again.
-- More can be held than there is room for. One that does not answer gives its
-  place to the next after 20 s.
+- More can be held than there is room for. One that is off gives its place to
+  the next, and is asked again when it is its turn.
+- One that is off is asked seldom, so that it takes little time from the others:
+  the one in use every 2 s, the others every 15 s or so.
 - When all of them have a good signal, two or more go to a faster speed (SF8)
   together during a round or practice. A pass is then here in a third of the
   time. All go back to the usual speed when one loses its signal, when another

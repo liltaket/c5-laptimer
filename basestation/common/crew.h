@@ -8,7 +8,8 @@
 // and loans. The others are timers held here whose pair is on the same channel:
 // there is one radio. They are not asked while it is on another one, or has
 // something else to do (follow: free). If more are held than there is room
-// for, one that does not answer gives its place to the next every kTryMs.
+// for, one that does not answer gives its place to the next: at once if it has
+// not been heard there, else after kKeepPolls more than the quick ones.
 //
 // All are asked at the pace of the busiest: a drone past one of them is soon
 // at the next.
@@ -28,9 +29,11 @@
 //         that hears no poll for the time it was given goes back by itself,
 //         as does one that starts.
 //   look  every so often back for a moment, to hear other sets, and to ask one
-//         of its timers that is off. When an answer is lost it may be to a set
-//         that starts, as its hellos and these packets spoil each other: then a
-//         longer look when its next one is due.
+//         of its timers that is off: the one that is due and was asked longest
+//         ago. Its time counts from when the radio is ready (tuned). When an
+//         answer is lost it may be to a set that starts, as its hellos and
+//         these packets spoil each other: then a longer look when its next
+//         one is due.
 // A timer from before this, or a single one: always the usual speed.
 //
 // GET /api/timers: {"ok":true,"max":4,"near":false,"timers":[{"id":"1A2B3C4D","name":"Gate 2","use":false,
@@ -53,7 +56,9 @@ namespace base {
 class Crew {
 public:
     static constexpr unsigned kAtOnce = 4;
-    static constexpr uint32_t kTryMs = 20000;   // for a timer to answer before another one gets the place
+    static constexpr uint32_t kTryMs = 20000;   // for a timer to answer before another one gets the place, when none does
+    static constexpr unsigned kKeepPolls = 4;
+    static constexpr uint32_t kOffMs = 2500;    // from one poll to those that are off to the next, at least; each every kBesideGapMs or later
     static constexpr float kUpDb = 0, kDownDb = -5;   // SF8 ends at -10
     static constexpr uint32_t kSteadyMs = 10000;
     static constexpr unsigned kLostPolls = 6;
@@ -62,10 +67,10 @@ public:
     static constexpr uint32_t kSettleMs = 120;        // the timer looks at its clock every 100 ms
     static constexpr uint32_t kHoldMs = 1300, kHoldEachMs = 450;   // without a poll, and for each timer: four rounds and a long look
     static constexpr uint32_t kLeaveEachMs = 300;     // for each timer, to be told that it is over
-    static constexpr uint32_t kLookMs = 300, kLookPollMs = 150;   // and an answer; a poll begins within
+    static constexpr uint32_t kLookPollMs = Turns::kGuestSlotMs + 30, kLookMs = 350;   // a poll begins within, also after a guest's turn; without one so long
     // Such a set's hellos begin 1170 to 1670 ms apart, and a loss is known 100 to 270 ms into one.
     static constexpr uint32_t kLongAfterMs = 850, kLongMs = 900, kLongEveryMs = 30000;
-    static constexpr uint32_t kLookEveryMs = 30000, kLookOffMs = 15000;   // the latter with a timer that is off
+    static constexpr uint32_t kLookEveryMs = 30000;
     static constexpr uint32_t kWaitMs = 10000, kWaitMaxMs = 5 * 60000;    // after a try that did not hold, doubled each time
     static constexpr uint32_t kHeldMs = 60000;        // this one did
 
@@ -73,6 +78,10 @@ public:
 
     // Often, before the polls and Pairs::khz(). free: the radio is for the links now.
     void follow(bool free, uint32_t nowMs);
+    // The radio runs at modulation() now: often, as long as it does.
+    void tuned(uint32_t nowMs) {
+        if (!ready_) ready_ = true, speedMs_ = nowMs;
+    }
     // The next poll to one of the others, or 0. After the one in use has been asked for its own.
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
     // The modem's word on that.
@@ -114,9 +123,11 @@ private:
     Other others_[kOthers];
     Other* polled_ = nullptr;
     unsigned next_ = 0;   // the place in Pairs looked at next
+    uint32_t offMs_ = kBesideGapMs;   // from one poll to those that are off to the next
     bool free_ = false;
     enum class Speed : uint8_t { Home, Asked, Near, Look, Leaving } speed_ = Speed::Home;
     uint32_t speedMs_ = 0;      // the moment asked for, or since when it is so
+    bool ready_ = true;         // the radio, for a change of speed
     uint32_t steadyMs_ = 0;     // since when it could go up
     uint32_t lookMs_ = 0, lookFromMs_ = 0;   // how long the next look is, 0: none is due; and from when
     uint32_t longMs_ = 0;       // the last long one
@@ -140,7 +151,9 @@ private:
     bool followed(unsigned place) const;
     bool sameNet(uint16_t net) const;
     void drop(Other& o);
-    void take(Other& o, unsigned place, const Pairs::Timer& t, uint32_t nowMs);
+    void take(Other& o, unsigned place, const Pairs::Timer& t, bool wasOff, uint32_t nowMs);
+    bool givesPlace(const Other& o, uint32_t nowMs) const;
+    uint32_t lookEvery();
 };
 
 }  // namespace base

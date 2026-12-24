@@ -350,7 +350,10 @@ void tune(uint32_t now) {
 bool configureModem(uint32_t now) {
     if (txOwner == Tx::None) tune(now);
     const air::Modulation& want = updater.modemWanted() == air::kModulation ? crew.modulation() : updater.modemWanted();
-    if (modemConfigured && modemMod == want && modemKhz == wantedKhz) return true;
+    if (modemConfigured && modemMod == want && modemKhz == wantedKhz) {
+        if (want == crew.modulation()) crew.tuned(now);
+        return true;
+    }
     if (txOwner == Tx::None && (!configSent || now - configAt >= kConfigAgainMs)) {
         uint8_t cfg[modem::kRadioBytes];
         sendModem(modem::kConfig, cfg, modem::encodeRadio(radioFor(want), cfg));
@@ -824,17 +827,10 @@ void firmwareDone() {
 }
 
 void usbRequest(char* line) {
-    // "<METHOD> <path>[?query][ <body>]"
-    char* method = line;
-    char* path = strchr(line, ' ');
-    if (!path) return;
-    *path++ = 0;
-    char* body = strchr(path, ' ');
-    if (body) *body++ = 0;
-    char* query = strchr(path, '?');
-    if (query) *query++ = 0;
+    const base::UsbRequest r(line);
+    if (!r.good()) return;
     size_t len;
-    int status = api(method, path, body ? body : (query ? query : ""), true, &len);
+    int status = api(r.method, r.path, r.form, true, &len);
     Serial.printf("@%d ", status);
     Serial.write((const uint8_t*)answer, len);
     Serial.write('\n');

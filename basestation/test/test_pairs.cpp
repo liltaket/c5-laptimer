@@ -289,6 +289,7 @@ struct World {
     std::vector<Packet> air;
     uint32_t now = 20000;   // a timer's own start counts as an exchange
     unsigned lossPct = 0;
+    uint32_t modemMs = 10;   // to change its speed
     std::map<uint32_t, uint32_t> busy;   // somebody else's packets: a channel, every so many ms
     Set& add() { return sets.emplace_back(new Set(now)), *sets.back(); }
     void send(const Bytes& d, int sender, uint32_t khz, uint32_t after, Packet::Of of = Packet::Of::Link, uint8_t sf = air::kModulation.sf) {
@@ -354,7 +355,8 @@ struct World {
             if (now % 100 == 0) s.copy.tick(now, !s.link->busy(now)), s.modes.tick(now, !s.link->busy(now));
             s.khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
             s.speed.is(s.crew->modulation(), now);
-            if (s.fast || s.pairs->closed() || (s.speed.sinceMs && now - s.speed.sinceMs < 10)) continue;   // the modem takes a while
+            if (s.fast || s.pairs->closed() || (s.speed.sinceMs && now - s.speed.sinceMs < modemMs)) continue;   // the modem takes a while
+            s.crew->tuned(now);
             uint8_t out[sx::kMaxPayload];
             size_t n = s.pairs->poll(now, out, sizeof out);
             Packet::Of of = Packet::Of::Pairs;
@@ -2299,6 +2301,94 @@ static void moreThanRoom() {
     CHECK(c.allUp(150000) && c.up(2));
 }
 
+// Timers that are off, and on again: how soon each is followed, in ms.
+static uint32_t onAgain(Course& c, size_t i, uint32_t ms) {
+    const uint32_t from = c.w.now;
+    while (!c.up(i) && c.w.now - from < ms) {
+        c.step();
+        for (size_t k = 0; k < c.timers.size(); ++k)
+            if (c.up(k) && rnd() % 3000 == 0) c.timers[k]->station->addPass(0, c.w.now, 900), c.made[k].passes[c.w.now] = c.w.now;
+    }
+    CHECK(c.up(i));
+    return c.w.now - from;
+}
+static void offAndOn() {
+    const auto say = [](const char* what, unsigned n, std::vector<uint32_t> ms, uint32_t half, uint32_t most) {
+        std::sort(ms.begin(), ms.end());
+        printf("  %s (%u): on again and followed after %.1f s, at most %.1f s\n", what, n, ms[ms.size() / 2] / 1000., ms.back() / 1000.);
+        CHECK(ms[ms.size() / 2] <= half && ms.back() <= most);
+    };
+    // Two that fly at the faster speed, and two that are off. n: the radio's time to change its speed.
+    for (uint32_t modem : {10u, 150u, 400u}) {
+        std::vector<uint32_t> took;
+        for (int k = 0; k < 6; ++k) {
+            Course c(std::vector<uint8_t>(4, 2));
+            c.w.modemMs = modem;
+            CHECK(c.allUp(60000));
+            c.fly(40000, 3000);
+            c.off(2), c.off(3);
+            c.fly(60000 + rnd() % 15000, 3000);
+            CHECK(c.s->crew->up());
+            c.off(2 + k % 2, false);
+            took.push_back(onAgain(c, 2 + k % 2, 60000));
+        }
+        say("two off beside two at the faster speed, ms to change it", modem, took, 15000, 25000);
+    }
+    // The one in use, beside others that fly. n: per cent lost.
+    for (const bool trial : {false, true})
+        for (unsigned loss : {0u, 10u}) {
+            std::vector<uint32_t> took;
+            for (int k = 0; k < 12; ++k) {
+                Course c(std::vector<uint8_t>(k % 2 ? 4 : 2, 2), loss, k / 2 % 2 ? 9 : -4);
+                CHECK(c.allUp(60000));
+                c.fly(20000, 5000);
+                c.off(0);
+                c.fly(60000 + rnd() % 15000, 5000);
+                c.timers[0]->slots.trial = trial;   // on everybody's channel
+                c.timers[0]->start(c.w.now);
+                took.push_back(onAgain(c, 0, 60000));
+            }
+            say(trial ? "the one in use, with new firmware on trial, per cent lost" : "the one in use, per cent lost", loss, took, loss ? 7000 : 5000, loss ? 20000 : 9000);
+        }
+    // Eight are held, and three on.
+    for (unsigned loss : {0u, 10u}) {
+        Course c(std::vector<uint8_t>(8, 2), loss);
+        for (size_t i = 3; i < 8; ++i) c.off(i);
+        CHECK(c.allUp(120000));
+        c.fly(30000, 5000);
+        c.waits.clear();
+        unsigned gone = 0;
+        for (const uint32_t from = c.w.now; c.w.now - from < 600000;) {
+            c.step();
+            for (size_t i = 0; i < 3; ++i) {
+                gone += !c.link(i);
+                if (rnd() % 5000 == 0) c.timers[i]->station->addPass(0, c.w.now, 900), c.made[i].passes[c.w.now] = c.w.now;
+            }
+        }
+        printf("  eight held and three on, %u %% lost: a pass is here after %.1f s, 95 %% after %.1f s, all after %.1f s\n", loss, c.at(.5), c.at(.95), c.at(1));
+        CHECK(!gone && c.at(.5) < 1 && c.at(.95) < 3 && c.at(1) < (loss ? 15 : 3));
+        c.off(6, false);
+        say("one more of the eight, per cent lost", loss, {onAgain(c, 6, 200000)}, 100000, 100000);
+    }
+}
+
+// A request over USB: the fields of the address and of the body.
+static void overUsb() {
+    const auto is = [](const char* line, const char* method, const char* path, const char* form) {
+        char l[80];
+        snprintf(l, sizeof l, "%s", line);
+        const base::UsbRequest r(l);
+        CHECK(r.good() && !strcmp(r.method, method) && !strcmp(r.path, path) && !strcmp(r.form, form));
+    };
+    is("GET /api/state", "GET", "/api/state", "");
+    is("GET /api/state?since=0", "GET", "/api/state", "since=0");
+    is("POST /api/cmd cmd=start", "POST", "/api/cmd", "cmd=start");
+    is("POST /api/cmd?timer=0000000C cmd=start&by=3", "POST", "/api/cmd", "timer=0000000C&cmd=start&by=3");
+    is("POST /api/cmd name=who?", "POST", "/api/cmd", "name=who?");
+    char none[] = "GET";
+    CHECK(!base::UsbRequest(none).good());
+}
+
 // One silent, one that starts again, and the one in use gone.
 static void othersGoOn() {
     double base[2] = {};
@@ -2322,7 +2412,9 @@ static void othersGoOn() {
         }
         if (!silent) base[0] = half, base[1] = most;
         printf("  3 timers followed%s: half %.2f s, 95 %% %.2f s\n", silent == 1 ? ", and one that is off" : silent ? ", and the one in use is off" : "", half, most);
-        CHECK(half <= base[0] * 1.1 && most <= base[1] * 1.15);
+        // The one in use is looked for at the usual speed, and often: a pass waits for a look at most.
+        if (silent == 2) CHECK(half <= base[0] * 1.3 && most <= base[1] + .5);
+        else CHECK(half <= base[0] * 1.1 && most <= base[1] * 1.15);
     }
     Course c(std::vector<uint8_t>(4, 2));
     CHECK(c.allUp(60000));
@@ -2521,6 +2613,8 @@ int main() {
     whichFollowed();
     moreThanRoom();
     othersGoOn();
+    offAndOn();
+    overUsb();
     fasterTogether();
     namedAndKept();
     notInUse(0);

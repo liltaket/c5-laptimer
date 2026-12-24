@@ -351,12 +351,12 @@ uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     if (silent < lookedFrom_) lookedFrom_ = 0;
     if (silent >= kGonePolls) expected_ = away_;
     const unsigned polls = common_ != expected_ ? 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
-                           : besideUp_ && silent >= kBesideTries ? kLookBeside : kLookPolls;
+                           : besideUp_ && silent >= kBesideTries ? link_.lent().on ? kLentBeside : 1 : kLookPolls;
     if (silent - lookedFrom_ >= polls && (moving || !link_.linkUp(nowMs))) {
         common_ = !common_;
         lookedFrom_ = silent;
     }
-    const bool there = common_ && (!besideUp_ || !silent || moving || link_.due(nowMs));
+    const bool there = common_ && (!besideUp_ || !silent || moving || (link_.due(nowMs) && !link_.hushed()));
     return khz_ = pairing::khz(there ? 0 : held_[use_].record.channel);
 }
 

@@ -160,7 +160,7 @@ static void practice() {
 
     // The lap timer has told all until a while ago: not that a pass is missing before it could have.
     uint32_t ms;
-    CHECK(b.b->splits().heardUpTo(0, &ms) && b.timerNow() - ms >= kTellMs && b.timerNow() - ms < kTellMs + 1500);
+    CHECK(b.b->splits().heardUpTo(0, &ms) && b.timerNow() - ms >= base::kTellMs && b.timerNow() - ms < base::kTellMs + 1500);
 
     // Taken out by hand on the page.
     b.run(10000);

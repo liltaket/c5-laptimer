@@ -12,6 +12,14 @@
 
 namespace base {
 
+// A line over USB, "<METHOD> <path>[?query][ <body>]", taken apart in place.
+// The form has the fields of both.
+struct UsbRequest {
+    const char *method, *path, *form;
+    explicit UsbRequest(char* line);
+    bool good() const { return path; }
+};
+
 struct Gate {
     Link& link;
     Updater& updater;
@@ -23,7 +31,7 @@ struct Gate {
         pairs.updating(updater.active(), updater.step() == Updater::Step::Done, nowMs);
         crew.follow(!updater.active() && !updater.away(nowMs) && !pairs.active() && !pairs.forgetting(), nowMs);
     }
-    // usb: the request came over the cable. trial: this base station's own
+    // usb: the request came over the cable (UsbRequest). trial: this base station's own
     // new firmware may still go back, or it restarts into one: an older one
     // knows nothing of a pair, and could not reach the timer. sim: the
     // simulator is on, and has the receiver board: 503 for what needs the link.

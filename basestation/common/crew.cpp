@@ -33,7 +33,7 @@ void Crew::drop(Other& o) {
     o = Other();
 }
 
-void Crew::take(Other& o, unsigned place, const Pairs::Timer& t, uint32_t nowMs) {
+void Crew::take(Other& o, unsigned place, const Pairs::Timer& t, bool wasOff, uint32_t nowMs) {
     o.link.reset(new (std::nothrow) Link);
     if (!o.link) return;
     uint32_t run;
@@ -43,8 +43,18 @@ void Crew::take(Other& o, unsigned place, const Pairs::Timer& t, uint32_t nowMs)
     o.link->share(use_.ring());
     o.link->setModulation(modulation());
     o.link->hush(speed_ != Speed::Home);
+    if (wasOff) o.link->likelyOff();
     o.link->pair(*t.pair, random_);
     o.id = t.id, o.net = t.pair->net, o.place = place, o.sinceMs = nowMs;
+}
+
+// Another timer held here is to have its place. Not before it was asked or
+// while its answer may still come, nor with something for it to do.
+bool Crew::givesPlace(const Other& o, uint32_t nowMs) const {
+    const Link& l = *o.link;
+    if (l.linkUp(nowMs) || l.awaiting() || !l.silent() || l.pendingCommands() || !l.due(nowMs)) return false;
+    if (l.boot()) return l.silent() >= kBesideTries + kKeepPolls;
+    return use_.linkUp(nowMs) || anyUp(nowMs) || nowMs - o.sinceMs >= kTryMs;
 }
 
 void Crew::follow(bool free, uint32_t nowMs) {
@@ -55,21 +65,30 @@ void Crew::follow(bool free, uint32_t nowMs) {
         if (o.link && (!wanted(o.place, &t) || t.id != o.id || t.pair->net != o.net)) drop(o);
     unsigned waiting = 0;
     for (unsigned k = 0; k < Pairs::kTimers; ++k) waiting += wanted(k, &t) && !followed(k) && !sameNet(t.pair->net);
+    unsigned left = waiting;
     for (Other& o : others_) {
         if (!waiting) break;
-        // Not before it was asked or while its answer may still come, nor with
-        // something for it to do.
-        if (o.link && (nowMs - o.sinceMs < kTryMs || o.link->linkUp(nowMs) || o.link->awaiting() || !o.link->silent() || o.link->pendingCommands())) continue;
+        const bool wasOff = o.link.get();
+        if (wasOff && !givesPlace(o, nowMs)) continue;
         for (unsigned i = 0; i < Pairs::kTimers; ++i) {
             const unsigned k = (next_ + i) % Pairs::kTimers;
             if (!wanted(k, &t) || followed(k) || sameNet(t.pair->net)) continue;
             next_ = k + 1;
+            left -= !wasOff;   // the one that leaves waits again
             drop(o);
-            take(o, k, t, nowMs);
+            take(o, k, t, wasOff && (use_.linkUp(nowMs) || anyUp(nowMs)), nowMs);
             --waiting;
             break;
         }
     }
+
+    // Those that are off share the time there is for them, those without a place too.
+    unsigned off = 0;
+    for (const Other& o : others_) off += o.link && !o.link->linkUp(nowMs);
+    offMs_ = kBesideGapMs / (off + left ? off + left : 1);
+    if (offMs_ < kOffMs) offMs_ = kOffMs;
+    for (Other& o : others_)
+        if (o.link) o.link->offEvery(offMs_ * (off ? off : 1));
 
     // What each has to know of the rest.
     const bool useUp = use_.linkUp(nowMs), useBusy = use_.busyItself(nowMs);
@@ -89,8 +108,8 @@ void Crew::follow(bool free, uint32_t nowMs) {
 
 // Whether all that answer could be at the faster speed, or stay there.
 Crew::Fit Crew::fit(uint32_t nowMs) {
-    // A look may be on everybody's channel, for the one in use.
-    if (!free_ || (speed_ != Speed::Look && !pairs_.home()) || !use_.ring().alone(nowMs)) return Fit::Not;
+    // The one in use may be looked for on everybody's channel, but not from there.
+    if (!free_ || (speed_ == Speed::Near && !pairs_.home()) || !use_.ring().alone(nowMs)) return Fit::Not;
     const bool up = speed_ == Speed::Near || speed_ == Speed::Look;
     unsigned n = 0;
     bool busy = false, all = true, weak = false;
@@ -106,7 +125,9 @@ Crew::Fit Crew::fit(uint32_t nowMs) {
 }
 
 void Crew::go(Speed s, uint32_t nowMs) {
+    const bool was = modulation() == air::kNear;
     speed_ = s;
+    ready_ &= was == (modulation() == air::kNear);
     speedMs_ = nowMs;
     use_.ring().near(modulation() == air::kNear);
     each([&](Link& l) { l.setModulation(modulation()); });
@@ -120,6 +141,14 @@ void Crew::goHome(bool failed, uint32_t nowMs) {
     nearMs_ = lookMs_ = 0;
     go(Speed::Home, nowMs);
     each([](Link& l) { l.endNear(), l.hush(false); });
+}
+
+// As often as those that are off are asked at the usual speed.
+uint32_t Crew::lookEvery() {
+    if (!use_.near()) return kBesideUseMs;
+    unsigned off = 0;
+    each([&](Link& l) { off += !l.near(); });
+    return off ? offMs_ : kLookEveryMs;
 }
 
 // At that speed still: tells those that answer to go back.
@@ -149,7 +178,10 @@ void Crew::pace(bool awaiting, uint32_t nowMs) {
         speed_ = Speed::Asked;
         speedMs_ = nowMs + n * kAskMs;
         bool all = true;
-        each([&](Link& l) { all &= !l.linkUp(nowMs) || l.askNear(speedMs_, (uint16_t)(kHoldMs + n * kHoldEachMs), nowMs); });
+        each([&](Link& l) {
+            l.hush(!l.linkUp(nowMs));   // it has its turn in the looks
+            all &= l.hushed() || l.askNear(speedMs_, (uint16_t)(kHoldMs + n * kHoldEachMs), nowMs);
+        });
         if (!all) goHome(true, nowMs);
         return;
     }
@@ -174,21 +206,28 @@ void Crew::pace(bool awaiting, uint32_t nowMs) {
         break;
     }
     case Speed::Near: {
-        bool off = false;
-        each([&](Link& l) { off |= !l.near(); });
+        if (!ready_) break;
         if (use_.ring().lost() && (int32_t)(nowMs - longMs_) >= (int32_t)kLongEveryMs) lookMs_ = kLongMs, lookFromMs_ = longMs_ = nowMs + kLongAfterMs;
-        if (!lookMs_ && nowMs - speedMs_ >= (off ? kLookOffMs : kLookEveryMs)) lookMs_ = kLookMs, lookFromMs_ = nowMs;
+        if (!lookMs_ && nowMs - speedMs_ >= lookEvery()) lookMs_ = kLookMs, lookFromMs_ = nowMs;
         if (!lookMs_ || (int32_t)(nowMs - lookFromMs_) < 0) break;
         each([](Link& l) { l.hush(true); });
         if (awaiting) break;
         go(Speed::Look, nowMs);
-        each([](Link& l) { l.hush(l.near()); });
+        // There is time for one poll. A long look is for the sets on this
+        // channel, and the one in use may be on everybody's.
+        const Link* asked = nullptr;
+        each([&](Link& l) {
+            if (l.near() || !l.due(nowMs) || (&l == &use_ && lookMs_ == kLongMs)) return;
+            if (!asked || l.sinceAsked(nowMs) > asked->sinceAsked(nowMs)) asked = &l;
+        });
+        each([&](Link& l) { l.hush(&l != asked); });
         break;
     }
     case Speed::Look: {
         bool more = false;
         each([&](Link& l) { more |= !l.near() && l.answers(); });
         if (more) return goHome(false, nowMs);   // it takes part, once it knows
+        if (!ready_) break;
         if (nowMs - speedMs_ >= kLookPollMs) each([](Link& l) { l.hush(true); });
         if (awaiting || nowMs - speedMs_ < lookMs_) break;
         lookMs_ = 0;

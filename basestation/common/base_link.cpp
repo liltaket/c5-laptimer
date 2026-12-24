@@ -466,12 +466,12 @@ void Link::giveUp(unsigned i) {
 // lost poll is most often one that met theirs. One that is silent beside
 // another timer of this base station is asked seldom, also if it is lent.
 uint32_t Link::gap(uint32_t nowMs) const {
-    if (resync_ || helloNow_ || taking_) return kPollGapMs;
-    const bool aside = silent_ >= kBesideTries && (besideUp_ || turns().ownBeside(place_, nowMs));
+    const bool aside = silent_ >= besideTries_ && (besideUp_ || turns().ownBeside(place_, nowMs));
+    if (taking_ || ((resync_ || helloNow_) && !aside)) return kPollGapMs;
     if (lent_.on) return !silent_ ? kLentGapMs : aside ? kBesideGapMs : kSeekGapMs;
     const unsigned others = turns().others(nowMs);
-    if (others && silent_ && silent_ < kAskInTurn) return kPollGapMs;
-    if (!linkUp(nowMs)) return seeking_ ? kSeekGapMs : aside ? kBesideGapMs : searchMs_;
+    if (others && silent_ && silent_ < kAskInTurn && !aside) return kPollGapMs;
+    if (!linkUp(nowMs)) return seeking_ ? kSeekGapMs : aside ? besideGapMs_ : searchMs_;
     return busy(nowMs) || cmdCount_ ? kPollGapMs : kIdleGapMs + others * kCrowdMs;
 }
 
@@ -773,6 +773,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     lent_ = Lent();
     taking_ = false;
     silent_ = 0;
+    besideTries_ = kBesideTries;
     turns().ended(place_, true, nowMs);
     if (awaiting_) {
         lossBits_ <<= 1;
