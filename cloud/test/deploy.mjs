@@ -19,10 +19,10 @@ const quote = x => `'${x.replaceAll("'", `'\\''`)}'`;
 /** Runs the command with this in the local file (none: no file) and says how it ended, all it wrote, and what Cloudflare was asked.
  * `runs`: what has been deployed there, the latest last. `live`: what the address answers, given that; else as Cloudflare would.
  * `tty`: a person at a terminal, who types this at each question, or these in turn. `piped`: what it writes goes through a pipe.
- * `vars`: more for the environment. `by`: what the server was last changed with. `fails`: what Cloudflare answers with a fault.
+ * `vars`: more for the environment. `taken`: the domain is another server's. `by`: what the server was last changed with. `fails`: what Cloudflare answers with a fault.
  * `kill`: the signal that comes while the new version is on its way. `made`: how many times a secret was sent. `lies`: the secrets left in
  * the temporary folder, when the signal came and at the end. */
-async function deploy(local, args, {runs = [], live, tty, piped, vars, by = "wrangler", fails, kill} = {}) {
+async function deploy(local, args, {runs = [], live, tty, piped, vars, taken, by = "wrangler", fails, kill} = {}) {
   const home = mkdtempSync(join(tmpdir(), "home-")), tmp = join(home, "tmp"), lies = [], secrets = () => readdirSync(tmp, {recursive: true}).filter(f => f.endsWith("secrets.json")).length; let made = 0, child; mkdirSync(tmp);
   const asked = [], accounts = [{id: OURS, name: "Laps"}, {id: THEIRS, name: "Somebody else"}], A = `/accounts/${OURS}`, up = runs.map(r => ({secret: true, ...r}));
   const version = (r, i) => ({id: `v${i}`, number: i + 1, metadata: {created_on: `2026-12-0${i + 1}T10:00:00Z`, author_email: "n@example.com"}, annotations: {}, resources: {bindings: [{name: "COMMIT", type: "plain_text", text: r.commit}, {name: "CLOSED", type: "plain_text", text: r.closed ? "1" : ""}], script: {etag: "e"}, script_runtime: {}}});
@@ -33,7 +33,9 @@ async function deploy(local, args, {runs = [], live, tty, piped, vars, by = "wra
       if (path.startsWith("/live/")) { if (path !== "/live/api/state") return send(404, {}); const [status, body] = live?.(last) ?? (last ? [200, {state: last.closed ? "closed" : last.secret ? "open" : "no secret", commit: last.commit}] : [404, {}]); return send(status, body); }
       asked.push(`${req.method} ${path}`); if (fails?.test(path)) return send(500, {success: false, result: null, errors: [{code: 10013, message: "An unknown error has occurred."}], messages: []}); let result = {"/user": {email: "nobody@example.com"}, "/accounts": accounts, "/memberships": accounts.map(account => ({account})), "/user/tokens/verify": {status: "active"}}[path];
       const script = path.includes(`/workers/scripts/${WORKER}`) || path.includes(`/workers/services/${WORKER}`) || path.includes(`/workers/workers/${WORKER}`);
-      if (path === `${A}/workers/subdomain`) result = {subdomain: "laps"};
+      const domain = {id: "d1", hostname: local?.address, service: "another", zone_id: "z", modified: true};
+      if (path === `${A}/workers/domains/records/d1`) result = domain;
+      else if (path === `${A}/workers/subdomain`) result = {subdomain: "laps"};
       else if (path.startsWith(A) && req.method === "PUT" && path.endsWith(`/scripts/${WORKER}`) || req.method === "POST" && path.endsWith(`/scripts/${WORKER}/versions`)) {
         const form = await new Response(Buffer.concat(parts), {headers: {"Content-Type": req.headers["content-type"]}}).formData(), {bindings} = JSON.parse(form.get("metadata")), of = n => bindings.find(b => b.name === n);
         if (of("CODES")?.text) made++; if (kill) { lies.push(secrets()); child.kill(kill); return; }   // and no answer
@@ -46,7 +48,7 @@ async function deploy(local, args, {runs = [], live, tty, piped, vars, by = "wra
         if (req.method === "DELETE") up.length = 0;
         result = path.endsWith("/references") ? {services: {incoming: []}} : path.endsWith("/deployments") ? {deployments: up.map((_, i) => ({id: `d${i}`, created_on: `2026-12-0${i + 1}T10:00:00Z`, source: "wrangler", strategy: "percentage", author_email: "n@example.com", annotations: {}, versions: [{version_id: `v${i}`, percentage: 100}]})).reverse()}
           : /\/versions\/v\d$/.test(path) ? version(up[+path.at(-1)], +path.at(-1)) : path.endsWith("/versions") ? {items: up.map(version)} : /\/(secrets|routes|queues)$/.test(path) ? [] : path.endsWith("/subdomain") ? {enabled: true, previews_enabled: false}
-          : path.endsWith("/domains/changeset") ? {added: [], removed: [], updated: [], conflicting: []} : {id: "x", name: WORKER, subdomain: {enabled: true, previews_enabled: false}, references: {domains: []}, default_environment: {script: {tag: "t", tags: [], migration_tag: "v2", last_deployed_from: by}}};
+          : path.endsWith("/domains/changeset") ? {added: [], removed: [], updated: taken ? [domain] : [], conflicting: []} : {id: "x", name: WORKER, subdomain: {enabled: true, previews_enabled: false}, references: {domains: []}, default_environment: {script: {tag: "t", tags: [], migration_tag: "v2", last_deployed_from: by}}};
       } else if (script && path.endsWith("/subdomain") && req.method === "POST") result = {enabled: true, previews_enabled: false};
       send(result ? 200 : 404, {success: !!result, result: result ?? null, errors: result ? [] : [{code: 10007, message: "This Worker does not exist on your account."}], messages: [], result_info: {page: 1, per_page: 50, count: 1, total_count: 1, total_pages: 1}});
     };
@@ -138,6 +140,12 @@ test("a commit that is not here, or no server, is said and nothing is done", asy
 });
 test("nor with a terminal, when what is written goes somewhere else", async () => {
   await Promise.all([[ours, "--remove"], [own, "--close"]].map(async ([local, act]) => { const r = await deploy(local, [OURS, act], {runs: [{commit: HEAD, closed: false}], tty: "y", piped: true}); assert.match(r.text, /Only by hand/); assert.deepEqual(r.asked, []); }));
+});
+test("a domain that is another server's is not taken without a yes, also with CI set", async () => {
+  await Promise.all([["n", {CI: "true", GITHUB_ACTIONS: "true"}], ["n", {CI: ""}], ["y", {CI: "true"}]].map(async ([tty, vars]) => {
+    const r = await deploy(own, [OURS, "--close"], {runs: [{commit: HEAD, closed: false}], taken: true, tty, vars}); assert.match(r.text, /used as a domain for "another"/);
+    assert.equal(r.code, tty === "y" ? 0 : 1, r.text); assert.equal(changed(r).some(a => /^PUT .*\/domains\/records$/.test(a)), tty === "y", changed(r).join());
+  }));
 });
 test("removing asks here and in wrangler, and takes the server and nothing else", async () => {
   const runs = [{commit: HEAD, closed: false}];
