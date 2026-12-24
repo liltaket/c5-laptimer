@@ -1062,8 +1062,6 @@ void setup() {
     else Serial.printf("# power modes: no copy here\n");
     if (esp_register_shutdown_handler(saveKept) != ESP_OK) Serial.printf("# pilots and settings: not saved before a restart\n");
     if (!keptItems.begin(voice ? lapPart::keptArea() : nullptr, esp_random(), esp_random())) Serial.printf("# pilots and settings: no storage\n");
-    kept::Kept::Item held;
-    if (keptItems.get(kCourseKey, &held) && !courseBoard.restore(held.value, held.valueLen)) Serial.printf("# the course is not in use: %s\n", courseBoard.noRoom() ? "no memory" : "it could not be read");
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);
@@ -1113,6 +1111,16 @@ void setup() {
         Serial.flush();
         esp_restart();
     }
+    applyWifi(millis());
+    // The course last: it may only have what all of the above leaves (kLeaveFree).
+    bool haveCourse, used;
+    {
+        Shared shared;
+        kept::Kept::Item held;
+        haveCourse = keptItems.get(kCourseKey, &held);
+        used = haveCourse && courseBoard.restore(held.value, held.valueLen);
+    }
+    if (haveCourse && !used) Serial.printf("# the course is not in use: %s\n", courseBoard.noRoom() ? "no memory" : "it could not be read");
 }
 
 void loop() {
