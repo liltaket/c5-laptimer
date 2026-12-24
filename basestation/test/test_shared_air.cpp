@@ -184,7 +184,7 @@ struct Air {
     }
     void collect(Pair& p) {
         while (p.read < p.link.passCount()) {
-            const auto i = p.passes.find(p.link.pass(++p.read)->pass.ms);
+            const auto i = p.passes.find(p.link.pass(++p.read)->ms);
             if (i == p.passes.end()) {
                 ++p.twice;
                 continue;

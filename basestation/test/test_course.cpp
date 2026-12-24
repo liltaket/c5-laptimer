@@ -370,7 +370,7 @@ static void bothAtOnce() {
         both += known && !b.a.link.detect() && b.a.link.channelsFound() == before;
         follow(2 * kFollowMs);
         b.a.run(3000);
-        CHECK(b.a.link.detect() && b.a.link.pass(1) && !b.a.link.pass(1)->pass.mhz);
+        CHECK(b.a.link.detect() && b.a.link.pass(1) && !b.a.link.pass(1)->mhz);
         b.run(200);
         CHECK(b.splits().find("\"mhz\":0,\"start\":" + num(t0) + ",") != std::string::npos);
     }

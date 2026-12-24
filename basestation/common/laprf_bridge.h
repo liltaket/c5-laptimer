@@ -81,8 +81,8 @@ private:
         if (!p) p = link.pass(1);
         if (!p) return link.passCount();   // number 1 fell out: so have those before it
         uint32_t localMs;
-        return (mark_.id && (int16_t)(p->pass.id - mark_.id) <= 1) ||
-               (link.toLocalMs(p->pass.ms, &localMs) && (int32_t)(connectedAtMs_ - localMs) > (int32_t)kMissedMs);
+        return (mark_.id && (int16_t)(p->id - mark_.id) <= 1) ||
+               (link.toLocalMs(p->ms, &localMs) && (int32_t)(connectedAtMs_ - localMs) > (int32_t)kMissedMs);
     }
     // False: not now, it comes again.
     template <class Take>
@@ -92,9 +92,9 @@ private:
             ++skipped_;
             return true;
         }
-        if (mark_.id && (int16_t)(p->pass.id - mark_.id) <= 0) return true;   // it had this one
+        if (mark_.id && (int16_t)(p->id - mark_.id) <= 0) return true;   // it had this one
         uint32_t localMs;
-        if (!link.toLocalMs(p->pass.ms, &localMs)) return false;   // no clock yet: try again
+        if (!link.toLocalMs(p->ms, &localMs)) return false;   // no clock yet: try again
         const bool missed = !clientsPass(localMs, connectedAtMs_);
         if (missed && (!back_ || connectedAtMs_ - localMs > kMissedMs)) {
             ++skipped_;
@@ -102,9 +102,9 @@ private:
             if (missed && !clockSet && nowMs - connectedAtMs_ < kClockWaitMs) return false;
             uint32_t age = nowMs - localMs;
             if ((int32_t)age < 0) age = 0;   // a few ms ahead from jitter
-            if (!take(p->pass.seat, age, p->pass.peak)) return false;
+            if (!take(p->seat, age, p->peak)) return false;
         }
-        mark_.id = p->pass.id;
+        mark_.id = p->id;
         return true;
     }
     uint32_t next_ = 1;   // the link's number of the next pass to look at

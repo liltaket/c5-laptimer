@@ -64,7 +64,7 @@ static void testPassesArriveOnceInOrder() {
     for (int i = 0; i < 5; ++i) t.station.addPass((uint8_t)i, 60000 + 1000 * i, 900);
     a.run(400);
     CHECK(a.link.passCount() == 5);
-    CHECK(a.link.pass(1)->pass.seat == 0 && a.link.pass(5)->pass.ms == 64000 && a.link.pass(5)->boot == 7);
+    CHECK(a.link.pass(1)->seat == 0 && a.link.pass(5)->ms == 64000 && a.link.pass(5)->boot == 7);
     // Replies lost: the passes come when the link is back, once each.
     a.loseDown = true;
     t.station.addPass(2, 70000, 800);
@@ -73,7 +73,7 @@ static void testPassesArriveOnceInOrder() {
     CHECK(a.link.passCount() == 5 && !a.link.linkUp(a.now + 2000));
     a.loseDown = false;
     a.run(1000);   // after a lost poll there is a turn for a guest once
-    CHECK(a.link.passCount() == 7 && a.link.pass(7)->pass.id == 7 && t.station.waiting() == 0);
+    CHECK(a.link.passCount() == 7 && a.link.pass(7)->id == 7 && t.station.waiting() == 0);
     std::string s = a.api("GET", "/api/state", "since=5");
     CHECK(has(s, "\"passes\":[{\"n\":6,\"boot\":7,\"id\":6,\"seat\":2,\"ms\":70000,\"peak\":800},{\"n\":7,"));
     CHECK(has(s, "\"next\":7}"));
@@ -568,7 +568,7 @@ static void testBlackout() {
     a.loseUp = false;
     a.run(30000);
     CHECK(t.station.dropped() == 0 && a.link.passCount() == 120 && t.station.waiting() == 0);
-    CHECK(a.link.pass(120)->pass.id == 120 && a.link.pass(1)->pass.ms == 40000);
+    CHECK(a.link.pass(120)->id == 120 && a.link.pass(1)->ms == 40000);
 }
 
 // The base station's radio follows a handset for ten minutes (a simulator)
@@ -603,7 +603,7 @@ static void testAway() {
     a.run(3000);
     CHECK(t.station.dropped() == 0 && a.link.passCount() == 120 && t.station.waiting() == 0);
     for (uint32_t i = 1; i <= 120; ++i)
-        CHECK(a.link.pass(i)->pass.id == i && a.link.pass(i)->pass.ms == from + 2500 * i && a.link.pass(i)->pass.seat == (i - 1) % 8);
+        CHECK(a.link.pass(i)->id == i && a.link.pass(i)->ms == from + 2500 * i && a.link.pass(i)->seat == (i - 1) % 8);
     CHECK(a.link.raceCurrent() && a.link.roundCount() == 1 && a.link.round(0).startMs == from &&
           a.link.round(0).endMs > from && a.link.round(0).endMs == t.session.round(0).endMs);   // the format may end it
     CHECK(has(a.api("POST", "/api/cmd", "cmd=start&delay=2000"), "\"ok\":true"));
@@ -1387,7 +1387,7 @@ static void testBaseRestart() {
     b.now = a.now;
     t.station.addPass(1, t.state.nowMs, 900);   // made while it was away
     b.run(3000);
-    CHECK(b.link.passCount() == 21 && b.link.pass(1)->pass.id == 1 && b.link.pass(21)->pass.id == 21);
+    CHECK(b.link.passCount() == 21 && b.link.pass(1)->id == 1 && b.link.pass(21)->id == 21);
     CHECK(has(b.api("GET", "/api/state", ""), "\"gaps\":0,\"lost_passes\":0"));
 
     // Away for more passes than the timer keeps: the oldest are lost.
@@ -1822,13 +1822,24 @@ static void keepsPasses(Timer& t, uint32_t raceFromMs) {
 }
 static bool inOrder(const base::Link& l, unsigned firstId) {
     for (uint32_t n = 1; n <= l.passCount(); ++n)
-        if (!l.pass(n) || l.pass(n)->n != n || l.pass(n)->pass.id != firstId + n - 1) return false;
+        if (!l.pass(n) || l.pass(n)->id != firstId + n - 1) return false;
     return true;
+}
+
+// As told, though packed.
+static void testStoredPass() {
+    const gate::Pass far{65535, 7, UINT32_MAX, 4092, 5917};
+    const gate::Pass p = base::StoredPass(65535, far).pass();
+    CHECK(base::StoredPass(65535, far).boot == 65535 && !base::StoredPass(65535, far).either);
+    CHECK(p.id == 65535 && p.seat == 7 && p.ms == UINT32_MAX && p.peak == 4092 && p.mhz == 5917);
+    // What no timer sends does not turn into a seat there is, or a weak pass.
+    const gate::Pass odd = base::StoredPass(1, {1, 16, 1, 65535, 0}).pass();
+    CHECK(odd.seat >= gate::kSeats && odd.peak > 4092);
 }
 
 // A base station that starts while the timer keeps many passes: a new one
 // comes at once, the old ones behind it, and then all are there once, in order.
-static void testOlderPassesLast() {
+void testOlderPassesLast() {
     for (int race = 0; race < 3; ++race)
         for (unsigned loss : {0u, 20u}) {
             Timer t(72);
@@ -1848,7 +1859,7 @@ static void testOlderPassesLast() {
                 t.station.addPass(3, t.state.nowMs, 900);
                 ++made;
                 const uint32_t at = a.now;
-                while (a.now - at < 60000 && (!a.link.passCount() || a.link.pass(a.link.passCount())->pass.id != made)) a.run(1);
+                while (a.now - at < 60000 && (!a.link.passCount() || a.link.pass(a.link.passCount())->id != made)) a.run(1);
                 if (!first) first = a.now - at;
                 else if (a.now - at > slowest) slowest = a.now - at;
                 a.run(1500);
@@ -1860,9 +1871,9 @@ static void testOlderPassesLast() {
             a.run(2 * base::kOlderAfterMs);
             CHECK(a.link.passRun() == after && after != run && !a.link.olderComing() && a.link.lostPasses() == 0);   // once
             const uint32_t n = a.link.passCount();
-            CHECK(a.link.pass(n)->pass.id == made && !a.link.pass(n - base::kPasses));
+            CHECK(a.link.pass(n)->id == made && !a.link.pass(n - base::kPasses));
             for (uint32_t k = 0; k < base::kPasses; ++k)
-                CHECK(a.link.pass(n - k) && a.link.pass(n - k)->n == n - k && a.link.pass(n - k)->pass.id == made - k);
+                CHECK(a.link.pass(n - k) && a.link.pass(n - k)->id == made - k);
             char want[64];
             snprintf(want, sizeof want, "\"id\":%u,\"seat\":3", made);
             char since[32];
@@ -1909,7 +1920,7 @@ static void testOlderPassesLast() {
         Air b(&now);
         while (!b.link.boot()) b.run(1);
         for (unsigned i = 0; i < 100; ++i) now.station.addPass(2, 60000 + i, 900);
-        while (!b.link.passCount() || b.link.pass(b.link.passCount())->pass.id != 400) b.run(1);
+        while (!b.link.passCount() || b.link.pass(b.link.passCount())->id != 400) b.run(1);
         b.timer = &before;   // it answers for ids 45 to 300, as one that has sent the newest of them
         gate::Poll start;
         start.net = gate::kDefaultNet, start.ack = gate::kNewestFirst;
@@ -1918,8 +1929,8 @@ static void testOlderPassesLast() {
         before.station.accept(start);
         b.run(20000);
         const uint32_t n = b.link.passCount();
-        CHECK(!b.link.olderComing() && n >= base::kPasses && b.link.pass(n)->pass.id == 400);
-        for (uint32_t k = 0; k < base::kPasses; ++k) CHECK(b.link.pass(n - k) && b.link.pass(n - k)->pass.id == 400 - k);
+        CHECK(!b.link.olderComing() && n >= base::kPasses && b.link.pass(n)->id == 400);
+        for (uint32_t k = 0; k < base::kPasses; ++k) CHECK(b.link.pass(n - k) && b.link.pass(n - k)->id == 400 - k);
     }
     // The timer starts again meanwhile: what was read stays, the new one's go after it.
     Timer first(74), second(75);
@@ -1935,8 +1946,8 @@ static void testOlderPassesLast() {
     a.run(3000);
     const uint32_t n = a.link.passCount();
     CHECK(a.link.passRun() != run && n > 11 && !a.link.olderComing() && a.link.lostPasses() == 0);
-    CHECK(a.link.pass(n)->boot == 75 && a.link.pass(n)->pass.id == 1);
-    for (uint32_t k = 1; k < n; ++k) CHECK(a.link.pass(k)->boot == 74 && a.link.pass(k)->n == k && a.link.pass(k)->pass.id == 301 - n + k);
+    CHECK(a.link.pass(n)->boot == 75 && a.link.pass(n)->id == 1);
+    for (uint32_t k = 1; k < n; ++k) CHECK(a.link.pass(k)->boot == 74 && a.link.pass(k)->id == 301 - n + k);
 }
 
 static void asksNewestFirst(Timer& t) {   // as a base station that has just started
@@ -2118,7 +2129,7 @@ static void testWhileOlderAreRead() {
         t.station.addPass(1, t.state.nowMs, 900);
         a.run(2000);
         CHECK(a.link.passCount() == base::kPasses + 1);
-        for (uint32_t k = 0; k < base::kPasses; ++k) CHECK(a.link.pass(base::kPasses + 1 - k) && a.link.pass(base::kPasses + 1 - k)->pass.id == (uint16_t)(made + 1 - k));
+        for (uint32_t k = 0; k < base::kPasses; ++k) CHECK(a.link.pass(base::kPasses + 1 - k) && a.link.pass(base::kPasses + 1 - k)->id == (uint16_t)(made + 1 - k));
     }
 }
 
@@ -2140,9 +2151,9 @@ static void testRestartInRace() {
             while (!a.link.boot()) a.run(1);
             t.station.addPass(3, t.state.nowMs, 900);
             uint32_t made = a.now;
-            while (a.now - made < 60000 && (!a.link.passCount() || a.link.pass(a.link.passCount())->pass.id != 301)) a.run(1);
+            while (a.now - made < 60000 && (!a.link.passCount() || a.link.pass(a.link.passCount())->id != 301)) a.run(1);
             CHECK(a.now - made < (loss ? 8000u : 4000u));
-            CHECK(a.link.passCount() == 12 && a.link.pass(1)->pass.id == 290 && a.link.lostPasses() == 0);   // the last before it too
+            CHECK(a.link.passCount() == 12 && a.link.pass(1)->id == 290 && a.link.lostPasses() == 0);   // the last before it too
             if (lapRF) a.link.setLapRF(true, 2);
             uint32_t run = a.link.passRun();
             a.run(base::kOlderAfterMs + 20000);
@@ -2296,6 +2307,7 @@ int main() {
     testBridgePassesAfterRestart();
     testBridgeClientBack();
     testBridgeSeatsNotLost();
+    testStoredPass();
     testOlderPassesLast();
     testWhileOlderAreRead();
     testRestartInRace();

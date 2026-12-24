@@ -151,12 +151,22 @@ constexpr unsigned kCmds = 7;
 constexpr uint32_t kReadingMs = 15000;      // a timer just heard: its race is read within this
 constexpr uint32_t kNoiseStaleMs = 10000;   // the modem's last noise reading, shown this long
 
+// A pass as told (gate::Pass), packed: each link holds kPasses of them.
 struct StoredPass {
-    uint32_t n;      // this base station's number for it, from 1
+    uint32_t ms;
     uint16_t boot;   // the timer boot it came from
-    bool either;     // the seat's channel was changed about then: what was told of it before does not hold
-    gate::Pass pass;   // mhz: the seat's channel then, 0 if not known: see channelsFound()
+    uint16_t id;
+    uint32_t mhz : 13;    // the seat's channel then, 0 if not known: see channelsFound()
+    uint32_t seat : 4;    // gate::kSeats or more: none
+    uint32_t peak : 14;   // a reading: 4092 at most
+    uint32_t either : 1;  // the seat's channel was changed about then: what was told of it before does not hold
+
+    StoredPass() = default;
+    StoredPass(uint16_t from, const gate::Pass& p)
+        : ms(p.ms), boot(from), id(p.id), mhz(p.mhz), seat(p.seat < 15 ? p.seat : 15), peak(p.peak < 0x3FFF ? p.peak : 0x3FFF), either(0) {}
+    gate::Pass pass() const { return {id, (uint8_t)seat, ms, (uint16_t)peak, (uint16_t)mhz}; }
 };
+static_assert(sizeof(StoredPass) == 12, "each link holds kPasses of them");
 
 class Link {
 public:

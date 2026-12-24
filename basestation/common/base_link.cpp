@@ -614,8 +614,8 @@ void Link::retuned(unsigned seat, uint32_t timerMs) {
     for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) {
         if (s->boot != boot_) break;
         // A pass can be told after later ones: the timer may hold one back.
-        if (s->pass.seat != seat || !s->pass.mhz || (int32_t)(s->pass.ms - tunedToMs_[seat]) <= 0) continue;
-        place(n).pass.mhz = 0;
+        if (s->seat != seat || !s->mhz || (int32_t)(s->ms - tunedToMs_[seat]) <= 0) continue;
+        place(n).mhz = 0;
         place(n).either = true;
         any = true;
     }
@@ -631,7 +631,7 @@ void Link::findChannels() {
     } look = {*this};
     for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) {
         if (s->boot != boot_) break;
-        look.back = (uint16_t)(lastId_ - s->pass.id);
+        look.back = (uint16_t)(lastId_ - s->id);
     }
     copy_->all(savedArea_, [](void* me, laps::Place, const laps::Record& r) {
         Look& s = *(Look*)me;
@@ -639,16 +639,16 @@ void Link::findChannels() {
         if (!mhz || (uint16_t)(s.link.lastId_ - r.number) > s.back) return;
         for (uint32_t n = s.link.nextN_ - 1; const StoredPass* p = s.link.pass(n); --n) {
             if (p->boot != r.start) break;
-            if (p->pass.id != r.number || p->pass.ms != r.ms || p->pass.seat != r.low) continue;
-            s.found |= p->pass.mhz != mhz;
-            s.link.place(n).pass.mhz = mhz;
+            if (p->id != r.number || p->ms != r.ms || p->seat != r.low) continue;
+            s.found |= p->mhz != mhz;
+            s.link.place(n).mhz = mhz;
             s.link.place(n).either = false;
             break;
         }
     }, &look);
     if (look.found) ++channelsFound_;
     noChannel_ = false;
-    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) noChannel_ |= !s->pass.mhz && s->boot == boot_;
+    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) noChannel_ |= !s->mhz && s->boot == boot_;
 }
 
 bool Link::sendClear(laps::Place to, uint32_t nowMs) {
@@ -752,9 +752,9 @@ void Link::storePasses(const gate::Reply& r) {
 }
 
 void Link::store(const gate::Pass& p) {
-    StoredPass& s = place(nextN_) = {nextN_, boot_, false, p};
-    s.pass.mhz = mhzAt(p.seat, p.ms);
-    if (!s.pass.mhz) lacksChannel();
+    StoredPass& s = place(nextN_) = {boot_, p};
+    s.mhz = mhzAt(p.seat, p.ms);
+    if (!s.mhz) lacksChannel();
     ++nextN_;
 }
 
@@ -772,7 +772,7 @@ void Link::storeOlder(const gate::Reply& r) {
         if (r.passes[i].id != (uint16_t)(firstId_ - 1)) return;   // to an earlier question
         room = nextN_ + older_ <= kPasses;
         if (!room) break;
-        place(0u - older_++) = {0, boot_, false, r.passes[i]};   // without its channel
+        place(0u - older_++) = {boot_, r.passes[i]};   // without its channel
         lacksChannel();
         firstId_ = r.passes[i].id;
     }
@@ -788,7 +788,6 @@ void Link::olderIn() {
     shift_ += older_;
     nextN_ += older_;
     older_ = 0;
-    for (uint32_t n = nextN_ > kPasses ? nextN_ - kPasses : 1; n < nextN_; ++n) place(n).n = n;
     run_ = random();
 }
 
@@ -1494,7 +1493,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     for (; n < nextN_ && shown < kPassesPerAnswer; ++n, ++shown) {
         const StoredPass& s = *pass(n);
         j.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u}", shown ? "," : "",
-              (unsigned long)s.n, s.boot, s.pass.id, s.pass.seat, (unsigned long)s.pass.ms, s.pass.peak);
+              (unsigned long)n, s.boot, s.id, s.seat, (unsigned long)s.ms, s.peak);
     }
     j.add("],\"next\":%lu}", (unsigned long)(n - 1));
     if (j.full) return reply(500, "{\"ok\":false,\"error\":\"answer too long\"}", out, cap, len);

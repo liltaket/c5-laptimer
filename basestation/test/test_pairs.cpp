@@ -1540,7 +1540,7 @@ static void numbersAfterALoan() {
 static std::string holds(Set& s) {
     std::set<uint32_t> at;
     for (uint32_t i = 1; i <= s.link->passCount(); ++i)
-        if (const base::StoredPass* p = s.link->pass(i)) at.insert(p->pass.ms);
+        if (const base::StoredPass* p = s.link->pass(i)) at.insert(p->ms);
     std::string r;
     for (uint32_t ms : at) r += std::to_string(ms) + " ";
     r += "|";
@@ -1783,7 +1783,7 @@ static void channelsThen(unsigned loss) {
     // first leg has no time, or "ok".
     const auto channels = [&] {
         std::string s;
-        for (uint32_t n = 1; n <= a.link->passCount(); ++n) if (a.link->pass(n)->pass.seat == 2) s += std::to_string(a.link->pass(n)->pass.mhz) + " ";
+        for (uint32_t n = 1; n <= a.link->passCount(); ++n) if (a.link->pass(n)->seat == 2) s += std::to_string(a.link->pass(n)->mhz) + " ";
         return s;
     };
     const auto legs = [&] {
@@ -2422,7 +2422,7 @@ struct Course {
             if (l != m.link || l->passRun() != m.run) m.link = l, m.run = l->passRun(), m.read = 0;
             for (; m.read < l->passCount(); ++m.read) {
                 const base::StoredPass* q = l->pass(m.read + 1);
-                const auto at = q ? m.passes.find(q->pass.ms) : m.passes.end();
+                const auto at = q ? m.passes.find(q->ms) : m.passes.end();
                 if (at == m.passes.end()) {
                     ++twice;
                     continue;

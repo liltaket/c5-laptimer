@@ -248,17 +248,17 @@ void Board::tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowM
     }
     for (; slots && t.next <= link.passCount(); ++t.next) {
         const base::StoredPass* s = link.pass(t.next);
-        if (!s || s->boot != link.boot() || s->pass.seat >= gate::kSeats) continue;
-        if (!link.seatRead(s->pass.seat)) break;   // it has just been changed: its threshold
+        if (!s || s->boot != link.boot() || s->seat >= gate::kSeats) continue;
+        if (!link.seatRead(s->seat)) break;   // it has just been changed: its threshold
         Pass p;
         p.timer = t.timer;
-        p.id = &t == &lap_ ? s->pass.id : (uint32_t)s->boot << 16 | s->pass.id;
-        p.ms = s->pass.ms + timeMs;
-        p.mhz = s->pass.mhz;
+        p.id = &t == &lap_ ? s->id : (uint32_t)s->boot << 16 | s->id;
+        p.ms = s->ms + timeMs;
+        p.mhz = s->mhz;
         p.either = s->either;
-        p.seat = s->pass.seat;
+        p.seat = s->seat;
         if (!detect) t.again = t.again && t.again < t.next ? t.again : t.next;
-        else if (t.next >= t.howFrom) p.offCm = offCm(gate::commonSettings(*detect), s->pass.peak, slots[p.seat].threshold);
+        else if (t.next >= t.howFrom) p.offCm = offCm(gate::commonSettings(*detect), s->peak, slots[p.seat].threshold);
         splits_.passed(p);
     }
     uint32_t offset;
