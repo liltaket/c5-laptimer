@@ -613,7 +613,7 @@ void serveApi() {
 }
 
 // Another number when a page should be told at once. Under Shared.
-uint32_t newsNow(uint32_t now) { return station.news(now) * 31 + keptItems.rev(); }
+uint32_t newsNow(uint32_t now) { return (station.news(now) * 31 + keptItems.rev()) * 31 + courseBoard.news(); }
 
 // The state, for a page that asks with wait= (common/held_answers.h). atOnce:
 // it need not rest before it asks again.

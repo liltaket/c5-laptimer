@@ -44,7 +44,15 @@ struct Base {
         for (uint32_t end = a.now + ms; a.now < end;) {
             a.run(1);
             b->follow(a.link, kMine, 4000, 60000, a.now);
+            toldAtOnce();
         }
+    }
+    // A question that waits for news is answered whenever the tag is another one, and not else.
+    std::string lastTag;
+    uint32_t lastNews = 0;
+    void toldAtOnce() {
+        if ((tag() != lastTag) != (b->news() != lastNews)) CHECK(!"news() goes with tag()");
+        lastTag = tag(), lastNews = b->news();
     }
     std::string api(const char* method, const char* path, const char* form, int want = 200, size_t cap = 16384) {
         std::string out(cap, 0);
@@ -53,6 +61,7 @@ struct Base {
         ++checks;
         if (s != want) ++fails, printf("FAIL %s: %d, %s\n", form, s, out.c_str());
         CHECK(len < cap && !out[len]);
+        toldAtOnce();
         out.resize(len);
         return out;
     }

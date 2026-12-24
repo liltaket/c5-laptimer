@@ -525,7 +525,7 @@ class Board:
         """As the base station's newsNow(): another one when there is something a page should know at once."""
         s = self.session
         return zlib.crc32(repr((self.base_run, self.run, self.next_id, self.first_n, self.older is None, s.timer_race(), s.json(), self.slots and [(x["on"], x["f"], x["t"]) for x in self.slots],
-                                len(self.losing), self.cmd_failed, self.cmd_late, self.cmd_error, self.resting, self.scan_state, self.laprf, self.dark, self.offline(), self.sim.on, self.kept.tag())).encode())
+                                len(self.losing), self.cmd_failed, self.cmd_late, self.cmd_error, self.resting, self.scan_state, self.laprf, self.dark, self.offline(), self.sim.on, self.kept.tag(), self.course.timers and self.course.tag())).encode())
 
     def offline(self):
         return time.monotonic() < self.offline_until
@@ -584,6 +584,11 @@ class Board:
             out.update(poe_mv=None, vbus_mv=None, sys_mv=None)
         return out
 
+    def follow_course(self):
+        if self.gate:
+            self.course.step(self.now_ms(), self.base_run, self.run, self.passes, self.slots, self.session.rounds, self.goggles.min_lap, self.goggles.max_lap,
+                             2.5 if self.detect.mode == "auto" else 4 if self.detect.mode == "manual" and self.detect.drop >= 640 else None)
+
     def state(self, since):
         self.advance()
         for x in [x for x in self.losing if time.monotonic() >= x[0]]:
@@ -593,9 +598,7 @@ class Board:
             self.first_n, self.older, self.base_run = self.older[1], None, self.base_run + 1
         now = self.now_ms()
         self.polls += 5
-        if self.gate:
-            self.course.step(now, self.base_run, self.run, self.passes, self.slots, self.session.rounds, self.goggles.min_lap, self.goggles.max_lap,
-                             2.5 if self.detect.mode == "auto" else 4 if self.detect.mode == "manual" and self.detect.drop >= 640 else None)
+        self.follow_course()
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
         out = {"via": "gate" if self.gate else "timer", "run": self.base_run, "link": None,
                "timer": {"boot": self.run, "race": self.session.timer_race(), "now": now,
@@ -795,7 +798,7 @@ class Handler(BaseHTTPRequestHandler):
     def hold(self, asked):
         """The base station's serveState(): a page that knows all there is waits until there is news, wait= ms at the most."""
         b, end = self.board, time.monotonic() + min(int(asked["wait"][0]), 250) / 1000
-        known = lambda: (b.advance(), b.news())[1]
+        known = lambda: (b.advance(), b.follow_course(), b.news())[2]
         with b.lock:
             now = known()
             waits = str(now) == asked.get("news", [""])[0] and b.next_id - b.first_n <= int(asked.get("since", ["0"])[0])

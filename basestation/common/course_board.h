@@ -73,6 +73,8 @@ public:
     Splits& splits() { return splits_; }
     // False: no course.
     bool tag(char out[kTag]) const;
+    // Another number when tag() is another one, or gone.
+    uint32_t news() const { return splits_.course().n ? run_ + splits_.changes() + 1 : 0; }
     // One request. JSON in out, the HTTP status back.
     int api(const char* method, const char* path, const char* form, char* out, size_t cap, size_t* len);
 
