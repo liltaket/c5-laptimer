@@ -118,8 +118,8 @@ bool Board::restore(const char* text, size_t n) {
     form[n - 2] = 0;
     Course c;
     if (read(form, &c)) return false;
-    splits_.set(c);
-    return true;
+    noRoom_ = !splits_.set(c);
+    return !noRoom_;
 }
 
 const char* Board::change(const char* form) {
@@ -127,8 +127,13 @@ const char* Board::change(const char* form) {
     if (const char* why = read(form, &c)) return why;
     char text[kText];
     write(c, text);
-    if (const char* why = keep_.save(text)) return why;
+    if (c.n && !splits_.reserve()) return "not enough memory for a course now: the laps go on without splits";
+    if (const char* why = keep_.save(text)) {
+        if (!splits_.course().n) splits_.set(Course());   // gives it back
+        return why;
+    }
     splits_.set(c);
+    noRoom_ = false;
     ++rev_;
     return nullptr;
 }
@@ -273,7 +278,7 @@ int Board::api(const char* method, const char* path, const char* form, char* out
             if (splits_.heardUpTo(i, &ms)) j.add(",\"heard\":%lu}", (unsigned long)ms);
             else j.add("%s", ",\"heard\":null}");
         }
-        j.add("%s", "]}");
+        j.add("%s}", noRoom_ ? "],\"no_room\":true" : "]");
         *len = j.n;
         return j.full ? 500 : 200;
     }

@@ -138,7 +138,7 @@ const char* boardAgainst(const char* info) {
     return canFollow(info) ? nullptr : "the receiver board's firmware is too old to follow a handset: flash it first";
 }
 
-size_t describe(const View& v, const Pad& pad, char* out, size_t cap) {
+size_t describe(const View& v, const Pad* pad, char* out, size_t cap) {
     Out o{out, cap};
     o.add("{\"on\":%s,\"controller\":%s,\"restarting\":%s,\"refused\":", v.on ? "true" : "false",
           v.controller ? "true" : "false", v.restarting ? "true" : "false");
@@ -154,8 +154,8 @@ size_t describe(const View& v, const Pad& pad, char* out, size_t cap) {
     const elrs::Rate* rate = elrs::rateNumbered(v.choice.rate);
     o.add(",\"pilot\":\"%s\",\"rate\":\"%s\",\"state\":\"%s\",\"text\":\"%s\",\"came_back\":%u,\"usb\":%s,", v.choice.pilot,
           rate ? rate->name : "", said.state, said.text, v.back, v.usb ? "true" : "false");
-    o.add("\"resting\":%s,\"channels\":[", pad.resting() ? "true" : "false");
-    for (unsigned i = 0; i < elrs::kControls; ++i) o.add("%s%u", i ? "," : "", pad.channels()[i]);
+    o.add("\"resting\":%s,\"channels\":[", pad->resting() ? "true" : "false");
+    for (unsigned i = 0; i < elrs::kControls; ++i) o.add("%s%u", i ? "," : "", pad->channels()[i]);
     o.add("],\"first_us\":");
     if (v.firstUs) o.add("%lu,", (unsigned long)v.firstUs);
     else o.add("null,");
@@ -182,9 +182,9 @@ size_t describe(const View& v, const Pad& pad, char* out, size_t cap) {
     } else {
         o.add("\"by_rate\":null,");
     }
-    const Times& t = pad.times();
-    o.add("\"packets\":%lu,\"reports\":%lu,\"replaced\":%lu,\"delay_us\":{", (unsigned long)pad.packets(),
-          (unsigned long)t.total.count(), (unsigned long)pad.replaced());
+    const Times& t = pad->times();
+    o.add("\"packets\":%lu,\"reports\":%lu,\"replaced\":%lu,\"delay_us\":{", (unsigned long)pad->packets(),
+          (unsigned long)t.total.count(), (unsigned long)pad->replaced());
     o.delays("held", t.held);
     o.add(",");
     o.delays("wire", t.wire);

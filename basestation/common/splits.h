@@ -22,13 +22,14 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 namespace course {
 
 constexpr unsigned kTimers = 5;      // on a course, the lap timer too
 constexpr unsigned kSeats = 8;
 constexpr unsigned kPasses = 256;    // of all timers; what falls out leaves its laps as they are
-constexpr unsigned kLaps = 160;
+constexpr unsigned kLaps = 160;      // with the passes 11.6 kB, taken only while there is a course
 constexpr size_t kName = 20;
 constexpr uint32_t kLongest = 50000;   // decimetres
 
@@ -46,7 +47,7 @@ struct Course {
 
 struct Pass {
     uint32_t timer = 0;   // as in the course
-    uint32_t id = 0;      // its own for each; the same again replaces it
+    uint16_t id = 0;      // its own for each; the same again replaces it
     uint32_t ms = 0;
     uint16_t offCm = 0;   // how far from the timer the drone may have been then, in 95 of 100; 0: not known,
                           // also when the two clocks are not known to 5 ms
@@ -93,29 +94,49 @@ struct Leg {
 struct Lap {
     uint32_t n = 0;            // of its last change
     uint32_t startMs = 0, endMs = 0;
-    uint32_t from = 0, to = 0;   // the lap timer's pass ids
     uint32_t atMs[kTimers - 1] = {};   // where at[] is Ok
+    uint16_t from = 0, to = 0;   // the lap timer's pass ids
     uint16_t offCm[kTimers + 1] = {};  // of the start, each other timer and the end
     uint16_t mhz = 0;
     Why at[kTimers - 1] = {};
-    uint8_t seat = 0;
-    bool signal = false;       // from the start signal: no pass from
-    bool open = false;         // being flown: no end, no pass to
-    bool settled = false;      // every timer has told all of it
-    bool gone = false;         // was no lap after all
+    uint8_t seat : 3;
+    bool signal : 1;           // from the start signal: no pass from
+    bool open : 1;             // being flown: no end, no pass to
+    bool settled : 1;          // every timer has told all of it
+    bool gone : 1;             // was no lap after all
+    bool seen : 1;             // Splits::work()'s
+    Lap() : seat(0), signal(false), open(false), settled(false), gone(false), seen(false) {}
 };
+static_assert(sizeof(Lap) == 52 && kSeats == 8, "kLaps of them are held");
 
 struct Best {
     bool have = false, haveSpeed = false;
     uint32_t ms = 0, msStart = 0, cmps = 0, cmpsStart = 0;   // of the laps that start so
 };
 
+// Where a course's passes and laps are held: taken when there is a course, and
+// given back when there is none. take(): null if there is no room.
+class Memory {
+public:
+    virtual ~Memory() = default;
+    virtual void* take(size_t n) { return malloc(n); }
+    virtual void give(void* p) { free(p); }
+};
+
 class Splits {
 public:
-    explicit Splits(const Rules& rules) : rules_(rules) {}
+    Splits(const Rules& rules, Memory& memory) : rules_(rules), memory_(memory) {}
+    ~Splits() { release(); }
+    Splits(const Splits&) = delete;
+    Splits& operator=(const Splits&) = delete;
 
     const Course& course() const { return course_; }
-    void set(const Course& c);   // valid. fresh() too if the timers or their order are others
+    // A valid one. fresh() too if the timers or their order are others. False:
+    // no memory for it, and the one before stays.
+    bool set(const Course& c);
+    // The memory for a course, before there is one: a set() after it takes it,
+    // or gives it back.
+    bool reserve();
     // The lap timer has started again, or its passes come anew: all is
     // forgotten. Another number of starts(): every timer's passes are wanted
     // from the beginning.
@@ -139,24 +160,36 @@ public:
     uint32_t tooLate() const { return tooLate_; }   // passes from before all that is held
 
 private:
+    struct Held {   // a Pass
+        uint32_t ms;
+        uint16_t id, offCm, mhz;
+        uint8_t place, seat;   // place: its timer's on the course
+    };
     struct Chain {   // a seat's last pass that counted
         bool on = false;
         uint32_t part = 0;
-        Pass last;
+        Held last = {};
+    };
+    struct All {
+        Held passes[kPasses];     // by time
+        Chain before[kSeats];     // as far as the passes that have fallen out go
+        Lap laps[kLaps];
     };
     enum class Makes : uint8_t { Nothing, Lap, SignalLap };
-    static Makes step(Chain& c, const Pass& p, const Rules::Part& part);
+    static Makes step(Chain& c, const Held& p, const Rules::Part& part);
+    void release();
+    bool out(const Held& p) const;
     int placeOf(uint32_t timer) const;
     void seat(unsigned s);
-    void lap(const Pass* from, uint32_t startMs, const Pass* to, unsigned seat, uint16_t mhz);
-    void keep(const Lap& lap);
+    void lap(const Held* from, uint32_t startMs, const Held* to, unsigned seat, uint16_t mhz);
+    void keep(Lap& lap);
     void dropOldest();
 
     const Rules& rules_;
+    Memory& memory_;
     Course course_;
-    Pass passes_[kPasses];     // by time
-    unsigned held_ = 0;
-    Chain before_[kSeats];     // as far as the passes that have fallen out go
+    All* all_ = nullptr;       // while there is a course
+    unsigned held_ = 0;        // passes
     bool haveFloor_ = false;
     uint32_t floorMs_ = 0;     // of the last one that did: laps from there or earlier stay as they are, if they are over
     bool heard_[kTimers] = {};
@@ -164,9 +197,7 @@ private:
     bool haveLatest_ = false;
     uint32_t latestMs_ = 0;    // the lap timer's clock got at least this far
     bool due_ = false;
-    Lap laps_[kLaps];
-    bool seen_[kLaps] = {};
-    unsigned count_ = 0;
+    unsigned count_ = 0;       // laps
     uint32_t n_ = 0;
     uint32_t starts_ = 0;
     uint32_t tooLate_ = 0;

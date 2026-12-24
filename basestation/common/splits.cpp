@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include <new>
+
 namespace course {
 
 namespace {
@@ -48,16 +50,32 @@ bool Course::sameTimers(const Course& o) const {
     return true;
 }
 
-void Splits::set(const Course& c) {
+bool Splits::set(const Course& c) {
+    if (c.n && !reserve()) return false;
     if (!course_.sameTimers(c)) fresh();
     course_ = c;
     ++n_;
+    if (!c.n) release();
+    return true;
+}
+
+bool Splits::reserve() {
+    if (all_) return true;
+    void* p = memory_.take(sizeof(All));
+    if (p) all_ = new (p) All;
+    return p;
+}
+
+void Splits::release() {
+    if (all_) memory_.give(all_);
+    all_ = nullptr;
 }
 
 void Splits::fresh() {
     ++starts_;
     held_ = count_ = 0;
-    for (Chain& c : before_) c = Chain();
+    if (all_)
+        for (Chain& c : all_->before) c = Chain();
     memset(heard_, 0, sizeof heard_);
     haveFloor_ = haveLatest_ = due_ = false;
 }
@@ -71,10 +89,12 @@ int Splits::placeOf(uint32_t timer) const {
 void Splits::passed(const Pass& p) {
     const int place = placeOf(p.timer);
     if (place < 0 || p.seat >= kSeats) return;
+    Held* const passes = all_->passes;
     for (unsigned i = 0; i < held_; ++i) {
-        if (passes_[i].timer != p.timer || passes_[i].id != p.id) continue;
-        if (passes_[i].ms == p.ms && passes_[i].mhz == p.mhz && passes_[i].seat == p.seat && passes_[i].offCm == p.offCm) return;
-        memmove(passes_ + i, passes_ + i + 1, (--held_ - i) * sizeof *passes_);
+        const Held& h = passes[i];
+        if (h.place != place || h.id != p.id) continue;
+        if (h.ms == p.ms && h.mhz == p.mhz && h.seat == p.seat && h.offCm == p.offCm) return;
+        memmove(passes + i, passes + i + 1, (--held_ - i) * sizeof *passes);
         break;
     }
     if (haveFloor_ && !before(floorMs_, p.ms)) {
@@ -89,20 +109,28 @@ void Splits::passed(const Pass& p) {
         }
     }
     unsigned at = held_;
-    while (at && before(p.ms, passes_[at - 1].ms)) --at;
-    memmove(passes_ + at + 1, passes_ + at, (held_ - at) * sizeof *passes_);
-    passes_[at] = p;
+    while (at && before(p.ms, passes[at - 1].ms)) --at;
+    memmove(passes + at + 1, passes + at, (held_ - at) * sizeof *passes);
+    passes[at] = {p.ms, p.id, p.offCm, p.mhz, (uint8_t)place, p.seat};
     ++held_;
     if (!place && (!haveLatest_ || before(latestMs_, p.ms))) haveLatest_ = true, latestMs_ = p.ms;
     due_ = true;
 }
 
+bool Splits::out(const Held& h) const {
+    Pass p;
+    p.timer = course_.timers[h.place].id;
+    p.id = h.id, p.ms = h.ms, p.offCm = h.offCm, p.mhz = h.mhz, p.seat = h.seat;
+    return rules_.out(p);
+}
+
 void Splits::dropOldest() {
-    const Pass p = passes_[0];
-    if (!placeOf(p.timer) && !rules_.out(p)) step(before_[p.seat], p, rules_.at(p.ms));
+    Held* const passes = all_->passes;
+    const Held p = passes[0];
+    if (!p.place && !out(p)) step(all_->before[p.seat], p, rules_.at(p.ms));
     haveFloor_ = true;
     floorMs_ = p.ms;
-    memmove(passes_, passes_ + 1, --held_ * sizeof *passes_);
+    memmove(passes, passes + 1, --held_ * sizeof *passes);
 }
 
 void Splits::heard(uint32_t timer, uint32_t ms) {
@@ -114,19 +142,19 @@ void Splits::heard(uint32_t timer, uint32_t ms) {
             const Rules::Part now = rules_.at(ms);
             due_ |= haveLatest_ && now.no != rules_.at(latestMs_).no;
             for (unsigned i = 0; i < count_ && !due_; ++i)
-                due_ = laps_[i].open && !laps_[i].gone && now.maxLapMs && ms - laps_[i].startMs > now.maxLapMs;
+                due_ = all_->laps[i].open && !all_->laps[i].gone && now.maxLapMs && ms - all_->laps[i].startMs > now.maxLapMs;
             haveLatest_ = true, latestMs_ = ms;
         }
     } else {
         for (unsigned i = 0; i < count_ && !due_; ++i)
-            due_ = !laps_[i].open && !laps_[i].gone && !before(ms, laps_[i].endMs) && (!heard_[place] || before(heardMs_[place], laps_[i].endMs));
+            due_ = !all_->laps[i].open && !all_->laps[i].gone && !before(ms, all_->laps[i].endMs) && (!heard_[place] || before(heardMs_[place], all_->laps[i].endMs));
     }
     heard_[place] = true;
     heardMs_[place] = ms;
 }
 
 // The page's: flown() in practice, roundView() in a round (web/index.html).
-Splits::Makes Splits::step(Chain& c, const Pass& p, const Rules::Part& part) {
+Splits::Makes Splits::step(Chain& c, const Held& p, const Rules::Part& part) {
     const bool first = !c.on || c.part != part.no;
     Makes makes = Makes::Nothing;
     if (first) {
@@ -150,23 +178,23 @@ void Splits::work() {
     if (!due_) return;
     due_ = false;
     if (!course_.n) return;
-    memset(seen_, 0, sizeof seen_);
+    for (unsigned i = 0; i < count_; ++i) all_->laps[i].seen = false;
     for (unsigned s = 0; s < kSeats; ++s) seat(s);
     for (unsigned i = 0; i < count_; ++i) {
-        Lap& l = laps_[i];
+        Lap& l = all_->laps[i];
         // One that is still open would be so for ever: nothing ends it any more.
-        if (seen_[i] || l.gone || (!l.open && haveFloor_ && !before(floorMs_, l.startMs))) continue;
+        if (l.seen || l.gone || (!l.open && haveFloor_ && !before(floorMs_, l.startMs))) continue;
         l.gone = true;
         l.n = ++n_;
     }
 }
 
 void Splits::seat(unsigned s) {
-    Chain c = before_[s];
+    Chain c = all_->before[s];
     for (unsigned i = 0; i < held_; ++i) {
-        const Pass& p = passes_[i];
-        if (p.seat != s || placeOf(p.timer) || rules_.out(p)) continue;
-        const Pass from = c.last;
+        const Held& p = all_->passes[i];
+        if (p.seat != s || p.place || out(p)) continue;
+        const Held from = c.last;
         const Rules::Part part = rules_.at(p.ms);
         switch (step(c, p, part)) {
         case Makes::Lap: lap(&from, from.ms, &p, s, from.mhz ? p.mhz : 0); break;
@@ -180,7 +208,7 @@ void Splits::seat(unsigned s) {
     lap(&c.last, c.last.ms, nullptr, s, c.last.mhz);
 }
 
-void Splits::lap(const Pass* from, uint32_t startMs, const Pass* to, unsigned seat, uint16_t mhz) {
+void Splits::lap(const Held* from, uint32_t startMs, const Held* to, unsigned seat, uint16_t mhz) {
     if (haveFloor_ && !before(floorMs_, startMs)) return;   // some of it has fallen out
     Lap l;
     l.seat = (uint8_t)seat;
@@ -198,8 +226,8 @@ void Splits::lap(const Pass* from, uint32_t startMs, const Pass* to, unsigned se
         at = !mhz ? Why::Unknown : all ? Why::None : to ? Why::Waiting : Why::Flying;
         bool anybody = false;
         for (unsigned i = 0; mhz && i < held_; ++i) {
-            const Pass& p = passes_[i];
-            if (p.timer != course_.timers[t].id || (p.mhz && p.mhz != mhz) || !before(startMs, p.ms) || (to && !before(p.ms, to->ms))) continue;
+            const Held& p = all_->passes[i];
+            if (p.place != t || (p.mhz && p.mhz != mhz) || !before(startMs, p.ms) || (to && !before(p.ms, to->ms))) continue;
             if (!p.mhz) {
                 anybody = true;
                 continue;
@@ -218,9 +246,11 @@ void Splits::lap(const Pass* from, uint32_t startMs, const Pass* to, unsigned se
     keep(l);
 }
 
-void Splits::keep(const Lap& l) {
+void Splits::keep(Lap& l) {
+    Lap* const laps = all_->laps;
+    l.seen = true;
     unsigned at = 0;
-    while (at < count_ && (laps_[at].seat != l.seat || laps_[at].startMs != l.startMs)) ++at;
+    while (at < count_ && (laps[at].seat != l.seat || laps[at].startMs != l.startMs)) ++at;
     if (at == count_) {
         if (count_ < kLaps) {
             ++count_;
@@ -228,22 +258,23 @@ void Splits::keep(const Lap& l) {
             // Never one that is being flown: nobody would hear how it ended.
             at = kLaps;
             for (unsigned i = 0; i < kLaps; ++i)
-                if ((!laps_[i].open || laps_[i].gone) && (at == kLaps || before(laps_[i].startMs, laps_[at].startMs))) at = i;
-            if (!l.open && before(l.startMs, laps_[at].startMs)) return;
+                if ((!laps[i].open || laps[i].gone) && (at == kLaps || before(laps[i].startMs, laps[at].startMs))) at = i;
+            if (!l.open && before(l.startMs, laps[at].startMs)) return;
         }
-        laps_[at] = l;
-        laps_[at].n = ++n_;
-    } else if (!same(laps_[at], l)) {
-        laps_[at] = l;
-        laps_[at].n = ++n_;
+        laps[at] = l;
+        laps[at].n = ++n_;
+    } else if (!same(laps[at], l)) {
+        laps[at] = l;
+        laps[at].n = ++n_;
+    } else {
+        laps[at].seen = true;
     }
-    seen_[at] = true;
 }
 
 const Lap* Splits::after(uint32_t n) const {
     const Lap* next = nullptr;
     for (unsigned i = 0; i < count_; ++i)
-        if (laps_[i].n > n && (!next || laps_[i].n < next->n)) next = &laps_[i];
+        if (all_->laps[i].n > n && (!next || all_->laps[i].n < next->n)) next = &all_->laps[i];
     return next;
 }
 
@@ -294,7 +325,7 @@ Best Splits::best(unsigned stretch, bool (*mine)(void* me, const Lap& lap), void
     for (;;) {
         bool any = false;
         for (unsigned i = 0; i < count_; ++i) {
-            const Lap& l = laps_[i];
+            const Lap& l = all_->laps[i];
             if (l.gone || !l.settled || !mine(me, l)) continue;
             const Leg g = leg(l, stretch);
             if (g.why != Why::Ok || !g.sure) continue;

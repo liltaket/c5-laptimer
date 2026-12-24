@@ -9,7 +9,8 @@
 //        /api/pair, null for a lap timer without a pair. m: metres to the
 //        next one, the last one's to the lap timer; null: not known. heard:
 //        all it saw before this moment has come, on the lap timer's clock, or
-//        null. No course: no timers.
+//        null. No course: no timers. "no_room":true too: one is stored, and
+//        there was no memory for it when the base station started.
 //   POST /api/course n=0-5&id0=&name0=&m0=&id1=... all of it, n=0 for none.
 //        Metres 1 to 5000, one decimal at most.
 //   GET  /api/splits?since=N
@@ -54,19 +55,21 @@ uint16_t offCm(const detect::Common& how, uint16_t peak, uint16_t threshold);
 
 class Board : private Rules {
 public:
-    // Stores the course, as one text of JSON: null, or why not.
-    class Keep {
+    // Stores the course, as one text of JSON: null, or why not. And has the
+    // memory for its passes and laps.
+    class Keep : public Memory {
     public:
-        virtual ~Keep() = default;
         virtual const char* save(const char* text) = 0;   // "": there is none
     };
-    explicit Board(Keep& keep) : splits_(*this), keep_(keep) {}
+    explicit Board(Keep& keep) : splits_(*this, keep), keep_(keep) {}
 
-    // What save() was given; false, and no course, if it is not that.
+    // What save() was given; false, and no course, if it is not that or there
+    // is no memory for it, which GET /api/course says then.
     bool restore(const char* text, size_t n);
     // The lap timer's new passes, and what a lap is outside a round. timer: its
     // pair's id, 0 without one.
     void follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, uint32_t maxLapMs, uint32_t nowMs);
+    bool noRoom() const { return noRoom_; }
     Splits& splits() { return splits_; }
     // False: no course.
     bool tag(char out[kTag]) const;
@@ -85,6 +88,7 @@ private:
     Splits splits_;
     Keep& keep_;
     uint32_t rev_ = 1;
+    bool noRoom_ = false;    // restore() found no memory for the course that is stored
     const base::Link* link_ = nullptr;   // from the first follow()
     uint32_t minLapMs_ = 0, maxLapMs_ = 0;
     uint32_t run_ = 0, next_ = 1, starts_ = 0, timer_ = 0;

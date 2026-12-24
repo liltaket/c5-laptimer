@@ -28,7 +28,8 @@ sim::Start howStarted(sim::Choice* c);
 void keep(const sim::Choice& c);
 void forget();
 void steady();   // it has been on for sim::kSteadyMs
-// From setup(), when the controller is there. False: no memory.
+// From setup(). False: the controller is wanted but there is no memory for it
+// or its task, so the mode cannot be turned on. All it takes is taken then.
 bool begin();
 
 // The mode. pressedUs: when it was asked for (esp_timer_get_time()).
@@ -41,8 +42,9 @@ void stop(const modem::Radio& radio);
 // Follows this pilot from now on; the same one again starts the counts again.
 void follow(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs);
 void resetNumbers();
-// The view's part of it, and a copy of the controller.
-void look(sim::View* v, sim::Pad* pad);
+// The view's part of it, and the controller as it was then, until the next
+// call. Only when controller().
+const sim::Pad& look(sim::View* v);
 
 // Restarts, and then into the mode.
 [[noreturn]] void restartInto(const sim::Choice& c);

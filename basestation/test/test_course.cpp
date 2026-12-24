@@ -22,6 +22,10 @@ struct Store : Board::Keep {
     std::string text;
     const char* why = nullptr;
     int saves = 0;
+    int held = 0;
+    bool full = false;
+    void* take(size_t n) override { return full ? nullptr : (++held, malloc(n)); }
+    void give(void* p) override { --held, free(p); }
     const char* save(const char* t) override {
         if (why) return why;
         ++saves, text = t;
@@ -124,6 +128,50 @@ static void theCourse() {
     SAME(b.tag(), "");
     b.course("n=2&id1=55AA0102");   // a lap timer without a pair
     CHECK(b.api("GET", "/api/course", "").find("{\"id\":null,\"name\":\"\",\"m\":null") != std::string::npos);
+}
+
+// No memory for a course: it says so, and all else goes on.
+static void noMemory() {
+    Base b;
+    b.run(3000);
+    CHECK(!b.store.held);
+    const char* const two = "n=2&id0=1A2B3C4D&id1=55AA0102";
+    const std::string none = "{\"ok\":true,\"rev\":1,\"max\":5,\"timers\":[]}";
+    b.store.full = true;
+    SAME(b.course(two, 400), "{\"ok\":false,\"error\":\"not enough memory for a course now: the laps go on without splits\"}");
+    CHECK(!b.store.saves && b.tag().empty());
+    SAME(b.api("GET", "/api/course", ""), none);
+    b.pass();
+    b.run(5000);
+    CHECK(b.a.link.passCount() == 1 && b.splits().find("\"laps\":[]") == 0);
+    // What could not be stored takes none either, and keeps the one before.
+    b.store.full = false;
+    b.store.why = "no room";
+    b.course(two, 400);
+    CHECK(!b.store.held && b.tag().empty());
+    b.store.why = nullptr;
+    b.course(two);
+    CHECK(b.store.held == 1 && !b.tag().empty());
+    b.store.why = "no room";
+    b.course("n=0", 400);
+    CHECK(b.store.held == 1 && !b.tag().empty());
+    b.store.why = nullptr;
+    b.course("n=0");
+    CHECK(!b.store.held && b.tag().empty());
+
+    // None at a start: it is still stored, and said not to be in use.
+    b.course(two);
+    Base c;
+    c.store.full = true;
+    CHECK(!c.b->restore(b.store.text.data(), b.store.text.size()) && c.b->noRoom());
+    SAME(c.api("GET", "/api/course", ""), "{\"ok\":true,\"rev\":1,\"max\":5,\"timers\":[],\"no_room\":true}");
+    c.course(two, 400);
+    // The page knows it by this: no tag, and the stored one left alone until n=0.
+    CHECK(c.b->noRoom() && c.tag().empty() && !c.store.saves);
+    c.store.full = false;
+    c.course("n=0");
+    CHECK(c.store.saves == 1 && c.store.text.empty());
+    SAME(c.api("GET", "/api/course", ""), "{\"ok\":true,\"rev\":2,\"max\":5,\"timers\":[]}");
 }
 
 static void practice() {
@@ -460,6 +508,7 @@ static void large() {
 
 int main() {
     theCourse();
+    noMemory();
     practice();
     howFarOff();
     rounds();

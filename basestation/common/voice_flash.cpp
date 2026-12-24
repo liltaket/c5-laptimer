@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <new>
+
 namespace voiceFlash {
 namespace {
 
@@ -190,6 +192,7 @@ bool Store::writeBegin(Slot slot, const char* rawContentType, uint32_t declaredS
                        const char** why) {
     const SlotSpec* sp = slotSpec(slot);
     writing_ = false;
+    buf_.reset();
     failed_ = false;
     dirtyData_ = false;
     written_ = 0;
@@ -214,6 +217,8 @@ bool Store::writeBegin(Slot slot, const char* rawContentType, uint32_t declaredS
         copyType(writeType_, sp->defaultType);
     }
 
+    buf_.reset(new (std::nothrow) uint8_t[kSector]);
+    if (!buf_) return refuse(503, "not enough memory now: try again", httpStatus, why);
     writeSlot_ = slot;
     writing_ = true;
     return true;
@@ -227,7 +232,7 @@ bool Store::flushSector() {
     if (sectorOffset < kRegionStart || sectorOffset + kSector > backend_->partitionSize()) return false;
     dirtyData_ = true;
     if (!backend_->eraseSector(sectorOffset)) return false;
-    if (!backend_->write(sectorOffset, buf_, bufLen_)) return false;
+    if (!backend_->write(sectorOffset, buf_.get(), bufLen_)) return false;
     flushed_ += kSector;
     bufLen_ = 0;
     return true;
@@ -257,7 +262,7 @@ bool Store::write(const uint8_t* data, size_t n, int* httpStatus, const char** w
     while (pos < n) {
         size_t take = kSector - bufLen_;
         if (take > n - pos) take = n - pos;
-        memcpy(buf_ + bufLen_, data + pos, take);
+        memcpy(buf_.get() + bufLen_, data + pos, take);
         bufLen_ += take;
         pos += take;
         if (bufLen_ == kSector && !flushSector()) {
@@ -290,6 +295,12 @@ void Store::dropOverwritten() {
 }
 
 bool Store::writeFinish(uint32_t* outBytes, int* httpStatus, const char** why) {
+    const bool ok = finish(outBytes, httpStatus, why);
+    buf_.reset();
+    return ok;
+}
+
+bool Store::finish(uint32_t* outBytes, int* httpStatus, const char** why) {
     if (!writing_) {
         return refuse(400, "upload not started", httpStatus, why);
     }
@@ -327,6 +338,7 @@ void Store::writeAbort() {
     writing_ = false;
     failed_ = false;
     bufLen_ = 0;
+    buf_.reset();
     dropOverwritten();
 }
 
