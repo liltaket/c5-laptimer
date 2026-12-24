@@ -288,7 +288,15 @@ void trouble() {
 
 }  // namespace
 
+// All zero before begin(), so that its 12 kB are cleared at start and not kept in the image.
+static Kept untouched;
+static void takesNoFlash() {
+    static const uint8_t none[sizeof untouched] = {};
+    CHECK(!memcmp(&untouched, none, sizeof none));
+}
+
 int main() {
+    takesNoFlash();
     requests();
     room();
     ownCode();
