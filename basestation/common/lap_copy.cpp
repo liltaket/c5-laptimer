@@ -137,13 +137,14 @@ bool LapCopy::putFrom(uint16_t area, Place first, uint32_t above, bool end) {
 }
 
 LapCopy::Next LapCopy::add(const gate::SavedPage& p) {
+    constexpr Next kFailed = {false, 0, true};
     if (!works() || (!p.count && !p.before)) return {};   // it has none
     if (store_.room() < p.count + 3u) return {true, p.before};   // and a From or two
     Area* a = areaOf(p.area, true);
     if (!a) return {};
     if (!p.count) {
         if (p.before && below(p.before) > a->cleared) {
-            if (!putFrom(p.area, p.before, 0, true)) return {};
+            if (!putFrom(p.area, p.before, 0, true)) return kFailed;
             cover(p.area, 0, below(p.before), 0, 0);
         }
         return {};
@@ -155,24 +156,24 @@ LapCopy::Next LapCopy::add(const gate::SavedPage& p) {
     const bool gap = above && laps::after(p.first) < p.before && p.first > a->cleared;
     if (n || gap) {
         if (rowArea_ != p.area || rowNext_ != at || gap || store_.blockNext()) {
-            if (!putFrom(p.area, at, above, false)) return {};
+            if (!putFrom(p.area, at, above, false)) return kFailed;
             if (gap) cover(p.area, laps::after(at), below(p.before), 0, 0);
         }
         for (unsigned k = 0; k < n; ++k, at = below(at)) {
-            if (store_.blockNext() && !putFrom(p.area, at, 0, false)) return {};
+            if (store_.blockNext() && !putFrom(p.area, at, 0, false)) return kFailed;
             const uint32_t failures = store_.failures();
-            if (!put(p.records[k])) return {};
+            if (!put(p.records[k])) return kFailed;
             if (failures != store_.failures()) {   // it went further on, in another block maybe
                 rowNext_ = 0;
                 failed_ = true;
-                return {};
+                return kFailed;
             }
             rowArea_ = p.area;
             rowNext_ = below(at);
             cover(p.area, at, at, p.records[k].kind == Kind::Pass, 1);
             if (p.records[k].kind == Kind::Cleared && p.records[k].ms > a->cleared) {
                 a->cleared = p.records[k].ms;
-                if (!index()) return {};
+                if (!index()) return kFailed;
                 a = areaOf(p.area, true);
                 rowArea_ = p.area, rowNext_ = below(at);
             }

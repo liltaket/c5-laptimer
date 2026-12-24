@@ -407,6 +407,7 @@ private:
     bool olderDue(uint32_t nowMs) const;
     bool savedDue(uint32_t nowMs) const;
     void storeSaved(const gate::Reply& r, uint32_t nowMs);
+    bool sendClear(laps::Place to, uint32_t nowMs);
     void followTime(uint32_t nowMs);
     bool modesDue(uint32_t nowMs) const;
     void storeModes(const gate::Reply& r, uint32_t nowMs);
@@ -567,12 +568,12 @@ private:
     LapCopy* copy_ = nullptr;
     bool givesSaved_ = false;    // the timer has them, and this base station may
     uint8_t savedAt_ = 0;        // as the last status said
-    bool savedRead_ = false;     // read down from savedFor_, as far as they are wanted
-    uint8_t savedFor_ = 0;
+    bool savedNew_ = false;      // there are newer ones, or may be, than when the last reading began
+    bool savedRead_ = false;     // read down from the newest, as far as they are wanted
     laps::Place savedAsk_ = 0;   // what comes before this place is asked for next
     uint32_t savedMs_ = 0;       // when it last answered so
     uint16_t savedArea_ = 0;     // 0: this timer has not said
-    bool savedClearing_ = false, savedMissing_ = false;   // as it said last
+    bool savedClearing_ = false, savedMissing_ = false;   // as it said last; missing also: not all could be stored here
     bool knowsTime_ = false;     // the timer does, by its last status
     laps::Record told_;          // the time it was told, for the date of its laps; Kind::None: not yet
     // The timer's power modes, read after the laps and as they are.
@@ -581,7 +582,7 @@ private:
         bool gives = false;       // the timer has them, and this base station may
         bool read = false;        // down from the newest, as far as they are wanted
         bool changed = false;     // the status says that there is a new one
-        bool missing = false;     // on the timer, as it said last
+        bool missing = false;     // on the timer, as it said last, or not stored here
         laps::Place ask = 0;      // what comes before this place is asked for next
         uint32_t ms = 0;          // when it last answered
         uint16_t area = 0;        // 0: this timer has not said
