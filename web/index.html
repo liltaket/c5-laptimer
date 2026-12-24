@@ -1279,7 +1279,7 @@ const hue = seat => `--c:${COLORS[seat]};--on:${seat === 0 || seat === 6 ? "#fff
 const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return `${mhz}`; };
 const DEFAULTS = {minLap: 4000, maxLap: 60000,
                   race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0, stops: []},
-                  profiles: [], seated: Array(8).fill(""), clipSeats: null, flew: null,   // see pilots, channels and heats
+                  profiles: [], seated: Array(8).fill(""), clipAt: Array(8).fill(""), flew: null,   // see pilots, channels and heats
                   heats: null, heatNext: 0, heatsSet: false, benched: [], raceUse: null, raced: false,
                   callouts: {on: true, name: true, time: true, diff: false, best: true, speed: true, voice: "", rate: 1, chime: true, dsp: false},
                   mph: false,   // speeds are told in mph
@@ -1328,7 +1328,7 @@ function savePrefs() {
 // dongle tells the tag of its list, and another one than the last means that somebody wrote. An older dongle, and the
 // timer's own page, have none: then prefs is this browser's alone, as it also is until a dongle is met (no prefs.store).
 const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "speed", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
-const isMine = k => /^(p\/|seat\/|round\/|call\/(name|time|diff|best|speed|chime)$|(flew|heats|next|session|raced|lap|race|sim|expert|mph)$)/.test(k);
+const isMine = k => /^(p\/|seat\/|clip\/|round\/|call\/(name|time|diff|best|speed|chime)$|(flew|heats|next|session|raced|lap|race|sim|expert|mph)$)/.test(k);
 let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key: the text as this page would write it}} as last read or written
 let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptRest = 0, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptRest: performance.now() until which that waits; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
 // Whether the list here is the one the dongle has now, or there is none. Nothing that the page does by itself is worked out
@@ -1345,6 +1345,7 @@ function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too
   const D = DEFAULTS, set = (k, x, was) => { if (!alike(x, was)) put(k, x); };
   for (const {id, ...p} of prefs.profiles) put(`p/${id}`, p);   // with what a newer page keeps in it
   prefs.seated.forEach((id, i) => { if (id) put(`seat/${i}`, id); });
+  prefs.clipAt.forEach((x, i) => { if (x) put(`clip/${i}`, x); });
   if (prefs.flew) { const f = {...prefs.flew}; while (JSON.stringify(f).length > KEPT_ITEM - 100) f.log = f.log.slice(5); put("flew", f); }
   if (prefs.heatsSet || prefs.raceUse) put("heats", {h: prefs.heats, set: prefs.heatsSet, use: prefs.raceUse, out: prefs.benched});
   set("next", prefs.heatNext, 0); set("session", {...prefs.session, ...(prefs.session.out && {out: packOut(prefs.session.out)})}, D.session); set("raced", !!prefs.raced, false);
@@ -1365,7 +1366,7 @@ function takeItems(I) {   // {key: text}: what is not there is as on the first d
   const D = copy(DEFAULTS), get = (k, or) => { try { return I[k] === undefined ? or : JSON.parse(I[k]); } catch (e) { console.warn(e); return or; } };
   const ids = Object.keys(I).filter(k => k.startsWith("p/")).map(k => k.slice(2)), order = prefs.profiles.map(p => p.id);
   prefs.profiles = [...order.filter(id => ids.includes(id)), ...ids.filter(id => !order.includes(id))].map(id => ({id, ...get(`p/${id}`, {name: "?"})}));
-  prefs.seated = D.seated.map((_, i) => get(`seat/${i}`, "")); prefs.flew = get("flew", null);
+  prefs.seated = D.seated.map((_, i) => get(`seat/${i}`, "")); prefs.clipAt = D.clipAt.map((_, i) => get(`clip/${i}`, "")); prefs.flew = get("flew", null);
   const H = get("heats", null); prefs.heatsSet = H?.set || false; prefs.raceUse = H?.use || null; prefs.benched = H?.out || []; if (H?.h) prefs.heats = H.h;
   prefs.heatNext = get("next", 0); prefs.session = get("session", D.session); if (prefs.session.out) prefs.session = {...prefs.session, out: unpackOut(prefs.session.out)}; prefs.raced = get("raced", false); prefs.race = {...D.race, ...get("race", {})};
   ({min: prefs.minLap, max: prefs.maxLap} = get("lap", {min: D.minLap, max: D.maxLap}));
@@ -1404,11 +1405,12 @@ async function readKept() {
   meetKept(G); keptTag = G.tag; listFails = 0; listAgain = -Infinity;
   if (course?.no_room) drawCourse();   // its card asks the list whether the course is still there
 }
+const clipless = items => Object.fromEntries(Object.entries(items).filter(([k]) => !k.startsWith("clip/")));   // for another dongle: the recordings are not on it
 const ofNow = round => round.includes(`"b":${boot()},`);   // a round as it is kept: of this start of the timer
 function meetKept(G) {
   const copies = keepJson(KEPT_COPY, {}), had = copies[G.store], theirs = Object.keys(G.items).length, ours = kept?.store === G.store ? kept : had; let mine, was = {};
   if (prefs.store === G.store && ours) { was = ours; mine = itemsNow(ours.as); }
-  else if (prefs.store === undefined || prefs.store === G.store) mine = theirs ? joinByName(G) : itemsNow();   // the browser's own list, that no dongle has had: once
+  else if (prefs.store === undefined || prefs.store === G.store) mine = theirs ? joinByName(G) : clipless(itemsNow());   // the browser's own list, that no dongle has had: once
   else {   // another dongle's list was shown until now: a friend's, or this one's before it was erased
     if (copies[prefs.store]) Object.assign(copies[prefs.store], {mine: itemsNow(), at: Date.now()});
     was = had || {}; mine = had?.mine || {};
@@ -1490,7 +1492,7 @@ function putBack(yes) {
   const copies = keepJson(KEPT_COPY, {}), {mine: old, course: way} = copies[keptOffer] || {}; keptOffer = null;
   if (!yes && copies[kept.store]) { copies[kept.store].no = true; keepWrite(KEPT_COPY, JSON.stringify(copies)); }
   if (yes && way && course && !course.timers.length) sendCourse(JSON.parse(way));
-  if (yes && old) { takeItems({...old, ...itemsNow()}); keptShown(); savePrefs(); } else { syncKept(); if (view === "timing") tickPractice(true); else renderPilots(); }
+  if (yes && old) { takeItems({...clipless(old), ...itemsNow()}); keptShown(); savePrefs(); } else { syncKept(); if (view === "timing") tickPractice(true); else renderPilots(); }
 }
 
 // ---------- from the timer or the base station ----------
@@ -1790,7 +1792,7 @@ async function dropPerson(id) {   // the laps keep the name
   profile(id).gone = true; prefs.seated.forEach((x, i) => { if (x === id) sit("", i); });
   for (const x of prefs.heats) for (const s in x) if (x[s] === id) delete x[s];
   pilotOpen = null; savePrefs(); arrange(); renderPilots();
-  if (clips.has(id)) { clips.delete(id); await voiceData(id, null); }
+  const had = clips.delete(id); clipsOf(id).forEach(i => putClip(i, id)); if (had) await voiceData(id, null);
 }
 // Who is asked for first on a channel: whoever flew on it last, then the others, the latest first.
 const peopleFor = seat => { const mhz = slotsNow()[seat]?.mhz; return people().sort((a, b) => (b.mhz === mhz) - (a.mhz === mhz) || (b.at || 0) - (a.at || 0)); };
@@ -1916,7 +1918,7 @@ function takeOldPilots() {
   if (!prefs.clipSeats) names.forEach((name, i) => { if (!/^Pilot \d$/.test(name) && !profile(old[i]) && !prefs.profiles.some(p => sameName(p.name, name))) prefs.profiles.push({id: newId(), name, here: S[i].on, seat: i}); });   // older still: a typed name per channel
   prefs.profiles.forEach(p => { if (p.here) p.at = Date.now(); p.seat ??= old.indexOf(p.id) >= 0 ? old.indexOf(p.id) : null; p.here ??= p.seat != null && S[p.seat].on; });
   for (const p of prefs.profiles) { if (p.seat != null) { p.mhz = S[p.seat].mhz; if (p.here && !prefs.seated[p.seat]) prefs.seated[p.seat] = p.id; } delete p.here; delete p.seat; delete p.color; }
-  prefs.heatsSet = prefs.heats?.length > 1 || prefs.heatsByHand ? "hand" : false; prefs.clipSeats ||= prefs.seated.map(id => `?${id}`);
+  prefs.heatsSet = prefs.heats?.length > 1 || prefs.heatsByHand ? "hand" : false;
   if (prefs.owned?.boot === boot()) { let was = Array(8).fill(""); noteFlew(...prefs.owned.log.flatMap(o => { const out = (o.s || []).flatMap((id, i) => (id || "") === was[i] ? [] : [[o.at, i, id || ""]]); was = (o.s || was).map(id => id || ""); return out; })); }
   prefs.seated.forEach((id, i) => { if (id && flewLog().findLast(x => x[1] === i)?.[2] !== id) noteFlew([0, i, id]); });
   for (const k of ["names", "seatProfiles", "heatsByHand", "heatsWant", "parked", "owned", "lit", "left"]) delete prefs[k];
@@ -1934,20 +1936,14 @@ function goneHome() {
 }
 function arrange() {
   if (!st?.slots) return false;
-  const KEYS = ["heats", "heatNext", "heatsSet", "seated", "clipSeats", "profiles", "raceUse", "raced", "flew", "benched"], shot = () => JSON.stringify(KEYS.map(k => prefs[k])), was = shot();
+  const KEYS = ["heats", "heatNext", "heatsSet", "seated", "profiles", "raceUse", "raced", "flew", "benched"], shot = () => JSON.stringify(KEYS.map(k => prefs[k])), was = shot();
   if (prefs.seatProfiles || prefs.names) takeOldPilots();
-  prefs.clipSeats ||= Array(8).fill(""); const know = listRead(), one = () => [Object.fromEntries(prefs.seated.flatMap((id, i) => id && (!prefs.raceUse || prefs.raceUse.includes(i)) ? [[i, id]] : []))]; if (know) goneHome();
+  delete prefs.clipSeats; const know = listRead(), one = () => [Object.fromEntries(prefs.seated.flatMap((id, i) => id && (!prefs.raceUse || prefs.raceUse.includes(i)) ? [[i, id]] : []))]; if (know) goneHome();
   const S = session(), flownOnce = !S.local && S.rounds.some(r => r.end_ms != null); prefs.heats ||= one();   // the page's first time here, after a round
   if (!know); else if (!prefs.heatsSet && flownOnce) prefs.heatsSet = "flown"; else if (prefs.heatsSet === "flown" && !S.reading && !flownOnce && !heatsOn()) prefs.heatsSet = false;
   if (!prefs.heatsSet) { prefs.heats = one(); prefs.heatNext = 0; }
   else if (know && heatsOn() && !Object.keys(prefs.heats[prefs.heatNext] || {}).length && !busyState(S.state)) prefs.heatNext = nextHeat(prefs.heatNext);   // an emptied heat is passed over
-  // The timer keeps a recording per channel, for other phones: not where a heat has someone else fly. One that was
-  // there before is left ("?" and who should have it) until its channel changes hands.
-  slotsNow().forEach((_, i) => {
-    const id = prefs.heats.some(x => x[i] && x[i] !== prefs.seated[i]) ? "" : prefs.seated[i];
-    const has = prefs.clipSeats[i]; if (has === id || has === `?${id}`) return;
-    prefs.clipSeats[i] = id; syncSeat(i);
-  });
+  if (know) giveClips();
   if (was === shot()) return false;
   flownOf = null; savePrefs(); return true;
 }
@@ -4053,39 +4049,59 @@ const MAX_CLIP_BYTES = 16384;
 const clips = new Map(), boardClips = new Map(), writes = [];
 const clipURL = seat => `/api/voice/pilot/${seat}`;
 const localClip = ({id, name}) => clips.get(id || name && prefs.profiles.find(p => slug(p.name) === slug(name))?.id);
-// A pilot's own recording: this browser's, else the timer's for their channel. That one is nobody's while a heat has someone else fly there (arrange()).
-const clipOf = async who => localClip(who)?.buffer || (heatsOn() && !who.id || (who.id || "") !== prefs.clipSeats[who.seat] ? null : await loadSeat(who.seat));
+// A pilot's own recording: this browser's, else the dongle's. That has eight places, and its list says what lies in each,
+// prefs.clipAt: "<whose> <mark of the bytes>", without a mark when it was removed. So a place whose bytes are not what the
+// list says is nobody's, and a page that has no recording itself has no reason to take one away.
+const clipOf = async who => localClip(who)?.buffer || (clipsOf(who.id).length ? await loadPlace(clipsOf(who.id)[0]) : null);
+const clipsOf = id => id ? prefs.clipAt.flatMap((x, i) => x.split(" ")[0] === id ? [i] : []) : [];
+function clipMark(bytes) {   // length and FNV-1a: crypto.subtle is only there over https
+  let h = 2166136261; for (const b of new Uint8Array(bytes)) h = Math.imul(h ^ b, 16777619);
+  return `${bytes.byteLength.toString(36)}.${(h >>> 0).toString(36)}`;
+}
 async function loadPilot(p) {
   const bytes = await voiceData(p.id);
   if (bytes) clips.set(p.id, {bytes, buffer: await decode(bytes)});
 }
-// Prefetch one seat per poll. A first pass can share an outstanding read.
-async function readSeat(seat) {
+async function readPlace(i, mark) {
   try {
-    const r = await fetch(clipURL(seat), {signal: AbortSignal.timeout(READ_MS)});
-    if (r.status === 404 || r.status === 501) return null;
+    const r = await fetch(clipURL(i), {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
     if (!r.ok) throw Error(`Pilot clip HTTP ${r.status}`);
-    return await decode(await r.arrayBuffer());
+    const bytes = await r.arrayBuffer(); if (clipMark(bytes) !== mark) throw Error(`Recording ${i} is not the one that the dongle's list tells of`);
+    return await decode(bytes);
   } catch (e) { console.warn(e); return null; }
 }
-function loadSeat(seat) {
-  if (!boardClips.has(seat)) boardClips.set(seat, readSeat(seat));
-  return boardClips.get(seat);
+// Read once for each recording that lies there. A first pass can share an outstanding read.
+function loadPlace(i) {
+  const mark = prefs.clipAt[i].split(" ")[1]; if (!mark) return null;
+  if (boardClips.get(i)?.mark !== mark) boardClips.set(i, {mark, buffer: readPlace(i, mark)});
+  return boardClips.get(i).buffer;
 }
-function prefetchSeat() {
-  if (!st?.slots || !prefs.clipSeats) return;
-  const seat = st.slots.findIndex((s, i) => (s.on || i === 0) && !boardClips.has(i) && !clips.has(prefs.clipSeats[i]));
-  if (seat >= 0) loadSeat(seat);
+function prefetchClip() {   // one per poll, of those who fly
+  const i = prefs.clipAt.findIndex((x, i) => { const [id, mark] = x.split(" "); return mark && prefs.seated.includes(id) && !clips.has(id) && boardClips.get(i)?.mark !== mark; });
+  if (i >= 0) loadPlace(i);
 }
-function syncSeat(seat) {
-  boardClips.set(seat, null);
-  const body = clips.get(prefs.clipSeats[seat])?.bytes;
-  // Serialize writes so moving a pilot cannot leave the previous clip behind.
-  writes[seat] = Promise.resolve(writes[seat]).then(async () => {
+// Puts this browser's recording of a pilot in a place on the dongle, or takes away what is there when it has none. The list
+// is told after that. One at a time for each place.
+function putClip(i, id) {
+  const what = `${i} ${id}`; giving.add(what);
+  writes[i] = Promise.resolve(writes[i]).then(async () => {
+    const body = clips.get(id)?.bytes;
+    if (!body && !clipsOf(id).includes(i)) return void giving.delete(what);   // another page has put somebody else's there
     if (body?.byteLength > MAX_CLIP_BYTES) throw Error("Saved clip exceeds 16 KB");
-    const r = await fetch(clipURL(seat), {method: body ? "PUT" : "DELETE", body});
-    if (!r.ok && r.status !== 404 && r.status !== 501) throw Error(`Pilot clip HTTP ${r.status}`);
-  }).catch(e => { console.warn(e); toast(`Could not sync seat ${seat + 1} with the board`); });
+    const r = await fetch(clipURL(i), {method: body ? "PUT" : "DELETE", body});
+    if (r.status === 501 || body && r.status === 404) return;   // no such place
+    if (!r.ok && r.status !== 404) throw Error(`Pilot clip HTTP ${r.status}`);
+    prefs.clipAt[i] = `${id} ${body ? clipMark(body) : ""}`; giving.delete(what); savePrefs();
+    if (clips.get(id)?.bytes !== body) putClip(i, id);   // changed meanwhile
+  }).catch(e => { console.warn(e); toast(`Could not keep the recording of ${nameOf(id) || "a pilot"} on the dongle`); });
+}
+const giving = new Set();   // "<place> <whose>": on its way, or refused, which is tried again after a reload
+// Whoever flies, and has a recording here and none on the dongle, gets it there for the other pages: in the place of their
+// channel, but not where a heat has someone else fly, for it would change hands with each heat.
+function giveClips() {
+  if (!direct()) prefs.seated.forEach((id, i) => {
+    if (clips.has(id) && !clipsOf(id).length && !giving.has(`${i} ${id}`) && !prefs.heats.some(x => x[i] && x[i] !== id)) putClip(i, id);
+  });
 }
 async function changeClip(id, file) {
   if (file?.size > MAX_CLIP_BYTES) throw Error("Choose a clip of 16 KB or less");
@@ -4094,7 +4110,7 @@ async function changeClip(id, file) {
   if (!profile(id)) return;
   await voiceData(id, bytes);
   if (bytes) clips.set(id, {bytes, buffer}); else clips.delete(id);
-  prefs.clipSeats?.forEach((v, i) => { if (v === id || v === `?${id}`) { prefs.clipSeats[i] = id; syncSeat(i); } }); savePrefs();
+  giving.clear(); clipsOf(id).forEach(i => putClip(i, id));
   renderPilots();
 }
 
@@ -8058,7 +8074,7 @@ async function loop() {
       lastSlots = slots; lastVia = st?.via ?? null;
       if (view === "timing") renderTiming(); else if (view === "signal") renderSignal(); else if (!draft || !st?.slots) { renderSettings(); pollHw(); } else renderPilots();
     }
-    prefetchSeat();
+    prefetchClip();
     tendPack();
     tendAside(); tendPast();
     tendScreen();
