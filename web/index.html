@@ -1635,7 +1635,7 @@ async function refresh() {
     if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh); fault = "";
-  } catch (e) { if (heard) ownFault(e); else if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss
+  } catch (e) { if (heard) ownFault(e); else if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = true; reading = !st?.race; if (!st?.timer) joinAt = performance.now(); } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
   if (raceSent && st?.cmd?.waiting && ABOUT.race.test(st.cmd.waiting.what)) raceSent.at = performance.now();   // still tried
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
@@ -5569,8 +5569,8 @@ function otherTimer(back) {   // back: to the one that waited, and what was chan
   ++follows; if (st) st = {...st, timer: null, slots: null, detect: null, race: null, race_mode: null, link: st.link && {...st.link, up: false}};
   backAt = joinAt = performance.now(); followedAt = -Infinity; draft = slotsWas = null;
 }
-// The dongle greets the timer just chosen anew, and the one before too: not heard is no fault yet. Simulated, one of two was heard
-// after 1.5 to 7 s, and one of four within 10 s 19 times in 20.
+// The dongle greets a timer that it did not follow anew when it is chosen: not heard is no fault yet. Simulated, one of two was heard
+// after 1.5 to 7 s, and one of four within 10 s 19 times in 20. While the dongle still reads what it needs of it, the time starts over.
 const JOIN_MS = 10000; let joinAt = -Infinity;
 const joining = () => performance.now() - joinAt < JOIN_MS && !!inUse();
 const AWAY = () => joining() ? "Connecting to the timer" : "The timer cannot be reached";
