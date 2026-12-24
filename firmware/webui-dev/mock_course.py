@@ -15,6 +15,7 @@ class Course:
     def __init__(self):
         self.old = False      # /mock/course?old=1: a base station without it
         self.deaf = False     # /mock/course?deaf=1: only the lap timer is heard, as a base station that follows one timer
+        self.follow = None    # /mock/course?follow=up: it follows several and has /api/timers; down, channel, room or gone: what the second one of the course is
         self.timers, self.rev = [], 1
         self.fresh()
 
@@ -144,6 +145,21 @@ class Course:
 
     def json(self):
         return {"ok": True, "rev": self.rev, "max": MAX, "timers": [{**t, "heard": None if self.deaf and i else max(self.now - 1500, 0)} for i, t in enumerate(self.timers)]}
+
+    def followed(self, held, use):
+        """/api/timers: which of the timers it holds a base station follows."""
+        out = []
+        for t in held:
+            second = len(self.timers) > 1 and t["id"] == self.timers[1]["id"]
+            why = self.follow if second and self.follow in ("channel", "room") else None
+            if second and self.follow == "gone":
+                continue
+            row = {"id": t["id"], "name": t["name"], "use": t["id"] == use, "why": why}
+            if not why:
+                up = not (second and self.follow == "down")
+                row |= {"up": up, "boot": 2395 if up else 0, "run": 91823, "next": 57 if up else 1, "sent_to": self.now if up else None, "race": 0}
+            out.append(row)
+        return {"ok": True, "max": 4, "near": False, "timers": out}
 
     def splits(self, since):
         news = sorted((l for l in self.laps.values() if l["n"] > since), key=lambda l: l["n"])

@@ -127,6 +127,7 @@ tell apart) or quick (much faster than before):
 
     curl -X POST 'http://localhost:8081/mock/course?scene=three&case=waiting'
     curl -X POST 'http://localhost:8081/mock/course?deaf=1'   # hears only the lap timer
+    curl -X POST 'http://localhost:8081/mock/course?follow=up'   # follows several timers and tells which (/api/timers); down, channel, room or gone: the second one is not heard, and why; none: follows one
     curl -X POST 'http://localhost:8081/mock/course?old=1'
 
 Lap times in goggles (/api/goggles, base station only) are in mock_goggles.py, which only keeps
@@ -948,6 +949,9 @@ class Handler(BaseHTTPRequestHandler):
                 b.state(0)
                 since = int(parse_qs(url.query).get("since", ["0"])[0])
                 self.send(200, json.dumps(b.course.json() if path == "/api/course" else b.course.splits(since)))
+        elif path == "/api/timers" and b.gate and b.course.follow:
+            with b.lock:
+                self.send(200, json.dumps(b.course.followed(b.pair.timers, b.pair.use)))
         elif path == "/api/kept" and b.gate and not b.kept.old:
             with b.lock:
                 self.send(200, b.kept.text(), "text/plain; charset=utf-8")
@@ -1077,11 +1081,13 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(url.query)
                 code, answer = b.kept.change(q.get("store", [""])[0], self.body, q.get("read", [""])[0])
                 return self.send(code, json.dumps(answer))
-        if path == "/mock/course" and b.gate:   # ?scene=two|three|none; ?case= of the next lap; ?deaf=1|0; ?old=1|0
+        if path == "/mock/course" and b.gate:   # ?scene=two|three|none; ?case= of the next lap; ?deaf=1|0; ?follow=none|up|down|channel|room|gone; ?old=1|0
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
                 c = b.course
                 c.old, c.deaf = q.get("old", str(int(c.old))) == "1", q.get("deaf", str(int(c.deaf))) == "1"
+                if "follow" in q:
+                    c.follow = None if q["follow"] == "none" else q["follow"]
                 if q.get("case") in CASES:
                     c.next.append(q["case"])
                 if "scene" in q:
