@@ -1395,10 +1395,10 @@ async function syncKept(tag, at) {   // at: when that was asked, for a phone can
 }
 async function readKept() {
   const r = await fetch("/api/kept", {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}); if (!r.ok) throw new Error(`The dongle's list: HTTP ${r.status}`);
-  const [head, ...lines] = (await r.text()).split("\n"); listFails = 0; listAgain = -Infinity; const G = {...JSON.parse(head), items: {}};
+  const [head, ...lines] = (await r.text()).split("\n"); const G = {...JSON.parse(head), items: {}};
   for (const l of lines) { const [k, rev, v] = l.split("\t"); if (v !== undefined && isMine(k)) G.items[k] = [+rev, v]; else if (k === "course") G.course = v; }
   const seats = {}; for (const [k, [rev, v]] of Object.entries(G.items)) if (k.startsWith("seat/")) { const o = seats[v]; if (o && G.items[o][0] > rev) delete G.items[k]; else { if (o) delete G.items[o]; seats[v] = k; } }   // two pages put one pilot on two channels at once: the last one
-  meetKept(G); keptTag = G.tag;
+  meetKept(G); keptTag = G.tag; listFails = 0; listAgain = -Infinity;
 }
 const ofNow = round => round.includes(`"b":${boot()},`);   // a round as it is kept: of this start of the timer
 function meetKept(G) {
@@ -2003,7 +2003,7 @@ function gogSeats() {
   });
 }
 async function syncGog() {   // on every answer; sends only what differs
-  if (gogBusy || performance.now() < gogWait || !gog || !st?.slots || reading || behind || !online() || ties?.aside) return;
+  if (gogBusy || performance.now() < gogWait || !gog || !st?.slots || reading || behind || !online() || ties?.aside || !listRead()) return;
   const mine = gogMine(); if (!mine.length) return gogDo.clear();
   const seats = gogSeats(), now = {}, todo = [...gogDo];
   if (seats.some((id, i) => id !== "*" && (id || null) !== gog.seats[i])) now.seats = seats.join();
