@@ -2065,8 +2065,10 @@ const TESTS = {
   async "kept: a dongle erased between a read and a write is read before it is written to"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-10", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
-    await t.js(`{ window.POSTS = 0; const f = fetch; window.fetch = (u, o) => { if (/api.kept/.test(u) && o?.method === "POST") POSTS++; return f(u, o); }; f("/mock/kept?wipe=1", {method: "POST"}).then(() => addPerson("Anna")); 1; }`);
-    await until("the offer", () => t.js("!!offerSay()")); same("one try", await t.js("POSTS"), 1); same("nothing went in", /Zed|Anna/.test(await text()), false); await t.js("putBack(true)"); await until("both", async () => /Zed/.test(await text()) && /Anna/.test(await text()));
+    // The page does not hear of it: it asks nothing meanwhile.
+    await t.js("window.real = loop; loop = () => {}; 0"); await until("no question on its way", () => t.js("!refreshing"));
+    await t.js(`{ clearTimeout(loopT); window.POSTS = 0; const f = fetch; window.fetch = (u, o) => { if (/api.kept/.test(u) && o?.method === "POST") POSTS++; return f(u, o); }; f("/mock/kept?wipe=1", {method: "POST"}).then(() => addPerson("Anna")); 1; }`);
+    await until("the offer", () => t.js("!!offerSay()")); same("one try", await t.js("POSTS"), 1); await t.js("loop = real; loop(); 0"); same("nothing went in", /Zed|Anna/.test(await text()), false); await t.js("putBack(true)"); await until("both", async () => /Zed/.test(await text()) && /Anna/.test(await text()));
   },
 };
 function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }
