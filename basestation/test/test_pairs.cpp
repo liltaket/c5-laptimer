@@ -228,7 +228,7 @@ struct Set {   // a base station, as its main.cpp has it
     std::unique_ptr<base::Pairs> pairs;
     BaseStore store;
     uint32_t khz = pairing::khz(0);
-    bool cable = true, trial = false;   // over USB, and its own new firmware not kept yet
+    bool trial = false;   // its own new firmware not kept yet
     bool sim = false;   // the simulator has its receiver board: nothing here is run
     bool fast = false, sending = false;
     int answers = 0;   // of timers, to the link
@@ -333,7 +333,7 @@ struct World {
     std::string api(Set& s, const char* method, const std::string& form, int want, const char* path = "/api/pair") {
         static char out[16384];
         size_t len = 0;
-        const int status = base::Gate{*s.link, *s.updater, *s.pairs}.api(method, path, form.c_str(), s.cable, s.trial, s.sim, now, out, sizeof out, &len);
+        const int status = base::Gate{*s.link, *s.updater, *s.pairs}.api(method, path, form.c_str(), s.trial, s.sim, now, out, sizeof out, &len);
         std::string r(out, len);
         CHECK(status == want && len);
         if (status != want) printf("  %s %s: %d %s\n", method, form.c_str(), status, r.c_str());
@@ -869,27 +869,6 @@ static void keyKept() {
     }
 }
 
-// The hotspot's password is the same in every base station: over it one
-// looks, and changes nothing.
-static void cableOnly() {
-    Timer t(7);
-    World w;
-    w.timers = {&t};
-    Set& s = w.add();
-    static const char* const kAll[] = {"do=find", "do=blink&id=00000007", "do=add", "do=cancel", "do=cancel&alone=1", "do=owner&name=Bo", "do=name&name=Bo", "do=use&id=00000007",
-                                       "do=take", "do=forget", "do=forget&alone=1", "do=forget&damaged=1", "", "do=x"};
-    for (bool paired : {false, true}) {
-        if (paired) CHECK(w.pair(s, t) && w.linked(s, t, 20000));
-        CHECK(has(w.get(s), "{\"ok\":true,\"usb\":true,"));
-        s.cable = false;
-        std::string was = w.get(s);
-        CHECK(has(was, "{\"ok\":true,\"usb\":false,"));
-        for (const char* f : kAll) CHECK(has(w.api(s, "POST", f, 403), "\"plug the dongle into a computer to pair\""));
-        CHECK(w.get(s) == was && !s.pairs->active() && s.store.owner.empty());
-        s.cable = true;
-    }
-}
-
 // A search has the radio: what else needs it says so. And a timer that went
 // off in a round holds nothing up once the link is down.
 static void oneAtATime() {
@@ -1059,7 +1038,7 @@ static void setAside() {
         CHECK(has(w.get(s), kPaired) && has(w.get(s), kNone));
         CHECK(s.store.use == 0 && s.store.pair == ours && t.store.record == theirs && w.linked(s, t, 60000));
     };
-    // Not in a round, at the simulator, over the hotspot or on trial.
+    // Not in a round, at the simulator or on trial.
     t.inRound = true;
     CHECK(w.linked(s, t, 20000));
     w.run(5000);
@@ -1068,9 +1047,7 @@ static void setAside() {
     w.run(5000);
     s.sim = true;
     w.post(s, "do=aside", 503);
-    s.sim = false, s.cable = false;
-    w.post(s, "do=aside", 403);
-    s.cable = true, s.trial = true;
+    s.sim = false, s.trial = true;
     w.post(s, "do=aside", 400);
     s.trial = false;
     back();
@@ -2309,7 +2286,6 @@ int main() {
     addedWhileLent();
     storedLate();
     keyKept();
-    cableOnly();
     oneAtATime();
     besideTheSimulator();
     addedAtTheSimulatorsStart();

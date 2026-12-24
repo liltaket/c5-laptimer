@@ -20,7 +20,7 @@ constexpr uint32_t kSentMs = 40;
 
 Next next;
 TaskHandle_t task;
-SemaphoreHandle_t radioLock;   // held while sending and while the mode changes
+SemaphoreHandle_t radioLock;   // held while sending and while it is turned on or off
 SemaphoreHandle_t done;
 volatile uint32_t pollAirMs;
 volatile bool on, acknowledged;
@@ -77,6 +77,35 @@ void run(void*) {
     }
 }
 
+// Why not, or null.
+const char* start() {
+    // Fewer buffers than the libraries' own choice, as it only sends now and
+    // then; nothing of it in flash.
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    cfg.static_rx_buf_num = 4;
+    cfg.static_tx_buf_num = 0;
+    cfg.dynamic_tx_buf_num = 32;
+    cfg.tx_buf_type = 1;
+    cfg.cache_tx_buf_num = 4;
+    if (esp_wifi_init(&cfg) != ESP_OK || esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK || esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK ||
+        esp_wifi_start() != ESP_OK)
+        return "the Wi-Fi radio did not start";
+    uint8_t channel;
+    wifi_second_chan_t second;
+    if (esp_wifi_set_channel(kChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK || esp_wifi_get_channel(&channel, &second) != ESP_OK ||
+        channel != kChannel)
+        return "the Wi-Fi channel could not be set";
+    if (esp_now_init() != ESP_OK || esp_now_register_send_cb(onSent) != ESP_OK) return "ESP-NOW did not start";
+    return nullptr;
+}
+
+// Also what start() left half done: each does nothing if there is nothing.
+void stop() {
+    esp_now_deinit();
+    esp_wifi_stop();
+    esp_wifi_deinit();
+}
+
 }  // namespace
 
 void begin(Next n) {
@@ -88,28 +117,14 @@ void begin(Next n) {
         error = "no memory", task = nullptr;
 }
 
-void stop() {
-    if (!task || !on) return;
+void turn(bool wanted) {
+    static bool was = false;
+    if (!task || wanted == was) return;
+    was = wanted;
     xSemaphoreTake(radioLock, portMAX_DELAY);
-    on = false;
-    esp_now_deinit();
-    xSemaphoreGive(radioLock);
-}
-
-void start() {
-    if (!task || on) return;
-    xSemaphoreTake(radioLock, portMAX_DELAY);
-    uint8_t channel;
-    wifi_second_chan_t second;
-    if (esp_wifi_set_channel(kChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK || esp_wifi_get_channel(&channel, &second) != ESP_OK ||
-        channel != kChannel)
-        error = "the Wi-Fi channel could not be set";
-    else if (esp_now_init() != ESP_OK || esp_now_register_send_cb(onSent) != ESP_OK)
-        error = "ESP-NOW did not start";
-    else {
-        error = nullptr;
-        on = true;
-    }
+    error = wanted ? start() : nullptr;
+    on = wanted && !error;
+    if (!on) stop();
     xSemaphoreGive(radioLock);
 }
 

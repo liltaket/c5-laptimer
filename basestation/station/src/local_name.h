@@ -1,4 +1,4 @@
-// The base station as http://laptimer.local, over USB and its own Wi-Fi.
+// The base station as http://laptimer.local, over USB.
 #pragma once
 
 namespace localName {

@@ -31,6 +31,7 @@ The timer starts on PoE, charging:
 
     curl -X POST 'http://localhost:8080/mock/power?source=battery&mv=3450'
     curl -X POST 'http://localhost:8080/mock/power?battery=0'
+    curl -X POST 'http://localhost:8080/mock/power?board=test'   # a timer that never has a battery, nor a GPS
     curl -X POST 'http://localhost:8080/mock/power?mv=4208&seen=0'
     curl -X POST 'http://localhost:8080/mock/power?temp=20'
     curl -X POST 'http://localhost:8080/mock/power?temp=75'
@@ -64,6 +65,7 @@ that does not say, and cannot be restarted from here) and passes it had to drop:
     curl -X POST 'http://localhost:8081/mock/station?restart=1&reading=3000&null=1'   # for 3 s, with race: null as older ones answer
     curl -X POST 'http://localhost:8081/mock/station?restart=1&older_s=5'   # it has the newest four passes, and the older ones after 5 s
     curl -X POST 'http://localhost:8081/mock/station?version=0.1.0-alpha.4%2Bgate&id=...'   # runs that build
+    curl -X POST 'http://localhost:8081/mock/station?held=0'      # keeps no question for the state until there is news, as older ones; held=4 back
     # after its own update, seconds until its modem answers, the timer is heard, the race is read and GitHub is in reach:
     curl -X POST 'http://localhost:8081/mock/station?modem_s=1.5&heard_s=4&race_s=5&github_s=6'
 
@@ -118,7 +120,17 @@ People and settings (/api/kept, base station only) are in mock_kept.py:
 
     curl -X POST 'http://localhost:8081/mock/kept?wipe=1'       a new base station
     curl -X POST 'http://localhost:8081/mock/kept?restart=1'    power off and on, without what was not saved (?save=1)
-    curl -X POST 'http://localhost:8081/mock/kept?old=1'        one without it, ?old=0 back; ?max=500, ?error=text
+    curl -X POST 'http://localhost:8081/mock/kept?old=1'        one without it, ?old=0 back; ?max=500, ?error=text, ?fail=1: it cannot hand it out, ?fail=damaged: it comes damaged
+
+A course of several timers and its splits (/api/course and /api/splits, base station only) are in mock_course.py. A scene
+is two, three or none; case is what becomes of the next lap: none, several, order, waiting, correct, gone, unsure (sooner than two timers can
+tell apart) or quick (much faster than before):
+
+    curl -X POST 'http://localhost:8081/mock/course?scene=three&case=waiting'
+    curl -X POST 'http://localhost:8081/mock/course?deaf=1'   # hears only the lap timer
+    curl -X POST 'http://localhost:8081/mock/course?follow=up'   # follows several timers and tells which (/api/timers); down, channel, room or gone: the second one is not heard, and why; none: follows one
+    curl -X POST 'http://localhost:8081/mock/course?room=0'   # as after a start without memory for the course it keeps; 1: there is some again
+    curl -X POST 'http://localhost:8081/mock/course?old=1'
 
 Lap times in goggles (/api/goggles, base station only) are in mock_goggles.py, which only keeps
 what it is told. An error of its radio, and a base station without it:
@@ -134,7 +146,6 @@ fails, how long the row stands, and a base station or a timer without it:
     curl -X POST 'http://localhost:8081/mock/pair?row_s=5'
     curl -X POST 'http://localhost:8081/mock/pair?old_row=1'   # firmware that does not say how long the row has been shown
     curl -X POST 'http://localhost:8081/mock/pair?restart=1'
-    curl -X POST 'http://localhost:8081/mock/pair?usb=0'       # the page is not open over the dongle's USB cable
     curl -X POST 'http://localhost:8081/mock/pair?older=1'     # a timer from before pairing near by, told after a search
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
@@ -165,6 +176,13 @@ is one that already has another device's time, 100 s ahead:
 
     curl -X POST 'http://localhost:8080/mock/signal?seat=0&level=3600&s=8'
 
+Who flies near the timer, on any channel (firmware that listens; without /mock/air it is an older one). fly and land
+take a frequency, guest=5806 is a pilot who comes and goes there, gone= how many seconds a silent one stays on the
+list, lap= the seconds of a lap, and empty=1 takes all but the first channel off, as on a new timer. --air starts so, with two who fly and a guest:
+
+    curl -X POST 'http://localhost:8080/mock/air?empty=1&fly=5732'
+    curl -X POST 'http://localhost:8080/mock/air?land=5732&gone=10'
+
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
 and basestation/common/base_link.cpp; when those change, change this file too.
 """
@@ -177,11 +195,13 @@ import re
 import subprocess
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I too
+import mock_air  # noqa: E402
 import mock_ota  # noqa: E402
 from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
@@ -190,6 +210,7 @@ import mock_find  # noqa: E402
 import mock_host  # noqa: E402
 import mock_laps  # noqa: E402
 import mock_modes  # noqa: E402
+from mock_course import CASES, Course  # noqa: E402
 from mock_detect import Detect  # noqa: E402
 from mock_find import Finder  # noqa: E402
 from mock_goggles import Goggles  # noqa: E402
@@ -246,6 +267,15 @@ class Pilot:
         return int(max(0, min(4096, self.floor + bump + self.rng.gauss(0, 45))))
 
 
+class Quiet:
+    """A channel nobody flies on."""
+    def rssi(self, t):
+        return 540
+
+
+QUIET = Quiet()
+
+
 class Board:
     def __init__(self, seed, hw, gate=False):
         self.rng = random.Random(seed)
@@ -254,8 +284,8 @@ class Board:
         self.pack = {}
         self.hw = hw and not gate
         self.gate = gate
-        self.wifi = "auto"
         self.polls = 0
+        self.held_asks, self.held_most, self.asked = 0, 4, 0   # questions for the state that wait for news (held_answers.h), and all there were
         self.scan_state = "scanning"
         # The timer's charger and battery (src/power.cpp), kept across restarts.
         self.source = "poe"
@@ -336,6 +366,7 @@ class Board:
         self.laprf = {"client": False, "race": 0}
         self.goggles = getattr(self, "goggles", None) or Goggles()   # in the base station's flash
         self.kept = getattr(self, "kept", None) or Kept()            # there too
+        self.course = getattr(self, "course", None) or Course()      # and there
         self.wall = {"gps": getattr(self, "wall", {"gps": True})["gps"], "off": None, "tz": None, "asked": []}   # the time of day, from the GPS or a page
         self.old_goggles = getattr(self, "old_goggles", False)
         self.pair = getattr(self, "pair", None) or (mock_pair.Dongle(self.other_timer) if self.gate else mock_pair.Timer())   # stored, as well
@@ -365,6 +396,7 @@ class Board:
         self.slots[3]["t"] = 3300
         self.detect = Detect(SEATS)   # in the timer's flash, but a restart of the mock starts it again
         self.held = {}   # /mock/signal: seat -> (level, until sim_ms)
+        self.air = None  # /mock/air
         self.crossing = [None] * SEATS   # (peak, peak_ms, since ms) while above the threshold
         self.last_pass = [0] * SEATS
         self.passes = []
@@ -385,7 +417,9 @@ class Board:
         while self.sim_ms < to_ms:
             self.sim_ms += SCAN_MS
             t = self.sim_ms / 1000
-            for i, p in self.pilots.items():
+            if self.air:
+                self.air.step(self.sim_ms)
+            for i, p in [(i, self.air.at(s["f"]) or QUIET) for i, s in enumerate(self.slots)] if self.air else self.pilots.items():
                 s = self.slots[i]
                 r = p.rssi(t)
                 level, until = self.held.get(i, (0, 0))
@@ -408,6 +442,24 @@ class Board:
                     self.pass_(i, c[1], c[0], self.sim_ms - c[2])
             if self.sim_ms % 100 == 0:
                 self.session.step(self.sim_ms, self.rng.randrange(1 << 30), self.laprf["race"] != 0)
+
+    def set_air(self, q):
+        if not self.air:
+            self.air = mock_air.Air(lambda lap_s: Pilot(self.rng, lap_s, 1500, 1900))
+        if "empty" in q:
+            self.advance()
+            self.passes.clear()
+            self.next_id = self.first_n = 1
+            for i, s in enumerate(self.slots):
+                s["on"] = int(i == 0)
+        for mhz in q.get("land", []):
+            self.air.land(int(mhz), self.sim_ms)
+        for mhz in q.get("fly", []):
+            self.air.fly(int(mhz), self.sim_ms, float(q.get("lap", ["9"])[0]))
+        if "guest" in q:
+            self.air.guest = (int(q["guest"][0]), self.sim_ms)
+        if "gone" in q:
+            self.air.gone_ms = int(1000 * float(q["gone"][0]))
 
     def pass_(self, i, at, peak, long_ms):
         last = self.last_pass[i]
@@ -469,12 +521,20 @@ class Board:
         self.cmd_lost, self.cmd_error = what, text
         self.cmd_failed += 1
 
+    def news(self):
+        """As the base station's newsNow(): another one when there is something a page should know at once."""
+        s = self.session
+        return zlib.crc32(repr((self.base_run, self.run, self.next_id, self.first_n, self.older is None, s.timer_race(), s.json(), self.slots and [(x["on"], x["f"], x["t"]) for x in self.slots],
+                                len(self.losing), self.cmd_failed, self.cmd_late, self.cmd_error, self.resting, self.scan_state, self.laprf, self.dark, self.offline(), self.sim.on, self.kept.tag())).encode())
+
     def offline(self):
         return time.monotonic() < self.offline_until
 
     def gps(self):
         """Include a Stockholm position only while the receiver has a fix."""
         state = self.gps_state or ("fix" if time.monotonic() - self.gps_t0 > 60 else "search")
+        if state == "none":   # no GPS on the board
+            return {"fix": False, "sats": None, "in_view": None, "receiver": None}
         if state == "silent":
             return {"fix": False, "sats": None, "in_view": None, "receiver": "silent"}
         if self.resting and self.saving["gps_sleep"]:   # it sleeps with the timer
@@ -533,6 +593,9 @@ class Board:
             self.first_n, self.older, self.base_run = self.older[1], None, self.base_run + 1
         now = self.now_ms()
         self.polls += 5
+        if self.gate:
+            self.course.step(now, self.base_run, self.run, self.passes, self.slots, self.session.rounds, self.goggles.min_lap, self.goggles.max_lap,
+                             2.5 if self.detect.mode == "auto" else 4 if self.detect.mode == "manual" and self.detect.drop >= 640 else None)
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
         out = {"via": "gate" if self.gate else "timer", "run": self.base_run, "link": None,
                "timer": {"boot": self.run, "race": self.session.timer_race(), "now": now,
@@ -544,6 +607,7 @@ class Board:
                "cmd": {"pending": len(self.losing), "failed": self.cmd_failed, "late": self.cmd_late, "error": self.cmd_error,
                        "waiting": self.cmd_waiting and {"what": self.cmd_waiting["what"], "sending": self.cmd_waiting["sending"],
                                                         "ms": int(1000 * (time.monotonic() - self.cmd_waiting["since"]))}}}
+        out["air"] = self.air.json(self.sim_ms) if self.air else None
         if not self.old_detect:   # older firmware leaves `detect` out
             out["detect"] = self.detect.json(self.slots)
             out["find"] = self.finder.json()
@@ -584,8 +648,7 @@ class Board:
         return {"name": self.name, "min_lap_ms": self.min_lap, "drop": self.drop, "leds": self.leds}
 
     def station(self):
-        on = self.wifi == "on" and not self.sim.on
-        out = {"wifi": {"mode": self.wifi, "on": on, "ssid": "C5-Gate", "ip": "192.168.4.1", "clients": 0}, "sim": self.sim.on}
+        out = {"sim": self.sim.on}
         if self.station_next and time.monotonic() >= self.station_next[0]:
             self.station_fw, self.station_next = self.station_next[1], None
         if not self.station_old:
@@ -687,6 +750,7 @@ class Handler(BaseHTTPRequestHandler):
     live = False
     cloud = None
     ota = mock_ota.Ota()
+    news = {}          # what an answer about the state tells of the next question
     published = None   # --published: a directory standing in for GitHub
 
     def log_message(self, fmt, *args):
@@ -702,6 +766,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         if self.board.gate and not self.board.kept.old and self.path.startswith("/api/"):
             self.send_header("X-Kept", self.board.kept.tag())
+        for k, v in self.news.items() if code == 200 else ():
+            self.send_header(k, v)
+        if self.board.gate and not self.board.course.old and self.board.course.timers and self.path.startswith("/api/"):
+            self.send_header("X-Splits", self.board.course.tag())
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
@@ -723,6 +791,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def sim_busy(self):
         self.send(503, json.dumps({"ok": False, "sim": True, "error": mock_sim.BUSY}))
+
+    def hold(self, asked):
+        """The base station's serveState(): a page that knows all there is waits until there is news, wait= ms at the most."""
+        b, end = self.board, time.monotonic() + min(int(asked["wait"][0]), 250) / 1000
+        known = lambda: (b.advance(), b.news())[1]
+        with b.lock:
+            now = known()
+            waits = str(now) == asked.get("news", [""])[0] and b.next_id - b.first_n <= int(asked.get("since", ["0"])[0])
+            room = b.held_asks < b.held_most
+            b.held_asks += waits and room
+        if waits and room:
+            was = now
+            while now == was and time.monotonic() < end:
+                time.sleep(.01)
+                with b.lock:
+                    now = known()
+            with b.lock:
+                b.held_asks -= 1
+        self.news = {"X-News": str(now), **({} if waits and not room else {"X-Ask": "0"})}
 
     def stall(self):
         """Offline: no answer at all, as when the cable is out."""
@@ -784,6 +871,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         b = self.board
+        self.news = {}
         url = urlparse(self.path)
         path = url.path
         if b.gate:
@@ -854,6 +942,10 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 self.send(200, json.dumps(b.sim.json()))
         elif path == "/api/state":
+            b.asked += 1
+            asked = parse_qs(url.query)
+            if b.gate and "wait" in asked and b.held_most and not b.offline() and not b.sim.on:
+                self.hold(asked)
             if b.offline():
                 return self.stall()
             if b.sim.on:
@@ -889,8 +981,20 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/goggles" and b.gate and not b.old_goggles:
             with b.lock:
                 self.send(200, json.dumps(b.goggles.json()))
+        elif path in ("/api/course", "/api/splits") and b.gate and not b.course.old:
+            with b.lock:
+                b.state(0)
+                since = int(parse_qs(url.query).get("since", ["0"])[0])
+                self.send(200, json.dumps(b.course.json("course" in b.kept.items) if path == "/api/course" else b.course.splits(since)))
+        elif path == "/api/timers" and b.gate and b.course.follow:
+            with b.lock:
+                self.send(200, json.dumps(b.course.followed(b.pair.timers, b.pair.use)))
         elif path == "/api/kept" and b.gate and not b.kept.old:
             with b.lock:
+                if b.kept.fail == "damaged":
+                    return self.send(200, b.kept.text()[20:], "text/plain; charset=utf-8")
+                if b.kept.fail:
+                    return self.send(503, json.dumps({"ok": False, "error": "no memory"}))
                 self.send(200, b.kept.text(), "text/plain; charset=utf-8")
         elif path == "/api/pair" and not b.pair.old:
             with b.lock:
@@ -937,6 +1041,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/power":
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
+                if q.get("board") == "test":   # firmware/test-timer: a small board on USB, with no battery and no GPS
+                    b.source, b.battery, b.gps_state = "usb", False, "none"
                 if q.get("source") in ("poe", "usb", "battery"):
                     b.source = q["source"]
                     if b.source != "battery" and b.dark:
@@ -1002,10 +1108,11 @@ class Handler(BaseHTTPRequestHandler):
             b.wall["gps"] = q.get("gps", ["1"])[0] == "1"
             b.wall["off"] = int((time.time() + float(q["off"][0])) * 1000) - b.now_ms() if "off" in q else None
             return self.send(200, "clock mock set\n", "text/plain")
-        if path == "/mock/kept" and b.gate:   # ?old=1|0: without /api/kept; ?wipe=1; ?restart=1: power off and on; ?save=1; ?max=; ?error=text
+        if path == "/mock/kept" and b.gate:   # ?old=1|0: without /api/kept; ?wipe=1; ?restart=1: power off and on; ?save=1; ?max=; ?error=text; ?fail=1|damaged|0: no memory to hand it out, or its first line is cut
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
                 k = b.kept
+                k.fail = q.get("fail", k.fail).replace("0", "")
                 k.old, k.max, k.error = q.get("old", str(int(k.old))) == "1", int(q.get("max", k.max)), q.get("error")
                 for do in ("save", "restart", "wipe"):
                     if do in q:
@@ -1016,6 +1123,37 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(url.query)
                 code, answer = b.kept.change(q.get("store", [""])[0], self.body, q.get("read", [""])[0])
                 return self.send(code, json.dumps(answer))
+        if path == "/mock/course" and b.gate:   # ?scene=two|three|none; ?case= of the next lap; ?deaf=1|0; ?follow=none|up|down|channel|room|gone; ?room=0|1; ?old=1|0
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                c = b.course
+                c.old, c.deaf = q.get("old", str(int(c.old))) == "1", q.get("deaf", str(int(c.deaf))) == "1"
+                if "follow" in q:
+                    c.follow = None if q["follow"] == "none" else q["follow"]
+                if q.get("case") in CASES:
+                    c.next.append(q["case"])
+                if "scene" in q:
+                    if len(b.pair.timers) < 2:
+                        b.pair.scene("many")
+                    c.scene(q["scene"], [t["id"] for t in b.pair.timers])
+                    b.kept.set("course", c.text())
+                if "room" in q:
+                    c.room = q["room"] == "1"
+                    if not c.room:
+                        c.set([])
+            return self.send(200, "course mock set\n", "text/plain")
+        if path in ("/api/course", "/api/splits") and b.gate and not b.course.old:
+            f = self.form()
+            with b.lock:
+                if path == "/api/splits":
+                    if f.get("boot") != str(b.run):
+                        return self.send(400, json.dumps({"ok": False, "error": "the timer has started again"}))
+                    b.course.out = set(filter(None, f.get("out", "").split(",")))
+                    return self.send(200, json.dumps({"ok": True}))
+                why = b.course.change(f)
+                if not why:
+                    b.kept.set("course", b.course.text())
+                return self.send(400 if why else 200, json.dumps({"ok": False, "error": why} if why else {"ok": True, "rev": b.course.rev}, ensure_ascii=False))
         if path == "/mock/goggles" and b.gate:   # ?error=text or none; ?old=1: a base station without /api/goggles, ?old=0 back
             q = parse_qs(url.query)
             b.old_goggles = q.get("old", ["0"])[0] == "1"
@@ -1033,7 +1171,7 @@ class Handler(BaseHTTPRequestHandler):
                     p.old = q["old"] == "1"
                 if b.gate:
                     p.picture = q.get("picture", "1") == "1"
-                    p.usb, p.older = q.get("usb", str(int(p.usb))) == "1", q.get("older", str(int(p.older))) == "1"
+                    p.older = q.get("older", str(int(p.older))) == "1"
                     if "scene" in q:
                         p.scene(q["scene"])
                     if "old_row" in q:
@@ -1096,6 +1234,10 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 b.held[int(q.get("seat", 0))] = (int(q.get("level", 3600)), b.sim_ms + 1000 * q.get("s", 8))
             return self.send(200, "held\n", "text/plain")
+        if path == "/mock/air":
+            with b.lock:
+                b.set_air(parse_qs(url.query))
+            return self.send(200, "air set\n", "text/plain")
         if path == "/mock/laprf":
             q = parse_qs(url.query)
             b.laprf = {"client": q.get("client", ["1"])[0] != "0", "race": int(q.get("race", ["0"])[0])}
@@ -1105,6 +1247,7 @@ class Handler(BaseHTTPRequestHandler):
             b.station_old = q.get("old", ["0"])[0] == "1"
             b.station_fail = q.get("fail", ["0"])[0] == "1"
             b.station_beside = q.get("beside", ["1"])[0] == "1"
+            b.held_most = int(q.get("held", ["4"])[0])
             b.station_upload_s = float(q.get("upload_s", ["0"])[0])
             if q.get("restart", ["0"])[0] == "1":
                 with b.lock:
@@ -1190,8 +1333,6 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/time":
                 code, answer = b.time_api(self.form())
                 return self.send(code, json.dumps(answer))
-            if path == "/api/pair" and b.gate and not b.pair.old and not b.pair.usb:
-                return self.send(403, json.dumps({"ok": False, "error": "plug the dongle into a computer to pair"}))
             if path == "/api/pair" and not b.pair.old:
                 busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
                 why = b.pair.act(self.form(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)
@@ -1199,12 +1340,6 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/goggles" and b.gate and not b.old_goggles:
                 why = b.goggles.change(self.form())
                 return self.ok(why is None, why or "")
-            if path == "/api/station" and b.gate:
-                mode = self.form().get("wifi")
-                if mode not in ("auto", "on", "off"):
-                    return self.ok(False, "wifi must be auto, on or off")
-                b.wifi = mode
-                return self.send(200, json.dumps(b.station()))
             if b.gate:
                 return self.send(404, "Nothing matches the given URI", "text/plain")
             if path == "/api/passend":
@@ -1354,6 +1489,11 @@ class Handler(BaseHTTPRequestHandler):
                    else "a round is staged or runs" if b.session.busy() else None)
         if in_race and b.gate:
             in_race += ": stop it first"
+        if what == "listen" and b.air:
+            if f.get("on") not in ("0", "1"):
+                return self.ok(False, "need on (0 or 1)")
+            b.air.on = f["on"] == "1"
+            return self.ok()
         if what == "find":
             if f.get("on") not in ("0", "1"):
                 return self.ok(False, "need on (0 or 1)")
@@ -1450,12 +1590,15 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--no-hw", action="store_true", help="answer 404 on /api/hw, like older firmware")
     ap.add_argument("--gate", action="store_true", help="answer as the base station does, over the gate link")
+    ap.add_argument("--air", action="store_true", help="a timer that listens, with one channel on, two who fly and one who comes and goes")
     ap.add_argument("--seed", type=int, default=5)
     ap.add_argument("--live", action="store_true", help="reload the page when web/index.html changes")
     ap.add_argument("--published", metavar="DIR", help="with --gate: the newest published firmware from DIR, not GitHub")
     ap.add_argument("--cloud", metavar="URL", help="the server for live links (cloud/, npm run dev), which the page is told")
     args = ap.parse_args()
     Handler.board = Board(args.seed, not args.no_hw, args.gate)
+    if args.air:
+        Handler.board.set_air({"empty": ["1"], "fly": ["5658", "5769"], "guest": ["5806"]})
     Handler.live = args.live
     Handler.published = args.published
     Handler.cloud = args.cloud

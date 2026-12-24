@@ -19,7 +19,7 @@ struct Side {
 
 void task(void*) {
     static uint8_t in[512];
-    Side sides[] = {{"USB_NCM"}, {"WIFI_AP_DEF"}};
+    Side sides[] = {{"USB_NCM"}};
     int sock = -1;
     uint32_t lookedMs = 0;
     for (bool first = true;; first = false) {

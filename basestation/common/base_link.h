@@ -1,8 +1,8 @@
 // The base station's end of the gate link (firmware/src/gate_link.h): when
 // to poll the timer, what a reply means, the passes collected, the commands
 // waiting for the timer to confirm them, and the JSON API the web page uses.
-// The same API answers over Wi-Fi and over USB (station/), so one page works
-// from the base station's own Wi-Fi and from a computer on its USB port.
+// The same API answers over the USB network and the USB serial port
+// (station/).
 //
 //   GET  /api/state?since=N   link, timer, seats, and the passes numbered
 //                             above N (at most kPassesPerAnswer)
@@ -308,6 +308,10 @@ public:
     // Returns the HTTP status; the JSON body is in out (len bytes).
     int api(const char* method, const char* path, const char* form, uint32_t nowMs, char* out, size_t cap,
             size_t* len);
+
+    // Another number when there is something a page should know at once: a
+    // pass, the race, a command's result. Not for levels, which always move.
+    uint32_t news(uint32_t nowMs) const;
 
     // For tests and logs.
     bool linkUp(uint32_t nowMs) const {

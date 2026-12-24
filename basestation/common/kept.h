@@ -92,6 +92,7 @@ public:
 
     // Often. mayStop: both cores may stand still now. At most one erase or one save.
     void tick(uint32_t nowMs, bool mayStop);
+    uint32_t rev() const { return rev_; }   // another one after each change
     // Saves what is not saved yet, now. Both cores stand still: 40 ms, or up to
     // 2 s when the other copy is not erased yet.
     void beforeRestart();

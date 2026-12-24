@@ -2,12 +2,11 @@
 # Builds and runs the PC tests of the base station: its link logic against
 # the timer's own gate link code, paired and not, and many of them on one
 # channel, the modem's UART frames, its own update, lap times for goggles,
-# splits and speeds on a course,
-# when the Wi-Fi is on, the web server's silent connections, how a stuck USB
-# endpoint looks, and the simulator receiver: its radio protocol against the
-# vectors in elrs_vectors/, its clock, the game controller, and the receiver
-# board's whole program on a virtual board. Warnings are errors; address and
-# undefined-behaviour sanitizers on.
+# splits and speeds on a course, the web server's silent connections and its
+# held answers, how a stuck USB endpoint looks, and the simulator receiver:
+# its radio protocol against the vectors in elrs_vectors/, its clock, the game
+# controller, and the receiver board's whole program on a virtual board.
+# Warnings are errors; address and undefined-behaviour sanitizers on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=.pio/test
@@ -54,8 +53,8 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
     ../firmware/src/laprf_usb.cpp test/test_course.cpp -o "$out/test_course"
 "$CXX" "${flags[@]}" "${laps[@]}" ../firmware/src/lap_saver.cpp ../firmware/src/mode_saver.cpp ../firmware/src/wall_time.cpp ../firmware/src/form.cpp test/test_lap_copy.cpp -o "$out/test_lap_copy"
 "$CXX" "${flags[@]}" test/test_erase_ahead.cpp -o "$out/test_erase_ahead"
-"$CXX" "${flags[@]}" common/wifi_policy.cpp test/test_wifi_policy.cpp -o "$out/test_wifi_policy"
 "$CXX" "${flags[@]}" test/test_silent_clients.cpp -o "$out/test_silent_clients"
+"$CXX" "${flags[@]}" test/test_held_answers.cpp -o "$out/test_held_answers"
 "$CXX" "${flags[@]}" common/usb_stuck.cpp test/test_usb_stuck.cpp -o "$out/test_usb_stuck"
 "$CXX" "${flags[@]}" common/kept.cpp test/test_kept.cpp -Wl,--wrap=malloc,--wrap=realloc,--wrap=free -o "$out/test_kept"
 "$CXX" "${flags[@]}" common/voice_flash.cpp test/test_voice_store.cpp -o "$out/test_voice_store"
@@ -79,8 +78,8 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
 "$out/test_goggles"
 "$out/test_splits"
 "$out/test_course"
-"$out/test_wifi_policy"
 "$out/test_silent_clients"
+"$out/test_held_answers"
 "$out/test_usb_stuck"
 "$out/test_kept"
 "$out/test_voice_store"

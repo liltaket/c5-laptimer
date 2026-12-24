@@ -475,7 +475,7 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
     return take(form, nowMs);
 }
 
-int Pairs::api(const char* method, const char* form, bool cable, const char* against, uint32_t nowMs, char* out, size_t cap, size_t* len) {
+int Pairs::api(const char* method, const char* form, const char* against, uint32_t nowMs, char* out, size_t cap, size_t* len) {
     follow(nowMs);
     size_t n = 0;
     bool full = false;
@@ -485,11 +485,11 @@ int Pairs::api(const char* method, const char* form, bool cable, const char* aga
         else n += (size_t)m;
     };
     if (!strcmp(method, "POST")) {
-        const char* why = cable ? act(form, against, nowMs) : "plug the dongle into a computer to pair";
+        const char* why = act(form, against, nowMs);
         if (why) put("{\"ok\":false,\"error\":\"%s\"}", why);
         else put("%s", "{\"ok\":true}");
         *len = full ? 0 : n;
-        return !cable ? 403 : why ? 400 : 200;
+        return why ? 400 : 200;
     }
     static const char* const kSteps[] = {"idle", "finding", "exchanging", "row", "adding", "added", "failed"};
     const State s = exchange_.state();
@@ -511,7 +511,7 @@ int Pairs::api(const char* method, const char* form, bool cable, const char* aga
         else put("%s", "null");
     };
     const Held* h = paired() ? &held_[use_] : nullptr;
-    put("{\"ok\":true,\"usb\":%s,\"state\":\"%s\",\"id\":", cable ? "true" : "false", h ? "paired" : closed() ? "damaged" : "unpaired");
+    put("{\"ok\":true,\"state\":\"%s\",\"id\":", h ? "paired" : closed() ? "damaged" : "unpaired");
     idOrNull(h, h ? h->record.id : 0);
     put(",\"khz\":%lu,\"owner\":\"%s\",\"pending\":", (unsigned long)pairing::khz(h ? h->record.channel : 0), owner_);
     idOrNull(pending().is == Held::Is::Good, pending().record.id);
