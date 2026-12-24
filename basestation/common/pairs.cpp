@@ -99,8 +99,10 @@ bool Pairs::save(unsigned place, const Held& h) {
     return ok;
 }
 
-// From now on the link is this one's.
+// From now on the link is this one's. One that is followed already keeps the
+// session it has and all its passes, and so does the one before.
 void Pairs::use(unsigned place) {
+    const bool followed = others_ && paired() && place < kTimers && place != use_ && others_->change(place);
     use_ = place;
     aside_ = kTimers;
     taking_ = ownerSent_ = telling_ = false;
@@ -108,7 +110,9 @@ void Pairs::use(unsigned place) {
     looked_ = On::Common;
     pauseMs_ = 0;
     ownerDue_ = paired();
-    if (paired()) link_.pair(held_[place].record.pair, random_);
+    newly_ = true;
+    if (followed) lookedFrom_ = link_.silent();   // on its own channel so far
+    else if (paired()) link_.pair(held_[place].record.pair, random_);
     else link_.unpair();
 }
 
@@ -323,7 +327,8 @@ bool Pairs::foundOn(uint8_t channel, uint32_t nowMs) {
 void Pairs::followMove(uint32_t nowMs) {
     Held& h = held_[use_];
     if (link_.linkUp(nowMs)) heard(use_, nowMs);
-    if (active() || forgetting_ || away_) {
+    if (active() || forgetting_ || away_ || newly_) {
+        newly_ = false;
         steadyMs_ = nowMs;
         return;
     }

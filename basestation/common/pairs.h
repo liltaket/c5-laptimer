@@ -108,6 +108,15 @@ public:
         virtual void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) = 0;   // or ""
         virtual bool saveOwner(const char* name) = 0;
     };
+    // Those that follow the other timers held here (crew.h).
+    class Others {
+    public:
+        virtual ~Others() = default;
+        // The timer of that place is to have the link of the one in use, which
+        // is another still. False: it is not followed.
+        virtual bool change(unsigned place) = 0;
+    };
+    void followedBy(Others* others) { others_ = others; }
     Pairs(Link& link, seal::Random random, Keep& keep) : link_(link), random_(random), keep_(keep), exchange_(random) {}
 
     // Once, at the start: with what is stored.
@@ -202,6 +211,7 @@ private:
     Link& link_;
     seal::Random random_;
     Keep& keep_;
+    Others* others_ = nullptr;
     pairing::Base exchange_;
     Held held_[kPlaces];          // the last: the pending one. The timer may have it
     unsigned use_ = kTimers;      // or none
@@ -241,6 +251,7 @@ private:
     bool mayMove_ = false;
     bool telling_ = false;        // the command is on its way
     uint32_t steadyMs_ = 0;       // it answers and has nothing to do, since
+    bool newly_ = false;          // in use
     uint32_t triedMs_ = 0, pauseMs_ = 0;   // the last one that failed, and how long to wait after it
     uint16_t triedBoot_ = 0;
     uint8_t betterChannel(uint32_t nowMs) const;

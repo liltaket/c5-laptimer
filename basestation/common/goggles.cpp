@@ -339,6 +339,11 @@ void Goggles::follow(const base::Link& link, uint32_t nowMs) {
     haveLocal_ = link.localTime(&localMs_);
     localAtMs_ = nowMs;
     if (!link.boot() || !link.haveStatus()) return;
+    if (net_ != link.net()) {   // another timer: since when a seat is its pilot's is on that one's clock
+        if (net_)
+            for (Settings::Seat& s : s_.seats) s.placed = false;
+        net_ = link.net();
+    }
     if (run_ != link.passRun() || boot_ != link.boot()) {
         // The passes come again from the start, or the timer has started again.
         if (run_ != link.passRun()) next_ = 1;

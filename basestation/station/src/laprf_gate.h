@@ -18,7 +18,7 @@ namespace laprfGate {
 // After Network.begin().
 void begin(base::Link& link);
 // From loop(), as often as it runs.
-void loop(uint32_t nowMs);
+void loop(uint32_t nowMs, bool other = false);   // other: the link is another timer's for a moment, not the client's
 // For /api/station: the client and the passes reported, as a JSON object.
 size_t describe(char* out, size_t cap);
 

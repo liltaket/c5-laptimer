@@ -201,7 +201,7 @@ void Board::follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, ui
     lap_.ms = nowMs;
     link_ = &link;
     minLapMs_ = minLapMs, maxLapMs_ = maxLapMs;
-    if (link.boot() != boot_) boot_ = link.boot(), outs_ = 0, lap_.run = 0;
+    if (link.boot() != boot_ || timer != lap_.timer) boot_ = link.boot(), outs_ = 0, lap_.run = 0;
     if (link.passRun() != lap_.run || timer != lap_.timer) {
         lap_.run = link.passRun();
         lap_.timer = timer;

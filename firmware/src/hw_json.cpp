@@ -198,6 +198,23 @@ size_t formatPower(const Power& p, char* out, size_t cap) {
     return w.done();
 }
 
+size_t formatBattery(const Power* p, char* out, size_t cap) {
+    if (!cap) return 0;
+    Writer w(out, cap);
+    const auto told = [&](bool v) {
+        Opt<bool> o;
+        if (p) o.set(v);
+        return o;
+    };
+    w.boolean("battery", p ? p->battery : Opt<bool>());
+    w.num("bat_pct", p ? p->batPct : Opt<int>());
+    w.str("charge", p ? chargeName(p->charge) : nullptr);
+    w.str("source", p ? sourceName(p->source) : nullptr);
+    w.boolean("low", told(p && p->low));
+    w.boolean("turning_off", told(p && p->turningOff));
+    return w.done();
+}
+
 size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
     if (!cap) return 0;
     Writer w(out, cap);

@@ -2,7 +2,8 @@
 
 A limit in a test holds for the one set that it gets. This states the middle
 and the worst of many, and which checks fail with how many of them. It has no
-limits of its own: exit 1 only when the program itself stops.
+limits of its own, and a check that fails is no error here: exit 1 only when
+the program itself stops. Built without the sanitizers that run.sh has.
 """
 import collections
 import re
@@ -29,14 +30,15 @@ with ThreadPoolExecutor(4) as pool:
                 figures[what].append((float(value), number))
             elif line.startswith("FAIL "):
                 failed[re.sub(r"^FAIL \S*/", "", line)].add(number)
-print(f"{sets} sets of random numbers: the middle, one in twenty is over, the worst (its set)")
+print(f"{sets} sets of random numbers: of each figure the middle, one in twenty is over, the worst (its set)")
 for what, values in figures.items():
     values.sort()
     worst, number = values[-1]
     print(f"  {what}: {statistics.median(v for v, _ in values):.2f}, {values[len(values) * 95 // 100][0]:.2f}, {worst:.2f} ({number})")
 for check, numbers in failed.items():
     print(f"  not within its limit with {len(numbers)} of {sets}: {check}")
-if not failed:
+if not failed and not stopped:
     print("  every check holds with all of them")
-print("\n".join(stopped))
+for line in stopped:
+    print(f"STOPPED, so what it says above is not the whole: {line}")
 sys.exit(bool(stopped) or not figures)

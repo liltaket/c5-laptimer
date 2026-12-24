@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
+
 #include "../../firmware/src/detect_json.h"
 #include "../../firmware/src/lap_json.h"
 #include "../../firmware/src/mode_json.h"
@@ -14,10 +16,9 @@
 #include "../../firmware/src/saving_logic.h"
 
 namespace base {
-namespace {
 
 // Appends to a fixed buffer; remembers running out of room.
-struct Json {
+struct Link::Json {
     char* out;
     size_t cap, n = 0;
     bool full = false;
@@ -41,6 +42,8 @@ struct Json {
         n += m;
     }
 };
+
+namespace {
 
 // What snprintf wrote into `cap` bytes.
 size_t wrote(int m, size_t cap) { return m < 0 ? 0 : ((size_t)m < cap ? (size_t)m : cap - 1); }
@@ -98,10 +101,7 @@ void Link::forgetTimer() {
     awaiting_ = false;
     turns().dropped(place_);
     silent_ = 0;
-    savedArea_ = 0;
-    clearTo_ = 0;
-    modes_.area = 0;
-    modes_.seen = false;
+    forgetSaved();
     near_ = false;
     answered_ = Answered();
     meanDown_ = meanUp_ = Mean();
@@ -115,10 +115,8 @@ void Link::forgetStart() {
     refusedSeen_ = 0;
     slotPages_ = slotsStale_ = 0;
     olderKept_ = givesOlder_ = olderRead_ = false;
-    givesSaved_ = savedRead_ = savedClearing_ = savedMissing_ = false;
-    savedAsk_ = 0;
-    modes_.gives = modes_.read = modes_.changed = modes_.missing = false;
-    modes_.ask = 0;
+    givesSaved_ = modes_.gives = modes_.changed = false;
+    savedAnew();
     told_ = laps::Record();
     haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveEmpty_ = haveHeard_ = haveUpSnr_ = false;
     nearKnown_ = false;
@@ -132,6 +130,47 @@ void Link::forgetStart() {
     listens_ = listening_ = heardRead_ = false;
     heard_ = who::View();
     dirCount_ = dirNext_ = 0;
+}
+
+// How far its saved laps and power modes are read: again from the newest.
+void Link::savedAnew() {
+    savedRead_ = savedClearing_ = savedMissing_ = false;
+    savedAsk_ = 0;
+    modes_.read = modes_.missing = false;
+    modes_.ask = 0;
+}
+
+// And which they are.
+void Link::forgetSaved() {
+    savedAnew();
+    savedArea_ = 0;
+    clearTo_ = 0;
+    modes_.area = 0;
+    modes_.seen = false;
+}
+
+// All of it but what is named here goes along, so that nothing new is left
+// behind. In place: there is no room for a third one, neither on the stack nor
+// always in memory.
+void Link::change(Link& o) {
+    if (&o == this) return;
+    // One clock: what is known of one is not from after the other's last call.
+    if (haveLatest_) o.latest(latestMs_);
+    if (o.haveLatest_) latest(o.latestMs_);
+    unsigned char* mine = reinterpret_cast<unsigned char*>(this);
+    std::swap_ranges(mine, mine + sizeof *this, reinterpret_cast<unsigned char*>(&o));
+    // The clock and the time of day, the radio and its board.
+    std::swap(latestMs_, o.latestMs_), std::swap(upMs_, o.upMs_), std::swap(haveLatest_, o.haveLatest_), std::swap(wall_, o.wall_);
+    std::swap(own_, o.own_), std::swap(shared_, o.shared_), std::swap(modem_, o.modem_);
+    std::swap(noiseDbm_, o.noiseDbm_), std::swap(noisePeakDbm_, o.noisePeakDbm_), std::swap(noiseAtMs_, o.noiseAtMs_), std::swap(haveNoise_, o.haveNoise_);
+    // What the one in use has to do that the others have not, and how often each is asked.
+    std::swap(copy_, o.copy_), std::swap(modes_.copy, o.modes_.copy);
+    std::swap(lapRFClient_, o.lapRFClient_), std::swap(lapRFRace_, o.lapRFRace_);
+    std::swap(paused_, o.paused_), std::swap(quiet_, o.quiet_), std::swap(updating_, o.updating_), std::swap(seeking_, o.seeking_);
+    std::swap(besideUp_, o.besideUp_), std::swap(besideBusy_, o.besideBusy_), std::swap(besideGapMs_, o.besideGapMs_), std::swap(besideTries_, o.besideTries_);
+    // For each it is another timer.
+    timerNo_ = o.timerNo_ = std::max(timerNo_, o.timerNo_) + 1;
+    for (Link* l : {this, &o}) l->taking_ = false, l->forgetSaved();
 }
 
 // What this one held is over: the timer's next rounds and passes are theirs.
@@ -523,6 +562,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     auto sent = [&](size_t n) {
         awaiting_ = true;
         sentDone_ = false;
+        sending_ = true;
         if (polls_) cycleMs_ = nowMs - sentMs_;
         sentMs_ = nowMs;
         sentKhz_ = taking_ ? 0 : turns().khz();   // it answers from where the borrower is, whatever is pressed meanwhile
@@ -1389,6 +1429,47 @@ uint32_t Link::news(uint32_t nowMs) const {
     return h;
 }
 
+// For more than one document: when it answered last, and each way the polls
+// the timer missed and the replies that never came back.
+void Link::age(Json& j, uint32_t nowMs) const {
+    if (replies_) j.add("\"age\":%lu,", (unsigned long)(nowMs - lastReplyMs_));
+    else j.add("\"age\":null,");
+}
+
+void Link::toTimer(Json& j) const {
+    unsigned long sent = 0, heard = 0;
+    for (unsigned i = 0; i < dirCount_; ++i) sent += dir_[i].sent, heard += dir_[i].heard;
+    j.add("\"to_timer\":{");
+    if (sent) j.add("\"loss\":%lu,", (sent - heard) * 100 / sent);
+    else j.add("\"loss\":null,");
+    if (haveStatus_) j.add("\"rssi\":%d,", upRssi_);
+    else j.add("\"rssi\":null,");
+    if (haveUpSnr_) j.add("\"snr\":%.1f}", (double)upSnr_);
+    else j.add("\"snr\":null}");
+}
+
+void Link::fromTimer(Json& j) const {
+    unsigned long heard = 0, back = 0;
+    for (unsigned i = 0; i < dirCount_; ++i) heard += dir_[i].heard, back += dir_[i].replies;
+    if (heard) j.add("\"loss\":%lu,", (heard - back) * 100 / heard);
+    else j.add("\"loss\":null,");
+    if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f", rssi_, (double)snr_);
+    else j.add("\"rssi\":null,\"snr\":null");
+}
+
+// The last the timer said, also once the link is down: age tells.
+size_t Link::brief(uint32_t nowMs, char* out, size_t cap) const {
+    Json j{out, cap};
+    age(j, nowMs);
+    j.written(j.full ? 0 : hw::formatBattery(power(), out + j.n, cap - j.n));
+    j.add(",\"resting\":%s,", !haveStatus_ || !resting_.known ? "null" : resting_.value ? "true" : "false");
+    toTimer(j);
+    j.add(",\"from_timer\":{");
+    fromTimer(j);
+    j.add("}");
+    return j.full ? 0 : j.n;
+}
+
 int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const {
     if (reading(nowMs))
         return reply(503, "{\"ok\":false,\"error\":\"reading the race from the timer\",\"reading\":true}", out, cap, len);
@@ -1399,8 +1480,7 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     unsigned lostRecent = 0;
     for (unsigned i = 0; i < lossSeen_; ++i) lostRecent += (lossBits_ >> i) & 1;
     j.add("{\"via\":\"gate\",\"run\":%lu,\"older_coming\":%s,\"link\":{\"up\":%s,", (unsigned long)run_, olderComing() ? "true" : "false", up ? "true" : "false");
-    if (replies_) j.add("\"age\":%lu,", (unsigned long)(nowMs - lastReplyMs_));
-    else j.add("\"age\":null,");
+    age(j, nowMs);
     j.add("\"polls\":%lu,\"sent\":%lu,\"replies\":%lu,\"lost\":%lu,\"loss\":%u,\"send_fails\":%lu,"
           "\"foreign\":%lu,\"gaps\":%lu,\"lost_passes\":%lu,",
           (unsigned long)polls_, (unsigned long)sent_, (unsigned long)replies_, (unsigned long)lost_,
@@ -1409,21 +1489,10 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f,\"rtt_ms\":%lu,\"rtt_max_ms\":%lu,", rssi_, (double)snr_,
                         (unsigned long)rttMs_, (unsigned long)rttMaxMs_);
     else j.add("\"rssi\":null,\"snr\":null,\"rtt_ms\":null,\"rtt_max_ms\":null,");
-    // Each way: polls the timer missed, replies that never came back.
-    uint32_t sent = 0, heard = 0, back = 0;
-    for (unsigned i = 0; i < dirCount_; ++i) sent += dir_[i].sent, heard += dir_[i].heard, back += dir_[i].replies;
-    j.add("\"to_timer\":{");
-    if (sent) j.add("\"loss\":%lu,", (unsigned long)((sent - heard) * 100 / sent));
-    else j.add("\"loss\":null,");
-    if (haveStatus_) j.add("\"rssi\":%d,", upRssi_);
-    else j.add("\"rssi\":null,");
-    if (haveUpSnr_) j.add("\"snr\":%.1f},", (double)upSnr_);
-    else j.add("\"snr\":null},");
-    j.add("\"from_timer\":{");
-    if (heard) j.add("\"loss\":%lu,", (unsigned long)((heard - back) * 100 / heard));
-    else j.add("\"loss\":null,");
-    if (replies_) j.add("\"rssi\":%d,\"snr\":%.1f,", rssi_, (double)snr_);
-    else j.add("\"rssi\":null,\"snr\":null,");
+    toTimer(j);
+    j.add(",\"from_timer\":{");
+    fromTimer(j);
+    j.add(",");
     // The base station's receiver: what the timer's packets compete with.
     if (haveNoise_ && nowMs - noiseAtMs_ < kNoiseStaleMs)
         j.add("\"noise\":%d,\"noise_peak\":%d},", noiseDbm_, noisePeakDbm_);

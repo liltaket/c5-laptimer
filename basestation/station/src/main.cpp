@@ -218,7 +218,7 @@ volatile bool simWanted = false;
 uint32_t simAt = 0, simPressedUs = 0;
 bool simWas = false;   // radioTask's: sim_usb.cpp has had the UART
 // The kTx the modem has not answered yet: the link's poll, one of the other timers', the update's or pairing's.
-enum class Tx : uint8_t { None, Link, Others, Update, Pairs } txOwner = Tx::None;
+enum class Tx : uint8_t { None, Link, Update, Pairs } txOwner = Tx::None;
 uint32_t txAt = 0;
 uint32_t helloAt = 0;
 bool wasUp = false;
@@ -294,8 +294,7 @@ void txDone(bool ok, uint32_t now) {
         say("# modem sends nothing: starting its radio again");
     }
     if (owner == Tx::Update) updater.sendDone(ok, now);
-    else if (owner == Tx::Link) station.sendDone(ok, now);
-    else if (owner == Tx::Others) crew.sendDone(ok, now);
+    else if (owner == Tx::Link) crew.sendDone(ok, now);
     else if (owner == Tx::Pairs) pairs.sendDone(now);
 }
 
@@ -922,7 +921,7 @@ void radioStep() {
         Tx owner = Tx::Update;
         if (!n) n = pairs.poll(now, pkt, sizeof pkt), owner = Tx::Pairs;
         if (!n && !pairs.active() && !pairs.closed()) n = station.poll(now, pkt, sizeof pkt), owner = Tx::Link;
-        if (!n) n = crew.poll(now, pkt, sizeof pkt), owner = Tx::Others;
+        if (!n) n = crew.poll(now, pkt, sizeof pkt), owner = Tx::Link;
         if (n) {
             sendModem(modem::kTx, pkt, n);
             if (owner != Tx::Update) goggleRadio::polling(air::airtimeUs(modemMod, n) / 1000);
@@ -939,7 +938,7 @@ void radioStep() {
         wasUp = up;
         say("# timer %s (boot %u)", up ? "connected" : "lost", station.boot());
     }
-    laprfGate::loop(now);
+    laprfGate::loop(now, pairs.forgetting());
     goggleLaps.follow(station, now);
     courseBoard.follow(station, pairs.inUse(), goggleLaps.settings().minLapMs, goggleLaps.settings().maxLapMs, now);
     for (unsigned i = 0; i < base::Crew::kOthers; ++i)

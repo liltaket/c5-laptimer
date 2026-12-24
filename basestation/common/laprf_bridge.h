@@ -57,6 +57,10 @@ public:
     template <class Take>
     void feed(const base::Link& link, uint32_t nowMs, bool clockSet, Take take) {
         if (!connected_ || !link.boot()) return;
+        if (net_ != link.net()) {   // another timer: its passes are the client's from now on
+            if (net_) connectedAtMs_ = nowMs, back_ = false, mark_.id = 0;
+            net_ = link.net();
+        }
         if (run_ != link.passRun()) {   // the link gets the timer's passes from the start again
             run_ = link.passRun();
             next_ = 1;
@@ -109,6 +113,7 @@ private:
     }
     uint32_t next_ = 1;   // the link's number of the next pass to look at
     uint32_t run_ = 0;    // of these numbers (Link::passRun)
+    uint16_t net_ = 0;    // whose they are, 0: nobody's yet
     uint32_t connectedAtMs_ = 0;
     uint32_t skipped_ = 0;
     Mark mark_{};
@@ -140,10 +145,12 @@ public:
     // mine(seat) is the client's Seat; show(seat, slot) gives it the timer's.
     // The seats at the first call are nobody's wish: the timer's go first,
     // also over a client that asks for exactly those before a timer is heard.
+    // Nor are they for another timer: that one's go first then.
     template <class Mine, class Show>
     void run(base::Link& link, uint32_t nowMs, Mine mine, Show show) {
-        if (!started_) {
-            started_ = true;
+        if (net_ != link.net()) {
+            net_ = link.net();
+            boot_ = 0;
             for (unsigned i = 0; i < gate::kSeats; ++i) agreed_[i] = mine(i);
         }
         if (link.boot() != boot_) {   // a timer start: its seats are read again, and nothing asked before holds
@@ -208,8 +215,8 @@ public:
     uint32_t undone() const { return undone_; }
 
 private:
-    uint16_t boot_ = 0;
-    bool started_ = false, asking_[gate::kSeats] = {};
+    uint16_t boot_ = 0, net_ = 0;   // the timer's; net 0: not called yet
+    bool asking_[gate::kSeats] = {};
     Seat agreed_[gate::kSeats], asked_[gate::kSeats];
     uint32_t askedMs_[gate::kSeats] = {}, sets_[gate::kSeats] = {};
     uint32_t toTimer_ = 0, fromTimer_ = 0, undone_ = 0;

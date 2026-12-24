@@ -184,6 +184,13 @@ public:
     bool paired() const { return seal_.paired(); }
     // How many times pair() and unpair() have made it another timer's link.
     unsigned timerNo() const { return timerNo_; }
+    // Whose link it is, again the same after another one had it: the pair's
+    // net, or everybody's.
+    uint16_t net() const { return place_; }
+    // The two change timers, and all that is known of each goes along: its
+    // session, passes, commands and what it said. An answer on its way too: its
+    // net tells whose it is. What is this base station's stays (base_link.cpp).
+    void change(Link& other);
     // What the pair is to the timer (keeper.h), once it has said so.
     bool roleKnown() const { return paired() && !seal_.needsHello(); }
     bool borrowed() const { return seal_.said() & seal::kBorrowed; }
@@ -222,6 +229,7 @@ public:
     // The modem's word on the last poll: sent, or it could not be.
     void sendDone(bool ok, uint32_t nowMs) {
         nowMs = latest(nowMs);
+        sending_ = false;
         if (ok) {
             ++sent_;
             sentDone_ = true;
@@ -233,6 +241,8 @@ public:
         turns().ended(place_, false, nowMs);
         ++sendFails_;
     }
+    // Its last poll waits for that word.
+    bool sending() const { return sending_; }
     // Whether that command still waits for the timer, and has not been told as
     // failed; and whether the last one from the page was given up or refused.
     // queued: also after that, until it is sure that it will not be carried out.
@@ -366,6 +376,10 @@ public:
     // Returns the HTTP status; the JSON body is in out (len bytes).
     int api(const char* method, const char* path, const char* form, uint32_t nowMs, char* out, size_t cap,
             size_t* len);
+
+    // Its members of GET /api/timers (crew.h), without braces: how many bytes,
+    // 0: no room.
+    size_t brief(uint32_t nowMs, char* out, size_t cap) const;
 
     // Another number when there is something a page should know at once: a
     // pass, the race, a command's result. Not for levels, which always move.
@@ -513,6 +527,8 @@ private:
     void passesFromStart();
     void forgetTimer();
     void forgetStart();
+    void savedAnew();
+    void forgetSaved();
     void heardLent(const gate::Reply& r, uint32_t nowMs);
     void lostPoll(uint32_t nowMs);
     uint32_t gap(uint32_t nowMs) const;
@@ -531,6 +547,10 @@ private:
     void storePasses(const gate::Reply& r);
     void countDirections(const gate::Reply& r);
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
+    struct Json;   // base_link.cpp
+    void age(Json& j, uint32_t nowMs) const;
+    void toTimer(Json& j) const;
+    void fromTimer(Json& j) const;
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     uint16_t net_;
@@ -603,7 +623,7 @@ private:
     uint32_t random_ = 1;
     // the link
     bool seeking_ = false;
-    bool awaiting_ = false, sentDone_ = false;
+    bool awaiting_ = false, sentDone_ = false, sending_ = false;
     uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
     uint32_t sentKhz_ = 0;   // where the last poll went
     struct Answered {
