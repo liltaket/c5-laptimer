@@ -1021,7 +1021,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .edit{color:var(--ink-3);width:34px;height:34px;display:inline-grid;vertical-align:middle;place-items:center;margin:-7px 0 -7px -8px;border-radius:10px} .edit svg{width:17px;height:17px} .touch .edit{width:44px;height:44px;margin:-12px 0 -12px -8px}
 .sure,.renam{padding:16px 18px;box-shadow:0 -1px 0 var(--line-2);display:grid;gap:12px} .sure p{margin:0;font-size:14.5px;line-height:1.45;color:var(--ink-2)} .sure p b{display:block;color:var(--ink);font-size:16px;font-weight:600} .sure div{display:flex;flex-wrap:wrap;gap:8px}
 .renam{grid-template-columns:minmax(0,1fr) auto} .renam .inp input{width:100%;text-align:left}
-.keeper{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:14px 18px;box-shadow:0 -1px 0 var(--line-2);color:var(--ink-2);font-size:14px} .keeper p{margin:0;max-width:46ch} .keeper .btn{flex:none;color:var(--ink)} .keeper b{color:var(--ink);font-weight:600}
+.keeper{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:14px 18px;box-shadow:0 -1px 0 var(--line-2);color:var(--ink-2);font-size:14px} .keeper p{margin:0;max-width:46ch} .keeper .btn{flex:none} .keeper b{color:var(--ink);font-weight:600}
 .addrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 18px} .addrow:empty{display:none}
 .seek{display:inline-flex;gap:5px;margin-left:10px;vertical-align:middle} .seek i{width:6px;height:6px;border-radius:50%;background:currentColor;animation:seek 1.2s infinite} .seek i:nth-child(2){animation-delay:.2s} .seek i:nth-child(3){animation-delay:.4s} @keyframes seek{0%,70%,100%{opacity:.15}30%{opacity:1}}
 .opn{padding:20px 18px} .opn > b{display:block;font-size:22px;font-weight:650;letter-spacing:-.03em} .opn > i{display:block;height:3px;margin:16px 0 18px;border-radius:2px;background:var(--line);overflow:hidden} .opn > i::before{content:"";display:block;height:100%;background:var(--ink);width:var(--left)} .opn p{margin:0} .opn small{display:block;margin-top:4px;color:var(--ink-3);font-size:13.5px} .opn .btns{margin-top:18px}
@@ -5613,17 +5613,17 @@ function tieHero(t) {   // the timer in use, or the one that anybody can use
 // another timer, or before it was read again, that is said of another one in use.
 const isApart = id => followed.timers.some(f => f.id === id && f.why === "channel");
 const tieApart = t => !t.lent && !tieBusy() && !!inUse() && !inUse().lent && !!followed && followed.timers.some(f => f.use && f.id === inUse().id) && isApart(t.id);
-// What helps then, said for one of them at a time. One that is added gets the channel that most of the dongle's own timers are on,
-// the one in use counted for a little more, and borrowed ones not at all (ownChannel() in basestation/common/pairs.cpp).
-function apartHelp(t, off) {
-  const use = inUse(), own = ties.timers.filter(x => x !== use && !x.borrowed), away = own.filter(x => isApart(x.id)).length, alone = away - 1 > own.length - away + 1 ? use : t;
-  return `<div class="keeper"><p><b>Not heard beside ${esc(tieName(use))}.</b> ${t.borrowed || use.borrowed ? "Give back the borrowed timer, then borrow it again with its cable."
-    : `Remove ${alone === use ? `the owner of ${esc(tieName(use))}` : "its owner"}, then add it again.`}</p>${t.borrowed || use.borrowed ? "" : tieBtn("Remove owner", "forget", alone.id, {off})}</div>`;
+// What helps then, said for one of them at a time. The dongle moves the one in use to where more of its own timers are, once
+// nothing goes on (basestation/common/pairs.h): not a borrowed one, nor one with firmware from before that.
+function apartHelp(t) {
+  const use = inUse(), stays = ties.timers.some(x => x !== use && !x.borrowed && !isApart(x.id));   // the one in use has company where it is
+  return `<div class="keeper"><p><b>Not heard beside ${esc(tieName(use))}.</b> ${t.borrowed || use.borrowed ? "A borrowed timer cannot change channel: give it back, then borrow it again with its cable."
+    : `${stays ? "Press Use, and it changes channel" : "They get the same channel"} after 5 minutes without laps. If not, ${toSettings("update", stays ? "update it" : "update the timers")}.`}</p></div>`;
 }
 function tieOther(t, i, all) {
   const off = tieHeld() || tieBusy(), apart = tieApart(t);
   return tieRow(tieMark(), esc(tieName(t)), t.lent ? `Lent to ${esc(lentTo(t))}` : t.borrowed ? apart ? "Borrowed, other channel" : "Borrowed" : apart ? "Other channel" : "Yours",
-    `${t.borrowed ? tieBtn("Give back", "forget", t.id, {off}) : ""}${t.lent ? tieBtn("Take back", "take", t.id, {off}) : tieBtn("Use", "use", t.id, {off})}`) + (tieAsked(t.id) || tieSaid(t.id) + (apart && t === all.find(tieApart) ? apartHelp(t, off) : ""));
+    `${t.borrowed ? tieBtn("Give back", "forget", t.id, {off}) : ""}${t.lent ? tieBtn("Take back", "take", t.id, {off}) : tieBtn("Use", "use", t.id, {off})}`) + (tieAsked(t.id) || tieSaid(t.id) + (apart && t === all.find(tieApart) ? apartHelp(t) : ""));
 }
 const tieFound = () => (ties.found || []).slice().sort((a, b) => b.rssi - a.rssi);
 // A timer from before pairing answers a dongle without a timer, but no search. ties.older: there may be one near by, a guess.

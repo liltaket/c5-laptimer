@@ -1132,7 +1132,7 @@ class Handler(BaseHTTPRequestHandler):
                 c = b.course
                 c.old, c.deaf = q.get("old", str(int(c.old))) == "1", q.get("deaf", str(int(c.deaf))) == "1"
                 if "follow" in q:
-                    c.follow, c.apart = None if q["follow"] == "none" else q["follow"], None
+                    c.follow = None if q["follow"] == "none" else q["follow"]
                 if q.get("case") in CASES:
                     c.next.append(q["case"])
                 if "scene" in q:
