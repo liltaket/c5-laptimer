@@ -161,7 +161,7 @@ size_t Kept::workFor(const char* body, size_t n) const {
     return used_ + n + lines * kItemHead;
 }
 
-int Kept::change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen]) {
+int Kept::change(const char* store, const char* body, size_t n, uint8_t* work, uint32_t nowMs, char out[kHeadLen], const char* read) {
     auto no = [&](int status, const char* why) {
         snprintf(out, kHeadLen, "{\"ok\":false,\"error\":\"%s\"}", why);
         return status;
@@ -171,6 +171,12 @@ int Kept::change(const char* store, const char* body, size_t n, uint8_t* work, u
     snprintf(name, sizeof name, "%08lx", (unsigned long)store_);
     if (strcmp(store, name)) {
         snprintf(out, kHeadLen, "{\"ok\":false,\"error\":\"another list\",\"store\":\"%s\",\"rev\":%lu}", name, (unsigned long)rev_);
+        return 409;
+    }
+    char was[kTagLen];
+    tag(was);
+    if (*read && strcmp(read, was)) {
+        snprintf(out, kHeadLen, "{\"ok\":false,\"error\":\"changed since it was read\",\"tag\":\"%s\"}", was);
         return 409;
     }
     if (n > kMaxBody) return no(413, "too much at once");
@@ -195,8 +201,6 @@ int Kept::change(const char* store, const char* body, size_t n, uint8_t* work, u
         snprintf(out, kHeadLen, "{\"ok\":false,\"error\":\"no room\",\"over\":%u}", (unsigned)(used > kMax ? used - kMax : 0));
         return 413;
     }
-    char was[kTagLen];
-    tag(was);
     if (changed) {
         memcpy(items_, work, used);
         used_ = used;

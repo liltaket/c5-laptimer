@@ -677,12 +677,12 @@ void serveKept() {
     char line[kept::kHeadLen];
     web.sendHeader("Cache-Control", "no-store");
     if (web.method() == HTTP_POST) {
-        const String body = web.arg("plain"), store = web.arg("store");
+        const String body = web.arg("plain"), store = web.arg("store"), read = web.arg("read");
         int status = 503;
         {
             Shared shared;
             std::unique_ptr<uint8_t[]> work(new (std::nothrow) uint8_t[keptItems.workFor(body.c_str(), body.length())]);
-            if (work) status = keptItems.change(store.c_str(), body.c_str(), body.length(), work.get(), millis(), line);
+            if (work) status = keptItems.change(store.c_str(), body.c_str(), body.length(), work.get(), millis(), line, read.c_str());
             else snprintf(line, sizeof line, "{\"ok\":false,\"error\":\"no memory\"}");
         }
         sendTag();

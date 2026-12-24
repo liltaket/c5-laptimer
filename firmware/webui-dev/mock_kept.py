@@ -54,12 +54,14 @@ class Kept:
     def text(self):
         return "".join([json.dumps(self.head()) + "\n"] + [f"{k}\t{rev}\t{v}\n" for k, (rev, v) in self.items.items()])
 
-    def change(self, store, body):
+    def change(self, store, body, read=""):
         """A POST: (status, answer)."""
         def no(code, error, **more):
             return code, {"ok": False, "error": error, **more}
         if store != self.store:
             return no(409, "another list", store=self.store, rev=self.rev)
+        if read and read != self.tag():
+            return no(409, "changed since it was read", tag=self.tag())
         try:
             lines = body.decode().split("\n")
         except UnicodeDecodeError:

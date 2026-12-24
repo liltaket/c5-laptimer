@@ -60,10 +60,10 @@ struct Station {
         k.head(out);
         return std::string(out).substr(10, 8);
     }
-    int post(const std::string& body, const std::string& to) {
+    int post(const std::string& body, const std::string& to, const char* read = "") {
         std::vector<uint8_t> work(k.workFor(body.data(), body.size()));   // exactly: the sanitizer sees a byte more
         std::vector<char> b(body.begin(), body.end());
-        return k.change(to.c_str(), b.data(), b.size(), work.data(), now, out);
+        return k.change(to.c_str(), b.data(), b.size(), work.data(), now, out, read);
     }
     int post(const std::string& body) { return post(body, store()); }
     std::map<std::string, std::string> items() {
@@ -104,6 +104,11 @@ void requests() {
     // The same again, or nothing to take away: no change.
     CHECK(s.post("seat/0\t\"c\"\nnone\t\n\n") == 200 && strstr(s.out, "\"was\":\"00000011-3\"}") && s.has("-3\""));
     CHECK(s.post("seat/0\t") == 200 && strstr(s.out, "\"was\":\"00000011-3\"}") && s.has("-4\"") && !s.items().count("seat/0"));
+    // Who says what it has read must have read the last change, of whatever key; who says nothing is taken.
+    const std::string tag(s.out + strlen("{\"ok\":true,\"store\":\"00000022\",\"tag\":\""), 10);
+    CHECK(s.post("seat/2\t1", "00000022", "00000011-3") == 409 && !strcmp(s.out, "{\"ok\":false,\"error\":\"changed since it was read\",\"tag\":\"00000011-4\"}"));
+    CHECK(s.post("seat/2\t1", "00000022", "00000012-4") == 409 && !s.items().count("seat/2") && s.has("-4\""));
+    CHECK(tag == "00000011-4" && s.post("none\t", "00000022", tag.c_str()) == 200 && s.has("-4\""));
     // One bad line, and none is taken.
     const Items before = s.items();
     for (const char* bad : {"x\t1\ny", "x\t1\n\t2", "x\t1\ny z\t2", "x\t1\ny\t2\x01", "x\t1\ny\t2\t3", "x\t1\nåsa\t2"}) CHECK(s.post(bad) == 400);
