@@ -2095,8 +2095,8 @@ function listen() {
   if (!a.on) { if (!wait) { listenAt = performance.now(); command("cmd=listen&on=1").catch(() => {}); } return; }
   if (mode === "race" || prefs.raced && !S.local && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
   const slots = slotsNow(), taken = new Set(slots.flatMap((s, i) => prefs.seated[i] || s.on && heardNow(i) ? [i] : [])), jobs = [];
-  for (const h of a.heard) {
-    if (h.ago * 1000 > AIR_MS || slots.some(s => s.on && sameAir(h, s.mhz))) continue;
+  for (const h of a.heard) {   // as long as it is on the list: that counts the time the timer listened, and h.ago also a round
+    if (slots.some(s => s.on && sameAir(h, s.mhz))) continue;
     const own = people().map(p => p.mhz).find(x => sameAir(h, x)) || h.mhz, all = slots.map((_, i) => i);   // of channels that sound the same, one somebody has flown on
     const i = all.find(i => slots[i].mhz === own) ?? all.filter(i => !taken.has(i)).sort((x, y) => slots[x].on - slots[y].on || y - x)[0];
     if (i == null) noSeat.push(h.mhz); else { taken.add(i); jobs.push({i, on: true, mhz: own}); }
@@ -3464,7 +3464,7 @@ function tickPractice(fresh) {
   morph($("p-off"), st?.slots ? offSay() : "");
   morph($("p-wait"), st?.slots ? findSay() : "");
   const msg = !st?.slots ? noChannelsYet()
-    : !v.rows.length ? listens() && resting() ? `<b class="em">The timer rests</b>It hears nobody until it is awake. <button class="lnk" data-act="wake">Wake it</button>`
+    : !v.rows.length ? listens() && resting() ? `<b class="em">The timer rests</b>A drone that is turned on wakes it. <button class="lnk" data-act="wake">Wake it now</button>`
     : listens() ? `<b class="em">Nobody in the air</b>Turn a drone on and it shows up here.` : noChannels() : "";
   $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card
   if (msg) { if (box.dataset.msg !== msg) { box.innerHTML = `<p class="empty">${msg}</p>`; box.dataset.msg = msg; delete box.dataset.lay; pEls.clear(); } return; }
@@ -4875,6 +4875,7 @@ function segKnob(id, sel) {
 const DAY_MODES = {awake: "Awake", rest: "Resting", deep_sleep: "Deep sleep", cable: "On cable", off: "Off"};
 const DAY_WHY = {signal: ["Video", `<path d="M12 21v-9M8.500 8.500a5 5 0 0 1 7 0M5.500 5.500a9.200 9.200 0 0 1 13 0"/><circle cx="12" cy="12" r="1.200" fill="currentColor"/>`], race: ["Race", `<path d="M6 21V4h12l-3 4 3 4H6"/>`], command: ["Command", `<path d="m5 4 14 7-6 2-2 6z"/>`],
   start: ["Turned on"], network: ["Network"], setting: ["Settings"], unplugged: ["Unplugged"], poe: ["PoE"], usb: ["USB"], asked: ["Turned off"], flat: ["Battery empty"]};
+DAY_WHY.drone = DAY_WHY.signal;   // the same, on a channel without a seat
 const DAY_AGAIN = 60000;
 let modeLog = {items: [], more: false, state: ""}, modeLogAt = -Infinity, modeLogBusy = false, dayStart = null, dayBox = null, dayAt = null;   // state: "" not read yet, "ok", "none" there is no log here, "broken"; dayStart: null follows the newest
 const midnight = (ms, days = 0) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime(); };
@@ -7494,7 +7495,7 @@ document.addEventListener("click", e => {
     else if (a === "pastmore") { pastShow += PAST_STEP; drawPast(); tendPast(); } else if (a === "pastask" || a === "pastkeep") { pastAsk = a === "pastask"; drawPast(); } else if (a === "pastclear") clearPast();
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
     else if (a === "clock") giveTime(true);
-    else if (a === "wake") { el.disabled = true; el.textContent = "Waking"; command("cmd=listen&on=1").catch(() => { el.disabled = false; el.textContent = "Wake it"; }); }   // any command does, and it listens already
+    else if (a === "wake") { el.disabled = true; el.textContent = "Waking"; command("cmd=listen&on=1").catch(() => { el.disabled = false; el.textContent = "Wake it now"; }); }   // any command does, and it listens already
     else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
       unlockAudio(); if (prefs.raced) toPractice();
