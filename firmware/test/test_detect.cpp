@@ -586,6 +586,25 @@ void startsByTheGate() {
     CHECK(d.view(0).cal == detect::Cal::Done && fabs(d.view(0).peak - wireOf(30)) < 2 * kDb);
 }
 
+// A drone that landed beside the gate after its laps lies there, and people walk
+// about it: of seven rises of its signal, the landing among them, two at most are
+// passes, in a round and in practice.
+void liesByTheGate() {
+    for (const double round : {0.0, 1e9}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(detect::Mode::Auto);
+        Trace t;
+        t.points = {{0, -3}};
+        for (int k = 0; k < 4; ++k) t.pass(10 + 12 * k, -3, 30);
+        t.points.insert(t.points.end(), {{52, -3}, {54, 28}});
+        for (int k = 0; k < 6; ++k) t.points.insert(t.points.end(), {{60 + 10 * k, 28}, {64 + 10 * k, 15}, {68 + 10 * k, 28}});
+        const std::vector<Pass> found = play(d, t, 0, 120, 0, round);
+        printf("  lies beside the gate, %s: %zu passes of 4\n", round > 0 ? "practice" : "a round", found.size());
+        CHECK(found.size() >= 4 && found.size() <= 6);
+    }
+}
+
 // The fly-through step takes a drone at the gate and nothing else.
 void flyThroughOnly() {
     // A transmitter on beside the timer for 8 s, carried away, is not one, nor
@@ -1355,6 +1374,7 @@ int main() {
     learnsWithoutCalibration();
     waitsByTheGate();
     startsByTheGate();
+    liesByTheGate();
     flyThroughOnly();
     startPoints();
     linkedAndOwn();

@@ -120,7 +120,7 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
         sampled_ = true;
         last_[0] = last_[1] = wire;
         level_ = low_ = stand_ = wire;
-        stood_ = true;
+        stood_ = stands_;
         lastUs_ = tUs;
     }
     // The middle of three: a burst in one reading is nothing.
@@ -141,7 +141,7 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
             return false;
         }
         small_ = level_ <= low_ + kRise;
-        if (small_ && (!starts_ || !stood_ || level_ <= low_ + kStoodRise)) return false;
+        if (small_ && (!stood_ || !starts_ || level_ <= low_ + kStoodRise)) return false;
         begin(tUs, shape);
     } else if (small_) {
         if (level_ < low_) low_ = level_;
@@ -160,7 +160,8 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
     if (x > past_[pastAt_]) past_[pastAt_] = x;
     // Far over the top so far: what came before was not near this one.
     if (x > top_ + kNearTop) nearUs_ = longestUs_ = stayUs_ = gapsUs_ = awayUs_ = 0;
-    const bool again = starts_ && stood_ && (small_ || before_ + kQuick > top_) && x <= top_ && tUs - topUs_ > kAgainUs &&
+    const bool stood = stood_ && (starts_ || learned_ || count_);
+    const bool again = stood && (small_ || before_ + kQuick > top_) && x <= top_ && tUs - topUs_ > kAgainUs &&
                        (uint64_t)(top_ - x) * 1000000 < (tUs - topUs_) * kStoodPerS;
     if (again) {
         stand_ = x;
@@ -204,15 +205,14 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
     else if (!easedUs_) easedUs_ = tUs;
     const bool quick = top_ - std::max(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs;
     const bool gone = level < top_ - kStoodFall, soon = tUs - topUs_ <= kStoodUs;
-    const bool stood = starts_ && stood_;
-    const bool flew = stood && gone && soon && overUs_ - highUs_ >= kOffUs;
+    const bool flew = starts_ && stood_ && gone && soon && overUs_ - highUs_ >= kOffUs;
     // From a stand it is waited for a little longer: whether it flies away.
     const bool sank = small_ ? gone : belowUs_ && tUs - belowUs_ >= kBelowUs && (!stood || quick || gone || !soon);
     const bool landed = !small_ && easedUs_ && tUs - easedUs_ >= kEasedUs && tUs - topUs_ >= kEasedTopUs;
     const bool steady = tUs - topUs_ >= kLevelUs;
     if (!sank && !landed && !steady) return false;
     high_ = false;
-    stood_ = !sank;
+    stood_ = stands_ && !sank;
     if (stood_) stand_ = top_;
     if (small_ && !sank) return false;
     low_ = level_;
