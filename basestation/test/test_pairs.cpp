@@ -1738,6 +1738,13 @@ static void savedLaps(unsigned loss) {
     const std::string whose = "&timer=" + idText(t.id);
     CHECK(has(get(a, ""), ("{\"timer_id\":\"" + idText(t.id) + "\",\"saved\":{\"works\":true,\"laps\":0,").c_str()) && has(get(a, ""), "\"all\":false,\"clearing\":false,\"area\":0,\"newest\":0}}"));
     CHECK(has(post(a, "clear=5&area=0" + whose, 400), "the timer saves no laps"));
+    // Asked all the same: refused once, and not asked again and again.
+    for (const uint8_t cmd : {gate::kCmdGetSaved, gate::kCmdGetModes}) {
+        const uint8_t newest4[4] = {};
+        CHECK(a.link->command(cmd, newest4, sizeof newest4, w.now, true) && a.link->pendingCommands());
+        w.run(loss ? 9000 : 2500);
+        CHECK(!a.link->pendingCommands() && a.link->failed(cmd));
+    }
     t.laps = &store;
     t.notNow = 3;
     // It says that it has them before they are read: how many are not known.

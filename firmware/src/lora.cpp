@@ -303,9 +303,9 @@ gate::State gateState() {
     race::snapshot(&s.race, &s.raceStartMs);
     int64_t utcMs;
     uint32_t errorMs;
-    if (gps::toUtcUs((int64_t)s.nowMs * 1000, &utcUs) && utcUs > 0) s.utcMs = (uint64_t)(utcUs / 1000);
+    if (gps::toUtcUs(nowUs - nowUs % 1000, &utcUs) && utcUs > 0) s.utcMs = (uint64_t)(utcUs / 1000);
     // As good as the base station takes it for: older, and it is left out.
-    else if (ntp::utc((int64_t)s.nowMs * 1000, &utcMs, &errorMs) && errorMs <= gate::kNtpErrorMs)
+    else if (ntp::utc(nowUs - nowUs % 1000, &utcMs, &errorMs) && errorMs <= gate::kNtpErrorMs)
         s.utcMs = (uint64_t)utcMs, s.utcNtp = true;
     static race::View session;   // this task only
     race::view(session);
