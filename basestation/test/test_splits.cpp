@@ -37,9 +37,17 @@ struct Page : Rules {
     }
 };
 
+struct Room : Memory {
+    int held = 0;
+    bool full = false;
+    void* take(size_t n) override { return full ? nullptr : (++held, malloc(n)); }
+    void give(void* p) override { --held, free(p); }
+};
+
 struct Track {
     Page page;
-    std::unique_ptr<Splits> s = std::make_unique<Splits>(page);
+    Room room;
+    std::unique_ptr<Splits> s = std::make_unique<Splits>(page, room);
     std::map<uint32_t, uint32_t> ids;   // by timer
     explicit Track(unsigned others = 1, uint32_t dm0 = 0, uint32_t dm1 = 0) {
         Course c;
@@ -438,6 +446,50 @@ static void landed() {
         }
 }
 
+// Without a course it holds nothing, and works all the same.
+static void memory() {
+    Page page;
+    Room room;
+    {
+        Splits s(page, room);
+        const auto idle = [&] {
+            Pass p;
+            p.timer = kLap, p.id = 1, p.ms = 10000, p.mhz = 5658;
+            s.passed(p), s.heard(kLap, 20000), s.rulesChanged(), s.fresh(), s.work();
+            CHECK(!s.after(0) && !s.tooLate() && !s.best(0, [](void*, const Lap&) { return true; }, nullptr).have && room.held == 0);
+        };
+        idle();
+        Course c;
+        c.n = 2, c.timers[0].id = kLap, c.timers[1].id = kA;
+        room.full = true;
+        CHECK(!s.set(c) && !s.reserve() && !s.course().n);
+        idle();
+        room.full = false;
+        for (int i = 0; i < 3; ++i) {
+            CHECK(s.set(c) && room.held == 1 && s.course().n == 2);
+            for (uint32_t k = 1; k <= 5; ++k) {
+                Pass p;
+                p.timer = kLap, p.id = (uint16_t)k, p.ms = k * 10000, p.mhz = 5658;
+                s.passed(p);
+            }
+            s.work();
+            CHECK(s.after(0));
+            // Another one needs no more.
+            room.full = true;
+            c.timers[1].dm = 100 + (uint32_t)i;
+            CHECK(s.set(c) && s.after(0));
+            c.timers[1].id = c.timers[1].id == kA ? kB : kA;
+            CHECK(s.set(c) && !s.after(0) && room.held == 1);
+            room.full = false;
+            CHECK(s.set(Course()));
+            idle();
+        }
+        CHECK(s.reserve() && room.held == 1 && s.set(Course()) && !room.held);
+        CHECK(s.set(c) && room.held == 1);
+    }
+    CHECK(!room.held);
+}
+
 static void anew() {
     Track t;
     t.pass(kLap, 10000), t.pass(kA, 15000), t.pass(kLap, 30000);
@@ -486,6 +538,7 @@ int main() {
     clockGoesRound();
     fallsOut();
     landed();
+    memory();
     anew();
     printf("test_splits: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

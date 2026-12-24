@@ -372,6 +372,74 @@ void compare(int count, int first, const char* only) {
     CHECK(sum[1].coldMissed < sum[0].coldMissed);
 }
 
+// A round whose start signal comes when the drone has stood 3 to 4 m before the
+// gate for a while, in Auto: how often the first pass is found. In practice it
+// is more seldom (auto_finder.h).
+void startSignal(int count) {
+    int found[2] = {};
+    for (int round = 0; round < 2; ++round)
+        for (int seed = 1; seed <= count; ++seed) {
+            Random r(seed), noise(seed + 7);
+            Options o;
+            o.laps = 3, o.waitM = r.in(3, 4), o.waitS = r.in(15, 40);
+            const Flight f = flights::fly(r, o, 3, r.in(28, 48));
+            const double signal = 3 + o.waitS - r.in(0.2, 1.2);
+            detect::Detector d;
+            d.begin();
+            d.setMode(detect::Mode::Auto);
+            Meter meter;
+            bool first = false;
+            for (size_t ms = 0; ms < f.db.size(); ms += 2) {
+                laprf::PassFinder::Pass p;
+                d.tick(ms * 1000, !round || (double)ms / 1e3 < signal);
+                if (d.sample(0, meter.read(pow(10, f.db[ms] / 10), noise), ms * 1000, 0, &p)) first |= fabs((double)p.peakUs / 1e6 - f.gates[0]) < 1;
+            }
+            found[round] += first;
+        }
+    printf("starts 3-4 m before the gate: the first pass is found %d times of %d in a round, %d in practice\n", found[1], count, found[0]);
+    CHECK(found[1] * 100 >= count * 70 && found[0] < found[1]);
+}
+
+// Walking pace, 1.5 m beside the timer, after a fly-through: a drone that is so
+// long at its top is not one that stands there, in a round or out of it.
+void slowlyPast(int count) {
+    int found[2] = {}, passes = 0;
+    for (int round = 0; round < 2; ++round)
+        for (int seed = passes = 0; seed < count; ++seed) {
+            Random r(seed + 1), noise(seed + 7);
+            flights::Fading fade;
+            std::vector<double> gates, times;
+            detect::Detector d;
+            d.begin();
+            d.setMode(detect::Mode::Tuned);
+            Meter meter;
+            uint64_t us = 0;
+            const auto past = [&](double speed) {
+                gates.push_back(us / 1e6 + 15 / speed);
+                for (double x = -15; x < 40; us += 2000) {
+                    const double v = x < 15 ? speed : 8, away = flights::distance(x, 1.5);
+                    fade.next(r, v, away);
+                    const double db = flights::levelAt(42, away) + fade.next(r, v, away);
+                    laprf::PassFinder::Pass p;
+                    d.tick(us, !round);
+                    if (d.sample(0, meter.read(pow(10, db / 10), noise), us, 0, &p)) times.push_back(p.peakUs / 1e6);
+                    x += v * 2e-3;
+                }
+            };
+            d.calibrate(1, detect::Step::Fly, 0);
+            past(10);
+            for (int k = 0; k < 5; ++k) past(1);
+            for (size_t k = 1; k < gates.size(); ++k, ++passes)
+                for (double t : times)
+                    if (fabs(t - gates[k]) < 1) {
+                        ++found[round];
+                        break;
+                    }
+        }
+    printf("1 m/s, 1.5 m beside, Tuned: %d passes of %d found in a round, %d in practice\n", found[1], passes, found[0]);
+    CHECK(found[1] * 100 >= passes * 80 && found[0] * 100 >= passes * 80);
+}
+
 // One pilot flies, with so many seats on: it must not matter how many. The scan
 // itself, a hop and a dump 0.14 ms as on the timer.
 struct FlightRadio : scan::RadioPort {
@@ -442,6 +510,7 @@ void seatsOn(int count) {
 
 int main(int argc, char** argv) {
     compare(argc > 1 ? atoi(argv[1]) : 8, argc > 2 ? atoi(argv[2]) : 1, argc > 3 ? argv[3] : "");
+    if (argc < 4) startSignal(100), slowlyPast(30);
     if (argc < 4) seatsOn(argc > 1 ? atoi(argv[1]) : 10);
     printf("test_detect_modes: %d checks, %d failures\n", checks.load(), fails.load());
     return fails ? 1 : 0;

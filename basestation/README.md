@@ -199,7 +199,11 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   and where it last crashed, if it has; its `fault` is what both cores were
   doing at the last crash or watchdog restart, kept without power too. Its `unused_called` is empty, or names
   what was called of the library parts the image leaves out
-  (`station/src/unused_parts.cpp`): worth a bug report.
+  (`station/src/unused_parts.cpp`): worth a bug report. Its `heap_low` is the
+  least memory there has been free since the start. `GET /api/station?stacks=1`
+  also has `heap_largest`, the largest piece of memory free now, and
+  `stacks`: how many bytes of each task's stack have never been used.
+  Not to be asked for all the time: everything else waits while they are read.
 - **In LiveTime or another LapRF program:** the base station answers as a
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 over USB or 192.168.4.1 on
   its Wi-Fi (one client at a time). Its passes are the timer's, with the
@@ -354,6 +358,8 @@ length.
   and a peak at most 10 dB over the threshold. Otherwise nobody knows, and the
   speed is not good enough to be told. It must be at most 10 % of the length, and
   5 % for a best speed: 50 m in Auto. These numbers are simulated.
+- Its passes and laps take 11.6 kB of memory, only while there is a course. If
+  that much is not free, the course is refused and all else goes on.
 - The base station follows one timer at a time, so the others' passes do not
   come yet: their stretches stay `waiting`.
 
@@ -449,6 +455,9 @@ curl -d 'controller=0' http://192.168.7.1/api/sim   # no controller any more
   when the mode ends. Unplugging it is always a way out.
 - The receiver board has no binding mode and no Wi-Fi to fall into. If it
   restarts, it gets its order again by itself.
+- What it needs of memory, 9 kB, is taken at the start, while the controller
+  is in the USB device, so a round never lacks it. If it was not to be had,
+  `refused` says so, and asking for the mode again starts the base station again.
 - Only over USB, as pairing: a `POST` from the hotspot gets 403.
 - It is refused, with the reason in `error`, while a race or round runs or is
   about to on a timer that answers, while a timer is being paired, forgotten
@@ -647,7 +656,9 @@ python3 host/upload_voice.py --host http://192.168.7.1 --voice en
 (Or over the station's Wi-Fi at `--host http://192.168.4.1`.) The script
 uploads `firmware/webui-dev/voice-pack/voice_<voice>.{mp3,json}` via HTTP
 `PUT`, reads both back with `GET` to check exact length and bytes, and
-confirms `304 Not Modified` against the returned `ETag`.
+confirms `304 Not Modified` against the returned `ETag`. A `PUT` or a `GET`
+of a clip or a pack takes 4 kB of memory while it goes on, and answers 503 when
+that is not free.
 
 ## Building and flashing
 

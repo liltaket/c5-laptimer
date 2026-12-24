@@ -3,12 +3,32 @@
 // sanitization, ETag generation, and failure/abort safety.
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include <new>
 #include <string>
 #include <vector>
 
 #include "voice_flash.h"
+
+// All the arrays asked for: how many are there now, and whether there is memory for one that may fail.
+static int arrays = 0;
+static bool noMemory = false;
+void* operator new[](size_t n, const std::nothrow_t&) noexcept {
+    void* p = noMemory ? nullptr : malloc(n);
+    arrays += p != nullptr;
+    return p;
+}
+void* operator new[](size_t n) {
+    ++arrays;
+    return malloc(n);
+}
+void operator delete[](void* p) noexcept {
+    arrays -= p != nullptr;
+    free(p);
+}
+void operator delete[](void* p, size_t) noexcept { operator delete[](p); }
 
 static int checks = 0, fails = 0;
 #define CHECK(c)                                                                       \
@@ -405,6 +425,47 @@ void testDropsALargerPack() {
     CHECK(!stuck.begin(&flash) && !stuck.ready());
 }
 
+// The sector an upload is gathered in is there while it goes on and no longer; without memory for it nothing is erased.
+void testUploadMemory() {
+    using voiceFlash::Slot;
+    SimFlash flash(voiceFlash::kRegionEnd);
+    voiceFlash::Store store;
+    CHECK(store.begin(&flash));
+    const std::vector<uint8_t> clip(5000, 0x5A);
+    const int before = arrays;
+    int status = 200;
+    const char* why = nullptr;
+    uint32_t written = 0;
+    auto begins = [&] { return store.writeBegin(Slot::Pilot0, "audio/wav", 5000, &status, &why); };
+    auto writes = [&] { return store.write(clip.data(), clip.size(), &status, &why); };
+
+    CHECK(begins() && arrays == before + 1);
+    CHECK(writes() && store.writeFinish(&written, &status, &why) && written == 5000 && arrays == before);
+
+    noMemory = true;
+    const int erased = flash.eraseCalls;
+    CHECK(!begins() && status == 503 && why && *why);
+    CHECK(!writes() && !store.writeFinish(&written, &status, &why));
+    store.writeAbort();
+    noMemory = false;
+    CHECK(flash.eraseCalls == erased && store.entry(Slot::Pilot0).size == 5000);
+    uint8_t back[16];
+    CHECK(store.read(Slot::Pilot0, 4990, back, 10) && back[9] == 0x5A);
+
+    CHECK(begins());
+    store.writeAbort();
+    CHECK(arrays == before);
+    CHECK(begins() && begins() && arrays == before + 1);   // the client of the first was gone
+    CHECK(!store.writeFinish(&written, &status, &why) && arrays == before);   // empty
+    CHECK(begins());
+    flash.failNextErase = true;
+    CHECK(!writes() && status == 500);
+    store.writeAbort();
+    CHECK(arrays == before);
+    CHECK(begins() && !store.writeBegin(Slot::Pilot0, "audio/wav", 1 << 20, &status, &why) && status == 413);
+    CHECK(arrays == before);   // the refused one took over from the first
+}
+
 // The voices in the repository fit the slots the page uploads them into.
 void testVoicePacksFit() {
     const struct {
@@ -435,6 +496,7 @@ int main() {
     testKeepsAlpha9PilotClips();
     testGivesUpTheLastTwoClips();
     testDropsALargerPack();
+    testUploadMemory();
     testVoicePacksFit();
     printf("test_voice_store: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

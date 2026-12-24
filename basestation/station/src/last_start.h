@@ -30,6 +30,5 @@ void begin();
 //  "longest_ms"},"id"}}. "tick_gap_ms": the longest since the start.
 // firmware.elf of that image and addr2line give the lines.
 size_t describe(uint32_t nowMs, char* out, size_t cap);
-constexpr size_t kDescribe = 1800;
 
 }  // namespace lastStart

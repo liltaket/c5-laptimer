@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <uri/UriBraces.h>
 
+#include <memory>
+#include <new>
+
 #include "esp_partition.h"
 #include "voice_flash.h"
 
@@ -90,27 +93,30 @@ void serveSlot(WebServer& web, voiceFlash::Slot slot, const char* cacheControl, 
     }
     char etag[24];
     voiceFlash::formatEtag(e, etag);
-    web.sendHeader("Cache-Control", cacheControl);
-    web.sendHeader("ETag", etag);
     if (web.header("If-None-Match") == etag) {
+        web.sendHeader("Cache-Control", cacheControl);
+        web.sendHeader("ETag", etag);
         web.send(304);
         return;
     }
+    constexpr size_t cap = 4096;
+    const std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[cap]);
+    if (!buf) return sendError(web, 503, "not enough memory now: try again");
     const char* type = store.contentType(slot);
+    web.sendHeader("Cache-Control", cacheControl);
+    web.sendHeader("ETag", etag);
     web.setContentLength(e.size);
     web.send(200, type, "");
 
     NetworkClient client = web.client();
-    uint8_t* buf = store.scratchBuf();
-    const size_t cap = store.scratchCap();
     uint32_t off = 0;
     while (off < e.size && client.connected()) {
         size_t n = e.size - off;
         if (n > cap) n = cap;
-        if (!store.read(slot, off, buf, n)) break;
+        if (!store.read(slot, off, buf.get(), n)) break;
         size_t sent = 0;
         while (sent < n && client.connected()) {
-            size_t w = client.write(buf + sent, n - sent);
+            size_t w = client.write(buf.get() + sent, n - sent);
             if (w == 0) break;
             sent += w;
         }

@@ -13,6 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <memory>
+
 namespace voiceFlash {
 
 constexpr uint32_t kSector = 0x1000;          // 4 KiB flash erase sector
@@ -115,6 +117,7 @@ public:
     bool read(Slot slot, uint32_t at, uint8_t* out, size_t n) const;
 
     // Streaming upload into a slot. declaredSize == 0 means unknown/omitted.
+    // It takes a sector of memory until writeFinish() or writeAbort(): 503 without.
     bool writeBegin(Slot slot, const char* rawContentType, uint32_t declaredSize, int* httpStatus, const char** why);
     bool write(const uint8_t* data, size_t n, int* httpStatus, const char** why);
     bool writeFinish(uint32_t* outBytes, int* httpStatus, const char** why);
@@ -123,13 +126,10 @@ public:
     // Clear a slot's entry in the header sector.
     bool remove(Slot slot, const char** why);
 
-    // 4 KiB scratch buffer owned by Store (safe to use while !writing_).
-    uint8_t* scratchBuf() { return buf_; }
-    static constexpr size_t scratchCap() { return kSector; }
-
 private:
     bool readHeader(uint32_t offset, Header& h);
     bool flushSector();
+    bool finish(uint32_t* outBytes, int* httpStatus, const char** why);
     bool commitHeader();
     void dropOverwritten();
 
@@ -147,7 +147,7 @@ private:
     uint32_t fnv1a_ = 0;
     size_t bufLen_ = 0;
     char writeType_[24] = {};
-    uint8_t buf_[kSector] = {};
+    std::unique_ptr<uint8_t[]> buf_;   // a sector, only during an upload
 };
 
 }  // namespace voiceFlash

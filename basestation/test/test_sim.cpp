@@ -455,7 +455,7 @@ static void testBoardAgainst() {
 
 static std::string say(const sim::View& v, const sim::Pad& pad) {
     static char out[4096];
-    size_t n = sim::describe(v, pad, out, sizeof out);
+    size_t n = sim::describe(v, v.on ? &pad : nullptr, out, sizeof out);
     CHECK(n == strlen(out) && out[n - 1] == '}');
     int depth = 0, quotes = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -540,7 +540,7 @@ static void testAnswer(bool print) {
     v.status.counts.expected = v.status.counts.gaps = v.status.counts.longestGap = 0xFFFFFFFF;
     CHECK(say(v, pad).size() < 2000);
     char small[50];
-    CHECK(sim::describe(v, pad, small, sizeof small) == sizeof small - 1 && !small[49]);
+    CHECK(sim::describe(v, &pad, small, sizeof small) == sizeof small - 1 && !small[49]);
 }
 
 int main(int argc, char**) {
