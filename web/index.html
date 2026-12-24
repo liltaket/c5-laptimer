@@ -5902,7 +5902,8 @@ function drawTvOne(box, r, race) {
 // The lap timer and up to four more, in the order they are flown past. The dongle works out each lap's stretches and speeds
 // (basestation/common/course_board.h). It knows seats, not people: whose a lap was, and so the boards, is made here.
 let course = null, courseBusy = false, courseOut = 0, courseTurn = 0;   // courseOut: changes on their way; courseTurn: another after each. course: what /api/course said; null: not asked yet, false: none (older firmware, or the timer's own page)
-let splits = {next: 0, laps: new Map()}, splitTag = null, splitsBusy = false, outTold = "", stretchBest = [];   // laps by seat:start; outTold: the passes taken out here, as the dongle knows them
+const noSplits = () => ({next: 0, laps: new Map(), ends: new Map()});   // laps by seat:start, ends the same by seat:end
+let splits = noSplits(), splitTag = null, splitsBusy = false, outTold = "", stretchBest = [];   // outTold: the passes taken out here, as the dongle knows them
 const onCourse = () => course?.timers?.length > 1;
 const placeName = (t, i) => t.name || (tieOf(t.id) ? tieName(tieOf(t.id)) : i ? "Another timer" : "The timer");
 const placeAt = i => { const T = course.timers; i %= T.length; return placeName(T[i], i); };   // the last stretch ends where the first begins
@@ -5921,15 +5922,19 @@ async function readCourse() {
 async function syncSplits(tag) {
   if (direct() || splitsBusy || !st?.timer) return;
   const out = () => Object.keys(takenOut()).slice(-40).join();
-  if (tag == null) { if (course) course.timers = []; if (splits.run != null) splits = {next: 0, laps: new Map()}; splitTag = null; return drawSplits(); }
+  if (tag == null) { if (course) course.timers = []; if (splits.run != null) splits = noSplits(); splitTag = null; return drawSplits(); }
   if (tag === splitTag && out() === outTold) return drawSplits();
   splitsBusy = true;
   try {
     for (let more = true; more;) {
       const a = await api(`/api/splits?since=${splits.next}`), other = a.run !== splits.run || a.boot !== splits.boot;
-      if (other || a.course !== splits.course) { const from0 = !splits.next; splits = {run: a.run, boot: a.boot, course: a.course, next: 0, laps: new Map()}; if (other) outTold = ""; if (!from0) continue; }
+      if (other || a.course !== splits.course) { const from0 = !splits.next; splits = {...noSplits(), run: a.run, boot: a.boot, course: a.course}; if (other) outTold = ""; if (!from0) continue; }
       if (course?.rev !== a.course || !course.timers.length || course.timers.some(t => t.heard == null)) { await readCourse(); drawCourse(); }
-      for (const l of a.laps) if (l.gone) splits.laps.delete(passId({seat: l.seat, ms: l.start})); else splits.laps.set(passId({seat: l.seat, ms: l.start}), l);
+      for (const l of a.laps) {
+        const at = passId({seat: l.seat, ms: l.start}), end = x => passId({seat: x.seat, ms: x.end}), was = splits.laps.get(at); if (was && splits.ends.get(end(was)) === was) splits.ends.delete(end(was));
+        splits.laps.delete(at); if (!l.gone) { splits.laps.set(at, l); if (l.end) splits.ends.set(end(l), l); }
+      }
+      while (splits.laps.size > PASSES_MAX) { const [at, l] = splits.laps.entries().next().value; splits.laps.delete(at); splits.ends.delete(passId({seat: l.seat, ms: l.end})); }   // no longer than the passes
       splits.next = a.next; more = a.more;
     }
     if (out() !== outTold) { const now = out(); await api("/api/splits", `boot=${boot()}&out=${now}`, AbortSignal.timeout(LOST_MS)); outTold = now; }
@@ -5937,7 +5942,7 @@ async function syncSplits(tag) {
   } catch (e) { console.warn(e); }   // asked again with the next answer
   splitsBusy = false; drawSplits();
 }
-const splitOf = (seat, end) => onCourse() ? [...splits.laps.values()].find(l => l.seat === seat && l.end === end) : null;
+const splitOf = (seat, end) => onCourse() ? splits.ends.get(passId({seat, ms: end})) : null;
 const perHour = mps => Math.round(mps * (prefs.mph ? 2.23694 : 3.6)), hourly = () => prefs.mph ? "mph" : "km/h", speed = leg => leg.mps_sure ? `${perHour(leg.mps)}<i> ± ${Math.max(1, perHour(leg.mps_err))}</i> ${hourly()}` : leg.mps && expert() ? `~${perHour(leg.mps)} ${hourly()}` : "";
 const legTime = leg => `${leg.sure ? "" : "~"}${sec1(leg.ms)}`;   // in tenths: two timers do not agree on more
 const speedBig = leg => `${perHour(leg.mps)}<i> ± ${Math.max(1, perHour(leg.mps_err))} ${hourly()}</i>`;
