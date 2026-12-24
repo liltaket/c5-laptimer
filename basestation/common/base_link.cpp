@@ -603,8 +603,9 @@ uint16_t Link::mhzAt(unsigned seat, uint32_t timerMs) const {
 void Link::retuned(unsigned seat, uint32_t timerMs) {
     bool any = false;
     for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) {
-        if (s->boot != boot_ || (int32_t)(s->pass.ms - tunedToMs_[seat]) <= 0) break;
-        if (s->pass.seat != seat || !s->pass.mhz) continue;
+        if (s->boot != boot_) break;
+        // A pass can be told after later ones: the timer may hold one back.
+        if (s->pass.seat != seat || !s->pass.mhz || (int32_t)(s->pass.ms - tunedToMs_[seat]) <= 0) continue;
         place(n).pass.mhz = 0;
         any = true;
     }
