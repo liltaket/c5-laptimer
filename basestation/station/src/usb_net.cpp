@@ -172,8 +172,6 @@ size_t describe(char* out, size_t cap) {
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
 
-bool on(uint32_t ip) { return !((ip ^ kIp) & kMask); }
-
 bool begin() {
     if (registered != ESP_OK) return false;
     txDone = xSemaphoreCreateBinary();

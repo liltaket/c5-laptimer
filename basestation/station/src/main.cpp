@@ -1,10 +1,9 @@
 // The base station on an ESP32-S3: polls the timer over the LoRa modem
 // (UART1, RX GPIO4, TX GPIO5), and serves the web page and its API
-// (common/base_link.h) on its own Wi-Fi network, on a USB network adapter
-// (usb_net.h) and over the USB serial port, and answers LapRF clients on
-// TCP 5403 (laprf_gate.h). When the Wi-Fi is on:
-// common/wifi_policy.h. GET /api/station shows it and the USB state;
-// POST /api/station wifi=auto|on|off changes it (kept across restarts).
+// (common/base_link.h) on a USB network adapter (usb_net.h) and over the USB
+// serial port, and answers LapRF clients on TCP 5403 (laprf_gate.h). It has
+// no other way in: its Wi-Fi radio is for the goggles alone, and has no
+// network. Pairing (/api/pair) relies on that. GET /api/station: its state.
 //
 // The timer it is paired with, and pairing a new one: common/pairs.h, GET and
 // POST /api/pair. The radio is on the channel that one names.
@@ -51,7 +50,6 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WebServer.h>
-#include <WiFi.h>
 #include <stdarg.h>
 
 #include <memory>
@@ -63,7 +61,6 @@
 #include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_rom_md5.h"
-#include "tusb.h"
 
 #include "base_link.h"
 #include "goggle_radio.h"
@@ -93,14 +90,12 @@
 #include "usb_guard.h"
 #include "usb_net.h"
 #include "voice_store.h"
-#include "wifi_policy.h"
 
 namespace {
 
 constexpr int kModemRx = 4, kModemTx = 5;
 // Not a secret: it keeps passers-by from joining by accident. Anyone on
 // this network can start races and change the timer's seats.
-constexpr char kWifiPassword[] = "c5laptimer";
 constexpr uint32_t kHelloEveryMs = 5000;
 // The modem's radio: the timer's frequency (sx1281.h), and the SX1280's own
 // output into the receiver's amplifier (modem_frame.h for the steps):
@@ -217,11 +212,6 @@ uint32_t logTriedAt = 0;
 constexpr uint32_t kLogAgainMs = 1000;
 using LogText = std::unique_ptr<char[]>;   // of Updater::kLogText, only while it is stored or read
 LogText logText() { return LogText(new (std::nothrow) char[base::Updater::kLogText]); }
-base::WifiMode wifiMode = base::WifiMode::Auto;
-bool wifiOn = false;
-bool gogglesOn = false;   // the Wi-Fi's station interface is, for them
-char ssid[24];
-uint32_t computerSeenMs = 0;   // last time a computer had the USB port
 volatile uint32_t wantedBaud = modem::kBaud;
 uint32_t currentBaud = modem::kBaud;
 
@@ -379,33 +369,14 @@ String form() {
     return f;
 }
 
-// Whether a computer has the USB port. One that sleeps keeps the port, but
-// suspends it.
-bool computerThere() { return (bool)USB && !tud_suspended(); }
-
-// The Wi-Fi network up or down as the mode and the USB port say, and the
-// station interface on once a pilot has goggles; neither beside the sticks.
-void applyWifi(uint32_t now) {
-    bool there = computerThere();
-    if (there) computerSeenMs = now;
-    const bool simulator = simWanted || simUsb::on();
-    bool want = base::wifiWanted(wifiMode, there ? 0 : now - computerSeenMs, simulator), wantGoggles;
+// The radio on once a pilot has goggles; not beside the sticks, which come on the same band.
+void followGoggles() {
+    bool want;
     {
         Shared shared;
-        wantGoggles = goggleLaps.settings().any() && !simulator;
+        want = goggleLaps.settings().any() && !simWanted && !simUsb::on();
     }
-    if (want == wifiOn && wantGoggles == gogglesOn) return;
-    goggleRadio::stop();
-    if (wifiOn && !want) WiFi.softAPdisconnect(true);
-    WiFi.mode(want ? (wantGoggles ? WIFI_AP_STA : WIFI_AP) : (wantGoggles ? WIFI_STA : WIFI_OFF));
-    if (want && !wifiOn) WiFi.softAP(ssid, kWifiPassword, goggleRadio::kChannel);
-    if (want != wifiOn) {
-        if (want) Serial.printf("# Wi-Fi %s on at %s\n", ssid, WiFi.softAPIP().toString().c_str());
-        else Serial.printf("# Wi-Fi off\n");
-    }
-    if (wantGoggles) goggleRadio::start();
-    wifiOn = want;
-    gogglesOn = wantGoggles;
+    goggleRadio::turn(want);
 }
 
 void md5(const uint8_t* data, size_t n, uint8_t* out) {
@@ -448,30 +419,17 @@ size_t taskStacks(char* out, size_t cap) {
     return n + snprintf(out + n, cap - n, "}");
 }
 
-// /api/station: GET the state, POST wifi=auto|on|off.
-int stationApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
-    if (!strcmp(method, "POST")) {
-        char mode[8];
-        base::WifiMode m;
-        if (!base::formText(form, "wifi", mode, sizeof mode) || !base::parseWifiMode(mode, &m)) {
-            *len = snprintf(out, cap, "{\"ok\":false,\"error\":\"wifi must be auto, on or off\"}");
-            return 400;
-        }
-        wifiMode = m;
-        prefs.putUChar("wifi", (uint8_t)m);
-    }
+// GET /api/station: the state.
+int stationApi(const char* form, char* out, size_t cap, size_t* len) {
     char net[128], repairs[224], laprf[160], firmware[240];
     usbNet::describe(net, sizeof net);
     selfFlash::describe(turn.waits(), firmware, sizeof firmware);
     usbGuard::describe(repairs, sizeof repairs);
     laprfGate::describe(laprf, sizeof laprf);
     int n = snprintf(out, cap,
-                     "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
-                     "\"usb\":%s,\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
+                     "{\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
                      "\"confirmed\":%s},\"firmware\":%s,\"package_room\":%lu,\"sim\":%s,\"start\":",
-                     base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
-                     wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
-                     computerThere() ? "true" : "false", net, repairs, laprf, (unsigned long)modemKhz, kModemRadio.dbm,
+                     net, repairs, laprf, (unsigned long)modemKhz, kModemRadio.dbm,
                      modemConfigured ? "true" : "false", firmware,
                      (unsigned long)(haveStore ? package.capacity() : 0), simWanted ? "true" : "false");
     // The rest has its room: an answer is many times as long.
@@ -549,9 +507,8 @@ const char* simChange(const sim::Request& r) {
     return nullptr;
 }
 
-// /api/sim (common/sim_mode.h). cable: the request came over USB; only then
-// may it change something.
-int simApi(const char* method, const char* form, bool cable, char* out, size_t cap, size_t* len) {
+// /api/sim (common/sim_mode.h).
+int simApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
     if (strcmp(method, "POST")) {
         sim::View v;
         v.on = simWanted;
@@ -563,10 +520,6 @@ int simApi(const char* method, const char* form, bool cable, char* out, size_t c
         const sim::Pad* pad = v.on ? &simUsb::look(&v) : nullptr;
         *len = sim::describe(v, pad, out, cap);
         return 200;
-    }
-    if (!cable) {
-        *len = snprintf(out, cap, "{\"ok\":false,\"error\":\"plug the dongle into a computer to fly a simulator\"}");
-        return 403;
     }
     sim::Request r;
     const char* why = simDue ? "the base station is restarting" : sim::readRequest(form, goggleLaps.settings(), &r);
@@ -597,25 +550,18 @@ void simStep(uint32_t now) {
     esp_restart();
 }
 
-// Both APIs, from Wi-Fi or USB.
-int api(const char* method, const char* path, const char* form, bool usb, size_t* len) {
+// Both APIs, from the USB network or the serial port.
+int api(const char* method, const char* path, const char* form, size_t* len) {
     Shared shared;
-    if (!strcmp(path, "/api/station")) return stationApi(method, form, answer, sizeof answer, len);
+    if (!strcmp(path, "/api/station") && !strcmp(method, "GET")) return stationApi(form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/course") || !strcmp(path, "/api/splits")) return courseBoard.api(method, path, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/goggles")) return gogglesApi(method, form, answer, sizeof answer, len);
-    if (!strcmp(path, "/api/sim")) return simApi(method, form, usb, answer, sizeof answer, len);
-    return gate.api(method, path, form, usb, ownUpdate(), simWanted, millis(), answer, sizeof answer, len);
+    if (!strcmp(path, "/api/sim")) return simApi(method, form, answer, sizeof answer, len);
+    return gate.api(method, path, form, ownUpdate(), simWanted, millis(), answer, sizeof answer, len);
 }
 
 // Whether a POST comes from this base station's own page, or no browser.
 bool ownPage() { return web.method() != HTTP_POST || origin::allowed(web.header("Origin").c_str(), web.hostHeader().c_str()); }
-
-// Whether the request came over the USB cable. The hotspot's password is the
-// same in every base station, so anybody near may be on that one.
-bool overUsb() {
-    WiFiClient& c = web.client();
-    return usbNet::on(c.localIP()) && usbNet::on(c.remoteIP());
-}
 
 // At every esp_restart(): for the simulator, an update or a stuck cable. Who
 // asks for one may have the lock; then the list is as it was last saved.
@@ -643,7 +589,7 @@ void serveApi() {
     size_t len;
     if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
     const char* method = web.method() == HTTP_POST ? "POST" : "GET";
-    int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
+    int status = api(method, web.uri().c_str(), form().c_str(), &len);
     sendTag();
     web.sendHeader("Cache-Control", "no-store");
     web.send_P(status, "application/json", answer, len);   // from where it is: only loop() answers, one at a time
@@ -860,7 +806,7 @@ void usbRequest(char* line) {
     char* query = strchr(path, '?');
     if (query) *query++ = 0;
     size_t len;
-    int status = api(method, path, body ? body : (query ? query : ""), true, &len);
+    int status = api(method, path, body ? body : (query ? query : ""), &len);
     Serial.printf("@%d ", status);
     Serial.write((const uint8_t*)answer, len);
     Serial.write('\n');
@@ -1012,7 +958,7 @@ void radioTask(void*) {
 }  // namespace
 
 void setup() {
-    bootloader_random_enable();   // before the Wi-Fi, which must not run meanwhile
+    bootloader_random_enable();   // before the goggles' radio, which must not run meanwhile
     rng::gather(esp_fill_random, esp_rom_delay_us);
     bootloader_random_disable();
     sharedLock = xSemaphoreCreateMutex();
@@ -1024,12 +970,7 @@ void setup() {
     Serial1.setRxBufferSize(8192);
     Serial1.begin(modem::kBaud, SERIAL_8N1, kModemRx, kModemTx);
 
-    uint8_t mac[6];
-    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
-    snprintf(ssid, sizeof ssid, "C5-Gate-%02X%02X", mac[4], mac[5]);
     prefs.begin("gate");
-    uint8_t stored = prefs.getUChar("wifi", (uint8_t)base::WifiMode::Auto);
-    wifiMode = stored <= (uint8_t)base::WifiMode::Off ? (base::WifiMode)stored : base::WifiMode::Auto;
     if (prefs.isKey(kLogKey)) {
         LogText text = logText();
         if (text && prefs.getString(kLogKey, text.get(), base::Updater::kLogText)) updater.restoreLog(text.get());
@@ -1041,9 +982,7 @@ void setup() {
     pairs.begin(millis());
     lastStart::begin();
     goggleRadio::begin(nextForGoggles);
-    // The network stack, which the web server needs whether or not the Wi-Fi
-    // is on (WiFi.mode() starts it only when it turns the Wi-Fi on).
-    Network.begin();
+    Network.begin();   // the network stack, for the web server, and the events the goggles' radio needs
     haveStore = package.begin();
     const char* why = nullptr;
     if (!haveStore) Serial.printf("# no partition for update packages\n");
@@ -1084,7 +1023,6 @@ void setup() {
     voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
     web.begin(80);
-    Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
     simRoom = simUsb::begin();
     if (!simRoom) {
         simRefused = "not enough memory for the simulator";
@@ -1109,7 +1047,7 @@ void setup() {
         Serial.flush();
         esp_restart();
     }
-    applyWifi(millis());
+    followGoggles();
     // The course last: it may only have what all of the above leaves (kLeaveFree).
     bool haveCourse, used;
     {
@@ -1147,7 +1085,7 @@ void loop() {
     selfFlash::loop(now, modemReady);
     statusLed::tick(now, updating || selfFlash::restarting());
     fromUsb();
-    applyWifi(now);
+    followGoggles();
     web.handleClient();
     delay(1);
 }
