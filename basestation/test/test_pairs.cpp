@@ -26,11 +26,15 @@ static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 using Bytes = std::vector<uint8_t>;
+static const uint32_t kNumbers = 88172645u;
+static uint32_t rndNow = kNumbers;
 static uint32_t rnd() {
-    static uint32_t x = 88172645u;
-    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
-    return x;
+    rndNow ^= rndNow << 13, rndNow ^= rndNow >> 17, rndNow ^= rndNow << 5;
+    return rndNow;
 }
+// For a test whose limits are close to what is usual: it gets the same numbers
+// whatever is tested before it.
+static void sameNumbers() { rndNow = kNumbers; }
 static void random(uint8_t* out, size_t n) {
     while (n--) *out++ = (uint8_t)(rnd() >> 13);
 }
@@ -3239,6 +3243,7 @@ static void overUsb() {
 
 // One silent, one that starts again, and the one in use gone.
 static void othersGoOn() {
+    sameNumbers();
     double base[2] = {};
     for (int silent : {0, 1, 2}) {   // which: none, another one, the one in use
         double half = 0, most = 0;
@@ -3277,6 +3282,7 @@ static void othersGoOn() {
 // Two base stations with three timers each on one channel, each with the one in
 // use off: looking for it takes neither the other's place in the ring nor its own.
 static void besideAnotherSet() {
+    sameNumbers();
     for (unsigned loss : {0u, 10u}) {
         double down = 0, n = 0;
         std::vector<uint32_t> waits;
@@ -3321,6 +3327,7 @@ static void besideAnotherSet() {
 // Several near the base station go to the faster speed together, and back
 // together, whatever ends it: nobody is left at the other one for long.
 static void fasterTogether() {
+    sameNumbers();
     const auto near = [](Course& c) { return c.s->crew->up(); };
     // From the passes on, so long until they are there; and until all are back and stay.
     const auto goes = [&](Course& c, uint32_t ms) {
