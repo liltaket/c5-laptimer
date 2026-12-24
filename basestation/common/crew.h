@@ -39,7 +39,7 @@
 // A timer from before this, or a single one: always the usual speed.
 //
 // GET /api/timers: {"ok":true,"max":4,"near":false,"timers":[{"id":"1A2B3C4D","name":"Gate 2","use":false,
-//     "why":null or "channel" (its pair is on another one: add it again) or "room" (kAtOnce are followed)
+//     "why":null or "channel" (its pair is on another one, see pairs.h) or "room" (kAtOnce are followed)
 //     or "memory" (too little is free here to follow one more),
 //     "up":true,"boot":7,"run":123,"next":12,"sent_to":81234 or null,"race":0}]}
 //   near: at the faster speed; next: the number its next pass gets here; sent_to: all its passes up to
