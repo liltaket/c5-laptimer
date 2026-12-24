@@ -1056,7 +1056,7 @@ const TESTS = {
   },
   async "earlier sessions: on the timer's own page, and cleared there"() {
     const i = serve(); await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=days`, {method: "POST"}).catch(() => null)); const t = await open("savedown", {mock: i, path: "?mode=practice&quiet"});
-    await until("folded", () => t.js(`!!$("archbox") && ties !== null`)); await t.js(`document.querySelector("#archbox summary").click()`); await until("read", () => t.js(`document.querySelectorAll(".pt-open").length === 6 && !pastBusy`));
+    await until("folded", () => t.js(`!!$("archbox") && ties !== null && pastFor === "true:" + (ties.id ?? "")`)); await t.js(`document.querySelector("#archbox summary").click()`); await until("read", () => t.js(`document.querySelectorAll(".pt-open").length === 6 && !pastBusy`));
     await t.js(`document.querySelector("[data-act=pastask]").click()`); same("nothing kept here", await t.js(`document.querySelector(".pt-ask p").textContent`), "Clear the laps saved on the timer?They cannot be brought back."); await t.js(`document.querySelector("[data-act=pastclear]").click()`);
     await until("done", () => t.js(`!past.saved?.clearing && /are cleared/.test($("toast").textContent) && !$("archbox")`)); same("no fault on the way", t.errors, []);
   },
@@ -1612,8 +1612,9 @@ const TESTS = {
     // Practice stopped and resumed, a new session, and a lap taken out.
     await t.js("stopSession()"); await names("nobody while Practice is stopped", null); await t.js("stopSession()"); await names("Ann again", ann);
     await t.js(`location.hash = ""; mode = "practice"; view = "timing"; renderTiming(); $("p-sessbtn").click()`); await until("a new session", async () => (await has()).mock.asked.some(x => x.fresh === ann));
-    await t.js(`{ const t0 = timerNow(); addPasses([[0, 0], [1, 9000], [2, 15000]].map(([n, ms]) => ({boot: boot(), seat: ${seat}, ms: Math.round(t0) + 100 + ms, peak: 0}))); prefs.session.from = Math.round(t0); flownOf = null; takeOut([\`${seat}:\${Math.round(t0) + 9100}\`], true); }`);
-    await until("the best that is left", async () => (await has()).mock.best[ann] === 15000);
+    // No pass of the mock's own pilot meanwhile, and time for one answer that is lost: then the page sends it again after 20 s.
+    await t.js(`{ const t0 = timerNow(); addPasses([[0, 0], [1, 9000], [2, 15000]].map(([n, ms]) => ({boot: boot(), seat: ${seat}, ms: Math.round(t0) + 100 + ms, peak: 0}))); prefs.session.from = Math.round(t0); flownOf = null; takeOut([\`${seat}:\${Math.round(t0) + 9100}\`], true); window.ADD = addPasses; addPasses = () => []; }`);
+    await until("the best that is left", async () => (await has()).mock.best[ann] === 15000, 40000); await t.js("addPasses = ADD; 0");
     // The minimum lap, a race with heats, and a radio that failed.
     await t.js(`{ prefs.minLap = 5000; savePrefs(); }`); await until("the minimum lap", async () => (await has()).min_lap === 5000);
     // The two limits cannot pass each other, set here or left so by an earlier version: the dongle would refuse them, and the channels with them.
