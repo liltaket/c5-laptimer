@@ -9,6 +9,8 @@
 //     than one, and the lap has no time there: it is never guessed.
 //   - Until that timer is known to have told all it saw, a missing pass is
 //     waited for.
+//   - A lap or a pass whose channel is not known may be anybody's: neither
+//     "none" nor a time is said then.
 //   - A pass that comes late, or again with another time, corrects the laps.
 //
 // Passes and what a timer has told come in through passed() and heard(), on
@@ -48,7 +50,7 @@ struct Pass {
     uint32_t ms = 0;
     uint16_t offCm = 0;   // how far from the timer the drone may have been then, in 95 of 100; 0: not known,
                           // also when the two clocks are not known to 5 ms
-    uint16_t mhz = 0;     // who it was: the timers' seats need not be the same
+    uint16_t mhz = 0;     // who it was: the timers' seats need not be the same. 0: not known
     uint8_t seat = 0;     // the lap timer's
 };
 
@@ -76,7 +78,7 @@ constexpr unsigned kTellPct = 10;       // off by no more: a speed
 constexpr unsigned kBoardPct = 5;       // and one that can be a best: the best of many picks out the errors
 constexpr unsigned kAgainPct = 10;      // so much over the next best, it waits for another like it
 
-enum class Why : uint8_t { Ok, Flying, Waiting, None, Several, Order, Start };
+enum class Why : uint8_t { Ok, Flying, Waiting, None, Several, Order, Start, Unknown };
 
 struct Leg {
     Why why = Why::Flying;
@@ -156,7 +158,7 @@ private:
     unsigned held_ = 0;
     Chain before_[kSeats];     // as far as the passes that have fallen out go
     bool haveFloor_ = false;
-    uint32_t floorMs_ = 0;     // of the last one that did: laps from there or earlier stay as they are
+    uint32_t floorMs_ = 0;     // of the last one that did: laps from there or earlier stay as they are, if they are over
     bool heard_[kTimers] = {};
     uint32_t heardMs_[kTimers] = {};
     bool haveLatest_ = false;

@@ -557,10 +557,10 @@ uint8_t Link::takeSeq() {
     return seq;
 }
 
-// A clear somebody waits for goes on at the pace there is.
+// A clear somebody waits for, or passes without their channel: at the pace there is.
 bool Link::savedDue(uint32_t nowMs) const {
     if (!copy_ || !copy_->works() || !givesSaved_ || !linkUp(nowMs) || resync_ || taking_ || fromStart_ || quiet_ || updating_ || raceHold() ||
-        olderComing() || (clearTo_ ? havePassMs_ && nowMs - lastPassMs_ < kOlderAfterMs : busy(nowMs)))
+        olderComing() || (clearTo_ || noChannel_ ? havePassMs_ && nowMs - lastPassMs_ < kOlderAfterMs : busy(nowMs)))
         return false;
     const bool whole = savedRead_ && !savedNew_ && !savedClearing_ && !savedMissing_ && !clearTo_;
     return !whole && (!savedRead_ || savedNew_ || nowMs - savedMs_ >= (clearTo_ ? kPollGapMs : kSavedAgainMs));
@@ -587,9 +587,35 @@ void Link::storeSaved(const gate::Reply& r, uint32_t nowMs) {
     savedAsk_ = next.ask ? next.before : 0;
     savedRead_ = !next.ask;
     savedMs_ = nowMs;
+    if (savedRead_ && noChannel_) findChannels();
     if (clearTo_ && copy_->forgotten(savedArea_) >= clearTo_) clearTo_ = 0;
     // It took the command, and has started again before that was on its flash.
     if (clearTo_ && savedRead_ && !next.failed && !savedClearing_ && !cmdCount_) sendClear(clearTo_, nowMs);
+}
+
+// 0 while a change to the seat is not read back, too.
+uint16_t Link::mhzAt(unsigned seat, uint32_t timerMs) const {
+    return slotPages_ == kAllPages && seat < gate::kSeats && seatRead(seat) && (int32_t)(timerMs - tunedMs_[seat]) >= 0 ? slots_[seat].mhz : 0;
+}
+
+void Link::findChannels() {
+    struct Look {
+        Link& link;
+        unsigned found = 0;
+    } look = {*this};
+    copy_->all(savedArea_, [](void* me, laps::Place, const laps::Record& r) {
+        Look& s = *(Look*)me;
+        const uint16_t mhz = r.kind == laps::Kind::Pass ? laps::mhzOf(r) : 0;
+        if (!mhz) return;
+        for (StoredPass& p : s.link.passes_) {
+            if (p.pass.mhz || p.boot != r.start || p.pass.id != r.number || p.pass.ms != r.ms || p.pass.seat != r.low) continue;
+            p.pass.mhz = mhz;
+            ++s.found;
+        }
+    }, &look);
+    if (look.found) ++channelsFound_;
+    noChannel_ = false;
+    for (uint32_t n = nextN_ > kPasses ? nextN_ - kPasses : 1; n < nextN_; ++n) noChannel_ |= !place(n).pass.mhz && place(n).boot == boot_;
 }
 
 bool Link::sendClear(laps::Place to, uint32_t nowMs) {
@@ -693,7 +719,9 @@ void Link::storePasses(const gate::Reply& r) {
 }
 
 void Link::store(const gate::Pass& p) {
-    place(nextN_) = {nextN_, boot_, p};
+    StoredPass& s = place(nextN_) = {nextN_, boot_, p};
+    s.pass.mhz = mhzAt(p.seat, p.ms);
+    noChannel_ |= !s.pass.mhz;
     ++nextN_;
 }
 
@@ -711,7 +739,8 @@ void Link::storeOlder(const gate::Reply& r) {
         if (r.passes[i].id != (uint16_t)(firstId_ - 1)) return;   // to an earlier question
         room = nextN_ + older_ <= kPasses;
         if (!room) break;
-        place(0u - older_++) = {0, boot_, r.passes[i]};
+        place(0u - older_++) = {0, boot_, r.passes[i]};   // without its channel
+        noChannel_ = true;
         firstId_ = r.passes[i].id;
     }
     if (room && r.count == gate::kPassesPerReply) return;
@@ -933,7 +962,12 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         ++otaReplies_;
         break;
     case lorapkt::kTypeGateSlots:
-        for (unsigned i = 0; i < gate::kSlotsPerReply; ++i) slots_[r.first + i] = r.slots[i];
+        if (!haveStatus_) break;   // its clock is not known: read again after a status
+        for (unsigned i = 0; i < gate::kSlotsPerReply; ++i) {
+            const unsigned seat = r.first + i;
+            if (!(slotPages_ >> (r.first / gate::kSlotsPerReply) & 1) || slots_[seat].mhz != r.slots[i].mhz) tunedMs_[seat] = timerMs_ + (nowMs - timerAtMs_);
+            slots_[seat] = r.slots[i];
+        }
         slotPages_ |= (uint8_t)(1u << (r.first / gate::kSlotsPerReply));
         slotsStale_ &= (uint8_t)~(1u << (r.first / gate::kSlotsPerReply));
         break;
