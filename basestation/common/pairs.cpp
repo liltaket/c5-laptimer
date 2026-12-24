@@ -103,13 +103,16 @@ bool Pairs::save(unsigned place, const Held& h) {
 // session it has and all its passes, and so does the one before.
 void Pairs::use(unsigned place) {
     const bool followed = others_ && paired() && place < kTimers && place != use_ && others_->change(place);
+    if (!followed)
+        for (const unsigned k : {use_, place})
+            if (k < kTimers) left(k);
+    if (place != aside_) linked_ = false;   // not known yet
     use_ = place;
     aside_ = kTimers;
-    taking_ = ownerSent_ = telling_ = false;
+    taking_ = telling_ = false;
     on_ = expected_ = On::Own;
     looked_ = On::Common;
     pauseMs_ = 0;
-    ownerDue_ = paired();
     newly_ = true;
     if (followed) lookedFrom_ = link_.silent();   // on its own channel so far
     else if (paired()) link_.pair(held_[place].record.pair, random_);
@@ -178,7 +181,14 @@ bool Pairs::received(const uint8_t* data, size_t n, int rssi, uint32_t nowMs) {
     return true;
 }
 
+void Pairs::followLinked(uint32_t nowMs) {
+    if (active() || adding_ || aside_ < kTimers) awayMs_ = nowMs;
+    else if (link_.linkUp(nowMs)) linked_ = true;
+    else if (nowMs - awayMs_ >= kBackMs) linked_ = false;
+}
+
 void Pairs::follow(uint32_t nowMs) {
+    followLinked(nowMs);
     if (exchange_.state() == State::Row) {
         if (!listenOn_) {
             listenOn_ = 1, listenMs_ = nowMs;
@@ -201,11 +211,17 @@ void Pairs::follow(uint32_t nowMs) {
         } else if (!save(k, pending())) {
             why_ = "the base station could not store the pair: add it again";
         } else {
-            keep_.save(kPending, nullptr, 0), keep_.saveUse((uint8_t)k);
+            // One that counts the laps, or only waits for this, goes on with
+            // it. The new one is followed beside it.
+            const unsigned was = paired() ? use_ : aside_;
+            const bool stays = was < kTimers && was != k && linked_;
+            keep_.save(kPending, nullptr, 0);
+            if (!stays) keep_.saveUse((uint8_t)k);
             held_[k].clear();
             held_[k] = pending();
             pending().clear();
-            use(k);
+            if (!stays) use(k);
+            else if (!paired()) use(was);
         }
     }
     if (adding_ && nowMs - addMs_ >= kAddForMs) {
@@ -213,20 +229,27 @@ void Pairs::follow(uint32_t nowMs) {
         why_ = exchange_.refusal() != pairing::No::None ? text(exchange_.refusal()) : "the timer did not confirm it";
         exchange_.stop();
     }
-    if (paired()) followRole(), followMove(nowMs);
+    if (paired()) followRole(use_, link_), followMove(nowMs);
     followForgetting(nowMs);
     followTaking(nowMs);
-    tellOwner(nowMs);
+    if (paired()) tellOwner(held_[use_], link_, nowMs);
+}
+
+void Pairs::heard(unsigned place, Link& link, uint32_t nowMs) {
+    Held& h = held_[place];
+    h.heard = true, h.heardMs = nowMs;
+    followRole(place, link);
+    tellOwner(h, link, nowMs);
 }
 
 // The timer knows whose it is: an owner may have gone since it was borrowed.
-void Pairs::followRole() {
-    Held& h = held_[use_];
-    h.lent = link_.lent().on ? link_.lent() : link_.boot() ? Link::Lent() : h.lent;
-    if (!link_.roleKnown() || (link_.borrowed() == h.borrowed && link_.kept() == h.kept)) return;
-    h.borrowed = link_.borrowed(), h.kept = link_.kept();
+void Pairs::followRole(unsigned place, const Link& link) {
+    Held& h = held_[place];
+    h.lent = link.lent().on ? link.lent() : link.boot() ? Link::Lent() : h.lent;
+    if (!link.roleKnown() || (link.borrowed() == h.borrowed && link.kept() == h.kept)) return;
+    h.borrowed = link.borrowed(), h.kept = link.kept();
     if (!h.borrowed) h.owner[0] = 0;
-    if (!save(use_, h)) why_ = kNotStored;
+    if (!save(place, h)) why_ = kNotStored;
 }
 
 // The timer in use is told once it answers.
@@ -263,15 +286,15 @@ void Pairs::followTaking(uint32_t nowMs) {
 
 // The timer keeps the name for others to see. Told after each start of this
 // one as well: it may have changed while the timer was off.
-void Pairs::tellOwner(uint32_t nowMs) {
-    if (!paired() || !ownerDue_ || active() || link_.waits(gate::kCmdOwner)) return;
-    if (ownerSent_ && !link_.failed(gate::kCmdOwner)) {
-        ownerDue_ = ownerSent_ = false;
+void Pairs::tellOwner(Held& h, Link& link, uint32_t nowMs) {
+    if (!h.ownerDue || active() || link.waits(gate::kCmdOwner)) return;
+    if (h.ownerSent && !link.failed(gate::kCmdOwner)) {
+        h.ownerDue = h.ownerSent = false;
         return;
     }
-    if ((ownerSent_ && nowMs - ownerMs_ < kOwnerAgainMs) || !link_.linkUp(nowMs) || link_.raceHold()) return;
-    ownerSent_ = link_.command(gate::kCmdOwner, (const uint8_t*)owner_, (uint8_t)strlen(owner_), nowMs, true);
-    ownerMs_ = nowMs;
+    if ((h.ownerSent && nowMs - h.ownerMs < kOwnerAgainMs) || !link.linkUp(nowMs) || link.raceHold()) return;
+    h.ownerSent = link.command(gate::kCmdOwner, (const uint8_t*)owner_, (uint8_t)strlen(owner_), nowMs, true);
+    h.ownerMs = nowMs;
 }
 
 // The channel of its own timers, as one radio follows them all (crew.h): that
@@ -326,7 +349,7 @@ bool Pairs::foundOn(uint8_t channel, uint32_t nowMs) {
 
 void Pairs::followMove(uint32_t nowMs) {
     Held& h = held_[use_];
-    if (link_.linkUp(nowMs)) heard(use_, nowMs);
+    if (link_.linkUp(nowMs)) held_[use_].heard = true, held_[use_].heardMs = nowMs;
     if (active() || forgetting_ || away_ || newly_) {
         newly_ = false;
         steadyMs_ = nowMs;
@@ -563,8 +586,7 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
         if (!formText(form, "name", name, sizeof name) || !pairing::goodName(name)) return kNameRule;
         if (!keep_.saveOwner(name)) return kNotStored;
         snprintf(owner_, sizeof owner_, "%s", name);
-        ownerDue_ = paired();
-        ownerSent_ = false;
+        for (Held& h : held_) h.ownerDue = true, h.ownerSent = false;
         return nullptr;
     }
     if (is("name")) return this->name(form);

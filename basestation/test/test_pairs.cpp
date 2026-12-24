@@ -492,10 +492,16 @@ struct World {
         post(s, "do=add");
         return until(s, "\"step\":\"added\"", 40000);
     }
+    // And in use, whatever was before.
+    bool pairUse(Set& s, Timer& t) {
+        char form[40];
+        snprintf(form, sizeof form, "do=use&id=%08lX", (unsigned long)t.id);
+        return pair(s, t) && (post(s, form), true);
+    }
     // Opened on its page, and paired with that one.
     bool lend(Timer& t, Set& to) {
         t.keeper->openUp(now);
-        if (!pair(to, t)) return false;
+        if (!pairUse(to, t)) return false;
         CHECK(get(to).find("\"borrowed\":true") != std::string::npos);   // before the timer has said so
         return linked(to, t, 20000) && t.keeper->lent();
     }
@@ -1268,12 +1274,14 @@ static void setAside() {
         back();
         CHECK(has(w.get(s), "\"id\":\"00000008\"") != there);
     }
-    // A new one is added while the pair waits: that is in use then.
+    // A new one is added while the pair waits: that has its place again.
     w.timers = {&t, &third};
     w.post(s, "do=aside");
-    CHECK(w.pair(s, third) && w.linked(s, third, 30000) && has(w.get(s), kNone) && s.store.use == 1 && s.store.pair == ours);
-    w.run(kAside + 10000);
-    CHECK(has(w.get(s), "\"state\":\"paired\",\"id\":\"00000009\""));
+    CHECK(w.pair(s, third));
+    back();
+    CHECK(s.store.places[1].size() && s.crew->of(9));
+    w.post(s, "do=use&id=00000009");
+    CHECK(w.linked(s, third, 30000));
     // The waiting one is given up here: the other takes its place.
     w.post(s, "do=use&id=00000007");
     w.post(s, "do=aside");
@@ -1340,24 +1348,27 @@ static void onTrial() {
     CHECK(t.khz == 2482000 && s.link->linkUp(w.now));
 }
 
-// A new owner's name also reaches a timer that is not in use, once it is.
+// The owner's name reaches a timer that is not in use as well.
 static void nameToTheOther() {
     Timer one(7), two(8);
     World w;
     w.timers = {&one, &two};
     Set& s = w.add();
+    const auto know = [&](const char* name) {
+        for (const uint32_t end = w.now + 60000; w.now < end && (one.store.owner != name || two.store.owner != name);) w.step();
+        return one.store.owner == name && two.store.owner == name && s.store.use == 0;
+    };
     w.post(s, "do=owner&name=Kim");
-    for (Timer* t : {&one, &two}) {
-        CHECK(w.pair(s, *t) && w.linked(s, *t, 20000));
-        for (uint32_t end = w.now + 30000; w.now < end && t->store.owner != "Kim";) w.step();
-        CHECK(t->store.owner == "Kim");
-    }
+    CHECK(w.pair(s, one) && w.linked(s, one, 20000) && w.pair(s, two) && know("Kim"));
     w.post(s, "do=owner&name=Alex");
-    for (uint32_t end = w.now + 30000; w.now < end && two.store.owner != "Alex";) w.step();
-    CHECK(two.store.owner == "Alex" && one.store.owner == "Kim");
-    w.post(s, "do=use&id=00000007");
-    for (uint32_t end = w.now + 60000; w.now < end && one.store.owner != "Alex";) w.step();
-    CHECK(one.store.owner == "Alex");
+    CHECK(know("Alex"));
+    // One that is off is told when it is back.
+    w.timers = {&one};
+    w.post(s, "do=owner&name=Bo");
+    w.run(60000);
+    CHECK(one.store.owner == "Bo" && two.store.owner == "Alex");
+    w.timers = {&one, &two};
+    CHECK(know("Bo"));
 }
 
 // A name the timer cannot store or take now is not lost: told again.
@@ -2264,7 +2275,7 @@ static void several() {
     t.start(w.now), u.start(w.now);
     CHECK(w.linked(s, t, 30000));
     w.run(62000);
-    CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.store.use == 1 && t.store.record != u.store.record);
+    CHECK(w.pairUse(s, u) && w.linked(s, u, 20000) && s.store.use == 1 && t.store.record != u.store.record);
     CHECK(has(w.get(s), "\"id\":\"00000008\"") && has(w.get(s), "{\"id\":\"00000007\",\"name\":\"\",\"use\":false") && has(w.get(s), "{\"id\":\"00000008\",\"name\":\"\",\"use\":true"));
     CHECK(w.carries(s, u, 41) && !t.done.count(41));
     CHECK(s.link->otaKnown());
@@ -2294,7 +2305,7 @@ static void several() {
     std::string all = w.get(s);
     CHECK(has(all, "00000107") && all.size() < 2000);
     w.post(s, "do=forget&alone=1&id=00000103");
-    CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.store.use == 3);
+    CHECK(w.pairUse(s, u) && w.linked(s, u, 20000) && s.store.use == 3);
     // Its own, forgotten by the timer: paired anew once it is forgotten here too.
     t.keeper->remove();
     w.post(s, "do=use&id=00000007");
@@ -2305,6 +2316,67 @@ static void several() {
     CHECK(has(w.api(s, "POST", "do=blink&id=00000007", 400), "forget it here first") && s.store.pair == was);
     w.post(s, "do=forget&alone=1&id=00000007");
     CHECK(w.pair(s, t) && w.linked(s, t, 20000) && s.store.use == 0 && same(s.store.pair, t.store.record));
+}
+
+// One that is paired takes the count of the laps from none that works: it is
+// followed beside that one.
+static void addedBeside() {
+    for (int i = 0; i < 24; ++i) {
+        Timer t(7), u(8);
+        World w;
+        w.timers = {&t, &u};
+        w.lossPct = i % 2 * 10;
+        Set& s = w.add();
+        const auto uses = [&](int place) {
+            return s.store.use == place && has(w.get(s), place ? "\"state\":\"paired\",\"id\":\"00000008\"" : "\"state\":\"paired\",\"id\":\"00000007\"") && has(w.get(s), "\"aside\":null}");
+        };
+        const auto beside = [&](Timer& other) {
+            for (const uint32_t end = w.now + 40000; w.now < end; w.step())
+                if (const base::Link* l = s.crew->of(other.id); l && l != s.link.get() && l->boot() == other.boot && l->linkUp(w.now)) return true;
+            return false;
+        };
+        w.post(s, "do=owner&name=Anna");
+        // The first.
+        CHECK(w.pair(s, t) && uses(0) && w.linked(s, t, 30000));
+        w.run(5000);
+        const bool gone = i % 3 == 1, goes = i % 3 == 2;
+        if (gone) {
+            w.timers = {&u};
+            w.run(120000);
+            CHECK(!s.link->linkUp(w.now));
+        }
+        w.post(s, "do=find");
+        if (goes) w.timers = {&u};   // that was not known when it began
+        CHECK(w.pair(s, u) && s.store.pending.empty() && uses(gone));
+        w.timers = {&t, &u};
+        CHECK(w.linked(s, gone ? u : t, 60000) && beside(gone ? t : u));
+        // What the other one has to know, and what is to be known of it.
+        w.run(30000);
+        CHECK(!strcmp(u.keeper->owner(), "Anna") && u.keeper->keep());
+        CHECK(w.until(s, gone ? "\"use\":true,\"borrowed\":false,\"kept\":true" : "\"use\":false,\"borrowed\":false,\"kept\":true", 30000));
+        if (gone) continue;
+        // Either is told to forget, and paired again.
+        for (Timer* again : {&u, &t}) {
+            const int place = again == &u;
+            CHECK(uses(0));
+            char form[40];
+            snprintf(form, sizeof form, "do=forget&id=%08lX", (unsigned long)again->id);
+            for (int n = 0; n < 6 && !again->store.record.empty(); ++n) {
+                w.post(s, form);
+                for (const uint32_t end = w.now + 25000; w.now < end && has(w.get(s), "\"step\":\"forgetting\"");) w.run(100);
+            }
+            CHECK(again->store.record.empty() && s.store.places[place].empty() && uses(place ? 0 : 1));
+            CHECK(w.linked(s, place ? t : u, 60000));
+            w.run(62000);
+            CHECK(w.pair(s, *again) && same(s.store.places[place], again->store.record) && uses(place ? 0 : 1) && beside(*again));
+        }
+        // The base station starts again before it has taken note that it is done.
+        s.store.pending = s.store.places[0];
+        s.start(w.now);
+        CHECK(uses(1) && has(w.get(s), "\"pending\":\"00000007\"") && w.linked(s, u, 60000));
+        w.post(s, "do=add");
+        CHECK(w.until(s, "\"step\":\"added\"", 40000) && uses(1) && s.store.pending.empty() && same(s.store.pair, t.store.record) && w.linked(s, u, 60000) && beside(t));
+    }
 }
 
 // What this end calls a timer, and whether its owner is there to stay. Both
@@ -2384,6 +2456,7 @@ static void notInUse(unsigned loss) {
     w.timers = {&u};
     w.post(b, "do=forget&id=00000007");
     CHECK(w.until(b, "it may still hold the pair", 20000) && has(w.get(b), "\"id\":\"00000008\",\"khz\"") && w.linked(b, u, 30000));
+    w.run(10000);   // its link is down: it is not told, and Cancel is final
     w.post(b, "do=forget&id=00000007");
     w.post(b, "do=cancel");
     CHECK(has(w.get(b), "\"step\":\"idle\"") && has(w.get(b), "\"id\":\"00000008\",\"khz\"") && has(w.get(b), kListed));
@@ -2392,7 +2465,7 @@ static void notInUse(unsigned loss) {
     // Taken back while its owner uses another: it is then the one in use.
     Timer v(9);
     w.timers = {&t, &u, &v};
-    CHECK(w.pair(a, v) && w.linked(a, v, 30000) && a.store.use == 1);
+    CHECK(w.pairUse(a, v) && w.linked(a, v, 30000) && a.store.use == 1);
     CHECK(has(w.api(b, "POST", "do=take&id=00000007", 400), "borrowed") && has(w.api(a, "POST", "do=take&id=00000008", 400), "not paired"));
     a.store.full = true;
     CHECK(has(w.api(a, "POST", "do=take&id=00000007", 400), "could not store") && has(w.get(a), "\"id\":\"00000009\",\"khz\"") && !a.link->taking());
@@ -3791,6 +3864,7 @@ int main(int argc, char** argv) {
     savedModes(15);
     takingFails();
     several();
+    addedBeside();
     followed(0, -2);
     followed(0, 9);
     followed(10, -2);

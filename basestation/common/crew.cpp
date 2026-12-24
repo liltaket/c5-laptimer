@@ -28,7 +28,7 @@ bool Crew::sameNet(uint16_t net) const {
 }
 
 void Crew::drop(Other& o) {
-    if (o.link) o.link->unpair();   // out of the ring
+    if (o.link) o.link->unpair(), pairs_.left(o.place);   // out of the ring
     o = Other();
 }
 
@@ -123,7 +123,7 @@ void Crew::follow(bool free, uint32_t nowMs) {
     bool awaiting = false, flown = false;
     for (const Other& o : others_) {
         if (!o.link) continue;
-        if (o.link->linkUp(nowMs)) ++up, pairs_.heard(o.place, nowMs);
+        if (o.link->linkUp(nowMs)) ++up, pairs_.heard(o.place, *o.link, nowMs);
         busy += o.link->busyItself(nowMs);
         awaiting |= o.link->awaiting(), flown |= o.link->flown(nowMs);
     }

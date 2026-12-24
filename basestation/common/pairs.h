@@ -147,7 +147,9 @@ public:
     // Whether a timer may be moved now: not beside an update, nor by firmware
     // that may go back to one that would not look for it there.
     void mayMove(bool may) { mayMove_ = may; }
-    void heard(unsigned place, uint32_t nowMs) { held_[place].heard = true, held_[place].heardMs = nowMs; }   // it answers
+    // Another timer held here answers on its own link, and that link is gone.
+    void heard(unsigned place, Link& link, uint32_t nowMs);
+    void left(unsigned place) { held_[place].ownerSent = false; }
     // Another timer held here answers on that channel (crew.h): the one in use
     // is looked for on everybody's for one poll at a time only. awaiting: its
     // answer may still come. flown: somebody flies at one of them. near: they are at the faster speed, and the radio
@@ -178,6 +180,7 @@ private:
     static constexpr uint32_t kTakeMs = 60000;    // for a lent one to listen here
     static constexpr uint32_t kForgetMs = 15000;  // for the timer to be found, before it is told
     static constexpr uint32_t kOwnerAgainMs = 10000;
+    static constexpr uint32_t kBackMs = 15000;    // for the one in use to answer again after a search or an update of another
     static constexpr uint32_t kAsideMs = 5 * 60000;
     static constexpr uint32_t kListenMs = 3000;   // on each channel: longer than an idle set's poll gap
     // For a timer that does not answer: so many polls where it should be (it
@@ -206,6 +209,8 @@ private:
         char owner[pairing::kOwnerBytes + 1] = "";   // a borrowed one's
         char name[pairing::kOwnerBytes + 1] = "";
         Link::Lent lent;   // of its own, as it last said
+        bool ownerDue = true, ownerSent = false;   // it does not have the owner's name yet; it was told, at ownerMs
+        uint32_t ownerMs = 0;
         void clear();
     };
     Link& link_;
@@ -218,6 +223,8 @@ private:
     unsigned aside_ = kTimers;    // the one that waits meanwhile, or none. Never stored
     uint32_t asideMs_ = 0;        // when that was last of use
     bool updated_ = false;        // an update has run since
+    bool linked_ = false;         // the one in use answers, or did until the radio was needed elsewhere, last at awayMs_
+    uint32_t awayMs_ = 0;
     bool adding_ = false;         // the pending one is asked, since addMs_
     uint32_t addMs_ = 0;
     bool forgetting_ = false;     // the timer in use, since forgetMs_
@@ -228,8 +235,6 @@ private:
     uint32_t takeMs_ = 0;
     uint32_t answers_ = 0;        // of the timers found, the one that answered this link just before
     char owner_[pairing::kOwnerBytes + 1] = "";
-    bool ownerDue_ = false, ownerSent_ = false;   // the timer does not have the name yet; it was told, at ownerMs_
-    uint32_t ownerMs_ = 0;
     const char* why_ = nullptr;   // of a step that failed here
     // choosing a channel, while the row is on the page
     uint32_t listenMs_ = 0;
@@ -269,7 +274,8 @@ private:
     Held& pending() { return held_[kPending]; }
     const pairing::Found* foundOf(uint32_t id) const;
     void follow(uint32_t nowMs);
-    void followRole();
+    void followLinked(uint32_t nowMs);
+    void followRole(unsigned place, const Link& link);
     void followTaking(uint32_t nowMs);
     void followForgetting(uint32_t nowMs);
     void endForgetting(const char* why);
@@ -279,7 +285,7 @@ private:
     void use(unsigned place);
     void useNext();
     bool drop(unsigned place);
-    void tellOwner(uint32_t nowMs);
+    void tellOwner(Held& h, Link& link, uint32_t nowMs);
     const char* forget(const char* form, uint32_t nowMs);
     const char* take(const char* form, uint32_t nowMs);
     const char* name(const char* form);

@@ -128,7 +128,9 @@ given back.
 - **Several timers.** A base station holds eight, its own and borrowed, and
   follows the one chosen with `do=use&id=`. `do=name&id=&name=` says what it
   calls one. `take` and `forget` also take an `id`: the first goes on with
-  that timer, the second goes back to the one before.
+  that timer, the second goes back to the one before. A new timer becomes the
+  one in use only if there is none, or that one had no link when the pairing
+  began.
 - **The key.** Both ends make it together (`../firmware/src/pairing.h`:
   X25519), and it is in no log and no answer. Every packet has a tag made with
   it (`../firmware/src/seal.h`), so nobody else can send a command, change one
@@ -170,7 +172,8 @@ given back.
   `do=aside`: the pair is kept, and the link works as before pairing. The timer
   in use is back by itself once the update is done, after five minutes
   without one, or when the base station starts. `do=use&id=` brings it back at
-  once. The older timer can then be paired as well. The other way is to update
+  once. The older timer can then be paired as well, also while the other one
+  waits: that one is in use again after it. The other way is to update
   it over its cable. A paired timer is silent to an older base station until
   that one is updated.
 - No pairing during a round, during an update (or for two minutes after a
