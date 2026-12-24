@@ -76,6 +76,14 @@ const char* sourceName(Source s) {
     }
 }
 
+void position(Writer& w, Opt<float> lat, Opt<float> lon) {
+    if (!lat.known || !lon.known) return;
+    lat.value = cleanCoord(lat.value);
+    lon.value = cleanCoord(lon.value);
+    w.real("lat", lat, 4);
+    w.real("lon", lon, 4);
+}
+
 }  // namespace
 
 const char* const kGnssNames[kGnssCount] = {"gps", "gal", "bds", "qzss", "glo"};
@@ -117,13 +125,7 @@ size_t formatGps(const GpsBrief& g, char* out, size_t cap) {
     w.num("sats", g.sats);
     w.num("in_view", g.inView);
     w.str("receiver", kReceiver[(int)g.receiver]);
-    if (g.fix && g.latDeg.known && g.lonDeg.known) {
-        Opt<float> lat, lon;
-        lat.set(cleanCoord(g.latDeg.value));
-        lon.set(cleanCoord(g.lonDeg.value));
-        w.real("lat", lat, 4);
-        w.real("lon", lon, 4);
-    }
+    if (g.fix) position(w, g.latDeg, g.lonDeg);
     w.close();
     return w.length();
 }
@@ -212,13 +214,7 @@ size_t formatPart(const Snapshot& s, int part, char* out, size_t cap) {
             w.num("bad_sentences", (long long)g.badSentences);
             w.num("baud", (long long)g.baud);
             w.str("setup", setupName(g.setup));
-            if (g.fix && g.latDeg.known && g.lonDeg.known) {
-                Opt<float> lat, lon;
-                lat.set(cleanCoord(g.latDeg.value));
-                lon.set(cleanCoord(g.lonDeg.value));
-                w.real("lat", lat, 4);
-                w.real("lon", lon, 4);
-            }
+            if (g.fix) position(w, g.latDeg, g.lonDeg);
             w.close();
             break;
         }
