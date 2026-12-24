@@ -35,7 +35,8 @@
 //                the channel the timer hears; then detectSum (changes when
 //                pass detection does, 1-255, 0 unknown), then what the timer
 //                can: bit 0 answer kCmdGetOlder, bit 1 kCmdGetSaved, bit 2
-//                kCmdGetModes; then
+//                kCmdGetModes, bit 4 kCmdListen; with it bit 5, it
+//                listens, and bits 6-7 who::View::changes; then
 //                the low byte of the place of its newest saved record: a
 //                change means there is more to ask for. Older timers stop
 //                before any of these, and newer timers may append more bytes
@@ -66,6 +67,9 @@
 //   kTypeGateFind: the reply to kCmdGetFind: find::State, which search
 //                (View::n), seconds left, signals (0-2), then 2 x {MHz (2),
 //                dB}, the strongest first
+//   kTypeGateHeard: the reply to kCmdGetHeard, who::View: bit 0 on, bits 6-7
+//                changes, count, then count x {MHz - 5000 and dB (to 63) << 10
+//                (2), seconds ago, when it came: the timer's clock / 2 s (2)}
 //   kTypeIdle:   nothing more
 //   kTypeGateLent: the reply to its owner while somebody borrows the timer:
 //                their name, up to kLentName bytes. cmdAck is 0: the
@@ -117,6 +121,7 @@
 #include "lora_packet.h"
 #include "ota_proto.h"
 #include "race_logic.h"
+#include "who_flies.h"
 
 namespace gate {
 
@@ -170,7 +175,10 @@ enum Cmd : uint8_t {
     kCmdClearSaved = 23, // the area's id (2), a place (4): forget the saved laps up to it. Not a borrower's, nor in a race
     kCmdTime = 24,       // the timer's boot (2) and ms (4), UTC then in seconds (4), walltime::From: only for the date of its saved laps. Not a borrower's
     kCmdGetModes = 25,   // a place (4), 0: the newest: the reply is kTypeGateModes, else as kCmdGetSaved. Not a borrower's
-    kCmdLast = kCmdGetModes,
+    // 26: another branch's
+    kCmdListen = 27,     // 1: listen for who flies (who_flies.h), 0: no more; until a restart, and not while a race runs
+    kCmdGetHeard = 28,   // the reply is kTypeGateHeard, after waiting passes
+    kCmdLast = kCmdGetHeard,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state
@@ -289,6 +297,10 @@ detect::SeatView seatView(const DetectSeat& s);
 // step, or a level more than 1 dB away.
 bool detectDiffers(const Detect& a, const Detect& b);
 
+// who::View::Item::sinceMs of a kTypeGateHeard, from what it carries; nowMs is
+// the timer's clock now. Of one that came less than 36 hours ago.
+uint32_t heardSince(uint32_t sent, uint32_t nowMs);
+
 // The name in a kTypeGateLent, at most (pairing::kOwnerBytes).
 constexpr size_t kLentName = 24;
 
@@ -313,6 +325,7 @@ struct State {
     bool detectCurrent = false;
     Detect detect;
     find::View find;
+    who::View heard;
     ota::Info ota;   // the answer to an update command
     RaceView session;
     uint64_t utcMs = 0;   // UTC at nowMs, 0 unknown
@@ -355,6 +368,7 @@ struct Reply {
     bool givesSaved = false;        // answers kCmdGetSaved
     uint8_t savedAt = 0;            // the last byte of its newest place, 255: none
     bool givesModes = false;        // answers kCmdGetModes
+    bool listens = false;           // answers kCmdListen; then heard has on and changes
     SavedPage saved;                // kTypeGateSaved and kTypeGateModes
     bool olderKept = false;
     bool givesOlder = false;        // answers kCmdGetOlder
@@ -366,6 +380,8 @@ struct Reply {
     Detect detect;
     // kTypeGateFind
     find::View find;
+    // kTypeGateHeard, and what of it a status has
+    who::View heard;
     // kTypePasses and kTypeGateOlder
     uint8_t count = 0;
     Pass passes[kPassesPerReply];
@@ -518,12 +534,12 @@ private:
     Pass kept_[kKept];
     // What the last status said that the base acts on, and when it is due.
     struct Said {
-        uint8_t race = 0xFF, seatsOn = 0, seatsSum = 0, raceSum = 0, refusedSeq = 0, health = 0, detectSum = 0;
+        uint8_t race = 0xFF, seatsOn = 0, seatsSum = 0, raceSum = 0, refusedSeq = 0, health = 0, detectSum = 0, heard = 0;
         uint32_t raceStartMs = 0;
         bool operator!=(const Said& o) const {
             return race != o.race || seatsOn != o.seatsOn || seatsSum != o.seatsSum || raceSum != o.raceSum ||
                    raceStartMs != o.raceStartMs || refusedSeq != o.refusedSeq || health != o.health ||
-                   detectSum != o.detectSum;
+                   detectSum != o.detectSum || heard != o.heard;
         }
     } said_;
     unsigned statusLeft_ = 0, sinceStatus_ = 0;

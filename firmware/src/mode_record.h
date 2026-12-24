@@ -34,8 +34,9 @@ enum class Why : uint8_t {
     Poe = 9, Usb = 10,                     // outside power
     Asked = 11, Flat = 12,                 // off
     Restart = 13, Crash = 14, PowerLost = 15,   // not known: how the start before ended
+    Drone = 16,                            // awake: heard on a channel, whether a seat has it or not
 };
-constexpr uint8_t kLastMode = (uint8_t)Mode::Off, kLastWhy = (uint8_t)Why::PowerLost;
+constexpr uint8_t kLastMode = (uint8_t)Mode::Off, kLastWhy = (uint8_t)Why::Drone;
 
 struct Battery {
     uint16_t mv = 0;   // 0: not known

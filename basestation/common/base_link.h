@@ -27,6 +27,7 @@
 //                             other than cancel, not while a race runs) |
 //                             cmd=find&on=0|1 (firmware/src/channel_finder.h;
 //                             on not while a race runs) |
+//                             cmd=listen&on=0|1 (firmware/src/who_flies.h) |
 //                             cmd=restart (the timer; not while a race runs)
 //
 // cmd in /api/state: pending, all that wait, the link's own reads too;
@@ -40,6 +41,8 @@
 // find in /api/state: the search for a channel (channel_finder.h), as started
 // from this base station; null from a timer without it. Its n changes once the
 // timer has begun the new search.
+// air in /api/state: who the timer hears (who_flies.h), read when somebody
+// comes or goes and every kHeardReadMs; null from a timer that cannot listen.
 // detect in /api/state: the timer's pass detection (detect_json.h), its
 // levels, sens and drop to 16 units (enter is exactly the slot's t while that
 // is what starts a pass) and cal_at always null over the link;
@@ -118,6 +121,7 @@ constexpr uint32_t kFindReadMs = 500;   // how often a search for a channel is r
 constexpr unsigned kSavedPerAnswer = 40;      // of GET /api/laps
 constexpr uint32_t kSavedAgainMs = 30000;   // what was not whole of the saved laps is looked for again
 constexpr uint32_t kModesAgainMs = 60000;   // the timer is asked for newer power modes
+constexpr uint32_t kHeardReadMs = 20000;
 constexpr uint32_t kLinkLostMs = 2000;   // or four polls, if longer (four idle gaps more while idle)
 // So many polls lost in a row, and only hellos go out until one is answered:
 // the two ends may hold different sessions, and somebody who keeps the
@@ -403,6 +407,7 @@ private:
     void storeDetect(const gate::Reply& r);
     void findEnded();
     void followFind(uint32_t nowMs);
+    void followHeard(uint32_t nowMs);
     bool queued(uint8_t cmd) const;
     void followRace(uint32_t nowMs);
     void storeRace(const gate::Reply& r);
@@ -623,6 +628,11 @@ private:
     find::View find_;
     bool followFind_ = false;
     uint32_t findReadMs_ = 0;
+    // who flies: as the last status said, and as read (kCmdGetHeard)
+    bool listens_ = false, listening_ = false, heardRead_ = false;
+    uint8_t heardChanges_ = 0;
+    uint32_t heardReadMs_ = 0;
+    who::View heard_;
     // passes
     StoredPass passes_[kPasses];   // number n at place(n)
     uint32_t nextN_ = 1;

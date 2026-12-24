@@ -9,6 +9,7 @@
 
 #include "channel_finder.h"
 #include "scan_core.h"
+#include "who_flies.h"
 
 namespace timing {
 
@@ -34,6 +35,10 @@ const char* scanStateName();
 void findChannel(bool on);
 // How it goes, any task: searching at once after findChannel(true).
 find::View channelFound();
+// Listens for who flies (who_flies.h) until it is told not to, but while a
+// race runs; at rest only for whether somebody does. Any task.
+void listen(bool on);
+who::View whoFlies();
 // For the status page.
 size_t describe(char* out, size_t cap);
 

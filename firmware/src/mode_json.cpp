@@ -21,7 +21,8 @@ constexpr unsigned kRead = 48;   // at once: an answer's items, and the dates am
 const char* const kModes[] = {"unknown", "awake", "rest", "cable", "off"};
 static_assert(sizeof kModes / sizeof *kModes == modes::kLastMode + 1);
 const char* const kWhys[] = {nullptr, "start", "signal", "race", "command", "network", "setting", "unplugged",
-                             "idle", "poe", "usb", "asked", "flat", "restart", "crash", "power_lost"};
+                             "idle", "poe", "usb", "asked", "flat", "restart", "crash", "power_lost",
+                             "drone"};
 static_assert(sizeof kWhys / sizeof *kWhys == modes::kLastWhy + 1);
 
 struct Text {

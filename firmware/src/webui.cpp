@@ -358,7 +358,15 @@ esp_err_t state(httpd_req_t* req) {
         out.add("\"find\":");
         char* at = out.reserve(find::kJsonCap);
         out.wrote(at ? find::json(timing::channelFound(), at, find::kJsonCap) : 0);
-        out.add(",");
+        out.add(",\"air\":");
+        const who::View v = timing::whoFlies();
+        if (v.works) out.add("{\"on\":%s,\"heard\":[", v.on ? "true" : "false");
+        for (unsigned i = 0; i < v.count; ++i) {
+            if (i) out.add(",");
+            at = out.reserve(who::kJsonCap);
+            out.wrote(at ? who::json(v.items[i], at, who::kJsonCap) : 0);
+        }
+        out.add(v.works ? "]}," : "null,");
     }
     {
         static race::View v;   // too big for the server task's stack; one request at a time
@@ -441,7 +449,8 @@ bool slotFrame(unsigned slot, bool on, uint16_t f, uint16_t t, int g) {
 // [&full_mv=], what is left out unchanged | cmd=poweroff, on battery only |
 // cmd=saving[&rest=0|1][&rest_min=][&looks_per_s=][&eth_off=0|1]
 // [&gps_sleep=0|1], what is left out unchanged |
-// cmd=detect&... | cmd=calibrate&... (detect_json.h) | cmd=find&on=0|1
+// cmd=detect&... | cmd=calibrate&... (detect_json.h) | cmd=find&on=0|1 |
+// cmd=listen&on=0|1 (who_flies.h)
 // (channel_finder.h; on not while a race runs) | cmd=restart. A
 // calibration, another detection mode or a restart not while a race runs.
 
@@ -519,6 +528,13 @@ esp_err_t cmd(httpd_req_t* req) {
         const char* why = find::fromForm(form, &on);
         if (!why && on) why = race::underWay();
         if (!why) timing::findChannel(on);
+        return replyOk(req, !why, why);
+    }
+    if (!strcmp(name, "listen")) {
+        bool on;
+        const char* why = find::fromForm(form, &on);
+        if (!why && !timing::whoFlies().works) why = "the timer has no memory to listen for who flies";
+        if (!why) timing::listen(on);
         return replyOk(req, !why, why);
     }
     if (strcmp(name, "slot")) return replyOk(req, false, "unknown cmd");

@@ -28,11 +28,11 @@ struct Timer {
     bool sendsAll = false;        // from before kCmdGetOlder
     detect::Detector detector;    // the timer's own pass finder, as timing.cpp runs it
     int detectReads = 0;
-    int findReads = 0;
+    int findReads = 0, heardReads = 0;
     explicit Timer(uint16_t boot) : station(gate::kDefaultNet, boot) {
         for (unsigned i = 0; i < gate::kSeats; ++i) state.slots[i] = {i == 0, (uint16_t)(5658 + 37 * i), 1000};
         state.seatsOn = 1;
-        state.slotsCurrent = true;
+        state.slotsCurrent = state.heard.works = true;
     }
     void tick() {
         if (state.slotsCurrent || state.nowMs < applyAtMs) return;
@@ -91,6 +91,7 @@ struct Timer {
             state.find.n = n;
             if (q.args[0]) state.find.state = find::State::Searching, state.find.left = 60;
         }
+        if (fresh && q.cmd == gate::kCmdListen && state.heard.on != (q.args[0] != 0)) state.heard.on = q.args[0], ++state.heard.changes;
         detect::SeatView views[gate::kSeats];
         for (unsigned i = 0; i < gate::kSeats; ++i) views[i] = detector.view(i);
         state.detectCurrent = !older;
@@ -99,6 +100,7 @@ struct Timer {
             station.done(q);
             if (q.cmd == gate::kCmdGetDetect) ++detectReads;
             if (q.cmd == gate::kCmdGetFind) ++findReads;
+            if (q.cmd == gate::kCmdGetHeard) ++heardReads;
         }
         state.pollRssi = -80;
         session.step(state.nowMs, 0, lapRF != 0);

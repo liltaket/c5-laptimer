@@ -39,6 +39,8 @@ constexpr const uint16_t* kMhz = kList.mhz;
 
 }  // namespace
 
+uint16_t channelAt(unsigned i) { return kMhz[i]; }
+
 const char* stateName(State s) {
     switch (s) {
     case State::Off: return "off";
@@ -61,21 +63,31 @@ uint16_t channelFor(uint16_t mhz) {
     return best;
 }
 
+size_t alsoJson(uint16_t mhz, char* out, size_t cap) {
+    size_t n = 0;
+    auto add = [&](int w) { n = w < 0 || n >= cap || (size_t)w >= cap - n ? cap : n + (size_t)w; };
+    add(snprintf(out, cap, "["));
+    const char* comma = "";
+    for (uint16_t c : kList.mhz) {
+        if (!c || c == channelFor(mhz) || abs(c - mhz) >= kAlikeMhz) continue;
+        if (n < cap) add(snprintf(out + n, cap - n, "%s%u", comma, c));
+        comma = ",";
+    }
+    if (n < cap) add(snprintf(out + n, cap - n, "]"));
+    return n < cap ? n : 0;
+}
+
 size_t json(const View& v, char* out, size_t cap) {
     size_t n = 0;
     auto add = [&](int w) { n = w < 0 || n >= cap || (size_t)w >= cap - n ? cap : n + (size_t)w; };
     add(snprintf(out, cap, "{\"n\":%u,\"state\":\"%s\",\"left\":%u,\"signals\":[", v.n, stateName(v.state), v.left));
     for (unsigned i = 0; i < v.count && i < 2; ++i) {
-        const uint16_t channel = channelFor(v.signals[i].mhz);
+        const Signal& g = v.signals[i];
         if (n < cap)
-            add(snprintf(out + n, cap - n, "%s{\"mhz\":%u,\"db\":%u,\"also\":[", i ? "," : "", channel, v.signals[i].db));
-        const char* comma = "";
-        for (unsigned c = 0; c < kChannels; ++c) {
-            if (kMhz[c] == channel || abs(kMhz[c] - v.signals[i].mhz) >= kAlikeMhz) continue;
-            if (n < cap) add(snprintf(out + n, cap - n, "%s%u", comma, kMhz[c]));
-            comma = ",";
-        }
-        if (n < cap) add(snprintf(out + n, cap - n, "]}"));
+            add(snprintf(out + n, cap - n, "%s{\"mhz\":%u,\"db\":%u,\"also\":", i ? "," : "", channelFor(g.mhz), g.db));
+        const size_t also = n < cap ? alsoJson(g.mhz, out + n, cap - n) : 0;
+        n = also ? n + also : cap;
+        if (n < cap) add(snprintf(out + n, cap - n, "}"));
     }
     if (n < cap) add(snprintf(out + n, cap - n, "]}"));
     return n < cap ? n : 0;

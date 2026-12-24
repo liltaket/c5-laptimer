@@ -38,6 +38,9 @@ constexpr int kAlikeMhz = 10;
 
 constexpr unsigned kChannels = 45;   // those of channels.h that the receiver takes
 
+// Those channels, the lowest first.
+uint16_t channelAt(unsigned i);
+
 enum class State : uint8_t { Off, Searching, Found, Close, None };
 const char* stateName(State s);
 
@@ -55,6 +58,9 @@ struct View {
 
 // The channel to propose for a signal.
 uint16_t channelFor(uint16_t mhz);
+// [..]: the other channels that a signal there cannot be told from. Returns
+// the length, 0 if it did not fit.
+size_t alsoJson(uint16_t mhz, char* out, size_t cap);
 // {"n":..,"state":..,"left":..,"signals":[{"mhz":..,"db":..,"also":[..]}]}: mhz is
 // channelFor's, also the other channels within kAlikeMhz. Returns the length,
 // 0 if it did not fit (never cut short).

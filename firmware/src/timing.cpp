@@ -121,6 +121,35 @@ void readChannels() {
     }
 }
 
+// Who flies: the scan task's, as the finder.
+constexpr int kListenReadings = 2;
+who::Watch* watch = nullptr;   // in LP RAM when it has room, as the detector
+std::atomic<bool> listenAsked{false};
+portMUX_TYPE heardLock = portMUX_INITIALIZER_UNLOCKED;
+who::View heardView;   // under heardLock
+
+void listenOn(bool others) {
+    if (listenAsked) watch->start((uint64_t)esp_timer_get_time());
+    else watch->stop();
+    if (watch->on() && others) {
+        for (int i = 0; i < kListenReadings; ++i) {
+            const uint16_t mhz = watch->next();
+            float db;
+            if (scanner->measureAt(mhz, &db)) watch->push(mhz, db, (uint64_t)esp_timer_get_time());
+        }
+        // Somebody flies here, though maybe on a channel that no seat has.
+        if (watch->near()) rest::activity(esp_timer_get_time());
+    }
+    static uint64_t next = 0;
+    const uint64_t now = (uint64_t)esp_timer_get_time();
+    if (now < next) return;
+    next = now + 100000;
+    const who::View v = watch->view(now);
+    portENTER_CRITICAL(&heardLock);
+    heardView = v;
+    portEXIT_CRITICAL(&heardLock);
+}
+
 bool fed = false;        // LapRF bytes from a client since the last step
 
 std::atomic<bool> radioFault{false};   // written by the scan task
@@ -211,6 +240,9 @@ void begin(scan::RadioPort& radio, bool radioOk) {
     mem = heap_caps_calloc_prefer(1, sizeof(find::Finder), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
     if (mem) finder = new (mem) find::Finder();
     else ESP_LOGE("timing", "no memory for the channel search");
+    mem = heap_caps_calloc_prefer(1, sizeof(who::Watch), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
+    if (mem) watch = new (mem) who::Watch();
+    else ESP_LOGE("timing", "no memory to listen for who flies");
     laprfCore.setFinder(detector);
     laprfCore.begin((uint64_t)esp_timer_get_time(), radioOk, kStartupMhz, kStartupThreshold, kLiveTimeMode);
     setRadioFault(!radioOk);
@@ -220,9 +252,10 @@ void step() {
     const bool finding = finder && followFind((uint64_t)esp_timer_get_time());
     if (finding) rest::activity(esp_timer_get_time());
     // Either race keeps the timer awake.
-    if (rest::step(esp_timer_get_time(), raceRunning())) rest::look(*scanner, laprfCore);
+    if (rest::step(esp_timer_get_time(), raceRunning())) rest::look(*scanner, laprfCore, watch);
     else scanner->cycle((uint32_t)esp_timer_get_time());
     if (finding) readChannels();
+    if (watch) listenOn(!finding && !rest::active() && !race::underWay());
     followRadio();
     fed = false;
     laprfCore.setClient(laprftcp::clientConnected(), (uint64_t)esp_timer_get_time());
@@ -256,6 +289,15 @@ find::View channelFound() {
     portENTER_CRITICAL(&findLock);
     const find::View v = findView;
     portEXIT_CRITICAL(&findLock);
+    return v;
+}
+
+void listen(bool on) { listenAsked = on; }
+
+who::View whoFlies() {
+    portENTER_CRITICAL(&heardLock);
+    const who::View v = heardView;
+    portEXIT_CRITICAL(&heardLock);
     return v;
 }
 

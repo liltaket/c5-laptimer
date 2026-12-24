@@ -1181,6 +1181,47 @@ static void testFind() {
     CHECK(has(a.api("POST", "/api/cmd", "cmd=find&on=0"), "\"ok\":true"));
 }
 
+// Who flies: read when the timer says that somebody came or went, also at the
+// idle pace, and now and then.
+static void testHeard() {
+    Timer old(24);
+    old.older = true;
+    Air b(&old);
+    b.run(3000);
+    CHECK(has(b.api("GET", "/api/state", ""), "\"air\":null"));
+    CHECK(has(b.api("POST", "/api/cmd", "cmd=listen&on=1"), "older firmware"));
+    Timer t(24);
+    Air a(&t);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"air\":null"));
+    a.run(3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"air\":{\"on\":false,\"heard\":[]}") && !t.heardReads);
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=listen"), "need on"));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=listen&on=1"), "\"ok\":true"));
+    a.run(3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"air\":{\"on\":true,\"heard\":[]}") && t.heardReads == 1);
+    a.run(70000);   // idle by now
+    CHECK(!a.link.failed(gate::kCmdListen) && t.heardReads >= 4 && t.heardReads <= 5);
+    const uint32_t came = t.state.nowMs - t.state.nowMs % 2000 - 4000;
+    t.state.heard.count = 2;
+    t.state.heard.items[0] = {5768, 33, 0, came};
+    t.state.heard.items[1] = {5362, 70, 7, came + 2000};
+    ++t.state.heard.changes;
+    a.run(6000);
+    const std::string now = a.api("GET", "/api/state", "");
+    const size_t at = now.find("\"air\"");
+    unsigned ago = 99;
+    CHECK(at != std::string::npos && sscanf(now.c_str() + at, "\"air\":{\"on\":true,\"heard\":[{\"mhz\":5769,\"db\":33,\"ago\":%u", &ago) == 1 && ago <= 6);
+    char rest[80];
+    snprintf(rest, sizeof rest, "\"since\":%lu,\"also\":[5760,5765,5771]},{\"mhz\":5362,\"db\":63,", (unsigned long)came);
+    CHECK(has(now, rest));
+    CHECK(has(a.api("POST", "/api/cmd", "cmd=listen&on=0"), "\"ok\":true"));
+    a.run(3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"air\":{\"on\":false,\"heard\":[]}"));
+    const int reads = t.heardReads;
+    a.run(30000);
+    CHECK(t.heardReads == reads);
+}
+
 // While what the detector shows changes all the time, it is read again and
 // again: a pass never waits for that.
 static void testPassBeforeDetect() {
@@ -2242,6 +2283,7 @@ static void testEveryLostCommand() {
 int main() {
     testDetect();
     testFind();
+    testHeard();
     testPassBeforeDetect();
     testDetectChangesWhileRead();
     testDetectOlderTimer();
