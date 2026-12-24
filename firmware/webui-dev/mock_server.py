@@ -1013,7 +1013,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, "kept mock set\n", "text/plain")
         if path == "/api/kept" and b.gate and not b.kept.old:   # also beside the simulator and during a round: nothing here goes to the timer
             with b.lock:
-                code, answer = b.kept.change(parse_qs(url.query).get("store", [""])[0], self.body)
+                q = parse_qs(url.query)
+                code, answer = b.kept.change(q.get("store", [""])[0], self.body, q.get("read", [""])[0])
                 return self.send(code, json.dumps(answer))
         if path == "/mock/goggles" and b.gate:   # ?error=text or none; ?old=1: a base station without /api/goggles, ?old=0 back
             q = parse_qs(url.query)
