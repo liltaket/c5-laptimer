@@ -349,10 +349,11 @@ bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
         s.finder.setRules(set.sens, set.adapt);
         if (s.known && !s.finder.learned()) s.finder.know(s.known);
     }
+    s.finder.allowStarts();
     AutoFinder::Hump hump;
     const bool ended = s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
     // The fly-through: not a drone held up beside the timer, or carried past.
-    if (ended && s.cal == Cal::Fly && hump.quick && hump.us >= s.calStartUs) {
+    if (ended && s.cal == Cal::Fly && hump.quick && !hump.start && hump.us >= s.calStartUs) {
         s.known = (uint16_t)hump.top;
         s.finder.know(s.known);
         s.cal = Cal::Done;

@@ -8,6 +8,10 @@
 //   is clearly lower (kQuick). One that is carried, or flies about farther
 //   away, rises and falls slowly: it teaches the finder nothing. Before a lap
 //   is known it is no pass either, unless as strong as the known top (kSure).
+// - One that stands near the gate, on, and takes off there hardly rises on the
+//   way. It flew past when its signal then soon falls a lot, but not all at
+//   once as that of one that is turned off (kStoodFall). One that takes off
+//   beside the gate and flies away from it looks the same.
 // - The gate is where the drone comes closest, lap after lap. The first hump
 //   can be anything, so it is held back until another as strong as it comes
 //   (kAlike): then both are passes, handed over one after the other with the
@@ -43,12 +47,15 @@ public:
         uint64_t us;
         float top;
         bool quick;
+        bool start = false;   // quick only for the way it left a stand
     };
     static constexpr unsigned kHeld = 6;
     static constexpr float kUnder = 8 * 64;
 
     // under: see above. follow false: the usual top stays once it is known.
     void setRules(float under, bool follow) { under_ = under, follow_ = follow; }
+    // One that takes off near the gate counts too: not for Manual's times.
+    void allowStarts() { starts_ = true; }
     // The passes' usual top is known: they count from the next one on.
     void know(float top) { settle(top), given_ = top; }
     // One reading in wire units. other: the strongest other seat now, whose
@@ -79,6 +86,7 @@ private:
     uint64_t roseUs_ = 0, topUs_ = 0, belowUs_ = 0, easedUs_ = 0;
     uint64_t pastUs_ = 0;         // when past_[pastAt_] began
     uint64_t flatUs_ = 0;         // the last reading as high as the top
+    uint64_t highUs_ = 0, overUs_ = 0;   // the last within kNearTop of it, and within kStoodFall
     // The passes so far.
     uint64_t passUs_ = 0;
     Hump humps_[kHeld] = {};   // held back, the oldest first
@@ -95,6 +103,7 @@ private:
     uint16_t last_[2] = {};
     // Of the hump under way.
     uint16_t top_ = 0, other_ = 0;
+    uint16_t stand_ = 0;          // the latest top while stood_
     uint16_t past_[kPast] = {};   // the highest reading of each kPastUs up to now
     uint16_t older_ = 0;          // the highest from before past_
     uint16_t before_ = 0, after_ = 0;   // the highest long before the top, and long after it
@@ -104,7 +113,11 @@ private:
     bool strongLast_ = false;     // strong_ was the last pass
     bool follow_ = true;
     bool sampled_ = false, high_ = false, learned_ = false;
+    bool starts_ = false;         // see allowStarts()
+    bool stood_ = false;          // the drone stands there, for all that is known
+    bool small_ = false;          // the hump under way rose by less than kRise
 
+    void begin(uint64_t tUs, Shape* shape);
     void settle(float top);
     void hump(const Hump& h);
     void keep(const Hump& h);

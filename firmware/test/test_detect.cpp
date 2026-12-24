@@ -532,8 +532,8 @@ std::vector<Pass> play(detect::Detector& d, const Trace& trace, double fromS, do
 }
 
 // A drone that stands near the gate before its first pass, and lands there
-// after its last: the passes are timed at the gate. Standing closer than
-// 10 dB under its passes, it hides the first one: none of it rises enough.
+// after its last: the passes are timed at the gate, the first one also when it
+// hardly rises to it.
 void waitsByTheGate() {
     for (double below : {5.0, 8.0, 13.0}) {
         detect::Detector d;
@@ -545,10 +545,42 @@ void waitsByTheGate() {
         t.pass(75, 0, 32);
         t.points.insert(t.points.end(), {{89.6, 0}, {90, 32}, {90.4, 32 - below}, {110, 32 - below}, {112, 0}});
         const std::vector<Pass> found = play(d, t, 0, 115);
-        const std::vector<double> gates = below < 10 ? std::vector<double>{75, 90} : std::vector<double>{60, 75, 90};
+        const std::vector<double> gates = {60, 75, 90};
         CHECK(found.size() == gates.size());
         for (size_t i = 0; i < found.size() && i < gates.size(); ++i) CHECK(fabs(found[i].us / 1e6 - gates[i]) < 0.1);
     }
+}
+
+// A round that starts from the ground near the gate, in Auto: its first pass is
+// one, though the signal hardly rises to it. A drone that is turned off there
+// is none, nor is the start the fly-through.
+void startsByTheGate() {
+    for (const bool off : {false, true}) {
+        for (double under : {4.0, 6.0, 8.0}) {
+            detect::Detector d;
+            d.begin();
+            d.setMode(detect::Mode::Auto);
+            Trace t;
+            t.points = {{0, -3}, {1, -3}, {1.2, 30 - under}, {39.5, 30 - under}, {40, 30}, {off ? 40.001 : 40.6, -3}};
+            for (int k = 1; k < 4; ++k) t.pass(40 + 12 * k, -3, 30);
+            const std::vector<Pass> found = play(d, t, 0, 80);
+            const size_t first = off ? 1 : 0;
+            CHECK(found.size() == 4 - first);
+            for (size_t i = 0; i < found.size() && i + first < 4; ++i) CHECK(fabs(found[i].us / 1e6 - 40 - 12 * (double)(i + first)) < 0.1);
+        }
+    }
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Tuned);
+    Trace t;
+    t.points = {{0, -3}, {1, -3}, {1.2, 24}, {39.5, 24}, {40, 24}, {41, -3}};
+    t.pass(52, -3, 30);
+    play(d, t, 0, 10);
+    d.calibrate(1, detect::Step::Fly, 10000000);
+    play(d, t, 10, 48);
+    CHECK(d.view(0).cal == detect::Cal::Fly);
+    play(d, t, 48, 55);
+    CHECK(d.view(0).cal == detect::Cal::Done && fabs(d.view(0).peak - wireOf(30)) < 2 * kDb);
 }
 
 // The fly-through step takes a drone at the gate and nothing else.
@@ -1319,6 +1351,7 @@ int main() {
     fullHeat();
     learnsWithoutCalibration();
     waitsByTheGate();
+    startsByTheGate();
     flyThroughOnly();
     startPoints();
     linkedAndOwn();
