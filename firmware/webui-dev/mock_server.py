@@ -128,7 +128,7 @@ tell apart) or quick (much faster than before):
 
     curl -X POST 'http://localhost:8081/mock/course?scene=three&case=waiting'
     curl -X POST 'http://localhost:8081/mock/course?deaf=1'   # hears only the lap timer
-    curl -X POST 'http://localhost:8081/mock/course?follow=up'   # follows several timers and tells which (/api/timers); down, channel, room or gone: the second one is not heard, and why; none: follows one
+    curl -X POST 'http://localhost:8081/mock/course?follow=up'   # follows several timers and tells which (/api/timers); down, channel, room or gone: the second one of the course, or of those it holds, is not heard, and why; none: follows one
     curl -X POST 'http://localhost:8081/mock/course?room=0'   # as after a start without memory for the course it keeps; 1: there is some again
     curl -X POST 'http://localhost:8081/mock/course?old=1'
 
@@ -1132,7 +1132,7 @@ class Handler(BaseHTTPRequestHandler):
                 c = b.course
                 c.old, c.deaf = q.get("old", str(int(c.old))) == "1", q.get("deaf", str(int(c.deaf))) == "1"
                 if "follow" in q:
-                    c.follow = None if q["follow"] == "none" else q["follow"]
+                    c.follow, c.apart = None if q["follow"] == "none" else q["follow"], None
                 if q.get("case") in CASES:
                     c.next.append(q["case"])
                 if "scene" in q:
