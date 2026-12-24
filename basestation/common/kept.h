@@ -3,7 +3,7 @@
 // same. They are items, a key and a text of JSON, which nothing here looks
 // into: a new setting needs no new firmware.
 //
-//   Every answer of the API has the header X-Kept: tag(). Another one than a
+//   The state has the header X-Kept: tag(). Another one than a
 //   page has read: something changed.
 //   GET  /api/kept   text/plain. A line of JSON:
 //        {"store","tag","rev","from","used","max","saved","error"}
@@ -23,6 +23,8 @@
 //
 // In flash there are two copies. A save writes the older one, reads it back
 // and gives it its head last, so a power cut leaves the old list or the new.
+// The head has a checksum of its own: half of one is none, and only a whole
+// one may say that a later firmware wrote the list, which stays untouched.
 // The other copy is erased ahead: an erase stops both cores for 50 to 500 ms
 // a block, a save's writes for about 40 ms.
 //
@@ -81,11 +83,14 @@ public:
 
     // Often. mayStop: both cores may stand still now. At most one erase or one save.
     void tick(uint32_t nowMs, bool mayStop);
+    // Saves what is not saved yet, now. Both cores stand still, for a second at the most.
+    void beforeRestart();
 
 private:
     struct Head {
         uint8_t magic[4];
         uint32_t version, store, rev, size, hash;
+        uint32_t whole;   // of all before it; here in every version
     };
     static constexpr uint32_t kBlocks = kCopySize / laps::kBlock;
     static_assert(sizeof(Head) + kMax <= kCopySize && kMax < 0x10000);
