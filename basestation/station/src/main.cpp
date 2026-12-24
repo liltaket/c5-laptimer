@@ -354,6 +354,9 @@ void fromModem() {
     }
 }
 
+// Its new firmware is about to start, or may still go back.
+bool ownUpdate() { return selfFlash::restarting() || selfFlash::mayGoBack(); }
+
 // The channel for the pair, and for what an update or pairing does now.
 void tune(uint32_t now) {
     gate.follow(ownUpdate(), now);
@@ -463,9 +466,6 @@ int stationApi(const char* form, char* out, size_t cap, size_t* len) {
     *len = n + snprintf(out + n, cap - n, "}");
     return 200;
 }
-
-// Its new firmware is about to start, or may still go back.
-bool ownUpdate() { return selfFlash::restarting() || selfFlash::mayGoBack(); }
 
 // The restart that puts the simulator's controller into the USB device, or
 // takes it out, once the answer is out.
