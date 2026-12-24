@@ -1566,7 +1566,10 @@ const TESTS = {
     await t.js(`document.querySelector("#splits a").click()`); await until("the way there", () => t.js(`view === "settings" && document.querySelector("#s-course")?.getClientRects().length > 0`)); const card = () => t.js(`[...document.querySelectorAll("#s-course b, #s-course button")].map(x => x.textContent)`), said = ["Not enough memory for your course", "Try again", "Remove course"]; same("said once, and no new course over it", await card(), said);
     await press("again"); await until("why not", async () => /^Not enough memory for a course now/.test(await text("toast"))); await until("read back", () => t.js("!courseOut")); same("still there", await card(), said);
     await set("course?room=1"); await press("again"); await until("as it was", () => t.js("onCourse()")); same("with its names", await names(), ["Start", "Tunnel"]); same("nothing more to say", (await card()).includes(said[0]), false);
-    await set("course?room=0"); await until("again", async () => (await card())[0] === said[0]); await press("none"); await until("let go of", () => t.js("!courseOut && !kept.course")); same("a new one can be set up", await card(), ["Set up a course"]);
+    await set("course?room=0"); await until("again", async () => (await card())[0] === said[0]);
+    // What the dongle says of the course comes late, after its list without one: the card goes by the list.
+    await t.js(`{ const f = fetch; window.fetch = async (u, o) => { const r = await f(u, o); if (u === "/api/course" && !o?.body) await new Promise(go => setTimeout(go, 600)); return r; }; window.first = null; (function look() { if (kept.course || courseOut) return setTimeout(look, 1); first = [...document.querySelectorAll("#s-course b, #s-course button")].map(x => x.textContent); })(); }`);
+    await press("none"); await until("let go of", () => t.js("!!first")); same("a new one can be set up at once", await t.js("first"), ["Set up a course"]); await until("Undo is offered", () => t.js(`!!document.querySelector("#toast button")`));
     await set("course?room=1"); await t.js(`document.querySelector("#toast button").click()`); await until("Undo", () => t.js("onCourse()")); same("the same one", await names(), ["Start", "Tunnel"]); same("no fault on the way", t.errors, []);
   },
   async "splits: what cannot be told is said, and a record needs company"() {

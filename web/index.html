@@ -1401,6 +1401,7 @@ async function readKept() {
   for (const l of lines) { const [k, rev, v] = l.split("\t"); if (v !== undefined && isMine(k)) G.items[k] = [+rev, v]; else if (k === "course") G.course = v; }
   const seats = {}; for (const [k, [rev, v]] of Object.entries(G.items)) if (k.startsWith("seat/")) { const o = seats[v]; if (o && G.items[o][0] > rev) delete G.items[k]; else { if (o) delete G.items[o]; seats[v] = k; } }   // two pages put one pilot on two channels at once: the last one
   meetKept(G); keptTag = G.tag; listFails = 0; listAgain = -Infinity;
+  if (course?.no_room) drawCourse();   // its card asks the list whether the course is still there
 }
 const ofNow = round => round.includes(`"b":${boot()},`);   // a round as it is kept: of this start of the timer
 function meetKept(G) {
