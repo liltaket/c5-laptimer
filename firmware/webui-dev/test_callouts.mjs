@@ -172,12 +172,12 @@ async function chromeTab(first, finger) {
     close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
 }
 // Firefox, through WebDriver BiDi: one connection for all windows.
-const fox = {id: 0, waiting: new Map(), errors: new Map(), send: (method, params = {}) => new Promise((r, no) => { fox.waiting.set(++fox.id, [r, no]); fox.ws.send(JSON.stringify({id: fox.id, method, params})); })};
+const fox = {id: 0, waiting: new Map(), errors: new Map(), send: (method, params = {}) => new Promise((r, no) => { fox.waiting.set(++fox.id, [r, no, params.context || params.target?.context]); fox.ws.send(JSON.stringify({id: fox.id, method, params})); })};
 async function foxStart() {
   fox.ws = await until("Firefox", () => new Promise((r, no) => { const ws = new WebSocket(`ws://127.0.0.1:${DEBUG + 1}/session`); ws.onopen = () => r(ws); ws.onerror = () => no(Error("does not listen")); }), 40000);
   fox.ws.onmessage = ({data}) => {
-    const m = JSON.parse(data), [r, no] = fox.waiting.get(m.id) || [];
-    if (m.error === "no such frame") return;   // asked of a page that its test has closed: Chrome says nothing then
+    const m = JSON.parse(data), [r, no, context] = fox.waiting.get(m.id) || [];
+    if (m.error === "no such frame" && !fox.errors.has(context)) return;   // asked of a page that its test has closed: Chrome says nothing then. Of an open one it is a fault.
     if (r) { fox.waiting.delete(m.id); m.type === "error" ? no(Error(m.message)) : r(m.result); } else if (m.method === "log.entryAdded" && m.params.type === "javascript" && m.params.level === "error") fox.errors.get(m.params.source.context)?.push(m.params.text);
   };
   await fox.send("session.new", {capabilities: {}}); await fox.send("session.subscribe", {events: ["log.entryAdded"]});
