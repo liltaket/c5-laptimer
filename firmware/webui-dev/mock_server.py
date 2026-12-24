@@ -128,7 +128,9 @@ tell apart) or quick (much faster than before):
 
     curl -X POST 'http://localhost:8081/mock/course?scene=three&case=waiting'
     curl -X POST 'http://localhost:8081/mock/course?deaf=1'   # hears only the lap timer
-    curl -X POST 'http://localhost:8081/mock/course?follow=up'   # follows several timers and tells which (/api/timers); down, channel, room or gone: the second one of the course, or of those it holds, is not heard, and why; none: follows one
+    curl -X POST 'http://localhost:8081/mock/course?follow=none'   # follows only the one in use, as before /api/timers; up: several; down, channel, room or gone: the second one of the course, or of those it holds, is not heard, and why; none: follows one
+    curl -X POST 'http://localhost:8081/mock/timers?id=5D5D5D5D&bat_pct=12&low=1&snr=-12&loss=20'   # one that does not count: also up, source, battery, resting, charge, turning_off; an empty value is null
+    curl -X POST 'http://localhost:8081/mock/timers?bare=1'   # a base station that tells only which of them it hears
     curl -X POST 'http://localhost:8081/mock/course?room=0'   # as after a start without memory for the course it keeps; 1: there is some again
     curl -X POST 'http://localhost:8081/mock/course?old=1'
 
@@ -147,6 +149,7 @@ fails, how long the row stands, and a base station or a timer without it:
     curl -X POST 'http://localhost:8081/mock/pair?old_row=1'   # firmware that does not say how long the row has been shown
     curl -X POST 'http://localhost:8081/mock/pair?restart=1'
     curl -X POST 'http://localhost:8081/mock/pair?older=1'     # a timer from before pairing near by, told after a search
+    curl -X POST 'http://localhost:8081/mock/pair?hear_s=30'   # how long another timer is not heard once it is chosen
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
     curl -X POST 'http://localhost:8080/mock/pair?old=1'
@@ -328,16 +331,16 @@ class Board:
         self.offline_until = time.monotonic() + 6
 
     def other_timer(self, same):
-        """The base station follows another timer, heard in 2 s, with a start and passes of its own. same: it is the same one."""
+        """The base station follows another timer, heard in 2 s (/mock/pair?hear_s=), with a start and passes of its own. same: it is the same one."""
         if same:
-            self.base_run, self.quiet_until = self.base_run + 1, time.monotonic() + 2
+            self.base_run, self.quiet_until = self.base_run + 1, time.monotonic() + self.pair.hear_s
             return
         own = {k: v for k, v in vars(self).items() if k in ("pair", "dropped", "offline_until") or k.startswith("station_")}   # the base station's
         run = self.base_run
         self.boot()
         vars(self).update(own, base_run=run + 1)
         self.passes.clear()
-        self.quiet_until = time.monotonic() + 2
+        self.quiet_until = time.monotonic() + self.pair.hear_s
 
     def boot(self):
         self.safe = False
@@ -701,10 +704,11 @@ class Board:
             ota.restarted(self.offline_until)
 
     def not_heard(self, modem):
-        """The base station's state from its start until it hears the timer."""
+        """The base station's state from its start until it hears the timer, or from a change of timer: it goes on counting its polls."""
         out = self.state(0)
         link = {k: None for k in out["link"]}
-        link.update(up=False, sent=0, polls=0, replies=0, loss=0, lost_passes=0, idle=False, sf=10, bw_khz=406,
+        asked = self.polls if time.monotonic() < self.quiet_until else 0
+        link.update(up=False, sent=asked, polls=asked, replies=0, loss=0, lost_passes=0, idle=False, sf=10, bw_khz=406,
                     snr_floor=-15.0, poll_ms=200, modem=out["link"]["modem"] if modem else "",
                     to_timer={"loss": None, "rssi": None, "snr": None},
                     from_timer={"loss": None, "rssi": None, "snr": None, "noise": None, "noise_peak": None})
@@ -989,7 +993,7 @@ class Handler(BaseHTTPRequestHandler):
                 b.state(0)
                 since = int(parse_qs(url.query).get("since", ["0"])[0])
                 self.send(200, json.dumps(b.course.json("course" in b.kept.items) if path == "/api/course" else b.course.splits(since)))
-        elif path == "/api/timers" and b.gate and b.course.follow:
+        elif path == "/api/timers" and b.gate and b.course.follow and not b.course.deaf:   # deaf: one that follows a single timer
             with b.lock:
                 self.send(200, json.dumps(b.course.followed(b.pair.timers, b.pair.use)))
         elif path == "/api/kept" and b.gate and not b.kept.old:
@@ -1126,6 +1130,14 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(url.query)
                 code, answer = b.kept.change(q.get("store", [""])[0], self.body, q.get("read", [""])[0])
                 return self.send(code, json.dumps(answer))
+        if path == "/mock/timers" and b.gate:   # ?id=&up=0&..: one that does not count; ?bare=1: told without those
+            q = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+            with b.lock:
+                b.course.bare = q.pop("bare", str(int(b.course.bare))) == "1"
+                it = b.course.beside.setdefault(q.pop("id", ""), {})
+                for k, v in q.items():
+                    it[k] = None if v == "" else v if k in ("source", "charge") else float(v) if k == "snr" else int(v) if k in ("bat_pct", "loss") else v == "1"
+            return self.send(200, "timers mock set\n", "text/plain")
         if path == "/mock/course" and b.gate:   # ?scene=two|three|none; ?case= of the next lap; ?deaf=1|0; ?follow=none|up|down|channel|room|gone; ?room=0|1; ?old=1|0
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
@@ -1183,7 +1195,7 @@ class Handler(BaseHTTPRequestHandler):
                         p.step, p.why, p.found = "idle", None, []
                     if "fail" in q:
                         p.fail = {q["fail"]: q.get("why", mock_pair.NOT_ANSWERED)}
-                    for k in ("find_s", "key_s", "row_s", "add_s", "take_s", "aside_s"):
+                    for k in ("find_s", "key_s", "row_s", "add_s", "take_s", "aside_s", "hear_s"):
                         setattr(p, k, float(q.get(k, getattr(p, k))))
                 else:
                     if "owner" in q:

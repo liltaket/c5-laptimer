@@ -30,7 +30,7 @@ class Dongle:
         self.ota = self.waits = None           # mock_server.py gives it the update
         self.aside, self.aside_s = None, 300   # {id, until, sent}: the timer in use waits, so that the older one can be heard and updated
         self.no_age = False    # firmware that does not say how long the timer has shown its row
-        self.find_s, self.key_s, self.row_s, self.add_s, self.take_s = 6, 1.2, 20, 1.5, 3
+        self.find_s, self.key_s, self.row_s, self.add_s, self.take_s, self.hear_s = 6, 1.2, 20, 1.5, 3, 2
         self.fail = None       # {step: why}: the next exchanging, adding, taking or forgetting ends so
         self.asked = []
         self.scene("new")
@@ -53,6 +53,8 @@ class Dongle:
             self.timers = {
                 "borrowed": [borrowed], "again": [timer(self.MINE, kept=True), borrowed], "lent": [timer(self.MINE, to="Alex", kept=True)], "lentround": [timer(self.MINE, to="Alex", round=True, kept=True)],
                 "many": [timer(self.MINE, name="Start gate", kept=True), borrowed, timer("5D5D5D5D", name="Back field", to="Ann", kept=True)],
+                "two": [timer(self.MINE, name="Start gate", kept=True), timer("5D5D5D5D", name="Back field", kept=True)],
+                "four": [timer(self.MINE, name="Start gate", kept=True), timer("5D5D5D5D", name="Back field", kept=True), timer("77E0A102", "Kalle", True, name="Long straight"), timer("0C0C0C0C", name="Hairpin", kept=True)],
                 "full": [timer(self.MINE, name="Start gate", kept=True)] + [timer(f"0000000{i}", name=f"Gate {i}", kept=True) for i in range(2, 9)],
             }.get(name, [timer(self.MINE, kept=name != "fresh")])
             self.use = self.timers[0]["id"]

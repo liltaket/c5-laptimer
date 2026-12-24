@@ -15,7 +15,9 @@ class Course:
     def __init__(self):
         self.old = False      # /mock/course?old=1: a base station without it
         self.deaf = False     # /mock/course?deaf=1: only the lap timer is heard, as a base station that follows one timer
-        self.follow = None    # /mock/course?follow=up: it follows several and has /api/timers; down, channel, room or gone: what the second one is, of the course or, without one, of those it holds
+        self.follow = "up"    # /mock/course?follow=none: it follows only the one in use, and has no /api/timers; down, channel, room or gone: what the second one is, of the course or, without one, of those it holds
+        self.beside = {}      # /mock/timers?id=&..: what is told of one that is followed beside the one in use, by its id
+        self.bare = False     # /mock/timers?bare=1: a base station that does not tell what they run on, nor how well they are heard
         self.room = True      # /mock/course?room=0: no memory for a course, as after a start without it
         self.timers, self.rev = [], 1
         self.fresh()
@@ -162,10 +164,14 @@ class Course:
                 continue
             row = {"id": t["id"], "name": t["name"], "use": t["id"] == use, "why": why}
             if not why:
-                up = not (second and self.follow == "down")
+                it = {"up": True, "bat_pct": 81, "battery": True, "source": "battery", "low": False, "turning_off": False, "resting": False, "charge": "none", "snr": 6.0, "loss": 0, **self.beside.get(t["id"], {})}
+                up = it["up"] and not (second and self.follow == "down")
+                if not self.bare:
+                    way = {"loss": it["loss"], "snr": it["snr"]}   # not heard any more: all of it stays as it was told last
+                    row |= {"age": 180 if up else 200000, **{k: it[k] for k in ("bat_pct", "battery", "source", "low", "turning_off", "resting", "charge")}, "to_timer": way, "from_timer": way}
                 row |= {"up": up, "boot": 2395 if up else 0, "run": 91823, "next": 57 if up else 1, "sent_to": self.now if up else None, "race": 0}
             out.append(row)
-        return {"ok": True, "max": 4, "near": False, "timers": out}
+        return {"ok": True, "max": 4, "near": False, **({} if self.bare else {"snr_floor": -15.0}), "timers": out}
 
     def splits(self, since):
         news = sorted((l for l in self.laps.values() if l["n"] > since), key=lambda l: l["n"])
