@@ -133,7 +133,7 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
         // Only a rise can take it over the lowest level by so much.
         if (over <= 0) {
             if (level_ < low_) low_ = level_;
-            if (level_ < top_ - kStoodFall) stood_ = false;
+            if (stood_ && level_ < top_ - kStoodFall) stood_ = false;
             return false;
         }
         small_ = level_ <= low_ + kRise;
@@ -177,25 +177,26 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
         longestUs_ = std::max(longestUs_, stayUs_);
         gapsUs_ += awayUs_;
         awayUs_ = 0;
+        highUs_ = overUs_ = tUs;
     } else {
         awayUs_ += knownUs;
         stayUs_ = 0;
+        if (x >= top_ - kStoodFall) overUs_ = tUs;
     }
-    if (x >= top_ - kNearTop) highUs_ = tUs;
-    if (x >= top_ - kStoodFall) overUs_ = tUs;
     const int level = (int)level_;   // what is under it stays under it
     if (level >= top_ - kRise) belowUs_ = 0;
     else if (!belowUs_) belowUs_ = tUs;
     if (level >= top_ - kEased) easedUs_ = 0;
     else if (!easedUs_) easedUs_ = tUs;
-    const bool quick = top_ - std::max(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs;
-    const bool gone = level < top_ - kStoodFall, soon = tUs - topUs_ <= kStoodUs;
-    const bool flew = stood_ && gone && soon && overUs_ - highUs_ >= kOffUs;
+    // No more than has to be known for each reading: with eight seats on this is a part of the scan's pace.
+    const uint64_t topAgoUs = tUs - topUs_;
+    const bool gone = level < top_ - kStoodFall;
+    const auto quick = [&] { return top_ - std::max(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs; };
     // From a stand it is waited for a little longer: whether it flies away.
-    const bool sank = small_ ? gone : belowUs_ && tUs - belowUs_ >= kBelowUs && (!stood_ || quick || gone || !soon);
-    const bool landed = !small_ && easedUs_ && tUs - easedUs_ >= kEasedUs && tUs - topUs_ >= kEasedTopUs;
-    const bool steady = tUs - topUs_ >= kLevelUs;
-    if (!sank && !landed && !steady) return false;
+    const bool sank = small_ ? gone : belowUs_ && tUs - belowUs_ >= kBelowUs && (!stood_ || gone || topAgoUs > kStoodUs || quick());
+    const bool landed = !small_ && easedUs_ && tUs - easedUs_ >= kEasedUs && topAgoUs >= kEasedTopUs;
+    if (!sank && !landed && topAgoUs < kLevelUs) return false;
+    const bool flew = stood_ && gone && topAgoUs <= kStoodUs && overUs_ - highUs_ >= kOffUs;
     high_ = false;
     stood_ = round_ && !sank;
     if (stood_) stand_ = top_;
@@ -205,7 +206,7 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
     if ((!sank && !landed) || nearUs_ < kNearUs || (sank && belowUs_ - roseUs_ < kShortestUs)) return false;
     if (longestUs_ < kStayUs && nearUs_ < (uint64_t)(nearUs_ + gapsUs_) * kShare / 100) return false;
     if (other > top_ + kLeak || other_ > top_ + kLeak) return false;
-    *ended = {shape ? shape->time() : topUs_, (float)top_, quick || flew, !quick && flew};
+    *ended = {shape ? shape->time() : topUs_, (float)top_, quick() || flew, !quick() && flew};
     hump(*ended);
     return true;
 }
