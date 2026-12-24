@@ -16,6 +16,7 @@ class Course:
         self.old = False      # /mock/course?old=1: a base station without it
         self.deaf = False     # /mock/course?deaf=1: only the lap timer is heard, as a base station that follows one timer
         self.follow = None    # /mock/course?follow=up: it follows several and has /api/timers; down, channel, room or gone: what the second one of the course is
+        self.room = True      # /mock/course?room=0: no memory for a course, as after a start without it
         self.timers, self.rev = [], 1
         self.fresh()
 
@@ -59,6 +60,8 @@ class Course:
             timers.append({"id": id, "name": name, "m": m})
         if len({t["id"] for t in timers}) < len(timers):
             return "a timer is on the course once"
+        if timers and not self.room:
+            return "not enough memory for a course now: the laps go on without splits"
         same = [t["id"] for t in timers] == [t["id"] for t in self.timers]
         if same:
             self.timers, self.rev = timers, self.rev + 1
@@ -143,8 +146,10 @@ class Course:
     def tag(self):
         return f"{self.run[0] if self.run else 0}.{self.n}"
 
-    def json(self):
-        return {"ok": True, "rev": self.rev, "max": MAX, "timers": [{**t, "heard": None if self.deaf and i else max(self.now - 1500, 0)} for i, t in enumerate(self.timers)]}
+    def json(self, stored=False):
+        """stored: a course is kept, with or without memory to follow it."""
+        return {"ok": True, "rev": self.rev, "max": MAX, "timers": [{**t, "heard": None if self.deaf and i else max(self.now - 1500, 0)} for i, t in enumerate(self.timers)],
+                **({"no_room": True} if stored and not self.timers else {})}
 
     def followed(self, held, use):
         """/api/timers: which of the timers it holds a base station follows."""
