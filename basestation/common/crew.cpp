@@ -109,7 +109,7 @@ void Crew::follow(bool free, uint32_t nowMs) {
     bool awaiting = false, flown = false;
     for (const Other& o : others_) {
         if (!o.link) continue;
-        if (o.link->linkUp(nowMs)) ++up, pairs_.heard(o.place);
+        if (o.link->linkUp(nowMs)) ++up, pairs_.heard(o.place, nowMs);
         busy += o.link->busyItself(nowMs);
         awaiting |= o.link->awaiting(), flown |= o.link->flown(nowMs);
     }

@@ -525,7 +525,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         sentDone_ = false;
         if (polls_) cycleMs_ = nowMs - sentMs_;
         sentMs_ = nowMs;
-        sentKhz_ = turns().khz();
+        sentKhz_ = taking_ ? 0 : turns().khz();   // it answers from where the borrower is, whatever is pressed meanwhile
         ++polls_;
         turns().sent(place_, nowMs);
         helloNow_ = false;
@@ -844,7 +844,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         return hearOthers(data, n, nowMs);
     if (r.type == lorapkt::kTypeGateLent) return heardLent(r, nowMs);
     // The first one after a loan still comes from where the borrower is.
-    if (awaiting_ && !lent_.on && !taking_) answered_ = {sentKhz_, sentMs_};
+    if (awaiting_ && !lent_.on) answered_ = {sentKhz_, sentMs_};
     lent_ = Lent();
     taking_ = false;
     silent_ = 0;

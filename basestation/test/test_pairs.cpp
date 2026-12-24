@@ -274,7 +274,8 @@ struct Set {   // a base station, as its main.cpp has it
     } modem;
     bool trial = false;   // its own new firmware not kept yet
     bool sim = false;   // the simulator has its receiver board: nothing here is run
-    bool fast = false, sending = false;
+    bool fast = false, sending = false;   // fast: an update has the radio
+    bool away = false;                    // an update has the timer on everybody's channel
     int answers = 0;   // of timers, to the link
     FakeFlash flash{8};
     base::LapCopy copy;   // of the timer's laps
@@ -400,9 +401,9 @@ struct World {
             if (s.sending || s.sim) continue;
             s.updater->tick(now);
             s.gate().follow(s.trial, now);
-            if (s.fast) s.crew->follow(false, now);   // as Gate::follow() during an update
+            if (s.fast || s.away) s.crew->follow(false, now);   // as Gate::follow() during an update
             if (now % 100 == 0) s.copy.tick(now, !s.link->busy(now)), s.modes.tick(now, !s.link->busy(now));
-            const uint32_t khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
+            const uint32_t khz = s.pairs->khz(s.fast, s.fast || s.away, s.fast || s.away, now);
             if (!configured(s, khz) || s.fast || s.pairs->closed()) continue;
             s.crew->tuned(now);
             uint8_t out[sx::kMaxPayload];
@@ -2772,8 +2773,11 @@ static void moveUpdated() {
         const uint8_t was = c.channel(), to = c.to();
         c.s->fast = true, c.timers[0]->update(true, c.w.now);
         c.go(20000);
-        c.s->fast = false;   // the timer waits for the next piece, and answers on everybody's
-        c.go(20000);
+        c.s->fast = false, c.s->away = true;   // the timer waits for the next piece, and answers on everybody's
+        unsigned elsewhere = 0;
+        for (const uint32_t end = c.w.now + 20000; c.w.now < end; elsewhere += c.s->khz != pairing::khz(0)) c.next();
+        CHECK(elsewhere < 500);
+        c.s->away = false;
         CHECK(c.channel() == was && c.to() == to);
         c.timers[0]->update(false, c.w.now);
         // The word to move was on its way: it is there, or where it was and is left alone for a while.
@@ -2784,6 +2788,59 @@ static void moveUpdated() {
     }
     printf("  an update in the middle of a move: %u of 12 had moved before it\n", moved);
     CHECK(moved > 2 && moved < 12);
+}
+
+// The one in use is lent, to somebody on another channel than its owner's: the
+// others are followed all the same, also after it was out of reach for long.
+static void lentBesideOthers() {
+    for (unsigned loss : {0u, 15u})
+        for (unsigned lost : {0u, 1200000u}) {
+            Move c({1, 1}, loss);
+            CHECK(c.allUp(60000));
+            Set& other = c.w.add();
+            CHECK(c.w.lend(*c.timers[0], other));
+            if (other.store.places[0][5] == 1) {   // it takes the quietest: put both on 3
+                pairing::Record r;
+                Bytes& b = other.store.places[0];
+                CHECK(pairing::read(b.data(), pairing::kRecordBytes, r));
+                r.channel = 3;
+                uint8_t raw[pairing::kRecordBytes];
+                pairing::write(r, raw);
+                std::copy(raw, raw + sizeof raw, b.begin());
+                c.timers[0]->store.guest.record.assign(raw, raw + sizeof raw);
+                other.start(c.w.now);
+            }
+            c.timers[0]->start(c.w.now), c.timers[0]->deafUntil += lost;
+            unsigned down = 0, longest = 0, run = 0, n = 0, heard = 0;
+            for (const uint32_t end = c.w.now + lost + 1800000; c.w.now < end; ++n) {
+                c.step();
+                if (rnd() % 5000 == 0) c.timers[1]->station->addPass(0, c.w.now, 900), c.made[1].passes[c.w.now] = c.w.now;
+                heard += c.s->link->lent().on;
+                run = c.up(1) ? 0 : run + 1, down += run > 0, longest = std::max(longest, run);
+            }
+            printf("  lent beside another timer, %u %% lost, away for %u min: that one is down %.1f %% of the time, at most %.0f s\n", loss, lost / 60000, 100. * down / n, longest / 1000.);
+            CHECK(heard && c.timers[0]->keeper->lent() && longest < 40000 && down < n / 10);
+            for (const uint32_t end = c.w.now + 60000; c.w.now < end;) c.step();
+            CHECK(c.made[1].passes.size() < 5);
+        }
+}
+
+// Take back is pressed and at once taken back itself: where the borrower is, is not stored.
+static void takeThenCancel() {
+    unsigned back = 0;
+    for (int i = 0; i < 40; ++i) {
+        Move c({1, 1});
+        CHECK(c.allUp(60000));
+        Set& other = c.w.add();
+        CHECK(c.w.lend(*c.timers[0], other));
+        c.w.post(*c.s, "do=take");
+        while (c.timers[0]->keeper->lent()) c.step();
+        c.w.run(rnd() % 3);
+        c.s->link->takeBack(false);
+        for (const uint32_t end = c.w.now + 60000; c.w.now < end;) c.step(), back += !(c.channel() == 1);
+        CHECK(c.channel() == 1 && c.up(0));
+    }
+    CHECK(!back);
 }
 
 // Somebody flies at the one beside it: it is not moved away from there.
@@ -2811,6 +2868,18 @@ static void notFromCompany() {
     CHECK(c.w.linked(*c.s, *c.timers[2], 20000));
     for (const uint32_t end = c.w.now + 200000; c.w.now < end;) c.step();
     for (size_t i = 0; i < 3; ++i) CHECK(c.channel(i) == 1 && c.up(i));
+    // Nor to where they are put away since.
+    Move d({1, 1, 3, 3});
+    d.w.post(*d.s, "do=use&id=0000000D");
+    d.go(6000);
+    d.off(2), d.off(3);
+    d.timers[0]->store.full = true;   // not before
+    d.w.post(*d.s, "do=use&id=0000000B");
+    d.go(1900000);
+    d.timers[0]->store.full = false;
+    d.timers[0]->start(d.w.now);
+    d.go(120000);
+    CHECK(d.channel() == 1 && d.done() && d.up(0) && d.up(1));
 }
 
 // One that will not or cannot: it is left alone for longer and longer, and it is in use as before.
@@ -3443,6 +3512,8 @@ int main() {
     notFromCompany();
     notWhileFlownBeside();
     moveUpdated();
+    lentBesideOthers();
+    takeThenCancel();
     moveFails();
     moveRefused();
     moveStoredLate();

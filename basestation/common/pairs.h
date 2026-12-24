@@ -17,7 +17,7 @@
 // is told to go, tells it, and looks for it there and where it was until it has
 // answered. Only that answer changes the channel stored here. Whatever is lost
 // or restarts between, the timer is on one of the two. It is not moved away
-// from others that answer to where none has answered since this one started.
+// from others that answer to where none has answered for half an hour.
 //
 // One of its own that has been silent for long is looked for on all channels.
 //
@@ -138,7 +138,7 @@ public:
     // Whether a timer may be moved now: not beside an update, nor by firmware
     // that may go back to one that would not look for it there.
     void mayMove(bool may) { mayMove_ = may; }
-    void heard(unsigned place) { held_[place].heard = true; }   // it answers beside the one in use
+    void heard(unsigned place, uint32_t nowMs) { held_[place].heard = true, held_[place].heardMs = nowMs; }   // it answers
     // Another timer held here answers on that channel (crew.h): the one in use
     // is looked for on everybody's for one poll at a time only. awaiting: its
     // answer may still come. flown: somebody flies at one of them. near: they are at the faster speed, and the radio
@@ -179,7 +179,9 @@ private:
     static constexpr unsigned kLentBeside = 10;   // one that is lent, while another timer held here answers
     static constexpr unsigned kTakePolls = 20;    // one that is lent listens where it should be for a moment only
     static constexpr unsigned kGonePolls = 10;    // so many lost, and where it answered last says nothing
-    static constexpr unsigned kLostPolls = 60;    // and so many, that it may be on any
+    static constexpr unsigned kLostPolls = 60;    // and so many, that it may be on any: then it is looked for
+    static constexpr unsigned kLostLooks = 20;    // there too, in so many of each kLostPolls. Others use those channels
+    static constexpr uint32_t kHeardMs = 1800000; // one that answered so long ago is maybe put away
     // A move: only after so long without two polls lost in a row and with
     // nothing to do, and after one that failed not before so long, each time
     // longer, or the timer has started again: it may have other firmware.
@@ -188,7 +190,8 @@ private:
     struct Held {
         enum class Is : uint8_t { Empty, Good, Damaged } is = Is::Empty;
         bool borrowed = false, kept = false;
-        bool heard = false;   // since this one started
+        bool heard = false;   // since this one started, the last time at heardMs
+        uint32_t heardMs = 0;
         uint8_t to = 0;   // the channel it was told to go to, or is about to be: it may be there. 0: none
         pairing::Record record;
         char owner[pairing::kOwnerBytes + 1] = "";   // a borrowed one's
@@ -240,7 +243,7 @@ private:
     uint32_t steadyMs_ = 0;       // it answers and has nothing to do, since
     uint32_t triedMs_ = 0, pauseMs_ = 0;   // the last one that failed, and how long to wait after it
     uint16_t triedBoot_ = 0;
-    uint8_t betterChannel() const;
+    uint8_t betterChannel(uint32_t nowMs) const;
     void followMove(uint32_t nowMs);
     bool foundOn(uint8_t channel, uint32_t nowMs);
     void look(On on, uint32_t nowMs) { on_ = on, onMs_ = nowMs; }

@@ -287,14 +287,14 @@ uint8_t Pairs::ownChannel() const {
 // Where more of this one's other timers are than where the one in use is. 0:
 // it is right where it is. Each move makes a larger group of them, so there is
 // an end to it.
-uint8_t Pairs::betterChannel() const {
+uint8_t Pairs::betterChannel(uint32_t nowMs) const {
     unsigned on[pairing::kChannels] = {};
     bool heard[pairing::kChannels] = {};
     for (unsigned k = 0; k < kTimers; ++k) {
         const Held& h = held_[k];
         if (k == use_ || h.is != Held::Is::Good || h.borrowed || h.to) continue;
         ++on[h.record.channel];
-        heard[h.record.channel] |= h.heard;
+        heard[h.record.channel] |= h.heard && nowMs - h.heardMs < kHeardMs;
     }
     const uint8_t here = held_[use_].record.channel;
     uint8_t best = here;
@@ -322,7 +322,7 @@ bool Pairs::foundOn(uint8_t channel, uint32_t nowMs) {
 
 void Pairs::followMove(uint32_t nowMs) {
     Held& h = held_[use_];
-    h.heard |= link_.linkUp(nowMs);
+    if (link_.linkUp(nowMs)) heard(use_, nowMs);
     if (active() || forgetting_ || away_) {
         steadyMs_ = nowMs;
         return;
@@ -349,7 +349,7 @@ void Pairs::followMove(uint32_t nowMs) {
         steadyMs_ = nowMs;
         return;
     }
-    const uint8_t to = h.to ? 0 : betterChannel();
+    const uint8_t to = h.to ? 0 : betterChannel(nowMs);
     if (!to || !mayMove_ || taking_ || besideFlown_ || besideNear_ || on_ != On::Own || h.borrowed || !link_.roleKnown() || link_.borrowed() || link_.lent().on ||
         !link_.linkUp(nowMs) || link_.silent() > 1 || link_.flown(nowMs) || link_.pendingCommands() || link_.raceHold() || link_.olderComing()) {
         steadyMs_ = nowMs;
@@ -463,10 +463,13 @@ uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     const unsigned polls = on_ != expected_ ? on_ == On::Other && h.to && link_.taking() ? kTakePolls : 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
                            : aside && link_.lent().on ? kLentBeside : aside && !link_.ring().others(nowMs) ? 1 : left ? kMovingPolls : kLookPolls;
     if (silent - lookedFrom_ >= polls && (left || !link_.linkUp(nowMs))) {
-        look(on_ != expected_ ? expected_ : nextLook(silent >= kLostPolls && !h.borrowed && !moving && !away_), nowMs);
+        look(on_ != expected_ ? expected_ : nextLook(silent >= kLostPolls && silent % kLostPolls < kLostLooks && !h.borrowed && !moving && !away_), nowMs);
         lookedFrom_ = silent;
     }
-    const bool there = on_ != On::Own && (!besideUp_ || !silent || moving || (link_.due(nowMs) && !link_.hushed()));
+    // One that is lent answers where the borrower is: that is no place to stay,
+    // as the others held here are not asked from there.
+    const bool stays = !link_.lent().on && (!besideUp_ || !silent || moving);
+    const bool there = on_ != On::Own && (stays || (link_.due(nowMs) && !link_.hushed()));
     return khz_ = khzOn(there ? on_ : On::Own);
 }
 
