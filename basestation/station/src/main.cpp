@@ -59,6 +59,7 @@
 
 #include "USB.h"
 #include "bootloader_random.h"
+#include "esp_heap_caps.h"
 #include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_rom_md5.h"
@@ -134,7 +135,11 @@ base::LapCopy modeCopy;   // and of their power modes
 goggles::Goggles goggleLaps;
 kept::Kept keptItems;
 constexpr char kCourseKey[] = "course";   // one that no page writes itself (kept.h: kOwn)
+// What a course must leave free: the longest text from a page, the pilots'
+// list, and the network's packets come and go in it.
+constexpr size_t kLeaveFree = kept::kMaxBody + 16 * 1024;
 struct CourseKeep : course::Board::Keep {
+    void* take(size_t n) override { return heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) >= n + kLeaveFree ? malloc(n) : nullptr; }
     const char* save(const char* text) override { return keptItems.set(kCourseKey, text, millis()); }
 } courseKeep;
 course::Board courseBoard(courseKeep);
@@ -207,8 +212,11 @@ volatile bool passthrough = false;
 bool passthroughDue = false;   // once the simulator is off
 constexpr char kLogKey[] = "otalog";   // the last update's log, kept across restarts
 constexpr char kGogglesKey[] = "goggles";   // goggles::Settings
-char logBuf[base::Updater::kLogText];
-uint32_t logSaved = 0;
+uint32_t logSaved = 0;   // the logSerial() that is stored
+uint32_t logTriedAt = 0;
+constexpr uint32_t kLogAgainMs = 1000;
+using LogText = std::unique_ptr<char[]>;   // of Updater::kLogText, only while it is stored or read
+LogText logText() { return LogText(new (std::nothrow) char[base::Updater::kLogText]); }
 base::WifiMode wifiMode = base::WifiMode::Auto;
 bool wifiOn = false;
 bool gogglesOn = false;   // the Wi-Fi's station interface is, for them
@@ -425,6 +433,21 @@ bool nextForGoggles(uint32_t round, goggles::Uid* to, uint8_t* data, size_t* n) 
     return goggleLaps.next(millis(), round, to, data, n);
 }
 
+// The largest piece of free memory now, and the bytes of each task's stack
+// that have never been used. Only when asked for: FreeRTOS reads them all in
+// one go, and the rest waits meanwhile.
+size_t taskStacks(char* out, size_t cap) {
+    const UBaseType_t room = uxTaskGetNumberOfTasks() + 2;   // one may start meanwhile
+    const std::unique_ptr<TaskStatus_t[]> tasks(new (std::nothrow) TaskStatus_t[room]);
+    const UBaseType_t count = tasks ? uxTaskGetSystemState(tasks.get(), room, nullptr) : 0;
+    const unsigned long largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    if (!count) return snprintf(out, cap, ",\"heap_largest\":%lu,\"stacks\":null", largest);
+    size_t n = snprintf(out, cap, ",\"heap_largest\":%lu,\"stacks\":{", largest);
+    for (UBaseType_t i = 0; i < count; ++i)
+        n += snprintf(out + n, cap - n, "%s\"%s\":%lu", i ? "," : "", tasks[i].pcTaskName, (unsigned long)tasks[i].usStackHighWaterMark);
+    return n + snprintf(out + n, cap - n, "}");
+}
+
 // /api/station: GET the state, POST wifi=auto|on|off.
 int stationApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
     if (!strcmp(method, "POST")) {
@@ -438,8 +461,6 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
         prefs.putUChar("wifi", (uint8_t)m);
     }
     char net[128], repairs[224], laprf[160], firmware[240];
-    static char start[lastStart::kDescribe];   // large for the stack; api() holds the lock
-    lastStart::describe(millis(), start, sizeof start);
     usbNet::describe(net, sizeof net);
     selfFlash::describe(turn.waits(), firmware, sizeof firmware);
     usbGuard::describe(repairs, sizeof repairs);
@@ -447,13 +468,17 @@ int stationApi(const char* method, const char* form, char* out, size_t cap, size
     int n = snprintf(out, cap,
                      "{\"wifi\":{\"mode\":\"%s\",\"on\":%s,\"ssid\":\"%s\",\"ip\":\"%s\",\"clients\":%d},"
                      "\"usb\":%s,\"usb_net\":%s,\"usb_repairs\":%s,\"laprf\":%s,\"radio\":{\"khz\":%lu,\"modem_dbm\":%d,"
-                     "\"confirmed\":%s},\"firmware\":%s,\"start\":%s,\"package_room\":%lu,\"sim\":%s}",
+                     "\"confirmed\":%s},\"firmware\":%s,\"package_room\":%lu,\"sim\":%s,\"start\":",
                      base::wifiModeName(wifiMode), wifiOn ? "true" : "false", ssid,
                      wifiOn ? WiFi.softAPIP().toString().c_str() : "", wifiOn ? WiFi.softAPgetStationNum() : 0,
                      computerThere() ? "true" : "false", net, repairs, laprf, (unsigned long)modemKhz, kModemRadio.dbm,
-                     modemConfigured ? "true" : "false", firmware, start,
+                     modemConfigured ? "true" : "false", firmware,
                      (unsigned long)(haveStore ? package.capacity() : 0), simWanted ? "true" : "false");
-    *len = n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+    // The rest has its room: an answer is many times as long.
+    n += lastStart::describe(millis(), out + n, cap - n);
+    char stacks[4];
+    if (base::formText(form, "stacks", stacks, sizeof stacks)) n += taskStacks(out + n, cap - n);
+    *len = n + snprintf(out + n, cap - n, "}");
     return 200;
 }
 
@@ -464,7 +489,7 @@ bool ownUpdate() { return selfFlash::restarting() || selfFlash::mayGoBack(); }
 // takes it out, once the answer is out.
 constexpr uint32_t kSimRestartMs = 250;
 bool simDue = false, simKeep = false, simInto = false;   // simInto: and into the mode
-bool simTask = false;   // sim_usb.cpp's runs
+bool simRoom = false;   // sim_usb.cpp has the memory it needs, if the controller is there
 uint32_t simDueAt = 0;
 const char* simRefused = nullptr;
 
@@ -499,7 +524,7 @@ const char* simChange(const sim::Request& r) {
         simEnds();
         return nullptr;
     case sim::Request::Controller:
-        if (r.keep == simUsb::controller()) return nullptr;
+        if (r.keep == simUsb::controller() && simRoom) return nullptr;   // else stored but not there: again
         if (const char* why = simAgainst(true)) return why;
         simEnds();
         break;
@@ -507,8 +532,7 @@ const char* simChange(const sim::Request& r) {
         if (!simWanted)
             if (const char* why = simAgainst(false)) return why;
         simChoice = r.choice;
-        if (simUsb::controller()) {
-            if (!simTask) return "no memory for the simulator's task";
+        if (simUsb::controller() && simRoom) {
             goggles::Uid uid;
             simPressedUs = pressedUs;
             simUsb::keep(simChoice);
@@ -519,13 +543,11 @@ const char* simChange(const sim::Request& r) {
         break;
     }
     simDue = true;
-    simKeep = !simUsb::controller();
     simInto = r.what == sim::Request::On;
+    simKeep = simInto || r.keep;
     simDueAt = millis() + kSimRestartMs;
     return nullptr;
 }
-
-sim::Pad simPad;   // simApi()'s copy, too large for the stack
 
 // /api/sim (common/sim_mode.h). cable: the request came over USB; only then
 // may it change something.
@@ -538,8 +560,8 @@ int simApi(const char* method, const char* form, bool cable, char* out, size_t c
         v.refused = simRefused;
         v.board = station.modem();
         v.choice = simChoice;
-        if (v.on) simUsb::look(&v, &simPad);
-        *len = sim::describe(v, simPad, out, cap);
+        const sim::Pad* pad = v.on ? &simUsb::look(&v) : nullptr;
+        *len = sim::describe(v, pad, out, cap);
         return 200;
     }
     if (!cable) {
@@ -624,7 +646,7 @@ void serveApi() {
     int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
     sendTag();
     web.sendHeader("Cache-Control", "no-store");
-    web.send(status, "application/json", String(answer).substring(0, len));
+    web.send_P(status, "application/json", answer, len);   // from where it is: only loop() answers, one at a time
 }
 
 // /api/kept (common/kept.h). Its texts are too long for `answer`.
@@ -865,16 +887,28 @@ void fromUsb() {
     }
 }
 
+// The update's log, also one that failed. Without memory for it, it is stored
+// as soon as there is; until then /api/ota still has it.
+void keepLog(uint32_t now) {
+    if (updater.logSerial() == logSaved || (logTriedAt && now - logTriedAt < kLogAgainMs)) return;
+    LogText text = logText();
+    if (!text) {
+        if (!logTriedAt) say("# no memory to keep the update log: trying again");
+        logTriedAt = now | 1;
+        return;
+    }
+    logTriedAt = 0;
+    logSaved = updater.logSerial();
+    updater.logText(text.get(), base::Updater::kLogText);
+    if (!prefs.putString(kLogKey, text.get())) say("# could not keep the update log");
+}
+
 // One round of the modem's and the link's work.
 void radioStep() {
     fromModem();
     uint32_t now = millis();   // after what came in: it may have queued commands
     updater.tick(now);
-    if (updater.logSerial() != logSaved) {
-        logSaved = updater.logSerial();
-        updater.logText(logBuf, sizeof logBuf);
-        if (!prefs.putString(kLogKey, logBuf)) say("# could not keep the update log");
-    }
+    keepLog(now);
     if (txOwner != Tx::None && now - txAt >= kTxDoneMs) {
         say("# modem did not answer a packet");
         txDone(false, now);
@@ -996,7 +1030,11 @@ void setup() {
     prefs.begin("gate");
     uint8_t stored = prefs.getUChar("wifi", (uint8_t)base::WifiMode::Auto);
     wifiMode = stored <= (uint8_t)base::WifiMode::Off ? (base::WifiMode)stored : base::WifiMode::Auto;
-    if (prefs.isKey(kLogKey) && prefs.getString(kLogKey, logBuf, sizeof logBuf)) updater.restoreLog(logBuf);
+    if (prefs.isKey(kLogKey)) {
+        LogText text = logText();
+        if (text && prefs.getString(kLogKey, text.get(), base::Updater::kLogText)) updater.restoreLog(text.get());
+        else Serial.printf("# the last update's log could not be read\n");
+    }
     goggles::Settings kept;
     size_t keptSize = prefs.isKey(kGogglesKey) ? prefs.getBytes(kGogglesKey, &kept, sizeof kept) : 0;
     if (prefs.isKey(kGogglesKey) && !goggleLaps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
@@ -1022,8 +1060,6 @@ void setup() {
     else Serial.printf("# power modes: no copy here\n");
     if (esp_register_shutdown_handler(saveKept) != ESP_OK) Serial.printf("# pilots and settings: not saved before a restart\n");
     if (!keptItems.begin(voice ? lapPart::keptArea() : nullptr, esp_random(), esp_random())) Serial.printf("# pilots and settings: no storage\n");
-    kept::Kept::Item held;
-    if (keptItems.get(kCourseKey, &held) && !courseBoard.restore(held.value, held.valueLen)) Serial.printf("# the course could not be read\n");
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);
@@ -1049,10 +1085,12 @@ void setup() {
     web.onNotFound(serveApi);   // the API's own 404
     web.begin(80);
     Serial.printf("# base station %s, Wi-Fi %s\n", ssid, base::wifiModeName(wifiMode));
-    if (simUsb::controller()) {
-        simTask = simUsb::begin();
-        if (!simTask) Serial.printf("# no memory for the simulator's task\n");
-        switch (simTask ? simUsb::howStarted(&simChoice) : sim::Start::Normal) {
+    simRoom = simUsb::begin();
+    if (!simRoom) {
+        simRefused = "not enough memory for the simulator";
+        simUsb::forget();
+    } else if (simUsb::controller()) {
+        switch (simUsb::howStarted(&simChoice)) {
         case sim::Start::Normal: break;
         case sim::Start::Planned:
         case sim::Start::Back:
@@ -1064,13 +1102,23 @@ void setup() {
             simRefused = "the base station restarted by itself again and again while it was on";
             break;
         }
-        if (simRefused) Serial.printf("# simulator: %s\n", simRefused);
     }
+    if (simRefused) Serial.printf("# simulator: %s\n", simRefused);
     if (xTaskCreatePinnedToCore(radioTask, "radio", kRadioStack, nullptr, kRadioPriority, nullptr, xPortGetCoreID()) != pdPASS) {
         Serial.printf("# no memory for the radio task: restarting\n");
         Serial.flush();
         esp_restart();
     }
+    applyWifi(millis());
+    // The course last: it may only have what all of the above leaves (kLeaveFree).
+    bool haveCourse, used;
+    {
+        Shared shared;
+        kept::Kept::Item held;
+        haveCourse = keptItems.get(kCourseKey, &held);
+        used = haveCourse && courseBoard.restore(held.value, held.valueLen);
+    }
+    if (haveCourse && !used) Serial.printf("# the course is not in use: %s\n", courseBoard.noRoom() ? "no memory" : "it could not be read");
 }
 
 void loop() {

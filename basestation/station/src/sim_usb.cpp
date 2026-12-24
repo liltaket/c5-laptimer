@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <string.h>
 
+#include <new>
+
 #include "device/usbd_pvt.h"
 #include "driver/uart.h"
 #include "driver/uart_select.h"
@@ -48,7 +50,8 @@ enum class Mode : uint8_t { Off, Starting, On, Stopping };
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;   // all of these
 volatile Mode mode = Mode::Off;
-sim::Pad pad;
+sim::Pad* pad;      // there from the start with the controller, whose reports it makes
+sim::Pad* copied;   // look()'s, too large for its stack
 sim::Status status;
 uint32_t statusAtUs;
 bool anyStatus;
@@ -84,11 +87,11 @@ void give(void*) {
     if (!tud_hid_ready()) return;   // the one before is not fetched yet: tud_hid_report_complete_cb() comes here
     sim::Report r;
     portENTER_CRITICAL(&lock);
-    bool any = pad.take(&r, nowUs());
+    bool any = pad->take(&r, nowUs());
     portEXIT_CRITICAL(&lock);
     if (!any || tud_hid_report(0, &r, sizeof r)) return;
     portENTER_CRITICAL(&lock);
-    pad.refused();
+    pad->refused();
     portEXIT_CRITICAL(&lock);
 }
 
@@ -126,7 +129,7 @@ void frameIn(uint32_t atUs) {
         if (!sim::decodeSticks(d, n, &s)) return;
         portENTER_CRITICAL(&lock);
         bool ours = boardHas;
-        if (ours) pad.packet(s, atUs, sim::wireUs(sim::kSticksFrame, talk.baud()));
+        if (ours) pad->packet(s, atUs, sim::wireUs(sim::kSticksFrame, talk.baud()));
         portEXIT_CRITICAL(&lock);
         if (ours) askToGive();
     } else if (parser.type() == sim::kStatus) {
@@ -173,7 +176,7 @@ void changeMode() {
         talk.end(radio);
         takeUart(false);
         portENTER_CRITICAL(&lock);
-        pad.rest();
+        pad->rest();
         order = sim::Follow();
         anyStatus = boardHas = false;
         mode = Mode::Off;
@@ -186,7 +189,7 @@ void care(uint32_t ms) {
     talk.broken(parser.badFrames(), ms);
     talk.tick(ms);
     portENTER_CRITICAL(&lock);
-    pad.tick(nowUs());
+    pad->tick(nowUs());
     lineBaud = talk.baud();
     brokenFrames = parser.badFrames();
     portEXIT_CRITICAL(&lock);
@@ -216,7 +219,7 @@ void run(void*) {
         if (tud_ready() != there) {
             there = !there;
             portENTER_CRITICAL(&lock);
-            if (there) pad.again();
+            if (there) pad->again();
             portEXIT_CRITICAL(&lock);
             askToGive();
         }
@@ -229,6 +232,7 @@ void run(void*) {
 bool isController;
 sim::Start how;
 sim::Choice startChoice;
+bool noRoom;   // the controller is wanted, but its memory was not to be had
 
 void readStart() {
     nvs_handle_t h;
@@ -237,6 +241,14 @@ void readStart() {
     if (nvs_flash_init() == ESP_OK && nvs_open(kSpace, NVS_READONLY, &h) == ESP_OK) {
         isController = nvs_get_u8(h, kKey, &v) == ESP_OK && v;
         nvs_close(h);
+    }
+    // All it needs is taken here or in begin(), or it is not there at all.
+    if (isController) {
+        pad = new (std::nothrow) sim::Pad;
+        copied = new (std::nothrow) sim::Pad;
+        noRoom = !pad || !copied;
+        isController = !noRoom;
+        if (noRoom) delete pad, delete copied;
     }
     if (!isController) sim::forget(&kept);
     how = sim::atStart(&kept, esp_reset_reason() == ESP_RST_POWERON, &startChoice);
@@ -247,12 +259,12 @@ uint8_t orderId;   // random at the start: the board may still know one from bef
 void setOrder(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs) {   // with the lock
     if (!++orderId) ++orderId;
     if (memcmp(order.uid, uid.b, sizeof order.uid)) {
-        pad.restart();
+        pad->restart();
         boardHas = false;
         pressedAtUs = pressedUs;
         firstUs = 0;
     } else {
-        pad.resetTimes();
+        pad->resetTimes();
     }
     order.id = orderId;
     order.rate = c.rate;
@@ -278,7 +290,7 @@ extern "C" uint8_t const* tud_hid_descriptor_report_cb(uint8_t) { return sim::kR
 extern "C" uint16_t tud_hid_get_report_cb(uint8_t, uint8_t, hid_report_type_t type, uint8_t* buffer, uint16_t cap) {
     if (type != HID_REPORT_TYPE_INPUT || cap < sizeof(sim::Report)) return 0;
     portENTER_CRITICAL(&lock);
-    sim::Report r = pad.report();
+    sim::Report r = pad->report();
     portEXIT_CRITICAL(&lock);
     memcpy(buffer, &r, sizeof r);
     return sizeof r;
@@ -287,7 +299,7 @@ extern "C" uint16_t tud_hid_get_report_cb(uint8_t, uint8_t, hid_report_type_t ty
 extern "C" void tud_hid_report_complete_cb(uint8_t, uint8_t const*, uint16_t) {
     portENTER_CRITICAL(&lock);
     uint32_t now = nowUs();
-    if (pad.fetched(now) && !firstUs) firstUs = now - pressedAtUs;
+    if (pad->fetched(now) && !firstUs) firstUs = now - pressedAtUs;
     portEXIT_CRITICAL(&lock);
     give(nullptr);
 }
@@ -328,13 +340,14 @@ void steady() {
 }
 
 bool begin() {
+    if (!isController) return !noRoom;
     orderId = (uint8_t)esp_random();
     return xTaskCreatePinnedToCore(run, "sticks", kStack, nullptr, kPriority, &task, xPortGetCoreID()) == pdPASS;
 }
 
 void start(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs) {
     portENTER_CRITICAL(&lock);
-    pad.restart();
+    pad->restart();
     setOrder(c, uid, pressedUs);
     pressedAtUs = pressedUs;
     firstUs = 0;
@@ -374,10 +387,10 @@ void resetNumbers() {
     xTaskNotifyGive(task);
 }
 
-void look(sim::View* v, sim::Pad* copy) {
+const sim::Pad& look(sim::View* v) {
     v->usb = tud_ready();
     portENTER_CRITICAL(&lock);
-    *copy = pad;
+    *copied = *pad;
     v->status = status;
     v->answers = anyStatus && nowUs() - statusAtUs < sim::kSilentMs * 1000;
     v->taken = boardHas;
@@ -387,6 +400,7 @@ void look(sim::View* v, sim::Pad* copy) {
     v->firstUs = firstUs;
     v->back = sim::timesBack(kept);
     portEXIT_CRITICAL(&lock);
+    return *copied;
 }
 
 void restartInto(const sim::Choice& c) {
