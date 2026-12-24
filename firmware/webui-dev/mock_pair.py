@@ -23,6 +23,7 @@ class Dongle:
 
     def __init__(self, other):
         self.other = other     # called when another timer is followed
+        self.linked = lambda: True   # whether the one in use is heard: mock_server.py knows
         self.old = False       # firmware without pairing
         self.picture = True    # the files of web/timer/ are served
         self.older = False     # a timer with firmware from before pairing is near: known after a search
@@ -96,8 +97,10 @@ class Dongle:
             near = next((f for f in self.around if f["id"] == self.pending), {"owner": ""})
             self.timers.append(timer(self.pending, near["owner"], bool(near["owner"])))
             self.around = [f for f in self.around if f["id"] != self.pending]
-            self.aside = None
-            self.follow_timer(self.pending)
+            if self.aside:   # the one that waited is in use again
+                self.back()
+            elif not self.use or not self.linked():   # one that works goes on counting
+                self.follow_timer(self.pending)
             self.pending, self.step = None, "added"
         elif self.step == "taking" and t > self.take_s:
             if fails:

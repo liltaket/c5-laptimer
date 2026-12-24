@@ -373,6 +373,8 @@ class Board:
         self.wall = {"gps": getattr(self, "wall", {"gps": True})["gps"], "off": None, "tz": None, "asked": []}   # the time of day, from the GPS or a page
         self.old_goggles = getattr(self, "old_goggles", False)
         self.pair = getattr(self, "pair", None) or (mock_pair.Dongle(self.other_timer) if self.gate else mock_pair.Timer())   # stored, as well
+        if self.gate:
+            self.pair.linked = lambda: not self.unheard and time.monotonic() >= self.quiet_until
         self.sim = getattr(self, "sim", None) or mock_sim.Sim()   # the base station's
         self.finder = Finder(self.gate)
         self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
