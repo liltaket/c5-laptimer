@@ -1431,8 +1431,9 @@ async function sendKept() {
   for (;;) {
     const now = itemsNow(), keys = [...new Set([...Object.keys(now), ...Object.keys(kept.as)])].filter(k => now[k] !== kept.as[k]), body = keys.map(k => `${k}\t${now[k] ?? ""}`).join("\n");
     if (!keys.length || body === keptNo.body && kept.tag === keptNo.tag) return;
-    const r = await fetch(`/api/kept?store=${kept.store}`, {method: "POST", body, headers: {"Content-Type": "text/plain"}, signal: AbortSignal.timeout(LOST_MS)}), j = await r.json().catch(() => ({}));
+    const r = await fetch(`/api/kept?store=${kept.store}&read=${kept.tag}`, {method: "POST", body, headers: {"Content-Type": "text/plain"}, signal: AbortSignal.timeout(LOST_MS)}), j = await r.json().catch(() => ({}));
     if (r.status === 413 && keptTrim(now)) continue;
+    if (r.status === 409 && j.tag) { keptTag = j.tag; keptAgain = true; return; }   // somebody else wrote since it was read: read again, and what still differs is sent
     if (r.status === 409) { kept.tag = null; keptTag = ""; keptAgain = true; return; }
     if (!r.ok) { const again = body === keptNo.body; keptNo = {body, tag: kept.tag}; if (!again) toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
     keptNo = {};

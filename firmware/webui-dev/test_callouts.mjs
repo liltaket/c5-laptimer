@@ -1940,6 +1940,14 @@ const TESTS = {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-19", {mock}); await until("read", () => t.js("!!gog")); for (const p of ["one", "two"]) await fetch(`${at}/api/goggles`, {method: "POST", body: `pilot=${p}&uid=1,2,3,4,5,6`});
     await t.js("askGog()"); await t.js(`sameAs("one", "two")`); await until("one", async () => (await fetch(`${at}/api/goggles`).then(r => r.json())).pilots.filter(p => /one|two/.test(p)).join() === "two");
   },
+  async "kept: a page that has not read the other's change is refused, reads it and sends its own again"() {
+    const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-20a", {mock, path}), b = await open("kept-20b", {mock, path}), names = t => t.js("people().map(p => p.name).sort().join()"); await Promise.all([a, b].map(t => until("read", () => t.js("!!kept"))));
+    await b.js(`{ refreshing = true; clearTimeout(loopT); window.said = []; const f = fetch; window.fetch = async (u, o) => { const r = await f(u, o); if (/api.kept/.test(u)) said.push((o?.method || "GET") + " " + r.status); return r; }; }`);
+    await a.js(`addPerson("Eva")`); await until("Eva is there", async () => /Eva/.test(await fetch(`http://127.0.0.1:${MOCK + mock}/api/kept`).then(r => r.text()))); await b.js(`addPerson("Kaj")`); await until("both here", async () => await names(b) === "Eva,Kaj");
+    await until("both there", async () => await names(a) === "Eva,Kaj"); same("refused once", await b.js("said.join()"), "POST 409,GET 200,POST 200");
+    // At the same moment, many times over: nothing of either is lost.
+    await b.js("refreshing = false; loop(); 0"); for (let i = 0; i < 6; i++) await Promise.all([a, b].map((t, k) => t.js(`addPerson("${"AB"[k]}${i}")`))); await until("all of them on both", async () => await names(a) === await names(b) && (await names(a)).split(",").length === 14, 8000);
+  },
   async "kept: a change that did not get through is sent again by itself"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-9", {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
