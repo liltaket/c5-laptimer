@@ -12,6 +12,12 @@
 // they can be followed at once. A timer that does not answer may be on either,
 // as in an update, so the link then looks on both.
 //
+// Pairs from before that are on different ones. The one in use is moved to
+// where more of the others are, once nothing goes on: this end stores where it
+// is told to go, tells it, and looks for it there and where it was until it has
+// answered. Only that answer changes the channel stored here. Whatever is lost
+// or restarts between, the timer is on one of the two.
+//
 // Add, in this order: the pair is stored as pending, the timer stores it and
 // says so, then it is one of this one's and in use. If the timer says nothing
 // for kAddForMs the link goes on as before, but the pending pair stays
@@ -126,6 +132,9 @@ public:
     // wanted there, for this one's other timers too.
     uint8_t channel() const { return paired() ? held_[use_].record.channel : 0; }
     bool home() const { return paired() && !active() && khz_ == pairing::khz(channel()); }
+    // Whether a timer may be moved now: not beside an update, nor by firmware
+    // that may go back to one that would not look for it there.
+    void mayMove(bool may) { mayMove_ = may; }
     // Another timer held here answers on that channel (crew.h): the one in use
     // is looked for on everybody's for one poll at a time only. awaiting: its
     // answer may still come. near: they are at the faster speed, and the radio
@@ -166,9 +175,15 @@ private:
     static constexpr unsigned kLentBeside = 10;   // one that is lent, while another timer held here answers
     static constexpr unsigned kTakePolls = 20;    // one that is lent listens where it should be for a moment only
     static constexpr unsigned kGonePolls = 10;    // so many lost, and where it answered last says nothing
+    // A move: only after so long without two polls lost in a row and with
+    // nothing to do, and after one that failed not before so long, each time
+    // longer, or the timer has started again: it may have other firmware.
+    static constexpr uint32_t kSteadyMs = 20000;
+    static constexpr uint32_t kMoveAgainMs = 10 * 60000, kMoveAgainMaxMs = 6 * 3600000;
     struct Held {
         enum class Is : uint8_t { Empty, Good, Damaged } is = Is::Empty;
         bool borrowed = false, kept = false;
+        uint8_t to = 0;   // the channel it was told to go to, or is about to be: it may be there. 0: none
         pairing::Record record;
         char owner[pairing::kOwnerBytes + 1] = "";   // a borrowed one's
         char name[pairing::kOwnerBytes + 1] = "";
@@ -203,12 +218,26 @@ private:
     unsigned heard_[pairing::kChannels] = {};
     bool wanted_ = false;         // Add was pressed before it was done
     // looking for the timer
-    bool common_ = false;         // on everybody's channel
-    bool expected_ = false;       // it should be there
+    enum class On : uint8_t { Own, Common, New };   // its channel, everybody's, and where it was told to go
+    On on_ = On::Own;             // since onMs_
+    uint32_t onMs_ = 0;
+    On expected_ = On::Own;       // it should be there
+    On looked_ = On::Common;      // the last other one it was looked for on
     bool away_ = false;
     bool besideUp_ = false, besideAwaits_ = false, besideNear_ = false;
     unsigned lookedFrom_ = 0;     // Link::silent() at the last change
     uint32_t khz_ = pairing::khz(0);
+    // moving it
+    bool mayMove_ = false;
+    bool telling_ = false;        // the command is on its way
+    uint32_t steadyMs_ = 0;       // it answers and has nothing to do, since
+    uint32_t triedMs_ = 0, pauseMs_ = 0;   // the last one that failed, and how long to wait after it
+    uint16_t triedBoot_ = 0;
+    uint8_t betterChannel() const;
+    void followMove(uint32_t nowMs);
+    void look(On on, uint32_t nowMs) { on_ = on, onMs_ = nowMs; }
+    On nextLook();
+    uint32_t khzOn(On on) const { return pairing::khz(on == On::Common ? 0 : on == On::New ? held_[use_].to : held_[use_].record.channel); }
     uint32_t choose(bool fast, bool away, bool moving, uint32_t nowMs);
     bool paired() const { return use_ < kTimers; }
     unsigned damaged() const;

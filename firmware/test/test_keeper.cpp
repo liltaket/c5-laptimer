@@ -41,6 +41,7 @@ struct Memory : pairing::Store {
     }
     bool saveName(Slot s, const char* name) override { return full ? false : (at(s).name = name, true); }
     bool keep() override { return full ? false : (owner.kept = true); }
+    bool move(const uint8_t* r, size_t n) override { return full ? false : (owner.record.assign(r, r + n), ++writes, true); }
     bool erase(Slot s) override { return full ? false : (at(s) = Place(), true); }
 };
 
@@ -452,6 +453,31 @@ static void ends() {
     CHECK(f->is() == Keeper::Is::Owned && talks(*f, b.pair()));
 }
 
+// Its owner moves it to another of the pairs' channels: nothing else of the
+// pair changes, nor does a session end.
+static void moved() {
+    Fresh f;
+    CHECK(!f->move(2));   // nobody's
+    Station own(f.paired());
+    const uint8_t from = f->channel(false, now), to = (uint8_t)(from % 3 + 1);
+    CHECK(f->setName("Kim") && f->keep() && own.begins(*f));
+    for (uint8_t c : {(uint8_t)0, (uint8_t)pairing::kChannels, (uint8_t)255}) CHECK(!f->move(c));
+    const Bytes was = f.store.owner.record;
+    f.store.full = true;
+    CHECK(!f->move(to) && f->channel(false, now) == from && f.store.owner.record == was);
+    f.store.full = false;
+    int writes = f.store.writes;
+    CHECK(f->move(from) && f.store.writes == writes);
+    CHECK(f->move(to) && f->move(to) && f.store.writes == writes + 1 && f->channel(false, now) == to && takes(*f, own.polls()));
+    CHECK(!strcmp(f->owner(), "Kim") && f->kept() && f->channel(true, now) == 0);
+    f.start();
+    CHECK(f->channel(false, now) == to && !strcmp(f->owner(), "Kim") && f->kept() && own.begins(*f));
+    // Not while it is lent, nor once the pair is over.
+    f.borrowed();
+    CHECK(!f->move(from) && f->takeBack() && f->channel(false, now) == to && f->move(from));
+    CHECK(f->leave(now) && !f->move(to) && f.store.owner.record.empty());
+}
+
 // A poll it missed, recorded by somebody, is worth nothing after a silence,
 // whatever they play to it meanwhile.
 static void recorded() {
@@ -548,6 +574,7 @@ int main() {
     strangers();
     openedAfterStranger();
     ends();
+    moved();
     recorded();
     origins();
     char text[pairing::kRowText];

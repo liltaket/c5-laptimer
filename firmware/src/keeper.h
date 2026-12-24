@@ -62,6 +62,7 @@ public:
     virtual bool save(Slot slot, const uint8_t* record, size_t n) = 0;
     virtual bool saveName(Slot slot, const char* name) = 0;
     virtual bool keep() = 0;   // the owner, from now on
+    virtual bool move(const uint8_t* record, size_t n) = 0;   // the owner's, who stays: with their name, and kept
     virtual bool erase(Slot slot) = 0;   // all of theirs
 };
 
@@ -120,6 +121,9 @@ public:
     // it was. After it the pair is only there to say so, for kLeaveMs.
     bool leave(uint32_t nowMs);
     bool setName(const char* name);
+    // The owner's pair is on that channel from now on. False if there is no
+    // such owner or channel, or the storage does not take it.
+    bool move(uint8_t channel);
     // By the owner's, while it is lent: from now on it is theirs again. False
     // if the storage does not take it.
     bool takeBack();

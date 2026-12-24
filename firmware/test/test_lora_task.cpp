@@ -167,6 +167,7 @@ Store::Loaded::~Loaded() {}
 bool Store::save(pairing::Slot slot, const uint8_t* r, size_t n) { return stored[(int)slot].assign(r, r + n), names[(int)slot].clear(), true; }
 bool Store::saveName(pairing::Slot slot, const char* name) { return names[(int)slot] = name, true; }
 bool Store::keep() { return ownerKept = true; }
+bool Store::move(const uint8_t* r, size_t n) { return stored[0].assign(r, r + n), true; }
 bool Store::erase(pairing::Slot slot) { return stored[(int)slot].clear(), names[(int)slot].clear(), true; }
 }
 namespace ntp { bool utc(int64_t, int64_t*, uint32_t*) { return false; } }

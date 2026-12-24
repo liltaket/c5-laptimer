@@ -170,6 +170,20 @@ bool Keeper::takeBack() {
     return true;
 }
 
+bool Keeper::move(uint8_t channel) {
+    if (is_ != Is::Owned || lent_ || leaving_ || !channel || channel >= kChannels) return false;
+    Holder& h = holders_[0];
+    if (h.record.channel == channel) return true;
+    const uint8_t was = h.record.channel;
+    h.record.channel = channel;
+    uint8_t record[kRecordBytes];
+    write(h.record, record);
+    const bool ok = store_.move(record, sizeof record);
+    crypto_wipe(record, sizeof record);
+    if (!ok) h.record.channel = was;
+    return ok;
+}
+
 bool Keeper::keep() {
     if (is_ != Is::Owned || (leaving_ && !lent_)) return false;
     if (kept_) return true;

@@ -34,7 +34,8 @@
 // Add leaves neither end behind: the base station stores the pair, then
 // repeats Add until the timer has stored it too and says so. The timer
 // answers an Add of the pair it holds again, also after a start. An Add of
-// that pair for another channel is nobody's: a pair has one all its life.
+// that pair for another channel is nobody's: only its owner moves a pair
+// (gate::kCmdMove).
 //
 // The packets have the header of lora_packet.h and are not sealed; older
 // firmware does not know their types. No ESP-IDF here: test/test_pairing.cpp;

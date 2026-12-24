@@ -116,6 +116,15 @@ static void timer() {
         failOn = "";
         CHECK(s.save(at, kTwo, sizeof kTwo) && holds(at, kTwo, "", false));
     }
+    // Moved: the name and that it is kept stay, and what cannot be stored changes nothing.
+    CHECK(s.saveName(Slot::Owner, "Kim") && s.keep());
+    for (const char* f : {"open", "set", "commit"}) {
+        failOn = f;
+        CHECK(!s.move(kOne, sizeof kOne));
+    }
+    failOn = "";
+    CHECK(holds(Slot::Owner, kTwo, "Kim", true) && s.move(kOne, sizeof kOne) && holds(Slot::Owner, kOne, "Kim", true));
+    CHECK(s.save(Slot::Owner, kTwo, sizeof kTwo));
     // Each its own.
     CHECK(s.keep() && s.saveName(Slot::Owner, "Kim") && s.save(Slot::Borrower, kOne, sizeof kOne) && holds(Slot::Owner, kTwo, "Kim", true));
     CHECK(s.erase(Slot::Borrower) && !size(Slot::Borrower) && holds(Slot::Owner, kTwo, "Kim", true));

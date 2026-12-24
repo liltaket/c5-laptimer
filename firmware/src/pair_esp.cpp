@@ -94,6 +94,10 @@ bool Store::saveName(pairing::Slot slot, const char* name) {
     return change("the name is not stored", [&](nvs_handle_t h) { return nvs_set_str(h, kName[(unsigned)slot], name); });
 }
 
+bool Store::move(const uint8_t* record, size_t n) {
+    return change("the channel is not stored", [&](nvs_handle_t h) { return nvs_set_blob(h, kPair[(unsigned)pairing::Slot::Owner], record, n); });
+}
+
 bool Store::keep() {
     return change("the owner is not kept", [](nvs_handle_t h) { return nvs_set_u8(h, kKept, 1); });
 }

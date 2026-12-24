@@ -32,6 +32,7 @@ public:
     bool save(pairing::Slot slot, const uint8_t* record, size_t n) override;
     bool saveName(pairing::Slot slot, const char* name) override;
     bool keep() override;
+    bool move(const uint8_t* record, size_t n) override;
     bool erase(pairing::Slot slot) override;
 };
 

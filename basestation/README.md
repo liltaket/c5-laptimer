@@ -341,8 +341,11 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
 - The one in use works as if it were alone. The others are asked in turn with it.
 - A timer needs nothing new for this, but for the faster speed below.
 - All must be on the same radio channel, and a new one gets that of the others.
-  One from before is maybe on another, told with `"why":"channel"`: forget it
-  and add it again.
+  One from before is maybe on another, told with `"why":"channel"`. The one in
+  use is moved to where more of the others are, by itself: after 20 s of a good
+  link with nothing going on, and five minutes after the last pass. With three
+  or more, use each one that is alone for a moment. An older timer cannot be
+  moved: update it, or forget it and add it again.
 - More can be held than there is room for. One that is off gives its place to
   the next, and is asked again when it is its turn.
 - One that is off is asked seldom, so that it takes little time from the others:

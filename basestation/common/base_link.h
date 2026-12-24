@@ -235,18 +235,24 @@ public:
     }
     // Whether that command still waits for the timer, and has not been told as
     // failed; and whether the last one from the page was given up or refused.
+    // queued: also after that, until it is sure that it will not be carried out.
     bool waits(uint8_t cmd) const {
         for (unsigned i = 0; i < cmdCount_; ++i)
             if (cmds_[i].cmd == cmd && !cmds_[i].told) return true;
         return false;
     }
     bool failed(uint8_t cmd) const { return failed_[cmd].order; }
+    bool queued(uint8_t cmd) const;
     // Polls lost in a row; and whether the last one's answer may still come,
     // so the radio stays where it is.
     unsigned silent() const { return silent_; }
     bool awaiting() const { return awaiting_; }
     // Its last poll was answered, if only by a new session.
     bool answers() const { return polls_ && !silent_ && !awaiting_; }
+    // So was a poll sent at that time or later, by the timer and not only with its word on a session.
+    bool answeredSince(uint32_t ms) const {
+        return boot_ && answers() && (int32_t)(sentMs_ - ms) >= 0 && (int32_t)(lastReplyMs_ - sentMs_) >= 0;
+    }
     void setModem(const char* info);
     // The modem's receiver noise (modem_frame.h: kNoise), dBm.
     void noise(int8_t meanDbm, int8_t peakDbm, uint32_t nowMs) {
@@ -374,6 +380,8 @@ public:
     // Something for the timer to do soon (see kIdleGapMs), or for another one here.
     bool busy(uint32_t nowMs) const { return besideBusy_ || busyItself(nowMs); }
     bool busyItself(uint32_t nowMs) const;
+    // Somebody flies there or is about to, or did a moment ago; or another one here is busy.
+    bool flown(uint32_t nowMs) const { return besideBusy_ || flownItself(nowMs); }
     // Whether it is time for the next poll, if the turn is its own.
     bool due(uint32_t nowMs) const { return !awaiting_ && !paused_ && (!polls_ || nowMs - endMs_ >= gap(nowMs)); }
     uint16_t boot() const { return boot_; }
@@ -472,7 +480,6 @@ private:
     void findEnded();
     void followFind(uint32_t nowMs);
     void followHeard(uint32_t nowMs);
-    bool queued(uint8_t cmd) const;
     void followRace(uint32_t nowMs);
     void storeRace(const gate::Reply& r);
     unsigned raceTail() const { return pendRoundsCount_ > gate::kRoundsPerReply ? pendRoundsCount_ - gate::kRoundsPerReply : 0; }
@@ -540,6 +547,7 @@ private:
     unsigned besideTries_ = kBesideTries;
     Turns& turns() { return shared_ ? *shared_ : own_; }
     const Turns& turns() const { return shared_ ? *shared_ : own_; }
+    bool flownItself(uint32_t nowMs) const;
     void hearOthers(const uint8_t* data, size_t n, uint32_t nowMs);
     bool helloNow_ = false;  // the timer asked for one
     bool resync_ = false;    // a new session: no command until a reply tells the timer's last command number

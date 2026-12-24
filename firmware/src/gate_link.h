@@ -178,7 +178,9 @@ enum Cmd : uint8_t {
     kCmdNear = 26,       // the timer's ms (4), and ms (2): from then on at air::kNear, for as long as its polls are at most so far apart (timer_end.h); 0: back once this is answered. Not a borrower's
     kCmdListen = 27,     // 1: listen for who flies (who_flies.h), 0: no more; until a restart, and not while a race runs
     kCmdGetHeard = 28,   // the reply is kTypeGateHeard, after waiting passes
-    kCmdLast = kCmdGetHeard,
+    // 29 is not used yet.
+    kCmdMove = 30,       // a channel of a pair's (pair_record.h): its owner's pair is there from now on, once this is answered; saved. Not a borrower's, nor in a race or while passes wait
+    kCmdLast = kCmdMove,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
     kCmdOtaInfo = 0x40,    // the update state

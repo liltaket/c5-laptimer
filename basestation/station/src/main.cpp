@@ -356,7 +356,7 @@ void fromModem() {
 
 // The channel for the pair, and for what an update or pairing does now.
 void tune(uint32_t now) {
-    gate.follow(now);
+    gate.follow(ownUpdate(), now);
     wantedKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(now), updater.moving(now), now);
 }
 

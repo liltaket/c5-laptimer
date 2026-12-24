@@ -152,6 +152,20 @@ bool TimerEnd::execute(const gate::Poll& q, Refusal& why, uint32_t nowMs) {
     case gate::kCmdNear:
         if (!goNear(q, nowMs)) why = Refusal::BadArgs;
         return true;
+    case gate::kCmdMove: {
+        uint32_t ms;
+        rest_.guard(true);
+        const bool waiting = station_.waiting();
+        rest_.guard(false);
+        if (keeper_.lent()) why = Refusal::Borrowed;
+        else if (device_.onTrial()) why = Refusal::Updating;   // on everybody's channel
+        else if (rest_.racing() || rest_.raceFrom(&ms)) why = Refusal::RoundOn;
+        else if (waiting) why = Refusal::PassesWaiting;
+        else if (q.argLen != 1 || !q.args[0] || q.args[0] >= pairing::kChannels) why = Refusal::BadArgs;
+        else if (!keeper_.move(q.args[0])) why = Refusal::Failed;
+        else near_ = false;
+        return true;
+    }
     case gate::kCmdTake: return true;   // done already, if there was anybody
     case gate::kCmdGetSaved:
     case gate::kCmdClearSaved: return saved(q, why);

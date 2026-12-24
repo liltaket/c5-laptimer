@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -54,6 +55,7 @@ struct TimerStore : pairing::Store {
     }
     bool saveName(Slot s, const char* name) override { return full ? false : (places[(int)s].name = name, true); }
     bool keep() override { return full ? false : (places[0].kept = true); }
+    bool move(const uint8_t* r, size_t n) override { return full ? false : (places[0].record.assign(r, r + n), true); }
     bool erase(Slot s) override { return full ? false : (places[(int)s] = Place(), true); }
 };
 struct BaseStore : base::Pairs::Keep {
@@ -312,6 +314,7 @@ struct World {
             if (o.khz == khz && o.to > p.from && o.from < p.to) o.spoiled = p.spoiled = true;
         air.push_back(p);
     }
+    std::function<bool(const Packet&)> drops;   // that one reaches nobody
     bool lost() { return lossPct && rnd() % 100 < lossPct; }
     // That signal is too weak for the speed: 2.7 dB more or less from packet to packet.
     bool weak(float snr, uint8_t sf) {
@@ -343,7 +346,7 @@ struct World {
                 else if (p.of == Packet::Of::Crew) s.crew->sendDone(true, now);
                 else s.link->sendDone(true, now);
             }
-            if (p.spoiled) continue;
+            if (p.spoiled || (drops && drops(p))) continue;
             for (size_t k = 0; k < sets.size(); ++k) {
                 Set& s = *sets[k];
                 if (p.sender == (int)k || s.sim || s.khz != p.khz || !s.speed.hears(p.sf, p.from) || s.sending || lost()) continue;
@@ -364,7 +367,7 @@ struct World {
             Set& s = *sets[k];
             if (s.sending || s.sim) continue;
             s.updater->tick(now);
-            s.gate().follow(now);
+            s.gate().follow(s.trial, now);
             if (now % 100 == 0) s.copy.tick(now, !s.link->busy(now)), s.modes.tick(now, !s.link->busy(now));
             s.khz = s.pairs->khz(s.fast, s.fast, s.fast, now);
             s.speed.is(s.crew->modulation(), now);
@@ -2531,6 +2534,293 @@ static void whichFollowed() {
     CHECK(c.up(0) && c.up(1));
 }
 
+// Pairs from before are on two channels. The timer in use is moved to where
+// more of the others are, and is on one of the two channels stored here whatever happens.
+struct Move : Course {
+    using Course::Course;
+    uint8_t channel(size_t i = 0) const { return s->store.places[i][5]; }
+    uint8_t to(size_t i = 0) const { return s->store.places[i][pairing::kRecordBytes] >> 2; }
+    uint8_t really(size_t i = 0) const { return timers[i]->store.record[5]; }
+    bool known(size_t i = 0) const { return really(i) == channel(i) || (to(i) && really(i) == to(i)); }
+    bool done() const { return !to() && really() == channel(); }
+    int stores = 0;   // of another place for it, by the base station
+    void go(uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end;) next();
+    }
+    void next() {
+        const uint8_t was = to();
+        step();
+        stores += to() && !was;
+        if (!known()) CHECK(known());
+    }
+    bool begins(uint32_t ms) {   // the base station has stored where it is to go
+        for (const uint32_t end = w.now + ms; w.now < end && !to();) next();
+        return to();
+    }
+    bool together(uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end; next())
+            if (done() && channel() == channel(1) && up(0) && up(1)) return true;
+        return false;
+    }
+};
+
+static void moved(unsigned loss) {
+    uint32_t most = 0;
+    for (int i = 0; i < 8; ++i) {
+        Move c({(uint8_t)(1 + i % 3), (uint8_t)(1 + (i + 1) % 3)}, loss);
+        Timer& t = *c.timers[0];
+        t.store.owner = "Kim", t.store.places[0].kept = true, t.start(c.w.now);
+        CHECK(c.w.linked(*c.s, t, 30000));
+        c.w.post(*c.s, "do=owner&name=Kim");
+        c.w.post(*c.s, "do=name&name=Gate");
+        CHECK(has(c.timersApi(), "\"why\":\"channel\""));
+        const uint32_t from = c.w.now;
+        CHECK(c.together(loss ? 40 * 60000 : 40000));
+        if (c.w.now - from > most) most = c.w.now - from;
+        CHECK(c.channel() == 1 + (i + 1) % 3 && t.khz == pairing::khz(c.channel()) && !has(c.timersApi(), "\"why\":\"channel\""));
+        CHECK(t.store.owner == "Kim" && t.store.places[0].kept && has(c.w.get(*c.s), "\"name\":\"Gate\"") && c.w.carries(*c.s, t, (uint8_t)(70 + i)));
+        // There it stays, also after a start of either, and whichever is in use.
+        const int stores = c.stores;
+        t.start(c.w.now), c.s->start(c.w.now);
+        CHECK(c.together(30000));
+        c.w.post(*c.s, "do=use&id=0000000C");
+        c.go(60000);
+        CHECK(c.up(0) && c.up(1) && c.stores == stores && c.channel(1) == 1 + (i + 1) % 3);
+        c.fly(60000, 4000);
+        CHECK(!c.missing() && !c.twice);
+    }
+    printf("  two timers from before are on one channel within %u s at %u %% lost\n", most / 1000, loss);
+}
+
+// Every packet of it lost, one or several in a row.
+static void moveLost() {
+    uint32_t most = 0;
+    for (unsigned n : {1u, 2u, 4u, 9u})
+        for (int first = 0; first < 14; ++first) {
+            Move c({1, 3});
+            CHECK(c.begins(60000));
+            int at = 0;
+            c.w.drops = [&](const World::Packet&) { return ++at > first && at <= first + (int)n; };
+            const uint32_t from = c.w.now;
+            CHECK(c.w.linked(*c.s, *c.timers[0], 30000));
+            while (!(c.done() && at > first + (int)n && c.up(0)) && c.w.now - from < 90000) c.next();
+            if (c.w.now - from > most) most = c.w.now - from;
+            CHECK(c.done() && c.up(0) && c.together(15 * 60000) && c.channel() == 3);
+        }
+    printf("  a packet or nine lost while it is moved: it answers again within %u ms\n", most);
+}
+
+// Either end starts again, or both do, at any moment of it, at once or later.
+static void moveCut() {
+    unsigned there = 0, back = 0;
+    uint32_t most = 0;
+    for (int who = 1; who <= 3; ++who)
+        for (uint32_t offMs : {0u, 20000u})
+            for (uint32_t at = 0; at < 1400; at += 23) {
+                Move c({1, 3});
+                CHECK(c.begins(60000));
+                c.go(at);
+                Timer& t = *c.timers[0];
+                if (who & 1) t.start(c.w.now), t.deafUntil = c.w.now + 300 + offMs;
+                if (who & 2) c.s->start(c.w.now + (who == 2 ? offMs : 0));
+                if (who == 2 && offMs) {   // nobody asks meanwhile
+                    c.s->sim = true;
+                    c.go(offMs);
+                    c.s->sim = false;
+                    c.s->start(c.w.now);
+                }
+                const uint32_t from = c.w.now;
+                while (!(c.done() && c.up(0)) && c.w.now - from < 120000) c.next();
+                if (c.w.now - from > most + offMs) most = c.w.now - from - offMs;
+                CHECK(c.done() && c.up(0));
+                ++(c.channel() == 3 ? there : back);
+                if (at % 230 == 0) CHECK(c.together(12 * 60000) && c.channel() == 3);
+            }
+    CHECK(there && back);
+    printf("  started again while it is moved: %u times it was there, %u times where it had been, found within %u ms\n", there, back, most);
+}
+
+// When it does not, and what the timer itself says to it.
+static void notMoved() {
+    const auto stays = [](Move& c, uint32_t ms) {
+        c.go(ms);
+        const bool ok = !c.stores && c.done() && c.channel() == 1 && c.really() == 1;
+        if (!ok) printf("  it was moved\n");
+        return ok;
+    };
+    const auto refused = [](Move& c, const char* why) {
+        const uint8_t to = 3;
+        CHECK(c.s->link->command(gate::kCmdMove, &to, 1, c.w.now, true));
+        for (const uint32_t end = c.w.now + 6000; c.w.now < end;) c.step();
+        CHECK(c.really() == 1 && has(c.w.api(*c.s, "GET", "since=0", 200, "/api/state"), why));
+    };
+    {   // a round
+        Move c({1, 3});
+        c.timers[0]->inRound = true;
+        CHECK(stays(c, 90000));
+        refused(c, "a round is staged or runs");
+        c.timers[0]->inRound = false;
+        CHECK(c.together(120000));
+    }
+    {   // practice: a pass now and then, and one that is not fetched yet
+        Move c({1, 3});
+        for (int i = 0; i < 12; ++i) {
+            c.timers[0]->station->addPass(0, c.w.now, 900);
+            CHECK(stays(c, 15000));
+        }
+        c.timers[0]->station->addPass(0, c.w.now, 900);
+        refused(c, "it has passes the base station does not have yet");
+        CHECK(stays(c, 240000) && c.together(120000));   // five minutes after the last one
+    }
+    {   // new firmware at either end that may go back; an update
+        Move c({1, 3});
+        c.s->trial = true;
+        CHECK(stays(c, 60000));
+        c.s->trial = false;
+        CHECK(c.together(60000));
+        Move d({1, 3});
+        d.timers[0]->slots.trial = true, d.timers[0]->start(d.w.now);
+        while (d.timers[0]->device->onTrial() && d.w.now < 300000) d.next();   // the base station has it keep that
+        CHECK(!d.stores && !d.timers[0]->device->onTrial() && d.together(60000));
+    }
+    {   // a value that is no channel of a pair's
+        Move c({1, 3});
+        for (uint8_t to : {(uint8_t)0, (uint8_t)4}) {
+            CHECK(c.w.linked(*c.s, *c.timers[0], 20000) && c.s->link->command(gate::kCmdMove, &to, 1, c.w.now, true));
+            c.w.run(3000);
+            CHECK(c.really() == 1 && has(c.w.api(*c.s, "GET", "since=0", 200, "/api/state"), "a value is out of range"));
+        }
+    }
+    {   // lent: neither end moves it until it is back
+        Move c({1, 3});
+        Set& other = c.w.add();
+        CHECK(c.w.linked(*c.s, *c.timers[0], 20000) && c.w.lend(*c.timers[0], other));
+        CHECK(stays(c, 90000) && has(c.w.get(*c.s), "\"lent\":{"));
+        const uint8_t to = 3;
+        CHECK(other.link->command(gate::kCmdMove, &to, 1, c.w.now, true));
+        c.go(6000);
+        CHECK(c.really() == 1 && c.timers[0]->store.guest.record[5] == other.store.places[0][5] && has(c.w.api(other, "GET", "since=0", 200, "/api/state"), "only its owner may"));
+        c.w.post(*c.s, "do=take");
+        CHECK(c.together(180000));
+    }
+}
+
+// Where to: what is held, which is in use, and which it is after.
+static void whereTo() {
+    struct { std::vector<uint8_t> on; unsigned borrowed; std::vector<uint8_t> then; } const from[] = {
+        {{1, 2, 3, 2}, 9, {2, 2, 3, 2}}, {{1, 1, 3}, 9, {1, 1, 3}}, {{3, 1, 1}, 9, {1, 1, 1}}, {{1, 2, 1, 2}, 9, {2, 2, 1, 2}},
+        {{1, 3}, 1, {1, 3}}, {{1, 3, 3}, 0, {1, 3, 3}}, {{2, 2}, 9, {2, 2}}, {{2}, 9, {2}}};
+    for (const auto& f : from) {
+        Move c(f.on);
+        if (f.borrowed < f.on.size()) {
+            Timer& t = *c.timers[f.borrowed];
+            c.s->store.places[f.borrowed][pairing::kRecordBytes] = 1, c.s->start(c.w.now);
+            t.guest(t.store.record, stored(t.id, 2)), t.start(c.w.now);
+        }
+        for (const uint32_t end = c.w.now + 90000; c.w.now < end;) c.step();
+        for (size_t i = 0; i < f.on.size(); ++i) CHECK(c.channel(i) == f.then[i] && !c.to(i));
+        // Each once in use: all of its own are on one.
+        for (size_t i = 0; f.borrowed > 8 && i < f.on.size(); ++i) {
+            char form[32];
+            snprintf(form, sizeof form, "do=use&id=%08lX", (unsigned long)c.timers[i]->id);
+            c.w.post(*c.s, form);
+            for (const uint32_t end = c.w.now + 60000; c.w.now < end;) c.step();
+        }
+        for (size_t i = 0; f.borrowed > 8 && i < f.on.size(); ++i) CHECK(c.channel(i) == c.channel() && c.really(i) == c.channel() && c.up(i));
+    }
+}
+
+// One that will not or cannot: it is left alone for longer and longer, and it is in use as before.
+static void moveFails() {
+    Move c({1, 3});
+    c.timers[0]->store.full = true;   // as older firmware, which does not know the command
+    c.go(35 * 60000);
+    printf("  a timer that refuses is asked %d times in 35 min\n", c.stores);
+    CHECK(c.stores == 3 && c.done() && c.channel() == 1 && c.up(0));
+    c.timers[0]->store.full = false;
+    c.timers[0]->start(c.w.now);   // with other firmware, it may be
+    CHECK(c.together(90000));
+    // The base station cannot store where to, or that it is there.
+    Move d({1, 3});
+    d.s->store.full = true;
+    d.go(60000);
+    CHECK(d.really() == 1 && d.up(0));
+    d.s->store.full = false;
+    CHECK(d.together(11 * 60000));
+    Move e({1, 3});
+    CHECK(e.begins(60000));
+    e.s->store.full = true;
+    e.go(60000);
+    CHECK(e.really() == 3 && e.channel() == 1 && e.to() == 3 && e.w.linked(*e.s, *e.timers[0], 5000));
+    e.s->store.full = false;
+    CHECK(e.together(60000));
+    // Off meanwhile, and another one in use: found when it is on and in use again.
+    Move f({1, 3});
+    CHECK(f.begins(60000));
+    while (f.really() != 3) f.next();
+    f.off(0);
+    f.w.post(*f.s, "do=use&id=0000000C");
+    f.go(60000);
+    CHECK(f.channel() == 1 && f.to() == 3 && f.channel(1) == 3 && !f.to(1) && f.up(1));
+    f.off(0, false);
+    f.w.post(*f.s, "do=use&id=0000000B");
+    CHECK(f.together(60000) && f.channel() == 3);
+}
+
+// At the edge of the range it is not sent to and fro.
+static void moveAtTheEdge() {
+    for (unsigned loss : {40u, 60u}) {
+        Move c({1, 3}, loss);
+        unsigned changes = 0;
+        uint8_t was = c.really();
+        for (const uint32_t end = c.w.now + 30 * 60000; c.w.now < end;) {
+            c.next();
+            if (c.really() != was) ++changes, was = c.really();
+        }
+        printf("  %u %% lost: tried %d times in 30 min, moved %u times\n", loss, c.stores, changes);
+        CHECK(changes <= 1 && c.stores <= 3);
+        c.w.lossPct = 0;
+        c.go(20000);
+        CHECK(c.together(6 * 3600000u) && c.channel() == 3);
+    }
+}
+
+// Two sets in reach of each other, and both move their timers at the same time.
+static void moveBeside(unsigned loss) {
+    uint32_t most = 0;
+    for (int i = 0; i < 9; ++i) {
+        const uint8_t a = (uint8_t)(1 + i % 3), b = (uint8_t)(1 + i / 3);
+        Move c({a, (uint8_t)(a % 3 + 1)}, loss);
+        std::vector<std::unique_ptr<Timer>> theirs;
+        Set& other = c.w.add();
+        const uint8_t on[] = {b, (uint8_t)(b % 3 + 1)};
+        for (unsigned k = 0; k < 2; ++k) {
+            theirs.emplace_back(new Timer(77 + k));
+            Timer& t = *theirs.back();
+            const Bytes r = other.store.places[k] = stored(t.id, on[k]);
+            t.store.record.assign(r.begin(), r.begin() + pairing::kRecordBytes);
+            t.start(c.w.now);
+            c.w.timers.push_back(&t);
+        }
+        other.store.use = 0;
+        other.start(c.w.now);
+        const auto fine = [&] {
+            for (unsigned k = 0; k < 2; ++k) {
+                const base::Link* l = other.crew->of(77 + k);
+                if (!l || !l->linkUp(c.w.now) || theirs[k]->store.record[5] != on[1]) return false;
+            }
+            return c.done() && c.channel() == c.channel(1) && c.up(0) && c.up(1);
+        };
+        const uint32_t from = c.w.now;
+        while (!fine() && c.w.now - from < 60 * 60000) c.next();
+        CHECK(fine());
+        if (c.w.now - from > most) most = c.w.now - from;
+        c.fly(60000, 5000);
+        CHECK(!c.missing() && !c.twice);
+    }
+    printf("  two sets that both move a timer are all there within %u s at %u %% lost\n", most / 1000, loss);
+}
+
 // More are held than there is room for: those that are on are found.
 static void moreThanRoom() {
     Course c(std::vector<uint8_t>(8, 1));
@@ -2962,6 +3252,16 @@ int main() {
     followed(10, -2);
     followed(10, 9);
     whichFollowed();
+    moved(0);
+    moved(10);
+    moveLost();
+    moveCut();
+    notMoved();
+    whereTo();
+    moveFails();
+    moveAtTheEdge();
+    moveBeside(0);
+    moveBeside(10);
     moreThanRoom();
     shortOfMemory();
     othersGoOn();

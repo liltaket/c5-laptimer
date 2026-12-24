@@ -736,10 +736,13 @@ const char* Link::raceHold() const {
     return nullptr;
 }
 
-bool Link::busyItself(uint32_t nowMs) const {
+bool Link::flownItself(uint32_t nowMs) const {
     return race_ != gate::kRaceStopped || lapRFRace_ || (haveFormat_ && raceState_ != racelogic::State::Idle) ||
-           waiting_ || cmdCount_ ||
-           (havePassMs_ && nowMs - lastPassMs_ < kBusyAfterPassMs) || (haveCmdMs_ && nowMs - lastCmdMs_ < kBusyAfterCmdMs);
+           waiting_ || (havePassMs_ && nowMs - lastPassMs_ < kBusyAfterPassMs);
+}
+
+bool Link::busyItself(uint32_t nowMs) const {
+    return flownItself(nowMs) || cmdCount_ || (haveCmdMs_ && nowMs - lastCmdMs_ < kBusyAfterCmdMs);
 }
 
 void Link::storePasses(const gate::Reply& r) {

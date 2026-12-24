@@ -74,6 +74,7 @@ struct NoStore : pairing::Store {   // an update stores nothing of a pair
     bool save(pairing::Slot, const uint8_t*, size_t) override { return false; }
     bool saveName(pairing::Slot, const char*) override { return true; }
     bool keep() override { return false; }
+    bool move(const uint8_t*, size_t) override { return false; }
     bool erase(pairing::Slot) override { return true; }
 };
 struct OnePair : base::Pairs::Keep {   // if the test is of a paired set
@@ -299,7 +300,7 @@ struct Air {
             const uint8_t theirs[] = {lorapkt::kMagic, seal::kVersion, lorapkt::kTypeGatePoll, 0x12, 0x34, 4, 1, 2, 3, 4};
             timer.station->overhear(theirs, sizeof theirs, now);
         }
-        base::Gate{link, updater, pairs, crew}.follow(now);
+        base::Gate{link, updater, pairs, crew}.follow(false, now);
         if (!modemSwitching && !down.on && uart.empty() && !sentOwed) wantKhz = pairs.khz(!(updater.modemWanted() == air::kModulation), updater.away(now), updater.moving(now), now);
         if ((!(updater.modemWanted() == modem) || wantKhz != modemKhz) && !modemSwitching && !down.on && uart.empty()) {
             modemSwitching = true;

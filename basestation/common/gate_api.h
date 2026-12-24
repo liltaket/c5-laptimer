@@ -25,9 +25,10 @@ struct Gate {
     Pairs& pairs;
     Crew& crew;
     // Often, before pairs.khz(): how the timer's update stands, and which
-    // others are followed: none while something else has the radio.
-    void follow(uint32_t nowMs) {
+    // others are followed: none while something else has the radio. trial: as below.
+    void follow(bool trial, uint32_t nowMs) {
         pairs.updating(updater.active(), updater.step() == Updater::Step::Done, nowMs);
+        pairs.mayMove(!trial && !updater.active());
         crew.follow(!updater.active() && !updater.away(nowMs) && !pairs.active() && !pairs.forgetting(), nowMs);
     }
     // trial: this base station's own new firmware may still go back, or it

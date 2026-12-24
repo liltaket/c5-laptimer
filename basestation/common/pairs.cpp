@@ -13,6 +13,8 @@ namespace base {
 namespace {
 
 constexpr uint8_t kBorrowed = 1, kKept = 2;   // in what is stored
+constexpr unsigned kToShift = 2;              // and above them Held::to
+static_assert(pairing::kChannels <= 4, "two bits");
 constexpr char kNotStored[] = "the base station could not store it", kNotHeld[] = "not paired with it",
                kNameRule[] = "need name: 24 bytes at most, without quotes or &";
 
@@ -88,7 +90,7 @@ bool Pairs::save(unsigned place, const Held& h) {
     uint8_t stored[kStored] = {}, record[pairing::kRecordBytes];
     pairing::write(h.record, record);
     memcpy(stored, record, sizeof record);
-    stored[sizeof record] = (h.borrowed ? kBorrowed : 0) | (h.kept ? kKept : 0);
+    stored[sizeof record] = (h.borrowed ? kBorrowed : 0) | (h.kept ? kKept : 0) | h.to << kToShift;
     memcpy(stored + sizeof record + 1, h.owner, strlen(h.owner));
     memcpy(stored + sizeof record + 1 + pairing::kOwnerBytes, h.name, strlen(h.name));
     const bool ok = keep_.save(place, stored, sizeof stored);
@@ -101,7 +103,10 @@ bool Pairs::save(unsigned place, const Held& h) {
 void Pairs::use(unsigned place) {
     use_ = place;
     aside_ = kTimers;
-    taking_ = common_ = expected_ = ownerSent_ = false;
+    taking_ = ownerSent_ = telling_ = false;
+    on_ = expected_ = On::Own;
+    looked_ = On::Common;
+    pauseMs_ = 0;
     ownerDue_ = paired();
     if (paired()) link_.pair(held_[place].record.pair, random_);
     else link_.unpair();
@@ -124,7 +129,7 @@ void Pairs::begin(uint32_t nowMs) {
         if (n) h.is = n == kStored && pairing::read(stored, pairing::kRecordBytes, h.record) ? Held::Is::Good : Held::Is::Damaged;
         if (h.is == Held::Is::Good) {
             const uint8_t* at = stored + pairing::kRecordBytes;
-            h.borrowed = *at & kBorrowed, h.kept = *at & kKept;
+            h.borrowed = *at & kBorrowed, h.kept = *at & kKept, h.to = *at >> kToShift & 3;
             memcpy(h.owner, ++at, pairing::kOwnerBytes);
             memcpy(h.name, at + pairing::kOwnerBytes, pairing::kOwnerBytes);
             for (char* text : {h.owner, h.name})
@@ -204,7 +209,7 @@ void Pairs::follow(uint32_t nowMs) {
         why_ = exchange_.refusal() != pairing::No::None ? text(exchange_.refusal()) : "the timer did not confirm it";
         exchange_.stop();
     }
-    if (paired()) followRole();
+    if (paired()) followRole(), followMove(nowMs);
     followForgetting(nowMs);
     followTaking(nowMs);
     tellOwner(nowMs);
@@ -279,6 +284,78 @@ uint8_t Pairs::ownChannel() const {
     return best;
 }
 
+// Where more of this one's other timers are than where the one in use is. 0:
+// it is right where it is. Each move makes a larger group of them, so there is
+// an end to it.
+uint8_t Pairs::betterChannel() const {
+    unsigned on[pairing::kChannels] = {};
+    for (unsigned k = 0; k < kTimers; ++k) {
+        const Held& h = held_[k];
+        if (k != use_ && h.is == Held::Is::Good && !h.borrowed && !h.to) ++on[h.record.channel];
+    }
+    const uint8_t here = held_[use_].record.channel;
+    uint8_t best = here;
+    for (uint8_t c = 1; c < pairing::kChannels; ++c)
+        if (on[c] > on[best]) best = c;
+    return best == here ? 0 : best;
+}
+
+void Pairs::followMove(uint32_t nowMs) {
+    Held& h = held_[use_];
+    if (active() || forgetting_ || taking_) {
+        steadyMs_ = nowMs;
+        return;
+    }
+    if (h.to) {
+        steadyMs_ = nowMs;
+        if (telling_) {
+            if (link_.queued(gate::kCmdMove)) {
+                // Its answer may have been the one that was lost.
+                if (on_ != On::New || !link_.answeredSince(onMs_)) return;
+            } else {
+                // Carried out, refused or given up: whether it answers there tells.
+                telling_ = false;
+                look(On::New, nowMs);
+                return;
+            }
+        }
+        if (on_ == On::Common || khz_ != khzOn(on_) || !link_.answeredSince(onMs_)) return;
+        const uint8_t was = h.record.channel, to = h.to;
+        const bool there = on_ == On::New;
+        if (there) h.record.channel = to;
+        h.to = 0;
+        if (!save(use_, h)) {
+            h.record.channel = was, h.to = to;
+            why_ = kNotStored;
+            onMs_ = nowMs;   // again after its next answer
+            return;
+        }
+        telling_ = false;
+        look(On::Own, nowMs);
+        expected_ = On::Own;
+        triedMs_ = nowMs, triedBoot_ = link_.boot();
+        pauseMs_ = there ? 0 : !pauseMs_ ? kMoveAgainMs : pauseMs_ < kMoveAgainMaxMs / 2 ? 2 * pauseMs_ : kMoveAgainMaxMs;
+        return;
+    }
+    const uint8_t to = betterChannel();
+    if (!to || !mayMove_ || away_ || besideNear_ || on_ != On::Own || h.borrowed || !link_.roleKnown() || link_.borrowed() || link_.lent().on ||
+        !link_.linkUp(nowMs) || link_.silent() > 1 || link_.flown(nowMs) || link_.pendingCommands() || link_.raceHold() || link_.olderComing()) {
+        steadyMs_ = nowMs;
+        return;
+    }
+    if (link_.boot() != triedBoot_) pauseMs_ = 0;
+    if (nowMs - steadyMs_ < kSteadyMs || (pauseMs_ && nowMs - triedMs_ < pauseMs_)) return;
+    h.to = to;
+    onMs_ = nowMs;
+    if (save(use_, h)) {
+        telling_ = link_.command(gate::kCmdMove, &to, 1, nowMs);
+        return;
+    }
+    h.to = 0;
+    why_ = kNotStored;
+    triedMs_ = nowMs, triedBoot_ = link_.boot(), pauseMs_ = kMoveAgainMs;
+}
+
 // The rows are the same and the channels listened to: the quietest one for its
 // first timer.
 void Pairs::add(uint32_t nowMs) {
@@ -335,6 +412,13 @@ uint32_t Pairs::khz(bool fast, bool away, bool moving, uint32_t nowMs) {
     return khz;
 }
 
+// After where it should be: the others in turn.
+Pairs::On Pairs::nextLook() {
+    do looked_ = (On)(((unsigned)looked_ + 1) % 3);
+    while (looked_ == expected_ || (looked_ == On::New && !held_[use_].to));
+    return looked_;
+}
+
 uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     link_.seeking(paired() && moving);
     if (active()) {
@@ -342,24 +426,29 @@ uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
         return khz_ = pairing::khz(exchange_.channel(nowMs));
     }
     if (!paired()) return khz_ = pairing::khz(0);
-    if (away != away_) common_ = expected_ = away_ = away;
+    if (away != away_) {
+        away_ = away;
+        expected_ = away ? On::Common : On::Own;
+        look(expected_, nowMs);
+    }
     if (fast) return khz_ = pairing::khz(0);
     if (besideNear_) return khz_ = pairing::khz(channel());
     if (link_.awaiting() || besideAwaits_) return khz_;
     const unsigned silent = link_.silent();
-    if (!silent) lookedFrom_ = 0, expected_ = common_;   // heard here, or not looked for yet
+    if (!silent) lookedFrom_ = 0, expected_ = on_;   // heard here, or not looked for yet
     if (silent < lookedFrom_) lookedFrom_ = 0;
-    if (silent >= kGonePolls) expected_ = away_;
+    if (silent >= kGonePolls) expected_ = away_ ? On::Common : On::Own;
     const bool aside = besideUp_ && silent >= kBesideTries;
     // Away from its own channel it does not hear whose turn it is there.
-    const unsigned polls = common_ != expected_ ? 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
-                           : aside && link_.lent().on ? kLentBeside : aside && !link_.ring().others(nowMs) ? 1 : kLookPolls;
-    if (silent - lookedFrom_ >= polls && (moving || !link_.linkUp(nowMs))) {
-        common_ = !common_;
+    const bool left = moving || held_[use_].to;   // maybe: that the link is down need not be waited for
+    const unsigned polls = on_ != expected_ ? 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
+                           : aside && link_.lent().on ? kLentBeside : aside && !link_.ring().others(nowMs) ? 1 : left ? kMovingPolls : kLookPolls;
+    if (silent - lookedFrom_ >= polls && (left || !link_.linkUp(nowMs))) {
+        look(on_ != expected_ ? expected_ : nextLook(), nowMs);
         lookedFrom_ = silent;
     }
-    const bool there = common_ && (!besideUp_ || !silent || moving || (link_.due(nowMs) && !link_.hushed()));
-    return khz_ = pairing::khz(there ? 0 : held_[use_].record.channel);
+    const bool there = on_ != On::Own && (!besideUp_ || !silent || moving || (link_.due(nowMs) && !link_.hushed()));
+    return khz_ = khzOn(there ? on_ : On::Own);
 }
 
 const char* Pairs::forget(const char* form, uint32_t nowMs) {
