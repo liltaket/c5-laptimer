@@ -569,7 +569,7 @@ bool startServer() {
     webhandler::add(server, "/log", HTTP_GET, logPage);
     webhandler::add(server, "/update", HTTP_GET, updatePage);
     webhandler::add(server, "/update", HTTP_POST, upload);
-    webui::begin(server);
+    webui::addHandlers(server);
     return true;
 }
 
@@ -610,6 +610,7 @@ void retryStep(int64_t now) {
 }  // namespace
 
 void begin() {
+    webui::begin();
     esp_netif_init();
     ntp::begin();
     esp_event_loop_create_default();
