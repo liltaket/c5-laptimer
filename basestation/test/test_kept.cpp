@@ -26,7 +26,7 @@ using kept::Kept;
 // A write only clears bits. The power goes in the middle of operation cutAt: half of it is done, and nothing after it.
 struct Flash : laps::Flash {
     std::vector<uint8_t> mem = std::vector<uint8_t>(2 * kept::kCopySize, 0xFF);
-    int ops = 0, cutAt = -1, erases = 0, writes = 0;
+    int ops = 0, cutAt = -1, cutBytes = -1, erases = 0, writes = 0;
     bool badRead = false, badWrite = false, badErase = false;
     bool off() const { return cutAt >= 0 && ops > cutAt; }
     uint32_t size() const override { return mem.size(); }
@@ -39,7 +39,7 @@ struct Flash : laps::Flash {
         if (off() || at + n > mem.size()) return false;
         ++writes;
         const bool cut = ops++ == cutAt;
-        for (size_t i = 0; i < (cut || badWrite ? n / 2 : n); ++i) mem[at + i] &= static_cast<const uint8_t*>(p)[i];
+        for (size_t i = 0; i < (cut && cutBytes >= 0 ? cutBytes : cut || badWrite ? n / 2 : n); ++i) mem[at + i] &= static_cast<const uint8_t*>(p)[i];
         return !cut;
     }
     bool erase(uint32_t at) override {
@@ -60,10 +60,10 @@ struct Station {
         k.head(out);
         return std::string(out).substr(10, 8);
     }
-    int post(const std::string& body, const std::string& to) {
+    int post(const std::string& body, const std::string& to, const char* read = "") {
         std::vector<uint8_t> work(k.workFor(body.data(), body.size()));   // exactly: the sanitizer sees a byte more
         std::vector<char> b(body.begin(), body.end());
-        return k.change(to.c_str(), b.data(), b.size(), work.data(), now, out);
+        return k.change(to.c_str(), b.data(), b.size(), work.data(), now, out, read);
     }
     int post(const std::string& body) { return post(body, store()); }
     std::map<std::string, std::string> items() {
@@ -104,6 +104,10 @@ void requests() {
     // The same again, or nothing to take away: no change.
     CHECK(s.post("seat/0\t\"c\"\nnone\t\n\n") == 200 && strstr(s.out, "\"was\":\"00000011-3\"}") && s.has("-3\""));
     CHECK(s.post("seat/0\t") == 200 && strstr(s.out, "\"was\":\"00000011-3\"}") && s.has("-4\"") && !s.items().count("seat/0"));
+    // Who says what it has read must have read the last change, of whatever key; who says nothing is taken.
+    CHECK(s.post("seat/2\t1", "00000022", "00000011-3") == 409 && !strcmp(s.out, "{\"ok\":false,\"error\":\"changed since it was read\",\"tag\":\"00000011-4\"}"));
+    CHECK(s.post("seat/2\t1", "00000022", "00000012-4") == 409 && !s.items().count("seat/2") && s.has("-4\""));
+    CHECK(s.post("none\t", "00000022", "00000011-4") == 200 && s.has("-4\""));
     // One bad line, and none is taken.
     const Items before = s.items();
     for (const char* bad : {"x\t1\ny", "x\t1\n\t2", "x\t1\ny z\t2", "x\t1\ny\t2\x01", "x\t1\ny\t2\t3", "x\t1\nåsa\t2"}) CHECK(s.post(bad) == 400);
@@ -245,6 +249,65 @@ void powerCuts() {
     CHECK(cuts == 15);   // four saves of two writes, and the seven blocks erased ahead after three of them
 }
 
+constexpr size_t kHead = 28;
+
+// The head as a version writes it, its own checksum with it.
+void headVersion(Flash& f, uint8_t version) {
+    f.mem[4] = version;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < kHead - 4; ++i) h = (h ^ f.mem[i]) * 16777619u;
+    for (size_t i = 0; i < 4; ++i) f.mem[kHead - 4 + i] = h >> 8 * i;
+}
+
+// The power goes inside the write of a head, after any of its bytes, or leaves any bit of it as it was erased.
+void tornHeads() {
+    for (size_t n = 0; n < kHead + kHead * 8; ++n) {
+        Flash f;
+        Station s;
+        s.begin(f);
+        s.post("a\t1");
+        s.run(8000);   // the first copy; the second one's writes are the items and then the head
+        s.post("a\t2");
+        f.cutAt = f.ops + 1, f.cutBytes = n < kHead ? n : kHead;
+        s.run(8000);
+        f.cutAt = -1;
+        bool whole = false;
+        if (n >= kHead) {
+            uint8_t& b = f.mem[kept::kCopySize + (n - kHead) / 8];
+            const uint8_t was = b;
+            b |= 1 << (n - kHead) % 8;
+            whole = b == was;
+        }
+        Station t;
+        CHECK(t.begin(f, 0x33, 0x44) && t.store() == "00000022");
+        CHECK((t.items() == Items{{"a", whole ? "2" : "1"}}));
+        // And the torn one is written anew.
+        t.post("a\t3");
+        t.run(20000);
+        Station u;
+        CHECK(t.has("\"saved\":true") && u.begin(f, 0x55, 0x66) && u.items() == t.items());
+    }
+}
+
+// A restart that the dongle orders itself loses nothing, also with a copy that is not blank.
+void ordered() {
+    Flash f;
+    for (int i = 0; i < 5; ++i) {
+        Station s;
+        CHECK(s.begin(f));
+        s.k.beforeRestart();   // nothing new: nothing written
+        CHECK(f.writes == 2 * i);
+        s.post("a\t" + std::to_string(i));
+        s.k.beforeRestart();
+        CHECK(s.has("\"saved\":true") && f.writes == 2 * i + 2);
+        Station t;
+        CHECK(t.begin(f) && (t.items() == Items{{"a", std::to_string(i)}}));
+    }
+    Station none;
+    none.k.begin(nullptr, 1, 2);
+    none.k.beforeRestart();
+}
+
 void trouble() {
     // A list that cannot be read is not taken for none, and nor is a later version's.
     Flash f;
@@ -259,10 +322,12 @@ void trouble() {
     CHECK(t.post("a\t2", "00000022") == 503);
     t.run(70000);
     f.badRead = false;
-    f.mem[4] = 2;
+    headVersion(f, 2);
+    const std::vector<uint8_t> later = f.mem;
     CHECK(!t.begin(f));
     t.run(70000);
-    f.mem[4] = 1;
+    CHECK(f.mem == later);
+    headVersion(f, 1);
     CHECK(f.mem == mem);
     CHECK(t.begin(f) && t.items() == s.items());
     // A sound recording was there before.
@@ -288,12 +353,22 @@ void trouble() {
 
 }  // namespace
 
+// All zero before begin(), so that its 12 kB are cleared at start and not kept in the image.
+static Kept untouched;
+static void takesNoFlash() {
+    static const uint8_t none[sizeof untouched] = {};
+    CHECK(!memcmp(&untouched, none, sizeof none));
+}
+
 int main() {
+    takesNoFlash();
     requests();
     room();
     ownCode();
     saving();
     powerCuts();
+    tornHeads();
+    ordered();
     trouble();
     printf("test_kept: %d checks, %d failed\n", checks, fails);
     return fails != 0;

@@ -12,7 +12,7 @@ namespace {
 
 constexpr unsigned kLapsPerAnswer = 40;
 
-const char* const kWhy[] = {"ok", "flying", "waiting", "none", "several", "order", "start"};
+const char* const kWhy[] = {"ok", "flying", "waiting", "none", "several", "order", "start", "unknown"};
 
 struct Json {
     char* out;
@@ -231,25 +231,30 @@ void Board::followOther(const base::Link& link, uint32_t timer, uint32_t nowMs) 
 
 void Board::tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowMs) {
     if (splits_.starts() != t.starts) t.starts = splits_.starts(), t.next = 1, t.again = 0;
+    if (link.channelsFound() != t.channels) t.channels = link.channelsFound(), t.next = 1;
     const gate::Detect* detect = link.detect();
-    if (detect) {
+    const gate::Slot* slots = link.slots();
+    if (detect && slots) {
         // What came before the first read is taken as found the same way. After
         // a change nobody can tell which of the passes it was there for.
-        const uint32_t how = 1 + detect->drop + 256u * (uint32_t)detect->mode;
+        uint32_t how = 1 + detect->drop + 256u * (uint32_t)detect->mode;
+        if (gate::commonSettings(*detect).mode == detect::Mode::Manual)
+            for (unsigned i = 0; i < gate::kSeats; ++i) how = how * 16777619u ^ slots[i].threshold;
+        if (!how) how = 1;
         if (t.how && how != t.how) t.howFrom = link.passCount() + 1;
         t.how = how;
-        if (t.again) t.next = t.again, t.again = 0;   // the same passes, now with how far off they are
+        if (t.again && t.again < t.next) t.next = t.again;   // the same passes, now with how far off they are
+        t.again = 0;
     }
-    const gate::Slot* slots = link.slots();
     for (; slots && t.next <= link.passCount(); ++t.next) {
         const base::StoredPass* s = link.pass(t.next);
         if (!s || s->boot != link.boot() || s->pass.seat >= gate::kSeats) continue;
-        if (!link.seatRead(s->pass.seat)) break;   // its channel has just been changed
+        if (!link.seatRead(s->pass.seat)) break;   // it has just been changed: its threshold
         Pass p;
         p.timer = t.timer;
         p.id = &t == &lap_ ? s->pass.id : (uint32_t)s->boot << 16 | s->pass.id;
         p.ms = s->pass.ms + timeMs;
-        p.mhz = slots[s->pass.seat].mhz;
+        p.mhz = s->pass.mhz;
         p.seat = s->pass.seat;
         if (!detect) t.again = t.again ? t.again : t.next;
         else if (t.next >= t.howFrom) p.offCm = offCm(gate::commonSettings(*detect), s->pass.peak, slots[p.seat].threshold);

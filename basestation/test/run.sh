@@ -37,7 +37,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp common/crew.cpp
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_shared_air.cpp -o "$out/test_shared_air"
 "$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
-    ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_pairs.cpp -o "$out/test_pairs"
+    ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp common/course_board.cpp common/splits.cpp test/test_pairs.cpp -o "$out/test_pairs"
 "$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_ota_link.cpp -o "$out/test_ota_link"

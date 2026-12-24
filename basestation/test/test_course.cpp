@@ -205,6 +205,8 @@ static void howFarOff() {
     Base b;
     b.course("n=2&id0=1A2B3C4D&m0=60&id1=55AA0102");
     b.t.detector.setMode(detect::Mode::Auto);
+    while (!b.a.link.slots() && b.a.now < 20000) b.run(1);
+    CHECK(!b.a.link.detect());
     const uint32_t t0 = b.pass();   // here before the detection is read
     bool unknown = false;
     for (int i = 0; i < 60; ++i) b.run(100), b.gateId = 0, b.gate(t0 + 3000), unknown |= b.splits().find("\"mps_err\":null,\"mps_sure\":false,\"mps_board\":false}") != std::string::npos;
@@ -226,6 +228,8 @@ static void howFarOff() {
     b.run(4000);
     CHECK(b.t.detector.setDrop(640));
     b.t.detector.setMode(detect::Mode::Manual);
+    for (int i = 0; i < 5000 && b.a.link.detect(); ++i) b.run(1);
+    CHECK(!b.a.link.detect());
     const uint32_t t2 = b.pass();
     b.run(3000);
     b.gate(t2 + 3000);
@@ -244,6 +248,16 @@ static void howFarOff() {
     SAME(speed(t1), "null");
     SAME(speed(t2), "null");
     SAME(speed(t3), "1.10");
+
+    // Nor can it be told from another threshold than it was found with.
+    b.a.api("POST", "/api/cmd", "cmd=slot&seat=0&on=1&mhz=5658&t=2000");
+    b.run(4000);
+    CHECK(b.a.link.slots() && b.a.link.slots()[0].threshold == 2000);
+    SAME(speed(t3), "1.10");
+    b.course("n=2&id0=1A2B3C4D&m0=60&id1=55AA0102");
+    b.run(200);
+    b.gate(t3 + 3000);
+    SAME(speed(t3), "null");
 }
 
 // In a round its own rules, and no lap over its start or end.
@@ -299,11 +313,47 @@ static void roundReadLate() {
     CHECK(b.splits().find("\"start\":" + num(t1) + ",\"end\":null") != std::string::npos);
 }
 
+// Another channel on the seat changes no lap flown before it, also when the
+// passes are told again.
+static void channelsKept() {
+    Base b;
+    const char* const course = "n=2&id0=1A2B3C4D&id1=55AA0102";
+    b.course(course);
+    b.run(3000);
+    std::vector<uint32_t> gates;
+    for (int i = 0; i < 2; ++i) b.pass(), b.run(5000), gates.push_back(b.timerNow()), b.gate(gates.back()), b.run(15000);
+    const uint32_t last = b.pass();
+    b.run(3000);
+    b.b->splits().heard(kGate, last);
+    const auto over = [&] {   // the two laps, without their numbers
+        std::string s = b.splits(), all;
+        for (size_t at = 0; (at = s.find("\"seat\"", at)) != std::string::npos; ++at) {
+            const std::string lap = s.substr(at, s.find("]}", at) - at);
+            if (lap.find("\"to\":null") == std::string::npos) all += lap + "|";
+        }
+        return all;
+    };
+    const std::string was = over();
+    CHECK(was.find("\"mhz\":5658") != std::string::npos && was.find("why") == std::string::npos && was.find("\"ms\":5000") != std::string::npos);
+    b.a.api("POST", "/api/cmd", "cmd=slot&seat=0&on=1&mhz=5800&t=900");
+    b.run(4000);
+    CHECK(b.a.link.slots() && b.a.link.slots()[0].mhz == 5800);
+    b.course("n=2&id0=1A2B3C4D&id1=55AA0103");
+    b.run(300);
+    b.course(course);
+    b.run(300);
+    b.gateId = 0;
+    for (uint32_t ms : gates) b.gate(ms);
+    b.b->splits().heard(kGate, last);
+    b.run(300);
+    SAME(over(), was);
+}
+
 // A course that is set after the laps were flown, and passes from while the
 // base station was away.
 static void afterwards() {
     Base b;
-    const uint32_t t0 = b.pass();
+    const uint32_t t0 = b.pass();   // nobody can tell on which channel
     b.run(20000);
     const uint32_t t1 = b.pass();
     b.run(3000);
@@ -311,7 +361,7 @@ static void afterwards() {
     CHECK(b.splits().find("\"laps\":[]") == 0);
     b.course("n=2&id0=1A2B3C4D&id1=55AA0102");
     b.run(200);
-    CHECK(b.splits().find("\"start\":" + num(t0) + ",\"end\":" + num(t1)) != std::string::npos);
+    CHECK(b.splits().find("\"mhz\":0,\"start\":" + num(t0) + ",\"end\":" + num(t1) + ",\"to\":2,\"from\":1,\"legs\":[{\"why\":\"unknown\"},{\"why\":\"unknown\"}]}") != std::string::npos);
     // Another timer on the course: the lap timer's are there again at once.
     b.course("n=2&id0=1A2B3C4D&id1=55AA0103");
     b.run(200);
@@ -404,6 +454,14 @@ static void theOther() {
     gate(), run(7000);
     x.pass(), run(6000);
     first({6000, 5000});
+    // Another channel on its seat, and its passes told again: they were flown on
+    // the one from before. Those before its start are not told any more.
+    a.api("POST", "/api/cmd", "cmd=slot&seat=2&on=1&mhz=5800&t=1000");
+    run(6000);
+    CHECK(a.link.slots() && a.link.slots()[2].mhz == 5800);
+    x.course("n=2&id0=1A2B3C4D&id1=55AA0103"), run(300);
+    x.course("n=2&id0=1A2B3C4D&m0=100&id1=0000BEEF&m1=50"), run(6000);
+    first({5000});
     // One that is not on the course is nobody's.
     const std::string before = x.splits();
     x.b->followOther(a.link, 0xABCD, x.a.now);
@@ -416,6 +474,7 @@ int main() {
     howFarOff();
     rounds();
     roundReadLate();
+    channelsKept();
     afterwards();
     large();
     theOther();

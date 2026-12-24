@@ -35,6 +35,7 @@ public:
     struct Next {
         bool ask = false;         // the timer has more that is wanted here
         laps::Place before = 0;   // before this place
+        bool failed = false;      // not all of the page could be stored: ask from the newest again, after a while
     };
     // A page from the timer. The same question again: there is no room before
     // tick() has made some.

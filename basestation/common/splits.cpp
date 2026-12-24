@@ -138,7 +138,7 @@ Splits::Makes Splits::step(Chain& c, const Pass& p, const Rules::Part& part) {
         const uint32_t gap = p.ms - c.last.ms;
         if (gap < part.minLapMs) return makes;
         // On another channel it may be another drone.
-        if ((!part.maxLapMs || gap <= part.maxLapMs) && c.last.mhz == p.mhz) makes = Makes::Lap;
+        if ((!part.maxLapMs || gap <= part.maxLapMs) && (c.last.mhz == p.mhz || !c.last.mhz || !p.mhz)) makes = Makes::Lap;
     }
     c.on = true;
     c.part = part.no;
@@ -154,7 +154,8 @@ void Splits::work() {
     for (unsigned s = 0; s < kSeats; ++s) seat(s);
     for (unsigned i = 0; i < count_; ++i) {
         Lap& l = laps_[i];
-        if (seen_[i] || l.gone || (haveFloor_ && !before(floorMs_, l.startMs))) continue;
+        // One that is still open would be so for ever: nothing ends it any more.
+        if (seen_[i] || l.gone || (!l.open && haveFloor_ && !before(floorMs_, l.startMs))) continue;
         l.gone = true;
         l.n = ++n_;
     }
@@ -168,7 +169,7 @@ void Splits::seat(unsigned s) {
         const Pass from = c.last;
         const Rules::Part part = rules_.at(p.ms);
         switch (step(c, p, part)) {
-        case Makes::Lap: lap(&from, from.ms, &p, s, p.mhz); break;
+        case Makes::Lap: lap(&from, from.ms, &p, s, from.mhz ? p.mhz : 0); break;
         case Makes::SignalLap: lap(nullptr, part.fromMs, &p, s, p.mhz); break;
         case Makes::Nothing: break;
         }
@@ -189,15 +190,20 @@ void Splits::lap(const Pass* from, uint32_t startMs, const Pass* to, unsigned se
     l.open = !to;
     if (from) l.from = from->id, l.offCm[0] = from->offCm;
     if (to) l.to = to->id, l.endMs = to->ms, l.offCm[course_.n] = to->offCm;
-    l.settled = to;
+    l.settled = to && mhz;
     for (unsigned t = 1; t < course_.n; ++t) {
         const bool all = to && heard_[t] && !before(heardMs_[t], to->ms);
         l.settled &= all;
         Why& at = l.at[t - 1];
-        at = all ? Why::None : to ? Why::Waiting : Why::Flying;
-        for (unsigned i = 0; i < held_; ++i) {
+        at = !mhz ? Why::Unknown : all ? Why::None : to ? Why::Waiting : Why::Flying;
+        bool anybody = false;
+        for (unsigned i = 0; mhz && i < held_; ++i) {
             const Pass& p = passes_[i];
-            if (p.timer != course_.timers[t].id || p.mhz != mhz || !before(startMs, p.ms) || (to && !before(p.ms, to->ms))) continue;
+            if (p.timer != course_.timers[t].id || (p.mhz && p.mhz != mhz) || !before(startMs, p.ms) || (to && !before(p.ms, to->ms))) continue;
+            if (!p.mhz) {
+                anybody = true;
+                continue;
+            }
             if (at == Why::Ok) {
                 at = Why::Several;
                 break;
@@ -206,6 +212,7 @@ void Splits::lap(const Pass* from, uint32_t startMs, const Pass* to, unsigned se
             l.atMs[t - 1] = p.ms;
             l.offCm[t] = p.offCm;
         }
+        if (anybody && at != Why::Several) at = Why::Unknown;
         if (at != Why::Ok) l.atMs[t - 1] = 0, l.offCm[t] = 0;
     }
     keep(l);
@@ -218,10 +225,11 @@ void Splits::keep(const Lap& l) {
         if (count_ < kLaps) {
             ++count_;
         } else {
-            at = 0;
-            for (unsigned i = 1; i < kLaps; ++i)
-                if (before(laps_[i].startMs, laps_[at].startMs)) at = i;
-            if (before(l.startMs, laps_[at].startMs)) return;
+            // Never one that is being flown: nobody would hear how it ended.
+            at = kLaps;
+            for (unsigned i = 0; i < kLaps; ++i)
+                if ((!laps_[i].open || laps_[i].gone) && (at == kLaps || before(laps_[i].startMs, laps_[at].startMs))) at = i;
+            if (!l.open && before(l.startMs, laps_[at].startMs)) return;
         }
         laps_[at] = l;
         laps_[at].n = ++n_;

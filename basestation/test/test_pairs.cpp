@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "course_board.h"
 #include "../../firmware/src/mode_record.h"
 #include "../../firmware/src/timer_end.h"
 #include "../../firmware/test/fake_lap_flash.h"
@@ -129,6 +130,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     Speed speed;
     float snr = 9;   // both ways
     laps::Store* laps = nullptr;   // on its flash
+    gate::Slot third;              // its third seat
     laps::Store* modes = nullptr;  // there too
     int modesAsked = 0;
     bool resting = false;
@@ -199,6 +201,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         s.resting = resting;
         s.power.source = hw::Source::Battery;
         s.slotsCurrent = true;
+        s.slots[2] = third;
         s.race = round();
         s.ota = device->info();
         s.session.rounds = rounds.data();
@@ -234,7 +237,8 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         p->count = (uint8_t)modes->run(before, p->records, gate::kSavedPerReply, &p->first);
         return true;
     }
-    void clearSaved(laps::Place to) override { CHECK(laps->clear(to, boot) == laps::Store::Wrote::Yes); }
+    bool loseClear = false;   // its power goes before the clear is on flash
+    void clearSaved(laps::Place to) override { CHECK(loseClear || laps->clear(to, boot) == laps::Store::Wrote::Yes); }
     bool racing() override { return inRound; }
     uint8_t round() override { return inRound ? gate::kRaceRunning : gate::kRaceStopped; }
     bool raceFrom(uint32_t*) override { return false; }
@@ -1675,9 +1679,13 @@ static void savedLaps(unsigned loss) {
     // An older timer has none: said so, and nothing is asked.
     w.run(120000);
     CHECK(has(get(a, ""), "{\"saved\":{\"works\":true,\"laps\":0,\"all\":false,\"clearing\":false,\"area\":0,\"newest\":0}}"));
-    CHECK(has(post(a, "clear=5", 400), "does not answer"));
+    CHECK(has(post(a, "clear=5", 400), "the timer saves no laps"));
     t.laps = &store;
     t.notNow = 3;
+    // It says that it has them before they are read: how many are not known.
+    std::string why;
+    for (const uint32_t end = w.now + 60000; w.now < end && !has(why, "not read yet"); w.run(100)) why = post(a, "clear=5", 400);
+    CHECK(has(why, "the timer's laps are not read yet"));
     CHECK(until(a, "\"laps\":100,\"all\":true,\"clearing\":false,\"area\":41,", 300000));
     const std::string newest = get(a, "before=0");
     char text[80];
@@ -1691,7 +1699,7 @@ static void savedLaps(unsigned loss) {
     snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest());
     fly(1);
     t.inRound = true;
-    CHECK(w.until(a, "x", 6000) == false && has(post(a, text, 400), "a round is staged or runs"));
+    CHECK(w.until(a, "x", loss ? 15000 : 6000) == false && has(post(a, text, 400), "a round is staged or runs"));
     t.inRound = false;
     w.run(6000);
     CHECK(has(post(a, text, 200), "true") && has(get(a, ""), "\"clearing\":true"));
@@ -1707,6 +1715,7 @@ static void savedLaps(unsigned loss) {
     CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
     a.start(w.now);
     CHECK(has(get(a, ""), "\"laps\":21,\"all\":false") && has(get(a, "before=0"), "\"n\":121,"));
+    CHECK(has(post(a, "clear=5", 400), "does not answer"));
     CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
     // Whoever borrows it gets none of them, and cannot forget them either.
     Set& b = w.add();
@@ -1716,9 +1725,194 @@ static void savedLaps(unsigned loss) {
     uint8_t args[gate::kClearSavedArgs];   // nor by a base station that asks all the same
     gate::clearSavedArgs(store.area(), store.newest(), args);
     CHECK(b.link->command(gate::kCmdClearSaved, args, sizeof args, w.now, true));
-    w.run(8000);
+    w.run(loss ? 20000 : 8000);
     CHECK(store.passes() == 21 && b.link->failed(gate::kCmdClearSaved));
     CHECK(has(get(a, ""), "\"laps\":21,") && has(post(a, text, 400), "lent"));
+}
+
+// A pass is on the channel its seat had then. After a start of the base
+// station that is on the timer's flash alone, and not known until it is read.
+static void channelsThen(unsigned loss) {
+    Timer t(7);
+    FakeFlash flash(32);
+    laps::Store store;
+    CHECK(store.begin(flash, 40));
+    while (store.wantsErase(4)) CHECK(store.eraseOne());
+    t.laps = &store;
+    t.third = {true, 5806, 900};
+    World w;
+    w.timers = {&t};
+    w.lossPct = loss;
+    Set& a = w.add();
+    CHECK(w.pair(a, t) && w.linked(a, t, 30000));
+    struct : course::Board::Keep {
+        const char* save(const char*) override { return nullptr; }
+    } keep;
+    std::unique_ptr<course::Board> board;
+    constexpr uint32_t kMine = 0x11, kOther = 0x22;
+    uint16_t id = 0;
+    std::vector<uint32_t> between;
+    uint32_t starts = 0;
+    const auto run = [&](uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end; w.run(10)) {
+            board->follow(*a.link, kMine, 4000, 60000, w.now);
+            course::Splits& sp = board->splits();
+            if (sp.starts() == starts) continue;   // else the other timer's are wanted from the first
+            starts = sp.starts();
+            for (size_t i = 0; i < between.size(); ++i) {
+                course::Pass p;
+                p.timer = kOther, p.id = (uint32_t)i + 1, p.ms = between[i], p.mhz = 5806, p.seat = 2;
+                sp.passed(p);
+            }
+        }
+    };
+    const auto begin = [&] {
+        board.reset(new course::Board(keep));
+        char out[200];
+        size_t len;
+        CHECK(board->api("POST", "/api/course", "n=2&id0=00000011&id1=00000022", out, sizeof out, &len) == 200);
+        starts = 0;
+        run(200);
+    };
+    const auto pass = [&](bool saved = true) {
+        t.station->addPass(2, w.now, 900);
+        ++id;
+        if (saved) CHECK(store.write(laps::passRecord(t.boot, id, 2, w.now, 900, t.third.mhz)) == laps::Store::Wrote::Yes);
+    };
+    // The channels of all passes held, and each lap that is over: why its
+    // first leg has no time, or "ok".
+    const auto channels = [&] {
+        std::string s;
+        for (uint32_t n = 1; n <= a.link->passCount(); ++n) s += std::to_string(a.link->pass(n)->pass.mhz) + " ";
+        return s;
+    };
+    const auto legs = [&] {
+        std::map<uint32_t, course::Why> by;
+        course::Splits& sp = board->splits();
+        sp.work();
+        for (const course::Lap* l = sp.after(0); l; l = sp.after(l->n))
+            if (!l->gone && !l->open) by[l->startMs] = sp.leg(*l, 0).why;
+        std::string s;
+        for (auto& [ms, why] : by) s += why == course::Why::Ok ? "ok " : why == course::Why::Unknown ? "unknown " : "other ";
+        return s;
+    };
+    const auto until = [&](auto f, const char* want, uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end; run(100))
+            if (f() == want) return true;
+        return printf("  %s, not %s\n", f().c_str(), want), false;
+    };
+    begin();
+    run(5000);
+    for (int i = 0; i < 3; ++i) {
+        pass();
+        run(5000);
+        if (i < 2) between.push_back(w.now);
+        run(10000);
+    }
+    CHECK(until(channels, "5806 5806 5806 ", 100));
+    t.third.mhz = 5658;
+    run(10000);
+    pass();
+    run(8000);
+    pass(false);   // its flash did not take this one
+    CHECK(until(channels, "5806 5806 5806 5658 5658 ", loss ? 10000 : 2000));
+    // Told again they are as they were: another course and back.
+    begin();
+    CHECK(until(legs, "ok ok other ", 1000));
+    const uint32_t found = a.link->channelsFound();
+    a.start(w.now);
+    begin();
+    CHECK(until(channels, "0 0 0 0 0 ", 60000) && a.link->channelsFound() == found);
+    run(200);
+    CHECK(until(legs, "unknown unknown unknown unknown ", 1000));
+    CHECK(until(channels, "5806 5806 5806 5658 0 ", 120000) && a.link->channelsFound() == found + 1);
+    CHECK(until(legs, "ok ok unknown ", 1000));
+    // One flown now is known at once.
+    pass();
+    CHECK(until(channels, "5806 5806 5806 5658 0 5658 ", loss ? 10000 : 3000));
+}
+
+// What the base station could not store, it does not say that it has, and asks
+// for it again. Nor what the timer took and lost.
+static void savedFails() {
+    Timer t(7);
+    FakeFlash flash(32), modesFlash(14);
+    laps::Store store, modes;
+    CHECK(store.begin(flash, 40) && modes.begin(modesFlash, 41));
+    while (store.wantsErase(4)) CHECK(store.eraseOne());
+    while (modes.wantsErase(2)) CHECK(modes.eraseOne());
+    uint16_t n = 0;
+    auto fly = [&](unsigned count) {
+        for (; count--;) {
+            ++n;
+            CHECK(store.write(laps::passRecord(t.boot, n, 2, n * 1000u, 900, 5806)) == laps::Store::Wrote::Yes);
+        }
+    };
+    fly(100);
+    t.laps = &store;
+    World w;
+    w.timers = {&t};
+    Set& a = w.add();
+    const auto get = [&] { return w.api(a, "GET", "", 200, "/api/laps"); };
+    const auto until = [&](unsigned laps, uint32_t ms) {
+        char text[60];
+        snprintf(text, sizeof text, "\"laps\":%u,\"all\":true,\"clearing\":false,", laps);
+        for (const uint32_t end = w.now + ms; w.now < end; w.run(100))
+            if (has(get(), text)) return true;
+        return printf("  not %u: %s\n", laps, get().c_str()), false;
+    };
+    CHECK(w.pair(a, t) && w.linked(a, t, 30000) && until(100, 300000));
+    // So many writes to the base station's flash do not take.
+    for (unsigned refuse = 1; refuse <= 6; ++refuse) {
+        a.flash.refuse = refuse;
+        fly(1);
+        bool lie = false;
+        for (const uint32_t end = w.now + 120000; w.now < end; w.run(100)) {
+            const std::string is = get();
+            char here[24];
+            snprintf(here, sizeof here, "\"laps\":%u,", n);
+            // The status with the new one comes a little after it was flown.
+            lie |= end - w.now < 110000 && has(is, "\"all\":true") && !has(is, here);
+        }
+        CHECK(!lie && until(n, 60000));
+    }
+    // As many more as bring the byte that says so round to the same: while
+    // the timer is away, and in a round that is told all the while.
+    for (bool away : {true, false}) {
+        while (store.wantsErase(4)) CHECK(store.eraseOne());
+        const uint8_t was = (uint8_t)store.newest();
+        if (away) t.deafUntil = w.now + 60000;
+        else t.inRound = true;
+        w.run(10000);
+        fly(200), w.run(5000), fly(55);
+        CHECK((uint8_t)store.newest() == was);
+        w.run(60000);
+        t.inRound = false;
+        CHECK(until(n, 300000));
+    }
+    // The timer takes the clear, and starts again before that is on its flash.
+    t.modes = &modes;
+    for (unsigned times : {1u, 2u}) {
+        fly(5);
+        w.run(130000);
+        char text[40];
+        snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest());
+        t.loseClear = true;
+        w.api(a, "POST", text, 200, "/api/laps");
+        for (unsigned k = 0; k < times; ++k) {
+            w.run(2500);
+            t.start(w.now);
+        }
+        CHECK(has(get(), "\"clearing\":true"));
+        t.loseClear = false;
+        for (const uint32_t end = w.now + 120000; w.now < end && !store.clearing();) w.run(100);
+        CHECK(store.clearing());
+        while (store.clearing()) CHECK(store.wipeSome());
+        const int asked = t.modesAsked;
+        CHECK(until(0, 120000));
+        w.run(180000);
+        CHECK(t.modesAsked > asked && store.passes() == 0 && has(get(), "\"clearing\":false"));
+    }
 }
 
 // A timer that does not know what day it is gets it once in each start, for
@@ -2600,6 +2794,9 @@ int main() {
     unsentOverALoan();
     savedLaps(0);
     savedLaps(15);
+    channelsThen(0);
+    channelsThen(15);
+    savedFails();
     savedDates(0);
     savedDates(15);
     savedModes(0);

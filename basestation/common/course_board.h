@@ -23,7 +23,8 @@
 //        known),"mps_sure","mps_board" (good enough for a best)},
 //        or {"why"}: flying, waiting (that timer has not told yet), none,
 //        several, order (not flown past in the course's), start (from the
-//        start signal). Not sure: not good enough to be told.
+//        start signal), unknown (the channel then is not known, mhz is 0, or
+//        that of a pass at that timer: it may still come). Not sure: not good enough to be told.
 //        best: a seat's shortest and fastest of the laps held, with the start
 //        of the lap it is from. Whose lap it was the page knows.
 //        run and boot as in /api/state, course: rev. Another one: ask from 0.
@@ -93,6 +94,7 @@ private:
         uint32_t again = 0;     // from this pass on the detection was not known: they are told again. 0: none
         uint32_t how = 0;       // how passes are found, 0 not known yet
         uint32_t howFrom = 1;   // the first pass sure to be found that way
+        uint32_t channels = 0;  // link.channelsFound(), when the passes were told
         uint32_t ms = 0;
         bool followed = false;  // at ms
     };

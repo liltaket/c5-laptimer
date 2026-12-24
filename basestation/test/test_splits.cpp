@@ -65,7 +65,7 @@ struct Track {
     // Each lap by its start: "start-end leg leg", a leg its ms, "~" after one
     // that is not sure, or why there is none.
     std::string laps(unsigned seat = 0) {
-        static const char* const kWhy[] = {"ok", "flying", "waiting", "none", "several", "order", "start"};
+        static const char* const kWhy[] = {"ok", "flying", "waiting", "none", "several", "order", "start", "unknown"};
         s->work();
         std::map<uint32_t, std::string> by;
         for (const Lap* l = s->after(0); l; l = s->after(l->n)) {
@@ -195,6 +195,26 @@ static void channels() {
     t.pass(kLap, 50000, 0, 5700);
     t.heard(50000);
     SAME(t.laps(0), "10000-30000 4000 16000|50000- flying flying");
+}
+
+// Whose a pass was is not known: nothing is said that it could change.
+static void unknownChannels() {
+    Track t;
+    t.pass(kLap, 10000, 0, 5658), t.pass(kA, 14000, 0, 0);
+    SAME(t.laps(), "10000- unknown unknown");
+    t.pass(kA, 15000);
+    const uint32_t from = t.pass(kLap, 30000, 0, 0);
+    t.pass(kA, 33000);
+    t.pass(kLap, 50000), t.pass(kA, 53000), t.pass(kA, 54000), t.pass(kA, 55000, 0, 0);
+    t.heard(60000);
+    SAME(t.laps(), "10000-30000 unknown unknown|30000-50000 unknown unknown|50000- several several");
+    // Known later. Another drone's pass at the other timer then.
+    t.again(kLap, from, 30000);
+    Pass p;
+    p.timer = kA, p.id = 1, p.ms = 14000, p.mhz = 5800;
+    t.s->passed(p);
+    SAME(t.laps(), "10000-30000 5000 15000|30000-50000 3000 17000|50000- several several");
+    CHECK(t.lap(10000)->settled && t.lap(10000)->mhz == 5658);
 }
 
 static void speeds() {
@@ -381,6 +401,43 @@ static void fallsOut() {
     CHECK(held == kLaps);
 }
 
+// A lap somebody never finished is taken away once it has fallen out, however
+// long a lap may be, and at most one a seat is being flown.
+static void landed() {
+    for (uint32_t limit : {60000u, 0u})
+        for (unsigned others : {0u, 1u, 2u}) {
+            Track t(others ? others : 1);
+            t.page.parts[0].maxLapMs = limit;
+            t.pass(kLap, 10000, 1, 5800);
+            uint32_t ms = 11000, seen = 0;
+            bool open = false, gone = false;
+            const auto look = [&] {   // as a page does
+                t.s->work();
+                for (const Lap* l; (l = t.s->after(seen)); seen = l->n)
+                    if (l->startMs == 10000) open |= l->open && !l->gone, gone = l->gone;
+            };
+            for (int l = 0; l < 45; ++l, ms += 20000) {
+                for (unsigned seat : {0u, 2u, 3u, 4u, 5u, 6u, 7u}) {
+                    const uint16_t mhz = (uint16_t)(5600 + seat);
+                    t.pass(kLap, ms + seat, seat, mhz);
+                    if (others) t.pass(kA, ms + 2000 + seat, seat, mhz);
+                    if (others > 1) t.pass(kB, ms + 3000 + seat, seat, mhz);
+                }
+                t.heard(ms + 3100);
+                look();
+                if (!l) CHECK(open && !gone);
+            }
+            CHECK(gone);
+            t.pass(kLap, ms, 1, 5800), t.pass(kLap, ms + 20000, 1, 5800);
+            t.heard(ms + 30000);
+            look();
+            std::map<unsigned, unsigned> flying;
+            for (const Lap* l = t.s->after(0); l; l = t.s->after(l->n)) flying[l->seat] += l->open && !l->gone;
+            CHECK(flying[1] == 1);
+            for (auto& [seat, n] : flying) CHECK(n <= 1);
+        }
+}
+
 static void anew() {
     Track t;
     t.pass(kLap, 10000), t.pass(kA, 15000), t.pass(kLap, 30000);
@@ -422,11 +479,13 @@ int main() {
     threeTimers();
     lapRules();
     channels();
+    unknownChannels();
     speeds();
     bests();
     anyOrder();
     clockGoesRound();
     fallsOut();
+    landed();
     anew();
     printf("test_splits: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
