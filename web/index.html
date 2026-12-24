@@ -2729,7 +2729,7 @@ const csvName = d => { const t = pastWhen(d); return `${d.rounds.length ? "race"
 // Those the timer has saved (GET /api/laps: every pass and round, from every start, the newest first) and those this browser
 // kept, as one list: the laps from the timer, the names from here. They are history: never on the board, never called out.
 const PAST_STEP = 6, PAST_APART = 3 * 3600000;   // so many are shown at a time; so long a silence ends a session
-let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false, pastCut = null;   // past: {state: "ok", "none" or "broken", saved, recs, more}; pastCut: {area, at}, cleared here up to that place
+let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false, pastCut = null;   // past: {state: "ok", "none" or "broken", saved, recs, more}; pastCut: {area, at, sent}, cleared here up to that place, sent: the dongle has it
 async function getSaved(before) {
   const r = await fetch(`/api/laps${before == null ? "" : `?before=${before}`}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
   if (r.status === 404 || r.status === 400) return null;   // older firmware, or a timer that is lent
@@ -2741,7 +2741,7 @@ async function getSaved(before) {
 const pastRests = () => inRound() || flying() || !!ties?.aside;   // not read then
 // Down to the sessions that are shown, a page at a time. What is known already is kept, unless something was missing in it.
 async function readPast() {
-  const who = pastFor, open = pastOpen, left = () => who !== pastFor || pastRests();
+  const who = pastFor, cut = pastCut, open = pastOpen, left = () => who !== pastFor || cut !== pastCut || pastRests();   // an answer from before a clearing says nothing of it
   pastBusy = true;
   try {
     let got = await getSaved(open ? 0 : null); if (left()) return;
@@ -2763,7 +2763,7 @@ async function readPast() {
 }
 function tendPast() {
   const who = `${direct()}:${ties?.id ?? ""}`; if (who !== pastFor) { pastFor = who; past = {}; pastAt = -Infinity; pastSel = ""; pastAsk = false; drawPast(); }
-  if (pastBusy || !$("past") || pastRests()) return;
+  if (pastBusy || !$("past") || pastRests() || pastCut?.sent === false) return;
   const since = performance.now() - pastAt, wants = pastOpen && past.state === "ok" && past.more && pastSessions().length < pastShow;
   if (since > (past.saved?.clearing ? 2000 : !past.state || wants || pastOpen && !past.recs?.length && past.saved?.laps ? 1000 : pastOpen ? 60000 : 120000)) readPast();
 }
@@ -2836,8 +2836,8 @@ function drawPast() {
 }
 async function clearPast() {
   pastAsk = false; const newest = past.saved?.newest; if (newest == null) return drawPast();
-  past = {...past, saved: {...past.saved, clearing: true}}; drawPast();
-  try { await api("/api/laps", `clear=${newest}`); pastCut = {area: past.saved.area, at: newest}; past.recs = []; past.more = false; pastSel = ""; } catch (e) { past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
+  const cut = pastCut = {area: past.saved.area, at: newest, sent: false}; past = {...past, saved: {...past.saved, clearing: true}}; drawPast();
+  try { await api("/api/laps", `clear=${newest}`); cut.sent = true; past.recs = []; past.more = false; pastSel = ""; } catch (e) { pastCut = null; past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
   pastAt = performance.now(); drawPast();
 }
 function newSession() {
