@@ -20,7 +20,7 @@ build() {
 detect=(detect.cpp auto_finder.cpp pass_shape.cpp)
 tests=(test_meter test_scan_core test_detect test_detect_modes test_detect_json test_channel_finder test_who_flies test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
        test_lora test_seal test_pairing test_keeper test_pair_store test_pair_page test_lora_task test_gate_link test_gps test_power test_signals test_led_wire test_daylight test_hw test_eth_power test_rest test_power_plan
-       test_ota test_race test_wall_time test_ntp test_lap_store test_lap_saver test_mode_saver test_no_ethernet test_lend)
+       test_ota test_race test_wall_time test_ntp test_lap_store test_lap_saver test_mode_saver test_no_ethernet test_lend test_power_faults)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
 build test_detect "${detect[@]}" laprf_usb.cpp meter.cpp scan_core.cpp
@@ -88,6 +88,14 @@ for h in esp_http_server.h esp_log.h; do
 done
 "$CXX" "${flags[@]}" -I "$out/http" -I test src/pair_api.cpp src/web_handler.cpp src/form.cpp src/pairing.cpp src/seal.cpp src/gate_link.cpp src/ota_proto.cpp src/power_logic.cpp src/lora_packet.cpp src/lora_air.cpp \
     src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c test/test_pair_page.cpp -o "$out/test_pair_page"
+# The battery guard, the charge limits and rest with a charger that misbehaves
+# (test/power_stub.h).
+for h in driver/i2c_master.h driver/temperature_sensor.h esp_adc/adc_cali.h esp_adc/adc_cali_scheme.h esp_adc/adc_oneshot.h esp_attr.h esp_http_server.h esp_log.h esp_timer.h freertos/FreeRTOS.h freertos/semphr.h freertos/task.h nvs.h; do
+    mkdir -p "$(dirname "$out/power/$h")"
+    echo '#include "power_stub.h"' > "$out/power/$h"
+done
+"$CXX" "${flags[@]}" -I "$out/power" -I test src/power.cpp src/power_logic.cpp src/saving.cpp src/rest.cpp src/scan_core.cpp src/meter.cpp src/laprf_usb.cpp \
+    src/who_flies.cpp src/channel_finder.cpp src/form.cpp test/test_power_faults.cpp -o "$out/test_power_faults"
 # A timer whose Ethernet does not start (test/ethernet_stub.h).
 for h in driver/gpio.h driver/spi_master.h esp_app_desc.h esp_eth.h esp_event.h esp_heap_caps.h esp_http_server.h esp_log.h esp_mac.h esp_netif.h \
          esp_netif_ip_addr.h esp_ota_ops.h esp_random.h esp_sntp.h esp_system.h esp_timer.h freertos/FreeRTOS.h freertos/queue.h freertos/task.h \
