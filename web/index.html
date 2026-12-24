@@ -916,15 +916,15 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .spot .tag.fast{background:color-mix(in srgb,var(--fast) 15%,transparent);color:var(--fast)}
 .spot.hit{animation:flash 1.2s ease-out}
 .spot .nm{display:flex;align-items:center;gap:10px;min-width:0;font-size:18px;font-weight:600;letter-spacing:-.015em}
-.spot .nm b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.spot-tm{justify-self:end;font-size:40px;font-weight:650;letter-spacing:-.05em;line-height:1}
+.spot .nm b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .spot .nm b:has(.unk-p){white-space:normal;line-height:44px;height:44px}   /* " pilot" goes to a line far below, not seen, when the time leaves no room for it */
+.spot-tm{justify-self:end;font-size:clamp(28px,17.14vw - 26.9px,40px);font-weight:650;letter-spacing:-.05em;line-height:1}
 .spot-prev{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:14px;height:22px;overflow:hidden;white-space:nowrap;font-size:13px;color:var(--ink-3)}
 .spot-prev span{display:inline-flex;align-items:center;gap:6px;flex:none}
 .spot-prev b{color:var(--ink-2);font-weight:500}
 .pcols,.prow{display:grid;grid-template-columns:22px minmax(0,1fr) 52px 70px;column-gap:10px;align-items:center;padding:0 4px}
 .pcols{height:30px;font-size:12px;color:var(--ink-3);border-bottom:1px solid var(--line)}
 .pcols span:nth-child(n+3){text-align:right}
-@container (max-width:132px){.mini .unk-p{display:none}} @media (max-width:440px){.prow .unk-p{display:none}} @media (max-width:340px){.spot .unk-p{display:none} .pcols,.prow{grid-template-columns:16px minmax(0,1fr) 44px 62px;column-gap:6px} .prow .who{gap:6px}}
+@container (max-width:132px){.mini .unk-p{display:none}} @media (max-width:440px){.prow .unk-p{display:none}} @media (max-width:340px){.spot{column-gap:8px} .spot .nm{gap:6px} .pcols,.prow{grid-template-columns:16px minmax(0,1fr) 44px 62px;column-gap:6px} .prow .who{gap:6px}}
 .prow{width:100%;height:68px;text-align:left;border-bottom:1px solid var(--line-2);border-radius:0;position:relative;background:var(--bg)}
 .prow .pos{font-size:14px}
 .pwho{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -1473,7 +1473,7 @@ async function sendKept() {
     if (r.status === 413 && keptTrim(now)) continue;
     if (r.status === 409 && j.tag) { keptTag = j.tag; keptAgain = true; return; }   // somebody else wrote since it was read: read again, and what still differs is sent
     if (r.status === 409) { kept.tag = null; keptTag = ""; keptAgain = true; return; }
-    if (!r.ok) { const again = body === keptNo.body, later = r.status === 503; keptNo = {body, tag: later ? null : kept.tag}; if (later) keptLate = true, keptRest = performance.now() + 3000;   /* no memory just now */ if (!again) toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
+    if (!r.ok) { const again = body === keptNo.body, later = r.status === 503; keptNo = {body, tag: later ? null : kept.tag}; if (later) keptLate = true, keptAgain = false, keptRest = performance.now() + 3000;   /* no memory just now */ if (!again) toast(r.status === 413 ? "The dongle has no room for more. Delete pilots you no longer need." : `The dongle did not take the change: ${j.error || `HTTP ${r.status}`}.`, {ms: 8000}); return; }
     keptNo = {};
     for (const k of keys) if (now[k] === undefined) { delete kept.as[k]; delete kept.items[k]; } else { kept.as[k] = now[k]; kept.items[k] = [j.rev, now[k]]; }
     if (j.was === kept.tag) { kept.tag = keptTag = j.tag; kept.rev = j.rev; } else { keptTag = j.tag; keptAgain = true; }   // else somebody else wrote in between, or the dongle has been off
