@@ -3617,11 +3617,11 @@ function ltRow() {
     `LiveTime: ${lt.client ? `connected, ${lt.race ? "race running" : "no race"}` : gone ? "gone during its heat" : "not connected"}`);
 }
 function gpsRow() {
-  const g = st.timer?.gps, asleep = !g?.receiver && resting(); if (!g || (!g.receiver && !asleep)) return "";
+  const g = st.timer?.gps, asleep = !g?.receiver && (resting() || power()?.source === "battery"); if (!g || (!g.receiver && !asleep)) return "";
   const fix = !!g.fix && !asleep && g.receiver !== "silent", n = fix ? g.sats : g.in_view;
   const say = asleep ? "Asleep" : g.receiver === "silent" ? "Silent" : fix ? "" : g.receiver === "setup" ? "Setting up" : "Searching", cls = fix ? "ok" : say === "Silent" ? "warn" : "";
   return sysRow("gps", cls, icon(SYS.gps), "GPS", say || (n ?? TICK), fix ? "" : cls || "off",
-    `GPS: ${say || "fix"}${asleep ? " while the timer rests" : n != null && say !== "Silent" ? `, ${n} satellites${fix ? "" : " in view"}` : ""}`, !online());
+    `GPS: ${say || "fix"}${asleep ? resting() ? " while the timer rests" : ", and wakes every 15 minutes to set the time" : n != null && say !== "Silent" ? `, ${n} satellites${fix ? "" : " in view"}` : ""}`, !online());
 }
 function tempRow() {
   const p = power(); if (p?.temp_c == null) return "";
@@ -5211,7 +5211,7 @@ function savingSection() {
       ${srow("Rest when idle", null, sw(false, 'data-sav="rest"', "Rest when idle"))}
       ${srow("Rest after", "", `<div class="seg sm" id="restseg" role="group" aria-label="Rest after"><i></i>${REST_MINS.map(m => `<button data-restmin="${m}">${m} min</button>`).join("")}</div>`, "restnote")}
       <div id="savrare" hidden>${srow("Checks while resting", "", `<div class="seg sm" id="lookseg" role="group" aria-label="Checks per second while resting"><i></i>${LOOKS.map(n => `<button data-looks="${n}">${n}/s</button>`).join("")}</div>`, "looksnote")}
-      ${srow("GPS sleeps while resting", "It takes a while to find its position again after waking.", sw(false, 'data-sav="gps_sleep"', "GPS sleeps while resting"))}
+      ${srow("GPS sleeps on battery", "It wakes every 15 minutes to set the time, and not at all while the timer rests.", sw(false, 'data-sav="gps_sleep"', "GPS sleeps on battery"))}
       ${srow("Network port off on battery", "Powers the Ethernet port down while no cable is in.", sw(false, 'data-sav="eth_off"', "Network port off on battery"))}</div></div>
       <p class="note hold" id="savsending" role="status"></p></div></section>`;
 }

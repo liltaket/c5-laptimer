@@ -665,6 +665,7 @@ const TESTS = {
     same("stopped", (await rows("tm.receiver_stopped = true")).rows, but({2: "5.8 GHz Stopped !"}));
     same("no channel", (await rows("for (const s of st.slots) s.on = false")).rows, but({2: "5.8 GHz No channel"}));
     same("resting", (await rows("tm.resting = true; tm.gps = {receiver: null}")).rows, but({2: "5.8 GHz Resting", 4: "GPS Asleep"}));
+    const gps = async x => (await rows(`${x}; tm.gps = {receiver: null}`)).rows.filter(r => r.startsWith("GPS")); same("the GPS sleeps on battery too, and has not started on a cable", [await gps(`p.source = "battery"; p.charge = "none"`), await gps(`p.source = "poe"`)], [["GPS Asleep"], []]);
     same("quiet", (await rows(`tm.laprf = {client: false, race: 0}; tm.gps = {receiver: "ok", fix: false, in_view: 7}`)).rows, but({3: "LiveTime –", 4: "GPS Searching"}));
     same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "Power PoE"}));
     v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({0: "89 Not heard 3.86 V", 1: "Gate link No link !"})]);
