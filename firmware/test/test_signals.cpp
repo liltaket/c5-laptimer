@@ -135,6 +135,10 @@ static void set(Sim& m, Scene s, bool on) {
     case Scene::LowBattery: m.status.lowBattery = on; break;
     case Scene::Offline: m.status.offline = on; break;
     case Scene::BaseLost: m.status.baseLost = on; break;
+    case Scene::Whose:
+        m.status.whose = on ? sig::Owner::Coral : sig::Owner::None;
+        if (on) m.status.battery = false;   // with no power for the LEDs there is nothing to show
+        break;
     case Scene::Charging: m.status.charge = on ? sig::Charge::Charging : sig::Charge::None; break;
     case Scene::Held: m.status.charge = on ? sig::Charge::Held : sig::Charge::None; break;
     case Scene::Paused: m.status.charge = on ? sig::Charge::Paused : sig::Charge::None; break;
@@ -181,7 +185,10 @@ static void pairs() {
                 const double during = m.low;
                 m.mark();
                 m.run(4000);
-                if (!higherFirst && !m.hard && a.scene != Scene::SelfTest && a.scene != Scene::TurningOff) CHECK(during >= 0.97 * fmin(alone, m.low) - 0.01);
+                // Out of a gauge that is lit in part, the lit part fades faster
+                // than the rest comes up: a little less light on the way.
+                const double least = a.scene == Scene::Whose && chargeScene(b.scene) ? 0.92 : 0.97;
+                if (!higherFirst && !m.hard && a.scene != Scene::SelfTest && a.scene != Scene::TurningOff) CHECK(during >= least * fmin(alone, m.low) - 0.01);
                 CHECK(owner(m) == a.scene);
                 if (b.scene == Scene::SelfTest) set(m, b.scene, true);   // it ends by itself
                 set(m, a.scene, false);
@@ -215,7 +222,7 @@ static void warnings() {
     // Not in a race or a staged round; a failed receiver is.
     Sim m;
     m.status.charge = sig::Charge::Full;
-    m.status.offline = m.status.baseLost = m.status.lowBattery = true;
+    m.status.offline = m.status.lowBattery = true;
     set(m, Scene::Staged, true);
     CHECK(owner(m) == Scene::Staged);
     m.p.raceState(1, m.t);
@@ -242,6 +249,183 @@ static void warnings() {
         CHECK(c.g > 60);
     }
     CHECK(amber > 20 && green > 400);
+}
+
+// ---- the base station goes away ------------------------------------------------
+
+// A timer and a base station that polls it every 2 s while it is there.
+struct Based : Sim {
+    sig::BaseWatch watch;
+    uint32_t polls = 0;
+    int violet = 0, swells = 0;   // looks with any red and blue but no more green, and how often that began
+    void with(bool there, uint32_t ms) {
+        bool was = false;
+        for (uint32_t i = 0; i < ms; i += 100) {   // leds.cpp looks this often
+            if (there && i % 2000 == 0) ++polls;
+            status.baseLost = watch.lost(t, polls);
+            run(100);
+            const Rgb c = seg(f, 0);
+            const bool is = c.r > 20 && c.b > 20 && c.g < c.r;
+            if (is && !was) ++swells;
+            violet += is, was = is;
+        }
+    }
+};
+
+// Whatever the gauge shows: green or white and nothing over it, with a base
+// station that is unplugged, or that looks in now and then all night.
+static void calmWhileCharging() {
+    for (sig::Charge c : {sig::Charge::Charging, sig::Charge::Held, sig::Charge::Paused, sig::Charge::Full}) {
+        Based m;
+        m.status.charge = c;
+        m.status.batPct = 62;
+        m.with(true, 120000);
+        m.with(false, 11000);
+        CHECK(m.status.baseLost);   // it is known, and not shown
+        CHECK(owner(m) != Scene::BaseLost);
+        m.with(false, 300000);
+        for (int i = 0; i < 6; ++i) m.with(true, 90000), m.with(false, 300000);
+        CHECK(m.violet == 0);
+    }
+}
+
+// Without a gauge: three swells when it goes, each time, and then quiet.
+static void baseGoesAway() {
+    Based m;
+    m.with(false, 60000);   // none was ever here
+    CHECK(m.swells == 0);
+    m.with(true, sig::kBaseStayMs + 4000);
+    CHECK(m.swells == 0);
+    m.with(false, sig::kBaseGoneMs + sig::kBaseWordMs + 2000);
+    CHECK(m.swells == 3);
+    CHECK(owner(m) == Scene::Idle);
+    m.with(false, 3600000);
+    CHECK(m.swells == 3);
+    for (int i = 0; i < 6; ++i) m.with(true, 20000), m.with(false, 300000);   // it only looks in
+    CHECK(m.swells == 3);
+    m.with(true, 300000);
+    m.with(false, 60000);
+    CHECK(m.swells == 6);
+
+    // With no network either: one swell at a time, the amber one.
+    m.status.offline = true;
+    m.with(true, 120000);
+    m.with(false, 20000);
+    CHECK(owner(m) == Scene::Offline);
+    m.status.offline = false;
+
+    // Polls that get lost, but not for long, and one that is back at once.
+    m.with(true, 120000);
+    m.swells = 0;   // amber over blue looked like some
+    m.with(false, 8000), m.with(true, 120000);
+    CHECK(m.swells == 0);
+    m.with(false, sig::kBaseGoneMs + 2000);
+    CHECK(owner(m) == Scene::BaseLost);
+    m.with(true, 2000);
+    CHECK(owner(m) == Scene::Idle);
+}
+
+// What somebody has to do something about does lie over the gauge.
+static void overTheGauge() {
+    for (Scene s : {Scene::Offline, Scene::RadioFault, Scene::LowBattery}) {
+        Sim m;
+        m.status.charge = sig::Charge::Charging;
+        set(m, s, true);
+        CHECK(owner(m) == s);
+    }
+}
+
+// Whose timer it is: the whole ring in the owner's colour, still, over any
+// charge and the idle colour, and gone when the timer is alone again.
+static void whoseItIs() {
+    for (int o = 1; o <= sig::kOwners; ++o)
+        for (sig::Charge c : {sig::Charge::None, sig::Charge::Charging, sig::Charge::Held, sig::Charge::Paused, sig::Charge::Full}) {
+            Sim m;
+            m.status.charge = c;
+            m.status.batPct = 40;
+            m.status.baseLost = true;
+            m.run(3000);
+            const Scene alone = owner(m);
+            m.status.whose = (sig::Owner)o;
+            m.run(2000);
+            CHECK(owner(m) == Scene::Whose);
+            const uint8_t* rgb = sig::kOwnerRgb[o - 1];
+            const Rgb is = seg(m.f, 0);
+            CHECK(all(m.f, is.r, is.g, is.b));
+            // The colour itself, at what stays lit, or less by the current limit.
+            const int most = is.r > is.g ? (is.r > is.b ? is.r : is.b) : (is.g > is.b ? is.g : is.b);
+            CHECK(most > 150 && most <= 255 * sig::kStillPct / 100 + 1);
+            CHECK(abs(is.r - rgb[0] * most / 255) <= 2 && abs(is.g - rgb[1] * most / 255) <= 2 && abs(is.b - rgb[2] * most / 255) <= 2);
+            m.mark();
+            m.run(20000);
+            CHECK(m.jump == 0);   // still
+            m.status.whose = sig::Owner::None;
+            CHECK(owner(m) == alone);
+            m.run(2000);
+            CHECK(owner(m) == alone);
+        }
+
+    // Another owner: from the one colour into the other, never dark.
+    Sim m;
+    m.status.whose = sig::Owner::Blue;
+    m.run(2000);
+    m.status.whose = sig::Owner::Lime;
+    m.mark();
+    m.run(1500);
+    CHECK(m.low > 0.2 && seg(m.f, 0).g > 150 && !seg(m.f, 0).b);
+
+    // A pass goes over it in its own colour, and then it glows low.
+    const double still = seen(m.f);
+    m.quick = true;
+    m.p.pass(0, m.t);
+    m.run(300);
+    CHECK(seg(m.f, 0).r > 200 && seg(m.f, 0).g < 20);
+    m.run(3000);
+    CHECK(seen(m.f) < 0.7 * still && seg(m.f, 0).g > seg(m.f, 0).r && !dark(m.f));
+    m.run(sig::kFlyingMs);
+    CHECK(fabs(seen(m.f) - still) < 0.01);
+
+    // In a race it is the owner's colour that breathes, and a warning's swell
+    // lies over it, not over the gauge that is hidden.
+    m.p.raceState(1, m.t);
+    m.run(8000);
+    CHECK(owner(m) == Scene::Race && seg(m.f, 0).g > seg(m.f, 0).r && !seg(m.f, 0).b);
+    m.p.raceState(0, m.t);
+    m.run(2000);
+    m.status.whose = sig::Owner::Blue;
+    m.status.charge = sig::Charge::Charging;
+    m.status.offline = true;
+    m.run(2000);
+    int green = 0, blue = 0;
+    for (int i = 0; i < 80; ++i) {
+        m.run(100);
+        const Rgb c = seg(m.f, 0);
+        green += c.g > c.r && c.g > c.b, blue += c.b > c.r && c.b > c.g;
+    }
+    CHECK(!green && blue > 20);
+
+    // Not on battery, nor before the source is known.
+    Sim n;
+    n.status.battery = true;
+    n.status.whose = sig::Owner::Pink;
+    n.run(2000);
+    CHECK(owner(n) == Scene::Dark && dark(n.f));
+}
+
+// No owner's colour is a signal's, nor two of them alike: every pair is
+// a good part of the way from dark to full apart, as seen.
+static void ownersDiffer() {
+    const uint8_t signals[][3] = {{255, 0, 0}, {0, 255, 0}, {255, 120, 0}, {255, 255, 255}, {140, 0, 255}, {0, 200, 255}};
+    const auto apart = [](const uint8_t* a, const uint8_t* b) {
+        double sum = 0;
+        for (int i = 0; i < 3; ++i) sum += (sqrt(a[i] / 255.0) - sqrt(b[i] / 255.0)) * (sqrt(a[i] / 255.0) - sqrt(b[i] / 255.0));
+        return sqrt(sum);
+    };
+    for (int i = 0; i < sig::kOwners; ++i) {
+        for (int j = 0; j < i; ++j) CHECK(apart(sig::kOwnerRgb[i], sig::kOwnerRgb[j]) > 0.35);
+        // Red and green, which say the most, twice as far.
+        for (const auto& s : signals) CHECK(apart(sig::kOwnerRgb[i], s) > (&s < signals + 2 ? 0.6 : 0.3));
+    }
 }
 
 // At a glance: get ready is the whole ring, steady; a failed receiver a
@@ -783,7 +967,7 @@ static void lightsModes() {
     CHECK(all(m.f, 0, 255, 0));
     m.run(2000);
     CHECK(dark(m.f));
-    for (Scene s : {Scene::LowBattery, Scene::RadioFault, Scene::Offline, Scene::BaseLost}) {   // one blink in kBlipEveryMs
+    for (Scene s : {Scene::LowBattery, Scene::RadioFault, Scene::Offline}) {   // one blink in kBlipEveryMs
         set(m, s, true);
         m.run(3000);
         int on = 0;
@@ -792,6 +976,13 @@ static void lightsModes() {
         set(m, s, false);
     }
     m.run(3000);
+    m.status.charge = sig::Charge::None;   // the base station's word is no warning
+    m.status.baseLost = true;
+    for (int i = 0; i < 1000; ++i) {
+        m.run(kSliceMs);
+        CHECK(dark(m.f));
+    }
+    m.status.baseLost = false;
     m.p.raceState(1, m.t), m.run(200);
     CHECK(all(m.f, 0, 255, 0));
     m.run(4000);
@@ -914,6 +1105,11 @@ int main() {
     pairs();
     comesBack();
     warnings();
+    calmWhileCharging();
+    baseGoesAway();
+    overTheGauge();
+    whoseItIs();
+    ownersDiffer();
     reds();
     pairingRow();
     pairingAround();

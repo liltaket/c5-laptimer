@@ -42,9 +42,6 @@ constexpr uint8_t kVersion = 1;
 // A cable in this long without an address is an error: longer than the timer
 // waits before it serves addresses itself on a direct cable.
 constexpr uint32_t kNoAddressMs = (uint32_t)(directdhcp::kNoDhcpUs / 1000) + 5000;
-// A base station polls every 2 s while idle (lora.cpp), faster in a race:
-// silent this long after it was heard, it is lost.
-constexpr uint32_t kBaseLostMs = 10000;
 static_assert(board::kLedCount == sig::kLeds, "signals.h draws for this many LEDs");
 
 // Queue entries: a pass slot (0-7), or one of these.
@@ -70,6 +67,7 @@ volatile bool radioFault = false;
 volatile bool updating = false;
 volatile sig::Lights lights = sig::Lights::All;
 volatile bool showing = false;   // canShow()
+volatile sig::Owner whose = sig::Owner::None;
 sig::Pairing pairing = sig::Pairing::None;       // under lock, with its row
 sig::RowColour pairingRow[sig::kRowColours];
 LabStatus labShown;   // under lock
@@ -226,19 +224,19 @@ bool sun(uint32_t now, float* elevationDeg) {
     return known;
 }
 
-// True if a base station has polled this timer since boot and then has not
-// for kBaseLostMs. Looked at once a second: the LoRa task holds its lock
-// while it serves the radio.
+// The polls are looked up once a second: the LoRa task holds its lock while it
+// serves the radio.
 bool baseLost(uint32_t now) {
-    static uint32_t checkedMs, heardMs, polls;
+    static sig::BaseWatch watch;
+    static uint32_t checkedMs, polls;
     static bool checked;
     if (!checked || now - checkedMs >= 1000) {
         checked = true, checkedMs = now;
         hw::Lora l;
         lora::snapshot(l);
-        if (l.gatePolls != polls) polls = l.gatePolls, heardMs = now;
+        polls = l.gatePolls;
     }
-    return polls && now - heardMs >= kBaseLostMs;
+    return watch.lost(now, polls);
 }
 
 void handle(uint8_t e, uint32_t now) {
@@ -298,7 +296,8 @@ void task(void*) {
             if (linked && !wasLinked) linkedMs = now;
             wasLinked = linked;
             status.radioFault = radioFault;
-            status.baseLost = !online && baseLost(now);
+            const bool lost = baseLost(now);   // asked with the cable in too: it follows the polls
+            status.baseLost = !online && lost;
             hw::Power p;
             power::snapshot(p);
             // PoE means a cable is in: Ethernet that did not start shows there too.
@@ -351,6 +350,7 @@ void task(void*) {
             status.lowBattery = p.low;
             status.turningOff = p.turningOff;
             status.updating = updating;
+            status.whose = whose;
             status.battery = !ext;
             status.charge = chargeShown(p, now - outsideMs < kChargeStartMs);
             status.batPct = p.batPct.known ? (int8_t)p.batPct.value : -1;
@@ -525,6 +525,8 @@ void setPairing(sig::Pairing p, const sig::RowColour (&row)[sig::kRowColours]) {
     portEXIT_CRITICAL(&lock);
     post(kWake);
 }
+
+void setWhose(sig::Owner o) { whose = o; }
 
 void updateTick() {
     static uint32_t lastMs = 0, phaseMs = 0;

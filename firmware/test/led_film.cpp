@@ -71,6 +71,14 @@ struct Stage {
         }
         t += kSliceMs;
     }
+#if !LED_FILM_OLD
+    sig::BaseWatch watch;
+    uint32_t polls = 0;
+    void base(bool here) {   // as leds.cpp looks, and a poll every 2 s
+        if (here && t % 2000 == 0) ++polls;
+        if (t % 100 == 0) status.baseLost = watch.lost(t, polls), touch();
+    }
+#endif
     void touch() { nextMs = t; }   // an event wakes the LED task
 };
 
@@ -148,10 +156,29 @@ const Moment kMoments[] = {
     {"night-charging", 8000, 9000, [](Stage& s, uint32_t ms) {
          AT(-8000) s.charging(62), s.look.maxLevel = sig::kNightLevelPoe;
      }},
-    {"base-lost", 8000, 8000, [](Stage& s, uint32_t ms) {
-         AT(-8000) s.full();
-         AT(1000) s.status.baseLost = true;
+#if !LED_FILM_OLD
+    // The base station was here, and is unplugged.
+    {"base-lost", 90000, 26000, [](Stage& s, uint32_t ms) { s.base((int32_t)ms < -6000); }},
+    {"base-lost-charging", 90000, 26000, [](Stage& s, uint32_t ms) {
+         AT(-90000) s.charging(62);
+         s.base((int32_t)ms < -6000);
      }},
+    // It is in use with another timer, and looks in for a while.
+    {"base-looks-in", 8000, 30000, [](Stage& s, uint32_t ms) {
+         AT(-8000) s.charging(62);
+         s.base(ms >= 1000 && ms < 9000);
+     }},
+    {"no-network-charging", 8000, 13000, [](Stage& s, uint32_t ms) {
+         AT(-8000) s.charging(62), s.status.offline = true;
+     }},
+    // A timer of somebody else comes near, a pass, and it is alone again.
+    {"whose", 8000, 20000, [](Stage& s, uint32_t ms) {
+         AT(-8000) s.charging(62);
+         AT(2000) s.status.whose = sig::Owner::Blue;
+         AT(6000) s.pass(4);
+         AT(14000) s.status.whose = sig::Owner::None;
+     }},
+#endif
     {"not-charging", 8000, 9000, [](Stage& s, uint32_t ms) {
          AT(-8000) s.charging(62);
 #if LED_FILM_OLD

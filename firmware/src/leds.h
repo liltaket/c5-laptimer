@@ -43,6 +43,11 @@ bool canShow();
 // call.
 void setPairing(sig::Pairing p, const sig::RowColour (&row)[sig::kRowColours]);
 
+// Whose timer it is, while one of somebody else is near; None when it is alone
+// again. The caller sees to it that it does not go back and forth. Any task,
+// never blocks.
+void setWhose(sig::Owner o);
+
 // The lab (ledlab.cpp, signals.h): shown at once, from any task. It ends by
 // itself kLabMs after the last lab(), or when the timer reaches kLabHotC.
 constexpr float kLabHotC = 75;   // inside the temperature sensor's range (power.cpp: -10 to 80 C)
