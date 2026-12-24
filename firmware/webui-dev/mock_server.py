@@ -129,6 +129,7 @@ tell apart) or quick (much faster than before):
     curl -X POST 'http://localhost:8081/mock/course?scene=three&case=waiting'
     curl -X POST 'http://localhost:8081/mock/course?deaf=1'   # hears only the lap timer
     curl -X POST 'http://localhost:8081/mock/course?follow=up'   # follows several timers and tells which (/api/timers); down, channel, room or gone: the second one is not heard, and why; none: follows one
+    curl -X POST 'http://localhost:8081/mock/course?room=0'   # as after a start without memory for the course it keeps; 1: there is some again
     curl -X POST 'http://localhost:8081/mock/course?old=1'
 
 Lap times in goggles (/api/goggles, base station only) are in mock_goggles.py, which only keeps
@@ -984,7 +985,7 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 b.state(0)
                 since = int(parse_qs(url.query).get("since", ["0"])[0])
-                self.send(200, json.dumps(b.course.json() if path == "/api/course" else b.course.splits(since)))
+                self.send(200, json.dumps(b.course.json("course" in b.kept.items) if path == "/api/course" else b.course.splits(since)))
         elif path == "/api/timers" and b.gate and b.course.follow:
             with b.lock:
                 self.send(200, json.dumps(b.course.followed(b.pair.timers, b.pair.use)))
@@ -1117,7 +1118,7 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(url.query)
                 code, answer = b.kept.change(q.get("store", [""])[0], self.body, q.get("read", [""])[0])
                 return self.send(code, json.dumps(answer))
-        if path == "/mock/course" and b.gate:   # ?scene=two|three|none; ?case= of the next lap; ?deaf=1|0; ?follow=none|up|down|channel|room|gone; ?old=1|0
+        if path == "/mock/course" and b.gate:   # ?scene=two|three|none; ?case= of the next lap; ?deaf=1|0; ?follow=none|up|down|channel|room|gone; ?room=0|1; ?old=1|0
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
                 c = b.course
@@ -1131,6 +1132,10 @@ class Handler(BaseHTTPRequestHandler):
                         b.pair.scene("many")
                     c.scene(q["scene"], [t["id"] for t in b.pair.timers])
                     b.kept.set("course", c.text())
+                if "room" in q:
+                    c.room = q["room"] == "1"
+                    if not c.room:
+                        c.set([])
             return self.send(200, "course mock set\n", "text/plain")
         if path in ("/api/course", "/api/splits") and b.gate and not b.course.old:
             f = self.form()
