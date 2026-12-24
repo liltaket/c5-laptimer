@@ -404,8 +404,9 @@ static void testJoining() {
     }
 }
 
-// One of a base station's timers is switched off, and the others are served as
-// quickly as if it were not held at all: what they hear of it is no set out of range.
+// One of a base station's timers, not the one in use, is switched off, and the
+// others are served as quickly as if it were not held at all: what they hear of
+// it is no set out of range.
 static void testOneSwitchedOff() {
     constexpr int kTimes = 3;
     for (int timers : {2, 3, 4}) {
@@ -415,7 +416,7 @@ static void testOneSwitchedOff() {
                 seed = 1234 + 77 * (uint32_t)k;
                 Air a(1, timers - 1 + held, 0);
                 CHECK(a.linked(60000));
-                if (held) a.pairs.back()->off = true;
+                if (held) a.pairs.back()->off = true, a.pairs.back()->link.offEvery(base::kBesideGapMs);   // as crew.cpp does
                 a.run(60000);
                 a.round(1000000);
                 a.never();
