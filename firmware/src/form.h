@@ -1,6 +1,6 @@
 // Fields of a form-encoded body or query ("a=1&b=2"), as the page sends them
 // (no escapes): shared by race_json.cpp and the base station's API
-// (basestation/common/base_link.cpp). No ESP-IDF here.
+// (basestation/common/base_api.cpp). No ESP-IDF here.
 #pragma once
 
 #include <stddef.h>
