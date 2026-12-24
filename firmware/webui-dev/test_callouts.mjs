@@ -381,8 +381,14 @@ const TESTS = {
   async "another tab takes over when the one that speaks is closed, or stops answering"() {
     const [a, b, c] = [await open("close"), await open("close"), await open("close")], n = async t => said(await t.heard()).length;
     for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
-    const all = (key, tabs) => Promise.all(tabs.map(t => t.js(`callout({...${lap}, key: "${key}"})`)));
-    await all("one", [a, b, c]); same("all open", [await n(a), await n(b), await n(c)], [0, 0, 1]);
+    const all = async (key, tabs, speaks) => {   // at once: on a busy computer a tab can stand still for longer than the others wait for its answer
+      for (let k = 0; k < 10; k++) {
+        const at = await Promise.all(tabs.map(t => t.js(`(async () => { const at = Date.now(); await callout({...${lap}, key: "${key}${k}"}); return at; })()`))); if (Math.max(...at) - Math.min(...at) < 200) return;
+        await sleep(500); if (speaks) await speaks.tap(); for (const t of tabs) await t.clear();
+      }
+      throw new Error("The tabs were never called at once");
+    };
+    await all("one", [a, b, c], c); same("all open", [await n(a), await n(b), await n(c)], [0, 0, 1]);
     await c.close(); await sleep(600);
     await all("two", [a, b]); same("one closed", await n(a) + await n(b), 1);
     const [dead, left] = await n(a) ? [a, b] : [b, a];
