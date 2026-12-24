@@ -11,7 +11,7 @@
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {execFileSync, spawn} from "node:child_process";
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {createRequire} from "node:module";
 import {deflateSync} from "node:zlib";
@@ -42,7 +42,8 @@ const shortPage = change => {
 const PAGE = shortPage(p => p);
 const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/", "/mock/published/");   // ?published: from the mock, not GitHub
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const profile = mkdtempSync(join(tmpdir(), "callouts-"));
+const profile = mkdtempSync(join(tmpdir(), "callouts-")), end = (sig, p = browser) => { try { return process.kill(-p.pid, sig); } catch { return false; } };   // end: a browser with the processes it started; 0: is any left
+mkdirSync(process.env.TMPDIR = join(profile, "tmp"));   // what the browsers put beside their profile goes with it
 // A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
 // lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back.
 const mocks = [], servers = [], tags = [], lost = [];
@@ -64,23 +65,22 @@ serve();   // 0: for the tests that do not race
 const NOWHERE = join(profile, "none"), SILENT = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
 const browser = SAFARI ? null : FIREFOX ? firefox() : spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
   `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-  "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore", env: SILENT});
+  "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore", env: SILENT, detached: true});
 // With a profile of its own, where a tab behind the others is not slowed down.
 function firefox() {
   const prefs = {"network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": DEBUG, "media.volume_scale": "0.0", "media.autoplay.default": 0, "dom.min_background_timeout_value": 4, "dom.timeout.enable_budget_timer_throttling": false, "layout.throttled_frame_rate": 60,
     "datareporting.policy.dataSubmissionEnabled": false, "browser.shell.checkDefaultBrowser": false, "app.update.enabled": false, "app.normandy.enabled": false};
   writeFileSync(join(profile, "user.js"), Object.entries(prefs).map(x => `user_pref(${x.map(v => JSON.stringify(v)).join()});`).join("\n"));
-  return spawn(process.env.FIREFOX || "firefox", ["--headless", "--no-remote", "--profile", profile, `--remote-debugging-port=${DEBUG + 1}`, "about:blank"], {stdio: "ignore", env: SILENT});
+  return spawn(process.env.FIREFOX || "firefox", ["--headless", "--no-remote", "--profile", profile, `--remote-debugging-port=${DEBUG + 1}`, "about:blank"], {stdio: "ignore", env: SILENT, detached: true});
 }
 // WebKit and Firefox have no names of their own for this computer: they go through a proxy, which knows them.
 const proxy = (SAFARI || FIREFOX) && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
 const webkit = SAFARI && await createRequire(import.meta.url)("playwright").webkit.launch({env: SILENT, proxy: {server: `http://127.0.0.1:${DEBUG}`}});
-async function tidy() {   // a browser writes to its profile, Chrome up to 170 MB, until it has ended
-  mocks.forEach(m => m.kill()); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) { await webkit.close(); return rmSync(profile, {recursive: true, force: true}); }
-  const gone = browser.exitCode ?? browser.signalCode ?? new Promise(r => browser.once("exit", r)); browser.kill(); await gone;
-  rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+async function tidy() {   // every process of a browser writes to its profile, Chrome up to 170 MB, until it has ended
+  mocks.forEach(m => m.kill()); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) await webkit.close(); else { end("SIGTERM"); for (let i = 0; end(0); i++) { if (i === 50) end("SIGKILL"); await sleep(100); } }
+  rmSync(profile, {recursive: true, force: true}); if (existsSync(profile)) throw new Error(`Left behind: ${profile}`);
 }
-process.on("exit", () => { browser?.kill(); mocks.forEach(m => m.kill()); });   // also after a crash
+process.on("exit", () => { if (browser) end("SIGKILL"); mocks.forEach(m => m.kill()); });   // also after a crash
 for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
 process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
 // Update packages as firmware/tools/ota_package.py makes them, but not signed: the mock does not look.
@@ -140,6 +140,7 @@ const LISTEN = `{
   callout = (job, age) => { if (!job.text) CALLED.push(job.name + " " + job.ms); return call(job, age); };
 }`;
 const opened = new AsyncLocalStorage();   // the pages of the test that runs
+const TEST_MS = 5 * 60000;   // a test that has not ended by then has lost an answer: it is named, and the others go on
 // Chrome keeps a finger's events from a tab behind others, for over a minute if need be. A test with a finger has a window for each page.
 async function ownWindow() {
   const {webSocketDebuggerUrl: url} = await fetch(`http://127.0.0.1:${DEBUG}/json/version`).then(r => r.json()), ws = new WebSocket(url); await new Promise(r => ws.onopen = r);
@@ -201,7 +202,7 @@ async function webkitTab(first, finger) {
     size: (width, height) => tab.setViewportSize({width, height}), finger: at => tab.touchscreen.tap(at.x, at.y), close: () => tab.close()};
 }
 async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet"} = {}) {
-  const url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : FIREFOX ? firefoxTab : chromeTab)(SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {js, errors} = tab;
+  const store = opened.getStore(), url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : FIREFOX ? firefoxTab : chromeTab)(SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {errors} = tab, js = code => { store.asked = code; return tab.js(code); };
   await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
   await tab.go(url);
   await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
@@ -380,13 +381,25 @@ const TESTS = {
   async "another tab takes over when the one that speaks is closed, or stops answering"() {
     const [a, b, c] = [await open("close"), await open("close"), await open("close")], n = async t => said(await t.heard()).length;
     for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
-    const all = (key, tabs) => Promise.all(tabs.map(t => t.js(`callout({...${lap}, key: "${key}"})`)));
-    await all("one", [a, b, c]); same("all open", [await n(a), await n(b), await n(c)], [0, 0, 1]);
+    const all = async (key, tabs) => { const at = await Promise.all(tabs.map(t => t.js(`(async () => { const at = Date.now(); await callout({...${lap}, key: "${key}"}); return at; })()`))); return Math.max(...at) - Math.min(...at); };
+    const apart = await all("one", [a, b, c]); same("all open: said once", await n(a) + await n(b) + await n(c), 1); if (apart < 200) same("by the one tapped last", await n(c), 1);   // on a busy computer it can stand still, and another takes over
+    for (const ms of [400, 2000]) {
+      await c.tap(); for (const t of [a, b, c]) await t.clear(); await c.js(`{ window.beeps = 0; audio().createOscillator = () => { beeps++; return AudioContext.prototype.createOscillator.call(ac); }; tone(880, 20); }`); await sleep(50); same("a tone in its turn", await c.js("beeps"), 1);
+      c.js(`{ const t = Date.now(); while (Date.now() - t < ${ms}); }`); c.js("tone(880, 20)"); await all(`still${ms}`, [a, b, c]); same(`it stood still for ${ms} ms: once, by another`, [await n(a) + await n(b), await n(c), await c.js("beeps")], [1, 0, 1]);
+    }
+    await c.tap(); for (const t of [a, b, c]) await t.clear();
     await c.close(); await sleep(600);
     await all("two", [a, b]); same("one closed", await n(a) + await n(b), 1);
     const [dead, left] = await n(a) ? [a, b] : [b, a];
     await dead.js("chan.onmessage = null"); await left.js(`callout({...${lap}, key: "three"})`);
     same("no answer", await n(left), 1);
+  },
+  async "one tab has the word, also when the one that had it stood still"() {
+    const tabs = [await open("word"), await open("word"), await open("word")], c = tabs[2];
+    for (const [k, ms] of [0, 260, 400, 400, 400, 2000].entries()) {
+      await c.js("claimSpeech()"); await until("known to all", async () => (await Promise.all(tabs.map(t => t.js("speaker?.id")))).every((x, _, all) => x && x === all[2]));
+      if (ms) c.js(`{ const t = Date.now(); while (Date.now() - t < ${ms}); }`); same(`${ms} ms`, (await Promise.all(tabs.map(t => t.js(`myTurn("k${k}")`)))).filter(Boolean).length, 1);
+    }
   },
   async "a pass said just before another tab was tapped is not said there"() {
     const a = await open("moved"), b = await open("moved");
@@ -1094,7 +1107,7 @@ const TESTS = {
     await agrees("crash", await kind("crash")); await mock("modes?kind=flat"); await t.js("dayStart = null; modeLogAt = -Infinity; seeDay(); 0"); await until("read again", () => t.js("performance.now() - modeLogAt < 5000 && !modeLogBusy")); const starts = new Set((await log()).map(x => x.boot)); same("one timer's starts", (await t.js("modeLog.items.map(x => x.boot)")).filter(x => !starts.has(x)).length, 0);
     v = await kind("days"); while (v.left) v = await step(-1); while (v.name !== "Today") v = await step(1);
     // What woke it, for a mouse, a finger and the keys.
-    same("what caused it", await t.js(`(() => { const out = {}; for (const s of dayParts().spans) { dayStart = midnight(s.a); drawDay(); const k = dayBox.of.findIndex(x => x.from === s.a); pointDay((dayBox.of[k].a + dayBox.of[k].b) / 2); out[s.why ?? "none"] = $("dsay").firstChild.textContent; } dayStart = null; unpointDay(); drawDay(); return out; })()`), {poe: "PoE", idle: "Resting", signal: "Video", asked: "Turned off", usb: "USB", unplugged: "Unplugged", race: "Race", start: "Turned on", command: "Command", network: "Network"});
+    same("a drone on any channel is as one on a seat's", await t.js("DAY_WHY.drone[0]"), "Video"); same("what caused it", await t.js(`(() => { const out = {}; for (const s of dayParts().spans) { dayStart = midnight(s.a); drawDay(); const k = dayBox.of.findIndex(x => x.from === s.a); pointDay((dayBox.of[k].a + dayBox.of[k].b) / 2); out[s.why ?? "none"] = $("dsay").firstChild.textContent; } dayStart = null; unpointDay(); drawDay(); return out; })()`), {poe: "PoE", idle: "Resting", signal: "Video", asked: "Turned off", usb: "USB", unplugged: "Unplugged", race: "Race", start: "Turned on", command: "Command", network: "Network"});
     await t.js(`$("dplot").focus(); $("dplot").dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true}))`); same("a key points", await t.js(`!$("dcur").hidden && document.querySelectorAll("#dplot .at").length`), 1); await t.js(`drawDay()`); same("and it stays when drawn again", await t.js(`!$("dcur").hidden`), true);
     await t.js(`$("dplot").dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))`); same("and lets go", await t.js(`$("dcur").hidden`), true);
     // Never more than is known.
@@ -1418,7 +1431,7 @@ const TESTS = {
     await set("aside_s=2"); await t.js(`document.querySelector("#mytimers [data-goto=update]").click()`); await until("the update's page", () => t.js(`setPage === "update"`));
     await until("Timer only", () => t.js(`!!document.querySelector("#upbtns [data-act=upget]:enabled, #upbtns [data-act=upstart]:enabled")`)); await t.js(`document.querySelector("#upbtns [data-act=upget], #upbtns [data-act=upstart]").click()`); await until("it is updated", () => t.js("asideUp"), 20000); await until("the claim opens", () => t.js(`!!$("pair")`), 60000); await said("Is this your timer?"); same("the other is in use again", (await pair()).aside, null); await press("blink"); await said("Same on the timer?"); same("no fault", t.errors, []);
     // Nothing is done: it ends by itself.
-    await t.js("closePair()"); await until("over", async () => (await pair()).step === "idle" && t.js("!updating()"), 30000); await set("scene=one&older=1&aside_s=1"); await t.js(`$("toast").textContent = ""`); await press("search"); await press("aside"); await until("said", () => t.js(`/is in use again/.test($("toast").textContent)`)); same("in use", !!(await pair()).id, true); same("no claim now", await t.js(`!!$("pair")`), false);
+    await t.js("closePair()"); await until("over", async () => (await pair()).step === "idle" && t.js("!updating()"), 30000); await set("scene=one&older=1&aside_s=4"); await t.js(`$("toast").textContent = ""`); await press("search"); await press("aside"); await until("said", () => t.js(`/is in use again/.test($("toast").textContent)`)); same("in use", !!(await pair()).id, true); same("no claim now", await t.js(`!!$("pair")`), false);
   },
   async "pairing: an older timer and the dongle updated with one press, and the timer that waited is left alone"() {
     const {t, pair, set, press, said, api} = await tied("asideboth", "one", "find_s=1&older=1", true), its = async () => (await api("/api/ota")).timer; const mine = await its();
@@ -1502,7 +1515,10 @@ const TESTS = {
     await until("three passes", () => t.js(`{ const legs = tileLegs; tileLegs = r => (window.tileOf = r, legs(r)); render(); tileLegs = legs; } tileOf.at.length > 2 && splits.laps.get(passId(tileOf.at.at(-2)))?.end === tileOf.at.at(-1).ms`)); same("a pass whose lap is not read yet changes nothing", await t.js(`(() => {
       const r = tileOf, end = r.at.at(-1), all = splits.laps, ends = splits.ends, id = passId(r.at.at(-2)), known = new Map(all); known.delete(passId(end)); known.set(id, {...all.get(id), end: null}); splits.laps = known; splits.ends = new Map([...known.values()].filter(l => l.end).map(l => [passId({seat: l.seat, ms: l.end}), l]));
       const now = tileLegs(r), before = tileLegs({...r, at: r.at.slice(0, -1)}); splits.laps = all; splits.ends = ends; return now === before && now !== tileLegs(r); })()`), true);
-    const last = await t.js(`passId(flown().get(people()[0].id).findLast(x => x.lap))`); await t.js(`openLap("${last}")`); same("a lap's stretches: tenths, and a speed with its length", await t.js(`[...document.querySelectorAll(".leglist li")].map(e => e.textContent.replace(/\\d+/g, "0"))`), ["Start gate to Tunnel0 ± 0 km/h over 0 m0.0", "Tunnel to Start gate0.0"]); await t.js("closeSheets()");
+    const last = await t.js(`passId(flown().get(people()[0].id).findLast(x => x.lap))`); await until("told of", () => t.js(`splits.ends.has("${last}")`));
+    await t.js(`{ window.had = splits.ends.get("${last}"); splits.ends.delete("${last}"); openLap("${last}"); }`); same("opened before its stretches are told", await t.js(`document.querySelectorAll(".leglist li").length`), 0); same("there as soon as they are", await t.js(`{ splits.ends.set("${last}", had); tickPractice(); document.querySelectorAll(".leglist li").length; }`), 2); same("no finger meant what moved there", await t.js("performance.now() - lapTurnAt < 2000"), true);
+    same("a lap's stretches: tenths, and a speed with its length", await t.js(`[...document.querySelectorAll(".leglist li")].map(e => e.textContent.replace(/\\d+/g, "0"))`), ["Start gate to Tunnel0 ± 0 km/h over 0 m0.0", "Tunnel to Start gate0.0"]); await t.js("closeSheets()");
+    await until("no stretches on their way", () => t.js("!splitsBusy")); same("and a pilot's laps in a race are drawn anew with them", await t.js(`(async () => { const real = renderSheet, was = mode; let n = 0; renderSheet = () => { n++; }; mode = "race"; sheetSeat = 2; splits.next = 0; await syncSplits("another"); mode = was; sheetSeat = null; renderSheet = real; return n > 0; })()`), true);
     // On the TV: a speed that beats another, on a lap that ended just now, and as another number.
     same("a new top speed", await t.js(`(() => { showTv("dark"); topWas = topNow = null; const say = (mps, ago) => { topNow = null; noteTop([{i: 0, fast: true, rows: [{l: {seat: 2, key: people()[0].id, mhz: 5732, end: timerNow() - ago}, top: {mps, mps_err: 1.2}}]}, {i: 1, fast: false, rows: []}]); return topNow?.top.mps ?? null; };
       const all = [say(30, 500), say(35, 500), say(35.05, 500), say(40, 20000), say(45, 500)]; drawTv(); const el = document.querySelector(".tvtopv"), on = [el.classList.contains("on"), el.textContent]; topNow.at -= 7000; drawTv(); all.push(...on, el.classList.contains("on")); topWas = topNow = null; showTv(null); return all; })()`), [null, 35, null, null, 45, true, "AnnaTop speed, Start gate to Tunnel, 60 m162 ± 4 km/h", false]);
@@ -1534,6 +1550,16 @@ const TESTS = {
     await ask("up"); await until("nothing to say", async () => !/heard|channel|room/.test(await said())); await t.js("ties.timers = ties.timers.filter(x => x.id !== course.timers[1].id); 0"); await ask("gone"); await until("taken away", async () => /^Not added \| Tunnel is not added\. Add it above/.test(await said()));
     // An older dongle has no such address, and is not asked again.
     await t.js("followed = null; 0"); await ask("none"); await until("as before", () => t.js("followed === false")); await set("course?deaf=1"); await t.js("course.rev = 0; splitTag = null; 0"); await until("not heard", async () => /^Not heard/.test(await said())); same("no fault on the way", t.errors, []);
+  },
+  async "splits: a dongle without memory for its course says so, tries again, and lets go of it"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}), way = () => fetch(`${at}/api/course`).then(r => r.json()); await until("the mock", () => set("air?empty=1").catch(() => null)); await set("course?scene=two");
+    const t = await open("noroom", {mock: i, path: "?quiet"}), text = id => t.js(`$("${id}").textContent`), press = a => t.js(`document.querySelector('#s-course [data-course="${a}"]').click()`), names = async () => (await way()).timers.map(x => x.name), none = "SplitsBetaNot enough memory for your course. Settings"; await until("the course", () => t.js("onCourse() && !!kept?.course"));
+    await set("course?room=0"); await until("said where the splits were, with the page open all the time", async () => await text("splits") === none); await t.js("location.reload()"); await sleep(500); await until("and to who opens it now", async () => await text("splits") === none);
+    await t.js(`document.querySelector("#splits a").click()`); await until("the way there", () => t.js(`view === "settings" && document.querySelector("#s-course")?.getClientRects().length > 0`)); const card = () => t.js(`[...document.querySelectorAll("#s-course b, #s-course button")].map(x => x.textContent)`), said = ["Not enough memory for your course", "Try again", "Remove course"]; same("said once, and no new course over it", await card(), said);
+    await press("again"); await until("why not", async () => /^Not enough memory for a course now/.test(await text("toast"))); await until("read back", () => t.js("!courseOut")); same("still there", await card(), said);
+    await set("course?room=1"); await press("again"); await until("as it was", () => t.js("onCourse()")); same("with its names", await names(), ["Start", "Tunnel"]); same("nothing more to say", (await card()).includes(said[0]), false);
+    await set("course?room=0"); await until("again", async () => (await card())[0] === said[0]); await press("none"); await until("let go of", () => t.js("!courseOut && !kept.course")); same("a new one can be set up", await card(), ["Set up a course"]);
+    await set("course?room=1"); await t.js(`document.querySelector("#toast button").click()`); await until("Undo", () => t.js("onCourse()")); same("the same one", await names(), ["Start", "Tunnel"]); same("no fault on the way", t.errors, []);
   },
   async "splits: what cannot be told is said, and a record needs company"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); await set("course?scene=three&deaf=1"); const t = await open("deaf", {mock: i}), text = () => t.js(`$("splits").textContent`);
@@ -1858,17 +1884,21 @@ const TESTS = {
     await t.js(`{ sit(addPerson("Anna").id, 0); addPerson("Bo"); addPerson("Cia"); 0 }`); await hear([5658, 60000], [5732, 5000]); same("still heard", (await asked(2)).includes("Anna"), false);
     await hear([5658, 60000, 9], [5732, 5000]); same("changed channel?", (await asked(2)).split(",")[0], "Anna"); same("only asked", await t.js("nameOf(prefs.seated[0])"), "Anna");
   },
-  async "people: a timer that rests hears nobody, which is said, and can be woken"() {
+  async "people: a timer that rests is not nobody in the air: it is said, and can be woken"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}/mock/`, set = q => fetch(at + q, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); const t = await open("rests", {mock: i, path: "?mode=practice&quiet"}), says = () => t.js(`document.querySelector("#pbody .empty")?.textContent`);
-    await until("nobody", async () => await says() === "Nobody in the airTurn a drone on and it shows up here."); await set("rest?on=1"); await until("it rests", async () => await says() === "The timer restsIt hears nobody until it is awake. Wake it");
+    await until("nobody", async () => await says() === "Nobody in the airTurn a drone on and it shows up here."); await set("rest?on=1"); await until("it rests", async () => await says() === "The timer restsA drone that is turned on wakes it. Wake it now");
     await t.js(`document.querySelector("[data-act=wake]").click()`); same("it is on its way", await t.js(`document.querySelector("[data-act=wake]")?.textContent ?? "Waking"`), "Waking"); await until("awake", async () => /^Nobody/.test(await says())); same("it listens", await t.js("listens() && !resting()"), true);
+  },
+  async "people: who the timer still lists as heard gets a channel, however long ago that was by the clock"() {
+    const t = await people("longago", "?mode=practice&quiet"), on = () => t.js("st.slots.some(s => s.on && s.mhz === 5880)"); same("no seat on it", await on(), false);
+    await t.js(`{ st.air.heard = [{mhz: 5880, db: 30, ago: 200, since: Math.round(timerNow()) - 400000, also: []}]; listenAt = -Infinity; listen(); }`); await until("a seat", async () => { await t.js(`api("/api/state?since=0").then(s => { st = {...st, slots: s.slots}; return 1; })`); return on(); });
   },
   async "people: what a strong drone sets off beside its own channel has no splits, no top speed, and is not said"() {
     const t = await people("ghost", "?mode=practice&quiet"); await t.js(`{ const now = Math.round(timerNow()); st.air.heard = [{mhz: 5658, db: 60, ago: 0, since: now - 60000, also: []}]; 0 }`); await t.fly(0, [50000, 40000, 30000, 3000]); await t.fly(1, [49500, 40400, 29800, 2700]);
     await t.js(`{ course = {rev: 1, timers: [{id: "a", name: "Start", m: 60, heard: 1}, {id: "b", name: "Tunnel", heard: 1}]}; for (const x of passes) splits.laps.set(passId(x), {seat: x.seat, start: x.ms, end: x.ms + 10000, legs: [{ms: 2000, sure: true, mps: 30 + x.seat, mps_sure: true, mps_board: true}, {ms: 8000, sure: true}]}); 0 }`);
     same("only the laps of the drone itself", await t.js("splitLaps().map(l => l.seat).join()"), "0,0,0,0"); await t.js("prefs.session.stops = (at => [at + 2000, at + 4000])(passes[1].ms); 0"); same("nor a lap over a pause", await t.js("splitLaps().length"), 3); await t.js("prefs.session.stops = []; 0"); await t.clear();
     await t.js("prefs.callouts.on = true; announceSpeeds([...splits.laps.values()].slice(-1)); 0"); await sleep(600); same("not said", (await t.heard()).join(), "");
-    await t.js("announceSpeeds([...splits.laps.values()].filter(l => !l.seat).slice(-1)); 0"); await until("the drone's own is", async () => /speed 108/.test((await t.heard()).join()));
+    await t.js("announceSpeeds([...splits.laps.values()].filter(l => !l.seat).slice(-1).map(l => ({...l, start: Math.round(timerNow()) - 3000}))); 0"); await until("the drone's own is", async () => /speed 108/.test((await t.heard()).join()));
   },
   async "people: a heat that is set up is changed only on the Race page"() {
     const t = await people("setup", "?mode=race&quiet"), heats = () => t.js("prefs.heats.map(h => Object.entries(h).map(([s, id]) => `${nameOf(id)}@${+s + 1}`).join(' '))");
@@ -2030,6 +2060,36 @@ const TESTS = {
     const next = async () => [await a.js("prefs.heatNext"), await b.js("prefs.heatNext")].join(); await a.js("startRace(false)"); await until("Bo's is next", async () => await next() === "1,1"); await a.js("stopRace()"); await until("Anna's again", async () => await next() === "0,0"); await sleep(1500); same("and it stays so", await next(), "0,0");
     same("no round is kept", /^round/m.test(await fetch(`http://127.0.0.1:${MOCK + mock}/api/kept`).then(r => r.text())), false);
   },
+  async "kept: a round of the timer's start before does not take the place of the one started now"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, a = await open("kept-23", {mock, path: "?mode=race&quiet"}); await until("read", () => a.js("!!kept"));
+    await a.js(HEATS(["Anna", "Bo", "Cia"], [0])); await a.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=2&delay_max=2&auto=0")`); await until("the format", () => a.js("st.race.format.delay_min === 2 && !keptBusy")); await sleep(500);
+    // Another page writes the old round just before this one writes its own.
+    await a.js(`{ const f = fetch, key = "round/" + (session().session ?? 0) + ".1"; window.fetch = async (u, o) => { if (/api.kept/.test(u) && o?.body?.includes(key)) { window.fetch = f; await f("/api/kept?store=" + kept.store, {method: "POST", headers: {"Content-Type": "text/plain"}, body: key + "\\t" + JSON.stringify({b: boot() - 1, t: 5000, h: 2, s: {0: pilotNamed("Cia").id}})}); } return f(u, o); }; planRound = () => {}; startRace(false); }`);   // as when somebody else pressed Start
+    await until("it runs", () => a.js("session().state === 'running'"), 20000); await sleep(1500);
+    const text = await fetch(`${at}/api/kept`).then(r => r.text()), round = JSON.parse(/^round\S+\t\d+\t(.*)$/m.exec(text)[1]); same("the round of now, and the next heat", [round.b === await a.js("boot()"), round.s[0] === await a.js(`pilotNamed("Anna").id`), await a.js("prefs.heatNext"), await a.js("nameOf(lineupOf(session().rounds.at(-1))?.s[0]?.id)")], [true, true, 1, "Anna"]); await a.js("stopRace()");
+  },
+  async "kept: a dongle that cannot hand out its list is told of, and until then nobody is put on another channel"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}), t = await open("kept-24", {mock, path: "?mode=practice&quiet"}); await set("air?empty=1"); await until("read", () => t.js("!!kept && online()")); await t.js(`addPerson("Ann")`); await until("sent", () => t.js("!keptBusy && !!Object.keys(kept.as).length"));
+    const says = () => t.js(`alerts().filter(x => x.id === "list").map(x => x.title).join()`), list = async () => (await (await fetch(`${at}/api/kept`)).text()).split("\n")[0], {store} = JSON.parse(await list()); same("nothing to tell", await says(), "");
+    await t.js(`{ window.asks = 0; const f = fetch; window.fetch = (u, o) => { if (/api.kept/.test(u) && !o?.method) asks++; if (/api.cmd/.test(u)) sent.push(o.body); return f(u, o); }; window.sent = []; }`); await set("kept?fail=1"); await fetch(`${at}/api/kept?store=${store}`, {method: "POST", body: `p/zed\t{"name":"Zed"}`}); await until("it knows", () => t.js("!listRead()")); await t.js("sent.length = 0"); await set("air?fly=5917");
+    await until("told", async () => await says() === "The pilots cannot be read from the dongle", 15000); await until("the drone is heard", () => t.js("st.air.heard.length > 0")); await sleep(6000); const asks = await t.js("asks"); if (asks > 8) throw new Error(`asked ${asks} times`);
+    same("no channel is touched", await t.js("sent"), []); await set("kept?fail=0"); await until("read", () => t.js(`!!pilotNamed("Zed")`), 12000); same("over", await says(), ""); await until("a channel for the drone", () => t.js("slotsNow().some(s => s.on && s.mhz === 5917)"), 15000);
+  },
+  async "kept: a list that comes damaged is told of, and the goggles hear nothing of who flies before a list is read"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, post = (q, body) => fetch(`${at}/${q}`, {method: "POST", body}); await until("the mock", () => post("mock/air?empty=1").catch(() => null)); const t = await open("kept-25", {mock, path: "?mode=practice&quiet"}); await until("read", () => t.js("!!kept && online() && !!gog"));
+    const ann = await t.js(`{ sit(addPerson("Ann").id, 7); savePrefs(); pilotNamed("Ann").id; }`); await post("api/goggles", `pilot=${ann}&uid=1,2,3,4,5,6`); await t.js("askGog()"); await until("they know her channel", () => t.js(`gog?.seats[7] === "${ann}" && !gogBusy && !keptBusy`), 15000);
+    await t.js(`{ const f = fetch; window.told = []; window.fetch = (u, o) => { if (/api.goggles/.test(u) && o?.body) told.push(o.body); return f(u, o); }; }`); await post("mock/kept?fail=damaged"); await post(`api/kept?store=${await t.js("kept.store")}`, `p/zed\t{"name":"Zed"}`); await until("it knows", () => t.js("!listRead()"));
+    await t.js("{ told.length = 0; gog.seats = Array(8).fill('zed'); }"); await until("told", () => t.js(`alerts().some(x => x.id === "list")`), 15000); await sleep(2000); same("nothing to the goggles", await t.js("told"), []);
+    await post("mock/kept?fail=0"); await until("read", () => t.js(`!!pilotNamed("Zed")`), 12000); await until("now they hear", () => t.js("told.some(x => /seats=/.test(x))"), 8000); same("no warning any more", await t.js(`alerts().some(x => x.id === "list")`), false);
+  },
+  async "heats on a timer from before the race sessions: Start gives the round its pilots"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`; await until("the mock", () => fetch(`${at}/mock/race?old=1`, {method: "POST"})); const t = await open("oldrace", {mock, path: "?mode=race&quiet"}); await until("an old one", () => t.js("!!kept && online() && session().local === true"));
+    await t.js(HEATS(["Anna", "Bo"], [0])); await sleep(500); await t.js("startRace(false)"); await until("its pilot", async () => await t.js("nameOf(lineupOf(session().rounds.at(-1))?.s[0]?.id)") === "Anna", 15000); same("no fault, and the next heat", [await t.js(`alerts().some(x => x.id === "fault")`), await t.js("prefs.heatNext")], [false, 1]); await t.js("stopRace()");
+  },
+  async "a timer that does not wake is told of, and can be woken again"() {
+    const mock = serve("--gate"), set = q => fetch(`http://127.0.0.1:${MOCK + mock}/mock/${q}`, {method: "POST"}), say = () => t.js(`document.querySelector("[data-act=wake]")?.textContent`); await until("the mock", () => set("air?empty=1").catch(() => null)); const t = await open("wake", {mock, path: "?mode=practice&quiet"}); await until("listens", () => t.js("listens()")); await set("rest?on=1"); await until("rests", async () => await say() === "Wake it now", 15000);
+    await t.js(`{ const real = command; command = b => { command = real; return Promise.resolve({}); }; document.querySelector("[data-act=wake]").click(); }`); same("on its way", await say(), "Waking"); await until("again", async () => await say() === "Wake it now", 15000); same("told", await t.js(`$("toast").textContent`), "The timer did not wake. Try again.");
+  },
   async "kept: a name given after the round comes to the other page's round too"() {
     const mock = serve("--gate"), path = "?mode=race&quiet", a = await open("kept-15a", {mock, path}), b = await open("kept-15b", {mock, path}); await Promise.all([a, b].map(t => until("read", () => t.js("!!kept && !!st.race"))));
     const round = await a.js(`({start: Math.round(timerNow()) - 60000, f: false, h: null, l: null, ran: true, end: Math.round(timerNow()) - 30000, s: {6: {id: "", name: "R7", mhz: 5880}}})`); for (const t of [a, b]) await t.js(`{ lineups[sessKey()] = {at: Date.now(), r: {1: ${JSON.stringify(round)}}}; saveLineups(); }`); await sleep(1500);
@@ -2101,8 +2161,10 @@ try {
   for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1])}), async () => {
       const [name, test] = next;
-      try { await test(); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
-      await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close(); if (opened.getStore().user) await fox.send("browser.removeUserContext", await opened.getStore().user);
+      let late; const limit = new Promise((_, no) => { late = setTimeout(() => no(Error(`No end after ${TEST_MS / 60000} minutes. Asked last: ${opened.getStore().asked}`)), TEST_MS); });
+      try { await Promise.race([test(), limit]); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
+      clearTimeout(late);
+      await Promise.race([sleep(10000), (async () => { await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close(); if (opened.getStore().user) await fox.send("browser.removeUserContext", await opened.getStore().user); })()]);
     });
   }));
 } finally {

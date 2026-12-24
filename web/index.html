@@ -1332,6 +1332,7 @@ let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key
 let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptRest = 0, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptRest: performance.now() until which that waits; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
 // Whether the list here is the one the dongle has now, or there is none. Nothing that the page does by itself is worked out
 // before: a phone that was away for hours would judge its old copy, and send what came of it as a change.
+let listFails = 0, listAgain = -Infinity;   // since it was last read, and when it is asked for again
 const listRead = () => keptTag == null || kept?.tag === keptTag && Date.now() - keptAt < 5000;
 let tooLong = "";   // what the dongle has no room for in one item, told once
 function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too long to go there
@@ -1388,18 +1389,20 @@ async function syncKept(tag, at) {   // at: when that was asked, for a phone can
   if (keptBusy) return void (keptAgain = true);
   if (keptTag == null || !st?.slots || !prefs.heats || prefs.names || prefs.seatProfiles) return;   // no dongle's list, or prefs is not ready
   if (tag !== undefined && kept?.tag === tag && (!keptLate || performance.now() < keptRest)) return;
+  if (kept?.tag !== keptTag && performance.now() < listAgain) return void (keptLate = true);
   keptBusy = true;
-  try { do { keptAgain = false; if (kept?.tag !== keptTag) await readKept(); await sendKept(); } while (keptAgain && keptTag != null); }
+  try { do { keptAgain = false; if (kept?.tag !== keptTag) { listAgain = performance.now() + Math.min(5000, 500 * 2 ** listFails++); await readKept(); } await sendKept(); } while (keptAgain && keptTag != null); }
   catch (e) { console.warn(e); keptLate = true; }   // again with the next answer
   keptBusy = false;
 }
 async function readKept() {
   const r = await fetch("/api/kept", {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}); if (!r.ok) throw new Error(`The dongle's list: HTTP ${r.status}`);
-  const [head, ...lines] = (await r.text()).split("\n"), G = {...JSON.parse(head), items: {}};
+  const [head, ...lines] = (await r.text()).split("\n"); const G = {...JSON.parse(head), items: {}};
   for (const l of lines) { const [k, rev, v] = l.split("\t"); if (v !== undefined && isMine(k)) G.items[k] = [+rev, v]; else if (k === "course") G.course = v; }
   const seats = {}; for (const [k, [rev, v]] of Object.entries(G.items)) if (k.startsWith("seat/")) { const o = seats[v]; if (o && G.items[o][0] > rev) delete G.items[k]; else { if (o) delete G.items[o]; seats[v] = k; } }   // two pages put one pilot on two channels at once: the last one
-  meetKept(G); keptTag = G.tag;
+  meetKept(G); keptTag = G.tag; listFails = 0; listAgain = -Infinity;
 }
+const ofNow = round => round.includes(`"b":${boot()},`);   // a round as it is kept: of this start of the timer
 function meetKept(G) {
   const copies = keepJson(KEPT_COPY, {}), had = copies[G.store], theirs = Object.keys(G.items).length, ours = kept?.store === G.store ? kept : had; let mine, was = {};
   if (prefs.store === G.store && ours) { was = ours; mine = itemsNow(ours.as); }
@@ -1413,8 +1416,8 @@ function meetKept(G) {
     const now = G.items[k], lost = again && was.rev > G.from && !(now?.[0] > G.from) && (items[k] ? items[k][0] > G.from : !!now);   // written, or deleted, after what the dongle saved before it lost its power
     if (mine[k] !== as[k] || lost) { changed.add(k); if (mine[k] !== undefined) next[k] = mine[k]; } else if (now) next[k] = now[1];
   }
-  // A round that somebody else wrote first, while this page worked it out from an older "next": theirs, unless it was started here.
-  for (const k of changed) if (k.startsWith("round/") && as[k] === undefined && G.items[k] && !(k === `round/${session().session ?? 0}.${k.split(".")[1]}` && askedFor(+k.split(".")[1]))) for (const x of [k, "next"]) { changed.delete(x); if (G.items[x]) next[x] = G.items[x][1]; else delete next[x]; }
+  // A round that somebody else wrote first, while this page worked it out from an older "next": theirs, unless it was started here, or theirs is from before the timer's start.
+  for (const k of changed) if (k.startsWith("round/") && as[k] === undefined && G.items[k] && ofNow(G.items[k][1]) && !(k === `round/${session().session ?? 0}.${k.split(".")[1]}` && askedFor(+k.split(".")[1]))) for (const x of [k, "next"]) { changed.delete(x); if (G.items[x]) next[x] = G.items[x][1]; else delete next[x]; }
   const flew = next.flew && flewBoth(next.flew); if (flew !== next.flew) { next.flew = flew; changed.add("flew"); }
   const shown = ![undefined, G.store].includes(prefs.store) || JSON.stringify(mine) !== JSON.stringify(next);
   prefs.store = G.store; if (shown) takeItems(next);
@@ -1474,7 +1477,7 @@ async function sendKept() {
 }
 // Room on a full dongle: rounds from before the timer's start, the oldest rounds, then deleted pilots without a lap here.
 function keptTrim(now) {
-  const past = Object.entries(kept.items).filter(([k, [, v]]) => k.startsWith("round/") && !(k in now) && !(k in kept.as) && !v.includes(`"b":${boot()},`));
+  const past = Object.entries(kept.items).filter(([k, [, v]]) => k.startsWith("round/") && !(k in now) && !(k in kept.as) && !ofNow(v));
   if (past.length) { for (const [k, [, v]] of past) kept.as[k] = v; return true; }
   const rounds = Object.keys(now).filter(k => k.startsWith("round/")).length; if (rounds) { keptRounds = rounds >> 1; return true; }
   const n = prefs.profiles.length; prefs.profiles = prefs.profiles.filter(p => !p.gone || flown().has(p.id)); return prefs.profiles.length < n;
@@ -1796,6 +1799,7 @@ const peopleFor = seat => { const mhz = slotsNow()[seat]?.mhz; return people().s
 // that the laps count before anybody has said who it is. An older timer has no st.air: every channel that is on is shown then.
 const AIR_MS = 90000, emptied = {};   // emptied: {seat: the timer's ms when somebody said that nobody flies there}
 const sameAir = (h, mhz) => Math.abs(h.mhz - mhz) <= 10 || !!h.also?.includes(mhz);   // a seat has its frequency by hand, also between the channels
+const WAKE_MS = 10000;   // a timer that rests hears the dongle every other second
 const listens = () => !!st?.air?.on, airOf = i => st?.air?.heard?.find(h => sameAir(h, slotsNow()[i].mhz));
 const lastPass = i => passes.findLast(x => x.seat === i && x.boot === boot() && x.ms >= sessionFrom());
 const isHere = i => !!airOf(i) || timerNow() - (lastPass(i)?.ms ?? -Infinity) < AIR_MS;
@@ -2007,7 +2011,7 @@ function gogSeats() {
   });
 }
 async function syncGog() {   // on every answer; sends only what differs
-  if (gogBusy || performance.now() < gogWait || !gog || !st?.slots || reading || behind || !online() || ties?.aside) return;
+  if (gogBusy || performance.now() < gogWait || !gog || !st?.slots || reading || behind || !online() || ties?.aside || !listRead()) return;
   const mine = gogMine(); if (!mine.length) return gogDo.clear();
   const seats = gogSeats(), now = {}, todo = [...gogDo];
   if (seats.some((id, i) => id !== "*" && (id || null) !== gog.seats[i])) now.seats = seats.join();
@@ -2101,10 +2105,11 @@ function listen() {
   if (view !== "timing" || !a || !st.slots || !online() || racing() || S.reading || ties?.aside || tieBusy() || resting() || st.timer?.laprf?.client) return;
   const wait = seatWay || performance.now() - listenAt < 5000;
   if (!a.on) { if (!wait) { listenAt = performance.now(); command("cmd=listen&on=1").catch(() => {}); } return; }
+  if (!listRead()) return;   // whoever sits there may not be the one in this page's old copy
   if (mode === "race" || prefs.raced && !S.local && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
   const slots = slotsNow(), taken = new Set(slots.flatMap((s, i) => prefs.seated[i] || s.on && heardNow(i) ? [i] : [])), jobs = [];
-  for (const h of a.heard) {
-    if (h.ago * 1000 > AIR_MS || slots.some(s => s.on && sameAir(h, s.mhz))) continue;
+  for (const h of a.heard) {   // as long as it is on the list: that counts the time the timer listened, and h.ago also a round
+    if (slots.some(s => s.on && sameAir(h, s.mhz))) continue;
     const own = people().map(p => p.mhz).find(x => sameAir(h, x)) || h.mhz, all = slots.map((_, i) => i);   // of channels that sound the same, one somebody has flown on
     const i = all.find(i => slots[i].mhz === own) ?? all.filter(i => !taken.has(i)).sort((x, y) => slots[x].on - slots[y].on || y - x)[0];
     if (i == null) noSeat.push(h.mhz); else { taken.add(i); jobs.push({i, on: true, mhz: own}); }
@@ -2261,7 +2266,7 @@ function planRound(final) {
   saveLineups();
 }
 // What a tab of this browser asked for as round n, until the timer tells of the round itself.
-function askedFor(n) { const a = lineups[sessKey(st.race)]?.plan; return a?.n === n && Date.now() - a.at < 60000 ? a : null; }
+function askedFor(n) { const a = lineups[sessKey(st.race || {})]?.plan; return a?.n === n && Date.now() - a.at < 60000 ? a : null; }
 // Another tab of this browser changed the pilots or saw a round.
 addEventListener("storage", e => {
   if (e.key === ARCHIVE && st) { recalled = older.is = ""; recall(); }
@@ -2358,10 +2363,11 @@ let ac;
 function unlockAudio() {
   try { if (audio().state !== "running") ac.resume().catch(() => {}); } catch (e) {}
 }
-function tone(f, ms, vol = .08, delayMs = 0) {
+async function tone(f, ms, vol = .08, delayMs = 0) {
   if (elsewhere()) return;   // another tab makes the sound
   try {
-    unlockAudio();
+    unlockAudio();   // now, while a tap still counts
+    if (chan) await caughtUp(); if (elsewhere()) return;
     const t0 = ac.currentTime + delayMs / 1000, end = t0 + ms / 1000;
     const o = ac.createOscillator(), g = ac.createGain();
     o.frequency.value = f;
@@ -3472,7 +3478,7 @@ function tickPractice(fresh) {
   morph($("p-off"), st?.slots ? offSay() : "");
   morph($("p-wait"), st?.slots ? findSay() : "");
   const msg = !st?.slots ? noChannelsYet()
-    : !v.rows.length ? listens() && resting() ? `<b class="em">The timer rests</b>It hears nobody until it is awake. <button class="lnk" data-act="wake">Wake it</button>`
+    : !v.rows.length ? listens() && resting() ? `<b class="em">The timer rests</b>A drone that is turned on wakes it. <button class="lnk" data-act="wake">Wake it now</button>`
     : listens() ? `<b class="em">Nobody in the air</b>Turn a drone on and it shows up here.` : noChannels() : "";
   $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card
   if (msg) { if (box.dataset.msg !== msg) { box.innerHTML = `<p class="empty">${msg}</p>`; box.dataset.msg = msg; delete box.dataset.lay; pEls.clear(); } return; }
@@ -3514,7 +3520,8 @@ function showSheet(who, title, html) {
 function drawLap(v) {
   const box = $("psheet"), r = lapOpen && v.rows.find(r => r.at.some(x => x.lap && passId(x) === lapOpen)); if (!box) return;
   if (!r) return closeSheet();   // or taken out in another tab
-  const i = r.at.findIndex(x => passId(x) === lapOpen), flying = i === r.at.length - 1 && stoppedAt() == null && r.cur != null && r.cur + r.at[i].lap <= prefs.maxLap, is = [r.at.map(passId), lapOpen, flying].join(); if (box.firstElementChild && box.dataset.is === is) return;
+  const i = r.at.findIndex(x => passId(x) === lapOpen), flying = i === r.at.length - 1 && stoppedAt() == null && r.cur != null && r.cur + r.at[i].lap <= prefs.maxLap, is = [r.at.map(passId), lapOpen, flying, legList(splitOf(r.p.seat, r.at[i].ms))].join(); if (box.firstElementChild && box.dataset.is === is) return;
+  if (box.firstElementChild) lapTurnAt = performance.now();   // the choices may have moved from under a finger
   box.dataset.is = is; showSheet(r.p.key, `${esc(r.p.name)}'s lap`, lapChoice(r, i, flying));
 }
 function closeSheet() {
@@ -3812,6 +3819,7 @@ function alerts() {
       else if (timerOff()) add("isoff", "warn", "The timer is turned off", "Plug in power to turn it on.");
       else add("link", "bad", "The timer is not heard", "Check that it is on, or move closer.");
     }
+    if (listFails > 2) add("list", "warn", "The pilots cannot be read from the dongle", "Names and channels wait for it. Unplug the dongle and plug it in again.", {float: true});
     const ago = performance.now() - restartAt;
     if (ago < RESTART_SAY_MS) add("restarted", "warn", "The timer restarted", earlier().length ? `The laps are in <button class="lnk" data-act="earlier">Earlier sessions</button>` : "", {float: ago < 60000, now: true});
     if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}, or it misses laps.`);
@@ -4231,6 +4239,9 @@ if (chan) {
   addEventListener("pageshow", () => settleSpeech());
   document.addEventListener("visibilitychange", () => { if (!document.hidden) settleSpeech(); });
 }
+// A tab that stood still for longer than ANSWER_MS wakes up as the one that speaks, though another has taken over and said it.
+// That waits to be read: one turn of the loop lets it in, and costs far less than a millisecond. Not a timer, which a hidden tab gets once a second.
+const caughtUp = () => new Promise(resolve => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); resolve(); }; c.port2.postMessage(0); });
 // Ask who speaks; when nobody answers, this tab does.
 function settleSpeech() {
   return settling ??= (async () => {
@@ -4244,6 +4255,7 @@ function settleSpeech() {
 // True when this tab says the callout; the others are told, so that none says it after taking over.
 async function myTurn(key) {
   if (!chan) return true;
+  if (speaker?.id === TAB) await caughtUp();
   if (speaker?.id !== TAB) await settleSpeech();
   if (elsewhere() || performance.now() - saidElsewhere.get(key) < SAID_MS) return false;
   chan.postMessage({said: key}); return true;
@@ -4883,6 +4895,7 @@ function segKnob(id, sel) {
 const DAY_MODES = {awake: "Awake", rest: "Resting", deep_sleep: "Deep sleep", cable: "On cable", off: "Off"};
 const DAY_WHY = {signal: ["Video", `<path d="M12 21v-9M8.500 8.500a5 5 0 0 1 7 0M5.500 5.500a9.200 9.200 0 0 1 13 0"/><circle cx="12" cy="12" r="1.200" fill="currentColor"/>`], race: ["Race", `<path d="M6 21V4h12l-3 4 3 4H6"/>`], command: ["Command", `<path d="m5 4 14 7-6 2-2 6z"/>`],
   start: ["Turned on"], network: ["Network"], setting: ["Settings"], unplugged: ["Unplugged"], poe: ["PoE"], usb: ["USB"], asked: ["Turned off"], flat: ["Battery empty"]};
+DAY_WHY.drone = DAY_WHY.signal;   // the same, on a channel without a seat
 const DAY_AGAIN = 60000;
 let modeLog = {items: [], more: false, state: ""}, modeLogAt = -Infinity, modeLogBusy = false, dayStart = null, dayBox = null, dayAt = null;   // state: "" not read yet, "ok", "none" there is no log here, "broken"; dayStart: null follows the newest
 const midnight = (ms, days = 0) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime(); };
@@ -5973,6 +5986,7 @@ let course = null, courseBusy = false, courseOut = 0, courseTurn = 0;   // cours
 const noSplits = () => ({next: 0, laps: new Map(), ends: new Map()});   // laps by seat:start, ends the same by seat:end
 let splits = noSplits(), splitTag = null, splitsBusy = false, outTold = "", stretchBest = [];   // outTold: the passes taken out here, as the dongle knows them
 const onCourse = () => course?.timers?.length > 1;
+const noRoom = () => !!course?.no_room && !!kept?.course;   // the dongle holds a course (/api/kept), and had no memory for it when it started
 const placeName = (t, i) => t.name || (tieOf(t.id) ? tieName(tieOf(t.id)) : i ? "Another timer" : "The timer");
 const placeAt = i => { const T = course.timers; i %= T.length; return placeName(T[i], i); };   // the last stretch ends where the first begins
 async function askCourse() {
@@ -6008,7 +6022,10 @@ async function syncSplits(tag) {
   if (direct() || splitsBusy || !st?.timer) return;
   askFollowed();
   const out = () => Object.keys(takenOut()).slice(-40).join();
-  if (tag == null) { if (course) course.timers = []; if (splits.run != null) splits = noSplits(); splitTag = null; return drawSplits(); }
+  if (tag == null) {   // no course is followed: gone, or the dongle keeps one it had no memory for
+    const was = onCourse(); if (was) course = null; if (was || course === null && kept?.course) askCourse(); else if (course?.no_room) drawCourse();
+    if (splits.run != null) splits = noSplits(); splitTag = null; return drawSplits();
+  }
   if (tag === splitTag && out() === outTold) return drawSplits();
   splitsBusy = true;
   try {
@@ -6021,7 +6038,7 @@ async function syncSplits(tag) {
         splits.laps.delete(at); if (!l.gone) { splits.laps.set(at, l); if (l.end) splits.ends.set(end(l), l); }
       }
       while (splits.laps.size > PASSES_MAX) { const [at, l] = splits.laps.entries().next().value; splits.laps.delete(at); splits.ends.delete(passId({seat: l.seat, ms: l.end})); }   // no longer than the passes
-      announceSpeeds(a.laps);
+      announceSpeeds(a.laps); if (a.laps.length && mode === "race" && sheetSeat != null) renderSheet();   // Practice draws an open lap by itself
       splits.next = a.next; more = a.more;
     }
     if (out() !== outTold) { const now = out(); await api("/api/splits", `boot=${boot()}&out=${now}`, AbortSignal.timeout(LOST_MS)); outTold = now; }
@@ -6064,7 +6081,7 @@ const topSpeed = legs => { const v = legs.filter(g => g.mps_board).sort((a, b) =
 const noSpeed = g => !g ? "" : g.mps_err === null ? `For speeds, set the timers to <a href="#settings" data-sec="detect">Auto</a>` : !g.mps_board && g.sure ? "Too short for a speed board" : "";
 function drawSplits() {
   const el = $("splits"); if (!el || view !== "timing") return;
-  if (!onCourse() || splits.run == null) { stretchBest = []; topWas = null; return morph(el, ""); }
+  if (!onCourse() || splits.run == null) { stretchBest = []; topWas = null; return morph(el, noRoom() ? `<h1 class="sph">Splits<span class="beta">Beta</span></h1><div class="stretches"><section class="card"><p>Not enough memory for your course. ${toSettings("course", "Settings")}</p></section></div>` : ""); }
   const rounds = flownRounds(), laps = splitLaps().filter(l => l.end != null).map(l => ({...l, key: flownBy({seat: l.seat, ms: l.start}, rounds) || `s${l.seat}`})), T = course.timers;
   const boards = T.map((t, i) => {
     const by = new Map(); for (const l of laps) if (l.legs[i].ms) by.set(l.key, [...by.get(l.key) || [], l]);
@@ -6106,14 +6123,15 @@ const UPARR = setIcon(`<path d="M12 19V5M6 11l6-6 6 6"/>`);
 function drawCourse() {
   const el = $("s-course"); if (!el) return;
   const T = course?.timers || [], held = ties?.timers || [], off = inRound() || updating() || flying() ? "disabled" : "", use = inUse(), auto = st?.detect?.mode === "auto";
-  el.hidden = !!tieSub || !T.length && held.length < 2 || !course; if (el.hidden) return morph(el, "");
+  el.hidden = !!tieSub || !T.length && held.length < 2 && !noRoom() || !course; if (el.hidden) return morph(el, "");
   const place = (t, i) => `<div class="crt"><i></i><span class="inp"><input data-cplace="${i}" value="${esc(t.name)}" placeholder="${esc(placeName({id: t.id}, i))}" aria-label="Name of place ${i + 1}" maxlength="20" autocomplete="off" spellcheck="false" enterkeyhint="done" ${off}></span><small>${placeWhy(i)?.[0] || ""}</small><span class="r">${i > 1 ? `<button type="button" class="x" data-course="up" data-at="${i}" aria-label="Move ${esc(placeName(t, i))} up" ${off}>${UPARR}</button>` : ""}${i ? `<button type="button" class="x" data-course="less" data-at="${i}" aria-label="Take ${esc(placeName(t, i))} out" ${off}>✕</button>` : ""}</span></div>
     <div class="crl"><i></i><span class="inp"><input data-cfar="${i}" value="${t.m ?? ""}" placeholder="Length" aria-label="Length from ${esc(placeName(t, i))} to ${esc(placeAt(i + 1))}, in metres" inputmode="decimal" maxlength="7" autocomplete="off" enterkeyhint="done" ${off}><em>m</em></span><small>${!t.m || !auto ? "" : t.m < 25 ? "Too short for a speed" : t.m < 50 ? "50 m or more for the board" : ""}</small></div>`;
   morph(el, `<h2>Course<span class="beta">Beta</span></h2><p>The time from each timer to the next, on every lap. With a length also the speed.</p>
+    ${noRoom() ? `<div class="card"><div class="sure"><p><b>Not enough memory for your course</b>Laps go on without splits.</p><div><button type="button" class="btn dark" data-course="again" ${off}>Try again</button><button type="button" class="btn" data-course="none" ${off}>Remove course</button></div></div></div>` : ""}
     ${T.length ? `${use && T[0].id && T[0].id !== use.id ? `<div class="card"><div class="sure"><p><b>The course starts at ${esc(placeAt(0))}</b>${esc(tieName(use))} is in use, so no stretches are timed.</p><div><button type="button" class="btn dark" data-course="turn" ${off}>Start at ${esc(tieName(use))}</button></div></div></div>` : ""}
       <div class="card crs">${T.map(place).join("")}<div class="crt end"><i></i><b>${esc(placeAt(0))}</b></div>${T.map((t, i) => placeWhy(i)).filter(w => w?.[2]).slice(0, 1).map(w => `<p class="note">${w[1]}. ${w[2]}</p>`).join("")}${T.some(t => t.m) && st?.detect && !auto ? `<p class="note">For speeds, set the timers to <a href="#settings" data-sec="detect">Auto</a>.</p>` : ""}</div>
       ${T.some(t => t.m) ? `<div class="card xp">${srow("Speeds in mph", "", sw(prefs.mph, 'data-act="mph"', "Speeds in mph"))}</div>` : ""}` : ""}
-    <div class="addrow">${T.length ? (T.length < course.max ? held.filter(t => !T.some(x => x.id === t.id)).map(t => `<button type="button" class="btn" data-course="more" data-at="${held.indexOf(t)}" ${off}>Add ${esc(tieName(t))}</button>`).join("") : "") + `<button type="button" class="btn" data-course="none" ${off}>Remove course</button>` : `<button type="button" class="btn" data-course="new" ${off}>Set up a course</button>`}</div>`);
+    <div class="addrow">${T.length ? (T.length < course.max ? held.filter(t => !T.some(x => x.id === t.id)).map(t => `<button type="button" class="btn" data-course="more" data-at="${held.indexOf(t)}" ${off}>Add ${esc(tieName(t))}</button>`).join("") : "") + `<button type="button" class="btn" data-course="none" ${off}>Remove course</button>` : noRoom() ? "" : `<button type="button" class="btn" data-course="new" ${off}>Set up a course</button>`}</div>`);
 }
 const placeText = s => { s = tieText(s); while (new TextEncoder().encode(s).length > 20) s = [...s].slice(0, -1).join("").trim(); return s; };
 const courseForm = T => [`n=${T.length}`, ...T.flatMap((t, i) => [["id", t.id], ["name", t.name], ["m", t.m]].filter(([, v]) => v).map(([k, v]) => `${k}${i}=${v}`))].join("&");   // as it is: nothing there unescapes it
@@ -6128,8 +6146,9 @@ async function postCourse(what) {
   drawCourse();
 }
 function courseDo(what, i) {
+  if (what === "again") return sendCourse(JSON.parse(kept.course));
   const T = course.timers.map(({id, name, m}) => ({id, name, m})), use = inUse(), held = ties.timers, add = t => ({id: t.id, name: "", m: null});
-  if (what === "none") { const had = courseForm(T); sendCourse("n=0").then(() => { if (!onCourse()) toast("Course removed", {act: "Undo", ms: 10000, run: () => sendCourse(had)}); }); return; }
+  if (what === "none") { const had = noRoom() ? JSON.parse(kept.course) : courseForm(T); sendCourse("n=0").then(() => { if (!onCourse()) toast("Course removed", {act: "Undo", ms: 10000, run: () => sendCourse(had)}); }); return; }
   if (what === "new") T.push(...[use, ...held.filter(t => t !== use)].filter(Boolean).slice(0, course.max).map(add));
   else if (what === "more") T.push(add(held[i]));
   else if (what === "less") { T.splice(i, 1); T[i - 1].m = null; if (T.length < 2) T.length = 0; }   // two stretches became one
@@ -7502,7 +7521,8 @@ document.addEventListener("click", e => {
     else if (a === "pastmore") { pastShow += PAST_STEP; drawPast(); tendPast(); } else if (a === "pastask" || a === "pastkeep") { pastAsk = a === "pastask"; drawPast(); } else if (a === "pastclear") clearPast();
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
     else if (a === "clock") giveTime(true);
-    else if (a === "wake") { el.disabled = true; el.textContent = "Waking"; command("cmd=listen&on=1").catch(() => { el.disabled = false; el.textContent = "Wake it"; }); }   // any command does, and it listens already
+    else if (a === "wake") { const back = () => { el.disabled = false; el.textContent = "Wake it now"; };
+      el.disabled = true; el.textContent = "Waking"; command("cmd=listen&on=1").then(() => setTimeout(() => { if (el.isConnected && resting()) { back(); toast("The timer did not wake. Try again."); } }, WAKE_MS), back); }   // any command does, and it listens already
     else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
       unlockAudio(); if (prefs.raced) toPractice();

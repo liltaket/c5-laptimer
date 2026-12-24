@@ -12,6 +12,7 @@ import {join} from "node:path";
 
 const {parse} = createRequire(import.meta.url)("internal/deps/acorn/acorn/dist/acorn");
 const DIR = import.meta.dirname, tmp = mkdtempSync(join(tmpdir(), "pagecut-"));
+process.on("exit", () => rmSync(tmp, {recursive: true}));
 let failed = 0;
 const ok = (what, good, more = "") => { console.log(good ? "ok   " : "FAIL ", what, good ? "" : more); if (!good) failed++; };
 function cut(page, tool = "page_cut") {   // null: it refused
@@ -74,6 +75,5 @@ const cloud = f => readFileSync(join(DIR, "../../cloud/page", f), "utf8"), view 
 ok("the live link's part is cloud/page/share.js and view.js", page.includes(cloud("share.js").replace(/^export /gm, "").trim()) && page.includes(view));
 let named = ""; try { execFileSync("python3", [join(DIR, "../tools/page_files.py")], {stdio: "pipe"}); } catch (e) { named = String(e.stderr); }
 ok("web/timer/ is loaded by the name of what is in it", !named, named);
-rmSync(tmp, {recursive: true});
 console.log(failed ? `${failed} failed` : "The page as the devices serve it is the same page");
 process.exit(failed ? 1 : 0);
