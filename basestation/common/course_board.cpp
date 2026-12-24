@@ -218,7 +218,8 @@ void Board::follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, ui
         if (!how) how = 1;
         if (how_ && how != how_) howFrom_ = link.passCount() + 1;
         how_ = how;
-        if (again_) next_ = again_, again_ = 0;   // the same passes, now with how far off they are
+        if (again_ && again_ < next_) next_ = again_;   // the same passes, now with how far off they are
+        again_ = 0;
     }
     for (; slots && next_ <= link.passCount(); ++next_) {
         const base::StoredPass* s = link.pass(next_);
