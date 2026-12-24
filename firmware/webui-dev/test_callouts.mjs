@@ -1974,9 +1974,17 @@ const TESTS = {
     const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-12a", {mock, path}), b = await open("kept-12b", {mock, path}); await fetch(`http://127.0.0.1:${MOCK + mock}/mock/air?empty=1`, {method: "POST"});
     await a.js(`sit(addPerson("Gus").id, 7)`); const gus = t => t.js("nameOf(prefs.seated[7])"); await until("on both", async () => await gus(b) === "Gus"); await sleep(1000);
     // Asleep for five hours: what it has is from before. Meanwhile somebody else flew, and wrote.
-    await b.js(`{ refreshing = true; clearTimeout(loopT); const p = pilotNamed("Gus"), k = "p/" + p.id; p.at -= 5 * 3600000; prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); kept.as[k] = itemsNow()[k]; kept.items[k][1] = kept.as[k]; storeCopy(); }`);
-    await a.js(`addPerson("Eva")`); await sleep(1000); await b.js(`{ const f = fetch; window.fetch = async (u, o) => { if (/api.kept/.test(u) && !o?.method) await new Promise(r => setTimeout(r, 1500)); return f(u, o); }; refreshing = false; loop(); }`);
+    await b.js("window.real = loop; loop = () => {}; 0"); await until("no question on its way", () => b.js("!refreshing"));
+    await b.js(`{ clearTimeout(loopT); const p = pilotNamed("Gus"), k = "p/" + p.id; p.at -= 5 * 3600000; prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); kept.as[k] = itemsNow()[k]; kept.items[k][1] = kept.as[k]; storeCopy(); }`);
+    await a.js(`addPerson("Eva")`); await sleep(1000); await b.js(`{ const f = fetch; window.fetch = async (u, o) => { if (/api.kept/.test(u) && !o?.method) await new Promise(r => setTimeout(r, 1500)); return f(u, o); }; loop = real; loop(); }`);
     await until("it has read it", () => b.js(`!!pilotNamed("Eva")`)); await sleep(2500); same("Gus sits there still, on both", [await gus(a), await gus(b)], ["Gus", "Gus"]);
+  },
+  async "kept: an answer that a phone slept over is not taken for the dongle's list of now"() {
+    const mock = serve("--gate"), t = await open("kept-22", {mock, path: "?mode=practice&quiet"}); await fetch(`http://127.0.0.1:${MOCK + mock}/mock/air?empty=1`, {method: "POST"}); await until("read", () => t.js("!!kept && online()"));
+    await t.js(`sit(addPerson("Gus").id, 7)`); await until("sent", () => t.js(`Object.keys(kept.as).some(k => k.startsWith("p/")) && !keptBusy`)); await t.js("loop = () => {}; 0"); await until("no question on its way", () => t.js("!refreshing"));
+    // Asked, then five hours asleep, then the answer.
+    await t.js(`{ clearTimeout(loopT); const f = fetch, now = Date.now; window.fetch = async (u, o) => { const r = await f(u, o); if (/api.state/.test(u)) { window.fetch = f; Date.now = () => now() + 5 * 3600000; } return r; }; }`);
+    const gus = () => t.js("refresh().then(() => nameOf(prefs.seated[7]))"); same("he sits there still", await gus(), "Gus"); same("until it has asked now", await gus(), "");
   },
   async "kept: with heats, two pages know the same pilots in a round, also one that learns of the next heat first"() {
     const mock = serve("--gate"), path = "?mode=race&quiet", a = await open("kept-13a", {mock, path}), b = await open("kept-13b", {mock, path}); await until("read", () => a.js("!!kept"));

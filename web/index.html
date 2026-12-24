@@ -1381,8 +1381,8 @@ function takeRounds() {
 const roundOf = (told, had) => ({f: !!told.f, h: told.h, l: told.h == null ? null : heatName(told.h),
   s: Object.fromEntries(Object.entries(told.s).map(([s, id]) => { const was = had?.s[s], mhz = was?.mhz ?? slotsNow()[s].mhz; return [s, was?.id === id ? was : {id, name: nameOf(id) || label(mhz), mhz}]; }))});
 // On every answer that tells the tag, and when something changed here. One at a time.
-async function syncKept(tag) {
-  if (tag !== undefined) keptTag = tag, keptAt = Date.now();
+async function syncKept(tag, at) {   // at: when that was asked, for a phone can sleep with the answer on its way
+  if (tag !== undefined) keptTag = tag, keptAt = at;
   if (keptBusy) return void (keptAgain = true);
   if (keptTag == null || !st?.slots || !prefs.heats || prefs.names || prefs.seatProfiles) return;   // no dongle's list, or prefs is not ready
   if (tag !== undefined && kept?.tag === tag && !keptLate) return;
@@ -1532,11 +1532,11 @@ const READ_MS = 4000;   // a read that takes longer counts as no answer, so a si
 const unheard = e => e.name === "TypeError" || e.message === "No answer";   // nothing came back: it can have been done even so
 async function api(path, body, signal) {
   const late = e => { throw /^(Timeout|Abort)Error$/.test(e.name) ? new Error("No answer") : e; };   // Safari calls its own time limit an abort
-  const r = await fetch(path, body === undefined ? {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}
+  const asked = Date.now(), r = await fetch(path, body === undefined ? {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(late);
   const j = await r.json().catch(late);
-  if (path.startsWith("/api/state")) queueMicrotask(() => { syncKept(r.headers.get("X-Kept")); syncSplits(r.headers.get("X-Splits")); });   // once st has it
+  if (path.startsWith("/api/state")) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits")); });   // once st has it
   if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
 }
