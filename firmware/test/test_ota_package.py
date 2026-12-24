@@ -6,6 +6,7 @@ import os
 import struct
 import sys
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -66,6 +67,23 @@ class Publish(unittest.TestCase):
         data, larger = publish(825_000, 800_000)
         self.assertEqual(kinds(data), [FULL])
         self.assertIsNone(larger)
+
+
+class Window(unittest.TestCase):
+    """The first byte of a zlib stream says how large a window unpacks it."""
+
+    def window(self, chip):
+        data = bytearray(image(2, 50_000))
+        struct.pack_into("<H", data, 12, chip)
+        packed = ota_package.package(Key(), bytes(data), pack=ota_package.quick)
+        self.assertEqual(zlib.decompress(packed[8 + ota_package.MANIFEST_BYTES:]), data)
+        return 256 << (packed[8 + ota_package.MANIFEST_BYTES] >> 4)
+
+    def test_the_base_stations_is_small(self):
+        self.assertEqual(self.window(ota_package.STATION_CHIP), 4096)
+
+    def test_the_timers_is_not(self):
+        self.assertEqual(self.window(23), 32768)
 
 
 if __name__ == "__main__":

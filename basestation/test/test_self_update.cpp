@@ -31,6 +31,12 @@ static Bytes load(const char* name) {
     return b;
 }
 
+// Memory in pieces no larger than this, as on a base station that has run for
+// hours (run.sh sends malloc here).
+static size_t largestPiece = SIZE_MAX;
+extern "C" void* __real_malloc(size_t n);
+extern "C" void* __wrap_malloc(size_t n) { return n > largestPiece ? nullptr : __real_malloc(n); }
+
 static uint8_t key[ota::kPublicKeyBytes];
 static Bytes newImage, package;
 
@@ -92,6 +98,23 @@ int main() {
         selfUpdate::Reader r(key, chip);
         MemSink s;
         CHECK(!run(r, s, bad, 4096) && r.why());
+    }
+    // The base station's own image needs no large piece of memory: the tool
+    // packs it with a small window. One packed as the timer's does, and says so.
+    {
+        const Bytes own = load("station.c5u");
+        selfUpdate::Reader r(key, 9);
+        MemSink s;
+        largestPiece = 12 * 1024;
+        const bool fits = run(r, s, own, 1436);
+        selfUpdate::Reader r2(key, chip);
+        MemSink s2;
+        const bool large = run(r2, s2, package, 1436);
+        largestPiece = SIZE_MAX;
+        Bytes want = newImage;
+        want[12] = 9, want[13] = 0;
+        CHECK(fits && s.b == want);
+        CHECK(!large && r2.why() && strstr(r2.why(), "no memory") && s2.b.empty());
     }
     // Cut short.
     {

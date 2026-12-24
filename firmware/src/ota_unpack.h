@@ -11,8 +11,10 @@
 // (signed). Sizes: 6 bits and a sign in the first byte, 7 bits in each next
 // one, bit 7 set while more follow.
 //
-// Memory: the inflater's state (about 11 KB) and its 32 KB window, taken in
-// begin() and given back by end() or the destructor.
+// Memory: the inflater's state (about 11 KB), taken in begin(), and its window,
+// taken when the stream's first byte has said how large it is: up to 32 KB,
+// 4 KB for the base station's own image (tools/ota_package.py). Both are given
+// back by end() or the destructor.
 //
 // No ESP-IDF here: test/test_ota.cpp.
 #pragma once
@@ -57,7 +59,6 @@ public:
     Error error() const { return error_; }
 
 private:
-    static constexpr size_t kWindow = 32768;
     static constexpr size_t kFromBuf = 256;
     enum class Step : uint8_t { Header, ToSize, DataFormat, DiffSize, Diff, ExtraSize, Extra, Adjust, End };
 
@@ -72,9 +73,11 @@ private:
     // A size, a byte at a time: true once whole (in value).
     bool size(uint8_t b, int64_t* value);
 
+    bool openWindow(uint8_t first);
+
     void* inflater_ = nullptr;   // tinfl_decompressor
     uint8_t* window_ = nullptr;
-    size_t windowAt_ = 0;
+    size_t windowBytes_ = 0, windowAt_ = 0;
     bool started_ = false, finished_ = false;
     Error error_ = Error::None;
     Kind kind_ = Kind::Full;

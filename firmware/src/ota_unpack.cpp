@@ -27,11 +27,7 @@ bool Unpacker::begin(Kind kind, uint32_t imageSize, uint32_t fromSize, Source* f
     windowAt_ = 0;
     if (!sink || !imageSize || (kind == Kind::Delta && (!from || !fromSize))) return fail(Error::BadManifest);
     inflater_ = malloc(sizeof(tinfl_decompressor));
-    window_ = (uint8_t*)malloc(kWindow);
-    if (!inflater_ || !window_) {
-        end();
-        return fail(Error::Memory);
-    }
+    if (!inflater_) return fail(Error::Memory);
     tinfl_init((tinfl_decompressor*)inflater_);
     started_ = true;
     return true;
@@ -45,19 +41,29 @@ void Unpacker::end() {
     started_ = false;
 }
 
+// first: the stream's first byte, its method (deflate: 8) and its window's size.
+bool Unpacker::openWindow(uint8_t first) {
+    if ((first & 0x0F) != 8 || first >> 4 > 7) return fail(Error::Payload);
+    windowBytes_ = (size_t)256 << (first >> 4);
+    window_ = (uint8_t*)malloc(windowBytes_);
+    return window_ || fail(Error::Memory);
+}
+
 bool Unpacker::feed(const uint8_t* p, size_t n, bool last) {
     if (!started_ || error_ != Error::None) return fail(Error::Payload);
+    if (!window_ && n && !openWindow(*p)) return false;
+    if (!window_) return last ? fail(Error::Payload) : true;   // nothing has come yet
     if (finished_) return n ? fail(Error::Payload) : true;   // bytes past the stream's end
     const mz_uint32 flags = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32 |
                             (last ? 0 : TINFL_FLAG_HAS_MORE_INPUT);
     for (;;) {
-        size_t in = n, outBytes = kWindow - windowAt_;
+        size_t in = n, outBytes = windowBytes_ - windowAt_;
         tinfl_status st = tinfl_decompress((tinfl_decompressor*)inflater_, p, &in, window_, window_ + windowAt_,
                                            &outBytes, flags);
         p += in;
         n -= in;
         if (outBytes && !emit(window_ + windowAt_, outBytes)) return false;
-        windowAt_ = (windowAt_ + outBytes) & (kWindow - 1);
+        windowAt_ = (windowAt_ + outBytes) & (windowBytes_ - 1);
         if (st == TINFL_STATUS_DONE) {
             finished_ = true;
             if (n) return fail(Error::Payload);   // bytes after the stream

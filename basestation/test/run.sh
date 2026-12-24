@@ -43,7 +43,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp common/crew.cpp
 "$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz common/self_update.cpp \
     ../firmware/src/ota_manifest.cpp ../firmware/src/ota_unpack.cpp ../firmware/src/ota_proto.cpp ../firmware/src/lora_packet.cpp ../firmware/src/lora_air.cpp \
     ../firmware/src/third_party/monocypher/monocypher.c ../firmware/src/third_party/monocypher/monocypher-ed25519.c \
-    ../firmware/test/third_party/miniz/miniz_tinfl.c test/test_self_update.cpp -o "$out/test_self_update"
+    ../firmware/test/third_party/miniz/miniz_tinfl.c test/test_self_update.cpp -Wl,--wrap=malloc -o "$out/test_self_update"
 "$CXX" "${flags[@]}" common/goggles.cpp common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
     ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp test/test_goggles.cpp -o "$out/test_goggles"

@@ -63,7 +63,6 @@ HISTORY = 20
 # release in each image's version (the base station's: tools/station_build.py).
 TIMER = (HERE.parent, "c5laptimer", "c5laptimer")
 STATION = (HERE.parent.parent / "basestation" / "station", "s3", "gate")
-STATION_CHIP = 9   # ESP32-S3, as its image header says (esp_image_header_t.chip_id)
 # Where the base station's page reads it (web/index.html: kPublished); the
 # page runs on the base station, another origin.
 RAW = "https://raw.githubusercontent.com/liltaket/c5-laptimer/" + BRANCH + "/"
@@ -177,7 +176,7 @@ def station_entry(a, key, commit, latest, packages, protocol, min_timer_protocol
         return None, {}
     image = built(STATION, None if a.station is True else a.station)
     elf_id, version = ota_package.app_info(image)
-    if image[12] | image[13] << 8 != STATION_CHIP:
+    if image[12] | image[13] << 8 != ota_package.STATION_CHIP:
         sys.exit(f"{a.station} is not a base station build (ESP32-S3)")
     version = version.decode(errors="replace")
     if before and before["id"] != elf_id.hex() and before["version"] == version:
@@ -358,7 +357,7 @@ def check():
                 problems.append(f"the page may not read the base station's package (CORS: {cors_st})")
             if len(sdata) != station["bytes"] or ota_package.app_info(image)[0].hex() != station["id"]:
                 problems.append("the base station's package does not match latest.json")
-            if image[12] | image[13] << 8 != STATION_CHIP:
+            if image[12] | image[13] << 8 != ota_package.STATION_CHIP:
                 problems.append("the base station's package is not an ESP32-S3 image")
             if not ota_package.signed_by(sdata, ota_package.public_bytes(ota_package.load_private_key())):
                 problems.append("the base station's package is not signed with this machine's key")

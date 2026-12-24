@@ -8,6 +8,7 @@ namespace {
 constexpr uint8_t kPackageMagic[4] = {'C', '5', 'U', 'P'};
 constexpr size_t kPackageHeader = 8;
 constexpr size_t kChipAt = 12;   // esp_image_header_t.chip_id, little-endian
+constexpr const char* kNoMemory = "no memory to unpack it";
 
 }  // namespace
 
@@ -66,7 +67,7 @@ bool Reader::feed(const uint8_t* p, size_t n) {
             if (manifest_.kind != ota::Kind::Full) return fail("the package does not start with a whole image");
             if (manifest_.imageSize > slotBytes_) return fail("the image is larger than the base station's slot");
             if (!unpacker_.begin(ota::Kind::Full, manifest_.imageSize, 0, nullptr, &check_))
-                return fail("no memory to unpack it");
+                return fail(kNoMemory);
             payloadLeft_ = manifest_.payloadSize;
             step_ = Step::Payload;
             continue;
@@ -76,7 +77,9 @@ bool Reader::feed(const uint8_t* p, size_t n) {
         payloadLeft_ -= (uint32_t)take;
         if (!unpacker_.feed(p, take, payloadLeft_ == 0)) {
             if (step_ != Step::Failed)
-                fail(unpacker_.error() == ota::Error::Size ? "the image came out the wrong size" : "the package is damaged");
+                fail(unpacker_.error() == ota::Error::Memory ? kNoMemory
+                     : unpacker_.error() == ota::Error::Size ? "the image came out the wrong size"
+                                                             : "the package is damaged");
             return false;
         }
         p += take, n -= take;

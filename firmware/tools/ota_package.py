@@ -42,6 +42,7 @@ KIND_FULL, KIND_DELTA = 1, 2
 SIGNED_BYTES = 132
 MANIFEST_BYTES = SIGNED_BYTES + 64
 APP_DESC_MAGIC = 0xABCD5432
+STATION_CHIP = 9   # ESP32-S3, as its image header says (esp_image_header_t.chip_id)
 SLOT_BYTES = 0x1E0000   # partitions.csv: ota_0, ota_1
 # The largest package the base station keeps: its share of the spiffs partition
 # (below voiceFlash::kRegionStart) less the header's sector.
@@ -150,6 +151,14 @@ def smallest(data):
     return zopfli.zlib.compress(data, numiterations=5)
 
 
+def narrow(data):
+    """A zlib stream with a 4 KB window, 3 % larger than smallest()'s: the base
+    station unpacks its own image while it does all its other work, and 32 KB
+    in one piece is more than it has left after some hours."""
+    z = zlib.compressobj(9, zlib.DEFLATED, 12, 9)
+    return z.compress(data) + z.flush()
+
+
 def patch_from(base, image):
     import io
 
@@ -164,6 +173,8 @@ def package(key, image, bases=(), pack=quick):
     """The package: the whole image, then a delta from each base image."""
     if len(image) > SLOT_BYTES:
         raise Error("image larger than the app slot")
+    if image[12] | image[13] << 8 == STATION_CHIP:
+        pack = narrow
     parts = []
     payload = pack(image)
     parts.append(manifest(key, KIND_FULL, image, payload) + payload)
