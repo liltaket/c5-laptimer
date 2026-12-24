@@ -143,7 +143,6 @@ fails, how long the row stands, and a base station or a timer without it:
     curl -X POST 'http://localhost:8081/mock/pair?row_s=5'
     curl -X POST 'http://localhost:8081/mock/pair?old_row=1'   # firmware that does not say how long the row has been shown
     curl -X POST 'http://localhost:8081/mock/pair?restart=1'
-    curl -X POST 'http://localhost:8081/mock/pair?usb=0'       # the page is not open over the dongle's USB cable
     curl -X POST 'http://localhost:8081/mock/pair?older=1'     # a timer from before pairing near by, told after a search
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
@@ -281,7 +280,6 @@ class Board:
         self.pack = {}
         self.hw = hw and not gate
         self.gate = gate
-        self.wifi = "auto"
         self.polls = 0
         self.scan_state = "scanning"
         # The timer's charger and battery (src/power.cpp), kept across restarts.
@@ -639,8 +637,7 @@ class Board:
         return {"name": self.name, "min_lap_ms": self.min_lap, "drop": self.drop, "leds": self.leds}
 
     def station(self):
-        on = self.wifi == "on" and not self.sim.on
-        out = {"wifi": {"mode": self.wifi, "on": on, "ssid": "C5-Gate", "ip": "192.168.4.1", "clients": 0}, "sim": self.sim.on}
+        out = {"sim": self.sim.on}
         if self.station_next and time.monotonic() >= self.station_next[0]:
             self.station_fw, self.station_next = self.station_next[1], None
         if not self.station_old:
@@ -1121,7 +1118,7 @@ class Handler(BaseHTTPRequestHandler):
                     p.old = q["old"] == "1"
                 if b.gate:
                     p.picture = q.get("picture", "1") == "1"
-                    p.usb, p.older = q.get("usb", str(int(p.usb))) == "1", q.get("older", str(int(p.older))) == "1"
+                    p.older = q.get("older", str(int(p.older))) == "1"
                     if "scene" in q:
                         p.scene(q["scene"])
                     if "old_row" in q:
@@ -1282,8 +1279,6 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/time":
                 code, answer = b.time_api(self.form())
                 return self.send(code, json.dumps(answer))
-            if path == "/api/pair" and b.gate and not b.pair.old and not b.pair.usb:
-                return self.send(403, json.dumps({"ok": False, "error": "plug the dongle into a computer to pair"}))
             if path == "/api/pair" and not b.pair.old:
                 busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
                 why = b.pair.act(self.form(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)
@@ -1291,12 +1286,6 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/goggles" and b.gate and not b.old_goggles:
                 why = b.goggles.change(self.form())
                 return self.ok(why is None, why or "")
-            if path == "/api/station" and b.gate:
-                mode = self.form().get("wifi")
-                if mode not in ("auto", "on", "off"):
-                    return self.ok(False, "wifi must be auto, on or off")
-                b.wifi = mode
-                return self.send(200, json.dumps(b.station()))
             if b.gate:
                 return self.send(404, "Nothing matches the given URI", "text/plain")
             if path == "/api/passend":
