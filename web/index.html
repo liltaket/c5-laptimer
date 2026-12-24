@@ -68,9 +68,8 @@
                  channel to propose), db (over the quiet channels), also: [channels it cannot be told from]}], the strongest first}
           passes: [{n, boot, id, seat, ms, peak}] numbered above N, one held back with a higher n than later ones (the timer keeps 512,
                 the base station 256; at most 32 or 64 an answer), next,
-          race: the timer's session of rounds (null from an older timer; over the gate link
-                it can lag a second or two, and is null until it is read: race_mode is then
-                null, true once the timer is known to have a race session, false when it has none.
+          race: the timer's session of rounds (over the gate link it can lag a second or two, and is null until it is read;
+                race_mode is then null, else true, or false for a timer too old to have one.
                 A base station that just heard the timer answers 503 {reading: true} meanwhile):
                 {session: a number, new when the rounds are forgotten (cmd=session),
                  state: "idle" | "staged" | "running" | "finishing" | "waiting",
@@ -1288,7 +1287,7 @@ const LAMPS = ["#FF0000", "#FF5000", "#FFB000", "#00FF00", "#00FFA0", "#0050FF",
 const hue = seat => `--c:${COLORS[seat]};--on:${seat === 0 || seat === 6 ? "#fff" : "#111"}`;
 const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return `${mhz}`; };
 const DEFAULTS = {minLap: 4000, maxLap: 60000,
-                  race: {format: "laps", laps: 3, mins: 2, holeshot: true, delayMin: 2, delayMax: 5}, session: {boot: 0, from: 0, stops: []},
+                  race: {mins: 2}, session: {boot: 0, from: 0, stops: []},
                   profiles: [], seated: Array(8).fill(""), clipAt: Array(8).fill(""), flew: null,   // see pilots, channels and heats
                   heats: null, heatNext: 0, heatsSet: false, benched: [], raceUse: null, raced: false,
                   callouts: {on: true, name: true, time: true, diff: false, best: true, speed: true, voice: "", rate: 1, chime: true, dsp: false},
@@ -1362,7 +1361,7 @@ function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too
   set("lap", {min: prefs.minLap, max: prefs.maxLap}, {min: D.minLap, max: D.maxLap}); set("race", prefs.race, D.race);
   for (const k of CALL_KEYS) set(`call/${k}`, prefs.callouts[k], D.callouts[k]);
   set("sim", prefs.simPilot || "", ""); set("expert", prefs.expert, false); set("mph", prefs.mph, false);
-  const S = session(), L = !S.local && lineups[sessKey(S)]; if (L) for (const [n, r] of Object.entries(L.r).filter((_, i, all) => i >= all.length - keptRounds)) put(`round/${S.session ?? 0}.${n}`, {b: boot(), t: r.start, h: r.h,   // from its start: "next" moves on then, and the two go in one write
+  const S = session(), L = lineups[sessKey(S)]; if (L) for (const [n, r] of Object.entries(L.r).filter((_, i, all) => i >= all.length - keptRounds)) put(`round/${S.session ?? 0}.${n}`, {b: boot(), t: r.start, h: r.h,   // from its start: "next" moves on then, and the two go in one write
      s: Object.fromEntries(Object.entries(r.s).map(([s, p]) => [s, p.id])), f: r.f || undefined, off: L.off?.[n] || undefined});
   return out;
 }
@@ -1386,7 +1385,7 @@ function takeItems(I) {   // {key: text}: what is not there is as on the first d
 }
 // Who flew a round is as the dongle has it, also in one this page noted itself: from an older list, or before a name was given.
 function takeRounds() {
-  const S = session(), L = !S.local && lineups[sessKey(S)]; if (!L) return;
+  const S = session(), L = lineups[sessKey(S)]; if (!L) return;
   for (const [k, told] of Object.entries(roundsTold)) {
     const [s, n] = k.split("."), r = L.r[n]; if (told?.b !== boot() || +s !== (S.session ?? 0) || !r || Math.abs(told.t - r.start) > 1500) continue;
     const now = {...r, ...roundOf(told, r)}; if (!alike(now, r)) L.r[n] = now;
@@ -1512,10 +1511,9 @@ const PASSES_MAX = 6000;           // a day of racing; the timer itself keeps 51
 let behind = false;                // more passes wait at the server than one answer holds
 const direct = () => st?.via === "timer";             // the timer's own page, not over the gate link
 const server = () => direct() ? "the timer" : st || flying() ? "the dongle" : "the page's server";   // only a dongle flies a simulator
-// Over the gate link the race is read a moment after the timer is heard: race is null until then, and race_mode is
-// false only for a timer too old to have one. A base station that has just started answers "reading" meanwhile, and until
-// the first answer the page does not know the race either: nothing can be set that would be lost.
-const raceless = () => !st?.race && (direct() || st?.race_mode === false);
+// Over the gate link the race is read a moment after the timer is heard: race is null until then. A base station that has
+// just started answers "reading" meanwhile, and until the first answer the page does not know the race either: nothing can
+// be set that would be lost. A timer too old to have a race (race_mode false) can only be updated, and that waits for none.
 let reading = true;
 const online = () => reachable && !!st && !flying() && tieStep() !== "forgetting" && (direct() || !!st.link?.up);   // the timer can be reached now, and is not being forgotten: the link is another one's after that
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
@@ -1544,8 +1542,7 @@ function startNow() {
   const t = st.timer?.start;
   return goAt ?? (raceState() === 2 && t && t !== oldStart && !st.race?.rounds.some(r => r.end_ms != null && r.start === t) ? t : Infinity);
 }
-let lastRace = null;               // {boot, t0, tEnd}: the race shown once it has stopped
-let prevRace = -1, wasOnline = null;
+let wasOnline = null;
 
 const READ_MS = 4000;   // a read that takes longer counts as no answer, so a silent timer does not still look online
 const unheard = e => e.name === "TypeError" || e.message === "No answer";   // nothing came back: it can have been done even so
@@ -1615,17 +1612,13 @@ async function refresh() {
       slotsWas = s.slots;
     }
     s = carry(s);
-    next = s.next; st = s; gotAt = performance.now(); reading = !st.race && !raceless();
+    next = s.next; st = s; gotAt = performance.now(); reading = !st.race && st.race_mode !== false;
     if (online()) record();
     noteSure();
     const back = noteRestart();
     recall();
     watchSession();
     noteStart(); noteDropped(); noteSystems();
-    const rs = raceState();
-    if (rs) lastRace = {boot: boot(), t0: startNow(), tEnd: 0};
-    if (prevRace > 0 && rs === 0 && lastRace && !lastRace.tEnd) lastRace.tEnd = timerNow();
-    prevRace = rs;
     checkSent();
     if (arrange() && view === "settings") renderPilots();
     listen();
@@ -1949,7 +1942,7 @@ function arrange() {
   const KEYS = ["heats", "heatNext", "heatsSet", "seated", "profiles", "raceUse", "raced", "flew", "benched"], shot = () => JSON.stringify(KEYS.map(k => prefs[k])), was = shot();
   if (prefs.seatProfiles || prefs.names) takeOldPilots();
   delete prefs.clipSeats; const know = listRead(), one = () => [Object.fromEntries(prefs.seated.flatMap((id, i) => id && (!prefs.raceUse || prefs.raceUse.includes(i)) ? [[i, id]] : []))]; if (know) goneHome();
-  const S = session(), flownOnce = !S.local && S.rounds.some(r => r.end_ms != null); prefs.heats ||= one();   // the page's first time here, after a round
+  const S = session(), flownOnce = S.rounds.some(r => r.end_ms != null); prefs.heats ||= one();   // the page's first time here, after a round
   if (!know); else if (!prefs.heatsSet && flownOnce) prefs.heatsSet = "flown"; else if (prefs.heatsSet === "flown" && !S.reading && !flownOnce && !heatsOn()) prefs.heatsSet = false;
   if (!prefs.heatsSet) { prefs.heats = one(); prefs.heatNext = 0; }
   else if (know && heatsOn() && !Object.keys(prefs.heats[prefs.heatNext] || {}).length && !busyState(S.state)) prefs.heatNext = nextHeat(prefs.heatNext);   // an emptied heat is passed over
@@ -2114,7 +2107,7 @@ function listen() {
   const wait = seatWay || performance.now() - listenAt < 5000;
   if (!a.on) { if (!wait) { listenAt = performance.now(); command("cmd=listen&on=1").catch(() => {}); } return; }
   if (!listRead()) return;   // whoever sits there may not be the one in this page's old copy
-  if (mode === "race" || prefs.raced && !S.local && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
+  if (mode === "race" || prefs.raced && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
   const slots = slotsNow(), taken = new Set(slots.flatMap((s, i) => prefs.seated[i] || s.on && heardNow(i) ? [i] : [])), jobs = [];
   for (const h of a.heard) {   // as long as it is on the list: that counts the time the timer listened, and h.ago also a round
     if (slots.some(s => s.on && sameAir(h, s.mhz))) continue;
@@ -2257,7 +2250,7 @@ function noteRounds() {
     if (wrong && prefs.heats[rec.h]) prefs.heatNext = rec.h;
     // With heats: only a round this page asked for, saw start, or that follows one it knows, for the heats go in order.
     if (!rec && heatsOn() && !(L.plan?.n === rd.n || L.r[rd.n - 1] || (roundSeen?.key === key && rd.n > roundSeen.n))) continue;
-    const h = rd.final || !heatsOn() ? null : askedFor(rd.n) && prefs.heats[L.plan.h] ? L.plan.h : again && !S.local && prefs.heats[rec.h] ? rec.h : prefs.heatNext;
+    const h = rd.final || !heatsOn() ? null : askedFor(rd.n) && prefs.heats[L.plan.h] ? L.plan.h : again && prefs.heats[rec.h] ? rec.h : prefs.heatNext;
     L.r[rd.n] = {start: rd.start, f: !!rd.final, h, l: h == null ? null : heatName(h), ran, end: rd.end_ms ?? undefined, s: rd.final ? L.plan?.n === rd.n && L.plan.s || finalWho() : heatWho(h ?? 0)};
     if (h != null) prefs.heatNext = nextHeat(h);
     changed = true;
@@ -2269,8 +2262,7 @@ function noteRounds() {
 // Before the start goes out, so a reload in between still knows the round.
 function planRound(final) {
   const S = session(), key = sessKey(S), L = lineups[key] ||= {at: Date.now(), r: {}};
-  L.plan = {n: S.local ? 1 : (S.rounds.at(-1)?.n || 0) + 1, at: Date.now(), h: final || !heatsOn() ? null : prefs.heatNext, ...(final ? {laps: finalLaps, s: finalWho()} : {})};
-  if (S.local) delete L.r[1];
+  L.plan = {n: (S.rounds.at(-1)?.n || 0) + 1, at: Date.now(), h: final || !heatsOn() ? null : prefs.heatNext, ...(final ? {laps: finalLaps, s: finalWho()} : {})};
   saveLineups();
 }
 // What a tab of this browser asked for as round n, until the timer tells of the round itself.
@@ -2423,8 +2415,7 @@ function practiceView() {
 }
 // ---------- the race session ----------
 // The timer runs the race as a session of rounds under a format (st.race, the rules of race_logic.h),
-// and the page ranks them by the same rules. An older timer, or a base station without it, gets one
-// round at a time with the format kept in this browser, as before.
+// and the page ranks them by the same rules.
 const RANKS = [["laps", "Laps"], ["best", "Best lap"], ["best3c", "3 in a row"], ["best3", "Best 3"]];
 const AUTOS = [[0, "Off"], [30, "30 s"], [60, "1 min"], [120, "2 min"]];
 const ARCHIVE = "c5races";            // finished sessions kept in this browser
@@ -2435,6 +2426,8 @@ let finalLaps = 0;                     // the final's laps being chosen
 let utcOff = null;                     // UTC ms minus the timer's ms, once the time of day is known
 let lastSess = null;                   // {boot, race}: the session last seen, to keep it when the timer restarts
 const busyState = s => s === "staged" || s === "running" || s === "finishing";
+// The format while the timer's is not read yet: nothing of it is shown or sent.
+const UNREAD = {end_by: "laps", laps: 3, mins: 2, holeshot: true, auto: 0, delay_min: 2, delay_max: 5, min_lap_ms: 0, rank: "laps"};
 // Effective race session: blends the fast timer.race/timer.start signal into
 // st.race so starts and start-tone transitions show without waiting for extra
 // LoRa round-trips, and never exposes a busy state without a current round.
@@ -2458,13 +2451,7 @@ function session() {
     }
     return R;
   }
-  const r = prefs.race, cur = lastRace && lastRace.boot === boot() ? lastRace : null;
-  const format = {end_by: r.format === "laps" ? "laps" : "mins", laps: r.laps, mins: r.mins, holeshot: r.holeshot, auto: 0,
-    delay_min: r.delayMin, delay_max: r.delayMax, min_lap_ms: 0, rank: "laps"};
-  const rounds = cur ? [{n: 1, final: false, end_by: format.end_by, laps: r.laps, mins: r.mins, holeshot: r.holeshot, min_lap_ms: 0, start: cur.t0, end_ms: cur.tEnd || null}] : [];
-  const state = rs === 2 || ripe ? "running" : rs === 1 ? "staged" : "idle";
-  if (reading) return {state: "idle", next: null, format, rounds: [], reading};
-  return {state, next: null, format, rounds, local: true};
+  return {state: "idle", next: null, format: UNREAD, rounds: [], reading: true};
 }
 // The timer keeps the last 32 rounds of a session; those before them are the ones this browser kept, with who flew them.
 let older = {is: "", list: []};
@@ -2475,7 +2462,7 @@ function olderRounds() {
 }
 // Rounds of the session that neither the timer nor this browser has, "1–3, 5", or "".
 function lostRounds(S) {
-  const have = new Set(S.rounds.map(r => r.n)), out = []; if (S.local) return "";
+  const have = new Set(S.rounds.map(r => r.n)), out = [];
   for (let n = 1; n < (S.rounds.at(-1)?.n || 0); n++) if (!have.has(n)) { if (out.at(-1)?.[1] === n - 1) out.at(-1)[1] = n; else out.push([n, n]); }
   return out.map(([a, b]) => a === b ? a : `${a}–${b}`).join(", ");
 }
@@ -2490,25 +2477,18 @@ function fmtNow() {
 // round's time. This browser keeps the two apart, and sends the one that fits.
 const LIMIT = 10;
 const limitMins = () => prefs.race.limit || LIMIT;
-const byLimit = rd => rd.end_by === "laps" && rd.end_ms != null && !session().local && rd.end_ms >= rd.start + rd.mins * 60000;
+const byLimit = rd => rd.end_by === "laps" && rd.end_ms != null && rd.end_ms >= rd.start + rd.mins * 60000;
 // The limit is said while it is short: under ten minutes, or under a minute a lap.
-const fmtSay = f => f.end_by === "laps" ? `first to ${f.laps} lap${f.laps > 1 ? "s" : ""}${!session().local && f.mins < Math.max(LIMIT, f.laps) ? `, max ${f.mins} min` : ""}` : `${f.mins} minute${f.mins > 1 ? "s" : ""}`;
+const fmtSay = f => f.end_by === "laps" ? `first to ${f.laps} lap${f.laps > 1 ? "s" : ""}${f.mins < Math.max(LIMIT, f.laps) ? `, max ${f.mins} min` : ""}` : `${f.mins} minute${f.mins > 1 ? "s" : ""}`;
 function setEnd(by) {
   const f = fmtNow(); if (by === f.end_by) return;
   if (f.end_by === "mins") { prefs.race.mins = f.mins; prefs.lentMins = null; savePrefs(); }
-  setFormat({end_by: by, ...(session().local ? {} : {mins: by === "laps" ? limitMins() : prefs.race.mins})});
+  setFormat({end_by: by, mins: by === "laps" ? limitMins() : prefs.race.mins});
 }
 const steppedMins = (was, el) => Math.min(30, Math.max(1, was + +el.dataset.d));
-function setFormat(v) {
-  if (session().local) {   // kept in this browser
-    const r = prefs.race;
-    if ("end_by" in v) r.format = v.end_by === "laps" ? "laps" : "time";
-    for (const [k, p] of [["laps", "laps"], ["mins", "mins"], ["holeshot", "holeshot"], ["delay_min", "delayMin"], ["delay_max", "delayMax"]]) if (k in v) r[p] = v[k];
-    savePrefs();
-  } else {   // on the timer: sent shortly after the last change, so a few presses make one command
-    fmtSent = {v: {...(fmtSent?.v || {}), ...v}, unsent: true};   // unsent: a value set back at once still goes out
-    clearTimeout(fmtT); fmtT = setTimeout(sendFormat, 400);
-  }
+function setFormat(v) {   // sent shortly after the last change, so a few presses make one command
+  fmtSent = {v: {...(fmtSent?.v || {}), ...v}, unsent: true};   // unsent: a value set back at once still goes out
+  clearTimeout(fmtT); fmtT = setTimeout(sendFormat, 400);
   redrawRace();
 }
 function redrawRace() { if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); }
@@ -2622,7 +2602,7 @@ async function startRace(final) {
   unlockAudio(); roundSel = null; racePop = null; moving = null;
   giveBackMins(true);
   const f = fmtNow(), limit = limitMins();
-  if (final && !session().local && f.end_by === "mins" && f.mins !== limit) {
+  if (final && f.end_by === "mins" && f.mins !== limit) {
     prefs.lentMins = {key: sessKey(), n: (session().rounds.at(-1)?.n || 0) + 1, at: Date.now(), mins: f.mins, limit}; savePrefs();
     setFormat({mins: limit});
   }
@@ -2635,19 +2615,17 @@ async function startRace(final) {
   if (!good || mode !== "race" || inRound() || !online() || !raceNeeds().length) return dropStart();
   startWait = null;   // drawn when the start is sent, so that the button does not say Start in between
   planRound(final);
-  const local = session().local, ms = planStartCall(final, fmtNow()) ?? (local ? drawDelay(f.delay_min, f.delay_max) : null);
-  const delay = ms != null ? `&delay=${ms}` : "";   // no call and no older timer: the timer draws
+  const ms = planStartCall(final, fmtNow()), delay = ms != null ? `&delay=${ms}` : "";   // no call: the timer draws
   // Not carried out after the page has given it up: the last moment for it, on the timer's clock, which wraps at 2^32.
   const by = st.timer.now != null ? `&by=${Math.round(timerNow() + RACE_SENT_MS) % 2 ** 32}` : "";
-  if (local) lastRace = null;
-  raceCommand(`cmd=start${!local && final ? `&final=1&laps=${finalLaps}` : ""}${delay}${by}`, {act: "start"});
+  raceCommand(`cmd=start${final ? `&final=1&laps=${finalLaps}` : ""}${delay}${by}`, {act: "start"});
   if (view === "timing") renderTiming();
 }
 function stopRace(act = "stop") {
   if (startWait) { dropStart(); if (!inRound()) return; }   // a round that someone else started meanwhile is stopped as well
   // It names its round, so that one held up on its way spares the next; not one the timer has not told of yet, nor a countdown.
   const S = session(), cur = S.rounds.at(-1);
-  raceCommand(`cmd=stop${busyState(S.state) && cur && !cur.pending && !S.local ? `&start=${cur.start}` : ""}`, {act});
+  raceCommand(`cmd=stop${busyState(S.state) && cur && !cur.pending ? `&start=${cur.start}` : ""}`, {act});
 }
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
 function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff) {
@@ -2852,7 +2830,6 @@ async function clearPast() {
 }
 function newSession() {
   const S = session();
-  if (S.local) { lastRace = null; roundSel = null; toast("New session started"); return renderTiming(); }
   raceCommand("cmd=session", {act: "session", prevSession: S.session, hadFinished: S.rounds.some(r => r.end_ms != null)});
 }
 // Race state transitions, start-tone timing, and voice announcements driven from one effective state.
@@ -3033,9 +3010,6 @@ function onPasses() {
   const S = session();
   if (mode === "race" && (raceState() === 2 || S.state === "running" || S.state === "finishing")) {
     if (!prefs.callouts.on || !prefs.callouts.chime) tone(1250, 60, .04);
-    const v = raceView();
-    // An older timer: its own page ends the race. Never over the gate link, where what is missing may only be late.
-    if (direct() && S.local && v.rows.length && v.rows.every(r => r.done)) stopRace();
   }
   if (mode === "practice") tickPractice();
   else { renderBoard(); if (sheetSeat != null) renderSheet(); if (!busyState(S.state)) renderPanel(); }   // the result beside: its passes may come after the round ends
@@ -3055,7 +3029,7 @@ function keepTyped(draw) {
 }
 function drawTiming() {
   if (mode === "practice") return renderPractice();
-  const S = session(), sess = roundSel === "session" && !S.local, kind = sess ? "session" : "round";
+  const S = session(), sess = roundSel === "session", kind = sess ? "session" : "round";
   if ($("main").firstElementChild?.dataset.kind !== kind) {
     $("main").innerHTML = `<div class="prac race" data-kind="${kind}"><div id="panel"></div><div id="heats"></div>
       <div class="rankrow"><div><h1 id="lbh"></h1><p id="lbsub"></p></div><div class="rk"><div id="rtabs"></div>${tvButton()}</div></div>
@@ -3067,10 +3041,10 @@ function drawTiming() {
   const rd = shownRound(S), f = fmtNow(), rankName = (RANKS.find(([k]) => k === f.rank) || RANKS[0])[1], key = `${kind}:${roundKeyOf(S, rd)}`;
   if (boardKey !== key) { boardKey = key; rowLaps.clear(); }
   morph($("cols"), (sess ? ["", "Pilot", rankName, f.rank === "best" ? "Laps" : "Best lap", "Rounds", "Gap"] : ["", "Pilot", "This lap", "Last lap", "Best", "Average", "Total", "Gap"]).map(h => `<span>${h}</span>`).join(""));
-  $("lbh").textContent = sess ? "Session" : rd ? roundName(rd, S) : "Leaderboard";
-  const sub = sess ? RANK_SAY[f.rank] : rd ? `${cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`)}. ${rd.end_by === "laps" ? "Placed by who gets there first." : "Placed by laps, then by who got there first."}` : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "", off = !sess && !S.local && discarded(rd);
-  const cut = sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r) && isShort(r)) : rd && Number.isFinite(rd.start) && isShort(rd) ? [rd] : [], coming = !S.local && st?.older_coming && cut.some(r => r.short == null);   // coming: the dongle has started again and has the newest passes, so far
-  morph($("lbsub"), `${coming ? "Earlier passes are still being read. " : cut.length ? `<b class="cut">${sess ? `Round ${cut.map(r => r.n).join(", ")}: some` : "Some"} passes did not reach this page, so laps may be too few.</b> ` : ""}${sess && lostRounds(S) ? `<b class="cut">${lostSayRounds(S)}</b> ` : ""}${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && !S.local && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
+  $("lbh").textContent = sess ? "Session" : rd ? roundName(rd) : "Leaderboard";
+  const sub = sess ? RANK_SAY[f.rank] : rd ? `${cap(`${heatSay(rd)}${fmtSay(rd)}${rd.holeshot ? "" : ", no holeshot"}`)}. ${rd.end_by === "laps" ? "Placed by who gets there first." : "Placed by laps, then by who got there first."}` : heatsOn() ? `Heat ${heatName(prefs.heatNext)} is up` : "", off = !sess && discarded(rd);
+  const cut = sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r) && isShort(r)) : rd && Number.isFinite(rd.start) && isShort(rd) ? [rd] : [], coming = st?.older_coming && cut.some(r => r.short == null);   // coming: the dongle has started again and has the newest passes, so far
+  morph($("lbsub"), `${coming ? "Earlier passes are still being read. " : cut.length ? `<b class="cut">${sess ? `Round ${cut.map(r => r.n).join(", ")}: some` : "Some"} passes did not reach this page, so laps may be too few.</b> ` : ""}${sess && lostRounds(S) ? `<b class="cut">${lostSayRounds(S)}</b> ` : ""}${off ? "Discarded: it does not count in the session." : esc(sub)}${!sess && rd?.end_ms != null ? ` <button class="lnk" data-off="${rd.n}">${off ? "Count it again" : "Discard round"}</button>` : ""}`);
   morph($("rtabs"), roundTabs(S));
   const tabs = $("rtabs").firstElementChild;   // many rounds scroll; the newest is in view
   if (tabs && tabs.dataset.n !== String(S.rounds.length)) { tabs.dataset.n = S.rounds.length; tabs.scrollLeft = tabs.scrollWidth; }
@@ -3083,17 +3057,17 @@ const RANK_SAY = {laps: "Placed by each pilot's best round: most laps, then the 
   best3c: "Placed by the fastest three laps in a row in one round.",
   best3: "Placed by the three fastest laps of all finished rounds."};
 const cap = s => s && s[0].toUpperCase() + s.slice(1);
-const roundName = (r, S = session()) => r?.final ? "Final" : r?.n && !S.local ? `Round ${r.n}` : "Race";
+const roundName = r => r?.final ? "Final" : r?.n ? `Round ${r.n}` : "Race";
 const heatSay = rd => { const l = lineupOf(rd)?.l; return l ? `heat ${l}, ` : ""; };
-const roundSay = (r, S) => { const l = lineupOf(r)?.l; return `${roundName(r, S)}${l ? `, heat ${l}` : ""}`; };
+const roundSay = r => { const l = lineupOf(r)?.l; return `${roundName(r)}${l ? `, heat ${l}` : ""}`; };
 // Did the round run its course, or was it stopped before anyone had finished?
 const roundOver = v => !!v.rows[0]?.done || (v.rd.end_by === "mins" && v.rd.end_ms != null && v.rd.end_ms >= v.rd.start + v.rd.mins * 60000);
 // The rounds as tabs: the session first, then each round, the final last. None before the first round.
 function roundTabs(S) {
-  if (S.local || !S.rounds.length) return "";
+  if (!S.rounds.length) return "";
   const sel = roundSel === "session" ? "session" : (shownRound(S)?.n ?? null);
   return `<div class="rtabs" role="group" aria-label="Round shown"><button data-round="session" aria-pressed="${sel === "session"}">Session</button>${S.rounds.map(r =>
-    `<button data-round="${r.n}" ${discarded(r) ? `class="off"` : ""} aria-label="${cap(roundSay(r, S))}${discarded(r) ? ", discarded" : r.end_ms == null ? ", running" : ""}" aria-pressed="${sel === r.n}">${r.final ? "Final" : r.n}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live"></i>` : ""}</button>`).join("")}</div>`;
+    `<button data-round="${r.n}" ${discarded(r) ? `class="off"` : ""} aria-label="${cap(roundSay(r))}${discarded(r) ? ", discarded" : r.end_ms == null ? ", running" : ""}" aria-pressed="${sel === r.n}">${r.final ? "Final" : r.n}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live"></i>` : ""}</button>`).join("")}</div>`;
 }
 function renderSessionHead() { keepFocus(drawSessionHead); }
 function drawSessionHead() {
@@ -3123,7 +3097,7 @@ function renderPanel() {
   renderHeats();
   P.dataset.rx = receiverDown();
   const S = session(), f = fmtNow(), linked = online(), lt = st?.timer?.laprf, ltRace = !!lt?.race, cur = S.rounds.at(-1);
-  const nextN = (cur?.n || 0) + 1, name = roundSay(cur, S), nextHeat = heatsOn() ? `heat ${heatName(prefs.heatNext)}` : "", busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
+  const nextN = (cur?.n || 0) + 1, name = roundSay(cur), nextHeat = heatsOn() ? `heat ${heatName(prefs.heatNext)}` : "", busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
   const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostLine("race") + lostLine("seat");
   const stat = (k, id, v = "") => `<div class="sb-stat ${id === "p-fast" ? "fastest" : ""}"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
@@ -3131,7 +3105,7 @@ function renderPanel() {
     morph(P, `${ltLine}<div class="sbar">${left}<div class="sb-acts">${acts}</div></div>`);
     const main = P.querySelector(".main"), now = main && meaning(main); if (now && now !== mainIs) { if (mainIs) { mainAt = Infinity; setTimeout(() => { mainAt = performance.now(); }); } mainIs = now; }   // busy in between, and back to the same: no new button
   };
-  if (S.reading) { bar(clock("", flying() ? "Waiting" : linked || !st && reachable ? READING : AWAY()), ""); return tickPanel(); }
+  if (S.reading) { bar(clock("", flying() ? "Waiting" : linked && st.race_mode === false ? "Update the timer to race" : linked || !st && reachable ? READING : AWAY()), ""); return tickPanel(); }
   if (busyState(S.state)) {
     racePop = null;
     const staged = S.state === "staged";
@@ -3142,32 +3116,32 @@ function renderPanel() {
   }
   // Idle, or waiting for auto-start: the last round's result, then the format and the next start.
   const waiting = S.state === "waiting", done = !waiting && cur?.end_ms != null ? roundView(cur) : null, w = done?.rows[0], over = done && roundOver(done);
-  const left = startWait ? clock("wait", startWait.say) : done && !S.local && discarded(cur) ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name}</span></span><b class="w">Discarded</b></div>`
+  const left = startWait ? clock("wait", startWait.say) : done && discarded(cur) ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name}</span></span><b class="w">Discarded</b></div>`
     : done ? `<div class="sb-clock"><span class="sb-k"><span id="p-state">${name} ${byLimit(cur) ? `ended at the ${cur.mins} min limit` : `${over ? "finished in" : "stopped at"} ${mmss(cur.end_ms - cur.start)}`}</span></span>
       <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
-    : waiting ? clock("wait", `${S.local ? "Race" : `Round ${nextN}`}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
+    : waiting ? clock("wait", `Round ${nextN}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
     : clock("", flying() ? "Waiting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? AWAY() : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${placed().length}<small>in ${prefs.heats.length} heats</small>` : Object.keys(heatWho(0)).length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
   const canStart = linked && !receiverDown() && raceNeeds().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
-  const qualified = !S.local && !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
+  const qualified = !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
   if (!finalLaps) finalLaps = f.laps;
   if (racePop === "final" && !qualified) racePop = null;
   const pop = (id, lbl, body) => `<div class="rules"><button class="cta ghost" data-racepop="${id}" aria-expanded="${racePop === id}">${lbl}</button><div class="rulespop" ${racePop === id ? "" : "hidden"}>${body}</div></div>`;
   const limitField = mins => `<div class="field"><span>Time limit</span>${stepper("data-lstep", `${mins} min`, "time")}</div>`;
-  const auto = !S.local && f.auto ? `, auto ${(AUTOS.find(([s]) => s === f.auto) || [0, `${f.auto} s`])[1]}` : "";
+  const auto = f.auto ? `, auto ${(AUTOS.find(([s]) => s === f.auto) || [0, `${f.auto} s`])[1]}` : "";
   bar(left, `${pop("format", `${cap(fmtSay(f))}${auto}`, `
       <div class="field"><span>Ends after</span><div class="seg sm" id="fmtseg" role="group" aria-label="A round ends after"><i></i><button data-fmt="laps">Laps</button><button data-fmt="mins">Time</button></div></div>
       <div class="field"><span>${f.end_by === "laps" ? "Laps" : "Minutes"}</span>${stepper("data-rstep", f.end_by === "laps" ? f.laps : f.mins, f.end_by === "laps" ? "laps" : "minutes")}</div>
-      ${f.end_by === "laps" && !S.local ? limitField(f.mins) : ""}
+      ${f.end_by === "laps" ? limitField(f.mins) : ""}
       <div class="field"><span>Holeshot<small>The first pass starts the clock</small></span>${sw(f.holeshot, 'data-act="holeshot"', "Holeshot: the first pass starts the pilot's clock")}</div>
-      ${S.local ? "" : `<div class="field"><span>Auto-start</span><div class="seg sm" id="autoseg" role="group" aria-label="Start the next round by itself after"><i></i>${AUTOS.map(([s, t]) => `<button data-auto="${s}">${t}</button>`).join("")}</div></div>`}`)}
+      <div class="field"><span>Auto-start</span><div class="seg sm" id="autoseg" role="group" aria-label="Start the next round by itself after"><i></i>${AUTOS.map(([s, t]) => `<button data-auto="${s}">${t}</button>`).join("")}</div></div>`)}
     ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>${limitField(f.end_by === "laps" ? f.mins : limitMins())}${heatsOn() && racePop === "final" ? `
       <p class="fin-k">The best ${Object.keys(finalWho()).length} of the session</p><ul class="fin">${whoList(finalWho()).map(p => `<li>${chip(p.seat, p.mhz)}<span>${esc(p.name)}</span>${p.moved ? `<small>new channel</small>` : ""}</li>`).join("")}</ul>` : ""}${lostRounds(S) ? `<p class="fin-k">${lostSayRounds(S)}</p>` : ""}
       <button class="cta go" data-act="final" ${canStart ? "" : "disabled"}>Start the final</button>`) : ""}
     ${waiting && !startWait ? (busyAct?.act === "abort" ? `<button class="cta halt busy" disabled>Stopping…</button>` : `<button class="cta halt" data-act="abort">Stop countdown</button>`) : ""}
     ${startWait ? `<button class="cta ghost main" data-act="abort">Cancel start</button>` : starting ? `<button class="cta go busy main" disabled>Starting…</button>`
-      : `<button class="cta go main" data-act="start" ${canStart ? "" : "disabled"}>${waiting ? "Start now" : nextHeat ? `Start ${nextHeat}` : S.local ? "Start race" : `Start round ${nextN}`}</button>`}`);
+      : `<button class="cta go main" data-act="start" ${canStart ? "" : "disabled"}>${waiting ? "Start now" : nextHeat ? `Start ${nextHeat}` : `Start round ${nextN}`}</button>`}`);
   if (racePop === "format") placeFormat();
   tickPanel();
 }
@@ -3203,7 +3177,7 @@ function tickPanel() {
   if (S.state === "running" || S.state === "finishing") {
     if (cur) {
       const timed = cur.end_by === "mins", over = timed && !ms;
-      put("p-state", `${roundSay(cur, S)}${over ? ": time is up, last laps" : timed ? ": time left" : ""}`);
+      put("p-state", `${roundSay(cur)}${over ? ": time is up, last laps" : timed ? ": time left" : ""}`);
       put("p-lap", timed ? `${(v.lead.n || 0) + 1}` : `${Math.min(cur.laps, (v.lead.n || 0) + 1)}<small>of ${cur.laps}</small>`);
     }
   } else if (S.state === "waiting") {
@@ -3243,7 +3217,7 @@ function rowEl(p, cells = CELLS) {
 }
 function renderBoard() {
   const box = $("rows"); if (!box || view !== "timing" || mode !== "race") return;
-  const say = html => { morph(box, `<p class="empty">${html}</p>`); box.dataset.order = ""; }, S = session(), sess = roundSel === "session" && !S.local;
+  const say = html => { morph(box, `<p class="empty">${html}</p>`); box.dataset.order = ""; }, S = session(), sess = roundSel === "session";
   // Before the first round the heats above say it all: no board without a time on it.
   const early = !sess && !!st?.slots && !S.reading && !S.rounds.length && !busyState(S.state) && raceNeeds().length > 0;
   for (const e of [box.parentElement, $("lbh"), $("lbsub")]) e.hidden = early;
@@ -3286,12 +3260,12 @@ function fillBoard(v, rd, sess, box) {
 }
 // One pilot's laps in the round shown, or in every finished round of the session: {r: the pilot's numbers, items: laps and headings}.
 function raceLaps(who) {
-  const S = session(), sess = roundSel === "session" && !S.local, one = shownRound(S);
+  const S = session(), sess = roundSel === "session", one = shownRound(S);
   const views = (sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r)) : one ? [one] : []).map(rd => roundView(rd));
   const items = []; let all = [], best3 = 0, isFast = false, p = null;
   for (const v of views) {
     const r = v.rows.find(x => x.p.key === who); if (r) p = r.p; if (!r?.in) continue;
-    if (sess) items.push({brk: roundName(v.rd, S)});
+    if (sess) items.push({brk: roundName(v.rd)});
     r.lapAt.forEach((l, i) => items.push({n: i + 1, l: l.ms, legs: legLine(splitOf(p.seat, l.at)), pos: 1 + v.rows.filter(o => o !== r && o.lapAt[i] && o.lapAt[i].at < l.at).length}));
     all = all.concat(r.laps); if (r.best3 && (!best3 || r.best3 < best3)) best3 = r.best3;
     isFast = isFast || !sess && r.isFast;
@@ -5206,7 +5180,7 @@ const pageOf = id => ({start: "race", saving: "power", leds: "timer", restart: d
 const isHidden = id => !expert() && (id === "leds" || !dayPages().some(([p]) => p === pageOf(id)));
 // What is set to something of its own where it is not seen now, and matters for the laps or the battery.
 function hiddenSays() {
-  const D = st?.detect, f = session().local || reading ? null : fmtNow(), pw = setNow("power"), sv = setNow("saving"), says = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
+  const D = st?.detect, f = reading ? null : fmtNow(), pw = setNow("power"), sv = setNow("saving"), says = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
   return expert() ? "" : [unsent() && says("channels", "Channel changes not sent"), D && D.mode !== "manual" && says("detect", `Detection: ${MODES[D.mode]?.[0] ?? D.mode}`),
     f && f.min_lap_ms !== 3000 && says("race", `Shortest race lap: ${f.min_lap_ms / 1000} s`), !noBatt(power()) && pw && !pw.charge && says("power", "Charging is off"),
     !noBatt(power()) && sv && !sv.rest && says("saving", "Never rests when idle")].filter(Boolean).join("");
@@ -5365,9 +5339,9 @@ function raceSection() {
   const S = session(), f = fmtNow();
   if (S.reading) return `<section class="sec" id="s-start"><h2>Race</h2><p class="empty">${noChannelsYet()}</p></section>`;
   const num = (k, v, max, what, unit) => `<span class="inp num"><input type="number" min="0" max="${max}" step="1" value="${v}" data-rfmt="${k}" aria-label="${what}">${unit ? `<em>${unit}</em>` : ""}</span>`;
-  return `<section class="sec" id="s-start"><h2>Race</h2><p>${S.local ? "Kept in this browser." : "Saved on the timer, the same for every phone."} Laps, minutes and rounds are set beside the race itself.</p>${S.local ? "" : `<p class="note bad" id="racelost" role="status">${esc(lostSay("race"))}</p>`}
+  return `<section class="sec" id="s-start"><h2>Race</h2><p>Saved on the timer, the same for every phone. Laps, minutes and rounds are set beside the race itself.</p><p class="note bad" id="racelost" role="status">${esc(lostSay("race"))}</p>
       ${group(srow("Start tone", "Sounds at a random moment after Start, once the callout is over.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`),
-        S.local ? "" : srow("Shortest lap", "A pass sooner than this after the last one does not count.", num("min_lap_s", Math.round(f.min_lap_ms / 1000), 60, "Shortest lap", "s")))}
+        srow("Shortest lap", "A pass sooner than this after the last one does not count.", num("min_lap_s", Math.round(f.min_lap_ms / 1000), 60, "Shortest lap", "s")))}
       <p class="note" id="racelock" hidden>Change these between rounds.</p></section>`;
 }
 // ---------- detection: when a pass counts (st.detect from newer firmware, else each trigger by hand) ----------
@@ -5454,7 +5428,7 @@ function renderDetect() {
 }
 // What a round or a countdown locks in Settings: the race fields, and an update of the timer.
 function renderRaceLocks() {
-  const off = !session().local && busyState(session().state);
+  const off = busyState(session().state);
   document.querySelectorAll("[data-rfmt]").forEach(e => e.disabled = off);
   if ($("racelock")) $("racelock").hidden = !off;
   if ($("racelost")) $("racelost").textContent = lostSay("race");
@@ -5551,7 +5525,7 @@ function rowHeard(half) {
 const tiesNow = async () => { await tiesBusy; await askTies(); };   // asked after what was just done
 // The passes and rounds here stay with the timer they came from: each start of a timer has a number of its own.
 function otherTimer(back) {   // back: to the one that waited, and what was changed for it meanwhile goes to it
-  ++follows; if (st) st = {...st, timer: null, slots: null, detect: null, race: null, race_mode: null, link: st.link && {...st.link, up: false}};
+  ++follows; if (st) st = {...st, timer: null, slots: null, detect: null, race: null, link: st.link && {...st.link, up: false}};
   backAt = joinAt = performance.now(); followedAt = -Infinity; draft = slotsWas = null;
 }
 // The dongle greets a timer that it did not follow anew when it is chosen: not heard is no fault yet. Simulated, one of two was heard
@@ -6028,7 +6002,7 @@ function tvView() {
   }
   const rd = roundSel === "session" ? S.rounds.at(-1) : shownRound(S), v = rd ? roundView(rd) : raceView(), last = rd === S.rounds.at(-1), live = !!rd && rd.start <= now && rd.end_ms == null;
   for (const r of v.rows) { lastSays(r, v.rows.find(x => x.isFast)?.best); r.cur = live && r.in && !r.done ? now - r.at : null; }
-  return {title: rd ? roundName(rd, S) : "Race", sub: S.state === "waiting" && last ? `Next round${heatsOn() ? `, heat ${heatName(prefs.heatNext)}` : ""}` : cap(rd ? `${heatSay(rd)}${fmtSay(rd)}` : `${heatsOn() ? `heat ${heatName(prefs.heatNext)}, ` : ""}${fmtSay(fmtNow())}`),
+  return {title: rd ? roundName(rd) : "Race", sub: S.state === "waiting" && last ? `Next round${heatsOn() ? `, heat ${heatName(prefs.heatNext)}` : ""}` : cap(rd ? `${heatSay(rd)}${fmtSay(rd)}` : `${heatsOn() ? `heat ${heatName(prefs.heatNext)}, ` : ""}${fmtSay(fmtNow())}`),
     clock: rd?.end_ms != null && !(last && S.state === "waiting") ? rd.end_ms - rd.start : raceClock(S), rows: v.rows, race: v.rd};
 }
 const tvLong = r => Math.max(r.last, r.avg, r.best) >= 99995;   // 100 seconds and more
@@ -6169,7 +6143,7 @@ function tileLegs(r) {
 function splitLaps() {
   const all = [...splits.laps.values()].filter(l => !isStray({seat: l.seat, ms: l.start})), S = session();
   if (mode === "practice") { const from = sessionFrom(), cuts = stops(); return all.filter(l => l.start >= from && !(cuts.filter(c => c <= l.start).length % 2) && !cuts.some(c => c > l.start && c <= l.end)); }   // nor a lap over a pause
-  const R = roundSel === "session" && !S.local ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r)) : [shownRound(S)].filter(Boolean);
+  const R = roundSel === "session" ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r)) : [shownRound(S)].filter(Boolean);
   return all.filter(l => R.some(r => l.start >= r.start && l.start <= (r.end_ms ?? Infinity)));
 }
 // One board for each stretch: a pilot's highest speed there, or without one that is good enough the shortest time.
