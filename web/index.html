@@ -1330,6 +1330,7 @@ let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key
 let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
 // Whether the list here is the one the dongle has now, or there is none. Nothing that the page does by itself is worked out
 // before: a phone that was away for hours would judge its old copy, and send what came of it as a change.
+let listFails = 0, listAgain = -Infinity;   // since it was last read, and when it is asked for again
 const listRead = () => keptTag == null || kept?.tag === keptTag && Date.now() - keptAt < 5000;
 let tooLong = "";   // what the dongle has no room for in one item, told once
 function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too long to go there
@@ -1386,18 +1387,20 @@ async function syncKept(tag, at) {   // at: when that was asked, for a phone can
   if (keptBusy) return void (keptAgain = true);
   if (keptTag == null || !st?.slots || !prefs.heats || prefs.names || prefs.seatProfiles) return;   // no dongle's list, or prefs is not ready
   if (tag !== undefined && kept?.tag === tag && !keptLate) return;
+  if (kept?.tag !== keptTag && performance.now() < listAgain) return void (keptLate = true);
   keptBusy = true;
-  try { do { keptAgain = false; if (kept?.tag !== keptTag) await readKept(); await sendKept(); } while (keptAgain && keptTag != null); }
+  try { do { keptAgain = false; if (kept?.tag !== keptTag) { listAgain = performance.now() + Math.min(5000, 500 * 2 ** listFails++); await readKept(); } await sendKept(); } while (keptAgain && keptTag != null); }
   catch (e) { console.warn(e); keptLate = true; }   // again with the next answer
   keptBusy = false;
 }
 async function readKept() {
   const r = await fetch("/api/kept", {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}); if (!r.ok) throw new Error(`The dongle's list: HTTP ${r.status}`);
-  const [head, ...lines] = (await r.text()).split("\n"), G = {...JSON.parse(head), items: {}};
+  const [head, ...lines] = (await r.text()).split("\n"); listFails = 0; listAgain = -Infinity; const G = {...JSON.parse(head), items: {}};
   for (const l of lines) { const [k, rev, v] = l.split("\t"); if (v !== undefined && isMine(k)) G.items[k] = [+rev, v]; else if (k === "course") G.course = v; }
   const seats = {}; for (const [k, [rev, v]] of Object.entries(G.items)) if (k.startsWith("seat/")) { const o = seats[v]; if (o && G.items[o][0] > rev) delete G.items[k]; else { if (o) delete G.items[o]; seats[v] = k; } }   // two pages put one pilot on two channels at once: the last one
   meetKept(G); keptTag = G.tag;
 }
+const ofNow = round => round.includes(`"b":${boot()},`);   // a round as it is kept: of this start of the timer
 function meetKept(G) {
   const copies = keepJson(KEPT_COPY, {}), had = copies[G.store], theirs = Object.keys(G.items).length, ours = kept?.store === G.store ? kept : had; let mine, was = {};
   if (prefs.store === G.store && ours) { was = ours; mine = itemsNow(ours.as); }
@@ -1411,8 +1414,8 @@ function meetKept(G) {
     const now = G.items[k], lost = again && was.rev > G.from && !(now?.[0] > G.from) && (items[k] ? items[k][0] > G.from : !!now);   // written, or deleted, after what the dongle saved before it lost its power
     if (mine[k] !== as[k] || lost) { changed.add(k); if (mine[k] !== undefined) next[k] = mine[k]; } else if (now) next[k] = now[1];
   }
-  // A round that somebody else wrote first, while this page worked it out from an older "next": theirs, unless it was started here.
-  for (const k of changed) if (k.startsWith("round/") && as[k] === undefined && G.items[k] && !(k === `round/${session().session ?? 0}.${k.split(".")[1]}` && askedFor(+k.split(".")[1]))) for (const x of [k, "next"]) { changed.delete(x); if (G.items[x]) next[x] = G.items[x][1]; else delete next[x]; }
+  // A round that somebody else wrote first, while this page worked it out from an older "next": theirs, unless it was started here, or theirs is from before the timer's start.
+  for (const k of changed) if (k.startsWith("round/") && as[k] === undefined && G.items[k] && ofNow(G.items[k][1]) && !(k === `round/${session().session ?? 0}.${k.split(".")[1]}` && askedFor(+k.split(".")[1]))) for (const x of [k, "next"]) { changed.delete(x); if (G.items[x]) next[x] = G.items[x][1]; else delete next[x]; }
   const flew = next.flew && flewBoth(next.flew); if (flew !== next.flew) { next.flew = flew; changed.add("flew"); }
   const shown = ![undefined, G.store].includes(prefs.store) || JSON.stringify(mine) !== JSON.stringify(next);
   prefs.store = G.store; if (shown) takeItems(next);
@@ -1472,7 +1475,7 @@ async function sendKept() {
 }
 // Room on a full dongle: rounds from before the timer's start, the oldest rounds, then deleted pilots without a lap here.
 function keptTrim(now) {
-  const past = Object.entries(kept.items).filter(([k, [, v]]) => k.startsWith("round/") && !(k in now) && !(k in kept.as) && !v.includes(`"b":${boot()},`));
+  const past = Object.entries(kept.items).filter(([k, [, v]]) => k.startsWith("round/") && !(k in now) && !(k in kept.as) && !ofNow(v));
   if (past.length) { for (const [k, [, v]] of past) kept.as[k] = v; return true; }
   const rounds = Object.keys(now).filter(k => k.startsWith("round/")).length; if (rounds) { keptRounds = rounds >> 1; return true; }
   const n = prefs.profiles.length; prefs.profiles = prefs.profiles.filter(p => !p.gone || flown().has(p.id)); return prefs.profiles.length < n;
@@ -1788,6 +1791,7 @@ const peopleFor = seat => { const mhz = slotsNow()[seat]?.mhz; return people().s
 // that the laps count before anybody has said who it is. An older timer has no st.air: every channel that is on is shown then.
 const AIR_MS = 90000, emptied = {};   // emptied: {seat: the timer's ms when somebody said that nobody flies there}
 const sameAir = (h, mhz) => Math.abs(h.mhz - mhz) <= 10 || !!h.also?.includes(mhz);   // a seat has its frequency by hand, also between the channels
+const WAKE_MS = 10000;   // a timer that rests hears the dongle every other second
 const listens = () => !!st?.air?.on, airOf = i => st?.air?.heard?.find(h => sameAir(h, slotsNow()[i].mhz));
 const lastPass = i => passes.findLast(x => x.seat === i && x.boot === boot() && x.ms >= sessionFrom());
 const isHere = i => !!airOf(i) || timerNow() - (lastPass(i)?.ms ?? -Infinity) < AIR_MS;
@@ -2093,6 +2097,7 @@ function listen() {
   if (view !== "timing" || !a || !st.slots || !online() || racing() || S.reading || ties?.aside || tieBusy() || resting() || st.timer?.laprf?.client) return;
   const wait = seatWay || performance.now() - listenAt < 5000;
   if (!a.on) { if (!wait) { listenAt = performance.now(); command("cmd=listen&on=1").catch(() => {}); } return; }
+  if (!listRead()) return;   // whoever sits there may not be the one in this page's old copy
   if (mode === "race" || prefs.raced && !S.local && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
   const slots = slotsNow(), taken = new Set(slots.flatMap((s, i) => prefs.seated[i] || s.on && heardNow(i) ? [i] : [])), jobs = [];
   for (const h of a.heard) {   // as long as it is on the list: that counts the time the timer listened, and h.ago also a round
@@ -2253,7 +2258,7 @@ function planRound(final) {
   saveLineups();
 }
 // What a tab of this browser asked for as round n, until the timer tells of the round itself.
-function askedFor(n) { const a = lineups[sessKey(st.race)]?.plan; return a?.n === n && Date.now() - a.at < 60000 ? a : null; }
+function askedFor(n) { const a = lineups[sessKey(st.race || {})]?.plan; return a?.n === n && Date.now() - a.at < 60000 ? a : null; }
 // Another tab of this browser changed the pilots or saw a round.
 addEventListener("storage", e => {
   if (e.key === ARCHIVE && st) { recalled = older.is = ""; recall(); }
@@ -3806,6 +3811,7 @@ function alerts() {
       else if (timerOff()) add("isoff", "warn", "The timer is turned off", "Plug in power to turn it on.");
       else add("link", "bad", "The timer is not heard", "Check that it is on, or move closer.");
     }
+    if (listFails > 2) add("list", "warn", "The pilots cannot be read from the dongle", "Names and channels wait for it. Unplug the dongle and plug it in again.", {float: true});
     const ago = performance.now() - restartAt;
     if (ago < RESTART_SAY_MS) add("restarted", "warn", "The timer restarted", earlier().length ? `The laps are in <button class="lnk" data-act="earlier">Earlier sessions</button>` : "", {float: ago < 60000, now: true});
     if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}, or it misses laps.`);
@@ -7507,7 +7513,8 @@ document.addEventListener("click", e => {
     else if (a === "pastmore") { pastShow += PAST_STEP; drawPast(); tendPast(); } else if (a === "pastask" || a === "pastkeep") { pastAsk = a === "pastask"; drawPast(); } else if (a === "pastclear") clearPast();
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
     else if (a === "clock") giveTime(true);
-    else if (a === "wake") { el.disabled = true; el.textContent = "Waking"; command("cmd=listen&on=1").catch(() => { el.disabled = false; el.textContent = "Wake it now"; }); }   // any command does, and it listens already
+    else if (a === "wake") { const back = () => { el.disabled = false; el.textContent = "Wake it now"; };
+      el.disabled = true; el.textContent = "Waking"; command("cmd=listen&on=1").then(() => setTimeout(() => { if (el.isConnected && resting()) { back(); toast("The timer did not wake. Try again."); } }, WAKE_MS), back); }   // any command does, and it listens already
     else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
       unlockAudio(); if (prefs.raced) toPractice();
