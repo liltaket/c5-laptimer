@@ -613,6 +613,16 @@ void sendTag() {
     web.sendHeader("X-Kept", tag);
 }
 
+void serveApi() {
+    size_t len;
+    if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
+    const char* method = web.method() == HTTP_POST ? "POST" : "GET";
+    int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
+    sendTag();
+    web.sendHeader("Cache-Control", "no-store");
+    web.send(status, "application/json", String(answer).substring(0, len));
+}
+
 // The state, for a page that asks with wait= (common/held_answers.h). atOnce:
 // it need not rest before it asks again.
 void sendState(uint32_t since, bool atOnce) {
@@ -659,16 +669,6 @@ void answerHeld() {
         news = station.news(now);
     }
     for (decltype(held)::Held h; held.next(news, now, &h);) web.answer(h.client, [&h] { sendState(h.since, true); });
-}
-
-void serveApi() {
-    size_t len;
-    if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
-    const char* method = web.method() == HTTP_POST ? "POST" : "GET";
-    int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
-    sendTag();
-    web.sendHeader("Cache-Control", "no-store");
-    web.send(status, "application/json", String(answer).substring(0, len));
 }
 
 // /api/kept (common/kept.h). Its texts are too long for `answer`.
