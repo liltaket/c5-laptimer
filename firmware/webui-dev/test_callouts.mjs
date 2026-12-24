@@ -1843,6 +1843,11 @@ const TESTS = {
     await t.js(`{ sit(addPerson("Anna").id, 0); addPerson("Bo"); addPerson("Cia"); 0 }`); await hear([5658, 60000], [5732, 5000]); same("still heard", (await asked(2)).includes("Anna"), false);
     await hear([5658, 60000, 9], [5732, 5000]); same("changed channel?", (await asked(2)).split(",")[0], "Anna"); same("only asked", await t.js("nameOf(prefs.seated[0])"), "Anna");
   },
+  async "people: a timer that rests hears nobody, which is said, and can be woken"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}/mock/`, set = q => fetch(at + q, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); const t = await open("rests", {mock: i, path: "?mode=practice&quiet"}), says = () => t.js(`document.querySelector("#pbody .empty")?.textContent`);
+    await until("nobody", async () => await says() === "Nobody in the airTurn a drone on and it shows up here."); await set("rest?on=1"); await until("it rests", async () => await says() === "The timer restsIt hears nobody until it is awake. Wake it");
+    await t.js(`document.querySelector("[data-act=wake]").click()`); same("it is on its way", await t.js(`document.querySelector("[data-act=wake]")?.textContent ?? "Waking"`), "Waking"); await until("awake", async () => /^Nobody/.test(await says())); same("it listens", await t.js("listens() && !resting()"), true);
+  },
   async "people: what a strong drone sets off beside its own channel has no splits, no top speed, and is not said"() {
     const t = await people("ghost", "?mode=practice&quiet"); await t.js(`{ const now = Math.round(timerNow()); st.air.heard = [{mhz: 5658, db: 60, ago: 0, since: now - 60000, also: []}]; 0 }`); await t.fly(0, [50000, 40000, 30000, 3000]); await t.fly(1, [49500, 40400, 29800, 2700]);
     await t.js(`{ course = {rev: 1, timers: [{id: "a", name: "Start", m: 60, heard: 1}, {id: "b", name: "Tunnel", heard: 1}]}; for (const x of passes) splits.laps.set(passId(x), {seat: x.seat, start: x.ms, end: x.ms + 10000, legs: [{ms: 2000, sure: true, mps: 30 + x.seat, mps_sure: true, mps_board: true}, {ms: 8000, sure: true}]}); 0 }`);

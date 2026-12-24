@@ -3464,7 +3464,8 @@ function tickPractice(fresh) {
   morph($("p-off"), st?.slots ? offSay() : "");
   morph($("p-wait"), st?.slots ? findSay() : "");
   const msg = !st?.slots ? noChannelsYet()
-    : !v.rows.length ? listens() ? `<b class="em">Nobody in the air</b>Turn a drone on and it shows up here.` : noChannels() : "";
+    : !v.rows.length ? listens() && resting() ? `<b class="em">The timer rests</b>It hears nobody until it is awake. <button class="lnk" data-act="wake">Wake it</button>`
+    : listens() ? `<b class="em">Nobody in the air</b>Turn a drone on and it shows up here.` : noChannels() : "";
   $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card
   if (msg) { if (box.dataset.msg !== msg) { box.innerHTML = `<p class="empty">${msg}</p>`; box.dataset.msg = msg; delete box.dataset.lay; pEls.clear(); } return; }
   // Tiles on a wide screen, and on a phone too for one or two pilots; a board for more. One can be large, the others small below.
@@ -7493,6 +7494,7 @@ document.addEventListener("click", e => {
     else if (a === "pastmore") { pastShow += PAST_STEP; drawPast(); tendPast(); } else if (a === "pastask" || a === "pastkeep") { pastAsk = a === "pastask"; drawPast(); } else if (a === "pastclear") clearPast();
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
     else if (a === "clock") giveTime(true);
+    else if (a === "wake") { el.disabled = true; el.textContent = "Waking"; command("cmd=listen&on=1").catch(() => { el.disabled = false; el.textContent = "Wake it"; }); }   // any command does, and it listens already
     else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
       unlockAudio(); if (prefs.raced) toPractice();
