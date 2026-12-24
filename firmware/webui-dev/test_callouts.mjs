@@ -1525,7 +1525,7 @@ const TESTS = {
     await until("not heard yet", async () => /Tunnel is not heard/.test(await text())); await set("air?fly=5732&lap=5"); await until("a lap", () => t.js(`[...splits.laps.values()].some(l => l.end)`), 40000); same("no fault and no time", [/Tunnel is not heard/.test(await text()), await t.js(`document.querySelectorAll(".stretches li").length`)], [true, 0]);
     await set("course?deaf=0"); await until("Manual says nothing of speed", async () => /60 m1R3No name\d.\dFor speeds, set the timers to Auto/.test(await text()), 20000);
     const top = v => t.js(`topSpeed(${JSON.stringify(v)}.map(mps => ({mps, mps_board: true})))?.mps ?? null`); same("a record needs company", [await top([30]), await top([40, 30, 29]), await top([31, 30]), await top([40, 30]), await top([])], [30, 30, 31, 30, null]);
-    same("why there is none", await t.js(`(course.timers[1].heard = null, ["waiting", "none", "several", "order", "start", "flying"].map(why => legWhy({why}, 0)))`), ["Tunnel is not heard yet", "Not seen", "Seen more than once", "Flown in another order", "From the start tone", ""]);
+    same("why there is none", await t.js(`(course.timers[1].heard = null, ["waiting", "none", "unknown", "several", "order", "start", "flying"].map(why => legWhy({why}, 0)))`), ["Tunnel is not heard yet", "Not seen", "Channel then not known", "Seen more than once", "Flown in another order", "From the start tone", ""]);
     await set("course?old=1"); await until("an older dongle: nothing of it", async () => await text() === ""); same("no fault on the way", t.errors, []);
   },
   async "goggles: the UID of a pilot's phrase goes to the dongle, the phrase nowhere, and it is told who flies where"() {
@@ -1851,7 +1851,7 @@ const TESTS = {
   async "people: what a strong drone sets off beside its own channel has no splits, no top speed, and is not said"() {
     const t = await people("ghost", "?mode=practice&quiet"); await t.js(`{ const now = Math.round(timerNow()); st.air.heard = [{mhz: 5658, db: 60, ago: 0, since: now - 60000, also: []}]; 0 }`); await t.fly(0, [50000, 40000, 30000, 3000]); await t.fly(1, [49500, 40400, 29800, 2700]);
     await t.js(`{ course = {rev: 1, timers: [{id: "a", name: "Start", m: 60, heard: 1}, {id: "b", name: "Tunnel", heard: 1}]}; for (const x of passes) splits.laps.set(passId(x), {seat: x.seat, start: x.ms, end: x.ms + 10000, legs: [{ms: 2000, sure: true, mps: 30 + x.seat, mps_sure: true, mps_board: true}, {ms: 8000, sure: true}]}); 0 }`);
-    same("only the laps of the drone itself", await t.js("splitLaps().map(l => l.seat).join()"), "0,0,0,0"); await t.clear();
+    same("only the laps of the drone itself", await t.js("splitLaps().map(l => l.seat).join()"), "0,0,0,0"); await t.js("prefs.session.stops = (at => [at + 2000, at + 4000])(passes[1].ms); 0"); same("nor a lap over a pause", await t.js("splitLaps().length"), 3); await t.js("prefs.session.stops = []; 0"); await t.clear();
     await t.js("prefs.callouts.on = true; announceSpeeds([...splits.laps.values()].slice(-1)); 0"); await sleep(600); same("not said", (await t.heard()).join(), "");
     await t.js("announceSpeeds([...splits.laps.values()].filter(l => !l.seat).slice(-1)); 0"); await until("the drone's own is", async () => /speed 108/.test((await t.heard()).join()));
   },
