@@ -305,6 +305,10 @@ public:
     int api(const char* method, const char* path, const char* form, uint32_t nowMs, char* out, size_t cap,
             size_t* len);
 
+    // Another number when there is something a page should know at once: a
+    // pass, the race, a command's result. Not for levels, which always move.
+    uint32_t news(uint32_t nowMs) const;
+
     // For tests and logs.
     bool linkUp(uint32_t nowMs) const {
         bool idle = lastReplyIdle_ || !busy(nowMs);

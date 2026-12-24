@@ -1503,6 +1503,7 @@ async function api(path, body, signal) {
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(late);
   const j = await r.json().catch(late);
+  if (path.startsWith("/api/state")) { news = r.headers.get("X-News") || ""; askNow = r.headers.get("X-Ask") === "0"; }
   if (path.startsWith("/api/state")) queueMicrotask(() => { syncKept(r.headers.get("X-Kept")); syncSplits(r.headers.get("X-Splits")); });   // once st has it
   if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
@@ -1536,10 +1537,15 @@ async function checkPage(tries = 3) {
   try { const was = await openedTag, now = await pageTag(); if (was && now && was !== now) location.reload(); }
   catch (e) { console.warn(e); if (tries > 1) setTimeout(checkPage, 5000, tries - 1); }
 }
+// The base station keeps a question for the state until there is something new, a quarter of a second at the most, and says
+// with X-Ask: 0 that the page need not rest before the next. An older one, the timer itself and one with all its few places
+// taken say nothing, and the page rests as it always did. A hidden tab takes a place only if it calls the laps.
+let news = "", askNow = false;
+const canWait = () => st && !direct() && (!document.hidden || prefs.callouts.on);
 async function refresh() {
   const readWas = reading, first = !st, whose = follows, older = st?.older_coming;
   try {
-    let s = await api(`/api/state?since=${next}`);
+    let s = await api(`/api/state?since=${next}${canWait() ? `&wait=250&news=${news}` : ""}`);
     if (s.run === run && whose !== follows) return;
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
@@ -7898,7 +7904,8 @@ let lastSlots = "", lastVia = null, loopT = 0, refreshing = false, loopSaid = ""
 async function loop() {
   clearTimeout(loopT);
   if (refreshing) return;
-  refreshing = true;
+  refreshing = true; askNow = false;
+  const asked = performance.now();
   try {
     if (!uploading) await refresh();
     tendShare();
@@ -7924,7 +7931,8 @@ async function loop() {
     if (loopSaid !== `${e}`) console.error(e);
     loopSaid = `${e}`;
   } finally { refreshing = false; }
-  loopT = setTimeout(loop, raceSent ? 100 : 250);
+  const rest = askNow ? asked + 40 - performance.now() : raceSent ? 100 : 250;
+  if (rest > 0) loopT = setTimeout(loop, rest); else loop();   // no timer: in a hidden tab the shortest is a second
 }
 const pokeRefresh = () => { clearTimeout(loopT); loopT = setTimeout(loop, 40); };
 { const q = new URLSearchParams(location.search), is = q.get("tv"); if (is !== null) showTv(is === "light" ? "light" : "dark", q.get("pilot")); }
