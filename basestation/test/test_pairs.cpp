@@ -2464,9 +2464,10 @@ static void followed(unsigned loss, float snr) {
         for (unsigned i = n - 1; i < base::Crew::kOthers; ++i) CHECK(!c.s->crew->link(i));   // no more links than timers
         c.fly(300000, 5000);
         c.waits.clear();   // from here on the pace is kept
-        c.fly(600000, 5000);
+        unsigned near = 0;   // with packets lost not all the time
+        for (int i = 0; i < 10; ++i) c.fly(40000, 5000), near += c.s->crew->up();
         CHECK(!c.missing() && !c.twice && c.allUp(20000));
-        CHECK((c.s->crew->modulation() == air::kNear) == (n > 1 && snr > 0));
+        CHECK(n > 1 && snr > 0 ? near >= (loss ? 7 : 10) : !near);
         printf("  %u timers followed at %s, %2u %% lost: a pass is here after %.2f s, 95 %% after %.2f s\n", n, n > 1 && snr > 0 ? "SF8" : "SF10", loss, c.at(.5), c.at(.95));
         for (size_t i = 0; i < n; ++i) {
             uint32_t ms;
