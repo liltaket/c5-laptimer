@@ -135,9 +135,9 @@ base::LapCopy modeCopy;   // and of their power modes
 goggles::Goggles goggleLaps;
 kept::Kept keptItems;
 constexpr char kCourseKey[] = "course";   // one that no page writes itself (kept.h: kOwn)
-// What a course must leave free: a page's answers and the network's packets
-// come and go in it (an answer is copied twice as it is sent).
-constexpr size_t kLeaveFree = 2 * kAnswer + 8 * 1024;
+// What a course must leave free: the longest text from a page, the pilots'
+// list, and the network's packets come and go in it.
+constexpr size_t kLeaveFree = kept::kMaxBody + 16 * 1024;
 struct CourseKeep : course::Board::Keep {
     void* take(size_t n) override { return heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) >= n + kLeaveFree ? malloc(n) : nullptr; }
     const char* save(const char* text) override { return keptItems.set(kCourseKey, text, millis()); }
@@ -629,7 +629,7 @@ void serveApi() {
     int status = api(method, web.uri().c_str(), form().c_str(), overUsb(), &len);
     sendTag();
     web.sendHeader("Cache-Control", "no-store");
-    web.send(status, "application/json", String(answer).substring(0, len));
+    web.send_P(status, "application/json", answer, len);   // from where it is: only loop() answers, one at a time
 }
 
 // /api/kept (common/kept.h). Its texts are too long for `answer`.
