@@ -335,8 +335,9 @@ public:
     // and has told another base station since: they would not go in front of
     // number 1, which is from before that start.
     bool olderComing() const { return olderKept_ && givesOlder_ && !passesFrom1_; }
-    // Passes from before this base station knew the seat's channel get their channel
-    // from the saved laps, once those are read. Another number: some have.
+    // Passes from when this base station did not know the seat's channel get it
+    // from the saved laps, once those are read. Another number: some have, or
+    // turned out to be such passes.
     uint32_t channelsFound() const { return channelsFound_; }
     // Those already read then, in one row with number 1: 0 is the one before
     // it. Null: not read yet, or fallen out again.
@@ -414,6 +415,8 @@ private:
     bool savedDue(uint32_t nowMs) const;
     void storeSaved(const gate::Reply& r, uint32_t nowMs);
     void findChannels();
+    void retuned(unsigned seat, uint32_t timerMs);
+    void lacksChannel() { noChannel_ = savedNew_ = true; }
     uint16_t mhzAt(unsigned seat, uint32_t timerMs) const;
     bool sendClear(laps::Place to, uint32_t nowMs);
     void followTime(uint32_t nowMs);
@@ -487,6 +490,7 @@ private:
     uint16_t levels_[gate::kSeats] = {};
     gate::Slot slots_[gate::kSeats];
     uint32_t tunedMs_[gate::kSeats] = {};   // the timer's clock when its channel was first read as it is: before that it may have been another
+    uint32_t tunedToMs_[gate::kSeats] = {};   // and when it was last sure to be that still
     uint8_t slotPages_ = 0;   // bit per page of kSlotsPerReply seats received
     uint8_t slotsStale_ = 0;  // and per page changed since it was received
     // the timer's race session (kCmdGetRace): published only once its rounds are all in
