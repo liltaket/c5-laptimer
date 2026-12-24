@@ -26,15 +26,19 @@ static int checks = 0, fails = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 using Bytes = std::vector<uint8_t>;
-static const uint32_t kNumbers = 88172645u;
-static uint32_t rndNow = kNumbers;
+static const uint32_t kNumbers = 88172645u;   // as it always was: not chosen for what the tests say with it
+static uint32_t rndStart = kNumbers, rndNow = kNumbers;
 static uint32_t rnd() {
     rndNow ^= rndNow << 13, rndNow ^= rndNow >> 17, rndNow ^= rndNow << 5;
     return rndNow;
 }
 // For a test whose limits are close to what is usual: it gets the same numbers
-// whatever is tested before it.
-static void sameNumbers() { rndNow = kNumbers; }
+// whatever is tested before it. What it says with others: test/over_sets.py.
+static void sameNumbers() { rndNow = rndStart; }
+static bool overSets = false;
+static void figure(const char* what, double value) {
+    if (overSets) printf("figure|%s|%.3f\n", what, value);
+}
 static void random(uint8_t* out, size_t n) {
     while (n--) *out++ = (uint8_t)(rnd() >> 13);
 }
@@ -3265,6 +3269,9 @@ static void othersGoOn() {
         }
         if (!silent) base[0] = half, base[1] = most;
         printf("  3 timers followed%s: half %.2f s, 95 %% %.2f s\n", silent == 1 ? ", and one that is off" : silent ? ", and the one in use is off" : "", half, most);
+        const char* const which[] = {"3 timers followed", "3 followed, one more is off", "3 followed, the one in use is off"};
+        figure((std::string(which[silent]) + ": half of the passes are here after, s").c_str(), half);
+        figure((std::string(which[silent]) + ": 95 % are, s").c_str(), most);
         // The one in use is looked for at the usual speed, and often: a pass waits for a look at most.
         if (silent == 2) CHECK(half <= base[0] * 1.3 && most <= base[1] + .5);
         else CHECK(half <= base[0] * 1.1 && most <= base[1] * 1.15);
@@ -3286,7 +3293,9 @@ static void besideAnotherSet() {
     for (unsigned loss : {0u, 10u}) {
         double down = 0, n = 0;
         std::vector<uint32_t> waits;
+        uint32_t gone = 0, late = 0;   // the longest that a link was down, and that a pass was not here
         for (int k = 0; k < 6; ++k) {
+            uint32_t upMs[3] = {};
             Course c(std::vector<uint8_t>(3, 2), loss);
             std::vector<std::unique_ptr<Timer>> theirs;
             Set& other = c.w.add();
@@ -3313,12 +3322,22 @@ static void besideAnotherSet() {
                     if (c.w.now % 100) continue;
                     const base::Link* l = other.crew->of(77 + i);
                     down += !c.up(i) + !(l && l->linkUp(c.w.now)), n += 2;
+                    if (c.up(i) || !upMs[i]) upMs[i] = c.w.now;
+                    gone = std::max(gone, c.w.now - upMs[i]);
                 }
             }
+            for (const auto& m : c.made)
+                if (!m.passes.empty()) late = std::max(late, c.w.now - m.passes.begin()->first);
             waits.insert(waits.end(), c.waits.begin(), c.waits.end());
         }
         std::sort(waits.begin(), waits.end());
         const double half = waits.empty() ? 99 : waits[waits.size() / 2] / 1000.;
+        const std::string at = "beside another set, both with the timer in use off, " + std::to_string(loss) + " % lost: ";
+        figure((at + "a link is down, % of the time").c_str(), 100 * down / n);
+        figure((at + "the longest it is, s").c_str(), gone / 1000.);
+        figure((at + "half of the passes are here after, s").c_str(), half);
+        figure((at + "95 % are, s").c_str(), waits.empty() ? 99 : waits[waits.size() * 95 / 100] / 1000.);
+        figure((at + "the last one is, s").c_str(), std::max(late, waits.empty() ? 0 : waits.back()) / 1000.);
         printf("  beside another set, both with the timer in use off, %u %% lost: a link is down %.1f %% of the time, a pass is here after %.2f s\n", loss, 100 * down / n, half);
         CHECK(down / n < (loss ? .15 : .08) && half < (loss ? 2.5 : 1.7));
     }
@@ -3336,6 +3355,12 @@ static void fasterTogether() {
         c.made[0].passes[from] = from;
         while (!near(c) && c.w.now - from < ms) c.step();
         for (uint32_t i = 0; i < 300; ++i) c.step();
+        if (overSets) {   // the time until all are there, or the base station has gone back
+            const auto all = [&] { return std::all_of(c.timers.begin(), c.timers.end(), [](const auto& t) { return t->deafUntil == UINT32_MAX || t->speed.sf == air::kNear.sf; }); };
+            const uint32_t at = c.w.now;
+            while (near(c) && !all() && c.w.now - at < 60000) c.step();
+            figure("to the faster speed: a timer is there later than the base station by, s (at most 0.3 is not told apart)", (c.w.now - at + 300) / 1000.);
+        }
         for (const auto& t : c.timers) CHECK(t->deafUntil == UINT32_MAX || t->speed.sf == air::kNear.sf);
         return near(c);
     };
@@ -3484,9 +3509,17 @@ static void fasterTogether() {
     printf("  another set starts beside two or four at the faster speed: it has its timer within %u to %u ms\n", least, most);
 }
 
-int main() {
+int main(int argc, char** argv) {
     load("test_key.pub", key, sizeof key);
     load("full.manifest", manifest, sizeof manifest);
+    if (argc > 1) {   // for over_sets.py: the tests with close limits, with that set of random numbers
+        overSets = true;
+        rndStart = kNumbers ^ (uint32_t)atoi(argv[1]) * 2654435761u;
+        othersGoOn();
+        besideAnotherSet();
+        fasterTogether();
+        return 0;
+    }
     whole(0);
     whole(10);
     tryAgain();

@@ -694,6 +694,7 @@ that is not free.
 
 ```sh
 bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, lap times in goggles, the simulator receiver, gate_bridge.py's check of a page
+bash test/run.sh sets 32            # the middle and the worst of what several timers on one channel take, over so many sets of random numbers
 cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
 cd modem && pio run                 # ESP8285: the modem, which can also follow a handset
 ```

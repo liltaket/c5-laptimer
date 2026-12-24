@@ -24,6 +24,15 @@ pair=(../firmware/src/pairing.cpp ../firmware/src/pair_record.cpp ../firmware/sr
 ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp common/crew.cpp "${pair[@]}" ../firmware/src/timer_end.cpp ../firmware/src/ota_device.cpp
       ../firmware/src/ota_manifest.cpp ../firmware/src/ota_unpack.cpp ../firmware/test/third_party/miniz/miniz_tinfl.c)
 
+# test_pairs: base stations with several timers each.
+course=(-I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp
+       ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp
+       ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp common/course_board.cpp common/splits.cpp test/test_pairs.cpp)
+# run.sh sets [how many]: only what test_pairs measures, over so many sets of random numbers. 32 take four minutes, four at a time.
+if [[ ${1:-} == sets ]]; then
+    "$CXX" -std=c++17 -O2 -Wall -Wextra -Werror -I common -I ../firmware/src "${course[@]}" -o "$out/test_pairs_sets"
+    exec python3 -B test/over_sets.py "$out/test_pairs_sets" "${2:-32}"
+fi
 "$CXX" "${flags[@]}" common/modem_frame.cpp ../firmware/src/lora_air.cpp test/test_modem_frame.cpp -o "$out/test_modem_frame"
 "$CXX" "${flags[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
@@ -34,9 +43,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp common/crew.cpp
 "$CXX" "${flags[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_shared_air.cpp -o "$out/test_shared_air"
-"$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
-    ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
-    ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp common/course_board.cpp common/splits.cpp test/test_pairs.cpp -o "$out/test_pairs"
+"$CXX" "${flags[@]}" "${course[@]}" -o "$out/test_pairs"
 "$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_ota_link.cpp -o "$out/test_ota_link"
