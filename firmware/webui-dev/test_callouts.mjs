@@ -1926,6 +1926,12 @@ const TESTS = {
     await a.js("startRace(false)"); await until("the round", () => a.js("st.race.rounds.length === 1 && st.race.rounds[0].end_ms != null && session().state === 'idle'"), 90000); await sleep(1500);
     const off = t => t.js("discarded(session().rounds[0])"); await a.js("discardRound(1, true)"); await until("left out on both", async () => await off(b), 6000); await b.js("discardRound(1, false)"); await sleep(4000); same("both", [await off(a), await off(b)], [false, false]);
   },
+  async "kept: a page opened for the first time after a round goes on, and its own fault is not a dongle that is away"() {
+    const t = await open("kept-11", {mock: serve("--gate"), path: "?mode=practice&quiet"}); await until("read", () => t.js("!!kept && online()"));
+    same("no heats of its own yet", await t.js(`{ refreshing = true; clearTimeout(loopT); const was = st; st = {...st, race: {...st.race, rounds: [{n: 1, start: 1000, end_ms: 2000}]}}; prefs.heats = null; prefs.heatsSet = false; let r; try { arrange(); r = [prefs.heatsSet, prefs.heats.length]; } catch (e) { r = e.message; } st = was; r; }`), ["flown", 1]);
+    await t.js(`{ window.real = noteStart; noteStart = () => { throw Error("on purpose"); }; refreshing = false; loop(); }`); const ids = () => t.js("alerts().map(x => x.id).filter(x => /fault|server/.test(x)).join()"); await until("said", async () => await ids() === "fault"); same("still there", await t.js("[reachable, online()]"), [true, true]);
+    await t.js("noteStart = real; 0"); await until("over", async () => await ids() === "");
+  },
   async "kept: a phone that wakes with an old list sends nobody home before it has read the new one"() {
     const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-12a", {mock, path}), b = await open("kept-12b", {mock, path}); await fetch(`http://127.0.0.1:${MOCK + mock}/mock/air?empty=1`, {method: "POST"});
     await a.js(`sit(addPerson("Gus").id, 7)`); const gus = t => t.js("nameOf(prefs.seated[7])"); await until("on both", async () => await gus(b) === "Gus"); await sleep(1000);

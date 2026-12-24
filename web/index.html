@@ -1569,15 +1569,18 @@ async function checkPage(tries = 3) {
   try { const was = await openedTag, now = await pageTag(); if (was && now && was !== now) location.reload(); }
   catch (e) { console.warn(e); if (tries > 1) setTimeout(checkPage, 5000, tries - 1); }
 }
+// A fault in the page itself is not a device that does not answer. Logged once, and said, for what comes after it was not done.
+let fault = "";
+function ownFault(e) { reachable = true; if (fault !== `${e}`) console.error(e); fault = `${e}`; }
 async function refresh() {
-  const readWas = reading, first = !st, whose = follows, older = st?.older_coming;
+  const readWas = reading, first = !st, whose = follows, older = st?.older_coming; let heard = false;
   try {
-    let s = await api(`/api/state?since=${next}`);
+    let s = await api(`/api/state?since=${next}`); heard = true;
     if (s.run === run && whose !== follows) return;
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); if (sim && !flying()) askSim(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; s = await api("/api/state?since=0"); } }
+      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); if (sim && !flying()) askSim(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; heard = false; s = await api("/api/state?since=0"); heard = true; } }
     }
     reachable = true;
     const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
@@ -1606,8 +1609,8 @@ async function refresh() {
     if (gog !== null) syncGog(); else if (performance.now() > gogWait) askGog();
     if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
-    syncRaceFlow(); sayResult(fresh);
-  } catch (e) { if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss
+    syncRaceFlow(); sayResult(fresh); fault = "";
+  } catch (e) { if (heard) ownFault(e); else if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = true; reading = !st?.race; } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
   if (raceSent && st?.cmd?.waiting && ABOUT.race.test(st.cmd.waiting.what)) raceSent.at = performance.now();   // still tried
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
@@ -1918,11 +1921,11 @@ function arrange() {
   if (!st?.slots) return false;
   const KEYS = ["heats", "heatNext", "heatsSet", "seated", "clipSeats", "profiles", "raceUse", "raced", "flew", "benched"], shot = () => JSON.stringify(KEYS.map(k => prefs[k])), was = shot();
   if (prefs.seatProfiles || prefs.names) takeOldPilots();
-  prefs.clipSeats ||= Array(8).fill(""); goneHome();
-  const S = session(), flownOnce = !S.local && S.rounds.some(r => r.end_ms != null);
-  if (!prefs.heatsSet && flownOnce) prefs.heatsSet = "flown"; else if (prefs.heatsSet === "flown" && !S.reading && !flownOnce && !heatsOn()) prefs.heatsSet = false;
-  if (!prefs.heatsSet) { prefs.heats = [Object.fromEntries(prefs.seated.flatMap((id, i) => id && (!prefs.raceUse || prefs.raceUse.includes(i)) ? [[i, id]] : []))]; prefs.heatNext = 0; }
-  else if (heatsOn() && !Object.keys(prefs.heats[prefs.heatNext] || {}).length && !busyState(S.state)) prefs.heatNext = nextHeat(prefs.heatNext);   // an emptied heat is passed over
+  prefs.clipSeats ||= Array(8).fill(""); const know = listRead(), one = () => [Object.fromEntries(prefs.seated.flatMap((id, i) => id && (!prefs.raceUse || prefs.raceUse.includes(i)) ? [[i, id]] : []))]; if (know) goneHome();
+  const S = session(), flownOnce = !S.local && S.rounds.some(r => r.end_ms != null); prefs.heats ||= one();   // the page's first time here, after a round
+  if (!know); else if (!prefs.heatsSet && flownOnce) prefs.heatsSet = "flown"; else if (prefs.heatsSet === "flown" && !S.reading && !flownOnce && !heatsOn()) prefs.heatsSet = false;
+  if (!prefs.heatsSet) { prefs.heats = one(); prefs.heatNext = 0; }
+  else if (know && heatsOn() && !Object.keys(prefs.heats[prefs.heatNext] || {}).length && !busyState(S.state)) prefs.heatNext = nextHeat(prefs.heatNext);   // an emptied heat is passed over
   // The timer keeps a recording per channel, for other phones: not where a heat has someone else fly. One that was
   // there before is left ("?" and who should have it) until its channel changes hands.
   slotsNow().forEach((_, i) => {
@@ -3785,6 +3788,7 @@ function alerts() {
   const pw = power(), name = server()[0].toUpperCase() + server().slice(1);
   if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser saves nothing", `${keepBad === "full" ? "Free some space" : "Allow site data"}, or new results are lost.`, {float: true, now: true});
   if (!reachable && (restarting || simWait) || reachable && flying()) return out;   // away on purpose
+  if (fault) add("fault", "warn", "This page has a fault", "Load it again.", {float: true});
   if (!reachable) add("server", "bad", `${name} does not answer`, direct() ? "Check its cable and power." : "Check its cable.");
   else if (st) {
     if (pw?.turning_off && !timerOff()) add("off", "warn", "Timer turning off", "Plug in power to turn it on again.", {float: true, now: true});
