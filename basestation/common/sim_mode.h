@@ -97,6 +97,6 @@ struct View {
     uint32_t baud = 0, broken = 0;   // the UART's speed, and the frames that came in broken
     uint32_t firstUs = 0;            // from the request until the computer had the first sticks, 0 not yet
 };
-size_t describe(const View& v, const Pad& pad, char* out, size_t cap);
+size_t describe(const View& v, const Pad* pad, char* out, size_t cap);
 
 }  // namespace sim

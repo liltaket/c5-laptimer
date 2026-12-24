@@ -451,6 +451,9 @@ curl -d 'controller=0' http://192.168.7.1/api/sim   # no controller any more
   when the mode ends. Unplugging it is always a way out.
 - The receiver board has no binding mode and no Wi-Fi to fall into. If it
   restarts, it gets its order again by itself.
+- What it needs of memory, 9 kB, is taken at the start, while the controller
+  is in the USB device, so a round never lacks it. If it was not to be had,
+  `refused` says so, and asking for the mode again starts the base station again.
 - Only over USB, as pairing: a `POST` from the hotspot gets 403.
 - It is refused, with the reason in `error`, while a race or round runs or is
   about to on a timer that answers, while a timer is being paired, forgotten
@@ -649,7 +652,9 @@ python3 host/upload_voice.py --host http://192.168.7.1 --voice en
 (Or over the station's Wi-Fi at `--host http://192.168.4.1`.) The script
 uploads `firmware/webui-dev/voice-pack/voice_<voice>.{mp3,json}` via HTTP
 `PUT`, reads both back with `GET` to check exact length and bytes, and
-confirms `304 Not Modified` against the returned `ETag`.
+confirms `304 Not Modified` against the returned `ETag`. A `PUT` or a `GET`
+of a clip or a pack takes 4 kB of memory while it goes on, and answers 503 when
+that is not free.
 
 ## Building and flashing
 
