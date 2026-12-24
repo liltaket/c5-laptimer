@@ -37,6 +37,13 @@ The timer starts on PoE, charging:
     curl -X POST 'http://localhost:8080/mock/power?throttled=1'
     curl -X POST 'http://localhost:8080/mock/power?faults=0x20'   # the charger's REG0C
 
+the timer's log of its power modes, as the firmware's own code writes it (the
+kinds are in mock_modes.py, which needs g++), and in the same way the laps
+saved on it (mock_laps.py; none at first):
+
+    curl -X POST 'http://localhost:8080/mock/modes?kind=gap'
+    curl -X POST 'http://localhost:8080/mock/laps?kind=days'
+
 and the timer's GPS (searching at first, a fix after a minute):
 
     curl -X POST 'http://localhost:8080/mock/gps?state=fix'      # or search, setup, silent
@@ -107,6 +114,12 @@ nearly as strong, or nothing and a search of 5 s:
     curl -X POST 'http://localhost:8080/mock/find?mhz=5769,5880'
     curl -X POST 'http://localhost:8080/mock/find?s=5'
 
+People and settings (/api/kept, base station only) are in mock_kept.py:
+
+    curl -X POST 'http://localhost:8081/mock/kept?wipe=1'       a new base station
+    curl -X POST 'http://localhost:8081/mock/kept?restart=1'    power off and on, without what was not saved (?save=1)
+    curl -X POST 'http://localhost:8081/mock/kept?old=1'        one without it, ?old=0 back; ?max=500, ?error=text
+
 Lap times in goggles (/api/goggles, base station only) are in mock_goggles.py, which only keeps
 what it is told. An error of its radio, and a base station without it:
 
@@ -161,6 +174,7 @@ import math
 import os
 import random
 import re
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -173,9 +187,13 @@ from mock_ota import ota_package  # noqa: E402
 from mock_race import Session  # noqa: E402
 import mock_detect  # noqa: E402
 import mock_find  # noqa: E402
+import mock_host  # noqa: E402
+import mock_laps  # noqa: E402
+import mock_modes  # noqa: E402
 from mock_detect import Detect  # noqa: E402
 from mock_find import Finder  # noqa: E402
 from mock_goggles import Goggles  # noqa: E402
+from mock_kept import Kept  # noqa: E402
 import mock_pair  # noqa: E402
 import mock_sim  # noqa: E402
 import page_files  # noqa: E402 (firmware/tools, as ota_package)
@@ -258,6 +276,11 @@ class Board:
         self.stuck = False      # /mock/safe?on=stuck: the next cmd=restart never comes back
         self.boot()
 
+    def save_laps(self, kind):
+        if hasattr(self, "laps"):
+            self.laps.close()
+        self.laps = mock_laps.Laps(kind, self.gate, self.run)
+
     def restart_timer(self):
         if self.gate:   # the base station goes on; the timer is away, then new
             base, self.link_back = self.base_run, time.monotonic() + 6
@@ -302,6 +325,9 @@ class Board:
         self.station_upload_s = 0.0   # /mock/station?upload_s=N: an upload takes this long, and nothing else is answered
         self.run = self.rng.randrange(1, 65536)
         self.resting = False   # gate, /mock/rest: None: a timer that does not say
+        self.dark = False      # gate: the timer has turned itself off
+        self.modes = mock_modes.Modes(dongle=self.gate)
+        self.save_laps(self.laps.kind if hasattr(self, "laps") else "empty")   # stored, as well
         self.link_back = 0.0   # gate: the timer is away, restarting, until then
         self.dropped = 0       # gate, /mock/drop
         self.unheard = None    # gate, /mock/link: (since, the last answer heard, whether the modem still sends)
@@ -309,6 +335,7 @@ class Board:
         self.session = Session()   # in the timer's RAM: gone after a restart
         self.laprf = {"client": False, "race": 0}
         self.goggles = getattr(self, "goggles", None) or Goggles()   # in the base station's flash
+        self.kept = getattr(self, "kept", None) or Kept()            # there too
         self.wall = {"gps": getattr(self, "wall", {"gps": True})["gps"], "off": None, "tz": None, "asked": []}   # the time of day, from the GPS or a page
         self.old_goggles = getattr(self, "old_goggles", False)
         self.pair = getattr(self, "pair", None) or (mock_pair.Dongle(self.other_timer) if self.gate else mock_pair.Timer())   # stored, as well
@@ -461,7 +488,10 @@ class Board:
         t = time.monotonic()
         dt, self.power_at = t - self.power_at, t
         if self.off_at is not None and t >= self.off_at:   # dark until outside power comes back
-            self.off_at, self.offline_until = None, float("inf")
+            if self.gate:   # the base station goes on, with what it heard last
+                self.dark = True
+            else:
+                self.off_at, self.offline_until = None, float("inf")
         ps, outside = self.psettings, self.source != "battery"
         charge, charge_ma = "none", 0
         self.cold = self.temp_c < 25 or (self.cold and self.temp_c < 28)
@@ -670,6 +700,8 @@ class Handler(BaseHTTPRequestHandler):
         if code != 304:
             self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
+        if self.board.gate and not self.board.kept.old and self.path.startswith("/api/"):
+            self.send_header("X-Kept", self.board.kept.tag())
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
@@ -719,6 +751,9 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.send(404, "Unknown seat", "text/plain")
         seat = int(match[1])
+        if self.board.gate and not self.board.kept.old and seat > 5:   # their place holds what /api/kept keeps
+            self.close_connection = True
+            return self.send(501, json.dumps({"ok": False, "error": "no room for recordings of the last two channels"}))
         if self.command == "PUT":
             data = self.audio_upload(MAX_CLIP_BYTES)
             if data is None:
@@ -835,6 +870,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(503, json.dumps({"ok": False, "error": "reading the race from the timer", "reading": True}))
             with b.lock:
                 out = b.state(int(since) if since.isdigit() else 0)
+                if b.dark and not b.unheard:
+                    b.unheard = (time.monotonic(), out, True)
             if b.unheard:   # what was heard last; LiveTime is connected to the base station itself
                 since, was, sends = b.unheard
                 gone = time.monotonic() - since
@@ -852,9 +889,16 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/goggles" and b.gate and not b.old_goggles:
             with b.lock:
                 self.send(200, json.dumps(b.goggles.json()))
+        elif path == "/api/kept" and b.gate and not b.kept.old:
+            with b.lock:
+                self.send(200, b.kept.text(), "text/plain; charset=utf-8")
         elif path == "/api/pair" and not b.pair.old:
             with b.lock:
                 self.send(200, json.dumps(b.pair.json()))
+        elif path == "/api/modes" and b.modes.kind != "old":
+            self.send(*b.modes.answer(int(parse_qs(url.query).get("before", ["-1"])[0])))
+        elif path == "/api/laps" and b.laps.kind != "old":
+            self.send(*b.laps.answer("GET", url.query))
         elif path == "/api/time":
             with b.lock:
                 code, answer = b.time_api()
@@ -895,6 +939,8 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 if q.get("source") in ("poe", "usb", "battery"):
                     b.source = q["source"]
+                    if b.source != "battery" and b.dark:
+                        b.dark, b.off_at, b.unheard = False, None, None
                     if b.source != "battery" and b.offline_until == float("inf"):
                         b.offline_until = time.monotonic() + 3   # outside power turns it on again
                 if "mv" in q:
@@ -910,6 +956,14 @@ class Handler(BaseHTTPRequestHandler):
                 if "faults" in q:
                     b.faults = int(q["faults"], 0)
             return self.send(200, f"power {b.source}, battery {'%.0f mV' % b.bat_mv if b.battery else 'none'}\n", "text/plain")
+        if path == "/mock/modes":
+            b.modes = mock_modes.Modes(parse_qs(url.query).get("kind", ["days"])[0], b.gate)
+            return self.send(200, f"modes {b.modes.kind}\n", "text/plain")
+        if path == "/api/laps" and b.laps.kind != "old":
+            return self.send(*b.laps.answer("POST", self.body.decode()))
+        if path == "/mock/laps":
+            b.save_laps(parse_qs(url.query).get("kind", ["days"])[0])
+            return self.send(200, f"laps {b.laps.kind}\n", "text/plain")
         if path == "/mock/gps":
             state = parse_qs(url.query).get("state", [""])[0]
             b.gps_state = state if state in ("fix", "search", "setup", "silent") else None
@@ -948,6 +1002,20 @@ class Handler(BaseHTTPRequestHandler):
             b.wall["gps"] = q.get("gps", ["1"])[0] == "1"
             b.wall["off"] = int((time.time() + float(q["off"][0])) * 1000) - b.now_ms() if "off" in q else None
             return self.send(200, "clock mock set\n", "text/plain")
+        if path == "/mock/kept" and b.gate:   # ?old=1|0: without /api/kept; ?wipe=1; ?restart=1: power off and on; ?save=1; ?max=; ?error=text
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                k = b.kept
+                k.old, k.max, k.error = q.get("old", str(int(k.old))) == "1", int(q.get("max", k.max)), q.get("error")
+                for do in ("save", "restart", "wipe"):
+                    if do in q:
+                        getattr(k, do)()
+            return self.send(200, "kept mock set\n", "text/plain")
+        if path == "/api/kept" and b.gate and not b.kept.old:   # also beside the simulator and during a round: nothing here goes to the timer
+            with b.lock:
+                q = parse_qs(url.query)
+                code, answer = b.kept.change(q.get("store", [""])[0], self.body, q.get("read", [""])[0])
+                return self.send(code, json.dumps(answer))
         if path == "/mock/goggles" and b.gate:   # ?error=text or none; ?old=1: a base station without /api/goggles, ?old=0 back
             q = parse_qs(url.query)
             b.old_goggles = q.get("old", ["0"])[0] == "1"
@@ -1391,6 +1459,10 @@ def main():
     Handler.live = args.live
     Handler.published = args.published
     Handler.cloud = args.cloud
+    try:
+        mock_host.all_of_them()
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"/api/modes and /api/laps will fail, their programs cannot be built: {e}", file=sys.stderr)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
     print(f"mock {'base station' if args.gate else 'timer'} on http://{args.host}:{server.server_port}/ (Ctrl-C stops it)")

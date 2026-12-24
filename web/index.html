@@ -174,18 +174,16 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .ring{animation:ring 1.8s var(--ease) infinite} .ring.b{animation-delay:.3s}
 @keyframes ring{0%,100%{opacity:.2}35%{opacity:1}}
 .si small.warn{color:var(--warn)} .si small.bad{color:var(--stop)}
-.si.stale,.bl.old,.pr.old,.card.stale .hero,.card.stale .facts,.facts.old{filter:grayscale(1);opacity:.45;transition:opacity .3s var(--ease)}   /* last known, not now */
+.si.stale,.pmrow.old,.pr.old,.card.stale .hero,.card.stale .facts,.facts.old{filter:grayscale(1);opacity:.45;transition:opacity .3s var(--ease)}   /* last known, not now */
 .stalenote{margin:0;padding:10px 18px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .si small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--ink-3)}
 .stat b{display:block;width:9px;height:9px;border-radius:50%;background:var(--go)}
 .stat b.down{background:var(--stop)} .stat b.wait{background:var(--warn)}
-.pw{display:inline-flex} .pw.cold .batt{color:var(--warn)}
 /* the sound, by the logo: whether this tab speaks, a tap to mute it, or that the browser wants a tap first */
 .snd{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border-radius:9px;color:var(--ink-2)} .touch .snd{width:44px;height:44px}
 .snd.off{color:var(--ink-3)} .snd.ask{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
 @media (min-width:1100px){.snd{position:absolute;right:12px;top:calc(14px + env(safe-area-inset-top))} .brand{margin-right:40px} .touch .brand{margin-right:44px} .brand .wm{min-width:0} .brand .wm > *{overflow:hidden;text-overflow:ellipsis}}
 /* the battery: its level inside, green while it charges, red when low */
-.batt{color:var(--ink)} .batt.chg{color:var(--go)} .pw.low .batt{color:var(--stop)}
 @media (min-width:721px) and (max-width:1099px){
   :root{--nav-w:calc(76px + env(safe-area-inset-left))}
   header{align-items:center;padding:calc(14px + env(safe-area-inset-top)) 8px calc(14px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left))}
@@ -252,8 +250,6 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .pbar i{display:block;height:100%;border-radius:3px;background:var(--ink)}
 .pbar.chg i{background:var(--go)} .pbar.low i{background:var(--stop)} .pbar.held i{background:var(--warn)}
 .pb-line{display:flex;justify-content:space-between;gap:12px;color:var(--ink-2)} .pb-line .t{color:var(--ink-3)}
-.bl{display:flex;align-items:center;gap:10px;font-size:24px} .bl .pbar{flex:1;margin:0} .bl b{font-weight:600;letter-spacing:-.03em;line-height:1.1} .bl b.w{font-size:14px;letter-spacing:-.01em}
-.bl > span{flex:1;min-width:0;display:grid;gap:6px} .bl small{display:flex;align-items:center;gap:5px;font-size:13px;line-height:1.1;color:var(--ink-2)} .bl small svg{flex:none}
 .pr{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:10px;height:38px;font-size:13px;white-space:nowrap;color:inherit;text-decoration:none}
 .pr + .pr{border-top:1px solid var(--line-2)} .touch a.pr{height:44px}
 .pr .ic{display:flex;justify-content:center;color:var(--ink-3)}
@@ -302,8 +298,10 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 #sesshead .seg{min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}
 #sessfoot{margin-top:18px} #sessfoot .sess-acts span{font-size:13px} #sessfoot .lnk{margin-left:0;padding-left:0}
 .arch{list-style:none;margin:4px 0 0;padding:0}
-.arch li{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;align-items:center;gap:14px;height:44px;border-bottom:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
-.arch li span:first-child{color:var(--ink)}
+.arch > li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:14px;border-bottom:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
+.pt-open{display:grid;grid-template-columns:190px minmax(0,1fr);gap:14px;align-items:center;min-height:44px;text-align:left;color:inherit;font:inherit} .pt-open > :first-child{color:var(--ink)} .pt-open:hover > :first-child{text-decoration:underline;text-underline-offset:3px} .pt-open em{font-style:normal;color:var(--warn);margin-left:8px}
+.arch ol{grid-column:1/-1;list-style:none;margin:0 0 12px;padding:0;max-width:520px} .arch ol li{display:grid;grid-template-columns:34px minmax(0,1fr) 70px 64px;gap:12px;align-items:center;height:32px} .arch ol b{font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .arch ol span{text-align:right} .arch ol .fast{color:var(--ink);font-weight:600} .arch ol li > :only-child{grid-column:1/-1;text-align:left}
+.pt-note{margin:10px 0 0;font-size:13.5px;color:var(--ink-2)} .pt-foot,.pt-ask div{display:flex;align-items:center;gap:8px;min-height:38px;margin-top:12px} .pt-foot{gap:16px} .pt-foot .lnk{margin:0;padding:0;font-size:13.5px;color:var(--ink-2)} .pt-ask{margin-top:16px} .pt-ask p{margin:0;font-size:13.5px;color:var(--ink-2)} .pt-ask b{display:block;color:var(--ink);font-size:15px;font-weight:600}
 .cols{height:38px;font-size:12.5px;color:var(--ink-3)}
 .cols span:nth-child(n+3),.row .n{text-align:right}
 .row{height:78px;box-shadow:0 -1px 0 var(--line-2);background:var(--bg)}
@@ -532,7 +530,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
   .srow{grid-template-columns:1fr;gap:10px}
   .srow > .seg{display:flex} .srow > .seg button{flex:1;padding-left:4px;padding-right:4px}
   .srow{padding:12px 16px} .srow:has(> .sw,> i,> .step,> .btn,> .num,> .range,> .t,> input[type=color]){grid-template-columns:minmax(0,1fr) auto;gap:16px}   /* what is small stays beside its words */
-  .arch li{grid-template-columns:minmax(0,1fr) auto;height:auto;padding:10px 0;row-gap:2px} .arch li span:nth-child(2){grid-row:2}
+  .pt-open{grid-template-columns:minmax(0,1fr);gap:2px;padding:9px 0}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .pop{position:fixed;right:max(28px,calc((100vw - 1240px)/2 + 28px));top:60px;z-index:25;width:320px;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.12);padding:6px;font-size:13px}
@@ -1028,7 +1026,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .keys svg,.keys u{opacity:0;transition:opacity .16s} .keys svg{margin-bottom:6px} .keys u{position:absolute;left:14px;right:14px;bottom:11px;height:3px;border-radius:2px;background:currentColor;transform-origin:left} .keys .w{opacity:.25;transition:opacity .16s} .beep .w{opacity:1!important}
 #pair .pnow{color:var(--ink)} #pair .pnow i{opacity:1;transform:translateY(-3px)} #pair .pnow i::before,.pnow svg,.pnow u{opacity:1}
 .plate{position:absolute;inset:20px;border-radius:22px;color:var(--bg);overflow:hidden} .pbg{position:absolute;inset:0;background:var(--ink)}
-.goggle{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.goggle{position:absolute;inset:0;margin:auto;width:min(80cqw,106cqh);height:auto;overflow:visible;fill:none;stroke:var(--bg);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round} .goggle .front{fill:var(--ink)} .goggle .far{stroke:color-mix(in srgb,var(--bg) 45%,var(--ink))}
 .pchip{position:absolute;left:30px;top:26px;display:flex;align-items:center;gap:12px;font-size:19px;font-weight:600;letter-spacing:-.02em} .pchip .tim{position:relative;margin:0;width:calc(52px*var(--r));height:52px}
 .words{position:relative;display:flex;flex-direction:column;justify-content:center;min-width:0;padding:20px 48px 20px 40px} .words p{display:flex;align-items:center;gap:12px;margin:0;font-size:22px;font-weight:500;letter-spacing:-.015em;opacity:.7}
 .name{display:flex;align-items:center;gap:16px;min-width:0;height:clamp(110px,13vw,170px);margin-bottom:14px}
@@ -1043,6 +1041,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 .kind{display:grid;grid-template-columns:1fr 1fr;grid-column:1/-1;max-width:440px;padding:3px;border-radius:12px;background:var(--line-2)} .kind button{height:36px;border-radius:9px;color:var(--ink-2);font-size:14px} .kind [aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:600} .words .kind{margin-bottom:28px;flex:none;background:color-mix(in srgb,var(--bg) 9%,var(--ink))} .words .kind button{height:44px;color:inherit;font-size:15.5px} .words .kind [aria-pressed=true]{background:var(--bg);color:var(--ink)}
 .lent{color:var(--ink)} .lent .pbg{background:var(--bg);border:1px solid var(--line);border-radius:22px} .lent :is(.lit,.haze){opacity:0!important} #pair .lent .go{background:var(--ink);color:var(--bg)} #pair .words .whose{height:clamp(110px,13vw,170px);margin:0 0 14px -.03em;display:flex;align-items:center;white-space:nowrap;font-weight:680;letter-spacing:-.06em}
 @media (max-width:900px) and (orientation:portrait){
+  .goggle{stroke-width:1.7}
   .pfl,.plate{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto} .say{padding:26px 4px 2px} .say h1{font-size:34px!important} .mid > *{margin-top:22px} .pacts{margin-top:26px}
   #pair .cta{height:56px;font-size:17px} #pair .pacts .go{flex:1;width:auto} #pair .pacts.two .ghost{width:34%} .keys{max-width:none;gap:10px} .keys i{height:66px}
   .words{padding:0 24px 24px} .words p{font-size:18px} .words h1{font-size:30px} .name{height:104px;margin-bottom:8px} .words > .cta{width:100%!important} #pair .words .whose{height:104px;margin-bottom:8px} .fld,.both,#pair .words .note{max-width:none} .fld{margin:20px 0 10px} .both{margin-top:22px} .pchip{left:22px;top:20px;font-size:18px}
@@ -1086,6 +1085,30 @@ button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px
 @media (max-width:1099px){.simbar > div{padding-right:10px} .simbar .simb{display:grid} .simbar .do{display:block} .simbar .do + p{display:none} .simbar > div:has(.do.bad){--warn:var(--stop)}}
 @media (min-width:721px) and (max-width:1099px){.simgo{flex-direction:column;gap:7px;flex:none;width:60px;height:64px;margin-top:auto;border-radius:12px}}
 @media (max-width:720px){.simgo{flex:none;height:36px;padding:0 13px;border-radius:999px} .simbar{padding:12px 16px 0}}
+
+/* the timer's power mode: an open ring, as full as the battery, with the per cent in it and the mode's mark in the opening */
+.pm{--tone:var(--ink);display:inline-flex} .pm.chg{--tone:var(--go)} .pm.held{--tone:var(--warn)} .pm.low{--tone:var(--stop)} .pm.unk,.pm.off{--tone:var(--ink-3)}
+.gg{display:block;flex:none;width:var(--z,30px);height:auto;color:var(--tone)} .gg circle,.gg path{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round} .gg .bk{stroke:color-mix(in srgb,var(--ink) 15%,transparent)} .unk .gg .bk{stroke:var(--off);stroke-linecap:butt} .gg .sol{fill:currentColor;stroke:none} .gg text{fill:currentColor;font-weight:700;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.gg .mv1{animation:pmwave 2.4s ease-in-out infinite} .gg .mv2{animation:pmbreathe 5.5s ease-in-out infinite} @keyframes pmwave{0%,100%{opacity:1}50%{opacity:.25}} @keyframes pmbreathe{50%{opacity:.5}}
+.gg .flow{stroke:var(--bg);stroke-linecap:butt;animation:pmflow 2.2s linear infinite} @keyframes pmflow{0%{stroke-dashoffset:0;opacity:0}15%,80%{opacity:.75}100%{stroke-dashoffset:var(--to);opacity:0}}
+[data-si=batt] > span{height:auto} [data-si=batt] small{margin-top:-4px} @media (min-width:1100px){.dock .stat{align-items:flex-end;padding-bottom:6px}}
+.pmrow{--z:44px;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;padding:9px 14px 8px;color:inherit;text-decoration:none} .pmrow b{font-size:15px;font-weight:600;line-height:1.2} .pmrow.low b{color:var(--stop)} .pmrow.held b{color:var(--warn)} .pmrow .v{font-size:13px;color:var(--ink-2)} .spop section:has(> .pmrow){padding:0} @media (hover:hover){.pmrow:hover{background:var(--line-2)}}
+.pmcard{display:grid;grid-template-columns:minmax(250px,41%) 1fr} .pmcard .hero{display:grid;align-content:center;padding:14px 18px 12px} .pmbig{--z:98px;display:flex;align-items:center;gap:16px} .pmbig b{white-space:nowrap;font-size:21px;font-weight:600;letter-spacing:-.025em;line-height:1.15} .pmbig.low b{color:var(--stop)} .pmbig.held b{color:var(--warn)} .pmbig.unk b,.pmbig.off b{color:var(--ink-2)}
+.pmcard .facts{grid-template-columns:1fr;border-left:1px solid var(--line-2)} .pmcard .facts > div{flex-direction:row;align-items:baseline;gap:8px;padding:11px 18px} .pmcard .facts small{flex:1;font-size:13.5px} .pmnote{grid-column:1/-1;margin:0;padding:10px 18px;border-top:1px solid var(--line-2);font-size:13.5px;color:var(--ink-2)}
+.pmset{--z:32px} .facts .pm{--z:26px;margin:-4px 0}
+@media (min-width:721px) and (max-width:1099px){[data-si=batt]{max-height:48px} [data-si=batt]:not(.no){padding:4px 0}}
+@media (max-width:720px){[data-si=batt] > span{--z:29px} .pmcard{grid-template-columns:1fr} .pmcard .hero{padding:14px 16px 12px} .pmcard .facts{border-left:0} .pmcard .facts > div{padding:11px 16px} .pmnote{order:1;padding:10px 16px}}
+/* one day: the battery's level, and under it what the timer did, told apart by height as well as by colour */
+.dayc{padding:14px 18px 16px} .dayc > p{margin:0;color:var(--ink-3);font-size:14px} .dayh{display:flex;align-items:center;gap:2px;min-height:30px;margin-left:-7px} .dayh b{font-size:15px;font-weight:600} .dn{position:relative;width:28px;height:28px;display:grid;place-items:center;border-radius:50%;color:var(--ink-2)} .dn::after{content:"";position:absolute;inset:-8px} .dn:disabled{opacity:.25} @media (hover:hover){.dn:hover:not(:disabled){background:var(--line-2);color:var(--ink)}}
+.dsay{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink-2);white-space:nowrap} .dsay span{display:flex;align-items:center;gap:4px} .dsay svg{flex:none;color:var(--ink)} .dsay b{font-size:inherit;font-weight:500;color:var(--ink)}
+.dplot{position:relative;margin-top:12px;touch-action:pan-y;outline-offset:6px;cursor:crosshair} .dlvl{position:relative;height:88px;margin-bottom:10px;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2)} .dlvl svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible} .dlvl path{fill:none;stroke:var(--ink);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.dlvl em{position:absolute;font-style:normal;font-size:12px;line-height:1;color:var(--ink-2);background:var(--bg);padding:1px 3px;border-radius:3px;white-space:nowrap} .dlvl .s{transform:translate(calc(-100% - 6px),-50%)} .dlvl .e{transform:translate(7px,-50%)} .dlvl .l{transform:translate(0,-19px)} .dlvl .r{transform:translate(-100%,-19px)} .dlvl .u{margin-top:24px}
+.dband{position:relative;height:30px} .dband i{position:absolute;bottom:0;min-width:2px;border-radius:3px;transition:opacity .15s} .d-awake,.d-cable{height:100%} .d-awake{background:var(--ink)} .d-cable{background:var(--go)} .d-rest{height:46%;background:var(--off)} .d-deep_sleep{height:22%;background:var(--off)} .d-off{height:3px;background:color-mix(in srgb,var(--ink) 26%,var(--bg))}
+.dplot.on .dband i:not(.at){opacity:.3} .dcur{position:absolute;top:0;bottom:0;width:1px;background:var(--ink-3);pointer-events:none} .dcur::after{content:"";position:absolute;left:-4px;top:var(--y,-99px);width:9px;height:9px;margin-top:-4px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--bg)} .dcur.bare::after{display:none}
+.dhrs{position:relative;height:16px;margin-top:7px;font-size:12px;color:var(--ink-3)} .dhrs span{position:absolute;transform:translateX(-50%)} .dhrs .l{transform:none} .dhrs .r{transform:translateX(-100%)}
+.dtots{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:14px} .dtots div{display:grid;grid-template-columns:auto 1fr;column-gap:8px} .dtots div > span{height:14px;width:10px;display:flex;align-items:flex-end;align-self:center} .dtots i{width:10px;border-radius:2.5px} .dtots .d-none{height:100%;border:1px dashed var(--off)} .dtots b{font-size:16px;font-weight:600;letter-spacing:-.02em} .dtots small{grid-column:2;font-size:12.5px;color:var(--ink-3)}
+@media (max-width:720px){.dayc{padding:12px 16px 14px} .dtots{display:grid;grid-template-columns:1fr 1fr;gap:12px 10px} .dsay{gap:6px;font-size:13px}}
+@media (prefers-reduced-motion:reduce){.gg *{animation:none!important} .gg .flow{display:none}}
 </style>
 <script>
 // Touch screens (iPad, iPhone) get bigger controls: the .touch rules above. ?touch forces it, to see that layout with a mouse.
@@ -2363,6 +2386,7 @@ const earlier = () => archived().filter(d => d.key !== sessKey() && (d.rounds.le
 // A practice kept without rounds, as one long round: {rd, laps}, or null when nobody flew a lap. Longer than the maximum lap is a landing.
 const practices = new WeakMap();
 function practiceOf(d) {
+  if (!d) return null;
   if (practices.has(d)) return practices.get(d);
   const rd = {n: 0, final: false, end_by: "mins", mins: 1e6, laps: 0, holeshot: true, min_lap_ms: d.minLap || 0, start: 0, end_ms: null, who: Object.fromEntries(d.pilots.map(p => [p.seat, p]))};
   const rows = roundView(rd, archCtx({...d, passes: d.passes.filter(([seat, ms]) => !d.out?.[`${seat}:${ms}`])})).rows.map(r => ({...r, lapAt: r.lapAt.filter(l => l.ms <= (d.maxLap || Infinity))})), laps = rows.reduce((n, r) => n + r.lapAt.length, 0);
@@ -2400,7 +2424,8 @@ function sessionCsv(d) {
   const ctx = archCtx(d);
   const q = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v;
   const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat,passes_missing"];
-  const views = d.rounds.length ? d.rounds.filter(rd => !rd.off).map(rd => roundView(rd, ctx)) : [practiceOf(d)].filter(Boolean);
+  const views = d.rounds.length ? d.rounds.filter(rd => !rd.off).map(rd => roundView(rd, ctx)) : [];
+  views.push(...[practiceOf(d.rounds.length ? d.loose : d)].filter(Boolean));
   for (const {rd, rows} of views) for (const r of rows) r.lapAt.forEach((l, i) => lines.push([rd.n || "practice", rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
     (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || "", rd.short ? 1 : 0].join(",")));
   return "\ufeff" + lines.join("\n") + "\n";   // the mark tells Excel that names are in UTF-8
@@ -2409,7 +2434,120 @@ function download(name, text) {
   const a = Object.assign(document.createElement("a"), {href: URL.createObjectURL(new Blob([text], {type: "text/csv"})), download: name});
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-const csvName = d => `${d.rounds.length ? "race" : "practice"}-${d.utcOff != null && d.rounds[0] ? new Date(d.rounds[0].start + d.utcOff).toISOString().slice(0, 16).replace(/[:T]/g, "-") : new Date(d.saved).toISOString().slice(0, 10)}.csv`;
+const csvName = d => { const t = pastWhen(d); return `${d.rounds.length ? "race" : "practice"}-${t == null ? `undated-${d.boot}` : new Date(t).toISOString().slice(0, d.utcOff == null ? 10 : 16).replace(/[:T]/g, "-")}.csv`; };
+// ---------- earlier sessions ----------
+// Those the timer has saved (GET /api/laps: every pass and round, from every start, the newest first) and those this browser
+// kept, as one list: the laps from the timer, the names from here. They are history: never on the board, never called out.
+const PAST_STEP = 6, PAST_APART = 3 * 3600000;   // so many are shown at a time; so long a silence ends a session
+let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false;   // past: {state: "ok", "none" or "broken", saved, recs, more}
+async function getSaved(before) {
+  const r = await fetch(`/api/laps${before == null ? "" : `?before=${before}`}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
+  if (r.status === 404 || r.status === 400) return null;   // older firmware, or a timer that is lent
+  if (!r.ok) throw Error(r.statusText);
+  return r.json();
+}
+const pastRests = () => inRound() || flying() || !!ties?.aside;   // not read then
+// Down to the sessions that are shown, a page at a time. What is known already is kept, unless something was missing in it.
+async function readPast() {
+  const who = pastFor, open = pastOpen, left = () => who !== pastFor || pastRests();
+  pastBusy = true;
+  try {
+    let got = await getSaved(open ? 0 : null); if (left()) return;
+    if (!got?.saved?.works) return void (past = {state: got ? "broken" : "none"});
+    const same = past.saved?.area === got.saved.area, known = same && past.recs && !past.recs.some(x => x.gap) ? past.recs : [], lowest = l => l.findLast(x => x.at)?.at;
+    if (past.saved?.clearing && !got.saved.clearing) toast("The laps saved on the timer are cleared");
+    past = {state: "ok", saved: got.saved, recs: same && past.recs || [], more: same && !!past.more};
+    if (!open) return;
+    let top = got.laps, more = got.more;
+    while (more && known.length && lowest(top) > known[0].at) { got = await getSaved(lowest(top)); if (left() || !got?.laps) return; top = top.concat(got.laps); more = got.more; }
+    const low = lowest(top), i = known.findIndex(x => x.at < low);
+    past = {...past, recs: i < 0 ? top : top.concat(known.slice(i)), more: i < 0 ? more : past.more};
+    while (past.more && pastOpen && pastSessions().length < pastShow) {
+      drawPast(); got = await getSaved(lowest(past.recs)); if (left() || !got?.laps) return;
+      past = {...past, recs: past.recs.concat(got.laps), more: got.more && got.laps.length > 0};
+    }
+  } catch (e) { if (!past.state) past = {state: "broken"}; }   // else what was read stays, and it is asked again
+  finally { pastBusy = false; pastAt = performance.now(); drawPast(); }
+}
+function tendPast() {
+  const who = `${direct()}:${ties?.id ?? ""}`; if (who !== pastFor) { pastFor = who; past = {}; pastAt = -Infinity; pastSel = ""; pastAsk = false; drawPast(); }
+  if (pastBusy || !$("past") || pastRests()) return;
+  const since = performance.now() - pastAt, wants = pastOpen && past.state === "ok" && past.more && pastSessions().length < pastShow;
+  if (since > (past.saved?.clearing ? 2000 : !past.state || wants || pastOpen && !past.recs?.length && past.saved?.laps ? 1000 : pastOpen ? 60000 : 120000)) readPast();
+}
+// What the timer has saved, as sessions like those kept here (sessionData), the oldest first.
+function savedSessions(recs, more) {
+  const off = new Map(), order = new Map(), when = x => x.ms ?? x.start ?? x.end, race = session().rounds[0]?.start ?? Infinity;
+  for (const x of recs) if (x.utc != null && !off.has(x.boot)) off.set(x.boot, x.utc - x.ms);   // the last date of a start is for all of it
+  const list = recs.filter(x => x.boot != null && x.utc == null && x.cleared == null).reverse(); list.forEach(x => order.has(x.boot) || order.set(x.boot, order.size));
+  list.sort((a, b) => order.get(a.boot) - order.get(b.boot) || when(a) - when(b));
+  const out = []; let d = null, of = null, n = 0, lent = false;
+  for (const x of list) {
+    if (x.boot !== of) of = x.boot, d = null, n = 0, lent = false;
+    if (x.lent != null) { lent = x.lent; d = null; continue; }
+    if (of === boot() && (when(x) >= race || x.n && when(x) >= sessionFrom() && d?.rounds.at(-1)?.end_ms !== null)) continue;   // of the race or the practice that goes on
+    if (x.end != null) { const r = d?.rounds.findLast(r => r.n === x.round); if (r) r.end_ms = d.last = x.end; continue; }
+    if (!d || when(x) - d.last > PAST_APART || x.round <= (d.rounds.at(-1)?.n ?? 0))
+      out.push(d = {key: `t${of}:${when(x)}`, boot: of, lent, utcOff: off.get(of) ?? null, rank: "laps", rounds: [], passes: [], seats: {}, cut: false, minLap: prefs.minLap, maxLap: prefs.maxLap});
+    d.last = when(x);
+    if (x.round) { d.rounds.push({n: x.round, final: x.final, end_by: x.end_by, laps: x.laps, mins: x.mins, holeshot: x.holeshot, min_lap_ms: x.min_lap_ms, start: x.start, end_ms: null}); continue; }
+    if (x.n !== n + 1) { d.cut = true; const r = d.rounds.at(-1); if (r && (r.end_ms == null || r.end_ms >= x.ms)) r.short = true; }
+    n = x.n; d.passes.push([x.seat, x.ms]); d.seats[x.seat] = x.mhz;
+  }
+  for (const d of out) d.pilots = Object.entries(d.seats).map(([seat, mhz]) => ({seat: +seat, name: "", mhz, id: "", key: `s${seat}`}));
+  return more ? out.slice(1) : out;   // the oldest one is not read to its beginning
+}
+// The same session, kept here too: its names, and what was discarded.
+function withKept(d, had) {
+  const at = x => `${x[0]}:${x[1]}`, seen = new Set(d.passes.map(at)), names = new Map(had.pilots.map(p => [p.seat, p])), by = new Map(had.rounds.map(r => [r.start, r]));
+  const rounds = d.rounds.map(r => { const k = by.get(r.start); by.delete(r.start); return k ? {...r, end_ms: r.end_ms ?? k.end_ms, who: k.who, heat: k.heat, off: k.off} : r; });
+  return {...d, utcOff: d.utcOff ?? had.utcOff, rank: had.rank, out: {...d.out, ...had.out}, rounds: [...rounds, ...by.values()].sort((a, b) => a.start - b.start),
+    passes: [...d.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1]), pilots: [...had.pilots, ...d.pilots.filter(p => !names.has(p.seat))]};
+}
+const pastWhen = d => { const at = d.rounds[0]?.start ?? d.passes[0]?.[1]; return at != null && d.utcOff != null ? at + d.utcOff : d.saved ?? null; };   // null: nobody knows
+let pastMade = {};
+function pastSessions() {
+  const own = earlier(), is = JSON.stringify([own.map(d => d.key), boot(), sessionFrom(), session().rounds[0]?.start, prefs.minLap, prefs.maxLap]);
+  if (pastMade.is === is && pastMade.recs === past.recs && pastMade.more === past.more && pastMade.text === arch.text) return pastMade.list;
+  const left = new Set(own), list = [];
+  for (let d of savedSessions(past.recs || [], past.more)) {
+    const starts = new Set(d.rounds.map(r => r.start)), at = new Set(d.passes.map(x => `${x[0]}:${x[1]}`));
+    for (const had of own) if (left.has(had) && +had.key.split(":")[0] === d.boot && (had.rounds.some(r => starts.has(r.start)) || had.passes.some(x => at.has(`${x[0]}:${x[1]}`)))) { left.delete(had); d = withKept(d, had); }
+    const inside = ms => d.rounds.some((r, i) => ms >= r.start && ms <= (r.end_ms ?? d.rounds[i + 1]?.start ?? Infinity));
+    if (d.rounds.length) d.loose = {...d, rounds: [], passes: d.passes.filter(x => !inside(x[1]))};
+    if (d.rounds.some(r => !r.off) || practiceOf(d.rounds.length ? d.loose : d)) list.unshift(d);
+  }
+  for (const d of [...left].reverse()) {   // only here: among the others by its date
+    const t = pastWhen(d), i = list.findIndex(x => pastWhen(x) != null && pastWhen(x) < t); list.splice(i < 0 ? past.more ? 0 : list.length : i, 0, d);
+  }
+  pastMade = {is, recs: past.recs, more: past.more, text: arch.text, list}; return list;
+}
+const anyPast = () => earlier().length > 0 || past.saved?.laps > 0 || !!past.saved?.clearing;
+const pastWho = p => p.name || label(p.mhz);
+const pastRows = d => d.rounds.length ? sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows.filter(r => r.laps).map(r => ({p: r.p, n: r.laps, best: r.best}))
+  : practiceOf(d).rows.filter(r => r.lapAt.length).map(r => ({p: r.p, n: r.lapAt.length, best: Math.min(...r.lapAt.map(l => l.ms))})).sort((a, b) => a.best - b.best);
+function pastItem(d) {
+  const laps = n => `${n} lap${n === 1 ? "" : "s"}`, t = pastWhen(d), open = pastSel === d.key, rs = d.rounds.filter(r => !r.off).length, loose = d.rounds.length ? practiceOf(d.loose)?.laps : 0, first = rs && sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
+  const what = [d.rounds.length ? `${rs} round${rs === 1 ? "" : "s"}` : `${d.lent ? "Lent out" : "Practice"}, ${laps(practiceOf(d).laps)}`, loose ? `${loose} other lap${loose === 1 ? "" : "s"}` : "", first?.pos ? `${esc(pastWho(first.p))} first` : ""].filter(Boolean).join(", ");
+  const rows = open ? pastRows(d) : [], fast = Math.min(...rows.map(r => r.best));
+  return `<li><button class="pt-open" data-past="${esc(d.key)}" aria-expanded="${open}"><span>${t == null ? "Date unknown" : new Date(t).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${what}${d.cut ? `<em>some missing</em>` : ""}</span></button><button class="btn" data-arch="${esc(d.key)}" aria-label="Save as CSV">CSV</button>
+    ${open ? `<ol>${rows.map(r => `<li>${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b><span class="t">${laps(r.n)}</span><span class="t ${r.best === fast ? "fast" : ""}">${sec(r.best)}</span></li>`).join("") || `<li><span>No laps timed</span></li>`}</ol>` : ""}</li>`;
+}
+function drawPast() {
+  const el = $("past"); if (!el) return;
+  if (!anyPast() && past.state !== "broken") return void morph(el, "");
+  const all = pastOpen ? pastSessions() : [], list = all.slice(0, pastShow), s = past.saved, rests = pastRests(), reads = pastOpen && !rests && past.state !== "none" && past.state !== "broken" && (!past.recs?.length && s?.laps || past.more && all.length < pastShow);
+  const notes = [past.state === "broken" && "The laps saved on the timer cannot be read.", s && !s.all && !s.clearing && !direct() && "Not all of the timer's laps are here.", s?.lost > 0 && "Some laps could not be saved on the timer.", rests && past.more && all.length < pastShow && "The rest is read after the round."].filter(Boolean);
+  morph(el, `<details class="deep" id="archbox" ${pastOpen ? "open" : ""}><summary>Earlier sessions</summary>${!pastOpen ? "" : `<ul class="arch">${list.map(pastItem).join("")}</ul>${notes.map(x => `<p class="pt-note">${x}</p>`).join("")}
+    ${pastAsk ? `<div class="pt-ask" role="alert"><p><b>Clear the laps saved on the timer?</b>${earlier().length ? "The sessions this browser has kept stay." : "They cannot be brought back."}</p><div><button class="btn danger" data-act="pastclear">Clear</button><button class="btn" data-act="pastkeep">Keep</button></div></div>`
+      : `<div class="pt-foot">${reads ? `<span class="faint">Reading…</span>` : all.length > pastShow || past.more ? `<button class="btn" data-act="pastmore">Older</button>` : ""}${s?.clearing ? `<span class="faint">Clearing the timer's laps…</span>` : s?.laps ? `<button class="lnk" data-act="pastask">Clear the timer's laps</button>` : ""}</div>`}`}</details>`);
+}
+async function clearPast() {
+  pastAsk = false; const newest = past.saved?.newest; if (newest == null) return drawPast();
+  past = {...past, saved: {...past.saved, clearing: true}}; drawPast();
+  try { await api("/api/laps", `clear=${newest}`); past.recs = []; past.more = false; pastSel = ""; } catch (e) { past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
+  pastAt = performance.now(); drawPast();
+}
 function newSession() {
   const S = session();
   if (S.local) { lastRace = null; roundSel = null; toast("New session started"); return renderTiming(); }
@@ -2603,7 +2741,6 @@ function onPasses() {
 // ---------- timing view ----------
 // The race keeps practice's shape: the bar with the clock and the next step, then the board. The page is
 // made once and only its numbers change, so a round starting or a format set on another phone moves nothing.
-let archOpen = false;   // the earlier sessions are unfolded
 let racePop = null;     // what is unfolded from the bar: "format", "final" or null
 let boardKey = "";      // the round on the board, so picking another does not light its laps as new
 function renderTiming() {
@@ -2614,7 +2751,7 @@ function renderTiming() {
       <div class="rankrow"><div><h1 id="lbh"></h1><p id="lbsub"></p></div><div id="rtabs"></div></div>
       ${sess ? `<div id="sesshead"></div>` : ""}
       <div class="lb ${kind}"><div class="cols" id="cols"></div><div id="rows"></div></div>
-      ${sess ? `<div id="sessfoot"></div>` : ""}</div><div id="psheet"></div>`;
+      ${sess ? `<div id="sessfoot"></div><div id="past"></div>` : ""}</div><div id="psheet"></div>`;
     rowEls.clear(); rowLaps.clear(); delete $("heats").dataset.at;
   }
   const rd = shownRound(S), f = fmtNow(), rankName = (RANKS.find(([k]) => k === f.rank) || RANKS[0])[1], key = `${kind}:${roundKeyOf(S, rd)}`;
@@ -2627,7 +2764,7 @@ function renderTiming() {
   morph($("rtabs"), roundTabs(S));
   const tabs = $("rtabs").firstElementChild;   // many rounds scroll; the newest is in view
   if (tabs && tabs.dataset.n !== String(S.rounds.length)) { tabs.dataset.n = S.rounds.length; tabs.scrollLeft = tabs.scrollWidth; }
-  if (sess) renderSessionHead();
+  if (sess) { renderSessionHead(); drawPast(); }
   renderPanel(); renderBoard(); renderSheet(); renderLink();
 }
 // What the session counts: a round goes to who is first over the line, the session to the best of what each pilot flew, so their leaders can differ.
@@ -2643,23 +2780,20 @@ const roundSay = (r, S) => { const l = lineupOf(r)?.l; return `${roundName(r, S)
 const roundOver = v => !!v.rows[0]?.done || (v.rd.end_by === "mins" && v.rd.end_ms != null && v.rd.end_ms >= v.rd.start + v.rd.mins * 60000);
 // The rounds as tabs: the session first, then each round, the final last. None before the first round.
 function roundTabs(S) {
-  if (S.local || !S.rounds.length && !earlier().length) return "";   // a new session still reaches the ones kept before
+  if (S.local || !S.rounds.length && !anyPast()) return "";   // a new session still reaches the ones kept before
   const sel = roundSel === "session" ? "session" : (shownRound(S)?.n ?? null);
   return `<div class="rtabs" role="group" aria-label="Round shown"><button data-round="session" aria-pressed="${sel === "session"}">Session</button>${S.rounds.map(r =>
     `<button data-round="${r.n}" ${discarded(r) ? `class="off"` : ""} aria-label="${cap(roundSay(r, S))}${discarded(r) ? ", discarded" : r.end_ms == null ? ", running" : ""}" aria-pressed="${sel === r.n}">${r.final ? "Final" : r.n}${lineupOf(r)?.l ? `<small>${lineupOf(r).l}</small>` : ""}${r.end_ms == null ? `<i class="live"></i>` : ""}</button>`).join("")}</div>`;
 }
 function renderSessionHead() { keepFocus(drawSessionHead); }
 function drawSessionHead() {
-  const S = session(), before = earlier(), clearing = raceSent?.act === "session";
+  const S = session(), clearing = raceSent?.act === "session";
   $("sesshead").innerHTML = `<div class="sess-acts"><div class="seg sm" id="rankseg2" role="group" aria-label="Rank the session by"><i></i>${RANKS.map(([k, t]) => `<button data-srank="${k}" ${busyState(S.state) ? "disabled" : ""}>${t}</button>`).join("")}</div></div>`;
   placeKnob("rankseg2", `[data-srank="${fmtNow().rank}"]`);
   $("sessfoot").innerHTML = `<div class="sess-acts"><button class="btn" data-act="csv" ${S.rounds.some(r => r.end_ms != null) ? "" : "disabled"}>Export CSV</button>${clearing
     ? `<button class="btn busy" disabled>Starting new session…</button>`
     : `<button class="btn" data-hold="newsess" ${busyState(S.state) || !S.rounds.length ? "disabled" : ""}>Hold for new session</button>`}
-      <span class="faint"><span data-clock>${clockText()}</span> The CSV has ${utcOff != null ? "UTC" : "the timer's own times"}.</span>${clockNo ? `<span class="faint">${esc(cap(clockNo))}. <button class="lnk" data-act="clock">Use this device's clock</button></span>` : ""}</div>
-    ${before.length ? `<details class="deep" id="archbox" ${archOpen ? "open" : ""}><summary>Earlier sessions in this browser</summary><ul class="arch">${before.map(d => {
-      const w = sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
-      return `<li><span>${new Date(d.saved).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${d.rounds.length ? `${d.rounds.length} round${d.rounds.length > 1 ? "s" : ""}` : `Practice, ${practiceOf(d).laps} laps`}${w?.pos ? `, ${esc(w.p.name)} first` : ""}</span><button class="btn" data-arch="${esc(d.key)}">CSV</button></li>`; }).join("")}</ul></details>` : ""}`;
+      <span class="faint"><span data-clock>${clockText()}</span> The CSV has ${utcOff != null ? "UTC" : "the timer's own times"}.</span>${clockNo ? `<span class="faint">${esc(cap(clockNo))}. <button class="lnk" data-act="clock">Use this device's clock</button></span>` : ""}</div>`;
 }
 const stepper = (attrs, val, what, least = false, most = false) => `<div class="step"><button ${attrs} data-d="-1" aria-label="Less ${what}" ${least ? "disabled" : ""}>−</button><span class="t">${val}</span><button ${attrs} data-d="1" aria-label="More ${what}" ${most ? "disabled" : ""}>+</button></div>`;
 // The race's large button stays where it is and changes what it does, so a double tap, or the finger still on it, would
@@ -2901,10 +3035,10 @@ function drawPractice() {
       <div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">Best 3</button><button data-rank="laps">Laps</button></div></div>
     ${wide ? "" : `<div class="spot" id="spot"><span class="k" data-f="k"></span><span class="tag" data-f="tag"></span>
       <span class="nm"><small class="chip t" data-f="ch"></small><b data-f="nm"></b></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
-    <div id="pbody"></div><p class="p-wait" id="p-wait"></p></div><div id="psheet"></div>`;
+    <div id="pbody"></div><p class="p-wait" id="p-wait"></p><div id="past"></div></div><div id="psheet"></div>`;
   pEls.clear(); pSeen.clear();
   placeKnob("rankseg", `[data-rank="${rankBy}"]`);
-  renderLink(); tickPractice(true);
+  renderLink(); tickPractice(true); drawPast();
 }
 // The channels a pilot can take; one that somebody has is swapped.
 function seatOptions(p) {
@@ -3117,6 +3251,7 @@ function linkQuality(L) {
   if (!L?.up && restarting) return {q: 0, word: "Restarting", cls: "wait", tip: "The timer is restarting. The link comes back by itself."};
   if (!L?.up && inUse()?.lent) return {q: 0, word: "Lent", cls: "wait", tip: `Lent to ${lentTo(inUse())}. The timer answers this dongle again once it is back.`};
   if (!L?.up && (tieBusy() || $("pair"))) return {q: 0, word: "Pairing", cls: "wait", tip: "The link waits while a timer is being paired."};
+  if (!L?.up && timerOff()) return {q: 0, word: "No link", cls: "wait", tip: "The timer is turned off. Plug in power to turn it on."};
   if (!L?.up && updating()) return {q: 0, word: "Updating", cls: "wait", tip: "The timer is getting new firmware. The link comes back by itself."};
   if (!L?.up && ties?.aside) return {q: 0, word: "Looking", cls: "wait", tip: "The dongle looks for an older timer. The one in use waits."};
   if (!L?.up) return {q: 0, word: L?.polls ? "No link" : "Connecting", cls: L?.polls ? "bad" : "wait",
@@ -3140,7 +3275,6 @@ const SYS = {
 const charging = p => p.charge === "pre" || p.charge === "fast";
 const battShown = p => p?.battery === true && p.bat_pct != null;   // none, or one the timer cannot tell from none: nothing to show
 const tempHeld = p => (p.cold || p.hot) && p.battery !== false && p.source !== "battery";   // charging held off: too cold or too hot
-const battMini = p => `<span class="pw ${p.low ? "low" : tempHeld(p) ? "cold" : ""}">${battIcon(p)}</span>`;
 // One column of the status button, patched in place, so a pulse goes on undisturbed.
 function putSi(id, on, icon, word, cls = "", title = "", stale = false) {
   const el = document.querySelector(`[data-si=${id}]`);
@@ -3151,33 +3285,26 @@ function putSi(id, on, icon, word, cls = "", title = "", stale = false) {
 }
 // Battery and connection, LiveTime while it is connected, and what has failed: four at most, or no word fits.
 function statusButton(link, word, cls) {
-  const p = st && power(), w = p && battWords(p), old = !online(), lt = st?.timer?.laprf, was = old ? ", when last heard" : "";
+  const p = st && power(), w = p && battWords(p), old = !online(), lt = st?.timer?.laprf, off = !!p && timerOff(), was = old && !off ? ", when last heard" : "";
   const ltOn = !!st && (!!lt?.client || !!ltGone()), rx = !!st && !old && receiverDown(), gps = !!st && !old && st.timer?.gps?.receiver === "silent" && !(ltOn && rx);
-  const many = battShown(p) + ltOn + rx + gps > 2;
-  $("live").classList.toggle("many", many);   // four columns: the battery says its level, a shorter word
-  putSi("batt", battShown(p), p ? battMini(p) : "", many && !p?.low && !tempHeld(p || {}) ? `${p?.bat_pct} %` : w?.word, p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}${w.more && `. ${w.more}`}` : "", old);
+  const many = !!p + ltOn + rx + gps > 2;
+  $("live").classList.toggle("many", many);
+  putSi("batt", !!p, p ? `<span class="pm ${modeCls(p)}">${modeRing(p)}</span>` : "", w?.word, off || old ? "" : p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}${w.more && `. ${w.more}`}` : "", old && !off);
   putSi("link", true, link, word, cls);
   putSi("lt", ltOn, `<span class="${lt?.client ? "ok" : "bad"}">${icon(lt?.client ? SYS.lt : SYS.ltoff, 18)}</span>`, lt?.client ? "LiveTime" : "Gone", lt?.client ? "" : "bad", lt?.client ? "LiveTime is connected" : "LiveTime is gone");
   putSi("rx", rx, `<span class="bad">${icon(SYS.rx, 18)}</span>`, "Stopped", "bad", "The 5.8 GHz receiver has stopped");
   putSi("gps", gps, `<span class="warn">${icon(SYS.gps, 17)}</span>`, "Silent", "warn", "The GPS receiver is silent");
   if (st) requestAnimationFrame(() => $("live").classList.remove("still"));   // the first drawing does not slide
 }
-// The battery in Settings: its level, and what it does.
-function battHero(p) {
-  const w = battWords(p);
-  return `<div class="pb-top"><span>Timer battery</span><b class="t ${battShown(p) ? "" : "w"}">${w.head}</b></div>${battBar(p)}
-    <div class="pb-line"><span>${w.doing}${w.more && `<br><span class="faint">${w.more}</span>`}</span>${p.bat_mv != null ? `<span class="t">${volt2(p.bat_mv)}</span>` : ""}</div>`;
-}
-const battBar = p => battShown(p) ? `<div class="pbar ${p.low ? "low" : tempHeld(p) ? "held" : "chg"}"><i style="width:${p.bat_pct}%"></i></div>` : "";
 // The status panel: a name and a value for each, in words only where something is not as it should be. The rest is in tip,
 // for a mouse and for screen readers, and the numbers behind it are under Settings.
 const tipped = tip => `role="img" aria-label="${tip}" title="${tip}"`;
-const heardAgo = () => { const s = (st?.link?.age ?? 0) / 1000; return s < 90 ? `${Math.max(1, Math.round(s))} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
-const MODE_ICON = {cable: `<svg width="8" height="11" viewBox="0 0 11 16"><path d="M7 0 0 9h5L4 16l7-9H6z" fill="currentColor"/></svg>`, rest: `<svg width="10" height="10" viewBox="0 0 10 10"><path d="M3.900.400A4.900 4.900 0 1 0 9.600 6.600 4.300 4.300 0 0 1 3.900.400Z" fill="currentColor"/></svg>`};
+const heardAgo = () => { const s = silentMs() / 1000; return s < 90 ? `${Math.max(1, Math.round(s))} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+// The timer's mode: the first row of the panel, and the way to how it spent its day.
 function battLine() {
   const p = power(); if (!p) return "";
-  const w = battWords(p);
-  return `<section><div class="bl ${online() ? "" : "old"}" ${tipped(`Timer battery: ${w.head}. ${w.doing}${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}${w.more && `. ${w.more}`}`)}>${battShown(p) ? `<span><small>${MODE_ICON[powerMode(p)] || ""}${w.word}</small>${battBar(p)}</span>` : ""}<b class="t ${p.low ? "bad" : battShown(p) ? "" : "w"}">${w.head}</b></div></section>`;
+  const w = battWords(p), tip = `Timer battery: ${w.head}. ${w.doing}${p.bat_mv != null ? `, ${volt2(p.bat_mv)}` : ""}${w.more && `. ${w.more}`}`;
+  return `<section><a class="pmrow pm ${modeCls(p)} ${online() || timerOff() ? "" : "old"}" href="#settings" data-sec="power" aria-label="${tip}" title="${tip}">${modeRing(p)}<b>${w.word}</b><span class="v t">${charging(p) && p.charge_ma && online() ? `${(p.charge_ma / 1000).toFixed(1)} A` : p.bat_mv != null ? volt2(p.bat_mv) : ""}</span></a></section>`;
 }
 // One fact under a card's hero: a label, a value, and a line under it when there is one.
 const fact = (label, value, cls = "", under = "") => `<div><small>${label}</small><b class="${cls}">${value}</b>${under ? `<span>${under}</span>` : ""}</div>`;
@@ -3312,6 +3439,7 @@ function noteSystems() {
   const lt = st.timer?.laprf, n = st.link?.sent;
   if (lt?.client || busyState(session().state)) ltGoneAt = 0;
   else if (lt?.race) ltGoneAt = performance.now();
+  if (online() && power()) offSaid = power().source !== "battery" ? -Infinity : power().turning_off ? performance.now() : offSaid;
   if (n !== sentWas || st.link?.up || updating()) { sentWas = n ?? null; sentAt = performance.now(); }
 }
 const alertSeen = new Map();   // alert id: when it was first seen, while it lasts
@@ -3336,13 +3464,14 @@ function alerts() {
   if (!reachable && (restarting || simWait) || reachable && flying()) return out;   // away on purpose
   if (!reachable) add("server", "bad", `${name} does not answer`, direct() ? "Check its cable and power." : "Check its cable and your Wi-Fi.");
   else if (st) {
-    if (pw?.turning_off) add("off", "warn", "Timer turning off", "Plug in power to turn it on again.", {float: true, now: true});
+    if (pw?.turning_off && !timerOff()) add("off", "warn", "Timer turning off", "Plug in power to turn it on again.", {float: true, now: true});
     if (safeMode()) add("safe", "bad", "The timer is in safe mode", `Nothing is timed. ${toSettings("restart", "Restart it")}.`);
     else if (receiverDown()) add("scan", "bad", "Receiver stopped", `Nothing is timed. ${canRestart() ? `${toSettings("restart", "Restart the timer")}.` : "Turn the timer off and on."}`);
     if (ties?.state === "damaged") add("pair", "bad", direct() ? "The timer's owner cannot be read" : "The timer cannot be read", toSettings("pair", direct() ? "Remove the owner" : "Forget it and add it again"));
     else if (ties?.aside) add("aside", "warn", `${esc(tieName(tieOf(ties.aside.id)))} waits`, `The dongle ${online() ? "is on" : "looks for"} an older timer. ${toSettings("pair", "Timers")}`, {float: true, brief: true});
     else if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting && !simBack() && !inUse()?.lent && !tieBusy() && !$("pair")) {
       if (modemDown()) add("modem", "bad", "The dongle's radio has stopped", "Unplug it and plug it in again.");
+      else if (timerOff()) add("isoff", "warn", "The timer is turned off", "Plug in power to turn it on.");
       else add("link", "bad", "The timer is not heard", "Check that it is on, or move closer.");
     }
     const ago = performance.now() - restartAt;
@@ -4328,41 +4457,50 @@ async function sendSet(about, v) {
   drawSet[about](); if (about === "saving" && direct()) pollHw();
 }
 const volt2 = mv => (mv / 1000).toFixed(2) + " V";
-// Which power mode the timer is in, as far as it has said: "cable", "awake" or "rest"; "" is not known, and never looks awake.
+// Off is what follows from silence after it said that it turns off on battery. A cut-off for a flat battery is not told of: then it is just not heard.
+const OFF_MS = 20000; let offSaid = -Infinity;   // when it last said so: one answer without it in between does not count
+const silentMs = () => (direct() ? 0 : st?.link?.age ?? 0) + (reachable ? 0 : performance.now() - gotAt);
+const timerOff = (p = power()) => !!st && (reachable || direct()) && !online() && !flying() && p?.source === "battery" && silentMs() > OFF_MS && (p.turning_off || performance.now() - silentMs() - offSaid < 10000);
+// Which power mode the timer is in, as far as it has said: "cable", "awake", "rest" or "off"; "" is not known, and never looks awake.
 // It does not rest with a network cable in, so on battery its own page has it awake.
-const powerMode = p => !online() ? "" : p.source === "poe" || p.source === "usb" ? "cable" : p.source !== "battery" ? ""
+const powerMode = p => !online() ? timerOff(p) ? "off" : "" : p.source === "poe" || p.source === "usb" ? "cable" : p.source !== "battery" ? ""
   : resting() ? "rest" : direct() || st.timer.resting === false ? "awake" : "";
-const MODE_MARK = {cable: "M6.700 3.200 3.400 8.200H5.500L4.900 11.900 8.300 6.800H6.100Z", rest: "M6.700 4.500A3.150 3.150 0 1 0 8.900 9 2.700 2.700 0 0 1 6.700 4.500Z"};
-// The battery, small: its level as a tint, the number written over it and before that a bolt on a cable or a moon at rest. Its frame is broken while the mode is not known.
-function battIcon(p) {
-  const n = Math.round(Math.max(0, Math.min(100, p.bat_pct))), fill = Math.max(1.5, 24 * n / 100), m = powerMode(p), mark = MODE_MARK[m];
-  return `<svg class="batt ${m === "cable" && (charging(p) || p.charge === "done") ? "chg" : ""}" width="30" height="15" viewBox="0 0 30 15" role="img" aria-label="${n} %">`
-    + `<rect x=".75" y=".75" width="25.5" height="13.5" rx="4" fill="none" stroke="currentColor" stroke-opacity="${m ? .5 : .75}" stroke-width="1.5" ${m ? "" : `stroke-dasharray="2.8 2.2"`}/><rect x="27.6" y="5" width="1.8" height="5" rx=".9" fill="currentColor" fill-opacity=".5"/>`
-    + `<rect x="1.5" y="1.5" width="${fill}" height="12" rx="2.6" fill="currentColor" fill-opacity=".28"/>${mark ? `<path class="mk" d="${mark}" fill="currentColor"/>` : ""}`
-    + `<text x="${mark ? n > 99 ? 16.7 : 16.4 : 13.5}" y="8" text-anchor="middle" dominant-baseline="central" font-size="${mark && n > 99 ? 8.6 : 9.5}" font-weight="700" fill="currentColor">${n}</text></svg>`;
+const modeLow = p => p.low && ["awake", "rest"].includes(powerMode(p)), modeFull = p => powerMode(p) === "cable" && p.charge === "done" && !tempHeld(p), modeFills = p => powerMode(p) === "cable" && charging(p) && !tempHeld(p);
+const modeCls = p => `${powerMode(p) || "unk"}${modeLow(p) ? " low" : online() && tempHeld(p) ? " held" : modeFills(p) || modeFull(p) ? " chg" : ""}`;
+// The mark of each mode, drawn round 0,0: told apart by form, not only by colour.
+const MODE_MARK = {awake: `<circle class="sol" r="2.8"/><path class="mv1" d="M-5.200 5.200a7.400 7.400 0 0 1 0-10.400M5.200-5.200a7.400 7.400 0 0 1 0 10.400"/>`, rest: `<path class="sol mv2" transform="translate(0 1) scale(.86)" d="M7.600 3A8.700 8.700 0 0 1-3-7.600 8.700 8.700 0 1 0 7.600 3Z"/>`,
+  cable: `<path class="sol" d="M1.600-8.500-6 1.700h5.200L-1.600 8.500 6-1.700H.8z"/>`, full: `<path d="M-6.500.5-2 5 6.500-4.500"/>`, low: `<path d="M0-7.500V1M0 6.800v.1"/>`, off: `<path d="M0-7.500v7M-4.800-4.500a6.700 6.700 0 1 0 9.600 0"/>`, unk: `<path d="M-3.600-3.400a3.700 3.700 0 1 1 5.300 3.300C.6.6 0 1.300 0 2.400M0 7v.1"/>`};
+// The open ring: as full as the battery, the per cent in it and the mark in the opening. While it charges a gap runs along it; not known, it is broken.
+const RING_R = 18, RING_C = 2 * Math.PI * RING_R, RING_LEN = RING_C * .74;
+function modeRing(p) {
+  const m = powerMode(p) || "unk", n = battShown(p) ? Math.max(0, Math.min(100, p.bat_pct)) : null, k = modeFull(p) ? "full" : modeLow(p) ? "low" : m, on = m === "unk" || m === "off" ? 0 : RING_LEN * (n ?? 0) / 100, part = RING_LEN / 13;
+  const arc = (cls, dash, more = "") => `<circle class="${cls}" cx="20" cy="20" r="${RING_R}" stroke-width="3.500" stroke-dasharray="${dash}" transform="rotate(136.800 20 20)" ${more}/>`, r1 = x => +x.toFixed(2);
+  return `<svg class="gg" viewBox="0 0 40 44" role="img" aria-label="${n == null ? "" : `${n} %, `}${battWords(p).word}" data-mark="${k}">${arc("bk", m === "unk" ? `${Array(13).fill(`${r1(part * .5)} ${r1(part * .5)}`).join(" ")} 0 ${r1(RING_C)}` : `${r1(RING_LEN)} ${r1(RING_C)}`)}${on ? arc("", `${r1(on)} ${r1(RING_C)}`) : ""}${modeFills(p) && n > 12 ? arc("flow", `${r1(RING_C * .06)} ${r1(RING_C)}`, `style="--to:${r1(RING_C * .06 - on)}px"`) : ""}`
+    + `<text x="20" y="19.500" text-anchor="middle" dominant-baseline="central" font-size="${n > 99 ? 14.500 : 17.500}">${n ?? "–"}</text><g transform="translate(20 35.400) scale(.8)" stroke-width="3.400">${MODE_MARK[k]}</g></svg>`;
 }
 // The battery in words: the level, what it is doing, and that in one word for the status button.
 function battWords(p) {
   const src = SOURCE[p.source] || "outside power";
   const head = battShown(p) ? `${p.bat_pct}%` : p.battery === false ? "No battery" : "Full, or not fitted";
-  const m = powerMode(p), doing = p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : m === "rest" ? "Resting, on battery" : m === "awake" ? "Awake, on battery" : "On battery")
+  const m = powerMode(p), doing = m === "off" ? "Turned off. Plugging in power turns it on" : p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : m === "rest" ? "Resting, on battery" : m === "awake" ? "Awake, on battery" : "On battery")
     : p.battery === false ? `On ${src}` : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
     : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}${p.throttled ? ", slowed: the charger is warm" : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
-  const word = !online() ? "Not heard" : p.source === "battery" ? (p.low ? "Low" : m === "rest" ? "Resting" : m === "awake" ? "Awake" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : p.charge === "done" ? "Full" : "Idle";
+  const word = m === "off" ? "Off" : !online() ? "Not heard" : p.source === "battery" ? (p.turning_off ? "Turning off" : p.low ? "Low" : m === "rest" ? "Resting" : m === "awake" ? "Awake" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : modeFull(p) ? "Full" : m === "cable" ? "On cable" : "Not known";
   return {head, doing, word, more: m === "rest" ? "A video transmitter, a command, a race or power wakes it." : m === "awake" ? "It measures at full speed." : ""};
 }
 function renderBattery() {
   const p = power();
   if (view !== "settings" || !$("bstat")) return;
   const ps = setNow("power"), live = online() && !!p;
-  // The same words and bar as the status panel, then what the charger is doing.
+  // The ring, what the charger is doing beside it, and a line only when there is something to do or to know.
+  const off = !!p && timerOff(), note = !p ? "" : p.faults ? `Charger fault: ${chargerFaults(p.faults).join("; ")}.` : off ? "Plug in power to turn it on." : !live ? "" : p.battery == null ? "On outside power a full battery and none look the same, until the timer sees one charge or run." : p.low && p.source === "battery" ? "It turns itself off at 3.3 V." : tempHeld(p) ? `Too ${p.cold ? "cold" : "hot"} to charge.` : "";
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
-    : `${live ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="hero">${battHero(p)}${p.faults ? `<p style="margin:6px 0 0;font-size:13px">Charger fault: ${chargerFaults(p.faults).join("; ")}.</p>` : ""}${p.battery == null ? `<p class="faint" style="margin:6px 0 0;font-size:13px">On outside power a full battery and none look the same, until the timer sees one charge or run.</p>` : ""}</div>
-      <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown")}
+    : `${live || off ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="pmcard"><div class="hero"><div class="pmbig pm ${modeCls(p)}">${modeRing(p)}<b>${battWords(p).word}</b></div></div>
+      <div class="facts">${fact("Power", p.source ? SOURCE[p.source] || p.source : "Unknown", "", p.bat_mv != null ? volt2(p.bat_mv) : "")}
         ${fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
         ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, p.cold || p.hot ? "warn" : "", p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
-        ${p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>`);
-  $("bstat").classList.toggle("stale", !!p && !live);
+        ${p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>${note ? `<p class="pmnote">${note}</p>` : ""}</div>`);
+  $("bstat").classList.toggle("stale", !!p && !live && !off); seeDay();
   const chg = document.querySelector("[data-pwr=charge]");
   if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.disabled = !live; }
   document.querySelectorAll("[data-ma],[data-full]").forEach(b => b.disabled = !live);
@@ -4370,8 +4508,8 @@ function renderBattery() {
   $("manote").textContent = ps && !CURRENTS.includes(ps.max_ma) ? `Now ${ps.max_ma} mA, set elsewhere.` : "Lower is gentler on the cells.";
   $("fullnote").textContent = ps && !FULLS.some(([v]) => v === ps.full_mv) ? `Now ${volt2(ps.full_mv)}, set elsewhere.` : "4.10 V: a little less time, a longer battery life.";
   sayWay("pwsending", "power");
-  const off = document.querySelector("[data-act=poweroff]"), onBatt = live && p.source === "battery" && !p.turning_off;
-  if (off) off.disabled = !onBatt;
+  const offBtn = document.querySelector("[data-act=poweroff]"), onBatt = live && p.source === "battery" && !p.turning_off;
+  if (offBtn) offBtn.disabled = !onBatt;
   $("offnote").textContent = p?.turning_off ? "Turning off: the timer goes dark in 10–15 s." : p?.source === "battery" ? "Plugging in power turns it on again." : "Only on battery: it stays on while power is plugged in.";
   if (!onBatt) $("offconfirm").hidden = true;
 }
@@ -4380,6 +4518,105 @@ function segKnob(id, sel) {
   if (document.querySelector(`#${id} ${sel}`)) return placeKnob(id, sel);
   $(id).querySelector("i").style.width = "0px"; $(id).querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", "false"));
 }
+
+// ---------- how the timer spent a day ----------
+// GET /api/modes: its log, newest first, a page at a time. What is missing or not known is left empty: it is never drawn as awake, at rest or off.
+const DAY_MODES = {awake: "Awake", rest: "Resting", deep_sleep: "Deep sleep", cable: "On cable", off: "Off"};
+const DAY_WHY = {signal: ["Video", `<path d="M12 21v-9M8.500 8.500a5 5 0 0 1 7 0M5.500 5.500a9.200 9.200 0 0 1 13 0"/><circle cx="12" cy="12" r="1.200" fill="currentColor"/>`], race: ["Race", `<path d="M6 21V4h12l-3 4 3 4H6"/>`], command: ["Command", `<path d="m5 4 14 7-6 2-2 6z"/>`],
+  start: ["Turned on"], network: ["Network"], setting: ["Settings"], unplugged: ["Unplugged"], poe: ["PoE"], usb: ["USB"], asked: ["Turned off"], flat: ["Battery empty"]};
+const DAY_AGAIN = 60000;
+let modeLog = {items: [], more: false, state: ""}, modeLogAt = -Infinity, modeLogBusy = false, dayStart = null, dayBox = null, dayAt = null;   // state: "" not read yet, "ok", "none" there is no log here, "broken"; dayStart: null follows the newest
+const midnight = (ms, days = 0) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime(); };
+// Read back to the first item before `from`, which holds at midnight. What is known already is kept, unless something was missing in it.
+async function readModes(from) {
+  if (modeLogBusy) return;
+  modeLogBusy = true;
+  try {
+    let items = [], before = 0, more = true;
+    const old = modeLog.items, whole = !old.some(x => x.gap);
+    while (more) {
+      const r = await fetch(`/api/modes?before=${before}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
+      if (r.status === 404 || r.status === 400) { modeLog = {items: [], more: false, state: "none"}; return; }   // older firmware, or a timer that is lent
+      if (!r.ok) throw Error(r.statusText);
+      const j = await r.json();
+      if (!j.log?.works) { modeLog = {items: [], more: false, state: "broken"}; return; }
+      items = items.concat(j.items); more = j.more;
+      const last = items.findLast(x => !x.gap), i = whole && last ? old.findIndex(x => x.at === last.at && x.boot === last.boot && x.ms === last.ms) : -1;
+      if (i >= 0) { items = items.concat(old.slice(i + 1)); more = modeLog.more; }
+      const dated = items.findLast(x => x.utc != null), end = items.findLast(x => !x.gap);
+      if (!end || dated && dated.utc < (from ?? midnight(items.find(x => x.utc != null).utc))) break;
+      before = end.at;
+    }
+    modeLog = {items, more, state: "ok"};
+  } catch (e) { if (!modeLog.state) modeLog.state = "broken"; }   // else the last ones stay
+  finally { modeLogAt = performance.now(); modeLogBusy = false; drawDay(); }
+  // The day before was empty, and the one shown instead is not read to its start yet.
+  const first = modeLog.items.findLast(x => x.utc != null)?.utc; if (modeLog.more && dayStart != null && dayBox && dayBox.day < dayStart && first >= dayBox.day) readModes(dayBox.day);
+}
+function seeDay() { if (setPage === "power" && !flying() && performance.now() - modeLogAt > DAY_AGAIN) readModes(dayStart); else drawDay(); }
+// Its stretches and battery readings, oldest first, with their times in ms.
+function dayParts() {
+  const spans = [], batt = []; let was = null;
+  for (const x of modeLog.items.toReversed()) {
+    if (x.gap) { was = null; continue; }
+    const len = x.last ? x.seen_ms : x.for_ms;
+    if (x.utc != null) {
+      const a = Math.max(x.utc, spans.at(-1)?.b ?? 0), b = x.utc + (len ?? 0), l = spans.at(-1);
+      if (x.pct != null) batt.push({t: x.utc, n: x.pct, on: !!was && was.for_ms != null && !["off", "unknown"].includes(was.mode)});
+      if (DAY_MODES[x.mode] && len != null && b > a) { if (l?.m === x.mode && a - l.b < 1500) l.b = b; else spans.push({a, b, m: x.mode, why: x.why}); }
+    }
+    was = x.utc == null ? null : x;
+  }
+  return {spans, batt};
+}
+const dayHm = (t, end) => end && t === midnight(t) ? "24:00" : new Date(t).toTimeString().slice(0, 5);
+const dayLasts = ms => { const m = Math.round(ms / 60000); return m < 1 ? "< 1 min" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
+const dayOf = days => dayStart == null ? days.at(-1) : days.findLast(d => d <= dayStart) ?? days[0];   // an empty day is passed over
+function drawDay() {
+  const el = $("day"); if (!el) return;
+  const {spans, batt} = dayParts(), noDate = modeLog.items.length && !modeLog.items.some(x => x.utc != null);
+  el.hidden = modeLog.state !== "broken" && !spans.length && !noDate; if (el.hidden) return;   // a borrowed timer or an older one has nothing in it
+  if (modeLog.state === "broken" || !spans.length) { dayBox = null; return void morph(el, `<p>The timer's log ${noDate ? "has no dates yet" : "cannot be read"}.</p>`); }
+  const days = [...new Set(spans.flatMap(s => [midnight(s.a), midnight(s.b - 1)]))].sort((a, b) => a - b), day = dayOf(days), end = midnight(day, 1), i = days.indexOf(day);
+  const today = midnight(Date.now()), name = day === today ? "Today" : day === midnight(today, -1) ? "Yesterday" : new Date(day).toLocaleDateString("en-GB", {weekday: "short", day: "numeric", month: "short"});
+  const of = spans.filter(s => s.b > day && s.a < end).map(s => ({...s, from: s.a, to: s.b, a: Math.max(s.a, day), b: Math.min(s.b, end)})), hour = (t, up) => { const d = new Date(t); if (up && (d.getMinutes() || d.getSeconds() || d.getMilliseconds())) d.setHours(d.getHours() + 1); d.setMinutes(0, 0, 0); return d.getTime(); };
+  const a = hour(of[0].a), z = Math.min(end, hour(of.at(-1).b, true)), W = z - a, x = t => +((t - a) / W * 100).toFixed(3), lv = batt.filter(b => b.t >= a && b.t <= z), side = v => v < 5 ? "l" : v > 95 ? "r" : "";
+  const step = [1, 2, 3, 4, 6].find(k => W / 36e5 / k <= (narrow.matches ? 6 : 12)) || 6, hrs = []; for (let t = a; t <= z; t += step * 36e5) hrs.push(t);
+  const tot = {}; for (const s of of) tot[s.m] = (tot[s.m] || 0) + s.b - s.a;
+  const gap = of.at(-1).b - of[0].a - Object.values(tot).reduce((p, q) => p + q, 0), near = (t, n) => (lv.findLast(b => b.t <= t) ?? lv[0]).n > n, tag = (b, last) => b ? `<em class="${last ? x(b.t) < 91 ? "e" : near(b.t - W / 10, b.n) ? "r u" : "r" : x(b.t) > 9 ? "s" : near(b.t + W / 10, b.n) ? "l u" : "l"}" style="left:${x(b.t)}%;top:${100 - b.n}%">${b.n} %</em>` : "";
+  const total = (cls, ms, word) => `<div><span><i class="${cls}"></i></span><b class="t">${ms ? dayLasts(ms) : "–"}</b><small>${word}</small></div>`, turn = (to, d, label) => `<button type="button" class="dn" data-day="${to}" aria-label="${label}" ${to ? "" : "disabled"}>${icon(`<path d="${d}"/>`, 16)}</button>`;
+  dayBox = {day, of, lv, a, W, idle: `<span>${dayHm(of[0].a)}–${dayHm(of.at(-1).b, true)}</span>`};
+  morph(el, `<div class="dayh">${turn(days[i - 1] ?? (modeLog.more ? midnight(day, -1) : ""), "m14.500 6-6 6 6 6", "The day before")}<b>${name}</b>${turn(days[i + 1] ?? "", "m9.500 6 6 6-6 6", "The day after")}<span class="dsay t" id="dsay" role="status">${dayBox.idle}</span></div>
+    <div class="dplot" id="dplot" tabindex="0" role="group" aria-label="What the timer did, hour by hour: the arrow keys go through it">${lv.length ? `<div class="dlvl"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="${lv.map((b, k) => `${k && b.on ? "L" : "M"}${x(b.t)} ${100 - b.n}${b.on || lv[k + 1]?.on ? "" : "h.01"}`).join("")}"/></svg>${tag(lv[0])}${lv.length > 1 ? tag(lv.at(-1), true) : ""}</div>` : ""}
+      <div class="dband">${of.map(s => `<i class="d-${s.m}" style="left:${x(s.a)}%;width:calc(${x(a + s.b - s.a)}% - 1px)"></i>`).join("")}</div><div class="dcur" id="dcur" hidden></div></div>
+    <div class="dhrs t" aria-hidden="true">${hrs.map(t => `<span class="${side(x(t))}" style="left:${x(t)}%">${dayHm(t, t > a).slice(0, 2)}</span>`).join("")}</div>
+    <div class="dtots">${Object.keys(DAY_MODES).filter(m => tot[m] || ["awake", "rest", "cable"].includes(m)).map(m => total(`d-${m}`, tot[m], DAY_MODES[m])).join("")}${gap > 6e4 ? total("d-none", gap, "Not known") : ""}</div>`);
+  if (dayAt) pointDay(dayAt.t);
+}
+// The stretch at a time, or the nearest within `reach`: when it was, what caused it, and the battery there.
+function pointDay(t, reach = 0) {
+  const {of, lv, a, W} = dayBox, far = s => Math.max(s.a - t, t - s.b, 0), i = of.reduce((m, s, k) => far(s) < far(of[m]) || far(s) === far(of[m]) && s.b - s.a < of[m].b - of[m].a ? k : m, 0), s = of[i], plot = $("dplot"), cur = $("dcur");
+  if (far(s) > reach) return unpointDay();
+  t = Math.max(s.a, Math.min(s.b, t)); dayAt = {t, i};
+  plot.classList.add("on"); plot.querySelectorAll(".dband i").forEach((e, k) => e.classList.toggle("at", k === i));
+  const b = s.m === "off" ? null : lv.filter(b => b.t >= s.a - 6e4 && b.t <= s.b + 6e4).reduce((m, b) => !m || Math.abs(b.t - t) < Math.abs(m.t - t) ? b : m, null), w = DAY_WHY[s.why];
+  cur.hidden = false; cur.style.left = `${(t - a) / W * 100}%`; cur.classList.toggle("bare", !b); if (b) cur.style.setProperty("--y", `${(100 - b.n) * .88}px`);
+  $("dsay").innerHTML = `${w ? `<span>${w[1] ? icon(w[1], 15) : ""}${w[0]}</span>` : `<span>${DAY_MODES[s.m]}</span>`}<b>${dayHm(s.a)}–${dayHm(s.b, true)}</b>${b ? `<span>${b.n} %</span>` : ""}`;
+}
+function unpointDay() { dayAt = null; if (!dayBox || !$("dplot")) return; $("dplot").classList.remove("on"); $("dcur").hidden = true; $("dsay").innerHTML = dayBox.idle; }
+function dayPointer(e) {
+  const plot = dayBox && e.target.closest?.("#dplot"); if (!plot) return void (dayAt && unpointDay());
+  const r = plot.getBoundingClientRect(); pointDay(dayBox.a + (e.clientX - r.left) / r.width * dayBox.W, 12 / r.width * dayBox.W);
+}
+document.addEventListener("pointermove", e => { if (e.pointerType === "mouse") dayPointer(e); }); document.addEventListener("pointerdown", dayPointer);
+document.addEventListener("keydown", e => {
+  if (e.target.id !== "dplot" || !dayBox) return;
+  if (e.key === "Escape") return unpointDay();
+  const by = {ArrowLeft: -1, ArrowRight: 1}[e.key]; if (!by) return;
+  e.preventDefault(); const s = dayBox.of[Math.max(0, Math.min(dayBox.of.length - 1, dayAt ? dayAt.i + by : 0))]; pointDay((s.a + s.b) / 2);
+});
+document.addEventListener("focusout", e => { if (e.target.id === "dplot") unpointDay(); });
+document.addEventListener("click", e => { const b = e.target.closest?.("[data-day]"); if (!b || b.disabled) return; dayStart = +b.dataset.day; dayAt = null; dayBox && dayStart < dayBox.a && modeLog.more ? readModes(dayStart) : drawDay(); });
 
 // The timer's power saving: timer.saving in the state (over the gate link too), or /api/hw on the timer's own page.
 const REST_MINS = [5, 15, 30, 60], LOOKS = [1, 2, 4, 8];
@@ -4545,7 +4782,7 @@ function pageIcon(id) {
     case "detect": return setIcon(`<path d="M3 18h4c3 0 3-12 5-12s2 12 5 12h4"/><path d="M3 11h4M17 11h4"/>`);
     case "race": return setIcon(`<path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>`);
     case "callouts": return soundIcon(prefs.callouts.on);
-    case "power": return battShown(p) ? `<span class="${online() ? "" : "si stale"}">${battMini(p)}</span>` : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
+    case "power": return p ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : setIcon(`<rect x="2.5" y="7.5" width="16" height="9" rx="2.5"/><path d="M21.5 10.5v3"/>`);
     case "link": return barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
     case "sim": return simIcon();
     case "dongle": return setIcon(`<rect x="8" y="9" width="8" height="12" rx="2"/><path d="M10 9V4h4v5"/>`);
@@ -4563,7 +4800,7 @@ function pageSum(id) {
     case "detect": return !st || D === null ? "" : detCalibrating() ? "Waiting for a fly-through" : MODES[detMode()][0];
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
-    case "power": return !p ? "" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : resting() ? ", resting" : ""}` : battWords(p).head;
+    case "power": return !p ? "" : timerOff() ? "Off" : !online() ? `${p.battery ? `${p.bat_pct ?? "–"} % ` : ""}${heardAgo()}` : p.battery ? `${p.bat_pct ?? "–"} %${p.charge === "pre" || p.charge === "fast" ? ", charging" : resting() ? ", resting" : ""}` : battWords(p).head;
     case "link": { const t = inUse(); return t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
     case "sim": return flying() ? simWord() : simOld() ? "Needs newer firmware" : "Off";
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
@@ -4638,6 +4875,7 @@ function drawSettings() {
     </section>`)}
     ${page("power", `    <section class="sec" id="s-battery"><h2>Battery and power</h2><p>Saved on the timer${direct() ? "" : ". Over the gate link a change shows here after a couple of seconds"}.</p>
       <div class="card" id="bstat"></div>
+      <div class="card dayc" id="day" hidden></div>
       <div class="card">${srow("Charging", "Off: the battery is left as it is on outside power.", sw(false, 'data-pwr="charge"', "Charging"))}
       ${srow("Charge current", "", `<div class="seg sm" id="maseg" role="group" aria-label="Charge current"><i></i>${CURRENTS.map(m => `<button data-ma="${m}">${m} mA</button>`).join("")}</div>`, "manote")}
       ${srow("Charge to", "", `<div class="seg sm" id="fullseg" role="group" aria-label="Charge to"><i></i>${FULLS.map(([v, t]) => `<button data-full="${v}">${t}</button>`).join("")}</div>`, "fullnote")}</div>
@@ -4949,7 +5187,7 @@ function tieHero(t) {   // the timer in use, or the one that anybody can use
   const head = `<div class="hero"><div class="pb-top"><span class="pown">${tieMark()}<span>${t ? esc(tieName(t)) : "Timer"}${many ? `<span class="inuse">In use</span>` : ""}</span>${t && !tieFar() ? `<button type="button" class="edit" data-tie="edit" data-id="${t.id}" aria-label="Rename">${PEN}</button>` : ""}</span>${t?.lent ? "" : `<b class="${q.cls}">${barsIcon(L?.up ? Math.min(q.to, q.from) : 0)}${q.word}</b>`}</div></div>${t && tieEdit === t.id ? tieForm(t.id, t.name || "", "The timer's name") : ""}`;
   const why = tieWhy && !tieSure ? `<p class="note bad" role="alert" style="margin:0;padding:0 18px 14px">${esc(tieWhy)}</p>` : "";
   if (t?.lent) return `<div class="card">${head}${tieRow(SWAP, esc(cap(lentTo(t))), t.lent.round ? "Has borrowed it, and is in a round" : "Has borrowed it", tieStep() === "taking" ? `<small>Asking the timer${SEEK}</small>${tieBtn("Cancel", "stop")}` : tieBtn("Take back", "take", t.id, {off}))}${why}${tieAsked(t.id)}</div>`;
-  const facts = `<div class="facts ${flying() ? "old" : ""}">${p?.bat_pct == null ? "" : fact("Battery", `<span class="pw">${battIcon(p)}</span>${p.bat_pct} %`, "", charging(p) ? "Charging" : "On battery")}${linkFacts}</div>`;
+  const facts = `<div class="facts ${flying() ? "old" : ""}">${!p ? "" : fact("Battery", `<span class="pm ${modeCls(p)}">${modeRing(p)}</span>${battWords(p).word}`)}${linkFacts}</div>`;
   const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
   const whose = !t ? tieRow(setIcon(`<path d="M8 11V7.500a4 4 0 0 1 7.700-1.500"/><rect x="5" y="10.500" width="14" height="10" rx="2.600"/>`), "No owner", "Anybody's dongle can use it", ties.pending ? "" : tieBtn("Make it yours", "first", "", {dark: true, off}))
     : t.borrowed ? tieRow(SWAP, esc(t.owner || "Its owner"), "Owner, lent to you", forget("Give back"))
@@ -5222,20 +5460,25 @@ async function pairNamed() {
   while (me && gog === null) { await askGog(); if (!pairLive(r)) return; if (gog === null) await pause(300); }
   me && gog && !gog.pilots.length ? pairGoggles(me) : pairLand();   // a dongle that has somebody's phrase is not asked for another: that is under Pilots
 }
-const GOGGLES = "M-33 -23H33A9 9 0 0 1 42 -14V8A14 14 0 0 1 28 22H17C9 22 8 12.5 0 12.5S-9 22 -17 22H-28A14 14 0 0 1 -42 8V-14A9 9 0 0 1 -33 -23Z";
+// The goggles, from the back to the front. Each line draws itself, once: [when it begins, how long, class, path].
+const GOGGLES = [[560, 440, "far", "M83 57C84 30 122 14 164 16C206 18 235 34 233 53C231.5 66 214 75 195 82.5"], [860, 240, "far", "M233 54L232 80C230.5 94 212 104 193 112"],
+  [0, 520, "front", "M39.5 76.5L76 59.5Q80 57.7 84 58.4L91 59.6Q94 60.2 95.5 63C108 86 162 94 178 77Q180.5 74.5 184 75.2L191 76.5Q195.3 77.3 195 81.5L192.3 117Q192 121 188.5 123L154 146.5Q149.5 149.5 144 148.5L117 143.8C106 142 104 124 93 122C82 120 81 137 71 135.3L43.5 130.5Q39.3 129.7 38.9 125.5L35.7 82Q35.5 78.3 39.5 76.5Z"],
+  [300, 300, "", "M36.6 78.8Q38 77.3 41 77.9L145 96.2Q149.5 97 153.5 95.2L194.3 78.2"], [480, 180, "", "M149.3 97V149"], [600, 240, "", "M181 112A9.5 13.5 10 1 1 162 109A9.5 13.5 10 1 1 181 112Z"]];
 function pairGoggles(me) {   // step 4, only if they want it: lap times in the goggles
   ++pairRun; phraseSeen = false; gogSaid = ""; const o = $("pair"), p = o.querySelector(".plate"), old = p.querySelector(".tim"), from = old.getBoundingClientRect(), f = document.createElement("form"); f.className = "words"; f.id = "pairgog"; f.noValidate = true; f.pilot = me.id;
   f.innerHTML = `<h1>Lap times in your goggles</h1>${phraseBox("fld", "Binding phrase", RADIO)}${phraseWhy()}<p class="note">The one in your ExpressLRS radio, for HDZero goggles.<br>The phrase itself is not saved.</p><div class="both"><button type="button" class="cta ghost" data-tie="land">Skip</button><button class="cta go" disabled>Save</button></div>`;
   p.querySelector(".words").replaceWith(f);
-  const pic = p.querySelector(".pic"); old.remove(); pic.innerHTML = `<svg class="goggle" viewBox="-64 -60 128 120" aria-hidden="true"><defs><linearGradient id="g1" x2=".35" y2="1"><stop stop-color="#4A4B50"/><stop offset="1" stop-color="#1B1C1F"/></linearGradient><linearGradient id="g2" x2=".6" y2="1"><stop stop-color="#E4E5E8"/><stop offset=".45" stop-color="#8A8C92"/><stop offset="1" stop-color="#4A4B50"/></linearGradient><linearGradient id="g3" x2=".5" y2="1"><stop stop-color="#0E0F11"/><stop offset="1" stop-color="#1F2023"/></linearGradient></defs>
-    <path d="M-41 -12 -55 -8V5L-41 9ZM41 -12 55 -8V5L41 9Z" fill="#2A2B2E"/><path d="${GOGGLES}" fill="url(#g1)" stroke="url(#g2)" stroke-width="1.1"/><path d="M-30 -17.5H30A6.5 6.5 0 0 1 36.5 -11V5A9.5 9.5 0 0 1 27 14.5H17.5C11.5 14.5 8 7 0 7S-11.5 14.5 -17.5 14.5H-27A9.5 9.5 0 0 1 -36.5 5V-11A6.5 6.5 0 0 1 -30 -17.5Z" fill="url(#g3)"/></svg>`;
+  const pic = p.querySelector(".pic"); old.remove(); pic.innerHTML = `<svg class="goggle" viewBox="24 6 220 153" aria-hidden="true">${GOGGLES.map(([, , c, d]) => `<path pathLength="1" class="${c}" d="${d}"/>`).join("")}</svg>`;
   const chip = Object.assign(document.createElement("div"), {className: "pchip", innerHTML: `${timerPic()}<span>${esc(ties.owner)}</span>`}); p.append(chip);
   const mk = chip.querySelector(".tim"), to = mk.getBoundingClientRect(), box = p.getBoundingClientRect(); fadeIn(chip.lastElementChild, 540);
   if (to.width && !calm.matches) {   // the large one goes there itself, so it stays sharp on the way; the small one then takes its place
     p.append(old); Object.assign(old.style, {inset: "auto", margin: 0, left: `${from.x - box.x}px`, top: `${from.y - box.y}px`, width: `${from.width}px`}); mk.style.visibility = "hidden";
     slide(old, [{transform: "none"}, {transform: flip(to, from, old)}], {fill: "forwards"}); pause(PAIR_MOVE).then(() => { mk.style.visibility = ""; old.remove(); });
   }
-  const big = pic.querySelector("svg"); fadeIn(big, 260); slide(big, [{transform: "scale(.94)"}, {transform: "none"}], {delay: 260});
+  pic.querySelectorAll("path").forEach((e, i) => {
+    const [at, duration] = GOGGLES[i], delay = 260 + at; if (calm.matches) return fadeIn(e);
+    slide(e, [{strokeDasharray: "1 2", strokeDashoffset: 1}, {strokeDasharray: "1 2", strokeDashoffset: 0}], {delay, duration, easing: "ease-in-out"}); e.animate({opacity: [0, 0]}, delay);   // unseen until then: a round end is a dot
+  });
   [...f.children].forEach((e, i) => riseIn(e, 200 + i * 80));
 }
 async function pairPhrase(f) {
@@ -6614,10 +6857,11 @@ document.addEventListener("click", e => {
     else if (a === "abort") stopRace("abort");
     else if (a === "setlevels") setLevels();
     else if (a === "earlier") {
-      restartAt = -Infinity; archOpen = true; roundSel = "session";
+      restartAt = -Infinity; pastOpen = true; roundSel = "session";
       if (view === "timing" && mode === "race") renderTiming(); else document.querySelector("[data-nav=race]").click();
       $("archbox")?.scrollIntoView({block: "center"}); renderLink();
     }
+    else if (a === "pastmore") { pastShow += PAST_STEP; drawPast(); tendPast(); } else if (a === "pastask" || a === "pastkeep") { pastAsk = a === "pastask"; drawPast(); } else if (a === "pastclear") clearPast();
     else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
     else if (a === "clock") giveTime(true);
     else if (a === "pstop") { unlockAudio(); stopSession(); }
@@ -6708,7 +6952,8 @@ document.addEventListener("click", e => {
   if ((el = d("[data-srank]"))) { if (!el.disabled) setFormat({rank: el.dataset.srank}); return; }
   if ((el = d("[data-round]"))) { roundSel = el.dataset.round === "session" ? "session" : +el.dataset.round; renderTiming(); return; }
   if ((el = d("[data-off]"))) { const n = +el.dataset.off; discardRound(n, !discarded(session().rounds.find(r => r.n === n))); return; }
-  if ((el = d("[data-arch]"))) { const dd = archived().find(x => x.key === el.dataset.arch); if (dd) download(csvName(dd), sessionCsv(dd)); return; }
+  if ((el = d("[data-past]"))) { pastSel = pastSel === el.dataset.past ? "" : el.dataset.past; return drawPast(); }
+  if ((el = d("[data-arch]"))) { const dd = pastSessions().find(x => x.key === el.dataset.arch); if (dd) download(csvName(dd), sessionCsv(dd)); return; }
   if ((el = d("[data-cstep]"))) {
     const k = el.dataset.cstep, [lo, hi, step] = k === "minLap" ? [1000, Math.min(60000, prefs.maxLap), 500] : [shortestMax(), 600000, 10000];
     prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); gogDo.add("best"); renderTiming(); return;
@@ -6752,7 +6997,7 @@ document.addEventListener("input", e => {
 document.addEventListener("toggle", e => {
   if (e.target.id === "uplogbox") upLogOpen = e.target.open;
   if (e.target.id === "detfine") detFine = e.target.open;
-  else if (e.target.id === "archbox") archOpen = e.target.open;
+  else if (e.target.id === "archbox" && pastOpen !== e.target.open) { pastOpen = e.target.open; pastShow = PAST_STEP; drawPast(); tendPast(); }
   else if (e.target.id === "fwmanual") fwManualOpen = e.target.open;
 }, true);
 document.addEventListener("submit", e => {
@@ -7144,7 +7389,7 @@ async function loop() {
     }
     prefetchSeat();
     tendPack();
-    tendAside();
+    tendAside(); tendPast();
     tendScreen();
     tickSignal();
     tickSetNav();

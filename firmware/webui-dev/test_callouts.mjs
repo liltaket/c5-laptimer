@@ -58,6 +58,7 @@ function serve(...args) {
   }).listen(PORT + i, "127.0.0.1"));
   return i;
 }
+execFileSync("python3", ["-I", join(DIR, "mock_host.py")], {stdio: "inherit"});   // once, before several mock servers want it
 serve();   // 0: for the tests that do not race
 // The browsers find no sound server, sound card or system voice, so no test is heard: --mute-audio does not cover Chrome's speech, and WebKit has no such switch.
 const NOWHERE = join(profile, "none"), SILENT = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
@@ -595,23 +596,23 @@ const TESTS = {
     const t = await open("panel", {mock: serve("--gate"), path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.link.from_timer"));
     // What the panel shows for a changed state, and the tips, which screen readers get.
     const rows = patch => t.js(`(() => { const was = st; st = copy(st); const tm = st.timer, p = tm.power, l = st.link; l.loss = 0; l.rtt_ms = 36; for (const d of [l.to_timer, l.from_timer]) Object.assign(d, {loss: 0, snr: l.snr_floor + 20});
-      Object.assign(p, {source: "poe", charge: "fast", bat_pct: 89, low: false, cold: false, hot: false, temp_c: 50}); tm.gps = {receiver: "ok", fix: true, sats: 9}; tm.laprf = {client: true, race: 0}; ${patch}; renderLink();
-      const seen = e => [...e.children].map(x => x.textContent).filter(Boolean).join(" ") + (e.querySelector(".v.warn,.v.bad,b.bad") ? " !" : "");
-      const out = {rows: [...document.querySelectorAll("#pop .tip,#pop .bl,#pop .pr:not([data-sys=fw])")].map(e => e.matches(".tip") ? e.textContent : seen(e)), bolt: !!document.querySelector("#pop .bl svg"), tick: !!document.querySelector("#pop [data-sys=lt] .v svg"), lv: document.querySelectorAll("#pop .lv i").length, tips: [...document.querySelectorAll("#pop [title]")].map(e => e.getAttribute("aria-label") || e.title).join(" | ")};
+      Object.assign(p, {source: "poe", charge: "fast", charge_ma: 1024, bat_mv: 3860, bat_pct: 89, low: false, cold: false, hot: false, temp_c: 50}); tm.gps = {receiver: "ok", fix: true, sats: 9}; tm.laprf = {client: true, race: 0}; ${patch}; renderLink();
+      const seen = e => [...e.children].map(x => x.textContent).filter(Boolean).join(" ") + ((e.querySelector(".v.warn,.v.bad") || e.matches(".low")) ? " !" : "");
+      const out = {rows: [...document.querySelectorAll("#pop .tip,#pop .pmrow,#pop .pr:not([data-sys=fw])")].map(e => e.matches(".tip") ? e.textContent : seen(e)), bolt: document.querySelector("#pop .gg")?.dataset.mark === "cable", tick: !!document.querySelector("#pop [data-sys=lt] .v svg"), lv: document.querySelectorAll("#pop .lv i").length, tips: [...document.querySelectorAll("#pop [title]")].map(e => e.getAttribute("aria-label") || e.title).join(" | ")};
       st = was; renderLink(); return out; })()`);
-    const normal = ["Charging 89%", "Gate link 36 ms", "5.8 GHz", "LiveTime", "GPS 9", "Temp 50°"], but = o => normal.map((x, i) => o[i] ?? x);
+    const normal = ["89 Charging 1.0 A", "Gate link 36 ms", "5.8 GHz", "LiveTime", "GPS 9", "Temp 50°"], but = o => normal.map((x, i) => o[i] ?? x);
     let v = await rows(""); same("normal", v.rows, normal); same("bolt, tick, levels", [v.bolt, v.tick, v.lv > 0], [true, true, true]);
     v = await rows(`p.source = "battery"; p.charge = "none"; p.bat_pct = 12; p.low = true; tm.gps = {receiver: "silent"}; l.loss = 22; l.from_timer.loss = 22; ltGoneAt = performance.now(); tm.laprf = {client: false, race: 2}`);
-    same("trouble", v.rows, ["Low 12% !", "Gate link 22 % lost !", "5.8 GHz", "LiveTime Gone !", "GPS Silent !", "Temp 50°"]); same("no bolt", v.bolt, false); await t.js("ltGoneAt = 0");
+    same("trouble", v.rows, ["12 Low 3.86 V !", "Gate link 22 % lost !", "5.8 GHz", "LiveTime Gone !", "GPS Silent !", "Temp 50°"]); same("no bolt", v.bolt, false); await t.js("ltGoneAt = 0");
     same("weak", (await rows("l.to_timer.snr = l.snr_floor + 1")).rows, but({1: "Gate link Weak !"}));
-    same("too hot", (await rows(`p.hot = true; p.charge = "none"; p.temp_c = 75`)).rows, but({0: "Hot 89%", 5: "Temp 75°, too hot !"}));
-    same("too cold", (await rows(`p.cold = true; p.charge = "none"; p.temp_c = 20`)).rows, but({0: "Cold 89%", 5: "Temp 20°, too cold !"}));
+    same("too hot", (await rows(`p.hot = true; p.charge = "none"; p.temp_c = 75`)).rows, but({0: "89 Hot 3.86 V", 5: "Temp 75°, too hot !"}));
+    same("too cold", (await rows(`p.cold = true; p.charge = "none"; p.temp_c = 20`)).rows, but({0: "89 Cold 3.86 V", 5: "Temp 20°, too cold !"}));
     same("stopped", (await rows("tm.receiver_stopped = true")).rows, but({2: "5.8 GHz Stopped !"}));
     same("no channel", (await rows("for (const s of st.slots) s.on = false")).rows, but({2: "5.8 GHz No channel"}));
     same("resting", (await rows("tm.resting = true; tm.gps = {receiver: null}")).rows, but({2: "5.8 GHz Resting", 4: "GPS Asleep"}));
     same("quiet", (await rows(`tm.laprf = {client: false, race: 0}; tm.gps = {receiver: "ok", fix: false, in_view: 7}`)).rows, but({3: "LiveTime –", 4: "GPS Searching"}));
-    same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "No battery"}));
-    v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({0: "Not heard 89%", 1: "Gate link No link !"})]);
+    same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "– On cable 3.86 V"}));
+    v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({0: "89 Not heard 3.86 V", 1: "Gate link No link !"})]);
     same("not heard since the start", (await rows("l.up = false; l.age = null; st.timer = st.slots = st.detect = st.race = null")).rows, ["Gate link No link !"]);
     if (!/last heard 3 min ago/.test(v.tips) || !/Charging from PoE/.test(v.tips)) throw Error(`The tips lack it: ${v.tips}`);
   },
@@ -956,6 +957,42 @@ const TESTS = {
     // Practices leave the races their places.
     same("places", await t.js(`(() => { for (let i = 0; i < 6; i++) archiveSession({key: "p" + i, saved: i, rank: "laps", rounds: [], pilots: [], passes: [[0, 1, 1]]}); return [archived().filter(d => !d.rounds.length).length, archived().filter(d => d.rounds.length).length]; })()`), [3, 1]);
   },
+  async "earlier sessions: what the timer has saved, with the names this browser kept, and nothing of it on the board"() {
+    const i = serve("--gate"), kind = k => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=${k}`, {method: "POST"}); await until("the mock", () => kind("days").catch(() => null));
+    const t = await open("saved", {mock: i, path: "?mode=practice&quiet"}), rows = () => t.js(`[...document.querySelectorAll(".pt-open > span:nth-child(2)")].map(e => e.textContent)`), note = () => t.js(`[...document.querySelectorAll(".pt-note")].map(e => e.textContent)`);
+    const list = async n => { await until(`${n} sessions`, async () => (await rows()).length === n && !await t.js("pastBusy")); return rows(); }, fold = () => t.js(`document.querySelector("#archbox summary").click()`), anew = async k => { await kind(k); await t.js("pastFor = null"); };
+    await until("folded", () => t.js(`!!$("archbox") && !$("archbox").open`)); same("not read before", await t.js("past.recs.length"), 0); await fold();
+    same("by its starts, its rounds, a loan and a long silence", await list(6), ["1 round, R1 first", "2 rounds, R1 first", "Lent out, 10 laps", "Practice, 28 laps", "Practice, 11 laps", "4 rounds, 39 other laps, R1 first"]);
+    same("a day nobody knows", await t.js(`[...document.querySelectorAll(".pt-open > :first-child")].map(e => e.textContent === "Date unknown")`), [false, false, false, false, true, false]);
+    same("history only", await t.js("[passes.some(p => p.boot !== boot()), new Set(savedSessions(past.recs, false).map(d => d.boot)).has(boot())]"), [false, false]);
+    // One of them was flown before this page, so it has the names, a round that does not count and a lap the timer has not.
+    await t.js(`{ const d = pastSessions()[1], P = ["Ann", "Bo", "Cid", "Di"]; window.HAD = d.key; archiveSession({key: d.boot + ":7", saved: Date.now(), utcOff: null, rank: "best", rounds: [{...d.rounds[0], off: true}, d.rounds[1]], pilots: d.pilots.map((p, i) => ({...p, name: P[i], id: "p" + i, key: "p" + i})), passes: d.passes.slice(0, 5)}); drawPast(); }`);
+    same("one, not two", await list(6), ["1 round, R1 first", "1 round, Ann first", "Lent out, 10 laps", "Practice, 28 laps", "Practice, 11 laps", "4 rounds, 39 other laps, R1 first"]);
+    await t.js(`document.querySelector('[data-past="' + HAD + '"]').click()`); same("who flew it", await t.js(`[...document.querySelectorAll(".arch ol b")].map(e => e.textContent)`), ["Ann", "Bo", "Cid", "Di"]);
+    same("its CSV", await t.js(`sessionCsv(pastSessions()[1]).split("\\n").filter(l => /,Ann,/.test(l) && /T.*Z/.test(l)).length`), 3); same("laps beside the rounds too", await t.js(`sessionCsv(pastSessions()[5]).split("\\n").filter(l => /^practice/.test(l)).length`), 39);
+    // Cleared after a question. It is not shown as done before it is, and what this browser kept stays.
+    await t.js(`document.querySelector("[data-act=pastask]").click()`); same("asked", await t.js(`!!document.querySelector(".pt-ask")`), true); await t.js(`document.querySelector("[data-act=pastkeep]").click()`); same("kept", (await rows()).length, 6);
+    await t.js(`document.querySelector("[data-act=pastask]").click(); document.querySelector("[data-act=pastclear]").click()`); same("under way", await t.js(`/Clearing/.test($("past").textContent)`), true); same("this browser's own, which has no lap of the round that counts", await list(1), ["1 round"]); await t.js("pastAt = -Infinity; window.READ = past"); await until("the dongle's own word", () => t.js("past !== READ && !pastBusy")); same("not done yet", await t.js(`[past.saved.clearing, past.saved.laps, /Clearing/.test($("past").textContent), $("toast").textContent.includes("cleared")]`), [true, 0, true, false]);
+    // Not all of it, and passes that are missing.
+    await anew("part"); await until("said", async () => (await note()).includes("Not all of the timer's laps are here.")); await until("marked", async () => (await rows()).some(x => /some missing/.test(x)));
+    // So many that they come in parts, and the dongle has room for the newest only.
+    await anew("many"); await list(6); same("older ones", await t.js("past.more"), true); await t.js(`document.querySelector("[data-act=pastmore]").click()`); await list(8); same("no older ones", await t.js(`[past.more, !!document.querySelector("[data-act=pastmore]")]`), [false, false]); same("each once", await t.js("new Set(past.recs.map(x => x.at)).size === past.recs.length"), true);
+    // None to be had: this browser's own are still there, and nothing is offered.
+    for (const [k, say] of [["old", 0], ["lent", 0], ["broken", 1]]) { await anew(k); await until(k, () => t.js(`past.state === "${k === "broken" ? k : "none"}"`)); same(k, [await list(1), (await note()).length, await t.js(`!!document.querySelector("[data-act=pastask]")`)], [["1 round"], say, false]); }
+    same("no fault on the way", t.errors, []);
+  },
+  async "earlier sessions: on the timer's own page, and cleared there"() {
+    const i = serve(); await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=days`, {method: "POST"}).catch(() => null)); const t = await open("savedown", {mock: i, path: "?mode=practice&quiet"});
+    await until("folded", () => t.js(`!!$("archbox")`)); await t.js(`document.querySelector("#archbox summary").click()`); await until("read", () => t.js(`document.querySelectorAll(".pt-open").length === 6 && !pastBusy`));
+    await t.js(`document.querySelector("[data-act=pastask]").click()`); same("nothing kept here", await t.js(`document.querySelector(".pt-ask p").textContent`), "Clear the laps saved on the timer?They cannot be brought back."); await t.js(`document.querySelector("[data-act=pastclear]").click()`);
+    await until("done", () => t.js(`!past.saved?.clearing && /are cleared/.test($("toast").textContent) && !$("archbox")`)); same("no fault on the way", t.errors, []);
+  },
+  async "earlier sessions: not read during a round, and the one that goes on is not among them"() {
+    const i = serve("--gate"); await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=days`, {method: "POST"}).catch(() => null)); const t = await open("savedrace", {mock: i, path: "?mode=race&quiet"});
+    await until("the race", () => t.js("!!st?.race && online()")); await t.js(`{ const real = fetch; window.ASKED = 0; window.fetch = (u, ...a) => { if (/api.laps/.test(u)) ASKED++; return real(u, ...a); }; command("cmd=start&delay=0"); }`); await until("a round", () => t.js("inRound()"));
+    await until("no read under way", () => t.js("!pastBusy")); await t.js(`ASKED = 0; pastOpen = true; pastAt = -Infinity; roundSel = "session"; renderTiming()`); await sleep(1500); same("not now", await t.js("[inRound(), ASKED]"), [true, 0]);
+    await t.js(`stopRace()`); await until("then", () => t.js("past.recs?.length > 0"), 20000); same("this one is not earlier", await t.js("pastSessions().some(d => d.boot === boot())"), false);
+  },
   async "a reload in a long practice keeps the laps the server no longer has"() {
     const t = await open("long", {mock: serve()}); await until("the race", () => t.js("!!st.race")); const n = () => t.js("passes.filter(p => p.boot === boot() && p.seat === 0 && p.id == null).length");
     await t.js("addPasses(Array.from({length: 300}, (_, i) => ({boot: boot(), seat: 0, ms: 1 + i * 10, peak: 0}))); 0"); same("before", await n(), 300);
@@ -964,17 +1001,63 @@ const TESTS = {
   },
   async "power: the battery tells which mode the timer is in, and never one it has not told"() {
     const i = serve("--gate"), t = await open("mode", {mock: i}), mock = x => fetch(`http://127.0.0.1:${MOCK + i}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power() && st.timer.resting != null"));
-    // [mode, word in the corner, word in the panel, the mark in the icon, a broken frame, a warning about power]
-    const read = t => t.js(`[powerMode(power()), document.querySelector("[data-si=batt] small").textContent, $("pop").querySelector(".bl small").textContent, !!document.querySelector("[data-si=batt] .mk"), !!document.querySelector("[data-si=batt] [stroke-dasharray]"), alerts().some(x => x.id === "low")]`);
+    // [mode, its word in the corner, in the panel and on its page or "", the marks of all three rings, a warning about power]
+    const read = t => t.js(`[powerMode(power()), document.querySelector("[data-si=batt] small").textContent, $("pop").querySelector(".pmrow b").textContent, $("bstat")?.querySelector(".pmbig b")?.textContent ?? "", [...new Set([...document.querySelectorAll("[data-si=batt] .gg,.pmrow .gg,#bstat .gg")].map(e => e.dataset.mark))].join(), alerts().some(x => x.id === "low")]`);
     const is = (what, want, tab = t) => until(what, async () => JSON.stringify(await read(tab)) === JSON.stringify(want)).catch(async e => { throw Error(`${e.message}: ${JSON.stringify(await read(tab))}`); }), hint = () => t.js(`document.querySelector("[data-si=batt]").title`), wakes = /A video transmitter, a command, a race or power wakes it/;
-    await mock("power?source=battery&mv=3860"); await is("awake", ["awake", "Awake", "Awake", false, false, false]); await mock("rest?on=1"); await is("resting", ["rest", "Resting", "Resting", true, false, false]); same("what wakes it", wakes.test(await hint()), true);
-    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=power]")`)); await t.js(`document.querySelector("[data-goto=power]").click()`); await until("also on its page", async () => wakes.test(await t.js(`$("bstat").textContent`))); same("and in the menu", /resting$/.test(await t.js(`pageSum("power")`)), true);
-    await mock("power?source=poe"); await is("a cable wins over rest", ["cable", "Charging", "Charging", true, false, false]); await mock("power?mv=4200"); await is("full", ["cable", "Full", "Full", true, false, false]);
-    await mock("power?source=battery&mv=3860"); await mock("rest?on=old"); await is("an older timer does not say", ["", "On battery", "On battery", false, true, false]);
-    await mock("rest?on=0"); await mock("power?mv=3480"); await is("low", ["awake", "Low", "Low", false, false, true]); await mock("power?mv=3860"); await is("awake again", ["awake", "Awake", "Awake", false, false, false]);
-    await mock("link?up=0"); await is("out of reach: not known", ["", "Not heard", "Not heard", false, true, false]); await mock("link?up=1"); await is("heard again", ["awake", "Awake", "Awake", false, false, false]); same("no fault", t.errors, []);
+    await mock("power?source=battery&mv=3860"); await is("awake", ["awake", "Awake", "Awake", "", "awake", false]); await mock("rest?on=1"); await is("resting", ["rest", "Resting", "Resting", "", "rest", false]); same("what wakes it", wakes.test(await hint()), true);
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=power]")`)); await t.js(`document.querySelector("[data-goto=power]").click()`); await is("also on its page", ["rest", "Resting", "Resting", "Resting", "rest", false]); same("and in the menu", /resting$/.test(await t.js(`pageSum("power")`)), true);
+    await mock("power?source=poe"); await is("a cable wins over rest", ["cable", "Charging", "Charging", "Charging", "cable", false]); await mock("power?mv=4200"); await is("full", ["cable", "Full", "Full", "Full", "full", false]); same("its ring is closed", await t.js(`(() => { const [a, b] = document.querySelectorAll("#bstat .gg circle"); return a.getAttribute("stroke-dasharray") === b.getAttribute("stroke-dasharray"); })()`), true);
+    await mock("power?source=battery&mv=3860"); await mock("rest?on=old"); await is("an older timer does not say", ["", "On battery", "On battery", "On battery", "unk", false]);
+    await mock("rest?on=0"); await mock("power?mv=3480"); await is("low", ["awake", "Low", "Low", "Low", "low", true]); await mock("power?mv=3860"); await is("awake again", ["awake", "Awake", "Awake", "Awake", "awake", false]);
+    await mock("link?up=0"); await is("out of reach: not known", ["", "Not heard", "Not heard", "Not heard", "unk", false]); await mock("link?up=1"); await is("heard again", ["awake", "Awake", "Awake", "Awake", "awake", false]); same("no fault", t.errors, []);
     // Its own page needs a network cable, and it does not rest with one in.
-    const j = serve(), own = await open("ownmode", {mock: j}), at = x => fetch(`http://127.0.0.1:${MOCK + j}/mock/${x}`, {method: "POST"}); await at("power?source=battery&mv=3860"); await is("its own page, on battery", ["awake", "Awake", "Awake", false, false, false], own); await at("power?source=usb"); await is("its own page, on a cable", ["cable", "Charging", "Charging", true, false, false], own); same("no fault there", own.errors, []);
+    const j = serve(), own = await open("ownmode", {mock: j}), at = x => fetch(`http://127.0.0.1:${MOCK + j}/mock/${x}`, {method: "POST"}); await at("power?source=battery&mv=3860"); await is("its own page, on battery", ["awake", "Awake", "Awake", "", "awake", false], own); await at("power?source=usb"); await is("its own page, on a cable", ["cable", "Charging", "Charging", "", "cable", false], own); await at("power?battery=0"); await is("a cable and no battery", ["cable", "On cable", "On cable", "", "cable", false], own); same("no number then", await own.js(`document.querySelector("[data-si=batt] text").textContent`), "–"); same("no fault there", own.errors, []);
+  },
+  async "power: off is said only when the timer said that it turns off, and never of silence alone"() {
+    const i = serve("--gate"), t = await open("off", {mock: i}), mock = x => fetch(`http://127.0.0.1:${MOCK + i}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power()")); await mock("power?source=battery&mv=3860"); await until("on battery", () => t.js("power().source === 'battery'"));
+    // Silence, seen in one go so that no answer comes in between: age in ms, what the last answer said, and how long before it the timer said that it turns off.
+    const silent = (age, power, said = null) => t.js(`(() => { const was = st, at = offSaid; st = structuredClone(st); Object.assign(st.link, {up: false, age: ${age}}); Object.assign(st.timer.power, ${JSON.stringify(power)}); st.timer.resting = false; offSaid = ${said == null ? "-Infinity" : `performance.now() - ${age} - ${said}`}; renderLink();
+      const out = [powerMode(st.timer.power), document.querySelector("[data-si=batt] small").textContent, document.querySelector("[data-si=batt] .gg").dataset.mark, alerts().filter(x => ["off", "isoff", "low", "link"].includes(x.id)).map(x => x.id).join()]; st = was; offSaid = at; renderLink(); return out; })()`);
+    const unknown = ["", "Not heard", "unk", "link"], off = ["off", "Off", "off", "isoff"];
+    same("silent", await silent(65000, {}), unknown); same("silent after low", await silent(65000, {low: true}), unknown); same("on its way off", (await silent(8000, {turning_off: true})).slice(0, 3), unknown.slice(0, 3)); same("off", await silent(25000, {turning_off: true}), off);
+    same("off, though the last answer did not say it", await silent(25000, {}, 4000), off); same("said long before", await silent(25000, {}, 60000), unknown); same("on a cable it does not turn off", (await silent(25000, {turning_off: true, source: "poe"}))[0], ""); same("no fault", t.errors, []);
+  },
+  async "power: how the timer spent its day, and what is missing is left empty"() {
+    const i = serve("--gate"), t = await open("day", {mock: i, path: "?quiet#settings"}), at = `http://127.0.0.1:${MOCK + i}`, mock = x => fetch(`${at}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power()"));
+    const look = `(() => ({name: $("day").querySelector(".dayh b")?.textContent, text: $("day").textContent, hidden: $("day").hidden, modes: dayBox?.of.map(s => s.m).join(), n: document.querySelectorAll("#dplot .dband i").length, tot: Object.fromEntries([...document.querySelectorAll(".dtots div")].map(e => [e.querySelector("small").textContent, e.querySelector("b").textContent])), left: !document.querySelector("[data-day]")?.disabled}))()`;
+    const kind = async k => { await mock(`modes?kind=${k}`); await t.js(`modeLog = {items: [], more: false, state: ""}; modeLogAt = -Infinity; dayStart = null; dayBox = null; showSec("power"); seeDay(); 0`); await until(`${k} read`, () => t.js("modeLog.state !== '' && !modeLogBusy")); return t.js(look); };
+    // Against the log itself, not the page's own reading of it: how long each mode lasted, day by day, to its end. The dates are to a second.
+    const log = async () => { const all = []; for (let b = 0, more = true; more;) { const j = await (await fetch(`${at}/api/modes?before=${b}`)).json(); all.push(...j.items); more = j.more; b = all.findLast(x => !x.gap).at; } return all; };
+    const step = async d => { await t.js(`document.querySelectorAll("[data-day]")[${d < 0 ? 0 : 1}].click()`); await until("read", () => t.js("!modeLogBusy")); return t.js(look); };
+    const agrees = async (k, v) => {
+      const items = await log(), days = []; if (!await t.js("!!dayBox")) throw Error(`${k}: no day is drawn: ${JSON.stringify(v)} ${await t.js("JSON.stringify([modeLog.state, modeLog.items.length, modeLog.items.slice(0, 2)])")}`);
+      for (;;) {
+        const {day, end, ms, words} = await t.js(`(() => { const ms = {}; for (const s of dayBox.of) ms[s.m] = (ms[s.m] || 0) + s.b - s.a; return {day: dayBox.day, end: midnight(dayBox.day, 1), ms, words: Object.fromEntries(Object.entries(ms).map(([m, x]) => [DAY_MODES[m], dayLasts(x)]))}; })()`), want = {};
+        for (const x of items) if (x.utc != null && x.mode !== "unknown") { const l = Math.min(x.utc + ((x.last ? x.seen_ms : x.for_ms) ?? 0), end) - Math.max(x.utc, day); if (l > 0) want[x.mode] = (want[x.mode] || 0) + l; }
+        for (const m of new Set([...Object.keys(ms), ...Object.keys(want)])) if (Math.abs((ms[m] || 0) - (want[m] || 0)) > 3000) throw Error(`${k}, ${v.name}: ${m} is ${ms[m]} ms, in the log ${want[m]}`);
+        for (const w in words) same(`${k}, ${v.name}: ${w}`, v.tot[w], words[w]);
+        same(`${k}, ${v.name}: block for block`, v.n, v.modes.split(",").length); days.push(v); if (!v.left) break; v = await step(-1);
+      }
+      same(`${k}: to the end of the log`, await t.js("modeLog.more"), false); return days;
+    };
+    let v = await kind("days"), days = await agrees("days", v); same("the days", [days[0].name, days[1].name, !!days[1].tot.Off, days.length], ["Today", "Yesterday", true, 3 - (new Date().getHours() >= 20)]);
+    for (const k of ["crash", "loose", "flat", "hidden", "late", "nobattery", "long"]) { days = await agrees(k, await kind(k)); if (k === "nobattery") same("no empty graph", await t.js(`!!document.querySelector("#dplot .dlvl")`), false); if (k === "long") same("the newest days alone", days.length > 2 && days.length < 6, true); }
+    same("no stretch over what was not saved", (await kind("loose"), await t.js(`dayParts().spans.some(s => s.a < Date.now() - 828e4 && s.b > Date.now() - 828e4)`)), false);
+    // Another timer's log is not joined to the one before it.
+    await agrees("crash", await kind("crash")); await mock("modes?kind=flat"); await t.js("dayStart = null; modeLogAt = -Infinity; seeDay(); 0"); await until("read again", () => t.js("performance.now() - modeLogAt < 5000 && !modeLogBusy")); const starts = new Set((await log()).map(x => x.boot)); same("one timer's starts", (await t.js("modeLog.items.map(x => x.boot)")).filter(x => !starts.has(x)).length, 0);
+    v = await kind("days"); while (v.left) v = await step(-1); while (v.name !== "Today") v = await step(1);
+    // What woke it, for a mouse, a finger and the keys.
+    same("what caused it", await t.js(`(() => { const out = {}; for (const s of dayParts().spans) { dayStart = midnight(s.a); drawDay(); const k = dayBox.of.findIndex(x => x.from === s.a); pointDay((dayBox.of[k].a + dayBox.of[k].b) / 2); out[s.why ?? "none"] = $("dsay").firstChild.textContent; } dayStart = null; unpointDay(); return out; })()`), {poe: "PoE", idle: "Resting", signal: "Video", asked: "Turned off", usb: "USB", unplugged: "Unplugged", race: "Race", start: "Turned on", command: "Command", network: "Network"});
+    await t.js(`$("dplot").focus(); $("dplot").dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true}))`); same("a key points", await t.js(`!$("dcur").hidden && document.querySelectorAll("#dplot .at").length`), 1); await t.js(`drawDay()`); same("and it stays when drawn again", await t.js(`!$("dcur").hidden`), true);
+    await t.js(`$("dplot").dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))`); same("and lets go", await t.js(`$("dcur").hidden`), true);
+    // Never more than is known.
+    await kind("gap"); const holes = () => t.js(`modeLog.items.filter(x => x.gap).length`), there = () => t.js(`dayParts().spans.some(s => s.a < Date.now() - 72e5 && s.b > Date.now() - 72e5)`); same("a hole", [await holes(), await there()], [1, false]); await fetch(`${at}/api/modes?before=0`); await fetch(`${at}/api/modes?before=0`); await t.js("modeLogAt = -Infinity; seeDay(); 0"); await until("filled in later", async () => await holes() === 0 && await there());
+    await kind("unheard"); same("drawn no further than it was heard", await t.js("Math.abs(Date.now() - 72e5 - dayParts().spans.at(-1).b) < 6e4"), true);
+    same("no dates", (await kind("undated")).text, "The timer's log has no dates yet."); same("borrowed, or an older timer: none of it", (await kind("empty")).hidden, true); same("broken is not empty", (await kind("broken")).text, "The timer's log cannot be read."); same("older firmware: none of it", (await kind("old")).hidden, true);
+    // The timer's own page.
+    const j = serve(), own = await open("ownday", {mock: j, path: "?quiet#settings"}); await until("its own", () => own.js("!!power()")); await own.js(`showSec("power"); 0`); await until("its day", () => own.js(`!$("day").hidden && !!document.querySelector("#dplot .d-rest")`));
+    await fetch(`http://127.0.0.1:${MOCK + j}/mock/modes?kind=lent`, {method: "POST"}); await own.js("modeLogAt = -Infinity; seeDay(); 0"); await until("lent: none of it", () => own.js(`$("day").hidden`)); same("no fault there", own.errors, []);
+    same("no fault", t.errors, []);
   },
   async "a fault in drawing ends no polling"() {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
@@ -1137,7 +1220,7 @@ const TESTS = {
     const own = await open("sim6"); await sleep(800); same("nor the timer's own page", [await own.js("sim"), await own.js(`$("simsec").hidden`)], [null, true]);
   },
   async "pairing: the first timer, from the search to its owner's name, and the way out"() {
-    const {t, pair, said, press, owner, named} = await tied("first"); same("nothing asked of the dongle", (await pair()).mock, []); same("its battery's level", await t.js(`$("mytimers").querySelector(".batt text").textContent === String(power().bat_pct)`), true); same("no owner yet", /No owner/.test(await t.js(`$("mytimers").textContent`)), true);
+    const {t, pair, said, press, owner, named} = await tied("first"); same("nothing asked of the dongle", (await pair()).mock, []); same("its battery's level", await t.js(`$("mytimers").querySelector(".gg text").textContent === String(power().bat_pct)`), true); same("no owner yet", /No owner/.test(await t.js(`$("mytimers").textContent`)), true);
     await press("first"); same("the timer's own picture, which turns", await until("it comes", () => t.js(`$("pair")?.querySelector(".tim.real.turning > canvas.gl") && $("pair").querySelector(".off img").naturalWidth > 600`)), true);
     await said("Is this your timer?"); await until("it stands", () => t.js(`!$("pair").querySelector("canvas.gl")`));
     const mark = () => t.js(`(() => { const c = $("pair").querySelector(".off canvas"), w = c.getBoundingClientRect().width * devicePixelRatio; return [Math.abs(c.width - w) < 2, c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some(v => v > 60), Math.round(w)]; })()`);
@@ -1189,7 +1272,9 @@ const TESTS = {
   },
   async "pairing: Skip gets out of the goggles step while the dongle is away, and a dongle with a phrase is not asked for one"() {
     const {t, set, said, press, lose, goggles, owner, named, added} = await tied("skip"), claim = async () => { await press("first"); await added(); await owner("Bruno"); await named(); };
-    await claim(); await said("Lap times in your goggles"); lose("silent"); await t.js(`{ const i = $("pairgog").querySelector("input"); i.value = "a phrase"; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairgog").requestSubmit(); }`); await until("said", () => t.js(`!!document.querySelector("#pair .paway")`));
+    await claim(); await said("Lap times in your goggles");
+    await until("the goggles are drawn", () => t.js(`!!document.querySelector(".goggle") && !document.querySelector(".goggle").getAnimations({subtree: true}).length`)); same("and stay whole", await t.js(`[...document.querySelectorAll(".goggle path")].map(e => { const s = getComputedStyle(e); return s.strokeDasharray + s.opacity; })`), Array(6).fill("none1")); same("no text in them", await t.js(`document.querySelector("#pair .pic").textContent`), "");
+    lose("silent"); await t.js(`{ const i = $("pairgog").querySelector("input"); i.value = "a phrase"; i.dispatchEvent(new Event("input", {bubbles: true})); $("pairgog").requestSubmit(); }`); await until("said", () => t.js(`!!document.querySelector("#pair .paway")`));
     await press("land"); await until("out", () => t.js(`!$("pair") && /Bruno/.test($("mytimers").textContent)`), 4000); lose(); await sleep(1000); same("nothing saved behind it", (await goggles()).pilots, []);
     await fetch(`http://127.0.0.1:${(await t.js("location.port")) - PORT + MOCK}/api/goggles`, {method: "POST", body: "pilot=other-1&uid=1,2,3,4,5,6"}); await t.js("gog = null"); await set("scene=new"); await until("no owner", () => t.js(`/No owner/.test($("mytimers").textContent)`)); await claim(); await until("straight to Settings", () => t.js(`!$("pair") && ties.owner === "Bruno"`)); same("no fault on the way", t.errors, []);
   },
