@@ -12,9 +12,6 @@ namespace {
 
 constexpr int kPriority = 1;         // as loop(): below the link's task
 constexpr uint32_t kStack = 3584;
-// The poll reaches the modem over a UART and goes out after that; its last
-// part is kept free, as a packet nobody acknowledges is sent again.
-constexpr uint32_t kIntoPollMs = 8, kBeforeEndMs = 25;
 constexpr uint32_t kNoPollMs = 2600;   // longer than between two polls: no modem that could be disturbed
 constexpr uint32_t kSentMs = 40;
 
@@ -72,8 +69,8 @@ void run(void*) {
     for (uint32_t round = 0;; ++round) {
         bool poll = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kNoPollMs));
         uint32_t from = millis(), airMs = pollAirMs;
-        if (poll) vTaskDelay(pdMS_TO_TICKS(kIntoPollMs));
-        if (on) send(round, poll ? from + (airMs > kBeforeEndMs ? airMs - kBeforeEndMs : 0) : from + kNoPollMs);
+        if (poll) vTaskDelay(pdMS_TO_TICKS(goggles::kIntoPollMs));
+        if (on) send(round, poll ? from + goggles::sendUntilMs(airMs) : from + kNoPollMs);
     }
 }
 
