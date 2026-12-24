@@ -3,8 +3,8 @@
 // same. They are items, a key and a text of JSON, which nothing here looks
 // into: a new setting needs no new firmware.
 //
-//   The state has the header X-Kept: tag(). Another one than a
-//   page has read: something changed.
+//   The state has the header X-Kept: tag(). Another one than a page has
+//   read: something changed.
 //   GET  /api/kept   text/plain. A line of JSON:
 //        {"store","tag","rev","from","used","max","saved","error"}
 //        and one for each item: key, tab, rev, tab, value.
@@ -83,7 +83,8 @@ public:
 
     // Often. mayStop: both cores may stand still now. At most one erase or one save.
     void tick(uint32_t nowMs, bool mayStop);
-    // Saves what is not saved yet, now. Both cores stand still, for a second at the most.
+    // Saves what is not saved yet, now. Both cores stand still: 40 ms, or up to
+    // 2 s when the other copy is not erased yet.
     void beforeRestart();
 
 private:
