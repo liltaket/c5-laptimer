@@ -557,10 +557,10 @@ uint8_t Link::takeSeq() {
     return seq;
 }
 
-// A clear somebody waits for goes on at the pace there is.
+// A clear somebody waits for, or passes without their channel: at the pace there is.
 bool Link::savedDue(uint32_t nowMs) const {
     if (!copy_ || !copy_->works() || !givesSaved_ || !linkUp(nowMs) || resync_ || taking_ || fromStart_ || quiet_ || updating_ || raceHold() ||
-        olderComing() || (clearTo_ ? havePassMs_ && nowMs - lastPassMs_ < kOlderAfterMs : busy(nowMs)))
+        olderComing() || (clearTo_ || noChannel_ ? havePassMs_ && nowMs - lastPassMs_ < kOlderAfterMs : busy(nowMs)))
         return false;
     const bool whole = savedRead_ && !savedNew_ && !savedClearing_ && !savedMissing_ && !clearTo_;
     return !whole && (!savedRead_ || savedNew_ || nowMs - savedMs_ >= (clearTo_ ? kPollGapMs : kSavedAgainMs));
@@ -587,9 +587,57 @@ void Link::storeSaved(const gate::Reply& r, uint32_t nowMs) {
     savedAsk_ = next.ask ? next.before : 0;
     savedRead_ = !next.ask;
     savedMs_ = nowMs;
+    if (savedRead_ && noChannel_) findChannels();
     if (clearTo_ && copy_->forgotten(savedArea_) >= clearTo_) clearTo_ = 0;
     // It took the command, and has started again before that was on its flash.
     if (clearTo_ && savedRead_ && !next.failed && !savedClearing_ && !cmdCount_) sendClear(clearTo_, nowMs);
+}
+
+// 0 while a change to the seat is not read back, too.
+uint16_t Link::mhzAt(unsigned seat, uint32_t timerMs) const {
+    return slotPages_ == kAllPages && seat < gate::kSeats && seatRead(seat) && (int32_t)(timerMs - tunedMs_[seat]) >= 0 ? slots_[seat].mhz : 0;
+}
+
+// Another channel was read. It was changed after it was last sure to be the
+// old one: what was flown since was on either.
+void Link::retuned(unsigned seat, uint32_t timerMs) {
+    bool any = false;
+    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) {
+        if (s->boot != boot_) break;
+        // A pass can be told after later ones: the timer may hold one back.
+        if (s->pass.seat != seat || !s->pass.mhz || (int32_t)(s->pass.ms - tunedToMs_[seat]) <= 0) continue;
+        place(n).pass.mhz = 0;
+        any = true;
+    }
+    if (any) lacksChannel(), ++channelsFound_;
+    tunedMs_[seat] = timerMs;
+}
+
+void Link::findChannels() {
+    struct Look {
+        Link& link;
+        uint16_t back = 0;   // how far before the last id the oldest one held is
+        bool found = false;
+    } look = {*this};
+    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) {
+        if (s->boot != boot_) break;
+        look.back = (uint16_t)(lastId_ - s->pass.id);
+    }
+    copy_->all(savedArea_, [](void* me, laps::Place, const laps::Record& r) {
+        Look& s = *(Look*)me;
+        const uint16_t mhz = r.kind == laps::Kind::Pass && r.start == s.link.boot_ ? laps::mhzOf(r) : 0;
+        if (!mhz || (uint16_t)(s.link.lastId_ - r.number) > s.back) return;
+        for (uint32_t n = s.link.nextN_ - 1; const StoredPass* p = s.link.pass(n); --n) {
+            if (p->boot != r.start) break;
+            if (p->pass.id != r.number || p->pass.ms != r.ms || p->pass.seat != r.low) continue;
+            s.found |= p->pass.mhz != mhz;
+            s.link.place(n).pass.mhz = mhz;
+            break;
+        }
+    }, &look);
+    if (look.found) ++channelsFound_;
+    noChannel_ = false;
+    for (uint32_t n = nextN_ - 1; const StoredPass* s = pass(n); --n) noChannel_ |= !s->pass.mhz && s->boot == boot_;
 }
 
 bool Link::sendClear(laps::Place to, uint32_t nowMs) {
@@ -693,7 +741,9 @@ void Link::storePasses(const gate::Reply& r) {
 }
 
 void Link::store(const gate::Pass& p) {
-    place(nextN_) = {nextN_, boot_, p};
+    StoredPass& s = place(nextN_) = {nextN_, boot_, p};
+    s.pass.mhz = mhzAt(p.seat, p.ms);
+    if (!s.pass.mhz) lacksChannel();
     ++nextN_;
 }
 
@@ -711,7 +761,8 @@ void Link::storeOlder(const gate::Reply& r) {
         if (r.passes[i].id != (uint16_t)(firstId_ - 1)) return;   // to an earlier question
         room = nextN_ + older_ <= kPasses;
         if (!room) break;
-        place(0u - older_++) = {0, boot_, r.passes[i]};
+        place(0u - older_++) = {0, boot_, r.passes[i]};   // without its channel
+        lacksChannel();
         firstId_ = r.passes[i].id;
     }
     if (room && r.count == gate::kPassesPerReply) return;
@@ -902,6 +953,8 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
                 needHeader_ = true;
             }
         }
+        if (r.seatsSum && slotPages_ == kAllPages && !slotsStale_ && r.seatsSum == gate::seatsSum(slots_))
+            for (uint32_t& ms : tunedToMs_) ms = r.nowMs;
         // The seats changed at the timer, or a read of them was given up
         // (the timer answers one only once its scan runs the seats): read
         // them again, once.
@@ -933,7 +986,15 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         ++otaReplies_;
         break;
     case lorapkt::kTypeGateSlots:
-        for (unsigned i = 0; i < gate::kSlotsPerReply; ++i) slots_[r.first + i] = r.slots[i];
+        if (!haveStatus_) break;   // its clock is not known: read again after a status
+        for (unsigned i = 0; i < gate::kSlotsPerReply; ++i) {
+            const unsigned seat = r.first + i;
+            const uint32_t timerMs = timerMs_ + (nowMs - timerAtMs_);
+            if (!(slotPages_ >> (r.first / gate::kSlotsPerReply) & 1)) tunedMs_[seat] = timerMs;
+            else if (slots_[seat].mhz != r.slots[i].mhz) retuned(seat, timerMs);
+            tunedToMs_[seat] = timerMs;
+            slots_[seat] = r.slots[i];
+        }
         slotPages_ |= (uint8_t)(1u << (r.first / gate::kSlotsPerReply));
         slotsStale_ &= (uint8_t)~(1u << (r.first / gate::kSlotsPerReply));
         break;

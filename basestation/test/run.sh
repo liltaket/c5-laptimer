@@ -2,6 +2,7 @@
 # Builds and runs the PC tests of the base station: its link logic against
 # the timer's own gate link code, paired and not, and many of them on one
 # channel, the modem's UART frames, its own update, lap times for goggles,
+# splits and speeds on a course,
 # when the Wi-Fi is on, the web server's silent connections, how a stuck USB
 # endpoint looks, and the simulator receiver: its radio protocol against the
 # vectors in elrs_vectors/, its clock, the game controller, and the receiver
@@ -36,7 +37,7 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_shared_air.cpp -o "$out/test_shared_air"
 "$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
-    ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_pairs.cpp -o "$out/test_pairs"
+    ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp common/course_board.cpp common/splits.cpp test/test_pairs.cpp -o "$out/test_pairs"
 "$CXX" "${flags[@]}" -I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_ota_link.cpp -o "$out/test_ota_link"
@@ -47,6 +48,10 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
 "$CXX" "${flags[@]}" common/goggles.cpp common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
     ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp test/test_goggles.cpp -o "$out/test_goggles"
+"$CXX" "${flags[@]}" common/splits.cpp test/test_splits.cpp -o "$out/test_splits"
+"$CXX" "${flags[@]}" common/course_board.cpp common/splits.cpp "${pair[@]}" common/base_link.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
+    ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
+    ../firmware/src/laprf_usb.cpp test/test_course.cpp -o "$out/test_course"
 "$CXX" "${flags[@]}" "${laps[@]}" ../firmware/src/lap_saver.cpp ../firmware/src/mode_saver.cpp ../firmware/src/wall_time.cpp ../firmware/src/form.cpp test/test_lap_copy.cpp -o "$out/test_lap_copy"
 "$CXX" "${flags[@]}" test/test_erase_ahead.cpp -o "$out/test_erase_ahead"
 "$CXX" "${flags[@]}" common/wifi_policy.cpp test/test_wifi_policy.cpp -o "$out/test_wifi_policy"
@@ -72,6 +77,8 @@ ends=(common/gate_api.cpp common/ota_update.cpp common/pairs.cpp "${pair[@]}" ..
 "$out/test_lap_copy"
 "$out/test_erase_ahead"
 "$out/test_goggles"
+"$out/test_splits"
+"$out/test_course"
 "$out/test_wifi_policy"
 "$out/test_silent_clients"
 "$out/test_usb_stuck"

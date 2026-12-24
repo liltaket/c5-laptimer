@@ -111,6 +111,8 @@ public:
     bool forgetting() const { return forgetting_; }
     // The timer in use is being taken back from whoever borrowed it.
     bool taking() const { return taking_; }
+    // The id of the one in use, 0: none.
+    uint32_t inUse() const { return paired() ? held_[use_].record.id : 0; }
     // The link may not talk at all: what it holds cannot be read.
     bool closed() const { return !paired() && aside_ == kTimers && damaged(); }
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);

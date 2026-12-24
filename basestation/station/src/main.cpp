@@ -25,6 +25,9 @@
 // Pilots' lap times go to their goggles (common/goggles.h, GET and POST
 // /api/goggles) with the base station's own Wi-Fi radio (goggle_radio.h).
 //
+// GET and POST /api/course and /api/splits: split times and speeds between
+// several timers (common/course_board.h).
+//
 // While it is a game controller for a flight simulator (common/sim_mode.h,
 // GET and POST /api/sim) the receiver board follows the pilot's handset
 // instead of being the modem: sim_usb.cpp has its UART, and for the link the
@@ -64,6 +67,7 @@
 #include "base_link.h"
 #include "goggle_radio.h"
 #include "goggles.h"
+#include "course_board.h"
 #include "kept.h"
 #include "lap_part.h"
 #include "last_start.h"
@@ -129,6 +133,11 @@ base::LapCopy lapCopy;   // of the laps saved on the timers
 base::LapCopy modeCopy;   // and of their power modes
 goggles::Goggles goggleLaps;
 kept::Kept keptItems;
+constexpr char kCourseKey[] = "course";   // one that no page writes itself (kept.h: kOwn)
+struct CourseKeep : course::Board::Keep {
+    const char* save(const char* text) override { return keptItems.set(kCourseKey, text, millis()); }
+} courseKeep;
+course::Board courseBoard(courseKeep);
 base::Updater updater(station, ota::kPublicKey);
 Preferences prefs;
 PairStore pairStore;   // never in the log or an answer
@@ -570,6 +579,7 @@ void simStep(uint32_t now) {
 int api(const char* method, const char* path, const char* form, bool usb, size_t* len) {
     Shared shared;
     if (!strcmp(path, "/api/station")) return stationApi(method, form, answer, sizeof answer, len);
+    if (!strcmp(path, "/api/course") || !strcmp(path, "/api/splits")) return courseBoard.api(method, path, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/goggles")) return gogglesApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/sim")) return simApi(method, form, usb, answer, sizeof answer, len);
     return gate.api(method, path, form, usb, ownUpdate(), simWanted, millis(), answer, sizeof answer, len);
@@ -593,15 +603,18 @@ void saveKept() {
     xSemaphoreGive(sharedLock);
 }
 
-// X-Kept: a page that has read another one reads /api/kept again.
+// X-Kept and X-Splits: a page that has read another one reads /api/kept or
+// /api/splits again.
 void sendTag() {
-    char tag[kept::kTagLen];
+    char tag[kept::kTagLen], splits[course::kTag];
+    bool works, onCourse;
     {
         Shared shared;
-        if (!keptItems.works()) return;
-        keptItems.tag(tag);
+        if ((works = keptItems.works())) keptItems.tag(tag);
+        onCourse = courseBoard.tag(splits);
     }
-    web.sendHeader("X-Kept", tag);
+    if (works) web.sendHeader("X-Kept", tag);
+    if (onCourse) web.sendHeader("X-Splits", splits);
 }
 
 void serveApi() {
@@ -894,6 +907,7 @@ void radioStep() {
     }
     laprfGate::loop(now);
     goggleLaps.follow(station, now);
+    courseBoard.follow(station, pairs.inUse(), goggleLaps.settings().minLapMs, goggleLaps.settings().maxLapMs, now);
     static uint32_t copyMs = 0;
     if (now - copyMs >= kCopyEveryMs) {
         copyMs = now;
@@ -1008,6 +1022,8 @@ void setup() {
     else Serial.printf("# power modes: no copy here\n");
     if (esp_register_shutdown_handler(saveKept) != ESP_OK) Serial.printf("# pilots and settings: not saved before a restart\n");
     if (!keptItems.begin(voice ? lapPart::keptArea() : nullptr, esp_random(), esp_random())) Serial.printf("# pilots and settings: no storage\n");
+    kept::Kept::Item held;
+    if (keptItems.get(kCourseKey, &held) && !courseBoard.restore(held.value, held.valueLen)) Serial.printf("# the course could not be read\n");
     const char* headers[] = {"If-None-Match", "Content-Type", "Content-Length", "Origin"};
     web.collectHeaders(headers, 4);
     web.on("/", HTTP_GET, servePage);
@@ -1025,6 +1041,8 @@ void setup() {
     web.on("/api/station", serveApi);
     web.on("/api/goggles", serveApi);
     web.on("/api/kept", serveKept);
+    web.on("/api/course", serveApi);
+    web.on("/api/splits", serveApi);
     web.on("/api/pair", serveApi);
     web.on("/api/sim", serveApi);
     voiceStore::registerHandlers(web);

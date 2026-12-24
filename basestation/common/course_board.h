@@ -1,0 +1,106 @@
+// The course (splits.h) for the pages: its API, where it is kept, and the lap
+// timer's part of it, from the link. The other timers' passes come in through
+// splits().passed() and heard().
+//
+//   Every answer of the API has the header X-Splits: tag() while there is a
+//   course. Another one than a page has: ask for the splits.
+//   GET  /api/course {"ok","rev","max","timers":[{"id","name","m","heard"}]}
+//        The lap timer first, then the others as they are flown past. id: as in
+//        /api/pair, null for a lap timer without a pair. m: metres to the
+//        next one, the last one's to the lap timer; null: not known. heard:
+//        all it saw before this moment has come, on the lap timer's clock, or
+//        null. No course: no timers.
+//   POST /api/course n=0-5&id0=&name0=&m0=&id1=... all of it, n=0 for none.
+//        Metres 1 to 5000, one decimal at most.
+//   GET  /api/splits?since=N
+//        {"ok","run","boot","course","next","more","laps":[...],"best":[...]}
+//        The laps changed after N. {"n","seat","mhz","start","end","from","to",
+//        "legs":[one a stretch]}: known by seat and start, the same again
+//        replaces it; "gone":true instead of the rest: it was none. end and to
+//        null: being flown. from null: from the start signal. from and to:
+//        ids of passes in /api/state.
+//        A leg: {"ms","sure"} and with a length {"mps","mps_err" (null: not
+//        known),"mps_sure","mps_board" (good enough for a best)},
+//        or {"why"}: flying, waiting (that timer has not told yet), none,
+//        several, order (not flown past in the course's), start (from the
+//        start signal), unknown (the channel then is not known, mhz is 0, or
+//        that of a pass at that timer: it may still come). Not sure: not good enough to be told.
+//        best: a seat's shortest and fastest of the laps held, with the start
+//        of the lap it is from. Whose lap it was the page knows.
+//        run and boot as in /api/state, course: rev. Another one: ask from 0.
+//        more: there are more, after next.
+//   POST /api/splits boot=&out=<seat>:<ms>,...: these passes of the lap
+//        timer are none, all of them each time.
+//
+// A lap is what it is on the page (web/index.html): in a round by the round's
+// rules, else by the shortest and longest lap given to follow().
+// No Arduino here: test/test_course.cpp.
+#pragma once
+
+#include "base_link.h"
+#include "splits.h"
+
+namespace course {
+
+constexpr unsigned kOut = 40;            // passes taken out by hand
+constexpr size_t kText = 2 + 3 + kTimers * (13 + 7 + kName + 11) + 1;   // text()
+constexpr uint32_t kFollowMs = 100;      // how often the laps are made
+constexpr uint32_t kTellMs = 3000;       // from a pass until the timer has told it, unless it is unsure of it
+constexpr size_t kTag = 22;
+
+// How far from the timer a drone may be at the time of its pass, in cm, by how
+// passes are found (Pass::offCm). peak and threshold in LapRF units.
+uint16_t offCm(const detect::Common& how, uint16_t peak, uint16_t threshold);
+
+class Board : private Rules {
+public:
+    // Stores the course, as one text of JSON: null, or why not.
+    class Keep {
+    public:
+        virtual ~Keep() = default;
+        virtual const char* save(const char* text) = 0;   // "": there is none
+    };
+    explicit Board(Keep& keep) : splits_(*this), keep_(keep) {}
+
+    // What save() was given; false, and no course, if it is not that.
+    bool restore(const char* text, size_t n);
+    // The lap timer's new passes, and what a lap is outside a round. timer: its
+    // pair's id, 0 without one.
+    void follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, uint32_t maxLapMs, uint32_t nowMs);
+    Splits& splits() { return splits_; }
+    // False: no course.
+    bool tag(char out[kTag]) const;
+    // One request. JSON in out, the HTTP status back.
+    int api(const char* method, const char* path, const char* form, char* out, size_t cap, size_t* len);
+
+private:
+    Part at(uint32_t ms) const override;
+    bool out(const Pass& p) const override;
+    static const char* read(const char* form, Course* to);
+    static void write(const Course& c, char out[kText]);
+    const char* change(const char* form);
+    const char* takeOut(const char* form);
+    uint32_t rulesSum() const;
+
+    Splits splits_;
+    Keep& keep_;
+    uint32_t rev_ = 1;
+    const base::Link* link_ = nullptr;   // from the first follow()
+    uint32_t minLapMs_ = 0, maxLapMs_ = 0;
+    uint32_t run_ = 0, next_ = 1, starts_ = 0, timer_ = 0;
+    uint32_t again_ = 0;     // from this pass on the detection was not known: they are told again. 0: none
+    uint32_t how_ = 0;       // how passes are found, 0 not known yet
+    uint32_t howFrom_ = 1;   // the first pass sure to be found that way
+    uint32_t channels_ = 0;  // link.channelsFound(), when the passes were told
+    uint16_t boot_ = 0;
+    uint32_t sum_ = 0;       // of the rules the laps were made by
+    bool followed_ = false;
+    uint32_t followMs_ = 0;
+    struct Out {
+        uint32_t ms;
+        uint8_t seat;
+    } out_[kOut] = {};
+    unsigned outs_ = 0;
+};
+
+}  // namespace course

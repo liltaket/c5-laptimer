@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "course_board.h"
 #include "../../firmware/src/mode_record.h"
 #include "../../firmware/src/timer_end.h"
 #include "../../firmware/test/fake_lap_flash.h"
@@ -113,6 +114,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     bool older = false;   // firmware from before pairing
     uint32_t khz = 0, deafUntil = 0, now = 0;
     laps::Store* laps = nullptr;   // on its flash
+    gate::Slot third;              // its third seat
     laps::Store* modes = nullptr;  // there too
     int modesAsked = 0;
     bool resting = false;
@@ -176,6 +178,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         s.resting = resting;
         s.power.source = hw::Source::Battery;
         s.slotsCurrent = true;
+        s.slots[2] = third;
         s.race = round();
         s.ota = device->info();
         s.session.rounds = rounds.data();
@@ -1648,6 +1651,142 @@ static void savedLaps(unsigned loss) {
     CHECK(has(get(a, ""), "\"laps\":21,") && has(post(a, text, 400), "lent"));
 }
 
+// A pass is on the channel its seat had then. After a start of the base
+// station that is on the timer's flash alone, and not known until it is read.
+static void channelsThen(unsigned loss) {
+    Timer t(7);
+    FakeFlash flash(32);
+    laps::Store store;
+    CHECK(store.begin(flash, 40));
+    while (store.wantsErase(4)) CHECK(store.eraseOne());
+    t.laps = &store;
+    t.third = {true, 5806, 900};
+    World w;
+    w.timers = {&t};
+    w.lossPct = loss;
+    Set& a = w.add();
+    CHECK(w.pair(a, t) && w.linked(a, t, 30000));
+    struct : course::Board::Keep {
+        const char* save(const char*) override { return nullptr; }
+    } keep;
+    std::unique_ptr<course::Board> board;
+    constexpr uint32_t kMine = 0x11, kOther = 0x22;
+    uint16_t id = 0;
+    std::vector<uint32_t> between;
+    uint32_t starts = 0;
+    const auto run = [&](uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end; w.run(10)) {
+            board->follow(*a.link, kMine, 4000, 60000, w.now);
+            course::Splits& sp = board->splits();
+            if (sp.starts() == starts) continue;   // else the other timer's are wanted from the first
+            starts = sp.starts();
+            for (size_t i = 0; i < between.size(); ++i) {
+                course::Pass p;
+                p.timer = kOther, p.id = (uint32_t)i + 1, p.ms = between[i], p.mhz = 5806, p.seat = 2;
+                sp.passed(p);
+            }
+        }
+    };
+    const auto begin = [&] {
+        board.reset(new course::Board(keep));
+        char out[200];
+        size_t len;
+        CHECK(board->api("POST", "/api/course", "n=2&id0=00000011&id1=00000022", out, sizeof out, &len) == 200);
+        starts = 0;
+        run(200);
+    };
+    const auto pass = [&](bool saved = true) {
+        t.station->addPass(2, w.now, 900);
+        ++id;
+        if (saved) CHECK(store.write(laps::passRecord(t.boot, id, 2, w.now, 900, t.third.mhz)) == laps::Store::Wrote::Yes);
+    };
+    // The channels of all passes held, and each lap that is over: why its
+    // first leg has no time, or "ok".
+    const auto channels = [&] {
+        std::string s;
+        for (uint32_t n = 1; n <= a.link->passCount(); ++n) if (a.link->pass(n)->pass.seat == 2) s += std::to_string(a.link->pass(n)->pass.mhz) + " ";
+        return s;
+    };
+    const auto legs = [&] {
+        std::map<uint32_t, course::Why> by;
+        course::Splits& sp = board->splits();
+        sp.work();
+        for (const course::Lap* l = sp.after(0); l; l = sp.after(l->n))
+            if (!l->gone && !l->open) by[l->startMs] = sp.leg(*l, 0).why;
+        std::string s;
+        for (auto& [ms, why] : by) s += why == course::Why::Ok ? "ok " : why == course::Why::Unknown ? "unknown " : "other ";
+        return s;
+    };
+    const auto until = [&](auto f, const char* want, uint32_t ms) {
+        for (const uint32_t end = w.now + ms; w.now < end; run(100))
+            if (f() == want) return true;
+        return printf("  %s, not %s\n", f().c_str(), want), false;
+    };
+    begin();
+    run(5000);
+    for (int i = 0; i < 3; ++i) {
+        pass();
+        run(5000);
+        if (i < 2) between.push_back(w.now);
+        run(10000);
+    }
+    CHECK(until(channels, "5806 5806 5806 ", 100));
+    t.third.mhz = 5658;
+    run(10000);
+    pass();
+    run(8000);
+    pass(false);   // its flash did not take this one
+    CHECK(until(channels, "5806 5806 5806 5658 5658 ", loss ? 10000 : 2000));
+    // Told again they are as they were: another course and back.
+    begin();
+    CHECK(until(legs, "ok ok other ", 1000));
+    const uint32_t found = a.link->channelsFound();
+    a.start(w.now);
+    begin();
+    CHECK(until(channels, "0 0 0 0 0 ", 60000) && a.link->channelsFound() == found);
+    run(200);
+    CHECK(until(legs, "unknown unknown unknown unknown ", 1000));
+    CHECK(until(channels, "5806 5806 5806 5658 0 ", 120000) && a.link->channelsFound() == found + 1);
+    CHECK(until(legs, "ok ok unknown ", 1000));
+    // One flown now is known at once.
+    pass();
+    CHECK(until(channels, "5806 5806 5806 5658 0 5658 ", loss ? 10000 : 3000));
+    // Another channel at the timer itself, while it is out of range or just as
+    // somebody passes. What was flown then is told before the change is seen.
+    std::string all = "5806 5806 5806 5658 0 5658 ";
+    uint16_t mhz = 5658;
+    for (const uint32_t away : {0u, 10000u, 40000u, 120000u}) {
+        run(10000);
+        pass();
+        run(90000);
+        all += std::to_string(mhz) + " ";
+        CHECK(until(channels, all.c_str(), 1000));
+        const uint32_t before = w.now - 20000;
+        t.deafUntil = w.now + away;
+        t.third.mhz = mhz = (uint16_t)(mhz + 20);
+        pass();
+        run(8000);
+        pass();
+        // Another seat's, held back until now.
+        t.station->addPass(0, before, 900);
+        ++id;
+        run(away + (loss ? 30000 : 8000));
+        const std::string now = channels();
+        CHECK(now.find(std::to_string(mhz - 20) + " ", all.size()) == std::string::npos);
+        all += std::to_string(mhz) + " " + std::to_string(mhz) + " ";
+        CHECK(until(channels, all.c_str(), 200000));
+    }
+    // Started in a round: not known until that is over.
+    a.start(w.now);
+    t.inRound = true;
+    run(20000);
+    pass();
+    run(100000);
+    CHECK(channels().find("5806") == std::string::npos);
+    t.inRound = false;
+    CHECK(until(channels, (all + std::to_string(mhz) + " ").c_str(), 300000));
+}
+
 // What the base station could not store, it does not say that it has, and asks
 // for it again. Nor what the timer took and lost.
 static void savedFails() {
@@ -2190,6 +2329,8 @@ int main() {
     unsentOverALoan();
     savedLaps(0);
     savedLaps(15);
+    channelsThen(0);
+    channelsThen(15);
     savedFails();
     savedDates(0);
     savedDates(15);
