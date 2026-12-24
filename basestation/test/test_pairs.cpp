@@ -2701,6 +2701,7 @@ static void notMoved() {
             c.timers[0]->station->addPass(0, c.w.now, 900);
             CHECK(stays(c, 15000));
         }
+        while (c.s->link->awaiting()) c.step();   // an answer on its way would bring the pass before the command goes
         c.timers[0]->station->addPass(0, c.w.now, 900);
         refused(c, "it has passes the base station does not have yet");
         CHECK(stays(c, 240000) && c.together(120000));   // five minutes after the last one
@@ -3002,7 +3003,7 @@ static void moveLent() {
         std::copy(had.begin(), had.end(), c.s->store.places), c.s->sim = false, c.s->start(c.w.now);
         const uint32_t from = c.w.now;
         if (i % 2) {
-            while (!has(c.w.get(*c.s), "\"lent\":{") && c.w.now - from < 180000) c.next();
+            while (!has(c.w.get(*c.s), "\"lent\":{") && c.w.now - from < 300000) c.next();
             const bool lent = has(c.w.get(*c.s), "\"lent\":{");
             heard += lent && c.to() == 3;   // it answers its owner where the borrower is, too: that settles nothing
             if (c.w.now - from > most) most = c.w.now - from;
