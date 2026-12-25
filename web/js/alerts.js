@@ -38,10 +38,11 @@ function chargerFaults(f) {
 }
 const toSettings = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
 // In the place of the laps, while there are none and no timer can be reached: that, and no card says it as well (renderLink).
+const OUT_SAYS = /^(server|modem|isoff|link)$/;
 function outSay() {
   if (online() || flying() || unread() || reachable && (direct() || !st)) return "";
-  const x = alerts().find(x => /^(server|modem|isoff|link)$/.test(x.id)), t = inUse(), said = x && performance.now() - alertSeen.get(x.id) >= ALERT_HOLD_MS;
-  return `<span id="out" data-id="${said ? x.id : ""}"><b class="em">${said ? x.title : t?.lent ? `Lent to ${esc(lentTo(t))}` : `${/^No link|^Offline/.test(noLink()) ? "Connecting" : noLink()}…`}</b>${said ? x.text : ""}</span>`;
+  const x = alerts().find(x => OUT_SAYS.test(x.id)), t = inUse(), said = x && performance.now() - alertSeen.get(x.id) >= ALERT_HOLD_MS;
+  return `<span id="out"><b class="em">${said ? x.title : t?.lent ? `Lent to ${esc(lentTo(t))}` : `${/^No link|^Offline/.test(noLink()) ? "Connecting" : noLink()}…`}</b>${said ? x.text : ""}</span>`;
 }
 // What is wrong is the title; the text is what to do now, in a few words, or left out. Why it happened belongs in Settings.
 function alerts() {

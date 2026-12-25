@@ -1,7 +1,7 @@
 // The whole way in a browser: the timer's own page over its mock, the uploader and page/view.js in it, the server, and a
 // friend's phone. Needs Chrome (CHROME: another path) and free ports from PORT on. Silent. SHOTS: where to put pictures of a failure.
 // BROWSER: firefox or webkit instead, as `npx playwright-core install` gets them. HOST: this computer's address on the network, where a
-// browser gives a page less than on 127.0.0.1. PARTS: only these, 0,1,2,3,5 for the live link.
+// browser gives a page less than on 127.0.0.1. PARTS: only these, all but 4 for the live link.
 //   node test/browser.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -89,6 +89,45 @@ await Promise.all([
     await at("its new laps", start(c));
     await ask("/mock/pair?no_id=1"); await at("a dongle that does not name its timer", `${c.timer.boot}`); assert.ok(Object.keys(await theirs()).length); assert.equal((await friend.textContent("#status")).trim(), "Live");
   }),
+  part(6, "a pass the timer doubts, in Practice and in a round: marked for friends and in the pack report too, taken out, put back and kept", async ({home, pilot, friend}) => {
+    const SEAT = 0; let race = false;
+    // The laps of this pilot, the latest first, as each page has them on the screen: the time, the word beside it, and whether it is marked.
+    const lists = async () => [await pilot.evaluate(race => [...document.querySelectorAll(race ? ".lapl li:not(.struck,.brk)" : ".tile .t-laps li:not(.struck,.brk)")].filter(li => !li.querySelector(".two"))
+      .map(li => [li.querySelector(race ? ".t:not(.ln,.d)" : "b").textContent, li.querySelector(race ? ".d" : "em").textContent, li.classList.contains("unsure")].join(" ")), race),
+      await friend.evaluate(() => [...document.querySelectorAll(".laps li:not(.brk)")].map(li => [li.querySelector("b").textContent, li.querySelector("em").textContent, li.classList.contains("unsure")].join(" ")))];
+    const facts = async () => [await pilot.evaluate(race => (race ? [1, 3, 2, 0].map(i => document.querySelectorAll(".sh-stats b")[i]) : ["best", "best3", "avg", "n"].map(k => document.querySelector(`.tile:has(.t-open[aria-expanded=true]) [data-f=${k}]`))).map(e => e.textContent).join(" "), race),
+      await friend.evaluate(() => ["best", "three", "avg", "n"].map(k => document.querySelector(`.facts .${k}`).textContent).join(" "))];
+    const alike = async (what, is) => until(what, async () => { const [a, b] = await lists(), [c, d] = await facts(); return a.length && `${a}` === `${b}` && c === d && is(a) && a; }, 30000);
+    const marks = a => a.filter(x => x.endsWith("? true")).length, press = (act, id) => pilot.evaluate(([act, id]) => document.querySelector(`[data-${act}="${id}"]`).click(), [act, id]), turn = () => pilot.waitForTimeout(800);   // the page takes no click right after something has turned under the finger
+    const doubt = async () => {   // one pass too many, in the middle of a lap: the timer says that it doubts it
+      const ms = await until("the middle of a lap", async () => { const {timer, passes} = await (await fetch(`${home}/api/state?since=0`)).json(), on = timer.now - passes.findLast(p => p.seat === SEAT).ms; return (await lists())[1].length && on > 5300 && on < 6300 && Math.round(timer.now); }, 60000);
+      const r = await fetch(`${home}/mock/pass?seat=${SEAT}&ms=${ms}&doubt=1`, {method: "POST"}); assert.ok(r.ok); return `${SEAT}:${ms}`;
+    };
+    // The pack report, opened at the address the timer's page gives: the laps since the last landing, with the same marks.
+    const report = async () => {
+      await pilot.evaluate(() => { if (document.querySelector("#shcard").hidden) document.querySelector("#shr").click(); });
+      const [href, laps] = await until("a pack with both marks in it", () => pilot.evaluate(() => { const a = [...document.querySelectorAll(".shpack a")].find(a => a.title.startsWith("Ada")), all = [...document.querySelectorAll(".tile .t-laps li:not(.struck)")], end = all.findIndex(li => li.className === "brk");
+        return a?.getAttribute("href").split("%3F").length === 3 && [a.href, all.slice(0, end < 0 ? all.length : end).reverse().map(li => `${li.querySelector("b").textContent} ${li.classList.contains("unsure")}`)]; }));
+      const page = watch(await friend.context().newPage(), "report"); await page.goto(href); await page.locator(".report").waitFor();
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".laps li")].map(li => `${li.querySelector("b").textContent} ${li.classList.contains("unsure") && li.querySelector("em").textContent === "?"}`)), laps);
+      const sure = laps.filter(l => l.endsWith("false")).map(l => +l.split(" ")[0]); assert.equal(await page.textContent(".big"), sure.length ? Math.min(...sure).toFixed(2) : "–");
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll(".chart text")].filter(t => t.textContent === "?").length), 2); await page.close(); await pilot.evaluate(() => document.querySelector("#shr").click());
+    };
+    const steps = async where => {
+      const id = await doubt(); await alike(`${where}: the lap that ends with it is marked`, a => marks(a) === 1 && a[0].endsWith("? true"));
+      assert.deepEqual(await friend.evaluate(() => [document.querySelector(".say").textContent, document.querySelector(".big").textContent === document.querySelector(".laps b").textContent]), ["?", true]);
+      const was = await alike(`${where}: and the one after it`, a => marks(a) === 2), i = was.findIndex(x => x.endsWith("? true")), time = x => +x.split(" ")[0]; if (!race) await report();
+      await press("cut", id); const out = await alike(`${where}: taken out`, a => marks(a) === 0); const rest = out.length - (was.length - i - 2) - 1; assert.ok(Math.abs(time(out[rest]) - time(was[i]) - time(was[i + 1])) < .015, `${was} | ${out}`); await turn();
+      await press("putback", id); await alike(`${where}: put back`, a => marks(a) === 2 && a.slice(-(was.length - i)).map(time).join() === was.slice(i).map(time).join()); await turn();
+      await press("keep", id); await alike(`${where}: kept`, a => marks(a) === 0 && time(a[a.length - was.length + i + 1]) === time(was[i + 1]));
+    };
+    await pilot.locator(".tile", {hasText: "Ada"}).locator(".t-open").evaluate(b => b.click()); await friend.locator(".row", {hasText: "Ada"}).click(); await steps("Practice");
+    const told = await fetch(`${home}/api/cmd`, {method: "POST", body: "cmd=format&end_by=laps&laps=20"}); assert.ok(told.ok);   // more laps than a slow computer needs
+    const flown = () => friend.evaluate(() => +document.querySelector(".facts .n").textContent), before = await flown();   // in Practice: at least five by now
+    await until("a long round", async () => (await (await fetch(`${home}/api/state?since=0`)).json()).race.format.laps === 20);
+    await pilot.click('[data-nav="race"]'); await pilot.locator('[data-act="start"]').first().click(); race = true;
+    await until("the round's laps", async () => { const n = await flown(); return n >= 1 && n < before; }, 60000); await pilot.locator("#rows .row", {hasText: "Ada"}).evaluate(b => b.click()); await steps("a round");
+  }),
   part(4, "a history: kept on the dongle, opened in another computer, with a new key and a recovery link", async ({pilot, home, site}) => {
     const panel = p => p.locator("#hst-p"), h = (p, act) => p.locator(`[data-h="${act}"]`), laps = id => fetch(`${site}/api/history/${id.id}/look`, {method: "POST", body: JSON.stringify({key: id.key})}).then(r => r.json()).then(d => (d.sessions ?? []).flatMap(s => s.pilots.map(p => [p.name, s.track, p.runs.flat().length])));
     const dongle = () => fetch(`${home}/dongle`).then(r => r.json());
@@ -152,11 +191,29 @@ await Promise.all([
     // The widest name there is makes no page wider than the phone.
     const wide = String.fromCodePoint(0xFDFD).repeat(24), post = (path, body) => fetch(site + path, {method: "POST", body: JSON.stringify({v: 1, ...body})}).then(async r => { assert.ok(r.ok, `${path} ${r.status}`); return r.json(); }), now = Date.now();
     const set = {s: "a", kind: "practice", max: 60000, rounds: [], pilots: ["a", "b"].map((k, c) => ({k, name: wide + c, ch: "R1", c}))}, put = ["a", "b"].flatMap((p, c) => [1, 2, 3].map(n => ({id: `${c}:${n}`, s: "a", p, ms: 12000 + n, at: now - 60000 + n * 12000 + c, r: ""})));
-    const l = await post("/api/links", {}), h = await post("/api/history", {}); await post(`/api/links/${l.id}`, {key: l.key, n: 1, tag: "a", now, age: 0, set, put, del: []}); await post(`/api/history/${h.id}`, {key: h.key, n: 1, tag: "a", now, set, put, del: []});
+    const l = await post("/api/links", {code: "only-for-the-prototype"}), h = await post("/api/history", {}); await post(`/api/links/${l.id}`, {key: l.key, n: 1, tag: "a", now, age: 0, set, put, del: []}); await post(`/api/history/${h.id}`, {key: h.key, n: 1, tag: "a", now, set, put, del: []});
     for (const [address, there] of [[l.url, ".row"], [h.url, ".days"], [`${site}/r#${packHash({name: wide, ch: "R1", c: 0, at: now, laps: [12000, 12500, 12300]})}`, ".report"]]) {
       await friend.goto("about:blank"); await friend.goto(address); await friend.locator(there).first().waitFor();
       assert.ok(await friend.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("main *")].every(e => e.getBoundingClientRect().right <= innerWidth + 1 || e.closest(".rounds, .chart") || getComputedStyle(e.parentElement).overflowX !== "visible")), `a wide name on ${there}`);
     }
+  }),
+  part(7, "a friend's page that gets no connection asks less and less often, and stops", async ({site}) => {
+    // A whole day of the page's own time, over a server that is only played here. What it does: `on` is told of each connection.
+    const day = async (what, on, most, word) => {
+      const page = watch(await (await browser.newContext()).newPage(), what); let n = 0;
+      try {
+        await page.clock.install({time: Date.UTC(2026, 11, 26)}); await page.routeWebSocket(/\/live$/, ws => { n++; on(ws); }); await page.goto(`${site}/l#${"A".repeat(22)}`);
+        for (let i = 0; i < 24 * 60; i++) { await page.clock.runFor(30_000); await page.clock.runFor(30_000); }
+        assert.ok(n > 3 && n <= most, `${what}: ${n} connections in a day`); assert.match(await page.textContent("#status"), word, what); console.log(`      ${what}: ${n} connections in a day`);
+      } finally { await page.context().close(); }
+    };
+    const all = ws => ws.send(JSON.stringify({t: "all", now: Date.UTC(2026, 11, 26), off: 0, seen: 0, ended: null, set: null, laps: []}));
+    await Promise.all([
+      day("full", ws => ws.close({code: 4429}), 7, /Not connected/),
+      day("cut off at once", ws => ws.close({code: 1011}), 100, /Not connected/),
+      day("cut off after the first answer", ws => { all(ws); setTimeout(() => ws.close({code: 1011}), 5); }, 100, /Not connected/),
+      day("silent", () => {}, 100, /Not connected/),
+    ]);
   }),
 ]);
 await browser.close(); assert.ok(ran, "no such part");

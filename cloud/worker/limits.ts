@@ -5,11 +5,12 @@ export const DAY = 24 * HOUR;
 export const BODY_MAX = 96 * 1024;        // bytes in one request: 100 rounds and 100 laps take about 40 KiB
 export const BATCH_LAPS = 100;            // laps put or taken out in one request
 export const LAPS_MAX = 2000;             // laps a link holds
-export const BATCHES_MAX = 5000;          // requests over a link's life: about 7 a minute for 12 hours
+export const BATCHES_MAX = 3000;          // requests over a link's life: each of its laps alone, and one a minute for 12 hours
 export const SESSIONS_MAX = 40;           // "new session" presses, timer restarts, practice to race and back
 export const PILOTS_MAX = 64;
 export const ROUNDS_MAX = 100;
-export const VIEWERS_MAX = 50;            // at the same time
+export const VIEWERS_MAX = 10;            // at the same time
+export const LINKS_LIVE = 3;              // links that have not ended, of everybody together; the variable ROOM multiplies it
 export const SESSION_LAPS = 2000;         // of one pilot in one session: one row
 
 export const LIVE_MAX = 12 * HOUR;        // a link ends this long after it was opened, however quiet the pilot's page is
@@ -34,13 +35,12 @@ export const SAME_START = HOUR;               // two computers that say when a t
 export const DELETED = 60 * DAY;              // so long laps flown before a deletion are refused, whoever still has them
 
 /** What may be used in a day (UTC): by all together, from one address (an IPv6 user's /64), and from the network around it (IPv4 /24,
- * IPv6 /48). An evening with 8 pilots and 768 laps takes 2,900 rows, history included: so 25 such evenings for everybody, 16 behind
- * one phone network, 8 behind one address. Cloudflare's free plan gives an account 100,000 rows written a day: the rest is for
- * deleting. The variable ROOM multiplies all of it. */
+ * IPv6 /48). A prototype for one group, who may all sit behind one address: so that is given as much as everybody. Cloudflare's free
+ * plan gives an account 100,000 rows written a day, for everything in it. The variable ROOM multiplies all of it. */
 export const A_DAY = {
-  link: [500, 20, 60],                    // new links
+  link: [8, 8, 8],                        // new links
   history: [100, 5, 15],                  // new histories
-  rows: [72_000, 24_000, 48_000],         // rows written
+  rows: [6000, 6000, 6000],               // rows written
 } as const;
 export const READS = 50;                      // rows read that cost as much as one written
 export const ROWS_CHUNK = 100;                // a link or a history takes so many at a time;

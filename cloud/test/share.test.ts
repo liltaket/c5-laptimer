@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { View } from "../page/share.js";
-import { Friend, newCaller, Page, post, view } from "./tools";
+import { BASE, CODE, Friend, newCaller, Page, post, T0, view } from "./tools";
 
-const MIN = 60_000;
+const MIN = 60_000, HOUR = 60 * MIN;
 const ids = (f: Friend) => [...f.laps.keys()].map(id => +id.split(":")[1]!);
 
 describe("the uploader", () => {
@@ -100,6 +100,38 @@ describe("the uploader", () => {
     await vi.waitFor(() => expect(ids(f)).toEqual([1, 3]));
     page.net = "off"; page.share.sync(view(page, [1, 2, 3])); page.share.sync(view(page, [1, 3])); page.share.sync(view(page, [1, 2, 3])); page.net = "on"; await page.pass(3000);
     await vi.waitFor(() => expect(ids(f).sort()).toEqual([1, 2, 3]));
+  });
+
+  /** What a friend's page has: each lap's time, and "?" where the timer is not sure of it. */
+  const seen = async (id: string) => Object.fromEntries([...(await Friend.at(id)).all].map(([k, l]) => [k.split(":")[1], `${l.ms}${l.unsure ? "?" : ""}`]));
+  const doubted = (v: View, ...which: number[]): View => ({ ...v, laps: v.laps.map((l, i) => which.includes(i) ? { ...l, unsure: true } : l) });
+
+  it("tells which laps the timer is not sure of, and when somebody has kept them", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id), live = () => [...f.all.values()].map(l => !!l.unsure);
+    page.share.sync(doubted(view(page, [1, 2, 3]), 1, 2)); await page.pass(2000);
+    expect(await seen(id)).toEqual({ 1: "12001", 2: "12002?", 3: "12003?" }); await vi.waitFor(() => expect(live()).toEqual([false, true, true]));
+    expect(page.sent.flatMap(b => b.put ?? []).map(l => "unsure" in l)).toEqual([false, true, true]);
+    page.share.sync(doubted(view(page, [1, 2, 3]), 1, 2)); await page.pass(2000); expect(page.sent.flatMap(b => b.put ?? []).length).toBe(3);   // once
+    page.load(); page.time += 20_000; page.share.sync(view(page, [1, 2, 3])); await page.pass(2000);
+    expect(await seen(id)).toEqual({ 1: "12001", 2: "12002", 3: "12003" }); await vi.waitFor(() => expect(live()).toEqual([false, false, false]));
+    expect(page.sent.flatMap(b => b.put ?? []).length).toBe(5); expect(page.sent.flatMap(b => b.del ?? [])).toEqual([]);
+  });
+
+  it("a pass taken out goes away and its time joins the next lap's, in a round too; put back, all is as it was", async () => {
+    for (const r of ["", "1"]) {
+      const page = new Page(), id = await page.open(), more: Partial<View> = r ? { s: "r7.0", kind: "race", rounds: [{ k: "1", n: 1, final: false, by: "laps", laps: 5, mins: 9, heat: "", start: 1_000_000, end: null, who: ["ada"] }] } : {};
+      const at = (n: number) => 1_000_000 + n * 13_000, laps = (...l: [n: number, ms: number, unsure?: true][]) => l.map(([n, ms, unsure]) => ({ id: `7.0:${n}`, p: "ada", ms, at: at(n), r, ...(unsure ? { unsure } : {}) })), show = async (l: View["laps"]) => { page.share.sync(view(page, [], { ...more, laps: l })); await page.pass(2000); return seen(id); };
+      const all = laps([1, 13_000], [2, 13_000, true], [3, 13_000, true], [4, 13_000]), was = { 1: "13000", 2: "13000?", 3: "13000?", 4: "13000" };
+      expect(await show(all)).toEqual(was);
+      expect(await show(laps([1, 13_000], [3, 26_000], [4, 13_000]))).toEqual({ 1: "13000", 3: "26000", 4: "13000" });
+      expect(await show(all)).toEqual(was);
+    }
+  });
+
+  it("an update of the page sends no lap again", async () => {
+    const page = new Page(), id = await page.open(); page.share.sync(view(page, [1, 2])); await page.pass(2000);
+    expect(Object.values(JSON.parse(page.store.get("c5share")!).known).map(k => (k as string[])[1])).toEqual(["ada 12001 ", "ada 12002 "]);   // as a page before this one has it, whatever it knew of doubts
+    expect((await Friend.at(id)).laps.size).toBe(2);
   });
 
   it("a lap the page has lost sight of is not one the pilot took out", async () => {
@@ -224,4 +256,44 @@ describe("the uploader", () => {
     await vi.waitFor(() => expect(f.news.filter(m => m.t === "news").length).toBeGreaterThanOrEqual(4));
     expect(page.sent.length).toBeLessThan(10);
   });
+
+  it("opens a link with the code this browser keeps, forgets a wrong one, and gives it to no other server", async () => {
+    const page = new Page(), error = vi.spyOn(console, "error").mockImplementation(() => {}); page.share.tell(); expect(page.state.code).toBe(false);
+    page.share.start(); await page.pass(100); expect(page.state).toMatchObject({ step: "stopped", why: "code", code: false }); expect(page.sent).toEqual([]);   // nothing to ask with
+    page.share.start("not-the-right-one"); await page.pass(100); expect(page.state).toMatchObject({ step: "stopped", why: "code", code: false }); expect([...page.store.values()].join()).not.toContain("not-the"); expect(page.sent.length).toBe(1); await page.pass(HOUR); expect(page.sent.length).toBe(1); expect(error).toHaveBeenCalled();
+    await page.open(); page.share.end(); await page.pass(3000); page.load(); page.share.start(); await page.pass(100); expect(page.state).toMatchObject({ step: "live", code: true });
+    expect(page.states.every(s => !JSON.stringify(s).includes(CODE))).toBe(true);
+  });
+  it("leaves an open link with its server when the address changes, and the code goes to no other", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {}); const page = new Page(), here = new URL(BASE).host, id = await page.open(), url = page.state.url;
+    page.base = "https://another.example"; page.load(); page.hosts = []; page.sent = []; await page.pass(20_000); expect(page.state).toMatchObject({ step: "live", url, code: false });
+    page.share.sync(view(page, [1, 2])); await page.pass(3000); expect((await Friend.at(id)).laps.size).toBe(2);
+    page.share.end(); await page.pass(3000); expect(page.state.step).toBe("ended"); page.share.start(); await page.pass(3000); expect(page.state).toMatchObject({ step: "stopped", why: "code" });
+    expect(new Set(page.hosts)).toEqual(new Set([here])); expect(JSON.stringify(page.sent)).not.toContain(CODE);
+    page.hosts = []; page.share.start("the-other-server-s-code"); await page.pass(100); expect(page.hosts).toEqual(["another.example"]);   // only the new one's own code
+    page.hosts = []; page.share.erase(id); await page.pass(3000); expect(page.hosts).toEqual([here]); expect(await post(`/api/links/${id}/erase`, { key: "A".repeat(43) }).then(r => r.status)).toBe(404);
+  });
+  it("is told why no link is opened, and does not ask again by itself", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const [error, why] of [["full today", "today"], ["too many links", "links"], ["closed", "closed"]] as const) {
+      const page = new Page(); page.answer = () => new Response(JSON.stringify({ error }), { status: 503, headers: { "Retry-After": "600" } }); page.share.start(CODE); await page.pass(12 * HOUR); page.share.retry(); await page.pass(HOUR);
+      expect(page.state).toMatchObject({ step: "stopped", why, code: true, waiting: false }); expect(page.asked).toBe(1); page.answer = null; page.share.start(); await page.pass(100); expect(page.state.step).toBe("live");
+    }
+  });
+  it("asks a server that is closed four times an hour, in all tabs and over reloads, and ends or deletes when the pilot says so", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {}); const page = new Page(); await page.open(); page.answer = () => new Response('{"error":"closed"}', { status: 503, headers: { "Retry-After": "900" } }); page.asked = 0;
+    for (let i = 0; i < 60; i++) { page.share.sync(view(page, [1, 2 + i])); await page.pass(MIN); if (i % 7 === 0) page.load(); if (i % 5 === 0) page.share.retry(); } expect(page.asked).toBeLessThan(7); expect(page.state).toMatchObject({ step: "live", waiting: true, why: "busy" }); expect(page.state.since).toBeGreaterThan(T0);
+    page.asked = 0; page.answer = null; page.share.erase(); await page.pass(1000); expect(page.state).toMatchObject({ step: "off", old: [] }); expect(page.asked).toBe(1);
+  });
+  it("asks no more than so many times a day, whatever the server answers", async () => {
+    for (const mad of [() => new Response('{"error":"order","n":4}', { status: 409 }), () => new Response('{"error":"fault"}', { status: 500 })]) {
+      vi.spyOn(console, "warn").mockImplementation(() => {}); const page = new Page(), id = await page.open(), f = await Friend.at(id); page.answer = mad; page.asked = 0; page.store.set("c5share-day", JSON.stringify({ day: new Date(T0).toISOString().slice(0, 10), n: 1600 })); page.share.sync(view(page, [1]));
+      for (let i = 0; i < 4; i++) { await page.pass(HOUR); page.load(); } expect(page.asked).toBe(200); expect(page.state.waiting).toBe(true); f.ws.close();
+    }
+  }, 60_000);
+  it("counts its requests from midnight, UTC", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {}); const page = new Page(); await page.open(); page.time = Date.UTC(2026, 11, 26, 20); page.load(); page.answer = () => new Response('{"error":"order","n":4}', { status: 409 }); page.share.sync(view(page, [1])); page.asked = 0; page.store.set("c5share-day", '{"day":"2026-12-26","n":1700}');
+    await page.pass(3 * HOUR); expect(page.asked).toBe(100); expect(page.state).toMatchObject({ step: "live", waiting: true, why: "today", left: 1 }); await page.pass(HOUR - 1000); expect(page.asked).toBe(100);
+    page.store.set("c5share-day", '{"day":"2026-12-27","n":1790}'); await page.pass(MIN); expect(page.asked).toBe(110); page.asked = 0; page.answer = () => new Response('{"n":9,"ends":1,"watching":0}'); page.share.end(); await page.pass(5000); expect(page.state).toMatchObject({ step: "ended", why: "room", lost: 1 }); expect(page.asked).toBe(1);   // without the lap, but friends are told
+  }, 60_000);
 });

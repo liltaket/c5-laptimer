@@ -175,7 +175,9 @@ const PRESS = {   // the first of them that is there: (its value, the element, t
   calseat: v => calibrate(v, "fly"),
   test: v => hwTest(v),
   call(v, el) { if (v === "on") return flipCallouts(); prefs.callouts[v] = !prefs.callouts[v]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[v]); $("lapnote").textContent = sampleNote(); },
-  tstep(v, el) { const t = sigEdit[v] ?? slotsNow()[v]?.t; if (t != null) setTrigger(+v, t + DB * +el.dataset.d, 700); },
+  tstep: (v, el) => stepTrigger(+v, DB * +el.dataset.d),
+  sigof(v) { sigAt = v; renderSignal(); },
+  sync: (v, el) => syncPress(v, el.dataset.id),
   fix(v, el) { setTrigger(+v, +el.dataset.val, 0); renderDetect(); },
   rank(v) { rankBy = v; renderTiming(); },
   fmt: v => setEnd(v),
@@ -291,6 +293,8 @@ document.addEventListener("submit", e => {
     const v = tieText(e.target.querySelector("input").value); if (e.target.id === "tieform") { tieEdit = null; tieDo(`do=name&id=${e.target.dataset.id}&name=${v}`); return; }
     if (v) e.target.id === "pairown" ? pairOwned(v, ownClub) : ownChange(v, ownClub); return;
   }
+  if (e.target.id === "linkform") { e.preventDefault(); linkGiven(e.target.querySelector("input").value); return; }
+  if (e.target.id === "shcode") { e.preventDefault(); shareCoded(e.target.querySelector("input").value); return; }
   if (e.target.id === "simkey") { e.preventDefault(); simNewKey(e.target); return; }
   if (e.target.id === "simform") { e.preventDefault(); simPhrase(e.target); return; }
   if (e.target.id === "gogform") {

@@ -15,45 +15,49 @@ const middle = (/** @type {number[]} */ a) => { const s = [...a].sort((x, y) => 
 
 /** One pack: laps in ms, in the order flown. `even`: half of the laps are within this much of the middle one; null
  * for fewer than four. `lost`: how much longer each lap took than the best. `worst`: which lap lost the most.
- * @param {number[]} laps */
-export function packStats(laps) {
-  const best = Math.min(...laps), lost = laps.map(l => l - best), mid = middle(laps);
-  return {n: laps.length, best, bestAt: laps.indexOf(best), avg: sum(laps) / laps.length, even: laps.length < 4 ? null : middle(laps.map(l => Math.abs(l - mid))), lost, lostAll: sum(lost), worst: lost.indexOf(Math.max(...lost))};
+ * One that the timer is not sure of (`unsure`) is neither, and has lost nothing. With only such laps `best` is 0, and `bestAt` and `worst` -1.
+ * @param {number[]} laps @param {boolean[]} [unsure] */
+export function packStats(laps, unsure = []) {
+  const best = Math.min(...laps.filter((_, i) => !unsure[i])), lost = laps.map((l, i) => unsure[i] ? 0 : l - best), mid = middle(laps), sure = best < Infinity;
+  return {n: laps.length, best: sure ? best : 0, bestAt: laps.findIndex((l, i) => l === best && !unsure[i]), avg: sum(laps) / laps.length, even: laps.length < 4 ? null : middle(laps.map(l => Math.abs(l - mid))), lost, lostAll: sum(lost), worst: sure ? lost.findIndex((l, i) => l === Math.max(...lost) && !unsure[i]) : -1};
 }
 
 /** @typedef {import("../worker/wire").Lap} Lap */
 /** @typedef {import("../worker/wire").Session} Session */
 /** @typedef {import("../worker/wire").Round} Round */
 
+/** The best of some laps, 0 for none. One that the timer is not sure of is nobody's best, until somebody has kept it. @param {Lap[]} laps */
+export const bestOf = laps => laps.reduce((best, l) => l.unsure || best && best <= l.ms ? best : l.ms, 0);
+
 /** Where each pilot stands: in practice by the best lap, in a round by most laps and then who got there first.
  * @param {Session} set @param {Lap[]} laps all of the session @param {Round|null} round */
 export function standing(set, laps, round) {
   const mine = laps.filter(l => l.r === (round?.k ?? "")).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
   const rows = set.pilots.map(pilot => {
-    const own = mine.filter(l => l.p === pilot.k), ms = own.map(l => l.ms), last = ms.at(-1) ?? 0, before = ms.slice(0, -1), prev = before.length ? Math.min(...before) : 0;
+    const own = mine.filter(l => l.p === pilot.k), ms = own.map(l => l.ms), last = ms.at(-1) ?? 0;
     let three = 0;   // three in a row, with no landing between
-    own.forEach((l, i) => { const a = own[i - 2], b = own[i - 1]; if (a && b && Math.abs(l.at - l.ms - b.at) < 50 && Math.abs(b.at - b.ms - a.at) < 50) { const t = a.ms + b.ms + l.ms; if (!three || t < three) three = t; } });
-    return {pilot, laps: own, n: ms.length, last, best: ms.length ? Math.min(...ms) : 0, avg: ms.length ? sum(ms) / ms.length : 0, three, at: own.at(-1)?.at ?? 0, prev, pos: 0, gap: "", isFast: false};
+    own.forEach((l, i) => { const a = own[i - 2], b = own[i - 1]; if (a && b && !a.unsure && !b.unsure && !l.unsure && Math.abs(l.at - l.ms - b.at) < 50 && Math.abs(b.at - b.ms - a.at) < 50) { const t = a.ms + b.ms + l.ms; if (!three || t < three) three = t; } });
+    return {pilot, laps: own, n: ms.length, last, unsure: !!own.at(-1)?.unsure, best: bestOf(own), avg: ms.length ? sum(ms) / ms.length : 0, three, at: own.at(-1)?.at ?? 0, prev: bestOf(own.slice(0, -1)), pos: 0, gap: "", isFast: false};
   }).filter(r => !round || r.n || round.who.includes(r.pilot.k));
   const fastest = Math.min(...rows.map(r => r.best || Infinity));
   rows.sort(round ? (a, b) => b.n - a.n || (a.n ? a.at - b.at : 0) || a.pilot.c - b.pilot.c : (a, b) => (a.best || Infinity) - (b.best || Infinity) || a.pilot.c - b.pilot.c);
   rows.forEach((r, i) => {
-    r.pos = r.n ? i + 1 : 0; r.isFast = r.best > 0 && r.best === fastest;
+    r.pos = (round ? r.n : r.best) ? i + 1 : 0; r.isFast = r.best > 0 && r.best === fastest;
     const lead = rows[0], d = lead.n - r.n;
-    r.gap = !r.n || !i ? "" : !round ? plus(r.best - lead.best) : d ? `+${d} lap${d > 1 ? "s" : ""}` : plus(r.at - lead.at);
+    r.gap = !r.pos || !i ? "" : !round ? plus(r.best - lead.best) : d ? `+${d} lap${d > 1 ? "s" : ""}` : plus(r.at - lead.at);
   });
   return rows;
 }
 /** @typedef {ReturnType<typeof standing>[number]} Row */
 
-/** The last lap in a word: the fastest of all, the pilot's best so far, or how far off that.
+/** The last lap in a word: the fastest of all, the pilot's best so far, or how far off that. "?" when the timer is not sure of it.
  * @param {Row} r @returns {[string, string]} */
-export const verdict = r => !r.last ? ["", ""] : r.isFast && r.last === r.best ? ["Fastest", "fast"] : !r.prev || r.last < r.prev ? ["Best", "pb"] : [plus(r.last - r.prev), ""];
+export const verdict = r => !r.last ? ["", ""] : r.unsure ? ["?", ""] : r.isFast && r.last === r.best ? ["Fastest", "fast"] : !r.prev || r.last < r.prev ? ["Best", "pb"] : [plus(r.last - r.prev), ""];
 
 /** Every lap of a pilot, the latest first, with the runs apart: laps that do not follow on each other had a landing between. @param {Lap[]} own */
 export function lapList(own) {
-  /** @type {({n: number, ms: number}|null)[]} */ const out = [];
-  own.forEach((l, i) => { if (i && Math.abs(l.at - l.ms - own[i - 1].at) >= 50) out.push(null); out.push({n: i + 1, ms: l.ms}); });
+  /** @type {({n: number, ms: number, unsure: boolean}|null)[]} */ const out = [];
+  own.forEach((l, i) => { if (i && Math.abs(l.at - l.ms - own[i - 1].at) >= 50) out.push(null); out.push({n: i + 1, ms: l.ms, unsure: !!l.unsure}); });
   return out.reverse();
 }
 
@@ -78,8 +82,8 @@ const QUIET_MS = 150000;   // the pilot's page tells at least once a minute when
 /** Has the timer not been read for a while? @param {number} seen @param {number} now */
 export const isQuiet = (seen, now) => now - seen > QUIET_MS;
 /** What the page says about the link: how it looks, the words, and a time to put after them.
- * @param {{ended: number|null, seen: number}} got @param {"connecting"|"on"|"lost"|"gone"|"full"} link @param {number} now @returns {["" | "warn" | "live", string, number?]} */
-export const statusOf = (got, link, now) => got.ended ? ["", "Ended", got.ended] : link === "gone" ? ["", "Ended"] : link === "connecting" ? ["", "Connecting"] : link === "lost" ? ["warn", "Reconnecting"] : link === "full" ? ["warn", "Full"]
+ * @param {{ended: number|null, seen: number}} got @param {"connecting"|"on"|"lost"|"gone"|"full"|"tired"} link @param {number} now @returns {["" | "warn" | "live", string, number?]} */
+export const statusOf = (got, link, now) => got.ended ? ["", "Ended", got.ended] : link === "gone" ? ["", "Ended"] : link === "connecting" ? ["", "Connecting"] : link === "lost" ? ["warn", "Reconnecting"] : link === "full" ? ["warn", "Full"] : link === "tired" ? ["warn", "Not connected"]
   : isQuiet(got.seen, now) ? ["warn", "No signal since", got.seen] : ["live", "Live"];
 
 // ---------- a history ----------
@@ -118,13 +122,13 @@ export function namesIn(past) {
 }
 
 // ---------- a pack in a link ----------
-/** @typedef {{name: string, ch: string, c: number, at: number, laps: number[]}} Pack `at`: when it was flown, UTC ms */
-/** The part after # of a report's address. It never leaves the browser. @param {Pack} p */
-export const packHash = p => String(new URLSearchParams({n: p.name, h: p.ch, c: String(p.c), t: Math.round(p.at / 1000).toString(36), l: p.laps.map(l => Math.round(l).toString(36)).join(".")}));
+/** @typedef {{name: string, ch: string, c: number, at: number, laps: number[], unsure?: boolean[]}} Pack `at`: when it was flown, UTC ms. `unsure`: which laps the timer is not sure of */
+/** The part after # of a report's address. It never leaves the browser. A "?" after a lap's time: the timer is not sure of it. @param {Pack} p */
+export const packHash = p => String(new URLSearchParams({n: p.name, h: p.ch, c: String(p.c), t: Math.round(p.at / 1000).toString(36), l: p.laps.map((l, i) => Math.round(l).toString(36) + (p.unsure?.[i] ? "?" : "")).join(".")}));
 /** @param {string} hash @returns {Pack|null} */
 export function readPack(hash) {
-  const q = new URLSearchParams(hash.replace(/^#/, "")), laps = (q.get("l") ?? "").split(".").slice(0, 200).map(x => parseInt(x, 36)), c = Number(q.get("c"));
+  const q = new URLSearchParams(hash.replace(/^#/, "")), said = (q.get("l") ?? "").split(".").slice(0, 200), laps = said.map(x => parseInt(x, 36)), c = Number(q.get("c"));
   if (!laps.length || !laps.every(l => l >= 1 && l <= 3_600_000)) return null;
   const at = parseInt(q.get("t") ?? "", 36) * 1000;
-  return {name: [...(q.get("n") ?? "")].slice(0, 24).join("").trim(), ch: (q.get("h") ?? "").slice(0, 6), c: Number.isInteger(c) && c >= 0 && c < 8 ? c : 0, at: at > 0 && at < 4e12 ? at : 0, laps};
+  return {name: [...(q.get("n") ?? "")].slice(0, 24).join("").trim(), ch: (q.get("h") ?? "").slice(0, 6), c: Number.isInteger(c) && c >= 0 && c < 8 ? c : 0, at: at > 0 && at < 4e12 ? at : 0, laps, unsure: said.map(x => x.endsWith("?"))};
 }

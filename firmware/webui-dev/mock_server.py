@@ -83,7 +83,7 @@ way instead: it is answered as sent and named a moment later. refuse= is the tim
 reason not to do it:
 
     curl -X POST 'http://localhost:8081/mock/lost?cmd=session'
-    curl -X POST 'http://localhost:8081/mock/lost?cmd=slot&next=1'
+    curl -X POST 'http://localhost:8081/mock/lost?cmd=slot&next=1'          # &timer=5D5D5D5D: at one beside the one in use
     curl -X POST 'http://localhost:8081/mock/lost?cmd=power&next=1&refuse=a%20value%20is%20out%20of%20range'
     curl -X POST 'http://localhost:8081/mock/waiting?what=the%20change%20of%20seat%203&sending=0'   # what the base station still tries; without what: nothing
     curl -X POST 'http://localhost:8081/mock/waiting?late=1'   # the one told as lost was carried out after all
@@ -133,7 +133,7 @@ tell apart) or quick (much faster than before):
     curl -X POST 'http://localhost:8081/mock/course?scene=three&case=waiting'
     curl -X POST 'http://localhost:8081/mock/course?deaf=1'   # hears only the lap timer
     curl -X POST 'http://localhost:8081/mock/course?follow=none'   # follows only the one in use, as before /api/timers; up: several; down, channel, room or gone: the second one of the course, or of those it holds, is not heard, and why; none: follows one
-    curl -X POST 'http://localhost:8081/mock/timers?id=5D5D5D5D&bat_pct=12&low=1&snr=-12&loss=20'   # one that does not count: also up, source, battery, resting, charge, turning_off; an empty value is null
+    curl -X POST 'http://localhost:8081/mock/timers?id=5D5D5D5D&bat_pct=12&low=1&snr=-12&loss=20'   # one that does not count: also up, source, battery, resting, charge, turning_off; an empty value is null. board=c5: its kind, also of the one that counts
     curl -X POST 'http://localhost:8081/mock/timers?bare=1'   # a base station that tells only which of them it hears
     curl -X POST 'http://localhost:8081/mock/course?room=0'   # as after a start without memory for the course it keeps; 1: there is some again
     curl -X POST 'http://localhost:8081/mock/course?old=1'
@@ -358,20 +358,42 @@ class Board:
             self.base_run, self.quiet_until = self.base_run + 1, time.monotonic() + self.pair.hear_s
             return
         if not leaves or not self.swap(self.pair.use, leaves):
-            own = {k: v for k, v in vars(self).items() if k in ("pair", "others", "dropped", "offline_until") or k.startswith("station_")}   # the base station's
-            self.runs = getattr(self, "runs", self.base_run) + 1
-            kind, laps, run = self.laps.kind, self.laps, self.run
-            if leaves:
-                del self.laps   # it stays with the one that it leaves
-            self.boot()
-            vars(self).update(own, base_run=self.runs)
-            if self.pair.same_boot:
-                self.run = run
-            self.save_laps(kind)
-            self.passes = []
-            if self.pair.empty:
-                self.set_air({"empty": ["1"]})
+            self.meet(leaves)
         self.quiet_until = time.monotonic() + self.pair.hear_s
+
+    def meet(self, leaves):
+        """A timer that it has not followed yet. leaves: the one before stays as it is, with its laps."""
+        own = {k: v for k, v in vars(self).items() if k in ("pair", "others", "dropped", "offline_until") or k.startswith("station_")}   # the base station's
+        self.runs = getattr(self, "runs", self.base_run) + 1
+        kind, run = self.laps.kind, self.run
+        if leaves:
+            del self.laps   # it stays with the one that it leaves
+        self.boot()
+        vars(self).update(own, base_run=self.runs)
+        if self.pair.same_boot:
+            self.run = run
+        self.save_laps(kind)
+        self.passes = []
+        if self.pair.empty:
+            self.set_air({"empty": ["1"]})
+
+    def follows(self, id):
+        """Whether timer=<id> can be answered: for the one in use, and those it holds and follows beside it."""
+        use = self.pair.use
+        if id == use:
+            return True
+        if not self.course.follow or not any(t["id"] == id and not t.get("lent") for t in self.pair.timers):
+            return False
+        if id not in self.others:
+            self.others[use] = self.own()
+            self.meet(use)
+            self.others[id] = self.own()
+            vars(self).update(self.others.pop(use))
+        return True
+
+    def heard(self, id):
+        """Whether one beside the one in use is heard (/mock/timers?id=&up=0)."""
+        return self.course.beside.get(id, {}).get("up", True)
 
     def boot(self):
         self.safe = False
@@ -799,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 30       # s without a byte: whoever was there is gone (a computer that went to sleep)
     board: Board = None
     live = False
-    cloud = None
+    cloud = False
     ota = mock_ota.Ota()
     news = {}          # what an answer about the state tells of the next question
     published = None   # --published: a directory standing in for GitHub
@@ -969,7 +991,7 @@ class Handler(BaseHTTPRequestHandler):
                 page = page.replace(b"https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/",
                                     b"/mock/published/", 1)
             if self.cloud:
-                page = page.replace(b'const CLOUD = "";', f'const CLOUD = {json.dumps(self.cloud)};'.encode(), 1)
+                page = page.replace(b'const LINK_BY = "https:"', b'const LINK_BY = "http:"', 1)
             self.send(200, page, "text/html; charset=utf-8")
         elif path.startswith("/mock/published/") and self.published:
             if not self.ota.back("github"):   # no way there yet: the connection breaks
@@ -1012,12 +1034,14 @@ class Handler(BaseHTTPRequestHandler):
             of = parse_qs(url.query, keep_blank_values=True).get("timer", [b.pair.use])[0] if b.gate else None
             if b.gate and of != b.pair.use:   # one that is followed beside the one in use
                 with b.lock:
-                    if of not in b.others or b.course.follow == "none":
+                    if not b.follows(of):
                         return self.other_timer("no such timer is followed now")
                     use, since = b.pair.use, parse_qs(url.query).get("since", ["0"])[0]
                     b.swap(of, use)
                     try:
-                        return self.send(200, json.dumps({**b.state(int(since) if since.isdigit() else 0), "timer_id": of}))
+                        out = {**b.state(int(since) if since.isdigit() else 0), "timer_id": of}
+                        out["link"]["up"] = b.heard(of)
+                        return self.send(200, json.dumps(out))
                     finally:
                         b.swap(use, of)
             if b.gate and (b.pair.silent() or time.monotonic() < b.quiet_until):
@@ -1204,7 +1228,7 @@ class Handler(BaseHTTPRequestHandler):
                 b.course.bare = q.pop("bare", str(int(b.course.bare))) == "1"
                 it = b.course.beside.setdefault(q.pop("id", ""), {})
                 for k, v in q.items():
-                    it[k] = None if v == "" else v if k in ("source", "charge") else float(v) if k == "snr" else int(v) if k in ("bat_pct", "loss") else v == "1"
+                    it[k] = None if v == "" else v if k in ("source", "charge", "board") else float(v) if k == "snr" else int(v) if k in ("bat_pct", "loss") else v == "1"
             return self.send(200, "timers mock set\n", "text/plain")
         if path == "/mock/course" and b.gate:   # ?scene=two|three|none; ?case= of the next lap; ?deaf=1|0; ?follow=none|up|down|channel|room|gone; ?room=0|1; ?old=1|0
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -1279,8 +1303,13 @@ class Handler(BaseHTTPRequestHandler):
                     if "add" in q:
                         p.paired(q["add"] == "1")
             return self.send(200, "pair mock set\n", "text/plain")
-        if path == "/mock/lost" and b.gate:   # ?cmd=, or none to clear; &next=1: the next one is lost on the way
+        if path == "/mock/lost" and b.gate:   # ?cmd=, or none to clear; &next=1: the next one is lost on the way; &timer=: of one beside the one in use
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if q.get("next") == "1" and "timer" in q:
+                with b.lock:
+                    b.follows(q["timer"])
+                    b.others[q["timer"]]["lose"][q["cmd"]] = q.get("refuse")
+                return self.send(200, "lost there\n", "text/plain")
             c, why = q.get("cmd"), q.get("refuse")
             if c not in LOST:
                 b.cmd_lost, b.cmd_error, b.lose = None, None, {}
@@ -1412,12 +1441,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.cmd(f)
                 use = b.pair.use
                 id = f.pop("timer", use)
-                if id != use and (id not in b.others or b.course.follow == "none"):
+                if not b.follows(id):
                     return self.other_timer("no such timer is followed now")
                 if id == use:
                     return self.cmd(f)
                 b.swap(id, use)
                 try:
+                    if not b.heard(id) and f.get("cmd") in LOST:
+                        b.lose[f["cmd"]] = None
                     return self.cmd(f)
                 finally:
                     b.swap(use, id)
@@ -1722,7 +1753,7 @@ def main():
     ap.add_argument("--seed", type=int, default=5)
     ap.add_argument("--live", action="store_true", help="reload the page when it changes")
     ap.add_argument("--published", metavar="DIR", help="with --gate: the newest published firmware from DIR, not GitHub")
-    ap.add_argument("--cloud", metavar="URL", help="the server for live links (cloud/, npm run dev), which the page is told")
+    ap.add_argument("--cloud", action="store_true", help="the page takes an http address for live links: cloud/, npm run dev, on this computer")
     args = ap.parse_args()
     Handler.board = Board(args.seed, not args.no_hw, args.gate)
     if args.air:

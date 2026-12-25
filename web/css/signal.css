@@ -25,4 +25,38 @@
 .sc-facts{display:flex;align-items:center;gap:8px 24px;min-height:40px;font-size:12.5px;color:var(--ink-3)}
 .sc-facts > span b{display:block;font-size:15px;font-weight:500;color:var(--ink);margin-top:1px}
 .sc-facts .sc-trig{margin-left:auto;flex:none;display:flex;align-items:center;gap:8px} .sc-say{margin:0;font-size:13.5px;line-height:1.4;color:var(--ink-2)} .sc-say:empty,.sc-say:not(:empty) ~ span:not(.sc-trig){display:none}
+.sc-trig:has(.whose){flex-wrap:wrap;justify-content:flex-end} .whose{flex:1 0 100%;text-align:right;line-height:1.2} .sc-facts .whose b{display:inline;margin:0;font-size:inherit;font-weight:600}
+/* several timers: which one is shown stays in sight, filled, with how each stands */
+.tsw{position:sticky;top:0;z-index:5;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin:-12px 0 6px;padding:12px 0;background:var(--bg)}
+.tsw button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:center;min-height:64px;padding:10px 18px;text-align:left;border:1px solid var(--line);border-left-width:0;color:var(--ink-2)}
+.tsw button:first-child{border-left-width:1px;border-radius:14px 0 0 14px} .tsw button:last-child{border-radius:0 14px 14px 0}
+.tsw .cut{font-size:17px;font-weight:600;letter-spacing:-.015em} .tsw small{display:block;font-size:13px;color:var(--ink-3)}
+.tsw em,.syto em{font-style:normal;font-size:14px;font-weight:600;white-space:nowrap;color:var(--ink-3)} .tsw em.good,.syto em.good{color:var(--go)} .tsw em.check{color:var(--warn)} .tsw em.bad,.syto em:is(.bad,.stuck){color:var(--stop)}
+.tsw [aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)} .tsw [aria-pressed=true] :is(small,em){color:inherit;opacity:.72}
+.differs{display:flex;align-items:center;justify-content:space-between;gap:12px 16px;margin:0 0 18px;padding:12px 12px 12px 18px;border:1px solid var(--line);border-radius:14px;font-size:14px;color:var(--ink-2)} .differs p{margin:0} .differs b{color:var(--ink);font-weight:600} .differs .btn{flex:none} .differs .btns{display:flex;gap:8px}
+.same{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:2px 0 18px;font-size:13.5px;color:var(--ink-3)} .same .lnk{font-size:inherit}
+/* what goes from which to which: the filled one is copied from, as in the bar above */
+.syn{display:grid;grid-template-columns:minmax(150px,220px) 34px minmax(0,1fr);gap:18px;align-items:center;margin:0 0 22px;padding:18px;border:1px solid var(--line);border-radius:16px}
+.syfrom{align-self:stretch;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:18px;border-radius:12px;background:var(--ink);color:var(--bg)} .syfrom small{font-size:13px;opacity:.72} .syfrom .cut{font-size:19px;font-weight:600;letter-spacing:-.015em}
+.syarrow{display:grid;place-items:center} .sytos{display:grid;gap:10px}
+.syto{border:1px solid var(--line);border-radius:12px;padding:0 16px;overflow:hidden} .syto.skip{opacity:.6}
+.syto > .hd,.pickto{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;text-align:left} .syto > .hd b,.pickto b{flex:1;font-size:17px;font-weight:600;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pickto i{flex:none;display:grid;place-items:center;width:20px;height:20px;border:1.5px solid var(--off);border-radius:6px} .pickto[aria-checked=true] i{border-color:var(--ink);background:var(--ink)} .pickto[aria-checked=true] i::after{content:"";width:9px;height:5px;margin-top:-3px;border:solid var(--bg);border-width:0 0 2px 2px;transform:rotate(-45deg)}
+.syto ul{list-style:none;margin:0;padding:0} .syto li{display:grid;grid-template-columns:auto minmax(60px,1fr) 120px 200px;gap:4px 16px;align-items:center;min-height:42px;padding:6px 0;box-shadow:0 -1px 0 var(--line-2);font-size:14px}
+.syto li > b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .syto li.set > b{grid-column:1/3} .syto li > span{display:flex;align-items:center;gap:8px;white-space:nowrap} .syto li .tr{grid-column:4;justify-content:flex-end} .syto li .cn{justify-content:flex-end} .syto li.set .tr{grid-column:3/5} .syto li span > small{color:var(--ink-3);font-size:13px}
+.syto ul:not(:has(li:not(.set) .tr)) .cn{grid-column:3/5}
+.on{display:inline-flex;align-items:center;gap:7px} .on s{text-decoration:none;color:var(--ink-3)} .on b{font-weight:600} .on .ar{color:var(--ink-3)}
+.syto li i{font-style:normal;font-size:13px;font-weight:600;color:var(--stop)} .syto li i.ok{color:var(--go)} .syto li i.to{width:7px;height:7px;border-radius:50%;background:var(--line)}
+.sytr,.syno{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:50px;padding:8px 0;box-shadow:0 -1px 0 var(--line-2);font-size:14px} .sytr b{display:block;font-weight:500} .sytr small,.syfly{font-size:13px;color:var(--ink-3)} .syno p,.syfly{margin:0} .syno p{color:var(--stop)} .syno .btn{flex:none} .syfly{padding:0 0 12px}
+.syend{grid-column:1/-1;display:flex;align-items:center;gap:10px} .syend p{flex:1;margin:0;font-size:13.5px;color:var(--ink-3)} .syend .btn{height:42px;padding:0 18px;font-size:15px}
 @media (max-width:720px){.sigs{grid-template-columns:minmax(0,1fr)} .scope{height:130px} .sc-facts{flex-wrap:wrap} .sc-say{flex:1 0 100%} .sc-facts:has(.sc-say:not(:empty)) .sc-trig{width:100%;justify-content:space-between}}
+@media (max-width:720px){
+  .tsw{top:calc(55px + env(safe-area-inset-top));padding:8px 0} .tsw button{grid-template-columns:minmax(0,1fr);gap:2px;min-height:62px;padding:9px 14px} .tsw .cut{font-size:16px} .tsw em{font-size:13px} .tsw small{display:none}
+  .tsw:has(> :nth-child(4)){grid:auto / repeat(2,minmax(0,1fr))} .tsw:has(> :nth-child(4)) > button{min-height:52px;padding:6px 14px;margin:0 0 -1px -1px;border-width:1px;border-radius:0}
+  .tsw:has(> :nth-child(4)) > :nth-child(1){border-radius:14px 0 0} .tsw:has(> :nth-child(4)) > :nth-child(2){border-radius:0 14px 0 0} .tsw:has(> :nth-child(4)) > :nth-child(3){border-radius:0 0 0 14px} .tsw:has(> :nth-child(4)) > :nth-child(4){border-radius:0 0 14px}
+  .whose{flex:none;text-align:left} .sc-facts .sc-trig:has(.whose){width:100%;justify-content:space-between} .sc-trig:has([data-k=fix]:not([hidden])) .whose{flex:1 0 100%}
+  .differs{flex-direction:column;align-items:stretch;padding:12px 16px 16px} .differs .btn{height:42px;font-size:15px} .differs .btns .btn{flex:1}
+  .syn{grid-template-columns:minmax(0,1fr);gap:8px;padding:12px} .syfrom{padding:12px 16px} .syfrom .cut{font-size:17px} .syarrow svg{transform:rotate(90deg);width:26px;height:26px}
+  .syto{padding:0 14px} .syto li{grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;padding:8px 0} .syto li .cn{grid-column:3} .syto li .tr{grid-column:2/4;justify-content:space-between} .syto li.set .tr{grid-column:3} .syto li.set > b{grid-column:1/3}
+  .syend{flex-wrap:wrap;margin-top:4px} .syend p{flex:1 0 100%} .syend p:empty{display:none} .syend .btn{flex:1}
+}

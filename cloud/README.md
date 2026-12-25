@@ -6,7 +6,7 @@ pilot's browser, which has the timer's page open, sends the laps. Everything on 
 | Folder | What |
 |---|---|
 | `worker/` | The server: a Cloudflare Worker, and one Durable Object for each link |
-| `site/` | The pages: `/l` a live link, `/r` a pack report, `/h` a history, `/` what is kept |
+| `site/` | The pages: `/l` a live link, `/r` a pack report, `/h` a history, `/` only the name |
 | `page/` | What the timer's page takes in: `share.js` sends, `view.js` says what to send |
 | `prototype/` | The timer's page over its mock, with a history put into it, and invented pilots |
 
@@ -17,7 +17,8 @@ node test/browser.mjs       # the whole way in Chrome, about a minute
 npm run prototype           # http://127.0.0.1:8085/
 ```
 
-Not deployed anywhere. `wrangler.jsonc` has no address, and publishes none.
+`wrangler.jsonc` has no address, and publishes none. It is a prototype for one group: only who has the code opens a link, and the limits are
+small. See "Closed to others" and "Limits".
 
 ## Putting it on an address
 
@@ -25,11 +26,14 @@ Everything goes through one command, which can only reach the account it is told
 write by hand which account and address are meant, in `~/.config/c5-laptimer/cloud.json`:
 
 ```
-{"account": "<account id>", "name": "<the account's name>", "address": "c5-laptimer-cloud.<subdomain>.workers.dev"}
+{"account": "<account id>", "name": "<the account's name>", "address": "c5-laptimer-cloud-<ending>.<subdomain>.workers.dev"}
 ```
+
+Make up the ending, 6 to 20 small letters and digits. The name and the subdomain can be found out; with the ending nobody can guess the address.
 
 ```
 npm run deploy -- <account id>              # check, deploy this commit, open, then try the address with laps that are deleted after
+npm run deploy -- <account id> --off        # nobody is at the address any more, keeps everything; deploy again to open
 npm run deploy -- <account id> --close      # answers "closed", keeps everything; deploy again to open
 npm run deploy -- <account id> --back       # the commit that ran before; a closed server stays closed
 npm run deploy -- <account id> --remove     # the server and everything stored, for good; only in a terminal
@@ -37,36 +41,52 @@ npm run deploy -- <account id> --remove     # the server and everything stored, 
 
 - It shows the account's name and the address. It stops, with nothing done, if the id or the name is not the one in the file.
 - What it deploys is a commit, as Git has it. `--close` takes the one that runs, whatever lies in the folder.
-- It is done when `/api/state` answers with that very commit, open or closed, three times in a row.
+- **When somebody hammers the address, `--off`.** A server that is closed is still asked, and every request counts. One without an
+  address is not. `--close`, `--back` and a deploy give it its address again. Only at workers.dev.
+- It is done when `/api/state` answers with that very commit, open or closed, and the front page is there, three times in a row.
 - Whatever wrangler would ask about takes a terminal, with the output shown there and not piped on: `--back`, `--remove`, and any
   deploy to a domain of its own. Otherwise wrangler answers yes by itself. `--remove` asks twice, here and in wrangler.
-- The first deploy makes up the secret `CODES` (see "What is stored"). Only Cloudflare has it. Without it the server stays closed.
+- The first deploy makes up two secrets, `CODES` (see "What is stored") and `OPENING`. Without both the server stays closed. Only
+  Cloudflare has the first. The second is the code that opens a link: it is written to `~/.config/c5-laptimer/opening-code`, readable only
+  by you, as one line, `https://<address>/#<code>`, and shown nowhere.
+- For a new code delete that file and deploy. The old one opens nothing more; links that are live go on.
 - Stopped halfway, by Ctrl-C too, it takes its temporary folder away, with the secret of a first deploy in it.
 - `--dry-run` with any of them changes nothing.
 - The subdomain is chosen once, under Workers in Cloudflare's dashboard, before the first deploy.
 - For a domain of its own, which must be a zone in the same account, write it as `address` and deploy.
-- **The address at workers.dev is never turned off.** Links and recovery links to it are out there, and one server answers at
-  every address with the same laps. So never change the account, its subdomain or the server's name after the first link.
+- Links to the address are out there, and one server answers at every address with the same laps. So never change the account, its
+  subdomain or the server's name after the first link, and turn the address off only in need.
 - The timer's page takes "closed" as a busy server: laps wait in the browser.
 - `--back` cannot go past a new entry in `migrations`, and never touches what is stored.
-- `node tools/live-check.mjs https://…` tries an address at any time. It takes one of the day's links.
+- `node tools/live-check.mjs https://… --code-file ~/.config/c5-laptimer/opening-code` tries an address at any time. It takes one of the
+  day's links, needs a place for a live one, and asks about 270 times.
 - On the paid plan, set a spending limit for Durable Objects first. `limits.cpu_ms` belongs to that plan; the free one stops at
   10 ms anyway.
-- `npm run dev` needs a line `CODES=` with 32 characters or more in `.dev.vars`.
+- `npm run dev` needs the lines `CODES=`, with 32 characters or more, and `OPENING=`, with 16 letters and digits or more, in `.dev.vars`.
+
+### Closed to others
+
+- A link is opened only with the code. It is checked before any object is asked. Friends need only the link.
+- The front page says the name and nothing more, no address lists links, and every answer tells search engines to stay away.
+- When the server opens for everybody, the front page must say what is kept (see "What is stored"), and the limits must grow.
 
 ### Histories are closed
 
 Only live links and pack reports are open. `HISTORY` in `wrangler.jsonc` is empty, so every request for a history gets 503 `closed`,
-and none can be made. `"open"` opens them, and nothing else does. The line about histories on the start page (`site/index.html`)
+and none can be made. `"open"` opens them, and nothing else does. A line about histories on the start page (`site/index.html`)
 comes with it, in the same commit: a test sees to that. The tests and the prototype run with histories open.
+
+To do before they open: making one takes no code yet, only a link does. A lap that the timer doubts (`unsure`) is stored with its mark, but the history's page is not told, and still
+counts it as a best lap.
 
 ## For the timer's page
 
 `web/js/livelink.js` has `page/share.js` (without `export`) and `shareView()` from `page/view.js`, and a Share button that
-uses them. `const CLOUD = "";` in the page is the server's address: empty, there is no button. `prototype/history-ui.js` shows one way to use the rest.
+uses them. The server's address is pasted in Settings and kept as `link` in the dongle's list, `https` only: with none, there is no button. `prototype/history-ui.js` shows one way to use the rest.
 
 ```js
 const share = makeShare({base: "https://…", read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: draw});
+share.start(code);   // the first time in this browser; after that share.start()
 const v = shareView(); if (v) share.sync(v);
 ```
 
@@ -75,6 +95,12 @@ const v = shareView(); if (v) share.sync(v);
   sends what differs, at most once a second. It never waits and never throws because of the network.
 - **Never call `sync` with a view that is not read yet.** A lap missing from it, outside its `holes`, is taken out of the
   link. `shareView()` returns null then.
+- `start(code)`: the browser keeps the code, for this `base` only: another server is never sent it. A wrong one is forgotten,
+  and `start()` without one asks nothing. How it is typed does not matter, large or small, with or without dashes.
+- **The code belongs in this browser and nowhere else**, not on the dongle: whoever is on its network can read what it keeps.
+- `base` is where new links are opened. A link that is open, and earlier ones, stay with the server they were opened on, so make the
+  uploader also when there is no address any more but a link is still kept.
+- It never asks more than 1,800 times a day, whatever goes wrong. A refusal is waited for as long as the server says, also over a reload.
 - `start()` makes a link. `end()` stops it, friends can still read it. `erase()` deletes it from the server. `forget()`
   clears this browser only. `retry()` tries now, for the browser's `online` event.
 - After `start()` the link before is among `old` in the state, until the server has deleted it. `erase(id)` deletes it now.
@@ -88,7 +114,8 @@ const v = shareView(); if (v) share.sync(v);
 |---|---|
 | `step` | `off`, `opening`, `live`, `ending`, `ended`, `erasing`, or `stopped`: the server refused, `why` says what |
 | `waiting`, `since` | the last try failed, and when that began. Show it. |
-| `why` | while waiting: `busy` when the server answered, empty without coverage. When stopped: `gone`, `key`, … When ended: empty if the pilot did it, `time` after twelve hours, `full` (a new link has room), `room` when the day's was used up |
+| `code` | this browser has a code. Without one ask for it before `start(code)` |
+| `why` | while waiting: `busy` when the server answered, `today` when it takes no more laps before midnight UTC, empty without coverage. When stopped: `code` (none, or a wrong one: ask for it), `today` (no more today), `links` (as many are live as there may be), `closed`, `gone`, `key`, … When ended: empty if the pilot did it, `time` after twelve hours, `full` (a new link has room), `room` when the day's was used up |
 | `left` | laps not yet on the server |
 | `lost` | laps that never got there before the link ended. Show it: a new link gets what the page still has. |
 | `url`, `qr` | the link, null or empty until the first answer |
@@ -106,7 +133,7 @@ The view, times in ms on the timer's own clock:
 | `kind`, `max` | `practice` or `race`; a lap longer than `max` is none, so the running clock stops there |
 | `pilots` | `{k, name, ch, c}`: a key, the name, the channel, the colour 0–7 |
 | `rounds` | `{k, n, final, by, laps, mins, heat, start, end, who}`, empty in practice; `end` is null while it runs. The latest 100 go up. |
-| `laps` | `{id, p, ms, at, r}`: an id that never changes, the pilot's key, the lap, when it ended, the round's key |
+| `laps` | `{id, p, ms, at, r, unsure}`: an id that never changes, the pilot's key, the lap, when it ended, the round's key. `unsure`: the timer doubts a pass that the lap begins or ends with (`doubt` in `/api/state`), and nobody has kept it. Friends see a "?", and it is nobody's best. A lap that is not here any more goes away for friends too |
 | `holes` | `[[from, to], …]` where the page may lack passes: a lap that touches one is neither changed nor taken out |
 
 ### The history
@@ -137,7 +164,8 @@ computer that tells of a start sets its clock, on the server's time, so a pass c
 The dongle has to keep 22 + 43 characters and give them only over USB, to its own page: no `Access-Control-Allow-Origin`,
 and no answer to a request for another host name. `prototype/run.mjs` plays that part at `/dongle`.
 
-A pack report needs no server and no upload: open `/r#` + `packHash({name, ch, c, at, laps})` from `site/laps.js`.
+A pack report needs no server and no upload: open `/r#` + `packHash({name, ch, c, at, laps, unsure})` from `site/laps.js`.
+`unsure` is true for a lap that the timer doubts, as in the view: "?" in the report, and neither the best nor the worst.
 
 ## The server's answers
 
@@ -145,7 +173,7 @@ The page sends JSON as `text/plain`, so the browser does not ask first with a se
 
 | Request | |
 |---|---|
-| `POST /api/links` `{v: 1}` | 201 `{id, key, url, qr, ends, gone}` |
+| `POST /api/links` `{v: 1, code}` | 201 `{id, key, url, qr, ends, gone}` |
 | `POST /api/links/:id` `{v, key, n, tag, now, age, set, put, del, end}` | 200 `{n, ends, watching}` |
 | `POST /api/links/:id/erase` `{v, key}` | 200 |
 | `GET /api/links/:id/live` | WebSocket: all there is, then what is new. A friend can only listen. |
@@ -157,8 +185,9 @@ The page sends JSON as `text/plain`, so the browser does not ask first with a se
 | `POST /api/history/:id/erase` `{key}` | 200 |
 | `GET /api/state` | `{state, commit, history}`: `open`, `closed` or `no secret`, what runs, and whether histories are `open` or `closed` |
 
-400 not understood, 403 wrong key, 404 gone, 409 another number expected (`n` is the last one taken), 410 ended, 413 too
-large or full, 429 too often, 503 closed (all of it, or histories), or no more room today.
+400 not understood, 403 wrong key (`key`) or code (`code`), 404 gone, 409 another number expected (`n` is the last one taken), 410 ended, 413 too
+large or full, 429 too often, 503 closed (all of it, or histories), `full today`, or `too many links`. `Retry-After` says for how long there
+is no use in asking: until midnight UTC when the day is full.
 
 `del` says where a lap is: `{id, s, p}`. It is taken out before `put` is put in.
 
@@ -200,9 +229,9 @@ If the browser's storage is cleared while a link is live, the pilot can no longe
 
 ## Limits
 
-All in `worker/limits.ts`. A link: 2,000 laps, 5,000 requests, 50 friends at once. A request: 96 KiB and 100 laps. A history:
-40,000 laps, 100 tracks, 4 dongles and 3 recovery links; 1,000 histories in all. 9,600 laps take about 0.4 MB. A full link
-ends with `full`; sharing again makes a new one.
+All in `worker/limits.ts`. Three links live at once. A link: 2,000 laps, 3,000 requests, 10 friends at once. A request: 96 KiB and 100
+laps. A history: 40,000 laps, 100 tracks, 4 dongles and 3 recovery links; 1,000 histories in all. 9,600 laps take about 0.4 MB. A full
+link ends with `full`; sharing again makes a new one.
 
 From 800 histories on the daily run (`crons`) says so and fails, which Cloudflare's dashboard shows: raise `HISTORIES_MAX`. Several
 strangers together can still fill all of them, with ten invented laps in each. Then nobody gets a new history; those there are go on.
@@ -211,23 +240,38 @@ In a day (`A_DAY`):
 
 | | Everybody | One address | Its network |
 |---|---|---|---|
-| New links | 500 | 20 | 60 |
-| New histories | 100 | 5 | 15 |
-| Rows written | 72,000 | 24,000 | 48,000 |
+| New links | 8 | 8 | 8 |
+| New histories (closed) | 100 | 5 | 15 |
+| Rows written | 6,000 | 6,000 | 6,000 |
 
-- An address is an IPv4 address or an IPv6 /64, its network the /24 or /48 around it.
-- 50 rows read count as one written. An evening with 8 pilots and 768 laps took 2,900 in a test, history included: that is 25 such
-  evenings for everybody, 16 behind one phone network, 8 behind one address.
+- An address is an IPv4 address or an IPv6 /64, its network the /24 or /48 around it. One group may sit behind one address, so that gets
+  as much as everybody.
+- 50 rows read count as one written.
 - When it is used up the server answers 503, and laps wait in the browser until midnight UTC. Ending and deleting still work.
-- Cloudflare's free plan gives an account 100,000 rows written a day, for everything in it: the rest is for deleting.
-- On the paid plan, raise all of it with the variable `ROOM`.
+- For more, raise all of it, and the links that are live, with the variable `ROOM`.
 
-From one address, a minute: 5 new links, 90 requests, 60 connections (`wrangler.jsonc`; Cloudflare counts these for each of its
+From one address, a minute: 5 new links, 90 requests, 20 connections (`wrangler.jsonc`; Cloudflare counts these for each of its
 locations, and not exactly).
 
-**Not limited here:** the free plan also gives an account 100,000 requests a day to the server and as many to its objects, and one
-that is refused counts too. A link or a history that has been told there is no more today remembers it, so whoever goes on asking
-costs one of each and not two; at 90 requests a minute one address can still use them all up. Only a
-rule in front of the server stops those, and a rule needs a zone: at workers.dev there can be none. On a domain of its own it
-is one rate-limiting rule, on `/api/`, by address, at most 10 in 10 seconds. Two such addresses together still reach the
-ceiling, and the address at workers.dev is not behind it. So keep the server in an account with nothing else in it.
+What the pages do by themselves, as a part of what Cloudflare's free plan gives an account in a day:
+
+| | Free in a day | An evening | One page gone mad | All of them |
+|---|---|---|---|---|
+| Requests to the server | 100,000 | 0.9 % | 1.8 % | 17 % |
+| Requests to its objects | 100,000 | 1.2 % | 1.8 % | 19 % |
+| Rows written | 100,000 | 2.6 % | 6 % | 6.5 % |
+| Rows read | 5,000,000 | 0.1 % | 0.4 % | under 8 % |
+| Time of the objects | 13,000 GB-s | under 1 % | under 2 % | under 19 % |
+
+- An evening: 8 pilots, 768 laps in three hours, 10 friends. In a test it took 923 requests and 2,552 rows.
+- Gone mad: the page asks for a whole day, as often as it can. A pilot's stops at 1,800 requests, a friend's at 100 connections.
+- All of them: each of the day's 8 links from another browser that goes mad, and 30 friends who do too.
+- Time is reckoned as a whole second for each request. Cloudflare measured about 0.04 s, in ten minutes with 360 laps and 10 friends.
+- Files and pages wake no server, and Cloudflare does not count them.
+
+**Not limited here:** whoever has the address can ask 100,000 times in a day, and one that is refused counts too. Then every
+server in the account stands still until midnight UTC, not only this one. They cannot open a link, write, or use up the rows. Only a rule in
+front of the server stops those requests, and a rule needs a zone: at workers.dev there can be none. So nobody but friends gets the
+address, and `--off` takes it away. On a domain of its own it is one rate-limiting rule, on `/api/`, by address, at most 10 in 10 seconds.
+Two such addresses together still reach the ceiling, and the address at workers.dev is not behind it. An account with nothing else in it
+keeps the harm here.

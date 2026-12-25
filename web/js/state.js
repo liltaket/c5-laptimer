@@ -78,8 +78,9 @@ async function api(path, body, signal) {
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(late);
   const j = JSON.parse(inOurWords(await r.text().catch(late)));
-  if (path.startsWith("/api/state")) { news = r.headers.get("X-News") || ""; askNow = r.headers.get("X-Ask") === "0"; }
-  if (path.startsWith("/api/state")) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits")); });   // once st has it
+  const own = path.startsWith("/api/state") && !path.includes("timer=");   // of the one in use
+  if (own) { news = r.headers.get("X-News") || ""; askNow = r.headers.get("X-Ask") === "0"; }
+  if (own) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits")); });   // once st has it
   if (j.other_timer) pokeRefresh();   // it was meant for another timer than the one in use now: this page has not seen the change yet
   if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {status: r.status, reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
@@ -89,12 +90,17 @@ async function api(path, body, signal) {
 // of: the timer it is for, the one on the page unless it was begun before a change. What waits for the answer has ended if the
 // page shows another timer by then: that one has not got it.
 async function command(body, given, of = timerId()) {
-  const signal = given || AbortSignal.timeout(LOST_MS);
+  let j; try { j = await toTimer(body, of, given || AbortSignal.timeout(LOST_MS)); } catch (e) { if (!given?.aborted) toast(cap(e.message)); throw e; }
+  if (of !== timerId()) throw Object.assign(new Error("Another timer is in use now"), {left: true});
+  return j;
+}
+// Handed to the dongle for one timer, which need not be the one in use. Too much at once is tried again.
+async function toTimer(body, of, signal) {
   for (let tries = 0; tries < 20; tries++) {
-    try { const j = await api("/api/cmd", of ? `${body}&timer=${of}` : body, signal); if (of !== timerId()) throw Object.assign(new Error("Another timer is in use now"), {left: true}); return j; }
-    catch (e) { if (e.left || !/too many|busy/.test(e.message)) { if (!given?.aborted && !e.left) toast(cap(e.message)); throw e; } await new Promise(r => setTimeout(r, 300)); }
+    try { return await api("/api/cmd", of ? `${body}&timer=${of}` : body, signal); }
+    catch (e) { if (!/too many|busy/.test(e.message)) throw e; await new Promise(r => setTimeout(r, 300)); }
   }
-  toast("Busy: try again in a moment"); throw new Error("busy");
+  throw new Error("Busy: try again in a moment");
 }
 // What a base station that restarted has not read yet stands as the page last had it, for the same start of the timer.
 function carry(s) {

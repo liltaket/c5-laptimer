@@ -5,6 +5,9 @@ const NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Deranged|Fred
 // Apple's older, robotic voices: offered, but never the default.
 const ROBOTIC = /^(Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley)\b/;
 const voiceKey = v => v.voiceURI || v.name;
+// eSpeak, the only synthesiser on many Linux computers: a robot. The backup voice goes before it. Firefox does not name the
+// maker: its voices are "English (America)", "English (America)+Adam" and "Swedish", a thousand in all.
+const isRobot = v => /espeak/i.test(`${voiceKey(v)} ${v.name}`) || /^urn:moz-tts:speechd:/.test(v.voiceURI) && /^(English|Swedish)\b/.test(v.name);
 // How natural a voice sounds: 3 Apple's Premium and Microsoft's Natural voices, 2 Apple's Enhanced and
 // Google's, 1 the basic ones a device comes with, 0 robotic. Browsers cannot use Siri's voices.
 const voiceTier = v => { const id = `${voiceKey(v)} ${v.name}`;
@@ -20,11 +23,11 @@ function askInFrame() {
   voiceFrame = document.createElement("iframe"); voiceFrame.hidden = true; document.body.append(voiceFrame);
   voiceFrame.contentWindow.speechSynthesis.addEventListener("voiceschanged", loadVoices); loadVoices();
 }
-// Every English and Swedish voice, best first.
-function rankedVoices() {
+// Every English and Swedish voice, best first: the robots, or the others.
+function rankedVoices(robots = false) {
   const seen = new Set();
   return (canSpeak ? browserVoices() : [])
-    .filter(v => /^(en|sv)/i.test(v.lang) && !NOVELTY.test(v.name) && !seen.has(voiceKey(v)) && seen.add(voiceKey(v)))
+    .filter(v => /^(en|sv)/i.test(v.lang) && isRobot(v) === robots && !NOVELTY.test(v.name) && !seen.has(voiceKey(v)) && seen.add(voiceKey(v)))
     .sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
 }
 // The voices worth offering: the natural ones, or only the best basic ones when this device has nothing better.
@@ -39,17 +42,19 @@ const VOICE_HELP = /iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouch
   : /Android/.test(navigator.userAgent) ? "Settings → Text-to-speech → Google: install the English voice data, then reload this page."
   : /Windows/.test(navigator.userAgent) ? "Open this page in Microsoft Edge, whose Natural voices sound human (they need the internet)."
   : "Install a better English voice for this system, then reload this page.";
-let voices = [], speechUnlocked = false;
+let voices = [], robot = null, speechUnlocked = false;
 const speaking = new Set();
-function loadVoices() { voices = listVoices(); if (view === "settings" && $("voice")) renderPack(); }
+function readVoices() { voices = listVoices(); robot = voices.length ? null : rankedVoices(true)[0]; }
+function loadVoices() { readVoices(); if (view === "settings" && $("voice")) renderPack(); }
 // Voices that failed, and when; those that need the internet fail together.
 const brokenVoices = new Map(), brokenKey = v => v.localService ? voiceKey(v) : "internet";
-// The chosen voice (saved by voiceURI; older pages saved the name), or the best one, of those that work.
-const voice = () => {
-  if (!voices.length && canSpeak) voices = listVoices();
+// The chosen voice (saved by voiceURI; older pages saved the name), or the best one, of those that work. A robot only
+// for what the backup voice cannot say, or while there is none.
+const voice = (robotToo = noPack) => {
+  if (!voices.length && !robot && canSpeak) readVoices();
   const works = v => !brokenVoices.has(brokenKey(v));
   return voices.find(v => voiceKey(v) === prefs.callouts.voice && works(v)) || voices.find(v => v.name === prefs.callouts.voice && works(v))
-    || voices.find(works) || (brokenVoices.size ? rankedVoices().find(works) : undefined);
+    || voices.find(works) || (brokenVoices.size ? rankedVoices().find(works) : undefined) || (robotToo && robot && works(robot) ? robot : undefined);
 };
 {
   // iPhone, iPad and desktop browsers allow audio/speech only after a user gesture.
@@ -61,7 +66,7 @@ const voice = () => {
       src.connect(ac.destination); src.start();
     } catch (e) { console.warn(e); }
     queueMicrotask(() => {
-      if (canSpeak && !speechUnlocked && !speechSynthesis.speaking && !speechSynthesis.pending) tryVoice(voice());
+      if (canSpeak && !speechUnlocked && !speechSynthesis.speaking && !speechSynthesis.pending && (voice() || !robot)) tryVoice(voice());
     });
   };
   addEventListener("click", unlock, true); addEventListener("keydown", unlock, true);
@@ -113,7 +118,7 @@ function speak(text, v = voice(), {volume = 1, startMs = startLimit(v)} = {}) {
 }
 
 // The browser's own voice says everything; the pack is the backup for one that cannot: no speech at all, or no
-// English or Swedish voice that works. A voice that failed is tried again in silence, never with a callout.
+// English or Swedish voice that works, or only a robot. A voice that failed is tried again in silence, never with a callout.
 const VOICE_RETRY_MS = 300000, TRY_MS = 3000;
 let trying = null;   // a silent try that callouts wait for
 const browserSpeaks = () => canSpeak && !!voice();
@@ -290,7 +295,8 @@ const passWords = ({named, name, speed, holeshot, lap, ms, diff, best, finished,
 // Says the job with the first voice that works, unless it is over. Another voice follows only when nothing was heard.
 async function callOut(job, over) {
   if (trying && !job.backup) await trying;
-  for (let v; !job.backup && !over() && canSpeak && (v = voice());) {
+  if (robot && !pack) await initialAudio;   // is there a backup voice? The robot waits to be told
+  for (let v; !job.backup && !over() && canSpeak && (v = voice(noPack || !!job.speed));) {   // the pack has no word for a speed
     const now = job.pick ? job.pick(v) : job; if (!now) return;
     try { return await browserCallout(now, v); }
     catch (e) {
@@ -299,7 +305,7 @@ async function callOut(job, over) {
       if (e.unsure) return;   // it may have been heard
     }
   }
-  if (over() || job.speed) return;   // the pack has no word for a speed
+  if (over() || job.speed) return;
   await initialAudio;
   if (over()) return;
   if (!pack) throw Error("No voice: this browser cannot speak, and the backup voice is not downloaded yet");

@@ -163,7 +163,7 @@ class Course:
             if second and self.follow == "gone":
                 continue
             boot, run = starts.get(t["id"], (2395, 91823))
-            row = {"id": t["id"], "name": t["name"], "use": t["id"] == use, "why": why}
+            row = {"id": t["id"], "name": t["name"], "use": t["id"] == use, "why": why, "board": self.beside.get(t["id"], {}).get("board")}
             if not why:
                 it = {"up": True, "bat_pct": 81, "battery": True, "source": "battery", "low": False, "turning_off": False, "resting": False, "charge": "none", "snr": 6.0, "loss": 0, **self.beside.get(t["id"], {})}
                 up = it["up"] and not (second and self.follow == "down")

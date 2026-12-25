@@ -101,7 +101,7 @@ const BACKUP_VOICE = "en";
 const CORE_CLIPS = ["lap", ...Array.from({length: 8}, (_, i) => `pilot_${i + 1}`),
   ...Array.from({length: 20}, (_, i) => `n_${i}`), ...Array.from({length: 8}, (_, i) => `n_${(i + 2) * 10}`)];
 const PACK_RETRY_MS = 60000;
-let pack = null, loadingPack = true, boardPending = null, packTriedAt = 0, packTried;
+let pack = null, loadingPack = true, boardPending = null, packTriedAt = 0, packTried, noPack = false;   // noPack: tried, and there is none
 const firstPack = new Promise(done => packTried = done);
 async function fetchVoice(url) {
   const r = await fetch(url, {signal: AbortSignal.timeout(30000)});
@@ -158,7 +158,7 @@ async function loadPack() {
     } catch (e) { if (!onBoard) throw e; console.warn(e); pack = onBoard; }
   } catch (e) {
     console.warn(e);
-  } finally { loadingPack = false; packTried(); renderPack(); }
+  } finally { loadingPack = false; noPack = !pack; packTried(); renderPack(); }
 }
 // Polled: load a missing pack, and give the base station the picked one when nothing else runs.
 function tendPack() {

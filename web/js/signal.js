@@ -1,11 +1,12 @@
 // ---------- signal (5.8 GHz) ----------
 const DB = 64;                       // LapRF signal units per dB
 const HIST_MS = 30000;
-const hist = Array.from({length: 8}, () => []);   // [{at, v}] per seat, performance.now() times
+const noHist = () => Array.from({length: 8}, () => []);
+let hist = noHist();   // [{at, v}] per seat, performance.now() times
 function record() {
   const L = st?.timer?.levels; if (!L) return;
   const at = performance.now();
-  L.forEach((v, i) => { const h = hist[i]; h.push({at, v}); while (h.length && at - h[0].at > HIST_MS) h.shift(); });
+  L.forEach((v, i) => { const h = hist[i]; if (!st.slots?.[i]?.on) return void (h.length = 0); h.push({at, v}); while (h.length && at - h[0].at > HIST_MS) h.shift(); });
 }
 // The level with nothing flying through: the low tenth of the last 30 s.
 function roomLevel(i, least = 20) {
@@ -57,37 +58,53 @@ function levelVerdict(i, t) {
   return {cls: "good", word: "Ready", say: ""};
 }
 const sigSeen = new Map();          // seat -> its last pass shown, to light the card on a new one
-const sigEdit = {};                  // seat -> trigger level set here, until the timer reports it
-const sigLost = {};                  // seat -> when a trigger set here was lost on the way, until it is set again
-
+let sigEdit = {};                    // seat -> trigger level set here, until the timer reports it
+let sigLost = {};                    // seat -> when a trigger set here was lost on the way, until it is set again
+let sigAt = null;                    // of several timers, the one shown when it is not the one in use
+const sigId = () => view === "signal" && sigAt !== timerId() && crew()?.some(t => t.id === sigAt) ? sigAt : null;   // whose levels these are: null for the one in use, as in Settings
 let sigDrag = null;                  // {i, lo, hi}: the trigger line being dragged, on a frozen scale
 const clampT = t => Math.max(0, Math.min(4096, Math.round(t)));
 function setTrigger(i, t, wait) {
-  sigEdit[i] = clampT(t); delete sigLost[i];
-  if (wait != null) soon(`t${i}`, wait, () => sendTrigger(i)); else notSoon(`t${i}`);
+  const of = sigId(), key = `t${of || ""}${i}`;
+  within(of, () => { sigEdit[i] = clampT(t); delete sigLost[i]; });
+  if (wait != null) soon(key, wait, () => sendTrigger(i, of)); else notSoon(key);
   tickSignal();
 }
-async function sendTrigger(i) {
+// One press of a stepper, from where the line stands now.
+function stepTrigger(i, by) { const t = within(sigId(), () => sigEdit[i] ?? slotsNow()[i]?.t); if (t != null) setTrigger(i, t + by, 700); }
+async function sendTrigger(i, of = sigId()) {
+  if (of) {
+    const o = mates.get(of), slot = o?.st?.slots[i], t = o?.edit[i]; if (!slot || t == null) return;
+    const why = t === slot.t ? "" : await tell(of, "seat", slotForm(i, {...slot, t}), s => s.slots[i].t === t);
+    if (o.edit[i] !== t || !why && sigDrag?.i === i) return;   // moved again meanwhile
+    delete o.edit[i]; if (why) { o.lost[i] = true; toast(why, {ms: 6000}); } return tickSignal();
+  }
   const slot = st?.slots?.[i], t = sigEdit[i]; if (!slot || t == null) return;
   if (t === slot.t) { delete sigEdit[i]; return tickSignal(); }
-  try { await command(`cmd=slot&seat=${i}&on=${slot.on ? 1 : 0}&mhz=${slot.mhz}&t=${t}`); }
+  try { await command(slotForm(i, {...slot, t})); }
   catch (e) { if (sigEdit[i] === t) delete sigEdit[i]; return tickSignal(); }   // command() said why; the line goes back to the timer's level, unless it was moved again meanwhile
   watch("seat", () => sigEdit[i] !== t || st.slots?.[i].t === t, good => { if (sigEdit[i] !== t || good && sigDrag?.i === i) return; delete sigEdit[i]; if (!good) sigLost[i] = true; tickSignal(); }, [i]);
 }
 function renderSignal() {
   sigSeen.clear();
-  const on = pilots();
+  const T = crew(), of = sigId();
   $("main").innerHTML = `<div class="sig">
     <div class="sig-head"><div><h1>Signal</h1><p id="sigp"></p></div>
-      <span class="sig-sum" id="sigsum"></span></div>
-    ${!st?.slots ? `<p class="empty">${noChannelsYet()}</p>` : !on.length ? `<p class="empty">${noChannels()}</p>`
+      ${T ? "" : `<span class="sig-sum" id="sigsum"></span>`}</div>
+    ${T ? `<div class="tsw" id="tsw" role="group" aria-label="Timer"></div><div id="sync"></div>` : ""}
+    ${within(of, () => sigCards(T && of !== null, T && esc(tieName(tieOf(of || timerId()), true))))}</div>`;
+  renderLink(); tickSignal();
+}
+// other: not the timer in use; name: with several timers, whose triggers these are.
+function sigCards(other, name) {
+  const on = !st?.slots ? [] : other ? seatsOn().map(i => seatPilot(i)) : pilots();
+  return !st?.slots ? `<p class="empty">${other ? "Reading its signal…" : noChannelsYet()}</p>` : !on.length ? `<p class="empty">${other ? "No channels are on." : noChannels()}</p>`
       : `<div class="sigs">${on.map(p => `<div class="sc" data-sc="${p.seat}" style="${hue(p.seat)}">
         <div class="sc-top">${chip(p.seat, p.mhz)}${given(p) && `<b>${given(p)}</b>`}<small class="mhz t">${p.mhz} MHz</small><span class="vw wait" data-k="pill">…</span></div>
         <div class="scope" data-scope="${p.seat}"><canvas></canvas><span class="tl t" data-k="tl" role="slider" aria-label="${esc(p.name)} trigger level" tabindex="0"></span></div>
         <div class="sc-facts"><p class="sc-say" data-k="say"></p><span>Passes<b class="t" data-k="peak"></b></span><span>Margin<b class="t" data-k="clear"></b></span>
-          <span class="sc-trig"><button class="btn" data-k="fix" data-fix="${p.seat}" hidden></button><span data-k="hand">${stepper(`data-tstep="${p.seat}"`, "", "trigger level, 1 dB a step")}</span></span></div>
-      </div>`).join("")}</div>`}</div>`;
-  renderLink(); tickSignal();
+          <span class="sc-trig">${name ? `<small class="whose" data-k="whose">Trigger at <b>${name}</b></small>` : ""}<button class="btn" data-k="fix" data-fix="${p.seat}" hidden></button><span data-k="hand">${stepper(`data-tstep="${p.seat}"`, "", "trigger level, 1 dB a step")}</span></span></div>
+      </div>`).join("")}</div>`;
 }
 // The scale of one scope: the trace, the room, the passes and the trigger, with room around them.
 function scopeScale(i, t) {
@@ -95,24 +112,43 @@ function scopeScale(i, t) {
   const vals = hist[i].map(x => x.v).concat([t, peakOf(i), floorOf(i)].filter(v => v != null));
   return {lo: Math.max(0, Math.min(...vals) - 3 * DB), hi: Math.min(4096, Math.max(...vals) + 3 * DB)};
 }
+// Why none of a timer's channels is ready now, [a word, its colour], or null.
+const sigOut = of => flying() || resting() ? null : receiverDown() ? ["Stopped", "bad"] : online() ? null : [of ? tieLink(tieOf(of)).word || "Connecting" : noLink(), "wait"];
+const cardVerdict = (i, t, out) => sigLost[i] ? {...verdict(i, t), cls: "bad", word: "Not saved", say: "The new trigger did not reach the timer. It still uses this one: set it again."} : out ? {cls: "wait", word: "", say: ""} : verdict(i, t);
+// A timer in a word: whether all of its channels are ready.
+function sigSum(of) {
+  const S = stateOf(of); if (!S?.slots) return [of ? tieLink(tieOf(of)).word === "Connected" ? "Reading" : tieLink(tieOf(of)).word : "", "wait"];
+  return within(of, () => {
+    const out = sigOut(of); if (resting()) return ["Resting", "wait"]; if (out) return out;
+    const all = (of ? seatsOn() : pilots().map(p => p.seat)).filter(i => st.slots[i]).map(i => cardVerdict(i, trigOf(i)).cls), good = all.filter(c => c === "good").length;
+    return !all.length ? ["", ""] : good === all.length ? [good > 1 ? `All ${good} ready` : "Ready", "good"] : [`${good} of ${all.length} ready`, all.includes("bad") ? "bad" : all.includes("check") ? "check" : ""];
+  });
+}
 function tickSignal() {
-  if (view !== "signal" || !st?.slots) return;
+  if (view !== "signal") return;
+  const of = sigId(), T = crew();
+  if (!!T !== !!$("tsw") || $("tsw") && ($("tsw").dataset.of ??= `${of}`) !== `${of}`) return renderSignal();   // another timer was added, or is in use
+  if (T) {
+    morph($("tsw"), T.map(t => { const id = t.use ? null : t.id, [say, cls] = sigSum(id); return `<button data-sigof="${t.id}" aria-pressed="${id === of}"><span>${tieCut(t)}<small>${tieRole(t)}</small></span><em class="${cls}">${say}</em></button>`; }).join(""));
+    drawSync();
+  } else if (st?.slots) { const [say, cls] = sigSum(null); $("sigsum").className = `sig-sum ${cls}`; $("sigsum").textContent = say; }
+  if (stateOf(of)?.slots) within(of, () => tickCards(of));
+}
+function tickCards(of) {
   // The canvas needs plain colours, not light-dark(): let the browser resolve them.
   const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), had = {}, color = n => had[n] ||= (probe.style.color = `var(${n})`, getComputedStyle(probe).color);
-  const tally = {good: 0, all: 0, worst: ""}; const auto = !byHand();
-  const out = flying() || resting() ? null : receiverDown() ? ["Stopped", "bad"] : online() ? null : [noLink(), "wait"];   // no channel is ready then
+  const auto = !byHand(), out = sigOut(of);
   for (const el of document.querySelectorAll("[data-sc]")) {
     const i = +el.dataset.sc, slot = st?.slots?.[i]; if (!slot) continue;
     if (sigEdit[i] === slot.t && sigDrag?.i !== i) delete sigEdit[i];   // the timer has it now
-    const t = trigOf(i), h = hist[i], room = floorOf(i), pk = peakOf(i), v = sigLost[i] ? {...verdict(i, t), cls: "bad", word: "Not saved", say: "The new trigger did not reach the timer. It still uses this one: set it again."} : out ? {cls: "wait", word: "", say: ""} : verdict(i, t), lvl = overDb(t, room);
+    const t = trigOf(i), h = hist[i], room = floorOf(i), pk = peakOf(i), v = cardVerdict(i, t, out), lvl = overDb(t, room);
     const k = n => el.querySelector(`[data-k=${n}]`);
-    tally.all++; if (v.cls === "good") tally.good++; if (v.cls === "bad" || (v.cls === "check" && tally.worst !== "bad")) tally.worst = v.cls;
     k("pill").className = `vw ${v.cls}`; k("pill").textContent = sigEdit[i] != null && sigDrag?.i !== i ? "Sending…" : v.word; el.dataset.v = v.cls;
     const last = passes.findLast(x => x.boot === boot() && x.seat === i)?.ms ?? null;   // a pass: the card lights in its colour
     if (sigSeen.has(i) && last !== sigSeen.get(i)) replay(el, "hit");
     sigSeen.set(i, last);
     setText(k("say"), v.say); setText(el.querySelector(".step span"), lvl);
-    k("hand").hidden = auto; setText(k("peak"), pk != null ? overDb(pk, room) : "–");
+    k("hand").hidden = auto; if (k("whose")) k("whose").hidden = auto; setText(k("peak"), pk != null ? overDb(pk, room) : "–");
     setText(k("clear"), t == null ? "–" : pk != null ? (pk > t ? dB(pk - t) : "Below it") : "No pass yet");
     const fix = k("fix"); fix.hidden = auto || v.fix == null || v.fix === t; if (v.fix != null) { setText(fix, `Set to ${overDb(v.fix, room)}`); fix.dataset.val = v.fix; }
     // the scope
@@ -143,17 +179,12 @@ function tickSignal() {
       g.beginPath(); g.arc(x(at), y(p.peak), 4.5, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = color("--bg"); g.stroke();
     }
   }
-  if ($("sigp")) morph($("sigp"), resting() ? `The timer rests to save power, so the levels stand still. A video transmitter turned on at the gate wakes it. <a href="#settings" data-sec="saving">Power saving</a>` : `Each pilot's video signal at the gate, in dB over its quiet level. A pass counts when it rises above the line. ${auto ? `The timer sets the line. Change that in ${toSettings("detect", "Detection")}.` : "Drag the line to set the trigger."}`);
-  const sum = $("sigsum");
-  if (sum && resting()) { sum.className = "sig-sum wait"; sum.textContent = "Resting"; }
-  else if (sum && out) { sum.className = `sig-sum ${out[1]}`; sum.textContent = out[0]; }
-  else if (sum) { sum.className = `sig-sum ${tally.all && tally.good === tally.all ? "good" : tally.worst}`;
-    sum.textContent = !tally.all ? "" : tally.good === tally.all ? (tally.all > 1 ? `All ${tally.all} ready` : "Ready") : `${tally.good} of ${tally.all} ready`; }
+  if ($("sigp")) morph($("sigp"), resting() ? `The timer rests to save power, so the levels stand still. A video transmitter turned on at the gate wakes it. <a href="#settings" data-sec="saving">Power saving</a>` : `Each pilot's video signal at the gate, in dB over its quiet level. A pass counts when it rises above the line. ${auto ? `The timer sets the line.${of ? "" : ` Change that in ${toSettings("detect", "Detection")}.`}` : "Drag the line to set the trigger."}`);
 }
 // Drag the trigger line: anywhere on the scope with a mouse, by its handle with a finger (so the page still scrolls).
 document.addEventListener("pointerdown", e => {
   const sc = e.target.closest?.("[data-scope]"); if (!sc || (e.pointerType !== "mouse" && !e.target.closest(".tl"))) return;
-  const i = +sc.dataset.scope; if (!byHand()) return;
+  const i = +sc.dataset.scope; if (!within(sigId(), byHand)) return;
   e.preventDefault();
   sigDrag = {i, lo: +sc.dataset.lo, hi: +sc.dataset.hi, sc, id: e.pointerId}; sc.setPointerCapture(e.pointerId);
   const move = ev => { const r = sc.getBoundingClientRect(), hgt = r.height;
@@ -164,7 +195,6 @@ document.addEventListener("pointerdown", e => {
 });
 document.addEventListener("keydown", e => {   // the handle as a slider: arrows move it 1 dB
   const tl = e.target.closest?.(".tl"); if (!tl || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
-  e.preventDefault(); const i = +tl.closest("[data-scope]").dataset.scope; if (!byHand()) return;
-  setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + (e.key === "ArrowUp" ? DB : -DB), 700);
+  e.preventDefault(); const i = +tl.closest("[data-scope]").dataset.scope; if (within(sigId(), byHand)) stepTrigger(i, e.key === "ArrowUp" ? DB : -DB);
 });
 

@@ -163,7 +163,7 @@ describe("its bounds", () => {
   });
   it("there are only so many", async () => {
     const fill = (f: string) => runInDurableObject(env.COUNT.getByName("all"), (_, s) => { s.storage.sql.exec(f); });
-    await fill(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${HISTORIES_MAX} - 1 - (SELECT count(*) FROM there WHERE sort = 'history')) INSERT INTO there SELECT 'x' || i, 'history', 9e15 FROM n`);
+    await fill(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${HISTORIES_MAX} - 1 - (SELECT count(*) FROM there WHERE sort = 'history')) INSERT INTO there SELECT 'x' || i, 'history', 9e15, 0 FROM n`);
     const h = await open(); expect((await post("/api/history", { v: 1 })).status).toBe(503);
     await ask(h.id, "erase", { key: h.key }); await open(); await fill(`DELETE FROM there WHERE o LIKE 'x%'`);
   });
