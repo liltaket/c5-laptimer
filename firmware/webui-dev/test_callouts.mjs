@@ -437,9 +437,9 @@ const TESTS = {
     await b.js(`callout(${lap})`); await a.tap(); await a.js(`callout(${lap})`);
     same("heard", said([...await a.heard(), ...await b.heard()]).length, 1);
   },
-  async "settings stored by another tab's older page, without heats: the race view draws them at once"() {
+  async "settings stored by a tab that has just been opened, before it has heats: the race view draws them"() {
     const t = await open("older", {path: "?mode=race"}); await until("the race", () => t.js(`!!document.querySelector("[data-spot], [data-spotadd]")`)); await t.stop();
-    await t.js(`{ const now = JSON.parse(localStorage.getItem("c5gate")); delete now.heats; delete now.heatsSet; const text = JSON.stringify(now); localStorage.setItem("c5gate", text); dispatchEvent(new StorageEvent("storage", {key: "c5gate", newValue: text})); }`);
+    await t.js(`{ const now = JSON.parse(localStorage.getItem("c5gate")); now.heats = null; now.heatsSet = false; const text = JSON.stringify(now); localStorage.setItem("c5gate", text); dispatchEvent(new StorageEvent("storage", {key: "c5gate", newValue: text})); }`);
     same("faults", t.errors, []); same("heats", await t.js("Array.isArray(prefs.heats)"), true);
   },
   async "a pass said while another tab was loading, or while the word of it is on its way, is not said there"() {
