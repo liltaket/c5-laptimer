@@ -3692,6 +3692,23 @@ static void overUsb() {
     is("POST /api/cmd name=who?", "POST", "/api/cmd", "name=who?");
     char none[] = "GET";
     CHECK(!base::UsbRequest(none).good());
+
+    // As they come: a line is done as it was sent, or not at all.
+    using base::UsbLines;
+    static UsbLines lines;
+    const auto sent = [](const std::string& text) {
+        for (char c : text) CHECK(lines.add(c) == UsbLines::Got::More);
+        return lines.add('\n');
+    };
+    CHECK(sent("GET /api/state\r") == UsbLines::Got::Line && !strcmp(lines.line(), "GET /api/state"));
+    std::string most = "POST /api/splits?timer=0000000C boot=65535&out=";
+    for (unsigned i = 0; i < course::kOut; ++i) most += (i ? ",7:" : "7:") + std::to_string(4294967295u - i);
+    CHECK(most.size() == 566 && sent(most) == UsbLines::Got::Line && most == lines.line());
+    const std::string fits = "POST /api/cmd " + std::string(UsbLines::kMost - 14, 'x');
+    CHECK(sent(fits) == UsbLines::Got::Line && fits == lines.line());
+    for (size_t over : {1, 2, 5000}) CHECK(sent(fits + std::string(over, '0')) == UsbLines::Got::TooLong);
+    CHECK(sent("passthrough") == UsbLines::Got::Line && !strcmp(lines.line(), "passthrough"));   // the next one is whole
+    CHECK(sent("") == UsbLines::Got::Line && !*lines.line());
 }
 
 // One silent, one that starts again, and the one in use gone.

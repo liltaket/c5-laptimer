@@ -20,6 +20,23 @@ struct UsbRequest {
     bool good() const { return path; }
 };
 
+// The lines that come over USB, a character at a time.
+class UsbLines {
+public:
+    // The longest request there is: /api/splits with its 40 passes, 566.
+    static constexpr size_t kMost = 639;
+    enum class Got : uint8_t { More, Line, TooLong };
+    // Line: line() has one, until the next character. TooLong: one has ended
+    // that had no room, and nothing of it may be done.
+    Got add(char c);
+    char* line() { return text_; }
+
+private:
+    char text_[kMost + 1];
+    size_t n_ = 0;
+    bool tooLong_ = false;
+};
+
 struct Gate {
     Link& link;
     Updater& updater;
