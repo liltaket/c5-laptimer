@@ -23,6 +23,19 @@ describe("the board", () => {
     expect(standing(set(), laps, null).find(r => r.pilot.k === "a")!.three).toBe(33000);
     expect(lapList(laps).map(l => l && l.n)).toEqual([7, 6, 5, null, 4, 3, null, 2, 1]);
   });
+  it("counts a lap the timer is not sure of as flown, and as nobody's best", () => {
+    const unsure = (laps: Lap[], ...which: number[]): Lap[] => laps.map((l, i) => which.includes(i) ? { ...l, unsure: true } : l);
+    const laps = [...unsure(flown("a", 0, [13000, 3000, 12500, 12000, 12600]), 1), ...unsure(flown("b", 0, [12200, 4000]), 1), ...unsure(flown("c", 0, [2000]), 0)], rows = standing(set(), laps, null), a = rows[0]!;
+    expect(rows.map(r => [r.pilot.k, r.pos, r.n, r.best, r.isFast, r.gap])).toEqual([["a", 1, 5, 12000, true, ""], ["b", 2, 2, 12200, false, "+0.20"], ["c", 0, 1, 0, false, ""]]);
+    expect([a.avg, a.three, a.prev]).toEqual([10620, 37100, 12000]);   // the average is of all laps, as on the timer's page
+    expect(rows.map(verdict)).toEqual([["+0.60", ""], ["?", ""], ["?", ""]]);
+    expect(lapList(a.laps).map(l => l && l.unsure)).toEqual([false, false, false, true, false]);
+    expect(standing(set(), laps.map(({ unsure: _, ...l }) => l), null).map(r => [r.pilot.k, r.best])).toEqual([["c", 2000], ["a", 3000], ["b", 4000]]);   // somebody kept them, or an old page or server does not tell
+  });
+  it("places a round by all laps, whichever the timer is sure of", () => {
+    const rows = standing(set({ kind: "race" }), [...flown("a", 0, [5000, 5000], "1").map(l => ({ ...l, unsure: true as const })), ...flown("b", 0, [11000], "1")], round);
+    expect(rows.map(r => [r.pilot.k, r.pos, r.n, r.best, r.isFast, r.gap])).toEqual([["a", 1, 2, 0, false, ""], ["b", 2, 1, 11000, true, "+1 lap"], ["c", 0, 0, 0, false, ""]]);
+  });
 });
 
 describe("a pack", () => {

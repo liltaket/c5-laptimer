@@ -33,6 +33,7 @@ export class Friend {
   news: News[] = []; closed: number | null = null; private got: Got = { set: null, laps: new Map(), off: 0, seen: 0, ended: null };
   get laps() { return new Map([...this.got.laps].map(([id, l]) => [id, l.ms])); }
   get who() { return new Map([...this.got.laps].map(([id, l]) => [id, l.p])); }
+  get all() { return this.got.laps; }
   get ended() { return this.got.ended; }
   get name() { return this.got.set?.pilots[0]?.name ?? ""; }
   constructor(readonly ws: WebSocket) {

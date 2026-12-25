@@ -102,6 +102,38 @@ describe("the uploader", () => {
     await vi.waitFor(() => expect(ids(f).sort()).toEqual([1, 2, 3]));
   });
 
+  /** What a friend's page has: each lap's time, and "?" where the timer is not sure of it. */
+  const seen = async (id: string) => Object.fromEntries([...(await Friend.at(id)).all].map(([k, l]) => [k.split(":")[1], `${l.ms}${l.unsure ? "?" : ""}`]));
+  const doubted = (v: View, ...which: number[]): View => ({ ...v, laps: v.laps.map((l, i) => which.includes(i) ? { ...l, unsure: true } : l) });
+
+  it("tells which laps the timer is not sure of, and when somebody has kept them", async () => {
+    const page = new Page(), id = await page.open(), f = await Friend.at(id), live = () => [...f.all.values()].map(l => !!l.unsure);
+    page.share.sync(doubted(view(page, [1, 2, 3]), 1, 2)); await page.pass(2000);
+    expect(await seen(id)).toEqual({ 1: "12001", 2: "12002?", 3: "12003?" }); await vi.waitFor(() => expect(live()).toEqual([false, true, true]));
+    expect(page.sent.flatMap(b => b.put ?? []).map(l => "unsure" in l)).toEqual([false, true, true]);
+    page.share.sync(doubted(view(page, [1, 2, 3]), 1, 2)); await page.pass(2000); expect(page.sent.flatMap(b => b.put ?? []).length).toBe(3);   // once
+    page.load(); page.time += 20_000; page.share.sync(view(page, [1, 2, 3])); await page.pass(2000);
+    expect(await seen(id)).toEqual({ 1: "12001", 2: "12002", 3: "12003" }); await vi.waitFor(() => expect(live()).toEqual([false, false, false]));
+    expect(page.sent.flatMap(b => b.put ?? []).length).toBe(5); expect(page.sent.flatMap(b => b.del ?? [])).toEqual([]);
+  });
+
+  it("a pass taken out goes away and its time joins the next lap's, in a round too; put back, all is as it was", async () => {
+    for (const r of ["", "1"]) {
+      const page = new Page(), id = await page.open(), more: Partial<View> = r ? { s: "r7.0", kind: "race", rounds: [{ k: "1", n: 1, final: false, by: "laps", laps: 5, mins: 9, heat: "", start: 1_000_000, end: null, who: ["ada"] }] } : {};
+      const at = (n: number) => 1_000_000 + n * 13_000, laps = (...l: [n: number, ms: number, unsure?: true][]) => l.map(([n, ms, unsure]) => ({ id: `7.0:${n}`, p: "ada", ms, at: at(n), r, ...(unsure ? { unsure } : {}) })), show = async (l: View["laps"]) => { page.share.sync(view(page, [], { ...more, laps: l })); await page.pass(2000); return seen(id); };
+      const all = laps([1, 13_000], [2, 13_000, true], [3, 13_000, true], [4, 13_000]), was = { 1: "13000", 2: "13000?", 3: "13000?", 4: "13000" };
+      expect(await show(all)).toEqual(was);
+      expect(await show(laps([1, 13_000], [3, 26_000], [4, 13_000]))).toEqual({ 1: "13000", 3: "26000", 4: "13000" });
+      expect(await show(all)).toEqual(was);
+    }
+  });
+
+  it("an update of the page sends no lap again", async () => {
+    const page = new Page(), id = await page.open(); page.share.sync(view(page, [1, 2])); await page.pass(2000);
+    expect(Object.values(JSON.parse(page.store.get("c5share")!).known).map(k => (k as string[])[1])).toEqual(["ada 12001 ", "ada 12002 "]);   // as a page before this one has it, whatever it knew of doubts
+    expect((await Friend.at(id)).laps.size).toBe(2);
+  });
+
   it("a lap the page has lost sight of is not one the pilot took out", async () => {
     const page = new Page(), id = await page.open(), f = await Friend.at(id), at = (n: number) => 1_000_000 + n * 13_000;
     page.share.sync(view(page, [1, 2, 3, 4, 5])); await page.pass(2000);

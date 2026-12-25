@@ -106,7 +106,7 @@ The view, times in ms on the timer's own clock:
 | `kind`, `max` | `practice` or `race`; a lap longer than `max` is none, so the running clock stops there |
 | `pilots` | `{k, name, ch, c}`: a key, the name, the channel, the colour 0–7 |
 | `rounds` | `{k, n, final, by, laps, mins, heat, start, end, who}`, empty in practice; `end` is null while it runs. The latest 100 go up. |
-| `laps` | `{id, p, ms, at, r}`: an id that never changes, the pilot's key, the lap, when it ended, the round's key |
+| `laps` | `{id, p, ms, at, r, unsure}`: an id that never changes, the pilot's key, the lap, when it ended, the round's key. `unsure`: the timer doubts a pass that the lap begins or ends with (`doubt` in `/api/state`), and nobody has kept it. Friends see a "?", and it is nobody's best. A lap that is not here any more goes away for friends too |
 | `holes` | `[[from, to], …]` where the page may lack passes: a lap that touches one is neither changed nor taken out |
 
 ### The history

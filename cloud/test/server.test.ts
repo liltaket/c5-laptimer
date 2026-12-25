@@ -62,6 +62,20 @@ describe("a live link", () => {
     expect([...(await Friend.at(l.id)).laps.keys()]).toEqual(["7.0:5"]);
   });
 
+  it("keeps that the timer is not sure of a lap, and tells friends, until it is sent without", async () => {
+    const l = await open(), f = await Friend.at(l.id), late = async () => ((await Friend.at(l.id)).news[0] as { laps: unknown[] }).laps;
+    await push(l, 1, { set: set(), put: [lap(1), lap(2, { unsure: true }), lap(3, { unsure: true, r: "1" }), lap(4, { unsure: "yes", doubt: 1 })] });
+    const has = [lap(1), lap(2, { unsure: true }), lap(3, { unsure: true, r: "1" }), lap(4)]; expect(await late()).toEqual(has);   // only what is named, and only when it is so
+    await vi.waitFor(() => expect([...f.all.values()]).toEqual(has));
+    await push(l, 2, { put: [lap(2)] }); expect(await late()).toEqual([lap(1), lap(2), ...has.slice(2)]);
+  });
+
+  it("reads the laps a server before this one stored", async () => {
+    const l = await open(); await push(l, 1, { set: set(), put: [lap(1), lap(2, { r: "1" })] });
+    const rows = await runInDurableObject(env.LINKS.getByName(l.id), (_, s) => JSON.parse(s.storage.sql.exec("SELECT laps FROM flown").one().laps as string));
+    expect(rows).toEqual([[lap(1).id, lap(1).at, lap(1).ms], [lap(2).id, lap(2).at, lap(2).ms, "1"]]);   // it stored them so: a lap without doubt is stored no other way
+  });
+
   it("keeps its viewers and answers their pings while it sleeps", async () => {
     const l = await open(), f = await Friend.at(l.id), pong = vi.fn();
     f.ws.addEventListener("message", e => { if (e.data === "pong") pong(); });

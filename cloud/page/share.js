@@ -2,7 +2,8 @@
 // Laps wait in this browser while there is no coverage, and go up later, once each, in the order they were flown.
 // No request here is waited for by anything else on the page. README.md has the contract.
 
-/** @typedef {{id: string, p: string, ms: number, at: number, r?: string}} Lap  `at`: the end of the lap on the timer's clock */
+/** @typedef {{id: string, p: string, ms: number, at: number, r?: string, unsure?: boolean}} Lap  `at`: the end of the lap on the timer's clock,
+ *   `unsure`: the timer doubts a pass that it begins or ends with, and nobody has kept it: it is nobody's best */
 /** @typedef {{s: string, boot: string|number, now: number, kind: "practice"|"race", max: number, pilots: {k: string, name: string, ch: string, c: number}[],
  *   rounds: {k: string, n: number, final: boolean, by: "laps"|"mins", laps: number, mins: number, heat: string, start: number, end: number|null, who: string[]}[], laps: Lap[],
  *   age?: number, holes?: [number, number][], track?: {k: string, name: string, place: number}|null}} View  `holes`: from when to when the page may lack passes, on the timer's clock,
@@ -179,10 +180,10 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
       for (const s of days) if (k.says[s] !== says) queue(s);
       k.says = Object.fromEntries([...days].map(s => [s, says]));
       for (const l of v.laps) {
-        const s = sOf(l), is = `${l.p} ${l.ms} ${l.r || ""}`, was = k.known[l.id]; here.add(l.id);
+        const s = sOf(l), is = `${l.p} ${l.ms} ${l.r || ""}${l.unsure ? " ?" : ""}`, was = k.known[l.id]; here.add(l.id);
         if (was && was[0] === s && (was[1] === is || !sure([s, is, l.at - l.ms, l.at]))) continue;
         if (was && (kind === "links" ? was[0] !== s || by(was) !== l.p : was[0] === s && by(was) !== l.p)) k.del.push({id: l.id, s: was[0], p: by(was)});   // it was somebody else's, or another session's
-        k.known[l.id] = [s, is, l.at - l.ms, l.at]; k.put[l.id] = {id: l.id, s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || ""}; k.del = k.del.filter((/** @type {any} */ d) => d.id !== l.id || d.s !== s || d.p !== l.p); news = true; if (kind !== "links") queue(s);
+        k.known[l.id] = [s, is, l.at - l.ms, l.at]; k.put[l.id] = {id: l.id, s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || "", ...(l.unsure ? {unsure: true} : {})}; k.del = k.del.filter((/** @type {any} */ d) => d.id !== l.id || d.s !== s || d.p !== l.p); news = true; if (kind !== "links") queue(s);
       }
       for (const id in k.known) if (!ours(k.known[id][0])) { if (kind !== "links" && !k.put[id]) delete k.known[id]; }   // years of laps are not kept here
         else if (!here.has(id) && who.has(by(k.known[id])) && sure(k.known[id])) { k.del.push({id, s: k.known[id][0], p: by(k.known[id])}); delete k.known[id]; delete k.put[id]; news = true; }

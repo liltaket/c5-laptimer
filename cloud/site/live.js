@@ -1,6 +1,6 @@
 // The friends' page: listens to a link and draws its laps. Everything it is sent is text, and is only ever set as text.
 import { el, paint } from "./dom.js";
-import { COLORS, clock, isQuiet, lapList, plus, roundName, roundSay, sec, standing, statusOf, take, verdict } from "./laps.js";
+import { COLORS, bestOf, clock, isQuiet, lapList, plus, roundName, roundSay, sec, standing, statusOf, take, verdict } from "./laps.js";
 /** @typedef {import("../worker/wire").News} News */
 /** @typedef {import("../worker/wire").Session} Session */
 /** @typedef {import("./laps.js").Row} Row */
@@ -99,10 +99,10 @@ function drawSolo(r, back) {
   const [say, cls] = verdict(r), big = $(".big");
   put(big, sec(r.last)); put($(".say"), say); $(".say").className = `say ${cls}`;
   put($(".best"), sec(r.best)); $(".best").classList.toggle("fast", r.isFast); put($(".three"), sec(r.three)); put($(".avg"), sec(r.avg)); put($(".n"), String(r.n));
-  const key = r.laps.map(l => l.id + l.ms).join(), list = $(".laps");
+  const key = r.laps.map(l => `${l.id} ${l.ms} ${l.unsure}`).join(), list = $(".laps");
   if (list.dataset.key !== key) {
     list.dataset.key = key; list.hidden = !r.n;
-    list.replaceChildren(...lapList(r.laps).map(l => l ? el("li", l.ms === r.best ? "best" : "", el("span", "", `Lap ${l.n}`), el("em", "", l.ms === r.best ? "best" : plus(l.ms - r.best)), el("b", "", sec(l.ms))) : el("li", "brk", "New run")));
+    list.replaceChildren(...lapList(r.laps).map(l => l ? el("li", l.unsure ? "unsure" : l.ms === r.best ? "best" : "", el("span", "", `Lap ${l.n}`), el("em", "", l.unsure ? "?" : l.ms === r.best ? "best" : plus(l.ms - r.best)), el("b", "", sec(l.ms))) : el("li", "brk", "New run")));
   }
   if (hits.has(p.k)) big.animate?.([{color: COLORS[p.c]}, {color: "inherit"}], {duration: 1200, easing: "ease-out"});
 }
@@ -155,7 +155,7 @@ function tick() {
     const own = laps.filter(l => l.p === k), n = own.length;
     if (round && round.by === "laps" && n >= round.laps) return null;
     const from = n ? Math.max(...own.map(l => l.at)) : round?.start ?? Infinity, ms = t - from;
-    return ms >= 0 && ms <= set.max ? {ms, best: n ? Math.min(...own.map(l => l.ms)) : 0} : null;
+    return ms >= 0 && ms <= set.max ? {ms, best: bestOf(own)} : null;
   };
   for (const [k, e] of rowEls) { const s = since(k), i = /** @type {HTMLElement} */ (e.querySelector(".pace i")); i.style.transform = `scaleX(${s?.best ? Math.min(1, s.ms / s.best).toFixed(3) : 0})`; }
   const run = main.querySelector(".run"); if (run) {
