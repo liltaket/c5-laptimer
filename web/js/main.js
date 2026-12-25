@@ -177,6 +177,7 @@ const PRESS = {   // the first of them that is there: (its value, the element, t
   calseat: v => calibrate(v, "fly"),
   test: v => hwTest(v),
   call(v, el) { if (v === "on") return flipCallouts(); prefs.callouts[v] = !prefs.callouts[v]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[v]); $("lapnote").textContent = sampleNote(); },
+  names: v => namesPress(v),
   tstep: (v, el) => stepTrigger(+v, DB * +el.dataset.d),
   sigof(v) { sigAt = v; renderSignal(); },
   sync: (v, el) => syncPress(v, el.dataset.id),
@@ -365,5 +366,5 @@ new ResizeObserver(() => { if (view === "timing" && mode === "practice") placeKn
 
 render();
 otaPoll();
-const initialAudio = Promise.all([firstPack, ...prefs.profiles.map(p => loadPilot(p).catch(voiceError))]);
+const initialAudio = Promise.all([firstPack, loadNames(), ...prefs.profiles.map(p => loadPilot(p).catch(voiceError))]);
 initialAudio.then(renderPilots);
