@@ -1,0 +1,58 @@
+/* firmware cards, the timer's (over the gate link) and the base station's: parts that keep their size in every state */
+.fwcard .pb-top b{font-size:28px;white-space:nowrap;flex:none}
+.fwcard .pb-top > span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* one line, or the card grows */
+@media (max-width:360px){.fwcard .pb-top b{font-size:20px}}   /* "Base station" and "Update available" side by side */
+.fwcard .pb-line > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fwcard .pb-line > span:last-child{flex:none;white-space:nowrap}
+.fwcard .pbar{transition:opacity .3s var(--ease)} .fwcard .pbar.off{opacity:0}
+.fwcard .pbar i{transition:width .6s var(--ease),background-color .3s}
+.upslot{display:grid}   /* the facts before an update, its steps during one: stacked, so the taller sets the height */
+.upslot > *{grid-area:1/1;transition:opacity .3s var(--ease),transform .3s var(--ease)}
+.upslot > [aria-hidden=true]{opacity:0;transform:translateY(4px);pointer-events:none}
+.upphases{list-style:none;margin:0;padding:14px 18px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-content:center;box-shadow:0 -1px 0 var(--line-2)}
+.upphases.pair{grid-template-columns:repeat(6,minmax(0,1fr))}
+.upphases.stonly{grid-template-columns:repeat(3,minmax(0,1fr))}
+.upphases li{display:flex;flex-direction:column;gap:8px;min-width:0;font-size:13px;color:var(--ink-3);transition:color .3s}
+.upphases li span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.upphases li i{position:relative;height:3px;border-radius:2px;background:var(--line);overflow:hidden}
+.upphases li i::after{content:"";position:absolute;inset:0;border-radius:2px;background:var(--ink);transform:scaleX(var(--f,0));transform-origin:left;transition:transform .6s var(--ease),background-color .3s}
+.upphases li.active{color:var(--ink);font-weight:500}
+.upphases li.done{color:var(--ink-2)} .upphases li.done i::after{--f:1;background:var(--go)}
+.upphases li.failed{color:var(--stop)} .upphases li.failed i::after{--f:1;background:var(--stop)}
+.upbtns{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-height:34px;margin-top:14px}
+#upnote{min-height:1.5em}
+.uplog{margin:6px 0 0;max-height:240px;overflow:auto;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink-2);white-space:pre-wrap}
+.upfile{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:10px;align-items:center;padding:6px 0 2px;font-size:13.5px;color:var(--ink-2)}
+.fwmanual{display:flex;gap:8px;flex-wrap:wrap;padding:6px 0 6px}
+.fwmanual:empty{display:none}
+.fwfacts{grid-template-columns:1fr}   /* what runs and what is available: rows, read top to bottom */
+.fwfacts > div{display:grid;grid-template-columns:minmax(0,11em) minmax(0,auto) minmax(0,1fr);align-items:baseline;gap:12px;padding:10px 18px}
+.fwfacts small{font-size:13.5px} .fwfacts span{text-align:right}
+.fwfacts b.new{color:var(--go)}
+.upwrap{position:relative}   /* the card clips; what is new opens over it, from its (i) */
+.upi{position:relative;flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);color:var(--ink-3);font:italic 600 12px/1 Georgia,serif;transition:color .15s,border-color .15s}
+.upi::after{content:"";position:absolute;inset:-12px}   /* room for a finger */
+.upi:hover,.upi[aria-expanded=true]{color:var(--ink);border-color:var(--ink-3)}
+/* what is new: a heading saying since what, then each version newest first, its changes as a short list */
+.uppop{right:auto;top:0;width:min(360px,calc(100vw - 32px));max-height:min(62vh,440px);overflow:auto;overscroll-behavior:contain;padding:14px 18px 6px;transition:opacity .2s var(--ease),transform .2s var(--ease)}
+.uppop[hidden]{display:block;opacity:0;transform:translateY(-4px);pointer-events:none;visibility:hidden}
+.uppop .unhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding-bottom:10px;margin-bottom:2px;box-shadow:0 1px 0 var(--line-2)}
+.uppop .unhead b{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.uppop .unhead span{font-size:12.5px;color:var(--ink-3);white-space:nowrap}
+.uppop .unver{padding:11px 0 10px} .uppop .unver + .unver{box-shadow:0 -1px 0 var(--line-2)}
+.uppop h4{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:0 0 6px;font-size:13.5px;font-weight:600}
+.uppop h4 small{font-size:12px;font-weight:400;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.uppop .unhead + .unver h4 span::after{content:"Newest";margin-left:8px;padding:1px 6px;border-radius:6px;font-size:11px;font-weight:500;color:var(--go);background:color-mix(in srgb,var(--go) 12%,transparent)}
+.uppop .unkind{margin:8px 0 4px;font-size:11.5px;font-weight:500;letter-spacing:.02em;color:var(--ink-3)}
+.uppop h4 + .unkind{margin-top:2px}
+.uppop ul{list-style:none;margin:0;padding:0;display:grid;gap:5px;font-size:13.5px;line-height:1.45;color:var(--ink-2)}
+.uppop li{position:relative;padding-left:15px}
+.uppop li::before{content:"";position:absolute;left:2px;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--ink-3)}
+.uppop .unmore{padding:2px 0 10px;font-size:12.5px;color:var(--ink-3)}
+@media (max-width:720px){ .upphases{padding:12px 14px;gap:6px} .upphases.pair{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:10px} .upphases li{font-size:11.5px}
+  .fwfacts > div{grid-template-columns:minmax(0,1fr) auto;row-gap:1px;padding:10px 16px} .fwfacts b{justify-self:end} .fwfacts span{grid-column:2}
+  /* the line under the word wraps to two lines here, and always takes both: the card keeps its height */
+  .fwcard .pb-line > span:first-child{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;min-height:2.9em;line-height:1.45}
+  #upnote{min-height:3em} }
+.sec ol.steps{display:grid;gap:4px;margin:6px 0 0;padding-left:20px;font-size:13.5px;color:var(--ink-2);line-height:1.5}
+.seg button[disabled],.sw[disabled]{opacity:.45;cursor:default}

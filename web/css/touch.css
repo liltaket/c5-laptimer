@@ -1,0 +1,36 @@
+/* touch screens (iPad, iPhone; the script sets .touch): fingers need about 44 px, iOS zooms into inputs under 16 px */
+html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+button,a,input,select,.row{touch-action:manipulation}
+.touch body{font-size:16px}
+.touch .page{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+.touch main.page{padding-bottom:env(safe-area-inset-bottom)}
+@media (min-width:721px){.touch .page{padding-left:16px} main.page{padding-top:env(safe-area-inset-top)}}   /* the menu takes the left edge */
+.touch button,.touch .row,.touch .sw{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.touch .seg button{padding:9px 16px;font-size:15px}
+.touch .seg.sm button{padding:8px 14px;font-size:14px}
+.touch .row:active{background:var(--raise)}
+.touch .step{height:44px;border-radius:10px}
+.touch .step button{width:44px;font-size:20px;color:var(--ink-2)}
+.touch .step button:active{background:var(--line-2)}
+.touch .step span{min-width:56px;font-size:16px}
+.touch .sw{width:51px;height:31px;border-radius:16px}
+.touch .sw::after{width:27px;height:27px}
+.touch .sw[aria-checked=true]::after{transform:translateX(20px)}
+.touch .cta{height:52px;font-size:16px;border-radius:12px}
+.touch .cta.ghost:active,.touch .btn:active,.touch .x:active,.touch .stat:active,.touch .tabs > :active,.touch .snavl button:active{background:var(--line-2)}
+.touch .btn{height:44px;padding:0 18px;font-size:15px;border-radius:10px}
+.touch .inp{height:44px;border-radius:10px}
+.touch .inp input,.touch .inp select{font-size:16px}
+.touch .inp em{font-size:14px}
+.touch .field{height:60px;font-size:15px}
+@media (min-width:1001px){.touch .snavl button{padding:11px 12px}}
+.touch .srow{min-height:64px}
+.touch .srow > span > b{font-size:15px}
+.touch .ch{grid-template-columns:52px 42px minmax(0,1fr) 136px}
+.touch .x{width:44px;height:44px}
+.touch input[type=range]{height:44px}
+.touch input[type=color]{width:52px;height:44px}
+@media (max-width:720px){.touch .ch{grid-template-columns:52px 40px minmax(0,1fr) 104px;gap:9px}.touch .ch .inp select{padding:0 6px}}
+.touch .tabs > *{min-height:44px}
+@media (max-width:720px){.touch .stat{height:42px;padding:0 14px}}
+@media (max-width:480px){.touch .seg button{padding:9px 13px}}

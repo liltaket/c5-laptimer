@@ -1,0 +1,28 @@
+/* signal view */
+.sig{padding:36px 0 120px}
+@media (max-width:1000px){.sig{padding-top:20px}}
+.sig-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:24px}
+.sig-head p{margin:6px 0 0;color:var(--ink-2);font-size:14px;max-width:60ch}
+.sig-sum{font-size:15px;font-weight:550;color:var(--ink-2)} .sig-sum.good{color:var(--go)} .sig-sum.check{color:var(--warn)} .sig-sum.bad{color:var(--stop)}
+.sigs{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:14px}
+.sc{border:1px solid var(--line);border-radius:16px;padding:16px 18px 14px;overflow:hidden;transition:border-color .3s;display:flex;flex-direction:column;gap:12px}
+.sc[data-v=bad]{border-color:color-mix(in srgb,var(--stop) 40%,var(--line))} .sc[data-v=check]{border-color:color-mix(in srgb,var(--warn) 40%,var(--line))}
+.sc.hit{animation:flash 1.2s ease-out}
+/* the verdict in a coloured word, as the cards in Settings say theirs */
+.vw{margin-left:auto;font-size:14px;font-weight:600;white-space:nowrap;color:var(--ink-3)}
+.vw.good{color:var(--go)} .vw.check{color:var(--warn)} .vw.bad{color:var(--stop)}
+.sc-top{display:flex;align-items:center;gap:10px;min-width:0;height:24px}
+.sc-top b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-top .vw{flex:none} .sc-top .mhz{flex:none;white-space:nowrap;color:var(--ink-3);font-size:13px}
+/* the signal over the last 30 s: the room level a grey floor, the trigger a line to drag, passes as dots */
+.scope{position:relative;height:150px;margin:0 -4px;cursor:ns-resize;user-select:none;-webkit-user-select:none}
+.scope canvas{display:block;width:100%;height:100%}
+.tl{position:absolute;left:4px;transform:translateY(-50%);height:24px;padding:0 9px;border-radius:12px;display:inline-flex;align-items:center;gap:6px;background:var(--ink);color:var(--bg);font-size:12.5px;font-weight:600;touch-action:none;cursor:ns-resize;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.tl::before{content:"";width:8px;height:6px;background:linear-gradient(currentColor 0 0) top/100% 1.5px no-repeat,linear-gradient(currentColor 0 0) bottom/100% 1.5px no-repeat;opacity:.7}
+.tl::after{content:"";position:absolute;inset:-10px -6px}   /* a finger-sized grip */
+.scope.edit .tl{background:var(--fast)}
+.scope.auto,.scope.auto .tl{cursor:default} .scope.auto .tl::before{display:none}
+.sc-facts{display:flex;align-items:center;gap:8px 24px;min-height:40px;font-size:12.5px;color:var(--ink-3)}
+.sc-facts > span b{display:block;font-size:15px;font-weight:500;color:var(--ink);margin-top:1px}
+.sc-facts .sc-trig{margin-left:auto;flex:none;display:flex;align-items:center;gap:8px} .sc-say{margin:0;font-size:13.5px;line-height:1.4;color:var(--ink-2)} .sc-say:empty,.sc-say:not(:empty) ~ span:not(.sc-trig){display:none}
+@media (max-width:720px){.sigs{grid-template-columns:minmax(0,1fr)} .scope{height:130px} .sc-facts{flex-wrap:wrap} .sc-say{flex:1 0 100%} .sc-facts:has(.sc-say:not(:empty)) .sc-trig{width:100%;justify-content:space-between}}

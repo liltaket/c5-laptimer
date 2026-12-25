@@ -1,0 +1,82 @@
+// ---------- a drone's channel, found by its signal ----------
+// Held near the timer, a drone is the strongest signal there. For one the timer has not told of by itself: too weak, or
+// beside a stronger one. The timer only proposes; it cannot tell channels a few MHz apart from each other.
+let hunt = null;   // {n: the search before this one}
+function findSay() {
+  if (hunt) return huntBox();
+  const offer = offerSay(); if (offer) return offer;
+  return `${noSeat.length ? `<b>${andList(noSeat.map(label))}</b> ${noSeat.length > 1 ? "have" : "has"} no room: the timer hears 8 at a time. ` : ""}${st.find && !racing() && !resting() ? `<button class="lnk" data-hunt="start" ${online() ? "" : "disabled"}>${practiceSeats().length ? "Not here? Find my channel" : "Find my channel"}</button>` : ""}`;
+}
+function huntBox() {
+  const F = st.find, state = F?.n !== hunt.n ? F?.state : "searching", use = (mhz, dark) => `<button class="btn ${dark ? "dark" : ""}" data-hunt="${mhz}" ${racing() ? "disabled" : ""}>Use ${label(mhz)}</button>`;
+  const say = (head, text, btns, end = "Cancel") => `<div id="huntbox"><b role="status">${head}</b><p>${text}</p><div class="btns">${btns}<button class="btn" data-hunt="end">${end}</button></div></div>`;
+  if (state === "found") {
+    const s = F.signals[0], i = slotsNow().findIndex((x, i) => x.on && prefs.seated[i] && sameAir(s, x.mhz)), mhz = i >= 0 ? slotsNow()[i].mhz : s.mhz, like = [s.mhz, ...s.also].filter(x => x !== mhz);
+    const alike = like.length ? ` ${like.map(label).join(", ")} look${like.length > 1 ? "" : "s"} the same to the timer.` : "";
+    return i >= 0 ? say(`Found ${label(mhz)}`, `${esc(nameOf(prefs.seated[i]))} has that channel already.${alike}`, like.map(x => use(x)).join(""), "Done")
+      : say(`Found ${label(mhz)}, ${mhz} MHz`, alike.trim(), use(mhz, true) + like.map(x => use(x)).join(""));
+  }
+  if (state === "close") return say("Two drones heard", "Hold yours closer to the timer, or turn the other one's video off.", F.signals.map(s => use(s.mhz)).join(""));
+  if (state === "searching") return say("Looking for your drone…", `Turn its video on and hold it close to the timer, the other drones off or far away.${F?.left ? ` <span class="t">${F.left} s</span>` : ""}`, "");
+  return say("No drone found", "Is its video on? Hold it closer to the timer.", `<button class="btn dark" data-hunt="start" ${racing() ? "disabled" : ""}>Try again</button>`, "Close");
+}
+async function startHunt() {
+  const h = hunt = {n: st.find.n}, lost = () => { if (hunt === h) { hunt = null; tickPractice(); } }; tickPractice();
+  try { await command("cmd=find&on=1"); } catch (e) { return lost(); }   // command() said why
+  watch("find", () => hunt !== h || st.find?.n !== h.n, good => { if (!good) lost(); });
+}
+function endHunt() { hunt = null; command("cmd=find&on=0").catch(() => {}); tickPractice(); }
+// The channel goes on, on a seat nobody has, and the choice of who flies there opens.
+async function takeFound(mhz) {
+  endHunt(); const slots = slotsNow(), at = slots.findIndex(s => s.mhz === mhz), i = at >= 0 ? at : slots.map((_, i) => i).filter(i => !prefs.seated[i] && !(slots[i].on && heardNow(i))).pop();
+  if (i == null) return toast("All eight channels are taken: someone has to leave first");
+  if (await sendSeats(() => [{i, on: true, mhz}]) && !prefs.seated[i] && view === "timing" && mode === "practice") openPick({seat: i});
+}
+function renderChannels() {
+  const box = $("chbox");
+  if (!draft) return morph(box, `<p class="empty">${noChannelsYet()}</p>`);
+  // The trigger is Detection's: a channel is changed here when it is turned on or off, or moves.
+  const dirty = draft.map((d, i) => seatEdited(i)), any = unsent() && !chSending ? "" : "disabled";
+  const same = [...new Set(draft.filter((d, i) => seatClash(i)).map(d => label(d.mhz)))];
+  // The first band that has the frequency is the one shown (5880 MHz is R7 and F8).
+  const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x}</option>`).join("")}</optgroup>`).join("")
+    + (label(mhz) === `${mhz}` && mhz ? `<option value="${mhz}" selected>${mhz} MHz</option>` : "");
+  morph(box, `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8<span class="long"> channels</span> on</b>
+    <div class="btns"><button class="btn" data-act="discard" ${any}>Discard</button><button class="btn dark ${chSending ? "busy" : ""}" data-act="savech" ${same.length ? "disabled" : any}>${chSending ? "Sending…" : "Send to timer"}</button></div></div>
+    <div>${chSending ? "" : lostLine("seat")}
+    ${same.length ? `<p class="clashnote" role="alert">${same.join(" and ")} ${same.length > 1 ? "are" : "is"} on more than once. The timer cannot tell those pilots apart: move one of them.</p>` : ""}</div>
+    <div class="ch colh" aria-hidden="true"><span></span><span></span><span></span><span>Channel, MHz</span></div>
+    ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${seatClash(i) ? "clash" : dirty[i] ? "dirty" : ""}">
+      ${sw(d.on, `data-chon="${i}"`, `Channel ${i + 1} on`)}
+      ${chip(i, d.mhz)}
+      <span class="ch-who">${esc(nameOf(prefs.seated[i]))}</span>
+      <span class="inp band"><select data-mhz="${i}" aria-label="Video channel ${i + 1}">${opts(d.mhz)}</select></span></div>`).join("")}</div>`);
+  draft.forEach((d, i) => { box.querySelector(`[data-mhz="${i}"]`).value = d.mhz; });
+}
+async function clipAction(el) {
+  const id = pilotOpen, row = el.closest("[data-more]"), p = profile(id);
+  switch (el.dataset.clip) {
+    case "pick": row.querySelector("input[type=file]").click(); break;
+    case "play": {
+      const buf = clips.get(id).buffer;
+      await audio().resume();
+      await playAudio([[buf, 0, buf.duration, 0]]);
+      break;
+    }
+    case "clear": await changeClip(id, null); break;
+    case "remove":
+      if (!confirm(`Delete ${p.name}${clips.has(id) ? " and their clip" : ""}? Laps already flown keep the name.`)) return;
+      if (gog?.pilots?.includes(id)) setGog({pilot: id, forget: 1});
+      dropPerson(id);
+  }
+}
+function renderPack() {
+  const el = $("packStatus"); if (!el) return;
+  el.textContent = loadingPack ? "Loading…" : pack ?
+    `${pack.meta.name || "Voice pack"} · ${pack.size} KB${pack.meta.credit ? ` · ${pack.meta.credit}` : ""}` :
+    "Not downloaded yet: it needs internet once";
+  $("testBackup").disabled = !pack;
+  $("browserVoice").hidden = !canSpeak; if (!canSpeak) $("callmore").open = true;
+  $("packControls").hidden = browserSpeaks(); $("callmore").classList.toggle("xp", browserSpeaks());   // where the browser cannot speak it is the voice
+  renderVoices();
+}
