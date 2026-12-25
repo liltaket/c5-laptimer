@@ -395,7 +395,7 @@ void Core::take(const Setup (&next)[kSeats], uint64_t nowUs) {
         // Only this seat: the others may be in the middle of a pass.
         if (tuned || old.gain != to.gain || (old.threshold != to.threshold && finder_ && finder_->usesThreshold())) {
             PassFinder::Pass pass;
-            if (finder_ && finder_->last(i, &pass)) reportPass((uint8_t)i, pass.peakUs, pass.peak);
+            while (finder_ && finder_->last(i, &pass)) reportPass((uint8_t)i, pass.peakUs, pass.peak);
             seats_[i].settleStartUs = nowUs;
             if (finder_) finder_->stop(i, true);
         }
@@ -574,7 +574,7 @@ bool Core::sendPassing(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
         !out.add64(2, protocolTimeUs(peakMonoUs)) ||
         !out.add32(0x20, decoderId_) ||
         !out.add32(0x21, sequence_) ||
-        !out.add16(0x22, peak) ||
+        !out.add16(0x22, levelOf(peak)) ||
         !out.add16(0x23, 0)) return false;
     return sendFrame(kTypePassing, out.bytes, out.size);
 }

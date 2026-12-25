@@ -175,7 +175,9 @@ static void heldBack() {
     s.hold(2);
     s.pass(0, 1000);
     s.pass(0, 11000);
-    CHECK(s.step(120000, 0, false) == racelogic::kEnded && s.round(0).endMs == 120000);   // the format's limit
+    // The format's limit, and the time that a pass from before it can take to come.
+    CHECK(s.step(120000 + racelogic::kHeldMs - 1, 0, false) == racelogic::kNone);
+    CHECK(s.step(120000 + racelogic::kHeldMs, 0, false) == racelogic::kEnded && s.round(0).endMs == 120000);
 }
 
 // Auto-start stages the next round after the pause, with a delay in the

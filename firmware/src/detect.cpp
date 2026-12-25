@@ -103,6 +103,7 @@ void Detector::clear(Seat& s) {
     s.crossing = s.armed = s.waits = false;
     s.finder.stop();
     s.found = s.offLaps = 0;
+    s.judge = PassJudge();
 }
 
 bool Detector::setShared(const Settings& s) {
@@ -193,7 +194,10 @@ bool Detector::apply(const Change& c, uint64_t nowUs) {
 void Detector::tick(uint64_t nowUs, bool maySave, bool liveTime) {
     if (liveTime && !liveTime_) liveTimeUs_ = nowUs;
     liveTime_ = liveTime;
-    round_ = liveTime || !maySave;
+    const bool round = liveTime || !maySave;
+    if (round && !round_)
+        for (auto& s : seats_) s.judge.round();
+    round_ = round;
     for (auto& s : seats_)
         if (s.cal == Cal::Fly && nowUs > s.calStartUs + kFlyCalUs) s.cal = Cal::Failed;
     // A failed save stays due and is tried again kSaveRetryUs later.
@@ -271,7 +275,7 @@ uint8_t Detector::holding(uint64_t sinceUs, uint64_t nowUs) const {
     uint8_t seats = 0;
     for (unsigned i = 0; i < kSeats; ++i) {
         const Seat& s = seats_[i];
-        if (common_.mode == Mode::Manual ? waiting(s, nowUs) && s.waitUs >= sinceUs : s.finder.held(sinceUs, nowUs) != 0)
+        if (common_.mode == Mode::Manual ? (waiting(s, nowUs) && s.waitUs >= sinceUs) || s.judge.holds(sinceUs) : s.finder.held(sinceUs, nowUs) != 0)
             seats |= (uint8_t)(1u << i);
     }
     return seats;
@@ -310,13 +314,19 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
             s.waitTop = out->peak;
             s.waitFromUs = s.crossUs;
             s.waitForUs = tUs - s.crossUs;
+            s.waitFresh = s.fresh;
         }
     }
     AutoFinder::Hump hump;
     s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
     AutoFinder::Pass seen;
     if (s.finder.next(&seen)) agree(s, seen);
-    return timed(s, tUs, out);
+    if (timed(s, tUs, out)) s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut()}, (int)threshold);
+    PassJudge::Pass told;
+    if (!s.judge.next(tUs, s.crossing || s.waits, &told) || fromBefore(told.us)) return false;
+    out->peakUs = told.us;
+    out->peak = told.doubt ? told.top | laprf::kDoubt : told.top;
+    return true;
 }
 
 // Manual's pass that waits, once its whole top has been heard.
@@ -352,14 +362,23 @@ void Detector::handOver(Seat& s, laprf::PassFinder::Pass* out) {
 }
 
 bool Detector::last(unsigned seat, laprf::PassFinder::Pass* out) {
-    if (seat >= kSeats || common_.mode != Mode::Manual || !waiting(seats_[seat], seats_[seat].lastUs)) return false;
-    handOver(seats_[seat], out);
+    if (seat >= kSeats || common_.mode != Mode::Manual) return false;
+    Seat& s = seats_[seat];
+    if (waiting(s, s.lastUs)) {
+        handOver(s, out);
+        s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut()}, (int)s.threshold);
+    }
+    PassJudge::Pass told;
+    if (!s.judge.last(&told)) return false;
+    out->peakUs = told.us;
+    out->peak = told.doubt ? told.top | laprf::kDoubt : told.top;
     return true;
 }
 
 bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {
     // Whole numbers are over a level when they are over its whole part.
     const int start = (int)s.threshold, end = (int)exitFor(s.threshold);
+    s.judge.hears(wire > end, tUs);
     if (s.crossing) {
         if (wire > s.top) {
             s.top = wire;
@@ -380,6 +399,7 @@ bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
         if (s.armed) {
             s.crossing = true;
             s.crossUs = tUs;
+            s.fresh = s.judge.arrived();
             s.top = wire;
             s.topFirstUs = s.topLastUs = tUs;
         }
@@ -409,7 +429,7 @@ bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
     }
     AutoFinder::Pass p;
     if (!s.finder.next(&p)) return false;
-    if (p.held && liveTime_ && p.us + kBeforeRaceUs < liveTimeUs_) return false;
+    if (p.held && fromBefore(p.us)) return false;
     out->peakUs = p.us;
     out->peak = (uint16_t)p.top;
     return true;
@@ -441,6 +461,8 @@ SeatState Detector::stateOf(const Seat& s) const {
 
 void Detector::stop(unsigned seat, bool armed) {
     if (seat >= kSeats) return;
+    // What is left of the pass broken off comes from as far away as it did.
+    if (seats_[seat].crossing && seats_[seat].fresh) seats_[seat].judge.brokenOff();
     seats_[seat].crossing = false;
     seats_[seat].armed = armed;
     seats_[seat].finder.stop();

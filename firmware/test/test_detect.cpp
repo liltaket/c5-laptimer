@@ -7,12 +7,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <vector>
 
 #include "detect.h"
 #include "laprf_usb.h"
+#include "race_logic.h"
 #include "scan_core.h"
 #include "threshold_finder.h"
 
@@ -915,7 +917,8 @@ void longPass() {
 // ---- the other modes ----
 
 // Manual finds the passes of the plain threshold this timer had before
-// (threshold_finder.h), but for more of them while it waits for the top.
+// (threshold_finder.h), but for more of them while it waits for the top, and
+// those with a stronger one near them.
 void manualIsPlain() {
     Random random;
     detect::Detector d;
@@ -924,8 +927,7 @@ void manualIsPlain() {
     ThresholdFinder plain;
     CHECK(detect::kDefaultDrop == ThresholdFinder::kDrop);
     double level = 500;
-    int passes = 0, differ = 0;
-    std::vector<uint64_t> since;   // the plain ones since the last
+    std::vector<laprf::PassFinder::Pass> found, all;
     for (uint64_t us = 0; us < 600000000; us += 1000) {
         level += 60 * random.gauss() + (random.uniform() < 0.002 ? 1500 * (random.uniform() - 0.5) : 0);
         level = fmax(0, fmin(4092, level));
@@ -937,15 +939,24 @@ void manualIsPlain() {
         const float threshold = 1500 + 500 * (us / 60000000 % 3);
         const uint16_t wire = (uint16_t)((int)level & ~3);
         laprf::PassFinder::Pass a = {}, b = {};
-        if (plain.sample(0, wire, us, threshold, &b)) since.push_back(b.peakUs);
+        if (plain.sample(0, wire, us, threshold, &b)) all.push_back(b);
         if (d.sample(0, wire, us, threshold, &a)) {
-            ++passes;
-            differ += since.empty() || fabs((double)a.peakUs - (double)since[0]) >= detect::kWaitUs || a.peakUs > us;
-            since.clear();
+            found.push_back(a);
+            CHECK(a.peakUs <= us);
         }
-        differ += !since.empty() && us - since[0] >= detect::kWaitUs;
     }
-    CHECK(passes > 400 && differ == 0);
+    const auto near = [](const laprf::PassFinder::Pass& a, const laprf::PassFinder::Pass& b, uint64_t us) {
+        return (a.peakUs > b.peakUs ? a.peakUs - b.peakUs : b.peakUs - a.peakUs) < us;
+    };
+    int others = 0, lost = 0;
+    for (const auto& f : found) others += std::none_of(all.begin(), all.end(), [&](const auto& p) { return near(p, f, detect::kWaitUs); });
+    for (const auto& p : all) {
+        if (p.peakUs > 590000000) break;
+        lost += std::none_of(found.begin(), found.end(), [&](const auto& f) {
+            return near(p, f, detect::kWaitUs) || (f.peak >= p.peak && near(p, f, detect::PassJudge::kHoldUs + detect::kWaitUs));
+        });
+    }
+    CHECK(found.size() > 250 && !others && !lost);
     CHECK(d.setDrop(400));
     CHECK(d.view(0).enter == d.view(0).exit + 400 && d.view(0).atThreshold);
 }
@@ -996,7 +1007,7 @@ void manualWaits() {
         detect::Detector e;
         e.begin();
         int passes = 0;
-        for (uint64_t us = 0; us < 9000000; us += 1000) {
+        for (uint64_t us = 0; us < 12000000; us += 1000) {
             if (us == 5130000) e.stop(0, true);
             if (off && us >= 5130000 && us < 8500000) continue;
             passes += e.sample(0, (uint16_t)wireOf(us < 5130000 ? t.at(us / 1e6) : -3), us, (float)wireOf(12), &p);
@@ -1430,7 +1441,7 @@ void hardlyFalls() {
         const uint64_t first = run.us;
         run(2800, c.low, 300), run(c.low, c.low, 1700 - c.ms), run(c.low, c.top, c.ms);
         const uint64_t second = run.us;
-        run(c.top, c.low, c.ms), run(c.low, c.low, 3000);
+        run(c.top, c.low, c.ms), run(c.low, c.low, 5000);
         CHECK(got.size() == 2);
         if (got.size() != 2) continue;
         CHECK(llabs((long long)(got[0].peakUs - first)) < 30000);
@@ -1439,13 +1450,263 @@ void hardlyFalls() {
     }
 }
 
+// A pass every ten seconds, top high, and one that only just gets over the
+// threshold before each, on the drone's way to the gate: it is no pass, and the
+// real one is not kept waiting. But a weak one alone is a pass, with its time.
+void weakOneWaits() {
+    const auto pass = [](Ramp& run, double top) {   // half a second, from the noise and back
+        run(1000, top, 250);
+        const uint64_t us = run.us;
+        run(top, 1000, 250);
+        return us;
+    };
+    const auto at = [](const laprf::PassFinder::Pass& p, uint64_t us) { return llabs((long long)(p.peakUs - us)) < 20000; };
+    for (double beforeMs : {1100.0, 2500.0, 3500.0}) {
+        Ramp run;
+        for (int lap = 0; lap < 8; ++lap) {
+            run(1000, 1000, 9000 - beforeMs);
+            pass(run, lap == 5 ? 2550 : 2400);
+            run(1000, 1000, beforeMs - 500);
+            const uint64_t us = pass(run, 3000);
+            run(1000, 1000, 500);
+            CHECK(run.got.size() == (size_t)lap + 1 && at(run.got.back(), us) && run.got.back().peak > 2950);
+        }
+    }
+
+    Ramp run;
+    laprf::PassFinder::Pass p;
+    run(1000, 1000, 1000);
+    for (int lap = 0; lap < 3; ++lap) pass(run, 3000), run(1000, 1000, 9500);
+    CHECK(run.got.size() == 3 && !run.d.holding(0, run.us));
+    uint64_t us = pass(run, 2600);
+    run(1000, 1000, 3000);
+    CHECK(run.got.size() == 3 && run.d.holding(us - 100000, run.us) == 1 && !run.d.holding(us + 100000, run.us));
+    run(1000, 1000, 1500);
+    CHECK(run.got.size() == 4 && at(run.got[3], us) && !run.d.holding(0, run.us));
+    // Another as weak a lap later: the drone is weaker now. The next is told at once.
+    run(1000, 1000, 5000);
+    pass(run, 2600);
+    run(1000, 1000, 9500);
+    us = pass(run, 2600);
+    run(1000, 1000, 500);
+    CHECK(run.got.size() == 6 && at(run.got[5], us));
+    // Its seat is changed while it waits, and while one before it does.
+    run(1000, 1000, 9000);
+    us = pass(run, 2310);
+    CHECK(run.d.holding(0, run.us) == 1 && run.d.last(0, &p) && at(p, us) && !run.d.last(0, &p) && !run.d.holding(0, run.us));
+    // On another channel there is no usual one yet.
+    run.d.retuned(0);
+    run(1000, 1000, 2000);
+    us = pass(run, 2600);
+    run(1000, 1000, 500);
+    CHECK(run.got.size() == 7 && at(run.got[6], us));
+    // LiveTime's race starts while a weak one from before it waits.
+    run(1000, 1000, 9000);
+    pass(run, 2310);
+    run(1000, 1000, 2500);
+    run.d.tick(run.us, false, true);
+    run(1000, 1000, 5000);
+    CHECK(run.got.size() == 7 && !run.d.holding(0, run.us));
+
+    // Round a small room, every third lap weak and a lap apart: each is one.
+    Ramp room;
+    room(1000, 1000, 1000);
+    for (int lap = 0; lap < 20; ++lap) pass(room, lap % 3 == 2 ? 2650 : 3000), room(1000, 1000, 1500);
+    room(1000, 1000, 5000);
+    CHECK(room.got.size() == 20);
+}
+
+// A drone that stays by the gate, its signal over the threshold again and again.
+// One pass is told for the stay, and one when it leaves through the gate. A lap
+// much shorter than the pilot's others is told, but as doubtful.
+void oneStay() {
+    const auto pass = [](Ramp& run, double top) {
+        run(1000, top, 250);
+        run(top, 1000, 250);
+    };
+    const auto doubted = [](const Ramp& run, size_t from) {
+        int n = 0;
+        for (size_t i = from; i < run.got.size(); ++i) n += run.got[i].peak & laprf::kDoubt;
+        return n;
+    };
+    const auto laps = [&](Ramp& run) {   // four, the signal gone between them
+        run(1000, 1000, 1000);
+        for (int lap = 0; lap < 4; ++lap) pass(run, 3000), run(1000, 1000, 9500);
+        CHECK(run.got.size() == 4 && !doubted(run, 0));
+    };
+    const auto stay = [](Ramp& run, double top, int times) {   // from where the drone came in to there
+        for (int i = 0; i < times; ++i) run(top, 1800, 300), run(1800, top, 300);
+    };
+    for (double top : {2500.0, 2700.0, 2950.0}) {
+        // It lands beside the gate, lies there for a minute and is switched off.
+        Ramp lands;
+        laps(lands);
+        lands(1000, top, 500);
+        stay(lands, top, 100);
+        lands(top, 1000, 50);
+        lands(1000, 1000, 10000);
+        CHECK(lands.got.size() == 5 || (top > 2900 && lands.got.size() == 6));   // it could have left through the gate
+        // Or takes off through it, and flies on.
+        Ramp on;
+        laps(on);
+        on(1000, top, 500);
+        stay(on, top, 100);
+        on(top, 1800, 300);
+        on(1800, 3000, 300);
+        const uint64_t us = on.us;
+        on(3000, 1000, 250);
+        on(1000, 1000, 9500);
+        CHECK(on.got.size() == 6 && llabs((long long)(on.got[5].peakUs - us)) < 20000);
+        CHECK(!doubted(on, 5) || top > 2900);   // hardly stronger than what came before it
+        for (int lap = 0; lap < 3; ++lap) pass(on, 3000), on(1000, 1000, 9500);
+        CHECK(on.got.size() == 9 && !doubted(on, 6));
+    }
+
+    // Round a small room the signal is never gone, and each is a lap.
+    for (double lapMs : {1500.0, 3000.0, 6000.0}) {
+        Ramp room;
+        room(1000, 1900, 1000);
+        for (int lap = 0; lap < 20; ++lap) room(1900, 3000, 250), room(3000, 1900, 250), room(1900, 2050, lapMs - 500), room(2050, 1900, 1);
+        CHECK(room.got.size() == 20 && !doubted(room, 0));
+    }
+
+    // Laps of 10 s and then a short way round: all are told, the first of them doubtful.
+    for (double lapMs : {3000.0, 5000.0, 7000.0}) {
+        Ramp run;
+        laps(run);
+        for (int lap = 0; lap < 10; ++lap) pass(run, 3000), run(1000, 1000, lapMs - 500);
+        CHECK(run.got.size() == 14 && doubted(run, 4) <= 4 && !doubted(run, 11));
+        CHECK(!(run.got[4].peak & laprf::kDoubt) && (run.got[5].peak & laprf::kDoubt) == (lapMs < 6000));
+    }
+    // The threshold is moved while a drone comes in: the rest of its pass is no stay.
+    Ramp moved;
+    laps(moved);
+    moved(1000, 2500, 200);
+    moved.d.stop(0, true);
+    moved(2500, 2600, 50);
+    moved(2600, 1000, 250);
+    moved(1000, 1000, 9500);
+    CHECK(moved.got.size() == 5);
+    // One lap says nothing of what is usual, two do.
+    for (int known : {1, 2}) {
+        Ramp run;
+        run(1000, 1000, 1000);
+        for (int lap = 0; lap <= known; ++lap) pass(run, 3000), run(1000, 1000, lap < known ? 9500 : 2500);
+        pass(run, 3000);
+        run(1000, 1000, 2500);
+        CHECK((int)run.got.size() == known + 2 && doubted(run, 0) == (known == 2) && doubted(run, known + 1) == (known == 2));
+    }
+    // A race: what was flown before it says nothing of its laps.
+    Ramp race;
+    laps(race);
+    race.d.tick(race.us, false, true);
+    for (int lap = 0; lap < 10; ++lap) pass(race, 3000), race(1000, 1000, 3500);
+    CHECK(race.got.size() == 14 && !doubted(race, 4));
+}
+
+struct Flown { double s, top; };
+// Two seats in a round that starts at 0, as timing.cpp and race.cpp have it: what
+// each passed, when the round was over, and the time it ended at.
+struct InRound {
+    racelogic::Session session;
+    std::vector<laprf::PassFinder::Pass> told[2];
+    double worstWait = 0, overS = 0, endS = 0;
+    InRound(const std::vector<Flown> (&flown)[2], const racelogic::Format& f, double seconds) {
+        detect::Detector d;
+        d.begin();
+        CHECK(session.setFormat(f) && session.start(10000, 0));
+        for (uint64_t ms = 9000; ms < 10000 + seconds * 1000 && !overS; ++ms) {
+            for (unsigned seat = 0; seat < 2; ++seat) {
+                double level = 1000;
+                for (const Flown& p : flown[seat]) level = fmax(level, p.top - (p.top - 1000) * fabs(ms / 1e3 - 10 - p.s) / 0.25);
+                laprf::PassFinder::Pass p;
+                if (!d.sample(seat, (uint16_t)level, ms * 1000, 2300, &p)) continue;
+                told[seat].push_back(p);
+                worstWait = fmax(worstWait, ms / 1e3 - p.peakUs / 1e6);
+                if (session.pass(seat, (uint32_t)(p.peakUs / 1000)) == racelogic::kEnded) overS = ms / 1e3 - 10;
+            }
+            if (ms % 10 == 0 && session.hold(d.holding(10000000, ms * 1000)) == racelogic::kEnded) overS = ms / 1e3 - 10;
+            if (ms % 100 == 0 && session.step((uint32_t)ms, 0, false) == racelogic::kEnded) overS = ms / 1e3 - 10;
+        }
+        if (overS) endS = session.round(0).endMs / 1e3 - 10;
+    }
+    bool ended(double at, double by) const { return overS && fabs(endS - at) < 0.03 && overS <= by; }
+};
+
+// A weak pass that waits is the last lap of a round, or its first: it counts, at
+// its own time, and the round ends, also when a seat never stops being near.
+void weakOneInARound() {
+    racelogic::Format laps, timed;
+    timed.endBy = racelogic::EndBy::Time, timed.mins = 1;
+    const auto times = [](const InRound& r, unsigned seat, const std::vector<double>& s) {
+        bool same = r.told[seat].size() == s.size();
+        for (size_t i = 0; same && i < s.size(); ++i) same = fabs(r.told[seat][i].peakUs / 1e6 - 10 - s[i]) < 0.03;
+        return same;
+    };
+    // The first past the line is weak, and is told after the second: its time is the earlier.
+    {
+        const std::vector<Flown> two[2] = {{{5, 3000}, {15, 3000}, {25, 3000}, {35, 2500}}, {{6, 3000}, {16, 3000}, {26, 3000}, {35.4, 3000}}};
+        const InRound r(two, laps, 100);
+        CHECK(r.session.laps(0) == 3 && r.session.laps(1) == 3 && times(r, 0, {5, 15, 25, 35}) && times(r, 1, {6, 16, 26, 35.4}));
+        CHECK(r.ended(35.4, 39.1));
+    }
+    // The last one is.
+    {
+        const std::vector<Flown> two[2] = {{{5, 3000}, {15, 3000}, {25, 3000}, {35.6, 2500}}, {{6, 3000}, {16, 3000}, {26, 3000}, {35.4, 3000}}};
+        const InRound r(two, laps, 100);
+        CHECK(r.session.laps(0) == 3 && r.session.laps(1) == 3 && r.ended(35.6, 39.7));
+    }
+    // The start: a weak one before the first real pass is none, and one alone is.
+    {
+        const std::vector<Flown> two[2] = {{{2.5, 2400}, {5, 3000}, {15, 3000}, {25, 3000}, {35, 3000}}, {{6, 2400}, {16, 2400}, {26, 2400}, {36, 2400}}};
+        const InRound r(two, laps, 100);
+        CHECK(r.session.laps(0) == 3 && r.session.laps(1) == 3 && times(r, 0, {5, 15, 25, 35}) && times(r, 1, {6, 16, 26, 36}));
+        CHECK(r.ended(36, 40.1));
+    }
+    // One of them stays by the gate and never stops being heard: the round still ends.
+    {
+        std::vector<Flown> two[2] = {{{5, 3000}, {15, 3000}, {25, 3000}, {35, 3000}}, {{6, 3000}, {16, 3000}}};
+        for (double s = 22; s < 150; s += 0.35) two[1].push_back({s, 2500});
+        const InRound r(two, laps, 140);
+        CHECK(r.session.laps(0) == 3 && r.overS && r.overS < 72.2 && r.told[1].size() <= 8);
+    }
+    // By time, just after it, and just before the last moment for a last lap; one after that is no lap.
+    for (double at : {61.0, 89.0, 91.0}) {
+        std::vector<Flown> two[2];
+        for (double s = 5; s < 50; s += 10) two[0].push_back({s, 3000}), two[1].push_back({s + 0.5, 3000});
+        two[0].push_back({at, 2500}), two[1].push_back({60.5, 3000});
+        const InRound r(two, timed, 200);
+        CHECK(r.session.laps(0) == (at < 90 ? 5 : 4) && r.session.laps(1) == 5);
+        CHECK(at < 90 ? r.ended(at, at + 4.2) : r.ended(90, 97.1));
+    }
+    // A drone that stands by the gate and gives weak ones without end.
+    {
+        std::vector<Flown> two[2] = {{{5, 3000}, {15, 3000}, {25, 3000}, {35, 3000}}, {}};
+        for (double s = 1; s < 800; s += 1.3) two[1].push_back({s, s < 5 ? 3000. : 2400 + 100 * sin(s)});
+        racelogic::Format f = laps;
+        f.mins = 1, f.laps = 50;
+        const InRound r(two, f, 200);
+        CHECK(r.ended(60, 67.1));
+    }
+    // The signal falls for good, a little for each lap or at once: at most two wait, and none is lost.
+    for (bool once : {false, true}) {
+        std::vector<Flown> two[2];
+        for (int i = 0; i < 20; ++i) two[0].push_back({5. + 7 * i, once ? (i < 5 ? 3300. : 2700) : 3300 - 45. * i});
+        racelogic::Format f = laps;
+        f.mins = 5, f.laps = 19;
+        const InRound r(two, f, 200);
+        CHECK(r.session.laps(0) == 19 && r.told[0].size() == 20 && r.ended(138, 138.6) && (once || r.worstWait < 0.6));
+    }
+}
+
 // Any signal, and modes, seats and thresholds changed at any time: the time of
 // a pass is that of a top as high as it says, never one from another channel
 // or long before another mode. And Manual loses no crossing that is no flutter
-// and far enough from any pass to be a lap.
+// and far enough from any pass to be a lap, but a weak one with a stronger near,
+// and those of a drone that stays by the gate.
 void ownTimes() {
     // The middle of a broad top, and that of one which rose again soon after.
-    constexpr uint64_t kFar = (detect::kTopUs + detect::kAfterTopUs) / 1000;
+    constexpr uint64_t kFar = (detect::kTopUs + detect::kAfterTopUs) / 1000, kHeld = detect::PassJudge::kHoldUs + detect::kSamePassUs;
     int crossings = 0, lost = 0, passes[3] = {}, strange = 0;
     for (uint64_t seed = 1; seed <= 300; ++seed) {
         Random r;
@@ -1457,11 +1718,12 @@ void ownTimes() {
         d.setMode((detect::Mode)mode);
         d.setPeak(0, 2800);
         std::vector<uint16_t> heard;   // one each millisecond
-        struct Crossing { uint64_t from, end, topUs, againUs; };   // againUs: as high again, the last time
+        // againUs: as high again, the last time. cameUs: the signal came back then, after it had been gone.
+        struct Crossing { uint64_t from, end, topUs, againUs, cameUs; uint16_t top; };
         std::vector<Crossing> over;    // Manual's, by the threshold alone
         std::vector<laprf::PassFinder::Pass> got;
         double threshold = 2300, level = 1000, to = 1000;
-        uint64_t left = 0, changed = 0, from = 0, topUs = 0, againUs = 0;
+        uint64_t left = 0, changed = 0, from = 0, topUs = 0, againUs = 0, upUs = 0, cameUs = 0;
         uint16_t highest = 0;
         bool armed = false;
         const bool calm = seed % 2;    // nothing is changed
@@ -1480,11 +1742,13 @@ void ownTimes() {
                 else if (what < 0.6) changed = us;
                 from = 0, armed = false;
             }
-            const uint16_t wire = (uint16_t)fmax(0, level + 8 * r.gauss());
+            const uint16_t wire = (uint16_t)fmax(0, level + 8 * r.gauss()) & ~3;
             heard.push_back(wire);
             const int end = (int)(threshold - detect::kDefaultDrop);
+            if (us - upUs >= detect::PassJudge::kAwayUs) cameUs = us;
+            if (wire > end) upUs = us;
             if (wire <= end) {
-                if (from && !mode) over.push_back({from, us, topUs, againUs});
+                if (from && !mode) over.push_back({from, us, topUs, againUs, cameUs, highest});
                 from = 0, armed = true;
             } else if (wire > (int)threshold) {
                 if (armed) from = us, highest = 0;
@@ -1498,16 +1762,22 @@ void ownTimes() {
             ++passes[mode];
             bool top = false;
             const uint64_t at = p.peakUs / 1000;
-            for (uint64_t k = at > kFar ? at - kFar : 0; k <= at + kFar && k <= ms; ++k) top |= heard[k] == p.peak;
+            const uint16_t peak = laprf::levelOf(p.peak);
+            for (uint64_t k = at > kFar ? at - kFar : 0; k <= at + kFar && k <= ms; ++k) top |= heard[k] == peak;
             for (uint64_t k = 0; k <= at && at + k <= ms && !top; ++k)   // or half way between two just as high
-                top = heard[at - k] == p.peak && (heard[at + k] == p.peak || (at + k < ms && heard[at + k + 1] == p.peak));
+                top = heard[at - k] == peak && (heard[at + k] == peak || (at + k < ms && heard[at + k + 1] == peak));
             strange += !top || p.peakUs > us || p.peakUs < changed;
         }
         for (const Crossing& c : over) {
-            if (c.end - c.from < detect::kFlutterUs + 5000 || c.end > 117000000) continue;
+            if (c.end - c.from < detect::kFlutterUs + 5000 || c.end > 113000000) continue;
             ++crossings;
             bool there = false;
             for (const auto& p : got) there |= p.peakUs + detect::kSamePassUs > c.topUs && p.peakUs < c.againUs + detect::kSamePassUs;
+            for (const auto& p : got) there |= p.peak >= c.top && p.peakUs + kHeld > c.topUs && p.peakUs < c.againUs + kHeld;
+            // Of a stay by the gate one is told: one before it as strong, but for 3 dB, or a stronger one after it.
+            for (const auto& p : got) there |= p.peak + 3 * 64 > c.top && p.peakUs >= c.cameUs && p.peakUs < c.topUs;
+            for (size_t i = 0; i < over.size(); ++i)
+                for (const auto& p : got) there |= over[i].cameUs == c.cameUs && p.peak >= c.top && p.peakUs >= over[i].from && p.peakUs < over[i].end && p.peakUs < c.topUs + kHeld + 2500000;
             lost += !there;
         }
     }
@@ -1628,6 +1898,9 @@ int main() {
     thresholdMoved();
     noOldTop();
     hardlyFalls();
+    weakOneWaits();
+    weakOneInARound();
+    oneStay();
     ownTimes();
     autoFromCold();
     autoLearnsAgain();

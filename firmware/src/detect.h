@@ -10,7 +10,9 @@
 //   (LiveTime's or the page's t=) and ends drop under it. That can be on the
 //   way to the top, or at a fade: so it is handed over kAfterTopUs after the
 //   top, or once the signal is gone, with the time of the whole top
-//   (pass_shape.h). More of them until then are the same pass.
+//   (pass_shape.h). More of them until then are the same pass. One much weaker
+//   than the seat's usual ones waits for a stronger one, and a drone that
+//   stays by the gate gives one, not many (pass_judge.h).
 // - Auto: no setting at all (auto_finder.h). The first passes of a seat are
 //   handed over late, once a later one shows that they were passes.
 // - Tuned: as Auto, but the passes' usual top is known from the start, from a
@@ -30,6 +32,7 @@
 
 #include "auto_finder.h"
 #include "laprf_usb.h"
+#include "pass_judge.h"
 #include "pass_shape.h"
 
 namespace detect {
@@ -205,6 +208,7 @@ private:
     struct Seat {
         AutoFinder finder;     // in every mode
         Shape shape;           // the hump under way
+        PassJudge judge;       // Manual
         uint64_t lastUs = 0;
         // Manual: the highest reading, first and last; its last pass since
         // the finder's last one.
@@ -227,6 +231,7 @@ private:
         Cal cal = Cal::Idle;
         bool own = false, sampled = false, hasFloor = false, hasCalAt = false;
         bool crossing = false, armed = true, waits = false;   // Manual
+        bool fresh = false, waitFresh = false;   // the drone came from away: for the crossing, and the pass that waits
     };
 
     Store* store_;
@@ -251,6 +256,7 @@ private:
     }
     bool timed(Seat& s, uint64_t tUs, laprf::PassFinder::Pass* out);
     void handOver(Seat& s, laprf::PassFinder::Pass* out);
+    bool fromBefore(uint64_t us) const { return liveTime_ && us + kBeforeRaceUs < liveTimeUs_; }
     bool sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
     void agree(Seat& s, const AutoFinder::Pass& p);
     SeatState stateOf(const Seat& s) const;

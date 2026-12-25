@@ -5,7 +5,9 @@
 // (station/).
 //
 //   GET  /api/state?since=N   link, timer, seats, and the passes numbered
-//                             above N (at most kPassesPerAnswer)
+//                             above N (at most kPassesPerAnswer); a pass has
+//                             doubt: 1 when it perhaps is no lap
+//                             (laprf::kDoubt), else none
 //   POST /api/cmd             cmd=start&delay=ms |
 //                             cmd=stop[&start=] (of the round it is for,
 //                             firmware/src/race_json.h) |
